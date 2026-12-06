@@ -2,7 +2,8 @@
 // o.speedClock) and feeds each evaluation the loop minute of the block it plants (evaluate(feed)): a 300 ms block is a loop breach at
 // the next evaluation: in <meta>/local/dash-speed.jsonl (open), /api/strip's speed, the Inbox row and GET /api/speed. A 90 ms block is
 // not. Then 24 h under budget clears it, and a restarted dashboard reads an open breach back from the file. Open breaches are one Inbox
-// row the page draws (the badge once counted 19 rows the page never showed). The ticker's count of a real block is the loop_over test's.
+// row the page draws (the badge once counted 19 rows the page never showed). The ticker's count of a stall it plants is the loop_over test's
+// (no test here judges the runner's real loop: dash-latency's stall rows do).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -16,7 +17,7 @@ import { inbox } from '../engine/dash/pages/inbox.mjs';
 import { needsYou } from '../engine/dash/terms.mjs';
 import { insViewFile } from '../engine/lib/ctxitems.mjs';
 
-const MIN = 60000, H = 60 * MIN;
+const MIN = 60000;
 const loopBreach = vs => vs.filter(v => v.over && v.budget.startsWith('loop_'));
 
 test('a 300 ms loop block is a breach at the next evaluation, a 90 ms one is not; 24 h under budget clears it', async () => {
@@ -53,16 +54,16 @@ test('a 300 ms loop block is a breach at the next evaluation, a 90 ms one is not
 
 // CI 47351483105 (Windows, loaded): the 300 ms block and one stall of the runner's own were loop_over 4 (limit 3). The count was an
 // estimate off the minute histogram's percentile ladder (its steps halve: 2 stalls in a few dozen ticks read as 4); a stall is one late
-// tick, counted once, the way a stall row is one
+// tick, counted once, the way a stall row is one. The ticker reads the test's clock (o.tickClock): a real block counted the loaded
+// runner's own stalls too (PR #552, Windows: 300 + 150 ms read 6, not 2; idle once 3: RUN-b-1897), so the test plants each stall as
+// the clock's jump and waits one real tick (10 ms) for the ticker to read it; nothing else moves that clock
 test('loop_over counts each stall once: a 300 ms block and one 150 ms stall are 2, not over loop_over_n; 3 more are', async () => {
-  let t = Date.parse('2026-12-01T10:00:00Z');
-  const sw = speedwatch({ file: null, evalMs: 0, clock: () => t }), sleep = ms => new Promise(r => setTimeout(r, ms));
-  const block = ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms), over = () => sw.evaluate().find(v => v.budget === 'loop_over');
-  // each block follows an evaluation at once (the line below or the last block's), so a minute holds that block and the 20 ms its late
-  // tick needs, not the 20 ms sleeps between blocks where an idle runner once stalled on its own (3, not 2: RUN-b-1897)
-  const planted = async ms => { block(ms); await sleep(20); t += MIN; return over(); };
+  let t = Date.parse('2026-12-01T10:00:00Z'), pt = 0;
+  const sw = speedwatch({ file: null, evalMs: 0, clock: () => t, tickClock: () => pt }), sleep = ms => new Promise(r => setTimeout(r, ms));
+  const over = () => sw.evaluate().find(v => v.budget === 'loop_over');
+  // a tick ms + 10 after the last one is ms late; the 20 ms sleep's timer is due after the 10 ms ticker's next run, so that run reads it
+  const planted = async ms => { pt += ms + 10; await sleep(20); t += MIN; return over(); };
   try {
-    sw.evaluate(); t += BUDGETS.process.loop_over_h * H + MIN;   // start-up and the last test's teardown leave the window
     await planted(300);
     { const v = await planted(150); assert.deepEqual([v.value, v.over], [2, false], JSON.stringify(v)); }
     for (const ms of [150, 150]) await planted(ms);

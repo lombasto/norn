@@ -54,7 +54,7 @@ const pct = (xs, q) => { if (!xs.length) return null; const a = [...xs].sort((x,
 const r1 = v => (v === null || v === undefined ? null : Math.round(v * 10) / 10);
 
 /** the watcher. o: { file (the breach log, null = memory only), clock (ms, the test's), evalMs (0 = the caller evaluates),
- *  stallMs, onStall(row), inFlight() (timing.recent: { url, t0, t1 }), rssMb() (the machine setting dash_memory_mb, read each minute; else budgets.json) } */
+ *  tickClock (the ticker's performance.now, the test's: it plants a stall of a known size where a loaded runner adds its own), stallMs, onStall(row), inFlight() (timing.recent: { url, t0, t1 }), rssMb() (the machine setting dash_memory_mb, read each minute; else budgets.json) } */
 export function speedwatch(o = {}) {
   const B = BUDGETS, now = o.clock ?? Date.now, win = B.alert.window_min * MIN;
   const ring = new Map(), seen = new Set(), loop = [], mem = [], open = new Map(), waived = new Map();
@@ -81,8 +81,8 @@ export function speedwatch(o = {}) {
   // our own keeps the worst lateness since the last check instead. The same tick counts loop_over: each tick later than loop_over_ms is
   // one stall, as one is one stall row. Not the minute histogram's count past a percentile: its ladder steps halve, so 2 stalls in a few
   // dozen ticks read as 3 or 4 and a 300 ms block with one stall of a loaded runner's own was past loop_over_n (CI 47351483105)
-  let late = 0, overs = 0, tickAt = performance.now(), checkedAt = tickAt;
-  const ticker = setInterval(() => { const t = performance.now(), l = t - tickAt - RES; late = Math.max(late, l); if (l > B.process.loop_over_ms) overs++; tickAt = t; }, RES); ticker.unref();
+  const tick = o.tickClock ?? (() => performance.now()); let late = 0, overs = 0, tickAt = tick(), checkedAt = performance.now();
+  const ticker = setInterval(() => { const t = tick(), l = t - tickAt - RES; late = Math.max(late, l); if (l > B.process.loop_over_ms) overs++; tickAt = t; }, RES); ticker.unref();
   function check() {
     const ms = late, t = performance.now(), from = checkedAt - ms - 50; checkedAt = t; late = 0;
     if (ms <= (o.stallMs ?? 250)) return;
