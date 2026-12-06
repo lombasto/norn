@@ -506,3 +506,39 @@ test('dashboard: POST /api/prose/resolve - a file of the project root is { code 
     assert.equal((await f.post('/api/prose/resolve', { project: 'kestrel', paths: Array(201).fill('a.md') })).status, 400, 'at most 200 a call');
   } finally { await f.done(); }
 });
+
+// readable-text S7: one source for the renderer's keys - GET /api/prose. The Inbox and Records answers carry no prose key (the
+// field-by-field text list that fed it is gone) and the Inbox page reads ctx.prose; a bare file name resolves through the Code page's
+// index (<state>/code/index.json, read by the server, no process start) when exactly one indexed file carries it
+test('readable-text S7: /api/inbox and /api/records answer no prose key; no route module holds proseOf', async () => {
+  const f = await fixture();
+  try {
+    for (const r of ['/api/inbox?project=kestrel', '/api/inbox', '/api/records?project=kestrel']) { const x = await f.get(r);
+      assert.equal(x.status, 200, JSON.stringify(x.data)); assert.ok(!('prose' in x.data), `${r}: no prose key`); }
+  } finally { await f.done(); }
+  const src = n => fs.readFileSync(new URL(`../engine/dash/routes/${n}.mjs`, import.meta.url), 'utf8');
+  for (const n of ['inbox', 'records', 'ledger']) assert.doesNotMatch(src(n), /\bproseOf\b/, `routes/${n}.mjs`);
+});
+
+test('readable-text S7: the Inbox page reads the page\'s keys (ctx.prose), not a key of the answer', () => {
+  const KEYS = { lanes: ['ci-fix'], homes: ['b'], repo: 'acme/norn' }, q = { type: 'question', id: 'Q-9', project: 'p', title: 'b/ci-fix asks', lane: 'ci-fix', body: 'PR #5 on b/ci-fix', created: new Date().toISOString(), options: [] };
+  const marks = h => [/data-rid="L:b\/ci-fix"/.test(h), /href="https:\/\/github\.com\/acme\/norn\/pull\/5"/.test(h)];
+  assert.deepEqual(marks(inbox({ items: [q] }, { project: 'p', prose: { p: KEYS }, projects: [] })), [true, true], 'the other home\'s lane and the PR link, from ctx.prose');
+  assert.deepEqual(marks(inbox({ items: [q], prose: { p: KEYS } }, { project: 'p', projects: [] })), [false, false], 'an answer\'s prose key is not read');
+});
+
+test('readable-text S7: POST /api/prose/resolve - a bare name one file of the Code page\'s index carries is that file; a name two carry, or none, is nothing', async () => {
+  const f = await fixture();
+  try {
+    for (const rel of ['engine/ui.mjs', 'a/dup.mjs', 'b/dup.mjs']) { fs.mkdirSync(path.dirname(path.join(f.pa.root, rel)), { recursive: true }); fs.writeFileSync(path.join(f.pa.root, rel), 'x\n'); }
+    const ix = path.join(f.pa.state, 'code', 'index.json'); fs.mkdirSync(path.dirname(ix), { recursive: true });
+    fs.writeFileSync(ix, JSON.stringify({ sha: 'abc', files: ['engine/ui.mjs', 'a/dup.mjs', 'b/dup.mjs', 'gone/old.mjs'].map(file => ({ file, lines: 1 })) }));
+    const r = await f.post('/api/prose/resolve', { project: 'kestrel', paths: ['ui.mjs', 'dup.mjs', 'old.mjs', 'nothing.mjs', 'UI.mjs'], grd: [] });
+    assert.equal(r.status, 200, JSON.stringify(r.data));
+    assert.deepEqual(r.data.paths, { 'ui.mjs': { code: 'engine/ui.mjs' }, 'dup.mjs': null, 'old.mjs': null, 'nothing.mjs': null, 'UI.mjs': null },
+      'one indexed file: that file; two: neither; an indexed file gone from the root: nothing; no such name: nothing; the name as written (case kept)');
+    fs.writeFileSync(ix, JSON.stringify({ sha: 'abd', files: [{ file: 'a/dup.mjs', lines: 1 }] }));
+    const t = new Date(Date.now() + 5000); fs.utimesSync(ix, t, t);
+    assert.deepEqual((await f.post('/api/prose/resolve', { project: 'kestrel', paths: ['dup.mjs', 'ui.mjs'], grd: [] })).data.paths, { 'dup.mjs': { code: 'a/dup.mjs' }, 'ui.mjs': null }, 'a new index is read again');
+  } finally { await f.done(); }
+});

@@ -53,11 +53,11 @@ test('parseLedger keeps the entry shapes (the Talk thread reads them too)', () =
   assert.equal(parseLedger(['', '- auto 2026-01-02T03:04Z: x']).length, 1);
 });
 
-test('/api/ledger: default 100 lines, count + offset page older lines, total / more, the prose keys', async () => {
+test('/api/ledger: default 100 lines, count + offset page older lines, total / more, no prose key (readable-text S7: GET /api/prose has them)', async () => {
   const f = await fixture();
   try {
     const all = (await f.get('/api/ledger')).data;
-    assert.equal(all.ledger.length, 30); assert.equal(all.total, 30); assert.equal(all.more, false); assert.ok(Array.isArray(all.prose.lanes));
+    assert.equal(all.ledger.length, 30); assert.equal(all.total, 30); assert.equal(all.more, false); assert.ok(!('prose' in all), 'the renderer\'s keys ride GET /api/prose only');
     const pg = (await f.get('/api/ledger?count=10&offset=5')).data;
     assert.deepEqual([pg.ledger[0], pg.ledger.at(-1)], ['p16', 'p25']); assert.equal(pg.more, true); assert.equal(pg.count, 10); assert.equal(pg.offset, 5);
     assert.equal((await f.get('/api/ledger?count=99999')).data.count, 2000, 'count is capped');
@@ -70,10 +70,23 @@ test('readable-text S6: a record\'s history, conflicts and violations carry chip
     history: [{ seq: 1, ts: '2026-01-01T00:00:00Z', ev: 'create', by: 'owner', data: { text: 'do x' } }, { seq: 2, ts: '2026-01-02T00:00:00Z', ev: 'edit', by: 'owner', data: { text: 'per DEC-3 keep docs/A.md' } }],
     weight: { cited: { total: 1, records: 1, runs: 0, notes: 0, ledger: 0 }, edits: 1, supersedes: ['DIR-1'], superseded_by: null, conflicts: [{ id: 'DIR-2', why: 'same words as DIR-2 (RUN-b-5)' }, { id: 'owner', why: 'overruled 2 d ago' }],
       age_days: 1, stood_days: 1, violations: [{ source: 'scope', run: 'RUN-b-6', at: null, why: 'wrote engine/x.mjs outside its scope' }], by: { runs: ['RUN-b-7'], lanes: ['gen'], records: ['DEC-5'], notes: [] } } };
-  const h = renderRecord(r, { project: 'demo', prose: { lanes: ['gen'], repo: null } }, { now: Date.parse('2026-01-03T00:00:00Z') });
+  const h = renderRecord(r, { project: 'demo' }, { now: Date.parse('2026-01-03T00:00:00Z'), prose: { demo: { lanes: ['gen'], homes: [], repo: null } } });
   assert.match(h, /edit by owner: <span class="prose pinline">per <a class="rid r-dec" href="#" data-rid="DEC-3" data-project="demo">DEC-3<\/a> keep <span class="ppath" data-path="docs\/A.md"/, 'a history line');
   assert.match(h, /<li><a class="rid r-dir" href="#" data-rid="DIR-2" data-project="demo">DIR-2<\/a>: <span class="prose pinline">same words as <a class="rid r-dir"[^>]*>DIR-2<\/a> \(<a class="rid r-run"[^>]*data-rid="RUN-b-5"/, 'a conflict');
   assert.match(h, /<li>owner: <span class="prose pinline">overruled <span class="pv">2/, 'a conflict that is no record: its name as it was');
   assert.match(h, /<li>scope <a class="rid r-run" href="#" data-rid="RUN-b-6" data-project="demo">RUN-b-6<\/a>: <span class="prose pinline">wrote <span class="ppath" data-path="engine\/x.mjs"/, 'a violation');
   for (const id of ['DIR-1', 'RUN-b-7', 'L:gen', 'DEC-5']) assert.match(h, new RegExp(`<a class="rid r-[a-z]+" href="#" data-rid="${id}" data-project="demo">${id}</a>`), id);
+});
+
+// readable-text S7: one source for the renderer's keys - the Records rows, the record drawer and the Ledger lines read ctx.prose (GET
+// /api/prose: lanes, homes, repo); a prose key on the answer is read by none of them
+test('readable-text S7: Records, the record drawer and the Ledger read the page\'s keys (ctx.prose), not a key of the answer', () => {
+  const KEYS = { lanes: ['ci-fix'], homes: ['b'], repo: 'acme/norn' }, now = Date.parse('2026-01-03T00:00:00Z'), text = 'b/ci-fix landed PR #5 for ci-fix';
+  const r = { id: 'DIR-4', kind: 'directive', state: 'active', by: 'owner', created: '2026-01-01T00:00:00Z', data: { text }, history: [] };
+  const rec = { project: 'demo', directives: [r], decisions: [] }, led = { file: 'L.md', ledger: [`- meta 2026-01-02T03:04Z: ${text}; next: ci-fix again`], total: 1, count: 100, offset: 0, more: false };
+  const marks = h => [/data-rid="L:b\/ci-fix"/.test(h), /href="https:\/\/github\.com\/acme\/norn\/pull\/5"/.test(h), /data-rid="L:ci-fix"/.test(h)];
+  for (const [name, h] of [['a Records row', renderTab('records', rec, { project: 'demo', now, prose: { demo: KEYS } })], ['the drawer', renderRecord(r, rec, { now, prose: { demo: KEYS } })],
+    ['a Ledger line', renderTab('ledger', led, { project: 'demo', now, prose: { demo: KEYS } })]]) assert.deepEqual(marks(h), [true, true, true], `${name}: the other home's lane, the PR link and the lane, from ctx.prose`);
+  for (const [name, h] of [['a Records row', renderTab('records', { ...rec, prose: KEYS }, { project: 'demo', now })], ['the drawer', renderRecord(r, { ...rec, prose: KEYS }, { now })],
+    ['a Ledger line', renderTab('ledger', { ...led, prose: KEYS }, { project: 'demo', now })]]) assert.deepEqual(marks(h), [false, false, false], `${name}: an answer's prose key is not read`);
 });
