@@ -9,7 +9,7 @@ import { spawn } from 'node:child_process';
 import { locReport, num, delta } from './loc.mjs';
 import { CLASSES, APART } from './classes.mjs';
 import { sweep, formatSweep } from './sweep.mjs';
-import { hostWrite, slopReport, slopDir, slopHolds, openBlocks, findingLine, meterSeries, slopChecks, slopLandings } from './host.mjs';
+import { hostWrite, slopReport, slopDir, slopHolds, openBlocks, findingLine, meterSeries, slopChecks, slopLandings, slopSeries } from './host.mjs';
 import { activeWaivers } from './waivers.mjs';
 import { spawnOutside } from '../jobguard.mjs';
 import { slopOn } from '../policy.mjs';
@@ -23,7 +23,7 @@ import { loadRegister, drift, renderDrift, follow, applyFollow, sourceFiles, fil
 import { recommend, homesOfView, renderHomes } from './homes.mjs';
 import { insViewFile } from '../ctxitems.mjs';
 import { gitRun, blobs, patterns, matchAny } from './check.mjs';
-import { landingPoints, growthOf, renderGrowth, hotspots, fanList } from './measure.mjs';
+import { landingPoints, growthOf, renderGrowth, hotspots, fanList, treeNumbers, structurePoint, renderStructure } from './measure.mjs';
 import { runTool } from './tools.mjs';
 import { loadDeliverables } from '../deliverables.mjs';
 import { readSignals, checkLine } from '../codesignals.mjs';
@@ -41,7 +41,7 @@ export function blindSpots(checks, now = Date.now()) {
 const blindWords = b => [b?.voice.k ? `second voice: could not run ${b.voice.k} of ${b.n} (${b.voice.why})` : '', b?.rust.k ? `Rust unchecked: ${b.rust.k} of ${b.n} run ends touched *.rs with no clippy log` : ''].filter(Boolean);
 
 /** the report from a LOC report + a sweep: { markdown, line } */
-export function renderDaily(loc, sw, { day, holds = [], waivers = 0, landed = [], resumes = 0, meter = null, growth = null, register = null, homes = null, blind = null, ranks = null } = {}) {
+export function renderDaily(loc, sw, { day, holds = [], waivers = 0, landed = [], resumes = 0, meter = null, growth = null, structure, register = null, homes = null, blind = null, ranks = null } = {}) {
   const then = loc.series.length > 7 ? loc.series[loc.series.length - 8] : loc.series[0];
   const L = [`# SloppaChoppa daily ${day}`, '', `Lines of code (non-blank, git) at ${loc.ref} ${loc.head.slice(0, 7)}; the change is against ${then?.day ?? '-'}.`, '',
     '| class | lines | 7 d |', '|---|---:|---:|', ...CLASSES.map(c => `| ${c} | ${num(loc.totals[c])} | ${delta(loc.totals[c], then?.totals[c] ?? 0)} |`),
@@ -68,6 +68,8 @@ export function renderDaily(loc, sw, { day, holds = [], waivers = 0, landed = []
   }
   // S4 (SPEC 4.1 d-f, 4.4 U2): the week's top merges by growth, each area's share, the hotspots, fan-in / fan-out (growthOf's result, or { error })
   if (growth) L.push('', ...renderGrowth(growth));
+  // RM-42 S2: the standing numbers (functions over a cap, the excess, the files over the file cap) and their change in 7 d (renderStructure's input, or { error })
+  L.push(...renderStructure(structure));
   // S7: the rule register's drift numbers and the deferrals that came due (registerDrift's result, or { error }); H5: then the
   // recommendations (homesNow's result: recommend's, null = no kept view, or { error })
   if (register) L.push('', ...renderDrift(register), ...renderHomes(homes));
@@ -159,19 +161,39 @@ export function dailyReport({ repo, state, now = Date.now(), own = null, main = 
   let meter;
   try { const { texts, git } = meterInput(home, { ref: loc.head, now }), m = meterOf(texts, git, loadMeter(), { prev: past.at(-1)?.band ?? null }); meter = { ...m, delta: meterDelta(past, day, m.score) }; }
   catch (e) { meter = { error: String(e.message).split('\n')[0].slice(0, 300) }; }
-  // S4: a point per landing of the week not stored yet (a missed day is filled from git), then the growth section; one that throws is said, the rest is written
-  let growth;
-  try {
-    const stored = slopLandings(state), items = Object.fromEntries(Object.values(loadDeliverables(state)).filter(d => d.data?.branch).map(d => [d.data.branch, d.id])), mt = tool || runTool;
-    const fresh = landingPoints(home, loc.ref, today(now - 7 * 864e5), { tool: mt, items, skip: new Set(stored.map(p => p.sha)) });
-    if (fresh.length) hostWrite(state, { type: 'landings', points: fresh });
-    growth = growthOf({ loc, points: [...stored, ...fresh], hotspots: hotspots(home, loc.ref, { tool: mt, now }), fan: fanList(home, loc.ref) });
-  } catch (e) { growth = { error: String(e.message).split('\n')[0].slice(0, 300) }; }
-  const { markdown, line } = renderDaily(loc, sw, { day, holds, waivers: activeWaivers(state, now).length, landed, resumes: slopResumes(state, now), meter, growth, register: registerDrift({ repo, state, projectDir, tip, now }), homes: homesNow(state, now), blind: blindSpots(slopChecks(state), now), ranks: rankLines(state) });
+  const { growth, structure, fills } = measureWeek({ home, state, loc, day, now, tool: tool || runTool });
+  const { markdown, line } = renderDaily(loc, sw, { day, holds, waivers: activeWaivers(state, now).length, landed, resumes: slopResumes(state, now), meter, growth, structure, register: registerDrift({ repo, state, projectDir, tip, now }), homes: homesNow(state, now), blind: blindSpots(slopChecks(state), now), ranks: rankLines(state) });
   const point = { loc: { totals: loc.totals, apart: loc.apart, areas: loc.areas }, sweep: { real: sw.real.length, conflicts: sw.real.filter(r => r.conflicts).length,
-    empty: sw.empty.length, unrelated: sw.unrelated.length, dead: sw.dead.length, at_risk: sw.at_risk.length, remote_merged: sw.remote_merged.length }, ...(meter.error ? {} : { meter: meterPoint(meter) }) };
-  const fill = Object.fromEntries(loc.series.filter(p => p.day !== day).map(p => [p.day, { loc: { totals: p.totals, areas: p.areas }, filled: true }]));
+    empty: sw.empty.length, unrelated: sw.unrelated.length, dead: sw.dead.length, at_risk: sw.at_risk.length, remote_merged: sw.remote_merged.length }, ...(meter.error ? {} : { meter: meterPoint(meter) }), ...(structure.error ? {} : { structure: structure.now }) };
+  const fill = Object.fromEntries(loc.series.filter(p => p.day !== day).map(p => [p.day, { loc: { totals: p.totals, areas: p.areas }, filled: true, ...(fills[p.day] ? { structure: fills[p.day] } : {}) }]));
   return { line, ...hostWrite(state, { type: 'daily', day, report: markdown, line, point, fill, main: tip }) };
+}
+
+/** RM-42 S2: the structure points of days the series lacks, from git: days = loc series points [{ day, sha, totals }]; one measure pass per
+ *  distinct head (known: a treeNumbers result already made, reused for its head) -> { day: structurePoint } */
+export function structureDays(repo, days, { tool, known = null }) {
+  const by = new Map(known ? [[known.sha, known]] : []);
+  return Object.fromEntries(days.map(p => [p.day, structurePoint(by.get(p.sha) || by.set(p.sha, treeNumbers(repo, p.sha, { tool })).get(p.sha), p.totals)]));
+}
+/**
+ * The daily's measured part -> { growth, structure (renderStructure's input, or { error }), fills ({ day: structurePoint } of the
+ * week's days the series lacked) }. RM-42 S2: ONE measure pass over the tree at the head the lines were counted at serves the day's
+ * structure numbers and the hotspots (they made a pass of their own over nearly the same files), plus one per missed day of the week.
+ * S4: a point per landing of the week not stored yet (a missed day is filled from git). A part that throws is said; the rest is written.
+ */
+function measureWeek({ home, state, loc, day, now, tool }) {
+  const err = e => ({ error: String(e.message).split('\n')[0].slice(0, 300) }), have = slopSeries(state).days;
+  let tree, fills = {}, growth, points = slopLandings(state);
+  try { tree = treeNumbers(home, loc.head, { tool }); fills = structureDays(home, loc.series.filter(p => p.day !== day && !have[p.day]?.structure), { tool, known: tree }); } catch (e) { tree = err(e); }
+  try {
+    const items = Object.fromEntries(Object.values(loadDeliverables(state)).filter(d => d.data?.branch).map(d => [d.data.branch, d.id]));
+    const fresh = landingPoints(home, loc.ref, today(now - 7 * 864e5), { tool, items, skip: new Set(points.map(p => p.sha)) });
+    if (fresh.length) hostWrite(state, { type: 'landings', points: fresh });
+    points = [...points, ...fresh];
+    growth = growthOf({ loc, points, hotspots: tree.error ? null : hotspots(home, loc.ref, { complexity: tree.complexity, now }), fan: fanList(home, loc.ref) });
+  } catch (e) { growth = err(e); }
+  const then = loc.series.length > 7 ? loc.series[loc.series.length - 8] : loc.series[0], was = then && then.day !== day ? (have[then.day]?.structure ?? fills[then.day]) : null;
+  return { growth, fills, structure: tree.error ? tree : { now: structurePoint(tree, loc.totals), then: was ? { day: then.day, point: was } : null, top: tree.top, points: points.filter(p => !then || p.day > then.day) } };
 }
 
 // daily.missed { since, n }: the starts since `since` that wrote no report (a report written after `since` ends the run of misses)
