@@ -538,6 +538,15 @@ test('H6: the register draft - found links by code, the rest briefed in batches 
   assert.throws(() => applyRegisterDraft(proj, a), /has D-.* already: a draft only adds rows/);
 });
 
+test('H6e: the ledger is line-grained, the draft sentence-grained - a ledger rule fills a row only for the one sentence that starts on its line', () => {
+  const repo = mkTmp('h6e-reg-'), known = { hook: [], slop: [], test: ['tests/test_plots.py'], ci: [] };
+  const doc = ['# Plots', '', 'Ranges are tested. Code-made ranges never draw cheap. Also fixed: x now calls y.', '', 'Plot ranges never jump on a redraw.', ''].join('\n');
+  const rules = [3, 5].map((line, i) => ({ id: `R-${i}`, unregistered: true, home: { path: path.join(repo, 'CLAUDE.md'), line }, enforcement: { kind: 'test', target: 'tests/test_plots.py' } }));
+  const d = registerDraft({ files: [{ source: 'CLAUDE.md', side: 'repo', text: doc }], rules, known });
+  assert.deepEqual(d.filled.map(w => [w.text, w.guarantor]), [['Plot ranges never jump on a redraw.', { kind: 'test', ids: ['tests/test_plots.py'] }]], 'a line with one sentence fills from the ledger as before');
+  assert.deepEqual(d.items.map(x => [x.line, x.text]), [[3, 'Ranges are tested.'], [3, 'Code-made ranges never draw cheap.'], [3, 'Also fixed: x now calls y.']], 'three sentences on the ledger line: none takes its guarantor, the run classes them');
+});
+
 // ---------- doc-findings-view H6b: the launcher - `norn register draft | propose <row>` start the read-only run on the fixer's queue path;
 // its end is `norn fix keep RUN-n` (the tick spawns it once): the answer checked by code, ONE card kept; the run held to the worker floor ----------
 const H6B_CLAUDE = ['# Rules', '', 'Run tests only through `norn tests run`, never with node --test.', '', 'Never use `git stash` in any worktree.', '', 'This file was split on 3 December 2026.', '', '## Hard stops', '', 'Never edit the uplinkhub folder by hand.', ''].join('\n');
