@@ -73,10 +73,10 @@ export function scopeOf(cause, files) {
   return [...new Set([...own, 'tests/dash-budgets.test.mjs'])];
 }
 /** the command that profiles a route: a second dashboard over the live projects, its counts and a CPU profile per request (engine/bin/dash-prof.mjs) */
-export const profileCmd = (route, project, dir) => `node engine/bin/dash-prof.mjs "${route === 'other' ? '/api/<the slow route>' : route}${project ? `?project=${project}` : ''}" 5 --prof-dir ${dir}`;
+export const profileCmd = (route, project, dir, meta) => `node engine/bin/dash-prof.mjs "${route === 'other' ? '/api/<the slow route>' : route}${project ? `?project=${project}` : ''}" 5${meta ? ` --meta ${meta}` : ''} --prof-dir ${dir}`;
 const rowsOf = (xs, k) => (xs?.length ? xs.map(x => `  - \`${x[k]}\` x ${x.n}`) : ['  - (none)']);
 /** the speed-fix brief, written from the breach: budget, value, limit, since, the census rows, the stall steps, the profile command, Scope */
-export function briefText(b, cause, { stage, scope, others = [], project, notes }) {
+export function briefText(b, cause, { stage, scope, others = [], project, notes, meta }) {
   const c = cause.census, route = cause.route ?? cause.requests[0]?.split('?')[0] ?? null;
   return [`# speed-fix ${stage}: ${breachWords(b)}`, '',
     `Scope: ${scope.join(' ')}${notes ? ' ' + notes : ''}`,
@@ -87,7 +87,7 @@ export function briefText(b, cause, { stage, scope, others = [], project, notes 
     ...(others.length ? ['- also open: ' + others.join('; ')] : []), '',
     '## The census (the 15 min window: what the answers did)', ...(c ? [`- answers: ${c.answers}`, '- process starts, by command:', ...rowsOf(c.starts, 'cmd'), '- event-log reads:', ...rowsOf(c.log_reads, 'path'), '- other sync reads:', ...rowsOf(c.sync_reads, 'path')] : ['- (no start, no log read and no sync read in the window: the time or the KB is the answer\'s own build)']), '',
     ...(cause.kind === 'stall' ? ['## The stall steps', ...cause.steps.map(s => `- refresher step \`${s}\``), ...cause.requests.map(u => `- request \`${u}\``), ''] : []),
-    '## Profile it', `\`${profileCmd(route ?? 'other', project, notes ? notes.replace(/[^/]*$/, 'prof') : 'prof')}\``,
+    '## Profile it', `\`${profileCmd(route ?? 'other', project, notes ? notes.replace(/[^/]*$/, 'prof') : 'prof', meta)}\``,
     'It prints per request the process starts, the log reads and their KB, and writes a CPU profile of each request after the first.', '',
     '## Done', `- GET /api/speed on the fixture shows ${b.budget} under ${b.limit} ${b.unit}, and a test holds it (tests/dash-budgets.test.mjs for a count or KB).`,
     '- `norn slop check` 0 BLOCK. Notes: what was slow, what you changed, the before / after numbers of the profile.', ''].join('\n');
