@@ -6,7 +6,6 @@ import path from 'node:path';
 import { proposalOf, addRuleAsync, adoptDecideAsync, adoptApplyAsync, adoptCloseAsync, AdoptError, interviewOf, readExecutor, consentLine, ANSWER_KEYS, laneNameOf } from '../../lib/adopt.mjs';
 import { readEvents, recordsFile, RecordError, laneId } from '../../lib/records.mjs';
 import { LaneError, lanePaths } from '../../lib/lanenew.mjs';
-import { atomicWriteAsync as atomicA } from '../../lib/policy.mjs';
 import { dwarfOf } from '../../lib/crew.mjs';
 import { existsA, existsS, readdirA } from '../../lib/fsnap.mjs';
 import { syncWork } from '../syncwork.mjs';
@@ -42,7 +41,7 @@ export default cx => {
     const s = settingsState(p);
     if (version !== s.version) throw fail(409, 'Settings changed elsewhere. Reload and set the gate again.');
     const merge = s.proj.merge || {};
-    await atomicA(p.file, JSON.stringify({ ...s.proj, merge: { ...merge, gate: { ...(merge.gate || {}), cmd } } }, null, 2) + '\n');
+    await cx.writeProject(p.file, JSON.stringify({ ...s.proj, merge: { ...merge, gate: { ...(merge.gate || {}), cmd } } }, null, 2) + '\n');
     reloadProjects(true);
     return { ok: true, gate: cmd, written: [p.file] };
   }
