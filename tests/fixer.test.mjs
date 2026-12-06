@@ -538,7 +538,7 @@ test('H6: the register draft - found links by code, the rest briefed in batches 
 // its end is `norn fix keep RUN-n` (the tick spawns it once): the answer checked by code, ONE card kept; the run held to the worker floor ----------
 const H6B_CLAUDE = ['# Rules', '', 'Run tests only through `norn tests run`, never with node --test.', '', 'Never use `git stash` in any worktree.', '', 'This file was split on 3 December 2026.', '', '## Hard stops', '', 'Never edit the uplinkhub folder by hand.', ''].join('\n');
 const H6B_ROW = 'D-never-use-git-stash';
-function h6world({ budget = { max_claude_workers: 0 }, guarantor = null } = {}) {
+function h6world({ budget = { max_claude_workers: 0 }, guarantor = null, claude = false } = {}) {
   const root = tmp('h6b-'), state = path.join(root, 'state'), repo = path.join(root, 'repo'), pdir = path.join(root, 'proj'), fwd = s => s.split(path.sep).join('/');
   fs.mkdirSync(repo, { recursive: true }); fs.writeFileSync(path.join(repo, 'CLAUDE.md'), H6B_CLAUDE);
   for (const a of [['init', '-q'], ['add', '.']]) execFileSync('git', a, { cwd: repo, windowsHide: true, stdio: 'ignore' });   // the register's repo sources are the tracked files
@@ -546,6 +546,10 @@ function h6world({ budget = { max_claude_workers: 0 }, guarantor = null } = {}) 
   fs.mkdirSync(path.dirname(registerFile(pdir)), { recursive: true });
   fs.writeFileSync(pf, JSON.stringify({ schema: 1, name: 'kestrel', title: 'K', root: fwd(repo), policy: { lanes: {}, fixer: { batch: 2 }, executors: { docs: { executor: 'fake', model: 'm', effort: 'low' } } } }));
   fs.writeFileSync(bf, JSON.stringify(budget));
+  if (claude) {   // a run on claude needs its exe in machine.json (the cap holds it queued: nothing is spawned)
+    fs.mkdirSync(path.join(root, 'local'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'local', 'machine.json'), JSON.stringify({ schema: 1, home: fwd(root), claude: { exe: fwd(process.execPath), config_dir: fwd(path.join(root, '.claude')), projects_dir: fwd(path.join(root, '.claude', 'projects')) }, node: fwd(process.execPath), scheduler: { kind: 'cron', name: 'meta', interval_min: 5 }, dash: { port: 0, bind: '127.0.0.1' }, projects: [] }));
+  }
   fs.writeFileSync(registerFile(pdir), JSON.stringify({ sources: { repo: ['CLAUDE.md'] }, rows: [{ id: H6B_ROW, source: 'CLAUDE.md', text: 'Never use `git stash` in any worktree.', class: 'mechanical', ...(guarantor ? { guarantor } : {}) }] }));
   const o = [], e = [], run = argv => main([...argv, '--project', pf, '--state', state, '--budget', bf], { META_ROOT: root, META_ROLE: 'owner', META_NO_TICK: '1' }, s => o.push(s), s => e.push(s));
   const files = re => { try { return fs.readdirSync(path.join(state, 'fixer')).filter(f => re.test(f)).sort().map(f => path.join(state, 'fixer', f)); } catch { return []; } };
@@ -634,7 +638,7 @@ test('H6b: the run is raised to the worker floor whatever the docs class routes 
   assert.deepEqual(floorPick({ executor: 'claude', model: 'claude-haiku-5-5', effort: 'low' }, f), { executor: 'claude', model: 'claude-opus-5-5', effort: 'high' });
   assert.deepEqual(floorPick({ executor: 'claude', model: 'claude-opus-5-5', effort: 'xhigh' }, f), { executor: 'claude', model: 'claude-opus-5-5', effort: 'xhigh' }, 'at or above the floor: as routed');
   assert.deepEqual(floorPick({ executor: 'fake', model: 'm' }, null), { executor: 'fake', model: 'm' }, 'no floor: as routed');
-  const w = h6world({ budget: { max_claude_workers: 0, worker_min_model: 'claude-opus-5-5', worker_min_effort: 'high' } });
+  const w = h6world({ budget: { max_claude_workers: 0, worker_min_model: 'claude-opus-5-5', worker_min_effort: 'high' }, claude: true });
   assert.equal(w.run(['register', 'draft', '--queue']), 0, w.e.join('\n'));
   assert.match(w.o.join('\n'), /docs class \(claude claude-opus-5-5 high\)/);
   assert.match(fs.readFileSync(w.files(/^register-.*\.brief\.md$/)[0], 'utf8'), /worker floor \(claude-opus-5-5 or a stronger Claude model, effort high or higher\)/);
