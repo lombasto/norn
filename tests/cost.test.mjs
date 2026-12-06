@@ -81,7 +81,7 @@ test('usageOfRun: Claude ended = final usage, running = live transcript; Codex t
     fs.writeFileSync(path.join(wt, 'live-sid.jsonl'), line('m1', 'r1', u(700, 70, 1, 7)));
     const o = { projectsDir: pd, codexDir: path.join(d, 'codex'), cache: new Map(), memo: new Map() };
     const ended = usageOfRun(run('RUN-1', 3, { kind: 'worker', executor: 'claude', lane: 'gen' }, { usage: u(1000, 100, 10, 50) }), o);
-    assert.deepEqual({ ...ended, tokens: { ...ended.tokens, usd: 0 } }, { family: 'claude', src: 'end', tokens: { cache_read: 1000, cache_create: 100, input: 10, output: 50, weighted: 1000 + 2000 + 100 + 2500, usd: 0 }, total: 1160 });
+    assert.deepEqual({ ...ended, tokens: { ...ended.tokens, usd: 0 } }, { family: 'claude', src: 'end', tokens: { cache_read: 1000, cache_create: 100, input: 10, output: 50, thinking: 0, weighted: 1000 + 2000 + 100 + 2500, usd: 0 }, total: 1160 });
     near(ended.tokens.usd, OPUS(1000, 100, 10, 50), 'no model on the run: the default');
     near(usageOfRun(run('RUN-1F', 3, { kind: 'worker', executor: 'claude', lane: 'gen', model: 'opus' }, { usage: u(1000, 0, 0, 50), model: 'claude-fable-5-2' }), o).tokens.usd,
       (1000 * 0.2 + 50 * 40) / 1e6, 'an ended run at the model its end record resolved to');
