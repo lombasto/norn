@@ -11,5 +11,5 @@
   },
   "process": { "loop_p99_ms": 100, "loop_max_ms": 250, "loop_over_ms": 100, "loop_over_n": 3, "loop_over_h": 3, "rss_mb": 400, "rss_samples": 3, "lock_sleeps": 0 },
   "alert": { "window_min": 15, "clear_h": 24, "still_h": 1, "min_answers": 20, "over_max_n": 2 },
-  "decay": { "pct": 25, "days": 7 }
+  "decay": { "pct": 25, "days": 7, "min_days": 4, "fresh_h": 36 }
 }

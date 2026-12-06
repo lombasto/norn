@@ -11,8 +11,8 @@ import path from 'node:path';
 import cp from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
-import { buildFixture, decayOf, tickBench, benchFile, SIZES } from '../engine/lib/dashbench.mjs';
-import { speedwatch, BUDGETS } from '../engine/dash/speedwatch.mjs';
+import { buildFixture, tickBench, benchFile, SIZES } from '../engine/lib/dashbench.mjs';
+import { speedwatch, decayOf, BUDGETS } from '../engine/dash/speedwatch.mjs';
 import { loadState, readEvents, recordsFile } from '../engine/lib/records.mjs';
 
 const REPO = path.join(path.dirname(fileURLToPath(import.meta.url)), '..'), BENCH = path.join(REPO, 'engine', 'bin', 'dash-bench.mjs');
@@ -20,9 +20,9 @@ const walk = (d, out = [], rel = '') => { for (const e of fs.readdirSync(d, { wi
   if (e.isDirectory()) { out.push(r + '/'); walk(path.join(d, e.name), out, r); } else out.push(r); } return out; };
 const DAY = 864e5, T0 = Date.parse('2026-12-07T02:30:00Z');
 // a bench history: one run a day for `days` days before the latest, each route at `ms`, then the latest run at `last` for /api/lanes
-const history = (days, ms, last) => { const rows = [], row = (t, route, m) => ({ at: new Date(t).toISOString(), run: new Date(t).toISOString(), kind: 'fixture', route, median_ms: m, kb: 10, starts: 0, log_reads: 0 });
-  for (let d = days; d >= 1; d--) for (const r of ['/api/lanes', '/api/strip']) rows.push(row(T0 - d * DAY, r, ms));
-  rows.push(row(T0, '/api/lanes', last), row(T0, '/api/strip', ms)); return rows; };
+const history = (days, ms, last) => { const rows = [], row = (t, route, m) => ({ at: new Date(t).toISOString(), run: new Date(t).toISOString(), kind: 'fixture', route, median_ms: m, kb: 5, starts: 0, log_reads: 0 });
+  for (let d = days; d >= 1; d--) for (const r of ['/api/lanes', '/api/strip']) rows.push(row(T0 - d * DAY, r, r === '/api/strip' ? 20 : ms));
+  rows.push(row(T0, '/api/lanes', last), row(T0, '/api/strip', 20)); return rows; };
 
 test.after(() => cleanTmp());
 
@@ -35,7 +35,7 @@ test('row 1: two builds of the fixture from one seed are byte-equal; it holds th
   assert.ok(fa.filter(x => !x.endsWith('/')).some(f => !fs.readFileSync(path.join(a, f)).equals(fs.readFileSync(path.join(c, f)))), 'another seed is another fixture');
   const S = path.join(a, 'state', 'bench'), st = loadState(S), items = Object.values(st.items);
   assert.deepEqual(SIZES, { lanes: 300, runs: 2500, decisions: 1100, refs: 180, copy_mb: 6 });
-  assert.equal(items.filter(i => i.kind === 'lane').length, 300);
+  assert.equal(items.filter(i => i.kind === 'lane' && i.id.startsWith('L:a/')).length, 300, 'its own lanes (home b adds 20)');
   assert.equal(items.filter(i => i.kind === 'decision').length, 1100);
   assert.equal(new Set(readEvents(recordsFile(S, 'run')).map(e => e.id)).size, 2500);
   assert.equal(readEvents(recordsFile(S, 'deliverable')).length, 180);
@@ -54,9 +54,11 @@ test('row 2: against 7 days of history +30 % opens decay /api/lanes through the 
   assert.equal(hit[0].value, 130); assert.equal(hit[0].limit, 125); assert.match(hit[0].why, /25 % over its 7-day median 100 ms/);
   assert.deepEqual(await run(history(7, 100, 120)), [], '+20 % is no decay');
   assert.deepEqual(await run(history(3, 100, 200)), [], 'under 4 days of history: not judged');
-  // over budget opens it too, history or not: a count over its limit (the fixture's log reads)
-  const counted = history(1, 100, 100); counted.at(-1).log_reads = 2;
-  assert.deepEqual((await run(counted)).map(b => [b.budget, b.why]), [['decay /api/strip', '/api/strip log_reads 2 over its budget 0']]);
+  // crossing a budget opens it too: a count over its limit that the week was within; over all week is no decay (the live watcher's)
+  const counted = history(7, 100, 100); counted.at(-1).log_reads = 2;
+  assert.deepEqual((await run(counted)).map(b => [b.budget, b.why]), [['decay /api/strip', '/api/strip log_reads 2 over its budget 0 (its 7-day median 0 was within)']]);
+  const always = history(7, 100, 100).map(x => ({ ...x, kb: 900 }));
+  assert.deepEqual(await run(always), [], 'over its KB budget all week: no decay breach');
 });
 
 test('row 3: the bench writes its rows to dash-bench.jsonl and no row to the live dash-speed.jsonl or any dash-timing-<port>.jsonl', async () => {
@@ -72,6 +74,8 @@ test('row 3: the bench writes its rows to dash-bench.jsonl and no row to the liv
 test('row 4: the tick starts the bench at most once a day after 02:00 local, never while one runs', () => {
   const meta = mkTmp('meta-bench-tick-'), p = { meta, root: meta }, starts = [], spawnFn = (exe, args) => { starts.push(args); return { pid: process.pid }; };
   const at = (d, h, m = 0) => new Date(2026, 11, d, h, m).getTime();
+  assert.equal(tickBench(p, null, { spawnFn, now: at(7, 2, 5) }), null, 'no dashboard on this install (a sandbox tick): no bench');
+  fs.mkdirSync(path.join(meta, 'local'), { recursive: true }); fs.writeFileSync(path.join(meta, 'local', 'dash.json'), JSON.stringify({ pid: process.pid, port: 8737 }));
   assert.equal(tickBench(p, null, { spawnFn, now: at(7, 1, 50) }), null, 'before 02:00: not due');
   assert.match(tickBench(p, null, { spawnFn, now: at(7, 2, 5) }), /dash bench: started pid/);
   assert.equal(starts.length, 1); assert.ok(starts[0].includes('--low') && starts[0].includes('--copy') && starts[0].includes(meta));
