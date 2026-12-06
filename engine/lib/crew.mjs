@@ -127,13 +127,17 @@ export function crewState(events) {
 
 /**
  * Who takes a worker run (pure, 1.3 rules 1-3). run: { project, lane }; busy: { dwarf id: RUN id of its running run };
- * past: [{ dwarf, project, lane, at }] (every run a dwarf took, machine-wide). -> { dwarf } | { hire: true } | { wait: words }
+ * past: [{ dwarf, project, lane, at }] (every run a dwarf took, machine-wide); help: policy.crew.reserved_help, read by the caller
+ * (policy.mjs reservedHelpOn). -> { dwarf } | { hire: true } | { wait: words }
  */
-export function pickDwarf(state, run, busy = {}, past = []) {
+export function pickDwarf(state, run, busy = {}, past = [], { help = false } = {}) {
   const key = `${run.project}/${run.lane}`, active = Object.values(state.dwarves).filter(d => d.state === 'active');
   const pinned = active.find(d => d.pins.includes(key));
   if (pinned) return busy[pinned.id] ? { wait: `dwarf: ${pinned.name} is busy on ${busy[pinned.id]}` } : { dwarf: pinned.id };
-  const free = active.filter(d => !d.pins.length && !busy[d.id]);
+  // owner Q-b-25 (softhelp): an unpinned dwarf first; with help on, an idle pinned one before a hire (this lane has no pin, so it is
+  // unreserved; a reserved lane returned above). The same rule 2 order then picks within the pool.
+  const notBusy = active.filter(d => !busy[d.id]), unpinned = notBusy.filter(d => !d.pins.length);
+  const free = unpinned.length || !help ? unpinned : notBusy;
   if (!free.length) return { hire: true };
   const ids = new Set(free.map(d => d.id)), mine = past.filter(p => ids.has(p.dwarf));
   const last = mine.filter(p => p.project === run.project && p.lane === run.lane).sort((a, b) => String(b.at).localeCompare(String(a.at)))[0];
