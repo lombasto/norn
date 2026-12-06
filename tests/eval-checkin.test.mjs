@@ -250,7 +250,7 @@ test('the writers\' rule: CHECKIN.md, CONTROLLER.md and HEADLESS.txt carry one s
     assert.match(m[0], /lead sentence/, f);
     assert.match(m[0], /\blist\b/, f);
     assert.match(m[0], /files and commands in code spans/, f);
-    all += words(m[0].trim());
+    all += words(m[0].replace(/^\s*-\s/, ''));   // a list marker is no word of the rule
   }
   assert.ok(all <= 60, `the rule costs ${all} words in all`);
 });
