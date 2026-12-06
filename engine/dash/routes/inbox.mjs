@@ -1,6 +1,7 @@
 // The Inbox page's routes (PLAN-W9 3.4, stage D4): its rows (GET /api/inbox: the setup, hold, speed, context, hand-edit, login,
 // question, enforce, audit, fixer and Resolved rows), the prose renderer's keys - their one source, every page reads them as ctx.prose
-// (readable-text S7) - and what a page's chips name (GET /api/prose, POST /api/prose/resolve: readable-text S2), the owner's answer in a thread and the check-in
+// (readable-text S7) - and what a page's chips name (GET /api/prose, POST /api/prose/resolve: readable-text S2), the Mail group's mails (GET /api/mail:
+// readable-text S8), the owner's answer in a thread and the check-in
 // that replies at once (replyNow), a directive, the first task, and the hand-edit card's take back / keep and its diff (regions.mjs
 // files those two under lanes; the Inbox's card is their caller). The world's needs by lane (laneNeeds, lanes.mjs worldOf) are written
 // here. server.mjs loads it with every module of the folder; the core and the other pages take its share through cx.use('inbox'). The
@@ -8,7 +9,9 @@
 // another route module.
 import fs from 'node:fs';
 import path from 'node:path';
-import { recordsFile, RecordError, homeOf as homeIdOf, laneNameIn, holdOnLane, holdWho, readEventsAsync, fold } from '../../lib/records.mjs';
+import { recordsFile, RecordError, homeOf as homeIdOf, laneNameIn, holdOnLane, holdWho, readEventsAsync, fold, idNum } from '../../lib/records.mjs';
+import { loadMail, listMail } from '../../lib/mail.mjs';
+import { heldEntry } from '../../lib/livestate.mjs';
 import { possibleAnswers } from '../../lib/qreconcile.mjs';
 import { messagesOf, seenOf, rulingOf, unanswered, pickOf, closingOf } from '../../lib/qthread.mjs';
 import { hbPath, STALE_MS } from '../../lib/runs.mjs';
@@ -21,7 +24,7 @@ import { newLaneAsync, LaneError } from '../../lib/lanenew.mjs';
 import { proposalOf } from '../../lib/adopt.mjs';
 import { readHoldAsync, holdItem, noticeMin } from '../../lib/holds.mjs';
 import { handEdits, takeBack, keepEdit, handEditDiff } from '../../lib/handedits.mjs';
-import { existsA, existsS } from '../../lib/fsnap.mjs';
+import { existsA, existsS, prime, readdirA } from '../../lib/fsnap.mjs';
 import { answererOf } from '../home.mjs';
 import { isNeed, needsYou } from '../terms.mjs';
 import { docKey } from '../docparts.mjs';
@@ -171,6 +174,18 @@ export default cx => {
   const listOf = (data, k, re) => { const v = data[k] ?? [];
     if (!Array.isArray(v) || v.length > 200 || v.some(x => typeof x !== 'string' || !re.test(x))) throw fail(400, `${k} must be a list of at most 200 ${k === 'grd' ? 'GRD ids' : 'paths'}`);
     return [...new Set(v)]; };
+  // readable-text S8 (DEC-b-391, Q-b-146 'inbox'): the Inbox's Mail group, read-only. The mails ride on no Inbox answer, their count does
+  // (mail_n); GET /api/mail lists them when the chip is pressed. The logs are the store's (server.mjs logsOf holds every records file);
+  // what no store holds is primed on fs.promises first, as loadStateAsync does. Newest first by creation (ids of two homes do not sort by time).
+  const MAIL_LIMIT = 50, MAIL_MAX = 500, MAIL_ID = /^MAIL-(?:[a-z][a-z0-9]{0,15}-)?\d+$/;
+  async function mailPrimed(p) {
+    const hs = (await readdirA(path.join(p.state, 'homes'))).filter(d => d.isDirectory()).map(d => path.join(p.state, 'homes', d.name));
+    await prime({ files: [recordsFile(p.state, 'mail'), path.join(p.state, 'relay.jsonl'), ...hs.flatMap(d => [path.join(d, 'mail.jsonl'), path.join(d, 'relay.jsonl'), path.join(d, 'seen.json')])].filter(x => !heldEntry(x)) });
+  }
+  const mailRows = async p => { await mailPrimed(p);
+    return listMail(p.state).map(m => ({ id: m.id, project: p.name, from: m.from, to: m.to, subject: m.subject, state: m.state, urgent: m.urgent, created: m.created, body: m.body, where: m.where })); };
+  // a mail log that does not fold costs the chip its count, not the Inbox its questions (GET /api/mail then answers the fold's error)
+  const mailCount = p => mailPrimed(p).then(() => Object.keys(loadMail(p.state)).length).catch(() => null);
   // INBOX-REPLIES: start the check-in that replies in a Q's thread now; a running one (or a pause) leaves it to the next tick
   async function replyNow(p) {
     if (pausedFiles(p).some(existsS)) return 'paused';
@@ -180,8 +195,15 @@ export default cx => {
   }
   return {
     routes: {
-      'GET /api/inbox': async ({ url }) => { const ps = pick(url, { all: true }), per = await Promise.all(ps.map(inbox)), items = per.flat();
-        return { items, needs_you: needsYou(items), stale_ms: STALE_MS }; },   // stale_ms: the Runs page's stale mark, for the Inbox's stall line
+      'GET /api/inbox': async ({ url }) => { const ps = pick(url, { all: true }), [per, ns] = await Promise.all([Promise.all(ps.map(inbox)), Promise.all(ps.map(mailCount))]), items = per.flat();
+        return { items, needs_you: needsYou(items), stale_ms: STALE_MS, mail_n: ns.includes(null) ? null : ns.reduce((a, b) => a + b, 0) }; },   // stale_ms: the Runs page's stale mark, for the Inbox's stall line
+      // the named mail (id: a MAIL chip followed) is listed past the limit, so the page can show it
+      'GET /api/mail': async ({ url }) => { const ps = pick(url, { all: true }), q = url.searchParams, limit = q.has('limit') ? Number(q.get('limit')) : MAIL_LIMIT, id = q.get('id');
+        if (!Number.isInteger(limit) || limit < 1 || limit > MAIL_MAX) throw fail(400, `limit must be a whole number from 1 to ${MAIL_MAX}`);
+        if (id !== null && !MAIL_ID.test(id)) throw fail(400, 'id must be a MAIL-n');
+        const all = (await Promise.all(ps.map(mailRows))).flat().sort((a, b) => String(b.created).localeCompare(String(a.created)) || idNum(b.id) - idNum(a.id)), mails = all.slice(0, limit);
+        const named = id && !mails.some(m => m.id === id) ? all.find(m => m.id === id) : null;
+        return { mails: named ? [...mails, named] : mails, n: all.length, limit, max: MAIL_MAX }; },
       'GET /api/prose': async ({ url }) => keysOf(one(url)),
       'POST /api/prose/resolve': async ({ data }) => resolve(cx.projectOf(data), listOf(data, 'paths', /^[^\0]{1,1000}$/), listOf(data, 'grd', /^GRD-(?:[a-z][a-z0-9]{0,15}-)?\d+$/)),
       'GET /api/handedit/diff': async ({ url }) => {   // RM-35: last written by Norn vs now, for the diff viewer

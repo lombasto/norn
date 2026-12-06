@@ -1,7 +1,8 @@
 // ui-pass S2 (RM-b-38 S2, FIND IT): the one go-to box's parser - typed text -> the page that holds that name, as
 // { tab, find, run, file, rm, dlv } (only the fields the jump needs). Pure: index.html gotoOpen sends the result through the jumps that
 // already exist (the id chip ridGo, the run feed feedGo, the DLV drawer openDlv, Code's &file=). null = nothing to open: blank text, or a
-// name no page shows (WVR, MAIL live in the CLI only), which the box shows as "not found: <text>".
+// name the box has no jump for (WVR lives in the CLI only; a MAIL opens in the Inbox from its chip, pages/inbox-acts.mjs mailGo, which
+// gotoOpen does not call - readable-text S8 NOTES), which the box shows as "not found: <text>".
 const ID = /^(RUN|Q|DEC|DIR|RM|DLV|WVR|MAIL)-((?:[a-z]+-)?\d+)$/i;
 // a file: a slash, or a name ending in one of the repo's file kinds
 const EXT = /\.(mjs|cjs|js|ts|json|jsonl|md|css|html|py|toml|ya?ml|txt|sh|ps1|cmd)$/i;
@@ -17,7 +18,7 @@ export function parseGoto(text) {
     if (k === 'DEC' || k === 'DIR') return { tab: 'records', find: id };
     if (k === 'RM') return { tab: 'roadmap', rm: id };
     if (k === 'DLV') return { dlv: id };
-    return null;   // WVR, MAIL: no page shows them
+    return null;   // WVR: no page shows it; MAIL: no jump of the box opens it (see the header)
   }
   if (/^L:/i.test(t)) return { tab: 'lanes', find: t.slice(2).trim() };
   const pr = /^(?:#|pr\s*#?)(\d+)$/i.exec(t); if (pr) return { tab: 'lanes', find: '#' + pr[1] };
