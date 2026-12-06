@@ -1,0 +1,51 @@
+/* The Dwarves page (DWARVES S4, 3.1-3.2): the crew cards, the box-score tables, the retired hall and the dossier's identity card. The art
+   is drawn at whole device px per art px, k1 = 1 / 2 / 3 device px by resolution as .dwarf-tile (base.css): sizes are written out per
+   resolution in --d1 (one device px), never a scale custom property (the palette lock reads each as a colour). At 390 px nothing scrolls
+   sideways: cards wrap, the tables stack each row into labelled lines, long names and lanes break. */
+/* the name chip is a link to the dossier (cells.mjs dwarfName): it reads as a name, underlined on hover or focus */
+a.aname{text-decoration:none}a.aname:hover,a.aname:focus-visible{text-decoration:underline}
+
+.dwcards{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,260px),1fr));gap:10px;margin:8px 0}
+.dwcard{display:flex;gap:10px;align-items:flex-start;padding:10px;border:1px solid var(--line);border-radius:6px;background:var(--panel);min-width:0}
+.dwcard-body{min-width:0;flex:1;overflow-wrap:anywhere}
+.dwnums{display:flex;flex-wrap:wrap;gap:2px 12px;margin-top:4px}
+/* a card's icon: the 16 px art at 2x (32 CSS px) */
+.dwarf-tile.dwbig{flex:none;margin:0;width:calc(32 * var(--d1));height:calc(32 * var(--d1))}
+@media (min-resolution:1.5dppx){.dwarf-tile.dwbig{width:calc(64 * var(--d1));height:calc(64 * var(--d1))}}
+@media (min-resolution:2.5dppx){.dwarf-tile.dwbig{width:calc(96 * var(--d1));height:calc(96 * var(--d1))}}
+
+/* the retired hall: the full figure at 2x under crossed tools at half strength (not greyscale: the face stays known) */
+.dwfig-s{position:relative;flex:none;display:block}
+.dwfig-s svg{display:block;width:calc(64 * var(--d1));height:calc(84 * var(--d1))}
+@media (min-resolution:1.5dppx){.dwfig-s svg{width:calc(128 * var(--d1));height:calc(168 * var(--d1))}}
+@media (min-resolution:2.5dppx){.dwfig-s svg{width:calc(192 * var(--d1));height:calc(252 * var(--d1))}}
+.dwfig-s::after{content:'';position:absolute;inset:0;opacity:.5;background:linear-gradient(45deg,transparent 45%,var(--line) 45% 55%,transparent 55%),linear-gradient(-45deg,transparent 45%,var(--line) 45% 55%,transparent 55%)}
+
+/* the box scores: a cell under its gate or not recorded is grey, a verdict is said in words and tinted */
+.dwbox{margin:6px 0 12px}.dwbox th{white-space:normal}.dwbox td{overflow-wrap:anywhere}
+.dwbox td.gate{color:var(--mute);background:var(--soft)}.dwbox td.better{color:var(--ok)}.dwbox td.worse{color:var(--bad)}
+.dwwords{max-width:72ch}
+
+/* the dossier: the figure at 4x beside the who block; the acts wrap */
+.dwid{display:flex;gap:14px;align-items:flex-start;flex-wrap:wrap;margin:8px 0}
+.dwfig{flex:none}.dwfig svg{display:block;width:calc(128 * var(--d1));height:calc(168 * var(--d1))}
+@media (min-resolution:1.5dppx){.dwfig svg{width:calc(256 * var(--d1));height:calc(336 * var(--d1))}}
+@media (min-resolution:2.5dppx){.dwfig svg{width:calc(384 * var(--d1));height:calc(504 * var(--d1))}}
+.dwwho{flex:1;min-width:0;overflow-wrap:anywhere}.dwwho>div{margin-bottom:4px}
+.dwwho .acts{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:6px}
+.dwact{display:inline-flex;flex-wrap:wrap;gap:4px;max-width:100%;min-width:0}.dwact select,.dwact input{max-width:100%;min-width:0}
+.dwplaces{display:flex;flex-wrap:wrap;gap:4px 14px;list-style:none;padding:0;margin:4px 0 8px}
+.dwcareer td{overflow-wrap:anywhere}
+
+/* a phone: the figure at 3x beside the name block; the tables stack, one labelled line per cell */
+@media (max-width:700px){
+  .dwid{flex-wrap:nowrap}
+  .dwfig svg{width:calc(96 * var(--d1));height:calc(126 * var(--d1))}
+  .dwbox,.dwbox tbody,.dwbox tr,.dwbox td,.dwcareer,.dwcareer tbody,.dwcareer tr,.dwcareer td{display:block;width:auto;min-width:0}
+  .dwbox thead,.dwcareer thead{display:none}
+  .dwbox tr,.dwcareer tr{border-bottom:1px solid var(--line);padding:6px 0}
+  .dwbox td,.dwcareer td{display:flex;justify-content:space-between;gap:8px;border:0;padding:2px 4px;white-space:normal}
+  .dwbox td[data-label]::before,.dwcareer td[data-label]::before{content:attr(data-label);color:var(--mute);flex:none}
+}
+@media (max-width:700px) and (min-resolution:1.5dppx){.dwfig svg{width:calc(192 * var(--d1));height:calc(252 * var(--d1))}}
+@media (max-width:700px) and (min-resolution:2.5dppx){.dwfig svg{width:calc(288 * var(--d1));height:calc(378 * var(--d1))}}

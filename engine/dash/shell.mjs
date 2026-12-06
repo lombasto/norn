@@ -24,7 +24,7 @@ const G = {
   more: svg('<circle cx="3" cy="8" r="1.5" fill="currentColor"/><circle cx="8" cy="8" r="1.5" fill="currentColor"/><circle cx="13" cy="8" r="1.5" fill="currentColor"/>'),
   // the More sheet's 9 by the same rule: Spend a bank card, Slop a bug, Tests a tick in a ring, Code the angle brackets, Context an
   // agent's head (what it is given), Records a clipboard, Ledger the two sync arrows, Docs an open book,
-  // Roadmap a timeline (past filled, now ringed, future hollow: another outline than the book)
+  // Roadmap a timeline (past filled, now ringed, future hollow: another outline than the book), Dwarves a pick-axe (the crew's tool)
   spend: svg('<rect x="1.5" y="3.5" width="13" height="9" rx="1.5" stroke="currentColor" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/><path d="M1.5 6.5h13" stroke="currentColor" stroke-width="2"/><path d="M4 10h3" stroke="currentColor" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>'),
   slop: svg('<ellipse cx="8" cy="9.8" rx="3.2" ry="4" stroke="currentColor" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/><circle cx="8" cy="4.2" r="1.7" fill="currentColor"/><path d="M8 6.5v7M4.8 8.5L2 7M4.8 10.5H1.8M5.2 12.6L2.6 14.5M11.2 8.5L14 7M11.2 10.5h3M10.8 12.6l2.6 1.9M7 2.8L6 1.3M9 2.8l1-1.5" stroke="currentColor" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>'),
   tests: svg('<circle cx="8" cy="8" r="6.3" stroke="currentColor" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/><path d="M5 8.3l2.1 2.1 4-4.3" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/>'),
@@ -33,11 +33,12 @@ const G = {
   records: svg('<rect x="2.8" y="2.8" width="10.4" height="11.7" rx="1" stroke="currentColor" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/><rect x="5.3" y="1.3" width="5.4" height="2.8" rx=".8" fill="currentColor"/><path d="M5.5 7.5h5M5.5 10h5M5.5 12.3h3" stroke="currentColor" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>'),
   ledger: svg('<path d="M2.3 7.5a5.7 5.7 0 0 1 10.4-2.8M13.7 8.5a5.7 5.7 0 0 1-10.4 2.8M13 1.8v3.3H9.7M3 14.2v-3.3h3.3" stroke="currentColor" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>'),
   docs: svg('<path d="M8 4C6.5 2.9 4 2.5 1.5 2.9v10.3c2.5-.4 5 0 6.5 1.1 1.5-1.1 4-1.5 6.5-1.1V2.9C12 2.5 9.5 2.9 8 4zM8 4v10.3" stroke="currentColor" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>'),
+  dwarves: svg('<path d="M2 5.5C4.5 2.5 11.5 2.5 14 5.5C11.5 4.3 4.5 4.3 2 5.5z" stroke="currentColor" stroke-width="1.4" fill="none" stroke-linejoin="round"/><path d="M8 4.5v10" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>'),
   roadmap: svg('<path d="M3.6 8h2M10.4 8h1.9" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/><circle cx="2.2" cy="8" r="1.7" fill="currentColor"/><circle cx="8" cy="8" r="2.4" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/><circle cx="8" cy="8" r="1" fill="currentColor"/><circle cx="13.6" cy="8" r="1.5" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/>'),
 };
 export const BAR = [['controller', 'Controller'], ['lanes', 'Lanes'], ['runs', 'Runs'], ['inbox', 'Inbox']];
 // the More sheet: [group heading, page ids]
-export const MORE = [['Health', ['spend', 'slop', 'tests', 'code', 'context']], ['History', ['records', 'ledger', 'docs']], ['Plan', ['roadmap']]];
+export const MORE = [['Health', ['spend', 'slop', 'tests', 'code', 'context']], ['History', ['records', 'ledger', 'docs', 'dwarves']], ['Plan', ['roadmap']]];
 /** the page the header's cog opens (over the page: index.html #setview) - the one page on neither the bar nor the More sheet */
 export const COG = 'settings';
 const HEALTH = MORE[0][1];
@@ -126,7 +127,7 @@ export function renderStatus(s, ctx = {}) {
 export const PAGE_KEYS = {
   lanes: ['records', 'runs', 'deliverables', 'derived', 'mail'], runs: ['runs', 'records', 'derived', 'mail'], inbox: ['records', 'runs', 'deliverables', 'derived', 'state'],
   controller: ['records', 'runs', 'state'], spend: ['records', 'runs', 'derived'], slop: ['derived'], tests: ['runs', 'derived'], code: ['derived'], context: ['derived'],
-  records: ['records'], ledger: ['derived'], docs: ['derived'], roadmap: ['records', 'runs', 'deliverables'],
+  records: ['records'], ledger: ['derived'], docs: ['derived'], dwarves: ['runs', 'records', 'deliverables'], roadmap: ['records', 'runs', 'deliverables'],
   settings: ['derived', 'state'], adopt: ['records', 'derived'],
 };
 /** a stream event -> its keys */

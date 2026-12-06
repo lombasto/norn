@@ -34,7 +34,7 @@ const answer = (o = {}) => ({ at: '2026-12-06T10:00:00Z',
   box: { labels: LABELS, dwarves: [grow('Brakdun Stonebeard', { id: 'brakdun' }), grow('Oddal Ironfist', { id: 'oddal', G: 3 })], configs: [grow('claude-opus-5-5/medium')], one_config: true, runs: 15 },
   dossier: null, ...o });
 const dossier = (o = {}) => ({ ...card('brakdun', 'Brakdun Stonebeard', { busy: { run: 'RUN-212', project: 'norn', lane: 'capacity-ux' }, pins: ['norn/capacity-ux'] }),
-  config: { role: 'implementer', model: 'claude-opus-5-5', effort: 'high' }, prev_look: true, lanes: ['norn/capacity-ux', 'norn/dwarves'],
+  config: { role: 'implementer', model: 'claude-opus-5-5', effort: 'high' }, prev_look: true, lanes: ['norn/capacity-ux', 'norn/dwarves'], layers: { hair: ['black', 'ginger'], headwear: ['none', 'crown'] },
   numbers: { runs: 12, landed: 5, usd7: 8.5, best: { label: 'TOK+', index: 131, n: 12 } },
   career: { places: [{ project: 'norn', lane: 'capacity-ux', n: 9 }, { project: 'solve', lane: 'gen', n: 3 }], n: 12,
     rows: Array.from({ length: 12 }, (_, i) => ({ id: `RUN-${300 - i}`, project: 'norn', lane: 'capacity-ux', stage: 'S1', outcome: i % 2 ? 'handoff' : 'done', usd: 1.25, landed: !(i % 3), at: `2026-12-0${(i % 5) + 1}T10:00:00Z` })) },
@@ -154,7 +154,7 @@ test('GET /api/dwarves: the crew (working / free, G), the box scores from runsta
     assert.deepEqual(by['vondrak-torchgrip'].busy, { run: 'RUN-2', project: 'kestrel', lane: 'render' }); assert.equal(by['harvald-marblekeg'].busy, null);
     assert.equal(by['harvald-marblekeg'].G, 1); assert.deepEqual(by['harvald-marblekeg'].look, look('harvald-marblekeg'));
     const h = r.data.box.dwarves.find(g => g.id === 'harvald-marblekeg');
-    assert.equal(h.group, 'Harvald Marblekeg'); assert.equal(h.stats.done.words, 'too few (1 of 10)'); assert.equal(h.stats.done.shown, false);
+    assert.equal(h.group, 'Harvald Marblekeg'); assert.equal(h.stats.done.words, 'no crew runs', 'its one run is the only one: nothing to compare it with'); assert.equal(h.stats.done.shown, false);
     assert.equal(h.stats.err.words, 'not recorded', 'no run of it has a diff or slop: not recorded, never 0');
     assert.ok(r.data.box.configs.length >= 1); assert.deepEqual(r.data.box.labels.map(l => l[0]), ['done', 'handoff', 'err', 'scope', 'red', 'tokens', 'usd']);
     assert.equal(r.data.dossier, null);
@@ -187,14 +187,13 @@ test('the acts: Pin / Look / Retire / Recall each write crew events + a DEC by t
     assert.equal(ret.status, 200); assert.equal(st().state, 'retired'); assert.deepEqual(st().pins, []);
     const back = await f.post('/api/dwarves/undo', { project: 'kestrel', dec: ret.data.dec });
     assert.equal(back.status, 200, JSON.stringify(back.data)); assert.equal(st().state, 'active'); assert.deepEqual(st().pins, ['kestrel/gen']);
-    // look: re-roll, pick one layer, back; the undo of a re-roll is the look before it
-    const before = st().look.config;
+    // look: re-roll, pick one layer, its undo (the look before the pick), then Back (the look before the current one: the pick again)
     const rr = await f.post('/api/dwarves/act', { project: 'kestrel', id: 'harvald-marblekeg', do: 'reroll' });
     assert.equal(rr.status, 200); assert.equal(st().look.roll, 1); assert.deepEqual(st().look.config, rollLook('harvald-marblekeg', 1));
     const pk = await f.post('/api/dwarves/act', { project: 'kestrel', id: 'harvald-marblekeg', do: 'pick', pick: 'headwear=crown' });
     assert.equal(pk.status, 200); assert.equal(st().look.config.headwear, 'crown');
     await f.post('/api/dwarves/undo', { project: 'kestrel', dec: pk.data.dec }); assert.deepEqual(st().look.config, rollLook('harvald-marblekeg', 1));
-    await f.post('/api/dwarves/act', { project: 'kestrel', id: 'harvald-marblekeg', do: 'back' }); assert.deepEqual(st().look.config, before);
+    await f.post('/api/dwarves/act', { project: 'kestrel', id: 'harvald-marblekeg', do: 'back' }); assert.equal(st().look.config.headwear, 'crown');
     assert.equal((await f.post('/api/dwarves/act', { project: 'kestrel', id: 'harvald-marblekeg', do: 'pick', pick: 'headwear=tophat' })).status, 409);
     assert.equal((await f.post('/api/dwarves/act', { project: 'kestrel', id: 'nobody', do: 'recall' })).status, 409);
     assert.equal((await f.post('/api/dwarves/undo', { project: 'kestrel', dec: 'DEC-1' })).status, 409, 'a DEC with no crew act has nothing to undo');

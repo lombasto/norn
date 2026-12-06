@@ -15,6 +15,7 @@
 <link rel="stylesheet" href="/css/spend.css">
 <link rel="stylesheet" href="/css/slop.css">
 <link rel="stylesheet" href="/css/tests.css">
+<link rel="stylesheet" href="/css/dwarves.css">
 <link rel="stylesheet" href="/css/code.css">
 <link rel="stylesheet" href="/norn/norn.css">
 </head>
@@ -81,6 +82,7 @@ import { acts as inboxActs, answerPaint, liveTick, pickClick, pickKey, pickKeep,
 import { acts as ledgerActs } from '/pages/ledger-acts.mjs';
 import { acts as spendActs } from '/pages/spend-acts.mjs';
 import { acts as slopActs } from '/pages/slop-acts.mjs';
+import { acts as dwarfActs, dwarfOpen } from '/pages/dwarves-acts.mjs';
 import { createFeed } from '/pages/runs-feed.mjs';
 import { codeView, codeHead } from '/testparts.mjs';
 import { historyView, commitView, blameView } from '/srchistory.mjs';
@@ -112,7 +114,7 @@ const sanitize = h => DOMPurify.sanitize(h, { ADD_ATTR: ['target'] }); // docs m
 const $ = s => document.querySelector(s), qs = new URLSearchParams(location.search);
 const S = { tab: routeTab(qs.get('tab')), run: qs.get('run') || null, homeFilter: HOME_FILTERS.some(x => x[0] === qs.get('filter')) ? qs.get('filter') : 'all', homeOpen: new Set(), projects: [], adoptAdd: false, adoptScan: null, adoptAsk: null, adoptEdits: {}, drafts: new Map(), adoptForm: null, project: qs.get('project') || null, laneType: laneTypeQs(qs.get('type')), laneShow: laneShowQs(qs.get('show')), laneOpen: new Set(), runsView: runsViewOf(qs), archiving: new Set(), laneRefused: {}, laneUndo: null, laneDetail: null, laneDet: null, laneFile: null, br: { states: new Set(), where: 'all', lane: '' }, brUndo: null, ledgerN: 100, proseOpen: new Set(), dupAsk: null, doc: qs.get('doc') || null, docLine: Number(qs.get('line')) || null, docFind: qs.get('find') || null, docPop: null, docHover: null, docSrc: false, docScroll: !!qs.get('line'), docShow: docShowQs(qs.get('show')), pause: null, ov: null, pauseOpen: false, half: null, at: null, needs: 0, setCat: qs.get('setcat'), setQ: qs.get('setq') || '', setLevel: (() => { try { return localStorage.getItem('meta-setlevel') || 'basic'; } catch { return 'basic'; } })(), setVersion: null, setDirty: 0, syncOut: {},
   quiet: false,
-  case: qs.get('case') || null, codeFile: qs.get('file') || null, testsSort: null, testsQ: '', codeSort: null, codeFolder: null, codeReading: null,
+  case: qs.get('case') || null, codeFile: qs.get('file') || null, dwarf: qs.get('dwarf') || null, testsSort: null, testsQ: '', codeSort: null, codeFolder: null, codeReading: null,
   sub: qs.get('sub'), finding: qs.get('finding'), findScroll: !!qs.get('finding'), slopKind: qs.get('kind') === 'ready' ? 'ready' : null, subLimit: null, parts: {}, partsBusy: {},
   wk: { open: false, active: 0, query: '', at: 0 },   // header-agents S5: the Workers box's list (open, its active option, the typed letters)
   rm: parseRmHash(location.hash), rmJump: /^#(w+-)?rm-/.test(location.hash) };   // META-ROADMAP S2: the Roadmap filters; the scope / a deep link live in the hash
@@ -250,12 +252,12 @@ async function partsFetch(tab, d) {
   } catch (e) { err(`${tab}: a part failed: ${e.message}`); } finally { if (S.partsBusy[tab] === key) S.partsBusy[tab] = null; }
 }
 // META-UX-BUILD S2: the chosen sub-view lives in the URL (&sub=): a tap pushes it, Back / a reload / a shared link land on it
-const tabUrl = () => `?project=${encodeURIComponent(S.project)}&tab=${S.tab}${S.tab === 'runs' && S.run ? '&run=' + encodeURIComponent(S.run) : ''}${S.sub ? '&sub=' + encodeURIComponent(S.sub) : ''}${S.tab === 'lanes' ? '&show=' + [...S.laneShow].join(',') + (S.laneType ? '&type=' + encodeURIComponent(S.laneType) : '') : ''}${S.tab === 'runs' ? runsViewQs(S.runsView) : ''}${S.tab === 'slop' && S.finding ? '&finding=' + encodeURIComponent(S.finding) : ''}${S.tab === 'slop' && S.slopKind ? '&kind=ready' : ''}${S.tab === 'docs' && S.sub === 'rules' && S.docShow !== 'all' ? '&show=' + S.docShow : ''}${S.tab === 'docs' && S.doc ? `&doc=${encodeURIComponent(S.doc)}${S.docLine ? '&line=' + S.docLine : ''}${S.docFind ? '&find=' + encodeURIComponent(S.docFind) : ''}` : ''}${S.tab === 'tests' && S.case ? '&case=' + encodeURIComponent(S.case) : ''}${S.tab === 'code' && S.codeFile ? '&file=' + encodeURIComponent(S.codeFile) : ''}${placeQs(S.tab, S.place)}`;
+const tabUrl = () => `?project=${encodeURIComponent(S.project)}&tab=${S.tab}${S.tab === 'runs' && S.run ? '&run=' + encodeURIComponent(S.run) : ''}${S.sub ? '&sub=' + encodeURIComponent(S.sub) : ''}${S.tab === 'lanes' ? '&show=' + [...S.laneShow].join(',') + (S.laneType ? '&type=' + encodeURIComponent(S.laneType) : '') : ''}${S.tab === 'runs' ? runsViewQs(S.runsView) : ''}${S.tab === 'slop' && S.finding ? '&finding=' + encodeURIComponent(S.finding) : ''}${S.tab === 'slop' && S.slopKind ? '&kind=ready' : ''}${S.tab === 'docs' && S.sub === 'rules' && S.docShow !== 'all' ? '&show=' + S.docShow : ''}${S.tab === 'docs' && S.doc ? `&doc=${encodeURIComponent(S.doc)}${S.docLine ? '&line=' + S.docLine : ''}${S.docFind ? '&find=' + encodeURIComponent(S.docFind) : ''}` : ''}${S.tab === 'tests' && S.case ? '&case=' + encodeURIComponent(S.case) : ''}${S.tab === 'code' && S.codeFile ? '&file=' + encodeURIComponent(S.codeFile) : ''}${S.tab === 'dwarves' && S.dwarf ? '&dwarf=' + encodeURIComponent(S.dwarf) : ''}${placeQs(S.tab, S.place)}`;
 /** the page state from the URL (Back / Forward, Settings' Close) */
 function fromUrl() {
   const q = new URLSearchParams(location.search), t = routeTab(q.get('tab'));
   if (q.get('project') !== S.project) return;
-  S.tab = t; S.run = t === 'runs' ? q.get('run') : null; S.sub = q.get('sub'); S.finding = q.get('finding'); S.findScroll = !!S.finding; S.slopKind = q.get('kind') === 'ready' ? 'ready' : null; S.subLimit = null; S.batch = null; S.fixall = null; S.doc = q.get('doc') || null; S.docLine = Number(q.get('line')) || null; S.docFind = q.get('find') || null; S.docShow = docShowQs(q.get('show')); S.laneShow = laneShowQs(q.get('show')); S.laneType = laneTypeQs(q.get('type')); S.runsView = runsViewOf(q); S.case = q.get('case') || null; S.codeFile = q.get('file') || null; placeSet(placeOf(t, q)); render();
+  S.tab = t; S.run = t === 'runs' ? q.get('run') : null; S.sub = q.get('sub'); S.finding = q.get('finding'); S.findScroll = !!S.finding; S.slopKind = q.get('kind') === 'ready' ? 'ready' : null; S.subLimit = null; S.batch = null; S.fixall = null; S.doc = q.get('doc') || null; S.docLine = Number(q.get('line')) || null; S.docFind = q.get('find') || null; S.docShow = docShowQs(q.get('show')); S.laneShow = laneShowQs(q.get('show')); S.laneType = laneTypeQs(q.get('type')); S.runsView = runsViewOf(q); S.case = q.get('case') || null; S.codeFile = q.get('file') || null; S.dwarf = q.get('dwarf') || null; placeSet(placeOf(t, q)); render();
 }
 addEventListener('popstate', fromUrl);
 // doc-findings-view S3: hovering or tabbing into a finding (the side list, a marker's popover) lights its lines in the open file; leaving it
@@ -287,7 +289,7 @@ async function render(force = false, why = []) {
     // overtook (a click while a slow fetch was out) never paints
     const seq = S.renderSeq = (S.renderSeq || 0) + 1, memo = new Map(), g = u => { if (!memo.has(u)) memo.set(u, shared(u)); return memo.get(u); };
     const tab = S.project ? S.tab : 'adopt';
-    const want = loadTab(tab, S.project, g, { doc: S.doc, docLine: S.docLine, docSrc: S.docSrc, wide: !matchMedia('(max-width:700px)').matches, runsWindow: S.runsView.window, ledgerN: S.ledgerN, adoptAdd: S.adoptAdd, adoptScan: S.adoptScan, projects: S.projects, parts: S.parts, sub: S.sub, finding: tab === 'slop' ? S.finding : null, kind: S.slopKind, limit: S.subLimit, batch: S.batch, fixall: tab === 'slop' ? S.fixall : null, case: S.case, file: S.codeFile, sort: tab === 'tests' ? S.testsSort : tab === 'code' ? S.codeSort : null, q: S.testsQ, folder: S.codeFolder, reading: S.codeReading, laneShow: S.laneShow, place: S.place });
+    const want = loadTab(tab, S.project, g, { doc: S.doc, docLine: S.docLine, docSrc: S.docSrc, wide: !matchMedia('(max-width:700px)').matches, runsWindow: S.runsView.window, ledgerN: S.ledgerN, adoptAdd: S.adoptAdd, adoptScan: S.adoptScan, projects: S.projects, parts: S.parts, sub: S.sub, finding: tab === 'slop' ? S.finding : null, kind: S.slopKind, limit: S.subLimit, batch: S.batch, fixall: tab === 'slop' ? S.fixall : null, case: S.case, file: S.codeFile, dwarf: S.dwarf, sort: tab === 'tests' ? S.testsSort : tab === 'code' ? S.codeSort : null, q: S.testsQ, folder: S.codeFolder, reading: S.codeReading, laneShow: S.laneShow, place: S.place });
     // NORN-UI-NAV: the bar paints first, the strip (GET /api/strip) beside the page's own fetch, never in front of it
     document.body.dataset.tab = S.tab; $('#setview').hidden = S.tab !== 'settings'; paintNav(); if (!S.ov) paintStrip();   // Settings opens over the page (#setview)
     step('render:header'); header(g).catch(e => err('Status failed: ' + e.message)); guardHeader();
@@ -635,7 +637,7 @@ const tcActs = { 'tests-case': b => tcGo('case', b.dataset.id), 'tests-case-clos
 document.addEventListener('change', e => { if (e.target.matches?.('#tests-q')) tcList('testsQ', e.target.value.trim()); else if (e.target.matches?.('#code-folder')) tcList('codeFolder', e.target.value || null); });
 document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches?.('#main tr[data-act=tests-case], #main tr[data-act=code-file]')) { e.preventDefault(); ACTS[e.target.dataset.act](e.target, C); }
   if (e.key === 'Escape' && !e.defaultPrevented) { if (S.tab === 'tests' && S.case) tcGo('case', null); else if (S.tab === 'code' && S.codeFile) tcGo('codeFile', null); } });
-const ACTS = { ...laneActs, ...runActs, ...contextActs, ...spendActs, ...slopActs, ...inboxActs, ...ledgerActs, ...tcActs, 'reload-keep': reloadKeep, 'reach-check': () => reachCheck() };
+const ACTS = { ...laneActs, ...runActs, ...contextActs, ...spendActs, ...slopActs, ...inboxActs, ...ledgerActs, ...dwarfActs, ...tcActs, 'reload-keep': reloadKeep, 'reach-check': () => reachCheck() };
 const C = { S, render: () => render(), get, post, $, go: g => goTo(g), act, err, draftDrop, tabUrl, lanesRepaint, runsRepaint, feedGo: (p, r) => feedGo(p, r), openStream: () => openStream(), openSrc: (f, l) => openSrc(f, l), sanitize };
 // ---- roadmap edit drawer (META-ROADMAP S3): a row's / theme's "..." or + Add opens it; each action = one POST /api/roadmap/<op>
 // (the page token, one record by dashboard). The reply's tree repaints the tab and the drawer at once; every other tab gets the
@@ -787,6 +789,8 @@ const feedGo = (project, run) => { if (project && S.project !== 'all' && project
 document.addEventListener('keydown', e => {
   const fd = e.target.closest?.('[data-feed]'); if (fd && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); feedGo(fd.dataset.project, fd.dataset.feed); } });
 document.addEventListener('click', e => {
+  // DWARVES S4: a dwarf's name (cells.mjs dwarfName, a link) opens its dossier in the page; a modified click opens the link as links do
+  const dw = e.target.closest('a[data-dwarf]'); if (dw && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.button === 0) { e.preventDefault(); dwarfOpen(C, dw.dataset.dwarf); return; }
   const ab = e.target.closest('[data-act]'), af = ab && ACTS[ab.dataset.act]; if (af) { af(ab, C); return; }
   const fd = e.target.closest('[data-feed]');
   if (fd && !e.target.closest('button,a,input,.lcard')) { feedGo(fd.dataset.project, fd.dataset.feed); return; }
@@ -837,7 +841,7 @@ document.addEventListener('click', e => {
   if (d.act === 'tests-impact-lane') { const v = $('#tests-impact-lane')?.value; S.batch = v ? 'lane:' + v : null; S.subLimit = null; render(); return; }
   if (d.act === 'sub-more') { S.subLimit = (S.subLimit || S.last?.limit || 40) + 40; render(); return; }
   if (d.tab && routeTab(d.tab) === 'settings') { if (S.tab === 'settings' && b.id === 'tab-settings') settingsClose(); else settingsOpen(); return; }   // the cog toggles
-  if (d.tab) { if (S.moreOpen) moreShow(false, false); S.run = null; S.sub = null; S.finding = null; S.slopKind = null; S.subLimit = null; S.batch = null; S.fixall = null; S.doc = null; S.docLine = null; S.docFind = null; S.case = null; S.codeFile = null; S.adoptAdd = false; S.adoptScan = null; S.adoptAsk = null; S.tab = routeTab(d.tab); history.pushState(null, '', S.tab === 'roadmap' ? rmUrl() : `?project=${encodeURIComponent(S.project)}&tab=${S.tab}`); render(); return; }
+  if (d.tab) { if (S.moreOpen) moreShow(false, false); S.run = null; S.sub = null; S.finding = null; S.slopKind = null; S.subLimit = null; S.batch = null; S.fixall = null; S.doc = null; S.docLine = null; S.docFind = null; S.case = null; S.codeFile = null; S.dwarf = null; S.adoptAdd = false; S.adoptScan = null; S.adoptAsk = null; S.tab = routeTab(d.tab); history.pushState(null, '', S.tab === 'roadmap' ? rmUrl() : `?project=${encodeURIComponent(S.project)}&tab=${S.tab}`); render(); return; }
   // META-UX-BUILD S3: Docs - a tap opens the file (pushed: Back returns to the list), Back on the reader, Rendered / Source
   if (d.docfile) { S.doc = d.docfile; S.docLine = null; S.docFind = null; history.pushState(null, '', tabUrl()); render(); return; }
   // doc-findings-view S3: a finding's name pins it (a second tap unpins), a pin is in the URL (&find=, pushed: Back removes it); a place
