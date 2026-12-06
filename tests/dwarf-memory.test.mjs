@@ -13,7 +13,7 @@ import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { crewState, actPlan, stagePlan, undoPlan, withCrew } from '../engine/lib/crew.mjs';
-import { lessonAdd, memoryBlock, withMemory, landedLessons, MEMORY_CAP, LESSON_MAX } from '../engine/lib/lessons.mjs';
+import { lessonAdd, memoryBlock, withMemory, landedLessons, sinceLesson, sinceWords, FAULT_KINDS, MEMORY_CAP, LESSON_MAX } from '../engine/lib/lessons.mjs';
 import { memoryOf, memoryEnv } from '../engine/lib/launchpolicy.mjs';
 import claude from '../engine/lib/harness/claude.mjs';
 import { startRun, stopRun } from '../engine/lib/runs.mjs';
@@ -112,6 +112,43 @@ test('reject keeps the why; the owner overrides a ruling (accept a rejected less
   assert.deepEqual(D(evs).memory.counts, { accepted: 1, rejected: 1, docs: 0, archived: 0, pending: 0 });
 });
 
+// S5b: Edit on the Memory view - the owner changes the text, the where or the fault kind of a pending or loaded lesson (not its state)
+const edit = (evs, n, o, dec = null) => step(evs, actPlan(crewState(evs), 'brakdun', 'lesson', { lesson: { verb: 'edit', n, ...o } }), 'dashboard', dec);
+test('Edit: the text, where and fault kind of a pending or loaded lesson change, its ruling stays; the next block reads the new text; Undo puts the old back', () => {
+  let evs = add(hired(), 'run tests one by one', 'lane:norn/dwarves');
+  evs = edit(evs, 1, { text: 'run one test file with norn tests run', where: 'project:norn', fault: 'scope' });
+  assert.deepEqual([lesson(evs, 1).text, lesson(evs, 1).where, lesson(evs, 1).fault, lesson(evs, 1).state], ['run one test file with norn tests run', 'project:norn', 'scope', 'pending'], 'a pending one stays pending');
+  evs = rule(evs, 'accept', 1);
+  const at = lesson(evs, 1).at;
+  evs = edit(evs, 1, { text: 'run one test file with norn tests run, never node --test' }, 'DEC-9');
+  assert.equal(lesson(evs, 1).state, 'accepted'); assert.equal(lesson(evs, 1).at, at, 'an edit is no ruling: the accept time stays'); assert.ok(lesson(evs, 1).edited);
+  assert.ok(memoryBlock(D(evs), HERE_RUN).includes('never node --test'), 'the next start reads the new text');
+  evs = step(evs, undoPlan(crewState(evs), evs, 'DEC-9'), 'dashboard');
+  assert.equal(lesson(evs, 1).text, 'run one test file with norn tests run', 'Undo: the old text back'); assert.equal(lesson(evs, 1).fault, 'scope');
+  evs = edit(evs, 1, { fault: '' });
+  assert.equal(lesson(evs, 1).fault, null, 'an empty fault kind unties it');
+  const plan = actPlan(crewState(evs), 'brakdun', 'lesson', { lesson: { verb: 'edit', n: 1, where: 'any' } });
+  assert.match(plan.what, /^edit Brakdun Stonebeard's lesson brakdun#1/); assert.match(plan.what, /where project:norn -> any/);
+  for (const [o, why] of [[{ text: 'x'.repeat(201) }, /200/], [{ text: 'a\nb' }, /one line/], [{ where: 'lane:norn' }, /where/], [{ fault: 'typo' }, /fault kind/], [{ text: lesson(evs, 1).text }, /nothing to change/]])
+    assert.throws(() => edit(evs, 1, o), why);
+  evs = rule(evs, 'drop', 1);
+  assert.throws(() => edit(evs, 1, { text: 'new' }), /dropped; edit needs pending \| accepted \| promoted/, 'only a pending or loaded lesson is edited');
+});
+
+// S5b: "since this lesson: <n> repeats in <m> runs" (DWARVES 1.4) - a lesson tied to a fault kind against the dwarf's runs after its accept
+test('since this lesson: the dwarf\'s runs started after the accept that recorded the fault, and how many hit it; no fault kind = no line', () => {
+  assert.deepEqual(Object.keys(FAULT_KINDS), ['scope', 'red', 'slop', 'question']);
+  const l = { n: 1, fault: 'scope', at: '2026-12-02T00:00:00Z', state: 'accepted' };
+  const row = (at, o) => ({ at, refusals: 0, reds: 0, slop: { block: 0, warn: 0 }, questions: 0, ...o });
+  const rows = [row('2026-12-01T00:00:00Z', { refusals: 4 }), row('2026-12-02T10:00:00Z', { refusals: 2 }), row('2026-12-03T10:00:00Z'), row('2026-12-04T10:00:00Z', { refusals: null })];
+  assert.deepEqual(sinceLesson(l, rows), { fault: 'scope', repeats: 1, runs: 2 }, 'before the accept left out; a run that did not record it left out (never 0)');
+  assert.equal(sinceWords(sinceLesson(l, rows)), 'since this lesson: 1 repeat in 2 runs');
+  assert.equal(sinceWords({ fault: 'scope', repeats: 0, runs: 9 }), 'since this lesson: 0 repeats in 9 runs');
+  assert.deepEqual(sinceLesson({ ...l, fault: 'slop' }, [row('2026-12-03T00:00:00Z', { slop: { block: 1, warn: 0 } }), row('2026-12-03T01:00:00Z', { slop: null })]), { fault: 'slop', repeats: 1, runs: 1 });
+  assert.equal(sinceLesson({ ...l, fault: null }, rows), null, 'no fault kind: no line');
+  assert.equal(sinceLesson({ ...l, at: null, state: 'pending' }, rows), null, 'not accepted yet: no line');
+});
+
 test('the 13th accepted lesson archives the oldest: kept, not loaded, restorable', () => {
   let evs = hired();
   for (let i = 1; i <= MEMORY_CAP + 1; i++) evs = add(evs, `lesson ${i}`);
@@ -180,7 +217,7 @@ function sandbox() {
   return { t, state, locks, id, run, dwarf: () => crewState(fs.readFileSync(crewFile(state), 'utf8').trim().split('\n').map(l => JSON.parse(l))).dwarves[id] };
 }
 
-test('norn dwarf lesson: a worker proposes (pending), the check-in lists and accepts (a DEC); the next start of that dwarf reads it', async () => {
+test('norn dwarf lesson: a worker proposes (pending), the check-in lists and accepts (a DEC) with policy.crew.memory off; the next start of that dwarf reads it only once it is on', async () => {
   const s = sandbox();
   const p = norn(['dwarf', 'lesson', 'run the syntax check before the tests', '--where', 'lane'], { META_RUN_ID: s.run, META_STATE: s.state });
   assert.equal(p.code, 0, p.err); assert.match(p.out, new RegExp(`${s.id}#1 pending`));
@@ -201,13 +238,30 @@ test('norn dwarf lesson: a worker proposes (pending), the check-in lists and acc
   record(s.state, { kind: 'run', ev: 'end', id: s.run, by: 'launcher', data: { exit: 0, outcome: 'done' } });
   const budget_file = path.join(s.t, 'budget.json'), brief = path.join(s.t, 'brief.md'), wt = path.join(s.t, 'wt');
   fs.writeFileSync(budget_file, JSON.stringify({ max_claude_workers: 8 })); fs.writeFileSync(brief, 'mode: done\n'); fs.mkdirSync(wt);
-  const r = startRun({ state: s.state, locksDir: s.locks, executor: 'fake', lane: 'demo', worktree: wt, notes: path.join(s.t, 'NOTES.md'), hbMs: 150, staleMs: 3000,
-    policy: { auto_resume_max: 0 }, tick: null, brief, budget: { max_claude_workers: 8 }, budget_file });
+  // S5b: policy.crew.memory (default off) holds the load: the accepted lesson is not in the spec until the project turns it on
+  const pf = path.join(s.t, 'project.json'), proj = memory => fs.writeFileSync(pf, JSON.stringify({ schema: 1, name: 'demo', title: 'Demo', root: s.t.replace(/\\/g, '/'), policy: { crew: { memory } } }));
+  const start = ctx_from => startRun({ state: s.state, locksDir: s.locks, executor: 'fake', lane: 'demo', worktree: wt, notes: path.join(s.t, 'NOTES.md'), hbMs: 150, staleMs: 3000,
+    policy: { auto_resume_max: 0 }, tick: null, brief, budget: { max_claude_workers: 8 }, budget_file, ctx_from });
+  const specOf = r => JSON.parse(fs.readFileSync(path.join(s.state, 'runs', `${r.run}.spec.json`), 'utf8'));
+  const stop = r => stopRun({ state: s.state, locksDir: s.locks, run: r.run, by: 'owner', intent: { kind: 'withdrawn' }, why: 'test over' });
+  proj(false);
+  for (const ctx_from of [undefined, pf]) {   // no project file, and one that says off
+    const r = start(ctx_from);
+    try {
+      const d = loadState(s.state).items[r.run].data;
+      assert.equal(d.dwarf, s.id, 'the dwarf that last worked the lane');
+      assert.doesNotMatch(specOf(r).promptText ?? '', /Your memory/, 'switch off: no block in the spec');
+      assert.deepEqual(d.dwarf_memory, { on: false }, 'the start says the switch held the load');
+    } finally { stop(r); }
+  }
+  proj(true);
+  const r = start(pf);
   try {
-    assert.equal(loadState(s.state).items[r.run].data.dwarf, s.id, 'the dwarf that last worked the lane');
-    const spec = JSON.parse(fs.readFileSync(path.join(s.state, 'runs', `${r.run}.spec.json`), 'utf8'));
-    assert.match(spec.promptText, /^Your memory/); assert.ok(spec.promptText.includes('run the syntax check before the tests'));
-  } finally { stopRun({ state: s.state, locksDir: s.locks, run: r.run, by: 'owner', intent: { kind: 'withdrawn' }, why: 'test over' }); }
+    const spec = specOf(r), d = loadState(s.state).items[r.run].data;
+    assert.equal(d.dwarf, s.id);
+    assert.match(spec.promptText, /^Your memory/); assert.ok(spec.promptText.includes('run the syntax check before the tests'), 'switch on: the accepted lesson is loaded');
+    assert.deepEqual(d.dwarf_memory, { on: true, lessons: 1, chars: memoryBlock(s.dwarf(), { project: 'demo', lane: 'demo' }).length });
+  } finally { stop(r); }
 });
 
 test('norn crew fork / reset / restore: each a DEC; the fork carries the copied lessons', () => {
