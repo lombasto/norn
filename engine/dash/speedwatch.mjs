@@ -79,7 +79,7 @@ export function decayOf(rows, { budgets: B = BUDGETS, time = true } = {}) {
     for (const [k, unit] of [['starts', 'n'], ['log_reads', 'n'], ['kb', 'KB'], ...(time ? [['median_ms', 'ms']] : [])]) {
       const l = budgetOf(B, x.route, k === 'median_ms' ? 'p95_ms' : k), b = base(k), grow = Math.round(b * (1 + D.pct / 100) * 10) / 10, u = unit === 'n' ? '' : ` ${unit}`;
       if (l !== undefined && x[k] > l && b <= l) hits.push({ value: x[k], limit: l, unit, why: `${x.route} ${k} ${x[k]}${u} over its budget ${l}${u} (its ${D.days}-day median ${b}${u} was within)` });
-      else if (unit !== 'n' && b > 0 && x[k] > grow) hits.push({ value: x[k], limit: grow, unit, why: `${x.route} ${k === 'kb' ? 'KB' : 'median'} ${x[k]}${u}, ${D.pct} % over its ${D.days}-day median ${b}${u}` });
+      else if (unit !== 'n' && b > 0 && x[k] > grow) hits.push({ value: x[k], limit: grow, unit, why: `${x.route} ${k === 'kb' ? 'KB' : 'median'} ${x[k]}${u}, more than ${D.pct} % over its ${D.days}-day median ${b}${u}` });
     }
     if (hits.length) out.push({ route: x.route, run, ...hits[0], why: hits.map(h => h.why).join('; ') });   // one breach a route: the first rule over names its value
   }
