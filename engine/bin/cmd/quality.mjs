@@ -273,10 +273,11 @@ function proposeStart({ w, flags, env, out }, id) {
   if (!row) throw new RunError(`no register row ${id} in ${fwd(registerFile(project.project_dir))}${reg ? '' : ': draft the register first (norn register draft)'}`);
   refuseHeld(state, PROPOSE_STAGE, `proposal of ${id}`);
   const root = sideRoot(project, sourceFiles(reg, { repo: [row.source] }).repo.length ? 'repo' : 'project'), file = path.join(root, row.source), input = proposalInput(row, file, readText(file));
-  // the breaks a record can speak for: a hook guarantor's scope refusals, a slop guarantor's stored findings; any other row: not measured (null)
-  const g = row.guarantor, ids = g?.ids || [], since = Date.now() - 30 * DAY;
-  const breaks = g?.kind === 'hook' ? refusals(state, { since }).filter(x => ids.includes(x.rule)).map(x => ({ run: x.run, at: x.at, tool: x.tool, target: x.target, watch: !!x.watch }))
-    : g?.kind === 'slop' ? slopBreaks(slopChecks(state), ids, since) : null;
+  // the breaks a record can speak for (homes.mjs joinBreaks): a hook guarantor's scope refusals, a slop guarantor's stored findings; a row
+  // with no guarantor id, or one of another kind: not measured (null), never "none recorded"
+  const g = row.guarantor, ids = g?.ids || [], since = Date.now() - 30 * DAY, kindOf = ids.length ? g.kind : null;
+  const breaks = kindOf === 'hook' ? refusals(state, { since }).filter(x => ids.includes(x.rule)).map(x => ({ run: x.run, at: x.at, tool: x.tool, target: x.target, watch: !!x.watch }))
+    : kindOf === 'slop' ? slopBreaks(slopChecks(state), ids, since) : null;
   const floor = floorOf(budgetOf(flags, env)), kind = guarantorKind(row.text);
   const text = guarantorBrief({ project: project.name, row: input.row, places: input.places, breaks, root: project.root, floor });
   const brief = path.join(fixerDir(state), `G-${id.replace(/[^\w-]/g, '_')}-${stampNow()}.brief.md`);
