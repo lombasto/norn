@@ -1,6 +1,6 @@
 // The Records and Ledger pages (UI redesign 2026-11-20). Records: the directives and decisions in one table each, toggled by the
-// filter-chip row (Directives / Decisions) and filtered by state, age and lane; each row (GET /api/records: the title, the weight's
-// counts) shows how much the record matters now (lib/recordweight.mjs: cited where, edits, conflicts, how long it stood, recorded
+// filter-chip row (Directives / Decisions) and filtered by state, age and lane; each row (GET /api/records: one page of the view, the
+// newest or most cited first, and every count the page shows; the title, the weight's counts) shows how much the record matters now (lib/recordweight.mjs: cited where, edits, conflicts, how long it stood, recorded
 // violations) and opens its drawer (GET /api/record: the record whole, the runs, lanes and records that cite it, its history,
 // Revoke / Overrule). Ledger: the project's ledger lines, newest first, a chip per kind, with the Homes / Claims blocks of a synced project. Every text goes through the one prose renderer (prose.mjs).
 import { renderProse, idChip, proseLine, pageProse } from '../prose.mjs';
@@ -15,13 +15,18 @@ export const decMark = r => (r.data?.made_under?.below_floor ? ` <span class="ch
 export const REC_KINDS = [['directive', 'Directives'], ['decision', 'Decisions']];
 export const REC_STATES = [['force', 'In force'], ['ended', 'Ended']];
 export const REC_AGES = [['', 'any age'], ['7', 'under 7 d'], ['30', '7-30 d'], ['old', 'over 30 d']];
-export const recView = { kinds: new Set(['directive', 'decision']), states: new Set(['force', 'ended']), age: '', lane: '', sort: 'new' };
+export const recView = { kinds: new Set(['directive', 'decision']), states: new Set(['force', 'ended']), age: '', lane: '', sort: 'new', pages: 1 };
 export const ledgerView = { kinds: new Set(LEDGER_KINDS) };
 
 const IN_FORCE = ['active', 'in-force'];
-const stateGroup = r => (IN_FORCE.includes(r.state) ? 'force' : 'ended');
-const ageOk = (r, a) => { const d = r.weight?.age_days; return !a || d === null || d === undefined ? true : a === '7' ? d < 7 : a === '30' ? d >= 7 && d <= 30 : d > 30; };
 const laneOf = r => r.data?.lane ?? null;
+/** records-speed S1: the Records page's data - the view's first v.pages pages (routes/records.mjs filters, orders and counts over all rows:
+ *  1,536 rows were 478 KB live), the rows of each page after the last; each page its own URL, so a "Show older" refetches only the new one */
+export async function recordsLoad(q, get, v = recView) {
+  const u = `/api/records?${q}&kind=${[...v.kinds].join(',')}&group=${[...v.states].join(',')}&age=${v.age}&lane=${encodeURIComponent(v.lane)}&sort=${v.sort}`;
+  const ps = await Promise.all(Array.from({ length: v.pages || 1 }, (_, i) => get(`${u}&page=${i}`)));
+  return { ...ps[0], directives: ps.flatMap(p => p.directives), decisions: ps.flatMap(p => p.decisions) };
+}
 // readable-text S7: the page's keys (ctx.prose, GET /api/prose), as every page - /api/records and /api/ledger carry none
 const proseCx = (d, ctx, key) => ({ ...pageProse(ctx, d.project ?? ctx.project), ...(key ? { clamp: true, key } : {}) });
 const days = n => (n === null || n === undefined ? '-' : `${int(n)} d`);
@@ -47,27 +52,26 @@ function row(r, d, ctx) {
     <td>${weightCell(r.weight)}</td><td class="small mute rnw">${fmtTime(r.created, ctx.now)} · ${esc(by ?? '-')}</td><td>${recAct(r, d.project)}</td></tr>`;
 }
 function table(kind, rs, d, ctx) {
-  const label = REC_KINDS.find(k => k[0] === kind)[1];
-  return `<div class="tablecard" id="rec-${kind}s"><h3>${label} <b>${int(rs.length)}</b></h3><table class="rectab" data-rows="records"><thead><tr><th>id</th><th>state</th><th>text</th><th>weight</th><th>when · by</th><th></th></tr></thead>
-    <tbody>${rs.map(r => row(r, d, ctx)).join('') || `<tr><td colspan="6" class="mute">no ${label.toLowerCase()} under these filters</td></tr>`}</tbody></table></div>`;
+  const label = REC_KINDS.find(k => k[0] === kind)[1], total = d.counts.shown[kind], more = Math.min(d.size, total - rs.length);
+  return `<div class="tablecard" id="rec-${kind}s"><h3>${label} <b>${int(total)}</b></h3><table class="rectab" data-rows="records"><thead><tr><th>id</th><th>state</th><th>text</th><th>weight</th><th>when · by</th><th></th></tr></thead>
+    <tbody>${rs.map(r => row(r, d, ctx)).join('') || `<tr><td colspan="6" class="mute">no ${label.toLowerCase()} under these filters</td></tr>`}</tbody></table>
+    ${more > 0 ? `<div style="padding:10px 14px"><button class="ghost" data-act="rec-more">Show older (${int(more)} more of ${int(total - rs.length)})</button></div>` : ''}</div>`;
 }
 const HELP = `<details class="lhelp"><summary aria-label="About the records">?</summary><div class="small">Only <b>active</b> directives and <b>in-force</b> decisions bind the check-in.
   <b>Weight</b>: <b>cited</b> counts the other records, runs, run notes and ledger lines that name the record; <b>conflicts</b> are possible duplicate directives and owner overrules;
   <b>stood</b> is how long it was in force; a <b>violation</b> shows only where a guard or Norn's scope hook recorded one citing it. Tap an id for who cites it.</div></details>`;
 
+// the rows come filtered and ordered (recordsLoad); each count is the server's over all rows (d.counts: a chip's passes every filter but its own)
 export function records(d, ctx) {
-  const v = ctx.recView ?? recView, all = [...d.directives, ...d.decisions];
-  const pass = (r, skip) => (skip === 'kind' || v.kinds.has(r.kind)) && (skip === 'state' || v.states.has(stateGroup(r))) && (skip === 'age' || ageOk(r, v.age)) && (skip === 'lane' || !v.lane || laneOf(r) === v.lane);
-  const n = (skip, f) => all.filter(r => pass(r, skip) && f(r)).length;
-  const kinds = filterChips('Show', REC_KINDS.map(([k, t]) => ({ act: 'rec-kind', data: { show: k }, text: t, n: n('kind', r => r.kind === k), on: v.kinds.has(k) })));
-  const st = filterChips('State', REC_STATES.map(([k, t]) => ({ act: 'rec-state', data: { show: k }, text: t, n: n('state', r => stateGroup(r) === k), on: v.states.has(k) })));
+  const v = ctx.recView ?? recView, n = d.counts;
+  const kinds = filterChips('Show', REC_KINDS.map(([k, t]) => ({ act: 'rec-kind', data: { show: k }, text: t, n: n.kind[k], on: v.kinds.has(k) })));
+  const st = filterChips('State', REC_STATES.map(([k, t]) => ({ act: 'rec-state', data: { show: k }, text: t, n: n.group[k], on: v.states.has(k) })));
   const age = filterChips('Age', REC_AGES.map(([k, t]) => ({ act: 'rec-age', data: { show: k }, text: t, on: v.age === k })));
-  const lanes = [...new Set(all.map(laneOf).filter(Boolean))].sort();
+  const lanes = Object.keys(n.lane).sort();
   const lane = lanes.length ? `<details class="rlane"><summary class="small">lane: <b>${esc(v.lane || 'all')}</b></summary>${filterChips('Lane', [{ act: 'rec-lane', data: { show: '' }, text: 'all', on: !v.lane },
-    ...lanes.map(l => ({ act: 'rec-lane', data: { show: l }, text: l, n: n('lane', r => laneOf(r) === l), on: v.lane === l }))])}</details>` : '';
+    ...lanes.map(l => ({ act: 'rec-lane', data: { show: l }, text: l, n: n.lane[l], on: v.lane === l }))])}</details>` : '';
   const sort = filterChips('Order', [{ act: 'rec-sort', data: { show: 'new' }, text: 'newest', on: v.sort !== 'cited' }, { act: 'rec-sort', data: { show: 'cited' }, text: 'most cited', on: v.sort === 'cited' }]);
-  const order = rs => (v.sort === 'cited' ? [...rs].sort((a, b) => (b.weight?.cited ?? 0) - (a.weight?.cited ?? 0)) : rs);
-  const shown = k => order((k === 'directive' ? d.directives : d.decisions).filter(r => pass(r)));
+  const shown = k => (k === 'directive' ? d.directives : d.decisions);
   return `<div class="phead pagehead" id="records-head"><h2 class="ptitle">Records</h2>${kinds}<span class="spacer"></span><button class="strong" data-act="directive" data-project="${esc(d.project)}">Add directive</button>${HELP}</div>
    <div class="filters rfilters"><input type="search" data-filter="records" placeholder="search id, lane, title" aria-label="Search the records">${st}${age}${lane}${sort}</div>
    ${REC_KINDS.filter(([k]) => v.kinds.has(k)).map(([k]) => table(k, shown(k), d, ctx)).join('') || '<p class="mute">Pick Directives or Decisions above.</p>'}`;

@@ -21,7 +21,7 @@ import { settings } from './pages/settings.mjs';
 import { tests, testsLoad } from './pages/tests.mjs';
 import { code, codeLoad } from './pages/code.mjs';
 import { inbox } from './pages/inbox.mjs';
-import { records, ledger } from './pages/ledger.mjs';
+import { records, ledger, recordsLoad } from './pages/ledger.mjs';
 import { dwarves, dwarvesLoad } from './pages/dwarves.mjs';
 // NORN-UI-NAV: every page, the bar's four first (shell.mjs BAR), then the More sheet's (shell.mjs MORE), then Settings (the header's
 // cog, shell.mjs COG). Label = id = URL (?tab=<id>)
@@ -92,7 +92,7 @@ export async function loadTab(tab, project, get, ctx = {}) {
     const [a, plan, guard] = await Promise.all([get(`/api/agents?${q}&part=live${runsWin(ctx.runsWindow)}`), Promise.resolve().then(() => get(`/api/plan?${q}`)).catch(() => null), guardGet(get, q, all)]);
     const old = ctx.parts?.runs, ended = old && old.key.startsWith(`${project}|${a.window}|`) ? old.data.ended : undefined;
     return { ...a, plan, guard, ended, parts_loading: true }; }
-  if (tab === 'records') return get(`/api/records?${q}`);
+  if (tab === 'records') return recordsLoad(q, get);
   if (tab === 'roadmap') {
     const d = await get(`/api/roadmap?${q}`);
     if (d && !d.all && !d.error && !(d.themes || []).length) {   // META-ADOPT A3: an empty roadmap names what the repository holds and offers the draft
