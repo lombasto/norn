@@ -19,8 +19,8 @@ import { profileOf, launchSig, memoryOf, PROFILE_ROLES } from '../../lib/launchp
 import { insSummary, insPart } from '../insparts.mjs';
 
 export default cx => {
-  // the settings stretch's helpers (capsRec .. profileNow, decNum) and adopt's factsKnown are the core's until D8 / D9: calls on cx
-  const { o, fail, st, one, rec, machine, home, settingsState, policyOf, reloadProjects, capsRec, profileFor, profileNow, decNum, factsKnown } = cx;
+  // the settings stretch's helpers (capsRec .. profileNow, decNum) are the core's until D9: calls on cx; adopt's factsKnown is cx.use('adopt')'s
+  const { o, fail, st, one, rec, machine, home, settingsState, policyOf, reloadProjects, capsRec, profileFor, profileNow, decNum } = cx;
   // META-UX-BUILD S1: Context and Slop read ONE instruction scan per project, never run in a request: the last view
   // is served at once (from memory, else <state>/instructions-view.json, so a restart is not cold) and, once older than o.insTtlMs
   // (60 s), rebuilt by a worker thread (lib/guard-scan.mjs, this server's own home + machine) - one rebuild at a time per project.
@@ -70,7 +70,7 @@ export default cx => {
   }
   /** the setup gaps of one project: rules, caps chosen, the merge gate, the roadmap (a corrupt one throws: it is no "empty roadmap") */
   function setupOf(p) {
-    const items = Object.values(st(p).items), facts = factsKnown(p), s = settingsState(p), view = policyOf(p);
+    const items = Object.values(st(p).items), facts = cx.use('adopt').factsKnown(p), s = settingsState(p), view = policyOf(p);
     const roadmap = Object.values(loadRoadmap(p.state).items).filter(i => i.state === 'open').length;
     const agentFiles = agentFilesIn(p), rulesFrom = [...((p.rules_read_whole || []).length || existsS(rulesFile(p)) ? [RULES_FILE] : []), ...agentFiles];
     const caps = capsChosen(p, s, items);

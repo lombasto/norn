@@ -3,7 +3,8 @@
 // that replies at once (replyNow), a directive, the first task, and the hand-edit card's take back / keep and its diff (regions.mjs
 // files those two under lanes; the Inbox's card is their caller). The world's needs by lane (laneNeeds, lanes.mjs worldOf) are written
 // here. server.mjs loads it with every module of the folder; the core and the other pages take its share through cx.use('inbox'). The
-// check-in flag stays the core's (/api/checkin still is): read and set through cx. It imports neither server.mjs nor another route module.
+// check-in flag is the controller's (/api/checkin is): read and set through cx.use('controller'). It imports neither server.mjs nor
+// another route module.
 import fs from 'node:fs';
 import path from 'node:path';
 import { recordsFile, RecordError, homeOf as homeIdOf, laneNameIn, holdOnLane, holdWho } from '../../lib/records.mjs';
@@ -150,9 +151,9 @@ export default cx => {
   // INBOX-REPLIES: start the check-in that replies in a Q's thread now; a running one (or a pause) leaves it to the next tick
   async function replyNow(p) {
     if (pausedFiles(p).some(existsS)) return 'paused';
-    if (cx.use('runs').lockFresh(p) || cx.checkinStarting) return 'next';
-    cx.checkinStarting = true;
-    try { await platform.tick(p); return 'started'; } catch { return 'next'; } finally { const t = setTimeout(() => { cx.checkinStarting = false; }, 5000); t.unref(); }
+    if (cx.use('runs').lockFresh(p) || cx.use('controller').checkinStarting) return 'next';
+    cx.use('controller').checkinStarting = true;   // its share's setter: the one flag /api/checkin reads too
+    try { await platform.tick(p); return 'started'; } catch { return 'next'; /* the tick did not start: the next scheduled check-in replies */ } finally { const t = setTimeout(() => { cx.use('controller').checkinStarting = false; }, 5000); t.unref(); }
   }
   return {
     routes: {
