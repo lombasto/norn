@@ -16,8 +16,10 @@
 //       inline    true: one <span class="prose pinline"> for text inside a line (a reason after a chip, in a <p> or <li>): inline
 //                 markdown only (no lists or paragraphs; a line break is a <br>), never clamped
 //   pathsIn(text) -> [path as written, its :line cut off]: the file paths renderProse shows as path chips (what the server resolves into ctx.docs)
+//   pathOpen(path, { code } | { doc }, project), alarmOpen(GRD id, run, project, label) -> the button a resolved chip becomes (readable-text
+//     S2: a chip no key opens names itself, .ppath[data-path] / .r-grd[data-grd]; the page asks POST /api/prose/resolve once and swaps it in)
 // What it marks, never inside code, links or paths: RUN- Q- DEC- DIR- DLV- RM- WVR- MAIL- GRD- ids, L:lane and L:home/lane as chips
-// (data-rid / data-dlv: the page opens each where it lives; WVR / MAIL / GRD are titled with their command), "Q-b-1..5" / "GRD-b-1/2" as
+// (data-rid / data-dlv: the page opens each where it lives; WVR / MAIL / GRD are titled with their command, a GRD opens its run once resolved), "Q-b-1..5" / "GRD-b-1/2" as
 // two chips, CI-n; DONE STOPPED HANDOFF KILLED LOST right after a run chip as its outcome chip; role:x@home and "home b" as a quiet mark
 // that opens nothing (DEC-b-346); PR #n; a commit sha next to a git word (main, head, red too) or alone in backticks; file paths
 // (absolute Windows / POSIX, relative with a separator and an extension, a bare name with a known extension), a :line or :from-to kept
@@ -103,7 +105,8 @@ function idChip(id, ctx, label = id, title = null) {
   const k = id.split(/[-:]/)[0], cls = `rid r-${k.toLowerCase()}`;
   if (RID_PAGE.has(k)) return `<a class="${cls}" href="#" data-rid="${esc(id)}"${pj(ctx)}${title ? ` title="${esc(title)}"` : ''}>${esc(label)}</a>`;
   if (k === 'DLV') return `<a class="${cls}" href="#" data-dlv="${esc(id)}"${pj(ctx)}>${esc(label)}</a>`;
-  return `<span class="${cls}" title="${esc(`norn rec show ${id}`)}">${esc(label)}</span>`;   // WVR / MAIL / GRD: no page opens them yet (S2: GRD)
+  // WVR / MAIL: no page opens them; a GRD names itself for the page to ask which run raised it (alarmOpen)
+  return `<span class="${cls}"${k === 'GRD' ? ` data-grd="${esc(id)}"${pj(ctx)}` : ''} title="${esc(`norn rec show ${id}`)}">${esc(label)}</span>`;
 }
 const OUTCOME = 'DONE|STOPPED|HANDOFF|KILLED|LOST';   // a run's outcome words: the chip classes of base.css (.chip.done ...)
 const gh = (ctx, tail) => /^[\w.-]+\/[\w.-]+$/.test(ctx.repo || '') ? `https://github.com/${ctx.repo}/${tail}` : null;
@@ -115,12 +118,21 @@ export function shortPath(p) {
   const parts = String(p).split(/[\\/]+/).filter(Boolean);
   return parts.length <= 2 ? String(p) : `…/${parts.slice(-2).join('/')}`;
 }
+/** a path chip's opener once the server resolved it (POST /api/prose/resolve, or ctx.docs): { code: repo-relative path } opens Code at
+ *  its line, { doc: Docs key } the Docs reader -> the button that stands where the plain path was (the page swaps it in: inbox-acts.mjs) */
+export function pathOpen(p, hit, project) {
+  const [file, line] = splitLine(p), short = shortPath(file) + (line ? `:${line}` : ''), at = `${line ? ` data-line="${line}"` : ''}${project ? ` data-project="${esc(project)}"` : ''}`;
+  const [act, where] = hit.code ? [`open-file" data-file="${esc(hit.code)}`, 'Code'] : [`open-doc" data-doc="${esc(hit.doc)}`, 'Docs'];
+  return `<button type="button" class="pp lnk" data-act="${act}"${at} title="${esc(`${p} - open in ${where}`)}">${esc(short)}</button>`;
+}
+// a path no key opens yet names itself and its project (data-path): the page asks the server about it once a session
 function pathChip(p, ctx) {
   const [file, line] = splitLine(p), key = ctx.docs?.[file], short = shortPath(file) + (line ? `:${line}` : '');
-  const label = key ? `<button type="button" class="pp lnk" data-act="open-doc" data-doc="${esc(key)}"${pj(ctx)} title="${esc(`${p} - open in Docs`)}">${esc(short)}</button>`
-    : `<code class="pp" title="${esc(p)}">${esc(short)}</code>`;
-  return `<span class="ppath"${line ? ` data-line="${line}"` : ''}>${label}<button type="button" class="pcopy" data-act="copy-path" data-copy="${esc(p)}" title="Copy the full path" aria-label="Copy the full path ${esc(p)}">⧉</button></span>`;
+  const label = key ? pathOpen(p, { doc: key }, ctx.project) : `<code class="pp" title="${esc(p)}">${esc(short)}</code>`;
+  return `<span class="ppath"${key ? '' : ` data-path="${esc(file)}"${pj(ctx)}`}${line ? ` data-line="${line}"` : ''}>${label}<button type="button" class="pcopy" data-act="copy-path" data-copy="${esc(p)}" title="Copy the full path" aria-label="Copy the full path ${esc(p)}">⧉</button></span>`;
 }
+/** a GRD chip whose alarm the server found (POST /api/prose/resolve): a button that opens the run it was raised on, on its Summary */
+export const alarmOpen = (id, run, project, label = id) => `<button type="button" class="rid r-grd" data-act="open-alarm" data-run="${esc(run)}"${project ? ` data-project="${esc(project)}"` : ''} title="${esc(`${id}: open ${run}, where its alarm card is`)}">${esc(label)}</button>`;
 
 // ---- measurements and math symbols (on plain text; the result is HTML)
 const UNIT = String.raw`(?:%\/h|%|ms|secs?|seconds?|s|mins?|minutes?|hrs?|hours?|h|days?|d|[kKMG]?B|k tokens|M tokens|tokens|tok|k|M)`;

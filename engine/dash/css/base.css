@@ -397,9 +397,10 @@ button.reset{padding:2px 8px}
 .hljs-keyword,.hljs-selector-tag,.hljs-doctag{color:var(--codex);font-weight:600}.hljs-string,.hljs-regexp,.hljs-addition,.hljs-symbol{color:var(--ok)}
 .hljs-number,.hljs-literal,.hljs-built_in,.hljs-type{color:var(--warn)}.hljs-comment,.hljs-quote,.hljs-meta{color:var(--mute);font-style:italic}
 .hljs-title,.hljs-section,.hljs-function .hljs-title{color:var(--run)}.hljs-attr,.hljs-variable,.hljs-attribute,.hljs-name,.hljs-property{color:var(--run)}.hljs-deletion{color:var(--bad)}
-a.rid,span.rid{display:inline-block;padding:0 6px;border-radius:9px;font:600 12px ui-monospace,Consolas,monospace;text-decoration:none;background:var(--soft);color:var(--ink);border:1px solid var(--line)}
+a.rid,span.rid,button.rid{display:inline-block;padding:0 6px;border-radius:9px;font:600 12px ui-monospace,Consolas,monospace;text-decoration:none;background:var(--soft);color:var(--ink);border:1px solid var(--line)}
 a.rid.r-dec{background:var(--ok-bg);color:var(--ok)}a.rid.r-dir{background:var(--codex-bg);color:var(--ink);border-color:var(--codex)}a.rid.r-run{background:var(--run-bg);color:var(--run)}a.rid.r-q{background:var(--warn-bg);color:var(--warn)}
 a.rid.r-dlv{background:var(--warn-bg);color:var(--warn)}
+button.rid{cursor:pointer;min-height:0;line-height:inherit}   /* readable-text S2: a GRD chip that opens its run */
 /* Ledger (LEDGER-UX R1): one row per entry in the Records look; long text wraps, no horizontal scroll at phone width */
 .ledtab .ledt{width:86px;white-space:nowrap}.ledtab .ledk{width:100px}.ledtab .ledk .id{margin-top:3px}
 .ledtab .ledb{overflow-wrap:anywhere}.ledhead{line-height:1.45}

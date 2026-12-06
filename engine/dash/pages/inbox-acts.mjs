@@ -4,11 +4,13 @@
 // "Yes, rule it", "Got it" - on the Inbox, the Controller's side column and the Tests page) show at once that the tap was taken: the pressed
 // button reads "sending" and every answer button of that question is disabled until the repaint, typed words stand in the question's
 // thread marked as being sent, a second tap or Enter in flight sends nothing. A refusal keeps the words and says why beside the control.
+// readable-text S2: also the prose renderer's acts for every page's text (open a file, a doc, an alarm's run; copy a path; more / less).
 import { inboxView, sendingMsg, failNote } from './inbox.mjs';
 // inbox-live S3 (owner: "it should just be click to select the card itself (highlighting the card) and then the choose button is for
 // choosing your selected card"): an option card is a radio of its question's group. A click, Space or an arrow key selects it; the
 // question's one Choose button answers with the selected card and is disabled before. The selection is kept here, so a repaint keeps it.
 import { replyParts, chatParts, chatState, chatStateClass } from '../home.mjs';
+import { pathOpen, alarmOpen } from '../prose.mjs';
 
 // question id -> the send in flight { act, choice, text } / the last refused one { act, choice, msg }: kept here, so a stream repaint
 // (it rebuilds #main) shows them again (index.html paintMain calls answerPaint)
@@ -104,6 +106,62 @@ export function sentState(st = {}, sent = null, now = Date.now()) {
   return st.queued ? { text: 'sent / waiting for the controller to start', cls: 'small chat-live', sent } : { text: 'sent / no turn is running', cls: 'mute small', sent };
 }
 export function liveTick() { livePaint(); setTimeout(liveTick, 1000); }
+
+// ---- readable-text S2: the prose renderer's acts, for the text of every page (prose.mjs). They live here, not in a module of their own:
+// server.mjs serves pages/ by a list, and server.mjs is lane wo-routes' to edit. A path opens its file in Code at its line, or its doc; a GRD
+// its run; a chip of another project switches to it first. Each open is a new history entry, so Back returns.
+const projTo = (c, p) => { if (p && c.S.project !== p) { c.S.project = p; c.openStream(); } };
+const lineOf = d => Number(String(d.line ?? '').split('-')[0]) || null;
+const proseActs = {
+  'open-doc': (b, c) => { const d = b.dataset, S = c.S; projTo(c, d.project); S.tab = 'docs'; S.sub = null; S.doc = d.doc; S.docLine = lineOf(d); S.docScroll = !!S.docLine; S.docFind = null; history.pushState(null, '', c.tabUrl()); c.render(); },
+  'open-file': (b, c) => { const d = b.dataset, S = c.S; projTo(c, d.project); S.tab = 'code'; S.sub = null; S.codeFile = d.file; history.pushState(null, '', c.tabUrl()); c.render(); c.openSrc(d.file, lineOf(d)); },
+  'open-alarm': (b, c) => c.feedGo(b.dataset.project, b.dataset.run),   // the run's document opens on Summary, where its alarm cards are
+  'copy-path': (b, c) => { navigator.clipboard?.writeText(b.dataset.copy).then(() => { b.textContent = '✓'; setTimeout(() => { b.textContent = '⧉'; }, 1200); }, () => c.err('Copy failed: the browser refused the clipboard')); },
+  'prose-more': (b, c) => { const t = b.previousElementSibling, open = !t.classList.contains('open'); t.classList.toggle('open', open); b.setAttribute('aria-expanded', String(open)); b.textContent = open ? 'less' : 'more';
+    if (t.dataset.key) { if (open) c.S.proseOpen.add(t.dataset.key); else c.S.proseOpen.delete(t.dataset.key); } },
+};
+/** RM-30 S1: a long text is a 3-line preview + "more" on the phone; an opened one stays open over re-renders (index.html calls it after a paint) */
+export function proseFit(c) { for (const t of document.querySelectorAll('.prose.pclamp')) if (c.S.proseOpen.has(t.dataset.key)) { t.classList.add('open'); const b = t.nextElementSibling; if (b) { b.textContent = 'less'; b.setAttribute('aria-expanded', 'true'); } } }
+// project -> the renderer's keys { lanes, homes, repo } (GET /api/prose, once a session; null while asked): index.html hands them to every page as ctx.prose
+const keys = new Map();
+export function proseKeys(c) {
+  const p = c.S.project;
+  if (p && p !== 'all' && !keys.has(p)) { keys.set(p, null); c.get(`/api/prose?project=${encodeURIComponent(p)}`).then(k => keys.set(p, k), () => keys.delete(p)); }
+  return Object.fromEntries([...keys].filter(([, k]) => k));
+}
+// project -> { paths, grd: Map(name -> undefined while asked, null for nothing, the hit) }: what this page asked the server this session
+const asked = new Map();
+/** the chips found [{ project, path } | { project, grd }] -> { project: { paths, grd } } to ask about: each name once a session (seen marks
+ *  it asked); All projects is no project to ask in */
+export function proseAsk(found, seen = asked) {
+  const out = {};
+  for (const x of found) {
+    if (!x.project || x.project === 'all') continue;
+    const k = x.path != null ? 'paths' : 'grd', v = x.path ?? x.grd, s = seen.get(x.project) ?? seen.set(x.project, { paths: new Map(), grd: new Map() }).get(x.project);
+    if (s[k].has(v)) continue;
+    s[k].set(v, undefined); ((out[x.project] ??= { paths: [], grd: [] })[k]).push(v);
+  }
+  return out;
+}
+// the chips of the page no key opened yet: a known answer swaps in the opener now; the rest are asked (one POST per project) and swapped after
+const chipsOf = c => [...document.querySelectorAll('.ppath[data-path], .r-grd[data-grd]')].map(el => ({ el, project: el.dataset.project || c.S.project, ...(el.dataset.path != null ? { path: el.dataset.path } : { grd: el.dataset.grd }) }));
+function proseSwap(c) {
+  for (const x of chipsOf(c)) {
+    const s = asked.get(x.project), hit = x.path != null ? s?.paths.get(x.path) : s?.grd.get(x.grd);
+    if (!hit) continue;
+    if (x.path == null) { x.el.outerHTML = c.sanitize(alarmOpen(x.grd, hit, x.project, x.el.textContent)); continue; }
+    x.el.querySelector('code.pp')?.replaceWith(Object.assign(document.createElement('template'), { innerHTML: c.sanitize(pathOpen(x.path + (x.el.dataset.line ? `:${x.el.dataset.line}` : ''), hit, x.project)) }).content);
+    x.el.removeAttribute('data-path');
+  }
+}
+export function proseLinks(c) {
+  proseSwap(c);
+  for (const [project, q] of Object.entries(proseAsk(chipsOf(c)))) for (let i = 0; i < Math.max(q.paths.length, q.grd.length); i += 200) {   // the route takes 200 a call
+    c.post('/api/prose/resolve', { project, paths: q.paths.slice(i, i + 200), grd: q.grd.slice(i, i + 200) }).then(r => { const s = asked.get(project);
+      for (const [k, m] of [['paths', r.paths], ['grd', r.grd]]) for (const [v, hit] of Object.entries(m || {})) s[k].set(v, hit ?? null);
+      proseSwap(c); }, () => { /* unanswered: the chips stay copy chips this session */ });
+  }
+}
 export const acts = {
   'inbox-show': (b, { render }) => { const s = inboxView.show, k = b.dataset.show; if (s.has(k)) s.delete(k); else s.add(k); render(); },
   answer: (b, c) => { if (b.dataset.choice) send(b, c, { choice: b.dataset.choice, text: b.dataset.text }); },   // the Inbox's Choose carries a choice only once a card is selected
@@ -113,4 +171,5 @@ export const acts = {
   rule: (b, c) => send(b, c, { ruling: Number(b.dataset.ruling) }, { draft: false }),   // INBOX-REPLIES: one tap confirms the ruling the controller proposed
   // inbox-thread S7: "Got it" on a closed thread (the Inbox, Home) = the owner read its closing reply (his seen on it); a stale tap is a 409
   'got-it': (b, c) => send(b, c, { seen: Number(b.dataset.seen) }, { draft: false }),
+  ...proseActs,
 };
