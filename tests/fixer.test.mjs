@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fixPlan, fixerBrief, fixerPrompt, fixResult, briefIds, briefRows, fixBatch, runsFor, keepFindings, findingsFile, tickFix, fixCards, verdictText, verdictIds,
   hunkMisfit, curateRow, curateId, curateGuard, CURATE_RULINGS, guarantorBrief, guarantorAnswer, proposalCard, keepProposal, proposalCards, installGuarantor,
-  registerDraft, registerBrief, registerAnswer, applyRegisterDraft, registerDraftCard, jobFile, floorPick } from '../engine/lib/fixer.mjs';
+  registerDraft, registerBrief, registerAnswer, applyRegisterDraft, registerDraftCard, jobFile, floorPick, unkept } from '../engine/lib/fixer.mjs';
 import { guarantorKind } from '../engine/lib/slop/homes.mjs';
 import { compileHookRule, hookRules, hookRulesDir, refusalsFile } from '../engine/lib/scope.mjs';
 import { loadRegister, registerFile } from '../engine/lib/slop/register.mjs';
@@ -15,6 +15,7 @@ import { execFileSync } from 'node:child_process';
 import { withDefaults } from '../engine/lib/policy.mjs';
 import { main } from '../engine/bin/norn.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
+import { fastRepo } from './helpers/git-fast.mjs';
 
 const ids = n => Array.from({ length: n }, (_, i) => `I-c16-${String(i).padStart(3, '0')}`);
 function world({ n = 90, runs = 0, decRuns, rest = 0 } = {}) {
@@ -418,6 +419,10 @@ const STASH_RULE = { id: 'PH-no-stash', on: 'command', program: 'git', args: '^(
   fixture: { hit: [bashCall('git stash'), bashCall('bash -c "git stash push -m x"'), bashCall('git -C . stash list')], miss: [bashCall('git log --grep stash'), bashCall('git status')] } };
 const jsonAnswer = j => `Here it is.\n\n\`\`\`json\n${JSON.stringify(j, null, 2)}\n\`\`\`\n`;
 const skip = (o, k) => Object.fromEntries(Object.entries(o).filter(([x]) => x !== k));
+// a slop row and its pattern rule in the form the brief asks: a line start is (?<=^|\n), since ^ is the file's start (check.mjs patterns: flag g only)
+const SLOP_ROW = { id: 'D-no-pyautogui', source: 'CLAUDE.md', class: 'mechanical', text: 'No `pyautogui` import in the repository.' };
+const SLOP_RULE = { id: 'P-no-pyautogui', level: 'BLOCK', kind: 'pattern', title: 'pyautogui imported', patterns: ['(?<=^|\\n)\\s*(?:import|from)\\s+pyautogui\\b'], rule: 'D-no-pyautogui',
+  explain: { what: 'a pyautogui import', why: 'CLAUDE.md: no pyautogui import', fix: 'drive the app through its test hooks' }, fixture: { hit: { head: { 'a.py': 'import pyautogui\n' } }, miss: { head: { 'a.py': '# pyautogui is not used\n' } } } };
 
 test('H6: the guarantor brief - read-only, Ready lines, the row, its breaks, the kind picked by code, the schema in the loader\'s own words, the fixture asked', () => {
   const b = guarantorBrief({ project: 'kestrel', row: STASH_ROW, breaks: [{ run: 'RUN-7', at: '2026-12-01T10:00:00Z', tool: 'Bash', target: 'git stash list' }], floor: { model: 'claude-opus-5-5', effort: '' } });
@@ -457,9 +462,7 @@ test('H6: a draft whose fixture fails never becomes a card; a passing one is ONE
   assert.deepEqual(proposalCard(hard).actions, ['watch', 'on', 'discard'], 'an exact-match hard stop may go on at once (Q1 = A)');
   assert.ok(keepProposal(state, ok)); assert.deepEqual(proposalCards(state).map(c => [c.row, c.id]), [['D-no-stash', 'PH-no-stash']], 'ONE card');
   // a slop rule: its fixture as the check runs it, then the replay of the last 50 merges; unreplayed it is no card
-  const srow = { id: 'D-no-pyautogui', source: 'CLAUDE.md', class: 'mechanical', text: 'No `pyautogui` import in the repository.' };
-  const P = { id: 'P-no-pyautogui', level: 'BLOCK', kind: 'pattern', title: 'pyautogui imported', patterns: ['^\\s*(?:import|from)\\s+pyautogui\\b'], rule: 'D-no-pyautogui',
-    explain: { what: 'a pyautogui import', why: 'CLAUDE.md: no pyautogui import', fix: 'drive the app through its test hooks' }, fixture: { hit: { head: { 'a.py': 'import pyautogui\n' } }, miss: { head: { 'a.py': '# pyautogui is not used\n' } } } };
+  const srow = SLOP_ROW, P = SLOP_RULE;
   assert.match(guarantorAnswer(jsonAnswer({ ...P, fixture: { ...P.fixture, miss: { head: { 'a.py': 'from pyautogui import x\n' } } } }), { row: srow, replay: () => [] }).why, /P-no-pyautogui: the fixture fails: miss a\.py finds line 1/);
   assert.match(guarantorAnswer(jsonAnswer(P), { row: srow }).why, /no replay of the last 50 merges ran/);
   const s = guarantorAnswer(jsonAnswer(P), { row: srow, replay: r => (assert.equal(r.id, 'P-no-pyautogui'), [{ old: ['a.py:1'] }, { old: [] }, { old: [] }]) });
@@ -538,10 +541,11 @@ test('H6: the register draft - found links by code, the rest briefed in batches 
 // its end is `norn fix keep RUN-n` (the tick spawns it once): the answer checked by code, ONE card kept; the run held to the worker floor ----------
 const H6B_CLAUDE = ['# Rules', '', 'Run tests only through `norn tests run`, never with node --test.', '', 'Never use `git stash` in any worktree.', '', 'This file was split on 3 December 2026.', '', '## Hard stops', '', 'Never edit the uplinkhub folder by hand.', ''].join('\n');
 const H6B_ROW = 'D-never-use-git-stash';
-function h6world({ budget = { max_claude_workers: 0 }, guarantor = null, claude = false } = {}) {
+function h6world({ budget = { max_claude_workers: 0 }, guarantor = null, claude = false, doc = H6B_CLAUDE, rows = [], history = null } = {}) {
   const root = tmp('h6b-'), state = path.join(root, 'state'), repo = path.join(root, 'repo'), pdir = path.join(root, 'proj'), fwd = s => s.split(path.sep).join('/');
-  fs.mkdirSync(repo, { recursive: true }); fs.writeFileSync(path.join(repo, 'CLAUDE.md'), H6B_CLAUDE);
-  for (const a of [['init', '-q'], ['add', '.']]) execFileSync('git', a, { cwd: repo, windowsHide: true, stdio: 'ignore' });   // the register's repo sources are the tracked files
+  fs.mkdirSync(repo, { recursive: true });
+  if (history) fastRepo(repo, history, { autocrlf: false });   // a history with merges: a slop rule's replay reads them
+  else { fs.writeFileSync(path.join(repo, 'CLAUDE.md'), doc); for (const a of [['init', '-q'], ['add', '.']]) execFileSync('git', a, { cwd: repo, windowsHide: true, stdio: 'ignore' }); }   // the register's repo sources are the tracked files
   const pf = path.join(pdir, 'kestrel.json'), bf = path.join(root, 'budget.json');
   fs.mkdirSync(path.dirname(registerFile(pdir)), { recursive: true });
   fs.writeFileSync(pf, JSON.stringify({ schema: 1, name: 'kestrel', title: 'K', root: fwd(repo), policy: { lanes: {}, fixer: { batch: 2 }, executors: { docs: { executor: 'fake', model: 'm', effort: 'low' } } } }));
@@ -550,7 +554,7 @@ function h6world({ budget = { max_claude_workers: 0 }, guarantor = null, claude 
     fs.mkdirSync(path.join(root, 'local'), { recursive: true });
     fs.writeFileSync(path.join(root, 'local', 'machine.json'), JSON.stringify({ schema: 1, home: fwd(root), claude: { exe: fwd(process.execPath), config_dir: fwd(path.join(root, '.claude')), projects_dir: fwd(path.join(root, '.claude', 'projects')) }, node: fwd(process.execPath), scheduler: { kind: 'cron', name: 'meta', interval_min: 5 }, dash: { port: 0, bind: '127.0.0.1' }, projects: [] }));
   }
-  fs.writeFileSync(registerFile(pdir), JSON.stringify({ sources: { repo: ['CLAUDE.md'] }, rows: [{ id: H6B_ROW, source: 'CLAUDE.md', text: 'Never use `git stash` in any worktree.', class: 'mechanical', ...(guarantor ? { guarantor } : {}) }] }));
+  fs.writeFileSync(registerFile(pdir), JSON.stringify({ sources: { repo: ['CLAUDE.md'] }, rows: [{ id: H6B_ROW, source: 'CLAUDE.md', text: 'Never use `git stash` in any worktree.', class: 'mechanical', ...(guarantor ? { guarantor } : {}) }, ...rows] }));
   const o = [], e = [], run = argv => main([...argv, '--project', pf, '--state', state, '--budget', bf], { META_ROOT: root, META_ROLE: 'owner', META_NO_TICK: '1' }, s => o.push(s), s => e.push(s));
   const files = re => { try { return fs.readdirSync(path.join(state, 'fixer')).filter(f => re.test(f)).sort().map(f => path.join(state, 'fixer', f)); } catch { return []; /* no fixer folder yet: nothing launched, no file */ } };
   const queued = () => Object.values(loadState(state).items).filter(i => i.kind === 'run' && i.state === 'queued');
@@ -653,4 +657,71 @@ test('H6b: the switch asks in the card\'s words - Install off (watch) / on and D
   } finally { globalThis.prompt = was; }
   assert.deepEqual(asked.map(q => q.replace(/: your reason.*$/, '')), ['Install PH-no-stash off (watch)', 'Install PH-no-stash on', 'Discard the proposed guarantor PH-no-stash', 'Apply the register draft', 'Discard the register draft', 'Switch PH-no-stash watch -> on']);
   assert.deepEqual(sent.map(b => [b.from, b.to]), [['proposed', 'watch'], ['proposed', 'on'], ['proposed', 'discard'], ['drafted', 'apply'], ['drafted', 'discard'], ['watch', 'on']], 'the route gets the same from / to');
+});
+
+// ---------- doc-findings-view H6-FIX (NOTES `## H6-CHECK` points 2, 4, 7, 12): the answer side and the slop brief, before the first real run ----------
+test('H6-FIX: a rule line that does not parse is dropped by name (C10); `none` (C3) and ids with ", " (C4) are read; the made row only for a hard stop answered prose', () => {
+  const doc = ['# Rules', '', 'Never use `git stash` in any worktree.', '', 'Prefer short commits.', '', 'Keep the docs plain.', '', '## Hard stops', '', 'Never edit the uplinkhub folder by hand.', ''].join('\n');
+  const known = { hook: ['H-tests-direct', 'PH-no-stash'], slop: [], test: [], ci: [] }, d = registerDraft({ files: [{ source: 'CLAUDE.md', side: 'repo', text: doc }], known });
+  const S = Object.fromEntries(d.items.map(x => [x.text.split(' ').slice(0, 2).join(' '), x.id])), sid = k => S[k] ?? assert.fail(`no item for ${k}: ${JSON.stringify(S)}`);
+  const b = registerBrief({ project: 'kestrel', items: d.items, known, taken: d.taken });
+  for (const l of [/no guarantor: leave that part out/, /read the lines around it/]) assert.match(b, l);
+  const answer = [`- ${sid('Never use')}: rule D-no-stash mechanical hook PH-no-stash, H-tests-direct how: two hooks`, `- ${sid('Prefer short')}: rule D-short-commits voice none how: a reader judges it`,
+    `- ${sid('Keep the')}: rule mechanical hook PH-no-stash how: the hook`, `- ${sid('Never edit')}: prose`].join('\n');
+  const a = registerAnswer(answer, { items: d.items, taken: d.taken, texts: { 'CLAUDE.md': doc }, known });
+  assert.deepEqual(a.rows.map(w => [w.id, w.class, w.guarantor ?? null, w.how]), [['D-no-stash', 'mechanical', { kind: 'hook', ids: ['PH-no-stash', 'H-tests-direct'] }, 'two hooks'],
+    ['D-short-commits', 'voice', null, 'a reader judges it'], [a.rows[2].id, 'unchecked', null, 'a hard stop: always a rule (the run said prose)']]);
+  assert.deepEqual(a.dropped, [{ id: sid('Keep the'), why: 'the rule line does not parse: "mechanical hook PH-no-stash how: the hook"' }], 'the run\'s class is never replaced by a made row');
+  const hardBad = registerAnswer(`- ${sid('Never edit')}: rule uplinkhub hard`, { items: d.items.filter(x => x.hard), texts: { 'CLAUDE.md': doc }, known });
+  assert.deepEqual([hardBad.rows, hardBad.dropped.map(x => x.why)], [[], ['the rule line does not parse: "uplinkhub hard"']], 'a hard stop whose rule line does not parse is dropped by name too');
+});
+
+test('H6-FIX: a slop pattern that does not compile is a failed answer, never a throw; a ^ pattern that fires on line 1 only fails its fixture; the card counts the merges it could not run on', () => {
+  let bad; assert.doesNotThrow(() => { bad = guarantorAnswer(jsonAnswer({ ...SLOP_RULE, patterns: ['import pyautogui('] }), { row: SLOP_ROW, replay: () => [] }); });
+  assert.deepEqual([bad.state, proposalCard(bad)], ['failed', null]);
+  assert.match(bad.why, /^P-no-pyautogui: the fixture fails: it could not run \(Invalid regular expression/);
+  const anchored = guarantorAnswer(jsonAnswer({ ...SLOP_RULE, patterns: ['^\\s*(?:import|from)\\s+pyautogui\\b'] }), { row: SLOP_ROW, replay: () => [] });
+  assert.deepEqual([anchored.state, anchored.why], ['failed', 'P-no-pyautogui: the fixture fails: hit a.py finds nothing'], 'every hit is checked with a line before it: ^ is the file\'s start');
+  const ok = guarantorAnswer(jsonAnswer(SLOP_RULE), { row: SLOP_ROW, replay: () => [{ old: ['a.py:2'], unrun: [] }, { old: [], unrun: ['P-no-pyautogui could not run'] }, { old: [], unrun: [] }] });
+  assert.equal(proposalCard(ok).would, 'would have stopped 1 of the last 3 merges (it could not run on 1)');
+  // the slop brief: the slop lines, none of the command rule's; "none recorded" only where breaks were measured
+  const g = guarantorBrief({ project: 'kestrel', row: SLOP_ROW, floor: null });
+  for (const l of [/## Its breaks in the last 30 days \(not measured\)/, /`\^` is the file's start/, /\(\?<=\^\|\\n\)/, /`files` and `exclude` do not apply to the fixture/, /`explain\.why` names the rule's home \(file and heading\)/, /no URL/,
+    /If this kind cannot express the rule, answer "not checkable: <the kind that could>"/]) assert.match(g, l);
+  for (const l of [/bash -c/, /read-only form/, /<program> log --grep/, /`say` names/, /none recorded/]) assert.doesNotMatch(g, l);
+  assert.match(guarantorBrief({ project: 'kestrel', row: SLOP_ROW, breaks: [] }), /\(0\)[^\n]*\n {2}- none recorded/);
+  assert.match(guarantorBrief({ project: 'kestrel', row: SLOP_ROW, breaks: [{ run: 'RUN-5', at: '2026-12-01T10:00:00Z', target: 'b.py:2 import pyautogui', found: true }] }), /RUN-5 2026-12-01T10:00: `b\.py:2 import pyautogui` \(a slop finding\)/);
+});
+
+const PY_ROW = { id: SLOP_ROW.id, source: 'CLAUDE.md', text: SLOP_ROW.text, class: 'mechanical' }, PY_DOC = H6B_CLAUDE.replace('## Hard stops', `${SLOP_ROW.text}\n\n## Hard stops`);
+test('H6-FIX: a slop proposal through `norn fix keep` - its breaks are the row\'s slop findings, keep replays the rule over the repo\'s merges and keeps ONE card', () => {
+  const py = 'import os\nimport pyautogui\n';
+  const w = h6world({ rows: [{ ...PY_ROW, guarantor: { kind: 'slop', ids: ['K-pyautogui'] } }], history: [{ ref: 'main', msg: 'base', files: { 'CLAUDE.md': PY_DOC } },
+    { ref: 'feat/x', from: 0, msg: 'x', files: { 'a.py': py } }, { ref: 'main', from: 0, merge: [1], msg: 'merge x', files: { 'a.py': py } }] });
+  fs.mkdirSync(path.join(w.state, 'slop'), { recursive: true });
+  fs.writeFileSync(path.join(w.state, 'slop', 'checks.jsonl'), JSON.stringify({ branch: 'norn/b/x', run: 'RUN-5', at: new Date().toISOString(), findings: [{ rule: 'K-pyautogui', file: 'b.py', line: 2, snippet: 'import pyautogui', fp: 'f1', new: true }, { rule: 'K-other', file: 'c.py', line: 1, snippet: 'x', fp: 'f2', new: true }] }) + '\n');
+  assert.equal(w.run(['register', 'propose', PY_ROW.id, '--queue']), 0, w.e.join('\n'));
+  const brief = w.files(/^G-D-no-pyautogui-.*\.brief\.md$/)[0], b = fs.readFileSync(brief, 'utf8');
+  for (const l of [/## Its breaks in the last 30 days \(1\)/, /RUN-5 .*`b\.py:2 import pyautogui` \(a slop finding\)/, /## The kind: a slop pattern rule/]) assert.match(b, l);
+  const r = w.end(brief, jsonAnswer(SLOP_RULE));
+  w.o.length = 0;
+  assert.equal(w.run(['fix', 'keep', r]), 0, w.e.join('\n'));
+  assert.match(w.o.join('\n'), new RegExp(`${r}: guarantor proposal P-no-pyautogui of D-no-pyautogui: ONE card on Docs > Guarantors \\(would have stopped 1 of the last 1 merges\\)`));
+  assert.deepEqual(proposalCards(w.state).map(c => [c.row, c.id, c.would]), [['D-no-pyautogui', 'P-no-pyautogui', 'would have stopped 1 of the last 1 merges']]);
+});
+
+test('H6-FIX: a check that throws in `norn fix keep` marks the job failed, so the tick never spawns keep for it again; a row with no guarantor has its breaks not measured', () => {
+  const w = h6world({ rows: [PY_ROW], doc: PY_DOC });   // a repo with no commit: the replay's git log throws
+  assert.equal(w.run(['register', 'propose', PY_ROW.id, '--queue']), 0, w.e.join('\n'));
+  const brief = w.files(/^G-D-no-pyautogui-.*\.brief\.md$/)[0];
+  assert.match(fs.readFileSync(brief, 'utf8'), /## Its breaks in the last 30 days \(not measured\)\n {2}- not measured: the row has no hook or slop guarantor/);
+  const r = w.end(brief, jsonAnswer(SLOP_RULE));
+  w.o.length = 0;
+  assert.equal(w.run(['fix', 'keep', r]), 1);
+  assert.match(w.o.join('\n'), new RegExp(`${r}: guarantor proposal of D-no-pyautogui: the check threw: git log`));
+  assert.deepEqual([JSON.parse(fs.readFileSync(jobFile(brief), 'utf8')).checked.state, proposalCards(w.state)], ['failed', []]);
+  assert.deepEqual(unkept(loadState(w.state).items), [], 'checked: the tick spawns no second keep');
+  w.o.length = 0;
+  assert.equal(w.run(['fix', 'keep', r]), 0);
+  assert.match(w.o.join('\n'), /already checked .*: failed\)/);
 });
