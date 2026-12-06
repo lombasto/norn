@@ -1,5 +1,6 @@
 // The Inbox page's routes (PLAN-W9 3.4, stage D4): its rows (GET /api/inbox: the setup, hold, speed, context, hand-edit, login,
-// question, enforce, audit, fixer and Resolved rows, and the prose renderer's keys), the owner's answer in a thread and the check-in
+// question, enforce, audit, fixer and Resolved rows, and the prose renderer's keys), the renderer's keys alone and what a page's chips name
+// (GET /api/prose, POST /api/prose/resolve: readable-text S2), the owner's answer in a thread and the check-in
 // that replies at once (replyNow), a directive, the first task, and the hand-edit card's take back / keep and its diff (regions.mjs
 // files those two under lanes; the Inbox's card is their caller). The world's needs by lane (laneNeeds, lanes.mjs worldOf) are written
 // here. server.mjs loads it with every module of the folder; the core and the other pages take its share through cx.use('inbox'). The
@@ -7,7 +8,7 @@
 // another route module.
 import fs from 'node:fs';
 import path from 'node:path';
-import { recordsFile, RecordError, homeOf as homeIdOf, laneNameIn, holdOnLane, holdWho } from '../../lib/records.mjs';
+import { recordsFile, RecordError, homeOf as homeIdOf, laneNameIn, holdOnLane, holdWho, readEventsAsync, fold } from '../../lib/records.mjs';
 import { possibleAnswers } from '../../lib/qreconcile.mjs';
 import { messagesOf, seenOf, rulingOf, unanswered, pickOf, closingOf } from '../../lib/qthread.mjs';
 import { hbPath, STALE_MS } from '../../lib/runs.mjs';
@@ -25,6 +26,8 @@ import { answererOf } from '../home.mjs';
 import { isNeed, needsYou } from '../terms.mjs';
 import { docKey } from '../docparts.mjs';
 import { pathsIn } from '../prose.mjs';
+import { repoFile } from '../../lib/testtimes.mjs';
+import { projectHome } from '../../lib/monorepo.mjs';
 import { enforceCardsAsync } from '../../lib/rules.mjs';
 import { auditsView } from '../../lib/audit.mjs';
 import { dupOf, dupMessage } from '../../lib/dupdirs.mjs';
@@ -135,19 +138,41 @@ export default cx => {
   const repoOf = new Map();
   const repoSlug = p => repoOf.get(p.root) ?? null;
   const repoRead = p => { if (!repoOf.has(p.root)) repoOf.set(p.root, kid('git', ['-C', p.root || '.', 'remote', 'get-url', 'origin'], { timeout: 5000 }).then(out => githubRepo(String(out).trim()), () => null)); };
-  async function proseOf(p, items) {
-    const home = homeIdOf(p.state)?.id, lanes = Object.values((await stAsync(p)).items).filter(i => i.kind === 'lane').map(i => laneNameIn(i.id, home));
-    const texts = items.flatMap(i => [i.body, i.title, i.why, i.answer?.text, i.recommend?.why, i.file && `\`${i.file}\``, i.card?.why, ...(i.options || []).flatMap(o => [o.text ?? o.t, o.cost ?? o.c])]).filter(x => typeof x === 'string');
-    const want = [...new Set(texts.flatMap(pathsIn))], docs = {};
-    if (want.length) {
-      const { insCache } = cx.use('context'), { docsList, fwdLow } = cx.use('docs');   // the scan's files and the project's docs: their pages' shares
-      const rows = [...(insCache(p).v?.rows || []).filter(r => r.exists).map(r => ({ key: r.id, path: r.path })), ...docsList(p).filter(d => d.exists).map(d => ({ key: docKey(d.i), path: d.path }))];
-      const byPath = new Map(rows.map(r => [fwdLow(r.path), r.key])), byName = new Map();
-      for (const r of rows) { const b = path.posix.basename(fwdLow(r.path)); byName.set(b, byName.has(b) ? null : r.key); }   // a name two files share opens neither
-      for (const w of want) { const k = /[\\/]/.test(w) ? byPath.get(fwdLow(path.resolve(p.root || '.', w))) : byName.get(w.toLowerCase()); if (k) docs[w] = k; }
-    }
-    return { lanes, repo: await repoSlug(p), docs };
+  // readable-text S2 (GET /api/prose): the keys alone - the lane names, the homes (this one and every home an id of the records names: "b/ci-fix"
+  // and "home b" are marked for a known home only) and the repo; from the fold and the refresher's origin, so no process start and no log read
+  const HOME_IN = /^[A-Z]+-([a-z][a-z0-9]{0,15})-\d+$/;
+  async function keysOf(p) {
+    const home = homeIdOf(p.state)?.id, items = (await stAsync(p)).items, lanes = Object.values(items).filter(i => i.kind === 'lane').map(i => laneNameIn(i.id, home));
+    return { lanes, homes: [...new Set([home, ...Object.keys(items).map(id => HOME_IN.exec(id)?.[1])].filter(Boolean))].sort(), repo: await repoSlug(p) };
   }
+  // paths as written -> { path: Docs key } for those the Docs reader holds (a scan row or a project doc; a bare name only when one such file has it)
+  function docsOf(p, want) {
+    const docs = {}; if (!want.length) return docs;
+    const { insCache } = cx.use('context'), { docsList, fwdLow } = cx.use('docs');   // the scan's files and the project's docs: their pages' shares
+    const rows = [...(insCache(p).v?.rows || []).filter(r => r.exists).map(r => ({ key: r.id, path: r.path })), ...docsList(p).filter(d => d.exists).map(d => ({ key: docKey(d.i), path: d.path }))];
+    const byPath = new Map(rows.map(r => [fwdLow(r.path), r.key])), byName = new Map();
+    for (const r of rows) { const b = path.posix.basename(fwdLow(r.path)); byName.set(b, byName.has(b) ? null : r.key); }   // a name two files share opens neither
+    for (const w of want) { const k = /[\\/]/.test(w) ? byPath.get(fwdLow(path.resolve(p.root || '.', w))) : byName.get(w.toLowerCase()); if (k) docs[w] = k; }
+    return docs;
+  }
+  async function proseOf(p, items) {
+    const texts = items.flatMap(i => [i.body, i.title, i.why, i.answer?.text, i.recommend?.why, i.file && `\`${i.file}\``, i.card?.why, ...(i.options || []).flatMap(o => [o.text ?? o.t, o.cost ?? o.c])]).filter(x => typeof x === 'string');
+    const { lanes, repo } = await keysOf(p);   // the homes ride GET /api/prose only: /api/records is at its bytes-per-row budget (S7 drops this key)
+    return { lanes, repo, docs: docsOf(p, [...new Set(texts.flatMap(pathsIn))]) };
+  }
+  // readable-text S2 (POST /api/prose/resolve): what a page drew and had no key for. A path: its Docs key as above, else a file of the repo as
+  // { code: repo-relative path } (what Code's &file= and /api/source take; testtimes.repoFile: nothing outside the repo or under .git), else
+  // null - it stays a copy chip. A GRD id: the run it was raised on, else null.
+  async function resolve(p, paths, grd) {
+    const docs = docsOf(p, paths), repo = p.root ? projectHome(p) : null, root = repo && await fs.promises.realpath(repo).catch(() => null);
+    const items = grd.length ? fold(await readEventsAsync(recordsFile(p.state, 'guard'))).items : {};   // guard.jsonl: its own file, not in the loadState fold
+    const code = w => { const rel = path.isAbsolute(w) || /^[a-z]:[\\/]/i.test(w) ? path.relative(root, w) : w, real = repoFile(root, rel); return real ? { code: path.relative(root, real).split(path.sep).join('/') } : null; };
+    return { paths: Object.fromEntries(paths.map(w => [w, docs[w] ? { doc: docs[w] } : root ? code(w) : null])),
+      grd: Object.fromEntries(grd.map(id => [id, (items[id]?.kind === 'guard' && items[id].data?.run) || null])) };
+  }
+  const listOf = (data, k, re) => { const v = data[k] ?? [];
+    if (!Array.isArray(v) || v.length > 200 || v.some(x => typeof x !== 'string' || !re.test(x))) throw fail(400, `${k} must be a list of at most 200 ${k === 'grd' ? 'GRD ids' : 'paths'}`);
+    return [...new Set(v)]; };
   // INBOX-REPLIES: start the check-in that replies in a Q's thread now; a running one (or a pause) leaves it to the next tick
   async function replyNow(p) {
     if (pausedFiles(p).some(existsS)) return 'paused';
@@ -160,6 +185,8 @@ export default cx => {
       'GET /api/inbox': async ({ url }) => { const ps = pick(url, { all: true }), per = await Promise.all(ps.map(inbox)), items = per.flat();
         const prose = Object.fromEntries(await Promise.all(ps.map(async (p, i) => [p.name, await proseOf(p, per[i])])));
         return { items, needs_you: needsYou(items), prose, stale_ms: STALE_MS }; },   // stale_ms: the Runs page's stale mark, for the Inbox's stall line
+      'GET /api/prose': async ({ url }) => keysOf(one(url)),
+      'POST /api/prose/resolve': async ({ data }) => resolve(cx.projectOf(data), listOf(data, 'paths', /^[^\0]{1,1000}$/), listOf(data, 'grd', /^GRD-(?:[a-z][a-z0-9]{0,15}-)?\d+$/)),
       'GET /api/handedit/diff': async ({ url }) => {   // RM-35: last written by Norn vs now, for the diff viewer
         try { return await handEditDiff(one(url).state, url.searchParams.get('file') || ''); } catch (e) { if (e.code === 409) throw fail(409, e.message); throw e; }
       },
