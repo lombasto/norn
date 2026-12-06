@@ -643,3 +643,14 @@ test('H6b: the run is raised to the worker floor whatever the docs class routes 
   assert.match(w.o.join('\n'), /docs class \(claude claude-opus-5-5 high\)/);
   assert.match(fs.readFileSync(w.files(/^register-.*\.brief\.md$/)[0], 'utf8'), /worker floor \(claude-opus-5-5 or a stronger Claude model, effort high or higher\)/);
 });
+
+test('H6b: the switch asks in the card\'s words - Install off (watch) / on and Discard for a proposal, Apply / Discard for the register draft, Switch a -> b for a guarantor row', async () => {
+  const { acts } = await import('../engine/dash/pages/context-acts.mjs');
+  const asked = [], sent = [], was = globalThis.prompt, c = { S: { project: 'kestrel', parts: {} }, post: async (u, b) => { sent.push(b); return {}; }, err: () => {}, render: () => {} };
+  globalThis.prompt = q => { asked.push(q); return 'why'; };
+  try {
+    for (const [id, from, to] of [['PH-no-stash', 'proposed', 'watch'], ['PH-no-stash', 'proposed', 'on'], ['PH-no-stash', 'proposed', 'discard'], ['register', 'drafted', 'apply'], ['register', 'drafted', 'discard'], ['PH-no-stash', 'watch', 'on']]) await acts['guarantor-switch']({ dataset: { id, from, to }, disabled: false }, c);
+  } finally { globalThis.prompt = was; }
+  assert.deepEqual(asked.map(q => q.replace(/: your reason.*$/, '')), ['Install PH-no-stash off (watch)', 'Install PH-no-stash on', 'Discard the proposed guarantor PH-no-stash', 'Apply the register draft', 'Discard the register draft', 'Switch PH-no-stash watch -> on']);
+  assert.deepEqual(sent.map(b => [b.from, b.to]), [['proposed', 'watch'], ['proposed', 'on'], ['proposed', 'discard'], ['drafted', 'apply'], ['drafted', 'discard'], ['watch', 'on']], 'the route gets the same from / to');
+});
