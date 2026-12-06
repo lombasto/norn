@@ -494,15 +494,13 @@ function hotReads(rule, ctx, memo, hunks) {
     if (!spans.length) continue;
     const text = ctx.text('head', file), code = masked(text, ['code'], file), lines = code.split('\n'), defs = sideDefs(rule, ctx, 'head', memo).defs.get(file) || [];
     const reads = [...text.matchAll(re)].filter(m => code[m.index] !== ' ').map(m => ({ line: lineAt(text, m.index), name: m[1] }));
+    const below = defs.map(d => ({ d, r: reads.find(x => inner(defs, x.line) === d), ref: callRe(d.name, true) })).filter(b => b.r);   // the file's definitions holding a read
     const hit = (sp, line, chain, read, via) => out.push({ file, line, snippet: `${read} in ${via} from ${sp.key}`, msg: `${[sp.key, ...chain, read].join(' -> ')}: a dashboard request reads the whole log; read the refresher's cached copy` });
-    for (const sp of spans) {
-      for (const r of reads) if (scopeOf(rule, ctx, memo, 'head', file, r.line) === sp.key && newCall(rule, ctx, memo, hunks, file, r.line, r.name)) hit(sp, r.line, [], r.name, '(direct)');
-      for (const d of defs) {
-        const r = reads.find(x => inner(defs, x.line) === d), ref = callRe(d.name, true);
-        if (!r || (sp.from <= d.line && d.end_line <= sp.to)) continue;   // a definition inside the span is the span's own code
-        for (let l = sp.from; l <= sp.to; l++) if (scopeOf(rule, ctx, memo, 'head', file, l) === sp.key && (lines[l - 1].match(ref) || []).length && (newCall(rule, ctx, memo, hunks, file, l, d.name, true) || newCall(rule, ctx, memo, hunks, file, r.line, r.name))) hit(sp, l, [d.name], r.name, short(d));
-      }
-    }
+    const atLine = (sp, l) => {   // l runs in route sp: a new read written there, or a name of a definition holding one (new, or its read new)
+      for (const r of reads) if (r.line === l && newCall(rule, ctx, memo, hunks, file, l, r.name)) hit(sp, l, [], r.name, '(direct)');
+      for (const { d, r, ref } of below) if (!(sp.from <= d.line && d.end_line <= sp.to) && ref.test(lines[l - 1]) && (newCall(rule, ctx, memo, hunks, file, l, d.name, true) || newCall(rule, ctx, memo, hunks, file, r.line, r.name))) hit(sp, l, [d.name], r.name, short(d));
+    };
+    for (const sp of spans) for (let l = sp.from; l <= sp.to; l++) if (scopeOf(rule, ctx, memo, 'head', file, l) === sp.key) atLine(sp, l);
   }
   return out;
 }
