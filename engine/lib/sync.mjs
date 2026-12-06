@@ -518,7 +518,7 @@ export function syncLoop({ home, lsRemote, known, pass, publish = null, doorbell
     if (stopped) return;
     try {
       const id = await home();
-      if (!id) return;
+      if (!id || stopped) return;   // stopped during home()'s reads (a server's close): no publish child on a closed loop
       if (publish) await publish();
       if (stopped) return;   // stopped during the publish (a server's close): no ls-remote / known on a closed loop
       const [now, had] = await Promise.all([lsRemote(), known()]);
