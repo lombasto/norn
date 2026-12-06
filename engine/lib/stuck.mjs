@@ -94,7 +94,7 @@ export const costOf = runs => runs.filter(r => ENDED.includes(r.state)).reduce((
 { runs: 0, usd: 0, usd_runs: 0, tokens: 0, token_runs: 0 });
 const usdWords = c => (c.usd_runs ? `$${c.usd.toFixed(0)}` : '$?');
 /** road show's line: `cost: $135 over 104 runs (9 not priced); since the last merge $4 over 5`; null = no ended run */
-export const costLine = (c, s) => (c?.runs ? `cost: ${usdWords(c)} over ${c.runs} runs${c.runs > c.usd_runs ? ` (${c.runs - c.usd_runs} not priced)` : ''}`
+export const costLine = (c, s) => (c?.runs ? `cost: ${usdWords(c)} over ${c.runs} run${c.runs === 1 ? '' : 's'}${c.runs > c.usd_runs ? ` (${c.runs - c.usd_runs} not priced)` : ''}`
   + (s?.runs ? `; since the last merge ${usdWords(s)} over ${s.runs}` : '') : null);
 /** the episode's rounds, tokens and $ in a clause (the notice, the wake, the brief); null = no round of it ended */
 export const episodeCost = c => (c?.runs ? `since the last merge ${c.runs} ended round${c.runs === 1 ? '' : 's'}, ${kTok(c.token_runs ? c.tokens : null)} tokens, ${usdWords(c)}` : null);
