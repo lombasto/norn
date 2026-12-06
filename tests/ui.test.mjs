@@ -9,6 +9,7 @@ import { fixture, ENGINE } from './helpers/dash-fixture.mjs';
 import { TABS as SERVER_TABS } from '../engine/dash/server.mjs';
 import { TABS, loadTab, loadParts, renderTab, healthStates, pageTitle, needsCount } from '../engine/dash/ui.mjs';
 import { RM_VIEWS, rmScopeNext, rmHash, rmUrlHash, parseRmHash, rmMatch } from '../engine/dash/pages/roadmap.mjs';
+import { rmSlim } from '../engine/dash/routes/roadmap.mjs';
 import { worstState } from '../engine/dash/cells.mjs';
 import { MORE } from '../engine/dash/shell.mjs';
 import { decorate } from '../engine/dash/docs.mjs';
@@ -126,7 +127,8 @@ const rmTree = () => {
   const ui = [rmItem('RM-6', 'Other present', 'present', 'built', { spans: [{ run: 'RUN-9', from: rd(2), to: rd(1.5), state: 'done' }], last: rd(1.5) })];
   const th = (id, title, children) => ({ id, kind: 'theme', title, state: 'open', children,
     counts: { past: children.filter(i => i.phase === 'past').length, present: children.filter(i => i.phase === 'present').length, future: children.filter(i => i.phase === 'future').length } });
-  return { project: 'p', title: 'P', generated: RNOW, themes: [th('RM-1', 'Core', core), th('RM-5', 'Dashboard', ui)], unplaced: [{ id: 'L:stray', why: 'live lane, no item' }],
+  // roadmap-speed S1: the page draws the rows GET /api/roadmap sends (rmSlim of the derive)
+  return { project: 'p', title: 'P', generated: RNOW, themes: [th('RM-1', 'Core', core), th('RM-5', 'Dashboard', ui)].map(rmSlim), unplaced: [{ id: 'L:stray', why: 'live lane, no item' }],
     counts: { items: 4, past: 1, present: 2, future: 1, live: 1, drift: 1, claimed: 0, idle: 0, gone: 0, unplaced: 1 } };
 };
 const rmRender = (rm = {}, look = 'norn') => renderTab('roadmap', rmTree(), { project: 'p', look, rm, now: Date.parse(RNOW) });
