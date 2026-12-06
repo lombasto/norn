@@ -110,7 +110,7 @@ export default cx => {
       .map(r => { const n = nodes.get(r.id) ?? {}; return { run: r.id, lane: r.data.lane ?? null, ...doerOf(r), state: r.state, ran_min: n.ran_min ?? null, ctx: n.ctx ?? null, handoff: n.handoff ?? hoOf(p, r) }; })
       .sort((a, b) => (a.state === 'running' ? 0 : 1) - (b.state === 'running' ? 0 : 1));
     const { usage, spendDayOf } = cx.use('shell'), u = usage(p, m, await spendDayOf(p, m)), items = Object.values(s.items);
-    const side = { now, usage: { used: u.weeklyUsed ?? null, stop: u.weeklyStopPct ?? null, models: u.models ?? [] }, interval_min: m.policy?.cadence?.checkin_interval_min ?? null,
+    const side = { now, usage: { used: u.weeklyUsed ?? null, stop: u.weeklyStopPct ?? null, models: u.models }, interval_min: m.policy?.cadence?.checkin_interval_min ?? null,
       checkins_paused: stopsCheckins(pauseOfP(p)), limits: limitLines(p.state),   // RM-37: Pause check-ins / Pause everything   // META-LIMIT-GATE: executors out of quota
       waiting: needs.map(n => ({ id: n.id, type: n.type, title: n.title ?? n.id, created: n.created ?? null })),
       ruled: items.filter(i => i.kind === 'decision' && new Date(i.created).toDateString() === today).sort(byNew).slice(0, 6)

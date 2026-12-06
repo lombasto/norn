@@ -80,6 +80,8 @@ function apiSpend(s) {
 }
 const winWords = p => (p.window === 'week' ? 'since the weekly reset' : `last ${p.days} days`);
 const pcA = x => (fin(x) ? '~' + pct2(x) : dash);
+// the guard row's words after the weekly: the stop, or each model reading and then the stop (model-limits S2e; esc by tiles)
+const guardStop = (ms = [], stop) => (ms.length ? `weekly${ms.map(x => ` · ${x.label} ${pct(x.pct)}`).join('')} of ${stop} %` : `of the ${stop} % stop`);
 // the four tiles. API billing: dollars (the last 24 h is the strip's, every project) against the daily cap; a plan: % of the week
 function tiles(p, u) {
   const api = u?.billing?.type === 'api', b = u?.billing || {}, cap = fin(b.cap) && b.cap > 0 ? b.cap : null, t = p.totals, l24 = p.secondary?.last24h, hp = p.headline ? p.headline.pct : t.claude.pct;
@@ -88,9 +90,8 @@ function tiles(p, u) {
     : { n: fin(l24?.pct) ? pct2(l24.pct) : mTok(l24?.cache_read ?? 0), label: `last 24 h · ${fin(l24?.pct) ? 'of the week' : 'cache read'} · ${plural(l24?.runs ?? 0, 'run')}` };
   const total = api && p.spend && !p.spend.error ? { n: $usd(wk), label: 'last 7 days · this project' }
     : { n: fin(hp) ? pct2(hp) : mTok(t.claude.cache_read), label: `${fin(hp) ? 'of the week' : 'cache read'} · ${p.account ? 'whole account' : 'Norn runs'} · ${winWords(p)}` };
-  const mods = (u?.models || []).map(x => ` · ${x.label} ${pct(x.pct)}`).join('');   // model-limits S2e: each model reading beside the weekly (esc below)
   const g = u?.guard, guard = { n: g === 'STOP' ? 'stop' : g === 'ok' ? 'ok' : '-', cls: g === 'STOP' ? 'warn' : g === 'ok' ? 'ok' : '',
-    label: api ? (cap ? `guard · daily cap ${$usd(cap)}` : 'guard · no daily cap') : fin(u?.weeklyStopPct) ? `guard · ${fin(u?.weeklyUsed) ? `${u.weeklyUsed.toFixed(1)} %` : '-'} ${mods ? `weekly${mods} of ${u.weeklyStopPct} %` : `of the ${u.weeklyStopPct} % stop`}` : 'guard · weekly stop not set' };
+    label: api ? (cap ? `guard · daily cap ${$usd(cap)}` : 'guard · no daily cap') : fin(u?.weeklyStopPct) ? `guard · ${fin(u?.weeklyUsed) ? `${u.weeklyUsed.toFixed(1)} %` : '-'} ${guardStop(u.models, u.weeklyStopPct)}` : 'guard · weekly stop not set' };
   const runs = { n: int(t.claude.runs + t.codex.runs + (t.agy?.runs ?? 0) + t.provider.runs), label: `runs · ${winWords(p)}${live ? ` · ${live} live` : ''}${t.codex.runs ? ` · ${t.codex.runs} Codex` : ''}${t.agy?.runs ? ` · ${t.agy.runs} Antigravity` : ''}` };
   return [['24h', day], ['total', total], ['runs', runs], ['guard', guard]].map(([k, x]) => `<div class="subnum ${x.cls ?? ''}" id="spend-${k}"><b class="mono">${esc(x.n)}</b><span class="small mute">${esc(x.label)}</span></div>`).join('');
 }
