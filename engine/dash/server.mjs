@@ -315,12 +315,13 @@ export function createDashboard(o) {
   const gitSig = async p => (await Promise.all([branchesFile(p.state), ...(p.root ? ['refs/heads', 'refs/remotes/origin', 'packed-refs'].map(f => path.join(p.root, '.git', f)) : [])].map(f => statA(f).then(s => s?.mtimeMs ?? '-')))).join('|');
   // S13: one step per loop turn. A start blocks the loop for its spawn (40-100 ms each on Windows) and the boot run made two per
   // project in one turn: 160-300 ms of stall right after a start (dash-speedwatch's 90 ms case read it as a loop breach)
+  // perf-decay D1: each step runs under its name (speed.step), so a loop stall with no request in flight names the step that ran
   const turn = () => new Promise(r => setImmediate(r));
   async function refresh() {
-    cx.use('runs').sampleAgents();
-    await cx.use('spend').refreshSpend(); if (closing) return;   // once per turn, not per project: the kept spend is machine-wide
-    for (const p of [...projects]) for (const step of [() => cx.use('lanes').refreshDlv(p), ...mods.filter(m => m.refresh).map(m => () => m.refresh(p)),
-      async () => { const { plans, refreshPlan } = cx.use('lanes'), c = plans.get(p.name); if (!c || c.busy) return; const basis = await rmSig(p) + '#' + await gitSig(p); if (!c.at || (c.basis !== basis && Date.now() - c.at > (o.planTtlMs ?? 30000))) refreshPlan(p, c, basis); }]) { if (closing) return; step(); await turn(); }
+    speed.step('agents', () => cx.use('runs').sampleAgents());
+    await speed.step('spend', () => cx.use('spend').refreshSpend()); if (closing) return;   // once per turn, not per project: the kept spend is machine-wide
+    for (const p of [...projects]) for (const [name, step] of [['deliverables', () => cx.use('lanes').refreshDlv(p)], ...mods.filter(m => m.refresh).map(m => [path.basename(m.file, '.mjs'), () => m.refresh(p)]),
+      ['plan', async () => { const { plans, refreshPlan } = cx.use('lanes'), c = plans.get(p.name); if (!c || c.busy) return; const basis = await rmSig(p) + '#' + await gitSig(p); if (!c.at || (c.basis !== basis && Date.now() - c.at > (o.planTtlMs ?? 30000))) refreshPlan(p, c, basis); }]]) { if (closing) return; speed.step(`${name} ${p.name}`, step); await turn(); }
   }
   const asRefresher = fn => { const s = newSnap(); s.refresher = true; return snap.run(s, fn); }, refreshIn = () => track(asRefresher(refresh)).catch(() => { /* a step threw: the next tick runs them again */ });
   const refresher = setInterval(refreshIn, o.refreshMs ?? 1000); refresher.unref?.();
@@ -378,8 +379,9 @@ export function createDashboard(o) {
     if (tf) timing.writes = timing.writes.then(() => fs.promises.appendFile(tf, JSON.stringify({ kind: k, ...e }) + '\n'))
       .catch(x => { timing.lost++; timing.error = String(x.message).slice(0, 200); }); };   // the ring keeps the entry; /api/timing says the file missed it
   // dash-speed S2: the loop delay, the budgets and the breaches (speedwatch.mjs); its loop histogram replaces the 100 ms stall timer,
-  // and a stall row still names the requests in flight (timing.recent). o.speedEvalMs 0 / o.speedClock: a test drives the evaluation
-  const speed = speedwatch({ file: metaRootDir ? path.join(metaRootDir, 'local', 'dash-speed.jsonl') : null, clock: o.speedClock, evalMs: o.speedEvalMs,
+  // and a stall row still names the requests in flight (timing.recent). o.speedEvalMs 0 / o.speedClock / o.speedMemory: a test drives the
+  // evaluation and plants the memory
+  const speed = speedwatch({ file: metaRootDir ? path.join(metaRootDir, 'local', 'dash-speed.jsonl') : null, clock: o.speedClock, evalMs: o.speedEvalMs, memory: o.speedMemory,
     stallMs: o.stallMs, onStall: e => noteTiming('stalls', e), inFlight: () => timing.recent, rssMb: () => firstP() && policyOf(firstP()).dash_memory_mb });
   // norn-version S1: /api/strip's `version` is the code this process runs (nornVersion caches its first read); the disk's HEAD is read
   // once a minute off the request path (a git child per request would break the dash-speed budgets) and a newer one is `update`
@@ -391,7 +393,7 @@ export function createDashboard(o) {
       if (ms > (o.slowMs ?? 1000) && !sse)
         noteTiming('slow', { at: new Date().toISOString(), url: r.url, ms: Math.round(ms), prime: r.prime === null ? null : Math.round(r.prime), status: res.statusCode });
       if (!sse && req.method === 'GET' && res.statusCode < 300) { const u = new URL(req.url, 'http://x');
-        speed.answer(routeKey(u.pathname, u.searchParams), { ms, bytes: r.bytes, ...countsOf(r.snap) }, u.pathname); } });
+        speed.answer(routeKey(u.pathname), { ms, bytes: r.bytes, ...countsOf(r.snap) }, u.pathname); } });
     return r;
   }
   // CI-46573686249: a closing dashboard serves nothing more. A connection kept alive past close() (its request was in flight) took the
