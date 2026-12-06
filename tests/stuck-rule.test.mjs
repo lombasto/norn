@@ -3,6 +3,9 @@
 // days_without_merge fires only while the episode is alive (a round started inside the window). Pure: hand-built runs and branch rows.
 // S3a (RM-37): the replay and the brief read the tree's history (home links, landed stages), the brief's first diagnosis is the
 // episode's, and a round that ended DONE with no commit is no round of a stuck episode (DEC-b-354); F1 drives the CLI on two state dirs.
+// reads: engine/bin/cmd/planning.mjs
+// reads: engine/lib/stuck.mjs
+// reads: engine/lib/roadmap.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
