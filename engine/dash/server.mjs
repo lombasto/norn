@@ -75,7 +75,7 @@ import { insSummary, insPart } from './insparts.mjs';
 import { guardSummary, guardPart, chipView, fixSheet, fixPick, fixOne } from './guardparts.mjs';
 import { SUB_CAP } from './subviews.mjs';
 import { isNeed, needsYou } from './terms.mjs';
-import { docsList as docsListOf, docKey, fileLines, rulesPart, guarantorsPart } from './docparts.mjs';
+import { docsList as docsListOf, fileLines, rulesPart, guarantorsPart } from './docparts.mjs';
 import { paragraphs, sectionsOf, keepSection } from '../lib/instructions.mjs';
 import { guarantorSwitch } from '../lib/rules.mjs';
 import { auditsView, acceptText, auditFiles } from '../lib/audit.mjs';
