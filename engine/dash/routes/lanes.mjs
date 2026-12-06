@@ -1,7 +1,7 @@
 // The Lanes page's routes (PLAN-W9 3.4, stage D3): the rows (GET /api/lanes), a lane's details (GET /api/lane), the Branches and
 // Deliverables sub-views and their actions, the plan, a stale claim's take over and a lane's archive, and what they stand on: the
 // lanes' world for lanestate.mjs, the rows' drivers and cards, the runs' progress, the deliverables and plan children (the core's
-// refresher starts them through the share). The lane-state S5 views (cardOf, laneCounts, runningRows, stopSaid) are module-level and
+// refresher starts them through the share). The lane-state S5 views (cardOf, laneCounts, stopSaid) are module-level and
 // pure, exported for the scenario table. server.mjs loads it with every module of the folder; the core and the other pages take its
 // share through cx.use('lanes'). It imports neither server.mjs nor another route module.
 import fs from 'node:fs';
@@ -29,10 +29,10 @@ import { snap, readText, statS, prime, readJsonS } from '../../lib/fsnap.mjs';
 import { guardChips } from '../../lib/guard.mjs';
 import { pauseState } from '../../lib/pause.mjs';
 
-// lane-state S5 (PLAN section 4, check 5): what the dashboard's other surfaces say of a lane - the Runs page's lane cell, /api/overview's
-// Running table, the strip's counts - each from the lane's row (lanes.mjs laneRows: st = lanestate.mjs's one answer, line = its one
+// lane-state S5 (PLAN section 4, check 5): what the dashboard's other surfaces say of a lane - the Runs page's lane cell and the strip's
+// counts - each from the lane's row (lanes.mjs laneRows: st = lanestate.mjs's one answer, line = its one
 // line) and nothing else. A surface that worked a lane's state out by itself was the fault: one lane read "lost" on Lanes, "Running"
-// on the Overview and "parked" on the strip. Module level and pure, so the scenario table (tests/lane-state.test.mjs) asks each of
+// on the old Overview and "parked" on the strip. Module level and pure, so the scenario table (tests/lane-state.test.mjs) asks each of
 // them of every lane it builds.
 const factOf = (l, ...keys) => (l.said || []).find(f => keys.includes(f.key))?.words ?? null;
 /** RM-39 item 5: the lane overview card's data (one shape on Lanes and on the Runs page's Lane cell): why it exists, its type and
@@ -45,13 +45,6 @@ export const cardOf = (l, pg) => ({ lane: l.name, objective: l.driver?.objective
 /** the strip's lane counts (sts = lanesState rows): the lanes that run and the lanes that are parked, as the Lanes page groups them -
  *  a lane whose record says parked while a run runs on it, or whose work landed since, is not parked there and not counted here */
 export const laneCounts = sts => ({ running: sts.filter(s => s.state === 'running').length, parked: sts.filter(s => s.group === 'parked').length });
-/** /api/overview's Running table: one row per live run its header counts (live = their agents-tree nodes), each with its lane's row
- *  (rows = laneRows rows with their project) - the lane's own state and line, so a lane whose running run is lost reads so here as
- *  on Lanes. A run whose lane has no row (no LANE record, no lane) is a bare run row: it says no lane state */
-export function runningRows(live, rows) {
-  const by = new Map(rows.map(l => [`${l.project}|${l.name}`, l]));
-  return live.map(n => ({ ...(by.get(`${n.project}|${n.lane}`) ?? { name: n.lane ?? n.id, id: null, state: null, data: {} }), run: n.id, dwarf: n.dwarf ?? null, kind_word: n.kind_word ?? null, executor: n.executor ?? null, run_state: 'running', project: n.project }));
-}
 // a lost run's pause, as stopSaid's stop: its pause event with the lane's words of it | null (not lost, or no pause order). ev is the
 // event's own (pe.ev), never a literal: the lane-state guard reads a literal pause event as a write that must carry its intent
 const pauseSaid = r => { const says = r?.history && r.state === 'lost' ? pauseSays(r) : null, pe = says ? r.history.findLast(h => h.ev === 'pause') : null;
@@ -313,6 +306,6 @@ export default cx => {
     // the core's GET snapshot (primeFor) asks it: the deliverables cache, the PR fix cache, the lane rules and paths, the branch scan, the overlap, the briefs folder
     prime: p => prime({ files: [path.join(p.state, AUTO_FILE), ...fixFiles(p.state), laneRulesFile(p.state), lanePathsFile(p.state), branchesFile(p.state), overlapFile(p.state)], stats: [briefsDirOf(p)] }),
     sig: p => [dlv.get(p.name)?.sig ?? '-', plans.get(p.name)?.hash ?? '-'].join('|'),   // the deliverables' and the plan's content hashes: the stream's `derived` event
-    share: { worldOf, rowsOf, withDriver, primeBriefs, progressOf, cardOf, stopSaid, laneCounts, runningRows, briefsDirOf, backlogOf, deliverablesOf, refreshDlv, plans, refreshPlan },
+    share: { worldOf, rowsOf, withDriver, primeBriefs, progressOf, cardOf, stopSaid, laneCounts, briefsDirOf, backlogOf, deliverablesOf, refreshDlv, plans, refreshPlan },
   };
 };
