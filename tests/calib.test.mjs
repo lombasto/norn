@@ -1,6 +1,9 @@
 // model-limits S2c: norn calib --pct N --model <family> writes model_calib.<family>.pct / .time_utc (the Settings rows, through
 // applySettings) and prints the rate modelReadings derives from the family's own cache reads; the weekly path prints what it printed
 // before its derivation moved to engine/lib/calib.mjs. Temp META_ROOT / budget / transcripts only (never the live files).
+// reads: engine/bin/cmd/ops.mjs
+// reads: engine/lib/calib.mjs
+// reads: engine/lib/usageweek.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
