@@ -4,7 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { SUB_CAP, capList, pickSub, subviewPage } from '../engine/dash/subviews.mjs';
-import { GUARD_SUBS, guardSummary, guardPart, BATCH_ROWS } from '../engine/dash/guardparts.mjs';
+import { GUARD_SUBS, guardSummary, guardPart, BATCH_ROWS, structureOf } from '../engine/dash/guardparts.mjs';
 import { renderTab, loadTab, loadParts, partsKey } from '../engine/dash/ui.mjs';
 import { goAttrs } from '../engine/dash/cells.mjs';
 import { fixture } from './helpers/dash-fixture.mjs';
@@ -99,6 +99,41 @@ test('the Slop page: no banner, no counter row, no footer - 4 sub-views, then th
   assert.match(age, /id="slop-trend"/);
   assert.match(age, /<details class="lhelp" id="slop-trend-help"><summary aria-label="About this chart">\?<\/summary><div class="small">[^<]*not the open count over time/, 'the By age note is a ? popover');
   assert.match(renderTab('slop', { ...base, sub: 'rules', parts_loading: true }, {}), /id="slop-sub-loading"/);
+});
+
+// RM-42 S2: series.json days as the daily writes them (lib/slop/measure.mjs structurePoint), one with no structure (an older day)
+const structDays = () => ({ '2026-11-15': { loc: {} }, '2026-11-16': { loc: {}, structure: { sha: 'a', functions: 6387, over: { complexity: 200, lines: 30, depth: 20, params: 9 }, over_any: 222, excess: 6350, files_over: [{ file: 'engine/norn.mjs', lines: 2337 }], tests_per_code: 1.05 } },
+  '2026-12-06': { loc: {}, structure: { sha: 'b', functions: 16974, over: { complexity: 443, lines: 49, depth: 35, params: 14 }, over_any: 488, excess: 11268, files_over: [{ file: 'engine/dash/routes/runs.mjs', lines: 1681 }], tests_per_code: 1.14 } } });
+
+test('RM-42 S2 row 5: Slop > By age carries the structure series as one chart beside the age chart; the page keeps its four views', () => {
+  const S = structureOf(structDays());
+  assert.deepEqual(S.days, ['2026-11-16', '2026-12-06'], 'only the days with a structure point');
+  assert.deepEqual(S.series.map(s => [s.key, s.points.map(p => p.y)]), [['st-over_any', [222, 488]], ['st-complexity', [200, 443]], ['st-lines', [30, 49]], ['st-depth', [20, 35]], ['st-params', [9, 14]]]);
+  assert.equal(structureOf({ '2026-11-15': { loc: {} } }), null, 'no point yet');
+  const g = { ...bigGuard(), structure: S }, s = guardSummary(g);
+  assert.equal(s.structure, undefined, 'the summary carries no series');
+  assert.equal(guardPart(g, 'age').age.structure, S);
+  const html = renderTab('slop', { ...s, limit: SUB_CAP, sub: 'age', ...guardPart(g, 'age'), parts_loading: false }, { project: 'kestrel' });
+  assert.ok(html.indexOf('id="slop-trend"') < html.indexOf('id="slop-structure"'), 'the age chart, then the structure chart');
+  assert.match(html, /id="slop-structure-now">2026-12-06: 488 of 16,974 functions over a cap · summed excess 11,268 · files over 1,500 code lines: <span class="mono">routes\/runs\.mjs<\/span> 1,681 · test lines per code line 1\.14</);
+  assert.match(html, /id="slop-structure-help"/);
+  assert.equal((html.match(/data-act="sub"/g) || []).length, 4, 'four views, no fifth');
+  assert.match(renderTab('slop', { ...s, limit: SUB_CAP, sub: 'age', age: { trend: g.trend, structure: null }, parts_loading: false }, {}), /id="slop-structure-card">[^]*No point yet/);
+  assert.match(renderTab('slop', { ...s, limit: SUB_CAP, sub: 'age', age: { trend: g.trend, structure: { error: 'Unexpected token' } }, parts_loading: false }, {}), /could not be read: Unexpected token/);
+});
+
+test('RM-42 S2 row 5: at 390 px Slop > By age shows the structure chart and nothing scrolls sideways', { skip: skipWhy, timeout: 180000 }, async () => {
+  const f = await fixture(); let pg;
+  try {
+    fs.mkdirSync(path.join(f.pa.state, 'slop'), { recursive: true });
+    fs.writeFileSync(path.join(f.pa.state, 'slop', 'series.json'), JSON.stringify({ days: structDays() }));
+    pg = await openPage([390, 844]);
+    await pg.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+    await pg.go(`${f.url}/?project=kestrel&tab=slop&sub=age`);
+    assert.ok(await pg.until(`!!document.querySelector('#slop-structure') && !document.querySelector('#slop-sub-loading')`, 60000), 'the structure chart painted in By age');
+    assert.match(await pg.ev(`document.querySelector('#slop-structure-now').textContent`), /488 of 16,974 functions over a cap/);
+    assert.equal(await pg.ev('document.documentElement.scrollWidth'), 390, 'no sideways scroll on a phone');
+  } finally { await pg?.close(); await f.done(); }
 });
 
 test('the Slop lead: the errors line, one primary action (Fix all), the sent line, the fixer cards', () => {
