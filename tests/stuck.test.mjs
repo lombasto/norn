@@ -190,3 +190,53 @@ test('review brief + replay: the brief names the first diagnosis, the stop reaso
   assert.equal(r.tests, 'none'); assert.equal(r.done, 'the decision recorded.'); assert.deepEqual(r.missing, []); assert.deepEqual(readScope(r.scope).scope, []);
   assert.deepEqual(replayLines([node], W, W.stuck, reach), [`RM-7: ${iso(T0 + 5 * H).slice(0, 16)}Z stopped_rounds = 3`, `RM-7: ${iso(T0 + 72 * H).slice(0, 16)}Z days_without_merge = 3`]);
 });
+
+// ---------- stuck-rule S4a (RM-37, DEC-b-395 'show'): the item says what it cost ----------
+const use = n => ({ input_tokens: n, cache_creation_input_tokens: 0, cache_read_input_tokens: n, output_tokens: 0 });   // 2n tokens
+const priced = (h, outcome, usd, end = {}, o = {}) => { const r = run(h, outcome, o); Object.assign(r.end, { cost_usd: usd, ...end }); return r; };
+const costWorld = () => {
+  const rs = [priced(0, 'done', 3, { usage: use(1e5) }), priced(2, 'stopped', 2.5, { usage: use(2e5) }), run(4, 'stopped'), priced(6, 'handoff', 1.5, { tokens: 5000 }),
+    { ...run(7, null), state: 'killed' }];   // run(4): no figure; the killed run: no end record
+  const live = { ...run(9, null), end: { cost_usd: 99, usage: use(9e6) } }, queued = { ...run(10, null), state: 'queued', history: [] };
+  const node = { id: 'RM-7', kind: 'item', title: 'water picture', state: 'open', links: ['lane:water'], stages: [] };
+  const dlv = { id: 'DLV-1', branch: 'norn/water', lane: 'water', state: 'done', done_utc: iso(T0 + 3.5 * H), merges: [iso(T0 + 3.5 * H)] };
+  const W = worldOf({ now: T0 + 12 * H, items: Object.fromEntries([...rs, live, queued].map(r => [r.id, r])), dlv: [dlv], policy: { stuck: POL } });
+  return { node, W, d: derive(node, W) };
+};
+
+test('S4a: derive\'s item carries cost over its ended runs, stuck.cost the same over the rounds since the last merge; a run with no figure counts in runs only; a live or queued run adds nothing', () => {
+  const { d } = costWorld();
+  assert.deepEqual(d.cost, { runs: 5, usd: 7, usd_runs: 3, tokens: 605000, token_runs: 3 }, 'ended runs only; no figure = not recorded, never 0');
+  assert.equal(d.stuck.last_merge, iso(T0 + 3.5 * H));
+  assert.deepEqual(d.stuck.cost, { runs: 3, usd: 1.5, usd_runs: 1, tokens: 5000, token_runs: 1 }, 'the rounds since the last merge that ended');
+  const none = derive({ id: 'RM-9', kind: 'item', title: 'none', state: 'open', links: [], stages: [] }, costWorld().W);
+  assert.deepEqual([none.cost, none.stuck.cost], [{ runs: 0, usd: 0, usd_runs: 0, tokens: 0, token_runs: 0 }, { runs: 0, usd: 0, usd_runs: 0, tokens: 0, token_runs: 0 }]);
+});
+
+test('S4a: an end record\'s token sum is one function - runstats exports tokensOf, the stuck fold reads it, no second copy', () => {
+  const src = fs.readFileSync(path.join(path.dirname(NORN), '..', 'lib', 'stuck.mjs'), 'utf8');
+  assert.match(src, /import \{[^}]*\btokensOf\b[^}]*\} from '\.\/runstats\.mjs'/);
+  assert.doesNotMatch(src, /cache_read_input_tokens/, 'no second copy of the sum');
+});
+
+test('S4a: road show prints "cost: $7 over 5 runs (2 not priced); since the last merge $2 over 3"; an item with no ended run prints none', () => {
+  const { node, d } = costWorld(), flags = { claimed: null, drift: [], idle: null, gone: [] };
+  const lines = renderItem({ ...node, ...d, flags, children: [] });
+  assert.ok(lines.includes('      cost: $7 over 5 runs (2 not priced); since the last merge $2 over 3'), lines.join('\n'));
+  const live = { ...run(1, null) }, W = worldOf({ now: T0 + 2 * H, items: { [live.id]: live }, policy: {} });
+  assert.ok(!renderItem({ ...node, ...derive(node, W), flags, children: [] }).some(l => /cost:/.test(l)), 'a live run only: no cost line');
+});
+
+test('S4a: the stuck notice, the wake text and the review brief\'s first line carry the episode\'s rounds, tokens and $', () => {
+  const rs = [priced(0, 'stopped', 2, { usage: use(5e5) }), priced(2, 'stopped', 1.25, { usage: use(1e5) }), run(4, 'stopped')];
+  const node = { id: 'RM-7', kind: 'item', title: 'water picture', state: 'open', links: ['lane:water'], stages: [] };
+  const W = worldOf({ now: T0 + 10 * H, items: Object.fromEntries(rs.map(r => [r.id, r])), policy: { stuck: POL } }), n = { ...node, ...derive(node, W) };
+  const clause = 'since the last merge 3 ended rounds, 1.2M tokens, $3';
+  const { state } = sandbox(), { notices } = stuckSweep(state, [n]);
+  assert.ok(notices[0].body.startsWith(`RM-7 water picture: 3 runs, 0 days, 3 stopped in a row; ${clause}. Further rounds`), notices[0].body);
+  assert.equal(readStuck(state)['RM-7'].cost, clause);
+  const w = stuckWake(state, 'changed: stuck:RM-7');
+  assert.ok(w.includes(`RM-7 stuck (3 stopped in a row; 3 runs, 0 days, 3 stopped in a row; ${clause}); last stops`), w);
+  const b = reviewBrief('RM-7', n, reach(node, W).runs).split('\n');
+  assert.equal(b[2], `RM-7 water picture is stuck: 3 stopped in a row; 3 runs, 0 days, 3 stopped in a row; ${clause}; last merge never.`);
+});
