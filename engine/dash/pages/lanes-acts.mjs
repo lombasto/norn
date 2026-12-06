@@ -1,6 +1,6 @@
 // The Lanes page's handlers (stage NAV moved them from index.html): data-act -> fn(el, c); index.html dispatches every click on a
 // [data-act] through one registry (pages/*-acts.mjs `acts`), c = { S, render, get, post, $, go, act, err, tabUrl, lanesRepaint, runsRepaint, feedGo }.
-import { laneKey } from './lanes.mjs';
+import { laneKey, planKey } from './lanes.mjs';
 // ui-pass S3: a link keeps the place - the open lane row (&lane=), a jumped-to record (&rec=) or question (&q=). S.place = { tab, id } is
 // the one place of the page it was found on: tabUrl writes it, the start and Back / Forward read it back (index.html placeSet)
 const PLACE = { lanes: 'lane', records: 'rec', inbox: 'q' }, PLACE_EL = { lanes: 'lane-', records: 'rec-', inbox: 'q-' };
@@ -65,6 +65,27 @@ function brAct(verb, d, p, { S, post, act }) {
   const what = verb === 'rmwt' ? d.path : d.branch;
   act(async () => { const r = await post('/api/branches/act', { project: p, act: verb, ...(verb === 'rmwt' ? { path: d.path } : { branch: d.branch }) });
     S.brUndo = { project: p, verb, undo: r.undo, text: verb === 'delete' ? `Deleted ${what}.` : verb === 'rmwt' ? `Removed the worktree ${what}.` : `Adopted ${what} into lane ${r.lane}.` }; });
+}
+// lanes-planned S4 (PLAN 5.4, DEC-b-345): a planned row's horizon select (index.html posts it on change, never on click). One POST per row at a
+// time (planBusy outlives a stream repaint); the reply's tree gives every planned row of that project its horizon and rev, and the rows take
+// the roadmap's order again (planned.mjs plannedRows: horizon now, next, none, later, each in tree order) - the row moves with no reload. A
+// refusal (a 409: the item changed elsewhere) is said on the row (S.laneRefused, as Archive's) and the rows reload with the fresh revs
+const planBusy = new Set(), HZ_RANK = { now: 0, next: 1, later: 3 }, hzRank = h => HZ_RANK[h] ?? 2;
+/** planned (GET /api/lanes) with project's rows re-read from a roadmap tree: horizon and rev of each item, then the roadmap's order and places */
+export function planFromTree(planned, project, tree) {
+  const at = new Map(), walk = n => { if (n.kind === 'item') at.set(n.id, { n, i: at.size }); (n.children || []).forEach(walk); }; (tree?.themes || []).forEach(walk);
+  const mine = planned.filter(r => r.project === project && at.has(r.item)).map(r => { const { n, i } = at.get(r.item); return { ...r, horizon: n.horizon ?? null, rev: n.rev ?? null, i }; })
+    .sort((a, b) => hzRank(a.horizon) - hzRank(b.horizon) || a.i - b.i), first = mine.findIndex(r => r.startable);
+  return [...planned.filter(r => r.project !== project), ...mine.map(({ i, ...r }, n) => ({ ...r, place: n + 1, next: n === first }))];
+}
+export async function planHz(el, { S, post, render, lanesRepaint }) {
+  const { project, item, rev } = el.dataset, k = planKey(project, item), row = S.last?.planned?.find(r => r.project === project && r.item === item);
+  if (planBusy.has(k) || (row && (row.horizon ?? '') === el.value)) return;
+  planBusy.add(k);
+  try { const r = await post('/api/roadmap/edit', { project, id: item, rev: Number(rev), horizon: el.value }); delete S.laneRefused[k];
+    if (S.last?.planned && r?.tree) { S.last.planned = planFromTree(S.last.planned, project, r.tree); lanesRepaint(); } else await render(); }
+  catch (e) { S.laneRefused[k] = e.message; await render(); }
+  finally { planBusy.delete(k); }
 }
 /** Esc inside an open lane row closes it and gives the focus back to its chevron; true when it did */
 export function laneEsc(e, { S, tabUrl, lanesRepaint }) {
