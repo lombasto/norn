@@ -197,7 +197,10 @@ test('GET /api/guard?part=: the summary + one part; header = the rows the header
     const fix = (await f.get('/api/guard?project=kestrel&part=fix&limit=2')).data.fix;
     assert.ok(fix.batches.length <= 2 && fix.n === s.total && Number.isInteger(fix.nb), JSON.stringify(fix).slice(0, 200));
     assert.equal((await f.get('/api/guard?project=kestrel&part=nope')).status, 400);
-    const h = (await f.get('/api/guard?project=kestrel&part=header')).data;
+    // guard-speed S2b: no full view - an answer without a part is refused like an unknown part, naming the parts
+    const none = await f.get('/api/guard?project=kestrel');
+    assert.equal(none.status, 400); assert.match(none.data.error, /summary, header, or one of fix, types, rules, age, sheet/);
+    const h =(await f.get('/api/guard?project=kestrel&part=header')).data;
     assert.deepEqual([h.total, h.slop, h.pending, h.rows.length > 0], [s.total, true, false, true], 'the counts the header reads, beside its rows');
   } finally { await f.done(); }
 });
@@ -266,7 +269,7 @@ test('the Guard answer right after a write to its logs shows it: a check, a rati
   const [chk, rat, ref] = [['slop', 'checks.jsonl'], ['slop', 'ratings.jsonl'], ['scope', 'refusals.jsonl']].map(x => path.join(S, ...x));
   const add = (file, row) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.appendFileSync(file, (typeof row === 'string' ? row : JSON.stringify(row)) + '\n'); };
   const refusal = target => JSON.stringify({ at, run: 'RUN-2', lane: 'render', tool: 'Edit', target, why: 'outside Scope (DIR-1)' });
-  const ids = async () => (await f.get('/api/guard?project=kestrel')).data.rows.map(r => r.id);
+  const ids = async () => (await f.get('/api/guard?project=kestrel&part=header')).data.rows.map(r => r.id);
   try {
     const was = new Set(await ids()), refused = async () => (await ids()).filter(x => x.startsWith('R-') && !was.has(x));
     add(chk, { branch: 'norn/b-1', base: 'a', head: 'h1', hash: 'x', at, findings: [{ rule: 'M1', fp: 'fp1', file: 'a.mjs', line: 1, msg: 'm', voice: true }] });
