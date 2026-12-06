@@ -180,3 +180,21 @@ test('the page: an open row\'s story counts the open rulings from st.facts and s
   assert.match(rowHtml(h, 'a'), /2 open rulings/);
   assert.match(rowHtml(h, 'b'), /no run here: it runs at home b/); assert.match(rowHtml(h, 'b'), /At home b: no run of it known here/, 'the facts line says st.reason');
 });
+
+// lanes-planned S2 (G6): every row's head - the closed row too - links the lane's roadmap item: the dashboard's id chip of the driver's first
+// roadmap source, titled with the item's title, "+n" for the others; no roadmap source (a brief only, or no driver) = no chip
+test('lanes-planned S2: a row whose driver has a roadmap source has one a[data-rid] in its head, titled with the item; two: the first and "+1"; none: no chip', () => {
+  const src = (id, title) => ({ kind: 'rm', id, title, href: `?project=p&tab=roadmap#rm-${id}` }), brief = { kind: 'brief', id: 'task-x-brief.md', title: 'a brief', href: '?tab=docs', doc: 'brief:task-x-brief.md' };
+  const one = ROW('one', { group: 'running', state: 'running', run: 'RUN-1' }, { driver: { objective: 'Planned work on the board', sources: [src('RM-a-96', 'Planned work on the board'), brief], finding: null } });
+  const two = ROW('two', { group: 'waiting' }, { driver: { objective: 'A', sources: [src('RM-7', 'Item A'), src('RM-8', 'Item <B>'), brief], finding: null } });
+  const none = ROW('none', { group: 'waiting' }, { driver: { objective: 'a brief', sources: [brief], finding: null } }), bare = ROW('bare', { group: 'old' });
+  const h = lanes({ lanes: [one, two, none, bare] }, ctx()), head = n => rowHtml(h, n).split('<div class="lhead">')[1].split('<div class="lnow')[0];
+  const rids = n => [...head(n).matchAll(/<a [^>]*data-rid="([^"]+)"[^>]*>/g)];
+  assert.doesNotMatch(rowHtml(h, 'one'), /aria-expanded="true"/, 'the row is closed');
+  assert.equal(rids('one').length, 1); assert.match(rids('one')[0][0], /class="rid r-rm lane-rm" data-rid="RM-a-96" data-project="p" data-lane="one" href="\?project=p&amp;tab=roadmap#rm-RM-a-96" title="Planned work on the board"/);
+  assert.equal(rids('two').length, 1, 'two sources: one chip'); assert.match(rids('two')[0][0], /data-rid="RM-7"[^>]*title="Item A"/);
+  assert.match(head('two'), /<span class="lane-rm-more small mute" title="RM-8: Item &lt;B&gt;">\+1<\/span>/, 'the others as "+1", their ids and titles in its title');
+  assert.equal(rids('none').length, 0, 'a brief is no roadmap item'); assert.doesNotMatch(head('none'), /lane-rm/);
+  assert.equal(rids('bare').length, 0, 'no driver: no chip');
+  assert.equal([...lanes({ lanes: [one] }, ctx({ laneOpen: new Set(['p:one']) })).split('<div class="lnow')[0].matchAll(/class="rid r-rm lane-rm"/g)].length, 1, 'open, the head keeps the one chip');
+});

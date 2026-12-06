@@ -42,6 +42,12 @@ export const laneSrcLink = s => s.doc ? `<button class="lnk lane-src" data-go="d
 export const laneWhy = d => !d ? '' : !d.sources.length ? `<div class="lane-why">${chip('warn', d.finding)}</div>`
   : `<details class="lane-why"><summary title="${esc(d.objective)}">${esc(d.objective)}</summary><ul class="small">${d.sources.map(s => `<li>${laneSrcLink(s)} ${esc(s.title)}</li>`).join('')}</ul></details>
     <div class="lane-srcs small">${d.sources.map(laneSrcLink).join(' ')}</div>`;
+// lanes-planned S2 (owner, DIR-b-35: "take you to the roadmap tab exactly with that roadmap piece"): the row's head, closed or open, carries
+// the lane's roadmap item as the id chip - its driver's first roadmap source, "+n" for the others (their ids and titles in its title); no
+// item, no chip. A tap goes through index.html's ridGo (the one jump), keeping this lane as the page's place so Back returns to its row
+const rmHead = l => { const rm = (l.driver?.sources || []).filter(s => s.kind === 'rm'), more = rm.slice(1); if (!rm.length) return '';
+  return ` <a class="rid r-rm lane-rm" data-rid="${esc(rm[0].id)}" data-project="${esc(l.project)}" data-lane="${esc(l.name)}" href="?project=${esc(encodeURIComponent(l.project))}&amp;tab=roadmap#rm-${esc(rm[0].id)}" title="${esc(rm[0].title)}">${esc(rm[0].id)}</a>${
+    more.length ? `<span class="lane-rm-more small mute" title="${esc(more.map(s => `${s.id}: ${s.title}`).join('\n'))}">+${more.length}</span>` : ''}`; };
 // where the output goes (laneOutput: a PR to the repo, or the notes) is the story's Landed line when the lane's state has no delivery
 // fact (ui-pass S4: a deliverable's PR is said once, by its track). A merge queued or running is the state line's (lane-state S6)
 const laneOut = o => (!o ? '' : o.href ? `<a class="lane-out" href="${esc(o.href)}" target="_blank" rel="noopener">${esc(o.text)}</a>` : `<span class="lane-out">${esc(o.text)}</span>`);
@@ -217,7 +223,7 @@ function row(l, ctx, up = null) {
   const word = `${groupWord(l.st.group)}${late ? ', heartbeat late' : ''}`;
   return `<article class="lrow b-${esc(l.st.group)}" id="lane-${esc(l.name)}" data-type="${esc(l.lane_type?.type ?? '')}">
     <span class="ltile t-${tok}" role="img" aria-label="${esc(word)}" title="${esc(word)}">${shape(tok)}</span>
-    <div class="lmain"><div class="lhead"><b class="lname">${projTag(ctx, l.project)}${esc(l.name)}</b>${l.lane_type?.type ? ` <span class="ltype small mute" title="${esc(`type from ${l.lane_type.signal ?? '-'}`)}">${esc(l.lane_type.type)}</span>` : ''} ${homeChip(l)}${pendingChips(l)}${conflictChips(l.conflicts)}${l.priority ? ` ${l.priority.live && up ? prioCtl(l, up) : prioChip(l)}` : ''}</div>
+    <div class="lmain"><div class="lhead"><b class="lname">${projTag(ctx, l.project)}${esc(l.name)}</b>${rmHead(l)}${l.lane_type?.type ? ` <span class="ltype small mute" title="${esc(`type from ${l.lane_type.signal ?? '-'}`)}">${esc(l.lane_type.type)}</span>` : ''} ${homeChip(l)}${pendingChips(l)}${conflictChips(l.conflicts)}${l.priority ? ` ${l.priority.live && up ? prioCtl(l, up) : prioChip(l)}` : ''}</div>
       <div class="lnow small" title="${esc(l.line)}">${esc(l.line)}</div>${factLines(l)}${whoLine(l)}${upLine(up, ctx.now)}${work(l)}${why ? `<div class="lane-refused small">${esc(why)}</div>` : ''}</div>
     ${progress(l, ctx.now) || '<span class="lprog"></span>'}${strip(l)}${track(trackOf(l))}
     <div class="rowacts">${actions(l).join(' ')}</div>

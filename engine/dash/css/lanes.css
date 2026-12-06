@@ -83,6 +83,8 @@ details.lane-overlap>summary::after{content:' \25B8'}details.lane-overlap[open]>
 .chip.prio{font-family:ui-monospace,Consolas,monospace;box-shadow:inset 0 0 0 1px var(--line)}.chip.prio.dflt{opacity:.6;font-style:italic}
 /* lane-outputs: the lane's details inside its open row (the run's last summary line, the work its CLI cut off) and a notes file opened in place */
 .lane-up{margin-top:2px;overflow-wrap:anywhere}.lhead .pl-prio{font-size:12px;padding:0 2px;max-width:56px}
+/* lanes-planned S2: the row's roadmap item chip and its "+n" stay one unit on the head's line (a long lane name wraps, never the chip) */
+.lhead .lane-rm{white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis}.lhead .lane-rm-more{white-space:nowrap}
 .lane-status{margin-top:2px;max-width:46ch;overflow-wrap:anywhere}.lane-cut{margin-top:3px}.lane-cut .chip{white-space:normal}
 .lane-det{min-width:0;overflow-wrap:anywhere;margin-top:10px;padding-top:4px;border-top:1px solid var(--line)}.lane-det h4{margin:12px 0 4px;font-size:13px}.lane-det ul{margin:0;padding-left:18px}.lane-det li{margin:2px 0}.lane-files li.on{font-weight:600}.lane-find{border-left:3px solid var(--accent);padding-left:10px}.lane-find table,.fileview .md table{display:block;overflow-x:auto;max-width:100%}
 .fileview{margin-top:12px;min-width:0}.fileview-head{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-bottom:8px}.fileview-head .inspath{flex:1;min-width:0;overflow-wrap:anywhere}.fileview-img{max-width:100%;height:auto;display:block}.fileview .md pre{overflow-x:auto;max-width:100%}.fileview-src{max-height:70vh;overflow:auto}
