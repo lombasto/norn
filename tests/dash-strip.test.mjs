@@ -5,8 +5,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fixture } from './helpers/dash-fixture.mjs';
-import { record } from '../engine/lib/records.mjs';
-import { renderStatus, renderVersion } from '../engine/dash/shell.mjs';
+import { record, KINDS } from '../engine/lib/records.mjs';
+import { renderStatus, renderVersion, keysOf, refetchFor } from '../engine/dash/shell.mjs';
+import * as shell from '../engine/dash/shell.mjs';
 import { nornVersion } from '../engine/lib/version.mjs';
 import { execFileSync } from 'node:child_process';
 import { openPage, skipWhy } from './helpers/cdp.mjs';
@@ -50,6 +51,35 @@ test('the strip says slow: the worst open speed breach, its value and its budget
   const loop = renderStatus({ running: {}, speed: { state: 'slow', worst: { budget: 'loop_max_ms', route: null, value: 331.4, limit: 250, unit: 'ms' } } }, { project: 'kestrel' });
   assert.ok(!renderStatus({ running: {}, speed: { state: 'ok', worst: null } }, { project: 'kestrel' }).includes('strip-slow'), 'ok: no slow word');
   assert.match(loop, /slow: <b>loop max ms<\/b> 331 ms \(budget 250 ms\)/, 'under 1 s: ms, never "0.3 s (budget 0.3 s)"');
+});
+
+// dash-speed S11a (RM-b-82, DEC-b-387): the stream's `derived` names its parts and the strip is keyed only by what it reads - a quiet
+// Lanes page refetched 12 of 16 tabs and the strip at the 15 s cap of one coarse event
+test('S11a keys: an account change refetches Spend, not Lanes nor the strip; a collide or mail rec names no strip; one key per part', () => {
+  const acct = keysOf('derived', { project: 'kestrel', ts: '2026-12-06T10:00:00Z', parts: ['account'] });
+  assert.deepEqual(refetchFor('lanes', acct), { strip: false, page: false }, 'Lanes reads no account usage');
+  assert.deepEqual(refetchFor('spend', acct), { strip: false, page: true }, 'Spend shows it');
+  for (const file of ['collide', 'mail']) assert.equal(keysOf('rec', { file }).includes('strip'), false, `${file}: the strip reads no ${file}.jsonl`);
+  assert.deepEqual(keysOf('derived', { parts: ['ledger', 'docs'] }), ['ledger', 'docs'], 'one key per part, no strip for parts it does not read');
+  assert.deepEqual(keysOf('derived', { parts: ['reading'] }), ['strip', 'reading'], 'the usage reading is the strip\'s');
+  assert.deepEqual(refetchFor('docs', keysOf('derived', { parts: ['ledger', 'account', 'dlv', 'plan', 'branches', 'roadmap', 'guard'] })).page, false, 'Docs reads none of the churning parts');
+});
+
+// what S11a's strip keys claim, checked on the server: a record of every file outside STRIP_KEYS changes no field of /api/strip but its clock
+test('S11a: an append to a record file the strip does not read leaves /api/strip equal apart from now', async () => {
+  const f = await fixture();
+  try {
+    const S = f.pa.state, strip = async () => { const d = (await f.get('/api/strip?project=kestrel')).data; delete d.now; return d; };
+    await strip(); const s0 = await strip();
+    const by = { mail: () => record(S, { kind: 'mail', ev: 'create', by: 'controller', data: { to: 'lane:render', body: 'look at the tests' } }),
+      collide: () => record(S, { kind: 'collision', ev: 'open', by: 'tick', data: { key: 'files/warn:a>b', kind: 'files', grade: 'warn', a: 'render', b: 'gen', files: ['x.mjs'], files_n: 1, why: 'same file' } }),
+      guard: () => record(S, { kind: 'guard', ev: 'create', by: 'launcher', data: { run: 'RUN-1', cls: 'runaway', why: 'ratio' } }),
+      waivers: () => record(S, { kind: 'waiver', ev: 'create', by: 'owner', data: { rule: 'R1', scope: 'x.mjs', why: 'test' } }),
+      instructions: () => record(S, { kind: 'confirm', ev: 'create', by: 'owner', data: { file: 'CLAUDE.md', anchor: 'tests' } }) };
+    const outside = [...new Set(Object.values(KINDS).map(k => k.file || 'records'))].filter(x => !(shell.STRIP_KEYS ?? []).includes(x));
+    assert.deepEqual(Object.keys(by).sort(), outside.sort(), 'every record file outside the strip\'s keys is appended here');
+    for (const x of outside) { by[x](); assert.deepEqual(await strip(), s0, `${x}.jsonl: the strip does not read it`); }
+  } finally { await f.done(); }
 });
 
 // the strip in a real browser: both looks x both grounds at phone width (390 px, no sideways scroll, every part on screen and
