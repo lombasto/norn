@@ -14,6 +14,7 @@ import { loadRegister, registerFile, sourceFiles, filesUnder } from '../../lib/s
 import { guarantorKind } from '../../lib/slop/homes.mjs';
 import { effectiveRules, replay } from '../../lib/slop/check.mjs';
 import { floorOf } from '../../lib/floor.mjs';
+import { subdirOf } from '../../lib/monorepo.mjs';
 import { readJsonS, readText } from '../../lib/fsnap.mjs';
 import { spawnSync } from 'node:child_process';
 import { openCards } from '../../lib/rules.mjs';
@@ -289,12 +290,16 @@ function draftStart(c) {
   const { w, flags, env, out } = c;
   const { project, state } = w, pdir = project.project_dir, reg = loadRegister(pdir);
   refuseHeld(state, REGISTER_STAGE, 'register draft');
-  // the register's sources; a project with no register yet drafts from its root steering files (Apply adds them as its sources)
-  const tracked = gitFiles(project.root), src = reg ? sourceFiles(reg, { repo: tracked, project: filesUnder(pdir) }) : { repo: tracked.filter(f => /^(?:CLAUDE|AGENTS)\.md$/.test(f)), project: [] };
+  // the register's sources; a project with no register yet drafts from the steering files at its own folder's top (a monorepo project's
+  // subdir, else the repo's), named repo-relative as sourceFiles matches them later (Apply adds them as its sources)
+  const tracked = gitFiles(project.root), sub = subdirOf(project), at = sub ? sub + '/' : '', inSub = f => !sub || f.startsWith(at);
+  const src = reg ? sourceFiles(reg, { repo: tracked, project: filesUnder(pdir) }) : { repo: tracked.filter(f => f === at + 'CLAUDE.md' || f === at + 'AGENTS.md'), project: [] };
   const files = ['repo', 'project'].flatMap(side => src[side].map(source => ({ source, side, text: readText(path.join(sideRoot(project, side), source)) ?? '' })));
-  const floor = floorOf(budgetOf(flags, env)), known = knownIds(pdir, tracked), batch = fixBatch(withDefaults({ policy: project.policy }).policy);
+  if (!files.length) throw new RunError(`register draft of ${project.name}: no source file found (${reg ? `the register's sources ${[...reg.sources.repo, ...reg.sources.project].join(', ') || '(none)'} match no file` : `looked for CLAUDE.md / AGENTS.md at ${at || 'the repo root'}`})`);
+  // another project's tests in the same monorepo are no guarantor of this one's rules (and would swell the brief's id list)
+  const floor = floorOf(budgetOf(flags, env)), known = knownIds(pdir, tracked.filter(inSub)), batch = fixBatch(withDefaults({ policy: project.policy }).policy);
   const draft = registerDraft({ files, reg, rules: ledgerRules(state), known, batch });
-  if (!draft.filled.length && !draft.items.length) { out(`register draft of ${project.name}: nothing to draft (every sentence of ${files.length} source file(s) has its row or is prose)`); return 0; }
+  if (!draft.filled.length && !draft.items.length) { out(`register draft of ${project.name}: nothing to draft (every sentence of ${files.map(f => f.source).join(', ')} has its row or is prose)`); return 0; }
   const f = path.join(fixerDir(state), `register-${stampNow()}.draft.json`), d = { project: project.name, floor, known, draft, answers: {} };
   if (!draft.runs) { const { kept } = keepRegisterRun(state, d, null, '', { readSource: (s, side) => readText(path.join(sideRoot(project, side), s)) }); out(draftChecked(kept)); return 0; }
   return draftBatch(c, f, d, 0);
