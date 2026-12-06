@@ -14,6 +14,9 @@
 // after clear_h of windows that judged it under (a route nobody asks is not under), and an open row carries its value now and its worst.
 // perf-decay D3: decay is measured. The daily bench (engine/bin/dash-bench.mjs) appends its rows to dash-bench.jsonl beside the breach
 // log; decay() reads them and opens `decay <route>` (an event breach) for a route over its own 7-day median or its budget (decayOf).
+// perf-decay D5: what the owner feels is judged. The page posts each tab switch's click-to-paint (POST /api/speed/paint); paint() keeps
+// it in memory per tab, and `paint <tab>` is judged over the window like a route's p95 (budgets.json paint): 1 Dec's 5-10 s switches
+// would have opened it in their first quarter of an hour, where the GET budgets saw only the data's arrival.
 import fs from 'node:fs';
 import path from 'node:path';
 import dc from 'node:diagnostics_channel';
@@ -90,7 +93,7 @@ export function decayOf(rows, { budgets: B = BUDGETS, time = true } = {}) {
  *  (this process's CPU ms, the test's: it plants whether a stall used CPU), memory (process.memoryUsage, the test's), stallMs, onStall(row), inFlight() (timing.recent: { url, t0, t1 }), rssMb() (the machine setting dash_memory_mb, read each minute; else budgets.json) } */
 export function speedwatch(o = {}) {
   const B = BUDGETS, now = o.clock ?? Date.now, win = B.alert.window_min * MIN;
-  const ring = new Map(), seen = new Set(), loop = [], mem = [], open = new Map(), waived = new Map(), steps = [];
+  const ring = new Map(), seen = new Set(), loop = [], mem = [], open = new Map(), waived = new Map(), steps = [], paints = new Map();
   const h = monitorEventLoopDelay({ resolution: RES }); h.enable();
   let sleeps0 = lockSleeps.n, evaluated = null, writes = Promise.resolve(), lost = 0, readError = null, rssLimit = B.process.rss_mb;
   lockSleeps.dash = true;   // records.mjs counts a withLock sleep in this process from now on
@@ -144,6 +147,12 @@ export function speedwatch(o = {}) {
     if (!seen.has(path)) { seen.add(path); a = { ...a, warm: true }; }   // a path's first answer warms up (module loads, first folds): no count judged
     const xs = ring.get(key) ?? []; xs.push({ at: now(), ...a }); ring.set(key, xs);
   }
+  /** D5: one tab switch's ms from the click to `ready`. Kept paint.keep_h, at most keep_n a tab and `tabs` tabs (the page may send any
+   *  word: a bad client cannot grow it); in memory only, so a paint writes no file. -> false when the tab is one too many */
+  function paint(tab, ms) {
+    const P = B.paint, xs = paints.get(tab) ?? (paints.size < P.tabs ? [] : null); if (!xs) return false;
+    xs.push({ at: now(), ms }); if (xs.length > P.keep_n) xs.shift(); paints.set(tab, xs); return true;
+  }
   const lim = (key, k) => B.routes[key]?.now?.[k] ?? B.routes[key]?.[k];
   // every budget with its value over the window: { budget, route, value, limit, unit, over }
   function values(t) {
@@ -158,6 +167,10 @@ export function speedwatch(o = {}) {
       row('kb', last?.bytes === null || last?.bytes === undefined ? null : r1(last.bytes / 1024), 'KB');
       for (const k of ['starts', 'log_reads']) row(k, warm.length ? Math.max(...warm.map(x => x[k])) : null, 'n');
     }
+    // D5: a row per tab painted in keep_h or with its breach open: a tab nobody opens now is not under (null), as a route nobody asks
+    const tabs = new Set([...paints.keys(), ...[...open.keys()].filter(k => k.startsWith('paint ')).map(k => k.slice(6))]);
+    for (const tab of tabs) { const xs = (paints.get(tab) ?? []).filter(x => x.at > t - win).map(x => x.ms), p = pct(xs, 0.95);
+      out.push({ budget: `paint ${tab}`, route: null, value: r1(p), limit: B.paint.p95_ms, unit: 'ms', over: p !== null && xs.length >= B.paint.min_n && p > B.paint.p95_ms }); }
     const P = B.process, ls = loop.filter(x => x.at > t - win), rss = rssLimit;
     // p99 only over a minute with enough ticks to have one (6000 a minute): a short first minute is no sample
     const p99 = ls.filter(x => x.count >= 1000).map(x => x.p99);
@@ -195,6 +208,7 @@ export function speedwatch(o = {}) {
     mem.push({ at: t, rss: mu.rss / 1048576, heap: mu.heapUsed / 1048576 });
     for (const a of [loop, mem]) while (a.length && a[0].at < t - B.process.loop_over_h * H) a.shift();
     for (const [k, xs] of ring) { while (xs.length && xs[0].at <= t - win) xs.shift(); if (!xs.length) ring.delete(k); }
+    for (const [k, xs] of paints) { while (xs.length && xs[0].at <= t - B.paint.keep_h * H) xs.shift(); if (!xs.length) paints.delete(k); }
     const vs = values(t), at = new Date(t).toISOString();
     for (const v of vs) judge(v, t, at);
     // an event breach (event(): no budget row in values) clears the same way, clear_h after its last event
@@ -236,13 +250,15 @@ export function speedwatch(o = {}) {
   const breaches = () => [...open.values()].map(({ last_still: _s, last_over: _o, ev: _e, at: _a, ...b }) => ({ ...b, under_since: b.under_since ? new Date(b.under_since).toISOString() : null }));
   /** the starved late ticks over loop_over_h: no breach, so a busy machine is seen without reading as Norn's own slowness */
   const starvedView = t => { const ls = loop.filter(x => x.at > t - B.process.loop_over_h * H); return { n: ls.reduce((a, x) => a + x.starved, 0), max_ms: ls.length ? r1(Math.max(...ls.map(x => x.starved_max))) : null, h: B.process.loop_over_h }; };
+  /** D5: each tab's click-to-paint over keep_h (the window's p95 is its budget row): the day's figure beside the same tab's GET p95 */
+  const paintView = t => [...paints].map(([tab, all]) => { const xs = all.filter(x => x.at > t - B.paint.keep_h * H).map(x => x.ms); return { tab, n: xs.length, p95_ms: r1(pct(xs, 0.95)) }; }).filter(p => p.n);
   /** the strip's word: the open breach furthest over its limit */
   function strip() {
     const bs = breaches(), ratio = b => (b.limit ? b.value / b.limit : b.value > 0 ? Infinity : 0);
     const worst = bs.sort((a, b) => ratio(b) - ratio(a))[0];
     return { state: bs.length ? 'slow' : 'ok', worst: worst ? { budget: worst.budget, route: worst.route, value: worst.value, worst: worst.worst, limit: worst.limit, unit: worst.unit, since: worst.since } : null };
   }
-  return { ready, check, step, answer, evaluate, event, decay, strip, breaches, flushed: () => writes,
-    view: () => ({ ...strip(), evaluated_at: evaluated, file: o.file ?? null, file_lost: lost, file_error: readError, window_min: B.alert.window_min, budgets: values(now()), starved: starvedView(now()), census: census(now()), decay: decayed, open: breaches() }),
+  return { ready, check, step, answer, paint, evaluate, event, decay, strip, breaches, flushed: () => writes,
+    view: () => ({ ...strip(), evaluated_at: evaluated, file: o.file ?? null, file_lost: lost, file_error: readError, window_min: B.alert.window_min, budgets: values(now()), starved: starvedView(now()), paint: paintView(now()), census: census(now()), decay: decayed, open: breaches() }),
     stop: async () => { if (timer) clearInterval(timer); h.disable(); clearInterval(ticker); dc.unsubscribe('child_process', onSpawn); unpatchSync(); await writes; } };
 }
