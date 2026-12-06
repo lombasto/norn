@@ -21,7 +21,6 @@ import { notify as sendNotice, batchHours, ntfyServer, defaultTransport as notif
 import { statA } from '../../lib/fsnap.mjs';
 import { ledgerConfig } from '../../lib/ledger.mjs';
 import { renameHome } from '../../lib/sync.mjs';
-const free = fn => Object.assign(fn, { free: true });   // the core runs it outside the serial POST queue: a test ping waits on no save
 
 export default cx => {
   const { o, fail, hash, str, st, stAsync, runsOf, rec, read, readA, one, projectOf, settingsState, metaCli, machine, machineFile, metaRootDir, platform } = cx;
@@ -174,8 +173,8 @@ export default cx => {
   function notifyInfo(p) {
     const n = machine.notify ?? { backend: 'none' };
     let server = null, batch_h = null;
-    if (n.backend === 'ntfy') { try { server = ntfyServer(n.server).replace(/\/$/, ''); } catch { server = '(invalid server)'; } }
-    try { batch_h = batchHours(p); } catch { batch_h = null; }
+    if (n.backend === 'ntfy') { try { server = ntfyServer(n.server).replace(/\/$/, ''); } catch { server = '(invalid server)'; /* a server URL ntfy refuses: the row says so, the rest of the page loads */ } }
+    try { batch_h = batchHours(p); } catch { batch_h = null; /* no fyi batch policy readable: the row shows none */ }
     return { backend: n.backend, server, topic_set: n.backend === 'ntfy' ? !!n.topic : null, batch_h };
   }
   // NORN-UI-SYNC: Settings > Sync's state - this project solo or a home (home.json), machine.json ledger (the remote; the doorbell only as
@@ -183,9 +182,9 @@ export default cx => {
   // the other homes' lag (the Ledger page's Homes rows). version = machine.json's hash: the ledger form refuses a stale one (409). Async reads only.
   async function syncInfo(p) {
     const raw = machineFile ? await readA(machineFile, '') : '';
-    let m = {}; try { m = JSON.parse(raw || '{}') || {}; } catch { m = {}; }
+    let m = {}; try { m = JSON.parse(raw || '{}') || {}; } catch { m = {}; /* a torn machine.json: Sync shows no ledger, its version still refuses a stale save */ }
     const L = m.ledger || {}, h = homeIdOf(p.state), cfg = metaRootDir ? ledgerConfig(m, { metaRoot: metaRootDir, machineFile }) : null;
-    const js = async f => { try { return JSON.parse(await readA(f, 'null')) || {}; } catch { return {}; } };
+    const js = async f => { try { return JSON.parse(await readA(f, 'null')) || {}; } catch { return {}; /* a torn sync file: that block shows nothing */ } };
     const [man, ft, stopped, blocks] = cfg ? await Promise.all([js(path.join(cfg.dir, 'home-manifest.json')), js(path.join(cfg.dir, 'sync-fetch.json')),
       readA(path.join(cfg.dir, 'home-stopped.txt'), null), h && cfg.remote ? cx.use('ledger').syncBlocks(p) : {}]) : [{}, {}, null, {}];
     await Promise.all(cx.projects.map(x => readA(path.join(x.state, 'home.json'), null)));   // primes each project's home id (homeIdOf below)
@@ -300,12 +299,12 @@ export default cx => {
           if (r.ok) return r; throw r.off ? fail(409, 'This project is not synced: no ledger, no home names') : r.refused ? fail(400, r.refused.join('; ')) : fail(500, r.error); }
         return syncPost(p, route, data);
       },
-      'POST /api/notify-test': free(async ({ data }) => {   // Settings > Notifications
+      'POST /api/notify-test': Object.assign(async ({ data }) => {   // Settings > Notifications: free, a test ping waits on no save
         const p = projectOf(data), n = machine.notify;
         if (!n || n.backend === 'none') throw fail(409, 'Notifications are off on this machine: turn them on with norn setup --notify ntfy');
         try { return await sendNotice({ title: 'Norn test ping', body: `A test from the dashboard (${p.name}).`, machine, state: p.state, transport: o.notifyTransport ?? notifyTransport }); }
         catch (e) { throw fail(e.code === 2 ? 409 : 502, e.message); }
-      }),
+      }, { free: true }),
     },
     share: { saveSettings, catalogueOf, capsRec, profileFor, profileNow, decNum },   // the chat's default, the advice tap, the guarantor switch; the shell's aliases; Context's setup review
   };

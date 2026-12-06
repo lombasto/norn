@@ -32,7 +32,7 @@ export default cx => {
     return out;
   }
   async function syncBlocks(p) {
-    let home; try { home = JSON.parse(await readA(path.join(p.state, 'home.json'), 'null'))?.id; } catch { home = null; }
+    let home; try { home = JSON.parse(await readA(path.join(p.state, 'home.json'), 'null'))?.id; } catch { home = null; /* a torn home.json: shown as not synced, no blocks */ }
     const cfg = home ? ledgerConfig(machine, { metaRoot: metaRootDir ?? path.resolve(p.state, '..', '..') }) : null;
     if (!cfg) return {};
     const L = cfg.dir, now = Date.now(), s = await stAsync(p), newest = s.newest || {};
@@ -49,7 +49,7 @@ export default cx => {
     let seen = {}; try { seen = JSON.parse(await readA(path.join(p.state, 'sync', 'claims-seen.json'), '{}')) || {}; } catch { /* a torn file: nothing seen yet */ }
     const pol = policyOf(p).policy.sync, work = [];
     let leader = null;
-    ls.forEach((e, i) => { let c; try { c = JSON.parse(bodies[i]); } catch { return; }
+    ls.forEach((e, i) => { let c; try { c = JSON.parse(bodies[i]); } catch { return; /* a claim body that is not JSON: that claim is left out */ }
       if (e.key === leaderKey(p.name)) { leader = c; return; }
       if (c?.kind === 'work') work.push({ key: e.key, home: c.home, lane: c.lane, n: c.n, run: c.run ?? null, items: c.items || [], renewed_at: c.renewed_at, stale: c.home !== home && isStale(seen[e.key], c, now, pol) }); });
     return { homes: { home, fetched_at: ft.fetched_at ?? null, fetch_error: ft.fetch_error ?? null, rows }, claims: { work, leader } };
