@@ -65,6 +65,13 @@ export const WINDOWS_TESTS = new Set([
   'killtree', 'jobguard-isolation', // a tree kill; KILL_ON_JOB_CLOSE and breakaway exist only on Windows
   'supervisor', // a run's whole process tree ends with it
   'dash-async', // no sync I/O on the request paths: the Windows-CI readFileSync stall it was written for
+  // pr-windows S2: the files that start a real or fake browser and remove its profile themselves. On Windows a dir cannot go while a
+  // process still holds a file in it, so a teardown that does not wait is an EPERM there only (the same class as dash-sync, inbox-live,
+  // feed-activity-dash above). The page tests that open their browser through tests/helpers/cdp.mjs share one teardown, which cdp covers.
+  'cdp', // 47584371051: its after hook's rmSync met a meta-cdp dir a fake browser still held (fixed by #545, proven by a hand-run ci.yml)
+  'shot', // shot's own launch / closeBrowser / removeProfile, the code every browser teardown goes through
+  'instructions', // launches its 390 px browser itself and kills its tree, then removeProfile, outside the shared helper
+  'pair-page', // the same: its own launchBrowser, killProfileProcs, removeProfile, then an rmSync of the profile's parent
 ].map(n => `tests/${n}.test.mjs`));
 /** the Windows-sensitive files of a pick, in its order */
 export const windowsTests = files => files.filter(f => WINDOWS_TESTS.has(f));
