@@ -50,7 +50,7 @@ export default cx => {
       const brief = path.join(path.resolve(p.briefs_dir || path.join(p.state, 'briefs')), `${SPEED_FIX_LANE}-${stage}-brief.md`);
       const others = cx.speed.breaches().filter(x => x.budget !== b.budget).map(breachWords);
       await fs.promises.mkdir(path.dirname(brief), { recursive: true });
-      await fs.promises.writeFile(brief, briefText(b, cause, { stage, scope: scopeOf(cause, await routeFiles()), others, project: p.name, notes, meta: cx.metaRootDir ? cx.fwdP(cx.metaRootDir) : null }));
+      await fs.promises.writeFile(brief, briefText(b, cause, { stage, scope: scopeOf(cause, await routeFiles()), others, project: p.name, notes, root: cx.metaRootDir ? cx.fwdP(cx.metaRootDir) : null }));
       const l = await cli(['lane', 'new', SPEED_FIX_LANE, ...loc, '--as', 'dashboard']);
       if (l.code) { refused.set(stage, cliFail(l).message); throw cliFail(l); }
       const r = await cli(['run', '--queue', '--executor', p.executors?.claude || !p.executors ? 'claude' : Object.keys(p.executors)[0], '--lane', SPEED_FIX_LANE, '--stage', stage, '--brief', brief, '--priority', 'P2', ...loc, '--as', 'dashboard']);

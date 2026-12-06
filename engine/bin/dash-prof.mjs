@@ -5,8 +5,8 @@
 // other file reads, stats, directory reads; with --prof-dir, a CPU profile of each request after the first (the warm-up), for Chrome's
 // DevTools or `node --cpu-prof` readers. The counts are the process's over the request's span: the first one holds the boot refresher's
 // starts too (the warm-up), a later one any refresher turn that ran beside it. Moved in from the notes (lanes-speed/dash-prof.mjs, dash-speed/tools/count-preload.mjs).
-// usage: node engine/bin/dash-prof.mjs "<route, e.g. /api/lanes?project=norn>" [n = 3] [--meta <the machine's Norn root: META_ROOT>] [--prof-dir <dir>]
-//   [--out <file: the last body>]. --meta: a lane's worktree is not the root whose local/machine.json lists the projects
+// usage: node engine/bin/dash-prof.mjs "<route, e.g. /api/lanes?project=norn>" [n = 3] [--root <the machine's Norn root: META_ROOT>] [--prof-dir <dir>]
+//   [--out <file: the last body>]. --root: a lane's worktree is not the root whose local/machine.json lists the projects
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -14,8 +14,8 @@ import inspector from 'node:inspector';
 import { createRequire, syncBuiltinESMExports } from 'node:module';
 
 const argv = process.argv.slice(2), opt = k => { const i = argv.indexOf(k); return i < 0 ? null : argv.splice(i, 2)[1]; };
-const profDir = opt('--prof-dir'), out = opt('--out'), meta = opt('--meta'), [route = '/api/lanes', nArg = '3'] = argv, n = Number(nArg);
-if (!route.startsWith('/') || !(n >= 1)) { console.error('usage: node engine/bin/dash-prof.mjs "<route>" [n] [--meta <dir>] [--prof-dir <dir>] [--out <file>]'); process.exit(2); }
+const profDir = opt('--prof-dir'), out = opt('--out'), root0 = opt('--root'), [route = '/api/lanes', nArg = '3'] = argv, n = Number(nArg);
+if (!route.startsWith('/') || !(n >= 1)) { console.error('usage: node engine/bin/dash-prof.mjs "<route>" [n] [--root <dir>] [--prof-dir <dir>] [--out <file>]'); process.exit(2); }
 
 // the counters: patched before the dashboard loads, so every read and start of its modules goes through them
 const require = createRequire(import.meta.url), cp = require('node:child_process');
@@ -43,7 +43,7 @@ const post = (m, p) => new Promise((ok, no) => session.post(m, p, (e, r) => (e ?
 
 const { loadProject, loadMachine, metaRoot } = await import('../lib/config.mjs');
 const { createDashboard } = await import('../dash/server.mjs');
-const root = meta ? path.resolve(meta) : metaRoot(), machine = loadMachine(path.join(root, 'local', 'machine.json'), { meta: root });
+const root = root0 ? path.resolve(root0) : metaRoot(), machine = loadMachine(path.join(root, 'local', 'machine.json'), { meta: root });
 const projects = machine.projects.map(p => loadProject(p.config, { home: machine.home, meta: root }));
 // the logs folder: a temp copy of the budget file, so the second dashboard's metaRoot (budgetFile/..) is not the live one
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'norn-dash-prof-')), bf = path.join(tmp, 'local', 'budget.json');
