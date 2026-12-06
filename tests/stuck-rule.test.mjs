@@ -187,7 +187,7 @@ test('S3b: road show prints the item\'s reviews on one line; the notice and the 
   const t2 = mkTmp('stuck-s3b-');
   assert.match(stuckSweep(t2, [late]).notices[0].body, /reviewed before: DEC-b-56 keep/, 'a review after the flag is not "before"');
   const t3 = mkTmp('stuck-s3b-'), plain = stuckSweep(t3, [{ ...it, reviews: [] }]);
-  assert.match(plain.notices[0].body, /^RM-7 water picture: 3 runs, 0 days, 3 stopped in a row\. Further rounds/, 'never reviewed: as today');
+  assert.match(plain.notices[0].body, /^RM-7 water picture: 3 runs, 0 days, 3 stopped in a row; since the last merge 3 ended rounds, \? tokens, \$\?\. Further rounds/, 'never reviewed: no review clause, the S4a cost clause as on every notice');
   assert.equal('review' in readStuck(t3)['RM-7'], false, 'stuck.json as today');
 });
 
