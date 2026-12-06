@@ -107,7 +107,7 @@ export function migrateCmd(argv, env, out, err) {
 
 // ---------- doc-findings-view H1: norn register follow (PLAN-HOMES s.2 step 3) ----------
 export const REGISTER_USAGE = 'norn register follow [--project P] [--dry-run]    (a rule sentence that moved to another source file, same words: its row\'s source is rewritten in rules/slop/register.json; an edited sentence is a finding of the daily report, never followed)\n'
-  + '       norn register draft | propose <row> [--queue] [--json] [--project P | --state D] [--machine F] [--budget F] [--as role]    (doc-findings-view H6b: ONE read-only run on the fixer\'s queue path, held to the worker floor - draft: the register\'s uncovered sentences classed in batches, one run after another; propose: a guarantor rule file for one row. Its end (norn fix keep, by the tick) checks the answer by code and keeps ONE card on Docs > Rules / Guarantors; nothing in the repo)';
+  + '       norn register draft [--drop] | propose <row> [--queue] [--json] [--project P | --state D] [--machine F] [--budget F] [--as role]    (doc-findings-view H6b: ONE read-only run on the fixer\'s queue path, held to the worker floor - draft: the register\'s uncovered sentences classed in batches, one run after another, one open draft per project (--drop: the open draft chains no next batch and keeps no card); propose: a guarantor rule file for one row. Its end (norn fix keep, by the tick) checks the answer by code and keeps ONE card on Docs > Rules / Guarantors; nothing in the repo)';
 
 export function registerCmd(argv, env, out, err) {
   const [sub, ...rest] = argv, f = {};

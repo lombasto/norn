@@ -8,7 +8,7 @@ import { ConfigError, loadProject, loadMachine, metaRoot, fwd, pickProject } fro
 import { measuredStanding, instructionsView, formatInstructions, formatSuggest, paragraphs, applySuggestion, discover } from '../../lib/instructions.mjs';
 import { auditScope, auditPrompt, auditStamp, writeStamp, auditsDir, auditsView, AUDIT_MODEL, AUDIT_EFFORT } from '../../lib/audit.mjs';
 import { FIX_LANE, fixBatch, fixPlan, fixerBrief, fixerPrompt, fixerDir, findingsFile, readRunBrief, fixerSigs, sigsFile, PROPOSE_STAGE, REGISTER_STAGE, KIND_WORDS, jobFile, keepStamp, answerPrompt,
-  floorPick, proposalInput, guarantorBrief, keepProposalRun, proposalCard, slopBreaks, registerDraft, registerBrief, keepRegisterRun } from '../../lib/fixer.mjs';
+  floorPick, proposalInput, guarantorBrief, keepProposalRun, proposalCard, slopBreaks, registerDraft, registerBrief, keepRegisterRun, openDrafts, draftAnswered } from '../../lib/fixer.mjs';
 import { slopChecks } from '../../lib/slop/host.mjs';
 import { loadRegister, registerFile, sourceFiles, filesUnder } from '../../lib/slop/register.mjs';
 import { guarantorKind } from '../../lib/slop/homes.mjs';
@@ -262,12 +262,19 @@ const started = (r, what, o, notes) => `${r.queued ? 'QUEUED' : 'STARTED'} ${r.r
 
 export function registerRunCmd(argv, env, out, err) {
   try {
-    const { flags, pos } = launchFlags(argv), [verb, id, extra] = pos;
-    if (!{ draft: !id, propose: !!id && !extra }[verb]) throw new RunError('propose <row> | draft');
+    const drop = argv.includes('--drop'), { flags, pos } = launchFlags(argv.filter(a => a !== '--drop')), [verb, id, extra] = pos;
+    if (!{ draft: !id, propose: !!id && !extra && !drop }[verb]) throw new RunError('propose <row> | draft [--drop]');
     const w = where(flags, env);
     if (!w.project) throw new RunError(`norn register ${verb} needs --project (the register and its sources are the project's)`);
-    return verb === 'draft' ? draftStart({ w, flags, env, out }) : proposeStart({ w, flags, env, out }, id);
-  } catch (e) { return launchFail(e, err, 'norn register propose <row> | draft [--queue] [--json] [--project P | --state D] [--machine F] [--budget F] [--as role]'); }
+    return verb === 'propose' ? proposeStart({ w, flags, env, out }, id) : drop ? draftDrop({ w, out }) : draftStart({ w, flags, env, out });
+  } catch (e) { return launchFail(e, err, 'norn register propose <row> | draft [--drop] [--queue] [--json] [--project P | --state D] [--machine F] [--budget F] [--as role]'); }
+}
+// a draft known wrong mid-way (H7 r2) is stopped here: its file records the drop, so its next keep chains nothing and keeps no card (keepRegisterRun)
+function draftDrop({ w, out }) {
+  const { project, state } = w, open = openDrafts(state, project.name);
+  if (!open.length) throw new RunError(`register draft of ${project.name}: no open draft to drop`);
+  for (const { file, d } of open) { atomicWrite(file, JSON.stringify({ ...d, dropped: new Date().toISOString() }) + '\n'); out(`register draft of ${project.name}: dropped ${path.basename(file)} (${draftAnswered(d)}): no next batch, no card`); }
+  return 0;
 }
 function proposeStart({ w, flags, env, out }, id) {
   const { project, state } = w, reg = loadRegister(project.project_dir), row = reg?.rows.find(x => x.id === id);
@@ -290,6 +297,8 @@ function draftStart(c) {
   const { w, flags, env, out } = c;
   const { project, state } = w, pdir = project.project_dir, reg = loadRegister(pdir);
   refuseHeld(state, REGISTER_STAGE, 'register draft');
+  const [o] = openDrafts(state, project.name);
+  if (o) throw new RunRefused(`register draft of ${project.name}: draft ${path.basename(o.file)} is open (${draftAnswered(o.d)}): one draft at a time - start again after its card, or drop it (norn register draft --drop)`, 3);
   // the register's sources; a project with no register yet drafts from the steering files at its own folder's top (a monorepo project's
   // subdir, else the repo's), named repo-relative as sourceFiles matches them later (Apply adds them as its sources)
   const tracked = gitFiles(project.root), sub = subdirOf(project), at = sub ? sub + '/' : '', inSub = f => !sub || f.startsWith(at);
@@ -339,9 +348,9 @@ function keepRun(c, id) {
     const k = checked(`register draft run ${job.batch + 1}`, () => { if (!d?.draft) throw new Error(`its register draft ${job.draft} is gone`); return keepRegisterRun(state, d, job.batch, answer, { readSource: (s, side) => readText(path.join(sideRoot(project, side), s)) }); });
     if (!k) return 1;
     const { next, kept } = k;
-    atomicWrite(job.draft, JSON.stringify(d) + '\n'); mark(kept ? 'card' : 'answered');
-    out(`${id}: register draft run ${job.batch + 1} of ${d.draft.runs} answered`);
-    if (next !== null) draftBatch({ ...c, flags: { ...c.flags, queue: true } }, job.draft, d, next); else out(draftChecked(kept));   // the next batch on the queue path, as the tick starts a fixer
+    atomicWrite(job.draft, JSON.stringify(d) + '\n'); mark(kept ? 'card' : d.dropped ? 'dropped' : 'answered');
+    out(`${id}: register draft run ${job.batch + 1} of ${d.draft.runs} answered${d.dropped ? '; the draft was dropped: no next batch, no card' : ''}`);
+    if (next !== null) draftBatch({ ...c, flags: { ...c.flags, queue: true } }, job.draft, d, next); else if (kept) out(draftChecked(kept));   // the next batch on the queue path, as the tick starts a fixer; a dropped draft: neither
   }
   fs.rmSync(keepStamp(state, id), { force: true });
   return 0;
