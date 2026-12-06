@@ -1,7 +1,8 @@
 // DWARVES S4 (DWARVES.md 3.1, 3.2, 2.4): History > Dwarves - the Crew cards, the Box scores (one row per dwarf and per config, grey rows
 // under the gate, a field a run lacks "not recorded"), the Retired hall, and the dossier (&dwarf=<id>: the identity card with the figure,
-// 4 summary numbers, Career, Box score, the acts Pin / Look / Retire / Recall, each a crew event + a DEC, Undo the reverse + a DEC citing
-// the first). Every dwarf name chip links to its dossier; the route is a W9 module whose GET reads every project and is in the census.
+// 4 summary numbers, three views - Career, Box score, Memory (S5: lessons with where / from / by / at, pending ones with Accept / Reject,
+// the history counts, Reset / Restore) - the acts Pin / Look / Fork / Retire / Recall and the lesson rulings, each a crew event + a DEC,
+// Undo the reverse + a DEC citing the first). Every dwarf name chip links to its dossier; the route is a W9 module whose GET reads every project and is in the census.
 // The pure renders on made-up answers; the route and the acts on the shared dash fixture (temp state); the 390 px row in a browser (CI).
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -10,7 +11,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { TABS, renderTab } from '../engine/dash/ui.mjs';
 import { MORE, routeTab, PAGE_KEYS, renderMore } from '../engine/dash/shell.mjs';
-import { dwarves, DWARVES_SUBS } from '../engine/dash/pages/dwarves.mjs';
+import { dwarves, DWARVES_SUBS, DOSSIER_SUBS } from '../engine/dash/pages/dwarves.mjs';
 import { dwarfName } from '../engine/dash/cells.mjs';
 import { iconSvg, figureSvg } from '../engine/dash/norn/dwarf.mjs';
 import { SUB_CAP } from '../engine/dash/subviews.mjs';
@@ -38,7 +39,12 @@ const dossier = (o = {}) => ({ ...card('brakdun', 'Brakdun Stonebeard', { busy: 
   numbers: { runs: 12, landed: 5, usd7: 8.5, best: { label: 'TOK+', index: 131, n: 12 } },
   career: { places: [{ project: 'norn', lane: 'capacity-ux', n: 9 }, { project: 'solve', lane: 'gen', n: 3 }], n: 12,
     rows: Array.from({ length: 12 }, (_, i) => ({ id: `RUN-${300 - i}`, project: 'norn', lane: 'capacity-ux', stage: 'S1', outcome: i % 2 ? 'handoff' : 'done', usd: 1.25, landed: !(i % 3), at: `2026-12-0${(i % 5) + 1}T10:00:00Z` })) },
-  box: grow('Brakdun Stonebeard', { id: 'brakdun' }), ...o });
+  box: grow('Brakdun Stonebeard', { id: 'brakdun' }), of: null, memory: memory(), ...o });
+function memory(o = {}) {
+  const l = (n, state, x = {}) => ({ n, ref: `brakdun#${n}`, text: `lesson ${n}: run one test file with norn tests run`, where: 'lane:norn/capacity-ux', from: `RUN-${200 + n}`, of: null, by: state === 'pending' ? null : 'checkin', at: state === 'pending' ? null : '2026-12-02T10:00:00Z', state, why: null, doc: null, ...x });
+  return { lessons: [l(1, 'accepted'), l(2, 'promoted', { doc: 'docs/TESTING.md' }), l(3, 'pending', { text: 'a-very-long-unbroken-lesson-text-'.repeat(5) }), l(4, 'archived', { of: 'Oddal Ironfist' })],
+    counts: { accepted: 14, rejected: 3, docs: 2, archived: 1, pending: 1 }, loaded: 2, cap: 12, snapshot: { at: '2026-12-01T00:00:00Z', n: 5 }, ...o };
+}
 
 test('placement: Dwarves is the fourth History page (after Records, Ledger, Docs); one name for its label, id and URL; its refetch keys', () => {
   assert.deepEqual(MORE.find(([g]) => g === 'History')[1], ['records', 'ledger', 'docs', 'dwarves']);
@@ -90,8 +96,8 @@ test('Retired: the hall - the full figure of the stored look, the why, Recall', 
   assert.match(dwarves({ ...answer({ retired: [] }), sub: 'retired' }), /nobody retired/);
 });
 
-test('the dossier: identity card with the figure (4x, 3x on a phone), the config line, hired / runs / state / pin, 4 numbers, Career then Box score, the acts', () => {
-  const html = dwarves({ ...answer({ dossier: dossier() }), sub: 'crew' });
+test('the dossier: identity card with the figure (4x, 3x on a phone), the config line, hired / runs / state / pin, 4 numbers, Career / Box score / Memory, the acts', () => {
+  const html = dwarves({ ...answer({ dossier: dossier() }), sub: 'career' });
   assert.match(html, /<h2 class="ptitle">Brakdun Stonebeard<\/h2>/); assert.match(html, /data-act="dwarf-close"[^>]*>Dwarves<\/button>/, 'back to the crew');
   assert.match(html, /<div class="dwfig">[^]*?class="dwarf-fig"[^]*?role="img" aria-label="Brakdun Stonebeard"/, 'the figure carries the name (no name beside it in the picture)');
   assert.match(html, /implementer · claude-opus-5-5 · effort high/);
@@ -101,19 +107,42 @@ test('the dossier: identity card with the figure (4x, 3x on a phone), the config
   assert.equal((sum.match(/class="subnum/g) || []).length, 4);
   assert.match(sum, /12<\/b><span class="small mute">runs/); assert.match(sum, /5<\/b><span class="small mute">landed/); assert.match(sum, /\$8\.50<\/b><span class="small mute">\$ 7 days/);
   assert.match(sum, /131<\/b><span class="small mute">TOK\+ \(12 runs\)/);
-  assert.doesNotMatch(html, /id="dwarves-subs"/, 'two parts, no view switch (a switch has 3 or 4 views; S5 adds Memory)');
-  const career = html.slice(html.indexOf('id="dw-career"'), html.indexOf('id="dw-box"'));
-  assert.ok(career.length > 0 && html.indexOf('id="dw-career"') < html.indexOf('id="dw-box"'), 'Career, then Box score');
+  assert.deepEqual(DOSSIER_SUBS.map(v => v[0]), ['career', 'box', 'memory']);
+  assert.match(html, /id="dwarves-subs"[^]*?id="dwarves-sub-career"[^>]*aria-pressed="true"[^]*?id="dwarves-sub-box"[^]*?id="dwarves-sub-memory"[^>]*>Memory <span class="mute">2<\/span>/, 'three views on the title line');
+  const career = html.slice(html.indexOf('id="dw-career"'));
+  assert.ok(html.includes('id="dw-career"') && !html.includes('id="dw-box"') && !html.includes('id="dw-memory"'), 'one view at a time');
   assert.match(career, /norn \/ capacity-ux <b>9<\/b>[^]*solve \/ gen <b>3<\/b>/);
   assert.ok(career.indexOf('RUN-300') < career.indexOf('RUN-299'), 'newest first');
   assert.match(career, /<span class="chip done">done<\/span>/); assert.match(career, /\$1\.25/); assert.match(career, /landed/);
-  assert.match(html.slice(html.indexOf('id="dw-box"')), /too few \(6 of 10\)/);
-  for (const [k, w] of [['pin', 'Pin'], ['unpin', 'Unpin'], ['reroll', 'Re-roll'], ['back', 'Back'], ['retire', 'Retire']]) assert.match(html, new RegExp(`data-act="dwarf-act" data-do="${k}" data-dwarf="brakdun"[^>]*>${w}`), `${w}`);
+  assert.match(dwarves({ ...answer({ dossier: dossier() }), sub: 'box' }), /id="dw-box"[^]*too few \(6 of 10\)/);
+  for (const [k, w] of [['pin', 'Pin'], ['unpin', 'Unpin'], ['fork', 'Fork'], ['reroll', 'Re-roll'], ['back', 'Back'], ['retire', 'Retire']]) assert.match(html, new RegExp(`data-act="dwarf-act" data-do="${k}" data-dwarf="brakdun"[^>]*>${w}`), `${w}`);
   assert.match(html, /<select id="dwarf-pick-layer"/); assert.match(html, /data-do="pick"/);
   assert.match(html, /<select id="dwarf-pin-lane"[^>]*>[^]*<option>norn\/dwarves<\/option>/);
   assert.doesNotMatch(html, /data-do="recall"/);
   const gone = dwarves({ ...answer({ dossier: dossier({ state: 'retired', busy: null, pins: [], retired: '2026-12-01T00:00:00Z', why: 'w' }) }) });
   assert.match(gone, /data-do="recall"/); assert.doesNotMatch(gone, /data-do="retire"/); assert.doesNotMatch(gone, /data-do="pin"/);
+});
+
+test('the dossier\'s Memory: lessons with where / from / by / at; pending ones highlighted with Accept / Reject; the history counts; Reset / Restore', () => {
+  const html = dwarves({ ...answer({ dossier: dossier({ of: { id: 'oddal', name: 'Oddal Ironfist' } }) }), sub: 'memory' });
+  const m = html.slice(html.indexOf('id="dw-memory"'));
+  assert.ok(m.length > 20 && !html.includes('id="dw-career"'), 'the Memory view');
+  assert.match(m, /2 of 12 lessons loaded · history: 14 accepted, 3 rejected, 2 moved to the project docs, 1 archived/);
+  const rows = m.match(/<li class="dwlesson[^]*?<\/li>/g);
+  assert.equal(rows.length, 4);
+  assert.match(rows[0], /class="dwlesson dwpending" data-state="pending"/, 'the pending lesson first, highlighted');
+  assert.match(rows[0], /data-do="accept" data-dwarf="brakdun"[^>]*data-n="3">Accept/); assert.match(rows[0], /data-do="reject"[^>]*data-n="3">Reject/);
+  const acc = rows.find(r => r.includes('data-state="accepted"'));
+  assert.match(acc, /where<\/span> <b>lane:norn\/capacity-ux<\/b>/); assert.match(acc, /from<\/span> <span class="id">RUN-201<\/span>/); assert.match(acc, /by<\/span> checkin <span class="mute">/);
+  assert.match(acc, /data-do="promote"[^>]*data-n="1">To the docs/); assert.match(acc, /data-do="drop"[^>]*>Drop/);
+  assert.match(rows.find(r => r.includes('data-state="promoted"')), /docs\/TESTING\.md/);
+  const arch = rows.find(r => r.includes('data-state="archived"'));
+  assert.match(arch, /copied from<\/span> Oddal Ironfist/); assert.match(arch, /data-do="lesson-restore"[^>]*data-n="4">Restore/);
+  assert.match(m, /<input type="text" id="dwarf-lesson-why"/); assert.match(m, /<input type="text" id="dwarf-lesson-doc"/);
+  assert.match(m, /data-do="reset"[^>]*>Reset memory/); assert.match(m, /data-do="restore"[^>]*>Restore \(5 from /);
+  assert.match(html, /apprentice of <a class="aname" href="\?tab=dwarves&amp;dwarf=oddal"/);
+  const empty = dwarves({ ...answer({ dossier: dossier({ memory: memory({ lessons: [], loaded: 0, snapshot: null, counts: { accepted: 0, rejected: 0, docs: 0, archived: 0, pending: 0 } }) }) }), sub: 'memory' });
+  assert.match(empty, /no lesson yet/); assert.doesNotMatch(empty, /data-do="reset"/); assert.doesNotMatch(empty, /data-do="restore"/);
 });
 
 test('the dossier\'s Career is capped by SUB_CAP with "show more"', () => {
@@ -204,6 +233,37 @@ test('the acts: Pin / Look / Retire / Recall each write crew events + a DEC by t
   } finally { await f.done(); }
 });
 
+test('the Memory acts: Accept / Reject / To the docs on a lesson, Reset / Restore, Fork - each crew events + a DEC by the dashboard, each with Undo', { timeout: 120000 }, async () => {
+  const f = await fixture();
+  try {
+    addLooks(f);
+    const S = f.pa.state, ID = 'harvald-marblekeg', all = () => crewState(readCrew(S)).dwarves, st = () => all()[ID], ls = n => st().memory.lessons.find(l => l.n === n);
+    fs.appendFileSync(crewOf(f), [1, 2].map(n => JSON.stringify({ v: 1, seq: 10 + n, at: '2026-10-30T00:00:09Z', id: ID, kind: 'dwarf', ev: 'lesson', by: 'worker', data: { act: 'add', n, text: `lesson ${n}`, where: 'any', from: 'RUN-1' } }) + '\n').join(''));
+    const act = b => f.post('/api/dwarves/act', { project: 'kestrel', id: ID, ...b });
+    const acc = await act({ do: 'accept', n: 1 });
+    assert.equal(acc.status, 200, JSON.stringify(acc.data)); assert.equal(ls(1).state, 'accepted'); assert.equal(ls(1).by, 'dashboard');
+    assert.equal((await act({ do: 'reject', n: 2 })).status, 409, 'reject needs a why');
+    assert.equal((await act({ do: 'reject', n: 2, why: 'vague' })).status, 200); assert.equal(ls(2).why, 'vague');
+    assert.equal((await act({ do: 'promote', n: 1 })).status, 409, 'to the docs needs the doc');
+    const pro = await act({ do: 'promote', n: 1, doc: 'docs/TESTING.md' });
+    assert.equal(pro.status, 200); assert.equal(ls(1).state, 'promoted');
+    assert.equal((await f.post('/api/dwarves/undo', { project: 'kestrel', dec: pro.data.dec })).status, 200); assert.equal(ls(1).state, 'accepted', 'undo: back to accepted');
+    const reset = await act({ do: 'reset' });
+    assert.equal(reset.status, 200); assert.equal(ls(1).state, 'archived');
+    const d = (await f.get(`/api/dwarves?project=kestrel&dwarf=${ID}`)).data.dossier;
+    assert.deepEqual(d.memory.snapshot.n, 1); assert.equal(d.memory.loaded, 0); assert.deepEqual(d.memory.lessons.map(l => [l.ref, l.state]), [[`${ID}#1`, 'archived']], 'rejected ones are counts');
+    assert.equal(d.memory.counts.rejected, 1);
+    assert.equal((await act({ do: 'restore' })).status, 200); assert.equal(ls(1).state, 'accepted');
+    const fork = await act({ do: 'fork' });
+    assert.equal(fork.status, 200, JSON.stringify(fork.data)); assert.match(fork.data.what, /^fork Harvald Marblekeg: hire /);
+    const kid = Object.values(all()).find(x => x.of === ID);
+    assert.ok(kid?.look, 'the apprentice has its own look'); assert.deepEqual(kid.memory.lessons.map(l => [l.text, l.of]), [['lesson 1', 'Harvald Marblekeg']]);
+    assert.ok(loadState(S).items[fork.data.dec].data.links.includes(`dwarf:${kid.id}`), 'the DEC links the apprentice');
+    assert.equal((await f.post('/api/dwarves/undo', { project: 'kestrel', dec: fork.data.dec })).status, 200); assert.equal(all()[kid.id].state, 'retired');
+    assert.equal((await act({ do: 'constructor', n: 1 })).status, 409);
+  } finally { await f.done(); }
+});
+
 test('the browser: the Crew page and a dossier at 390 px - nothing scrolls sideways; a name chip opens the dossier in the page', { skip: skipWhy, timeout: 300000 }, async () => {
   const f = await fixture(), pg = await openPage([390, 844]);
   try {
@@ -221,5 +281,10 @@ test('the browser: the Crew page and a dossier at 390 px - nothing scrolls sidew
     await pg.until(`location.search.includes('dwarf=harvald-marblekeg') && !!document.querySelector('.dwfig svg')`, 30000);
     assert.equal(await pg.ev('document.documentElement.scrollWidth'), 390, 'the dossier: no sideways scroll at 390 px');
     assert.ok(await pg.ev(`document.querySelector('.dwfig svg').getBoundingClientRect().width`) <= 96 + 1, 'the figure at 3x on a phone');
+    // the Memory view with a long pending lesson: it wraps, nothing scrolls sideways
+    fs.appendFileSync(crewOf(f), JSON.stringify({ v: 1, seq: 20, at: '2026-10-30T00:00:09Z', id: 'harvald-marblekeg', kind: 'dwarf', ev: 'lesson', by: 'worker', data: { act: 'add', n: 1, text: 'a-long-unbroken-lesson-'.repeat(8).slice(0, 190), where: 'lane:kestrel/a-very-long-lane-name-that-must-wrap', from: 'RUN-1' } }) + '\n');
+    await pg.go(`${f.url}/?project=kestrel&tab=dwarves&dwarf=harvald-marblekeg&sub=memory`);
+    await pg.until(`!!document.querySelector('#dw-memory .dwpending')`, 60000);
+    assert.equal(await pg.ev('document.documentElement.scrollWidth'), 390, 'Memory: no sideways scroll at 390 px');
   } finally { await pg.close(); await f.done(); }
 });
