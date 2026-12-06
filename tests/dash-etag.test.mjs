@@ -2,7 +2,8 @@
 // its body without the top-level stamps (now, at, ms, cached, generated); the same GET with that etag is 304 with no body, a record
 // written between is 200 with a new etag. The watcher judges a 304 like a 200 but its kb row keeps the last full body, and GET
 // /api/speed lists each route's answers in the window (n, n_304).
-// reads: engine/dash/speedwatch.mjs, engine/dash/routes/speed.mjs
+// S11d: the page sends it (home.mjs createGet), skips a paint whose reads were all 304, asks the Guard header by its key.
+// reads: engine/dash/speedwatch.mjs, engine/dash/routes/speed.mjs, engine/dash/home.mjs, engine/dash/index.html
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -10,6 +11,8 @@ import { fixture } from './helpers/dash-fixture.mjs';
 import { bodyOf } from '../engine/dash/server.mjs';
 import { speedwatch } from '../engine/dash/speedwatch.mjs';
 import { record } from '../engine/lib/records.mjs';
+import fs from 'node:fs';
+import { createGet, samePaint, guardDue } from '../engine/dash/home.mjs';
 
 // one connection per request (the fixture's own rule, CI-44593815866); the raw text, as a 304 has none to parse
 const raw = (url, headers = {}) => new Promise((res, rej) => { http.get(url, { agent: false, headers }, x => { let t = ''; x.setEncoding('utf8');
@@ -63,4 +66,51 @@ test('a 304 is judged like a 200 for ms and counts but does not lower the kb row
     assert.deepEqual([row('max_ms').value, row('starts').value], [900, 2], "the 304's ms and starts are judged");
     assert.deepEqual(sw.view().answers, [{ route: '/api/lanes', n: 2, n_304: 1 }]);
   } finally { await sw.stop(); }
+});
+
+// dash-speed S11d (PLAN-S11.md 4): the page sends the etag (home.mjs createGet), a render whose page reads were all 304 paints nothing
+// (samePaint), and the Guard header is asked for on a direct render, `all` or the key `guard` only (guardDue)
+const resOf = (status, d, etag) => ({ ok: status < 400, status, headers: { get: k => (k.toLowerCase() === 'etag' ? etag ?? null : null) }, json: async () => (status === 304 ? Promise.reject(new Error('no body')) : d) });
+const fakeFetch = answers => { const sent = []; return { sent, fetch: async (u, o = {}) => { sent.push({ u, inm: o.headers?.['if-none-match'] ?? null }); const a = answers.shift(); return typeof a === 'function' ? a() : a; } }; };
+
+test('createGet: a 200 then a 304 hands back the same object; the held etag goes out as If-None-Match', async () => {
+  const d = { rows: [1] }, f = fakeFetch([resOf(200, d, '"e1"'), resOf(304, null, '"e1"')]), G = createGet({ fetch: f.fetch });
+  const a = await G.get('/api/lanes?project=k'), b = await G.get('/api/lanes?project=k');
+  assert.equal(b, a, 'the held object, not a copy'); assert.equal(a, d);
+  assert.deepEqual(f.sent.map(x => x.inm), [null, '"e1"']);
+});
+
+test('createGet: a failed GET drops the held entry (the next one sends no If-None-Match); an answer without an etag is not held; at most 40 held', async () => {
+  const f = fakeFetch([resOf(200, { n: 1 }, '"e1"'), resOf(500, { error: 'boom' }), resOf(200, { n: 2 }, '"e2"'), () => { throw new Error('offline'); }, resOf(200, { n: 3 }, '"e3"')]), G = createGet({ fetch: f.fetch });
+  const u = '/api/strip?project=k';
+  await G.get(u); await assert.rejects(G.get(u), /boom/);
+  assert.equal((await G.get(u)).n, 2); await assert.rejects(G.get(u), /offline/);
+  assert.equal((await G.get(u)).n, 3);
+  assert.deepEqual(f.sent.map(x => x.inm), [null, '"e1"', null, '"e2"', null], 'a failure (an error answer or no answer) forgets the etag');
+  const g = fakeFetch([resOf(200, { a: 1 }), resOf(200, { a: 2 })]), H = createGet({ fetch: g.fetch });
+  await H.get('/x'); await H.get('/x'); assert.deepEqual(g.sent.map(x => x.inm), [null, null], 'no etag: nothing held');
+  const many = fakeFetch(Array.from({ length: 42 }, (_, i) => resOf(200, { i }, `"e${i}"`)).concat([resOf(200, { i: 0 }, '"e0"'), resOf(304, null, '"e41"')])), M = createGet({ fetch: many.fetch });
+  for (let i = 0; i < 42; i++) await M.get(`/u${i}`);
+  assert.equal(M.size(), 40);
+  await M.get('/u0'); await M.get('/u41');
+  assert.deepEqual(many.sent.slice(-2).map(x => x.inm), [null, '"e41"'], 'the oldest went first; the newest is held');
+});
+
+test('samePaint: the same reads (by object) on the same tab and view; any new object, URL or tab is a paint', () => {
+  const a = { x: 1 }, b = { y: 2 }, prev = { key: 'lanes', reads: new Map([['/a', a], ['/b', b]]) };
+  assert.equal(samePaint(prev, { key: 'lanes', reads: new Map([['/b', b], ['/a', a]]) }), true);
+  assert.equal(samePaint(prev, { key: 'lanes', reads: new Map([['/a', a], ['/b', { y: 2 }]]) }), false, 'a 200 is a new object');
+  assert.equal(samePaint(prev, { key: 'runs', reads: new Map([['/a', a], ['/b', b]]) }), false, 'another tab or view');
+  assert.equal(samePaint(prev, { key: 'lanes', reads: new Map([['/a', a]]) }), false, 'fewer reads');
+  assert.equal(samePaint(null, { key: 'lanes', reads: new Map([['/a', a]]) }), false, 'nothing painted yet');
+  assert.equal(samePaint({ key: 'x', reads: new Map() }, { key: 'x', reads: new Map() }), false, 'a page of no reads always paints');
+});
+
+test('guardDue: a direct render, `all` and the key `guard` ask for the Guard header; other stream renders do not; index.html asks only through it', () => {
+  assert.deepEqual([[], ['all'], ['guard'], ['strip', 'guard'], ['strip'], ['records', 'strip'], ['runs'], ['again']].map(guardDue), [true, true, true, true, false, false, false, false]);
+  const html = fs.readFileSync(new URL('../engine/dash/index.html', import.meta.url), 'utf8'), at = html.indexOf('async function render(');
+  const body = html.slice(at, html.indexOf('\n}\n', at));
+  const calls = body.match(/[^\n;{}]*guardHeader\(\)/g) ?? [];
+  assert.ok(calls.length > 0, 'render asks for the Guard header');
+  for (const c of calls) assert.match(c, /(if \(guardDue\(why\)\) |guardDue\(why\) && )guardHeader\(\)$/, `a guardHeader call in render without guardDue(why): ${c.trim()}`);
 });

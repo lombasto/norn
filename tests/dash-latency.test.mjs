@@ -166,3 +166,23 @@ test('the browser: a tab switch posts one paint row of under 200 B; a stream re-
     assert.ok((await f.get('/api/speed')).data.paint.some(p => p.tab === 'inbox' && p.n === 1), 'the watcher has the row');
   } finally { await pg.close(); await f.done(); }
 });
+
+// dash-speed S11d (PLAN-S11.md 4): the page sends each read's etag; a stream render whose page reads all come back 304 paints nothing,
+// so the scroll position, the focus and the painted nodes stay (a reset event: the stream's `all`, every read of the page goes again)
+test('the browser: a stream render whose reads were all 304 keeps the scroll position and paints nothing', { skip: skipWhy, timeout: 180000 }, async () => {
+  const f = await fixture(), pg = await openPage();
+  try {
+    await pg.go(`${f.url}/?project=kestrel&tab=lanes`);
+    assert.ok(await pg.until(`document.body.dataset.ready === 'lanes'`, 90000), 'Lanes painted');
+    await new Promise(r => setTimeout(r, 2000));   // the first loads' own stream events are out
+    await pg.ev(`(() => { window.__nm = []; const of = window.__nf ??= window.fetch; window.fetch = async (u, o) => { const r = await of(u, o); window.__nm.push({ u: String(u), inm: o?.headers?.['if-none-match'] ?? null, s: r.status }); return r; };
+      document.body.style.minHeight = '6000px'; scrollTo(0, 900); document.querySelector('#main').firstElementChild.dataset.mark = 'kept'; return true; })()`);
+    const y0 = await pg.ev('scrollY');
+    f.app.streams.reset('kestrel');
+    assert.ok(await pg.until(`window.__nm.some(x => x.u.startsWith('/api/lanes?'))`, 30000), 'the reset re-read Lanes');
+    await new Promise(r => setTimeout(r, 1500));
+    const reads = await pg.ev('window.__nm'), page = reads.filter(x => !/^\/api\/(strip|guard)\?/.test(x.u));
+    assert.ok(page.length && page.every(x => x.s === 304 && x.inm), JSON.stringify(reads));
+    assert.deepEqual(await pg.ev(`JSON.stringify({ y: scrollY, mark: document.querySelector('#main').firstElementChild?.dataset.mark ?? null, ready: document.body.dataset.ready })`), JSON.stringify({ y: y0, mark: 'kept', ready: 'lanes' }));
+  } finally { await pg.close(); await f.done(); }
+});
