@@ -65,7 +65,7 @@ test('GET /api/ledger on the live shape: the 100 lines and both blocks, inside i
     assert.deepEqual((c.log_reads ?? []).filter(x => /^sync /.test(x.path ?? x)), [], 'no sync log read in the request');
     assert.deepEqual(c.sync_reads ?? [], [], 'no sync file read in the request');
     ms.sort((a, b) => a - b);
-    // the budget's p95 is 150 ms; warm here 5-10 ms on the owner's machine (NOTES): 2x the p95 holds on a slower CI runner
+    // the budget's p95 is 150 ms; warm 18 ms median on the owner's live state (NOTES): 2x the p95 holds on a slower CI runner
     assert.ok(ms[3] <= B.p95_ms * 2, `warm median ${ms[3].toFixed(0)} ms (all: ${ms.map(Math.round).join(' ')})`);
   } finally { await f.done(); }
 });
