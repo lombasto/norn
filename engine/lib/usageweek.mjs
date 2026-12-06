@@ -267,13 +267,13 @@ if (!isMainThread && workerData?.usagePool) {
  *  resetAt, usdPerPct, since, account, projectsDir, codexDir }. Started on the first ask; a worker that dies fails its open asks and the
  *  next ask starts another (its memos lost: one slow ask) */
 export function usagePool() {
-  let w = null, n = 0;
+  let w = null, n = 0, shut = false;   // shut: closed - a late ask (a boot step that resolved after close) starts no worker over a removed state
   const asks = new Map(), drop = (x, e) => { if (w && w !== x) return; w = null; for (const a of asks.values()) a.rej(e); asks.clear(); };
   const start = () => { const x = new Worker(new URL(import.meta.url), { workerData: { usagePool: true } });
     x.unref(); x.on('message', ({ id, ok, v, error }) => { const a = asks.get(id); asks.delete(id); if (a) (ok ? a.res(v) : a.rej(new Error(error))); });
     x.on('error', e => drop(x, e)); x.on('exit', c => drop(x, new Error(`the usage worker exited ${c}`))); return x; };
   return {
-    ask: (part, o) => new Promise((res, rej) => { const id = ++n; asks.set(id, { res, rej }); (w ??= start()).postMessage({ id, part, o }); }),
-    close: () => { const x = w; w = null; return x ? x.terminate().catch(() => { /* a worker already gone: nothing left to end */ }) : null; },
+    ask: (part, o) => new Promise((res, rej) => { if (shut) return rej(new Error('the dashboard is closing')); const id = ++n; asks.set(id, { res, rej }); (w ??= start()).postMessage({ id, part, o }); }),
+    close: () => { const x = w; w = null; shut = true; return x ? x.terminate().catch(() => { /* a worker already gone: nothing left to end */ }) : null; },
   };
 }
