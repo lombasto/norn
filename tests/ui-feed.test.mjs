@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadTab, loadParts, renderTab } from '../engine/dash/ui.mjs';
-import { renderFeedHead, renderFeedEvent } from '../engine/dash/cells.mjs';
+import { renderFeedHead, renderFeedEvent, renderActivity } from '../engine/dash/cells.mjs';
 import { fixture } from './helpers/dash-fixture.mjs';
 import { dashCss } from './helpers/dash-css.mjs';
 
@@ -52,4 +52,24 @@ test('shell: the feed is one section the module owns, mounted into the run docum
   assert.match(html, /addEventListener\('end'/); assert.match(html, /\.close\(\)/);
   assert.match(html, /id="feed-follow"/);
   assert.ok(!/animation\s*:|transition\s*:|@keyframes/.test(html), 'no animation');
+});
+
+// readable-text S4 (PLAN section 5, RM-b-30): the worker's own words in the feed are the kind of text a run summary is - chips, path chips
+// and values through the one renderer, inline; a tool line is a command and stays as written; a whole-run replay stays fast
+test('readable-text S4: a words event and the worker\'s latest words go through the inline renderer; a tool line is unchanged; 2,000 words events in under 1 s', () => {
+  const said = 'RUN-b-705 finished the cut; fed.mjs was its 4th member, meter 26.0 -> 26.3 s';
+  for (const kind of ['text', 'step']) {
+    const w = renderFeedEvent({ ts: null, kind, summary: said });
+    assert.match(w, new RegExp(`<div class="fl k-${kind}"><span class="ts"></span><span class="fk">${kind}</span><span class="fs"><span class="prose pinline">`), `${kind}: the inline renderer`);
+    assert.match(w, /<a class="rid r-run" href="#" data-rid="RUN-b-705">RUN-b-705<\/a>/); assert.match(w, /<span class="ppath" data-path="fed\.mjs">/); assert.match(w, /<span class="pba"/);
+  }
+  const t = renderFeedEvent({ ts: null, kind: 'tool', name: 'Bash', id: 'toolu_9', summary: 'node engine/bin/norn.mjs show RUN-b-705 && echo 2 -> 3' });
+  assert.match(t, /<span class="fs">node engine\/bin\/norn\.mjs show RUN-b-705 &amp;&amp; echo 2 -&gt; 3<\/span>/, 'a tool line: escaped, no mark');
+  assert.match(renderFeedEvent({ ts: null, kind: 'error', summary: 'ENOENT x.mjs' }), /<span class="fs">ENOENT x\.mjs<\/span>/, 'an error line stays as written');
+  const v = { now: null, words: { text: said, ts: '2026-11-08T10:00:05Z' }, plan: { items: [] }, files: { read: [], edited: [], created: [] }, cmds: [], commits: [] };
+  const a = renderActivity(v, {}), words = a.match(/<div class="fa-words small" title="[^"]*">([^]*?)<\/div><\/section>/)?.[1] ?? '';
+  assert.match(words, /^<span class="prose pinline">[^]*data-rid="RUN-b-705"[^]*data-path="fed\.mjs"/, 'the latest words: chips and a path chip');
+  const evs = Array.from({ length: 2000 }, (_, i) => ({ ts: null, kind: 'text', summary: `${said} (${i}); next tests/x.test.mjs:${i} K16 ${i}->0` }));
+  const t0 = performance.now(); for (const e of evs) renderFeedEvent(e); const ms = performance.now() - t0;
+  assert.ok(ms < 1000, `2,000 words events in ${Math.round(ms)} ms (under 1 s)`);
 });

@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { record, loadState } from '../engine/lib/records.mjs';
 import { laneRows } from '../engine/lib/lanes.mjs';
 import { laneWorld, lanesState } from '../engine/lib/lanestate.mjs';
-import { LANE_SHOW, lanes, lanesPage } from '../engine/dash/pages/lanes.mjs';
+import { LANE_SHOW, lanes, lanesPage, laneDetail } from '../engine/dash/pages/lanes.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
 const run = (s, lane, extra = {}) => record(s, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane, ...extra } }).id;
@@ -305,4 +305,32 @@ test('lanes-planned S4 (the S3 gap): a planned row\'s item chip carries its proj
   const html = fs.readFileSync(fileURLToPath(new URL('../engine/dash/index.html', import.meta.url)), 'utf8');
   assert.match(html, /const rid = e\.target\.closest\('a\[data-rid\]'\);[^\n]*\n\s*if \(rid\) \{ e\.preventDefault\(\); ridGo\(rid\.dataset\.rid, rid\.dataset\.project\); return; \}/);
   assert.match(html, /if \(e\.target\.matches\('\[data-act="plan-hz"\]'\)\) planHz\(e\.target, C\);/, 'a change, not a click, posts');
+});
+
+// readable-text S4 (PLAN section 5, RM-b-30): a lane's texts go through the one renderer (prose.mjs) - the row's line, the story's rulings and
+// the run's status line inline, its Findings as a block in place of the Docs markdown (one renderer, the same marks); the row's title stays
+// plain text, and the story's id chips are prose.mjs idChip (no page builds the anchor)
+test('readable-text S4: the row line, the rulings and the status line inline; Findings through renderProse; the title plain; the chips are idChip', () => {
+  const line = 'RUN-b-12 failed: tests/dash-latency.test.mjs:82 red, 2 !== 1 - the controller moves it next';
+  const r = ROW('a', { group: 'needs', state: 'waits-you', run: 'RUN-b-12' }, { line, ask: 'Q-b-8' });
+  const det = { asks: [{ id: 'Q-b-7', open: false, title: 'Merge PR #12 for lane ci-fix?', answer: { by: 'owner', at: '2026-11-19T11:00:00Z', choice: 'a', text: 'yes, after RUN-b-9 DONE' } }], prs: [], plan: null, outputs: [], dir: 'notes/a', findings: null };
+  const cx = ctx({ prose: { p: { lanes: ['ci-fix'], repo: 'o/r' } }, laneOpen: new Set(['p:a']), laneDetail: 'p:a', laneDet: det }), h = rowHtml(lanes({ lanes: [r] }, cx), 'a');
+  const now = h.match(/<div class="lnow small" title="([^"]*)">([^]*?)<\/div>(?=<div class="l|<div class="rowacts|$)/);
+  assert.equal(now?.[1], 'RUN-b-12 failed: tests/dash-latency.test.mjs:82 red, 2 !== 1 - the controller moves it next', 'the title: the line as plain text');
+  assert.match(now?.[2] ?? '', /^<span class="prose pinline"><a class="rid r-run" href="#" data-rid="RUN-b-12" data-project="p">RUN-b-12<\/a> failed: <span class="ppath" data-path="tests\/dash-latency\.test\.mjs" data-project="p" data-line="82">/);
+  assert.match(now?.[2] ?? '', /<span class="pop pmono">!==<\/span>/);
+  const decided = h.match(/<div class="ls-decided"><dt>Decided<\/dt><dd>([^]*?)<\/dd><\/div>/)?.[1] ?? '';
+  assert.match(decided, /^<span class="ls-item"><a class="rid r-q" href="#" data-rid="Q-b-7" data-project="p" title="owner, [^"]+">Q-b-7<\/a> <span class="prose pinline">Merge <a class="rid r-pr" href="https:\/\/github\.com\/o\/r\/pull\/12"[^]*lane <a class="rid r-l" href="#" data-rid="L:ci-fix" data-project="p">ci-fix<\/a>/);
+  assert.match(decided, /<span class="mute">→ <span class="prose pinline">\(a\) yes, after <a class="rid r-run" href="#" data-rid="RUN-b-9" data-project="p">RUN-b-9<\/a> <span class="chip done">DONE<\/span>/);
+  assert.match(h.match(/<div class="ls-open">[^]*?<\/div>/)?.[0] ?? '', /<a class="rid r-q" href="#" data-rid="Q-b-8" data-project="p">Q-b-8<\/a> open question/, 'the open question: an idChip');
+  const findings = '## Summary\n\n- **D-06 fixed.** `Pause` refused home-prefixed run ids (RUN-b-12) with a 400; see engine/dash/routes/runs.mjs:263.';
+  const d = laneDetail({ findings: { text: findings }, outputs: [], dir: 'notes/a', status_line: 'RM-b-9 contract: K16 31->0, tests green; pushed bc77b18' }, { project: 'p', prose: { p: { repo: 'o/r' } } });
+  const find = d.match(/<div class="lane-find">([^]*?)<\/div><\/div>\s*<div class="lane-det-sec" id="lane-outputs">/)?.[1] ?? '';
+  assert.match(find, /^<div class="prose"><p class="ph"><b>Summary<\/b><\/p>/, 'Findings: the renderer, a heading as a bold line');
+  assert.match(find, /<li><strong>D-06 fixed\.<\/strong> <code>Pause<\/code> refused home-prefixed run ids \(<a class="rid r-run" href="#" data-rid="RUN-b-12" data-project="p">RUN-b-12<\/a>\)/);
+  assert.match(find, /data-path="engine\/dash\/routes\/runs\.mjs" data-project="p" data-line="263"/, 'a path with its line');
+  assert.doesNotMatch(d, /class="md lane-find"/, 'not the Docs markdown');
+  assert.match(d, /<div class="lane-status small mute" title="the run's own last summary line"><span class="prose pinline"><a class="rid r-rm"[^]*<span class="pba"[^]*pushed <a class="rid r-sha"/, 'the status line inline');
+  const src = fs.readFileSync(new URL('../engine/dash/pages/lanes.mjs', import.meta.url), 'utf8');
+  assert.match(src, /import \{[^}]*\bidChip\b[^}]*\} from '\.\.\/prose\.mjs'/); assert.doesNotMatch(src, /ridLink|<a data-rid=/, 'no hand-built story chip');
 });
