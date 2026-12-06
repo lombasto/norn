@@ -337,14 +337,14 @@ test('the dashboard: a V- row with its thumb; POST /api/slop/rate records it, th
     const voiceRows = async () => (await f.get('/api/guard?project=kestrel&part=fix')).data.fix.batches.flatMap(x => x.rows).filter(r => r.rate);
     const before = await rules();
     assert.deepEqual((await voiceRows()).map(r => [r.id, r.rate.fp]), [['V-' + fp, fp]]);
-    assert.equal(before.precision.find(p => p.rule === 'M1').rated, 0);
+    assert.equal(before.table.find(p => p.id === 'M1').precision.rated, 0, 'slop-rules-ui S1: a model row of the rule table carries its thumbs');
     assert.equal((await f.post('/api/slop/rate', { project: 'kestrel', fp: 'f'.repeat(16), up: true })).status, 400, 'no model finding: refused');
     assert.equal((await f.post('/api/slop/rate', { project: 'kestrel', fp, up: 'yes' })).status, 400);
     const r = await f.post('/api/slop/rate', { project: 'kestrel', fp, up: true });
     assert.equal(r.status, 200, JSON.stringify(r.data));
     const after = await rules();
     assert.equal((await voiceRows()).length, 0, 'a rated finding leaves the Guard');
-    assert.deepEqual(['rated', 'up', 'precision'].map(k => after.precision.find(p => p.rule === 'M1')[k]), [1, 1, 1]);
+    assert.deepEqual(['rated', 'up', 'precision'].map(k => after.table.find(p => p.id === 'M1').precision[k]), [1, 1, 1]);
   } finally { await f.done(); }
 });
 
