@@ -1,7 +1,7 @@
 // Port of meta/dash/tests/policy.test.mjs onto the engine policy (machine budget vs project policy, design D11).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { POLICY_DEFAULTS, SETTINGS, settingsView, applySettings, generatedLines, rewriteMarked, merged, split, scopeOf, sectionOf, reservedHelpOn } from '../engine/lib/policy.mjs';
+import { POLICY_DEFAULTS, SETTINGS, settingsView, applySettings, generatedLines, rewriteMarked, merged, split, scopeOf, sectionOf, reservedHelpOn, crewMemoryOn } from '../engine/lib/policy.mjs';
 import { world } from '../engine/lib/roadmap.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
@@ -132,6 +132,19 @@ test('dwarves S1b (owner Q-b-25): policy.crew.reserved_help - default on; a yes 
   assert.equal(settingsView(b,{quietFile:'/x/common-rules.txt'}).find(x=>x.key==='policy.crew.reserved_help').value,true,'the default fills a missing policy block');
   assert.equal(applySettings(b,{'policy.crew.reserved_help':false}).policy.crew.reserved_help,false);
   assert.equal(reservedHelpOn({}),true,'missing = the default'); assert.equal(reservedHelpOn({crew:{reserved_help:false}}),false);
+});
+
+// dwarves S5b (DWARVES 1.4: "default off until S5 has run a week"): policy.crew.memory - a run of a dwarf loads its accepted lessons only when on
+test('dwarves S5b: policy.crew.memory - default off; a yes / no Settings row right after reserved_help (workers/claude); crewMemoryOn reads it',()=>{
+  assert.equal(POLICY_DEFAULTS.crew.memory,false);
+  const s=SETTINGS.find(x=>x.key==='policy.crew.memory');
+  assert.ok(s,'the Settings row'); assert.equal(s.type,'bool'); assert.equal(s.recommended,'off'); assert.deepEqual(sectionOf(s),['workers','claude']);
+  assert.equal(SETTINGS.indexOf(s),SETTINGS.findIndex(x=>x.key==='policy.crew.reserved_help')+1,'right after reserved_help');
+  assert.match(s.help,/Proposing and reviewing/); assert.deepEqual(s.readers,['norn run (runs.mjs withDwarf)']);
+  const b=merged(budget(),policy());
+  assert.equal(settingsView(b,{quietFile:'/x/common-rules.txt'}).find(x=>x.key==='policy.crew.memory').value,false,'the default fills a missing policy block');
+  assert.equal(applySettings(b,{'policy.crew.memory':true}).policy.crew.memory,true);
+  assert.equal(crewMemoryOn({}),false,'missing = the default (off)'); assert.equal(crewMemoryOn({crew:{memory:true}}),true); assert.equal(crewMemoryOn({crew:{memory:'yes'}}),false,'only true turns it on');
 });
 
 // settings-models S2: the routing model rows take the catalogue's names; every model row carries its words; a blank one what it resolves to

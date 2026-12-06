@@ -163,7 +163,7 @@ test('the browser: tab=context opens Context; a sub-view tap is in the URL (Back
   const f = await fixture(); let pg;
   // the kept view (served at once, no rescan for 60 s): the hand-built summary with the S1 items split as the worker's
   const s = summary();
-  fs.writeFileSync(insViewFile(f.pa.state), JSON.stringify({ at: new Date().toISOString(), hash: 'h1', paras: [], v: { ...s, rows: ROWS, hints: [], suggest: [], findings: [], rules: { rules: [], counts: { prose: 0, repeated: 0, enforced: 0, retired: 0 }, cards: [], advisories: [] }, measured: { ...s.measured, parts: { ...s.measured.parts, worker: itemsSplit() }, items: { worker: itemsPart() } } } }));
+  fs.writeFileSync(insViewFile(f.pa.state), JSON.stringify({ at: new Date().toISOString(), hash: 'h1', paras: [], v: { ...s, rows: ROWS, hints: [], suggest: [], findings: [], rules: { rules: [], counts: { prose: 0, repeated: 0, enforced: 0, retired: 0 }, cards: [], advisories: [] }, measured: { ...s.measured, parts: { ...s.measured.parts, worker: { ...itemsSplit(), dwarf_memory: { on: false } } }, items: { worker: itemsPart() } } } }));
   try {
     pg = await openPage([390, 844]);
     await pg.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
@@ -177,6 +177,9 @@ test('the browser: tab=context opens Context; a sub-view tap is in the URL (Back
     await pg.ev(`document.querySelectorAll('#ctx-items-worker, #ctx-items-worker details').forEach(d => { d.open = true; })`);
     assert.ok(await pg.ev(`!!document.querySelector('#ctx-items-worker [data-item^="mcp__madeup"]').offsetWidth`), 'the items are drawn');
     assert.equal(await pg.ev('document.documentElement.scrollWidth'), 390, 'no sideways scroll (Per role, a role opened to its items)');
+    // dwarves S5b: the worker's dwarf memory part (empty: the switch is off, and it says so) fits the phone too
+    assert.ok(await pg.ev(`!!document.querySelector('#ctx-items-worker [data-part-empty="dwarf_memory"]').offsetWidth`), 'the dwarf memory part is drawn');
+    assert.equal(await pg.ev('document.documentElement.scrollWidth'), 390, 'no sideways scroll (Per role, the dwarf memory part)');
     await pg.ev(`document.querySelector('#context-sub-file').click()`);
     assert.ok(await pg.until(`!!document.querySelector('#ins-table [data-ins]')`, 60000), 'Per file loads its part');
     assert.match(await pg.ev('location.search'), /sub=file/);
@@ -212,6 +215,20 @@ function itemsSplit() {
     cat('mcp', 'MCP servers: instructions + tools', true, 2400), cat('prompt', 'the prompt (brief path / tick)', true, 100), cat('memory', 'memory index', true, 0)] };
 }
 const itemsPart = () => ({ role: 'worker', runs: 3, n: ITEMS.length, items: ITEMS });
+// dwarves S5b (DWARVES 1.4): the dwarf memory is its own part beside Norn's appended prompt - the block the role's newest measured run loaded,
+// with its tokens; empty, it says why from the run's start record (dwarf_memory: the switch off, or no accepted lesson matched)
+test('dwarves S5b: the worker\'s "dwarf memory" part - its block as an item with its size beside Norn\'s prompt; empty, it says why', () => {
+  const s = summary(), mem = it('dwarf_memory', 'prompt part', 'dwarf memory', 150, 'norn');
+  const render = (sp, items = ITEMS) => renderTab('context', { ...s, measured: { ...s.measured, parts: { ...s.measured.parts, worker: sp } }, items_worker: { ...itemsPart(), items }, sub: 'role', parts_loading: false });
+  const on = render({ ...itemsSplit(), parts: [...itemsSplit().parts, { key: 'dwarf_memory', label: 'dwarf memory', ours: true, tokens: 150, n: 1 }, { key: 'norn', label: "Norn's appended prompt", ours: true, tokens: 300, n: 0 }], dwarf_memory: { on: true, lessons: 2, chars: 610 } }, [...ITEMS, mem]);
+  assert.match(on, /<details data-part="dwarf_memory"><summary>dwarf memory <span class="small mute">~150 · 2 % · 1 item · 2 lessons, 610 characters<\/span>/);
+  assert.ok(on.indexOf('data-part="norn"') < on.indexOf('data-part="dwarf_memory"') && on.indexOf('data-part="dwarf_memory"') < on.indexOf('data-part="prompt"'), 'next to Norn\'s appended prompt');
+  assert.match(on, /data-item="dwarf memory"><span class="ctxname">dwarf memory<\/span> <span class="mute">norn · ~150/);
+  const off = render({ ...itemsSplit(), dwarf_memory: { on: false } });
+  assert.match(off, /<li data-part-empty="dwarf_memory">dwarf memory <span class="small mute">empty: policy\.crew\.memory is off \(Settings\), so no run loads a lesson; proposing and reviewing go on<\/span><\/li>/);
+  assert.match(render({ ...itemsSplit(), dwarf_memory: { on: true, lessons: 0, chars: 0 } }), /data-part-empty="dwarf_memory">dwarf memory <span class="small mute">empty: its dwarf had no accepted lesson for this lane/);
+  assert.doesNotMatch(render(itemsSplit()), /dwarf_memory/, 'a run with no dwarf (or before S5b) has no dwarf memory part');
+});
 test('S1 + S2: each role opens into its categories, each into its items (name, source, tokens, share, loaded in N of M); a fixed category names what a switch can drop', () => {
   const s = summary(), sp = itemsSplit(), measured = { ...s.measured, parts: { ...s.measured.parts, worker: sp } };
   const html = renderTab('context', { ...s, measured, items_worker: itemsPart(), sub: 'role', parts_loading: false });

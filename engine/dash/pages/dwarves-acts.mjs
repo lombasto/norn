@@ -3,6 +3,7 @@
 // posts to /api/dwarves/act; its result line (index.html act / doneShow) says what the server did and offers Undo, which posts the act's
 // DEC to /api/dwarves/undo - the inverse needs that id, known only from the answer, so the line's `by` is filled in from it. A lesson's
 // button (the Memory view) carries its number; Reject takes the why box, To the docs the doc box; Reset memory asks first (Restore undoes it).
+// S5b: a lesson's Save (its Edit) sends that lesson's own text, where and fault kind boxes.
 import { confirmAct } from '../confirm.mjs';
 
 /** open a dwarf's dossier (id), or the crew (null) */
@@ -18,6 +19,7 @@ export const acts = {
     if (d.do === 'pin') body.lane = $('#dwarf-pin-lane')?.value;
     if (d.do === 'pick') body.pick = $('#dwarf-pick-layer')?.value;
     if (d.n) { body.n = Number(d.n); body.why = $('#dwarf-lesson-why')?.value.trim() || undefined; }
+    if (d.do === 'edit') Object.assign(body, { text: $(`#dwarf-edit-text-${d.n}`)?.value, where: $(`#dwarf-edit-where-${d.n}`)?.value, fault: $(`#dwarf-edit-fault-${d.n}`)?.value ?? '' });
     if (d.do === 'reject' && !body.why) { c.err('Reject needs a why: write it in the why box above the lessons.'); return; }
     if (d.do === 'promote') { body.doc = $('#dwarf-lesson-doc')?.value.trim(); if (!body.doc) { c.err('To the docs needs the doc: write its path in the doc box above the lessons.'); return; } }
     if (d.do === 'reset' && !confirmAct({ does: `Reset ${d.name}'s memory: every lesson is archived as one snapshot and pending ones are rejected; its next run starts with none.`, undo: 'Undo on the result line, or Restore on the Memory view' })) return;

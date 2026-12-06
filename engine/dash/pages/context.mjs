@@ -207,12 +207,16 @@ function insCheckins(days) {
 // META-TEND P1-VISUAL (REPORT 5.3 view 2): what one session loads - a stacked bar per role (the newest measured first request), the
 // memory switch per role (policy.launch.memory). Parts in the REPORT's order; Norn's prompt, the agents list and the prompt follow.
 const LOAD_ROLES = [['chat', 'controller / chat'], ['checkin', 'check-ins'], ['worker', 'workers'], ['merge', 'merge runs']];
-const PART_ORDER = ['base', 'plugins', 'memory', 'skills', 'claude_md', 'hooks', 'agent', 'mcp', 'norn', 'agents', 'prompt'];
+const PART_ORDER = ['base', 'plugins', 'memory', 'skills', 'claude_md', 'hooks', 'agent', 'mcp', 'norn', 'dwarf_memory', 'agents', 'prompt'];
 const partLabel = x => (x.ours === false ? `${x.label} (fixed)` : x.label);
 // context-breakdown S1: a role's row opens into its categories, each into its items (name, tokens, share of turn 1). A fixed category names
 // the items a launch switch can still drop (insparts switchDrops). A list, not a table, and long names wrap: no sideways scroll at 390 px.
 // S2: the categories ride in the summary (with their item count); the items are the role's own part (?part=items&role=<role>, d.items_<role>),
 // each with its source and "loaded in N of M" (the window's runs of the role that loaded it)
+// dwarves S5b (DWARVES 1.4): the dwarf memory part - what the run's start loaded of its dwarf's memory (s.dwarf_memory, the start record):
+// its lessons and characters beside the tokens; empty, a line that says why (the switch off, or no accepted lesson for the lane)
+const memNote = m => (m?.on && m.lessons ? ` · ${plural(m.lessons, 'lesson')}, ${int(m.chars)} characters` : '');
+const memEmpty = m => `<li data-part-empty="dwarf_memory">dwarf memory <span class="small mute">empty: ${m.on ? 'its dwarf had no accepted lesson for this lane (Dwarves › its Memory)' : 'policy.crew.memory is off (Settings), so no run loads a lesson; proposing and reviewing go on'}</span></li>`;
 function loadItems(role, s, part) {
   const cats = [...(s.parts || [])].filter(p => p.tokens > 0 || p.n).sort((a, b) => PART_ORDER.indexOf(a.key) - PART_ORDER.indexOf(b.key));
   const all = part?.items || [], m = part?.runs ?? 0, share = v => esc(pctOf(v, s.total));
@@ -220,8 +224,8 @@ function loadItems(role, s, part) {
     const xs = all.filter(x => x.part === p.key), fixed = p.ours === false, drop = fixed ? xs.filter(switchDrops) : [];
     const note = fixed ? `<div class="small mute">${drop.length ? `fixed: a switch can still drop ${int(drop.length)} of its ${int(xs.length)} items: ${esc(drop.map(x => x.name).join(', '))}` : 'fixed: no switch drops any of its items'}</div>` : '';
     const items = xs.map(x => `<li data-item="${esc(x.name)}"><span class="ctxname">${esc(x.name)}</span> <span class="mute">${esc(x.source)} · ${tk(x.tokens)} · ${share(x.tokens)} · loaded in ${int(x.loaded_in)} of ${int(m)}${x.called_in == null ? '' : ` · called in ${int(x.called_in)}${x.calls ? ` · ${plural(x.calls, 'call')}` : ''}`}</span>${fixed ? ` ${switchDrops(x) ? chip('ok', 'switch can drop') : chip('idle', 'no switch')}` : ''}</li>`).join('');
-    return `<li><details data-part="${esc(p.key)}"><summary>${esc(partLabel(p))} <span class="small mute">${tk(p.tokens)} · ${share(p.tokens)} · ${plural(xs.length, 'item')}</span></summary>${note}<ul class="small" style="margin:2px 0 6px;padding-left:18px">${items || '<li class="mute">no item named</li>'}</ul></details></li>`;
-  }).join('');
+    return `<li><details data-part="${esc(p.key)}"><summary>${esc(partLabel(p))} <span class="small mute">${tk(p.tokens)} · ${share(p.tokens)} · ${plural(xs.length, 'item')}${p.key === 'dwarf_memory' ? esc(memNote(s.dwarf_memory)) : ''}</span></summary>${note}<ul class="small" style="margin:2px 0 6px;padding-left:18px">${items || '<li class="mute">no item named</li>'}</ul></details></li>`;
+  }).join('') + (s.dwarf_memory && !cats.some(p => p.key === 'dwarf_memory') ? memEmpty(s.dwarf_memory) : '');
   if (!part) return `<details class="ctxitems" id="ctx-items-${esc(role)}"><summary class="small">${int(cats.length)} categories <span class="mute">· items loading ...</span></summary></details>`;
   const more = part.n > all.length ? ` <span class="mute">(showing ${int(all.length)} of ${int(part.n)})</span>` : '';
   return `<details class="ctxitems" id="ctx-items-${esc(role)}"><summary class="small">${int(part?.n ?? 0)} items in ${int(cats.length)} categories <span class="mute">(name, source, tokens, share of turn 1, loaded in N of ${int(m)} runs)</span>${more}</summary><ul class="small" style="margin:2px 0;padding-left:14px;list-style:none;overflow-wrap:anywhere">${li}</ul></details>`;

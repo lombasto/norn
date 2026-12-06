@@ -18,6 +18,7 @@ import { HEADLESS_CORE } from './harness/common.mjs';
 import { tokensOf } from './tokens.mjs';
 import { fwd } from './config.mjs';
 import { readJsonS, readdirS } from './fsnap.mjs';
+import { memoryIn } from './lessons.mjs';
 
 /** the item kinds of PLAN 2.2, in the order the page lists them */
 /** where the scan keeps the last instructions view (guard-scan writes it; the doctor, `norn context`, the dash read it): here, not in guard-scan.mjs, which imports instructions.mjs -> setup.mjs (K10 cycle) */
@@ -144,6 +145,7 @@ function carve(segs, find, ok, item) {
   }
   return false;
 }
+const DWARF_MEMORY = { part: 'dwarf_memory', kind: 'prompt part', name: 'dwarf memory', source: 'norn' };
 const str = v => (typeof v === 'string' ? v : Array.isArray(v) ? v.map(str).join('\n') : v?.text != null ? String(v.text) : '');
 const partOfTool = n => (/^mcp__/.test(n) ? 'mcp' : n === 'Agent' || n === 'Task' ? 'agents' : n === 'Skill' ? 'skills' : 'base');
 /** the named lines the attachments give: [{ hdr, kind, name, text, part? }] */
@@ -177,7 +179,12 @@ export function itemsOf(head, { inventory = NO_INV } = {}) {
       if (i === 0) { segs.push(seg('base', 'prompt part', 'system: identity', text, { fixed: true })); return; }
       const k = text.indexOf(HEADLESS_MARK), own = head.agent ? 'agent' : 'base', name = head.agent ? `agent ${head.agent}` : 'system prompt', src = head.agent ? 'agent file' : 'harness';
       if (k < 0) segs.push(seg(own, 'prompt part', name, text, { fixed: true, source: src }));
-      else { if (k > 0) segs.push(seg(own, 'prompt part', name, text.slice(0, k), { fixed: true, source: src })); segs.push(seg('norn', 'prompt part', 'headless line (--append-system-prompt)', text.slice(k), { fixed: true, source: 'norn' })); }
+      else {
+        if (k > 0) segs.push(seg(own, 'prompt part', name, text.slice(0, k), { fixed: true, source: src }));
+        const hl = [seg('norn', 'prompt part', 'headless line (--append-system-prompt)', text.slice(k), { source: 'norn' })];
+        carve(hl, memoryIn(hl[0].text), () => true, DWARF_MEMORY);   // dwarves S5b: the dwarf's memory block appended to it is its own item
+        segs.push(...hl.map(s => ({ ...s, fixed: true })));
+      }
     });
     // a built-in tool is named "tool <name>" (the lean suggestion matches it so), Agent / Task / Skill and an MCP tool by their own name
     const toolSeg = (n, text) => seg(partOfTool(n), /^mcp__/.test(n) ? 'MCP tool' : 'tool', /^mcp__/.test(n) || partOfTool(n) !== 'base' ? n : `tool ${n}`, text, { fixed: true });
@@ -197,6 +204,9 @@ export function itemsOf(head, { inventory = NO_INV } = {}) {
         if (h) Object.assign(h, item, { name: l.name || h.name, named: true }); else carve(segs, l.text, s => !s.hdr || s.hdr === 'hook', { ...item, name: l.name || 'hook' });   // unnamed: the text's own event
       } else carve(segs, l.text, s => (l.hdr === 'agents' ? !!s.hdr : s.hdr === l.hdr), item);   // S3: the agent list can share another list's reminder (deferred tools, MCP instructions)
     }
+    // dwarves S5b: on a harness with no system-prompt flag the dwarf's memory block heads the launch prompt: its own item there too
+    const lp = segs.find(s => s.name === 'the launch prompt' && !s.fixed);
+    if (lp) carve(segs, memoryIn(lp.text), s => s === lp, DWARF_MEMORY);
     for (const s of segs) s.w = tokensOf(s.text);
   } else {
     method = 'attachments';

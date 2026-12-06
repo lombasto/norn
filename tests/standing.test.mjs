@@ -103,7 +103,7 @@ test('per role and per day: median standing context, cache create, the day\'s ca
   w(path.join(cdir, '2026', '11', '13', 'rollout-2026-11-13T10-00-00-cx1.jsonl'), [L({ type: 'event_msg', timestamp: '2026-11-13T10:00:01Z', payload: { type: 'token_count', info: { last_token_usage: { input_tokens: 9000, cached_input_tokens: 2000, total_tokens: 9100 }, total_token_usage: { input_tokens: 9000, cached_input_tokens: 2000, total_tokens: 9100 } } } }),
     L({ type: 'event_msg', timestamp: '2026-11-13T10:00:05Z', payload: { type: 'token_count', info: { last_token_usage: { input_tokens: 9500, cached_input_tokens: 9000 }, total_token_usage: { input_tokens: 18500, cached_input_tokens: 11000, total_tokens: 18700 } } } })].join('\n') + '\n');
   const start = (sid, at, data) => record(st, { kind: 'run', ev: 'start', by: 'launcher', data: { executor: 'claude', lane: 'water', session_id: sid, ...data } }, { now: () => new Date(at), run: null });
-  start('w1', '2026-11-13T09:00:00Z', { kind: 'worker' }); start('w2', '2026-11-13T09:30:00Z', { kind: 'worker' }); start('c1', '2026-11-12T09:00:00Z', { kind: 'checkin', lane: 'checkin' });
+  start('w1', '2026-11-13T09:00:00Z', { kind: 'worker' }); start('w2', '2026-11-13T09:30:00Z', { kind: 'worker', dwarf: 'brakdun', dwarf_memory: { on: false } }); start('c1', '2026-11-12T09:00:00Z', { kind: 'checkin', lane: 'checkin' });
   start('cx1', '2026-11-13T09:00:00Z', { kind: 'codex', executor: 'codex-sol' });
   w(path.join(st, 'chat', 'thread.jsonl'), L({ kind: 'segment', ts: '2026-11-13T09:00:00Z', n: 1, session_id: 'chat1', why: 'first' }) + '\n');
   const runs = standingRuns(st, { executors: {} }, { projectsDir: pdir, codexDir: cdir, now: Date.parse('2026-11-13T12:00:00Z'), days: 7 });
@@ -118,6 +118,11 @@ test('per role and per day: median standing context, cache create, the day\'s ca
   const d13 = s.days.filter(d => d.day === '2026-11-13'), w13 = d13.find(d => d.role === 'worker');
   assert.equal(w13.cache_read, 30000 + 34000); assert.equal(s.days.find(d => d.day === '2026-11-12' && d.role === 'checkin').cache_read, 30000);
   assert.ok(s.parts.worker?.parts?.length > 5, 'the latest worker run with a request shape explains the split');
+  // dwarves S5b: the run's start says what its dwarf memory was (the switch off, or the lessons and characters loaded); the role's part carries it
+  assert.deepEqual(s.parts.worker.dwarf_memory, { on: false }, 'the newest worker run: its dwarf memory was held by the switch');
+  assert.deepEqual(runs.filter(r => r.role === 'worker' && r.family === 'claude').map(r => r.dwarf_memory), [null, { on: false }], 'a run with no dwarf: none');
+  const keys = PARTS.map(x => x.key);
+  assert.equal(keys.indexOf('dwarf_memory'), keys.indexOf('norn') + 1, 'the dwarf memory is its own part, next to the headless line'); assert.equal(PARTS[keys.indexOf('dwarf_memory')].label, 'dwarf memory');
   assert.equal(s.method, STANDING_METHOD);
 });
 
@@ -273,7 +278,7 @@ test('toolsUsed: the tools, skills, subagents and MCP servers each role called (
   callsFile(pdir, 'w2', [ts => call(1, ts, { cr: 9000 }, [['Bash', { command: 'ls' }]]), ts => call(2, ts, { cr: 9100 }, [['Bash', { command: 'ls -la' }]])]);
   callsFile(pdir, 'c1', [ts => call(1, ts, { cr: 9000 }, [['Read', { file_path: 'C:/s/CHECKIN.rendered.md' }]])]);
   const start = (sid, at, data) => record(st, { kind: 'run', ev: 'start', by: 'launcher', data: { executor: 'claude', lane: 'water', session_id: sid, ...data } }, { now: () => new Date(at), run: null });
-  start('w1', '2026-11-13T09:00:00Z', { kind: 'worker' }); start('w2', '2026-11-13T09:30:00Z', { kind: 'worker' }); start('c1', '2026-11-13T09:40:00Z', { kind: 'checkin', lane: 'checkin' });
+  start('w1', '2026-11-13T09:00:00Z', { kind: 'worker' }); start('w2', '2026-11-13T09:30:00Z', { kind: 'worker', dwarf: 'brakdun', dwarf_memory: { on: false } }); start('c1', '2026-11-13T09:40:00Z', { kind: 'checkin', lane: 'checkin' });
   const runs = standingRuns(st, { executors: {} }, { projectsDir: pdir, now: Date.parse('2026-11-13T12:00:00Z'), days: 7 });
   const u = toolsUsed(runs);
   assert.deepEqual(Object.keys(u).sort(), ['checkin', 'worker']);
