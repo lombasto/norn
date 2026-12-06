@@ -171,5 +171,8 @@ export const acts = {
   rule: (b, c) => send(b, c, { ruling: Number(b.dataset.ruling) }, { draft: false }),   // INBOX-REPLIES: one tap confirms the ruling the controller proposed
   // inbox-thread S7: "Got it" on a closed thread (the Inbox, Home) = the owner read its closing reply (his seen on it); a stale tap is a 409
   'got-it': (b, c) => send(b, c, { seen: Number(b.dataset.seen) }, { draft: false }),
+  // perf-decay D2: the speed row's two acts (routes/speed.mjs); the button is disabled while its POST runs, a refusal says why on the page
+  'speed-fix': (b, c) => { b.disabled = true; c.act(() => c.post('/api/speed/fix', { project: b.dataset.project })).finally(() => { b.disabled = false; }); },
+  'speed-waive': (b, c) => { b.disabled = true; c.act(() => c.post('/api/speed/waive', { project: b.dataset.project, budget: b.dataset.budget })).finally(() => { b.disabled = false; }); },
   ...proseActs,
 };

@@ -212,7 +212,8 @@ test('GET /api/speed carries the census: a budget route with no start and no log
   } finally { await f.done(); }
 });
 
-test('two open breaches are ONE Inbox row (the worst, the other folded in it), not counted in the badge, and the Inbox page draws it', async () => {
+// perf-decay D2: with no speed-fix lane at work the row asks (queue one or waive): ONE need in the badge, however many budgets are over
+test('two open breaches are ONE Inbox row (the worst, the other folded in it), one need in the badge, and the Inbox page draws it', async () => {
   const f = await fixture({ dash: { speedEvalMs: 0 } });
   try {
     const at = new Date().toISOString(), row = (budget, route, value, limit) => JSON.stringify({ ev: 'open', at, budget, route, value, limit, unit: 'ms', since: at });
@@ -223,8 +224,8 @@ test('two open breaches are ONE Inbox row (the worst, the other folded in it), n
     assert.ok(items[0].title.startsWith('/api/lanes p95_ms 2300 ms (budget 200 ms)') && items[0].title.endsWith('and 1 more budget over'), items[0].title);
     assert.deepEqual(items[0].others, ['/api/strip max_ms 1500 ms (budget 1000 ms)']);
     const ib = (await f.get('/api/inbox?project=kestrel')).data;
-    assert.equal(ib.needs_you, needsYou(ib.items.filter(i => i.type !== 'speed')), 'the speed row asks nothing: not in the badge');
-    assert.equal(needsYou(items), 0);
+    assert.equal(ib.needs_you, needsYou(ib.items.filter(i => i.type !== 'speed')) + 1, 'the speed row is one need, not one per budget');
+    assert.equal(needsYou(items), 1);
     const html = inbox({ items }, { now: Date.now(), inboxShow: new Set(['questions', 'cards', 'resolved']) });
     assert.match(html, /id="inbox-speed"/); assert.match(html, /\/api\/strip max_ms 1500 ms/); assert.doesNotMatch(html, /id="inbox-clear"/);
   } finally { await f.done(); }

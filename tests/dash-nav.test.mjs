@@ -191,36 +191,41 @@ function hold(f, re) {
 }
 const BAR_IDS = `[...document.querySelectorAll('#tabs > a, #tabs > button')].map(x => x.id).join()`;
 
+// speedEvalMs 0: the badge is the Inbox's needs, and since perf-decay D2 an open speed breach is one (terms.mjs isNeed); the watcher's
+// minute would judge this loaded runner's own 2 minutes of page loads (CI 47706010878: a breach at the first minute moved the badge off
+// `need`). The finally: a red closes the server, or its timers hold the file past the 600 s cap
 test('the browser: the bar paints before /api/strip answers; both looks; the badge on every page at 1440 and 390 px', { skip: skipWhy, timeout: 300000 }, async () => {
-  const f = await fixture(), need = String((await f.get('/api/inbox?project=kestrel')).data.needs_you);
-  for (const size of [[1440, 900], [390, 844]]) {
-    const pg = await openPage(size);
-    try {
-      const release = hold(f, /^\/api\/strip\b/);
-      await pg.send('Page.navigate', { url: `${f.url}/?project=kestrel&tab=lanes` });
-      assert.equal(await pg.until(BAR_IDS, 30000), 'tab-controller,tab-lanes,tab-runs,tab-inbox,tab-more', 'the bar while the strip is held');
-      assert.ok(await pg.until(`document.querySelector('#status-strip')?.textContent.includes('…')`), 'the strip waits with "…"');
-      release();
-      for (const look of ['norn', 'classic']) for (const t of [...IDS, ...RETIRED]) {
-        await pg.go(`${f.url}/?project=kestrel&tab=${t}&look=${look}`, 90000);
-        const open = RETIRED.includes(t) ? 'lanes' : t;
-        assert.equal(await pg.ev('document.body.dataset.tab'), open, `${t} -> ${open}`);
-        assert.equal(await pg.ev(BAR_IDS), 'tab-controller,tab-lanes,tab-runs,tab-inbox,tab-more', `${look} ${t}: 5 items`);
-        assert.ok(await pg.until(`document.querySelector('#tab-inbox .count')?.textContent === '${need}'`), `${look} ${t} ${size[0]}: the badge`);
-        // the bar is drawn, not squashed by another .bar rule (the 6 px meter): full height, the badge inside it
-        assert.ok(await pg.ev(`(() => { const n = document.querySelector('#tabs').getBoundingClientRect(), b = document.querySelector('#tab-inbox .count').getBoundingClientRect(); return n.height >= 36 && b.height > 0 && b.top >= n.top - 1 && b.bottom <= n.bottom + 1; })()`), `${look} ${t} ${size[0]}: the bar shows its items`);
-        assert.ok(!(await pg.ev(`[...document.querySelectorAll('.pages, .subnav')].some(x => !x.closest('.phead'))`)), `${t}: no second nav row`);
-        assert.ok(await pg.ev(`document.documentElement.scrollWidth <= innerWidth + 1`), `${look} ${t} ${size[0]}: no sideways scroll`);
-        if (look === 'norn' && size[0] === 1440) assert.equal(await pg.ev(`document.title`), `(${need}) Norn - kestrel`);
-      }
-      if (size[0] === 390) {   // phone: 44 px targets, the project name shows
-        const small = await pg.ev(`[...document.querySelectorAll('header button:not([hidden]), header select, #tabs a, #tabs button, .hf')].filter(x => x.offsetParent && x.getBoundingClientRect().height < 44).map(x => x.id || x.className || x.tagName).join()`);
-        assert.equal(small, '', 'every phone control is at least 44 px tall');
-        assert.ok(await pg.ev(`(() => { const w = document.querySelector('#workers').getBoundingClientRect(); return w.width >= innerWidth - 40 && !!document.querySelector('#wk-row .nm')?.textContent; })()`), 'the Workers box takes its own full-width row; the project name shows');
-      }
-    } finally { await pg.close(); }
-  }
-  await f.done();
+  const f = await fixture({ dash: { speedEvalMs: 0 } });
+  try {
+    const need = String((await f.get('/api/inbox?project=kestrel')).data.needs_you);
+    for (const size of [[1440, 900], [390, 844]]) {
+      const pg = await openPage(size);
+      try {
+        const release = hold(f, /^\/api\/strip\b/);
+        await pg.send('Page.navigate', { url: `${f.url}/?project=kestrel&tab=lanes` });
+        assert.equal(await pg.until(BAR_IDS, 30000), 'tab-controller,tab-lanes,tab-runs,tab-inbox,tab-more', 'the bar while the strip is held');
+        assert.ok(await pg.until(`document.querySelector('#status-strip')?.textContent.includes('…')`), 'the strip waits with "…"');
+        release();
+        for (const look of ['norn', 'classic']) for (const t of [...IDS, ...RETIRED]) {
+          await pg.go(`${f.url}/?project=kestrel&tab=${t}&look=${look}`, 90000);
+          const open = RETIRED.includes(t) ? 'lanes' : t;
+          assert.equal(await pg.ev('document.body.dataset.tab'), open, `${t} -> ${open}`);
+          assert.equal(await pg.ev(BAR_IDS), 'tab-controller,tab-lanes,tab-runs,tab-inbox,tab-more', `${look} ${t}: 5 items`);
+          assert.ok(await pg.until(`document.querySelector('#tab-inbox .count')?.textContent === '${need}'`), `${look} ${t} ${size[0]}: the badge`);
+          // the bar is drawn, not squashed by another .bar rule (the 6 px meter): full height, the badge inside it
+          assert.ok(await pg.ev(`(() => { const n = document.querySelector('#tabs').getBoundingClientRect(), b = document.querySelector('#tab-inbox .count').getBoundingClientRect(); return n.height >= 36 && b.height > 0 && b.top >= n.top - 1 && b.bottom <= n.bottom + 1; })()`), `${look} ${t} ${size[0]}: the bar shows its items`);
+          assert.ok(!(await pg.ev(`[...document.querySelectorAll('.pages, .subnav')].some(x => !x.closest('.phead'))`)), `${t}: no second nav row`);
+          assert.ok(await pg.ev(`document.documentElement.scrollWidth <= innerWidth + 1`), `${look} ${t} ${size[0]}: no sideways scroll`);
+          if (look === 'norn' && size[0] === 1440) assert.equal(await pg.ev(`document.title`), `(${need}) Norn - kestrel`);
+        }
+        if (size[0] === 390) {   // phone: 44 px targets, the project name shows
+          const small = await pg.ev(`[...document.querySelectorAll('header button:not([hidden]), header select, #tabs a, #tabs button, .hf')].filter(x => x.offsetParent && x.getBoundingClientRect().height < 44).map(x => x.id || x.className || x.tagName).join()`);
+          assert.equal(small, '', 'every phone control is at least 44 px tall');
+          assert.ok(await pg.ev(`(() => { const w = document.querySelector('#workers').getBoundingClientRect(); return w.width >= innerWidth - 40 && !!document.querySelector('#wk-row .nm')?.textContent; })()`), 'the Workers box takes its own full-width row; the project name shows');
+        }
+      } finally { await pg.close(); }
+    }
+  } finally { await f.done(); }
 });
 
 test('the browser: ?tab=runs&run=RUN-n opens that run\'s document and feed, a reload keeps it, Back leaves it; More opens and Escape returns focus', { skip: skipWhy, timeout: 180000 }, async () => {

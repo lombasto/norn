@@ -33,6 +33,7 @@ import { dupOf, dupMessage } from '../../lib/dupdirs.mjs';
 import { fixBatch, fixCards, fixInputs } from '../../lib/fixer.mjs';
 import { stopsCheckins } from '../../lib/pausemode.mjs';
 import { FLAG_RANK } from '../../lib/ctxitems.mjs';
+import { breachWords } from '../../lib/speedfix.mjs';
 
 export default cx => {
   // the factory runs before the core's stores and timers exist: it sets up its own maps only; the speed watch and the check-in flag are
@@ -64,17 +65,19 @@ export default cx => {
   const RESOLVED_MAX = 20;   // the Resolved view's newest answered / applied Qs per project
   // dash-speed S2: ONE Inbox row while any speed budget is over (speedwatch.mjs): the worst breach, the others listed in it - one row per
   // budget filled the Inbox badge with 19 rows the owner could not act on; machine-wide, so on the first project's Inbox only. perf-decay
-  // D1: an open breach whose value has come down says the value now and its worst (memory said 494 MB while the process held 165 MB)
-  const breachWords = b => { const u = b.unit === 'n' ? '' : ' ' + b.unit;
-    return `${b.route ?? 'The dashboard'} ${b.budget.replace(`${b.route} `, '')} ${b.value}${u}${b.worst > b.value ? ` now, worst ${b.worst}${u}` : ''} (budget ${b.limit}${u})`; };
+  // D1: an open breach whose value has come down says the value now and its worst (memory said 494 MB while the process held 165 MB).
+  // perf-decay D2: the row is a need with two acts while no speed-fix lane works on it (ask): "Queue a fix lane" when a breach names a
+  // cause and none is live (can_fix: the cause's words, the lane's stage), "Waive 7 days" on the title's breach; else it says why no lane
   async function speedRows(p) {
     if (p !== firstP()) return [];
     await cx.speed.ready;
     const w = cx.speed.strip().worst, bs = cx.speed.breaches();
     if (!w) return [];
+    const f = await cx.use('speed').fixView(p);
     return [{ type: 'speed', id: 'speed', project: p.name, budget: w.budget, route: w.route, value: w.value, worst: w.worst, limit: w.limit, unit: w.unit, since: w.since, created: w.since,
       title: `${breachWords(w)} since ${String(w.since).slice(11, 16)}${bs.length > 1 ? ` and ${bs.length - 1} more budget${bs.length > 2 ? 's' : ''} over` : ''}`,
-      others: bs.filter(b => b.budget !== w.budget).map(breachWords) }];
+      others: bs.filter(b => b.budget !== w.budget).map(breachWords),
+      ask: !f.live, can_fix: f.can_fix, fix: f.live, target: f.target, cause: f.cause, why: f.why, last: f.last, refused: f.refused }];
   }
   // context-breakdown S7 (PLAN 5): ONE information row per project while a role of its Context view has an open flag - the worst in the
   // title, the others folded, a link to the tab. From the view this process keeps (the scan's; never a scan, a file or a transcript here):
