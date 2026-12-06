@@ -160,6 +160,20 @@ export function ranOn(cat, models) {
   }
   return [...by.values()].sort((a, b) => b.n - a.n);
 }
+// usage-context S7b: the ONE key of what a run ran on - model version, window, effort. Keyed by the requested string, `fable[1m]`, `fable`
+// and `claude-fable-5-2` were three rows and an alias that resolved to an older version (13 sappers runs on Fable 5.1) was invisible.
+// The version: end.model (S7a: the main model of end.models; Codex: its log's), else the transcript's model the caller read (`ran`: a run
+// killed before its final, a live one), else data.model through the catalogue (a run that never started a model). The window is the
+// request's `[1m]` (no API fact records it: PLAN-effort 1.1); the effort the request's.
+const guessParts = id => ['claude', 'codex', 'agy'].map(h => idParts(h, id)).find(p => p.family) ?? { family: null };
+/** a run (records fold item) -> { model (version id | null), family, label ("Fable 5.1 1M", "Opus 5.5"; null = no model), window ('1m' | 'std'), effort | null }; o: { cat, ran } */
+export function runKey(r, { cat = BUILT_IN, ran = null } = {}) {
+  const d = r.data || {}, window = /\[1m\]$/i.test(String(d.model ?? '')) ? '1m' : 'std', effort = d.effort || null;
+  const v = r.end?.model || ran || d.model;
+  if (!v) return { model: null, family: null, label: null, window, effort };
+  const i = modelInfo(cat, v), family = i.family ?? guessParts(i.id).family, words = i.source ? i.label : i.id;
+  return { model: i.id, family, label: window === '1m' ? `${words} 1M` : words, window, effort };
+}
 /** the differs rule: the most used model is not the one the row names or resolves to (`rowModel`); false when either is not known */
 export const ranDiffers = (cat, groups, rowModel) => !!(groups[0]?.model && rowModel) && modelInfo(cat, groups[0].model).id !== modelInfo(cat, rowModel).id;
 /** the values a work-class routing row offers: blank, every Claude alias and id, every listed Codex id, every offered Antigravity id */

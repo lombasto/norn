@@ -58,9 +58,9 @@ test('the launcher stamps class + class_basis on the run record (start and queue
 const NOW = Date.parse('2026-11-13T12:00:00Z');
 function fixture() {
   const st = mkTmp('meta-cc-'), at = t => ({ now: () => new Date(t), run: null });
-  const run = (d, day, outcome, cr, out, hour = 8) => {
+  const run = (d, day, outcome, cr, out, hour = 8, end = {}) => {
     const id = record(st, { kind: 'run', ev: 'start', by: 'launcher', data: { executor: 'claude', kind: 'worker', model: 'claude-opus-5-5', effort: 'medium', ...d } }, at(`2026-11-${day}T0${hour}:00:00Z`)).id;
-    if (outcome) record(st, { kind: 'run', ev: 'end', id, by: 'launcher', data: { outcome, exit: 0, usage: { cache_read_input_tokens: cr, cache_creation_input_tokens: 0, input_tokens: 0, output_tokens: out } } }, at(`2026-11-${day}T0${hour + 1}:00:00Z`));
+    if (outcome) record(st, { kind: 'run', ev: 'end', id, by: 'launcher', data: { outcome, exit: 0, usage: { cache_read_input_tokens: cr, cache_creation_input_tokens: 0, input_tokens: 0, output_tokens: out }, ...end } }, at(`2026-11-${day}T0${hour + 1}:00:00Z`));
     return id;
   };
   const imp = { agent: 'kestrel-implementer', class: 'implementation', class_basis: 'agent' };
@@ -72,6 +72,9 @@ function fixture() {
     // an old unstamped planner run: inferred, its own row
     p1: run({ agent: 'kestrel-planner', lane: 'plan', stage: 'SPEC' }, 12, 'done', 9e6, 900),
     f1: run({ ...imp, lane: 'fab', stage: 'S1', model: 'claude-fable-5-2' }, 12, 'done', 1e6, 100),
+    // usage-context S7b: the alias that ran on Fable 5.2 is the id's row; `fable[1m]` that ran on Fable 5.1 its own
+    f2: run({ ...imp, lane: 'fab', stage: 'S2', model: 'fable' }, 12, 'done', 1e6, 100, 8, { model: 'claude-fable-5-2' }),
+    f3: run({ ...imp, lane: 'fab', stage: 'S3', model: 'fable[1m]', effort: 'high' }, 12, 'done', 1e6, 100, 8, { model: 'claude-fable-5-1' }),
     live: run({ ...imp, lane: 'open', stage: 'S1' }, 12, null, 0, 0),
     old: run({ ...imp, lane: 'water', stage: 'S0' }, '01', 'done', 99e6, 1),
   };
@@ -82,7 +85,7 @@ function fixture() {
 test('classCost: per completed stage by class x executor x model x effort; resumes fold into their stage; inferred apart; Fable counted', () => {
   const { ids, part } = fixture();
   const c = classCost([part], { now: NOW, since: NOW - 7 * 86400000 });
-  const row = (cls, src = 'stamped', model = 'claude-opus-5-5') => c.rows.find(r => r.class === cls && r.src === src && r.model === model);
+  const row = (cls, src = 'stamped', model = 'Opus 5.5') => c.rows.find(r => r.class === cls && r.src === src && r.model === model);
   const imp = row('implementation');
   assert.equal(imp.stages, 3, 'water/S1 (2 runs) + map/S2 + sky/S1; the live stage and the old one are out');
   assert.equal(imp.runs, 4);
@@ -97,9 +100,11 @@ test('classCost: per completed stage by class x executor x model x effort; resum
   assert.ok(!row('planning'), 'no stamped planning row');
   assert.equal(c.open, 1);
   const k = c.byClass.find(r => r.class === 'implementation');
-  assert.equal(k.stages, 4, 'the per-kind view sums every model (opus 3 + fable 1)');
-  assert.ok(c.byClassModel.some(r => r.class === 'implementation' && r.model === 'claude-fable-5-2'));
-  assert.deepEqual(c.fable.runs, [ids.f1]);
+  assert.equal(k.stages, 6, 'the per-kind view sums every model (opus 3 + fable 3)');
+  const fab = c.rows.filter(r => /Fable/.test(r.model)).map(r => [r.model, r.window, r.effort, r.stages]);
+  assert.deepEqual(fab, [['Fable 5.2', 'std', 'medium', 2], ['Fable 5.1 1M', '1m', 'high', 1]], 'one row per version x window x effort: `fable` and claude-fable-5-2 are one');
+  assert.deepEqual(c.byClassModel.filter(r => r.class === 'implementation').map(r => r.model).sort(), ['Fable 5.1 1M', 'Fable 5.2', 'Opus 5.5']);
+  assert.deepEqual(c.fable.runs, [ids.f1, ids.f2, ids.f3]);
   assert.equal(c.inferred_runs, 1);
 });
 
@@ -131,9 +136,9 @@ test('Spend page: the per-kind-of-work card (cost per finished task by class, by
   const html = renderTab('spend', { parts: [p], sub: 'work' }, { project: 'x', now: NOW });
   assert.match(html, /id="spend-class"[\s\S]*What each kind of work costs/);
   assert.match(html, /id="spend-class-kind"[\s\S]*Implementation[\s\S]*class="bar/);
-  assert.match(html, /id="spend-class-model"[\s\S]*claude-fable-5-2/);
+  assert.match(html, /id="spend-class-model"[\s\S]*Fable 5\.1 1M/);
   assert.match(html, /id="spend-class-grid"[\s\S]*kestrel-implementer[\s\S]*medium/);
-  assert.match(html, /id="spend-fable"[\s\S]*1 Fable run/);
+  assert.match(html, /id="spend-fable"[\s\S]*3 Fable runs/);
   // META-TEND P6: on the shared widgets (bars), and a Slop chip in place on the class row a model advice is about
   assert.match(html, /<ol class="wbars" id="spend-class-kind">/);
   const cls = classes.byClass[0].class;
