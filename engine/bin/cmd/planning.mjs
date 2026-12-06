@@ -466,6 +466,22 @@ export const ROAD_USAGE = 'norn road show [RM-n] [--json] | list [--json] | next
 
 const ROAD_FLAGS = ['project', 'state', 'as', 'title', 'kind', 'theme', 'from', 'after', 'first!', 'horizon', 'note', 'links', 'stages', 'caveat', 'ref', 'why', 'json!', 'legacy', 'sections', 'out', 'proof', 'views', 'image'];
 
+// lanes-planned S5 (notes/lanes-planned/PLAN.md 5.3): the one start order, read where a check-in reads it (CHECKIN.md 2i): the rows
+// of plannedRows (engine/lib/planned.mjs), the one rule every reader of the planned work shares, so none disagrees on what starts first
+function roadNext(state, P, flags, tree, out) {
+  if (!Object.keys(loadRoadmap(state).items).length) { out(flags.json ? '[]' : 'no roadmap: nothing planned (norn road add starts one)'); return 0; }
+  const xs = itemsOf(tree()), here = homeOf(state)?.id ?? null;
+  const lanes = lanesState(laneWorld(state, { policy: lanePolicy(P.policy), roadmap: roadmapLeft(xs, here) }), { all: true });
+  const rows = plannedRows(xs, { lanes, here });
+  if (flags.json) { out(JSON.stringify(rows, null, 1)); return 0; }
+  if (!rows.length) { out('no planned work: every open item with work left is queued or running'); return 0; }
+  const cells = rows.map(r => [`${r.next ? '>' : ' '} ${r.place}`, r.horizon ?? 'none', r.item, r.stage ? `${r.stage} (${r.left} left)` : '-', r.reason]);
+  // the columns line up; a long reason (a waits: with its whole why) is not padded to, so one row never widens every other
+  const w = cells[0].map((_, k) => Math.min(k === 4 ? 40 : Infinity, Math.max(...cells.map(c => c[k].length))));
+  rows.forEach((r, n) => out([...cells[n].map((c, k) => c.padEnd(w[k])), r.title].join('  ')));
+  return 0;
+}
+
 export function roadCmd(argv, env, out, err) {
   try {
     const flags = {}, pos = [];
@@ -495,22 +511,7 @@ export function roadCmd(argv, env, out, err) {
       out(flags.json ? JSON.stringify(plan, null, 1) : renderImport(plan) + (flags.out ? `\n\nplan: ${flags.out} - review it, then: norn road apply ${flags.out} --as migration` : ''));
       return plan.count ? 0 : 1;
     }
-    // lanes-planned S5 (notes/lanes-planned/PLAN.md 5.3): the one start order, read where a check-in reads it (CHECKIN.md 2i): the rows
-    // of plannedRows (engine/lib/planned.mjs), the one rule every reader of the planned work shares, so none disagrees on what starts first
-    if (sub === 'next') {
-      if (id) throw new RunError(`unexpected ${id}`);
-      if (!Object.keys(loadRoadmap(state).items).length) { out(flags.json ? '[]' : 'no roadmap: nothing planned (norn road add starts one)'); return 0; }
-      const xs = itemsOf(tree()), here = homeOf(state)?.id ?? null;
-      const lanes = lanesState(laneWorld(state, { policy: lanePolicy(P.policy), roadmap: roadmapLeft(xs, here) }), { all: true });
-      const rows = plannedRows(xs, { lanes, here });
-      if (flags.json) { out(JSON.stringify(rows, null, 1)); return 0; }
-      if (!rows.length) { out('no planned work: every open item with work left is queued or running'); return 0; }
-      const cells = rows.map(r => [`${r.next ? '>' : ' '} ${r.place}`, r.horizon ?? 'none', r.item, r.stage ? `${r.stage} (${r.left} left)` : '-', r.reason]);
-      // the columns line up; a long reason (a waits: with its whole why) is not padded to, so one row never widens every other
-      const w = cells[0].map((_, k) => Math.min(k === 4 ? 40 : Infinity, Math.max(...cells.map(c => c[k].length))));
-      rows.forEach((r, n) => out([...cells[n].map((c, k) => c.padEnd(w[k])), r.title].join('  ')));
-      return 0;
-    }
+    if (sub === 'next') { if (id) throw new RunError(`unexpected ${id}`); return roadNext(state, P, flags, tree, out); }
     if (['show', 'list', 'audit'].includes(sub)) {
       if (sub !== 'show' && id) throw new RunError(`unexpected ${id}`);
       const tr = tree();
