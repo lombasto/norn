@@ -356,9 +356,40 @@ export function companion(rule, ctx) {
 // definition the handler calls - never a line. Only sites the graph resolved to one definition (FOLLOW, trust not below bar) are
 // followed. A walk cut at the reader's row cap counts to its last whole depth, and a head chain longer than the base's whole depth for
 // its start is not judged: a cap never makes a finding new.
+// perf-decay D4: a handler `glob:METHOD` (`engine/dash/routes/*.mjs:GET`) is every METHOD entry of a route module's table ('GET /api/x':
+// fn). The graph has no definition for a string-keyed arrow (a call written in one has no caller, and serve reaches it through a value),
+// so the entry's span is read from the text: a line in it is in the route's scope unless a definition inside the span holds it. A walk
+// ends at a call site in a span; a start written in one is a chain of its own (no walk). `reads` (a whole event-log read) is judged at
+// depth 1 from the text alone, no walk, so the row cap that blinded the old log-read walk does not apply: a read written in a span, or
+// in a definition of the same file that the span names (a call or a value, `ps.map(inbox)`), new by the same newCall rule.
 const FOLLOW = new Set(['local', 'import', 'qualified', 'self']), CALLABLE = new Set(['function', 'method']);
 const short = d => d.qual.split('#').pop();
 const inner = (defs, line) => (defs || []).filter(x => CALLABLE.has(x.kind) && x.line <= line && line <= x.end_line).sort((a, b) => (a.end_line - a.line) - (b.end_line - b.line))[0];
+const ROUTE_KEY = /(['"`])([A-Z]+) (\/[^'"`\n]*)\1\s*:/g, OPEN = '([{', CLOSE = ')]}';
+/** a file's route entries at a side for the rule's `glob:METHOD` handlers: [{ key: 'GET /api/x', from, to }] (lines; memo per side and file) */
+function routeSpans(rule, ctx, memo, side, file) {
+  const m = ((memo.spans ||= {})[side] ||= new Map());
+  if (m.has(file)) return m.get(file);
+  const ways = rule.handlers.map(h => /^(.+):([A-Z]+)$/.exec(h)).filter(x => x && ctx.match([x[1]], file)).map(x => x[2]), text = ways.length ? ctx.text(side, file) : null, out = [];
+  if (text) {
+    const code = masked(text, ['code'], file), bare = masked(text, ['code', 'string', 'quote'], file);   // bare: no comments, so a key quoted in one is no route
+    for (const k of bare.matchAll(ROUTE_KEY)) {
+      if (!ways.includes(k[2])) continue;
+      let i = k.index + k[0].length, depth = 0;   // the value ends at a `,` of its own depth or the table's closing brace
+      for (; i < code.length; i++) { const c = code[i]; if (OPEN.includes(c)) depth++; else if (CLOSE.includes(c) && --depth < 0) break; else if (c === ',' && !depth) break; }
+      out.push({ key: `${k[2]} ${k[3]}`, from: lineAt(text, k.index), to: lineAt(text, i) });
+    }
+  }
+  m.set(file, out);
+  return out;
+}
+const spanAt = (rule, ctx, memo, side, file, line) => routeSpans(rule, ctx, memo, side, file).find(s => s.from <= line && line <= s.to);
+/** what a line of a changed file runs in: its route entry's key, its innermost definition's qual tail, or null (the top level) */
+function scopeOf(rule, ctx, memo, side, file, line) {
+  const d = inner(sideDefs(rule, ctx, side, memo).defs.get(file), line), sp = spanAt(rule, ctx, memo, side, file, line);
+  return sp && (!d || d.line < sp.from) ? sp.key : d ? short(d) : null;
+}
+const routeDef = (file, sp) => ({ kind: 'route', name: sp.key, qual: sp.key, file, line: sp.from, end_line: sp.to });
 /** head file -> { old: its base path, add: head line -> text, del: base line -> text } (one git diff over the rule's files) */
 function hunksOf(rule, ctx) {
   const out = new Map();
@@ -387,71 +418,96 @@ function hotStarts(rule, ctx, side, memo, asked) {
   if (!memo[side] && !sideFiles(rule, ctx, side, e => isJs(e.path)).some(x => x.text.match(re))) return [];   // no start in the text: no norn-code run (~3 s of spawns)
   const want = k => !asked || asked.has(k), at = new Map(), { texts, defs } = sideDefs(rule, ctx, side, memo);
   for (const [file, ds] of defs) for (const m of masked(texts.get(file), ['code'], file).matchAll(re)) {
-    const line = lineAt(texts.get(file), m.index), d = inner(ds, line), k = d && `${file}:${short(d)}`;
+    const line = lineAt(texts.get(file), m.index), sp = spanAt(rule, ctx, memo, side, file, line), d0 = inner(ds, line);
+    const d = sp && (!d0 || d0.line < sp.from) ? routeDef(file, sp) : d0, k = d && `${file}:${short(d)}`;   // a start written in a route entry: the route is its S
     if (d && want(k)) (at.get(k) || at.set(k, { key: k, def: d, sink: m[1], file, lines: [] }).get(k)).lines.push(line);
   }
   return [...at.values()];
 }
-/** is the call of `name` at head file:line, in the definition `qual`, a new call (see the header) */
-function newCall(rule, ctx, memo, hunks, file, line, qual, name) {
+/** a call of `name` (a name, or a `reads` pattern), or with ref any use of it as a value too (`ps.map(inbox)`; not a key `inbox:`) */
+const callRe = (name, ref) => new RegExp(ref ? String.raw`(?<![\w$.])${name.replace(/[$]/g, '\\$&')}(?![\w$]|\s*:)` : String.raw`(?<![\w$])${name.replace(/[$]/g, '\\$&')}\s*\(`, 'g');
+/** is the call of `name` at head file:line a new call (see the header): its scope's added lines call it more often than its removed lines did */
+function newCall(rule, ctx, memo, hunks, file, line, name, ref = false) {
   const h = hunks.get(file);
   if (!h?.add.has(line)) return false;
-  const re = new RegExp(String.raw`(?<![\w$])${name.replace(/[$]/g, '\\$&')}\s*\(`, 'g');
-  const n = (lines, defs) => [...lines].reduce((k, [l, t]) => k + (short(inner(defs, l) || { qual: '' }) === qual ? (t.match(re) || []).length : 0), 0);
-  return n(h.add, sideDefs(rule, ctx, 'head', memo).defs.get(file)) > (h.del.size ? n(h.del, sideDefs(rule, ctx, 'base', memo).defs.get(h.old)) : 0);
+  const re = callRe(name, ref), at = scopeOf(rule, ctx, memo, 'head', file, line);
+  const n = (lines, side, f) => [...lines].reduce((k, [l, t]) => k + (scopeOf(rule, ctx, memo, side, f, l) === at ? (t.match(re) || []).length : 0), 0);
+  return n(h.add, 'head', file) > (h.del.size ? n(h.del, 'base', h.old) : 0);
 }
 /** the names other than a start that the head newly calls (newCall at an added line inside a definition): a chain fresh by a hop is
  *  fresh by a call of one of them. None: only a start with a new start line can head a fresh chain, so no other start is walked */
 const NOT_CALLS = new Set(['if', 'for', 'while', 'switch', 'catch', 'function', 'return', 'typeof', 'await', 'new', 'super', 'import']);
 function newNames(rule, ctx, memo, hunks) {
-  const out = new Set(), re = /(?<![\w$.])([A-Za-z_$][\w$]*)\s*\(|\.([A-Za-z_$][\w$]*)\s*\(/g, defs = sideDefs(rule, ctx, 'head', memo).defs;
+  const out = new Set(), re = /(?<![\w$.])([A-Za-z_$][\w$]*)\s*\(|\.([A-Za-z_$][\w$]*)\s*\(/g;
   for (const [file, h] of hunks) for (const [l, t] of h.add) for (const m of t.matchAll(re)) {
-    const name = m[1] || m[2], d = inner(defs.get(file), l);
-    if (d && !out.has(name) && !NOT_CALLS.has(name) && !rule.calls.includes(name) && newCall(rule, ctx, memo, hunks, file, l, short(d), name)) out.add(name);
+    const name = m[1] || m[2];
+    if (!out.has(name) && !NOT_CALLS.has(name) && !rule.calls.includes(name) && scopeOf(rule, ctx, memo, 'head', file, l) && newCall(rule, ctx, memo, hunks, file, l, name)) out.add(name);
   }
   return out;
 }
-/** one start's callers() rows -> { top (its whole depth), reach: [{ path: [S, ..., the definition the handler calls], sites: [{ x: a hop's call site, to: its callee }], x: the handler's }] } */
-function walkUp(rule, r, depth, isH) {
+/** one start's callers() rows -> { top (its whole depth), reach: [{ path: [S, ..., the definition the handler calls], sites: [{ x: a hop's call site, to: its callee }], x: the handler's,
+ *  h: { name, key } the handler's (hOf: a route entry holding the call site, or a handler definition calling) }] } */
+function walkUp(r, depth, hOf) {
   const top = r.truncated ? Math.max(0, ...r.rows.map(x => x.depth)) - 1 : depth, up = new Map();
-  for (const x of r.rows) if (x.depth <= top && x.caller && FOLLOW.has(x.how) && x.candidates === 1 && x.trust !== 'below bar') (up.get(x.targets[0]) || up.set(x.targets[0], []).get(x.targets[0])).push(x);
+  for (const x of r.rows) if (x.depth <= top && FOLLOW.has(x.how) && x.candidates === 1 && x.trust !== 'below bar') (up.get(x.targets[0]) || up.set(x.targets[0], []).get(x.targets[0])).push(x);
   const seen = new Set([r.symbol.id]), reach = [];
   for (let front = [{ path: [r.symbol], sites: [] }]; front.length;) {
     const next = [];
     for (const { path: p, sites } of front) for (const x of up.get(p.at(-1).id) || []) {
-      if (isH(x.caller)) reach.push({ path: p, sites, x });
-      else if (!seen.has(x.caller.id)) { seen.add(x.caller.id); next.push({ path: [...p, x.caller], sites: [...sites, { x, to: p.at(-1) }] }); }
+      const h = hOf(x);
+      if (h) reach.push({ path: p, sites, x, h });
+      else if (x.caller && !seen.has(x.caller.id)) { seen.add(x.caller.id); next.push({ path: [...p, x.caller], sites: [...sites, { x, to: p.at(-1) }] }); }   // no caller: the top level or a route of no handler
     }
     front = next;
   }
   return { top, reach };
 }
 /** one reach of start s -> its chain { start, edges, fresh (isNew: a new call on it), file, line, snippet, msg } */
-function chainOf(s, { path, sites, x, line }, isNew) {
-  const h = x ? x.caller : path[0], names = [...(x ? [h] : []), ...[...path].reverse()].map(d => d.name), hops = [...sites, ...(x ? [{ x, to: path.at(-1) }] : [])];
+function chainOf(s, { path, sites, x, h, line }, isNew) {
+  const names = [...(x ? [h.name] : []), ...[...path].reverse().map(d => d.name)], hops = [...sites, ...(x ? [{ x, to: path.at(-1) }] : [])];
   return { start: s.key, edges: path.length - (x ? 0 : 1),
-    fresh: (x ? s.lines : [line]).some(l => isNew(s.file, l, s.def, s.sink)) || hops.some(y => isNew(y.x.file, y.x.line, y.x.caller, y.to.name)),
-    file: x ? x.file : s.file, line: x ? x.line : line, snippet: `${s.sink} in ${short(path[0])} from ${short(h)} via ${x ? short(path.at(-1)) : '(direct)'}`,
+    fresh: (x ? s.lines : [line]).some(l => isNew(s.file, l, s.sink)) || hops.some(y => isNew(y.x.file, y.x.line, y.to.name)),
+    file: x ? x.file : s.file, line: x ? x.line : line, snippet: `${s.sink} in ${short(path[0])} from ${x ? h.key : short(path[0])} via ${x ? short(path.at(-1)) : '(direct)'}`,
     msg: `${[...names, s.sink].join(' -> ')}: a dashboard request waits on it; move it to a refresher and read its cached result` };
 }
 /** a side's chains (chainOf; fresh judged on the head only) and each start's whole depth */
 function hotSide(rule, ctx, side, memo, hunks, asked = null) {
-  const o = { state: ctx.state || null, repo: ctx.repo, at: atOf(ctx, side) }, isH = d => rule.handlers.includes(`${d.file}:${d.name}`), whole = new Map(), chains = [], once = new Set();
-  const isNew = (file, line, caller, name) => side === 'head' && newCall(rule, ctx, memo, hunks, file, line, short(caller), name);
-  const hops = side === 'head' && newNames(rule, ctx, memo, hunks).size > 0;   // a walk is a norn-code run (~2-3 s): none that cannot find a fresh chain
+  const o = { state: ctx.state || null, repo: ctx.repo, at: atOf(ctx, side) }, isH = d => d.kind === 'route' || rule.handlers.includes(`${d.file}:${d.name}`), whole = new Map(), chains = [], once = new Set();
+  const hOf = x => { const sp = spanAt(rule, ctx, memo, side, x.file, x.line); return sp ? { name: sp.key, key: sp.key } : x.caller && isH(x.caller) ? { name: x.caller.name, key: short(x.caller) } : null; };
+  const isNew = (file, line, name) => side === 'head' && newCall(rule, ctx, memo, hunks, file, line, name);
+  let hops = null;   // a walk is a norn-code run (~2-3 s): none that cannot find a fresh chain (asked once, at the first start)
   for (const s of hotStarts(rule, ctx, side, memo, asked)) {
-    if (side === 'head' && !hops && !isH(s.def) && !s.lines.some(l => isNew(s.file, l, s.def, s.sink))) continue;
+    if (side === 'head' && !isH(s.def) && !s.lines.some(l => isNew(s.file, l, s.sink)) && !(hops ??= newNames(rule, ctx, memo, hunks).size > 0)) continue;
     // S is the handler: the start is in it, one chain per start line and no walk
-    const { top, reach } = isH(s.def) ? { top: rule.depth, reach: s.lines.map(l => ({ path: [s.def], sites: [], x: null, line: l })) } : walkUp(rule, sure(callers({ ...o, symbol: s.def.id, depth: rule.depth - 1 })), rule.depth - 1, isH);
+    const { top, reach } = isH(s.def) ? { top: rule.depth, reach: s.lines.map(l => ({ path: [s.def], sites: [], x: null, line: l })) } : walkUp(sure(callers({ ...o, symbol: s.def.id, depth: rule.depth - 1 })), rule.depth - 1, hOf);
     whole.set(s.key, top);
     for (const c of reach.map(r => chainOf(s, r, isNew))) if (!once.has(`${c.snippet}\0${c.file}:${c.line}`)) { once.add(`${c.snippet}\0${c.file}:${c.line}`); chains.push(c); }   // a chain once per key and call site
   }
   return { whole, chains };
 }
+/** the head's new whole-log reads (rule.reads) at depth 1 of a route entry: written in its span, or in a definition of the same file that
+ *  the span names; text only (see the header). A finding is at the read, or at the span's line that names the definition */
+function hotReads(rule, ctx, memo, hunks) {
+  const re = new RegExp(String.raw`(?<![\w$])(${(rule.reads || []).join('|')})\s*\(`, 'g'), out = [];
+  for (const file of rule.reads ? hunks.keys() : []) {
+    const spans = routeSpans(rule, ctx, memo, 'head', file);
+    if (!spans.length) continue;
+    const text = ctx.text('head', file), code = masked(text, ['code'], file), lines = code.split('\n'), defs = sideDefs(rule, ctx, 'head', memo).defs.get(file) || [];
+    const reads = [...text.matchAll(re)].filter(m => code[m.index] !== ' ').map(m => ({ line: lineAt(text, m.index), name: m[1] }));
+    const below = defs.map(d => ({ d, r: reads.find(x => inner(defs, x.line) === d), ref: callRe(d.name, true) })).filter(b => b.r);   // the file's definitions holding a read
+    const hit = (sp, line, chain, read, via) => out.push({ file, line, snippet: `${read} in ${via} from ${sp.key}`, msg: `${[sp.key, ...chain, read].join(' -> ')}: a dashboard request reads the whole log; read the refresher's cached copy` });
+    const atLine = (sp, l) => {   // l runs in route sp: a new read written there, or a name of a definition holding one (new, or its read new)
+      for (const r of reads) if (r.line === l && newCall(rule, ctx, memo, hunks, file, l, r.name)) hit(sp, l, [], r.name, '(direct)');
+      for (const { d, r, ref } of below) if (!(sp.from <= d.line && d.end_line <= sp.to) && ref.test(lines[l - 1]) && (newCall(rule, ctx, memo, hunks, file, l, d.name, true) || newCall(rule, ctx, memo, hunks, file, r.line, r.name))) hit(sp, l, [d.name], r.name, short(d));
+    };
+    for (const sp of spans) for (let l = sp.from; l <= sp.to; l++) if (scopeOf(rule, ctx, memo, 'head', file, l) === sp.key) atLine(sp, l);
+  }
+  return out;
+}
 export function hotpath(rule, ctx) {
   if (!ctx.entries.some(e => e.status !== 'D' && ctx.inFiles(rule, e.path))) return { head: [], base: [] };
-  const memo = {}, hunks = hunksOf(rule, ctx), head = hotSide(rule, ctx, 'head', memo, hunks), cand = head.chains.filter(c => c.fresh);   // no new call on it: the chain existed before
-  if (!cand.length) return { head: [], base: [] };
+  const memo = {}, hunks = hunksOf(rule, ctx), head = hotSide(rule, ctx, 'head', memo, hunks), cand = head.chains.filter(c => c.fresh), reads = hotReads(rule, ctx, memo, hunks);   // no new call on it: the chain existed before
+  if (!cand.length) return { head: reads, base: [] };
   const base = hotSide(rule, ctx, 'base', memo, hunks, new Set(cand.map(c => c.start))), out = c => ({ file: c.file, line: c.line, snippet: c.snippet, msg: c.msg });
-  return { head: cand.filter(c => c.edges <= (base.whole.get(c.start) ?? Infinity)).map(out), base: base.chains.map(out) };
+  return { head: [...cand.filter(c => c.edges <= (base.whole.get(c.start) ?? Infinity)).map(out), ...reads], base: base.chains.map(out) };
 }
