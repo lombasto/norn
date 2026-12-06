@@ -12,7 +12,7 @@ import { RULES_FILE, AGENT_FILES } from '../../lib/adopt.mjs';
 import { subdirOf } from '../../lib/monorepo.mjs';
 import { existsS, prime } from '../../lib/fsnap.mjs';
 import { loadProfiles, profileBudget } from '../../lib/profiles.mjs';
-import { REQUIRED_CAPS, atomicWriteAsync as atomicA } from '../../lib/policy.mjs';
+import { REQUIRED_CAPS } from '../../lib/policy.mjs';
 import { loadRoadmap } from '../../lib/roadmap.mjs';
 import { setupOf as ctxSetupOf, keepUsed, setupDecision, setupLines, withLaunch, SETUP_Q } from '../../lib/ctxsetup.mjs';
 import { profileOf, launchSig, memoryOf, PROFILE_ROLES } from '../../lib/launchpolicy.mjs';
@@ -20,7 +20,7 @@ import { insSummary, insPart } from '../insparts.mjs';
 
 export default cx => {
   // the profile helpers (capsRec, profileFor, profileNow, decNum) are cx.use('settings')'s, adopt's factsKnown cx.use('adopt')'s
-  const { o, fail, st, one, rec, machine, home, settingsState, policyOf, reloadProjects } = cx;
+  const { o, fail, st, one, rec, machine, home, settingsState, policyOf, reloadProjects, writeProject } = cx;
   // META-UX-BUILD S1: Context and Slop read ONE instruction scan per project, never run in a request: the last view
   // is served at once (from memory, else <state>/instructions-view.json, so a restart is not cold) and, once older than o.insTtlMs
   // (60 s), rebuilt by a worker thread (lib/guard-scan.mjs, this server's own home + machine) - one rebuild at a time per project.
@@ -108,7 +108,7 @@ export default cx => {
       if (data.version !== s.version) throw fail(409, 'Settings changed elsewhere. Reload and review the setup again.');
       if (u?.id !== id) throw fail(409, `${id} is not the last setup change in force: nothing to undo (a later change or an Undo came after it)`);
       const d = st(p).items[id], policy = s.proj.policy ?? {}, back = withLaunch(policy, d.data.from), role = d.data.role;
-      await atomicA(p.file, JSON.stringify({ ...s.proj, policy: back }, null, 2) + '\n'); reloadProjects(true);
+      await writeProject(p.file, JSON.stringify({ ...s.proj, policy: back }, null, 2) + '\n'); reloadProjects(true);
       const r = { role, lines: [{ text: `undo of ${id}` }], diff: { before: launchNow(s), after: d.data.from }, predict: null };
       const dec = (await rec(p, setupDecision(r, { sigBefore: launchSig(profileOf(policy, role), memoryOf(policy, role)), sigAfter: launchSig(profileOf(back, role), memoryOf(back, role)), undoes: id }))).id;
       return { ok: true, written: [p.file], decision: dec };
@@ -117,7 +117,7 @@ export default cx => {
     if (v.none) throw fail(409, v.none.none);
     const { s, r } = v, policy = s.proj.policy ?? {}, role = r.role;
     if (!r.changed) return { ok: true, written: [], decision: null, lines: [] };
-    await atomicA(p.file, JSON.stringify({ ...s.proj, policy: r.next }, null, 2) + '\n'); reloadProjects(true);
+    await writeProject(p.file, JSON.stringify({ ...s.proj, policy: r.next }, null, 2) + '\n'); reloadProjects(true);
     const sig = pol => launchSig(profileOf(pol, role, { claudeDir: machine.claude?.config_dir }), memoryOf(pol, role));
     const dec = (await rec(p, setupDecision(r, { sigBefore: sig(policy), sigAfter: sig(r.next) }))).id;
     return { ok: true, written: [p.file], decision: dec, lines: r.lines, predict: r.predict };
