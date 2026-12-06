@@ -38,14 +38,22 @@ const endTs = r => [...(r.history || [])].reverse().find(h => h.ev === 'end')?.t
 
 // ---------- META-HOME-POLISH R1: a check-in event is ONE line from the records it wrote, never its ledger prose ----------
 const FACT_KEYS = ['reviewed', 'ruled', 'dispatched', 'asked', 'landed'];
+/** items (the fold's: records + runs) -> Map run id -> [[history event, its item]] for every event stamped with a run, in ONE pass.
+ * home-speed S1: the Home asked checkinFacts per check-in line of the ledger's tail (up to 400), each a scan of every history event:
+ * most of a live answer's time. */
+export function stampedBy(items = []) {
+  const m = new Map();
+  for (const it of items) for (const h of it.history || []) if (h.run) { const a = m.get(h.run); if (a) a.push([h, it]); else m.set(h.run, [[h, it]]); }
+  return m;
+}
 /**
  * The facts one check-in run left in the records fold: every history event stamped run = that check-in. items: the fold's items
  * (records + runs). -> { reviewed, ruled, dispatched, asked, landed } (ids, in record order, once). A check-in reviewing an earlier
  * check-in is bookkeeping, not counted.
  */
-export function checkinFacts(run, items = []) {
-  const f = Object.fromEntries(FACT_KEYS.map(k => [k, []])), evs = [];
-  for (const it of items) for (const h of it.history || []) if (run && h.run === run) evs.push([h, it]);
+export const checkinFacts = (run, items = []) => factsOf(run ? stampedBy(items).get(run) : []);
+function factsOf(stamped = []) {
+  const f = Object.fromEntries(FACT_KEYS.map(k => [k, []])), evs = [...stamped];
   evs.sort((a, b) => (a[0].seq ?? 0) - (b[0].seq ?? 0) || String(a[0].ts).localeCompare(String(b[0].ts)));
   const add = (k, id) => { if (!f[k].includes(id)) f[k].push(id); };
   for (const [h, it] of evs) {
@@ -89,12 +97,13 @@ export const threadOnly = (why = [], tab) => tab === 'controller' && why.some(r 
 
 /**
  * One time-ordered thread. o: { thread (chat lines), runs (run items of the records fold), items (all items of the fold, for the
- * check-in facts; default runs), ledger (parseLedger entries), needs (inbox rows), count (the newest N, default 300) } ->
+ * check-in facts; default runs), ledger (ledger entries: kind and ts are read), needs (inbox rows), count (the newest N, default 300) } ->
  * [{ key, ts, cat, kind, ... }]. Check-in runs are not items (their ledger line is, with the facts line of the run that wrote it);
  * helpers neither; a MERGE stage is a merge; only what needs you now (no answered-not-applied rows).
+ * home-speed S1: a run row names its dwarf by id (the answer's `dwarves` map holds each name and look once: the look on every row was a
+ * quarter of the bytes); a check-in row is its facts line - its ledger text is the expand's, loaded on its first open (checkinFull).
  */
-// dwarf: run -> { id, name } | null (the server's crew.mjs dwarfOf: the display names live there)
-export function homeEvents({ thread = [], runs = [], items = null, ledger = [], needs = [], count = 300, dwarf = () => null } = {}) {
+export function homeEvents({ thread = [], runs = [], items = null, ledger = [], needs = [], count = 300 } = {}) {
   const out = [], cards = new Map(), dones = new Map(), dividers = new Map();
   const VERDICT = v => (v.verdict === 'approve' ? 'approved' : v.why === 'timeout' ? 'timeout' : 'denied');
   thread.forEach((l, i) => {
@@ -121,22 +130,28 @@ export function homeEvents({ thread = [], runs = [], items = null, ledger = [], 
     const d = r.data || {};
     if (d.kind === 'checkin' || d.role === 'helper') continue;
     const cat = String(d.stage ?? '').toUpperCase() === 'MERGE' ? 'merge' : 'run';
-    const head = { run: r.id, lane: d.lane ?? null, stage: d.stage ?? null, dwarf: dwarf(r) };
+    const head = { run: r.id, lane: d.lane ?? null, stage: d.stage ?? null, dwarf: d.dwarf ?? null };
     if (r.state !== 'queued') out.push({ key: `r${r.id}`, ts: startTs(r), cat, kind: 'run-start', ...head, executor: d.executor ?? null, model: d.model ?? null, effort: d.effort ?? null });
     const end = endOf(r), ets = endTs(r);
     if (end && ets) out.push({ key: `e${r.id}`, ts: ets, cat, kind: 'run-end', ...head, outcome: end.outcome ?? r.state, why: end.why ?? null, dod_ready: d.dod_ready ?? null, dod: end.dod ?? null,
       images: imagePaths(`${end.why ?? ''} ${end.summary ?? ''}`) });
   }
   const checkins = runs.filter(r => r.data?.kind === 'checkin').map(r => ({ id: r.id, start: Date.parse(startTs(r) ?? ''), end: endTs(r) ? Date.parse(endTs(r)) : null }))
-    .filter(c => Number.isFinite(c.start)), all = items ?? runs;
-  ledger.forEach((e, i) => { if (e.kind !== 'check-in' || !e.ts) return; const run = checkinRunAt(e.ts, checkins);
-    out.push({ key: `l${i}`, ts: e.ts, cat: 'checkin', kind: 'checkin', ckrun: run, line: run ? checkinLine(checkinFacts(run, all)) : null, headline: e.headline, subs: e.subs || [], images: imagePaths(e.raw ?? e.headline) }); });
+    .filter(c => Number.isFinite(c.start));
+  ledger.forEach((e, i) => { if (e.kind === 'check-in' && e.ts) out.push({ key: `l${i}`, ts: e.ts, cat: 'checkin', kind: 'checkin', ckrun: checkinRunAt(e.ts, checkins), line: null }); });
   for (const n of needs) {
     out.push({ ...n, key: `n${n.id}`, ts: n.created ?? null, cat: 'needs', kind: n.type });
   }
-  const t = e => { const v = Date.parse(e.ts ?? ''); return Number.isFinite(v) ? v : 0; };
-  return out.map((e, i) => [e, i]).sort((a, b) => t(a[0]) - t(b[0]) || a[1] - b[1]).map(x => x[0]).slice(-count);
+  const t = new Map(out.map(e => { const v = Date.parse(e.ts ?? ''); return [e, Number.isFinite(v) ? v : 0]; }));   // parsed once, not per comparison
+  const kept = out.map((e, i) => [e, i]).sort((a, b) => t.get(a[0]) - t.get(b[0]) || a[1] - b[1]).map(x => x[0]).slice(-count);
+  // the facts lines of the check-ins kept only, from one index of the stamped events
+  const ck = kept.filter(e => e.kind === 'checkin' && e.ckrun), by = ck.length ? stampedBy(items ?? runs) : null;
+  for (const e of ck) e.line = checkinLine(factsOf(by.get(e.ckrun)));
+  return kept;
 }
+/** a check-in row's expand, asked on its first open (GET /api/home part=checkin): the check-in ledger entries at ts (minute-precise:
+ * more than one when two passes wrote in one minute) -> [{ headline, subs, images }] */
+export const checkinFull = (ledger = [], ts) => ledger.filter(e => e.kind === 'check-in' && e.ts === ts).map(e => ({ headline: e.headline, subs: e.subs || [], images: imagePaths(e.raw ?? e.headline) }));
 
 // ---------- the thread component ----------
 const shots = (imgs, project) => (imgs || []).length ? `<div class="shots">${imgs.map(p => { const u = fileUrl(project, p);
@@ -197,9 +212,9 @@ function card(e, ctx) {
     const carried = [pl(e.threads, 'open thread', 'open threads'), ...(e.holds ? [pl(e.holds, 'hold', 'holds')] : []), ...(e.cards ? [`${pl(e.cards, 'card', 'cards')} waiting`] : [])].join(', ');
     return `<span class="line">new session${e.forced ? ` (forced at ${kTok(e.ctx_from)})` : ''} · carried over ${carried} · context ${kTok(e.ctx_from)} → ${fin(e.ctx_to) ? kTok(e.ctx_to) : '…'}${e.file ? ` · <a href="${esc(fileUrl(ctx.project, e.file))}" target="_blank" rel="noopener" title="the hand-off file">hand-off ${esc(e.n)}</a>` : ''} · ${at}</span>`; }
   if (e.kind === 'stop') return `<span class="line">chat ${e.why === 'idle' ? 'idle - stopped; the next message resumes it' : `stopped (${esc(e.why ?? '?')}${fin(e.code) ? ` ${e.code}` : ''})`} · ${at}</span>`;
-  if (e.kind === 'checkin') return `<details class="ck"${ctx.open?.has?.(e.key) ? ' open' : ''}><summary class="line">check-in${e.ckrun ? ` ${rid(e.ckrun)}` : ''} · ${at} · ${e.line ? line(e.line, ctx) : 'no run record'}</summary>`
-    + `<div class="ck-full">${[line(e.headline, ctx), ...(e.subs || []).map(s => `${s.label ? `<b>${esc(s.label)}</b> ` : ''}${line(s.text, ctx)}`)].map(t => `<div class="txt">${t}</div>`).join('')}${shots(e.images, ctx.project)}</div></details>`;
-  const who = `${e.stage === 'MERGE' || e.cat === 'merge' ? tag('merge', 'MERGE') : ''}${rid(e.run)}${dwarfName(e.dwarf)}${e.lane ? ` <b>${esc(e.lane)}</b>` : ''}${e.stage && e.stage !== 'MERGE' ? ` · ${esc(e.stage)}` : ''}`;
+  if (e.kind === 'checkin') return `<details class="ck" data-ck="${esc(e.ts)}"${ctx.open?.has?.(e.key) ? ' open' : ''}><summary class="line">check-in${e.ckrun ? ` ${rid(e.ckrun)}` : ''} · ${at} · ${e.line ? line(e.line, ctx) : 'no run record'}</summary>`
+    + `<div class="ck-full">${checkinBody(ctx.full?.get?.(e.ts), ctx)}</div></details>`;
+  const who = `${e.stage === 'MERGE' || e.cat === 'merge' ? tag('merge', 'MERGE') : ''}${rid(e.run)}${dwarfName(ctx.dwarves?.[e.dwarf] ?? null)}${e.lane ? ` <b>${esc(e.lane)}</b>` : ''}${e.stage && e.stage !== 'MERGE' ? ` · ${esc(e.stage)}` : ''}`;
   if (e.kind === 'run-start') return `<div class="head">${tag('run', 'STARTED')}${who}<span class="spacer"></span><span class="mute small">${at}</span></div>
     <div class="txt small mute">${[e.executor, SHORT(e.model), e.effort].filter(Boolean).map(esc).join(' · ') || '-'}</div>`;
   if (e.kind === 'run-end') { const [c, w] = OUT[e.outcome] ?? ['idle', String(e.outcome ?? 'ended').toUpperCase()];
@@ -228,11 +243,15 @@ function card(e, ctx) {
   // the other needs-you rows of the inbox: a login to redo, a drafted setup, a hold, an owner card
   return `<div class="head">${tag('needs', 'NEEDS YOU')}<span class="txt">${esc(e.title ?? e.id)}</span><span class="spacer"></span><button class="ghost" data-tab="inbox">open</button></div>`;
 }
+/** a check-in's expand: its entries (checkinFull) once loaded, the reason it could not load (a string), else a wait line the page fills on its first open */
+export const checkinBody = (full, ctx) => (Array.isArray(full) ? full.map(x => [line(x.headline, ctx), ...(x.subs || []).map(s => `${s.label ? `<b>${esc(s.label)}</b> ` : ''}${line(s.text, ctx)}`)].map(t => `<div class="txt">${t}</div>`).join('') + shots(x.images, ctx.project)).join('')
+  : `<div class="txt mute small">${typeof full === 'string' ? `could not load the check-in's text: ${esc(full)}` : 'loading ...'}</div>`);
 const LINE = new Set(['segment', 'stop', 'checkin', 'handoff']), PLAIN = new Set(['you', 'controller', 'tools', 'show', 'norn']);
 // META-CHAT-CONTROLS R1 (owner DIR-58): a filter with nothing in it says what it shows and why it is empty - never a blank screen
 const TALK_EMPTY = p => `This is Norn's own controller chat${p ? ` for ${esc(p)}` : ''}: a conversation of its own, separate from any Claude Code session in VS Code or a terminal (those are not shown here). It has no messages yet - type below to start; / shows the commands.`;
 const EMPTY = { needs: 'Nothing needs you right now.', checkin: 'No check-ins in the thread yet.', run: 'No runs in the thread yet.', merge: 'No merges in the thread yet.' };
-/** The thread list: one <li> per item (data-cat for the filters; hidden when the filter is another category). ctx: { project, filter, open (Set of expanded check-in keys) } */
+/** The thread list: one <li> per item (data-cat for the filters; hidden when the filter is another category). ctx: { project, filter, open (Set of
+ * expanded check-in keys), full (Map ts -> a check-in's loaded expand), dwarves (GET /api/home's: id -> { id, name, look }) } */
 export function renderThread(events, ctx = {}) {
   const show = FILTER_CAT[ctx.filter] ?? null;
   if (!events.length && !show) return '<ol class="thread"><li class="thread-empty mute">Nothing in the thread yet: say something to the controller below. Check-ins, runs and questions appear here as they happen.</li></ol>';
@@ -364,7 +383,7 @@ export function liveRow(st = {}, now = Date.now()) {
 }
 /** the state line's class: the pulsing dot while the chat works */
 export const chatStateClass = (st = {}) => (st.busy || st.handing_off ? 'small chat-live' : 'mute small');
-/** The Controller page body. d: GET /api/home; ctx: { project, homeFilter, now } */
+/** The Controller page body. d: GET /api/home; ctx: { project, homeFilter, homeOpen, homeFull (renderThread's open / full), now } */
 export function renderHome(d, ctx = {}) {
   const st = d.status || {}, filter = ctx.homeFilter ?? 'all', needs = d.needs_you, approvals = d.approvals;   // UX review 4: the Inbox's count; approvals by name beside it
   const harness = `${HARNESS[st.executor] ?? esc(st.executor ?? 'claude')}${st.model ? ` · ${esc(SHORT(st.model))}` : ''}${st.effort ? `<span class="heff"> · ${esc(st.effort)}</span>` : ''}`;
@@ -391,7 +410,7 @@ export function renderHome(d, ctx = {}) {
   return `<div class="home">${left(d.side || {}, ctx)}<section class="home-c">
     <div class="htop"><div class="hhead"><span class="hn">Norn</span>${picker}${ctxBar}<button type="button" class="hnote" data-act="open-setting" data-setting="chat_raw_shell" title="${esc(sl.long)}">${esc(sl.short)}</button><span class="spacer"></span><span class="${chatStateClass(st)}" id="chat-state" role="status" aria-live="polite">${esc(state)}</span></div>
     <div class="hfilters" role="toolbar" aria-label="Show">${filters}</div></div>
-    <div class="hscroll" id="thread">${renderThread(d.events || [], { project: d.project ?? ctx.project, filter, open: ctx.homeOpen, status: st, now: ctx.now })}</div>
+    <div class="hscroll" id="thread">${renderThread(d.events || [], { project: d.project ?? ctx.project, filter, open: ctx.homeOpen, full: ctx.homeFull, dwarves: d.dwarves, status: st, now: ctx.now })}</div>
     <form class="composer" onsubmit="return false"><textarea id="chat-text" rows="1" maxlength="8000" placeholder="Message, or / for commands" aria-label="Message to the controller"></textarea><div id="slash-menu" class="slashmenu" hidden></div>
       <button type="button" class="ghost" disabled title="attachments come in a later stage">Attach</button><button type="button" class="primary send" data-act="chat-send">Send</button></form>
     ${costLine}<div class="hfoot small mute">An instruction becomes a DIRECTIVE in your words. Buttons write records directly - no model in between.</div>

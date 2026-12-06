@@ -14,7 +14,7 @@ import { dwarfOf, doerOf } from '../../lib/crew.mjs';
 import { limitLines } from '../../lib/limitgate.mjs';
 import { stopsCheckins } from '../../lib/pausemode.mjs';
 import { readTextA, readdirA, forget } from '../../lib/fsnap.mjs';
-import { homeEvents } from '../home.mjs';
+import { homeEvents, checkinFull } from '../home.mjs';
 import { parseLedgerLine } from '../ledger.mjs';
 import { isNeed, needsYou } from '../terms.mjs';
 const EFFORTS = ['low', 'medium', 'high', 'xhigh'];
@@ -93,12 +93,24 @@ export default cx => {
     return { running: false, busy: false, segment: t.seg?.n ?? null, session_id: t.seg?.session_id ?? null };
   }
   // ---------- META-CONTROLLER C2: the Home tab (Look 3) = the thread + its side columns; reading it starts no chat process ----------
+  // home-speed S1: the ledger's tail parsed once per line text (splitting each line's clauses on every answer was a tenth of its time);
+  // the map keeps only the lines of the last tail, per project
+  const parsed = new Map();
+  async function ledgerOf(p) {
+    if (!p.ledger) return [];
+    const ls = await tail(p.ledger, 400), old = parsed.get(p.name), now = new Map(ls.map(l => [l, old?.get(l) ?? parseLedgerLine(l)]));
+    parsed.set(p.name, now);
+    return ls.map(l => now.get(l));
+  }
   async function homeOf(p) {
     await drainChatA(p);
     const s = st(p), runs = runsOf(s), lines = readThread(p.state).items, seg = threadState(lines).seg;
     // a card with no created time sits in the thread at its record's last event
     const needs = (await cx.use('inbox').inbox(p)).filter(isNeed).map(n => (n.created ? n : { ...n, created: s.items[n.id]?.updated ?? null }));
-    const events = homeEvents({ thread: lines, runs, dwarf: dwarfOf, items: Object.values(s.items), ledger: p.ledger ? (await tail(p.ledger, 400)).map(parseLedgerLine) : [], needs });
+    const events = homeEvents({ thread: lines, runs, items: Object.values(s.items), ledger: await ledgerOf(p), needs });
+    // home-speed S1: each dwarf of the thread once (its rows carry the id): name and look, as crew.mjs dwarfOf gives them
+    const byId = new Map(runs.map(r => [r.id, r])), dwarves = {};
+    for (const e of events) if (e.dwarf && !dwarves[e.dwarf]) dwarves[e.dwarf] = dwarfOf(byId.get(e.run));
     const m = policyOf(p), usageLine = [...lines].reverse().find(l => l.kind === 'usage' && (!seg || l.seg === seg.n));
     // C5: model / effort / raw shell as the NEXT start will use them (Settings, live); the context meter amber past no_new_step_k; the cost line
     const live = (() => { try { return chatConfig(p); } catch { return null; /* a bad Settings value: the status shows the segment's and the budget's model */ } })(), cc = m.policy?.context?.controller ?? {}, day = new Date(); day.setHours(0, 0, 0, 0);
@@ -108,7 +120,9 @@ export default cx => {
       effort: pick?.effort ?? de, pick, defaults: { model: dm, effort: de }, choices: live?.choices ?? null, commands: chatCommands(lines), norn_commands: NORN_COMMANDS, raw_shell: live?.rawShell ?? 'off',
       ctx: usageLine?.ctx ?? null, handoff_k: cc.handoff_k ?? null, no_new_step_k: cc.no_new_step_k ?? null,
       cost: chatCost(lines, { since: day.getTime(), perPct: m.usd_per_pct || null }) };
-    const nodes = new Map((await cx.use('runs').agents(p)).map(n => [n.id, n])), today = new Date().toDateString(), byNew = (a, b) => String(b.created).localeCompare(String(a.created));
+    // the live part of the Runs tree only: the Now column reads its running runs' minutes and context (the whole tree - every run of
+    // the last 2 h with its transcripts, progress and lane cards - was a fifth of a warm answer and most of the first one)
+    const nodes = new Map((await cx.use('runs').agents(p, undefined, { part: 'live' })).map(n => [n.id, n])), today = new Date().toDateString(), byNew = (a, b) => String(b.created).localeCompare(String(a.created));
     // + a run that just ended HANDOFF and waits for its resume verdict (handoffOf step 'ending'): the lane is not idle, it hands off
     const now = runs.filter(r => (['running', 'queued', 'claimed'].includes(r.state) || (r.end?.outcome === 'handoff' && !r.resume && hoOf(p, r)?.step === 'ending')) && r.data.kind !== 'checkin' && r.data.role !== 'helper')
       .map(r => { const n = nodes.get(r.id) ?? {}; return { run: r.id, lane: r.data.lane ?? null, ...doerOf(r), state: r.state, ran_min: n.ran_min ?? null, ctx: n.ctx ?? null, handoff: n.handoff ?? hoOf(p, r) }; })
@@ -120,7 +134,7 @@ export default cx => {
       ruled: items.filter(i => i.kind === 'decision' && new Date(i.created).toDateString() === today).sort(byNew).slice(0, 6)
         .map(d => ({ id: d.id, text: d.data.question ? `${d.data.question}: ${d.data.choice ?? ''}` : d.data.choice ?? d.data.text ?? '', created: d.created, state: d.state })),
       orders: items.filter(i => i.kind === 'directive' && i.state === 'active').sort(byNew).slice(0, 8).map(d => ({ id: d.id, text: d.data.text ?? '', created: d.created })) };
-    return { project: p.name, now: iso(), events, needs_you: needsYou(needs), approvals: events.filter(e => e.kind === 'approval' && e.state === 'pending').length, status, side };
+    return { project: p.name, now: iso(), events, dwarves, needs_you: needsYou(needs), approvals: events.filter(e => e.kind === 'approval' && e.state === 'pending').length, status, side };
   }
   // GET /api/file?project=&path=: an image the thread shows inline, served only from the allow-listed roots - the project root, its
   // state dir, and the worktree + NOTES folder of each of its runs (shots live beside the work that made them). Real paths are compared
@@ -171,7 +185,12 @@ data: ${JSON.stringify(l)}
   const chatPost = fn => free(q => fn(q, async v => { await threadFlushed(projectOf(q.data).state); return v; }));   // fn's sendT waits for them
   return {
     routes: {
-      'GET /api/home': ({ url }) => homeOf(one(url)),
+      // home-speed S1: part=checkin&ts= is a check-in row's expand (its ledger text), asked on its first open
+      'GET /api/home': async ({ url }) => { const p = one(url), part = url.searchParams.get('part'), ts = url.searchParams.get('ts');
+        if (part === null) return homeOf(p);
+        if (part !== 'checkin') throw fail(400, 'part must be checkin');
+        if (!ts) throw fail(400, 'ts is required: the time of the check-in row');
+        return { project: p.name, ts, entries: checkinFull(await ledgerOf(p), ts) }; },
       'GET /api/file': async ({ url, send }) => { const r = await fileOf(one(url), url); send(200, r.data, r.type); },
       'GET /api/chat': async ({ url, req, res }) => {
         const p = one(url), last = req.headers['last-event-id'];
