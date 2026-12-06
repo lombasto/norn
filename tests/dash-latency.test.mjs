@@ -18,6 +18,10 @@ const wrap = (slow, ms) => `(() => { window.__req = []; const of = window.__of ?
 const listen = `(() => { window.__ev = []; const es = window.__es ??= new EventSource('/api/stream?project=kestrel');
   for (const k of ['hello', 'rec', 'pulse', 'derived', 'state', 'reset']) es.addEventListener(k, m => window.__ev.push({ e: k, t0: performance.now(), d: String(m.data).slice(0, 200) })); return true; })()`;
 const tap = id => `(() => { document.body.dataset.ready = ''; document.querySelector('#tab-${id}').click(); return true; })()`;
+// once every strip read the page sent has its body (t1; the wrap is on from the page's first script), `then` runs in the same task, so no
+// read starts between: a tap joins a strip read still out (index.html shared), and one begun before a fresh wrap is not in its list
+// (CI-47609002839: the Lanes render's or a stream poke's strip read was out at the Inbox tap, which sent none of its own). false: 30 s out
+const settled = then => `new Promise(r => { const t = performance.now(), f = () => window.__req.filter(x => x.u.startsWith('/api/strip?')).every(x => x.t1) ? r(${then}) : performance.now() - t > 30000 ? r(false) : setTimeout(f, 50); f(); })`;
 
 // the server's own timing log: Server-Timing on every answer; a slow request and a loop stall (with the requests in its window) in
 // GET /api/timing and <norn>/local/dash-timing-<port>.jsonl (A-21: one file per port, so a second dashboard never mixes into the live one's)
@@ -68,10 +72,12 @@ test('timing log: a shorter stall later in the same minute still reaches /api/ti
 test('the browser: a tab render fetches the header (/api/strip) and the tab at once; the header never asks for /api/overview', { skip: skipWhy, timeout: 180000 }, async () => {
   const f = await fixture(), pg = await openPage();
   try {
+    // every request from the page's first script on is seen (ready = 'lanes' is the tab's read only: the header's strip read may still be out)
+    await pg.send('Page.addScriptToEvaluateOnNewDocument', { source: wrap('^$', 0) });
     await pg.go(`${f.url}/?project=kestrel&tab=lanes`);
     assert.ok(await pg.until(`document.body.dataset.ready === 'lanes'`, 90000), 'Lanes painted');
     // the header's /api/strip is held 800 ms: the Inbox's own request must not wait behind it
-    await pg.ev(wrap('/api/strip\\?', 800)); await pg.ev(tap('inbox'));
+    assert.ok(await pg.ev(settled(`(${wrap('/api/strip\\?', 800)}, ${tap('inbox')})`)), 'the Lanes strip reads answered');
     assert.ok(await pg.until(`document.body.dataset.ready === 'inbox'`, 30000), 'Inbox painted');
     const r = await pg.ev('window.__req'), ov = r.find(x => x.u.startsWith('/api/strip?')), ib = r.find(x => x.u.startsWith('/api/inbox?'));
     assert.ok(ov && ib, JSON.stringify(r));
@@ -79,8 +85,7 @@ test('the browser: a tab render fetches the header (/api/strip) and the tab at o
     // a page change's render asks for the strip once (a state-stream event may refresh it later) and never for the run tree's
     // /api/overview (the strip reads the run records). The Inbox's held strip read answers first: a tap while it is out joins it (the
     // join row below), so a Controller tapped in its 800 ms sent no strip read at all (PR #563 CI 47606793108)
-    assert.ok(await pg.until(`window.__req.filter(x => x.u.startsWith('/api/strip?')).every(x => x.t1)`, 30000), 'the held strip read answered');
-    await pg.ev(listen); await pg.ev(wrap('^$', 0)); await pg.ev(tap('controller'));
+    assert.ok(await pg.ev(settled(`(${listen}, ${wrap('^$', 0)}, ${tap('controller')})`)), 'the held strip read answered');
     assert.ok(await pg.until(`document.body.dataset.ready === 'controller'`, 30000), 'Controller painted');
     const o = await pg.ev('window.__req'), st = o.filter(x => x.u.startsWith('/api/strip?')), evs = await pg.ev('window.__ev');
     assert.ok(st.length >= 1, JSON.stringify(o)); assert.equal(st.filter(x => x.t0 - st[0].t0 < 50).length, 1, `one strip request per render: ${JSON.stringify(o)}
