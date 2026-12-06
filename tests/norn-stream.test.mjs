@@ -228,6 +228,32 @@ test('stream: a resume that lands while a poll is reading the records file gets 
   } finally { fs.promises.stat = stat; s.close(); }
 });
 
+// CI 47591473406 (Windows, pause-dash): the dashboard closed while a poll was inside its awaits - close() ended the tab's response,
+// the poll's client list still held it, and its next write was ERR_STREAM_WRITE_AFTER_END: Node reports that through the
+// response's 'error' event, not a throw, so write's try/catch never saw it. Deterministic: the poll is held inside urgent() while
+// the stream closes.
+test('stream: a poll whose client was ended during its awaits (the dashboard closing) writes nothing more to it, no write after end', async () => {
+  const { createStreams } = await import('../engine/dash/stream.mjs');
+  const dir = mkTmp('norn-ended-'), s = createStreams({ pollMs: 10, pulseMs: 60000, lingerMs: 50 }), errs = [];
+  let urgent = 'u0', gate = null, held = null, joined;
+  const src = [{ project: 'p', files: {}, flags: () => ({}), hbDir: path.join(dir, 'hb'), urgent: async () => { if (gate) { const g = gate; gate = null; held(); await g; } return urgent; } }];
+  const server = http.createServer((req, res) => { res.on('error', e => errs.push(e)); joined = s.join('k', src, res); });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  let req;
+  try {
+    const hello = new Promise((ok, no) => { req = http.get(`http://127.0.0.1:${server.address().port}/`, res => { res.setEncoding('utf8'); res.on('data', d => { if (d.includes('event: hello')) ok(); }); res.on('error', () => {}); }); req.on('error', no); });
+    await hello; assert.equal(await joined, true);
+    let release; const g = new Promise(r => { release = r; }), inPoll = new Promise(r => { held = r; });
+    gate = g;
+    await inPoll;   // a poll is inside urgent(), its client list already taken
+    urgent = 'u1';  // the poll will send a derived event when urgent() returns
+    s.close();      // the dashboard closes: the tab's response is ended
+    release();
+    await settle(100);
+    assert.deepEqual(errs.map(e => e.code), [], 'no write to the ended response');
+  } finally { req?.destroy(); await new Promise(r => server.close(r)); }
+});
+
 // a failed flags read (the PAUSED / QUIET files) is no news: the tabs keep the last flags, never a state that drops paused
 test('stream: a flags read that fails sends no state; the paused flag holds until a read succeeds', async () => {
   const { createStreams } = await import('../engine/dash/stream.mjs');

@@ -31,7 +31,9 @@ const CHUNK = 200;             // records per rec event
 export function createStreams({ pollMs = 1000, pulseMs = 15000, deriveMs = 60000, lingerMs = 10000, max = 16, boot = null } = {}) {
   const hubs = new Map();
   let clients = 0, closed = false;
-  const write = (res, event, data, id) => { try { res.write(`${id ? `id: ${id}\n` : ''}event: ${event}\ndata: ${JSON.stringify(data)}\n\n`); } catch { /* gone */ } };
+  // CI-47591473406: a poll's client list is taken before its awaits; a response ended inside them (close(), the tab leaving) is
+  // still in it, and Node reports a write after end through the response's 'error' event, not a throw - so it is checked here
+  const write = (res, event, data, id) => { if (res.writableEnded || res.destroyed) return; try { res.write(`${id ? `id: ${id}\n` : ''}event: ${event}\ndata: ${JSON.stringify(data)}\n\n`); } catch { /* gone */ } };
   // META-DASH-ASYNC R1: every poll's stat / read / flag / sig is on fs.promises - a stalled syscall delays this hub's tick only
   const size = async f => { try { return (await fs.promises.stat(f)).size; } catch { return 0; } };
   const mtime = async d => { try { return (await fs.promises.stat(d)).mtimeMs; } catch { return 0; } };
