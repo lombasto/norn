@@ -421,8 +421,8 @@ for (const [name, build, , lane = 'x'] of SCENARIOS) test(`lane row ${name}: the
   const { world } = laneFixture(build), st = laneState(laneSnap(world, lane)), row = laneRows(world, { all: true }).find(l => l.name === lane);
   assert.deepEqual(said(row.st), said(st));
   assert.deepEqual([row.line, row.run, row.said.map(f => [f.key, f.words])], [stateLine(st), st.run, st.facts.map(f => [f.key, factWords(f, st)])]);
-  const html = lanesPart({ lanes: [{ ...row, project: 'p' }] }, { laneShow: [st.group], now: NOW }), line = /<div class="lnow[^>]*>([^<]*)</.exec(html)?.[1];
-  assert.equal(line, esc(row.line), 'the now line is the state line');
+  const html = lanesPart({ lanes: [{ ...row, project: 'p' }] }, { laneShow: [st.group], now: NOW }), line = /<div class="lnow small" title="([^"]*)"><span class="prose pinline">/.exec(html)?.[1];
+  assert.equal(line, esc(row.line), 'the now line is the state line (readable-text S4: its body through the inline renderer, its title as written)');
   assert.match(html, new RegExp(`<section class="lgroup g-${st.group}"`), 'the row sits in the group of its state');
   // S2b: every fact is on the row in factWords' words, but one the line already says in the same words (the subject's own hold); a work or
   // delivery fact sits in the work cell, and only one with a tone has a mark; no pip is lit but by the state's own delivery fact

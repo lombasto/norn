@@ -56,13 +56,13 @@ test('every group from rows: its heading and count in page order; Old and Archiv
   assert.match(d, /data-show="parked" aria-pressed="false">Parked <b>1<\/b>/, 'a folded group still shows its count');
   assert.match(h, /aria-label="Filter lanes"/, 'the filter box is labelled (A-09)');
   assert.match(h, /<details class="lhelp"><summary aria-label="About this list">\?<\/summary>[^]*LANE records only/, 'the LANE-records note is in the ? popover');
-  assert.match(h, /id="lane-wait"[^]*?class="lnow small"[^>]*>Queued: RUN-4 \(stage S1\), waits for RUN-3 - Norn resumes it by itself<\/div><div class="lfact small mute" data-fact="before">RUN-3 \(S0\): done, landed as PR #8<\/div>/, 'the row\'s line, the run before under it');
+  assert.match(h, /id="lane-wait"[^]*?class="lnow small" title="Queued: RUN-4 \(stage S1\), waits for RUN-3 - Norn resumes it by itself"><span class="prose pinline">[^]*?<\/span><\/div><div class="lfact small mute" data-fact="before">RUN-3 \(S0\): done, landed as PR #8<\/div>/, 'the row\'s line, the run before under it');
   assert.doesNotMatch(h.slice(h.indexOf('id="lane-halt"'), h.indexOf('id="lane-wait"')), /class="lfact /, 'no fact beside the state: no second line');
   assert.match(h, /id="lane-ask"[^]*?<div class="rowacts"><button class="primary" data-tab="inbox">Answer<\/button>/, 'Needs you: Answer first, in the accent');
   assert.match(h, /id="lane-fresh"[^]*?<div class="rowacts"><button class="primary" data-act="archive"/, 'st.acts holds archive: Archive first, in the accent');
   assert.match(d, /data-show="away" aria-pressed="false">At another home <b>1<\/b>/, 'another home\'s lanes: a folded group with its count');
-  assert.match(h, /id="lane-far"[^]*?class="lnow small"[^>]*>At home a: no run of it known here</, 'another home\'s lane says where it runs');
-  assert.match(h, /id="lane-halt"[^]*?class="lnow small"[^>]*>Stopped: red test - you move it next</, 'the now line in plain words');
+  assert.match(h, /id="lane-far"[^]*?class="lnow small" title="At home a: no run of it known here"><span class="prose pinline">At home a: no run of it known here</, 'another home\'s lane says where it runs');
+  assert.match(h, /id="lane-halt"[^]*?class="lnow small" title="Stopped: red test - you move it next"><span class="prose pinline">Stopped: red test - you move it next</, 'the now line in plain words');
   for (const r of h.split('<div class="rowacts">').slice(1, -1)) assert.ok((r.split('</div>')[0].match(/<(button|a) /g) ?? []).length <= 3, 'at most 3 actions');
 });
 
@@ -364,10 +364,10 @@ test('S4 the open row: one block, one line each for Asked · Ran · Cost · Land
   assert.doesNotMatch(x.replace(/<span class="ltrack"[^]*?<\/span><\/span>/, '').replace(/<div class="lpath small">[^]*?<\/div>/, ''), /#350|PR 350/, 'beside its track and its fact the PR is said nowhere else in the open row');
   assert.doesNotMatch(x, /lane-prs|Pull requests/, 'no second PR list in the details');
   const dec = lineOf(x, 'Decided');
-  assert.match(dec, /<a data-rid="Q-80" href="#"[^>]*>Q-80<\/a> reader: where the parse lives <span class="mute">→ \(a\) in lib<\/span>/, 'Decided: the ruling and its answer');
+  assert.match(dec, /<a class="rid r-q" href="#" data-rid="Q-80"[^>]*>Q-80<\/a> <span class="prose pinline">reader: where the parse lives<\/span> <span class="mute">→ <span class="prose pinline">\(a\) in lib<\/span><\/span>/, 'Decided: the ruling and its answer');
   assert.doesNotMatch(dec, /Q-81/, 'an open question is not decided');
   const open = lineOf(x, 'Open');
-  assert.match(open, /<a data-rid="Q-81" href="#"[^>]*>Q-81<\/a> open question/, 'Open: the open question');
+  assert.match(open, /<a class="rid r-q" href="#" data-rid="Q-81"[^>]*>Q-81<\/a> open question/, 'Open: the open question');
   assert.match(open, /1 open ruling\b/); assert.match(open, /1 stage to pick/);
   assert.ok(h.indexOf('class="lboard"') < h.indexOf('id="lane-det"'), 'Details no longer renders above the board');
   assert.match(x, /<section class="lane-det" id="lane-det">[^]*id="lane-findings"[^]*every<\/strong> pytest line[^]*id="lane-follow"[^]*S2<\/b> xdist[^]*id="lane-outputs"/, 'findings, the plan and outputs inside the open row');

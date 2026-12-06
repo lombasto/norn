@@ -57,7 +57,7 @@ test('the payloads, the Runs row and the need-a-look rows past the window, the L
     // a stopped, reviewed run with no commit: the check, "made no commit", the review ref and its follower (a button that opens it)
     const r = rowOf(html, r3), work = cell(r, 'work');
     assert.match(work, /data-shape="check-ring"/); assert.match(work, /made no commit/);
-    assert.match(cell(r, 'pace'), /duplicate of RUN-1[^]*reviewed DEC-1[^]*data-act="run-open" data-run="RUN-4"/);
+    assert.match(cell(r, 'pace'), /duplicate of <a class="rid r-run"[^>]*>RUN-1<\/a>[^]*reviewed <a class="rid r-dec"[^>]*>DEC-1<\/a>[^]*data-act="run-open" data-run="RUN-4"/);
     assert.match(cell(r, 'ahead \/ behind'), /\+0 \/ -2/);
     // off main, nothing after it: the triangle, counted under "need a look"
     assert.match(cell(rowOf(html, r5), 'work'), /data-shape="triangle"[^]*2 commits not on main/);
@@ -79,7 +79,7 @@ test('the payloads, the Runs row and the need-a-look rows past the window, the L
     for (const d of deps) assert.equal((await fetch(`${f.url}${d}`)).status, 200, `the page's import ${d} is served`);
     const lh = renderTab('lanes', l, { now: Date.now(), projects: [], laneShow: LANE_SHOW.map(([k]) => k) });
     const ready = laneRow(lh, 'ready'), sea = laneRow(lh, 'seabed');
-    assert.ok(ready.includes(`>${lane('ready').line}</div>`), 'the row prints its line');
+    assert.ok(ready.replace(/<[^>]+>/g, '').replace(/ /g, ' ').includes(lane('ready').line), 'the row prints its line (readable-text S4: through the inline renderer)');
     assert.match(ready, /<div class="rowacts"><button class="primary" data-act="archive"/, 'Archive is the first, primary act');
     assert.match(sea, /data-shape="square"[^]*6 uncommitted files/); assert.doesNotMatch(lh, /ready for archive/);
     assert.doesNotMatch(sea, /<div class="rowacts"><button class="primary" data-act="archive"/);
