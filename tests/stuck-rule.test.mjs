@@ -3,6 +3,7 @@
 // days_without_merge fires only while the episode is alive (a round started inside the window). Pure: hand-built runs and branch rows.
 // S3a (RM-37): the replay and the brief read the tree's history (home links, landed stages), the brief's first diagnosis is the
 // episode's, and a round that ended DONE with no commit is no round of a stuck episode (DEC-b-354); F1 drives the CLI on two state dirs.
+// S3b (DEC-b-394 'carry'): the item carries its approach reviews - the tree, road show, the brief in full, the notice and the wake.
 // reads: engine/bin/cmd/planning.mjs
 // reads: engine/lib/stuck.mjs
 // reads: engine/lib/roadmap.mjs
@@ -12,8 +13,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { stuckTimeline, stuckOf, mergesOf, reviewBrief, stuckWords, replayLines } from '../engine/lib/stuck.mjs';
-import { worldOf, derive, reach } from '../engine/lib/roadmap.mjs';
+import { stuckTimeline, stuckOf, mergesOf, reviewBrief, stuckWords, replayLines, stuckSweep, stuckWake, readStuck } from '../engine/lib/stuck.mjs';
+import { worldOf, derive, reach, renderItem } from '../engine/lib/roadmap.mjs';
 import { record } from '../engine/lib/records.mjs';
 import { SETTINGS } from '../engine/lib/policy.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
@@ -139,4 +140,73 @@ test('S3a F4 (DEC-b-354): a round that ended DONE with no commit is no round of 
 test('S3a F5: the Settings text of policy.stuck.days_without_merge says the rule as built', () => {
   const s = SETTINGS.find(x => x.key === 'policy.stuck.days_without_merge');
   assert.match(s.help, /and a round of it started in the last that many days/);
+});
+
+// ---------- stuck-rule S3b (RM-37, DEC-b-394 'carry'): the item carries its reviews ----------
+/** an approach-review decision as the fold keeps it (created = h hours after T0) */
+const review = (id, h, choice, o = {}) => ({ id, kind: 'decision', state: 'in-force', by: o.by || 'checkin', created: iso(T0 + h * H), ...(o.run ? { run: o.run } : {}),
+  data: { lane: 'water', question: `${o.of || 'RM-7'} approach review`, choice, why: o.why || `why ${id}`, ...(o.plain ? {} : { approach_review: o.of || 'RM-7' }) } });
+const stops = () => [round(0, 'stopped'), round(2, 'stopped'), round(4, 'stopped')];
+const LONG = 'kept: the double strip fetch (on main, fix unlanded); never touched: the dod handover. ' + 'x'.repeat(900);
+
+test('S3b: the tree\'s item carries reviews [{ id, ts, by, verdict }], oldest first, folded once per world from the decisions; a decision without approach_review is none', () => {
+  const ds = [review('DEC-9', 30, 'keep the approach'), review('DEC-5', 10, 'change: one fix stage per red'), review('DEC-6', 20, 'Drop it'), review('DEC-7', 25, 'keep', { plain: true }), review('DEC-8', 26, 'keep', { of: 'RM-8' })];
+  const W = worldAt([...stops(), ...ds], T0 + 40 * H);
+  assert.deepEqual(derive(item7, W).reviews, [{ id: 'DEC-5', ts: iso(T0 + 10 * H), by: 'checkin', verdict: 'change' }, { id: 'DEC-6', ts: iso(T0 + 20 * H), by: 'checkin', verdict: 'other' },
+    { id: 'DEC-9', ts: iso(T0 + 30 * H), by: 'checkin', verdict: 'keep' }]);
+  assert.equal(derive(item7, W).reviews, W.reviews['RM-7'], 'one fold per world: derive reads it, never folds it again');
+  assert.deepEqual(Object.keys(W.reviews).sort(), ['RM-7', 'RM-8']);
+  assert.deepEqual(derive({ ...item7, id: 'RM-9' }, W).reviews, [], 'an item with no review');
+});
+
+test('S3b: norn stuck brief prints "## Earlier reviews" before the stop reasons, every review in full; question 2 then asks after each earlier cause; none = the brief as today', () => {
+  const rs = stops(), s = stuckOf(rs, [], POL, T0 + 10 * H), ds = [review('DEC-5', -30, 'change: one fix stage per red', { why: LONG, run: 'RUN-r1' }), review('DEC-6', -20, 'keep', { by: 'owner' })];
+  const b = reviewBrief('RM-7', node(s), rs, ds);
+  const at = k => b.indexOf(k);
+  assert.ok(at('## The first diagnosis') < at('## Earlier reviews') && at('## Earlier reviews') < at('## The last stop reasons'), b);
+  assert.ok(b.includes(LONG), 'the why as recorded, not shortened');
+  assert.match(b, /## Earlier reviews\nDEC-5, 2030-01-05 02:00Z, by checkin \(RUN-r1\)\nChoice: change: one fix stage per red\nWhy: kept: /);
+  assert.ok(at('DEC-5,') < at('DEC-6,'), 'oldest first'); assert.match(b, /\n\nDEC-6, 2030-01-05 12:00Z, by owner\nChoice: keep\nWhy: why DEC-6\n\n## The last stop reasons/);
+  assert.match(b, /\n2\. For each cause an earlier review named: removed, kept or never touched\? Then the new ones\.\n/);
+  const none = reviewBrief('RM-7', node(s), rs, []);
+  assert.doesNotMatch(none, /Earlier reviews/); assert.match(none, /\n2\. Which diagnosed cause is still open\?/);
+  assert.equal(reviewBrief('RM-7', node(s), rs), none, 'no reviews passed reads as today');
+});
+
+test('S3b: road show prints the item\'s reviews on one line; the notice and the wake text of a new flag on an item reviewed before name the latest one', () => {
+  const W = worldAt([...stops(), review('DEC-b-55', -14 * 24, 'change: land first'), review('DEC-b-56', -13 * 24, 'keep')], T0 + 10 * H);
+  const d = derive(item7, W), nd = { ...item7, ...d, flags: { claimed: null, drift: [], idle: null, gone: [] }, children: [] };
+  assert.ok(renderItem(nd).includes('      reviews: DEC-b-55 change 23 Dec, DEC-b-56 keep 24 Dec'), renderItem(nd).join('\n'));
+  assert.ok(!renderItem({ ...nd, reviews: [] }).some(l => /reviews:/.test(l)), 'no review: no line');
+  const t = mkTmp('stuck-s3b-'), flag = { ts: iso(T0 + 5 * H), why: ['3 stopped in a row'] };
+  const it = { id: 'RM-7', title: 'water picture', links: ['lane:water'], reviews: d.reviews, stuck: { ...d.stuck, flag } };
+  const sw = stuckSweep(t, [it]);
+  assert.match(sw.notices[0].body, /^RM-7 water picture: 3 runs, 0 days, 3 stopped in a row; reviewed before: DEC-b-56 keep 24 Dec\. Further rounds/);
+  assert.match(stuckWake(t, 'changed: stuck:RM-7'), /RM-7 stuck \(3 stopped in a row; 3 runs, 0 days, 3 stopped in a row; reviewed before: DEC-b-56 keep 24 Dec\); last stops:/);
+  const late = { ...it, reviews: [...d.reviews, { id: 'DEC-b-57', ts: iso(T0 + 6 * H), by: 'owner', verdict: 'keep' }], stuck: { ...it.stuck, flag: { ...flag, ts: iso(T0 + 4 * H) } } };
+  const t2 = mkTmp('stuck-s3b-');
+  assert.match(stuckSweep(t2, [late]).notices[0].body, /reviewed before: DEC-b-56 keep/, 'a review after the flag is not "before"');
+  const t3 = mkTmp('stuck-s3b-'), plain = stuckSweep(t3, [{ ...it, reviews: [] }]);
+  assert.match(plain.notices[0].body, /^RM-7 water picture: 3 runs, 0 days, 3 stopped in a row\. Further rounds/, 'never reviewed: as today');
+  assert.equal('review' in readStuck(t3)['RM-7'], false, 'stuck.json as today');
+});
+
+test('S3b: the CLI - norn stuck brief and norn road show read the item\'s approach reviews from the records', () => {
+  const t = mkTmp('stuck-s3b-cli-'), S = path.join(t, 'state'), at = h => ({ now: () => new Date(Date.now() - h * H), views: false });
+  fs.mkdirSync(S, { recursive: true });
+  const theme = record(S, { kind: 'item', ev: 'create', by: 'controller', data: { title: 'T', kind: 'theme', links: [] } }, at(40)).id;
+  const it = record(S, { kind: 'item', ev: 'create', by: 'controller', data: { title: 'water', kind: 'item', parent: theme, links: ['lane:x'] } }, at(40)).id;
+  for (const h of [30, 20, 10]) { const id = record(S, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', lane: 'x', stage: 'FIX', executor: 'claude', model: 'm-a' } }, at(h)).id;
+    record(S, { kind: 'run', ev: 'end', id, by: 'launcher', data: { exit: 0, outcome: 'stopped', why: `stop at ${h} h` } }, at(h - 1)); }
+  const dec = (h, choice, why) => record(S, { kind: 'decision', ev: 'create', by: 'owner', data: { lane: 'x', question: `${it} approach review`, choice, why, approach_review: it } }, at(h)).id;
+  const d1 = dec(25, 'change: smaller stages', 'the first why, in full'), d2 = dec(15, 'keep', 'the second why');
+  record(S, { kind: 'decision', ev: 'create', by: 'owner', data: { lane: 'x', question: 'unrelated', choice: 'keep', why: 'not a review' } }, at(12));
+  const env = { ...process.env, META_ROOT: t, HOME: t, USERPROFILE: t, META_ROLE: '', META_PROJECT: '', META_STATE: '', META_NO_TICK: '1' };
+  const norn = (...a) => spawnSync(process.execPath, [NORN, ...a, '--state', S], { encoding: 'utf8', windowsHide: true, env });
+  const b = norn('stuck', 'brief', it);
+  assert.equal(b.status, 0, b.stderr);
+  assert.match(b.stdout, new RegExp(`## Earlier reviews\\n${d1}, .* by owner\\nChoice: change: smaller stages\\nWhy: the first why, in full\\n\\n${d2}, .* by owner\\nChoice: keep\\nWhy: the second why\\n\\n## The last stop reasons`));
+  const r = norn('road', 'show', it);
+  assert.equal(r.status, 0, r.stderr); assert.match(r.stdout, new RegExp(`\\n {6}reviews: ${d1} change \\d+ \\w{3}, ${d2} keep \\d+ \\w{3}\\n`));
+  assert.doesNotMatch(r.stdout, /unrelated/);
 });
