@@ -44,7 +44,7 @@ const row = (w, agent, effort = 'medium') => w.rows.find(r => r.key.agent === ag
 test('cvWindow: one row per (executor, model, effort, agent); outcome % over ended runs; killed from the kill event; the window by start', () => {
   const w = cvWindow([part(fixture())], { ...O, days: 7 });
   const im = row(w, 'kestrel-implementer');
-  assert.deepEqual(im.key, { executor: 'claude', model: 'claude-opus-5-5', effort: 'medium', agent: 'kestrel-implementer' });
+  assert.deepEqual(im.key, { executor: 'claude', model: 'Opus 5.5', effort: 'medium', agent: 'kestrel-implementer' }, 'model = the runKey label (S7c)');
   assert.equal(im.runs, 6, 'RUN-1..5 + the running RUN-12; RUN-11 is outside 7 d');
   assert.equal(im.ended, 5);
   assert.deepEqual(im.out, { done: 40, stopped: 20, handoff: 20, limit: 0, crash: 0, killed: 20, other: 0 });
@@ -112,6 +112,8 @@ test('--by executor | model | agent | lane groups the same runs', () => {
   assert.equal(ex.rows[0].runs, 9);
   assert.deepEqual(cvWindow(p, { ...O, days: 7, by: 'lane' }).rows.map(r => r.key.lane).sort(), ['a', 'b', 'checkin']);
   assert.equal(cvWindow(p, { ...O, days: 7, by: 'model' }).rows.length, 3);
+  const alias = [run('RUN-21', 1, W('x', { model: 'fable[1m]' }), done(10, 0.1, { model: 'claude-fable-5-1' })), run('RUN-22', 1, W('x', { model: 'claude-opus-5-5[1m]' }), done(10, 0.1))];
+  assert.deepEqual(cvWindow([part(alias)], { ...O, days: 7, by: 'model' }).rows.map(r => r.key.model).sort(), ['Fable 5.1 1M', 'Opus 5.5 1M'], 'the version a run ran on and its window, not the requested alias (S7c)');
   assert.equal(cvWindow(p, { ...O, days: 7, by: 'agent' }).rows.length, 5);
   assert.throws(() => cvWindow(p, { ...O, days: 7, by: 'persona' }), /--by/);
 });
@@ -124,7 +126,7 @@ test('cv: both windows (7 d / 30 d) unless one is asked; CV.md text; the check-i
   const md = renderCv(c);
   assert.ok(md.startsWith(CV_HEADER));
   assert.match(md, /## 7 d/); assert.match(md, /## 30 d/);
-  assert.match(md, /claude \/ claude-opus-5-5 \/ medium \/ kestrel-implementer/);
+  assert.match(md, /claude \/ Opus 5\.5 \/ medium \/ kestrel-implementer/);
   const pack = cvPack(c);
   assert.ok(Buffer.byteLength(pack) <= 600, `${Buffer.byteLength(pack)} bytes`);
   const lines = pack.trim().split('\n');
@@ -158,7 +160,7 @@ test('norn cv [--by] [--since Nd] [--json]: both windows by default; one with --
     const a = cli(['cv', '--state', st], env);
     assert.equal(a.code, 0, a.err);
     assert.match(a.out, /## 7 d/); assert.match(a.out, /## 30 d/);
-    assert.match(a.out, /claude \/ claude-opus-5-5 \/ high \/ kestrel-implementer \| 1 \| 100 /);
+    assert.match(a.out, /claude \/ Opus 5\.5 \/ high \/ kestrel-implementer \| 1 \| 100 /);
     const j = JSON.parse(cli(['cv', '--state', st, '--since', '60d', '--json'], env).out);
     assert.deepEqual(j.windows.map(w => w.days), [60]);
     assert.equal(j.windows[0].rows[0].runs, 2);
