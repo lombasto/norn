@@ -43,17 +43,17 @@ async function writeJson(f, v) { await fp.mkdir(path.dirname(f), { recursive: tr
  * edited (mtime ISO), generated (it still carries Norn's GENERATED header: Norn's own text from another writer, not a person's edit) }];
  * kept = the owner chose to keep THIS text. Keys are hashKey()s, so kept.json and the hash files agree on one key per file. */
 export async function handEdits(stateDir) {
-  const vdir = path.join(stateDir, 'views'), kept = await readJson(keptFile(stateDir), {}), out = [];
-  for (const h of HASH_FILES) {
-    const hashFile = path.join(vdir, h), hashes = await readJson(hashFile, {});
-    const es = Object.entries(hashes), now = await Promise.all(es.map(([file]) => textSha(file)));   // every file at once: one stat each when kept
-    for (const [i, [file, want]] of es.entries()) {
-      const x = now[i];
-      if (!x || x.sha === want) continue;
-      const e = { file: hashKey(file), key: hashKey(file), hashFile, sha: x.sha, kept: kept[hashKey(file)] === x.sha, edited: x.edited, generated: x.generated };
-      const lf = lastFiles(hashFile, file), writes = (await readJson(lf.log, null))?.writes ?? [];
-      out.push({ ...e, writes: writes.slice(-5), diff: (await readOr(lf.text)) !== null, ...explain(e, writes) });
-    }
+  // two rounds of reads at once (the hash files and kept.json, then every file's stat): one after another, each waited its turn on a
+  // busy dashboard's thread pool
+  const vdir = path.join(stateDir, 'views'), out = [], [kept, ...all] = await Promise.all([readJson(keptFile(stateDir), {}), ...HASH_FILES.map(h => readJson(path.join(vdir, h), {}))]);
+  const es = HASH_FILES.flatMap((h, i) => Object.entries(all[i]).map(([file, want]) => ({ hashFile: path.join(vdir, h), file, want })));
+  const now = await Promise.all(es.map(x => textSha(x.file)));
+  for (const [i, { hashFile, file, want }] of es.entries()) {
+    const x = now[i];
+    if (!x || x.sha === want) continue;
+    const e = { file: hashKey(file), key: hashKey(file), hashFile, sha: x.sha, kept: kept[hashKey(file)] === x.sha, edited: x.edited, generated: x.generated };
+    const lf = lastFiles(hashFile, file), writes = (await readJson(lf.log, null))?.writes ?? [];
+    out.push({ ...e, writes: writes.slice(-5), diff: (await readOr(lf.text)) !== null, ...explain(e, writes) });
   }
   return out;
 }
