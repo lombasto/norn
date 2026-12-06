@@ -300,6 +300,8 @@ norn-chart{display:block;min-width:0;max-width:100%}.tchart{min-width:0}.tchead{
 .pcmp .pop{padding:0 .25em}.pmono{font:12.5px ui-monospace,Consolas,monospace}.ppow,.pmath{white-space:nowrap}.ppow sup,.pmath sup{font-size:.72em;line-height:0}
 .pwho{border-bottom:1px dotted var(--mute);cursor:help}.prose .chip{font-size:11px;padding:0 6px;line-height:17px;vertical-align:baseline}
 .pmore{display:none}
+/* readable-text S3: a wall broken where its writer broke it - its points keep their written markers as text (a copy reads as written), hung */
+.prose ol.ppts{list-style:none;padding-left:0}.prose ol.ppts>li{padding-left:1.8em;text-indent:-1.8em}.prose ol.ppts>li *{text-indent:0}.prose .plab{font-weight:600}
 @media (max-width:700px){.prose.pclamp:not(.open){max-height:4.5em;overflow:hidden;-webkit-mask-image:linear-gradient(var(--ink) 55%,transparent);mask-image:linear-gradient(var(--ink) 55%,transparent)}
  .pmore{display:inline-block;margin:2px 0;padding:0 8px;font-size:12px;line-height:18px}}
 #dupask{padding:10px 20px;background:var(--warn-bg);border-bottom:1px solid var(--line);font-size:13px}#dupask[hidden]{display:none}

@@ -97,7 +97,9 @@ test('a 300 ms late tick with CPU used opens loop_max_ms; the same lateness with
 test('a stall while the refresher\'s deliverables step runs and no request is in flight names that step in its row', async () => {
   const f = await fixture({ dash: { speedEvalMs: 0, deliverablesTtlMs: 100, refreshMs: 50 } }), sleep = ms => new Promise(r => setTimeout(r, ms));
   let armed = true;
-  const on = () => { if (!armed || !new Error().stack.includes('refreshDlv')) return; armed = false; const t0 = performance.now(); while (performance.now() - t0 < 400) { /* the planted block */ } };
+  // the stack read 50 frames deep: the spawn sits 9+ frames under refreshDlv (kid's project gate, projgate.mjs, adds two), past V8's default 10
+  const deep = () => { const n = Error.stackTraceLimit; Error.stackTraceLimit = 50; try { return new Error().stack; } finally { Error.stackTraceLimit = n; } };
+  const on = () => { if (!armed || !deep().includes('refreshDlv')) return; armed = false; const t0 = performance.now(); while (performance.now() - t0 < 400) { /* the planted block */ } };
   dc.subscribe('child_process', on);
   try {
     for (let i = 0; armed && i < 750; i++) await sleep(20);

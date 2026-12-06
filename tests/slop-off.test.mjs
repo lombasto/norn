@@ -102,7 +102,9 @@ test('off: no daily slop report from the tick and no SloppaChoppa line in the di
 });
 
 test('off: /api/guard has no code rows and says slop off; the Guard page is a plain list with a plain count, no SloppaChoppa', { timeout: 60000 }, async () => {
-  const f = await fixture({ project: { policy: { lanes: {}, slop: { run_end: false } } } });
+  // CI-47683043985: no instruction scan in this test's life (insTtlMs Infinity: the first scan too - its at is 0, so any finite ttl
+  // starts it). The counts below are the hold and the model advice only; a scan landing mid-test (a fast runner) added its findings to them.
+  const f = await fixture({ project: { policy: { lanes: {}, slop: { run_end: false } } }, dash: { insTtlMs: Infinity } });
   try {
     writeHold(f.pa.state);
     let g = await guardGet(f, 'header');   // guard-speed S2b: the rows as the header reads them, the counts from Per type, the page from its parts
