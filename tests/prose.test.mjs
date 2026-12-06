@@ -203,7 +203,8 @@ test('the browser, S2: at 390 px a 200-character path that is a file of the proj
   try {
     const rel = `notes/${'a-long-folder-name-for-the-phone-'.repeat(3)}x/${'and-a-long-file-name-'.repeat(3)}y.md`.slice(0, 200).replace(/-*$/, '') + '.md';
     fs.mkdirSync(path.dirname(path.join(f.pa.root, rel)), { recursive: true }); fs.writeFileSync(path.join(f.pa.root, rel), 'one\ntwo\nthree\n');
-    const q = `#q-${record(f.pa.state, { kind: 'question', ev: 'create', by: 'controller', data: { title: 'Where is it?', body: `It is in ${rel}:3 now.`, options: [{ key: 'A', text: 'fine' }] } }).id}`;
+    record(f.pa.state, { kind: 'lane', ev: 'create', by: 'controller', data: { name: 'phone-path' } });   // a question names its lane (records.mjs validateData)
+    const q = `#q-${record(f.pa.state, { kind: 'question', ev: 'create', by: 'controller', data: { title: 'Where is it?', lane: 'phone-path', body: `It is in ${rel}:3 now.`, options: [{ key: 'A', text: 'fine' }] } }).id}`;
     const pg = await openPage([390, 844]);
     try {
       await pg.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
