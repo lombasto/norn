@@ -183,28 +183,34 @@ function buildRe(ctx) {
 function inline(text, ctx, re) {
   let out = '', i = 0;
   for (const m of text.matchAll(re)) {
-    const g = m.groups;
+    const g = m.groups, mark = MARKS.find(([k]) => g[k]);
     out += esc(text.slice(i, m.index)); i = m.index + m[0].length;
-    out += refHtml(g, ctx, re) ?? valueHtml(g) ?? esc(m[0]);
+    out += mark ? mark[1](g, ctx, re) : esc(m[0]);
   }
   return out + esc(text.slice(i));
 }
-// a match that names something (a record, a lane, a PR, a commit, an agent) -> its chip or mark; null for a value
-function refHtml(g, ctx, re) {
-  if (g.isep) return idRange(g, ctx);
-  if (g.id) return idChip(g.id, ctx) + (!g.out ? '' : g.id.startsWith('RUN-') ? ` <span class="chip ${g.out.toLowerCase()}">${g.out}</span>` : esc(g.osp + g.out));
-  if (g.hl) return re.lanes.has(g.hn) ? idChip(`L:${g.hh}/${g.hn}`, ctx, g.hl, `lane ${g.hn} of home ${g.hh}`) : esc(g.hl);
-  if (g.who) return `<span class="pwho" title="${esc(g.wr ? `the ${g.wr} role${g.wh ? ` of home ${g.wh}` : ''}` : `home ${g.wh2}`)}">${esc(g.who)}</span>`;
-  return g.ci ? ciChip(g.cin, g.ci, ctx) : g.lane ? idChip(g.lane, ctx) : g.pr ? prChip(g.prn, g.pr, ctx) : g.sha ? esc(g.gw) + shaChip(g.sha, ctx)
-    : g.bl || g.pl ? idChip(`L:${g.bl || g.pl}`, ctx, g.bl || g.pl) : null;
-}
-// a match that is a value, a pair, a comparison, a power or an operator -> its mark
-function valueHtml(g) {
-  return g.a ? `<span class="pba" title="before → after">${val(g.a)}<span class="parr">→</span>${val(g.b)}</span>`
-    : g.ca ? `<span class="pv pcmp">${val(g.ca)}${opHtml(g.cop)}${val(g.cb)}</span>`
-    : g.range ? val(g.range.replace(/\s?[-–]\s?/, '–'), 'pv prange') : g.pw ? `<span class="ppow">${powHtml(g.pw)}</span>` : g.v ? val(g.v)
-    : g.times ? '<span class="pop">×</span>' : g.op ? opHtml(g.op) : g.warr ? '<span class="parr">→</span>' : null;
-}
+// the grammar's named group -> its mark, in order (a range sets id too: isep first). A table, not one long ternary: each mark reads alone
+const outcome = g => (!g.out ? '' : g.id.startsWith('RUN-') ? ` <span class="chip ${g.out.toLowerCase()}">${g.out}</span>` : esc(g.osp + g.out));
+const MARKS = [
+  ['isep', (g, ctx) => idRange(g, ctx)],
+  ['id', (g, ctx) => idChip(g.id, ctx) + outcome(g)],
+  ['ci', (g, ctx) => ciChip(g.cin, g.ci, ctx)],
+  ['lane', (g, ctx) => idChip(g.lane, ctx)],
+  ['pr', (g, ctx) => prChip(g.prn, g.pr, ctx)],
+  ['sha', (g, ctx) => esc(g.gw) + shaChip(g.sha, ctx)],
+  ['a', g => `<span class="pba" title="before → after">${val(g.a)}<span class="parr">→</span>${val(g.b)}</span>`],
+  ['ca', g => `<span class="pv pcmp">${val(g.ca)}${opHtml(g.cop)}${val(g.cb)}</span>`],
+  ['range', g => val(g.range.replace(/\s?[-–]\s?/, '–'), 'pv prange')],
+  ['pw', g => `<span class="ppow">${powHtml(g.pw)}</span>`],
+  ['v', g => val(g.v)],
+  ['hl', (g, ctx, re) => (re.lanes.has(g.hn) ? idChip(`L:${g.hh}/${g.hn}`, ctx, g.hl, `lane ${g.hn} of home ${g.hh}`) : esc(g.hl))],
+  ['bl', (g, ctx) => idChip(`L:${g.bl}`, ctx, g.bl)],
+  ['pl', (g, ctx) => idChip(`L:${g.pl}`, ctx, g.pl)],
+  ['who', g => `<span class="pwho" title="${esc(g.wr ? `the ${g.wr} role${g.wh ? ` of home ${g.wh}` : ''}` : `home ${g.wh2}`)}">${esc(g.who)}</span>`],
+  ['times', () => '<span class="pop">×</span>'],
+  ['op', g => opHtml(g.op)],
+  ['warr', () => '<span class="parr">→</span>'],
+];
 // Q-b-138..145, GRD-b-237/238, DLV-1/2/3: a chip per number, each the first's prefix + its number. A second number not above the first
 // makes no range ("RUN-b-12/3" may be a count); past it a list may go back (the records write "RM-44/45/47/19")
 function idRange(g, ctx) {
