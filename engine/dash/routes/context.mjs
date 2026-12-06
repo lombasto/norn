@@ -1,0 +1,135 @@
+// The Context page's routes (PLAN-W9 3.4, stage D6): the ONE instruction scan per project (GET /api/instructions: its summary or one
+// capped part), kept here with its rebuild workers (lib/guard-scan.mjs) - Docs, the Guard and the Inbox read the same cache through
+// cx.use('context') - and the setup review (POST /api/context/setup/review, /api/context/setup: one role's launch policy, its save and
+// undo). The setup gaps the strip, the Overview and Add a project show (setupOf) are written here too. server.mjs loads it with every
+// module of the folder. It imports neither server.mjs nor another route module.
+import fs from 'node:fs';
+import path from 'node:path';
+import { Worker } from 'node:worker_threads';
+import { insViewFile } from '../../lib/ctxitems.mjs';
+import { storedFindings } from '../../lib/advisory.mjs';
+import { RULES_FILE, AGENT_FILES } from '../../lib/adopt.mjs';
+import { subdirOf } from '../../lib/monorepo.mjs';
+import { existsS } from '../../lib/fsnap.mjs';
+import { loadProfiles, profileBudget } from '../../lib/profiles.mjs';
+import { REQUIRED_CAPS, atomicWriteAsync as atomicA } from '../../lib/policy.mjs';
+import { loadRoadmap } from '../../lib/roadmap.mjs';
+import { setupOf as ctxSetupOf, keepUsed, setupDecision, setupLines, withLaunch, SETUP_Q } from '../../lib/ctxsetup.mjs';
+import { profileOf, launchSig, memoryOf, PROFILE_ROLES } from '../../lib/launchpolicy.mjs';
+import { insSummary, insPart } from '../insparts.mjs';
+
+export default cx => {
+  // the settings stretch's helpers (capsRec .. profileNow, decNum) and adopt's factsKnown are the core's until D8 / D9: calls on cx
+  const { o, fail, st, one, rec, machine, home, settingsState, policyOf, reloadProjects, capsRec, profileFor, profileNow, decNum, factsKnown } = cx;
+  // META-UX-BUILD S1: Context and Slop read ONE instruction scan per project, never run in a request: the last view
+  // is served at once (from memory, else <state>/instructions-view.json, so a restart is not cold) and, once older than o.insTtlMs
+  // (60 s), rebuilt by a worker thread (lib/guard-scan.mjs, this server's own home + machine) - one rebuild at a time per project.
+  // A new view, or the end of a rebuild a page was shown as "refreshing", reaches the page as the stream's derived event (in the sig).
+  const ins = new Map(), insWorkers = new Set();   // the running rebuilds: the close hook ends them
+  function insCache(p) {
+    let c = ins.get(p.name);
+    if (!c) {
+      c = { at: 0, iso: null, v: null, paras: new Map(), ages: new Map(), hash: '-', busy: false, error: null, shown: false, ends: 0 }; ins.set(p.name, c);
+      let b = null; try { b = JSON.parse(fs.readFileSync(insViewFile(p.state), 'utf8')); } catch { /* no view kept yet: the first scan is cold */ }
+      // doc-findings-view S2: a kept view of the old form (findings without places) is an error naming the migration, never read
+      try { if (b) { storedFindings(b.v?.findings, 'instructions-view.json'); storedFindings(b.v?.rules?.advisories, 'instructions-view.json'); Object.assign(c, { v: b.v, paras: new Map(b.paras), ages: new Map(b.ages), iso: b.at, at: Date.parse(b.at), hash: b.hash }); } }
+      catch (e) { c.error = 'instructions: ' + String(e.message).slice(0, 300); }
+    }
+    if (!c.busy && !cx.closing && Date.now() - c.at > (o.insTtlMs ?? 60000)) {   // closing: none starts after the close hook ended them
+      c.busy = true;
+      const fin = r => { if (!c.busy) return; c.busy = false; if (c.shown) { c.shown = false; c.ends++; }
+        if (r.ok) Object.assign(c, { v: r.v, paras: new Map(r.paras), ages: new Map(r.ages), iso: r.at, at: Date.parse(r.at), hash: r.hash, error: null });
+        else Object.assign(c, { at: Date.now(), error: 'instructions: ' + String(r.error).slice(0, 300) }); };
+      let w;
+      try { w = new Worker(new URL('../../lib/guard-scan.mjs', import.meta.url), { workerData: { project: JSON.parse(JSON.stringify(p)), machine: machine.claude ? JSON.parse(JSON.stringify(machine)) : null, home } }); }
+      catch (e) { fin({ ok: false, error: e?.message || e }); }
+      if (w) { w.unref(); insWorkers.add(w); w.once('exit', () => insWorkers.delete(w)); w.once('message', fin); w.once('error', e => fin({ ok: false, error: e?.message || e })); w.once('exit', code => fin({ ok: false, error: 'worker exit ' + code })); }
+    }
+    return c;
+  }
+  const insSig = name => { const c = ins.get(name); return c ? `${c.hash}:${c.ends}${c.error ? '!' : ''}` : '-'; };
+  // the first answer: the summary (no list, the lists' counts) + at / refreshing / pending; ?part= one capped list (insparts.mjs)
+  function insOf(p, url) {
+    const c = insCache(p), name = url.searchParams.get('part');
+    if (name !== null) { if (!c.v) throw fail(503, 'The first instruction scan of this project is still running'); return insPart(c.v, name, { role: url.searchParams.get('role') }); }
+    if (c.busy) c.shown = true;   // a page shows the chip: the rebuild's end is an event even when the view did not change
+    if (!c.v) return { project: p.name, pending: !c.error, refreshing: c.busy, error: c.error };
+    // context-breakdown S7: + the last setup change in force (setupUndoOf: its launch_sig after, the median before, the prediction) for "Since the change"
+    return { ...insSummary(c.v), at: c.iso, refreshing: c.busy, pending: false, error: c.error, setup: setupUndoOf(p) };
+  }
+  const rulesFile = p => path.join(p.project_dir || path.dirname(p.file), RULES_FILE);
+  /** the repo's own agent rules files (CLAUDE.md, AGENTS.md ...) at its root and its subdir: every worker's own tool reads them, so they ARE rules */
+  const agentPaths = p => !p.root ? [] : [...new Set(['', subdirOf(p)])].flatMap(d => AGENT_FILES.map(f => [path.join(p.root, d, f), (d ? d + '/' : '') + f]));   // [abs, shown]; primeFor stats them
+  const agentFilesIn = p => agentPaths(p).filter(([abs]) => existsS(abs)).map(([, shown]) => shown);
+  /** where the caps were chosen: a caps profile decision, else a cap in budget.json (Settings writes it) that is not the starter cap
+   *  `norn setup` wrote unasked (the default profile's), else null - nobody chose them */
+  function capsChosen(p, s, items) {
+    if (items.some(capsRec)) return 'decision';
+    const prof = loadProfiles().profiles.find(x => x.default), starter = prof ? profileBudget(prof, { found: profileFor(p, s).found }) : {};
+    return REQUIRED_CAPS.some(k => Number.isFinite(s.budget[k]) && s.budget[k] !== starter[k]) ? 'budget' : null;
+  }
+  /** the setup gaps of one project: rules, caps chosen, the merge gate, the roadmap (a corrupt one throws: it is no "empty roadmap") */
+  function setupOf(p) {
+    const items = Object.values(st(p).items), facts = factsKnown(p), s = settingsState(p), view = policyOf(p);
+    const roadmap = Object.values(loadRoadmap(p.state).items).filter(i => i.state === 'open').length;
+    const agentFiles = agentFilesIn(p), rulesFrom = [...((p.rules_read_whole || []).length || existsS(rulesFile(p)) ? [RULES_FILE] : []), ...agentFiles];
+    const caps = capsChosen(p, s, items);
+    return { project: p.name, rules: rulesFrom.length > 0, rules_from: rulesFrom, caps_chosen: !!caps, caps_from: caps, gate: p.merge?.gate?.cmd ?? null,
+      found_gate: facts?.commands?.find(c => c.id === 'test')?.cmd ?? null,
+      roadmap, agent_files: agentFiles, version: s.version, caps: Object.fromEntries(['max_claude_workers', 'max_codex', ...(view.max_agy != null ? ['max_agy'] : []), 'weekly_stop_pct'].map(k => [k, view[k] ?? null])), profile_now: profileNow(p, s) };
+  }
+  // context-breakdown S6 (PLAN 4.3): Context > Review the setup - one role's review (ctxsetup setupOf; keep_used: "Keep what the runs used")
+  // from the Context view's measured items, and its save on the Settings write path: the version the page saw (stale: 409, nothing written),
+  // one atomic write of project.json with only policy.launch's changed keys, one "context setup" decision with the launch before and after,
+  // their launch_sig, the median before and the prediction. Undo (data.undo: the decision) writes the before back while the after is in force.
+  const setupRec = i => i.kind === 'decision' && i.data?.lane === 'settings' && i.data?.question === SETUP_Q;
+  const launchNow = s => s.proj.policy?.launch ?? null;
+  function setupUndoOf(p, s = settingsState(p)) {
+    const d = Object.values(st(p).items).filter(setupRec).sort((a, b) => decNum(b) - decNum(a))[0];
+    return d && !d.data.undoes && JSON.stringify(d.data.to ?? null) === JSON.stringify(launchNow(s))
+      ? { id: d.id, role: d.data.role, choice: d.data.choice, at: d.created, after: d.data.launch_sig?.after ?? null, median_before: d.data.median_before ?? null, predicted: d.data.predicted ?? null } : null;
+  }
+  function setupReview(p, data, save = false) {
+    const s = settingsState(p), role = String(data.role ?? '');
+    if ((save || data.version !== undefined) && data.version !== s.version) throw fail(409, 'Settings changed elsewhere. Reload and review the setup again.');   // the first review asks without one
+    if (!PROFILE_ROLES.includes(role)) throw fail(400, `role must be one of ${PROFILE_ROLES.join(', ')}`);
+    const m = insCache(p).v?.measured; if (!m) throw fail(503, 'The first instruction scan of this project is still running');
+    const part = m.items?.[role] ?? null, cells = (m.roles || []).find(r => r.key === role)?.cells ?? [], policy = s.proj.policy ?? {};
+    const keep = data.keep_used === true ? keepUsed({ part, policy, role }) : null;
+    if (keep?.none) return { s, none: keep };
+    let r; try { r = ctxSetupOf({ part, cells, policy, role, profile: profileOf(policy, role, { claudeDir: machine.claude?.config_dir }), ticks: keep ?? data.ticks ?? null }); } catch (e) { throw fail(e.status ?? 400, e.message); }
+    return { s, r, keep };
+  }
+  const setupAnswer = (p, { s, r, keep, none }) => (none ? { ok: true, version: s.version, none: none.none, runs: none.runs, undo: setupUndoOf(p, s) }
+    : { ok: true, version: s.version, ...r, next: undefined, say: setupLines(r), why: keep?.why ?? null, undo: setupUndoOf(p, s) });
+  async function setupSave(p, data) {
+    if (data.undo !== undefined) {
+      const s = settingsState(p), id = String(data.undo), u = setupUndoOf(p, s);
+      if (data.version !== s.version) throw fail(409, 'Settings changed elsewhere. Reload and review the setup again.');
+      if (u?.id !== id) throw fail(409, `${id} is not the last setup change in force: nothing to undo (a later change or an Undo came after it)`);
+      const d = st(p).items[id], policy = s.proj.policy ?? {}, back = withLaunch(policy, d.data.from), role = d.data.role;
+      await atomicA(p.file, JSON.stringify({ ...s.proj, policy: back }, null, 2) + '\n'); reloadProjects(true);
+      const r = { role, lines: [{ text: `undo of ${id}` }], diff: { before: launchNow(s), after: d.data.from }, predict: null };
+      const dec = (await rec(p, setupDecision(r, { sigBefore: launchSig(profileOf(policy, role), memoryOf(policy, role)), sigAfter: launchSig(profileOf(back, role), memoryOf(back, role)), undoes: id }))).id;
+      return { ok: true, written: [p.file], decision: dec };
+    }
+    const v = setupReview(p, data, true);
+    if (v.none) throw fail(409, v.none.none);
+    const { s, r } = v, policy = s.proj.policy ?? {}, role = r.role;
+    if (!r.changed) return { ok: true, written: [], decision: null, lines: [] };
+    await atomicA(p.file, JSON.stringify({ ...s.proj, policy: r.next }, null, 2) + '\n'); reloadProjects(true);
+    const sig = pol => launchSig(profileOf(pol, role, { claudeDir: machine.claude?.config_dir }), memoryOf(pol, role));
+    const dec = (await rec(p, setupDecision(r, { sigBefore: sig(policy), sigAfter: sig(r.next) }))).id;
+    return { ok: true, written: [p.file], decision: dec, lines: r.lines, predict: r.predict };
+  }
+  return {
+    routes: {
+      'GET /api/instructions': ({ url }) => insOf(one(url), url),
+      'POST /api/context/setup/review': ({ data }) => { const p = cx.projectOf(data); return setupAnswer(p, setupReview(p, data)); },   // context-breakdown S6
+      'POST /api/context/setup': ({ data }) => setupSave(cx.projectOf(data), data),
+    },
+    refresh: p => { if (ins.has(p.name)) insCache(p); },   // the scan's worker once a page asked: the refresher's step
+    close: () => Promise.all([...insWorkers].map(w => w.terminate())),   // its state-dir view file: once closing none starts (insCache)
+    share: { ins, insCache, insSig, setupOf, rulesFile, agentPaths },
+  };
+};
