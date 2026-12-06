@@ -6,7 +6,7 @@ import { record, loadState, KINDS, RecordError, holdOf, holdWho, hhmm, laneId, h
 import { ConfigError, loadProject, loadMachine, metaRoot, fwd } from '../../lib/config.mjs';
 import { loadPlan, formatPlan } from '../../lib/plan.mjs';
 import { readiness, RunRefused, RunError, laneWriter, crewLoad, fillQueue, fillWords } from '../../lib/runs.mjs';
-import { withCrew, crewState, readCrew, CrewError, LOOK_LAYERS, rollLook } from '../../lib/crew.mjs';
+import { withCrew, crewState, readCrew, CrewError, CREW_ACTS, lookWords, actPlan, planDecision } from '../../lib/crew.mjs';
 import { readyWords } from '../../lib/after.mjs';
 import { newLane, LaneError } from '../../lib/lanenew.mjs';
 import { renderMergeBrief, shotsMode } from '../../lib/mergebrief.mjs';
@@ -547,22 +547,6 @@ export const CREW_USAGE = "norn crew list [--json] | show <id> [--json] | pin <i
 
 const CREW_FLAGS = ['project', 'state', 'as', 'lane', 'why', 'pick', 'json!', 'reroll!', 'back!'];
 
-const CREW_ACTS = ['pin', 'unpin', 'retire', 'recall', 'look'];
-const lookWords = l => (l ? `roll ${l.roll}: ${Object.values(l.config).join(' ')}` : 'none yet');
-// the look act's next look from the dwarf's stored one: { roll, config, act, what } (a pick names its layer and option, a refusal the choices)
-function nextLook(d, flags) {
-  const how = ['reroll', 'pick', 'back'].filter(k => flags[k] !== undefined);
-  if (how.length !== 1) throw new RunError('look takes one of --reroll | --pick <layer>=<option> | --back');
-  const cur = d.look;
-  if (!cur) throw new CrewError(`${d.name} has no look yet`);
-  if (how[0] === 'back') { if (!d.prev_look) throw new CrewError(`${d.name} has no look before this one`); return { ...d.prev_look, act: 'back', what: `${d.name}'s look back to ${lookWords(d.prev_look)}` }; }
-  if (how[0] === 'reroll') { const roll = cur.roll + 1; return { roll, config: rollLook(d.id, roll), act: 'reroll', what: `re-roll ${d.name}'s look (roll ${roll})` }; }
-  const [layer, option] = String(flags.pick).split('=');
-  if (!LOOK_LAYERS[layer]) throw new RunError(`--pick wants <layer>=<option>, a layer of ${Object.keys(LOOK_LAYERS).join(' | ')} (got ${JSON.stringify(flags.pick)})`);
-  if (!LOOK_LAYERS[layer].includes(option)) throw new RunError(`${layer} has ${LOOK_LAYERS[layer].join(' | ')} (got ${JSON.stringify(option ?? '')})`);
-  return { roll: cur.roll, config: { ...cur.config, [layer]: option }, act: 'pick', what: `${d.name}'s ${layer}: ${option}` };
-}
-
 export function crewCmd(argv, env, out, err) {
   try {
     const flags = {}, pos = [];
@@ -602,20 +586,12 @@ export function crewCmd(argv, env, out, err) {
     if (!KINDS.decision.events.create.roles.includes(by)) throw new RunError(`role ${by} may not act on the crew: the act is a decision (${KINDS.decision.events.create.roles.join(', ')})`);
     if (sub === 'pin') pinTarget(state, flags.lane);
     if (sub === 'retire' && !String(flags.why ?? '').trim()) throw new RunError('retire needs --why');
-    const r = withCrew(state, c => {
-      const d = c.state.dwarves[id], evs = [];
-      if (sub === 'pin') evs.push(['pin', { lane: flags.lane }]);
-      if (sub === 'unpin' || (sub === 'retire' && d?.pins.length)) evs.push(['unpin', {}]);
-      if (sub === 'retire') evs.push(['retire', { why: flags.why }]);
-      if (sub === 'recall') evs.push(['recall', {}]);
-      const look = sub !== 'look' ? null : d ? nextLook(d, flags) : c.check('look', id);   // no such dwarf: check refuses in words
-      if (look) evs.push(['look', { roll: look.roll, config: look.config, prev: d.look, act: look.act }]);
-      for (const [ev, data] of evs) c.check(ev, id, data);   // refused before anything is written
-      const what = look?.what ?? { pin: `pin ${d.name} to ${flags.lane}`, unpin: `unpin ${d.name} (${d.pins.join(', ') || 'no pins'})`,
-        retire: `retire ${d.name}${d.pins.length ? ` and drop the pins ${d.pins.join(', ')}` : ''}`, recall: `recall ${d.name}` }[sub];
-      const dec = record(state, { kind: 'decision', ev: 'create', by, data: { lane: 'crew', question: `crew: ${sub} ${d.name}?`, choice: what, why: flags.why || `norn crew ${sub}`, links: [`dwarf:${id}`] } });
-      for (const [ev, data] of evs) c.act(ev, id, by, { ...data, dec: dec.id });
-      return { dec: dec.id, what };
+    const r = withCrew(state, c => {   // crew.mjs actPlan: the one plan of an act (the Dwarves page's too)
+      const plan = actPlan(c.state, id, sub, { lane: flags.lane, why: flags.why, how: flags });
+      for (const [ev, data] of plan.evs) c.check(ev, id, data);   // refused before anything is written
+      const dec = record(state, { kind: 'decision', ev: 'create', by, data: planDecision(plan, sub, flags.why || `norn crew ${sub}`) });
+      for (const [ev, data] of plan.evs) c.act(ev, id, by, { ...data, dec: dec.id });
+      return { dec: dec.id, what: plan.what };
     });
     out(`${r.dec}: ${r.what}`);
     return 0;
