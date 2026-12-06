@@ -4,7 +4,6 @@
 // is written here (readingOf, usage). dash-speed S16: GET /api/overview is gone (12-21 s a call, and no page asked for it since the header
 // moved to /api/strip). server.mjs loads it with every module of the folder; the core and the other pages take its share through
 // cx.use('shell'). It imports neither server.mjs nor another route module.
-import fs from 'node:fs';
 import path from 'node:path';
 import { billingOf, spendDay, usdCap } from '../../lib/billing.mjs';
 import { usageReading, readingFile } from '../../lib/status.mjs';
@@ -14,13 +13,14 @@ import { hbPath, STALE_MS, mergeWorkers } from '../../lib/runs.mjs';
 import { lanesState } from '../../lib/lanestate.mjs';
 import { ledgerConfig } from '../../lib/ledger.mjs';
 import { alertLimits } from '../../lib/sync.mjs';
-import { headcount as countHeads } from '../../lib/headcount.mjs';
+import { headcount as countHeads, kindOf } from '../../lib/headcount.mjs';
 import { CAPS_FILE } from '../../lib/homecaps.mjs';
-import { homeOf as homeIdOf, copyItemsAsync, HOME_RE } from '../../lib/records.mjs';
+import { homeOf as homeIdOf, copyItems, copyFile, HOME_RE } from '../../lib/records.mjs';
+import { memo, heldEntry } from '../../lib/livestate.mjs';
 import { SHARE_KEY, CEILING, shareOf } from '../../lib/share.mjs';
 import { parsePause } from '../../lib/pausemode.mjs';
 import { runHarness } from '../../lib/executors.mjs';
-import { prime, statA } from '../../lib/fsnap.mjs';
+import { prime, statA, readdirA } from '../../lib/fsnap.mjs';
 import { slopDir } from '../../lib/slop/host.mjs';
 import { authFile } from '../../lib/authguard.mjs';
 import { cacheFile as vendorCacheFile } from '../../lib/vendorstatus.mjs';
@@ -59,20 +59,28 @@ export default cx => {
   // start + the cadence; null = not known). lane-state S5: running and parked are counted from the lanes' states (laneCounts over
   // lanesState, the kept answer the Lanes rows read: no row is built) - the lane records' own "parked" counted a lane
   // that runs or has landed since, and the old Overview counted its table's runs where the strip counted lanes
-  function stripOf(ps, m) {
-    const day = new Date(); day.setHours(0, 0, 0, 0);
-    const evTs = (i, ev) => [...i.history].reverse().find(h => h.ev === ev)?.ts ?? null;
-    const { laneCounts, worldOf } = cx.use('lanes'), landed = [], n = { ...laneCounts(ps.flatMap(p => lanesState(worldOf(p)))), questions: 0, queued: 0 };
-    let ck = null;
-    for (const p of ps) for (const i of Object.values(st(p).items)) {
-      if (i.kind === 'question' && i.state === 'open') n.questions++;
+  // strip-speed S1 (RM-b-82): a project's item counts once per fold - st(p) is a new object after any append (the store's memo), so a
+  // WeakMap on it never answers from before a write; the walk over every item and its history was 20 ms of each warm answer
+  const itemCounts = new WeakMap(), evTs = (i, ev) => { for (let k = i.history.length - 1; k >= 0; k--) if (i.history[k].ev === ev) return i.history[k].ts ?? null; return null; };
+  function countsOf(p) {
+    const s = st(p); let c = itemCounts.get(s); if (c) return c;
+    c = { questions: 0, queued: 0, landed: [], ck: null };
+    for (const i of Object.values(s.items)) {
+      if (i.kind === 'question' && i.state === 'open') c.questions++;
       else if (i.kind === 'run') {
-        if (i.data.kind === 'checkin') { const t = evTs(i, 'start'); if (t && (!ck || t > ck)) ck = t; continue; }
-        if (i.state === 'queued' && i.data.role !== 'helper') n.queued++;
+        if (i.data.kind === 'checkin') { const t = evTs(i, 'start'); if (t && (!c.ck || t > c.ck)) c.ck = t; continue; }
+        if (i.state === 'queued' && i.data.role !== 'helper') c.queued++;
         const ts = i.landed ? evTs(i, 'landed') : String(i.data.stage ?? '').toUpperCase() === 'MERGE' && i.end?.outcome === 'done' ? evTs(i, 'end') : null;
-        if (ts) landed.push({ run: i.id, lane: i.data.lane ?? null, project: p.name, ts });
+        if (ts) c.landed.push({ run: i.id, lane: i.data.lane ?? null, project: p.name, ts });
       }
     }
+    itemCounts.set(s, c); return c;
+  }
+  function stripOf(ps, m) {
+    const day = new Date(); day.setHours(0, 0, 0, 0);
+    const { laneCounts, worldOf } = cx.use('lanes'), cs = ps.map(countsOf), landed = cs.flatMap(c => c.landed), n = { ...laneCounts(ps.flatMap(p => lanesState(worldOf(p)))), questions: 0, queued: 0 };
+    let ck = null;
+    for (const c of cs) { n.questions += c.questions; n.queued += c.queued; if (c.ck && (!ck || c.ck > ck)) ck = c.ck; }
     landed.sort((a, b) => String(b.ts).localeCompare(String(a.ts)));
     const every = m.policy?.cadence?.checkin_interval_min ?? null;
     return { landed_today: landed.filter(l => Date.parse(l.ts) >= day.getTime()).length, last_landed: landed[0] ?? null, ...n,
@@ -85,19 +93,22 @@ export default cx => {
   const claudePool = (stages, m) => { const merge = Math.min(stages.filter(isLandingStage).length, mergeWorkers(m));
     return { claude: { n: stages.length - merge, cap: m.max_claude_workers ?? null }, merge: { n: merge, cap: mergeWorkers(m), reserved: mergeWorkers(m) > 0 } }; };
   // dash-owner-1123 s.6: the homes' names (sync.mjs's cache)
-  const homeNamesOf = async () => { const cfg = metaRootDir ? ledgerConfig(machine, { metaRoot: metaRootDir, machineFile }) : null; if (!cfg) return {}; try { return JSON.parse(await readA(path.join(cfg.dir, 'home-names.json'), '{}')) || {}; } catch { return {}; } };
+  // strip-speed S1: the ledger config once per dashboard (machine is fixed in cx; ledgerConfig asks the OS for the host name, a slow
+  // syscall on Windows, and the strip asked it three times an answer)
+  let ledger0; const ledgerOf = () => (ledger0 === undefined ? (ledger0 = metaRootDir ? ledgerConfig(machine, { metaRoot: metaRootDir, machineFile }) : null) : ledger0);
+  const homeNamesOf = async () => { const cfg = ledgerOf(); if (!cfg) return {}; try { return JSON.parse(await readA(path.join(cfg.dir, 'home-names.json'), '{}')) || {}; } catch { return {}; /* a torn or bad cache (sync rewrites it): no names, each home shows its id until the next fetch */ } };
   async function statusStrip(ps) {
     const m = policyOf(ps[0]), live = ps.flatMap(p => runsOf(st(p)).filter(r => r.state === 'running').map(r => ({ ...r, project: p.name })));
     const codexR = r => runHarness(r.data) === 'codex', agyR = r => runHarness(r.data) === 'agy', claudeR = r => !codexR(r) && !agyR(r) && (r.data.kind === 'worker' || r.data.kind === 'fake');
     let needs = 0; for (const p of ps) needs += needsYou(await cx.use('inbox').inbox(p));
     const meterP = ps.length === 1 && m.policy?.slop?.enabled ? ps[0] : null;
     if (meterP) await prime({ files: [path.join(slopDir(meterP.state), 'series.json')] });
-    const strip = stripOf(ps, m);   // its lane counts build no row (dash-speed S13: every row of the project was 130 ms of each /api/strip)
+    const strip = stripOf(ps, m), names = await homeNamesOf();   // its lane counts build no row (dash-speed S13: every row of the project was 130 ms of each /api/strip)
     return { now: iso(), projects: ps.map(p => p.name), needs_you: needs,
       running: { ...claudePool(live.filter(claudeR).map(r => r.data.stage), m), codex: { n: live.filter(codexR).length, cap: m.max_codex ?? null }, agy: { n: live.filter(agyR).length, cap: m.max_agy ?? null } },
-      home_names: await homeNamesOf(),
+      home_names: names,
       model_aliases: (await cx.use('settings').catalogueOf(ps[0])).aliases?.claude ?? {},   // the model chip names an alias run's version (cells.mjs exChip)
-      headcount: await headcountOf(), reach: cx.use('remote').reachStrip(),   // header-agents S6: the one count the Workers box reads (the old pool / share payload is gone)
+      headcount: await headcountOf(names), reach: cx.use('remote').reachStrip(),   // header-agents S6: the one count the Workers box reads (the old pool / share payload is gone)
       usage: usage(ps[0], m, await spendDayOf(ps[0], m)), checkin: strip.checkin, strip, ...pauseView(ps), checkin_locked: ps.some(p => cx.use('runs').lockFresh(p)),
       first_run: ps.length === 1 && !Object.keys(st(ps[0]).items).length ? { project: ps[0].name, lane: FIRST_LANE,
         caps: Object.fromEntries(['max_claude_workers', 'max_codex', ...(m.max_agy != null ? ['max_agy'] : []), 'weekly_stop_pct', 'usage_rate_cap_pct_per_h'].map(k => [k, m[k] ?? null])) } : null,
@@ -109,27 +120,38 @@ export default cx => {
   // page's projects), each other home's run copy of every synced project with its receipt (seen.json polled_at, the newest over the
   // projects) and its published caps (caps.json, one per synced project: S8's per-project max), the last fetch (the ledger dir's
 // sync-fetch.json), the process sample, and this home's id and name (the Workers box names its own row with it).
-  async function headcountOf() {
+  // strip-speed S1 (RM-b-82): another home's run copy (6.6 MB on home b) was folded whole on every answer, 70 ms of a warm 180: the
+  // copies at work (running or queued: all countHeads reads of them) are memoised by the versions of the copy logs the project's state
+  // store follows (livestate memo; every GET polls the store first, so a fetched copy is folded anew), keyed by the homes listed too
+  async function copiesAtWork(p, hs) {
+    await prime({ files: hs.map(h => copyFile(p.state, h, 'run')).filter(f => !heldEntry(f)) });   // none held (no store, or a write not polled yet): read on fs.promises
+    return memo(`strip copies ${path.resolve(p.state)} ${hs.join(',')}`, () => copyItems(p.state, 'run').filter(r => r.state === 'running' || r.state === 'queued'));
+  }
+  // strip-speed S1: a fold's runs at work (queued or running: all countProject counts) and the own executors every run names (each a row
+  // at 0), once per fold - the walk over every run of the project (kindOf each) was a tenth of the head count
+  const workOf = new WeakMap(), atWork = s => workOf.get(s) ?? workOf.set(s, (rs => ({ runs: rs.filter(r => r.state === 'running' || r.state === 'queued'),
+    executors: [...new Set(rs.filter(r => kindOf(r.data) === 'own').map(r => r.data.executor))] }))(runsOf(s))).get(s);
+  async function headcountOf(names) {
     const js = async f => { try { const x = JSON.parse(await readA(f, 'null')); return x && typeof x === 'object' ? x : null; } catch { return null; } };
-    const budget = (await js(o.budgetFile)) ?? {}, cfg = metaRootDir ? ledgerConfig(machine, { metaRoot: metaRootDir, machineFile }) : null, names = await homeNamesOf(), away = new Map(); let self = null;
+    const budget = (await js(o.budgetFile)) ?? {}, cfg = ledgerOf(), away = new Map(); let self = null;
     const newer = (a, b) => (!a || Date.parse(b ?? '') > Date.parse(a) ? b ?? a : a);
     const rows = await Promise.all(cx.projects.map(async p => {
-      const rs = runsOf(await stAsync(p)), sh = shareOf(budget, p.name), synced = (await readA(path.join(p.state, 'home.json'), null)) !== null;
+      const w = atWork(await stAsync(p)), rs = w.runs, sh = shareOf(budget, p.name), synced = (await readA(path.join(p.state, 'home.json'), null)) !== null;
       const beats = Object.fromEntries(await Promise.all(rs.filter(r => r.state === 'running').map(async r => [r.id, (await statA(hbPath(p.state, r.id)))?.mtimeMs ?? null])));
       const pauses = await Promise.all(pausedFiles(p).map(async f => [f, await readA(f, null)])), pz = pauses.find(([, raw]) => raw !== null);
       if (synced) {
         const me = homeIdOf(p.state)?.id; if (me && !self) self = { home: me, name: names[me] ?? null };
-        const limit = alertLimits(policyOf(p).policy).heartbeat_min, copies = await copyItemsAsync(p.state, 'run');
-        for (const d of await fs.promises.readdir(path.join(p.state, 'homes'), { withFileTypes: true }).catch(() => [])) {
-          if (!d.isDirectory() || !HOME_RE.test(d.name) || d.name === me) continue;
-          const [seen, caps] = await Promise.all(['seen.json', CAPS_FILE].map(x => js(path.join(p.state, 'homes', d.name, x))));
-          const h = away.get(d.name) ?? away.set(d.name, { home: d.name, name: names[d.name] ?? null, polled_at: null, heartbeat_min: limit, projects: [], runs: [], caps: {} }).get(d.name);
+        const hs = (await readdirA(path.join(p.state, 'homes'))).filter(d => d.isDirectory() && HOME_RE.test(d.name)).map(d => d.name).sort();
+        const limit = alertLimits(policyOf(p).policy).heartbeat_min, copies = await copiesAtWork(p, hs);
+        for (const id of hs.filter(x => x !== me)) {
+          const [seen, caps] = await Promise.all(['seen.json', CAPS_FILE].map(x => js(path.join(p.state, 'homes', id, x))));
+          const h = away.get(id) ?? away.set(id, { home: id, name: names[id] ?? null, polled_at: null, heartbeat_min: limit, projects: [], runs: [], caps: {} }).get(id);
           h.polled_at = newer(h.polled_at, typeof seen?.polled_at === 'string' ? seen.polled_at : null); h.heartbeat_min = Math.min(h.heartbeat_min, limit);
           if (caps) h.caps[p.name] = caps;
-          h.projects.push(p.name); h.runs.push(...copies.filter(r => r.home === d.name).map(r => ({ ...r, project: p.name })));
+          h.projects.push(p.name); h.runs.push(...copies.filter(r => r.home === id).map(r => ({ ...r, project: p.name })));
         }
       }
-      return { name: p.name, runs: rs, beats, share: { reserve: sh.reserve, ceiling: Number.isInteger(budget[SHARE_KEY]?.[p.name]?.[CEILING]) ? sh.ceiling : null }, pause: pz ? parsePause(pz[1], pz[0]).mode : null, synced };
+      return { name: p.name, runs: rs, executors: w.executors, beats, share: { reserve: sh.reserve, ceiling: Number.isInteger(budget[SHARE_KEY]?.[p.name]?.[CEILING]) ? sh.ceiling : null }, pause: pz ? parsePause(pz[1], pz[0]).mode : null, synced };
     }));
     return countHeads({ now: Date.now(), staleMs: STALE_MS, budget, projects: rows.sort((a, b) => a.name.localeCompare(b.name)), homes: [...away.values()].sort((a, b) => a.home.localeCompare(b.home)),
       sync: cfg ? await js(path.join(cfg.dir, 'sync-fetch.json')) : null, sessions: cx.use('runs').agentsState(), me: self });

@@ -49,7 +49,8 @@ function outsideOf(s) {
 }
 
 /**
- * { now, staleMs, budget, projects: [{ name, runs, beats: { id: ms | null }, share: { reserve, ceiling } | null, pause (its effective pause
+ * { now, staleMs, budget, projects: [{ name, runs, executors (optional: the own executors its other runs name - strip-speed S1: the dashboard
+ * hands in only the runs at work, queued or running, and names the own executors of the rest, each listed at 0), beats: { id: ms | null }, share: { reserve, ceiling } | null, pause (its effective pause
  * mode: checkins | queue | all, or null; queue and all hold its queued runs), synced (it has a home.json) }], homes: [{ home, name, polled_at (its receipt's), heartbeat_min (the limit), projects
  * (the synced projects' names), runs (its copies, each with .project), caps ({ project: its caps.json copy }) }], sync: { fetched_at, fetch_error }, sessions: { sample
  * (agentprocs.mjs agentSessions), why, at }, me: { home, name } (this home, when synced) } -> { at, me, norn, homes, unsynced, outside } (plain JSON-safe data; inputs untouched).
@@ -59,6 +60,7 @@ function outsideOf(s) {
  */
 function countProject(p, { now, staleMs, total, own }) {
   const by = { ...zero(), checkin: 0, chat: 0 }, byModel = new Map(); let queued = 0, helpers = 0;
+  for (const x of p.executors ?? []) if (!own.has(x)) own.set(x, 0);
   for (const r of p.runs ?? []) {
     const k = kindOf(r.data); if (!k) continue;
     if (k === 'own' && !own.has(r.data.executor)) own.set(r.data.executor, 0);

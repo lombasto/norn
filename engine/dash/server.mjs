@@ -191,7 +191,10 @@ export function createDashboard(o) {
     await Promise.all([prime({ files: chain.map(x => resultPath(p.state, x.id)) }), txFind(chain).then(() => primeAgents(chain.map(txRun), { projectsDir, codexDir, cache }))]);
     return hoOf(p, r);
   }
-  const runsOf = s => Object.values(s.items).filter(i => i.kind === 'run');
+  // strip-speed S1 (RM-b-82): a fold's runs once per fold - the fold is a new object after any append (the store's memo), so the WeakMap
+  // never answers from before a write; the filter over every item was 25 ms of each warm /api/strip (asked 5 times an answer). Frozen:
+  // every caller shares the one array, so a caller that would sort it in place throws instead of reordering the others' view
+  const runsK = new WeakMap(), runsOf = s => runsK.get(s) ?? runsK.set(s, Object.freeze(Object.values(s.items).filter(i => i.kind === 'run'))).get(s);
   // RM-46 S3 (SPEC 3.3, 4.7): a synced project's row of another home = { home } (its "on b" chip) + the pending events on it, each with
   // the primary that has not committed it yet ("answered on a, pending b"); an own row or a solo project adds nothing
   function foreign(p, s, id) {
@@ -285,7 +288,7 @@ export function createDashboard(o) {
   // pause, the paused hand-offs; the modes and their one-line effects (the header's pause menu)
   const pauseOfP = p => { for (const f of pausedFiles(p)) { const raw = readText(f); if (raw !== null) return parsePause(raw, f); } return null; };
   const pauseView = ps => {
-    const p = ps.find(x => pauseOfP(x)) ?? null, pz = p ? pauseOfP(p) : null, runs = ps.flatMap(x => runsOf(st(x)).map(r => ({ ...r, project: x.name })));
+    const p = ps.find(x => pauseOfP(x)) ?? null, pz = p ? pauseOfP(p) : null, runs = ps.flatMap(x => runsOf(st(x)).filter(r => r.state === 'queued' || pauseState(r)).map(r => ({ ...r, project: x.name })));   // strip-speed S1: only the runs it counts are copied (every run was 16 ms of each /api/strip)
     const row = r => ({ run: r.id, lane: r.data.lane ?? null, project: r.project, stage: r.data.stage ?? null });
     return { pause: pz ? { ...pz, project: p.name, says: PAUSE_MODES[pz.mode].says, checkins: stopsCheckins(pz) } : null,
       modes: Object.entries(PAUSE_MODES).map(([mode, m]) => ({ mode, ...m })),
