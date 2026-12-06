@@ -37,6 +37,16 @@ a.aname{text-decoration:none}a.aname:hover,a.aname:focus-visible{text-decoration
 .dwplaces{display:flex;flex-wrap:wrap;gap:4px 14px;list-style:none;padding:0;margin:4px 0 8px}
 .dwcareer td{overflow-wrap:anywhere}
 
+/* the dossier's Memory view (S5): one lesson per row, its text then its where / from / by / at line and its buttons; a pending lesson
+   waits for a ruling, so it is marked by an edge and a fill in the warn colours. Long texts, runs and doc paths break. */
+.dwback{margin:4px 0}
+.dwlessons{list-style:none;padding:0;margin:4px 0 10px}
+.dwlesson{padding:6px 8px;border:1px solid var(--line);border-radius:6px;margin-bottom:6px;min-width:0;overflow-wrap:anywhere}
+.dwlesson.dwpending{border-left:4px solid var(--warn);background:var(--warn-bg)}
+.dwlmeta{display:flex;flex-wrap:wrap;gap:2px 6px;align-items:baseline;margin-top:2px}
+.dwlesson .acts,.dwmemin,#dw-memory>.acts{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:4px}
+.dwmemin input{flex:1 1 220px;max-width:100%;min-width:0}
+
 /* a phone: the figure at 3x beside the name block; the tables stack, one labelled line per cell */
 @media (max-width:700px){
   .dwid{flex-wrap:nowrap}

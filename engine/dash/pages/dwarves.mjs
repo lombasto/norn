@@ -2,13 +2,15 @@
 // active dwarf: icon, name, working / free, its pin, G, AVG, $ for 7 days), Box scores (the league table: one row per dwarf and one per
 // config, each + stat with its range, grey under its gate or when no run recorded it, and the plain words), Retired (the hall: the full
 // figure with crossed tools over it, the why, Recall). &dwarf=<id> is its dossier: the identity card (the figure at 4x, 3x on a phone,
-// the config of its last run, hired / runs / state / pin, the acts), 4 numbers, then Career and Box score as two parts - no view switch
-// until S5 adds Memory (a switch has 3 or 4 views). Pure: the data is GET /api/dwarves (routes/dwarves.mjs); the acts are dwarves-acts.mjs.
+// the config of its last run, hired / runs / state / pin, the acts), 4 numbers, then three views on subviewPage: Career, Box score and
+// (S5) Memory - its lessons with where / from / by / at, pending ones highlighted with Accept / Reject, the history counts, Reset memory
+// and Restore. Pure: the data is GET /api/dwarves (routes/dwarves.mjs); the acts are dwarves-acts.mjs.
 import { esc, fin, chip, fmtDate, fmtTime, dwarfName } from '../cells.mjs';
-import { pickSub, subviewPage, subSum, subMore } from '../subviews.mjs';
+import { pickSub, subviewPage, subMore } from '../subviews.mjs';
 import { iconSvg, figureSvg } from '../norn/dwarf.mjs';
 
 export const DWARVES_SUBS = [['crew', 'Crew'], ['box', 'Box scores'], ['retired', 'Retired']];
+export const DOSSIER_SUBS = [['career', 'Career'], ['box', 'Box score'], ['memory', 'Memory']];
 const avgOf = a => (fin(a) ? a.toFixed(3).replace(/^0/, '') : '-');
 const usd = v => (fin(v) ? `$${v.toFixed(2)}` : '-');
 const nameLink = c => dwarfName({ id: c.id, name: c.name }).trim();   // the name chip (cells.mjs): a link to the dossier, no tile - a card draws its own icon
@@ -40,13 +42,13 @@ const retiredPart = d => (d.retired.length ? `<div class="dwcards">${d.retired.m
 const PART = { crew: crewPart, box: boxPart, retired: retiredPart };
 
 // ---------- the dossier (3.2) ----------
-const actBtn = (x, k, word, cls = '') => `<button type="button"${cls ? ` class="${cls}"` : ''} data-act="dwarf-act" data-do="${k}" data-dwarf="${esc(x.id)}" data-name="${esc(x.name)}">${esc(word)}</button>`;
+const actBtn = (x, k, word, cls = '', n = null) => `<button type="button"${cls ? ` class="${cls}"` : ''} data-act="dwarf-act" data-do="${k}" data-dwarf="${esc(x.id)}" data-name="${esc(x.name)}"${n === null ? '' : ` data-n="${esc(n)}"`}>${esc(word)}</button>`;
 function dossierActs(x) {
   if (x.state === 'retired') return `<div class="acts">${actBtn(x, 'recall', 'Recall')}</div>`;
   const free = (x.lanes || []).filter(l => !x.pins.includes(l)), layers = Object.entries(x.layers || {});
   const pin = free.length ? `<span class="dwact"><select id="dwarf-pin-lane" aria-label="Lane to pin ${esc(x.name)} to">${free.map(l => `<option>${esc(l)}</option>`).join('')}</select>${actBtn(x, 'pin', 'Pin')}</span>` : '';
   const pick = layers.length ? `<span class="dwact"><select id="dwarf-pick-layer" aria-label="One layer of the look">${layers.map(([l, os]) => `<optgroup label="${esc(l)}">${os.map(o => `<option value="${esc(`${l}=${o}`)}"${x.look?.[l] === o ? ' disabled' : ''}>${esc(`${l}: ${o}`)}</option>`).join('')}</optgroup>`).join('')}</select>${actBtn(x, 'pick', 'Pick')}</span>` : '';
-  return `<div class="acts">${pin}${x.pins.length ? actBtn(x, 'unpin', 'Unpin', 'ghost') : ''}</div>
+  return `<div class="acts">${pin}${x.pins.length ? actBtn(x, 'unpin', 'Unpin', 'ghost') : ''}${actBtn(x, 'fork', 'Fork', 'ghost')}</div>
   <div class="acts"><span class="small mute">Look</span>${actBtn(x, 'reroll', 'Re-roll')}${pick}${x.prev_look ? actBtn(x, 'back', 'Back', 'ghost') : ''}</div>
   <div class="acts"><span class="dwact"><input type="text" id="dwarf-why" aria-label="Why retire" placeholder="why (Retire needs one)" maxlength="600">${actBtn(x, 'retire', 'Retire', 'ghost')}</span></div>`;
 }
@@ -54,19 +56,38 @@ const careerPart = c => `<section id="dw-career"><h3>Career</h3>${c.places.lengt
   ${c.rows.length ? `<table class="dwcareer"><thead><tr><th>run</th><th>lane / stage</th><th>outcome</th><th>$</th><th>landed</th><th>started</th></tr></thead><tbody>${c.rows.map(r => `<tr><td data-label="run"><span class="link mono" role="button" tabindex="0" data-feed="${esc(r.id)}" data-project="${esc(r.project)}">${esc(r.id)}</span></td>`
     + `<td data-label="lane / stage">${esc(r.project)} / ${esc(r.lane ?? '-')}${r.stage ? ` · ${esc(r.stage)}` : ''}</td><td data-label="outcome">${r.outcome ? chip(r.outcome, r.outcome) : '<span class="mute">not recorded</span>'}</td>`
     + `<td data-label="$">${esc(usd(r.usd))}</td><td data-label="landed">${r.landed ? chip('ok', 'landed') : '<span class="mute">-</span>'}</td><td data-label="started">${esc(fmtTime(r.at))}</td></tr>`).join('')}</tbody></table>${subMore(c.rows.length, c.n)}` : '<p class="mute">no ended run yet</p>'}</section>`;
+// ---------- Memory (S5, DWARVES 1.4): the lessons a run of this dwarf reads, the ones waiting for a ruling, the archived ones ----------
+const LESSON_CHIP = { pending: ['warn', 'pending'], accepted: ['ok', 'accepted'], promoted: ['ok', 'to the docs'], archived: ['idle', 'archived'] };
+// the buttons of one lesson by its state: a pending one is ruled, a loaded one goes to the docs or is dropped, an archived one comes back
+const lessonActs = (x, l) => ({ pending: [['accept', 'Accept', ''], ['reject', 'Reject', 'ghost']], accepted: [['promote', 'To the docs', 'ghost'], ['drop', 'Drop', 'ghost']],
+  promoted: [['accept', 'Keep personal', 'ghost'], ['drop', 'Drop', 'ghost']], archived: [['lesson-restore', 'Restore', 'ghost']] }[l.state] || []).map(([k, w, c]) => actBtn(x, k, w, c, l.n)).join('');
+const lessonRow = (x, l) => `<li class="dwlesson${l.state === 'pending' ? ' dwpending' : ''}" data-state="${esc(l.state)}"><div class="dwltext">${esc(l.text)}</div>
+  <div class="small dwlmeta">${chip(...LESSON_CHIP[l.state])}<span class="mute">where</span> <b>${esc(l.where)}</b><span class="mute">from</span> <span class="id">${esc(l.from ?? '-')}</span>${l.of ? ` <span class="mute">copied from</span> ${esc(l.of)}` : ''}${l.by ? ` <span class="mute">by</span> ${esc(l.by)} <span class="mute">${esc(fmtTime(l.at))}</span>` : ''}${l.doc ? ` <span class="mute">doc</span> <span class="mono">${esc(l.doc)}</span>` : ''}</div>
+  ${x.state === 'retired' ? '' : `<div class="acts">${lessonActs(x, l)}</div>`}</li>`;
+function memoryPart(x) {
+  const m = x.memory, c = m.counts, pending = m.lessons.filter(l => l.state === 'pending'), rest = m.lessons.filter(l => l.state !== 'pending');
+  const counts = `<p class="small" id="dw-mem-counts">${esc(m.loaded)} of ${esc(m.cap)} lessons loaded · history: ${esc(c.accepted)} accepted, ${esc(c.rejected)} rejected, ${esc(c.docs)} moved to the project docs${c.archived ? `, ${esc(c.archived)} archived` : ''}</p>`;
+  const inputs = x.state === 'retired' ? '' : `<div class="acts dwmemin"><input type="text" id="dwarf-lesson-why" aria-label="Why (Reject needs one)" placeholder="why (Reject needs one)" maxlength="600"><input type="text" id="dwarf-lesson-doc" aria-label="The project doc for To the docs" placeholder="doc for To the docs, e.g. docs/TESTING.md" maxlength="400"></div>`;
+  const list = ls => `<ul class="dwlessons">${ls.map(l => lessonRow(x, l)).join('')}</ul>`;
+  const acts = x.state === 'retired' ? '' : `<div class="acts">${m.loaded || pending.length ? actBtn(x, 'reset', 'Reset memory', 'ghost') : ''}${m.snapshot ? actBtn(x, 'restore', `Restore (${m.snapshot.n} from ${fmtDate(m.snapshot.at)})`, 'ghost') : ''}</div>`;
+  const none = '<p class="mute">no lesson yet: a worker run proposes one with norn dwarf lesson, and the check-in\'s review rules it before any run reads it</p>';
+  return `<section id="dw-memory">${counts}${pending.length ? `<h3>Waiting for a ruling</h3>${inputs}${list(pending)}` : ''}${rest.length ? `<h3>Lessons</h3>${pending.length ? '' : inputs}${list(rest)}` : ''}${m.lessons.length ? '' : none}${acts}</section>`;
+}
 function dossier(x, d) {
   const cfg = x.config ? `${esc(x.config.role)} · ${esc(x.config.model ?? '-')} · effort ${esc(x.config.effort ?? '-')}` : '<span class="mute">no ended run yet: its config shows after the first</span>';
   const n = x.numbers, numbers = [{ n: n.runs, label: 'runs' }, { n: n.landed, label: 'landed' }, { n: usd(n.usd7), label: '$ 7 days' },
     n.best ? { n: n.best.index, label: `${n.best.label} (${n.best.n} runs)` } : { n: '-', label: 'no + number yet' }];
-  const head = `<div class="phead pagehead" id="dwarves-head"><h2 class="ptitle">${esc(x.name)}</h2><button type="button" class="lnk" data-act="dwarf-close" title="Back to the crew">Dwarves</button></div>`;
+  const back = `<p class="small dwback"><button type="button" class="lnk" data-act="dwarf-close" title="Back to the crew">Dwarves</button>${x.of ? ` · apprentice of ${nameLink(x.of)}` : ''}</p>`;
   const id = `<section class="card dwid"><div class="dwfig">${x.look ? figureSvg(x.look, x.name) : ''}</div><div class="dwwho">
   <div>${x.look ? `<span class="dwarf-tile" aria-hidden="true">${iconSvg(x.look)}</span>` : ''}<b>${esc(x.name)}</b> ${chip(x.state === 'retired' ? 'idle' : 'ok', x.state)}</div>
   <div class="small">${cfg}</div>
   <div class="small">hired <span class="mute">${esc(fmtDate(x.hired))}</span> · ${esc(n.runs)} run${n.runs === 1 ? '' : 's'} · ${stateWords(x)}</div>
   <div class="small">${x.pins.length ? `pinned to ${x.pins.map(l => `<b>${esc(l)}</b>`).join(', ')}: takes only these lanes' runs` : '<span class="mute">not pinned</span>'}</div>
   ${dossierActs(x)}</div></section>`;
-  const box = `<section id="dw-box"><h3>Box score</h3>${x.box ? boxTable([x.box], d.box.labels, 'dwarf', () => esc(x.name)) + BOX_WORDS : '<p class="mute">no ended run yet</p>'}</section>`;
-  return `${head}${id}${subSum('dwarves', numbers)}<div class="subpart" id="dwarves-sub" data-sub="dossier">${careerPart(x.career)}${box}</div>`;
+  const sub = pickSub(DOSSIER_SUBS, d.sub), body = { career: () => careerPart(x.career), memory: () => memoryPart(x),
+    box: () => `<section id="dw-box"><h3>Box score</h3>${x.box ? boxTable([x.box], d.box.labels, 'dwarf', () => esc(x.name)) + BOX_WORDS : '<p class="mute">no ended run yet</p>'}</section>` }[sub]();
+  const views = DOSSIER_SUBS.map(([k, l]) => [k, l, k === 'career' ? x.career.n : k === 'memory' ? x.memory.loaded : null]);
+  return subviewPage('dwarves', { title: x.name, lead: back + id, numbers, views, active: sub, body });
 }
 
 /** the Dwarves page: d = dwarvesLoad's answer (GET /api/dwarves + the view); with d.dossier, that dwarf's dossier */
@@ -80,5 +101,5 @@ export function dwarves(d, ctx = {}) {
 /** the page's data: the crew, the box scores and the retired; ctx.dwarf (the URL's &dwarf=) adds its dossier, ctx.limit its Career's length */
 export async function dwarvesLoad(project, get, ctx = {}) {
   const d = await get(`/api/dwarves?project=${encodeURIComponent(project)}${ctx.dwarf ? `&dwarf=${encodeURIComponent(ctx.dwarf)}` : ''}${ctx.limit ? `&limit=${ctx.limit}` : ''}`);
-  return { ...d, sub: pickSub(DWARVES_SUBS, ctx.sub) };
+  return { ...d, sub: pickSub(ctx.dwarf ? DOSSIER_SUBS : DWARVES_SUBS, ctx.sub) };
 }

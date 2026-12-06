@@ -1,4 +1,4 @@
-// `norn lane|deliverables|merge-brief|merge-land|mergeq|ready|plan|crew|delegate|ask` command handlers.
+// `norn lane|deliverables|merge-brief|merge-land|mergeq|ready|plan|crew|dwarf|delegate|ask` command handlers.
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
@@ -6,7 +6,8 @@ import { record, loadState, KINDS, RecordError, holdOf, holdWho, hhmm, laneId, h
 import { ConfigError, loadProject, loadMachine, metaRoot, fwd } from '../../lib/config.mjs';
 import { loadPlan, formatPlan } from '../../lib/plan.mjs';
 import { readiness, RunRefused, RunError, laneWriter, crewLoad, fillQueue, fillWords } from '../../lib/runs.mjs';
-import { withCrew, crewState, readCrew, CrewError, CREW_ACTS, lookWords, actPlan, planDecision } from '../../lib/crew.mjs';
+import { withCrew, crewState, readCrew, CrewError, CREW_ACTS, lookWords, actPlan, planDecision, proposeLesson } from '../../lib/crew.mjs';
+import { LESSON_VERBS, parseRef, lessonRef } from '../../lib/lessons.mjs';
 import { readyWords } from '../../lib/after.mjs';
 import { newLane, LaneError } from '../../lib/lanenew.mjs';
 import { renderMergeBrief, shotsMode } from '../../lib/mergebrief.mjs';
@@ -543,22 +544,28 @@ export function planCmd(argv, env, out, err) {
 // ---------- DWARVES S1: norn crew (the machine's dwarves, crew.mjs): list | show | pin | unpin | retire | recall | look ----------
 // Each act writes its crew event and a DEC by the caller (dwarf in its links) under the crew lock; retire drops the pins in the same DEC.
 // look (S3, DWARVES 3.4): --reroll the next roll, --pick one layer, --back the look before; the event holds the full config and the one it replaced.
-export const CREW_USAGE = "norn crew list [--json] | show <id> [--json] | pin <id> --lane <project>/<lane> [--why W] | unpin <id> [--why W] | retire <id> --why W | recall <id> [--why W] | look <id> --reroll | --pick <layer>=<option> | --back [--why W]    [--project F | --state D] [--as role]    (the dwarves who take the worker runs, machine-wide; a pinned dwarf takes only its lanes' runs; a look is the icon and figure's config)";
+// fork / reset / restore (S5, DWARVES 1.5): an apprentice with a copy of the memory; the memory archived as one snapshot; that snapshot back.
+export const CREW_USAGE = "norn crew list [--json] | show <id> [--json] | pin <id> --lane <project>/<lane> [--why W] | unpin <id> [--why W] | retire <id> --why W | recall <id> [--why W] | look <id> --reroll | --pick <layer>=<option> | --back [--why W] | fork <id> [--why W] | reset <id> [--why W] | restore <id> [--why W]    [--project F | --state D] [--as role]    (the dwarves who take the worker runs, machine-wide; a pinned dwarf takes only its lanes' runs; a look is the icon and figure's config; fork hires an apprentice with a copy of the memory, reset archives the memory as one snapshot, restore brings it back)";
 
 const CREW_FLAGS = ['project', 'state', 'as', 'lane', 'why', 'pick', 'json!', 'reroll!', 'back!'];
+// the crew and dwarf commands' arguments: --flag <value>, a switch (name!) alone, the rest positional -> { flags, pos }
+function crewArgs(argv, known) {
+  const flags = {}, pos = [];
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (!a.startsWith('--')) { pos.push(a); continue; }
+    const k = known.find(x => x.replace(/!$/, '') === a.slice(2));
+    if (!k) throw new RunError(`unknown flag ${a}`);
+    if (k.endsWith('!')) { flags[a.slice(2)] = true; continue; }
+    if (i + 1 >= argv.length) throw new RunError(`${a} needs a value`);
+    flags[a.slice(2)] = argv[++i];
+  }
+  return { flags, pos };
+}
 
 export function crewCmd(argv, env, out, err) {
   try {
-    const flags = {}, pos = [];
-    for (let i = 0; i < argv.length; i++) {
-      const a = argv[i];
-      if (!a.startsWith('--')) { pos.push(a); continue; }
-      const k = CREW_FLAGS.find(x => x.replace(/!$/, '') === a.slice(2));
-      if (!k) throw new RunError(`unknown flag ${a}`);
-      if (k.endsWith('!')) { flags[a.slice(2)] = true; continue; }
-      if (i + 1 >= argv.length) throw new RunError(`${a} needs a value`);
-      flags[a.slice(2)] = argv[++i];
-    }
+    const { flags, pos } = crewArgs(argv, CREW_FLAGS);
     const { state } = where(flags, env);
     const [sub, id, ...more] = pos;
     if (more.length) throw new RunError(`unexpected ${more[0]}`);
@@ -579,20 +586,12 @@ export function crewCmd(argv, env, out, err) {
       for (const p of r.career) out(`  ${p.at}  ${p.project}/${p.lane ?? '-'}  ${p.run}  ${p.state}`);
       return 0;
     }
-    if (!CREW_ACTS.includes(sub)) throw new RunError(sub ? `unknown subcommand ${sub}` : 'missing subcommand');
+    if (!CREW_ACTS.includes(sub) || sub === 'lesson') throw new RunError(sub ? `unknown subcommand ${sub}${sub === 'lesson' ? ' (norn dwarf lesson)' : ''}` : 'missing subcommand');
     if (!id) throw new RunError(`${sub} needs a dwarf id (norn crew list)`);
-    const by = flags.as || env.META_ROLE;
-    if (!by) throw new RunError('no role: pass --as <role> or set META_ROLE');
-    if (!KINDS.decision.events.create.roles.includes(by)) throw new RunError(`role ${by} may not act on the crew: the act is a decision (${KINDS.decision.events.create.roles.join(', ')})`);
+    const by = actorOf(flags, env);
     if (sub === 'pin') pinTarget(state, flags.lane);
     if (sub === 'retire' && !String(flags.why ?? '').trim()) throw new RunError('retire needs --why');
-    const r = withCrew(state, c => {   // crew.mjs actPlan: the one plan of an act (the Dwarves page's too)
-      const plan = actPlan(c.state, id, sub, { lane: flags.lane, why: flags.why, how: flags });
-      for (const [ev, data] of plan.evs) c.check(ev, id, data);   // refused before anything is written
-      const dec = record(state, { kind: 'decision', ev: 'create', by, data: planDecision(plan, sub, flags.why || `norn crew ${sub}`) });
-      for (const [ev, data] of plan.evs) c.act(ev, id, by, { ...data, dec: dec.id });
-      return { dec: dec.id, what: plan.what };
-    });
+    const r = crewAct(state, by, c => actPlan(c.state, id, sub, { lane: flags.lane, why: flags.why, how: flags, ...(sub === 'fork' ? { fork: c.draw() } : {}) }), sub, flags.why || `norn crew ${sub}`);
     out(`${r.dec}: ${r.what}`);
     return 0;
   } catch (e) {
@@ -601,6 +600,78 @@ export function crewCmd(argv, env, out, err) {
     if (e instanceof RecordError) { err('error: ' + e.message); return e.code; }
     throw e;
   }
+}
+
+// the role an act is recorded by: it is a decision, so a role that may write one
+function actorOf(flags, env) {
+  const by = flags.as || env.META_ROLE;
+  if (!by) throw new RunError('no role: pass --as <role> or set META_ROLE');
+  if (!KINDS.decision.events.create.roles.includes(by)) throw new RunError(`role ${by} may not act on the crew: the act is a decision (${KINDS.decision.events.create.roles.join(', ')})`);
+  return by;
+}
+// one act under the crew lock (crew.mjs actPlan: the one plan of an act, the Dwarves page's too): the plan checked whole before anything is
+// written, the DEC, then a promote's owner question (a role that may ask; the owner promoting decides it himself), then the events with both ids
+function crewAct(state, by, planOf, act, why) {
+  return withCrew(state, c => {
+    const plan = planOf(c);
+    c.stage(plan, by);   // refused before anything is written
+    const dec = record(state, { kind: 'decision', ev: 'create', by, data: planDecision(plan, act, why) });
+    const q = plan.question && KINDS.question.events.create.roles.includes(by)
+      ? record(state, { kind: 'question', ev: 'create', by, data: { ...plan.question, lane: lessonLane(state, c.state.dwarves[plan.id], plan), owner_only: true } }).id : null;
+    for (const [ev, data, eid = plan.id] of plan.evs) c.act(ev, eid, by, { ...data, dec: dec.id, ...(q && data.act === 'promote' ? { q } : {}) });
+    return { dec: dec.id, what: plan.what, ...(q ? { q } : {}) };
+  });
+}
+// the lane a promote's question stands on: the lane of the run that wrote the lesson, else crew
+function lessonLane(state, d, plan) {
+  const n = plan.evs.find(([, x]) => x.act === 'promote')?.[1].n, from = d.memory.lessons.find(l => l.n === n)?.from;
+  return (from && loadState(state).items[from]?.data?.lane) || 'crew';
+}
+
+// ---------- DWARVES S5: norn dwarf lesson (a dwarf's personal memory, lessons.mjs) ----------
+// A worker proposes a lesson about its own work (stored pending, read by no run); the check-in's review (CHECKIN.md 2) or the owner rules
+// each: accept / promote (--doc: the owner's question "add this line to <doc>") / reject (--why) / drop / restore (an archived one). A ruling
+// is a decision (a DEC, the dwarf in its links) and an Undo on the Dwarves page.
+export const DWARF_USAGE = 'norn dwarf lesson "<text>" --where lane|project|any    (a worker run: a lesson for its own dwarf, one line of at most 200 characters; pending until reviewed)\n       norn dwarf lesson list [<dwarf>] [--pending] [--run RUN-n] [--json]  |  norn dwarf lesson accept|promote|reject|drop|restore <dwarf>#<n> [--why W] [--doc <repo path> (promote)] [--as checkin|controller|owner]    [--project F | --state D]';
+const DWARF_FLAGS = ['project', 'state', 'as', 'where', 'why', 'doc', 'run', 'json!', 'pending!'];
+
+export function dwarfCmd(argv, env, out, err) {
+  try {
+    const { flags, pos } = crewArgs(argv, DWARF_FLAGS);
+    const [sub, ...rest] = pos;
+    if (sub !== 'lesson') throw new RunError(sub ? `unknown subcommand ${sub}` : 'missing subcommand');
+    const { state } = where(flags, env);
+    if (rest[0] === 'list' && rest.length <= 2) return lessonList(state, rest[1], flags, out);
+    if (LESSON_VERBS.includes(rest[0]) && rest.length === 2) {
+      const ref = parseRef(rest[1]);
+      if (!ref) throw new RunError(`${rest[0]} wants <dwarf>#<n> (norn dwarf lesson list; got ${JSON.stringify(rest[1])})`);
+      const by = actorOf(flags, env);
+      const r = crewAct(state, by, c => actPlan(c.state, ref.id, 'lesson', { lesson: { verb: rest[0], n: ref.n, why: flags.why, doc: flags.doc } }), 'lesson', flags.why || `norn dwarf lesson ${rest[0]}`);
+      out(`${r.dec}: ${r.what}${r.q ? ` (asked the owner: ${r.q})` : ''}`);
+      return 0;
+    }
+    if (rest.length !== 1) throw new RunError(rest.length ? `unexpected ${rest[1]}` : 'lesson needs its text (or list | accept | promote | reject | drop | restore)');
+    if (!flags.where) throw new RunError('a lesson needs --where lane|project|any');
+    const r = proposeLesson(state, { run: env.META_RUN_ID, text: rest[0], scope: flags.where });
+    out(`${r.ref} pending (${r.where}): ${r.name} reads it once the check-in's review accepts it`);
+    return 0;
+  } catch (e) {
+    if (e instanceof CrewError) return fail(err, e.message, e.code === 2 && DWARF_USAGE, e.code);
+    if (e instanceof RunError || e instanceof ConfigError || (e instanceof RecordError && e.code === 2)) return fail(err, e.message, shapeUsage(e, DWARF_USAGE));
+    if (e instanceof RecordError) { err('error: ' + e.message); return e.code; }
+    throw e;
+  }
+}
+// the lessons of every dwarf (or one), each with its ref, state, where, run, and who ruled it
+function lessonList(state, id, flags, out) {
+  const st = crewState(readCrew(state));
+  if (id && !st.dwarves[id]) throw new RunError(`no dwarf ${id} in the crew (norn crew list)`);
+  const rows = Object.values(st.dwarves).filter(d => !id || d.id === id).flatMap(d => d.memory.lessons.map(l => ({ ref: lessonRef(d.id, l.n), dwarf: d.id, name: d.name, ...l })))
+    .filter(l => (!flags.pending || l.state === 'pending') && (!flags.run || l.from === flags.run));
+  if (flags.json) { out(JSON.stringify(rows, null, 1)); return 0; }
+  if (!rows.length) { out(flags.pending ? 'no pending lesson' : 'no lesson yet'); return 0; }
+  for (const l of rows) out(`${l.ref}  ${l.state}  ${l.where}  ${l.from ?? '-'}${l.of ? `  from ${l.of}` : ''}${l.by ? `  by ${l.by} ${l.at}` : ''}${l.why ? `  (${l.why})` : ''}  ${l.text}`);
+  return 0;
 }
 
 // a pin names <project>/<lane>: the project is a state dir of this machine (a sibling of this one), the lane one of its lanes
@@ -624,5 +695,6 @@ export const COMMANDS = {
   mergeq: { run: mergeqCmd, usage: MQ_USAGE, help: [['Plan and land work', 190, 'norn mergeq                      the merge queue of finished branches']] },
   ready: { run: readyCmd, usage: READY_USAGE, help: [['Plumbing', 10, 'norn ready                       what can start now']] },
   plan: { run: planCmd, usage: PLAN_USAGE, help: [['Plan and land work', 90, 'norn plan                        what happens next, and when (up next, chains, landing, forecast)']] },
-  crew: { run: crewCmd, usage: CREW_USAGE, help: [['Plan and land work', 20, 'norn crew                        the dwarves who take the worker runs: list, pin to a lane, retire, recall, their look']] },
+  crew: { run: crewCmd, usage: CREW_USAGE, help: [['Plan and land work', 20, 'norn crew                        the dwarves who take the worker runs: list, pin to a lane, retire, recall, their look, fork, memory']] },
+  dwarf: { run: dwarfCmd, usage: DWARF_USAGE, help: [['Inside a run', 30, 'norn dwarf lesson                propose a lesson for your dwarf\'s memory (reviewed by the check-in before any run reads it)']] },
 };

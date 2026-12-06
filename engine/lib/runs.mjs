@@ -36,6 +36,7 @@ import { floorOf, raiseToFloor, floorBinds } from './floor.mjs';
 import { pathKey, metaRoot, loadProject } from './config.mjs';
 import { headOf } from './gitfacts.mjs';
 import { withCrew, pickDwarf, readCrew, crewState, projectOf, CrewError } from './crew.mjs';
+import { memoryBlock, landedLessons, withMemory } from './lessons.mjs';
 import { shareOf, slotVerdict } from './share.mjs';
 import { resultDir, readResult, NO_RESULT } from './result.mjs';
 import { readPause, holdsStarts, pauseTerm, heldPriority } from './pausemode.mjs';
@@ -534,15 +535,19 @@ export function dwarfWait(o, staleMs = STALE_MS) {
 }
 // the dwarf is picked (or hired) under the crew lock and the start event written inside it, so two launches never take one dwarf; the
 // event carries its id and its name then (dwarf_name: what the other homes show, records.mjs copyItems); a busy pinned dwarf refuses
-// (exit 3: a --queue start and the fill wait on it), and so does an unreadable store; help: the project's CURRENT policy.crew.reserved_help
-function withDwarf(o, info, staleMs, write) {
+// (exit 3: a --queue start and the fill wait on it), and so does an unreadable store; help: the project's CURRENT policy.crew.reserved_help.
+// S5 (1.4): the dwarf's memory as the run reads it - a promoted lesson whose line is now in its doc (the worktree) leaves the memory first,
+// then the block of its loaded lessons that match this run (mem.block, '' for none) -> the caller puts it in the spec (lessons.mjs withMemory)
+function withDwarf(o, info, staleMs, write, mem = {}) {
   if (!takesDwarf({ ...o, kind: o.kind || info.kind })) return write({});
   try {
     return withCrew(o.state, c => {
       const { busy, past } = crewLoad(o.state, staleMs);
       const p = pickDwarf(c.state, { project: projectOf(o.state), lane: o.lane }, busy, past, { help: reservedHelpOn(specPolicy({ ctx_from: policySource(o) })) });
       if (p.wait) throw new RunRefused(p.wait, 3);
-      const id = p.dwarf ?? c.hire();
+      const id = p.dwarf ?? c.hire(), run = { project: projectOf(o.state), lane: o.lane };
+      for (const n of landedLessons(c.state.dwarves[id], o.worktree)) c.act('lesson', id, 'launcher', { act: 'land', n, prev: 'promoted' });
+      mem.block = memoryBlock(c.state.dwarves[id], run);
       return write({ dwarf: id, dwarf_name: c.state.dwarves[id].name });
     });
   } catch (e) { if (e instanceof CrewError) throw new RunRefused(e.message, 3); throw e; }
@@ -1019,8 +1024,9 @@ function spawnTrackedRun(o, info, claim, col, hbMs, staleMs) {
     const warnings = [...notesWarnings(o), ...floorNotice(o), ...offerNotice(o), ...limitNotice(o), ...fableNotice(o), ...(o.dod?.mode === 'warn' && !o.dod.ok && !o.resumeOf ? [o.dod.why] : [])];
     const ctx_marks = ad.hasCtxMarks ? { ...ctxLimits(specPolicy({ ctx_from: policySource(o) }), ctxRole(o)), src: 'role' } : undefined;
     const facts = boxFacts(o, info);
-    const ev = withDwarf(o, info, staleMs, dw => record(o.state, { kind: 'run', ev: 'start', by: 'launcher', data: drop({ ...startFields(o, info), base: startBase(o), ...facts, ...dw, launcher: launcherOf(), log, final, session_id, ...runTail(o), ctx_marks, warnings: warnings.length ? warnings : undefined, claim: claim ?? undefined, collide: col?.stamp?.length ? col.stamp : undefined }) }));
+    const mem = {}, ev = withDwarf(o, info, staleMs, dw => record(o.state, { kind: 'run', ev: 'start', by: 'launcher', data: drop({ ...startFields(o, info), base: startBase(o), ...facts, ...dw, launcher: launcherOf(), log, final, session_id, ...runTail(o), ctx_marks, warnings: warnings.length ? warnings : undefined, claim: claim ?? undefined, collide: col?.stamp?.length ? col.stamp : undefined }) }), mem);
     const run = ev.id;
+    o = withMemory(o, mem.block, !!ad.appendsSystem, () => o.promptText ?? runPrompt(o));   // the dwarf's memory: the headless line, else the prompt's head
     lock.refresh({ run });
     fs.mkdirSync(path.join(o.state, 'hb'), { recursive: true });
     fs.mkdirSync(path.join(o.state, 'logs'), { recursive: true });

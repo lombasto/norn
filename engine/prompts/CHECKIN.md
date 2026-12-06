@@ -59,6 +59,13 @@ Controller hand-off: start no new step past ~270k; hand off at ~300k; never past
 - crash / no-result / lost with end `dirty` files or `external_term` (NORN-WATCH S5): never start the stage over. Resume brief =
   the same brief + "resume from the worktree's uncommitted state", started with `--resume-of <the ended run>` (the worker reads
   `git status` / `git diff` first and keeps what is there). A run that left `reap_error` or a `norn doctor` stray line: name it in the ledger.
+- The run's dwarf lessons (DWARVES 1.4): `META dwarf lesson list --pending --run RUN-n` lists the lessons it proposed for its own
+  memory. Rule each one; no run reads a lesson until it is ruled:
+  - accept when it is concrete, checkable and not already in the project's docs: `META dwarf lesson accept <dwarf>#<n> --why W`;
+  - promote when it is a fact about the project, not about this dwarf: `META dwarf lesson promote <dwarf>#<n> --doc <repo path> --why W`
+    (it asks the owner "add this line to <doc>"; the lesson leaves the memory once the line is in that doc on main);
+  - reject otherwise, with the why: `META dwarf lesson reject <dwarf>#<n> --why W`.
+  Each ruling prints its DEC id: cite it in the review's --refs. The owner can override any ruling on the dwarf's Memory view.
 - Then: `META runs review RUN-n --refs <DEC/Q/RUN ids>`.
 
 ## 2b. Records

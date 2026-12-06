@@ -226,3 +226,14 @@ test('CHECKIN.md 2i reads the start order from norn road next, not norn road lis
   assert.match(s, /`META road next`/);
   assert.doesNotMatch(s, /road list/);
 });
+
+// DWARVES S5 (1.4 Review): the review a check-in writes per run also rules each lesson the run proposed for its dwarf's memory - accept /
+// promote (with the doc) / reject, each with its why and its DEC cited in the review - before any run reads it
+test('CHECKIN.md 2 rules each pending dwarf lesson of the run: accept / promote --doc / reject, each with --why, the DEC in --refs', () => {
+  const md = fs.readFileSync(new URL('../engine/prompts/CHECKIN.md', import.meta.url), 'utf8'), s = md.slice(md.indexOf('## 2. '), md.indexOf('\n## 2b.'));
+  assert.match(s, /`META dwarf lesson list --pending --run RUN-n`/);
+  for (const v of ['accept', 'reject']) assert.match(s, new RegExp(`\`META dwarf lesson ${v} <dwarf>#<n> --why W\``), v);
+  assert.match(s, /`META dwarf lesson promote <dwarf>#<n> --doc <repo path> --why W`/);
+  assert.ok(s.indexOf('dwarf lesson list') < s.indexOf('META runs review RUN-n'), 'ruled before the run is marked reviewed');
+  assert.match(s, /--refs/);
+});

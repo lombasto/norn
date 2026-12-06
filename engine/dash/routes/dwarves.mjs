@@ -1,11 +1,14 @@
 // The Dwarves page's routes (DWARVES S4, 3.1-3.2; a W9 module): GET /api/dwarves - the crew (machine-wide: crew.mjs's store) with
 // each dwarf's working / free, G, AVG and $ for 7 days, the box scores (runstats.mjs over every project's ended worker runs: one row per
 // dwarf and one per config, each + stat with its words and gate), the retired hall, and with &dwarf=<id> its dossier (the config of its
-// last run, the 4 numbers, Career: places and runs newest first, capped by &limit). The GET reads every project (a career spans them).
-// POST /api/dwarves/act { project, id, do: pin | unpin | retire | recall | reroll | pick | back, lane?, why?, pick? } and POST
-// /api/dwarves/undo { project, dec }: crew.mjs crewActAsync - the crew events and a DEC by the dashboard on that project's records.
+// last run, the 4 numbers, Career: places and runs newest first, capped by &limit; S5 Memory: its lessons with where / from / by / at, the
+// history counts, the snapshot Restore brings back). The GET reads every project (a career spans them).
+// POST /api/dwarves/act { project, id, do: pin | unpin | retire | recall | reroll | pick | back | fork | reset | restore | accept | reject |
+// promote | drop | lesson-restore, lane?, why?, pick?, n? (a lesson), doc? (promote) } and POST /api/dwarves/undo { project, dec }:
+// crew.mjs crewActAsync - the crew events and a DEC by the dashboard on that project's records.
 // server.mjs loads it with every module of the folder. It imports neither server.mjs nor another route module.
 import { crewState, crewActAsync, projectOf, CrewError, LOOK_LAYERS } from '../../lib/crew.mjs';
+import { loadedLessons, openSnapshot, lessonRef, MEMORY_CAP } from '../../lib/lessons.mjs';
 import { readEventsAsync, crewFile } from '../../lib/records.mjs';
 import { runRows, groupStats, statWords, STATS } from '../../lib/runstats.mjs';
 import { refusals, refusalsFile } from '../../lib/scope.mjs';
@@ -13,6 +16,13 @@ import { prime } from '../../lib/fsnap.mjs';
 import { SUB_CAP } from '../subviews.mjs';
 
 const WEEK = 7 * 86400e3, LOOK_WAYS = ['reroll', 'pick', 'back'];
+// a lesson button's do -> its ruling (lessons.mjs LESSON_VERBS; 'restore' alone is the memory's snapshot)
+const LESSON_DO = { accept: 'accept', reject: 'reject', promote: 'promote', drop: 'drop', 'lesson-restore': 'restore' };
+// the Memory sub-view's data: the lessons a person rules or restores (rejected, dropped and landed ones are counts), the counts, the snapshot
+const SHOWN = ['pending', 'accepted', 'promoted', 'archived'];
+const memoryView = d => { const m = d.memory, snap = openSnapshot(m);
+  return { lessons: m.lessons.filter(l => SHOWN.includes(l.state)).map(l => ({ n: l.n, ref: lessonRef(d.id, l.n), text: l.text, where: l.where, from: l.from, of: l.of, by: l.by, at: l.at, state: l.state, why: l.why, doc: l.doc })),
+    counts: m.counts, loaded: loadedLessons(m).length, cap: MEMORY_CAP, snapshot: snap ? { at: snap.at, n: snap.ns.length } : null }; };
 const sum = (xs, f) => xs.reduce((a, x) => a + f(x), 0);
 // a + stat as the page shows it: the index, its range and verdict, whether the gate lets it show, and its words (statWords: the CLI's)
 const slimStat = x => ({ index: x.index, range: x.range, verdict: x.verdict, shown: x.shown, runs: x.runs, ...(x.too_few ? { too_few: x.too_few } : {}), words: statWords(x) });
@@ -54,7 +64,7 @@ export default cx => {
     const dossier = want ? (() => { const d = st.dwarves[want], mine = mineOf(want), r0 = mine[0], own = dwarfRows.find(g => g.id === want) ?? null;
       const places = new Map(); for (const r of mine) { const k = `${r.project}\u0000${r.lane}`; places.set(k, (places.get(k) || 0) + 1); }
       const best = own ? Object.entries(own.stats).filter(([, x]) => x.shown).sort(([, a], [, b]) => b.runs - a.runs)[0] : null;
-      return { ...card(d), prev_look: !!d.prev_look, lanes, layers: LOOK_LAYERS, config: r0 ? { role: r0.role, model: r0.model, effort: r0.effort } : null,
+      return { ...card(d), prev_look: !!d.prev_look, of: d.of ? { id: d.of, name: st.dwarves[d.of]?.name ?? d.of } : null, memory: memoryView(d), lanes, layers: LOOK_LAYERS, config: r0 ? { role: r0.role, model: r0.model, effort: r0.effort } : null,
         numbers: { runs: mine.length, landed: mine.filter(r => r.landed).length, usd7: card(d).usd7, best: best ? { label: STATS.find(s => s.key === best[0]).label, index: Math.round(best[1].index), n: best[1].runs } : null },
         career: { places: [...places].map(([k, n]) => { const [project, lane] = k.split('\u0000'); return { project, lane, n }; }).sort((a, b) => b.n - a.n),
           rows: mine.slice(0, limit).map(r => ({ id: r.id, project: r.project, lane: r.lane, stage: r.stage, outcome: r.outcome, usd: r.usd, landed: r.landed, at: r.at })), n: mine.length },
@@ -64,9 +74,10 @@ export default cx => {
   // an act through the crew store; its DEC on the asking project's records (cx.rec: the dashboard's writer)
   const crewDo = (p, req) => crewActAsync(p.state, { ...req, by: 'dashboard' }, { rec: ev => cx.rec(p, ev) }).catch(e => { if (e instanceof CrewError) throw fail(409, e.message); throw e; });
   async function act(data) {
-    const p = cx.projectOf(data), how = String(data.do ?? ''), look = LOOK_WAYS.includes(how);
-    const req = { act: look ? 'look' : how, id: String(data.id ?? ''), lane: data.lane ? String(data.lane) : undefined, why: data.why ? String(data.why).slice(0, 600) : undefined,
-      how: look ? { [how]: how === 'pick' ? String(data.pick ?? '') : true } : undefined };
+    const p = cx.projectOf(data), how = String(data.do ?? ''), look = LOOK_WAYS.includes(how), verb = Object.hasOwn(LESSON_DO, how) ? LESSON_DO[how] : null;
+    const req = { act: look ? 'look' : verb ? 'lesson' : how, id: String(data.id ?? ''), lane: data.lane ? String(data.lane) : undefined, why: data.why ? String(data.why).slice(0, 600) : undefined,
+      how: look ? { [how]: how === 'pick' ? String(data.pick ?? '') : true } : undefined,
+      lesson: verb ? { verb, n: Number(data.n), why: data.why ? String(data.why).slice(0, 600) : undefined, doc: data.doc ? String(data.doc).slice(0, 400) : undefined } : undefined };
     if (req.act === 'pin' && !(await gather()).lanes.includes(req.lane)) throw fail(409, `no open lane ${JSON.stringify(req.lane ?? '')} in this machine's projects`);
     return crewDo(p, req);
   }
