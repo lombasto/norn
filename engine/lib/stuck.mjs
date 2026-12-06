@@ -32,9 +32,13 @@ const isRound = r => !isMergeRun(r.data) && r.data?.role !== 'helper' && String(
  * count nor break. Each threshold fires once per episode (an episode ends at a merge) and stays fired until that merge.
  * DEC-a-808: time alone never makes an item stuck - days_without_merge fires at t only while the episode is alive (a round of it
  * started less than d days before t); one old round and nothing since is idle (roadmap D4), not stuck.
+ * DEC-b-354 (S3a F4): a round that ended done with no commit (a plan, a review of a plan: it can never merge) is no round of an episode
+ * that has no stopped, lost or killed round; with one, every round counts as before. Read over the episode's known rounds, as the replay is.
  */
 export function stuckTimeline(runs, merges, pol, now = Date.now()) {
-  const rounds = runs.filter(isRound);
+  const all = runs.filter(isRound), ms0 = merges.filter(Boolean), epOf = r => ms0.filter(t => t <= startOf(r)).length;
+  const rough = new Set(all.filter(r => r.end?.outcome === 'stopped' || ['lost', 'killed'].includes(r.state)).map(epOf));
+  const rounds = all.filter(r => !(r.state === 'exited' && r.end?.outcome === 'done' && headMoved(r) === false) || rough.has(epOf(r)));
   const evs = [...merges.filter(Boolean).map(t => ({ t, k: 0 })), ...rounds.flatMap(r => [{ t: startOf(r), k: 1, r }, ...(endOf(r) ? [{ t: endOf(r), k: 2, r }] : [])])]
     .filter(e => e.t).sort((a, b) => a.t - b.t || a.k - b.k);
   const fires = [];
