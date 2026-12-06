@@ -52,12 +52,13 @@ Controller hand-off: start no new step past ~270k; hand off at ~300k; never past
       - worker-gil: UI stalls 2.4 s -> ~0.5 s on the real files
       - long-run-ui: stalls 0.6-1.9 s per open, synthetic sizes only
       Briefs: `notes/perf-audit/`
-- handoff: the next stage is the hand-off's "exact next step" (end.handoff; resume brief = the same brief + "resume from <end.handoff>").
+- handoff: the next stage is the hand-off's "exact next step" (end.handoff; resume brief = the same brief + "resume from <end.handoff>",
+  started with `--resume-of <the ended run>`).
   The supervisor auto-resumes a clean HANDOFF itself up to the project's auto_resume_max; a HANDOFF listed here was refused or
   reached the max (its run history has the `resume` verdict).
 - crash / no-result / lost with end `dirty` files or `external_term` (NORN-WATCH S5): never start the stage over. Resume brief =
-  the same brief + "resume from the worktree's uncommitted state" (the worker reads `git status` / `git diff` first and keeps
-  what is there). A run that left `reap_error` or a `norn doctor` stray line: name it in the ledger.
+  the same brief + "resume from the worktree's uncommitted state", started with `--resume-of <the ended run>` (the worker reads
+  `git status` / `git diff` first and keeps what is there). A run that left `reap_error` or a `norn doctor` stray line: name it in the ledger.
 - Then: `META runs review RUN-n --refs <DEC/Q/RUN ids>`.
 
 ## 2b. Records

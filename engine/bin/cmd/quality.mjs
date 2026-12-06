@@ -1,4 +1,4 @@
-// `norn instructions|audit|critique|fix|guard|models|context|size|cv|usage|tokens|speed` command handlers.
+// `norn instructions|audit|critique|fix|guard|models|context|size|cv|usage|runstats|tokens|speed` command handlers.
 import fs from 'node:fs';
 import path from 'node:path';
 import { record, loadState, RecordError, RUN_ID_RE } from '../../lib/records.mjs';
@@ -30,6 +30,9 @@ import { idleReport, formatIdle, findSession, CAP } from '../../lib/idlegaps.mjs
 import { threadFile } from '../../lib/chatact.mjs';
 import { speedReport, formatSpeed } from '../../lib/speed.mjs';
 import { fail } from '../../lib/clierr.mjs';
+import { runStats, formatRunStats, RS_BY } from '../../lib/runstats.mjs';
+import { refusals } from '../../lib/scope.mjs';
+import { loadDeliverables } from '../../lib/deliverables.mjs';
 import { shapeUsage, readJsonFile, where, machineOf, projectsDirOf, spendSources, cvOf, readPrice, handoffOf } from './shared.mjs';
 import { runSpec } from './run.mjs';
 
@@ -274,6 +277,48 @@ function idleCmd(flags, env, out, err) {
 }
 
 // ---------- code-tokens S6: norn tokens check - the counter against the counts in the runs' transcripts (a report: exit 0, writes nothing) ----------
+// ---------- DWARVES S2: norn runstats - per ended worker run its box-score facts, per group the 2.4 index (runstats.mjs) ----------
+export const RUNSTATS_USAGE = 'usage: norn runstats [--json] [--project P | --state D] [--since YYYY-MM-DD | Nd] [--by lane|config|dwarf] [--machine F]    (read-only: one row per ended worker run, one index row per group (default dwarf) against the crew\'s runs like its own; a field a run lacks reads "not recorded", never 0; no --project / --state = every project in machine.json)';
+const RUNSTATS_FLAGS = ['json!', 'project', 'state', 'since', 'by', 'machine'];
+// --since YYYY-MM-DD | Nd -> ms (none = every run)
+function sinceOf(v) {
+  if (v === undefined) return 0;
+  const d = /^(\d+)d$/.exec(v), ms = d ? Date.now() - Number(d[1]) * 86400e3 : /^\d{4}-\d{2}-\d{2}/.test(v) ? Date.parse(v) : NaN;
+  if (!Number.isFinite(ms)) throw new RunError(`--since must be YYYY-MM-DD or Nd, e.g. 30d (got ${v})`);
+  return ms;
+}
+export function runstatsCmd(argv, env, out, err) {
+  try {
+    const flags = {};
+    for (let i = 0; i < argv.length; i++) {
+      const a = argv[i], s = a.startsWith('--') && RUNSTATS_FLAGS.find(x => x.replace(/!$/, '') === a.slice(2));
+      if (!s) throw new RunError(`unexpected ${a}`);
+      if (s.endsWith('!')) { flags[s.slice(0, -1)] = true; continue; }
+      if (i + 1 >= argv.length) throw new RunError(`${a} needs a value`);
+      flags[s] = argv[++i];
+    }
+    const by = flags.by ?? 'dwarf';
+    if (!RS_BY.includes(by)) throw new RunError(`--by must be ${RS_BY.join(' | ')} (got ${flags.by})`);
+    const since = sinceOf(flags.since);
+    const m = machineOf(flags, env);
+    const targets = flags.project || flags.state || !m.machine?.projects?.length ? [where(flags, env)]
+      : m.machine.projects.map(p => { const project = loadProject(p.config, { meta: m.root }); return { project, state: project.state }; });
+    const src = { runs: [], refusals: [], questions: [], merged: [] };
+    for (const { project, state } of targets) {
+      const name = project?.name ?? path.basename(path.resolve(state));
+      for (const i of Object.values(loadState(state).items)) if (i.kind === 'run' || i.kind === 'question') src[i.kind === 'run' ? 'runs' : 'questions'].push({ ...i, project: name });
+      for (const r of refusals(state)) src.refusals.push({ ...r, project: name });
+      for (const d of Object.values(loadDeliverables(state))) if (d.merged && d.data.run) src.merged.push({ project: name, run: d.data.run });
+    }
+    const v = runStats(src, { by, since });
+    out(flags.json ? JSON.stringify(v, null, 1) : formatRunStats(v));
+    return 0;
+  } catch (e) {
+    if (e instanceof RunError || e instanceof ConfigError) return fail(err, e.message, RUNSTATS_USAGE);
+    throw e;
+  }
+}
+
 const TOKENS_USAGE = 'usage: norn tokens check [--project P | --state D] [--days N] [--json] [--machine F] [--now UTC]    (read-only; default the last 14 days)';
 
 const pctS = v => (v === null ? '-' : (v * 100).toFixed(1) + ' %'), pctT = v => (v === null ? '-' : (v >= 0 ? '+' : '') + (v * 100).toFixed(1) + ' %');
@@ -637,6 +682,7 @@ export const COMMANDS = {
   audit: { run: auditCmd, usage: AUDIT_USAGE },
   fix: { run: fixCmd },
   usage: { run: usageCmd, usage: USAGE_USAGE, help: [['Plan and land work', 110, 'norn usage                        where the week\'s tokens went: per lane + stage, top 5 spenders (--sources: what fills the contexts, the files read most)\n                                   (--idle: what idle gaps cost a session\'s prompt cache, the replay of a capped keep-warm ping)']] },
+  runstats: { run: runstatsCmd, usage: RUNSTATS_USAGE, help: [['Plan and land work', 115, 'norn runstats                     the box score: per ended worker run its facts, per lane / config / dwarf an index against the crew']] },
   tokens: { run: tokensCmd, help: [['Plan and land work', 120, 'norn tokens check                 the token counter\'s error per model against the runs\' own counts; whether its weights hold']] },
   speed: { run: speedCmd, help: [['Plan and land work', 140, 'norn speed                        worker speed: tok/s, model / tools / tests / idle per ended run, by workers running (the cap\'s data)']] },
   guard: { run: guardCmd, usage: GUARD_USAGE, help: [['Plan and land work', 130, 'norn guard                        the usage guard: live runs vs their peers, open alarms (watch / rule / sources)']] },

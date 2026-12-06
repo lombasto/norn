@@ -19,7 +19,8 @@ import { writeQueueView, sleepMs } from './views.mjs';
 import { noteFillWhy } from './mqwhy.mjs';
 import { spawnOutside } from './jobguard.mjs';
 import { killTree, killTreeAsync } from './killtree.mjs';
-import { projectStates } from './runfacts.mjs';
+import { projectStates, briefStats, scopeFiles, redoOf } from './runfacts.mjs';
+import { parseReady } from './ready.mjs';
 import { usageRefusal, onAccount, isMergeStage, isLandingStage, isPrFix, fixesMain } from './usageguard.mjs';
 import { fixFacts } from './prcache.mjs';
 import { authRefusal, probeAuth, matchExcerpt } from './authguard.mjs';
@@ -688,6 +689,21 @@ export function notesWarnings(o) {
 // run-closure S1: the commit a run starts from (its worktree's HEAD, read from the files: no git process); its own commits are
 // base..end.head. Only the start record has it (a queue record's HEAD is not the start's). No worktree or no git: absent.
 const startBase = o => (o.worktree && headOf(o.worktree)?.sha) || undefined;
+// DWARVES S2 R3 / R9: a worker run's brief size, the tracked files its Scope holds at start (one `git ls-files`, 5 s) and the done run
+// it redoes (none on a resume). A brief or a git that does not read leaves its field out: never the launch
+function boxFacts(o, info) {
+  const out = {};
+  if (!takesDwarf({ ...o, kind: o.kind || info.kind })) return out;
+  let text = null;
+  try { text = fs.readFileSync(o.brief, 'utf8'); } catch { /* no brief_stats */ }
+  if (text !== null) {
+    const r = spawnSync(o.git || 'git', ['ls-files', '-z'], { cwd: o.worktree, encoding: 'utf8', timeout: 5000, windowsHide: true, maxBuffer: 64 << 20 });
+    const files = r.status === 0 && !r.error ? r.stdout.split('\0').filter(Boolean) : null;
+    out.brief_stats = { ...briefStats(text), ...(files ? { scope_files: scopeFiles(parseReady(text).scope, files) } : {}) };
+  }
+  if (!o.resumeOf) { try { out.redo_of = redoOf(runsOf(o.state), { lane: o.lane, stage: o.stage }) ?? undefined; } catch { /* runs.jsonl unread: no redo_of */ } }
+  return out;
+}
 // the RUN start fields of spec o (a queue record keeps the same fields)
 // outside-kills S1 (DEC-a-928): the start record names the process that started the supervisor - its pid, its verb (norn's subcommand,
 // else its script: supervisor / tick) and parent run; a detached `norn fill` adds the command that asked for it (its own --for verb:pid).
@@ -1002,7 +1018,8 @@ function spawnTrackedRun(o, info, claim, col, hbMs, staleMs) {
     const resumes = o.resumes || 0;
     const warnings = [...notesWarnings(o), ...floorNotice(o), ...offerNotice(o), ...limitNotice(o), ...fableNotice(o), ...(o.dod?.mode === 'warn' && !o.dod.ok && !o.resumeOf ? [o.dod.why] : [])];
     const ctx_marks = ad.hasCtxMarks ? { ...ctxLimits(specPolicy({ ctx_from: policySource(o) }), ctxRole(o)), src: 'role' } : undefined;
-    const ev = withDwarf(o, info, staleMs, dw => record(o.state, { kind: 'run', ev: 'start', by: 'launcher', data: drop({ ...startFields(o, info), base: startBase(o), ...dw, launcher: launcherOf(), log, final, session_id, ...runTail(o), ctx_marks, warnings: warnings.length ? warnings : undefined, claim: claim ?? undefined, collide: col?.stamp?.length ? col.stamp : undefined }) }));
+    const facts = boxFacts(o, info);
+    const ev = withDwarf(o, info, staleMs, dw => record(o.state, { kind: 'run', ev: 'start', by: 'launcher', data: drop({ ...startFields(o, info), base: startBase(o), ...facts, ...dw, launcher: launcherOf(), log, final, session_id, ...runTail(o), ctx_marks, warnings: warnings.length ? warnings : undefined, claim: claim ?? undefined, collide: col?.stamp?.length ? col.stamp : undefined }) }));
     const run = ev.id;
     lock.refresh({ run });
     fs.mkdirSync(path.join(o.state, 'hb'), { recursive: true });

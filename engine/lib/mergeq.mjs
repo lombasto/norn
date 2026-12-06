@@ -6,7 +6,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { fold, readEvents, recordsFile } from './records.mjs';
+import { fold, readEvents, recordsFile, noteRed } from './records.mjs';
 import { deliverablesView, rehearsalWord, verdictHold, verdictRow, loadDeliverables, afterHold } from './deliverables.mjs';
 import { fwd } from './dlvmerge.mjs';
 import { spawn } from 'node:child_process';
@@ -564,6 +564,8 @@ async function mergeqPass({ stateDir, project = {}, locksDir, git = makeGit(), n
         m2.red = { ...m2.red, [res.culprit.id]: res.culprit.sha };
         out.fix = fixAsk(stateDir, rec, res, { cfg, git });
         rec.culprit = { id: res.culprit.id, branch: res.culprit.branch, sha: res.culprit.sha, fix: out.fix.brief };
+        // DWARVES S2 R7: the pinned red is the culprit's run's (the batch file keeps it too: a record that fails loses only the run's count)
+        try { noteRed(stateDir, res.culprit.run, { dlv: res.culprit.id, gate: rec.gate, sha: res.culprit.sha }); } catch { /* the batch record holds the culprit */ }
       }
       writeJ(mqStateFile(stateDir), m2);
       // DEC-99: a lane held while the batch gated (records read again, now) is the holder's - the prefix that lands ends before its member

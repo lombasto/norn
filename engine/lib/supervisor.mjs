@@ -14,7 +14,7 @@ import { providerEnv, limitPatterns, authPatterns, executorInfo } from './execut
 import { classifyAuth, markAuthDown, AUTH_REQUEUE_MAX, AUTH_RESUME_PROMPT } from './authguard.mjs';
 import { ADAPTERS, capsOf } from './harness/index.mjs';
 import { nudgeDue, nudgePrompt, NUDGE_AFTER_MIN, mailWaiting, raiseFlag, clearFlag } from './mail.mjs';
-import { buildCommand, hbPath, hbWriter, refreshLock, releaseLock, startRun, stopOrphans, RunRefused, classifyLimit, queueRun, fillAll, fillWords, autoResumeRefusal, resumeSpec, sweepLost, recordEnd, endFilePath } from './runs.mjs';
+import { buildCommand, hbPath, hbWriter, refreshLock, releaseLock, startRun, stopOrphans, RunRefused, classifyLimit, queueRun, fillAll, fillWords, autoResumeRefusal, resumeSpec, sweepLost, recordEnd, endFilePath, takesDwarf } from './runs.mjs';
 import { killTree } from './killtree.mjs';
 import { resolveShim } from './paths.mjs';
 import { onRunDone } from './deliverables.mjs';
@@ -36,7 +36,8 @@ import { testOwner, ownerGoneWhy, OWNER_PROBE_MS } from './derelict.mjs';
 import { doneCheck, dodPrompt, testLine } from './dod.mjs';
 import { cacheDirOf } from './testcache.mjs';
 import { critiqueOn, findingsCount } from './critique.mjs';
-import { hostWrite, fixOff, revertedAt } from './slop/host.mjs';
+import { hostWrite, fixOff, revertedAt, slopChecks } from './slop/host.mjs';
+import { shortstat, slopCounts } from './runfacts.mjs';
 import { removeMergeWorktree } from './mergewt.mjs';
 import { pauseOf } from './pause.mjs';
 import { readPause, holdsStarts } from './pausemode.mjs';
@@ -59,6 +60,8 @@ timeProcess({ kind: 'supervisor', cmd: 'supervisor', counted: countProcess({ kin
 // the branch the run end's slop check read; its autofix (S1c) { from, to, fixed, subject, branch, check (the unfixed head's stored
 // check), open (its open findings) } | null
 let slopBranch = null, slopFix = null;
+// DWARVES S2 R5: the last end check slopEnd read ({ branch, check }) - the run's own slop counts come from it
+let slopLast = null;
 // gap #3: this run's own result directory (`norn done` writes result.json [+ HANDOFF.md] there; META_RESULT_DIR / META_RESULT)
 const RESULT_DIR = resultDir(path.resolve(state), run), RESULT = resultPath(path.resolve(state), run);
 const fwdPath = p => String(p).split(path.sep).join('/');
@@ -319,6 +322,7 @@ function buildEndData(code, signal, error, cls) {
   if (cutoff && outcome === NO_RESULT) data.why = 'stopped waiting on a background subagent (the headless 10 min ceiling)';
   if ((code === 143 || signal === 'SIGTERM') && !killedByMeta()) data.external_term = true;
   if (spec.worktree && spec.role !== 'helper') Object.assign(data, gitEvidence(spec.worktree));
+  if (spec.worktree && takesDwarf(spec)) data.diff = runDiff(spec.worktree);
   const reapRc = { state, killer: `${run} supervisor ${process.pid}`, reason: `reap: ${run} ended` };
   const reap = job ? reapJob(job, process.pid, reapRc) : guard && process.platform !== 'win32' && childPid ? reapGroup(childPid, reapRc) : null;
   if (reap?.error) data.reap_error = reap.error;
@@ -337,6 +341,7 @@ async function runEndChecks(data, outcome) {
     const r = graphRead() ? await rustReady(rustParts({ code: true })) : { ok: true };
     if (r.ok) slopOpen = slopEnd();
     else { try { const p = couldNotCheck(spec.worktree, r.why); if (p) hostWrite(state, { ...p, lane: spec.lane, run }); } catch (e) { logLine(`slop: the could-not-check hold was not stored: ${e.message.split('\n')[0]}`); } }
+    if (slopLast && takesDwarf(spec)) data.slop = runSlop(slopLast);
   }
   if (slopFix) data.autofix = { from: slopFix.from, to: slopFix.to, subject: slopFix.subject };
   if (data.transcript && cmd?.parse === 'claude') {
@@ -349,7 +354,7 @@ async function runEndChecks(data, outcome) {
     };
     data.dod = await dodHere();
     const was = !data.dod.ok && slopFix ? await unfixEnd(dodHere) : null;
-    if (was) { data.dod = was; slopOpen = slopFix.open; data.autofix.reverted = true; }
+    if (was) { data.dod = was; slopOpen = slopFix.open; data.autofix.reverted = true; if (data.slop) data.slop = runSlop(slopFix); }   // the unfixed head's check counts again
     logLine(`dod: Done ${data.dod.ok ? 'green' : 'RED: ' + data.dod.why}${data.dod.tests.length ? ' (' + data.dod.tests.map(testLine).join('; ') + ')' : ''}`);
     if (!data.dod.ok) { outcome = 'stopped'; data.outcome = 'stopped'; data.why = `Done check failed: ${data.dod.why}`; }
   }
@@ -477,6 +482,22 @@ function gitEvidence(wt) {
   } catch { return {}; }
 }
 
+// DWARVES S2: this run's start record (its base, its start time); a record that does not read = none
+const startRec = () => { try { return loadState(state).items[run] ?? null; } catch { return null; /* runs.jsonl unread: the end goes on without diff / slop */ } };
+// R4: the run's own diff, `git diff --shortstat <base>..HEAD` (5 s) -> { files, added, removed }; no base, or git failed = null
+function runDiff(wt) {
+  const base = startRec()?.data.base;
+  if (!base) return null;
+  const r = spawnSync(spec.git || 'git', ['diff', '--shortstat', `${base}..HEAD`], { cwd: wt, encoding: 'utf8', timeout: 5000, windowsHide: true });
+  return r.status === 0 && !r.error ? shortstat(r.stdout) : null;
+}
+// R5: the slop the run itself added - the end check's findings less those of the branch's last check written before this run started
+function runSlop(c) {
+  const at = startRec()?.created;
+  const prev = at ? slopChecks(state).filter(x => x.branch === c.branch && x.at < at).at(-1) : null;
+  return slopCounts(c.check.findings, (prev?.findings ?? []).map(x => x.fp));
+}
+
 // a usage-limit exit runs again, same spec: a read reset is held by the limit gate (limitgate.mjs: open at the reset + 2 min, or at
 // once on a limit-<family> decision - DEC-337: a not_before clock could not follow the owner's early reset); an unread reset closes
 // nothing, so it waits 60 min
@@ -593,6 +614,7 @@ function slopEnd() {
   const c = check();
   if (!c) return [];
   slopBranch = c.branch;
+  slopLast = c;
   // SloppaChoppa 2 S1c (SPEC 3.5, Q3 yes): what the rules' fix lists cover is fixed by code and committed on the lane branch (nothing
   // pushed), the new head checked; only the rest goes to the resume. Not again at a head whose fix was reverted (a resume's end).
   if (!c.open.length || revertedAt(state, c.branch, c.check.head)) return c.open;
@@ -603,7 +625,9 @@ function slopEnd() {
   slopFix = { ...f, branch: c.branch, check: c.check, open: c.open };
   hostWrite(state, { type: 'outcome', branch: c.branch, lane: spec.lane, run, head: f.from, fix: f.to, action: 'autofix', findings: f.fixed });
   logLine(`slop: ${f.subject}: ${f.to.slice(0, 7)} on ${f.from.slice(0, 7)}`);
-  return check()?.open ?? [];
+  const c2 = check();
+  if (c2) slopLast = c2;
+  return c2?.open ?? [];
 }
 // SPEC 3.5 safety: the Done check is red on the fixed head -> it runs on the unfixed one; green there means the fix broke it: the branch
 // goes back to the unfixed head (reset --keep: the run's other uncommitted files stay), the unfixed head's check holds again and its
