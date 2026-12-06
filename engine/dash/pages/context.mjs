@@ -8,6 +8,7 @@ import { bars, stack, nornChart } from '../widgets.mjs';
 import { SUB_CAP, subviewPage, subMore } from '../subviews.mjs';
 import { CONTEXT_SUBS, contextNumbers, standingRows, perDay, worstFiles, measuredRows, pctOf, switchDrops } from '../insparts.mjs';
 import { SEV_CHIP, auditCard, enforceCard } from '../cards.mjs';
+import { pageProse, proseLine } from '../prose.mjs';
 
 // META-INSTRUCTIONS R1: every file that steers the agents - load class, ~size, what it cost today, drift, read-only hints; a row
 // opens the file rendered.
@@ -31,7 +32,7 @@ const insMore = (shown, n, where) => (n > shown ? `<p class="small mute" style="
 export function context(d, ctx) {
   const now = ctx.now ?? Date.now();
   if (d.pending || (d.error && !d.at)) return `${insRefreshing(d, now)}`;
-  if (d.sub === 'checks') return `${insRefreshing(d, now)}${ctxChecks(d)}`;
+  if (d.sub === 'checks') return `${insRefreshing(d, now)}${ctxChecks(d, pageProse(ctx))}`;
   const none = w => `<p class="small mute">${esc(w)}</p>`;
   const body = d.sub === 'file' ? ctxFile(d, now) : d.sub === 'growth' ? insTrend(d.measured) || none('no measured session in the last 30 days')
     : d.sub === 'checkins' ? insCheckins(d.checkins) || none('no check-in recorded yet') : `${insLoads(d)}${ctxRoles(d)}${ctxUnused(d)}`;
@@ -118,13 +119,14 @@ function ctxRoles(d) {
    ${m?.method ? `<div class="small mute" style="padding:6px 12px;overflow-wrap:anywhere">${esc(m.method)}</div>` : ''}</div>`;
 }
 // the checks page (one link from Context, not a sub-view): every check the Instructions tab showed, until the Slop slice moves them
-function ctxChecks(d) {
+// px: the page's prose keys - a finding's why and fix, an audit card's why go through the inline renderer (readable-text S6)
+function ctxChecks(d, px) {
   const wait = k => d.parts_loading && (k === 'rules' ? d.rules === undefined : k === 'files' ? d.rows === undefined : d[k] === undefined);
   return `<div class="small" id="ctx-checks-head"><button class="lnk" data-act="sub" data-sub="role">‹ Context</button> · <b>The checks</b> <span class="mute">of the files a session loads; tap a file to read it in Docs</span> · the lint's hints and the tightening candidates are rows in <button class="lnk" data-go="slop" data-gosub="fix">Slop › To fix</button></div>
    ${insManaged(d.managed)}
-   ${wait('findings') ? insWait('findings') : insFindings(d)}
+   ${wait('findings') ? insWait('findings') : insFindings(d, px)}
    ${wait('rules') ? insWait('rules') : insRepeats(d.rules)}
-   ${insAudits(d.audits)}
+   ${insAudits(d.audits, px)}
    ${insMemory(d.memory_map)}
 `;
 }
@@ -134,7 +136,7 @@ function insRuleChips(c) {
   return ` ${chip('idle', `${c.total} rule${c.total > 1 ? 's' : ''}`)}${c.prose ? ` ${chip('warn', `${c.prose} prose only`)}` : ''}${c.repeated ? ` ${chip('bad', `${c.repeated} repeated`)}` : ''}${c.enforced ? ` ${chip('ok', `${c.enforced} enforced`)}` : ''}`;
 }
 const AUD_OUT = { done: 'ok', crash: 'bad', stopped: 'warn', limit: 'warn', auth: 'warn' };
-function insAudits(a) {
+function insAudits(a, px) {
   if (!a) return '';
   const runs = a.runs.map(r => `<tr><td class="id">${esc(r.id)}</td><td class="small">${esc(String(r.created).slice(0, 16).replace('T', ' '))}</td><td>${chip(r.state === 'running' ? 'run' : AUD_OUT[r.outcome] ?? 'idle', r.state === 'running' ? 'running' : r.outcome ?? r.state)}</td>
     <td class="num">${int(r.accepted + r.declined + r.open)}</td><td class="num">${int(r.accepted)}</td><td class="num">${int(r.declined)}</td><td class="num">${int(r.open)}</td>
@@ -143,7 +145,7 @@ function insAudits(a) {
   return `<div class="tablecard" id="ins-audits"><h3>Audits <span class="mute small">the vendor prompt audit (/doctor prompt-audit), read-only · one card per proposed hunk · ${esc(a.rule.why)}</span></h3>
    <div style="padding:0 12px"><div class="small"><b>Triggers now</b> ${a.triggers.length ? `<span class="mute">(${a.rule.mode === 'auto' ? 'they may start an audit' : 'manual: start it with'} <span class="mono">${esc(a.command)}</span>)</span>` : '<span class="mute">none: no event calls for an audit</span>'}</div>${trig ? `<ul class="small" id="ins-audit-triggers">${trig}</ul>` : ''}</div>
    <div class="inswrap"><table class="instab" id="ins-audit-runs"><thead><tr><th>run</th><th>started</th><th>outcome</th><th>hunks</th><th>accepted</th><th>declined</th><th>open</th><th>watch after apply</th></tr></thead><tbody>${runs || '<tr><td colspan="8" class="mute">no audit has run yet</td></tr>'}</tbody></table></div>
-   ${a.cards.length ? `<ul>${a.cards.map(c => auditCard(c, null)).join('')}</ul>` : ''}</div>`;
+   ${a.cards.length ? `<ul>${a.cards.map(c => auditCard(c, null, px)).join('')}</ul>` : ''}</div>`;
 }
 // META-TEND P5 (REPORT 5.3 view 1) + owner list 2026-11-23 item 2: Context growth - the median standing context per session, one line
 // per role, 30 days, in a <norn-chart> (zoom, pan, the overview window; the window survives a repaint, widgets.mjs CHART_VIEWS)
@@ -172,7 +174,7 @@ function insManaged(m) {
   return `<div class="card" id="ins-managed"><b>Managed:</b> ${int(m.files)} files scanned · <b>${int(m.open)}</b> findings open ${sev} · ${int(m.fixed)} fixed since the last scan${m.since ? ` <span class="small mute">(${esc(String(m.since).slice(0, 16).replace('T', ' '))}Z)</span>` : ''} · memory loaded by ${esc(on.join(', ') || 'no role')}${off.length ? ` <span class="mute">(off: ${esc(off.join(', '))})</span>` : ''}
     <div class="small mute">Static checks 1-19 + 21-23 (free, no model call; check 20 comes with the audits). Read-only: a finding names the fix, nothing is edited.</div></div>`;
 }
-function insFindings(d) {
+function insFindings(d, px) {
   const fs2 = d.findings || [];
   if (!fs2.length) return '<div class="tablecard" id="ins-findings-card"><h3>Findings</h3><p class="mute" style="padding:0 12px">none</p></div>';
   const groups = new Map();
@@ -187,8 +189,8 @@ function insFindings(d) {
     for (const x of xs) { if (!byCheck.has(x.check)) byCheck.set(x.check, []); byCheck.get(x.check).push(x); }
     const rows = [...byCheck].map(([c, ys]) => {
       const top = SEVS.find(s => ys.some(y => y.severity === s)), fixes = [...new Set(ys.map(y => y.fix.action))];
-      return `<li><details class="insgroup"><summary>${chip(SEV_CHIP[top], top)} <b>${int(ys.length)}</b> × ${esc(ys[0].surface)} <span class="small mute">C${esc(c)} · L${esc(ys.map(y => at(y, p)).slice(0, 8).join(', '))}${ys.length > 8 ? ' …' : ''}</span>${fixes.length === 1 ? `<div class="small">fix: <i>${esc(fixes[0])}</i></div>` : ''}</summary>
-        <ul>${ys.map(y => `<li class="insfind">${chip(SEV_CHIP[y.severity], y.severity)} <span class="small mute">L${esc(at(y, p))}</span> ${esc(y.why)}${fixes.length > 1 ? `<div class="small">fix: <i>${esc(y.fix.action)}</i></div>` : ''}</li>`).join('')}</ul></details></li>`;
+      return `<li><details class="insgroup"><summary>${chip(SEV_CHIP[top], top)} <b>${int(ys.length)}</b> × ${esc(ys[0].surface)} <span class="small mute">C${esc(c)} · L${esc(ys.map(y => at(y, p)).slice(0, 8).join(', '))}${ys.length > 8 ? ' …' : ''}</span>${fixes.length === 1 ? `<div class="small">fix: <i>${proseLine(fixes[0], px)}</i></div>` : ''}</summary>
+        <ul>${ys.map(y => `<li class="insfind">${chip(SEV_CHIP[y.severity], y.severity)} <span class="small mute">L${esc(at(y, p))}</span> ${proseLine(y.why, px)}${fixes.length > 1 ? `<div class="small">fix: <i>${proseLine(y.fix.action, px)}</i></div>` : ''}</li>`).join('')}</ul></details></li>`;
     }).join('');
     return `<li class="insfile"><div>${id ? `<button class="lnk" data-ins="${esc(id)}">${esc(name)}</button>` : `<b>${esc(name)}</b>`} ${cnt} <span class="inspath mute">${esc(p)}</span></div><ul>${rows}</ul></li>`;
   }).join('');

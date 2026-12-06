@@ -6,6 +6,9 @@ import { advisory, placeOf } from '../engine/lib/advisory.mjs';
 import { guardRows, guardView, rankRows, GUARD_TYPES, openRefusals } from '../engine/lib/guardview.mjs';
 import { orcLine, bestAction } from '../engine/dash/norn/orc.mjs';
 import { stepHist, histTypes } from '../engine/lib/slophist.mjs';
+import { renderTab } from '../engine/dash/ui.mjs';
+import { fixResultCard } from '../engine/dash/pages/slop.mjs';
+import { auditCard } from '../engine/dash/cards.mjs';
 
 const adv = (o) => advisory({ source: 'test', fix: { tier: 'flag', kind: 'drafts', action: 'look' }, why: 'a finding', surface: 'x', severity: 'medium', ...o });
 
@@ -103,4 +106,23 @@ test('the closed-findings store: a refusal leaving the view (its lane moved on) 
   assert.deepEqual([Object.keys(h.open), h.closed.length], [['S-a'], 1], 'the store drops every refusal id, open or still shown, and closes none');
   assert.deepEqual(histTypes(h, t0 + 86400000).types.code, { closed: 0, opened7: 1, closed7: 0, net7: 1 }, 'an old closed refusal line counts nothing');
   assert.equal(stepHist(h, [r('S-a')], { types: ['code'], now: t0 + 2 * 86400000 }).h.closed.length, 1, 'the next step closes nothing');
+});
+
+// readable-text S6: the texts a finding carries go through the one inline renderer with the page's keys (ids chips, paths, values)
+test('readable-text S6: a Slop finding\'s why, what / why / what to do and a decline\'s reason; a fixer card\'s reasons; the audit card\'s why - the inline renderer', () => {
+  const row = { id: 'S-1', type: 'code', severity: 'medium', why: 'engine/dash/ui.mjs:40 grew in RUN-b-9', first_seen: null, places: [{ record: 'DIR-4' }], go: { tab: 'slop' },
+    explain: { what: 'A catch in `x.mjs` is empty.', why: 'DEC-3 ruled it.', fix: 'Handle it; >= 2 words.', waiver: 'norn rec add waiver --rule K2' }, declined: { run: 'RUN-b-7', why: 'per DIR-5 the text stays in docs/A.md' } };
+  const d = { project: 'p', sub: 'rules', rules: { ledger: null, precision: [], rows: [row], n: 1, linters: null }, counts: {}, labels: { code: 'code' } };
+  const h = renderTab('slop', d, { project: 'p', prose: { p: { lanes: [], homes: [], repo: null } } }), li = h.slice(h.indexOf('id="slop-S-1"'));
+  assert.match(li, /<span class="prose pinline"><span class="ppath" data-path="engine\/dash\/ui.mjs" data-project="p" data-line="40">[^]*?<a class="rid r-run" href="#" data-rid="RUN-b-9" data-project="p">RUN-b-9<\/a><\/span>/, 'the why');
+  assert.match(li, /<span class="gplaces"><a class="rid r-dir" href="#" data-rid="DIR-4" data-project="p">DIR-4<\/a><\/span>/, 'a record place: idChip');
+  assert.match(li, /<dt>What<\/dt><dd><span class="prose pinline">A catch in <span class="ppath"/);
+  assert.match(li, /<dt>Why<\/dt><dd><span class="prose pinline"><a class="rid r-dec" href="#" data-rid="DEC-3" data-project="p">DEC-3<\/a> ruled it\.<\/span><\/dd>/);
+  assert.match(li, /<dt>What to do<\/dt><dd><span class="prose pinline">Handle it; <span class="pv">≥/);
+  assert.match(li, /<code>norn rec add waiver --rule K2<\/code>/, 'the waiver command stays a command');
+  assert.match(li, /class="small gdecl">[^]*?declined by <a class="rid r-run" href="#" data-rid="RUN-b-7" data-project="p">RUN-b-7<\/a>: <span class="prose pinline">per <a class="rid r-dir"[^>]*>DIR-5<\/a> the text stays in <span class="ppath" data-path="docs\/A.md"/, 'a decline\'s reason');
+  const card = fixResultCard({ run: 'RUN-b-8', state: 'declined', status: [{ id: 'S-1', state: 'skipped', why: 'kept per DEC-9' }], files: [], directive: 'DIR-6', n: 0 }, 'p', { project: 'p' });
+  assert.match(card, /<li><span class="mono">S-1<\/span>: <span class="prose pinline">kept per <a class="rid r-dec" href="#" data-rid="DEC-9" data-project="p">DEC-9<\/a><\/span><\/li>/, 'the fixer card: each decline\'s reason');
+  const aud = auditCard({ id: 'AUD-1', severity: 'medium', places: [{ file: 'C:/v/CLAUDE.md', line: 3 }], why: 'repeats DIR-2 of RULES.md', run: 'RUN-b-1', fix: { patch: '' } }, 'p');
+  assert.match(aud, /<b>CLAUDE.md:3<\/b> <span class="prose pinline">repeats <a class="rid r-dir" href="#" data-rid="DIR-2" data-project="p">DIR-2<\/a> of <span class="ppath"/, 'the audit card\'s why');
 });

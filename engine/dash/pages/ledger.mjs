@@ -3,7 +3,7 @@
 // weight, lib/recordweight.mjs: cited where, edits, conflicts, how long it stood, recorded violations) and opens its drawer (the
 // runs, lanes and records that cite it, its history, Revoke / Overrule). Ledger: the project's ledger lines, newest first, a chip
 // per kind, with the Homes / Claims blocks of a synced project. Every text goes through the one prose renderer (prose.mjs).
-import { renderProse } from '../prose.mjs';
+import { renderProse, idChip, proseLine } from '../prose.mjs';
 import { parseLedger, recordMarkdown, LEDGER_KINDS } from '../ledger.mjs';
 import { esc, int, plural, chip, homeChip, pendingChips, fmtTime, filterChips } from '../cells.mjs';
 
@@ -73,26 +73,26 @@ export function records(d, ctx) {
 }
 
 // the drawer (index.html #srcview, pages/ledger-acts.mjs rec-open): the record whole, its weight in numbers and who cites it - each run,
-// lane and record a link where it lives (data-rid), each note its path
-const rid = (id, project) => `<a class="rid" href="#" data-rid="${esc(id)}"${project ? ` data-project="${esc(project)}"` : ''}>${esc(id)}</a>`;
-function history(r, ctx) {
-  return `<ol class="small mono rhist">${(r.history || []).map(h => `<li>${esc(h.seq)} ${fmtTime(h.ts, ctx.now)} ${esc(h.ev)} by ${esc(h.by)}${h.data?.text && h.ev !== 'create' ? ': ' + esc(h.data.text) : ''}</li>`).join('')}</ol>`;
+// lane and record a link where it lives (prose.mjs idChip), each note its path; readable-text S6: a history line's text, a conflict's and
+// a violation's why go through the inline renderer with the record's keys (px)
+function history(r, ctx, px) {
+  return `<ol class="small mono rhist">${(r.history || []).map(h => `<li>${esc(h.seq)} ${fmtTime(h.ts, ctx.now)} ${esc(h.ev)} by ${esc(h.by)}${h.data?.text && h.ev !== 'create' ? ': ' + proseLine(h.data.text, px) : ''}</li>`).join('')}</ol>`;
 }
 export function recordHead(r) { return `<b>${esc(r.id)}</b> <span class="small">${chip(r.state)} ${r.kind}</span>`; }
 export function renderRecord(r, d, ctx = {}) {
   if (!r) return '<p class="small mute">record not found (refresh the page)</p>';
-  const w = r.weight, p = d.project, kv = (k, v) => `<dt>${esc(k)}</dt><dd>${v}</dd>`, list = (xs, f) => (xs.length ? xs.map(f).join(' ') : '<span class="mute">none</span>');
+  const w = r.weight, p = d.project, px = proseCx(d, ctx), kv = (k, v) => `<dt>${esc(k)}</dt><dd>${v}</dd>`, list = (xs, f) => (xs.length ? xs.map(f).join(' ') : '<span class="mute">none</span>');
   const fids = Array.isArray(r.data.findings) && r.data.findings.length ? kv('findings', `<details class="small"><summary>${int(r.data.findings.length)} finding ids${r.data.fixall ? ` · ${esc(r.data.fixall)}` : ''}</summary><span class="mono">${esc(r.data.findings.join(' '))}</span></details>`) : '';
   const nums = w ? `${kv('cited', `${int(w.cited.total)} <span class="mute">(records ${int(w.cited.records)} · runs ${int(w.cited.runs)} · notes ${int(w.cited.notes)} · ledger lines ${int(w.cited.ledger)})</span>`)}
-    ${kv('edits', int(w.edits))}${kv('supersedes', list(w.supersedes, x => rid(x, p)))}${w.superseded_by ? kv('superseded by', rid(w.superseded_by, p)) : ''}
-    ${kv('conflicts', w.conflicts.length ? `<ul class="rlist">${w.conflicts.map(c => `<li>${/^(DIR|DEC)-/.test(c.id) ? rid(c.id, p) : esc(c.id)}: ${esc(c.why)}</li>`).join('')}</ul>` : '<span class="mute">none</span>')}
+    ${kv('edits', int(w.edits))}${kv('supersedes', list(w.supersedes, x => idChip(x, px)))}${w.superseded_by ? kv('superseded by', idChip(w.superseded_by, px)) : ''}
+    ${kv('conflicts', w.conflicts.length ? `<ul class="rlist">${w.conflicts.map(c => `<li>${/^(DIR|DEC)-/.test(c.id) ? idChip(c.id, px) : esc(c.id)}: ${proseLine(c.why, px)}</li>`).join('')}</ul>` : '<span class="mute">none</span>')}
     ${kv('age', `${days(w.age_days)} · stood ${days(w.stood_days)}${IN_FORCE.includes(r.state) ? ' (still in force)' : ''}`)}
-    ${kv('violations', w.violations.length ? `<ul class="rlist">${w.violations.map(x => `<li>${esc(x.source)}${x.run ? ` ${rid(x.run, p)}` : ''}${x.at ? ` · ${fmtTime(x.at, ctx.now)}` : ''}: ${esc(x.why)}</li>`).join('')}</ul>` : '<span class="mute">none recorded</span>')}
-    ${kv('cited by runs', list(w.by.runs, x => rid(x, p)))}${kv('lanes', list(w.by.lanes, x => rid(`L:${x}`, p)))}${kv('records', list(w.by.records, x => rid(x, p)))}
+    ${kv('violations', w.violations.length ? `<ul class="rlist">${w.violations.map(x => `<li>${esc(x.source)}${x.run ? ` ${idChip(x.run, px)}` : ''}${x.at ? ` · ${fmtTime(x.at, ctx.now)}` : ''}: ${proseLine(x.why, px)}</li>`).join('')}</ul>` : '<span class="mute">none recorded</span>')}
+    ${kv('cited by runs', list(w.by.runs, x => idChip(x, px)))}${kv('lanes', list(w.by.lanes, x => idChip(`L:${x}`, px)))}${kv('records', list(w.by.records, x => idChip(x, px)))}
     ${kv('notes', w.by.notes.length ? `<ul class="rlist mono small">${w.by.notes.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : '<span class="mute">none</span>')}` : '';
-  return `<div class="recd">${renderProse(recMarkdown(r), proseCx(d, ctx))}
-    <dl class="reckv">${kv('state', states(r))}${laneOf(r) ? kv('lane', rid(`L:${laneOf(r)}`, p)) : ''}${kv('when', `${fmtTime(r.created, ctx.now)} · by ${esc(r.kind === 'directive' ? r.data.via ?? r.by : r.by)}${r.data.source ? ` · source ${esc(r.data.source)}` : ''}`)}${fids}${nums}</dl>
-    <h4>History</h4>${history(r, ctx)}<div class="recacts">${recAct(r, p)}</div></div>`;
+  return `<div class="recd">${renderProse(recMarkdown(r), px)}
+    <dl class="reckv">${kv('state', states(r))}${laneOf(r) ? kv('lane', idChip(`L:${laneOf(r)}`, px)) : ''}${kv('when', `${fmtTime(r.created, ctx.now)} · by ${esc(r.kind === 'directive' ? r.data.via ?? r.by : r.by)}${r.data.source ? ` · source ${esc(r.data.source)}` : ''}`)}${fids}${nums}</dl>
+    <h4>History</h4>${history(r, ctx, px)}<div class="recacts">${recAct(r, p)}</div></div>`;
 }
 
 // ---------- Ledger: one row per entry, newest first - time, kind chip, headline + labelled sub-lines, all through the prose renderer ----------
