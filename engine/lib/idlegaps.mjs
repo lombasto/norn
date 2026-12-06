@@ -15,7 +15,7 @@ export const PING_MIN = 50;   // a ping slot: ten minutes inside the measured 1 
 export const CAP = 4;         // pings in a row: the replay's best with tails (PLAN 2.3), owner question 1 decided on it
 const KS = [0, 1, 2, 3, 4, 6, 8, 12, 16, 24, 48, Infinity], KTH = [1, 2, 3, 4, 5, 6, 8, 10, 12, 16, 24];
 const BUCKETS = [[0, 5], [5, 15], [15, 55], [55, 65], [65, 120], [120, 480], [480, Infinity]];
-const n0 = v => (Number.isFinite(Number(v)) ? Number(v) : 0);
+const n0 = v => +v || 0;   // a usage field absent or null counts 0
 
 /** the price row of a model in the table given: the longest id prefix, then an alias, then the table's default */
 export function rowOf(prices, model) {
@@ -29,7 +29,7 @@ export function callsOf(text) {
   let wake = 'other', reqTs = null, effort = null, reason = null, owners = 0, version = null, norn = 0;
   for (const row of String(text).split('\n')) {
     if (row.length < 20) continue;
-    let j; try { j = JSON.parse(row); } catch { continue; }
+    let j; try { j = JSON.parse(row); } catch { continue; }   // a torn last line (the CLI still writing it): the next reading has it
     if (j.isSidechain) continue;
     if (j.version) version = j.version;
     if (j.type === 'api-request') { if (j.querySource === 'repl_main_thread' || j.querySource === 'sdk') { reqTs = j.timestamp; const e = j.params?.output_config?.effort ?? null; if (effort && e && e !== effort) reason = 'effort'; if (e) effort = e; } continue; }
@@ -77,8 +77,8 @@ export function callsOf(text) {
 /** a session id or its prefix -> its log under projects_dir/<any>/ (the first folder that has it), or null */
 export function findSession(projectsDir, sid) {
   if (!projectsDir || !sid || /[\\/]/.test(sid)) return null;
-  let dirs = []; try { dirs = fs.readdirSync(projectsDir, { withFileTypes: true }).filter(d => d.isDirectory()); } catch { return null; }
-  for (const d of dirs) { let ns = []; try { ns = fs.readdirSync(path.join(projectsDir, d.name)); } catch { continue; } const hit = ns.find(x => x.startsWith(sid) && x.endsWith('.jsonl')); if (hit) return path.join(projectsDir, d.name, hit); }
+  const ls = d => { try { return fs.readdirSync(d, { withFileTypes: true }); } catch { return []; } };   // a folder gone or unreadable holds no log: the search goes on
+  for (const d of ls(projectsDir).filter(x => x.isDirectory())) { const hit = ls(path.join(projectsDir, d.name)).find(x => x.name.startsWith(sid) && x.name.endsWith('.jsonl')); if (hit) return path.join(projectsDir, d.name, hit.name); }
   return null;
 }
 
@@ -150,8 +150,8 @@ const pct = (a, b) => (b ? (a / b * 100).toFixed(1) : '0');
 /** the report -> the text `norn usage --idle` prints (the layout of the plan's evidence, so a reading compares line by line) */
 export function formatIdle(r) {
   const o = r.opts, L = [`# norn usage --idle: ${r.sessions.length} sessions, ${r.calls} API calls of the main thread`, '', '## A. The sessions',
-    'session   from (Z)          to (Z)            calls  owner msgs  norn shell lines  woken by owner/event/timer/peer  models (calls)  peak ctx  CLI'];
-  for (const s of r.sessions) L.push(`${s.sid}  ${iso(s.from)}  ${iso(s.to)}  ${String(s.calls).padStart(5)}  ${String(s.owners).padStart(5)}  ${String(s.norn).padStart(6)}       ${s.woken.owner}/${s.woken.event}/${s.woken.timer}/${s.woken.peer}   ${Object.entries(s.models).map(([k, v]) => `${String(k).replace('claude-', '')} ${v}`).join(', ')}  ${kt(s.peak)}  ${s.version}`);
+    'session   from (Z)          to (Z)            calls  owner msgs  shell lines running norn  woken by owner/event/timer/peer  models (calls)  peak ctx  CLI'];
+  for (const s of r.sessions) L.push(`${s.sid}  ${iso(s.from)}  ${iso(s.to)}  ${String(s.calls).padStart(5)}  ${String(s.owners).padStart(5)}  ${String(s.norn).padStart(6)}               ${s.woken.owner}/${s.woken.event}/${s.woken.timer}/${s.woken.peer}   ${Object.entries(s.models).map(([k, v]) => `${String(k).replace('claude-', '')} ${v}`).join(', ')}  ${kt(s.peak)}  ${s.version}`);
   L.push('', '## B. Cache read and write of the first call after a gap (calls after a compaction, a model or an effort change left out)',
     'gap (start to start)  calls   cold  cold woken by owner/event/timer/other  median ctx  read Mtok  written Mtok  write share  list $ of the writes  $ had they been reads  avoidable $');
   for (const b of r.buckets) L.push(`${bname(b).padEnd(20)}  ${String(b.calls).padStart(5)}  ${String(b.cold).padStart(5)}  ${`${b.coldBy.owner}/${b.coldBy.event}/${b.coldBy.timer}/${b.coldBy.other}`.padEnd(14)}  ${kt(b.medCtx).padStart(6)}  ${Mt(b.read).padStart(8)}  ${Mt(b.write).padStart(8)}  ${(b.read + b.write ? pct(b.write, b.read + b.write) : '0').padStart(5)} %  ${usd(b.writeUsd).padStart(9)}  ${usd(b.asReadUsd).padStart(8)}  ${usd(b.avoidUsd).padStart(9)}`);

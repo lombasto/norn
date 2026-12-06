@@ -256,7 +256,7 @@ function idleCmd(flags, env, out, err) {
   if (flags.session.length) for (const sid of flags.session) { const f = findSession(dir, sid); if (!f) return fail(err, `no session log ${sid} in the CLI's projects folder`, null); files.push(f); }
   else {
     const tf = threadFile(where(flags, env).state), rows = (fs.existsSync(tf) ? fs.readFileSync(tf, 'utf8') : '').split('\n');
-    const sids = [...new Set(rows.flatMap(r => { try { const l = JSON.parse(r); return l.kind === 'segment' && l.session_id ? [l.session_id] : []; } catch { return []; } }))];
+    const sids = [...new Set(rows.flatMap(r => { try { const l = JSON.parse(r); return l.kind === 'segment' && l.session_id ? [l.session_id] : []; } catch { return []; } }))];   // a torn line (the chat writing it) names no segment
     for (const sid of sids) { const f = findSession(dir, sid); if (f) files.push(f); }
     if (!files.length) { out(`no chat session with a log yet (${sids.length} segment${sids.length === 1 ? '' : 's'} in the thread); name one with --session <id>`); return 0; }
   }
