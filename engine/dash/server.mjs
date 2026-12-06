@@ -42,7 +42,7 @@ import { laneDriver, laneBriefFiles, laneType, laneOutput } from '../lib/purpose
 import { laneIndex } from '../lib/laneindex.mjs';
 import { lanePolicy } from '../lib/lifecycle.mjs';
 import { overlapFile, overlapOn, githubRepo } from '../lib/overlap.mjs';
-import { primeAgents, runTalked, tailA, stopOf } from '../lib/agents.mjs';
+import { primeAgents, runTalked, tailA } from '../lib/agents.mjs';
 import { runProgress, workInit, onWork, mergeWork, sessionsOf } from '../lib/progress.mjs';
 import { testOwner } from '../lib/derelict.mjs';
 import { fileHistory, fileCommit, fileBlame, sourceFile } from '../lib/gitfile.mjs';
