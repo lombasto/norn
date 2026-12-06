@@ -1,5 +1,5 @@
 // The Slop page's routes (PLAN-W9 3.4, stage D7): the Guard (GET /api/guard: a query over the advisory records, SloppaChoppa's open
-// blocks, the second voice, the scope refusals; its chips, a sub-view's part, the Fix all sheet) and the fixer's POSTs (Fix all and
+// blocks, the second voice, the scope refusals; its chips, a sub-view's part - Rules with the rule table (slop-rules-ui S1) -, the Fix all sheet) and the fixer's POSTs (Fix all and
 // its rest, Curate this file, a result card's Apply / Discard, a decline's accept / re-scope, an audit hunk, a second-voice thumb).
 // The meter the strip shows (meterView) is written here and shared (cx.use('slop')). The instruction scan is Context's, the doc list
 // Docs', the tests view Tests' (cx.use). server.mjs loads it with every module of the folder. It imports neither server.mjs nor
@@ -18,9 +18,10 @@ import { projectHome } from '../../lib/monorepo.mjs';
 import { guardRows, guardView, openRefusals } from '../../lib/guardview.mjs';
 import { crossingsAsync, placeText } from '../../lib/advisory.mjs';
 import { slopHist } from '../../lib/slophist.mjs';
-import { slopHolds, unwaived, slopFiles, meterSeries, waiverCmd, voiceFindings, voicePrecision, hostWrite } from '../../lib/slop/host.mjs';
+import { slopHolds, unwaived, slopFiles, meterSeries, waiverCmd, voiceFindings, voicePrecision, hostWrite, slopChecks } from '../../lib/slop/host.mjs';
+import { activeWaivers } from '../../lib/slop/waivers.mjs';
 import { meterDelta, loadMeter } from '../../lib/slop/meter.mjs';
-import { effectiveRules, explainOf, primeRules } from '../../lib/slop/check.mjs';
+import { effectiveRules, explainOf, primeRules, ruleTable } from '../../lib/slop/check.mjs';
 import { lintersFiles } from '../../lib/slop/linters.mjs';
 import { REFUSAL_DAYS } from '../../lib/scope.mjs';
 import { guardSummary, guardPart, chipView, fixSheet, fixPick, fixOne } from '../guardparts.mjs';
@@ -104,9 +105,17 @@ export default cx => {
   // META-UX-BUILD S2: ?part=summary (no list) or one sub-view's part (&limit= rows, SUB_CAP by default); no part = the full view (chips)
   async function guardAt(p, url) {
     const g = await guardOf(p), name = url.searchParams.get('part'), lim = Number(url.searchParams.get('limit'));
-    if (name === null) return chipView(g);   // S5: the header + chips: no hint / tighten rows, no patch text
+    if (name === null) return chipView(g);
+    if (name === 'rules') g.table = await ruleRows(p, g.precision);   // S5: the header + chips: no hint / tighten rows, no patch text
     if (name === 'sheet') return { sheet: { ...fixSheet(g), usage: await fixUsage(p) } };   // S6: the Fix all sheet
     return name === 'summary' ? guardSummary(g) : guardPart(g, name, Number.isInteger(lim) && lim > 0 ? lim : SUB_CAP, url.searchParams.get('batch'), url.searchParams.get('finding'));
+  }
+  // slop-rules-ui S1 (RM-39): the rule table, only for the Rules part - every rule of the project with its levels, its patch, its 30 days of
+  // findings and waivers, a model rule's thumbs (the precision guardOf read). The same reads as `norn slop rules` (lib/slop/cli.mjs), so
+  // both print the same rows; checks.jsonl is read once per change of the slop logs (perChange), as the voice rows are
+  async function ruleRows(p, precision) {
+    const checks = await perChange('checks ' + p.state, slopFiles(p.state).filter(f => f.endsWith('.jsonl')), () => slopChecks(p.state));
+    return ruleTable({ projectDir: p.project_dir, checks, waivers: activeWaivers(p.state), precision });
   }
   // the usage a Send approves: one docs-class run as Settings routes it today, at the class's measured median cache reads (7 days)
   async function fixUsage(p) {
