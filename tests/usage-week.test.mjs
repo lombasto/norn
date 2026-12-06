@@ -147,3 +147,68 @@ test('norn usage --week: the Readings line from the budget (weekly estimate + mo
   assert.equal(code, 0, e.join('\n'));
   assert.equal(o.join('\n').split('\n')[1], 'Readings: weekly ~30.0 % · Fable 8 % as calibrated (no rate yet) · not calibrated: haiku, sonnet, opus');
 });
+
+// usage-context S7c (PLAN-effort S7c): rows by runKey (model version, window, effort), the cross block of a lane / agent that ran on 2+
+// keys, thinking apart; the same runs as the lane / stage table (one accounting path: the cell sum)
+function keyFixture(runs) {
+  const st = mkTmp('meta-uw-key-'), at = t => ({ now: () => new Date(t), run: null }), ids = [];
+  for (const [i, x] of runs.entries()) {
+    const day = 10 + (i % 3), tr = x.ran ? path.join(st, 'tr', `${i}.jsonl`) : null;
+    if (tr) { fs.mkdirSync(path.dirname(tr), { recursive: true }); fs.writeFileSync(tr, [JSON.stringify({ type: 'user', message: { role: 'user', content: 'go' } }),
+      JSON.stringify({ type: 'assistant', effort: x.ran, message: { id: 'm' + i, model: 'claude-opus-5-5', content: [], usage: { input_tokens: 0, cache_creation_input_tokens: 0, cache_read_input_tokens: 1, output_tokens: 1 } } })].join('\n') + '\n'); }
+    const fin = path.join(st, 'f', `${i}.json`);
+    fs.mkdirSync(path.dirname(fin), { recursive: true }); fs.writeFileSync(fin, JSON.stringify({ num_turns: x.turns ?? 10 }));
+    const id = record(st, { kind: 'run', ev: 'start', by: 'launcher', data: { executor: 'claude', kind: 'worker', lane: x.lane, stage: 'S1', agent: x.agent ?? 'imp', model: x.model ?? 'claude-opus-5-5', effort: x.effort, final: fin, ...(tr ? { transcript: tr } : {}) } }, at(`2026-11-${day}T08:00:00Z`)).id;
+    record(st, { kind: 'run', ev: 'end', id, by: 'launcher', data: { outcome: x.outcome ?? 'done', exit: 0, model: x.model ?? 'claude-opus-5-5',
+      usage: { cache_read_input_tokens: x.cr ?? 1e6, cache_creation_input_tokens: 1000, input_tokens: 10, output_tokens: x.out ?? 1000, ...(x.think ? { output_tokens_details: { thinking_tokens: x.think } } : {}) } } }, at(`2026-11-${day}T09:00:00Z`));
+    ids.push(id);
+  }
+  return { ids, part: { project: 'x', items: Object.values(loadState(st).items), dlvs: [] } };
+}
+const keyOfRow = r => `${r.key.label} ${r.key.effort}`;
+
+test('two runs of one lane at high and xhigh give two rows and one cross line', () => {
+  const { part } = keyFixture([{ lane: 'water', effort: 'high', turns: 20, cr: 2e6 }, { lane: 'water', effort: 'xhigh', turns: 40, cr: 6e6, outcome: 'handoff' },
+    { lane: 'docs', effort: 'high', turns: 5 }]);
+  const u = usageWeek([part], { now: NOW, usdPerPct: 0.2 });
+  assert.deepEqual(u.models.map(keyOfRow).sort(), ['Opus 5.5 high', 'Opus 5.5 xhigh']);
+  const hi = u.models.find(r => r.key.effort === 'high');
+  assert.deepEqual([hi.runs, hi.pieces, hi.turns, hi.outcomes.done], [2, 2, 25, 2]);
+  assert.equal(hi.ctx_mean, 3e6 / 25, 'mean context per turn = the key\'s cache reads / its turns');
+  assert.ok(Math.abs(hi.per_done - hi.usd / 2) < 1e-12, '$ per done = all its runs\' $ over its done runs');
+  assert.equal(u.cross.length, 1, 'docs ran on one key: no cross line');
+  const c = u.cross[0];
+  assert.deepEqual([c.lane, c.agent, c.cells.map(keyOfRow)], ['water', 'imp', ['Opus 5.5 xhigh', 'Opus 5.5 high']]);
+  assert.deepEqual(c.cells.map(x => [x.turns_per_piece, x.outcomes.handoff, x.outcomes.stopped]), [[40, 1, 0], [20, 0, 0]]);
+  assert.ok(Math.abs(c.cells[0].usd_per_turn - c.cells[0].usd / 40) < 1e-12);
+  const sum = k => u.models.reduce((a, r) => a + r[k], 0), lane = k => u.rows.reduce((a, r) => a + r[k], 0);
+  assert.equal(sum('runs'), lane('runs')); assert.ok(Math.abs(sum('usd') - lane('usd')) < 1e-12, 'the key rows sum to the lane / stage rows');
+  assert.ok(u.top.every(t => t.key && t.key.effort), 'a top spender carries its key');
+  const txt = formatUsageWeek(u, { by: 'model' });
+  assert.match(txt, /^Opus 5\.5\s+high\s+2\s+2\s+25\s/m);
+  assert.match(txt, /^- x water \/ imp: Opus 5\.5 xhigh .*\| Opus 5\.5 high /m);
+  assert.doesNotMatch(txt, /^lane\s+stage/m, '--by model: the key table, not the lane table');
+  assert.match(formatUsageWeek(u), /^lane\s+stage/m, 'the lane table stays the default');
+  assert.match(formatUsageWeek(u), new RegExp(`^- RUN-\d+ water S1 Opus 5\.5 xhigh handoff:`, 'm'), 'effort on every run line');
+});
+
+test('thinking is shown apart and the weighted / $ total is unchanged (norn usage)', () => {
+  const a = usageWeek([keyFixture([{ lane: 'water', effort: 'high', out: 1000, think: 600 }]).part], { now: NOW, usdPerPct: 0.2 });
+  const b = usageWeek([keyFixture([{ lane: 'water', effort: 'high', out: 1000 }]).part], { now: NOW, usdPerPct: 0.2 });
+  assert.equal(a.models[0].tokens.thinking, 600); assert.equal(a.models[0].tokens.output, 1000, 'output keeps its thinking');
+  assert.equal(a.rows[0].tokens.thinking, 600); assert.equal(a.totals.tokens.thinking, 600);
+  assert.equal(a.models[0].usd, b.models[0].usd); assert.equal(a.totals.pct, b.totals.pct);
+  assert.match(formatUsageWeek(a, { by: 'model' }), /^Opus 5\.5\s+high\s+1\s+1\s+10\s+1\.0M\s+1k\s+0k\s+1k\s/m, 'output 0.4k not thinking, thinking 0.6k');
+  assert.match(formatUsageWeek(a), /output \d+k \(thinking 1k\)/, 'the top spender line names its thinking');
+});
+
+test('a run whose transcript effort differs from data.effort is keyed by data.effort and flagged', () => {
+  const { ids, part } = keyFixture([{ lane: 'water', effort: 'high', ran: 'medium' }, { lane: 'water', effort: 'high', ran: 'high' }]);
+  const u = usageWeek([part], { now: NOW, usdPerPct: 0.2 });
+  assert.deepEqual(u.models.map(keyOfRow), ['Opus 5.5 high']);
+  assert.equal(u.models[0].effort_differs, 1);
+  const t = Object.fromEntries(u.top.map(x => [x.id, x.effort_ran ?? null]));
+  assert.deepEqual(t, { [ids[0]]: 'medium', [ids[1]]: null }, 'only the run that ran at another effort names it');
+  assert.match(formatUsageWeek(u, { by: 'model' }), /^Opus 5\.5\s+high .*\(1 ran at another effort\)/m);
+  assert.match(formatUsageWeek(u), new RegExp(`^- ${ids[0]} water S1 Opus 5\.5 high \(ran medium\) done:`, 'm'));
+});

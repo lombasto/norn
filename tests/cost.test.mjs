@@ -22,12 +22,23 @@ const OPUS = (cr, cc, inp, out, c5 = 0) => (cr * 0.2 + c5 * 4 * 1.25 + (cc - c5)
 test('fromUsage: four token types, the relative weight, and usd = each type x its model\'s list price (unsplit cache writes = 1 h)', () => {
   assert.deepEqual(WEIGHTS, { cache_read: 1, cache_create_5m: 12.5, cache_create_1h: 20, input: 10, output: 50 });
   const t = fromUsage(u(100, 10, 2, 3, [4, 6]), 'claude-opus-5-5');
-  assert.deepEqual({ ...t, usd: 0 }, { cache_read: 100, cache_create: 10, input: 2, output: 3, weighted: 100 + 4 * 12.5 + 6 * 20 + 20 + 150, usd: 0 });
+  assert.deepEqual({ ...t, usd: 0 }, { cache_read: 100, cache_create: 10, input: 2, output: 3, thinking: 0, weighted: 100 + 4 * 12.5 + 6 * 20 + 20 + 150, usd: 0 });
   near(t.usd, OPUS(100, 10, 2, 3, 4), 'opus: cache read + 5 min write + 1 h write + input + output');
   near(fromUsage(u(100, 10, 2, 3, [4, 6]), 'claude-fable-5-2').usd, (100 * 0.2 + 4 * 8 * 1.25 + 6 * 8 * 2 + 2 * 8 + 3 * 40) / 1e6, 'fable: its own prices');
   assert.equal(fromUsage(u(100, 10, 2, 3)).weighted, 100 + 200 + 20 + 150);
   near(fromUsage(u(100, 10, 2, 3)).usd, OPUS(100, 10, 2, 3), 'no model: the default (opus 5.5); an unsplit write at 1 h');
-  assert.deepEqual(fromUsage({}), { cache_read: 0, cache_create: 0, input: 0, output: 0, weighted: 0, usd: 0 });
+  assert.deepEqual(fromUsage({}), { cache_read: 0, cache_create: 0, input: 0, output: 0, thinking: 0, weighted: 0, usd: 0 });
+});
+
+// usage-context S7c (PLAN-effort 3.3): thinking is a split of output, priced as output - shown apart, never added a second time
+test('thinking is shown apart and the weighted / $ total is unchanged', () => {
+  const plain = fromUsage(u(100, 10, 2, 1000), 'claude-opus-5-5'), split = fromUsage({ ...u(100, 10, 2, 1000), output_tokens_details: { thinking_tokens: 600 } }, 'claude-opus-5-5');
+  assert.equal(split.thinking, 600); assert.equal(plain.thinking, 0);
+  assert.equal(split.output, 1000, 'output keeps its thinking'); assert.equal(split.weighted, plain.weighted); near(split.usd, plain.usd, 'the $ total');
+  assert.equal(fromUsage({ ...u(0, 0, 0, 10), output_tokens_details: { thinking_tokens: 50 } }).thinking, 10, 'never more than the output');
+  const d = tmp(), f = path.join(d, 't.jsonl');
+  fs.writeFileSync(f, line('m1', 'r1', { ...u(10, 0, 0, 100), output_tokens_details: { thinking_tokens: 40 } }) + line('m2', 'r2', u(10, 0, 0, 100)));
+  assert.equal(transcriptUsage(f, new Map()).tokens.thinking, 40, 'a transcript sums it');
 });
 
 test('transcriptUsage: main + subagents, deduped on message id + request id, only appended bytes parsed', () => {
@@ -39,7 +50,7 @@ test('transcriptUsage: main + subagents, deduped on message id + request id, onl
     fs.writeFileSync(path.join(d, 'sid', 'subagents', 'agent-a1.jsonl'), line('s1', 'q1', u(300, 30, 0, 3)));
     const cache = new Map();
     const a = transcriptUsage(f, cache);
-    assert.deepEqual({ ...a.tokens, usd: 0 }, { cache_read: 3300, cache_create: 130, input: 2, output: 33, weighted: 3300 + 130 * 20 + 20 + 33 * 50, usd: 0 });
+    assert.deepEqual({ ...a.tokens, usd: 0 }, { cache_read: 3300, cache_create: 130, input: 2, output: 33, thinking: 0, weighted: 3300 + 130 * 20 + 20 + 33 * 50, usd: 0 });
     near(a.tokens.usd, OPUS(3300, 130, 2, 33), 'each message at its model');
     assert.ok(a.bytesRead > 0);
     const b = transcriptUsage(f, cache);
