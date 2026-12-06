@@ -173,6 +173,9 @@ test('the browser: a tab switch posts one paint row of under 200 B; a stream re-
 test('the browser: a stream render whose reads were all 304 keeps the scroll position and paints nothing', { skip: skipWhy, timeout: 180000 }, async () => {
   const f = await fixture(), pg = await openPage();
   try {
+    // CI fix 2: the refresher's first deliverables / plan answer comes after the first GET ("pending": true), and its derived event
+    // repaints Lanes with real news; on a slow runner that render was still out when the node was marked. The page opens once they are in
+    for (let i = 0; i < 300 && (await Promise.all(['lanes', 'plan'].map(r => f.get(`/api/${r}?project=kestrel`)))).some(x => /"pending":true/.test(JSON.stringify(x.data))); i++) await new Promise(r => setTimeout(r, 200));
     await pg.go(`${f.url}/?project=kestrel&tab=lanes`);
     assert.ok(await pg.until(`document.body.dataset.ready === 'lanes'`, 90000), 'Lanes painted');
     await new Promise(r => setTimeout(r, 2000));   // the first loads' own stream events are out

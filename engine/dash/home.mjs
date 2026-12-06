@@ -214,6 +214,10 @@ export function createGet({ fetch, max = 40 }) {
   return { get, size: () => held.size };
 }
 // a render whose page reads are the objects the last paint used, on the same tab and view, paints nothing (a page of no reads always does)
+// - but only a render the stream asks to re-read (mayKeep): a record appended (the stream's `rec`, poked as the reason 'rec') is a live
+// change, so its render paints even when the page's reads come back 304 (an Inbox answer box, a picked card: the repaint keeps them).
+// Reset / hello (`all`), derived parts, state and pulse re-read only; a direct or forced render always paints.
+export const mayKeep = (why = [], force = false) => why.length > 0 && !force && !why.includes('rec');
 export const samePaint = (prev, next) => !!prev && prev.key === next.key && next.reads.size > 0 && prev.reads.size === next.reads.size && [...next.reads].every(([u, d]) => prev.reads.get(u) === d);
 // the Guard header (/api/guard ... part=header) is read on a direct render (no reasons), on `all` and on the stream key `guard` only
 export const guardDue = (why = []) => !why.length || why.includes('all') || why.includes('guard');

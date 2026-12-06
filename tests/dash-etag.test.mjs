@@ -12,7 +12,7 @@ import { bodyOf } from '../engine/dash/server.mjs';
 import { speedwatch } from '../engine/dash/speedwatch.mjs';
 import { record } from '../engine/lib/records.mjs';
 import fs from 'node:fs';
-import { createGet, samePaint, guardDue } from '../engine/dash/home.mjs';
+import { createGet, samePaint, mayKeep, guardDue } from '../engine/dash/home.mjs';
 
 // one connection per request (the fixture's own rule, CI-44593815866); the raw text, as a 304 has none to parse
 const raw = (url, headers = {}) => new Promise((res, rej) => { http.get(url, { agent: false, headers }, x => { let t = ''; x.setEncoding('utf8');
@@ -104,6 +104,16 @@ test('samePaint: the same reads (by object) on the same tab and view; any new ob
   assert.equal(samePaint(prev, { key: 'lanes', reads: new Map([['/a', a]]) }), false, 'fewer reads');
   assert.equal(samePaint(null, { key: 'lanes', reads: new Map([['/a', a]]) }), false, 'nothing painted yet');
   assert.equal(samePaint({ key: 'x', reads: new Map() }, { key: 'x', reads: new Map() }), false, 'a page of no reads always paints');
+});
+
+// dash-speed CI fix 2 (PR #634): a record appended is a live change - its render paints although the page's reads came back 304 (an
+// Inbox directive changes no Inbox read); a reset, a derived part, state or pulse only re-reads, and an all-304 render of those paints nothing
+test('mayKeep: only a stream render that re-reads may skip its paint; a record (the reason rec), a direct or a forced render paints; index.html pokes rec on a stream record', () => {
+  assert.deepEqual([[], ['all'], ['dlv'], ['state', 'strip'], ['records', 'strip', 'rec'], ['rec', 'again']].map(w => mayKeep(w)), [false, true, true, true, false, false]);
+  assert.equal(mayKeep(['all'], true), false, 'a forced render paints');
+  const html = fs.readFileSync(new URL('../engine/dash/index.html', import.meta.url), 'utf8');
+  assert.ok(html.includes('const keep = mayKeep(why, force);'), 'render decides by mayKeep');
+  assert.ok(html.includes("if (k === 'rec') sched.poke('rec');"), 'the stream listener pokes rec on a record');
 });
 
 test('guardDue: a direct render, `all` and the key `guard` ask for the Guard header; other stream renders do not; index.html asks only through it', () => {
