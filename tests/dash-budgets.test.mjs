@@ -9,6 +9,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fixture, SID } from './helpers/dash-fixture.mjs';
+import { timed } from './helpers/race.mjs';
 import { BUDGETS } from '../engine/dash/speedwatch.mjs';
 import { lockSleeps } from '../engine/lib/records.mjs';
 import { snap } from '../engine/lib/fsnap.mjs';
@@ -72,6 +73,28 @@ test('no GET (cold or warm) and no stream held through 2 kicks starts a process:
     assert.ok(Date.now() - t0 >= 400);
   } finally { fs.promises.stat = pst; dc.unsubscribe('child_process', on); await f.done(); }
   assert.deepEqual(starts, []);
+});
+
+// CI-47601162502: a stream kick mid-read when close() starts must start nothing after it - its account worker wrote
+// state/<p>/account-usage.json after close resolved, under the fixture's rmSync (ENOTEMPTY on Windows). The kick's primeFor read of
+// the project file is held until close() began (armed once the stream answered: its own request reads that file too); any worker
+// started from then on is the leak.
+test('a stream kick in flight at close starts no worker after it: nothing writes the state dir past close', async () => {
+  const f = await fixture({ dash: { speedEvalMs: 0, deliverablesTtlMs: 100, streamPollMs: 30 } }), late = [];
+  let gate = null, closing = false, release;
+  const go = new Promise(r => { release = r; });
+  const rf = fs.promises.readFile, onW = () => { if (closing) late.push(new Error('worker').stack.split('\n').slice(2, 7).join(' | ')); };
+  fs.promises.readFile = async (p, ...r) => { if (gate && path.resolve(String(p)) === path.resolve(f.pa.file) && !snap.getStore()?.refresher) { const g = gate; gate = null; g(); await go; } return rf.call(fs.promises, p, ...r); };
+  dc.subscribe('worker_threads', onW);
+  try {
+    const res = await new Promise((ok, no) => http.get(`${f.url}/api/stream?project=kestrel`, ok).on('error', no));
+    assert.equal(res.statusCode, 200); res.resume();
+    assert.ok(await timed(new Promise(r => { gate = () => r(true); }), 10000, false), 'a stream kick read the project file');   // deriveMs 100: a kick is in its primeFor
+    const app = f.app, close = app.close;   // the kick goes on once close() began: its sync part (closing, the modules' close hooks) has run
+    app.close = () => { closing = true; const c = close(); release(); return c; };
+    await f.done();
+  } finally { fs.promises.readFile = rf; dc.unsubscribe('worker_threads', onW); release(); }
+  assert.deepEqual(late, []);
 });
 
 // S13: findTranscript stats <sid>.jsonl under every folder of the Claude projects dir; the server keeps a found path (txs)
