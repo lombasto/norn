@@ -88,6 +88,17 @@ export function fixOff(state) {
 /** the fixes reverted at a head of a branch (a resume's end at the same head does not try them again) */
 export const revertedAt = (state, branch, head) => slopOutcomes(state).some(o => o.action === 'reverted' && o.branch === branch && o.head === head);
 
+// a day's point from git (fill) beside what is stored: a day with no point takes it; a stored day with no structure takes its structure
+// (RM-42 S2: the series' days before S2) and keeps its own loc, unmarked
+const fillDay = (was, p) => (!was ? p : was.structure || !p.structure ? was : { ...was, structure: p.structure });
+// landings.jsonl: append the points whose sha is not stored yet; rebuild = the file is these points (RM-42 S2: measured again from git)
+function writeLandings(state, points, rebuild) {
+  const have = new Set(rebuild ? [] : slopLandings(state).map(p => p.sha)), add = points.filter(p => !have.has(p.sha) && have.add(p.sha)), text = add.map(p => JSON.stringify(p) + '\n').join('');
+  fs.mkdirSync(slopDir(state), { recursive: true });
+  if (rebuild) fs.writeFileSync(landingsFile(state), text);
+  else if (add.length) fs.appendFileSync(landingsFile(state), text);
+  return { added: add.length };
+}
 /**
  * The one host write. payload.type:
  *  check  { branch, lane?, run?, base, head, hash (the rule set's), blocks, findings } -> one line in checks.jsonl
@@ -121,19 +132,12 @@ export function hostWrite(state, payload) {
     fs.writeFileSync(path.join(dir, 'REPORT.md'), payload.report);
     writeJ(path.join(dir, 'report.json'), { day: payload.day, at: new Date().toISOString(), line: payload.line, main: payload.main ?? null });
     const s = slopSeries(state);
-    for (const [d, p] of Object.entries(payload.fill || {})) { const was = s.days[d]; s.days[d] = !was ? p : was.structure || !p.structure ? was : { ...was, structure: p.structure }; }   // a real point keeps its own loc
+    for (const [d, p] of Object.entries(payload.fill || {})) s.days[d] = fillDay(s.days[d], p);
     s.days[payload.day] = payload.point;
     writeJ(path.join(dir, 'series.json'), s);
     return { file: path.join(dir, 'REPORT.md') };
   }
-  if (payload.type === 'landings') {
-    const have = new Set(payload.rebuild ? [] : slopLandings(state).map(p => p.sha)), add = payload.points.filter(p => !have.has(p.sha) && have.add(p.sha));
-    fs.mkdirSync(slopDir(state), { recursive: true });
-    const text = add.map(p => JSON.stringify(p) + '\n').join('');
-    if (payload.rebuild) fs.writeFileSync(landingsFile(state), text);
-    else if (add.length) fs.appendFileSync(landingsFile(state), text);
-    return { added: add.length };
-  }
+  if (payload.type === 'landings') return writeLandings(state, payload.points, !!payload.rebuild);
   if (payload.type === 'rating') {
     if (typeof payload.up !== 'boolean') throw new Error('hostWrite rating: up is true or false');
     const f = modelFinding(state, payload.fp);

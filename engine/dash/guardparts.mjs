@@ -145,6 +145,6 @@ export function guardPart(g, name, limit = SUB_CAP, batch = null, finding = null
   if (name === 'types') return { types: { rows: g.types || [], n: (g.types || []).length, hist: g.hist ?? null } };   // hist: lib/slophist.mjs histTypes
   // slop-rules-ui S1: table = every rule of the project (check.mjs ruleTable, the route adds it for this part only); a model row carries its thumbs
   if (name === 'rules') return { rules: { ledger: g.ledger ?? null, table: g.table ?? [], linters: g.linters ?? null, ...((c) => ({ ...c, rows: c.rows.map(capPlaces) }))(capList(ruleRows(g), limit)) } };
-  if (name === 'age') return { age: { trend: g.trend ?? null, structure: g.structure ?? null } };   // structure: structureOf's, the route adds it for this part only
+  if (name === 'age') return { age: { trend: g.trend ?? null, structure: g.structure } };   // structure: structureOf's (none: absent), the route adds it for this part only
   throw Object.assign(new Error(`unknown part ${name} (summary, or one of ${GUARD_SUBS.map(x => x[0]).join(', ')})`), { status: 400 });
 }

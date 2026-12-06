@@ -41,7 +41,7 @@ export function blindSpots(checks, now = Date.now()) {
 const blindWords = b => [b?.voice.k ? `second voice: could not run ${b.voice.k} of ${b.n} (${b.voice.why})` : '', b?.rust.k ? `Rust unchecked: ${b.rust.k} of ${b.n} run ends touched *.rs with no clippy log` : ''].filter(Boolean);
 
 /** the report from a LOC report + a sweep: { markdown, line } */
-export function renderDaily(loc, sw, { day, holds = [], waivers = 0, landed = [], resumes = 0, meter = null, growth = null, structure = null, register = null, homes = null, blind = null, ranks = null } = {}) {
+export function renderDaily(loc, sw, { day, holds = [], waivers = 0, landed = [], resumes = 0, meter = null, growth = null, structure, register = null, homes = null, blind = null, ranks = null } = {}) {
   const then = loc.series.length > 7 ? loc.series[loc.series.length - 8] : loc.series[0];
   const L = [`# SloppaChoppa daily ${day}`, '', `Lines of code (non-blank, git) at ${loc.ref} ${loc.head.slice(0, 7)}; the change is against ${then?.day ?? '-'}.`, '',
     '| class | lines | 7 d |', '|---|---:|---:|', ...CLASSES.map(c => `| ${c} | ${num(loc.totals[c])} | ${delta(loc.totals[c], then?.totals[c] ?? 0)} |`),
@@ -69,7 +69,7 @@ export function renderDaily(loc, sw, { day, holds = [], waivers = 0, landed = []
   // S4 (SPEC 4.1 d-f, 4.4 U2): the week's top merges by growth, each area's share, the hotspots, fan-in / fan-out (growthOf's result, or { error })
   if (growth) L.push('', ...renderGrowth(growth));
   // RM-42 S2: the standing numbers (functions over a cap, the excess, the files over the file cap) and their change in 7 d (renderStructure's input, or { error })
-  if (structure) L.push('', ...renderStructure(structure));
+  L.push(...renderStructure(structure));
   // S7: the rule register's drift numbers and the deferrals that came due (registerDrift's result, or { error }); H5: then the
   // recommendations (homesNow's result: recommend's, null = no kept view, or { error })
   if (register) L.push('', ...renderDrift(register), ...renderHomes(homes));

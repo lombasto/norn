@@ -285,20 +285,24 @@ const movesWords = m => (!m ? '' : [[m.new, 'new over a cap'], [m.crossed, 'cros
  * and files with the most excess, the merges that added a function over a cap. It prints numbers; nothing holds by them.
  */
 export function renderStructure(s) {
-  if (s.error) return ['## Structure: could not run', '', s.error, ''];
-  const { now: n, then } = s, b = then?.point, ch = (x, y) => (y === undefined || y === null ? '' : sign(x - y)), cap = m => `${m} ${CAPS[m]}`;
-  const rows = [['functions', n.functions, b?.functions], ['over a cap (any)', n.over_any, b?.over_any], ...Object.keys(CAPS).map(m => [`over ${cap(m)}`, n.over[m], b?.over?.[m]]),
-    ['summed excess over the caps', n.excess, b?.excess], [`files over ${num(FILE_CAP.lines)} code lines`, n.files_over.length, b?.files_over?.length]];
-  const tpc = n.tests_per_code === null ? 'n/a' : n.tests_per_code.toFixed(2), tpcCh = b?.tests_per_code === null || b?.tests_per_code === undefined || n.tests_per_code === null ? '' : `${n.tests_per_code >= b.tests_per_code ? '+' : ''}${(n.tests_per_code - b.tests_per_code).toFixed(2)}`;
-  const added = s.points.filter(p => p.moves && p.moves.new + p.moves.crossed > 0);
-  const L = [`## Structure: functions over a cap, their excess, files over the file cap (at ${n.sha.slice(0, 7)}; the change is against ${then?.day ?? '-'})`, '',
-    '| number | now | 7 d |', '|---|---:|---:|', ...rows.map(([w, x, y]) => `| ${w} | ${num(x)} | ${ch(x, y)} |`), `| test lines per code line | ${tpc} | ${tpcCh} |`, '',
-    n.files_over.length ? `Files over ${num(FILE_CAP.lines)} code lines: ${n.files_over.map(f => `\`${f.file}\` ${num(f.lines)}`).join(', ')}.` : `No file over ${num(FILE_CAP.lines)} code lines.`, '',
-    'The five functions with the most excess over the caps:', '', ...s.top.fns.map((f, i) => `${i + 1}. \`${f.file}:${f.line}\` ${f.name} ${num(f.excess)}`), ...(s.top.fns.length ? [] : ['None.']), '',
-    'The five files with the most excess:', '', ...s.top.files.map((f, i) => `${i + 1}. \`${f.file}\` ${num(f.excess)}`), ...(s.top.files.length ? [] : ['None.']), '',
-    `Merges in 7 d that added a function over a cap: ${added.length}`, ''];
-  for (const p of added) L.push(`- \`${p.sha.slice(0, 7)}\` ${p.branch ?? p.subject.slice(0, 60)}: ${movesWords(p.moves)} (${p.moves.added.slice(0, 5).map(x => `\`${x}\``).join(', ')}${p.moves.added.length > 5 ? ` +${p.moves.added.length - 5}` : ''})`);
-  return [...L, ...(added.length ? [''] : [])];
+  if (!s) return [];
+  if (s.error) return ['', '## Structure: could not run', '', s.error, ''];
+  const { now: n, then } = s, b = { over: {}, files_over: {}, ...then?.point };   // no point 7 days back: every change is blank
+  const rows = [['functions', n.functions, b.functions], ['over a cap (any)', n.over_any, b.over_any], ...Object.keys(CAPS).map(m => [`over ${m} ${CAPS[m]}`, n.over[m], b.over[m]]),
+    ['summed excess over the caps', n.excess, b.excess], [`files over ${num(FILE_CAP.lines)} code lines`, n.files_over.length, b.files_over.length]];
+  const ratio = (x, y) => (Number.isFinite(x) && Number.isFinite(y) ? `${x >= y ? '+' : ''}${(x - y).toFixed(2)}` : '');
+  return ['', `## Structure: functions over a cap, their excess, files over the file cap (at ${n.sha.slice(0, 7)}; the change is against ${then?.day ?? '-'})`, '',
+    '| number | now | 7 d |', '|---|---:|---:|', ...rows.map(([w, x, y]) => `| ${w} | ${num(x)} | ${Number.isFinite(y) ? sign(x - y) : ''} |`),
+    `| test lines per code line | ${n.tests_per_code?.toFixed(2) ?? 'n/a'} | ${ratio(n.tests_per_code, b.tests_per_code)} |`, '', ...structureLists(s)];
+}
+// the section's lists: the files over the cap, the five functions and files with the most excess, the merges of 7 days that added a function over a cap
+function structureLists({ now: n, top, points }) {
+  const list = (xs, row) => (xs.length ? xs.map(row) : ['None.']), added = points.filter(p => p.moves && p.moves.new + p.moves.crossed > 0);
+  const names = xs => `${xs.slice(0, 5).map(x => `\`${x}\``).join(', ')}${xs.length > 5 ? ` +${xs.length - 5}` : ''}`;
+  return [n.files_over.length ? `Files over ${num(FILE_CAP.lines)} code lines: ${n.files_over.map(f => `\`${f.file}\` ${num(f.lines)}`).join(', ')}.` : `No file over ${num(FILE_CAP.lines)} code lines.`, '',
+    'The five functions with the most excess over the caps:', '', ...list(top.fns, (f, i) => `${i + 1}. \`${f.file}:${f.line}\` ${f.name} ${num(f.excess)}`), '',
+    'The five files with the most excess:', '', ...list(top.files, (f, i) => `${i + 1}. \`${f.file}\` ${num(f.excess)}`), '',
+    `Merges in 7 d that added a function over a cap: ${added.length}`, '', ...added.map(p => `- \`${p.sha.slice(0, 7)}\` ${p.branch ?? p.subject.slice(0, 60)}: ${movesWords(p.moves)} (${names(p.moves.added)})`), ...(added.length ? [''] : [])];
 }
 
 /**
