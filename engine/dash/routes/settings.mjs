@@ -18,7 +18,7 @@ import { SHARE_KEY, RESERVE, shareOf } from '../../lib/share.mjs';
 import { executorExtra, capsOfRun } from '../../lib/executors.mjs';
 import { loadCatalogue, loadCatalogueA, LIVE_HARNESSES, listOf, listWords, availability, fallbackKey, listTime, ranOn, ranDiffers } from '../../lib/models.mjs';
 import { notify as sendNotice, batchHours, ntfyServer, defaultTransport as notifyTransport } from '../../lib/notify.mjs';
-import { statA } from '../../lib/fsnap.mjs';
+import { statA, prime } from '../../lib/fsnap.mjs';
 import { ledgerConfig } from '../../lib/ledger.mjs';
 import { renameHome } from '../../lib/sync.mjs';
 
@@ -306,6 +306,7 @@ export default cx => {
         catch (e) { throw fail(e.code === 2 ? 409 : 502, e.message); }
       }, { free: true }),
     },
+    prime: p => prime({ files: [...(p.policy_targets || []), ...(o.quietFile ? [o.quietFile] : [])] }),   // the core's GET snapshot (primeFor) asks it: the marked policy lines' files, the quiet rules
     share: { saveSettings, catalogueOf, capsRec, profileFor, profileNow, decNum },   // the chat's default, the advice tap, the guarantor switch; the shell's aliases; Context's setup review
   };
 };

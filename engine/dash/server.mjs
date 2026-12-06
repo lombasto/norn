@@ -10,40 +10,24 @@ import { fileURLToPath } from 'node:url';
 import { createHash, randomBytes } from 'node:crypto';
 import { resultPath } from '../lib/result.mjs';
 import { spawn, execFile } from 'node:child_process';
-import { decodeCursor } from './feed.mjs';
-import { createStreams } from './stream.mjs';
 import { createStore, digestOf } from '../lib/livestate.mjs';
-import { withDefaults, merged, atomicWriteAsync as atomicA } from '../lib/policy.mjs';
+import { withDefaults, merged } from '../lib/policy.mjs';
 import { recordAsync, loadState, loadStateAsync, RecordError, KINDS, writeOrigin, homeOf as homeIdOf, laneNameIn, laneIdIn, homeOfId, HOME_RE, crewFile } from '../lib/records.mjs';
-import { remoteOf, classify, cookieOf, setCookie, createPairing, devicesFile, POSTS_PER_MIN, findTailscale, tailscaleA } from '../lib/remote.mjs';
-import { reachOf, statusOf, serveOf } from '../lib/reach.mjs';
+import { remoteOf, classify, cookieOf, setCookie, createPairing, devicesFile, POSTS_PER_MIN } from '../lib/remote.mjs';
 import { writeViewsAsync } from '../lib/views.mjs';
-import { hbPath, loadPath, STALE_MS } from '../lib/runs.mjs';
-import { AUTO_FILE } from '../lib/deliverables.mjs';
-import { fixFiles } from '../lib/prcache.mjs';
+import { hbPath, STALE_MS } from '../lib/runs.mjs';
 import { handoffOf } from '../lib/handoffs.mjs';
-import { laneRulesFile, lanePathsFile } from '../lib/lanestate.mjs';
 import { laneIndex } from '../lib/laneindex.mjs';
-import { overlapFile } from '../lib/overlap.mjs';
 import { primeAgents, runTalked } from '../lib/agents.mjs';
-import { testOwner } from '../lib/derelict.mjs';
 import { branchesFile } from '../lib/branches.mjs';
-import { quietFlag } from '../lib/tick.mjs';
 import { homeDir } from '../lib/config.mjs';
-import { authFile } from '../lib/authguard.mjs';
-import { cacheFile as vendorCacheFile } from '../lib/vendorstatus.mjs';
 import { loadMachine, loadProject, ConfigError } from '../lib/config.mjs';
 const FIRST_LANE = 'first';   // META-OOTB F-1: the lane the first-task box opens
 import { speedwatch, routeKey, countsOf } from './speedwatch.mjs';
-import { snap, newSnap, readText, readTextA, existsA, statS, statA, readdirA, prime, readJsonS } from '../lib/fsnap.mjs';
-import { ART_FILES } from './norn/assets.mjs';
+import { snap, newSnap, readText, readTextA, statS, statA, readdirA, prime, readJsonS } from '../lib/fsnap.mjs';
 import { loadFolder } from '../lib/folder.mjs';
 import { ledgerConfig } from '../lib/ledger.mjs';
 import { loopOf } from '../lib/sync.mjs';
-import { guarantorSwitch } from '../lib/rules.mjs';
-import { auditFiles } from '../lib/audit.mjs';
-import { guarantorProposal, installGuarantor, dropProposal, registerDraftFile, applyRegisterDraft } from '../lib/fixer.mjs';
-import { readingFile } from '../lib/status.mjs';
 import { refusals, refusalsFile } from '../lib/scope.mjs';
 import { pauseState } from '../lib/pause.mjs';
 import { PAUSE_MODES, parsePause, stopsCheckins, holdsStarts } from '../lib/pausemode.mjs';
@@ -52,14 +36,6 @@ import { nornVersion, diskSha, sameSha } from '../lib/version.mjs';
 const DASH = path.dirname(fileURLToPath(import.meta.url));
 const META_CLI = path.join(DASH, '..', 'bin', 'norn.mjs');
 const STREAM_MAX = 16;   // the open event streams of one kind (state, chat) a dashboard holds
-const VENDOR = ['marked.esm.js', 'purify.es.mjs', 'highlight.min.js', 'silkscreen-latin-400-normal.woff2', 'silkscreen-latin-700-normal.woff2'];
-// the Norn look (META-VISUAL-B): its modules + stylesheet, served from norn/ by allowlist; art files only by the asset map
-const NORN = ['palette.mjs', 'pixel.mjs', 'assets.mjs', 'motion.mjs', 'look.mjs', 'norn.css',
-  'orc.mjs'];   // META-TEND P6: SloppaChoppa's stage
-// stage NAV: the pages' modules and the sheets, served from pages/ and css/ by allowlist
-const PAGES = ['lanes.mjs', 'runs.mjs', 'lanes-acts.mjs', 'runs-acts.mjs', 'runs-feed.mjs', 'spend.mjs', 'spend-acts.mjs', 'slop.mjs', 'slop-acts.mjs', 'settings.mjs', 'context.mjs', 'context-acts.mjs', 'docs.mjs', 'roadmap.mjs', 'inbox.mjs', 'inbox-acts.mjs', 'ledger.mjs', 'ledger-acts.mjs', 'tests.mjs', 'code.mjs'], SHEETS = ['base.css', 'lanes.css', 'runs.css', 'spend.css', 'slop.css', 'context.css', 'roadmap.css', 'inbox.css', 'ledger.css', 'tests.css', 'code.css'];
-const TYPES = { js: 'text/javascript; charset=utf-8', mjs: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8', woff2: 'font/woff2', png: 'image/png' };
-const typeOf = f => TYPES[f.split('.').pop()];
 // W9D1 (PLAN-W9 3.4): a page's routes, its refresher step and what it shares live in its module of routes/, loaded by folder (this file
 // names none, so two lanes on two pages share no line here). o.routes: a test's list in loadFolder's shape
 const ROUTES = await loadFolder(new URL('./routes/', import.meta.url));
@@ -93,7 +69,6 @@ const line = s => String(s).replace(/[\r\n\u0000-\u001f]+/g, ' ').trim();
 const read = (p, fallback = '') => { const t = readText(p); return t === null ? fallback : t; };
 /** the async read: missing -> fallback; the text lands in the request's snapshot (a second read() of it is a lookup) */
 const readA = async (p, fallback = '') => { const t = await readTextA(p); return t === null ? fallback : t; };
-const NO_STATE = /^\/api\/(remote|timing|speed|test\/block|token)$/;   // the core's GET routes that read no project state: no snapshot to prime (a module's says stateless)
 async function tail(p, count) {
   const text = await readA(p, null);
   if (text === null) return [];
@@ -140,7 +115,6 @@ export function createDashboard(o) {
   const machine = o.machine || {}, home = machine.home || homeDir();
   const projectsDir = o.projectsDir ?? machine.claude?.projects_dir ?? path.join(home, '.claude', 'projects');
   const codexDir = o.codexDir ?? path.join(home, '.codex', 'sessions');
-  const ART = o.artDir ?? path.join(DASH, 'norn', 'art');   // the Norn art drop-in folder (tests point it at a temp dir)
   const platform = o.platform ?? nativePlatform(), token = randomBytes(24).toString('hex');
   // inbox-live S4: boot marks this start - the page and the state stream's hello carry it, so a page loaded before a restart knows it is
   // older (and renews its token from its own origin: GET /api/token); a restart makes a new token, as before
@@ -240,7 +214,8 @@ export function createDashboard(o) {
     hoHooks, foreign, machineFile, run, PKEY, pview, ixOf: p => ixOf(p), pauseOfP: p => pauseOfP(p), rec: (p, ev) => rec(p, ev),
     get projects() { return projects; }, projectOf: d => projectOf(d), stCached: p => stCached(p), policyOf: p => policyOf(p), cliFail: r => cliFail(r),
     firstP, laneFrom, platform, str, tail, FIRST_LANE, pausedFiles: p => pausedFiles(p), refusedOf: p => refusedOf(p), perChange, fwdP: r => fwdP(r), get speed() { return speed; }, get ver() { return ver; },
-    machine, home, read, reloadProjects, reloadProjectsA, pauseView: ps => pauseView(ps), reachStrip: () => reachStrip(), settingsState: p => settingsState(p),
+    machine, home, read, reloadProjects, reloadProjectsA, pauseView: ps => pauseView(ps), settingsState: p => settingsState(p),
+    token, boot, remote, pairing, kids, statSig: f => statSig(f), pollStore: p => pollStore(p), hooks: (k, ...a) => hooks(k, ...a), primeFor: ps => primeFor(ps), timingView: () => timingView(),   // files, remote, stream, speed
     get syncL() { return syncL; }, startSyncLoop: m => startSyncLoop(m),   // Settings > Sync starts the loop after a join applied
     get closing() { return closing; }, cliEnv, hoOf, plain, STREAM_MAX,   // the scan starts no worker once closing; the chat's env, hand-offs and stream cap
     asRefresher: fn => asRefresher(fn), rmSig: p => rmSig(p), gitSig: p => gitSig(p) };
@@ -272,7 +247,7 @@ export function createDashboard(o) {
       const theirs = c.store.parity(p.state), mine = digestOf(loadState(p.state));
       if (mine === await theirs) continue;
       if (stores.get(p.state) === c) { c.store.close(); stores.delete(p.state); }
-      streams.reset(p.name); out.push({ project: p.name, store: mine, disk: await theirs });
+      cx.use('stream').streams.reset(p.name); out.push({ project: p.name, store: mine, disk: await theirs });
       speed.event('parity', { value: 1, limit: 0, unit: 'n', project: p.name });   // S2's breach: the strip, the Inbox and /api/speed say the store drifted
     }
     return out;
@@ -290,20 +265,12 @@ export function createDashboard(o) {
     sn?.folds.set(p.state, s);
     return s;
   }
-  /** a GET's snapshot: every project's records fold + its settings / status files, read concurrently on fs.promises */
-  // + the records files' stats (the logs themselves are the store's: polled first), the running runs' heartbeats, the PAUSED records (pausemode.mjs), the tick.lock flag (its stat + text)
-  const primeFor = ps => Promise.all(ps.flatMap(p => [
-    pollStore(p).then(() => stAsync(p)).then(x => { const live = runsOf(x).filter(r => r.state === 'running');
-      // handoffOf's reads (hoHooks): each running run's result.json, a running hand-off resume's transcript / rollout tail; worldOf's:
-      // each running run's notes and brief (the progress fact), relative to the state dir
-      const told = live.flatMap(r => [r.data.notes, r.data.brief]).filter(Boolean).map(f => path.resolve(p.state, f));
-      return Promise.all([prime({ files: [...auditFiles(p, x.items), ...live.map(r => resultPath(p.state, r.id)), ...told], stats: [...live.map(r => hbPath(p.state, r.id)), ...told] }),
-        cx.use('runs').txFind(live.filter(r => r.data.resume_of)).then(() => primeAgents(live.filter(r => r.data.resume_of).map(cx.use('runs').txRun), { projectsDir, codexDir, cache }))]); }),
-    readA(p.file), readA(readingFile(path.dirname(path.resolve(p.state)))),   // the account's usage reading (usage-onereading S1)
-    readdirA(path.join(p.state, 'homes')),
-    prime({ files: [authFile(p.state), vendorCacheFile(p.state), overlapFile(p.state), ...fixFiles(p.state), path.join(p.state, AUTO_FILE), loadPath(p.state), laneRulesFile(p.state), lanePathsFile(p.state), branchesFile(p.state), ...pausedFiles(p), path.join(p.state, 'home.json'), path.join(p.state, 'tick.lock'), ...(p.policy_targets || [])],
-      stats: [...RECORD_FILES.map(f => path.join(p.state, f + '.jsonl')), path.join(p.state, 'tick.lock'), p.state, cx.use('lanes').briefsDirOf(p), (p.project_dir || p.file) && cx.use('context').rulesFile(p), ...(p.docs || []).map(d => d.path), ...cx.use('context').agentPaths(p).map(([abs]) => abs)] })])
-    .concat(o.budgetFile ? [readA(o.budgetFile, '{}')] : [], o.quietFile ? [readA(o.quietFile)] : [], o.liveUsage ? [readA(o.liveUsage)] : []));
+  /** a GET's snapshot, read concurrently on fs.promises: per project the core's files (the records fold and its files' stats, project.json, the
+   *  homes listing, the PAUSED records, home.json) and each module's prime(p, folded: the fold's promise), and the machine budget */
+  const primeFor = ps => Promise.all(ps.flatMap(p => { const folded = pollStore(p).then(() => stAsync(p));
+    return [folded, ...hooks('prime', p, folded), readA(p.file), readdirA(path.join(p.state, 'homes')),
+      prime({ files: [...pausedFiles(p), path.join(p.state, 'home.json')], stats: [...RECORD_FILES.map(f => path.join(p.state, f + '.jsonl')), p.state] })]; })
+    .concat(o.budgetFile ? [readA(o.budgetFile, '{}')] : []));
   const pausedFiles = p => [path.join(path.dirname(path.resolve(p.state)), 'PAUSED'), path.join(p.state, 'PAUSED')];
   // RM-37: the pause in force (pausemode.mjs, read through the snapshot) + what waits because of it: the queued runs it holds, the runs asked to
   // pause, the paused hand-offs; the modes and their one-line effects (the header's pause menu)
@@ -329,26 +296,6 @@ export function createDashboard(o) {
   const policyOf = p => withDefaults(settingsState(p).view);
 
   // ---------- tab data ----------
-  // remote-header S1 (PLAN section 1): phone access's state. reach.mjs folds the sample; it is taken here, kept in memory and sent on
-  // /api/strip as `reach` by agentsSample's rule: a strip request that finds it older than 60 s starts one in the background and answers
-  // with the last, one at a time - no page open, no strip request, no tailscale call. A sample = `status --json` and `serve status --json`
-  // side by side (execFile, about 3 s) + one self-probe of the address when rows 2-8 pass. /api/remote?fresh=1 waits for one (8 s at
-  // most; one younger than 5 s is reused). A test never runs this machine's tailscale: off under the test owner unless META_TAILSCALE
-  // names a fake (o.reachProbe stands in for the probe there). Read-only: no command that changes anything.
-  const reachEnv = o.env ?? process.env, reachOn = !!reachEnv.META_TAILSCALE || !testOwner(reachEnv);
-  const reachProbe = o.reachProbe ?? (async url => { const t = performance.now(), ms = () => Math.round(performance.now() - t);
-    try { const r = await fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(4000) }); return r.status === 200 ? { ok: true, ms: ms() } : { ok: false, ms: ms(), error: `${r.status} ${(await r.text()).slice(0, 80)}` }; }
-    catch (e) { return { ok: false, ms: ms(), error: e?.cause?.code ?? (e?.name === 'TimeoutError' ? 'no answer in 4 s' : e?.cause?.message ?? e?.message ?? String(e)) }; } });
-  let reachNow = null, reachAt = 0, reachBusy = null;
-  const reachTake = () => reachBusy ??= (async () => {
-    await new Promise(setImmediate);   // the strip answer goes first: finding the exe stats files
-    const exe = findTailscale(reachEnv), ts = args => (exe ? tailscaleA(exe, args, { env: reachEnv, kids }) : null);
-    const [s, v] = await Promise.all([ts(['status', '--json']), ts(['serve', 'status', '--json'])]), status = s?.status === 0 ? statusOf(s.out) : null;
-    const f = { remote: machine.dash?.remote ?? null, port: machine.dash?.port ?? 8737, exe, status, serve: v?.status === 0 ? serveOf(v.out, status?.host ?? null) : null, paired: pairing?.list().length ?? 0, at: Date.now() };
-    const r = reachOf(f); reachNow = r.probe && !closing ? reachOf({ ...f, probe: await reachProbe(r.probe) }) : r;
-  })().catch(() => { /* reachOf folds every answer; a throw keeps the last sample, the next strip a minute on asks again */ }).finally(() => { reachAt = Date.now(); reachBusy = null; });
-  const reachStrip = () => { if (reachOn && !closing && !reachBusy && Date.now() - reachAt >= 60000) reachTake(); return reachNow && { state: reachNow.state, tone: reachNow.tone, words: reachNow.words, at: reachNow.at }; };
-  const reachFresh = async () => { if (reachBusy || (reachOn && !closing && Date.now() - reachAt >= 5000)) await Promise.race([reachBusy ?? reachTake(), new Promise(r => setTimeout(r, 8000).unref())]); return reachNow; };
   // the sigs are stat'ed async: the refresher runs beside a request, and a sync stat blocks the loop it shares (dash-async-census)
   const rmSig = async p => (await Promise.all(RECORD_FILES.map(f => statA(path.join(p.state, f + '.jsonl')).then(s => s ? s.mtimeMs + ':' + s.size : '-')))).join('|');
   // dash-speed S13: a log the Guard and the Records answers read whole (scope/refusals.jsonl, slop/checks.jsonl: 1.8 MB on
@@ -378,31 +325,6 @@ export function createDashboard(o) {
   const asRefresher = fn => { const s = newSnap(); s.refresher = true; return snap.run(s, fn); }, refreshIn = () => track(asRefresher(refresh)).catch(() => { /* a step threw: the next tick runs them again */ });
   const refresher = setInterval(refreshIn, o.refreshMs ?? 1000); refresher.unref?.();
   setImmediate(refreshIn);   // the boot run
-  // ---------- state stream: record appends + flags pushed to the page, so it never polls ----------
-  const streams = createStreams({ pollMs: o.streamPollMs ?? 1000, pulseMs: o.streamPulseMs ?? 15000, deriveMs: o.deliverablesTtlMs ?? 60000, lingerMs: o.streamLingerMs ?? 10000, max: STREAM_MAX, boot });
-  // META-DASH-ASYNC R1: the hub polls on its own timers, which inherit the opening request's snapshot (AsyncLocalStorage) - each call
-  // runs in a fresh one (a stale snapshot would hide every flip); the kick primes its project first (its derivations then read memory)
-  const fresh = fn => snap.run(newSnap(), fn);
-  // dash-speed S5: poll = the hub's 1 s poll drives the project's store (the store's own timer then skips it); size = the store's stat
-  const streamSource = p => ({ project: p.name, hbDir: path.join(p.state, 'hb'), poll: async () => { const s = await pollStore(p); hooks('polled', p); return f => s.entry(f)?.size ?? 0; },
-    files: Object.fromEntries(RECORD_FILES.map(f => [f, path.join(p.state, f + '.jsonl')])),
-    flags: () => fresh(async () => { const [a, b, quiet, tick_locked] = await Promise.all([...pausedFiles(p).map(existsA), existsA(quietFlag(p)), cx.use('runs').lockFreshA(p)]); return { paused: a || b, quiet, tick_locked }; }),
-    // what the tabs show besides records: the ledger, the account usage reading (burn), live usage, the docs, the branch scan (a landed Scan now /
-    // tick refresh repaints the Branches view), and the async caches (git-derived deliverables, account usage) - one stat per file +
-    // two timestamps per poll; kick() keeps the caches fresh while watched
-    sig: () => fresh(async () => (await Promise.all([p.ledger, readingFile(path.dirname(path.resolve(p.state))), o.liveUsage, branchesFile(p.state), ...(p.docs || []).map(d => d.path)].map(f => (f ? statSig(f) : '-'))))
-      .concat(hooks('sig', p)).join('|')),   // cache CONTENT hashes: an unchanged refresh is no event
-    // DEC-341: a new instruction view / the end of a rebuild a page shows as "refreshing" goes out at once, outside the pulse window
-    // (bounded: one change per rebuild, a rebuild at most one per insTtlMs)
-    urgent: () => cx.use('context').insSig(p.name),
-    // CI-47601162502: a kick is a read under the state dir (tracked: close() awaits it), and one whose prime outlasts the start of close()
-    // kicks no account worker - the close hooks already ended the running one, a new one wrote state/<p>/account-usage.json under the caller's rmSync
-    kick: () => track(fresh(async () => { await primeFor([p]); if (!closing) cx.use('spend').accountKick(); })).catch(() => { /* the next kick retries */ }) });   // the children: the refresher's
-  async function openStream(req, res, url) {
-    const ps = pick(url, { all: true }), from = decodeCursor(req.headers['last-event-id'] ?? '');
-    if (!(await streams.join(ps.map(p => p.name).join('|'), ps.map(streamSource), res, from))) throw fail(429, `Too many dashboard tabs open (max ${STREAM_MAX})`);
-  }
-
   async function body(req) {
     if (!/^application\/json(?:;|$)/i.test(req.headers['content-type'] ?? '')) throw fail(415, 'Use application/json');
     const chunks = []; let size = 0;
@@ -429,67 +351,10 @@ export function createDashboard(o) {
     return fail(r.code === 4 || /already registered|exists: never|is open|is applied|is closed|no proposal|one open proposal/.test(msg) ? 409 : r.code === 2 ? 400 : 500, msg);
   };
 
-  async function post(route, data) {
-    const hit = routeOf('POST', route); if (hit) return hit.run({ data, rest: hit.rest });   // W9D1: a route module's POST (serial, as every POST here)
-    const p = projectOf(data);
-    if (route === '/api/guarantor') return switchGuarantor(p, data);   // doc-findings-view H4b: Docs > Guarantors' switch (H6: a proposal's Install / Discard)
-    throw fail(404, 'Not found');
-  }
-  // doc-findings-view H4b (PLAN-HOMES s.4 "The switch", DEC-b-228): one hook guarantor switched by the owner (this page's token; records.mjs
-  // refuses a decision that switches one off from any other role). { id, from (the state the page showed: stale = 409), to, why }. The
-  // decision first (the rule, from, to, the why), then ONE file: a PH- rule's own (its mode), or project.json through the Settings save (a
-  // built-in id's policy key, read from the file now: the loaded project's policy is the one of its load). The stored scan is asked again, so the Guarantors view shows the new state on its next read.
-  async function switchGuarantor(p, data) {
-    const id = String(data.id ?? ''), why = typeof data.why === 'string' ? data.why.trim() : '';
-    if (data.from === 'proposed') return proposalAct(p, id, data.to, why);
-    if (data.from === 'drafted' && id === 'register') return registerApply(p, data.to, why);
-    if (!id || !['on', 'watch', 'off'].includes(data.to)) throw fail(400, 'id and to (on | watch | off) are required');
-    if (!why) throw fail(400, `why is required: the decision that switches ${id} keeps your reason`);
-    let s; try { s = guarantorSwitch({ ...p, policy: settingsState(p).proj.policy ?? {} }, id, data.to, { from: data.from }); } catch (e) { throw fail(e.stale ? 409 : 400, e.message); }
-    const d = await rec(p, { kind: 'decision', ev: 'create', by: 'dashboard', data: { lane: 'guarantors', question: `guarantor ${id}`, choice: `${s.from} -> ${s.to}`, why: why.slice(0, 600), guarantor: { id, from: s.from, to: s.to } } });
-    let written;
-    if (s.file) { await atomicA(s.file, s.text); written = [s.file.split(path.sep).join('/')]; }
-    else written = (await cx.use('settings').saveSettings(p, { [s.key]: s.value }, settingsState(p).version)).written.map(x => x.split(path.sep).join('/'));
-    const c = cx.use('context').ins.get(p.name); if (c) c.at = 0;
-    return { ok: true, id, decision: d.id, state: s.to, written };
-  }
-  // doc-findings-view H6 (PLAN-HOMES s.4 "How a guarantor is proposed"): a proposal card's buttons on the same switch (from: proposed):
-  // Install off (to watch), Install on (only where the proposal allows it, Q1 = A), Discard. The STORED proposal is checked again by code
-  // (installGuarantor: schema + fixture, the register row; never the page's copy), then the decision, then the rule file and the row's link
-  // in the project folder - nothing in the project's repo. The card ends either way.
-  async function proposalAct(p, id, to, why) {
-    const a = guarantorProposal(p.state, id);
-    if (!a) throw fail(404, `no proposal ${id}: reload the Guarantors view`);
-    if (!['watch', 'on', 'discard'].includes(to)) throw fail(400, 'a proposal goes to watch (Install off), on (Install on) or discard');
-    if (!why) throw fail(400, `why is required: the decision on ${id} keeps your reason`);
-    if (to !== 'discard') try { installGuarantor(p.project_dir, a, { mode: to, dry: true }); } catch (e) { throw fail(400, e.message); }
-    const d = await rec(p, { kind: 'decision', ev: 'create', by: 'dashboard', data: { lane: 'guarantors', question: `proposed guarantor ${id} for ${a.row.id}`, choice: to === 'discard' ? 'discard' : `install ${to}`, why: why.slice(0, 600), proposal: { id, row: a.row.id, to } } });
-    const written = to === 'discard' ? [] : installGuarantor(p.project_dir, a, { mode: to }).written;
-    dropProposal(p.state, a.row.id);
-    const c = cx.use('context').ins.get(p.name); if (c) c.at = 0;
-    return { ok: true, id, decision: d.id, state: to, written };
-  }
-  // H6: the register draft's ONE card, Apply: its rows and prose added to <project folder>/rules/slop/register.json (applyRegisterDraft:
-  // rows only added, loaded before it stands), the decision first; Discard drops the draft. Nothing in the project's repo. It rides on the
-  // switch route (id register, from drafted): the register is the guarantors' index, and the page's switch act sends it with the owner's why
-  async function registerApply(p, to, why) {
-    const d = readJsonS(registerDraftFile(p.state));
-    if (!d?.rows) throw fail(404, 'no register draft: reload the Rules view');
-    if (!['apply', 'discard'].includes(to)) throw fail(400, 'a register draft goes to apply or discard');
-    if (!why) throw fail(400, 'why is required: the decision on the register draft keeps your reason');
-    if (to === 'apply') try { applyRegisterDraft(p.project_dir, d, { dry: true }); } catch (e) { throw fail(409, e.message); }
-    const dec = await rec(p, { kind: 'decision', ev: 'create', by: 'dashboard', data: { lane: 'register', question: `register draft of ${d.at}`, choice: to, why: why.slice(0, 600), rows: d.rows.map(w => w.id).slice(0, 200) } });
-    let out = null; if (to === 'apply') try { out = applyRegisterDraft(p.project_dir, d); } catch (e) { throw fail(400, e.message); }
-    await fs.promises.rm(registerDraftFile(p.state), { force: true });
-    const c = cx.use('context').ins.get(p.name); if (c) c.at = 0;
-    return { ok: true, decision: dec.id, ...(out ?? { added: 0 }) };
-  }
-
   // a remote device's request runs inside writeOrigin (records stamp via remote:<device>); cleared when it ends (no stamp leaks into
   // later work it started). Remote off: no context at all.
   const snapped = (req, res, store) => snap.run(newSnap(), () => serve(req, res, store));
   const handler = remote ? (req, res) => { const store = { via: null }; return writeOrigin.run(store, () => snapped(req, res, store)).finally(() => { store.via = null; }); } : (req, res) => snapped(req, res, null);
-  const remoteView = who => ({ on: true, trust: remote.trust, url: remote.url, hosts: remote.hosts, logins: remote.logins, devices: pairing.list(), pending: who.remote ? null : pairing.pending(), viewer: who.device?.id ?? null });
   async function unpaired(req, res, send, route, who) {   // a remote device that is not paired: the pairing page and the claim, nothing else
     if (req.method === 'GET' && route === '/') return send(200, await readA(path.join(DASH, 'pair.html')), 'text/html; charset=utf-8');
     if (req.method === 'POST' && route === '/api/remote/claim') {
@@ -507,6 +372,7 @@ export function createDashboard(o) {
   const timing = { slow: [], stalls: [], recent: [], writes: Promise.resolve(), lost: 0, error: null };
   // A-21: one file per listening port, so a second dashboard (a lane's own, a test's) never mixes into the live one's; before listen: the ring only
   const timingFile = () => { const port = server.address()?.port; return metaRootDir && port ? path.join(metaRootDir, 'local', `dash-timing-${port}.jsonl`) : null; };
+  const timingView = () => ({ slow: timing.slow, stalls: timing.stalls, slow_ms: o.slowMs ?? 1000, stall_ms: o.stallMs ?? 250, file: timingFile(), file_lost: timing.lost, file_error: timing.error });   // GET /api/timing (routes/speed.mjs)
   const noteTiming = (k, e) => { const a = timing[k]; a.push(e); if (a.length > 100) a.shift();
     const tf = timingFile();
     if (tf) timing.writes = timing.writes.then(() => fs.promises.appendFile(tf, JSON.stringify({ kind: k, ...e }) + '\n'))
@@ -557,36 +423,15 @@ export function createDashboard(o) {
         who.device = dev; pairing.touch(dev.id); store.via = `remote:${dev.id}`;
       }
       if (req.method === 'GET') {
-        const hit = routeOf('GET', route);   // W9D8: one that reads no project state says stateless (no snapshot); one that sends a type its own uses q.send
-        if (route.startsWith('/api/') && !NO_STATE.test(route) && !hit?.run.stateless) {   // the snapshot of the projects this GET reads (fs.promises, concurrently)
-          const want = url.searchParams.get('project') ?? firstP()?.name, t = performance.now(), every = hit?.run.every;   // a route that reads every project says so
-          await primeFor(every || want === 'all' ? projects : projects.filter(x => x.name === want));
+        const hit = routeOf('GET', route);   // every GET is a module's; one that reads no project state says stateless (no snapshot)
+        if (!hit) throw fail(404, 'Not found');
+        if (route.startsWith('/api/') && !hit.run.stateless) {   // the snapshot of the projects this GET reads (fs.promises, concurrently); a route that reads every project says so
+          const want = url.searchParams.get('project') ?? firstP()?.name, t = performance.now();
+          await primeFor(hit.run.every || want === 'all' ? projects : projects.filter(x => x.name === want));
           tr.prime = performance.now() - t;
         }
-        // W9D1: a route module's GET; one that answered itself (W9D2: the live feed's event stream on q.res) is not sent again
-        if (hit) { const v = await hit.run({ url, rest: hit.rest, req, res, send }); return res.headersSent ? undefined : send(200, v); }
-        if (route === '/api/speed') { await speed.ready; return send(200, speed.view()); }   // every budget with its value, the open breaches
-        if (route === '/api/test/block' && o.testBlockMs) { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Math.min(Number(url.searchParams.get('ms')) || 0, o.testBlockMs)); return send(200, { ok: true }); }   // test only: a loop block
-        if (route === '/api/timing') return send(200, { slow: timing.slow, stalls: timing.stalls, slow_ms: o.slowMs ?? 1000, stall_ms: o.stallMs ?? 250, file: timingFile(), file_lost: timing.lost, file_error: timing.error });
-        if (route === '/') return send(200, (await readA(path.join(DASH, 'index.html'))).replace('data-asset="wordmark"', `data-asset="wordmark"${(await existsA(path.join(ART, 'wordmark.png'))) ? ' src="/norn/art/wordmark.png"' : ''}`).replace('__TOKEN__', JSON.stringify(token)).replace('__BOOT__', JSON.stringify(boot)).replace('__REMOTE__', JSON.stringify(who.device ? { device: who.device.id, name: who.device.name } : null)), 'text/html; charset=utf-8');
-        if (route === '/api/remote') return send(200, { ...(remote ? remoteView(who) : { on: false }), reach: url.searchParams.get('fresh') === '1' ? await reachFresh() : reachNow });   // remote-header S1: answers off too
-        // inbox-live S4: a page loaded before a restart renews its token here. Its own origin only: the checks above refused another Host /
-        // Origin, a cross-site fetch and an unpaired device; another port or a typed address is refused here; no CORS header, so no other origin reads it
-        if (route === '/api/token') { const s = req.headers['sec-fetch-site']; if (s !== undefined && s !== 'same-origin') throw fail(403, 'The token is for this page only'); return send(200, { token, boot }); }
-        if (route === '/ui.mjs' || route === '/docs.mjs' || route === '/prose.mjs' || route === '/ledger.mjs' || route === '/adopt.mjs' || route === '/home.mjs' || route === '/shell.mjs' || route === '/cells.mjs' || route === '/cards.mjs' || route === '/widgets.mjs' || route === '/insparts.mjs' || route === '/subviews.mjs' || route === '/terms.mjs' || route === '/guardparts.mjs' || route === '/docparts.mjs' || route === '/activity.mjs' || route === '/testparts.mjs' || route === '/srchistory.mjs' || route === '/diffview.mjs' || route === '/goto.mjs' || route === '/confirm.mjs') return send(200, await readA(path.join(DASH, route.slice(1))), 'text/javascript; charset=utf-8');
-        if (route === '/lib/testcmd.mjs') return send(200, await readA(path.join(DASH, '..', 'lib', 'testcmd.mjs')), 'text/javascript; charset=utf-8');   // activity.mjs's one lib import (TEST-GOVERNANCE S1: the test-command classifier)
-        if (route === '/lib/nid.mjs') return send(200, await readA(path.join(DASH, '..', 'lib', 'nid.mjs')), 'text/javascript; charset=utf-8');   // the id rule docs / home / prose build their id patterns from (cli-faults S4)
-        const vm = route.match(/^\/vendor\/([a-z0-9.-]+)$/);   // pinned browser libraries + font (vendor/VENDOR.md), allowlist only
-        if (vm && VENDOR.includes(vm[1])) return send(200, await fs.promises.readFile(path.join(DASH, 'vendor', vm[1])), typeOf(vm[1]));
-        const pg = route.match(/^\/(pages|css)\/([a-z.-]+)$/);   // the pages' modules and the sheets (stage NAV), allowlist only
-        if (pg && (pg[1] === 'pages' ? PAGES : SHEETS).includes(pg[2])) return send(200, await readA(path.join(DASH, pg[1], pg[2])), typeOf(pg[2]));
-        const nm = route.match(/^\/norn\/([a-z.]+)$/);   // the Norn look's modules + stylesheet, allowlist only
-        if (nm && NORN.includes(nm[1])) return send(200, await readA(path.join(DASH, 'norn', nm[1])), typeOf(nm[1]));
-        if (route === '/norn/assets.json') { const has = await Promise.all(ART_FILES.map(f => existsA(path.join(ART, f)))); return send(200, { present: ART_FILES.filter((f, i) => has[i]).map(f => f.replace(/\.png$/, '')) }); }
-        const am = route.match(/^\/norn\/art\/([a-z0-9-]+\.png)$/);   // the owner's art pick, by the asset map's file names only
-        if (am && ART_FILES.includes(am[1]) && await existsA(path.join(ART, am[1]))) return send(200, await fs.promises.readFile(path.join(ART, am[1])), 'image/png');
-        if (route === '/api/stream') return await openStream(req, res, url);
-        throw fail(404, 'Not found');
+        // one that answered itself (an event stream, a file of its own type: q.send) is not sent again
+        const v = await hit.run({ url, rest: hit.rest, req, res, send, who }); return res.headersSent || res.destroyed ? undefined : send(200, v);
       }
       if (req.method !== 'POST') throw fail(405, 'Method not allowed');
       if (req.headers['x-dash-token'] !== token) throw Object.assign(fail(403, 'Missing dashboard token. Reload the page.'), { body: { stale_token: true } });   // stale_token: the page renews it (GET /api/token) and sends once more
@@ -597,11 +442,9 @@ export function createDashboard(o) {
         else if (++w.n > postsPerMin) throw fail(429, 'Too many writes from this device: wait a minute');
       }
       const data = await body(req);
-      if (remote && route === '/api/remote/pair') { if (who.remote) throw fail(403, 'A pairing code is made on the desktop only'); return send(200, pairing.open()); }
-      if (remote && route === '/api/remote/revoke') { if (typeof data.id !== 'string' || !pairing.revoke(data.id)) throw fail(404, 'No such device'); return send(200, { ok: true }); }
-      // W9D8: a module's POST that says free (chat, check-in, adopt scan, notify test) runs outside the serial queue, as before; via = the paired device
-      const hit = routeOf('POST', route); if (hit?.run.free) return send(200, await hit.run({ data, rest: hit.rest, via: store?.via }));
-      send(200, await serial(() => post(route, data)));
+      // W9D8: a module's POST that says free (chat, check-in, adopt scan, notify test, pairing) runs outside the serial queue; via = the paired device
+      const hit = routeOf('POST', route); if (!hit) throw fail(404, 'Not found');
+      const q = { data, rest: hit.rest, via: store?.via, who }; send(200, await (hit.run.free ? hit.run(q) : serial(() => hit.run(q))));
     } catch (e) { if (!res.headersSent) send(e.status ?? 500, { error: e.message, ...(e.body || {}) }); else res.end(); }
   };
   const server = http.createServer(handler);
@@ -617,11 +460,11 @@ export function createDashboard(o) {
   const startSyncLoop = (m = machine) => { const cfg = machineFile ? ledgerConfig(m, { metaRoot: metaRootDir, machineFile }) : null;
     if (cfg?.remote) { syncL = loopOf(cfg, { cli: args => kid(process.execPath, [META_CLI, ...args], { env: cliEnv, timeout: 120000 }).then(out => ({ code: 0, out, err: '' }), e => ({ code: 1, out: '', err: e.message })) }); syncL.start(); } };
   startSyncLoop();
-  const close = async () => { closing = true; const looped = syncL?.stop(); clearInterval(verT); clearInterval(storeTimer); clearInterval(refresher); clearInterval(parityTimer); const ended = hooks('close'); streams.close();
+  const close = async () => { closing = true; const looped = syncL?.stop(); clearInterval(verT); clearInterval(storeTimer); clearInterval(refresher); clearInterval(parityTimer); const ended = hooks('close');
     while (inflight.size) await Promise.allSettled([...inflight]);   // a read that ends may start the next (a poll's roadmap rebuild): none past closing
     await Promise.all([...stores.values()].map(c => c.store.close())); await looped; await Promise.all([...kids].map(c => new Promise(r => { c.once('close', r); c.kill(); })));
     await speed.stop(); await timing.writes;
     await Promise.all(ended);   // the modules' workers and streams (spend's account refresh, context's instruction-scan workers, the controller's chat processes and streams)
     return new Promise(r => { if (!server.listening) return r(); server.close(r); server.closeIdleConnections(); }); };
-  return { server, token, boot, feeds: cx.use('runs').feeds, streams, close, speed, parity, staleMs: STALE_MS, accountRefresh: () => cx.use('spend').accountRefresh() };
+  return { server, token, boot, feeds: cx.use('runs').feeds, streams: cx.use('stream').streams, close, speed, parity, staleMs: STALE_MS, accountRefresh: () => cx.use('spend').accountRefresh() };
 }

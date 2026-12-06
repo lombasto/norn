@@ -155,19 +155,31 @@ directives, overrules and stops become events; the generated views are re-render
 and the project's `project.json` and regenerates the marked policy lines (`<!-- policy:<key> -->`) in `project.policy_targets`.
 
 ## API (GET, `?project=<name>`; overview / inbox / lanes / agents also take `all`)
-`/api/overview`, `/api/inbox`, `/api/lanes`, `/api/agents` (`&window=2h|12h|24h|today`: ended runs kept; default 2h), `/api/records`, `/api/docs`, `/api/ledger`, `/api/settings`, `/api/tests`, `/api/code`, `/api/source?file=` (a repo file's text),
+Every route is a module of `engine/dash/routes/` (PLAN-W9 3.4), loaded by folder: `server.mjs` names no route, only the gate (the
+127.0.0.1 / Host / Origin checks, a paired phone's cookie, an unpaired phone's pairing page and claim) and the POST token check run
+before them. A module's default export takes the core's context `cx` and returns `{ routes: { 'METHOD /path': q => body }, prime(p,
+folded), refresh(p), polled(p), sig(p), close(), share }`; a `path/*` key gets the rest of the path as `q.rest`; a GET that reads no
+project state says `stateless` (no snapshot primed), one that reads every project `every`; a POST waits in the serial queue unless it
+says `free`; `prime` adds the module's files to a GET's snapshot (`primeFor`: the core's files + every module's prime); another page's
+share is `cx.use(name)`. A key in two modules or a use of a name no module has stops the start. The GETs, by module:
+- `routes/shell.mjs`: `/api/projects`, `/api/overview`, `/api/strip`; `routes/inbox.mjs`: `/api/inbox`, `/api/handedit/diff`; `routes/records.mjs`: `/api/records`
+- `routes/lanes.mjs`: `/api/lanes`, `/api/lane`, `/api/branches`, `/api/deliverables`, `/api/plan`; `routes/roadmap.mjs`: `/api/roadmap`
+- `routes/runs.mjs`: `/api/agents` (`&window=2h|12h|24h|today`: ended runs kept; default 2h), `/api/feed?run=RUN-n` (SSE live feed of one run)
+- `routes/controller.mjs`: `/api/home`, `/api/chat`, `/api/file`; `routes/adopt.mjs`: `/api/adopt`, `/api/adopt/repos`
+- `routes/spend.mjs`: `/api/usage`; `routes/slop.mjs`: `/api/guard`; `routes/tests.mjs`: `/api/tests`; `routes/code.mjs`: `/api/code`, `/api/source?file=` (a repo file's text), `/api/source/history`, `/api/source/blame`, `/code-map/`
+- `routes/context.mjs`: `/api/instructions`; `routes/docs.mjs`: `/api/docs`; `routes/ledger.mjs`: `/api/ledger`; `routes/settings.mjs`: `/api/settings`
+- `routes/stream.mjs`: `/api/stream` (SSE state stream: record appends, flag flips, heartbeat pulse, derived changes - the page re-renders from it)
+- `routes/remote.mjs`: `/api/remote` (and the desktop's `POST /api/remote/pair`, `/revoke`); `routes/guarantor.mjs`: `POST /api/guarantor`
+- `routes/speed.mjs`: `/api/speed`, `/api/timing`, `/api/test/block` (test only); `routes/files.mjs`: `/` (the page), `/api/token`, the
+  browser modules, `/pages/*`, `/css/*`, `/vendor/*` (by their folder's listing: a new page module needs no line), `/norn/*`
+
 `/api/lanes` answers `{ lanes, planned, backlog, archived_n }` (`&archived=1`: `{ lanes }`, the archived rows alone). `planned` = the Planned group's rows (`engine/lib/planned.mjs`
 `plannedRows` over the roadmap tree the dashboard holds, each with its `project`): `{ item, title, parent, horizon, rev, status, stage, left,
 lanes: [{ lane, group }], reason, startable, place, next, project }`; `null` until a shown project's first tree is built (the page says the
 roadmap is not read yet), a project whose tree is not in adds no row.
-`/log?run=RUN-n` (last 200 lines of that run's log), `/api/feed?run=RUN-n` (SSE live feed of one run), `/api/stream` (SSE state stream: record appends, flag flips, heartbeat pulse, derived changes - the page re-renders from it).
 `/api/timing`: the server's own timings - requests slower than 1 s and event-loop stalls over 250 ms (with the requests that ran in
 the stall), the last 100 of each; also appended to `local/dash-timing-<port>.jsonl` (one file per port). Every answer carries `Server-Timing` (`app` = ms in
-the server, `prime` = the snapshot read of a GET), shown in the browser's network panel. Route modules (PLAN-W9 3.4): a page's routes
-live in `engine/dash/routes/<page>.mjs`, loaded by folder (`server.mjs` names none). Its default export takes the core's context `cx`
-and returns `{ routes: { 'METHOD /api/path': q => body }, refresh(p), polled(p), sig(p), share }`; a `path/*` key gets the rest of
-the path as `q.rest`, a POST runs serially as every POST, another page's share is `cx.use(name)`. A key in two modules or a use of a
-name no module has stops the start. Moved so far: `routes/roadmap.mjs` (`/api/roadmap`, `POST /api/roadmap/<op>`). A GET reads one records fold per project (cached until a records file changes) and, beside it, that fold's lane index (`engine/lib/laneindex.mjs`), so the Lanes rows look up each lane's runs and questions instead of scanning every record per lane.
+the server, `prime` = the snapshot read of a GET), shown in the browser's network panel. A GET reads one records fold per project (cached until a records file changes) and, beside it, that fold's lane index (`engine/lib/laneindex.mjs`), so the Lanes rows look up each lane's runs and questions instead of scanning every record per lane.
 
 ## Look
 Norn (default; `engine/dash/norn/`: pixel kit, 9-slice panels, palette lock to `palette.hex`, integer art scale, state tokens and art behind one asset map `norn/assets.mjs`, drop-in folder `norn/art/`) or classic: Settings > Look, `?look=classic`, remembered per browser.

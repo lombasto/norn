@@ -6,7 +6,7 @@ import { record, loadState, KINDS, RecordError, holdOf, holdWho, hhmm, laneId, h
 import { ConfigError, loadProject, loadMachine, metaRoot, fwd } from '../../lib/config.mjs';
 import { loadPlan, formatPlan } from '../../lib/plan.mjs';
 import { readiness, RunRefused, RunError, laneWriter, crewLoad, fillQueue, fillWords } from '../../lib/runs.mjs';
-import { withCrew, crewState, readCrew, CrewError } from '../../lib/crew.mjs';
+import { withCrew, crewState, readCrew, CrewError, LOOK_LAYERS, rollLook } from '../../lib/crew.mjs';
 import { readyWords } from '../../lib/after.mjs';
 import { newLane, LaneError } from '../../lib/lanenew.mjs';
 import { renderMergeBrief, shotsMode } from '../../lib/mergebrief.mjs';
@@ -540,13 +540,28 @@ export function planCmd(argv, env, out, err) {
   }
 }
 
-// ---------- DWARVES S1: norn crew (the machine's dwarves, crew.mjs): list | show | pin | unpin | retire | recall ----------
+// ---------- DWARVES S1: norn crew (the machine's dwarves, crew.mjs): list | show | pin | unpin | retire | recall | look ----------
 // Each act writes its crew event and a DEC by the caller (dwarf in its links) under the crew lock; retire drops the pins in the same DEC.
-export const CREW_USAGE = "norn crew list [--json] | show <id> [--json] | pin <id> --lane <project>/<lane> [--why W] | unpin <id> [--why W] | retire <id> --why W | recall <id> [--why W]    [--project F | --state D] [--as role]    (the dwarves who take the worker runs, machine-wide; a pinned dwarf takes only its lanes' runs)";
+// look (S3, DWARVES 3.4): --reroll the next roll, --pick one layer, --back the look before; the event holds the full config and the one it replaced.
+export const CREW_USAGE = "norn crew list [--json] | show <id> [--json] | pin <id> --lane <project>/<lane> [--why W] | unpin <id> [--why W] | retire <id> --why W | recall <id> [--why W] | look <id> --reroll | --pick <layer>=<option> | --back [--why W]    [--project F | --state D] [--as role]    (the dwarves who take the worker runs, machine-wide; a pinned dwarf takes only its lanes' runs; a look is the icon and figure's config)";
 
-const CREW_FLAGS = ['project', 'state', 'as', 'lane', 'why', 'json!'];
+const CREW_FLAGS = ['project', 'state', 'as', 'lane', 'why', 'pick', 'json!', 'reroll!', 'back!'];
 
-const CREW_ACTS = ['pin', 'unpin', 'retire', 'recall'];
+const CREW_ACTS = ['pin', 'unpin', 'retire', 'recall', 'look'];
+const lookWords = l => (l ? `roll ${l.roll}: ${Object.values(l.config).join(' ')}` : 'none yet');
+// the look act's next look from the dwarf's stored one: { roll, config, act, what } (a pick names its layer and option, a refusal the choices)
+function nextLook(d, flags) {
+  const how = ['reroll', 'pick', 'back'].filter(k => flags[k] !== undefined);
+  if (how.length !== 1) throw new RunError('look takes one of --reroll | --pick <layer>=<option> | --back');
+  const cur = d.look;
+  if (!cur) throw new CrewError(`${d.name} has no look yet`);
+  if (how[0] === 'back') { if (!d.prev_look) throw new CrewError(`${d.name} has no look before this one`); return { ...d.prev_look, act: 'back', what: `${d.name}'s look back to ${lookWords(d.prev_look)}` }; }
+  if (how[0] === 'reroll') { const roll = cur.roll + 1; return { roll, config: rollLook(d.id, roll), act: 'reroll', what: `re-roll ${d.name}'s look (roll ${roll})` }; }
+  const [layer, option] = String(flags.pick).split('=');
+  if (!LOOK_LAYERS[layer]) throw new RunError(`--pick wants <layer>=<option>, a layer of ${Object.keys(LOOK_LAYERS).join(' | ')} (got ${JSON.stringify(flags.pick)})`);
+  if (!LOOK_LAYERS[layer].includes(option)) throw new RunError(`${layer} has ${LOOK_LAYERS[layer].join(' | ')} (got ${JSON.stringify(option ?? '')})`);
+  return { roll: cur.roll, config: { ...cur.config, [layer]: option }, act: 'pick', what: `${d.name}'s ${layer}: ${option}` };
+}
 
 export function crewCmd(argv, env, out, err) {
   try {
@@ -576,7 +591,7 @@ export function crewCmd(argv, env, out, err) {
       if (!id || !st.dwarves[id]) throw new RunError(id ? `no dwarf ${id} in the crew (norn crew list)` : 'show needs a dwarf id');
       const r = { ...row(st.dwarves[id]), career: past.filter(p => p.dwarf === id).sort((a, b) => String(a.at).localeCompare(String(b.at))) };
       if (flags.json) { out(JSON.stringify(r, null, 1)); return 0; }
-      out(`${line(r)}\n  hired ${r.hired}${r.retired ? `, retired ${r.retired}` : ''}`);
+      out(`${line(r)}\n  hired ${r.hired}${r.retired ? `, retired ${r.retired}` : ''}\n  look ${lookWords(r.look)}`);
       for (const p of r.career) out(`  ${p.at}  ${p.project}/${p.lane ?? '-'}  ${p.run}  ${p.state}`);
       return 0;
     }
@@ -593,8 +608,10 @@ export function crewCmd(argv, env, out, err) {
       if (sub === 'unpin' || (sub === 'retire' && d?.pins.length)) evs.push(['unpin', {}]);
       if (sub === 'retire') evs.push(['retire', { why: flags.why }]);
       if (sub === 'recall') evs.push(['recall', {}]);
+      const look = sub !== 'look' ? null : d ? nextLook(d, flags) : c.check('look', id);   // no such dwarf: check refuses in words
+      if (look) evs.push(['look', { roll: look.roll, config: look.config, prev: d.look, act: look.act }]);
       for (const [ev, data] of evs) c.check(ev, id, data);   // refused before anything is written
-      const what = { pin: `pin ${d.name} to ${flags.lane}`, unpin: `unpin ${d.name} (${d.pins.join(', ') || 'no pins'})`,
+      const what = look?.what ?? { pin: `pin ${d.name} to ${flags.lane}`, unpin: `unpin ${d.name} (${d.pins.join(', ') || 'no pins'})`,
         retire: `retire ${d.name}${d.pins.length ? ` and drop the pins ${d.pins.join(', ')}` : ''}`, recall: `recall ${d.name}` }[sub];
       const dec = record(state, { kind: 'decision', ev: 'create', by, data: { lane: 'crew', question: `crew: ${sub} ${d.name}?`, choice: what, why: flags.why || `norn crew ${sub}`, links: [`dwarf:${id}`] } });
       for (const [ev, data] of evs) c.act(ev, id, by, { ...data, dec: dec.id });
@@ -631,5 +648,5 @@ export const COMMANDS = {
   mergeq: { run: mergeqCmd, usage: MQ_USAGE, help: [['Plan and land work', 190, 'norn mergeq                      the merge queue of finished branches']] },
   ready: { run: readyCmd, usage: READY_USAGE, help: [['Plumbing', 10, 'norn ready                       what can start now']] },
   plan: { run: planCmd, usage: PLAN_USAGE, help: [['Plan and land work', 90, 'norn plan                        what happens next, and when (up next, chains, landing, forecast)']] },
-  crew: { run: crewCmd, usage: CREW_USAGE, help: [['Plan and land work', 20, 'norn crew                        the dwarves who take the worker runs: list, pin to a lane, retire, recall']] },
+  crew: { run: crewCmd, usage: CREW_USAGE, help: [['Plan and land work', 20, 'norn crew                        the dwarves who take the worker runs: list, pin to a lane, retire, recall, their look']] },
 };
