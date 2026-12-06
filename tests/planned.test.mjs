@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { plannedRows, nextStage } from '../engine/lib/planned.mjs';
+import { plannedRows, nextStage, pastStart, START_FREE } from '../engine/lib/planned.mjs';
 import { roadmapLeft } from '../engine/lib/lanestate.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -71,4 +71,15 @@ test('roadmapLeft names the stage plannedRows names: one rule for the lane\'s "A
   const items = [item('RM-1', { status: 'building', links: ['lane:x', 'lane:w'], stages: [ran('S1 the reader', 'x'), plan('S2a the board'), plan('S2b the page')] }), item('RM-2', { links: ['lane:v'] })];
   assert.deepEqual(roadmapLeft(items, 'b'), { x: [{ item: 'RM-1', stage: 'S2a' }], w: [{ item: 'RM-1', stage: 'S2a' }], v: [{ item: 'RM-2', stage: null }] });
   assert.deepEqual(plannedRows(items).map(r => [r.item, r.stage]), [['RM-1', 'S2a'], ['RM-2', null]]);
+});
+
+// lanes-planned S6 (PLAN 5.3 step 2, DEC-b-345): the order binds - pastStart reads the same rows: among the first three startable rows
+// (a waiting row takes no place among them) an item starts freely; past them it is named with its place and the three; no row: not asked
+test('pastStart: the first three startable rows start freely; past them the place and the three; a waiting row is not among them; no row: null', () => {
+  const rows = plannedRows([item('RM-1', { horizon: 'now' }), item('RM-2', { horizon: 'now', status: 'waiting', why: 'Q-1 open', stages: [plan('S1')] }), item('RM-3', { horizon: 'now' }), item('RM-4', { horizon: 'next' }), item('RM-5', { horizon: 'next' }), item('RM-6', { horizon: 'later' })]);
+  assert.equal(START_FREE, 3);
+  for (const id of ['RM-1', 'RM-3', 'RM-4']) assert.equal(pastStart(rows, id), null, id);
+  assert.deepEqual(pastStart(rows, 'RM-5'), { place: 5, first: ['RM-1', 'RM-3', 'RM-4'] });
+  assert.deepEqual(pastStart(rows, 'RM-2'), { place: 2, first: ['RM-1', 'RM-3', 'RM-4'] }, 'a waiting item is past the start order');
+  assert.equal(pastStart(rows, 'RM-9'), null, 'not a planned row (queued, running, no work left): not in the order');
 });

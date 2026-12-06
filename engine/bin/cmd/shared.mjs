@@ -4,12 +4,13 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnOutside } from '../../lib/jobguard.mjs';
 import { spawn } from 'node:child_process';
-import { record, RecordError, loadState } from '../../lib/records.mjs';
-import { loadProject, loadMachine, metaRoot, fwd, pickProject, noProjectHint } from '../../lib/config.mjs';
+import { record, RecordError, loadState, homeOf } from '../../lib/records.mjs';
+import { loadProject, loadMachine, metaRoot, fwd, pickProject, noProjectHint, registeredProjects } from '../../lib/config.mjs';
 import { fillLogFile, RunRefused, RunError, normWt } from '../../lib/runs.mjs';
 import { projectStates } from '../../lib/runfacts.mjs';
 import { parseAfter, AfterError } from '../../lib/after.mjs';
-import { loadRoadmap, roadmapViewPath, refreshRoadView, laneFit } from '../../lib/roadmap.mjs';
+import { loadRoadmap, roadmapViewPath, refreshRoadView, laneFit, buildTree, itemsOf } from '../../lib/roadmap.mjs';
+import { plannedRows, pastStart } from '../../lib/planned.mjs';
 import { briefMarker } from '../../lib/mergebrief.mjs';
 import { isMergeStage } from '../../lib/usageguard.mjs';
 import { cv, cvPart } from '../../lib/cv.mjs';
@@ -98,12 +99,23 @@ export function openItem(state, id) {
   if (it.state !== 'open') throw new RunError(`--item ${id} is ${it.state}`);
 }
 
+// lanes-planned S6 (PLAN 5.3 step 2, DEC-b-345): the start order binds here - an item's first run (no run linked yet) past the first
+// START_FREE startable rows of plannedRows, the order `norn road next` prints, is refused without --why and keeps the why on its link.
+// Only a first run builds the tree (seconds on a large roadmap); a started item is its lane's to go on. The order reads no lane state
+// (lanes give a row's reason, never its place). The tree needs the project as `norn road next` reads it: an item whose sha is on main
+// reads shipped only with the repo (itemFit is given none, so the registered project whose state this is; none = a bare state dir)
+const projectAt = state => { for (const p of registeredProjects(process.env)) { try { const P = loadProject(p.config); if (path.resolve(P.state) === path.resolve(state)) return P; } catch { /* a project that does not load: not this state's */ } } return {}; };
+const orderPast = (state, id) => ((loadRoadmap(state).items[id]?.links || []).some(l => String(l).startsWith('run:')) ? null
+  : pastStart(plannedRows(itemsOf(buildTree({ stateDir: state, project: projectAt(state) })), { here: homeOf(state)?.id ?? null }), id));
+
 // issue #87: a run of a lane the item does not link (nor an earlier run of that lane) is linked with a why and a warning; refused
 // without --why when the item links other lanes (a perf lane's runs must not drive a look item's status) -> null | { warn, why }
 export function itemFit(state, id, lane, why) {
   openItem(state, id);
+  const past = orderPast(state, id), at = past && `${id} is place ${past.place} in the start order (the first three: ${past.first.join(', ')}; norn road next)`;
+  if (past && !why) throw new RunError(`${at}: pass --why W to start it before them, or bring it forward (norn road edit ${id} --horizon now)`);
   const f = laneFit(state, id, lane);
-  if (!f) return null;
+  if (!f) return past ? { warn: `${at}: started with a why`, why } : null;
   const warn = `lane ${lane} is not linked to ${id}${f.lanes.length ? ` (its lanes: ${f.lanes.join(', ')})` : ' (it links no lane yet)'}`;
   if (f.lanes.length && !why) throw new RunError(`${warn}: pass --why W to link this run anyway, or link the lane first (norn road link ${id} lane:${lane})`);
   return { warn: `${warn}: linked${why ? '' : ' as its first lane'}`, why: why || `the first run of lane ${lane} on ${id} (no lane linked)` };

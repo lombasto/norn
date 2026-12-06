@@ -213,8 +213,10 @@ test('lanes-planned S3: Planned after Waiting with its count and order line; now
   const rows = [ROW('w', { group: 'waiting', state: 'held' }), ROW('l', { group: 'land', state: 'landing' })], h = lanes({ lanes: rows, planned: PLANNED }, ctx());
   assert.deepEqual([...h.matchAll(/<section class="lgroup g-(\w+)"/g)].map(m => m[1]), ['waiting', 'planned', 'land'], 'Planned right after Waiting');
   const g = groupHtml(h, 'planned');
-  assert.match(g, /<h2 class="lgh" id="lg-planned">Planned <b>6<\/b><\/h2><p class="lorder small mute">in the roadmap&#39;s order: horizon now first\. Not queued: the controller or a check-in starts it<\/p>/);
-  assert.doesNotMatch(g, /start order/, 'no start order until one binds (5.3 step 2)');
+  // S6 (5.3 step 2): the order binds, so the heading says start order and the first startable row is marked next
+  assert.match(g, /<h2 class="lgh" id="lg-planned">Planned <b>6<\/b><\/h2><p class="lorder small mute">in start order: horizon now first, then the roadmap&#39;s order\. Not queued: the controller or a check-in starts it; a first run past place 3 needs a why<\/p>/);
+  assert.deepEqual([...g.matchAll(/id="plan-p\.(RM-\d+)"[^]*?<\/article>/g)].filter(m => /class="chip ok plan-next"/.test(m[0])).map(m => m[1]), ['RM-10'], 'the first row marked next, no other');
+  assert.match(g, /<span class="chip ok plan-next" title="the first row to start \(norn road next marks it\)">next<\/span>/);
   assert.match(groupHtml(h, 'waiting'), /<p class="lorder small mute">in fill order: a fix for a red main, then priority \(landing first\), then oldest<\/p>/);
   const drawn = g.split('<details')[0];
   assert.deepEqual([...drawn.matchAll(/<article class="lrow lplan" id="plan-p\.(RM-\d+)"/g)].map(m => m[1]), ['RM-10', 'RM-11'], 'horizon now drawn');
