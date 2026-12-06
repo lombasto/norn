@@ -5,7 +5,6 @@
 // server.mjs loads it with every module of the folder. It imports neither server.mjs nor another route module.
 import fs from 'node:fs';
 import path from 'node:path';
-import { Worker } from 'node:worker_threads';
 import { genWhyNot } from '../../lib/setup.mjs';
 import { profileChoices, profileChanges, getProfile, loadProfiles, COSTS } from '../../lib/profiles.mjs';
 import { billingChoices } from '../../lib/billing.mjs';
@@ -20,7 +19,7 @@ import { loadCatalogue, loadCatalogueA, LIVE_HARNESSES, listOf, listWords, avail
 import { notify as sendNotice, batchHours, ntfyServer, defaultTransport as notifyTransport } from '../../lib/notify.mjs';
 import { statA, prime } from '../../lib/fsnap.mjs';
 import { ledgerConfig } from '../../lib/ledger.mjs';
-import { renameHome } from '../../lib/sync.mjs';
+import { syncWork as syncWorker } from '../syncwork.mjs';
 
 export default cx => {
   const { o, fail, hash, str, st, stAsync, runsOf, rec, read, readA, one, projectOf, settingsState, metaCli, machine, machineFile, metaRootDir, platform } = cx;
@@ -193,12 +192,8 @@ export default cx => {
       fetched_at: ft.fetched_at ?? null, fetch_error: ft.fetch_error ?? null, failed_at: ft.failed_at ?? null, homes: blocks.homes?.rows ?? [],
       projects: cx.projects.map(x => ({ name: x.name, home: homeIdOf(x.state)?.id ?? null })) };
   }
-  // the heavy steps (join check / apply, reconcile) run the library in a worker (syncwork.mjs); tests pass o.syncWork (in-process, a fake gh)
-  const syncWork = o.syncWork ?? ((op, args) => new Promise((ok, no) => {
-    const w = new Worker(new URL('../syncwork.mjs', import.meta.url), { workerData: { op, o: JSON.parse(JSON.stringify(args)) } });
-    w.once('message', r => (r.error ? no(new Error(r.error)) : ok(r.ok))); w.once('error', no);
-    w.once('exit', c => no(new Error(`sync worker exit ${c}`)));   // after a message the promise is settled: a late reject is a no-op
-  }));
+  // the heavy steps (join check / apply, reconcile, home name) run the library in a worker (syncwork.mjs); tests pass o.syncWork (a fake gh)
+  const syncWork = o.syncWork ?? syncWorker;
   const HOME_ID = /^[a-z][a-z0-9]{0,7}$/, TOPIC = /^[A-Za-z0-9_-]{1,64}$/;
   const remoteArg = v => { const r = str(v, 'ledger remote', 500); if (/\s/.test(r) || r.startsWith('-')) throw fail(400, 'ledger remote must be one URL or path (no spaces, no leading -)'); return r; };
   // POST /api/sync/{plan,apply,ledger,reconcile} (owner actions, by: dashboard)
@@ -291,11 +286,11 @@ export default cx => {
       'POST /api/settings/review': ({ data }) => reviewSettings(projectOf(data), data.changes, data.version),
       'POST /api/models/refresh': ({ data }) => modelsRefresh(projectOf(data)),   // settings-models S5: Settings > Executors & models, Refresh now
       'POST /api/settings/capacity-undo': ({ data }) => capUndo(projectOf(data), String(data.id ?? '')),   // fair-slots item 8d
-      'POST /api/sync/*': ({ data, rest }) => {   // NORN-UI-SYNC: Settings > Sync
+      'POST /api/sync/*': async ({ data, rest }) => {   // NORN-UI-SYNC: Settings > Sync
         const p = projectOf(data), route = '/api/sync/' + rest;
         if (!['/api/sync/plan', '/api/sync/apply', '/api/sync/ledger', '/api/sync/reconcile', '/api/sync/name'].includes(route)) throw fail(404, 'Not found');
-        if (route === '/api/sync/name') {   // dash-owner-1123 s.6: name a home (sync.mjs renameHome: the claims ref + the names cache)
-          const cfg = metaRootDir ? ledgerConfig(machine, { metaRoot: metaRootDir, machineFile }) : null, r = cfg ? renameHome(cfg, { home: String(data.home ?? ''), name: String(data.name ?? ''), by: 'dashboard' }) : { off: true };
+        if (route === '/api/sync/name') {   // dash-owner-1123 s.6: name a home (sync.mjs renameHome: the claims ref + the names cache; its git in syncWork's worker)
+          const r = metaRootDir ? await syncWork('name', { machine, metaRoot: metaRootDir, machineFile, home: String(data.home ?? ''), name: String(data.name ?? ''), by: 'dashboard' }) : { off: true };
           if (r.ok) return r; throw r.off ? fail(409, 'This project is not synced: no ledger, no home names') : r.refused ? fail(400, r.refused.join('; ')) : fail(500, r.error); }
         return syncPost(p, route, data);
       },
