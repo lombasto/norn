@@ -389,8 +389,7 @@ test('the dash: Send keeps the findings file; a fixer run\'s end is ONE Inbox ca
     const inbox = (await f.get('/api/inbox?project=kestrel')).data.items.filter(x => x.type === 'fixresult');
     assert.equal(inbox.length, 1, 'ONE card');
     assert.deepEqual(inbox[0].card.files.map(x => [x.file, x.hunks.length]), [['CLAUDE.md', 1], ['AGENTS.md', 1]]);
-    const g = (await f.get('/api/guard?project=kestrel')).data;
-    assert.equal(g.fixcards.length, 1, 'the same card on the Slop page');
+    assert.equal((await f.get('/api/guard?project=kestrel&part=summary')).data.fixcards.length, 1, 'the same card on the Slop page (its summary, the lead)');
     const before = (await f.get('/api/records?project=kestrel')).data;
     const ap = await f.post('/api/fixresult', { project: 'kestrel', run: run.id, choice: 'apply', skip: ['AGENTS.md'] });
     assert.equal(ap.status, 200, JSON.stringify(ap.data));

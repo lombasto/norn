@@ -6,10 +6,11 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fixture } from './helpers/dash-fixture.mjs';
+import { guardGet, guardRow, guardPage } from './helpers/guard-page.mjs';
 import { advisory, placeOf } from '../engine/lib/advisory.mjs';
 import { renderTab } from '../engine/dash/ui.mjs';
 import { MORE, renderMore } from '../engine/dash/shell.mjs';
-import { GUARD_SUBS, guardSummary, guardPart } from '../engine/dash/guardparts.mjs';
+import { guardSummary, guardPart } from '../engine/dash/guardparts.mjs';
 import { guardRows, guardView } from '../engine/lib/guardview.mjs';
 import { explainOf } from '../engine/lib/slop/check.mjs';
 import { openPage, skipWhy } from './helpers/cdp.mjs';
@@ -24,9 +25,9 @@ test('GET /api/guard: code, tests and the instruction scan in one ranked list, e
     const S = f.pa.state;
     fs.mkdirSync(path.join(S, 'tests'), { recursive: true });
     fs.writeFileSync(path.join(S, 'tests', 'advisories.json'), JSON.stringify({ at: new Date().toISOString(), list: [advisory({ phase: 'TESTS', key: 'tests-copy-paste', severity: 'medium', surface: 'test file', places: [placeOf('tests/a.test.mjs')], why: 'copy-paste', source: 't', fix: { tier: 'flag', kind: 'drafts', action: 'look' } })] }));
-    let g0 = (await f.get('/api/guard?project=kestrel')).data;
+    let g0 = await guardGet(f, 'header');   // S2b: the rows and counts as the header reads them; the whole row and the page from their parts
     assert.ok(g0.rows.every(r => !r.new), 'while the instruction scan is pending there is no baseline yet: nothing is new');
-    for (let i = 0; g0.pending && i < 1200; i++) { await sleep(100); g0 = (await f.get('/api/guard?project=kestrel')).data; }
+    for (let i = 0; g0.pending && i < 1200; i++) { await sleep(100); g0 = await guardGet(f, 'header'); }
     assert.equal(g0.pending, false, 'the instruction scan lands from its worker');
     assert.ok(g0.rows.some(r => r.type === 'tests') && g0.rows.every(r => !r.new), 'the first full scan is the baseline: nothing in it is new');
     assert.ok(fs.existsSync(path.join(S, 'advisory', 'guard-baseline.json')));
@@ -34,33 +35,33 @@ test('GET /api/guard: code, tests and the instruction scan in one ranked list, e
     fs.mkdirSync(path.join(S, 'slop'), { recursive: true });
     fs.writeFileSync(path.join(S, 'slop', 'holds.json'), JSON.stringify({ 'feat/x': { lane: 'seabed', run: 'RUN-1', base: 'a', head: 'b', at: new Date().toISOString(),
       blocks: [{ rule: 'K2', level: 'BLOCK', file: 'engine/a.mjs', line: 4, msg: 'an empty catch', fp: 'fp1' }] } }));
-    let g = (await f.get('/api/guard?project=kestrel')).data;
+    const g = await guardGet(f, 'header'), sum = await guardGet(f, 'summary'), types = (await guardGet(f, 'types')).types.rows;
     const code = g.rows.find(r => r.type === 'code');
     assert.deepEqual([code.severity, code.go], ['high', { tab: 'slop', jump: 'slop-S-fp1' }], 'a branch block opens its own Slop row (its run may have ended)');
     assert.equal(code.new, true, 'first seen after the baseline = new');
-    assert.deepEqual(code.explain, { ...explainOf('K2'), waiver: 'norn rec add waiver --rule K2 --scope fp1 --why "<why it may stay>"' }, 'RM-27: the row explains its rule and names the waiver path');
+    assert.deepEqual((await guardRow(f, code.id)).explain, { ...explainOf('K2'), waiver: 'norn rec add waiver --rule K2 --scope fp1 --why "<why it may stay>"' }, 'RM-27: the row explains its rule and names the waiver path');
     assert.equal(g.rows[0].id, code.id, 'the new blocker ranks first');
     assert.ok(g.rows.some(r => r.type === 'tests' && r.go.tab === 'tests' && !r.new), 'a baseline row stays not new on a later scan');
     assert.deepEqual(g.voice, { popups: 'off', daily_cap: 3 }, 'pop-ups ship off (DIR-36)');
-    assert.equal(g.types.find(t => t.type === 'code').open, 1);
-    assert.deepEqual(g.errors, []);
-    assert.ok(g.ledger && Number.isInteger(g.ledger.prose), 'the rule ledger summary');
+    assert.equal(types.find(t => t.type === 'code').open, 1);
+    assert.deepEqual(sum.errors, []);
+    assert.ok(sum.ledger && Number.isInteger(sum.ledger.prose), 'the rule ledger summary');
     assert.ok(fs.existsSync(path.join(S, 'advisory', 'seen.json')), 'first_seen lives in the one seen store');
     // META-UX-BUILD S2: the page = the summary + one sub-view's part at a time; every sub-view together shows what the one page did
-    const html = GUARD_SUBS.map(([sub]) => renderTab('slop', { ...guardSummary(g), sub, limit: 40, ...guardPart(g, sub), parts_loading: false }, { project: 'kestrel' })).join('');
+    const html = await guardPage(f);
     // bddb2b4c (ui-spend-slop): no banner (slop-orc / slop-line); the page head and its sub-view switch lead
     for (const id of ['slop-head', 'slop-subs', 'slop-types', 'slop-ledger', 'slop-rows', `slop-${code.id}`]) assert.ok(html.includes(`id="${id}"`), id);
     assert.match(html, /data-go="slop" data-gojump="slop-S-fp1"/);
     for (const s of [explainOf('K2').what, explainOf('K2').why, 'norn rec add waiver --rule K2 --scope fp1']) assert.ok(html.includes(s.replace(/"/g, '&quot;')), `RM-27: the Slop row shows ${s}`);
     // bddb2b4c: the pop-up line and the call / mute menu left the page with the banner; pop-ups stay a Settings row (policy.voice.popups)
     assert.ok(!/Pop-ups:|data-act="orc-/.test(html), 'no pop-up line, no orc menu on the Slop page');
-    // a chip in place on the run that owns the block
+    // a chip in place on the run that owns the block (Runs reads the header part)
     const ag = { ...(await f.get('/api/agents?project=kestrel')).data, top: [], guard: g };
     assert.match(renderTab('runs', ag, { project: 'kestrel' }), /id="node-RUN-1"[^]*?Slop finding/);
     // a chip in place on the Settings class row a model advice is about
     const set = { ...(await f.get('/api/settings?project=kestrel')).data, guard: { rows: [{ id: 'M-1', type: 'models', cls: 'chores', severity: 'medium', why: 'Chores on a top model' }] } };
     assert.match(renderTab('settings', set, { project: 'kestrel' }), /id="grp-executors-routing-chores"[^>]*><div class="sl"><b>Chores<\/b> <button class="lnk gchip" data-go="spend" data-gosub="advice"/);
-    assert.equal((await f.get('/api/guard?project=all')).status, 400, 'one project');
+    assert.equal((await f.get('/api/guard?project=all&part=header')).status, 400, 'one project');
   } finally { await f.done(); }
 });
 
@@ -91,9 +92,9 @@ test('the Slop row explains its finding on a phone: what / why / what to do / th
     fs.mkdirSync(path.join(S, 'slop'), { recursive: true });
     fs.writeFileSync(path.join(S, 'slop', 'holds.json'), JSON.stringify({ 'feat/a-rather-long-branch-name-for-a-phone': { lane: 'seabed', run: 'RUN-1', base: 'a', head: 'b', at: new Date().toISOString(),
       blocks: [{ rule: 'K2', level: 'BLOCK', file: 'engine/lib/some/deep/folder/a-module-with-a-long-name.mjs', line: 4, msg: 'an empty catch', fp: '0123456789abcdef' }] } }));
-    let g = (await f.get('/api/guard?project=kestrel')).data;   // the instruction scan lands from its worker first, as in the test above
-    for (let i = 0; g.pending && i < 1200; i++) { await sleep(100); g = (await f.get('/api/guard?project=kestrel')).data; }
-    assert.ok(g.rows.find(r => r.id === 'S-0123456789abcdef')?.explain, 'the API row carries the explanation');
+    let g = await guardGet(f, 'header');   // the instruction scan lands from its worker first, as in the test above
+    for (let i = 0; g.pending && i < 1200; i++) { await sleep(100); g = await guardGet(f, 'header'); }
+    assert.ok((await guardRow(f, 'S-0123456789abcdef'))?.explain, 'the API row carries the explanation');
     await pg.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
     await pg.go(`${f.url}/?project=kestrel&tab=slop&sub=fix`, 60000);
     assert.ok(await pg.until(`!!document.querySelector('#slop-S-0123456789abcdef .sexplain')`, 60000), 'the row and its explanation are painted');
@@ -114,13 +115,13 @@ test('GET /api/guard: a refusal of a lane that moved on is in no row and no coun
     fs.mkdirSync(path.dirname(refusalsFile(S)), { recursive: true });
     fs.writeFileSync(refusalsFile(S), [ref('RUN-1'), ref('RUN-2')].join('\n') + '\n');   // RUN-1: seabed, ended, its lane's last run; RUN-2: render, running
     const refs = g => g.rows.filter(r => r.id.startsWith('R-')).map(r => r.run).sort();
-    const g1 = (await f.get('/api/guard?project=kestrel')).data;
+    const g1 = await guardGet(f, 'header'), t1 = (await guardGet(f, 'types')).types.rows;
     assert.deepEqual(refs(g1), ['RUN-1', 'RUN-2'], 'the last unlanded run of a lane and a running run: both open');
     record(S, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane: 'seabed' } });   // seabed moves on
-    const g2 = (await f.get('/api/guard?project=kestrel')).data;
+    const g2 = await guardGet(f, 'header'), t2 = (await guardGet(f, 'types')).types.rows;
     assert.deepEqual(refs(g2), ['RUN-2'], 'the moved-on lane\'s refusal left the rows');
     assert.equal(g2.total, g1.total - 1, 'and every count');
-    assert.equal(g2.types.find(t => t.type === 'code').open, g1.types.find(t => t.type === 'code').open - 1);
+    assert.equal(t2.find(t => t.type === 'code').open, t1.find(t => t.type === 'code').open - 1);
     const feed = await withRefusals({ events: [], cursor: {} }, S, 'RUN-1', {});
     assert.deepEqual(feed.events.map(e => e.summary), ['refused by Norn: outside the run'], 'still in RUN-1\'s drawer');
   } finally { await f.done(); }
