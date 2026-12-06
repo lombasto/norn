@@ -34,7 +34,8 @@ export default cx => {
   // another calibration = unknown until a tick counts it again
   const readingOf = (p, m) => { const root = path.dirname(path.resolve(p.state)); return usageReading(root, m, read(readingFile(root))); };
   function usage(p, m, spend) {
-    const r = readingOf(p, m), parsed = { rate: r?.rate ?? null, cap: r?.cap ?? null, weekly: r?.weekly ?? null, rateOK: r ? r.rateOK : null, models: r?.models ?? null, readingAt: r?.at ?? null };
+    const r = readingOf(p, m), parsed = { rate: r?.rate ?? null, cap: r?.cap ?? null, weekly: r?.weekly ?? null, rateOK: r ? r.rateOK : null, readingAt: r?.at ?? null,
+      models: (r?.models ?? []).filter(x => Number.isFinite(x.reading)).map(x => ({ family: x.family, label: x.label, pct: x.reading })) };   // model-limits S2e: STATUS's model readings, as STATUS prints them (a fresh live weekly replaces only the weekly)
     let live = null; try { live = o.liveUsage ? JSON.parse(read(o.liveUsage, 'null')) : null; } catch { live = null; }
     const at = Date.parse(live?.at_utc ?? ''), ageMinutes = Number.isFinite(at) ? Math.max(0, (Date.now() - at) / 60000) : null;
     const fresh = !!live && typeof live.seven_day_pct === 'number' && ageMinutes !== null && ageMinutes < 30;

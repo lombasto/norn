@@ -143,7 +143,7 @@ test('model readings: the strip, the home tile and the Spend guard row show each
   // the Forecast: one meter per model reading, each against the weekly stop
   const f = { weekly: 78, stop: 95, rate: 0.1, cap: 0.43, reset: null, line: 'x' };
   const fc = forecastCard(f, Date.now(), m.u.models);
-  assert.equal((fc.match(/class="bar /g) || []).length, 3, 'the rate, the week, Fable'); assert.match(txt(fc), /Fable~83\.0 % of the 95 % stop/);
+  assert.equal((fc.match(/class="bar /g) || []).length, 3, 'the rate, the week, Fable'); assert.match(txt(fc), /Fable ~83\.0 % of the 95 % stop/);
   assert.equal((forecastCard(f, Date.now(), []).match(/class="bar /g) || []).length, 2);
 });
 
