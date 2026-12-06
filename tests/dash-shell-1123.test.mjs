@@ -10,7 +10,7 @@ import { spawnSync } from 'node:child_process';
 import { fixture, ENGINE } from './helpers/dash-fixture.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 import { TABS, ONE_PROJECT, loadTab, renderTab } from '../engine/dash/ui.mjs';
-import { BAR, MORE, PAGE_KEYS, routeTab, renderStatus, renderBar } from '../engine/dash/shell.mjs';
+import { BAR, MORE, PAGE_KEYS, PARTS, routeTab, renderStatus, renderBar } from '../engine/dash/shell.mjs';
 import { TABS as SERVER_TABS } from '../engine/dash/server.mjs';
 import { threadOnly } from '../engine/dash/home.mjs';
 import { ledgerConfig } from '../engine/lib/ledger.mjs';
@@ -38,7 +38,7 @@ test('N1-N3: one name Controller - TABS, BAR, PAGE_KEYS and the server TABS hold
 test('K5: ?tab=code routes (More > Health after Tests); /api/code serves its parts, /api/source a repo file, /api/tests/source is a 404; the pages and sheets are served', async () => {
   assert.equal(routeTab('code'), 'code'); assert.deepEqual(TABS.find(t => t[0] === 'code'), ['code', 'Code']); assert.ok(SERVER_TABS.includes('code'));
   assert.deepEqual(MORE[0][1].slice(MORE[0][1].indexOf('tests'), MORE[0][1].indexOf('tests') + 2), ['tests', 'code']);
-  assert.deepEqual(PAGE_KEYS.code, ['derived']);
+  assert.deepEqual(PAGE_KEYS.code, PARTS);   // a derived event names its parts (S11a); Code refetches on any of them
   const f = await fixture();
   try {
     const s = await f.get('/api/code?project=kestrel');

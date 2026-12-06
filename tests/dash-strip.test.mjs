@@ -69,7 +69,8 @@ test('S11a keys: an account change refetches Spend, not Lanes nor the strip; a c
 test('S11a: an append to a record file the strip does not read leaves /api/strip equal apart from now', async () => {
   const f = await fixture();
   try {
-    const S = f.pa.state, strip = async () => { const d = (await f.get('/api/strip?project=kestrel')).data; delete d.now; return d; };
+    // the strip's two clock stamps: now and headcount.at (headcount.mjs: when the count was taken, new on every answer)
+    const S = f.pa.state, strip = async () => { const d = (await f.get('/api/strip?project=kestrel')).data; delete d.now; delete d.headcount.at; return d; };
     await strip(); const s0 = await strip();
     const by = { mail: () => record(S, { kind: 'mail', ev: 'create', by: 'controller', data: { from: roleAddr('controller', S), to: 'lane:render', subject: 'tests', body: 'look at the tests' } }),
       collide: () => record(S, { kind: 'collision', ev: 'open', by: 'tick', data: { key: 'territory/warn:render>gen', kind: 'territory', a: { lane: 'render' }, b: { lane: 'gen' }, files: ['x.mjs'], files_n: 1, why: 'same file' } }),
