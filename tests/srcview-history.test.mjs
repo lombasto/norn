@@ -116,10 +116,10 @@ test('a git over its time limit: 504 with the reason, and the server answers ano
 });
 
 test('no sync git or file call on the two routes', () => {
-  const src = fs.readFileSync(path.join(ENGINE, 'dash', 'server.mjs'), 'utf8'), at = src.indexOf('async function sourceGit(');
+  const src = fs.readFileSync(path.join(ENGINE, 'dash', 'routes', 'code.mjs'), 'utf8'), at = src.indexOf('async function sourceGit(');   // W9D7: the code viewer's module
   assert.ok(at > 0, 'the routes\' function'); const body = src.slice(at, src.indexOf('\n  }\n', at));
   assert.doesNotMatch(body, /\w+Sync\b|spawnSync|execSync|repoFile\(|statS\(|readText\(/);
-  assert.match(src, /route === '\/api\/source\/history'\) return send\(200, await sourceGit\(/); assert.match(src, /route === '\/api\/source\/blame'\) return send\(200, await sourceGit\(/);
+  assert.match(src, /'GET \/api\/source\/history': \(\{ url \}\) => sourceGit\(/); assert.match(src, /'GET \/api\/source\/blame': \(\{ url \}\) => sourceGit\(/);
 });
 
 test('the browser: the three views; a History row opens its change and back; a Blame entry opens its commit; 390 px', { skip: skipWhy, timeout: 300000 }, async () => {
