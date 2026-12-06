@@ -21,6 +21,7 @@ import { snap } from '../engine/lib/fsnap.mjs';
 const ROUTES = [['/api/strip', '/api/strip?project=kestrel'], ['/api/lanes', '/api/lanes?project=kestrel'], ['/api/agents', '/api/agents?project=kestrel'],
   ['/api/home', '/api/home?project=kestrel'], ['/api/records', '/api/records?project=kestrel'], ['/api/guard', '/api/guard?project=kestrel&part=header'],
   ['/api/inbox', '/api/inbox?project=kestrel'], ['/api/usage', '/api/usage?project=kestrel'], ['/api/roadmap', '/api/roadmap?project=kestrel'],
+  ['/api/ledger', '/api/ledger?project=kestrel'],
   ['other', '/api/plan'], ['other', '/api/projects'],
   ['other', '/api/docs?project=kestrel'], ['other', '/api/docs?project=kestrel&part=file&file=doc-0'],   // doc-findings-view S1: the Docs list and one file part
   ['other', '/api/docs?project=kestrel&part=rules'], ['other', '/api/docs?project=kestrel&part=guarantors']];   // H3: Docs > Rules and Docs > Guarantors
