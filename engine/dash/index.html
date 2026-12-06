@@ -68,7 +68,7 @@
 <script>const TOKEN = __TOKEN__, REMOTE = __REMOTE__, BOOT = __BOOT__;</script>
 <script type="module">
 import { loadTab, loadParts, partsKey, renderTab, healthStates, pageTitle, needsCount } from '/ui.mjs';
-import { rmScopeNext, rmUrlHash, parseRmHash, renderRmEditor, rmEditBody } from '/pages/roadmap.mjs';
+import { rmScopeNext, rmUrlHash, parseRmHash, renderRmEditor, rmEditBody, rmFind } from '/pages/roadmap.mjs';
 import { esc, setHomeNames, setModelAliases } from '/cells.mjs';
 import DOMPurify from '/vendor/purify.es.mjs';
 import { renderDeliverable, dupRefusal, pauseMenu, stripCards } from '/ui.mjs';
@@ -655,11 +655,18 @@ const ACTS = { ...laneActs, ...runActs, ...contextActs, ...spendActs, ...slopAct
 const C = { S, render: () => render(), get, post, $, go: g => goTo(g), act, err, draftDrop, tabUrl, lanesRepaint, runsRepaint, feedGo: (p, r) => feedGo(p, r), openStream: () => openStream(), openSrc: (f, l) => openSrc(f, l), sanitize };
 // ---- roadmap edit drawer (META-ROADMAP S3): a row's / theme's "..." or + Add opens it; each action = one POST /api/roadmap/<op>
 // (the page token, one record by dashboard). The reply's tree repaints the tab and the drawer at once; every other tab gets the
-// append through the state stream. A 409 (the item or the order moved on) says so and offers Reload: nothing was written. ----
-const RE = { id: null };
+// append through the state stream. A 409 (the item or the order moved on) says so and offers Reload: nothing was written.
+// roadmap-speed S1: the list's rows leave out the note, the drop and a theme's links: the drawer asks its node's part (?part=row) on
+// open and paints its form once that is in (a save's reply carries the part again) ----
+const RE = { id: null, row: null };
+const rmRowGet = async id => { RE.row = id === 'new' ? null : (await get(`/api/roadmap?project=${encodeURIComponent(S.project)}&part=row&id=${encodeURIComponent(id)}`)).row; };
 const rmMsg = (t, bad) => { const m = $('#rmed-msg'); m.textContent = t; m.className = 'small' + (bad ? ' bad' : ''); };
-function paintRmEd() { if (RE.id && !$('#rmed').hidden) $('#rmed-body').innerHTML = renderRmEditor(S.rmData, RE.id, { theme: S.rm.theme || null }); }
-function openRmEd(id) { $('#dlv').hidden = true; RE.id = id; $('#rmed').hidden = false; rmMsg(''); paintRmEd(); $('#rmed [data-rme]')?.focus(); }
+function paintRmEd() { if (RE.id && !$('#rmed').hidden) $('#rmed-body').innerHTML = RE.id !== 'new' && RE.row?.id !== RE.id ? '<p class="small mute">loading ...</p>' : renderRmEditor(S.rmData, RE.id, { theme: S.rm.theme || null, row: RE.row }); }
+async function openRmEd(id) {
+  $('#dlv').hidden = true; RE.id = id; RE.row = null; $('#rmed').hidden = false; rmMsg(''); paintRmEd();
+  try { await rmRowGet(id); } catch (x) { if (RE.id === id) rmMsg(x.message, true); return; }
+  if (RE.id === id) { paintRmEd(); $('#rmed [data-rme]')?.focus(); }
+}
 $('#rmed-close').onclick = () => { $('#rmed').hidden = true; RE.id = null; };
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#rmed').hidden) { $('#rmed').hidden = true; RE.id = null; } });
 document.addEventListener('click', async e => {
@@ -668,16 +675,16 @@ document.addEventListener('click', async e => {
   const a = e.target.closest?.('#rmed [data-rme-act]'); if (!a) return;
   e.stopPropagation();
   const act = a.dataset.rmeAct;
-  if (act === 'reload') { try { S.rmData = await get(`/api/roadmap?project=${encodeURIComponent(S.project)}`); } catch (x) { rmMsg(x.message, true); return; } paintRmEd(); rmMsg('reloaded'); return; }
+  if (act === 'reload') { try { S.rmData = await get(`/api/roadmap?project=${encodeURIComponent(S.project)}`); if (rmFind(S.rmData, RE.id)) await rmRowGet(RE.id); } catch (x) { rmMsg(x.message, true); return; } paintRmEd(); rmMsg('reloaded'); return; }
   const vals = Object.fromEntries([...$('#rmed').querySelectorAll('[data-rme]')].map(x => [x.dataset.rme, x.value]));
   if (a.dataset.link) vals.link = a.dataset.link;
-  const b = rmEditBody(act, S.rmData, RE.id, vals);
+  const b = rmEditBody(act, S.rmData, RE.id, vals, RE.row);
   if (b.error) { rmMsg(b.error, true); return; }
   if (b.op === 'drop' && !confirmAct({ does: `Drop ${RE.id} from the roadmap (${b.body.why}; ${b.body.ref}).` })) return;
   a.disabled = true; rmMsg('saving ...');
   try {
     const r = await post('/api/roadmap/' + b.op, { project: S.project, ...b.body });
-    S.rmData = r.tree; if (b.op === 'add') RE.id = r.id;
+    S.rmData = r.tree; RE.row = r.row; if (b.op === 'add') RE.id = r.id;
     if (S.tab === 'roadmap') { S.last = r.tree; paintMain(r.tree); }
     paintRmEd(); rmMsg(`saved: ${b.op} ${r.id}`);
   } catch (x) {

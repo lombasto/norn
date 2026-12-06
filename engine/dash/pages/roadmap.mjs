@@ -56,9 +56,10 @@ const rmLine = (t, ctx) => proseLine(t, pageProse(ctx));
 const rmChip = i => `<span class="chip ${(RM_ST[i.status] || ['', 'idle'])[1]}">${esc((RM_ST[i.status] || [i.status])[0])}</span>${i.flags?.claimed ? `<span class="chip idle claimed" title="${esc(i.flags.claimed)}">claimed</span>` : ''}`;
 const rmLive = (i, ctx) => (i.live || []).map(id => `<span class="rmlive" role="button" tabindex="0" data-feed="${esc(id)}" data-project="${esc(ctx.project)}" title="open the live feed"><i></i>${esc(id)}</span>`).join('');
 const rmProg = i => (i.progress?.total ? `<span class="rmprog" title="stages DONE + branches at the target, of all"><span class="bar"><i style="width:${Math.round(100 * i.progress.done / i.progress.total)}%"></i></span>${i.progress.done}/${i.progress.total}</span>` : '');
-function rmStages(i, max = 7) {
+// roadmap-speed S1: the route sends a present row's last 7 run stages and the planned ones; stages_cut = the earlier ones it left out
+function rmStages(i) {
   const real = (i.stages || []).filter(s => s.state !== 'planned'), plan = (i.stages || []).filter(s => s.state === 'planned');
-  const cut = Math.max(0, real.length - max), shown = real.slice(cut).concat(plan);
+  const cut = i.stages_cut || 0, shown = real.concat(plan);
   if (!shown.length) return '';
   return `<div class="rmstages">${cut ? `<span class="mute small">+${cut} earlier</span>` : ''}${shown.map(s => `<span class="rmst sg-${RM_SG[s.state] || 'idle'}" title="${esc(s.lane ? `lane ${s.lane}, ` : '')}${s.runs || 0} run(s)${s.run ? `, latest ${s.run}` : ''}"><i></i>${esc(s.key)}<small>${esc(s.state)}</small></span>`).join('')}</div>`;
 }
@@ -79,16 +80,18 @@ function rmWindow(items, now) {
   return { t0, span: Math.max(now - t0, 36e5), now };
 }
 const rmPct = x => Math.round(x * 10) / 10;
+/** a row's spans as the route sends them ([run, s after the row's first, s long | null (live), state]) -> { run, from, to (ms | null), state } */
+const rmSpans = i => { const t0 = Date.parse(i.first); return (i.spans || []).map(([run, a, n, state]) => ({ run, from: t0 + a * 1e3, to: n == null ? null : t0 + (a + n) * 1e3, state })); };
 /** one row's time line: a track to NOW, the item's thread, one stretch per run, a knot for dated evidence without runs, a stub for the future */
 function rmTime(i, win) {
   const x = t => rmPct(RM_NOW * Math.min(1, Math.max(0, (t - win.t0) / win.span)));
-  const spans = win ? (i.spans || []) : [];
+  const spans = win ? rmSpans(i) : [];
   const parts = [];
   if (spans.length) {
-    const a = x(Date.parse(spans[0].from)), end = i.phase === 'past' ? Math.max(...spans.map(s => (s.to ? Date.parse(s.to) : win.now))) : win.now;
+    const a = x(spans[0].from), end = i.phase === 'past' ? Math.max(...spans.map(s => s.to ?? win.now)) : win.now;
     parts.push(`<i class="rmthr" style="left:${a}%;width:${rmPct(x(end) - a)}%"></i>`);
     for (const s of spans) {
-      const l = x(Date.parse(s.from)), r = s.to ? x(Date.parse(s.to)) : RM_NOW;
+      const l = x(s.from), r = s.to ? x(s.to) : RM_NOW;
       parts.push(`<i class="rmsp sg-${RM_SG[s.state] || 'idle'}" style="left:${l}%;width:${rmPct(r - l)}%" title="${esc(`${s.run} ${rmSgWord(s.state)} ${rmDay(s.from)}${s.to ? ' to ' + rmDay(s.to) : ', live'}`)}"></i>`);
     }
   } else if (win && i.last_evidence) parts.push(`<i class="rmknot" style="left:${x(Date.parse(i.last_evidence))}%" title="${esc('evidence ' + rmDay(i.last_evidence))}"></i>`);
@@ -115,7 +118,7 @@ function rmRow(i, ctx, win, compact) {
   const head = rmHead(i, ctx, par, compact);
   const why = `<span class="mute">${rmLine(i.why, ctx)}${compact && i.last ? ' · ' + rmAgo(i.last, ctx.now) : ''}${i.flags?.idle != null ? ` · idle ${i.flags.idle} d` : ''}${i.stuck?.runs ? ` · ${i.stuck.runs} runs, ${i.stuck.days} days, ${i.stuck.stopped_row} stopped in a row` : ''}</span>`;   // META-CATCH S1 (stuck.mjs)
   const body = compact ? `<div class="rmw small">${why} ${rmLinks(i, ctx)}</div>`
-    : `<div class="rmw small">${why} ${rmLinks(i, ctx)}</div>${rmStages(i)}${(i.flags?.drift || []).length || (i.flags?.gone || []).length ? `<div class="rmdrift">${i.flags.drift.map(d => `<div>Drift: ${rmLine(d, ctx)}</div>`).join('')}${(i.flags.gone || []).map(g => `<div>Link gone: ${rmLine(g, ctx)}</div>`).join('')}</div>` : ''}`;
+    : `<div class="rmw small">${why} ${rmLinks(i, ctx)}</div>${rmStages(i)}${(i.flags?.drift || []).length || (i.flags?.gone || []).length ? `<div class="rmdrift">${(i.flags.drift || []).map(d => `<div>Drift: ${rmLine(d, ctx)}</div>`).join('')}${(i.flags.gone || []).map(g => `<div>Link gone: ${rmLine(g, ctx)}</div>`).join('')}</div>` : ''}`;
   return `<div class="rmi${compact ? ' c' : ''} ph-${esc(i.phase)}${hit}" id="rm-${rmDom(ctx, i.id)}" data-rm-row>${head}${rmTime(i, win)}${body}</div>`;   // desktop: the time line in its own column; phone: under the title
 }
 const rmFoldText = (items, phase) => (phase === 'past' ? [['shipped', 'shipped'], ['dropped', 'dropped']] : [['queued', 'queued'], ['planned', 'planned'], ['idea', 'idea']])
@@ -202,8 +205,11 @@ export function rmFind(d, id) {
 }
 const RM_HZ = ['now', 'next', 'later'];
 const rmList = v => String(v || '').split(/[,\s]+/).map(x => x.trim()).filter(Boolean);
-/** a drawer action -> { op, body } (the POST /api/roadmap/<op> body without the project) | { error } */
-export function rmEditBody(act, d, id, v = {}) {
+// roadmap-speed S1: the drawer's node = the list's row with its part (GET ?part=row: note, dropped, a theme's links) under it; the row's
+// own fields win (a later stream paint is fresher than the part fetched when the drawer opened)
+const rmFull = (n, row) => (row?.id === n.id ? { ...row, ...n } : n);
+/** a drawer action -> { op, body } (the POST /api/roadmap/<op> body without the project) | { error }; row: the node's part */
+export function rmEditBody(act, d, id, v = {}, row = null) {
   const txt = k => String(v[k] ?? '').trim();
   if (act === 'add') {
     if (!txt('title')) return { error: 'A title is needed.' };
@@ -214,7 +220,7 @@ export function rmEditBody(act, d, id, v = {}) {
   }
   const hit = rmFind(d, id);
   if (!hit) return { error: `${id} is not in this roadmap any more. Reload.` };
-  const n = hit.node, base = { id, rev: n.rev };
+  const n = rmFull(hit.node, row), base = { id, rev: n.rev };
   if (act === 'edit') {
     const ch = {};
     if (v.title !== undefined && txt('title') && txt('title') !== n.title) ch.title = txt('title');
@@ -243,7 +249,7 @@ export function rmEditBody(act, d, id, v = {}) {
   return { error: `unknown action ${act}` };
 }
 const rmOpt = (v, t, sel) => `<option value="${esc(v)}"${sel ? ' selected' : ''}>${esc(t)}</option>`;
-/** the drawer body: id = an RM id, or 'new' (add an item or a theme) */
+/** the drawer body: id = an RM id, or 'new' (add an item or a theme); ctx.row = the node's part (GET ?part=row) */
 export function renderRmEditor(d, id, ctx = {}) {
   const themes = d?.themes || [], btn = (act, label, cls = '') => `<button type="button" data-rme-act="${act}"${cls ? ` class="${cls}"` : ''}>${label}</button>`;
   const field = (label, html) => `<label class="rmef"><span class="small mute">${label}</span>${html}</label>`;
@@ -261,7 +267,7 @@ export function renderRmEditor(d, id, ctx = {}) {
   const hit = rmFind(d, id);
   if (!hit) return `<div class="rmed"><p class="mute">${esc(id)} is not in this roadmap any more. ${btn('reload', 'Reload')}</p></div>`;
   const px = pageProse(ctx, d.project);   // the editor's texts: the item's project (index.html paintRmEd passes no prose keys or sanitize yet: ids, paths and values, no lane or repo links)
-  const n = hit.node, item = n.kind === 'item', dropped = n.state === 'dropped';
+  const n = rmFull(hit.node, ctx.row), item = n.kind === 'item', dropped = n.state === 'dropped';
   const sibs = hit.sibs.map(s => rmFind(d, s)?.node).filter(Boolean);
   const place = `<ol class="rmesibs small">${sibs.map(s => `<li${s.id === id ? ' class="me"' : ''}>${esc(s.title)} <span class="id">${esc(s.id)}</span>${s.state === 'dropped' ? ' <span class="mute">dropped</span>' : ''}</li>`).join('')}</ol>`;
   const otherThemes = themes.filter(t => t.id !== hit.parent?.id);
