@@ -69,7 +69,7 @@ export function stopSaid(r) {
 }
 export default cx => {
   // the factory runs before the core's stores and timers exist: it sets up its own maps only; a service declared further down in the
-  // core is a call on cx, and the pages not moved yet (inbox, spend: REST in server.mjs) are asked at the call, never here
+  // core is a call on cx, and another page (inbox, spend) is asked through cx.use at the call, never here
   const { o, fail, hash, kid, run, pick, one, st, runsOf, policyOf, ixOf, pauseOfP, hoHooks, foreign, metaCli, cliFail, machineFile, rec, cache, PKEY, pview, META_CLI } = cx;
   // lane-state S2a (PLAN 2.1): the dashboard's world for lanestate.mjs, all from memory - the request's fold and primed files and the
   // children's last answers (the deliverables rows, the fill walk's rows, the roadmap tree): never a child, git or a wait. A source
@@ -87,7 +87,7 @@ export default cx => {
   }
   function worldOf(p) {
     const sn = snap.getStore(), kept = sn && (snapWorlds.get(sn) ?? snapWorlds.set(sn, new Map()).get(sn)); if (kept?.has(p.state)) return kept.get(p.state);
-    const { lazy, laneNeeds } = cx.use('inbox');   // a page not moved yet: REST in server.mjs
+    const { lazy, laneNeeds } = cx.use('inbox');   // asked at the call: the Inbox's module may be built after this one
     const now = Date.now(), s = st(p), home = homeIdOf(p.state), runs = runsOf(s), running = runs.filter(r => r.state === 'running'), abs = f => path.resolve(p.state, f), dir = path.resolve(p.state);
     const dl = dlv.get(p.name), pl = runs.some(r => r.state === 'queued' && r.data?.lane) ? planOf(p) : null, tree = cx.use('roadmap').treeOf(p), hooks = hoHooks(p), cpu = lazy(() => sweptCpu(p.state, { read: readJsonS }));
     // a stale beat is only late when runs.hbLate finds the supervisor alive and busy (no .hb yet: since the run's start, as the sweep

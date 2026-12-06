@@ -3,15 +3,17 @@
 // and server.mjs names neither; a key in two modules or a use of a name no module has stops createDashboard; the context's project
 // list is live after a project is added; the refresher still rebuilds the tree after an item append; close leaves no child behind
 // (the fixture's folder is removed); no route module imports server.mjs or another route module. W9D2: the Runs page is the second
-// module: its keys, none of their literals nor the first helper of its stretches left in server.mjs, no REST entry for it, a page with a
-// module and a REST entry stops the start, the census counts its GETs. W9D3: Lanes is the third, with its module-level views (cardOf,
-// laneCounts, runningRows, stopSaid) exported from it alone; every cx.use names a module or a REST entry. W9D4: the Inbox (with its
+// module: its keys, none of their literals nor the first helper of its stretches left in server.mjs, the census
+// counts its GETs. W9D3: Lanes is the third, with its module-level views (cardOf,
+// laneCounts, runningRows, stopSaid) exported from it alone; every cx.use names a module. W9D4: the Inbox (with its
 // hand-edit card's two routes) and Records are the fourth and fifth: replyNow off the core, checkinStarting read through cx. W9D5: the
 // shell (strip, Overview, project list) and Spend (usage, the account worker, advice) are the sixth and seventh. W9D6: Context (the
 // instruction scan cache and its workers, the setup review) and Docs (the one reader) are the eighth and ninth. W9D7: Slop (the Guard,
 // the meter the strip shows, the fixer's POSTs), Tests and Code (the code viewer, Code > Map) are the tenth to twelfth. W9D8: the
 // controller (the chat, its event stream and close, the Home view, the thread's images, the check-in) and adopt (Add a project) are the
-// thirteenth and fourteenth: their POSTs outside the serial queue say `free`, the repo list `stateless`. Temp dirs only.
+// thirteenth and fourteenth: their POSTs outside the serial queue say `free`, the repo list `stateless`. W9D9: Settings (the save with
+// its schedule step, the review, Undo, the models refresh, the notify test, Settings > Sync's POSTs) and the Ledger page (the Homes
+// and Claims blocks Settings > Sync reads too) are the last: the REST table of the pages not moved yet is gone. Temp dirs only.
 // reads: engine/dash/routes/*.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -32,9 +34,8 @@ const ROUTES = await loadFolder(pathToFileURL(ROUTES_DIR + path.sep));
 const extra = async mods => { const d = mkTmp('dash-routes-'); for (const [n, src] of Object.entries(mods)) fs.writeFileSync(path.join(d, n + '.mjs'), src); return loadFolder(pathToFileURL(d + path.sep)); };
 const until = async (fn, ms, what) => { const end = Date.now() + ms; for (;;) { const v = await fn(); if (v) return v; if (Date.now() > end) throw new Error(`not within ${ms} ms: ${what}`); await new Promise(r => setTimeout(r, 250)); } };
 const fwdp = p => p.replace(/\\/g, '/');
-// W9D2: the Runs page's keys; REST = server.mjs's table of the pages not moved yet (PLAN-W9 3.4), its keys read from its one line
+// W9D2: the Runs page's keys
 const RUNS_KEYS = ['GET /api/agents', 'GET /api/feed', 'POST /api/pause', 'POST /api/pause/half', 'POST /api/requeue', 'POST /api/stop'];
-const REST_LINE = /^ {2}const REST = \{(.*)\};$/m.exec(SERVER), REST_KEYS = REST_LINE ? [...REST_LINE[1].matchAll(/(\w+): \(\) =>/g)].map(m => m[1]) : [];
 
 test('server.mjs loads routes/ and names no roadmap route; roadmap.mjs carries both keys', () => {
   assert.deepEqual(loadsOf(SERVER), ['engine/dash/routes/*.mjs'], 'the pick sees a change of a route module (PLAN-W9 3.2)');
@@ -56,7 +57,7 @@ test('no route module imports server.mjs or another route module (pages share th
   }
 });
 
-test('the Runs page is routes/runs.mjs: its keys there, their literals and the first helper of each of its stretches gone from server.mjs, no REST entry', () => {
+test('the Runs page is routes/runs.mjs: its keys there, their literals and the first helper of each of its stretches gone from server.mjs', () => {
   const runs = ROUTES.find(m => m.name === 'runs');
   assert.ok(runs, 'routes/runs.mjs is loaded');
   const built = runs.mod.default({ o: {}, projects: [], use: () => ({}), track: x => x });
@@ -64,9 +65,6 @@ test('the Runs page is routes/runs.mjs: its keys there, their literals and the f
   for (const k of RUNS_KEYS) assert.ok(!SERVER.includes(`'${k.split(' ')[1]}'`), `server.mjs still names ${k}`);
   for (const n of ['cpuSample', 'txNeeds', 'agents', 'closureCtx', 'lockFreshA'])   // regions.mjs MARKS of the runs stretches
     assert.ok(!new RegExp(`^ {2}(?:async )?(?:function|const|let) ${n}\\b`, 'm').test(SERVER), `server.mjs still declares ${n}`);
-  assert.ok(REST_LINE, 'server.mjs answers cx.use for the pages not moved yet from REST');
-  assert.ok(!REST_KEYS.includes('runs'), 'runs has a module: no REST entry');
-  for (const k of REST_KEYS) assert.ok(!ROUTES.some(m => m.name === k), `${k} has a module and a REST entry`);
 });
 
 test('the census counts every GET of the Runs page (the event stream aside)', () => {
@@ -77,7 +75,7 @@ test('the census counts every GET of the Runs page (the event stream aside)', ()
 
 // W9D3: the Lanes page's keys (its rows, a lane's details, the Branches and Deliverables sub-views, the plan, a stale claim's take over)
 const LANES_KEYS = ['GET /api/branches', 'GET /api/deliverables', 'GET /api/lane', 'GET /api/lanes', 'GET /api/plan', 'POST /api/branches/act', 'POST /api/branches/refresh', 'POST /api/claim/take', 'POST /api/lane/archive'];
-test('the Lanes page is routes/lanes.mjs: its keys there, their literals, its stretches and its module-level views gone from server.mjs, no REST entry', () => {
+test('the Lanes page is routes/lanes.mjs: its keys there, their literals, its stretches and its module-level views gone from server.mjs', () => {
   const lanes = ROUTES.find(m => m.name === 'lanes');
   assert.ok(lanes, 'routes/lanes.mjs is loaded');
   assert.deepEqual(Object.keys(lanes.mod.default({ o: {}, projects: [], use: () => ({}) }).routes).sort(), LANES_KEYS);
@@ -88,12 +86,11 @@ test('the Lanes page is routes/lanes.mjs: its keys there, their literals, its st
     assert.ok(!new RegExp(`\\b(?:function|const) ${n}\\b`).test(SERVER), `server.mjs still declares ${n}`);
     assert.equal(typeof lanes.mod[n], 'function', `routes/lanes.mjs exports ${n}`);
   }
-  assert.ok(!REST_KEYS.includes('lanes'), 'lanes has a module: no REST entry');
 });
 
-test('every cx.use of a route module names a module or a REST entry (a page not moved yet)', () => {
+test('every cx.use of a route module names a module', () => {
   for (const m of ROUTES) for (const [, n] of fs.readFileSync(m.file, 'utf8').matchAll(/cx\.use\('(\w+)'\)/g))
-    assert.ok(ROUTES.some(x => x.name === n) || REST_KEYS.includes(n), `${path.basename(m.file)} uses ${n}: no module, no REST entry`);
+    assert.ok(ROUTES.some(x => x.name === n), `${path.basename(m.file)} uses ${n}: no module`);
 });
 
 test('the census counts every GET of the Lanes page', () => {
@@ -105,14 +102,13 @@ test('the census counts every GET of the Lanes page', () => {
 // W9D4: the Inbox page's keys (its rows, the answer, a directive, the first task, the hand-edit card's two) and the Records page's
 const INBOX_KEYS = ['GET /api/handedit/diff', 'GET /api/inbox', 'POST /api/answer', 'POST /api/directive', 'POST /api/first-task', 'POST /api/handedit'];
 const RECORDS_KEYS = ['GET /api/records', 'POST /api/decision/overrule', 'POST /api/directive/revoke'];
-test('the Inbox and Records pages are routes/inbox.mjs and routes/records.mjs: their keys there, their literals and stretches gone from server.mjs, no REST entry', () => {
+test('the Inbox and Records pages are routes/inbox.mjs and routes/records.mjs: their keys there, their literals and stretches gone from server.mjs', () => {
   for (const [name, keys, firsts] of [['inbox', INBOX_KEYS, ['lazy', 'replyNow']], ['records', RECORDS_KEYS, ['noteTexts']]]) {   // regions.mjs MARKS of their stretches
     const m = ROUTES.find(x => x.name === name);
     assert.ok(m, `routes/${name}.mjs is loaded`);
     assert.deepEqual(Object.keys(m.mod.default({ o: {}, projects: [], use: () => ({}) }).routes).sort(), keys);
     for (const k of keys) assert.ok(!SERVER.includes(`'${k.split(' ')[1]}'`), `server.mjs still names ${k}`);
     for (const n of firsts) assert.ok(!new RegExp(`^ {2}(?:async )?(?:function|const|let) ${n}\\b`, 'm').test(SERVER), `server.mjs still declares ${n}`);
-    assert.ok(!REST_KEYS.includes(name), `${name} has a module: no REST entry`);
   }
   assert.ok(!/\bcheckinStarting\b/.test(SERVER), 'the check-in flag is the controller\'s (W9D8: /api/checkin moved there); the Inbox reads it through cx.use');
 });
@@ -125,7 +121,7 @@ test('the census counts every GET of the Inbox and Records pages (the hand-edit 
 
 // W9D5: the shell (the strip, the Overview, the project list) and the Spend page (usage, the account refresh worker, the advice tap)
 const SHELL_KEYS = ['GET /api/overview', 'GET /api/projects', 'GET /api/strip'], SPEND_KEYS = ['GET /api/usage', 'POST /api/advice'];
-test('the shell and the Spend page are routes/shell.mjs and routes/spend.mjs: their keys there, their literals and stretches gone from server.mjs, no REST entry', () => {
+test('the shell and the Spend page are routes/shell.mjs and routes/spend.mjs: their keys there, their literals and stretches gone from server.mjs', () => {
   const stub = { o: {}, projects: [], firstP: () => null, metaRootDir: mkTmp('dash-routes-spend-'), use: () => ({}) };
   for (const [name, keys, firsts] of [['shell', SHELL_KEYS, ['spendDayOf']], ['spend', SPEND_KEYS, ['apiOn', 'accountRefresh']]]) {   // regions.mjs MARKS of their stretches
     const m = ROUTES.find(x => x.name === name);
@@ -134,7 +130,6 @@ test('the shell and the Spend page are routes/shell.mjs and routes/spend.mjs: th
     try { assert.deepEqual(Object.keys(built.routes).sort(), keys); } finally { built.close?.(); }
     for (const k of keys) assert.ok(!SERVER.includes(`'${k.split(' ')[1]}'`), `server.mjs still names ${k}`);
     for (const n of firsts) assert.ok(!new RegExp(`^ {2}(?:async )?(?:function|const|let) ${n}\\b`, 'm').test(SERVER), `server.mjs still declares ${n}`);
-    assert.ok(!REST_KEYS.includes(name), `${name} has a module: no REST entry`);
   }
   const shell = ROUTES.find(x => x.name === 'shell').mod.default(stub);
   assert.equal(shell.routes['GET /api/projects'].every, true, 'the project list reads every project: the route says so and the core primes them all');
@@ -149,7 +144,7 @@ test('the census counts every GET of the shell and the Spend page', () => {
 
 // W9D6: the Context page (the instruction scan, its setup review) and the Docs page (the one reader); the scan cache both read is Context's
 const CONTEXT_KEYS = ['GET /api/instructions', 'POST /api/context/setup', 'POST /api/context/setup/review'], DOCS_KEYS = ['GET /api/docs'];
-test('the Context and Docs pages are routes/context.mjs and routes/docs.mjs: their keys there, their literals and stretches gone from server.mjs, no REST entry', () => {
+test('the Context and Docs pages are routes/context.mjs and routes/docs.mjs: their keys there, their literals and stretches gone from server.mjs', () => {
   for (const [name, keys, firsts] of [['context', CONTEXT_KEYS, ['insCache', 'insOf', 'rulesFile']], ['docs', DOCS_KEYS, ['docsList', 'fwdLow']]]) {   // regions.mjs MARKS of their stretches
     const m = ROUTES.find(x => x.name === name);
     assert.ok(m, `routes/${name}.mjs is loaded`);
@@ -157,7 +152,6 @@ test('the Context and Docs pages are routes/context.mjs and routes/docs.mjs: the
     try { assert.deepEqual(Object.keys(built.routes).sort(), keys); } finally { built.close?.(); }
     for (const k of keys) assert.ok(!SERVER.includes(`'${k.split(' ')[1]}'`), `server.mjs still names ${k}`);
     for (const n of firsts) assert.ok(!new RegExp(`^ {2}(?:async )?(?:function|const|let) ${n}\\b`, 'm').test(SERVER), `server.mjs still declares ${n}`);
-    assert.ok(!REST_KEYS.includes(name), `${name} has a module: no REST entry`);
   }
   assert.ok(!/\binsWorkers\b/.test(SERVER), 'the scan\'s workers are the Context module\'s (its close hook ends them)');
 });
@@ -172,7 +166,7 @@ test('the census counts every GET of the Context and Docs pages', () => {
 // page and the code viewer (the file, its history and blame, the Code page, Code > Map); slop's share carries the strip's meter
 const SLOP_KEYS = ['GET /api/guard', 'POST /api/audit', 'POST /api/fixall', 'POST /api/fixdecline', 'POST /api/fixresult', 'POST /api/slop/rate'], TESTS_KEYS = ['GET /api/tests'];
 const CODE_KEYS = ['GET /api/code', 'GET /api/source', 'GET /api/source/blame', 'GET /api/source/history', 'GET /code-map/'];
-test('the Slop, Tests and Code pages are routes/slop.mjs, routes/tests.mjs and routes/code.mjs: their keys there, their literals and stretches gone from server.mjs, no REST entry', () => {
+test('the Slop, Tests and Code pages are routes/slop.mjs, routes/tests.mjs and routes/code.mjs: their keys there, their literals and stretches gone from server.mjs', () => {
   for (const [name, keys, firsts] of [['slop', SLOP_KEYS, ['insForGuard', 'fixUsage']], ['tests', TESTS_KEYS, ['testedView', 'gitCwd']], ['code', CODE_KEYS, ['repoSource']]]) {   // regions.mjs MARKS of their stretches
     const m = ROUTES.find(x => x.name === name);
     assert.ok(m, `routes/${name}.mjs is loaded`);
@@ -180,10 +174,8 @@ test('the Slop, Tests and Code pages are routes/slop.mjs, routes/tests.mjs and r
     try { assert.deepEqual(Object.keys(built.routes).sort(), keys); } finally { built.close?.(); }
     for (const k of keys) assert.ok(!SERVER.includes(`'${k.split(' ')[1]}'`), `server.mjs still names ${k}`);
     for (const n of firsts) assert.ok(!new RegExp(`^ {2}(?:async )?(?:function|const|let) ${n}\\b`, 'm').test(SERVER), `server.mjs still declares ${n}`);
-    assert.ok(!REST_KEYS.includes(name), `${name} has a module: no REST entry`);
   }
   assert.equal(typeof ROUTES.find(x => x.name === 'slop').mod.default({ o: {}, projects: [], use: () => ({}) }).share?.meterView, 'function', 'the strip reads the meter through cx.use(\'slop\')');
-  assert.deepEqual(REST_KEYS, ['settings'], 'REST holds only the Settings page (D9 moves it)');
 });
 
 test('the census counts every GET of the Slop, Tests and Code pages (the source viewer and Code > Map aside: they need a repo file, a code graph)', () => {
@@ -197,7 +189,7 @@ test('the census counts every GET of the Slop, Tests and Code pages (the source 
 const CONTROLLER_KEYS = ['GET /api/chat', 'GET /api/file', 'GET /api/home', 'POST /api/chat/approve', 'POST /api/chat/default', 'POST /api/chat/pick', 'POST /api/chat/send', 'POST /api/chat/undo', 'POST /api/checkin'];
 const ADOPT_KEYS = ['GET /api/adopt', 'GET /api/adopt/repos', 'POST /api/adopt/*', 'POST /api/adopt/scan', 'POST /api/project/new'];
 const FREE = ['POST /api/chat/approve', 'POST /api/chat/default', 'POST /api/chat/pick', 'POST /api/chat/send', 'POST /api/chat/undo', 'POST /api/checkin', 'POST /api/adopt/scan'];
-test('the controller and Add a project are routes/controller.mjs and routes/adopt.mjs: their keys there, their literals and stretches gone from server.mjs, no REST entry', () => {
+test('the controller and Add a project are routes/controller.mjs and routes/adopt.mjs: their keys there, their literals and stretches gone from server.mjs', () => {
   const built = {};
   for (const [name, keys, firsts] of [['controller', CONTROLLER_KEYS, ['chatModel', 'homeOf', 'fileOf', 'openChat']], ['adopt', ADOPT_KEYS, ['keyOf', 'scanRoot', 'adoptView', 'adoptPost']]]) {   // regions.mjs MARKS of their stretches
     const m = ROUTES.find(x => x.name === name);
@@ -206,7 +198,6 @@ test('the controller and Add a project are routes/controller.mjs and routes/adop
     assert.deepEqual(Object.keys(b.routes).sort(), keys);
     for (const k of keys) assert.ok(!SERVER.includes(`'${k.split(' ')[1].replace(/\*$/, '')}`), `server.mjs still names ${k}`);
     for (const n of firsts) assert.ok(!new RegExp(`^ {2}(?:async )?(?:function|const|let) ${n}\\b`, 'm').test(SERVER), `server.mjs still declares ${n}`);
-    assert.ok(!REST_KEYS.includes(name), `${name} has a module: no REST entry`);
   }
   const all = { ...built.controller.routes, ...built.adopt.routes };
   for (const k of Object.keys(all).filter(x => x.startsWith('POST '))) assert.equal(all[k].free === true, FREE.includes(k), `${k} ${FREE.includes(k) ? 'runs outside' : 'waits in'} the serial queue, as it did`);
@@ -216,13 +207,44 @@ test('the controller and Add a project are routes/controller.mjs and routes/adop
   assert.equal(built.controller.share?.IMAGE?.png, 'image/png', 'Docs asks cx.use(\'controller\').IMAGE');
   assert.equal(built.controller.share?.checkinStarting, false, 'the Inbox reads and sets the check-in flag through cx.use(\'controller\')');
   for (const n of ['factsKnown', 'IMAGE', 'chats', 'chatStreams', 'scans']) assert.ok(!new RegExp(`\\b${n}\\b`).test(SERVER), `server.mjs still names ${n}`);
-  assert.deepEqual(REST_KEYS, ['settings'], 'REST holds only the Settings page (D9 moves it)');
 });
 
 test('the census counts every GET of the controller and Add a project (the chat\'s stream and the image are its stream / file rows)', () => {
   const census = fs.readFileSync(path.join(HERE, 'dash-async-census.test.mjs'), 'utf8');
   assert.ok(['controller', 'adopt'].every(n => ROUTES.some(m => m.name === n)), 'routes/controller.mjs and routes/adopt.mjs are loaded');
   for (const k of [...CONTROLLER_KEYS, ...ADOPT_KEYS].filter(x => x.startsWith('GET '))) assert.ok(census.includes(`'${k.slice(4)}`), `the census does not ask ${k}`);
+});
+
+// W9D9: Settings (the page, the save with its schedule step, the review, Undo, the models refresh, the notify test, Settings > Sync's
+// POSTs under /api/sync/) and the Ledger page (its Homes and Claims blocks, which Settings > Sync reads through cx.use('ledger'))
+const SETTINGS_KEYS = ['GET /api/settings', 'POST /api/models/refresh', 'POST /api/notify-test', 'POST /api/settings', 'POST /api/settings/capacity-undo', 'POST /api/settings/review', 'POST /api/sync/*'];
+const LEDGER_KEYS = ['GET /api/ledger'];
+test('Settings and the Ledger page are routes/settings.mjs and routes/ledger.mjs: their keys there, their literals and stretches gone from server.mjs', () => {
+  const built = {};
+  for (const [name, keys, firsts] of [['settings', SETTINGS_KEYS, ['catalogueOf', 'settingsInfo', 'saveSettings', 'syncInfo', 'syncPost']], ['ledger', LEDGER_KEYS, ['ledgerPage', 'syncBlocks']]]) {   // regions.mjs MARKS of their stretches
+    const m = ROUTES.find(x => x.name === name);
+    assert.ok(m, `routes/${name}.mjs is loaded`);
+    const b = built[name] = m.mod.default({ o: {}, projects: [], machine: {}, use: () => ({}) });
+    try { assert.deepEqual(Object.keys(b.routes).sort(), keys); } finally { b.close?.(); }
+    for (const k of keys) assert.ok(!SERVER.includes(`'${k.split(' ')[1].replace(/\*$/, '')}`), `server.mjs still names ${k}`);
+    for (const n of firsts) assert.ok(!new RegExp(`^ {2}(?:async )?(?:function|const|let) ${n}\\b`, 'm').test(SERVER), `server.mjs still declares ${n}`);
+  }
+  for (const k of SETTINGS_KEYS.filter(x => x.startsWith('POST '))) assert.equal(built.settings.routes[k].free === true, k === 'POST /api/notify-test', `${k} ${k === 'POST /api/notify-test' ? 'runs outside' : 'waits in'} the serial queue, as it did`);
+  for (const n of ['saveSettings', 'catalogueOf', 'capsRec', 'profileFor', 'profileNow', 'decNum']) assert.equal(typeof built.settings.share?.[n], 'function', `Settings shares ${n} (cx.use('settings'))`);
+  assert.equal(typeof built.ledger.share?.syncBlocks, 'function', 'Settings > Sync reads the Homes rows through cx.use(\'ledger\').syncBlocks');
+  for (const n of ['syncWork', 'schedule', 'catalogueOf', 'capsRec', 'profileFor', 'profileNow', 'decNum']) assert.ok(!new RegExp(`\\b${n}\\b`).test(SERVER), `server.mjs still names ${n}`);
+});
+
+test('the REST table is gone: every page is a module, cx.use answers only from the modules', async () => {
+  assert.ok(!/\bREST\b/.test(SERVER), 'server.mjs has no REST table nor a word of it');
+  const meta = mkTmp('dash-routes-rest-'), lost = await extra({ lost: "export default cx => { cx.use('settingz'); return {}; };\n" });
+  assert.throws(() => createDashboard({ metaRoot: meta, routes: [...ROUTES, ...lost] }), e => /settingz/.test(e.message) && !/REST/.test(e.message), 'a name no module has stops the start, and the error names no REST');
+});
+
+test('the census counts every GET of Settings and the Ledger page', () => {
+  const census = fs.readFileSync(path.join(HERE, 'dash-async-census.test.mjs'), 'utf8');
+  assert.ok(['settings', 'ledger'].every(n => ROUTES.some(m => m.name === n)), 'routes/settings.mjs and routes/ledger.mjs are loaded');
+  for (const k of [...SETTINGS_KEYS, ...LEDGER_KEYS].filter(x => x.startsWith('GET '))) assert.ok(census.includes(`'${k.slice(4)}`), `the census does not ask ${k}`);
 });
 
 test('close ends the chat\'s event stream: the fixture\'s folder is removed with a live chat stream open', { timeout: 120000 }, async () => {
@@ -244,9 +266,6 @@ test('a key in two modules stops createDashboard naming both files; so does cx.u
   assert.throws(() => createDashboard({ metaRoot: meta, routes: [...ROUTES, ...dup] }), e => /GET \/api\/roadmap/.test(e.message) && /roadmap\.mjs/.test(e.message) && /dup\.mjs/.test(e.message));
   const lost = await extra({ lost: "export default cx => { cx.use('nope'); return {}; };\n" });
   assert.throws(() => createDashboard({ metaRoot: meta, routes: [...ROUTES, ...lost] }), /nope/);
-  assert.ok(REST_KEYS.length, 'a page not moved yet is in REST');   // W9D2: one home per page: a module beside its REST entry stops the start
-  const twin = await extra({ [REST_KEYS[0]]: 'export default () => ({});\n' });
-  assert.throws(() => createDashboard({ metaRoot: meta, routes: [...ROUTES, ...twin] }), e => e.message.includes(REST_KEYS[0]) && /REST/.test(e.message));
 });
 
 test('the route is the module\'s: without routes/roadmap.mjs both roadmap routes are 404; with it, 200', { timeout: 120000 }, async () => {
