@@ -17,7 +17,7 @@ import { fileURLToPath } from 'node:url';
 import { withLock, homeOf, KINDS, SHARED_KINDS, loadShared, primaryOf, record, RecordError, foldKey, keyBefore, HOME_RE, homeOfId } from './records.mjs';
 import { writeBlob, secretsOf, ensureLedger, ledgerConfig } from './ledger.mjs';
 import { rgit, fetchRefs, under, fedOf, catBatch, SYNC_CLAIMS, CLAIMS } from './claimsref.mjs';
-import { readJsonS } from './fsnap.mjs';
+import { readJsonS, readdirS, statS, existsS, existsA, snap, newSnap, prime, readdirA } from './fsnap.mjs';
 import { updateMachine } from './config.mjs';
 import { localClaims, observeClaims, updateSync, listClaims, registerHome, homeKey, projectKey, setHomeName, homeNames } from './claims.mjs';
 import { syncCut, cutLines } from './synccut.mjs';
@@ -39,7 +39,6 @@ export const HOME_FILES = [{ from: 'home.json', to: 'home.json' }, ...logsOf(SHA
 const HOME_SPEC = '+refs/heads/home/*:refs/sync/home/*';
 const SEG = /^[A-Za-z0-9][A-Za-z0-9_.-]*$/;
 
-const ls = d => { try { return fs.readdirSync(d, { withFileTypes: true }); } catch { return []; } };
 // renameRetry: on Windows a rename onto a file another process holds open fails EPERM / EBUSY for a moment; thrown, the manifest kept
 // its old head after the ref had moved and every later publish was refused (home b, 4 Dec 2026)
 const writeAtomic = (f, b) => { fs.mkdirSync(path.dirname(f), { recursive: true }); const tmp = `${f}.${process.pid}.tmp`; fs.writeFileSync(tmp, b); renameRetry(tmp, f); };
@@ -52,7 +51,7 @@ const logAsync = cfg => { let q = Promise.resolve(); return Object.assign(s => {
 // home-names.json { id: name } (the claims ref's home names after each fetch and rename: a page read never spawns git)
 const F = { manifest: 'home-manifest.json', stopped: 'home-stopped.txt', fetch: 'sync-fetch.json', names: 'home-names.json' };
 const at = (cfg, k) => path.join(cfg.dir, F[k]);
-const projects = (cfg, id) => ls(cfg.state_root).filter(e => e.isDirectory() && SEG.test(e.name) && (id === undefined ? homeOf(path.join(cfg.state_root, e.name)) : homeOf(path.join(cfg.state_root, e.name))?.id === id)).map(e => e.name).sort();
+const projects = (cfg, id) => readdirS(cfg.state_root).filter(e => e.isDirectory() && SEG.test(e.name) && (id === undefined ? homeOf(path.join(cfg.state_root, e.name)) : homeOf(path.join(cfg.state_root, e.name))?.id === id)).map(e => e.name).sort();
 
 /** the home id: the one id in the home.json of this machine's synced projects (the cut's copy of machine.json ledger.home_id, SPEC 3.1;
  * record() and norn claim release read it there too). No synced project or no ledger remote = null (sync off); several ids throw. */
@@ -72,8 +71,8 @@ function homeWalk(cfg) {
   const files = new Map(), stat = {};
   for (const p of projects(cfg, cfg.home_id)) for (const x of HOME_FILES) {
     const abs = path.join(cfg.state_root, p, x.from);
-    let st; try { st = fs.statSync(abs); } catch { continue; }
-    if (st.isFile()) { files.set(`${p}/${x.to}`, abs); stat[`${p}/${x.to}`] = `${st.size}:${st.mtimeMs}`; }
+    const st = statS(abs);
+    if (st?.isFile()) { files.set(`${p}/${x.to}`, abs); stat[`${p}/${x.to}`] = `${st.size}:${st.mtimeMs}`; }
   }
   return { files, stat };
 }
@@ -270,7 +269,7 @@ export function fetchHomes(cfg0, o = {}) {
     // HOME-MAIL S2 (REPORT 3.2): the arrival step - each urgent mail for this home's controller is one notice (the caller sends it)
     const notices = mine.flatMap(p => { try { return arrivalNotices(path.join(cfg.state_root, p)).map(n => ({ ...n, project: p })); }
       catch (e) { logTo(cfg, `arrival step failed for ${p} (the next pass retries): ${e.message}`); return []; } });
-    const gone = mine.flatMap(p => ls(path.join(cfg.state_root, p, 'homes')).filter(d => d.isDirectory() && !tips[d.name]).map(d => `${p}/${d.name}`)).sort();
+    const gone = mine.flatMap(p => readdirS(path.join(cfg.state_root, p, 'homes')).filter(d => d.isDirectory() && !tips[d.name]).map(d => `${p}/${d.name}`)).sort();
     writeAtomic(at(cfg, 'fetch'), JSON.stringify({ fetched_at: now, fetch_error: null, failed_at: null, gone, pushed_at }));
     writeAtomic(at(cfg, 'names'), JSON.stringify(homeNames(f)));
     return { homes, written, gone, relayed, refused, notices };
@@ -369,7 +368,7 @@ export function homesStatus(state, o = {}) {
   const home = homeOf(state), out = { homes: [], broken: [] };
   if (!home) return out;
   const now = o.now ?? Date.now(), L = o.limits || alertLimits(), gone = o.gone || [], bare = home.bare_home;
-  const others = ls(path.join(state, 'homes')).filter(d => d.isDirectory() && HOME_RE.test(d.name) && d.name !== home.id).map(d => d.name).sort();
+  const others = readdirS(path.join(state, 'homes')).filter(d => d.isDirectory() && HOME_RE.test(d.name) && d.name !== home.id).map(d => d.name).sort();
   const mails = listMail(state, { open: true, now }), ours = Object.fromEntries(SEEN_LOGS.map(l => [l, lastSeq(path.join(state, l))]).filter(([, s]) => s !== null));
   const destOf = r => primaryOf({ kind: 'mail', data: { to: r.to } }, bare), mine = r => homeOfId(r.id, bare) === home.id;
   const ownPoll = o.polledAt ?? readJsonS(path.join(state, 'seen.json'))?.polled_at ?? null;
@@ -481,7 +480,7 @@ export function watchDoorbell({ open, home, onRing, timers = TIMERS, backoff_s =
         let ev = null; try { ev = JSON.parse(l)?.event; } catch { /* not JSON: ringOf drops it too */ }
         if (ev === 'open') wait = backoff_s[0];
         const r = ringOf(l);
-        if (r && r.h !== home()) onRing(r);
+        if (r && r.h !== await home()) onRing(r);
       }
     } catch (e) { why = e.message; }
     if (stopped) return;
@@ -494,7 +493,7 @@ export function watchDoorbell({ open, home, onRing, timers = TIMERS, backoff_s =
 }
 
 /**
- * syncLoop({ home() -> id | null (null = sync off: nothing polled), lsRemote() -> { ref: sha }, known() -> the fetched heads (remote names),
+ * syncLoop({ home() -> id | null, or its promise (null = sync off: nothing polled), lsRemote() -> { ref: sha }, known() -> the fetched heads (remote names),
  * pass(why) -> ok, publish?(), doorbell?: { open(signal) }, timers, poll_s, log }) -> { start(), stop() -> settles once the running step ends,
  * request(why) }.
  * Each poll: publish (when due), then ls-remote vs the fetched heads; a move is one pass. No state is kept between polls: a failed pass
@@ -518,8 +517,8 @@ export function syncLoop({ home, lsRemote, known, pass, publish = null, doorbell
     timer = null;
     if (stopped) return;
     try {
-      const id = home();
-      if (!id) return;
+      const id = await home();
+      if (!id || stopped) return;   // stopped during home()'s reads (a server's close): no publish child on a closed loop
       if (publish) await publish();
       if (stopped) return;   // stopped during the publish (a server's close): no ls-remote / known on a closed loop
       const [now, had] = await Promise.all([lsRemote(), known()]);
@@ -559,7 +558,7 @@ export async function ringHome(cfg0, o = {}) {
 /** the publish would do something (cheap: a stat walk, no git) - the loop spawns `norn sync publish` only then */
 export function publishDue(cfg0) {
   let cfg; try { cfg = synced(cfg0); } catch { return false; }
-  if (!cfg || fs.existsSync(at(cfg, 'stopped'))) return false;
+  if (!cfg || existsS(at(cfg, 'stopped'))) return false;
   const { files, stat } = homeWalk(cfg);
   return !idle(readJsonS(at(cfg, 'manifest')), files, stat);
 }
@@ -573,20 +572,31 @@ export const norn = (args, { env = process.env } = {}) => new Promise(ok => exec
 // bounded (jobguard): the sync loop's ls-remote never leaves a git.exe behind (git-perf S1). The dashboard runs it in its sync worker
 // (syncwork.mjs op 'git'): the GIT_DIR test, the run helper's first source hash and the git start stay off the event loop that answers GETs
 export const loopGit = async (cfg, args) => {
-  const r = await boundedAsync('git', args, { env: { ...process.env, ...(fs.existsSync(cfg.dir) ? { GIT_DIR: cfg.dir } : {}) }, timeout: 60000, maxBuffer: 16 << 20 });
+  const r = await boundedAsync('git', args, { env: { ...process.env, ...(await existsA(cfg.dir) ? { GIT_DIR: cfg.dir } : {}) }, timeout: 60000, maxBuffer: 16 << 20 });
   if (r.status !== 0) throw new Error(`git ${args[0]}: ${String(r.stderr || r.error?.message || `exit ${r.status}`).trim().split('\n').pop()}`);
   return String(r.stdout);
 };
 
 /** the real loop of a ledger config: the dashboard passes its CLI runner (cli) and its worker's git (git), `norn sync watch` the default one and ref-ed timers (they keep
  * its process alive); log defaults to sync.log, appended async; stop() settles once the running step and its last log line are done */
+// the loop's reads for home() and publishDue, read on fs.promises into a snapshot (fsnap) the sync code then looks up: the loop runs in the
+// dashboard, and its 30 s turn (and each doorbell ring) ran homeIdOf's home.json reads and publishDue's stat walk sync on the event loop that
+// answers GETs (CI-47680823826: the strip census caught them). -> run(fn): fn inside the primed snapshot
+async function primedHome(cfg) {
+  const s = newSnap();
+  await snap.run(s, async () => {
+    const ps = (await readdirA(cfg.state_root)).filter(e => e.isDirectory() && SEG.test(e.name)).map(e => path.join(cfg.state_root, e.name));
+    await prime({ files: [...ps.map(p => path.join(p, 'home.json')), at(cfg, 'manifest')], stats: [at(cfg, 'stopped'), ...ps.flatMap(p => HOME_FILES.map(x => path.join(p, x.from)))] });
+  });
+  return fn => snap.run(s, fn);
+}
 export function loopOf(cfg, { cli = norn, git = loopGit, log = logAsync(cfg), transport, timers } = {}) {
   const mf = ['--machine', cfg.machine_file], d = doorbellOf(cfg);
   const loop = syncLoop({
-    home: () => { try { return homeIdOf(cfg); } catch (e) { log(`sync loop: ${e.message}`); return null; } },
+    home: async () => { try { return (await primedHome(cfg))(() => homeIdOf(cfg)); } catch (e) { log(`sync loop: ${e.message}`); return null; } },
     lsRemote: async () => parseHeads(await git(cfg, ['ls-remote', cfg.remote, ...HEADS])),
     known: async () => { try { return asRemote(parseHeads(await git(cfg, ['for-each-ref', '--format=%(objectname) %(refname)', 'refs/sync/home/', SYNC_CLAIMS]))); } catch { return {}; /* no ledger repo yet (or its git failed): nothing known, so every remote head counts as moved and a pass fetches */ } },
-    publish: async () => { if (!publishDue(cfg)) return; const r = await cli(['sync', 'publish', ...mf]); log(`sync loop: publish: ${lastLine(r)}`); },
+    publish: async () => { if (!(await primedHome(cfg))(() => publishDue(cfg))) return; const r = await cli(['sync', 'publish', ...mf]); log(`sync loop: publish: ${lastLine(r)}`); },
     pass: async why => { const r = await cli(['sync', 'fetch', ...mf]); log(`sync loop: pass (${why}): ${lastLine(r)}`); return r.code === 0; },
     doorbell: d ? { open: signal => doorbellStream(d, { signal, ...(transport ? { transport } : {}) }) } : null, log, ...(timers ? { timers } : {}) });
   // a step's last line (a publish's result, logged once its child ended) is appended after the step settles: the dashboard's close()

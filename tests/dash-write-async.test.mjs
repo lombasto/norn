@@ -1,14 +1,13 @@
 // dash-speed S7 (RM-b-82, DIR-b-37 "talking to the controller does not feel fluid"): while another process holds the records locks a
 // lane's append takes (runs + mail), POST /api/requeue and POST /api/chat/send never wait on the dashboard's thread - the event loop's
-// max delay over the hold stays under 50 ms and S2's sleep counter (records.mjs lockSleeps) stays 0; both writes land once the locks
-// free. A count and a ceiling on blocking, not a wall-clock speed test.
+// max own delay over the hold (a late tick the process spent its CPU on: speedwatch.mjs perf-decay D1) stays under 50 ms and S2's sleep
+// counter (records.mjs lockSleeps) stays 0; both writes land once the locks free. A count and a ceiling on blocking, not a speed test.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { monitorEventLoopDelay } from 'node:perf_hooks';
 import { fixture } from './helpers/dash-fixture.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 import { queueRun } from '../engine/lib/runs.mjs';
@@ -27,6 +26,15 @@ fs.writeFileSync(flag, String(Date.now()));`;
 const toFake = (exe, args, opts) => { const i = args.findIndex(a => a === '--session-id' || a === '--resume'); return spawn(process.execPath, [FAKE_CHAT, ...args.slice(i, i + 2)], { ...opts, windowsHide: true }); };
 const until = async (fn, ms = 15000, what = 'a condition') => { const t0 = Date.now(); for (;;) { const v = await fn(); if (v) return v; if (Date.now() - t0 > ms) throw new Error(`timeout waiting for ${what}`); await new Promise(r => setTimeout(r, 10)); } };
 const turns = S => readThread(S).items.filter(l => l.kind === 'turn').length;
+// the loop's lateness split the way the dashboard's own watcher splits it (speedwatch.mjs perf-decay D1, DEC-b-356): a 10 ms tick late
+// by l is the process's own block when it used at least l / 2 of CPU over it (a sync step, a spawn, GC), else the machine held the CPU
+// from it (starved). A sleeping lock wait uses no CPU and reads as starved: lockSleeps counts that one
+function loopWatch(RES = 10) {
+  const cpu = () => { const u = process.cpuUsage(); return (u.user + u.system) / 1000; }, w = { own: 0, starved: 0 };
+  let at = performance.now(), c0 = cpu();
+  const iv = setInterval(() => { const t = performance.now(), c = cpu(), l = t - at - RES, used = c - c0; at = t; c0 = c; if (used >= l / 2) w.own = Math.max(w.own, l); else w.starved = Math.max(w.starved, l); }, RES);
+  return { stop: () => { clearInterval(iv); return w; } };
+}
 
 test('S7: a records lock held by another process 500 ms: requeue and chat send never block the loop (max delay < 50 ms, 0 sleeps), both land after it frees', async () => {
   // refreshMs: the machine refresher's next pass is an hour away - its own process starts (40-100 ms of main thread each on Windows, a
@@ -52,18 +60,19 @@ test('S7: a records lock held by another process 500 ms: requeue and chat send n
     // CI-47562019340: on a loaded machine (CI runs 3 test files at once on windows-latest's 4 cores) Windows leaves a normal-priority
     // process runnable but unscheduled 100+ ms - a bare 2 ms timer, no lock wait at all, showed gaps to 178 ms at 0 ms of main-thread CPU.
     // That is the machine, not a wait on the dashboard's thread: the hold runs at high priority, so the max delay counts the dashboard's
-    // own blocking (a sync step holds the loop at any priority). Linux / macOS refuse the raise without privilege: there it runs as is.
+    // own blocking (a sync step holds the loop at any priority). Linux / macOS refuse the raise without privilege, and there the same
+    // starvation read as a block (CI-47695593937, 47695541640: 60-71 ms on ubuntu with 4 files running): loopWatch counts it apart.
     const prio = os.getPriority(); try { os.setPriority(os.constants.priority.PRIORITY_HIGH); } catch { /* no privilege: normal priority, see above */ }
-    const eld = monitorEventLoopDelay({ resolution: 10 }); eld.enable();
+    const loop = loopWatch();
     const s0 = lockSleeps.n, turns0 = turns(S), done = {};
     const requeue = f.post('/api/requeue', { project: 'kestrel', run, priority: 'P0' }).then(x => { done.requeue = Date.now(); return x; });
     const send = f.post('/api/chat/send', { project: 'kestrel', text: 'and now?' }).then(x => { done.send = Date.now(); return x; });
     await exited;
-    eld.disable(); try { os.setPriority(prio); } catch { /* never raised: nothing to restore */ }
+    const late = loop.stop(); try { os.setPriority(prio); } catch { /* never raised: nothing to restore */ }
     const freed = Number(fs.readFileSync(flag, 'utf8'));
     const [rq, sd] = await Promise.all([requeue, send]);
     assert.ok(Number.isFinite(freed), 'the other process freed the locks');
-    assert.ok(eld.max / 1e6 < 50, `the event loop's max delay over the hold was ${Math.round(eld.max / 1e6)} ms (ceiling 50 ms)`);
+    assert.ok(late.own < 50, `the event loop's max own delay over the hold was ${Math.round(late.own)} ms (ceiling 50 ms; starved by the machine: ${Math.round(late.starved)} ms)`);
     assert.equal(lockSleeps.n - s0, 0, 'no sleeping lock wait on the dashboard thread');
     assert.equal(rq.status, 200, JSON.stringify(rq.data)); assert.equal(sd.status, 200, JSON.stringify(sd.data));
     assert.ok(done.requeue >= freed, 'the re-queue wrote once the runs lock freed');
