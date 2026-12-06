@@ -9,6 +9,8 @@ import cp from 'node:child_process';
 import { syncBuiltinESMExports } from 'node:module';
 import { fixture, homeShipped, SID } from './helpers/dash-fixture.mjs';
 import { record } from '../engine/lib/records.mjs';
+import { FAKE_CHAT } from '../engine/lib/harness/fake.mjs';
+import { emit } from '../engine/lib/chatact.mjs';
 
 const SYNC = ['readFileSync', 'statSync', 'lstatSync', 'existsSync', 'readdirSync', 'openSync', 'readSync', 'fstatSync', 'closeSync',
   'writeFileSync', 'appendFileSync', 'mkdirSync', 'unlinkSync', 'renameSync', 'fsyncSync', 'accessSync', 'rmSync'];
@@ -145,12 +147,25 @@ test('no stream / chat / file route makes a sync fs call', async () => {
 // counted here (the GET census holds the reads). Each POST is valid and lands (2xx).
 const WRITES = new Set(['writeFileSync', 'appendFileSync', 'mkdirSync', 'unlinkSync', 'renameSync', 'fsyncSync', 'rmSync', 'openSync', ...CP_SYNC]);
 test('no warmed POST write route makes a sync fs write or a sync child process', async () => {
-  const f = await fixture({ project: { lane_defaults: { worktree: '${state}/wt/${lane}', notes: '${state}/notes/${lane}/NOTES.md' } } });
+  const fakeChat = (exe, args, opts) => { const i = args.findIndex(a => a === '--session-id' || a === '--resume'); return cp.spawn(process.execPath, [FAKE_CHAT, ...args.slice(i, i + 2)], opts); };
+  const f = await fixture({ project: { lane_defaults: { worktree: '${state}/wt/${lane}', notes: '${state}/notes/${lane}/NOTES.md' } }, dash: { chatSpawnFn: fakeChat, chatIdleMs: 60000 } });
   // resume 3 step 3: two running runs to stop (warm + counted) and a git root for the first-task lane's worktree;
   // they run on gen, not on the lane the archive tap archives: a lane with a live run cannot be archived (records.mjs archiveGuard)
   const runs = [0, 1].map(() => record(f.pa.state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane: 'gen' } }).id);
   for (const a of [['init', '-q'], ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'root']]) cp.execFileSync('git', ['-C', f.pa.root, ...a]);
+  // dash-speed S8a: an open approval card per project (the approve tap's warm-up is the other project's, so the counted tap makes
+  // kestrel's chat and takes its lease) and two done cards with an Undo (a directive revoke each) in kestrel's thread
+  const ap = { other: 'AP-0000000a', kestrel: 'AP-0000000b' };
+  for (const [p, id] of [[f.pb, ap.other], [f.pa, ap.kestrel]]) { fs.mkdirSync(path.join(p.state, 'chat', 'approvals'), { recursive: true });
+    fs.writeFileSync(path.join(p.state, 'chat', 'approvals', `${id}.json`), JSON.stringify({ id, title: 'census card' })); }
+  const dirs = [0, 1].map(() => record(f.pa.state, { kind: 'directive', ev: 'create', by: 'dashboard', data: { text: 'census undo', via: 'dashboard' } }).id);
+  fs.writeFileSync(path.join(f.pa.state, 'chat', 'thread.jsonl'), dirs.map(id => JSON.stringify({ ts: new Date().toISOString(), seg: null, kind: 'done', title: 'census', undo: { verb: 'revoke', id } }) + '\n').join(''));
+  emit(f.pa.state, { kind: 'show', path: 'census.md' });   // the approve drains the outbox first: its read and unlink are counted too
   const taps = [
+    ['/api/chat/approve', warm => ({ project: warm ? 'other' : 'kestrel', id: warm ? ap.other : ap.kestrel, verdict: 'approve' })],
+    ['/api/chat/undo', warm => ({ project: 'kestrel', line: warm ? 0 : 1 })],
+    ['/api/chat/default', () => ({ project: 'kestrel' })],
+    ['/api/chat/send', warm => ({ project: 'kestrel', text: warm ? 'census hello' : 'census again' })],
     ['/api/directive', () => ({ project: 'kestrel', text: 'census directive' })],
     ['/api/directive/revoke', async () => ({ project: 'kestrel', id: (await f.post('/api/directive', { project: 'kestrel', text: 'to revoke' })).data.id })],
     // archive (warm), then unarchive; seabed's stopped RUN-1 is not checked against git, so the archive is the owner's override (archiveGuard)
