@@ -14,7 +14,7 @@ import { VOICE, voicePrompt, parseHunks, voiceRoute, voiceCall, askVoice, branch
 import { codeIndex } from '../engine/lib/codeindex.mjs';
 import { codeSignals, writeSignals } from '../engine/lib/codesignals.mjs';
 import { SETTINGS, applySettings, sectionOf } from '../engine/lib/policy.mjs';
-import { hostWrite, voiceFindings, voicePrecision, voiceReadsToday, RATING } from '../engine/lib/slop/host.mjs';
+import { hostWrite, hostRate, voiceFindings, voicePrecision, voiceReadsToday, RATING } from '../engine/lib/slop/host.mjs';
 import { endCheck } from '../engine/lib/slop/runend.mjs';
 import { guardRows } from '../engine/lib/guardview.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
@@ -291,24 +291,24 @@ const stateWith = findings => {
 };
 const vf = (rule, i) => ({ rule, level: 'WARN', file: 'src/a.mjs', line: i + 1, msg: `${rule} finding ${i}`, snippet: `line ${i}`, fp: fingerprint(rule, 'src/a.mjs', `line ${i}`), new: true, shadow: true, voice: true });
 
-test('a rating is recorded once per finding (the last one counts) and only on a stored model finding', () => {
+test('a rating is recorded once per finding (the last one counts) and only on a stored model finding', async () => {
   const state = stateWith([vf('M1', 0), vf('M1', 1), { ...vf('K2', 2), level: 'BLOCK', shadow: undefined, voice: undefined }]);
-  hostWrite(state, { type: 'rating', fp: vf('M1', 0).fp, up: false, by: 'dashboard' });
-  hostWrite(state, { type: 'rating', fp: vf('M1', 0).fp, up: true, by: 'dashboard' });
-  assert.throws(() => hostWrite(state, { type: 'rating', fp: vf('K2', 2).fp, up: true, by: 'dashboard' }), /no model finding/);
-  assert.throws(() => hostWrite(state, { type: 'rating', fp: 'f'.repeat(16), up: true, by: 'dashboard' }), /no model finding/);
-  assert.throws(() => hostWrite(state, { type: 'rating', fp: vf('M1', 1).fp, up: 'yes', by: 'dashboard' }), /up is true or false/);
+  await hostRate(state, { fp: vf('M1', 0).fp, up: false, by: 'dashboard' });
+  await hostRate(state, { fp: vf('M1', 0).fp, up: true, by: 'dashboard' });
+  await assert.rejects(hostRate(state, { fp: vf('K2', 2).fp, up: true, by: 'dashboard' }), /no model finding/);
+  await assert.rejects(hostRate(state, { fp: 'f'.repeat(16), up: true, by: 'dashboard' }), /no model finding/);
+  await assert.rejects(hostRate(state, { fp: vf('M1', 1).fp, up: 'yes', by: 'dashboard' }), /up is true or false/);
   const p = voicePrecision(state, MODEL).find(x => x.rule === 'M1');
   assert.deepEqual([p.rated, p.up, p.precision], [1, 1, 1]);
   assert.deepEqual(voiceFindings(state).flatMap(b => b.findings.map(f => f.fp)), [vf('M1', 1).fp], 'a rated finding leaves the list');
 });
 
-test('precision per rule; at 90 % over 20 rated it may go to BLOCK, under 50 % to TREND - a line to act on, never a level change', () => {
+test('precision per rule; at 90 % over 20 rated it may go to BLOCK, under 50 % to TREND - a line to act on, never a level change', async () => {
   const fs20 = Array.from({ length: RATING.rated }, (_, i) => vf('M2', i)), fs19 = Array.from({ length: RATING.rated - 1 }, (_, i) => vf('M3', i)), low = Array.from({ length: RATING.rated }, (_, i) => vf('M4', i));
   const state = stateWith([...fs20, ...fs19, ...low]);
-  fs20.forEach((f, i) => hostWrite(state, { type: 'rating', fp: f.fp, up: i < 18, by: 'owner' }));    // 18 / 20 = 90 %
-  fs19.forEach(f => hostWrite(state, { type: 'rating', fp: f.fp, up: true, by: 'owner' }));            // 100 % but only 19 rated
-  low.forEach((f, i) => hostWrite(state, { type: 'rating', fp: f.fp, up: i < 9, by: 'owner' }));       // 45 %
+  for (const [i, f] of fs20.entries()) await hostRate(state, { fp: f.fp, up: i < 18, by: 'owner' });    // 18 / 20 = 90 %
+  for (const f of fs19) await hostRate(state, { fp: f.fp, up: true, by: 'owner' });                      // 100 % but only 19 rated
+  for (const [i, f] of low.entries()) await hostRate(state, { fp: f.fp, up: i < 9, by: 'owner' });       // 45 %
   const by = Object.fromEntries(voicePrecision(state, MODEL).map(p => [p.rule, p]));
   assert.equal(by.M2.suggest, 'BLOCK'); assert.equal(by.M2.precision, 0.9);
   assert.equal(by.M3.suggest, null, 'fewer than 20 rated: no call yet');
