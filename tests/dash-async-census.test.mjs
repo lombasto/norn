@@ -39,7 +39,7 @@ const over = (r, seen) => { const left = { ...NOW[r.split('?')[0]] }; return [..
 const ROUTES = ['/', '/ui.mjs', '/norn/assets.json', '/api/projects', '/api/inbox', '/api/prose?project=kestrel', '/api/lanes', '/api/agents',
   '/api/map?project=kestrel', '/api/branches?project=kestrel', '/api/deliverables?project=kestrel', '/api/records?project=kestrel', '/api/roadmap?project=kestrel',
   '/api/usage', '/api/plan', '/api/docs?project=kestrel', '/api/instructions?project=kestrel', '/api/guard?project=kestrel',
-  '/api/tests?project=kestrel', '/api/ledger?project=kestrel', '/api/settings?project=kestrel',
+  '/api/tests?project=kestrel', '/api/docs?project=kestrel&part=rules', '/api/ledger?project=kestrel', '/api/settings?project=kestrel',
   '/api/home?project=kestrel', '/api/adopt?project=kestrel', '/api/adopt/repos', '/api/timing',
   '/api/dwarves?project=kestrel', '/api/dwarves?project=kestrel&dwarf=harvald-marblekeg'];
 
@@ -47,6 +47,10 @@ test('no warmed GET route makes a sync fs call', async () => {
   const f = await fixture();
   const out = [];
   try {
+    // H6c: one guarantor proposal run with its job file, so the Rules part reads it as it serves
+    const brief = path.join(f.pa.state, 'fixer', 'G-D-x-20261206T000000000.brief.md'); fs.mkdirSync(path.dirname(brief), { recursive: true });
+    fs.writeFileSync(brief, '# brief\n'); fs.writeFileSync(brief.replace(/\.brief\.md$/, '.job.json'), JSON.stringify({ kind: 'guarantor', row: { id: 'D-x' } }));
+    record(f.pa.state, { kind: 'run', ev: 'queue', by: 'launcher', data: { kind: 'audit', executor: 'fake', lane: 'fixall', stage: 'guarantor', brief } });
     for (const r of ROUTES) {
       await fetch(f.url + r).then(x => x.text());   // warm: module loads, first folds
       const c = census();

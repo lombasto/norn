@@ -1,14 +1,21 @@
 // doc-findings-view H3 (PLAN-HOMES s.3 "The one view"): Docs is one subviewPage with three views - Files (the list as a tree by home +
 // the reader), Rules (every rule once: its home chip opens the reader at the line, delivery in words, its guarantor, the filter chips) and
 // Guarantors (every check that backs a rule once) - its parts cut from the stored scan under the `other` budget (100 kB on a 300-rule
-// fixture, the full count kept), and the Context ladder gone (no `ins-ladder` left in engine/dash).
+// fixture, the full count kept), and the Context ladder gone (no `ins-ladder` left in engine/dash). H6c: "Propose a guarantor" on a register
+// row with no guarantor (the act in the page's one acts table), the row's proposal in flight / checked / its card, the phone row (CI).
+// reads: engine/dash/routes/docs.mjs, engine/dash/pages/docs.mjs, engine/dash/pages/context-acts.mjs, engine/dash/docparts.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { renderTab, loadTab } from '../engine/dash/ui.mjs';
-import { DOCS_SUBS, RULE_SHOW, RULES_CAP, COSTLY_N, docsList, rulesPart, guarantorsPart, showRules, docsSummary } from '../engine/dash/docparts.mjs';
+import { DOCS_SUBS, RULE_SHOW, RULES_CAP, COSTLY_N, docsList, rulesPart, guarantorsPart, showRules, docsSummary, proposeStates } from '../engine/dash/docparts.mjs';
+import { acts } from '../engine/dash/pages/context-acts.mjs';
+import { insViewFile } from '../engine/lib/ctxitems.mjs';
+import { record } from '../engine/lib/records.mjs';
+import { fixture } from './helpers/dash-fixture.mjs';
+import { openPage, skipWhy } from './helpers/cdp.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const KB = 1024;
@@ -208,4 +215,73 @@ test('readable-text S6: a Docs finding and a Context finding - their why and fix
   assert.match(cx, /<li class="insfind">[^]*?<span class="prose pinline">names <span class="ppath" data-path="tools\/old.mjs"[^]*?<a class="rid r-run" href="#" data-rid="RUN-b-3" data-project="kestrel">RUN-b-3<\/a><\/span>/, 'a Context finding\'s why');
   assert.match(cx, /fix: <i><span class="prose pinline">drop it per <a class="rid r-dir" href="#" data-rid="DIR-8" data-project="kestrel">DIR-8<\/a><\/span><\/i>/, 'its fix');
   assert.match(cx, /fix: <i><span class="prose pinline">or keep lane <a class="rid r-l" href="#" data-rid="L:gen" data-project="kestrel">gen<\/a><\/span><\/i>/, 'each fix of a check with two');
+});
+
+// H6c: a register row with no guarantor (register present, guarantor null) - the one row `norn register propose` takes
+const freeRule = (v, id) => { const r0 = v.rules.rules[1]; v.rules.rules.push({ ...r0, id, text: `Rule ${id}: keep every temp folder under mkTmp`, enforcement: { kind: 'prose' }, state: 'prose', unregistered: undefined, register: { class: 'mechanical', guarantor: null, how: null, on: false, ids: [] } }); return v; };
+const ruleRowOf = (html, id) => html.match(new RegExp(`<tr class="drule" id="drule-${id}">[^]*?</tr>`))?.[0] ?? '';
+test('H6c: Propose a guarantor on a register row with no guarantor only; a row with a guarantor shows it as before; an unregistered rule has no act', () => {
+  const v = freeRule(freeRule(scan(12), 'D-free'), 'D-free2'), P = rulesPart(v), by = id => P.rules.find(r => r.id === id);
+  assert.equal(by('D-free').propose, true); assert.equal(by('D-free').g, undefined);
+  assert.equal(by('D-rule-0').propose, undefined, 'a row with a guarantor'); assert.equal(by('R-00000001').propose, undefined, 'an unregistered rule: no register row to propose for');
+  const page = proposals => renderTab('docs', { ...docsList({ v }), sub: 'rules', rules: P, proposals }, {});
+  let h = page({});
+  assert.match(ruleRowOf(h, 'D-free'), /<button class="lnk small" data-act="rule-propose" data-id="D-free" title="[^"]+">Propose a guarantor<\/button>/);
+  assert.doesNotMatch(ruleRowOf(h, 'D-rule-0'), /rule-propose/); assert.match(ruleRowOf(h, 'D-rule-0'), /hook · on/);
+  assert.doesNotMatch(ruleRowOf(h, 'R-00000001'), /rule-propose/);
+  assert.equal((h.match(/data-act="rule-propose"/g) || []).length, 2, 'one act per free row, nowhere else');
+  h = page({ 'D-free': { state: 'queued', run: 'RUN-9' } });   // in flight: the row names its run; the other free row waits (one at a time)
+  assert.match(ruleRowOf(h, 'D-free'), /proposing · RUN-9<\/span> queued/); assert.doesNotMatch(ruleRowOf(h, 'D-free'), /rule-propose/);
+  assert.match(ruleRowOf(h, 'D-free2'), /data-act="rule-propose" data-id="D-free2" disabled title="RUN-9 is proposing for another rule: one proposal at a time"/);
+  h = page({ 'D-free': { state: 'checking', run: 'RUN-9' } });
+  assert.match(ruleRowOf(h, 'D-free'), /proposing · RUN-9<\/span> ended: its answer is checked on the next tick/); assert.doesNotMatch(ruleRowOf(h, 'D-free2'), /disabled/);
+  h = page({ 'D-free': { state: 'card', id: 'PH-free' } });
+  assert.match(ruleRowOf(h, 'D-free'), /data-go="docs" data-gosub="guarantors"[^>]*>proposed PH-free: decide on Guarantors<\/button>/);
+  h = page({ 'D-free': { state: 'failed', run: 'RUN-9', why: 'the fixture fails: hit a.py finds nothing' } });
+  assert.match(ruleRowOf(h, 'D-free'), /data-act="rule-propose" data-id="D-free"[^]*last proposal RUN-9: failed \(the fixture fails: hit a\.py finds nothing\)/, 'a checked answer with no card: the act again, its why');
+});
+
+test('H6c: proposeStates - a kept card wins; else the newest run: in flight, ended unchecked, checked with no card; a filled run and a gone card say nothing', () => {
+  const job = (row, checked) => ({ row: { id: row }, ...(checked ? { checked } : {}) });
+  const runs = [{ id: 'RUN-1', state: 'finished', end: true, at: '2026-12-01T00:00:00Z', job: job('D-a', { state: 'failed', why: 'no json' }) },
+    { id: 'RUN-2', state: 'running', end: false, at: '2026-12-02T00:00:00Z', job: job('D-a') },
+    { id: 'RUN-3', state: 'finished', end: true, at: '2026-12-02T00:00:00Z', job: job('D-b') },
+    { id: 'RUN-4', state: 'finished', end: true, at: '2026-12-02T00:00:00Z', job: job('D-c', { state: 'not checkable', why: 'a review rule' }) },
+    { id: 'RUN-5', state: 'finished', end: true, at: '2026-12-03T00:00:00Z', job: job('D-d', { state: 'card' }) },
+    { id: 'RUN-6', state: 'filled', end: false, at: '2026-12-03T00:00:00Z', job: job('D-e') },
+    { id: 'RUN-7', state: 'finished', end: true, at: '2026-12-03T00:00:00Z', job: job('D-f', { state: 'card' }) }, { id: 'RUN-8', state: 'queued', at: '2026-12-01T00:00:00Z', job: null }];
+  assert.deepEqual(proposeStates(runs, [{ state: 'card', row: { id: 'D-f' }, rule: { id: 'PH-f' } }, { state: 'failed', row: { id: 'D-x' } }]), {
+    'D-a': { state: 'running', run: 'RUN-2' }, 'D-b': { state: 'checking', run: 'RUN-3' }, 'D-c': { state: 'not checkable', run: 'RUN-4', why: 'a review rule' }, 'D-f': { state: 'card', id: 'PH-f' } });
+});
+
+test('H6c: rule-propose lives in the page\'s one acts table (context-acts.mjs, merged into index.html ACTS): it POSTs { project, row } with no why, drops the Docs part; a refusal shown, the button pressable again', async () => {
+  const PAGES = path.join(ROOT, 'engine', 'dash', 'pages'), owners = fs.readdirSync(PAGES).filter(f => f.endsWith('-acts.mjs') && fs.readFileSync(path.join(PAGES, f), 'utf8').includes("'rule-propose':"));
+  assert.deepEqual(owners, ['context-acts.mjs'], 'the act in one acts module');
+  assert.match(fs.readFileSync(path.join(ROOT, 'engine', 'dash', 'index.html'), 'utf8'), /const ACTS = \{[^}]*\.\.\.contextActs\b/);
+  const seen = [], errs = [], S = { project: 'kestrel', parts: { docs: { key: 'k', data: {} } } }; let renders = 0, answer = Promise.resolve({ ok: true, run: 'RUN-9' });
+  const c = { S, post: (u, b) => { seen.push([u, b]); return answer; }, err: m => errs.push(m), render: () => { renders++; } }, b = { dataset: { id: 'D-free' }, disabled: false };
+  await acts['rule-propose'](b, c);
+  assert.deepEqual(seen, [['/api/docs/propose', { project: 'kestrel', row: 'D-free' }]]); assert.equal(S.parts.docs, undefined, 'the Docs part is fetched again'); assert.equal(renders, 1); assert.deepEqual(errs, []);
+  answer = Promise.reject(new Error('proposal run RUN-9 is queued: one proposal at a time, start this one after it')); b.disabled = false;
+  await acts['rule-propose'](b, c);
+  assert.match(errs[0], /RUN-9 is queued: one proposal at a time/); assert.equal(b.disabled, false); assert.equal(renders, 1);
+});
+
+// the phone (CI: policy.tests.browser): a stored scan with free register rows, one proposal queued - the Rules rows stack, the act and the
+// in-flight row stay inside 390 px and nothing scrolls sideways
+test('H6c: at 390 px the Rules rows with the act and a proposal in flight do not scroll sideways', { skip: skipWhy, timeout: 180000 }, async () => {
+  const f = await fixture({ dash: { insTtlMs: 864e5 } }); let pg;
+  try {
+    const v = freeRule(freeRule(scan(40), 'D-free'), 'D-a-rather-long-register-row-id-that-must-wrap-on-a-phone');
+    fs.writeFileSync(insViewFile(f.pa.state), JSON.stringify({ v, paras: [], ages: [], at: new Date().toISOString(), hash: 'h' }));
+    const brief = path.join(f.pa.state, 'fixer', 'G-D-free-20261206T000000000.brief.md');
+    fs.mkdirSync(path.dirname(brief), { recursive: true }); fs.writeFileSync(brief, '# brief\n'); fs.writeFileSync(brief.replace(/\.brief\.md$/, '.job.json'), JSON.stringify({ kind: 'guarantor', row: { id: 'D-free' } }));
+    record(f.pa.state, { kind: 'run', ev: 'queue', by: 'launcher', data: { kind: 'audit', executor: 'fake', lane: 'fixall', stage: 'guarantor', brief } });
+    pg = await openPage([390, 844]);
+    await pg.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+    await pg.go(`${f.url}/?project=kestrel&tab=docs&sub=rules`);
+    assert.ok(await pg.until(`document.body.dataset.ready === 'docs' && !!document.querySelector('#drule-D-free .dprop-run') && !!document.querySelector('#docs-rules-table [data-act=rule-propose]')`, 90000), 'the in-flight row and the act');
+    assert.equal(await pg.ev('document.documentElement.scrollWidth'), 390, 'no sideways scroll');
+    assert.ok(await pg.ev(`[...document.querySelectorAll('#docs-rules-table [data-act=rule-propose], #docs-rules-table .dprop-run')].every(b => { const r = b.getBoundingClientRect(); return r.left >= 0 && r.right <= 390 && r.width > 0; })`), 'the act and the run inside the screen');
+  } finally { await pg?.close(); await f.done(); }
 });
