@@ -303,6 +303,25 @@ test('lanes-planned S3 the browser: a planned row with a 200-character title, no
   } finally { await pg.close(); await f.done(); }
 });
 
+// lanes-planned S4 (red row of PLAN sec 6 S4): the horizon select on a planned row is a phone target (>= 44 px at 390 px), and a change
+// moves the row into its new horizon's fold through POST /api/roadmap/edit
+test('lanes-planned S4 the browser: the horizon select is at least 44 px tall at 390 px, no sideways scroll; later moves the row into the later fold', { skip: skipWhy, timeout: 300000 }, async () => {
+  const f = await fixture(), S = f.pa.state;
+  const th = record(S, { kind: 'item', ev: 'create', by: 'controller', data: { title: 'Phone', kind: 'theme' } }).id;
+  const it = record(S, { kind: 'item', ev: 'create', by: 'controller', data: { title: 'planned work', kind: 'item', parent: th, horizon: 'now', stages: ['S1 the rows'] } }).id;
+  const pg = await openPage([390, 844]), selJs = `document.querySelector('#plan-kestrel\\\\.${it} select.plan-hz')`;
+  try {
+    await pg.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });   // a headless window is never 390 px wide by itself (CI: 492)
+    await f.get('/api/roadmap?project=kestrel');   // the tree with the item
+    await pg.go(`${f.url}/?project=kestrel&tab=lanes`);
+    assert.ok(await pg.until(`document.body.dataset.ready === 'lanes' && !!${selJs}`, 90000), 'the select is drawn');
+    assert.ok(await pg.ev(`${selJs}.getBoundingClientRect().height`) >= 44, 'at least 44 px tall');
+    assert.equal(await pg.ev('document.documentElement.scrollWidth'), 390, 'no sideways scroll');
+    await pg.ev(`(s => { s.value = 'later'; s.dispatchEvent(new Event('change', { bubbles: true })); })(${selJs})`);
+    assert.ok(await pg.until(`!!document.querySelector('details.lplan-fold[data-hz=later] #plan-kestrel\\\\.${it}')`, 30000), 'the row in the later fold');
+  } finally { await pg.close(); await f.done(); }
+});
+
 // ui-pass S4 (PLAN 2b, A LANE'S WHOLE STORY): the open row reads the whole story in one block - Asked · Ran · Cost · Landed · Decided ·
 // Open - with the PR said once (Landed) and the details (GET /api/lane: findings, the plan, outputs) inside that row, never above the board
 const STORY = ['Asked', 'Ran', 'Cost', 'Landed', 'Decided', 'Open'];

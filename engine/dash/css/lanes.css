@@ -89,6 +89,8 @@ details.lane-overlap>summary::after{content:' \25B8'}details.lane-overlap[open]>
    action) and its folded horizons (next, no horizon, later: one line each with its count). A 200-character title wraps, never the page */
 .lorder{margin:0;padding:5px 14px;border-bottom:1px solid var(--line);overflow-wrap:anywhere}.lorder+.lrow{border-top:0}
 .lrow.lplan{grid-template-columns:32px minmax(0,1fr);grid-template-areas:none}.lplan .lname{font-weight:600}.lplan-none{margin:0;padding:10px 14px}
+/* lanes-planned S4: the horizon select under the row's line; a phone gives every select 44 px (base.css) */
+.lplan-hz{display:inline-flex;align-items:center;gap:6px;margin-top:4px;color:var(--mute)}.lplan-hz select{max-width:100%}
 .lplan-fold{border-top:1px solid var(--line)}.lplan-fold>summary{cursor:pointer;padding:8px 14px;color:var(--mute)}.lplan-fold>summary b{color:var(--ink);font-variant-numeric:tabular-nums}
 @media (max-width:700px){.lrow.lplan{grid-template-columns:32px minmax(0,1fr);grid-template-areas:"tile main"}.lplan-fold>summary{min-height:44px;line-height:28px}}
 .lane-status{margin-top:2px;max-width:46ch;overflow-wrap:anywhere}.lane-cut{margin-top:3px}.lane-cut .chip{white-space:normal}

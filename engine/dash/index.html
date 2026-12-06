@@ -74,7 +74,7 @@ import { renderDeliverable, dupRefusal, pauseMenu, stripCards } from '/ui.mjs';
 import { matchText, syncLines, setHead } from '/pages/settings.mjs';
 import { LANE_SHOW, LANE_SHOW_DEFAULT } from '/pages/lanes.mjs';
 import { runsViewOf, runsViewQs } from '/pages/runs.mjs';
-import { acts as laneActs, laneEsc, placeOf, placeQs, placeEl, laneAt } from '/pages/lanes-acts.mjs';
+import { acts as laneActs, laneEsc, placeOf, placeQs, placeEl, laneAt, planHz } from '/pages/lanes-acts.mjs';
 import { acts as runActs, runsClose } from '/pages/runs-acts.mjs';
 import { acts as contextActs } from '/pages/context-acts.mjs';
 import { acts as inboxActs, answerPaint, liveTick, pickClick, pickKey, pickKeep, pickFocus, sentState } from '/pages/inbox-acts.mjs';
@@ -120,9 +120,14 @@ const S = { tab: routeTab(qs.get('tab')), run: qs.get('run') || null, homeFilter
 S.rm.view = S.rm.view || (() => { try { return localStorage.getItem('meta-rmview'); } catch { return null; } })() || null;
 placeSet(placeOf(S.tab, qs));   // ui-pass S3: a link's open lane / found record / found question
 const get = async p => { const r = await fetch(p); const d = await r.json(); if (!r.ok) throw new Error(d.error || r.status); return d; };
+// CI-47602361825: a render joins a read of the same URL that a render it overtook still waits on (a stream poke's render, then a tap 41 ms
+// later on a slow runner, sent /api/strip and /api/guard twice: sched.drop only covers the pokes still waiting). A read is joinable only
+// while nothing it may predate happened: a stream event (stale(): every sched.poke) or a POST (at its start and its end) drops them all
+const flying = new Map(), stale = () => flying.clear();
+const shared = u => { let q = flying.get(u); if (!q) { q = get(u).finally(() => { if (flying.get(u) === q) flying.delete(u); }); flying.set(u, q); } return q; };
 // inbox-live S4: every POST goes through home.mjs createPost - a token refused after a dashboard restart is renewed from this origin and the
 // send goes once more (fetch looked up at each call: a test wraps it); a send settling may free a waiting self-reload (newerSoon)
-const P = createPost({ fetch: (u, o) => fetch(u, o), token: TOKEN }), post = (p, body) => P.post(p, body).finally(() => newerSoon(0));
+const P = createPost({ fetch: (u, o) => fetch(u, o), token: TOKEN }), post = (p, body) => { stale(); return P.post(p, body).finally(() => { stale(); newerSoon(0); }); };
 // META-UX-BUILD S6: the sheet's ticks live in S.fixall (a re-render keeps them); the count = ticked + picked findings
 const fxKeys = () => { if (S.fixall) S.fixall.keys = new Set([...document.querySelectorAll('#fixall input[data-fx-key]:checked')].map(x => x.dataset.fxKey)); };
 function fxCount() {
@@ -206,7 +211,7 @@ document.addEventListener('click', e => { if (S.moreOpen && !e.target.closest(ma
 function guardHeader() {
   if (!S.project || S.project === 'all') { S.guard = null; paintOrc(); return; }
   const want = S.project;
-  get(`/api/guard?project=${encodeURIComponent(want)}`).then(g => { if (S.project !== want) return; S.guard = g; if (S.tab === 'slop') ls(orcKey('seen'), Date.now()); paintNav(); paintOrc(); popUp(); }).catch(() => {});
+  shared(`/api/guard?project=${encodeURIComponent(want)}`).then(g => { if (S.project !== want) return; S.guard = g; if (S.tab === 'slop') ls(orcKey('seen'), Date.now()); paintNav(); paintOrc(); popUp(); }).catch(() => {});
 }
 function callUp() {
   if (S.guard?.slop === false) return;
@@ -280,7 +285,7 @@ async function render(force = false, why = []) {
     // dash-latency: the header and the tab load at once (they were a waterfall: the header's /api/overview, then the tab's), and one
     // render fetches a URL once; a render a newer one
     // overtook (a click while a slow fetch was out) never paints
-    const seq = S.renderSeq = (S.renderSeq || 0) + 1, memo = new Map(), g = u => { if (!memo.has(u)) memo.set(u, get(u)); return memo.get(u); };
+    const seq = S.renderSeq = (S.renderSeq || 0) + 1, memo = new Map(), g = u => { if (!memo.has(u)) memo.set(u, shared(u)); return memo.get(u); };
     const tab = S.project ? S.tab : 'adopt';
     const want = loadTab(tab, S.project, g, { doc: S.doc, docLine: S.docLine, docSrc: S.docSrc, wide: !matchMedia('(max-width:700px)').matches, runsWindow: S.runsView.window, ledgerN: S.ledgerN, adoptAdd: S.adoptAdd, adoptScan: S.adoptScan, projects: S.projects, parts: S.parts, sub: S.sub, finding: tab === 'slop' ? S.finding : null, kind: S.slopKind, limit: S.subLimit, batch: S.batch, fixall: tab === 'slop' ? S.fixall : null, case: S.case, file: S.codeFile, sort: tab === 'tests' ? S.testsSort : tab === 'code' ? S.codeSort : null, q: S.testsQ, folder: S.codeFolder, reading: S.codeReading, laneShow: S.laneShow, place: S.place });
     // NORN-UI-NAV: the bar paints first, the strip (GET /api/strip) beside the page's own fetch, never in front of it
@@ -558,7 +563,7 @@ const doneShow = by => { const el = $('#done'); clearTimeout(doneT); el.hidden =
 const act = async (fn, okMsg) => { const by = S.by; S.by = null; $('#done').hidden = true; try { await fn(); if (okMsg) err(''); await render(); doneShow(by); } catch (e) { err(e.message); } };
 // ---- state stream (META-VISUAL-B S1, the #4 push channel): the page re-renders when the project's records / flags change,
 // never on a timer; a hidden tab defers to one catch-up render when shown; a reconnect re-renders (it may have missed some) ----
-const sched = createScheduler({ render: why => render(false, why), hidden: () => document.hidden });
+const poked = createScheduler({ render: why => render(false, why), hidden: () => document.hidden }), sched = { ...poked, poke: why => { stale(); poked.poke(why); } };   // a poke = something changed: no read already out covers it
 liveTick();   // inbox-live S2: the one clock of the lines of a reply on its way (text only, it fetches nothing)
 document.addEventListener('visibilitychange', () => { if (!document.hidden) sched.visible(); });
 let stream = null;
@@ -614,6 +619,8 @@ document.addEventListener('change', e => {
   if (e.target.matches(SETK)) dirty();
   // MERGE-FIRST: Plan > Up next - a queued run re-queued at the priority picked (its after: conditions kept)
   if (e.target.matches('[data-act="prio"]')) { const d = e.target.dataset; act(() => post('/api/requeue', { project: d.project, run: d.run, priority: e.target.value })); }
+  // lanes-planned S4: a planned row's horizon (pages/lanes-acts.mjs planHz: one roadmap edit, the row moved from the reply)
+  if (e.target.matches('[data-act="plan-hz"]')) planHz(e.target, C);
 });
 // ---- the run document's live feed: pages/runs-feed.mjs (a live run that hands off opens the next run) ----
 const { F, mountFeed } = createFeed({ onFollow: (p, r) => feedGo(p, r) });
@@ -787,8 +794,8 @@ document.addEventListener('click', e => {
   // the Roadmap shows Lanes with that row open; the jump carries the row's project for All projects
   const lrm = e.target.closest('.lrow a.lane-rm[data-rid]');
   if (lrm) { e.preventDefault(); S.place = { tab: 'lanes', id: lrm.dataset.lane }; history.replaceState(null, '', tabUrl()); ridGo(lrm.dataset.rid, lrm.dataset.project); return; }
-  const rid = e.target.closest('a[data-rid]');   // record-id chips in Docs: open the item where it lives
-  if (rid) { e.preventDefault(); ridGo(rid.dataset.rid); return; }
+  const rid = e.target.closest('a[data-rid]');   // record-id chips in Docs: open the item where it lives (a planned row's chip: in its project, lanes-planned S4)
+  if (rid) { e.preventDefault(); ridGo(rid.dataset.rid, rid.dataset.project); return; }
   const b = e.target.closest('button,[data-t],a[data-tab]'); if (!b) return;
   if (b.tagName === 'A') { if (e.ctrlKey || e.metaKey || e.shiftKey || e.button) return; e.preventDefault(); }   // RM-18 S2: a strip link - a plain click stays in the page, a modified one opens its URL
   const p = b.dataset.project, d = b.dataset;

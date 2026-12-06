@@ -7,10 +7,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fixture } from './helpers/dash-fixture.mjs';
 import { openPage, skipWhy } from './helpers/cdp.mjs';
+import { quietFlag } from '../engine/lib/tick.mjs';
 
-// every request the page sends from now on: { u, t0 } (page clock); a URL matching slow waits `ms` before it goes out
+// every request the page sends from now on: { u, t0, t1 } (page clock; t1 once its body is in); a URL matching slow waits `ms` before it goes out
 const wrap = (slow, ms) => `(() => { window.__req = []; const of = window.__of ??= window.fetch, re = new RegExp(${JSON.stringify(slow)});
-  window.fetch = async (u, ...a) => { window.__req.push({ u: String(u), t0: performance.now() }); if (re.test(String(u))) await new Promise(r => setTimeout(r, ${ms})); return of(u, ...a); }; return true; })()`;
+  window.fetch = async (u, ...a) => { const x = { u: String(u), t0: performance.now() }; window.__req.push(x); if (re.test(String(u))) await new Promise(r => setTimeout(r, ${ms}));
+    const res = await of(u, ...a); res.clone().text().finally(() => { x.t1 = performance.now(); }); return res; }; return true; })()`;
 // every state-stream event the server sends (a second EventSource on the page's own /api/stream: pulse and derived go to every client):
 // { e, t0, d } on the page clock, so a strip request no tap asked for names the event behind it (CI-45087248853 R2)
 const listen = `(() => { window.__ev = []; const es = window.__es ??= new EventSource('/api/stream?project=kestrel');
@@ -75,13 +77,39 @@ test('the browser: a tab render fetches the header (/api/strip) and the tab at o
     assert.ok(ov && ib, JSON.stringify(r));
     assert.ok(ib.t0 - ov.t0 < 400, `the Inbox request went out ${Math.round(ib.t0 - ov.t0)} ms after the header's: a waterfall`);
     // a page change's render asks for the strip once (a state-stream event may refresh it later) and never for the run tree's
-    // /api/overview (the strip reads the run records)
+    // /api/overview (the strip reads the run records). The Inbox's held strip read answers first: a tap while it is out joins it (the
+    // join row below), so a Controller tapped in its 800 ms sent no strip read at all (PR #563 CI 47606793108)
+    assert.ok(await pg.until(`window.__req.filter(x => x.u.startsWith('/api/strip?')).every(x => x.t1)`, 30000), 'the held strip read answered');
     await pg.ev(listen); await pg.ev(wrap('^$', 0)); await pg.ev(tap('controller'));
     assert.ok(await pg.until(`document.body.dataset.ready === 'controller'`, 30000), 'Controller painted');
     const o = await pg.ev('window.__req'), st = o.filter(x => x.u.startsWith('/api/strip?')), evs = await pg.ev('window.__ev');
     assert.ok(st.length >= 1, JSON.stringify(o)); assert.equal(st.filter(x => x.t0 - st[0].t0 < 50).length, 1, `one strip request per render: ${JSON.stringify(o)}
 stream events: ${JSON.stringify(evs)}`);
     assert.ok(!o.some(x => x.u.startsWith('/api/overview')), JSON.stringify(o));
+  } finally { await pg.close(); await f.done(); }
+});
+
+// CI-47602361825: a stream-poked render still waiting on the header when a tab is tapped (on a slow Windows runner the first instruction
+// scan's derived event re-rendered the Inbox 41 ms before the tap) - the tap's render joins those reads, never a second strip / Guard
+test('the browser: a tap while a stream-poked render waits on the header joins its /api/strip and /api/guard', { skip: skipWhy, timeout: 180000 }, async () => {
+  const f = await fixture(), pg = await openPage();
+  try {
+    await pg.go(`${f.url}/?project=kestrel&tab=inbox`);
+    assert.ok(await pg.until(`document.body.dataset.ready === 'inbox'`, 90000), 'Inbox painted');
+    // the first instruction scan (the page's /api/guard started it) has ended and its derived event has gone out (the stream polls each
+    // second): no event of its own lands between the poked render's reads and the tap (an event there makes them stale: a new read is right)
+    for (let t = Date.now(); (await f.get('/api/guard?project=kestrel')).data.pending !== false && Date.now() - t < 60000;) await new Promise(r => setTimeout(r, 200));
+    await new Promise(r => setTimeout(r, 2000));
+    // the header's reads are held 3 s; a flag flips (QUIET): the stream's state event pokes the Inbox (its keys hold 'state')
+    await pg.ev(wrap('/api/(strip|guard)\\?', 3000));
+    const q = quietFlag(f.pa); fs.mkdirSync(path.dirname(q), { recursive: true }); fs.writeFileSync(q, '');
+    assert.ok(await pg.until(`window.__req.some(x => x.u.startsWith('/api/strip?'))`, 30000), 'a poked render sent its strip read');
+    await pg.ev(tap('controller'));
+    assert.ok(await pg.until(`document.body.dataset.ready === 'controller'`, 30000), 'Controller painted');
+    // the reads up to the tap's own (its page read /api/home goes out with its header reads): a later stream refresh is another render
+    const o = await pg.ev('window.__req'), home = o.find(x => x.u.startsWith('/api/home?')), n = re => o.filter(x => re.test(x.u) && x.t0 - home.t0 < 50).length;
+    assert.ok(home, JSON.stringify(o));
+    assert.deepEqual({ strip: n(/^\/api\/strip\?/), guard: n(/^\/api\/guard\?/) }, { strip: 1, guard: 1 }, JSON.stringify(o));
   } finally { await pg.close(); await f.done(); }
 });
 
