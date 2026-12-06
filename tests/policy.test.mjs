@@ -1,7 +1,7 @@
 // Port of meta/dash/tests/policy.test.mjs onto the engine policy (machine budget vs project policy, design D11).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { POLICY_DEFAULTS, SETTINGS, settingsView, applySettings, generatedLines, rewriteMarked, merged, split, scopeOf, sectionOf } from '../engine/lib/policy.mjs';
+import { POLICY_DEFAULTS, SETTINGS, settingsView, applySettings, generatedLines, rewriteMarked, merged, split, scopeOf, sectionOf, reservedHelpOn } from '../engine/lib/policy.mjs';
 import { world } from '../engine/lib/roadmap.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
@@ -122,6 +122,16 @@ test('pr-ask S4 (DEC-a-706): policy.pr.auto_merge - default on; a yes / no Setti
   const b=merged(budget(),policy());
   assert.equal(settingsView(b,{quietFile:'/x/common-rules.txt'}).find(x=>x.key==='policy.pr.auto_merge').value,true,'the default fills a missing policy block');
   assert.equal(applySettings(b,{'policy.pr.auto_merge':false}).policy.pr.auto_merge,false);
+});
+
+test('dwarves S1b (owner Q-b-25): policy.crew.reserved_help - default on; a yes / no Settings row (workers/claude); reservedHelpOn reads it',()=>{
+  assert.equal(POLICY_DEFAULTS.crew.reserved_help,true);
+  const s=SETTINGS.find(x=>x.key==='policy.crew.reserved_help');
+  assert.ok(s,'the Settings row'); assert.equal(s.type,'bool'); assert.equal(s.recommended,'on'); assert.deepEqual(sectionOf(s),['workers','claude']);
+  const b=merged(budget(),policy());
+  assert.equal(settingsView(b,{quietFile:'/x/common-rules.txt'}).find(x=>x.key==='policy.crew.reserved_help').value,true,'the default fills a missing policy block');
+  assert.equal(applySettings(b,{'policy.crew.reserved_help':false}).policy.crew.reserved_help,false);
+  assert.equal(reservedHelpOn({}),true,'missing = the default'); assert.equal(reservedHelpOn({crew:{reserved_help:false}}),false);
 });
 
 // settings-models S2: the routing model rows take the catalogue's names; every model row carries its words; a blank one what it resolves to
