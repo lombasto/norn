@@ -34,7 +34,7 @@ export function serveOf(text, host) {
 
 // the icon's words per state (after "Phone access: ") and the panel's one sentence
 const SENT = {
-  off: 'Off: this dashboard answers on this computer only. Turn it on with norn remote setup (it prints each command and changes nothing until --apply).',
+  off: 'Off: this dashboard answers on this computer only. Turn it on here (or norn remote setup --apply).',
   funnel: 'Tailscale Funnel puts this address on the public internet. Norn refuses those requests, but turn Funnel off: tailscale funnel --https=443 off.',
   'no-tailscale': 'Phone access is switched on but Tailscale is not on this PC. Install it from https://tailscale.com/download (Norn never installs it).',
   'not-running': 'Tailscale is installed but not running. Open the Tailscale app on this PC and connect.',
@@ -51,8 +51,8 @@ const TONE = { off: 'none', funnel: 'bad', ok: 'ok' };
 
 /**
  * The fold. f = { remote (machine.json dash.remote, raw), port, exe (the tailscale CLI or null), status (statusOf), serve (serveOf),
- * probe ({ ok, ms, error } | undefined: not probed), paired (paired devices), at (ms) } -> { state, tone, words, sentence, trust, url,
- * host, login, port, devices, chain: [{ id, label, ok (true | false | null = not checked), fix }], probe (the address to probe when
+ * probe ({ ok, ms, error } | undefined: not probed), paired (paired devices), pairedLogins (their logins), at (ms) } -> { state, tone, words,
+ * sentence, trust, url, host, login, port, proxy (where Serve points now), devices, chain: [{ id, label, ok (true | false | null = not checked), fix }], probe (the address to probe when
  * rows 2-8 pass and f.probe is undefined, else null), at }
  */
 export function reachOf(f) {
@@ -61,7 +61,10 @@ export function reachOf(f) {
   const S = f.status ?? null, sv = f.serve ?? { handler: false, proxy: null, funnel: false }, want = `http://127.0.0.1:${port}`, cf = trust === 'cloudflare-access';
   const host = S?.host ?? null, running = S?.backend === 'Running', signedOut = SIGNED_OUT.includes(S?.backend);
   const expired = t => !!t && Date.parse(t) < at, day = t => String(t).slice(0, 10);
-  const devices = cf || !S ? [] : S.peers.filter(p => !p.tagged && (logins.length ? logins.includes(p.login) : p.user === S.user)).map(p => ({ name: p.name, os: p.os, online: p.online,
+  // remote-header S2: which tailnet device is paired. Not verified that Serve sends the device's tailnet address (PLAN S2 item 3), so a
+  // device is marked by its login: only when that login has exactly one device here and a pairing; with two, neither is marked
+  const mine = cf || !S ? [] : S.peers.filter(p => !p.tagged && (logins.length ? logins.includes(p.login) : p.user === S.user)), paired = new Set(f.pairedLogins ?? []);
+  const devices = mine.map(p => ({ name: p.name, os: p.os, online: p.online, paired: paired.has(p.login) && mine.filter(q => q.login === p.login).length === 1,
     seen: p.online ? 'online' : p.last_seen ? `last seen ${ageOf(Math.max(0, Math.round((at - Date.parse(p.last_seen)) / 1000)))} ago` : 'not seen', expired: expired(p.key_expiry) }));
   const proxyOk = sv.handler && String(sv.proxy ?? '').replace(/\/$/, '') === want;
   const refuse = cf ? (!enabled ? 'dash.remote is off' : !hosts.length ? 'dash.remote.hosts is empty' : null)
@@ -93,6 +96,6 @@ export function reachOf(f) {
     'no-device': 'on, no device paired', 'device-offline': `on, no device online (${offline.length ? offline.slice(0, 2).map(d => `${d.name} ${d.seen}`).join(', ') : 'no device on your tailnet'})`,
     ok: 'on and working',
   }[state];
-  return { state, tone: TONE[state] ?? 'warn', words: `Phone access: ${words}`, sentence: SENT[state], trust, url, host, login: S?.login ?? null, port, devices, chain,
+  return { state, tone: TONE[state] ?? 'warn', words: `Phone access: ${words}`, sentence: SENT[state], trust, url, host, login: S?.login ?? null, port, proxy: sv.proxy, devices, chain,
     probe: probeWanted && on && !sv.funnel ? url : null, at: new Date(at).toISOString() };
 }
