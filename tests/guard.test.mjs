@@ -117,10 +117,10 @@ test('trace + commands: per command (program + first args) and per file, with ca
   assert.equal(m.commands.length, 10); assert.equal(m.largest.length, 5, 'top 10 commands, top 5 results');
 });
 
-// one project: 4 ended peers (worker / kestrel-implementer / high, 6M cache reads, 60 turns), one other-agent run (not a peer), and four live runs
+// one project: 4 ended peers (worker / kestrel-implementer / opus / high, 6M cache reads, 60 turns), one other-agent run and one Fable run (not peers), and four live runs
 function fixture() {
   const st = mkTmp('meta-guard-'), pdir = path.join(path.dirname(st), 'projects-' + path.basename(st)), at = t => ({ now: () => new Date(t), run: null });
-  const start = (sid, created, data = {}) => record(st, { kind: 'run', ev: 'start', by: 'launcher', data: { executor: 'claude', kind: 'worker', lane: 'water', stage: 'S1', agent: 'kestrel-implementer', effort: 'high', session_id: sid, ...data } }, at(created)).id;
+  const start = (sid, created, data = {}) => record(st, { kind: 'run', ev: 'start', by: 'launcher', data: { executor: 'claude', kind: 'worker', lane: 'water', stage: 'S1', agent: 'kestrel-implementer', model: 'claude-opus-5-5', effort: 'high', session_id: sid, ...data } }, at(created)).id;
   for (let i = 0; i < 4; i++) {
     const fin = w(path.join(st, 'finals', `p${i}.json`), L({ num_turns: 60 }));
     const id = start('p' + i, `2026-11-1${i}T08:00:00Z`, { final: fin });
@@ -128,6 +128,8 @@ function fixture() {
   }
   const pl = start('pl', '2026-11-12T08:00:00Z', { agent: 'kestrel-planner' });
   record(st, { kind: 'run', ev: 'end', id: pl, by: 'launcher', data: { outcome: 'done', exit: 0, usage: { cache_read_input_tokens: 90e6 } } }, at('2026-11-12T09:00:00Z'));
+  const fab = start('fab', '2026-11-12T08:00:00Z', { model: 'fable' });   // usage-context S7b: same role, agent and effort, but it ran on Fable
+  record(st, { kind: 'run', ev: 'end', id: fab, by: 'launcher', data: { outcome: 'done', exit: 0, model: 'claude-fable-5-2', usage: { cache_read_input_tokens: 90e6 } } }, at('2026-11-12T09:00:00Z'));
   runFile(pdir, 'normal', { n: 30 });
   runFile(pdir, 'runaway', { n: 227, ctx0: 60000, grow: 1100 });
   runFile(pdir, 'over', { n: 12, ctx0: 305000, grow: 300 });
@@ -137,7 +139,7 @@ function fixture() {
   return { st, pdir, ids, o: { projectsDir: pdir, now: Date.parse('2026-11-13T11:00:00Z') } };
 }
 
-test('runaway watch: a RUN-576-shaped run passes k x its peers\' median (same kind + agent + effort); a run over the hand-off line; tool spam; a normal run is quiet', () => {
+test('runaway watch: a RUN-576-shaped run passes k x its peers\' median (same kind + agent + model family + effort: an Opus and a Fable run at one effort are not peers); a run over the hand-off line; tool spam; a normal run is quiet', () => {
   const { st, ids, o } = fixture();
   const s = guardScan(st, { policy: {} }, o);
   const run = id => s.runs.find(r => r.id === id), cls = id => run(id).flags.map(f => f.cls).sort();
@@ -145,10 +147,10 @@ test('runaway watch: a RUN-576-shaped run passes k x its peers\' median (same ki
   assert.equal(s.runs.length, 4, 'only live runs are watched');
   assert.deepEqual(cls(ids.normal), []);
   const r = run(ids.runaway);
-  assert.equal(r.turns, 227); assert.equal(r.peers.n, 4, 'the planner run is no peer'); assert.equal(r.peers.median_cr, 6e6); assert.equal(r.peers.median_turns, 60);
+  assert.equal(r.turns, 227); assert.equal(r.peers.n, 4, 'the planner run and the Fable run are no peers'); assert.equal(r.peers.median_cr, 6e6); assert.equal(r.peers.median_turns, 60);
   assert.ok(r.cache_read > 40e6 && r.ratio > 6, `ratio ${r.ratio}`);
   assert.ok(cls(ids.runaway).includes('runaway'));
-  assert.match(r.flags.find(f => f.cls === 'runaway').why, /x the median 6\.0M of 4 peers \(worker \/ kestrel-implementer \/ high\); 227 turns \(median 60\)/);
+  assert.match(r.flags.find(f => f.cls === 'runaway').why, /x the median 6\.0M of 4 peers \(worker \/ kestrel-implementer \/ opus \/ high\); 227 turns \(median 60\)/);
   assert.deepEqual(cls(ids.over), ['over-handoff']);
   assert.match(run(ids.over).flags[0].why, /above the hand-off line \(300k\) for the last 12 calls/);
   assert.deepEqual(cls(ids.spam), ['tool-spam']);
@@ -175,7 +177,7 @@ test('a flag\'s detail: tool-spam names classes, commands, files, the largest re
   assert.match(d.fixes.join('\n'), /node --test tests\/x\.test\.mjs \(42 calls[^)]*\): log to a file[^\n]*tail/, 'a test runner with no cut: tail it');
   assert.match(d.fixes.join('\n'), /call 4: one test runner result ~\d+k tokens/, 'the biggest result by its call number');
   const ra = flag(ids.runaway, 'runaway').detail;
-  assert.deepEqual([ra.peers.n, ra.peers.median_cr, ra.peers.median_turns, ra.peers.key, ra.k], [4, 6e6, 60, 'worker / kestrel-implementer / high', 3]);
+  assert.deepEqual([ra.peers.n, ra.peers.median_cr, ra.peers.median_turns, ra.peers.key, ra.k], [4, 6e6, 60, 'worker / kestrel-implementer / opus / high', 3]);
   assert.equal(ra.turns, 227);
   const oh = flag(ids.over, 'over-handoff').detail;
   assert.deepEqual([oh.handoff_k, oh.above, oh.limit], [300, 12, GUARD_DEFAULTS.over_handoff_turns]);
