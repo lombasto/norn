@@ -4,13 +4,15 @@
 //   rec    {project, file, records: [...]}            each complete line appended to a records file (records / runs /
 //                                                     deliverables .jsonl), in file order; id = the byte cursor after it
 //   pulse  {project, ts}                              the heartbeat dir changed (a run beat): at most one per pulseMs
-//   derived {project, ts}                             something the tabs show that is not a record changed: a watched file
-//                                                     (ledger, STATUS.md, live usage, docs) or an async cache the server
-//                                                     refreshes (deliverables from git, account usage) - sig() differs;
-//                                                     at most one per pulseMs. kick() runs every deriveMs while watched.
-//                                                     DEC-341: urgent() differs (the end of a rebuild a page shows as
-//                                                     refreshing) -> sent at once, outside that window; it carries any
-//                                                     pending sig change. Bounded by its source (one per rebuild).
+//   derived {project, ts, parts}                      something the tabs show that is not a record changed: a watched file
+//                                                     (ledger, the usage reading, live usage, docs) or an async cache the
+//                                                     server refreshes (deliverables from git, account usage) - a part of
+//                                                     sig() differs; parts = the names of the parts changed since the last
+//                                                     one sent (dash-speed S11a: a tab refetches only for the parts it reads).
+//                                                     At most one per pulseMs. kick() runs every deriveMs while watched.
+//                                                     DEC-341: a part of urgent() differs (the end of a rebuild a page shows
+//                                                     as refreshing) -> sent at once, outside that window; it carries the
+//                                                     pending sig parts. Bounded by its source (one per rebuild).
 //   reset  {project, file}                            a records file shrank (rewritten): the page refetches everything
 // One poller per watched set, shared by its clients (refcounted, stops lingerMs after the last leaves). Cost per poll: one
 // stat per records file + flag + the hb dir, and the appended bytes - nothing when nothing changed (DEC-683: idle ~ free).
@@ -24,8 +26,8 @@ const CHUNK = 200;             // records per rec event
 /**
  * o: { pollMs = 1000, pulseMs = 15000, deriveMs = 60000, lingerMs = 10000, max = 16, boot = null }. boot: the server's start mark, in every
  *   hello (inbox-live S4: the reconnect after a restart tells an open page that it is older than the server).
- * join(key, sources, res, cursor): sources = [{ project, files: {name: path}, flags: () => object, hbDir, sig?: () => string,
- *   urgent?: () => string, kick?: () => void, poll?: () => Promise<(path) => size> }] -> false at the cap. poll: the 1 s poll drives the
+ * join(key, sources, res, cursor): sources = [{ project, files: {name: path}, flags: () => object, hbDir, sig?: () => {part: string},
+ *   urgent?: () => {part: string}, kick?: () => void, poll?: () => Promise<(path) => size> }] -> false at the cap. poll: the 1 s poll drives the
  *   caller's state store first and takes each file's size from it (no second stat).
  */
 export function createStreams({ pollMs = 1000, pulseMs = 15000, deriveMs = 60000, lingerMs = 10000, max = 16, boot = null } = {}) {
@@ -53,8 +55,11 @@ export function createStreams({ pollMs = 1000, pulseMs = 15000, deriveMs = 60000
     } finally { await fh.close(); }
   }
   const fileKey = (s, name) => `${s.project}/${name}`;
-  const sigOf = async s => { try { return s.sig ? String(await s.sig()) : ''; } catch { return ''; } };
-  const urgentOf = async s => { try { return s.urgent ? String(await s.urgent()) : ''; } catch { return ''; } };
+  // a source's parts {name: signature}; a failed read is null - no part is taken as changed (the next poll reads them again)
+  const partsOf = async f => { try { return f ? { ...(await f()) } : {}; } catch { return null; } };
+  // the names of the parts of g that differ from the kept ones (a part gone counts); the kept ones become g
+  const changed = (kept, g) => { const out = new Set(); for (const k of new Set([...Object.keys(kept), ...Object.keys(g)])) if (String(kept[k]) !== String(g[k])) out.add(k); return out; };
+  const sendDerived = (d, s, all) => { const parts = [...d.pend]; d.pend.clear(); for (const c of all) write(c.res, 'derived', { project: s.project, ts: new Date().toISOString(), parts }); };
 
   // send the appended lines of every file past the cursor `cur` to one client (or all: c = null); advance `cur` in place
   async function sendRecs(h, cur, targets) {
@@ -98,11 +103,12 @@ export function createStreams({ pollMs = 1000, pulseMs = 15000, deriveMs = 60000
       if (p.due && Date.now() - p.at >= pulseMs) { p.due = false; p.at = Date.now(); const ts = new Date(p.at).toISOString(); for (const c of all) write(c.res, 'pulse', { project: s.project, ts }); }
       const d = h.derived.get(s.project);
       if (s.kick && Date.now() - d.kicked >= deriveMs) { d.kicked = Date.now(); try { s.kick(); } catch { /* the next kick retries */ } }
-      const g = await sigOf(s);
-      if (g !== d.sig) { d.sig = g; d.due = true; }
-      const u = await urgentOf(s);
-      if (u !== d.urgent) { d.urgent = u; d.due = false; for (const c of all) write(c.res, 'derived', { project: s.project, ts: new Date().toISOString() }); }   // DEC-341: at once
-      else if (d.due && Date.now() - d.at >= pulseMs) { d.due = false; d.at = Date.now(); for (const c of all) write(c.res, 'derived', { project: s.project, ts: new Date().toISOString() }); }
+      const g = await partsOf(s.sig);
+      if (g) { for (const k of changed(d.sig, g)) d.pend.add(k); d.sig = g; }
+      const u = await partsOf(s.urgent), now = u ? changed(d.urgent, u) : new Set();
+      if (u) d.urgent = u;
+      if (now.size) { for (const k of now) d.pend.add(k); sendDerived(d, s, all); }   // DEC-341: at once
+      else if (d.pend.size && Date.now() - d.at >= pulseMs) { d.at = Date.now(); sendDerived(d, s, all); }
     }
   }
   function stop(h) { clearInterval(h.timer); clearTimeout(h.linger); hubs.delete(h.key); }
@@ -119,7 +125,7 @@ export function createStreams({ pollMs = 1000, pulseMs = 15000, deriveMs = 60000
     const pulse = new Map(), derived = new Map(), flags = new Map();
     for (const s of sources) {
       pulse.set(s.project, { m: await mtime(s.hbDir), at: 0, due: false });
-      derived.set(s.project, { sig: await sigOf(s), urgent: await urgentOf(s), at: 0, due: false, kicked: Date.now() });
+      derived.set(s.project, { sig: (await partsOf(s.sig)) ?? {}, urgent: (await partsOf(s.urgent)) ?? {}, pend: new Set(), at: 0, kicked: Date.now() });
       flags.set(s.project, JSON.stringify(await flagsOf(s)));
     }
     const h = { key, sources, clients: new Set(), cursor: cur, flags, pulse, derived, timer: null, linger: null, busy: false };
