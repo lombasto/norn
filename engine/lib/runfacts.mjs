@@ -1,10 +1,14 @@
 // Run facts (NORN-WATCH S5, D11): the sibling state dirs, and in them the pids of live runs and the worktrees of ended ones - what
 // `norn doctor`'s stray list and the derelict sweep spare. Out of strays.mjs (the process listing behind killtree.mjs) and runs.mjs
 // (tests/helpers/tmp.mjs reaches derelict.mjs), so neither drags records.mjs / runs.mjs into a small graph (tests/killtree.test.mjs).
+// DWARVES S2 (2.2 R3-R5, R9): the facts a run's start and end record for the box score - pure functions over a brief's text, a file
+// list, git's --shortstat output, slop findings and folded runs; the start (runs.mjs) and the end (supervisor.mjs) read git themselves.
 import fs from 'node:fs';
 import path from 'node:path';
-import { loadState } from './records.mjs';
+import crypto from 'node:crypto';
+import { loadState, idNum } from './records.mjs';
 import { norm } from './strays.mjs';
+import { parseReady, inScope } from './ready.mjs';
 
 /** the state dir and every sibling state dir with runs.jsonl: the projects that share this machine's worker caps (D11) */
 export function projectStates(state) {
@@ -29,4 +33,40 @@ export function runFacts(stateDirs) {
     for (const r of runs) if (r.data.worktree && !['running', 'queued'].includes(r.state) && !busy.has(norm(r.data.worktree))) ended.push({ run: r.id, worktree: norm(r.data.worktree), ts: r.updated || r.created });
   }
   return { live, ended };
+}
+
+// ---------- DWARVES S2: box-score facts (pure) ----------
+// a numbered item of the Build list: "1. ..." / "2) ..." at the margin (a nested list is the item's own detail)
+const ITEM = /^ {0,3}\d+[.)]\s/;
+/** a brief's size -> { bytes, items (numbered items under ## Build), scope_globs, tests (a Tests line is there), sha (sha1 of the text) } */
+export function briefStats(text) {
+  const t = String(text ?? ''), r = parseReady(t);
+  let inBuild = false, items = 0;
+  for (const l of t.split(/\r?\n/)) {
+    if (/^#{1,6}\s/.test(l)) inBuild = /^##\s+Build\b/i.test(l);
+    else if (inBuild && ITEM.test(l)) items++;
+  }
+  return { bytes: Buffer.byteLength(t, 'utf8'), items, scope_globs: r.scope.length, tests: !!r.tests?.trim(), sha: crypto.createHash('sha1').update(t).digest('hex') };
+}
+/** how many of files (repo-relative) the Scope globs hold */
+export const scopeFiles = (globs, files) => files.filter(f => inScope(f, globs)).length;
+/** `git diff --shortstat` output -> { files, added, removed } (an empty diff prints nothing: all 0) */
+export function shortstat(out) {
+  const n = re => Number(String(out ?? '').match(re)?.[1] ?? 0);
+  return { files: n(/(\d+) files? changed/), added: n(/(\d+) insertions?\(\+\)/), removed: n(/(\d+) deletions?\(-\)/) };
+}
+/** the slop findings a run added: { block, warn, info } over the findings whose fp the branch's previous check did not have; a rule
+ * that could not run (unrun) is no finding of the run's */
+export function slopCounts(findings, prevFps = []) {
+  const prev = new Set(prevFps), out = { block: 0, warn: 0, info: 0 };
+  for (const f of findings) { const k = String(f.level).toLowerCase(); if (!f.unrun && !prev.has(f.fp) && k in out) out[k]++; }
+  return out;
+}
+/** R9 rework: the latest earlier run of the same lane and stage that ended done or was ruled landed -> its id, else null. A resume
+ * (resumeOf) continues its run: no redo. id: the new run's (absent at start: every run on record is earlier) */
+export function redoOf(runs, { lane, stage, id, resumeOf }) {
+  if (resumeOf || !lane) return null;
+  const hit = runs.filter(r => r.kind === 'run' && r.id !== id && r.data.lane === lane && (r.data.stage ?? null) === (stage ?? null) && r.data.kind !== 'checkin'
+    && (r.end?.outcome === 'done' || r.landed) && (!id || idNum(r.id) < idNum(id)));
+  return hit.sort((a, b) => idNum(b.id) - idNum(a.id))[0]?.id ?? null;
 }
