@@ -174,8 +174,9 @@ async function mailLoad(c, { id = null, limit = null } = {}) {
 }
 const mailRead = (c, o) => { const done = mailLoad(c, o); c.render(); done.then(() => c.render()); };   // painted at once as loading, then with the mails
 /** a MAIL chip (prose.mjs idChip): the Inbox, in the chip's project, with Mail on and that mail as the page's place - marked and scrolled to
- *  after the paint like a found question (lanes-acts.mjs placeEl: q-<id>); a new history entry, so Back returns */
-async function mailGo(c, id, project) {
+ *  after the paint like a found question (lanes-acts.mjs placeEl: q-<id>); a new history entry, so Back returns. The go-to box (index.html
+ *  gotoOpen) opens a typed MAIL through it too */
+export async function mailGo(c, id, project) {
   projTo(c, project); inboxView.show.add('mail'); await mailLoad(c, { id });
   const S = c.S; S.tab = 'inbox'; S.sub = null; S.place = { tab: 'inbox', id }; S.placeGo = true; history.pushState(null, '', c.tabUrl()); c.render();
 }
