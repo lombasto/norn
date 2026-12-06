@@ -1,7 +1,7 @@
 // META-UX-BUILD S2: the Guard page in parts (the sub-view pattern, subviews.mjs). The first answer (`?part=summary`) carries no list:
 // the counts, the top row (SloppaChoppa's line), the type labels and a sig of the view (parts of the same sig are reused). Each
 // sub-view is one part, its list capped (`&limit=`) with its full count. `header` = the header and the chips on other tabs (guardHead).
-// No `part` = the full view (chipView; no page reads it since guard-speed S2).
+// A part is required (guard-speed S2b): the full view is never served - every page reads a part.
 // Pure, no I/O: the server cuts the parts from guardOf; the browser reads GUARD_SUBS.
 // META-UX-BUILD S5 (REPORT s.2-3): Slop - To fix is ONE list in batches: rows grouped by check + kind of fix (the kind each check
 // declares, guardview.mjs), the kinds in the order ready, to draft, your call, only counts; a batch shows its first BATCH_ROWS rows and
@@ -14,6 +14,9 @@ export const KIND_ORDER = ['ready', 'drafts', 'call', 'count'];
 
 /** [id, label]: To fix (every open finding) · Per type (the counts per type) · Rules (the rule ledger, the rule table, the rule rows, the Linters) · By age (the open findings by first-seen day) */
 export const GUARD_SUBS = [['fix', 'To fix'], ['types', 'Per type'], ['rules', 'Rules'], ['age', 'By age']];   // UX review 6: open findings by first-seen day (not the open count over time)
+/** every part GET /api/guard serves (the route cuts summary, header and sheet; guardPart the sub-views); anything else, or none, is a 400 naming them */
+export const GUARD_PARTS = ['summary', 'header', ...GUARD_SUBS.map(x => x[0]), 'sheet'];
+export const unknownPart = name => Object.assign(new Error(`${name === null ? 'no part' : `unknown part ${name}`} (summary, header, or one of ${GUARD_PARTS.slice(2).join(', ')})`), { status: 400 });
 const WARN = s => s === 'high' || s === 'medium';
 // FNV-1a over what a part shows: a row that comes, goes or turns old, the scan landing, the ledger
 const sig = g => fnv(JSON.stringify([g.pending, g.slop, g.ledger, g.precision, (g.rows || []).map(r => `${r.id}:${r.new ? 1 : 0}:${r.severity}${r.sent ? ':' + r.sent : ''}${r.declined ? ':d' : ''}`)]));
@@ -45,12 +48,9 @@ export function batchesOf(rows) {
 }
 const kindsOf = rows => Object.fromEntries(KIND_ORDER.map(k => [k, rows.filter(r => (r.kind ?? 'drafts') === k).length]));
 
-/** META-UX-BUILD S5: the full view (no `part`) - without the lint's hints and the tightening candidates
- * (H- / T- rows: low, never warn, no chip; on a big project most of the rows) and without patch text; the counts stay whole */
-export const chipView = g => ({ ...g, rows: (g.rows || []).filter(r => !/^[HT]-/.test(r.id)).map(r => capPlaces(typeof r.patch === 'string' ? { ...r, patch: true } : r)) });
-
 /** guard-speed S2 (RM-b-82): the header part (`?part=header`) the header (badge, his line, pop-ups, Health), Runs and Settings (the chips
- * in place) read - the chip view's rows with only the fields those read (norn/orc.mjs, cells.mjs guardChip, ui.mjs healthStates), the
+ * in place) read - the rows without the lint's hints and the tightening candidates (H- / T- rows: low, never warn, no chip; on a big
+ * project most of the rows; they live on Slop only), each with only the fields those read (norn/orc.mjs, cells.mjs guardChip, ui.mjs healthStates), the
  * why cut to HEAD_WHY. A second-voice row's quote, source, places and fix words were most of the 185 KB full view (125 such rows on norn).
  * go and first_seen only where read: the top row (his one best action) and the warn-level rows (the badge, a pop-up) */
 export const HEAD_WHY = 160;
@@ -157,5 +157,5 @@ export function guardPart(g, name, limit = SUB_CAP, batch = null, finding = null
   // S3: files = the rule files' store (lib/slop/rulestore.mjs storeView: the hand-edit notices, each rule's history), beside the table
   if (name === 'rules') return { rules: { ledger: g.ledger ?? null, table: g.table ?? [], files: g.rulefiles ?? null, linters: g.linters ?? null, ...((c) => ({ ...c, rows: c.rows.map(capPlaces) }))(capList(ruleRows(g), limit)) } };
   if (name === 'age') return { age: { trend: g.trend ?? null, structure: g.structure } };   // structure: structureOf's (none: absent), the route adds it for this part only
-  throw Object.assign(new Error(`unknown part ${name} (summary, or one of ${GUARD_SUBS.map(x => x[0]).join(', ')})`), { status: 400 });
+  throw unknownPart(name);
 }

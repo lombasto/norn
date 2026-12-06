@@ -27,7 +27,7 @@ import { lintersFiles } from '../../lib/slop/linters.mjs';
 import { storeView, primeStore, foundPlan, acceptPlan, undoPlan, noteWritten } from '../../lib/slop/rulestore.mjs';
 import { atomicWriteAsync } from '../../lib/policy.mjs';
 import { REFUSAL_DAYS } from '../../lib/scope.mjs';
-import { guardSummary, guardPart, guardHead, chipView, fixSheet, fixPick, fixOne, structureOf } from '../guardparts.mjs';
+import { GUARD_PARTS, unknownPart, guardSummary, guardPart, guardHead, fixSheet, fixPick, fixOne, structureOf } from '../guardparts.mjs';
 import { SUB_CAP } from '../subviews.mjs';
 
 export default cx => {
@@ -110,12 +110,13 @@ export default cx => {
     return { rows: out, sent, cards };
   }
   // META-UX-BUILD S2: ?part=summary (no list) or one sub-view's part (&limit= rows, SUB_CAP by default); header = the header's and the chips' rows
-  // (guard-speed S2); no part = the full view
+  // (guard-speed S2). S2b: the part is required, checked before guardOf so a bad URL costs no build
   async function guardAt(p, url) {
-    const g = await guardOf(p), name = url.searchParams.get('part'), lim = Number(url.searchParams.get('limit'));
-    if (name === null) return chipView(g);
+    const name = url.searchParams.get('part'), lim = Number(url.searchParams.get('limit'));
+    if (!GUARD_PARTS.includes(name)) throw unknownPart(name);
+    const g = await guardOf(p);
     if (name === 'header') return guardHead(g);
-    if (name === 'rules') Object.assign(g, await ruleRows(p, g.precision));   // S5: the header + chips: no hint / tighten rows, no patch text
+    if (name === 'rules') Object.assign(g, await ruleRows(p, g.precision));   // slop-rules-ui S1: the rule table, for this part only
     if (name === 'age') try { g.structure = structureOf(slopSeries(p.state).days); } catch (e) { g.structure = { error: String(e.message).slice(0, 200) }; }   // RM-42 S2: series.json (primed with the slop files); a torn file is said in the chart's place
     if (name === 'sheet') return { sheet: { ...fixSheet(g), usage: await fixUsage(p) } };   // S6: the Fix all sheet
     return name === 'summary' ? guardSummary(g) : guardPart(g, name, Number.isInteger(lim) && lim > 0 ? lim : SUB_CAP, url.searchParams.get('batch'), url.searchParams.get('finding'));

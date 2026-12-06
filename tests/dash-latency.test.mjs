@@ -105,7 +105,7 @@ test('the browser: a tap while a stream-poked render waits on the header joins i
     assert.ok(await pg.until(`document.body.dataset.ready === 'inbox'`, 90000), 'Inbox painted');
     // the first instruction scan (the page's /api/guard started it) has ended and its derived event has gone out (the stream polls each
     // second): no event of its own lands between the poked render's reads and the tap (an event there makes them stale: a new read is right)
-    for (let t = Date.now(); (await f.get('/api/guard?project=kestrel')).data.pending !== false && Date.now() - t < 60000;) await new Promise(r => setTimeout(r, 200));
+    for (let t = Date.now(); (await f.get('/api/guard?project=kestrel&part=header')).data.pending !== false && Date.now() - t < 60000;) await new Promise(r => setTimeout(r, 200));
     await new Promise(r => setTimeout(r, 2000));
     // the header's reads are held 3 s; a flag flips (QUIET): the stream's state event pokes the Inbox (its keys hold 'state')
     await pg.ev(wrap('/api/(strip|guard)\\?', 3000));
