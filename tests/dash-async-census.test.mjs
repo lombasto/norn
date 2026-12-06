@@ -18,6 +18,8 @@ import { ledgerConfig } from '../engine/lib/ledger.mjs';
 import { fedOf } from '../engine/lib/claimsref.mjs';
 import { registerHome } from '../engine/lib/claims.mjs';
 import { sigsFile, findingSig } from '../engine/lib/fixer.mjs';
+import { hostWrite } from '../engine/lib/slop/host.mjs';
+import { fingerprint } from '../engine/lib/slop/check.mjs';
 
 const SYNC = ['readFileSync', 'statSync', 'lstatSync', 'existsSync', 'readdirSync', 'openSync', 'readSync', 'fstatSync', 'closeSync',
   'writeFileSync', 'appendFileSync', 'mkdirSync', 'unlinkSync', 'renameSync', 'fsyncSync', 'accessSync', 'rmSync'];
@@ -386,6 +388,21 @@ test('no warmed roadmap add / link with a branch link or adopt apply with linked
       ['/api/adopt/apply', async warm => { for (const x of (await adopt()).parts.filter(y => y.status === 'to review' && (warm ? y.id === 'rules' : true))) await decide(x); return { project: 'kestrel' }; }],
     ]);
     assert.ok(Object.values((await f.get('/api/roadmap?project=kestrel')).data.themes).some(t => JSON.stringify(t).includes('census line a on census-x')), 'the apply wrote the linked lines');
+  } finally { await f.done(); }
+  assert.equal(out.length, 0, out.join('\n'));
+});
+// dash-speed S8b3: the thumb on a second-voice finding (Slop > a model finding's up / down) appends one ratings.jsonl line; two stored
+// model findings, so the warm tap and the counted tap each rate their own; a rating the host refuses (not a model finding) is still a 400
+test('no warmed slop rating makes a sync fs write', async () => {
+  const f = await fixture();
+  const vf = i => ({ rule: 'M1', level: 'WARN', file: 'src/a.mjs', line: i + 1, msg: `M1 finding ${i}`, snippet: `line ${i}`, fp: fingerprint('M1', 'src/a.mjs', `line ${i}`), new: true, shadow: true, voice: true });
+  let out;
+  try {
+    hostWrite(f.pa.state, { type: 'check', branch: 'feat/v', lane: 'v', run: 'RUN-1', base: 'b'.repeat(40), head: 'h'.repeat(40), hash: 'x', blocks: [], findings: [vf(0), vf(1)] });
+    out = await tapCount(f, [['/api/slop/rate', warm => ({ project: 'kestrel', fp: vf(warm ? 0 : 1).fp, up: !warm })]]);
+    const r = await f.post('/api/slop/rate', { project: 'kestrel', fp: 'f'.repeat(16), up: true });
+    assert.equal(r.status, 400, JSON.stringify(r.data)); assert.match(r.data.error, /no model finding/);
+    assert.deepEqual(fs.readFileSync(path.join(f.pa.state, 'slop', 'ratings.jsonl'), 'utf8').trim().split('\n').map(l => JSON.parse(l)).map(x => [x.fp, x.up]), [[vf(0).fp, false], [vf(1).fp, true]]);
   } finally { await f.done(); }
   assert.equal(out.length, 0, out.join('\n'));
 });

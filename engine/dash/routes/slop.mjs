@@ -18,7 +18,7 @@ import { projectHome } from '../../lib/monorepo.mjs';
 import { guardRows, guardView, openRefusals } from '../../lib/guardview.mjs';
 import { crossingsAsync, placeText } from '../../lib/advisory.mjs';
 import { slopHist } from '../../lib/slophist.mjs';
-import { slopHolds, unwaived, slopFiles, meterSeries, waiverCmd, voiceFindings, voicePrecision, hostWrite, slopLogs, ratedOf, slopSeries } from '../../lib/slop/host.mjs';
+import { slopHolds, unwaived, slopFiles, meterSeries, waiverCmd, voiceFindings, voicePrecision, hostRate, slopLogs, ratedOf, slopSeries } from '../../lib/slop/host.mjs';
 import { logRows, keep } from '../../lib/slop/store.mjs';
 import { activeWaivers } from '../../lib/slop/waivers.mjs';
 import { meterDelta, loadMeter } from '../../lib/slop/meter.mjs';
@@ -244,7 +244,7 @@ export default cx => {
       'POST /api/slop/rules': ({ data }) => storeAct(cx.projectOf(data), data),   // slop-rules-ui S3: found | accept | undo
       'POST /api/slop/rate': async ({ data }) => { const p = cx.projectOf(data);   // RM-43: a thumb on a second-voice finding = one rating line (the last one counts); only a stored model finding
         if (typeof data.fp !== 'string' || typeof data.up !== 'boolean') throw fail(400, 'fp (a finding fingerprint) and up (true or false) are needed');
-        try { return { ok: true, ...hostWrite(p.state, { type: 'rating', fp: data.fp, up: data.up, by: 'dashboard' }) }; } catch (e) { throw fail(400, e.message); }
+        try { return { ok: true, ...(await hostRate(p.state, { fp: data.fp, up: data.up, by: 'dashboard' })) }; } catch (e) { throw fail(400, e.message); }   // awaited inside the try: a refusal is the 400
       },
     },
     // the core's GET snapshot (primeFor) asks it: the audit stamp, each audit run's notes, each fixer run's brief, sigs and notes (fixSent's cards, the declines)
