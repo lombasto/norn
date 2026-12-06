@@ -154,7 +154,7 @@ directives, overrules and stops become events; the generated views are re-render
 `engine/dash/ASK.md`): a reply line `DIRECTIVE: ...` becomes a directive record (via talk). Settings writes `local/budget.json`
 and the project's `project.json` and regenerates the marked policy lines (`<!-- policy:<key> -->`) in `project.policy_targets`.
 
-## API (GET, `?project=<name>`; overview / inbox / lanes / agents also take `all`)
+## API (GET, `?project=<name>`; strip / inbox / lanes / agents also take `all`)
 Every route is a module of `engine/dash/routes/` (PLAN-W9 3.4), loaded by folder: `server.mjs` names no route, only the gate (the
 127.0.0.1 / Host / Origin checks, a paired phone's cookie, an unpaired phone's pairing page and claim) and the POST token check run
 before them. A module's default export takes the core's context `cx` and returns `{ routes: { 'METHOD /path': q => body }, prime(p,
@@ -162,7 +162,7 @@ folded), refresh(p), polled(p), sig(p), close(), share }`; a `path/*` key gets t
 project state says `stateless` (no snapshot primed), one that reads every project `every`; a POST waits in the serial queue unless it
 says `free`; `prime` adds the module's files to a GET's snapshot (`primeFor`: the core's files + every module's prime); another page's
 share is `cx.use(name)`. A key in two modules or a use of a name no module has stops the start. The GETs, by module:
-- `routes/shell.mjs`: `/api/projects`, `/api/overview`, `/api/strip`; `routes/inbox.mjs`: `/api/inbox`, `/api/handedit/diff`; `routes/records.mjs`: `/api/records`
+- `routes/shell.mjs`: `/api/projects`, `/api/strip`; `routes/inbox.mjs`: `/api/inbox`, `/api/handedit/diff`; `routes/records.mjs`: `/api/records`
 - `routes/lanes.mjs`: `/api/lanes`, `/api/lane`, `/api/branches`, `/api/deliverables`, `/api/plan`; `routes/roadmap.mjs`: `/api/roadmap`
 - `routes/runs.mjs`: `/api/agents` (`&window=2h|12h|24h|today`: ended runs kept; default 2h), `/api/feed?run=RUN-n` (SSE live feed of one run)
 - `routes/controller.mjs`: `/api/home`, `/api/chat`, `/api/file`; `routes/adopt.mjs`: `/api/adopt`, `/api/adopt/repos`

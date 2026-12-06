@@ -18,9 +18,9 @@
 // controller's to-do (mcp.mjs controllerTodo over todoLanes) lists the lane's parked record and its unreviewed runs exactly when the
 // state says the controller or its check-in moves the lane next and the lane is not idle.
 // Check 5 (S5), on every scenario: the other surfaces say that one state and one reason and nothing of their own - the Runs page's
-// lane cell (the card of the lane's row), /api/overview's Running table, the strip's counts (the builders the routes call:
-// dash/server.mjs cardOf, runningRows, laneCounts), STATUS.md's lane line and the digest's lane row over the fixture's own state dir.
-// The routes themselves (/api/lanes, /api/lane, /api/agents, /api/overview, /api/strip) are asked of three lanes over one real
+// lane cell (the card of the lane's row), the strip's counts (the builders the routes call: dash/routes/lanes.mjs cardOf,
+// laneCounts), STATUS.md's lane line and the digest's lane row over the fixture's own state dir.
+// The routes themselves (/api/lanes, /api/lane, /api/agents and its live part, /api/strip) are asked of three lanes over one real
 // server; a server per scenario would cost the file a minute. And the Runs row of a run stopped from outside says the intent of its
 // stop as its lane line does, never a bare "killed" (CHECK-C2 section 3 item 8).
 // reads: engine/lib/result.mjs, engine/lib/progress.mjs, engine/lib/deliverables.mjs
@@ -622,9 +622,8 @@ test('lane to-do: the controller\'s to-do names a lane\'s parked record and unre
 
 // Check 5 (S5): one state and one reason per lane on every surface. A real server over one lane had its Lanes row say "lost",
 // /api/overview's row "Running" and the strip count it "parked": each had its own rule. Here every scenario's lane is asked of the
-// builders the dashboard's routes call - the Runs page's lane cell is the card of the lane's row and prints its one line; the
-// Overview's Running table gives a live run its lane's row, whatever the lane's state; the strip counts the lane as running or parked
-// exactly where the table's row puts it - and of the two readers of a state dir: STATUS.md's lane line is the table's row's line (another
+// builders the dashboard's routes call - the Runs page's lane cell is the card of the lane's row and prints its one line; the strip
+// counts the lane as running or parked exactly where the table's row puts it - and of the two readers of a state dir: STATUS.md's lane line is the table's row's line (another
 // home's lane and an archived one have none), and the digest's lane row (the check-in's "act this pass") is that state and that line
 // exactly when the controller moves a stopped, failed, off-main or idle-by-rule lane next. S6: both read the fixture's files at its
 // clock as the tick hands them over - GitHub's PR answers (deliverables-pr.json), the heartbeats, the project's lane rules, the fill
@@ -634,13 +633,11 @@ test('lane to-do: the controller\'s to-do names a lane\'s parked record and unre
 const HELD_NOT = { '13a': 'the sweep\'s evidence of a late beat (CPU, output moving): the dashboard asks it live (runs.mjs hbLate)',
   '14b': 'whether a resumed session talked yet: its transcript, read live (handoffs.mjs handoffOf)' };
 const ACT_STATES = ['stopped', 'failed', 'off-main'], noGit = () => null, crlf = /\r?\n/;
-for (const [name, build, want, lane = 'x'] of SCENARIOS) test(`lane surfaces ${name}: the Runs lane cell, the Overview's row, the strip, STATUS.md and the digest say the lane's one state (check 5)`, () => {
+for (const [name, build, want, lane = 'x'] of SCENARIOS) test(`lane surfaces ${name}: the Runs lane cell, the strip, STATUS.md and the digest say the lane's one state (check 5)`, () => {
   const fx = laneFixture(build), st = laneState(laneSnap(fx.world, lane)), line = stateLine(st), rows = laneRows(fx.world, { all: true }).map(l => ({ ...l, project: 'p' })), row = rows.find(l => l.name === lane);
   const card = dash.cardOf(row, null);
   assert.deepEqual([card.state, card.line], [st.state, line], 'the lane card carries the state id and the one line of the row');
   assert.ok(laneCard(card, 'x').includes(`<div class="small lc-line">${esc(line)}</div>`), 'and the Runs page\'s lane cell prints that line');
-  const [over] = dash.runningRows([{ id: 'RUN-99', lane, project: 'p', executor: 'claude' }], rows);
-  assert.deepEqual([over.name, over.run, over.run_state, over.st.state, over.st.reason, over.line], [lane, 'RUN-99', 'running', st.state, st.reason, line], 'the Overview\'s row of a live run is its lane\'s row: no state of its own');
   assert.deepEqual(dash.laneCounts(lanesState(fx.world, { all: true }).filter(s => s.lane === lane)), { running: +(want.state === 'running'), parked: +(want.group === 'parked') }, 'the strip counts the lane where the table\'s row puts it');
   // the state dir's two readers, over the files at the fixture's clock (no sweep: a silent run stays the record's; the boot is before every
   // run - a CI runner boots minutes before the job, after the fixture's 3 December runs). The digest's queued rows carry the fixture's
@@ -656,12 +653,6 @@ for (const [name, build, want, lane = 'x'] of SCENARIOS) test(`lane surfaces ${n
   const asked = st.who === 'the controller' && (ACT_STATES.includes(st.state) || (st.state === 'new' && st.group === 'old'));
   const dg = (full.sections.lanes || []).filter(r => items[r.id]?.kind === 'lane' && r.lane === lane && r.rule !== 'at-risk');
   assert.deepEqual(dg.map(r => [r.rule, r.why]), asked ? [[st.state, line]] : [], 'the digest\'s lane row is the row\'s state and line');
-});
-test('the Overview\'s row of a live run whose lane has no row says no lane state (check 5; scenario 31)', () => {
-  const { world } = built(1), rows = laneRows(world).map(l => ({ ...l, project: 'p' }));
-  const [bare, other] = dash.runningRows([{ id: 'RUN-7', lane: 'no-such-lane', project: 'p', dwarf: 'd', kind_word: 'worker', executor: 'codex-sol' }, { id: 'RUN-8', lane: 'x', project: 'q' }], rows);
-  assert.deepEqual(bare, { name: 'no-such-lane', id: null, state: null, data: {}, run: 'RUN-7', dwarf: 'd', kind_word: 'worker', executor: 'codex-sol', run_state: 'running', project: 'p' });
-  assert.ok(!('st' in other) && !('line' in other), 'another project\'s lane of the same name is not this run\'s lane');
 });
 
 // The routes themselves, over one real server (dash/server.mjs createDashboard) and state dirs written at today's clock by the records'
@@ -683,7 +674,7 @@ async function served(dirs) {
   const get = r => new Promise((res, rej) => { http.get(url + r, { agent: false }, x => { let s = ''; x.setEncoding('utf8'); x.on('data', c => { s += c; }); x.on('end', () => { try { res(JSON.parse(s)); } catch { rej(new Error(`${r}: ${s.slice(0, 200)}`)); } }); }).on('error', rej); });
   return { get, close: async () => { await app.feeds.close(); await app.close(); } };
 }
-test('lane routes: over a real server /api/lanes, /api/lane, the Runs lane cell, /api/overview and /api/strip say one state and one reason of a lane (check 5)', async () => {
+test('lane routes: over a real server /api/lanes, /api/lane, the Runs lane cell (all and live) and /api/strip say one state and one reason of a lane (check 5)', async () => {
   // the lane record says parked and a run runs on it (scenario 10): with a heartbeat now, and silent for an hour (13b); a parked lane with no run (45)
   const mk = (min, beat) => { const b = liveLane(); b.lane('x'); b.park('x', 'wait for the design'); const r = b.run('x', min, 'S2'); if (beat) b.beat(r); return b.S; };
   const quiet = liveLane(); quiet.lane('x'); quiet.park('x', 'wait for the design');
@@ -691,16 +682,16 @@ test('lane routes: over a real server /api/lanes, /api/lane, the Runs lane cell,
   try {
     const WANT = { runs: ['running', { running: 1, parked: 0 }], silent: ['failed', { running: 0, parked: 0 }], parked: ['parked', { running: 0, parked: 1 }] }, flat = s => s.replace(/\d+ min/, 'n min');
     for (const [p, [state, counts]] of Object.entries(WANT)) {
-      const q = `project=${p}`, [lanes, lane, agents, over, strip] = await Promise.all([`/api/lanes?${q}`, `/api/lane?${q}&lane=x`, `/api/agents?${q}&window=24h`, `/api/overview?${q}`, `/api/strip?${q}`].map(d.get));
+      const q = `project=${p}`, [lanes, lane, agents, live, strip] = await Promise.all([`/api/lanes?${q}`, `/api/lane?${q}&lane=x`, `/api/agents?${q}&window=24h`, `/api/agents?${q}&part=live`, `/api/strip?${q}`].map(d.get));
       const row = lanes.lanes.find(l => l.name === 'x'), one = [row.st.state, flat(row.st.reason), flat(row.line)];
       assert.equal(row.st.state, state, `${p}: the Lanes row - ${row.line}`);
       assert.deepEqual([lane.st.state, flat(lane.st.reason), flat(lane.line)], one, `${p}: /api/lane`);
-      const nodes = agents.tree.filter(n => n.lane === 'x'), on = nodes.filter(n => n.state === 'running'), listed = over.running.lanes.filter(l => l.name === 'x');
+      const nodes = agents.tree.filter(n => n.lane === 'x'), on = nodes.filter(n => n.state === 'running'), listed = live.tree.filter(n => n.lane === 'x' && n.state === 'running');
       assert.equal(nodes.length, p === 'parked' ? 0 : 1, `${p}: the lane's run is on the Runs page`);
       for (const n of nodes) assert.deepEqual([n.lane_card.state, flat(n.lane_card.line)], [one[0], one[2]], `${p}: the Runs page's lane cell of ${n.id}`);
-      assert.equal(listed.length, on.length, `${p}: /api/overview lists the lane's live run`);
-      for (const l of listed) assert.deepEqual([l.st.state, flat(l.st.reason), flat(l.line)], one, `${p}: /api/overview's row`);
-      for (const [route, s] of [['/api/strip', strip.strip], ['/api/overview', over.strip]]) assert.deepEqual({ running: s.running, parked: s.parked }, counts, `${p}: ${route} counts the lane as the Lanes page groups it (${row.st.group})`);
+      assert.equal(listed.length, on.length, `${p}: the Runs page's live part lists the lane's live run`);   // dash-speed S16: it holds the running runs the gone /api/overview listed
+      for (const l of listed) assert.deepEqual([l.lane_card.state, flat(l.lane_card.line)], [one[0], one[2]], `${p}: the live part's lane cell of ${l.id}`);
+      assert.deepEqual({ running: strip.strip.running, parked: strip.strip.parked }, counts, `${p}: /api/strip counts the lane as the Lanes page groups it (${row.st.group})`);
     }
   } finally { await d.close(); }
 });

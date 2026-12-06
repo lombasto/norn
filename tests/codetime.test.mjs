@@ -21,7 +21,7 @@ import { timeAt, foldTime } from '../engine/lib/codetimestore.mjs';
 import { codeCmd } from '../engine/lib/codecli.mjs';
 
 const SELF = fileURLToPath(import.meta.url), HERE = 'tests/codetime.test.mjs', MARK = 'zq7marker9xk', T_MS = 400;
-const ROUTES = ['/api/overview', '/api/lanes', '/api/inbox', '/api/records?project=kestrel'];
+const ROUTES = ['/api/strip', '/api/lanes', '/api/inbox', '/api/records?project=kestrel'];
 
 // ---- the child half: the measured process ----
 function spin(ms) { const end = performance.now() + ms; let x = 0; while (performance.now() < end) for (let i = 0; i < 1e5; i++) x += i % 7; return x; }
