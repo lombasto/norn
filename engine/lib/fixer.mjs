@@ -14,7 +14,7 @@ import { readJsonS } from './fsnap.mjs';
 import { compileHookRule } from './scope.mjs';
 import { atomicWrite } from './policy.mjs';
 import { floorText, claudeRank, raiseToFloor } from './floor.mjs';
-import { installHookRule, effectiveRules, patterns, KIND_PARAMS, LEVELS, EXPLAIN } from './slop/check.mjs';
+import { installHookRule, effectiveRules, patterns, overridePlan, KIND_PARAMS, LEVELS, EXPLAIN } from './slop/check.mjs';
 import { loadRegister, registerFile, rowLine, uncovered, REG_CLASSES, GUARANTOR_KINDS } from './slop/register.mjs';
 import { HARD_RE, guarantorKind } from './slop/homes.mjs';
 
@@ -506,7 +506,8 @@ export const guarantorProposal = (state, id) => keptProposals(state).find(a => a
 
 const regText = projectDir => readOrNull(registerFile(projectDir));
 /** Install: the rule file (checked again as the loader checks it) and the row's link in register.json, both in the project folder; nothing
- *  in the repo. mode watch | on (on only where the proposal allows it: Q1). -> { id, kind, mode, written: [files] }; throws naming why.
+ *  in the repo. A slop rule's watch / on goes into overrides.json through check.mjs overridePlan, the one writer the switch uses too
+ *  (slop-rules-ui S2): the same change leaves the same bytes, and on (the rule file's own state) leaves no entry. mode watch | on (on only where the proposal allows it: Q1). -> { id, kind, mode, written: [files] }; throws naming why.
  *  dry: every check, nothing written (the route writes its decision between the two) -> null */
 export function installGuarantor(projectDir, a, { mode = 'watch', dry = false } = {}) {
   if (a?.state !== 'card') throw new Error('only a checked proposal installs');
@@ -518,13 +519,14 @@ export function installGuarantor(projectDir, a, { mode = 'watch', dry = false } 
   if (w.guarantor && w.guarantor.kind !== gk) throw new Error(`${w.id}'s guarantor is ${w.guarantor.kind} (${w.guarantor.ids.join(', ')}): a row has one kind; change it by hand`);
   const fault = guarantorFault(a.rule, { row: w, kind: a.kind });
   if (fault) throw new Error(`${a.rule.id}: ${fault}`);
+  const ov = gk === 'slop' ? overridePlan(projectDir, a.rule.id, { state: mode }, { rule: a.rule }) : null;
   if (dry) return null;
   const written = [];
   if (gk === 'hook') written.push(installHookRule(projectDir, a.rule, { mode }).file);
   else {
-    const dir = path.join(projectDir, 'rules', 'slop'), f = path.join(dir, `${a.rule.id}.json`), of = path.join(dir, 'overrides.json'), ov = JSON.parse(readOrNull(of) ?? '{}');
-    fs.mkdirSync(dir, { recursive: true }); atomicWrite(f, JSON.stringify(a.rule, null, 2) + '\n'); written.push(fwd(f));
-    ov[a.rule.id] = { ...(ov[a.rule.id] || {}), shadow: mode !== 'on' }; atomicWrite(of, JSON.stringify(ov, null, 2) + '\n'); written.push(fwd(of));
+    const f = path.join(projectDir, 'rules', 'slop', `${a.rule.id}.json`);
+    fs.mkdirSync(path.dirname(f), { recursive: true }); atomicWrite(f, JSON.stringify(a.rule, null, 2) + '\n'); written.push(fwd(f));
+    if (!ov.same) { atomicWrite(ov.file, ov.after); written.push(ov.file); }
   }
   w.guarantor = { kind: gk, ids: [...new Set([...(w.guarantor?.ids || []), a.rule.id])] };
   atomicWrite(registerFile(projectDir), JSON.stringify(reg, null, 2) + '\n'); written.push(fwd(registerFile(projectDir)));

@@ -183,20 +183,41 @@ const leaseFile = state => path.join(chatDir(state), 'chat.lock');
 const alive = pid => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
 const leaseKey = state => path.resolve(state).toLowerCase();
 const leased = new Set();   // the states this process serves a chat for
+const leaseBody = () => JSON.stringify({ pid: process.pid, ts: new Date().toISOString() });
+const contended = (p, f) => Object.assign(new Error(`the chat lease of project ${p.name} is contended (${f})`), { status: 409 });
+/** the lease file's holder (cur) still serves the chat: a 409; a dead or stale holder returns, its file is unlinked and taken over */
+function leaseClash(p, cur) {
+  if (cur && (cur.pid === process.pid ? leased.has(leaseKey(p.state)) : alive(cur.pid))) {
+    throw Object.assign(new Error(`another Norn chat serves project ${p.name} (pid ${cur.pid}): one chat per project - talk there, or stop that dashboard`), { status: 409 });
+  }
+}
 function takeLease(p) {
-  const f = leaseFile(p.state), key = leaseKey(p.state);
+  const f = leaseFile(p.state);
   fs.mkdirSync(chatDir(p.state), { recursive: true });
   for (let i = 0; i < 3; i++) {
-    try { fs.writeFileSync(f, JSON.stringify({ pid: process.pid, ts: new Date().toISOString() }), { flag: 'wx' }); leased.add(key); return; }
+    try { fs.writeFileSync(f, leaseBody(), { flag: 'wx' }); leased.add(leaseKey(p.state)); return; }
     catch (e) { if (e.code !== 'EEXIST') throw e; }
     let cur = null;
     try { cur = JSON.parse(fs.readFileSync(f, 'utf8')); } catch { /* being written: retry */ }
-    if (cur && (cur.pid === process.pid ? leased.has(key) : alive(cur.pid))) {
-      throw Object.assign(new Error(`another Norn chat serves project ${p.name} (pid ${cur.pid}): one chat per project - talk there, or stop that dashboard`), { status: 409 });
-    }
+    leaseClash(p, cur);
     if (cur) { try { fs.unlinkSync(f); } catch { /* someone else took it over */ } }
   }
-  throw Object.assign(new Error(`the chat lease of project ${p.name} is contended (${f})`), { status: 409 });
+  throw contended(p, f);
+}
+/** takeLease on fs.promises: a GET that makes the chat (GET /api/chat) takes the lease first, then createChat({ leased: true }) -
+ *  a sync mkdir / write on a GET blocks the dashboard's loop (on Windows 0.5-2.4 s; the async census counts it) */
+export async function leaseChat(p) {
+  const f = leaseFile(p.state);
+  await fs.promises.mkdir(chatDir(p.state), { recursive: true });
+  for (let i = 0; i < 3; i++) {
+    try { await fs.promises.writeFile(f, leaseBody(), { flag: 'wx' }); leased.add(leaseKey(p.state)); return; }
+    catch (e) { if (e.code !== 'EEXIST') throw e; }
+    let cur = null;
+    try { cur = JSON.parse(await fs.promises.readFile(f, 'utf8')); } catch { /* being written: retry */ }
+    leaseClash(p, cur);
+    if (cur) { try { await fs.promises.unlink(f); } catch { /* someone else took it over */ } }
+  }
+  throw contended(p, f);
 }
 function dropLease(p) {
   leased.delete(leaseKey(p.state));
@@ -272,7 +293,7 @@ export function chatCost(lines, { day = null, since = null, perPct = null } = {}
 /**
  * o: { project (loadProject object: name, state, root, file?, install?), config? () -> { executor, exe?, model, effort, idleMs?, rawShell?,
  * context? { no_new_step_k, handoff_k, hard_max_k } } (C5: read LIVE - at each message, start and turn end; else the fixed fields below),
- * executor, exe?, model, effort, idleMs?, rawShell?, context?, graceMs?, spawnFn?, env?, outboxMs?, handoffMs? }
+ * executor, exe?, model, effort, idleMs?, rawShell?, context?, graceMs?, spawnFn?, env?, outboxMs?, handoffMs?, leased? (leaseChat took the lease) }
  * -> { send(text), status(), subscribe(fn) -> off, stop(why), close(), drain(), decide(id, verdict), note(kind, data) }. subscribe(fn): fn(line, index) for every line appended.
  */
 export function createChat(o) {
@@ -291,8 +312,9 @@ export function createChat(o) {
     if (!fam || capsOf(cfg.executor).chat === 'none') throw new Error(`executor ${cfg.executor} has no chat (caps.chat none)`);
     return adapterFor(fam);
   };
-  chatCapable(cfgOf());
-  takeLease(p);
+  try { chatCapable(cfgOf()); } catch (e) { if (o.leased) dropLease(p); throw e; }
+  if (!o.leased) takeLease(p);
+  else if (!leased.has(leaseKey(p.state))) throw contended(p, leaseFile(p.state));   // leased: true without leaseChat's lease
   const subs = new Set();
   let proc = null, seg = null, count = null, outbox = null, segCtx = null, rolling = null, closing = false, rollAfter = false;
   const outq = [];   // owner messages that wait in Norn while the process rolls over (a hand-off, a Settings restart)
