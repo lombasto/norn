@@ -80,7 +80,7 @@ test('Slop\'s place links: a file place opens Docs pinned at its line, a record 
     places: [placeOf('C:/r/CLAUDE.md', 19, null, 'copy'), placeOf('C:/r/RULES.md', 7, null, 'home'), placeOf('records:DIR-43')] });
   const g = { ...guardView(guardRows({ ins: { rows: [{ id: 'claude', path: 'C:/r/CLAUDE.md' }], rules: { advisories: [a] } } })), project: 'kestrel', pending: false, slop: true, voice: {}, errors: [] };
   const html = renderTab('slop', { ...guardSummary(g), sub: 'fix', limit: 40, ...guardPart(g, 'fix', 40, 'rule-several-homes|drafts'), parts_loading: false }, { project: 'kestrel' });
-  assert.match(html, new RegExp(`<button class="lnk" data-go="docs" data-goins="path:C:/r/CLAUDE\\.md" data-goline="19" data-gofinding="${a.id}">r/CLAUDE\\.md:19</button>, <button class="lnk" data-go="docs" data-goins="path:C:/r/RULES\\.md" data-goline="7" data-gofinding="${a.id}">r/RULES\\.md:7</button>, <a class="rid" href="#" data-rid="DIR-43">DIR-43</a>`));
+  assert.match(html, new RegExp(`<button class="lnk" data-go="docs" data-goins="path:C:/r/CLAUDE\\.md" data-goline="19" data-gofinding="${a.id}">r/CLAUDE\\.md:19</button>, <button class="lnk" data-go="docs" data-goins="path:C:/r/RULES\\.md" data-goline="7" data-gofinding="${a.id}">r/RULES\\.md:7</button>, <a class="rid r-dir" href="#" data-rid="DIR-43" data-project="kestrel">DIR-43</a>`));
 });
 
 // RM-27: on a phone the explanation opens under its row and nothing scrolls sideways (the waiver command wraps)

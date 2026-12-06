@@ -1,10 +1,12 @@
 // The Slop page (moved from ui.mjs, ui-spend-slop): every open finding of every check in one list (/api/guard; guardparts.mjs cuts the
 // parts), its sub-views To fix / Per type / Rules / By age, the Fix all sheet, the fixer's result cards (the Inbox shows the same cards) and the slop meter's gauge.
+// readable-text S6: a finding's texts (its why, its rule's what / why / what to do, a decline's reason) go through the one inline renderer
+// with the page's keys (px = pageProse), so an id, a path or a figure in them reads as on the Inbox; every id chip is prose.mjs idChip.
 import { esc, int, plural, chip, goAttrs, filterChips } from '../cells.mjs';
 import { bars, stack, lines } from '../widgets.mjs';
 import { subviewPage, subMore } from '../subviews.mjs';
 import { GUARD_SUBS } from '../guardparts.mjs';
-import { renderProse } from '../prose.mjs';
+import { idChip, pageProse, proseLine } from '../prose.mjs';
 import { diffBlock } from '../diffview.mjs';
 
 const G_TAB = { context: 'Context', tests: 'Tests', spend: 'Spend', runs: 'Runs', docs: 'Docs', slop: 'Slop' };
@@ -16,19 +18,19 @@ const shortPath = p => String(p).replace(/\\/g, '/').split('/').slice(-2).join('
 // link that opens Docs at that file and line with the finding pinned (S3: &find=, its lines lit, the bar walks its places); a record place
 // opens the record (data-rid, as a record chip in Docs)
 const placeLabel = p => (p.record ?? `${shortPath(p.file)}${p.line ? ':' + p.line : ''}`);
-const placeLinks = r => { const ps = r.places || []; if (!ps.length) return '';
+const placeLinks = (r, px) => { const ps = r.places || []; if (!ps.length) return '';
   const more = r.places_n > ps.length ? ` <span class="mute">+${int(r.places_n - ps.length)}</span>` : '';
   const link = p => (p.file ? `<button class="lnk" ${goAttrs({ tab: 'docs', ins: `path:${p.file}`, line: p.line, finding: r.id })}>${esc(placeLabel(p))}</button>`
-    : p.record ? `<a class="rid" href="#" data-rid="${esc(p.record)}">${esc(p.record)}</a>` : '');
+    : p.record ? idChip(p.record, px) : '');
   return ` · <span class="gplaces">${ps.map(link).filter(Boolean).join(', ')}${more}</span>`; };
 // a finding the fixer declined with a reason (fixer.mjs markDeclines): the reason, and the owner's two answers - accept the decline (the
 // finding closes) or re-scope it (a new fix sentence, e.g. "trim in place" for "move to an on-demand file": Fix all offers it again)
-const declinedLine = r => `<div class="small gdecl">${chip('idle', 'declined')} declined by ${esc(r.declined.run)}: ${esc(r.declined.why)}
+const declinedLine = (r, px) => `<div class="small gdecl">${chip('idle', 'declined')} declined by ${idChip(r.declined.run, px)}: ${proseLine(r.declined.why, px)}
     <div class="fxbtns"><button data-act="fixdecline" data-verdict="accept" data-id="${esc(r.id)}">Accept the decline</button> <input class="gscope" id="gscope-${esc(r.id)}" aria-label="the new fix" placeholder="the new fix, e.g. trim it in place" value="">
     <button data-act="fixdecline" data-verdict="rescope" data-id="${esc(r.id)}">Re-scope</button></div></div>`;
 // RM-27: a SloppaChoppa finding explains itself - its rule's what / why / what to do and the waiver path, folded under the row
-const slopExplain = x => `<details class="sexplain"><summary class="small">what this is, why it matters, what to do</summary><dl class="small">
-    <dt>What</dt><dd>${esc(x.what)}</dd><dt>Why</dt><dd>${esc(x.why)}</dd><dt>What to do</dt><dd>${esc(x.fix)}</dd>${x.waiver ? `<dt>If it must stay</dt><dd>only the owner or the controller waives it: <code>${esc(x.waiver)}</code></dd>` : ''}</dl></details>`;
+const slopExplain = (x, px) => `<details class="sexplain"><summary class="small">what this is, why it matters, what to do</summary><dl class="small">
+    <dt>What</dt><dd>${proseLine(x.what, px)}</dd><dt>Why</dt><dd>${proseLine(x.why, px)}</dd><dt>What to do</dt><dd>${proseLine(x.fix, px)}</dd>${x.waiver ? `<dt>If it must stay</dt><dd>only the owner or the controller waives it: <code>${esc(x.waiver)}</code></dd>` : ''}</dl></details>`;
 // owner 11-24: how stale a finding is - its first-seen day and its age in the viewer's local days ("today" on the same day); '' with no
 // first_seen (no state). A batch header gives its oldest row's (guardview.mjs batch_oldest).
 const ymd = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -40,32 +42,32 @@ export function ageLine(iso, now = Date.now()) {
 }
 const ageSpan = (iso, pre = '') => { const a = ageLine(iso); return a ? ` <span class="gage">${pre}${esc(a)}</span>` : ''; };
 // hit = the row a link named (&finding=<id>): highlighted, and index.html scrolls to it once
-const guardRow = (r, labels, hit = false) => `<li class="grow${hit ? ' hit' : ''}" id="slop-${esc(r.id)}"${hit ? ' aria-current="true"' : ''}><div>${chip(G_SEV[r.severity] ?? 'idle', r.severity)} ${chip('idle', labels[r.type] ?? r.type)}${r.new ? ' ' + chip('needs', 'new') : ''}
-    <span>${esc(r.why)}</span>${ageSpan(r.first_seen)}</div><div class="small mute">${r.sent ? chip('prov', `sent ${esc(r.sent)}`) + ' ' : ''}${esc(r.surface ?? '')}${placeLinks(r)} ${r.rate ? voiceThumbs(r) : `<button class="lnk" ${goAttrs(r.go)}>fix in ${esc(G_TAB[r.go?.tab] ?? r.go?.tab)}</button>`}</div>${r.quote ? `<code class="small">${esc(r.quote)}</code>` : ''}${r.explain ? slopExplain(r.explain) : ''}${r.declined ? declinedLine(r) : ''}${r.apply ? `<details><summary class="small">patch (norn instructions apply ${esc(r.apply)})</summary>${typeof r.patch === 'string' ? `<pre class="inspatch">${esc(r.patch)}</pre>` : ''}</details>` : ''}</li>`;
+const guardRow = (r, labels, px, hit = false) => `<li class="grow${hit ? ' hit' : ''}" id="slop-${esc(r.id)}"${hit ? ' aria-current="true"' : ''}><div>${chip(G_SEV[r.severity] ?? 'idle', r.severity)} ${chip('idle', labels[r.type] ?? r.type)}${r.new ? ' ' + chip('needs', 'new') : ''}
+    ${proseLine(r.why, px)}${ageSpan(r.first_seen)}</div><div class="small mute">${r.sent ? chip('prov', `sent ${esc(r.sent)}`) + ' ' : ''}${esc(r.surface ?? '')}${placeLinks(r, px)} ${r.rate ? voiceThumbs(r) : `<button class="lnk" ${goAttrs(r.go)}>fix in ${esc(G_TAB[r.go?.tab] ?? r.go?.tab)}</button>`}</div>${r.quote ? `<code class="small">${esc(r.quote)}</code>` : ''}${r.explain ? slopExplain(r.explain, px) : ''}${r.declined ? declinedLine(r, px) : ''}${r.apply ? `<details><summary class="small">patch (norn instructions apply ${esc(r.apply)})</summary>${typeof r.patch === 'string' ? `<pre class="inspatch">${esc(r.patch)}</pre>` : ''}</details>` : ''}</li>`;
 // META-UX-BUILD S5 (REPORT s.2-3): To fix = ONE list in batches (check + the kind of fix the check declares), the kinds apart:
 // ready (the exact text is known), to draft (a worker writes the text), your call (two ways), and the rows that only count (folded).
 // A batch shows its first rows; "all n" opens it (one batch at a time, every row, capped + show more). The two ways are named here;
 // picking one is the Fix all sheet (slice 6).
 const KIND_HEAD = { ready: 'Ready', drafts: 'To draft', call: 'Your call' };
-function slopBatch(b, labels, open, hit = null) {
+function slopBatch(b, labels, px, open, hit = null) {
   const paths = b.rows.filter(r => r.places?.length).map(r => placeLabel(r.places[0]));
   const all = b.n > b.rows.length ? ` <button class="lnk" data-act="slop-batch" data-batch="${esc(b.key)}">all ${int(b.n)}</button>` : '';
   return `<li class="sbatch" id="slop-b-${esc(b.key.replace(/[^\w-]/g, '_'))}"><div><b>${esc(b.title)}</b> <span class="mute">× ${int(b.n)}</span> ${chip(G_SEV[b.severity] ?? 'idle', b.severity)}${b.new ? ' ' + chip('needs', `${int(b.new)} new`) : ''}${ageSpan(b.rows[0]?.batch_oldest, 'oldest: ')}</div>
     ${open ? '' : `<div class="small mute sbpaths">${esc(paths.join(' · '))}${b.n > paths.length && paths.length ? ` +${int(b.n - paths.length)}` : ''}</div>`}
     ${b.action ? `<div class="small"><i>fix: ${esc(b.action)}</i></div>` : ''}${b.ways ? `<div class="small sbways">${b.ways.map(w => chip('prov', w)).join(' ')}</div>` : ''}
-    ${open ? `<ol class="glist">${b.rows.map(r => guardRow(r, labels, r.id === hit)).join('')}</ol>${subMore(b.rows.length, b.n)} <button class="lnk" data-act="slop-batch" data-batch="">close</button>`
-      : `<details class="sbrows"><summary class="small">the first ${int(b.rows.length)}</summary><ol class="glist">${b.rows.map(r => guardRow(r, labels)).join('')}</ol></details>${all}`}</li>`;
+    ${open ? `<ol class="glist">${b.rows.map(r => guardRow(r, labels, px, r.id === hit)).join('')}</ol>${subMore(b.rows.length, b.n)} <button class="lnk" data-act="slop-batch" data-batch="">close</button>`
+      : `<details class="sbrows"><summary class="small">the first ${int(b.rows.length)}</summary><ol class="glist">${b.rows.map(r => guardRow(r, labels, px)).join('')}</ol></details>${all}`}</li>`;
 }
 // ui-spend-slop: one filter-chip row - Open (every kind) / Ready (only the rows whose exact text is known); the pick is &kind=ready in
 // the URL (pages/slop-acts.mjs), a filter on what this view already holds (no refetch)
-function slopFix(P, d, labels) {
+function slopFix(P, d, labels, px) {
   const only = d.kind === 'ready' ? 'ready' : null;
   const of = k => P.batches.filter(b => b.kind === k), rows = k => of(k).reduce((n, b) => n + b.n, 0);
   const sec = k => !of(k).length || (only && k !== only) ? '' : `<section class="card slopkind" id="slop-${k}" data-kind="${k}"><h2>${KIND_HEAD[k]} <span class="mute small">${int(rows(k))}</span></h2>
-    <ul class="sblist">${of(k).map(b => slopBatch(b, labels, P.open === b.key, P.finding)).join('')}</ul></section>`;
+    <ul class="sblist">${of(k).map(b => slopBatch(b, labels, px, P.open === b.key, P.finding)).join('')}</ul></section>`;
   const counts = only ? [] : of('count'), nc = rows('count');
   const fold = counts.length ? `<details class="small" id="slop-count"${P.open && counts.some(b => b.key === P.open) ? ' open' : ''}><summary>${plural(nc, 'more row')} only count something (${esc(counts.map(b => b.title).join(', '))}): nothing to fix</summary>
-    <ul class="sblist">${counts.map(b => slopBatch(b, labels, P.open === b.key, P.finding)).join('')}</ul></details>` : '';
+    <ul class="sblist">${counts.map(b => slopBatch(b, labels, px, P.open === b.key, P.finding)).join('')}</ul></details>` : '';
   const gone = P.finding && !P.found ? `<p class="small" id="slop-gone">${chip('ok', 'closed')} ${esc(P.finding)} is not open any more: fixed, or its file changed</p>` : '';
   const empty = P.n && !(only && !of(only).length) ? '' : `<p class="mute">${chip('ok', 'all clear')} nothing ${only ? 'ready' : 'open'}</p>`;
   const more = P.nb > P.batches.length ? subMore(P.batches.length, P.nb) : '';
@@ -95,14 +97,14 @@ export function fixResultCard(c, project, px = { project }) {
   const pj = ` data-project="${esc(project)}" data-run="${esc(c.run)}"`, failed = c.state === 'failed', declined = c.state === 'declined', st = c.status || [];
   const count = ['drafted', 'skipped', 'missing'].map(k => [k, st.filter(x => x.state === k).length]).filter(([, n]) => n).map(([k, n]) => `${int(n)} ${k}`).join(' · ');
   const why = st.filter(x => x.state !== 'drafted'), fn = f => f.n ?? f.hunks.filter(h => h.applies !== false).length;
-  const misfit = h => (h.applies === false ? `<p class="small fxmisfit">${chip('bad', 'does not apply')} ${renderProse(h.why ?? '', { ...px, inline: true })} · not in Apply all; its finding stays open</p>` : '');
+  const misfit = h => (h.applies === false ? `<p class="small fxmisfit">${chip('bad', 'does not apply')} ${proseLine(h.why ?? '', px)} · not in Apply all; its finding stays open</p>` : '');
   const hunkDiff = (f, h) => diffBlock({ patch: h.patch }, { title: f.file + (h.line ? ':' + h.line : ''), sub: 'fixer hunk', cls: 'fxdiff' });
   const files = (c.files || []).map(f => `<div class="fxfile" data-file="${esc(f.file)}" data-n="${int(fn(f))}"><div class="fxfilehead"><span class="mono">${esc(f.file)}</span> <span class="small mute">${plural(f.hunks.length, 'hunk')}</span><span class="spacer"></span>${fn(f) ? `<button class="ghost" data-act="fx-skip" data-file="${esc(f.file)}"${pj} aria-pressed="false">Skip this file</button>` : ''}</div>
     ${c.curate ? `${f.hunks.filter(h => h.applies === false).map(h => misfit(h) + hunkDiff(f, h)).join('')}${wholeDiff(f)}` : f.hunks.map(h => misfit(h) + hunkDiff(f, h)).join('')}</div>`).join('');
   const rest = c.more ? `<p class="small"><button class="lnk" data-act="fixall-rest" data-dir="${esc(c.directive)}" data-project="${esc(project)}">${int(c.left)} left: send the fixer for the rest (${plural(c.more, 'run')})</button></p>` : '';
   return `<li class="fxcard" id="fxcard-${esc(c.run)}"><div class="fxtop">${failed ? chip('bad', `failed: ${c.fail || 'no parsable hunk'}`) : declined ? chip('idle', 'declined') : chip('needs', 'to apply')} <b>${c.curate ? `Curation of ${esc(c.curate)}` : `Fixer result ${esc(c.run)}`}</b> <span class="small mute">${c.curate ? `${esc(c.run)} · ` : ''}${esc(c.directive)} · ${esc(c.dec ?? '')} · ${plural(c.n, 'hunk')} in ${plural((c.files || []).length, 'file')}</span></div>
-    ${count || c.bad ? `<p class="small">${[count, c.bad ? `${plural(c.bad, 'hunk')} ${c.bad === 1 ? 'does' : 'do'} not apply` : ''].filter(Boolean).join(' · ')}</p>` : ''}${why.length && !declined ? `<details><summary class="small">not drafted (${int(why.length)})</summary><ul class="small">${why.map(x => `<li><span class="mono">${esc(x.id)}</span> ${esc(x.state)}${x.why ? ': ' + renderProse(x.why, { ...px, inline: true }) : ''}</li>`).join('')}</ul></details>` : ''}
-    ${declined ? `<p class="small">The fixer declined every finding, each with a reason: nothing to apply. The reasons stand on the findings (Slop page): accept a decline or re-scope it; the fixer is not offered them again until the finding or its file changes.</p><ul class="small fxdecl">${st.map(x => `<li><span class="mono">${esc(x.id)}</span>: ${esc(x.why ?? '')}</li>`).join('')}</ul>` : failed ? `<p class="small">${c.fail === 'no hunk applies' ? 'No hunk applies to the files as they are: nothing to apply. Discard it; the findings stay open.' : 'The run ended without one hunk in the audit format: nothing to apply. Discard it; the findings stay open.'}</p>${c.fail === 'no hunk applies' ? files : ''}` : files}
+    ${count || c.bad ? `<p class="small">${[count, c.bad ? `${plural(c.bad, 'hunk')} ${c.bad === 1 ? 'does' : 'do'} not apply` : ''].filter(Boolean).join(' · ')}</p>` : ''}${why.length && !declined ? `<details><summary class="small">not drafted (${int(why.length)})</summary><ul class="small">${why.map(x => `<li><span class="mono">${esc(x.id)}</span> ${esc(x.state)}${x.why ? ': ' + proseLine(x.why, px) : ''}</li>`).join('')}</ul></details>` : ''}
+    ${declined ? `<p class="small">The fixer declined every finding, each with a reason: nothing to apply. The reasons stand on the findings (Slop page): accept a decline or re-scope it; the fixer is not offered them again until the finding or its file changes.</p><ul class="small fxdecl">${st.map(x => `<li><span class="mono">${esc(x.id)}</span>: ${proseLine(x.why ?? '', px)}</li>`).join('')}</ul>` : failed ? `<p class="small">${c.fail === 'no hunk applies' ? 'No hunk applies to the files as they are: nothing to apply. Discard it; the findings stay open.' : 'The run ended without one hunk in the audit format: nothing to apply. Discard it; the findings stay open.'}</p>${c.fail === 'no hunk applies' ? files : ''}` : files}
     <div class="fxbtns">${failed || declined ? '' : `<button class="primary" data-act="fixresult" data-choice="apply"${pj}>Apply all <span class="fx-kept">${int(c.n)}</span></button> `}<button data-act="fixresult" data-choice="discard"${pj}${declined ? ' data-declined="1"' : ''}>${declined ? 'Close' : 'Discard'}</button></div>${rest}</li>`;
 }
 export const fxSection = (cards, id, wrap) => (cards.length ? `<section class="${wrap}" id="${id}" style="margin-bottom:12px"><h3>Fixer results <span class="mute small">${plural(cards.length, 'run')} to decide · Apply = the check-in applies the hunks; Norn edits nothing</span></h3><ul class="fxres">${cards.map(([c, p, px]) => fixResultCard(c, p, px)).join('')}</ul></section>` : '');
@@ -150,13 +152,13 @@ function voicePrecisionCard(rows = []) {
 // its ESLint rules by level ('*' = every other rule), the open findings per rule and the could-not-run findings with their why
 const LINT_LV = { BLOCK: 'bad', WARN: 'warn', shadow: 'idle' };
 const lintNames = xs => xs.map(x => (x === '*' ? '<i>every other rule (*)</i>' : `<span class="mono">${esc(x)}</span>`)).join(' ');
-function lintersCard(L) {
+function lintersCard(L, px) {
   if (!L?.tools?.length) return '';
   const tool = t => `<li class="lint-tool" id="slop-lint-${esc(t.tool)}"><div><b>${esc(t.tool)} ${esc(t.version ?? 'not pinned')}</b> <span class="small mute">(tools/${esc(t.set)}${t.lock ? `, lock ${esc(t.lock.slice(0, 8))}` : ''} · rule ${esc(t.rules.join(', ') || 'none')})</span>
     <span class="small">${chip(t.open.n ? 'warn' : 'ok', `${int(t.open.n)} open`)} ${chip(t.could_not_run.length ? 'bad' : 'ok', `could not run: ${int(t.could_not_run.length)}`)}</span></div>
     <dl class="lint-levels small">${Object.entries(t.levels).filter(([, xs]) => xs.length).map(([lv, xs]) => `<dt>${chip(LINT_LV[lv], lv)}</dt><dd>${lintNames(xs)} <span class="mute">(${int(xs.length)})</span></dd>`).join('')}</dl>
     ${t.open.n ? `<div class="small">${Object.entries(t.open.by).map(([r, n]) => `<span class="mono">${esc(r)}</span> × ${int(n)}`).join(' · ')}</div>` : ''}
-    ${t.could_not_run.length ? `<ul class="small lint-cnr">${t.could_not_run.map(c => `<li>${chip('bad', 'could not run')} <span class="mono">${esc(c.rule)}</span>${c.branch ? ` on ${esc(c.branch)}` : ''}: ${esc(c.why)}</li>`).join('')}</ul>` : ''}</li>`;
+    ${t.could_not_run.length ? `<ul class="small lint-cnr">${t.could_not_run.map(c => `<li>${chip('bad', 'could not run')} <span class="mono">${esc(c.rule)}</span>${c.branch ? ` on ${esc(c.branch)}` : ''}: ${proseLine(c.why, px)}</li>`).join('')}</ul>` : ''}</li>`;
   return `<section class="card" id="slop-linters"><h2>Linters <span class="mute small">the pinned tools the lint rules run, their rules by level</span></h2><ul class="lint-tools">${L.tools.map(tool).join('')}</ul></section>`;
 }
 // slop-meter S1: the gauge above the views (m = the server's meterView: the last daily report's meter) - the bands as segments, the
@@ -174,7 +176,7 @@ function meterGauge(m) {
     <div class="smdrawer">${groups}${trend}${top ? `<ol class="smtop" id="slop-meter-top">${top}</ol>` : ''}</div></details>`;
 }
 // RM-a-65: the top refactoring targets `norn code targets` stored (guardOf's targets part: T.list, already cut to TARGET_LIMITS.page);
-// each copies as the brief a lane runs (index.html's copy-path action). It proposes; nothing here edits. Nothing stored: no card.
+// each copies as the brief a lane runs (the copy-path act, pages/inbox-acts.mjs). It proposes; nothing here edits. Nothing stored: no card.
 function targetsCard(T) {
   if (!T?.list?.length) return '';
   const row = t => `<li class="tgt"><div class="tgthead"><b>${esc(t.title)}</b> <button class="ghost" data-act="copy-path" data-copy="${esc(t.text)}" aria-label="Copy as brief" title="Copy as brief">⧉</button></div>
@@ -184,19 +186,19 @@ function targetsCard(T) {
 // META-UX-BUILD S2: the sub-view pattern (subviews.mjs): To fix / Per type / Rules / By age, the chosen part; the lead holds only what
 // is acted on (the errors, Fix all, the sent line, the fixer's cards). d = the summary (guardparts.mjs) + d[d.sub] once its part is here.
 // META-UX-BUILD S5 (DIR-64): the tab is Slop (the route /api/guard stays). ui-spend-slop: no banner, no counter row, no footer.
-export function slopPage(d) {
-  const fresh = d.new || 0, total = d.total ?? 0, labels = d.labels || {}, K = d.kinds || {};
+export function slopPage(d, ctx) {
+  const px = pageProse(ctx, d.project), fresh = d.new || 0, total = d.total ?? 0, labels = d.labels || {}, K = d.kinds || {};
   const offer = d.offer ?? (K.ready ?? 0) + (K.drafts ?? 0) + (K.call ?? 0), sentL = d.sent || [];
   const fixBtn = offer ? `<button class="primary" data-act="fixall-open" id="slop-fixall">Fix all (${int(d.fixable ?? 0)})</button>` : '';
   // findings already sent (an active Fix all directive): said here, so a Send is not lost when the tab is left; Fix all leaves them out
   const sentLine = sentL.length ? `<div class="small" id="slop-sent">${sentL.map(fixerWords).join(' · ')}. The engine starts the fixer by code; its card is where you apply. ${offer ? 'Fix all offers only the rest.' : 'Nothing else to send.'}</div>` : '';
-  const cards = fxSection((d.fixcards || []).map(c => [c, d.project]), 'slop-fixcards', 'card');
+  const cards = fxSection((d.fixcards || []).map(c => [c, d.project, px]), 'slop-fixcards', 'card');
   const P = d[d.sub];
-  const body = !P ? '' : d.sub === 'fix' ? `<div id="slop-rows">${slopFix(P, d, labels)}</div>${targetsCard(d.targets)}`
+  const body = !P ? '' : d.sub === 'fix' ? `<div id="slop-rows">${slopFix(P, d, labels, px)}</div>${targetsCard(d.targets)}`
     : d.sub === 'types' ? slopTypes(P, total, fresh)
     : d.sub === 'rules' ? `<section class="card" id="slop-ledger-card"><h2>The rule ledger <span class="mute small">every must / never rule by how it is enforced</span></h2>${P.ledger ? `${stack([['prose', 'prose only'], ['repeated', 'repeated'], ['enforced', 'enforced'], ['retired', 'retired']].map(([key, label]) => ({ key: 'rl-' + key, label, value: P.ledger[key] ?? 0 })), { id: 'slop-ledger' })}
     <div class="small">${chip(P.ledger.prose ? 'warn' : 'ok', `${P.ledger.prose ?? 0} prose only`)} rules that no hook, test or gate enforces · <button class="lnk" id="slop-docs-rules" ${goAttrs({ tab: 'docs', sub: 'rules' })}>every rule (Docs › Rules)</button> · <button class="lnk" ${goAttrs({ tab: 'context', sub: 'checks' })}>the file checks, audits and said-again cards (Context › checks)</button></div>` : '<p class="small mute">The rule ledger is not scanned yet.</p>'}
-    ${voicePrecisionCard(P.precision)}<h3>Open rule findings <span class="mute small">${int(P.n)}</span></h3><ol class="glist" id="slop-rule-rows">${P.rows.map(r => guardRow(r, labels)).join('') || `<li class="mute">${chip('ok', 'all clear')} no rule finding open</li>`}</ol>${subMore(P.rows.length, P.n)}</section>${lintersCard(P.linters)}`
+    ${voicePrecisionCard(P.precision)}<h3>Open rule findings <span class="mute small">${int(P.n)}</span></h3><ol class="glist" id="slop-rule-rows">${P.rows.map(r => guardRow(r, labels, px)).join('') || `<li class="mute">${chip('ok', 'all clear')} no rule finding open</li>`}</ol>${subMore(P.rows.length, P.n)}</section>${lintersCard(P.linters, px)}`
     : `<section class="card" id="slop-trend-card"><h2>Open findings by age <span class="mute small">the findings open now, per type, counted from the day each was first seen · last ${int(P.trend?.days?.length ?? 30)} days</span> ${AGE_HELP}</h2>
     ${P.trend?.series?.length ? lines(P.trend.series, { days: P.trend.days, id: 'slop-trend', title: 'findings open now, by the day first seen', unit: 'findings' }) : '<p class="small mute">No open finding.</p>'}</section>`;
   if (d.sheet) return fixAll(d.sheet, d.sheet_sent, d.sheet_sel);

@@ -5,8 +5,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { renderProse, pathsIn, shortPath, pathOpen, alarmOpen } from '../engine/dash/prose.mjs';
-import { renderTab } from '../engine/dash/ui.mjs';
+import { renderProse, pathsIn, shortPath, pathOpen, alarmOpen, idChip, pageProse, proseLine } from '../engine/dash/prose.mjs';
+import { renderTab, renderDeliverable } from '../engine/dash/ui.mjs';
+import { renderRmEditor } from '../engine/dash/pages/roadmap.mjs';
 import { record } from '../engine/lib/records.mjs';
 import { fixture } from './helpers/dash-fixture.mjs';
 import { openPage, skipWhy } from './helpers/cdp.mjs';
@@ -196,6 +197,59 @@ test('S2: an unresolved path or GRD chip names what the page asks about and its 
   assert.ok(d.includes(`<span class="ppath" data-line="40">${pathOpen('ui.mjs:40', { doc: 'k-1' }, 'norn')}<button type="button" class="pcopy"`), d);
   assert.equal(alarmOpen('GRD-b-238', 'RUN-b-7', 'norn', '238'), '<button type="button" class="rid r-grd" data-act="open-alarm" data-run="RUN-b-7" data-project="norn" title="GRD-b-238: open RUN-b-7, where its alarm card is">238</button>');
   assert.match(alarmOpen('GRD-1', 'RUN-2', null, '<b>'), /^<button type="button" class="rid r-grd" data-act="open-alarm" data-run="RUN-2" title="GRD-1: open RUN-2, where its alarm card is">&lt;b&gt;<\/button>$/, 'the label escaped');
+});
+
+// readable-text S6: one idChip draws every id chip a page draws beside a text; pageProse / proseLine give a page's free texts the renderer
+test('S6: idChip is the page\'s id chip - a jump, a DLV drawer, a titled WVR; its label, title and class; proseLine renders a line with a project\'s keys', () => {
+  assert.equal(idChip('DIR-4', { project: 'p' }), '<a class="rid r-dir" href="#" data-rid="DIR-4" data-project="p">DIR-4</a>');
+  assert.equal(idChip('L:gen', {}), '<a class="rid r-l" href="#" data-rid="L:gen">L:gen</a>', 'no project: no data-project');
+  assert.equal(idChip('DLV-4', { project: 'p' }), '<a class="rid r-dlv" href="#" data-dlv="DLV-4" data-project="p">DLV-4</a>');
+  assert.equal(idChip('DIR-43', { project: 'k' }, { label: '‹ previous', title: 'DIR-43', cls: 'dstep' }), '<a class="rid r-dir dstep" href="#" data-rid="DIR-43" data-project="k" title="DIR-43">‹ previous</a>');
+  assert.equal(idChip('WVR-2', {}, { label: '<b>' }), '<span class="rid r-wvr" title="norn rec show WVR-2">&lt;b&gt;</span>', 'no page opens it: titled with its command, the label escaped');
+  const san = h => h.replace('pinline', 'pinline san'), ctx = { project: 'norn', prose: { norn: { lanes: ['ci-fix'], homes: ['b'], repo: 'o/r' } }, sanitize: san };
+  assert.deepEqual(pageProse(ctx), { lanes: ['ci-fix'], homes: ['b'], repo: 'o/r', project: 'norn', sanitize: san });
+  assert.deepEqual(pageProse(ctx, 'other'), { project: 'other', sanitize: san }, 'another project: its own keys (none asked yet)');
+  assert.equal(proseLine('lane ci-fix ran RUN-b-9: 31->0', pageProse(ctx)), renderProse('lane ci-fix ran RUN-b-9: 31->0', { ...pageProse(ctx), inline: true }));
+  assert.match(proseLine('see DEC-2', pageProse(ctx)), /^<span class="prose pinline san">see <a class="rid r-dec" href="#" data-rid="DEC-2" data-project="norn">DEC-2<\/a><\/span>$/);
+  assert.equal(proseLine('', pageProse(ctx)), '');
+});
+
+test('S6: no page file of this stage builds an id chip itself - each imports idChip from prose.mjs', () => {
+  for (const f of ['pages/slop.mjs', 'pages/roadmap.mjs', 'pages/docs.mjs', 'pages/ledger.mjs', 'cards.mjs', 'ui.mjs']) {
+    const src = fs.readFileSync(new URL(`../engine/dash/${f}`, import.meta.url), 'utf8');
+    assert.doesNotMatch(src, /data-(rid|dlv)="\$\{/, `${f} draws no chip anchor by hand`);
+    assert.match(src, /import \{[^}]*\bidChip\b[^}]*\} from '\.\.?\/prose\.mjs'/, `${f} imports idChip`);
+  }
+});
+
+test('S6: the Roadmap - an item\'s why, a drift line, an unplaced row and the editor\'s why go through the inline renderer; a card\'s tooltip stays plain', () => {
+  const item = { id: 'RM-3', kind: 'item', title: 'T', phase: 'present', status: 'building', why: 'RUN-b-9 cut K16 31->0 in engine/dash/ui.mjs', links: ['dlv:DLV-4', 'lane:gen'], horizon: null,
+    live: [], queued: [], stages: [], branches: [], spans: [], first: null, progress: { done: 0, total: 0 }, last: null, last_evidence: null,
+    flags: { claimed: null, drift: ['typed BUILT, DEC-7 says otherwise'], idle: null, gone: ['DIR-9'] }, children: [], state: 'open' };
+  const tree = it => ({ project: 'p', title: 'P', generated: '2030-01-10T12:00:00Z', themes: [{ id: 'RM-1', kind: 'theme', title: 'Core', state: 'open', children: [it], counts: { past: 0, present: 1, future: 0 } }],
+    unplaced: [{ id: 'L:stray', why: 'live lane, no item; asked Q-4' }, { id: 'feat/x', why: 'branch done 3 d ago' }], counts: { items: 1, present: 1, drift: 1, unplaced: 2 } });
+  const ctx = { project: 'p', prose: { p: { lanes: ['gen'], homes: [], repo: null } }, now: Date.parse('2030-01-10T12:00:00Z') };
+  const h = renderTab('roadmap', tree(item), ctx), row = h.slice(h.indexOf('id="rm-RM-3"'));
+  assert.match(row, /<span class="mute"><span class="prose pinline"><a class="rid r-run" href="#" data-rid="RUN-b-9" data-project="p">RUN-b-9<\/a> cut K16 <span class="pba"[^]*?<span class="ppath" data-path="engine\/dash\/ui.mjs"/, 'the why: a run chip, a before → after pair, a path chip');
+  assert.match(row, /<a class="rid r-dlv" href="#" data-dlv="DLV-4" data-project="p">DLV-4<\/a> <a class="rid r-l" href="#" data-rid="L:gen" data-project="p">L:gen<\/a>/, 'the links: idChip');
+  assert.match(row, /<div>Drift: <span class="prose pinline">typed BUILT, <a class="rid r-dec" href="#" data-rid="DEC-7" data-project="p">DEC-7<\/a> says otherwise<\/span><\/div>/);
+  assert.match(row, /<div>Link gone: <span class="prose pinline"><a class="rid r-dir" href="#" data-rid="DIR-9" data-project="p">DIR-9<\/a><\/span><\/div>/);
+  assert.match(h, /id="rm-drift"[^]*?<div class="small"><span class="prose pinline">typed BUILT, <a class="rid r-dec"/, 'the drift audit');
+  const un = h.slice(h.indexOf('id="rm-unplaced"'));
+  assert.match(un, /<a class="rid r-l" href="#" data-rid="L:stray" data-project="p">L:stray<\/a> <span class="small"><span class="prose pinline">live lane, no item; asked <a class="rid r-q" href="#" data-rid="Q-4" data-project="p">Q-4<\/a><\/span><\/span>/);
+  assert.match(un, /<span class="id">feat\/x<\/span> <span class="small"><span class="prose pinline">branch done <span class="pv">3/, 'not an id: its name as it was, its why marked');
+  const board = renderTab('roadmap', tree(item), { ...ctx, rm: { view: 'board' } });
+  assert.match(board, /data-rm-row title="RUN-b-9 cut K16 31-&gt;0 in engine\/dash\/ui.mjs">/, 'a card\'s tooltip: the why as plain text');
+  const ed = renderRmEditor(tree({ ...item, state: 'dropped', dropped: { why: 'per DEC-8, see PLAN.md' } }), 'RM-3', {});
+  assert.match(ed, /<p class="small mute"><span class="prose pinline"><a class="rid r-run" href="#" data-rid="RUN-b-9" data-project="p">/, 'the editor: the why');
+  assert.match(ed, /<h4>Dropped<\/h4><p class="small"><span class="prose pinline">per <a class="rid r-dec" href="#" data-rid="DEC-8" data-project="p">DEC-8<\/a>, see <span class="ppath"/, 'the editor: why it was dropped');
+  assert.match(ed, /<textarea data-rme="note" rows="3" maxlength="4000"><\/textarea>/, 'the note is an input: its text stays as typed');
+});
+
+test('S6: a deliverable\'s ruling and question are id chips (idChip), with the deliverable\'s project', () => {
+  const h = renderDeliverable({ id: 'DLV-1', project: 'p', branch: 'b/x', state: 'unknown', unknown_why: 'no PR found', ruling: 'Q-3', asked: 'Q-4', native: false, target: 'merged' });
+  assert.match(h, /no PR found · ruling <a class="rid r-q" href="#" data-rid="Q-3" data-project="p">Q-3<\/a> in the Inbox/);
+  assert.match(h, /<a class="rid r-q" href="#" data-rid="Q-4" data-project="p">Q-4<\/a> \(one per deliverable\)/);
 });
 
 test('the browser, S2: at 390 px a 200-character path that is a file of the project wraps as a button; a tap opens Code at its line as a new entry, Back returns', { skip: skipWhy, timeout: 240000 }, async () => {

@@ -188,7 +188,7 @@ test('roadmap row content and filters: status word, live pill to the feed, links
   const h = rmRender(), r3 = h.slice(h.indexOf('id="rm-RM-3"'));
   assert.match(r3, /<span class="chip running">building<\/span>/); assert.match(r3, /data-feed="RUN-3" data-project="p"/);
   assert.match(r3, /data-rid="DEC-2"/); assert.match(r3, /data-dlv="DLV-4" data-project="p"/); assert.match(r3, /feat\/x/);
-  assert.match(r3, /class="rmst sg-bad"[^]*S1[^]*class="rmst sg-plan"[^]*S2 tab/); assert.match(r3, /Drift: typed BUILT/);
+  assert.match(r3, /class="rmst sg-bad"[^]*S1[^]*class="rmst sg-plan"[^]*S2 tab/); assert.match(r3, /Drift: <span class="prose pinline">typed BUILT/);
   assert.match(h.slice(h.indexOf('id="rm-RM-2"')), /data-rid="L:gen"/);
   assert.deepEqual(rmIds(rmRender({ theme: 'RM-5' })), ['RM-6']);
   assert.deepEqual(rmIds(rmRender({ status: 'planned' })), ['RM-4']);

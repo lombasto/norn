@@ -129,7 +129,7 @@ test('the Docs page: the grouped list beside the reader; line numbers in the gut
   assert.match(html, /57 files/);
   assert.match(html, /id="docf-s1"[^>]*data-docfile="s1" aria-current="true"/);
   assert.match(html, /docs-g-memory[^]*showing 40 of 46[^]*data-act="sub-more"/);
-  assert.match(html, /<div class="dgut band0"><span class="dl" data-f="A-1 A-3"><details class="dmark" data-pop="3"><summary class="chip warn" aria-label="2 findings on line 3">2<\/summary><div class="dpop"[^>]*>[^]*<b>emphasis density<\/b><\/button> <span class="small mute">check 14<\/span>\s*<div class="dplaces small"><button class="lnk dplace" data-act="doc-place" data-pin="A-1" data-line="3"[^>]*>L3<\/button><\/div>[^]*a never line nothing enforces[^]*Fix:<\/span> bind it with a hook[^]*<\/details><span class="dln gage-old" id="docl-3" title="line 3 · 70 d old">3<\/span><\/span><\/div>/, 'the gutter: one marker for the line, then its number (coloured by its own age)');
+  assert.match(html, /<div class="dgut band0"><span class="dl" data-f="A-1 A-3"><details class="dmark" data-pop="3"><summary class="chip warn" aria-label="2 findings on line 3">2<\/summary><div class="dpop"[^>]*>[^]*<b>emphasis density<\/b><\/button> <span class="small mute">check 14<\/span>\s*<div class="dplaces small"><button class="lnk dplace" data-act="doc-place" data-pin="A-1" data-line="3"[^>]*>L3<\/button><\/div>[^]*a never line nothing enforces[^]*Fix:<\/span> <span class="prose pinline">bind it with a hook[^]*<\/details><span class="dln gage-old" id="docl-3" title="line 3 · 70 d old">3<\/span><\/span><\/div>/, 'the gutter: one marker for the line, then its number (coloured by its own age)');
   assert.match(html, /id="docl-3"[^>]*>3<\/span><\/span><\/div><div class="dtext"><p>Never push to main\.<\/p>\s*<\/div><\/div>/, 'the text itself carries no line number and no finding');
   assert.doesNotMatch(html, /<aside class="docfind">|class="small mute">L\d/, 'nothing inline any more');
   assert.match(html, /data-act="doc-fix" data-id="A-1" data-way="Bind it with a hook or gate"[^]*data-act="doc-fix" data-id="A-1" data-way="Accept it as prose"/, 'your call: one button per way');
@@ -181,12 +181,12 @@ test('a pinned finding (&find=) lights exactly its lines, a marker on every plac
   assert.match(html, /aria-label="1 finding on line 5"/); assert.doesNotMatch(html, /aria-label="1 finding on line 7"/, 'RULES.md:7 is not this file\'s line 7');
   const bar = html.match(/<div class="dpinbar pin-warn" id="doc-pinbar" role="status">[^]*?<\/div>/)?.[0] ?? '';
   assert.match(bar, /<b class="dpname">same rule in 3 places<\/b> <span class="small">place 1 of 3<\/span> <span class="small mute">L5<\/span>/, 'the bar: its name, the place it is at');
-  assert.match(bar, /<a class="rid dstep" href="#" data-rid="DIR-43"[^>]*>‹ previous<\/a>/, 'previous (wrapping): the record place opens the record');
+  assert.match(bar, /<a class="rid r-dir dstep" href="#" data-rid="DIR-43"[^>]*>‹ previous<\/a>/, 'previous (wrapping): the record place opens the record');
   assert.match(bar, /<button class="lnk dstep" data-go="docs" data-goins="path:C:\/r\/docs\/RULES\.md" data-goline="7" data-gofinding="A-7"[^>]*>next ›<\/button>/, 'next: the other file opens at its line with the same pin');
   assert.match(bar, /data-act="doc-unpin"/, 'close');
   const side = html.match(/id="doc-finds"[^]*?<nav/)?.[0] ?? '';
   assert.match(side, /<div class="insfind dfind pinned" data-find="A-7" data-lit="warn"><button class="lnk dpin" data-act="doc-pin" data-pin="A-7" aria-pressed="true"/, 'the side list: the pinned finding marked, its name the pin');
-  assert.match(side, /data-act="doc-place" data-pin="A-7" data-line="5"[^>]*>L5<\/button> <button class="lnk dplace" data-go="docs" data-goins="path:C:\/r\/docs\/RULES\.md" data-goline="7" data-gofinding="A-7"[^>]*>RULES\.md:7<\/button> <a class="rid dplace" href="#" data-rid="DIR-43"/, 'every place a chip: a line here, another file with the pin, the record');
+  assert.match(side, /data-act="doc-place" data-pin="A-7" data-line="5"[^>]*>L5<\/button> <button class="lnk dplace" data-go="docs" data-goins="path:C:\/r\/docs\/RULES\.md" data-goline="7" data-gofinding="A-7"[^>]*>RULES\.md:7<\/button> <a class="rid r-dir dplace" href="#" data-rid="DIR-43"/, 'every place a chip: a line here, another file with the pin, the record');
   assert.doesNotMatch(side, /data-find="A-9"/, 'a whole-file finding stays in its own card above the text');
   const src = pinned({ find: 'A-7' }, { src: true });
   assert.match(src, /<tr id="docl-5" class="pin pin-warn" data-f="A-7">/); assert.match(src, /<tr id="docl-6" class="pin pin-warn" data-f="A-7">/); assert.match(src, /<tr id="docl-7" class="">/, 'Source: the same lines lit');
