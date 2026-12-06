@@ -77,14 +77,22 @@ export default cx => {
   // settings-models S6: what each work class really ran on - the last RAN_N ended runs of the class in this project (classOfRun: the
   // stamped class, else inferred), grouped by the model they ran on (the end record's resolved id, else the model the launch asked
   // for), and whether the most used one differs from what the row names or resolves to. The records on fs.promises (stAsync).
+  // settings-speed S1: each class's last RAN_N models once per fold and settings version (an append makes a new fold, a save a new
+  // version): the sort of every ended run was 7 ms of each warm GET live (2,500 runs)
   const RAN_N = 20, rowOf = (pol, c) => { const e = pol.executors?.[c] ?? {}; return { executor: e.executor ?? '', model: e.model ?? '', effort: e.effort ?? '' }; };
+  const lastRan = new WeakMap();
+  function ranByClass(p, fold, version) {
+    const k = lastRan.get(fold); if (k?.version === version) return k.by;
+    const pol = withDefaults(settingsState(p).view).policy, at = r => r.end?.at ?? r.updated ?? '';
+    const ended = runsOf(fold).filter(r => r.end && r.state !== 'running' && r.state !== 'queued').sort((a, b) => String(at(b)).localeCompare(String(at(a))) || b.id.localeCompare(a.id, 'en', { numeric: true }));   // the newest first (same ms: the later id)
+    const by = Object.fromEntries(Object.keys(WORK_CLASSES).map(c => [c, ended.filter(r => classOfRun(r.data, pol).class === c).slice(0, RAN_N).map(r => r.end.model || r.data.model || null)]));
+    lastRan.set(fold, { version, by }); return by;
+  }
   async function routingRuns(p, info) {
-    const pol = withDefaults(settingsState(p).view).policy, cat = exExtra(p).catalogue, at = r => r.end?.at ?? r.updated ?? '';
-    const ended = runsOf(await stAsync(p)).filter(r => r.end && r.state !== 'running' && r.state !== 'queued').sort((a, b) => String(at(b)).localeCompare(String(at(a))) || b.id.localeCompare(a.id, 'en', { numeric: true }));   // the newest first (same ms: the later id)
+    const cat = exExtra(p).catalogue, by = ranByClass(p, await stAsync(p), info.version);
     return Object.fromEntries(Object.keys(WORK_CLASSES).map(c => {
-      const rs = ended.filter(r => classOfRun(r.data, pol).class === c).slice(0, RAN_N), runs = ranOn(cat, rs.map(r => r.end.model || r.data.model || null));
-      const row = info.settings.find(s => s.key === `policy.executors.${c}.model`), rowModel = row?.value || row?.resolves?.model || '';
-      return [c, { n: rs.length, runs, differs: ranDiffers(cat, runs, rowModel) }];
+      const runs = ranOn(cat, by[c]), row = info.settings.find(s => s.key === `policy.executors.${c}.model`), rowModel = row?.value || row?.resolves?.model || '';
+      return [c, { n: by[c].length, runs, differs: ranDiffers(cat, runs, rowModel) }];
     }));
   }
   // S6: every other registered project's routing (its project file + the machine budget, on fs.promises), the rows that differ from
@@ -178,19 +186,29 @@ export default cx => {
   }
   // NORN-UI-SYNC: Settings > Sync's state - this project solo or a home (home.json), machine.json ledger (the remote; the doorbell only as
   // on / off: the topic is a secret and never leaves the server), the last publish / fetch (the ledger dir's sync files, sync.mjs syncStatus's),
-  // the other homes' lag (the Ledger page's Homes rows). version = machine.json's hash: the ledger form refuses a stale one (409). Async reads only.
+  // the other homes' lag (homesOf). version = machine.json's hash: the ledger form refuses a stale one (409). Async reads only.
   async function syncInfo(p) {
     const raw = machineFile ? await readA(machineFile, '') : '';
     let m = {}; try { m = JSON.parse(raw || '{}') || {}; } catch { m = {}; /* a torn machine.json: Sync shows no ledger, its version still refuses a stale save */ }
+    await Promise.all(cx.projects.map(x => readA(path.join(x.state, 'home.json'), null)));   // primes each project's home id (homeIdOf below)
     const L = m.ledger || {}, h = homeIdOf(p.state), cfg = metaRootDir ? ledgerConfig(m, { metaRoot: metaRootDir, machineFile }) : null;
     const js = async f => { try { return JSON.parse(await readA(f, 'null')) || {}; } catch { return {}; /* a torn sync file: that block shows nothing */ } };
-    const [man, ft, stopped, blocks] = cfg ? await Promise.all([js(path.join(cfg.dir, 'home-manifest.json')), js(path.join(cfg.dir, 'sync-fetch.json')),
-      readA(path.join(cfg.dir, 'home-stopped.txt'), null), h && cfg.remote ? cx.use('ledger').syncBlocks(p) : {}]) : [{}, {}, null, {}];
-    await Promise.all(cx.projects.map(x => readA(path.join(x.state, 'home.json'), null)));   // primes each project's home id (homeIdOf below)
+    const [man, ft, stopped] = cfg ? await Promise.all([js(path.join(cfg.dir, 'home-manifest.json')), js(path.join(cfg.dir, 'sync-fetch.json')), readA(path.join(cfg.dir, 'home-stopped.txt'), null)]) : [{}, {}, null];
     return { version: hash(raw), home: h?.id ?? null, bare_home: h?.bare_home ?? null, remote: typeof L.remote === 'string' ? L.remote : null, home_id: L.home_id ?? null,
       doorbell: !!L.doorbell?.topic, head: man.head ?? null, pushed: man.pushed ?? null, stopped: stopped?.trim() || null,
-      fetched_at: ft.fetched_at ?? null, fetch_error: ft.fetch_error ?? null, failed_at: ft.failed_at ?? null, homes: blocks.homes?.rows ?? [],
+      fetched_at: ft.fetched_at ?? null, fetch_error: ft.fetch_error ?? null, failed_at: ft.failed_at ?? null, homes: h && cfg?.remote ? await homesOf(p, h.id, ft) : [],
       projects: cx.projects.map(x => ({ name: x.name, home: homeIdOf(x.state)?.id ?? null })) };
+  }
+  // settings-speed S1: Settings > Sync's Homes rows (home, lag_s, ahead_s) from the fetch's own file: sync.mjs fetchHomes writes
+  // sync-fetch.json pushed_at (one key per other home's tip) right after it moves the refs, so the list is the one the refs hold. The
+  // Ledger page's syncBlocks asked git for it (for-each-ref) and for the claims (ls-tree, cat-file) on each answer: 3 process starts,
+  // 1.2 s of a 1.5 s warm GET live, for a claims block Settings never shows.
+  async function homesOf(p, me, ft) {
+    const now = Date.now(), newest = (await stAsync(p)).newest || {};
+    return Promise.all(Object.keys(ft.pushed_at || {}).filter(x => x !== me).sort().map(async x => {
+      const m = (await statA(path.join(p.state, 'homes', x, 'records.jsonl')))?.mtimeMs, ts = newest[x];
+      return { home: x, lag_s: ts ? Math.max(0, Math.round((now - ts) / 1000)) : null, ahead_s: ts && m ? Math.max(0, Math.round((ts - m) / 1000)) : null };
+    }));
   }
   // the heavy steps (join check / apply, reconcile, home name) run the library in a worker (syncwork.mjs); tests pass o.syncWork (a fake gh)
   const syncWork = o.syncWork ?? syncWorker;
