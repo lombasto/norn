@@ -269,10 +269,21 @@ export const recordsFile = (stateDir, kind = 'question') => path.join(stateDir, 
 export const crewFile = stateDir => path.join(path.dirname(path.resolve(stateDir)), 'crew', 'crew.jsonl');
 // DWARF-NAMES: a run shows its dwarf's current name. Own runs: the crew store's last hire / rename name (a rename reaches every run the
 // dwarf took); another home's runs: the dwarf_name its newest run carries (the copies hold no crew). A store that does not parse names none.
-const crewNames = events => { const m = new Map(); for (const e of [...events].sort((a, b) => a.seq - b.seq)) if ((e.ev === 'hire' || e.ev === 'rename') && typeof e.data?.name === 'string') m.set(e.id, e.data.name); return m; };
-const copyNames = runs => { const m = new Map(); for (const r of [...runs].sort((a, b) => String(a.created).localeCompare(String(b.created)))) if (r.data?.dwarf && r.data.dwarf_name) m.set(r.data.dwarf, r.data.dwarf_name); return m; };
-const withNames = (f, names) => { for (const r of Object.values(f.items)) if (r.kind === 'run' && names.has(r.data?.dwarf)) r.data = { ...r.data, dwarf_name: names.get(r.data.dwarf) }; return f; };
-const ownNames = stateDir => { try { return crewNames(readEvents(crewFile(stateDir))); } catch { return new Map(); } };
+// DWARVES S3b: own runs also carry the dwarf's stored look as dwarf_look (the newest look event's config: data, drawn by the dashboard's
+// cells.mjs - engine/lib draws nothing); another home's runs carry none, so they show no icon.
+const crewDwarves = events => {
+  const m = new Map();
+  for (const e of [...events].sort((a, b) => a.seq - b.seq)) {
+    const d = m.get(e.id) ?? {};
+    if ((e.ev === 'hire' || e.ev === 'rename') && typeof e.data?.name === 'string') d.dwarf_name = e.data.name;
+    if (e.ev === 'look' && e.data?.config && typeof e.data.config === 'object') d.dwarf_look = e.data.config;
+    m.set(e.id, d);
+  }
+  return m;
+};
+const copyDwarves = runs => { const m = new Map(); for (const r of [...runs].sort((a, b) => String(a.created).localeCompare(String(b.created)))) if (r.data?.dwarf && r.data.dwarf_name) m.set(r.data.dwarf, { dwarf_name: r.data.dwarf_name }); return m; };
+const withDwarves = (f, dw) => { for (const r of Object.values(f.items)) if (r.kind === 'run' && dw.has(r.data?.dwarf)) r.data = { ...r.data, ...dw.get(r.data.dwarf) }; return f; };
+const ownDwarves = stateDir => { try { return crewDwarves(readEvents(crewFile(stateDir))); } catch { return new Map(); /* a store that does not parse: the runs keep the dwarf_name they started with, no icon (a launch refuses on it: crew.mjs readCrew) */ } };
 
 // only a missing file is solo: one that does not parse is an integrity error (read as solo, new ids would lose the home prefix)
 const idFile = (stateDir, file, re) => {
@@ -483,7 +494,7 @@ export function copyItems(stateDir, kind) {
   if (!home) return out;
   for (const h of otherHomes(stateDir, home)) {
     let f; try { f = fold(readEvents(copyFile(stateDir, h, kind))); } catch { continue; }
-    if (kind === 'run') withNames(f, copyNames(Object.values(f.items)));
+    if (kind === 'run') withDwarves(f, copyDwarves(Object.values(f.items)));
     for (const it of Object.values(f.items)) if (it.kind === kind) out.push({ ...it, home: h, data: { ...it.data, ...(typeof it.data?.lane === 'string' ? { lane: laneNameIn(laneIdIn(it.data.lane, h), home.id) } : {}) } });
   }
   return out;
@@ -501,7 +512,7 @@ const joinFolds = (a, b) => ({ seq: a.seq, runs_seq: b.seq, next: { ...a.next, .
   ...(a.pending ? { pending: a.pending, conflicts: a.conflicts, integrity: a.integrity, newest: a.newest, waits: a.waits, refusals: a.refusals } : {}) });
 // META-DASH-ASYNC R1: inside a primed dash request the snapshot's fold (lib/fsnap.mjs) - a lib that folds again (limitgate, ...) reads nothing
 // dash-speed S4: under a state store the fold is memoised by the versions of the logs it read (an append folds a NEW object)
-export const loadState = stateDir => snap.getStore()?.folds.get(stateDir) ?? memo(`state ${path.resolve(stateDir)}`, () => joinFolds(loadShared(stateDir, 'question'), withNames(fold(readEvents(recordsFile(stateDir, 'run'))), ownNames(stateDir))));
+export const loadState = stateDir => snap.getStore()?.folds.get(stateDir) ?? memo(`state ${path.resolve(stateDir)}`, () => joinFolds(loadShared(stateDir, 'question'), withDwarves(fold(readEvents(recordsFile(stateDir, 'run'))), ownDwarves(stateDir))));
 /** META-DASH-ASYNC R1: loadState on fs.promises (the two records files read concurrently on the threadpool; the same fold) */
 // dash-speed S5: under a state store (the dashboard) its logs are memory: only what no store holds is primed, the fold is loadState's memo
 export async function loadStateAsync(stateDir) {
@@ -513,7 +524,7 @@ export async function loadStateAsync(stateDir) {
   }
   if (heldEntry(recordsFile(stateDir, 'run'))) return loadState(stateDir);
   const [qa, ru, cw] = await Promise.all([readEventsAsync(recordsFile(stateDir, 'question')), readEventsAsync(recordsFile(stateDir, 'run')), readEventsAsync(crewFile(stateDir)).catch(() => [])]);
-  return joinFolds(fold(qa), withNames(fold(ru), crewNames(cw)));
+  return joinFolds(fold(qa), withDwarves(fold(ru), crewDwarves(cw)));
 }
 
 // ---------- lock (exclusive create, retry 25 ms, stale after 10 s or at once when its holder pid on this host is gone) ----------

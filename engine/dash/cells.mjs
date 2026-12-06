@@ -4,6 +4,7 @@ import { meter, hoChip, fin, exClass } from './widgets.mjs';
 import { esc } from './docs.mjs';
 import { fmtDur } from './activity.mjs';
 import { diffBlock } from './diffview.mjs';
+import { iconSvg } from './norn/dwarf.mjs';
 // esc, fin and exClass have one home each (docs.mjs, widgets.mjs); a page takes them from here with the other cells
 export { esc, fin, exClass };
 // ---------- formatting ----------
@@ -31,8 +32,10 @@ export function fmtTime(iso, now = Date.now()) {
   return day === today ? hm : `${day.slice(0, 4) === today.slice(0, 4) ? day.slice(5) : day} ${hm}`;
 }
 export const fmtDate = iso => { const t = Date.parse(iso ?? ''); return Number.isFinite(t) ? ymd(new Date(t)) : '-'; };
-/** a run's dwarf (DWARVES 3.3): its display name, bold, with data-dwarf for the dossier link the Dwarves page adds (?tab=dwarves&dwarf=<id>) */
-export const dwarfName = d => (d ? ` <b class="aname" data-dwarf="${esc(d.id)}">${esc(d.name)}</b>` : '');
+/** a run's dwarf (DWARVES 3.3): its display name, bold, with data-dwarf for the dossier link the Dwarves page adds (?tab=dwarves&dwarf=<id>);
+ * its stored look (3.4, the row's d.look) as the 16 px icon on a tile before the name, inside the <b> so the two never wrap apart; the
+ * icon is aria-hidden (the name says who). No look (another home's run): the name alone. */
+export const dwarfName = d => (d ? ` <b class="aname" data-dwarf="${esc(d.id)}">${d.look ? `<span class="dwarf-tile" aria-hidden="true">${iconSvg(d.look)}</span>` : ''}${esc(d.name)}</b>` : '');
 /** who ran a run: its dwarf, else its kind word (a check-in, a merge, a run from before the crew) - never a blank */
 export const runWho = (d, kw) => (d ? dwarfName(d) : kw ? ` <span class="mute">${esc(kw)}</span>` : '');
 export const chip = (cls, txt) => `<span class="chip ${esc(cls)}">${esc(txt ?? cls)}</span>`;
