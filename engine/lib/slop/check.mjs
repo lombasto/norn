@@ -4,6 +4,7 @@
 // carried through git's rename detection, and a head finding is new only when the base had fewer of that fingerprint.
 // The check is pure on git: it returns ONE result object; host.mjs is the one writer (holds, reports, waivers applied).
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
@@ -99,35 +100,45 @@ export async function primeRules(projectDir = null, dir = RULES_DIR) {
   await prime({ files: [...jsonNames(dir).map(f => path.join(dir, f)), ...(own ? [...new Set([...jsonNames(own).map(f => path.join(own, f)), registerFile(projectDir)])] : [])] });
 }
 
+// RM-45: one patch entry checked as the loader checks it (the save checks it the same way, overridePlan), named in the loader's words.
+// slop-rules-ui S2: files / exclude are lists of globs - a string loaded and then failed inside every check
+const GLOB_LISTS = ['files', 'exclude'];
+function checkPatch(id, p, r) {
+  const bad = Object.keys(p).filter(k => !['enabled', 'level', 'shadow', 'params'].includes(k));
+  if (!r) throw new Error(`overrides.json: no rule ${id}`);
+  if (bad.length) throw new Error(`overrides.json ${id}: only enabled, level, shadow and params may change (not ${bad.join(', ')})`);
+  const badP = Object.keys(p.params || {}).filter(k => !KIND_PARAMS[r.kind].includes(k));
+  if (badP.length) throw new Error(`overrides.json ${id}: ${r.kind} takes the params ${KIND_PARAMS[r.kind].join(', ') || '(none)'} (not ${badP.join(', ')})`);
+  for (const k of GLOB_LISTS) if (p.params?.[k] !== undefined && !(Array.isArray(p.params[k]) && p.params[k].every(g => typeof g === 'string' && g))) throw new Error(`overrides.json ${id}: ${k} is a list of globs (got ${JSON.stringify(p.params[k])})`);
+  if (p.params?.allow !== undefined && !allowData(p.params.allow)) throw new Error(`overrides.json ${id}: allow is { token (a regex), listed_in (a file) }`);
+  if (p.level !== undefined && !LEVELS.includes(p.level)) throw new Error(`overrides.json ${id}: level is one of ${LEVELS.join(' | ')}`);
+}
 /**
  * A project's rules as loaded, the disabled ones too (effectiveRules drops them, ruleTable lists them): the built-ins, the project's own
  * rules (<project folder>/rules/slop/P-*.json, ids P-*, project kinds only) and overrides.json, a sparse patch keyed by id: { enabled,
  * level, shadow, params: { listed params of that kind } }. A patch can switch, relevel or retune a rule, never replace its text.
- * -> { rules (patched), base: Map(id -> the rule as its file has it), patch: Map(id -> its overrides.json entry) }
+ * over: the overrides.json text to load instead of the file's (overridePlan's new text); extra: P- rules by id read instead of their
+ * file (a proposal Install is about to write).
+ * -> { rules (patched), base: Map(id -> the rule as its file has it), patch: Map(id -> its overrides.json entry), over (the text loaded) }
  */
-function ruleSet({ projectDir = null, dir = RULES_DIR } = {}) {
-  const own = projectDir ? path.join(projectDir, 'rules', 'slop') : null, has = own && existsS(own);
-  const rules = [...loadRules(dir), ...(has ? jsonNames(own, /^P-.*\.json$/).map(f => {
-    const r = readRule(path.join(own, f));
-    if (r.id !== f.slice(0, -5) || !PROJECT_KINDS.includes(r.kind)) throw new Error(`${f}: a project rule's id is its file name (P-...) and its kind one of ${PROJECT_KINDS.join(', ')}`);
+function ruleSet({ projectDir = null, dir = RULES_DIR, over, extra = {} } = {}) {
+  const own = projectDir ? path.join(projectDir, 'rules', 'slop') : null, has = own && existsS(own), names = new Set([...(has ? jsonNames(own, /^P-.*\.json$/) : []), ...Object.keys(extra).map(id => `${id}.json`)]);
+  const rules = [...loadRules(dir), ...[...names].sort().map(f => {
+    const id = f.slice(0, -5), r = Object.hasOwn(extra, id) ? checkRule(extra[id], f) : readRule(path.join(own, f));
+    if (r.id !== id || !PROJECT_KINDS.includes(r.kind)) throw new Error(`${f}: a project rule's id is its file name (P-...) and its kind one of ${PROJECT_KINDS.join(', ')}`);
     return r;
-  }) : [])];
+  })];
   const base = new Map(rules.map(r => [r.id, r])), of = new Map(base), patch = new Map();
-  const over = has ? readText(path.join(own, 'overrides.json')) : null;
+  if (over === undefined) over = has ? readText(path.join(own, 'overrides.json')) : null;
   if (over !== null) {
     for (const [id, p] of Object.entries(JSON.parse(over))) {
-      const r = of.get(id), bad = Object.keys(p).filter(k => !['enabled', 'level', 'shadow', 'params'].includes(k));
-      if (!r) throw new Error(`overrides.json: no rule ${id}`);
-      if (bad.length) throw new Error(`overrides.json ${id}: only enabled, level, shadow and params may change (not ${bad.join(', ')})`);
-      const badP = Object.keys(p.params || {}).filter(k => !KIND_PARAMS[r.kind].includes(k));
-      if (badP.length) throw new Error(`overrides.json ${id}: ${r.kind} takes the params ${KIND_PARAMS[r.kind].join(', ') || '(none)'} (not ${badP.join(', ')})`);
-      if (p.params?.allow !== undefined && !allowData(p.params.allow)) throw new Error(`overrides.json ${id}: allow is { token (a regex), listed_in (a file) }`);
-      if (p.level !== undefined && !LEVELS.includes(p.level)) throw new Error(`overrides.json ${id}: level is one of ${LEVELS.join(' | ')}`);
+      const r = of.get(id);
+      checkPatch(id, p, r);
       of.set(id, { ...r, ...p.params, ...(p.params?.levels ? { levels: { ...r.levels, ...p.params.levels } } : {}), ...(p.level ? { level: p.level } : {}), ...('shadow' in p ? { shadow: !!p.shadow } : {}), ...('enabled' in p ? { enabled: !!p.enabled } : {}) });
       patch.set(id, p);
     }
   }
-  return { rules: [...of.values()], base, patch };
+  return { rules: [...of.values()], base, patch, over };
 }
 /** The effective rule set of a project (audit REPORT sec. 6): ruleSet's rules less the disabled ones. */
 export function effectiveRules({ projectDir = null, dir = RULES_DIR } = {}) {
@@ -166,6 +177,65 @@ export function ruleTable({ projectDir = null, dir = RULES_DIR, checks = [], wai
       patch: keys, params: KIND_PARAMS[r.kind] ?? [], pr: off ? null : levelWord(b), holds: off || keys.length ? 'this machine' : 'every check', levels: levelsLine(r, b, keys.length > 0),
       found: found.get(r.id)?.size ?? 0, waivers: waived.get(r.id)?.size ?? 0, ...(r.kind === 'model' && t ? { precision: { rated: t.rated, up: t.up, precision: t.precision, suggest: t.suggest } } : {}) };
   });
+}
+
+// slop-rules-ui S2 (RM-39): the one writer of overrides.json - the switch (POST /api/guarantor), `norn slop rule` and a slop proposal's
+// Install all write the text this returns, so the same change leaves the same bytes. A rule's state in the decision: { state (on | watch
+// | off), level, exclude (the patch's list; null = the rule file's own) }
+const stateOf = (r, p) => ({ state: r.enabled === false ? 'off' : r.shadow ? 'watch' : 'on', level: r.level, exclude: p?.params?.exclude ?? null });
+const sameJson = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+/**
+ * one change of one rule's patch, checked, nothing written -> { id, file, from, to (stateOf), before (the file's text | null), after (the
+ * new text), same (nothing changes) }. change: { state?: on | watch | off, level?, params?: { key: value | null (back to the rule file's) } }.
+ * A key that equals the rule file's value leaves the patch, so changing a rule back leaves no entry. The new text is loaded whole as the
+ * loader loads it (its own words: a param the kind does not take, a glob list that is not a list), the patched rule is checked whole
+ * (checkRule), and when its params change its own fixture runs (fixtureFault; a level or a switch does not change what it finds).
+ * o: { seen: { state?, level? } the page showed (else err.stale), rule: a P- rule Install is about to write }. Throws naming the file.
+ */
+export function overridePlan(projectDir, id, change = {}, { seen = {}, rule = null } = {}) {
+  if (!projectDir) throw new Error('a rule changes in a project folder: name the project');
+  const file = path.join(projectDir, 'rules', 'slop', 'overrides.json'), F = file.split(path.sep).join('/'), extra = rule ? { [rule.id]: rule } : {};
+  const cur = ruleSet({ projectDir, extra }), r = cur.rules.find(x => x.id === id), b = cur.base.get(id);
+  if (!r) throw new Error(`no slop rule ${id}: a built-in id or a project rule P-<name>.json`);
+  const from = stateOf(r, cur.patch.get(id)), stale = m => Object.assign(new Error(`${id} is ${m}: reload the rule list`), { stale: true });
+  if (seen.state !== undefined && seen.state !== from.state) throw stale(`${from.state} now, not ${seen.state}`);
+  if (seen.level !== undefined && seen.level !== from.level) throw stale(`${from.level} now, not ${seen.level}`);
+  if (change.state !== undefined && !['on', 'watch', 'off'].includes(change.state)) throw new Error(`${id}: a slop rule is on, watch or off (not ${JSON.stringify(change.state)})`);
+  const ov = JSON.parse(cur.over ?? '{}'), p = { ...(ov[id] || {}) }, params = { ...(p.params || {}) };
+  const put = (o, k, v, own) => { if (sameJson(v, own)) delete o[k]; else o[k] = v; };
+  if (change.state === 'off') { p.enabled = false; delete p.shadow; }
+  else if (change.state) { put(p, 'enabled', true, b.enabled !== false); put(p, 'shadow', change.state === 'watch', !!b.shadow); }
+  if (change.level !== undefined) put(p, 'level', change.level, b.level);
+  for (const [k, v] of Object.entries(change.params || {})) { if (v === null) delete params[k]; else put(params, k, v, b[k]); }
+  if (Object.keys(params).length) p.params = params; else delete p.params;
+  if (Object.keys(p).length) ov[id] = p; else delete ov[id];
+  const after = JSON.stringify(ov, null, 2) + '\n', next = ruleSet({ projectDir, extra, over: after }), nr = next.rules.find(x => x.id === id);
+  checkRule(nr, `overrides.json ${id}`);
+  if (!sameJson(p.params, cur.patch.get(id)?.params)) { const fx = fixtureFault(nr); if (fx) throw new Error(`${F}: overrides.json ${id}: with this patch the rule misses its own fixture: ${fx}`); }
+  return { id, file: F, from, to: stateOf(nr, next.patch.get(id)), before: cur.over, after, same: cur.over === null ? !Object.keys(ov).length : cur.over === after };
+}
+/**
+ * slop-rules-ui S2: a rule's own fixture as tests/slop.test.mjs runs it - main = its base files, a branch = its head files, slopCheck with
+ * the rule alone -> null | why not ('hit <files> finds nothing' / 'miss <file> finds line n'). Only the kinds code runs alone: a tool
+ * rule's answer is recorded (it cannot see a patch), a model rule's is a paid read, a machine rule reads this machine: null for those.
+ */
+export function fixtureFault(rule) {
+  if (rule.tool || rule.kind === 'model' || rule.machine || rule.fixture.hit.signals) return null;
+  const run = fx => {
+    const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'norn-slopfx-')), g = (...a) => gitRun(repo, ['-c', 'user.name=norn', '-c', 'user.email=norn@localhost', '-c', 'core.autocrlf=false', ...a]);
+    const put = files => { for (const [f, t] of Object.entries(files || {})) { fs.mkdirSync(path.dirname(path.join(repo, f)), { recursive: true }); fs.writeFileSync(path.join(repo, f), t); } };
+    try {
+      g('init', '-q', '-b', 'main'); put(fx.base); g('add', '-A'); g('commit', '-q', '--allow-empty', '-m', 'base'); g('checkout', '-q', '-b', 'fx');
+      for (const f of Object.keys(fx.base || {})) if (!(f in (fx.head || {}))) fs.rmSync(path.join(repo, f));
+      put(fx.head); g('add', '-A'); g('commit', '-q', '--allow-empty', '-m', 'head');
+      return slopCheck({ repo, base: 'main', rules: [{ ...rule, enabled: true }], tool: () => null }).findings.filter(f => f.new);
+    } finally { fs.rmSync(repo, { recursive: true, force: true }); }
+  };
+  const hit = run(rule.fixture.hit), unrun = hit.find(f => f.unrun);
+  if (unrun) return `it could not run (${unrun.msg})`;
+  if (!hit.length) return `hit ${Object.keys(rule.fixture.hit.head || {}).join(', ')} finds nothing`;
+  const m = run(rule.fixture.miss).find(f => !f.unrun);
+  return m ? `miss ${m.file} finds line ${m.line}` : null;
 }
 
 /** the rule-set hash every stored check carries (audit 6): an edited rule (its text or its `rev`) makes "checked clean at head X" stale */

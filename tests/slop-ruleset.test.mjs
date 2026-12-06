@@ -164,7 +164,7 @@ test('S2 row 2: exclude as a string is refused at save, and the loader refuses i
 
 test('S2 row 3: a patch that makes the rule miss its own fixture\'s hit is refused, naming the file', () => {
   const dir = withRules(mkTmp('slop-s2-fx-')), before = ovText(dir);
-  assert.throws(() => overridePlan(dir, 'K12', { params: { exclude: ['src/**'] } }), e => /overrides\.json K12: with this patch the rule misses its own fixture: hit src\/a\.mjs finds nothing/.test(e.message) && e.message.includes(ovFile(dir).split(path.sep).join('/')));
+  assert.throws(() => overridePlan(dir, 'K12', { params: { exclude: ['src/**'] } }), e => /overrides\.json K12: with this patch the rule misses its own fixture: hit src\/a\.mjs, src\/b\.ts, src\/c\.rs finds nothing/.test(e.message) && e.message.includes(ovFile(dir).split(path.sep).join('/')));
   assert.equal(ovText(dir), before);
   const ok = overridePlan(dir, 'K12', { params: { exclude: ['**/vendor/**', '**/third_party/**', 'gen/**'] } });
   assert.deepEqual(JSON.parse(ok.after).K12, { params: { exclude: ['**/vendor/**', '**/third_party/**', 'gen/**'] } }, 'an exclude that keeps the fixture passes');
@@ -193,12 +193,12 @@ test('S2 row 5: the decision holds before and after; the file\'s new text is exa
   assert.deepEqual(JSON.parse(ovText(dir)).K16, { enabled: false });
 }));
 
-test('S2 row 7: off, watch or a lower level from a role that is not the owner or the controller is refused by the record; tightening is anyone\'s', () => {
+test('S2 row 7: off, watch, a lower level or a new exclude from a role that is not the owner or the controller (the check-in) is refused by the record; tightening is not', () => {
   const state = mkTmp('slop-s2-rec-'), dec = (by, from, to) => () => record(state, { kind: 'decision', ev: 'create', by, data: { lane: 'slop-rules', question: 'slop rule K16', choice: 'x', why: 'w', slop_rule: { id: 'K16', from, to, before: null, after: '{}\n' } } });
   const on = { state: 'on', level: 'BLOCK', exclude: null };
-  for (const to of [{ ...on, state: 'off' }, { ...on, state: 'watch' }, { ...on, level: 'WARN' }, { ...on, exclude: ['gen/**'] }]) assert.throws(dec('worker', on, to), /only the owner or the controller loosens a slop rule/, JSON.stringify(to));
+  for (const to of [{ ...on, state: 'off' }, { ...on, state: 'watch' }, { ...on, level: 'WARN' }, { ...on, exclude: ['gen/**'] }]) assert.throws(dec('checkin', on, to), /only the owner or the controller loosens a slop rule/, JSON.stringify(to));
   assert.doesNotThrow(dec('controller', on, { ...on, level: 'WARN' })); assert.doesNotThrow(dec('dashboard', on, { ...on, state: 'off' }));
-  assert.doesNotThrow(dec('worker', { ...on, level: 'WARN' }, on), 'BLOCK again is anyone\'s');
+  assert.doesNotThrow(dec('checkin', { ...on, level: 'WARN' }, on), 'BLOCK again: the check-in may (a worker writes no decision at all)');
   assert.throws(dec('controller', on, { ...on, state: 'maybe' }), /slop_rule\.to\.state must be one of on \| watch \| off/);
 });
 
@@ -211,7 +211,16 @@ test('S2: norn slop rule <id> is the controller\'s path - the same check, a deci
   const r = norn('K16', '--level', 'BLOCK', '--as', 'controller', '--why', 'back to its file');
   assert.equal(r.status, 0, r.stderr); assert.match(r.stdout, /slop rule K16: WARN -> BLOCK \(DEC-[\w-]+\)/);
   assert.equal(JSON.parse(ovText(dir)).K16, undefined, 'the patch entry is gone: BLOCK is the file\'s level');
-  const w = norn('K16', '--to', 'off', '--as', 'worker', '--why', 'x');
+  const w = norn('K16', '--to', 'off', '--as', 'checkin', '--why', 'x');
   assert.equal(w.status, 2); assert.match(w.stderr, /only the owner or the controller loosens a slop rule/); assert.equal(JSON.parse(ovText(dir)).K16, undefined, 'refused: nothing written');
   assert.match(norn('K16', '--level', 'WARN', '--as', 'controller').stderr, /--why is required/);
+});
+
+test('S2: each row of Slop > Rules carries its Change - the other states and levels on the switch act, what the row shows as from / was', async () => {
+  const html = renderTab('slop', { project: 'kestrel', counts: {}, labels: {}, sub: 'rules', limit: SUB_CAP, rules: tablePart(), parts_loading: false }, { project: 'kestrel' });
+  const k11 = html.slice(html.indexOf('id="slop-rule-K11"'), html.indexOf('id="slop-rule-M1"'));
+  for (const [to, level] of [['watch'], ['off'], ['on', 'BLOCK'], ['on', 'TREND'], ['on', 'LIST']]) assert.match(k11, new RegExp(`data-act="slop-rule" data-id="K11" data-from="on" data-was="WARN" data-to="${to}"${level ? ` data-level="${level}"` : '>'}`));
+  assert.doesNotMatch(k11, /data-to="on">|data-level="WARN"/, 'not the state or level it has');
+  const { acts } = await import('../engine/dash/pages/slop-acts.mjs');
+  assert.equal(typeof acts['slop-rule'], 'function', 'the act is in the page\'s acts table');
 });
