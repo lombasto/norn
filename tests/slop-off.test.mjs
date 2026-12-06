@@ -11,11 +11,8 @@ import { loadState } from '../engine/lib/records.mjs';
 import { mergeQueue } from '../engine/lib/mergeq.mjs';
 import { tickSlop } from '../engine/lib/slop/daily.mjs';
 import { digest } from '../engine/lib/digest.mjs';
-import { renderTab } from '../engine/dash/ui.mjs';
-import { GUARD_SUBS, guardSummary, guardPart } from '../engine/dash/guardparts.mjs';
-// META-UX-BUILD S2: the Guard page = the summary + one sub-view's part at a time; all sub-views together = what the one page showed
-const guardPage = (g, ctx) => GUARD_SUBS.map(([sub]) => renderTab('slop', { ...guardSummary(g), sub, limit: 40, ...guardPart(g, sub), parts_loading: false }, ctx)).join('');
 import { fixture } from './helpers/dash-fixture.mjs';
+import { guardGet, guardPage } from './helpers/guard-page.mjs';
 import { settled } from './helpers/settled.mjs';
 import { waitFor } from './helpers/wait.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
@@ -108,11 +105,11 @@ test('off: /api/guard has no code rows and says slop off; the Guard page is a pl
   const f = await fixture({ project: { policy: { lanes: {}, slop: { run_end: false } } } });
   try {
     writeHold(f.pa.state);
-    let g = (await f.get('/api/guard?project=kestrel')).data;
+    let g = await guardGet(f, 'header');   // guard-speed S2b: the rows as the header reads them, the counts from Per type, the page from its parts
     assert.equal(g.slop, false);
     assert.ok(!g.rows.some(r => r.type === 'code'), 'no slop rows');
-    assert.ok(!g.types.some(t => t.type === 'code'), 'no code type in the counts either');
-    const html = guardPage(g, { project: 'kestrel', look: 'norn', art: true });
+    assert.ok(!(await guardGet(f, 'types')).types.rows.some(t => t.type === 'code'), 'no code type in the counts either');
+    const html = await guardPage(f, { project: 'kestrel', look: 'norn', art: true });
     assert.ok(!/SloppaChoppa|orc-|slop-popups/.test(html), 'no orc, no pop-up line, no SloppaChoppa words');
     // bddb2b4c (ui-spend-slop): the page has no banner (slop-orc) and no plain-list card (slop-plain), on or off; the count is Per type's
     for (const id of ['slop-count-types', 'slop-rows']) assert.ok(html.includes(`id="${id}"`), id);
@@ -121,11 +118,11 @@ test('off: /api/guard has no code rows and says slop off; the Guard page is a pl
     const r = await f.post('/api/settings', { project: 'kestrel', version: v.version, changes: { 'policy.slop.enabled': true } });
     assert.equal(r.status, 200, JSON.stringify(r.data));
     assert.equal(JSON.parse(fs.readFileSync(f.pa.file, 'utf8')).policy.slop.run_end, undefined, 'the old key folded away on save');
-    g = (await f.get('/api/guard?project=kestrel')).data;
+    g = await guardGet(f, 'header');
     assert.equal(g.slop, true);
     assert.ok(g.rows.some(r => r.type === 'code'), 'on again: the recorded finding shows');
-    assert.equal(g.types.find(t => t.type === 'code').open, 1);
-    assert.match(guardPage(g, { project: 'kestrel' }), /id="slop-S-fp1"[^]*id="slop-count-types"><h2>Open per type <span class="mute small">2 open findings · /, 'on again: the finding has its row and its count');
+    assert.equal((await guardGet(f, 'types')).types.rows.find(t => t.type === 'code').open, 1);
+    assert.match(await guardPage(f), /id="slop-S-fp1"[^]*id="slop-count-types"><h2>Open per type <span class="mute small">2 open findings · /, 'on again: the finding has its row and its count');
   } finally { await f.done(); }
 });
 

@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import dc from 'node:diagnostics_channel';
 import http from 'node:http';
 import fs from 'node:fs';
+import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { fixture, SID } from './helpers/dash-fixture.mjs';
 import { timed } from './helpers/race.mjs';
@@ -15,9 +16,10 @@ import { BUDGETS } from '../engine/dash/speedwatch.mjs';
 import { lockSleeps } from '../engine/lib/records.mjs';
 import { snap } from '../engine/lib/fsnap.mjs';
 
-// one GET per budget row; `other` stands for every other /api/ GET (plan, projects, docs)
+// one GET per budget row; `other` stands for every other /api/ GET (plan, projects, docs). /api/guard: the header part, the one every page
+// fetches (DEC-b-376; a part is required, guard-speed S2b)
 const ROUTES = [['/api/strip', '/api/strip?project=kestrel'], ['/api/lanes', '/api/lanes?project=kestrel'], ['/api/agents', '/api/agents?project=kestrel'],
-  ['/api/home', '/api/home?project=kestrel'], ['/api/records', '/api/records?project=kestrel'], ['/api/guard', '/api/guard?project=kestrel'],
+  ['/api/home', '/api/home?project=kestrel'], ['/api/records', '/api/records?project=kestrel'], ['/api/guard', '/api/guard?project=kestrel&part=header'],
   ['/api/inbox', '/api/inbox?project=kestrel'], ['other', '/api/plan'], ['other', '/api/projects'],
   ['other', '/api/docs?project=kestrel'], ['other', '/api/docs?project=kestrel&part=file&file=doc-0'],   // doc-findings-view S1: the Docs list and one file part
   ['other', '/api/docs?project=kestrel&part=rules'], ['other', '/api/docs?project=kestrel&part=guarantors']];   // H3: Docs > Rules and Docs > Guarantors
@@ -138,7 +140,7 @@ test('S13: a run\'s transcript is searched once: the second /api/agents answer s
 test('S13, guard-speed S1: the Guard and Records answers read neither scope/refusals.jsonl nor slop/checks.jsonl, an append included', async () => {
   const f = await fixture({ dash: { speedEvalMs: 0 } }), S = f.pa.state, ref = path.join(S, 'scope', 'refusals.jsonl'), chk = path.join(S, 'slop', 'checks.jsonl');
   const row = why => JSON.stringify({ at: new Date().toISOString(), run: 'RUN-1', lane: 'seabed', tool: 'Edit', target: 'a.mjs', why }) + '\n';
-  const GETS = ['/api/guard?project=kestrel', '/api/records?project=kestrel'];
+  const GETS = ['/api/guard?project=kestrel&part=header', '/api/records?project=kestrel'];
   // how often each of the two logs was read, over both routes' answers so far
   const reads = async () => { const c = (await f.get('/api/speed')).data.census, n = { 'refusals.jsonl': 0, 'checks.jsonl': 0 };
     for (const k of ['/api/guard', '/api/records']) for (const r of c[k]?.log_reads ?? []) if (path.basename(r.path) in n) n[path.basename(r.path)] += r.n;
@@ -153,5 +155,26 @@ test('S13, guard-speed S1: the Guard and Records answers read neither scope/refu
     fs.appendFileSync(ref, row('outside Scope again (DIR-1)'));
     for (const r of GETS) assert.equal((await f.get(r)).status, 200, r);
     assert.deepEqual(await reads(), { 'refusals.jsonl': 0, 'checks.jsonl': 0 }, 'an append is followed, not read whole');
+  } finally { await f.done(); }
+});
+
+// guard-speed S2 (RM-b-82): the header (index.html guardHeader), Runs and Settings fetched the full Guard view - live 185 KB on norn,
+// 118 KB of it the 125 unrated second-voice rows (why, quote, source each). Each now reads the header part: on 200 such rows, sized as
+// the live ones, every /api/guard answer they fetch stays within the route's KB
+test('guard-speed S2: the header, Runs and Settings read a Guard answer within its KB on 200 unrated second-voice rows', async () => {
+  const f = await fixture({ dash: { speedEvalMs: 0 } }), chk = path.join(f.pa.state, 'slop', 'checks.jsonl'), at = new Date().toISOString();
+  const vf = i => ({ rule: `M${i % 7}`, level: 'WARN', file: `engine/lib/mod${i % 40}.mjs`, line: i + 1, msg: `a model finding ${i}: `.padEnd(210, 'why it reads as slop, said at the live length. '),
+    snippet: `const x${i} = `.padEnd(130, 'y'), fp: createHash('sha1').update(String(i)).digest('hex').slice(0, 16), new: true, shadow: true, voice: true });
+  fs.mkdirSync(path.dirname(chk), { recursive: true });
+  fs.writeFileSync(chk, JSON.stringify({ branch: 'norn/b/seabed', base: 'a', head: 'b', hash: 'h', run: 'RUN-1', at, findings: Array.from({ length: 200 }, (_, i) => vf(i)) }) + '\n');
+  const { loadTab, guardHeadUrl } = await import('../engine/dash/ui.mjs'), html = fs.readFileSync(path.join(import.meta.dirname, '..', 'engine', 'dash', 'index.html'), 'utf8');
+  const kb = {}, get = async u => { const x = await f.get(u); if (u.startsWith('/api/guard')) kb[u] = Buffer.byteLength(JSON.stringify(x.data)) / 1024; return x.data; };
+  try {
+    const runs = await loadTab('runs', 'kestrel', get), set = await loadTab('settings', 'kestrel', get);
+    for (const [u, n] of Object.entries(kb)) assert.ok(n <= BUDGETS.routes['/api/guard'].kb, `${u}: ${Math.round(n)} KB (budget ${BUDGETS.routes['/api/guard'].kb})`);
+    assert.equal(runs.guard.rows.filter(r => r.id.startsWith('V-')).length, 200, 'every second-voice row reaches the chips');
+    assert.ok(set.guard.rows.length >= 200);
+    assert.match(html, /function guardHeader\(\) \{[^]*?shared\(guardHeadUrl\(/, 'the header fetches the same part');
+    assert.deepEqual([guardHeadUrl('project=kestrel'), ...Object.keys(kb)], Array(2).fill('/api/guard?project=kestrel&part=header'), 'the three read one answer (joined in the page)');
   } finally { await f.done(); }
 });
