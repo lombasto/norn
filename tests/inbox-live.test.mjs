@@ -530,13 +530,14 @@ test('readable-text S7: the Inbox page reads the page\'s keys (ctx.prose), not a
 test('readable-text S7: POST /api/prose/resolve - a bare name one file of the Code page\'s index carries is that file; a name two carry, or none, is nothing', async () => {
   const f = await fixture();
   try {
-    for (const rel of ['engine/ui.mjs', 'a/dup.mjs', 'b/dup.mjs']) { fs.mkdirSync(path.dirname(path.join(f.pa.root, rel)), { recursive: true }); fs.writeFileSync(path.join(f.pa.root, rel), 'x\n'); }
+    const FILES = ['engine/ui.mjs', 'a/dup.mjs', 'b/dup.mjs', 'tests/fixtures/x/ui.mjs', 'tests/fixtures/x/FIX.md'];
+    for (const rel of FILES) { fs.mkdirSync(path.dirname(path.join(f.pa.root, rel)), { recursive: true }); fs.writeFileSync(path.join(f.pa.root, rel), 'x\n'); }
     const ix = path.join(f.pa.state, 'code', 'index.json'); fs.mkdirSync(path.dirname(ix), { recursive: true });
-    fs.writeFileSync(ix, JSON.stringify({ sha: 'abc', files: ['engine/ui.mjs', 'a/dup.mjs', 'b/dup.mjs', 'gone/old.mjs'].map(file => ({ file, lines: 1 })) }));
-    const r = await f.post('/api/prose/resolve', { project: 'kestrel', paths: ['ui.mjs', 'dup.mjs', 'old.mjs', 'nothing.mjs', 'UI.mjs'], grd: [] });
+    fs.writeFileSync(ix, JSON.stringify({ sha: 'abc', files: [...FILES, 'gone/old.mjs'].map(file => ({ file, lines: 1 })) }));
+    const r = await f.post('/api/prose/resolve', { project: 'kestrel', paths: ['ui.mjs', 'dup.mjs', 'old.mjs', 'nothing.mjs', 'UI.mjs', 'FIX.md'], grd: [] });
     assert.equal(r.status, 200, JSON.stringify(r.data));
-    assert.deepEqual(r.data.paths, { 'ui.mjs': { code: 'engine/ui.mjs' }, 'dup.mjs': null, 'old.mjs': null, 'nothing.mjs': null, 'UI.mjs': null },
-      'one indexed file: that file; two: neither; an indexed file gone from the root: nothing; no such name: nothing; the name as written (case kept)');
+    assert.deepEqual(r.data.paths, { 'ui.mjs': { code: 'engine/ui.mjs' }, 'dup.mjs': null, 'old.mjs': null, 'nothing.mjs': null, 'UI.mjs': null, 'FIX.md': null },
+      'one indexed file: that file (a test fixture of the same name aside); two: neither; an indexed file gone from the root: nothing; no such name: nothing; the name as written (case kept); a fixture alone: nothing');
     fs.writeFileSync(ix, JSON.stringify({ sha: 'abd', files: [{ file: 'a/dup.mjs', lines: 1 }] }));
     const t = new Date(Date.now() + 5000); fs.utimesSync(ix, t, t);
     assert.deepEqual((await f.post('/api/prose/resolve', { project: 'kestrel', paths: ['dup.mjs', 'ui.mjs'], grd: [] })).data.paths, { 'dup.mjs': { code: 'a/dup.mjs' }, 'ui.mjs': null }, 'a new index is read again');
