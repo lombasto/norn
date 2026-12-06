@@ -1,5 +1,5 @@
 // Crew (DWARVES.md 1.3, 1.5, 1.6): the machine-wide named workers ("dwarves") that take the worker runs, one run at a time. The store
-// is <state_root>/crew/crew.jsonl: append-only dwarf events (hire, rename, pin, unpin, retire, recall; each with by + at), folded by
+// is <state_root>/crew/crew.jsonl: append-only dwarf events (hire, rename, look, pin, unpin, retire, recall; each with by + at), folded by
 // records.mjs fold under the store's own lock. A node's state root is its own, so a federated node serves its runs from its own crew.
 // Assignment happens at the start of a worker run (runs.mjs), under this lock, so two launches never take one dwarf. A dwarf's name is
 // generated (drawName: a given name + a surname, seeded by the home and a counter), unique among every dwarf this machine knows (its
@@ -83,6 +83,39 @@ export const kindWord = d => (d?.kind === 'checkin' ? 'check-in' : d?.kind === '
 /** the page fields of a run's doer: { dwarf: { id, name } | null, kind_word: null | the kind word when it has no dwarf } */
 export const doerOf = r => { const dwarf = dwarfOf(r); return { dwarf, kind_word: dwarf ? null : kindWord(r?.data) }; };
 
+// ---------- the look (DWARVES 3.4): one configuration of option ids per dwarf, drawn by engine/dash/norn/dwarf.mjs as the icon and the figure ----------
+// The model lives here, not beside the drawing: the hire rolls it at launch (runs.mjs), and engine/lib may not import engine/dash (K10).
+// Option ids, never indexes: an option added later changes no stored face. Layer order is the roll order, so it never changes either.
+export const LOOK_LAYERS = {
+  skin: ['pale', 'fair', 'tan', 'brown', 'deep'], face: ['square', 'broad', 'narrow'], eyes: ['blue', 'green', 'brown', 'grey', 'amber'],
+  hair: ['black', 'brown', 'auburn', 'ginger', 'blond', 'grey', 'white'], hairstyle: ['bald', 'crop', 'long', 'topknot', 'wild'],
+  beard: ['short', 'full', 'forked', 'braided', 'spade', 'stubble'], moustache: ['none', 'walrus', 'handlebar', 'thin'],
+  headwear: ['none', 'hood', 'helm', 'horned', 'cap', 'crown', 'headband'], extra: ['none', 'eyepatch', 'pipe', 'earring'],
+  clothing: ['red', 'blue', 'green', 'brown', 'purple', 'teal', 'ochre'], armour: ['none', 'mail', 'plate', 'leather', 'apron'],
+  belt: ['brown', 'black', 'red'], boots: ['brown', 'black', 'grey'], tool: ['axe', 'hammer', 'pick', 'lantern', 'none'],
+};
+// the layers a 16 px icon shows plainly (eyes are 1 px; clothing shows only under a hood or a cap): what the hire rule compares
+const ICON_LAYERS = ['skin', 'face', 'hair', 'hairstyle', 'beard', 'moustache', 'headwear', 'extra'];
+const fnv1a = s => { let h = 0x811c9dc5; for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 0x01000193) >>> 0; return h; };
+const mulberry32 = a => () => { a = (a + 0x6d2b79f5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+/** the config of one roll (pure, the same on every machine): FNV-1a of `id#roll` seeds mulberry32, one draw per layer in LOOK_LAYERS order */
+export function rollLook(id, roll) {
+  const r = mulberry32(fnv1a(`${id}#${roll}`));
+  return Object.fromEntries(Object.entries(LOOK_LAYERS).map(([l, o]) => [l, o[Math.floor(r() * o.length)]]));
+}
+// two faces tell apart at a glance: 3 icon layers differ, headwear or hair colour among them
+const distinct = (a, b) => ICON_LAYERS.filter(l => a[l] !== b[l]).length >= 3 && (a.headwear !== b.headwear || a.hair !== b.hair);
+/** the look a hire gets (pure): the first roll from 0 whose config is distinct from every config in `others` (the active dwarves'); { roll, config } */
+export function hireLook(id, others = []) {
+  for (let roll = 0; ; roll++) { const config = rollLook(id, roll); if (roll >= 200 || others.every(o => distinct(config, o))) return { roll, config }; }
+}
+// a look event's refusal: every layer one of its option ids, the roll a whole number
+function checkLook({ roll, config }) {
+  const l = Object.keys(LOOK_LAYERS).find(k => !LOOK_LAYERS[k].includes(config?.[k]));
+  if (l) throw new CrewError(`a look needs every layer: ${l} is ${JSON.stringify(config?.[l] ?? null)} (${LOOK_LAYERS[l].join(' | ')})`);
+  if (!Number.isInteger(roll) || roll < 0) throw new CrewError(`a look's roll is a whole number (got ${JSON.stringify(roll ?? null)})`);
+}
+
 // the dwarf state machine for records.mjs fold (no prefix, no counter: a dwarf's id is the slug of the name it was hired with)
 export const CREW_KINDS = { dwarf: { events: {
   hire: { from: null, to: 'active' },
@@ -91,6 +124,7 @@ export const CREW_KINDS = { dwarf: { events: {
   unpin: { from: ['active', 'retired'], to: null },
   retire: { from: ['active'], to: 'retired' },
   recall: { from: ['retired'], to: 'active' },
+  look: { from: ['active', 'retired'], to: null },
 } } };
 export const CREW_EVENTS = Object.keys(CREW_KINDS.dwarf.events);
 
@@ -106,20 +140,22 @@ export function readCrew(state) {
   }
 }
 
-/** events -> { dwarves: { id: { id, name, named, state, hired, order, pins, retired?, why? } } } (pure; named: a hire / rename gave the name, else it is the id) */
+/** events -> { dwarves: { id: { id, name, named, state, hired, order, pins, look, prev_look, retired?, why? } } } (pure; named: a hire / rename gave the name, else it is
+ * the id; look / prev_look: the newest `look` event's { roll, config } and the one before it, Back's target; null before the first) */
 export function crewState(events) {
   const { items } = fold(events.map(e => ({ ...e, ts: e.at })), CREW_KINDS);
   const dwarves = {};
   for (const it of Object.values(items)) {
-    let pins = [], retired = null, why = null, name = null;
+    let pins = [], retired = null, why = null, name = null, look = null, prev = null;
     for (const h of it.history) {
       if ((h.ev === 'hire' || h.ev === 'rename') && typeof h.data.name === 'string' && h.data.name.trim()) name = h.data.name;
       if (h.ev === 'pin' && !pins.includes(h.data.lane)) pins.push(h.data.lane);
       if (h.ev === 'unpin') pins = h.data.lane ? pins.filter(l => l !== h.data.lane) : [];
       if (h.ev === 'retire') { retired = { seq: h.seq, at: h.ts }; why = h.data.why ?? null; }
       if (h.ev === 'recall') { retired = null; why = null; }
+      if (h.ev === 'look') { prev = look; look = { roll: h.data.roll, config: h.data.config }; }
     }
-    dwarves[it.id] = { id: it.id, name: name ?? it.id, named: !!name, state: it.state, hired: it.created, order: it.history[0].seq, pins,
+    dwarves[it.id] = { id: it.id, name: name ?? it.id, named: !!name, state: it.state, hired: it.created, order: it.history[0].seq, pins, look, prev_look: prev,
       ...(retired ? { retired: retired.at, retired_seq: retired.seq, why } : {}) };
   }
   return { dwarves };
@@ -187,6 +223,7 @@ function checkEvent(st, { ev, id, data }) {
     if (other) throw new CrewError(`${data.lane} is already pinned to ${other.name}${other.id === id ? '' : ` - unpin ${other.id} first`}`);
   }
   if (ev === 'retire' && !String(data.why || '').trim()) throw new CrewError('retire needs --why');
+  if (ev === 'look') checkLook(data);
 }
 /**
  * Run fn({ state, hire(by), check(ev, id, data), act(ev, id, by, data) }) under the crew lock (check: act's refusal, nothing written); its
@@ -194,6 +231,7 @@ function checkEvent(st, { ev, id, data }) {
  * store throws before fn runs. hire draws a fresh name (drawName) and returns the new dwarf's id. o.home / o.seen: the seed's home and the
  * other homes' names (default homeSeed / seenNames).
  * A dwarf whose hire carries no name gets a drawn name here first, once: a rename event with { name } only; its id stays the key of its runs.
+ * A hire rolls its look (hireLook against the active dwarves) into a `look` event; a dwarf from before the looks gets one here, once, the same way.
  */
 export function withCrew(state, fn, { now = () => new Date(), home, seen } = {}) {
   const dir = crewDir(state), file = crewFile(state);
@@ -217,9 +255,11 @@ export function withCrew(state, fn, { now = () => new Date(), home, seen } = {})
       return drawName({ home: home ?? homeSeed(state), n: events.filter(e => e.ev === 'hire' || e.ev === 'rename').length + 1, taken });
     };
     for (const d of Object.values(st.dwarves).filter(x => !x.named).sort((a, b) => a.order - b.order)) append('rename', d.id, 'launcher', { name: draw().name });
+    const roll = (id, by) => append('look', id, by, { ...hireLook(id, Object.values(st.dwarves).filter(x => x.id !== id && x.state === 'active' && x.look).map(x => x.look.config)), prev: null, act: 'hire' });
+    for (const d of Object.values(st.dwarves).filter(x => !x.look).sort((a, b) => a.order - b.order)) roll(d.id, 'launcher');
     const ctx = {
       get state() { return st; },
-      hire(by = 'launcher') { const { id, name } = draw(); append('hire', id, by, { name }); return id; },
+      hire(by = 'launcher') { const { id, name } = draw(); append('hire', id, by, { name }); roll(id, by); return id; },
       check: (ev, id, data = {}) => checkEvent(st, { ev, id, data }),
       act: append,
     };
