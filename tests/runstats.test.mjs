@@ -3,7 +3,7 @@
 // gates) and the runs that read "not recorded". Pure: records built in memory.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { runRows, runStats, groupStats, statIndex, missingOf, prefixTable, STATS, RS } from '../engine/lib/runstats.mjs';
+import { runRows, runStats, groupStats, statIndex, missingOf, prefixTable, STATS, RS, tokensOf, usdOf, ENDED } from '../engine/lib/runstats.mjs';
 
 const T0 = Date.parse('2026-12-01T00:00:00Z');
 const at = min => new Date(T0 + min * 60e3).toISOString();
@@ -116,4 +116,11 @@ test('runStats: the rows, the not-recorded counts and the groups in one view', (
   assert.equal(v.missing.diff, 20);
   assert.equal(v.groups[0].stats.done.index, null, 'one group: no crew to compare with');
   assert.throws(() => groupStats([], 'model'), /--by must be lane \| config \| dwarf/);
+});
+
+test('stuck-rule S4a: an end record\'s tokens and $ are one function each, exported for the item cost fold (stuck.mjs); none recorded = null, never 0', () => {
+  assert.equal(tokensOf({ usage: { input_tokens: 1, cache_creation_input_tokens: 2, cache_read_input_tokens: 3, output_tokens: 4 } }), 10);
+  assert.deepEqual([tokensOf({ tokens: 7 }), tokensOf({}), tokensOf(undefined)], [7, null, null]);
+  assert.deepEqual([usdOf({ cost_usd: 0 }), usdOf({ cost_usd: '1' }), usdOf(undefined)], [0, null, null]);
+  assert.deepEqual(ENDED, ['exited', 'killed', 'lost']);
 });

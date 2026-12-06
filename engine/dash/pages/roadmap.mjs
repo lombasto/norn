@@ -112,11 +112,15 @@ function rmLegend() {
 // road-hardening S4: under All projects (ctx.rmPid = the project) RM ids repeat across projects, so a DOM id carries the project, and no edit button is drawn
 const rmDom = (ctx, id) => esc((ctx.rmPid ? ctx.rmPid + '.' : '') + id), rmEditOf = (n, ctx) => (ctx.rmPid ? '' : rmEditBtn(n));
 const rmHead = (i, ctx, par, compact) => `<div class="rmh">${rmChip(i)}${par}<b class="rmt">${esc(i.title)}</b><span class="id">${esc(i.id)}</span>${homeChip(i)}${pendingChips(i)}${i.horizon ? `<span class="tg tg-hz">${esc(i.horizon)}</span>` : ''}${rmLive(i, ctx)}${(i.flags?.drift || []).length ? '<span class="chip bad">drift</span>' : ''}${i.stuck?.flag ? `<span class="chip bad" title="${esc('stuck since ' + i.stuck.flag.ts.slice(0, 16) + 'Z: ' + i.stuck.flag.why.join(', ') + ' - further rounds wait for an approach review')}">stuck</span>` : ''}${compact ? '' : rmProg(i)}${rmEditOf(i, ctx)}</div>`;
+// stuck-rule S4a (RM-37): the item's $ over its ended runs on the muted line, the split in its title; none priced reads $?, never $0
+const rmUsd = c => (c.usd_runs ? '$' + c.usd.toFixed(0) : '$?');
+const rmCost = i => { const c = i.cost, s = i.stuck?.cost;
+  return `<span title="${esc(`${rmUsd(c)} over ${plural(c.runs, 'ended run')}${c.runs > c.usd_runs ? `, ${c.runs - c.usd_runs} not priced` : ''}${s?.runs ? `; since the last merge ${rmUsd(s)} over ${s.runs}` : ''}`)}">${rmUsd(c)}</span>`; };
 function rmRow(i, ctx, win, compact) {
   const f = ctx.rm || {}, hit = f.item === i.id ? ' hit' : '';
   const par = i.depth ? `<span class="rmpar mute small" title="nested item">${'&#8250; '.repeat(i.depth)}</span>` : '';
   const head = rmHead(i, ctx, par, compact);
-  const why = `<span class="mute">${rmLine(i.why, ctx)}${compact && i.last ? ' · ' + rmAgo(i.last, ctx.now) : ''}${i.flags?.idle != null ? ` · idle ${i.flags.idle} d` : ''}${i.stuck?.runs ? ` · ${i.stuck.runs} runs, ${i.stuck.days} days, ${i.stuck.stopped_row} stopped in a row` : ''}</span>`;   // META-CATCH S1 (stuck.mjs)
+  const why = `<span class="mute">${rmLine(i.why, ctx)}${compact && i.last ? ' · ' + rmAgo(i.last, ctx.now) : ''}${i.flags?.idle != null ? ` · idle ${i.flags.idle} d` : ''}${i.stuck?.runs ? ` · ${i.stuck.runs} runs, ${i.stuck.days} days, ${i.stuck.stopped_row} stopped in a row` : ''}${i.cost?.runs ? ` · ${rmCost(i)}` : ''}</span>`;   // META-CATCH S1 (stuck.mjs)
   const body = compact ? `<div class="rmw small">${why} ${rmLinks(i, ctx)}</div>`
     : `<div class="rmw small">${why} ${rmLinks(i, ctx)}</div>${rmStages(i)}${(i.flags?.drift || []).length || (i.flags?.gone || []).length ? `<div class="rmdrift">${(i.flags.drift || []).map(d => `<div>Drift: ${rmLine(d, ctx)}</div>`).join('')}${(i.flags.gone || []).map(g => `<div>Link gone: ${rmLine(g, ctx)}</div>`).join('')}</div>` : ''}`;
   return `<div class="rmi${compact ? ' c' : ''} ph-${esc(i.phase)}${hit}" id="rm-${rmDom(ctx, i.id)}" data-rm-row>${head}${rmTime(i, win)}${body}</div>`;   // desktop: the time line in its own column; phone: under the title

@@ -22,9 +22,10 @@ export function rmSlim(n) {
   const full = n.phase === 'present', real = full ? (n.stages || []).filter(s => s.state !== 'planned') : [], cut = Math.max(0, real.length - RM_STAGES);
   const stages = [...real.slice(cut), ...(n.stages || []).filter(s => s.state === 'planned')].map(s => pickOf(s, ['key', 'lane', 'runs', 'state', 'run']));
   const t0 = Date.parse(n.first), sec = (a, b) => Math.round((Date.parse(a) - b) / 1e3), fl = pickOf(n.flags, ['claimed', 'drift', 'idle', 'gone']);
-  const st = n.stuck?.runs || n.stuck?.flag ? { ...pickOf(n.stuck, ['runs', 'days', 'stopped_row']), ...(n.stuck.flag ? { flag: pickOf(n.stuck.flag, ['ts', 'why']) } : {}) } : null;
-  return { ...pickOf(n, RM_ITEM), ...pickOf({ stages, stages_cut: cut || null, progress: full ? n.progress : null, flags: Object.keys(fl).length ? fl : null, stuck: st,
-    branches: (n.branches || []).map(b => pickOf(b, ['name', 'dlv', 'state'])) }, ['stages', 'stages_cut', 'progress', 'flags', 'stuck', 'branches']), spans: (n.spans || []).map(s => [s.run, sec(s.from, t0), s.to ? sec(s.to, Date.parse(s.from)) : null, s.state]), children };
+  const usd = c => (c?.runs ? pickOf(c, ['runs', 'usd', 'usd_runs']) : null);   // stuck-rule S4a: the row's $ and its split, not the tokens
+  const st = n.stuck?.runs || n.stuck?.flag ? { ...pickOf(n.stuck, ['runs', 'days', 'stopped_row']), ...(n.stuck.flag ? { flag: pickOf(n.stuck.flag, ['ts', 'why']) } : {}), ...(usd(n.stuck.cost) ? { cost: usd(n.stuck.cost) } : {}) } : null;
+  return { ...pickOf(n, RM_ITEM), ...pickOf({ stages, stages_cut: cut || null, progress: full ? n.progress : null, flags: Object.keys(fl).length ? fl : null, stuck: st, cost: usd(n.cost),
+    branches: (n.branches || []).map(b => pickOf(b, ['name', 'dlv', 'state'])) }, ['stages', 'stages_cut', 'progress', 'flags', 'stuck', 'cost', 'branches']), spans: (n.spans || []).map(s => [s.run, sec(s.from, t0), s.to ? sec(s.to, Date.parse(s.from)) : null, s.state]), children };
 }
 const rmSlimTree = t => ({ ...t, themes: (t.themes || []).map(rmSlim) });
 /** the node id of a tree in full (no children): the edit drawer's part */

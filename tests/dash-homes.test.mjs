@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { readEvents, recordsFile } from '../engine/lib/records.mjs';
+import { readEvents, recordsFile, record } from '../engine/lib/records.mjs';
 import { renderTab } from '../engine/dash/ui.mjs';
 import { fixture, homeShipped } from './helpers/dash-fixture.mjs';
 import { main } from '../engine/bin/norn.mjs';
@@ -35,6 +35,13 @@ function ledgerRepo(L, stateRoot) {
 }
 // the synced fixture + its ledger repo (the fixture's machine.json ledger points at <root>/ledger.git; the dash reads it per request)
 async function fx() { const f = await fixture({ synced: true }); ledgerRepo(f.ledgerDir, path.dirname(f.pa.state)); return f; }
+// stuck-rule S4a (RM-37): b's slop lane gets one ended run priced $12, copied as the fetch does: b's item RM-b-2 then shows its $ on the Roadmap row
+function homePriced(f) {
+  const B = path.join(f.root, 'home-b', 'kestrel'), R = e => record(B, e, { views: false });
+  const id = R({ kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane: 'slop' } }).id;
+  R({ kind: 'run', ev: 'end', id, by: 'launcher', data: { exit: 0, outcome: 'done', cost_usd: 12 } });
+  fs.copyFileSync(path.join(B, 'runs.jsonl'), path.join(f.pa.state, 'homes', 'b', 'copy', 'runs.jsonl'));
+}
 const has = (html, re, what) => assert.ok(re.test(html), `${what} (${re})`);   // never the whole page in the failure
 
 test('rows, chips and pending: Inbox, Lanes, Runs, Records, Roadmap and Deliverables carry b\'s rows with an "on b" chip; runs and DLVs are read-only', { timeout: 120000 }, async () => {
@@ -149,13 +156,16 @@ test('norn runs --homes: b\'s run from its copy, "on b", lane in this home\'s fo
   } finally { await f.done(); }
 });
 
-test('the browser: Roadmap, Inbox, Runs and Ledger show "on b" and do not scroll sideways at 390 px', { skip: skipWhy, timeout: 240000 }, async () => {
-  const f = await fx(), pg = await openPage([390, 844]);
+test('the browser: Roadmap, Inbox, Runs and Ledger show "on b" and do not scroll sideways at 390 px; the Roadmap row\'s $ (S4a) too', { skip: skipWhy, timeout: 240000 }, async () => {
+  const f = await fx();
+  homePriced(f); await f.restart();   // a fresh dashboard: its first tree has the priced run
+  const pg = await openPage([390, 844]);
   try {
     await pg.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
     for (const tab of ['roadmap', 'inbox', 'runs', 'ledger', 'lanes']) {
       await pg.go(`${f.url}/?project=kestrel&tab=${tab}`);
       assert.ok(await pg.until(`document.body.dataset.ready === '${tab}' && [...document.querySelectorAll('.chip.onhome')].some(x => x.textContent === 'on b')`, 90000), `${tab} shows "on b"`);
+      if (tab === 'roadmap') assert.ok(await pg.ev(`[...document.querySelectorAll('.rmi .mute span[title]')].some(x => x.textContent === '$12' && x.title.startsWith('$12 over 1 ended run'))`), 'b\'s item shows its $ (S4a)');
       assert.equal(await pg.ev('document.documentElement.scrollWidth'), 390, `no sideways scroll on ${tab} at 390 px`);
       // the chip once shared the class "home" with the Home page grid, which made every chip (and its row) a screen tall
       assert.ok(await pg.ev(`Math.max(...[...document.querySelectorAll('.chip.onhome')].map(x => x.getBoundingClientRect().height))`) < 40, `the "on b" chip is one line high on ${tab}`);
