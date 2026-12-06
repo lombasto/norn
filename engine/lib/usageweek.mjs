@@ -3,17 +3,21 @@
 // tokens x its model's price), ~share of the weekly plan ($ / the budget's usd_per_pct; "~" always), outcomes (done / stopped / handoff,
 // merged = a deliverable of the group's runs on main), tokens per merged branch; the top 5 spenders by $ with why (turns x mean context).
 // Derived only: run records + cost.mjs (usageOfRun) + standing.mjs (turns, the context split) + deliverable facts (cv.mjs). model-limits S2c:
-// each row and top spender names the catalogue family of its runs' data.model; the caller's readings (calib.readingsNow) ride along.
+// each row names the catalogue families its runs ran on; the caller's readings (calib.readingsNow) ride along. usage-context S7c: one fact
+// per run (its runKey: model version, window, effort - models.mjs) summed by ONE cell sum (cellSum) into the lane / stage rows, the key rows
+// (norn usage --by model) and the cross block (a lane / agent that ran on 2+ keys), so the key rows cannot drift from the lane totals.
+import fs from 'node:fs';
+import { StringDecoder } from 'node:string_decoder';
 import { usageOfRun, weekStart, parseReset } from './cost.mjs';
 import { measureRun, runTranscript, transcriptTrace } from './standing.mjs';
 import { contextSources, fileReads, FILES_METHOD, M } from './guard.mjs';
 import { fwd } from './config.mjs';
 import { runCounts, countsLine, BOOKKEEPING } from './runcount.mjs';
-import { loadCatalogue, modelInfo } from './models.mjs';
+import { loadCatalogue, runKey } from './models.mjs';
 
 const DAY = 86400000;
 const OUTS = ['done', 'stopped', 'handoff'];
-const zero = () => ({ input: 0, cache_create: 0, cache_read: 0, output: 0 });
+const zero = () => ({ input: 0, cache_create: 0, cache_read: 0, output: 0, thinking: 0 });
 // code-tokens S7: a file a run read -> the project's file: relative to the run's worktree, else a lane / Claude Code worktree copy (readev.mjs), else the full path
 const wtRel = s => s.match(/\/(?:wt|worktrees)\/[^/]+\/(.+)$/)?.[1] ?? null;
 function projectFile(file, wt) {
@@ -21,18 +25,119 @@ function projectFile(file, wt) {
   return wtRel(f) ?? (W && f.toLowerCase().startsWith(W) ? f.slice(W.length) : f);   // a lane copy first: a main-checkout run reading state/<p>/wt/<lane>/x
 }
 
+// usage-context S7c: the effort a session ran on = its transcript's first assistant line's `effort` (Claude Code writes it on each; no
+// record keeps it). Read from the head only (the final measures an ended run, so its transcript is otherwise not read whole), found once.
+function ranEffort(file, cache) {
+  const k = '\u0000effort:' + file;
+  if (cache.has(k)) return cache.get(k);
+  let fd;
+  try { fd = fs.openSync(file, 'r'); } catch { return null; }   // no transcript (moved, pruned): the effort it ran at is not known, no flag
+  try {
+    const b = Buffer.alloc(1 << 16), dec = new StringDecoder('utf8');
+    let rest = '';
+    for (let pos = 0, n; pos < 1 << 22 && (n = fs.readSync(fd, b, 0, b.length, pos)) > 0; pos += n) {
+      const lines = (rest + dec.write(b.subarray(0, n))).split('\n');
+      rest = lines.pop();
+      for (const l of lines) {
+        if (!l.includes('"type":"assistant"')) continue;
+        let j = null;
+        try { j = JSON.parse(l); } catch { continue; }   // a torn line: the next assistant line answers
+        if (j.type === 'assistant') { const e = j.effort ?? null; cache.set(k, e); return e; }
+      }
+    }
+    return null;
+  } finally { fs.closeSync(fd); }
+}
+
+/**
+ * The ONE cell sum (PLAN-effort 3.4: dyn-effort S4's `norn pick --report` calls it, no second sum). facts: one per run, as usageWeek builds
+ * them ({ r (the fold item), family, key (runKey), state, outcome, tokens | null, usd, pct, other_tokens, merged (DLV id | null), turns,
+ * effort_ran }); keyOf(fact) -> a plain object. -> [{ key, runs, running, pieces (runcount.mjs: a hand-off chain inside the cell is one),
+ * tokens, usd, pct, other_tokens, turns, ctx_mean (cache reads / turns of the runs whose turns are known), outcomes, merged, per_done ($ of
+ * all its runs / its done runs), per_merged, families, effort_differs }] in first-seen order
+ */
+export function cellSum(facts, keyOf) {
+  const cells = new Map();
+  for (const f of facts) {
+    const key = keyOf(f), id = JSON.stringify(key);
+    let c = cells.get(id);
+    if (!c) cells.set(id, c = { key, rs: [], running: 0, tokens: zero(), usd: 0, pct: null, other_tokens: 0, turns: 0, turnCr: 0,
+      outcomes: { done: 0, stopped: 0, handoff: 0, other: 0 }, branches: new Set(), families: new Set(), effort_differs: 0 });
+    c.rs.push(f.r);
+    if (f.family) c.families.add(f.family);
+    if (f.state === 'running') c.running++; else c.outcomes[OUTS.includes(f.outcome) ? f.outcome : 'other']++;
+    if (f.tokens) { for (const k of Object.keys(c.tokens)) c.tokens[k] += f.tokens[k]; c.usd += f.usd; }
+    if (f.pct !== null) c.pct = (c.pct ?? 0) + f.pct;
+    c.other_tokens += f.other_tokens;
+    if (f.tokens && f.turns) { c.turns += f.turns; c.turnCr += f.tokens.cache_read; }
+    if (f.merged) c.branches.add(f.merged);
+    if (f.effort_ran && f.effort_ran !== f.key.effort) c.effort_differs++;
+  }
+  return [...cells.values()].map(({ rs, branches, turnCr, ...c }) => {
+    const n = branches.size;
+    return { ...c, runs: rs.length, pieces: runCounts(rs).work.pieces, ctx_mean: c.turns ? turnCr / c.turns : null, outcomes: { ...c.outcomes, merged: n }, merged: n,
+      per_done: c.outcomes.done ? c.usd / c.outcomes.done : null,
+      per_merged: n ? { cache_read: c.tokens.cache_read / n, output: c.tokens.output / n, pct: c.pct === null ? null : c.pct / n, usd: c.usd / n } : null };
+  });
+}
+// one run's fact (cellSum's input): its usage, its key, its turns, the effort its transcript ran at. x: { p, ro, so (measureRun's o), merged, cat, perPct, cache }
+function factOf(r, x) {
+  const d = r.data || {}, u = usageOfRun(r, x.ro), m = u.tokens ? measureRun(r, x.so) : null;
+  const key = runKey(r, { cat: x.cat, ran: m?.transcript ? m.model : null }), tf = u.family === 'claude' && d.effort ? m?.transcript ?? runTranscript(r, x.so) : null;
+  return { r, project: x.p.project, lane: d.lane ?? '-', stage: d.stage ?? '-', agent: d.agent || d.kind || '-', family: key.family, key, state: r.state,
+    outcome: r.state === 'exited' ? r.end?.outcome : null, tokens: u.tokens ? Object.fromEntries(Object.keys(zero()).map(k => [k, u.tokens[k]])) : null, usd: u.tokens?.usd ?? 0,
+    pct: u.tokens && u.family === 'claude' && x.perPct ? u.tokens.usd / x.perPct : null, other_tokens: !u.tokens && Number.isFinite(u.total) ? u.total : 0,
+    merged: x.merged.get(r.id) ?? null, turns: m?.turns ?? null, turn1: m?.turn1 ?? null, effort_ran: tf ? ranEffort(tf, x.cache) : null, account: u.family };   // account: whose plan bills it (claude | codex | provider | grok)
+}
+// the cross: the same lane / agent on 2+ keys, its cells side by side (PLAN-effort S7c) - a pointer for routing, not a measurement
+function crossOf(facts) {
+  const byAgent = new Map(), usd = x => x.cells.reduce((s, c) => s + c.usd, 0);
+  for (const f of facts) { const k = [f.project, f.lane, f.agent].join('|'); if (!byAgent.has(k)) byAgent.set(k, []); byAgent.get(k).push(f); }
+  return [...byAgent.values()].map(g => ({ project: g[0].project, lane: g[0].lane, agent: g[0].agent,
+    cells: cellSum(g, f => f.key).map(({ families: _f, ...x }) => ({ ...x, usd_per_turn: x.turns ? x.usd / x.turns : null, turns_per_piece: x.turns ? x.turns / x.pieces : null })).sort(byPlan) }))
+    .filter(x => x.cells.length > 1).sort((a, b) => usd(b) - usd(a));
+}
+// a top spender: its key, the effort its transcript ran at when that is another, why it cost (turns x mean context, output and its thinking)
+function topOf(f) {
+  const ctx = f.turns ? f.tokens.cache_read / f.turns : null, t = f.tokens;
+  return { id: f.r.id, project: f.project, lane: f.lane, stage: f.stage, key: f.key, ...(f.effort_ran && f.effort_ran !== f.key.effort ? { effort_ran: f.effort_ran } : {}),
+    state: f.state, outcome: f.outcome, usd: f.usd, pct: f.pct, cache_read: t.cache_read, output: t.output, thinking: t.thinking, turns: f.turns, ctx_mean: ctx, turn1: f.turn1,
+    why: `${f.turns ?? '?'} turns x ~${M(ctx)} context${f.turn1 ? ` (turn 1 ${M(f.turn1)})` : ''}, output ${M(t.output)}${t.thinking ? ` (thinking ${M(t.thinking)})` : ''}` };
+}
+// --sources: one Claude run's context producers (per lane) and the files it read (per project file) added into prod / files
+function addSources(r, p, o, cache, prod, files) {
+  const d = r.data || {}, f = runTranscript(r, { projectsDir: o.projectsDir }), t = f ? transcriptTrace(f, cache) : null;
+  if (!t) return;
+  const s = contextSources(t), lane = d.lane ?? '-';
+  for (const y of s.sources) {
+    const k = lane + '|' + y.key;
+    const z = prod.get(k) || { lane, key: y.key, cls: y.cls, tokens: 0, reread: 0, runs: 0 };
+    z.tokens += y.tokens; z.reread += y.reread; z.runs++; prod.set(k, z);
+  }
+  const mine = new Set();   // one run counts once per project file, however many spellings of its path it read
+  for (const y of fileReads(t)) {
+    const file = projectFile(y.file, d.worktree), k = p.project + '|' + file.toLowerCase();
+    const z = files.get(k) || { project: p.project, file, runs: 0, reads: 0, whole: 0, tokens: 0, reread: 0 };
+    if (!mine.has(k)) { mine.add(k); z.runs++; }
+    z.reads += y.reads; z.whole += y.whole; z.tokens += y.tokens; z.reread += y.reread; files.set(k, z);
+  }
+  if (o.lean) cache.delete('\u0000standing:' + f);   // a full-week scan: keep the memory flat
+}
+const byPlan = (a, b) => (b.pct ?? -1) - (a.pct ?? -1) || b.usd - a.usd;
+
 /**
  * parts: [{ project, items (fold items), dlvs: [{ id, runs, merged_at }] }]; o: { now, week (bool: the plan's weekly window from
  * resetAt), resetAt, usdPerPct, projectsDir, codexDir, cache, memo, sources (bool: read every run's transcript for its producers),
  * readings (calib.readingsNow: the account's weekly + model readings, printed under the header; none = no line) }
- * -> { since, days, window, rows (each with model: its runs' families joined by +, '-' none known), totals, top (each with model: the
- * family | null), readings?, producers?, files_read? }
+ * -> { since, days, window, rows (per project / lane / stage; model: its runs' families joined by +, '-' none known), models (per runKey:
+ * key { model, family, label, window, effort }), cross ([{ project, lane, agent, cells (per key, with usd_per_turn, turns_per_piece) }]),
+ * totals, top (each with key and effort_ran when its transcript ran at another effort), readings?, producers?, files_read? }
  */
 export function usageWeek(parts, o = {}) {
   const now = o.now ?? Date.now(), resetMs = Date.parse(parseReset(o.resetAt) ?? o.resetAt ?? '');
   const week = !!o.week && Number.isFinite(resetMs), since = week ? weekStart(resetMs, now) : now - 7 * DAY;
   const cache = o.cache || new Map(), memo = o.memo || new Map(), smemo = o.smemo || new Map(), perPct = o.usdPerPct || null;
-  const rows = new Map(), runsOut = [], prod = new Map(), files = new Map(), windowRuns = [], cat = loadCatalogue();
+  const facts = [], prod = new Map(), files = new Map(), windowRuns = [], cat = loadCatalogue();
   for (const p of parts) {
     const inWin = (p.items || []).filter(i => i.kind === 'run' && Date.parse(i.created) >= since && Date.parse(i.created) <= now);
     windowRuns.push(...inWin);
@@ -40,60 +145,22 @@ export function usageWeek(parts, o = {}) {
     const ro = { projectsDir: o.projectsDir, codexDir: o.codexDir, cache, memo, project: p.project };
     const merged = new Map();
     for (const d of p.dlvs || []) if (d.merged_at) for (const id of d.runs || []) merged.set(id, d.id);
+    const x = { p, ro, so: { projectsDir: o.projectsDir, codexDir: o.codexDir, cache, memo: smemo, project: p }, merged, cat, perPct, cache };
     for (const r of runs) {
-      const d = r.data || {}, key = [p.project, d.lane ?? '-', d.stage ?? '-'].join('|'), model = d.model ? modelInfo(cat, d.model).family : null;
-      let x = rows.get(key);
-      if (!x) rows.set(key, x = { project: p.project, lane: d.lane ?? '-', stage: d.stage ?? '-', runs: 0, running: 0, tokens: zero(), usd: 0, other_tokens: 0,
-        pct: null, pct_approx: true, outcomes: { done: 0, stopped: 0, handoff: 0, other: 0, merged: 0 }, branches: new Set(), models: new Set() });
-      x.runs++;
-      if (model) x.models.add(model);
-      if (r.state === 'running') x.running++;
-      const u = usageOfRun(r, ro);
-      let pct = null;
-      if (u.tokens) {
-        for (const k of Object.keys(x.tokens)) x.tokens[k] += u.tokens[k];
-        x.usd += u.tokens.usd;
-        if (u.family === 'claude' && perPct) { pct = u.tokens.usd / perPct; x.pct = (x.pct ?? 0) + pct; }
-      } else if (Number.isFinite(u.total)) x.other_tokens += u.total;
-      const out = r.state === 'exited' ? r.end?.outcome : null;
-      if (r.state !== 'running') x.outcomes[OUTS.includes(out) ? out : 'other']++;
-      if (merged.has(r.id)) x.branches.add(merged.get(r.id));
-      if (u.tokens) {
-        const m = measureRun(r, { projectsDir: o.projectsDir, codexDir: o.codexDir, cache, memo: smemo, project: p });
-        const turns = m.turns ?? null, ctx = turns ? u.tokens.cache_read / turns : null;
-        runsOut.push({ id: r.id, project: p.project, lane: d.lane ?? '-', stage: d.stage ?? '-', model, state: r.state, outcome: out, usd: u.tokens.usd, pct,
-          cache_read: u.tokens.cache_read, output: u.tokens.output, turns, ctx_mean: ctx, turn1: m.turn1,
-          why: `${turns ?? '?'} turns x ~${M(ctx)} context${m.turn1 ? ` (turn 1 ${M(m.turn1)})` : ''}, output ${M(u.tokens.output)}` });
-      }
-      if (o.sources && u.family === 'claude') {
-        const f = runTranscript(r, { projectsDir: o.projectsDir }), t = f ? transcriptTrace(f, cache) : null;
-        if (!t) continue;
-        const s = contextSources(t), lane = d.lane ?? '-';
-        for (const y of s.sources) {
-          const k = lane + '|' + y.key;
-          const z = prod.get(k) || { lane, key: y.key, cls: y.cls, tokens: 0, reread: 0, runs: 0 };
-          z.tokens += y.tokens; z.reread += y.reread; z.runs++; prod.set(k, z);
-        }
-        const mine = new Set();   // one run counts once per project file, however many spellings of its path it read
-        for (const y of fileReads(t)) {
-          const file = projectFile(y.file, d.worktree), k = p.project + '|' + file.toLowerCase();
-          const z = files.get(k) || { project: p.project, file, runs: 0, reads: 0, whole: 0, tokens: 0, reread: 0 };
-          if (!mine.has(k)) { mine.add(k); z.runs++; }
-          z.reads += y.reads; z.whole += y.whole; z.tokens += y.tokens; z.reread += y.reread; files.set(k, z);
-        }
-        if (o.lean) cache.delete('\u0000standing:' + f);   // a full-week scan: keep the memory flat
-      }
+      const fact = factOf(r, x);
+      facts.push(fact);
+      if (o.sources && fact.account === 'claude') addSources(r, p, o, cache, prod, files);
     }
   }
-  const out = [...rows.values()].map(({ branches, models, ...x }) => {
-    const n = branches.size;
-    return { ...x, model: [...models].join('+') || '-', outcomes: { ...x.outcomes, merged: n }, merged: n, per_merged: n ? { cache_read: x.tokens.cache_read / n, output: x.tokens.output / n, pct: x.pct === null ? null : x.pct / n } : null };
-  }).sort((a, b) => (b.pct ?? -1) - (a.pct ?? -1) || b.usd - a.usd);
+  const out = cellSum(facts, f => ({ project: f.project, lane: f.lane, stage: f.stage })).map(({ key, families, effort_differs: _e, ...x }) => ({ ...key, ...x, pct_approx: true,
+    model: [...families].join('+') || '-' })).sort(byPlan);
+  const models = cellSum(facts, f => f.key).map(({ families: _f, ...x }) => ({ ...x, pct_approx: true })).sort(byPlan);
+  const cross = crossOf(facts);
   const totals = { runs: out.reduce((a, x) => a + x.runs, 0), tokens: out.reduce((a, x) => { for (const k of Object.keys(a)) a[k] += x.tokens[k]; return a; }, zero()),
     pct: out.some(x => x.pct !== null) ? out.reduce((a, x) => a + (x.pct ?? 0), 0) : null, merged: out.reduce((a, x) => a + x.merged, 0) };
-  const top = runsOut.sort((a, b) => b.usd - a.usd).slice(0, 5);
+  const top = facts.filter(f => f.tokens).sort((a, b) => b.usd - a.usd).slice(0, 5).map(topOf);
   const c = runCounts(windowRuns), counts = { ...c, text: countsLine(c) };   // OVERVIEW-TRUTH (6): the one count rule (runcount.mjs)
-  const res = { now: new Date(now).toISOString(), since: new Date(since).toISOString(), days: Math.round((now - since) / DAY * 10) / 10, window: week ? 'week' : 'rolling', rows: out, totals, counts, top };
+  const res = { now: new Date(now).toISOString(), since: new Date(since).toISOString(), days: Math.round((now - since) / DAY * 10) / 10, window: week ? 'week' : 'rolling', rows: out, models, cross, totals, counts, top };
   if (o.readings) res.readings = o.readings;
   if (o.sources) {
     const all = [...prod.values()], byKey = new Map();
@@ -114,20 +181,37 @@ export const fileLine = (z, pre = '') => `- ${pre}${z.file}: ${z.reads} read${z.
 const readingsLine = r => 'Readings: ' + [r.weekly === null ? 'weekly not calibrated' : `weekly ~${r.weekly.toFixed(1)} %`,
   ...r.models.map(x => (x.rated ? `${x.label} ~${x.reading.toFixed(1)} %` : `${x.label} ${x.reading} % as calibrated (no rate yet)`)),
   ...(r.uncalibrated.length ? [`not calibrated: ${r.uncalibrated.join(', ')}`] : [])].join(' · ');
-/** text for `norn usage` */
-export function formatUsageWeek(u) {
+const usd = x => (x === null || x === undefined ? '-' : '$' + x.toFixed(2));
+const keyWords = k => [k.label ?? '-', ...(k.effort ? [k.effort] : [])].join(' ');
+const dsh = o => `${o.done}/${o.stopped}/${o.handoff}`;
+// usage-context S7c: the key table (norn usage --by model) and the cross block, from the same cells as the lane table
+function keyLines(u) {
+  const L = ['model             effort   runs  pieces  turns  cache-r  cache-w  output  thinking  ctx/turn  done/stop/hand  ~plan     list $   $/done  $/merged (n)'];
+  for (const r of u.models) {
+    const t = r.tokens;
+    L.push(`${(r.key.label ?? '-').padEnd(17)} ${(r.key.effort ?? '-').padEnd(7)} ${String(r.runs).padStart(5)}  ${String(r.pieces).padStart(6)}  ${String(r.turns).padStart(5)}  ${M(t.cache_read).padStart(7)}  ${M(t.cache_create).padStart(7)}  `
+      + `${M(t.output - t.thinking).padStart(6)}  ${M(t.thinking).padStart(8)}  ${M(r.ctx_mean).padStart(8)}  ${dsh(r.outcomes).padEnd(14)}  ${pc(r.pct).padEnd(8)}  ${usd(r.usd).padStart(7)}  ${usd(r.per_done).padStart(7)}  `
+      + `${r.per_merged ? `${usd(r.per_merged.usd)} (${r.merged})` : '-'}${r.effort_differs ? `  (${r.effort_differs} ran at another effort)` : ''}${r.other_tokens ? `  (+${M(r.other_tokens)} other-plan tokens)` : ''}`);
+  }
+  L.push('', `Cross (a lane / agent that ran on 2+ keys, the ${Math.min(10, u.cross.length)} that spent most of ${u.cross.length}; --json: all): $ per turn, turns per piece, hand-offs, stops - a pointer, not a measurement`);
+  for (const x of u.cross.slice(0, 10)) L.push(`- ${x.project} ${x.lane} / ${x.agent}: ` + x.cells.map(c => `${keyWords(c.key)} ${c.runs} run${c.runs === 1 ? '' : 's'}, ${c.usd_per_turn === null ? '-' : '$' + c.usd_per_turn.toFixed(3)}/turn, `
+    + `${c.turns_per_piece === null ? '-' : Math.round(c.turns_per_piece)} turns/piece, ${c.outcomes.handoff} hand-off${c.outcomes.handoff === 1 ? '' : 's'}, ${c.outcomes.stopped} stopped`).join(' | '));
+  if (!u.cross.length) L.push('- none: no lane / agent ran on two keys in the window');
+  return L;
+}
+const laneLines = u => ['lane          stage    model       runs  input  cache-w  cache-r  output  ~plan     done/stop/hand  merged  per merged (cache-r / output)',
+  ...u.rows.map(r => { const t = r.tokens; return `${r.lane.padEnd(13)} ${r.stage.padEnd(8)} ${r.model.padEnd(11)} ${String(r.runs).padStart(4)}  ${M(t.input).padStart(5)}  ${M(t.cache_create).padStart(7)}  ${M(t.cache_read).padStart(7)}  ${M(t.output).padStart(6)}  ${pc(r.pct).padEnd(8)}  `
+    + `${dsh(r.outcomes).padEnd(14)}  ${String(r.merged).padStart(6)}  ${r.per_merged ? `${M(r.per_merged.cache_read)} / ${M(r.per_merged.output)}` : '-'}`
+    + `${r.other_tokens ? `  (+${M(r.other_tokens)} other-plan tokens)` : ''}`; })];
+const topLine = t => `- ${t.id} ${t.lane} ${t.stage} ${keyWords(t.key)}${t.effort_ran ? ` (ran ${t.effort_ran})` : ''} ${t.outcome ?? t.state}: ${pc(t.pct)} plan, ${M(t.cache_read)} cache reads - ${t.why}`;
+/** text for `norn usage`; o.by: lane (the lane / stage table, default) | model (the runKey table and the cross) */
+export function formatUsageWeek(u, { by = 'lane' } = {}) {
   const L = [`Where the tokens went: ${u.window === 'week' ? 'this plan week' : 'last 7 days'} since ${u.since.slice(0, 16)}Z (${u.days} d) - ${u.totals.runs} runs, ~plan ${pc(u.totals.pct)}, ${u.totals.merged} merged`];
   if (u.readings) L.push(readingsLine(u.readings));
   L.push(`  ${u.counts.text}`);
-  L.push('lane          stage    model       runs  input  cache-w  cache-r  output  ~plan     done/stop/hand  merged  per merged (cache-r / output)');
-  for (const r of u.rows) {
-    const t = r.tokens;
-    L.push(`${r.lane.padEnd(13)} ${r.stage.padEnd(8)} ${r.model.padEnd(11)} ${String(r.runs).padStart(4)}  ${M(t.input).padStart(5)}  ${M(t.cache_create).padStart(7)}  ${M(t.cache_read).padStart(7)}  ${M(t.output).padStart(6)}  ${pc(r.pct).padEnd(8)}  `
-      + `${`${r.outcomes.done}/${r.outcomes.stopped}/${r.outcomes.handoff}`.padEnd(14)}  ${String(r.merged).padStart(6)}  ${r.per_merged ? `${M(r.per_merged.cache_read)} / ${M(r.per_merged.output)}` : '-'}`
-      + `${r.other_tokens ? `  (+${M(r.other_tokens)} other-plan tokens)` : ''}`);
-  }
+  L.push(...(by === 'model' ? keyLines(u) : laneLines(u)));
   L.push('', 'Top 5 spenders:');
-  for (const t of u.top) L.push(`- ${t.id} ${t.lane} ${t.stage} ${t.model ?? '-'} ${t.outcome ?? t.state}: ${pc(t.pct)} plan, ${M(t.cache_read)} cache reads - ${t.why}`);
+  L.push(...u.top.map(topLine));
   if (u.producers) {
     L.push('', 'Context producers (cache reads each causes; norn guard sources RUN-n for one run):');
     for (const z of u.producers.ranked.slice(0, 10)) L.push(`- ${z.key.replace(/^tool:/, 'tool ')}: ~${M(z.tokens)} tokens written -> ${M(z.reread)} cache reads (${pc(z.share === null ? null : z.share * 100)} of the window's), ${z.runs} runs`);
@@ -138,5 +222,6 @@ export function formatUsageWeek(u) {
     L.push(FILES_METHOD);
   }
   L.push('', 'Tokens by type are never added up: each type has its own list price per model (engine/presets/prices/claude.json). ~plan = a run\'s list-price $ / the usage calibration (usd_per_pct).');
+  if (by === 'model') L.push('A key = the model version a run ran on (its end record), the window it asked for (1M) and the effort it asked for. Thinking is part of output, priced as output, shown apart. $/done = all the key\'s runs\' $ over its done runs.');
   return L.join('\n');
 }

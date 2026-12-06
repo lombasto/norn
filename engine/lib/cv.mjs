@@ -1,10 +1,11 @@
 // META-GTP-CV (GT-PARITY-PLAN 2.8; Gas Town buildCVSummary, internal/cmd/polecat_identity.go:710-783, and `gt costs`,
-// internal/cmd/costs.go:48-93, cited): the worker track record per ROUTING KEY (executor, model, effort, agent) - the thing a
+// internal/cmd/costs.go:48-93, cited): the worker track record per ROUTING KEY (executor, model (runKey: version + window), effort, agent) - the thing a
 // check-in routes on; persona names add nothing (a name is per run, never a routing choice). Derived only: the run records,
 // the deliverables (merged via git) and cost.mjs (usageOfRun + costRollup's calibration); no new records, no second accounting
 // path - the window's runs and plan % must equal costRollup's for the same window (`check`).
 import path from 'node:path';
 import { usageOfRun, costRollup } from './cost.mjs';
+import { runKey } from './models.mjs';
 import { loadState } from './records.mjs';
 import { loadDeliverables, deliverablesView, deliverableConfig } from './deliverables.mjs';
 import { writeGuarded } from './views.mjs';
@@ -21,7 +22,7 @@ const REVERTED = /smoke red.*reverted/i;
 const agentOf = r => r.data?.agent || r.data?.kind || '-';
 const FIELDS = {
   executor: r => r.data?.executor || r.data?.kind || '-',
-  model: r => r.data?.model || r.end?.model || '-',
+  model: r => runKey(r).label || '-',   // usage-context S7c: the version it ran on + the window it asked for (models.mjs runKey), never the alias
   effort: r => r.data?.effort || r.end?.effort || '-',
   agent: agentOf,
   lane: r => r.data?.lane ?? '-',
