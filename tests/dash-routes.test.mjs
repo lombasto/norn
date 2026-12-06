@@ -5,7 +5,8 @@
 // (the fixture's folder is removed); no route module imports server.mjs or another route module. W9D2: the Runs page is the second
 // module: its keys, none of their literals nor the first helper of its stretches left in server.mjs, no REST entry for it, a page with a
 // module and a REST entry stops the start, the census counts its GETs. W9D3: Lanes is the third, with its module-level views (cardOf,
-// laneCounts, runningRows, stopSaid) exported from it alone; every cx.use names a module or a REST entry. Temp dirs only.
+// laneCounts, runningRows, stopSaid) exported from it alone; every cx.use names a module or a REST entry. W9D4: the Inbox (with its
+// hand-edit card's two routes) and Records are the fourth and fifth: replyNow off the core, checkinStarting read through cx. Temp dirs only.
 // reads: engine/dash/routes/*.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -94,6 +95,27 @@ test('the census counts every GET of the Lanes page', () => {
   const census = fs.readFileSync(path.join(HERE, 'dash-async-census.test.mjs'), 'utf8');
   assert.ok(ROUTES.some(m => m.name === 'lanes'), 'routes/lanes.mjs is loaded');
   for (const k of LANES_KEYS.filter(x => x.startsWith('GET '))) assert.ok(census.includes(`'${k.slice(4)}`), `the census does not ask ${k}`);
+});
+
+// W9D4: the Inbox page's keys (its rows, the answer, a directive, the first task, the hand-edit card's two) and the Records page's
+const INBOX_KEYS = ['GET /api/handedit/diff', 'GET /api/inbox', 'POST /api/answer', 'POST /api/directive', 'POST /api/first-task', 'POST /api/handedit'];
+const RECORDS_KEYS = ['GET /api/records', 'POST /api/decision/overrule', 'POST /api/directive/revoke'];
+test('the Inbox and Records pages are routes/inbox.mjs and routes/records.mjs: their keys there, their literals and stretches gone from server.mjs, no REST entry', () => {
+  for (const [name, keys, firsts] of [['inbox', INBOX_KEYS, ['lazy', 'replyNow']], ['records', RECORDS_KEYS, ['noteTexts']]]) {   // regions.mjs MARKS of their stretches
+    const m = ROUTES.find(x => x.name === name);
+    assert.ok(m, `routes/${name}.mjs is loaded`);
+    assert.deepEqual(Object.keys(m.mod.default({ o: {}, projects: [], use: () => ({}) }).routes).sort(), keys);
+    for (const k of keys) assert.ok(!SERVER.includes(`'${k.split(' ')[1]}'`), `server.mjs still names ${k}`);
+    for (const n of firsts) assert.ok(!new RegExp(`^ {2}(?:async )?(?:function|const|let) ${n}\\b`, 'm').test(SERVER), `server.mjs still declares ${n}`);
+    assert.ok(!REST_KEYS.includes(name), `${name} has a module: no REST entry`);
+  }
+  assert.match(SERVER, /^ {4}get checkinStarting\(\) \{/m, 'the core keeps the check-in flag (/api/checkin is still its) and hands it through cx');
+});
+
+test('the census counts every GET of the Inbox and Records pages (the hand-edit diff aside: it needs a hand-edited file)', () => {
+  const census = fs.readFileSync(path.join(HERE, 'dash-async-census.test.mjs'), 'utf8');
+  assert.ok(['inbox', 'records'].every(n => ROUTES.some(m => m.name === n)), 'routes/inbox.mjs and routes/records.mjs are loaded');
+  for (const k of [...INBOX_KEYS, ...RECORDS_KEYS].filter(x => x.startsWith('GET ') && x !== 'GET /api/handedit/diff')) assert.ok(census.includes(`'${k.slice(4)}`), `the census does not ask ${k}`);
 });
 
 test('a key in two modules stops createDashboard naming both files; so does cx.use of a name no module has', async () => {
