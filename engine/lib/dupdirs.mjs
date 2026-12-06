@@ -16,8 +16,11 @@ export function refsOf(text) {
   for (const m of String(text || '').matchAll(REF_RE)) (m[1] === 'RM' ? rm : dir).add(`${m[1]}-${m[2]}`);
   return { rm, dir };
 }
+// the calls of wordsOf in this process: a test pins that the Records page tokenises each record once (recordweight.mjs keeps the tokens)
+export const wordsCalls = { n: 0 };
 /** the normalized word set: lower case, ids out, split on anything not a letter / digit, stop words and 1-2 letter words out, a plural s off */
 export function wordsOf(text) {
+  wordsCalls.n++;
   const s = new Set();
   for (let w of String(text || '').replace(REF_RE, ' ').toLowerCase().split(/[^a-z0-9]+/)) {
     if (w.length < 3 || STOP.has(w) || /^\d+$/.test(w)) continue;
@@ -38,15 +41,17 @@ export function jaccard(a, b) {
 // and always at least MIN_SHARED words in common (two one-line caps, "cap 4" / "cap 2", are not a restatement by this measure).
 export const JACCARD_ALONE = 0.5, JACCARD_SAME_RM = 0.25, JACCARD_CITES = 0.2, MIN_SHARED = 3;
 
+/** a text's tokens: its word set and the RM / DIR ids it names (dupMatch's inputs, worked out once per text, not once per pair) */
+export const tokensOf = text => ({ words: wordsOf(text), refs: refsOf(text) });
 /** a = the newer text, b = { id, text } of the older directive -> { score, why } when a looks like a restatement of b, else null */
-export function dupMatch(aText, b) {
-  const wa = wordsOf(aText), wb = wordsOf(b.text);
+export const dupMatch = (aText, b) => matchOf(tokensOf(aText), tokensOf(b.text), b.id);
+// the same over two texts' tokens; bId = the older directive's id (the newer naming it lowers the bar)
+function matchOf({ words: wa, refs: ra }, { words: wb, refs: rb }, bId) {
   if (shared(wa, wb) < MIN_SHARED) return null;
   const score = jaccard(wa, wb);
-  const ra = refsOf(aText), rb = refsOf(b.text);
   const sameRm = [...ra.rm].filter(x => rb.rm.has(x));
   const r = +score.toFixed(2);
-  if (ra.dir.has(b.id) && score >= JACCARD_CITES) return { score: r, why: `names ${b.id}, word overlap ${r}` };
+  if (ra.dir.has(bId) && score >= JACCARD_CITES) return { score: r, why: `names ${bId}, word overlap ${r}` };
   if (sameRm.length && score >= JACCARD_SAME_RM) return { score: r, why: `same roadmap item ${sameRm.join(', ')}, word overlap ${r}` };
   if (score >= JACCARD_ALONE) return { score: r, why: `word overlap ${r}` };
   return null;
@@ -63,9 +68,10 @@ const idNum = id => Number(String(id).match(/(\d+)$/)?.[1] ?? 0);
  */
 export function dupOf(items, text) {
   let best = null;
+  const t = tokensOf(text);
   for (const i of Object.values(items || {})) {
     if (!isOwnerActive(i)) continue;
-    const m = dupMatch(text, { id: i.id, text: i.data.text });
+    const m = matchOf(t, tokensOf(i.data.text), i.id);
     if (m && (!best || m.score > best.score || (m.score === best.score && idNum(i.id) > idNum(best.id)))) best = { id: i.id, line: firstLine(i.data.text), ...m };
   }
   return best;
@@ -79,15 +85,17 @@ export const dupMessage = (d, flag = '--new') => `looks like a duplicate of ${d.
 /**
  * The digest's pairs: every two active owner directives where the newer looks like a restatement of the older, oldest pair first.
  * A pair the owner kept on purpose (the newer was created with --new against the older: data.distinct_from) is not listed.
+ * tok(item) = the directive's tokens (tokensOf its text; recordweight.mjs passes the ones it keeps per record version). Every active
+ * directive is tokenised up front, a lone one too, so a record without data (a test fold, a half-written create) has no words, never a throw.
  * -> [{ id: 'DIR-2~DIR-6', older, newer, why, line }]
  */
-export function dupPairs(items) {
+export function dupPairs(items, tok = i => tokensOf(i.data?.text)) {
   const dirs = Object.values(items || {}).filter(isOwnerActive).sort((a, b) => idNum(a.id) - idNum(b.id));
-  const rows = [];
+  const rows = [], T = new Map(dirs.map(d => [d.id, tok(d)]));
   for (let j = 1; j < dirs.length; j++) for (let i = 0; i < j; i++) {
     const older = dirs[i], newer = dirs[j];
     if ((newer.data.distinct_from || []).includes(older.id)) continue;
-    const m = dupMatch(newer.data.text, { id: older.id, text: older.data.text });
+    const m = matchOf(T.get(newer.id), T.get(older.id), older.id);
     if (m) rows.push({ id: `${older.id}~${newer.id}`, older: older.id, newer: newer.id, why: m.why, line: firstLine(newer.data.text) });
   }
   return rows;

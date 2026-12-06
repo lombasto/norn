@@ -1,7 +1,8 @@
 // The Records page (UI redesign 2026-11-20): each text cell (directive text, decision question / choice / why) is structured by
 // ledger.mjs recordMarkdown (owner prefix in italics, quoted owner words as a quote, "(1) .. (2) .." as a list, top-level "; "
-// clauses as lines) and rendered by the one prose renderer (ids / paths / `code` inline, a long text clamps behind "more").
-// Directives / Decisions are filter chips; state, age and lane filter; each row carries its weight and opens its drawer. Synthetic.
+// clauses as lines) and rendered by the one prose renderer (ids / paths / `code` inline). A row (GET /api/records, S10a) shows the title
+// and the weight's counts; the drawer (GET /api/record) the record whole. Directives / Decisions are filter chips; state, age and lane
+// filter; each row opens its drawer. Synthetic.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { recordMarkdown } from '../engine/dash/ledger.mjs';
@@ -13,6 +14,9 @@ const NOW = Date.parse('2026-01-20T05:00Z');
 const W = (o = {}) => ({ cited: { records: 1, runs: 2, notes: 3, ledger: 0, total: 6 }, by: { runs: ['RUN-4'], lanes: ['alpha'], records: ['DEC-2'], notes: ['state/notes/x/NOTES.md'] },
   edits: 1, supersedes: [], superseded_by: null, conflicts: [], age_days: 19, stood_days: 19, violations: [], ...o });
 const rec = (id, kind, state, data, o = {}) => ({ id, kind, state, data, by: 'controller', created: '2026-01-01T03:04Z', history: [{ seq: 1, ts: '2026-01-01T03:04Z', ev: 'create', by: 'owner' }], weight: W(), ...o });
+// a list row as routes/records.mjs writes it: the title, the data keys the row reads, the weight's counts (a zero left out)
+const R = (o = {}) => ({ cited: 6, edits: 1, age_days: 19, stood_days: 19, ...o });
+const row0 = (id, kind, state, title, data = {}, o = {}) => ({ id, kind, state, by: 'controller', created: '2026-01-01T03:04Z', title, data, weight: R(), ...o });
 
 test('recordMarkdown: meta / quote / head + clause lines / list, as markdown for the prose renderer', () => {
   const m = recordMarkdown("Owner 01-02 ~03:04Z: 'yes' -> DIR-4 at 53a3f65; why: because; (1) DEC-5 (2) see docs/plan.md");
@@ -22,29 +26,26 @@ test('recordMarkdown: meta / quote / head + clause lines / list, as markdown for
 
 test('XSS: hostile directive text and decision fields render escaped in the Records tab and its drawer', () => {
   const bad = `Owner 01-02 (<img src=x onerror=alert(1)>): '<script>alert(2)</script>' -> <b>x</b>; (1) <i>y</i> (2) \`</code><svg>\``;
-  const d = { project: 'demo', directives: [rec('DIR-1', 'directive', 'active', { text: bad, via: '<em>chat</em>' })],
-    decisions: [rec('DEC-1', 'decision', 'in-force', { question: bad, choice: bad, why: bad, lane: '<s>l</s>', source: '<a>' }, { by: 'controller<u>' })] };
-  const html = renderTab('records', d, { project: 'demo', now: NOW }) + renderRecord(d.decisions[0], d, { now: NOW });
+  const d = { project: 'demo', directives: [row0('DIR-1', 'directive', 'active', bad, { via: '<em>chat</em>' })], decisions: [row0('DEC-1', 'decision', 'in-force', bad, { lane: '<s>l</s>' }, { by: 'controller<u>' })] };
+  const full = rec('DEC-1', 'decision', 'in-force', { question: bad, choice: bad, why: bad, lane: '<s>l</s>', source: '<a>' }, { by: 'controller<u>' });
+  const html = renderTab('records', d, { project: 'demo', now: NOW }) + renderRecord(full, d, { now: NOW });
   assert.ok(!/<(?:img|script|svg|u|s|i)[ >]|<em>chat/i.test(html), html);   // prose itself writes <em> / <strong>
   assert.match(html, /&lt;img src=x/); assert.match(html, /<code>&lt;\/code&gt;&lt;svg&gt;<\/code>/);
 });
 
-test('Records: one chip row Directives / Decisions, state / age / lane filters, prose text that clamps, a weight per row', () => {
-  const long = 'Owner 01-02 ~03:04Z: ' + Array.from({ length: 12 }, (_, i) => `clause ${i} with some words to make it long enough`).join('; ');
-  const d = { project: 'demo', directives: [rec('DIR-7', 'directive', 'active', { text: long, via: 'chat' }), rec('DIR-8', 'directive', 'done', { text: 'short one', via: 'chat' }, { weight: W({ age_days: 2, stood_days: 1 }) })],
-    decisions: [rec('DEC-9', 'decision', 'in-force', { question: 'Q text; with arrow', choice: 'pick (1) a (2) b', why: 'because DIR-7', lane: 'alpha' }, { weight: W({ conflicts: [{ id: 'owner', why: 'overruled' }], violations: [{ source: 'scope hook', run: 'RUN-3', why: 'DEC-9 says no' }] }) })] };
+test('Records: one chip row Directives / Decisions, state / age / lane filters, the title through the prose renderer, a weight per row', () => {
+  const d = { project: 'demo', directives: [row0('DIR-7', 'directive', 'active', 'Owner 01-02 ~03:04Z: clause 0 with words; clause 1 per DIR-8', { via: 'chat' }), row0('DIR-8', 'directive', 'done', 'short one', { via: 'chat' }, { weight: R({ age_days: 2, stood_days: 1 }) })],
+    decisions: [row0('DEC-9', 'decision', 'in-force', 'Q text; with arrow (1) a (2) b', { lane: 'alpha' }, { weight: R({ conflicts: 1, violations: 1 }) })] };
   const html = renderTab('records', d, { project: 'demo', now: NOW });
   const row = id => html.match(new RegExp(`<tr id="rec-${id}"[\\s\\S]*?</tr>`))[0];
   assert.match(html, /class="fchips" role="group" aria-label="Show"><button class="hf" data-act="rec-kind" data-show="directive" aria-pressed="true">Directives <b>2<\/b><\/button><button class="hf" data-act="rec-kind" data-show="decision" aria-pressed="true">Decisions <b>1<\/b>/);
   assert.match(html, /data-act="rec-state" data-show="force" aria-pressed="true">In force <b>2<\/b>/); assert.match(html, /data-act="rec-state" data-show="ended" aria-pressed="true">Ended <b>1<\/b>/);
   assert.match(html, /data-act="rec-age" data-show="7"/); assert.match(html, /data-act="rec-lane" data-show="alpha"/); assert.match(html, /data-act="rec-sort" data-show="cited"/);
-  assert.match(row('DIR-7'), /class="prose pclamp" data-key="rec:DIR-7"/); assert.match(row('DIR-7'), /data-act="prose-more"/);
-  assert.ok(row('DIR-7').includes('clause 11 with some words'), 'the full text stays in the DOM, so the search filter matches it');
-  assert.ok(!row('DIR-8').includes('pclamp'), 'short text has no expander');
+  assert.match(row('DIR-7'), /<p><em>Owner 01-02 .*?:04Z<\/em><\/p>/); assert.match(row('DIR-7'), /data-rid="DIR-8"/); assert.ok(!html.includes('pclamp'), 'a title (at most 160 chars) has no expander');   // the meta line in italics (prose marks "~03" as an approximate value)
   assert.match(row('DIR-7'), /data-act="rec-open" data-id="DIR-7"/); assert.match(row('DIR-7'), /cited <b>6<\/b> · 1 edit · stood 19 d/);
   assert.match(row('DIR-7'), /data-act="revoke"/); assert.match(row('DEC-9'), /data-act="overrule"/); assert.doesNotMatch(row('DIR-8'), /data-act="revoke"/);
   assert.match(row('DEC-9'), /1 conflict/); assert.match(row('DEC-9'), /1 violation recorded/);
-  assert.match(row('DEC-9'), /<strong>choice<\/strong> pick/); assert.match(row('DEC-9'), /<ol>\s*<li>a<\/li>\s*<li>b<\/li>\s*<\/ol>/); assert.match(row('DEC-9'), /data-rid="DIR-7"/);
+  assert.match(row('DEC-9'), /<ol>\s*<li>a<\/li>\s*<li>b<\/li>\s*<\/ol>/); assert.match(row('DEC-9'), /lane alpha/); assert.doesNotMatch(row('DIR-8'), /conflict|violation|supersedes/, 'a zero count is no bit');
   assert.doesNotMatch(html, /\d+ decisions · \d+ directives/, 'no counter row: the counts live on the chips');
   // the filters
   const only = v => renderTab('records', d, { project: 'demo', now: NOW, recView: { ...recView, ...v } });

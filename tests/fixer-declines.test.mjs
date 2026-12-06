@@ -149,7 +149,8 @@ test('POST /api/fixdecline: the row shows the decline; re-scope needs the new fi
     assert.equal(r.status, 200, JSON.stringify(r.data));
     const decs = (await f.get('/api/records?project=kestrel')).data.decisions;
     assert.equal(decs.length, before + 1);
-    assert.deepEqual([decs.find(d => d.id === r.data.id).data.lane, decs.find(d => d.id === r.data.id).data.verdict], [DECLINE_LANE, 'accept']);
+    const dec = (await f.get(`/api/record?project=kestrel&id=${r.data.id}`)).data.record;   // a Records row is the list part; the drawer's GET has the data
+    assert.deepEqual([decs.find(d => d.id === r.data.id).data.lane, dec.data.verdict], [DECLINE_LANE, 'accept']);
     const gone = (await f.get('/api/guard?project=kestrel&part=fix&limit=500')).data.fix.batches.flatMap(b => b.rows);
     assert.ok(!gone.some(x => x.id === row.id), 'the accepted decline closed the finding');
     assert.equal((await f.post('/api/fixdecline', { project: 'kestrel', id: row.id, verdict: 'accept' })).status, 409);
