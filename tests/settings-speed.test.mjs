@@ -26,9 +26,13 @@ function ended(S, n) {
   }
   fs.appendFileSync(file, evs.map((e, i) => JSON.stringify({ v: 1, seq: seq0 + 1 + i, ...e }) + '\n').join(''));
 }
-/** the fetch's own file (sync.mjs fetchHomes): the other homes' tips' push times, written after each fetch */
-const fetched = (f, homes) => fs.mkdirSync(f.ledgerDir, { recursive: true }) ?? fs.writeFileSync(path.join(f.ledgerDir, 'sync-fetch.json'),
-  JSON.stringify({ fetched_at: new Date().toISOString(), fetch_error: null, failed_at: null, gone: [], pushed_at: Object.fromEntries(homes.map(h => [h, iso(Date.now() - 600e3)])) }));
+/** machine.json's ledger block (Settings > Sync reads the file, as dash-sync.test writes it) and the fetch's own file (sync.mjs
+ *  fetchHomes): the other homes' tips' push times, written after each fetch */
+function fetched(f, homes) {
+  fs.writeFileSync(path.join(f.root, 'local', 'machine.json'), JSON.stringify({ home: f.root, ledger: { dir: f.ledgerDir, state_root: path.dirname(f.pa.state), remote: 'file:///nowhere-synthetic', home_id: 'a' } }, null, 2) + '\n');
+  fs.mkdirSync(f.ledgerDir, { recursive: true });
+  fs.writeFileSync(path.join(f.ledgerDir, 'sync-fetch.json'), JSON.stringify({ fetched_at: new Date().toISOString(), fetch_error: null, failed_at: null, gone: [], pushed_at: Object.fromEntries(homes.map(h => [h, iso(Date.now() - 600e3)])) }));
+}
 function big(f) {
   const S = f.pa.state;
   ended(S, 3000);
@@ -78,8 +82,7 @@ test('no settings answer goes stale after a write: a save, an ended run, a capac
   const f = await fixture({ synced: true });
   try {
     const S = f.pa.state, get = async () => (await f.get(U)).data;
-    fetched(f, ['b']);
-    const a = await get(); await get();   // warm: what the answer keeps is kept now
+    const a = await get(); await get();   // warm: what the answer keeps is kept now (machine.json comes last: the save path loads it whole)
     const save = await f.post('/api/settings', { project: 'kestrel', version: a.version, changes: { max_claude_workers: 4 } });
     assert.equal(save.status, 200, JSON.stringify(save.data));
     const s = await get();
@@ -98,6 +101,8 @@ test('no settings answer goes stale after a write: a save, an ended run, a capac
     assert.equal(u.capacity.rows.find(x => x.project === 'kestrel').reserved, 1);
     record(S, { kind: 'decision', ev: 'create', by: 'dashboard', data: { lane: 'settings', question: 'caps profile', choice: 'Heavy (balanced)', why: 'saved from Settings', profile: 'heavy', cost: 'balanced', values: {}, own: [] } });
     assert.equal((await get()).profile_now.name, 'heavy', 'the profile in force');
+    fetched(f, ['b']);
+    assert.deepEqual((await get()).sync.homes.map(h => h.home), ['b'], 'the ledger on: the home the fetch saw');
     fetched(f, ['b', 'c']);
     assert.deepEqual((await get()).sync.homes.map(h => h.home), ['b', 'c'], 'the home the next fetch saw');
     fs.writeFileSync(f.rules, 'D. new <!-- policy:iteration --> <!-- policy:cadence -->\n');
