@@ -97,14 +97,23 @@ export default cx => {
   const transcriptOf = async r => r.end?.transcript || r.data?.transcript || (txNeeds(r) ? (await txFind([r]), txs.get(r.data.session_id)?.file ?? null) : null);
   // readable-text S4: an ended run's own summary line (norn done --summary, kept on its end) for the run document's Result block
   const said = r => (r?.end?.summary && r.state !== 'running' ? { summary: r.end.summary } : {});
+  // home-speed S2: the tree's nodes as agentsTree builds them (the transcripts found and tailed on fs.promises first). The Runs page puts
+  // its rows on them (agents); the Home's Now column reads them alone (nowOf)
+  async function treeOf(p, win, part) {
+    const all = runsOf(st(p)); await txFind(all.filter(r => r.state === 'running' || (part !== 'live' && Date.now() - Date.parse(r.updated) <= (win || 7200000)))); const runs = all.map(txRun);
+    await primeAgents(runs, { projectsDir, codexDir, cache, window: win, part });   // META-DASH-ASYNC R1: the tree's files on fs.promises first
+    return { runs, tree: agentsTree(runs, { projectsDir, codexDir, cache, window: win, part, policy: policyOf(p).policy, wrote: wroteHandoff(p) }) };
+  }
+  // home-speed S2: the Home's Now column - each running run's minutes, context and hand-off step (run id -> { ran_min, ctx, handoff }).
+  // What agents() puts on the same nodes (the closure context with its branchesView realpaths, the lane rows and cards, progress, speed,
+  // guard chips) the Home never shows: it was most of the Home's first call (1.08 s live) and ~20 ms of each warm one
+  const nowOf = async p => new Map((await treeOf(p, undefined, 'live')).tree.map(n => [n.id, { ran_min: n.ran_min, ctx: n.ctx, handoff: n.handoff }]));
   async function agents(p, win, { homes = false, part = null, cl = null } = {}) {   // homes: + the other homes' runs (the Runs page; the map keeps its own); part: RUN_PARTS
-    const m = policyOf(p), { progressOf, primeBriefs, withDriver, rowsOf, worldOf, stopSaid, cardOf } = lanes();   // Lanes' views
+    const { progressOf, primeBriefs, withDriver, rowsOf, worldOf, stopSaid, cardOf } = lanes();   // Lanes' views
     const gc = guardChips(p.state);   // META-GUARD R1: the open / ruled usage alarms of a run = chips on its node
-    const all = runsOf(st(p)); await txFind(all.filter(r => r.state === 'running' || (part !== 'live' && Date.now() - Date.parse(r.updated) <= (win || 7200000)))); const runs = all.map(txRun), byId = new Map(runs.map(r => [r.id, r]));
+    const { runs, tree } = await treeOf(p, win, part), byId = new Map(runs.map(r => [r.id, r]));
     // META-CHECKIN-GUARDS R1: the moves a guard refused this run (its run `refuse` events) - a plain row each on the tab
     const refused = id => (byId.get(id)?.history || []).filter(h => h.ev === 'refuse').map(h => ({ ts: h.ts, guard: h.data.guard, words: GUARD_WORDS[h.data.guard] ?? h.data.guard, why: h.data.why, lane: h.data.lane ?? null, stage: h.data.stage ?? null, answers: h.data.answers ?? null }));
-    await primeAgents(runs, { projectsDir, codexDir, cache, window: win, part });   // META-DASH-ASYNC R1: the tree's files on fs.promises first
-    const tree = agentsTree(runs, { projectsDir, codexDir, cache, window: win, part, policy: m.policy, wrote: wroteHandoff(p) });
     // RM-39: a worker run's progress line + the lane overview card on its Lane cell (the lane's row data, this run's progress)
     const pg = await progressOf(p, tree.map(n => n.id), id => tree.find(n => n.id === id)?.ctx ?? null), names = new Set(tree.map(n => n.lane).filter(Boolean));
     await primeBriefs(p, [...names]);   // the lane card's driver reads the lanes' briefs: on fs.promises first
@@ -277,6 +286,6 @@ export default cx => {
       const live = runsOf(x).filter(r => r.state === 'running'), told = live.flatMap(r => [r.data.notes, r.data.brief]).filter(Boolean).map(f => path.resolve(p.state, f)), resumed = live.filter(r => r.data.resume_of);
       return Promise.all([prime({ files: [...live.map(r => resultPath(p.state, r.id)), ...told], stats: [...live.map(r => hbPath(p.state, r.id)), ...told] }), txFind(resumed).then(() => primeAgents(resumed.map(txRun), { projectsDir, codexDir, cache }))]); })]),
     close: () => { clearInterval(cpuTimer); feeds.close(); },
-    share: { txs, txFind, txRun, transcriptOf, get cpuPct() { return cpuPct; }, procsSample, sampleAgents, agentsState, agents, closureCtx, lockFresh, lockFreshA, feeds },
+    share: { txs, txFind, txRun, transcriptOf, get cpuPct() { return cpuPct; }, procsSample, sampleAgents, agentsState, nowOf, closureCtx, lockFresh, lockFreshA, feeds },
   };
 };

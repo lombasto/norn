@@ -8,6 +8,7 @@
     "/api/guard": { "p95_ms": 100, "max_ms": 1000, "kb": 150, "starts": 0, "log_reads": 0 },
     "/api/inbox": { "p95_ms": 100, "max_ms": 1000, "kb": 60, "starts": 0, "log_reads": 0 },
     "/api/usage": { "p95_ms": 500, "max_ms": 1500, "kb": 200, "starts": 0, "log_reads": 0 },
+    "/api/roadmap": { "p95_ms": 100, "max_ms": 1000, "kb": 300, "starts": 0, "log_reads": 0 },
     "other": { "p95_ms": 200, "max_ms": 1000, "kb": 100, "starts": 0, "log_reads": 0 }
   },
   "process": { "loop_p99_ms": 100, "loop_max_ms": 250, "loop_over_ms": 100, "loop_over_n": 3, "loop_over_h": 3, "rss_mb": 400, "rss_samples": 3, "lock_sleeps": 0 },
