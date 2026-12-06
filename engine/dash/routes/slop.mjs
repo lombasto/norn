@@ -12,7 +12,7 @@ import { prime, forget, readText } from '../../lib/fsnap.mjs';
 import { pageTargets, targetsFile } from '../../lib/codetargets.mjs';
 import { keepSection } from '../../lib/instructions.mjs';
 import { auditsView, acceptText, auditFiles } from '../../lib/audit.mjs';
-import { keepFindings, writeFindings, fixerRows, curateRow, curateGuard, fixPlan, fixBatch, runsFor, fixCards, verdictText, verdictIds, readRunBrief, FIX_LANE, markDeclines, fixDeclines, sigsFile, DECLINE_LANE } from '../../lib/fixer.mjs';
+import { keepFindings, writeFindings, fixerRows, curateRow, curateGuard, fixPlan, fixBatch, runsFor, fixCards, verdictText, verdictIds, readRunBrief, FIX_LANE, markDeclines, fixDeclines, fixInputs, DECLINE_LANE } from '../../lib/fixer.mjs';
 import { testsFiles } from '../../lib/testscli.mjs';
 import { projectHome } from '../../lib/monorepo.mjs';
 import { guardRows, guardView, openRefusals } from '../../lib/guardview.mjs';
@@ -248,7 +248,7 @@ export default cx => {
       },
     },
     // the core's GET snapshot (primeFor) asks it: the audit stamp, each audit run's notes, each fixer run's brief, sigs and notes (fixSent's cards, the declines)
-    prime: (p, folded) => folded.then(x => prime({ files: [...auditFiles(p, x.items), ...Object.values(x.items).filter(i => i.kind === 'run' && i.data?.lane === FIX_LANE && i.data.brief).flatMap(r => [r.data.brief, sigsFile(r.data.brief), ...(r.data.notes ? [r.data.notes] : [])])] })),
+    prime: (p, folded) => folded.then(x => prime({ files: [...auditFiles(p, x.items), ...fixInputs(x.items).files] })),   // both lists once per fold (S11f)
     // dash-speed S11a: the Guard's logs (the files guardOf reads: tests, slop holds / report / series, the checks and ratings logs, the code
     // targets), one stat each - a change is the stream's `derived` part guard (the Slop page; the strip's meter reads series.json)
     sig: p => Promise.all([...testsFiles(p.state), ...slopFiles(p.state), ...slopLogs(p.state), targetsFile(p.state)].map(f => cx.statSig(f))).then(xs => ({ guard: xs.join('|') })),

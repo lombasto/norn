@@ -53,8 +53,21 @@ export function writeStamp(state, stamp) {
   fs.mkdirSync(path.dirname(f), { recursive: true });
   const tmp = `${f}.${process.pid}.tmp`; fs.writeFileSync(tmp, JSON.stringify(stamp, null, 1)); fs.renameSync(tmp, f);
 }
+// dash-speed S11f (RM-b-82): what the audit cards read, once per fold (a write folds a new items object, so the WeakMap never answers from
+// before it): notes (each audit run's report) and key (the audit runs and the audit lane's decisions, by version), so the dash's GET
+// prime and the Inbox walk every item once per fold, and the Inbox keeps its cards while the key and the notes' stats stay. auditWalks
+// counts the walks and the Audits view builds (inbox-speed.test: a repeat GET makes none).
+export const auditWalks = { n: 0 };
+const inputs = new WeakMap();
+export function auditInputs(items) {
+  let x = inputs.get(items); if (x) return x;
+  auditWalks.n++;
+  const its = Object.values(items).filter(i => (i.kind === 'run' && i.data?.kind === 'audit' && i.data?.lane !== 'fixall') || (i.kind === 'decision' && i.data?.lane === 'audit'));
+  inputs.set(items, x = { notes: its.filter(i => i.kind === 'run' && i.data.notes).map(r => r.data.notes), key: its.map(i => `${i.id} ${i.state} ${i.updated} ${i.history?.length}`).join('|') });
+  return x;
+}
 /** META-DASH-ASYNC R1: the files auditsView reads (the stamp + each audit run's notes), for the dash to prime */
-export const auditFiles = (p, items) => [path.join(auditsDir(p.state), 'stamp.json'), ...Object.values(items).filter(i => i.kind === 'run' && i.data?.kind === 'audit' && i.data?.lane !== 'fixall' && i.data?.notes).map(r => r.data.notes)];
+export const auditFiles = (p, items) => [path.join(auditsDir(p.state), 'stamp.json'), ...auditInputs(items).notes];
 export const readStamp = state => (state ? readJson(path.join(auditsDir(state), 'stamp.json')) : null);
 
 /** -> [{ key, why }]: the events that call for an audit now (empty = none) */
@@ -156,8 +169,8 @@ const resolveIn = (f, p) => (/^[a-z]:\/|^\//i.test(f) ? f : fwd(path.join(p.root
 export const acceptText = a => `Apply audit hunk (advisory ${a.id}, audit ${a.run}) to ${placeText(a.places[0])}: ${a.why} Patch:\n${String(a.fix.patch).slice(0, 3000)}\n- apply it as one commit; the next ${WATCH_RUNS} runs are watched for the failure it might cause.`;
 
 /** one audit run (a records fold item) -> its hunks as advisories with status open | accepted | declined (+ decided, decision) */
-export function auditHunks(run, p, items) {
-  const text = run.data?.notes ? readText(run.data.notes) : null;
+export function auditHunks(run, p, items, { readNotes = readText } = {}) {
+  const text = run.data?.notes ? readNotes(run.data.notes) : null;
   if (!text) return [];
   const dec = Object.values(items).filter(i => i.kind === 'decision' && i.data?.lane === 'audit' && i.data?.advisory);
   return parseAudit(text).hunks.map(h => {
@@ -194,11 +207,13 @@ export function stopRule(audits) {
   return acc.every(n => n >= STOP_RULE_MIN) ? { mode: 'auto', why: `the first 2 audits yielded ${acc.join(' and ')} accepted hunks: the triggers may start audits` }
     : { mode: 'manual', why: `triggers stay manual: the first 2 audits yielded ${acc.join(' and ')} accepted hunks (stop rule: 3+ each)` };
 }
-/** the Audits view: { runs [{ id, created, state, outcome, scope, hunks, accepted, declined, open, watch }], cards (open hunks), advisories (watch alarms), triggers, rule, command } */
-export function auditsView(p, items, { rows = [], cards = [], machine = null } = {}) {
+/** the Audits view: { runs [{ id, created, state, outcome, scope, hunks, accepted, declined, open, watch }], cards (open hunks), advisories (watch alarms), triggers, rule, command };
+ *  readNotes(file) -> a report's text or null (the dash hands in the texts it read after their stats) */
+export function auditsView(p, items, { rows = [], cards = [], machine = null, readNotes = readText } = {}) {
+  auditWalks.n++;
   const runs = Object.values(items).filter(i => i.kind === 'run' && i.data?.kind === 'audit' && i.data?.lane !== 'fixall').sort((a, b) => String(a.created).localeCompare(String(b.created)));
   const audits = runs.map(r => {
-    const hunks = auditHunks(r, p, items).map(h => ({ ...h, watch: watchAfter(h, items) }));
+    const hunks = auditHunks(r, p, items, { readNotes }).map(h => ({ ...h, watch: watchAfter(h, items) }));
     const n = s => hunks.filter(h => h.status === s).length;
     return { id: r.id, created: r.created, state: r.state, outcome: r.end?.outcome ?? null, notes: r.data.notes ?? null, hunks, accepted: n('accepted'), declined: n('declined'), open: n('open') };
   });
