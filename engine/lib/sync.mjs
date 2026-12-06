@@ -585,7 +585,7 @@ export function loopOf(cfg, { cli = norn, git = loopGit, log = logAsync(cfg), tr
   const loop = syncLoop({
     home: () => { try { return homeIdOf(cfg); } catch (e) { log(`sync loop: ${e.message}`); return null; } },
     lsRemote: async () => parseHeads(await git(cfg, ['ls-remote', cfg.remote, ...HEADS])),
-    known: async () => { try { return asRemote(parseHeads(await git(cfg, ['for-each-ref', '--format=%(objectname) %(refname)', 'refs/sync/home/', SYNC_CLAIMS]))); } catch { return {}; } },
+    known: async () => { try { return asRemote(parseHeads(await git(cfg, ['for-each-ref', '--format=%(objectname) %(refname)', 'refs/sync/home/', SYNC_CLAIMS]))); } catch { return {}; /* no ledger repo yet (or its git failed): nothing known, so every remote head counts as moved and a pass fetches */ } },
     publish: async () => { if (!publishDue(cfg)) return; const r = await cli(['sync', 'publish', ...mf]); log(`sync loop: publish: ${lastLine(r)}`); },
     pass: async why => { const r = await cli(['sync', 'fetch', ...mf]); log(`sync loop: pass (${why}): ${lastLine(r)}`); return r.code === 0; },
     doorbell: d ? { open: signal => doorbellStream(d, { signal, ...(transport ? { transport } : {}) }) } : null, log, ...(timers ? { timers } : {}) });
