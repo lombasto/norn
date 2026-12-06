@@ -64,7 +64,7 @@ export default cx => {
     // the first Guard scan of a project is its baseline (<state>/advisory/guard-baseline.json, one timestamp): what was open then is
     // not NEW to anyone, on that scan or later - only a crossing after it warns. It is written once the instruction scan has landed.
     const bf = path.join(p.state, 'advisory', 'guard-baseline.json');
-    let at = null; try { at = Date.parse(JSON.parse(await readA(bf, 'null')).at); } catch { at = null; }
+    let at = null; try { at = Date.parse(JSON.parse(await readA(bf, 'null')).at); } catch { at = null; /* no baseline kept (none yet, or unreadable): this scan writes one below */ }
     const meter = !slop ? null : part('meter', () => meterView(p), null);
     const targets = !slop ? null : part('targets', () => pageTargets(p.state), null);   // RM-a-65: what `norn code targets` stored, for To fix
     const refused = !slop ? [] : await partA('scope', async () => { const all = await refusedOf(p), since = Date.now() - REFUSAL_DAYS * 86400000;
