@@ -177,8 +177,9 @@ export default cx => {
     },
     sig: () => acct.sig ?? '-',   // the account entries' content hash: a landed refresh that changed them is the stream's `derived` event
     // usage-speed S1: the boot's ask, once per project, and the API-billing spend its page shows (a key's first ask waits for its sum)
-    refresh: p => { if (asked.has(p.name)) return; asked.add(p.name); cx.pollStore(p).then(() => usagePart(p, DEF_DAYS)).then(() => apiOn([p]) && spendOf(p)).catch(() => { /* the page's first ask sums it again */ }); },   // the fold of the polled store (the
-    // one a request reads; at boot the store's first poll may not have landed), and after the figures: the settings apiOn reads are primed
+    refresh: p => { if (asked.has(p.name)) return; asked.add(p.name); cx.pollStore(p).then(() => stAsync(p)).then(() => usagePart(p, DEF_DAYS)).then(() => apiOn([p]) && spendOf(p)).catch(() => { /* the page's first ask sums it again */ }); },   // the fold of the polled store, read as a
+    // request reads it (stAsync: into the refresher's snapshot; loadState there read home.json and the logs sync, inside a page's GET), and
+    // after the figures: the settings apiOn reads are primed
     close: () => Promise.all([acct.worker?.terminate().catch(() => {}), pool.close()]),   // its state-dir cache file: a caller that removes the state after close never races it
     share: { apiOn, spendOf, spendCached, refreshSpend, accountRefresh, accountKick, adviceOf, classesFor, primeCost },
   };
