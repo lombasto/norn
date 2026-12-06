@@ -249,6 +249,9 @@ export default cx => {
     },
     // the core's GET snapshot (primeFor) asks it: the audit stamp, each audit run's notes, each fixer run's brief, sigs and notes (fixSent's cards, the declines)
     prime: (p, folded) => folded.then(x => prime({ files: [...auditFiles(p, x.items), ...Object.values(x.items).filter(i => i.kind === 'run' && i.data?.lane === FIX_LANE && i.data.brief).flatMap(r => [r.data.brief, sigsFile(r.data.brief), ...(r.data.notes ? [r.data.notes] : [])])] })),
+    // dash-speed S11a: the Guard's logs (the files guardOf reads: tests, slop holds / report / series, the checks and ratings logs, the code
+    // targets), one stat each - a change is the stream's `derived` part guard (the Slop page; the strip's meter reads series.json)
+    sig: p => Promise.all([...testsFiles(p.state), ...slopFiles(p.state), ...slopLogs(p.state), targetsFile(p.state)].map(f => cx.statSig(f))).then(xs => ({ guard: xs.join('|') })),
     share: { meterView },   // the strip's meter (shell.mjs)
   };
 };
