@@ -7,7 +7,6 @@ test('a Slop row names every place as a Docs link; the list answer caps places a
   assert.equal(g.rows[0].places.length, 15, 'the view keeps all of them (the fixer brief reads it)');
   const part = guardPart(g, 'fix', 40, 'rule-several-homes|drafts'), row = part.fix.batches[0].rows[0];
   assert.deepEqual([row.places.length, row.places_n], [12, 15]);
-  assert.deepEqual([chipView(g).rows[0].places.length, chipView(g).rows[0].places_n], [12, 15]);
   const html = renderTab('slop', { ...guardSummary(g), sub: 'fix', limit: 40, ...part, parts_loading: false }, { project: 'kestrel' });
   assert.match(html, /<button class="lnk" data-go="docs" data-goins="path:C:\/r\/RULES\.md" data-goline="7" data-gofinding="A-[0-9a-f]{10}">r\/RULES\.md:7<\/button>, <button class="lnk" data-go="docs" data-goins="path:C:\/r\/CLAUDE\.md" data-goline="10"/, 'home first, then each copy, a link with the finding');
   assert.equal((html.match(/data-goins="path:C:\/r\/CLAUDE\.md"/g) || []).length, 11, 'eleven copies shown in the row');
@@ -24,7 +23,7 @@ import { CHECKS } from '../engine/lib/instrchecks.mjs';
 import { HINT_FIX, TIGHTEN_FIX } from '../engine/lib/instructions.mjs';
 import { ADVICE_FIX } from '../engine/lib/advice.mjs';
 import { guardRows, guardView, SLOP_FIX } from '../engine/lib/guardview.mjs';
-import { GUARD_SUBS, guardSummary, guardPart, BATCH_ROWS, KIND_ORDER, chipView } from '../engine/dash/guardparts.mjs';
+import { GUARD_SUBS, guardSummary, guardPart, guardHead, BATCH_ROWS, KIND_ORDER } from '../engine/dash/guardparts.mjs';
 import { renderTab, loadParts, TABS } from '../engine/dash/ui.mjs';
 import { ageLine } from '../engine/dash/pages/slop.mjs';
 import { fixture } from './helpers/dash-fixture.mjs';
@@ -116,12 +115,12 @@ test('the Slop page: no "one voice of the Guard"; 4 numbers (open, ready, to dra
   assert.match(ctx, /data-go="slop"[^>]*>[^<]*Slop/);
 });
 
-test('the chip view (the full /api/guard every page reads): no hint / tighten rows and no patch text - the Slop parts keep them', () => {
+test('the header part (the rows every page reads, guard-speed S2b): no hint / tighten rows and no patch text - the Slop parts keep them', () => {
   const rows = guardRows({ ins: insView() }), g = { ...guardView(rows), project: 'kestrel', pending: false, slop: true, voice: {}, errors: [] };
   assert.ok(rows.some(r => r.id.startsWith('H-')) && rows.find(r => r.id === 'T-S-1').patch === '@@ -20,1 +19,0 @@', 'the Slop row keeps its patch');
-  const c = chipView(g);
+  const c = guardHead(g);
   assert.equal(c.rows.length, 7, 'six findings + one rule advisory; the hint and the two candidates live on Slop only');
-  assert.ok(c.rows.every(r => !r.id.startsWith('H-') && !r.id.startsWith('T-') && typeof r.patch !== 'string'));
+  assert.ok(c.rows.every(r => !r.id.startsWith('H-') && !r.id.startsWith('T-') && !('patch' in r)));
   assert.equal(c.total, g.total, 'the counts stay whole');
   assert.ok(guardPart(g, 'fix').fix.batches.some(b => b.rows.some(r => r.id === 'T-S-2')));
 });
