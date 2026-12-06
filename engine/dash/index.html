@@ -294,7 +294,8 @@ async function render(force = false, why = []) {
     if (threadOnly(why, S.tab) && $('#thread')) { await paintThread(); return; }   // META-HOME-POLISH R1: a chat line repaints the thread only
     // NORN-UI-NAV: a pulse = the strip only. dash-speed S11d: the Guard header on a direct render, `all` and the key `guard` only
     const re = refetchFor(S.tab, why); if (!re.page) { if (guardDue(why)) guardHeader(); if (re.strip) await header(get, true); return; }
-    const keep = why.length > 0 && !force; if (!keep) S.painted = null;   // S11d: a direct or forced render always paints, and so does any render after it
+    const keep = why.length > 0 && !force; if (!keep) S.shown = null;   // S11d: a direct or forced render always paints, and so does any render after it (S.shown: the reads the last
+    // paint used; not S.painted, paintMain's html that keeps the code map's frame - one field for both repainted the map on every render)
     if (!why.length) sched.drop();   // dash-latency: this direct render's fetches leave after the waiting pokes, so they cover them (one strip fetch)
     // dash-latency: the header and the tab load at once (they were a waterfall: the header's /api/overview, then the tab's), and one
     // render fetches a URL once; a render a newer one
@@ -313,13 +314,13 @@ async function render(force = false, why = []) {
     // S11d: a stream render whose page reads were all 304 (the objects the last paint used) on the same tab and view paints nothing:
     // the scroll, the focus and the drafts stay as they are
     const shown = { key: `${S.project}|${S.tab}`, reads };
-    if (keep && samePaint(S.painted, shown)) { S.lastTab = S.tab; err(''); document.body.dataset.ready = S.tab; return; }
+    if (keep && samePaint(S.shown, shown)) { S.lastTab = S.tab; err(''); document.body.dataset.ready = S.tab; return; }
     // Settings: a stream re-render never wipes edits, search or scroll - re-render only on a new version (and never over unsaved edits)
     if (S.tab === 'settings' && !force && $('#setview .settings')) {
       if (d.version === S.setVersion) { err(''); return; }
       if (S.setDirty) { err('Settings changed elsewhere: Discard to reload (saving these edits would be refused, 409).'); return; }
     }
-    step('render:paint ' + S.tab); S.painted = shown; S.last = d; S.lastTab = S.tab; if (S.tab === 'roadmap') S.rmData = d; paintMain(d);
+    step('render:paint ' + S.tab); S.shown = shown; S.last = d; S.lastTab = S.tab; if (S.tab === 'roadmap') S.rmData = d; paintMain(d);
     if ((S.tab === 'context' || S.tab === 'slop' || S.tab === 'docs' || S.tab === 'tests' || S.tab === 'runs') && d.parts_loading) partsFetch(S.tab, d);   // META-UX-BUILD S1-S3: the lists / the sub-view's part / the open file load by themselves after the list paints
     if (S.tab === 'docs' && S.docScroll && $('#main [data-focus]')) { S.docScroll = false; $('#main [data-focus]').scrollIntoView({ block: 'center' }); }   // META-TEND P3: a rule's home / a finding opens its line
     // ui-pass S3: a new place (a link, a reload, a jump) - a lane's group shown and its row open (one repaint), then scrolled to; a found
