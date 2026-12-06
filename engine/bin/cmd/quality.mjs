@@ -8,7 +8,8 @@ import { ConfigError, loadProject, loadMachine, metaRoot, fwd, pickProject } fro
 import { measuredStanding, instructionsView, formatInstructions, formatSuggest, paragraphs, applySuggestion, discover } from '../../lib/instructions.mjs';
 import { auditScope, auditPrompt, auditStamp, writeStamp, auditsDir, auditsView, AUDIT_MODEL, AUDIT_EFFORT } from '../../lib/audit.mjs';
 import { FIX_LANE, fixBatch, fixPlan, fixerBrief, fixerPrompt, fixerDir, findingsFile, readRunBrief, fixerSigs, sigsFile, PROPOSE_STAGE, REGISTER_STAGE, KIND_WORDS, jobFile, keepStamp, answerPrompt,
-  floorPick, proposalInput, guarantorBrief, keepProposalRun, registerDraft, registerBrief, keepRegisterRun } from '../../lib/fixer.mjs';
+  floorPick, proposalInput, guarantorBrief, keepProposalRun, proposalCard, slopBreaks, registerDraft, registerBrief, keepRegisterRun } from '../../lib/fixer.mjs';
+import { slopChecks } from '../../lib/slop/host.mjs';
 import { loadRegister, registerFile, sourceFiles, filesUnder } from '../../lib/slop/register.mjs';
 import { guarantorKind } from '../../lib/slop/homes.mjs';
 import { effectiveRules, replay } from '../../lib/slop/check.mjs';
@@ -272,7 +273,10 @@ function proposeStart({ w, flags, env, out }, id) {
   if (!row) throw new RunError(`no register row ${id} in ${fwd(registerFile(project.project_dir))}${reg ? '' : ': draft the register first (norn register draft)'}`);
   refuseHeld(state, PROPOSE_STAGE, `proposal of ${id}`);
   const root = sideRoot(project, sourceFiles(reg, { repo: [row.source] }).repo.length ? 'repo' : 'project'), file = path.join(root, row.source), input = proposalInput(row, file, readText(file));
-  const ids = row.guarantor?.ids || [], breaks = refusals(state, { since: Date.now() - 30 * DAY }).filter(x => ids.includes(x.rule)).map(x => ({ run: x.run, at: x.at, tool: x.tool, target: x.target, watch: !!x.watch }));
+  // the breaks a record can speak for: a hook guarantor's scope refusals, a slop guarantor's stored findings; any other row: not measured (null)
+  const g = row.guarantor, ids = g?.ids || [], since = Date.now() - 30 * DAY;
+  const breaks = g?.kind === 'hook' ? refusals(state, { since }).filter(x => ids.includes(x.rule)).map(x => ({ run: x.run, at: x.at, tool: x.tool, target: x.target, watch: !!x.watch }))
+    : g?.kind === 'slop' ? slopBreaks(slopChecks(state), ids, since) : null;
   const floor = floorOf(budgetOf(flags, env)), kind = guarantorKind(row.text);
   const text = guarantorBrief({ project: project.name, row: input.row, places: input.places, breaks, root: project.root, floor });
   const brief = path.join(fixerDir(state), `G-${id.replace(/[^\w-]/g, '_')}-${stampNow()}.brief.md`);
@@ -315,16 +319,20 @@ function keepRun(c, id) {
   if (!job) throw new RunError(`${id}: no job file beside its brief (${fwd(jf)})`);
   if (job.checked) { out(`${id}: already checked (${job.checked.at}: ${job.checked.state})`); return 0; }
   const answer = (r.data.notes && readText(r.data.notes)) ?? '', mark = (s, why = null) => atomicWrite(jf, JSON.stringify({ ...job, checked: { at: new Date().toISOString(), state: s, ...(why ? { why } : {}) } }) + '\n');
+  // a check that throws (the replay's git, a file it reads) marks the job failed: unchecked, the tick would spawn this keep every 5 minutes without end
+  const checked = (what, f) => { try { return f(); } catch (e) { mark('failed', `the check threw: ${e.message}`); fs.rmSync(keepStamp(state, id), { force: true }); out(`${id}: ${what}: the check threw: ${String(e.message).split('\n')[0]} (no card; the job is marked failed)`); return null; } };
   if (job.kind === 'guarantor') {
     // a slop rule is replayed over the last 50 merges of the repo, as the check runs it (check.mjs replay: its new findings per merge)
-    const a = keepProposalRun(state, job, answer, { replay: rule => replay({ repo: project.root, old: rule.id, as: [], rules: [rule] }) });
+    const a = checked(`guarantor proposal of ${job.row?.id}`, () => keepProposalRun(state, job, answer, { replay: rule => replay({ repo: project.root, old: rule.id, as: [], rules: [rule] }) }));
+    if (!a) return 1;
     mark(a.state, a.why);
-    out(a.state === 'card' ? `${id}: guarantor proposal ${a.rule.id} of ${a.row.id}: ONE card on Docs > Guarantors${a.would ? ` (would have stopped ${a.would.n} of the last ${a.would.of} merges)` : ''}`
+    out(a.state === 'card' ? `${id}: guarantor proposal ${a.rule.id} of ${a.row.id}: ONE card on Docs > Guarantors${a.would ? ` (${proposalCard(a).would})` : ''}`
       : a.state === 'not-checkable' ? `${id}: guarantor proposal of ${a.row.id}: not checkable: ${a.why} (no card)` : `${id}: guarantor proposal of ${a.row.id} failed: ${a.why} (no card)`);
   } else {
     const d = readJsonS(job.draft);
-    if (!d?.draft) throw new RunError(`${id}: its register draft ${job.draft} is gone`);
-    const { next, kept } = keepRegisterRun(state, d, job.batch, answer, { readSource: (s, side) => readText(path.join(sideRoot(project, side), s)) });
+    const k = checked(`register draft run ${job.batch + 1}`, () => { if (!d?.draft) throw new Error(`its register draft ${job.draft} is gone`); return keepRegisterRun(state, d, job.batch, answer, { readSource: (s, side) => readText(path.join(sideRoot(project, side), s)) }); });
+    if (!k) return 1;
+    const { next, kept } = k;
     atomicWrite(job.draft, JSON.stringify(d) + '\n'); mark(kept ? 'card' : 'answered');
     out(`${id}: register draft run ${job.batch + 1} of ${d.draft.runs} answered`);
     if (next !== null) draftBatch({ ...c, flags: { ...c.flags, queue: true } }, job.draft, d, next); else out(draftChecked(kept));   // the next batch on the queue path, as the tick starts a fixer
