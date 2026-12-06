@@ -120,7 +120,7 @@ export function speedwatch(o = {}) {
   // every budget with its value over the window: { budget, route, value, limit, unit, over }
   function values(t) {
     const out = [];
-    for (const [key, b] of Object.entries(B.routes)) {
+    for (const key of Object.keys(B.routes)) {
       const xs = (ring.get(key) ?? []).filter(x => x.at > t - win), warm = xs.filter(x => !x.warm), last = xs.at(-1);
       const row = (k, value, unit, limit = lim(key, k), over = value !== null && limit !== undefined && value > limit) => out.push({ budget: `${key} ${k}`, route: key, value, limit: limit ?? null, unit, over });
       const p95 = pct(xs.map(x => x.ms), 0.95);
@@ -142,6 +142,20 @@ export function speedwatch(o = {}) {
     proc('lock_sleeps', ls.length ? ls.reduce((a, x) => a + x.sleeps, 0) : null, P.lock_sleeps, 'n');
     return out;
   }
+  // one budget's value at t: open / still / clear its breach. An open breach has a still row each still_h, over or judged under (the
+  // restart reads the value now, the worst and under_since back); the clear counts judged windows only: a value of null (no answer in
+  // the window) neither clears nor keeps it
+  function judge(v, t, at) {
+    const b = open.get(v.budget), row = { budget: v.budget, route: v.route, value: v.value, limit: v.limit, unit: v.unit };
+    const still = () => { if (t - b.last_still < B.alert.still_h * H) return; b.last_still = t; append({ ev: 'still', at, ...row, worst: b.worst, since: b.since, under_since: b.under_since ? new Date(b.under_since).toISOString() : null }); };
+    if (v.over && !(waived.get(v.budget) > t)) {
+      if (!b) { open.set(v.budget, { ...row, worst: v.value, since: at, under_since: null, last_still: t, last_over: t }); append({ ev: 'open', at, ...row, since: at }); }
+      else { Object.assign(b, { value: v.value, worst: Math.max(b.worst, v.value), under_since: null, last_over: t }); still(); }
+    } else if (b && v.value !== null) {
+      Object.assign(b, { value: v.value, under_since: b.under_since ?? t });
+      if (t - b.under_since >= B.alert.clear_h * H) { open.delete(v.budget); append({ ev: 'clear', at, ...row, since: b.since }); } else still();
+    }
+  }
   /** each minute (or the test's call): read and reset the loop histogram and the ticker's own and starved counts, sample memory, open /
    *  still / clear the breaches. feed (a test's): the minute's loop { count, p99, max, over } in place of this process's own, so a test
    *  judges the block it plants and not a loaded runner's own stalls (CI 47563610500: a 90 ms block's window read max 284 ms, 4 stalls) */
@@ -153,20 +167,8 @@ export function speedwatch(o = {}) {
     mem.push({ at: t, rss: mu.rss / 1048576, heap: mu.heapUsed / 1048576 });
     for (const a of [loop, mem]) while (a.length && a[0].at < t - B.process.loop_over_h * H) a.shift();
     for (const [k, xs] of ring) { while (xs.length && xs[0].at <= t - win) xs.shift(); if (!xs.length) ring.delete(k); }
-    const vs = values(t), at = new Date(t).toISOString(), iso = ms => (ms ? new Date(ms).toISOString() : null);
-    // an open breach: a still row each still_h, over or judged under (the restart reads the value now, the worst and under_since back);
-    // the clear counts judged windows only: a value of null (no answer in the window) neither clears nor keeps it
-    const still = (b, row) => { if (t - b.last_still < B.alert.still_h * H) return; b.last_still = t; append({ ev: 'still', at, ...row, worst: b.worst, since: b.since, under_since: iso(b.under_since) }); };
-    for (const v of vs) {
-      const b = open.get(v.budget), row = { budget: v.budget, route: v.route, value: v.value, limit: v.limit, unit: v.unit };
-      if (v.over && !(waived.get(v.budget) > t)) {
-        if (!b) { open.set(v.budget, { ...row, worst: v.value, since: at, under_since: null, last_still: t, last_over: t }); append({ ev: 'open', at, ...row, since: at }); }
-        else { Object.assign(b, { value: v.value, worst: Math.max(b.worst, v.value), under_since: null, last_over: t }); still(b, row); }
-      } else if (b && v.value !== null) {
-        Object.assign(b, { value: v.value, under_since: b.under_since ?? t });
-        if (t - b.under_since >= B.alert.clear_h * H) { open.delete(v.budget); append({ ev: 'clear', at, ...row, since: b.since }); } else still(b, row);
-      }
-    }
+    const vs = values(t), at = new Date(t).toISOString();
+    for (const v of vs) judge(v, t, at);
     // an event breach (event(): no budget row in values) clears the same way, clear_h after its last event
     const rows = new Set(vs.map(v => v.budget));
     for (const [k, b] of open) if (!rows.has(k) && t - b.last_over >= B.alert.clear_h * H) { open.delete(k); const { last_still: _s, last_over: _o, ev: _e, at: _a, worst: _w, under_since: _u, ...r } = b; append({ ...r, ev: 'clear', at }); }
