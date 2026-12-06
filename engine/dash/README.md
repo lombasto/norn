@@ -36,14 +36,17 @@ It is the header's one source: the old `pool` and `running.share` fields are gon
 running, signed out, Serve off, Serve elsewhere, Norn refuses, no answer, no device paired, no device online, ok). A strip request that
 finds the sample older than 60 s starts the next in the background and answers with the last one: no page open, no `tailscale` call.
 `GET /api/remote` answers on or off (`{ on: false, reach }` off); `?fresh=1` waits for a fresh sample (8 s at most, one younger than
-5 s reused) and carries the chain (each link a tick or a cross with its fix) and the devices. Read-only; the sampler is off in a test
-unless `META_TAILSCALE` names a fake.
+5 s reused) and carries the chain (each link a tick or a cross with its fix) and the devices. The sampler is off in a test
+unless `META_TAILSCALE` names a fake. `POST /api/remote/on` / `/off` (the desktop only, with the page token) run `remote.mjs`
+`remoteApply`, the CLI's own core, and apply the new `dash.remote` at once (`setRemote`); a change to machine.json on disk (`norn remote
+setup --apply` beside it) is taken the same way. No restart.
 
 ## What you see (from records, runs, heartbeats and transcripts - never from an LLM; re-renders on change via `/api/stream`, no timer)
 - Header: the phone-access icon right before the cog (`shell.mjs` `renderReach`: a phone with the state's dot - a disc, a
   triangle or a square with !, none when off; its title the state's words); a tap opens `#reach-pop` (`renderReachPop`, drawing
   `pages/settings.mjs` `reachPanel`): the state, the address, the chain with the fix on each cross, your devices (online or last seen),
-  Check again, Pair a device. At <= 700 px the header's gap is 6 px and the title gives up its tail, so the pair stays on the first row.
+  Check again, Pair a device, Turn on / Turn off (each asked once; the steps and the done line show in the panel; a paired phone sees
+  them greyed, "on the computer only"). Settings > Notifications > Reach Norn from your phone draws the same panel, with Revoke. At <= 700 px the header's gap is 6 px and the title gives up its tail, so the pair stays on the first row.
 - Header: the Workers box (`widgets.mjs` `workersBox` / `workersList` / `listKey`, drawn from `headcount`): its totals line
   (`Total`: workers in use of the machine cap with a slot meter, merge, Codex, queue, every project), the combobox row that is the
   project picker (the picked project's mark - running, idle or paused - its workers as n/max with one cell per slot, also `0/8`: its
@@ -170,7 +173,7 @@ share is `cx.use(name)`. A key in two modules or a use of a name no module has s
 - `routes/spend.mjs`: `/api/usage`; `routes/slop.mjs`: `/api/guard`; `routes/tests.mjs`: `/api/tests`; `routes/code.mjs`: `/api/code`, `/api/source?file=` (a repo file's text), `/api/source/history`, `/api/source/blame`, `/code-map/`
 - `routes/context.mjs`: `/api/instructions`; `routes/docs.mjs`: `/api/docs` (and `POST /api/docs/propose`, free: Docs > Rules' "Propose a guarantor"); `routes/ledger.mjs`: `/api/ledger`; `routes/settings.mjs`: `/api/settings`
 - `routes/stream.mjs`: `/api/stream` (SSE state stream: record appends, flag flips, heartbeat pulse, derived changes - the page re-renders from it)
-- `routes/remote.mjs`: `/api/remote` (and the desktop's `POST /api/remote/pair`, `/revoke`); `routes/guarantor.mjs`: `POST /api/guarantor`
+- `routes/remote.mjs`: `/api/remote` (and the desktop's `POST /api/remote/pair`, `/revoke`, `/on`, `/off`); `routes/guarantor.mjs`: `POST /api/guarantor`
 - `routes/speed.mjs`: `/api/speed`, `/api/timing`, `/api/test/block` (test only); `routes/files.mjs`: `/` (the page), `/api/token`, the
   browser modules, `/pages/*`, `/css/*`, `/vendor/*` (by their folder's listing: a new page module needs no line), `/norn/*`
 
