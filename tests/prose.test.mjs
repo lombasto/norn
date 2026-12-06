@@ -135,6 +135,7 @@ test('S1 G1: a comparison is one value mark, a power a superscript, x_i untouche
   assert.match(h, /<span class="pv pcmp"><span class="pv">719\u00a0s<\/span><span class="pop">&gt;<\/span><span class="pv">600\u00a0s<\/span><\/span>/);
   assert.match(h, /cost <span class="ppow">n<sup>2<\/sup><\/span> and <span class="ppow">2<sup>10<\/sup><\/span> rows/);
   assert.match(text(h), /x_i stays/);
+  assert.match(renderProse('loop stalled 27x >=1 s', B), /<span class="pv">27×<\/span> <span class="pv">≥1 s<\/span>/, 'a count of times is no side of a comparison (hand check)');
   assert.match(renderProse('the bound is $t <= 2 n^2$ per pass', B), /<code class="pmath">t ≤ 2 n<sup>2<\/sup><\/code>/);
   assert.match(renderProse('ms <= stallSeen, a != b', B), /ms <span class="pop">≤<\/span> stallSeen, a <span class="pop">≠<\/span> b/, 'an operator between words is typeset as before');
 });
@@ -161,6 +162,8 @@ test('S1 G4-G7: guard and CI ids, lanes of a home, id ranges, a sha after main /
   assert.match(g6, /data-rid="Q-b-138"[^>]*>Q-b-138<\/a>\.\.<a class="rid r-q" href="#" data-rid="Q-b-145" data-project="norn">145<\/a>/);
   assert.match(g6, /title="norn rec show GRD-b-237">GRD-b-237<\/span>\/<span class="rid r-grd" title="norn rec show GRD-b-238">238<\/span>/);
   assert.match(g6, /data-rid="RUN-b-12"[^>]*>RUN-b-12<\/a>\/3 is/, 'a second number below the first is no range');
+  const list = renderProse('idle RM-44/45/47/19 here', B);
+  assert.deepEqual([...list.matchAll(/data-rid="([^"]+)"[^>]*>([^<]+)</g)].map(m => `${m[1]}=${m[2]}`), ['RM-44=RM-44', 'RM-45=45', 'RM-47=47', 'RM-19=19'], 'a list is a chip per number');
   const g7 = renderProse('landed on main 0f38d14 via PR #558; head 18e5bf7; tip 4127ac1; at b938a7b; main red 780bf19b; red team', B);
   for (const s of ['0f38d14', '18e5bf7', '4127ac1', 'b938a7b', '780bf19']) assert.match(g7, new RegExp(`class="rid r-sha"[^>]*>${s}<`), s);
 });

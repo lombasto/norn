@@ -126,6 +126,7 @@ function pathChip(p, ctx) {
 const UNIT = String.raw`(?:%\/h|%|ms|secs?|seconds?|s|mins?|minutes?|hrs?|hours?|h|days?|d|[kKMG]?B|k tokens|M tokens|tokens|tok|k|M)`;
 const NUM = String.raw`(?:\d{1,3}(?:,\d{3})+(?!\d)|\d+)(?:\.\d+)?`;   // a comma only as a thousands mark: "31->0, next" ends at the 0
 const PRE = String.raw`(?:>=|<=|!=|[<>≤≥≠~≈])\s?`;
+const CN = String.raw`\$?${NUM}(?:\s?${UNIT}(?![\w%]))?`;   // a side of a comparison: "27x >=1 s" counts stalls, it compares nothing
 const CV = String.raw`\$?${NUM}(?:\s?${UNIT}(?![\w%])|[x×](?!\w))?`;   // 3x = three times (attached; "2 x 3" is the operator)
 const VAL = String.raw`(?:${PRE})?${CV}`;
 const CMP = String.raw`!==|===|>=|<=|!=|[<>≤≥≠]`;
@@ -162,13 +163,13 @@ function inlineRe(ctx) {
 function buildRe(ctx) {
   const L = laneRes(ctx.lanes, ctx.homes);
   const alts = [
-    String.raw`(?<id>\b${IDS})(?:(?<isep>\.\.|\/)(?<idm>\d+)\b|\b(?:(?<osp> )(?<out>${OUTCOME})\b)?)`,   // Q-b-1..5, GRD-b-1/2; RUN-b-9 DONE
+    String.raw`(?<id>\b${IDS})(?:(?<isep>\.\.|\/)(?<idm>\d+(?:\/\d+)*)\b|\b(?:(?<osp> )(?<out>${OUTCOME})\b)?)`,   // Q-b-1..5, GRD-b-1/2; RUN-b-9 DONE
     String.raw`(?<ci>\bCI-(?<cin>\d{6,})\b)`,
     String.raw`(?<lane>\bL:(?:[a-z][a-z0-9]{0,15}\/)?[A-Za-z0-9][\w.-]*\w)`,
     String.raw`(?<pr>\bPR ?#(?<prn>\d+)\b)`,
     String.raw`(?<gw>\b(?:${GIT_WORD})\b:?\s(?:(?:at|as|is|to|on|=)\s)?)(?<sha>(?=[0-9a-f]*[a-f])(?=[0-9a-f]*\d)[0-9a-f]{7,40})\b`,
     String.raw`(?<![\w.])(?<a>${VAL})(?<arr>\s*(?:->|→)\s*)(?<b>${VAL})`,
-    String.raw`(?<![\w.])(?<ca>${CV})\s?(?<cop>${CMP})\s?(?<cb>${CV})(?!\w)`,
+    String.raw`(?<![\w.])(?<ca>${CN})\s?(?<cop>${CMP})\s?(?<cb>${CN})(?![\w×])`,
     String.raw`(?<![\w.$-])(?<range>${NUM}\s?[-–]\s?${NUM}\s?${UNIT})(?![\w%-])`,
     `(?<pw>${POW})`,
     String.raw`(?<![\w.])(?<v>(?:${PRE})?\$?${NUM}(?:\s?${UNIT}(?![\w%])|[x×](?!\w))|\$${NUM}(?![\w.])|${PRE}${NUM}(?!\w))`,   // ">= 75": a bound makes a bare number a value
@@ -198,10 +199,12 @@ function inline(text, ctx, re) {
   }
   return out + esc(text.slice(i));
 }
-// Q-b-138..145, GRD-b-237/238: two chips, the second the first's prefix + its number; a second number not above the first is no range
+// Q-b-138..145, GRD-b-237/238, DLV-1/2/3: a chip per number, each the first's prefix + its number. A second number not above the first
+// makes no range ("RUN-b-12/3" may be a count); past it a list may go back (the records write "RM-44/45/47/19")
 function idRange(g, ctx) {
-  if (+g.idm <= +g.id.match(/\d+$/)[0]) return idChip(g.id, ctx) + esc(g.isep + g.idm);
-  return idChip(g.id, ctx) + esc(g.isep) + idChip(g.id.replace(/\d+$/, g.idm), ctx, g.idm);
+  const pre = g.id.replace(/\d+$/, ''), ns = g.idm.split('/');
+  if (+ns[0] <= +g.id.slice(pre.length)) return idChip(g.id, ctx) + esc(g.isep + g.idm);
+  return idChip(g.id, ctx) + ns.map((n, i) => esc(i ? '/' : g.isep) + idChip(pre + n, ctx, n)).join('');
 }
 function ciChip(n, label, ctx) { const u = gh(ctx, `actions/runs/${n}`); return u ? ext(u, 'rid r-ci', label, null) : `<span class="rid r-ci">${esc(label)}</span>`; }
 const unesc = s => s.replace(/&(amp|lt|gt|quot|#39|#x27);/g, (_, e) => ({ amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'", '#x27': "'" }[e]));
