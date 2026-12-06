@@ -138,6 +138,13 @@ export function effectiveRules({ projectDir = null, dir = RULES_DIR } = {}) {
 
 // slop-rules-ui S1 (RM-39): a rule's level in one word or two - off, BLOCK, or "WARN watch" (shadow: it reports, never holds)
 const levelWord = r => (r.enabled === false ? 'off' : r.shadow ? `${r.level} watch` : r.level);
+// the three levels in one line (r patched, b as its file has it): a project rule and a machine rule never run on the PR job
+function levelsLine(r, b, patched) {
+  const here = levelWord(r), was = levelWord(b);
+  if (r.id.startsWith('P-')) return `${patched ? `${was} in its file, ` : ''}${here} here, not on the PR job`;
+  if (r.machine) return `${patched ? `${was} built-in, ${here} here` : here}, not on the PR job (it reads this machine)`;
+  return patched ? `${was} built-in, ${here} here, ${was} on the PR job` : here;
+}
 /**
  * slop-rules-ui S1 (RM-39): every rule of a project as `norn slop rules` and Slop > Rules show it, a disabled one too. A row: { id, title,
  * kind, source (built-in | project), level (here), base (its file's level), state (on | watch | off), patch (the keys overrides.json
@@ -154,13 +161,10 @@ export function ruleTable({ projectDir = null, dir = RULES_DIR, checks = [], wai
   for (const w of waivers) add(waived, top(w.data?.rule), w.id);
   return rules.map(r => {
     const b = base.get(r.id), p = patch.get(r.id), keys = p ? Object.keys(p).flatMap(k => (k === 'params' ? Object.keys(p.params || {}) : [k])) : [];
-    const project = r.id.startsWith('P-'), pr = project || r.machine ? null : levelWord(b), here = levelWord(r);
-    const levels = project ? `${keys.length ? `${levelWord(b)} in its file, ` : ''}${here} here, not on the PR job`
-      : r.machine ? `${keys.length ? `${levelWord(b)} built-in, ${here} here` : here}, not on the PR job (it reads this machine)` : keys.length ? `${levelWord(b)} built-in, ${here} here, ${pr} on the PR job` : here;
-    const t = thumbs.get(r.id);
+    const project = r.id.startsWith('P-'), off = project || r.machine, t = thumbs.get(r.id);
     return { id: r.id, title: r.title ?? '', kind: r.kind, source: project ? 'project' : 'built-in', level: r.level, base: b.level, state: r.enabled === false ? 'off' : r.shadow ? 'watch' : 'on',
-      patch: keys, params: KIND_PARAMS[r.kind] ?? [], pr, holds: project || r.machine || keys.length ? 'this machine' : 'every check', levels, found: found.get(r.id)?.size ?? 0, waivers: waived.get(r.id)?.size ?? 0,
-      ...(r.kind === 'model' && t ? { precision: { rated: t.rated, up: t.up, precision: t.precision, suggest: t.suggest } } : {}) };
+      patch: keys, params: KIND_PARAMS[r.kind] ?? [], pr: off ? null : levelWord(b), holds: off || keys.length ? 'this machine' : 'every check', levels: levelsLine(r, b, keys.length > 0),
+      found: found.get(r.id)?.size ?? 0, waivers: waived.get(r.id)?.size ?? 0, ...(r.kind === 'model' && t ? { precision: { rated: t.rated, up: t.up, precision: t.precision, suggest: t.suggest } } : {}) };
   });
 }
 

@@ -47,6 +47,19 @@ function warnRows(findings, told, projectDir) {
   return { lines, sum: warns.length || old ? `; warnings: ${warns.length} new${listed}, ${old} old${old ? ' (--json lists them)' : ''}` : '' };
 }
 
+// slop-rules-ui S1 (RM-39): `norn slop rules` - the rows Slop > Rules shows, from the same reads (routes/slop.mjs ruleRows); writes nothing
+function rulesCmd(f, project, state, out) {
+  const pd = project?.project_dir ?? null, reads = state ? { checks: slopChecks(state), waivers: activeWaivers(state), precision: voicePrecision(state, effectiveRules({ projectDir: pd }).filter(r => r.kind === 'model')) } : {};
+  const rows = ruleTable({ projectDir: pd, ...reads });
+  if (f.json) { out(JSON.stringify({ project: project?.name ?? null, rows }, null, 1)); return 0; }
+  const here = r => (r.state === 'off' ? 'off' : r.state === 'watch' ? `${r.level} watch` : r.level), wi = Math.max(...rows.map(r => r.id.length)), wl = Math.max(...rows.map(r => here(r).length));
+  const s = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`, thumbs = p => (p.precision === null ? 'none rated' : `${Math.round(p.precision * 100)} % of ${p.rated} rated right${p.suggest ? `: may go to ${p.suggest}` : ''}`);
+  for (const r of rows) out(`${r.id.padEnd(wi)}  ${here(r).padEnd(wl)}  ${r.levels}${r.patch.length ? ` · patch: ${r.patch.join(', ')}` : ''} · ${r.kind} · ${r.found} new in 30 d${r.waivers ? ` · ${s(r.waivers, 'waiver')}` : ''}${r.precision ? ` · ${thumbs(r.precision)}` : ''}`);
+  const own = rows.filter(r => r.source === 'project').length, patched = rows.filter(r => r.patch.length);
+  out(`slop rules: ${s(rows.length, 'rule')} (${rows.length - own} built-in, ${own} project), ${patched.length} patched${patched.length ? ` (${patched.map(r => r.id).join(' ')})` : ''}, ${rows.filter(r => r.state === 'off').length} off; ${pd ? 'a patch and a P- rule hold on this machine only: the PR job runs the built-in files, another home its own copy of the project folder' : 'no project named: the built-ins (--project P adds its own rules and its patch)'}`);
+  return 0;
+}
+
 /** o: { env, out, err, where(flags) -> { project, state } | null (no project / state named) } */
 export function slopCmd(argv, { env = process.env, out = console.log, err = console.error, where = () => null } = {}) {
   const verb = argv[0];
@@ -133,17 +146,7 @@ export function slopCmd(argv, { env = process.env, out = console.log, err = cons
     out(`slop daily: ${r.line} -> ${r.file}`);
     return 0;
   }
-  if (verb === 'rules') {   // slop-rules-ui S1 (RM-39): the rows Slop > Rules shows, from the same reads (routes/slop.mjs ruleRows); writes nothing
-    const pd = project?.project_dir ?? null, reads = state ? { checks: slopChecks(state), waivers: activeWaivers(state), precision: voicePrecision(state, effectiveRules({ projectDir: pd }).filter(r => r.kind === 'model')) } : {};
-    const rows = ruleTable({ projectDir: pd, ...reads });
-    if (f.json) { out(JSON.stringify({ project: project?.name ?? null, rows }, null, 1)); return 0; }
-    const here = r => (r.state === 'off' ? 'off' : r.state === 'watch' ? `${r.level} watch` : r.level), wi = Math.max(...rows.map(r => r.id.length)), wl = Math.max(...rows.map(r => here(r).length));
-    const s = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`, thumbs = p => (p.precision === null ? 'none rated' : `${Math.round(p.precision * 100)} % of ${p.rated} rated right${p.suggest ? `: may go to ${p.suggest}` : ''}`);
-    for (const r of rows) out(`${r.id.padEnd(wi)}  ${here(r).padEnd(wl)}  ${r.levels}${r.patch.length ? ` · patch: ${r.patch.join(', ')}` : ''} · ${r.kind} · ${r.found} new in 30 d${r.waivers ? ` · ${s(r.waivers, 'waiver')}` : ''}${r.precision ? ` · ${thumbs(r.precision)}` : ''}`);
-    const own = rows.filter(r => r.source === 'project').length, patched = rows.filter(r => r.patch.length);
-    out(`slop rules: ${s(rows.length, 'rule')} (${rows.length - own} built-in, ${own} project), ${patched.length} patched${patched.length ? ` (${patched.map(r => r.id).join(' ')})` : ''}, ${rows.filter(r => r.state === 'off').length} off; ${pd ? 'a patch and a P- rule hold on this machine only: the PR job runs the built-in files, another home its own copy of the project folder' : 'no project named: the built-ins (--project P adds its own rules and its patch)'}`);
-    return 0;
-  }
+  if (verb === 'rules') return rulesCmd(f, project, state, out);
   if (verb === 'replay') {
     const rows = replay({ repo: repoOf(), old: f.rule, as: f.as.split(','), main: f.main || 'HEAD', last: f.last ? Number(f.last) : 50, config: f.config ? fs.readFileSync(f.config, 'utf8') : null, tool: makeTool({ env }) });
     const sum = k => rows.reduce((a, r) => a + r[k].length, 0);
