@@ -96,10 +96,10 @@ export async function notify(o) {
   if (typeof body !== 'string') throw new NotifyError('--body is required');
   if (!RECORD_ID.test(title + ' ' + body)) throw new NotifyError(`a --class ${cls} notice names its record id (DEC-n, Q-n, DIR-n, RUN-n, DLV-n, GRD-n) in --title or --body`);
   if (!state) throw new NotifyError('no state dir: every send is recorded (pass --project / --state)');
-  fs.mkdirSync(state, { recursive: true });
+  await fs.promises.mkdir(state, { recursive: true });
   const ts = now().toISOString();
-  fs.appendFileSync(path.join(state, 'notify-batch.jsonl'), JSON.stringify({ ts, title, body }) + '\n');
-  fs.appendFileSync(path.join(state, 'notify.jsonl'), JSON.stringify({ ts, backend: machine?.notify?.backend ?? 'none', title, body, priority: 'low', class: cls, batched: true, sent: false, ok: true }) + '\n');
+  await fs.promises.appendFile(path.join(state, 'notify-batch.jsonl'), JSON.stringify({ ts, title, body }) + '\n');
+  await fs.promises.appendFile(path.join(state, 'notify.jsonl'), JSON.stringify({ ts, backend: machine?.notify?.backend ?? 'none', title, body, priority: 'low', class: cls, batched: true, sent: false, ok: true }) + '\n');
   const f = await flushNotices({ ...o, force: false });
   return f.sent ? { ...f.result, batched: true, flushed: f.count } : { backend: machine?.notify?.backend ?? 'none', sent: false, ok: true, batched: true };
 }
@@ -109,21 +109,21 @@ export async function notify(o) {
 export async function flushNotices({ state, batchH = 3, force = false, now = () => new Date(), ...rest }) {
   if (!state) throw new NotifyError('no state dir: every send is recorded (pass --project / --state)');
   const file = path.join(state, 'notify-batch.jsonl');
-  const read = f => { try { return fs.readFileSync(f, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l)); } catch (e) { if (e.code === 'ENOENT') return []; throw e; } };
-  const rows = read(file);
+  const read = f => fs.promises.readFile(f, 'utf8').then(t => t.split('\n').filter(Boolean).map(l => JSON.parse(l)), e => { if (e.code === 'ENOENT') return []; throw e; });
+  const rows = await read(file);
   if (!rows.length) return { sent: false, count: 0 };
   if (!force && now() - new Date(rows[0].ts) < batchH * 3600e3) return { sent: false, count: rows.length };
   const claim = file + '.sending-' + process.pid;
-  try { fs.renameSync(file, claim); } catch (e) { if (e.code === 'ENOENT') return { sent: false, count: 0 }; throw e; }
-  fs.writeFileSync(file, '', { flag: 'a' });
-  const got = read(claim), hhmm = t => t.slice(11, 16) + 'Z';
+  try { await fs.promises.rename(file, claim); } catch (e) { if (e.code === 'ENOENT') return { sent: false, count: 0 }; throw e; }
+  await fs.promises.writeFile(file, '', { flag: 'a' });
+  const got = await read(claim), hhmm = t => t.slice(11, 16) + 'Z';
   const body = got.map(r => `${r.title}: ${r.body.split('\n')[0]}`.slice(0, 200)).join('\n');
   try {
     const result = await send({ ...rest, state, now, title: `${got.length} FYI since ${hhmm(got[0].ts)}`, body, priority: 'low', cls: 'digest' });
-    fs.unlinkSync(claim);
+    await fs.promises.unlink(claim);
     return { sent: true, count: got.length, result };
   } catch (e) {
-    fs.appendFileSync(file, fs.readFileSync(claim, 'utf8')); fs.unlinkSync(claim);
+    await fs.promises.appendFile(file, await fs.promises.readFile(claim, 'utf8')); await fs.promises.unlink(claim);
     throw e;
   }
 }
@@ -137,12 +137,13 @@ async function send({ title, body, priority = 'default', cls, file, machine, sta
   let bytes = null;
   if (file !== undefined) {
     if (!file || typeof file !== 'string') throw new NotifyError('--file needs a path');
-    try { bytes = fs.readFileSync(file); } catch (e) { throw new NotifyError(`--file ${file}: ${e.code || e.message}`); }
+    try { bytes = await fs.promises.readFile(file); } catch (e) { throw new NotifyError(`--file ${file}: ${e.code || e.message}`); }
   }
   const n = machine?.notify ?? { backend: 'none' }, backend = n.backend;
-  const rec = o => { fs.mkdirSync(state, { recursive: true }); fs.appendFileSync(path.join(state, 'notify.jsonl'), JSON.stringify({ ts: now().toISOString(), backend, title, body, priority, ...(cls ? { class: cls } : {}), ...(bytes ? { file: path.resolve(file).replace(/\\/g, '/') } : {}), ...o }) + '\n'); };
+  // the log line on fs.promises: the dashboard's notify test sends from its request thread (dash-speed S8b1), and the CLI awaits the same send
+  const rec = async o => { await fs.promises.mkdir(state, { recursive: true }); await fs.promises.appendFile(path.join(state, 'notify.jsonl'), JSON.stringify({ ts: now().toISOString(), backend, title, body, priority, ...(cls ? { class: cls } : {}), ...(bytes ? { file: path.resolve(file).replace(/\\/g, '/') } : {}), ...o }) + '\n'); };
   let send;
-  if (backend === 'none') { rec({ sent: false, ok: true }); return { backend, sent: false, ok: true }; }
+  if (backend === 'none') { await rec({ sent: false, ok: true }); return { backend, sent: false, ok: true }; }
   if (backend === 'ntfy') {
     if (!n.topic) throw new NotifyError('notify.topic is required for ntfy');
     const url = ntfyServer(n.server);
@@ -175,9 +176,9 @@ async function send({ title, body, priority = 'default', cls, file, machine, sta
     };
   } else throw new NotifyError(`unknown notify backend ${JSON.stringify(backend)} (${BACKENDS.join('|')})`);
   let r;
-  try { r = await send(); } catch (e) { rec({ sent: false, ok: false, error: String(e.message).slice(0, 200) }); throw new NotifyError(`${backend}: ${e.message}`, 1); }
+  try { r = await send(); } catch (e) { await rec({ sent: false, ok: false, error: String(e.message).slice(0, 200) }); throw new NotifyError(`${backend}: ${e.message}`, 1); }
   const ok = r.status >= 200 && r.status < 300;
-  rec({ sent: ok, ok, status: r.status });
+  await rec({ sent: ok, ok, status: r.status });
   if (!ok) throw new NotifyError(`${backend} answered ${r.status}`, 1);
   return { backend, sent: true, ok: true, status: r.status };
 }

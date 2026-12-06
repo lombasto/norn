@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import cp from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { syncBuiltinESMExports } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { fixture, homeShipped, SID } from './helpers/dash-fixture.mjs';
@@ -255,4 +256,37 @@ test('a chat drain tick of many outbox events makes no sync fs call and does not
     assert.equal(await left(), 0, 'the drain took every event');
     assert.ok(during > 0, `the GET answered in ${ms} ms, after the drain had ended: it waited for it`);
   } finally { await f.done(); }
+});
+
+// dash-speed S8b1: the POSTs that wrote remote-devices.json or notify.jsonl sync - a phone's device claim, its last-seen touch (a paired
+// request from a device not seen for 10 min), the desktop's revoke, and Settings > Notifications' test ping. Two stale devices are in the
+// file: the warm claim re-reads it (claim loads the file), so each touch (warm, then counted) has a device of its own that is due
+test('no warmed device claim, touch, revoke or notify test makes a sync fs write', async () => {
+  const HOST = 'pc.tail1234.ts.net', LOGIN = 'owner@example.com', post = [];
+  const f = await fixture({ dash: { machine: { home: '/h', notify: { backend: 'ntfy', topic: 'census' }, dash: { port: 0, bind: '127.0.0.1', remote: { enabled: true, trust: 'tailscale', hosts: [HOST], logins: [LOGIN] } } },
+    notifyTransport: { post: async () => ({ status: 200, text: '' }) } } });
+  const phone = cookie => ({ host: HOST, 'tailscale-user-login': LOGIN, origin: `https://${HOST}`, ...(cookie ? { cookie: `norn_device=${cookie}` } : {}) });
+  const stale = ['dev-0000000a', 'dev-0000000b'].map((id, i) => ({ id, secret: String(i).repeat(43) }));
+  const out = [];
+  try {
+    const file = path.join(f.root, 'local', 'remote-devices.json'); fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, JSON.stringify({ schema: 1, devices: stale.map(d => ({ id: d.id, name: 'old', login: LOGIN, created: '2026-01-01T00:00:00.000Z', last_seen: '2026-01-01T00:00:00.000Z', hash: createHash('sha256').update(d.secret).digest('hex') })) }));
+    const taps = [
+      ['/api/remote/claim', async () => [{ code: (await f.post('/api/remote/pair', {})).data.code, name: 'census' }, phone()], d => post.push(d.device.id)],
+      ['/api/directive', warm => [{ project: 'kestrel', text: 'census touch' }, phone(`${stale[warm ? 0 : 1].id}.${stale[warm ? 0 : 1].secret}`)]],
+      ['/api/remote/revoke', warm => [{ id: post[warm ? 0 : 1] }, {}]],
+      ['/api/notify-test', () => [{ project: 'kestrel' }, {}]],
+    ];
+    for (const [r, mk, then] of taps) {
+      const [wb, wh] = await mk(true), w0 = await f.post(r, wb, wh);   // warm
+      assert.ok(w0.status < 300, `${r} warm: ${w0.status} ${JSON.stringify(w0.data)}`); then?.(w0.data);
+      const [b, h] = await mk(false), c = census();
+      let x; try { x = await f.post(r, b, h); } finally { c.undo(); }
+      then?.(x.data);
+      const w = [...c.seen].filter(([k]) => WRITES.has(k.split(' ')[0]));
+      if (w.length || x.status >= 300) out.push(`${r} (${x.status}): ${w.reduce((a, [, v]) => a + v, 0)} sync writes\n    ` + w.map(([k, v]) => `${v}x ${k}`).join('\n    '));
+    }
+    assert.ok(JSON.parse(fs.readFileSync(file, 'utf8')).devices.every(d => d.id !== post[1] && d.last_seen !== '2026-01-01T00:00:00.000Z'), 'the counted revoke and both touches are on disk');
+  } finally { await f.done(); }
+  assert.equal(out.length, 0, out.join('\n'));
 });
