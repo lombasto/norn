@@ -11,6 +11,8 @@ import { record, loadState, readEvents, recordsFile, fold, RecordError } from '.
 import { loadRoadmap, foldRoadmap, childrenOf, derive, worldOf, detect, unplacedOf, goneLinks, buildTree, renderTree, renderRoadmapView,
   ROADMAP_HEADER, writeRoadmapView, checkLinks, RoadmapError, linkForm, world } from '../engine/lib/roadmap.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
+import { roadmap as roadmapPage } from '../engine/dash/pages/roadmap.mjs';
+import { rmSlim } from '../engine/dash/routes/roadmap.mjs';
 import { makeGit } from '../engine/lib/dlvgit.mjs';
 
 const META = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'engine', 'bin', 'norn.mjs');
@@ -609,4 +611,21 @@ test('ROAD-LINK-FORM: norn road link / add / apply store the one form - lane:a/x
   o = r('apply', plan);
   assert.equal(o.code, 0, o.err);
   assert.deepEqual(readEvents(recordsFile(s, 'item')).filter(e => e.data?.title === 'Q').map(e => e.data.links), [['lane:x', 'lane:b/x']], 'road apply: the same form');
+});
+
+// stuck-rule S4a (RM-37, DEC-b-395 'show'): the Roadmap row's muted line adds the item's $, the split in its title; the GET carries it
+test('S4a: the Roadmap row adds the item $ to its muted line, the split (runs, not priced, since the last merge) in its title; no ended run = nothing', () => {
+  const now = Date.parse('2030-01-10T12:00:00Z'), cost = (runs, usd, usd_runs) => ({ runs, usd, usd_runs, tokens: 1e6, token_runs: runs });
+  const item = (id, o) => ({ id, kind: 'item', title: `item ${id}`, phase: 'present', status: 'building', why: `why ${id}`, links: [], live: [], queued: [], stages: [], branches: [], spans: [],
+    first: null, progress: { done: 0, total: 0 }, flags: { claimed: null, drift: [], idle: null, gone: [] }, children: [], ...o });
+  const zero = cost(0, 0, 0), th = { id: 'RM-1', kind: 'theme', title: 'T', state: 'open', counts: { past: 0, present: 3, future: 0 },
+    children: [item('RM-2', { cost: cost(5, 7.2, 3), stuck: { runs: 3, days: 0, stopped_row: 1, flag: null, cost: cost(3, 1.5, 1) } }),
+      item('RM-3', { cost: cost(2, 0, 0), stuck: { runs: 0, days: 0, stopped_row: 0, flag: null, cost: zero } }), item('RM-4', { cost: zero, stuck: { runs: 0, days: 0, stopped_row: 0, flag: null, cost: zero } })] };
+  const slim = rmSlim(th);
+  assert.deepEqual([slim.children[0].cost, slim.children[0].stuck.cost, slim.children[2].cost], [{ runs: 5, usd: 7.2, usd_runs: 3 }, { runs: 3, usd: 1.5, usd_runs: 1 }, undefined], 'the GET carries $, runs and priced runs; none for no ended run');
+  const h = roadmapPage({ project: 'p', title: 'P', generated: new Date(now).toISOString(), themes: [slim], unplaced: [], counts: { items: 3, past: 0, present: 3, future: 0, live: 0, drift: 0, claimed: 0, idle: 0, gone: 0, unplaced: 0 } },
+    { project: 'p', look: 'norn', rm: {}, now }), row = id => h.slice(h.indexOf(`id="rm-${id}"`)).split('data-rm-row')[1];
+  assert.match(row('RM-2'), / · <span title="\$7 over 5 ended runs, 2 not priced; since the last merge \$2 over 3">\$7<\/span><\/span>/);
+  assert.match(row('RM-3'), / · <span title="\$\? over 2 ended runs, 2 not priced">\$\?<\/span>/, 'none priced: $?, never $0');
+  assert.doesNotMatch(row('RM-4'), /\$/, 'no ended run: no $');
 });
