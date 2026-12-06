@@ -9,6 +9,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import cp from 'node:child_process';
+import dc from 'node:diagnostics_channel';
 import { fixture } from './helpers/dash-fixture.mjs';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
 import { speedwatch, countsOf, cmdOf, BUDGETS } from '../engine/dash/speedwatch.mjs';
@@ -45,9 +46,9 @@ test('a 300 ms loop block is a breach at the next evaluation, a 90 ms one is not
     await sw.flushed();
     assert.deepEqual(mine().map(r => [r.ev, r.budget]), [['open', 'loop_max_ms']]);
 
-    // still each hour while over; clear after 24 h under budget (the block left the window at once, so it clears 24 h after its last over)
-    t += 25 * 60 * MIN; sw.evaluate(block(0)); await sw.flushed();
-    assert.deepEqual(mine().map(r => r.ev), ['open', 'clear']);
+    // clear after 24 h of judged windows under budget (perf-decay D1: not 24 h of no value): the first window without the block starts the 24 h
+    t += 16 * MIN; sw.evaluate(block(0)); t += 24 * 60 * MIN; sw.evaluate(block(0)); await sw.flushed();
+    assert.deepEqual(mine().map(r => r.ev).filter(e => e !== 'still'), ['open', 'clear']);
     assert.equal((await f.get('/api/strip?project=kestrel')).data.speed.state, 'ok');
   } finally { await f.done(); }
 });
@@ -69,6 +70,69 @@ test('loop_over counts each stall once: a 300 ms block and one 150 ms stall are 
     for (const ms of [150, 150]) await planted(ms);
     { const v = await planted(150); assert.deepEqual([v.value, v.over], [5, true], JSON.stringify(v)); }
   } finally { await sw.stop(); }
+});
+
+// perf-decay D1 row 1 (RM-b-83): a stall is Norn's own only if the process used CPU over it; a late tick with none was the machine's
+// other work starving it (92 % of the 64 h always-on alert's stalls named no request). Both clocks planted: the ticker's lateness
+// (tickClock) and the process CPU (cpuClock), so a loaded runner's own stalls are not judged
+test('a 300 ms late tick with CPU used opens loop_max_ms; the same lateness with no CPU used opens nothing and is 1 starved', async () => {
+  let t = Date.parse('2026-12-01T10:00:00Z'), pt = 0, cpu = 0;
+  const sw = speedwatch({ file: null, evalMs: 0, clock: () => t, tickClock: () => pt, cpuClock: () => cpu }), sleep = ms => new Promise(r => setTimeout(r, ms));
+  try {
+    pt += 310; await sleep(20); t += MIN;
+    assert.deepEqual(loopBreach(sw.evaluate()), [], 'starved: no loop breach');
+    assert.deepEqual([sw.view().starved.n, sw.breaches().length], [1, 0]);
+    pt += 310; cpu += 300; await sleep(20); t += MIN;
+    assert.deepEqual(loopBreach(sw.evaluate()).map(v => [v.budget, v.value]), [['loop_max_ms', 300]]);
+    assert.equal(sw.view().starved.n, 1, 'the own block is not starved');
+  } finally { await sw.stop(); }
+});
+
+// row 2: a stall row names the refresher's step in flight, not only the requests (the refresher's children were never named). The
+// deliverables step's spawn (sync, in the step) is held 400 ms while no request runs
+test('a stall while the refresher\'s deliverables step runs and no request is in flight names that step in its row', async () => {
+  const f = await fixture({ dash: { speedEvalMs: 0, deliverablesTtlMs: 100, refreshMs: 50 } }), sleep = ms => new Promise(r => setTimeout(r, ms));
+  let armed = true;
+  const on = () => { if (!armed || !new Error().stack.includes('refreshDlv')) return; armed = false; const t0 = performance.now(); while (performance.now() - t0 < 400) { /* the planted block */ } };
+  dc.subscribe('child_process', on);
+  try {
+    for (let i = 0; armed && i < 750; i++) await sleep(20);
+    assert.equal(armed, false, 'the refresher ran its deliverables step');
+    await sleep(50); f.app.speed.check();
+    const st = (await f.get('/api/timing')).data.stalls;
+    assert.ok(st.some(s => s.ms >= 350 && s.steps.includes('deliverables kestrel') && !s.requests.length), JSON.stringify(st));
+  } finally { dc.unsubscribe('child_process', on); await f.done(); }
+});
+
+// row 3: a breach clears after 24 h of windows that judged it under, not 24 h of no value: a KB budget nobody asks is not under
+test('a KB breach whose route gets no answer for 25 h is still open; 24 h of judged windows under clear it', async () => {
+  let t = Date.parse('2026-12-01T10:00:00Z');
+  const sw = speedwatch({ file: null, evalMs: 0, clock: () => t }), quiet = { count: 0, p99: 0, max: 0, over: 0 };
+  const ask = kb => sw.answer('/api/lanes', { ms: 5, bytes: kb * 1024, starts: 0, log_reads: 0 }), open = () => sw.breaches().some(b => b.budget === '/api/lanes kb');
+  try {
+    ask(300); sw.evaluate(quiet); assert.ok(open(), 'over its 200 KB: open');
+    for (let h = 0; h < 25; h++) { t += 60 * MIN; sw.evaluate(quiet); }
+    assert.ok(open(), 'no answer for 25 h: still open');
+    ask(10); sw.evaluate(quiet); t += 12 * 60 * MIN; ask(10); sw.evaluate(quiet);
+    assert.ok(open(), '12 h of judged windows under: still open');
+    t += 12 * 60 * MIN; ask(10); sw.evaluate(quiet);
+    assert.ok(!open(), '24 h of judged windows under: cleared');
+  } finally { await sw.stop(); }
+});
+
+// row 4: an open row shows its value now beside its worst (the Inbox said 494 MB while the process held 165 MB). Memory is planted
+// (o.speedMemory), the loop fed quiet, so the one breach is the memory's
+test('memory over, then under: the open row and the Inbox line say the value now and the worst', async () => {
+  let rss = 500;
+  const f = await fixture({ dash: { speedEvalMs: 0, speedMemory: () => ({ rss: rss * 1048576, heapUsed: 0 }) } }), quiet = { count: 0, p99: 0, max: 0, over: 0 };
+  try {
+    const sw = f.app.speed;
+    for (const mb of [500, 520, 500, 160]) { rss = mb; sw.evaluate(quiet); }
+    const b = sw.breaches().find(x => x.budget === 'rss_mb');
+    assert.deepEqual([b?.value, b?.worst, b?.limit], [160, 520, 400], JSON.stringify(sw.breaches()));
+    const row = (await f.get('/api/inbox?project=kestrel')).data.items.find(i => i.type === 'speed');
+    assert.ok(row && [row.title, ...row.others].some(x => x.startsWith('The dashboard rss_mb 160 MB now, worst 520 MB (budget 400 MB)')), JSON.stringify(row));
+  } finally { await f.done(); }
 });
 
 test('a restarted dashboard reads its open breach back from dash-speed.jsonl', async () => {
