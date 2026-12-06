@@ -147,6 +147,7 @@ test('the tile: --soft fill, --line edge, 16 art px at k1 whole device px (k1 by
   const css = fs.readFileSync(path.join(DASH, 'css', 'base.css'), 'utf8');
   const rule = css.match(/\.dwarf-tile\{([^}]*)\}/)?.[1] ?? '';
   assert.match(rule, /background:var\(--soft\)/); assert.match(rule, /border:var\(--d1\) solid var\(--line\)/); assert.match(rule, /box-sizing:content-box/);
-  assert.match(rule, /width:calc\(16 \* var\(--ik\) \* var\(--d1\)\)/); assert.match(rule, /height:calc\(16 \* var\(--ik\) \* var\(--d1\)\)/); assert.match(rule, /--ik:1\b/);
-  assert.match(css, /@media \(min-resolution:1\.5dppx\)\{\.dwarf-tile\{--ik:2\}\}/); assert.match(css, /@media \(min-resolution:2\.5dppx\)\{\.dwarf-tile\{--ik:3\}\}/);
+  assert.match(rule, /width:calc\(16 \* var\(--d1\)\)/); assert.match(rule, /height:calc\(16 \* var\(--d1\)\)/); assert.doesNotMatch(rule, /--[a-z]+:/, 'no custom property: the palette lock reads it as a colour');
+  assert.match(css, /@media \(min-resolution:1\.5dppx\)\{\.dwarf-tile\{width:calc\(32 \* var\(--d1\)\);height:calc\(32 \* var\(--d1\)\)\}\}/);
+  assert.match(css, /@media \(min-resolution:2\.5dppx\)\{\.dwarf-tile\{width:calc\(48 \* var\(--d1\)\);height:calc\(48 \* var\(--d1\)\)\}\}/);
 });

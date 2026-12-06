@@ -196,10 +196,11 @@ td .ho{min-width:13em}.ho.pending{background:var(--warn-bg);color:var(--warn)}.h
 .id{font-family:ui-monospace,Consolas,monospace;font-size:12px;color:var(--mute)}
 .aname{font-weight:600;color:var(--ink);font-size:12.5px}
 /* DWARVES S3b: the dwarf's 16 px icon before its name (cells.mjs dwarfName) - k1 WHOLE device px per art px (--d1: one device px, pixel.mjs
-   applyScale), k1 by resolution: 1 below 1.5dppx, 2 below 2.5, then 3 (--ik; --k1 is the stack series). content-box: the edge sits outside the art */
-.dwarf-tile{--ik:1;display:inline-block;vertical-align:middle;box-sizing:content-box;width:calc(16 * var(--ik) * var(--d1));height:calc(16 * var(--ik) * var(--d1));margin-right:4px;background:var(--soft);border:var(--d1) solid var(--line)}.dwarf-tile svg{display:block;width:100%;height:100%}
-@media (min-resolution:1.5dppx){.dwarf-tile{--ik:2}}
-@media (min-resolution:2.5dppx){.dwarf-tile{--ik:3}}
+   applyScale), k1 by resolution: 1 below 1.5dppx, 2 below 2.5, then 3, written out per media query (a custom property here would be read as a classic colour
+   variable by the palette lock, norn-look.test.mjs). content-box: the edge sits outside the art */
+.dwarf-tile{display:inline-block;vertical-align:middle;box-sizing:content-box;width:calc(16 * var(--d1));height:calc(16 * var(--d1));margin-right:4px;background:var(--soft);border:var(--d1) solid var(--line)}.dwarf-tile svg{display:block;width:100%;height:100%}
+@media (min-resolution:1.5dppx){.dwarf-tile{width:calc(32 * var(--d1));height:calc(32 * var(--d1))}}
+@media (min-resolution:2.5dppx){.dwarf-tile{width:calc(48 * var(--d1));height:calc(48 * var(--d1))}}
 .bar{position:relative;height:6px;border-radius:3px;background:var(--bar);overflow:hidden;min-width:80px;margin:3px 0}
 .bar i{position:absolute;inset:0 auto 0 0;border-radius:3px;background:var(--run)}
 .bar.hot i{background:var(--bad)}.bar.over i{background:var(--bad)}
