@@ -207,15 +207,16 @@ export function emit(state, ev) {
   fs.writeFileSync(tmp, JSON.stringify(ev));
   fs.renameSync(tmp, path.join(d, name));
 }
-/** Take every outbox event, oldest first (each file removed once read). */
-export function drain(state) {
+/** Take every outbox event, oldest first (each file removed once read). dash-speed S8a: on fs.promises - the dashboard's chat drains
+ *  every 500 ms while a chat runs, and a sync read + unlink per event blocked every request meanwhile */
+export async function drain(state) {
   let names;
-  try { names = fs.readdirSync(outboxDir(state)).filter(n => n.endsWith('.json')).sort(); } catch (e) { if (e.code === 'ENOENT') return []; throw e; }
+  try { names = (await fs.promises.readdir(outboxDir(state))).filter(n => n.endsWith('.json')).sort(); } catch (e) { if (e.code === 'ENOENT') return []; throw e; }
   const out = [];
   for (const n of names) {
     const f = path.join(outboxDir(state), n);
-    try { out.push(JSON.parse(fs.readFileSync(f, 'utf8'))); } catch { /* torn: dropped below */ }
-    try { fs.unlinkSync(f); } catch { /* gone */ }
+    try { out.push(JSON.parse(await fs.promises.readFile(f, 'utf8'))); } catch { /* torn: dropped below */ }
+    try { await fs.promises.unlink(f); } catch { /* another pass took it: its event is that pass's */ }
   }
   return out;
 }
@@ -224,20 +225,21 @@ export function drain(state) {
 const AP = /^AP-[0-9a-f]{8}$/;
 const reqFile = (state, id) => path.join(approvalsDir(state), `${id}.json`);
 const verdictFile = (state, id) => path.join(approvalsDir(state), `${id}.verdict.json`);
-const readJson = f => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } };
+// dash-speed S8a: the reads and the verdict write on fs.promises - the owner's tap runs on the dashboard's thread (the MCP server awaits them too)
+const readJson = async f => { try { return JSON.parse(await fs.promises.readFile(f, 'utf8')); } catch { return null; /* no file yet (or torn mid-write): read as not there, the caller asks again */ } };
 export const readVerdict = (state, id) => readJson(verdictFile(state, id));
-export const readRequest = (state, id) => (AP.test(String(id)) ? readJson(reqFile(state, id)) : null);
+export const readRequest = async (state, id) => (AP.test(String(id)) ? readJson(reqFile(state, id)) : null);
 /** first writer wins (the owner's tap vs the timeout): the verdict, or null when one was there already */
-export function writeVerdict(state, id, v) {
+export async function writeVerdict(state, id, v) {
   const rec = { id, ts: new Date().toISOString(), ...v };
-  try { fs.writeFileSync(verdictFile(state, id), JSON.stringify(rec), { flag: 'wx' }); return rec; } catch (e) { if (e.code === 'EEXIST') return null; throw e; }
+  try { await fs.promises.writeFile(verdictFile(state, id), JSON.stringify(rec), { flag: 'wx' }); return rec; } catch (e) { if (e.code === 'EEXIST') return null; throw e; }
 }
 /** The owner's tap: approve | deny an open approval. 404 unknown, 409 decided already (by a tap or the timeout). */
-export function decide(state, id, verdict, by = 'owner') {
+export async function decide(state, id, verdict, by = 'owner') {
   if (!['approve', 'deny'].includes(verdict)) throw new ActError('verdict must be approve | deny');
-  if (!readRequest(state, id)) throw new ActError(`no approval ${id}`, 404);
-  const v = writeVerdict(state, id, { verdict, by });
-  if (!v) { const was = readVerdict(state, id); throw new ActError(`${id} was decided already: ${was?.verdict ?? '?'}${was?.why ? ` (${was.why})` : ''}`, 409); }
+  if (!(await readRequest(state, id))) throw new ActError(`no approval ${id}`, 404);
+  const v = await writeVerdict(state, id, { verdict, by });
+  if (!v) { const was = await readVerdict(state, id); throw new ActError(`${id} was decided already: ${was?.verdict ?? '?'}${was?.why ? ` (${was.why})` : ''}`, 409); }
   return v;
 }
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -253,11 +255,11 @@ export async function requestApproval(state, o) {
   fs.writeFileSync(reqFile(state, id), JSON.stringify(req));
   emit(state, { kind: 'approval', ...req });
   for (;;) {
-    const v = readVerdict(state, id);
+    const v = await readVerdict(state, id);
     if (v) return v;
     const left = t0 + ms - Date.now();
     if (left <= 0) {
-      const mine = writeVerdict(state, id, { verdict: 'deny', why: 'timeout', by: 'norn' });
+      const mine = await writeVerdict(state, id, { verdict: 'deny', why: 'timeout', by: 'norn' });
       if (!mine) continue;   // the tap came first
       emit(state, { kind: 'verdict', id, verdict: 'deny', why: 'timeout', by: 'norn' });
       try { await o.notifyFn?.({ id, title: `Norn chat: no tap in ${req.timeout_min} min - denied`, body: `${o.title} (${id}) was denied after ${req.timeout_min} min without your tap. Ask again in the chat if you still want it.` }); } catch { /* the ping is best effort; the deny stands */ }

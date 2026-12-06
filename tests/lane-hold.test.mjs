@@ -183,7 +183,7 @@ const turnEnd = chat => new Promise((res, rej) => {
 const texts = s => readThread(s).items.filter(l => l.kind === 'text').map(l => l.text);
 
 test('C4 news: what the check-ins did since the chat\'s last turn + mail to role:controller go in front of the next message, never as owner words', async () => {
-  const s = laneState(), chat = fakeChat(s);
+  const s = laneState(), chat = await fakeChat(s);
   try {
     let t = turnEnd(chat); chat.send('hello'); await t;
     assert.equal(texts(s)[0], 'heard hello (turn 1; first: hello)', 'nothing happened: no NEWS block');
@@ -206,13 +206,13 @@ test('C4 news: what the check-ins did since the chat\'s last turn + mail to role
 });
 
 test('C4 one chat per project: a second chat on the same project is refused (409, named); after close it may start; a dead holder is taken over', async () => {
-  const s = mkTmp('meta-c4-', 'p'), a = fakeChat(s);
-  assert.throws(() => fakeChat(s), e => e.status === 409 && /another Norn chat serves project p \(pid \d+\)/.test(e.message));
+  const s = mkTmp('meta-c4-', 'p'), a = await fakeChat(s);
+  await assert.rejects(fakeChat(s), e => e.status === 409 && /another Norn chat serves project p \(pid \d+\)/.test(e.message));
   await a.close();
-  const b = fakeChat(s);
+  const b = await fakeChat(s);
   await b.close();
   fs.writeFileSync(path.join(s, 'chat', 'chat.lock'), JSON.stringify({ pid: 2 ** 22 + 12345, ts: new Date().toISOString() }));
-  const c = fakeChat(s);
+  const c = await fakeChat(s);
   await c.close();
 });
 
