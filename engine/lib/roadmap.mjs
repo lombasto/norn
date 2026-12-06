@@ -11,7 +11,7 @@ import { scanRepo, makeGit } from './dlvgit.mjs';
 import { landedOf, lastEv, revertOf } from './dlvmerge.mjs';
 import { gitDirs, refSha, memo } from './gitfacts.mjs';
 import { writeGuarded, writeGuardedAsync } from './views.mjs';
-import { stuckOf, stuckPolicy, mergesOf, stuckWords, madeCommit, reviewsOf, reviewWords } from './stuck.mjs';
+import { stuckOf, stuckPolicy, mergesOf, stuckWords, madeCommit, reviewsOf, reviewWords, costOf, costLine } from './stuck.mjs';
 import { POLICY_DEFAULTS } from './policy.mjs';
 
 // the `road show` line of a look item, or null (here, not in look.mjs: look reads roadmap links, so roadmap may not import look - K10)
@@ -250,7 +250,8 @@ export function derive(node, W) {
   const stuck = stuckOf(runs, merges, W.stuck || stuckPolicy(), now, { past: PHASE[status] === 'past' });
   return { row, status, phase: PHASE[status], why, evidence, live: live.map(r => r.id), queued: queued.map(r => r.id), stages, branches, spans, first: spans[0]?.from ?? null,
     progress: { done: stages.filter(s => s.state === 'done').length + B.filter(b => b.at_target).length, total: stages.length + B.length },
-    last: last ? new Date(last).toISOString() : null, last_evidence: lastEvidence ? new Date(lastEvidence).toISOString() : null, stuck, reviews: W.reviews[node.id] || [] };
+    last: last ? new Date(last).toISOString() : null, last_evidence: lastEvidence ? new Date(lastEvidence).toISOString() : null, stuck, reviews: W.reviews[node.id] || [],
+    cost: costOf(runs) };   // S4a (RM-37): what the item's ended runs cost; stuck.cost = its episode's rounds
 }
 
 // ---------- drift: the detectors D1-D5 (SPEC sec. 2) ----------
@@ -467,6 +468,8 @@ export function renderItem(n, depth = 0) {
   if (n.proof) out.push(`${pad}      ${lookWords(n)}`);   // META-CATCH S2
   if (n.stuck?.runs) out.push(`${pad}      ${stuckWords(n.stuck)}${n.stuck.flag ? ` - STUCK since ${n.stuck.flag.ts.slice(0, 16)}Z: ${n.stuck.flag.why.join(', ')}` : ''}`);
   if (n.reviews?.length) out.push(`${pad}      reviews: ${n.reviews.map(reviewWords).join(', ')}`);   // S3b: the item's approach reviews
+  const cost = costLine(n.cost, n.stuck?.cost);   // S4a: none without an ended run
+  if (cost) out.push(`${pad}      ${cost}`);
   for (const s of n.stages) out.push(`${pad}      - ${s.key}${s.lane ? ` (${s.lane})` : ''}: ${s.state}${s.landed ? ` (landed after a ${s.landed.after} run: ${s.landed.how})` : ''}${s.run ? ` ${s.run}` : ''}`);
   for (const f of flagWords(n)) out.push(`${pad}      ! ${f}`);
   for (const c of n.children) out.push(...renderItem(c, depth + 1));

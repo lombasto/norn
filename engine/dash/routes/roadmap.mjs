@@ -5,6 +5,7 @@
 import { loadRoadmap, linkForm, refTerm, writeRoadmapViewAsync, roadmapViewPath, RoadmapError } from '../../lib/roadmap.mjs';
 import { recordAsync, RecordError, homeOf as homeIdOf } from '../../lib/records.mjs';
 import { syncWork } from '../syncwork.mjs';
+import { sha } from '../../lib/views.mjs';
 
 // roadmap-speed S1 (RM-b-82): the GET carries what the page draws, not the whole derive (live 6 Dec: 689 KB for 236 rows, a stage, a span
 // object and a branch's merge times per run). A row keeps the list's fields: a present row (the one drawn in full) its last RM_STAGES run
@@ -22,18 +23,24 @@ export function rmSlim(n) {
   const full = n.phase === 'present', real = full ? (n.stages || []).filter(s => s.state !== 'planned') : [], cut = Math.max(0, real.length - RM_STAGES);
   const stages = [...real.slice(cut), ...(n.stages || []).filter(s => s.state === 'planned')].map(s => pickOf(s, ['key', 'lane', 'runs', 'state', 'run']));
   const t0 = Date.parse(n.first), sec = (a, b) => Math.round((Date.parse(a) - b) / 1e3), fl = pickOf(n.flags, ['claimed', 'drift', 'idle', 'gone']);
-  const st = n.stuck?.runs || n.stuck?.flag ? { ...pickOf(n.stuck, ['runs', 'days', 'stopped_row']), ...(n.stuck.flag ? { flag: pickOf(n.stuck.flag, ['ts', 'why']) } : {}) } : null;
-  return { ...pickOf(n, RM_ITEM), ...pickOf({ stages, stages_cut: cut || null, progress: full ? n.progress : null, flags: Object.keys(fl).length ? fl : null, stuck: st,
-    branches: (n.branches || []).map(b => pickOf(b, ['name', 'dlv', 'state'])) }, ['stages', 'stages_cut', 'progress', 'flags', 'stuck', 'branches']), spans: (n.spans || []).map(s => [s.run, sec(s.from, t0), s.to ? sec(s.to, Date.parse(s.from)) : null, s.state]), children };
+  const usd = c => (c?.runs ? pickOf(c, ['runs', 'usd', 'usd_runs']) : null);   // stuck-rule S4a: the row's $ and its split, not the tokens
+  const st = n.stuck?.runs || n.stuck?.flag ? { ...pickOf(n.stuck, ['runs', 'days', 'stopped_row']), ...(n.stuck.flag ? { flag: pickOf(n.stuck.flag, ['ts', 'why']) } : {}), ...(usd(n.stuck.cost) ? { cost: usd(n.stuck.cost) } : {}) } : null;
+  return { ...pickOf(n, RM_ITEM), ...pickOf({ stages, stages_cut: cut || null, progress: full ? n.progress : null, flags: Object.keys(fl).length ? fl : null, stuck: st, cost: usd(n.cost),
+    branches: (n.branches || []).map(b => pickOf(b, ['name', 'dlv', 'state'])) }, ['stages', 'stages_cut', 'progress', 'flags', 'stuck', 'cost', 'branches']), spans: (n.spans || []).map(s => [s.run, sec(s.from, t0), s.to ? sec(s.to, Date.parse(s.from)) : null, s.state]), children };
 }
-const rmSlimTree = t => ({ ...t, themes: (t.themes || []).map(rmSlim) });
+export const rmSlimTree = t => ({ ...t, themes: (t.themes || []).map(rmSlim) });
+// dash-speed S11b (RM-b-82): the stream's roadmap part hashes the slim tree the page gets minus its clock words - generated, and an idle
+// item's day count (kept as idle: true, so idle set / cleared is a change; the counts carry it too) - plus the hour (Math.floor(ms /
+// 3600e3)): a rebuild that only aged the tree sends no `derived`. Pure: the hour is an argument.
+const unaged = n => ({ ...n, ...(n.flags?.idle != null ? { flags: { ...n.flags, idle: true } } : {}), ...(n.children ? { children: n.children.map(unaged) } : {}) });
+export const treeHash = (slim, hour) => sha(JSON.stringify([{ ...slim, generated: null, themes: (slim.themes || []).map(unaged) }, hour]));
 /** the node id of a tree in full (no children): the edit drawer's part */
 const rmNode = (t, id) => { const walk = xs => { for (const x of xs || []) { if (x.id === id) return x; const h = walk(x.children); if (h) return h; } return null; }, n = walk(t?.themes);
   return n && Object.fromEntries(Object.entries(n).filter(([k]) => k !== 'children')); };
 
 export default cx => {
   // cx.projects is read through its getter, never copied: reloadProjects replaces the list (Add a project)
-  const { o, kid, fail, hash, track, asRefresher, rmSig, gitSig, META_CLI, RECORD_FILES } = cx;
+  const { o, kid, fail, track, asRefresher, rmSig, gitSig, META_CLI, RECORD_FILES } = cx;
   // The roadmap tree = `norn road show --json` in a child process (its derive asks git; git never blocks a poll), cached on the
   // records files' mtime + size, built by the refresher once a page asked (dash-latency: the child takes 3 s idle, 4-13 s with workers
   // running). An item append starts its build (as the refresher's) from the poll that saw it, a GET's included, and the GET AWAITS
@@ -68,7 +75,7 @@ export default cx => {
     c.want = s;
     c.busy = (c.busy || Promise.resolve()).then(() => kid(process.execPath, [META_CLI, 'road', 'show', '--json', ...(p.file ? ['--project', p.file] : []), '--state', p.state], { timeout: 120000 }))
         .then(out => JSON.parse(out), e => ({ project: p.name, themes: [], unplaced: [], counts: { items: 0, past: 0, present: 0, future: 0, live: 0, drift: 0, claimed: 0, idle: 0, gone: 0, unplaced: 0 }, error: 'roadmap: ' + String(e.message).slice(0, 300) }))
-        .then(v => { c.val = { ...v, project: p.name }; c.sig = s; c.git = g; c.at = Date.now(); c.hash = hash(JSON.stringify({ ...v, generated: null })); if (c.want === s) c.busy = null; c.land(c.val); return c.val; });
+        .then(v => { c.val = { ...v, project: p.name }; c.sig = s; c.git = g; c.at = Date.now(); c.hash = treeHash(rmOut(c.val), Math.floor(Date.now() / 3600e3)); if (c.want === s) c.busy = null; c.land(c.val); return c.val; });
     return c.busy;
   }
   // the stream hub's poll (and the store's own) starts an item append's rebuild before it sends the `rec`: the refetch awaits that build

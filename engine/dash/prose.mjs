@@ -28,8 +28,12 @@
 // in the chip as data-line: the tail shown, the full path in the title and a copy button; measurements (a number with a unit), "a -> b"
 // pairs, ranges "0.6-1.9 s", "4 > 3" as one comparison, n^2 as a superscript, >= <= != ~ x as ≥ ≤ ≠ ≈ ×, !== === as written in
 // monospace; $...$ formulas monospace with the same symbols and powers (no TeX engine: the records hold no TeX, readable-text PLAN).
+// A block text (not ctx.inline) is drawn broken where its writer broke it (readable-text S3): a paragraph's top-level points (1) (2) /
+// 1) 2) / (a) (b) as its lead and a list, a paragraph over 400 characters with 3+ top-level "; " clauses one clause to a line, a
+// capitalised label of at most three words and a colon at a line's or sentence's start bold. Markers, semicolons and words all stay.
 import { Marked } from './vendor/marked.esm.js';
 import { safeRenderer, esc } from './docs.mjs';
+import { splitClauses, splitPoints } from './ledger.mjs';   // the one splitter of a record's text (the Ledger and Records split with it too)
 import { NID } from '../lib/nid.mjs';   // the browser gets it at /lib/nid.mjs (server.mjs)
 
 const MAX_PROSE = 200000;      // text above this many characters is shown as plain escaped text
@@ -237,6 +241,20 @@ function idRange(g, ctx) {
   return idChip(g.id, ctx) + ns.map((n, i) => esc(i ? '/' : g.isep) + idChip(pre + n, ctx, { label: n })).join('');
 }
 function ciChip(n, label, ctx) { const u = gh(ctx, `actions/runs/${n}`); return u ? ext(u, 'rid r-ci', label, null) : `<span class="rid r-ci">${esc(label)}</span>`; }
+// ---- a wall broken where its writer broke it (S3): display only - a copy of the drawn text reads the words as written, in order
+const WALL = 400;   // a paragraph longer than this, in source characters, is drawn a clause to a line (75 % of directives are such walls)
+const LAB = String.raw`[A-Z][A-Za-z-]*(?: [A-Za-z][A-Za-z-]*){0,2}:(?=\s|$)`;   // Fix:, Open:, Next:, Source:, Seen on solve-shack:; no digit (DEC-b-1:, a date)
+const LAB_MID = new RegExp(String.raw`([.!?]\s+)(${LAB})`, 'g');   // after a sentence's end (a forward match, not a lookbehind tried at every place)
+const LAB_LINE = new RegExp(String.raw`^(\s*(?:(?:\((?:\d{1,2}|[a-z])\)|\d{1,2}\))\s+)?)(${LAB})`);   // a line's start, past its point marker
+function labelled(text, line, ctx, re) {
+  if (!text.includes(':')) return inline(text, ctx, re);
+  let out = '', i = 0;
+  for (const m of [...(line ? [text.match(LAB_LINE)].filter(Boolean) : []), ...text.matchAll(LAB_MID)]) {
+    const at = m.index + m[1].length; if (at < i) continue;
+    out += inline(text.slice(i, at), ctx, re) + `<b class="plab">${esc(m[2])}</b>`; i = at + m[2].length;
+  }
+  return out + inline(text.slice(i), ctx, re);
+}
 const unesc = s => s.replace(/&(amp|lt|gt|quot|#39|#x27);/g, (_, e) => ({ amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'", '#x27': "'" }[e]));
 
 /** a page's keys for a project's texts: what GET /api/prose gave the page for it (ctx.prose[project]), the project and the page's sanitize */
@@ -258,17 +276,35 @@ export function renderProse(text, ctx = {}) {
       .replace(pathRe(), all => { const [p, tail] = trimTail(all); return (p ? put(p, pathChip(p, ctx)) ?? p : '') + tail; }),
   });
   const md = new Marked({ gfm: true, breaks: true });
-  md.use({ renderer: { ...safeRenderer, heading({ tokens }) { return `<p class="ph"><b>${this.parser.parseInline(tokens)}</b></p>\n`; } } });
+  const rawLen = s => s.replace(PH_RE, (_, c) => store[c.charCodeAt(0) - PBASE]?.raw ?? '').length;   // a cut-out path counts as written
+  let extra = 0;   // the lines S3's breaks add: a short text drawn as 4+ lines clamps too
+  md.use({ renderer: { ...safeRenderer, heading({ tokens }) { return `<p class="ph"><b>${this.parser.parseInline(tokens)}</b></p>\n`; },
+    // S3: a paragraph's points are its lead and a list (markers as written); a wall of clauses one to a line, each keeping its "; "
+    paragraph({ text, tokens }) {
+      const one = s => this.parser.parseInline(md.Lexer.lexInline(s, md.defaults));
+      // per line the writer wrote (their own breaks stand); a split that would cut a "quotation" leaves its line whole (hand check)
+      const para = (s, toks) => {
+        const ls = s.split('\n'), cut = ls.map(l => { const cl = rawLen(l) > WALL ? splitClauses(l) : []; return cl.length >= 3 && cl.every(c => c.split('"').length % 2 === 1) ? cl : null; });
+        if (!cut.some(Boolean)) return `<p>${toks ? this.parser.parseInline(toks) : one(s)}</p>\n`;
+        extra += cut.reduce((n, cl) => n + (cl ? cl.length - 1 : 0), 0);
+        return `<p class="plines">${ls.map((l, i) => (cut[i] ? cut[i].map((c, k) => one(k < cut[i].length - 1 ? `${c};` : c)).join('<br>') : one(l))).join('<br>')}</p>\n`;
+      };
+      const { pre, items } = splitPoints(text);
+      if (!items.length) return para(text, tokens);
+      extra += items.length - (pre ? 0 : 1);
+      return `${pre ? para(pre) : ''}<ol class="ppts">${items.map(t => `<li>${one(t)}</li>`).join('')}</ol>\n`;
+    } } });
   const back = (s, html) => s.replace(PH_RE, (_, c) => { const x = store[c.charCodeAt(0) - PBASE]; return x ? (html ? x.html : esc(x.raw)) : ''; });
   const re = inlineRe(ctx);
-  let skip = 0;
+  let skip = 0, line = false;   // line: the next text opens a line (after <p>, <li>, <br>), where a label is bold
   let html = (ctx.inline ? md.parseInline(cut) : md.parse(cut)).split(/(<[^>]+>)/).map(part => {
-    if (part.startsWith('<')) { const m = part.match(/^<(\/?)(a|code|pre)\b/i); if (m) skip += m[1] ? -1 : 1; return back(part, false); }
+    if (part.startsWith('<')) { const m = part.match(/^<(\/?)(a|code|pre)\b/i); if (m) skip += m[1] ? -1 : 1; line = !ctx.inline && /^<(?:p|li|br)\b/i.test(part); return back(part, false); }
     if (!part) return part;
-    return skip > 0 ? back(part, false) : back(inline(unesc(part), ctx, re), true);
+    const at = line; line = false;
+    return skip > 0 ? back(part, false) : back(ctx.inline ? inline(unesc(part), ctx, re) : labelled(unesc(part), at, ctx, re), true);
   }).join('');
   if (ctx.inline) { html = `<span class="prose pinline">${html}</span>`; return ctx.sanitize ? ctx.sanitize(html) : html; }
-  const long = ctx.clamp && (src.length > CLAMP_CHARS || src.split('\n').filter(l => l.trim()).length > CLAMP_LINES);
+  const long = ctx.clamp && (src.length > CLAMP_CHARS || src.split('\n').filter(l => l.trim()).length + extra > CLAMP_LINES);
   html = `<div class="prose${long ? ' pclamp' : ''}"${long && ctx.key ? ` data-key="${esc(ctx.key)}"` : ''}>${html}</div>${long ? '<button type="button" class="ghost pmore" data-act="prose-more" aria-expanded="false">more</button>' : ''}`;
   return ctx.sanitize ? ctx.sanitize(html) : html;
 }

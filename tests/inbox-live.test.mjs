@@ -102,7 +102,8 @@ test('the browser: the Controller box shows the sent words in the thread at once
       await recordAsync(f.pa.state, { kind: 'directive', ev: 'create', by: 'owner', data: { text: 'a frame ' + JSON.stringify(st), via: 'cli' } });
       assert.ok(await pg.until(`${want}.test(${q(ST)}?.textContent ?? '')`, 30000), `the line reads ${want} on ${JSON.stringify(st)}; it reads: ${await pg.ev(`${q(ST)}?.textContent`)}`); };
     await pg.ev(`(() => { const f2 = window.fetch; window.__status = { running: true, busy: false, queued: 1 }; window.__seen = [];
-      window.fetch = async (u, o) => { const r = await f2(u, o); if (!String(u).startsWith('/api/home') || o?.method === 'POST') return r;
+      window.fetch = async (u, o) => { const home = String(u).startsWith('/api/home') && o?.method !== 'POST';
+        const r = await f2(u, home ? {} : o); if (!home) return r;   // asked in full (no held etag): a 304 has no body to hand the status to
         const d = await r.json(); return new Response(JSON.stringify({ ...d, status: { ...d.status, since: null, doing: null, rolling: null, handing_off: false, ...window.__status } }), { status: 200, headers: { 'content-type': 'application/json' } }); };
       new MutationObserver(() => { const t = document.querySelector('#chat-state')?.textContent; if (t != null && t !== window.__seen.at(-1)) window.__seen.push(t); }).observe(document.body, { childList: true, subtree: true, characterData: true });
       return true; })()`);

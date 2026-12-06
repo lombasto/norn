@@ -28,6 +28,7 @@ import { plannedRows } from '../../lib/planned.mjs';
 import { snap, readText, statS, prime, readJsonS } from '../../lib/fsnap.mjs';
 import { guardChips } from '../../lib/guard.mjs';
 import { pauseState } from '../../lib/pause.mjs';
+import { sha } from '../../lib/views.mjs';
 
 // lane-state S5 (PLAN section 4, check 5): what the dashboard's other surfaces say of a lane - the Runs page's lane cell and the strip's
 // counts - each from the lane's row (lanes.mjs laneRows: st = lanestate.mjs's one answer, line = its one
@@ -60,10 +61,15 @@ export function stopSaid(r) {
   const ev = r?.history ? stoppedBy(r) : null, i = ev?.data?.intent, why = ev?.data?.why ?? null;
   return ev ? { ev: ev.ev, by: ev.by ?? null, why, says: i ? `stopped: ${intentWords(i)}${why && why !== intentWords(i) ? ` - ${why}` : ''}` : `stopped${why ? `: ${why}` : ''} (no intent recorded)` } : null;
 }
+// dash-speed S11b (RM-b-82): the stream's dlv and plan parts hash what the page shows minus its clock words - a row's days and park.days
+// (0.1-day steps: lib/deliverables.mjs), the plan's now - plus the hour (Math.floor(ms / 3600e3)), so a refresh that only aged a row
+// sends no `derived` and an age the page shows is at most an hour old. Pure: the hour is an argument.
+export const dlvHash = (rows, error, hour) => sha(JSON.stringify([rows.map(r => ({ ...r, days: null, ...(r.park ? { park: { ...r.park, days: null } } : {}) })), error ?? null, hour]));
+export const planHash = (plan, hour) => sha(JSON.stringify([{ ...plan, now: null }, hour]));
 export default cx => {
   // the factory runs before the core's stores and timers exist: it sets up its own maps only; a service declared further down in the
   // core is a call on cx, and another page (inbox, spend) is asked through cx.use at the call, never here
-  const { o, fail, hash, kid, run, pick, one, st, runsOf, policyOf, ixOf, pauseOfP, hoHooks, foreign, metaCli, cliFail, machineFile, rec, cache, PKEY, pview, META_CLI } = cx;
+  const { o, fail, kid, run, pick, one, st, runsOf, policyOf, ixOf, pauseOfP, hoHooks, foreign, metaCli, cliFail, machineFile, rec, cache, PKEY, pview, META_CLI } = cx;
   // lane-state S2a (PLAN 2.1): the dashboard's world for lanestate.mjs, all from memory - the request's fold and primed files and the
   // children's last answers (the deliverables rows, the fill walk's rows, the roadmap tree): never a child, git or a wait. A source
   // not in yet is null and the state says "not read yet" for it. lanesState keeps its rows while the inputs are the SAME objects, so
@@ -235,7 +241,7 @@ export default cx => {
     if (!c.busy && Date.now() - c.at > (o.deliverablesTtlMs ?? 60000)) {
       c.busy = (p.file ? kid(process.execPath, [META_CLI, 'deliverables', '--json', '--all', '--project', p.file, '--state', p.state], { timeout: 120000 }).then(s => JSON.parse(s)) : Promise.resolve({ rows: [] }))
         .catch(e => ({ rows: [], error: 'deliverables: ' + String(e.message).slice(0, 300) }))
-        .then(v => { c.val = { ...v, rows: (v.rows || []).map(r => ({ ...r, project: p.name })) }; c.sig = hash(JSON.stringify([c.val.rows, c.val.error ?? null])); c.at = Date.now(); c.busy = null; return c.val; });
+        .then(v => { c.val = { ...v, rows: (v.rows || []).map(r => ({ ...r, project: p.name })) }; c.sig = dlvHash(c.val.rows, c.val.error, Math.floor(Date.now() / 3600e3)); c.at = Date.now(); c.busy = null; return c.val; });
     }
   }
   const deliverablesOf = p => { const c = dlv.get(p.name); return c?.val ? { ...c.val, pending: false } : { rows: [], pending: true }; };
@@ -255,7 +261,7 @@ export default cx => {
     c.basis = basis;
     c.busy = kid(process.execPath, [META_CLI, 'plan', '--json', ...(p.file ? ['--project', p.file] : []), '--state', p.state, ...(o.budgetFile ? ['--budget', o.budgetFile] : [])], { timeout: 120000 }).then(s => JSON.parse(s))
         .catch(e => ({ error: String(e.message).slice(0, 300) }))
-        .then(v => { c.val = { ...v, project: p.name }; c.at = Date.now(); c.busy = null; c.hash = hash(JSON.stringify({ ...v, now: null })); return c.val; });
+        .then(v => { c.val = { ...v, project: p.name }; c.at = Date.now(); c.busy = null; c.hash = planHash(v, Math.floor(Date.now() / 3600e3)); return c.val; });
   }
   return {
     routes: {
