@@ -361,9 +361,11 @@ export function createDashboard(o) {
   };
 
   // a remote device's request runs inside writeOrigin (records stamp via remote:<device>); cleared when it ends (no stamp leaks into
-  // later work it started). Remote off: no context at all. Read per request: setRemote may switch it between two.
+  // later work it started). Remote off: no context at all. Read per request: setRemote may switch it between two. The machine.json check is
+  // not awaited: the request is registered in this same turn (a loop stall names it, a close that begins next waits for it, PR #606 CI);
+  // a change on disk switches the requests after it
   const snapped = (req, res, store) => snap.run(newSnap(), () => serve(req, res, store));
-  const handler = async (req, res) => { await remoteWatch(); if (!remote) return snapped(req, res, null); const store = { via: null }; return writeOrigin.run(store, () => snapped(req, res, store)).finally(() => { store.via = null; }); };
+  const handler = (req, res) => { remoteWatch(); if (!remote) return snapped(req, res, null); const store = { via: null }; return writeOrigin.run(store, () => snapped(req, res, store)).finally(() => { store.via = null; }); };
   async function unpaired(req, res, send, route, who) {   // a remote device that is not paired: the pairing page and the claim, nothing else
     if (req.method === 'GET' && route === '/') return send(200, await readA(path.join(DASH, 'pair.html')), 'text/html; charset=utf-8');
     if (req.method === 'POST' && route === '/api/remote/claim') {
