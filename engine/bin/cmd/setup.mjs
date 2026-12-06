@@ -21,6 +21,7 @@ import { fail } from '../../lib/clierr.mjs';
 import { versionLine } from '../../lib/version.mjs';
 import { NORN_BIN, Usage, shapeUsage, where, machineOf, spendSources, h1Flags, whole } from './shared.mjs';
 import { runSpec } from './run.mjs';
+import { registerRunCmd } from './quality.mjs';
 
 export const MIGRATE_USAGE = 'usage: norn migrate [--machine F] [--dry-run]    (local/machine.json -> the current shape)\n       norn migrate --places [--state D] [--dry-run]    (doc-findings-view S2: every stored finding names its places - instructions/rules.json cards, tests/advisories.json, the active fixer/<DIR>.findings.json; deletes the cache instructions-view.json)\n       norn migrate --run-base [--state D] [--now UTC] [--dry-run]    (run-closure: data.base on the ended runs of the last 30 days that recorded a Done-check base; never inferred)\n       norn migrate --run-models [--state D] [--dry-run]    (usage-context S7a: end.models, the per-model split, + the largest-$ main model on each ended run that has none, from its final JSON; counts the runs whose split is off total_cost_usd by > 0.5 %)\n       norn migrate --src <old meta controller dir> [--decisions DECISIONS-LOG.md] --state <empty dir> [--budget-out F] [--project-out F] [--project NAME] [--now UTC] [--dry-run]\n       norn migrate --budget-priced [--budget F] [--machine F] [--dry-run]    (usage-priced S1: the budget\'s cache-read calibration cacheR_per_pct -> usd_per_pct, list-price $ per 1 %: the stored ratio x the $ per cache read of its reading\'s week; the tick runs it once too)\n       norn migrate --register [--project P] [--dry-run]    (doc-findings-view H1: the rule register\'s rows from home + checks to guarantor { kind, ids }; a second run changes nothing)';
 
@@ -105,10 +106,12 @@ export function migrateCmd(argv, env, out, err) {
 }
 
 // ---------- doc-findings-view H1: norn register follow (PLAN-HOMES s.2 step 3) ----------
-export const REGISTER_USAGE = 'norn register follow [--project P] [--dry-run]    (a rule sentence that moved to another source file, same words: its row\'s source is rewritten in rules/slop/register.json; an edited sentence is a finding of the daily report, never followed)';
+export const REGISTER_USAGE = 'norn register follow [--project P] [--dry-run]    (a rule sentence that moved to another source file, same words: its row\'s source is rewritten in rules/slop/register.json; an edited sentence is a finding of the daily report, never followed)\n'
+  + '       norn register draft | propose <row> [--queue] [--json] [--project P | --state D] [--machine F] [--budget F] [--as role]    (doc-findings-view H6b: ONE read-only run on the fixer\'s queue path, held to the worker floor - draft: the register\'s uncovered sentences classed in batches, one run after another; propose: a guarantor rule file for one row. Its end (norn fix keep, by the tick) checks the answer by code and keeps ONE card on Docs > Rules / Guarantors; nothing in the repo)';
 
 export function registerCmd(argv, env, out, err) {
   const [sub, ...rest] = argv, f = {};
+  if (sub === 'draft' || sub === 'propose') return registerRunCmd(argv, env, out, err);   // H6b: the launcher lives beside norn fix (quality.mjs)
   for (let i = 0; i < rest.length; i++) {
     if (rest[i] === '--dry-run') { f.dry = true; continue; }
     if (rest[i] !== '--project' || rest[i + 1] === undefined) return fail(err, `unexpected ${rest[i]}`, REGISTER_USAGE);
@@ -532,7 +535,7 @@ export const COMMANDS = {
   project: { run: whole('project', setupCmd), usage: SETUP_USAGE.project, help: [['Start here', 30, 'norn project new --root <repo>   register a repository as a project (its config lives outside this clone)'], ['Machine', 10, 'norn project                     add / list / remove / new projects']] },
   gen: { run: whole('gen', setupCmd), usage: SETUP_USAGE.gen, help: [['Plumbing', 50, 'norn gen                         regenerate (or --check) the generated agent files']] },
   migrate: { run: migrateCmd, usage: MIGRATE_USAGE, help: [['Plumbing', 120, 'norn migrate                     bring local/machine.json (or an old meta dir) to the current shape']] },
-  register: { run: registerCmd, usage: REGISTER_USAGE, help: [['Plumbing', 130, 'norn register follow             the rule register follows a rule sentence that moved to another file']] },
+  register: { run: registerCmd, usage: REGISTER_USAGE, help: [['Plumbing', 130, 'norn register follow             the rule register follows a rule sentence that moved to another file\n                                   (draft / propose <row>: a read-only run drafts the register or one row\'s guarantor, checked into ONE card)']] },
   mcp: { run: mcpCmd, usage: H1_USAGE.mcp, help: [['Plumbing', 90, 'norn mcp                         the stdio MCP server']] },
   harness: { run: harnessCmd, usage: H1_USAGE.harness, help: [['Plumbing', 80, 'norn harness                     install the Norn tools into an agent CLI']] },
   executors: { run: executorsCmd, usage: EXECUTORS_USAGE, help: [['Machine', 40, 'norn executors                   which executors are detected (--caps)']] },

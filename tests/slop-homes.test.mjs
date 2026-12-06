@@ -67,7 +67,7 @@ test('rule-guarantor: no guarantor on and (a break, a would-have, said twice, a 
     rule('R-on', 'Never push main.', 6, { breaks: 3, register: { on: true, guarantor: { kind: 'hook', ids: ['H-x'] } } }), rule('R-calm', 'Keep it short.', 7)];
   const f = of(recommend({ rules: rs, rows: ROWS, now: NOW }), 'rule-guarantor');
   assert.deepEqual(f.map(a => [a.rule, a.fix.action]), [['R-br', 'propose a hook on the command as its guarantor'], ['R-wd', 'propose a hook on the path as its guarantor'],
-    ['R-said', 'propose a slop rule as its guarantor'], ['R-hard', 'propose a test (a lane brief) as its guarantor']]);
+    ['R-said', 'propose a hook on the text a run writes as its guarantor'],['R-hard', 'propose a test (a lane brief) as its guarantor']]);
   assert.match(f[0].why, /broke 2 times in 30 days/);
 });
 

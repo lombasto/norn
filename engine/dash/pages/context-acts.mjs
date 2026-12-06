@@ -14,7 +14,11 @@
 // again with the new state (the server asks its scan again too).
 import { ctxView } from './context.mjs';
 import { esc } from '../cells.mjs';
-const ticksOf = u => ({ profile: u.r.ticks.profile, drop: [...u.r.ticks.drop] });
+// the switch's question in the card's own words: a proposal card installs or discards (H6b), the register draft applies or discards; only a
+// guarantor row that has a state reads "Switch <id> <from> -> <to>"
+const switchWords = (id, from, to) => (from === 'proposed' ? (to === 'discard' ? `Discard the proposed guarantor ${id}` : `Install ${id} ${to === 'on' ? 'on' : 'off (watch)'}`)
+  : from === 'drafted' ? `${to === 'apply' ? 'Apply' : 'Discard'} the register draft` : `Switch ${id} ${from} -> ${to}`);
+const ticksOf = u =>({ profile: u.r.ticks.profile, drop: [...u.r.ticks.drop] });
 function review({ S, post, render, err }, body, note = null) {
   const u = ctxView.setup; u.busy = true; render();
   return post('/api/context/setup/review', { project: S.project, role: u.role, ...(u.r?.version ? { version: u.r.version } : {}), ...body })
@@ -49,7 +53,7 @@ export const acts = {
       .then(r => { b.outerHTML = `<span class="chip ok">sent</span> <span class="small">${esc(r.id)} + ${esc(r.directive)}${r.again ? ' (sent already)' : ''}: one read-only fixer run; apply or discard its card in Slop</span>`; },
         e => { b.disabled = false; err(e.message); }); },
   'guarantor-switch': (b, { S, post, err, render }) => { const { id, from, to } = b.dataset;
-    const why = prompt(`Switch ${id} ${from} -> ${to}: your reason (it goes in the decision)`)?.trim(); if (!why) return;
+    const why = prompt(`${switchWords(id, from, to)}: your reason (it goes in the decision)`)?.trim(); if (!why) return;
     b.disabled = true;
     return post('/api/guarantor', { project: S.project, id, from, to, why }).then(() => { delete S.parts.docs; render(); }, e => { b.disabled = false; err(e.message); }); },
 };

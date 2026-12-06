@@ -13,10 +13,10 @@ import { parseAudit } from './audit.mjs';
 import { readJsonS } from './fsnap.mjs';
 import { compileHookRule } from './scope.mjs';
 import { atomicWrite } from './policy.mjs';
-import { floorText } from './floor.mjs';
+import { floorText, claudeRank, raiseToFloor } from './floor.mjs';
 import { installHookRule, effectiveRules, patterns, KIND_PARAMS, LEVELS, EXPLAIN } from './slop/check.mjs';
 import { loadRegister, registerFile, rowLine, uncovered, REG_CLASSES, GUARANTOR_KINDS } from './slop/register.mjs';
-import { HARD_RE, namedOf } from './slop/homes.mjs';
+import { HARD_RE, guarantorKind } from './slop/homes.mjs';
 
 export const FIX_LANE = 'fixall';
 export const fixerDir = state => path.join(state, 'fixer');
@@ -286,8 +286,14 @@ export async function keepFindings(state, items, rows) {
 const readText = f => { try { return fs.readFileSync(f, 'utf8'); } catch { return ''; } };
 export const readRunBrief = r => readText(r?.data?.brief);
 
+// a spawn stamp (5 min): two ticks do not spawn the same command twice before its run is recorded / its check has run -> true = spawn now
+function stampFree(stamp, now) {
+  try { if (now - fs.statSync(stamp).mtimeMs < 5 * 60000) return false; } catch { /* no stamp */ }
+  fs.mkdirSync(path.dirname(stamp), { recursive: true }); fs.writeFileSync(stamp, new Date(now).toISOString()); return true;
+}
 /** the tick (beside the merge queue): a detached `norn fix start DIR-n --queue` for each active fixall directive whose plan has a next
- *  batch and whose findings file exists; a start stamp (5 min) keeps two ticks from spawning twice before the queued run is recorded */
+ *  batch and whose findings file exists; a start stamp (5 min) keeps two ticks from spawning twice before the queued run is recorded.
+ *  H6b: a detached `norn fix keep RUN-n` for each ended proposal / register run whose answer is not checked yet (unkept): its end step */
 // One fixer run per lane + stage (runs.mjs duplicateCheck): while any directive's fixer is queued / running, a start for another one is
 // refused - the tick spawned that doomed start every pass, each leaving an orphan <DIR>-<stamp>.brief.md (solve-shack DIR-11: 6 briefs
 // while DIR-8's RUN-32 waited in the queue). It waits for the lane instead and says so.
@@ -297,11 +303,14 @@ export function tickFix(p, state, { metaCmd, spawnFn, items, now = Date.now() } 
   for (const d of Object.values(items).filter(i => i.kind === 'directive' && i.state === 'active' && i.data?.fixall)) {
     if (!fs.existsSync(findingsFile(state, d.id)) || !fixPlan(d, items, { readBrief: readRunBrief }).next) continue;
     if (holder) { out.push(`fix: ${d.id} waits: fixer ${holder.id} is ${holder.state} (one fixer run at a time)`); continue; }
-    const stamp = path.join(fixerDir(state), `${d.id}.starting`);
-    try { if (now - fs.statSync(stamp).mtimeMs < 5 * 60000) continue; } catch { /* no stamp */ }
-    fs.writeFileSync(stamp, new Date(now).toISOString());
+    if (!stampFree(path.join(fixerDir(state), `${d.id}.starting`), now)) continue;
     const r = spawnFn(process.execPath, [metaCmd, 'fix', 'start', d.id, '--queue', ...(p.file ? ['--project', p.file] : []), '--state', state]);
     out.push(`fix: ${d.id} -> norn fix start (pid ${r?.pid ?? '?'})`);
+  }
+  for (const r of unkept(items)) {
+    if (!stampFree(keepStamp(state, r.id), now)) continue;
+    const x = spawnFn(process.execPath, [metaCmd, 'fix', 'keep', r.id, ...(p.file ? ['--project', p.file] : []), '--state', state]);
+    out.push(`fix: ${r.id} ended -> norn fix keep (pid ${x?.pid ?? '?'})`);
   }
   return out;
 }
@@ -348,17 +357,9 @@ export function verdictText(card, { choice, skip = [], close = null }) {
 // the slop check runs it, a slop rule replayed over the last 50 merges; a draft that fails is no card), and the register draft (the
 // found links filled by code, the rest classed by the run, every quote checked against its file; Apply writes the project's register).
 // Install and Apply write Norn's own files in the project folder (<project folder>/rules/...), never the project's repo. The CLI entry
-// (`norn register draft`) is a later stage; the dashboard calls these.
-/** the guarantor kind of a rule's text, picked by code (homes.mjs namedOf: what it names in backticks) -> command | path | content | slop |
- *  null (it names nothing a check can match: a behaviour, a test brief, never a rule file) */
-export function guarantorKind(text) {
-  const n = namedOf(text), t = String(text ?? '');
-  if (n.commands.length) return 'command';
-  if (n.paths.length && /\b(?:edit|change|touch|modify|write|delete)\b/i.test(t)) return 'path';
-  if (n.code.length && /\b(?:writes?|written|calls?|uses?|scripts?)\b/i.test(t) && !/\b(?:imports?|diff|commit|merge)\b/i.test(t)) return 'content';
-  return n.code.length || n.paths.length ? 'slop' : null;
-}
-const KIND_WORDS = { command: 'a hook rule on a command (on: command)', path: 'a hook rule on the paths a run edits (on: path)', content: 'a hook rule on the text a run writes (on: content)', slop: 'a slop pattern rule (kind: pattern) that holds a merge' };
+// (`norn register draft | propose`, `norn fix keep`) is the launcher below (H6b); the dashboard's cards and switch read the kept files.
+// the kind is homes.mjs guarantorKind's (the one decider: the rule-guarantor finding names the same kind)
+export const KIND_WORDS = { command: 'a hook rule on a command (on: command)', path: 'a hook rule on the paths a run edits (on: path)', content: 'a hook rule on the text a run writes (on: content)', slop: 'a slop pattern rule (kind: pattern) that holds a merge' };
 const omit = (o, k) => Object.fromEntries(Object.entries(o).filter(([x]) => x !== k));
 const firstFault = f => { try { f(); return null; } catch (e) { return e.message; } };
 // the schema as the loader states it: each field of a hook rule taken out of a probe one at a time and the message compileHookRule
@@ -617,4 +618,49 @@ export function applyRegisterDraft(projectDir, d, { dry = false } = {}) {
   fs.mkdirSync(path.dirname(f), { recursive: true }); atomicWrite(f, JSON.stringify(reg, null, 2) + '\n');
   try { loadRegister(projectDir); } catch (e) { if (was === null) fs.rmSync(f, { force: true }); else atomicWrite(f, was); throw new Error(`the draft does not load as a register (${e.message}): nothing written`, { cause: e }); }
   return { added: d.rows.length, prose: n, file: fwd(f) };
+}
+
+// ---------- doc-findings-view H6b: the launcher's library half (the CLI: bin/cmd/quality.mjs, norn register draft | propose and norn fix keep) ----------
+// A proposal or register run is a read-only run on the fixer's queue path (lane fixall, kind audit, one run per stage at a time). Beside its
+// brief a job file says what its end needs (the row, or the draft file and the batch). The run's end is `norn fix keep RUN-n`, which the tick
+// spawns (tickFix) for an ended run whose job is not checked yet: the answer is checked by code there and ONE card kept, or none.
+export const PROPOSE_STAGE = 'guarantor', REGISTER_STAGE = 'register';
+export const jobFile = brief => String(brief).replace(/\.brief\.md$/, '.job.json');
+export const keepStamp = (state, run) => path.join(fixerDir(state), `${run}.keeping`);
+export const answerPrompt = brief => `Read ${fwd(brief)} (your brief: what to propose or class, the lines now and the answer format) and do exactly that. You are READ-ONLY; your FINAL message is the answer.`;
+/** the docs class's pick held to the worker floor (floor.mjs): a Claude pick raised to it; a pick the floor cannot rank (codex, a typed
+ *  executor, fake) runs on claude at the floor, since the brief tells the run it is held to the floor whatever model launched it. No floor: as routed */
+export function floorPick(pick, floor) {
+  if (!floor) return pick;
+  if (pick.executor !== 'claude' || (pick.model && !claudeRank(pick.model))) return { executor: 'claude', ...(floor.model ? { model: floor.model } : {}), ...(floor.effort ? { effort: floor.effort } : {}) };
+  const r = raiseToFloor(pick, floor);
+  return { ...pick, ...(r.model ? { model: r.model } : {}), ...(r.effort ? { effort: r.effort } : {}) };
+}
+/** the ended proposal / register runs whose answer is not checked yet (their job file holds no `checked`) */
+export const unkept = (items, readJob = readJsonS) => Object.values(items).filter(r => r.kind === 'run' && r.end && r.data?.lane === FIX_LANE && [PROPOSE_STAGE, REGISTER_STAGE].includes(r.data.stage)
+  && r.data.brief && (j => !!j && !j.checked)(readJob(jobFile(r.data.brief))));
+/** a register row as the proposal brief takes it: its place now (register.mjs rowLine) and the heading it sits under (a hard-stop section
+ *  makes it a hard stop: Install on is offered by Q1) -> { row, places } */
+export function proposalInput(row, file, text) {
+  const s = rowLine(row, text), heading = row.heading ?? (s ? headingAt(text, s.line) : '');
+  return { row: { ...row, ...(heading ? { heading } : {}) }, places: s ? [{ file, line: s.line }] : [] };
+}
+/** a proposal run's end: its final message checked by code (guarantorAnswer: the schema, the fixture, a slop rule's replay) and kept as
+ *  ONE card when it passes (keepProposal; a failed or not-checkable answer keeps nothing) -> the checked answer */
+export function keepProposalRun(state, job, text, { replay = null } = {}) {
+  const a = guarantorAnswer(text, { row: job.row, replay }); keepProposal(state, a); return a;
+}
+/**
+ * a register run's end: its answer joins the draft's (d.answers[batch]; batch null = a draft with no sentence to class) -> { next: the
+ * batch to start while one is left, kept: null } | { next: null, kept }: every answer checked together (registerAnswer, each quote against
+ * its file NOW: readSource(source, side)) and kept as the ONE draft card (keepRegisterDraft). d is changed in place: the caller saves it.
+ */
+export function keepRegisterRun(state, d, batch, text, { readSource }) {
+  if (batch !== null) d.answers = { ...(d.answers || {}), [batch]: String(text ?? '') };
+  const next = d.draft.batches.findIndex((_, k) => !(k in (d.answers || {})));
+  if (next >= 0) return { next, kept: null };
+  const texts = Object.fromEntries([...d.draft.filled, ...d.draft.items].map(x => [x.source, readSource(x.source, x.side)]));
+  const kept = registerAnswer(Object.values(d.answers || {}).join('\n'), { items: d.draft.items, filled: d.draft.filled, taken: d.draft.taken, texts, known: d.known });
+  keepRegisterDraft(state, kept);
+  return { next: null, kept };
 }

@@ -82,6 +82,7 @@ Plumbing:
   norn sync                        the multi-home sync (status, publish home/<id>, fetch the other homes' copies)
   norn migrate                     bring local/machine.json (or an old meta dir) to the current shape
   norn register follow             the rule register follows a rule sentence that moved to another file
+                                   (draft / propose <row>: a read-only run drafts the register or one row's guarantor, checked into ONE card)
   norn hook                        the Claude Code session hook
   norn scope                       the PreToolUse hook: what a run may touch
   norn eval                        replay check-ins against a copy of a state dir

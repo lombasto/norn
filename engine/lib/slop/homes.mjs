@@ -55,14 +55,18 @@ export function joinBreaks(rules, { refusals = [], checks = [], now = Date.now()
   });
 }
 
-// a guarantor's kind from a rule's words (s.5 rule-guarantor): a path not to change -> hook path; a command -> hook command; a code
-// pattern or a file name -> slop; behaviour -> a test brief
-function proposedKind(r, n) {
-  if (n.commands.length) return 'a hook on the command';
-  if (n.paths.length && /\b(?:edit|change|touch|modify|write|delete)\b/i.test(r.text)) return 'a hook on the path';
-  if (n.code.length || n.paths.length) return 'a slop rule';
-  return 'a test (a lane brief)';
+/** the guarantor kind of a rule's text, picked by code (what it names in backticks) -> command | path | content | slop | null (it names
+ *  nothing a check can match: a behaviour, a test brief, never a rule file). The ONE decider: s.5's rule-guarantor finding and the
+ *  proposal's brief (fixer.mjs guarantorBrief) both read it, so the kind the finding promises is the kind the run is asked for */
+export function guarantorKind(text) {
+  const n = namedOf(text), t = String(text ?? '');
+  if (n.commands.length) return 'command';
+  if (n.paths.length && /\b(?:edit|change|touch|modify|write|delete)\b/i.test(t)) return 'path';
+  if (n.code.length && /\b(?:writes?|written|calls?|uses?|scripts?)\b/i.test(t) && !/\b(?:imports?|diff|commit|merge)\b/i.test(t)) return 'content';
+  return n.code.length || n.paths.length ? 'slop' : null;
 }
+const KIND_SAY = { command: 'a hook on the command', path: 'a hook on the path', content: 'a hook on the text a run writes', slop: 'a slop rule' };
+const proposedKind = r => KIND_SAY[guarantorKind(r.text)] ?? 'a test (a lane brief)';
 const homePlace = (r, note) => placeOf(r.home?.path ?? '', r.home?.line ?? null, null, note);
 // a finding of s.5: its key is its name (home), and the rule it is about rides on it (rule: the Rules row it shows on)
 const rec = (o, home, rule) => ({ ...advisory({ phase: 'P3', check: 'H5', source: SOURCE, ...o, key: home }), home, ...(rule ? { rule } : {}) });
@@ -128,12 +132,12 @@ export function recommend({ rules = [], rows = [], checks = [], folders = {}, ru
       fix: { tier: 'card', action: `name ${f}/CLAUDE.md in the briefs whose Scope is ${f}/`, kind: 'drafts' } }, 'nested-not-delivered'));
   }
   for (const r of rs) {
-    const g = r.register?.guarantor, ids = g?.ids || [], n = named.get(r.id);
+    const g = r.register?.guarantor, ids = g?.ids || [];
     // rule-guarantor: no guarantor on, and it broke / would have / was said twice / is a hard stop
     if (!r.register?.on) {
       const why = [r.breaks > 0 && `broke ${r.breaks} times in ${BREAK_DAYS} days`, r.would > 0 && `a watch would have stopped ${r.would}`, r.repeats >= 2 && `said ${r.repeats} times`, r.hard && 'a hard stop'].filter(Boolean);
       if (why.length) out.push(rec({ severity: 'medium', surface: 'rule', subject: r.id, places: [homePlace(r, 'rule')], why: `${r.id} has no guarantor on and ${why.join(', ')}: "${String(r.text).slice(0, 120)}"`,
-        fix: { tier: 'card', action: `propose ${proposedKind(r, n)} as its guarantor`, kind: 'drafts' } }, 'rule-guarantor', r.id));
+        fix: { tier: 'card', action: `propose ${proposedKind(r)} as its guarantor`, kind: 'drafts' } }, 'rule-guarantor', r.id));
     }
     const ms = ids.map(id => [id, guarantors[id]]);
     if (ids.length && ms.some(([, x]) => !x)) unmeasured.add(r.register?.on ? 'guarantor-noisy' : 'guarantor-ready');
