@@ -465,3 +465,44 @@ test('the browser: after a dashboard restart the open page says it is older and 
     assert.deepEqual(await said(), ['take the cheap model'], 'the refused words were not sent');
   } finally { await pg?.close(); await f.done(); }
 });
+
+// readable-text S2: the renderer's keys stop riding on each answer - GET /api/prose (lanes, homes, repo; no process start, no log read)
+// and POST /api/prose/resolve (a path -> its Docs key or a file of the repo; a GRD id -> the run that raised it), both in routes/inbox.mjs
+test('dashboard: GET /api/prose answers the project\'s lanes, homes and repo with no process start and no log read, inside the other budget', async () => {
+  const f = await fixture({ dash: { speedEvalMs: 0 } });
+  try {
+    await recordAsync(f.pa.state, { kind: 'lane', ev: 'create', by: 'controller', data: { name: 'perf-audit' } });
+    await f.get('/api/prose?project=kestrel');   // warm
+    const x = await f.get('/api/prose?project=kestrel');
+    assert.equal(x.status, 200, JSON.stringify(x.data));
+    assert.deepEqual(Object.keys(x.data).sort(), ['homes', 'lanes', 'repo']);
+    assert.ok(x.data.lanes.includes('perf-audit') && Array.isArray(x.data.homes), JSON.stringify(x.data));
+    assert.equal(x.data.repo, null, 'the fixture repo has no GitHub origin');
+    const { BUDGETS } = await import('../engine/dash/speedwatch.mjs'), b = BUDGETS.routes.other, lim = k => b.now?.[k] ?? b[k];
+    const v = Object.fromEntries((await f.get('/api/speed')).data.budgets.filter(r => r.route === 'other').map(r => [r.budget.slice('other'.length + 1), r]));
+    assert.equal(v.starts.value, 0, 'no process start'); assert.ok(v.log_reads.value <= lim('log_reads'), `${v.log_reads.value} event-log reads`);
+    assert.ok(Buffer.byteLength(JSON.stringify(x.data)) <= lim('kb') * 1024);
+    assert.equal((await f.get('/api/prose?project=nope')).status, 404, 'an unknown project');
+  } finally { await f.done(); }
+});
+
+test('dashboard: POST /api/prose/resolve - a file of the project root is { code }, a doc the Docs reader holds its Docs key, anything else nothing; a GRD id its run', async () => {
+  const f = await fixture();
+  try {
+    fs.mkdirSync(path.join(f.pa.root, 'engine'), { recursive: true }); fs.writeFileSync(path.join(f.pa.root, 'engine', 'ui.mjs'), 'x\n');
+    fs.writeFileSync(path.join(f.root, 'outside.md'), 'x\n');
+    const g = await recordAsync(f.pa.state, { kind: 'guard', ev: 'create', by: 'launcher', data: { run: 'RUN-7', cls: 'tool-spam', why: 'many reads' } });
+    const abs = path.join(f.pa.root, 'engine', 'ui.mjs');
+    const r = await f.post('/api/prose/resolve', { project: 'kestrel', paths: ['engine/ui.mjs', 'engine\\ui.mjs', abs, 'PLAN.md', 'progress.md', 'nope/x.md', '../outside.md', path.join(f.root, 'outside.md'), 'engine'], grd: [g.id, 'GRD-999'] });
+    assert.equal(r.status, 200, JSON.stringify(r.data));
+    assert.deepEqual(r.data.paths['engine/ui.mjs'], { code: 'engine/ui.mjs' });
+    assert.deepEqual(r.data.paths['engine\\ui.mjs'], { code: 'engine/ui.mjs' }, 'a backslash is a separator');
+    assert.deepEqual(r.data.paths[abs], { code: 'engine/ui.mjs' }, 'an absolute path inside the root');
+    assert.match(r.data.paths['PLAN.md']?.doc ?? '', /^doc-/, 'a project doc opens in Docs, as before');
+    assert.deepEqual(r.data.paths['progress.md'], { code: 'progress.md' });
+    for (const p of ['nope/x.md', '../outside.md', path.join(f.root, 'outside.md'), 'engine']) assert.equal(r.data.paths[p], null, `${p}: nothing (missing, outside the root, a folder)`);
+    assert.deepEqual(r.data.grd, { [g.id]: 'RUN-7', 'GRD-999': null });
+    assert.equal((await f.post('/api/prose/resolve', { project: 'kestrel', paths: 'x' })).status, 400, 'paths must be a list');
+    assert.equal((await f.post('/api/prose/resolve', { project: 'kestrel', paths: Array(201).fill('a.md') })).status, 400, 'at most 200 a call');
+  } finally { await f.done(); }
+});

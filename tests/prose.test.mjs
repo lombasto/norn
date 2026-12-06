@@ -3,7 +3,9 @@
 // math symbols - and stays safe (raw HTML escaped, nothing inside code / paths touched, long tokens wrap at 390 px). The Inbox uses it.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { renderProse, pathsIn, shortPath } from '../engine/dash/prose.mjs';
+import fs from 'node:fs';
+import path from 'node:path';
+import { renderProse, pathsIn, shortPath, pathOpen, alarmOpen } from '../engine/dash/prose.mjs';
 import { renderTab } from '../engine/dash/ui.mjs';
 import { record } from '../engine/lib/records.mjs';
 import { fixture } from './helpers/dash-fixture.mjs';
@@ -142,16 +144,16 @@ test('S1 G1: a comparison is one value mark, a power a superscript, x_i untouche
 
 test('S1 G2: a path keeps its line inside the chip as data-line; pathsIn gives the path alone', () => {
   const h = renderProse('windows shard 2/4: tests/dash-latency.test.mjs:82 failed; see ui.mjs:40-44 and `engine/dash/prose.mjs:12`.', B);
-  assert.match(h, /<span class="ppath" data-line="82"><code class="pp" title="tests\/dash-latency.test.mjs:82">tests\/dash-latency.test.mjs:82<\/code><button[^>]*data-copy="tests\/dash-latency.test.mjs:82"/);
-  assert.match(h, /<span class="ppath" data-line="40-44"><code class="pp" title="ui.mjs:40-44">ui.mjs:40-44<\/code>/);
-  assert.match(h, /<span class="ppath" data-line="12"><code class="pp" title="engine\/dash\/prose.mjs:12">…\/dash\/prose.mjs:12<\/code>/);
+  assert.match(h, /<span class="ppath" data-path="tests\/dash-latency.test.mjs" data-project="norn" data-line="82"><code class="pp" title="tests\/dash-latency.test.mjs:82">tests\/dash-latency.test.mjs:82<\/code><button[^>]*data-copy="tests\/dash-latency.test.mjs:82"/);
+  assert.match(h, /<span class="ppath" data-path="ui.mjs" data-project="norn" data-line="40-44"><code class="pp" title="ui.mjs:40-44">ui.mjs:40-44<\/code>/);
+  assert.match(h, /<span class="ppath" data-path="engine\/dash\/prose.mjs" data-project="norn" data-line="12"><code class="pp" title="engine\/dash\/prose.mjs:12">…\/dash\/prose.mjs:12<\/code>/);
   assert.deepEqual(pathsIn('tests/dash-latency.test.mjs:82 and ui.mjs:40-44 and `engine/dash/prose.mjs:12`'), ['tests/dash-latency.test.mjs', 'ui.mjs', 'engine/dash/prose.mjs']);
   assert.match(renderProse('read ui.mjs:40-44', { ...B, docs: { 'ui.mjs': 'k-1' } }), /data-doc="k-1"/, 'the Docs key is of the path without its line');
 });
 
 test('S1 G4-G7: guard and CI ids, lanes of a home, id ranges, a sha after main / head / tip / at / red', () => {
   const g4 = renderProse('GRD-b-239 raised; CI-47602361825 red', B);
-  assert.match(g4, /<span class="rid r-grd" title="norn rec show GRD-b-239">GRD-b-239<\/span>/);
+  assert.match(g4, /<span class="rid r-grd" data-grd="GRD-b-239" data-project="norn" title="norn rec show GRD-b-239">GRD-b-239<\/span>/);
   assert.match(g4, /<a class="rid r-ci" href="https:\/\/github.com\/acme\/norn\/actions\/runs\/47602361825" target="_blank" rel="noopener noreferrer">CI-47602361825<\/a>/);
   assert.match(renderProse('CI-47602361825', { ...B, repo: null }), /<span class="rid r-ci">CI-47602361825<\/span>/);
   const g5 = renderProse('L:b/cache-warm parked; RUN-b-1976 on b/ci-fix; goes to a/outside-kills; c/ci-fix and src/ci-fix stay', B);
@@ -160,7 +162,7 @@ test('S1 G4-G7: guard and CI ids, lanes of a home, id ranges, a sha after main /
   assert.equal((g5.match(/data-rid="L:/g) || []).length, 2, 'an unknown lane or home stays plain');
   const g6 = renderProse('applied Q-b-138..145 and GRD-b-237/238; RUN-b-12/3 is no range', B);
   assert.match(g6, /data-rid="Q-b-138"[^>]*>Q-b-138<\/a>\.\.<a class="rid r-q" href="#" data-rid="Q-b-145" data-project="norn">145<\/a>/);
-  assert.match(g6, /title="norn rec show GRD-b-237">GRD-b-237<\/span>\/<span class="rid r-grd" title="norn rec show GRD-b-238">238<\/span>/);
+  assert.match(g6, /title="norn rec show GRD-b-237">GRD-b-237<\/span>\/<span class="rid r-grd" data-grd="GRD-b-238" data-project="norn" title="norn rec show GRD-b-238">238<\/span>/);
   assert.match(g6, /data-rid="RUN-b-12"[^>]*>RUN-b-12<\/a>\/3 is/, 'a second number below the first is no range');
   const list = renderProse('idle RM-44/45/47/19 here', B);
   assert.deepEqual([...list.matchAll(/data-rid="([^"]+)"[^>]*>([^<]+)</g)].map(m => `${m[1]}=${m[2]}`), ['RM-44=RM-44', 'RM-45=45', 'RM-47=47', 'RM-19=19'], 'a list is a chip per number');
@@ -177,6 +179,47 @@ test('S1 G8 and G11: an agent is a quiet mark that opens nothing; an outcome aft
   const g11 = renderProse('RUN-b-705 DONE; RUN-b-1965 STOPPED 5/6; RUN-b-9 KILLED, RUN-b-8 LOST; RUN-b-7 HANDOFF; HANDOFF carried; DEC-b-1 DONE', B);
   for (const [r, o] of [['705', 'done'], ['1965', 'stopped'], ['9', 'killed'], ['8', 'lost'], ['7', 'handoff']]) assert.match(g11, new RegExp(`data-rid="RUN-b-${r}"[^>]*>RUN-b-${r}</a> <span class="chip ${o}">${o.toUpperCase()}</span>`), r);
   assert.equal((g11.match(/class="chip /g) || []).length, 5, 'an outcome word not after a run chip stays plain');
+});
+
+// readable-text S2: the page asks POST /api/prose/resolve about what a chip names (pages/inbox-acts.mjs proseLinks) and swaps in the opener
+test('S2: an unresolved path or GRD chip names what the page asks about and its project; the openers open the file at its line, the doc, the run', () => {
+  const h = renderProse('see tests/x.test.mjs:82, PLAN.md and GRD-b-239', B);
+  assert.match(h, /<span class="ppath" data-path="tests\/x.test.mjs" data-project="norn" data-line="82"><code class="pp" title="tests\/x.test.mjs:82">tests\/x.test.mjs:82<\/code><button type="button" class="pcopy" data-act="copy-path"/);
+  assert.match(h, /<span class="ppath" data-path="PLAN.md" data-project="norn"><code class="pp"/);
+  assert.match(h, /<span class="rid r-grd" data-grd="GRD-b-239" data-project="norn" title="norn rec show GRD-b-239">GRD-b-239<\/span>/);
+  assert.equal(pathOpen('tests/x.test.mjs:82', { code: 'tests/x.test.mjs' }, 'norn'), '<button type="button" class="pp lnk" data-act="open-file" data-file="tests/x.test.mjs" data-line="82" data-project="norn" title="tests/x.test.mjs:82 - open in Code">tests/x.test.mjs:82</button>');
+  assert.equal(pathOpen('D:/w/repo/engine/dash/ui.mjs', { code: 'engine/dash/ui.mjs' }, 'norn'), '<button type="button" class="pp lnk" data-act="open-file" data-file="engine/dash/ui.mjs" data-project="norn" title="D:/w/repo/engine/dash/ui.mjs - open in Code">…/dash/ui.mjs</button>');
+  assert.equal(pathOpen('PLAN.md:3', { doc: 'doc-0' }, 'norn'), '<button type="button" class="pp lnk" data-act="open-doc" data-doc="doc-0" data-line="3" data-project="norn" title="PLAN.md:3 - open in Docs">PLAN.md:3</button>');
+  assert.equal(pathOpen('x.md', { doc: 'doc-1' }, null), '<button type="button" class="pp lnk" data-act="open-doc" data-doc="doc-1" title="x.md - open in Docs">x.md</button>', 'no project: no data-project');
+  // a path the server already resolved into ctx.docs is drawn with the same opener and is not asked about again (no data-path)
+  const d = renderProse('read ui.mjs:40', { ...B, docs: { 'ui.mjs': 'k-1' } });
+  assert.ok(d.includes(`<span class="ppath" data-line="40">${pathOpen('ui.mjs:40', { doc: 'k-1' }, 'norn')}<button type="button" class="pcopy"`), d);
+  assert.equal(alarmOpen('GRD-b-238', 'RUN-b-7', 'norn', '238'), '<button type="button" class="rid r-grd" data-act="open-alarm" data-run="RUN-b-7" data-project="norn" title="GRD-b-238: open RUN-b-7, where its alarm card is">238</button>');
+  assert.match(alarmOpen('GRD-1', 'RUN-2', null, '<b>'), /^<button type="button" class="rid r-grd" data-act="open-alarm" data-run="RUN-2" title="GRD-1: open RUN-2, where its alarm card is">&lt;b&gt;<\/button>$/, 'the label escaped');
+});
+
+test('the browser, S2: at 390 px a 200-character path that is a file of the project wraps as a button; a tap opens Code at its line as a new entry, Back returns', { skip: skipWhy, timeout: 240000 }, async () => {
+  const f = await fixture();
+  try {
+    const rel = `notes/${'a-long-folder-name-for-the-phone-'.repeat(3)}x/${'and-a-long-file-name-'.repeat(3)}y.md`.slice(0, 200).replace(/-*$/, '') + '.md';
+    fs.mkdirSync(path.dirname(path.join(f.pa.root, rel)), { recursive: true }); fs.writeFileSync(path.join(f.pa.root, rel), 'one\ntwo\nthree\n');
+    const q = `#q-${record(f.pa.state, { kind: 'question', ev: 'create', by: 'controller', data: { title: 'Where is it?', body: `It is in ${rel}:3 now.`, options: [{ key: 'A', text: 'fine' }] } }).id}`;
+    const pg = await openPage([390, 844]);
+    try {
+      await pg.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+      assert.equal(await pg.go(`${f.url}/?project=kestrel&tab=inbox`), 'inbox');
+      const btn = `document.querySelector('${q} .qbody button.pp[data-act=open-file]')`;
+      assert.ok(await pg.until(`!!${btn}`, 60000), 'the chip became a button once the page asked');
+      assert.equal(await pg.ev(`${btn}.dataset.file + ':' + ${btn}.dataset.line`), `${rel}:3`);
+      await pg.ev(`document.querySelector('${q} .pmore')?.click(); true`);
+      assert.equal(await pg.ev('document.documentElement.scrollWidth'), 390, 'the long path wraps: no sideways scroll');
+      await pg.ev(`${btn}.click(); true`);
+      assert.ok(await pg.until(`document.body.dataset.ready === 'code' && new URLSearchParams(location.search).get('file') === ${JSON.stringify(rel)}`, 60000), 'Code at that file');
+      assert.ok(await pg.until(`!document.querySelector('#srcview').hidden && !!document.querySelector('#srcview-body tr.focus#srcl-3')`, 30000), 'the viewer at its line');
+      await pg.ev('history.back(); true');
+      assert.ok(await pg.until(`document.body.dataset.ready === 'inbox' && /tab=inbox/.test(location.search)`, 60000), 'Back returns to the Inbox');
+    } finally { await pg.close(); }
+  } finally { await f.done(); }
 });
 
 test('the Inbox: a Q-4-like body shows chips, a shortened path, a before→after pair; options are cards; 390 px never scrolls sideways', async t => {
