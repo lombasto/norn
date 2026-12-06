@@ -10,7 +10,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { POLICY_DEFAULTS } from './policy.mjs';
 import { isMergeRun } from './checkins.mjs';
-import { loadState, authorOf, REVIEW_STAGE } from './records.mjs';
+import { loadState, authorOf, REVIEW_STAGE, dayOf } from './records.mjs';
 
 const DAY = 864e5;
 const OWNER = ['owner', 'dashboard'];
@@ -98,7 +98,6 @@ export function reviewsOf(items) {
   for (const xs of Object.values(by)) xs.sort((a, b) => Date.parse(a.ts) - Date.parse(b.ts) || a.id.localeCompare(b.id));
   return by;
 }
-const dayOf = t => new Date(t).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
 /** one review in a line: `DEC-b-56 keep 24 Nov` (road show, the notice, the wake) */
 export const reviewWords = r => `${r.id} ${r.verdict} ${dayOf(r.ts)}`;
 // the brief's earlier reviews: each in full as recorded (a reviewer rules on the causes they named, so nothing is shortened)
