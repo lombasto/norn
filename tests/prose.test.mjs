@@ -135,7 +135,7 @@ test('S1 G1: a comparison is one value mark, a power a superscript, x_i untouche
   assert.match(h, /<span class="pv pcmp"><span class="pv">719\u00a0s<\/span><span class="pop">&gt;<\/span><span class="pv">600\u00a0s<\/span><\/span>/);
   assert.match(h, /cost <span class="ppow">n<sup>2<\/sup><\/span> and <span class="ppow">2<sup>10<\/sup><\/span> rows/);
   assert.match(text(h), /x_i stays/);
-  assert.match(renderProse('loop stalled 27x >=1 s', B), /<span class="pv">27×<\/span> <span class="pv">≥1 s<\/span>/, 'a count of times is no side of a comparison (hand check)');
+  assert.match(renderProse('loop stalled 27x >=1 s', B), /<span class="pv">27×<\/span> <span class="pv">≥1\u00a0s<\/span>/, 'a count of times is no side of a comparison (hand check)');
   assert.match(renderProse('the bound is $t <= 2 n^2$ per pass', B), /<code class="pmath">t ≤ 2 n<sup>2<\/sup><\/code>/);
   assert.match(renderProse('ms <= stallSeen, a != b', B), /ms <span class="pop">≤<\/span> stallSeen, a <span class="pop">≠<\/span> b/, 'an operator between words is typeset as before');
 });

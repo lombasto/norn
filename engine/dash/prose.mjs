@@ -141,9 +141,8 @@ const powHtml = s => { const [b, e] = s.split('^'); return `${esc(b)}<sup>${esc(
 const mathHtml = f => f.split(new RegExp(`(!==|===|>=|<=|!=|${POW})`)).map((s, i) => i % 2 ? (s.includes('^') ? powHtml(s) : esc(SYM[s] ?? s)) : esc(s)).join('');
 const GIT_WORD = String.raw`commits?|sha|merged?|merge commit|cherry-picked|reverted|reverts?|landed|pushed|rebased|HEAD|head|tip|main|red|at|git`;
 const IDS = NID('(?:RUN|Q|DEC|DIR|DLV|RM|WVR|MAIL|GRD)');   // RUN-b-1703 too: a home's ids
-const q = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const laneRes = (lanes = [], homes = []) => {
-  const named = [...new Set(lanes.filter(l => /^[A-Za-z0-9][\w.-]*$/.test(String(l))))].sort((a, b) => b.length - a.length), hs = homes.filter(h => /^[a-z][a-z0-9]{0,15}$/.test(String(h)));
+  const q = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), named = [...new Set(lanes.filter(l => /^[A-Za-z0-9][\w.-]*$/.test(String(l))))].sort((a, b) => b.length - a.length), hs = homes.filter(h => /^[a-z][a-z0-9]{0,15}$/.test(String(h)));
   const odd = named.filter(l => /[-_.\d]/.test(l)), plain = named.filter(l => !/[-_.\d]/.test(l)), hq = hs.map(q).join('|');
   return { odd: odd.length ? `(?<![\\w.:/\\\\-])(?:${odd.map(q).join('|')})(?![\\w-]|\\.\\w)` : null, plain: plain.length ? `(?<=\\blanes? )(?:${plain.map(q).join('|')})\\b` : null,
     home: hs.length && named.length ? `(?<![\\w.:/\\\\-])(?<hh>${hq})\\/(?<hn>[A-Za-z0-9][\\w.-]*[A-Za-z0-9])(?![\\w/\\\\-]|\\.\\w)` : null,   // b/ci-fix: home b's lane ci-fix, when ci-fix is known (re.lanes:
@@ -186,18 +185,25 @@ function inline(text, ctx, re) {
   for (const m of text.matchAll(re)) {
     const g = m.groups;
     out += esc(text.slice(i, m.index)); i = m.index + m[0].length;
-    out += g.isep ? idRange(g, ctx)
-      : g.id ? idChip(g.id, ctx) + (!g.out ? '' : g.id.startsWith('RUN-') ? ` <span class="chip ${g.out.toLowerCase()}">${g.out}</span>` : esc(g.osp + g.out))
-      : g.ci ? ciChip(g.cin, g.ci, ctx) : g.lane ? idChip(g.lane, ctx) : g.pr ? prChip(g.prn, g.pr, ctx) : g.sha ? esc(g.gw) + shaChip(g.sha, ctx)
-      : g.a ? `<span class="pba" title="before → after">${val(g.a)}<span class="parr">→</span>${val(g.b)}</span>`
-      : g.ca ? `<span class="pv pcmp">${val(g.ca)}${opHtml(g.cop)}${val(g.cb)}</span>`
-      : g.range ? val(g.range.replace(/\s?[-–]\s?/, '–'), 'pv prange') : g.pw ? `<span class="ppow">${powHtml(g.pw)}</span>` : g.v ? val(g.v)
-      : g.hl ? (re.lanes.has(g.hn) ? idChip(`L:${g.hh}/${g.hn}`, ctx, g.hl, `lane ${g.hn} of home ${g.hh}`) : esc(g.hl))
-      : g.bl || g.pl ? idChip(`L:${g.bl || g.pl}`, ctx, g.bl || g.pl)
-      : g.who ? `<span class="pwho" title="${esc(g.wr ? `the ${g.wr} role${g.wh ? ` of home ${g.wh}` : ''}` : `home ${g.wh2}`)}">${esc(g.who)}</span>`
-      : g.times ? '<span class="pop">×</span>' : g.op ? opHtml(g.op) : g.warr ? '<span class="parr">→</span>' : esc(m[0]);
+    out += refHtml(g, ctx, re) ?? valueHtml(g) ?? esc(m[0]);
   }
   return out + esc(text.slice(i));
+}
+// a match that names something (a record, a lane, a PR, a commit, an agent) -> its chip or mark; null for a value
+function refHtml(g, ctx, re) {
+  if (g.isep) return idRange(g, ctx);
+  if (g.id) return idChip(g.id, ctx) + (!g.out ? '' : g.id.startsWith('RUN-') ? ` <span class="chip ${g.out.toLowerCase()}">${g.out}</span>` : esc(g.osp + g.out));
+  if (g.hl) return re.lanes.has(g.hn) ? idChip(`L:${g.hh}/${g.hn}`, ctx, g.hl, `lane ${g.hn} of home ${g.hh}`) : esc(g.hl);
+  if (g.who) return `<span class="pwho" title="${esc(g.wr ? `the ${g.wr} role${g.wh ? ` of home ${g.wh}` : ''}` : `home ${g.wh2}`)}">${esc(g.who)}</span>`;
+  return g.ci ? ciChip(g.cin, g.ci, ctx) : g.lane ? idChip(g.lane, ctx) : g.pr ? prChip(g.prn, g.pr, ctx) : g.sha ? esc(g.gw) + shaChip(g.sha, ctx)
+    : g.bl || g.pl ? idChip(`L:${g.bl || g.pl}`, ctx, g.bl || g.pl) : null;
+}
+// a match that is a value, a pair, a comparison, a power or an operator -> its mark
+function valueHtml(g) {
+  return g.a ? `<span class="pba" title="before → after">${val(g.a)}<span class="parr">→</span>${val(g.b)}</span>`
+    : g.ca ? `<span class="pv pcmp">${val(g.ca)}${opHtml(g.cop)}${val(g.cb)}</span>`
+    : g.range ? val(g.range.replace(/\s?[-–]\s?/, '–'), 'pv prange') : g.pw ? `<span class="ppow">${powHtml(g.pw)}</span>` : g.v ? val(g.v)
+    : g.times ? '<span class="pop">×</span>' : g.op ? opHtml(g.op) : g.warr ? '<span class="parr">→</span>' : null;
 }
 // Q-b-138..145, GRD-b-237/238, DLV-1/2/3: a chip per number, each the first's prefix + its number. A second number not above the first
 // makes no range ("RUN-b-12/3" may be a count); past it a list may go back (the records write "RM-44/45/47/19")
