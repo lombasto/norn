@@ -306,7 +306,8 @@ test('F4 + F5 at the CLI: a broken tool is a BLOCK "could not run" (exit 1); a -
   assert.equal(r.status, 1, r.stdout + r.stderr);
   assert.match(r.stdout, /^BLOCK LJ `\*` could not run: /m);
   assert.match(r.stdout, /^BLOCK LS `\*` could not run: /m);
-  assert.match(r.stdout, /; could not run: K11A K19 K2 K21 LJ LS T3 T4 T5 /);
+  assert.match(r.stdout, /; could not run: G1 K11A K19 K2 K21 LJ LS T3 T4 T5 /);
+  assert.doesNotMatch(r.stdout, /^BLOCK G1 /m, 'G1 is WARN: its could-not-run is a WARN, never a BLOCK');
   assert.deepEqual(slopChecks(state), [], 'a --diff check is not stored: it opens no door');
   r = slopCli(repo, env, '--ci', '--state', state);
   assert.equal(r.status, 1, r.stdout + r.stderr);
