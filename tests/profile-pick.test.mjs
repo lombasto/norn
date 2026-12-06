@@ -36,7 +36,7 @@ test('a profile saved from Settings is recorded as the caps profile decision; th
     const r = await f.post('/api/settings', { project: 'kestrel', version: g.version, changes: heavy(g), profile: { name: 'heavy', cost: 'balanced' } });
     assert.equal(r.status, 200, JSON.stringify(r.data));
     const recs = (await f.get('/api/records?project=kestrel&kind=decision')).data;
-    const d = recs.decisions.find(x => /caps profile$/.test(x.data.question));
+    const row = recs.decisions.find(x => /caps profile$/.test(x.title)), d = row && (await f.get(`/api/record?project=kestrel&id=${row.id}`)).data.record;   // the row's title; the drawer's GET has the data
     assert.ok(d, 'a caps profile decision');
     assert.equal(d.by, 'dashboard'); assert.equal(d.data.profile, 'heavy'); assert.equal(d.data.cost, 'balanced');
     assert.match(d.data.choice, /Heavy \(overnight\)/);
@@ -102,7 +102,7 @@ test('Review changes lists each change in plain words and flags a recorded rulin
   const f = await fx();
   try {
     record(f.pa.state, { kind: 'directive', ev: 'create', by: 'owner', data: { text: 'keep max_codex at 2 while the Codex plan is small', via: 'chat' } });
-    const dir = Object.values(JSON.parse(JSON.stringify((await f.get('/api/records?project=kestrel&kind=directive')).data.directives))).find(x => /max_codex/.test(x.data.text));
+    const dir = Object.values(JSON.parse(JSON.stringify((await f.get('/api/records?project=kestrel&kind=directive')).data.directives))).find(x => /max_codex/.test(x.title));
     const g = (await f.get('/api/settings?project=kestrel')).data;
     const r = await f.post('/api/settings/review', { project: 'kestrel', version: g.version,
       changes: { max_codex: 4, max_astra: 1, 'policy.fallbacks.claude_over_guard': 'codex-astra', max_claude_workers: 1 } });

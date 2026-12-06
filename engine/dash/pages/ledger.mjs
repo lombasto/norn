@@ -1,8 +1,8 @@
 // The Records and Ledger pages (UI redesign 2026-11-20). Records: the directives and decisions in one table each, toggled by the
-// filter-chip row (Directives / Decisions) and filtered by state, age and lane; each row shows how much the record matters now (its
-// weight, lib/recordweight.mjs: cited where, edits, conflicts, how long it stood, recorded violations) and opens its drawer (the
-// runs, lanes and records that cite it, its history, Revoke / Overrule). Ledger: the project's ledger lines, newest first, a chip
-// per kind, with the Homes / Claims blocks of a synced project. Every text goes through the one prose renderer (prose.mjs).
+// filter-chip row (Directives / Decisions) and filtered by state, age and lane; each row (GET /api/records: the title, the weight's
+// counts) shows how much the record matters now (lib/recordweight.mjs: cited where, edits, conflicts, how long it stood, recorded
+// violations) and opens its drawer (GET /api/record: the record whole, the runs, lanes and records that cite it, its history,
+// Revoke / Overrule). Ledger: the project's ledger lines, newest first, a chip per kind, with the Homes / Claims blocks of a synced project. Every text goes through the one prose renderer (prose.mjs).
 import { renderProse, idChip, proseLine, pageProse } from '../prose.mjs';
 import { parseLedger, recordMarkdown, LEDGER_KINDS } from '../ledger.mjs';
 import { esc, int, plural, chip, homeChip, pendingChips, fmtTime, filterChips } from '../cells.mjs';
@@ -28,12 +28,12 @@ const days = n => (n === null || n === undefined ? '-' : `${int(n)} d`);
 /** a record's text as markdown: a directive's text; a decision's question, its choice (bold label) and its why */
 export const recMarkdown = r => (r.kind === 'directive' ? recordMarkdown(r.data.text)
   : [recordMarkdown(r.data.question), r.data.choice ? `**choice** ${recordMarkdown(r.data.choice)}` : '', r.data.why ? `**why** ${recordMarkdown(r.data.why)}` : ''].filter(Boolean).join('\n\n'));
-// the weight in one line: cited n, edits, conflicts, how long it stood, violations (recorded only)
+// the weight in one line from a row's counts (routes/records.mjs: a zero is left out): cited n, edits, conflicts, how long it stood, violations (recorded only)
 function weightCell(w) {
   if (!w) return '<span class="mute">-</span>';
-  const bits = [`cited <b>${int(w.cited.total)}</b>`, w.edits ? plural(w.edits, 'edit') : '', w.supersedes.length ? `supersedes ${int(w.supersedes.length)}` : '',
-    w.conflicts.length ? chip('warn', plural(w.conflicts.length, 'conflict')) : '', `stood ${days(w.stood_days)}`,
-    w.violations.length ? chip('bad', `${plural(w.violations.length, 'violation')} recorded`) : ''].filter(Boolean);
+  const bits = [`cited <b>${int(w.cited ?? 0)}</b>`, w.edits ? plural(w.edits, 'edit') : '', w.supersedes ? `supersedes ${int(w.supersedes)}` : '',
+    w.conflicts ? chip('warn', plural(w.conflicts, 'conflict')) : '', `stood ${days(w.stood_days)}`,
+    w.violations ? chip('bad', `${plural(w.violations, 'violation')} recorded`) : ''].filter(Boolean);
   return `<span class="rweight small">${bits.join(' · ')}</span>`;
 }
 // ui-pass S6: each button states its effect before the click
@@ -43,7 +43,7 @@ const states = r => `${chip(r.state)}${r.data.fyi ? ' ' + chip('needs', 'FYI') :
 function row(r, d, ctx) {
   const by = r.kind === 'directive' ? r.data.via ?? r.by : r.by;
   return `<tr id="rec-${esc(r.id)}" data-state="${esc(r.state)}"><td class="id rnw"><button class="lnk" data-act="rec-open" data-id="${esc(r.id)}" title="Open ${esc(r.id)}: who cites it, its history">${esc(r.id)}</button></td>
-    <td>${states(r)}</td><td class="rt">${renderProse(recMarkdown(r), proseCx(d, ctx, `rec:${r.id}`))}${laneOf(r) ? `<div class="small mute">lane ${esc(laneOf(r))}</div>` : ''}</td>
+    <td>${states(r)}</td><td class="rt">${renderProse(recordMarkdown(r.title), proseCx(d, ctx))}${laneOf(r) ? `<div class="small mute">lane ${esc(laneOf(r))}</div>` : ''}</td>
     <td>${weightCell(r.weight)}</td><td class="small mute rnw">${fmtTime(r.created, ctx.now)} · ${esc(by ?? '-')}</td><td>${recAct(r, d.project)}</td></tr>`;
 }
 function table(kind, rs, d, ctx) {
@@ -66,10 +66,10 @@ export function records(d, ctx) {
   const lane = lanes.length ? `<details class="rlane"><summary class="small">lane: <b>${esc(v.lane || 'all')}</b></summary>${filterChips('Lane', [{ act: 'rec-lane', data: { show: '' }, text: 'all', on: !v.lane },
     ...lanes.map(l => ({ act: 'rec-lane', data: { show: l }, text: l, n: n('lane', r => laneOf(r) === l), on: v.lane === l }))])}</details>` : '';
   const sort = filterChips('Order', [{ act: 'rec-sort', data: { show: 'new' }, text: 'newest', on: v.sort !== 'cited' }, { act: 'rec-sort', data: { show: 'cited' }, text: 'most cited', on: v.sort === 'cited' }]);
-  const order = rs => (v.sort === 'cited' ? [...rs].sort((a, b) => (b.weight?.cited.total ?? 0) - (a.weight?.cited.total ?? 0)) : rs);
+  const order = rs => (v.sort === 'cited' ? [...rs].sort((a, b) => (b.weight?.cited ?? 0) - (a.weight?.cited ?? 0)) : rs);
   const shown = k => order((k === 'directive' ? d.directives : d.decisions).filter(r => pass(r)));
   return `<div class="phead pagehead" id="records-head"><h2 class="ptitle">Records</h2>${kinds}<span class="spacer"></span><button class="strong" data-act="directive" data-project="${esc(d.project)}">Add directive</button>${HELP}</div>
-   <div class="filters rfilters"><input type="search" data-filter="records" placeholder="search id, lane, text" aria-label="Search the records">${st}${age}${lane}${sort}</div>
+   <div class="filters rfilters"><input type="search" data-filter="records" placeholder="search id, lane, title" aria-label="Search the records">${st}${age}${lane}${sort}</div>
    ${REC_KINDS.filter(([k]) => v.kinds.has(k)).map(([k]) => table(k, shown(k), d, ctx)).join('') || '<p class="mute">Pick Directives or Decisions above.</p>'}`;
 }
 
