@@ -104,6 +104,25 @@ function topOf(f) {
     state: f.state, outcome: f.outcome, usd: f.usd, pct: f.pct, cache_read: t.cache_read, output: t.output, thinking: t.thinking, turns: f.turns, ctx_mean: ctx, turn1: f.turn1,
     why: `${f.turns ?? '?'} turns x ~${M(ctx)} context${f.turn1 ? ` (turn 1 ${M(f.turn1)})` : ''}, output ${M(t.output)}${t.thinking ? ` (thinking ${M(t.thinking)})` : ''}` };
 }
+// --sources: one Claude run's context producers (per lane) and the files it read (per project file) added into prod / files
+function addSources(r, p, o, cache, prod, files) {
+  const d = r.data || {}, f = runTranscript(r, { projectsDir: o.projectsDir }), t = f ? transcriptTrace(f, cache) : null;
+  if (!t) return;
+  const s = contextSources(t), lane = d.lane ?? '-';
+  for (const y of s.sources) {
+    const k = lane + '|' + y.key;
+    const z = prod.get(k) || { lane, key: y.key, cls: y.cls, tokens: 0, reread: 0, runs: 0 };
+    z.tokens += y.tokens; z.reread += y.reread; z.runs++; prod.set(k, z);
+  }
+  const mine = new Set();   // one run counts once per project file, however many spellings of its path it read
+  for (const y of fileReads(t)) {
+    const file = projectFile(y.file, d.worktree), k = p.project + '|' + file.toLowerCase();
+    const z = files.get(k) || { project: p.project, file, runs: 0, reads: 0, whole: 0, tokens: 0, reread: 0 };
+    if (!mine.has(k)) { mine.add(k); z.runs++; }
+    z.reads += y.reads; z.whole += y.whole; z.tokens += y.tokens; z.reread += y.reread; files.set(k, z);
+  }
+  if (o.lean) cache.delete('\u0000standing:' + f);   // a full-week scan: keep the memory flat
+}
 const byPlan = (a, b) => (b.pct ?? -1) - (a.pct ?? -1) || b.usd - a.usd;
 
 /**
@@ -128,26 +147,9 @@ export function usageWeek(parts, o = {}) {
     for (const d of p.dlvs || []) if (d.merged_at) for (const id of d.runs || []) merged.set(id, d.id);
     const x = { p, ro, so: { projectsDir: o.projectsDir, codexDir: o.codexDir, cache, memo: smemo, project: p }, merged, cat, perPct, cache };
     for (const r of runs) {
-      const fact = factOf(r, x), d = r.data || {};
+      const fact = factOf(r, x);
       facts.push(fact);
-      if (o.sources && fact.account === 'claude') {
-        const f = runTranscript(r, { projectsDir: o.projectsDir }), t = f ? transcriptTrace(f, cache) : null;
-        if (!t) continue;
-        const s = contextSources(t), lane = d.lane ?? '-';
-        for (const y of s.sources) {
-          const k = lane + '|' + y.key;
-          const z = prod.get(k) || { lane, key: y.key, cls: y.cls, tokens: 0, reread: 0, runs: 0 };
-          z.tokens += y.tokens; z.reread += y.reread; z.runs++; prod.set(k, z);
-        }
-        const mine = new Set();   // one run counts once per project file, however many spellings of its path it read
-        for (const y of fileReads(t)) {
-          const file = projectFile(y.file, d.worktree), k = p.project + '|' + file.toLowerCase();
-          const z = files.get(k) || { project: p.project, file, runs: 0, reads: 0, whole: 0, tokens: 0, reread: 0 };
-          if (!mine.has(k)) { mine.add(k); z.runs++; }
-          z.reads += y.reads; z.whole += y.whole; z.tokens += y.tokens; z.reread += y.reread; files.set(k, z);
-        }
-        if (o.lean) cache.delete('\u0000standing:' + f);   // a full-week scan: keep the memory flat
-      }
+      if (o.sources && fact.account === 'claude') addSources(r, p, o, cache, prod, files);
     }
   }
   const out = cellSum(facts, f => ({ project: f.project, lane: f.lane, stage: f.stage })).map(({ key, families, effort_differs: _e, ...x }) => ({ ...key, ...x, pct_approx: true,
@@ -201,6 +203,7 @@ const laneLines = u => ['lane          stage    model       runs  input  cache-w
   ...u.rows.map(r => { const t = r.tokens; return `${r.lane.padEnd(13)} ${r.stage.padEnd(8)} ${r.model.padEnd(11)} ${String(r.runs).padStart(4)}  ${M(t.input).padStart(5)}  ${M(t.cache_create).padStart(7)}  ${M(t.cache_read).padStart(7)}  ${M(t.output).padStart(6)}  ${pc(r.pct).padEnd(8)}  `
     + `${dsh(r.outcomes).padEnd(14)}  ${String(r.merged).padStart(6)}  ${r.per_merged ? `${M(r.per_merged.cache_read)} / ${M(r.per_merged.output)}` : '-'}`
     + `${r.other_tokens ? `  (+${M(r.other_tokens)} other-plan tokens)` : ''}`; })];
+const topLine = t => `- ${t.id} ${t.lane} ${t.stage} ${keyWords(t.key)}${t.effort_ran ? ` (ran ${t.effort_ran})` : ''} ${t.outcome ?? t.state}: ${pc(t.pct)} plan, ${M(t.cache_read)} cache reads - ${t.why}`;
 /** text for `norn usage`; o.by: lane (the lane / stage table, default) | model (the runKey table and the cross) */
 export function formatUsageWeek(u, { by = 'lane' } = {}) {
   const L = [`Where the tokens went: ${u.window === 'week' ? 'this plan week' : 'last 7 days'} since ${u.since.slice(0, 16)}Z (${u.days} d) - ${u.totals.runs} runs, ~plan ${pc(u.totals.pct)}, ${u.totals.merged} merged`];
@@ -208,7 +211,7 @@ export function formatUsageWeek(u, { by = 'lane' } = {}) {
   L.push(`  ${u.counts.text}`);
   L.push(...(by === 'model' ? keyLines(u) : laneLines(u)));
   L.push('', 'Top 5 spenders:');
-  for (const t of u.top) L.push(`- ${t.id} ${t.lane} ${t.stage} ${keyWords(t.key)}${t.effort_ran ? ` (ran ${t.effort_ran})` : ''} ${t.outcome ?? t.state}: ${pc(t.pct)} plan, ${M(t.cache_read)} cache reads - ${t.why}`);
+  L.push(...u.top.map(topLine));
   if (u.producers) {
     L.push('', 'Context producers (cache reads each causes; norn guard sources RUN-n for one run):');
     for (const z of u.producers.ranked.slice(0, 10)) L.push(`- ${z.key.replace(/^tool:/, 'tool ')}: ~${M(z.tokens)} tokens written -> ${M(z.reread)} cache reads (${pc(z.share === null ? null : z.share * 100)} of the window's), ${z.runs} runs`);
