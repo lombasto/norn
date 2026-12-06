@@ -82,12 +82,9 @@ let jgExe, rsOf = () => null;
 export function useRunHelper(of) { rsOf = of; }
 /** the `run` helper of a bounded child: norn-jobguard when its content-named file exists (built: setup, run start, Done check),
  * else the C# helper - compiled when missing, or (compile false: never block the event loop) only if already cached - else '' */
-// rs is asked only on Windows: rsOf is rustbin's binOf, whose first call hashes engine/jobguard-rs and stats the repo's .git with sync
-// reads. As a default parameter it ran on every OS before the platform test (CI-47680823826: a boundedAsync of the dash's sync loop
-// put those reads inside a GET on ubuntu, where the helper is never used)
 export function runExe({ platform = process.platform, rs, compile = true } = {}) {
   if (platform !== 'win32') return '';
-  rs ??= rsOf();
+  if (rs === undefined) rs = rsOf();   // only here: naming the binary hashes its sources (sync reads), never needed off Windows
   if (rs && fs.existsSync(rs)) return rs;
   return compile ? (jgExe ??= jobguardExe() || '') : (jgExe || jobguardCached() || '');
 }

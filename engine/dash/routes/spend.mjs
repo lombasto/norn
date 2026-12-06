@@ -175,7 +175,7 @@ export default cx => {
         return { ...r, settings: saved };
       },
     },
-    sig: () => acct.sig ?? '-',   // the account entries' content hash: a landed refresh that changed them is the stream's `derived` event
+    sig: () => ({ account: acct.sig ?? '-' }),   // the account entries' content hash: a landed refresh that changed them is the stream's `derived` part account
     // usage-speed S1: the boot's ask, once per project, and the API-billing spend its page shows (a key's first ask waits for its sum)
     refresh: p => { if (asked.has(p.name)) return; asked.add(p.name); cx.pollStore(p).then(() => stAsync(p)).then(() => usagePart(p, DEF_DAYS)).then(() => apiOn([p]) && spendOf(p)).catch(() => { /* the page's first ask sums it again */ }); },   // the fold of the polled store, read as a
     // request reads it (stAsync: into the refresher's snapshot; loadState there read home.json and the logs sync, inside a page's GET), and

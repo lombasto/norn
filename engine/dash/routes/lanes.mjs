@@ -305,7 +305,7 @@ export default cx => {
     },
     // the core's GET snapshot (primeFor) asks it: the deliverables cache, the PR fix cache, the lane rules and paths, the branch scan, the overlap, the briefs folder
     prime: p => prime({ files: [path.join(p.state, AUTO_FILE), ...fixFiles(p.state), laneRulesFile(p.state), lanePathsFile(p.state), branchesFile(p.state), overlapFile(p.state)], stats: [briefsDirOf(p)] }),
-    sig: p => [dlv.get(p.name)?.sig ?? '-', plans.get(p.name)?.hash ?? '-'].join('|'),   // the deliverables' and the plan's content hashes: the stream's `derived` event
+    sig: p => ({ dlv: dlv.get(p.name)?.sig ?? '-', plan: plans.get(p.name)?.hash ?? '-' }),   // the deliverables' and the plan's content hashes: the stream's `derived` parts dlv, plan
     share: { worldOf, rowsOf, withDriver, primeBriefs, progressOf, cardOf, stopSaid, laneCounts, briefsDirOf, backlogOf, deliverablesOf, refreshDlv, plans, refreshPlan },
   };
 };

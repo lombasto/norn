@@ -131,20 +131,28 @@ test('stream: "all" watches every project; unknown project 404; the page no long
   } finally { c.close(); await f.done(); }
 });
 
-test('stream: a change the tabs show that is not a record (ledger, the account usage reading) arrives as one coalesced derived event', async () => {
+// dash-speed S11a (RM-b-82): the event names the parts that changed since the last one sent, so a tab refetches only for what it reads
+test('stream: a change the tabs show that is not a record (ledger, the account usage reading) arrives as one coalesced derived event naming its parts', async () => {
   const f = await fixture({ dash: DASH });
   await booted(f);
   const c = sse(`${f.url}/api/stream?project=kestrel`);
   try {
     await c.wait(x => x.events.some(e => e.event === 'hello'));
     await settle(250);
-    assert.equal(c.events.filter(e => e.event === 'derived').length, 0, 'nothing changed -> no derived event');
-    fs.appendFileSync(f.pa.ledger, 'p31\n'); fs.appendFileSync(readingFile(path.dirname(f.pa.state)), '\n');
-    await c.wait(x => x.events.some(e => e.event === 'derived'));
+    const ds = () => c.events.filter(e => e.event === 'derived').map(e => e.json);
+    assert.equal(ds().length, 0, 'nothing changed -> no derived event');
+    fs.appendFileSync(f.pa.ledger, 'p30\n');
+    await c.wait(() => ds().length === 1);
+    assert.deepEqual(ds()[0].parts, ['ledger'], 'a ledger append is the ledger part alone');
+    assert.equal(ds()[0].project, 'kestrel'); assert.ok(Date.parse(ds()[0].ts));
+    fs.appendFileSync(f.pa.ledger, 'p31\n'); fs.appendFileSync(readingFile(path.dirname(f.pa.state)), '\n');   // inside the window the first took
+    await c.wait(() => ds().length === 2);
     await settle(250);
-    assert.equal(c.events.filter(e => e.event === 'derived').length, 1, 'two file changes in one window -> one event');
+    assert.equal(ds().length, 2, 'two file changes in one window -> one event');
+    assert.deepEqual(ds()[1].parts.sort(), ['ledger', 'reading'], 'it names both');
     fs.writeFileSync(path.join(f.pa.state, 'branches.json'), '{}');   // a branch scan landing (Scan now / the tick) repaints the Branches view
-    await c.wait(x => x.events.filter(e => e.event === 'derived').length === 2);
+    await c.wait(() => ds().length === 3);
+    assert.deepEqual(ds()[2].parts, ['branches']);
   } finally { c.close(); await f.done(); }
 });
 
@@ -168,13 +176,13 @@ test('stream (META-ROADMAP S2): a roadmap append arrives as a rec event (file ro
 
 test('stream (DEC-341): an urgent() sig change goes out at once, outside the pulse window an earlier derived took; one event per change', async () => {
   const { createStreams } = await import('../engine/dash/stream.mjs');
-  const dir = fs.mkdtempSync(path.join(process.env.TEMP || process.env.TMPDIR || '/tmp', 'norn-urgent-'));
+  const dir = mkTmp('norn-urgent-');
   const s = createStreams({ pollMs: 20, pulseMs: 60000, lingerMs: 50 });
-  const out = [];
-  const res = { destroyed: false, writeHead() {}, on() {}, end() {}, write(t) { const m = /event: (\w+)/.exec(t); if (m) out.push(m[1]); return true; } };
+  const out = [], parts = [];
+  const res = { destroyed: false, writeHead() {}, on() {}, end() {}, write(t) { const m = /event: (\w+)/.exec(t); if (m) out.push(m[1]); if (m?.[1] === 'derived') parts.push(JSON.parse(/data: (.*)/.exec(t)[1]).parts); return true; } };
   let sig = 'a', urgent = 'u0';
   try {
-    assert.equal(await s.join('k', [{ project: 'p', files: {}, flags: () => ({}), hbDir: path.join(dir, 'hb'), sig: () => sig, urgent: () => urgent }], res), true);
+    assert.equal(await s.join('k', [{ project: 'p', files: {}, flags: () => ({}), hbDir: path.join(dir, 'hb'), sig: () => ({ dlv: sig, plan: 'p' }), urgent: () => ({ ins: urgent }) }], res), true);
     const n = () => out.filter(e => e === 'derived').length;
     const until = async (pred, ms) => { const t = performance.now(); while (!pred()) { if (performance.now() - t > ms) return false; await settle(10); } return true; };
     sig = 'b';   // an early cache landing takes the (60 s) window
@@ -188,6 +196,7 @@ test('stream (DEC-341): an urgent() sig change goes out at once, outside the pul
     assert.ok(performance.now() - t0 < 1000);
     await settle(150);
     assert.equal(n(), 2, 'one event per urgent change; the pending ordinary change rode on it');
+    assert.deepEqual(parts, [['dlv'], ['dlv', 'ins']], 'each event names its changed parts (dash-speed S11a), never the unchanged plan');
   } finally { s.close(); fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -236,7 +245,7 @@ test('stream: a poll whose client was ended during its awaits (the dashboard clo
   const { createStreams } = await import('../engine/dash/stream.mjs');
   const dir = mkTmp('norn-ended-'), s = createStreams({ pollMs: 10, pulseMs: 60000, lingerMs: 50 }), errs = [];
   let urgent = 'u0', gate = null, held = null, joined;
-  const src = [{ project: 'p', files: {}, flags: () => ({}), hbDir: path.join(dir, 'hb'), urgent: async () => { if (gate) { const g = gate; gate = null; held(); await g; } return urgent; } }];
+  const src = [{ project: 'p', files: {}, flags: () => ({}), hbDir: path.join(dir, 'hb'), urgent: async () => { if (gate) { const g = gate; gate = null; held(); await g; } return { ins: urgent }; } }];
   const server = http.createServer((req, res) => { res.on('error', e => errs.push(e)); joined = s.join('k', src, res); });
   await new Promise(r => server.listen(0, '127.0.0.1', r));
   let req;
