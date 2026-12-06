@@ -2,10 +2,11 @@
 // must not (a "fallback" in its ordinary sense, a label that is the id in other words); the fixture run through slopCheck is in slop.test.mjs.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { loadRules, shimFindings, matchAny } from '../engine/lib/slop/check.mjs';
+import { loadRules, shimFindings, patterns, matchAny } from '../engine/lib/slop/check.mjs';
 
-const K16 = loadRules().find(r => r.id === 'K16');
+const rule = id => loadRules().find(r => r.id === id), K16 = rule('K16');
 const hits = (text, file = 'engine/lib/x.mjs') => shimFindings(K16, text, file);
+const said = (id, text, file = 'engine/lib/x.mjs') => patterns(rule(id), text, file, {});
 
 test('K16 is a BLOCK rule of kind shim whose every finding names the fix', () => {
   assert.equal(K16.level, 'BLOCK'); assert.equal(K16.kind, 'shim');
@@ -77,6 +78,18 @@ test('K16: one finding per line even when several patterns match it; a page list
   const f = hits("const x = 1;\nexport const GUARD_SUBS = [['fix', 'To fix'],\n  ['types', 'Per type'],\n  ['growing', 'By age']];\nconst y = [['a', 'Zed']];\n");
   assert.deepEqual(f.map(x => x.line), [4]);
   assert.match(f[0].msg, /'By age'.*'growing'/);
+});
+
+// no-shim S2 (RM-38): words the history flagged only on honest text go (a mail that says keep working, rows folded into one, a run-time
+// fallback); the worded shims stay held, and a dead reader kept until a test drops its case is a deferral with no record
+test('S2: K16 and K11 stay quiet on honest text and still hold the worded shims; K22 holds a reader kept until a test drops its case', () => {
+  assert.deepEqual(hits("export const MAIL = 'Keep working - this mail is the rule, not a stop';\n"), []);
+  assert.equal(hits('// the engine-root variable; they keep resolving\n').length, 1);
+  for (const line of ['// check-ins fold into one row', '// fall back to d.log before final exists']) assert.deepEqual(said('K11', line + '\n'), [], `K11 must not fire: ${line}`);
+  for (const line of ['// the old name keeps resolving', "const MSG = 'the --tab flag is still accepted';", '// kept for old links']) assert.ok(said('K11', line + '\n').length > 0, `K11 must fire: ${line}`);
+  assert.equal(said('K22', '// it stays until tests/x.test.mjs drops its case\n').length, 1);
+  assert.equal(said('K22', '// fedCacheR stays until tests/status.test.mjs drops its fed-cache case\n').length, 1);
+  assert.deepEqual(said('K22', '// the lock stays until the run ends\n'), [], 'a run-time "stays until" is no deferral');
 });
 
 test('K16 skips tests, vendored and minified code (fixture text there is not a shim)', () => {

@@ -97,3 +97,49 @@ test('every module index.html imports by an absolute path is served (a module of
   const f = await fixture();
   try { for (const m of mods) assert.equal((await fetch(f.url + m)).status, 200, m); } finally { await f.done(); }
 });
+
+// readable-text S2: a path chip opens its file, a chip its record in its project; the prose acts live in one acts module
+test('the prose acts (open a doc or a file, copy a path, more / less, open an alarm) are in pages/inbox-acts.mjs, joined into the one acts table, not also in index.html', async () => {
+  const html = fs.readFileSync(new URL('../engine/dash/index.html', import.meta.url), 'utf8');
+  const { acts } = await import('../engine/dash/pages/inbox-acts.mjs');
+  for (const a of ['open-doc', 'open-file', 'copy-path', 'prose-more', 'open-alarm']) {
+    assert.equal(typeof acts[a], 'function', a);
+    assert.ok(!html.includes(`d.act === '${a}'`), `${a} is not handled in index.html too`);
+  }
+  assert.match(html, /const ACTS = \{[^}]*\.\.\.inboxActs/, 'joined into the one table');
+  assert.ok(!/function proseFit/.test(html), 'the kept "more" state is the acts module\'s');
+  assert.match(html, /proseLinks\(C\)/, 'every paint asks about its unresolved chips');
+});
+
+test('the prose acts: a file opens Code at its line as a new history entry; a doc opens Docs at its line; a chip of another project switches to it; an alarm opens its run', async () => {
+  const { acts } = await import('../engine/dash/pages/inbox-acts.mjs');
+  const pushed = [], src = [], feeds = []; let streams = 0, renders = 0;
+  globalThis.history = { pushState: (a, b, u) => pushed.push(u) };
+  try {
+    const S = { project: 'kestrel', tab: 'inbox', sub: 'x' }, C = { S, tabUrl: () => `?project=${S.project}&tab=${S.tab}${S.codeFile ? '&file=' + S.codeFile : ''}`, render: () => { renders++; }, openStream: () => { streams++; }, openSrc: (f, l) => src.push([f, l]), feedGo: (p, r) => feeds.push([p, r]) };
+    acts['open-file']({ dataset: { file: 'engine/dash/ui.mjs', line: '40-44', project: 'kestrel' } }, C);
+    assert.deepEqual([S.tab, S.sub, S.codeFile, pushed, src, streams, renders], ['code', null, 'engine/dash/ui.mjs', ['?project=kestrel&tab=code&file=engine/dash/ui.mjs'], [['engine/dash/ui.mjs', 40]], 0, 1]);
+    acts['open-file']({ dataset: { file: 'a.md' } }, C);
+    assert.deepEqual(src.at(-1), ['a.md', null], 'no line: the file at its top');
+    acts['open-doc']({ dataset: { doc: 'doc-0', line: '3', project: 'other' } }, C);
+    assert.deepEqual([S.project, S.tab, S.doc, S.docLine, S.docScroll, streams], ['other', 'docs', 'doc-0', 3, true, 1], 'another project: switched, its stream opened');
+    acts['open-alarm']({ dataset: { run: 'RUN-b-7', project: 'kestrel' } }, C);
+    assert.deepEqual(feeds, [['kestrel', 'RUN-b-7']], 'the run document, on Summary where its alarm card is');
+  } finally { delete globalThis.history; }
+});
+
+test('the page asks about a chip once a session: an unresolved path or GRD id is not asked again; a project of its own per request; All projects asks nothing', async () => {
+  const { proseAsk } = await import('../engine/dash/pages/inbox-acts.mjs');
+  const seen = new Map();
+  const first = proseAsk([{ project: 'kestrel', path: 'a.md' }, { project: 'kestrel', path: 'a.md' }, { project: 'kestrel', grd: 'GRD-1' }, { project: 'other', path: 'b/c.mjs' }, { project: 'all', path: 'x.md' }], seen);
+  assert.deepEqual(first, { kestrel: { paths: ['a.md'], grd: ['GRD-1'] }, other: { paths: ['b/c.mjs'], grd: [] } });
+  seen.get('kestrel').paths.set('a.md', null);   // the answer: nothing
+  assert.deepEqual(proseAsk([{ project: 'kestrel', path: 'a.md' }, { project: 'kestrel', grd: 'GRD-1' }, { project: 'other', path: 'b/c.mjs' }], seen), {}, 'asked (answered or on its way): not asked again');
+  assert.deepEqual(proseAsk([{ project: 'kestrel', path: 'd.md' }], seen), { kestrel: { paths: ['d.md'], grd: [] } });
+});
+
+test('a chip with a project under All projects opens the record in that project (ridGo reads the chip\'s project)', () => {
+  const html = fs.readFileSync(new URL('../engine/dash/index.html', import.meta.url), 'utf8');
+  const go = html.slice(html.indexOf('function ridGo('), html.indexOf('function placeSet('));
+  assert.match(go, /if \(project && S\.project === 'all'\) \{ S\.project = project; openStream\(\); \}/, go);
+});
