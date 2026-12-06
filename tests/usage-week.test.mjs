@@ -37,10 +37,10 @@ test('weekly table per lane + stage: runs, tokens by type, ~plan share, outcomes
   const row = (lane, stage) => u.rows.find(r => r.lane === lane && r.stage === stage);
   const w = row('water', 'S1');
   assert.equal(w.runs, 2, 'the run before the window is out');
-  assert.deepEqual(w.tokens, { input: 20, cache_create: 2000, cache_read: 30e6, output: 70000 });
+  assert.deepEqual(w.tokens, { input: 20, cache_create: 2000, cache_read: 30e6, output: 70000, thinking: 0 });
   assert.deepEqual(w.outcomes, { done: 1, stopped: 0, handoff: 1, other: 0, merged: 1 });
   assert.equal(w.merged, 1);
-  assert.deepEqual(w.per_merged, { cache_read: 30e6, output: 70000, pct: w.pct });
+  assert.deepEqual(w.per_merged, { cache_read: 30e6, output: 70000, pct: w.pct, usd: w.usd });
   assert.ok(w.pct > 0 && w.pct_approx === true);
   assert.equal(row('map', 'S2').merged, 0); assert.equal(row('map', 'S2').per_merged, null);
   assert.deepEqual(u.rows.map(r => r.lane), ['water', 'map', 'docs'], 'ranked by the plan share they used');
@@ -111,9 +111,9 @@ test('dashboard: the Spend page shows the top 5, its drawer the lane and stage t
   assert.match(ag, /guard-chip" title="GRD-1: 43\.5M cache reads = 6\.1x"><span class="chip bad">runaway<\/span>/);
 });
 
-// model-limits S2c: each row and top spender names its catalogue family (modelInfo of the run's data.model); norn usage prints the
+// model-limits S2c: each row names its runs' catalogue families, a top spender its runKey (usage-context S7c); norn usage prints the
 // account's readings (weekly + each calibrated family, the rest not calibrated) under the header
-test('model column: a row names the families of its runs, a top spender its own; the Readings line under the header', () => {
+test('model column: a row names the families of its runs, a top spender its key; the Readings line under the header', () => {
   const st = mkTmp('meta-uw-model-'), at = t => ({ now: () => new Date(t), run: null });
   const run = (lane, model, cr) => {
     const id = record(st, { kind: 'run', ev: 'start', by: 'launcher', data: { executor: 'claude', kind: 'worker', lane, stage: 'S1', ...(model ? { model } : {}) } }, at('2026-11-12T08:00:00Z')).id;
@@ -125,13 +125,13 @@ test('model column: a row names the families of its runs, a top spender its own;
   const readings = { weekly: 78, models: [{ family: 'fable', label: 'Fable', reading: 83, rated: true }, { family: 'opus', label: 'Opus', reading: 8, rated: false }], uncalibrated: ['haiku', 'sonnet'] };
   const u = usageWeek([part], { now: NOW, usdPerPct: 0.2, readings });
   assert.deepEqual(u.rows.map(r => [r.lane, r.model]), [['water', 'fable+opus'], ['docs', '-']]);
-  assert.deepEqual(Object.fromEntries(u.top.map(t => [t.id, t.model])), { [ids.f]: 'fable', [ids.o]: 'opus', [ids.n]: null });
+  assert.deepEqual(Object.fromEntries(u.top.map(t => [t.id, t.key.family])), { [ids.f]: 'fable', [ids.o]: 'opus', [ids.n]: null }, 'a top spender carries its runKey (S7c)');
   assert.deepEqual(u.readings, readings, 'the readings ride in the result (--json)');
   const L = formatUsageWeek(u).split('\n');
   assert.equal(L[1], 'Readings: weekly ~78.0 % · Fable ~83.0 % · Opus 8 % as calibrated (no rate yet) · not calibrated: haiku, sonnet');
   assert.match(L.find(l => l.startsWith('lane')), /^lane\s+stage\s+model\s+runs/);
   assert.match(L.find(l => l.startsWith('water')), /^water\s+S1\s+fable\+opus\s+2\s/);
-  assert.match(L.find(l => l.startsWith(`- ${ids.f} `)), new RegExp(`^- ${ids.f} water S1 fable done:`));
+  assert.match(L.find(l => l.startsWith(`- ${ids.f} `)), new RegExp(`^- ${ids.f} water S1 Fable 5.2 done:`));
   assert.ok(!formatUsageWeek(usageWeek([part], { now: NOW })).includes('Readings:'), 'no readings given (API billing, the dash): no line');
   assert.equal(formatUsageWeek(usageWeek([part], { now: NOW, readings: { weekly: null, models: [], uncalibrated: ['haiku', 'sonnet', 'opus', 'fable'] } })).split('\n')[1],
     'Readings: weekly not calibrated · not calibrated: haiku, sonnet, opus, fable');
@@ -189,7 +189,7 @@ test('two runs of one lane at high and xhigh give two rows and one cross line', 
   assert.match(txt, /^- x water \/ imp: Opus 5\.5 xhigh .*\| Opus 5\.5 high /m);
   assert.doesNotMatch(txt, /^lane\s+stage/m, '--by model: the key table, not the lane table');
   assert.match(formatUsageWeek(u), /^lane\s+stage/m, 'the lane table stays the default');
-  assert.match(formatUsageWeek(u), new RegExp(`^- RUN-\d+ water S1 Opus 5\.5 xhigh handoff:`, 'm'), 'effort on every run line');
+  assert.match(formatUsageWeek(u), /^- RUN-\d+ water S1 Opus 5\.5 xhigh handoff:/m, 'effort on every run line');
 });
 
 test('thinking is shown apart and the weighted / $ total is unchanged (norn usage)', () => {
@@ -210,5 +210,5 @@ test('a run whose transcript effort differs from data.effort is keyed by data.ef
   const t = Object.fromEntries(u.top.map(x => [x.id, x.effort_ran ?? null]));
   assert.deepEqual(t, { [ids[0]]: 'medium', [ids[1]]: null }, 'only the run that ran at another effort names it');
   assert.match(formatUsageWeek(u, { by: 'model' }), /^Opus 5\.5\s+high .*\(1 ran at another effort\)/m);
-  assert.match(formatUsageWeek(u), new RegExp(`^- ${ids[0]} water S1 Opus 5\.5 high \(ran medium\) done:`, 'm'));
+  assert.match(formatUsageWeek(u), new RegExp(`^- ${ids[0]} water S1 Opus 5\\.5 high \\(ran medium\\) done:`, 'm'));
 });
