@@ -106,10 +106,10 @@ test('the Inbox and Records pages are routes/inbox.mjs and routes/records.mjs: t
     assert.ok(m, `routes/${name}.mjs is loaded`);
     assert.deepEqual(Object.keys(m.mod.default({ o: {}, projects: [], use: () => ({}) }).routes).sort(), keys);
     for (const k of keys) assert.ok(!SERVER.includes(`'${k.split(' ')[1]}'`), `server.mjs still names ${k}`);
-    for (const n of firsts) assert.ok(!new RegExp(`^ {2}(?:async )?(?:function|const|let) ${n}\b`, 'm').test(SERVER), `server.mjs still declares ${n}`);
+    for (const n of firsts) assert.ok(!new RegExp(`^ {2}(?:async )?(?:function|const|let) ${n}\\b`, 'm').test(SERVER), `server.mjs still declares ${n}`);
     assert.ok(!REST_KEYS.includes(name), `${name} has a module: no REST entry`);
   }
-  assert.match(SERVER, /^ {4}get checkinStarting() {/m, 'the core keeps the check-in flag (/api/checkin is still its) and hands it through cx');
+  assert.match(SERVER, /^ {4}get checkinStarting\(\) \{/m, 'the core keeps the check-in flag (/api/checkin is still its) and hands it through cx');
 });
 
 test('the census counts every GET of the Inbox and Records pages (the hand-edit diff aside: it needs a hand-edited file)', () => {
