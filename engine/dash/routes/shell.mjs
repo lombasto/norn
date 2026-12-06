@@ -1,8 +1,9 @@
 // The shell's routes (PLAN-W9 3.4, stage D5): what every page shows around itself - the status strip (GET /api/strip: the run records,
-// never the run tree; the headcount, the reach, the usage, the pause, the first-run box), the Overview (GET /api/overview) and the
-// project list (GET /api/projects: the switcher and the Home's pick order, each with its needs-you count). The usage reading the strip, the
-// Overview, the Home and the Inbox's hold row read is written here (readingOf, usage). server.mjs loads it with every module of the
-// folder; the core and the other pages take its share through cx.use('shell'). It imports neither server.mjs nor another route module.
+// never the run tree; the headcount, the reach, the usage, the pause, the first-run box) and the project list (GET /api/projects: the
+// switcher and the Home's pick order, each with its needs-you count). The usage reading the strip, the Home and the Inbox's hold row read
+// is written here (readingOf, usage). dash-speed S16: GET /api/overview is gone (12-21 s a call, and no page asked for it since the header
+// moved to /api/strip). server.mjs loads it with every module of the folder; the core and the other pages take its share through
+// cx.use('shell'). It imports neither server.mjs nor another route module.
 import fs from 'node:fs';
 import path from 'node:path';
 import { billingOf, spendDay, usdCap } from '../../lib/billing.mjs';
@@ -23,7 +24,7 @@ import { prime, statA } from '../../lib/fsnap.mjs';
 import { slopDir } from '../../lib/slop/host.mjs';
 import { authFile } from '../../lib/authguard.mjs';
 import { cacheFile as vendorCacheFile } from '../../lib/vendorstatus.mjs';
-import { isNeed, needsYou } from '../terms.mjs';
+import { needsYou } from '../terms.mjs';
 
 // model-limits S2e: the reading's model readings ({ family, label, pct }: STATUS's `- model reading` lines; a fresh live weekly replaces only the weekly)
 const readingsOf = r => (r?.models ?? []).filter(x => Number.isFinite(x.reading)).map(x => ({ family: x.family, label: x.label, pct: x.reading }));
@@ -45,7 +46,7 @@ export default cx => {
     // billing modes (lib/billing.mjs): the mode in words; API billing = the last 24 h of spend vs the daily $ cap, no weekly guard
     const bm = billingOf(m), b = bm ? { name: bm.name, label: bm.label, type: bm.type } : null;
     if (bm?.type === 'api') {
-      // gap #9: ended runs + running runs (live estimate) + the dashboard chats; live = the running runs' $ by run id (Running table)
+      // gap #9: ended runs + running runs (live estimate) + the dashboard chats; live = the running runs' $ by run id
       const s = spend, cap = usdCap(m);   // dash-speed S13: the kept figures (spendDayOf), never computed per answer
       return { ...parsed, source: 'api', billing: { ...b, usd: s.usd, runs: s.runs, ended_usd: s.ended_usd, live_usd: s.live_usd, live_runs: s.live_runs, chat_usd: s.chat_usd, chat_turns: s.chat_turns, live: s.live, cap }, weeklyStopPct: null, weeklyUsed: null, resetAt: null, guard: cap !== null && s.usd >= cap ? 'STOP' : 'ok' };
     }
@@ -53,21 +54,11 @@ export default cx => {
       weeklyStopPct: stop, weeklyUsed: used ?? null, resetAt: nextReset(parseReset(m.reset)),
       guard: stop === null || used === null || used === undefined ? 'unknown' : used >= stop ? 'STOP' : 'ok' };
   }
-  // per-executor usage of claude-compatible providers (own accounts, never in BURN): runs ended in the last 7 days
-  function providerUsage(ps) {
-    const cut = Date.now() - 7 * 86400000, by = {};
-    for (const p of ps) for (const r of runsOf(st(p)).filter(r => r.data.kind === 'provider' && Date.parse(r.updated) >= cut)) {
-      const u = r.end?.usage || {}, x = by[r.data.executor] ??= { name: r.data.executor, runs: 0, tokens: 0, cost_usd: 0 };
-      x.runs++; x.tokens += ['input_tokens', 'output_tokens', 'cache_read_input_tokens', 'cache_creation_input_tokens'].reduce((a, k) => a + (Number(u[k]) || 0), 0);
-      x.cost_usd += Number(r.end?.cost_usd) || 0;
-    }
-    return Object.values(by);
-  }
-  // RM-18 S2: the Overview strip, one count set per Norn. Urd = what landed (a MERGE run that ended done, or a run ruled landed: norn
+  // RM-18 S2: the strip's counts, one set per Norn. Urd = what landed (a MERGE run that ended done, or a run ruled landed: norn
   // runs landed), Verdandi = what runs and what is parked, Skuld = open questions, queued runs, the next check-in (the last check-in's
   // start + the cadence; null = not known). lane-state S5: running and parked are counted from the lanes' states (laneCounts over
-  // lanesState, the kept answer the Lanes rows read: no row is built), on /api/strip and /api/overview alike - the lane records' own
-  // "parked" counted a lane that runs or has landed since, and the Overview counted its table's runs where the strip counted lanes
+  // lanesState, the kept answer the Lanes rows read: no row is built) - the lane records' own "parked" counted a lane
+  // that runs or has landed since, and the old Overview counted its table's runs where the strip counted lanes
   function stripOf(ps, m) {
     const day = new Date(); day.setHours(0, 0, 0, 0);
     const evTs = (i, ev) => [...i.history].reverse().find(h => h.ev === ev)?.ts ?? null;
@@ -89,7 +80,7 @@ export default cx => {
   }
   // NORN-UI-NAV: the shell's status strip (GET /api/strip) - light: running runs counted from the run records (never agents(), the
   // run tree: it took 40-60 s on a big project), the needs-you count (terms.mjs), usage vs the guard and the hourly cap, the next
-  // check-in, the pause; + the first-run box and the setup gaps the landing shows. Same numbers as the Overview's fields.
+  // check-in, the pause; + the first-run box and the setup gaps the landing shows.
   // merge-slot: the Claude pool as the fill splits it - the merges in the merge slots (budget.merge_workers) apart from the lane workers
   const claudePool = (stages, m) => { const merge = Math.min(stages.filter(isLandingStage).length, mergeWorkers(m));
     return { claude: { n: stages.length - merge, cap: m.max_claude_workers ?? null }, merge: { n: merge, cap: mergeWorkers(m), reserved: mergeWorkers(m) > 0 } }; };
@@ -143,35 +134,9 @@ export default cx => {
     return countHeads({ now: Date.now(), staleMs: STALE_MS, budget, projects: rows.sort((a, b) => a.name.localeCompare(b.name)), homes: [...away.values()].sort((a, b) => a.home.localeCompare(b.home)),
       sync: cfg ? await js(path.join(cfg.dir, 'sync-fetch.json')) : null, sessions: cx.use('runs').agentsState(), me: self });
   }
-  async function overview(ps) {
-    const m = policyOf(ps[0]);
-    const needs = [], tree = [];
-    for (const p of ps) { needs.push(...(await cx.use('inbox').inbox(p)).filter(isNeed)); tree.push(...await cx.use('runs').agents(p)); }
-    const live = tree.filter(n => n.state === 'running');
-    const isCodex = n => runHarness(n) === 'codex', isAgy = n => runHarness(n) === 'agy', isClaude = n => !isCodex(n) && !isAgy(n) && (n.kind === 'worker' || n.kind === 'fake');
-    const codex = live.filter(isCodex).length, agy = live.filter(isAgy).length;
-    // the Running table lists exactly the runs its header counts (VISUAL-B S1 bug 1), each with its lane's row (runningRows: the lane's
-    // own state and line, whatever it is - this route wrote "Running" on the row of a lane whose run Lanes called lost)
-    const counted = live.filter(n => isCodex(n) || isAgy(n) || isClaude(n)), on = new Set(counted.map(n => `${n.project}|${n.lane}`));
-    const { runningRows, rowsOf } = cx.use('lanes'), running = runningRows(counted, ps.flatMap(p => rowsOf(p, { pick: (_l, name) => on.has(`${p.name}|${name}`) })));
-    // burn30 = cache tokens of the last 30 min with no model or token split: no list price, so no %/h (usage-priced S1; priced burn: S2)
-    const burners = tree.flatMap(n => [n, ...(n.children || [])]).filter(n => n.burn30 > 0)
-      .map(n => ({ id: n.id, project: n.project, lane: n.lane ?? null, burn30: n.burn30 }))
-      .sort((a, b) => b.burn30 - a.burn30).slice(0, 5);
-    return { now: iso(), projects: ps.map(p => p.name), needs_you: needsYou(needs), needs,
-      running: { ...claudePool(live.filter(isClaude).map(n => n.stage), m), codex: { n: codex, cap: m.max_codex ?? null }, agy: { n: agy, cap: m.max_agy ?? null }, lanes: running },
-      burn: { usage: usage(ps[0], m, await spendDayOf(ps[0], m)), top: burners, executors: providerUsage(ps) },
-      strip: stripOf(ps, m), ...pauseView(ps), checkin_locked: ps.some(p => cx.use('runs').lockFresh(p)),
-      // META-OOTB F-1: a project with no records yet gets the first-task box (+ the caps in force; null = unset = no limit)
-      first_run: ps.length === 1 && !Object.keys(st(ps[0]).items).length ? { project: ps[0].name, lane: FIRST_LANE,
-        caps: Object.fromEntries(['max_claude_workers', 'max_codex', ...(m.max_agy != null ? ['max_agy'] : []), 'weekly_stop_pct', 'usage_rate_cap_pct_per_h'].map(k => [k, m[k] ?? null])) } : null,
-      backlog: cx.use('lanes').backlogOf(ps),   // MERGE-FIRST (4)
-      setup: ps.length === 1 ? cx.use('context').setupOf(ps[0]) : null };   // META-ADOPT A3: the setup gaps (rules, caps nobody chose, no merge gate)
-  }
   return {
     routes: {
       'GET /api/projects': Object.assign(async () => { await cx.reloadProjectsA(); const needs = await Promise.all(cx.projects.map(async p => needsYou(await cx.use('inbox').inbox(p)))); return { projects: cx.projects.map((p, i) => ({ name: p.name, title: p.title ?? p.name, needs: needs[i] })) }; }, { every: true }),   // every: the core primes every project; needs: the Home's pick order
-      'GET /api/overview': ({ url }) => overview(cx.pick(url, { all: true })),
       'GET /api/strip': ({ url }) => statusStrip(cx.pick(url, { all: true })),
     },
     // the core's GET snapshot (primeFor) asks it: the account's usage reading (usage-onereading S1), the auth guard, the vendor status, live usage

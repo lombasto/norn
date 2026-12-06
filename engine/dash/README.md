@@ -162,7 +162,7 @@ folded), refresh(p), polled(p), sig(p), close(), share }`; a `path/*` key gets t
 project state says `stateless` (no snapshot primed), one that reads every project `every`; a POST waits in the serial queue unless it
 says `free`; `prime` adds the module's files to a GET's snapshot (`primeFor`: the core's files + every module's prime); another page's
 share is `cx.use(name)`. A key in two modules or a use of a name no module has stops the start. The GETs, by module:
-- `routes/shell.mjs`: `/api/projects`, `/api/overview`, `/api/strip`; `routes/inbox.mjs`: `/api/inbox`, `/api/handedit/diff`; `routes/records.mjs`: `/api/records`
+- `routes/shell.mjs`: `/api/projects`, `/api/strip`; `routes/inbox.mjs`: `/api/inbox`, `/api/handedit/diff`; `routes/records.mjs`: `/api/records`
 - `routes/lanes.mjs`: `/api/lanes`, `/api/lane`, `/api/branches`, `/api/deliverables`, `/api/plan`; `routes/roadmap.mjs`: `/api/roadmap`
 - `routes/runs.mjs`: `/api/agents` (`&window=2h|12h|24h|today`: ended runs kept; default 2h), `/api/feed?run=RUN-n` (SSE live feed of one run)
 - `routes/controller.mjs`: `/api/home`, `/api/chat`, `/api/file`; `routes/adopt.mjs`: `/api/adopt`, `/api/adopt/repos`
