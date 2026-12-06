@@ -97,7 +97,7 @@ export function createPairing({ file, now = Date.now, rand = randomBytes }) {
   };
   // one change at a time: two saves share the tmp name, and a claim's re-read of the file must not miss a revoke still being saved
   let q = Promise.resolve();
-  const turn = fn => { const p = q.then(fn); q = p.catch(() => {}); return p; };
+  const turn = fn => { const p = q.then(fn); q = p.catch(() => { /* the caller of this change gets its error from p; the next change still runs */ }); return p; };
   const iso = t => new Date(t).toISOString();
   return {
     /** a new single-use code (replaces an open one): { code: 'ABCD-EFGH', expires } */
