@@ -3,7 +3,9 @@
 // dwarves with stored looks (each thread row carried the whole look: a quarter of the bytes), 500 check-in runs that reviewed them (the
 // facts line scanned every history event once per check-in line of the ledger's tail of 400) and a ledger line each with their clauses (the expand's text: a third
 // of the bytes, sent for rows that are closed), 14 open questions with bodies.
-// reads: engine/dash/routes/controller.mjs, engine/dash/home.mjs, engine/dash/index.html
+// home-speed S2: the first call under max_ms (live 1.08 s: the Now column built the whole Runs answer - lane rows, closure context with a
+// realpath per lane worktree - for three fields) and no whole read of a long chat thread per answer (it is read on from its last line).
+// reads: engine/dash/routes/controller.mjs, engine/dash/routes/runs.mjs, engine/lib/chat.mjs, engine/dash/home.mjs, engine/dash/index.html
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -12,6 +14,8 @@ import { fixture } from './helpers/dash-fixture.mjs';
 import { record } from '../engine/lib/records.mjs';
 import { BUDGETS } from '../engine/dash/speedwatch.mjs';
 import { renderThread } from '../engine/dash/home.mjs';
+import { branchesFile } from '../engine/lib/branches.mjs';
+import { threadFile } from '../engine/lib/chatact.mjs';
 
 const LOOK = { skin: 'deep', face: 'narrow', eyes: 'amber', hair: 'white', hairstyle: 'bald', beard: 'braided', moustache: 'handlebar', headwear: 'cap', extra: 'none', clothing: 'green', armour: 'leather', belt: 'brown', boots: 'black', tool: 'lantern' };
 const iso = t => new Date(t).toISOString().replace(/\.\d{3}Z$/, 'Z'), DW = ['harvald-marblekeg', 'vondrak-torchgrip'];
@@ -84,5 +88,79 @@ test('the thread names a dwarf by id (the answer\'s dwarves map holds each look 
     assert.match(html, /data-dwarf="harvald-marblekeg"><span class="dwarf-tile"/);
     const li = html.slice(html.indexOf(`data-key="${at.key}"`)); assert.match(li.slice(0, li.indexOf('</li>')), /clause11 /);
     const other = ck[0], lo = html.slice(html.indexOf(`data-key="${other.key}"`)); assert.match(lo.slice(0, lo.indexOf('</li>')), /data-ck="/, 'a closed one loads on its first open');
+  } finally { await f.done(); }
+});
+
+/** S2: L lanes with a worktree each (made) and a branches.json naming them, R running worker runs on them (heartbeat, brief, notes) */
+function liveLanes(f, L = 60, R = 8) {
+  const S = f.pa.state, wt = i => path.join(f.root, 'wt', `l${i}`).split(path.sep).join('/'), H = 'b'.repeat(40), B0 = 'a'.repeat(40);
+  for (let i = 0; i < L; i++) { fs.mkdirSync(wt(i), { recursive: true }); record(S, { kind: 'lane', ev: 'create', by: 'controller', data: { name: `l${i}`, worktree: wt(i) } }, { views: false }); }
+  for (let i = 0; i < R; i++) { const brief = path.join(f.root, `brief-${i}.md`), notes = path.join(wt(i), 'NOTES.md');
+    fs.writeFileSync(brief, `# l${i} S1\n## Done\n1. one\n2. two\n`); fs.writeFileSync(notes, '## S1\n- [x] 1. one\n');
+    const id = record(S, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane: `l${i}`, stage: 'S1', base: B0, worktree: wt(i), brief, notes, dwarf: DW[i % 2] } }, { views: false }).id;
+    fs.writeFileSync(path.join(S, 'hb', `${id}.hb`), '{}'); }
+  const ref = i => ({ name: `norn/l${i}`, local: { sha: H, last: Date.now() - 3600e3 }, remote: null, ahead: 1, behind: 2, merged: false, how: null });
+  fs.writeFileSync(branchesFile(S), JSON.stringify({ at: new Date().toISOString(), main: 'main', refs: Array.from({ length: L }, (_, i) => ref(i)),
+    worktrees: Array.from({ length: L }, (_, i) => ({ path: wt(i), branch: `norn/l${i}`, dirty: 0, missing: false, primary: false, head: H })), prs: [], runs: {} }));
+}
+
+test('S2: the first call after a start builds no Runs rows (no closure context: no realpath of a lane worktree) and is under max_ms', { timeout: 120000 }, async () => {
+  const f = await fixture({ dash: { speedEvalMs: 0 } }), orig = fs.realpathSync.native;
+  let n = 0;   // branchesView keys each worktree path by a sync realpath: the closure context's cost, counted as dash-hotloops counts it
+  fs.realpathSync.native = function (p, ...a) { if (String(p).split('\\').join('/').includes('/wt/l') && /at branchesView /.test(new Error().stack)) n++; return orig.call(this, p, ...a); };
+  try {
+    bigHome(f); liveLanes(f);
+    const t = performance.now(), d = (await f.get(U)).data, ms = performance.now() - t;
+    assert.equal(n, 0, `the Home built the closure context (${n} lane worktree realpaths)`);
+    // the Now column still has what it shows: every running run with its minutes, context and hand-off step
+    const now = new Map(d.side.now.map(x => [x.run, x]));
+    assert.equal(now.size, 9); assert.equal(now.get('RUN-2').ctx, 32522, 'a running run\'s context from its transcript');
+    assert.ok([...now.values()].every(x => x.state === 'running' && Number.isInteger(x.ran_min) && 'handoff' in x));
+    // max_ms is 1000 on the owner's machine (NOTES ## S2 has the local number); a CI runner is several times slower: 3x as the bound
+    assert.ok(ms <= B.max_ms * 3, `first call ${ms.toFixed(0)} ms`);
+  } finally { fs.realpathSync.native = orig; await f.done(); }
+});
+
+test('S2: a thread of 5,000 lines is read once; a repeat GET reads none of it; an appended line is in the next answer; a shorter thread starts over', { timeout: 120000 }, async () => {
+  const f = await fixture({ dash: { speedEvalMs: 0 } }), tf = threadFile(f.pa.state), P = fs.promises, o = { readFile: P.readFile, open: P.open, sync: fs.readFileSync, openSync: fs.openSync };
+  const reads = { whole: 0, open: 0 }, mine = p => typeof p === 'string' && path.resolve(p) === path.resolve(tf);
+  P.readFile = function (p, ...a) { if (mine(p)) reads.whole++; return o.readFile.call(this, p, ...a); };
+  P.open = function (p, ...a) { if (mine(p)) reads.open++; return o.open.call(this, p, ...a); };
+  fs.readFileSync = function (p, ...a) { if (mine(p)) reads.whole++; return o.sync.call(this, p, ...a); };
+  fs.openSync = function (p, ...a) { if (mine(p)) reads.open++; return o.openSync.call(this, p, ...a); };
+  const line = (i, text) => JSON.stringify({ ts: new Date(Date.now() - 3600e3 + i).toISOString(), seg: 1, kind: i % 2 ? 'text' : 'owner', text }) + '\n';
+  try {
+    fs.mkdirSync(path.dirname(tf), { recursive: true });
+    fs.writeFileSync(tf, Array.from({ length: 5000 }, (_, i) => line(i, `said ${i} ${words(20, 'w')}`)).join(''));
+    const said = d => d.events.filter(e => e.kind === 'you' || e.kind === 'controller').map(e => e.text);
+    const a = (await f.get(U)).data, first = { ...reads };
+    assert.ok(said(a).at(-1).startsWith('said 4999 '), 'the thread\'s last line is shown');
+    assert.ok(first.whole + first.open >= 1, 'the first answer read the thread');
+    for (let i = 0; i < 3; i++) await f.get(U);
+    assert.deepEqual(reads, first, `a repeat GET read the thread again (first answer: ${JSON.stringify(first)}, after 3 more: ${JSON.stringify(reads)})`);
+    const c = (await f.get('/api/speed')).data.census?.['/api/home'] ?? {};
+    assert.deepEqual((c.log_reads ?? []).filter(x => /thread\.jsonl$/.test(x.path)), [], 'the census counts no thread read');
+    fs.appendFileSync(tf, line(5000, 'fresh line'));
+    assert.equal(said((await f.get(U)).data).at(-1), 'fresh line', 'the appended line is in the next answer');
+    assert.equal(reads.whole, first.whole, 'the appended line came without a whole read');
+    fs.writeFileSync(tf, line(1, 'a new thread'));
+    assert.deepEqual(said((await f.get(U)).data), ['a new thread'], 'a shorter thread is read from its start');
+  } finally { Object.assign(P, { readFile: o.readFile, open: o.open }); Object.assign(fs, { readFileSync: o.sync, openSync: o.openSync }); await f.done(); }
+});
+
+// the Runs page's answer is the one before S2 (taken on main): every part's fields, per node, as the page shows them
+const NODE = 'acts,agent,budget_min,burn30,cacheR,children,critique,ctx,ctx_hard,ctx_limit,ctx_peak,ctx_role,dod,dod_ready,dwarf,effort,ended,executor,handoff,id,kind,kind_word,lane,lane_card,model,outcome,priority,project,ran_min,stage,started,state,stop,tokens,tokens_src';
+const plus = k => [...NODE.split(','), k].sort().join(','), RUN1 = plus('closure'), RUN2 = plus('pause');
+const RUNS_PAGE = { live: { top: 'at,counts,part,queue,tree,window', nodes: { 'RUN-2': RUN2 } }, history: { top: 'at,counts,part,tree,window', nodes: { 'RUN-1': RUN1 } },
+  all: { top: 'at,counts,queue,tree,window', nodes: { 'RUN-1': RUN1, 'RUN-2': RUN2 } } };
+test('S2: GET /api/agents answers every part with the fields it had (the Home\'s light reader took nothing from the Runs page)', async () => {
+  const f = await fixture();
+  try {
+    for (const [part, want] of Object.entries(RUNS_PAGE)) {
+      const d = (await f.get(`/api/agents${part === 'all' ? '' : `?part=${part}`}`)).data, keys = x => Object.keys(x).sort().join(',');
+      assert.equal(keys(d), want.top, `${part}: the answer's fields`);
+      assert.deepEqual(Object.fromEntries(d.tree.map(n => [n.id, keys(n)])), want.nodes, `${part}: each node's fields`);
+      if (part !== 'history') { const n = d.tree.find(x => x.id === 'RUN-2'); assert.ok(n.lane_card && n.ctx === 32522, `${part}: the running run's lane card and context`); }
+    }
   } finally { await f.done(); }
 });
