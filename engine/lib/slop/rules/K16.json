@@ -32,7 +32,7 @@
     "miss": {
       "base": {"src/nav.mjs":"export const TABS = [['runs', 'Runs']];\n"},
       "head": {
-        "src/nav.mjs": "export const TABS = [['runs', 'Runs'], ['checkins', 'Check-ins per day'], ['types', 'Per type']];\n// no model named: fall back to the default model\nexport const model = m => m ?? 'opus';\nexport const fallback = x => x || 'none';\nconst oldest = a => a[0];\nexport const first = a => oldest(a);\n",
+        "src/nav.mjs": "export const TABS = [['runs', 'Runs'], ['checkins', 'Check-ins per day'], ['types', 'Per type']];\n// no model named: fall back to the default model\nexport const model = m => m ?? 'opus';\nexport const fallback = x => x || 'none';\nconst oldest = a => a[0];\nexport const first = a => oldest(a);\nexport const MAIL = 'Keep working - this mail is the rule, not a stop';\n",
         "tests/nav.test.mjs": "// the old name still resolves: a test fixture line, never scanned\n"
       }
     }

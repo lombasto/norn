@@ -19,7 +19,7 @@
   "fixture": {
     "hit": {
       "base": {"src/a.mjs":"export const a = 1;\n"},
-      "head": {"src/a.mjs":"// for now the retry is off\nexport const label = 'attachments come in a later stage';\n// remove once nothing calls it (see the notes)\nexport const a = 1;\n",
+      "head": {"src/a.mjs":"// for now the retry is off\nexport const label = 'attachments come in a later stage';\n// remove once nothing calls it (see the notes)\nexport const a = 1;\n// it stays until tests/x.test.mjs drops its case\nexport const b = 2;\n",
         "src/b.py":"# for now the retry is off\nLABEL = \"attachments come in a later stage\"\n# remove once nothing calls it (see the notes)\nA = 1\n",
         "src/c.rs":"// for now the retry is off\npub const LABEL: &str = \"attachments come in a later stage\";\n/// remove once nothing calls it (see the notes)\npub const A: u8 = 1;\n",
         "src/d.ts":"// for now the retry is off\nexport const label: string = 'attachments come in a later stage';\n"}
