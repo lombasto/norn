@@ -120,6 +120,7 @@ test('C3 approval card round trip on a fixture thread: tier 2 waits for the tap;
   assert.deepEqual([ev.id, ev.state, ev.cat], [card.id, 'pending', 'needs']);
   const html = renderThread([ev], { project: 'p' });
   assert.match(html, new RegExp(`data-act="approve" data-id="${card.id}" data-verdict="approve"`)); assert.match(html, /data-verdict="deny"/); assert.doesNotMatch(html, /disabled/);
+  assert.match(html, /<b class="ttl"><span class="prose pinline">[^<]*pause/i, 'readable-text S5: the title and text of the card through the one renderer, inline');
   chat.decide(card.id, 'approve');
   const r1 = await p1;
   assert.ok(!r1.isError, txt(r1)); assert.equal(fs.existsSync(path.join(s, 'PAUSED')), true);

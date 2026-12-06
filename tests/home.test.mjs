@@ -12,6 +12,8 @@ import { BAR, renderBar } from '../engine/dash/shell.mjs';
 import { record } from '../engine/lib/records.mjs';
 import { threadFile } from '../engine/lib/chatact.mjs';
 import { fixture } from './helpers/dash-fixture.mjs';
+import { renderProse } from '../engine/dash/prose.mjs';
+import { inbox } from '../engine/dash/pages/inbox.mjs';
 
 const T = m => new Date(Date.parse('2026-11-13T00:00:00.000Z') + m * 60000).toISOString();
 const SHOT = 'C:/rev/meta/shots/plan-desktop-dark.png';
@@ -83,6 +85,42 @@ test('C2 renderThread on a fixture thread: every card kind, escaped text, shots 
   only('all'); only('talk', 'chat'); only('needs', 'needs'); only('checkin', 'checkin'); only('run', 'run'); only('merge', 'merge');
   assert.deepEqual(HOME_FILTERS.map(f => f[1]), ['everything', 'you + controller', 'needs you', 'check-ins', 'runs', 'merges']);
   assert.match(renderThread([], { project: 'kestrel' }), /class="thread-empty/);
+});
+
+// readable-text S5: every text of the thread goes through the one renderer (prose.mjs) with the page's keys (ctx.prose), as the Inbox's do
+const KEYS = { lanes: ['ci-fix', 'mail-hook'], homes: ['b'], repo: 'acme/norn' }, PCX = { project: 'p', prose: { p: KEYS }, sanitize: h => h };
+const Q46 = '- The PostToolUse hook `norn mail check --inject` ran 12,379 times in 11-16..19. It printed something only 112 times.\n'
+  + '- Each run costs 0.72 CPU-s and about 1 s of wall time while the agent waits. That adds up to about 3.2 h of agent wall time.\n\nSource: state/norn/notes/overhead-audit/OVERHEAD.md (RUN-b-315, DIR-b-17).';
+const QQ = { type: 'question', id: 'Q-b-46', project: 'p', title: 'Mail delivery: stop starting node after every tool call?', lane: 'mail-hook', body: Q46, created: T(1),
+  options: [{ key: 'a', text: 'drop the hook (RUN-b-315, engine/lib/mail.mjs)' }, { key: 'b', text: 'keep it' }], recommend: { key: 'a', why: 'cheap' } };
+
+test('readable-text S5: home.mjs keeps no linker of its own - no inline, no RIDS; it imports the one renderer', () => {
+  const src = fs.readFileSync(new URL('../engine/dash/home.mjs', import.meta.url), 'utf8');
+  assert.doesNotMatch(src, /\bconst inline\b|\bRIDS\b/); assert.match(src, /import \{[^}]*\brenderProse\b[^}]*\} from '\.\/prose\.mjs'/);
+});
+
+test('readable-text S5: the question card\'s body equals the Inbox\'s rendering of it (list, code span, values); the option buttons stay plain text', () => {
+  const want = renderProse(Q46, { ...KEYS, project: 'p', sanitize: PCX.sanitize, clamp: true, key: 'p:Q-b-46' });
+  assert.match(want, /<ul>[\s\S]*<code>norn mail check --inject<\/code>[\s\S]*class="pv"[\s\S]*data-rid="RUN-b-315"/);
+  assert.ok(inbox({ items: [QQ], prose: { p: KEYS } }, { ...PCX, now: Date.parse(T(60)), projects: [] }).includes(want), 'the Inbox draws the body so');
+  const html = renderThread(homeEvents({ needs: [QQ] }), PCX);
+  assert.ok(html.includes(want), 'the Controller card draws the same body');
+  const btns = html.match(/<button[^>]*data-act="answer"[\s\S]*?<\/button>/g);
+  assert.equal(btns.length, 2); assert.match(btns[0], /RUN-b-315, engine\/lib\/mail\.mjs/);
+  for (const b of btns) assert.doesNotMatch(b, /<a\b|class="rid|ppath|prose/, 'a button holds no link');
+});
+
+test('readable-text S5: a controller message draws its list, table and fenced code; the owner\'s message keeps its line breaks; a run\'s why carries the marks inline', () => {
+  const ev = [{ key: 'c1', ts: T(1), cat: 'chat', kind: 'you', text: 'stop RUN-399\nre-queue it' },
+    { key: 'c2', ts: T(2), cat: 'chat', kind: 'controller', images: [], text: 'Done:\n\n- RUN-b-705 DONE\n- `fed.mjs` meter 26.0 -> 26.3\n\n| lane | state |\n|---|---|\n| ci-fix | red |\n\n```\nnorn tests run tests/x.test.mjs\n```' },
+    { key: 'r1', ts: T(3), cat: 'run', kind: 'run-end', run: 'RUN-9', outcome: 'stopped', why: 'red at tests/x.test.mjs:82 (2 !== 1); b/ci-fix owns it', images: [] }];
+  const html = renderThread(ev, PCX), li = k => html.split('<li class="ev ').find(x => new RegExp(`^ev-${k}[ "]`).test(x));   // a card holds lists of its own: cut at the next card
+  assert.match(li('you'), /<div class="bubble txt"><div class="prose"><p>stop <a class="rid r-run"[^>]*data-rid="RUN-399"[^>]*>RUN-399<\/a><br>re-queue it<\/p>/);
+  const c = li('controller');
+  assert.match(c, /<div class="msg txt"><div class="prose">/); assert.match(c, /<ul>\s*<li>/); assert.match(c, /<table>[\s\S]*<td>[\s\S]*ci-fix/); assert.match(c, /<pre class="code"><code[^>]*>norn tests run/);
+  assert.match(c, /data-rid="RUN-b-705"[^>]*>RUN-b-705<\/a> <span class="chip done">DONE<\/span>/); assert.match(c, /class="pba"/);
+  const w = li('run-end').match(/<div class="txt">([\s\S]*?)<\/div>/)[1];
+  assert.match(w, /^<span class="prose pinline">/); assert.match(w, /data-line="82"/); assert.match(w, /title="lane ci-fix of home b"/); assert.match(w, /<span class="pop pmono">!==<\/span>/);
 });
 
 const HOME = {
@@ -181,7 +219,10 @@ test('C2 the Controller tab at 390 x 844 (phone, both grounds): document scrollW
   try {
     fs.mkdirSync(path.dirname(threadFile(f.pa.state)), { recursive: true });
     const long = 'x'.repeat(300), cmd = 'git push --force-with-lease origin feat/dash-phone-header-and-a-very-long-branch-name-that-does-not-break';
-    fs.writeFileSync(threadFile(f.pa.state), [{ ts: T(0), seg: 1, kind: 'owner', text: `look at ${long}` }, { ts: T(1), seg: 1, kind: 'text', text: `run \`${cmd}\` ${long} C:/nowhere/a-very-long-shot-name-for-the-phone-test.png` }]
+    // readable-text S5: a fenced code block of 200 characters a line wraps inside the message
+    const fence = '```\n' + `${'y'.repeat(200)}\n${'z'.repeat(199)};\n` + '```';
+    fs.writeFileSync(threadFile(f.pa.state), [{ ts: T(0), seg: 1, kind: 'owner', text: `look at ${long}` }, { ts: T(1), seg: 1, kind: 'text', text: `run \`${cmd}\` ${long} C:/nowhere/a-very-long-shot-name-for-the-phone-test.png` },
+      { ts: T(2), seg: 1, kind: 'text', text: `the run:\n\n${fence}` }]
       .map(l => JSON.stringify(l)).join('\n') + '\n');
     const measure = async (w, h, ground, mobile) => {
       await pg.send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: mobile ? 2 : 1, mobile });
