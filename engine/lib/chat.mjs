@@ -20,7 +20,7 @@ import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { adapterFor, capsOf, harnessOf } from './harness/index.mjs';
 import { drain as drainOutbox, decide as decideApproval, approvalsDir, readVerdict, readRequest, chatDir, threadFile } from './chatact.mjs';
-import { readEventsAsync, recordsFile, fold, loadState, heldLanes, holdWho, hhmm, roleAddr } from './records.mjs';
+import { readEventsAsync, recordsFile, fold, loadStateAsync, heldLanes, holdWho, hhmm, roleAddr } from './records.mjs';
 import { POLICY_DEFAULTS } from './policy.mjs';
 import { HANDOFF_PROMPT, ctxLevel, kTok } from './ctxlimit.mjs';
 import { checkMailAsync } from './mail.mjs';
@@ -191,22 +191,9 @@ function leaseClash(p, cur) {
     throw Object.assign(new Error(`another Norn chat serves project ${p.name} (pid ${cur.pid}): one chat per project - talk there, or stop that dashboard`), { status: 409 });
   }
 }
-function takeLease(p) {
-  const f = leaseFile(p.state);
-  fs.mkdirSync(chatDir(p.state), { recursive: true });
-  for (let i = 0; i < 3; i++) {
-    try { fs.writeFileSync(f, leaseBody(), { flag: 'wx' }); leased.add(leaseKey(p.state)); return; }
-    catch (e) { if (e.code !== 'EEXIST') throw e; }
-    let cur = null;
-    try { cur = JSON.parse(fs.readFileSync(f, 'utf8')); } catch { /* being written: retry */ }
-    leaseClash(p, cur);
-    if (cur) { try { fs.unlinkSync(f); } catch { /* someone else took it over */ } }
-  }
-  throw contended(p, f);
-}
-/** takeLease on fs.promises: a GET that makes the chat (GET /api/chat) takes the lease first, then createChat({ leased: true }) -
- *  a sync mkdir / write on a GET blocks the dashboard's loop (on Windows 0.5-2.4 s; the async census counts it) */
-export async function leaseChat(p) {
+/** on fs.promises: createChat runs on the dashboard's thread (a GET or a chat tap makes the chat), and a sync mkdir / write there
+ *  blocks the dashboard's loop (on Windows 0.5-2.4 s; the async census counts it) */
+async function takeLease(p) {
   const f = leaseFile(p.state);
   await fs.promises.mkdir(chatDir(p.state), { recursive: true });
   for (let i = 0; i < 3; i++) {
@@ -219,9 +206,9 @@ export async function leaseChat(p) {
   }
   throw contended(p, f);
 }
-function dropLease(p) {
+async function dropLease(p) {
   leased.delete(leaseKey(p.state));
-  try { if (JSON.parse(fs.readFileSync(leaseFile(p.state), 'utf8')).pid === process.pid) fs.unlinkSync(leaseFile(p.state)); } catch { /* gone */ }
+  try { if (JSON.parse(await fs.promises.readFile(leaseFile(p.state), 'utf8')).pid === process.pid) await fs.promises.unlink(leaseFile(p.state)); } catch { /* no lease file (or another's being written): nothing of ours to drop */ }
 }
 
 const NOTE_KINDS = new Set(['approval', 'verdict', 'done', 'show']);
@@ -257,10 +244,12 @@ function lastTurns(items) {
   return items.slice(from).filter(l => l.kind === 'owner' || l.kind === 'text').map(l => (l.kind === 'owner' ? `**owner** (${l.ts}): ${cl(l.text)}` : `**controller**: ${cl(l.text)}`));
 }
 /** the approval cards still waiting for the owner's tap: [{ id, title }] */
-function waitingCards(state) {
+async function waitingCards(state) {
   let names = [];
-  try { names = fs.readdirSync(approvalsDir(state)).filter(n => /^AP-[0-9a-f]{8}\.json$/.test(n)).sort(); } catch { return []; }
-  return names.map(n => n.slice(0, -5)).filter(id => !readVerdict(state, id)).map(id => ({ id, title: readRequest(state, id)?.title ?? '' }));
+  try { names = (await fs.promises.readdir(approvalsDir(state))).filter(n => /^AP-[0-9a-f]{8}\.json$/.test(n)).sort(); } catch { return []; /* no approvals folder: no card was ever shown, none waits */ }
+  const out = [];
+  for (const id of names.map(n => n.slice(0, -5))) if (!(await readVerdict(state, id))) out.push({ id, title: (await readRequest(state, id))?.title ?? '' });
+  return out;
 }
 /**
  * The chat's cost (SPEC sec. 4 "a cost line in the pane"): the turns of one day (`day` = a UTC YYYY-MM-DD, or `since` = ms) ->
@@ -293,10 +282,11 @@ export function chatCost(lines, { day = null, since = null, perPct = null } = {}
 /**
  * o: { project (loadProject object: name, state, root, file?, install?), config? () -> { executor, exe?, model, effort, idleMs?, rawShell?,
  * context? { no_new_step_k, handoff_k, hard_max_k } } (C5: read LIVE - at each message, start and turn end; else the fixed fields below),
- * executor, exe?, model, effort, idleMs?, rawShell?, context?, graceMs?, spawnFn?, env?, outboxMs?, handoffMs?, leased? (leaseChat took the lease) }
- * -> { send(text), status(), subscribe(fn) -> off, stop(why), close(), drain(), decide(id, verdict), note(kind, data) }. subscribe(fn): fn(line, index) for every line appended.
+ * executor, exe?, model, effort, idleMs?, rawShell?, context?, graceMs?, spawnFn?, env?, outboxMs?, handoffMs? }
+ * -> (a promise: the lease is taken on fs.promises) { send(text), status(), subscribe(fn) -> off, stop(why), close(), drain() -> promise,
+ * decide(id, verdict) -> promise, note(kind, data) }. subscribe(fn): fn(line, index) for every line appended.
  */
-export function createChat(o) {
+export async function createChat(o) {
   const p = o.project, spawnFn = o.spawnFn ?? spawn, graceMs = o.graceMs ?? 30000;
   let picked;   // R1: the chat's pick (chatPick of the thread), read once, then kept by pick()
   function cfgOf() {
@@ -312,11 +302,10 @@ export function createChat(o) {
     if (!fam || capsOf(cfg.executor).chat === 'none') throw new Error(`executor ${cfg.executor} has no chat (caps.chat none)`);
     return adapterFor(fam);
   };
-  try { chatCapable(cfgOf()); } catch (e) { if (o.leased) dropLease(p); throw e; }
-  if (!o.leased) takeLease(p);
-  else if (!leased.has(leaseKey(p.state))) throw contended(p, leaseFile(p.state));   // leased: true without leaseChat's lease
+  chatCapable(cfgOf());   // before the lease: an executor without chat leaves no lease file behind
+  await takeLease(p);
   const subs = new Set();
-  let proc = null, seg = null, count = null, outbox = null, segCtx = null, rolling = null, closing = false, rollAfter = false;
+  let proc = null, seg = null, count = null, outbox = null, segCtx = null, rolling = null, closing = false, rollAfter = false, drainQ = Promise.resolve(), ticking = false;
   const outq = [];   // owner messages that wait in Norn while the process rolls over (a hand-off, a Settings restart)
   const live = me => { try { return cfgOf(); } catch { return me?.cfg ?? null; } };   // a Settings file being written: the last good one
 
@@ -346,11 +335,11 @@ export function createChat(o) {
     const adapter = chatCapable(cfg);
     const cmd = adapter.chatCommand({ exe: cfg.exe, model: cfg.model, effort: cfg.effort, session_id: seg.session_id, resume, mcp: chatMcp(p),
       system: rolePack(p), cwd: chatDir(p.state), addDirs: p.root ? [p.root] : [], rawShell: cfg.rawShell, profile: profileOf(p.policy, 'chat') });
-    fs.mkdirSync(cmd.cwd, { recursive: true });
+    // cmd.cwd is the chat folder: the lease made it (no sync mkdir on a chat send)
     const child = spawnFn(cmd.exe, cmd.args, { cwd: cmd.cwd, env: { ...chatEnv(o.env ?? process.env), ...(cmd.env || {}) }, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
     const me = { child, adapter, cfg, feed: Promise.resolve(), pending: 0, inited: false, why: null, idle: null, kill: null, settle: null, since: null, doing: null, buf: '', err: '', done: false, handoff: null };
     proc = me;
-    clearInterval(outbox); outbox = setInterval(drain, o.outboxMs ?? 500); outbox.unref?.();
+    clearInterval(outbox); outbox = setInterval(tick, o.outboxMs ?? 500); outbox.unref?.();
     child.stdout.on('data', b => {
       clearTimeout(me.settle);   // any output (thinking and progress lines too): the CLI is still working on a message
       me.buf += b.toString('utf8');
@@ -428,29 +417,34 @@ export function createChat(o) {
     else writeHandoff(me, null, turn.ok ? 'the hand-off turn said nothing' : `the hand-off turn failed: ${clip(turn.error ?? turn.subtype ?? '?', 300)}`);
     stop('handoff');
   }
-  /** chat/handoff-<n>.md = the model's hand-off (or a FORCED note) + what Norn carries itself: the chat's live holds, the cards waiting, the last turns */
+  /** chat/handoff-<n>.md = the model's hand-off (or a FORCED note) + what Norn carries itself: the chat's live holds, the cards waiting, the last turns.
+   *  dash-speed S8a: read and written on fs.promises (it runs on the dashboard's thread); h.file is named at once (one writer per hand-off),
+   *  h.wrote resolves once the file is on disk - completeHandoff waits for it before the next segment can read it */
   function writeHandoff(me, said, forcedWhy = null) {
-    const h = me.handoff, file = path.join(chatDir(p.state), `handoff-${h.n}.md`);
+    const h = me.handoff, file = path.join(chatDir(p.state), `handoff-${h.n}.md`), turns = lastTurns(readThread(p.state).items);
     if (!said) h.forced = true;
-    let holds = [];
-    try { holds = heldLanes(loadState(p.state).items).filter(x => x.holder === 'chat'); } catch { /* no records yet */ }
-    const cards = waitingCards(p.state), turns = lastTurns(readThread(p.state).items);
-    h.carried = { threads: said ? openThreads(said).length : 0, holds: holds.length, cards: cards.length };
-    const md = [`# Hand-off ${h.n} - project ${p.name}, segment ${h.from_seg} -> ${h.from_seg + 1}`, '',
-      `Written ${new Date().toISOString()} at context ${kTok(h.ctx)}.${h.forced ? ` FORCED: ${forcedWhy} - no hand-off from the model; Norn wrote this from the thread and the records.` : ''}`, '',
-      ...(said ? ["# The controller's hand-off", '', said, ''] : []),
-      '# Norn: carried mechanically', '', '## Lanes held by this chat', ...(holds.length ? holds.map(x => `- ${x.id} held by ${holdWho(x)} until ${hhmm(x.until)}${x.why ? `: ${x.why}` : ''}`) : ['- none']), '',
-      "## Cards waiting for the owner's tap", ...(cards.length ? cards.map(c => `- ${c.id}: ${c.title}`) : ['- none']), '',
-      '## The last turns, verbatim', ...(turns.length ? turns : ['(none)']), ''].join('\n');
-    fs.mkdirSync(chatDir(p.state), { recursive: true });
-    fs.writeFileSync(file, md, 'utf8');
     h.file = file;
+    h.wrote = (async () => {
+      let holds = [];
+      try { holds = heldLanes((await loadStateAsync(p.state)).items).filter(x => x.holder === 'chat'); } catch { /* no records yet */ }
+      const cards = await waitingCards(p.state);
+      h.carried = { threads: said ? openThreads(said).length : 0, holds: holds.length, cards: cards.length };
+      const md = [`# Hand-off ${h.n} - project ${p.name}, segment ${h.from_seg} -> ${h.from_seg + 1}`, '',
+        `Written ${new Date().toISOString()} at context ${kTok(h.ctx)}.${h.forced ? ` FORCED: ${forcedWhy} - no hand-off from the model; Norn wrote this from the thread and the records.` : ''}`, '',
+        ...(said ? ["# The controller's hand-off", '', said, ''] : []),
+        '# Norn: carried mechanically', '', '## Lanes held by this chat', ...(holds.length ? holds.map(x => `- ${x.id} held by ${holdWho(x)} until ${hhmm(x.until)}${x.why ? `: ${x.why}` : ''}`) : ['- none']), '',
+        "## Cards waiting for the owner's tap", ...(cards.length ? cards.map(c => `- ${c.id}: ${c.title}`) : ['- none']), '',
+        '## The last turns, verbatim', ...(turns.length ? turns : ['(none)']), ''].join('\n');
+      await fs.promises.writeFile(file, md, 'utf8');   // the chat folder: the lease made it
+    })().catch(e => process.emitWarning(`chat hand-off write failed: ${e.message}`));   // the carry-over then says the file is missing
   }
-  // the old process is gone: the divider line, then a NEW segment that the next message (or the waiting ones) starts with the carry-over
-  function completeHandoff(me, why, code) {
+  // the old process is gone: the divider line, then a NEW segment that the next message (or the waiting ones) starts with the carry-over,
+  // once the hand-off file is on disk
+  async function completeHandoff(me, why, code) {
     const h = me.handoff;
     clearTimeout(h.timer);
     if (!h.file) writeHandoff(me, null, `the session ended during the hand-off turn (${why}${code !== null && code !== undefined ? ` ${code}` : ''})`);
+    await h.wrote;
     append('handoff', { phase: 'done', n: h.n, from_seg: h.from_seg, ctx: h.ctx, forced: h.forced, file: h.file, carried: h.carried });
     newSegment(randomUUID(), 'handoff', live(me) ?? me.cfg, { handoff: h.n });
     rolling = null;
@@ -472,9 +466,9 @@ export function createChat(o) {
     if (me.done) return;
     me.done = true;
     clearTimeout(me.idle); clearTimeout(me.kill); clearTimeout(me.settle);
-    if (proc === me) { proc = null; clearInterval(outbox); drain(); }
+    if (proc === me) { proc = null; clearInterval(outbox); drain().catch(drainFailed); }   // the outbox's last events (a pass of its own: after the stop line)
     append('stop', { why, code, ...(err ? { err } : {}) });
-    if (me.handoff) return completeHandoff(me, why, code);
+    if (me.handoff) { me.after = completeHandoff(me, why, code); return; }
     if (rolling === 'clear') newSegment(randomUUID(), 'clear', live(me) ?? me.cfg);   // R1: /clear - the next message starts a fresh session
     if (rolling === 'settings' || rolling === 'clear') { rolling = null; if (!closing) flush(); }
   }
@@ -606,12 +600,11 @@ export function createChat(o) {
   /** stop the process (shutdown) and wait until it is gone */
   function close() {
     closing = true;
-    dropLease(p);
-    const me = proc;
-    if (!me) return threadFlushed(p.state);
+    const dropped = dropLease(p), me = proc, settled = () => Promise.all([dropped, drainQ]).then(() => threadFlushed(p.state));   // the last drain's lines too
+    if (!me) return settled();
     const gone = new Promise(r => me.child.once('close', r));
     stop('shutdown');
-    return gone.then(() => threadFlushed(p.state));
+    return gone.then(() => me.after).then(settled);
   }
   function status() {
     const items = seg ? null : readThread(p.state).items, t = seg ? { seg } : threadState(items);
@@ -621,16 +614,28 @@ export function createChat(o) {
       effort: cfg.effort, raw_shell: cfg.rawShell, ctx, context: cfg.context, handing_off: rolling === 'handoff', pick: picked ?? null, defaults: cfg.defaults ?? null };
   }
   function subscribe(fn) { subs.add(fn); return () => subs.delete(fn); }
-  /** C3: the MCP chat profile's outbox (approval cards, timeouts, done cards, shown files) into the thread - its one writer */
+  /** C3: the MCP chat profile's outbox (approval cards, timeouts, done cards, shown files) into the thread - its one writer. dash-speed
+   *  S8a: on fs.promises, one pass after the other (two at once would take the same files twice) -> the count of events */
   function drain() {
-    const evs = drainOutbox(p.state);
-    for (const { kind, ...data } of evs) if (NOTE_KINDS.has(kind)) append(kind, data);
-    return evs.length;
+    const r = drainQ.then(async () => {
+      const evs = await drainOutbox(p.state);
+      for (const { kind, ...data } of evs) if (NOTE_KINDS.has(kind)) append(kind, data);
+      return evs.length;
+    });
+    drainQ = r.catch(() => { /* the failure is the caller's (r): the next pass still runs */ });
+    return r;
+  }
+  const drainFailed = e => process.emitWarning(`chat outbox drain failed: ${e.message}`);
+  /** the 500 ms timer's pass: none while the last one still runs (a slow disk never piles up passes) */
+  function tick() {
+    if (ticking) return;
+    ticking = true;
+    drain().catch(drainFailed).finally(() => { ticking = false; });
   }
   /** the owner's tap on an approval card (a button, no model): approve | deny; ActError 404 / 409 */
-  function decide(id, verdict, o = {}) {
-    drain();
-    const v = decideApproval(p.state, id, verdict, 'owner');
+  async function decide(id, verdict, o = {}) {
+    await drain();
+    const v = await decideApproval(p.state, id, verdict, 'owner');
     append('verdict', { id, verdict, by: 'owner', ...(o.via ? { via: o.via } : {}) });
     return v;
   }

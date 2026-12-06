@@ -39,7 +39,7 @@ const segs = p => lines(p).filter(l => l.kind === 'segment');
 
 // ---------- fake usage crossing 90 / 110 / 150k ----------
 test('C5 90k: past no_new_step_k the meter turns amber and nothing else happens (no hand-off, same segment)', async () => {
-  const p = proj(), chat = mkChat(p, cfgOf());
+  const p = proj(), chat = await mkChat(p, cfgOf());
   try {
     await say(chat, 'thread: fix the water');
     await say(chat, '!ctx 95000');
@@ -55,7 +55,7 @@ test('C5 90k: past no_new_step_k the meter turns amber and nothing else happens 
 });
 
 test('C5 110k: between turns Norn sends the fixed hand-off turn, writes handoff-1.md, and the next message starts a NEW segment carrying it', async () => {
-  const p = proj(), chat = mkChat(p, cfgOf());
+  const p = proj(), chat = await mkChat(p, cfgOf());
   try {
     await say(chat, 'thread: fix the water');
     await say(chat, 'promise: shots by noon');
@@ -100,7 +100,7 @@ test('C5 110k: between turns Norn sends the fixed hand-off turn, writes handoff-
 });
 
 test('C5 150k: past hard_max_k the hand-off is forced - no model turn, Norn writes the file from the thread and the records', async () => {
-  const p = proj(), chat = mkChat(p, cfgOf());
+  const p = proj(), chat = await mkChat(p, cfgOf());
   try {
     await say(chat, 'thread: fix the water');
     const seg2 = next(chat, l => l.kind === 'segment' && l.n === 2);
@@ -116,7 +116,7 @@ test('C5 150k: past hard_max_k the hand-off is forced - no model turn, Norn writ
 });
 
 test('C5 a hand-off turn that fails (the process dies) falls back to the forced hand-off; the thread goes on', async () => {
-  const p = proj(), chat = mkChat(p, cfgOf());
+  const p = proj(), chat = await mkChat(p, cfgOf());
   try {
     await say(chat, '!no-handoff');   // the fake exits 3 on the hand-off turn
     const seg2 = next(chat, l => l.kind === 'segment' && l.n === 2);
@@ -130,7 +130,7 @@ test('C5 a hand-off turn that fails (the process dies) falls back to the forced 
 });
 
 test('C5 the thresholds are read live from the config (policy.context.controller): a lower handoff_k hands off earlier', async () => {
-  const p = proj(), cfg = cfgOf(), chat = mkChat(p, cfg);
+  const p = proj(), cfg = cfgOf(), chat = await mkChat(p, cfg);
   try {
     await say(chat, 'one');
     cfg.context = { no_new_step_k: 1, handoff_k: 2, hard_max_k: 150 };
@@ -148,7 +148,7 @@ test('C5 holds, waiting cards and open threads survive: listed in the file and i
   const until = new Date(Date.now() + 30 * MIN).toISOString().replace(/\.\d{3}Z$/, 'Z');
   record(p.state, { kind: 'lane', ev: 'claim', id: 'L:water', by: 'controller', data: { until, holder: 'chat', why: 'the chat works on it', via: 'chat:chat' } }, { views: false });
   const waiting = requestApproval(p.state, { title: 'Pause p', ms: 60000, pollMs: 20 });   // a tier-2 card waiting for the tap
-  const chat = mkChat(p, cfgOf());
+  const chat = await mkChat(p, cfgOf());
   try {
     await say(chat, 'thread: fix the water');
     await say(chat, 'thread: review RUN-7');
@@ -173,7 +173,7 @@ test('C5 holds, waiting cards and open threads survive: listed in the file and i
 });
 
 test('C5 messages sent while the hand-off runs wait in Norn and reach the NEW segment (never the old, full session)', async () => {
-  const p = proj(), chat = mkChat(p, cfgOf());
+  const p = proj(), chat = await mkChat(p, cfgOf());
   try {
     await say(chat, 'thread: one');
     const handing = next(chat, l => l.kind === 'handoff' && l.phase === 'turn');
@@ -193,7 +193,7 @@ test('C5 messages sent while the hand-off runs wait in Norn and reach the NEW se
 
 // ---------- settings obeyed live ----------
 test('C5 settings live: a model / effort change restarts the idle process on the next message (same session, resumed); idle minutes apply at once', async () => {
-  const p = proj(), cfg = cfgOf({ model: 'm1' }), chat = mkChat(p, cfg);
+  const p = proj(), cfg = cfgOf({ model: 'm1' }), chat = await mkChat(p, cfg);
   try {
     await say(chat, 'a');
     assert.equal(lines(p).find(l => l.kind === 'session').model, 'm1');
@@ -312,7 +312,7 @@ test('C5 cost: per-turn tokens (never the repeated per-message usage), per-proce
 });
 
 test('C5 the fake chat reports per-turn usage on the turn line and a per-process cumulative cost (as claude does)', async () => {
-  const p = proj(), chat = mkChat(p, cfgOf());
+  const p = proj(), chat = await mkChat(p, cfgOf());
   try {
     await say(chat, 'one'); await say(chat, 'two');
     const turns = lines(p).filter(l => l.kind === 'turn');
