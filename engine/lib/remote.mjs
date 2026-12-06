@@ -1,14 +1,14 @@
 // META-CONTROLLER C6 (SPEC sec. 5, DEC-140): reach the dashboard from your phone through a private network YOU run - Tailscale Serve
 // first (your own tailnet; Serve sets the Tailscale-User-Login identity header), Cloudflare Access second (documented in SETUP.md).
 // The dashboard keeps listening on 127.0.0.1 only: the tunnel agent connects locally. Norn never installs, embeds or starts a
-// tunnel by itself; `norn remote setup` prints the commands and runs `tailscale serve` only with --apply. Tailscale FUNNEL (the
+// tunnel by itself; `norn remote setup` prints the commands and runs `tailscale serve` only with --apply (or the dashboard's Turn on). Tailscale FUNNEL (the
 // public internet) is refused: its requests carry no identity header and are marked Tailscale-Funnel-Request.
 // machine.json dash.remote = { enabled, trust: tailscale | cloudflare-access, hosts: [host names], logins: [allowed logins] }.
 // Off (absent or enabled false) = the dashboard behaves exactly as before C6.
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomBytes, createHash, timingSafeEqual } from 'node:crypto';
-import { spawnSync, execFile } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { which } from './paths.mjs';
 import { updateMachine } from './config.mjs';
 
@@ -128,29 +128,23 @@ export function createPairing({ file, now = Date.now, rand = randomBytes }) {
 export const devicesFile = meta => path.join(meta, 'local', 'remote-devices.json');
 export function deviceCount(meta) { try { return (JSON.parse(fs.readFileSync(devicesFile(meta), 'utf8')).devices ?? []).length; } catch { return 0; } }
 
-// ---------- tailscale (found, version, this PC's name + login; `serve` only on --apply) ----------
+// ---------- tailscale (found, version, this PC's name + login; `serve` only on --apply or the dashboard's Turn on / Turn off) ----------
 const DEFAULT_EXE = { win32: 'C:/Program Files/Tailscale/tailscale.exe', darwin: '/Applications/Tailscale.app/Contents/MacOS/Tailscale' };
 /** the tailscale CLI: META_TAILSCALE (tests: a fake), else PATH, else the installer's default place; null = not found */
 export function findTailscale(env = process.env, platform = process.platform) {
   if (env.META_TAILSCALE) return fs.existsSync(env.META_TAILSCALE) ? env.META_TAILSCALE : null;
   return which('tailscale', { env, platform }) ?? (DEFAULT_EXE[platform] && fs.existsSync(DEFAULT_EXE[platform]) ? DEFAULT_EXE[platform] : null);
 }
-export function runTailscale(exe, args, env = process.env) {
+/** the one tailscale runner (the CLI, doctor and the dashboard): execFile, never blocking the dashboard's event loop (`status --json` took 0.9 s,
+ *  `serve status --json` 3.0 s on the owner's PC). -> Promise<{ status, out, err }>, never rejects; o.kids: the dashboard's child set (its close kills them) */
+export function tailscaleA(exe, args, { env = process.env, timeout = 30000, kids } = {}) {
   const [cmd, argv] = /\.m?js$/.test(exe) ? [process.execPath, [exe, ...args]] : [exe, args];
-  const r = spawnSync(cmd, argv, { encoding: 'utf8', timeout: 30000, windowsHide: true, env });
-  return { status: r.status, out: r.stdout ?? '', err: r.stderr ?? (r.error?.message ?? '') };
-}
-/** remote-header S1: the dashboard's runner - execFile, never blocking the event loop (`status --json` took 0.9 s, `serve status --json`
- *  3.0 s on the owner's PC). -> Promise<{ status, out, err }>, never rejects; o.kids: the dashboard's child set (its close kills them) */
-export function tailscaleA(exe, args, { env = process.env, timeout = 8000, kids } = {}) {
-  const [cmd, argv] = /.m?js$/.test(exe) ? [process.execPath, [exe, ...args]] : [exe, args];
   return new Promise(res => { const c = execFile(cmd, argv, { encoding: 'utf8', timeout, windowsHide: true, env }, (e, out, err) => { kids?.delete(c); res({ status: e ? (typeof e.code === 'number' ? e.code : 1) : 0, out: out ?? '', err: err || (e?.message ?? '') }); }); kids?.add(c); });
 }
-/** read-only facts: { version, host, login, running } (`tailscale version`, `tailscale status --json`) */
-export function tailscaleFacts(exe, env) {
-  const v = runTailscale(exe, ['version'], env), version = v.status === 0 ? v.out.trim().split(/\r?\n/)[0] : null;
+/** read-only facts: { version, host, login, running } (`tailscale version` and `tailscale status --json`, side by side) */
+export async function tailscaleFacts(exe, o) {
+  const [v, s] = await Promise.all([tailscaleA(exe, ['version'], o), tailscaleA(exe, ['status', '--json'], o)]), version = v.status === 0 ? v.out.trim().split(/\r?\n/)[0] : null;
   let host = null, login = null, running = false;
-  const s = runTailscale(exe, ['status', '--json'], env);
   try {
     const j = JSON.parse(s.out);
     running = j.BackendState === 'Running';
@@ -161,12 +155,42 @@ export function tailscaleFacts(exe, env) {
 }
 export const serveCmd = port => ['serve', '--bg', `http://127.0.0.1:${port}`];
 export const serveOffCmd = () => ['serve', '--https=443', 'off'];
+const tsLine = a => `tailscale ${a.join(' ')}`, said = r => (r.status === 0 ? [r.out, r.err] : [r.err, r.out]).map(x => String(x).trim()).find(Boolean)?.split(/\r?\n/)[0] ?? '';   // its first non-blank line
+
+/**
+ * remote-header S2 (PLAN 3.1 option 1): THE switch, one async core for `norn remote setup / off --apply` and the dashboard's Turn on / Turn off.
+ * on: Serve on, then machine.json dash.remote (nothing is written unless Serve came up). off: Norn refuses first (dash.remote.enabled false),
+ * then Serve off - a failed `serve off` still leaves the door shut on Norn's side, and its step says the command to run by hand. Paired
+ * devices stay paired. o: { on, machineFile, port (the dashboard's), host?, login? (setup's overrides), env, kids, facts? (already read) }
+ * -> { ok, steps: [{ what, cmd (the command line or null), ok, said }], remote (dash.remote as written, or null when nothing was) }
+ */
+export async function remoteApply({ on, machineFile, port, host = null, login = null, env = process.env, kids, facts = null }) {
+  const exe = findTailscale(env), steps = [], step = (what, cmd, ok, s) => { steps.push({ what, cmd, ok, said: s }); return ok; }, o = { env, kids };
+  if (!on) {
+    const m = updateMachine(machineFile, raw => (raw.dash?.remote ? { dash: { ...raw.dash, remote: { ...raw.dash.remote, enabled: false } } } : {}));
+    step('Norn refuses the address', null, true, m.dash?.remote ? 'machine.json dash.remote.enabled = false' : 'dash.remote was not set');
+    if (!exe) step('Serve off', null, true, 'tailscale not found - nothing to stop there');
+    else { const r = await tailscaleA(exe, serveOffCmd(), o); step('Serve off', tsLine(serveOffCmd()), r.status === 0, r.status === 0 ? said(r) || 'stopped' : `failed (exit ${r.status}): ${said(r)} - run it yourself: ${tsLine(serveOffCmd())}`); }
+    return { ok: steps.every(s => s.ok), steps, remote: m.dash?.remote ?? null };
+  }
+  if (!step('Tailscale installed', null, !!exe, exe ? fwdExe(exe) : 'tailscale not found - install it from https://tailscale.com/download (Norn never installs it)')) return { ok: false, steps, remote: null };
+  const f = facts ?? await tailscaleFacts(exe, o), H = (host ?? f.host)?.toLowerCase().replace(/\.$/, '') ?? null, L = login ?? f.login;
+  if (!step('Signed in', null, !!H, H ? `this PC is ${H}${L ? `, signed in as ${L}` : ''}` : 'not signed in or not running - open Tailscale and sign in (or pass --host <pc>.<tailnet>.ts.net --login <you>)')) return { ok: false, steps, remote: null };
+  const r = await tailscaleA(exe, serveCmd(port), o);
+  if (!step('Serve on', tsLine(serveCmd(port)), r.status === 0, r.status === 0 ? said(r) || 'serving' : `failed (exit ${r.status}): ${said(r)}`)) return { ok: false, steps, remote: null };
+  const remote = { enabled: true, trust: 'tailscale', hosts: [H], logins: L ? [L] : [] };
+  updateMachine(machineFile, raw => ({ dash: { ...(raw.dash ?? { port, bind: '127.0.0.1' }), remote } }));
+  step('Norn accepts the address', null, true, `machine.json dash.remote: https://${H}/ for ${L ?? 'any login of your tailnet'}`);
+  return { ok: true, steps, remote };
+}
+const fwdExe = exe => exe.replace(/\\/g, '/');
+const printSteps = (steps, out) => { for (const s of steps) out(`${s.ok ? 'ok' : 'FAILED'} ${s.what}${s.cmd ? `: ran ${s.cmd}` : ''} - ${s.said}`); };
 
 /**
  * norn remote setup [--apply] [--host H] [--login L]: check for tailscale, print the plan (each command + what it does); with --apply
- * run `tailscale serve --bg http://127.0.0.1:<port>` and write dash.remote. -> exit code (0 ok, 1 not ready, 2 usage).
+ * remoteApply({ on: true }). A running dashboard takes the new dash.remote from machine.json by itself. -> exit code (0 ok, 1 not ready).
  */
-export function remoteSetup({ machineFile, machine, apply = false, host = null, login = null, env = process.env, out }) {
+export async function remoteSetup({ machineFile, machine, apply = false, host = null, login = null, env = process.env, out }) {
   const port = machine.dash?.port ?? 8737;
   out('remote setup: Tailscale Serve - your own private tailnet, never the public internet');
   const exe = findTailscale(env);
@@ -175,50 +199,43 @@ export function remoteSetup({ machineFile, machine, apply = false, host = null, 
     out('(Norn never installs network software; the second option, Cloudflare Access, is in SETUP.md "Reach Norn from your phone".)');
     return 1;
   }
-  const f = tailscaleFacts(exe, env);
-  out(`ok tailscale ${f.version ?? '(version unknown)'} (${exe.replace(/\\/g, '/')})`);
+  const f = await tailscaleFacts(exe, { env });
+  out(`ok tailscale ${f.version ?? '(version unknown)'} (${fwdExe(exe)})`);
   const H = (host ?? f.host)?.toLowerCase().replace(/\.$/, '') ?? null, L = login ?? f.login;
   if (f.running && H) out(`ok tailnet: signed in${L ? ` as ${L}` : ''}; this PC is ${H}`);
   else out('note tailnet: not signed in or not running - open Tailscale and sign in (or pass --host <pc>.<tailnet>.ts.net --login <you>)');
   const remote = { enabled: true, trust: 'tailscale', hosts: H ? [H] : [], logins: L ? [L] : [] };
-  const ts = a => `tailscale ${a.join(' ')}`;
-  out(`The plan${apply ? '' : ' - nothing runs and nothing is written until you add --apply'}:`);
-  out(`  1. ${ts(serveCmd(port))}`);
+  out(`The plan${apply ? '' : ' - nothing runs and nothing is written until you add --apply (or press Turn on in the dashboard: the phone icon beside the cog)'}:`);
+  out(`  1. ${tsLine(serveCmd(port))}`);
   out(`     serves the dashboard at ${H ? `https://${H}/` : 'https://<pc>.<tailnet>.ts.net/'} to devices signed in to YOUR tailnet only (--bg: it stays on after a restart).`);
   out('     The dashboard itself keeps listening on 127.0.0.1; Serve adds the Tailscale-User-Login header Norn checks.');
   out(`  2. machine.json dash.remote = ${JSON.stringify(remote)}`);
-  out(`     Norn then answers that host name only, for ${L ? L : 'any login of your tailnet'} only; every page but the pairing page needs a paired device.`);
-  out('  3. norn dash restart        (the dashboard reads dash.remote when it starts)');
-  out('Then: Settings > Notifications > Reach Norn from your phone > Pair a device (a single-use code), open the address on your phone, enter it.');
-  out(`Check: ${ts(['serve', 'status'])}    Undo: ${ts(serveOffCmd())} and norn remote off --apply`);
+  out(`     Norn then answers that host name only, for ${L ? L : 'any login of your tailnet'} only; every page but the pairing page needs a paired device. A running dashboard takes it at once.`);
+  out('Then: the phone icon beside the cog (or Settings > Notifications > Reach Norn from your phone) > Pair a device (a single-use code), open the address on your phone, enter it.');
+  out(`Check: ${tsLine(['serve', 'status'])}    Undo: norn remote off --apply (dash.remote off, then ${tsLine(serveOffCmd())})`);
   out('Never: tailscale funnel - that is the public internet; Norn refuses Funnel requests.');
   if (!apply) return 0;
-  if (!H) { out('not applied: no host name (sign in to Tailscale, or pass --host)'); return 1; }
-  const r = runTailscale(exe, serveCmd(port), env);
-  if (r.status !== 0) { out(`not applied: ${ts(serveCmd(port))} failed (exit ${r.status}): ${(r.err || r.out).trim().split(/\r?\n/)[0] ?? ''}`); return 1; }
-  out(`ran: ${ts(serveCmd(port))}`);
-  updateMachine(machineFile, raw => ({ dash: { ...(raw.dash ?? { port, bind: '127.0.0.1' }), remote } }));
-  out(`wrote ${machineFile.replace(/\\/g, '/')} (dash.remote) - now run: norn dash restart`);
-  return 0;
+  const r = await remoteApply({ on: true, machineFile, port, host, login, env, facts: f });
+  printSteps(r.steps, out);
+  out(r.ok ? `wrote ${fwdExe(machineFile)} (dash.remote)` : 'not applied: nothing was written');
+  return r.ok ? 0 : 1;
 }
 
-/** norn remote off [--apply]: `tailscale serve --https=443 off` + dash.remote.enabled = false (only with --apply). */
-export function remoteOff({ machineFile, machine, apply = false, env = process.env, out }) {
-  const on = !!remoteOf(machine), exe = findTailscale(env), ts = a => `tailscale ${a.join(' ')}`;
-  out(`remote access is ${on ? 'on' : 'off'}. The plan${apply ? '' : ' - nothing runs until you add --apply'}:`);
-  out(`  1. ${ts(serveOffCmd())}    (stops serving the dashboard to your tailnet)`);
-  out('  2. machine.json dash.remote.enabled = false, then norn dash restart');
+/** norn remote off [--apply]: remoteApply({ on: false }) - dash.remote.enabled = false, then `tailscale serve --https=443 off`. */
+export async function remoteOff({ machineFile, machine, apply = false, env = process.env, out }) {
+  out(`remote access is ${remoteOf(machine) ? 'on' : 'off'}. The plan${apply ? '' : ' - nothing runs until you add --apply'}:`);
+  out('  1. machine.json dash.remote.enabled = false    (a running dashboard refuses the address at once)');
+  out(`  2. ${tsLine(serveOffCmd())}    (stops serving the dashboard to your tailnet)`);
   if (!apply) return 0;
-  if (exe) { const r = runTailscale(exe, serveOffCmd(), env); out(r.status === 0 ? `ran: ${ts(serveOffCmd())}` : `note ${ts(serveOffCmd())} failed (exit ${r.status}) - run it yourself`); }
-  else out('note tailscale not found - nothing to stop there');
-  if (machine.dash?.remote) { updateMachine(machineFile, raw => ({ dash: { ...raw.dash, remote: { ...raw.dash.remote, enabled: false } } })); out(`wrote ${machineFile.replace(/\\/g, '/')} (dash.remote.enabled = false) - now run: norn dash restart`); }
+  const r = await remoteApply({ on: false, machineFile, port: machine.dash?.port ?? 8737, env });
+  printSteps(r.steps, out);
   return 0;
 }
 
 /** doctor rows: [kind ('ok' | 'note' | 'PROBLEM'), text] */
-export function remoteDoctor({ machine, meta, env = process.env }) {
+export async function remoteDoctor({ machine, meta, env = process.env }) {
   const raw = machine?.dash?.remote, cfg = remoteOf(machine);
-  if (!cfg) return [['note', `remote access: off${raw ? ' (dash.remote.enabled is false)' : ''} - reach Norn from your phone: norn remote setup (SETUP.md "Reach Norn from your phone")`]];
+  if (!cfg) return [['note', `remote access: off${raw ? ' (dash.remote.enabled is false)' : ''} - reach Norn from your phone: the phone icon beside the dashboard's cog, or norn remote setup (SETUP.md "Reach Norn from your phone")`]];
   const rows = [];
   if (!cfg.hosts.length) rows.push(['PROBLEM', 'remote access: no hosts in dash.remote.hosts - nothing can reach it (norn remote setup)']);
   else { const n = deviceCount(meta), k = cfg.logins.length;
@@ -227,7 +244,7 @@ export function remoteDoctor({ machine, meta, env = process.env }) {
   if (cfg.trust === 'tailscale') {
     const exe = findTailscale(env);
     if (!exe) rows.push(['PROBLEM', 'remote access: tailscale not found - install it from https://tailscale.com/download (Norn never installs it) or norn remote off --apply']);
-    else { const v = runTailscale(exe, ['version'], env); rows.push(v.status === 0 ? ['ok', `tailscale ${v.out.trim().split(/\r?\n/)[0]}`] : ['PROBLEM', `remote access: tailscale version failed (exit ${v.status})`]); }
+    else { const v = await tailscaleA(exe, ['version'], { env }); rows.push(v.status === 0 ? ['ok', `tailscale ${v.out.trim().split(/\r?\n/)[0]}`] : ['PROBLEM', `remote access: tailscale version failed (exit ${v.status})`]); }
   }
   return rows;
 }
