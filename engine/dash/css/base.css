@@ -182,7 +182,7 @@ main{padding:18px 20px;max-width:1500px;margin:0 auto}
 .chip.prov{background:var(--soft);color:var(--ink);box-shadow:inset 0 0 0 1px var(--line)}
 .chip.done,.chip.applied,.chip.in-force,.chip.active,.chip.ok{background:var(--ok-bg);color:var(--ok)}
 .chip.handoff,.chip.answered,.chip.parked,.chip.warn{background:var(--warn-bg);color:var(--warn)}
-.chip.stopped,.chip.lost,.chip.no-result,.chip.bad,.chip.overruled{background:var(--bad-bg);color:var(--bad)}
+.chip.stopped,.chip.killed,.chip.lost,.chip.no-result,.chip.bad,.chip.overruled{background:var(--bad-bg);color:var(--bad)}
 .chip.superseded,.chip.dropped,.chip.archived,.chip.revoked,.chip.withdrawn,.chip.idle{background:var(--soft);color:var(--mute)}
 /* the live hand-off state (lanes.mjs handoffOf; widgets.mjs hoChip): amber while the next session is on its way, blue once it talks. It
    wraps (never widens a phone row). .pulse = the shared pulsing dot (HTML span or SVG circle); it moves only under the motion policy
@@ -290,6 +290,9 @@ norn-chart{display:block;min-width:0;max-width:100%}.tchart{min-width:0}.tchead{
 .pv{font-variant-numeric:tabular-nums;font-weight:650;white-space:nowrap}.phead{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 .pba{display:inline-block;white-space:nowrap;padding:0 5px;border-radius:5px;background:var(--soft)}
 .parr{color:var(--mute);font-weight:700;padding:0 4px}.pop{font-weight:650;padding:0 1px}.pmath{font-style:italic}
+/* readable-text S1: a comparison is one value (4 > 3, never broken), === / !== as written, n^2 raised; an agent is a quiet mark (opens nothing) */
+.pcmp .pop{padding:0 .25em}.pmono{font:12.5px ui-monospace,Consolas,monospace}.ppow,.pmath{white-space:nowrap}.ppow sup,.pmath sup{font-size:.72em;line-height:0}
+.pwho{border-bottom:1px dotted var(--mute);cursor:help}.prose .chip{font-size:11px;padding:0 6px;line-height:17px;vertical-align:baseline}
 .pmore{display:none}
 @media (max-width:700px){.prose.pclamp:not(.open){max-height:4.5em;overflow:hidden;-webkit-mask-image:linear-gradient(var(--ink) 55%,transparent);mask-image:linear-gradient(var(--ink) 55%,transparent)}
  .pmore{display:inline-block;margin:2px 0;padding:0 8px;font-size:12px;line-height:18px}}
