@@ -11,7 +11,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { resultPath } from '../lib/result.mjs';
 import { spawn, execFile } from 'node:child_process';
 import { createStore, digestOf } from '../lib/livestate.mjs';
-import { withDefaults, merged } from '../lib/policy.mjs';
+import { withDefaults, merged, atomicWriteAsync } from '../lib/policy.mjs';
 import { recordAsync, loadState, loadStateAsync, RecordError, KINDS, writeOrigin, homeOf as homeIdOf, laneNameIn, laneIdIn, homeOfId, HOME_RE, crewFile } from '../lib/records.mjs';
 import { remoteOf, classify, cookieOf, setCookie, createPairing, devicesFile, POSTS_PER_MIN } from '../lib/remote.mjs';
 import { writeViewsAsync } from '../lib/views.mjs';
@@ -80,8 +80,29 @@ const line = s => String(s).replace(/[\r\n\u0000-\u001f]+/g, ' ').trim();
 // on fs.promises (primeFor), so the handler's own reads are memory lookups and a stalled syscall delays only its own request, never
 // the event loop. read() outside a snapshot (CLI-shaped callers: a POST after its write, a timer) is the sync form.
 const read = (p, fallback = '') => { const t = readText(p); return t === null ? fallback : t; };
+// CI-47680823826: a project.json is written by renaming a temp file over it (atomicWriteAsync), and on Windows that rename fails EPERM
+// while any process has the file open. This server's own children are handed it (--project: the refresher's `norn deliverables` at boot
+// and each minute, road, plan; a route's CLI) and read it as they load, and its GETs read it async. So per project file (its gate, made
+// by its first write or child): one write at a time, none renames while such a child or read runs, and none starts while a write waits
+// or runs. A save waits out a running child (seconds) instead of failing on it.
+const GATES = new Map(), gkey = f => { const a = path.resolve(f); return process.platform === 'win32' ? a.toLowerCase() : a; };
+const gateOf = f => { const k = gkey(f); let g = GATES.get(k); if (!g) GATES.set(k, g = { users: new Set(), write: null }); return g; };
+/** start(): a child or read of `file` under its gate (no file: as it is) */
+async function gated(file, start) {
+  if (!file) return start();
+  const g = gateOf(file); while (g.write) await g.write;
+  const pr = start(), d = () => g.users.delete(pr); g.users.add(pr); pr.then(d, d); return pr;
+}
+/** the dash's ONE writer of a project.json: after the writes before it, once no child or read of the file runs */
+function writeProject(file, text) {
+  const g = gateOf(file), prev = g.write;
+  const w = (async () => { await prev; while (g.users.size) await Promise.allSettled([...g.users]); await atomicWriteAsync(file, text); })();
+  const mine = w.catch(() => { /* the caller gets the error */ }); g.write = mine; mine.then(() => { if (g.write === mine) g.write = null; });
+  return w;
+}
+const projectArg = args => { const i = args.indexOf('--project'); return i >= 0 ? args[i + 1] : null; };
 /** the async read: missing -> fallback; the text lands in the request's snapshot (a second read() of it is a lookup) */
-const readA = async (p, fallback = '') => { const t = await readTextA(p); return t === null ? fallback : t; };
+const readA = async (p, fallback = '') => { const t = await (p && GATES.has(gkey(p)) ? gated(p, () => readTextA(p)) : readTextA(p)); return t === null ? fallback : t; };
 async function tail(p, count) {
   const text = await readA(p, null);
   if (text === null) return [];
@@ -229,12 +250,13 @@ export function createDashboard(o) {
   // kills and awaits the children. One left running held the dir open on Windows, and the fixture's rmSync of it failed EPERM.
   let closing = false;
   const inflight = new Set(), track = pr => { const d = () => inflight.delete(pr); inflight.add(pr); pr.then(d, d); return pr; };
-  const kids = new Set(), kid = (exe, args, opt) => (closing ? Promise.reject(fail(503, 'The dashboard is closing')) : run(exe, args, { ...opt, kids }));
+  const kids = new Set(), shut = () => Promise.reject(fail(503, 'The dashboard is closing'));
+  const kid = (exe, args, opt) => (closing ? shut() : gated(projectArg(args), () => (closing ? shut() : run(exe, args, { ...opt, kids }))));   // closing again: it may have waited out a write
   const PKEY = '\u0000progress:', pview = f => ({ get: () => cache.get(PKEY + f), set: (_f, v) => cache.set(PKEY + f, v) });
   // W9D1 (PLAN-W9 3.4): the route modules, built before any timer starts, so one that stops the start leaves nothing running. cx is what
   // the core hands each: a service declared further down is reached through a call (built now, it would be read before its line), the
   // project list through a getter (reloadProjects replaces it: a copy goes stale at Add a project)
-  const cx = { o, fail, hash, kid, track, pick, one, st, stAsync, runsOf, hbAge, viewsA, wroteHandoff, hoOfA, metaCli, readA, iso, line, projectsDir, codexDir, cache, metaRootDir, META_CLI, RECORD_FILES,
+  const cx = { o, fail, hash, kid, writeProject, track, pick, one, st, stAsync, runsOf, hbAge, viewsA, wroteHandoff, hoOfA, metaCli, readA, iso, line, projectsDir, codexDir, cache, metaRootDir, META_CLI, RECORD_FILES,
     hoHooks, foreign, machineFile, run, PKEY, pview, ixOf: p => ixOf(p), pauseOfP: p => pauseOfP(p), rec: (p, ev) => rec(p, ev),
     get projects() { return projects; }, projectOf: d => projectOf(d), stCached: p => stCached(p), policyOf: p => policyOf(p), cliFail: r => cliFail(r),
     firstP, laneFrom, platform, str, tail, FIRST_LANE, pausedFiles: p => pausedFiles(p), refusedOf: p => refusedOf(p), fwdP: r => fwdP(r), get speed() { return speed; }, get ver() { return ver; },
@@ -357,11 +379,11 @@ export function createDashboard(o) {
   // dash-speed S5: a child CLI's appends are not this process's writes (no dirty mark): the stores poll once it exits, so the route
   // reads them at once (an adopt draft, then a close that reads the new proposal)
   function metaCli(args, { timeout = 120000, env = null } = {}) {
-    return new Promise(resolve => {
+    return gated(projectArg(args), () => new Promise(resolve => {
       execFile(process.execPath, [META_CLI, ...args], { env: env ? { ...cliEnv, ...env } : cliEnv, timeout, windowsHide: true, maxBuffer: 32 << 20 }, (e, out, errText) =>
         Promise.all([...stores.values()].map(c => c.store.poll())).catch(() => { /* the next poll retries */ })
           .then(() => resolve({ code: e ? (typeof e.code === 'number' ? e.code : 1) : 0, out: String(out || ''), err: String(errText || '') })));
-    });
+    }));
   }
   // a CLI refusal -> its one error line; "exists / already / is open|applied|closed / no proposal / REFUSED" are conflicts (409)
   const cliFail = r => {
