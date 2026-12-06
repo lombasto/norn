@@ -15,6 +15,8 @@
 //       clamp     true: long text shows a 3-line preview + "more" on the phone; key = a stable id so "more" survives a re-render
 //       inline    true: one <span class="prose pinline"> for text inside a line (a reason after a chip, in a <p> or <li>): inline
 //                 markdown only (no lists or paragraphs; a line break is a <br>), never clamped
+//   idChip(id, ctx, { label, title, cls }?) -> the id chip every page draws beside a text (readable-text S6: no page builds the anchor)
+//   pageProse(ctx, project?) -> a page's keys for a project's texts (ctx.prose[project], GET /api/prose); proseLine(text, keys) -> renderProse inline
 //   pathsIn(text) -> [path as written, its :line cut off]: the file paths renderProse shows as path chips (what the server resolves into ctx.docs)
 //   pathOpen(path, { code } | { doc }, project), alarmOpen(GRD id, run, project, label) -> the button a resolved chip becomes (readable-text
 //     S2: a chip no key opens names itself, .ppath[data-path] / .r-grd[data-grd]; the page asks POST /api/prose/resolve once and swaps it in)
@@ -101,8 +103,10 @@ function spans(s, cb) {
 // ---- chips
 const RID_PAGE = new Set(['RUN', 'Q', 'DEC', 'DIR', 'RM', 'L']);   // the page opens these where they live (index.html data-rid)
 const pj = ctx => ctx.project ? ` data-project="${esc(ctx.project)}"` : '';
-function idChip(id, ctx, label = id, title = null) {
-  const k = id.split(/[-:]/)[0], cls = `rid r-${k.toLowerCase()}`;
+/** an id as the dashboard's chip (readable-text S6: every page draws its chips here, none builds the anchor): RUN Q DEC DIR RM L: jump
+ *  where they live (data-rid), DLV opens its drawer, WVR / MAIL / GRD are titled with their command; label / title / an extra class optional */
+export function idChip(id, ctx = {}, { label = id, title = null, cls: more = '' } = {}) {
+  const k = id.split(/[-:]/)[0], cls = `rid r-${k.toLowerCase()}${more ? ' ' + more : ''}`;
   if (RID_PAGE.has(k)) return `<a class="${cls}" href="#" data-rid="${esc(id)}"${pj(ctx)}${title ? ` title="${esc(title)}"` : ''}>${esc(label)}</a>`;
   if (k === 'DLV') return `<a class="${cls}" href="#" data-dlv="${esc(id)}"${pj(ctx)}>${esc(label)}</a>`;
   // WVR / MAIL: no page opens them; a GRD names itself for the page to ask which run raised it (alarmOpen)
@@ -215,9 +219,9 @@ const MARKS = [
   ['range', g => val(g.range.replace(/\s?[-–]\s?/, '–'), 'pv prange')],
   ['pw', g => `<span class="ppow">${powHtml(g.pw)}</span>`],
   ['v', g => val(g.v)],
-  ['hl', (g, ctx, re) => (re.lanes.has(g.hn) ? idChip(`L:${g.hh}/${g.hn}`, ctx, g.hl, `lane ${g.hn} of home ${g.hh}`) : esc(g.hl))],
-  ['bl', (g, ctx) => idChip(`L:${g.bl}`, ctx, g.bl)],
-  ['pl', (g, ctx) => idChip(`L:${g.pl}`, ctx, g.pl)],
+  ['hl', (g, ctx, re) => (re.lanes.has(g.hn) ? idChip(`L:${g.hh}/${g.hn}`, ctx, { label: g.hl, title: `lane ${g.hn} of home ${g.hh}` }) : esc(g.hl))],
+  ['bl', (g, ctx) => idChip(`L:${g.bl}`, ctx, { label: g.bl })],
+  ['pl', (g, ctx) => idChip(`L:${g.pl}`, ctx, { label: g.pl })],
   ['who', g => `<span class="pwho" title="${esc(g.wr ? `the ${g.wr} role${g.wh ? ` of home ${g.wh}` : ''}` : `home ${g.wh2}`)}">${esc(g.who)}</span>`],
   ['times', () => '<span class="pop">×</span>'],
   ['op', g => opHtml(g.op)],
@@ -228,10 +232,15 @@ const MARKS = [
 function idRange(g, ctx) {
   const pre = g.id.replace(/\d+$/, ''), ns = g.idm.split('/');
   if (+ns[0] <= +g.id.slice(pre.length)) return idChip(g.id, ctx) + esc(g.isep + g.idm);
-  return idChip(g.id, ctx) + ns.map((n, i) => esc(i ? '/' : g.isep) + idChip(pre + n, ctx, n)).join('');
+  return idChip(g.id, ctx) + ns.map((n, i) => esc(i ? '/' : g.isep) + idChip(pre + n, ctx, { label: n })).join('');
 }
 function ciChip(n, label, ctx) { const u = gh(ctx, `actions/runs/${n}`); return u ? ext(u, 'rid r-ci', label, null) : `<span class="rid r-ci">${esc(label)}</span>`; }
 const unesc = s => s.replace(/&(amp|lt|gt|quot|#39|#x27);/g, (_, e) => ({ amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'", '#x27': "'" }[e]));
+
+/** a page's keys for a project's texts: what GET /api/prose gave the page for it (ctx.prose[project]), the project and the page's sanitize */
+export const pageProse = (ctx, project = ctx.project) => ({ ...(ctx.prose?.[project] || {}), project, sanitize: ctx.sanitize });
+/** a text inside a line (a finding's why, a reason after a chip) with those keys: renderProse inline */
+export const proseLine = (text, px) => renderProse(text, { ...px, inline: true });
 
 /** text (plain or markdown) -> safe HTML: <div class="prose"> (see the header for ctx) */
 export function renderProse(text, ctx = {}) {
