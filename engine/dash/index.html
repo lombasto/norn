@@ -643,7 +643,7 @@ const tcActs = { 'tests-case': b => tcGo('case', b.dataset.id), 'tests-case-clos
 document.addEventListener('change', e => { if (e.target.matches?.('#tests-q')) tcList('testsQ', e.target.value.trim()); else if (e.target.matches?.('#code-folder')) tcList('codeFolder', e.target.value || null); });
 document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches?.('#main tr[data-act=tests-case], #main tr[data-act=code-file]')) { e.preventDefault(); ACTS[e.target.dataset.act](e.target, C); }
   if (e.key === 'Escape' && !e.defaultPrevented) { if (S.tab === 'tests' && S.case) tcGo('case', null); else if (S.tab === 'code' && S.codeFile) tcGo('codeFile', null); } });
-const ACTS = { ...laneActs, ...runActs, ...contextActs, ...spendActs, ...slopActs, ...inboxActs, ...ledgerActs, ...dwarfActs, ...tcActs, 'reload-keep': reloadKeep, 'reach-check': () => reachCheck() };
+const ACTS = { ...laneActs, ...runActs, ...contextActs, ...spendActs, ...slopActs, ...inboxActs, ...ledgerActs, ...dwarfActs, ...tcActs, 'reload-keep': reloadKeep, 'reach-check': () => reachCheck(), 'remote-pair': remotePair, 'remote-on': b => remoteTurn(true, b.dataset), 'remote-off': () => remoteTurn(false) };
 const C = { S, render: () => render(), get, post, $, go: g => goTo(g), act, err, draftDrop, tabUrl, lanesRepaint, runsRepaint, feedGo: (p, r) => feedGo(p, r), openStream: () => openStream(), openSrc: (f, l) => openSrc(f, l), sanitize };
 // ---- roadmap edit drawer (META-ROADMAP S3): a row's / theme's "..." or + Add opens it; each action = one POST /api/roadmap/<op>
 // (the page token, one record by dashboard). The reply's tree repaints the tab and the drawer at once; every other tab gets the
@@ -892,8 +892,6 @@ document.addEventListener('click', e => {
     post('/api/notify-test', { project: p }).then(r => { o.textContent = r.sent ? `Sent via ${r.backend}: check your phone / desktop.` : 'Not sent.'; }, e => { o.textContent = e.message; }); return; }
   // NORN-UI-SYNC: Settings > Sync - each button posts /api/sync/* and shows the answer's lines (pages/settings.mjs syncLines) in its pane's <pre>
   if (d.act?.startsWith('sync-')) { syncAct(d); return; }
-  if (d.act === 'remote-pair') { const o = $('#remote-code'); o.textContent = 'Making a code ...';   // C6: a single-use code for one phone
-    post('/api/remote/pair', {}).then(r => { o.innerHTML = `<div class="rc mono">${esc(r.code)}</div><div class="small mute">On your phone open the address above and type this code. It works once, until ${esc(new Date(r.expires).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }))}.</div>`; }, e => { o.textContent = e.message; }); return; }
   if (d.act === 'remote-revoke' && confirmAct({ does: `Revoke ${d.name}: that device can no longer open Norn.`, undo: 'pair the device again with a new code' })) { post('/api/remote/revoke', { id: d.id }).then(() => render(true), e => err(e.message)); return; }
   if (d.act === 'settings-discard') { S.setDirty = 0; S.setProfile = null; $('#settings-diff').innerHTML = ''; render(true); return; }
   if (d.act?.startsWith('adopt-')) { adoptAct(b, d); return; }
@@ -946,13 +944,26 @@ function pausePaint() { const m = $('#pause-pop'), open = S.pauseOpen && !!S.ov;
   if (open) m.innerHTML = pauseMenu(S.ov, { now: Date.parse(S.ov.now), half: S.half, project: S.project }); }
 // remote-header S1 (PLAN section 2): the phone-access icon beside the cog paints from the strip's reach (the server's sample, at most a
 // minute old: a paint never runs tailscale); a tap opens #reach-pop with GET /api/remote?fresh=1 (one fresh sample: the chain, the devices);
-// Check again asks again; Escape, a click outside or the icon closes it. Read-only: Pair a device is the Settings pane's act (#remote-code)
+// Check again asks again; Escape, a click outside or the icon closes it. S2: Turn on / Turn off and Pair a device (remotePair) act from it
 // (a strip repaints the icon only: the open panel keeps a pairing code it shows)
 function reachPaint() { const was = document.activeElement?.id === 'reach';
   $('#reach').outerHTML = renderReach(S.reachNow?.reach ?? S.ov?.reach ?? null, { open: S.reachOpen }); if (was) $('#reach').focus(); }
-function reachPop() { $('#reach-pop').outerHTML = renderReachPop(S.reachNow?.reach ?? null, { open: S.reachOpen, remote: S.reachNow ?? {}, fresh: S.reachFresh }); }
-function reachCheck() { S.reachFresh = true; reachPop(); get('/api/remote?fresh=1').then(r => { S.reachNow = r; }, e => err(e.message)).finally(() => { S.reachFresh = false; if (S.reachOpen) { reachPaint(); reachPop(); } }); }
-function reachShow(open) { S.reachOpen = open; reachPaint(); if (open) reachCheck(); else { S.reachNow = null; reachPop(); } }
+function reachPop() { $('#reach-pop').outerHTML = renderReachPop(S.reachNow?.reach ?? null, { open: S.reachOpen, remote: S.reachNow ?? {}, fresh: S.reachFresh, switched: S.reachSwitched }); }
+// (Settings draws the same panel from its own /api/remote: a check from there repaints the page, which reads the sample just taken)
+function reachCheck() { S.reachFresh = true; reachPop(); get('/api/remote?fresh=1').then(r => { S.reachNow = r; }, e => err(e.message)).finally(() => { S.reachFresh = false; if (S.reachOpen) { reachPaint(); reachPop(); } if (S.tab === 'settings') render(true); }); }
+// C6: a single-use code for one phone, shown in the panel whose Pair a device was pressed (the header's or Settings')
+function remotePair(b) { const o = b.closest('.rpanel').querySelector('.remote-code'); o.textContent = 'Making a code ...';
+  post('/api/remote/pair', {}).then(r => { o.innerHTML = `<div class="rc mono">${esc(r.code)}</div><div class="small mute">On your phone open the address above and type this code. It works once, until ${esc(new Date(r.expires).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }))}.</div>`; }, e => { o.textContent = e.message; }); }
+// remote-header S2 (PLAN 3.2): Turn on / Turn off, asked in the two confirm lines that state the reach; the answer's steps and done line
+// show in the panel (Undo after on only: off closes a door, so turning it on again asks again), then a fresh check
+function remoteTurn(on, d = {}) {
+  const port = location.port, ok = confirmAct(on ? { does: `Turn phone access on: any device signed in to your Tailscale network${d.login ? ` as ${d.login}` : ''} can open https://${d.host || '<this PC>'}/. It sees only a pairing page until you pair it with a code from this computer. Runs: tailscale serve --bg http://127.0.0.1:${port}${d.proxy ? ` (replaces https://${d.host}/ -> ${d.proxy})` : ''}.`, undo: 'Turn off, in this panel' }
+    : { does: 'Turn phone access off: your paired devices can no longer open Norn (they stay paired). Runs: tailscale serve --https=443 off.', undo: 'Turn on again' });
+  if (!ok) return;
+  S.reachSwitched = null; S.reachFresh = true; reachPop();
+  post(`/api/remote/${on ? 'on' : 'off'}`, {}).then(r => { S.reachSwitched = r; }, e => err(e.message)).finally(() => { S.reachFresh = false; if (!S.reachOpen) reachShow(true); else reachCheck(); });
+}
+function reachShow(open) { S.reachOpen = open; reachPaint(); if (open) reachCheck(); else { S.reachNow = null; S.reachSwitched = null; reachPop(); } }
 document.addEventListener('click', e => {
   if (e.target.closest?.('#reach')) { reachShow(!S.reachOpen); return; }
   if (e.target.closest?.('[data-act="reach-settings"]')) { e.preventDefault(); e.stopPropagation(); reachShow(false); S.setCat = 'notify'; settingsOpen(); return; }

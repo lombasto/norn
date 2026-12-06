@@ -332,7 +332,7 @@ export function dashCmd(argv, env, out, err) {
 }
 
 // ---------- META-CONTROLLER C6: norn remote setup | off [--apply] (SPEC sec. 5; never installs anything, never Funnel) ----------
-export const REMOTE_USAGE = 'usage: norn remote setup | off [--apply] [--host <pc>.<tailnet>.ts.net] [--login <you>]    (setup: checks for tailscale and prints each command + what it does; only --apply runs "tailscale serve --bg http://127.0.0.1:<dash.port>" and writes machine.json dash.remote; off: prints, and with --apply runs, "tailscale serve --https=443 off" and sets dash.remote.enabled false)';
+export const REMOTE_USAGE = 'usage: norn remote setup | off [--apply] [--host <pc>.<tailnet>.ts.net] [--login <you>]    (the same switch as Turn on / Turn off in the dashboard (the phone icon beside the cog). setup: checks for tailscale and prints each command + what it does; only --apply runs "tailscale serve --bg http://127.0.0.1:<dash.port>" and then writes machine.json dash.remote; off: prints, and with --apply sets dash.remote.enabled false, then runs "tailscale serve --https=443 off". A running dashboard takes either at once)';
 
 export function remoteCmd(argv, env, out, err) {
   const [sub, ...rest] = argv;

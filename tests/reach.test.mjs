@@ -112,16 +112,51 @@ test('renderReach: #reach beside the cog - its title and label say the state, ea
   assert.match(renderReach(reachOf(facts()), { open: true }), /aria-expanded="true"/);
 });
 
-test('reachPanel: the state, the address, the chain with a fix on each cross, the devices with the offline hint, Check again, Pair a device on the desktop, checked HH:MM:SS; no on / off yet', () => {
+test('reachPanel: the state, the address, the chain with a fix on each cross, the devices with the offline hint, Check again, Pair a device on the desktop, checked HH:MM:SS', () => {
   const r = reachOf(facts({ status: statusOf(status({}, { a: peer('iphone-15-pro-max', { Online: false, LastSeen: '2026-11-25T12:00:00Z' }) })) }));
   const h = reachPanel(r, { remote: { on: true, viewer: null } });
   assert.match(h, /no device online/); assert.ok(h.includes(`href="https://${HOST}/"`)); assert.match(h, /data-act="reach-check"/); assert.match(h, /data-act="remote-pair"/);
   assert.match(h, /iphone-15-pro-max/); assert.match(h, /last seen 10 d ago/); assert.match(h, /open the Tailscale app on it/);
   assert.match(h, /checked \d\d:\d\d:\d\d/); assert.match(h, /setcat=notify/, 'a link to Settings > Notifications, which keeps Revoke');
-  assert.doesNotMatch(h, /Turn on|Turn off|reach-on|reach-off/, 'S1 is read-only');
+  assert.doesNotMatch(h, /data-act="remote-on"/, 'working: nothing to turn on'); assert.match(h, /data-act="remote-off"/);
   const so = reachPanel(reachOf(facts({ serve: serveOf('{}', HOST) })), { remote: { on: true, viewer: null } });
   assert.match(so, /tailscale serve --bg http:\/\/127\.0\.0\.1:8737/, 'the fix on the cross');
   assert.doesNotMatch(reachPanel(reachOf(facts()), { remote: { on: true, viewer: 'dev-0a1b2c3d' } }), /data-act="remote-pair"/, 'a paired phone makes no code');
   assert.doesNotMatch(reachPanel(reachOf(facts({ remote: null, serve: serveOf('{}', HOST) })), { remote: { on: false } }), /data-act="remote-pair"/, 'off: nothing to pair with');
   assert.match(reachPanel(null, {}), /not checked yet/);
+});
+
+// ---------- remote-header S2 (PLAN 3.1-3.2): Turn on / Turn off in the panel; the same panel in Settings (with Revoke) ----------
+test('reachPanel S2: Turn on when off; disabled with the missing step (PLAN table rows 3-5); Funnel: no Turn on, the command to copy; a paired phone sees both greyed "on the computer only"', () => {
+  const off = reachPanel(reachOf(facts({ remote: null, serve: serveOf('{}', HOST) })), { remote: { on: false } });
+  assert.ok(off.includes("<button class=\"strong\" data-act=\"remote-on\" data-host=\"pc.tail1234.ts.net\" data-login=\"owner@example.com\" data-proxy=\"\">Turn on</button>"), off); assert.doesNotMatch(off, /data-act="remote-off"/);
+  for (const [why, o, fix] of [['not installed', { exe: null, status: null, serve: null }, /Install Tailscale/], ['not running', { status: null, serve: null }, /Start Tailscale/],
+    ['signed out', { status: statusOf(status({ BackendState: 'NeedsLogin' })), serve: null }, /Sign in again/]]) {
+    const h = reachPanel(reachOf(facts({ remote: null, ...o })), { remote: { on: false } });
+    assert.match(h, /data-act="remote-on"[^>]* disabled>Turn on/, why); assert.match(h, new RegExp('Turn on needs this first: ' + fix.source), why);
+  }
+  const fun = reachPanel(reachOf(facts({ serve: serveOf(serve(undefined, { AllowFunnel: { [`${HOST}:443`]: true } }), HOST) })), { remote: { on: true } });
+  assert.doesNotMatch(fun, /data-act="remote-on"/); assert.ok(fun.includes("<code class=\"mono\">tailscale funnel --https=443 off</code>"));
+  const away = reachPanel(reachOf(facts({ serve: serveOf(serve('http://127.0.0.1:3000'), HOST) })), { remote: { on: true } });
+  assert.ok(away.includes("data-proxy=\"http://127.0.0.1:3000\""), 'row 7: the confirmation names what Serve points at now');
+  const phone = reachPanel(reachOf(facts({ remote: { ...REMOTE, enabled: false } })), { remote: { on: false, viewer: 'dev-0a1b2c3d' } });
+  assert.match(phone, /data-act="remote-on"[^>]* disabled title="on the computer only">Turn on/); assert.match(phone, /data-act="remote-off" disabled title="on the computer only">Turn off/);
+});
+
+test('reachPanel S2: the last switch: its steps with a tick or a cross, the done line with Undo after on only; a failed step says it', () => {
+  const r = reachOf(facts()), st = [{ what: 'Serve on', cmd: 'tailscale serve --bg http://127.0.0.1:8737', ok: true, said: 'Available within your tailnet' }, { what: 'Norn accepts the address', cmd: null, ok: true, said: 'machine.json dash.remote' }];
+  const on = reachPanel(r, { remote: { on: true }, switched: { ok: true, on: true, steps: st } });
+  assert.ok(on.includes("Serve on: tailscale serve --bg http://127.0.0.1:8737")); assert.ok(on.includes("done: phone access turned on</span> <button class=\"lnk\" data-act=\"remote-off\" data-project=\"\">Undo</button>"), 'Undo after on');
+  const off = reachPanel(reachOf(facts({ remote: { ...REMOTE, enabled: false }, serve: serveOf('{}', HOST) })), { remote: { on: false }, switched: { ok: true, on: false, steps: st } });
+  assert.ok(off.includes("done: phone access turned off</span></p>"), 'off closes a door: no Undo');
+  const bad = reachPanel(r, { remote: { on: false }, switched: { ok: false, on: false, steps: [{ what: 'Serve on', cmd: 'tailscale serve --bg x', ok: false, said: 'failed (exit 1): no HTTPS' }] } });
+  assert.match(bad, /aria-label="fails"/); assert.ok(bad.includes("not done: failed (exit 1): no HTTPS"));
+});
+
+test('reachPanel S2: a paired device is marked by its login only when that login has one device on the tailnet', () => {
+  const one = reachOf(facts({ pairedLogins: [LOGIN] }));
+  assert.equal(one.devices[0].paired, true); assert.match(reachPanel(one, { remote: { on: true } }), /class="chip ok">paired<\/span>/);
+  const two = reachOf(facts({ pairedLogins: [LOGIN], status: statusOf(status({}, { a: peer('iphone-15-pro-max'), b: peer('ipad') })) }));
+  assert.deepEqual(two.devices.map(d => d.paired), [false, false], 'two devices of one login: the pairing cannot say which');
+  assert.equal(reachOf(facts()).devices[0].paired, false);
 });

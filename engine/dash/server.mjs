@@ -119,8 +119,6 @@ export function createDashboard(o) {
   // inbox-live S4: boot marks this start - the page and the state stream's hello carry it, so a page loaded before a restart knows it is
   // older (and renews its token from its own origin: GET /api/token); a restart makes a new token, as before
   const boot = `${Date.now().toString(36)}-${randomBytes(4).toString('hex')}`;
-  // META-CONTROLLER C6 (SPEC sec. 5): dash.remote on = a host allow-list + the proxy's identity header + paired devices; off (null) = as before
-  const remote = metaRootDir ? remoteOf(machine) : null, pairing = remote ? createPairing({ file: devicesFile(metaRootDir) }) : null;
   const postsPerMin = o.remotePostsPerMin ?? POSTS_PER_MIN, writes = new Map();
   const cache = new Map();
   let mutation = Promise.resolve();
@@ -133,6 +131,16 @@ export function createDashboard(o) {
   // RM-a-73: the signature is machine.json's mtime:size AND each registered project.json's (regFiles, from the last load) - an adopt apply
   // from the CLI or a docs key added by hand changes only project.json, and a stale copy's Set it would overwrite the real gate
   let machineSig = null, regFiles = [];
+  // META-CONTROLLER C6 (SPEC sec. 5): dash.remote on = a host allow-list + the proxy's identity header + paired devices; off (null) = as before.
+  // remote-header S2: live, so no switch needs a restart - setRemote takes dash.remote at start, after the page's own Turn on / off, and when
+  // machine.json changes on disk (norn remote setup / off --apply beside a running dashboard: a stat at most once a second, on a request).
+  // The pairing stays once made: turned off and on again, the paired devices need no new code.
+  let remote = null, remoteRaw = null, pairing = null, remoteAt = 0, remoteSig = null;
+  const setRemote = raw => { remote = metaRootDir ? remoteOf({ dash: { remote: raw } }) : null; remoteRaw = raw ?? null; if (remote) pairing ??= createPairing({ file: devicesFile(metaRootDir) }); };
+  const remoteWatch = async () => { if (!machineFile || Date.now() - remoteAt < 1000) return; remoteAt = Date.now();
+    const s = await fs.promises.stat(machineFile).catch(() => null), sig = s ? s.mtimeMs + ':' + s.size : '-'; if (sig === remoteSig) return; remoteSig = sig;
+    try { if (s) setRemote(JSON.parse((await fs.promises.readFile(machineFile, 'utf8')).replace(/^\uFEFF/, '')).dash?.remote); } catch { /* a half-written or bad file keeps the last config; its next change is read */ } };
+  setRemote(machine.dash?.remote); const s0 = machineFile && fs.statSync(machineFile, { throwIfNoEntry: false }); remoteSig = s0 ? s0.mtimeMs + ':' + s0.size : '-';   // none yet: its first write is a change
   const sigOf = stats => stats.map(x => (x ? x.mtimeMs + ':' + x.size : '-')).join(' ');
   function reloadProjects(force = false) {
     try {
@@ -215,7 +223,7 @@ export function createDashboard(o) {
     get projects() { return projects; }, projectOf: d => projectOf(d), stCached: p => stCached(p), policyOf: p => policyOf(p), cliFail: r => cliFail(r),
     firstP, laneFrom, platform, str, tail, FIRST_LANE, pausedFiles: p => pausedFiles(p), refusedOf: p => refusedOf(p), perChange, fwdP: r => fwdP(r), get speed() { return speed; }, get ver() { return ver; },
     machine, home, read, reloadProjects, reloadProjectsA, pauseView: ps => pauseView(ps), settingsState: p => settingsState(p),
-    token, boot, remote, pairing, kids, statSig: f => statSig(f), pollStore: p => pollStore(p), hooks: (k, ...a) => hooks(k, ...a), primeFor: ps => primeFor(ps), timingView: () => timingView(),   // files, remote, stream, speed
+    token, boot, get remote() { return remote; }, get pairing() { return pairing; }, get remoteRaw() { return remoteRaw; }, setRemote, listenPort: () => server.address()?.port, kids, statSig: f => statSig(f), pollStore: p => pollStore(p), hooks: (k, ...a) => hooks(k, ...a), primeFor: ps => primeFor(ps), timingView: () => timingView(),   // files, remote, stream, speed
     get syncL() { return syncL; }, startSyncLoop: m => startSyncLoop(m),   // Settings > Sync starts the loop after a join applied
     get closing() { return closing; }, cliEnv, hoOf, plain, STREAM_MAX,   // the scan starts no worker once closing; the chat's env, hand-offs and stream cap
     asRefresher: fn => asRefresher(fn), rmSig: p => rmSig(p), gitSig: p => gitSig(p) };
@@ -353,9 +361,11 @@ export function createDashboard(o) {
   };
 
   // a remote device's request runs inside writeOrigin (records stamp via remote:<device>); cleared when it ends (no stamp leaks into
-  // later work it started). Remote off: no context at all.
+  // later work it started). Remote off: no context at all. Read per request: setRemote may switch it between two. The machine.json check is
+  // not awaited: the request is registered in this same turn (a loop stall names it, a close that begins next waits for it, PR #606 CI);
+  // a change on disk switches the requests after it
   const snapped = (req, res, store) => snap.run(newSnap(), () => serve(req, res, store));
-  const handler = remote ? (req, res) => { const store = { via: null }; return writeOrigin.run(store, () => snapped(req, res, store)).finally(() => { store.via = null; }); } : (req, res) => snapped(req, res, null);
+  const handler = (req, res) => { remoteWatch(); if (!remote) return snapped(req, res, null); const store = { via: null }; return writeOrigin.run(store, () => snapped(req, res, store)).finally(() => { store.via = null; }); };
   async function unpaired(req, res, send, route, who) {   // a remote device that is not paired: the pairing page and the claim, nothing else
     if (req.method === 'GET' && route === '/') return send(200, await readA(path.join(DASH, 'pair.html')), 'text/html; charset=utf-8');
     if (req.method === 'POST' && route === '/api/remote/claim') {
