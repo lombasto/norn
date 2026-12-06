@@ -1,7 +1,7 @@
 // META-HOME-POLISH R1 (DIR-17 follow-up): the chat Home reads at a glance. A check-in event is ONE line built from the record facts
 // the check-in wrote (reviewed runs, DECs ruled, runs dispatched, questions asked, "nothing to rule"), never the ledger prose; a tap
 // expands the full ledger text. The Home opens on the viewer's last pick, else the first project that needs you, else the first one.
-// A live chat line repaints only the thread (no /api/overview, no page). The README's picture is the Home.
+// A live chat line repaints only the thread (no header fetch - /api/strip - no page). The README's picture is the Home.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -125,7 +125,7 @@ test('/api/projects carries each project\'s needs-you count (the pick order read
   } finally { await f.done(); }
 });
 
-test('threadOnly: chat lines alone repaint only the thread (no /api/overview, no page); anything else renders the page', () => {
+test('threadOnly: chat lines alone repaint only the thread (no header fetch, no page); anything else renders the page', () => {
   assert.equal(threadOnly(['chat'], 'controller'), true);
   assert.equal(threadOnly(['chat', 'again'], 'controller'), true, 'a queued repeat of chat lines');
   assert.equal(threadOnly(['chat', 'visible'], 'controller'), true, 'chat lines that arrived while hidden');
@@ -136,7 +136,7 @@ test('threadOnly: chat lines alone repaint only the thread (no /api/overview, no
   const fn = idx.slice(idx.indexOf('async function render('), idx.indexOf('await header();', idx.indexOf('async function render(')));
   assert.match(fn, /if \(threadOnly\(why, S\.tab\) && \$\('#thread'\)\) \{ await paintThread\(\); return; \}/, 'render() takes the thread-only path before header()');
   const pt = idx.slice(idx.indexOf('async function paintThread('), idx.indexOf('\n}', idx.indexOf('async function paintThread(')));
-  assert.ok(pt.includes("/api/home?project=") && !pt.includes('/api/overview') && !pt.includes("$('#main').innerHTML"), 'paintThread fetches the home only and paints #thread only');
+  assert.ok(pt.includes("/api/home?project=") && !pt.includes('/api/strip') && !pt.includes("$('#main').innerHTML"), 'paintThread fetches the home only and paints #thread only');
 });
 
 test('README: the picture is the Home (a sandbox demo), "What you get" names the controller chat; no private names, no phone-reach claim', () => {

@@ -5,9 +5,9 @@
 // (the fixture's folder is removed); no route module imports server.mjs or another route module. W9D2: the Runs page is the second
 // module: its keys, none of their literals nor the first helper of its stretches left in server.mjs, the census
 // counts its GETs. W9D3: Lanes is the third, with its module-level views (cardOf,
-// laneCounts, runningRows, stopSaid) exported from it alone; every cx.use names a module. W9D4: the Inbox (with its
+// laneCounts, stopSaid) exported from it alone; every cx.use names a module. W9D4: the Inbox (with its
 // hand-edit card's two routes) and Records are the fourth and fifth: replyNow off the core, checkinStarting read through cx. W9D5: the
-// shell (strip, Overview, project list) and Spend (usage, the account worker, advice) are the sixth and seventh. W9D6: Context (the
+// shell (strip, project list) and Spend (usage, the account worker, advice) are the sixth and seventh. W9D6: Context (the
 // instruction scan cache and its workers, the setup review) and Docs (the one reader) are the eighth and ninth. W9D7: Slop (the Guard,
 // the meter the strip shows, the fixer's POSTs), Tests and Code (the code viewer, Code > Map) are the tenth to twelfth. W9D8: the
 // controller (the chat, its event stream and close, the Home view, the thread's images, the check-in) and adopt (Add a project) are the
@@ -88,7 +88,7 @@ test('the Lanes page is routes/lanes.mjs: its keys there, their literals, its st
   for (const k of LANES_KEYS) assert.ok(!SERVER.includes(`'${k.split(' ')[1]}'`), `server.mjs still names ${k}`);
   for (const n of ['keepW', 'briefsDirOf', 'progressOf', 'branchesOf'])   // regions.mjs MARKS of the lanes stretches
     assert.ok(!new RegExp(`^ {2}(?:async )?(?:function|const|let) ${n}\\b`, 'm').test(SERVER), `server.mjs still declares ${n}`);
-  for (const n of ['cardOf', 'laneCounts', 'runningRows', 'stopSaid']) {   // lane-state S5's pure views: one home, imported from it (no re-export)
+  for (const n of ['cardOf', 'laneCounts', 'stopSaid']) {   // lane-state S5's pure views: one home, imported from it (no re-export)
     assert.ok(!new RegExp(`\\b(?:function|const) ${n}\\b`).test(SERVER), `server.mjs still declares ${n}`);
     assert.equal(typeof lanes.mod[n], 'function', `routes/lanes.mjs exports ${n}`);
   }
@@ -125,8 +125,8 @@ test('the census counts every GET of the Inbox and Records pages (the hand-edit 
   for (const k of [...INBOX_KEYS, ...RECORDS_KEYS].filter(x => x.startsWith('GET ') && x !== 'GET /api/handedit/diff')) assert.ok(census.includes(`'${k.slice(4)}`), `the census does not ask ${k}`);
 });
 
-// W9D5: the shell (the strip, the Overview, the project list) and the Spend page (usage, the account refresh worker, the advice tap)
-const SHELL_KEYS = ['GET /api/overview', 'GET /api/projects', 'GET /api/strip'], SPEND_KEYS = ['GET /api/usage', 'POST /api/advice'];
+// W9D5: the shell (the strip, the project list; dash-speed S16 removed the Overview's route) and the Spend page (usage, the account refresh worker, the advice tap)
+const SHELL_KEYS = ['GET /api/projects', 'GET /api/strip'], SPEND_KEYS = ['GET /api/usage', 'POST /api/advice'];
 test('the shell and the Spend page are routes/shell.mjs and routes/spend.mjs: their keys there, their literals and stretches gone from server.mjs', () => {
   const stub = { o: {}, projects: [], firstP: () => null, metaRootDir: mkTmp('dash-routes-spend-'), use: () => ({}) };
   for (const [name, keys, firsts] of [['shell', SHELL_KEYS, ['spendDayOf']], ['spend', SPEND_KEYS, ['apiOn', 'accountRefresh']]]) {   // regions.mjs MARKS of their stretches
@@ -257,7 +257,7 @@ test('the census counts every GET of Settings and the Ledger page', () => {
 // files the browser loads (the page with its token, the token's renewal, the modules, sheets, vendor libs, the Norn look and art) and the
 // state stream; only the gate (an unpaired phone's pairing page and claim) stays in server.mjs
 const D10_KEYS = { guarantor: ['POST /api/guarantor'], remote: ['GET /api/remote', 'POST /api/remote/pair', 'POST /api/remote/revoke'],
-  speed: ['GET /api/speed', 'GET /api/test/block', 'GET /api/timing'], stream: ['GET /api/stream'] };
+  speed: ['GET /api/speed', 'GET /api/test/block', 'GET /api/timing', 'POST /api/speed/paint'], stream: ['GET /api/stream'] };
 const stub = () => ({ o: {}, projects: [], machine: {}, use: () => ({}), fail: (s, m) => Object.assign(new Error(m), { status: s }) });
 test('server.mjs has no route === test for an /api path outside the gate, no REST, no post; the core\'s routes are in their modules', () => {
   assert.deepEqual([...SERVER.matchAll(/route === '(\/api[^']*)'/g)].map(m => m[1]), ['/api/remote/claim'], 'only the gate\'s claim (an unpaired phone) is tested by literal');
@@ -270,6 +270,7 @@ test('server.mjs has no route === test for an /api path outside the gate, no RES
   }
   for (const k of ['GET /api/remote', 'GET /api/speed', 'GET /api/test/block', 'GET /api/timing']) assert.equal(built[k.split('/')[2] === 'remote' ? 'remote' : 'speed'].routes[k].stateless, true, `${k} reads no project state`);
   for (const k of ['POST /api/remote/pair', 'POST /api/remote/revoke']) assert.equal(built.remote.routes[k].free, true, `${k} runs outside the serial queue, as it did`);
+  assert.equal(built.speed.routes['POST /api/speed/paint'].free, true, 'a paint row (perf-decay D5) waits on no write: outside the serial queue');
   assert.equal(built.guarantor.routes['POST /api/guarantor'].free, undefined, 'the guarantor switch waits in the serial queue, as it did');
   const files = ROUTES.find(x => x.name === 'files'); assert.ok(files, 'routes/files.mjs is loaded');
   const fk = Object.keys(files.mod.default(stub()).routes);

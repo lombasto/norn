@@ -1,6 +1,8 @@
 // dash-latency (owner 2026-11-18: "why norn can be slow to respond sometimes"): the page's render is not a request waterfall, one
 // render fetches a URL once, and a render a newer one overtook never paints. Sandbox only: the shared dash fixture and a private
-// headless browser; the page's fetch is wrapped so the test sees when each request starts.
+// headless browser; the page's fetch is wrapped so the test sees when each request starts. perf-decay D5: a tab switch posts its
+// click-to-paint, once.
+// reads: engine/dash/index.html
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -131,5 +133,36 @@ test('the browser: a slow render that a click overtook does not paint over the n
     const st = await pg.ev(`JSON.stringify({ ready: document.body.dataset.ready, tab: document.body.dataset.tab, error: document.querySelector('#error')?.textContent || '',
       inbox: /choose a relief model/.test(document.querySelector('#main #panel-inbox')?.textContent ?? ''), history: !!document.querySelector('#main #panel-history') })`);
     assert.deepEqual(JSON.parse(st), { ready: 'inbox', tab: 'inbox', error: '', inbox: true, history: false });
+  } finally { await pg.close(); await f.done(); }
+});
+
+// perf-decay D5 row 1 (RM-b-83): what the owner feels is measured. A tab switch posts ONE row (the tab, the ms from the click to `ready`)
+// of under 200 B; a re-render a stream event poked posts none (no click: the GETs' own budgets judge it), nor a switch on a hidden page
+const paints = `(() => { window.__paint = []; const of = window.__pf ??= window.fetch;
+  window.fetch = (u, o) => { if (String(u) === '/api/speed/paint') window.__paint.push(String(o?.body ?? '')); return of(u, o); }; return true; })()`;
+test('the browser: a tab switch posts one paint row of under 200 B; a stream re-render and a hidden page post none', { skip: skipWhy, timeout: 180000 }, async () => {
+  const f = await fixture(), pg = await openPage();
+  try {
+    await pg.send('Page.addScriptToEvaluateOnNewDocument', { source: `${wrap('^$', 0)}, ${paints}` });
+    await pg.go(`${f.url}/?project=kestrel&tab=lanes`);
+    assert.ok(await pg.until(`document.body.dataset.ready === 'lanes'`, 90000), 'Lanes painted');
+    assert.deepEqual(await pg.ev('window.__paint'), [], 'the first load is no switch');
+    await pg.ev(tap('inbox'));
+    assert.ok(await pg.until(`document.body.dataset.ready === 'inbox' && window.__paint.length > 0`, 30000), 'Inbox painted, its row posted');
+    const [row, ...more] = await pg.ev('window.__paint'), d = JSON.parse(row);
+    assert.deepEqual([more.length, Object.keys(d).sort(), d.tab, Number.isFinite(d.ms) && d.ms >= 0], [0, ['ms', 'tab'], 'inbox', true], row);
+    assert.ok(Buffer.byteLength(row) < 200, row);
+    // a flag flips (QUIET): the stream's state event re-renders the Inbox, which sends its strip read again
+    const strips = `window.__req.filter(x => x.u.startsWith('/api/strip?') && x.t1).length`, n0 = await pg.ev(strips);
+    const q = quietFlag(f.pa); fs.mkdirSync(path.dirname(q), { recursive: true }); fs.writeFileSync(q, '');
+    assert.ok(await pg.until(`${strips} > ${n0}`, 30000), 'a poked render ran');
+    await new Promise(r => setTimeout(r, 1000));
+    assert.equal((await pg.ev('window.__paint')).length, 1, 'a stream re-render posts none');
+    await pg.ev(`(() => { Object.defineProperty(document, 'hidden', { configurable: true, get: () => true }); return true; })()`);
+    await pg.ev(tap('controller'));
+    assert.ok(await pg.until(`document.body.dataset.ready === 'controller'`, 30000), 'Controller painted');
+    await new Promise(r => setTimeout(r, 500));
+    assert.equal((await pg.ev('window.__paint')).length, 1, 'a hidden page posts none');
+    assert.ok((await f.get('/api/speed')).data.paint.some(p => p.tab === 'inbox' && p.n === 1), 'the watcher has the row');
   } finally { await pg.close(); await f.done(); }
 });
