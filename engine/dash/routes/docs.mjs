@@ -1,0 +1,101 @@
+// The Docs page's routes (PLAN-W9 3.4, stage D6): the one reader (GET /api/docs: the list, one file, Docs > Rules, Docs > Guarantors),
+// cut from the Context module's instruction scan (cx.use('context'): never scanned in a request) and the project's docs. The project's
+// doc list (docsList) and the path key both the Guard and the Inbox match files by (fwdLow) are written here; the Guard's Curate reads
+// a file through docFile. server.mjs loads it with every module of the folder. It imports neither server.mjs nor another route module.
+import path from 'node:path';
+import { existsS, readText, statS, prime } from '../../lib/fsnap.mjs';
+import { placeFiles } from '../../lib/advisory.mjs';
+import { REFUSAL_DAYS, HOOK_RULES, hookRules } from '../../lib/scope.mjs';
+import { registerDraftCard, proposalCards } from '../../lib/fixer.mjs';
+import { showRoots, insideRoots } from '../../lib/chatact.mjs';
+import { paragraphs, sectionsOf } from '../../lib/instructions.mjs';
+import { paraMarks } from '../../lib/readev.mjs';
+import { docsList as docsListOf, fileLines, rulesPart, guarantorsPart } from '../docparts.mjs';
+import { SUB_CAP } from '../subviews.mjs';
+
+export default cx => {
+  const { fail, one, read, refusedOf } = cx;
+  const docsList = p => (p.docs || []).map((d, i) => ({ i, tab: d.tab, path: d.path, exists: existsS(d.path) }));
+  function insFile(p, id) {
+    const c = cx.use('context').insCache(p);
+    if (!c.v) throw fail(503, 'The first instruction scan of this project is still running');
+    const v = c.v, r = v.rows.find(x => x.id === id && x.exists);
+    if (!r) throw fail(404, 'No such instruction file');
+    const ev = v.evidence?.files?.[r.id] ?? null;   // META-TEND P5: read / cite marks per paragraph; the file's own findings (the list part is capped)
+    const text = read(r.path, null);   // doc-findings-view S1: + each line's own age (the scan's runs) and the sections (a pure cut of the text)
+    return { ...r, text, sections: text === null ? null : sectionsOf(text), ages: c.ages.get(r.id) ?? null, paras: c.paras.get(r.id)?.map(x => ({ ...x, ...paraMarks(x, ev) })) || null, evidence: ev, read_days: v.evidence?.window_days ?? null,
+      findings: (v.findings || []).filter(onFile(fwdLow(r.path))) };
+  }
+  // META-UX-BUILD S3: Docs = the one reader. The list = the project's docs + every file of the ONE instruction scan (insCache: served at
+  // once, never scanned in the request; pending before the first scan lands), grouped and capped (docparts.mjs). ?part=file&file=<key>:
+  // one file - a scan row (its paragraphs with ages + its findings and rule advisories) or a project doc (its paragraphs, findings by
+  // path). A project doc the scan also lists opens as that scan file.
+  const fwdLow = s => String(s ?? '').replace(/\\/g, '/').toLowerCase();
+  // doc-findings-view S2: a file shows every finding that has a place in it (a rule copy's file lists the finding too)
+  const onFile = at => x => placeFiles(x).includes(at);
+  // RM-34: two more Docs keys (purpose.mjs writes them): brief:<file> = a file of the project's briefs_dir, doc:<path> = a file under the
+  // project root (a roadmap item's doc: link). Anything that leaves those folders is no key (null: the plain lookup then 404s).
+  function docKeyPath(p, key) {
+    const b = String(key).match(/^brief:([^\\/]+)$/), d = String(key).match(/^doc:(.+)$/);
+    const inside = (dir, f) => { const r = path.relative(dir, f); return !!r && !r.startsWith('..') && !path.isAbsolute(r) ? f : null; };
+    return b ? inside(cx.use('lanes').briefsDirOf(p), path.join(cx.use('lanes').briefsDirOf(p), b[1])) : d && p.root ? inside(path.resolve(p.root), path.resolve(p.root, d[1])) : null;
+  }
+  const HOOK_WHAT = Object.fromEntries(Object.entries(HOOK_RULES).map(([id, h]) => [id, h.what])), HOOK_FIXED = Object.keys(HOOK_RULES).filter(id => !HOOK_RULES[id].policy);
+  // doc-findings-view H4b: a PH- row's words are its file's explain (a file that does not load: the kind's words; the hook refuses naming it),
+  // its watch count the watch refusals of that rule in the last REFUSAL_DAYS (refusedOf: read once per change of the file)
+  const ownWhat = p => { try { return Object.fromEntries(hookRules(p.project_dir).map(r => [r.id, r.explain])); } catch { return {}; /* see above */ } };
+  async function guarantorsAt(p, v) {
+    const since = Date.now() - REFUSAL_DAYS * 86400000, watched = {};
+    for (const r of await refusedOf(p)) if (r.watch && r.rule && Date.parse(r.at) >= since) watched[r.rule] = (watched[r.rule] ?? 0) + 1;
+    return guarantorsPart(v, { what: { ...HOOK_WHAT, ...ownWhat(p) }, watched, fixed: HOOK_FIXED }).guarantors;
+  }
+  async function docsAt(p, url) {
+    const c = cx.use('context').insCache(p), name = url.searchParams.get('part'), lim = Number(url.searchParams.get('limit'));
+    if (name === null) return { project: p.name, ...docsListOf({ v: c.v, docs: docsList(p), limit: Number.isInteger(lim) && lim > 0 ? lim : SUB_CAP }),
+      pending: !c.v && !c.error, refreshing: c.busy, error: c.v ? null : c.error, sig: cx.use('context').insSig(p.name) };
+    // doc-findings-view H3: Docs > Rules and Docs > Guarantors, cut from the same stored scan (pending: null until it lands)
+    // H6: the register draft's card rides on Rules, the guarantor proposals' cards on Guarantors (fixer.mjs keeps them in the state folder)
+    if (name === 'rules') return { rules: c.v ? rulesPart(c.v) : null, draft: registerDraftCard(p.state) };
+    if (name === 'guarantors') return { guarantors: c.v ? await guarantorsAt(p, c.v) : null, proposals: proposalCards(p.state) };
+    if (name !== 'file') throw fail(400, `unknown part ${name} (file, rules, guarantors, or none for the list)`);
+    return { doc: docFile(p, c, String(url.searchParams.get('file') ?? '')) };   // the page merges it as d.doc (d.file = its key)
+  }
+  // RM-36: a file a run touched (the feed's activity view) opens in the reader by its path - inside the roots GET /api/file allows
+  // (the project root, its state, its runs' worktrees and NOTES folders); a source file is shown as one code block
+  function pathDoc(p, key) {
+    const raw = key.slice(5);
+    if (!path.isAbsolute(raw) || /^[\\/]{2}/.test(raw)) throw fail(400, 'path must be an absolute local path');
+    const real = insideRoots(showRoots(p.state, p), raw);
+    if (!real) throw fail(403, 'Outside the allowed roots (the project root, its state, its runs\' worktrees and NOTES folders)');
+    // lane-outputs: an image (a lane's shots/*.png) is shown, not read as text - the page loads it from GET /api/file (same roots)
+    if (cx.IMAGE[path.extname(real).slice(1).toLowerCase()]) { if (!statS(real)?.isFile()) throw fail(404, 'File not found'); return { key, name: path.basename(real), path: real.split('\\').join('/'), image: true, text: '', lines: 0, paras: null, findings: [] }; }
+    const text = read(real, null);
+    if (text === null) throw fail(404, 'File not found');
+    const md = /\.(?:md|markdown|txt)$/i.test(real);
+    return { key, name: path.basename(real), path: real.split('\\').join('/'), text, lines: fileLines(text).length, sections: md ? sectionsOf(text) : null, paras: null, findings: [], ...(md ? {} : { code: path.extname(real).slice(1).toLowerCase() || 'text' }) };
+  }
+  function docFile(p, c, key) {
+    if (key.startsWith('path:')) { const r = (c.v?.rows || []).find(x => x.exists && fwdLow(x.path) === fwdLow(key.slice(5))); return r ? { ...docFile(p, c, r.id), key } : pathDoc(p, key); }   // doc-findings-view S2: a scan file by its path opens as its row
+    const kp = docKeyPath(p, key);   // RM-34: a lane's brief / its item's doc (the Lanes page's source links)
+    if (kp) { const text = readText(kp), at = fwdLow(kp); if (text === null) throw fail(404, 'No such file');
+      return { key, name: path.basename(kp), path: kp, text, lines: fileLines(text).length, sections: sectionsOf(text), paras: paragraphs(text, null), findings: (c.v?.findings || []).filter(onFile(at)) }; }
+    const m = key.match(/^doc-(\d+)$/), d = m ? docsList(p)[Number(m[1])] : null;
+    if (m && !d?.exists) throw fail(404, 'No such doc');
+    const row = (c.v?.rows || []).find(r => r.exists && (d ? fwdLow(r.path) === fwdLow(d.path) : r.id === key));
+    if (row) {
+      const f = insFile(p, row.id), seen = new Set(f.findings.map(x => x.id));
+      const adv = (c.v.rules?.advisories || []).filter(a => onFile(fwdLow(row.path))(a) && !seen.has(a.id));
+      return { ...f, key: row.id, findings: [...f.findings, ...adv] };
+    }
+    if (!d) { if (!c.v) throw fail(503, 'The first instruction scan of this project is still running'); throw fail(404, 'No such file'); }
+    const text = read(d.path, null) ?? '', at = fwdLow(d.path);
+    return { key, name: d.tab, path: d.path, text, lines: fileLines(text).length, sections: sectionsOf(text), paras: paragraphs(text, null),
+      findings: (c.v?.findings || []).filter(onFile(at)) };
+  }
+  return {
+    routes: {
+      'GET /api/docs': async ({ url }) => { const p = one(url), kp = docKeyPath(p, url.searchParams.get('file') ?? ''); if (kp) await prime({ files: [kp] }); return docsAt(p, url); },   // META-UX-BUILD S3
+    },
+    share: { docsList, fwdLow, docFile },
+  };
+};

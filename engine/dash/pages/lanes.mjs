@@ -28,10 +28,10 @@ export const conflictChips = cs => [...new Set((cs || []).map(c => c.home))].map
   return ` <span class="chip bad lane-conflict" title="${esc(tip)}">conflicts with ${esc(h)}</span>`; }).join('');
 // The board groups in page order (lanestate.mjs's group splits the rows: row.st.group). The group buttons are the filter,
 // kept in S.laneShow and the URL as &show=; At another home (another home's lane with no run here), Parked and
-// Done today start collapsed, Old and Archived are links with counts.
-export const LANE_SHOW = [['needs', 'Needs you'], ['running', 'Running'], ['stopped', 'Stopped'], ['waiting', 'Waiting'], ['land', 'To land'],
+// Done today start collapsed, Old and Archived are links with counts. Planned (lanes-planned S3) is the one group of roadmap items, not lanes.
+export const LANE_SHOW = [['needs', 'Needs you'], ['running', 'Running'], ['stopped', 'Stopped'], ['waiting', 'Waiting'], ['planned', 'Planned'], ['land', 'To land'],
   ['away', 'At another home'], ['parked', 'Parked'], ['today', 'Done today'], ['old', 'Old'], ['archived', 'Archived']];
-export const LANE_SHOW_DEFAULT = ['needs', 'running', 'stopped', 'waiting', 'land'];
+export const LANE_SHOW_DEFAULT = ['needs', 'running', 'stopped', 'waiting', 'planned', 'land'];
 const LINKS = ['old', 'archived'];
 export const laneKey = (project, lane) => `${project}:${lane}`;
 // RM-34: why the lane exists (purpose.mjs laneDriver): the objective, its sources as small links (RM / DIR / DEC / Q open the record,
@@ -230,6 +230,31 @@ function row(l, ctx, up = null) {
     <button class="lopen" data-act="lane-open" data-project="${esc(l.project)}" data-lane="${esc(l.name)}" aria-expanded="${!!open}" aria-controls="lx-${esc(l.name)}" aria-label="${esc(`${open ? 'Close' : 'Open'} ${l.name}`)}"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="2"/></svg></button>
     ${expand(l, ctx, open)}</article>`;
 }
+// lanes-planned S3 (PLAN 5.1 and 5.3 step 1, DEC-b-345): the Planned group after Waiting - roadmap items with work left and no run queued
+// or running (GET /api/lanes planned: planned.mjs plannedRows), never a LANE record, so no strip, track or action. Horizon now is drawn;
+// next, no horizon and later each fold under one line with its count, in the roadmap's order (plannedRows); under All projects each
+// horizon by project, then place. Each row: S2's item chip (the generic id chip's jump: a planned row is no lane to come back to), the
+// title, its lanes as L: chips (group in the title), its next stage and why it has not started. Both order lines say what decides the
+// order and no more: Planned is no start order until an order binds (5.3 step 2)
+const PLAN_HZ = [['now', 'now'], ['next', 'next'], ['none', 'no horizon'], ['later', 'later']], hzOf = r => (PLAN_HZ.some(h => h[0] === r.horizon) ? r.horizon : 'none');
+const ORDER_LINE = { waiting: 'in fill order: a fix for a red main, then priority (landing first), then oldest', planned: 'in the roadmap\'s order: horizon now first. Not queued: the controller or a check-in starts it' };
+const orderLine = k => (ORDER_LINE[k] ? `<p class="lorder small mute">${esc(ORDER_LINE[k])}</p>` : '');
+const planStage = r => (r.stage ? `${r.stage} next${r.left > 1 ? `, ${plural(r.left, 'stage')} left` : ''}` : 'no stage named');
+function planRow(r, ctx) {
+  const lanesOf = r.lanes.map(l => ` <a class="rid r-l" href="#" data-rid="L:${esc(l.lane)}" title="${esc(`lane ${l.lane}: ${l.group}`)}">L:${esc(l.lane)}</a>`).join(''), line = `${planStage(r)} - ${r.reason}`, hz = r.horizon ?? 'no horizon';
+  return `<article class="lrow lplan" id="plan-${esc(r.project)}.${esc(r.item)}"><span class="ltile t-idle" role="img" aria-label="Planned, ${esc(hz)}" title="${esc(`Planned, horizon ${hz}`)}">${shape('idle')}</span>
+    <div class="lmain"><div class="lhead">${projTag(ctx, r.project)}<a class="rid r-rm plan-rm" data-rid="${esc(r.item)}" data-project="${esc(r.project)}" href="?project=${esc(encodeURIComponent(r.project))}&amp;tab=roadmap#rm-${esc(r.item)}" title="${esc(r.title)}">${esc(r.item)}</a> <b class="lname">${esc(r.title)}</b>${lanesOf}</div>
+      <div class="lnow small" title="${esc(line)}">${esc(line)}</div></div></article>`;
+}
+/** the Planned group: null = the roadmap tree is not in yet (the server's planned), [] = no section */
+function plannedGroup(pl, ctx) {
+  const head = n => `<h2 class="lgh" id="lg-planned">Planned <b>${n}</b></h2>${orderLine('planned')}`;
+  if (pl === null) return `<section class="lgroup g-planned" aria-labelledby="lg-planned">${head('?')}<p class="small mute lplan-none">The roadmap is not read yet.</p></section>`;
+  if (!pl?.length) return '';
+  const by = PLAN_HZ.map(([h, w]) => [h, w, pl.filter(r => hzOf(r) === h).sort((a, b) => a.project.localeCompare(b.project) || a.place - b.place)]), rows = rs => rs.map(r => planRow(r, ctx)).join('');
+  return `<section class="lgroup g-planned" aria-labelledby="lg-planned">${head(pl.length)}${rows(by[0][2])}${by.slice(1).filter(x => x[2].length).map(([h, w, rs]) =>
+    `<details class="lplan-fold" data-hz="${h}"><summary class="small">${esc(w)} <b>${rs.length}</b></summary>${rows(rs)}</details>`).join('')}</section>`;
+}
 /** the priority control of a queued run (index.html: a change posts /api/requeue; Runs and Lanes): re-queued at that priority, its conditions kept */
 export const prioSelect = (project, run, p, priorities) => !(priorities || []).length ? '' : `<select class="pl-prio" data-act="prio" data-project="${esc(project)}" data-run="${esc(run)}" aria-label="priority of ${esc(run)}" title="re-queue at this priority (its conditions are kept)">${priorities.map(x => `<option${x === (p ?? 'P2') ? ' selected' : ''}>${esc(x)}</option>`).join('')}</select>`;
 // fair-slots item 3 + owner 2026-11-23: the lane run's priority (+ its place in the fill order while queued), one short chip in the row
@@ -274,17 +299,17 @@ export function lanes(d, ctx) {
   const show = new Set(ctx.laneShow ?? LANE_SHOW_DEFAULT), hide = ctx.archiving ?? new Set(), undo = ctx.laneUndo;
   // dash-speed S13: the archived rows load only when shown (ui.mjs loadTab); not loaded, the answer's archived_n keeps their count true
   const left = d.archived_loaded ? 0 : d.archived_n ?? 0;
-  const all = (d.lanes || []).filter(l => !hide.has(laneKey(l.project, l.name))), n = k => all.filter(l => l.st.group === k).length + (k === 'archived' ? left : 0);
+  const all = (d.lanes || []).filter(l => !hide.has(laneKey(l.project, l.name))), n = k => (k === 'planned' ? (d.planned || []).length : all.filter(l => l.st.group === k).length + (k === 'archived' ? left : 0));
   // MAIL-29: the type filter - one type at a time (none = all); its chips count the types of the rows the groups show ("no type" once, here)
   const kind = ctx.laneType ?? null, typeOf = l => l.lane_type?.type ?? 'no type', shown = all.filter(l => show.has(l.st.group));
   const kinds = [...new Set([...shown.map(typeOf), ...(kind ? [kind] : [])])].sort();
   const rows = shown.filter(l => !kind || typeOf(l) === kind);
   // Waiting = the queued lanes in the order they will start (their place in the fill order; none last)
   const fill = (a, b) => (a.position ?? Infinity) - (b.position ?? Infinity);
-  const groups = LANE_SHOW.filter(([k]) => show.has(k)).map(([k, w]) => { const rs = rows.filter(l => l.st.group === k); if (k === 'waiting') rs.sort(fill);
-    return !rs.length ? '' : `<section class="lgroup g-${k}" aria-labelledby="lg-${k}"><h2 class="lgh" id="lg-${k}">${esc(w)} <b>${rs.length}</b></h2>${rs.map(l => row(l, ctx, k === 'waiting' ? upOf(d, l) : null)).join('')}</section>`; }).join('');
+  const groups = LANE_SHOW.filter(([k]) => show.has(k)).map(([k, w]) => { if (k === 'planned') return plannedGroup(d.planned, ctx); const rs = rows.filter(l => l.st.group === k); if (k === 'waiting') rs.sort(fill);
+    return !rs.length ? '' : `<section class="lgroup g-${k}" aria-labelledby="lg-${k}"><h2 class="lgh" id="lg-${k}">${esc(w)} <b>${rs.length}</b></h2>${orderLine(k)}${rs.map(l => row(l, ctx, k === 'waiting' ? upOf(d, l) : null)).join('')}</section>`; }).join('');
   const link = ([k, w]) => `<button class="lnk" data-act="lane-show" data-show="${k}" aria-pressed="${show.has(k)}">${esc(w)} <b>${n(k)}</b></button>`;
-  const help = `<details class="lhelp"><summary aria-label="About this list">?</summary><div class="small">Lanes come from LANE records only (no folder scan). A lane's line says what it is doing, why, and who moves it next, whatever executor owns its runs. <b>Needs you</b> holds only the lanes an Inbox row names; <b>Old</b> = finished before today, or idle too long. <b>Waiting</b> = the lanes that wait to start or go on, the queued ones in the order they start. <b>At another home</b> = another home's lanes not yet on main: they run there, never here (those on main are under Old). The beads are the lane's runs by stage, each stage oldest first (joined = the next session after a hand-off, a gap = another round or a fresh start, "!" = an open question); the pips are done → PR → merged (→ installed, for a project that installs). Dropped work (the owner gave it up) reads dropped and sits under Done today / Old, never To land. Hover any of them for its words.</div></details>`;
+  const help = `<details class="lhelp"><summary aria-label="About this list">?</summary><div class="small">Lanes come from LANE records only (no folder scan). A lane's line says what it is doing, why, and who moves it next, whatever executor owns its runs. <b>Needs you</b> holds only the lanes an Inbox row names; <b>Old</b> = finished before today, or idle too long. <b>Waiting</b> = the lanes that wait to start or go on, the queued ones in the order they start. <b>Planned</b> = roadmap items with work left and no run queued or running. They are not lanes yet. <b>At another home</b> = another home's lanes not yet on main: they run there, never here (those on main are under Old). The beads are the lane's runs by stage, each stage oldest first (joined = the next session after a hand-off, a gap = another round or a fresh start, "!" = an open question); the pips are done → PR → merged (→ installed, for a project that installs). Dropped work (the owner gave it up) reads dropped and sits under Done today / Old, never To land. Hover any of them for its words.</div></details>`;
   return `${backlogLine(d.backlog)}
    ${laneUndoBar(undo)}
    <div class="filters lfilters">${filterChips('Show lane groups', LANE_SHOW.filter(g => !LINKS.includes(g[0])).map(([k, w]) => ({ act: 'lane-show', data: { show: k }, text: w, n: n(k), on: show.has(k) })))}

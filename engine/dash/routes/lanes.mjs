@@ -24,6 +24,7 @@ import { branchesFile, prUrl, spawnRefresh, BRANCH_STATES } from '../../lib/bran
 import { proposalsOf, primeProposals } from '../../lib/proposals.mjs';
 import { lanePlan, laneAsks, lanePrs, ownerSummary, summaryLine, walkOutputs, groupOutputs, laneRuns, notesDirOf, outcomeOf } from '../../lib/laneout.mjs';
 import { loadRoadmap, itemsOf, dlvCopyRow } from '../../lib/roadmap.mjs';
+import { plannedRows } from '../../lib/planned.mjs';
 import { snap, readText, statS, prime, readJsonS } from '../../lib/fsnap.mjs';
 import { guardChips } from '../../lib/guard.mjs';
 import { pauseState } from '../../lib/pause.mjs';
@@ -215,6 +216,16 @@ export default cx => {
     const by = new Map((await Promise.all(ps.map(async p => (await spendOf(p)).lanes.map(g => [`${p.name}|${g.lane}`, g])))).flat());
     return rows.map(l => { const g = by.get(`${l.project}|${l.name}`); return { ...l, usd: g ? { total: g.total, live: g.live, runs: g.runs } : { total: 0, live: 0, runs: 0 } }; });
   }
+  // lanes-planned S3 (PLAN 5.1, DEC-b-345): the board's Planned group - planned.mjs plannedRows over the project's last roadmap tree (the
+  // one worldOf reads, never a wait) and every lane's state, each row with its project; kept while the tree and the states are the same
+  // objects. null = no tree in yet, or a failed build: the page says "the roadmap is not read yet", never "nothing planned"
+  const plannedKept = new WeakMap();
+  function plannedOf(p) {
+    const tree = cx.use('roadmap').treeOf(p); if (!tree || tree.error) return null;
+    const sts = lanesState(worldOf(p), { all: true }), k = plannedKept.get(tree); if (k?.sts === sts) return k.rows;
+    const rows = plannedRows(itemsOf(tree), { lanes: sts, here: homeIdOf(p.state)?.id ?? null }).map(r => ({ ...r, project: p.name }));
+    plannedKept.set(tree, { sts, rows }); return rows;
+  }
   // the Lanes page's Branches / Worktrees sub-views (branches.mjs): the cached git facts (<state>/branches.json, written by the tick's
   // detached `norn branches --refresh`) + the records as they are now (lanes, runs, live heartbeats, deliverables). No git in a poll.
   async function branchesOf(p) {
@@ -256,13 +267,16 @@ export default cx => {
   return {
     routes: {
       // dash-speed S13: the archived lanes were 236 of norn's 298 rows and 1 MB of the 1.24 MB answer; they load (?archived=1, those
-      // alone) when the page's Archived group is shown. The default answer counts them (archived_n) from the records, no row built
+      // alone) when the page's Archived group is shown. The default answer counts them (archived_n) from the records, no row built, and carries
+      // the Planned group (null only while no shown project's tree is in; a project whose tree is not in adds no row)
       'GET /api/lanes': async ({ url }) => { const ps = pick(url, { all: true }), arch = url.searchParams.get('archived') === '1';
         await Promise.all(ps.map(cx.use('inbox').inbox));   // stage LANES: Needs you is the Inbox's rows that name a lane - the world's needs (worldOf), so the Inbox first
         const rows = await lanesWithSpend(ps, arch ? { all: true, pick: l => l.state === 'archived' } : {});
         const by = new Map((await Promise.all(ps.map(p => withCards(p, rows.filter(l => l.project === p.name))))).flat().map(l => [`${l.project}|${l.name}`, l]));
         const lanesOut = rows.map(l => by.get(`${l.project}|${l.name}`));
-        return arch ? { lanes: lanesOut } : { lanes: lanesOut, backlog: backlogOf(ps), archived_n: ps.reduce((n, p) => n + Object.values(st(p).items).filter(i => i.kind === 'lane' && i.state === 'archived').length, 0) }; },
+        if (arch) return { lanes: lanesOut };
+        const pl = ps.map(plannedOf);
+        return { lanes: lanesOut, planned: pl.every(x => x === null) ? null : pl.flatMap(x => x ?? []), backlog: backlogOf(ps), archived_n: ps.reduce((n, p) => n + Object.values(st(p).items).filter(i => i.kind === 'lane' && i.state === 'archived').length, 0) }; },
       'GET /api/lane': ({ url }) => laneDetail(one(url), String(url.searchParams.get('lane') ?? '')),
       'GET /api/branches': async ({ url }) => {
         const vs = await Promise.all(pick(url, { all: true }).map(branchesOf)), counts = {};

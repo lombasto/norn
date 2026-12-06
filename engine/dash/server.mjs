@@ -14,12 +14,12 @@ import { decodeCursor } from './feed.mjs';
 import { createStreams } from './stream.mjs';
 import { createStore, digestOf } from '../lib/livestate.mjs';
 import { createChat, readThread, threadFlushed, threadState, chatCost, chatPick, chatCommands, NORN_COMMANDS, CONTEXT_DEFAULT } from '../lib/chat.mjs';
-import { ActError, showRoots, insideRoots, outboxDir, threadFile } from '../lib/chatact.mjs';
+import { ActError, showRoots, outboxDir, threadFile } from '../lib/chatact.mjs';
 import { genWhyNot } from '../lib/setup.mjs';
-import { profileChoices, profileChanges, profileBudget, getProfile, loadProfiles, COSTS } from '../lib/profiles.mjs';
+import { profileChoices, profileChanges, getProfile, loadProfiles, COSTS } from '../lib/profiles.mjs';
 import { billingChoices } from '../lib/billing.mjs';
 import { floorOf } from '../lib/floor.mjs';
-import { settingsView, applySettings, generatedLines, rewriteMarked, withDefaults, merged, split, SECTIONS, writeBudgetAsync, atomicWriteAsync as atomicA, onlyChanged, floorChanges, checkinBelowFloor, retiredExecutors, capOfExecutor, getPath, REQUIRED_CAPS, WORK_CLASSES } from '../lib/policy.mjs';
+import { settingsView, applySettings, generatedLines, rewriteMarked, withDefaults, merged, split, SECTIONS, writeBudgetAsync, atomicWriteAsync as atomicA, onlyChanged, floorChanges, checkinBelowFloor, retiredExecutors, capOfExecutor, getPath, WORK_CLASSES } from '../lib/policy.mjs';
 import { classOfRun } from '../lib/workclass.mjs';
 import { recordAsync, loadState, loadStateAsync, recordsFile, readEvents, RecordError, KINDS, writeOrigin, homeOf as homeIdOf, laneId, laneNameIn, laneIdIn, homeOfId, HOME_RE, crewFile, RUN_ID_RE } from '../lib/records.mjs';
 import { remoteOf, classify, cookieOf, setCookie, createPairing, devicesFile, POSTS_PER_MIN, findTailscale, tailscaleA } from '../lib/remote.mjs';
@@ -46,8 +46,7 @@ import { authFile } from '../lib/authguard.mjs';
 import { cacheFile as vendorCacheFile } from '../lib/vendorstatus.mjs';
 import { limitLines } from '../lib/limitgate.mjs';
 import { LaneError } from '../lib/lanenew.mjs';
-import { loadRoadmap } from '../lib/roadmap.mjs';
-import { proposalOf, addRuleAsync, adoptDecideAsync, adoptApplyAsync, adoptCloseAsync, AdoptError, interviewOf, readExecutor, consentLine, ANSWER_KEYS, RULES_FILE, AGENT_FILES, laneNameOf } from '../lib/adopt.mjs';
+import { proposalOf, addRuleAsync, adoptDecideAsync, adoptApplyAsync, adoptCloseAsync, AdoptError, interviewOf, readExecutor, consentLine, ANSWER_KEYS, laneNameOf } from '../lib/adopt.mjs';
 import { lanePaths } from '../lib/lanenew.mjs';
 import { loadMachine, loadProject, ConfigError } from '../lib/config.mjs';
 const FIRST_LANE = 'first';   // META-OOTB F-1: the lane the first-task box opens
@@ -67,36 +66,30 @@ import { pageTargets, targetsFile } from '../lib/codetargets.mjs';
 import { graphMapPage } from '../lib/codemapgraph.mjs';
 import { useFile } from '../lib/codeusestore.mjs';
 import { isStale, leaderKey } from '../lib/claims.mjs';
-import { insSummary, insPart } from './insparts.mjs';
 import { guardSummary, guardPart, chipView, fixSheet, fixPick, fixOne } from './guardparts.mjs';
 import { SUB_CAP } from './subviews.mjs';
 import { isNeed, needsYou } from './terms.mjs';
-import { docsList as docsListOf, fileLines, rulesPart, guarantorsPart } from './docparts.mjs';
-import { paragraphs, sectionsOf, keepSection } from '../lib/instructions.mjs';
+import { keepSection } from '../lib/instructions.mjs';
 import { guarantorSwitch } from '../lib/rules.mjs';
 import { auditsView, acceptText, auditFiles } from '../lib/audit.mjs';
 import { keepFindings, writeFindings, fixerRows, curateRow, curateGuard, fixPlan, fixBatch, runsFor, fixCards, verdictText, verdictIds, readRunBrief, FIX_LANE, markDeclines, DECLINE_LANE,
-  guarantorProposal, proposalCards, installGuarantor, dropProposal, registerDraftCard, registerDraftFile, applyRegisterDraft } from '../lib/fixer.mjs';
-import { paraMarks } from '../lib/readev.mjs';
+  guarantorProposal, installGuarantor, dropProposal, registerDraftFile, applyRegisterDraft } from '../lib/fixer.mjs';
 import { testsView, testsFiles, suiteOf, testsPart, runtimePart, RUNTIME_DAYS } from '../lib/testscli.mjs';
 import { cacheLog, cacheDirOf } from '../lib/testcache.mjs';
 import { repoFile } from '../lib/testtimes.mjs';
 import { projectHome, subdirOf, inDir } from '../lib/monorepo.mjs';
 import { readingFile } from '../lib/status.mjs';
 import { guardRows, guardView, openRefusals } from '../lib/guardview.mjs';
-import { crossingsAsync, placeFiles, placeText, storedFindings } from '../lib/advisory.mjs';
+import { crossingsAsync, placeText, storedFindings } from '../lib/advisory.mjs';
 import { slopHist } from '../lib/slophist.mjs';
 import { slopHolds, unwaived, slopFiles, meterSeries, waiverCmd, voiceFindings, voicePrecision, hostWrite } from '../lib/slop/host.mjs';
 import { meterDelta, loadMeter } from '../lib/slop/meter.mjs';
 import { effectiveRules, explainOf, primeRules } from '../lib/slop/check.mjs';
 import { lintersFiles } from '../lib/slop/linters.mjs';
-import { refusals, REFUSAL_DAYS, refusalsFile, HOOK_RULES, hookRules } from '../lib/scope.mjs';
+import { refusals, REFUSAL_DAYS, refusalsFile } from '../lib/scope.mjs';
 import { pauseState } from '../lib/pause.mjs';
 import { PAUSE_MODES, parsePause, stopsCheckins, holdsStarts } from '../lib/pausemode.mjs';
 import { nornVersion, diskSha, sameSha } from '../lib/version.mjs';
-import { setupOf as ctxSetupOf, keepUsed, setupDecision, setupLines, withLaunch, SETUP_Q } from '../lib/ctxsetup.mjs';
-import { insViewFile } from '../lib/ctxitems.mjs';
-import { profileOf, launchSig, memoryOf, PROFILE_ROLES } from '../lib/launchpolicy.mjs';
 
 const DASH = path.dirname(fileURLToPath(import.meta.url));
 const META_CLI = path.join(DASH, '..', 'bin', 'norn.mjs');
@@ -291,12 +284,14 @@ export function createDashboard(o) {
     hoHooks, foreign, machineFile, run, PKEY, pview, ixOf: p => ixOf(p), pauseOfP: p => pauseOfP(p), rec: (p, ev) => rec(p, ev),
     get projects() { return projects; }, projectOf: d => projectOf(d), stCached: p => stCached(p), policyOf: p => policyOf(p), cliFail: r => cliFail(r),
     firstP, laneFrom, platform, str, tail, FIRST_LANE, pausedFiles: p => pausedFiles(p), refusedOf: p => refusedOf(p), get speed() { return speed; }, get ver() { return ver; },
-    machine, read, reloadProjectsA, catalogueOf: p => catalogueOf(p), pauseView: ps => pauseView(ps), reachStrip: () => reachStrip(), settingsState: p => settingsState(p),
+    machine, home, read, reloadProjects, reloadProjectsA, catalogueOf: p => catalogueOf(p), pauseView: ps => pauseView(ps), reachStrip: () => reachStrip(), settingsState: p => settingsState(p),
+    capsRec: i => capsRec(i), profileFor: (p, s) => profileFor(p, s), profileNow: (p, s) => profileNow(p, s), decNum: i => decNum(i), factsKnown: p => factsKnown(p),   // context's setup gaps
+    get IMAGE() { return IMAGE; }, get closing() { return closing; },   // Docs' image check; the scan starts no worker once closing
     get checkinStarting() { return checkinStarting; }, set checkinStarting(v) { checkinStarting = v; },   // replyNow (inbox) and /api/checkin share the flag
     asRefresher: fn => asRefresher(fn), rmSig: p => rmSig(p), gitSig: p => gitSig(p) };
   // the pages not moved yet (PLAN-W9 3.4, open decision 1): what a module takes of them, built at its cx.use (a name declared further
   // down is in place by then); the stage that moves a page deletes its entry, D10 the table
-  const REST = { settings: () => ({ saveSettings }), context: () => ({ ins, insCache, setupOf }), docs: () => ({ docsList, fwdLow }), slop: () => ({ meterView }) };
+  const REST = { settings: () => ({ saveSettings }), slop: () => ({ meterView }) };
   const { mods, routeOf } = routeModules(o.routes ?? ROUTES, cx, REST), hooks = (k, ...a) => mods.filter(m => m[k]).map(m => m[k](...a));
   const stores = new Map();   // p.state -> { store, homes (the listing it follows), polled (ms) }
   const logsOf = (p, hs) => [...RECORD_FILES.map(f => path.join(p.state, f + '.jsonl')), crewFile(p.state), path.join(p.state, 'relay.jsonl'),
@@ -355,7 +350,7 @@ export function createDashboard(o) {
     readA(p.file), readA(readingFile(path.dirname(path.resolve(p.state)))),   // the account's usage reading (usage-onereading S1)
     readdirA(path.join(p.state, 'homes')),
     prime({ files: [authFile(p.state), vendorCacheFile(p.state), overlapFile(p.state), ...fixFiles(p.state), path.join(p.state, AUTO_FILE), loadPath(p.state), laneRulesFile(p.state), lanePathsFile(p.state), branchesFile(p.state), ...pausedFiles(p), path.join(p.state, 'home.json'), path.join(p.state, 'tick.lock'), ...(p.policy_targets || [])],
-      stats: [...RECORD_FILES.map(f => path.join(p.state, f + '.jsonl')), path.join(p.state, 'tick.lock'), p.state, cx.use('lanes').briefsDirOf(p), (p.project_dir || p.file) && rulesFile(p), ...(p.docs || []).map(d => d.path), ...agentPaths(p).map(([abs]) => abs)] })])
+      stats: [...RECORD_FILES.map(f => path.join(p.state, f + '.jsonl')), path.join(p.state, 'tick.lock'), p.state, cx.use('lanes').briefsDirOf(p), (p.project_dir || p.file) && cx.use('context').rulesFile(p), ...(p.docs || []).map(d => d.path), ...cx.use('context').agentPaths(p).map(([abs]) => abs)] })])
     .concat(o.budgetFile ? [readA(o.budgetFile, '{}')] : [], o.quietFile ? [readA(o.quietFile)] : [], o.liveUsage ? [readA(o.liveUsage)] : []));
   const pausedFiles = p => [path.join(path.dirname(path.resolve(p.state)), 'PAUSED'), path.join(p.state, 'PAUSED')];
   // RM-37: the pause in force (pausemode.mjs, read through the snapshot) + what waits because of it: the queued runs it holds, the runs asked to
@@ -673,34 +668,6 @@ export function createDashboard(o) {
   const refusedOf = p => perChange('refused ' + p.state, [refusalsFile(p.state)], () => refusals(p.state));   // every refusal, oldest first
   // doc-findings-view S2: the tests view with its stored advisories (tests/advisories.json) held to the places form - an old-form copy throws, naming the migration
   const testedView = (state, suite) => { const t = testsView(state, suite); storedFindings(t.advisories?.list, 'tests/advisories.json'); return t; };
-  const docsList = p => (p.docs || []).map((d, i) => ({ i, tab: d.tab, path: d.path, exists: existsS(d.path) }));
-  // META-UX-BUILD S1: Context and Slop read ONE instruction scan per project, never run in a request: the last view
-  // is served at once (from memory, else <state>/instructions-view.json, so a restart is not cold) and, once older than o.insTtlMs
-  // (60 s), rebuilt by a worker thread (lib/guard-scan.mjs, this server's own home + machine) - one rebuild at a time per project.
-  // A new view, or the end of a rebuild a page was shown as "refreshing", reaches the page as the stream's derived event (in the sig).
-  const ins = new Map(), insWorkers = new Set();   // the running rebuilds: close() ends them
-  function insCache(p) {
-    let c = ins.get(p.name);
-    if (!c) {
-      c = { at: 0, iso: null, v: null, paras: new Map(), ages: new Map(), hash: '-', busy: false, error: null, shown: false, ends: 0 }; ins.set(p.name, c);
-      let b = null; try { b = JSON.parse(fs.readFileSync(insViewFile(p.state), 'utf8')); } catch { /* no view kept yet: the first scan is cold */ }
-      // doc-findings-view S2: a kept view of the old form (findings without places) is an error naming the migration, never read
-      try { if (b) { storedFindings(b.v?.findings, 'instructions-view.json'); storedFindings(b.v?.rules?.advisories, 'instructions-view.json'); Object.assign(c, { v: b.v, paras: new Map(b.paras), ages: new Map(b.ages), iso: b.at, at: Date.parse(b.at), hash: b.hash }); } }
-      catch (e) { c.error = 'instructions: ' + String(e.message).slice(0, 300); }
-    }
-    if (!c.busy && Date.now() - c.at > (o.insTtlMs ?? 60000)) {
-      c.busy = true;
-      const fin = r => { if (!c.busy) return; c.busy = false; if (c.shown) { c.shown = false; c.ends++; }
-        if (r.ok) Object.assign(c, { v: r.v, paras: new Map(r.paras), ages: new Map(r.ages), iso: r.at, at: Date.parse(r.at), hash: r.hash, error: null });
-        else Object.assign(c, { at: Date.now(), error: 'instructions: ' + String(r.error).slice(0, 300) }); };
-      let w;
-      try { w = new Worker(new URL('../lib/guard-scan.mjs', import.meta.url), { workerData: { project: JSON.parse(JSON.stringify(p)), machine: machine.claude ? JSON.parse(JSON.stringify(machine)) : null, home } }); }
-      catch (e) { fin({ ok: false, error: e?.message || e }); }
-      if (w) { w.unref(); insWorkers.add(w); w.once('exit', () => insWorkers.delete(w)); w.once('message', fin); w.once('error', e => fin({ ok: false, error: e?.message || e })); w.once('exit', code => fin({ ok: false, error: 'worker exit ' + code })); }
-    }
-    return c;
-  }
-  const insSig = name => { const c = ins.get(name); return c ? `${c.hash}:${c.ends}${c.error ? '!' : ''}` : '-'; };
   // dash-speed S5 (PLAN.md 2.2): no GET and no stream kick starts a process. ONE machine-wide refresher, at boot and every o.refreshMs
   // (1 s), starts every child: per project the origin's repo once, the deliverables every deliverablesTtlMs; the roadmap and the plan once a page asked (rmDue;
   // the plan on a records change or a git move - branches.json, the repo's ref files: their mtime - at most every planTtlMs), and the
@@ -713,102 +680,16 @@ export function createDashboard(o) {
     cx.use('runs').sampleAgents();
     await cx.use('spend').refreshSpend(); if (closing) return;   // once per turn, not per project: the kept spend is machine-wide
     for (const p of [...projects]) for (const step of [() => cx.use('lanes').refreshDlv(p), ...mods.filter(m => m.refresh).map(m => () => m.refresh(p)),
-      async () => { const { plans, refreshPlan } = cx.use('lanes'), c = plans.get(p.name); if (!c || c.busy) return; const basis = await rmSig(p) + '#' + await gitSig(p); if (!c.at || (c.basis !== basis && Date.now() - c.at > (o.planTtlMs ?? 30000))) refreshPlan(p, c, basis); },
-      () => { if (ins.has(p.name)) insCache(p); }]) { if (closing) return; step(); await turn(); }
+      async () => { const { plans, refreshPlan } = cx.use('lanes'), c = plans.get(p.name); if (!c || c.busy) return; const basis = await rmSig(p) + '#' + await gitSig(p); if (!c.at || (c.basis !== basis && Date.now() - c.at > (o.planTtlMs ?? 30000))) refreshPlan(p, c, basis); }]) { if (closing) return; step(); await turn(); }
   }
   const asRefresher = fn => { const s = newSnap(); s.refresher = true; return snap.run(s, fn); }, refreshIn = () => track(asRefresher(refresh)).catch(() => { /* a step threw: the next tick runs them again */ });
   const refresher = setInterval(refreshIn, o.refreshMs ?? 1000); refresher.unref?.();
   setImmediate(refreshIn);   // the boot run
-  // the first answer: the summary (no list, the lists' counts) + at / refreshing / pending; ?part= one capped list (insparts.mjs)
-  function insOf(p, url) {
-    const c = insCache(p), name = url.searchParams.get('part');
-    if (name !== null) { if (!c.v) throw fail(503, 'The first instruction scan of this project is still running'); return insPart(c.v, name, { role: url.searchParams.get('role') }); }
-    if (c.busy) c.shown = true;   // a page shows the chip: the rebuild's end is an event even when the view did not change
-    if (!c.v) return { project: p.name, pending: !c.error, refreshing: c.busy, error: c.error };
-    // context-breakdown S7: + the last setup change in force (setupUndoOf: its launch_sig after, the median before, the prediction) for "Since the change"
-    return { ...insSummary(c.v), at: c.iso, refreshing: c.busy, pending: false, error: c.error, setup: setupUndoOf(p) };
-  }
-  function insFile(p, id) {
-    const c = insCache(p);
-    if (!c.v) throw fail(503, 'The first instruction scan of this project is still running');
-    const v = c.v, r = v.rows.find(x => x.id === id && x.exists);
-    if (!r) throw fail(404, 'No such instruction file');
-    const ev = v.evidence?.files?.[r.id] ?? null;   // META-TEND P5: read / cite marks per paragraph; the file's own findings (the list part is capped)
-    const text = read(r.path, null);   // doc-findings-view S1: + each line's own age (the scan's runs) and the sections (a pure cut of the text)
-    return { ...r, text, sections: text === null ? null : sectionsOf(text), ages: c.ages.get(r.id) ?? null, paras: c.paras.get(r.id)?.map(x => ({ ...x, ...paraMarks(x, ev) })) || null, evidence: ev, read_days: v.evidence?.window_days ?? null,
-      findings: (v.findings || []).filter(onFile(fwdLow(r.path))) };
-  }
-  // META-UX-BUILD S3: Docs = the one reader. The list = the project's docs + every file of the ONE instruction scan (insCache: served at
-  // once, never scanned in the request; pending before the first scan lands), grouped and capped (docparts.mjs). ?part=file&file=<key>:
-  // one file - a scan row (its paragraphs with ages + its findings and rule advisories) or a project doc (its paragraphs, findings by
-  // path). A project doc the scan also lists opens as that scan file.
-  const fwdLow = s => String(s ?? '').replace(/\\/g, '/').toLowerCase();
-  // doc-findings-view S2: a file shows every finding that has a place in it (a rule copy's file lists the finding too)
-  const onFile = at => x => placeFiles(x).includes(at);
-  // RM-34: two more Docs keys (purpose.mjs writes them): brief:<file> = a file of the project's briefs_dir, doc:<path> = a file under the
-  // project root (a roadmap item's doc: link). Anything that leaves those folders is no key (null: the plain lookup then 404s).
-  function docKeyPath(p, key) {
-    const b = String(key).match(/^brief:([^\\/]+)$/), d = String(key).match(/^doc:(.+)$/);
-    const inside = (dir, f) => { const r = path.relative(dir, f); return !!r && !r.startsWith('..') && !path.isAbsolute(r) ? f : null; };
-    return b ? inside(cx.use('lanes').briefsDirOf(p), path.join(cx.use('lanes').briefsDirOf(p), b[1])) : d && p.root ? inside(path.resolve(p.root), path.resolve(p.root, d[1])) : null;
-  }
-  const HOOK_WHAT = Object.fromEntries(Object.entries(HOOK_RULES).map(([id, h]) => [id, h.what])), HOOK_FIXED = Object.keys(HOOK_RULES).filter(id => !HOOK_RULES[id].policy);
-  // doc-findings-view H4b: a PH- row's words are its file's explain (a file that does not load: the kind's words; the hook refuses naming it),
-  // its watch count the watch refusals of that rule in the last REFUSAL_DAYS (refusedOf: read once per change of the file)
-  const ownWhat = p => { try { return Object.fromEntries(hookRules(p.project_dir).map(r => [r.id, r.explain])); } catch { return {}; /* see above */ } };
-  async function guarantorsAt(p, v) {
-    const since = Date.now() - REFUSAL_DAYS * 86400000, watched = {};
-    for (const r of await refusedOf(p)) if (r.watch && r.rule && Date.parse(r.at) >= since) watched[r.rule] = (watched[r.rule] ?? 0) + 1;
-    return guarantorsPart(v, { what: { ...HOOK_WHAT, ...ownWhat(p) }, watched, fixed: HOOK_FIXED }).guarantors;
-  }
-  async function docsAt(p, url) {
-    const c = insCache(p), name = url.searchParams.get('part'), lim = Number(url.searchParams.get('limit'));
-    if (name === null) return { project: p.name, ...docsListOf({ v: c.v, docs: docsList(p), limit: Number.isInteger(lim) && lim > 0 ? lim : SUB_CAP }),
-      pending: !c.v && !c.error, refreshing: c.busy, error: c.v ? null : c.error, sig: insSig(p.name) };
-    // doc-findings-view H3: Docs > Rules and Docs > Guarantors, cut from the same stored scan (pending: null until it lands)
-    // H6: the register draft's card rides on Rules, the guarantor proposals' cards on Guarantors (fixer.mjs keeps them in the state folder)
-    if (name === 'rules') return { rules: c.v ? rulesPart(c.v) : null, draft: registerDraftCard(p.state) };
-    if (name === 'guarantors') return { guarantors: c.v ? await guarantorsAt(p, c.v) : null, proposals: proposalCards(p.state) };
-    if (name !== 'file') throw fail(400, `unknown part ${name} (file, rules, guarantors, or none for the list)`);
-    return { doc: docFile(p, c, String(url.searchParams.get('file') ?? '')) };   // the page merges it as d.doc (d.file = its key)
-  }
-  // RM-36: a file a run touched (the feed's activity view) opens in the reader by its path - inside the roots GET /api/file allows
-  // (the project root, its state, its runs' worktrees and NOTES folders); a source file is shown as one code block
-  function pathDoc(p, key) {
-    const raw = key.slice(5);
-    if (!path.isAbsolute(raw) || /^[\\/]{2}/.test(raw)) throw fail(400, 'path must be an absolute local path');
-    const real = insideRoots(showRoots(p.state, p), raw);
-    if (!real) throw fail(403, 'Outside the allowed roots (the project root, its state, its runs\' worktrees and NOTES folders)');
-    // lane-outputs: an image (a lane's shots/*.png) is shown, not read as text - the page loads it from GET /api/file (same roots)
-    if (IMAGE[path.extname(real).slice(1).toLowerCase()]) { if (!statS(real)?.isFile()) throw fail(404, 'File not found'); return { key, name: path.basename(real), path: real.split('\\').join('/'), image: true, text: '', lines: 0, paras: null, findings: [] }; }
-    const text = read(real, null);
-    if (text === null) throw fail(404, 'File not found');
-    const md = /\.(?:md|markdown|txt)$/i.test(real);
-    return { key, name: path.basename(real), path: real.split('\\').join('/'), text, lines: fileLines(text).length, sections: md ? sectionsOf(text) : null, paras: null, findings: [], ...(md ? {} : { code: path.extname(real).slice(1).toLowerCase() || 'text' }) };
-  }
-  function docFile(p, c, key) {
-    if (key.startsWith('path:')) { const r = (c.v?.rows || []).find(x => x.exists && fwdLow(x.path) === fwdLow(key.slice(5))); return r ? { ...docFile(p, c, r.id), key } : pathDoc(p, key); }   // doc-findings-view S2: a scan file by its path opens as its row
-    const kp = docKeyPath(p, key);   // RM-34: a lane's brief / its item's doc (the Lanes page's source links)
-    if (kp) { const text = readText(kp), at = fwdLow(kp); if (text === null) throw fail(404, 'No such file');
-      return { key, name: path.basename(kp), path: kp, text, lines: fileLines(text).length, sections: sectionsOf(text), paras: paragraphs(text, null), findings: (c.v?.findings || []).filter(onFile(at)) }; }
-    const m = key.match(/^doc-(\d+)$/), d = m ? docsList(p)[Number(m[1])] : null;
-    if (m && !d?.exists) throw fail(404, 'No such doc');
-    const row = (c.v?.rows || []).find(r => r.exists && (d ? fwdLow(r.path) === fwdLow(d.path) : r.id === key));
-    if (row) {
-      const f = insFile(p, row.id), seen = new Set(f.findings.map(x => x.id));
-      const adv = (c.v.rules?.advisories || []).filter(a => onFile(fwdLow(row.path))(a) && !seen.has(a.id));
-      return { ...f, key: row.id, findings: [...f.findings, ...adv] };
-    }
-    if (!d) { if (!c.v) throw fail(503, 'The first instruction scan of this project is still running'); throw fail(404, 'No such file'); }
-    const text = read(d.path, null) ?? '', at = fwdLow(d.path);
-    return { key, name: d.tab, path: d.path, text, lines: fileLines(text).length, sections: sectionsOf(text), paras: paragraphs(text, null),
-      findings: (c.v?.findings || []).filter(onFile(at)) };
-  }
   // META-TEND P6: the Guard overview = a query over the advisory records of every phase + SloppaChoppa's open BLOCK findings (it owns
   // no data; first_seen / new come from the one seen store, advisory.mjs crossings). A part that fails names itself and the rest shows.
-  // The instructions part is the shared scan above (pending before its first answer).
+  // The instructions part is the Context module's shared scan (pending before its first answer).
   function insForGuard(p) {
-    const c = insCache(p);
+    const c = cx.use('context').insCache(p);
     return { v: c.v ?? (c.error ? { error: c.error } : null), pending: !c.v && !c.error };
   }
   // slop-meter S1: the meter as the daily report stored it (series.json: a file read, never a scan) - the score, the band, the change in
@@ -847,7 +728,7 @@ export function createDashboard(o) {
       return openRefusals(all.filter(r => Date.parse(r.at) >= since), runsOf(st(p)), { landed: l => on.has(l) }); }, []);   // META-DOD 2; owner 11-24: only the refusals that can still change something
     // RM-27: a SloppaChoppa row carries its rule's what / why / fix and the waiver path (the same text norn slop check prints)
     const told = new Map(holds.flatMap(h => h.blocks.map(b => ['S-' + b.fp, { ...explainOf(b.rule, p.project_dir), waiver: waiverCmd(b) }])));
-    const crossed = (await crossingsAsync(p.state, guardRows({ ins, tests, advice, holds, voice: voiceRows, refusals: refused, docs: docsList(p) }))).map(r => (told.has(r.id) && told.get(r.id).what ? { ...r, explain: told.get(r.id) } : r));
+    const crossed = (await crossingsAsync(p.state, guardRows({ ins, tests, advice, holds, voice: voiceRows, refusals: refused, docs: cx.use('docs').docsList(p) }))).map(r => (told.has(r.id) && told.get(r.id).what ? { ...r, explain: told.get(r.id) } : r));
     if (!Number.isFinite(at) && !ig.pending) { at = Date.now(); try { await fs.promises.mkdir(path.dirname(bf), { recursive: true }); await fs.promises.writeFile(bf, JSON.stringify({ at: new Date(at).toISOString() })); forget(bf); } catch { /* read-only state: no baseline */ } }
     const rows0 = crossed.map(r => (r.new && !(Number.isFinite(at) && Date.parse(r.first_seen) > at) ? { ...r, new: false } : r));   // no baseline yet (the scan is pending): nothing is new
     const rows = part('declines', () => markDeclines(rows0, st(p).items), rows0);   // a fixer's reasoned decline stands on its finding until the finding or its file changes
@@ -973,7 +854,7 @@ export function createDashboard(o) {
       .concat(hooks('sig', p)).join('|')),   // cache CONTENT hashes: an unchanged refresh is no event
     // DEC-341: a new instruction view / the end of a rebuild a page shows as "refreshing" goes out at once, outside the pulse window
     // (bounded: one change per rebuild, a rebuild at most one per insTtlMs)
-    urgent: () => insSig(p.name),
+    urgent: () => cx.use('context').insSig(p.name),
     kick: () => fresh(async () => { await primeFor([p]); cx.use('spend').accountKick(); }).catch(() => { /* the next kick retries */ }) });   // the children: the refresher's
   async function openStream(req, res, url) {
     const ps = pick(url, { all: true }), from = decodeCursor(req.headers['last-event-id'] ?? '');
@@ -1164,32 +1045,11 @@ data: ${JSON.stringify(l)}
     scans.set(k, { ...(c || {}), busy });
     return busy;
   }
-  const rulesFile = p => path.join(p.project_dir || path.dirname(p.file), RULES_FILE);
   /** what the latest proposal saw, else a scan already cached; never a new scan (the Overview asks every poll) */
   function factsKnown(p) {
     const P = existsS(p.state) ? proposalOf(p.state) : null;
     if (P?.facts_file) { try { return JSON.parse(read(path.join(p.state, P.facts_file))); } catch { /* moved: the cache */ } }
     return (p.root && scans.get(keyOf(p.root))?.facts) || null;
-  }
-  /** the repo's own agent rules files (CLAUDE.md, AGENTS.md ...) at its root and its subdir: every worker's own tool reads them, so they ARE rules */
-  const agentPaths = p => !p.root ? [] : [...new Set(['', subdirOf(p)])].flatMap(d => AGENT_FILES.map(f => [path.join(p.root, d, f), (d ? d + '/' : '') + f]));   // [abs, shown]; primeFor stats them
-  const agentFilesIn = p => agentPaths(p).filter(([abs]) => existsS(abs)).map(([, shown]) => shown);
-  /** where the caps were chosen: a caps profile decision, else a cap in budget.json (Settings writes it) that is not the starter cap
-   *  `norn setup` wrote unasked (the default profile's), else null - nobody chose them */
-  function capsChosen(p, s, items) {
-    if (items.some(capsRec)) return 'decision';
-    const prof = loadProfiles().profiles.find(x => x.default), starter = prof ? profileBudget(prof, { found: profileFor(p, s).found }) : {};
-    return REQUIRED_CAPS.some(k => Number.isFinite(s.budget[k]) && s.budget[k] !== starter[k]) ? 'budget' : null;
-  }
-  /** the setup gaps of one project: rules, caps chosen, the merge gate, the roadmap (a corrupt one throws: it is no "empty roadmap") */
-  function setupOf(p) {
-    const items = Object.values(st(p).items), facts = factsKnown(p), s = settingsState(p), view = policyOf(p);
-    const roadmap = Object.values(loadRoadmap(p.state).items).filter(i => i.state === 'open').length;
-    const agentFiles = agentFilesIn(p), rulesFrom = [...((p.rules_read_whole || []).length || existsS(rulesFile(p)) ? [RULES_FILE] : []), ...agentFiles];
-    const caps = capsChosen(p, s, items);
-    return { project: p.name, rules: rulesFrom.length > 0, rules_from: rulesFrom, caps_chosen: !!caps, caps_from: caps, gate: p.merge?.gate?.cmd ?? null,
-      found_gate: facts?.commands?.find(c => c.id === 'test')?.cmd ?? null,
-      roadmap, agent_files: agentFiles, version: s.version, caps: Object.fromEntries(['max_claude_workers', 'max_codex', ...(view.max_agy != null ? ['max_agy'] : []), 'weekly_stop_pct'].map(k => [k, view[k] ?? null])), profile_now: profileNow(p, s) };
   }
   /** "Set it": merge.gate.cmd into project.json on the Settings write path (the version the page saw, one atomic write) */
   async function saveGate(p, cmd, version) {
@@ -1199,50 +1059,6 @@ data: ${JSON.stringify(l)}
     await atomicA(p.file, JSON.stringify({ ...s.proj, merge: { ...merge, gate: { ...(merge.gate || {}), cmd } } }, null, 2) + '\n');
     reloadProjects(true);
     return { ok: true, gate: cmd, written: [p.file] };
-  }
-  // context-breakdown S6 (PLAN 4.3): Context > Review the setup - one role's review (ctxsetup setupOf; keep_used: "Keep what the runs used")
-  // from the Context view's measured items, and its save on the Settings write path: the version the page saw (stale: 409, nothing written),
-  // one atomic write of project.json with only policy.launch's changed keys, one "context setup" decision with the launch before and after,
-  // their launch_sig, the median before and the prediction. Undo (data.undo: the decision) writes the before back while the after is in force.
-  const setupRec = i => i.kind === 'decision' && i.data?.lane === 'settings' && i.data?.question === SETUP_Q;
-  const launchNow = s => s.proj.policy?.launch ?? null;
-  function setupUndoOf(p, s = settingsState(p)) {
-    const d = Object.values(st(p).items).filter(setupRec).sort((a, b) => decNum(b) - decNum(a))[0];
-    return d && !d.data.undoes && JSON.stringify(d.data.to ?? null) === JSON.stringify(launchNow(s))
-      ? { id: d.id, role: d.data.role, choice: d.data.choice, at: d.created, after: d.data.launch_sig?.after ?? null, median_before: d.data.median_before ?? null, predicted: d.data.predicted ?? null } : null;
-  }
-  function setupReview(p, data, save = false) {
-    const s = settingsState(p), role = String(data.role ?? '');
-    if ((save || data.version !== undefined) && data.version !== s.version) throw fail(409, 'Settings changed elsewhere. Reload and review the setup again.');   // the first review asks without one
-    if (!PROFILE_ROLES.includes(role)) throw fail(400, `role must be one of ${PROFILE_ROLES.join(', ')}`);
-    const m = insCache(p).v?.measured; if (!m) throw fail(503, 'The first instruction scan of this project is still running');
-    const part = m.items?.[role] ?? null, cells = (m.roles || []).find(r => r.key === role)?.cells ?? [], policy = s.proj.policy ?? {};
-    const keep = data.keep_used === true ? keepUsed({ part, policy, role }) : null;
-    if (keep?.none) return { s, none: keep };
-    let r; try { r = ctxSetupOf({ part, cells, policy, role, profile: profileOf(policy, role, { claudeDir: machine.claude?.config_dir }), ticks: keep ?? data.ticks ?? null }); } catch (e) { throw fail(e.status ?? 400, e.message); }
-    return { s, r, keep };
-  }
-  const setupAnswer = (p, { s, r, keep, none }) => (none ? { ok: true, version: s.version, none: none.none, runs: none.runs, undo: setupUndoOf(p, s) }
-    : { ok: true, version: s.version, ...r, next: undefined, say: setupLines(r), why: keep?.why ?? null, undo: setupUndoOf(p, s) });
-  async function setupSave(p, data) {
-    if (data.undo !== undefined) {
-      const s = settingsState(p), id = String(data.undo), u = setupUndoOf(p, s);
-      if (data.version !== s.version) throw fail(409, 'Settings changed elsewhere. Reload and review the setup again.');
-      if (u?.id !== id) throw fail(409, `${id} is not the last setup change in force: nothing to undo (a later change or an Undo came after it)`);
-      const d = st(p).items[id], policy = s.proj.policy ?? {}, back = withLaunch(policy, d.data.from), role = d.data.role;
-      await atomicA(p.file, JSON.stringify({ ...s.proj, policy: back }, null, 2) + '\n'); reloadProjects(true);
-      const r = { role, lines: [{ text: `undo of ${id}` }], diff: { before: launchNow(s), after: d.data.from }, predict: null };
-      const dec = (await rec(p, setupDecision(r, { sigBefore: launchSig(profileOf(policy, role), memoryOf(policy, role)), sigAfter: launchSig(profileOf(back, role), memoryOf(back, role)), undoes: id }))).id;
-      return { ok: true, written: [p.file], decision: dec };
-    }
-    const v = setupReview(p, data, true);
-    if (v.none) throw fail(409, v.none.none);
-    const { s, r } = v, policy = s.proj.policy ?? {}, role = r.role;
-    if (!r.changed) return { ok: true, written: [], decision: null, lines: [] };
-    await atomicA(p.file, JSON.stringify({ ...s.proj, policy: r.next }, null, 2) + '\n'); reloadProjects(true);
-    const sig = pol => launchSig(profileOf(pol, role, { claudeDir: machine.claude?.config_dir }), memoryOf(pol, role));
-    const dec = (await rec(p, setupDecision(r, { sigBefore: sig(policy), sigAfter: sig(r.next) }))).id;
-    return { ok: true, written: [p.file], decision: dec, lines: r.lines, predict: r.predict };
   }
   async function adoptView(p) {
     const P = existsS(p.state) ? proposalOf(p.state) : null;
@@ -1262,7 +1078,7 @@ data: ${JSON.stringify(l)}
     const fp = P?.parts.find(x => x.id === 'first'), fl = fp?.applied && fp.lines.find(l => !l.already && !(fp.decision?.off || []).includes(l.id));
     if (fl) { try { const name = laneNameOf(fl.text), at = lanePaths(p, name); lane = { name, task: fl.text, worktree: fwdP(at.worktree), branch: at.branch, brief: fwdP(at.brief), exists: !!st(p).items[laneId(name, p.state)] }; } catch { /* no lane paths */ } }
     return { project: p.name, title: p.title ?? p.name, root: p.root ?? null, facts, scan_error: scanError, interview: facts ? interviewOf(facts) : [], consent,
-      setup: setupOf(p), proposal: P, read: rd, lane, answer_keys: ANSWER_KEYS };
+      setup: cx.use('context').setupOf(p), proposal: P, read: rd, lane, answer_keys: ANSWER_KEYS };
   }
   /** the git repos beside the registered projects (a browser cannot hand a folder path to a local server); none yet: the home's code folders */
   async function reposNear() {   // META-DASH-ASYNC R1: listed on fs.promises
@@ -1386,8 +1202,6 @@ data: ${JSON.stringify(l)}
     if (route === '/api/guarantor') return switchGuarantor(p, data);   // doc-findings-view H4b: Docs > Guarantors' switch (H6: a proposal's Install / Discard)
     if (route === '/api/settings/review') return reviewSettings(p, data.changes, data.version);
     if (route === '/api/models/refresh') return modelsRefresh(p);   // settings-models S5: Settings > Executors & models, Refresh now
-    if (route === '/api/context/setup/review') return setupAnswer(p, setupReview(p, data));   // context-breakdown S6
-    if (route === '/api/context/setup') return setupSave(p, data);
     if (route === '/api/settings/capacity-undo') return capUndo(p, String(data.id ?? ''));   // fair-slots item 8d
     if (route === '/api/audit') {   // META-TEND P5: an audit hunk card's tap - accept (a decision + the directive the check-in applies) or decline (a decision)
       if (!['accept', 'decline'].includes(data.verdict)) throw fail(400, 'verdict must be accept or decline');
@@ -1434,7 +1248,7 @@ data: ${JSON.stringify(l)}
       return { ...r, finding: r0.id };
     }
     if (route === '/api/fixall' && data.curate) {   // doc-findings-view S5: "Curate this file" (the Docs reader's head) = Send's ONE decision + ONE directive, its one finding the file's curation row
-      const c = insCache(p), f = docFile(p, c, String(data.curate));
+      const c = cx.use('context').insCache(p), f = cx.use('docs').docFile(p, c, String(data.curate));
       if ((!f.id && !/^doc-\d+$/.test(f.key ?? '')) || f.image || f.code || !f.sections) throw fail(400, 'Curate takes an instruction file of the scan or a project doc (a markdown file)');
       const own = curateGuard(f);   // Q3 A: the owner's home files and Norn's prompts are shown, and sent only on his own tap
       if (own && data.tap !== true) throw fail(403, `${path.basename(String(f.path))} is ${own}: it is curated only on your own tap`);
@@ -1503,7 +1317,7 @@ data: ${JSON.stringify(l)}
     let written;
     if (s.file) { await atomicA(s.file, s.text); written = [s.file.split(path.sep).join('/')]; }
     else written = (await saveSettings(p, { [s.key]: s.value }, settingsState(p).version)).written.map(x => x.split(path.sep).join('/'));
-    const c = ins.get(p.name); if (c) c.at = 0;
+    const c = cx.use('context').ins.get(p.name); if (c) c.at = 0;
     return { ok: true, id, decision: d.id, state: s.to, written };
   }
   // doc-findings-view H6 (PLAN-HOMES s.4 "How a guarantor is proposed"): a proposal card's buttons on the same switch (from: proposed):
@@ -1519,7 +1333,7 @@ data: ${JSON.stringify(l)}
     const d = await rec(p, { kind: 'decision', ev: 'create', by: 'dashboard', data: { lane: 'guarantors', question: `proposed guarantor ${id} for ${a.row.id}`, choice: to === 'discard' ? 'discard' : `install ${to}`, why: why.slice(0, 600), proposal: { id, row: a.row.id, to } } });
     const written = to === 'discard' ? [] : installGuarantor(p.project_dir, a, { mode: to }).written;
     dropProposal(p.state, a.row.id);
-    const c = ins.get(p.name); if (c) c.at = 0;
+    const c = cx.use('context').ins.get(p.name); if (c) c.at = 0;
     return { ok: true, id, decision: d.id, state: to, written };
   }
   // H6: the register draft's ONE card, Apply: its rows and prose added to <project folder>/rules/slop/register.json (applyRegisterDraft:
@@ -1534,7 +1348,7 @@ data: ${JSON.stringify(l)}
     const dec = await rec(p, { kind: 'decision', ev: 'create', by: 'dashboard', data: { lane: 'register', question: `register draft of ${d.at}`, choice: to, why: why.slice(0, 600), rows: d.rows.map(w => w.id).slice(0, 200) } });
     let out = null; if (to === 'apply') try { out = applyRegisterDraft(p.project_dir, d); } catch (e) { throw fail(400, e.message); }
     await fs.promises.rm(registerDraftFile(p.state), { force: true });
-    const c = ins.get(p.name); if (c) c.at = 0;
+    const c = cx.use('context').ins.get(p.name); if (c) c.at = 0;
     return { ok: true, decision: dec.id, ...(out ?? { added: 0 }) };
   }
   async function saveSettings(p, changes, version, profile, undoes = null) {   // undoes: the capacity decision an Undo reverts (capUndo)
@@ -1670,8 +1484,6 @@ data: ${JSON.stringify(l)}
         if (am && ART_FILES.includes(am[1]) && await existsA(path.join(ART, am[1]))) return send(200, await fs.promises.readFile(path.join(ART, am[1])), 'image/png');
         if (route === '/api/adopt/repos') return send(200, { repos: await reposNear() });
         if (route === '/api/adopt') return send(200, await adoptView(one(url)));
-        if (route === '/api/docs') { const p = one(url), kp = docKeyPath(p, url.searchParams.get('file') ?? ''); if (kp) await prime({ files: [kp] }); return send(200, await docsAt(p, url)); }   // META-UX-BUILD S3
-        if (route === '/api/instructions') return send(200, insOf(one(url), url));
         if (route === '/api/guard') return send(200, await guardAt(one(url), url));   // META-TEND P6
         if (route === '/api/tests') return send(200, await testsAt(one(url), url));   // META-TEND TESTS; TESTS-RUNTIME: the summary or one sub-view's part
         if (route === '/api/source') return send(200, await repoSource(one(url), url));   // the code viewer (Tests, Code)
@@ -1771,8 +1583,7 @@ data: ${JSON.stringify(l)}
     await Promise.all([...stores.values()].map(c => c.store.close())); await looped; await Promise.all([...kids].map(c => new Promise(r => { c.once('close', r); c.kill(); })));
     await speed.stop(); await timing.writes;
     for (const r of chatStreams) r.end();
-    await Promise.all([...chats.values()].map(c => c.close())); await Promise.all(ended);   // the modules' workers (spend's account refresh)
-    await Promise.all([...insWorkers].map(w => w.terminate()));
+    await Promise.all([...chats.values()].map(c => c.close())); await Promise.all(ended);   // the modules' workers (spend's account refresh, context's instruction scans)
     return new Promise(r => { if (!server.listening) return r(); server.close(r); server.closeIdleConnections(); }); };
   return { server, token, boot, feeds: cx.use('runs').feeds, streams, close, speed, parity, staleMs: STALE_MS, accountRefresh: () => cx.use('spend').accountRefresh() };
 }

@@ -33,7 +33,7 @@ import { FLAG_RANK } from '../../lib/ctxitems.mjs';
 
 export default cx => {
   // the factory runs before the core's stores and timers exist: it sets up its own maps only; the speed watch and the check-in flag are
-  // read on cx at the call (declared further down / reassigned), and the pages not moved yet (context, docs, shell: REST) asked there too
+  // read on cx at the call (declared further down / reassigned), and the other pages (context, docs, shell) asked there too
   const { fail, kid, pick, one, st, stAsync, runsOf, policyOf, pauseOfP, pausedFiles, foreign, laneFrom, firstP, platform, pview, viewsA, rec, readA, str, FIRST_LANE } = cx;
   // The Inbox holds only what the owner must answer (a resolved Q is for information); its one count is terms.mjs needsYou, so Overview,
   // Inbox, Home and the project picker agree. A failing Inbox fails the route: "nothing needs you" would hide the very thing broken.
@@ -139,7 +139,7 @@ export default cx => {
     const texts = items.flatMap(i => [i.body, i.title, i.why, i.answer?.text, i.recommend?.why, i.file && `\`${i.file}\``, i.card?.why, ...(i.options || []).flatMap(o => [o.text ?? o.t, o.cost ?? o.c])]).filter(x => typeof x === 'string');
     const want = [...new Set(texts.flatMap(pathsIn))], docs = {};
     if (want.length) {
-      const { insCache } = cx.use('context'), { docsList, fwdLow } = cx.use('docs');   // pages not moved yet (REST in server.mjs)
+      const { insCache } = cx.use('context'), { docsList, fwdLow } = cx.use('docs');   // the scan's files and the project's docs: their pages' shares
       const rows = [...(insCache(p).v?.rows || []).filter(r => r.exists).map(r => ({ key: r.id, path: r.path })), ...docsList(p).filter(d => d.exists).map(d => ({ key: docKey(d.i), path: d.path }))];
       const byPath = new Map(rows.map(r => [fwdLow(r.path), r.key])), byName = new Map();
       for (const r of rows) { const b = path.posix.basename(fwdLow(r.path)); byName.set(b, byName.has(b) ? null : r.key); }   // a name two files share opens neither

@@ -6,6 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { record, loadState } from '../engine/lib/records.mjs';
 import { laneRows } from '../engine/lib/lanes.mjs';
 import { laneWorld, lanesState } from '../engine/lib/lanestate.mjs';
@@ -138,7 +139,7 @@ const rowHtml = (h, name) => { const i = h.lastIndexOf('<article', h.indexOf(`id
 const actsOf = r => [...r.split('<div class="rowacts">')[1].split('</div>')[0].matchAll(/<(?:button|a)([^>]*)>([^<]*)</g)].map(m => [m[2], /class="[^"]*primary/.test(m[1])]);
 
 test('the page: every row sits in its st.group, the groups in LANE_SHOW order with their counts', () => {
-  assert.deepEqual(ALL, ['needs', 'running', 'stopped', 'waiting', 'land', 'away', 'parked', 'today', 'old', 'archived']);
+  assert.deepEqual(ALL, ['needs', 'running', 'stopped', 'waiting', 'planned', 'land', 'away', 'parked', 'today', 'old', 'archived']);
   const rows = [ROW('a', { group: 'running', state: 'running', run: 'RUN-1', reason: 'Running claude opus high for 12 min / budget 90' }), ROW('b', { group: 'needs', state: 'waits-you' }),
     ROW('c', { group: 'old', state: 'finished' }), ROW('d', { group: 'old', state: 'stopped' }), ROW('e', { group: 'waiting', state: 'held' })];
   const h = lanes({ lanes: rows }, ctx());
@@ -197,4 +198,58 @@ test('lanes-planned S2: a row whose driver has a roadmap source has one a[data-r
   assert.equal(rids('none').length, 0, 'a brief is no roadmap item'); assert.doesNotMatch(head('none'), /lane-rm/);
   assert.equal(rids('bare').length, 0, 'no driver: no chip');
   assert.equal([...lanes({ lanes: [one] }, ctx({ laneOpen: new Set(['p:one']) })).split('<div class="lnow')[0].matchAll(/class="rid r-rm lane-rm"/g)].length, 1, 'open, the head keeps the one chip');
+});
+
+// lanes-planned S3 (PLAN 5.1 and 5.3 step 1, red rows of sec 6 S3): the Planned group after Waiting over GET /api/lanes planned (planned.mjs
+// plannedRows' shape + project) - its count and order line, horizon now drawn and next / no horizon / later folded with their counts, S2's
+// item chip and L: lane chips on each row, the filter chip, the text filter's words, the roadmap not read yet, All projects' order
+const PR = (item, horizon, place, o = {}) => ({ item, title: `title of ${item}`, parent: 'RM-1', horizon, rev: 3, status: 'planned', stage: 'S1', left: 1, lanes: [], reason: 'no lane yet', startable: true, place, next: place === 1, project: 'p', ...o });
+const PLANNED = [PR('RM-10', 'now', 1, { stage: 'S2', left: 3, lanes: [{ lane: 'seabed', group: 'archived' }, { lane: 'gen', group: 'needs' }], reason: 'lane seabed is archived' }), PR('RM-11', 'now', 2),
+  PR('RM-12', 'next', 3), PR('RM-13', 'next', 4), PR('RM-14', null, 5, { stage: null, left: 0 }), PR('RM-15', 'later', 6)];
+const groupHtml = (h, k) => { const i = h.indexOf(`<section class="lgroup g-${k}"`); assert.ok(i >= 0, k); return h.slice(i, h.indexOf('</section>', i)); };
+const text = h => h.replace(/<[^>]+>/g, '').replace(/&amp;/g, '&');
+
+test('lanes-planned S3: Planned after Waiting with its count and order line; now drawn, next / no horizon / later folded with counts; each row the item chip and its L: chips', () => {
+  const rows = [ROW('w', { group: 'waiting', state: 'held' }), ROW('l', { group: 'land', state: 'landing' })], h = lanes({ lanes: rows, planned: PLANNED }, ctx());
+  assert.deepEqual([...h.matchAll(/<section class="lgroup g-(\w+)"/g)].map(m => m[1]), ['waiting', 'planned', 'land'], 'Planned right after Waiting');
+  const g = groupHtml(h, 'planned');
+  assert.match(g, /<h2 class="lgh" id="lg-planned">Planned <b>6<\/b><\/h2><p class="lorder small mute">in the roadmap&#39;s order: horizon now first\. Not queued: the controller or a check-in starts it<\/p>/);
+  assert.doesNotMatch(g, /start order/, 'no start order until one binds (5.3 step 2)');
+  assert.match(groupHtml(h, 'waiting'), /<p class="lorder small mute">in fill order: a fix for a red main, then priority \(landing first\), then oldest<\/p>/);
+  const drawn = g.split('<details')[0];
+  assert.deepEqual([...drawn.matchAll(/<article class="lrow lplan" id="plan-p\.(RM-\d+)"/g)].map(m => m[1]), ['RM-10', 'RM-11'], 'horizon now drawn');
+  assert.deepEqual([...g.matchAll(/<details class="lplan-fold" data-hz="(\w+)"><summary class="small">([^<]+) <b>(\d+)<\/b><\/summary>/g)].map(m => `${m[1]}:${m[2]}:${m[3]}`), ['next:next:2', 'none:no horizon:1', 'later:later:1'], 'the rest folded, one line each with its count');
+  const r10 = g.slice(g.indexOf('id="plan-p.RM-10"'), g.indexOf('id="plan-p.RM-11"'));
+  assert.equal([...r10.matchAll(/<a class="rid r-rm plan-rm" data-rid="RM-10" data-project="p" href="\?project=p&amp;tab=roadmap#rm-RM-10" title="title of RM-10">RM-10<\/a>/g)].length, 1, 'S2\'s item chip, titled');
+  assert.match(r10, /<a class="rid r-l" href="#" data-rid="L:seabed" title="lane seabed: archived">L:seabed<\/a> <a class="rid r-l" href="#" data-rid="L:gen" title="lane gen: needs">L:gen<\/a>/, 'its lanes as L: chips, the group in the title');
+  assert.match(r10, /<div class="lnow small" title="S2 next, 3 stages left - lane seabed is archived">/, 'the next stage, how many left, why not started');
+  assert.match(g, /id="plan-p\.RM-14"[^]*?no stage named - no lane yet/);
+  assert.doesNotMatch(g, /class="rowacts"|class="lstrip|class="ltrack/, 'no LANE record: no action, strip or track');
+  assert.match(lanes({ lanes: [] }, ctx()), /<b>Planned<\/b> = roadmap items with work left and no run queued or running\. They are not lanes yet\./, 'the help line of 5.1');
+});
+
+test('lanes-planned S3: the Planned chip hides and shows the group (on by default, in &show=); the text filter reads title, id and lanes; null = not read yet; never "No LANE records." alone', () => {
+  const run = ROW('go', { group: 'running', state: 'running', run: 'RUN-1' }, { run_state: 'running' }), two = PLANNED.slice(0, 2);
+  const h = lanes({ lanes: [run], planned: two }, ctx());
+  assert.match(h, /data-act="lane-show" data-show="planned"[^>]*>[^]*?Planned[^]*?2/, 'the filter chip with its count');
+  assert.equal((h.match(/<article class="lrow/g) || []).length, 3, 'one running lane and two planned items: three rows');
+  const off = lanes({ lanes: [run], planned: two }, ctx({ laneShow: ALL.filter(k => k !== 'planned') }));
+  assert.doesNotMatch(off, /g-planned|lplan/, 'the chip off: no Planned group'); assert.match(off, /data-show="planned" aria-pressed="false"/);
+  const html = fs.readFileSync(fileURLToPath(new URL('../engine/dash/index.html', import.meta.url)), 'utf8');
+  assert.match(html, /const laneShowQs = v => \{ const k = String\(v \?\? ''\)\.split\(','\)\.filter\(x => LANE_SHOW\.some/, '&show= keeps every LANE_SHOW id, planned among them');
+  assert.match(lanes({ lanes: [], planned: two }, { now: NOW, laneOpen: new Set() }), /g-planned/, 'on by default');
+  // index.html applyFilters hides a [data-rows="lanes"] .lrow whose text lacks the filter: a planned row is one, with its title, id and lanes in its text
+  const board = h.slice(h.indexOf('data-rows="lanes"')), r = text(board.slice(board.indexOf('id="plan-p.RM-10"'), board.indexOf('</article>', board.indexOf('id="plan-p.RM-10"'))));
+  for (const w of ['title of RM-10', 'RM-10', 'L:seabed', 'L:gen']) assert.ok(r.includes(w), w);
+  const none = lanes({ lanes: [], planned: null }, ctx());
+  assert.match(none, /<h2 class="lgh" id="lg-planned">Planned <b>\?<\/b><\/h2>[^]*?The roadmap is not read yet\./); assert.doesNotMatch(none, /No LANE records|nothing planned/i);
+  assert.doesNotMatch(lanes({ lanes: [], planned: two }, ctx()), /No LANE records/, 'planned rows and no lane: the rows, not "No LANE records."');
+  assert.match(lanes({ lanes: [], planned: [] }, ctx()), /No LANE records\./, 'no lane and nothing planned: as before');
+});
+
+test('lanes-planned S3: under All projects the Planned rows go by horizon, then project, then place; each row tags its project', () => {
+  const rows = [PR('RM-a-2', 'next', 2, { project: 'zeta' }), PR('RM-b-1', 'now', 1, { project: 'kestrel' }), PR('RM-a-1', 'now', 1, { project: 'zeta' }), PR('RM-b-3', 'next', 3, { project: 'kestrel' }), PR('RM-b-2', 'now', 2, { project: 'kestrel' })];
+  const g = groupHtml(lanes({ lanes: [], planned: rows }, ctx({ project: 'all' })), 'planned');
+  assert.deepEqual([...g.matchAll(/id="plan-(\w+)\.(RM-[\w-]+)"/g)].map(m => `${m[1]}.${m[2]}`), ['kestrel.RM-b-1', 'kestrel.RM-b-2', 'zeta.RM-a-1', 'kestrel.RM-b-3', 'zeta.RM-a-2']);
+  assert.match(g, /id="plan-zeta\.RM-a-1"[^]*?<div class="lhead"><span class="id">zeta<\/span> <a class="rid r-rm plan-rm" data-rid="RM-a-1" data-project="zeta"/, 'the project tag first, as on a lane row');
 });

@@ -58,6 +58,33 @@ test('S13: the default /api/lanes answer leaves the archived lanes out and count
   } finally { await f.done(); }
 });
 
+// lanes-planned S3 (PLAN 5.1, red rows of sec 6 S3): the default /api/lanes answer carries the Planned group - planned.mjs plannedRows over
+// the roadmap tree the dashboard holds, each row with its project; null before the first tree (the boot's `road show` child takes seconds,
+// the first answer is in-process), none in the ?archived=1 answer, and an item added from the dashboard is in the next answer
+test('lanes-planned S3: /api/lanes planned = the open items with work left and no run queued, in order, each with its project; null before the first tree; none with ?archived=1; a dashboard add shows next', { timeout: 120000 }, async () => {
+  const f = await fixture();
+  try {
+    const S = f.pa.state, item = data => record(S, { kind: 'item', ev: 'create', by: 'controller', data }, { views: false }).id;
+    assert.equal((await f.get('/api/lanes?project=kestrel')).data.planned, null, 'before the first tree: null, never []');
+    record(S, { kind: 'lane', ev: 'create', by: 'controller', data: { name: 'old' } }); record(S, { kind: 'lane', ev: 'archive', id: 'L:old', by: 'controller', data: {} });
+    record(S, { kind: 'lane', ev: 'create', by: 'controller', data: { name: 'q' } });
+    record(S, { kind: 'run', ev: 'queue', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane: 'q', stage: 'S1' } });
+    const th = item({ title: 'Board', kind: 'theme' });
+    const a = item({ title: 'Planned on the board', kind: 'item', parent: th, horizon: 'now', stages: ['S1 the rows', 'S2 the page'] });
+    const b = item({ title: 'An archived lane\'s item', kind: 'item', parent: th, horizon: 'next', links: ['lane:old'], stages: ['S1 again'] });
+    const c = item({ title: 'Queued work', kind: 'item', parent: th, horizon: 'now', links: ['lane:q'], stages: ['S1 queued'] });
+    await f.get('/api/roadmap?project=kestrel');   // the tree with the items (the GET awaits an item append's build)
+    const d = (await f.get('/api/lanes?project=kestrel')).data;
+    assert.deepEqual(d.planned.map(r => [r.item, r.project, r.horizon, r.stage, r.left, r.place]), [[a, 'kestrel', 'now', 'S1', 2, 1], [b, 'kestrel', 'next', 'S1', 1, 2]], `${c} is queued: its lane's row, not planned`);
+    assert.equal(d.planned[0].reason, 'no lane yet'); assert.equal(d.planned[1].reason, 'lane old is archived'); assert.deepEqual(d.planned[1].lanes, [{ lane: 'old', group: 'archived' }]);
+    assert.ok(!('planned' in (await f.get('/api/lanes?project=kestrel&archived=1')).data), 'the archived answer has no planned');
+    assert.deepEqual((await f.get('/api/lanes?project=all')).data.planned.map(r => r.item), [a, b], 'All projects: every project\'s rows (other has no roadmap item)');
+    const add = await f.post('/api/roadmap/add', { project: 'kestrel', title: 'Added from the dashboard', parent: th, horizon: 'later' });
+    assert.equal(add.status, 200, JSON.stringify(add.data));
+    assert.deepEqual((await f.get('/api/lanes?project=kestrel')).data.planned.map(r => r.item), [a, b, add.data.id], 'the added item, in the next answer');
+  } finally { await f.done(); }
+});
+
 // lane-state check 3 (notes/lane-state/PLAN.md): the server carries lanestate.mjs's one answer - each row's st is laneState over the
 // same files, its line stateLine(st) - and no row keeps a field the old lane words had. The rules themselves are tests/lane-state.test.mjs's
 const GONE = ['text', 'handoff', 'ended', 'rule', 'path', 'outcome', 'ruled', 'waits', 'land', 'pr', 'shipped', 'dropped', 'says', 'next', 'status_line', 'asks_open', 'cutoff', 'not_queued', 'needs', 'board', 'dlv', 'before', 'closure', 'live', 'build'];
@@ -214,7 +241,7 @@ test('the browser: the filter chips survive a live re-render and a reload (the U
     assert.equal(await pg.ev(`document.querySelector('[data-show=old]').getAttribute('aria-pressed')`), 'false');
     await pg.ev(`document.querySelector('[data-act=lane-show][data-show=old]').click()`);
     assert.ok(await pg.until(`document.querySelector('[data-show=old]')?.getAttribute('aria-pressed') === 'true'`, 30000), 'the tap turns Old on');
-    assert.match(decodeURIComponent(await pg.ev('location.search')), /show=needs,running,stopped,waiting,land,old(&|$)/, 'the groups are in the URL');
+    assert.match(decodeURIComponent(await pg.ev('location.search')), /show=needs,running,stopped,waiting,planned,land,old(&|$)/, 'the groups are in the URL');
     record(f.pa.state, { kind: 'directive', ev: 'create', by: 'owner', data: { text: 'poke the stream', via: 'chat' } });
     assert.ok(await repainted(pg, 'seabed'), 'the stream re-renders the page');
     assert.equal(await pg.ev(`document.querySelector('[data-show=old]').getAttribute('aria-pressed')`), 'true', 'Old is still on after a re-render');
