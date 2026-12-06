@@ -31,7 +31,7 @@ function ranEffort(file, cache) {
   const k = '\u0000effort:' + file;
   if (cache.has(k)) return cache.get(k);
   let fd;
-  try { fd = fs.openSync(file, 'r'); } catch { return null; }
+  try { fd = fs.openSync(file, 'r'); } catch { return null; }   // no transcript (moved, pruned): the effort it ran at is not known, no flag
   try {
     const b = Buffer.alloc(1 << 16), dec = new StringDecoder('utf8');
     let rest = '';
@@ -41,7 +41,7 @@ function ranEffort(file, cache) {
       for (const l of lines) {
         if (!l.includes('"type":"assistant"')) continue;
         let j = null;
-        try { j = JSON.parse(l); } catch { continue; }
+        try { j = JSON.parse(l); } catch { continue; }   // a torn line: the next assistant line answers
         if (j.type === 'assistant') { const e = j.effort ?? null; cache.set(k, e); return e; }
       }
     }
@@ -80,6 +80,30 @@ export function cellSum(facts, keyOf) {
       per_merged: n ? { cache_read: c.tokens.cache_read / n, output: c.tokens.output / n, pct: c.pct === null ? null : c.pct / n, usd: c.usd / n } : null };
   });
 }
+// one run's fact (cellSum's input): its usage, its key, its turns, the effort its transcript ran at. x: { p, ro, so (measureRun's o), merged, cat, perPct, cache }
+function factOf(r, x) {
+  const d = r.data || {}, u = usageOfRun(r, x.ro), m = u.tokens ? measureRun(r, x.so) : null;
+  const key = runKey(r, { cat: x.cat, ran: m?.transcript ? m.model : null }), tf = u.family === 'claude' && d.effort ? m?.transcript ?? runTranscript(r, x.so) : null;
+  return { r, project: x.p.project, lane: d.lane ?? '-', stage: d.stage ?? '-', agent: d.agent || d.kind || '-', family: key.family, key, state: r.state,
+    outcome: r.state === 'exited' ? r.end?.outcome : null, tokens: u.tokens ? Object.fromEntries(Object.keys(zero()).map(k => [k, u.tokens[k]])) : null, usd: u.tokens?.usd ?? 0,
+    pct: u.tokens && u.family === 'claude' && x.perPct ? u.tokens.usd / x.perPct : null, other_tokens: !u.tokens && Number.isFinite(u.total) ? u.total : 0,
+    merged: x.merged.get(r.id) ?? null, turns: m?.turns ?? null, turn1: m?.turn1 ?? null, effort_ran: tf ? ranEffort(tf, x.cache) : null, account: u.family };   // account: whose plan bills it (claude | codex | provider | grok)
+}
+// the cross: the same lane / agent on 2+ keys, its cells side by side (PLAN-effort S7c) - a pointer for routing, not a measurement
+function crossOf(facts) {
+  const byAgent = new Map(), usd = x => x.cells.reduce((s, c) => s + c.usd, 0);
+  for (const f of facts) { const k = [f.project, f.lane, f.agent].join('|'); if (!byAgent.has(k)) byAgent.set(k, []); byAgent.get(k).push(f); }
+  return [...byAgent.values()].map(g => ({ project: g[0].project, lane: g[0].lane, agent: g[0].agent,
+    cells: cellSum(g, f => f.key).map(({ families: _f, ...x }) => ({ ...x, usd_per_turn: x.turns ? x.usd / x.turns : null, turns_per_piece: x.turns ? x.turns / x.pieces : null })).sort(byPlan) }))
+    .filter(x => x.cells.length > 1).sort((a, b) => usd(b) - usd(a));
+}
+// a top spender: its key, the effort its transcript ran at when that is another, why it cost (turns x mean context, output and its thinking)
+function topOf(f) {
+  const ctx = f.turns ? f.tokens.cache_read / f.turns : null, t = f.tokens;
+  return { id: f.r.id, project: f.project, lane: f.lane, stage: f.stage, key: f.key, ...(f.effort_ran && f.effort_ran !== f.key.effort ? { effort_ran: f.effort_ran } : {}),
+    state: f.state, outcome: f.outcome, usd: f.usd, pct: f.pct, cache_read: t.cache_read, output: t.output, thinking: t.thinking, turns: f.turns, ctx_mean: ctx, turn1: f.turn1,
+    why: `${f.turns ?? '?'} turns x ~${M(ctx)} context${f.turn1 ? ` (turn 1 ${M(f.turn1)})` : ''}, output ${M(t.output)}${t.thinking ? ` (thinking ${M(t.thinking)})` : ''}` };
+}
 const byPlan = (a, b) => (b.pct ?? -1) - (a.pct ?? -1) || b.usd - a.usd;
 
 /**
@@ -102,15 +126,11 @@ export function usageWeek(parts, o = {}) {
     const ro = { projectsDir: o.projectsDir, codexDir: o.codexDir, cache, memo, project: p.project };
     const merged = new Map();
     for (const d of p.dlvs || []) if (d.merged_at) for (const id of d.runs || []) merged.set(id, d.id);
+    const x = { p, ro, so: { projectsDir: o.projectsDir, codexDir: o.codexDir, cache, memo: smemo, project: p }, merged, cat, perPct, cache };
     for (const r of runs) {
-      const d = r.data || {}, u = usageOfRun(r, ro), out = r.state === 'exited' ? r.end?.outcome : null;
-      const m = u.tokens ? measureRun(r, { projectsDir: o.projectsDir, codexDir: o.codexDir, cache, memo: smemo, project: p }) : null;
-      const key = runKey(r, { cat, ran: m?.transcript ? m.model : null }), tf = u.family === 'claude' && d.effort ? m?.transcript ?? runTranscript(r, { projectsDir: o.projectsDir }) : null;
-      const pct = u.tokens && u.family === 'claude' && perPct ? u.tokens.usd / perPct : null, ran = tf ? ranEffort(tf, cache) : null;
-      facts.push({ r, project: p.project, lane: d.lane ?? '-', stage: d.stage ?? '-', agent: d.agent || d.kind || '-', family: key.family, key, state: r.state, outcome: out,
-        tokens: u.tokens ? Object.fromEntries(Object.keys(zero()).map(k => [k, u.tokens[k]])) : null, usd: u.tokens?.usd ?? 0, pct,
-        other_tokens: !u.tokens && Number.isFinite(u.total) ? u.total : 0, merged: merged.get(r.id) ?? null, turns: m?.turns ?? null, turn1: m?.turn1 ?? null, effort_ran: ran });
-      if (o.sources && u.family === 'claude') {
+      const fact = factOf(r, x), d = r.data || {};
+      facts.push(fact);
+      if (o.sources && fact.account === 'claude') {
         const f = runTranscript(r, { projectsDir: o.projectsDir }), t = f ? transcriptTrace(f, cache) : null;
         if (!t) continue;
         const s = contextSources(t), lane = d.lane ?? '-';
@@ -133,20 +153,10 @@ export function usageWeek(parts, o = {}) {
   const out = cellSum(facts, f => ({ project: f.project, lane: f.lane, stage: f.stage })).map(({ key, families, effort_differs: _e, ...x }) => ({ ...key, ...x, pct_approx: true,
     model: [...families].join('+') || '-' })).sort(byPlan);
   const models = cellSum(facts, f => f.key).map(({ families: _f, ...x }) => ({ ...x, pct_approx: true })).sort(byPlan);
-  // the cross: the same lane / agent on 2+ keys, its cells side by side (PLAN-effort S7c) - a pointer for routing, not a measurement
-  const byAgent = new Map();
-  for (const f of facts) { const k = [f.project, f.lane, f.agent].join('|'); if (!byAgent.has(k)) byAgent.set(k, []); byAgent.get(k).push(f); }
-  const cross = [...byAgent.values()].map(g => ({ project: g[0].project, lane: g[0].lane, agent: g[0].agent,
-    cells: cellSum(g, f => f.key).map(({ families: _f, ...x }) => ({ ...x, usd_per_turn: x.turns ? x.usd / x.turns : null, turns_per_piece: x.turns ? x.turns / x.pieces : null })).sort(byPlan) }))
-    .filter(x => x.cells.length > 1).sort((a, b) => b.cells.reduce((s, c) => s + c.usd, 0) - a.cells.reduce((s, c) => s + c.usd, 0));
+  const cross = crossOf(facts);
   const totals = { runs: out.reduce((a, x) => a + x.runs, 0), tokens: out.reduce((a, x) => { for (const k of Object.keys(a)) a[k] += x.tokens[k]; return a; }, zero()),
     pct: out.some(x => x.pct !== null) ? out.reduce((a, x) => a + (x.pct ?? 0), 0) : null, merged: out.reduce((a, x) => a + x.merged, 0) };
-  const top = facts.filter(f => f.tokens).sort((a, b) => b.usd - a.usd).slice(0, 5).map(f => {
-    const ctx = f.turns ? f.tokens.cache_read / f.turns : null, t = f.tokens;
-    return { id: f.r.id, project: f.project, lane: f.lane, stage: f.stage, key: f.key, ...(f.effort_ran && f.effort_ran !== f.key.effort ? { effort_ran: f.effort_ran } : {}),
-      state: f.state, outcome: f.outcome, usd: f.usd, pct: f.pct, cache_read: t.cache_read, output: t.output, thinking: t.thinking, turns: f.turns, ctx_mean: ctx, turn1: f.turn1,
-      why: `${f.turns ?? '?'} turns x ~${M(ctx)} context${f.turn1 ? ` (turn 1 ${M(f.turn1)})` : ''}, output ${M(t.output)}${t.thinking ? ` (thinking ${M(t.thinking)})` : ''}` };
-  });
+  const top = facts.filter(f => f.tokens).sort((a, b) => b.usd - a.usd).slice(0, 5).map(topOf);
   const c = runCounts(windowRuns), counts = { ...c, text: countsLine(c) };   // OVERVIEW-TRUTH (6): the one count rule (runcount.mjs)
   const res = { now: new Date(now).toISOString(), since: new Date(since).toISOString(), days: Math.round((now - since) / DAY * 10) / 10, window: week ? 'week' : 'rolling', rows: out, models, cross, totals, counts, top };
   if (o.readings) res.readings = o.readings;
@@ -181,25 +191,22 @@ function keyLines(u) {
       + `${M(t.output - t.thinking).padStart(6)}  ${M(t.thinking).padStart(8)}  ${M(r.ctx_mean).padStart(8)}  ${dsh(r.outcomes).padEnd(14)}  ${pc(r.pct).padEnd(8)}  ${usd(r.usd).padStart(7)}  ${usd(r.per_done).padStart(7)}  `
       + `${r.per_merged ? `${usd(r.per_merged.usd)} (${r.merged})` : '-'}${r.effort_differs ? `  (${r.effort_differs} ran at another effort)` : ''}${r.other_tokens ? `  (+${M(r.other_tokens)} other-plan tokens)` : ''}`);
   }
-  L.push('', 'Cross (a lane / agent that ran on 2+ keys: $ per turn, turns per piece, hand-offs, stops - a pointer, not a measurement):');
-  for (const x of u.cross) L.push(`- ${x.project} ${x.lane} / ${x.agent}: ` + x.cells.map(c => `${keyWords(c.key)} ${c.runs} run${c.runs === 1 ? '' : 's'}, ${c.usd_per_turn === null ? '-' : '$' + c.usd_per_turn.toFixed(3)}/turn, `
+  L.push('', `Cross (a lane / agent that ran on 2+ keys, the ${Math.min(10, u.cross.length)} that spent most of ${u.cross.length}; --json: all): $ per turn, turns per piece, hand-offs, stops - a pointer, not a measurement`);
+  for (const x of u.cross.slice(0, 10)) L.push(`- ${x.project} ${x.lane} / ${x.agent}: ` + x.cells.map(c => `${keyWords(c.key)} ${c.runs} run${c.runs === 1 ? '' : 's'}, ${c.usd_per_turn === null ? '-' : '$' + c.usd_per_turn.toFixed(3)}/turn, `
     + `${c.turns_per_piece === null ? '-' : Math.round(c.turns_per_piece)} turns/piece, ${c.outcomes.handoff} hand-off${c.outcomes.handoff === 1 ? '' : 's'}, ${c.outcomes.stopped} stopped`).join(' | '));
   if (!u.cross.length) L.push('- none: no lane / agent ran on two keys in the window');
   return L;
 }
+const laneLines = u => ['lane          stage    model       runs  input  cache-w  cache-r  output  ~plan     done/stop/hand  merged  per merged (cache-r / output)',
+  ...u.rows.map(r => { const t = r.tokens; return `${r.lane.padEnd(13)} ${r.stage.padEnd(8)} ${r.model.padEnd(11)} ${String(r.runs).padStart(4)}  ${M(t.input).padStart(5)}  ${M(t.cache_create).padStart(7)}  ${M(t.cache_read).padStart(7)}  ${M(t.output).padStart(6)}  ${pc(r.pct).padEnd(8)}  `
+    + `${dsh(r.outcomes).padEnd(14)}  ${String(r.merged).padStart(6)}  ${r.per_merged ? `${M(r.per_merged.cache_read)} / ${M(r.per_merged.output)}` : '-'}`
+    + `${r.other_tokens ? `  (+${M(r.other_tokens)} other-plan tokens)` : ''}`; })];
 /** text for `norn usage`; o.by: lane (the lane / stage table, default) | model (the runKey table and the cross) */
 export function formatUsageWeek(u, { by = 'lane' } = {}) {
   const L = [`Where the tokens went: ${u.window === 'week' ? 'this plan week' : 'last 7 days'} since ${u.since.slice(0, 16)}Z (${u.days} d) - ${u.totals.runs} runs, ~plan ${pc(u.totals.pct)}, ${u.totals.merged} merged`];
   if (u.readings) L.push(readingsLine(u.readings));
   L.push(`  ${u.counts.text}`);
-  if (by === 'model') L.push(...keyLines(u));
-  else L.push('lane          stage    model       runs  input  cache-w  cache-r  output  ~plan     done/stop/hand  merged  per merged (cache-r / output)');
-  if (by !== 'model') for (const r of u.rows) {
-    const t = r.tokens;
-    L.push(`${r.lane.padEnd(13)} ${r.stage.padEnd(8)} ${r.model.padEnd(11)} ${String(r.runs).padStart(4)}  ${M(t.input).padStart(5)}  ${M(t.cache_create).padStart(7)}  ${M(t.cache_read).padStart(7)}  ${M(t.output).padStart(6)}  ${pc(r.pct).padEnd(8)}  `
-      + `${dsh(r.outcomes).padEnd(14)}  ${String(r.merged).padStart(6)}  ${r.per_merged ? `${M(r.per_merged.cache_read)} / ${M(r.per_merged.output)}` : '-'}`
-      + `${r.other_tokens ? `  (+${M(r.other_tokens)} other-plan tokens)` : ''}`);
-  }
+  L.push(...(by === 'model' ? keyLines(u) : laneLines(u)));
   L.push('', 'Top 5 spenders:');
   for (const t of u.top) L.push(`- ${t.id} ${t.lane} ${t.stage} ${keyWords(t.key)}${t.effort_ran ? ` (ran ${t.effort_ran})` : ''} ${t.outcome ?? t.state}: ${pc(t.pct)} plan, ${M(t.cache_read)} cache reads - ${t.why}`);
   if (u.producers) {
