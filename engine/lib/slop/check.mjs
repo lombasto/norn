@@ -34,7 +34,7 @@ export const KIND_PARAMS = {
   dup: ['roots', 'files', 'exclude', 'groups', 'min_chars', 'min_tokens', 'max_lines', 'shadow_langs'], exports: ['roots', 'files', 'exclude', 'search', 'tests', 'tests_level', 'entry', 'shadow_langs'], refs: ['files', 'exclude'],
   model: ['files', 'exclude'], suppress: ['files', 'exclude', 'reason'], register: ['files'], companion: ['files', 'exclude', 'min_shared', 'min_share', 'partners_exclude'], hotpath: ['files', 'exclude', 'depth'], waivers: [],
 };
-const PROJECT_KINDS = ['pattern', 'junk', 'imports', 'ast', 'lint'];
+export const PROJECT_KINDS = ['pattern', 'junk', 'imports', 'ast', 'lint'];
 
 // RM-27: every rule, built-in or a project's own, carries its explanation beside its parameters - what was found, why the rule
 // exists, what to do - so the CLI, the resume prompt and the Slop page say the same thing; a rule without all three does not load.
@@ -100,18 +100,19 @@ export async function primeRules(projectDir = null, dir = RULES_DIR) {
 }
 
 /**
- * The effective rule set of a project (audit REPORT sec. 6): the built-ins, the project's own rules (<project folder>/rules/slop/
- * P-*.json, ids P-*, project kinds only) and overrides.json, a sparse patch keyed by id: { enabled, level, shadow, params: { listed
- * params of that kind } }. A patch can switch, relevel or retune a rule, never replace its text. Disabled rules are left out.
+ * A project's rules as loaded, the disabled ones too (effectiveRules drops them, ruleTable lists them): the built-ins, the project's own
+ * rules (<project folder>/rules/slop/P-*.json, ids P-*, project kinds only) and overrides.json, a sparse patch keyed by id: { enabled,
+ * level, shadow, params: { listed params of that kind } }. A patch can switch, relevel or retune a rule, never replace its text.
+ * -> { rules (patched), base: Map(id -> the rule as its file has it), patch: Map(id -> its overrides.json entry) }
  */
-export function effectiveRules({ projectDir = null, dir = RULES_DIR } = {}) {
+function ruleSet({ projectDir = null, dir = RULES_DIR } = {}) {
   const own = projectDir ? path.join(projectDir, 'rules', 'slop') : null, has = own && existsS(own);
   const rules = [...loadRules(dir), ...(has ? jsonNames(own, /^P-.*\.json$/).map(f => {
     const r = readRule(path.join(own, f));
     if (r.id !== f.slice(0, -5) || !PROJECT_KINDS.includes(r.kind)) throw new Error(`${f}: a project rule's id is its file name (P-...) and its kind one of ${PROJECT_KINDS.join(', ')}`);
     return r;
   }) : [])];
-  const of = new Map(rules.map(r => [r.id, r]));
+  const base = new Map(rules.map(r => [r.id, r])), of = new Map(base), patch = new Map();
   const over = has ? readText(path.join(own, 'overrides.json')) : null;
   if (over !== null) {
     for (const [id, p] of Object.entries(JSON.parse(over))) {
@@ -123,11 +124,44 @@ export function effectiveRules({ projectDir = null, dir = RULES_DIR } = {}) {
       if (p.params?.allow !== undefined && !allowData(p.params.allow)) throw new Error(`overrides.json ${id}: allow is { token (a regex), listed_in (a file) }`);
       if (p.level !== undefined && !LEVELS.includes(p.level)) throw new Error(`overrides.json ${id}: level is one of ${LEVELS.join(' | ')}`);
       of.set(id, { ...r, ...p.params, ...(p.params?.levels ? { levels: { ...r.levels, ...p.params.levels } } : {}), ...(p.level ? { level: p.level } : {}), ...('shadow' in p ? { shadow: !!p.shadow } : {}), ...('enabled' in p ? { enabled: !!p.enabled } : {}) });
+      patch.set(id, p);
     }
   }
+  return { rules: [...of.values()], base, patch };
+}
+/** The effective rule set of a project (audit REPORT sec. 6): ruleSet's rules less the disabled ones. */
+export function effectiveRules({ projectDir = null, dir = RULES_DIR } = {}) {
   // S7: K26 reads the project's rule register (its rows enter the rule-set hash: an edited register makes a stored check stale)
   const reg = loadRegister(projectDir);
-  return [...of.values()].filter(r => r.enabled !== false).map(r => (r.kind === 'register' && reg ? { ...r, register: reg } : r));
+  return ruleSet({ projectDir, dir }).rules.filter(r => r.enabled !== false).map(r => (r.kind === 'register' && reg ? { ...r, register: reg } : r));
+}
+
+// slop-rules-ui S1 (RM-39): a rule's level in one word or two - off, BLOCK, or "WARN watch" (shadow: it reports, never holds)
+const levelWord = r => (r.enabled === false ? 'off' : r.shadow ? `${r.level} watch` : r.level);
+/**
+ * slop-rules-ui S1 (RM-39): every rule of a project as `norn slop rules` and Slop > Rules show it, a disabled one too. A row: { id, title,
+ * kind, source (built-in | project), level (here), base (its file's level), state (on | watch | off), patch (the keys overrides.json
+ * sets, a param by its name), params (the keys its kind lets a project patch), pr (what the PR job runs: the file's level; null = not run
+ * there), holds (this machine | every check), levels (the three in one line), found (distinct new findings in 30 days, its sub-rules'
+ * too), waivers (the active ones naming it), precision? (a model rule's thumbs) }. The PR job (pr.yml: --ci, no --project) runs the
+ * built-ins as their files say, minus the machine rules; another home has its own copy of the project folder (PLAN.md s.2), so a
+ * patch or a P- rule holds on this machine only. checks / waivers / precision are the caller's reads of the state (host.mjs, waivers.mjs).
+ */
+export function ruleTable({ projectDir = null, dir = RULES_DIR, checks = [], waivers = [], precision = [], now = Date.now() } = {}) {
+  const { rules, base, patch } = ruleSet({ projectDir, dir }), since = now - 30 * 864e5, found = new Map(), waived = new Map(), thumbs = new Map(precision.map(p => [p.rule, p]));
+  const top = id => String(id).split('/')[0], add = (m, k, v) => (m.get(k) || m.set(k, new Set()).get(k)).add(v);
+  for (const c of checks) if (Date.parse(c.at) >= since) for (const f of c.findings || []) if (!f.unrun) add(found, top(f.rule), f.fp);
+  for (const w of waivers) add(waived, top(w.data?.rule), w.id);
+  return rules.map(r => {
+    const b = base.get(r.id), p = patch.get(r.id), keys = p ? Object.keys(p).flatMap(k => (k === 'params' ? Object.keys(p.params || {}) : [k])) : [];
+    const project = r.id.startsWith('P-'), pr = project || r.machine ? null : levelWord(b), here = levelWord(r);
+    const levels = project ? `${keys.length ? `${levelWord(b)} in its file, ` : ''}${here} here, not on the PR job`
+      : r.machine ? `${keys.length ? `${levelWord(b)} built-in, ${here} here` : here}, not on the PR job (it reads this machine)` : keys.length ? `${levelWord(b)} built-in, ${here} here, ${pr} on the PR job` : here;
+    const t = thumbs.get(r.id);
+    return { id: r.id, title: r.title ?? '', kind: r.kind, source: project ? 'project' : 'built-in', level: r.level, base: b.level, state: r.enabled === false ? 'off' : r.shadow ? 'watch' : 'on',
+      patch: keys, params: KIND_PARAMS[r.kind] ?? [], pr, holds: project || r.machine || keys.length ? 'this machine' : 'every check', levels, found: found.get(r.id)?.size ?? 0, waivers: waived.get(r.id)?.size ?? 0,
+      ...(r.kind === 'model' && t ? { precision: { rated: t.rated, up: t.up, precision: t.precision, suggest: t.suggest } } : {}) };
+  });
 }
 
 /** the rule-set hash every stored check carries (audit 6): an edited rule (its text or its `rev`) makes "checked clean at head X" stale */
