@@ -54,25 +54,28 @@ function takeQuote(s) {
   for (let i = 1; i < s.length; i++) if (s[i] === q && !/\w/.test(s[i + 1] ?? '')) return [s.slice(1, i), s.slice(i + 1)];
   return null;
 }
-// top-level "(1) .. (2) .." markers in sequence (outside parens / `code`); fewer than two = no list
-function splitItems(s) {
-  const marks = []; let depth = 0, code = false, want = 1;
+// readable-text S3: top-level points "(1) .. (2) ..", "1) .. 2) .." or "(a) .. (b) .." (outside brackets and `code`), each style rising
+// from 1 or a; the style whose first marker comes first wins, fewer than two markers are no points ("answered (b)" alone). Pieces as written
+// (only trimmed), each item with its marker in front: the renderer draws them and a copy reads the words in their order
+const STYLES = [[/^\((\d{1,2})\)\s/, k => String(k + 1)], [/^(\d{1,2})\)\s/, k => String(k + 1)], [/^\(([a-z])\)\s/, k => String.fromCharCode(97 + k)]];
+/** text -> { pre: the text before the first marker, items: [ "(1) text" ] } (items [] when there are no points) */
+export function splitPoints(text) {
+  const s = String(text ?? ''), at = STYLES.map(() => []); let depth = 0, code = false;
   for (let i = 0; i < s.length; i++) {
     const c = s[i];
     if (c === '`') { code = !code; continue; }
     if (code) continue;
-    if (c === '(') {
-      const m = !depth && (i === 0 || /[\s:;,.]/.test(s[i - 1])) ? s.slice(i).match(/^\((\d{1,2})\)\s/) : null;
-      if (m && Number(m[1]) === want) { marks.push([i, m[0].length]); want++; i += m[0].length - 1; continue; }
-      depth++;
-    } else if ('[{'.includes(c)) depth++;
+    if (!depth && (c === '(' || (c >= '0' && c <= '9')) && (i === 0 || /[\s:;,.]/.test(s[i - 1]))) {
+      const k = STYLES.findIndex(([re, want], k) => s.slice(i, i + 6).match(re)?.[1] === want(at[k].length));
+      if (k >= 0) { at[k].push(i); i += s.slice(i).match(STYLES[k][0])[0].length - 1; continue; }
+    }
+    if ('([{'.includes(c)) depth++;
     else if (')]}'.includes(c)) depth = Math.max(0, depth - 1);
   }
-  if (marks.length < 2) return { pre: s, items: [] };
-  const trim = t => t.trim().replace(/[\s;,+]+$/, '');
-  return { pre: trim(s.slice(0, marks[0][0])), items: marks.map(([at, n], k) => trim(s.slice(at + n, marks[k + 1]?.[0] ?? s.length))) };
+  const m = at.filter(x => x.length >= 2).sort((a, b) => a[0] - b[0])[0];
+  return m ? { pre: s.slice(0, m[0]).trim(), items: m.map((a, k) => s.slice(a, m[k + 1] ?? s.length).trim()) } : { pre: s, items: [] };
 }
-/** text -> { meta, quotes: [], head, subs: [{ label, text }], items: [] } */
+/** text -> { meta, quotes: [], head, subs: [{ label, text }], items: [ "(1) text" as written ] } */
 export function parseRecordText(text) {
   let s = String(text ?? '').trim(), meta = null; const quotes = [];
   const m = s.match(META);
@@ -84,13 +87,13 @@ export function parseRecordText(text) {
     }
     s = s.replace(/^[\s.]+/, '');
   }
-  const { pre, items } = splitItems(s);
+  const { pre, items } = splitPoints(s);
   const [head = '', ...rest] = splitClauses(pre.replace(/[\s;,]+$/, ''));
   return { meta, quotes, head, subs: rest.map(sub), items };
 }
 /** text -> markdown for the one prose renderer (prose.mjs): the meta line in italics, each quote a block quote, the headline and its
- *  clause lines (a label in bold) as lines of one paragraph, the (1) (2) items as a numbered list */
+ *  clause lines (a label in bold) as lines of one paragraph, its points as written after the last line (the renderer draws them as a list) */
 export function recordMarkdown(text) {
   const p = parseRecordText(text), lines = [p.head, ...p.subs.map(x => (x.label ? `**${x.label}** ${x.text}` : x.text))].filter(Boolean);
-  return [p.meta ? `*${p.meta}*` : '', ...p.quotes.map(q => `> ${q}`), lines.join('\n'), p.items.map((t, k) => `${k + 1}. ${t}`).join('\n')].filter(Boolean).join('\n\n');
+  return [p.meta ? `*${p.meta}*` : '', ...p.quotes.map(q => `> ${q}`), [lines.join('\n'), ...p.items].filter(Boolean).join(' ')].filter(Boolean).join('\n\n');
 }
