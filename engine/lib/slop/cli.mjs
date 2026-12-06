@@ -1,12 +1,12 @@
-// META-SLOP-A: `norn slop` - check | fix (SloppaChoppa 2 S1c) | loc | sweep | daily | fixtures | replay (S1b). Code only, no model; every write goes through hostWrite.
+// META-SLOP-A: `norn slop` - check | fix (SloppaChoppa 2 S1c) | loc | sweep | daily | fixtures | replay (S1b) | rules (slop-rules-ui S1). Code only, no model; every write goes through hostWrite.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { loadRules, slopCheck, gitRun, replay, budget, budgetLines } from './check.mjs';
+import { loadRules, slopCheck, gitRun, replay, budget, budgetLines, ruleTable, effectiveRules } from './check.mjs';
 import { fail } from '../clierr.mjs';
 import { loadState, laneId } from '../records.mjs';
 import { checkBranch, projectSlop } from './runend.mjs';
-import { hostWrite, findingLine, explainLines, explained, meterSeries, fixOff } from './host.mjs';
+import { hostWrite, findingLine, explainLines, explained, meterSeries, fixOff, slopChecks, voicePrecision } from './host.mjs';
 import { activeWaivers, covers, fileWaivers, WAIVER_FILE } from './waivers.mjs';
 import { planFixes, applyFixes, fixCounts } from './fix.mjs';
 import { makeTool } from './tools.mjs';
@@ -17,10 +17,10 @@ import { dailyReport } from './daily.mjs';
 import { measureDiff } from './measure.mjs';
 import { subdirOf, inDir } from '../monorepo.mjs';
 
-export const SLOP_USAGE = 'usage: norn slop check [--lane L | --diff base..head] [--ci] [--json] | fix [--lane L] | loc [--since YYYY-MM-DD] [--json] | sweep [--json] | meter [--json] | daily | fixtures | replay <rule>'   // R2 reads the verbs from this first line
+export const SLOP_USAGE = 'usage: norn slop check [--lane L | --diff base..head] [--ci] [--json] | fix [--lane L] | loc [--since YYYY-MM-DD] [--json] | sweep [--json] | meter [--json] | daily | fixtures | replay <rule> | rules [--json]'   // R2 reads the verbs from this first line
   + ' --as <ids,...> [--main REF] [--last N] [--config FILE] [--budget [--ratings FILE]] [--json]    [--project P | --state D] [--repo DIR]   (check: exit 1 = open BLOCK findings;'
-  + ' --ci skips the rules that read the machine state; a block is waived by an active WVR record or an entry of slop-waivers.json at the merge base; fix: applies the fix lists of the rules to the open findings in the worktree, commits nothing; meter: how slopified main is, 0-100 and a band; fixtures: the real tools on the rule fixtures, nightly; replay: a rule beside its new form over the last N merges of main, SPEC 3.2; --budget: pass / fail per rule x language against PROVE, the real share from --ratings { fp: real | wrong })';
-const FLAGS = { check: ['lane', 'diff', 'ci!', 'json!'], fix: ['lane'], loc: ['since', 'json!'], sweep: ['json!'], meter: ['json!'], daily: [], fixtures: [], replay: ['as', 'main', 'last', 'config', 'budget!', 'ratings', 'json!'] };
+  + ' --ci skips the rules that read the machine state; a block is waived by an active WVR record or an entry of slop-waivers.json at the merge base; fix: applies the fix lists of the rules to the open findings in the worktree, commits nothing; meter: how slopified main is, 0-100 and a band; fixtures: the real tools on the rule fixtures, nightly; replay: a rule beside its new form over the last N merges of main, SPEC 3.2; --budget: pass / fail per rule x language against PROVE, the real share from --ratings { fp: real | wrong }; rules: every rule of the project, an off one too - its source, its level built-in / here / on the PR job, what overrides.json changes, its new findings in 30 days and waivers in force)';
+const FLAGS = { check: ['lane', 'diff', 'ci!', 'json!'], fix: ['lane'], loc: ['since', 'json!'], sweep: ['json!'], meter: ['json!'], daily: [], fixtures: [], rules: ['json!'], replay: ['as', 'main', 'last', 'config', 'budget!', 'ratings', 'json!'] };
 
 function parse(verb, argv) {
   const spec = [...(FLAGS[verb] || []), 'project', 'state', 'repo'], f = {};
@@ -45,6 +45,19 @@ function warnRows(findings, told, projectDir) {
   if (warns.length > shown.length) lines.push(`+${warns.length - shown.length} more new warnings (--json lists all)`);
   const listed = warns.length ? ` (${shown.length < warns.length ? `${shown.length} ` : ''}listed above)` : '';
   return { lines, sum: warns.length || old ? `; warnings: ${warns.length} new${listed}, ${old} old${old ? ' (--json lists them)' : ''}` : '' };
+}
+
+// slop-rules-ui S1 (RM-39): `norn slop rules` - the rows Slop > Rules shows, from the same reads (routes/slop.mjs ruleRows); writes nothing
+function rulesCmd(f, project, state, out) {
+  const pd = project?.project_dir ?? null, reads = state ? { checks: slopChecks(state), waivers: activeWaivers(state), precision: voicePrecision(state, effectiveRules({ projectDir: pd }).filter(r => r.kind === 'model')) } : {};
+  const rows = ruleTable({ projectDir: pd, ...reads });
+  if (f.json) { out(JSON.stringify({ project: project?.name ?? null, rows }, null, 1)); return 0; }
+  const here = r => (r.state === 'off' ? 'off' : r.state === 'watch' ? `${r.level} watch` : r.level), wi = Math.max(...rows.map(r => r.id.length)), wl = Math.max(...rows.map(r => here(r).length));
+  const s = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`, thumbs = p => (p.precision === null ? 'none rated' : `${Math.round(p.precision * 100)} % of ${p.rated} rated right${p.suggest ? `: may go to ${p.suggest}` : ''}`);
+  for (const r of rows) out(`${r.id.padEnd(wi)}  ${here(r).padEnd(wl)}  ${r.levels}${r.patch.length ? ` · patch: ${r.patch.join(', ')}` : ''} · ${r.kind} · ${r.found} new in 30 d${r.waivers ? ` · ${s(r.waivers, 'waiver')}` : ''}${r.precision ? ` · ${thumbs(r.precision)}` : ''}`);
+  const own = rows.filter(r => r.source === 'project').length, patched = rows.filter(r => r.patch.length);
+  out(`slop rules: ${s(rows.length, 'rule')} (${rows.length - own} built-in, ${own} project), ${patched.length} patched${patched.length ? ` (${patched.map(r => r.id).join(' ')})` : ''}, ${rows.filter(r => r.state === 'off').length} off; ${pd ? 'a patch and a P- rule hold on this machine only: the PR job runs the built-in files, another home its own copy of the project folder' : 'no project named: the built-ins (--project P adds its own rules and its patch)'}`);
+  return 0;
 }
 
 /** o: { env, out, err, where(flags) -> { project, state } | null (no project / state named) } */
@@ -133,6 +146,7 @@ export function slopCmd(argv, { env = process.env, out = console.log, err = cons
     out(`slop daily: ${r.line} -> ${r.file}`);
     return 0;
   }
+  if (verb === 'rules') return rulesCmd(f, project, state, out);
   if (verb === 'replay') {
     const rows = replay({ repo: repoOf(), old: f.rule, as: f.as.split(','), main: f.main || 'HEAD', last: f.last ? Number(f.last) : 50, config: f.config ? fs.readFileSync(f.config, 'utf8') : null, tool: makeTool({ env }) });
     const sum = k => rows.reduce((a, r) => a + r[k].length, 0);

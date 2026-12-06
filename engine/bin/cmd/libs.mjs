@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { ConfigError, metaRoot } from '../../lib/config.mjs';
 import { evalCmd, EVAL_USAGE } from '../../lib/eval/cli.mjs';
-import { slopCmd } from '../../lib/slop/cli.mjs';
+import { slopCmd, SLOP_USAGE } from '../../lib/slop/cli.mjs';
 import { testsCmd } from '../../lib/testscli.mjs';
 import { codeCmd } from '../../lib/codecli.mjs';
 import { RELOCATE_USAGE, relocateCmd } from '../../lib/relocate.mjs';
@@ -24,7 +24,7 @@ function evalRun(a, e, o, r) {
 }
 
 export const COMMANDS = {
-  slop: { run: (a, e, o, r) => delegateLib(() => slopCmd(a, { env: e, out: o, err: r, where: f => (f.project || f.state || e.META_STATE || e.META_PROJECT ? where(f, e) : null) }), r) },
+  slop: { run: (a, e, o, r) => delegateLib(() => slopCmd(a, { env: e, out: o, err: r, where: f => (f.project || f.state || e.META_STATE || e.META_PROJECT ? where(f, e) : null) }), r), usage: SLOP_USAGE, help: [['Plan and land work', 165, 'norn slop                         SloppaChoppa: check a branch, fix, the rule list (rules), line counts, the meter, the daily report']] },
   tests: { run: (a, e, o, r) => delegateLib(() => testsCmd(a, { out: o, err: r, env: e, where: f => runWhere(f, e) ?? where(f, e) }), r), help: [['Plan and land work', 160, 'norn tests                        lean tests, measured: per-test time + coverage, mutant kill sets, the merge check, the wave gate']] },
   code: { run: (a, e, o, r) => delegateLib(() => codeCmd(a, { out: o, err: r, where: f => where(f, e) }), r), help: [['Plan and land work', 170, 'norn code                         the code history (per tracked file lines, growth, churn, fan-in) and import-graph map: the Code page\'s data']] },
   eval: { run: evalRun, usage: EVAL_USAGE, help: [['Plumbing', 160, 'norn eval                        replay check-ins against a copy of a state dir']] },

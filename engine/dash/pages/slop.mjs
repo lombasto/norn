@@ -140,13 +140,21 @@ function slopTypes(P, total, fresh) {
     note: `${t.warn ? chip('warn', `${t.warn} warn`) : chip('ok', 'no warning')}${t.new ? ' ' + chip('needs', `${t.new} new`) : ''}${past(t)} <button class="lnk" ${goAttrs({ tab: t.tab })}>fix in ${esc(G_TAB[t.tab] ?? t.tab)}</button>` })), { id: 'slop-types', fmt: n => `${n} open` })}</section>`;
 }
 const AGE_HELP = '<details class="lhelp" id="slop-trend-help"><summary aria-label="About this chart">?</summary><div class="small">Each line climbs on the day a finding still open today was first seen. Fixed findings are not in it, so it is not the open count over time: a flat line means nothing still open is that old.</div></details>';
-// RM-43: the second voice's precision per model rule (thumbs rated); the promotion / demotion line is for the owner or the controller to record
+// slop-rules-ui S1 (RM-39): the rule table - every rule of the project, an off one too: its level built-in / here / on the PR job (a patch
+// or a P- rule holds on this machine only), what overrides.json changes, its new findings in 30 days and the waivers in force. A model
+// row carries the second voice's precision from the thumbs (RM-43: it was a card of its own); the promotion line is for the owner or the
+// controller to record. Read-only: nothing here writes a rule.
 const VOICE_SUGGEST = { BLOCK: ['ok', 'may go to BLOCK'], TREND: ['warn', 'drop to TREND'] };
-const VOICE_HELP = '<details class="lhelp" id="slop-voice-help"><summary aria-label="About the second voice">?</summary><div class="small">Precision per question, from your thumbs. At 90 % over 20 rated a question may go to BLOCK; under 50 % it drops to TREND. Set it in rules/slop/overrides.json.</div></details>';
-function voicePrecisionCard(rows = []) {
+const RULES_HELP = '<details class="lhelp" id="slop-rules-help"><summary aria-label="About the rule table">?</summary><div class="small">Every rule of this project, an off one too. Here means this machine: a patch (rules/slop/overrides.json) and a project rule (P-) hold only here; the PR job runs the built-in files, another home its own copy. The precision of a model rule comes from your thumbs: at 90 % over 20 rated it may go to BLOCK; under 50 % it drops to TREND.</div></details>';
+const RULE_STATE = { on: 'ok', watch: 'idle', off: 'parked' };
+const thumbs = p => (p.precision === null ? '<span class="mute">none rated</span>' : `${int(Math.round(p.precision * 100))} % <span class="mute small">(${int(p.up)} of ${int(p.rated)})</span>${p.suggest ? ' ' + chip(...VOICE_SUGGEST[p.suggest]) : ''}`);
+function rulesTable(rows = []) {
   if (!rows.length) return '';
-  const row = p => `<tr id="slop-voice-${esc(p.rule)}"><td><b>${esc(p.rule)}</b> ${esc(p.title)}</td><td>${esc(p.level)}${p.shadow ? ' · shadow' : ''}</td><td>${p.precision === null ? '<span class="mute">none rated</span>' : `${int(Math.round(p.precision * 100))} % <span class="mute small">(${int(p.up)} of ${int(p.rated)})</span>`}</td><td>${p.suggest ? chip(...VOICE_SUGGEST[p.suggest]) : ''}</td></tr>`;
-  return `<h3>The second voice ${VOICE_HELP}</h3><div class="tablecard"><table id="slop-voice"><tbody>${rows.map(row).join('')}</tbody></table></div>`;
+  const own = rows.filter(r => r.source === 'project').length, patched = rows.filter(r => r.patch.length).length;
+  const row = r => `<tr id="slop-rule-${esc(r.id)}"${r.patch.length ? ' class="patched"' : ''}><td><b class="mono">${esc(r.id)}</b> ${esc(r.title)} <span class="small mute">${esc(r.kind)} · ${esc(r.source)}</span></td>
+    <td>${chip(RULE_STATE[r.state], r.state === 'off' ? 'off' : r.state === 'watch' ? `${r.level} watch` : r.level)} <span class="small">${esc(r.levels)}</span>${r.patch.length ? ' ' + chip('warn', `patch: ${r.patch.join(', ')}`) : ''}</td>
+    <td class="small">${int(r.found)} new in 30 d${r.waivers ? ` · ${plural(r.waivers, 'waiver')}` : ''}${r.precision ? ` · ${thumbs(r.precision)}` : ''}</td></tr>`;
+  return `<h3>The rules <span class="mute small">${plural(rows.length, 'rule')} · ${int(rows.length - own)} built-in, ${int(own)} project · ${int(patched)} patched</span> ${RULES_HELP}</h3><div class="tablecard"><table id="slop-ruletable" class="srules"><thead><tr><th>Rule</th><th>Level</th><th>30 days</th></tr></thead><tbody>${rows.map(row).join('')}</tbody></table></div>`;
 }
 // NORN-DASH-1123 item 8: the Linters section of the Rules view (lib/slop/linters.mjs) - per tool its pinned version, lock and lint rules,
 // its ESLint rules by level ('*' = every other rule), the open findings per rule and the could-not-run findings with their why
@@ -198,7 +206,7 @@ export function slopPage(d, ctx) {
     : d.sub === 'types' ? slopTypes(P, total, fresh)
     : d.sub === 'rules' ? `<section class="card" id="slop-ledger-card"><h2>The rule ledger <span class="mute small">every must / never rule by how it is enforced</span></h2>${P.ledger ? `${stack([['prose', 'prose only'], ['repeated', 'repeated'], ['enforced', 'enforced'], ['retired', 'retired']].map(([key, label]) => ({ key: 'rl-' + key, label, value: P.ledger[key] ?? 0 })), { id: 'slop-ledger' })}
     <div class="small">${chip(P.ledger.prose ? 'warn' : 'ok', `${P.ledger.prose ?? 0} prose only`)} rules that no hook, test or gate enforces · <button class="lnk" id="slop-docs-rules" ${goAttrs({ tab: 'docs', sub: 'rules' })}>every rule (Docs › Rules)</button> · <button class="lnk" ${goAttrs({ tab: 'context', sub: 'checks' })}>the file checks, audits and said-again cards (Context › checks)</button></div>` : '<p class="small mute">The rule ledger is not scanned yet.</p>'}
-    ${voicePrecisionCard(P.precision)}<h3>Open rule findings <span class="mute small">${int(P.n)}</span></h3><ol class="glist" id="slop-rule-rows">${P.rows.map(r => guardRow(r, labels, px)).join('') || `<li class="mute">${chip('ok', 'all clear')} no rule finding open</li>`}</ol>${subMore(P.rows.length, P.n)}</section>${lintersCard(P.linters, px)}`
+    ${rulesTable(P.table)}<h3>Open rule findings <span class="mute small">${int(P.n)}</span></h3><ol class="glist" id="slop-rule-rows">${P.rows.map(r => guardRow(r, labels, px)).join('') || `<li class="mute">${chip('ok', 'all clear')} no rule finding open</li>`}</ol>${subMore(P.rows.length, P.n)}</section>${lintersCard(P.linters, px)}`
     : `<section class="card" id="slop-trend-card"><h2>Open findings by age <span class="mute small">the findings open now, per type, counted from the day each was first seen · last ${int(P.trend?.days?.length ?? 30)} days</span> ${AGE_HELP}</h2>
     ${P.trend?.series?.length ? lines(P.trend.series, { days: P.trend.days, id: 'slop-trend', title: 'findings open now, by the day first seen', unit: 'findings' }) : '<p class="small mute">No open finding.</p>'}</section>`;
   if (d.sheet) return fixAll(d.sheet, d.sheet_sent, d.sheet_sel);

@@ -112,7 +112,7 @@ test('the closed-findings store: a refusal leaving the view (its lane moved on) 
 test('readable-text S6: a Slop finding\'s why, what / why / what to do and a decline\'s reason; a fixer card\'s reasons; the audit card\'s why - the inline renderer', () => {
   const row = { id: 'S-1', type: 'code', severity: 'medium', why: 'engine/dash/ui.mjs:40 grew in RUN-b-9', first_seen: null, places: [{ record: 'DIR-4' }], go: { tab: 'slop' },
     explain: { what: 'A catch in `x.mjs` is empty.', why: 'DEC-3 ruled it.', fix: 'Handle it; >= 2 words.', waiver: 'norn rec add waiver --rule K2' }, declined: { run: 'RUN-b-7', why: 'per DIR-5 the text stays in docs/A.md' } };
-  const d = { project: 'p', sub: 'rules', rules: { ledger: null, precision: [], rows: [row], n: 1, linters: null }, counts: {}, labels: { code: 'code' } };
+  const d = { project: 'p', sub: 'rules', rules: { ledger: null, table: [], rows: [row], n: 1, linters: null }, counts: {}, labels: { code: 'code' } };
   const h = renderTab('slop', d, { project: 'p', prose: { p: { lanes: [], homes: [], repo: null } } }), li = h.slice(h.indexOf('id="slop-S-1"'));
   assert.match(li, /<span class="prose pinline"><span class="ppath" data-path="engine\/dash\/ui.mjs" data-project="p" data-line="40">[^]*?<a class="rid r-run" href="#" data-rid="RUN-b-9" data-project="p">RUN-b-9<\/a><\/span>/, 'the why');
   assert.match(li, /<span class="gplaces"><a class="rid r-dir" href="#" data-rid="DIR-4" data-project="p">DIR-4<\/a><\/span>/, 'a record place: idChip');
