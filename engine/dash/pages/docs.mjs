@@ -6,6 +6,7 @@ import { subMore, subviewPage } from '../subviews.mjs';
 import { findingsByLine, fileLines, lineUnits, unitSource, PARSED, expandAges, litOf, DOCS_SUBS, RULE_SHOW, showRules } from '../docparts.mjs';
 import { tk, INS_LOAD, INS_CHIP, memGauge } from './context.mjs';
 import { SEV_CHIP, baseName } from '../cards.mjs';
+import { idChip, pageProse, proseLine } from '../prose.mjs';
 
 // META-UX-BUILD S3 (REPORT s.2): Docs = the one reader. doc-findings-view H3 (PLAN-HOMES s.3): one subviewPage, three views (&sub=):
 // Files = the side list of every file the agents read + the project's own docs as a tree by home (docparts.mjs; each group capped, "show
@@ -136,20 +137,21 @@ const fixBtns = x => (!x.id || !FIXABLE.includes(x.fix?.kind) || x.fix?.tier ===
     : `<button class="primary" data-act="doc-fix" data-id="${esc(x.id)}" title="a fixer run drafts the change; you apply it from its card">Send to the fixer</button>`}</div>`);
 // doc-findings-view S2 + S3: a finding names every place as a chip (me: the file's path, lower-cased): L19 (a line here: pins it and scrolls
 // there), RULES.md:7 (another file: opens it in Docs with the same finding pinned, index.html goTo), DIR-43 (a record: opens the record,
-// ridGo). The same places, in order, are the pinned bar's jump list.
+// ridGo). The same places, in order, are the pinned bar's jump list. readable-text S6: a record place is prose.mjs's idChip, and a finding's
+// why and fix go through the inline renderer with the page's keys (by.px).
 const low = p => String(p ?? '').replace(/\\/g, '/').toLowerCase();
 const mineOf = me => p => !!p.file && low(p.file) === me;
 const stops = x => [...new Map((x.places || []).filter(p => p.record || p.file).map(p => [p.record ? `r:${p.record}` : `${low(p.file)}:${p.line ?? ''}`, p])).values()];
 const placeLabel = (p, me) => p.record ?? (mineOf(me)(p) ? (p.line ? `L${p.line}` : 'whole file') : `${baseName(String(p.file).replace(/\\/g, '/'))}${p.line ? ':' + p.line : ''}`);
-const placeLink = (p, x, me, label = placeLabel(p, me), cls = 'dplace') => { const t = esc(label), title = esc(p.record ?? `${p.file}${p.line ? ':' + p.line : ''}`);
-  if (p.record) return `<a class="rid ${cls}" href="#" data-rid="${esc(p.record)}" title="${title}">${t}</a>`;
+const placeLink = (p, x, by, label = placeLabel(p, by.me), cls = 'dplace') => { if (p.record) return idChip(p.record, by.px, { label, title: p.record, cls });
+  const me = by.me, t = esc(label), title = esc(`${p.file}${p.line ? ':' + p.line : ''}`);
   if (mineOf(me)(p)) return `<button class="lnk ${cls}" data-act="doc-place" data-pin="${esc(x.id)}"${p.line ? ` data-line="${esc(p.line)}"` : ''} title="${title}">${t}</button>`;
   return `<button class="lnk ${cls}" ${goAttrs({ tab: 'docs', ins: `path:${p.file}`, line: p.line, finding: x.id })} title="${title}">${t}</button>`; };
 // a finding: its name pins it (data-act doc-pin; a second tap unpins); hovering or tabbing into it lights its lines (data-find, data-lit:
 // index.html calls docparts lightFind)
 const docFind = by => x => { const on = !!x.id && by.pf?.id === x.id, name = `${chip(SEV_CHIP[x.severity] ?? 'idle', x.severity ?? 'note')} <b>${esc(x.surface ?? 'finding')}</b>`;
   return `<div class="insfind dfind${on ? ' pinned' : ''}"${x.id ? ` data-find="${esc(x.id)}" data-lit="${litOf(x)}"` : ''}>${x.id ? `<button class="lnk dpin" data-act="doc-pin" data-pin="${esc(x.id)}" aria-pressed="${on}" title="${on ? 'pinned: tap to unpin' : 'pin it: its lines stay lit and the bar walks its places'}">${name}</button>` : name}${x.check ? ` <span class="small mute">check ${esc(x.check)}</span>` : ''}
-  <div class="dplaces small">${stops(x).map(p => placeLink(p, x, by.me)).join(' ')}</div><div>${esc(x.why)}</div>${x.fix?.action ? `<div class="small"><span class="mute">Fix:</span> ${esc(x.fix.action)}</div>` : ''}${fixBtns(x)}</div>`; };
+  <div class="dplaces small">${stops(x).map(p => placeLink(p, x, by)).join(' ')}</div><div>${proseLine(x.why, by.px)}</div>${x.fix?.action ? `<div class="small"><span class="mute">Fix:</span> ${proseLine(x.fix.action, by.px)}</div>` : ''}${fixBtns(x)}</div>`; };
 const SEV_RANK = ['high', 'medium', 'low', 'count'];
 const sevRank = x => { const i = SEV_RANK.indexOf(x.severity); return i < 0 ? SEV_RANK.length : i; };
 // a gutter marker: the worst severity's colour + the count; its popover lists the findings (a <details>: no script, Esc / a second tap
@@ -165,7 +167,7 @@ const pinCls = (xs, pf) => (pf && xs?.includes(pf) ? ` pin pin-${litOf(pf)}` : '
 function pinBar(pf, by, L) {
   const P = stops(pf), N = P.length, mine = mineOf(by.me);
   let k = P.findIndex(p => mine(p) && L && p.line === L); if (k < 0) k = Math.max(0, P.findIndex(mine));
-  const step = (d, w) => (N > 1 ? placeLink(P[(k + d + N) % N], pf, by.me, w, 'dstep') : '');
+  const step = (d, w) => (N > 1 ? placeLink(P[(k + d + N) % N], pf, by, w, 'dstep') : '');
   return `<div class="dpinbar pin-${litOf(pf)}" id="doc-pinbar" role="status"><b class="dpname">${esc(pf.surface ?? 'finding')}</b> <span class="small">${N ? `place ${k + 1} of ${N}` : 'no place'}</span>${N ? ` <span class="small mute">${esc(placeLabel(P[k], by.me))}</span>` : ''}
     <span class="dpsteps">${step(-1, '‹ previous')}${step(1, 'next ›')}<button class="dstep" data-act="doc-unpin" title="close: unpin it" aria-label="${esc(`unpin ${pf.surface ?? 'the finding'}`)}">×</button></span></div>`;
 }
@@ -243,7 +245,7 @@ function docReader(f, ctx, d = {}) {
   const lang = /\.json$/i.test(f.path) ? 'json' : f.code ?? null, text = f.text ?? '', lines = fileLines(text);
   const findings = f.findings || [], L = d.line, foc = (a, b) => (L && a <= L && L <= b ? ' focus" data-focus="1' : '');
   const pf = (ctx.find && findings.find(x => x.id === ctx.find)) || null, me = low(f.path);
-  const by = { ...findingsByLine(findings, lines.length, me), me, pf, pop: ctx.pop ?? null }, whole = by.whole, lf = lineFacts(f, lines.length);
+  const by = { ...findingsByLine(findings, lines.length, me), me, pf, pop: ctx.pop ?? null, px: pageProse(ctx, d.project ?? ctx.project) }, whole = by.whole, lf = lineFacts(f, lines.length);
   let body;
   if (d.src) body = srcBody(lines, lf, by, foc);
   else if (lang) {   // a code file: one highlighted block, the whole-file findings on top

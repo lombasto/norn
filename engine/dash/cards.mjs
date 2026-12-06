@@ -2,7 +2,7 @@
 // generated file, a drafted setup - and the vendor-audit hunk and enforce cards, shown on the Inbox (pages/inbox.mjs) and the Context
 // page's checks (pages/context.mjs; the Docs reader takes SEV_CHIP). Their own module so those pages share them without an import cycle.
 import { esc, int, fmtMin, chip, projTag, minsSince } from './cells.mjs';
-import { renderProse } from './prose.mjs';
+import { renderProse, idChip, proseLine } from './prose.mjs';
 import { diffBlock } from './diffview.mjs';
 
 export const SEV_CHIP = { high: 'bad', medium: 'warn', low: 'idle', count: 'idle' };
@@ -29,10 +29,11 @@ export const editRow = (i, ctx, px = { project: i.project, sanitize: ctx.sanitiz
   <span class="spacer"></span><div style="display:flex;gap:6px;flex-wrap:wrap">${i.diff ? `<button class="ghost" data-act="diff-open" data-dv-url="/api/handedit/diff?project=${encodeURIComponent(i.project ?? '')}&amp;file=${encodeURIComponent(i.file)}" data-dv-title="${esc(i.file.split('/').pop())}" data-dv-sub="last written by Norn vs now">View diff</button>` : ''}<button class="primary" data-act="handedit" data-choice="takeback" data-project="${esc(i.project)}" data-file="${esc(i.file)}">Let Norn take it back</button><button class="ghost" data-act="handedit" data-choice="keep" data-project="${esc(i.project)}" data-file="${esc(i.file)}">Keep my version</button></div></div>`;
 // META-ADOPT A3: ONE needs-you row while a drafted setup waits (Review / Not now = a close with the reason)
 export const setupRow = (i, ctx) => `<div class="item">${chip('open', i.id)}<div><b>${esc(i.title)}</b><div class="small mute">${projTag(ctx, i.project)}drafted ${fmtMin(minsSince(i.created, ctx.now))} ago · nothing is applied before you approve it</div></div><span class="spacer"></span><button class="primary" data-act="adopt-review" data-project="${esc(i.project)}">Review</button><button data-act="adopt-notnow" data-project="${esc(i.project)}">Not now</button></div>`;
-// META-TEND P5 (REPORT 3.3): one vendor-audit hunk = one card; accept = a decision + a directive (the check-in applies it), decline = a decision
-export function auditCard(c, project) {
+// META-TEND P5 (REPORT 3.3): one vendor-audit hunk = one card; accept = a decision + a directive (the check-in applies it), decline = a decision.
+// readable-text S6: its why through the inline renderer (px: the page's keys of the project; the Context page has no project to accept in)
+export function auditCard(c, project, px = { project }) {
   const pj = project ? ` data-project="${esc(project)}"` : '', h = c.places[0], at = `${baseName(h.file)}:${h.line}${h.end ? `-${h.end}` : ''}`;   // a hunk's one place: its range
-  return `<li class="insfind" id="aud-${esc(c.id)}">${chip(SEV_CHIP[c.severity] ?? 'idle', c.severity)} <b>${esc(at)}</b> ${esc(c.why)} <span class="small mute">${esc(c.run)} · ${esc(c.id)}</span>
+  return `<li class="insfind" id="aud-${esc(c.id)}">${chip(SEV_CHIP[c.severity] ?? 'idle', c.severity)} <b>${esc(at)}</b> ${proseLine(c.why, px)} <span class="small mute">${esc(c.run)} · ${esc(c.id)}</span>
     ${diffBlock({ patch: c.fix.patch ?? '' }, { title: at, sub: 'vendor audit hunk' })}
     <button class="primary" data-act="audit-accept"${pj} data-id="${esc(c.id)}">Accept: apply it</button> <button data-act="audit-decline"${pj} data-id="${esc(c.id)}">Decline: keep the text</button></li>`;
 }
@@ -43,7 +44,7 @@ export function enforceCard(c, project, px = { project }) {
   const a = c.asked;
   return `<li class="insfind${a ? ' asked' : ''}" id="enf-${esc(c.id)}">${chip(a ? 'ok' : c.severity === 'medium' ? 'warn' : 'idle', a ? 'asked' : c.severity)} <div class="enf-why">${renderProse(c.why, px)}</div>
     <details><summary class="small">${int((c.items || []).length)} corrections · the draft</summary><ul class="small">${(c.items || []).map(x => `<li>${renderProse(x.text, px)}</li>`).join('')}</ul>${diffBlock({ patch: c.fix.patch ?? '' }, { title: 'the draft', sub: 'repeat detector draft' })}</details>
-    ${a ? `<div class="small enf-asked">Asked as <a class="rid r-dir" href="#" data-rid="${esc(a.id)}"${project ? ` data-project="${esc(project)}"` : ''}>${esc(a.id)}</a> (${esc(a.state)}) - ${esc(fmtLocal(a.at))}</div>`
-    : `<div class="small mute">${esc(c.fix.action)}</div>
+    ${a ? `<div class="small enf-asked">Asked as ${idChip(a.id, { project })} (${esc(a.state)}) - ${esc(fmtLocal(a.at))}</div>`
+    : `<div class="small mute">${proseLine(c.fix.action, px)}</div>
     <button class="primary" data-act="adv-approve"${project ? ` data-project="${esc(project)}"` : ''} data-id="${esc(c.id)}" data-text="${esc(c.approve)}">Approve: ask for a brief</button>`}</li>`;
 }
