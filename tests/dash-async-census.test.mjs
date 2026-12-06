@@ -45,7 +45,7 @@ const over = (r, seen) => { const left = { ...NOW[r.split('?')[0]] }; return [..
 
 const ROUTES = ['/', '/ui.mjs', '/norn/assets.json', '/api/projects', '/api/inbox', '/api/prose?project=kestrel', '/api/lanes', '/api/agents',
   '/api/map?project=kestrel', '/api/branches?project=kestrel', '/api/deliverables?project=kestrel', '/api/records?project=kestrel', '/api/record?project=kestrel&id=DIR-1', '/api/roadmap?project=kestrel',
-  '/api/usage', '/api/plan', '/api/docs?project=kestrel', '/api/instructions?project=kestrel', '/api/guard?project=kestrel',
+  '/api/usage', '/api/plan', '/api/docs?project=kestrel', '/api/instructions?project=kestrel', '/api/guard?project=kestrel&part=header',
   '/api/tests?project=kestrel', '/api/docs?project=kestrel&part=rules', '/api/ledger?project=kestrel', '/api/settings?project=kestrel',
   '/api/home?project=kestrel', '/api/adopt?project=kestrel', '/api/adopt/repos', '/api/timing',
   '/api/dwarves?project=kestrel', '/api/dwarves?project=kestrel&dwarf=harvald-marblekeg'];
@@ -122,7 +122,7 @@ test('no warmed Slop > Rules GET with rule history and a hand edit makes a sync 
   assert.equal(out.length, 0, out.join('\n'));
 });
 
-// guard-speed S1 (RM-b-82): warm GET /api/guard - the full view, the summary and each part - with the logs it reads (slop checks and
+// guard-speed S1 (RM-b-82): warm GET /api/guard - the header, the summary and each part (S2b: a part is required) - with the logs it reads (slop checks and
 // ratings, scope refusals) grown since the answer before, a slop meter and a finding an ended fixer run declined: 0 event-log reads (the
 // speed watch's count, the live budget's) and 0 sync fs calls. Live on 6 Dec: 1-2 log reads per answer (checks.jsonl, refusals.jsonl,
 // each read whole on every change), meter.json and the fixer's briefs read sync
@@ -147,7 +147,7 @@ test('no warmed Guard part reads an event log or makes a sync fs call while its 
     fs.writeFileSync(note, `## Findings\n- ${row.id}: skipped: the move is unsafe`);
     const run = record(S, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'audit', executor: 'claude', lane: 'fixall', stage: 'fixer', brief, notes: note } });
     record(S, { kind: 'run', ev: 'end', id: run.id, by: 'launcher', data: { exit: 0, outcome: 'done' } });
-    for (const [i, q] of ['', '&part=summary', '&part=fix', '&part=types', '&part=rules', '&part=age', '&part=sheet'].entries()) {
+    for (const [i, q] of ['&part=header', '&part=summary', '&part=fix', '&part=types', '&part=rules', '&part=age', '&part=sheet'].entries()) {
       const r = `/api/guard?project=kestrel${q}`;
       await fetch(f.url + r).then(x => x.text());   // warm
       grow(i + 1);

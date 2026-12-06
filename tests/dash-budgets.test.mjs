@@ -16,9 +16,10 @@ import { BUDGETS } from '../engine/dash/speedwatch.mjs';
 import { lockSleeps } from '../engine/lib/records.mjs';
 import { snap } from '../engine/lib/fsnap.mjs';
 
-// one GET per budget row; `other` stands for every other /api/ GET (plan, projects, docs)
+// one GET per budget row; `other` stands for every other /api/ GET (plan, projects, docs). /api/guard: the header part, the one every page
+// fetches (DEC-b-376; a part is required, guard-speed S2b)
 const ROUTES = [['/api/strip', '/api/strip?project=kestrel'], ['/api/lanes', '/api/lanes?project=kestrel'], ['/api/agents', '/api/agents?project=kestrel'],
-  ['/api/home', '/api/home?project=kestrel'], ['/api/records', '/api/records?project=kestrel'], ['/api/guard', '/api/guard?project=kestrel'],
+  ['/api/home', '/api/home?project=kestrel'], ['/api/records', '/api/records?project=kestrel'], ['/api/guard', '/api/guard?project=kestrel&part=header'],
   ['/api/inbox', '/api/inbox?project=kestrel'], ['other', '/api/plan'], ['other', '/api/projects'],
   ['other', '/api/docs?project=kestrel'], ['other', '/api/docs?project=kestrel&part=file&file=doc-0'],   // doc-findings-view S1: the Docs list and one file part
   ['other', '/api/docs?project=kestrel&part=rules'], ['other', '/api/docs?project=kestrel&part=guarantors']];   // H3: Docs > Rules and Docs > Guarantors
@@ -139,7 +140,7 @@ test('S13: a run\'s transcript is searched once: the second /api/agents answer s
 test('S13, guard-speed S1: the Guard and Records answers read neither scope/refusals.jsonl nor slop/checks.jsonl, an append included', async () => {
   const f = await fixture({ dash: { speedEvalMs: 0 } }), S = f.pa.state, ref = path.join(S, 'scope', 'refusals.jsonl'), chk = path.join(S, 'slop', 'checks.jsonl');
   const row = why => JSON.stringify({ at: new Date().toISOString(), run: 'RUN-1', lane: 'seabed', tool: 'Edit', target: 'a.mjs', why }) + '\n';
-  const GETS = ['/api/guard?project=kestrel', '/api/records?project=kestrel'];
+  const GETS = ['/api/guard?project=kestrel&part=header', '/api/records?project=kestrel'];
   // how often each of the two logs was read, over both routes' answers so far
   const reads = async () => { const c = (await f.get('/api/speed')).data.census, n = { 'refusals.jsonl': 0, 'checks.jsonl': 0 };
     for (const k of ['/api/guard', '/api/records']) for (const r of c[k]?.log_reads ?? []) if (path.basename(r.path) in n) n[path.basename(r.path)] += r.n;
