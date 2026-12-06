@@ -276,11 +276,12 @@ export function renderProse(text, ctx = {}) {
     // S3: a paragraph's points are its lead and a list (markers as written); a wall of clauses one to a line, each keeping its "; "
     paragraph({ text, tokens }) {
       const one = s => this.parser.parseInline(md.Lexer.lexInline(s, md.defaults));
+      // per line the writer wrote (their own breaks stand); a split that would cut a "quotation" leaves its line whole (hand check)
       const para = (s, toks) => {
-        const cl = rawLen(s) > WALL ? splitClauses(s) : [];
-        if (cl.length < 3) return `<p>${toks ? this.parser.parseInline(toks) : one(s)}</p>\n`;
-        extra += cl.length - 1;
-        return `<p class="plines">${cl.map((c, k) => one(k < cl.length - 1 ? `${c};` : c)).join('<br>')}</p>\n`;
+        const ls = s.split('\n'), cut = ls.map(l => { const cl = rawLen(l) > WALL ? splitClauses(l) : []; return cl.length >= 3 && cl.every(c => c.split('"').length % 2 === 1) ? cl : null; });
+        if (!cut.some(Boolean)) return `<p>${toks ? this.parser.parseInline(toks) : one(s)}</p>\n`;
+        extra += cut.reduce((n, cl) => n + (cl ? cl.length - 1 : 0), 0);
+        return `<p class="plines">${ls.map((l, i) => (cut[i] ? cut[i].map((c, k) => one(k < cut[i].length - 1 ? `${c};` : c)).join('<br>') : one(l))).join('<br>')}</p>\n`;
       };
       const { pre, items } = splitPoints(text);
       if (!items.length) return para(text, tokens);

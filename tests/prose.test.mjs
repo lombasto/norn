@@ -279,6 +279,11 @@ test('S3: a paragraph over 400 characters with three or more top-level "; " clau
   assert.doesNotMatch(renderProse('a short one; with three clauses; all of them under the bar', B), /plines|<br>/, 'under 400 characters: untouched');
   assert.doesNotMatch(renderProse(WALL.split('; ').slice(0, 2).join('; ') + ' ' + 'and more words '.repeat(20), B), /plines/, 'two clauses: untouched');
   assert.doesNotMatch(renderProse(WALL, { ...B, inline: true }), /plines|<br>|plab/, 'ctx.inline gets none of it');
+  // the hand check (MAIL-b-165, DIR-b-38): the writer's own lines stand - only a line over 400 is split; a split that cuts a quotation is none
+  const own = renderProse(`Fold this into part-proof; it is the same function; say so.\n${WALL}`, B);
+  assert.match(own, /^<div class="prose"><p class="plines">Fold this into part-proof; it is the same function; say so\.<br>reviewed /, 'a short line of a long paragraph stays whole');
+  assert.equal((own.match(/;<br>/g) || []).length, 4);
+  assert.doesNotMatch(renderProse(`${WALL}; inline as "(a) one; (b) two; (c) three" here`, B), /plines/, 'a "; " inside a quotation: the line stays whole');
   const src = fs.readFileSync(new URL('../engine/dash/prose.mjs', import.meta.url), 'utf8');
   assert.match(src, /import \{[^}]*\bsplitClauses\b[^}]*\bsplitPoints\b[^}]*\} from '\.\/ledger\.mjs'|import \{[^}]*\bsplitPoints\b[^}]*\bsplitClauses\b[^}]*\} from '\.\/ledger\.mjs'/, 'one splitter: ledger.mjs\'s');
 });
