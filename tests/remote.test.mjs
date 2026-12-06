@@ -11,7 +11,7 @@ import path from 'node:path';
 import http from 'node:http';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { remoteOf, classify, createPairing, remoteUrl } from '../engine/lib/remote.mjs';
+import { remoteOf, classify, createPairing, remoteUrl, remoteSetup, remoteOff } from '../engine/lib/remote.mjs';
 import { notify } from '../engine/lib/notify.mjs';
 import { validate, MACHINE_SCHEMA } from '../engine/lib/config.mjs';
 import { readEvents, recordsFile } from '../engine/lib/records.mjs';
@@ -226,11 +226,12 @@ test('remote off = today\'s behaviour bit for bit (no dash.remote vs enabled: fa
   } finally { await a.done(); await b.done(); }
 });
 
-test('Settings: the "Reach Norn from your phone" pane - off says how to start; on lists the URL, devices (Revoke) and a Pair button on the desktop only', () => {
+test('Settings: the "Reach Norn from your phone" pane draws the header panel - off says how to start; on lists the URL, devices (Revoke) and a Pair button on the desktop only', () => {
   const base = { project: 'kestrel', version: 'v', settings: [], profiles: [], files: { machine: 'm', project: 'p' }, targets: [], notify: { backend: 'none' },
     sections: [{ id: 'notify', label: 'Notifications', help: 'h', info: true, subs: [{ id: 'ping', label: 'Phone / desktop ping' }, { id: 'remote', label: 'Reach Norn from your phone' }] }] };
   const off = renderTab('settings', { ...base, remote: null }, { setCat: 'notify' });
   assert.match(off, /id="sub-notify-phone"/); assert.match(off, /norn remote setup/); assert.ok(!off.includes('data-act="remote-pair"'));
+  assert.match(off, /class="rpanel"/, 'remote-header S2: the pane is the header panel (reachPanel)'); assert.equal(off.split('class="remote-code"').length, 2, 'one code box'); assert.doesNotMatch(off, /id="remote-code"/);
   const on = { on: true, trust: 'tailscale', url: `https://${HOST}/`, hosts: [HOST], logins: [LOGIN], viewer: null,
     devices: [{ id: 'dev-0a1b2c3d', name: 'Pixel 9', login: LOGIN, created: '2026-11-13T10:00:00Z', last_seen: '2026-11-13T11:00:00Z' }] };
   const desk = renderTab('settings', { ...base, remote: on }, { setCat: 'notify' });
@@ -258,7 +259,8 @@ test('ntfy notices carry a "view" link to the remote URL when remote is on; off 
 
 // ---------- remote-header S1: the reach sample (PLAN section 1) - a FAKE tailscale that logs its calls, no network: the probe is injected ----------
 // gated: each call waits for open() - the sample cannot end before the test says so, whatever the runner's load
-function fakeTs({ serve = null, sleepMs = 0, gated = false } = {}) {
+// serveExit: what a changing `serve` (S2's Turn on / off: --bg, --https=443 off) exits with
+function fakeTs({ serve = null, sleepMs = 0, gated = false, serveExit = 0 } = {}) {
   const t = mkTmp('meta-reach-'), log = path.join(t, 'ts.log'), fake = path.join(t, 'tailscale.mjs'), gate = path.join(t, 'open');
   const status = { Version: '1.104.7-t1', BackendState: 'Running', Self: { DNSName: `${HOST}.`, UserID: 7 }, User: { 7: { LoginName: LOGIN } },
     Peer: { a: { DNSName: 'iphone-15-pro-max.tail1234.ts.net.', HostName: 'localhost', OS: 'iOS', Online: false, LastSeen: new Date(Date.now() - 864e6).toISOString(), UserID: 7 } } };
@@ -268,9 +270,10 @@ await new Promise(r => setTimeout(r, ${sleepMs}));
 ${gated ? `while (!fs.existsSync(${JSON.stringify(gate)})) await new Promise(r => setTimeout(r, 20));
 ` : ''}if (a[0] === 'status' && a[1] === '--json') { console.log(${JSON.stringify(JSON.stringify(status))}); process.exit(0); }
 if (a[0] === 'serve' && a[1] === 'status' && a[2] === '--json') { console.log(${JSON.stringify(JSON.stringify(serve ?? {}))}); process.exit(0); }
+if (a[0] === 'serve') { console.log(${serveExit} ? '' : 'Available within your tailnet'); console.error(${serveExit} ? 'serve: HTTPS is not enabled for your tailnet' : ''); process.exit(${serveExit}); }
 process.exit(3);\n`);
   const calls = () => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l)) : []);
-  return { env: { ...process.env, META_TAILSCALE: fake }, calls, open: () => fs.writeFileSync(gate, '') };
+  return { env: { ...process.env, META_TAILSCALE: fake }, calls, changes: () => calls().filter(a => a[0] === 'serve' && a[1] !== 'status'), open: () => fs.writeFileSync(gate, '') };
 }
 const SERVED = { TCP: { 443: { HTTPS: true } }, Web: { [`${HOST}:443`]: { Handlers: { '/': { Proxy: 'http://127.0.0.1:8737' } } } } };
 const reachMachine = remote => ({ home: '/h', dash: { port: 8737, bind: '127.0.0.1', ...(remote ? { remote } : {}) } });
@@ -369,13 +372,13 @@ test('norn remote setup --apply: runs tailscale serve (the one change command) a
   assert.equal(r.code, 0, r.err + r.out);
   assert.deepEqual(sb.calls().filter(a => a[0] === 'serve'), [['serve', '--bg', 'http://127.0.0.1:8737']]);
   assert.deepEqual(sb.machine().dash.remote, { enabled: true, trust: 'tailscale', hosts: [HOST], logins: [LOGIN] });
-  assert.equal(sb.machine().dash.port, 8737); assert.match(r.out, /norn dash restart/);
+  assert.equal(sb.machine().dash.port, 8737); assert.doesNotMatch(r.out, /norn dash restart/, 'S2: a running dashboard takes dash.remote by itself');
   const o = await sb.run(['remote', 'off']);
   assert.equal(o.code, 0); assert.equal(sb.machine().dash.remote.enabled, true, 'off without --apply changes nothing');
   assert.equal(sb.calls().filter(a => a[0] === 'serve').length, 1);
   const o2 = await sb.run(['remote', 'off', '--apply']);
   assert.equal(o2.code, 0, o2.err); assert.equal(sb.machine().dash.remote.enabled, false);
-  assert.deepEqual(sb.calls().filter(a => a[0] === 'serve').at(-1), ['serve', '--https=443', 'off']);
+  assert.deepEqual(sb.calls().filter(a => a[0] === 'serve').at(-1), ['serve', '--https=443', 'off']); assert.doesNotMatch(o2.out, /norn dash restart/);
 });
 
 test('F-17: norn remote setup --apply and off --apply write a machine.json saved with a BOM (the one machine.json writer)', async () => {
@@ -402,4 +405,71 @@ test('doctor: remote off = a note; on = ok rows (trust, hosts, paired devices, t
   const m3 = sb.machine(); m3.dash.remote = { ...REMOTE, hosts: [] }; fs.writeFileSync(sb.mf, JSON.stringify(m3));
   r = await sb.run(['doctor']);
   assert.match(r.out, /^PROBLEM remote access: no hosts/m);
+});
+
+// ---------- remote-header S2 (PLAN 3.1 option 1): Turn on / Turn off from the desktop, applied live (no restart); the CLI's core is the same ----------
+const machineJson = (root, dash = {}) => { const mf = path.join(root, 'local', 'machine.json'); fs.mkdirSync(path.dirname(mf), { recursive: true }); fs.writeFileSync(mf, JSON.stringify({ schema: 1, home: '/h', dash: { port: 8737, bind: '127.0.0.1', ...dash } }, null, 1) + '\n'); return mf; };
+const readJson = f => JSON.parse(fs.readFileSync(f, 'utf8'));
+
+test('S2: POST /api/remote/on runs serve --bg on this port, writes dash.remote and the same process answers the tailnet host; off refuses it again and runs serve --https=443 off', async () => {
+  const ts = fakeTs({ serve: {} }), f = await fixture({ dash: { machine: reachMachine(null), env: ts.env, reachProbe: async () => ({ ok: true, ms: 7 }) } });
+  try {
+    const mf = machineJson(f.root), port = new URL(f.url).port, T = { 'x-dash-token': f.app.token };
+    assert.equal((await raw(f.url, { headers: tail() })).status, 403, 'off: the host is refused');
+    const on = await raw(f.url, { method: 'POST', route: '/api/remote/on', headers: T, body: {} });
+    assert.equal(on.status, 200, on.body); assert.equal(on.json.ok, true); assert.equal(on.json.on, true);
+    assert.deepEqual(on.json.steps.map(s => [s.what, s.ok]), [['Tailscale installed', true], ['Signed in', true], ['Serve on', true], ['Norn accepts the address', true]]);
+    assert.equal(on.json.steps[2].cmd, `tailscale serve --bg http://127.0.0.1:${port}`);
+    assert.deepEqual(ts.changes(), [['serve', '--bg', `http://127.0.0.1:${port}`]]);
+    assert.deepEqual(readJson(mf).dash.remote, { enabled: true, trust: 'tailscale', hosts: [HOST], logins: [LOGIN] }); assert.equal(readJson(mf).schema, 1, 'the other keys stay');
+    const page = await raw(f.url, { headers: tail() });
+    assert.equal(page.status, 200, 'no restart: the same process answers the host'); assert.match(page.body, /id="pair-code"/);
+    assert.equal((await raw(f.url, { route: '/api/remote' })).json.on, true);
+    const off = await raw(f.url, { method: 'POST', route: '/api/remote/off', headers: T, body: {} });
+    assert.equal(off.status, 200, off.body); assert.equal(off.json.ok, true); assert.equal(off.json.on, false);
+    assert.deepEqual(off.json.steps.map(s => s.what), ['Norn refuses the address', 'Serve off'], 'Norn refuses first, then Serve stops');
+    assert.deepEqual(ts.changes().at(-1), ['serve', '--https=443', 'off']); assert.equal(readJson(mf).dash.remote.enabled, false);
+    assert.deepEqual([(await raw(f.url, { headers: tail() })).status, (await raw(f.url, { route: '/api/remote' })).json.on], [403, false], 'refused again, at once');
+  } finally { await f.done(); }
+});
+
+test('S2: on and off are refused (403) from a paired remote device and without the page token; nothing runs, nothing is written', async () => {
+  const ts = fakeTs({ serve: SERVED }), f = await fixture({ dash: { machine: machineWith(REMOTE), env: ts.env, reachProbe: async () => ({ ok: true, ms: 7 }) } });
+  try {
+    const mf = machineJson(f.root, { remote: REMOTE }), before = fs.readFileSync(mf, 'utf8'), T = { 'x-dash-token': f.app.token }, O = { origin: `https://${HOST}` };
+    const code = (await raw(f.url, { method: 'POST', route: '/api/remote/pair', headers: T, body: {} })).json.code;
+    const C = { cookie: cookieOf(await raw(f.url, { method: 'POST', route: '/api/remote/claim', headers: tail(O), body: { code, name: 'P' } })) };
+    for (const r of ['/api/remote/on', '/api/remote/off']) {
+      const ph = await raw(f.url, { method: 'POST', route: r, headers: tail({ ...O, ...C, ...T }), body: {} });
+      assert.equal(ph.status, 403, r); assert.match(ph.json.error, /on the computer only/, r);
+      const nt = await raw(f.url, { method: 'POST', route: r, body: {} });
+      assert.equal(nt.status, 403, r); assert.match(nt.json.error, /token/i, r);
+    }
+    assert.deepEqual(ts.changes(), [], 'no serve ran'); assert.equal(fs.readFileSync(mf, 'utf8'), before, 'machine.json untouched');
+  } finally { await f.done(); }
+});
+
+test('S2: a failed serve writes nothing - the step says why, the host stays refused', async () => {
+  const ts = fakeTs({ serve: {}, serveExit: 1 }), f = await fixture({ dash: { machine: reachMachine(null), env: ts.env, reachProbe: async () => ({ ok: true, ms: 7 }) } });
+  try {
+    const mf = machineJson(f.root), before = fs.readFileSync(mf, 'utf8');
+    const on = await raw(f.url, { method: 'POST', route: '/api/remote/on', headers: { 'x-dash-token': f.app.token }, body: {} });
+    assert.equal(on.status, 200); assert.equal(on.json.ok, false); assert.equal(on.json.on, false);
+    assert.deepEqual(on.json.steps.at(-1), { what: 'Serve on', cmd: `tailscale serve --bg http://127.0.0.1:${new URL(f.url).port}`, ok: false, said: 'failed (exit 1): serve: HTTPS is not enabled for your tailnet' });
+    assert.equal(fs.readFileSync(mf, 'utf8'), before, 'nothing written'); assert.equal((await raw(f.url, { headers: tail() })).status, 403);
+  } finally { await f.done(); }
+});
+
+test('S2: norn remote setup --apply / off --apply beside a running dashboard are picked up from machine.json (no restart)', async () => {
+  const ts = fakeTs({ serve: {} }), f = await fixture({ dash: { machine: reachMachine(null), env: ts.env, reachProbe: async () => ({ ok: true, ms: 7 }) } });
+  try {
+    const mf = machineJson(f.root), out = [];
+    assert.equal((await raw(f.url, { headers: tail() })).status, 403);
+    assert.equal(await remoteSetup({ machineFile: mf, machine: readJson(mf), apply: true, env: ts.env, out: s => out.push(s) }), 0, out.join('\n'));
+    assert.ok(!out.some(l => /norn dash restart/.test(l)), out.join('\n'));
+    assert.equal((await until(async () => { const r = await raw(f.url, { headers: tail() }); return r.status === 200 && r; })).status, 200, 'the file change switched it on');
+    assert.equal(await remoteOff({ machineFile: mf, machine: readJson(mf), apply: true, env: ts.env, out: s => out.push(s) }), 0);
+    assert.equal((await until(async () => { const r = await raw(f.url, { headers: tail() }); return r.status === 403 && r; })).status, 403, 'and off again');
+    assert.deepEqual(ts.changes().map(a => a.slice(0, 2)), [['serve', '--bg'], ['serve', '--https=443']]);
+  } finally { await f.done(); }
 });

@@ -646,7 +646,7 @@ function doctorClaudeAuth(exe, env, out, bad) {
   else out(`note claude auth: not checked (${why || 'no status answer'})`);
 }
 
-function doctorTools(m, meta, env, out, bad) {
+async function doctorTools(m, meta, env, out, bad) {
   if (!nodeOk(process.versions.node)) { bad(`node ${process.versions.node} < 22 (required)`); out('  ' + hint('node')); }
   for (const [k, exe] of [['node', m.node], ['git', m.git?.exe], ['claude', m.claude.exe], ['codex', m.codex?.exe], ['agy', m.agy?.exe]]) {
     if (!exe) continue;
@@ -665,7 +665,7 @@ function doctorTools(m, meta, env, out, bad) {
     let srv = null; try { srv = ntfyServer(nb.server).replace(/\/$/, ''); } catch (e) { bad(`notify: ${e.message}`); }
     if (srv) { if (nb.topic) out(`ok notifications: ntfy (${srv}, topic set)`); else bad('notify: ntfy needs a topic (norn setup --notify ntfy makes one)'); }
   } else out(`ok notifications: ${nb.backend}`);
-  for (const [k, t] of remoteDoctor({ machine: m, meta, env })) { if (k === 'PROBLEM') bad(t); else out(`${k} ${t}`); }
+  for (const [k, t] of await remoteDoctor({ machine: m, meta, env })) { if (k === 'PROBLEM') bad(t); else out(`${k} ${t}`); }
   doctorCliVersion('codex', m.codex?.exe, out, bad);
   doctorCliVersion('agy', m.agy?.exe, out, bad);
   doctorClaudeAuth(m.claude?.exe, env, out, bad);
@@ -722,13 +722,13 @@ function doctorManifest(meta, bad) {
   }
 }
 
-export function doctor({ env = process.env, out }) {
+export async function doctor({ env = process.env, out }) {
   const meta = metaRoot(env), problems = [];
   const bad = s => { problems.push(s); out('PROBLEM ' + s); };
   if (!exists(machineFile(meta))) { out('no machine.json: run norn setup'); return 1; }
   let m;
   try { m = loadMachine(machineFile(meta), { meta }); } catch (e) { bad(e.message); out(`doctor: ${problems.length} problem(s)`); return 1; }
-  doctorTools(m, meta, env, out, bad);
+  await doctorTools(m, meta, env, out, bad);
   const states = m.projects.map(pr => doctorProject(pr, m, meta, env, out, bad)).filter(Boolean);
   doctorRuntime(m, meta, states, out, bad);
   doctorManifest(meta, bad);

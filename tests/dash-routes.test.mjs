@@ -256,7 +256,7 @@ test('the census counts every GET of Settings and the Ledger page', () => {
 // W9D10: the core's own routes are modules too - the guarantor switch, phone access (the reach sample, pairing), the server's timings, the
 // files the browser loads (the page with its token, the token's renewal, the modules, sheets, vendor libs, the Norn look and art) and the
 // state stream; only the gate (an unpaired phone's pairing page and claim) stays in server.mjs
-const D10_KEYS = { guarantor: ['POST /api/guarantor'], remote: ['GET /api/remote', 'POST /api/remote/pair', 'POST /api/remote/revoke'],
+const D10_KEYS = { guarantor: ['POST /api/guarantor'], remote: ['GET /api/remote', 'POST /api/remote/off', 'POST /api/remote/on', 'POST /api/remote/pair', 'POST /api/remote/revoke'],
   speed: ['GET /api/speed', 'GET /api/test/block', 'GET /api/timing', 'POST /api/speed/paint'], stream: ['GET /api/stream'] };
 const stub = () => ({ o: {}, projects: [], machine: {}, use: () => ({}), fail: (s, m) => Object.assign(new Error(m), { status: s }) });
 test('server.mjs has no route === test for an /api path outside the gate, no REST, no post; the core\'s routes are in their modules', () => {
@@ -269,7 +269,7 @@ test('server.mjs has no route === test for an /api path outside the gate, no RES
     try { assert.deepEqual(Object.keys(b.routes).sort(), keys); } finally { b.close?.(); }
   }
   for (const k of ['GET /api/remote', 'GET /api/speed', 'GET /api/test/block', 'GET /api/timing']) assert.equal(built[k.split('/')[2] === 'remote' ? 'remote' : 'speed'].routes[k].stateless, true, `${k} reads no project state`);
-  for (const k of ['POST /api/remote/pair', 'POST /api/remote/revoke']) assert.equal(built.remote.routes[k].free, true, `${k} runs outside the serial queue, as it did`);
+  for (const k of ['POST /api/remote/pair', 'POST /api/remote/revoke', 'POST /api/remote/on', 'POST /api/remote/off']) assert.equal(built.remote.routes[k].free, true, `${k} runs outside the serial queue (on / off: one switch at a time of their own)`);
   assert.equal(built.speed.routes['POST /api/speed/paint'].free, true, 'a paint row (perf-decay D5) waits on no write: outside the serial queue');
   assert.equal(built.guarantor.routes['POST /api/guarantor'].free, undefined, 'the guarantor switch waits in the serial queue, as it did');
   const files = ROUTES.find(x => x.name === 'files'); assert.ok(files, 'routes/files.mjs is loaded');
