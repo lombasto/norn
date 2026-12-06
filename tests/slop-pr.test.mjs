@@ -10,7 +10,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { loadRules, slopCheck } from '../engine/lib/slop/check.mjs';
 import { hostWrite, findingLine } from '../engine/lib/slop/host.mjs';
-import { doorCheck } from '../engine/lib/slop/door.mjs';
+import { doorCheck, doorWarns } from '../engine/lib/slop/door.mjs';
 import { dailyReport, digestRow } from '../engine/lib/slop/daily.mjs';
 import { landedUnchecked } from '../engine/lib/slop/landed.mjs';
 import { openPrs } from '../engine/lib/mergeland.mjs';
@@ -117,6 +117,22 @@ test('merge-land: refuses a held branch; the PR of a clean one carries the WARN 
   assert.ok(bodies['feat/warn'].includes(`SloppaChoppa at ${tip.slice(0, 7)}: 1 WARN finding(s)`), bodies['feat/warn']);
   assert.ok(bodies['feat/warn'].includes(`- ${findingLine(warn[0])}`), bodies['feat/warn']);
   assert.match(bodies['feat/ok'], /SloppaChoppa at [0-9a-f]{7}: no WARN finding/);
+});
+
+// no-shim S1 (RM-38): M2 is a plain WARN, so its finding of the stored check reaches the PR body (a shadow finding never did)
+test('an M2 finding of the stored check is in the PR body\'s WARN list', () => {
+  const repo = repoWith({ 'src/inbox.mjs': 'export const a = 1;\n' }), state = mkTmp('meta-slop-pr-m2-'), M2 = loadRules().find(r => r.id === 'M2');
+  git(repo, 'checkout', '-q', '-b', 'feat/shim');
+  const quote = 'export const keyOf = o => o.key ?? o.k;', head = commit(repo, { 'src/inbox.mjs': `export const a = 1;\n${quote}\n` }, 'shim');
+  const tool = rule => (rule.kind === 'model' ? JSON.stringify({ findings: [{ rule: 'M2', file: 'src/inbox.mjs', quote, why: 'the old field k is still read' }] }) : NO_TOOL(rule));
+  doorCheck({ state, repo, branch: 'feat/shim', head, rules: [M2], tool });   // the run end's stored check, at that head
+  const d = doorCheck({ state, repo, branch: 'feat/shim', head, rules: [M2], tool: NO_TOOL }), m2 = d.check.findings.find(f => f.rule === 'M2');
+  assert.equal(d.ran, false, 'the door reads the stored check');
+  assert.ok(m2 && !m2.shadow && m2.voice, JSON.stringify(d.check.findings));
+  const body = doorWarns(d);
+  assert.ok(body.startsWith(`SloppaChoppa at ${head.slice(0, 7)}: 1 WARN finding(s)`), body);
+  assert.ok(body.includes(`- ${findingLine(m2)}`), body);
+  assert.deepEqual(d.open, [], 'a WARN: it holds nothing (S4 decides a hold)');
 });
 
 test('landed unchecked: every first-parent landing on main since the first stored check with no stored check of its head is listed with its findings', () => {
