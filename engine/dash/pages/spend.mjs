@@ -80,6 +80,8 @@ function apiSpend(s) {
 }
 const winWords = p => (p.window === 'week' ? 'since the weekly reset' : `last ${p.days} days`);
 const pcA = x => (fin(x) ? '~' + pct2(x) : dash);
+// the guard row's words after the weekly: the stop, or each model reading and then the stop (model-limits S2e; esc by tiles)
+const guardStop = (ms = [], stop) => (ms.length ? `weekly${ms.map(x => ` · ${x.label} ${pct(x.pct)}`).join('')} of ${stop} %` : `of the ${stop} % stop`);
 // the four tiles. API billing: dollars (the last 24 h is the strip's, every project) against the daily cap; a plan: % of the week
 function tiles(p, u) {
   const api = u?.billing?.type === 'api', b = u?.billing || {}, cap = fin(b.cap) && b.cap > 0 ? b.cap : null, t = p.totals, l24 = p.secondary?.last24h, hp = p.headline ? p.headline.pct : t.claude.pct;
@@ -89,7 +91,7 @@ function tiles(p, u) {
   const total = api && p.spend && !p.spend.error ? { n: $usd(wk), label: 'last 7 days · this project' }
     : { n: fin(hp) ? pct2(hp) : mTok(t.claude.cache_read), label: `${fin(hp) ? 'of the week' : 'cache read'} · ${p.account ? 'whole account' : 'Norn runs'} · ${winWords(p)}` };
   const g = u?.guard, guard = { n: g === 'STOP' ? 'stop' : g === 'ok' ? 'ok' : '-', cls: g === 'STOP' ? 'warn' : g === 'ok' ? 'ok' : '',
-    label: api ? (cap ? `guard · daily cap ${$usd(cap)}` : 'guard · no daily cap') : fin(u?.weeklyStopPct) ? `guard · ${fin(u?.weeklyUsed) ? `${u.weeklyUsed.toFixed(1)} %` : '-'} of the ${u.weeklyStopPct} % stop` : 'guard · weekly stop not set' };
+    label: api ? (cap ? `guard · daily cap ${$usd(cap)}` : 'guard · no daily cap') : fin(u?.weeklyStopPct) ? `guard · ${fin(u?.weeklyUsed) ? `${u.weeklyUsed.toFixed(1)} %` : '-'} ${guardStop(u.models, u.weeklyStopPct)}` : 'guard · weekly stop not set' };
   const runs = { n: int(t.claude.runs + t.codex.runs + (t.agy?.runs ?? 0) + t.provider.runs), label: `runs · ${winWords(p)}${live ? ` · ${live} live` : ''}${t.codex.runs ? ` · ${t.codex.runs} Codex` : ''}${t.agy?.runs ? ` · ${t.agy.runs} Antigravity` : ''}` };
   return [['24h', day], ['total', total], ['runs', runs], ['guard', guard]].map(([k, x]) => `<div class="subnum ${x.cls ?? ''}" id="spend-${k}"><b class="mono">${esc(x.n)}</b><span class="small mute">${esc(x.label)}</span></div>`).join('');
 }
@@ -220,13 +222,14 @@ function replayCard(r) {
    <table id="spend-replay-side"><thead><tr><th>tick</th><th>class</th><th>recorded</th>${r.arms.map(a => `<th>${esc(short(a))}</th>`).join('')}</tr></thead><tbody>${side}</tbody></table></div>`;
 }
 // the usage forecast (/api/plan forecast = engine/lib/plan.mjs forecastOf; folded in from the retired pages/plan.mjs): the rate now
-// against the hourly cap, the week against the stop, the reset and when the stop is reached at this rate; '' when the project has none
-export function forecastCard(f, now = Date.now()) {
+// against the hourly cap, the week and each model reading (model-limits S2e: the strip's, from STATUS) against the stop, the reset and when the stop is reached at this rate; '' when the project has none
+export function forecastCard(f, now = Date.now(), models = []) {
   if (!f) return '';
   const fc = f.api ? `<div class="spend-fc" id="spend-fc-api"><p><b>${esc(f.line)}</b><br><span class="small mute">API billing: no weekly limit to run out of.</span></p></div>`
     : !fin(f.weekly) ? '<p class="spend-fc-empty mute">Usage not measured yet.</p>' : `<div class="spend-fc"><div class="kv">
     <span class="small mute">rate now</span><span>${meter(f.rate, Math.max(f.cap ?? 0, f.rate ?? 0) || 1, f.cap, f.over ? 'hot' : '')} <span class="small">${pct(f.rate, 2)}/h of the ${pct(f.cap, 1)}/h cap</span></span>
     <span class="small mute">this week</span><span>${meter(f.weekly, 100, f.stop, fin(f.stop) && f.weekly >= f.stop ? 'hot' : '')} <span class="small">~${pct(f.weekly)}${fin(f.stop) ? ` of the ${pct(f.stop, 0)} stop` : ''}</span></span>
+    ${models.map(x => `<span class="small mute">${esc(x.label)}</span><span>${meter(x.pct, 100, f.stop, fin(f.stop) && x.pct >= f.stop ? 'hot' : '')} <span class="small">~${pct(x.pct)}${fin(f.stop) ? ` of the ${pct(f.stop, 0)} stop` : ''}</span></span>`).join('')}
     <span class="small mute">reset</span><span class="small">${f.reset ? esc(fmtTime(f.reset, now)) : '-'}</span></div>
     <p><b>${esc(f.lineAt ? `${f.linePre}${fmtTime(f.lineAt, now)}${f.linePost}` : f.line)}</b>${f.costLine ? `<br><span class="small">${esc(f.costLine)}</span>` : ''}</p></div>`;
   return `<div class="tablecard" id="spend-forecast"><h3>Forecast</h3>${fc}</div>`;
@@ -241,7 +244,7 @@ const VIEW = {
   work: p => classCard(p.classes, p.advice),
   checkins: p => checkinsView(p) + replayCard(p.replay),
   tokens: (p, ctx) => tokensView(p, ctx, ctx.strip?.usage),
-  forecast: (p, ctx, d) => forecastCard((d.forecasts || {})[p.project], ctx.now) || '<p class="small mute" id="spend-noforecast">No forecast for this project.</p>',
+  forecast: (p, ctx, d) => forecastCard((d.forecasts || {})[p.project], ctx.now, ctx.strip?.usage?.models) || '<p class="small mute" id="spend-noforecast">No forecast for this project.</p>',
   advice: (p, ctx) => adviceStrip(p.advice, ctx),
 };
 const HELP = `<details class="lhelp"><summary aria-label="About these numbers">?</summary><div class="small">"% of week" = the share of your weekly Claude usage limit, estimated from token counts (Tokens: the scale). Token types: input (new text sent), output (text written), cache write (context stored for reuse), cache read (stored context re-read on every turn, usually the biggest). k = thousand, M = million tokens. Codex, Antigravity and other providers have their own plans: token totals only.</div></details>`;

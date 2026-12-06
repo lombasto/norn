@@ -248,9 +248,9 @@ function left(s, ctx) {
   const now = (s.now || []).map(n => { const [c, g] = NOW_GLYPH[n.state] ?? ['idle', '○'];
     return `<div class="hrow"><span class="gl gl-${c}" aria-label="${esc(n.state)}">${g}</span>${rid(n.run)}${runWho(n.dwarf, n.kind_word)} <span class="ell">${esc(n.lane ?? '')}</span><span class="spacer"></span><span class="mute small">${n.state === 'running' ? `${fin(n.ran_min) ? `${Math.round(n.ran_min)} min` : ''}${fin(n.ctx) ? ` · ${kTok(n.ctx)}` : ''}` : esc(n.state)}</span></div>${n.handoff ? `<div class="hrow ho-row">${hoChip(n.handoff, n.run)}</div>` : ''}`; }).join('')
     || '<div class="mute small">no run is running or queued</div>';
-  const u = s.usage || {}, pct = fin(u.used) ? u.used : null;
+  const u = s.usage || {}, pct = fin(u.used) ? u.used : null, mods = (u.models || []).map(x => ` · ${esc(x.label)} ${Math.round(x.pct)} %`).join('');   // model-limits S2e: each model reading beside the weekly
   const usage = `<div class="hbar"><i style="width:${pct === null ? 0 : Math.min(100, pct)}%"></i>${fin(u.stop) ? `<b style="left:${Math.min(100, u.stop)}%"></b>` : ''}</div>
-    <div class="small mute">${pct === null ? 'usage not estimated' : `${Math.round(pct)} % of the weekly guard${fin(u.stop) ? ` (stops at ${u.stop} %)` : ''}`}</div>`;
+    <div class="small mute">${pct === null ? 'usage not estimated' : `${Math.round(pct)} % ${mods ? `weekly${mods}` : 'of the weekly guard'}${fin(u.stop) ? ` (stops at ${u.stop} %)` : ''}`}</div>`;
   const next = s.checkins_paused ? 'check-ins are paused' : `on the next event, or every ${fin(s.interval_min) ? s.interval_min : '?'} min`;
   // META-LIMIT-GATE: an executor family out of quota (norn run refuses it, the fill holds it until the reset)
   const quota = (s.limits || []).length ? sh('Out of quota', s.limits.map(l => `<div class="small">${esc(l)}</div>`).join('')) : '';
