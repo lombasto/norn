@@ -23,9 +23,10 @@ import { decayOf, BUDGETS } from '../dash/speedwatch.mjs';
 
 const argv = process.argv.slice(2), arg = k => (argv.includes(k) ? argv[argv.indexOf(k) + 1] : undefined), flag = k => argv.includes(k);
 const SELF = fileURLToPath(import.meta.url), LOW = os.constants.priority.PRIORITY_BELOW_NORMAL;
-// one GET per budget row (dash-budgets.test's routes); `other` stands for every other /api/ GET
+// one GET per budget row (dash-budgets.test's routes); `other` stands for every other /api/ GET; /api/guard: the header part, the one every
+// page fetches (DEC-b-376)
 const routes = p => [['/api/strip', `/api/strip?project=${p}`], ['/api/lanes', `/api/lanes?project=${p}`], ['/api/agents', `/api/agents?project=${p}`], ['/api/home', `/api/home?project=${p}`],
-  ['/api/records', `/api/records?project=${p}`], ['/api/guard', `/api/guard?project=${p}`], ['/api/inbox', `/api/inbox?project=${p}`], ['/api/usage', `/api/usage?project=${p}`], ['other', '/api/projects']];
+  ['/api/records', `/api/records?project=${p}`], ['/api/guard', `/api/guard?project=${p}&part=header`], ['/api/inbox', `/api/inbox?project=${p}`], ['/api/usage', `/api/usage?project=${p}`], ['other', '/api/projects']];
 
 function get(port, url) {
   return new Promise((res, rej) => { const t0 = performance.now(); http.get({ host: '127.0.0.1', port, path: url, agent: false }, x => { const cs = [];

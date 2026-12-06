@@ -67,7 +67,7 @@
 </aside>
 <script>const TOKEN = __TOKEN__, REMOTE = __REMOTE__, BOOT = __BOOT__;</script>
 <script type="module">
-import { loadTab, loadParts, partsKey, renderTab, healthStates, pageTitle, needsCount } from '/ui.mjs';
+import { loadTab, loadParts, partsKey, renderTab, healthStates, pageTitle, needsCount, guardHeadUrl } from '/ui.mjs';
 import { rmScopeNext, rmUrlHash, parseRmHash, renderRmEditor, rmEditBody } from '/pages/roadmap.mjs';
 import { esc, setHomeNames, setModelAliases } from '/cells.mjs';
 import DOMPurify from '/vendor/purify.es.mjs';
@@ -104,7 +104,7 @@ import { badgeCount, badgeLabel, bestAction, orcLine, mayAppear, logAppearance, 
 import { createScheduler } from '/norn/motion.mjs';
 import { routeTab, renderBar, renderMore, renderStatus, renderCog, renderVersion, renderReach, renderReachPop, checkinStatus, keysOf, refetchFor } from '/shell.mjs';
 import { workersBox, listOpts, listKey } from '/widgets.mjs';
-import { renderThread, pickProject, threadOnly, slashMenu, HOME_FILTERS, sendKey, sendingRow, createPost, reloadHold, newerLine, reloadBtn } from '/home.mjs';
+import { renderThread, checkinBody, pickProject, threadOnly, slashMenu, HOME_FILTERS, sendKey, sendingRow, createPost, reloadHold, newerLine, reloadBtn } from '/home.mjs';
 // META-CI-WORKCLASS R2 (DEC-332): body.dataset.step = the last boot / render() step reached (a test timeout names where ready stalled)
 const step = n => { document.body.dataset.step = n; };
 step('imports');
@@ -112,7 +112,7 @@ step('imports');
 for (const x of document.querySelectorAll('i[data-close]')) x.outerHTML = closeBtn(x.dataset.close);
 const sanitize = h => DOMPurify.sanitize(h, { ADD_ATTR: ['target'] }); // docs markdown: defence in depth over docs.mjs escaping
 const $ = s => document.querySelector(s), qs = new URLSearchParams(location.search);
-const S = { tab: routeTab(qs.get('tab')), run: qs.get('run') || null, homeFilter: HOME_FILTERS.some(x => x[0] === qs.get('filter')) ? qs.get('filter') : 'all', homeOpen: new Set(), projects: [], adoptAdd: false, adoptScan: null, adoptAsk: null, adoptEdits: {}, drafts: new Map(), adoptForm: null, project: qs.get('project') || null, laneType: laneTypeQs(qs.get('type')), laneShow: laneShowQs(qs.get('show')), laneOpen: new Set(), runsView: runsViewOf(qs), archiving: new Set(), laneRefused: {}, laneUndo: null, laneDetail: null, laneDet: null, laneFile: null, br: { states: new Set(), where: 'all', lane: '' }, brUndo: null, ledgerN: 100, proseOpen: new Set(), dupAsk: null, doc: qs.get('doc') || null, docLine: Number(qs.get('line')) || null, docFind: qs.get('find') || null, docPop: null, docHover: null, docSrc: false, docScroll: !!qs.get('line'), docShow: docShowQs(qs.get('show')), pause: null, ov: null, pauseOpen: false, half: null, at: null, needs: 0, setCat: qs.get('setcat'), setQ: qs.get('setq') || '', setLevel: (() => { try { return localStorage.getItem('meta-setlevel') || 'basic'; } catch { return 'basic'; } })(), setVersion: null, setDirty: 0, syncOut: {},
+const S = { tab: routeTab(qs.get('tab')), run: qs.get('run') || null, homeFilter: HOME_FILTERS.some(x => x[0] === qs.get('filter')) ? qs.get('filter') : 'all', homeOpen: new Set(), homeFull: new Map(), projects: [], adoptAdd: false, adoptScan: null, adoptAsk: null, adoptEdits: {}, drafts: new Map(), adoptForm: null, project: qs.get('project') || null, laneType: laneTypeQs(qs.get('type')), laneShow: laneShowQs(qs.get('show')), laneOpen: new Set(), runsView: runsViewOf(qs), archiving: new Set(), laneRefused: {}, laneUndo: null, laneDetail: null, laneDet: null, laneFile: null, br: { states: new Set(), where: 'all', lane: '' }, brUndo: null, ledgerN: 100, proseOpen: new Set(), dupAsk: null, doc: qs.get('doc') || null, docLine: Number(qs.get('line')) || null, docFind: qs.get('find') || null, docPop: null, docHover: null, docSrc: false, docScroll: !!qs.get('line'), docShow: docShowQs(qs.get('show')), pause: null, ov: null, pauseOpen: false, half: null, at: null, needs: 0, setCat: qs.get('setcat'), setQ: qs.get('setq') || '', setLevel: (() => { try { return localStorage.getItem('meta-setlevel') || 'basic'; } catch { return 'basic'; } })(), setVersion: null, setDirty: 0, syncOut: {},
   quiet: false,
   case: qs.get('case') || null, codeFile: qs.get('file') || null, dwarf: qs.get('dwarf') || null, testsSort: null, testsQ: '', codeSort: null, codeFolder: null, codeReading: null,
   sub: qs.get('sub'), finding: qs.get('finding'), findScroll: !!qs.get('finding'), slopKind: qs.get('kind') === 'ready' ? 'ready' : null, subLimit: null, parts: {}, partsBusy: {},
@@ -213,7 +213,7 @@ document.addEventListener('click', e => { if (S.moreOpen && !e.target.closest(ma
 function guardHeader() {
   if (!S.project || S.project === 'all') { S.guard = null; paintOrc(); return; }
   const want = S.project;
-  shared(`/api/guard?project=${encodeURIComponent(want)}`).then(g => { if (S.project !== want) return; S.guard = g; if (S.tab === 'slop') ls(orcKey('seen'), Date.now()); paintNav(); paintOrc(); popUp(); }).catch(() => {});
+  shared(guardHeadUrl(`project=${encodeURIComponent(want)}`)).then(g => { if (S.project !== want) return; S.guard = g; if (S.tab === 'slop') ls(orcKey('seen'), Date.now()); paintNav(); paintOrc(); popUp(); }).catch(() => {});
 }
 function callUp() {
   if (S.guard?.slop === false) return;
@@ -369,7 +369,7 @@ function paintMain(d) {
   // CI388: a repaint that draws the same page keeps the code map's frame - a rebuilt #main reloads it (the owner's open panel lost, a
   // request from it dropped), and a stream's derived event repaints Code with nothing new for the map
   if (S.tab === 'docs') S.docPop = Number($('#main details.dmark[open]')?.dataset.pop) || null;   // doc-findings-view S3: an open marker popover is drawn open again (the DOM, not 'toggle': a repaint can beat it)
-  const host = S.tab === 'settings' ? $('#setview-body') : $('#main'), html = renderTab(S.tab, d, { find: S.tab === 'docs' ? S.docFind : null, docShow: S.docShow, pop: S.docPop, theme: S.theme, run: S.run, strip: S.ov ?? null, project: S.project, setCat: S.setCat, setLevel: S.setLevel, syncOut: S.syncOut, sanitize, prose: proseKeys(C), look: look(), art: assetImg, rm: S.rm, adoptAsk: S.adoptAsk, edits: S.adoptEdits, homeFilter: S.homeFilter, homeOpen: S.homeOpen, pickOpen: S.pickOpen, laneShow: S.laneShow, laneOpen: S.laneOpen, laneType: S.laneType, runsView: S.runsView, testsRt: S.testsRt, archiving: S.archiving, laneRefused: S.laneRefused, laneUndo: S.laneUndo, laneDetail: S.laneDetail, laneDet: S.laneDet, laneFile: S.laneFile, br: S.br, brUndo: S.brUndo });
+  const host = S.tab === 'settings' ? $('#setview-body') : $('#main'), html = renderTab(S.tab, d, { find: S.tab === 'docs' ? S.docFind : null, docShow: S.docShow, pop: S.docPop, theme: S.theme, run: S.run, strip: S.ov ?? null, project: S.project, setCat: S.setCat, setLevel: S.setLevel, syncOut: S.syncOut, sanitize, prose: proseKeys(C), look: look(), art: assetImg, rm: S.rm, adoptAsk: S.adoptAsk, edits: S.adoptEdits, homeFilter: S.homeFilter, homeOpen: S.homeOpen, homeFull: S.homeFull.get(S.project), pickOpen: S.pickOpen, laneShow: S.laneShow, laneOpen: S.laneOpen, laneType: S.laneType, runsView: S.runsView, testsRt: S.testsRt, archiving: S.archiving, laneRefused: S.laneRefused, laneUndo: S.laneUndo, laneDetail: S.laneDetail, laneDet: S.laneDet, laneFile: S.laneFile, br: S.br, brUndo: S.brUndo });
   if (!(html === S.painted && host.querySelector('#code-map-frame, #docs-split'))) host.innerHTML = html;   // ... and an unchanged Docs file is not drawn again (S3: its lit lines, its open popover stay)
   S.painted = html;
   if (S.tab === 'docs') { document.documentElement.style.setProperty('--hdr-h', ($('header')?.offsetHeight || 0) + 'px'); if (S.docHover) lightFind(host, S.docHover.id, S.docHover.lit); }   // the pinned bar sticks under the header; a hover outlives a repaint that drew the file anew
@@ -416,7 +416,7 @@ async function paintThread() {
   try {
     const d = await get(`/api/home?project=${encodeURIComponent(S.project)}`), k = homeKeep();
     S.last = d; S.lastTab = 'controller';
-    $('#thread').innerHTML = renderThread(d.events || [], { project: d.project ?? S.project, filter: S.homeFilter, open: S.homeOpen, status: d.status });
+    $('#thread').innerHTML = renderThread(d.events || [], { project: d.project ?? S.project, filter: S.homeFilter, open: S.homeOpen, full: S.homeFull.get(S.project), dwarves: d.dwarves, status: d.status });
     const nb = $('[data-act="home-filter"][data-filter="needs"] b'); if (nb) nb.textContent = d.needs_you ?? 0;
     homeRestore(k); err('');
   } catch (e) { err('Refresh failed: ' + e.message); }
@@ -445,7 +445,15 @@ document.addEventListener('input', e => { if (e.target.id === 'chat-text') slash
 document.addEventListener('change', e => { if (e.target.id === 'pick-model' || e.target.id === 'pick-effort') pickDirty(); if (e.target.matches?.('select[data-br=lane]')) { S.br.lane = e.target.value; lanesRepaint(); } });
 document.addEventListener('focusin', e => { if (e.target.id === 'chat-text') slashShow(); });
 document.addEventListener('focusout', e => { if (e.target.id === 'chat-text') setTimeout(() => { if (!document.activeElement?.closest?.('#slash-menu')) { const m = $('#slash-menu'); if (m) m.hidden = true; } }, 150); });
-document.addEventListener('toggle', e => { if (e.target.classList?.contains('hpick')) S.pickOpen = e.target.open; }, true);
+document.addEventListener('toggle', e => { if (e.target.classList?.contains('hpick')) S.pickOpen = e.target.open; if (e.target.open && e.target.matches?.('#thread details.ck[data-ck]')) ckLoad(e.target.dataset.ck); }, true);
+// home-speed S1: a check-in row's ledger text comes on its first open (GET /api/home part=checkin), kept per project so a repaint draws it
+// at once; a failed load says why and is asked again on the next open
+async function ckLoad(ts) {
+  const p = S.project, m = S.homeFull.get(p) ?? S.homeFull.set(p, new Map()).get(p);
+  if (Array.isArray(m.get(ts))) return;
+  try { m.set(ts, (await get(`/api/home?project=${encodeURIComponent(p)}&part=checkin&ts=${encodeURIComponent(ts)}`)).entries); } catch (x) { m.set(ts, x.message); }
+  if (S.project === p) for (const b of document.querySelectorAll(`#thread details.ck[data-ck="${CSS.escape(ts)}"] .ck-full`)) b.innerHTML = checkinBody(m.get(ts), { project: p, prose: proseKeys(C), sanitize });
+}
 // inbox-live S1: a message on its way stands in the thread at once (marked "sending") until the thread's own line replaces it; a second
 // Enter in flight sends nothing; a send the server refused keeps its words and says why over the box (both survive a repaint: chatPaint)
 const chatOut = { text: null, fail: '', stale: false };

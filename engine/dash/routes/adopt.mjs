@@ -9,6 +9,7 @@ import { LaneError, lanePaths } from '../../lib/lanenew.mjs';
 import { atomicWriteAsync as atomicA } from '../../lib/policy.mjs';
 import { dwarfOf } from '../../lib/crew.mjs';
 import { existsA, existsS, readdirA } from '../../lib/fsnap.mjs';
+import { syncWork } from '../syncwork.mjs';
 
 export default cx => {
   const { o, fail, plain, str, line, one, st, runsOf, rec, viewsA, read, home, metaRootDir, platform, projectOf, reloadProjects, settingsState, metaCli, cliFail, fwdP } = cx;
@@ -144,7 +145,7 @@ export default cx => {
       return { ok: true, ...r, proposal: proposalOf(p.state) };
     }
     if (route === '/api/adopt/apply') {
-      const r = await adoptCall(() => adoptApplyAsync(p.state, { project: p, by: 'dashboard', metaRoot: metaRootDir }));
+      const r = await adoptCall(() => adoptApplyAsync(p.state, { project: p, by: 'dashboard', metaRoot: metaRootDir, work: o.syncWork ?? syncWork }));   // its link check + tree: a worker
       reloadProjects(true); await viewsA(p);
       return { ok: true, ...r, proposal: proposalOf(p.state) };
     }

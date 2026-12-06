@@ -13,6 +13,10 @@ import { fixture, homeShipped, SID } from './helpers/dash-fixture.mjs';
 import { record } from '../engine/lib/records.mjs';
 import { FAKE_CHAT } from '../engine/lib/harness/fake.mjs';
 import { emit } from '../engine/lib/chatact.mjs';
+import { mkTmp } from './helpers/tmp.mjs';
+import { ledgerConfig } from '../engine/lib/ledger.mjs';
+import { fedOf } from '../engine/lib/claimsref.mjs';
+import { registerHome } from '../engine/lib/claims.mjs';
 import { sigsFile, findingSig } from '../engine/lib/fixer.mjs';
 
 const SYNC = ['readFileSync', 'statSync', 'lstatSync', 'existsSync', 'readdirSync', 'openSync', 'readSync', 'fstatSync', 'closeSync',
@@ -45,7 +49,7 @@ const over = (r, seen) => { const left = { ...NOW[r.split('?')[0]] }; return [..
 
 const ROUTES = ['/', '/ui.mjs', '/norn/assets.json', '/api/projects', '/api/inbox', '/api/prose?project=kestrel', '/api/lanes', '/api/agents',
   '/api/map?project=kestrel', '/api/branches?project=kestrel', '/api/deliverables?project=kestrel', '/api/records?project=kestrel', '/api/record?project=kestrel&id=DIR-1', '/api/roadmap?project=kestrel',
-  '/api/usage', '/api/plan', '/api/docs?project=kestrel', '/api/instructions?project=kestrel', '/api/guard?project=kestrel',
+  '/api/usage', '/api/plan', '/api/docs?project=kestrel', '/api/instructions?project=kestrel', '/api/guard?project=kestrel&part=header',
   '/api/tests?project=kestrel', '/api/docs?project=kestrel&part=rules', '/api/ledger?project=kestrel', '/api/settings?project=kestrel',
   '/api/home?project=kestrel', '/api/adopt?project=kestrel', '/api/adopt/repos', '/api/timing',
   '/api/dwarves?project=kestrel', '/api/dwarves?project=kestrel&dwarf=harvald-marblekeg'];
@@ -71,11 +75,11 @@ test('no warmed GET route makes a sync fs call', async () => {
 
 // dash-speed S6 (PLAN.md 2.6, the rows marked S6): the GET paths that wrote sync, read a whole file sync or ran git sync, each with
 // what makes it run on a warmed ask: a Fix all directive (keepFindings), a transcript grown since the warm-up (the cost tail), a
-// usage window not asked before (usageView's cache key: adviceFor), a code index with token counts over a git repo (git show).
+// usage window not asked before (usageView's cache key: adviceFor), the whole guard build (part=summary: S2b needs a part), a code index with token counts over a git repo (git show).
 // The CPU sample runs on its own timer (o.cpuMs, short here: its writes land inside the counted asks)
 test('no warmed S6 GET route makes a sync fs call or starts a sync child process', async () => {
   const f = await fixture({ dash: { cpuMs: 20 } });
-  const routes = [['/api/usage?days=7', '/api/usage?days=8'], ['/api/guard?project=kestrel'], ['/api/guard?project=kestrel&part=sheet'],
+  const routes = [['/api/usage?days=7', '/api/usage?days=8'], ['/api/guard?project=kestrel&part=summary'], ['/api/guard?project=kestrel&part=sheet'],
     ['/api/code?project=kestrel&part=file&file=lib%2Fx.mjs'], ['/api/lanes'], ['/api/agents'], ['/api/home?project=kestrel'], ['/api/strip']];
   const out = [];
   try {   // the setup too: a throw in it still closes the dashboard (left open, it held the file to its 600 s cap)
@@ -122,7 +126,7 @@ test('no warmed Slop > Rules GET with rule history and a hand edit makes a sync 
   assert.equal(out.length, 0, out.join('\n'));
 });
 
-// guard-speed S1 (RM-b-82): warm GET /api/guard - the full view, the summary and each part - with the logs it reads (slop checks and
+// guard-speed S1 (RM-b-82): warm GET /api/guard - the header, the summary and each part (S2b: a part is required) - with the logs it reads (slop checks and
 // ratings, scope refusals) grown since the answer before, a slop meter and a finding an ended fixer run declined: 0 event-log reads (the
 // speed watch's count, the live budget's) and 0 sync fs calls. Live on 6 Dec: 1-2 log reads per answer (checks.jsonl, refusals.jsonl,
 // each read whole on every change), meter.json and the fixer's briefs read sync
@@ -147,7 +151,7 @@ test('no warmed Guard part reads an event log or makes a sync fs call while its 
     fs.writeFileSync(note, `## Findings\n- ${row.id}: skipped: the move is unsafe`);
     const run = record(S, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'audit', executor: 'claude', lane: 'fixall', stage: 'fixer', brief, notes: note } });
     record(S, { kind: 'run', ev: 'end', id: run.id, by: 'launcher', data: { exit: 0, outcome: 'done' } });
-    for (const [i, q] of ['', '&part=summary', '&part=fix', '&part=types', '&part=rules', '&part=age', '&part=sheet'].entries()) {
+    for (const [i, q] of ['&part=header', '&part=summary', '&part=fix', '&part=types', '&part=rules', '&part=age', '&part=sheet'].entries()) {
       const r = `/api/guard?project=kestrel${q}`;
       await fetch(f.url + r).then(x => x.text());   // warm
       grow(i + 1);
@@ -326,6 +330,62 @@ test('no warmed device claim, touch, revoke or notify test makes a sync fs write
       if (w.length || x.status >= 300) out.push(`${r} (${x.status}): ${w.reduce((a, [, v]) => a + v, 0)} sync writes\n    ` + w.map(([k, v]) => `${v}x ${k}`).join('\n    '));
     }
     assert.ok(JSON.parse(fs.readFileSync(file, 'utf8')).devices.every(d => d.id !== post[1] && d.last_seen !== '2026-01-01T00:00:00.000Z'), 'the counted revoke and both touches are on disk');
+  } finally { await f.done(); }
+  assert.equal(out.length, 0, out.join('\n'));
+});
+
+// dash-speed S8b2: the POSTs that ran git or the claims ref sync - Settings > Sync's home name (renameHome: the claims ref + the names
+// cache), a roadmap add and a link whose links name a branch (checkLinks asks the project's repo), and an adopt apply whose roadmap lines
+// carry a branch link (checkLinks, then buildTree for the ROADMAP view). kestrel's repo is a git repo on main with a branch census-x that its
+// ROADMAP.md names (a draft never links the default branch), so each link is real and each tap lands; the warm tap of each loads its modules first
+const tapCount = async (f, taps) => {
+  const out = [];
+  for (const [r, mk] of taps) {
+    const w0 = await f.post(r, await mk(true));   // warm
+    assert.ok(w0.status < 300, `${r} warm: ${w0.status} ${JSON.stringify(w0.data)}`);
+    const b = await mk(false), c = census();
+    let x; try { x = await f.post(r, b); } finally { c.undo(); }
+    const w = [...c.seen].filter(([k]) => WRITES.has(k.split(' ')[0]));
+    if (w.length || x.status >= 300) out.push(`${r} (${x.status}${x.status >= 300 ? ' ' + JSON.stringify(x.data) : ''}): ${w.reduce((a, [, v]) => a + v, 0)} sync writes\n    ` + w.map(([k, v]) => `${v}x ${k}`).join('\n    '));
+  }
+  return out;
+};
+test('no warmed sync name makes a sync fs write or a sync child process', async () => {
+  const remote = path.join(mkTmp('census-names-remote-'), 'remote.git').split(path.sep).join('/');
+  cp.execFileSync('git', ['init', '-q', '--bare', remote], { windowsHide: true });
+  const t = mkTmp('census-names-'), ledgerDir = path.join(t, 'ledger.git').split(path.sep).join('/');
+  const f = await fixture({ synced: true, dash: { machine: { home: t, ledger: { dir: ledgerDir, remote } } } });
+  let out;
+  try {
+    const cfg = ledgerConfig({ ledger: { dir: ledgerDir, state_root: path.dirname(f.pa.state), remote } }, { metaRoot: f.root });
+    for (const id of ['a', 'b']) assert.equal(registerHome(fedOf(cfg), { id, projects: ['kestrel'], now: Date.now() }).ok, true);
+    out = await tapCount(f, [['/api/sync/name', warm => ({ project: 'kestrel', home: 'b', name: warm ? 'Laptop' : 'Desk' })]]);
+  } finally { await f.done(); }
+  assert.equal(out.length, 0, out.join('\n'));
+});
+test('no warmed roadmap add / link with a branch link or adopt apply with linked lines makes a sync fs write or a sync child process', async () => {
+  // the first-task part picks a roadmap line: its lane needs a worktree path
+  const f = await fixture({ project: { lane_defaults: { worktree: '${state}/wt/${lane}', notes: '${state}/notes/${lane}/NOTES.md' } } });
+  let out;
+  try {
+    fs.writeFileSync(path.join(f.pa.root, 'ROADMAP.md'), '# Roadmap\n\n- [ ] census line a on census-x\n- [ ] census line b on census-x\n');
+    for (const a of [['init', '-q', '-b', 'main'], ['add', 'ROADMAP.md'], ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '-m', 'root'], ['branch', 'census-x']]) cp.execFileSync('git', ['-C', f.pa.root, ...a], { windowsHide: true });
+    const theme = (await f.post('/api/roadmap/add', { project: 'kestrel', title: 'census links', kind: 'theme' })).data.id;
+    const item = async t => (await f.post('/api/roadmap/add', { project: 'kestrel', title: t, kind: 'item', parent: theme })).data.id;
+    const ids = [await item('census link a'), await item('census link b')];
+    const rev = async id => { const t = (await f.get('/api/roadmap?project=kestrel')).data; const all = n => [n, ...(n.children || []).flatMap(all)]; return [...t.themes.flatMap(all), ...(t.unplaced || [])].find(n => n.id === id)?.rev; };
+    const adopt = async () => (await f.get('/api/adopt?project=kestrel')).data.proposal;
+    const decide = async x => assert.equal((await f.post('/api/adopt/decide', { project: 'kestrel', part: x.id, sha: x.sha, verdict: 'approve', ...(x.pick ? { pick: x.lines[0].id } : {}) })).status, 200, x.id);
+    assert.equal((await f.post('/api/adopt/draft', { project: 'kestrel', read: false })).status, 200);
+    const road = (await adopt()).parts.find(x => x.id === 'roadmap');
+    assert.ok(road?.lines.some(l => l.links.includes('branch:census-x')), `the draft's roadmap lines link a branch: ${JSON.stringify(road)}`);
+    out = await tapCount(f, [
+      ['/api/roadmap/add', warm => ({ project: 'kestrel', title: warm ? 'census branch' : 'census branch 2', kind: 'item', parent: theme, links: ['branch:main'] })],
+      ['/api/roadmap/link', async warm => { const id = ids[warm ? 0 : 1]; return { project: 'kestrel', id, rev: await rev(id), links: ['branch:main'] }; }],
+      // the warm apply has one other part approved; the counted one the rest, the roadmap's linked lines with them
+      ['/api/adopt/apply', async warm => { for (const x of (await adopt()).parts.filter(y => y.status === 'to review' && (warm ? y.id === 'rules' : true))) await decide(x); return { project: 'kestrel' }; }],
+    ]);
+    assert.ok(Object.values((await f.get('/api/roadmap?project=kestrel')).data.themes).some(t => JSON.stringify(t).includes('census line a on census-x')), 'the apply wrote the linked lines');
   } finally { await f.done(); }
   assert.equal(out.length, 0, out.join('\n'));
 });
