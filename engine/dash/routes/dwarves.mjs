@@ -1,0 +1,80 @@
+// The Dwarves page's routes (DWARVES S4, 3.1-3.2; a W9 module): GET /api/dwarves - the crew (machine-wide: crew.mjs's store) with
+// each dwarf's working / free, G, AVG and $ for 7 days, the box scores (runstats.mjs over every project's ended worker runs: one row per
+// dwarf and one per config, each + stat with its words and gate), the retired hall, and with &dwarf=<id> its dossier (the config of its
+// last run, the 4 numbers, Career: places and runs newest first, capped by &limit). The GET reads every project (a career spans them).
+// POST /api/dwarves/act { project, id, do: pin | unpin | retire | recall | reroll | pick | back, lane?, why?, pick? } and POST
+// /api/dwarves/undo { project, dec }: crew.mjs crewActAsync - the crew events and a DEC by the dashboard on that project's records.
+// server.mjs loads it with every module of the folder. It imports neither server.mjs nor another route module.
+import { crewState, crewActAsync, projectOf, CrewError, LOOK_LAYERS } from '../../lib/crew.mjs';
+import { readEventsAsync, crewFile } from '../../lib/records.mjs';
+import { runRows, groupStats, statWords, STATS } from '../../lib/runstats.mjs';
+import { refusals, refusalsFile } from '../../lib/scope.mjs';
+import { prime } from '../../lib/fsnap.mjs';
+import { SUB_CAP } from '../subviews.mjs';
+
+const WEEK = 7 * 86400e3, LOOK_WAYS = ['reroll', 'pick', 'back'];
+const sum = (xs, f) => xs.reduce((a, x) => a + f(x), 0);
+// a + stat as the page shows it: the index, its range and verdict, whether the gate lets it show, and its words (statWords: the CLI's)
+const slimStat = x => ({ index: x.index, range: x.range, verdict: x.verdict, shown: x.shown, runs: x.runs, ...(x.too_few ? { too_few: x.too_few } : {}), words: statWords(x) });
+const slimGroup = g => ({ group: g.group, G: g.G, avg: g.avg, rw: g.rw, q: g.q, crash: g.crash, stopped: g.stopped, lost: g.lost,
+  stats: Object.fromEntries(Object.entries(g.stats).map(([k, x]) => [k, slimStat(x)])) });
+
+export default cx => {
+  const { fail, pick, stAsync } = cx;
+  // every project's runs, questions, merged deliverables and refusals (runstats' src), the running dwarves and the lanes a pin can name
+  async function gather() {
+    const src = { runs: [], refusals: [], questions: [], merged: [] }, busy = {}, lanes = [];
+    for (const p of cx.projects) {
+      const [s] = await Promise.all([stAsync(p), prime({ files: [refusalsFile(p.state)] })]), pre = projectOf(p.state);
+      for (const i of Object.values(s.items)) {
+        if (i.kind === 'run') { src.runs.push({ ...i, project: p.name }); if (i.state === 'running' && i.data?.dwarf) busy[i.data.dwarf] = { run: i.id, project: p.name, lane: i.data.lane ?? null }; }
+        else if (i.kind === 'question') src.questions.push({ ...i, project: p.name });
+        else if (i.kind === 'deliverable' && i.data?.run && (i.history || []).some(h => h.ev === 'merged')) src.merged.push({ project: p.name, run: i.data.run });
+        else if (i.kind === 'lane' && i.state !== 'archived') lanes.push(`${pre}/${i.data?.name ?? i.id.replace(/^L:/, '')}`);
+      }
+      for (const r of refusals(p.state)) src.refusals.push({ ...r, project: p.name });
+    }
+    return { src, busy, lanes: lanes.sort() };
+  }
+  async function view(url) {
+    const p0 = pick(url, { all: true })[0], st = crewState(await readEventsAsync(crewFile(p0.state)));
+    const want = url.searchParams.get('dwarf'), lim = Number(url.searchParams.get('limit')), limit = Number.isInteger(lim) && lim > 0 ? lim : SUB_CAP;
+    if (want && !st.dwarves[want]) throw fail(404, `no dwarf ${want} in the crew`);
+    const { src, busy, lanes } = await gather(), rows = runRows(src), since = Date.now() - WEEK, all = Object.values(st.dwarves).sort((a, b) => a.order - b.order);
+    const mineOf = id => rows.filter(r => r.dwarf_id === id).sort((a, b) => String(b.at).localeCompare(String(a.at)));
+    const card = d => { const mine = mineOf(d.id);
+      return { id: d.id, name: d.name, state: d.state, look: d.look?.config ?? null, pins: d.pins, hired: d.hired, ...(d.retired ? { retired: d.retired, why: d.why } : {}),
+        busy: busy[d.id] ?? null, G: mine.length, avg: mine.length ? mine.filter(r => r.landed).length / mine.length : null, usd7: sum(mine.filter(r => Date.parse(r.at) >= since), r => r.usd ?? 0) }; };
+    // the dwarf rows by name (runstats groups by the name a run shows); a run before the crew joins the crew's runs but is no row
+    const ids = new Map(all.map(d => [d.name, d.id]));
+    const dwarfRows = groupStats(rows, 'dwarf').groups.filter(g => ids.has(g.group)).map(g => ({ ...slimGroup(g), id: ids.get(g.group) }));
+    const last = d => mineOf(d.id)[0] ?? null, active = all.filter(d => d.state === 'active');
+    const box = { labels: STATS.map(s => [s.key, s.label]), dwarves: dwarfRows, configs: groupStats(rows, 'config').groups.map(slimGroup),
+      one_config: new Set(active.map(last).filter(Boolean).map(r => r.config)).size === 1, runs: rows.length };
+    const dossier = want ? (() => { const d = st.dwarves[want], mine = mineOf(want), r0 = mine[0], own = dwarfRows.find(g => g.id === want) ?? null;
+      const places = new Map(); for (const r of mine) { const k = `${r.project}\u0000${r.lane}`; places.set(k, (places.get(k) || 0) + 1); }
+      const best = own ? Object.entries(own.stats).filter(([, x]) => x.shown).sort(([, a], [, b]) => b.runs - a.runs)[0] : null;
+      return { ...card(d), prev_look: !!d.prev_look, lanes, layers: LOOK_LAYERS, config: r0 ? { role: r0.role, model: r0.model, effort: r0.effort } : null,
+        numbers: { runs: mine.length, landed: mine.filter(r => r.landed).length, usd7: card(d).usd7, best: best ? { label: STATS.find(s => s.key === best[0]).label, index: Math.round(best[1].index), n: best[1].runs } : null },
+        career: { places: [...places].map(([k, n]) => { const [project, lane] = k.split('\u0000'); return { project, lane, n }; }).sort((a, b) => b.n - a.n),
+          rows: mine.slice(0, limit).map(r => ({ id: r.id, project: r.project, lane: r.lane, stage: r.stage, outcome: r.outcome, usd: r.usd, landed: r.landed, at: r.at })), n: mine.length },
+        box: own }; })() : null;
+    return { at: new Date().toISOString(), project: p0.name, limit, crew: active.map(card), retired: all.filter(d => d.state === 'retired').sort((a, b) => String(b.retired).localeCompare(String(a.retired))).map(card), box, dossier };
+  }
+  // an act through the crew store; its DEC on the asking project's records (cx.rec: the dashboard's writer)
+  const crewDo = (p, req) => crewActAsync(p.state, { ...req, by: 'dashboard' }, { rec: ev => cx.rec(p, ev) }).catch(e => { if (e instanceof CrewError) throw fail(409, e.message); throw e; });
+  async function act(data) {
+    const p = cx.projectOf(data), how = String(data.do ?? ''), look = LOOK_WAYS.includes(how);
+    const req = { act: look ? 'look' : how, id: String(data.id ?? ''), lane: data.lane ? String(data.lane) : undefined, why: data.why ? String(data.why).slice(0, 600) : undefined,
+      how: look ? { [how]: how === 'pick' ? String(data.pick ?? '') : true } : undefined };
+    if (req.act === 'pin' && !(await gather()).lanes.includes(req.lane)) throw fail(409, `no open lane ${JSON.stringify(req.lane ?? '')} in this machine's projects`);
+    return crewDo(p, req);
+  }
+  return {
+    routes: {
+      'GET /api/dwarves': Object.assign(({ url }) => view(url), { every: true }),   // the crew, the box scores, the retired, a dossier
+      'POST /api/dwarves/act': ({ data }) => act(data),
+      'POST /api/dwarves/undo': ({ data }) => crewDo(cx.projectOf(data), { undo: String(data.dec ?? '') }),
+    },
+  };
+};

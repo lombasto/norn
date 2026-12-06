@@ -9,7 +9,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { fold, readEvents, readEventsAsync, withLock, isoSec, homeOf, copyFile, crewFile } from './records.mjs';
+import { fold, readEvents, readEventsAsync, parseEvents, withLock, withLockAsync, isoSec, homeOf, copyFile, crewFile } from './records.mjs';
+import { wrote } from './livestate.mjs';
 
 export class CrewError extends Error {
   constructor(message, code = 2) { super(message); this.code = code; }
@@ -265,6 +266,91 @@ export function withCrew(state, fn, { now = () => new Date(), home, seen } = {})
       act: append,
     };
     return fn(ctx);
+  });
+}
+
+// ---------- the owner's acts (1.5): one plan for `norn crew` and the Dwarves page; each act is its crew events + one DEC (the dwarf in its
+// links, every event carrying the DEC's id), and Undo is the reverse events + a DEC that cites the first ----------
+export const CREW_ACTS = ['pin', 'unpin', 'retire', 'recall', 'look'];
+export const lookWords = l => (l ? `roll ${l.roll}: ${Object.values(l.config).join(' ')}` : 'none yet');
+/** the look act's next look from the dwarf's stored one (pure). how: { reroll } | { pick: '<layer>=<option>' } | { back } -> { roll, config, act, what } */
+export function nextLook(d, how = {}) {
+  const ways = ['reroll', 'pick', 'back'].filter(k => how[k] !== undefined && how[k] !== null && how[k] !== false);
+  if (ways.length !== 1) throw new CrewError('look takes one of --reroll | --pick <layer>=<option> | --back');
+  const cur = d.look;
+  if (!cur) throw new CrewError(`${d.name} has no look yet`);
+  if (ways[0] === 'back') { if (!d.prev_look) throw new CrewError(`${d.name} has no look before this one`); return { ...d.prev_look, act: 'back', what: `${d.name}'s look back to ${lookWords(d.prev_look)}` }; }
+  if (ways[0] === 'reroll') { const roll = cur.roll + 1; return { roll, config: rollLook(d.id, roll), act: 'reroll', what: `re-roll ${d.name}'s look (roll ${roll})` }; }
+  const [layer, option] = String(how.pick).split('=');
+  if (!LOOK_LAYERS[layer]) throw new CrewError(`--pick wants <layer>=<option>, a layer of ${Object.keys(LOOK_LAYERS).join(' | ')} (got ${JSON.stringify(how.pick)})`);
+  if (!LOOK_LAYERS[layer].includes(option)) throw new CrewError(`${layer} has ${LOOK_LAYERS[layer].join(' | ')} (got ${JSON.stringify(option ?? '')})`);
+  return { roll: cur.roll, config: { ...cur.config, [layer]: option }, act: 'pick', what: `${d.name}'s ${layer}: ${option}` };
+}
+/**
+ * The events of one act on dwarf `id` (pure): { id, evs: [[ev, data]], what, name }. o: { lane (pin), why (retire), how (look: nextLook's) }.
+ * Retire drops the pins in the same act; an unpin names the lanes it drops, so its Undo can pin them again.
+ */
+export function actPlan(st, id, act, o = {}) {
+  if (!CREW_ACTS.includes(act)) throw new CrewError(`unknown crew act ${JSON.stringify(act)} (${CREW_ACTS.join(' | ')})`);
+  const d = st.dwarves[id];
+  if (!d) throw new CrewError(`no dwarf ${JSON.stringify(id)} in the crew (norn crew list)`);
+  if (act === 'retire' && !String(o.why ?? '').trim()) throw new CrewError('retire needs --why');
+  const evs = [], look = act === 'look' ? nextLook(d, o.how) : null;
+  if (act === 'pin') evs.push(['pin', { lane: o.lane }]);
+  if (act === 'unpin' || (act === 'retire' && d.pins.length)) evs.push(['unpin', { lanes: d.pins }]);
+  if (act === 'retire') evs.push(['retire', { why: o.why }]);
+  if (act === 'recall') evs.push(['recall', {}]);
+  if (look) evs.push(['look', { roll: look.roll, config: look.config, prev: d.look, act: look.act }]);
+  const what = look?.what ?? { pin: `pin ${d.name} to ${o.lane}`, unpin: `unpin ${d.name} (${d.pins.join(', ') || 'no pins'})`,
+    retire: `retire ${d.name}${d.pins.length ? ` and drop the pins ${d.pins.join(', ')}` : ''}`, recall: `recall ${d.name}` }[act];
+  return { id, evs, what, name: d.name };
+}
+// the reverse of one act's event (Undo): a pin unpins its lane, an unpin pins the lanes it dropped, retire and recall swap, a look goes back
+const REVERSE = { pin: x => [['unpin', { lane: x.lane }]], unpin: x => (x.lane ? [x.lane] : x.lanes || []).map(lane => ['pin', { lane }]),
+  retire: () => [['recall', {}]], recall: (x, dec) => [['retire', { why: `undo of ${dec}` }]] };
+/** the Undo of the act recorded as DEC `dec` (pure): its events, reversed and in reverse order -> actPlan's shape + undo: dec */
+export function undoPlan(st, events, dec) {
+  const mine = events.filter(e => e.data?.dec === dec);
+  if (!mine.length) throw new CrewError(`${dec} is no crew act: nothing to undo`, 1);
+  const id = mine[0].id, d = st.dwarves[id], evs = [];
+  for (const e of [...mine].reverse()) {
+    if (e.ev !== 'look') { evs.push(...REVERSE[e.ev](e.data, dec)); continue; }
+    if (!e.data.prev) throw new CrewError(`${dec} gave ${d.name} a first look: there is none before it`, 1);
+    evs.push(['look', { roll: e.data.prev.roll, config: e.data.prev.config, prev: d.look, act: 'back' }]);
+  }
+  return { id, evs, what: `undo ${dec} (${evs.map(([ev, x]) => (x.lane ? `${ev} ${x.lane}` : ev)).join(', ')}) for ${d.name}`, name: d.name, undo: dec };
+}
+/** each event of a plan checked on the state the ones before it leave (an undo's recall comes before its pins); the envelopes, not written */
+export function stagePlan(events, plan, by, now = new Date()) {
+  const es = [...events], out = [];
+  let st = crewState(es), seq = es.reduce((m, e) => Math.max(m, e.seq), 0);
+  for (const [ev, data] of plan.evs) {
+    checkEvent(st, { ev, id: plan.id, data });
+    const env = { v: 1, seq: ++seq, at: isoSec(now), id: plan.id, kind: 'dwarf', ev, by, data };
+    es.push(env); out.push(env); st = crewState(es);
+  }
+  return out;
+}
+/** the DEC of a plan (the decision kind's create data): the dwarf in its links, an undo citing its act */
+export const planDecision = (plan, act, why) => ({ lane: 'crew', question: `crew: ${plan.undo ? 'undo' : act} ${plan.name}?`, choice: plan.what,
+  why: why || (plan.undo ? `undo of ${plan.undo}` : `crew ${act}`), links: [`dwarf:${plan.id}`, ...(plan.undo ? [`dec:${plan.undo}`] : [])] });
+/**
+ * One act (or the Undo of DEC req.undo) on fs.promises, for the dashboard: under the crew lock (the launch's own, withCrew's), the plan is
+ * checked, rec(decision) writes the DEC (the caller's records writer), then the events land with its id. The store is read plainly under
+ * the lock (the dashboard's state store may not have polled the last append yet) and marked written after (livestate wrote, as record()
+ * does). -> { dec, what, id }. req: { act, id, by, lane, why, how, undo }
+ */
+export async function crewActAsync(state, req, { rec, now = () => new Date() }) {
+  const dir = crewDir(state), file = crewFile(state);
+  await fs.promises.mkdir(dir, { recursive: true });
+  return withLockAsync(path.join(dir, 'crew.lock'), async () => {
+    const raw = await fs.promises.readFile(file, 'utf8').catch(e => { if (e.code === 'ENOENT') return ''; throw e; });
+    const events = parseEvents(file, raw), st = crewState(events);
+    const plan = req.undo ? undoPlan(st, events, req.undo) : actPlan(st, req.id, req.act, req);
+    const envs = stagePlan(events, plan, req.by, now());   // refused before anything is written
+    const dec = await rec({ kind: 'decision', ev: 'create', by: req.by, data: planDecision(plan, req.act, req.why) });
+    try { await fs.promises.appendFile(file, envs.map(e => JSON.stringify({ ...e, data: { ...e.data, dec: dec.id } }) + '\n').join('')); } finally { wrote(file); }
+    return { dec: dec.id, what: plan.what, id: plan.id };
   });
 }
 

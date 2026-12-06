@@ -22,10 +22,11 @@ import { tests, testsLoad } from './pages/tests.mjs';
 import { code, codeLoad } from './pages/code.mjs';
 import { inbox } from './pages/inbox.mjs';
 import { records, ledger } from './pages/ledger.mjs';
+import { dwarves, dwarvesLoad } from './pages/dwarves.mjs';
 // NORN-UI-NAV: every page, the bar's four first (shell.mjs BAR), then the More sheet's (shell.mjs MORE), then Settings (the header's
 // cog, shell.mjs COG). Label = id = URL (?tab=<id>)
 export const TABS = [['controller', 'Controller'], ['lanes', 'Lanes'], ['runs', 'Runs'], ['inbox', 'Inbox'],
-  ['spend', 'Spend'], ['slop', 'Slop'], ['tests', 'Tests'], ['code', 'Code'], ['context', 'Context'], ['records', 'Records'], ['ledger', 'Ledger'], ['docs', 'Docs'],
+  ['spend', 'Spend'], ['slop', 'Slop'], ['tests', 'Tests'], ['code', 'Code'], ['context', 'Context'], ['records', 'Records'], ['ledger', 'Ledger'], ['docs', 'Docs'], ['dwarves', 'Dwarves'],
   ['roadmap', 'Roadmap'], ['settings', 'Settings']];
 export const ONE_PROJECT = ['controller', 'records', 'docs', 'context', 'slop', 'ledger', 'settings', 'tests', 'code'];
 
@@ -122,6 +123,7 @@ export async function loadTab(tab, project, get, ctx = {}) {
   // dash-owner-1123: Tests (the summary, the open view's part and the open case) and Code (the summary, the open view's part and the open file)
   if (tab === 'tests') return testsLoad(project, get, ctx);
   if (tab === 'code') return codeLoad(project, get, ctx);
+  if (tab === 'dwarves') return dwarvesLoad(project, get, ctx);   // DWARVES S4: the crew (machine-wide) and, with ctx.dwarf, its dossier
   if (tab === 'slop') {   // META-TEND P6. META-UX-BUILD S2: the summary first, then the chosen sub-view's part. S5: Slop (was Guard); one open batch
     const sub = ctx.finding ? 'fix' : pickSub(GUARD_SUBS, ctx.sub), finding = ctx.finding || null;   // &finding=<id>: To fix, unfiltered, its batch open
     const d = { ...(await get(`/api/guard?${q}&part=summary`)), sub, kind: finding ? null : ctx.kind ?? null, ...(finding ? { finding } : {}), limit: ctx.limit || SUB_CAP, ...(sub === 'fix' && ctx.batch ? { batch: ctx.batch } : {}) };
@@ -143,7 +145,7 @@ export function renderTab(tab, d, ctx = {}) {
   const now = ctx.now ?? Date.now();
   if (tab === 'lanes') return panel(tab, stripCards(tab, ctx.strip) + lanesPage(d, { ...ctx, now }));
   if (tab === 'controller') return panel(tab, renderHome(d, { ...ctx, now }));
-  return panel(tab, ({ inbox, lanes: lanesPage, runs, roadmap, records, docs, context, ledger, settings, tests, code, slop: slopPage, spend })[tab](d, { ...ctx, now }));
+  return panel(tab, ({ inbox, lanes: lanesPage, runs, roadmap, records, docs, context, ledger, settings, tests, code, slop: slopPage, spend, dwarves })[tab](d, { ...ctx, now }));
 }
 
 // META-ADOPT A3 (SPEC sec. 5): the setup gaps of one project - each names what is missing in one line and offers the next action

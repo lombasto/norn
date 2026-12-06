@@ -19,7 +19,7 @@ test('drawer head: the dwarf, run id, lane, executor chip, state word, elapsed v
     elapsed_min: 75, budget_min: 240, ctx: 96000, ctx_limit: 110000, commit: { sha: 'bafe528', subject: 'feat(dash): <feed>', age_min: 3 }, marker: 'HANDOFF' };
   const html = renderFeedHead(h);
   clean(html, 'head');
-  assert.ok(html.includes('<b class="aname" data-dwarf="oin">Óin</b>'), 'the dwarf, by its display name');
+  assert.ok(html.includes('<a class="aname" href="?tab=dwarves&amp;dwarf=oin" data-dwarf="oin">Óin</a>'), 'the dwarf, by its display name');
   for (const s of ['RUN-7', 'gen', 'running', '1 h 15', '4 h 00', '96k', '110k', 'bafe528', 'feat(dash): &lt;feed&gt;', 'HANDOFF']) assert.ok(html.includes(s), s);
   assert.equal((html.match(/class="bar/g) || []).length, 2, 'two bars: time and context');
   const bare = renderFeedHead({ run: 'RUN-8', state: 'exited', outcome: 'done' });

@@ -164,9 +164,9 @@ test('Lanes and Runs show the dwarf who ran it, the unreviewed stopped run in it
     const lanes = (await f.get('/api/lanes?project=kestrel')).data.lanes;
     assert.deepEqual(lanes.find(l => l.name === 'render').dwarf, { id: 'vondrak-torchgrip', name: 'Vondrak Torchgrip' }, 'the name from the crew store');
     assert.ok(!lanes.some(l => 'run_name' in l), 'no run_name any more');
-    const oin = '<b class="aname" data-dwarf="vondrak-torchgrip">Vondrak Torchgrip</b>';
+    const oin = '<a class="aname" href="?tab=dwarves&amp;dwarf=vondrak-torchgrip" data-dwarf="vondrak-torchgrip">Vondrak Torchgrip</a>';
     for (const tab of ['runs', 'lanes']) assert.ok(renderTab(tab, await loadTab(tab, 'kestrel', get), { project: 'kestrel' }).includes(oin), tab);
-    assert.match(renderTab('lanes', await loadTab('lanes', 'kestrel', get), { project: 'kestrel' }), /<span class="fl-run t-stopped">[\s\S]{0,200}?<b>RUN-1<\/b> <b class="aname" data-dwarf="harvald-marblekeg">Harvald Marblekeg<\/b>/, 'lanes: the unreviewed stopped run');
+    assert.match(renderTab('lanes', await loadTab('lanes', 'kestrel', get), { project: 'kestrel' }), /<span class="fl-run t-stopped">[\s\S]{0,200}?<b>RUN-1<\/b> <a class="aname" href="\?tab=dwarves&amp;dwarf=harvald-marblekeg" data-dwarf="harvald-marblekeg">Harvald Marblekeg<\/a>/, 'lanes: the unreviewed stopped run');
     record(f.pa.state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'checkin', executor: 'claude', lane: 'seabed', name: 'tawny-falcon' } });
     const html = renderTab('lanes', await loadTab('lanes', 'kestrel', get), { project: 'kestrel' });
     assert.ok(html.includes('<span class="mute">check-in</span>'), 'no dwarf: the kind word');

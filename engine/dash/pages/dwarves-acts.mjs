@@ -1,0 +1,27 @@
+// The Dwarves page's handlers: data-act -> fn(el, c), dispatched by index.html's one registry (see pages/lanes-acts.mjs for c). A dwarf
+// name chip anywhere (cells.mjs dwarfName, an <a data-dwarf>) opens its dossier in the page (dwarfOpen: pushed, so Back returns). An act
+// posts to /api/dwarves/act; its result line (index.html act / doneShow) says what the server did and offers Undo, which posts the act's
+// DEC to /api/dwarves/undo - the inverse needs that id, known only from the answer, so the line's `by` is filled in from it.
+import { confirmAct } from '../confirm.mjs';
+
+/** open a dwarf's dossier (id), or the crew (null) */
+export const dwarfOpen = ({ S, tabUrl, render }, id) => { S.tab = 'dwarves'; S.dwarf = id; S.sub = null; S.subLimit = null; history.pushState(null, '', tabUrl()); render(); };
+// the project whose records take the act's DEC: the page's, or the one the crew answer named when the page shows every project
+const where = S => (S.project === 'all' ? S.last?.project : S.project);
+// the result line of an act that answered { dec, what }: its words, and Undo unless it was an undo itself
+const answered = (by, r, undo) => { if (by) { by.what = r.what; by.undo = undo ? null : { act: 'dwarf-undo', word: 'Undo', dec: r.dec }; } };
+export const acts = {
+  'dwarf-close': (b, c) => dwarfOpen(c, null),
+  'dwarf-act': (b, c) => {
+    const { S, $ } = c, d = b.dataset, by = S.by, body = { project: where(S), id: d.dwarf, do: d.do };
+    if (d.do === 'pin') body.lane = $('#dwarf-pin-lane')?.value;
+    if (d.do === 'pick') body.pick = $('#dwarf-pick-layer')?.value;
+    if (d.do === 'retire') {
+      body.why = $('#dwarf-why')?.value.trim();
+      if (!body.why) { c.err('Retire needs a why: write it in the box beside the button.'); return; }
+      if (!confirmAct({ does: `Retire ${d.name}: it takes no new runs (a running run finishes) and its pins go. Its look and career stay under Retired.`, undo: 'Undo on the result line, or Recall under Retired' })) return;
+    }
+    c.act(async () => answered(by, await c.post('/api/dwarves/act', body), false));
+  },
+  'dwarf-undo': (b, c) => { const by = c.S.by; c.act(async () => answered(by, await c.post('/api/dwarves/undo', { project: where(c.S), dec: b.dataset.dec }), true)); },
+};

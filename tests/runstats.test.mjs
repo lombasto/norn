@@ -24,7 +24,7 @@ test('rows: one per ended worker run with its facts; a check-in, a MERGE, a help
   const skipped = [run({ data: { kind: 'checkin' } }), run({ data: { stage: 'MERGE' } }), run({ data: { role: 'helper' } }), run({ state: 'running' }), run({ start: -100 })];
   const rows = runRows({ runs: [r, ...skipped], merged: [{ project: 'p', run: 'RUN-b-1' }] }, { since: T0 });
   assert.equal(rows.length, 1);
-  assert.deepEqual(rows[0], { id: 'RUN-b-1', project: 'p', lane: 'L', stage: 'S1', dwarf: 'Brokk Ironhand', role: 'implementer', config: 'opus/high', model: 'opus', effort: 'high',
+  assert.deepEqual(rows[0], { id: 'RUN-b-1', project: 'p', lane: 'L', stage: 'S1', dwarf: 'Brokk Ironhand', dwarf_id: 'D-1', at: at(10), role: 'implementer', config: 'opus/high', model: 'opus', effort: 'high',
     class: 'implementation', brief_stats: BS, attempt: 'resume', outcome: 'done', landed: true, tokens: 400, usd: 1.5, diff: { files: 2, added: 30, removed: 5 },
     slop: { block: 0, warn: 1, info: 2 }, refusals: null, reds: 0, redo_of: null, redo_by: [], questions: null, minutes: 30, ctx_peak: 150000 });
   assert.equal(runRows({ runs: [run({ state: 'killed' })] })[0].outcome, 'killed', 'a killed or lost run is ended, its state its outcome');
