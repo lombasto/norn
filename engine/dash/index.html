@@ -281,6 +281,10 @@ function settingsClose() {
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#setview').hidden && !e.defaultPrevented) settingsClose(); });
 async function render(force = false, why = []) {
   try {
+    // perf-decay D5: what the owner feels, the ms from a tab switch's click to `ready`. A direct render (no why: a click, Back) runs in the
+    // click's own task, so its start is the click; a stream's re-render, a repaint of the same tab, the first load and a hidden page are
+    // no switch the owner waits on, and send nothing
+    const t0 = !why.length && S.lastTab && (S.project ? S.tab : 'adopt') !== S.lastTab && !document.hidden ? performance.now() : null;
     if (threadOnly(why, S.tab) && $('#thread')) { await paintThread(); return; }   // META-HOME-POLISH R1: a chat line repaints the thread only
     const re = refetchFor(S.tab, why); if (!re.page) { if (re.strip) await header(); return; }   // NORN-UI-NAV: a pulse = the strip only
     if (!why.length) sched.drop();   // dash-latency: this direct render's fetches leave after the waiting pokes, so they cover them (one strip fetch)
@@ -314,6 +318,8 @@ async function render(force = false, why = []) {
     if (S.tab === 'settings') { S.setVersion = d.version; S.setCat = document.querySelector('.scat:not([hidden])')?.dataset.cat ?? S.setCat; $('#set-search').value = S.setQ; setFilter(); dirty(); }
     step('render:finish'); fxPaint(); proseFit(C); applyFilters(); ORC.place(); err(''); step('ready');
     document.body.dataset.ready = S.tab;   // the ready signal: this tab's data is fetched and painted (tests wait on it, not on a clock)
+    // P.post, not post(): a paint row changes no state, so it marks nothing stale and asks for no newer read (that would be a render)
+    if (t0 !== null && !document.hidden) P.post('/api/speed/paint', { tab: S.tab, ms: Math.round(performance.now() - t0) }).catch(() => {});   // a lost row is one sample less
   } catch (e) { err('Refresh failed: ' + e.message); document.body.dataset.ready = 'error'; }
 }
 // ---- typed drafts (owner bug 2026-11-19): every paint rebuilds #main, so what the owner typed into any keyed input or textarea of

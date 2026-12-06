@@ -6,6 +6,7 @@
 // (no test here judges the runner's real loop: dash-latency's stall rows do).
 // perf-decay D1 (RM-b-83): a stall counts only if the process used CPU over it (both clocks planted: tickClock, cpuClock), a stall names
 // the refresher step in flight, a breach clears after 24 h of judged windows under, and an open row says its value now and its worst.
+// perf-decay D5: a tab switch's click-to-paint is judged per tab (`paint <tab>`), posted outside the serial queue, kept in memory only.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -248,5 +249,38 @@ test('the Context flags are ONE Inbox information row per project (the worst in 
     assert.ok(Buffer.byteLength(JSON.stringify(rows)) < 1024, 'under 1 KB');
     const html = inbox({ items: rows }, { now: Date.now(), inboxShow: new Set(['questions', 'cards', 'resolved']) });
     assert.match(html, /id="inbox-context-kestrel"/); assert.match(html, /data-go="context">Open Context<\/button>/); assert.match(html, /<summary>the other 2<\/summary>/);
+  } finally { await f.done(); }
+});
+
+// perf-decay D5 row 2 (RM-b-83): what the owner feels is judged. A tab switch's click-to-paint (the page's POST /api/speed/paint) goes
+// into a ring per tab; `paint <tab>` opens when the window's p95 is over budgets.json paint.p95_ms with at least paint.min_n switches
+test('5 paints of 1.5 s on one tab open `paint lanes`; 5 of 0.5 s do not, nor 4 of 1.5 s', async () => {
+  let t = Date.parse('2026-12-01T10:00:00Z');
+  const sw = speedwatch({ file: null, evalMs: 0, clock: () => t }), quiet = { count: 0, p99: 0, max: 0, over: 0 };
+  try {
+    for (let i = 0; i < 5; i++) { sw.paint('lanes', 1500); sw.paint('inbox', 500); }
+    for (let i = 0; i < 4; i++) sw.paint('records', 1500);
+    const vs = sw.evaluate(quiet).filter(v => v.budget.startsWith('paint '));
+    assert.deepEqual(vs.map(v => [v.budget, v.value, v.limit, v.over]).sort(), [['paint inbox', 500, 1000, false], ['paint lanes', 1500, 1000, true], ['paint records', 1500, 1000, false]]);
+    assert.deepEqual(sw.breaches().map(b => [b.budget, b.value, b.limit, b.unit]), [['paint lanes', 1500, 1000, 'ms']]);
+    assert.deepEqual(sw.strip().worst.budget, 'paint lanes', 'the strip word names it');
+    assert.deepEqual(sw.view().paint.map(p => [p.tab, p.n, p.p95_ms]).sort(), [['inbox', 5, 500], ['lanes', 5, 1500], ['records', 4, 1500]], 'GET /api/speed lists the p95 of each tab opened');
+  } finally { await sw.stop(); }
+});
+
+// row 3: the POST runs outside the serial write queue (a paint waits on no write) and keeps its row in memory only; a breach it opens is
+// the one append, at the evaluation, as every budget's
+test('POST /api/speed/paint is free, writes no file per paint, and refuses a row that is no tab switch', async () => {
+  const f = await fixture({ dash: { speedEvalMs: 0 } }), local = path.join(f.root, 'local'), files = () => (fs.existsSync(local) ? fs.readdirSync(local).sort() : []);
+  try {
+    const mod = (await import('../engine/dash/routes/speed.mjs')).default({ o: {}, fail: (s, m) => Object.assign(new Error(m), { status: s }) });
+    assert.equal(mod.routes['POST /api/speed/paint'].free, true, 'outside the serial queue');
+    const before = files(), size = fs.existsSync(path.join(local, 'dash-speed.jsonl')) ? fs.statSync(path.join(local, 'dash-speed.jsonl')).size : 0;
+    for (let i = 0; i < 5; i++) assert.equal((await f.post('/api/speed/paint', { tab: 'lanes', ms: 1500 })).status, 200);
+    await f.app.speed.flushed();
+    assert.deepEqual(files(), before, 'no file per paint');
+    assert.equal(fs.existsSync(path.join(local, 'dash-speed.jsonl')) ? fs.statSync(path.join(local, 'dash-speed.jsonl')).size : 0, size, 'no breach row per paint');
+    for (const bad of [{ tab: 'Lanes!', ms: 5 }, { tab: 'x'.repeat(40), ms: 5 }, { tab: 'lanes', ms: -1 }, { tab: 'lanes', ms: 'slow' }, { tab: 'lanes' }]) assert.equal((await f.post('/api/speed/paint', bad)).status, 400, JSON.stringify(bad));
+    assert.deepEqual((await f.get('/api/speed')).data.paint, [{ tab: 'lanes', n: 5, p95_ms: 1500 }]);
   } finally { await f.done(); }
 });

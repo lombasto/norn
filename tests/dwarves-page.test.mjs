@@ -2,7 +2,8 @@
 // under the gate, a field a run lacks "not recorded"), the Retired hall, and the dossier (&dwarf=<id>: the identity card with the figure,
 // 4 summary numbers, three views - Career, Box score, Memory (S5: lessons with where / from / by / at, pending ones with Accept / Reject,
 // the history counts, Reset / Restore) - the acts Pin / Look / Fork / Retire / Recall and the lesson rulings, each a crew event + a DEC,
-// Undo the reverse + a DEC citing the first). Every dwarf name chip links to its dossier; the route is a W9 module whose GET reads every project and is in the census.
+// Undo the reverse + a DEC citing the first; S5b: Edit of a pending or loaded lesson's text / where / fault kind, and a lesson tied to a fault
+// kind says "since this lesson: <n> repeats in <m> runs"). Every dwarf name chip links to its dossier; the route is a W9 module whose GET reads every project and is in the census.
 // The pure renders on made-up answers; the route and the acts on the shared dash fixture (temp state); the 390 px row in a browser (CI).
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -42,8 +43,9 @@ const dossier = (o = {}) => ({ ...card('brakdun', 'Brakdun Stonebeard', { busy: 
   box: grow('Brakdun Stonebeard', { id: 'brakdun' }), of: null, memory: memory(), ...o });
 function memory(o = {}) {
   const l = (n, state, x = {}) => ({ n, ref: `brakdun#${n}`, text: `lesson ${n}: run one test file with norn tests run`, where: 'lane:norn/capacity-ux', from: `RUN-${200 + n}`, of: null, by: state === 'pending' ? null : 'checkin', at: state === 'pending' ? null : '2026-12-02T10:00:00Z', state, why: null, doc: null, ...x });
-  return { lessons: [l(1, 'accepted'), l(2, 'promoted', { doc: 'docs/TESTING.md' }), l(3, 'pending', { text: 'a-very-long-unbroken-lesson-text-'.repeat(5) }), l(4, 'archived', { of: 'Oddal Ironfist' })],
-    counts: { accepted: 14, rejected: 3, docs: 2, archived: 1, pending: 1 }, loaded: 2, cap: 12, snapshot: { at: '2026-12-01T00:00:00Z', n: 5 }, ...o };
+  return { lessons: [l(1, 'accepted', { fault: 'scope', since: { fault: 'scope', repeats: 0, runs: 9 } }), l(2, 'promoted', { doc: 'docs/TESTING.md' }), l(3, 'pending', { text: 'a-very-long-unbroken-lesson-text-'.repeat(5) }), l(4, 'archived', { of: 'Oddal Ironfist' })],
+    counts: { accepted: 14, rejected: 3, docs: 2, archived: 1, pending: 1 }, loaded: 2, cap: 12, snapshot: { at: '2026-12-01T00:00:00Z', n: 5 },
+    faults: { scope: 'scope refusal', red: 'red test after landing', slop: 'slop finding', question: 'question to the owner' }, ...o };
 }
 
 test('placement: Dwarves is the fourth History page (after Records, Ledger, Docs); one name for its label, id and URL; its refetch keys', () => {
@@ -143,6 +145,25 @@ test('the dossier\'s Memory: lessons with where / from / by / at; pending ones h
   assert.match(html, /apprentice of <a class="aname" href="\?tab=dwarves&amp;dwarf=oddal"/);
   const empty = dwarves({ ...answer({ dossier: dossier({ memory: memory({ lessons: [], loaded: 0, snapshot: null, counts: { accepted: 0, rejected: 0, docs: 0, archived: 0, pending: 0 } }) }) }), sub: 'memory' });
   assert.match(empty, /no lesson yet/); assert.doesNotMatch(empty, /data-do="reset"/); assert.doesNotMatch(empty, /data-do="restore"/);
+});
+
+test('S5b the Memory view: Edit on a pending or loaded lesson (text, where, fault kind; Save); a lesson tied to a fault kind says "since this lesson: n repeats in m runs"', () => {
+  const html = dwarves({ ...answer({ dossier: dossier() }), sub: 'memory' }), rows = html.slice(html.indexOf('id="dw-memory"')).match(/<li class="dwlesson[^]*?<\/li>/g);
+  const of = st => rows.find(r => r.includes(`data-state="${st}"`));
+  for (const st of ['pending', 'accepted', 'promoted']) {
+    const r = of(st), n = r.match(/data-n="(\d+)"/)[1];
+    assert.match(r, /<details class="dwedit"><summary>Edit<\/summary>/, `${st}: Edit`);
+    assert.match(r, new RegExp(`<input type="text" id="dwarf-edit-text-${n}"[^>]*maxlength="200" value="[^"]+"`)); assert.match(r, new RegExp(`id="dwarf-edit-where-${n}"[^>]*value="lane:norn/capacity-ux"`));
+    assert.match(r, new RegExp(`<select id="dwarf-edit-fault-${n}"[^>]*><option value="">no fault kind</option><option value="scope"`));
+    assert.match(r, new RegExp(`data-do="edit" data-dwarf="brakdun"[^>]*data-n="${n}">Save`));
+  }
+  assert.doesNotMatch(of('archived'), /dwedit/, 'an archived lesson is restored, not edited');
+  const acc = of('accepted');
+  assert.match(acc, /<option value="scope" selected>/, 'its fault kind picked'); assert.match(acc, /fault<\/span> scope refusal/);
+  assert.match(acc, /<span class="dwsince">since this lesson: 0 repeats in 9 runs<\/span>/);
+  assert.doesNotMatch(of('promoted'), /since this lesson/, 'no fault kind: no line');
+  const ret = dwarves({ ...answer({ dossier: dossier({ state: 'retired', retired: '2026-12-01T00:00:00Z' }) }), sub: 'memory' });
+  assert.doesNotMatch(ret, /dwedit/, 'a retired dwarf\'s memory is read-only');
 });
 
 test('the dossier\'s Career is capped by SUB_CAP with "show more"', () => {
@@ -260,6 +281,15 @@ test('the Memory acts: Accept / Reject / To the docs on a lesson, Reset / Restor
     assert.ok(kid?.look, 'the apprentice has its own look'); assert.deepEqual(kid.memory.lessons.map(l => [l.text, l.of]), [['lesson 1', 'Harvald Marblekeg']]);
     assert.ok(loadState(S).items[fork.data.dec].data.links.includes(`dwarf:${kid.id}`), 'the DEC links the apprentice');
     assert.equal((await f.post('/api/dwarves/undo', { project: 'kestrel', dec: fork.data.dec })).status, 200); assert.equal(all()[kid.id].state, 'retired');
+    // S5b Edit: the text / where / fault kind of a loaded lesson, a DEC with Undo; the dossier's lesson carries its fault kind and its since line
+    const ed = await act({ do: 'edit', n: 1, text: 'lesson 1, sharper', where: 'project:kestrel', fault: 'scope' });
+    assert.equal(ed.status, 200, JSON.stringify(ed.data)); assert.match(ed.data.what, /^edit Harvald Marblekeg's lesson/);
+    assert.deepEqual([ls(1).text, ls(1).where, ls(1).fault, ls(1).state], ['lesson 1, sharper', 'project:kestrel', 'scope', 'accepted']);
+    assert.equal(loadState(S).items[ed.data.dec].kind, 'decision');
+    const d2 = (await f.get(`/api/dwarves?project=kestrel&dwarf=${ID}`)).data.dossier, l1 = d2.memory.lessons.find(l => l.n === 1);
+    assert.equal(l1.fault, 'scope'); assert.equal(d2.memory.faults.scope, 'scope refusal', 'the fault kinds and their words (lessons.mjs FAULT_KINDS)'); assert.deepEqual(Object.keys(l1.since ?? {}).sort(), ['fault', 'repeats', 'runs'], 'a lesson tied to a fault kind has its since line');
+    assert.equal((await act({ do: 'edit', n: 1, text: 'lesson 1, sharper', where: 'project:kestrel', fault: 'scope' })).status, 409, 'nothing to change');
+    assert.equal((await f.post('/api/dwarves/undo', { project: 'kestrel', dec: ed.data.dec })).status, 200); assert.deepEqual([ls(1).text, ls(1).where, ls(1).fault], ['lesson 1', 'any', null], 'Undo: the old lesson');
     assert.equal((await act({ do: 'constructor', n: 1 })).status, 409);
   } finally { await f.done(); }
 });
@@ -286,5 +316,9 @@ test('the browser: the Crew page and a dossier at 390 px - nothing scrolls sidew
     await pg.go(`${f.url}/?project=kestrel&tab=dwarves&dwarf=harvald-marblekeg&sub=memory`);
     await pg.until(`!!document.querySelector('#dw-memory .dwpending')`, 60000);
     assert.equal(await pg.ev('document.documentElement.scrollWidth'), 390, 'Memory: no sideways scroll at 390 px');
+    // S5b: the lesson's Edit open (its text, where and fault kind boxes and Save) still fits
+    await pg.ev(`document.querySelector('#dw-memory .dwedit').open = true`);
+    await pg.until(`!!document.querySelector('#dw-memory .dwedit[open] select')`, 10000);
+    assert.equal(await pg.ev('document.documentElement.scrollWidth'), 390, 'Memory with Edit open: no sideways scroll at 390 px');
   } finally { await pg.close(); await f.done(); }
 });
