@@ -174,7 +174,7 @@ test('/api/strip: counts from the run records, never the run tree; a /api/lanes 
     assert.deepEqual(lanes.filter(l => l.st.group === 'needs').map(l => l.name).sort(), ['gen', 'render'], 'gen parks on the open Q-1, render has the new question; seabed\'s is answered');
     assert.ok(!items.some(i => i.id === q3.id && isNeed(i)), 'answered: not a need');
     // the strip never builds the run tree: its builder names neither agents() nor overview(), and it answers with the transcripts gone
-    const src = fs.readFileSync(path.join(ENGINE, 'dash', 'server.mjs'), 'utf8'), body = src.slice(src.indexOf('async function statusStrip('), src.indexOf('// end statusStrip'));
+    const src = fs.readFileSync(path.join(ENGINE, 'dash', 'routes', 'shell.mjs'), 'utf8'), body = src.slice(src.indexOf('async function statusStrip('), src.indexOf('// end statusStrip'));
     assert.ok(body.length > 50 && !/\bagents\(|\boverview\(/.test(body), 'statusStrip reads records, not the tree');
     fs.rmSync(path.join(f.root, 'claude-projects'), { recursive: true, force: true });
     assert.equal((await f.get('/api/strip?project=kestrel')).status, 200);
