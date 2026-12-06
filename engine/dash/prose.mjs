@@ -8,18 +8,22 @@
 //     break is kept. ctx (every key optional):
 //       project   the project the text belongs to (chips carry it: data-project)
 //       lanes     [lane name]: bare known lane names become lane chips (a plain-word name only right after "lane")
-//       repo      'owner/name' on GitHub: PR #n and commit shas link there
+//       homes     [home name]: "b/ci-fix" (a known home / a known lane) is that home's lane chip; "home b" an agent mark
+//       repo      'owner/name' on GitHub: PR #n, commit shas and CI-n (an Actions run) link there
 //       docs      { <path as written>: <Docs file key> } (the server resolves pathsIn): such a path opens in the Docs reader
 //       sanitize  html -> html (the browser's DOMPurify), run last
 //       clamp     true: long text shows a 3-line preview + "more" on the phone; key = a stable id so "more" survives a re-render
 //       inline    true: one <span class="prose pinline"> for text inside a line (a reason after a chip, in a <p> or <li>): inline
 //                 markdown only (no lists or paragraphs; a line break is a <br>), never clamped
-//   pathsIn(text) -> [path as written]: the file paths renderProse shows as path chips (what the server resolves into ctx.docs)
-// What it marks, never inside code, links or paths: RUN- Q- DEC- DIR- DLV- RM- WVR- MAIL- ids and L:lane as chips (data-rid /
-// data-dlv: the page opens each where it lives); PR #n; a commit sha next to a git word or alone in backticks; file paths (absolute
-// Windows / POSIX, relative with a separator and an extension, a bare name with a known extension): the tail shown, the full path in
-// the title and a copy button; measurements (a number with a unit), "a -> b" pairs, ranges "0.6-1.9 s", and >= <= != ~ x as
-// ≥ ≤ ≠ ≈ ×; $...$ formulas monospace (no TeX engine).
+//   pathsIn(text) -> [path as written, its :line cut off]: the file paths renderProse shows as path chips (what the server resolves into ctx.docs)
+// What it marks, never inside code, links or paths: RUN- Q- DEC- DIR- DLV- RM- WVR- MAIL- GRD- ids, L:lane and L:home/lane as chips
+// (data-rid / data-dlv: the page opens each where it lives; WVR / MAIL / GRD are titled with their command), "Q-b-1..5" / "GRD-b-1/2" as
+// two chips, CI-n; DONE STOPPED HANDOFF KILLED LOST right after a run chip as its outcome chip; role:x@home and "home b" as a quiet mark
+// that opens nothing (DEC-b-346); PR #n; a commit sha next to a git word (main, head, red too) or alone in backticks; file paths
+// (absolute Windows / POSIX, relative with a separator and an extension, a bare name with a known extension), a :line or :from-to kept
+// in the chip as data-line: the tail shown, the full path in the title and a copy button; measurements (a number with a unit), "a -> b"
+// pairs, ranges "0.6-1.9 s", "4 > 3" as one comparison, n^2 as a superscript, >= <= != ~ x as ≥ ≤ ≠ ≈ ×, !== === as written in
+// monospace; $...$ formulas monospace with the same symbols and powers (no TeX engine: the records hold no TeX, readable-text PLAN).
 import { Marked } from './vendor/marked.esm.js';
 import { safeRenderer, esc } from './docs.mjs';
 import { NID } from '../lib/nid.mjs';   // the browser gets it at /lib/nid.mjs (server.mjs)
@@ -36,23 +40,25 @@ const STRIP_PH = /[\uE000-\uF8FF]/g;   // the whole private-use range: no text c
 // ---- file paths
 const SEG = String.raw`(?:[^\s\\/:*?"<>|()\[\]{}'\x60,;\uE000\uE001]|(?<=-)>)+`;   // "->" may sit inside a POSIX / relative name
 const BARE_EXT = 'md|mjs|cjs|js|ts|tsx|jsx|json|jsonl|py|ipynb|txt|html|css|yml|yaml|toml|sh|ps1|cs|log|csv|xml|pdf|png|svg|ini|cfg';
+const LINE = String.raw`(?::\d+(?:-\d+)?)?`;   // ui.mjs:40, ui.mjs:40-44: the line rides in the chip (data-line), not in the path
 const PATH_SRC = [
-  String.raw`(?<![\w.\\/-])[A-Za-z]:[\\/](?:${SEG}[\\/])*(?:${SEG}[\\/]?)?`,                        // C:\x\y.md, C:/x/y/
-  String.raw`(?<![\w.:\\/~-])(?:~\/|\/(?=${SEG}\/))(?:${SEG}\/)*${SEG}\/?`,                          // /a/b, ~/x (a lone /x is not a path)
-  String.raw`(?<![\w.:\\/@-])(?:\.{1,2}[\\/])?(?:${SEG}[\\/])+${SEG}\.[A-Za-z0-9]{1,8}(?![\w\\/])`,  // engine/dash/ui.mjs, .\x\y.ps1
-  String.raw`(?<![\w.:\\/@-])[A-Za-z_][\w.-]*\.(?:${BARE_EXT})(?![\w\\/-])`,                         // CHECKIN.md
+  String.raw`(?<![\w.\\/-])[A-Za-z]:[\\/](?:${SEG}[\\/])*(?:${SEG}[\\/]?)?${LINE}`,                        // C:\x\y.md, C:/x/y/
+  String.raw`(?<![\w.:\\/~-])(?:~\/|\/(?=${SEG}\/))(?:${SEG}\/)*${SEG}\/?${LINE}`,                          // /a/b, ~/x (a lone /x is not a path)
+  String.raw`(?<![\w.:\\/@-])(?:\.{1,2}[\\/])?(?:${SEG}[\\/])+${SEG}\.[A-Za-z0-9]{1,8}(?![\w\\/])${LINE}`,  // engine/dash/ui.mjs, .\x\y.ps1
+  String.raw`(?<![\w.:\\/@-])[A-Za-z_][\w.-]*\.(?:${BARE_EXT})(?![\w\\/-]|\.\d)${LINE}`,                    // CHECKIN.md; not the rule id K21.js.0
 ].join('|');
 const pathRe = () => new RegExp(PATH_SRC, 'g');
 const WHOLE_PATH = new RegExp(`^(?:${PATH_SRC})$`);
 const SHA_ONLY = /^(?=[0-9a-f]*[a-f])(?=[0-9a-f]*\d)[0-9a-f]{7,40}$/;
 const trimTail = p => { const m = p.match(/[.:]+$/); return m ? [p.slice(0, -m[0].length), m[0]] : [p, '']; };
+const splitLine = p => { const m = p.match(/:(\d+(?:-\d+)?)$/); return m ? [p.slice(0, m.index), m[1]] : [p, null]; };   // [path, line]
 
 /** the file paths renderProse shows as path chips, as written (outside fenced code; a code span counts when it is one whole path) */
 export function pathsIn(text) {
   const out = new Set();
   walk(clean(text), {
-    code: inner => { const t = inner.trim(); if (WHOLE_PATH.test(t)) out.add(t); },
-    text: s => { for (const m of s.matchAll(pathRe())) { const [p] = trimTail(m[0]); if (p) out.add(p); } },
+    code: inner => { const t = inner.trim(); if (WHOLE_PATH.test(t)) out.add(splitLine(t)[0]); },
+    text: s => { for (const m of s.matchAll(pathRe())) { const [p] = trimTail(m[0]); if (p) out.add(splitLine(p)[0]); } },
   });
   return [...out];
 }
@@ -93,12 +99,13 @@ function spans(s, cb) {
 // ---- chips
 const RID_PAGE = new Set(['RUN', 'Q', 'DEC', 'DIR', 'RM', 'L']);   // the page opens these where they live (index.html data-rid)
 const pj = ctx => ctx.project ? ` data-project="${esc(ctx.project)}"` : '';
-function idChip(id, ctx, label = id) {
+function idChip(id, ctx, label = id, title = null) {
   const k = id.split(/[-:]/)[0], cls = `rid r-${k.toLowerCase()}`;
-  if (RID_PAGE.has(k)) return `<a class="${cls}" href="#" data-rid="${esc(id)}"${pj(ctx)}>${esc(label)}</a>`;
+  if (RID_PAGE.has(k)) return `<a class="${cls}" href="#" data-rid="${esc(id)}"${pj(ctx)}${title ? ` title="${esc(title)}"` : ''}>${esc(label)}</a>`;
   if (k === 'DLV') return `<a class="${cls}" href="#" data-dlv="${esc(id)}"${pj(ctx)}>${esc(label)}</a>`;
-  return `<span class="${cls}" title="${esc(`norn rec show ${id}`)}">${esc(label)}</span>`;   // WVR / MAIL: no page lists them yet
+  return `<span class="${cls}" title="${esc(`norn rec show ${id}`)}">${esc(label)}</span>`;   // WVR / MAIL / GRD: no page opens them yet (S2: GRD)
 }
+const OUTCOME = 'DONE|STOPPED|HANDOFF|KILLED|LOST';   // a run's outcome words: the chip classes of base.css (.chip.done ...)
 const gh = (ctx, tail) => /^[\w.-]+\/[\w.-]+$/.test(ctx.repo || '') ? `https://github.com/${ctx.repo}/${tail}` : null;
 const ext = (href, cls, label, title) => `<a class="${cls}" href="${esc(href)}" target="_blank" rel="noopener noreferrer"${title ? ` title="${esc(title)}"` : ''}>${esc(label)}</a>`;
 function prChip(n, label, ctx) { const u = gh(ctx, `pull/${n}`); return u ? ext(u, 'rid r-pr', label, null) : `<span class="rid r-pr">${esc(label)}</span>`; }
@@ -109,59 +116,109 @@ export function shortPath(p) {
   return parts.length <= 2 ? String(p) : `…/${parts.slice(-2).join('/')}`;
 }
 function pathChip(p, ctx) {
-  const key = ctx.docs?.[p], short = shortPath(p);
+  const [file, line] = splitLine(p), key = ctx.docs?.[file], short = shortPath(file) + (line ? `:${line}` : '');
   const label = key ? `<button type="button" class="pp lnk" data-act="open-doc" data-doc="${esc(key)}"${pj(ctx)} title="${esc(`${p} - open in Docs`)}">${esc(short)}</button>`
     : `<code class="pp" title="${esc(p)}">${esc(short)}</code>`;
-  return `<span class="ppath">${label}<button type="button" class="pcopy" data-act="copy-path" data-copy="${esc(p)}" title="Copy the full path" aria-label="Copy the full path ${esc(p)}">⧉</button></span>`;
+  return `<span class="ppath"${line ? ` data-line="${line}"` : ''}>${label}<button type="button" class="pcopy" data-act="copy-path" data-copy="${esc(p)}" title="Copy the full path" aria-label="Copy the full path ${esc(p)}">⧉</button></span>`;
 }
 
 // ---- measurements and math symbols (on plain text; the result is HTML)
 const UNIT = String.raw`(?:%\/h|%|ms|secs?|seconds?|s|mins?|minutes?|hrs?|hours?|h|days?|d|[kKMG]?B|k tokens|M tokens|tokens|tok|k|M)`;
-const NUM = String.raw`\d[\d,]*(?:\.\d+)?`;
+const NUM = String.raw`(?:\d{1,3}(?:,\d{3})+(?!\d)|\d+)(?:\.\d+)?`;   // a comma only as a thousands mark: "31->0, next" ends at the 0
 const PRE = String.raw`(?:>=|<=|!=|[<>≤≥≠~≈])\s?`;
-const VAL = String.raw`(?:${PRE})?\$?${NUM}(?:\s?${UNIT}(?![\w%])|[x×](?!\w))?`;   // 3x = three times (attached; "2 x 3" is the operator)
+const CN = String.raw`\$?${NUM}(?:\s?${UNIT}(?![\w%]))?`;   // a side of a comparison: "27x >=1 s" counts stalls, it compares nothing
+const CV = String.raw`\$?${NUM}(?:\s?${UNIT}(?![\w%])|[x×](?!\w))?`;   // 3x = three times (attached; "2 x 3" is the operator)
+const VAL = String.raw`(?:${PRE})?${CV}`;
+const CMP = String.raw`!==|===|>=|<=|!=|[<>≤≥≠]`;
 const SYM = { '>=': '≥', '<=': '≤', '!=': '≠', '~': '≈' };
 const sym = s => s.replace(/>=|<=|!=|~/g, m => SYM[m]).replace(/(\d)\s?x$/, '$1×');
-const val = (s, cls = 'pv') => `<span class="${cls}">${esc(sym(s.trim()).replace(/(\d)\s(?=[A-Za-z%$])/, '$1\u00a0'))}</span>`;
-const GIT_WORD = String.raw`commits?|sha|merged?|merge commit|cherry-picked|reverted|reverts?|landed|pushed|rebased|HEAD|git`;
-const IDS = NID('(?:RUN|Q|DEC|DIR|DLV|RM|WVR|MAIL)');   // RUN-b-1703 too: a home's ids
-const laneRes = (lanes = []) => {
-  const q = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), named = [...new Set(lanes.filter(l => /^[A-Za-z0-9][\w.-]*$/.test(String(l))))].sort((a, b) => b.length - a.length);
-  const odd = named.filter(l => /[-_.\d]/.test(l)), plain = named.filter(l => !/[-_.\d]/.test(l));
-  return { odd: odd.length ? `(?<![\\w.:/\\\\-])(?:${odd.map(q).join('|')})(?![\\w-]|\\.\\w)` : null, plain: plain.length ? `(?<=\\blanes? )(?:${plain.map(q).join('|')})\\b` : null };
+const val = (s, cls = 'pv') => `<span class="${cls}">${esc(sym(s.trim()).replace(/(\d)\s(?=[A-Za-z%$])/, '$1 '))}</span>`;
+// a strict (in)equality is code, kept as written in monospace (no "≠=", F1); the others typeset
+const opHtml = o => o.length === 3 ? `<span class="pop pmono">${o}</span>` : `<span class="pop">${esc(SYM[o] ?? o)}</span>`;
+const POW = String.raw`(?<![\w^.])(?:[A-Za-z]|\d+)\^(?:\d{1,3}|[A-Za-z])(?![\w^])`;   // n^2, 2^10; a single letter or a number as the base
+const powHtml = s => { const [b, e] = s.split('^'); return `${esc(b)}<sup>${esc(e)}</sup>`; };
+// inside $...$: the same symbols and powers as plain text within the monospace (no spans in a formula)
+const mathHtml = f => f.split(new RegExp(`(!==|===|>=|<=|!=|${POW})`)).map((s, i) => i % 2 ? (s.includes('^') ? powHtml(s) : esc(SYM[s] ?? s)) : esc(s)).join('');
+const GIT_WORD = String.raw`commits?|sha|merged?|merge commit|cherry-picked|reverted|reverts?|landed|pushed|rebased|HEAD|head|tip|main|red|at|git`;
+const IDS = NID('(?:RUN|Q|DEC|DIR|DLV|RM|WVR|MAIL|GRD)');   // RUN-b-1703 too: a home's ids
+const laneRes = (lanes = [], homes = []) => {
+  const q = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), named = [...new Set(lanes.filter(l => /^[A-Za-z0-9][\w.-]*$/.test(String(l))))].sort((a, b) => b.length - a.length), hs = homes.filter(h => /^[a-z][a-z0-9]{0,15}$/.test(String(h)));
+  const odd = named.filter(l => /[-_.\d]/.test(l)), plain = named.filter(l => !/[-_.\d]/.test(l)), hq = hs.map(q).join('|');
+  return { odd: odd.length ? `(?<![\\w.:/\\\\-])(?:${odd.map(q).join('|')})(?![\\w-]|\\.\\w)` : null, plain: plain.length ? `(?<=\\blanes? )(?:${plain.map(q).join('|')})\\b` : null,
+    home: hs.length && named.length ? `(?<![\\w.:/\\\\-])(?<hh>${hq})\\/(?<hn>[A-Za-z0-9][\\w.-]*[A-Za-z0-9])(?![\\w/\\\\-]|\\.\\w)` : null,   // b/ci-fix: home b's lane ci-fix, when ci-fix is known (re.lanes:
+    // the lane names listed a second time made the grammar too big to run fast)
+    who: hs.length ? `\\b[Hh]ome (?<wh2>${hq})\\b(?![-/])` : null };
 };
-// one pass, leftmost match wins: ids, L:lane, PR #n, git word + sha, before -> after, range, value, a bare known lane, x between numbers,
-// comparison operators, a word arrow
+// one pass, leftmost match wins: ids (with a range, or a run's outcome after it), CI-n, L:lane, PR #n, git word + sha, before -> after, a
+// comparison, range, a power, value, a home's lane, a bare known lane, an agent, x between numbers, operators, a word arrow
+// built once per set of lanes and homes: a page renders hundreds of texts with the same keys, and compiling the grammar cost more
+// than matching it (matchAll copies the regex, so one shared instance is safe)
+let reKey = null, reLast = null;
 function inlineRe(ctx) {
-  const L = laneRes(ctx.lanes);
+  const key = `${(ctx.lanes || []).join('\n')}\n|${(ctx.homes || []).join('\n')}`;
+  if (key !== reKey) { reKey = key; reLast = buildRe(ctx); }
+  return reLast;
+}
+function buildRe(ctx) {
+  const L = laneRes(ctx.lanes, ctx.homes);
   const alts = [
-    String.raw`(?<id>\b${IDS}\b)`,
-    String.raw`(?<lane>\bL:[A-Za-z0-9][\w.-]*\w)`,
+    String.raw`(?<id>\b${IDS})(?:(?<isep>\.\.|\/)(?<idm>\d+(?:\/\d+)*)\b|\b(?:(?<osp> )(?<out>${OUTCOME})\b)?)`,   // Q-b-1..5, GRD-b-1/2; RUN-b-9 DONE
+    String.raw`(?<ci>\bCI-(?<cin>\d{6,})\b)`,
+    String.raw`(?<lane>\bL:(?:[a-z][a-z0-9]{0,15}\/)?[A-Za-z0-9][\w.-]*\w)`,
     String.raw`(?<pr>\bPR ?#(?<prn>\d+)\b)`,
     String.raw`(?<gw>\b(?:${GIT_WORD})\b:?\s(?:(?:at|as|is|to|on|=)\s)?)(?<sha>(?=[0-9a-f]*[a-f])(?=[0-9a-f]*\d)[0-9a-f]{7,40})\b`,
     String.raw`(?<![\w.])(?<a>${VAL})(?<arr>\s*(?:->|→)\s*)(?<b>${VAL})`,
+    String.raw`(?<![\w.])(?<ca>${CN})\s?(?<cop>${CMP})\s?(?<cb>${CN})(?![\w×])`,
     String.raw`(?<![\w.$-])(?<range>${NUM}\s?[-–]\s?${NUM}\s?${UNIT})(?![\w%-])`,
-    String.raw`(?<![\w.])(?<v>(?:${PRE})?\$?${NUM}(?:\s?${UNIT}(?![\w%])|[x×](?!\w))|\$${NUM}(?![\w.]))`,
-    L.odd ? `(?<bl>${L.odd})` : null, L.plain ? `(?<pl>${L.plain})` : null,
+    `(?<pw>${POW})`,
+    String.raw`(?<![\w.])(?<v>(?:${PRE})?\$?${NUM}(?:\s?${UNIT}(?![\w%])|[x×](?!\w))|\$${NUM}(?![\w.])|${PRE}${NUM}(?!\w))`,   // ">= 75": a bound makes a bare number a value
+    L.home ? `(?<hl>${L.home})` : null, L.odd ? `(?<bl>${L.odd})` : null, L.plain ? `(?<pl>${L.plain})` : null,
+    String.raw`(?<who>\brole:(?<wr>[a-z][\w-]*)(?:@(?<wh>[a-z][a-z0-9]{0,15}))?(?![\w@-])${L.who ? `|${L.who}` : ''})`,
     String.raw`(?<=\d\s?)(?<times>x)(?=\s?\d)`,
-    String.raw`(?<op>>=|<=|!=)`,
+    String.raw`(?<op>!==|===|>=|<=|!=)`,
     String.raw`(?<=\S\s)(?<warr>->)(?=\s\S)`,
   ].filter(Boolean);
-  return new RegExp(alts.join('|'), 'g');
+  return Object.assign(new RegExp(alts.join('|'), 'g'), { lanes: new Set(ctx.lanes || []) });
 }
 function inline(text, ctx, re) {
   let out = '', i = 0;
   for (const m of text.matchAll(re)) {
-    const g = m.groups;
+    const g = m.groups, mark = MARKS.find(([k]) => g[k]);
     out += esc(text.slice(i, m.index)); i = m.index + m[0].length;
-    out += g.id ? idChip(g.id, ctx) : g.lane ? idChip(g.lane, ctx) : g.pr ? prChip(g.prn, g.pr, ctx) : g.sha ? esc(g.gw) + shaChip(g.sha, ctx)
-      : g.a ? `<span class="pba" title="before → after">${val(g.a)}<span class="parr">→</span>${val(g.b)}</span>`
-      : g.range ? val(g.range.replace(/\s?[-–]\s?/, '–'), 'pv prange') : g.v ? val(g.v)
-      : g.bl || g.pl ? idChip(`L:${g.bl || g.pl}`, ctx, g.bl || g.pl)
-      : g.times ? '<span class="pop">×</span>' : g.op ? `<span class="pop">${SYM[g.op]}</span>` : g.warr ? '<span class="parr">→</span>' : esc(m[0]);
+    out += mark ? mark[1](g, ctx, re) : esc(m[0]);
   }
   return out + esc(text.slice(i));
 }
+// the grammar's named group -> its mark, in order (a range sets id too: isep first). A table, not one long ternary: each mark reads alone
+const outcome = g => (!g.out ? '' : g.id.startsWith('RUN-') ? ` <span class="chip ${g.out.toLowerCase()}">${g.out}</span>` : esc(g.osp + g.out));
+const MARKS = [
+  ['isep', (g, ctx) => idRange(g, ctx)],
+  ['id', (g, ctx) => idChip(g.id, ctx) + outcome(g)],
+  ['ci', (g, ctx) => ciChip(g.cin, g.ci, ctx)],
+  ['lane', (g, ctx) => idChip(g.lane, ctx)],
+  ['pr', (g, ctx) => prChip(g.prn, g.pr, ctx)],
+  ['sha', (g, ctx) => esc(g.gw) + shaChip(g.sha, ctx)],
+  ['a', g => `<span class="pba" title="before → after">${val(g.a)}<span class="parr">→</span>${val(g.b)}</span>`],
+  ['ca', g => `<span class="pv pcmp">${val(g.ca)}${opHtml(g.cop)}${val(g.cb)}</span>`],
+  ['range', g => val(g.range.replace(/\s?[-–]\s?/, '–'), 'pv prange')],
+  ['pw', g => `<span class="ppow">${powHtml(g.pw)}</span>`],
+  ['v', g => val(g.v)],
+  ['hl', (g, ctx, re) => (re.lanes.has(g.hn) ? idChip(`L:${g.hh}/${g.hn}`, ctx, g.hl, `lane ${g.hn} of home ${g.hh}`) : esc(g.hl))],
+  ['bl', (g, ctx) => idChip(`L:${g.bl}`, ctx, g.bl)],
+  ['pl', (g, ctx) => idChip(`L:${g.pl}`, ctx, g.pl)],
+  ['who', g => `<span class="pwho" title="${esc(g.wr ? `the ${g.wr} role${g.wh ? ` of home ${g.wh}` : ''}` : `home ${g.wh2}`)}">${esc(g.who)}</span>`],
+  ['times', () => '<span class="pop">×</span>'],
+  ['op', g => opHtml(g.op)],
+  ['warr', () => '<span class="parr">→</span>'],
+];
+// Q-b-138..145, GRD-b-237/238, DLV-1/2/3: a chip per number, each the first's prefix + its number. A second number not above the first
+// makes no range ("RUN-b-12/3" may be a count); past it a list may go back (the records write "RM-44/45/47/19")
+function idRange(g, ctx) {
+  const pre = g.id.replace(/\d+$/, ''), ns = g.idm.split('/');
+  if (+ns[0] <= +g.id.slice(pre.length)) return idChip(g.id, ctx) + esc(g.isep + g.idm);
+  return idChip(g.id, ctx) + ns.map((n, i) => esc(i ? '/' : g.isep) + idChip(pre + n, ctx, n)).join('');
+}
+function ciChip(n, label, ctx) { const u = gh(ctx, `actions/runs/${n}`); return u ? ext(u, 'rid r-ci', label, null) : `<span class="rid r-ci">${esc(label)}</span>`; }
 const unesc = s => s.replace(/&(amp|lt|gt|quot|#39|#x27);/g, (_, e) => ({ amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'", '#x27': "'" }[e]));
 
 /** text (plain or markdown) -> safe HTML: <div class="prose"> (see the header for ctx) */
@@ -174,7 +231,7 @@ export function renderProse(text, ctx = {}) {
   const MATH = /(?<![\w$\\])\$(?=[^\s$\d])([^$\n]{1,120}?[^\s$\\])\$(?![\w$])/g;
   const cut = walk(src, {
     code: (inner, raw) => { const t = inner.trim(); return WHOLE_PATH.test(t) ? put(raw, pathChip(t, ctx)) : SHA_ONLY.test(t) ? put(raw, shaChip(t, ctx)) : raw; },
-    text: s => s.replace(MATH, (all, f) => /[A-Za-z=^_\\+*/]/.test(f) ? put(all, `<code class="pmath">${esc(f)}</code>`) ?? all : all)
+    text: s => s.replace(MATH, (all, f) => /[A-Za-z=^_\\+*/]/.test(f) ? put(all, `<code class="pmath">${mathHtml(f)}</code>`) ?? all : all)
       .replace(pathRe(), all => { const [p, tail] = trimTail(all); return (p ? put(p, pathChip(p, ctx)) ?? p : '') + tail; }),
   });
   const md = new Marked({ gfm: true, breaks: true });
