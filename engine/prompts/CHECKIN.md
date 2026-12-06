@@ -160,7 +160,7 @@ Controller hand-off: start no new step past ~270k; hand off at ~300k; never past
   before its merge. Unrelated (a shared file only): let it run. The row leaves when the lane stops or the overlap goes.
 
 ## 2i. New work from the roadmap and the directives (a pass never ends "no queued work" while either has some)
-- Every digest row "Directives with no action" (sec. 5) and every roadmap item on horizon `now` (`META road list`) with a stage
+- Every digest row "Directives with no action" (sec. 5) and every roadmap item on horizon `now` (`META road next`) with a stage
   that is `planned` and has no live or queued run is work to start, in the order an active directive gives (else the roadmap's order).
   A stage that waits on the owner (a PR to open, a question) is not; name it in the ledger line instead.
 - Digest sec. 16 (Plans that stall): rule each stage this pass: `META proposal rule RUN-n S<k> queue|later|drop` (later = an owner
