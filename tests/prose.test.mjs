@@ -252,6 +252,93 @@ test('S6: a deliverable\'s ruling and question are id chips (idChip), with the d
   assert.match(h, /<a class="rid r-q" href="#" data-rid="Q-4" data-project="p">Q-4<\/a> \(one per deliverable\)/);
 });
 
+// readable-text S3: a one-paragraph wall is drawn broken where its writer broke it - numbered points, "; " clauses, a leading label - and
+// only drawn so: the words and their order never change (the markers and the semicolons stay as written)
+const WALL = 'reviewed RUN-b-1957 lanes-planned S2 (done, PR #555 open; DLV-b-198); applied owner answers Q-b-138 to Q-b-145 after the owner ruled on the batch in the morning; '
+  + 'Scope: no controller mail this cycle because the inbox stayed empty for the whole of the window; no open question for the owner, nothing waits on a ruling of theirs; '
+  + 'rate held steady across the day with no stall in the worker pool and no alarm raised by the guards at any point';
+const lines = h => h.replace(/<br>|<\/(?:p|li)>/g, '\n').replace(/<[^>]+>/g, '').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'");
+const words = s => s.replace(/\s+/g, ' ').trim();
+test('S3: numbered points at a paragraph\'s top level are its lead and a list that keeps the written markers; inside code or brackets, or alone, they split nothing', () => {
+  const p = renderProse('Seen on solve-shack: (1) DLV-b-8 shows merged and asked together. (2) Q-b-6 stays open, see `x (3) y`. (3) the row repeats (once (4) here).', B);
+  assert.match(p, /^<div class="prose"><p><b class="plab">Seen on solve-shack:<\/b><\/p>\n?<ol class="ppts"><li>\(1\) <a class="rid r-dlv"[^>]*>DLV-b-8<\/a> shows merged and asked together\.<\/li><li>\(2\) <a class="rid r-q"[^>]*>Q-b-6<\/a> stays open, see <code>x \(3\) y<\/code>\.<\/li><li>\(3\) the row repeats \(once \(4\) here\)\.<\/li><\/ol>/);
+  const b = renderProse('Two fixes: 1) drop the alias 2) move the test to tests/x.test.mjs', B);
+  assert.match(b, /<ol class="ppts"><li>1\) drop the alias<\/li><li>2\) move the test to <span class="ppath"/, '1) 2)');
+  const a = renderProse('Which one? (a) keep the branch behaviour (b) keep main (c) both behind a flag', B);
+  assert.match(a, /<p>Which one\?<\/p>\n?<ol class="ppts"><li>\(a\) keep the branch behaviour<\/li><li>\(b\) keep main<\/li><li>\(c\) both behind a flag<\/li><\/ol>/, '(a) (b)');
+  for (const t of ['Q-b-6 answered (b) on Tuesday', 'then (b) and (c) follow', 'see `(1) a (2) b` here', 'it (says (1) one (2) two) twice', 'only (1) once', 'and 3) three 4) four'])
+    assert.doesNotMatch(renderProse(t, B), /ppts|<ol/, t);
+  assert.doesNotMatch(renderProse('Two fixes: (1) a (2) b', { ...B, inline: true }), /ppts|<ol|<li|plab/, 'ctx.inline gets none of it');
+});
+
+test('S3: a paragraph over 400 characters with three or more top-level "; " clauses is one clause to a line (ledger.mjs splitClauses), its semicolons kept; a shorter one is untouched', () => {
+  const h = renderProse(WALL, B);
+  assert.match(h, /^<div class="prose"><p class="plines">reviewed <a[^>]*>RUN-b-1957<\/a> lanes-planned S2 \(done, <a class="rid r-pr"[^>]*>PR #555<\/a> open; <a class="rid r-dlv"[^>]*>DLV-b-198<\/a>\);<br>applied owner answers /, 'a clause in brackets stays whole');
+  assert.equal((h.match(/;<br>/g) || []).length, 4, 'five clauses, four line breaks, each semicolon kept');
+  assert.match(h, /;<br><b class="plab">Scope:<\/b> no controller mail/, 'a clause that opens with a label: the label bold');
+  assert.doesNotMatch(renderProse('a short one; with three clauses; all of them under the bar', B), /plines|<br>/, 'under 400 characters: untouched');
+  assert.doesNotMatch(renderProse(WALL.split('; ').slice(0, 2).join('; ') + ' ' + 'and more words '.repeat(20), B), /plines/, 'two clauses: untouched');
+  assert.doesNotMatch(renderProse(WALL, { ...B, inline: true }), /plines|<br>|plab/, 'ctx.inline gets none of it');
+  // the hand check (MAIL-b-165, DIR-b-38): the writer's own lines stand - only a line over 400 is split; a split that cuts a quotation is none
+  const own = renderProse(`Fold this into part-proof; it is the same function; say so.\n${WALL}`, B);
+  assert.match(own, /^<div class="prose"><p class="plines">Fold this into part-proof; it is the same function; say so\.<br>reviewed /, 'a short line of a long paragraph stays whole');
+  assert.equal((own.match(/;<br>/g) || []).length, 4);
+  assert.doesNotMatch(renderProse(`${WALL}; inline as "(a) one; (b) two; (c) three" here`, B), /plines/, 'a "; " inside a quotation: the line stays whole');
+  const src = fs.readFileSync(new URL('../engine/dash/prose.mjs', import.meta.url), 'utf8');
+  assert.match(src, /import \{[^}]*\bsplitClauses\b[^}]*\bsplitPoints\b[^}]*\} from '\.\/ledger\.mjs'|import \{[^}]*\bsplitPoints\b[^}]*\bsplitClauses\b[^}]*\} from '\.\/ledger\.mjs'/, 'one splitter: ledger.mjs\'s');
+});
+
+test('S3: a sentence or clause that opens with a capitalised label of at most three words and a colon has the label bold; nothing else does', () => {
+  const h = renderProse('Fix: read the checklist under the stage heading. Open: the second file is not known. Next: S6 round 1.\n\nSource: the audit notes', B);
+  for (const l of ['Fix:', 'Open:', 'Next:', 'Source:']) assert.match(h, new RegExp(`<b class="plab">${l}</b> `), l);
+  const no = renderProse('the rule: lower case. Home b owns it: four words. DEC-b-231: an id. Owner report 2026-11-19: a date. at C:\\x\\y.md', B);
+  assert.doesNotMatch(no, /plab/);
+  assert.doesNotMatch(renderProse('Fix: read the checklist', { ...B, inline: true }), /plab/, 'ctx.inline gets none of it');
+  assert.match(renderProse('- Fix: one\n- (2) two', B), /<li><b class="plab">Fix:<\/b> one<\/li>/, 'a list item opens a line too');
+});
+
+test('S3: display only - the rendered text, read as a copy would, is the words as written, in order; a clamped text still clamps', () => {
+  const t = 'Owner report: the list misreports. Seen on solve-shack: (1) DLV-b-8 shows merged and asked together. (2) Q-b-6 stays open. (3) the row repeats.';
+  for (const s of [t, WALL, 'Fix: read the checklist under the stage heading. Open: the second file is not known.']) {   // a label adds no line
+    const h = renderProse(s, { ...B, repo: null });
+    assert.equal(words(lines(h)), words(s), s.slice(0, 30));
+    if (s !== t && s !== WALL) continue;
+    assert.ok(lines(h).split('\n').filter(Boolean).length > 1, 'and it is broken into lines');
+  }
+  const c = renderProse('Pick one: (1) keep (2) drop (3) park (4) ask', { ...B, clamp: true, key: 'k' });
+  assert.match(c, /^<div class="prose pclamp" data-key="k">/, 'five lines drawn from one: clamped to 3 and "more" on the phone');
+  assert.match(c, /data-act="prose-more"/);
+  assert.doesNotMatch(renderProse('Pick one: keep', { ...B, clamp: true, key: 'k' }), /pclamp/);
+});
+
+test('S3: the Ledger page\'s rows are unchanged - it splits its lines before it renders, inline', () => {
+  const now = Date.parse('2026-01-02T05:00Z'), d = { file: 'L.md', total: 3, count: 100, offset: 0, more: false,
+    ledger: ['# Ledger', `- meta 2026-01-02T03:04Z: ${WALL}`, '- auto 2026-01-02T03:05Z: Fix: (1) one thing (2) another; next: Open: S6'] };
+  const h = renderTab('ledger', d, { project: 'norn', now, prose: { norn: B } });
+  assert.doesNotMatch(h, /ppts|plines|plab/);
+  assert.ok(h.includes(`<div class="ledhead">${proseLine('reviewed RUN-b-1957 lanes-planned S2 (done, PR #555 open; DLV-b-198)', pageProse({ project: 'norn', prose: { norn: B } }))}</div>`));
+  assert.match(h, /<div class="ledsub"><b>next<\/b> <span class="prose pinline">Open: S6<\/span><\/div>/);
+});
+
+test('the browser, S3: at 390 px a broken wall clamps to 3 lines with "more", opens to its points one to a line, and the page never scrolls sideways', { skip: skipWhy, timeout: 240000 }, async () => {
+  const f = await fixture();
+  try {
+    record(f.pa.state, { kind: 'lane', ev: 'create', by: 'controller', data: { name: 'phone-wall' } });
+    const body = `Owner report: the Overview misreports. Seen on solve-shack: (1) DLV-b-8 shows merged and asked together. (2) Q-b-6 stays open. (3) the row repeats.\n\n${WALL}`;
+    const q = `#q-${record(f.pa.state, { kind: 'question', ev: 'create', by: 'controller', data: { title: 'A wall?', lane: 'phone-wall', body, options: [{ key: 'A', text: 'fine' }] } }).id}`;
+    const pg = await openPage([390, 844]);
+    try {
+      await pg.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+      assert.equal(await pg.go(`${f.url}/?project=kestrel&tab=inbox`), 'inbox');
+      assert.ok(await pg.until(`!!document.querySelector('${q} .qbody .prose ol.ppts')`, 60000), 'the points are a list');
+      assert.ok(await pg.ev(`document.querySelector('${q} .qbody .prose').getBoundingClientRect().height < 120`), 'clamped: a 3-line preview');
+      await pg.ev(`document.querySelector('${q} .pmore').click(); true`);
+      assert.ok(await pg.ev(`(() => { const li = [...document.querySelectorAll('${q} ol.ppts > li')].map(e => e.getBoundingClientRect().top); return li.length === 3 && li[0] < li[1] && li[1] < li[2]; })()`), 'one point to a line');
+      assert.equal(await pg.ev('document.documentElement.scrollWidth'), 390, 'no sideways scroll');
+    } finally { await pg.close(); }
+  } finally { await f.done(); }
+});
+
 test('the browser, S2: at 390 px a 200-character path that is a file of the project wraps as a button; a tap opens Code at its line as a new entry, Back returns', { skip: skipWhy, timeout: 240000 }, async () => {
   const f = await fixture();
   try {

@@ -256,7 +256,7 @@ export default cx => {
     const was = withDefaults(s.view).policy.cadence.checkin_interval_min, now = updated.policy.cadence.checkin_interval_min;
     if (await writeBudgetAsync(o.budgetFile, s.budget, next)) written.push(o.budgetFile);
     // GAP-2: a budget change reaches the runs already queued by itself - the queue fill reads the budget in force (runs.mjs liveBudget)
-    if (JSON.stringify(parts.policy) !== JSON.stringify(s.proj.policy ?? {})) { await atomicA(p.file, JSON.stringify({ ...s.proj, policy: parts.policy }, null, 2) + '\n'); written.push(p.file); }
+    if (JSON.stringify(parts.policy) !== JSON.stringify(s.proj.policy ?? {})) { await cx.writeProject(p.file, JSON.stringify({ ...s.proj, policy: parts.policy }, null, 2) + '\n'); written.push(p.file); }
     let decision = null;
     if (prof) {
       const own = Object.keys(asked).filter(k => !(k in values) || JSON.stringify(values[k]) !== JSON.stringify(changes[k])), from = Object.keys(asked).length - own.length;
