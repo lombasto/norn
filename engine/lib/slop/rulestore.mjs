@@ -24,7 +24,7 @@ const parseOv = t => { try { const j = JSON.parse(t ?? '{}'); return j && typeof
 const canon = v => (Array.isArray(v) ? v.map(canon) : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map(k => [k, canon(v[k])])) : v);
 const sameMeaning = (a, b) => JSON.stringify(canon(a)) === JSON.stringify(canon(b));
 // a POST's read of a file it (or the CLI) may have just written: never the GET snapshot's primed copy; BOM stripped as fsnap does; null = none
-const fresh = p => fs.promises.readFile(p, 'utf8').then(x => x.replace(/^﻿/, ''), e => { if (e.code === 'ENOENT') return null; throw e; });
+const fresh = p => fs.promises.readFile(p, 'utf8').then(x => (x.charCodeAt(0) === 0xfeff ? x.slice(1) : x), e => { if (e.code === 'ENOENT') return null; throw e; });
 const entryWord = (t, id) => { const e = parseOv(t)[id]; return e === undefined ? 'no patch' : JSON.stringify(e); };
 const size = t => (t === null || t === undefined ? 'none' : `${Buffer.byteLength(t)} bytes`);
 // the patch entries two texts of overrides.json disagree on (null = no file), in the order the newer one has them
