@@ -13,13 +13,15 @@ import { ctxRole } from './ctxlimit.mjs';
 
 export const RS = { a: 5, min: 8, runs: 10, lines: 2000, z: 1.96 };
 export const RS_BY = ['lane', 'config', 'dwarf'];
-const ENDED = ['exited', 'killed', 'lost'];
+export const ENDED = ['exited', 'killed', 'lost'];
 const n0 = v => Number(v) || 0;
 const sum = (xs, f) => xs.reduce((a, x) => a + f(x), 0);
 const median = xs => { if (!xs.length) return null; const s = [...xs].sort((a, b) => a - b), k = s.length >> 1; return s.length % 2 ? s[k] : (s[k - 1] + s[k]) / 2; };
 const p95 = xs => { if (!xs.length) return Infinity; const s = [...xs].sort((a, b) => a - b); return s[Math.ceil(0.95 * s.length) - 1]; };
-const tokensOf = e => (e?.usage ? ['input_tokens', 'cache_creation_input_tokens', 'cache_read_input_tokens', 'output_tokens'].reduce((a, k) => a + n0(e.usage[k]), 0)
+// an end record's tokens and $ (null = not recorded); the item's cost fold reads them too (stuck.mjs costOf, RM-37 S4a)
+export const tokensOf = e => (e?.usage ? ['input_tokens', 'cache_creation_input_tokens', 'cache_read_input_tokens', 'output_tokens'].reduce((a, k) => a + n0(e.usage[k]), 0)
   : typeof e?.tokens === 'number' ? e.tokens : null);
+export const usdOf = e => (typeof e?.cost_usd === 'number' ? e.cost_usd : null);
 const configOf = d => `${d.model || '-'}/${d.effort || '-'}${d.memory === 'off' ? ' memory off' : ''}`;
 const minutesOf = r => { const h = (r.history || []).findLast(x => ['end', 'kill', 'lost'].includes(x.ev)); const m = h ? (Date.parse(h.ts) - Date.parse(r.created)) / 60e3 : NaN; return Number.isFinite(m) ? Math.round(m) : null; };
 const key = (project, id) => `${project ?? ''}|${id}`;
@@ -45,7 +47,7 @@ export function runRows({ runs, refusals = [], questions = [], merged = [] }, { 
     return { id: r.id, project: r.project ?? null, lane: d.lane ?? null, stage: d.stage ?? null, dwarf: d.dwarf_name ?? d.dwarf ?? null, dwarf_id: d.dwarf ?? null, at: r.created ?? null, role: ctxRole(d),
       config: configOf(d), model: d.model ?? null, effort: d.effort ?? null, class: d.class ?? null, brief_stats: d.brief_stats ?? null,
       attempt: d.resume_of || d.resumes ? 'resume' : 'first', outcome: r.state === 'exited' ? e.outcome ?? null : r.state, landed: !!r.landed || landed.has(k),
-      tokens: tokensOf(e), usd: typeof e.cost_usd === 'number' ? e.cost_usd : null, diff: e.diff ?? null, slop: e.slop ?? null,
+      tokens: tokensOf(e), usd: usdOf(e), diff: e.diff ?? null, slop: e.slop ?? null,
       refusals: since_(refFrom, r) ? ref.get(k) || 0 : null, reds: s2 ? (r.history || []).filter(h => h.ev === 'red').length : null, redo_of: s2 ? d.redo_of ?? null : null,
       redo_by: redoBy.get(k) || [], questions: since_(askFrom, r) ? asked.get(k) || 0 : null, minutes: minutesOf(r), ctx_peak: e.ctx?.peak ?? null };
   });
@@ -129,7 +131,7 @@ export const runStats = (src, { by = 'dwarf', since = 0 } = {}) => { const rows 
 
 // ---------- text ----------
 const q = v => (v === null || v === undefined ? '?' : v);
-const kTok = n => (n === null ? '?' : n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : `${Math.round(n / 1e3)}k`);
+export const kTok = n => (n === null ? '?' : n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : `${Math.round(n / 1e3)}k`);
 const briefWords = b => (!b ? 'brief ?' : `brief ${(b.bytes / 1024).toFixed(1)}kB ${b.items} item(s) ${b.scope_globs} glob(s) ${q(b.scope_files)} file(s)${b.tests ? ' tests' : ''}`);
 const rowLine = r => [r.id, r.project ?? '-', `${r.lane ?? '-'}${r.stage ? '/' + r.stage : ''}`, r.dwarf ?? '?', r.role, r.config, r.class ?? '?', r.attempt,
   r.outcome ?? '?', r.landed ? 'landed' : '-', `tok ${kTok(r.tokens)}`, `$${r.usd === null ? '?' : r.usd.toFixed(2)}`,
