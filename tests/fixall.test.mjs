@@ -139,7 +139,9 @@ test('POST /api/fixall: ONE decision + ONE directive with the ids, the picked wa
     assert.equal(r.status, 200, JSON.stringify(r.data));
     const after = (await f.get('/api/records?project=kestrel')).data;
     assert.equal(after.decisions.length, before.decisions.length + 1); assert.equal(after.directives.length, before.directives.length + 1);
-    const dec = after.decisions.find(x => x.id === r.data.id), dir = after.directives.find(x => x.id === r.data.directive);
+    const whole = async id => (await f.get(`/api/record?project=kestrel&id=${id}`)).data.record;   // a Records row is the list part; the drawer's GET has the data
+    assert.ok(after.decisions.some(x => x.id === r.data.id) && after.directives.some(x => x.id === r.data.directive), 'Records lists both');
+    const dec = await whole(r.data.id), dir = await whole(r.data.directive);
     const n = picked.reduce((a, i) => a + i.n, 0) + call.n;
     assert.equal(r.data.n, n);
     assert.equal(dec.data.lane, 'fixall'); assert.equal(dec.data.findings.length, n);
@@ -158,7 +160,7 @@ test('POST /api/fixall: ONE decision + ONE directive with the ids, the picked wa
     const last = (await f.get('/api/records?project=kestrel')).data;
     assert.equal(last.decisions.length + last.directives.length, after.decisions.length + after.directives.length);
     // Records lists the directive; its drawer (the record whole, ui-inbox-ledger) folds the finding ids it was sent with
-    const rec = renderTab('records', last, { project: 'kestrel' }), doc = renderRecord(last.directives.find(r => r.id === dir.id), last, {});
+    const rec = renderTab('records', last, { project: 'kestrel' }), doc = renderRecord(await whole(dir.id), last, {});
     assert.match(rec, new RegExp(`id="rec-${dir.id}"[^]*data-act="rec-open" data-id="${dir.id}"`), 'Records lists the directive, its id opens the drawer');
     assert.match(doc, new RegExp(`${n} finding ids[^]*${dec.data.findings.at(-1)}`), 'the drawer shows the directive with its ids');
     if (skipWhy) { t.diagnostic(`browser part skipped: ${skipWhy}`); return; }
@@ -209,7 +211,7 @@ test('POST /api/fixall { curate }: a Norn prompt only on its own tap, a project 
     assert.equal(await count(), n0, 'refused: nothing written');
     const yes = await f.post('/api/fixall', { project: 'kestrel', curate: prompt.key, tap: true });
     assert.equal(yes.status, 200, JSON.stringify(yes.data));
-    const recs = (await f.get('/api/records?project=kestrel')).data, dec = recs.decisions.find(x => x.id === yes.data.id), dir = recs.directives.find(x => x.id === yes.data.directive);
+    const whole = async id => (await f.get(`/api/record?project=kestrel&id=${id}`)).data.record, dec = await whole(yes.data.id), dir = await whole(yes.data.directive);
     assert.equal(await count(), n0 + 2, 'ONE decision + ONE directive');
     const id = curateId(prompt.path);
     assert.deepEqual([dec.data.lane, dec.data.findings, dec.data.runs, dec.data.tap, dir.data.fixall, dir.data.findings], ['fixall', [id], 1, "one of Norn's prompts", dec.id, [id]]);
