@@ -31,6 +31,7 @@ import { lanePolicy } from './lifecycle.mjs';
 import { cards, cardGroup, markCard } from './codecard.mjs';
 import { INTENT_USAGE } from './runs.mjs';
 import { readSymbols, symbolLines } from './codesymbol.mjs';
+import { proposeLesson, runDwarf, CrewError } from './crew.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const META_CLI = path.join(HERE, '..', 'bin', 'norn.mjs');
@@ -163,6 +164,10 @@ export const TOOLS = [
   // META-GTP-MAIL delivery (b): the mailbox of the run this server serves (META_RUN_ID) - for executors without the mail hook
   { name: 'norn_mail', profiles: ['worker'], description: 'Your mail: check (takes delivery of unread mail), send (to your parent, role:checkin, role:controller or your epic), ack MAIL-n.',
     schema: obj({ action: S.str('', { enum: ['check', 'send', 'ack'] }), to: S.str('RUN-n | role:checkin | role:controller'), subject: S.str(), body: S.str('<= 2 KB'), urgent: S.bool, id: S.str('MAIL-n (ack)') }, ['action']), run: mailTool },
+  // DWARVES S5 (1.4): a lesson for the run's own dwarf (crew.mjs proposeLesson), offered only to a worker run that has a dwarf
+  { name: 'norn_dwarf_lesson', profiles: ['worker'], offered: ctx => hasDwarf(ctx),
+    description: "A lesson about your own work for your dwarf's memory: one line, <= 200 characters; pending until the check-in reviews it.",
+    schema: obj({ text: S.str('one line, <= 200 characters'), where: S.str('lane | project | any: where it holds', { enum: ['lane', 'project', 'any'] }) }, ['text', 'where']), run: lessonTool },
   // RM-a-57: the triage card, offered only to the card group of policy.code.card ab (codecard.mjs cardGroup); off by default
   { name: 'norn_code_card', profiles: ['worker'], offered: ctx => cardGroup(ctx.project?.policy, ctx.env?.META_RUN_ID) === 'card',
     description: 'Before reading a file: a short card per file (who imports it, what changes with it, its fixes and tests). Paths relative to the project folder.',
@@ -454,6 +459,14 @@ function mailTool(a, ctx) {
   if (a.id === undefined) bad('ack needs id');
   ackMail(ctx.state, { by: mailRole(ctx.state, ctx.env), run, id: a.id });
   return { text: `${a.id} acked`, data: { id: a.id } };
+}
+
+// the worker run this server serves took a dwarf (a check-in, a merge, a helper took none: no memory to write to)
+const hasDwarf = ctx => { try { return !!(ctx.state && runDwarf(ctx.state, ctx.env?.META_RUN_ID)); } catch { return false; /* no run, no dwarf, or no records here: the tool is not offered */ } };
+function lessonTool(a, ctx) {
+  let r;
+  try { r = proposeLesson(ctx.state, { run: ctx.env?.META_RUN_ID, text: a.text, scope: a.where }); } catch (e) { if (e instanceof CrewError) bad(e.message); throw e; }
+  return { text: `${r.ref} pending (${r.where}): ${r.name} reads it once the check-in's review accepts it`, data: r };
 }
 
 // RM-a-57: a tool with `offered` is listed (and callable) only when it says so; a worker's first tools/list marks its run's A/B group

@@ -25,7 +25,7 @@ Every day:
 
 Plan and land work:
   norn lane                        a new lane: its worktree / branch (--task: an owner directive + its first brief)
-  norn crew                        the dwarves who take the worker runs: list, pin to a lane, retire, recall, their look
+  norn crew                        the dwarves who take the worker runs: list, pin to a lane, retire, recall, their look, fork, memory
   norn road                        the roadmap: themes, items, derived status, audit
   norn stuck                       stuck roadmap items: the flags, the approach-review brief, --replay
   norn collide                     lane collisions: what a run would meet now, and SloppaChoppa's pick (plan)
@@ -66,6 +66,7 @@ norn <command> --help shows its usage. norn help --all adds the in-run and plumb
 Inside a run:
   norn delegate                    hand a side question to a helper run
   norn ask                         ask a run (or a cold helper) a question
+  norn dwarf lesson                propose a lesson for your dwarf's memory (reviewed by the check-in before any run reads it)
   norn mail                        messages between runs, the check-in and the controller
   norn done                        end your run: write its result (done | stopped | handoff + its hand-off text)
 
