@@ -12,7 +12,7 @@ import { usageRefusal } from '../engine/lib/usageguard.mjs';
 import { forecastOf } from '../engine/lib/plan.mjs';
 import { fixture } from './helpers/dash-fixture.mjs';
 import { record } from '../engine/lib/records.mjs';
-import { renderTab, loadTab } from '../engine/dash/ui.mjs';
+import { renderTab, loadTab, paintWaitsStrip } from '../engine/dash/ui.mjs';
 import { openPage, skipWhy } from './helpers/cdp.mjs';
 
 const iso = ms => new Date(ms).toISOString();
@@ -135,6 +135,10 @@ test('the dash in API mode: the strip carries the 24 h spend (running runs as an
     assert.match(html, /id="spend-spend"><h3>API spend <b>\$0\.54<\/b> today/);
     assert.match(html, /<b>gen<\/b>[^<]*<span[^>]*>live<\/span><\/td><td class="mono">~\$0\.14<\/td><td class="mono">~\$0\.14<\/td>/);
     assert.match(html, /id="spend-spend-chats"><td><b>dashboard chats<\/b><\/td><td class="mono">\$0\.40<\/td>/);
+    // CI-47706194942: Spend without the strip is plan-mode Spend (no #spend-burn, no $ tiles) and no later strip repaints it, so a page
+    // load paints Spend only once the strip it fired beside the page's reads has come; Lanes paints at once (its strip cards refill)
+    assert.doesNotMatch(renderTab('spend', await loadTab('spend', 'kestrel', ui, { sub: 'tokens' }), { now, project: 'kestrel' }), /spend-burn/);
+    assert.equal(paintWaitsStrip('spend', null), true); assert.equal(paintWaitsStrip('spend', ov), false); assert.equal(paintWaitsStrip('lanes', null), false);
   } finally { await f.done(); }
 });
 

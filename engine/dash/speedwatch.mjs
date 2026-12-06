@@ -17,6 +17,8 @@
 // perf-decay D5: what the owner feels is judged. The page posts each tab switch's click-to-paint (POST /api/speed/paint); paint() keeps
 // it in memory per tab, and `paint <tab>` is judged over the window like a route's p95 (budgets.json paint): 1 Dec's 5-10 s switches
 // would have opened it in their first quarter of an hour, where the GET budgets saw only the data's arrival.
+// perf-decay D2: the urge. The watcher keeps its own stalls (what a loop breach names as its cause), shares the census and them through
+// causes(), and waive() drops a breach until `until` (the Inbox's "Waive 7 days", routes/speed.mjs, which also queues the speed-fix lane).
 // dash-speed S11c (PLAN-S11.md 4): a 304 (server.mjs send: the page holds the body) is judged like a 200 for ms, starts and log reads;
 // the kb row reads the last full body; GET /api/speed lists each route's answers in the window (n, n_304).
 import fs from 'node:fs';
@@ -27,6 +29,7 @@ import { monitorEventLoopDelay } from 'node:perf_hooks';
 import { snap } from '../lib/fsnap.mjs';
 import { lockSleeps } from '../lib/records.mjs';
 import { benchFile, median } from '../lib/dashbench.mjs';
+import { foldSpeed } from '../lib/speedfix.mjs';
 
 /** the one budget file: the tests, the watcher and GET /api/speed read it */
 export const BUDGETS = JSON.parse(fs.readFileSync(new URL('./budgets.json', import.meta.url), 'utf8'));
@@ -95,7 +98,7 @@ export function decayOf(rows, { budgets: B = BUDGETS, time = true } = {}) {
  *  (this process's CPU ms, the test's: it plants whether a stall used CPU), memory (process.memoryUsage, the test's), stallMs, onStall(row), inFlight() (timing.recent: { url, t0, t1 }), rssMb() (the machine setting dash_memory_mb, read each minute; else budgets.json) } */
 export function speedwatch(o = {}) {
   const B = BUDGETS, now = o.clock ?? Date.now, win = B.alert.window_min * MIN;
-  const ring = new Map(), seen = new Set(), full = new Map(), loop = [], mem = [], open = new Map(), waived = new Map(), steps = [], paints = new Map();
+  const ring = new Map(), seen = new Set(), full = new Map(), loop = [], mem = [], open = new Map(), waived = new Map(), steps = [], paints = new Map(), ownStalls = [];
   const h = monitorEventLoopDelay({ resolution: RES }); h.enable();
   let sleeps0 = lockSleeps.n, evaluated = null, writes = Promise.resolve(), lost = 0, readError = null, rssLimit = B.process.rss_mb;
   lockSleeps.dash = true;   // records.mjs counts a withLock sleep in this process from now on
@@ -104,13 +107,8 @@ export function speedwatch(o = {}) {
   dc.subscribe('child_process', onSpawn); patchSync();
   const append = row => { if (!o.file) return; writes = writes.then(() => fs.promises.mkdir(path.dirname(o.file), { recursive: true }))
     .then(() => fs.promises.appendFile(o.file, JSON.stringify(row) + '\n')).catch(() => { lost++; }); };
-  // on restart the open breaches and the waivers come back from the file (nothing in it is deleted)
-  const ready = o.file ? fs.promises.readFile(o.file, 'utf8').then(t => { for (const l of t.split('\n')) { let r; try { r = JSON.parse(l); } catch { continue; }   // a torn last line (a crash mid-append): the rows before it stand
-    const at = Date.parse(r.at), b = open.get(r.budget);   // an open row's value is its worst so far; a still row says the value now, the worst, since when it is judged under
-    if (r.ev === 'open') open.set(r.budget, { ...r, worst: r.value, under_since: null, last_still: at, last_over: at });
-    else if (r.ev === 'still' && b) Object.assign(b, { value: r.value, worst: Math.max(b.worst, r.value, r.worst || 0), under_since: r.under_since ? Date.parse(r.under_since) : null, last_still: at, last_over: r.under_since ? b.last_over : at });
-    else if (r.ev === 'clear') open.delete(r.budget);
-    else if (r.ev === 'waive') waived.set(r.budget, Date.parse(r.until)); } })
+  // on restart the open breaches and the waivers come back from the file (nothing in it is deleted); the digest folds it the same way (speedfix.mjs)
+  const ready = o.file ? fs.promises.readFile(o.file, 'utf8').then(t => { const f = foldSpeed(t); for (const [k, v] of f.open) open.set(k, v); for (const [k, v] of f.waived) waived.set(k, v); })
     .catch(e => { if (e.code !== 'ENOENT') readError = String(e.message).slice(0, 200); }) : Promise.resolve();   // no file: no breach yet; else /api/speed says the read failed
 
   // a stall: the loop ran late past stallMs since the last check; it names the requests in flight then (one of them blocked the loop, or
@@ -134,8 +132,10 @@ export function speedwatch(o = {}) {
     const s = late, ms = s?.ms ?? 0, t = performance.now(), from = checkedAt - ms - 50; checkedAt = t; late = null;
     if (ms <= (o.stallMs ?? 250)) return;
     const near = r => (r.t1 ?? t) >= from && (r.t1 ?? t) - r.t0 >= ms / 2, names = xs => [...new Set(xs)].slice(0, 10);
-    o.onStall?.({ at: new Date(now()).toISOString(), ms: Math.round(ms), cpu_ms: Math.round(s.cpu), starved: !s.mine,
-      requests: names((o.inFlight?.() ?? []).filter(near).map(r => r.url)), steps: names(steps.filter(near).map(x => x.name)) });
+    const row = { at: new Date(now()).toISOString(), ms: Math.round(ms), cpu_ms: Math.round(s.cpu), starved: !s.mine,
+      requests: names((o.inFlight?.() ?? []).filter(near).map(r => r.url)), steps: names(steps.filter(near).map(x => x.name)) };
+    o.onStall?.(row);
+    if (s.mine) { ownStalls.push({ ...row, t: now() }); if (ownStalls.length > 100) ownStalls.shift(); }   // D2: what a loop breach names as its cause (speedfix.mjs causeOf)
   }
   /** run one refresher step (fn) under its name: a stall in its span (its sync part, or until its promise settles) names it */
   function step(name, fn) {
@@ -231,6 +231,14 @@ export function speedwatch(o = {}) {
     Object.assign(b, { ...r, worst: Math.max(b.worst, r.value), last_over: t });
     if (t - b.last_still >= B.alert.still_h * H) { b.last_still = t; append({ ev: 'still', at, ...r, worst: b.worst, since: b.since, under_since: null }); }
   }
+  /** D2: the owner's "Waive 7 days" (routes/speed.mjs, its decision dec): the open breach is dropped and judged again at until; a still-over
+   *  value opens it anew then. -> the waive row, or null when no breach of that name is open */
+  function waive(budget, { until, by, dec, why }) {
+    const b = open.get(budget); if (!b) return null;
+    const row = { ev: 'waive', at: new Date(now()).toISOString(), budget, route: b.route ?? null, value: b.value, limit: b.limit, unit: b.unit, since: b.since, until, by, dec, why };
+    waived.set(budget, Date.parse(until)); open.delete(budget); append(row);
+    return row;
+  }
   /** what the counts are made of, per judged route over the window (warm-ups left out, as in the counts): the top 10 start commands,
    *  log reads and other sync file reads, each with the number of times */
   function census(t) {
@@ -265,7 +273,9 @@ export function speedwatch(o = {}) {
     const worst = bs.sort((a, b) => ratio(b) - ratio(a))[0];
     return { state: bs.length ? 'slow' : 'ok', worst: worst ? { budget: worst.budget, route: worst.route, value: worst.value, worst: worst.worst, limit: worst.limit, unit: worst.unit, since: worst.since } : null };
   }
-  return { ready, check, step, answer, paint, evaluate, event, decay, strip, breaches, flushed: () => writes,
+  /** D2: what the open breaches can name as their cause: the census and this process's own stalls over the window */
+  const causes = () => { const t = now(); return { census: census(t), stalls: ownStalls.filter(s => s.t > t - win) }; };
+  return { ready, check, step, answer, paint, evaluate, event, waive, decay, strip, breaches, causes, starved: () => starvedView(now()), flushed: () => writes,
     view: () => ({ ...strip(), evaluated_at: evaluated, file: o.file ?? null, file_lost: lost, file_error: readError, window_min: B.alert.window_min, budgets: values(now()), answers: answersView(now()), starved: starvedView(now()), paint: paintView(now()), census: census(now()), decay: decayed, open: breaches() }),
     stop: async () => { if (timer) clearInterval(timer); h.disable(); clearInterval(ticker); dc.unsubscribe('child_process', onSpawn); unpatchSync(); await writes; } };
 }

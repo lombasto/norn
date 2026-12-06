@@ -43,6 +43,8 @@ import { actedOn, reviewKind, unclosedWork, unclosedActs } from './closure.mjs';
 import { branchesView, readBranches } from './branches.mjs';
 import { stalledPlans, stallHours } from './proposals.mjs';
 import { homesStatus, alertLimits } from './sync.mjs';
+import { metaRoot } from './config.mjs';
+import { openBreaches, breachWords } from './speedfix.mjs';
 
 const H = 3600e3;
 export const WINDOW_H = 72;
@@ -160,9 +162,9 @@ function ciRed(project, { now, st }) {
 /**
  * digest(stateDir, project, { now (ms), git (makeGit()), dlv (deliverablesView rows; default computed), evalAfter }) ->
  * { project, at, window_h, sections: { finished, queued, questions, ended, directives, ci, roadmap (only once the project has a roadmap), stranded (only while a
- * queued run's after: can never be met) }, counts }
+ * queued run's after: can never be met), speed (only while a dashboard speed breach is open; speedFile: the breach log, a test's) }, counts }
  */
-export function digest(stateDir, project = {}, { now = Date.now(), git = makeGit(), dlv = null, evalAfter = null, ready = null } = {}) {
+export function digest(stateDir, project = {}, { now = Date.now(), git = makeGit(), dlv = null, evalAfter = null, ready = null, speedFile = path.join(metaRoot(), 'local', 'dash-speed.jsonl') } = {}) {
   const st = loadState(stateDir);
   const items = Object.values(st.items);
   const runs = items.filter(i => i.kind === 'run' && isWork(i.data));
@@ -179,6 +181,10 @@ export function digest(stateDir, project = {}, { now = Date.now(), git = makeGit
   };
   // after-chain S1: the queued runs an after: condition of which can no longer be met (makeEval's gone: the fill holds them as needs a
   // ruling) - one row each, first in the digest and in norn status, while any is there: none of them starts until the check-in rules on it
+  // perf-decay D2: the dashboard's open speed breaches (the machine's <meta>/local/dash-speed.jsonl, waived ones left out), worst first,
+  // while any is open: a controller sees them without the page; the dashboard queues their one speed-fix lane (routes/speed.mjs)
+  const speed = openBreaches(speedFile).map(b => ({ ...b, words: breachWords(b) }));
+  if (speed.length) sections.speed = speed;
   const stranded = sections.queued.filter(q => q.after.some(a => a.gone));
   if (stranded.length) sections.stranded = stranded.map(q => ({ id: q.id, lane: q.lane, stage: q.stage, gone: q.after.filter(a => a.gone).map(a => `${a.cond}: ${a.gone}`) }));
   // META-CONTROLLER C4 (SPEC sec. 2): the lanes the controller holds - a check-in skips them (its writes there exit 5); only while one is held

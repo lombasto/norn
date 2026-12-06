@@ -1,5 +1,6 @@
 // The Inbox page's handlers: data-act -> fn(el, c), dispatched by index.html's one registry (see pages/lanes-acts.mjs for c).
-// A chip shows or hides its group (Questions, Cards, Resolved); the view stays in pages/inbox.mjs through stream repaints.
+// A chip shows or hides its group (Questions, Cards, Resolved, Mail); the view stays in pages/inbox.mjs through stream repaints. readable-text
+// S8: Mail loads its mails (GET /api/mail) when it is turned on, and a MAIL chip in any text opens it there (open-mail).
 // inbox-live S1 (owner DIR-a-89: "i hit send, then nothing"): the buttons that answer a question (an option, Send, "already answered in",
 // "Yes, rule it", "Got it" - on the Inbox, the Controller's side column and the Tests page) show at once that the tap was taken: the pressed
 // button reads "sending" and every answer button of that question is disabled until the repaint, typed words stand in the question's
@@ -162,8 +163,29 @@ export function proseLinks(c) {
       proseSwap(c); }, () => { /* unanswered: the chips stay copy chips this session */ });
   }
 }
+// ---- readable-text S8 (DEC-b-391): the Mail group's mails, asked for only when the group is turned on or a MAIL chip is followed - never
+// with /api/inbox. The list is the one of its read (the group says when): a stream repaint does not refetch it, "Read again" does.
+// limit: the route's default unless "older" doubles it (up to the route's max); the group shows "loading" from the tap on
+async function mailLoad(c, { id = null, limit = null } = {}) {
+  const p = c.S.project; inboxView.mail = { ...(inboxView.mail?.project === p ? inboxView.mail : {}), project: p, loading: true };
+  try { const v = await c.get(`/api/mail?project=${encodeURIComponent(p)}${limit ? `&limit=${limit}` : ''}${id ? `&id=${encodeURIComponent(id)}` : ''}`);
+    inboxView.mail = { project: p, mails: v.mails, n: v.n, limit: v.limit, max: v.max, at: new Date().toISOString() }; }
+  catch (e) { inboxView.mail = null; c.err(`Mail failed: ${e.message}`); }   // the group offers its read again; the bar says why
+}
+const mailRead = (c, o) => { const done = mailLoad(c, o); c.render(); done.then(() => c.render()); };   // painted at once as loading, then with the mails
+/** a MAIL chip (prose.mjs idChip): the Inbox, in the chip's project, with Mail on and that mail as the page's place - marked and scrolled to
+ *  after the paint like a found question (lanes-acts.mjs placeEl: q-<id>); a new history entry, so Back returns. The go-to box (index.html
+ *  gotoOpen) opens a typed MAIL through it too */
+export async function mailGo(c, id, project) {
+  projTo(c, project); inboxView.show.add('mail'); await mailLoad(c, { id });
+  const S = c.S; S.tab = 'inbox'; S.sub = null; S.place = { tab: 'inbox', id }; S.placeGo = true; history.pushState(null, '', c.tabUrl()); c.render();
+}
 export const acts = {
-  'inbox-show': (b, { render }) => { const s = inboxView.show, k = b.dataset.show; if (s.has(k)) s.delete(k); else s.add(k); render(); },
+  'inbox-show': (b, c) => { const s = inboxView.show, k = b.dataset.show; if (s.has(k)) { s.delete(k); c.render(); return; }
+    s.add(k); if (k === 'mail') mailRead(c); else c.render(); },
+  'inbox-mail-read': (b, c) => mailRead(c),
+  'inbox-mail-more': (b, c) => { const v = inboxView.mail; mailRead(c, { limit: Math.min(v.max, v.limit * 2) }); },
+  'open-mail': (b, c) => mailGo(c, b.dataset.mail, b.dataset.project),
   answer: (b, c) => { if (b.dataset.choice) send(b, c, { choice: b.dataset.choice, text: b.dataset.text }); },   // the Inbox's Choose carries a choice only once a card is selected
   'answer-from': (b, c) => send(b, c, { from: b.dataset.from }),
   // INBOX-REPLIES: a bare key picks; other words = a message in the Q's thread; a sent answer drops its draft
@@ -171,5 +193,8 @@ export const acts = {
   rule: (b, c) => send(b, c, { ruling: Number(b.dataset.ruling) }, { draft: false }),   // INBOX-REPLIES: one tap confirms the ruling the controller proposed
   // inbox-thread S7: "Got it" on a closed thread (the Inbox, Home) = the owner read its closing reply (his seen on it); a stale tap is a 409
   'got-it': (b, c) => send(b, c, { seen: Number(b.dataset.seen) }, { draft: false }),
+  // perf-decay D2: the speed row's two acts (routes/speed.mjs); the button is disabled while its POST runs, a refusal says why on the page
+  'speed-fix': (b, c) => { b.disabled = true; c.act(() => c.post('/api/speed/fix', { project: b.dataset.project })).finally(() => { b.disabled = false; }); },
+  'speed-waive': (b, c) => { b.disabled = true; c.act(() => c.post('/api/speed/waive', { project: b.dataset.project, budget: b.dataset.budget })).finally(() => { b.disabled = false; }); },
   ...proseActs,
 };
