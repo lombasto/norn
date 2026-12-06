@@ -71,14 +71,14 @@ import { loadTab, loadParts, partsKey, renderTab, healthStates, pageTitle, needs
 import { rmScopeNext, rmUrlHash, parseRmHash, renderRmEditor, rmEditBody, rmFind } from '/pages/roadmap.mjs';
 import { esc, setHomeNames, setModelAliases } from '/cells.mjs';
 import DOMPurify from '/vendor/purify.es.mjs';
-import { renderDeliverable, dupRefusal, pauseMenu, stripCards } from '/ui.mjs';
+import { renderDeliverable, dupRefusal, pauseMenu, stripCards, paintWaitsStrip } from '/ui.mjs';
 import { matchText, syncLines, setHead } from '/pages/settings.mjs';
 import { LANE_SHOW, LANE_SHOW_DEFAULT } from '/pages/lanes.mjs';
 import { runsViewOf, runsViewQs } from '/pages/runs.mjs';
 import { acts as laneActs, laneEsc, placeOf, placeQs, placeEl, laneAt, planHz } from '/pages/lanes-acts.mjs';
 import { acts as runActs, runsClose } from '/pages/runs-acts.mjs';
 import { acts as contextActs } from '/pages/context-acts.mjs';
-import { acts as inboxActs, answerPaint, liveTick, pickClick, pickKey, pickKeep, pickFocus, sentState, proseFit, proseLinks, proseKeys } from '/pages/inbox-acts.mjs';
+import { acts as inboxActs, answerPaint, liveTick, pickClick, pickKey, pickKeep, pickFocus, sentState, proseFit, proseLinks, proseKeys, mailGo } from '/pages/inbox-acts.mjs';
 import { acts as ledgerActs } from '/pages/ledger-acts.mjs';
 import { acts as spendActs } from '/pages/spend-acts.mjs';
 import { acts as slopActs } from '/pages/slop-acts.mjs';
@@ -306,10 +306,11 @@ async function render(force = false, why = []) {
     const want = loadTab(tab, S.project, pg, { doc: S.doc, docLine: S.docLine, docSrc: S.docSrc, wide: !matchMedia('(max-width:700px)').matches, runsWindow: S.runsView.window, ledgerN: S.ledgerN, adoptAdd: S.adoptAdd, adoptScan: S.adoptScan, projects: S.projects, parts: S.parts, sub: S.sub, finding: tab === 'slop' ? S.finding : null, kind: S.slopKind, limit: S.subLimit, batch: S.batch, fixall: tab === 'slop' ? S.fixall : null, case: S.case, file: S.codeFile, dwarf: S.dwarf, sort: tab === 'tests' ? S.testsSort : tab === 'code' ? S.codeSort : null, q: S.testsQ, folder: S.codeFolder, reading: S.codeReading, laneShow: S.laneShow, place: S.place });
     // NORN-UI-NAV: the bar paints first, the strip (GET /api/strip) beside the page's own fetch, never in front of it
     document.body.dataset.tab = S.tab; $('#setview').hidden = S.tab !== 'settings'; paintNav(); if (!S.ov) paintStrip();   // Settings opens over the page (#setview)
-    step('render:header'); header(g, keep).catch(e => err('Status failed: ' + e.message)); if (guardDue(why)) guardHeader();
+    step('render:header'); const hd = header(g, keep).catch(e => err('Status failed: ' + e.message)); if (guardDue(why)) guardHeader();
     chatLive(S.tab === 'controller' && S.project && S.project !== 'all' ? S.project : null);
     S.tab = tab;
     step('render:loadTab ' + S.tab); const d = await want;
+    if (paintWaitsStrip(S.tab, S.ov)) { step('render:strip'); await hd; }   // ui.mjs paintWaitsStrip: Spend paints from the strip, which nothing repaints in it later
     if (seq !== S.renderSeq) return;
     // S11d: a stream render whose page reads were all 304 (the objects the last paint used) on the same tab and view paints nothing:
     // the scroll, the focus and the drafts stay as they are. Not while the page shown still waits on its parts (S.last.parts_loading:
@@ -815,13 +816,14 @@ function ridGo(id, project = null) { const k = id.split(/[-:]/)[0];
 /** ui-pass S3: the page's place (lanes-acts.mjs placeOf); a new one is applied once after the next paint (S.placeGo); a record is also the filter */
 function placeSet(at) { S.place = at; S.placeGo = !!at; if (at?.tab === 'records') S.find = at.id; }
 // ui-pass S2: the go-to box (shell.mjs) - Enter parses the text (goto.mjs) and sends it through the jumps above: a run to its feed, a DLV
-// to its drawer, a file to Code, every other name through the id chip's ridGo. A name no page shows stays in the box as "not found: <text>"
+// to its drawer, a file to Code, a MAIL to the Inbox with Mail on (the MAIL chip's mailGo, readable-text S8b), every other name through the id chip's ridGo. A name no page shows stays in the box as "not found: <text>"
 function gotoOpen(text) {
   const g = parseGoto(text); S.gotoMiss = g || !String(text).trim() ? null : String(text).trim(); if (!g) { paintNav(); return; }
   if (S.moreOpen) moreShow(false, false); for (const i of document.querySelectorAll('[data-goto] input')) i.value = '';
   if (g.run) { feedGo(S.project, g.run); return; }
   if (g.dlv) { paintNav(); openDlv(null, g.dlv); return; }
   if (g.file) { S.tab = 'code'; S.codeFile = g.file; S.sub = null; history.pushState(null, '', tabUrl()); render(); return; }
+  if (g.mail) { mailGo(C, g.mail, null); return; }
   ridGo(g.rm ?? (g.tab === 'lanes' ? 'L:' + g.find : g.find));
 }
 document.addEventListener('submit', e => { const f = e.target.closest('[data-goto]'); if (f) { e.preventDefault(); gotoOpen(f.querySelector('input').value); } });

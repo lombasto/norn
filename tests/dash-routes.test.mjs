@@ -105,8 +105,8 @@ test('the census counts every GET of the Lanes page', () => {
   for (const k of LANES_KEYS.filter(x => x.startsWith('GET '))) assert.ok(census.includes(`'${k.slice(4)}`), `the census does not ask ${k}`);
 });
 
-// W9D4: the Inbox page's keys (its rows, the answer, a directive, the first task, the hand-edit card's two, the prose context and its resolve call: readable-text S2) and the Records page's
-const INBOX_KEYS = ['GET /api/handedit/diff', 'GET /api/inbox', 'GET /api/prose', 'POST /api/answer', 'POST /api/directive', 'POST /api/first-task', 'POST /api/handedit', 'POST /api/prose/resolve'];
+// W9D4: the Inbox page's keys (its rows, the answer, a directive, the first task, the hand-edit card's two, the prose context and its resolve call: readable-text S2, the Mail group's mails: S8) and the Records page's
+const INBOX_KEYS = ['GET /api/handedit/diff', 'GET /api/inbox', 'GET /api/mail', 'GET /api/prose', 'POST /api/answer', 'POST /api/directive', 'POST /api/first-task', 'POST /api/handedit', 'POST /api/prose/resolve'];
 const RECORDS_KEYS = ['GET /api/record', 'GET /api/records', 'POST /api/decision/overrule', 'POST /api/directive/revoke'];
 test('the Inbox and Records pages are routes/inbox.mjs and routes/records.mjs: their keys there, their literals and stretches gone from server.mjs', () => {
   for (const [name, keys, firsts] of [['inbox', INBOX_KEYS, ['lazy', 'replyNow']], ['records', RECORDS_KEYS, ['noteTexts']]]) {   // regions.mjs MARKS of their stretches
@@ -257,7 +257,7 @@ test('the census counts every GET of Settings and the Ledger page', () => {
 // files the browser loads (the page with its token, the token's renewal, the modules, sheets, vendor libs, the Norn look and art) and the
 // state stream; only the gate (an unpaired phone's pairing page and claim) stays in server.mjs
 const D10_KEYS = { guarantor: ['POST /api/guarantor'], remote: ['GET /api/remote', 'POST /api/remote/off', 'POST /api/remote/on', 'POST /api/remote/pair', 'POST /api/remote/revoke'],
-  speed: ['GET /api/speed', 'GET /api/test/block', 'GET /api/timing', 'POST /api/speed/paint'], stream: ['GET /api/stream'] };
+  speed: ['GET /api/speed', 'GET /api/test/block', 'GET /api/timing', 'POST /api/speed/fix', 'POST /api/speed/paint', 'POST /api/speed/waive'], stream: ['GET /api/stream'] };
 const stub = () => ({ o: {}, projects: [], machine: {}, use: () => ({}), fail: (s, m) => Object.assign(new Error(m), { status: s }) });
 test('server.mjs has no route === test for an /api path outside the gate, no REST, no post; the core\'s routes are in their modules', () => {
   assert.deepEqual([...SERVER.matchAll(/route === '(\/api[^']*)'/g)].map(m => m[1]), ['/api/remote/claim'], 'only the gate\'s claim (an unpaired phone) is tested by literal');
@@ -271,6 +271,8 @@ test('server.mjs has no route === test for an /api path outside the gate, no RES
   for (const k of ['GET /api/remote', 'GET /api/speed', 'GET /api/test/block', 'GET /api/timing']) assert.equal(built[k.split('/')[2] === 'remote' ? 'remote' : 'speed'].routes[k].stateless, true, `${k} reads no project state`);
   for (const k of ['POST /api/remote/pair', 'POST /api/remote/revoke', 'POST /api/remote/on', 'POST /api/remote/off']) assert.equal(built.remote.routes[k].free, true, `${k} runs outside the serial queue (on / off: one switch at a time of their own)`);
   assert.equal(built.speed.routes['POST /api/speed/paint'].free, true, 'a paint row (perf-decay D5) waits on no write: outside the serial queue');
+  assert.equal(built.speed.routes['POST /api/speed/fix'].free, true, 'Queue a fix lane (perf-decay D2) waits on a CLI child, not on a write of this server: outside the serial queue');
+  assert.equal(built.speed.routes['POST /api/speed/waive'].free, undefined, 'Waive 7 days writes a decision record: in the serial queue');
   assert.equal(built.guarantor.routes['POST /api/guarantor'].free, undefined, 'the guarantor switch waits in the serial queue, as it did');
   const files = ROUTES.find(x => x.name === 'files'); assert.ok(files, 'routes/files.mjs is loaded');
   const fk = Object.keys(files.mod.default(stub()).routes);

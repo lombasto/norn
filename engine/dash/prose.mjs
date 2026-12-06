@@ -21,7 +21,7 @@
 //   pathOpen(path, { code } | { doc }, project), alarmOpen(GRD id, run, project, label) -> the button a resolved chip becomes (readable-text
 //     S2: a chip no key opens names itself, .ppath[data-path] / .r-grd[data-grd]; the page asks POST /api/prose/resolve once and swaps it in)
 // What it marks, never inside code, links or paths: RUN- Q- DEC- DIR- DLV- RM- WVR- MAIL- GRD- ids, L:lane and L:home/lane as chips
-// (data-rid / data-dlv: the page opens each where it lives; WVR / MAIL / GRD are titled with their command, a GRD opens its run once resolved), "Q-b-1..5" / "GRD-b-1/2" as
+// (data-rid / data-dlv: the page opens each where it lives; a MAIL opens in the Inbox (open-mail); WVR / GRD are titled with their command, a GRD opens its run once resolved), "Q-b-1..5" / "GRD-b-1/2" as
 // two chips, CI-n; DONE STOPPED HANDOFF KILLED LOST right after a run chip as its outcome chip; role:x@home and "home b" as a quiet mark
 // that opens nothing (DEC-b-346); PR #n; a commit sha next to a git word (main, head, red too) or alone in backticks; file paths
 // (absolute Windows / POSIX, relative with a separator and an extension, a bare name with a known extension), a :line or :from-to kept
@@ -108,12 +108,14 @@ function spans(s, cb) {
 const RID_PAGE = new Set(['RUN', 'Q', 'DEC', 'DIR', 'RM', 'L']);   // the page opens these where they live (index.html data-rid)
 const pj = ctx => ctx.project ? ` data-project="${esc(ctx.project)}"` : '';
 /** an id as the dashboard's chip (readable-text S6: every page draws its chips here, none builds the anchor): RUN Q DEC DIR RM L: jump
- *  where they live (data-rid), DLV opens its drawer, WVR / MAIL / GRD are titled with their command; label / title / an extra class optional */
+ *  where they live (data-rid), DLV opens its drawer, MAIL the Inbox's Mail group, WVR / GRD are titled with their command; label / title / an extra class optional */
 export function idChip(id, ctx = {}, { label = id, title = null, cls: more = '' } = {}) {
   const k = id.split(/[-:]/)[0], cls = `rid r-${k.toLowerCase()}${more ? ' ' + more : ''}`;
   if (RID_PAGE.has(k)) return `<a class="${cls}" href="#" data-rid="${esc(id)}"${pj(ctx)}${title ? ` title="${esc(title)}"` : ''}>${esc(label)}</a>`;
   if (k === 'DLV') return `<a class="${cls}" href="#" data-dlv="${esc(id)}"${pj(ctx)}>${esc(label)}</a>`;
-  // WVR / MAIL: no page opens them; a GRD names itself for the page to ask which run raised it (alarmOpen)
+  // readable-text S8: a mail opens in the Inbox's Mail group, which loads on demand - an act (pages/inbox-acts.mjs open-mail), not the jump
+  if (k === 'MAIL') return `<button type="button" class="${cls}" data-act="open-mail" data-mail="${esc(id)}"${pj(ctx)} title="${esc(`${id}: open it in the Inbox`)}">${esc(label)}</button>`;
+  // WVR: no page opens it; a GRD names itself for the page to ask which run raised it (alarmOpen)
   return `<span class="${cls}"${k === 'GRD' ? ` data-grd="${esc(id)}"${pj(ctx)}` : ''} title="${esc(`norn rec show ${id}`)}">${esc(label)}</span>`;
 }
 const OUTCOME = 'DONE|STOPPED|HANDOFF|KILLED|LOST';   // a run's outcome words: the chip classes of base.css (.chip.done ...)

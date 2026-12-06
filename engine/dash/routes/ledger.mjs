@@ -1,5 +1,6 @@
 // The Ledger page's routes (PLAN-W9 3.4, stage D9): the ledger's lines a page at a time, and a synced project's Homes and Claims blocks
-// (async git on the local ledger repo only), which Settings > Sync reads too through cx.use('ledger').syncBlocks. server.mjs loads it
+// (async git on the local ledger repo only, kept in memory on its refs and rebuilt by the module's refresher step: ledger-speed S1),
+// which Settings > Sync reads too through cx.use('ledger').syncBlocks. server.mjs loads it
 // with every module of the folder. It imports neither server.mjs nor another route module. The prose renderer's keys are no part of the
 // answer: the page reads them as ctx.prose (GET /api/prose, readable-text S7).
 import fs from 'node:fs';
@@ -9,19 +10,64 @@ import { ledgerConfig } from '../../lib/ledger.mjs';
 import { isStale, leaderKey } from '../../lib/claims.mjs';
 
 export default cx => {
-  const { stAsync, readA, tail, policyOf, machine, metaRootDir, one } = cx;
+  const { stAsync, readA, policyOf, machine, metaRootDir, one, statSig, track, asRefresher } = cx;
   // the Ledger tab (LEDGER-UX R1): `count` lines (default 100, max 2000) ending `offset` lines before the end ("show older" pages);
   // runs = the run ids the Runs page lists, so the tab links only those
   async function ledgerPage(p, url) {
     const n = url.searchParams.get('count'), o = url.searchParams.get('offset');
     const count = Math.min(2000, Math.max(1, Number.parseInt(n ?? '', 10) || 100)), offset = Math.max(0, Number.parseInt(o ?? '', 10) || 0);
-    const all = p.ledger ? await tail(p.ledger, Infinity) : [], end = Math.max(0, all.length - offset), start = Math.max(0, end - count);
+    const all = p.ledger ? await linesOf(p.ledger) : [], end = Math.max(0, all.length - offset), start = Math.max(0, end - count);
     const sync = await syncBlocks(p);
     return { file: p.ledger ?? null, ledger: all.slice(start, end), total: all.length, count, offset, more: start > 0, ...sync };
+  }
+  // ledger-speed S1: the file's lines kept on its mtime + size (a GET stats it): the live ledger is 0.8 MB, read and split on every answer
+  const lines = new Map();
+  async function linesOf(f) {
+    const s = await statSig(f), k = lines.get(f);
+    if (k?.sig === s) return k.all;
+    const text = await readA(f, null), all = text === null ? [] : text.replace(/\r/g, '').replace(/\n$/, '').split('\n');
+    lines.set(f, { sig: s, all });
+    return all;
   }
   // RM-46 S3 (SPEC sec. 8 S3): a synced project's Ledger page carries the Homes block (each other home's fetched head, the last fetch, lag,
   // clock offset) and the Claims block (work claims with the stale flag on this home's clock, the merge leader). Async git on the local
   // ledger repo only: the fetch is the sync loop's (S4), never the page's. {} when the project is not synced.
+  // ledger-speed S1 (RM-b-82): that git (3 children: the home heads, the claims tree, its bodies) ran in every GET, 1.4 s warm live (a start
+  // is 450-500 ms on Windows). Its result is kept per ledger repo in two parts, each on its ref files' text (+ packed-refs' stat: a pack
+  // moves them there): homes on refs/sync/home/*, claims on refs/sync/claims (a renew moves it). The refresher rebuilds a part whose refs
+  // moved while a page asked in the last o.ledgerWantMs (15 min); a GET whose refs moved before that turn awaits the build (started as
+  // the refresher's: no start in the request), so no answer is older than the refs it read. A failed git (no claims ref yet) is kept as
+  // empty under its sig, as the GET showed it before: the next move of the ref rebuilds it.
+  const kept = new Map(), dirs = new Map();   // ledger dir -> { asked (ms), homes, claims: { sig, val, want, busy } }; project -> its ledger dir
+  const refText = f => fs.promises.readFile(f, 'utf8').then(t => t.trim(), () => '-');
+  async function sigsOf(L) {
+    const hd = path.join(L, 'refs', 'sync', 'home'), names = (await fs.promises.readdir(hd).catch(() => [])).sort(), packed = await statSig(path.join(L, 'packed-refs'));
+    const homes = await Promise.all(names.map(h => refText(path.join(hd, h)).then(t => `${h} ${t}`)));
+    return { homes: `${homes.join(',')}|${packed}`, claims: `${await refText(path.join(L, 'refs', 'sync', 'claims'))}|${packed}` };
+  }
+  const BUILD = {
+    homes: async L => String(await gitA(L, ['for-each-ref', '--format=%(refname:lstrip=3) %(objectname)', 'refs/sync/home/']) || '').split('\n').filter(Boolean).map(l => l.split(' ')),
+    // every claim at the tip (all projects': one listing serves each), its body parsed once; null = not JSON (that claim is left out)
+    claims: async L => {
+      const ls = String(await gitA(L, ['ls-tree', '-r', '-z', 'refs/sync/claims^{commit}']) || '').split('\0').filter(Boolean).map(l => { const [m, key] = l.split('\t'); return { sha: m.split(' ')[2], key }; })
+        .filter(e => e.key.startsWith('work/') || e.key.startsWith('leader/'));
+      const bodies = ls.length ? batchBodies(await gitA(L, ['cat-file', '--batch'], ls.map(e => e.sha).join('\n') + '\n') || Buffer.alloc(0)) : [];
+      return ls.map((e, i) => { try { return { key: e.key, c: JSON.parse(bodies[i]) }; } catch { return { key: e.key, c: null }; } });
+    },
+  };
+  /** part k of L at sig s: the kept value, else the build of s (queued behind one in flight, so the last sig asked lands last) */
+  function partOf(L, k, s) {
+    let e = kept.get(L); if (!e) kept.set(L, e = { asked: 0, homes: {}, claims: {} });
+    const x = e[k];
+    if (x.sig === s) return x.val;
+    if (x.busy && x.want === s) return x.busy;
+    x.want = s;
+    const b = x.busy = (x.busy || Promise.resolve()).then(() => track(asRefresher(() => BUILD[k](L)))).then(v => { x.val = v; x.sig = s; if (x.busy === b) x.busy = null; return v; });
+    return b;
+  }
+  const gitPart = async L => { const s = await sigsOf(L); return Promise.all([partOf(L, 'homes', s.homes), partOf(L, 'claims', s.claims)]); };
+  /** the refresher's step: a project's repo once a page asked it in the window */
+  const refreshKept = p => { const L = dirs.get(p.name); if (L && Date.now() - kept.get(L).asked < (cx.o.ledgerWantMs ?? 900000)) return gitPart(L); };
   const gitA = (dir, args, input) => new Promise(res => { const c = execFile('git', args, { env: { ...process.env, GIT_DIR: dir }, encoding: 'buffer', windowsHide: true, maxBuffer: 32 << 20 }, (e, out) => res(e ? null : out)); if (input !== undefined) c.stdin.end(input); });
   // cat-file --batch output -> [body string | null] in the order asked ("<sha> <type> <size>\n<body>\n" or "<name> missing\n")
   function batchBodies(buf) {
@@ -36,27 +82,26 @@ export default cx => {
     const cfg = home ? ledgerConfig(machine, { metaRoot: metaRootDir ?? path.resolve(p.state, '..', '..') }) : null;
     if (!cfg) return {};
     const L = cfg.dir, now = Date.now(), s = await stAsync(p), newest = s.newest || {};
+    dirs.set(p.name, L);
+    const [refs, ls] = await gitPart(L); kept.get(L).asked = now;
     let ft = {}; try { ft = JSON.parse(await readA(path.join(L, 'sync-fetch.json'), '{}')) || {}; } catch { /* a torn file: no fetch shown */ }
-    const refs = String(await gitA(L, ['for-each-ref', '--format=%(refname:lstrip=3) %(objectname)', 'refs/sync/home/']) || '').split('\n').filter(Boolean).map(l => l.split(' '));
     const rows = await Promise.all(refs.filter(([h]) => h !== home).map(async ([h, head]) => {
       const m = (await fs.promises.stat(path.join(p.state, 'homes', h, 'records.jsonl')).catch(() => null))?.mtimeMs, ts = newest[h];
       return { home: h, head, lag_s: ts ? Math.max(0, Math.round((now - ts) / 1000)) : null, ahead_s: ts && m ? Math.max(0, Math.round((ts - m) / 1000)) : null };
     }));
-    // the claims at the fetched tip: one ls-tree, one cat-file --batch; seen = this home's observer clock (S2b)
-    const ls = String(await gitA(L, ['ls-tree', '-r', '-z', 'refs/sync/claims^{commit}']) || '').split('\0').filter(Boolean).map(l => { const [m, key] = l.split('\t'); return { sha: m.split(' ')[2], key }; })
-      .filter(e => e.key.startsWith(`work/${p.name}/`) || e.key === leaderKey(p.name));
-    const bodies = ls.length ? batchBodies(await gitA(L, ['cat-file', '--batch'], ls.map(e => e.sha).join('\n') + '\n') || Buffer.alloc(0)) : [];
+    // the claims at the fetched tip (kept: one ls-tree, one cat-file --batch per move); seen = this home's observer clock (S2b)
     let seen = {}; try { seen = JSON.parse(await readA(path.join(p.state, 'sync', 'claims-seen.json'), '{}')) || {}; } catch { /* a torn file: nothing seen yet */ }
-    const pol = policyOf(p).policy.sync, work = [];
+    const pol = policyOf(p).policy.sync, work = [], lk = leaderKey(p.name);
     let leader = null;
-    ls.forEach((e, i) => { let c; try { c = JSON.parse(bodies[i]); } catch { return; /* a claim body that is not JSON: that claim is left out */ }
-      if (e.key === leaderKey(p.name)) { leader = c; return; }
-      if (c?.kind === 'work') work.push({ key: e.key, home: c.home, lane: c.lane, n: c.n, run: c.run ?? null, items: c.items || [], renewed_at: c.renewed_at, stale: c.home !== home && isStale(seen[e.key], c, now, pol) }); });
+    for (const { key, c } of ls) { if (c === null || !(key.startsWith(`work/${p.name}/`) || key === lk)) continue;   // a body that is not JSON: that claim is left out
+      if (key === lk) { leader = c; continue; }
+      if (c?.kind === 'work') work.push({ key, home: c.home, lane: c.lane, n: c.n, run: c.run ?? null, items: c.items || [], renewed_at: c.renewed_at, stale: c.home !== home && isStale(seen[key], c, now, pol) }); }
     return { homes: { home, fetched_at: ft.fetched_at ?? null, fetch_error: ft.fetch_error ?? null, rows }, claims: { work, leader } };
   }
 
   return {
     routes: { 'GET /api/ledger': ({ url }) => ledgerPage(one(url), url) },
+    refresh: p => refreshKept(p),   // a kept repo whose refs moved, rebuilt between two GETs
     share: { syncBlocks },   // Settings > Sync's Homes rows
   };
 };
