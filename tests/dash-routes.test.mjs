@@ -8,7 +8,8 @@
 // laneCounts, runningRows, stopSaid) exported from it alone; every cx.use names a module or a REST entry. W9D4: the Inbox (with its
 // hand-edit card's two routes) and Records are the fourth and fifth: replyNow off the core, checkinStarting read through cx. W9D5: the
 // shell (strip, Overview, project list) and Spend (usage, the account worker, advice) are the sixth and seventh. W9D6: Context (the
-// instruction scan cache and its workers, the setup review) and Docs (the one reader) are the eighth and ninth. Temp dirs only.
+// instruction scan cache and its workers, the setup review) and Docs (the one reader) are the eighth and ninth. W9D7: Slop (the Guard,
+// the meter the strip shows, the fixer's POSTs), Tests and Code (the code viewer, Code > Map) are the tenth to twelfth. Temp dirs only.
 // reads: engine/dash/routes/*.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -163,6 +164,30 @@ test('the census counts every GET of the Context and Docs pages', () => {
   const census = fs.readFileSync(path.join(HERE, 'dash-async-census.test.mjs'), 'utf8');
   assert.ok(['context', 'docs'].every(n => ROUTES.some(m => m.name === n)), 'routes/context.mjs and routes/docs.mjs are loaded');
   for (const k of [...CONTEXT_KEYS, ...DOCS_KEYS].filter(x => x.startsWith('GET '))) assert.ok(census.includes(`'${k.slice(4)}`), `the census does not ask ${k}`);
+});
+
+// W9D7: the Slop page (the Guard, the fixer's POSTs: Fix all, its result and declines, an audit hunk, a second-voice thumb), the Tests
+// page and the code viewer (the file, its history and blame, the Code page, Code > Map); slop's share carries the strip's meter
+const SLOP_KEYS = ['GET /api/guard', 'POST /api/audit', 'POST /api/fixall', 'POST /api/fixdecline', 'POST /api/fixresult', 'POST /api/slop/rate'], TESTS_KEYS = ['GET /api/tests'];
+const CODE_KEYS = ['GET /api/code', 'GET /api/source', 'GET /api/source/blame', 'GET /api/source/history', 'GET /code-map/'];
+test('the Slop, Tests and Code pages are routes/slop.mjs, routes/tests.mjs and routes/code.mjs: their keys there, their literals and stretches gone from server.mjs, no REST entry', () => {
+  for (const [name, keys, firsts] of [['slop', SLOP_KEYS, ['insForGuard', 'fixUsage']], ['tests', TESTS_KEYS, ['testedView', 'gitCwd']], ['code', CODE_KEYS, ['repoSource']]]) {   // regions.mjs MARKS of their stretches
+    const m = ROUTES.find(x => x.name === name);
+    assert.ok(m, `routes/${name}.mjs is loaded`);
+    const built = m.mod.default({ o: {}, projects: [], use: () => ({}) });
+    try { assert.deepEqual(Object.keys(built.routes).sort(), keys); } finally { built.close?.(); }
+    for (const k of keys) assert.ok(!SERVER.includes(`'${k.split(' ')[1]}'`), `server.mjs still names ${k}`);
+    for (const n of firsts) assert.ok(!new RegExp(`^ {2}(?:async )?(?:function|const|let) ${n}\\b`, 'm').test(SERVER), `server.mjs still declares ${n}`);
+    assert.ok(!REST_KEYS.includes(name), `${name} has a module: no REST entry`);
+  }
+  assert.equal(typeof ROUTES.find(x => x.name === 'slop').mod.default({ o: {}, projects: [], use: () => ({}) }).share?.meterView, 'function', 'the strip reads the meter through cx.use(\'slop\')');
+  assert.deepEqual(REST_KEYS, ['settings'], 'REST holds only the Settings page (D9 moves it)');
+});
+
+test('the census counts every GET of the Slop, Tests and Code pages (the source viewer and Code > Map aside: they need a repo file, a code graph)', () => {
+  const census = fs.readFileSync(path.join(HERE, 'dash-async-census.test.mjs'), 'utf8');
+  assert.ok(['slop', 'tests', 'code'].every(n => ROUTES.some(m => m.name === n)), 'routes/slop.mjs, routes/tests.mjs and routes/code.mjs are loaded');
+  for (const k of [...SLOP_KEYS, ...TESTS_KEYS, ...CODE_KEYS].filter(x => x.startsWith('GET /api/') && !x.startsWith('GET /api/source'))) assert.ok(census.includes(`'${k.slice(4)}`), `the census does not ask ${k}`);
 });
 
 test('a key in two modules stops createDashboard naming both files; so does cx.use of a name no module has', async () => {
