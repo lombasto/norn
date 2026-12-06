@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { crewState, pickDwarf, dwarfDisplay, dwarfOf, withCrew, lanePins, kindWord, drawName, nameOf, nameKey, slugOf, seenNames, homeSeed, DENY,
   GIVEN_HEAD, GIVEN_TAIL, CLAN_HEAD, CLAN_TAIL } from '../engine/lib/crew.mjs';
 import { startRun, stopRun, queueOf, readiness, takesDwarf, RunRefused } from '../engine/lib/runs.mjs';
-import { loadState, record, crewFile, copyItems } from '../engine/lib/records.mjs';
+import { loadState, loadStateAsync, record, crewFile, copyItems } from '../engine/lib/records.mjs';
 import { waitWords } from '../engine/lib/waitwords.mjs';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
 import { runEnded } from './helpers/wait.mjs';
@@ -101,7 +101,7 @@ test('unique across homes: a hire never takes a name the other homes\' run copie
   assert.equal(homeSeed(d.state), 'b', 'a synced machine seeds with its home id');
 });
 
-test('the one-time rename: a dwarf hired before the names gets a drawn name, keeps its id and its runs; the runs show the new name', () => {
+test('the one-time rename: a dwarf hired before the names gets a drawn name, keeps its id and its runs; the runs show the new name', async () => {
   const d = sandbox();
   fs.mkdirSync(path.dirname(crewFile(d.state)), { recursive: true });
   fs.writeFileSync(crewFile(d.state), ['thorin', 'balin'].map((id, i) => JSON.stringify({ v: 1, seq: i + 1, at: '2026-11-20T00:00:00Z', id, kind: 'dwarf', ev: 'hire', by: 'launcher', data: {} })).join('\n') + '\n');
@@ -113,9 +113,14 @@ test('the one-time rename: a dwarf hired before the names gets a drawn name, kee
   for (const e of renames) { assert.deepEqual(Object.keys(e.data), ['name'], 'the new name only, no alias of the old'); assert.ok(!/thorin|balin/i.test(e.data.name)); }
   const st = d.dwarves();
   assert.equal(st.thorin.name, renames[0].data.name); assert.equal(st.thorin.named, true); assert.equal(st.thorin.state, 'active');
-  assert.deepEqual(dwarfOf(loadState(d.state).items[run.id]), { id: 'thorin', name: renames[0].data.name }, 'the old run shows the new name');
+  assert.deepEqual(dwarfOf(loadState(d.state).items[run.id]), { id: 'thorin', name: renames[0].data.name, look: st.thorin.look.config }, 'the old run shows the new name and the look it got once');
   withCrew(d.state, () => {}, { home: 'b' });
   assert.equal(crewEvents(d.state).length, evs.length, 'once: a named dwarf is not renamed again');
+  // DWARVES S3b: the row carries the crew's newest look (a re-pick reaches every run the dwarf took), on the dashboard's async read too
+  const picked = { ...st.thorin.look.config, headwear: st.thorin.look.config.headwear === 'crown' ? 'hood' : 'crown' };
+  fs.appendFileSync(crewFile(d.state), JSON.stringify({ v: 1, seq: 99, at: '2026-11-21T00:00:00Z', id: 'thorin', kind: 'dwarf', ev: 'look', by: 'owner', data: { roll: st.thorin.look.roll, config: picked, prev: st.thorin.look, act: 'pick' } }) + '\n');
+  assert.deepEqual(dwarfOf(loadState(d.state).items[run.id]).look, picked);
+  assert.deepEqual(dwarfOf((await loadStateAsync(d.state)).items[run.id]).look, picked);
 });
 
 test('another home\'s runs: every run of its dwarf shows the name its newest run carries', () => {
@@ -127,6 +132,7 @@ test('another home\'s runs: every run of its dwarf shows the name its newest run
     ev(3, 'RUN-3', '2026-11-19T00:00:00Z', { dwarf: 'nori' })].join('\n') + '\n');
   const by = Object.fromEntries(copyItems(d.state, 'run').map(r => [r.id, dwarfDisplay(r.data)]));
   assert.deepEqual(by, { 'RUN-1': 'Gorrik Ashdelve', 'RUN-2': 'Gorrik Ashdelve', 'RUN-3': 'nori' });
+  for (const r of copyItems(d.state, 'run')) assert.deepEqual(Object.keys(dwarfOf(r)), ['id', 'name'], `${r.id}: the copies hold no crew, so no look and no icon`);
 });
 
 test('who takes a run: an active free dwarf, else a hire; a busy pinned dwarf waits', () => {

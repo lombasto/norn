@@ -75,8 +75,9 @@ export function drawName({ home, n, taken = new Set(), deny = DENY }) {
 
 /** a run's dwarf as a person reads it, from the run's data: its name (dwarf_name: the crew's current name, records.mjs loadState / copyItems), else its id; null for no dwarf */
 export const dwarfDisplay = d => (d?.dwarf ? d.dwarf_name ?? d.dwarf : null);
-/** a run's dwarf as a page row field: { id, name } | null (a run with no dwarf: a check-in, a merge, a run from before the crew) */
-export const dwarfOf = r => (r?.data?.dwarf ? { id: r.data.dwarf, name: dwarfDisplay(r.data) } : null);
+/** a run's dwarf as a page row field: { id, name, look? } | null (a run with no dwarf: a check-in, a merge, a run from before the crew);
+ * look: the stored look config (dwarf_look, records.mjs loadState) the page draws as the icon - none on another home's run, so no icon */
+export const dwarfOf = r => (r?.data?.dwarf ? { id: r.data.dwarf, name: dwarfDisplay(r.data), ...(r.data.dwarf_look ? { look: r.data.dwarf_look } : {}) } : null);
 /** the kind word a page shows for a run with no dwarf (3.3): Norn's own steps by their kind, a run from before the crew as 'worker' */
 export const kindWord = d => (d?.kind === 'checkin' ? 'check-in' : d?.kind === 'audit' ? 'audit' : d?.kind === 'interactive' ? 'session' : d?.role === 'helper' ? 'helper'
   : String(d?.stage ?? '').toUpperCase() === 'MERGE' ? 'merge' : 'worker');

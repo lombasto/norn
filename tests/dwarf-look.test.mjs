@@ -13,9 +13,12 @@ import { LOOK_LAYERS, rollLook, hireLook, withCrew, crewState } from '../engine/
 import { iconSvg, figureSvg } from '../engine/dash/norn/dwarf.mjs';
 import { HEX } from '../engine/dash/norn/pixel.mjs';
 import { crewFile } from '../engine/lib/records.mjs';
+import { dwarfName, runWho } from '../engine/dash/cells.mjs';
+import filesRoutes from '../engine/dash/routes/files.mjs';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
 
 const NORN = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'engine', 'bin', 'norn.mjs');
+const DASH = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'engine', 'dash');
 const norn = (args, env = {}) => {
   const r = spawnSync(process.execPath, [NORN, ...args], { encoding: 'utf8', windowsHide: true, env: { ...process.env, META_ROLE: '', META_PROJECT: '', META_STATE: '', META_NO_TICK: '1', ...env } });
   return { code: r.status, out: r.stdout.trim(), err: r.stderr.trim() };
@@ -117,4 +120,34 @@ test('norn crew look: re-roll increments roll, pick sets one layer, back returns
   r = norn(['crew', 'look', 'nobody', '--reroll', '--as', 'owner'], env);
   assert.notEqual(r.code, 0); assert.match(r.err, /no dwarf "nobody"/);
   assert.equal(looks().length, n, 'a refusal writes nothing');
+});
+
+// DWARVES S3b: the icon beside every dwarf name on the pages - a row's dwarf carries its stored look (records.mjs dwarf_look -> crew.mjs
+// dwarfOf), cells.mjs dwarfName draws it on a tile before the name; the browser loads it through files.mjs's NORN list
+test('dwarfName draws the stored look on a tile before the name, aria-hidden; no look, no icon - the name as before', () => {
+  const look = rollLook('brakdun', 0), html = dwarfName({ id: 'brakdun', name: 'Brakdun <Stonebeard>', look });
+  assert.equal(html, ` <b class="aname" data-dwarf="brakdun"><span class="dwarf-tile" aria-hidden="true">${iconSvg(look)}</span>Brakdun &lt;Stonebeard&gt;</b>`);
+  assert.equal(dwarfName({ id: 'dori', name: 'Dori' }), ' <b class="aname" data-dwarf="dori">Dori</b>', 'another home\'s run: no look, no tile');
+  assert.equal(runWho({ id: 'brakdun', name: 'B', look }), dwarfName({ id: 'brakdun', name: 'B', look }), 'runWho draws it too');
+  assert.equal(dwarfName(null), '');
+});
+
+test('the browser gets the icon: /norn/dwarf.mjs and what it imports are served (a 404 would stop every page that loads cells.mjs)', async () => {
+  const route = filesRoutes({ o: {}, fail: (status, m) => Object.assign(new Error(m), { status }) }).routes['GET /norn/*'];
+  const get = async rest => { let out = null; await route({ rest, send: (code, body, type) => { out = { code, body, type }; } }); return out; };
+  const src = f => fs.readFileSync(path.join(DASH, f), 'utf8'), rel = s => [...s.matchAll(/from '\.\/(?:norn\/)?([a-z]+\.mjs)'/g)].map(m => m[1]);
+  assert.ok(src('cells.mjs').includes("from './norn/dwarf.mjs'"), 'cells.mjs draws with dwarf.mjs');
+  for (const f of ['dwarf.mjs', ...rel(src('norn/dwarf.mjs'))]) {
+    const r = await get(f);
+    assert.equal(r.code, 200, f); assert.match(r.type, /^text\/javascript/); assert.equal(r.body, src(path.join('norn', f)));
+  }
+});
+
+test('the tile: --soft fill, --line edge, 16 art px at k1 whole device px (k1 by resolution: 1, 2 from 1.5dppx, 3 from 2.5dppx)', () => {
+  const css = fs.readFileSync(path.join(DASH, 'css', 'base.css'), 'utf8');
+  const rule = css.match(/\.dwarf-tile\{([^}]*)\}/)?.[1] ?? '';
+  assert.match(rule, /background:var\(--soft\)/); assert.match(rule, /border:var\(--d1\) solid var\(--line\)/); assert.match(rule, /box-sizing:content-box/);
+  assert.match(rule, /width:calc\(16 \* var\(--d1\)\)/); assert.match(rule, /height:calc\(16 \* var\(--d1\)\)/); assert.doesNotMatch(rule, /--[a-z]+:/, 'no custom property: the palette lock reads it as a colour');
+  assert.match(css, /@media \(min-resolution:1\.5dppx\)\{\.dwarf-tile\{width:calc\(32 \* var\(--d1\)\);height:calc\(32 \* var\(--d1\)\)\}\}/);
+  assert.match(css, /@media \(min-resolution:2\.5dppx\)\{\.dwarf-tile\{width:calc\(48 \* var\(--d1\)\);height:calc\(48 \* var\(--d1\)\)\}\}/);
 });
