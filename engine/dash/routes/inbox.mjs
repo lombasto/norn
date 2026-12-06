@@ -1,0 +1,224 @@
+// The Inbox page's routes (PLAN-W9 3.4, stage D4): its rows (GET /api/inbox: the setup, hold, speed, context, hand-edit, login,
+// question, enforce, audit, fixer and Resolved rows, and the prose renderer's keys), the owner's answer in a thread and the check-in
+// that replies at once (replyNow), a directive, the first task, and the hand-edit card's take back / keep and its diff (regions.mjs
+// files those two under lanes; the Inbox's card is their caller). The world's needs by lane (laneNeeds, lanes.mjs worldOf) are written
+// here. server.mjs loads it with every module of the folder; the core and the other pages take its share through cx.use('inbox'). The
+// check-in flag stays the core's (/api/checkin still is): read and set through cx. It imports neither server.mjs nor another route module.
+import fs from 'node:fs';
+import path from 'node:path';
+import { recordsFile, RecordError, homeOf as homeIdOf, laneNameIn, holdOnLane, holdWho } from '../../lib/records.mjs';
+import { possibleAnswers } from '../../lib/qreconcile.mjs';
+import { messagesOf, seenOf, rulingOf, unanswered, pickOf, closingOf } from '../../lib/qthread.mjs';
+import { hbPath, STALE_MS } from '../../lib/runs.mjs';
+import { githubRepo } from '../../lib/overlap.mjs';
+import { tailA } from '../../lib/agents.mjs';
+import { workInit, onWork } from '../../lib/progress.mjs';
+import { loginHolds } from '../../lib/authguard.mjs';
+import { gateFile } from '../../lib/gate.mjs';
+import { newLaneAsync, LaneError } from '../../lib/lanenew.mjs';
+import { proposalOf } from '../../lib/adopt.mjs';
+import { readHoldAsync, holdItem, noticeMin } from '../../lib/holds.mjs';
+import { handEdits, takeBack, keepEdit, handEditDiff } from '../../lib/handedits.mjs';
+import { existsA, existsS } from '../../lib/fsnap.mjs';
+import { answererOf } from '../home.mjs';
+import { isNeed, needsYou } from '../terms.mjs';
+import { docKey } from '../docparts.mjs';
+import { pathsIn } from '../prose.mjs';
+import { enforceCardsAsync } from '../../lib/rules.mjs';
+import { auditsView } from '../../lib/audit.mjs';
+import { dupOf, dupMessage } from '../../lib/dupdirs.mjs';
+import { fixBatch, fixCards } from '../../lib/fixer.mjs';
+import { stopsCheckins } from '../../lib/pausemode.mjs';
+import { FLAG_RANK } from '../../lib/ctxitems.mjs';
+
+export default cx => {
+  // the factory runs before the core's stores and timers exist: it sets up its own maps only; the speed watch and the check-in flag are
+  // read on cx at the call (declared further down / reassigned), and the pages not moved yet (context, docs, shell: REST) asked there too
+  const { fail, kid, pick, one, st, stAsync, runsOf, policyOf, pauseOfP, pausedFiles, foreign, laneFrom, firstP, platform, pview, viewsA, rec, readA, str, FIRST_LANE } = cx;
+  // The Inbox holds only what the owner must answer (a resolved Q is for information); its one count is terms.mjs needsYou, so Overview,
+  // Inbox, Home and the project picker agree. A failing Inbox fails the route: "nothing needs you" would hide the very thing broken.
+  // inbox-live S2: what answererOf (home.mjs) needs to say who answers a waiting Inbox message - the run records, a running
+  // check-in's heartbeat time (the .hb file, as the Runs page) and its last tool (its transcript's open call: the progress tail, cached),
+  // when the next check-in is due (the last tick or check-in + the cadence) and the reason none runs (a pause that stops check-ins, else
+  // the skip of a tick newer than the message - the tick's own words). Every part it cannot read is null.
+  const lazy = fn => { let v; return () => (v ??= fn()); };
+  async function answerParts(p, s) {
+    const runs = runsOf(s), ck = runs.filter(r => r.data?.kind === 'checkin'), live = ck.filter(r => r.state === 'running').at(-1);
+    let beat = null, doing = null, due = null, why = null, last = null;
+    if (live) {
+      beat = await fs.promises.stat(hbPath(p.state, live.id)).then(x => new Date(x.mtimeMs).toISOString(), () => null);
+      try { const f = await cx.use('runs').transcriptOf(live), w = f ? (await tailA(f, pview(f), workInit, onWork))?.c : null, o = w ? Object.values(w.open).at(-1) : null;
+        doing = o ? `running ${o.name}` : w?.last ? 'thinking' : null; } catch { doing = null; }
+    } else {
+      const g = await readA(gateFile(p.state), '').then(x => { try { return JSON.parse(x); } catch { return null; } }), pz = pauseOfP(p);
+      const every = policyOf(p).policy?.cadence?.checkin_interval_min, t0 = [g?.last?.ts, ck.at(-1)?.created].map(x => Date.parse(x ?? '')).filter(Number.isFinite);
+      if (Number.isFinite(every) && t0.length) due = new Date(Math.max(...t0) + every * 60000).toISOString();
+      if (stopsCheckins(pz)) why = pz.mode === 'all' ? 'everything is paused' : 'check-ins are paused';
+      else if (g?.last?.verdict === 'skip') last = g.last;
+    }
+    return { runs, beat: () => beat, doing: () => doing, due, why, last };
+  }
+  const RESOLVED_MAX = 20;   // the Resolved view's newest answered / applied Qs per project
+  // dash-speed S2: ONE Inbox row while any speed budget is over (speedwatch.mjs): the worst breach, the others listed in it - one row per
+  // budget filled the Inbox badge with 19 rows the owner could not act on; machine-wide, so on the first project's Inbox only
+  const breachWords = b => `${b.route ?? 'The dashboard'} ${b.budget.replace(`${b.route} `, '')} ${b.value}${b.unit === 'n' ? '' : ' ' + b.unit} (budget ${b.limit}${b.unit === 'n' ? '' : ' ' + b.unit})`;
+  async function speedRows(p) {
+    if (p !== firstP()) return [];
+    await cx.speed.ready;
+    const w = cx.speed.strip().worst, bs = cx.speed.breaches();
+    if (!w) return [];
+    return [{ type: 'speed', id: 'speed', project: p.name, budget: w.budget, route: w.route, value: w.value, limit: w.limit, unit: w.unit, since: w.since, created: w.since,
+      title: `${breachWords(w)} since ${String(w.since).slice(11, 16)}${bs.length > 1 ? ` and ${bs.length - 1} more budget${bs.length > 2 ? 's' : ''} over` : ''}`,
+      others: bs.filter(b => b.budget !== w.budget).map(breachWords) }];
+  }
+  // context-breakdown S7 (PLAN 5): ONE information row per project while a role of its Context view has an open flag - the worst in the
+  // title, the others folded, a link to the tab. From the view this process keeps (the scan's; never a scan, a file or a transcript here):
+  // before the project's first scan since start, no row. It asks nothing (terms.mjs isNeed: no need, no badge), like the speed row.
+  function contextRows(p) {
+    const c = cx.use('context').ins.get(p.name), fl = Object.values(c?.v?.measured?.flags || {}).flat().sort((a, b) => FLAG_RANK[a.kind] - FLAG_RANK[b.kind] || (b.never_tokens ?? 0) - (a.never_tokens ?? 0));
+    return fl.length ? [{ type: 'context', id: 'context-' + p.name, project: p.name, kind: fl[0].kind, title: `${p.name}: ${fl[0].words}`, others: fl.slice(1).map(x => x.words), created: c.iso }] : [];
+  }
+  const laneNeeds = new Map();   // p.name -> { lane: [ids] }: the Inbox's rows that name a lane, as inbox(p) last left them (lanes.mjs worldOf's needs)
+  async function inbox(p) {
+    const s = await stAsync(p), items = Object.values(s.items), out = [];
+    // META-ADOPT A3: ONE needs-you row while a drafted setup has parts to review (not one per missing thing)
+    if (await existsA(recordsFile(p.state, 'proposal'))) {   // its own file (adopt.jsonl): not in the loadState fold
+      const P = proposalOf(p.state);
+      if (P?.state === 'open' && P.draft && P.undecided.length)
+        out.push({ type: 'setup', id: P.id, project: p.name, title: `Review the draft setup (${P.undecided.length} part${P.undecided.length === 1 ? '' : 's'})`, created: P.created });
+    }
+    // one row while all queued work has waited on one machine-level hold past policy.holds.notice_min (gone with the tick's hold.json)
+    { const m = policyOf(p), h = holdItem(await readHoldAsync(p.state),{ min: noticeMin(m.policy), reading: cx.use('shell').readingOf(p, m), project: p.name });
+      if (h) out.push(h); }
+    out.push(...await speedRows(p), ...contextRows(p));
+    // GAP-8 (handedits.mjs): a generated file edited by hand is no longer regenerated - one row each (take it back / keep mine)
+    for (const e of await handEdits(p.state)) if (!e.kept) out.push({ type: 'handedit', id: 'edit-' + path.basename(e.file), project: p.name, file: e.file.replace(/\\/g, '/'), created: e.edited, generated: e.generated,
+      verdict: e.verdict, recommend: e.recommend, why: e.why, lines: e.lines, diff: e.diff,   // RM-35: what changed and who probably did it
+      title: `${path.basename(e.file)} changed outside Norn: Norn has stopped updating it` });
+    // OOTB-R2 N-5: runs held for a login that is down = ONE needs-you row per harness, carrying the command the human runs
+    for (const h of loginHolds(p.state, items, { entryOf: x => p.executors?.[x] }))
+      out.push({ type: 'login', id: 'login-' + h.harness, project: p.name, harness: h.harness, cls: h.cls, command: h.command, runs: h.runs, line: h.line, created: h.since,
+        title: h.title });   // META-AUTH-VENDOR: a vendor hold names the incident and says no login is needed
+    const ans = lazy(() => answerParts(p, s));   // inbox-live S2: read once per project, and only when a message waits
+    const pa = new Map(possibleAnswers(items).map(x => [x.q, x]));   // META-Q-RECONCILE R1: the hint "already answered in DEC-m"
+    // held-reply S1 (DIR-b-39): a check-in skips a held lane - the line under its question's waiting words names the holder instead
+    const holdOnQ = q => { const h = holdOnLane(s.items, q, Date.now(), homeIdOf(p.state)?.bare_home); return h && { who: holdWho(h), until: h.until, why: h.why }; };
+    // INBOX-REPLIES: + the source the options came from, the thread (owner messages, controller replies, revisions), the ruling to confirm;
+    // inbox-thread S3: a seen mark is no message - it reaches the page in the line under the thread (reply.seen: who saw it, when)
+    for (const q of items.filter(i => i.kind === 'question' && i.state === 'open')) { const w = unanswered(q); out.push({ type: 'question', id: q.id, project: p.name, lane: laneFrom(p, q.id, q.data.lane), ...foreign(p, s, q.id), title: q.data.title, body: q.data.body ?? null, options: q.data.options ?? [], recommend: q.data.recommend ?? null, class: q.data.class ?? null, created: q.created,
+      origin: q.data.origin ?? null, thread: messagesOf(q), waiting: w.length, reply: w.length ? await ans().then(a => answererOf({ ...a, since: w[0].ts, seen: seenOf(q), why: a.why ?? (a.last && a.last.ts >= w[0].ts ? a.last.why ?? null : null), hold: holdOnQ(q) })) : null, proposal: rulingOf(q),
+      ...(pa.has(q.id) ? { answered_by: { id: pa.get(q.id).dec, words: pa.get(q.id).words, why: pa.get(q.id).why } } : {}) }); }
+    // inbox-thread S7 (the kept closed thread): a Q closed after the owner wrote in it, whose closing reply he has not seen (qthread.mjs
+    // closingOf), stays a question here - resolved, with its answer and that reply - until his "Got it" (/api/answer seen); it needs him
+    // like any question (terms.mjs isNeed: one count), and it is not also under Resolved
+    const held = items.filter(i => i.kind === 'question' && closingOf(i));
+    for (const q of held) out.push({ type: 'question', resolved: true, id: q.id, project: p.name, lane: laneFrom(p, q.id, q.data.lane), ...foreign(p, s, q.id), title: q.data.title, body: q.data.body ?? null,
+      state: q.state, options: q.data.options ?? [], recommend: q.data.recommend ?? null, origin: q.data.origin ?? null, created: q.created, updated: q.updated, answer: q.answer,
+      thread: messagesOf(q), closing: closingOf(q), waiting: 0, reply: null, proposal: null });
+    // META-TEND P3: the repeat detector's approval cards (one per cluster, ranked): approve = a directive the check-in turns into a brief
+    for (const c of await enforceCardsAsync(p.state, s.items)) out.push({ type: 'enforce', id: c.id, project: p.name, title: c.why, card: c, approve: c.approve, asked: c.asked, created: null });
+    // META-TEND P5: the vendor audit's hunks - one card each (accept = a decision + a directive: the check-in applies it; decline = a decision)
+    for (const c of auditsView(p, s.items).cards) out.push({ type: 'audit', id: c.id, project: p.name, title: c.why, card: c, created: null });
+    // the fixer's result: one card per run (every file, every hunk; Apply all / Skip this file / Discard)
+    for (const c of fixCards(s.items, { batch: fixBatch(policyOf(p).policy), root: p.root })) out.push({ type: 'fixresult', id: c.run, project: p.name, title: `Fixer result ${c.run}: ${c.n} hunk(s) in ${c.files.length} file(s)`, card: c, created: c.created });
+    // INBOX-REPLIES: the Resolved view - answered / applied Qs, newest first, each with its thread kept (for information: never a need)
+    for (const q of items.filter(i => i.kind === 'question' && ['answered', 'applied'].includes(i.state) && !held.includes(i)).sort((a, b) => String(b.updated).localeCompare(String(a.updated))).slice(0, RESOLVED_MAX))
+      out.push({ type: 'resolved', id: q.id, project: p.name, lane: q.data.lane, title: q.data.title, state: q.state, options: q.data.options ?? [], origin: q.data.origin ?? null, answer: q.answer, thread: messagesOf(q), updated: q.updated });
+    // the world's needs (worldOf): the rows that need the owner, by the lane they name - a lane with one is in Needs you
+    const needs = {}; for (const i of out) if (i.lane && isNeed(i)) (needs[i.lane] ??= []).push(i.id);
+    laneNeeds.set(p.name, needs);
+    return out;
+  }
+  // RM-30 S1: what the prose renderer (prose.mjs) needs per project: its lane names, its GitHub repo (PR / commit links; the origin is
+  // read once per root, by the refresher: a GET before its answer links nothing) and the Docs key of each path the Inbox texts name that the Docs reader can show (a scan row or a project doc)
+  const repoOf = new Map();
+  const repoSlug = p => repoOf.get(p.root) ?? null;
+  const repoRead = p => { if (!repoOf.has(p.root)) repoOf.set(p.root, kid('git', ['-C', p.root || '.', 'remote', 'get-url', 'origin'], { timeout: 5000 }).then(out => githubRepo(String(out).trim()), () => null)); };
+  async function proseOf(p, items) {
+    const home = homeIdOf(p.state)?.id, lanes = Object.values((await stAsync(p)).items).filter(i => i.kind === 'lane').map(i => laneNameIn(i.id, home));
+    const texts = items.flatMap(i => [i.body, i.title, i.why, i.answer?.text, i.recommend?.why, i.file && `\`${i.file}\``, i.card?.why, ...(i.options || []).flatMap(o => [o.text ?? o.t, o.cost ?? o.c])]).filter(x => typeof x === 'string');
+    const want = [...new Set(texts.flatMap(pathsIn))], docs = {};
+    if (want.length) {
+      const { insCache } = cx.use('context'), { docsList, fwdLow } = cx.use('docs');   // pages not moved yet (REST in server.mjs)
+      const rows = [...(insCache(p).v?.rows || []).filter(r => r.exists).map(r => ({ key: r.id, path: r.path })), ...docsList(p).filter(d => d.exists).map(d => ({ key: docKey(d.i), path: d.path }))];
+      const byPath = new Map(rows.map(r => [fwdLow(r.path), r.key])), byName = new Map();
+      for (const r of rows) { const b = path.posix.basename(fwdLow(r.path)); byName.set(b, byName.has(b) ? null : r.key); }   // a name two files share opens neither
+      for (const w of want) { const k = /[\\/]/.test(w) ? byPath.get(fwdLow(path.resolve(p.root || '.', w))) : byName.get(w.toLowerCase()); if (k) docs[w] = k; }
+    }
+    return { lanes, repo: await repoSlug(p), docs };
+  }
+  // INBOX-REPLIES: start the check-in that replies in a Q's thread now; a running one (or a pause) leaves it to the next tick
+  async function replyNow(p) {
+    if (pausedFiles(p).some(existsS)) return 'paused';
+    if (cx.use('runs').lockFresh(p) || cx.checkinStarting) return 'next';
+    cx.checkinStarting = true;
+    try { await platform.tick(p); return 'started'; } catch { return 'next'; } finally { const t = setTimeout(() => { cx.checkinStarting = false; }, 5000); t.unref(); }
+  }
+  return {
+    routes: {
+      'GET /api/inbox': async ({ url }) => { const ps = pick(url, { all: true }), per = await Promise.all(ps.map(inbox)), items = per.flat();
+        const prose = Object.fromEntries(await Promise.all(ps.map(async (p, i) => [p.name, await proseOf(p, per[i])])));
+        return { items, needs_you: needsYou(items), prose, stale_ms: STALE_MS }; },   // stale_ms: the Runs page's stale mark, for the Inbox's stall line
+      'GET /api/handedit/diff': async ({ url }) => {   // RM-35: last written by Norn vs now, for the diff viewer
+        try { return await handEditDiff(one(url).state, url.searchParams.get('file') || ''); } catch (e) { if (e.code === 409) throw fail(409, e.message); throw e; }
+      },
+      'POST /api/answer': async ({ data }) => { const p = cx.projectOf(data);
+        if (data.from !== undefined) {   // META-Q-RECONCILE R1: "already answered in DEC-m" - the owner words the DEC recorded
+          if (typeof data.from !== 'string' || !/^DEC-(?:[a-z][a-z0-9]{0,15}-)?\d+$/.test(data.from)) throw fail(400, 'from must be a DEC-n');
+          return rec(p, { kind: 'question', ev: 'answer', id: String(data.id), by: 'dashboard', data: { from: data.from } });
+        }
+        const id = String(data.id), q = st(p).items[id];
+        if (data.seen !== undefined) {   // inbox-thread S7: "Got it" - the owner read the reply that closed his thread (his seen on it: records.mjs)
+          const C = closingOf(q);
+          if (!C || C.seq !== data.seen) throw fail(409, `${id} has no such unread closing reply any more (you saw it, or a newer reply came). Reload.`);
+          return rec(p, { kind: 'question', ev: 'seen', id, by: 'dashboard', data: { seq: C.seq } });
+        }
+        if (data.ruling !== undefined) {   // INBOX-REPLIES: the owner's one tap on the ruling the controller proposed from their words
+          const P = rulingOf(q);
+          if (!P || P.seq !== data.ruling) throw fail(409, `${id} has no such proposed ruling any more (a newer message or reply). Reload.`);
+          return rec(p, { kind: 'question', ev: 'answer', id, by: 'dashboard', data: { text: `Rule: ${P.key ? `(${P.key}) ` : ''}${P.text} - yes`, via: 'dashboard', ruling: P.seq, ...(P.key ? { choice: P.key } : {}) } });
+        }
+        const text = str(data.text, 'Answer', 4000);
+        if (data.choice !== undefined && typeof data.choice !== 'string') throw fail(400, 'choice must be a string');
+        // INBOX-REPLIES: typed words are a message to the controller, not a ruling - unless they are a bare option key ("b", "(b)").
+        // The message goes in the Q's thread (it stays open) and a check-in starts at once to reply, so the owner does not wait a tick.
+        const choice = data.choice || (q?.kind === 'question' ? pickOf(text, q.data.options) : null);
+        if (choice) {
+          const r = await rec(p, { kind: 'question', ev: 'answer', id, by: 'dashboard', data: { text, via: 'dashboard', choice } });
+          try { await platform.tick(p); } catch { /* the scheduled tick applies it then */ }   // item 8 (MAIL-9 d): an answer starts a tick at once
+          return r;
+        }
+        const r = await rec(p, { kind: 'question', ev: 'say', id, by: 'dashboard', data: { text, via: 'dashboard' } });
+        return { ...r, said: true, reply: await replyNow(p) };
+      },
+      'POST /api/first-task': async ({ data }) => { const p = cx.projectOf(data);   // META-OOTB F-1: the owner's first task = a directive + lane `first` + its worktree / branch / brief
+        const text = str(data.text, 'Task', 4000);
+        try { const r = await newLaneAsync(p, { name: data.lane === undefined ? FIRST_LANE : String(data.lane), task: text, by: 'dashboard' }); await viewsA(p); return { ok: true, ...r }; }
+        catch (e) { if (e instanceof LaneError) throw fail(e.code === 1 ? 500 : 400, e.message); if (e instanceof RecordError) throw fail(409, e.message); throw e; }
+      },
+      // gap #5: a restatement of an active directive = 409 carrying the match (dup: the page says it in plain words and offers Open DIR-n /
+      // Replace it with this wording); new: true creates it anyway, replace: DIR-n creates it and supersedes DIR-n by it (both recorded).
+      // card: the repeat detector's card this approves (rules.mjs askedBy closes the card on it)
+      'POST /api/directive': async ({ data }) => { const p = cx.projectOf(data);
+        const text = str(data.text, 'Directive', 4000), dup = dupOf(st(p).items, text), card = /^A-[0-9a-f]{10}$/.test(data.card ?? '') ? data.card : null;
+        const replace = data.replace == null ? null : String(data.replace), old = replace ? st(p).items[replace] : null;
+        if (replace && !(old?.kind === 'directive' && old.state === 'active')) throw fail(400, `${replace} is not an active directive`);
+        if (dup && data.new !== true && !replace) throw Object.assign(fail(409, dupMessage(dup, 'new: true')), { body: { dup: { id: dup.id, line: dup.line, why: dup.why } } });
+        const r = await rec(p, { kind: 'directive', ev: 'create', by: 'dashboard', data: { text, via: 'dashboard', ...(card ? { card } : {}), ...(dup && dup.id !== replace ? { distinct_from: [dup.id] } : {}) } });
+        if (replace) await rec(p, { kind: 'directive', ev: 'supersede', id: replace, by: 'dashboard', data: { by: r.id, why: 'restated: replaced by this wording from the dashboard' } });
+        return { ...r, ...(replace ? { superseded: replace } : {}) };
+      },
+      'POST /api/handedit': async ({ data }) => { const p = cx.projectOf(data);   // GAP-8: "Let Norn take it back" (a .bak of the hand text, then the views rewritten) or "Keep my version"
+        if (!['takeback', 'keep'].includes(data.choice)) throw fail(400, 'choice must be takeback or keep');
+        if (typeof data.file !== 'string' || !data.file) throw fail(400, 'file is required');
+        try {
+          if (data.choice === 'keep') return { ok: true, ...(await keepEdit(p.state, data.file)) };
+          const r = await takeBack(p.state, data.file), v = await viewsA(p);
+          return { ok: true, ...r, regenerated: v.written.some(f => path.resolve(f) === path.resolve(r.file)) };
+        } catch (e) { if (e.code === 409) throw fail(409, e.message); throw e; }
+      },
+    },
+    refresh: p => repoRead(p),   // the origin read once per root (a git child): the refresher's step, at the place it had in the core's list
+    share: { inbox, lazy, laneNeeds, proseOf },
+  };
+};

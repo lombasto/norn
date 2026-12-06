@@ -21,12 +21,9 @@ import { billingOf, spendDay, spendBreakdown, usdCap, billingChoices } from '../
 import { floorOf } from '../lib/floor.mjs';
 import { settingsView, applySettings, generatedLines, rewriteMarked, withDefaults, merged, split, SECTIONS, writeBudgetAsync, atomicWriteAsync as atomicA, onlyChanged, floorChanges, checkinBelowFloor, retiredExecutors, capOfExecutor, getPath, REQUIRED_CAPS, WORK_CLASSES } from '../lib/policy.mjs';
 import { classOfRun } from '../lib/workclass.mjs';
-import { recordAsync, loadState, loadStateAsync, recordsFile, readEvents, RecordError, KINDS, writeOrigin, homeOf as homeIdOf, laneId, laneNameIn, laneIdIn, homeOfId, copyItemsAsync, HOME_RE, crewFile, RUN_ID_RE, holdOnLane, holdWho } from '../lib/records.mjs';
-import { NID } from '../lib/nid.mjs';
+import { recordAsync, loadState, loadStateAsync, recordsFile, readEvents, RecordError, KINDS, writeOrigin, homeOf as homeIdOf, laneId, laneNameIn, laneIdIn, homeOfId, copyItemsAsync, HOME_RE, crewFile, RUN_ID_RE } from '../lib/records.mjs';
 import { remoteOf, classify, cookieOf, setCookie, createPairing, devicesFile, POSTS_PER_MIN, findTailscale, tailscaleA } from '../lib/remote.mjs';
 import { reachOf, statusOf, serveOf } from '../lib/reach.mjs';
-import { possibleAnswers } from '../lib/qreconcile.mjs';
-import { messagesOf, seenOf, rulingOf, unanswered, pickOf, closingOf } from '../lib/qthread.mjs';
 import { writeViewsAsync } from '../lib/views.mjs';
 import { hbPath, stopRunAsync, requeueRunAsync, loadPath, STALE_MS, mergeWorkers } from '../lib/runs.mjs';
 import { isLandingStage } from '../lib/usageguard.mjs';
@@ -37,9 +34,8 @@ import { fixFiles } from '../lib/prcache.mjs';
 import { handoffOf } from '../lib/handoffs.mjs';
 import { lanesState, laneRulesFile, lanePathsFile } from '../lib/lanestate.mjs';
 import { laneIndex } from '../lib/laneindex.mjs';
-import { overlapFile, githubRepo } from '../lib/overlap.mjs';
-import { primeAgents, runTalked, tailA } from '../lib/agents.mjs';
-import { workInit, onWork } from '../lib/progress.mjs';
+import { overlapFile } from '../lib/overlap.mjs';
+import { primeAgents, runTalked } from '../lib/agents.mjs';
 import { testOwner } from '../lib/derelict.mjs';
 import { fileHistory, fileCommit, fileBlame, sourceFile } from '../lib/gitfile.mjs';
 import { branchesFile } from '../lib/branches.mjs';
@@ -47,19 +43,16 @@ import { quietFlag } from '../lib/tick.mjs';
 import { homeDir, realPath } from '../lib/config.mjs';
 import { executorExtra, capsOfRun, runHarness } from '../lib/executors.mjs';
 import { loadCatalogue, loadCatalogueA, coordinatorModels, isCoordinatorModel, LIVE_HARNESSES, listOf, listWords, availability, fallbackKey, listTime, ranOn, ranDiffers } from '../lib/models.mjs';
-import { loginHolds, authFile } from '../lib/authguard.mjs';
+import { authFile } from '../lib/authguard.mjs';
 import { cacheFile as vendorCacheFile } from '../lib/vendorstatus.mjs';
 import { limitLines } from '../lib/limitgate.mjs';
-import { gateFile } from '../lib/gate.mjs';
-import { newLaneAsync, LaneError } from '../lib/lanenew.mjs';
+import { LaneError } from '../lib/lanenew.mjs';
 import { loadRoadmap } from '../lib/roadmap.mjs';
 import { proposalOf, addRuleAsync, adoptDecideAsync, adoptApplyAsync, adoptCloseAsync, AdoptError, interviewOf, readExecutor, consentLine, ANSWER_KEYS, RULES_FILE, AGENT_FILES, laneNameOf } from '../lib/adopt.mjs';
 import { lanePaths } from '../lib/lanenew.mjs';
 import { loadMachine, loadProject, ConfigError } from '../lib/config.mjs';
 const FIRST_LANE = 'first';   // META-OOTB F-1: the lane the first-task box opens
 import { dwarfOf, doerOf } from '../lib/crew.mjs';
-import { readHoldAsync, holdItem, noticeMin } from '../lib/holds.mjs';
-import { handEdits, takeBack, keepEdit, handEditDiff } from '../lib/handedits.mjs';
 import { notify as sendNotice, batchHours, ntfyServer, defaultTransport as notifyTransport } from '../lib/notify.mjs';
 import { costRollup, primeUsage, accountUsage, weekStart, nextReset, parseReset } from '../lib/cost.mjs';
 import { Worker } from 'node:worker_threads';
@@ -67,7 +60,7 @@ import { speedwatch, routeKey, countsOf } from './speedwatch.mjs';
 import { snap, key as snapKey, newSnap, readText, readTextA, existsA, existsS, statS, statA, readdirA, prime, forget, readJsonS } from '../lib/fsnap.mjs';
 import { ART_FILES } from './norn/assets.mjs';
 import { loadFolder } from '../lib/folder.mjs';
-import { homeEvents, answererOf } from './home.mjs';
+import { homeEvents } from './home.mjs';
 import { parseLedgerLine } from './ledger.mjs';
 import { ledgerConfig } from '../lib/ledger.mjs';
 import { loopOf, renameHome, alertLimits } from '../lib/sync.mjs';
@@ -83,11 +76,9 @@ import { guardSummary, guardPart, chipView, fixSheet, fixPick, fixOne } from './
 import { SUB_CAP } from './subviews.mjs';
 import { isNeed, needsYou } from './terms.mjs';
 import { docsList as docsListOf, docKey, fileLines, rulesPart, guarantorsPart } from './docparts.mjs';
-import { pathsIn } from './prose.mjs';
 import { paragraphs, sectionsOf, keepSection } from '../lib/instructions.mjs';
-import { enforceCardsAsync, guarantorSwitch } from '../lib/rules.mjs';
+import { guarantorSwitch } from '../lib/rules.mjs';
 import { auditsView, acceptText, auditFiles } from '../lib/audit.mjs';
-import { dupOf, dupMessage } from '../lib/dupdirs.mjs';
 import { keepFindings, writeFindings, fixerRows, curateRow, curateGuard, fixPlan, fixBatch, runsFor, fixCards, verdictText, verdictIds, readRunBrief, FIX_LANE, markDeclines, DECLINE_LANE,
   guarantorProposal, proposalCards, installGuarantor, dropProposal, registerDraftCard, registerDraftFile, applyRegisterDraft } from '../lib/fixer.mjs';
 import { paraMarks } from '../lib/readev.mjs';
@@ -108,12 +99,11 @@ import { meterDelta, loadMeter } from '../lib/slop/meter.mjs';
 import { effectiveRules, explainOf, primeRules } from '../lib/slop/check.mjs';
 import { lintersFiles } from '../lib/slop/linters.mjs';
 import { refusals, REFUSAL_DAYS, refusalsFile, HOOK_RULES, hookRules } from '../lib/scope.mjs';
-import { recordWeights } from '../lib/recordweight.mjs';
 import { pauseState } from '../lib/pause.mjs';
 import { PAUSE_MODES, parsePause, stopsCheckins, holdsStarts } from '../lib/pausemode.mjs';
 import { nornVersion, diskSha, sameSha } from '../lib/version.mjs';
 import { setupOf as ctxSetupOf, keepUsed, setupDecision, setupLines, withLaunch, SETUP_Q } from '../lib/ctxsetup.mjs';
-import { FLAG_RANK, insViewFile } from '../lib/ctxitems.mjs';
+import { insViewFile } from '../lib/ctxitems.mjs';
 import { profileOf, launchSig, memoryOf, PROFILE_ROLES } from '../lib/launchpolicy.mjs';
 
 const DASH = path.dirname(fileURLToPath(import.meta.url));
@@ -308,10 +298,12 @@ export function createDashboard(o) {
   const cx = { o, fail, hash, kid, track, pick, one, st, stAsync, runsOf, hbAge, viewsA, wroteHandoff, hoOfA, metaCli, readA, iso, line, projectsDir, codexDir, cache, metaRootDir, META_CLI, RECORD_FILES,
     hoHooks, foreign, machineFile, run, PKEY, pview, ixOf: p => ixOf(p), pauseOfP: p => pauseOfP(p), rec: (p, ev) => rec(p, ev),
     get projects() { return projects; }, projectOf: d => projectOf(d), stCached: p => stCached(p), policyOf: p => policyOf(p), cliFail: r => cliFail(r),
+    firstP, laneFrom, platform, str, tail, FIRST_LANE, pausedFiles: p => pausedFiles(p), refusedOf: p => refusedOf(p), get speed() { return speed; },
+    get checkinStarting() { return checkinStarting; }, set checkinStarting(v) { checkinStarting = v; },   // replyNow (inbox) and /api/checkin share the flag
     asRefresher: fn => asRefresher(fn), rmSig: p => rmSig(p), gitSig: p => gitSig(p) };
   // the pages not moved yet (PLAN-W9 3.4, open decision 1): what a module takes of them, built at its cx.use (a name declared further
   // down is in place by then); the stage that moves a page deletes its entry, D10 the table
-  const REST = { inbox: () => ({ inbox, lazy, laneNeeds }), spend: () => ({ apiOn, spendOf }) };
+  const REST = { spend: () => ({ apiOn, spendOf }), shell: () => ({ readingOf }), context: () => ({ ins, insCache }), docs: () => ({ docsList, fwdLow }) };
   const { mods, routeOf } = routeModules(o.routes ?? ROUTES, cx, REST), hooks = (k, ...a) => mods.filter(m => m[k]).map(m => m[k](...a));
   const stores = new Map();   // p.state -> { store, homes (the listing it follows), polled (ms) }
   const logsOf = (p, hs) => [...RECORD_FILES.map(f => path.join(p.state, f + '.jsonl')), crewFile(p.state), path.join(p.state, 'relay.jsonl'),
@@ -550,117 +542,6 @@ export function createDashboard(o) {
   }
 
   // ---------- tab data ----------
-  // The Inbox holds only what the owner must answer (a resolved Q is for information); its one count is terms.mjs needsYou, so Overview,
-  // Inbox, Home and the project picker agree. A failing Inbox fails the route: "nothing needs you" would hide the very thing broken.
-  // inbox-live S2: what answererOf (home.mjs) needs to say who answers a waiting Inbox message - the run records, a running
-  // check-in's heartbeat time (the .hb file, as the Runs page) and its last tool (its transcript's open call: the progress tail, cached),
-  // when the next check-in is due (the last tick or check-in + the cadence) and the reason none runs (a pause that stops check-ins, else
-  // the skip of a tick newer than the message - the tick's own words). Every part it cannot read is null.
-  const lazy = fn => { let v; return () => (v ??= fn()); };
-  async function answerParts(p, s) {
-    const runs = runsOf(s), ck = runs.filter(r => r.data?.kind === 'checkin'), live = ck.filter(r => r.state === 'running').at(-1);
-    let beat = null, doing = null, due = null, why = null, last = null;
-    if (live) {
-      beat = await fs.promises.stat(hbPath(p.state, live.id)).then(x => new Date(x.mtimeMs).toISOString(), () => null);
-      try { const f = await cx.use('runs').transcriptOf(live), w = f ? (await tailA(f, pview(f), workInit, onWork))?.c : null, o = w ? Object.values(w.open).at(-1) : null;
-        doing = o ? `running ${o.name}` : w?.last ? 'thinking' : null; } catch { doing = null; }
-    } else {
-      const g = await readA(gateFile(p.state), '').then(x => { try { return JSON.parse(x); } catch { return null; } }), pz = pauseOfP(p);
-      const every = policyOf(p).policy?.cadence?.checkin_interval_min, t0 = [g?.last?.ts, ck.at(-1)?.created].map(x => Date.parse(x ?? '')).filter(Number.isFinite);
-      if (Number.isFinite(every) && t0.length) due = new Date(Math.max(...t0) + every * 60000).toISOString();
-      if (stopsCheckins(pz)) why = pz.mode === 'all' ? 'everything is paused' : 'check-ins are paused';
-      else if (g?.last?.verdict === 'skip') last = g.last;
-    }
-    return { runs, beat: () => beat, doing: () => doing, due, why, last };
-  }
-  const RESOLVED_MAX = 20;   // the Resolved view's newest answered / applied Qs per project
-  // dash-speed S2: ONE Inbox row while any speed budget is over (speedwatch.mjs): the worst breach, the others listed in it - one row per
-  // budget filled the Inbox badge with 19 rows the owner could not act on; machine-wide, so on the first project's Inbox only
-  const breachWords = b => `${b.route ?? 'The dashboard'} ${b.budget.replace(`${b.route} `, '')} ${b.value}${b.unit === 'n' ? '' : ' ' + b.unit} (budget ${b.limit}${b.unit === 'n' ? '' : ' ' + b.unit})`;
-  async function speedRows(p) {
-    if (p !== firstP()) return [];
-    await speed.ready;
-    const w = speed.strip().worst, bs = speed.breaches();
-    if (!w) return [];
-    return [{ type: 'speed', id: 'speed', project: p.name, budget: w.budget, route: w.route, value: w.value, limit: w.limit, unit: w.unit, since: w.since, created: w.since,
-      title: `${breachWords(w)} since ${String(w.since).slice(11, 16)}${bs.length > 1 ? ` and ${bs.length - 1} more budget${bs.length > 2 ? 's' : ''} over` : ''}`,
-      others: bs.filter(b => b.budget !== w.budget).map(breachWords) }];
-  }
-  // context-breakdown S7 (PLAN 5): ONE information row per project while a role of its Context view has an open flag - the worst in the
-  // title, the others folded, a link to the tab. From the view this process keeps (the scan's; never a scan, a file or a transcript here):
-  // before the project's first scan since start, no row. It asks nothing (terms.mjs isNeed: no need, no badge), like the speed row.
-  function contextRows(p) {
-    const c = ins.get(p.name), fl = Object.values(c?.v?.measured?.flags || {}).flat().sort((a, b) => FLAG_RANK[a.kind] - FLAG_RANK[b.kind] || (b.never_tokens ?? 0) - (a.never_tokens ?? 0));
-    return fl.length ? [{ type: 'context', id: 'context-' + p.name, project: p.name, kind: fl[0].kind, title: `${p.name}: ${fl[0].words}`, others: fl.slice(1).map(x => x.words), created: c.iso }] : [];
-  }
-  const laneNeeds = new Map();   // p.name -> { lane: [ids] }: the Inbox's rows that name a lane, as inbox(p) last left them (lanes.mjs worldOf's needs)
-  async function inbox(p) {
-    const s = await stAsync(p), items = Object.values(s.items), out = [];
-    // META-ADOPT A3: ONE needs-you row while a drafted setup has parts to review (not one per missing thing)
-    if (await existsA(recordsFile(p.state, 'proposal'))) {   // its own file (adopt.jsonl): not in the loadState fold
-      const P = proposalOf(p.state);
-      if (P?.state === 'open' && P.draft && P.undecided.length)
-        out.push({ type: 'setup', id: P.id, project: p.name, title: `Review the draft setup (${P.undecided.length} part${P.undecided.length === 1 ? '' : 's'})`, created: P.created });
-    }
-    // one row while all queued work has waited on one machine-level hold past policy.holds.notice_min (gone with the tick's hold.json)
-    { const m = policyOf(p), h = holdItem(await readHoldAsync(p.state),{ min: noticeMin(m.policy), reading: readingOf(p, m), project: p.name });
-      if (h) out.push(h); }
-    out.push(...await speedRows(p), ...contextRows(p));
-    // GAP-8 (handedits.mjs): a generated file edited by hand is no longer regenerated - one row each (take it back / keep mine)
-    for (const e of await handEdits(p.state)) if (!e.kept) out.push({ type: 'handedit', id: 'edit-' + path.basename(e.file), project: p.name, file: e.file.replace(/\\/g, '/'), created: e.edited, generated: e.generated,
-      verdict: e.verdict, recommend: e.recommend, why: e.why, lines: e.lines, diff: e.diff,   // RM-35: what changed and who probably did it
-      title: `${path.basename(e.file)} changed outside Norn: Norn has stopped updating it` });
-    // OOTB-R2 N-5: runs held for a login that is down = ONE needs-you row per harness, carrying the command the human runs
-    for (const h of loginHolds(p.state, items, { entryOf: x => p.executors?.[x] }))
-      out.push({ type: 'login', id: 'login-' + h.harness, project: p.name, harness: h.harness, cls: h.cls, command: h.command, runs: h.runs, line: h.line, created: h.since,
-        title: h.title });   // META-AUTH-VENDOR: a vendor hold names the incident and says no login is needed
-    const ans = lazy(() => answerParts(p, s));   // inbox-live S2: read once per project, and only when a message waits
-    const pa = new Map(possibleAnswers(items).map(x => [x.q, x]));   // META-Q-RECONCILE R1: the hint "already answered in DEC-m"
-    // held-reply S1 (DIR-b-39): a check-in skips a held lane - the line under its question's waiting words names the holder instead
-    const holdOnQ = q => { const h = holdOnLane(s.items, q, Date.now(), homeIdOf(p.state)?.bare_home); return h && { who: holdWho(h), until: h.until, why: h.why }; };
-    // INBOX-REPLIES: + the source the options came from, the thread (owner messages, controller replies, revisions), the ruling to confirm;
-    // inbox-thread S3: a seen mark is no message - it reaches the page in the line under the thread (reply.seen: who saw it, when)
-    for (const q of items.filter(i => i.kind === 'question' && i.state === 'open')) { const w = unanswered(q); out.push({ type: 'question', id: q.id, project: p.name, lane: laneFrom(p, q.id, q.data.lane), ...foreign(p, s, q.id), title: q.data.title, body: q.data.body ?? null, options: q.data.options ?? [], recommend: q.data.recommend ?? null, class: q.data.class ?? null, created: q.created,
-      origin: q.data.origin ?? null, thread: messagesOf(q), waiting: w.length, reply: w.length ? await ans().then(a => answererOf({ ...a, since: w[0].ts, seen: seenOf(q), why: a.why ?? (a.last && a.last.ts >= w[0].ts ? a.last.why ?? null : null), hold: holdOnQ(q) })) : null, proposal: rulingOf(q),
-      ...(pa.has(q.id) ? { answered_by: { id: pa.get(q.id).dec, words: pa.get(q.id).words, why: pa.get(q.id).why } } : {}) }); }
-    // inbox-thread S7 (the kept closed thread): a Q closed after the owner wrote in it, whose closing reply he has not seen (qthread.mjs
-    // closingOf), stays a question here - resolved, with its answer and that reply - until his "Got it" (/api/answer seen); it needs him
-    // like any question (terms.mjs isNeed: one count), and it is not also under Resolved
-    const held = items.filter(i => i.kind === 'question' && closingOf(i));
-    for (const q of held) out.push({ type: 'question', resolved: true, id: q.id, project: p.name, lane: laneFrom(p, q.id, q.data.lane), ...foreign(p, s, q.id), title: q.data.title, body: q.data.body ?? null,
-      state: q.state, options: q.data.options ?? [], recommend: q.data.recommend ?? null, origin: q.data.origin ?? null, created: q.created, updated: q.updated, answer: q.answer,
-      thread: messagesOf(q), closing: closingOf(q), waiting: 0, reply: null, proposal: null });
-    // META-TEND P3: the repeat detector's approval cards (one per cluster, ranked): approve = a directive the check-in turns into a brief
-    for (const c of await enforceCardsAsync(p.state, s.items)) out.push({ type: 'enforce', id: c.id, project: p.name, title: c.why, card: c, approve: c.approve, asked: c.asked, created: null });
-    // META-TEND P5: the vendor audit's hunks - one card each (accept = a decision + a directive: the check-in applies it; decline = a decision)
-    for (const c of auditsView(p, s.items).cards) out.push({ type: 'audit', id: c.id, project: p.name, title: c.why, card: c, created: null });
-    // the fixer's result: one card per run (every file, every hunk; Apply all / Skip this file / Discard)
-    for (const c of fixCards(s.items, { batch: fixBatch(policyOf(p).policy), root: p.root })) out.push({ type: 'fixresult', id: c.run, project: p.name, title: `Fixer result ${c.run}: ${c.n} hunk(s) in ${c.files.length} file(s)`, card: c, created: c.created });
-    // INBOX-REPLIES: the Resolved view - answered / applied Qs, newest first, each with its thread kept (for information: never a need)
-    for (const q of items.filter(i => i.kind === 'question' && ['answered', 'applied'].includes(i.state) && !held.includes(i)).sort((a, b) => String(b.updated).localeCompare(String(a.updated))).slice(0, RESOLVED_MAX))
-      out.push({ type: 'resolved', id: q.id, project: p.name, lane: q.data.lane, title: q.data.title, state: q.state, options: q.data.options ?? [], origin: q.data.origin ?? null, answer: q.answer, thread: messagesOf(q), updated: q.updated });
-    // the world's needs (worldOf): the rows that need the owner, by the lane they name - a lane with one is in Needs you
-    const needs = {}; for (const i of out) if (i.lane && isNeed(i)) (needs[i.lane] ??= []).push(i.id);
-    laneNeeds.set(p.name, needs);
-    return out;
-  }
-  // RM-30 S1: what the prose renderer (prose.mjs) needs per project: its lane names, its GitHub repo (PR / commit links; the origin is
-  // read once per root, by the refresher: a GET before its answer links nothing) and the Docs key of each path the Inbox texts name that the Docs reader can show (a scan row or a project doc)
-  const repoOf = new Map();
-  const repoSlug = p => repoOf.get(p.root) ?? null;
-  const repoRead = p => { if (!repoOf.has(p.root)) repoOf.set(p.root, kid('git', ['-C', p.root || '.', 'remote', 'get-url', 'origin'], { timeout: 5000 }).then(out => githubRepo(String(out).trim()), () => null)); };
-  async function proseOf(p, items) {
-    const home = homeIdOf(p.state)?.id, lanes = Object.values((await stAsync(p)).items).filter(i => i.kind === 'lane').map(i => laneNameIn(i.id, home));
-    const texts = items.flatMap(i => [i.body, i.title, i.why, i.answer?.text, i.recommend?.why, i.file && `\`${i.file}\``, i.card?.why, ...(i.options || []).flatMap(o => [o.text ?? o.t, o.cost ?? o.c])]).filter(x => typeof x === 'string');
-    const want = [...new Set(texts.flatMap(pathsIn))], docs = {};
-    if (want.length) {
-      const rows = [...(insCache(p).v?.rows || []).filter(r => r.exists).map(r => ({ key: r.id, path: r.path })), ...docsList(p).filter(d => d.exists).map(d => ({ key: docKey(d.i), path: d.path }))];
-      const byPath = new Map(rows.map(r => [fwdLow(r.path), r.key])), byName = new Map();
-      for (const r of rows) { const b = path.posix.basename(fwdLow(r.path)); byName.set(b, byName.has(b) ? null : r.key); }   // a name two files share opens neither
-      for (const w of want) { const k = /[\\/]/.test(w) ? byPath.get(fwdLow(path.resolve(p.root || '.', w))) : byName.get(w.toLowerCase()); if (k) docs[w] = k; }
-    }
-    return { lanes, repo: await repoSlug(p), docs };
-  }
   // gap #9: API billing only - one project's $ per lane: today / 7 days / to date (ended runs = the CLI's figure, running = a live estimate)
   const apiOn = ps => billingOf(policyOf(ps[0]))?.type === 'api';
   // dash-speed S13: the API-billing spend ($ of the last 24 h on the strip, $ per lane on the Lanes rows) is kept: a request reads the
@@ -713,7 +594,7 @@ export function createDashboard(o) {
     const count = Math.min(2000, Math.max(1, Number.parseInt(n ?? '', 10) || 100)), offset = Math.max(0, Number.parseInt(o ?? '', 10) || 0);
     const all = p.ledger ? await tail(p.ledger, Infinity) : [], end = Math.max(0, all.length - offset), start = Math.max(0, end - count);
     const sync = await syncBlocks(p);
-    const ledger = all.slice(start, end), prose = await proseOf(p, [{ body: ledger.join('\n') }]);   // the prose renderer's lanes / repo / Docs keys
+    const ledger = all.slice(start, end), prose = await cx.use('inbox').proseOf(p, [{ body: ledger.join('\n') }]);   // the prose renderer's lanes / repo / Docs keys
     return { file: p.ledger ?? null, ledger, total: all.length, count, offset, more: start > 0, prose, ...sync };
   }
   // RM-46 S3 (SPEC sec. 8 S3): a synced project's Ledger page carries the Homes block (each other home's fetched head, the last fetch, lag,
@@ -880,7 +761,7 @@ export function createDashboard(o) {
   async function statusStrip(ps) {
     const m = policyOf(ps[0]), live = ps.flatMap(p => runsOf(st(p)).filter(r => r.state === 'running').map(r => ({ ...r, project: p.name })));
     const codexR = r => runHarness(r.data) === 'codex', agyR = r => runHarness(r.data) === 'agy', claudeR = r => !codexR(r) && !agyR(r) && (r.data.kind === 'worker' || r.data.kind === 'fake');
-    let needs = 0; for (const p of ps) needs += needsYou(await inbox(p));
+    let needs = 0; for (const p of ps) needs += needsYou(await cx.use('inbox').inbox(p));
     const meterP = ps.length === 1 && m.policy?.slop?.enabled ? ps[0] : null;
     if (meterP) await prime({ files: [path.join(slopDir(meterP.state), 'series.json')] });
     const strip = stripOf(ps, m);   // its lane counts build no row (dash-speed S13: every row of the project was 130 ms of each /api/strip)
@@ -928,7 +809,7 @@ export function createDashboard(o) {
   async function overview(ps) {
     const m = policyOf(ps[0]);
     const needs = [], tree = [];
-    for (const p of ps) { needs.push(...(await inbox(p)).filter(isNeed)); tree.push(...await cx.use('runs').agents(p)); }
+    for (const p of ps) { needs.push(...(await cx.use('inbox').inbox(p)).filter(isNeed)); tree.push(...await cx.use('runs').agents(p)); }
     const live = tree.filter(n => n.state === 'running');
     const isCodex = n => runHarness(n) === 'codex', isAgy = n => runHarness(n) === 'agy', isClaude = n => !isCodex(n) && !isAgy(n) && (n.kind === 'worker' || n.kind === 'fake');
     const codex = live.filter(isCodex).length, agy = live.filter(isAgy).length;
@@ -950,15 +831,6 @@ export function createDashboard(o) {
       backlog: cx.use('lanes').backlogOf(ps),   // MERGE-FIRST (4)
       setup: ps.length === 1 ? setupOf(ps[0]) : null };   // META-ADOPT A3: the setup gaps (rules, caps nobody chose, no merge gate)
   }
-  // the Records page: every directive and decision with its weight (recordweight.mjs: cited where, by whom, edits, conflicts, age,
-  // recorded violations) over the ledger lines, the newest NOTES_MAX runs' notes (read once per file version) and the scope refusals
-  const NOTES_MAX = 400, noteIds = new Map(), NOTE_IDS = new RegExp(`\\b${NID('(?:DIR|DEC)')}\\b`, 'g');   // path -> { m: mtime, text: the DIR / DEC ids it names, DIR-a-12 too (NID) }
-  async function noteTexts(runs) {
-    const xs = runs.filter(r => r.data?.notes).sort((a, b) => String(b.created).localeCompare(String(a.created))).slice(0, NOTES_MAX);
-    return (await Promise.all(xs.map(async r => { const f = r.data.notes, m = (await statA(f))?.mtimeMs; if (!m) return null;
-      let c = noteIds.get(f); if (!c || c.m !== m) { c = { m, text: ((await readA(f)).match(NOTE_IDS) || []).join(' ') }; noteIds.set(f, c); }
-      return { run: r.id, lane: r.data.lane ?? null, path: f.replace(/\\/g, '/'), text: c.text }; }))).filter(Boolean);
-  }
   // dash-speed S13: a log the Guard and the Records answers read whole (scope/refusals.jsonl, slop/checks.jsonl: 1.8 MB on
   // solve-shack) is read and parsed once per change of it: a GET stats it on fs.promises and reads it only when its mtime or size
   // moved (extra: what else the kept value was made from). Each was read and parsed in every /api/guard and /api/records answer.
@@ -969,16 +841,6 @@ export function createDashboard(o) {
     await prime({ files }); const v = fn(); perFile.set(k, { sig, v }); return v;
   }
   const refusedOf = p => perChange('refused ' + p.state, [refusalsFile(p.state)], () => refusals(p.state));   // every refusal, oldest first
-  async function records(p, url) {
-    const kinds = ['decision', 'directive'], k = url.searchParams.get('kind'), s = url.searchParams.get('state');
-    const S = await stAsync(p), all = Object.values(S.items);
-    const [ledger, notes, refused] = await Promise.all([p.ledger ? tail(p.ledger, Infinity) : [], noteTexts(all.filter(i => i.kind === 'run')), refusedOf(p)]);
-    const W = recordWeights(S.items, { ledger, notes, refusals: refused });
-    const items = all.filter(i => kinds.includes(i.kind) && (!k || i.kind === k) && (!s || i.state === s))
-      .map(i => ({ id: i.id, kind: i.kind, state: i.state, by: i.by, created: i.created, updated: i.updated, data: i.data, history: i.history, superseded_by: i.superseded_by ?? null, weight: W[i.id], ...foreign(p, S, i.id) }));
-    const prose = await proseOf(p, items.map(i => ({ body: [i.data.text, i.data.question, i.data.choice, i.data.why].filter(Boolean).join('\n') })));
-    return { project: p.name, decisions: items.filter(i => i.kind === 'decision'), directives: items.filter(i => i.kind === 'directive'), prose };
-  }
   // cost per lane (META-OPS-R1 #7): the roll-up of engine/lib/cost.mjs, cached one UI tick; ended runs memoized (never re-read),
   // running transcripts / rollouts tailed from their last byte offset; the fold is the cached one (re-read on a records change)
   const costTail = new Map(), costMemo = new Map(), costViews = new Map(), weekMemo = new Map(), USAGE_TICK_MS = 15000;
@@ -1108,7 +970,7 @@ export function createDashboard(o) {
   async function refresh() {
     cx.use('runs').sampleAgents();
     await refreshSpend(); if (closing) return;
-    for (const p of [...projects]) for (const step of [() => cx.use('lanes').refreshDlv(p), () => repoRead(p), ...mods.filter(m => m.refresh).map(m => () => m.refresh(p)),
+    for (const p of [...projects]) for (const step of [() => cx.use('lanes').refreshDlv(p), ...mods.filter(m => m.refresh).map(m => () => m.refresh(p)),
       async () => { const { plans, refreshPlan } = cx.use('lanes'), c = plans.get(p.name); if (!c || c.busy) return; const basis = await rmSig(p) + '#' + await gitSig(p); if (!c.at || (c.basis !== basis && Date.now() - c.at > (o.planTtlMs ?? 30000))) refreshPlan(p, c, basis); },
       () => { if (ins.has(p.name)) insCache(p); }]) { if (closing) return; step(); await turn(); }
   }
@@ -1446,7 +1308,7 @@ export function createDashboard(o) {
     await drainChatA(p);
     const s = st(p), runs = runsOf(s), lines = readThread(p.state).items, seg = threadState(lines).seg;
     // a card with no created time sits in the thread at its record's last event
-    const needs = (await inbox(p)).filter(isNeed).map(n => (n.created ? n : { ...n, created: s.items[n.id]?.updated ?? null }));
+    const needs = (await cx.use('inbox').inbox(p)).filter(isNeed).map(n => (n.created ? n : { ...n, created: s.items[n.id]?.updated ?? null }));
     const events = homeEvents({ thread: lines, runs, dwarf: dwarfOf, items: Object.values(s.items), ledger: p.ledger ? (await tail(p.ledger, 400)).map(parseLedgerLine) : [], needs });
     const m = policyOf(p), usageLine = [...lines].reverse().find(l => l.kind === 'usage' && (!seg || l.seg === seg.n));
     // C5: model / effort / raw shell as the NEXT start will use them (Settings, live); the context meter amber past no_new_step_k; the cost line
@@ -1767,14 +1629,6 @@ data: ${JSON.stringify(l)}
     throw fail(404, 'Not found');
   }
 
-  // INBOX-REPLIES: start the check-in that replies in a Q's thread now; a running one (or a pause) leaves it to the next tick
-  async function replyNow(p) {
-    if (pausedFiles(p).some(existsS)) return 'paused';
-    if (cx.use('runs').lockFresh(p) || checkinStarting) return 'next';
-    checkinStarting = true;
-    try { await platform.tick(p); return 'started'; } catch { return 'next'; } finally { const t = setTimeout(() => { checkinStarting = false; }, 5000); t.unref(); }
-  }
-
   async function post(route, data) {
     const hit = routeOf('POST', route); if (hit) return hit.run({ data, rest: hit.rest });   // W9D1: a route module's POST (serial, as every POST here)
     if (route === '/api/project/new' || route.startsWith('/api/adopt/')) return adoptPost(route, data);
@@ -1785,63 +1639,6 @@ data: ${JSON.stringify(l)}
         const cfg = metaRootDir ? ledgerConfig(machine, { metaRoot: metaRootDir, machineFile }) : null, r = cfg ? renameHome(cfg, { home: String(data.home ?? ''), name: String(data.name ?? ''), by: 'dashboard' }) : { off: true };
         if (r.ok) return r; throw r.off ? fail(409, 'This project is not synced: no ledger, no home names') : r.refused ? fail(400, r.refused.join('; ')) : fail(500, r.error); }
       return syncPost(p, route, data);
-    }
-    if (route === '/api/answer') {
-      if (data.from !== undefined) {   // META-Q-RECONCILE R1: "already answered in DEC-m" - the owner words the DEC recorded
-        if (typeof data.from !== 'string' || !/^DEC-(?:[a-z][a-z0-9]{0,15}-)?\d+$/.test(data.from)) throw fail(400, 'from must be a DEC-n');
-        return rec(p, { kind: 'question', ev: 'answer', id: String(data.id), by: 'dashboard', data: { from: data.from } });
-      }
-      const id = String(data.id), q = st(p).items[id];
-      if (data.seen !== undefined) {   // inbox-thread S7: "Got it" - the owner read the reply that closed his thread (his seen on it: records.mjs)
-        const C = closingOf(q);
-        if (!C || C.seq !== data.seen) throw fail(409, `${id} has no such unread closing reply any more (you saw it, or a newer reply came). Reload.`);
-        return rec(p, { kind: 'question', ev: 'seen', id, by: 'dashboard', data: { seq: C.seq } });
-      }
-      if (data.ruling !== undefined) {   // INBOX-REPLIES: the owner's one tap on the ruling the controller proposed from their words
-        const P = rulingOf(q);
-        if (!P || P.seq !== data.ruling) throw fail(409, `${id} has no such proposed ruling any more (a newer message or reply). Reload.`);
-        return rec(p, { kind: 'question', ev: 'answer', id, by: 'dashboard', data: { text: `Rule: ${P.key ? `(${P.key}) ` : ''}${P.text} - yes`, via: 'dashboard', ruling: P.seq, ...(P.key ? { choice: P.key } : {}) } });
-      }
-      const text = str(data.text, 'Answer', 4000);
-      if (data.choice !== undefined && typeof data.choice !== 'string') throw fail(400, 'choice must be a string');
-      // INBOX-REPLIES: typed words are a message to the controller, not a ruling - unless they are a bare option key ("b", "(b)").
-      // The message goes in the Q's thread (it stays open) and a check-in starts at once to reply, so the owner does not wait a tick.
-      const choice = data.choice || (q?.kind === 'question' ? pickOf(text, q.data.options) : null);
-      if (choice) {
-        const r = await rec(p, { kind: 'question', ev: 'answer', id, by: 'dashboard', data: { text, via: 'dashboard', choice } });
-        try { await platform.tick(p); } catch { /* the scheduled tick applies it then */ }   // item 8 (MAIL-9 d): an answer starts a tick at once
-        return r;
-      }
-      const r = await rec(p, { kind: 'question', ev: 'say', id, by: 'dashboard', data: { text, via: 'dashboard' } });
-      return { ...r, said: true, reply: await replyNow(p) };
-    }
-    if (route === '/api/first-task') {   // META-OOTB F-1: the owner's first task = a directive + lane `first` + its worktree / branch / brief
-      const text = str(data.text, 'Task', 4000);
-      try { const r = await newLaneAsync(p, { name: data.lane === undefined ? FIRST_LANE : String(data.lane), task: text, by: 'dashboard' }); await viewsA(p); return { ok: true, ...r }; }
-      catch (e) { if (e instanceof LaneError) throw fail(e.code === 1 ? 500 : 400, e.message); if (e instanceof RecordError) throw fail(409, e.message); throw e; }
-    }
-    // gap #5: a restatement of an active directive = 409 carrying the match (dup: the page says it in plain words and offers Open DIR-n /
-    // Replace it with this wording); new: true creates it anyway, replace: DIR-n creates it and supersedes DIR-n by it (both recorded).
-    // card: the repeat detector's card this approves (rules.mjs askedBy closes the card on it)
-    if (route === '/api/directive') {
-      const text = str(data.text, 'Directive', 4000), dup = dupOf(st(p).items, text), card = /^A-[0-9a-f]{10}$/.test(data.card ?? '') ? data.card : null;
-      const replace = data.replace == null ? null : String(data.replace), old = replace ? st(p).items[replace] : null;
-      if (replace && !(old?.kind === 'directive' && old.state === 'active')) throw fail(400, `${replace} is not an active directive`);
-      if (dup && data.new !== true && !replace) throw Object.assign(fail(409, dupMessage(dup, 'new: true')), { body: { dup: { id: dup.id, line: dup.line, why: dup.why } } });
-      const r = await rec(p, { kind: 'directive', ev: 'create', by: 'dashboard', data: { text, via: 'dashboard', ...(card ? { card } : {}), ...(dup && dup.id !== replace ? { distinct_from: [dup.id] } : {}) } });
-      if (replace) await rec(p, { kind: 'directive', ev: 'supersede', id: replace, by: 'dashboard', data: { by: r.id, why: 'restated: replaced by this wording from the dashboard' } });
-      return { ...r, ...(replace ? { superseded: replace } : {}) };
-    }
-    if (route === '/api/directive/revoke') return rec(p, { kind: 'directive', ev: 'revoke', id: String(data.id), by: 'dashboard', data: {} });
-    if (route === '/api/decision/overrule') return rec(p, { kind: 'decision', ev: 'overrule', id: String(data.id), by: 'dashboard', data: { text: str(data.text, 'Overrule text', 4000), ...(data.rework_lane ? { rework_lane: String(data.rework_lane) } : {}) } });
-    if (route === '/api/handedit') {   // GAP-8: "Let Norn take it back" (a .bak of the hand text, then the views rewritten) or "Keep my version"
-      if (!['takeback', 'keep'].includes(data.choice)) throw fail(400, 'choice must be takeback or keep');
-      if (typeof data.file !== 'string' || !data.file) throw fail(400, 'file is required');
-      try {
-        if (data.choice === 'keep') return { ok: true, ...(await keepEdit(p.state, data.file)) };
-        const r = await takeBack(p.state, data.file), v = await viewsA(p);
-        return { ok: true, ...r, regenerated: v.written.some(f => path.resolve(f) === path.resolve(r.file)) };
-      } catch (e) { if (e.code === 409) throw fail(409, e.message); throw e; }
     }
     if (route === '/api/settings') return saveSettings(p, data.changes, data.version, data.profile);
     if (route === '/api/guarantor') return switchGuarantor(p, data);   // doc-findings-view H4b: Docs > Guarantors' switch (H6: a proposal's Install / Discard)
@@ -2140,18 +1937,11 @@ data: ${JSON.stringify(l)}
         if (route === '/norn/assets.json') { const has = await Promise.all(ART_FILES.map(f => existsA(path.join(ART, f)))); return send(200, { present: ART_FILES.filter((f, i) => has[i]).map(f => f.replace(/\.png$/, '')) }); }
         const am = route.match(/^\/norn\/art\/([a-z0-9-]+\.png)$/);   // the owner's art pick, by the asset map's file names only
         if (am && ART_FILES.includes(am[1]) && await existsA(path.join(ART, am[1]))) return send(200, await fs.promises.readFile(path.join(ART, am[1])), 'image/png');
-        if (route === '/api/projects') { await reloadProjectsA(); const needs = await Promise.all(projects.map(async p => needsYou(await inbox(p)))); return send(200, { projects: projects.map((p, i) => ({ name: p.name, title: p.title ?? p.name, needs: needs[i] })) }); }   // needs: the Home's pick order
+        if (route === '/api/projects') { await reloadProjectsA(); const needs = await Promise.all(projects.map(async p => needsYou(await cx.use('inbox').inbox(p)))); return send(200, { projects: projects.map((p, i) => ({ name: p.name, title: p.title ?? p.name, needs: needs[i] })) }); }   // needs: the Home's pick order
         if (route === '/api/adopt/repos') return send(200, { repos: await reposNear() });
         if (route === '/api/adopt') return send(200, await adoptView(one(url)));
         if (route === '/api/overview') return send(200, await overview(pick(url, { all: true })));
         if (route === '/api/strip') return send(200, await statusStrip(pick(url, { all: true })));
-        if (route === '/api/inbox') { const ps = pick(url, { all: true }), per = await Promise.all(ps.map(inbox)), items = per.flat();
-          const prose = Object.fromEntries(await Promise.all(ps.map(async (p, i) => [p.name, await proseOf(p, per[i])])));
-          return send(200, { items, needs_you: needsYou(items), prose, stale_ms: STALE_MS }); }   // stale_ms: the Runs page's stale mark, for the Inbox's stall line
-        if (route === '/api/records') return send(200, await records(one(url), url));
-        if (route === '/api/handedit/diff') {   // RM-35: last written by Norn vs now, for the diff viewer
-          try { return send(200, await handEditDiff(one(url).state, url.searchParams.get('file') || '')); } catch (e) { if (e.code === 409) throw fail(409, e.message); throw e; }
-        }
         if (route === '/api/usage') return send(200, await usageView(pick(url, { all: true }), url));
         if (route === '/api/docs') { const p = one(url), kp = docKeyPath(p, url.searchParams.get('file') ?? ''); if (kp) await prime({ files: [kp] }); return send(200, await docsAt(p, url)); }   // META-UX-BUILD S3
         if (route === '/api/instructions') return send(200, insOf(one(url), url));
