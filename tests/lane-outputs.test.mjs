@@ -218,7 +218,7 @@ test('laneDetail: Findings verbatim first, the follow-up, the grouped Outputs; f
   assert.ok(h.indexOf('id="lane-findings"') < h.indexOf('id="lane-outputs"'));
   assert.match(h, /<strong>Lanes<\/strong>/);
   // lane-state S2a: the subject run's own last summary line and the work its CLI cut off sit under the Findings heading
-  assert.match(h, /<h4>Findings<\/h4><div class="lane-status small mute" title="the run's own last summary line">last line<\/div><div class="lane-cut small"><span class="chip warn">background work cut off: Measure<\/span><\/div>/);
+  assert.match(h, /<h4>Findings<\/h4><div class="lane-status small mute" title="the run's own last summary line"><span class="prose pinline">last line<\/span><\/div><div class="lane-cut small"><span class="chip warn">background work cut off: Measure<\/span><\/div>/);
   // ui-pass S4: the details sit in the open row under its story: what happens next is the row's own line, the rulings its Decided line,
   // the PRs its Landed line (tests/lanes-page.test.mjs S4) - none said a second time here
   assert.doesNotMatch(h, /Q-3|PR #12/);

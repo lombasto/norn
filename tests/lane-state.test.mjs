@@ -42,6 +42,7 @@ import { laneRows } from '../engine/lib/lanes.mjs';
 import { lanes as lanesPart } from '../engine/dash/pages/lanes.mjs';
 import { esc, chip, laneCard } from '../engine/dash/cells.mjs';
 import { runs as runsPart } from '../engine/dash/pages/runs.mjs';
+import { proseLine } from '../engine/dash/prose.mjs';
 import * as dash from '../engine/dash/routes/lanes.mjs';
 import { createDashboard } from '../engine/dash/server.mjs';
 import { buildStatus } from '../engine/lib/status.mjs';
@@ -421,8 +422,8 @@ for (const [name, build, , lane = 'x'] of SCENARIOS) test(`lane row ${name}: the
   const { world } = laneFixture(build), st = laneState(laneSnap(world, lane)), row = laneRows(world, { all: true }).find(l => l.name === lane);
   assert.deepEqual(said(row.st), said(st));
   assert.deepEqual([row.line, row.run, row.said.map(f => [f.key, f.words])], [stateLine(st), st.run, st.facts.map(f => [f.key, factWords(f, st)])]);
-  const html = lanesPart({ lanes: [{ ...row, project: 'p' }] }, { laneShow: [st.group], now: NOW }), line = /<div class="lnow[^>]*>([^<]*)</.exec(html)?.[1];
-  assert.equal(line, esc(row.line), 'the now line is the state line');
+  const html = lanesPart({ lanes: [{ ...row, project: 'p' }] }, { laneShow: [st.group], now: NOW }), line = /<div class="lnow small" title="([^"]*)"><span class="prose pinline">/.exec(html)?.[1];
+  assert.equal(line, esc(row.line), 'the now line is the state line (readable-text S4: its body through the inline renderer, its title as written)');
   assert.match(html, new RegExp(`<section class="lgroup g-${st.group}"`), 'the row sits in the group of its state');
   // S2b: every fact is on the row in factWords' words, but one the line already says in the same words (the subject's own hold); a work or
   // delivery fact sits in the work cell, and only one with a tone has a mark; no pip is lit but by the state's own delivery fact
@@ -437,7 +438,10 @@ for (const [name, build, , lane = 'x'] of SCENARIOS) test(`lane row ${name}: the
   // line), closed and open. Two parts are not the state's and are left out: the run strip and the story's Ran flow print each run's own
   // word ("lost", "crash", "running" of a run are true of that run; the chain is checked on its own by scenarios 28 and 29), and the buttons - an act is
   // checked above as st.acts and the leading Archive, and the ghost Archive is the page's offer on every row that is not archived
-  const art = /<article[^]*<\/article>/.exec(html)[0].replace(/<ol class="lstrip"[^]*?<\/ol>|<div class="lflow"[^]*?<\/div>|<button[^]*?<\/button>|<a class="btn[^]*?<\/a>/g, '');
+  // readable-text S4: the renderer's inline marks (a value, an id) are part of the text they sit in, so they are unwrapped first:
+  // "lost: heartbeat <span class="pv">201 s</span> old" is one text, never the piece "lost: heartbeat"
+  const art = /<article[^]*<\/article>/.exec(html)[0].replace(/<ol class="lstrip"[^]*?<\/ol>|<div class="lflow"[^]*?<\/div>|<button[^]*?<\/button>|<a class="btn[^]*?<\/a>/g, '')
+    .replace(/<span class="pv">([^<]*)<\/span>|<a class="rid [^>]*>([^<]*)<\/a>/g, (m, v, id) => v ?? id);
   const texts = [row.line, ...row.said.map(f => f.words), ...art.split(/<[^>]*>/).map(t => t.trim()).filter(Boolean)];
   for (const re of NEVER[name.split(' ')[0]] ?? []) for (const l of texts) assert.doesNotMatch(l, re, `the never column of the plan, on every text of the row: ${l}`);
 });
@@ -723,7 +727,7 @@ test('the Runs row of a run stopped from outside says what is meant by its stop,
       const html = runsPart({ tree: agents.tree, queue: agents.queue, window: agents.window }, { now: Date.now(), project: p }), tr = /<tr class="rrow[^"]*" id="node-RUN-1"[^]*?<!--\/row-->/.exec(html)[0];
       assert.ok(tr.includes(`<td class="rstate" data-label="state">${chip(...ch)}</td>`), `${p}: the row's state chip says ${ch[1]}`);
       if (p === 'held') assert.ok(lanes.lanes.find(l => l.name === 'x').st.reason.includes(SLOT), 'held: the lane line names the same why');
-      assert.ok(tr.includes(`<span>${esc(words)}</span>`), `${p}: the row says "${words}" - ${tr.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ')}`);
+      assert.ok(tr.includes(`<span>${proseLine(words, { project: p })}</span>`), `${p}: the row says (readable-text S4: through the inline renderer) "${words}" - ${tr.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ')}`);
       assert.doesNotMatch(tr.replace(/<[^>]+>/g, ' '), /killed|crash|\blost\b/i, `${p}: never a bare "killed", nor the sweep's word for a stop Norn made`);
     }
   } finally { await d.close(); }

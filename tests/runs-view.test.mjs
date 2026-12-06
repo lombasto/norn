@@ -334,7 +334,7 @@ test('the run drawer: none without &run=; the picked run with Close, Stop and Pa
   assert.match(live, /class="rrow[^"]*\bsel\b[^"]*" id="node-RUN-2"/, 'the table marks the open run');
   const end = renderTab('runs', d, { now: NOW, projects: [], runsView: view, run: 'RUN-1' }), ed = end.slice(end.indexOf('id="run-doc"'));
   assert.doesNotMatch(ed, /data-act="stop"/, 'no Stop on an ended run');
-  assert.match(ed, /id="run-result"[^]*stopped[^]*red test/, 'the result card: the outcome and why');
+  assert.match(ed, /id="run-result"[^]*class="rd-said small"[^]*red test[^]*stopped/, 'the result card: the why (a block above the facts, readable-text S4) and the outcome');
   assert.match(ed, /data-act="run-link"/);
   const gone = renderTab('runs', d, { now: NOW, projects: [], runsView: view, run: 'RUN-999' });
   assert.match(gone, /id="run-doc"[^]*data-act="runs-close"[^]*RUN-999 is not in this window/, 'a run outside the window says so, and closes');
