@@ -364,7 +364,7 @@ export function createDashboard(o) {
     if (req.method === 'GET' && route === '/') return send(200, await readA(path.join(DASH, 'pair.html')), 'text/html; charset=utf-8');
     if (req.method === 'POST' && route === '/api/remote/claim') {
       if (req.headers.origin !== who.origin) throw fail(403, 'Cross-origin request refused');
-      const data = await body(req), r = pairing.claim(data.code, { name: data.name, login: who.login });
+      const data = await body(req), r = await pairing.claim(data.code, { name: data.name, login: who.login });
       res.setHeader('Set-Cookie', setCookie(r.cookie));
       return send(200, { ok: true, device: r.device });
     }
@@ -426,7 +426,7 @@ export function createDashboard(o) {
       if (who.remote) {
         const dev = pairing.verify(cookieOf(req.headers), who.login);
         if (!dev) return await unpaired(req, res, send, route, who);
-        who.device = dev; pairing.touch(dev.id); store.via = `remote:${dev.id}`;
+        who.device = dev; await pairing.touch(dev.id); store.via = `remote:${dev.id}`;
       }
       if (req.method === 'GET') {
         const hit = routeOf('GET', route);   // every GET is a module's; one that reads no project state says stateless (no snapshot)

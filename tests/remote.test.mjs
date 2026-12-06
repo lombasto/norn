@@ -80,16 +80,16 @@ test('classify: the Host / Origin matrix (local, allowed remote, unknown host, p
   assert.equal(classify(tail({ 'tailscale-user-login': 'x@y.z' }), anyLogin, local).login, 'x@y.z', 'no logins listed = any login the tailnet vouches for');
 });
 
-test('pairing: a single-use code (10 min), 5 wrong tries burn it, the device secret is stored hashed and bound to its login, revocable', () => {
+test('pairing: a single-use code (10 min), 5 wrong tries burn it, the device secret is stored hashed and bound to its login, revocable', async () => {
   const dir = mkTmp('meta-remote-'), file = path.join(dir, 'remote-devices.json');
   let t = Date.parse('2026-11-13T10:00:00Z');
   const pr = createPairing({ file, now: () => t });
-  assert.throws(() => pr.claim('ABCD-EFGH', { name: 'phone', login: LOGIN }), e => e.status === 403 && /no pairing code/i.test(e.message));
+  await assert.rejects(pr.claim('ABCD-EFGH', { name: 'phone', login: LOGIN }), e => e.status === 403 && /no pairing code/i.test(e.message));
   const c = pr.open();
   assert.match(c.code, /^[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/);
-  const d = pr.claim(c.code.toLowerCase().replace('-', ' '), { name: 'Pixel', login: LOGIN });
+  const d = await pr.claim(c.code.toLowerCase().replace('-', ' '), { name: 'Pixel', login: LOGIN });
   assert.match(d.device.id, /^dev-[0-9a-f]{8}$/); assert.match(d.cookie, /^dev-[0-9a-f]{8}\.[A-Za-z0-9_-]{43}$/);
-  assert.throws(() => pr.claim(c.code, { name: 'again', login: LOGIN }), e => e.status === 403, 'single use');
+  await assert.rejects(pr.claim(c.code, { name: 'again', login: LOGIN }), e => e.status === 403, 'single use');
   const stored = fs.readFileSync(file, 'utf8');
   assert.ok(!stored.includes(d.cookie.split('.')[1]), 'the secret is never stored, only its hash');
   assert.equal(pr.verify(d.cookie, LOGIN)?.id, d.device.id);
@@ -98,12 +98,15 @@ test('pairing: a single-use code (10 min), 5 wrong tries burn it, the device sec
   assert.equal(createPairing({ file }).verify(d.cookie, LOGIN)?.name, 'Pixel', 'remembered across a dashboard restart');
   // wrong tries burn the code; an expired code is gone
   const c2 = pr.open();
-  for (let i = 0; i < 5; i++) assert.throws(() => pr.claim('AAAA-AAAA', { name: 'x', login: LOGIN }), e => e.status === 403);
-  assert.throws(() => pr.claim(c2.code, { name: 'x', login: LOGIN }), e => /no pairing code/i.test(e.message), 'burned after 5 wrong tries');
+  for (let i = 0; i < 5; i++) await assert.rejects(pr.claim('AAAA-AAAA', { name: 'x', login: LOGIN }), e => e.status === 403);
+  await assert.rejects(pr.claim(c2.code, { name: 'x', login: LOGIN }), e => /no pairing code/i.test(e.message), 'burned after 5 wrong tries');
   const c3 = pr.open(); t += 10 * 60000 + 1;
-  assert.throws(() => pr.claim(c3.code, { name: 'x', login: LOGIN }), e => /no pairing code/i.test(e.message), 'expired');
+  await assert.rejects(pr.claim(c3.code, { name: 'x', login: LOGIN }), e => /no pairing code/i.test(e.message), 'expired');
   assert.deepEqual(pr.list().map(x => Object.keys(x).sort()), [['created', 'id', 'last_seen', 'login', 'name']], 'the list never carries the hash');
-  assert.equal(pr.revoke(d.device.id), true); assert.equal(pr.revoke(d.device.id), false);
+  const seen = () => JSON.parse(fs.readFileSync(file, 'utf8')).devices[0].last_seen, t1 = new Date(t).toISOString();   // 10 min + 1 ms since the claim
+  await pr.touch(d.device.id); assert.equal(seen(), t1, 'the touch is on disk once it resolves');
+  t += 60000; await pr.touch(d.device.id); assert.equal(seen(), t1, 'last seen is written at most every 10 min');
+  assert.equal(await pr.revoke(d.device.id), true); assert.equal(await pr.revoke(d.device.id), false);
   assert.equal(pr.verify(d.cookie, LOGIN), null, 'revoked');
 });
 
@@ -142,6 +145,9 @@ test('dash, remote on: unpaired phone sees only the pairing page; the desktop ma
     assert.equal(list.devices.length, 1); assert.equal(list.devices[0].name, 'Pixel 9'); assert.equal(list.url, `https://${HOST}/`);
     assert.equal((await raw(f.url, { method: 'POST', route: '/api/remote/revoke', headers: T, body: { id: list.devices[0].id } })).status, 200);
     assert.equal((await raw(f.url, { route: '/api/projects', headers: tail(C) })).status, 403, 'revoked = unpaired');
+    // revoke resolves false for an unknown id (a Promise is truthy: the route awaits it, or this 404 is lost)
+    const gone = await raw(f.url, { method: 'POST', route: '/api/remote/revoke', headers: T, body: { id: list.devices[0].id } });
+    assert.equal(gone.status, 404, gone.body); assert.match(gone.json?.error ?? '', /no such device/i);
   } finally { await f.done(); }
 });
 

@@ -47,7 +47,7 @@ export default cx => {
     routes: {
       'GET /api/remote': Object.assign(async ({ url, who }) => ({ ...(cx.remote ? remoteView(who) : { on: false }), reach: url.searchParams.get('fresh') === '1' ? await reachFresh() : reachNow }), { stateless: true }),   // answers off too
       'POST /api/remote/pair': Object.assign(({ who }) => { on(); if (who.remote) throw fail(403, 'A pairing code is made on the desktop only'); return cx.pairing.open(); }, { free: true }),
-      'POST /api/remote/revoke': Object.assign(({ data }) => { on(); if (typeof data.id !== 'string' || !cx.pairing.revoke(data.id)) throw fail(404, 'No such device'); return { ok: true }; }, { free: true }),
+      'POST /api/remote/revoke': Object.assign(async ({ data }) => { on(); if (typeof data.id !== 'string' || !await cx.pairing.revoke(data.id)) throw fail(404, 'No such device'); return { ok: true }; }, { free: true }),
       'POST /api/remote/on': turn(true), 'POST /api/remote/off': turn(false),
     },
     share: { reachStrip },
