@@ -156,12 +156,14 @@ test('runs-look S1: the drawer explains each look reason - a tool-spam alarm wit
   assert.match(sec, /<h3>Needs a look/);
   const cards = [...sec.matchAll(/<div class="rd-alarm[^"]*" role="alert">[^]*?<!--\/look-->/g)].map(m => m[0]);
   assert.equal(cards.length, 2, 'the pace and the alarm, one card each');
-  assert.match(cards[0], /chip bad">stalled<[^]*measured<\/span><span>no commit, edit or test change for 52 min[^]*compared with<\/span><span>the stall line[^]*may be fine<\/span><span>a long read[^]*You can: open its Feed \/ mail it/);
+  // readable-text S4: measured / compared with / fixes go through the renderer - their words read as text here (txt), the marks in the S4 rows
+  const txt = h => h.replace(/<button[^>]*class="pcopy"[^>]*>[^<]*<\/button>/g, '').replace(/<[^>]+>/g, '').replace(/ /g, ' ');
+  assert.match(txt(cards[0]), /stalled[^]*measuredno commit, edit or test change for 52 min[^]*compared withthe stall line[^]*may be finea long read[^]*You can: open its Feed \/ mail it/);
   const t = cards[1];
-  assert.match(t, /measured<\/span><span>69 % of its cache reads are tool output \(test runner 60 %\)/);
-  assert.match(t, /compared with<\/span><span>[^<]*its stage peers \(6 ended worker · implementation runs\) spend a median 31 % on tool output: above its peers/);
+  assert.match(txt(t), /measured69 % of its cache reads are tool output \(test runner 60 %\)/);
+  assert.match(txt(t), /compared with[^]*its stage peers \(6 ended worker · implementation runs\) spend a median 31 % on tool output: above its peers/);
   assert.match(t, /may be fine<\/span><span>a first read of a big module/);
-  assert.match(t, /fixes<\/span><span><ul class="rd-fixes"><li>node --test tests\/a\.test\.mjs \(30 calls, 60 % of the cache reads\): log to a file/);
+  assert.match(t, /fixes<\/span><span><ul class="rd-fixes"><li><span class="prose pinline">/); assert.match(txt(t), /node --test tests\/a\.test\.mjs \(30 calls, 60 % of the cache reads\): log to a file/);
   assert.match(t, /<caption>by tool<\/caption>[^]*test runner<\/td><td>30 calls<\/td><td>~90k<\/td><td>60 %<\/td>[^]*file read/);
   assert.match(t, /<caption>commands<\/caption>[^]*<td class="mono">node --test tests\/a\.test\.mjs<\/td><td>30 calls<\/td><td>~90k<\/td><td>60 %<\/td>[^]*grep -rn foo engine\//);
   assert.match(t, /<caption>files read<\/caption>[^]*<td class="mono">engine\/lib\/guard\.mjs<\/td><td>3 reads \(2 whole\)<\/td><td>~9k<\/td><td>5 %<\/td>/);
@@ -170,7 +172,8 @@ test('runs-look S1: the drawer explains each look reason - a tool-spam alarm wit
   assert.match(t, /You can: mail it \(norn mail send --to run:RUN-2\)/, 'the move names the run');
   const ended = docOf(renderTab('runs', d, { now: NOW, projects: [], runsView: runsViewOf(new URLSearchParams()), run: 'RUN-1' }));
   const c = ended.match(/<div class="rd-alarm[^"]*" role="alert">[^]*?<!--\/look-->/)?.[0] ?? '';
-  assert.match(c, /chip warn">dirty work<[^]*measured<\/span><span>2 uncommitted files in C:\/wt\/old, no run uses it[^]*compared with<\/span><span>[^<]+[^]*may be fine<\/span><span>[^<]+[^]*You can: /);
+  assert.match(c, /chip warn">dirty work<[^]*may be fine<\/span><span>[^<]+[^]*You can: /);
+  assert.match(txt(c), /measured2 uncommitted files in …\/wt\/old, no run uses it[^]*compared with\S/, 'the worktree a path chip (its tail shown)');
 });
 
 test('ui-pass S5 a Runs row shows that a click opens its feed: a Feed cue in the run cell opens the drawer on Feed; one feed slot on the page', () => {
@@ -223,8 +226,8 @@ test('readable-text S4: the closure line, the alarm cards\' measured / compared 
   assert.match(line, /<span class="mute"><span class="prose pinline">reviewed <a class="rid r-dec" href="#" data-rid="DEC-737" data-project="kestrel">DEC-737<\/a><\/span><\/span>/, 'reviewed: the record a chip');
   assert.match(line, /followed by <button class="lnk" data-act="run-open" data-run="RUN-9"/, 'what followed keeps its run button');
   const card = docOf(renderTab('runs', d, { ...S4_CTX, run: 'RUN-2' })).match(/<div class="rd-alarm[^"]*" role="alert">[^]*?<!--\/look-->/)?.[0] ?? '';
-  assert.match(card, /measured<\/span><span><span class="prose pinline">no commit for <span class="pv">52 min<\/span> in <span class="ppath" data-path="engine\/lib\/guard\.mjs"/);
-  assert.match(card, /compared with<\/span><span><span class="prose pinline">the stall line of <a class="rid r-dec" href="#" data-rid="DEC-b-12" data-project="kestrel">DEC-b-12<\/a>: <span class="pv">30 min<\/span>/);
+  assert.match(card, /measured<\/span><span><span class="prose pinline">no commit for <span class="pv">52 min<\/span> in <span class="ppath" data-path="engine\/lib\/guard\.mjs"/);
+  assert.match(card, /compared with<\/span><span><span class="prose pinline">the stall line of <a class="rid r-dec" href="#" data-rid="DEC-b-12" data-project="kestrel">DEC-b-12<\/a>: <span class="pv">30 min<\/span>/);
   assert.match(card, /<ul class="rd-fixes"><li><span class="prose pinline">log node --test <span class="ppath" data-path="tests\/a\.test\.mjs"/);
   const facts = docOf(renderTab('runs', d, { ...S4_CTX, run: 'RUN-1' })).match(/<div class="kv small rd-facts">[^]*?<\/section>/)?.[0] ?? '';
   assert.match(facts, /refused: out of scope<\/span> <span class="mute">[^<]* - <span class="prose pinline"><span class="ppath" data-path="engine\/dash\/server\.mjs"[^]*<a class="rid r-l" href="#" data-rid="L:wo-routes" data-project="kestrel">wo-routes<\/a>(?:'|&#39;)[^]*data-rid="DEC-b-231"/, 'a refusal\'s why: path, lane and record chips');

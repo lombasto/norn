@@ -5,6 +5,7 @@ import { esc } from './docs.mjs';
 import { fmtDur } from './activity.mjs';
 import { diffBlock } from './diffview.mjs';
 import { iconSvg } from './norn/dwarf.mjs';
+import { proseLine } from './prose.mjs';
 // esc, fin and exClass have one home each (docs.mjs, widgets.mjs); a page takes them from here with the other cells
 export { esc, fin, exClass };
 // ---------- formatting ----------
@@ -135,16 +136,19 @@ export function renderFeedHead(h) {
    <span class="mute">context</span><span>${fin(h.ctx) ? ctxMeter(h) : kTok(h.ctx)}${fin(h.ctx_window) ? ` <span class="small mute">(window ${kTok(h.ctx_window)})</span>` : ''}</span>
    <span class="mute">last commit</span><span>${c ? `<span class="mono">${esc(c.sha)}</span> ${esc(c.subject)} <span class="mute">${fmtMin(c.age_min)} ago</span>` : dash}</span></div>`;
 }
-export function renderFeedEvent(e) {
+// readable-text S4: the worker's own words (the words kinds, text and step) are the kind of text a run summary is - chips, path chips and
+// values (px: the run's prose keys, pageProse); a tool, marker or error line is a command or a fact and stays as written
+const WORDS = ['text', 'step'];
+export function renderFeedEvent(e, px = {}) {
   const k = FEED_KINDS.includes(e.kind) ? e.kind : 'text', diff = k === 'tool' && (e.name === 'Edit' || e.name === 'Write') ? editDiff(e.input) : '';
-  const tid = k === 'tool' && e.id ? ` data-tid="${esc(e.id)}"` : '', line = `<span class="ts">${hms(e.ts)}</span><span class="fk">${esc(k === 'tool' ? e.name ?? 'tool' : k)}</span><span class="fs">${esc(e.summary)}</span><span class="dur"></span>`;
+  const tid = k === 'tool' && e.id ? ` data-tid="${esc(e.id)}"` : '', line = `<span class="ts">${hms(e.ts)}</span><span class="fk">${esc(k === 'tool' ? e.name ?? 'tool' : k)}</span><span class="fs">${WORDS.includes(k) ? proseLine(e.summary ?? '', px) : esc(e.summary)}</span><span class="dur"></span>`;
   return diff ? `<details class="fl fl-x k-${k}"${tid}><summary>${line}</summary>${diff}</details>` : `<div class="fl k-${k}"${tid}>${line}</div>`;
 }
 
 export function renderActivity(v, o = {}) {
   const n = v.now, sec = (k, open, head, body) => `<details class="fa-sec" data-k="${k}"${open ? ' open' : ''}><summary>${head}</summary>${body}</details>`;
   const now = `<section class="fa-now" id="fa-now">${n ? `<div><b>Now</b> <span class="fa-sent">${esc(n.text)}</span>${n.since && !o.ended ? ` <span class="mute" id="fa-dur" data-since="${esc(n.since)}">${esc(fmtDur(n.secs))}</span>` : ''}${n.more > 0 ? ` <span class="small mute">+${int(n.more)} more running</span>` : ''}</div>` : '<div class="mute">nothing yet</div>'}
-    ${v.words?.text ? `<div class="fa-words small" title="its latest own words, ${esc(hms(v.words.ts))}">${esc(v.words.text)}</div>` : ''}</section>`;
+    ${v.words?.text ? `<div class="fa-words small" title="its latest own words, ${esc(hms(v.words.ts))}">${proseLine(v.words.text, o.prose)}</div>` : ''}</section>`;
   const p = v.plan, pdone = p.items.filter(i => i.state === 'done').length;
   const plan = p.items.length ? sec('plan', true, `<b>Plan</b> <span class="small mute">${int(pdone)} of ${int(p.items.length)} done · ${p.source === 'todos' ? 'its todo list' : "the brief's items (done = named in its NOTES or a commit)"}</span>`,
     `<ol class="fa-plan small">${p.items.map(i => `<li class="fa-p-${i.state}">${chip(i.state === 'done' ? 'ok' : i.state === 'current' ? 'run' : 'idle', i.state)} ${esc(i.text)}</li>`).join('')}</ol>`) : '';
@@ -191,7 +195,7 @@ const editDiff = i => (i && (typeof i.new_string === 'string' || typeof i.conten
 // RM-36: the activity view (activity.mjs activityView) - Now (the open call as a sentence, how long, the worker's latest words),
 // Plan, Files (Read / Edited / Created; a file opens in the Docs reader, an edited one shows its edits), Commands (duration,
 // outcome, test counts), Commits. A component: the feed drawer paints it, a lane's page can embed it. <details data-k> keep their
-// open state across repaints (the page restores them by key).
+// open state across repaints (the page restores them by key). o.prose: the run's prose keys for the latest words (readable-text S4).
 const CMD_CHIP = { ok: ['ok', 'ok'], error: ['bad', 'failed'], background: ['idle', 'background'] };
 const testWords = t => `${int(t.pass ?? 0)} pass, ${int(t.fail)} fail${t.failed?.length ? ` - ${t.failed[0]}${t.failed.length > 1 ? ` (+${t.failed.length - 1})` : ''}` : ''}`;
 // NAME-W2 item 5: '1 run' / '2 runs'; a share of the week that is not known says so (never '- of week')

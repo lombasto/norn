@@ -158,9 +158,12 @@ test('the page: the now line prints row.line, the run before under it only when 
   const late = ROW('a', { group: 'running', state: 'running', run: 'RUN-2', reason: 'Running claude for 30 min - heartbeat late (12 min)' }, { line: 'Running claude for 30 min - heartbeat late (12 min) - Norn watches it', said: [{ key: 'before', tone: 'muted', words: 'RUN-1 (S1): done, landed as PR #8' }] });
   const plain = ROW('b', { group: 'waiting', state: 'held', run: 'RUN-3', reason: 'Queued: RUN-3 (stage S2), waits for a free slot' }, { line: 'Queued: RUN-3 (stage S2), waits for a free slot - Norn resumes it by itself' });
   const h = lanes({ lanes: [late, plain] }, ctx()), a = rowHtml(h, 'a'), b = rowHtml(h, 'b');
-  assert.match(a, /<div class="lnow small" title="Running claude for 30 min - heartbeat late \(12 min\) - Norn watches it">Running claude for 30 min - heartbeat late \(12 min\) - Norn watches it<\/div><div class="lfact small mute" data-fact="before">RUN-1 \(S1\): done, landed as PR #8<\/div>/);
+  // readable-text S4: the line's body is the inline renderer's (its marks: the S4 row below); its words and its title as written
+  const words = h => h.replace(/<[^>]+>/g, '').replace(/ /g, ' ');
+  assert.match(a, /<div class="lnow small" title="Running claude for 30 min - heartbeat late \(12 min\) - Norn watches it"><span class="prose pinline">[^]*?<\/span><\/div><div class="lfact small mute" data-fact="before">RUN-1 \(S1\): done, landed as PR #8<\/div>/);
+  assert.match(words(a), /Running claude for 30 min - heartbeat late \(12 min\) - Norn watches it/);
   assert.match(a, /aria-label="Running, heartbeat late"/);
-  assert.match(b, />Queued: RUN-3 \(stage S2\), waits for a free slot - Norn resumes it by itself<\/div>/);
+  assert.match(words(b), /Queued: RUN-3 \(stage S2\), waits for a free slot - Norn resumes it by itself/);
   assert.doesNotMatch(b, /class="lfact/, 'no run before: no second line'); assert.doesNotMatch(b, /heartbeat late/);
 });
 
@@ -223,7 +226,7 @@ test('lanes-planned S3: Planned after Waiting with its count and order line; now
   assert.deepEqual([...g.matchAll(/<details class="lplan-fold" data-hz="(\w+)"><summary class="small">([^<]+) <b>(\d+)<\/b><\/summary>/g)].map(m => `${m[1]}:${m[2]}:${m[3]}`), ['next:next:2', 'none:no horizon:1', 'later:later:1'], 'the rest folded, one line each with its count');
   const r10 = g.slice(g.indexOf('id="plan-p.RM-10"'), g.indexOf('id="plan-p.RM-11"'));
   assert.equal([...r10.matchAll(/<a class="rid r-rm plan-rm" data-rid="RM-10" data-project="p" href="\?project=p&amp;tab=roadmap#rm-RM-10" title="title of RM-10">RM-10<\/a>/g)].length, 1, 'S2\'s item chip, titled');
-  assert.match(r10, /<a class="rid r-l" href="#" data-rid="L:seabed" title="lane seabed: archived">L:seabed<\/a> <a class="rid r-l" href="#" data-rid="L:gen" title="lane gen: needs">L:gen<\/a>/, 'its lanes as L: chips, the group in the title');
+  assert.match(r10, /<a class="rid r-l" href="#" data-rid="L:seabed" data-project="p" title="lane seabed: archived">L:seabed<\/a> <a class="rid r-l" href="#" data-rid="L:gen" data-project="p" title="lane gen: needs">L:gen<\/a>/, 'its lanes as L: chips of its project (prose.mjs idChip), the group in the title');
   assert.match(r10, /<div class="lnow small" title="S2 next, 3 stages left - lane seabed is archived">/, 'the next stage, how many left, why not started');
   assert.match(g, /id="plan-p\.RM-14"[^]*?no stage named - no lane yet/);
   assert.doesNotMatch(g, /class="rowacts"|class="lstrip|class="ltrack/, 'no LANE record: no action, strip or track');
