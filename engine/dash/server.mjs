@@ -60,6 +60,18 @@ function routeModules(list, cx) {
 }
 export const TABS = ['controller', 'lanes', 'runs', 'inbox', 'spend', 'slop', 'tests', 'code', 'context', 'records', 'ledger', 'docs', 'dwarves', 'roadmap', 'settings'];
 const hash = s => createHash('sha256').update(s).digest('hex');
+// dash-speed S11c (PLAN-S11.md 4, DEC-b-388): a JSON GET answer's ETag is the hash of its body without the top-level clock stamps, so two
+// answers that differ only in when they were built share it; a GET that names it gets 304 and no body. By content, so it cannot be stale.
+// The stamps are serialised apart and put back last: the body is serialised once and the hash reads all of it but them
+const STAMPS = ['now', 'at', 'ms', 'cached', 'generated'], tagOf = b => `"${createHash('sha1').update(b).digest('base64url')}"`;
+/** a JSON GET answer's body and its etag -> { b, etag } */
+export function bodyOf(data) {
+  const st = data && Object.getPrototypeOf(data) === Object.prototype ? STAMPS.filter(k => data[k] !== undefined) : [];
+  if (!st.length) { const b = JSON.stringify(data); return { b, etag: tagOf(b) }; }
+  const rest = { ...data }, s = {}; for (const k of st) { s[k] = rest[k]; delete rest[k]; }
+  const r = JSON.stringify(rest), x = JSON.stringify(s);
+  return { b: r === '{}' ? x : `${r.slice(0, -1)},${x.slice(1)}`, etag: tagOf(r) };
+}
 const fail = (status, message) => Object.assign(new Error(message), { status });
 const plain = o => o !== null && typeof o === 'object' && !Array.isArray(o);
 const iso = () => new Date().toISOString();
@@ -399,8 +411,8 @@ export function createDashboard(o) {
     res.on('finish', () => { r.t1 = performance.now(); const ms = r.t1 - r.t0, sse = String(res.getHeader('content-type') ?? '').startsWith('text/event-stream'); speed.check();
       if (ms > (o.slowMs ?? 1000) && !sse)
         noteTiming('slow', { at: new Date().toISOString(), url: r.url, ms: Math.round(ms), prime: r.prime === null ? null : Math.round(r.prime), status: res.statusCode });
-      if (!sse && req.method === 'GET' && res.statusCode < 300) { const u = new URL(req.url, 'http://x');
-        speed.answer(routeKey(u.pathname), { ms, bytes: r.bytes, ...countsOf(r.snap) }, u.pathname); } });
+      if (!sse && req.method === 'GET' && (res.statusCode < 300 || res.statusCode === 304)) { const u = new URL(req.url, 'http://x');   // S11c: a 304 built the answer as a 200 did: judged alike
+        speed.answer(routeKey(u.pathname), { ms, bytes: r.bytes, ...(res.statusCode === 304 ? { nm: true } : {}), ...countsOf(r.snap) }, u.pathname); } });
     return r;
   }
   // CI-46573686249: a closing dashboard serves nothing more. A connection kept alive past close() (its request was in flight) took the
@@ -412,8 +424,9 @@ export function createDashboard(o) {
     const tr = timed(req, res);
     const send = (status, data, type = 'application/json; charset=utf-8') => {
       res.setHeader('Server-Timing', `app;dur=${(performance.now() - tr.t0).toFixed(1)}${tr.prime === null ? '' : `, prime;dur=${tr.prime.toFixed(1)}`}`);
-      const b = type.startsWith('application/json') ? JSON.stringify(data) : data; tr.bytes = Buffer.byteLength(b);
-      res.writeHead(status, { 'content-type': type }); res.end(b); };
+      const json = type.startsWith('application/json'), { b, etag } = json && status === 200 && req.method === 'GET' ? bodyOf(data) : { b: json ? JSON.stringify(data) : data, etag: null };
+      if (etag) { res.setHeader('ETag', etag); if (req.headers['if-none-match'] === etag) { tr.bytes = 0; res.writeHead(304); return void res.end(); } }   // the page holds this body (S11d sends the etag)
+      tr.bytes = Buffer.byteLength(b); res.writeHead(status, { 'content-type': type }); res.end(b); };
     res.setHeader('Cache-Control', 'no-store'); res.setHeader('X-Content-Type-Options', 'nosniff'); res.setHeader('Referrer-Policy', 'no-referrer');
     res.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src 'self'; img-src 'self' data:; frame-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
     try {

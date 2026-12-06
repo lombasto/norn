@@ -17,6 +17,8 @@
 // perf-decay D5: what the owner feels is judged. The page posts each tab switch's click-to-paint (POST /api/speed/paint); paint() keeps
 // it in memory per tab, and `paint <tab>` is judged over the window like a route's p95 (budgets.json paint): 1 Dec's 5-10 s switches
 // would have opened it in their first quarter of an hour, where the GET budgets saw only the data's arrival.
+// dash-speed S11c (PLAN-S11.md 4): a 304 (server.mjs send: the page holds the body) is judged like a 200 for ms, starts and log reads;
+// the kb row reads the last full body; GET /api/speed lists each route's answers in the window (n, n_304).
 import fs from 'node:fs';
 import path from 'node:path';
 import dc from 'node:diagnostics_channel';
@@ -93,7 +95,7 @@ export function decayOf(rows, { budgets: B = BUDGETS, time = true } = {}) {
  *  (this process's CPU ms, the test's: it plants whether a stall used CPU), memory (process.memoryUsage, the test's), stallMs, onStall(row), inFlight() (timing.recent: { url, t0, t1 }), rssMb() (the machine setting dash_memory_mb, read each minute; else budgets.json) } */
 export function speedwatch(o = {}) {
   const B = BUDGETS, now = o.clock ?? Date.now, win = B.alert.window_min * MIN;
-  const ring = new Map(), seen = new Set(), loop = [], mem = [], open = new Map(), waived = new Map(), steps = [], paints = new Map();
+  const ring = new Map(), seen = new Set(), full = new Map(), loop = [], mem = [], open = new Map(), waived = new Map(), steps = [], paints = new Map();
   const h = monitorEventLoopDelay({ resolution: RES }); h.enable();
   let sleeps0 = lockSleeps.n, evaluated = null, writes = Promise.resolve(), lost = 0, readError = null, rssLimit = B.process.rss_mb;
   lockSleeps.dash = true;   // records.mjs counts a withLock sleep in this process from now on
@@ -141,9 +143,11 @@ export function speedwatch(o = {}) {
     steps.push(x); if (steps.length > 50) steps.shift();
     try { const r = fn(); if (typeof r?.then === 'function') r.then(done, done); else done(); return r; } catch (e) { done(); throw e; }
   }
-  /** one answer of a judged route (key from routeKey; path: its pathname, as `other` holds many) */
+  /** one answer of a judged route (key from routeKey; path: its pathname, as `other` holds many). a.nm: a 304 (S11c), whose bytes are
+   *  its path's last full body: the page holds that one, so the kb row reads it and a 304 does not hide an answer over its KB */
   function answer(key, a, path = key) {
     if (!key) return;
+    if (a.nm) a = { ...a, bytes: full.get(path) ?? null }; else full.set(path, a.bytes);
     if (!seen.has(path)) { seen.add(path); a = { ...a, warm: true }; }   // a path's first answer warms up (module loads, first folds): no count judged
     const xs = ring.get(key) ?? []; xs.push({ at: now(), ...a }); ring.set(key, xs);
   }
@@ -248,6 +252,8 @@ export function speedwatch(o = {}) {
     return decayed;
   }
   const timer = o.evalMs === 0 ? null : setInterval(() => decay().catch(() => []).then(() => evaluate()), o.evalMs ?? MIN); timer?.unref();
+  /** S11c: each judged route's answers over the window, 304s among them: requests a minute are read here, not from a page stand-in */
+  const answersView = t => [...ring].map(([route, all]) => { const xs = all.filter(x => x.at > t - win); return { route, n: xs.length, n_304: xs.filter(x => x.nm).length }; }).filter(x => x.n).sort((a, b) => b.n - a.n);
   const breaches = () => [...open.values()].map(({ last_still: _s, last_over: _o, ev: _e, at: _a, ...b }) => ({ ...b, under_since: b.under_since ? new Date(b.under_since).toISOString() : null }));
   /** the starved late ticks over loop_over_h: no breach, so a busy machine is seen without reading as Norn's own slowness */
   const starvedView = t => { const ls = loop.filter(x => x.at > t - B.process.loop_over_h * H); return { n: ls.reduce((a, x) => a + x.starved, 0), max_ms: ls.length ? r1(Math.max(...ls.map(x => x.starved_max))) : null, h: B.process.loop_over_h }; };
@@ -260,6 +266,6 @@ export function speedwatch(o = {}) {
     return { state: bs.length ? 'slow' : 'ok', worst: worst ? { budget: worst.budget, route: worst.route, value: worst.value, worst: worst.worst, limit: worst.limit, unit: worst.unit, since: worst.since } : null };
   }
   return { ready, check, step, answer, paint, evaluate, event, decay, strip, breaches, flushed: () => writes,
-    view: () => ({ ...strip(), evaluated_at: evaluated, file: o.file ?? null, file_lost: lost, file_error: readError, window_min: B.alert.window_min, budgets: values(now()), starved: starvedView(now()), paint: paintView(now()), census: census(now()), decay: decayed, open: breaches() }),
+    view: () => ({ ...strip(), evaluated_at: evaluated, file: o.file ?? null, file_lost: lost, file_error: readError, window_min: B.alert.window_min, budgets: values(now()), answers: answersView(now()), starved: starvedView(now()), paint: paintView(now()), census: census(now()), decay: decayed, open: breaches() }),
     stop: async () => { if (timer) clearInterval(timer); h.disable(); clearInterval(ticker); dc.unsubscribe('child_process', onSpawn); unpatchSync(); await writes; } };
 }
