@@ -543,3 +543,87 @@ test('readable-text S7: POST /api/prose/resolve - a bare name one file of the Co
     assert.deepEqual((await f.post('/api/prose/resolve', { project: 'kestrel', paths: ['dup.mjs', 'ui.mjs'], grd: [] })).data.paths, { 'dup.mjs': { code: 'a/dup.mjs' }, 'ui.mjs': null }, 'a new index is read again');
   } finally { await f.done(); }
 });
+
+// ---------- readable-text S8 (DEC-b-391, Q-b-146 'inbox'): a mail has a page. The Inbox's chip row has a fourth chip, Mail, off by default
+// with its count; on, the project's mails newest first - from, to, subject, state, the body through the one renderer, clamped. The group
+// is read-only and needs nothing of the owner. The mails are not in /api/inbox's answer (its count is): GET /api/mail loads them when the
+// chip is pressed or a MAIL chip is followed (pages/inbox-acts.mjs open-mail). ----------
+const MAILS = [
+  { id: 'MAIL-b-9', project: 'p', from: 'RUN-b-7', to: 'role:controller@b', subject: 'Main red 780bf19b', state: 'queued', urgent: true, created: '2026-12-06T11:00:00Z',
+    body: `Main red 780bf19b (windows shard 2/4: tests/dash-latency.test.mjs:82 one strip request per render 2 !== 1). Home b owns it: RUN-b-1976 on b/ci-fix. ${'More words. '.repeat(30)}` },
+  { id: 'MAIL-b-8', project: 'p', from: 'role:checkin@b', to: 'lane:b/ci-fix', subject: 'take <it>', state: 'acked', urgent: false, created: '2026-12-06T10:00:00Z', body: 'short' },
+];
+test('readable-text S8: the Inbox has a fourth chip, Mail, off by default with its count; on, the mails newest first - from, to, subject, state, the body through the renderer, clamped; read-only', () => {
+  const now = Date.parse('2026-12-06T12:00:00Z'), q = { type: 'question', id: 'Q-1', project: 'p', title: 't', options: [], created: '2026-12-06T10:00:00Z' };
+  const off = inbox({ items: [q], mail_n: 7 }, { now, projects: [], project: 'p' }), chipOf = h => h.match(/<button class="hf" data-act="inbox-show" data-show="mail"[^>]*>[^]*?<\/button>/)?.[0] ?? '';
+  assert.equal((off.match(/data-act="inbox-show"/g) || []).length, 4, 'Questions, Cards, Resolved, Mail');
+  assert.match(chipOf(off), /aria-pressed="false"/, 'off by default'); assert.match(chipOf(off), /Mail/); assert.match(chipOf(off), />7</, 'its count, from /api/inbox');
+  assert.doesNotMatch(off, /id="inbox-mail"/, 'off: no group');
+  const ctx = { now, projects: [], project: 'p', inboxShow: new Set(['mail']), inboxMail: { project: 'p', mails: MAILS, n: 2, limit: 50 }, prose: { p: { lanes: ['ci-fix'], homes: ['b'] } } };
+  const on = inbox({ items: [q], mail_n: 2 }, ctx), sec = on.slice(on.indexOf('<section id="inbox-mail"'));
+  assert.match(chipOf(on), /aria-pressed="true"/);
+  assert.ok(on.includes('<section id="inbox-mail"') && !on.includes('id="q-Q-1"'), 'only the groups shown: Mail, no questions');
+  assert.ok(sec.indexOf('id="q-MAIL-b-9"') > 0 && sec.indexOf('id="q-MAIL-b-9"') < sec.indexOf('id="q-MAIL-b-8"'), 'newest first, as the server sends them; the card is the Inbox\'s place element (q-<id>), so a jump marks it');
+  const m9 = sec.slice(sec.indexOf('id="q-MAIL-b-9"'), sec.indexOf('id="q-MAIL-b-8"'));
+  assert.match(m9, /data-rid="RUN-b-7"/, 'from: a run is its chip'); assert.match(m9, /role:controller@b/, 'to');
+  assert.match(m9, /Main red/, 'the subject'); assert.match(m9, /class="chip open">queued</, 'its state'); assert.match(m9, /urgent/);
+  assert.match(m9, /<div class="prose pclamp" data-key="p:MAIL-b-9">/, 'the body through the renderer, clamped, its "more" kept over a repaint');
+  assert.match(m9, /data-rid="RUN-b-1976"/); assert.match(m9, /data-path="tests\/dash-latency\.test\.mjs"[^>]*data-line="82"/); assert.match(m9, /data-rid="L:b\/ci-fix"/);
+  assert.match(m9, /<span class="pop pmono">!==<\/span>/, 'the strict operator as written');
+  assert.match(sec, /take &lt;it&gt;/, 'a subject is escaped'); assert.match(sec, /class="chip done">acked</);
+  assert.doesNotMatch(sec, /<textarea|data-act="answer|data-act="got-it"|data-act="rule"/, 'read-only: no answer box, no answer button');
+  const busy = inbox({ items: [], mail_n: 2 }, { ...ctx, inboxMail: null });
+  assert.match(busy, /<section id="inbox-mail"[^>]*>[^]*loading/, 'on, not loaded yet: it says so');
+  const more = inbox({ items: [], mail_n: 120 }, { ...ctx, inboxMail: { project: 'p', mails: MAILS, n: 120, limit: 50 } });
+  assert.match(more, /data-act="inbox-mail-more"[^>]*>[^<]*118 older/, 'past the limit: the older ones on a tap');
+});
+
+test('readable-text S8: /api/inbox carries the mail count, not the mails; GET /api/mail lists the project\'s mails newest first, the named one past the limit; nothing is added to needs_you', async () => {
+  const f = await fixture();
+  try {
+    const before = (await f.get('/api/inbox?project=kestrel')).data, ids = [];
+    for (let i = 1; i <= 4; i++) ids.push((await recordAsync(f.pa.state, { kind: 'mail', ev: 'create', by: 'controller', data: { from: 'role:controller', to: 'role:checkin', subject: `note ${i}`, body: `body ${i}: see RUN-7` } })).id);
+    await recordAsync(f.pa.state, { kind: 'mail', ev: 'ack', id: ids[0], by: 'checkin', data: {} });
+    const ib = (await f.get('/api/inbox?project=kestrel')).data;
+    assert.equal(ib.mail_n, 4, 'the chip\'s count'); assert.equal(ib.needs_you, before.needs_you, 'mail needs nothing of the owner');
+    assert.doesNotMatch(JSON.stringify(ib), /body \d: see/, 'no mail in the first answer');
+    const m = await f.get('/api/mail?project=kestrel&limit=2');
+    assert.equal(m.status, 200, JSON.stringify(m.data));
+    assert.deepEqual(m.data.mails.map(x => x.id), [ids[3], ids[2]], 'newest first, at most limit'); assert.equal(m.data.n, 4); assert.equal(m.data.limit, 2);
+    assert.deepEqual(Object.keys(m.data.mails[0]).sort(), ['body', 'created', 'from', 'id', 'project', 'state', 'subject', 'to', 'urgent', 'where']);
+    assert.deepEqual([m.data.mails[0].subject, m.data.mails[0].body, m.data.mails[0].project, m.data.mails[0].state], ['note 4', 'body 4: see RUN-7', 'kestrel', 'queued']);
+    const one = (await f.get(`/api/mail?project=kestrel&limit=2&id=${ids[0]}`)).data;
+    assert.deepEqual(one.mails.map(x => x.id), [ids[3], ids[2], ids[0]], 'the named mail is listed though past the limit'); assert.equal(one.mails[2].state, 'acked');
+    const all = (await f.get('/api/mail')).data;
+    assert.ok(all.mails.length >= 4 && all.mails.every(x => typeof x.project === 'string'), 'All projects: each mail names its project');
+    assert.equal((await f.get('/api/mail?project=nope')).status, 404, 'an unknown project');
+    for (const bad of ['limit=0', 'limit=x', 'limit=501', 'id=DEC-1']) assert.equal((await f.get(`/api/mail?project=kestrel&${bad}`)).status, 400, bad);
+  } finally { await f.done(); }
+});
+
+test('the browser, S8: the mails load only when Mail is pressed; a MAIL chip in a question opens the Inbox with Mail on and that mail marked; at 390 px a 2,000-character body does not scroll sideways', { skip: skipWhy, timeout: 240000 }, async () => {
+  const f = await fixture();
+  try {
+    await recordAsync(f.pa.state, { kind: 'lane', ev: 'create', by: 'controller', data: { name: 'mail-read' } });
+    const long = `${'a-long-folder-name-for-the-phone-'.repeat(3)}x/${'and-a-long-file-name-'.repeat(3)}y.md`;
+    const body = `Main red: see notes/${long}:3 and RUN-7. ${'Word salad for a long body. '.repeat(80)}`.slice(0, 2000);
+    const m = await recordAsync(f.pa.state, { kind: 'mail', ev: 'create', by: 'controller', data: { from: 'role:controller', to: 'role:checkin', subject: 'a long one', body } });
+    const qid = (await recordAsync(f.pa.state, { kind: 'question', ev: 'create', by: 'controller', data: { title: 'Read it?', lane: 'mail-read', body: `As ${m.id} says.`, options: [{ key: 'A', text: 'yes' }] } })).id;
+    const pg = await openPage([390, 844]);
+    try {
+      await pg.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+      assert.equal(await pg.go(`${f.url}/?project=kestrel&tab=inbox`), 'inbox');
+      const chip = `document.querySelector('#q-${qid} .qbody [data-act=open-mail]')`, mailGets = `performance.getEntriesByType('resource').filter(e => /\\/api\\/mail\\b/.test(e.name)).length`;
+      assert.ok(await pg.until(`!!${chip}`, 60000), 'the MAIL chip in the body');
+      assert.equal(await pg.ev(mailGets), 0, 'no mail fetched before Mail is asked for');
+      await pg.ev(`${chip}.click(); true`);
+      assert.ok(await pg.until(`!!document.querySelector('#q-${m.id}.hit')`, 60000), 'the mail is in view and marked');
+      assert.equal(await pg.ev(`document.querySelector('[data-act=inbox-show][data-show=mail]').getAttribute('aria-pressed')`), 'true', 'Mail is on');
+      assert.ok(await pg.ev(mailGets) >= 1, 'the mails came from GET /api/mail');
+      assert.equal(await pg.ev(`new URLSearchParams(location.search).get('q')`), m.id, 'the place is in the URL');
+      await pg.ev(`document.querySelector('#q-${m.id} .pmore')?.click(); true`);
+      assert.equal(await pg.ev('document.documentElement.scrollWidth'), 390, 'the opened 2,000-character body wraps: no sideways scroll');
+      assert.equal(await pg.ev(`document.querySelectorAll('#inbox-mail textarea, #inbox-mail [data-act^=answer]').length`), 0, 'read-only');
+    } finally { await pg.close(); }
+  } finally { await f.done(); }
+});
