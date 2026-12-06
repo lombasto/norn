@@ -29,7 +29,10 @@ test('budgets.json: every route row has its five numbers, the process, alert and
     for (const [k, v] of Object.entries(b.now ?? {})) assert.ok(v > b[k], `${key} now.${k} ${v} is a ratchet over its target ${b[k]}: delete it once at target`);
   }
   assert.deepEqual(Object.keys(BUDGETS).sort(), ['alert', 'decay', 'process', 'routes']);
-  assert.deepEqual([BUDGETS.alert.window_min, BUDGETS.alert.clear_h, BUDGETS.decay.pct, BUDGETS.decay.days], [15, 24, 25, 7]);
+  assert.deepEqual([BUDGETS.alert.window_min, BUDGETS.alert.clear_h], [15, 24]);
+  // perf-decay D3: the bench's rule (lib/dashbench.mjs decayOf): 25 % over the 7-day median, judged from 4 days of history; a run is the
+  // verdict for 36 h (a missed night keeps it half a day more, then a stale verdict goes)
+  assert.deepEqual(BUDGETS.decay, { pct: 25, days: 7, min_days: 4, fresh_h: 36 });
 });
 
 // perf-decay D1 row 5 (RM-b-83): a budget row nothing measures is no budget (parsed_ratio, the stream's CPU per poll and the guard badge

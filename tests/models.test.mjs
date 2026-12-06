@@ -108,3 +108,18 @@ test('Q-a-112: a live refresh keeps Fable 5.2 a coordinator model (the flag come
   const live = mergeCatalogue(BUILT_IN, { sources: { claude: { at: '2026-12-01T00:00:00Z', ok: true, models, aliases: {} } } });
   assert.deepEqual(coordinatorModels(live), ['claude-fable-5-2', 'claude-opus-5-5', 'claude-sonnet-5-5']);
 });
+
+// usage-context S7b: one key per run - the version it ran on, the window it asked for, its effort
+test('runKey: `fable[1m]` that ran on claude-fable-5-1 keys as Fable 5.1, 1M; an alias, an id and a label of one model are one key', async () => {
+  const { runKey } = await import('../engine/lib/models.mjs');
+  const run = (data, end) => ({ kind: 'run', data, ...(end ? { end } : {}) });
+  const ran51 = { model: 'claude-fable-5-1', models: { 'claude-fable-5-1': { usd: 3, input: 0, cache_read: 0, cache_create: 0, output: 0, thinking: 0 } } };
+  assert.deepEqual(runKey(run({ model: 'fable[1m]', effort: 'high' }, ran51)), { model: 'claude-fable-5-1', family: 'fable', label: 'Fable 5.1 1M', window: '1m', effort: 'high' });
+  const k = d => runKey(run({ effort: 'medium', ...d }, { model: 'claude-fable-5-2' }));
+  assert.deepEqual([k({ model: 'fable' }), k({ model: 'claude-fable-5-2' }), k({ model: 'Fable 5.2' })].map(x => x.label), ['Fable 5.2', 'Fable 5.2', 'Fable 5.2']);
+  assert.equal(runKey(run({ model: 'fable[1m]' })).model, 'claude-fable-5-2', 'never started a model: the request through the catalogue');
+  assert.equal(runKey(run({ model: 'fable' }), { ran: 'claude-fable-5-1' }).model, 'claude-fable-5-1', 'no final: the transcript model the caller read');
+  assert.equal(runKey(run({ model: 'claude-fable-5-2' }, { model: 'claude-opus-5-5' })).family, 'opus', 'what it ran on, not what it asked for');
+  assert.deepEqual(runKey(run({ model: 'claude-fable-5-3', effort: 'low' })), { model: 'claude-fable-5-3', family: 'fable', label: 'claude-fable-5-3', window: 'std', effort: 'low' }, 'an id the list lacks: family from the id');
+  assert.deepEqual(runKey(run({ executor: 'fake' })), { model: null, family: null, label: null, window: 'std', effort: null });
+});

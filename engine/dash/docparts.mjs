@@ -93,12 +93,13 @@ function coldOf(h, row) {
 }
 const baseOf = p => String(p ?? '').replace(/\\/g, '/').split('/').at(-1);
 /** one ledger rule -> its Rules row (compact: 300 of them stay under the `other` budget's 100 kB, so a field at its default is left out -
- * g / found / tokens_day / cold null, breaks 0 or not measured, said 0, homes 1) */
+ * g / found / tokens_day / cold null, breaks 0 or not measured, said 0, homes 1). H6c: propose = a register row with no guarantor (the
+ * one row `norn register propose` takes: an unregistered R- rule has no row to propose for) */
 function ruleRow(r, byId) {
   const h = r.home || {}, row = h.row ? byId.get(h.row) : null, rec = String(h.path ?? '').startsWith('records:'), e = r.enforcement || {};
   const t = String(r.text ?? ''), reg = r.register, homes = (r.homes || []).length || 1, cold = coldOf(h, row);
   return { id: r.id, text: t.length > 160 ? t.slice(0, 157) + '...' : t, home: { key: h.row ?? (h.path && !rec ? `path:${h.path}` : null), name: rec ? h.path.slice(8) : baseOf(h.path), line: h.line ?? null },
-    deliver: deliverOf(h, row), ...(reg?.guarantor?.kind ? { g: { kind: reg.guarantor.kind, ids: (reg.ids || []).map(i => i.id), on: !!reg.on } } : {}),
+    deliver: deliverOf(h, row), ...(reg?.guarantor?.kind ? { g: { kind: reg.guarantor.kind, ids: (reg.ids || []).map(i => i.id), on: !!reg.on } } : reg ? { propose: true } : {}),
     ...(!reg && e.kind && e.kind !== 'prose' ? { found: `${e.kind}${e.target ? ` ${String(e.target).slice(0, 60)}` : ''}` } : {}),
     ...(row && Number.isFinite(row.loads_day) ? { tokens_day: Math.round(tokensOf(r.text) * row.loads_day) } : {}), ...(homes > 1 ? { homes } : {}), ...(r.repeats ? { said: r.repeats } : {}), ...(cold === null ? {} : { cold }), ...(r.breaks > 0 ? { breaks: r.breaks } : {}) };
 }
@@ -144,6 +145,24 @@ export function guarantorsPart(v, { what = {}, watched = {}, fixed = [] } = {}) 
   for (const x of m.values()) { x.state = guarantorState(x); x.to = switchTo(x, fixed); x.watched = x.kind === 'hook' ? watched[x.id] ?? 0 : null; }
   return { guarantors: [...m.values()].sort((a, b) => b.n - a.n || a.kind.localeCompare(b.kind) || a.id.localeCompare(b.id)) };
 }
+/** H6c: where each register row's guarantor proposal is, for its Docs > Rules row -> { <row>: { state, run?, id?, why? } }. runs: the propose
+ * runs [{ id, state, end, at, job (its job file: row, checked) }], cards: the kept proposals. A kept card wins (state card, id = its guarantor);
+ * else the row's newest run: queued / running (in flight), checking (ended, its answer not checked yet: the tick's `norn fix keep` does it),
+ * or checked with no card (failed / not checkable, its why: the act is offered again). A run checked as a card whose card is gone (installed:
+ * the row has its guarantor; discarded) says nothing, so the act comes back on a discarded one */
+export const PROPOSE_LIVE = ['queued', 'running'];
+export function proposeStates(runs = [], cards = []) {
+  const out = {}, seen = new Set();
+  for (const a of cards) if (a?.state === 'card' && a.row?.id) { out[a.row.id] = { state: 'card', id: a.rule?.id ?? null }; seen.add(a.row.id); }
+  for (const r of [...runs].sort((a, b) => String(b.at).localeCompare(String(a.at)))) {
+    const row = r.job?.row?.id, c = r.job?.checked;
+    if (!row || seen.has(row) || ['filled', 'withdrawn'].includes(r.state)) continue;   // a filled queued run lives on as the run that took its brief
+    seen.add(row); const x = runState(r, c); if (x) out[row] = x;
+  }
+  return out;
+}
+const runState = (r, c) => (PROPOSE_LIVE.includes(r.state) && !r.end ? { state: r.state, run: r.id } : !c ? { state: 'checking', run: r.id }
+  : c.state === 'card' ? null : { state: c.state, run: r.id, ...(c.why ? { why: String(c.why).slice(0, 200) } : {}) });
 
 /** the findings of one file by line (both reader modes): at = Map line -> findings (a finding's marker sits on the first line of each of its
  * places in this file: two copies of a rule in one file are two lines), lit = Map line -> findings over EVERY line of their places here

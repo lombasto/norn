@@ -32,6 +32,7 @@ import { sweepAsks, applyRulings } from './runasks.mjs';
 import { tickSlop } from './slop/daily.mjs';
 import { refreshDue, notOfferedNow, BUILT_IN } from './models.mjs';
 import { tickTests } from './testscli.mjs';
+import { tickBench } from './dashbench.mjs';
 import { tickCode } from './codecli.mjs';
 import { tickBranches } from './branches.mjs';
 import { checkinCv } from './cv.mjs';
@@ -615,6 +616,9 @@ function tickPass(o, g = {}) {
     ph.lap('tests');
     if (o.code !== false && (!o.dry || o.spawnCode)) { try { const t = tickCode(p, state, { metaCmd: META_CMD, spawnFn: o.spawnCode }); if (t) tickLog(state, `${tag}: ${t}`); } catch (e) { tickLog(state, `${tag}: code history: ${e.message}`); } }
     ph.lap('code');
+    // perf-decay D3: the dashboard's daily bench - a detached low-priority `dash-bench.mjs --copy` once a local day after 02:00 (a dry tick only with o.spawnBench)
+    if (o.bench !== false && (!o.dry || o.spawnBench)) { try { const b = tickBench(p, state, { spawnFn: o.spawnBench }); if (b) tickLog(state, `${tag}: ${b}`); } catch (e) { tickLog(state, `${tag}: dash bench: ${e.message}`); } }
+    ph.lap('bench');
     // the Branches view: a detached `norn branches --refresh` (git for-each-ref + cherry, cached) at most every 10 min (a dry tick only with o.spawnBranches)
     if (o.branches !== false && (!o.dry || o.spawnBranches)) { try { const b = tickBranches(p, state, { spawnFn: o.spawnBranches }); if (b) tickLog(state, `${tag}: ${b}`); } catch (e) { tickLog(state, `${tag}: branches: ${e.message}`); } }
     ph.lap('branches');

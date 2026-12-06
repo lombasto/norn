@@ -12,6 +12,9 @@
 // guarantor-switch: Docs > Guarantors' switch asks the owner's why (none: nothing sent), then POST /api/guarantor { id, from, to, why }
 // (one file + one decision; a stale from is 409, a refusal shown by its message); on 200 the Docs part is dropped so the view is fetched
 // again with the new state (the server asks its scan again too).
+// rule-propose: Docs > Rules' "Propose a guarantor" (H6c) POSTs /api/docs/propose { row }: no why asked (it decides nothing: one read-only
+// run drafts a proposal, nothing is installed before its card's Install); on 200 the Docs part is dropped so the row comes back with its
+// run; a refusal (one proposal at a time, a row with a guarantor) shown by its message.
 import { ctxView } from './context.mjs';
 import { esc } from '../cells.mjs';
 // the switch's question in the card's own words: a proposal card installs or discards (H6b), the register draft applies or discards; only a
@@ -56,4 +59,6 @@ export const acts = {
     const why = prompt(`${switchWords(id, from, to)}: your reason (it goes in the decision)`)?.trim(); if (!why) return;
     b.disabled = true;
     return post('/api/guarantor', { project: S.project, id, from, to, why }).then(() => { delete S.parts.docs; render(); }, e => { b.disabled = false; err(e.message); }); },
+  'rule-propose': (b, { S, post, err, render }) => { b.disabled = true;
+    return post('/api/docs/propose', { project: S.project, row: b.dataset.id }).then(() => { delete S.parts.docs; render(); }, e => { b.disabled = false; err(e.message); }); },
 };
