@@ -90,6 +90,7 @@ Controller hand-off: start no new step past ~270k; hand off at ~300k; never past
   newer covers the older, `META rec supersede DIR-a --by DIR-b --why "restated by DIR-b"`; when the older holds something the newer
   lacks, act on both as one and cite both ids. Never create (or ask for) a directive that restates an active one: name the active DIR.
 - An open Q marked STALE (> 24 h): confirm it still blocks, or withdraw it with `META rec withdraw Q-n --why W`.
+- A text you write over 400 characters: a lead sentence, then a list; files and commands in code spans.
 
 ## 2c. Deliverables (finished work followed to main and the install; state derived from git, never typed)
 - Landing is code: mergeq merges a clean pushed DONE deliverable, runs the quick check (syntax + its changed test files) and

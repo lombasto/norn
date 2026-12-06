@@ -25,6 +25,7 @@ Records rules: {{records}} (the one home; read it once per session).
 - A decision or directive that governs code: `norn rec add decision|directive ... --paths` with the repo-relative files or folders
   it governs (`--paths engine/lib/digest.mjs,engine/prompts`); a process ruling (queue order, dispatch, "no second stage") takes
   none. The command warns when the text names repo files and no `--paths` is given.
+- A text you write over 400 characters: a lead sentence, then a list; files and commands in code spans.
 
 ## Owner-only asks
 - A taste / owner pick is a Q with `owner_only: true` (`--owner-only`). An open owner_only Q is ruled by the owner only: never rule it
