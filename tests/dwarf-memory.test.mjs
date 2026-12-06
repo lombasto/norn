@@ -195,7 +195,10 @@ test('norn dwarf lesson: a worker proposes (pending), the check-in lists and acc
   const dec = loadState(s.state).items[a.out.split(':')[0]];
   assert.ok(dec.data.links.includes(`dwarf:${s.id}`));
   assert.equal(norn(['dwarf', 'lesson', 'reject', `${s.id}#1`, '--state', s.state, '--as', 'checkin']).code, 2, 'reject needs --why');
-  // the next start of that dwarf on this lane: the fake harness has no system-prompt flag, so the block heads its prompt
+  // the next start of that dwarf on this lane: the fake harness has no system-prompt flag, so the block heads its prompt. The proposing
+  // run ends first: left running (no heartbeat) it counts as live until staleMs, its dwarf busy, and the pick hires instead - a race
+  // with the clock (the CLI calls above take under 3 s on a fast runner, over on Windows)
+  record(s.state, { kind: 'run', ev: 'end', id: s.run, by: 'launcher', data: { exit: 0, outcome: 'done' } });
   const budget_file = path.join(s.t, 'budget.json'), brief = path.join(s.t, 'brief.md'), wt = path.join(s.t, 'wt');
   fs.writeFileSync(budget_file, JSON.stringify({ max_claude_workers: 8 })); fs.writeFileSync(brief, 'mode: done\n'); fs.mkdirSync(wt);
   const r = startRun({ state: s.state, locksDir: s.locks, executor: 'fake', lane: 'demo', worktree: wt, notes: path.join(s.t, 'NOTES.md'), hbMs: 150, staleMs: 3000,
