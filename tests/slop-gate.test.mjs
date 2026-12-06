@@ -274,7 +274,7 @@ test('F1: --diff prints the resolved commits (merge base..head), the files check
   const base = git(repo, 'merge-base', 'main', head); git(repo, 'checkout', '-q', '--detach');
   const r = slopCi(repo, '--diff', 'main..HEAD');
   assert.equal(r.status, 0, r.stdout + r.stderr);
-  assert.match(r.stdout, new RegExp(`^slop check: 0 BLOCK on HEAD ${s7(base)}\\.\\.${s7(head)}, 1 file\\(s\\); ran: HP1 K1 `, 'm'));
+  assert.match(r.stdout, new RegExp(`^slop check: 0 BLOCK on HEAD ${s7(base)}\\.\\.${s7(head)}, 1 file\\(s\\); ran: G2 G3 HP1 K1 `, 'm'));
   assert.doesNotMatch(r.stdout, /null|main\.\./);
 });
 
@@ -306,7 +306,8 @@ test('F4 + F5 at the CLI: a broken tool is a BLOCK "could not run" (exit 1); a -
   assert.equal(r.status, 1, r.stdout + r.stderr);
   assert.match(r.stdout, /^BLOCK LJ `\*` could not run: /m);
   assert.match(r.stdout, /^BLOCK LS `\*` could not run: /m);
-  assert.match(r.stdout, /; could not run: K11A K19 K2 K21 LJ LS T3 T4 T5 /);
+  assert.match(r.stdout, /; could not run: G1 K11A K19 K2 K21 LJ LS T3 T4 T5 /);
+  assert.doesNotMatch(r.stdout, /^BLOCK G1 /m, 'G1 is WARN: its could-not-run is a WARN, never a BLOCK');
   assert.deepEqual(slopChecks(state), [], 'a --diff check is not stored: it opens no door');
   r = slopCli(repo, env, '--ci', '--state', state);
   assert.equal(r.status, 1, r.stdout + r.stderr);

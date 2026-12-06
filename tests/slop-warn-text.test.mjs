@@ -33,7 +33,7 @@ test('text: each new WARN finding is a row like a BLOCK row, explained once per 
   assert.match(o, /^WARN K26 `CLAUDE\.md:4` .*\n {4}what: .*\n {4}why: .*\n {4}fix: .*\n {4}keep it: .*\nWARN K26 `CLAUDE\.md:5` /m);
   const sum = o.split('\n').findIndex(l => l.startsWith('slop check: ')), last = o.split('\n').findLastIndex(l => l.startsWith('WARN '));
   assert.ok(last >= 0 && last < sum, 'the rows come before the summary line');
-  assert.match(o, /^slop check: 0 BLOCK on feat\/x [0-9a-f]{7}\.\.[0-9a-f]{7}, 1 file\(s\); ran: HP1 K1 .*; warnings: 2 new \(listed above\), 1 old \(--json lists them\)$/m);
+  assert.match(o, /^slop check: 0 BLOCK on feat\/x [0-9a-f]{7}\.\.[0-9a-f]{7}, 1 file\(s\); ran: G2 G3 HP1 K1 .*; warnings: 2 new \(listed above\), 1 old \(--json lists them\)$/m);
 });
 
 test('text: at most 20 new-warning rows, then one line naming the rest', () => {
@@ -47,7 +47,7 @@ test('text: at most 20 new-warning rows, then one line naming the rest', () => {
 test('--json: unchanged - the same keys, every finding (new and old) in findings, no text rows', () => {
   const r = check(2, '--json'), j = JSON.parse(r.stdout);
   assert.equal(r.status, 0, r.stdout + r.stderr);
-  assert.deepEqual(Object.keys(j), ['branch', 'base', 'head', 'hash', 'at', 'findings', 'blocks', 'ran', 'files', 'measure']);
+  assert.deepEqual(Object.keys(j), ['branch', 'base', 'head', 'hash', 'at', 'findings', 'blocks', 'ran', 'files', 'size']);
   assert.deepEqual(j.findings.filter(f => f.rule === 'K26').map(f => [f.line, f.new, f.level]), [[3, false, 'WARN'], [4, true, 'WARN'], [5, true, 'WARN']]);
   assert.doesNotMatch(r.stdout, /^WARN /m);
 });

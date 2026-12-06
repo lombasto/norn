@@ -156,20 +156,39 @@ const AGE_HELP = '<details class="lhelp" id="slop-trend-help"><summary aria-labe
 // row carries the second voice's precision from the thumbs (RM-43: it was a card of its own). S2: each row's Change is the switch (data-act
 // slop-rule: POST /api/guarantor with the owner's why) - on / watch / off and the level; the server writes one decision, then overrides.json.
 const VOICE_SUGGEST = { BLOCK: ['ok', 'may go to BLOCK'], TREND: ['warn', 'drop to TREND'] };
-const RULES_HELP = '<details class="lhelp" id="slop-rules-help"><summary aria-label="About the rule table">?</summary><div class="small">Every rule of this project, an off one too. Change sets a rule here: on, watch (it reports, never holds) or off, and its level; each change asks your reason and is a decision. Here means this machine: a change and a project rule (P-) hold only here; the PR job runs the built-in files, another home its own copy. The precision of a model rule comes from your thumbs: at 90 % over 20 rated it may go to BLOCK; under 50 % it drops to TREND.</div></details>';
+const RULES_HELP = '<details class="lhelp" id="slop-rules-help"><summary aria-label="About the rule table">?</summary><div class="small">Every rule of this project, an off one too. Change sets a rule here: on, watch (it reports, never holds) or off, and its level; each change asks your reason and is a decision. History lists those decisions per rule; Undo puts a change back, as a new decision. A rule file edited outside Norn says so on its rows until you Accept the edit. Here means this machine: a change and a project rule (P-) hold only here; the PR job runs the built-in files, another home its own copy. The precision of a model rule comes from your thumbs: at 90 % over 20 rated it may go to BLOCK; under 50 % it drops to TREND.</div></details>';
 const RULE_STATE = { on: 'ok', watch: 'idle', off: 'parked' };
 const RULE_LEVELS = ['BLOCK', 'WARN', 'TREND', 'LIST'];   // lib/slop/check.mjs LEVELS (a page module loads no node code)
 // a row's Change: the other two states, then the other levels (its state kept); data-from / data-was are what the row shows (stale: 409)
 const ruleSet = r => { const btn = (to, label, level) => `<button class="lnk small" data-act="slop-rule" data-id="${esc(r.id)}" data-from="${esc(r.state)}" data-was="${esc(r.level)}" data-to="${esc(to)}"${level ? ` data-level="${esc(level)}"` : ''}>${esc(label)}</button>`;
   return `<details class="srule-set small"><summary>Change</summary>${['on', 'watch', 'off'].filter(s => s !== r.state).map(s => btn(s, s === 'on' ? 'switch on' : s === 'watch' ? 'watch only' : 'switch off')).join(' ')} · ${RULE_LEVELS.filter(l => l !== r.level).map(l => btn(r.state, l, l)).join(' ')}</details>`; };
+// S3 (lib/slop/rulestore.mjs): a rule file edited by hand says so on its rows with the day (Accept: one decision with the difference); a
+// row opens its history - each decision in order, who, before -> after, why - with Undo on a change (data-act slop-store, POST
+// /api/slop/rules); before the first run one Record as found. F = the part's files (storeView)
+const storeBtn = (label, a) => `<button class="lnk small" data-act="slop-store"${Object.entries(a).map(([k, v]) => ` data-${k}="${esc(v)}"`).join('')}>${esc(label)}</button>`;
+const HIST_WHAT = { found: 'as found', change: 'changed', undo: 'undone', accept: 'hand edit accepted', install: 'installed' };
+const ruleEdited = (r, F) => { const e = F?.edited?.[r.id]; return e ? ` <span class="srule-edit">${chip('warn', `edited by hand${e.day ? ` ${e.day}` : ''}`)} ${storeBtn('Accept', { store: 'accept', file: e.file })}</span>` : ''; };
+function ruleHist(r, F) {
+  const h = F?.history?.[r.id];
+  if (!h?.length) return '';
+  const li = e => `<li><span class="mono">${esc(e.dec)}</span> ${esc((e.at ?? '').slice(0, 10))} · ${esc(e.by)} · ${esc(HIST_WHAT[e.what] ?? e.what)}${e.cite ? ` · made by <span class="mono">${esc(e.cite)}</span>` : ''}: <span class="mono">${esc(e.from)}</span> → <span class="mono">${esc(e.to)}</span>${e.why ? ` <span class="mute">${esc(e.why)}</span>` : ''}${e.undo ? ' ' + storeBtn('Undo', { store: 'undo', id: r.id, dec: e.dec }) : ''}</li>`;
+  return `<details class="srule-hist small" id="slop-hist-${esc(r.id)}"><summary>History (${int(h.length)})${F.made?.[r.id] ? ` · made by ${esc(F.made[r.id])}` : ''}</summary><ol>${h.map(li).join('')}</ol></details>`;
+}
+// the store's line above the table: Record as found before the first run; a hand edit with no row of its own (a P- file removed)
+function storeLine(rows, F) {
+  if (!F) return '';
+  if (!F.recorded) return `<p class="small" id="slop-store">The rule files have no history yet on this machine. ${storeBtn('Record as found', { store: 'found' })} <span class="mute">(one decision; after it a hand edit shows here)</span></p>`;
+  const ids = new Set(rows.map(r => r.id)), loose = (F.notices || []).filter(n => !n.rules.some(id => ids.has(id)));
+  return loose.length ? `<p class="small" id="slop-store">${loose.map(n => `${chip('warn', `${n.file} edited by hand${n.day ? ` ${n.day}` : ' (removed)'}`)} ${storeBtn('Accept', { store: 'accept', file: n.file })}`).join(' ')}</p>` : '';
+}
 const thumbs = p => (p.precision === null ? '<span class="mute">none rated</span>' : `${int(Math.round(p.precision * 100))} % <span class="mute small">(${int(p.up)} of ${int(p.rated)})</span>${p.suggest ? ' ' + chip(...VOICE_SUGGEST[p.suggest]) : ''}`);
-function rulesTable(rows = []) {
+function rulesTable(rows = [], F = null) {
   if (!rows.length) return '';
   const own = rows.filter(r => r.source === 'project').length, patched = rows.filter(r => r.patch.length).length;
   const row = r => `<tr id="slop-rule-${esc(r.id)}"${r.patch.length ? ' class="patched"' : ''}><td><b class="mono">${esc(r.id)}</b> ${esc(r.title)} <span class="small mute">${esc(r.kind)} · ${esc(r.source)}</span></td>
-    <td>${chip(RULE_STATE[r.state], r.state === 'off' ? 'off' : r.state === 'watch' ? `${r.level} watch` : r.level)} <span class="small">${esc(r.levels)}</span>${r.patch.length ? ' ' + chip('warn', `patch: ${r.patch.join(', ')}`) : ''}${ruleSet(r)}</td>
+    <td>${chip(RULE_STATE[r.state], r.state === 'off' ? 'off' : r.state === 'watch' ? `${r.level} watch` : r.level)} <span class="small">${esc(r.levels)}</span>${r.patch.length ? ' ' + chip('warn', `patch: ${r.patch.join(', ')}`) : ''}${ruleEdited(r, F)}${ruleSet(r)}${ruleHist(r, F)}</td>
     <td class="small">${int(r.found)} new in 30 d${r.waivers ? ` · ${plural(r.waivers, 'waiver')}` : ''}${r.precision ? ` · ${thumbs(r.precision)}` : ''}</td></tr>`;
-  return `<h3>The rules <span class="mute small">${plural(rows.length, 'rule')} · ${int(rows.length - own)} built-in, ${int(own)} project · ${int(patched)} patched</span> ${RULES_HELP}</h3><div class="tablecard"><table id="slop-ruletable" class="srules"><thead><tr><th>Rule</th><th>Level</th><th>30 days</th></tr></thead><tbody>${rows.map(row).join('')}</tbody></table></div>`;
+  return `<h3>The rules <span class="mute small">${plural(rows.length, 'rule')} · ${int(rows.length - own)} built-in, ${int(own)} project · ${int(patched)} patched</span> ${RULES_HELP}</h3>${storeLine(rows, F)}<div class="tablecard"><table id="slop-ruletable" class="srules"><thead><tr><th>Rule</th><th>Level</th><th>30 days</th></tr></thead><tbody>${rows.map(row).join('')}</tbody></table></div>`;
 }
 // NORN-DASH-1123 item 8: the Linters section of the Rules view (lib/slop/linters.mjs) - per tool its pinned version, lock and lint rules,
 // its ESLint rules by level ('*' = every other rule), the open findings per rule and the could-not-run findings with their why
@@ -221,7 +240,7 @@ export function slopPage(d, ctx) {
     : d.sub === 'types' ? slopTypes(P, total, fresh)
     : d.sub === 'rules' ? `<section class="card" id="slop-ledger-card"><h2>The rule ledger <span class="mute small">every must / never rule by how it is enforced</span></h2>${P.ledger ? `${stack([['prose', 'prose only'], ['repeated', 'repeated'], ['enforced', 'enforced'], ['retired', 'retired']].map(([key, label]) => ({ key: 'rl-' + key, label, value: P.ledger[key] ?? 0 })), { id: 'slop-ledger' })}
     <div class="small">${chip(P.ledger.prose ? 'warn' : 'ok', `${P.ledger.prose ?? 0} prose only`)} rules that no hook, test or gate enforces · <button class="lnk" id="slop-docs-rules" ${goAttrs({ tab: 'docs', sub: 'rules' })}>every rule (Docs › Rules)</button> · <button class="lnk" ${goAttrs({ tab: 'context', sub: 'checks' })}>the file checks, audits and said-again cards (Context › checks)</button></div>` : '<p class="small mute">The rule ledger is not scanned yet.</p>'}
-    ${rulesTable(P.table)}<h3>Open rule findings <span class="mute small">${int(P.n)}</span></h3><ol class="glist" id="slop-rule-rows">${P.rows.map(r => guardRow(r, labels, px)).join('') || `<li class="mute">${chip('ok', 'all clear')} no rule finding open</li>`}</ol>${subMore(P.rows.length, P.n)}</section>${lintersCard(P.linters, px)}`
+    ${rulesTable(P.table, P.files)}<h3>Open rule findings <span class="mute small">${int(P.n)}</span></h3><ol class="glist" id="slop-rule-rows">${P.rows.map(r => guardRow(r, labels, px)).join('') || `<li class="mute">${chip('ok', 'all clear')} no rule finding open</li>`}</ol>${subMore(P.rows.length, P.n)}</section>${lintersCard(P.linters, px)}`
     : `<section class="card" id="slop-trend-card"><h2>Open findings by age <span class="mute small">the findings open now, per type, counted from the day each was first seen · last ${int(P.trend?.days?.length ?? 30)} days</span> ${AGE_HELP}</h2>
     ${P.trend?.series?.length ? lines(P.trend.series, { days: P.trend.days, id: 'slop-trend', title: 'findings open now, by the day first seen', unit: 'findings' }) : '<p class="small mute">No open finding.</p>'}</section>${structureCard(P.structure)}`;
   if (d.sheet) return fixAll(d.sheet, d.sheet_sent, d.sheet_sel);

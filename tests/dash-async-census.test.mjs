@@ -8,6 +8,7 @@ import path from 'node:path';
 import cp from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { syncBuiltinESMExports } from 'node:module';
+import { fileURLToPath } from 'node:url';
 import { fixture, homeShipped, SID } from './helpers/dash-fixture.mjs';
 import { record } from '../engine/lib/records.mjs';
 import { FAKE_CHAT } from '../engine/lib/harness/fake.mjs';
@@ -95,6 +96,27 @@ test('no warmed S6 GET route makes a sync fs call or starts a sync child process
       const n = [...c.seen.values()].reduce((a, b) => a + b, 0);
       if (n || st !== 200) out.push(`${r} (${st}): ${n} sync calls\n    ` + [...c.seen].map(([k, v]) => `${v}x ${k}`).join('\n    '));
     }
+  } finally { await f.done(); }
+  assert.equal(out.length, 0, out.join('\n'));
+});
+
+// slop-rules-ui S3: Slop > Rules reads the project's rule files, their stats (the hand-edit notice's day) and the store of Norn's last
+// write (lib/slop/rulestore.mjs) - all from the GET snapshot: a project folder with rules, the first run recorded, then a hand edit
+test('no warmed Slop > Rules GET with rule history and a hand edit makes a sync fs call', async () => {
+  const f = await fixture(), r = '/api/guard?project=kestrel&part=rules';
+  const out = [];
+  try {
+    fs.cpSync(fileURLToPath(new URL('./fixtures/slop-project/rules', import.meta.url)), path.join(f.pa.project_dir, 'rules'), { recursive: true });
+    const found = await f.post('/api/slop/rules', { project: 'kestrel', act: 'found', why: 'the first run' });
+    assert.equal(found.status, 200, JSON.stringify(found.data));
+    const ov = path.join(f.pa.project_dir, 'rules', 'slop', 'overrides.json');
+    fs.writeFileSync(ov, JSON.stringify({ ...JSON.parse(fs.readFileSync(ov, 'utf8')), K16: { level: 'TREND' } }, null, 2) + '\n');
+    await fetch(f.url + r).then(x => x.text());   // warm
+    const c = census();
+    let st, body; try { const x = await fetch(f.url + r); st = x.status; body = await x.json(); } finally { c.undo(); }
+    const n = [...c.seen.values()].reduce((a, b) => a + b, 0);
+    if (n || st !== 200) out.push(`${r} (${st}): ${n} sync calls\n    ` + [...c.seen].map(([k, v]) => `${v}x ${k}`).join('\n    '));
+    assert.deepEqual(body.rules.files.notices.map(x => x.rules), [['K16']], 'the case read the store and saw the hand edit');
   } finally { await f.done(); }
   assert.equal(out.length, 0, out.join('\n'));
 });

@@ -1,0 +1,196 @@
+{
+  "id": "G1",
+  "level": "WARN",
+  "kind": "growth",
+  "measure": "function",
+  "tool": "eslint",
+  "title": "a function born at, or climbing to, complexity 30 or more",
+  "explain": {
+    "what": "A function this branch adds at complexity 30 or more (the threshold, a parameter), or one it takes there from under it. It names the function and its largest nested block. A function moved from another file is not new: it pairs with its old self.",
+    "why": "Such a function is where the next fault and the next growth land. The cap of 20 counts the debt per day in the series (Slop > By age); this rule warns only where a branch makes a new one, on about 1 merge in 10 (RM-42). A function already over the threshold that grows is in the series, not here.",
+    "fix": "Extract the largest nested block the finding names (its lines) into a function of its own, or split the function by its cases: a helper is measured on its own. If the size is the code's own (a parser, a dispatch table), waive it with the reason."
+  },
+  "files": [
+    "**"
+  ],
+  "exclude": [],
+  "threshold": 30,
+  "fixture": {
+    "hit": {
+      "base": {
+        "src/a.mjs": "export const keep = 1;\n"
+      },
+      "head": {
+        "src/a.mjs": "export const keep = 1;\nexport function pick(a) {\n  if (a === 1 || a === 2 || a === 3 || a === 4 || a === 5 || a === 6 || a === 7 || a === 8 || a === 9 || a === 10 || a === 11 || a === 12 || a === 13 || a === 14 || a === 15 || a === 16 || a === 17 || a === 18 || a === 19 || a === 20 || a === 21 || a === 22 || a === 23 || a === 24 || a === 25 || a === 26 || a === 27 || a === 28 || a === 29 || a === 30 || a === 31 || a === 32 || a === 33 || a === 34 || a === 35 || a === 36 || a === 37 || a === 38 || a === 39 || a === 40) {\n    return 1;\n  }\n  return 0;\n}\n"
+      },
+      "recorded": {
+        "head": [
+          {
+            "filePath": "src\\a.mjs",
+            "messages": [
+              {
+                "ruleId": "max-lines-per-function",
+                "severity": 2,
+                "message": "Function 'pick' has too many lines (6). Maximum allowed is 0.",
+                "line": 2,
+                "column": 8,
+                "messageId": "exceed",
+                "endLine": 2,
+                "endColumn": 21
+              },
+              {
+                "ruleId": "max-params",
+                "severity": 2,
+                "message": "Function 'pick' has too many parameters (1). Maximum allowed is 0.",
+                "line": 2,
+                "column": 8,
+                "messageId": "exceed",
+                "endLine": 2,
+                "endColumn": 21
+              },
+              {
+                "ruleId": "max-statements",
+                "severity": 2,
+                "message": "Function 'pick' has too many statements (3). Maximum allowed is 0.",
+                "line": 2,
+                "column": 8,
+                "messageId": "exceed",
+                "endLine": 2,
+                "endColumn": 21
+              },
+              {
+                "ruleId": "complexity",
+                "severity": 2,
+                "message": "Function 'pick' has a complexity of 41. Maximum allowed is 0.",
+                "line": 2,
+                "column": 8,
+                "messageId": "complex",
+                "endLine": 2,
+                "endColumn": 21
+              },
+              {
+                "ruleId": "max-depth",
+                "severity": 2,
+                "message": "Blocks are nested too deeply (1). Maximum allowed is 0.",
+                "line": 3,
+                "column": 3,
+                "messageId": "tooDeeply",
+                "endLine": 3,
+                "endColumn": 5
+              }
+            ],
+            "suppressedMessages": [],
+            "errorCount": 5,
+            "fatalErrorCount": 0,
+            "warningCount": 0,
+            "fixableErrorCount": 0,
+            "fixableWarningCount": 0,
+            "source": "export const keep = 1;\nexport function pick(a) {\n  if (a === 1 || a === 2 || a === 3 || a === 4 || a === 5 || a === 6 || a === 7 || a === 8 || a === 9 || a === 10 || a === 11 || a === 12 || a === 13 || a === 14 || a === 15 || a === 16 || a === 17 || a === 18 || a === 19 || a === 20 || a === 21 || a === 22 || a === 23 || a === 24 || a === 25 || a === 26 || a === 27 || a === 28 || a === 29 || a === 30 || a === 31 || a === 32 || a === 33 || a === 34 || a === 35 || a === 36 || a === 37 || a === 38 || a === 39 || a === 40) {\n    return 1;\n  }\n  return 0;\n}\n",
+            "usedDeprecatedRules": []
+          }
+        ],
+        "base": [
+          {
+            "filePath": "src\\a.mjs",
+            "messages": [],
+            "suppressedMessages": [],
+            "errorCount": 0,
+            "fatalErrorCount": 0,
+            "warningCount": 0,
+            "fixableErrorCount": 0,
+            "fixableWarningCount": 0,
+            "usedDeprecatedRules": []
+          }
+        ]
+      }
+    },
+    "miss": {
+      "base": {
+        "src/a.mjs": "export const keep = 1;\n"
+      },
+      "head": {
+        "src/a.mjs": "export const keep = 1;\nexport function pick(a) {\n  if (a === 1 || a === 2 || a === 3 || a === 4 || a === 5 || a === 6 || a === 7 || a === 8 || a === 9 || a === 10 || a === 11 || a === 12 || a === 13 || a === 14 || a === 15 || a === 16 || a === 17 || a === 18 || a === 19 || a === 20 || a === 21 || a === 22 || a === 23 || a === 24) {\n    return 1;\n  }\n  return 0;\n}\n"
+      },
+      "recorded": {
+        "head": [
+          {
+            "filePath": "src\\a.mjs",
+            "messages": [
+              {
+                "ruleId": "max-lines-per-function",
+                "severity": 2,
+                "message": "Function 'pick' has too many lines (6). Maximum allowed is 0.",
+                "line": 2,
+                "column": 8,
+                "messageId": "exceed",
+                "endLine": 2,
+                "endColumn": 21
+              },
+              {
+                "ruleId": "max-params",
+                "severity": 2,
+                "message": "Function 'pick' has too many parameters (1). Maximum allowed is 0.",
+                "line": 2,
+                "column": 8,
+                "messageId": "exceed",
+                "endLine": 2,
+                "endColumn": 21
+              },
+              {
+                "ruleId": "max-statements",
+                "severity": 2,
+                "message": "Function 'pick' has too many statements (3). Maximum allowed is 0.",
+                "line": 2,
+                "column": 8,
+                "messageId": "exceed",
+                "endLine": 2,
+                "endColumn": 21
+              },
+              {
+                "ruleId": "complexity",
+                "severity": 2,
+                "message": "Function 'pick' has a complexity of 25. Maximum allowed is 0.",
+                "line": 2,
+                "column": 8,
+                "messageId": "complex",
+                "endLine": 2,
+                "endColumn": 21
+              },
+              {
+                "ruleId": "max-depth",
+                "severity": 2,
+                "message": "Blocks are nested too deeply (1). Maximum allowed is 0.",
+                "line": 3,
+                "column": 3,
+                "messageId": "tooDeeply",
+                "endLine": 3,
+                "endColumn": 5
+              }
+            ],
+            "suppressedMessages": [],
+            "errorCount": 5,
+            "fatalErrorCount": 0,
+            "warningCount": 0,
+            "fixableErrorCount": 0,
+            "fixableWarningCount": 0,
+            "source": "export const keep = 1;\nexport function pick(a) {\n  if (a === 1 || a === 2 || a === 3 || a === 4 || a === 5 || a === 6 || a === 7 || a === 8 || a === 9 || a === 10 || a === 11 || a === 12 || a === 13 || a === 14 || a === 15 || a === 16 || a === 17 || a === 18 || a === 19 || a === 20 || a === 21 || a === 22 || a === 23 || a === 24) {\n    return 1;\n  }\n  return 0;\n}\n",
+            "usedDeprecatedRules": []
+          }
+        ],
+        "base": [
+          {
+            "filePath": "src\\a.mjs",
+            "messages": [],
+            "suppressedMessages": [],
+            "errorCount": 0,
+            "fatalErrorCount": 0,
+            "warningCount": 0,
+            "fixableErrorCount": 0,
+            "fixableWarningCount": 0,
+            "usedDeprecatedRules": []
+          }
+        ]
+      }
+    }
+  }
+}

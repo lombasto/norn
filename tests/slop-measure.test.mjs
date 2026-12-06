@@ -1,12 +1,13 @@
 // SloppaChoppa 2 S4 (SPEC 4.1, 4.4 U2): growth and structure numbers - the size line of a branch, the function and file ratchets
-// (shadow), one point per landing, the week's top merges by growth, hotspots, fan-in and fan-out. Synthetic repos only (the repo is
+// (their moves; RM-42 S3's rules G1-G3 are tests/slop-growth.test.mjs), one point per landing, the week's top merges by growth, hotspots, fan-in and fan-out. Synthetic repos only (the repo is
 // public); the ESLint numbers come from a fake tool that writes ESLint's own message shapes (recorded from a real run below).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { functionsOf, ratchets, measureDiff, sizeLine, sizeOfNumstat, landingPoints, topMerges, hotspots, fanList, growthOf, renderGrowth, measureReplay, treeNumbers, CAPS, MEASURE_RUN } from '../engine/lib/slop/measure.mjs';
+import { ratchets, measureDiff, sizeLine, sizeOfNumstat, landingPoints, topMerges, hotspots, fanList, growthOf, renderGrowth, treeNumbers } from '../engine/lib/slop/measure.mjs';
+import { functionsOf, MEASURE_RUN } from '../engine/lib/slop/fnmeasure.mjs';
 import { graphAt, cycles } from '../engine/lib/codegraph.mjs';
 import { hostWrite, slopSeries, slopLandings } from '../engine/lib/slop/host.mjs';
 import { renderDaily, dailyReport } from '../engine/lib/slop/daily.mjs';
@@ -59,27 +60,23 @@ test('functionsOf reads the numbers out of ESLint\'s messages (recorded from a r
   assert.deepEqual(fs2[0].extract, [2, 6], 'the largest nested block: the if at depth 1 and its closing brace');
 });
 
-test('function ratchet: over a cap and grew, or newly crossing, is a shadow finding with base and head numbers; under the caps or not grown is none', () => {
+test('function ratchet: over a cap and grew, or newly crossing, is a move with base and head numbers; under the caps or not grown is none', () => {
   const body = '  a++;\n'.repeat(87);   // a real 90-line span: a span over the next functions would nest them
   const base = at(fn('big', { c: 25, l: 90, body }) + fn('small', { c: 3 }) + fn('cross', { c: 19 }) + fn('same', { c: 30 }));
   const head = at(fn('big', { c: 27, l: 90, body }) +fn('small', { c: 4 }) + fn('cross', { c: 21, d: 5, l: 6, body: '  if (a) {\n    a++;\n  }\n' }) + fn('same', { c: 30 }) + fn('fresh', { p: 7 }));
   const r = ratchets({ file: 'a.mjs', base, head });
   assert.deepEqual(r.map(x => [x.ratchet, x.name, x.metrics]), [
-    ['function', 'big', { complexity: [25, 27] }], ['function', 'cross', { complexity: [19, 21], depth: [0, 5] }], ['function', 'fresh', { params: [null, 7] }],
-    ['excess', 'a.mjs', { excess: [25, 30] }]]);
-  assert.ok(r.every(x => x.shadow), 'the ratchets run in shadow');
-  assert.match(r[0].msg, /big .*complexity 25 -> 27 \(cap 20\)/);
-  assert.match(r[1].msg, /extract lines \d+-\d+/, 'the remedy names the extraction candidate');
+    ['function', 'big', { complexity: [25, 27] }], ['function', 'cross', { complexity: [19, 21], depth: [0, 5] }], ['function', 'fresh', { params: [null, 7] }]]);
+  assert.ok(r.every(x => !('shadow' in x) && !('msg' in x)), 'RM-42 S3: a move is counted (movesOf), never printed: no shadow line, no text');
 });
 
-test('function ratchet: a new helper with one caller is its own function (the line\'s "extract lines a-b" clears it); the file\'s excess still sees a split that hides nothing', () => {
+test('function ratchet: a new helper with one caller is its own function (G1\'s "extract lines a-b" clears it); a cut into two both over is two functions', () => {
   const caller = (name, c, help) => `export function ${name}(a) { // m c=${c} l=4 d=0 p=1\n  ${help}(a);\n  return a;\n}\n`, helper = (name, c) => `function ${name}(a) { // m c=${c} l=3 d=0 p=1\n  return a;\n}\n`;
   const grown = ratchets({ file: 'a.mjs', base: at(fn('main', { c: 27, l: 4 })), head: at(caller('main', 25, 'part') + helper('part', 5)) });
   assert.deepEqual(grown, [], 'main 27 gains 2 and gives a block of 5 to part: 25 and 5, no line (the fold said 27 -> 29)');
   const born = ratchets({ file: 'a.mjs', base: at(fn('other')), head: at(fn('other') + caller('feat', 9, 'help') + helper('help', 14)) });
   assert.deepEqual(born, [], 'a new function of 9 with a new helper of 14: no line (the fold said new -> 22)');
   const cut = ratchets({ file: 'a.mjs', base: at(fn('big', { c: 30 })), head: at(caller('big', 24, 'big2') + helper('big2', 28)) });
-  assert.deepEqual(cut.filter(x => x.ratchet === 'excess').map(x => x.metrics), [{ excess: [10, 12] }], 'cut into two both over, the sum larger: the excess line');
   assert.deepEqual(fnr(cut), [['big2', { complexity: [null, 28] }]]);
 });
 
@@ -103,8 +100,7 @@ test('function ratchet: a function moved to another file pairs with its old self
   git(dir, 'rm', '-q', 'engine/c.mjs');
   const grown = commit(dir, { 'engine/b.mjs': mv(33), 'engine/d.mjs': mv(30).replace('mv', 'gone').replace('two', 'twice') }, 'grown');
   const r = measureDiff({ repo: dir, base: 'main', head: grown, tool: fakeEslint }).ratchets;
-  assert.deepEqual(r.filter(x => x.ratchet === 'function').map(x => [x.file, x.name, x.metrics]), [['engine/b.mjs', 'mv', { complexity: [30, 33] }]], 'moved and grown: 30 -> 33, not new; gone moved out of a deleted file: no line');
-  assert.match(r[0].msg, /complexity 30 -> 33/);
+  assert.deepEqual(r.map(x => [x.file, x.name, x.metrics]), [['engine/b.mjs', 'mv', { complexity: [30, 33] }]], 'moved and grown: 30 -> 33, not new; gone moved out of a deleted file: no line');
 });
 
 test('lines metric: a function\'s own code lines (its nested functions\' lines are theirs, a comment or blank line nobody\'s); the span still ends where ESLint says', () => {
@@ -147,15 +143,15 @@ test('file ratchet: a file over 1,500 lines that grew by more than 20 net lines;
   assert.deepEqual(ratchets({ file: 'n.mjs', base: null, head: { text: lines(1600), fns: [] } }).map(x => x.metrics), [{ lines: [0, 1600] }], 'a new big file grew from nothing');
 });
 
-test('size line: net code lines by area, tests apart, from numstat and the loc classes; WARN past 600 net code lines', () => {
+test('size line: net code lines by area, tests apart, from numstat and the loc classes; no WARN word (a branch past 600 is G3)', () => {
   const dir = repo();
   commit(dir, { 'engine/lib/a.mjs': lines(10), 'README.md': 'r\n' }, 'base');
   git(dir, 'checkout', '-q', '-b', 'feat/x');
   const head = commit(dir, { 'engine/lib/a.mjs': lines(5), 'engine/dash/p.mjs': lines(12, 'p'), 'tests/a.test.mjs': lines(4, 't'), 'docs/x.md': 'd\nd\n' }, 'head');
-  const m = measureDiff({ repo: dir, base: 'main', head, tool: fakeEslint });
-  assert.deepEqual(m.size, { code: 7, tests: 4, docs: 2, config: 0, areas: { 'engine/dash': 12, 'engine/lib': -5 } });
-  assert.equal(sizeLine(m.size), 'size: code +7 net (engine/dash +12, engine/lib -5), tests +4, docs +2');
-  assert.match(sizeLine({ ...m.size, code: 601 }), /^WARN size: code \+601 net .*past 600/);
+  const size = sizeOfNumstat(git(dir, 'diff', '--numstat', '-z', '-M', 'main', head));
+  assert.deepEqual(size, { code: 7, tests: 4, docs: 2, config: 0, areas: { 'engine/dash': 12, 'engine/lib': -5 } });
+  assert.equal(sizeLine(size), 'size: code +7 net (engine/dash +12, engine/lib -5), tests +4, docs +2');
+  assert.equal(sizeLine({ ...size, code: 601 }), 'size: code +601 net (engine/dash +12, engine/lib -5), tests +4, docs +2');
   assert.deepEqual(sizeOfNumstat('3\t1\tengine/lib/a.mjs\0-\t-\tbin.png\0' + '2\t0\t\0old.mjs\0engine/new.mjs\0').areas, { 'engine/lib': 2, engine: 2 }, 'a rename counts at its new path; a binary not at all');
 });
 
@@ -167,7 +163,7 @@ test('measureDiff: the ratchets over the touched JS files of both sides (renames
   const m = measureDiff({ repo: dir, base: 'main', head, tool: fakeEslint });
   assert.deepEqual(m.ratchets.filter(x => x.ratchet === 'function').map(x => [x.file, x.name]), [['engine/a.mjs', 'big']], 'mv kept its numbers through the rename');
   const bad = measureDiff({ repo: dir, base: 'main', head, tool: () => { throw new Error('no eslint'); } });
-  assert.equal(bad.error, 'no eslint'); assert.deepEqual(bad.ratchets, []); assert.equal(bad.size.code, 0);
+  assert.equal(bad.error, 'no eslint'); assert.deepEqual(bad.ratchets, []);
 });
 
 test('landing points: one per first-parent landing { sha, branch, item, code_net, tests_net, moves }; the week\'s top five merges by code growth', () => {
@@ -302,16 +298,4 @@ test('merge-land: the PR body carries the size line of the branch (its merge bas
   assert.match(body, /^size: code \+3 net \(engine \+3\)$/m);
   assert.deepEqual(merges, [['https://github.com/o/r/pull/1', '--auto', '--merge', '--match-head-commit', HEAD]], 'auto-merge asked for the opened PR');
   assert.equal(r.auto, 'on');
-});
-
-test('measureReplay: the ratchets over the last merged branches of main, each from its merge base', () => {
-  const dir = repo();
-  commit(dir, { 'a.mjs': fn('big', { c: 21 }) }, 'base');
-  git(dir, 'checkout', '-q', '-b', 'f1'); commit(dir, { 'a.mjs': fn('big', { c: 23 }) }, 'grow');
-  git(dir, 'checkout', '-q', 'main'); git(dir, 'merge', '-q', '--no-ff', '-m', 'Merge branch f1', 'f1');
-  git(dir, 'checkout', '-q', '-b', 'f2'); commit(dir, { 'b.mjs': fn('ok') }, 'ok');
-  git(dir, 'checkout', '-q', 'main'); git(dir, 'merge', '-q', '--no-ff', '-m', 'Merge branch f2', 'f2');
-  const rp = measureReplay({ repo: dir, main: 'main', last: 50, tool: fakeEslint });
-  assert.deepEqual(rp.map(x => [x.subject, x.ratchets.map(h => `${h.ratchet} ${h.name}`)]), [['Merge branch f2', []], ['Merge branch f1', ['function big', 'excess a.mjs']]]);
-  assert.equal(CAPS.complexity, 20);
 });
