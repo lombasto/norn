@@ -44,8 +44,8 @@ test('two projects of one account, calibrated through one, show the same weekly 
       const q = `?project=${p.name}`, strip = (await f.get('/api/strip' + q)).data.usage, ov = (await f.get('/api/overview' + q)).data.burn.usage, home = (await f.get('/api/home' + q)).data.side.usage;
       assert.ok(Math.abs(strip.weeklyUsed - weekly) < 0.01, `${p.name} strip weekly ${strip.weeklyUsed} != ${weekly}`);
       assert.equal(ov.weeklyUsed, strip.weeklyUsed, `${p.name} overview`); assert.equal(home.used, strip.weeklyUsed, `${p.name} home`);
-      const fr = strip.models.find(m => m.family === 'fable');
-      assert.ok(Math.abs(fr.reading - fable) < 0.01, `${p.name} fable ${fr.reading} != ${fable}`); assert.deepEqual(ov.models, strip.models);
+      const fr = strip.models.find(m => m.family === 'fable');   // model-limits S2e: the strip's model readings are { family, label, pct }
+      assert.ok(Math.abs(fr?.pct - fable) < 0.01, `${p.name} fable ${fr?.pct} != ${fable}`); assert.deepEqual(ov.models, strip.models);
     }
     // the reading names the calibration it was counted under: one counted before a budget change reads unknown, never the old number
     const r = JSON.parse(fs.readFileSync(readingFile(path.dirname(f.pa.state)), 'utf8'));
@@ -54,6 +54,6 @@ test('two projects of one account, calibrated through one, show the same weekly 
     assert.equal(usageReading(path.dirname(f.pa.state), { ...calibrated, usd_per_pct: 4 }), null, 'a new $ per 1 % is a new calibration');
     fs.writeFileSync(f.budgetFile, JSON.stringify({ ...calibrated, calib_pct: 90 }, null, 2) + '\n');
     const u = (await f.get(`/api/strip?project=${f.pb.name}`)).data.usage;
-    assert.equal(u.weeklyUsed, null); assert.equal(u.guard, 'unknown'); assert.equal(u.models, null);
+    assert.equal(u.weeklyUsed, null); assert.equal(u.guard, 'unknown'); assert.deepEqual(u.models, []);
   } finally { await f.done(); }
 });

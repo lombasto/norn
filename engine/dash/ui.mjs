@@ -2,7 +2,7 @@
 // The same module runs in the browser (index.html imports /ui.mjs) and in node --test (server-side render check of the ids).
 // Rules (section 7): status = text + colour (a chip always carries a word), numbers with units, ids everywhere, tabular
 // numerals (CSS), one accent colour for "needs you", no animation and no timer (index.html re-renders from the /api/stream state stream).
-import { renderProse } from './prose.mjs';
+import { renderProse, idChip } from './prose.mjs';
 import { renderAdopt, adoptStep } from './adopt.mjs';
 import { renderHome } from './home.mjs';
 import { CONTEXT_SUBS, contextParts } from './insparts.mjs';
@@ -194,8 +194,8 @@ export function pauseMenu(o, ctx = {}) {
 
 
 const onMain = r => r.state === 'merged' || r.state === 'installed';
-// DLV-MERGED-TRUTH: why Norn cannot tell, and the one Inbox ruling that settles it
-const dlvWhy = r => r.state === 'unknown' ? `<div class="small mute">${esc(r.unknown_why ?? '')}${r.ruling ? ` · ruling <a href="#" data-rid="${esc(r.ruling)}">${esc(r.ruling)}</a> in the Inbox` : ' · the next check-in asks you'}</div>` : '';
+// DLV-MERGED-TRUTH: why Norn cannot tell, and the one Inbox ruling that settles it (its chip and the question's: prose.mjs idChip, readable-text S6)
+const dlvWhy = r => r.state === 'unknown' ? `<div class="small mute">${esc(r.unknown_why ?? '')}${r.ruling ? ` · ruling ${idChip(r.ruling, { project: r.project })} in the Inbox` : ' · the next check-in asks you'}</div>` : '';
 // OVERVIEW-TRUTH (2): why a DONE row is not merged (deliverablesView why_not, dlvwhy.mjs), in words with its link: the run opens in the
 // live feed drawer, the PR on GitHub; 'no merge queued' and a stopped merge are warn chips
 const whyLink = (w, r) => w.url ? ` <a href="${esc(w.url)}" target="_blank" rel="noopener">open</a>`
@@ -223,7 +223,7 @@ export function renderDeliverable(r, ctx = {}) {
    ${r.rehearsal ? kv('merge rehearsal', r.rehearsal.clean ? chip('ok', 'clean') : `${chip('bad', 'conflict')}<div class="mono small">${r.rehearsal.files.map(esc).join('<br>')}</div>`) : ''}
    ${r.dropped ? kv('dropped', `${chip('dropped', 'dropped')} ${esc(r.dropped.why)} <span class="small mute">by ${esc(r.dropped.by ?? '-')}: ended, not merged; nothing to ask</span>`) : ''}
    ${kv('park', r.park ? `${chip('parked', `parked ${Math.floor(r.park.days)} d`)} ${esc(r.park.why)} <span class="small mute">by ${esc(r.park.by ?? '-')}${r.park.expired ? ' · expired: back on the list' : ''}</span>` : '<span class="mute">not parked</span>')}
-   ${r.why_not ? kv('not merged', dlvWhyNot(r)) : ''}${r.pr ? kv('pull request', dlvPr(r.pr)) : ''}${kv('question', r.asked ? `<a href="#" data-rid="${esc(r.asked)}">${esc(r.asked)}</a> (one per deliverable)` : r.due ? chip('open', 'question due: the next check-in asks') : '<span class="mute">none</span>')}</div>
+   ${r.why_not ? kv('not merged', dlvWhyNot(r)) : ''}${r.pr ? kv('pull request', dlvPr(r.pr)) : ''}${kv('question', r.asked ? `${idChip(r.asked, { project: r.project })} (one per deliverable)` : r.due ? chip('open', 'question due: the next check-in asks') : '<span class="mute">none</span>')}</div>
    ${r.dropped ? '' : `<h3 style="margin:14px 0 4px">Move it</h3><div class="mono small" style="white-space:pre-wrap">norn deliverables park ${esc(r.id)} --why "&lt;the owner's reason&gt;"
 norn deliverables unpark ${esc(r.id)}
 norn deliverables ask ${esc(r.id)}      (the check-in: one question per deliverable)${r.resolve ? `

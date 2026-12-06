@@ -191,3 +191,21 @@ test('the ladder is gone: no ins-ladder, no ladder board, no link to the checks 
   const slop = fs.readFileSync(path.join(ROOT, 'engine/dash/pages/slop.mjs'), 'utf8');
   assert.match(slop, /goAttrs\(\{ tab: 'docs', sub: 'rules' \}\)/);
 });
+
+// readable-text S6: a Docs or Context finding's why and fix go through the one inline renderer; a record place is the page's idChip
+test('readable-text S6: a Docs finding and a Context finding - their why and fix through the inline renderer, a record place an idChip', () => {
+  const ctx = { project: 'kestrel', prose: { kestrel: { lanes: ['gen'], homes: [], repo: null } } };
+  const f = { id: 'A-1', check: 14, places: [{ file: 'C:/r/CLAUDE.md', line: 3 }, { record: 'DIR-43' }], severity: 'medium', surface: 'emphasis density', why: 'repeats DIR-43 of docs/RULES.md:7', fix: { action: 'bind it per DEC-2', kind: 'drafts' } };
+  const doc = { key: 's1', name: 'CLAUDE.md', path: 'C:/r/CLAUDE.md', load: 'session', tokens: 10, lines: 3, text: '# Rules\n\nNever push.', ages: [[null, 3]], sections: [{ line: 1, end: 3, depth: 1 }],
+    paras: [{ anchor: 'p1', line: 1, end: 1 }, { anchor: 'p3', line: 3, end: 3 }], findings: [f] };
+  const h = renderTab('docs', { project: 'kestrel', groups: [], files: 1, pending: false, sig: 's', limit: 40, file: 's1', picked: true, doc, parts_loading: false }, ctx);
+  const side = h.slice(h.indexOf('id="doc-finds"'));
+  assert.match(side, /<a class="rid r-dir dplace" href="#" data-rid="DIR-43" data-project="kestrel" title="DIR-43">DIR-43<\/a>/, 'the record place: idChip with its class');
+  assert.match(side, /<div><span class="prose pinline">repeats <a class="rid r-dir" href="#" data-rid="DIR-43" data-project="kestrel">DIR-43<\/a> of <span class="ppath" data-path="docs\/RULES.md" data-project="kestrel" data-line="7">/, 'the why');
+  assert.match(side, /<span class="mute">Fix:<\/span> <span class="prose pinline">bind it per <a class="rid r-dec" href="#" data-rid="DEC-2" data-project="kestrel">DEC-2<\/a><\/span>/, 'the fix');
+  const c = { id: 'C-1', check: 3, row: 'r1', severity: 'medium', surface: 'stale path', places: [{ file: 'C:/r/CLAUDE.md', line: 4 }], why: 'names tools/old.mjs, gone since RUN-b-3', fix: { action: 'drop it per DIR-8' } };
+  const cx = renderTab('context', { sub: 'checks', rows: [], findings: [c, { ...c, id: 'C-2', places: [{ file: 'C:/r/CLAUDE.md', line: 9 }], fix: { action: 'or keep lane gen' } }] }, ctx);
+  assert.match(cx, /<li class="insfind">[^]*?<span class="prose pinline">names <span class="ppath" data-path="tools\/old.mjs"[^]*?<a class="rid r-run" href="#" data-rid="RUN-b-3" data-project="kestrel">RUN-b-3<\/a><\/span>/, 'a Context finding\'s why');
+  assert.match(cx, /fix: <i><span class="prose pinline">drop it per <a class="rid r-dir" href="#" data-rid="DIR-8" data-project="kestrel">DIR-8<\/a><\/span><\/i>/, 'its fix');
+  assert.match(cx, /fix: <i><span class="prose pinline">or keep lane <a class="rid r-l" href="#" data-rid="L:gen" data-project="kestrel">gen<\/a><\/span><\/i>/, 'each fix of a check with two');
+});
