@@ -33,19 +33,23 @@ function blockSpan(code, line, column, end) {
   for (let i = open, d = 0; i < code.length; i++) { if (code[i] === '{') d++; else if (code[i] === '}' && --d === 0) return [line, lineOf(i)]; }
   return [line, end];
 }
-// the lines of [line, end] that no function nested in it covers (fns sorted by start; the ones after `k` that start before its end)
-function ownLines(fns, k) {
-  const f = fns[k], spans = [];
-  for (let i = k + 1; i < fns.length && fns[i].line <= f.end; i++) if (fns[i].end <= f.end) spans.push([fns[i].line, fns[i].end]);
-  let covered = 0, to = 0;
-  for (const [a, b] of spans) { if (b > to) covered += b - Math.max(a, to + 1) + 1; to = Math.max(to, b); }   // sorted by start: count each line once
-  return f.span - covered;
+// a function's own lines: the lines of [line, end] that hold code (sum[i]: those among lines 1..i) and that no function nested in it
+// covers (fns sorted by start: the ones after `k` that start before its end). A comment or blank line is not counted: the comment that
+// heads a nested function sits in its parent's span, and a module closure grew by it whenever a commented function was added inside.
+function ownLines(fns, k, sum) {
+  const f = fns[k], n = sum.length - 1, count = (a, b) => sum[Math.min(b, n)] - sum[Math.min(a - 1, n)];
+  let own = count(f.line, f.end), to = 0;
+  for (let i = k + 1; i < fns.length && fns[i].line <= f.end; i++) {
+    const g = fns[i];
+    if (g.end <= f.end && g.end > to) { own -= count(Math.max(g.line, to + 1), g.end); to = g.end; }   // sorted by start: each line once
+  }
+  return own;
 }
 /**
  * One file's ESLint messages of the measure run (parseEslint's shape) -> [{ name, key (name#n: the nth of that name, an id within this
  * side only: the ratchet pairs base and head by `partners`, not by key), line, end, span (ESLint's lines: brace to brace), complexity,
- * lines (its own: the span less the lines of the functions nested in it, which are theirs; else a module's outer closure is measured
- * as one function), depth, params, statements, extract: [a, b] (the largest nested block: the extraction candidate) }]
+ * lines (its own: the code lines of the span less those of the functions nested in it, which are theirs; else a module's outer
+ * closure is measured as one function), depth, params, statements, extract: [a, b] (the largest nested block: the extraction candidate) }]
  */
 export function functionsOf(xs, text = '') {
   const by = new Map(), depth = [];
@@ -56,9 +60,10 @@ export function functionsOf(xs, text = '') {
     const at = `${x.line}:${x.column}`, f = by.get(at) || by.set(at, { name: nameOf(x, text), line: x.line, column: x.column, complexity: 0, span: 0, depth: 0, params: 0, statements: 0, blocks: [] }).get(at);
     f[k] = Number(/(?:of |\()(\d+)\)?\. Maximum/.exec(x.msg)?.[1] || 0);
   }
-  const fns = [...by.values()].sort((a, b) => a.line - b.line || a.column - b.column), seen = {}, code = maskClasses(text, ['code'], classify(text));
+  const fns = [...by.values()].sort((a, b) => a.line - b.line || a.column - b.column), seen = {}, cls = classify(text), code = maskClasses(text, ['code'], cls);
   for (const f of fns) { f.end = f.line + Math.max(f.span, 1) - 1; f.key = `${f.name}#${(seen[f.name] = (seen[f.name] || 0) + 1)}`; }
-  fns.forEach((f, k) => { f.lines = ownLines(fns, k); });
+  const sum = [0]; for (const l of maskClasses(text, ['code', 'string', 'quote'], cls).split('\n')) sum.push(sum.at(-1) + (/\S/.test(l) ? 1 : 0));
+  fns.forEach((f, k) => { f.lines = ownLines(fns, k, sum); });
   // max-depth counts per function: a block belongs to the innermost function around it
   for (const x of depth) {
     const f = fns.filter(g => g.line <= x.line && x.line <= g.end).sort((a, b) => (a.end - a.line) - (b.end - b.line))[0];

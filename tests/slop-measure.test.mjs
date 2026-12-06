@@ -106,13 +106,15 @@ test('function ratchet: a function moved to another file pairs with its old self
   assert.match(r[0].msg, /complexity 30 -> 33/);
 });
 
-test('lines metric: a function\'s own lines (its nested functions\' lines are theirs); the span still ends where ESLint says', () => {
+test('lines metric: a function\'s own code lines (its nested functions\' lines are theirs, a comment or blank line nobody\'s); the span still ends where ESLint says', () => {
   const inner = (k, l) => `  function n${k}(a) { // m c=2 l=${l} d=0 p=1\n${'    a++;\n'.repeat(l - 2)}  }\n`;
-  const closure = grow => `export function createX(a) { // m c=3 l=${300 + grow} d=0 p=1\n${Array.from({ length: 10 }, (_, k) => inner(k, k === 4 ? 28 + grow : 28)).join('')}${'  a++;\n'.repeat(18)}}\n`;
+  const closure = (grow, why = '') => `export function createX(a) { // m c=3 l=${300 + grow + (why ? 2 : 0)} d=0 p=1\n${Array.from({ length: 10 }, (_, k) => (k === 4 ? why : '') + inner(k, k === 4 ? 28 + grow : 28)).join('')}${'  a++;\n'.repeat(18)}}\n`;
   const base = at(closure(0)), head = at(closure(2)), x = head.fns.find(f => f.name === 'createX');
   assert.deepEqual([x.lines, x.span, x.line, x.end], [20, 302, 1, 302], 'own lines 302 - 10 nested (282), the span to the closing brace');
   assert.deepEqual(ratchets({ file: 'a.mjs', base, head }), [], 'a nested function grows by 2: the closure\'s own lines do not move');
-  assert.deepEqual(fnr(ratchets({ file: 'a.mjs', base: at(fn('big', { l: 120 })), head: at(fn('big', { l: 122 })) })), [['big', { lines: [120, 122] }]], 'a function of 120 own lines grows: a line, as before');
+  assert.deepEqual(ratchets({ file: 'a.mjs', base, head: at(closure(0, '\n  // why n4 is here\n')) }), [], 'a blank and a comment line above a nested function: the closure\'s own lines do not move');
+  const big = l => at(fn('big', { l, body: '  a++;\n'.repeat(l - 3) }));
+  assert.deepEqual(fnr(ratchets({ file: 'a.mjs', base: big(120), head: big(122) })), [['big', { lines: [120, 122] }]], 'a function of 120 own lines grows: a line, as before');
 });
 
 test('function ratchet pairing: an anonymous or same-named function pairs with itself, not with its neighbour, when one is added or removed above it', () => {
