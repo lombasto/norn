@@ -13,7 +13,7 @@ import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { crewState, actPlan, stagePlan, undoPlan, withCrew } from '../engine/lib/crew.mjs';
-import { lessonAdd, memoryBlock, withMemory, landedLessons, sinceLesson, sinceWords, FAULT_KINDS, MEMORY_CAP, LESSON_MAX } from '../engine/lib/lessons.mjs';
+import { lessonAdd, memoryBlock, withMemory, landedLessons, sinceLesson, FAULT_KINDS, MEMORY_CAP, LESSON_MAX } from '../engine/lib/lessons.mjs';
 import { memoryOf, memoryEnv } from '../engine/lib/launchpolicy.mjs';
 import claude from '../engine/lib/harness/claude.mjs';
 import { startRun, stopRun } from '../engine/lib/runs.mjs';
@@ -142,8 +142,6 @@ test('since this lesson: the dwarf\'s runs started after the accept that recorde
   const row = (at, o) => ({ at, refusals: 0, reds: 0, slop: { block: 0, warn: 0 }, questions: 0, ...o });
   const rows = [row('2026-12-01T00:00:00Z', { refusals: 4 }), row('2026-12-02T10:00:00Z', { refusals: 2 }), row('2026-12-03T10:00:00Z'), row('2026-12-04T10:00:00Z', { refusals: null })];
   assert.deepEqual(sinceLesson(l, rows), { fault: 'scope', repeats: 1, runs: 2 }, 'before the accept left out; a run that did not record it left out (never 0)');
-  assert.equal(sinceWords(sinceLesson(l, rows)), 'since this lesson: 1 repeat in 2 runs');
-  assert.equal(sinceWords({ fault: 'scope', repeats: 0, runs: 9 }), 'since this lesson: 0 repeats in 9 runs');
   assert.deepEqual(sinceLesson({ ...l, fault: 'slop' }, [row('2026-12-03T00:00:00Z', { slop: { block: 1, warn: 0 } }), row('2026-12-03T01:00:00Z', { slop: null })]), { fault: 'slop', repeats: 1, runs: 1 });
   assert.equal(sinceLesson({ ...l, fault: null }, rows), null, 'no fault kind: no line');
   assert.equal(sinceLesson({ ...l, at: null, state: 'pending' }, rows), null, 'not accepted yet: no line');

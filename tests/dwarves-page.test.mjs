@@ -44,7 +44,8 @@ const dossier = (o = {}) => ({ ...card('brakdun', 'Brakdun Stonebeard', { busy: 
 function memory(o = {}) {
   const l = (n, state, x = {}) => ({ n, ref: `brakdun#${n}`, text: `lesson ${n}: run one test file with norn tests run`, where: 'lane:norn/capacity-ux', from: `RUN-${200 + n}`, of: null, by: state === 'pending' ? null : 'checkin', at: state === 'pending' ? null : '2026-12-02T10:00:00Z', state, why: null, doc: null, ...x });
   return { lessons: [l(1, 'accepted', { fault: 'scope', since: { fault: 'scope', repeats: 0, runs: 9 } }), l(2, 'promoted', { doc: 'docs/TESTING.md' }), l(3, 'pending', { text: 'a-very-long-unbroken-lesson-text-'.repeat(5) }), l(4, 'archived', { of: 'Oddal Ironfist' })],
-    counts: { accepted: 14, rejected: 3, docs: 2, archived: 1, pending: 1 }, loaded: 2, cap: 12, snapshot: { at: '2026-12-01T00:00:00Z', n: 5 }, ...o };
+    counts: { accepted: 14, rejected: 3, docs: 2, archived: 1, pending: 1 }, loaded: 2, cap: 12, snapshot: { at: '2026-12-01T00:00:00Z', n: 5 },
+    faults: { scope: 'scope refusal', red: 'red test after landing', slop: 'slop finding', question: 'question to the owner' }, ...o };
 }
 
 test('placement: Dwarves is the fourth History page (after Records, Ledger, Docs); one name for its label, id and URL; its refetch keys', () => {
@@ -285,8 +286,8 @@ test('the Memory acts: Accept / Reject / To the docs on a lesson, Reset / Restor
     assert.equal(ed.status, 200, JSON.stringify(ed.data)); assert.match(ed.data.what, /^edit Harvald Marblekeg's lesson/);
     assert.deepEqual([ls(1).text, ls(1).where, ls(1).fault, ls(1).state], ['lesson 1, sharper', 'project:kestrel', 'scope', 'accepted']);
     assert.equal(loadState(S).items[ed.data.dec].kind, 'decision');
-    const l1 = (await f.get(`/api/dwarves?project=kestrel&dwarf=${ID}`)).data.dossier.memory.lessons.find(l => l.n === 1);
-    assert.equal(l1.fault, 'scope'); assert.deepEqual(Object.keys(l1.since ?? {}).sort(), ['fault', 'repeats', 'runs'], 'a lesson tied to a fault kind has its since line');
+    const d2 = (await f.get(`/api/dwarves?project=kestrel&dwarf=${ID}`)).data.dossier, l1 = d2.memory.lessons.find(l => l.n === 1);
+    assert.equal(l1.fault, 'scope'); assert.equal(d2.memory.faults.scope, 'scope refusal', 'the fault kinds and their words (lessons.mjs FAULT_KINDS)'); assert.deepEqual(Object.keys(l1.since ?? {}).sort(), ['fault', 'repeats', 'runs'], 'a lesson tied to a fault kind has its since line');
     assert.equal((await act({ do: 'edit', n: 1, text: 'lesson 1, sharper', where: 'project:kestrel', fault: 'scope' })).status, 409, 'nothing to change');
     assert.equal((await f.post('/api/dwarves/undo', { project: 'kestrel', dec: ed.data.dec })).status, 200); assert.deepEqual([ls(1).text, ls(1).where, ls(1).fault], ['lesson 1', 'any', null], 'Undo: the old lesson');
     assert.equal((await act({ do: 'constructor', n: 1 })).status, 409);
