@@ -622,6 +622,43 @@ test('H6b: a register run\'s end is `norn fix keep RUN-n` (the tick spawns it on
   assert.match(w.o.join('\n'), new RegExp(`${r2}: already checked`));
 });
 
+// H6f (DEC-b-377): between a batch's end and its keep no run is in flight, so the open draft file itself holds a second start
+test('H6f: a second register draft is refused while the first is open (its run ended, not kept: fewer answers than batches), naming the open draft and n of m answered', () => {
+  const w = h6world();
+  assert.equal(w.run(['register', 'draft', '--queue']), 0, w.e.join('\n'));
+  w.end(w.files(/^register-.*-1\.brief\.md$/)[0], '- S-1: prose\n- S-2: prose\n');
+  assert.equal(w.queued().length, 0, 'no run in flight: the in-flight check alone lets a second start through');
+  const open = path.basename(w.files(/^register-.*\.draft\.json$/)[0]);
+  assert.equal(w.run(['register', 'draft', '--queue']), 2);
+  assert.match(w.e.join('\n'), new RegExp(`register draft of kestrel: draft ${open.replace(/\./g, '\\.')} is open \\(0 of 2 answered\\)`));
+  assert.equal(w.files(/^register-.*\.draft\.json$/).length, 1, 'the refused start wrote no draft');
+});
+
+test('H6f: norn register draft --drop marks the open draft dropped - its keep chains no next batch and keeps no card; a new draft then starts', () => {
+  const w = h6world(), drafts = () => w.files(/^register-.*\.draft\.json$/);
+  assert.equal(w.run(['register', 'draft', '--drop']), 2);
+  assert.match(w.e.join('\n'), /register draft of kestrel: no open draft to drop/);
+  assert.equal(w.run(['register', 'draft', '--queue']), 0, w.e.join('\n'));
+  const r1 = w.end(w.files(/^register-.*-1\.brief\.md$/)[0], '- S-1: prose\n- S-2: prose\n'), f1 = drafts()[0];
+  w.o.length = 0;
+  assert.equal(w.run(['register', 'draft', '--drop']), 0, w.e.join('\n'));
+  assert.match(w.o.join('\n'), new RegExp(`register draft of kestrel: dropped ${path.basename(f1).replace(/\./g, '\\.')} \\(0 of 2 answered\\)`));
+  assert.ok(JSON.parse(fs.readFileSync(f1, 'utf8')).dropped, 'the draft file records the drop');
+  w.o.length = 0;
+  assert.equal(w.run(['fix', 'keep', r1]), 0, w.e.join('\n'));
+  assert.match(w.o.join('\n'), new RegExp(`${r1}: register draft run 1 of 2 answered; the draft was dropped: no next batch, no card`));
+  assert.deepEqual([w.queued().length, w.files(/^register-.*-2\.brief\.md$/).length, registerDraftCard(w.state)], [0, 0, null]);
+  // the last batch of a draft dropped after its run ended: no card either
+  assert.equal(w.run(['register', 'draft', '--queue']), 0, w.e.join('\n'));
+  const f2 = drafts().find(f => f !== f1), b = s => w.files(new RegExp(`^${path.basename(f2, '.draft.json')}-${s}\\.brief\\.md$`))[0];
+  assert.equal(w.run(['fix', 'keep', w.end(b(1), '- S-1: prose\n- S-2: prose\n')]), 0, w.e.join('\n'));
+  const r2 = w.end(b(2), '- S-3: prose\n');
+  assert.equal(w.run(['register', 'draft', '--drop']), 0, w.e.join('\n'));
+  assert.equal(w.run(['fix', 'keep', r2]), 0, w.e.join('\n'));
+  assert.equal(registerDraftCard(w.state), null, 'a dropped draft keeps no card');
+  assert.equal(w.run(['register', 'draft', '--queue']), 0, w.e.join('\n'));
+});
+
 test('H6b: norn register propose <row> starts the guarantor run of ONE register row (its place, its breaks); its end keeps ONE card, a failing answer none', () => {
   const w = h6world({ guarantor: { kind: 'hook', ids: ['PH-no-stash'] } });
   fs.mkdirSync(path.dirname(refusalsFile(w.state)), { recursive: true });
