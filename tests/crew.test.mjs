@@ -96,7 +96,7 @@ test('unique across homes: a hire never takes a name the other homes\' run copie
   const givens = [first, ...names.map(name => ({ name }))].map(x => x.name.split(' ')[0]);
   assert.equal(new Set(givens).size, 3, `no first name twice: ${givens}`);
   assert.notEqual(names[0], names[1]);
-  assert.deepEqual(crewEvents(d.state).map(e => [e.ev, e.id, e.data.name]), ids.map((id, i) => ['hire', id, names[i]]));
+  assert.deepEqual(crewEvents(d.state).map(e => [e.ev, e.id, e.data.name]), ids.flatMap((id, i) => [['hire', id, names[i]], ['look', id, undefined]]), 'each hire rolls its look');
   fs.writeFileSync(path.join(d.state, 'home.json'), JSON.stringify({ id: 'b', bare_home: 'a' }));
   assert.equal(homeSeed(d.state), 'b', 'a synced machine seeds with its home id');
 });
