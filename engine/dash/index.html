@@ -364,6 +364,7 @@ function paintMain(d) {
   const lchev = a?.matches?.('#main .lrow .lopen') ? a.closest('.lrow')?.id : null;   // a focused lane chevron (Esc gave it back) keeps the focus
   const lx = a?.closest?.('#main .lrow .lexp'), lxSel = lx ? (a.dataset.act ? `[data-act="${a.dataset.act}"]` : a.tagName.toLowerCase()) : null, lxKeep = lx ? [lx.id, [...lx.querySelectorAll(lxSel)].indexOf(a)] : null;   // CI-46564601718: ... and so does a control inside an open lane row (else Esc lands on body and the row stays open)
   const whys = S.tab === 'lanes' ? [...document.querySelectorAll('#main details.lane-why[open]')].map(x => x.closest('[id^="lane-"]')?.id).filter(Boolean) : [];   // ... and a tapped-open objective
+  const edits = S.tab === 'dwarves' ? [...document.querySelectorAll('#main details.dwedit[open] input[id^="dwarf-edit-text-"]')].map(x => x.id) : [];   // CI-47695247032: a lesson's open Edit (Memory, by its text box) stays open under a stream repaint
   const form = S.tab === 'adopt' ? adoptForm() : null, focus = a?.closest?.('#main .adp') && a.matches('input[type=text]') ? (a.dataset.answer ? `[data-answer="${a.dataset.answer}"]` : '[data-adopt="root"]') : null;
   const rs = S.tab === 'runs' ? ['#run-doc'].map(k => [k, $(k)?.dataset.run ?? '', $(k)?.scrollTop ?? 0]) : [], rrow = a?.matches?.('#main .rrow') ? a.id : null;   // the run drawer keeps its scroll (the same run's document only), a focused row its focus
   // CI388: a repaint that draws the same page keeps the code map's frame - a rebuilt #main reloads it (the owner's open panel lost, a
@@ -382,6 +383,7 @@ function paintMain(d) {
   if (lchev) document.getElementById(lchev)?.querySelector('.lopen')?.focus();
   if (lxKeep) { const x = document.getElementById(lxKeep[0]); if (x && !x.hidden && !x.contains(document.activeElement)) x.querySelectorAll(lxSel)[lxKeep[1]]?.focus({ preventScroll: true }); }   // a draft box or a lane card in the row has its focus back already
   for (const id of whys) { const w = document.getElementById(id)?.querySelector('details.lane-why'); if (w) w.open = true; }
+  for (const id of edits) { const w = document.getElementById(id)?.closest('details.dwedit'); if (w) w.open = true; }
   if (form) {
     for (const x of document.querySelectorAll('#main [data-answer], #main [data-adopt]')) { const k = x.dataset.answer ? 'a:' + x.dataset.answer : 'p:' + x.dataset.adopt; if (form[k] !== undefined && form[k] !== '') x.value = form[k]; }
     for (const x of document.querySelectorAll('#main .adp-part input[data-line]')) { const k = `l:${x.closest('[data-part]').dataset.sha}:${x.dataset.line}`; if (form[k] !== undefined && !x.disabled) x.checked = form[k]; }
