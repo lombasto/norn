@@ -92,7 +92,7 @@ export async function fixture(extra = {}) {
   record(S, { kind: 'run', ev: 'end', id: 'RUN-1', by: 'launcher', data: { exit: 0, outcome: 'stopped', why: 'red test' } });
   record(S, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'codex', executor: 'codex-sol', lane: 'render', dwarf: 'vondrak-torchgrip', log: clog, budget_min: 90 } });
   fs.mkdirSync(path.join(S, 'hb'), { recursive: true }); fs.writeFileSync(path.join(S, 'hb', 'RUN-2.hb'), '{}');
-  fs.writeFileSync(readingFile(path.dirname(S)), JSON.stringify({ v: 1, at: new Date().toISOString(), stamp: readingStamp(budget0), weekly: 60, rate: 0.1, cap: 0.43, rateOK: true, models: [], uncalibrated: [], next: null }) + '\n');
+  fs.writeFileSync(readingFile(path.dirname(S)), JSON.stringify({ v: 1, at: new Date().toISOString(), stamp: readingStamp(budget0), weekly: 60, rate: 0.1, cap: 0.43, rateOK: true, models: [], uncalibrated: [], next: null, ...extra.reading }) + '\n');   // extra.reading: fields of the account reading (models: STATUS's model readings)
   record(pb.state, { kind: 'question', ev: 'create', by: 'controller', data: { title: 'other project question', lane: 'x' } });
   if (extra.synced) homeCopy(S, root);
   const liveUsage = path.join(root, 'live-usage.json');
