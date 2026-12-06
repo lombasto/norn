@@ -157,13 +157,12 @@ export function proposeStates(runs = [], cards = []) {
   for (const r of [...runs].sort((a, b) => String(b.at).localeCompare(String(a.at)))) {
     const row = r.job?.row?.id, c = r.job?.checked;
     if (!row || seen.has(row) || ['filled', 'withdrawn'].includes(r.state)) continue;   // a filled queued run lives on as the run that took its brief
-    seen.add(row);
-    if (PROPOSE_LIVE.includes(r.state) && !r.end) out[row] = { state: r.state, run: r.id };
-    else if (!c) out[row] = { state: 'checking', run: r.id };
-    else if (c.state !== 'card') out[row] = { state: c.state, run: r.id, ...(c.why ? { why: String(c.why).slice(0, 200) } : {}) };
+    seen.add(row); const x = runState(r, c); if (x) out[row] = x;
   }
   return out;
 }
+const runState = (r, c) => (PROPOSE_LIVE.includes(r.state) && !r.end ? { state: r.state, run: r.id } : !c ? { state: 'checking', run: r.id }
+  : c.state === 'card' ? null : { state: c.state, run: r.id, ...(c.why ? { why: String(c.why).slice(0, 200) } : {}) });
 
 /** the findings of one file by line (both reader modes): at = Map line -> findings (a finding's marker sits on the first line of each of its
  * places in this file: two copies of a rule in one file are two lines), lit = Map line -> findings over EVERY line of their places here
