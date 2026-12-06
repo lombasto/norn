@@ -130,13 +130,14 @@ test('every dwarf name chip links to its dossier (cells.mjs dwarfName)', () => {
   assert.match(idx, /from '\/pages\/dwarves-acts\.mjs'/);
 });
 
-test('the route: a W9 module (routes/dwarves.mjs) - its keys, the GET reads every project, the census asks it; no server.mjs line', async () => {
+test('the route: a W9 module (routes/dwarves.mjs) - its keys, the GET reads every project, the census asks it; server.mjs names it only in its page list', async () => {
   const mods = await loadFolder(pathToFileURL(path.join(HERE, '..', 'engine', 'dash', 'routes') + path.sep));
   const m = mods.find(x => x.name === 'dwarves'); assert.ok(m, 'routes/dwarves.mjs is loaded');
   const built = m.mod.default({ o: {}, projects: [], use: () => ({}), fail: (s, t) => Object.assign(new Error(t), { status: s }) });
   assert.deepEqual(Object.keys(built.routes).sort(), ['GET /api/dwarves', 'POST /api/dwarves/act', 'POST /api/dwarves/undo']);
   assert.equal(built.routes['GET /api/dwarves'].every, true, 'a career spans every project');
-  assert.ok(!fs.readFileSync(path.join(HERE, '..', 'engine', 'dash', 'server.mjs'), 'utf8').includes('dwarves'), 'server.mjs names no Dwarves route');
+  const srv = fs.readFileSync(path.join(HERE, '..', 'engine', 'dash', 'server.mjs'), 'utf8').split('\n').filter(l => l.includes('dwarves'));   // the page list (TABS, ui.test) names every page; a route line would be wiring routes/ already does
+  assert.deepEqual(srv.map(l => l.startsWith('export const TABS = [')), [true], 'server.mjs names Dwarves only in its page list, no route');
   const census = fs.readFileSync(path.join(HERE, 'dash-async-census.test.mjs'), 'utf8');
   assert.ok(census.includes("'/api/dwarves?project=kestrel'") && census.includes("'/api/dwarves?project=kestrel&dwarf=harvald-marblekeg'"), 'the census asks the crew and a dossier');
 });
