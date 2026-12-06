@@ -283,7 +283,7 @@ const crewDwarves = events => {
 };
 const copyDwarves = runs => { const m = new Map(); for (const r of [...runs].sort((a, b) => String(a.created).localeCompare(String(b.created)))) if (r.data?.dwarf && r.data.dwarf_name) m.set(r.data.dwarf, { dwarf_name: r.data.dwarf_name }); return m; };
 const withDwarves = (f, dw) => { for (const r of Object.values(f.items)) if (r.kind === 'run' && dw.has(r.data?.dwarf)) r.data = { ...r.data, ...dw.get(r.data.dwarf) }; return f; };
-const ownDwarves = stateDir => { try { return crewDwarves(readEvents(crewFile(stateDir))); } catch { return new Map(); } };
+const ownDwarves = stateDir => { try { return crewDwarves(readEvents(crewFile(stateDir))); } catch { return new Map(); /* a store that does not parse: the runs keep the dwarf_name they started with, no icon (a launch refuses on it: crew.mjs readCrew) */ } };
 
 // only a missing file is solo: one that does not parse is an integrity error (read as solo, new ids would lose the home prefix)
 const idFile = (stateDir, file, re) => {
