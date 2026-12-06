@@ -4,8 +4,8 @@
 // loads it with every module of the folder. It imports neither server.mjs nor another route module.
 import fs from 'node:fs';
 import path from 'node:path';
-import { createChat, readThread, threadFlushed, threadState, chatCost, chatPick, chatCommands, NORN_COMMANDS, CONTEXT_DEFAULT } from '../../lib/chat.mjs';
-import { ActError, showRoots, outboxDir, threadFile } from '../../lib/chatact.mjs';
+import { createChat, readThread, readThreadA, threadFlushed, threadState, chatCost, chatPick, chatCommands, NORN_COMMANDS, CONTEXT_DEFAULT } from '../../lib/chat.mjs';
+import { ActError, showRoots, outboxDir } from '../../lib/chatact.mjs';
 import { loadCatalogue, coordinatorModels, isCoordinatorModel } from '../../lib/models.mjs';
 import { RUN_ID_RE } from '../../lib/records.mjs';
 import { stopRunAsync, requeueRunAsync } from '../../lib/runs.mjs';
@@ -13,7 +13,7 @@ import { realPath } from '../../lib/config.mjs';
 import { dwarfOf, doerOf } from '../../lib/crew.mjs';
 import { limitLines } from '../../lib/limitgate.mjs';
 import { stopsCheckins } from '../../lib/pausemode.mjs';
-import { readTextA, readdirA, forget } from '../../lib/fsnap.mjs';
+import { readdirA } from '../../lib/fsnap.mjs';
 import { homeEvents, checkinFull } from '../home.mjs';
 import { parseLedgerLine } from '../ledger.mjs';
 import { isNeed, needsYou } from '../terms.mjs';
@@ -58,13 +58,13 @@ export default cx => {
   }
   // META-DASH-ASYNC R1: a GET's drain - the outbox is listed first; only events waiting there run the drain (S8a: on fs.promises too);
   // the thread is read into the request snapshot first (readThread is a lookup after this; S13: a chat made by this GET read it sync
-  // for its pick) and again after a drain that wrote to it
+  // for its pick) and again after a drain that wrote to it; home-speed S2: each read takes only the bytes appended since the last
   async function drainChatA(p) {
     const any = (await readdirA(outboxDir(p.state))).some(e => e.name.endsWith('.json'));
-    await readTextA(threadFile(p.state));
+    await readThreadA(p.state);
     // C3: the chat profile's outbox (cards, timeouts, shown files) reaches the thread on every read too - also while no process runs
     try { const c = await chatOf(p); if (any) await c.drain(); } catch (e) { if (!e.status) throw e; /* no chat-capable executor: nothing to drain into */ }
-    if (any) { forget(threadFile(p.state)); await readTextA(threadFile(p.state)); }
+    if (any) await readThreadA(p.state);
   }
   const actFail = e => (e instanceof ActError ? fail(e.status, e.message) : e);
   // POST /api/chat/undo: the Undo of a done card - the verb the card names, written by the dashboard for the owner (no model)
@@ -120,9 +120,9 @@ export default cx => {
       effort: pick?.effort ?? de, pick, defaults: { model: dm, effort: de }, choices: live?.choices ?? null, commands: chatCommands(lines), norn_commands: NORN_COMMANDS, raw_shell: live?.rawShell ?? 'off',
       ctx: usageLine?.ctx ?? null, handoff_k: cc.handoff_k ?? null, no_new_step_k: cc.no_new_step_k ?? null,
       cost: chatCost(lines, { since: day.getTime(), perPct: m.usd_per_pct || null }) };
-    // the live part of the Runs tree only: the Now column reads its running runs' minutes and context (the whole tree - every run of
-    // the last 2 h with its transcripts, progress and lane cards - was a fifth of a warm answer and most of the first one)
-    const nodes = new Map((await cx.use('runs').agents(p, undefined, { part: 'live' })).map(n => [n.id, n])), today = new Date().toDateString(), byNew = (a, b) => String(b.created).localeCompare(String(a.created));
+    // the Now column: its running runs' minutes, context and hand-off step from the runs page's light reader (home-speed S2: no lane rows,
+    // no closure context; the whole Runs tree was a fifth of a warm answer and most of the first one)
+    const nodes = await cx.use('runs').nowOf(p), today = new Date().toDateString(), byNew = (a, b) => String(b.created).localeCompare(String(a.created));
     // + a run that just ended HANDOFF and waits for its resume verdict (handoffOf step 'ending'): the lane is not idle, it hands off
     const now = runs.filter(r => (['running', 'queued', 'claimed'].includes(r.state) || (r.end?.outcome === 'handoff' && !r.resume && hoOf(p, r)?.step === 'ending')) && r.data.kind !== 'checkin' && r.data.role !== 'helper')
       .map(r => { const n = nodes.get(r.id) ?? {}; return { run: r.id, lane: r.data.lane ?? null, ...doerOf(r), state: r.state, ran_min: n.ran_min ?? null, ctx: n.ctx ?? null, handoff: n.handoff ?? hoOf(p, r) }; })
@@ -170,7 +170,7 @@ export default cx => {
     chatStreams.add(res);
     res.on('close', () => { off(); chatStreams.delete(res); });
     let t;
-    try { forget(threadFile(p.state)); await readTextA(threadFile(p.state)); t = readThread(p.state, from); } catch (e) { off(); chatStreams.delete(res); throw e; }
+    try { await readThreadA(p.state); t = readThread(p.state, from); } catch (e) { off(); chatStreams.delete(res); throw e; }
     res.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-cache', connection: 'keep-alive' });
     const write = (l, i) => { try { res.write(`id: ${i}
 event: line
