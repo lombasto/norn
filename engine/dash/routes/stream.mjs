@@ -19,14 +19,17 @@ export default cx => {
   const streamSource = p => ({ project: p.name, hbDir: path.join(p.state, 'hb'), poll: async () => { const s = await cx.pollStore(p); cx.hooks('polled', p); return f => s.entry(f)?.size ?? 0; },
     files: Object.fromEntries(RECORD_FILES.map(f => [f, path.join(p.state, f + '.jsonl')])),
     flags: () => fresh(async () => { const [a, b, quiet, tick_locked] = await Promise.all([...cx.pausedFiles(p).map(existsA), existsA(quietFlag(p)), cx.use('runs').lockFreshA(p)]); return { paused: a || b, quiet, tick_locked }; }),
-    // what the tabs show besides records: the ledger, the account usage reading (burn), live usage, the docs, the branch scan (a landed Scan now /
-    // tick refresh repaints the Branches view), and the async caches (git-derived deliverables, account usage) - one stat per file +
-    // two timestamps per poll; kick() keeps the caches fresh while watched
-    sig: () => fresh(async () => (await Promise.all([p.ledger, readingFile(path.dirname(path.resolve(p.state))), o.liveUsage, branchesFile(p.state), ...(p.docs || []).map(d => d.path)].map(f => (f ? statSig(f) : '-'))))
-      .concat(cx.hooks('sig', p)).join('|')),   // cache CONTENT hashes: an unchanged refresh is no event
+    // what the tabs show besides records, as named parts (dash-speed S11a: the derived event names those that changed, a tab refetches for
+    // the parts it reads): the ledger, the account usage reading (burn), live usage, the branch scan (a landed Scan now / tick refresh repaints
+    // the Branches view), the docs - one stat per file - and each module's sig parts (cache CONTENT hashes: an unchanged refresh is no event);
+    // kick() keeps the caches fresh while watched
+    sig: () => fresh(async () => {
+      const stat = f => (f ? statSig(f) : '-'), [ledger, reading, live, branches, ...docs] = await Promise.all([p.ledger, readingFile(path.dirname(path.resolve(p.state))), o.liveUsage, branchesFile(p.state), ...(p.docs || []).map(d => d.path)].map(stat));
+      return Object.assign({ ledger, reading, live, branches, docs: docs.join('|') }, ...await Promise.all(cx.hooks('sig', p)));
+    }),
     // DEC-341: a new instruction view / the end of a rebuild a page shows as "refreshing" goes out at once, outside the pulse window
     // (bounded: one change per rebuild, a rebuild at most one per insTtlMs)
-    urgent: () => cx.use('context').insSig(p.name),
+    urgent: () => ({ ins: cx.use('context').insSig(p.name) }),
     // CI-47601162502: a kick is a read under the state dir (tracked: close() awaits it), and one whose prime outlasts the start of close()
     // kicks no account worker - the close hooks already ended the running one, a new one wrote state/<p>/account-usage.json under the caller's rmSync
     kick: () => track(fresh(async () => { await cx.primeFor([p]); if (!cx.closing) cx.use('spend').accountKick(); })).catch(() => { /* the next kick retries */ }) });   // the children: the refresher's

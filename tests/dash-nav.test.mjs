@@ -76,7 +76,7 @@ test('keyed refetch: a pulse refreshes the strip only; a rec refetches the open 
   assert.deepEqual(refetchFor('records', keysOf('rec', { file: 'records' })), { strip: true, page: true });
   assert.deepEqual(refetchFor('settings', keysOf('reset', { file: 'runs' })), { strip: true, page: true }, 'a reset refetches everything');
   assert.deepEqual(refetchFor('lanes', ['chat']), { strip: false, page: false }, 'a chat line is the thread only (Controller)');
-  assert.deepEqual(refetchFor('spend', keysOf('derived', {})), { strip: true, page: true });
+  assert.deepEqual(refetchFor('spend', keysOf('derived', { parts: ['account'] })), { strip: false, page: true });
 });
 
 test('the status strip: running (never the machine sum of the caps), usage vs guard and hourly cap, the next check-in, the needs count; "…" until its data comes', () => {

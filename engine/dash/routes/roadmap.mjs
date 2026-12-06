@@ -138,7 +138,7 @@ export default cx => {
     },
     refresh: async p => { const r = rm.get(p.name), sg = r && await sigsOf(p); if (r && rmDue(r, ...sg)) rmBuild(p, ...sg); },
     polled: rmAppended,
-    sig: p => rm.get(p.name)?.hash ?? '-',   // the tree's content hash: a changed tree is the stream's `derived` event
+    sig: p => ({ roadmap: rm.get(p.name)?.hash ?? '-' }),   // the tree's content hash: a changed tree is the stream's `derived` part roadmap
     share: { treeOf: p => rmEntry(p).val },   // the last tree, never a wait (worldOf: a lane's next stage)
   };
 };
