@@ -1,5 +1,5 @@
 // The Records page (UI redesign 2026-11-20): each text cell (directive text, decision question / choice / why) is structured by
-// ledger.mjs recordMarkdown (owner prefix in italics, quoted owner words as a quote, "(1) .. (2) .." as a list, top-level "; "
+// ledger.mjs recordMarkdown (owner prefix in italics, quoted owner words as a quote, "(1) .. (2) .." left for the renderer's list, top-level "; "
 // clauses as lines) and rendered by the one prose renderer (ids / paths / `code` inline). A row (GET /api/records, S10a) shows the title
 // and the weight's counts; the drawer (GET /api/record) the record whole. Directives / Decisions are filter chips; state, age and lane
 // filter; each row opens its drawer. Synthetic.
@@ -20,7 +20,7 @@ const row0 = (id, kind, state, title, data = {}, o = {}) => ({ id, kind, state, 
 
 test('recordMarkdown: meta / quote / head + clause lines / list, as markdown for the prose renderer', () => {
   const m = recordMarkdown("Owner 01-02 ~03:04Z: 'yes' -> DIR-4 at 53a3f65; why: because; (1) DEC-5 (2) see docs/plan.md");
-  assert.equal(m, '*Owner 01-02 ~03:04Z*\n\n> yes\n\n-> DIR-4 at 53a3f65\n**why** because\n\n1. DEC-5\n2. see docs/plan.md');
+  assert.equal(m, '*Owner 01-02 ~03:04Z*\n\n> yes\n\n-> DIR-4 at 53a3f65\n**why** because (1) DEC-5 (2) see docs/plan.md', 'the points stay as written: the renderer draws them (readable-text S3)');
   assert.equal(recordMarkdown('plain words'), 'plain words');
 });
 
@@ -45,7 +45,7 @@ test('Records: one chip row Directives / Decisions, state / age / lane filters, 
   assert.match(row('DIR-7'), /data-act="rec-open" data-id="DIR-7"/); assert.match(row('DIR-7'), /cited <b>6<\/b> · 1 edit · stood 19 d/);
   assert.match(row('DIR-7'), /data-act="revoke"/); assert.match(row('DEC-9'), /data-act="overrule"/); assert.doesNotMatch(row('DIR-8'), /data-act="revoke"/);
   assert.match(row('DEC-9'), /1 conflict/); assert.match(row('DEC-9'), /1 violation recorded/);
-  assert.match(row('DEC-9'), /<ol>\s*<li>a<\/li>\s*<li>b<\/li>\s*<\/ol>/); assert.match(row('DEC-9'), /lane alpha/); assert.doesNotMatch(row('DIR-8'), /conflict|violation|supersedes/, 'a zero count is no bit');
+  assert.match(row('DEC-9'), /<ol class="ppts"><li>\(1\) a<\/li><li>\(2\) b<\/li><\/ol>/); assert.match(row('DEC-9'), /lane alpha/); assert.doesNotMatch(row('DIR-8'), /conflict|violation|supersedes/, 'a zero count is no bit');
   assert.doesNotMatch(html, /\d+ decisions · \d+ directives/, 'no counter row: the counts live on the chips');
   // the filters
   const only = v => renderTab('records', d, { project: 'demo', now: NOW, recView: { ...recView, ...v } });
