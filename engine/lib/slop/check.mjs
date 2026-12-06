@@ -13,7 +13,7 @@ import { globToRe } from '../dlvgit.mjs';
 import { runTool, PARSE, SCANNERS } from './tools.mjs';
 import { norm, lineAt, lineText, isReason, prefix } from './scan.mjs';
 import { packOf, PACKS, LINTERS, masked } from './lang/index.mjs';
-import { lint, ast, dup, exportsKind, refs, depLock, companion, hotpath } from './kinds.mjs';
+import { lint, ast, dup, exportsKind, refs, depLock, companion, hotpath, growth, GROWTH_MEASURES } from './kinds.mjs';
 import { model, SECRETS_RULE } from './voice.mjs';
 import { registerKind, loadRegister, registerFile } from './register.mjs';
 import { graphAt, cycles, ALL_KINDS, LOAD_KINDS } from '../codegraph.mjs';
@@ -27,13 +27,14 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const RULES_DIR = path.join(HERE, 'rules');
 export const LEVELS = ['BLOCK', 'WARN', 'TREND', 'LIST'];
 // RM-45 (audit REPORT sec. 6): the parameters a project may patch per kind (overrides.json), and the kinds a project rule
-// (P-*.json) may use; a rule's text (patterns, ast match data, its lint rules, the cited ids) is never a param. The engine-only kinds (diff-check, command, dup, exports, refs, register, companion, hotpath, waivers) are code over the whole tree, and
+// (P-*.json) may use; a rule's text (patterns, ast match data, its lint rules, the cited ids) is never a param. The engine-only kinds (diff-check, command, dup, exports, refs, register, companion, hotpath, growth, waivers) are code over the whole tree, and
 // `command` runs a program: a project file can switch and relevel them, never write one.
 export const KIND_PARAMS = {
   'diff-check': [], pattern: ['files', 'exclude', 'in', 'unless', 'shadow_langs'], lint: ['files', 'exclude', 'levels', 'shadow_rules'], shim: ['files', 'exclude'],
   ast: ['files', 'exclude', 'reason', 'shadow_langs', 'allow'], imports: ['roots', 'files', 'exclude', 'forbid', 'bare', 'manifests', 'vendor', 'shadow_langs'], command: [], junk: ['patterns', 'max_bytes', 'allow'],
   dup: ['roots', 'files', 'exclude', 'groups', 'min_chars', 'min_tokens', 'max_lines', 'shadow_langs'], exports: ['roots', 'files', 'exclude', 'search', 'tests', 'tests_level', 'entry', 'shadow_langs'], refs: ['files', 'exclude'],
   model: ['files', 'exclude'], suppress: ['files', 'exclude', 'reason'], register: ['files'], companion: ['files', 'exclude', 'min_shared', 'min_share', 'partners_exclude'], hotpath: ['files', 'exclude', 'depth'], waivers: [],
+  growth: ['files', 'exclude', 'threshold', 'grew'],   // RM-42 S3: the numbers, never `measure` (which number a rule is)
 };
 export const PROJECT_KINDS = ['pattern', 'junk', 'imports', 'ast', 'lint'];
 
@@ -54,6 +55,7 @@ function checkRule(r, f) {
   if (r.kind === 'ast' && !astData(r)) throw new Error(`${f}: an ast rule is ast-grep match data (tool ast-grep): see rules/README.md`);
   if (r.kind === 'model' && (typeof r.question !== 'string' || !r.question.trim() || (r.on || []).some(o => !['code', 'tests'].includes(o)))) throw new Error(`${f}: a model rule asks a question in plain words; on lists code and / or tests`);
   if (r.kind === 'hotpath' && !(strings(r.calls) && strings(r.handlers) && r.handlers.every(h => h.includes(':')) && Number.isInteger(r.depth) && r.depth >= 2)) throw new Error(`${f}: a hotpath rule names its calls (names) and handlers (file:name) and a depth of 2 or more`);
+  if (r.kind === 'growth' && !(GROWTH_MEASURES.includes(r.measure) && Number.isInteger(r.threshold) && r.threshold > 0 && (r.measure !== 'file' || (Number.isInteger(r.grew) && r.grew >= 0)))) throw new Error(`${f}: a growth rule measures ${GROWTH_MEASURES.join(' | ')} with a whole threshold over 0 (a file rule its grew too)`);
   if (!EXPLAIN.every(k => typeof r.explain?.[k] === 'string' && r.explain[k].trim())) throw new Error(`${f}: a rule explains itself (RM-27): explain.${EXPLAIN.join(' / explain.')} in plain words`);
   if (r.key && r.key !== 'match') throw new Error(`${f}: key is "match" or absent (the line)`);
   return r;
@@ -410,6 +412,7 @@ const DETECT = {
   register: registerKind,
   companion,
   hotpath,
+  growth,
   // K10 (roots + forbid: layers and cycles) and K20 (bare / manifests / vendor: the dependency lock), each part when its params are set
   imports: (rule, ctx) => {
     const touched = rule.roots && ctx.entries.some(e => rule.roots.some(r => (e.path || '').startsWith(r) || (e.old || '').startsWith(r)));
@@ -554,8 +557,9 @@ export function slopCheck({ repo, base, head = 'HEAD', rules = loadRules(), only
   return { base: B, head: H, hash: rulesHash(rules), at: new Date(now).toISOString(), findings, blocks: findings.filter(f => f.new && f.level === 'BLOCK' && !f.shadow), ran, files: entries.map(e => e.path) };
 }
 // SPEC 3.4: a rule that could not run is a finding of that rule, so holds, resumes, the doors and waivers treat it as any other: BLOCK,
-// except the model voice, which is advisory (WARN: "not read", never a hold)
-export const couldNotRun = (rule, why) => ({ rule: rule.id, level: rule.kind === 'model' ? 'WARN' : 'BLOCK', file: '*', line: 0, msg: `could not run: ${why}`,
+// except the model voice, which is advisory (WARN: "not read", never a hold), and a growth rule, which holds no more than it does (RM-42
+// S3: none holds while owner question Q-b-160 is open; a measure run the PR job cannot install is then a warning, not a stopped merge)
+export const couldNotRun = (rule, why) => ({ rule: rule.id, level: rule.kind === 'model' ? 'WARN' : rule.kind === 'growth' ? rule.level : 'BLOCK', file: '*', line: 0, msg: `could not run: ${why}`,
   snippet: 'could-not-run', fp: fingerprint(rule.id, '*', 'could-not-run'), new: true, unrun: true, ...(rule.shadow ? { shadow: true } : {}) });
 // key: match + allow { token (regex), listed_in (a file at head) }: a new token that follows the naming rule and is listed there passes (K21)
 const allowedToken = (rule, token, ctx) => !!rule.allow && new RegExp(rule.allow.token).test(token) && (ctx.text('head', rule.allow.listed_in) || '').includes(token);

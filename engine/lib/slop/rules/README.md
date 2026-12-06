@@ -53,6 +53,7 @@ level, a new `exclude` - the record refuses it from any other role. A change hol
 | `register` | `files` (the rule files beside the register's repo sources): K26, a new sentence no register row covers | no |
 | `companion` | `min_shared`, `min_share` (the rule's threshold, at or over the signals' own), `partners_exclude` (lock and generated files), `files`, `exclude`: a changed file whose usual partner in the code signals is not in the branch (K27) | no |
 | `hotpath` | `calls` (external process starts, matched by name in the changed files' code), `handlers` (`file:name` a definition, or `glob:METHOD` every METHOD entry of a route module's table, `'GET /api/x': fn`, its span read from the text), `reads` (whole-log reads, names or patterns), `depth`, `files`, `exclude`: a chain of calls, the code graph's `callers()`, from a handler to a start that the merge base did not have, through a line the branch adds; and a read newly written in a route entry or in a definition of its file that the entry names, depth 1 from the text (HP1, WARN; its explain names what it cannot see, and one more it does not walk: a start in a file the branch leaves unchanged that only an unchanged caller reaches) | no |
+| `growth` | `measure` (`function`, `file`, `branch`: which number; never a patch), `threshold`, `grew` (a file over the threshold that grows by more), `files`, `exclude`: a number the branch makes past its threshold, from the measure run (`fnmeasure.mjs`, below "Growth"): G1 a function born at, or climbing to, complexity 30; G2 a code file that crosses 1,500 lines or grows by more than 20 over them; G3 a branch past 600 net code lines (all WARN) | no |
 | `waivers` | none: an entry added to `slop-waivers.json` with no matching active waiver record (K28, below "Waivers on CI") | no |
 | `diff-check`, `command`, `dup`, `exports`, `refs` | engine-only: level, switch and listed parameters through `overrides.json` | no |
 
@@ -255,6 +256,24 @@ patch (`patch*`, `mock.method`) replaces a dependency of real code, so it is no 
 a hook or a shared variable is no finding either. A helper call that does not take the mock is silent too (a
 function of the file, a name imported from a `help` / `support` / `fixture` / `common` / `util` / `conftest` module, a test argument,
 a `fn` of the test's module or a `*test*` / `*util*` path).
+
+## Growth (G1, G2, G3)
+
+RM-42 S3: the shadow ratchet lines `norn slop check` printed (a function, file or excess "ratchet" line on 60 % of merges, stored nowhere,
+holding nothing) are three rules of kind `growth`, stored, counted, waivable and replayed like every other rule. Each is WARN: which
+of them may stop a merge is owner question Q-b-160, and a measure that could not run is a finding at the rule's own level, not a BLOCK.
+
+| Rule | Fires on | Threshold (`overrides.json` may change it) |
+|---|---|---|
+| G1 | a function this branch adds at complexity `threshold` or more, or takes there from under it; the message names its largest nested block. Complexity only, JavaScript only (the measure run is ESLint's size rules at zero, so G1 is a tool rule: `noToolRules` and `norn slop fixtures` treat it as one). A function moved from another file of the diff pairs with its old self (`pairDiff`) and is not new. | 30 |
+| G2 | a code file that crosses `threshold` non-blank lines, or grows by more than `grew` while over it | 1,500, grew 20 |
+| G3 | a branch whose net code lines (the size line's code number: tests, docs, config apart) pass `threshold`; one finding, file `*` | 600 |
+
+A function or file already over that grows a little is not a finding: the daily keeps the standing numbers per day (`series.json`
+`structure`, Slop > By age) and counts each landing's moves (new, crossed, grew, file). The size line is a plain line with no WARN word.
+G1's fingerprint is its file and function name (an unnamed one: its first line), not its numbers, so a waiver outlives an edit of the
+body; G2's is the file; G3's the branch. Their share of merges: `norn slop replay G1 --as G1,G2,G3 --last 50 --budget`; their new findings in
+30 days: `norn slop rules`.
 
 ## Machine rules
 
