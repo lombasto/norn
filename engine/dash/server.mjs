@@ -28,6 +28,7 @@ import { snap, newSnap, readText, readTextA, statS, statA, readdirA, prime, read
 import { loadFolder } from '../lib/folder.mjs';
 import { ledgerConfig } from '../lib/ledger.mjs';
 import { loopOf } from '../lib/sync.mjs';
+import { loopGitWork } from './syncwork.mjs';
 import { refusalsFile } from '../lib/scope.mjs';
 import { keep } from '../lib/slop/store.mjs';
 import { pauseState } from '../lib/pause.mjs';
@@ -477,10 +478,13 @@ export function createDashboard(o) {
   // children, so this event loop never blocks. Off without machine.json ledger.remote; the loop itself idles until a project is synced.
   // CI-47386958707: those children run through kid (none starts once closing) and close() awaits the loop's running step: a publish left
   // running wrote <root>/ledger.git under the caller's rmSync (ENOTEMPTY on Windows)
+  // Its ls-remote / for-each-ref run in the sync worker (syncwork.mjs op 'git'): on this thread their git starts and sync reads landed
+  // inside a warmed GET on CI (strip-speed census, run 47686043796)
   let syncL = null;
   // NORN-UI-SYNC: also after a set up / join applied from Settings (m = the machine.json it wrote): the loop starts at once
   const startSyncLoop = (m = machine) => { const cfg = machineFile ? ledgerConfig(m, { metaRoot: metaRootDir, machineFile }) : null;
-    if (cfg?.remote) { syncL = loopOf(cfg, { cli: args => kid(process.execPath, [META_CLI, ...args], { env: cliEnv, timeout: 120000 }).then(out => ({ code: 0, out, err: '' }), e => ({ code: 1, out: '', err: e.message })) }); syncL.start(); } };
+    if (cfg?.remote) { syncL = loopOf(cfg, { cli: args => kid(process.execPath, [META_CLI, ...args], { env: cliEnv, timeout: 120000 }).then(out => ({ code: 0, out, err: '' }), e => ({ code: 1, out: '', err: e.message })),
+      git: loopGitWork }); syncL.start(); } };
   startSyncLoop();
   const close = async () => { closing = true; const looped = syncL?.stop(); clearInterval(verT); clearInterval(storeTimer); clearInterval(refresher); clearInterval(parityTimer); const ended = hooks('close');
     while (inflight.size) await Promise.allSettled([...inflight]);   // a read that ends may start the next (a poll's roadmap rebuild): none past closing

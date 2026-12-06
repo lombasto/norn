@@ -570,21 +570,22 @@ const lastLine = r => (r.err || r.out || '').trim().split('\n').pop();
 /** a norn CLI child, async: -> { code, out, err } */
 export const norn = (args, { env = process.env } = {}) => new Promise(ok => execFile(process.execPath, [NORN, ...args], { env, windowsHide: true, timeout: 600000, maxBuffer: 32 << 20 },
   (e, out, err) => ok({ code: e ? (Number.isInteger(e.code) ? e.code : 1) : 0, out: String(out || ''), err: String(err || '') })));
-// bounded (jobguard): the sync loop's ls-remote never leaves a git.exe behind (git-perf S1)
-const gitA = async (cfg, args) => {
+// bounded (jobguard): the sync loop's ls-remote never leaves a git.exe behind (git-perf S1). The dashboard runs it in its sync worker
+// (syncwork.mjs op 'git'): the GIT_DIR test, the run helper's first source hash and the git start stay off the event loop that answers GETs
+export const loopGit = async (cfg, args) => {
   const r = await boundedAsync('git', args, { env: { ...process.env, ...(fs.existsSync(cfg.dir) ? { GIT_DIR: cfg.dir } : {}) }, timeout: 60000, maxBuffer: 16 << 20 });
   if (r.status !== 0) throw new Error(`git ${args[0]}: ${String(r.stderr || r.error?.message || `exit ${r.status}`).trim().split('\n').pop()}`);
   return String(r.stdout);
 };
 
-/** the real loop of a ledger config: the dashboard passes its CLI runner (cli), `norn sync watch` the default one and ref-ed timers (they keep
+/** the real loop of a ledger config: the dashboard passes its CLI runner (cli) and its worker's git (git), `norn sync watch` the default one and ref-ed timers (they keep
  * its process alive); log defaults to sync.log, appended async; stop() settles once the running step and its last log line are done */
-export function loopOf(cfg, { cli = norn, log = logAsync(cfg), transport, timers } = {}) {
+export function loopOf(cfg, { cli = norn, git = loopGit, log = logAsync(cfg), transport, timers } = {}) {
   const mf = ['--machine', cfg.machine_file], d = doorbellOf(cfg);
   const loop = syncLoop({
     home: () => { try { return homeIdOf(cfg); } catch (e) { log(`sync loop: ${e.message}`); return null; } },
-    lsRemote: async () => parseHeads(await gitA(cfg, ['ls-remote', cfg.remote, ...HEADS])),
-    known: async () => { try { return asRemote(parseHeads(await gitA(cfg, ['for-each-ref', '--format=%(objectname) %(refname)', 'refs/sync/home/', SYNC_CLAIMS]))); } catch { return {}; } },
+    lsRemote: async () => parseHeads(await git(cfg, ['ls-remote', cfg.remote, ...HEADS])),
+    known: async () => { try { return asRemote(parseHeads(await git(cfg, ['for-each-ref', '--format=%(objectname) %(refname)', 'refs/sync/home/', SYNC_CLAIMS]))); } catch { return {}; /* no ledger repo yet (or its git failed): nothing known, so every remote head counts as moved and a pass fetches */ } },
     publish: async () => { if (!publishDue(cfg)) return; const r = await cli(['sync', 'publish', ...mf]); log(`sync loop: publish: ${lastLine(r)}`); },
     pass: async why => { const r = await cli(['sync', 'fetch', ...mf]); log(`sync loop: pass (${why}): ${lastLine(r)}`); return r.code === 0; },
     doorbell: d ? { open: signal => doorbellStream(d, { signal, ...(transport ? { transport } : {}) }) } : null, log, ...(timers ? { timers } : {}) });

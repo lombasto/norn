@@ -122,20 +122,33 @@ export function renderStatus(s, ctx = {}) {
 }
 
 // ---- keyed refetch (SPEC 4.1 item 2, concepts/AUDIT.md A-02): the state stream's events as keys - 'strip' (the status strip), a
-// records file name (records, runs, deliverables ...), 'derived' (a watched non-record file or server cache), 'state' (the
-// pause / quiet / tick flags), 'all' (a reset or a reconnect: anything may have changed). A page refetches only for its own keys.
-// Lanes and Runs: 'mail' too - a mail to a lane is an item of its running run's checklist (progress.mjs runProgress) (CI-47466891083)
+// records file name (records, runs, deliverables ...), a part of the `derived` event (a watched non-record file or server cache:
+// PARTS), 'state' (the pause / quiet / tick flags), 'all' (a reset or a reconnect: anything may have changed). A page refetches only
+// for its own keys. Lanes and Runs: 'mail' too - a mail to a lane is an item of its running run's checklist (progress.mjs runProgress)
+// (CI-47466891083). dash-speed S11a (RM-b-82, DEC-b-387): `derived` names its parts - a quiet Lanes page refetched 12 of 16 tabs at the
+// 15 s cap of one coarse event. A page key is a file or a part: roadmap is both (the tree's hash, roadmap.jsonl: the roadmap changed),
+// guard both (the Guard's logs, guard.jsonl's alarms: the pages listing every part show either); the strip tells them apart.
+/** the stream's `derived` parts (routes/stream.mjs sig + each module's sig hook, urgent's ins) */
+export const PARTS = ['ledger', 'reading', 'live', 'branches', 'docs', 'dlv', 'plan', 'roadmap', 'account', 'guard', 'ins'];
+// a tab whose reads are not traced part by part lists every part
 export const PAGE_KEYS = {
-  lanes: ['records', 'runs', 'deliverables', 'derived', 'mail'], runs: ['runs', 'records', 'derived', 'mail'], inbox: ['records', 'runs', 'deliverables', 'derived', 'state'],
-  controller: ['records', 'runs', 'state'], spend: ['records', 'runs', 'derived'], slop: ['derived'], tests: ['runs', 'derived'], code: ['derived'], context: ['derived'],
-  records: ['records'], ledger: ['derived'], docs: ['derived'], dwarves: ['runs', 'records', 'deliverables'], roadmap: ['records', 'runs', 'deliverables'],
-  settings: ['derived', 'state'], adopt: ['records', 'derived'],
+  lanes: ['records', 'runs', 'deliverables', 'mail', 'dlv', 'plan', 'branches', 'roadmap'],   // /api/lanes (worldOf: deliverables from git, the plan, the branch scan, the tree), /api/plan, /api/branches
+  runs: ['runs', 'records', 'mail', ...PARTS], inbox: ['records', 'runs', 'deliverables', 'state', ...PARTS],
+  controller: ['records', 'runs', 'state'], spend: ['records', 'runs', ...PARTS], slop: PARTS, tests: ['runs', ...PARTS], code: PARTS, context: PARTS,
+  records: ['records'], ledger: ['ledger'], docs: ['docs', 'ins'],   // /api/docs: the project's docs and the instruction scan's rows
+  dwarves: ['runs', 'records', 'deliverables'], roadmap: ['records', 'runs', 'deliverables'], settings: ['state', ...PARTS], adopt: ['records', ...PARTS],
 };
+// what /api/strip reads (routes/shell.mjs statusStrip): the fold (records, runs), the lane counts (worldOf: deliverables, the deliverables
+// from git, the plan, the branch scan, the tree), the setup gaps (roadmap), the needs-you rows (adopt), the usage reading and live usage,
+// the slop meter (the guard part) - never mail, collide, guard / waiver / instruction records, the ledger, the docs, the account usage
+export const STRIP_FILES = ['records', 'runs', 'deliverables', 'adopt', 'roadmap'], STRIP_PARTS = ['reading', 'live', 'branches', 'dlv', 'plan', 'roadmap', 'guard'];
+const withStrip = (keys, read) => (keys.some(k => read.includes(k)) ? ['strip', ...keys] : keys);
 /** a stream event -> its keys */
 export function keysOf(ev, data = {}) {
   if (ev === 'pulse') return ['strip'];
-  if (ev === 'rec') return ['strip', String(data.file ?? '').replace(/\.jsonl$/, '')];
-  if (ev === 'derived' || ev === 'state') return ['strip', ev];
+  if (ev === 'rec') return withStrip([String(data.file ?? '').replace(/\.jsonl$/, '')], STRIP_FILES);
+  if (ev === 'derived') return withStrip((data.parts ?? []).map(String), STRIP_PARTS);   // one key per part
+  if (ev === 'state') return ['strip', 'state'];
   return ['all'];   // reset, hello (a reconnect may have missed events)
 }
 /** what a render with these reasons refetches on page tab. Reasons outside the keys (the scheduler's 'again' / 'visible', a chat

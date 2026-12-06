@@ -82,8 +82,9 @@ let jgExe, rsOf = () => null;
 export function useRunHelper(of) { rsOf = of; }
 /** the `run` helper of a bounded child: norn-jobguard when its content-named file exists (built: setup, run start, Done check),
  * else the C# helper - compiled when missing, or (compile false: never block the event loop) only if already cached - else '' */
-export function runExe({ platform = process.platform, rs = rsOf(), compile = true } = {}) {
+export function runExe({ platform = process.platform, rs, compile = true } = {}) {
   if (platform !== 'win32') return '';
+  if (rs === undefined) rs = rsOf();   // only here: naming the binary hashes its sources (sync reads), never needed off Windows
   if (rs && fs.existsSync(rs)) return rs;
   return compile ? (jgExe ??= jobguardExe() || '') : (jgExe || jobguardCached() || '');
 }
