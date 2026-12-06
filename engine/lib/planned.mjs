@@ -41,3 +41,13 @@ export function plannedRows(items, { lanes = [], here = null } = {}) {
   const first = rows.findIndex(r => r.startable);
   return rows.map(({ at, ...r }, n) => ({ ...r, place: n + 1, next: n === first }));
 }
+
+// lanes-planned S6 (PLAN 5.3 step 2, Q-b-144 -> DEC-b-345 bind): the order binds at the launcher's --item door. Three places start
+// freely, not one: two check-ins at once, or a first row waiting on something found an hour ago, must not each need a why
+export const START_FREE = 3;
+/** the rows (plannedRows) + an item -> null when it is among the first START_FREE startable rows or has no row (queued, running, no
+ *  work left: not in the order) | { place, first: the ids of those rows } (a waiting row is past them: it is not startable) */
+export function pastStart(rows, id) {
+  const r = rows.find(x => x.item === id), first = rows.filter(x => x.startable).slice(0, START_FREE).map(x => x.item);
+  return !r || first.includes(id) ? null : { place: r.place, first };
+}

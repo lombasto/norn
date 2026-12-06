@@ -82,3 +82,35 @@ test('norn run --item: an item with no lane linked warns and records a why; a la
   assert.doesNotMatch(o.err, /warning/, 'an earlier run of lane w is linked: quiet');
   assert.equal(lastLink(d.state, d.bare).data.why, undefined);
 });
+
+// lanes-planned S6 (PLAN 5.3 step 2 and sec 6 S6, DEC-b-345): the start order binds at this door - an item's first run past the first
+// three startable rows of plannedRows (`norn road next`) is refused, naming the three and --why; with --why it starts and the link keeps
+// the why; an item that already has a run, a run with no --item, and an item among the three are never asked; --queue is asked the same
+const orderBox = () => {
+  const d = sandbox(), th = Object.values(loadRoadmap(d.state).items).find(i => i.kind === 'theme').id;
+  const mk = (title, horizon) => item(d.state, 'create', { title, kind: 'item', parent: th, ...(horizon ? { horizon } : {}) }).id;
+  return { ...d, a: mk('A', 'now'), b: mk('B', 'now'), c: mk('C', 'next'), e: mk('E', 'later') };   // order: A, B, C, look, bare, E
+};
+
+test('norn run --item: a first run past place 3 of the start order is refused naming the three and --why; with --why it starts and the link keeps the why', () => {
+  const d = orderBox(), before = runs(d.state);
+  let o = d.run('e', d.e);
+  assert.equal(o.code, 2, o.out + o.err);
+  assert.match(o.err, new RegExp(`${d.e} is place 6 in the start order.*the first three: ${d.a}, ${d.b}, ${d.c}.*norn road next.*--why`));
+  assert.equal(runs(d.state), before, 'a refused first run records no run');
+  o = d.run('e', d.e, '--why', 'the owner asked for E today');
+  assert.equal(o.code, 0, o.err);
+  const id = /QUEUED (RUN-\d+)/.exec(o.out)[1];
+  assert.deepEqual(lastLink(d.state, d.e).data, { links: ['run:' + id], why: 'the owner asked for E today' });
+  o = d.run('e', d.e);
+  assert.equal(o.code, 0, 'the item has a run: never asked again\n' + o.err);
+});
+
+test('norn run --item: the first three are never asked; a run with no --item is never asked; --queue is asked the same', () => {
+  const d = orderBox();
+  for (const [lane, id] of [['a', d.a], ['c', d.c]]) { const o = d.run(lane, id); assert.equal(o.code, 0, o.err); assert.doesNotMatch(o.err, /start order/); }
+  let o = d.run('e', d.e, '--queue');
+  assert.equal(o.code, 2, o.out + o.err); assert.match(o.err, /start order.*--why/);
+  o = meta(['run', '--executor', 'fake', '--lane', 'z', '--brief', path.join(d.state, '..', '..', 'brief.md'), '--worktree', path.join(d.state, '..', '..', 'wt'), '--locks', path.join(d.state, '..', 'locks'), '--queue', '--state', d.state]);
+  assert.equal(o.code, 0, 'no --item: never asked\n' + o.err);
+});
