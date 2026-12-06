@@ -60,12 +60,13 @@ export default cx => {
   }
   const aged = (x, now) => { if (!x.row.weight) return x.row; const age = ageOf(x.row.created, now); return { ...x.row, weight: { ...x.row.weight, age_days: age, stood_days: x.stood ?? age } }; };
   // the page's view as the query names it (pages/ledger.mjs recordsLoad): kind / group = comma lists (absent: all), age = 7 | 30 | old (under 7 d,
-  // 7-30 d, over 30 d; a record with no age passes every one), lane, sort = new | cited, page; state = one exact state (the CLI-shaped filter)
+  // 7-30 d, over 30 d; a record with no age passes every one), lane, sort = new | cited, page and size (rows a table, at most PAGE: the page asks
+// its sub-view cap); state = one exact state (the CLI-shaped filter)
   const GROUPS = ['force', 'ended'], AGES = ['7', '30', 'old'], PAGE = 100;
   const ageIn = (d, a) => (!a || d === null ? true : a === '7' ? d < 7 : a === '30' ? d >= 7 && d <= 30 : d > 30);
   function viewOf(url) {
     const q = k => url.searchParams.get(k), list = (k, all) => (q(k) === null ? all : q(k).split(',').filter(x => all.includes(x)));
-    return { kinds: list('kind', KINDS), groups: list('group', GROUPS), state: q('state'), age: AGES.includes(q('age')) ? q('age') : '', lane: q('lane') ?? '', sort: q('sort') === 'cited' ? 'cited' : 'new', page: Math.max(0, Math.floor(Number(q('page')) || 0)) };
+    return { kinds: list('kind', KINDS), groups: list('group', GROUPS), state: q('state'), age: AGES.includes(q('age')) ? q('age') : '', lane: q('lane') ?? '', sort: q('sort') === 'cited' ? 'cited' : 'new', page: Math.max(0, Math.floor(Number(q('page')) || 0)), size: Math.min(PAGE, Math.max(1, Math.floor(Number(q('size')) || PAGE))) };
   }
   // records-speed S1: one page of the view (PAGE rows of each table: 1,536 rows of all homes were 478 KB live) and every count the page
   // shows over all rows - a chip's count passes every filter but its own (kind, group, lane), a table's passes them all
@@ -80,8 +81,8 @@ export default cx => {
       if (x.lane) n.lane[x.lane] = (n.lane[x.lane] ?? 0) + (k && g && a ? 1 : 0);
       if (k && g && a && l) { n.shown[kind]++; shown[kind].push(x); }
     }
-    const page = xs => (v.sort === 'cited' ? [...xs].sort((a, b) => b.cited - a.cited) : xs).slice(v.page * PAGE, (v.page + 1) * PAGE).map(x => aged(x, now));
-    return { project: p.name, page: v.page, size: PAGE, counts: n, directives: page(shown.directive), decisions: page(shown.decision) };
+    const page = xs => (v.sort === 'cited' ? [...xs].sort((a, b) => b.cited - a.cited) : xs).slice(v.page * v.size, (v.page + 1) * v.size).map(x => aged(x, now));
+    return { project: p.name, page: v.page, size: v.size, counts: n, directives: page(shown.directive), decisions: page(shown.decision) };
   }
   // the drawer's record: the whole of one directive or decision and its weight in full (who cites it, conflicts, violations)
   async function record(p, url) {

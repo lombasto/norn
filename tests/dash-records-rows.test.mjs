@@ -86,7 +86,7 @@ test('every count, filter and weight cell of the Records page is the same as fro
     for (const kinds of [['directive', 'decision'], ['directive'], ['decision']]) for (const states of [['force', 'ended'], ['force'], ['ended']])
       for (const [age] of REC_AGES) for (const lane of ['', ...lanes]) views.push({ ...recView, kinds: new Set(kinds), states: new Set(states), age, lane });
     for (const v of views) {
-      const dv = await recordsLoad('project=kestrel', async u => (await f.get(u)).data, v), html = renderTab('records', dv, { project: 'kestrel', now: Date.now(), recView: v }), tag = JSON.stringify({ ...v, kinds: [...v.kinds], states: [...v.states] });
+      const dv = await recordsLoad('project=kestrel', async u => (await f.get(u)).data, { view: v }), html = renderTab('records', dv, { project: 'kestrel', now: Date.now(), recView: v }), tag = JSON.stringify({ ...v, kinds: [...v.kinds], states: [...v.states] });
       const pass = (r, skip) => (skip === 'kind' || v.kinds.has(r.kind)) && (skip === 'state' || v.states.has(IN_FORCE.includes(r.state) ? 'force' : 'ended'))
         && (skip === 'age' || r.weight.age_days === null || AGE[v.age](r.weight.age_days)) && (skip === 'lane' || !v.lane || r.data.lane === v.lane);
       const n = (skip, g) => full.filter(r => pass(r, skip) && g(r)).length;

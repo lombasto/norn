@@ -6,6 +6,7 @@
 import { renderProse, idChip, proseLine, pageProse } from '../prose.mjs';
 import { parseLedger, recordMarkdown, LEDGER_KINDS } from '../ledger.mjs';
 import { esc, int, plural, chip, homeChip, pendingChips, fmtTime, filterChips } from '../cells.mjs';
+import { SUB_CAP } from '../subviews.mjs';
 
 // RM-26: the mark "below floor" - a decision a check-in recorded while its run's model / effort was below the check-in floor
 // (records.mjs made_under.below_floor); a record without made_under is unmarked
@@ -15,17 +16,17 @@ export const decMark = r => (r.data?.made_under?.below_floor ? ` <span class="ch
 export const REC_KINDS = [['directive', 'Directives'], ['decision', 'Decisions']];
 export const REC_STATES = [['force', 'In force'], ['ended', 'Ended']];
 export const REC_AGES = [['', 'any age'], ['7', 'under 7 d'], ['30', '7-30 d'], ['old', 'over 30 d']];
-export const recView = { kinds: new Set(['directive', 'decision']), states: new Set(['force', 'ended']), age: '', lane: '', sort: 'new', pages: 1 };
+export const recView = { kinds: new Set(['directive', 'decision']), states: new Set(['force', 'ended']), age: '', lane: '', sort: 'new' };
 export const ledgerView = { kinds: new Set(LEDGER_KINDS) };
 
 const IN_FORCE = ['active', 'in-force'];
 const laneOf = r => r.data?.lane ?? null;
-/** records-speed S1: the Records page's data - the view's first v.pages pages (routes/records.mjs filters, orders and counts over all rows:
- *  1,536 rows were 478 KB live), the rows of each page after the last; each page its own URL, so a "Show older" refetches only the new one */
-export async function recordsLoad(q, get, v = recView) {
-  const u = `/api/records?${q}&kind=${[...v.kinds].join(',')}&group=${[...v.states].join(',')}&age=${v.age}&lane=${encodeURIComponent(v.lane)}&sort=${v.sort}`;
-  const ps = await Promise.all(Array.from({ length: v.pages || 1 }, (_, i) => get(`${u}&page=${i}`)));
-  return { ...ps[0], directives: ps.flatMap(p => p.directives), decisions: ps.flatMap(p => p.decisions) };
+/** records-speed S1: the Records page's data - the view's first limit rows a table (routes/records.mjs filters, orders and counts over all
+ *  rows: 1,536 rows were 478 KB live) in pages of SUB_CAP, each page its own URL, so "Show older" (sub-more: limit + SUB_CAP) fetches only the new one */
+export async function recordsLoad(q, get, { limit = SUB_CAP, view: v = recView } = {}) {
+  const u = `/api/records?${q}&kind=${[...v.kinds].join(',')}&group=${[...v.states].join(',')}&age=${v.age}&lane=${encodeURIComponent(v.lane)}&sort=${v.sort}&size=${SUB_CAP}`, n = Math.ceil(limit / SUB_CAP);
+  const ps = await Promise.all(Array.from({ length: n }, (_, i) => get(`${u}&page=${i}`)));
+  return { ...ps[0], limit: n * SUB_CAP, directives: ps.flatMap(p => p.directives), decisions: ps.flatMap(p => p.decisions) };
 }
 // readable-text S7: the page's keys (ctx.prose, GET /api/prose), as every page - /api/records and /api/ledger carry none
 const proseCx = (d, ctx, key) => ({ ...pageProse(ctx, d.project ?? ctx.project), ...(key ? { clamp: true, key } : {}) });
@@ -55,7 +56,7 @@ function table(kind, rs, d, ctx) {
   const label = REC_KINDS.find(k => k[0] === kind)[1], total = d.counts.shown[kind], more = Math.min(d.size, total - rs.length);
   return `<div class="tablecard" id="rec-${kind}s"><h3>${label} <b>${int(total)}</b></h3><table class="rectab" data-rows="records"><thead><tr><th>id</th><th>state</th><th>text</th><th>weight</th><th>when · by</th><th></th></tr></thead>
     <tbody>${rs.map(r => row(r, d, ctx)).join('') || `<tr><td colspan="6" class="mute">no ${label.toLowerCase()} under these filters</td></tr>`}</tbody></table>
-    ${more > 0 ? `<div style="padding:10px 14px"><button class="ghost" data-act="rec-more">Show older (${int(more)} more of ${int(total - rs.length)})</button></div>` : ''}</div>`;
+    ${more > 0 ? `<div style="padding:10px 14px"><button class="ghost" data-act="sub-more">Show older (${int(more)} more of ${int(total - rs.length)})</button></div>` : ''}</div>`;
 }
 const HELP = `<details class="lhelp"><summary aria-label="About the records">?</summary><div class="small">Only <b>active</b> directives and <b>in-force</b> decisions bind the check-in.
   <b>Weight</b>: <b>cited</b> counts the other records, runs, run notes and ledger lines that name the record; <b>conflicts</b> are possible duplicate directives and owner overrules;

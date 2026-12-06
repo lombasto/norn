@@ -41,14 +41,11 @@ async function fx() {
 const IN_FORCE = ['active', 'in-force'], group = r => (IN_FORCE.includes(r.state) ? 'force' : 'ended');
 const AGE = { '': () => true, 7: d => d < 7, 30: d => d >= 7 && d <= 30, old: d => d > 30 };
 const get = f => async u => { const x = await f.get(u); assert.equal(x.status, 200, `${u}: ${JSON.stringify(x.data).slice(0, 300)}`); return x.data; };
-/** every row of a view: pages until a table is whole */
-async function allOf(f, v) {
-  const out = { directive: [], decision: [] };
-  for (let page = 0; ; page++) {
-    const d = await recordsLoad('project=kestrel', get(f), { ...v, pages: page + 1 });
-    out.directive = d.directives; out.decision = d.decisions;
-    if (d.directives.length >= d.counts.shown.directive && d.decisions.length >= d.counts.shown.decision) return { ...out, d };
-  }
+/** every row of a view: as many pages as the page would fetch after enough "Show older" (2,000 rows a table) */
+async function allOf(f, view) {
+  const d = await recordsLoad('project=kestrel', get(f), { limit: 2000, view });
+  assert.deepEqual([d.directives.length, d.decisions.length], [d.counts.shown.directive, d.counts.shown.decision], 'the pages hold the whole tables');
+  return { directive: d.directives, decision: d.decisions, d };
 }
 
 test('GET /api/records on the live shape: one page inside its KB and row bytes, no process start, no sync log read, warm well inside its time', { timeout: 300000 }, async () => {
@@ -62,7 +59,7 @@ test('GET /api/records on the live shape: one page inside its KB and row bytes, 
     assert.deepEqual([d.directives.length, d.decisions.length], [d.size, d.size], 'the newest page of each table');
     assert.ok(d.counts.shown.decision > 1000 && d.counts.shown.directive > 100, JSON.stringify(d.counts.shown));
     const h = renderTab('records', d, { now: NOW, project: 'kestrel', recView });
-    assert.equal((h.match(/data-act="rec-more"/g) ?? []).length, 2, 'a "Show older" under each table');
+    assert.equal((h.match(/data-act="sub-more"/g) ?? []).length, 2, 'a "Show older" under each table');
     for (let i = 0; i < 7; i++) { const t = performance.now(); await (await fetch(f.url + U)).arrayBuffer(); ms.push(performance.now() - t); }
     const sp = (await f.get('/api/speed')).data, c = sp.census?.['/api/records'] ?? {};   // a route with nothing to name has no census row
     assert.ok(sp.census, 'the speed watch counts the answers');
@@ -89,12 +86,14 @@ test('every count and filter of the Records page is the same as over all the row
       for (const [age] of REC_AGES) for (const lane of ['', 'lane-1', 'lane-200']) views.push({ ...recView, kinds: new Set(kinds), states: new Set(states), age, lane });
     views.push({ ...recView, sort: 'cited' }, { ...recView, sort: 'cited', lane: 'lane-7', states: new Set(['force']) });
     for (const v of views) {
-      const { directive, decision, d } = await allOf(f, v), tag = JSON.stringify({ ...v, kinds: [...v.kinds], states: [...v.states] });
+      // the first page as the page loads it (the counts, its rows); every page of the view for the two orders and one filtered view
+      const all = v.sort === 'cited' || v === views[0], d = all ? (await allOf(f, v)).d : await recordsLoad('project=kestrel', get(f), { view: v }), tag = JSON.stringify({ ...v, kinds: [...v.kinds], states: [...v.states] });
+      const cut = rs => (all ? rs : rs.slice(0, d.size));
       const pass = (r, skip) => (skip === 'kind' || v.kinds.has(r.kind)) && (skip === 'state' || v.states.has(group(r))) && (skip === 'age' || AGE[v.age](r.weight.age_days)) && (skip === 'lane' || !v.lane || r.data.lane === v.lane);
       const n = (skip, g) => full.filter(r => pass(r, skip) && g(r)).length, N = (skip, g) => n(skip, g).toLocaleString('en-US');   // N: as the page prints it (1,423)
       const order = rs => (v.sort === 'cited' ? [...rs].sort((a, b) => (b.weight?.cited ?? 0) - (a.weight?.cited ?? 0)) : rs);
-      assert.deepEqual([directive.map(r => r.id), decision.map(r => r.id)], [order(whole.directive.filter(r => pass(r))).map(r => r.id), order(whole.decision.filter(r => pass(r))).map(r => r.id)], `${tag}: the rows over the pages`);
-      const html = renderTab('records', { ...d, directives: directive.slice(0, d.size), decisions: decision.slice(0, d.size) }, { project: 'kestrel', now: NOW, recView: v });
+      assert.deepEqual([d.directives.map(r => r.id), d.decisions.map(r => r.id)], [cut(order(whole.directive.filter(r => pass(r)))).map(r => r.id), cut(order(whole.decision.filter(r => pass(r)))).map(r => r.id)], `${tag}: the rows`);
+      const html = renderTab('records', { ...d, directives: d.directives.slice(0, d.size), decisions: d.decisions.slice(0, d.size) }, { project: 'kestrel', now: NOW, recView: v });
       for (const [k, t] of REC_KINDS) assert.match(html, new RegExp(`data-show="${k}"[^>]*>${t}[^<]*<[^>]*>${N('kind', r => r.kind === k)}<`), `${tag}: the ${t} count`);
       for (const [k, t] of REC_STATES) assert.match(html, new RegExp(`data-show="${k}"[^>]*>${t}[^<]*<[^>]*>${N('state', r => group(r) === k)}<`), `${tag}: the ${t} count`);
       for (const l of ['lane-1', 'lane-200', 'lane-299']) assert.match(html, new RegExp(`data-show="${l}"[^>]*>${l}[^<]*<[^>]*>${N('lane', r => r.data.lane === l)}<`), `${tag}: the lane ${l} count`);
@@ -102,7 +101,7 @@ test('every count and filter of the Records page is the same as over all the row
       for (const [k, t] of REC_KINDS) if (v.kinds.has(k)) {   // the table's part of the page: its count, and "Show older" only with more rows than a page
         const seg = html.split(`id="rec-${k}s"`)[1].split('class="tablecard"')[0], total = n(null, r => r.kind === k);
         assert.match(seg, new RegExp(`^><h3>${t} <b>${total.toLocaleString('en-US')}</b>`), `${tag}: the ${t} table's count`);
-        assert.equal(/data-act="rec-more"/.test(seg), total > d.size, `${tag}: ${t} "Show older" only with more`);
+        assert.equal(/data-act="sub-more"/.test(seg), total > d.size, `${tag}: ${t} "Show older" only with more`);
       }
     }
   } finally { await f.done(); }
