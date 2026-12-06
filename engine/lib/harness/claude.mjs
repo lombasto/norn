@@ -277,7 +277,7 @@ export const finalText = raw => { try { const j = JSON.parse(raw); return j && t
 const mcpInstall = ({ name, scope, setup, command: cmd, args }) => [['claude', 'mcp', 'add', '--scope', scope || (setup ? 'user' : 'local'), name, '--', cmd, ...args]];
 
 export default {
-  family: 'claude', vendor: 'Anthropic', finalExt: '.json', needsSessionId: true, hasCtxMarks: true,
+  family: 'claude', vendor: 'Anthropic', finalExt: '.json', needsSessionId: true, hasCtxMarks: true, appendsSystem: true,   // appendsSystem: --append-system-prompt carries o.headless (a dwarf's memory rides it: lessons.mjs withMemory)
   caps, instructions, mailHook: true, command, profileArgs, profileSettings, probe, models, parseModels, parse, finalText, endData, feed, chatCommand, chatEvents, mcpInstall,
   detect: machine => detectExe(machine?.claude?.exe),
   headless: HEADLESS_CORE + HEADLESS_HOOK_MAIL + ' Tools: Claude Code tools; Bash is Git Bash (POSIX). Never end a turn waiting for a background job (it dies with you).',

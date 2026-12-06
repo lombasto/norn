@@ -1,5 +1,6 @@
 // Crew (DWARVES.md 1.3, 1.5, 1.6): the machine-wide named workers ("dwarves") that take the worker runs, one run at a time. The store
-// is <state_root>/crew/crew.jsonl: append-only dwarf events (hire, rename, look, pin, unpin, retire, recall; each with by + at), folded by
+// is <state_root>/crew/crew.jsonl: append-only dwarf events (hire, rename, look, pin, unpin, retire, recall, and the memory's lesson,
+// memory-reset, memory-restore: lessons.mjs; each with by + at), folded by
 // records.mjs fold under the store's own lock. A node's state root is its own, so a federated node serves its runs from its own crew.
 // Assignment happens at the start of a worker run (runs.mjs), under this lock, so two launches never take one dwarf. A dwarf's name is
 // generated (drawName: a given name + a surname, seeded by the home and a counter), unique among every dwarf this machine knows (its
@@ -9,8 +10,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { fold, readEvents, readEventsAsync, parseEvents, withLock, withLockAsync, isoSec, homeOf, copyFile, crewFile } from './records.mjs';
+import { fold, readEvents, readEventsAsync, parseEvents, withLock, withLockAsync, isoSec, homeOf, copyFile, crewFile, loadState } from './records.mjs';
 import { wrote } from './livestate.mjs';
+import { dwarfMemory, lessonRefusal, lessonPlan, resetPlan, restorePlan, forkCopies, memoryReverse, lessonAdd, lessonRef, whereOf, WHERE_SCOPES } from './lessons.mjs';
 
 export class CrewError extends Error {
   constructor(message, code = 2) { super(message); this.code = code; }
@@ -127,6 +129,9 @@ export const CREW_KINDS = { dwarf: { events: {
   retire: { from: ['active'], to: 'retired' },
   recall: { from: ['retired'], to: 'active' },
   look: { from: ['active', 'retired'], to: null },
+  lesson: { from: ['active', 'retired'], to: null },   // S5: the memory (lessons.mjs); a retired dwarf's stays, ruled and restorable
+  'memory-reset': { from: ['active', 'retired'], to: null },
+  'memory-restore': { from: ['active', 'retired'], to: null },
 } } };
 export const CREW_EVENTS = Object.keys(CREW_KINDS.dwarf.events);
 
@@ -142,8 +147,9 @@ export function readCrew(state) {
   }
 }
 
-/** events -> { dwarves: { id: { id, name, named, state, hired, order, pins, look, prev_look, retired?, why? } } } (pure; named: a hire / rename gave the name, else it is
- * the id; look / prev_look: the newest `look` event's { roll, config } and the one before it, Back's target; null before the first) */
+/** events -> { dwarves: { id: { id, name, named, state, hired, order, pins, look, prev_look, of, memory, retired?, why? } } } (pure; named: a hire / rename gave the
+ * name, else it is the id; look / prev_look: the newest `look` event's { roll, config } and the one before it, Back's target; null before the first;
+ * of: the dwarf a Fork made this one an apprentice of; memory: lessons.mjs dwarfMemory) */
 export function crewState(events) {
   const { items } = fold(events.map(e => ({ ...e, ts: e.at })), CREW_KINDS);
   const dwarves = {};
@@ -158,6 +164,7 @@ export function crewState(events) {
       if (h.ev === 'look') { prev = look; look = { roll: h.data.roll, config: h.data.config }; }
     }
     dwarves[it.id] = { id: it.id, name: name ?? it.id, named: !!name, state: it.state, hired: it.created, order: it.history[0].seq, pins, look, prev_look: prev,
+      of: it.history[0].data?.of ?? null, memory: dwarfMemory(it.history),
       ...(retired ? { retired: retired.at, retired_seq: retired.seq, why } : {}) };
   }
   return { dwarves };
@@ -205,6 +212,10 @@ export function homeSeed(state) {
   return os.hostname();
 }
 
+// a new dwarf's name: the n of the seed counts the names given so far; taken: every own dwarf's name and id + the other homes' (others)
+const freshName = (state, events, st, others, home) => drawName({ home: home ?? homeSeed(state), n: events.filter(e => e.ev === 'hire' || e.ev === 'rename').length + 1,
+  taken: new Set([...others, ...Object.values(st.dwarves).flatMap(d => takenKeys(d.id, d.name))]) });
+
 // ---------- the store's writes: one lock, the checked events appended (the caller's work may run inside the lock: withCrew) ----------
 const LANE_RE = /^[^/\s]+\/[A-Za-z0-9][A-Za-z0-9_.-]*$/;
 function checkEvent(st, { ev, id, data }) {
@@ -226,6 +237,8 @@ function checkEvent(st, { ev, id, data }) {
   }
   if (ev === 'retire' && !String(data.why || '').trim()) throw new CrewError('retire needs --why');
   if (ev === 'look') checkLook(data);
+  const mem = ev === 'lesson' || ev.startsWith('memory-') ? lessonRefusal(d, ev, data) : null;
+  if (mem) throw new CrewError(mem);
 }
 /**
  * Run fn({ state, hire(by), check(ev, id, data), act(ev, id, by, data) }) under the crew lock (check: act's refusal, nothing written); its
@@ -249,20 +262,17 @@ export function withCrew(state, fn, { now = () => new Date(), home, seen } = {})
       events.push(env); st = crewState(events);
       return env;
     };
-    // the n of the seed counts the names given so far; taken: every own dwarf's name and id + the other homes' (read once, on the first draw)
-    let others = null;
-    const draw = () => {
-      others ??= seen ?? seenNames(state);
-      const taken = new Set([...others, ...Object.values(st.dwarves).flatMap(d => takenKeys(d.id, d.name))]);
-      return drawName({ home: home ?? homeSeed(state), n: events.filter(e => e.ev === 'hire' || e.ev === 'rename').length + 1, taken });
-    };
+    let others = null;   // the other homes' names, read once, on the first draw
+    const draw = () => freshName(state, events, st, others ??= seen ?? seenNames(state), home);
     for (const d of Object.values(st.dwarves).filter(x => !x.named).sort((a, b) => a.order - b.order)) append('rename', d.id, 'launcher', { name: draw().name });
     const roll = (id, by) => append('look', id, by, { ...hireLook(id, Object.values(st.dwarves).filter(x => x.id !== id && x.state === 'active' && x.look).map(x => x.look.config)), prev: null, act: 'hire' });
     for (const d of Object.values(st.dwarves).filter(x => !x.look).sort((a, b) => a.order - b.order)) roll(d.id, 'launcher');
     const ctx = {
       get state() { return st; },
       hire(by = 'launcher') { const { id, name } = draw(); append('hire', id, by, { name }); roll(id, by); return id; },
+      draw,   // a fresh { id, name } (Fork's apprentice), nothing written
       check: (ev, id, data = {}) => checkEvent(st, { ev, id, data }),
+      stage: (plan, by) => stagePlan(events, plan, by, now()),   // a whole plan checked in order (a fork's events land on a dwarf not hired yet)
       act: append,
     };
     return fn(ctx);
@@ -271,7 +281,7 @@ export function withCrew(state, fn, { now = () => new Date(), home, seen } = {})
 
 // ---------- the owner's acts (1.5): one plan for `norn crew` and the Dwarves page; each act is its crew events + one DEC (the dwarf in its
 // links, every event carrying the DEC's id), and Undo is the reverse events + a DEC that cites the first ----------
-export const CREW_ACTS = ['pin', 'unpin', 'retire', 'recall', 'look'];
+export const CREW_ACTS = ['pin', 'unpin', 'retire', 'recall', 'look', 'fork', 'reset', 'restore', 'lesson'];
 export const lookWords = l => (l ? `roll ${l.roll}: ${Object.values(l.config).join(' ')}` : 'none yet');
 /** the look act's next look from the dwarf's stored one (pure). how: { reroll } | { pick: '<layer>=<option>' } | { back } -> { roll, config, act, what } */
 export function nextLook(d, how = {}) {
@@ -287,8 +297,11 @@ export function nextLook(d, how = {}) {
   return { roll: cur.roll, config: { ...cur.config, [layer]: option }, act: 'pick', what: `${d.name}'s ${layer}: ${option}` };
 }
 /**
- * The events of one act on dwarf `id` (pure): { id, evs: [[ev, data]], what, name }. o: { lane (pin), why (retire), how (look: nextLook's) }.
- * Retire drops the pins in the same act; an unpin names the lanes it drops, so its Undo can pin them again.
+ * The events of one act on dwarf `id` (pure): { id, evs: [[ev, data, id?]], what, name, fork?, question? } (an event's own id: a Fork's
+ * apprentice). o: { lane (pin), why (retire), how (look: nextLook's), fork: { id, name } (the apprentice's drawn name), lesson: { verb, n,
+ * why, doc } (lessons.mjs lessonPlan) }. Retire drops the pins in the same act; an unpin names the lanes it drops, so its Undo can pin them
+ * again. Fork (1.5) hires the apprentice with its own look and a copy of the memory, each lesson marked from this dwarf; Reset / Restore
+ * and a lesson's ruling are lessons.mjs's plans. A dwarf has no config of its own yet (role limit, override): a Fork copies none.
  */
 export function actPlan(st, id, act, o = {}) {
   if (!CREW_ACTS.includes(act)) throw new CrewError(`unknown crew act ${JSON.stringify(act)} (${CREW_ACTS.join(' | ')})`);
@@ -301,9 +314,25 @@ export function actPlan(st, id, act, o = {}) {
   if (act === 'retire') evs.push(['retire', { why: o.why }]);
   if (act === 'recall') evs.push(['recall', {}]);
   if (look) evs.push(['look', { roll: look.roll, config: look.config, prev: d.look, act: look.act }]);
+  const mem = memoryAct(st, d, act, o);
+  if (mem) return { id, name: d.name, ...mem };
   const what = look?.what ?? { pin: `pin ${d.name} to ${o.lane}`, unpin: `unpin ${d.name} (${d.pins.join(', ') || 'no pins'})`,
     retire: `retire ${d.name}${d.pins.length ? ` and drop the pins ${d.pins.join(', ')}` : ''}`, recall: `recall ${d.name}` }[act];
   return { id, evs, what, name: d.name };
+}
+// Fork, Reset, Restore and a lesson ruling as a plan (lessons.mjs refusals said as a CrewError), else null
+function memoryAct(st, d, act, o) {
+  if (!['fork', 'reset', 'restore', 'lesson'].includes(act)) return null;
+  try {
+    if (act === 'reset') return resetPlan(d);
+    if (act === 'restore') return restorePlan(d);
+    if (act === 'lesson') return lessonPlan(d, o.lesson);
+  } catch (e) { throw new CrewError(e.message); }
+  const k = o.fork;
+  if (!k?.id || !nameKey(k.name)) throw new CrewError("fork needs the apprentice's drawn name");
+  const others = Object.values(st.dwarves).filter(x => x.state === 'active' && x.look).map(x => x.look.config), copies = forkCopies(d);
+  return { fork: k.id, evs: [['hire', { name: k.name, of: d.id }, k.id], ['look', { ...hireLook(k.id, others), prev: null, act: 'hire' }, k.id], ...copies.map(([ev, x]) => [ev, x, k.id])],
+    what: `fork ${d.name}: hire ${k.name}, an apprentice of ${d.name} with ${copies.length} lesson${copies.length === 1 ? '' : 's'} copied` };
 }
 // the reverse of one act's event (Undo): a pin unpins its lane, an unpin pins the lanes it dropped, retire and recall swap, a look goes back
 const REVERSE = { pin: x => [['unpin', { lane: x.lane }]], unpin: x => (x.lane ? [x.lane] : x.lanes || []).map(lane => ['pin', { lane }]),
@@ -312,33 +341,36 @@ const REVERSE = { pin: x => [['unpin', { lane: x.lane }]], unpin: x => (x.lane ?
 export function undoPlan(st, events, dec) {
   const mine = events.filter(e => e.data?.dec === dec);
   if (!mine.length) throw new CrewError(`${dec} is no crew act: nothing to undo`, 1);
+  const hire = mine.find(e => e.ev === 'hire');   // a Fork: its undo retires the apprentice (its look and copies stay with it)
+  if (hire) return { id: hire.id, evs: [['retire', { why: `undo of ${dec}` }]], what: `undo ${dec} (retire) for ${st.dwarves[hire.id].name}`, name: st.dwarves[hire.id].name, undo: dec };
   const id = mine[0].id, d = st.dwarves[id], evs = [];
   for (const e of [...mine].reverse()) {
+    if (e.ev === 'lesson' || e.ev.startsWith('memory-')) { evs.push(...memoryReverse(e)); continue; }
     if (e.ev !== 'look') { evs.push(...REVERSE[e.ev](e.data, dec)); continue; }
     if (!e.data.prev) throw new CrewError(`${dec} gave ${d.name} a first look: there is none before it`, 1);
     evs.push(['look', { roll: e.data.prev.roll, config: e.data.prev.config, prev: d.look, act: 'back' }]);
   }
-  return { id, evs, what: `undo ${dec} (${evs.map(([ev, x]) => (x.lane ? `${ev} ${x.lane}` : ev)).join(', ')}) for ${d.name}`, name: d.name, undo: dec };
+  return { id, evs, what: `undo ${dec} (${evs.map(([ev, x]) => (x.lane ? `${ev} ${x.lane}` : x.act ? `${x.act} ${lessonRef(id, x.n)}` : ev)).join(', ')}) for ${d.name}`, name: d.name, undo: dec };
 }
 /** each event of a plan checked on the state the ones before it leave (an undo's recall comes before its pins); the envelopes, not written */
 export function stagePlan(events, plan, by, now = new Date()) {
   const es = [...events], out = [];
   let st = crewState(es), seq = es.reduce((m, e) => Math.max(m, e.seq), 0);
-  for (const [ev, data] of plan.evs) {
-    checkEvent(st, { ev, id: plan.id, data });
-    const env = { v: 1, seq: ++seq, at: isoSec(now), id: plan.id, kind: 'dwarf', ev, by, data };
+  for (const [ev, data, eid = plan.id] of plan.evs) {
+    checkEvent(st, { ev, id: eid, data });
+    const env = { v: 1, seq: ++seq, at: isoSec(now), id: eid, kind: 'dwarf', ev, by, data };
     es.push(env); out.push(env); st = crewState(es);
   }
   return out;
 }
-/** the DEC of a plan (the decision kind's create data): the dwarf in its links, an undo citing its act */
+/** the DEC of a plan (the decision kind's create data): the dwarf (and a Fork's apprentice) in its links, an undo citing its act */
 export const planDecision = (plan, act, why) => ({ lane: 'crew', question: `crew: ${plan.undo ? 'undo' : act} ${plan.name}?`, choice: plan.what,
-  why: why || (plan.undo ? `undo of ${plan.undo}` : `crew ${act}`), links: [`dwarf:${plan.id}`, ...(plan.undo ? [`dec:${plan.undo}`] : [])] });
+  why: why || (plan.undo ? `undo of ${plan.undo}` : `crew ${act}`), links: [`dwarf:${plan.id}`, ...(plan.fork ? [`dwarf:${plan.fork}`] : []), ...(plan.undo ? [`dec:${plan.undo}`] : [])] });
 /**
  * One act (or the Undo of DEC req.undo) on fs.promises, for the dashboard: under the crew lock (the launch's own, withCrew's), the plan is
  * checked, rec(decision) writes the DEC (the caller's records writer), then the events land with its id. The store is read plainly under
  * the lock (the dashboard's state store may not have polled the last append yet) and marked written after (livestate wrote, as record()
- * does). -> { dec, what, id }. req: { act, id, by, lane, why, how, undo }
+ * does). -> { dec, what, id }. req: { act, id, by, lane, why, how, lesson, undo } (a Fork draws its apprentice's name here)
  */
 export async function crewActAsync(state, req, { rec, now = () => new Date() }) {
   const dir = crewDir(state), file = crewFile(state);
@@ -346,11 +378,35 @@ export async function crewActAsync(state, req, { rec, now = () => new Date() }) 
   return withLockAsync(path.join(dir, 'crew.lock'), async () => {
     const raw = await fs.promises.readFile(file, 'utf8').catch(e => { if (e.code === 'ENOENT') return ''; throw e; });
     const events = parseEvents(file, raw), st = crewState(events);
-    const plan = req.undo ? undoPlan(st, events, req.undo) : actPlan(st, req.id, req.act, req);
+    const fork = req.act === 'fork' && !req.undo ? { fork: freshName(state, events, st, seenNames(state)) } : {};
+    const plan = req.undo ? undoPlan(st, events, req.undo) : actPlan(st, req.id, req.act, { ...req, ...fork });
     const envs = stagePlan(events, plan, req.by, now());   // refused before anything is written
     const dec = await rec({ kind: 'decision', ev: 'create', by: req.by, data: planDecision(plan, req.act, req.why) });
     try { await fs.promises.appendFile(file, envs.map(e => JSON.stringify({ ...e, data: { ...e.data, dec: dec.id } }) + '\n').join('')); } finally { wrote(file); }
     return { dec: dec.id, what: plan.what, id: plan.id };
+  });
+}
+
+/** the dwarf of run `run` on this state dir: { id, lane } (a lane's worker run took one), else a CrewError in words */
+export function runDwarf(state, run) {
+  const r = run ? loadState(state).items[run] : null;
+  if (!r || r.kind !== 'run') throw new CrewError(run ? `no run ${run} in ${String(state).replace(/\\/g, '/')}` : 'a lesson is proposed by a supervised run: META_RUN_ID is not set');
+  if (!r.data?.dwarf) throw new CrewError(`${run} has no dwarf: only a lane's worker run proposes a lesson`);
+  return { id: r.data.dwarf, lane: r.data.lane ?? null };
+}
+/**
+ * A worker's lesson about its own work (1.4 Writing): stored pending on its run's dwarf, read by no run until a review accepts it.
+ * scope: lane | project | any (on the run's project and lane). -> { ref, id, name, n, where }. `norn dwarf lesson` and the MCP tool.
+ */
+export function proposeLesson(state, { run, text, scope, by = 'worker' }) {
+  if (!WHERE_SCOPES.includes(scope)) throw new CrewError(`--where wants ${WHERE_SCOPES.join(' | ')} (got ${JSON.stringify(scope ?? '')})`);
+  const { id, lane } = runDwarf(state, run);
+  return withCrew(state, c => {
+    const d = c.state.dwarves[id];
+    if (!d) throw new CrewError(`no dwarf ${id} in the crew (norn crew list)`, 1);
+    const [ev, data] = lessonAdd(d, { text, where: whereOf(scope, projectOf(state), lane), from: run });
+    c.act(ev, id, by, data);
+    return { ref: lessonRef(id, data.n), id, name: d.name, n: data.n, where: data.where };
   });
 }
 
