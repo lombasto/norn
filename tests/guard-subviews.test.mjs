@@ -1,6 +1,8 @@
 // META-UX-BUILD S2: ONE sub-view pattern for a dense tab (engine/dash/subviews.mjs) - a summary row of at most 4 numbers, a row of
 // 3-4 sub-views, each loading its own capped part on demand, the chosen one in the URL - applied to the Guard page (guardparts.mjs).
 // Sandbox only: pure renders, the shared dash fixture (temp dirs, no real ~/.claude) and a private headless browser.
+// reads: engine/dash/routes/slop.mjs
+// reads: engine/lib/slop/measure.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { SUB_CAP, capList, pickSub, subviewPage } from '../engine/dash/subviews.mjs';
