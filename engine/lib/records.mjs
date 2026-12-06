@@ -117,6 +117,9 @@ export const KINDS = {
     pause: { from: ['running'], to: null, roles: [...OWNER, 'controller'] },
     // META-CHECKIN-GUARDS R1: a guard refused a move of this (running) run ({ guard: busy | owner-only, why, lane, stage?, answers? })
     refuse: { from: ['running'], to: null, roles: ['launcher'] },
+    // DWARVES S2 R7: the merge step went red on a deliverable this run made ({ dlv, gate, sha }: the queue's pinned culprit, a landing's
+    // red gate); one event per red, so the run's history counts them (runstats.mjs)
+    red: { from: ['exited', 'lost', 'killed'], to: null, roles: ['launcher'] },
   } },
   // DELIVERABLES-SPEC 1: a lane's / DONE run's branch followed to main and the install. Its own file (deliverables.jsonl), so
   // loadState / `rec list` stay as they were. DONE / MERGED / INSTALLED are derived (dlvmerge.mjs dlvMerged); a MERGED answer is
@@ -820,6 +823,7 @@ function validateData(kind, ev, d, target, st, by, home = null) {
     if (ev === 'rewire') { str(d.why, 'why'); if (!(Array.isArray(d.after) && d.after.every(c => c && ['kind', 'id', 'state'].every(k => typeof c[k] === 'string')))) bad('after must be a list of {kind, id, state}'); }
     if (ev === 'hold' && !d.cleared) str(d.why, 'why');
     if (ev === 'landed') { str(d.why, 'why'); str(d.sha, 'sha', { req: false }); }
+    if (ev === 'red') { str(d.dlv, 'dlv'); str(d.gate, 'gate'); str(d.sha, 'sha'); }
     if (ev === 'drop') { str(d.why, 'why'); list(d.refs, 'refs'); if (target?.end?.outcome === 'done') fail(`${target.id} ended DONE: finished work is not given up by a run drop (drop its deliverable instead)`); }
     if (ev === 'base' && !/^[0-9a-f]{7,40}$/.test(String(d.base ?? ''))) bad('base must be a commit sha');
     if (ev === 'models') { str(d.model, 'model'); if (!d.models || typeof d.models !== 'object' || !Object.values(d.models).length || !Object.values(d.models).every(r => r && MODEL_ROW.every(k => Number.isFinite(r[k])))) bad(`models must map each model to { ${MODEL_ROW.join(', ')} }`); if (target?.end?.models) fail(`${target.id} has its models already`); }
@@ -1339,4 +1343,10 @@ export function noteRefusal(stateDir, why, { guard, ...extra }, env = process.en
   if (!id || !launchedHere(stateDir, env)) return null;
   if (fold(readEvents(recordsFile(stateDir, 'run'))).items[id]?.state !== 'running') return null;
   return record(stateDir, { kind: 'run', ev: 'refuse', id, by: 'launcher', data: { guard, why, ...extra } }, { run: id });
+}
+/** DWARVES S2 R7: a merge-step red on the run that made deliverable dlv ({ dlv, gate, sha }); no run, or a run this state does not
+ * hold, = no note (an old deliverable's run may be gone). A record that fails is the caller's to log: the red itself stands. */
+export function noteRed(stateDir, run, { dlv, gate, sha }) {
+  if (!run || !fold(readEvents(recordsFile(stateDir, 'run'))).items[run]) return null;
+  return record(stateDir, { kind: 'run', ev: 'red', id: run, by: 'launcher', data: { dlv, gate, sha } });
 }

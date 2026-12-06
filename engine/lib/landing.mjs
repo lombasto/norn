@@ -6,7 +6,7 @@
 // failure attached. One check per pass; <state>/mq/land/<DLV>.json remembers the tip tried, so a failed tip is never retried, a new tip is.
 import fs from 'node:fs';
 import path from 'node:path';
-import { fold, readEvents, recordsFile, record, loadShared, holdOf, holdWho, hhmm, laneId } from './records.mjs';
+import { fold, readEvents, recordsFile, record, loadShared, holdOf, holdWho, hhmm, laneId, noteRed } from './records.mjs';
 import { NID } from './nid.mjs';
 import { makeGit } from './dlvgit.mjs';
 import { acquireLock, laneWriter, LEADER_ONLY_PRS } from './runs.mjs';
@@ -171,7 +171,10 @@ async function landOne({ stateDir, project, locksDir, cfg, row: r, gate, base, q
         ran = declared;
         g = await gateRunner({ ...declared, env: { ...declared.env, META_ROOT: fwd(root) } }, { cwd: wt, log: path.join(landDir(stateDir), `${r.id}-declared-gate.log`) });
       }
-      if (!g.ok) return fail({ kind: 'red', what: ran === quick ? 'Quick check red' : 'Merge gate red', why: `\`${gateText(ran)}\` ${g.timedOut ? `timed out after ${ran.timeout_min} min` : `exit ${g.code}`} on the merge of ${s7(r.tip)} into ${cfg.main} ${s7(base)}`, log: g.log }, true);
+      if (!g.ok) {   // DWARVES S2 R7: the red is the run's that made the deliverable; a record that fails leaves mq/land/<DLV>.json as its trace
+        try { noteRed(stateDir, r.run, { dlv: r.id, gate: gateText(ran), sha: r.tip }); } catch { /* the landing goes on to its MERGE */ }
+        return fail({ kind: 'red', what: ran === quick ? 'Quick check red' : 'Merge gate red', why: `\`${gateText(ran)}\` ${g.timedOut ? `timed out after ${ran.timeout_min} min` : `exit ${g.code}`} on the merge of ${s7(r.tip)} into ${cfg.main} ${s7(base)}`, log: g.log }, true);
+      }
     }
     const pr = openProjectPrs(project, { wt, branches: [r.branch], git, ...(gh ? { gh } : {}) })[0];
     if (!pr || pr.status === 'refused') return fail({ kind: /slop/i.test(pr?.why || '') ? 'slop' : 'pr', what: /slop/i.test(pr?.why || '') ? 'Slop block' : 'PR refused', why: pr?.why || 'merge-land returned nothing' }, !gate.skip);
