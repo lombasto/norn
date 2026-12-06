@@ -104,7 +104,7 @@ import { badgeCount, badgeLabel, bestAction, orcLine, mayAppear, logAppearance, 
 import { createScheduler } from '/norn/motion.mjs';
 import { routeTab, renderBar, renderMore, renderStatus, renderCog, renderVersion, renderReach, renderReachPop, checkinStatus, keysOf, refetchFor } from '/shell.mjs';
 import { workersBox, listOpts, listKey } from '/widgets.mjs';
-import { renderThread, checkinBody, pickProject, threadOnly, slashMenu, HOME_FILTERS, sendKey, sendingRow, createPost, reloadHold, newerLine, reloadBtn } from '/home.mjs';
+import { renderThread, checkinBody, pickProject, threadOnly, slashMenu, HOME_FILTERS, sendKey, sendingRow, createPost, createGet, samePaint, mayKeep, guardDue, reloadHold, newerLine, reloadBtn } from '/home.mjs';
 // META-CI-WORKCLASS R2 (DEC-332): body.dataset.step = the last boot / render() step reached (a test timeout names where ready stalled)
 const step = n => { document.body.dataset.step = n; };
 step('imports');
@@ -121,7 +121,9 @@ const S = { tab: routeTab(qs.get('tab')), run: qs.get('run') || null, homeFilter
 // META-ROADMAP S2b: the Roadmap view (tree / board) - the hash first, else this viewer's last choice, else the tree (also on a phone)
 S.rm.view = S.rm.view || (() => { try { return localStorage.getItem('meta-rmview'); } catch { return null; } })() || null;
 placeSet(placeOf(S.tab, qs));   // ui-pass S3: a link's open lane / found record / found question
-const get = async p => { const r = await fetch(p); const d = await r.json(); if (!r.ok) throw new Error(d.error || r.status); return d; };
+// dash-speed S11d: every GET goes through home.mjs createGet - it sends the held ETag and a 304 hands back the held object (fetch looked
+// up at each call: a test wraps it)
+const get = createGet({ fetch: (u, o) => fetch(u, o) }).get;
 // CI-47602361825: a render joins a read of the same URL that a render it overtook still waits on (a stream poke's render, then a tap 41 ms
 // later on a slow runner, sent /api/strip and /api/guard twice: sched.drop only covers the pokes still waiting). A read is joinable only
 // while nothing it may predate happened: a stream event (stale(): every sched.poke) or a POST (at its start and its end) drops them all
@@ -158,7 +160,8 @@ const lookWords = () => { const l = $('#setview [data-act=look]'), m = $('#setvi
 await initLook({ look: qs.get('look'), theme: theme0, onChange: () => { lookWords(); render(); } });
 theme(theme0);
 
-async function header(g = get) {
+// keep (a stream render): a strip answer that is the held object (a 304) repaints nothing but the status line's time
+async function header(g = get, keep = false) {
   if (!S.project) {   // META-ADOPT A3: zero projects - the page is Add a project; nothing to pause or check in
     S.needs = 0; S.usage = null; document.title = pageTitle(0, 'no project yet', look()); paintWorkers();
     $('#status').textContent = 'no project yet'; $('#pause').disabled = $('#tick').disabled = true; return null;
@@ -166,13 +169,16 @@ async function header(g = get) {
   pauseWords(); paintWorkers();
   const want = S.project, ov = await g(`/api/strip?project=${encodeURIComponent(want)}`);
   if (want !== S.project) return null;
-  S.needs = needsCount(ov); S.usage = ov.usage ?? null; S.pause = ov.pause; S.ov = ov; S.at = Date.now(); pausePaint(); reachPaint(); paintStrip(); paintNav(); paintStripCards(); $('#nver').outerHTML = renderVersion(ov.version);
+  const same = keep && ov === S.ov; S.at = Date.now();   // S11d: "status HH:MM" is the client's clock at the answer (a 304 carries no new `now`)
+  if (same) { statusLine(ov); return ov; }
+  S.needs = needsCount(ov); S.usage = ov.usage ?? null; S.pause = ov.pause; S.ov = ov; pausePaint(); reachPaint(); paintStrip(); paintNav(); paintStripCards(); $('#nver').outerHTML = renderVersion(ov.version);
   document.title = pageTitle(S.needs, S.project, look());
-  $('#status').innerHTML = checkinStatus(ov, { live: S.live, remote: REMOTE?.name }); $('#status').title = $('#status').textContent; paintWorkers(); setHomeNames(ov.home_names ?? {}); setModelAliases(ov.model_aliases ?? {});
+  statusLine(ov); paintWorkers(); setHomeNames(ov.home_names ?? {}); setModelAliases(ov.model_aliases ?? {});
   $('#tick').disabled = $('#tick').disabled || !!ov.pause?.checkins || ov.checkin_locked;
   $('#needs-btn').hidden = !S.needs || S.project === 'all'; $('#needs-btn').textContent = `${S.needs} need you`;   // META-CONTROLLER C2: phone header
   return ov;
 }
+function statusLine(ov) { $('#status').innerHTML = checkinStatus({ ...ov, now: new Date(S.at).toISOString() }, { live: S.live, remote: REMOTE?.name }); $('#status').title = $('#status').textContent; }
 // ---- META-TEND P6: SloppaChoppa (DEC-264). The badge = warn-level findings new since this browser last opened the Guard; a click calls
 // him up (always); he pops up by himself only when Settings turns pop-ups on, per orc.mjs mayAppear. Per browser: the Guard's last
 // open, the day's appearances and the findings he already showed. /api/guard never blocks a render (fetched beside it). ----
@@ -286,27 +292,35 @@ async function render(force = false, why = []) {
     // no switch the owner waits on, and send nothing
     const t0 = !why.length && S.lastTab && (S.project ? S.tab : 'adopt') !== S.lastTab && !document.hidden ? performance.now() : null;
     if (threadOnly(why, S.tab) && $('#thread')) { await paintThread(); return; }   // META-HOME-POLISH R1: a chat line repaints the thread only
-    const re = refetchFor(S.tab, why); if (!re.page) { if (re.strip) await header(); return; }   // NORN-UI-NAV: a pulse = the strip only
+    // NORN-UI-NAV: a pulse = the strip only. dash-speed S11d: the Guard header on a direct render, `all` and the key `guard` only
+    const re = refetchFor(S.tab, why); if (!re.page) { if (guardDue(why)) guardHeader(); if (re.strip) await header(get, true); return; }
+    const keep = mayKeep(why, force); if (!keep) S.shown = null;   // S11d: a direct, forced or record-poked render always paints, and so does any render after it (S.shown: the reads the last
+    // paint used; not S.painted, paintMain's html that keeps the code map's frame - one field for both repainted the map on every render)
     if (!why.length) sched.drop();   // dash-latency: this direct render's fetches leave after the waiting pokes, so they cover them (one strip fetch)
     // dash-latency: the header and the tab load at once (they were a waterfall: the header's /api/overview, then the tab's), and one
     // render fetches a URL once; a render a newer one
     // overtook (a click while a slow fetch was out) never paints
     const seq = S.renderSeq = (S.renderSeq || 0) + 1, memo = new Map(), g = u => { if (!memo.has(u)) memo.set(u, shared(u)); return memo.get(u); };
+    const reads = new Map(), pg = u => g(u).then(d => { reads.set(u, d); return d; });   // S11d: the page's own reads (not the strip's), by object
     const tab = S.project ? S.tab : 'adopt';
-    const want = loadTab(tab, S.project, g, { doc: S.doc, docLine: S.docLine, docSrc: S.docSrc, wide: !matchMedia('(max-width:700px)').matches, runsWindow: S.runsView.window, ledgerN: S.ledgerN, adoptAdd: S.adoptAdd, adoptScan: S.adoptScan, projects: S.projects, parts: S.parts, sub: S.sub, finding: tab === 'slop' ? S.finding : null, kind: S.slopKind, limit: S.subLimit, batch: S.batch, fixall: tab === 'slop' ? S.fixall : null, case: S.case, file: S.codeFile, dwarf: S.dwarf, sort: tab === 'tests' ? S.testsSort : tab === 'code' ? S.codeSort : null, q: S.testsQ, folder: S.codeFolder, reading: S.codeReading, laneShow: S.laneShow, place: S.place });
+    const want = loadTab(tab, S.project, pg, { doc: S.doc, docLine: S.docLine, docSrc: S.docSrc, wide: !matchMedia('(max-width:700px)').matches, runsWindow: S.runsView.window, ledgerN: S.ledgerN, adoptAdd: S.adoptAdd, adoptScan: S.adoptScan, projects: S.projects, parts: S.parts, sub: S.sub, finding: tab === 'slop' ? S.finding : null, kind: S.slopKind, limit: S.subLimit, batch: S.batch, fixall: tab === 'slop' ? S.fixall : null, case: S.case, file: S.codeFile, dwarf: S.dwarf, sort: tab === 'tests' ? S.testsSort : tab === 'code' ? S.codeSort : null, q: S.testsQ, folder: S.codeFolder, reading: S.codeReading, laneShow: S.laneShow, place: S.place });
     // NORN-UI-NAV: the bar paints first, the strip (GET /api/strip) beside the page's own fetch, never in front of it
     document.body.dataset.tab = S.tab; $('#setview').hidden = S.tab !== 'settings'; paintNav(); if (!S.ov) paintStrip();   // Settings opens over the page (#setview)
-    step('render:header'); header(g).catch(e => err('Status failed: ' + e.message)); guardHeader();
+    step('render:header'); header(g, keep).catch(e => err('Status failed: ' + e.message)); if (guardDue(why)) guardHeader();
     chatLive(S.tab === 'controller' && S.project && S.project !== 'all' ? S.project : null);
     S.tab = tab;
     step('render:loadTab ' + S.tab); const d = await want;
     if (seq !== S.renderSeq) return;
+    // S11d: a stream render whose page reads were all 304 (the objects the last paint used) on the same tab and view paints nothing:
+    // the scroll, the focus and the drafts stay as they are
+    const shown = { key: `${S.project}|${S.tab}`, reads };
+    if (keep && samePaint(S.shown, shown)) { S.lastTab = S.tab; err(''); document.body.dataset.ready = S.tab; return; }
     // Settings: a stream re-render never wipes edits, search or scroll - re-render only on a new version (and never over unsaved edits)
     if (S.tab === 'settings' && !force && $('#setview .settings')) {
       if (d.version === S.setVersion) { err(''); return; }
       if (S.setDirty) { err('Settings changed elsewhere: Discard to reload (saving these edits would be refused, 409).'); return; }
     }
-    step('render:paint ' + S.tab); S.last = d; S.lastTab = S.tab; if (S.tab === 'roadmap') S.rmData = d; paintMain(d);
+    step('render:paint ' + S.tab); S.shown = shown; S.last = d; S.lastTab = S.tab; if (S.tab === 'roadmap') S.rmData = d; paintMain(d);
     if ((S.tab === 'context' || S.tab === 'slop' || S.tab === 'docs' || S.tab === 'tests' || S.tab === 'runs') && d.parts_loading) partsFetch(S.tab, d);   // META-UX-BUILD S1-S3: the lists / the sub-view's part / the open file load by themselves after the list paints
     if (S.tab === 'docs' && S.docScroll && $('#main [data-focus]')) { S.docScroll = false; $('#main [data-focus]').scrollIntoView({ block: 'center' }); }   // META-TEND P3: a rule's home / a finding opens its line
     // ui-pass S3: a new place (a link, a reload, a jump) - a lane's group shown and its row open (one repaint), then scrolled to; a found
@@ -587,7 +601,9 @@ function openStream() {
   S.quietBy = {}; S.live = false;
   const es = stream = new EventSource(`/api/stream?project=${encodeURIComponent(S.project)}`);
   es.addEventListener('hello', m => { S.live = true; sched.poke('all'); let d = {}; try { d = JSON.parse(m.data); } catch {} if (d.boot && d.boot !== bootSeen) newerSeen(d.boot); });   // S4: a new start mark
-  for (const k of ['rec', 'pulse', 'derived', 'reset']) es.addEventListener(k, m => { let d = {}; try { d = JSON.parse(m.data); } catch {} for (const x of keysOf(k, d)) sched.poke(x);
+  // dash-speed S11d: a pulse refetches the strip at most once a minute (S.at: the last strip answer, whatever asked for it); a record
+  // appended also pokes the reason 'rec' (no page key: it refetches nothing more) so its render paints (home.mjs mayKeep)
+  for (const k of ['rec', 'pulse', 'derived', 'reset']) es.addEventListener(k, m => { let d = {}; try { d = JSON.parse(m.data); } catch {} if (k !== 'pulse' || Date.now() - (S.at ?? 0) >= 60000) for (const x of keysOf(k, d)) sched.poke(x); if (k === 'rec') sched.poke('rec');
     if (k === 'pulse' && S.tab === 'inbox' && $('#main .qlive')) sched.poke('runs'); });   // inbox-live S2: a run beat while a reply is on its way = the Inbox reads the answerer's heartbeat again (the stream's pulse, at most one per 15 s; no loop of its own)
   // the Map's live events: a record appended = an event at its ts; a heartbeat = the running beads breathe
   es.addEventListener('state', m => { const d = JSON.parse(m.data); S.quietBy[d.project] = !!d.quiet; S.quiet = Object.values(S.quietBy).some(Boolean); setQuiet(S.quiet); for (const x of keysOf('state')) sched.poke(x); });
@@ -956,7 +972,7 @@ document.addEventListener('click', e => {
 $('#pause').onclick = () => { S.pauseOpen = !S.pauseOpen; S.half = null; pausePaint(); };
 // RM-37: the pause menu paints from the last overview (header() repaints it, so an open menu follows the live state)
 function pausePaint() { const m = $('#pause-pop'), open = S.pauseOpen && !!S.ov; m.hidden = !open; $('#pause').setAttribute('aria-expanded', String(open));
-  if (open) m.innerHTML = pauseMenu(S.ov, { now: Date.parse(S.ov.now), half: S.half, project: S.project }); }
+  if (open) m.innerHTML = pauseMenu(S.ov, { now: S.at, half: S.half, project: S.project }); }
 // remote-header S1 (PLAN section 2): the phone-access icon beside the cog paints from the strip's reach (the server's sample, at most a
 // minute old: a paint never runs tailscale); a tap opens #reach-pop with GET /api/remote?fresh=1 (one fresh sample: the chain, the devices);
 // Check again asks again; Escape, a click outside or the icon closes it. S2: Turn on / Turn off and Pair a device (remotePair) act from it
