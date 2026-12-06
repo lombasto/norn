@@ -8,6 +8,8 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
+import { alive } from './helpers/settled.mjs';
+import { waitFor } from './helpers/wait.mjs';
 import { record, loadState } from '../engine/lib/records.mjs';
 import { launchParts, profileOf, resolveAtFill, needsOf, syncedPlugins, launchSig } from '../engine/lib/launchpolicy.mjs';
 import claude from '../engine/lib/harness/claude.mjs';
@@ -17,7 +19,12 @@ import { knownExecutors, knownModels, launchArgsRefusal, modelOfferNote } from '
 import { renderCheckin } from '../engine/lib/tick.mjs';
 import { BUILT_IN } from '../engine/lib/models.mjs';
 
-after(cleanTmp);
+// CI 47668235636 (ENOTEMPTY in cleanTmp, Windows): a queued `norn run` returns at once and leaves a detached `norn fill` (cmd/shared.mjs
+// fillOutside) that writes META-QUEUE.md, mq/fill.json and views/ into the sandbox ~0.6 s later. Every CLI result passes through
+// `kept`, which keeps its filler pid; the cleanup waits for every filler to be gone, so nothing writes into the folder it removes.
+const fillers = [];
+const kept = r => { const m = /norn fill pid (\d+)/.exec(r.stdout || ''); if (m) fillers.push(Number(m[1])); return r; };
+after(async () => { await waitFor(() => fillers.every(pid => !alive(pid)), { what: 'the requested fills done' }); cleanTmp(); });
 const NORN = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'engine', 'bin', 'norn.mjs');
 
 function sandbox(policy) {
@@ -30,9 +37,9 @@ function sandbox(policy) {
   d.gate = record(d.state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'fake', executor: 'fake', lane: 'gate', worktree: d.wt } }, { views: false }).id;
   // every launch waits on the open gate run: one that passes the checks only QUEUES (nothing is spawned)
   d.cli = (args, { executor = 'fake', brief = d.brief, worktree = d.wt } = {}) => {
-    const r = spawnSync(process.execPath, [NORN, 'run', '--executor', executor, '--project', d.project, '--state', d.state, '--brief', brief, '--worktree', worktree,
+    const r = kept(spawnSync(process.execPath, [NORN, 'run', '--executor', executor, '--project', d.project, '--state', d.state, '--brief', brief, '--worktree', worktree,
       '--no-tick', '--after', `run:${d.gate}:done`, ...args],
-      { encoding: 'utf8', windowsHide: true, env: { ...process.env, META_ROOT: t, META_ROLE: '', META_PROJECT: '', META_STATE: '', META_RUN_ID: '', META_NO_TICK: '1' } });
+      { encoding: 'utf8', windowsHide: true, env: { ...process.env, META_ROOT: t, META_ROLE: '', META_PROJECT: '', META_STATE: '', META_RUN_ID: '', META_NO_TICK: '1' } }));
     return { code: r.status, out: (r.stdout + r.stderr).trim() };
   };
   return d;
@@ -77,8 +84,8 @@ test('a check-in\'s --worktree / --notes must lie inside the project\'s folders;
 // that did not exist there (`spawn <exe> ENOENT`)
 test('a relative --worktree is resolved against the caller: the run starts and queues with the absolute folder and ends as its executor', () => {
   const d = sandbox(), env = { ...process.env, META_ROOT: d.t, META_ROLE: '', META_PROJECT: '', META_STATE: '', META_RUN_ID: '', META_NO_TICK: '1' };
-  const cli = args => spawnSync(process.execPath, [NORN, 'run', '--executor', 'fake', '--project', d.project, '--state', d.state, '--brief', d.brief, '--worktree', 'wt', '--no-tick', ...args],
-    { cwd: d.t, encoding: 'utf8', windowsHide: true, env });
+  const cli = args => kept(spawnSync(process.execPath, [NORN, 'run', '--executor', 'fake', '--project', d.project, '--state', d.state, '--brief', d.brief, '--worktree', 'wt', '--no-tick', ...args],
+    { cwd: d.t, encoding: 'utf8', windowsHide: true, env }));
   const recOf = lane => Object.values(loadState(d.state).items).find(i => i.kind === 'run' && i.data.lane === lane);
   const q = cli(['--lane', 'later', '--after', `run:${d.gate}:done`]);
   assert.equal(q.status, 0, q.stdout + q.stderr); assert.match(q.stdout, /QUEUED/);
@@ -208,8 +215,8 @@ test('norn run: a check-in\'s not-offered --model exits 2; the owner\'s queues a
   const fw = s => s.replace(/\\/g, '/');   // a machine with a claude (never started: the run only queues)
   fs.writeFileSync(path.join(d.t, 'local', 'machine.json'), JSON.stringify({ schema: 1, home: fw(d.t), node: fw(process.execPath), claude: { exe: fw(process.execPath), config_dir: fw(path.join(d.t, 'cfg')), projects_dir: fw(path.join(d.t, 'cfg', 'projects')) },
     codex: null, scheduler: { kind: 'cron', name: 'x', interval_min: 15 }, dash: { port: 8737, bind: '127.0.0.1' }, projects: [] }));
-  const ck = spawnSync(process.execPath, [NORN, 'run', '--executor', 'claude', '--project', d.project, '--state', d.state, '--brief', d.brief, '--worktree', d.wt, '--no-tick', '--after', `run:${d.gate}:done`, '--as', 'checkin', ...lane, '--model', GONE],
-    { encoding: 'utf8', windowsHide: true, env: { ...process.env, META_ROOT: d.t, META_ROLE: '', META_PROJECT: '', META_STATE: '', META_RUN_ID: '', META_NO_TICK: '1' } });
+  const ck = kept(spawnSync(process.execPath, [NORN, 'run', '--executor', 'claude', '--project', d.project, '--state', d.state, '--brief', d.brief, '--worktree', d.wt, '--no-tick', '--after', `run:${d.gate}:done`, '--as', 'checkin', ...lane, '--model', GONE],
+    { encoding: 'utf8', windowsHide: true, env: { ...process.env, META_ROOT: d.t, META_ROLE: '', META_PROJECT: '', META_STATE: '', META_RUN_ID: '', META_NO_TICK: '1' } }));
   assert.equal(ck.status, 2, ck.stdout + ck.stderr); assert.match(ck.stderr + ck.stdout, /not offered to this account/);
   const r = d.cli([...lane, '--model', GONE], { executor: 'claude' });
   assert.equal(r.code, 0, r.out); assert.match(r.out, /QUEUED/);
