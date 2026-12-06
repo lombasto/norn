@@ -11,7 +11,7 @@ import { scanRepo, makeGit } from './dlvgit.mjs';
 import { landedOf, lastEv, revertOf } from './dlvmerge.mjs';
 import { gitDirs, refSha, memo } from './gitfacts.mjs';
 import { writeGuarded, writeGuardedAsync } from './views.mjs';
-import { stuckOf, stuckPolicy, mergesOf, stuckWords, madeCommit } from './stuck.mjs';
+import { stuckOf, stuckPolicy, mergesOf, stuckWords, madeCommit, reviewsOf, reviewWords } from './stuck.mjs';
 import { POLICY_DEFAULTS } from './policy.mjs';
 
 // the `road show` line of a look item, or null (here, not in look.mjs: look reads roadmap links, so roadmap may not import look - K10)
@@ -145,7 +145,8 @@ export function worldOf({ now = Date.now(), items = {}, dlv = [], branches = {},
   const runs = Object.values(items).filter(i => i.kind === 'run' && i.data?.kind !== 'checkin' && i.data?.executor !== 'fake');
   const group = key => { const m = {}; for (const d of dlv) if (d[key]) (m[d[key]] ||= []).push(d); return m; };
   return { now, home, lane: n => laneIdIn(n, home), items, runs, dlv, dlvById: Object.fromEntries(dlv.map(d => [d.id, d])), dlvByBranch: group('branch'), dlvByLane: group('lane'),
-    branch: fnOf(branches, null), sha: fnOf(shas, null), doc: fnOf(docs, false), hasInstall, idle: { days: 7, now: 3, ...idle }, stuck: stuckPolicy(policy) };   // META-CATCH S1: policy.stuck
+    branch: fnOf(branches, null), sha: fnOf(shas, null), doc: fnOf(docs, false), hasInstall, idle: { days: 7, now: 3, ...idle }, stuck: stuckPolicy(policy),   // META-CATCH S1: policy.stuck
+    reviews: reviewsOf(items) };   // S3b: every item's approach reviews, one pass over the decisions
 }
 
 // DEC-a-808: when main got a deliverable, for the stuck fold's merge of a branch on main with no time of its own (no git call: the
@@ -249,7 +250,7 @@ export function derive(node, W) {
   const stuck = stuckOf(runs, merges, W.stuck || stuckPolicy(), now, { past: PHASE[status] === 'past' });
   return { row, status, phase: PHASE[status], why, evidence, live: live.map(r => r.id), queued: queued.map(r => r.id), stages, branches, spans, first: spans[0]?.from ?? null,
     progress: { done: stages.filter(s => s.state === 'done').length + B.filter(b => b.at_target).length, total: stages.length + B.length },
-    last: last ? new Date(last).toISOString() : null, last_evidence: lastEvidence ? new Date(lastEvidence).toISOString() : null, stuck };
+    last: last ? new Date(last).toISOString() : null, last_evidence: lastEvidence ? new Date(lastEvidence).toISOString() : null, stuck, reviews: W.reviews[node.id] || [] };
 }
 
 // ---------- drift: the detectors D1-D5 (SPEC sec. 2) ----------
@@ -465,6 +466,7 @@ export function renderItem(n, depth = 0) {
   out.push(`${pad}      ${n.why}`);
   if (n.proof) out.push(`${pad}      ${lookWords(n)}`);   // META-CATCH S2
   if (n.stuck?.runs) out.push(`${pad}      ${stuckWords(n.stuck)}${n.stuck.flag ? ` - STUCK since ${n.stuck.flag.ts.slice(0, 16)}Z: ${n.stuck.flag.why.join(', ')}` : ''}`);
+  if (n.reviews?.length) out.push(`${pad}      reviews: ${n.reviews.map(reviewWords).join(', ')}`);   // S3b: the item's approach reviews
   for (const s of n.stages) out.push(`${pad}      - ${s.key}${s.lane ? ` (${s.lane})` : ''}: ${s.state}${s.landed ? ` (landed after a ${s.landed.after} run: ${s.landed.how})` : ''}${s.run ? ` ${s.run}` : ''}`);
   for (const f of flagWords(n)) out.push(`${pad}      ! ${f}`);
   for (const c of n.children) out.push(...renderItem(c, depth + 1));
