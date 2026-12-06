@@ -3,7 +3,7 @@
 // weight, lib/recordweight.mjs: cited where, edits, conflicts, how long it stood, recorded violations) and opens its drawer (the
 // runs, lanes and records that cite it, its history, Revoke / Overrule). Ledger: the project's ledger lines, newest first, a chip
 // per kind, with the Homes / Claims blocks of a synced project. Every text goes through the one prose renderer (prose.mjs).
-import { renderProse, idChip, proseLine } from '../prose.mjs';
+import { renderProse, idChip, proseLine, pageProse } from '../prose.mjs';
 import { parseLedger, recordMarkdown, LEDGER_KINDS } from '../ledger.mjs';
 import { esc, int, plural, chip, homeChip, pendingChips, fmtTime, filterChips } from '../cells.mjs';
 
@@ -22,7 +22,8 @@ const IN_FORCE = ['active', 'in-force'];
 const stateGroup = r => (IN_FORCE.includes(r.state) ? 'force' : 'ended');
 const ageOk = (r, a) => { const d = r.weight?.age_days; return !a || d === null || d === undefined ? true : a === '7' ? d < 7 : a === '30' ? d >= 7 && d <= 30 : d > 30; };
 const laneOf = r => r.data?.lane ?? null;
-const proseCx = (d, ctx, key) => ({ ...(d.prose || {}), project: d.project ?? ctx.project, sanitize: ctx.sanitize, ...(key ? { clamp: true, key } : {}) });
+// readable-text S7: the page's keys (ctx.prose, GET /api/prose), as every page - /api/records and /api/ledger carry none
+const proseCx = (d, ctx, key) => ({ ...pageProse(ctx, d.project ?? ctx.project), ...(key ? { clamp: true, key } : {}) });
 const days = n => (n === null || n === undefined ? '-' : `${int(n)} d`);
 /** a record's text as markdown: a directive's text; a decision's question, its choice (bold label) and its why */
 export const recMarkdown = r => (r.kind === 'directive' ? recordMarkdown(r.data.text)
@@ -99,7 +100,7 @@ export function renderRecord(r, d, ctx = {}) {
 const LED_CHIP = { 'check-in': 'ok', minor: 'idle', auto: 'warn', controller: 'claude', other: 'idle' };
 const LED_WORD = k => (k === 'other' ? 'notes' : k);
 export function ledgerRows(entries, d, ctx) {
-  const px = { ...(d.prose || {}), project: ctx.project, sanitize: ctx.sanitize }, inl = t => renderProse(t, { ...px, inline: true });
+  const px = pageProse(ctx), inl = t => proseLine(t, px);
   const subOf = x => `${x.label ? `<b>${esc(x.label)}</b> ` : ''}${inl(x.text)}`;
   return [...entries].map((e, i) => [e, i]).reverse().map(([e, i]) => {
     const body = e.kind === 'other' ? renderProse(e.raw, px) : `<div class="ledhead">${inl(e.headline)}</div>${e.subs.map(x => `<div class="ledsub">${subOf(x)}</div>`).join('')}`;
