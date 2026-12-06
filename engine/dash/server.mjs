@@ -17,17 +17,16 @@ import { createChat, readThread, threadFlushed, threadState, chatCost, chatPick,
 import { ActError, showRoots, insideRoots, outboxDir, threadFile } from '../lib/chatact.mjs';
 import { genWhyNot } from '../lib/setup.mjs';
 import { profileChoices, profileChanges, profileBudget, getProfile, loadProfiles, COSTS } from '../lib/profiles.mjs';
-import { billingOf, spendDay, spendBreakdown, usdCap, billingChoices } from '../lib/billing.mjs';
+import { billingChoices } from '../lib/billing.mjs';
 import { floorOf } from '../lib/floor.mjs';
 import { settingsView, applySettings, generatedLines, rewriteMarked, withDefaults, merged, split, SECTIONS, writeBudgetAsync, atomicWriteAsync as atomicA, onlyChanged, floorChanges, checkinBelowFloor, retiredExecutors, capOfExecutor, getPath, REQUIRED_CAPS, WORK_CLASSES } from '../lib/policy.mjs';
 import { classOfRun } from '../lib/workclass.mjs';
-import { recordAsync, loadState, loadStateAsync, recordsFile, readEvents, RecordError, KINDS, writeOrigin, homeOf as homeIdOf, laneId, laneNameIn, laneIdIn, homeOfId, copyItemsAsync, HOME_RE, crewFile, RUN_ID_RE } from '../lib/records.mjs';
+import { recordAsync, loadState, loadStateAsync, recordsFile, readEvents, RecordError, KINDS, writeOrigin, homeOf as homeIdOf, laneId, laneNameIn, laneIdIn, homeOfId, HOME_RE, crewFile, RUN_ID_RE } from '../lib/records.mjs';
 import { remoteOf, classify, cookieOf, setCookie, createPairing, devicesFile, POSTS_PER_MIN, findTailscale, tailscaleA } from '../lib/remote.mjs';
 import { reachOf, statusOf, serveOf } from '../lib/reach.mjs';
 import { writeViewsAsync } from '../lib/views.mjs';
-import { hbPath, stopRunAsync, requeueRunAsync, loadPath, STALE_MS, mergeWorkers } from '../lib/runs.mjs';
-import { isLandingStage } from '../lib/usageguard.mjs';
-import { SHARE_KEY, RESERVE, CEILING, shareOf } from '../lib/share.mjs';
+import { hbPath, stopRunAsync, requeueRunAsync, loadPath, STALE_MS } from '../lib/runs.mjs';
+import { SHARE_KEY, RESERVE, shareOf } from '../lib/share.mjs';
 import { runSpeedA, isWorker } from '../lib/speed.mjs';
 import { AUTO_FILE } from '../lib/deliverables.mjs';
 import { fixFiles } from '../lib/prcache.mjs';
@@ -41,7 +40,7 @@ import { fileHistory, fileCommit, fileBlame, sourceFile } from '../lib/gitfile.m
 import { branchesFile } from '../lib/branches.mjs';
 import { quietFlag } from '../lib/tick.mjs';
 import { homeDir, realPath } from '../lib/config.mjs';
-import { executorExtra, capsOfRun, runHarness } from '../lib/executors.mjs';
+import { executorExtra, capsOfRun } from '../lib/executors.mjs';
 import { loadCatalogue, loadCatalogueA, coordinatorModels, isCoordinatorModel, LIVE_HARNESSES, listOf, listWords, availability, fallbackKey, listTime, ranOn, ranDiffers } from '../lib/models.mjs';
 import { authFile } from '../lib/authguard.mjs';
 import { cacheFile as vendorCacheFile } from '../lib/vendorstatus.mjs';
@@ -54,18 +53,15 @@ import { loadMachine, loadProject, ConfigError } from '../lib/config.mjs';
 const FIRST_LANE = 'first';   // META-OOTB F-1: the lane the first-task box opens
 import { dwarfOf, doerOf } from '../lib/crew.mjs';
 import { notify as sendNotice, batchHours, ntfyServer, defaultTransport as notifyTransport } from '../lib/notify.mjs';
-import { costRollup, primeUsage, accountUsage, weekStart, nextReset, parseReset } from '../lib/cost.mjs';
 import { Worker } from 'node:worker_threads';
 import { speedwatch, routeKey, countsOf } from './speedwatch.mjs';
-import { snap, key as snapKey, newSnap, readText, readTextA, existsA, existsS, statS, statA, readdirA, prime, forget, readJsonS } from '../lib/fsnap.mjs';
+import { snap, newSnap, readText, readTextA, existsA, existsS, statS, statA, readdirA, prime, forget, readJsonS } from '../lib/fsnap.mjs';
 import { ART_FILES } from './norn/assets.mjs';
 import { loadFolder } from '../lib/folder.mjs';
 import { homeEvents } from './home.mjs';
 import { parseLedgerLine } from './ledger.mjs';
 import { ledgerConfig } from '../lib/ledger.mjs';
-import { loopOf, renameHome, alertLimits } from '../lib/sync.mjs';
-import { headcount as countHeads } from '../lib/headcount.mjs';
-import { CAPS_FILE } from '../lib/homecaps.mjs';
+import { loopOf, renameHome } from '../lib/sync.mjs';
 import { codeAt } from '../lib/codecli.mjs';
 import { pageTargets, targetsFile } from '../lib/codetargets.mjs';
 import { graphMapPage } from '../lib/codemapgraph.mjs';
@@ -86,15 +82,11 @@ import { testsView, testsFiles, suiteOf, testsPart, runtimePart, RUNTIME_DAYS } 
 import { cacheLog, cacheDirOf } from '../lib/testcache.mjs';
 import { repoFile } from '../lib/testtimes.mjs';
 import { projectHome, subdirOf, inDir } from '../lib/monorepo.mjs';
-import { usageWeek } from '../lib/usageweek.mjs';
-import { usageReading, readingFile } from '../lib/status.mjs';
-import { classCost } from '../lib/classcost.mjs';
-import { advise, decidedKeys, writeAdviceCache, loadAdviceDataAsync } from '../lib/advice.mjs';
-import { replayReportFile } from '../lib/eval/report.mjs';
+import { readingFile } from '../lib/status.mjs';
 import { guardRows, guardView, openRefusals } from '../lib/guardview.mjs';
 import { crossingsAsync, placeFiles, placeText, storedFindings } from '../lib/advisory.mjs';
 import { slopHist } from '../lib/slophist.mjs';
-import { slopHolds, unwaived, slopFiles, slopDir, meterSeries, waiverCmd, voiceFindings, voicePrecision, hostWrite } from '../lib/slop/host.mjs';
+import { slopHolds, unwaived, slopFiles, meterSeries, waiverCmd, voiceFindings, voicePrecision, hostWrite } from '../lib/slop/host.mjs';
 import { meterDelta, loadMeter } from '../lib/slop/meter.mjs';
 import { effectiveRules, explainOf, primeRules } from '../lib/slop/check.mjs';
 import { lintersFiles } from '../lib/slop/linters.mjs';
@@ -298,12 +290,13 @@ export function createDashboard(o) {
   const cx = { o, fail, hash, kid, track, pick, one, st, stAsync, runsOf, hbAge, viewsA, wroteHandoff, hoOfA, metaCli, readA, iso, line, projectsDir, codexDir, cache, metaRootDir, META_CLI, RECORD_FILES,
     hoHooks, foreign, machineFile, run, PKEY, pview, ixOf: p => ixOf(p), pauseOfP: p => pauseOfP(p), rec: (p, ev) => rec(p, ev),
     get projects() { return projects; }, projectOf: d => projectOf(d), stCached: p => stCached(p), policyOf: p => policyOf(p), cliFail: r => cliFail(r),
-    firstP, laneFrom, platform, str, tail, FIRST_LANE, pausedFiles: p => pausedFiles(p), refusedOf: p => refusedOf(p), get speed() { return speed; },
+    firstP, laneFrom, platform, str, tail, FIRST_LANE, pausedFiles: p => pausedFiles(p), refusedOf: p => refusedOf(p), get speed() { return speed; }, get ver() { return ver; },
+    machine, read, reloadProjectsA, catalogueOf: p => catalogueOf(p), pauseView: ps => pauseView(ps), reachStrip: () => reachStrip(), settingsState: p => settingsState(p),
     get checkinStarting() { return checkinStarting; }, set checkinStarting(v) { checkinStarting = v; },   // replyNow (inbox) and /api/checkin share the flag
     asRefresher: fn => asRefresher(fn), rmSig: p => rmSig(p), gitSig: p => gitSig(p) };
   // the pages not moved yet (PLAN-W9 3.4, open decision 1): what a module takes of them, built at its cx.use (a name declared further
   // down is in place by then); the stage that moves a page deletes its entry, D10 the table
-  const REST = { spend: () => ({ apiOn, spendOf }), shell: () => ({ readingOf }), context: () => ({ ins, insCache }), docs: () => ({ docsList, fwdLow }) };
+  const REST = { settings: () => ({ saveSettings }), context: () => ({ ins, insCache, setupOf }), docs: () => ({ docsList, fwdLow }), slop: () => ({ meterView }) };
   const { mods, routeOf } = routeModules(o.routes ?? ROUTES, cx, REST), hooks = (k, ...a) => mods.filter(m => m[k]).map(m => m[k](...a));
   const stores = new Map();   // p.state -> { store, homes (the listing it follows), polled (ms) }
   const logsOf = (p, hs) => [...RECORD_FILES.map(f => path.join(p.state, f + '.jsonl')), crewFile(p.state), path.join(p.state, 'relay.jsonl'),
@@ -542,31 +535,6 @@ export function createDashboard(o) {
   }
 
   // ---------- tab data ----------
-  // gap #9: API billing only - one project's $ per lane: today / 7 days / to date (ended runs = the CLI's figure, running = a live estimate)
-  const apiOn = ps => billingOf(policyOf(ps[0]))?.type === 'api';
-  // dash-speed S13: the API-billing spend ($ of the last 24 h on the strip, $ per lane on the Lanes rows) is kept: a request reads the
-  // last figures and never computes them - billing.mjs reads runs.jsonl whole and sync on each change of it, which was 1 strip or
-  // Lanes answer in 10 while runs worked. The refresher computes them: while a page read them in the last minute within
-  // o.spendStaleMs (5 s) of a records change (a new fold object: a run that just ended) and else every o.spendMs (15 s); with no
-  // reader once a minute, so the first answer after a pause is at most that old. Only a key's first ask waits, for the one
-  // computation the refresher's snapshot runs. spendDay walked every running run's transcript
-  // search, sync, in each /api/strip: 210 ms of its 390. txSeed makes that search a few lookups: livecost.mjs's sync findTranscript
-  // walks the projects dir's listing in order and stops at its first hit, so the folders of the running runs' known transcripts go
-  // first in this snapshot's listing (the order of a directory listing means nothing).
-  const spends = new Map();   // key -> { val, at (0: the first computation runs), folds, want, fn, first }
-  const foldsNow = () => projects.map(p => stCached(p));
-  async function txSeed() { if (!projectsDir) return; const { txFind, txs } = cx.use('runs'), live = projects.flatMap(p => runsOf(stCached(p)).filter(r => r.state === 'running')); await txFind(live);
-    const first = new Set(live.map(r => txs.get(r.data?.session_id)?.file).filter(Boolean).map(f => path.basename(path.dirname(f)))), ds = await readdirA(projectsDir);
-    snap.getStore()?.dirs.set(snapKey(projectsDir), [...ds.filter(d => first.has(d.name)), ...ds.filter(d => !first.has(d.name))]); }
-  async function spendStep(c) { try { await txSeed(); c.val = c.fn(); c.folds = foldsNow(); } finally { c.at = Date.now(); } }
-  function spendCached(key, fn) { let c = spends.get(key);
-    if (!c) { spends.set(key, c = { val: null, at: 0, folds: [], want: 0, fn }); c.first = asRefresher(() => spendStep(c)).catch(e => { spends.delete(key); throw e; }); }   // a first computation that threw is its asker's error: the next ask starts over
-    c.want = Date.now(); c.fn = fn; return c.first.then(() => c.val); }
-  /** the refresher's step */
-  async function refreshSpend() { for (const c of spends.values()) { const now = Date.now(), same = c.folds.length === projects.length && foldsNow().every((f, i) => f === c.folds[i]);
-    if (!c.at || now - c.at < (now - c.want > 60000 ? 60000 : same ? (o.spendMs ?? 15000) : (o.spendStaleMs ?? 5000))) continue;
-    await spendStep(c).catch(() => { /* the last figures stand (a log torn mid-append): asked again at its next turn, and the refresher's other steps still run */ }); } }
-  const spendOf = p => spendCached('lanes|' + p.state, () => spendBreakdown(path.dirname(p.state), { projectsDir, projects: [path.basename(p.state)] })[0] ?? { project: p.name, chats: { today: 0, week: 0 }, lanes: [] });
   // remote-header S1 (PLAN section 1): phone access's state. reach.mjs folds the sample; it is taken here, kept in memory and sent on
   // /api/strip as `reach` by agentsSample's rule: a strip request that finds it older than 60 s starts one in the background and answers
   // with the last, one at a time - no page open, no strip request, no tailscale call. A sample = `status --json` and `serve status --json`
@@ -693,144 +661,6 @@ export function createDashboard(o) {
   }
   // the sigs are stat'ed async: the refresher runs beside a request, and a sync stat blocks the loop it shares (dash-async-census)
   const rmSig = async p => (await Promise.all(RECORD_FILES.map(f => statA(path.join(p.state, f + '.jsonl')).then(s => s ? s.mtimeMs + ':' + s.size : '-')))).join('|');
-  // dash-speed S13: spend = the API-billing figures of the last 24 h (spendDayOf; null for any other billing)
-  const spendDayOf = async (p, m) => billingOf(m)?.type === 'api' ? await spendCached('day|' + path.dirname(p.state), () => spendDay(path.dirname(p.state), Date.now(), { projectsDir })) : null;
-  // usage-onereading S1 (RM-a-129): the account's ONE reading (status.mjs usageReading: <state root>/usage-reading.json, the newest tick of
-  // any project), never this project's STATUS.md - so every project's pages show the same weekly and model readings; counted under
-  // another calibration = unknown until a tick counts it again
-  const readingOf = (p, m) => { const root = path.dirname(path.resolve(p.state)); return usageReading(root, m, read(readingFile(root))); };
-  function usage(p, m, spend) {
-    const r = readingOf(p, m), parsed = { rate: r?.rate ?? null, cap: r?.cap ?? null, weekly: r?.weekly ?? null, rateOK: r ? r.rateOK : null, models: r?.models ?? null, readingAt: r?.at ?? null };
-    let live = null; try { live = o.liveUsage ? JSON.parse(read(o.liveUsage, 'null')) : null; } catch { live = null; }
-    const at = Date.parse(live?.at_utc ?? ''), ageMinutes = Number.isFinite(at) ? Math.max(0, (Date.now() - at) / 60000) : null;
-    const fresh = !!live && typeof live.seven_day_pct === 'number' && ageMinutes !== null && ageMinutes < 30;
-    const stop = m.weekly_stop_pct ?? null, used = fresh ? live.seven_day_pct : parsed.weekly;
-    // billing modes (lib/billing.mjs): the mode in words; API billing = the last 24 h of spend vs the daily $ cap, no weekly guard
-    const bm = billingOf(m), b = bm ? { name: bm.name, label: bm.label, type: bm.type } : null;
-    if (bm?.type === 'api') {
-      // gap #9: ended runs + running runs (live estimate) + the dashboard chats; live = the running runs' $ by run id (Running table)
-      const s = spend, cap = usdCap(m);   // dash-speed S13: the kept figures (spendDayOf), never computed per answer
-      return { ...parsed, source: 'api', billing: { ...b, usd: s.usd, runs: s.runs, ended_usd: s.ended_usd, live_usd: s.live_usd, live_runs: s.live_runs, chat_usd: s.chat_usd, chat_turns: s.chat_turns, live: s.live, cap }, weeklyStopPct: null, weeklyUsed: null, resetAt: null, guard: cap !== null && s.usd >= cap ? 'STOP' : 'ok' };
-    }
-    return { ...parsed, source: fresh ? 'live' : 'estimate', billing: b, estimate: { weekly: parsed.weekly, rate: parsed.rate, cap: parsed.cap },
-      weeklyStopPct: stop, weeklyUsed: used ?? null, resetAt: nextReset(parseReset(m.reset)),
-      guard: stop === null || used === null || used === undefined ? 'unknown' : used >= stop ? 'STOP' : 'ok' };
-  }
-  // per-executor usage of claude-compatible providers (own accounts, never in BURN): runs ended in the last 7 days
-  function providerUsage(ps) {
-    const cut = Date.now() - 7 * 86400000, by = {};
-    for (const p of ps) for (const r of runsOf(st(p)).filter(r => r.data.kind === 'provider' && Date.parse(r.updated) >= cut)) {
-      const u = r.end?.usage || {}, x = by[r.data.executor] ??= { name: r.data.executor, runs: 0, tokens: 0, cost_usd: 0 };
-      x.runs++; x.tokens += ['input_tokens', 'output_tokens', 'cache_read_input_tokens', 'cache_creation_input_tokens'].reduce((a, k) => a + (Number(u[k]) || 0), 0);
-      x.cost_usd += Number(r.end?.cost_usd) || 0;
-    }
-    return Object.values(by);
-  }
-  // RM-18 S2: the Overview strip, one count set per Norn. Urd = what landed (a MERGE run that ended done, or a run ruled landed: norn
-  // runs landed), Verdandi = what runs and what is parked, Skuld = open questions, queued runs, the next check-in (the last check-in's
-  // start + the cadence; null = not known). lane-state S5: running and parked are counted from the lanes' states (laneCounts over
-  // lanesState, the kept answer the Lanes rows read: no row is built), on /api/strip and /api/overview alike - the lane records' own
-  // "parked" counted a lane that runs or has landed since, and the Overview counted its table's runs where the strip counted lanes
-  function stripOf(ps, m) {
-    const day = new Date(); day.setHours(0, 0, 0, 0);
-    const evTs = (i, ev) => [...i.history].reverse().find(h => h.ev === ev)?.ts ?? null;
-    const { laneCounts, worldOf } = cx.use('lanes'), landed = [], n = { ...laneCounts(ps.flatMap(p => lanesState(worldOf(p)))), questions: 0, queued: 0 };
-    let ck = null;
-    for (const p of ps) for (const i of Object.values(st(p).items)) {
-      if (i.kind === 'question' && i.state === 'open') n.questions++;
-      else if (i.kind === 'run') {
-        if (i.data.kind === 'checkin') { const t = evTs(i, 'start'); if (t && (!ck || t > ck)) ck = t; continue; }
-        if (i.state === 'queued' && i.data.role !== 'helper') n.queued++;
-        const ts = i.landed ? evTs(i, 'landed') : String(i.data.stage ?? '').toUpperCase() === 'MERGE' && i.end?.outcome === 'done' ? evTs(i, 'end') : null;
-        if (ts) landed.push({ run: i.id, lane: i.data.lane ?? null, project: p.name, ts });
-      }
-    }
-    landed.sort((a, b) => String(b.ts).localeCompare(String(a.ts)));
-    const every = m.policy?.cadence?.checkin_interval_min ?? null;
-    return { landed_today: landed.filter(l => Date.parse(l.ts) >= day.getTime()).length, last_landed: landed[0] ?? null, ...n,
-      checkin: { every_min: every, next: Number.isFinite(every) && ck ? new Date(Date.parse(ck) + every * 60000).toISOString() : null } };
-  }
-  // NORN-UI-NAV: the shell's status strip (GET /api/strip) - light: running runs counted from the run records (never agents(), the
-  // run tree: it took 40-60 s on a big project), the needs-you count (terms.mjs), usage vs the guard and the hourly cap, the next
-  // check-in, the pause; + the first-run box and the setup gaps the landing shows. Same numbers as the Overview's fields.
-  // merge-slot: the Claude pool as the fill splits it - the merges in the merge slots (budget.merge_workers) apart from the lane workers
-  const claudePool = (stages, m) => { const merge = Math.min(stages.filter(isLandingStage).length, mergeWorkers(m));
-    return { claude: { n: stages.length - merge, cap: m.max_claude_workers ?? null }, merge: { n: merge, cap: mergeWorkers(m), reserved: mergeWorkers(m) > 0 } }; };
-  // dash-owner-1123 s.6: the homes' names (sync.mjs's cache)
-  const homeNamesOf = async () => { const cfg = metaRootDir ? ledgerConfig(machine, { metaRoot: metaRootDir, machineFile }) : null; if (!cfg) return {}; try { return JSON.parse(await readA(path.join(cfg.dir, 'home-names.json'), '{}')) || {}; } catch { return {}; } };
-  async function statusStrip(ps) {
-    const m = policyOf(ps[0]), live = ps.flatMap(p => runsOf(st(p)).filter(r => r.state === 'running').map(r => ({ ...r, project: p.name })));
-    const codexR = r => runHarness(r.data) === 'codex', agyR = r => runHarness(r.data) === 'agy', claudeR = r => !codexR(r) && !agyR(r) && (r.data.kind === 'worker' || r.data.kind === 'fake');
-    let needs = 0; for (const p of ps) needs += needsYou(await cx.use('inbox').inbox(p));
-    const meterP = ps.length === 1 && m.policy?.slop?.enabled ? ps[0] : null;
-    if (meterP) await prime({ files: [path.join(slopDir(meterP.state), 'series.json')] });
-    const strip = stripOf(ps, m);   // its lane counts build no row (dash-speed S13: every row of the project was 130 ms of each /api/strip)
-    return { now: iso(), projects: ps.map(p => p.name), needs_you: needs,
-      running: { ...claudePool(live.filter(claudeR).map(r => r.data.stage), m), codex: { n: live.filter(codexR).length, cap: m.max_codex ?? null }, agy: { n: live.filter(agyR).length, cap: m.max_agy ?? null } },
-      home_names: await homeNamesOf(),
-      model_aliases: (await catalogueOf(ps[0])).aliases?.claude ?? {},   // the model chip names an alias run's version (cells.mjs exChip)
-      headcount: await headcountOf(), reach: reachStrip(),   // header-agents S6: the one count the Workers box reads (the old pool / share payload is gone)
-      usage: usage(ps[0], m, await spendDayOf(ps[0], m)), checkin: strip.checkin, strip, ...pauseView(ps), checkin_locked: ps.some(p => cx.use('runs').lockFresh(p)),
-      first_run: ps.length === 1 && !Object.keys(st(ps[0]).items).length ? { project: ps[0].name, lane: FIRST_LANE,
-        caps: Object.fromEntries(['max_claude_workers', 'max_codex', ...(m.max_agy != null ? ['max_agy'] : []), 'weekly_stop_pct', 'usage_rate_cap_pct_per_h'].map(k => [k, m[k] ?? null])) } : null,
-      setup: ps.length === 1 ? setupOf(ps[0]) : null, slop: meterP ? meterView(meterP, { full: false }) : null, speed: (await speed.ready, speed.strip()), version: ver };
-  }
-  // end statusStrip
-  // header-agents S2 (SPEC-header-agents section 9): /api/strip's `headcount` - headcount.mjs counts, this reads what it counts over, on
-  // fs.promises only (a GET never reads sync): every registered project's runs with their heartbeat times, share and pause (never the
-  // page's projects), each other home's run copy of every synced project with its receipt (seen.json polled_at, the newest over the
-  // projects) and its published caps (caps.json, one per synced project: S8's per-project max), the last fetch (the ledger dir's
-// sync-fetch.json), the process sample, and this home's id and name (the Workers box names its own row with it).
-  async function headcountOf() {
-    const js = async f => { try { const x = JSON.parse(await readA(f, 'null')); return x && typeof x === 'object' ? x : null; } catch { return null; } };
-    const budget = (await js(o.budgetFile)) ?? {}, cfg = metaRootDir ? ledgerConfig(machine, { metaRoot: metaRootDir, machineFile }) : null, names = await homeNamesOf(), away = new Map(); let self = null;
-    const newer = (a, b) => (!a || Date.parse(b ?? '') > Date.parse(a) ? b ?? a : a);
-    const rows = await Promise.all(projects.map(async p => {
-      const rs = runsOf(await stAsync(p)), sh = shareOf(budget, p.name), synced = (await readA(path.join(p.state, 'home.json'), null)) !== null;
-      const beats = Object.fromEntries(await Promise.all(rs.filter(r => r.state === 'running').map(async r => [r.id, (await statA(hbPath(p.state, r.id)))?.mtimeMs ?? null])));
-      const pauses = await Promise.all(pausedFiles(p).map(async f => [f, await readA(f, null)])), pz = pauses.find(([, raw]) => raw !== null);
-      if (synced) {
-        const me = homeIdOf(p.state)?.id; if (me && !self) self = { home: me, name: names[me] ?? null };
-        const limit = alertLimits(policyOf(p).policy).heartbeat_min, copies = await copyItemsAsync(p.state, 'run');
-        for (const d of await fs.promises.readdir(path.join(p.state, 'homes'), { withFileTypes: true }).catch(() => [])) {
-          if (!d.isDirectory() || !HOME_RE.test(d.name) || d.name === me) continue;
-          const [seen, caps] = await Promise.all(['seen.json', CAPS_FILE].map(x => js(path.join(p.state, 'homes', d.name, x))));
-          const h = away.get(d.name) ?? away.set(d.name, { home: d.name, name: names[d.name] ?? null, polled_at: null, heartbeat_min: limit, projects: [], runs: [], caps: {} }).get(d.name);
-          h.polled_at = newer(h.polled_at, typeof seen?.polled_at === 'string' ? seen.polled_at : null); h.heartbeat_min = Math.min(h.heartbeat_min, limit);
-          if (caps) h.caps[p.name] = caps;
-          h.projects.push(p.name); h.runs.push(...copies.filter(r => r.home === d.name).map(r => ({ ...r, project: p.name })));
-        }
-      }
-      return { name: p.name, runs: rs, beats, share: { reserve: sh.reserve, ceiling: Number.isInteger(budget[SHARE_KEY]?.[p.name]?.[CEILING]) ? sh.ceiling : null }, pause: pz ? parsePause(pz[1], pz[0]).mode : null, synced };
-    }));
-    return countHeads({ now: Date.now(), staleMs: STALE_MS, budget, projects: rows.sort((a, b) => a.name.localeCompare(b.name)), homes: [...away.values()].sort((a, b) => a.home.localeCompare(b.home)),
-      sync: cfg ? await js(path.join(cfg.dir, 'sync-fetch.json')) : null, sessions: cx.use('runs').agentsState(), me: self });
-  }
-  async function overview(ps) {
-    const m = policyOf(ps[0]);
-    const needs = [], tree = [];
-    for (const p of ps) { needs.push(...(await cx.use('inbox').inbox(p)).filter(isNeed)); tree.push(...await cx.use('runs').agents(p)); }
-    const live = tree.filter(n => n.state === 'running');
-    const isCodex = n => runHarness(n) === 'codex', isAgy = n => runHarness(n) === 'agy', isClaude = n => !isCodex(n) && !isAgy(n) && (n.kind === 'worker' || n.kind === 'fake');
-    const codex = live.filter(isCodex).length, agy = live.filter(isAgy).length;
-    // the Running table lists exactly the runs its header counts (VISUAL-B S1 bug 1), each with its lane's row (runningRows: the lane's
-    // own state and line, whatever it is - this route wrote "Running" on the row of a lane whose run Lanes called lost)
-    const counted = live.filter(n => isCodex(n) || isAgy(n) || isClaude(n)), on = new Set(counted.map(n => `${n.project}|${n.lane}`));
-    const { runningRows, rowsOf } = cx.use('lanes'), running = runningRows(counted, ps.flatMap(p => rowsOf(p, { pick: (_l, name) => on.has(`${p.name}|${name}`) })));
-    // burn30 = cache tokens of the last 30 min with no model or token split: no list price, so no %/h (usage-priced S1; priced burn: S2)
-    const burners = tree.flatMap(n => [n, ...(n.children || [])]).filter(n => n.burn30 > 0)
-      .map(n => ({ id: n.id, project: n.project, lane: n.lane ?? null, burn30: n.burn30 }))
-      .sort((a, b) => b.burn30 - a.burn30).slice(0, 5);
-    return { now: iso(), projects: ps.map(p => p.name), needs_you: needsYou(needs), needs,
-      running: { ...claudePool(live.filter(isClaude).map(n => n.stage), m), codex: { n: codex, cap: m.max_codex ?? null }, agy: { n: agy, cap: m.max_agy ?? null }, lanes: running },
-      burn: { usage: usage(ps[0], m, await spendDayOf(ps[0], m)), top: burners, executors: providerUsage(ps) },
-      strip: stripOf(ps, m), ...pauseView(ps), checkin_locked: ps.some(p => cx.use('runs').lockFresh(p)),
-      // META-OOTB F-1: a project with no records yet gets the first-task box (+ the caps in force; null = unset = no limit)
-      first_run: ps.length === 1 && !Object.keys(st(ps[0]).items).length ? { project: ps[0].name, lane: FIRST_LANE,
-        caps: Object.fromEntries(['max_claude_workers', 'max_codex', ...(m.max_agy != null ? ['max_agy'] : []), 'weekly_stop_pct', 'usage_rate_cap_pct_per_h'].map(k => [k, m[k] ?? null])) } : null,
-      backlog: cx.use('lanes').backlogOf(ps),   // MERGE-FIRST (4)
-      setup: ps.length === 1 ? setupOf(ps[0]) : null };   // META-ADOPT A3: the setup gaps (rules, caps nobody chose, no merge gate)
-  }
   // dash-speed S13: a log the Guard and the Records answers read whole (scope/refusals.jsonl, slop/checks.jsonl: 1.8 MB on
   // solve-shack) is read and parsed once per change of it: a GET stats it on fs.promises and reads it only when its mtime or size
   // moved (extra: what else the kept value was made from). Each was read and parsed in every /api/guard and /api/records answer.
@@ -841,94 +671,6 @@ export function createDashboard(o) {
     await prime({ files }); const v = fn(); perFile.set(k, { sig, v }); return v;
   }
   const refusedOf = p => perChange('refused ' + p.state, [refusalsFile(p.state)], () => refusals(p.state));   // every refusal, oldest first
-  // cost per lane (META-OPS-R1 #7): the roll-up of engine/lib/cost.mjs, cached one UI tick; ended runs memoized (never re-read),
-  // running transcripts / rollouts tailed from their last byte offset; the fold is the cached one (re-read on a records change)
-  const costTail = new Map(), costMemo = new Map(), costViews = new Map(), weekMemo = new Map(), USAGE_TICK_MS = 15000;
-  // account usage: the Claude transcripts root scanned by a background worker (account-refresh.mjs) into a
-  // state-dir cache file and hands back its window entries; a view only sums those (never scans or parses the cache inline) and
-  // starts a refresh when they are older than ACCOUNT_REFRESH_MS. The first scan reads the whole root (minutes); later ones
-  // only the changed files' appended bytes. Until the first refresh of this dash process lands: account n/a (refreshing).
-  const accountCacheFile = firstP() ? path.join(firstP().state, 'account-usage.json') : path.join(metaRootDir, 'local', 'account-usage.json'), ACCOUNT_REFRESH_MS = 60000;
-  const acct = { running: null, last: null, started: null, data: null, worker: null };
-  function accountRefresh() {
-    if (acct.running) return acct.running;
-    acct.started = new Date().toISOString();
-    acct.running = new Promise(resolve => {
-      let w;
-      const fin = v => { const { entries, ...rest } = v; if (v.ok && entries) { acct.data = { entries, at: v.at }; acct.sig = hash(JSON.stringify(entries)); }
-        acct.last = { ...rest, started: acct.started, ended: new Date().toISOString() }; acct.running = null; resolve(acct.last); };
-      try { w = new Worker(new URL('../lib/account-refresh.mjs', import.meta.url), { workerData: { projectsDir, cacheFile: accountCacheFile, entries: true } }); }
-      catch (e) { return fin({ ok: false, error: String(e?.message || e) }); }
-      w.unref(); acct.worker = w;
-      w.once('message', fin); w.once('error', e => fin({ ok: false, error: String(e?.message || e) }));
-      w.once('exit', c => { if (acct.worker === w) acct.worker = null; if (acct.running) fin({ ok: false, error: 'worker exit ' + c }); });
-    });
-    return acct.running;
-  }
-  function accountKick() {
-    const age = acct.data ? Date.now() - Date.parse(acct.data.at) : Infinity;
-    if (!acct.running && age > ACCOUNT_REFRESH_MS && o.accountRefresh !== false) accountRefresh();
-  }
-  const dlvFacts = p => (cx.use('lanes').deliverablesOf(p).rows || []).map(r => ({ id: r.id, runs: [r.run, ...(r.runs || [])].filter(Boolean), merged_at: ['merged', 'installed'].includes(r.state) ? 'merged' : null }));
-  // dash-speed S6: the codex runs' measures on fs.promises (the log, the rollout walk, its tail) before a sync roll-up reads them. Every
-  // reader of costTail (usageView, classesFor's callers) primes first: a live run's primed measure is as fresh as the last prime
-  const primeCost = ps => primeUsage(ps.flatMap(p => runsOf(stCached(p))), { codexDir, cache: costTail, memo: costMemo });
-  function classesFor(p, now, since) {   // its caller primes (primeCost)
-    const pol = policyOf(p).policy;
-    return classCost([{ project: p.name, items: runsOf(stCached(p)), dlvs: dlvFacts(p), policy: { executors: pol.executors, critical_lanes: pol.critical_lanes } }],
-      { now, since: since ?? now - 7 * 86400000, projectsDir, codexDir, cache: costTail, memo: costMemo });
-  }
-  // the open advice of a project = advise() over its class table and its effective settings; a decided card (a decision
-  // with data.advice = its key) is hidden. Cached per project for the Inbox (ADVICE_TTL_MS); the last count goes to <state>/advice.json
-  // for the digest line. Never writes a policy: POST /api/advice does, on a tap.
-  const adviceMemo = new Map(), ADVICE_TTL_MS = 300000;
-  function adviceFor(p, classes, now = Date.now()) {
-    const a = advise(classes, policyOf(p), { project: p.name, now, data: adviceData, decided: decidedKeys(Object.values(st(p).items)) });
-    track(writeAdviceCache(p.state, a));   // the digest's cache, on fs.promises: close() awaits it
-    adviceMemo.set(p.name, { at: Date.now(), a });
-    return a;
-  }
-  async function adviceOf(p, fresh = false) {
-    const hit = adviceMemo.get(p.name);
-    if (!fresh && hit && Date.now() - hit.at < ADVICE_TTL_MS) return hit.a;
-    await Promise.all([stAsync(p), readA(p.file), o.budgetFile ? readA(o.budgetFile, '{}') : null]);
-    adviceData ??= await loadAdviceDataAsync();
-    await primeCost([p]);
-    const now = Date.now(), resetMs = Date.parse(parseReset(policyOf(p).reset) ?? '');
-    return adviceFor(p, classesFor(p, now, Number.isFinite(resetMs) ? weekStart(resetMs, now) : null), now);
-  }
-  let adviceData = null;   // the shipped advice table (presets/advice/models.json): read once, on fs.promises
-  async function usageView(ps, url) {
-    const days = Math.min(30, Math.max(1, Math.round(Number(url.searchParams.get('days')) || 7)));
-    const key = ps.map(p => p.name).join(',') + '|' + days, hit = costViews.get(key);
-    if (hit && Date.now() - hit.at < USAGE_TICK_MS) return { ...hit.v, cached: true };
-    // the headline window is the current weekly window: the budget's one reset key (local/budget.json reset) -> now (META-OPS-R2)
-    const t0 = process.hrtime.bigint(), B = policyOf(ps[0]), perPct = B.usd_per_pct ?? null, resetAt = parseReset(B.reset);
-    const now = Date.now(), resetMs = Date.parse(resetAt ?? ''), since = Number.isFinite(resetMs) ? weekStart(resetMs, now) : null;
-    const account = since === null || !acct.data ? null : accountUsage('claude', { ...acct.data, since, now });   // provider of the runs headline: Claude
-    accountKick();
-    await primeCost(ps);
-    const parts = ps.map(p => costRollup(runsOf(stCached(p)), { project: p.name, now, days, resetAt, usdPerPct: perPct, projectsDir, codexDir, cache: costTail, memo: costMemo, account }));
-    // META-GUARD R1 item 2: where the week's tokens went (outcomes, merged = the cached deliverables rows, top 5 spenders)
-    ps.forEach((p, i) => { try {
-      const dl = dlvFacts(p);
-      parts[i].week = usageWeek([{ project: p.name, items: runsOf(stCached(p)), dlvs: dl }], { now, week: !!resetAt, resetAt, usdPerPct: perPct, projectsDir, codexDir, cache: costTail, memo: costMemo, smemo: weekMemo });
-    } catch (e) { parts[i].week = { error: String(e.message).slice(0, 200) }; } });
-    // META-TEND P2: what each kind of work costs - per completed stage by class x executor x model x effort, same window; the Fable count
-    ps.forEach((p, i) => { try { parts[i].classes = classesFor(p, now, since); } catch (e) { parts[i].classes = { error: String(e.message).slice(0, 200) }; } });
-    // META-TEND P4: the advice cards over that table (the Inbox shows the same cards) + the replay test report, when one was written
-    // (dash-speed S6: the advice table and the report on fs.promises)
-    adviceData ??= await loadAdviceDataAsync();
-    const replays = await Promise.all(ps.map(p => readA(replayReportFile(p.state), null)));
-    ps.forEach((p, i) => {
-      try { parts[i].advice = parts[i].classes.error ? { error: parts[i].classes.error } : adviceFor(p, parts[i].classes, now); } catch (e) { parts[i].advice = { error: String(e.message).slice(0, 200) }; }
-      try { parts[i].replay = replays[i] === null ? null : JSON.parse(replays[i]); } catch { parts[i].replay = null; /* a report that is not JSON (half written, or hand-edited): the page shows no replay line until the next one */ }
-    });
-    if (apiOn(ps)) await Promise.all(ps.map(async (p, i) => { try { parts[i].spend = await spendOf(p); } catch (e) { parts[i].spend = { error: String(e.message).slice(0, 200) }; } }));   // gap #9
-    const v = { parts, ms: Number(process.hrtime.bigint() - t0) / 1e6, account_refresh: { running: !!acct.running, started: acct.started, last: acct.last, cache: accountCacheFile } };
-    costViews.set(key, { at: Date.now(), v });
-    return { ...v, cached: false };
-  }
   // doc-findings-view S2: the tests view with its stored advisories (tests/advisories.json) held to the places form - an old-form copy throws, naming the migration
   const testedView = (state, suite) => { const t = testsView(state, suite); storedFindings(t.advisories?.list, 'tests/advisories.json'); return t; };
   const docsList = p => (p.docs || []).map((d, i) => ({ i, tab: d.tab, path: d.path, exists: existsS(d.path) }));
@@ -969,7 +711,7 @@ export function createDashboard(o) {
   const turn = () => new Promise(r => setImmediate(r));
   async function refresh() {
     cx.use('runs').sampleAgents();
-    await refreshSpend(); if (closing) return;
+    await cx.use('spend').refreshSpend(); if (closing) return;   // once per turn, not per project: the kept spend is machine-wide
     for (const p of [...projects]) for (const step of [() => cx.use('lanes').refreshDlv(p), ...mods.filter(m => m.refresh).map(m => () => m.refresh(p)),
       async () => { const { plans, refreshPlan } = cx.use('lanes'), c = plans.get(p.name); if (!c || c.busy) return; const basis = await rmSig(p) + '#' + await gitSig(p); if (!c.at || (c.basis !== basis && Date.now() - c.at > (o.planTtlMs ?? 30000))) refreshPlan(p, c, basis); },
       () => { if (ins.has(p.name)) insCache(p); }]) { if (closing) return; step(); await turn(); }
@@ -1085,7 +827,7 @@ export function createDashboard(o) {
     await Promise.all([prime({ files: [...testsFiles(p.state), ...slopFiles(p.state).filter(f => !slopLogs.includes(f)), targetsFile(p.state), ...lintersFiles()] }), primeRules(p.project_dir)]);   // META-DASH-ASYNC R1: the parts' files on fs.promises
     const errors = [], fault = (name, e, dflt) => { errors.push(`${name}: ${String(e.message).slice(0, 200)}`); return dflt; };
     const part = (name, f, dflt) => { try { return f(); } catch (e) { return fault(name, e, dflt); } }, partA = async (name, f, dflt) => { try { return await f(); } catch (e) { return fault(name, e, dflt); } };
-    const ig = insForGuard(p), ins = ig.v?.error ? (errors.push(ig.v.error), null) : ig.v, tests = part('tests', () => testedView(p.state), null), advice = await adviceOf(p).catch(e => { errors.push(`models: ${String(e.message).slice(0, 200)}`); return null; });
+    const ig = insForGuard(p), ins = ig.v?.error ? (errors.push(ig.v.error), null) : ig.v, tests = part('tests', () => testedView(p.state), null), advice = await cx.use('spend').adviceOf(p).catch(e => { errors.push(`models: ${String(e.message).slice(0, 200)}`); return null; });
     // the project's one SloppaChoppa switch: off = no slop rows (his recorded holds stay on disk)
     const pol = policyOf(p).policy, slop = pol.slop.enabled;
     // S13: a held branch's open blocks from the one parse of holds.json (host.mjs openBlocks parses it again per branch: 1 MB, 8 branches on solve-shack)
@@ -1207,7 +949,7 @@ export function createDashboard(o) {
   }
   // the usage a Send approves: one docs-class run as Settings routes it today, at the class's measured median cache reads (7 days)
   async function fixUsage(p) {
-    await primeCost([p]);
+    const { primeCost, classesFor } = cx.use('spend'); await primeCost([p]);
     const e = policyOf(p).policy.executors?.docs ?? {}, who = [e.executor, [e.model, e.effort].filter(Boolean).join(' ')].filter(Boolean).join(', ');
     const c = classesFor(p, Date.now()).byClass.filter(x => x.project === p.name && x.class === 'docs').sort((a, b) => b.measured - a.measured)[0];
     const med = c?.measured ? c.cache_read.median : null;
@@ -1228,11 +970,11 @@ export function createDashboard(o) {
     // tick refresh repaints the Branches view), and the async caches (git-derived deliverables, account usage) - one stat per file +
     // two timestamps per poll; kick() keeps the caches fresh while watched
     sig: () => fresh(async () => (await Promise.all([p.ledger, readingFile(path.dirname(path.resolve(p.state))), o.liveUsage, branchesFile(p.state), ...(p.docs || []).map(d => d.path)].map(f => (f ? statSig(f) : '-'))))
-      .concat([acct.sig ?? '-', ...hooks('sig', p)]).join('|')),   // cache CONTENT hashes: an unchanged refresh is no event
+      .concat(hooks('sig', p)).join('|')),   // cache CONTENT hashes: an unchanged refresh is no event
     // DEC-341: a new instruction view / the end of a rebuild a page shows as "refreshing" goes out at once, outside the pulse window
     // (bounded: one change per rebuild, a rebuild at most one per insTtlMs)
     urgent: () => insSig(p.name),
-    kick: () => fresh(async () => { await primeFor([p]); accountKick(); }).catch(() => { /* the next kick retries */ }) });   // the children: the refresher's
+    kick: () => fresh(async () => { await primeFor([p]); cx.use('spend').accountKick(); }).catch(() => { /* the next kick retries */ }) });   // the children: the refresher's
   async function openStream(req, res, url) {
     const ps = pick(url, { all: true }), from = decodeCursor(req.headers['last-event-id'] ?? '');
     if (!(await streams.join(ps.map(p => p.name).join('|'), ps.map(streamSource), res, from))) throw fail(429, `Too many dashboard tabs open (max ${STREAM_MAX})`);
@@ -1324,7 +1066,7 @@ export function createDashboard(o) {
     const now = runs.filter(r => (['running', 'queued', 'claimed'].includes(r.state) || (r.end?.outcome === 'handoff' && !r.resume && hoOf(p, r)?.step === 'ending')) && r.data.kind !== 'checkin' && r.data.role !== 'helper')
       .map(r => { const n = nodes.get(r.id) ?? {}; return { run: r.id, lane: r.data.lane ?? null, ...doerOf(r), state: r.state, ran_min: n.ran_min ?? null, ctx: n.ctx ?? null, handoff: n.handoff ?? hoOf(p, r) }; })
       .sort((a, b) => (a.state === 'running' ? 0 : 1) - (b.state === 'running' ? 0 : 1));
-    const u = usage(p, m, await spendDayOf(p, m)), items = Object.values(s.items);
+    const { usage, spendDayOf } = cx.use('shell'), u = usage(p, m, await spendDayOf(p, m)), items = Object.values(s.items);
     const side = { now, usage: { used: u.weeklyUsed ?? null, stop: u.weeklyStopPct ?? null }, interval_min: m.policy?.cadence?.checkin_interval_min ?? null,
       checkins_paused: stopsCheckins(pauseOfP(p)), limits: limitLines(p.state),   // RM-37: Pause check-ins / Pause everything   // META-LIMIT-GATE: executors out of quota
       waiting: needs.map(n => ({ id: n.id, type: n.type, title: n.title ?? n.id, created: n.created ?? null })),
@@ -1733,17 +1475,6 @@ data: ${JSON.stringify(l)}
       if (typeof data.fp !== 'string' || typeof data.up !== 'boolean') throw fail(400, 'fp (a finding fingerprint) and up (true or false) are needed');
       try { return { ok: true, ...hostWrite(p.state, { type: 'rating', fp: data.fp, up: data.up, by: 'dashboard' }) }; } catch (e) { throw fail(400, e.message); }
     }
-    if (route === '/api/advice') {   // META-TEND P4: the advice card's one tap - apply its Settings change, or keep the setting; both recorded
-      if (!['apply', 'keep'].includes(data.verdict)) throw fail(400, 'verdict must be apply or keep');
-      const c = (await adviceOf(p, true)).cards.find(x => x.key === data.key);
-      if (!c) throw fail(409, 'That advice is no longer open (decided, or the numbers changed). Reload.');
-      const saved = data.verdict === 'apply' ? await saveSettings(p, c.change, settingsState(p).version) : null;
-      const r = await rec(p, { kind: 'decision', ev: 'create', by: 'dashboard', data: { lane: 'advice', question: `${c.title} (${c.check})`, advice: c.key,
-        choice: data.verdict === 'apply' ? `applied: ${Object.entries(c.change).map(([k, v]) => `${k} = ${v}`).join(', ')}` : 'kept the setting as it is',
-        why: `${c.text} Source: ${c.source?.ref ?? '-'} read ${c.source?.read ?? '-'}. ${c.trial}.` } });
-      adviceMemo.delete(p.name); costViews.clear();
-      return { ...r, settings: saved };
-    }
     throw fail(404, 'Not found');
   }
   // the Settings save path (the Settings tab, and the advice card's one tap with the version it read just now)
@@ -1910,8 +1641,8 @@ data: ${JSON.stringify(l)}
       }
       if (req.method === 'GET') {
         if (route.startsWith('/api/') && !NO_STATE.test(route)) {   // the snapshot of the projects this GET reads (fs.promises, concurrently)
-          const want = url.searchParams.get('project') ?? firstP()?.name, t = performance.now();
-          await primeFor(route === '/api/projects' || want === 'all' ? projects : projects.filter(x => x.name === want));
+          const want = url.searchParams.get('project') ?? firstP()?.name, t = performance.now(), every = routeOf('GET', route)?.run.every;   // a route that reads every project says so
+          await primeFor(every || want === 'all' ? projects : projects.filter(x => x.name === want));
           tr.prime = performance.now() - t;
         }
         // W9D1: a route module's GET; one that answered itself (W9D2: the live feed's event stream on q.res) is not sent again
@@ -1937,12 +1668,8 @@ data: ${JSON.stringify(l)}
         if (route === '/norn/assets.json') { const has = await Promise.all(ART_FILES.map(f => existsA(path.join(ART, f)))); return send(200, { present: ART_FILES.filter((f, i) => has[i]).map(f => f.replace(/\.png$/, '')) }); }
         const am = route.match(/^\/norn\/art\/([a-z0-9-]+\.png)$/);   // the owner's art pick, by the asset map's file names only
         if (am && ART_FILES.includes(am[1]) && await existsA(path.join(ART, am[1]))) return send(200, await fs.promises.readFile(path.join(ART, am[1])), 'image/png');
-        if (route === '/api/projects') { await reloadProjectsA(); const needs = await Promise.all(projects.map(async p => needsYou(await cx.use('inbox').inbox(p)))); return send(200, { projects: projects.map((p, i) => ({ name: p.name, title: p.title ?? p.name, needs: needs[i] })) }); }   // needs: the Home's pick order
         if (route === '/api/adopt/repos') return send(200, { repos: await reposNear() });
         if (route === '/api/adopt') return send(200, await adoptView(one(url)));
-        if (route === '/api/overview') return send(200, await overview(pick(url, { all: true })));
-        if (route === '/api/strip') return send(200, await statusStrip(pick(url, { all: true })));
-        if (route === '/api/usage') return send(200, await usageView(pick(url, { all: true }), url));
         if (route === '/api/docs') { const p = one(url), kp = docKeyPath(p, url.searchParams.get('file') ?? ''); if (kp) await prime({ files: [kp] }); return send(200, await docsAt(p, url)); }   // META-UX-BUILD S3
         if (route === '/api/instructions') return send(200, insOf(one(url), url));
         if (route === '/api/guard') return send(200, await guardAt(one(url), url));   // META-TEND P6
@@ -2039,13 +1766,13 @@ data: ${JSON.stringify(l)}
   const startSyncLoop = (m = machine) => { const cfg = machineFile ? ledgerConfig(m, { metaRoot: metaRootDir, machineFile }) : null;
     if (cfg?.remote) { syncL = loopOf(cfg, { cli: args => kid(process.execPath, [META_CLI, ...args], { env: cliEnv, timeout: 120000 }).then(out => ({ code: 0, out, err: '' }), e => ({ code: 1, out: '', err: e.message })) }); syncL.start(); } };
   startSyncLoop();
-  const close = async () => { closing = true; const looped = syncL?.stop(); clearInterval(verT); clearInterval(storeTimer); clearInterval(refresher); clearInterval(parityTimer); hooks('close'); streams.close();
+  const close = async () => { closing = true; const looped = syncL?.stop(); clearInterval(verT); clearInterval(storeTimer); clearInterval(refresher); clearInterval(parityTimer); const ended = hooks('close'); streams.close();
     while (inflight.size) await Promise.allSettled([...inflight]);   // a read that ends may start the next (a poll's roadmap rebuild): none past closing
     await Promise.all([...stores.values()].map(c => c.store.close())); await looped; await Promise.all([...kids].map(c => new Promise(r => { c.once('close', r); c.kill(); })));
     await speed.stop(); await timing.writes;
     for (const r of chatStreams) r.end();
-    await Promise.all([...chats.values()].map(c => c.close())); if (acct.worker) await acct.worker.terminate().catch(() => {});
+    await Promise.all([...chats.values()].map(c => c.close())); await Promise.all(ended);   // the modules' workers (spend's account refresh)
     await Promise.all([...insWorkers].map(w => w.terminate()));
     return new Promise(r => { if (!server.listening) return r(); server.close(r); server.closeIdleConnections(); }); };
-  return { server, token, boot, feeds: cx.use('runs').feeds, streams, close, speed, parity, staleMs: STALE_MS, accountRefresh: () => acct.running || accountRefresh() };
+  return { server, token, boot, feeds: cx.use('runs').feeds, streams, close, speed, parity, staleMs: STALE_MS, accountRefresh: () => cx.use('spend').accountRefresh() };
 }
