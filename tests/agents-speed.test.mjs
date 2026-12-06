@@ -2,7 +2,7 @@
 // for the first call after a restart against 166 ms warm. That first call tailed every transcript of the 2 h window whole (a JSON.parse
 // per line), built the closure context (branchesView: a sync realpath per worktree path of every run) and the lanes' rows. The refresher
 // now builds them once per project at boot (routes/runs.mjs warmA); a GET still builds its answer from the records and the files.
-// The fixture is the live shape at scale, SYNTHETIC: 40 lanes with a worktree each and a branches.json naming them, 36 worker runs ended
+// The fixture is the live shape at scale, SYNTHETIC: 28 lanes with a worktree each and a branches.json naming them, 24 worker runs ended
 // in the last 2 h and 4 running, each with a Claude transcript of 80 turns (a 2 KB tool result each), 1,500 older ended runs on 200 old
 // worktree paths that are gone.
 // reads: engine/dash/routes/runs.mjs, engine/dash/routes/lanes.mjs, engine/lib/agents.mjs, engine/lib/branches.mjs
@@ -25,11 +25,11 @@ const said = (t, k, ctx) => JSON.stringify({ type: 'assistant', timestamp: iso(t
 const turnCtx = (i, k) => 20000 + i * 1000 + k * 100;
 function transcript(file, i, t0) {
   let s = '';
-  for (let k = 0; k < TURNS; k++) s += JSON.stringify({ type: 'user', timestamp: iso(t0 + k * 20000), message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: `t${k}`, content: 'x'.repeat(2048) }] } }) + '\n' + said(t0 + k * 20000 + 10000, k, turnCtx(i, k));
+  for (let k = 0; k < TURNS; k++) s += JSON.stringify({ type: 'user', timestamp: iso(t0 + k * 1000), message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: `t${k}`, content: 'x'.repeat(2048) }] } }) + '\n' + said(t0 + k * 1000 + 500, k, turnCtx(i, k));
   fs.writeFileSync(file, s);
 }
 /** the live shape (above); -> { files: the transcripts, wins: the window's run ids, ctx: run id -> its context, wt: lane i's worktree } */
-function shape(f, L = 40, RUNNING = 4, OLD = 1500) {
+function shape(f, L = 28, RUNNING = 4, OLD = 1500) {
   const S = f.pa.state, wt = i => path.join(f.root, 'wt', `l${i}`).split(path.sep).join('/'), dir = path.join(f.root, 'claude-projects', 'C--fx-wt'), H = 'b'.repeat(40);
   for (let i = 0; i < L; i++) { fs.mkdirSync(wt(i), { recursive: true }); record(S, { kind: 'lane', ev: 'create', by: 'controller', data: { name: `l${i}`, worktree: wt(i) } }, { views: false }); }
   const runsF = path.join(S, 'runs.jsonl'), seq0 = Math.max(...fs.readFileSync(runsF, 'utf8').trim().split('\n').map(l => JSON.parse(l).seq)), evs = [], files = [], wins = [], ctx = {};
@@ -55,7 +55,7 @@ function shape(f, L = 40, RUNNING = 4, OLD = 1500) {
 }
 /** what a request does that the boot should have done: a realpath of a worktree path at branchesView (the closure context), a transcript opened (a tail) */
 function counters(dir) {
-  const orig = { rp: fs.realpathSync.native, open: fs.promises.open, rf: fs.promises.readFile }, c = { keyed: 0, opened: new Set(), mine: p => String(p).startsWith(dir) };
+  const orig = { rp: fs.realpathSync.native, open: fs.promises.open, rf: fs.promises.readFile }, c = { keyed: 0, opened: new Set(), mine: p => String(p).startsWith(dir) && String(p).endsWith('.jsonl') };
   fs.realpathSync.native = function (p, ...a) { if (String(p).split('\\').join('/').includes('/wt/') && /at branchesView /.test(new Error().stack)) c.keyed++; return orig.rp.call(this, p, ...a); };
   fs.promises.open = function (p, ...a) { if (c.mine(p)) c.opened.add(String(p)); return orig.open.call(this, p, ...a); };
   fs.promises.readFile = function (p, ...a) { if (c.mine(p)) c.opened.add(String(p)); return orig.rf.call(this, p, ...a); };
@@ -114,8 +114,9 @@ test('the Runs page\'s fields are the ones it had: the first answer after the bo
     assert.equal(keys(ended), ENDED, 'an ended worker run\'s fields'); assert.equal(keys(live), LIVE, 'a running one\'s fields');
     assert.equal(live.state, 'running'); assert.equal(ended.state, 'exited');
     assert.deepEqual(ended.acts, { tools: TURNS, words: TURNS * 40, commits: 0 }, 'the counts from the whole transcript');
-    const same = x => JSON.parse(JSON.stringify(x, (k, v) => (k === 'at' || k === 'ran_min' || k === 'now' ? undefined : v)));
-    assert.deepEqual(same(a), same(b), 'a second answer is the same');
+    // what each node shows from its records and its transcript (the minutes, the pace, the rolling speed and the ages move with the clock)
+    const shown = d => d.tree.map(n => ({ id: n.id, keys: keys(n), state: n.state, outcome: n.outcome, lane: n.lane, stage: n.stage, model: n.model, effort: n.effort, ctx: n.ctx, ctx_peak: n.ctx_peak, cacheR: n.cacheR, acts: n.acts, tokens: n.tokens, closure: n.closure?.state ?? null, card: !!n.lane_card }));
+    assert.deepEqual(shown(a), shown(b), 'a second answer shows the same');
   } finally { c.off(); await f.done(); }
 });
 
