@@ -72,7 +72,7 @@ test('S3 row 1: a file changed outside Norn shows the notice on its rows; Accept
   assert.match((await act(f, { act: 'accept', file: 'P-hide.json' })).data.error, /P-hide\.json/, 'a file that does not load is not accepted');
 }));
 
-test('S3 row 2: Norn\'s own write - the switch, the CLI verb - shows no notice', () => withStore(async (f, dir) => {
+test('S3 row 2: Norn\'s own write - the switch, the CLI verb - shows no notice', () => withStore(async f => {
   await act(f, { act: 'found' });
   const sw = await f.post('/api/guarantor', { project: 'kestrel', id: 'K16', from: 'on', was: 'WARN', to: 'on', level: 'BLOCK', why: 'back to its file' });
   assert.equal(sw.status, 200, JSON.stringify(sw.data));

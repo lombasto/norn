@@ -19,11 +19,12 @@ const OVR = 'overrides.json', LANES = ['slop-rules', 'guarantors'];
 const ownDir = pd => path.join(pd, 'rules', 'slop'), isRuleFile = n => n === OVR || /^P-.*\.json$/.test(n);
 const sha = t => crypto.createHash('sha256').update(t).digest('hex').slice(0, 16);
 const err = (status, m) => Object.assign(new Error(m), { status });
-const parseOv = t => { try { const j = JSON.parse(t ?? '{}'); return j && typeof j === 'object' && !Array.isArray(j) ? j : {}; } catch { return {}; } };
+const parseOv = t => { try { const j = JSON.parse(t ?? '{}'); return j && typeof j === 'object' && !Array.isArray(j) ? j : {}; } catch { return {}; /* a hand edit that is not JSON: no entries here, so the notice names every entry of the other text (the loader names the fault) */ } };
 // the same meaning, key order aside (a hand-written file and Norn's JSON.stringify(..., 2) differ in bytes, not in what they say)
 const canon = v => (Array.isArray(v) ? v.map(canon) : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map(k => [k, canon(v[k])])) : v);
 const sameMeaning = (a, b) => JSON.stringify(canon(a)) === JSON.stringify(canon(b));
-const word = s => (s.state === 'off' ? 'off' : s.state === 'watch' ? `${s.level} watch` : s.level);
+// a POST's read of a file it (or the CLI) may have just written: never the GET snapshot's primed copy; BOM stripped as fsnap does; null = none
+const fresh = p => fs.promises.readFile(p, 'utf8').then(x => x.replace(/^﻿/, ''), e => { if (e.code === 'ENOENT') return null; throw e; });
 const entryWord = (t, id) => { const e = parseOv(t)[id]; return e === undefined ? 'no patch' : JSON.stringify(e); };
 const size = t => (t === null || t === undefined ? 'none' : `${Buffer.byteLength(t)} bytes`);
 // the patch entries two texts of overrides.json disagree on (null = no file), in the order the newer one has them
@@ -53,6 +54,16 @@ function nornTexts(store, decs) {
   for (const d of decs) { const a = d.data.slop_rule?.after; if (typeof a === 'string' && !(idNum(d.id) <= (m.get(OVR)?.rank ?? -1))) m.set(OVR, { text: a, rank: idNum(d.id) }); }
   return m;
 }
+// one decision's lines of history -> [[rule id, entry]]: a change / undo (data.slop_rule), the files of found / accept (per entry it moved),
+// a slop proposal's Install (its P- file's earlier size; the P- text is in the decision)
+function histLines(d) {
+  const D = d.data, base = { dec: d.id, at: d.created ?? null, by: d.by, why: D.why ?? '' }, s = D.slop_rule;
+  if (s) return [[s.id, { ...base, what: D.undo ? 'undo' : 'change', from: entryWord(s.before, s.id), to: entryWord(s.after, s.id), undo: true }]];
+  if (D.proposal?.id?.startsWith('P-') && D.proposal.to !== 'discard') return [[D.proposal.id, { ...base, what: 'install', from: size(D.rule_files?.[`${D.proposal.id}.json`]?.before), to: D.proposal.to, undo: false }]];
+  if (D.store !== 'found' && D.store !== 'accept') return [];
+  const line = (n, f, id) => [id, { ...base, what: D.store, from: n === OVR ? entryWord(f.before, id) : size(f.before), to: n === OVR ? entryWord(f.after, id) : size(f.after), ...(D.cites?.[id] ? { cite: D.cites[id] } : {}), undo: D.store === 'accept' && n === OVR }];
+  return Object.entries(D.rule_files ?? {}).flatMap(([n, f]) => idsOf(n, f.before, f.after).map(id => line(n, f, id)));
+}
 /**
  * The store as Slop > Rules shows it (sync on the GET's primed snapshot) -> { recorded (the first run is done), notices: [{ file, day,
  * rules }], edited: { id: { file, day } }, history: { id: [{ dec, at, by, what (found | change | undo | accept | install), from, to, why,
@@ -61,25 +72,19 @@ function nornTexts(store, decs) {
 export function storeView({ projectDir, state, items }) {
   const store = readJsonS(writtenFile(state)), recorded = !!store?.files, out = { recorded, notices: [], edited: {}, history: {}, made: {} };
   if (!projectDir) return out;
-  const decs = ruleDecisions(state, items), now = ruleTexts(projectDir), push = (id, e) => (out.history[id] ||= []).push(e);
-  for (const d of decs) {
-    const D = d.data, base = { dec: d.id, at: d.created ?? null, by: d.by, why: D.why ?? '' }, s = D.slop_rule;
-    if (s) push(s.id, { ...base, what: D.undo ? 'undo' : 'change', from: entryWord(s.before, s.id), to: entryWord(s.after, s.id), undo: true });
-    else if (D.store === 'found' || D.store === 'accept') for (const [n, f] of Object.entries(D.rule_files ?? {})) for (const id of idsOf(n, f.before, f.after))
-      push(id, { ...base, what: D.store, from: n === OVR ? entryWord(f.before, id) : size(f.before), to: n === OVR ? entryWord(f.after, id) : size(f.after), ...(D.cites?.[id] ? { cite: D.cites[id] } : {}), undo: D.store === 'accept' && n === OVR });
-    else if (D.proposal?.id?.startsWith('P-') && D.proposal.to !== 'discard') push(D.proposal.id, { ...base, what: 'install', from: size(D.rule_files?.[`${D.proposal.id}.json`]?.before), to: D.proposal.to, undo: false });
-  }
+  const decs = ruleDecisions(state, items), now = ruleTexts(projectDir);
+  for (const [id, e] of decs.flatMap(histLines)) (out.history[id] ||= []).push(e);
   for (const [id, h] of Object.entries(out.history)) { const e = h.at(-1); out.made[id] = e.cite ?? (e.what === 'found' ? 'as found' : e.dec); }
-  if (!recorded) return out;
-  const norn = nornTexts(store, decs);
-  for (const n of [...new Set([...norn.keys(), ...Object.keys(now)])].sort()) {
-    const cur = now[n] ?? null, was = norn.get(n)?.text ?? null;
-    if (cur === was) continue;
-    const st = cur === null ? null : statS(path.join(ownDir(projectDir), n)), day = st ? new Date(st.mtimeMs).toISOString().slice(0, 10) : null, rules = idsOf(n, was, cur);
-    out.notices.push({ file: n, day, rules });
-    for (const id of rules) out.edited[id] ||= { file: n, day };
-  }
+  if (recorded) out.notices = notices(projectDir, nornTexts(store, decs), now);
+  for (const n of out.notices) for (const id of n.rules) out.edited[id] ||= { file: n.file, day: n.day };
   return out;
+}
+// a file whose text is not Norn's last write: its day (the file's mtime; null = removed) and the rule ids it moved
+function notices(projectDir, norn, now) {
+  return [...new Set([...norn.keys(), ...Object.keys(now)])].sort().filter(n => (now[n] ?? null) !== (norn.get(n)?.text ?? null)).map(n => {
+    const cur = now[n] ?? null, st = cur === null ? null : statS(path.join(ownDir(projectDir), n));
+    return { file: n, day: st ? new Date(st.mtimeMs).toISOString().slice(0, 10) : null, rules: idsOf(n, norn.get(n)?.text ?? null, cur) };
+  });
 }
 
 /** the first run: every rule file as found, one decision; each patch entry cites this home's newest decision naming it and overrides.json */
@@ -105,6 +110,12 @@ export function acceptPlan({ projectDir, state, items, file }) {
   const before = nornTexts(readJsonS(writtenFile(state)), ruleDecisions(state, items)).get(file)?.text ?? null, after = ruleTexts(projectDir)[file] ?? null;
   return { names: [file], choice: `accept the hand edit of ${file} (${n.rules.join(', ') || 'no entry'})`.slice(0, 600), data: { store: 'accept', rule_files: { [file]: { before, after } }, rules: n.rules } };
 }
+// overridePlan's change that makes a rule's entry `be` again (undefined = no entry: the rule file's own state, level and params);
+// cur = its entry now (a param it set and `be` did not goes back to the file's), b = the rule as its file has it
+function backTo(be, cur, b) {
+  const keys = [...new Set([...Object.keys(be?.params ?? {}), ...Object.keys(cur?.params ?? {})])], watch = be && 'shadow' in be ? be.shadow : b.shadow;
+  return { state: be?.enabled === false ? 'off' : watch ? 'watch' : 'on', level: be?.level ?? b.level, params: Object.fromEntries(keys.map(k => [k, be?.params?.[k] ?? null])) };
+}
 /**
  * Undo one decision's change of one rule: its patch entry as it was before that decision, written through overridePlan (the switch's
  * check and text). When the result means what the decision's `before` said, the earlier bytes are written (key order and a hand-written
@@ -117,20 +128,20 @@ export function undoPlan({ projectDir, state, items, id, dec }) {
   const be = parseOv(before)[id], cur = parseOv(readText(path.join(ownDir(projectDir), OVR)))[id];
   const b = id.startsWith('P-') ? JSON.parse(readText(path.join(ownDir(projectDir), `${id}.json`)) ?? 'null') : loadRules().find(r => r.id === id);
   if (!b) throw err(400, `no slop rule ${id}`);
-  const keys = [...new Set([...Object.keys(be?.params ?? {}), ...Object.keys(cur?.params ?? {})])];
-  const change = { state: be?.enabled === false ? 'off' : (be && 'shadow' in be ? be.shadow : b.shadow) ? 'watch' : 'on', level: be?.level ?? b.level, params: Object.fromEntries(keys.map(k => [k, be?.params?.[k] ?? null])) };
-  let s; try { s = overridePlan(projectDir, id, change); } catch (e) { throw err(400, e.message); }
+  let s; try { s = overridePlan(projectDir, id, backTo(be, cur, b)); } catch (e) { throw err(400, e.message); }
   if (sameMeaning(parseOv(s.after), parseOv(s.before))) throw err(409, `${id} is as it was before ${dec} already`);
   const text = before !== null && sameMeaning(parseOv(s.after), parseOv(before)) ? before : s.after;
-  return { file: s.file, text, choice: `undo ${dec}: ${word(s.from)} -> ${word(s.to)}`, slop: { id, from: s.from, to: s.to, before: s.before, after: text } };
+  return { file: s.file, text, choice: `undo ${dec}: ${s.from.state} ${s.from.level} -> ${s.to.state} ${s.to.level}`, slop: { id, from: s.from, to: s.to, before: s.before, after: text } };
 }
 /** after Norn's own write (or an Accept): the named files' texts now are Norn's last write, by decision dec (fs.promises: the dash's POST).
  *  Before the first run (no store) only found starts it: a store of one file would make every other file a hand edit */
 export async function noteWritten(state, projectDir, names, dec, { found = false } = {}) {
   const f = writtenFile(state), fp = fs.promises;
-  let store; try { store = JSON.parse(await fp.readFile(f, 'utf8')); } catch (e) { if (e.code !== 'ENOENT') throw e; if (!found) return; store = { files: {} }; }
+  const was = await fresh(f);
+  if (was === null && !found) return;
+  const store = was === null ? { files: {} } : JSON.parse(was);
   for (const n of names) {
-    const t = await fp.readFile(path.join(ownDir(projectDir), n), 'utf8').then(x => x.replace(/^﻿/, ''), e => { if (e.code === 'ENOENT') return null; throw e; });
+    const t = await fresh(path.join(ownDir(projectDir), n));
     if (t === null) delete store.files[n]; else store.files[n] = { sha: sha(t), text: t, dec, at: new Date().toISOString() };
   }
   await fp.mkdir(path.dirname(f), { recursive: true }); await atomicWriteAsync(f, JSON.stringify(store, null, 1) + '\n');
@@ -138,6 +149,6 @@ export async function noteWritten(state, projectDir, names, dec, { found = false
 /** the texts a write is about to replace (Install of a slop proposal keeps the P- file's earlier text in its decision) -> { name: { before } } */
 export async function beforeTexts(projectDir, names) {
   const out = {};
-  for (const n of names) out[n] = { before: await fs.promises.readFile(path.join(ownDir(projectDir), n), 'utf8').then(x => x.replace(/^﻿/, ''), e => { if (e.code === 'ENOENT') return null; throw e; }) };
+  for (const n of names) out[n] = { before: await fresh(path.join(ownDir(projectDir), n)) };
   return out;
 }
