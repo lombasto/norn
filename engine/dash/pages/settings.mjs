@@ -132,27 +132,34 @@ function remotePane(r) {
 // rows 3-5: install, start, sign in); Funnel gets no Turn on, only the command that turns it off.
 const RK = { true: ['ok', '✓', 'ok'], false: ['bad', '✗', 'fails'], null: ['idle', '·', 'not checked'] };
 const SETUP_STEPS = ['installed', 'signed-in', 'host'], WORKING = ['funnel', 'no-device', 'device-offline', 'no-answer', 'ok'];
+const rlink = c => { const [cls, mark, said] = RK[c.ok]; return `<li class="rlink"><span class="rk ${cls}" role="img" aria-label="${said}">${mark}</span> <span>${esc(c.label)}${c.fix ? `<span class="rfix small">${esc(c.fix)}</span>` : ''}</span></li>`; };
+const rdev = d => `<li><b>${esc(d.name)}</b> <span class="mute">${esc(d.os)}</span> ${chip(d.online ? 'ok' : 'warn', d.seen)}${d.paired ? ` ${chip('ok', 'paired')}` : ''}${d.expired ? ` ${chip('bad', 'key expired')}` : ''}${d.online ? '' : '<span class="rfix small">open the Tailscale app on it and switch it on</span>'}</li>`;
+const linkP = url => `<p class="small"><a href="${esc(url)}" target="_blank" rel="noopener">${esc(url)}</a></p>`;
+/** Turn on / Turn off and the line that says why one is greyed (r = reachOf or null; grey = the phone's disabled attribute, '' on the desktop) */
+function switchButtons(r, grey) {
+  if (r?.trust !== 'tailscale') return { buttons: '', why: '' };
+  const block = r.chain.find(c => SETUP_STEPS.includes(c.id) && c.ok === false), proxy = r.state === 'serve-elsewhere' ? r.proxy ?? '' : '';
+  const on = WORKING.includes(r.state) ? '' : `<button class="strong" data-act="remote-on" data-host="${esc(r.host ?? '')}" data-login="${esc(r.login ?? '')}" data-proxy="${esc(proxy)}"${block ? ' disabled' : grey}>Turn on</button>`;
+  const off = r.state === 'off' ? '' : `<button class="ghost" data-act="remote-off"${grey}>Turn off</button>`;
+  const why = [block && on ? `<p class="small mute">Turn on needs this first: ${esc(block.fix)}</p>` : '', grey && (on || off) ? '<p class="small mute">Turn on / Turn off: on the computer only.</p>' : '',
+    r.state === 'funnel' ? '<p class="small">Turn Funnel off yourself, on this computer: <code class="mono">tailscale funnel --https=443 off</code></p>' : ''].join('');
+  return { buttons: on + off, why };
+}
+/** the last Turn on / off answer ({ ok, on, steps }): each step with its tick or cross, then the done line (Undo after on only) or what failed */
+const switchedSteps = sw => (!sw ? '' : `<ul class="small rchain rsteps">${sw.steps.map(s => rlink({ ok: s.ok, label: `${s.what}${s.cmd ? `: ${s.cmd}` : ''}`, fix: s.said })).join('')}</ul>
+    <p class="small" role="status">${sw.ok ? doneLine(`phone access turned ${sw.on ? 'on' : 'off'}`, sw.on ? undoOf({ act: 'remote-on' }) : null) : `<span>not done: ${esc(sw.steps.find(s => !s.ok)?.said ?? 'a step failed')}</span>`}</p>`);
+/** Settings: the devices paired with Norn, each with Revoke (rm = /api/remote) */
+const pairedList = rm => `<h4>Paired with Norn</h4><ul class="small rdevs">${rm.devices?.length ? rm.devices.map(d => `<li><b>${esc(d.name)}</b>${d.id === rm.viewer ? ' <span class="tag">this device</span>' : ''} <span class="mute">${esc(d.login)} · paired ${esc(fmtTime(d.created))} · seen ${esc(fmtTime(d.last_seen))}</span>
+    <button class="ghost" data-act="remote-revoke" data-id="${esc(d.id)}" data-name="${esc(d.name)}">Revoke</button></li>`).join('') : '<li class="mute">No paired device yet.</li>'}</ul>`;
 export function reachPanel(r, o = {}) {
-  const rm = o.remote ?? {}, desk = !rm.viewer, grey = desk ? '' : ' disabled title="on the computer only"';
-  const link = c => { const [cls, mark, said] = RK[c.ok]; return `<li class="rlink"><span class="rk ${cls}" role="img" aria-label="${said}">${mark}</span> <span>${esc(c.label)}${c.fix ? `<span class="rfix small">${esc(c.fix)}</span>` : ''}</span></li>`; };
-  const dev = d => `<li><b>${esc(d.name)}</b> <span class="mute">${esc(d.os)}</span> ${chip(d.online ? 'ok' : 'warn', d.seen)}${d.paired ? ` ${chip('ok', 'paired')}` : ''}${d.expired ? ` ${chip('bad', 'key expired')}` : ''}${d.online ? '' : '<span class="rfix small">open the Tailscale app on it and switch it on</span>'}</li>`;
-  const ts = r?.trust === 'tailscale', block = r?.chain.find(c => SETUP_STEPS.includes(c.id) && c.ok === false);
-  const turnOn = ts && !WORKING.includes(r.state) ? `<button class="strong" data-act="remote-on" data-host="${esc(r.host ?? '')}" data-login="${esc(r.login ?? '')}" data-proxy="${esc(r.state === 'serve-elsewhere' ? r.proxy ?? '' : '')}"${block ? ' disabled' : grey}>Turn on</button>` : '';
-  const turnOff = ts && r.state !== 'off' ? `<button class="ghost" data-act="remote-off"${grey}>Turn off</button>` : '';
-  const why = [block && turnOn ? `<p class="small mute">Turn on needs this first: ${esc(block.fix)}</p>` : '', !desk && (turnOn || turnOff) ? '<p class="small mute">Turn on / Turn off: on the computer only.</p>' : '',
-    r?.state === 'funnel' ? '<p class="small">Turn Funnel off yourself, on this computer: <code class="mono">tailscale funnel --https=443 off</code></p>' : ''].join('');
-  const sw = o.switched, steps = sw ? `<ul class="small rchain rsteps">${sw.steps.map(s => link({ ok: s.ok, label: `${s.what}${s.cmd ? `: ${s.cmd}` : ''}`, fix: s.said })).join('')}</ul>
-    <p class="small" role="status">${sw.ok ? doneLine(`phone access turned ${sw.on ? 'on' : 'off'}`, sw.on ? undoOf({ act: 'remote-on' }) : null) : `<span>not done: ${esc(sw.steps.find(s => !s.ok)?.said ?? 'a step failed')}</span>`}</p>` : '';
-  const pd = d => `<li><b>${esc(d.name)}</b>${d.id === rm.viewer ? ' <span class="tag">this device</span>' : ''} <span class="mute">${esc(d.login)} · paired ${esc(fmtTime(d.created))} · seen ${esc(fmtTime(d.last_seen))}</span>
-    <button class="ghost" data-act="remote-revoke" data-id="${esc(d.id)}" data-name="${esc(d.name)}">Revoke</button></li>`;
-  const paired = o.revoke && rm.on ? `<h4>Paired with Norn</h4><ul class="small rdevs">${rm.devices?.length ? rm.devices.map(pd).join('') : '<li class="mute">No paired device yet.</li>'}</ul>` : '';
-  const acts = `<div class="acts"><button class="ghost" data-act="reach-check">Check again</button>${rm.on && desk ? '<button class="strong" data-act="remote-pair">Pair a device</button>' : ''}${turnOn}${turnOff}</div>${why}<div class="remote-code" role="status"></div>${steps}`;
-  if (!r) return `<div class="rpanel"><p class="small mute">Phone access: not checked yet - the dashboard checks Tailscale at most once a minute while a page is open; Check again shows its state and Turn on. (The command line does the same: norn remote setup.)</p>${rm.on && rm.url ? `<p class="small"><a href="${esc(rm.url)}" target="_blank" rel="noopener">${esc(rm.url)}</a></p>` : ''}${acts}${paired}</div>`;
+  const rm = o.remote ?? {}, desk = !rm.viewer, sw = switchButtons(r, desk ? '' : ' disabled title="on the computer only"'), paired = o.revoke && rm.on ? pairedList(rm) : '';
+  const acts = `<div class="acts"><button class="ghost" data-act="reach-check">Check again</button>${rm.on && desk ? '<button class="strong" data-act="remote-pair">Pair a device</button>' : ''}${sw.buttons}</div>${sw.why}<div class="remote-code" role="status"></div>${switchedSteps(o.switched)}`;
+  if (!r) return `<div class="rpanel"><p class="small mute">Phone access: not checked yet - the dashboard checks Tailscale at most once a minute while a page is open; Check again shows its state and Turn on. (The command line does the same: norn remote setup.)</p>${rm.on && rm.url ? linkP(rm.url) : ''}${acts}${paired}</div>`;
   const tone = { none: 'idle', ok: 'ok', warn: 'warn', bad: 'bad' }[r.tone] ?? 'warn';
-  const devs = ts && r.state !== 'off' ? `<h4>Your devices</h4><ul class="small rdevs">${r.devices.length ? r.devices.map(dev).join('') : '<li class="mute">No device of yours on this tailnet: install Tailscale on your phone and sign in with the same account.</li>'}</ul>` : '';
+  const devs = r.trust === 'tailscale' && r.state !== 'off' ? `<h4>Your devices</h4><ul class="small rdevs">${r.devices.length ? r.devices.map(rdev).join('') : '<li class="mute">No device of yours on this tailnet: install Tailscale on your phone and sign in with the same account.</li>'}</ul>` : '';
   return `<div class="rpanel"><p>${chip(tone, r.words.replace(/^Phone access: /, ''))} <span class="small">${esc(r.sentence)}</span></p>
-    ${r.url && r.state !== 'off' ? `<p class="small"><a href="${esc(r.url)}" target="_blank" rel="noopener">${esc(r.url)}</a></p>` : ''}
-    <ul class="small rchain">${r.chain.map(link).join('')}</ul>${devs}${acts}${paired}
+    ${r.url && r.state !== 'off' ? linkP(r.url) : ''}
+    <ul class="small rchain">${r.chain.map(rlink).join('')}</ul>${devs}${acts}${paired}
     <p class="small mute">checked ${esc(new Date(r.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }))}${o.revoke ? '' : ' · <a href="?tab=settings&amp;setcat=notify" data-act="reach-settings">Settings &gt; Notifications</a> keeps Revoke'}</p></div>`;
 }
 // NORN-UI-SYNC: Settings > Sync's pane subs (policy.mjs SECTIONS sync, pane:true) from the server's sync block (server.mjs syncInfo).

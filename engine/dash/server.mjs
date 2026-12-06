@@ -139,7 +139,7 @@ export function createDashboard(o) {
   const setRemote = raw => { remote = metaRootDir ? remoteOf({ dash: { remote: raw } }) : null; remoteRaw = raw ?? null; if (remote) pairing ??= createPairing({ file: devicesFile(metaRootDir) }); };
   const remoteWatch = async () => { if (!machineFile || Date.now() - remoteAt < 1000) return; remoteAt = Date.now();
     const s = await fs.promises.stat(machineFile).catch(() => null), sig = s ? s.mtimeMs + ':' + s.size : '-'; if (sig === remoteSig) return; remoteSig = sig;
-    try { if (s) setRemote(JSON.parse((await fs.promises.readFile(machineFile, 'utf8')).replace(/^﻿/, '')).dash?.remote); } catch { /* a half-written or bad file keeps the last config; its next change is read */ } };
+    try { if (s) setRemote(JSON.parse((await fs.promises.readFile(machineFile, 'utf8')).replace(/^\uFEFF/, '')).dash?.remote); } catch { /* a half-written or bad file keeps the last config; its next change is read */ } };
   setRemote(machine.dash?.remote); try { const s = machineFile && fs.statSync(machineFile); remoteSig = s ? s.mtimeMs + ':' + s.size : '-'; } catch { remoteSig = '-'; }
   const sigOf = stats => stats.map(x => (x ? x.mtimeMs + ':' + x.size : '-')).join(' ');
   function reloadProjects(force = false) {

@@ -164,15 +164,18 @@ const tsLine = a => `tailscale ${a.join(' ')}`, said = r => (r.status === 0 ? [r
  * devices stay paired. o: { on, machineFile, port (the dashboard's), host?, login? (setup's overrides), env, kids, facts? (already read) }
  * -> { ok, steps: [{ what, cmd (the command line or null), ok, said }], remote (dash.remote as written, or null when nothing was) }
  */
-export async function remoteApply({ on, machineFile, port, host = null, login = null, env = process.env, kids, facts = null }) {
-  const exe = findTailscale(env), steps = [], step = (what, cmd, ok, s) => { steps.push({ what, cmd, ok, said: s }); return ok; }, o = { env, kids };
-  if (!on) {
-    const m = updateMachine(machineFile, raw => (raw.dash?.remote ? { dash: { ...raw.dash, remote: { ...raw.dash.remote, enabled: false } } } : {}));
-    step('Norn refuses the address', null, true, m.dash?.remote ? 'machine.json dash.remote.enabled = false' : 'dash.remote was not set');
-    if (!exe) step('Serve off', null, true, 'tailscale not found - nothing to stop there');
-    else { const r = await tailscaleA(exe, serveOffCmd(), o); step('Serve off', tsLine(serveOffCmd()), r.status === 0, r.status === 0 ? said(r) || 'stopped' : `failed (exit ${r.status}): ${said(r)} - run it yourself: ${tsLine(serveOffCmd())}`); }
-    return { ok: steps.every(s => s.ok), steps, remote: m.dash?.remote ?? null };
-  }
+export function remoteApply(a) {
+  const steps = [], step = (what, cmd, ok, s) => { steps.push({ what, cmd, ok, said: s }); return ok; };
+  return (a.on ? applyOn : applyOff)({ ...a, exe: findTailscale(a.env ?? process.env), o: { env: a.env ?? process.env, kids: a.kids }, steps, step });
+}
+async function applyOff({ machineFile, exe, o, steps, step }) {
+  const m = updateMachine(machineFile, raw => (raw.dash?.remote ? { dash: { ...raw.dash, remote: { ...raw.dash.remote, enabled: false } } } : {}));
+  step('Norn refuses the address', null, true, m.dash?.remote ? 'machine.json dash.remote.enabled = false' : 'dash.remote was not set');
+  if (!exe) step('Serve off', null, true, 'tailscale not found - nothing to stop there');
+  else { const r = await tailscaleA(exe, serveOffCmd(), o); step('Serve off', tsLine(serveOffCmd()), r.status === 0, r.status === 0 ? said(r) || 'stopped' : `failed (exit ${r.status}): ${said(r)} - run it yourself: ${tsLine(serveOffCmd())}`); }
+  return { ok: steps.every(s => s.ok), steps, remote: m.dash?.remote ?? null };
+}
+async function applyOn({ machineFile, port, host = null, login = null, facts = null, exe, o, steps, step }) {
   if (!step('Tailscale installed', null, !!exe, exe ? fwdExe(exe) : 'tailscale not found - install it from https://tailscale.com/download (Norn never installs it)')) return { ok: false, steps, remote: null };
   const f = facts ?? await tailscaleFacts(exe, o), H = (host ?? f.host)?.toLowerCase().replace(/\.$/, '') ?? null, L = login ?? f.login;
   if (!step('Signed in', null, !!H, H ? `this PC is ${H}${L ? `, signed in as ${L}` : ''}` : 'not signed in or not running - open Tailscale and sign in (or pass --host <pc>.<tailnet>.ts.net --login <you>)')) return { ok: false, steps, remote: null };
