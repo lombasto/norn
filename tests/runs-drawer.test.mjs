@@ -1,6 +1,7 @@
 // Runs: the agent and priority columns, the one-tap feed buttons and the compact run drawer (owner list 2026-11-23 item 4; SPEC 4
 // R1-R7): Summary / Activity / Feed / Facts on the drawer's head, one section shown, a row tap opening Summary and any other open
 // (a &run= load, another page's feed link) Feed; the close button with its Norn art and its classic X. Synthetic rows only.
+// reads: engine/dash/routes/runs.mjs, engine/dash/prose.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

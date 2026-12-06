@@ -1,5 +1,6 @@
 // Feed drawer UI (LANE-MAP-DESIGN 2, 4 slice 3): pure renderers for the drawer head / lines, the Agents rows that open it,
 // and the shell wiring (one EventSource per open drawer on /api/feed; the drawer lives outside the 15 s re-render).
+// reads: engine/dash/routes/runs.mjs, engine/dash/feed.mjs, engine/dash/prose.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
