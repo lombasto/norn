@@ -4,7 +4,7 @@
 // loads it with every module of the folder. It imports neither server.mjs nor another route module.
 import fs from 'node:fs';
 import path from 'node:path';
-import { createChat, leaseChat, readThread, threadFlushed, threadState, chatCost, chatPick, chatCommands, NORN_COMMANDS, CONTEXT_DEFAULT } from '../../lib/chat.mjs';
+import { createChat, readThread, threadFlushed, threadState, chatCost, chatPick, chatCommands, NORN_COMMANDS, CONTEXT_DEFAULT } from '../../lib/chat.mjs';
 import { ActError, showRoots, outboxDir, threadFile } from '../../lib/chatact.mjs';
 import { loadCatalogue, coordinatorModels, isCoordinatorModel } from '../../lib/models.mjs';
 import { RUN_ID_RE } from '../../lib/records.mjs';
@@ -43,35 +43,27 @@ export default cx => {
       // aliases that name one, so /model fable cannot reach a model the row does not offer), the usage estimate for /cost
       choices: { models: coordinatorModels(cat), efforts: EFFORTS, alias: Object.fromEntries(Object.entries(cat.aliases.claude).filter(([, id]) => isCoordinatorModel(cat, id))) }, perPct: b.usd_per_pct || null };
   }
-  function chatOf(p, leased = false) {
-    let c = chats.get(p.name);
-    if (!c) {
-      chatConfig(p);   // a bad Settings value is a 400 before any chat exists
-      c = createChat({ project: p, config: () => chatConfig(p), spawnFn: o.chatSpawnFn, env: cliEnv, leased });
-      chats.set(p.name, c);
-    }
-    return c;
-  }
-  // a GET makes the chat with its lease taken on fs.promises (leaseChat; the sync one blocked the loop on the first chat GET). Two first
-  // GETs share one making: the second would meet the first's lease, a 409. A POST that made it meanwhile (sync chatOf): its chat
+  // a GET or a chat tap makes the chat (createChat takes its lease on fs.promises: a sync one blocked the loop). Two first asks share
+  // one making: the second would meet the first's lease, a 409
   const making = new Map();
-  function chatOfA(p) {
+  function chatOf(p) {
     if (chats.has(p.name)) return Promise.resolve(chats.get(p.name));
     if (!making.has(p.name)) making.set(p.name, (async () => {
-      chatConfig(p);
-      try { await leaseChat(p); } catch (e) { if (chats.has(p.name)) return chats.get(p.name); throw e; }
-      return chatOf(p, true);
+      chatConfig(p);   // a bad Settings value is a 400 before any chat exists
+      const c = await createChat({ project: p, config: () => chatConfig(p), spawnFn: o.chatSpawnFn, env: cliEnv });
+      chats.set(p.name, c);
+      return c;
     })().finally(() => making.delete(p.name)));
     return making.get(p.name);
   }
-  // META-DASH-ASYNC R1: a GET's drain - the outbox is listed on fs.promises; only events waiting there run the (sync, writing) drain;
+  // META-DASH-ASYNC R1: a GET's drain - the outbox is listed first; only events waiting there run the drain (S8a: on fs.promises too);
   // the thread is read into the request snapshot first (readThread is a lookup after this; S13: a chat made by this GET read it sync
   // for its pick) and again after a drain that wrote to it
   async function drainChatA(p) {
     const any = (await readdirA(outboxDir(p.state))).some(e => e.name.endsWith('.json'));
     await readTextA(threadFile(p.state));
     // C3: the chat profile's outbox (cards, timeouts, shown files) reaches the thread on every read too - also while no process runs
-    try { const c = await chatOfA(p); if (any) c.drain(); } catch (e) { if (!e.status) throw e; /* no chat-capable executor: nothing to drain into */ }
+    try { const c = await chatOf(p); if (any) await c.drain(); } catch (e) { if (!e.status) throw e; /* no chat-capable executor: nothing to drain into */ }
     if (any) { forget(threadFile(p.state)); await readTextA(threadFile(p.state)); }
   }
   const actFail = e => (e instanceof ActError ? fail(e.status, e.message) : e);
@@ -91,7 +83,7 @@ export default cx => {
       try { await requeueRunAsync({ state: p.state, run: u.run, after: runOf(u.from)?.data.after ?? [], by: 'dashboard', why }); } catch (e) { throw fail(e.code === 3 ? 409 : 400, e.message); }
     } else throw fail(400, `no undo verb ${u.verb}`);
     await viewsA(p);
-    chatOf(p).note('undone', { line, verb: u.verb, by: 'owner' });
+    (await chatOf(p)).note('undone', { line, verb: u.verb, by: 'owner' });
     return { ok: true, line, verb: u.verb };
   }
   function chatStatus(p) {
@@ -158,7 +150,7 @@ export default cx => {
   // first (lines appended meanwhile wait), reads, replays, then sends the waiting lines past the replay (by line number: no repeat, no gap)
   async function openChat(p, res, from) {
     if (chatStreams.size >= STREAM_MAX) throw fail(429, `Too many chat streams open (max ${STREAM_MAX})`);
-    const c = await chatOfA(p), early = [];
+    const c = await chatOf(p), early = [];
     let send = (l, i) => early.push([l, i]);
     const off = c.subscribe((l, i) => send(l, i));
     chatStreams.add(res);
@@ -187,25 +179,27 @@ data: ${JSON.stringify(l)}
         const from = Math.max(0, (last ? Number(last) + 1 : Number(url.searchParams.get('from'))) || 0);
         await openChat(p, res, from);
       },
-      'POST /api/chat/approve': chatPost(({ data, via }, sendT) => {   // C3: an approval card's button (Approve once / Deny), as the owner - no model in between
+      'POST /api/chat/approve': chatPost(async ({ data, via }, sendT) => {   // C3: an approval card's button (Approve once / Deny), as the owner - no model in between
         if (typeof data.id !== 'string' || !['approve', 'deny'].includes(data.verdict)) throw fail(400, 'id and verdict (approve | deny) are required');
-        try { return sendT({ ok: true, ...chatOf(projectOf(data)).decide(data.id, data.verdict, { via }) }); } catch (e) { throw actFail(e); }
+        const c = await chatOf(projectOf(data));
+        try { return sendT({ ok: true, ...(await c.decide(data.id, data.verdict, { via })) }); } catch (e) { throw actFail(e); }
       }),
       'POST /api/chat/undo': chatPost(async ({ data }, sendT) => sendT(await chatUndo(projectOf(data), data.line))),
       // META-CHAT-CONTROLS R1: the picker - this chat's model / effort from the next turn (null = back to the Settings row) ...
-      'POST /api/chat/pick': chatPost(({ data }, sendT) => {
+      'POST /api/chat/pick': chatPost(async ({ data }, sendT) => {
         const v = {}; for (const k of ['model', 'effort']) if (data[k] !== undefined) { if (data[k] !== null && typeof data[k] !== 'string') throw fail(400, `${k} must be a string or null`); v[k] = data[k]; }
-        try { return sendT({ ok: true, status: chatOf(projectOf(data)).pick(v) }); } catch (e) { if (e.status) throw fail(e.status, e.message); throw e; }
+        const c = await chatOf(projectOf(data));
+        try { return sendT({ ok: true, status: c.pick(v) }); } catch (e) { if (e.status) throw fail(e.status, e.message); throw e; }
       }),
       // ... and "make this the default": the pick becomes the Settings rows chat_model / chat_effort (one source of truth), the pick is cleared
       'POST /api/chat/default': chatPost(async ({ data }, sendT) => {
-        const p = projectOf(data), c = chatOf(p), st0 = c.status();
+        const p = projectOf(data), c = await chatOf(p), st0 = c.status();
         const r = await cx.use('settings').saveSettings(p, { chat_model: st0.model, chat_effort: st0.effort }, cx.settingsState(p).version);
         return sendT({ ...r, status: c.pick({ model: null, effort: null }) });
       }),
-      'POST /api/chat/send': chatPost(({ data, via }, sendT) => {
+      'POST /api/chat/send': chatPost(async ({ data, via }, sendT) => {
         if (typeof data.text !== 'string' || !data.text.trim() || data.text.length > 8000) throw fail(400, 'text is required (maximum 8000 characters)');
-        return sendT(chatOf(projectOf(data)).send(data.text, { via }));
+        return sendT((await chatOf(projectOf(data))).send(data.text, { via }));
       }),
       'POST /api/checkin': free(async ({ data }) => {
         const p = projectOf(data);

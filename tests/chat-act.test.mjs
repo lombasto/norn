@@ -24,7 +24,7 @@ let n = 0;
 const call = async (ctx, name, a = {}) => (await handle({ jsonrpc: '2.0', id: ++n, method: 'tools/call', params: { name, arguments: a } }, ctx)).result;
 const txt = r => r.content.map(c => c.text).join('\n');
 const names = (profile) => handle({ jsonrpc: '2.0', id: 1, method: 'tools/list' }, { profile }).result.tools.map(t => t.name);
-const until = async (pred, ms = 5000) => { const t = Date.now(); for (;;) { const v = pred(); if (v) return v; if (Date.now() - t > ms) throw new Error('timeout'); await new Promise(r => setTimeout(r, 10)); } };
+const until = async (pred, ms = 5000) => { const t = Date.now(); for (;;) { const v = await pred(); if (v) return v; if (Date.now() - t > ms) throw new Error('timeout'); await new Promise(r => setTimeout(r, 10)); } };
 const fakeCli = calls => (argv, env, out) => { calls.push({ argv, role: env.META_ROLE }); if (argv[0] === 'run') out('QUEUED RUN-7 lane x fake m e position 1 (cap)'); return 0; };
 
 test('C3 role and tier table: profile chat = controller tools + norn_show, norn_cli, norn_approve; the tiers of SPEC sec. 3', async () => {
@@ -71,7 +71,7 @@ test('C3 the verbatim guard: a paraphrased directive is refused; the owner\'s ow
   assert.ok(!ok.isError, txt(ok));
   const dir = Object.values(loadState(s).items).find(i => i.kind === 'directive');
   assert.deepEqual([dir.history[0].by, dir.data.via, dir.data.text], ['owner', 'chat:chat', 'no merges to main on fridays']);
-  const done = drain(s).find(e => e.kind === 'done');
+  const done = (await drain(s)).find(e => e.kind === 'done');
   assert.deepEqual(done.undo, { verb: 'revoke', id: dir.id });
 });
 
@@ -106,14 +106,14 @@ test('C3 norn_cli: a non-listed subcommand is refused (nothing runs); a listed o
   const q = await call(ctx, 'norn_cli', { args: ['run', '--queue', '--executor', 'fake', '--lane', 'x', '--brief', 'b'] });
   assert.ok(calls[2].argv.includes('--via') && calls[2].argv[calls[2].argv.indexOf('--via') + 1] === 'chat:chat');
   assert.match(txt(q), /QUEUED RUN-7/);
-  assert.deepEqual(drain(s).find(e => e.kind === 'done' && e.undo?.verb === 'stop').undo, { verb: 'stop', run: 'RUN-7' }, 'a queued run: Undo = stop (withdraw)');
+  assert.deepEqual((await drain(s)).find(e => e.kind === 'done' && e.undo?.verb === 'stop').undo, { verb: 'stop', run: 'RUN-7' }, 'a queued run: Undo = stop (withdraw)');
 });
 
 test('C3 approval card round trip on a fixture thread: tier 2 waits for the tap; Approve once runs it, Deny refuses it; the thread shows card + verdict', async () => {
-  const s = mkTmp('meta-c3-', 'p'), ctx = ctxOf(s), chat = createChat({ project: { name: 'p', state: s }, executor: 'fake', model: 'm', effort: 'e' });
+  const s = mkTmp('meta-c3-', 'p'), ctx = ctxOf(s), chat = await createChat({ project: { name: 'p', state: s }, executor: 'fake', model: 'm', effort: 'e' });
   own(s, 'pause the project please');
   const p1 = call(ctx, 'norn_pause', { mode: 'all' });
-  const card = await until(() => { chat.drain(); return readThread(s).items.find(l => l.kind === 'approval'); });
+  const card = await until(async () => { await chat.drain(); return readThread(s).items.find(l => l.kind === 'approval'); });
   assert.equal(fs.existsSync(path.join(s, 'PAUSED')), false, 'nothing happens before the tap');
   assert.match(card.title, /pause/i); assert.equal(card.timeout_min, 1);
   let ev = homeEvents({ thread: readThread(s).items }).find(e => e.kind === 'approval');
@@ -121,17 +121,17 @@ test('C3 approval card round trip on a fixture thread: tier 2 waits for the tap;
   const html = renderThread([ev], { project: 'p' });
   assert.match(html, new RegExp(`data-act="approve" data-id="${card.id}" data-verdict="approve"`)); assert.match(html, /data-verdict="deny"/); assert.doesNotMatch(html, /disabled/);
   assert.match(html, /<b class="ttl"><span class="prose pinline">[^<]*pause/i, 'readable-text S5: the title and text of the card through the one renderer, inline');
-  chat.decide(card.id, 'approve');
+  await chat.decide(card.id, 'approve');
   const r1 = await p1;
   assert.ok(!r1.isError, txt(r1)); assert.equal(fs.existsSync(path.join(s, 'PAUSED')), true);
-  assert.throws(() => chat.decide(card.id, 'deny'), e => e.status === 409);
-  chat.drain();
+  await assert.rejects(chat.decide(card.id, 'deny'), e => e.status === 409);
+  await chat.drain();
   ev = homeEvents({ thread: readThread(s).items }).find(e => e.kind === 'approval');
   assert.deepEqual([ev.state, ev.cat], ['approved', 'chat']); assert.doesNotMatch(renderThread([ev], { project: 'p' }), /data-act="approve"/);
   // Deny: refused, nothing written
   const p2 = call(ctx, 'norn_pause', { resume: 'all' });
-  const c2 = await until(() => { chat.drain(); return readThread(s).items.filter(l => l.kind === 'approval')[1]; });
-  chat.decide(c2.id, 'deny');
+  const c2 = await until(async () => { await chat.drain(); return readThread(s).items.filter(l => l.kind === 'approval')[1]; });
+  await chat.decide(c2.id, 'deny');
   const r2 = await p2;
   assert.ok(r2.isError); assert.match(txt(r2), /denied by the owner/); assert.equal(fs.existsSync(path.join(s, 'PAUSED')), true);
   assert.equal(homeEvents({ thread: readThread(s).items }).filter(e => e.kind === 'approval')[1].state, 'denied');
@@ -143,15 +143,15 @@ test('C3 timeout = deny + notify: no tap in time denies, pings the owner once, a
   assert.ok(r.isError); assert.match(txt(r), /no tap|timeout/i);
   assert.equal(fs.existsSync(path.join(s, 'PAUSED')), false);
   assert.equal(pings.length, 1); assert.match(pings[0].title, /denied/);
-  const evs = drain(s), id = evs.find(e => e.kind === 'approval').id;
+  const evs = await drain(s), id = evs.find(e => e.kind === 'approval').id;
   assert.deepEqual(evs.filter(e => e.kind === 'verdict').map(e => [e.id, e.verdict, e.why]), [[id, 'deny', 'timeout']]);
-  assert.equal(readVerdict(s, id).why, 'timeout');
-  const chat = createChat({ project: { name: 'p', state: s }, executor: 'fake', model: 'm', effort: 'e' });
-  assert.throws(() => chat.decide(id, 'approve'), e => e.status === 409);
+  assert.equal((await readVerdict(s, id)).why, 'timeout');
+  const chat = await createChat({ project: { name: 'p', state: s }, executor: 'fake', model: 'm', effort: 'e' });
+  await assert.rejects(chat.decide(id, 'approve'), e => e.status === 409);
 });
 
 test('C3 norn_approve (--permission-prompt-tool): Norn tools and read-only files pass, raw shell is off, anything else is a card only the owner answers', async () => {
-  const s = mkTmp('meta-c3-', 'p'), ctx = ctxOf(s), chat = createChat({ project: { name: 'p', state: s }, executor: 'fake', model: 'm', effort: 'e' });
+  const s = mkTmp('meta-c3-', 'p'), ctx = ctxOf(s), chat = await createChat({ project: { name: 'p', state: s }, executor: 'fake', model: 'm', effort: 'e' });
   const decision = r => JSON.parse(txt(r));
   const first = await call(ctx, 'norn_approve', { tool_name: 'mcp__norn__norn_status', input: { view: 'plan' } });
   // live (claude 2.1.314): "Permission prompt tool returned an invalid result. Expected a single text block param" - content only
@@ -161,15 +161,15 @@ test('C3 norn_approve (--permission-prompt-tool): Norn tools and read-only files
   const sh = decision(await call(ctx, 'norn_approve', { tool_name: 'Bash', input: { command: 'rm -rf /' } }));
   assert.equal(sh.behavior, 'deny'); assert.match(sh.message, /off/);
   const p = call(ctx, 'norn_approve', { tool_name: 'WebFetch', input: { url: 'https://x.test', verdict: 'approve' }, tool_use_id: 'toolu_1' });
-  const card = await until(() => { chat.drain(); return readThread(s).items.find(l => l.kind === 'approval'); });
+  const card = await until(async () => { await chat.drain(); return readThread(s).items.find(l => l.kind === 'approval'); });
   assert.match(card.title, /WebFetch/);
-  chat.decide(card.id, 'approve');
+  await chat.decide(card.id, 'approve');
   assert.deepEqual(decision(await p), { behavior: 'allow', updatedInput: { url: 'https://x.test', verdict: 'approve' } });
 });
 
-test('C3 send(): a start that throws leaves no orphan owner line (C2 finding)', () => {
+test('C3 send(): a start that throws leaves no orphan owner line (C2 finding)', async () => {
   const s = mkTmp('meta-c3-', 'p');
-  const chat = createChat({ project: { name: 'p', state: s }, executor: 'fake', model: 'm', effort: 'e', spawnFn: () => { throw new Error('spawn EPERM'); } });
+  const chat = await createChat({ project: { name: 'p', state: s }, executor: 'fake', model: 'm', effort: 'e', spawnFn: () => { throw new Error('spawn EPERM'); } });
   assert.throws(() => chat.send('hello'), /EPERM/);
   assert.equal(readThread(s).items.filter(l => l.kind === 'owner').length, 0);
 });
