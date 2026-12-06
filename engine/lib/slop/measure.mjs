@@ -181,27 +181,67 @@ export function measureDiff({ repo, base, head, tool }) {
 // ---------- per landing, per week (SPEC 4.1 d-f) ----------
 const branchOf = subject => /^Merge pull request #\d+ from [^/\s]+\/(\S+)/.exec(subject)?.[1] || /^Merge branch '?([^'\s]+)'?/.exec(subject)?.[1] || null;
 /**
- * one point per first-parent landing on ref since a day: [{ sha, day, branch, item, subject, code_net, tests_net, over_cap }] (over_cap:
- * the ratchet hits of the landing's diff from its first parent). items: { branch: deliverable id }; skip: Set(sha) already stored.
+ * RM-42 S2: a landing's ratchets as moves by kind -> { new (a function born over a cap), crossed (one that crossed a cap), grew (one
+ * over a cap that grew), file (the file ratchet), added: ['file name'] (the new and crossed ones: the report names them) }. The excess
+ * line is not a move: it stands beside a function line on nearly every merge (PLAN section 2) and says the same thing twice.
+ */
+export function movesOf(rs) {
+  const m = { new: 0, crossed: 0, grew: 0, file: 0, added: [] };
+  for (const r of rs) {
+    if (r.ratchet === 'file') { m.file++; continue; }
+    if (r.ratchet !== 'function') continue;
+    const ms = Object.entries(r.metrics), k = ms.every(([, [b]]) => b === null) ? 'new' : ms.some(([x, [b]]) => b !== null && b <= CAPS[x]) ? 'crossed' : 'grew';
+    m[k]++; if (k !== 'grew') m.added.push(`${r.file} ${r.name}`);
+  }
+  return m;
+}
+/**
+ * one point per first-parent landing on ref since a day: [{ sha, day, branch, item, subject, code_net, tests_net, moves }] (moves:
+ * movesOf the ratchets of the landing's diff from its first parent; null = not measured). items: { branch: deliverable id }; skip: Set(sha) already stored.
  */
 export function landingPoints(repo, ref, since, { tool, items = {}, skip = new Set() } = {}) {
   return landings(repo, ref, since).filter(l => !skip.has(l.sha)).map(l => {
     const branch = branchOf(l.subject), parent = gitRun(repo, ['rev-parse', '--verify', '--quiet', `${l.sha}^1`], { ok: [0, 1] }).trim();
     const m = parent ? measureDiff({ repo, base: parent, head: l.sha, tool }) : null;
     return { sha: l.sha, day: l.day, branch, item: (branch && items[branch]) || null, subject: l.subject, code_net: (l.added.code || 0) - (l.deleted.code || 0),
-      tests_net: (l.added.tests || 0) - (l.deleted.tests || 0), over_cap: m && !m.error ? m.ratchets.length : null };
+      tests_net: (l.added.tests || 0) - (l.deleted.tests || 0), moves: m && !m.error ? movesOf(m.ratchets) : null };
   });
 }
 /** the n merges (points with a branch) that grew the code most */
 export const topMerges = (points, n = 5) => points.filter(p => p.branch).sort((a, b) => b.code_net - a.code_net || (a.sha < b.sha ? -1 : 1)).slice(0, n);
 
-/** U3's churn half: commits in `days` per JS code file at ref times its complexity sum there (the measure run), top n */
-export function hotspots(repo, ref, { tool, days = 30, now = Date.now(), n = 5 } = {}) {
+// ---------- the standing numbers of the whole tree (RM-42 S2: the TREND of the item) ----------
+/**
+ * treeNumbers(repo, ref, { tool }) -> ONE measure pass over every JS code file at ref: { sha, functions, over: { metric: functions over
+ * its cap }, over_any (over any cap), excess (summed over the caps), files_over: [{ file, lines }] (over FILE_CAP.lines, largest first),
+ * top: { fns: [{ file, name, line, excess }], files: [{ file, excess }] } (the n with the most excess), complexity: Map(file -> its
+ * complexity sum) (the hotspots' number: they read it here and make no pass of their own) }
+ */
+export function treeNumbers(repo, ref, { tool, n = 5 } = {}) {
+  const sha = gitRun(repo, ['rev-parse', '--verify', `${ref}^{commit}`]).trim(), files = gitRun(repo, ['ls-tree', '-r', '--name-only', sha]).split('\n').filter(f => f && isJs(f) && classOf(f) === 'code');
+  const texts = blobs(repo, files.map(f => `${sha}:${f}`)), T = new Map(files.map((f, k) => [f, texts[k]]).filter(([, t]) => t !== null)), by = measureTexts(tool, 'tree', T);
+  const over = Object.fromEntries(Object.keys(CAPS).map(m => [m, 0])), fns = [], perFile = [], complexity = new Map();
+  let functions = 0;
+  for (const [file, text] of T) {
+    const xs = functionsOf(by.get(file) || [], text);
+    let ex = 0;
+    functions += xs.length; complexity.set(file, xs.reduce((s, f) => s + f.complexity, 0));
+    for (const f of xs) { const e = excessOf([f]); for (const m of Object.keys(CAPS)) if (f[m] > CAPS[m]) over[m]++; if (e) { fns.push({ file, name: f.name, line: f.line, excess: e }); ex += e; } }
+    perFile.push({ file, lines: codeLines(text), excess: ex });
+  }
+  const top = (xs, k) => xs.filter(x => x[k]).sort((a, b) => b[k] - a[k] || a.file.localeCompare(b.file) || (a.line ?? 0) - (b.line ?? 0));
+  return { sha, functions, over, over_any: fns.length, excess: fns.reduce((s, f) => s + f.excess, 0), files_over: top(perFile.filter(p => p.lines > FILE_CAP.lines), 'lines').map(({ file, lines }) => ({ file, lines })),
+    top: { fns: top(fns, 'excess').slice(0, n), files: top(perFile, 'excess').slice(0, n).map(({ file, excess }) => ({ file, excess })) }, complexity };
+}
+/** the day's point in series.json (structure): treeNumbers' counts without its lists, and test lines per code line (loc totals of the same head) */
+export const structurePoint = (t, totals) => ({ sha: t.sha.slice(0, 10), functions: t.functions, over: t.over, over_any: t.over_any, excess: t.excess, files_over: t.files_over,
+  tests_per_code: totals?.code ? Math.round(100 * (totals.tests || 0) / totals.code) / 100 : null });
+
+/** U3's churn half: commits in `days` per JS code file at ref times its complexity sum there (treeNumbers' complexity of the same ref), top n */
+export function hotspots(repo, ref, { complexity, days = 30, now = Date.now(), n = 5 } = {}) {
   const since = new Date(now - days * 864e5).toISOString(), commits = new Map();
   for (const f of gitRun(repo, ['log', '--no-merges', '--no-renames', '--format=', '--name-only', `--since=${since}`, ref]).split('\n').filter(Boolean)) commits.set(f, (commits.get(f) || 0) + 1);
-  const tree = new Set(gitRun(repo, ['ls-tree', '-r', '--name-only', ref]).split('\n')), files = [...commits.keys()].filter(f => tree.has(f) && isJs(f) && classOf(f) === 'code');
-  const texts = blobs(repo, files.map(f => `${ref}:${f}`)), by = measureTexts(tool, 'head', new Map(files.map((f, k) => [f, texts[k]]).filter(([, t]) => t !== null)));
-  return files.map(f => { const complexity = functionsOf(by.get(f) || []).reduce((s, x) => s + x.complexity, 0); return { file: f, commits: commits.get(f), complexity, score: commits.get(f) * complexity }; })
+  return [...commits.keys()].filter(f => complexity.has(f)).map(f => ({ file: f, commits: commits.get(f), complexity: complexity.get(f), score: commits.get(f) * complexity.get(f) }))
     .filter(h => h.score).sort((a, b) => b.score - a.score || (a.file < b.file ? -1 : 1)).slice(0, n);
 }
 /** U2: fan-in and fan-out of the code files over the code graph at ref -> { in: top n, out: top n } as [{ file, in, out }]; no graph
@@ -226,15 +266,39 @@ export function growthOf({ loc, points, hotspots: hs, fan }) {
 export function renderGrowth(g) {
   if (g.error) return ['## Growth: could not run', '', g.error, ''];
   const L = [`## Growth: the five merges that grew the code most in 7 d (since ${g.since ?? '-'})`, ''];
-  g.merges.forEach((p, i) => L.push(`${i + 1}. \`${p.sha.slice(0, 7)}\` ${p.branch} code ${sign(p.code_net)}, tests ${sign(p.tests_net)}${p.over_cap ? `, ${p.over_cap} over a cap (shadow)` : ''}${p.item ? ` (${p.item})` : ''}: ${p.subject.slice(0, 80)}`));
+  g.merges.forEach((p, i) => L.push(`${i + 1}. \`${p.sha.slice(0, 7)}\` ${p.branch} code ${sign(p.code_net)}, tests ${sign(p.tests_net)}${movesWords(p.moves) ? `, ${movesWords(p.moves)}` : ''}${p.item ? ` (${p.item})` : ''}: ${p.subject.slice(0, 80)}`));
   if (!g.merges.length) L.push('No merge on main in 7 d.');
   L.push('', '| area | code | 7 d | share of the growth |', '|---|---:|---:|---:|', ...g.areas.map(a => `| ${a.area} | ${num(a.code)} | ${delta(a.code, a.then)} | ${Math.round(100 * a.share)} % |`));
   L.push('', '## Hotspots: commits in 30 d x the file\'s complexity sum', '');
-  g.hotspots.forEach((h, i) => L.push(`${i + 1}. \`${h.file}\` ${num(h.score)} = ${h.commits} commits x complexity ${num(h.complexity)}`));
-  if (!g.hotspots.length) L.push('None (no JS code file changed in 30 d).');
+  if (g.hotspots === null) L.push('n/a: the tree measure could not run (the Structure section says why).');
+  else g.hotspots.forEach((h, i) => L.push(`${i + 1}. \`${h.file}\` ${num(h.score)} = ${h.commits} commits x complexity ${num(h.complexity)}`));
+  if (g.hotspots && !g.hotspots.length) L.push('None (no JS code file changed in 30 d).');
   L.push('', `## Fan-in / fan-out (the code graph; fan-out over ${FAN_OUT} is a split candidate)`, '', ...(g.fan.why ? [`n/a: ${g.fan.why}`, ''] : []), 'fan-in (imported by):', ...g.fan.in.map(r => `- \`${r.file}\` ${r.in}`), '', 'fan-out (imports):',
     ...g.fan.out.map(r => `- \`${r.file}\` imports ${r.out}${r.out > FAN_OUT ? ` (over ${FAN_OUT})` : ''}`), '');
   return L;
+}
+/** a landing's moves in words ('' = none, or not measured) */
+const movesWords = m => (!m ? '' : [[m.new, 'new over a cap'], [m.crossed, 'crossed a cap'], [m.grew, 'over a cap grew'], [m.file, `file over ${num(FILE_CAP.lines)} grew`]].filter(([n]) => n).map(([n, w]) => `${n} ${w}`).join(', '));
+/**
+ * RM-42 S2: the daily's Structure section from { now (structurePoint of today), then: { day, point } | null (the series' point 7 days
+ * back), top (treeNumbers' top), points (the landing points of 7 days) } or { error }: the numbers with their change, the five functions
+ * and files with the most excess, the merges that added a function over a cap. It prints numbers; nothing holds by them.
+ */
+export function renderStructure(s) {
+  if (s.error) return ['## Structure: could not run', '', s.error, ''];
+  const { now: n, then } = s, b = then?.point, ch = (x, y) => (y === undefined || y === null ? '' : sign(x - y)), cap = m => `${m} ${CAPS[m]}`;
+  const rows = [['functions', n.functions, b?.functions], ['over a cap (any)', n.over_any, b?.over_any], ...Object.keys(CAPS).map(m => [`over ${cap(m)}`, n.over[m], b?.over?.[m]]),
+    ['summed excess over the caps', n.excess, b?.excess], [`files over ${num(FILE_CAP.lines)} code lines`, n.files_over.length, b?.files_over?.length]];
+  const tpc = n.tests_per_code === null ? 'n/a' : n.tests_per_code.toFixed(2), tpcCh = b?.tests_per_code === null || b?.tests_per_code === undefined || n.tests_per_code === null ? '' : `${n.tests_per_code >= b.tests_per_code ? '+' : ''}${(n.tests_per_code - b.tests_per_code).toFixed(2)}`;
+  const added = s.points.filter(p => p.moves && p.moves.new + p.moves.crossed > 0);
+  const L = [`## Structure: functions over a cap, their excess, files over the file cap (at ${n.sha.slice(0, 7)}; the change is against ${then?.day ?? '-'})`, '',
+    '| number | now | 7 d |', '|---|---:|---:|', ...rows.map(([w, x, y]) => `| ${w} | ${num(x)} | ${ch(x, y)} |`), `| test lines per code line | ${tpc} | ${tpcCh} |`, '',
+    n.files_over.length ? `Files over ${num(FILE_CAP.lines)} code lines: ${n.files_over.map(f => `\`${f.file}\` ${num(f.lines)}`).join(', ')}.` : `No file over ${num(FILE_CAP.lines)} code lines.`, '',
+    'The five functions with the most excess over the caps:', '', ...s.top.fns.map((f, i) => `${i + 1}. \`${f.file}:${f.line}\` ${f.name} ${num(f.excess)}`), ...(s.top.fns.length ? [] : ['None.']), '',
+    'The five files with the most excess:', '', ...s.top.files.map((f, i) => `${i + 1}. \`${f.file}\` ${num(f.excess)}`), ...(s.top.files.length ? [] : ['None.']), '',
+    `Merges in 7 d that added a function over a cap: ${added.length}`, ''];
+  for (const p of added) L.push(`- \`${p.sha.slice(0, 7)}\` ${p.branch ?? p.subject.slice(0, 60)}: ${movesWords(p.moves)} (${p.moves.added.slice(0, 5).map(x => `\`${x}\``).join(', ')}${p.moves.added.length > 5 ? ` +${p.moves.added.length - 5}` : ''})`);
+  return [...L, ...(added.length ? [''] : [])];
 }
 
 /**

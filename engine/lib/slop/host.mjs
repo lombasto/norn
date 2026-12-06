@@ -1,8 +1,9 @@
 // META-SLOP-A (REVIEW-FABLE 2.5 "he returns data, Norn writes"): the ONE writer of SloppaChoppa. The checks, the line counts and
 // the sweep return result objects; hostWrite turns them into Norn's files under <state>/slop/:
 //   holds.json   { [branch]: { lane, run, base, head, at, blocks, resumed? } } - a branch with BLOCK findings; the merge waits on it
-//   series.json  { days: { YYYY-MM-DD: { loc, sweep } } } - the daily points (trends); a day no daily ran is filled from git ({ loc, filled: true })
-//   landings.jsonl one point per landing on main { sha, day, branch, item, subject, code_net, tests_net, over_cap } (S4: which merge moved it)
+//   series.json  { days: { YYYY-MM-DD: { loc, sweep, meter?, structure? } } } - the daily points (trends); a day no daily ran is filled from git
+//                ({ loc, structure?, filled: true }); structure (RM-42 S2): the functions over each cap, the summed excess, the files over the file cap
+//   landings.jsonl one point per landing on main { sha, day, branch, item, subject, code_net, tests_net, moves } (S4: which merge moved it; S2: moves by kind)
 //   checks.jsonl one line per check { branch, base, head, hash (the rule set), findings (the new ones, every level), voice_reads? (the
 //                second voice's calls: the daily cap counts them) } - the door reads it
 //   REPORT.md + report.json - the daily report, its one digest line and the main it read to; daily.started / daily.missed - a daily start, the ones that wrote nothing
@@ -91,8 +92,10 @@ export const revertedAt = (state, branch, head) => slopOutcomes(state).some(o =>
  * The one host write. payload.type:
  *  check  { branch, lane?, run?, base, head, hash (the rule set's), blocks, findings } -> one line in checks.jsonl
  *         (the new findings of every level) + the branch's hold set (blocks) or dropped (none); -> { open, check }
- *  daily  { day, report (markdown), line (the digest line), point ({ loc, sweep }), fill? ({ day: point } from git: only days with no point), main (the sha the landed-unchecked list ran to) } -> the report files
- *  landings { points } -> one line per point whose sha is not stored yet in landings.jsonl -> { added }
+ *  daily  { day, report (markdown), line (the digest line), point ({ loc, sweep, meter?, structure? }), fill? ({ day: point } from git: a day with no point gets
+ *         it, a day with no structure gets its structure), main (the sha the landed-unchecked list ran to) } -> the report files
+ *  landings { points, rebuild? } -> one line per point whose sha is not stored yet in landings.jsonl -> { added }; rebuild: the file is
+ *         these points (RM-42 S2: the stored points measured again from git, each with its moves)
  *  rating { fp, up (true: the finding is right), by } -> one line in ratings.jsonl; only a stored model finding is rated -> { rating }
  *  outcome { branch, lane?, run?, head (the unfixed head), fix? (the autofix commit), action, findings } -> one line per finding in
  *         outcomes.jsonl; a class this switches off is said ONCE on the digest's slop line (report.json; the next daily replaces it) -> { off }
@@ -118,15 +121,17 @@ export function hostWrite(state, payload) {
     fs.writeFileSync(path.join(dir, 'REPORT.md'), payload.report);
     writeJ(path.join(dir, 'report.json'), { day: payload.day, at: new Date().toISOString(), line: payload.line, main: payload.main ?? null });
     const s = slopSeries(state);
-    for (const [d, p] of Object.entries(payload.fill || {})) s.days[d] ||= p;
+    for (const [d, p] of Object.entries(payload.fill || {})) { const was = s.days[d]; s.days[d] = !was ? p : was.structure || !p.structure ? was : { ...was, structure: p.structure }; }   // a real point keeps its own loc
     s.days[payload.day] = payload.point;
     writeJ(path.join(dir, 'series.json'), s);
     return { file: path.join(dir, 'REPORT.md') };
   }
   if (payload.type === 'landings') {
-    const have = new Set(slopLandings(state).map(p => p.sha)), add = payload.points.filter(p => !have.has(p.sha) && have.add(p.sha));
+    const have = new Set(payload.rebuild ? [] : slopLandings(state).map(p => p.sha)), add = payload.points.filter(p => !have.has(p.sha) && have.add(p.sha));
     fs.mkdirSync(slopDir(state), { recursive: true });
-    if (add.length) fs.appendFileSync(landingsFile(state), add.map(p => JSON.stringify(p) + '\n').join(''));
+    const text = add.map(p => JSON.stringify(p) + '\n').join('');
+    if (payload.rebuild) fs.writeFileSync(landingsFile(state), text);
+    else if (add.length) fs.appendFileSync(landingsFile(state), text);
     return { added: add.length };
   }
   if (payload.type === 'rating') {
