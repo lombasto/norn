@@ -5,7 +5,7 @@
 // starts that worker (the routes' default; tests pass o.syncWork); syncOp is exported for the server tests, which call it with a fake gh.
 import path from 'node:path';
 import { Worker, parentPort, workerData, isMainThread } from 'node:worker_threads';
-import { syncJoin, renameHome } from '../lib/sync.mjs';
+import { syncJoin, renameHome, loopGit } from '../lib/sync.mjs';
 import { reconcile } from '../lib/reconcile.mjs';
 import { localClaims } from '../lib/claims.mjs';
 import { ledgerConfig } from '../lib/ledger.mjs';
@@ -17,8 +17,10 @@ const ERRS = { RoadmapError };   // the errors a route maps to a status (a refus
 
 /** op 'join': o = syncJoin's o. op 'reconcile': o = { state, machine, metaRoot, machineFile, by, dry } -> reconcile's result + { off }.
  *  op 'name': o = { machine, metaRoot, machineFile, home, name, by } -> renameHome's result. op 'links': o = { stateDir, links, project,
- *  item } -> checkLinks's stored forms. op 'tree': o = { stateDir, project } -> buildTree's tree */
+ *  item } -> checkLinks's stored forms. op 'tree': o = { stateDir, project } -> buildTree's tree. op 'git': o = { dir, args } -> the sync
+ *  loop's git stdout (sync.mjs loopGit, async: the worker awaits it) */
 export function syncOp(op, o) {
+  if (op === 'git') return loopGit({ dir: o.dir }, o.args);
   if (op === 'join') return syncJoin(o);
   if (op === 'name') { const cfg = ledgerConfig(o.machine, { metaRoot: o.metaRoot, machineFile: o.machineFile }); return cfg ? renameHome(cfg, { home: o.home, name: o.name, by: o.by }) : { off: true }; }
   if (op === 'links') return checkLinks(o.stateDir, o.links, { project: o.project, item: o.item });
@@ -37,6 +39,10 @@ export const syncWork = (op, args) => new Promise((ok, no) => {
   w.once('exit', c => no(new Error(`sync worker exit ${c}`)));   // after a message the promise is settled: a late reject is a no-op
 });
 
+/** the sync loop's git (sync.mjs loopOf's git) in the worker: the dashboard's loop, off its event loop */
+export const loopGitWork = (cfg, args) => syncWork('git', { dir: cfg.dir, args });
+
 if (!isMainThread && workerData?.op) {
-  try { parentPort.postMessage({ ok: syncOp(workerData.op, workerData.o) }); } catch (e) { parentPort.postMessage({ error: e.message, kind: e.constructor?.name }); }
+  const fail = e => parentPort.postMessage({ error: e.message, kind: e.constructor?.name });
+  try { Promise.resolve(syncOp(workerData.op, workerData.o)).then(ok => parentPort.postMessage({ ok }), fail); } catch (e) { fail(e); }
 }
