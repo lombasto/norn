@@ -19,7 +19,7 @@
     {"re":"\\bfall(?:s|ing)?[- ]?back\\s+to\\s+(?:the\\s+|an?\\s+|its\\s+)?(?:old|stored|legacy|previous|deprecated|former|pre-\\w+)\\b","flags":"i","msg":"a fallback to an old form"},
     {"re":"\\b(?:kept|keep|keeps)\\s+(?:alive\\s+)?for\\s+(?:old|legacy|existing)\\s+\\w+|\\bfor\\s+(?:old|legacy)\\s+(?:links|urls|bookmarks|callers|clients|configs|scripts)\\b","flags":"i","msg":"an old form kept for old users"},
     {"re":"\\b(?:its|the|an?|their)\\s+(?:old|former)\\s+(?:name|id|tab|flag|key|command|url|link|alias)s?\\b|\\bold name:|\\bpre-rename\\b","flags":"i","msg":"an old name still honoured"},
-    {"re":"\\b(?:keeps?|kept)\\s+(?:on\\s+)?(?:resolving|working)\\b|\\bstill\\s+(?:accepted|parsed|honou?red|resolves|resolved)\\b","flags":"i","msg":"an old form that still works"},
+    {"re":"\\b(?:keeps?|kept)\\s+(?:on\\s+)?resolving\\b|\\bstill\\s+(?:accepted|parsed|honou?red|resolves|resolved)\\b","flags":"i","msg":"an old form that still works"},
     {"re":"\\bcompat(?:ibility)?\\s+(?:paths?|shims?|layers?|aliases|maps?|redirects?)\\b|\\bcompat\\.json\\b","flags":"i","msg":"a compatibility layer"},
     {"re":"\\bdeprecated\\b","flags":"i","msg":"a deprecated form still accepted"}
   ],
