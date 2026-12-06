@@ -102,15 +102,15 @@ export function pairDiff(files) {
 }
 const metricWords = ms => Object.entries(ms).map(([m, [b, h]]) => `${m} ${b ?? 'new'} -> ${h}${CAPS[m] ? ` (cap ${CAPS[m]})` : ''}`).join(', ');
 /**
- * ratchets({ file, base: { text, fns } | null (the file is new), head: { text, fns }, pairs?, gone? }) -> the shadow findings
+ * ratchets({ file, base: { text, fns } | null (the file is new), head: { text, fns }, moves? }) -> the shadow findings
  * [{ ratchet: function | file | excess, file, line, name, metrics: { metric: [base, head] }, msg, extract?, shadow: true }]: a function over a
  * cap that grew in a metric over its cap, or newly crosses one; a file over FILE_CAP.lines that grew by more than FILE_CAP.grew; a
  * file whose summed excess over the caps grew. A helper is its own function: the excess is what sees a split that hides nothing (two
- * halves both over the cap sum to more). pairs / gone: pairDiff's for this file (a diff's moves); alone, the file's own pairing.
+ * halves both over the cap sum to more). moves: pairDiff's for this file (a diff's moves); without, the file alone.
  * The base excess counts a function where it is at head, so a move adds to neither file.
  */
-export function ratchets({ file, base, head, pairs = null, gone = new Set() }) {
-  const out = [], { fns: bfns = [], text: bt = '' } = base || {}, ht = head.text || '', hfns = head.fns || [], bk = pairs || partners(sides(bfns, bt), sides(hfns, ht));
+export function ratchets({ file, base, head, moves }) {
+  const out = [], { fns: bfns = [], text: bt = '' } = base || {}, ht = head.text || '', hfns = head.fns || [], { pairs: bk, gone } = moves ?? pairDiff([{ file, base, head }])[0];
   for (const f of hfns) {
     const b = bk.get(f), ms = {};
     for (const m of Object.keys(CAPS)) { const bm = b ? b[m] : null; if (f[m] > CAPS[m] && !(bm > CAPS[m] && f[m] <= bm)) ms[m] = [bm, f[m]]; }   // null (new) is never over a cap
@@ -168,7 +168,7 @@ export function measureDiff({ repo, base, head, tool }) {
     const H = measureTexts(tool, 'head', new Map(es.map((e, k) => [e.path, ht[k]]).filter(([, t]) => t !== null)));
     const B = measureTexts(tool, 'base', new Map(es.map((e, k) => [e.old, bt[k]]).filter(([f, t]) => f && t !== null && t !== undefined)));
     const files = es.map((e, k) => ({ file: e.path, base: bt[k] ? { text: bt[k], fns: functionsOf(B.get(e.old) || [], bt[k]) } : null, head: ht[k] === null ? null : { text: ht[k], fns: functionsOf(H.get(e.path) || [], ht[k]) } })), P = pairDiff(files);
-    const rs = files.flatMap((x, k) => (x.head ? ratchets({ ...x, ...P[k] }) : []));
+    const rs = files.flatMap((x, k) => (x.head ? ratchets({ ...x, moves: P[k] }) : []));
     return { size, line, ratchets: rs };
   } catch (e) { return { size, line, ratchets: [], error: String(e.message).split('\n')[0] }; }
 }
