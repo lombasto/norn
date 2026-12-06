@@ -41,7 +41,7 @@ test('Records: one chip row Directives / Decisions, state / age / lane filters, 
   assert.match(html, /class="fchips" role="group" aria-label="Show"><button class="hf" data-act="rec-kind" data-show="directive" aria-pressed="true">Directives <b>2<\/b><\/button><button class="hf" data-act="rec-kind" data-show="decision" aria-pressed="true">Decisions <b>1<\/b>/);
   assert.match(html, /data-act="rec-state" data-show="force" aria-pressed="true">In force <b>2<\/b>/); assert.match(html, /data-act="rec-state" data-show="ended" aria-pressed="true">Ended <b>1<\/b>/);
   assert.match(html, /data-act="rec-age" data-show="7"/); assert.match(html, /data-act="rec-lane" data-show="alpha"/); assert.match(html, /data-act="rec-sort" data-show="cited"/);
-  assert.match(row('DIR-7'), /<em>Owner 01-02 ~03:04Z<\/em>/); assert.match(row('DIR-7'), /data-rid="DIR-8"/); assert.ok(!html.includes('pclamp'), 'a title (at most 160 chars) has no expander');
+  assert.match(row('DIR-7'), /<p><em>Owner 01-02 .*?:04Z<\/em><\/p>/); assert.match(row('DIR-7'), /data-rid="DIR-8"/); assert.ok(!html.includes('pclamp'), 'a title (at most 160 chars) has no expander');   // the meta line in italics (prose marks "~03" as an approximate value)
   assert.match(row('DIR-7'), /data-act="rec-open" data-id="DIR-7"/); assert.match(row('DIR-7'), /cited <b>6<\/b> · 1 edit · stood 19 d/);
   assert.match(row('DIR-7'), /data-act="revoke"/); assert.match(row('DEC-9'), /data-act="overrule"/); assert.doesNotMatch(row('DIR-8'), /data-act="revoke"/);
   assert.match(row('DEC-9'), /1 conflict/); assert.match(row('DEC-9'), /1 violation recorded/);
