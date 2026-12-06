@@ -56,7 +56,7 @@ export function createStreams({ pollMs = 1000, pulseMs = 15000, deriveMs = 60000
   }
   const fileKey = (s, name) => `${s.project}/${name}`;
   // a source's parts {name: signature}; a failed read is null - no part is taken as changed (the next poll reads them again)
-  const partsOf = async f => { try { return f ? { ...(await f()) } : {}; } catch { return null; } };
+  const partsOf = async f => { try { return f ? { ...(await f()) } : {}; } catch { return null; /* a sig read failed: the kept parts stand, the next poll reads them again */ } };
   // the names of the parts of g that differ from the kept ones (a part gone counts); the kept ones become g
   const changed = (kept, g) => { const out = new Set(); for (const k of new Set([...Object.keys(kept), ...Object.keys(g)])) if (String(kept[k]) !== String(g[k])) out.add(k); return out; };
   const sendDerived = (d, s, all) => { const parts = [...d.pend]; d.pend.clear(); for (const c of all) write(c.res, 'derived', { project: s.project, ts: new Date().toISOString(), parts }); };
