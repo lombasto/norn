@@ -12,7 +12,7 @@ import { resultPath } from '../lib/result.mjs';
 import { spawn, execFile } from 'node:child_process';
 import { decodeCursor } from './feed.mjs';
 import { createStreams } from './stream.mjs';
-import { createStore, digestOf, memo } from '../lib/livestate.mjs';
+import { createStore, digestOf } from '../lib/livestate.mjs';
 import { createChat, readThread, threadFlushed, threadState, chatCost, chatPick, chatCommands, NORN_COMMANDS, CONTEXT_DEFAULT } from '../lib/chat.mjs';
 import { ActError, showRoots, insideRoots, outboxDir, threadFile } from '../lib/chatact.mjs';
 import { genWhyNot } from '../lib/setup.mjs';
