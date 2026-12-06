@@ -176,11 +176,12 @@ export default cx => {
     return [...new Set(v)]; };
   // readable-text S8 (DEC-b-391, Q-b-146 'inbox'): the Inbox's Mail group, read-only. The mails ride on no Inbox answer, their count does
   // (mail_n); GET /api/mail lists them when the chip is pressed. The logs are the store's (server.mjs logsOf holds every records file);
-  // what no store holds is primed on fs.promises first, as loadStateAsync does. Newest first by creation (ids of two homes do not sort by time).
+  // what no store holds is primed on fs.promises first, as loadStateAsync does - home.json too: listMail asks for the home once per mail
+  // (205 ms on 1,425 mails read from disk, 18 ms primed). Newest first by creation (ids of two homes do not sort by time).
   const MAIL_LIMIT = 50, MAIL_MAX = 500, MAIL_ID = /^MAIL-(?:[a-z][a-z0-9]{0,15}-)?\d+$/;
   async function mailPrimed(p) {
     const hs = (await readdirA(path.join(p.state, 'homes'))).filter(d => d.isDirectory()).map(d => path.join(p.state, 'homes', d.name));
-    await prime({ files: [recordsFile(p.state, 'mail'), path.join(p.state, 'relay.jsonl'), ...hs.flatMap(d => [path.join(d, 'mail.jsonl'), path.join(d, 'relay.jsonl'), path.join(d, 'seen.json')])].filter(x => !heldEntry(x)) });
+    await prime({ files: [recordsFile(p.state, 'mail'), path.join(p.state, 'relay.jsonl'), path.join(p.state, 'home.json'), ...hs.flatMap(d => [path.join(d, 'mail.jsonl'), path.join(d, 'relay.jsonl'), path.join(d, 'seen.json')])].filter(x => !heldEntry(x)) });
   }
   const mailRows = async p => { await mailPrimed(p);
     return listMail(p.state).map(m => ({ id: m.id, project: p.name, from: m.from, to: m.to, subject: m.subject, state: m.state, urgent: m.urgent, created: m.created, body: m.body, where: m.where })); };
