@@ -28,7 +28,8 @@ test('budgets.json: every route row has its five numbers, the process, alert and
     for (const k of ['p95_ms', 'max_ms', 'kb', 'starts', 'log_reads']) assert.ok(Number.isFinite(b[k]), `${key} ${k}`);
     for (const [k, v] of Object.entries(b.now ?? {})) assert.ok(v > b[k], `${key} now.${k} ${v} is a ratchet over its target ${b[k]}: delete it once at target`);
   }
-  assert.deepEqual(Object.keys(BUDGETS).sort(), ['alert', 'decay', 'process', 'routes']);
+  assert.deepEqual(Object.keys(BUDGETS).sort(), ['alert', 'decay', 'paint', 'process', 'routes']);
+  assert.deepEqual([BUDGETS.paint.p95_ms, BUDGETS.paint.min_n], [1000, 5], 'perf-decay D5: one tab\'s click-to-paint p95 over 1 s, from 5 switches in the window');
   assert.deepEqual([BUDGETS.alert.window_min, BUDGETS.alert.clear_h], [15, 24]);
   // perf-decay D3: the bench's rule (lib/dashbench.mjs decayOf): 25 % over the 7-day median, judged from 4 days of history; a run is the
   // verdict for 36 h (a missed night keeps it half a day more, then a stale verdict goes)

@@ -257,7 +257,7 @@ test('the census counts every GET of Settings and the Ledger page', () => {
 // files the browser loads (the page with its token, the token's renewal, the modules, sheets, vendor libs, the Norn look and art) and the
 // state stream; only the gate (an unpaired phone's pairing page and claim) stays in server.mjs
 const D10_KEYS = { guarantor: ['POST /api/guarantor'], remote: ['GET /api/remote', 'POST /api/remote/pair', 'POST /api/remote/revoke'],
-  speed: ['GET /api/speed', 'GET /api/test/block', 'GET /api/timing'], stream: ['GET /api/stream'] };
+  speed: ['GET /api/speed', 'GET /api/test/block', 'GET /api/timing', 'POST /api/speed/paint'], stream: ['GET /api/stream'] };
 const stub = () => ({ o: {}, projects: [], machine: {}, use: () => ({}), fail: (s, m) => Object.assign(new Error(m), { status: s }) });
 test('server.mjs has no route === test for an /api path outside the gate, no REST, no post; the core\'s routes are in their modules', () => {
   assert.deepEqual([...SERVER.matchAll(/route === '(\/api[^']*)'/g)].map(m => m[1]), ['/api/remote/claim'], 'only the gate\'s claim (an unpaired phone) is tested by literal');
@@ -270,6 +270,7 @@ test('server.mjs has no route === test for an /api path outside the gate, no RES
   }
   for (const k of ['GET /api/remote', 'GET /api/speed', 'GET /api/test/block', 'GET /api/timing']) assert.equal(built[k.split('/')[2] === 'remote' ? 'remote' : 'speed'].routes[k].stateless, true, `${k} reads no project state`);
   for (const k of ['POST /api/remote/pair', 'POST /api/remote/revoke']) assert.equal(built.remote.routes[k].free, true, `${k} runs outside the serial queue, as it did`);
+  assert.equal(built.speed.routes['POST /api/speed/paint'].free, true, 'a paint row (perf-decay D5) waits on no write: outside the serial queue');
   assert.equal(built.guarantor.routes['POST /api/guarantor'].free, undefined, 'the guarantor switch waits in the serial queue, as it did');
   const files = ROUTES.find(x => x.name === 'files'); assert.ok(files, 'routes/files.mjs is loaded');
   const fk = Object.keys(files.mod.default(stub()).routes);
