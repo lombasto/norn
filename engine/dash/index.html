@@ -74,7 +74,7 @@ import { renderDeliverable, dupRefusal, pauseMenu, stripCards } from '/ui.mjs';
 import { matchText, syncLines, setHead } from '/pages/settings.mjs';
 import { LANE_SHOW, LANE_SHOW_DEFAULT } from '/pages/lanes.mjs';
 import { runsViewOf, runsViewQs } from '/pages/runs.mjs';
-import { acts as laneActs, laneEsc, placeOf, placeQs, placeEl, laneAt } from '/pages/lanes-acts.mjs';
+import { acts as laneActs, laneEsc, placeOf, placeQs, placeEl, laneAt, planHz } from '/pages/lanes-acts.mjs';
 import { acts as runActs, runsClose } from '/pages/runs-acts.mjs';
 import { acts as contextActs } from '/pages/context-acts.mjs';
 import { acts as inboxActs, answerPaint, liveTick, pickClick, pickKey, pickKeep, pickFocus, sentState } from '/pages/inbox-acts.mjs';
@@ -614,6 +614,8 @@ document.addEventListener('change', e => {
   if (e.target.matches(SETK)) dirty();
   // MERGE-FIRST: Plan > Up next - a queued run re-queued at the priority picked (its after: conditions kept)
   if (e.target.matches('[data-act="prio"]')) { const d = e.target.dataset; act(() => post('/api/requeue', { project: d.project, run: d.run, priority: e.target.value })); }
+  // lanes-planned S4: a planned row's horizon (pages/lanes-acts.mjs planHz: one roadmap edit, the row moved from the reply)
+  if (e.target.matches('[data-act="plan-hz"]')) planHz(e.target, C);
 });
 // ---- the run document's live feed: pages/runs-feed.mjs (a live run that hands off opens the next run) ----
 const { F, mountFeed } = createFeed({ onFollow: (p, r) => feedGo(p, r) });
@@ -787,8 +789,8 @@ document.addEventListener('click', e => {
   // the Roadmap shows Lanes with that row open; the jump carries the row's project for All projects
   const lrm = e.target.closest('.lrow a.lane-rm[data-rid]');
   if (lrm) { e.preventDefault(); S.place = { tab: 'lanes', id: lrm.dataset.lane }; history.replaceState(null, '', tabUrl()); ridGo(lrm.dataset.rid, lrm.dataset.project); return; }
-  const rid = e.target.closest('a[data-rid]');   // record-id chips in Docs: open the item where it lives
-  if (rid) { e.preventDefault(); ridGo(rid.dataset.rid); return; }
+  const rid = e.target.closest('a[data-rid]');   // record-id chips in Docs: open the item where it lives (a planned row's chip: in its project, lanes-planned S4)
+  if (rid) { e.preventDefault(); ridGo(rid.dataset.rid, rid.dataset.project); return; }
   const b = e.target.closest('button,[data-t],a[data-tab]'); if (!b) return;
   if (b.tagName === 'A') { if (e.ctrlKey || e.metaKey || e.shiftKey || e.button) return; e.preventDefault(); }   // RM-18 S2: a strip link - a plain click stays in the page, a modified one opens its URL
   const p = b.dataset.project, d = b.dataset;
