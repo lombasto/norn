@@ -76,7 +76,7 @@ test('index.html sends the parse through the existing jumps: the id chip (ridGo)
   const html = fs.readFileSync(new URL('../engine/dash/index.html', import.meta.url), 'utf8');
   assert.match(html, /import \{ parseGoto \} from '\/goto\.mjs'/);
   assert.equal((html.match(/S\.laneShow = new Set\(LANE_SHOW\.map/g) || []).length, 1, 'one id-chip jump, called by the chip and the box, not copied');
-  assert.match(html, /if \(rid\) \{ e\.preventDefault\(\); ridGo\(rid\.dataset\.rid\); return; \}/, 'the chip calls it');
+  assert.match(html, /if \(rid\) \{ e\.preventDefault\(\); ridGo\(rid\.dataset\.rid, rid\.dataset\.project\); return; \}/, 'the chip calls it, with its project (a planned row\'s chip in All projects, lanes-planned S4)');
   const sub = html.slice(html.indexOf('function gotoOpen'), html.indexOf('function gotoOpen') + 900);
   for (const x of ['feedGo(', 'openDlv(', 'ridGo(', 'S.codeFile']) assert.ok(sub.includes(x), `the box uses ${x}`);
 });
