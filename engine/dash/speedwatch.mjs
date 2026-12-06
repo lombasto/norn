@@ -154,6 +154,10 @@ export function speedwatch(o = {}) {
     xs.push({ at: now(), ms }); if (xs.length > P.keep_n) xs.shift(); paints.set(tab, xs); return true;
   }
   const lim = (key, k) => B.routes[key]?.now?.[k] ?? B.routes[key]?.[k];
+  // D5: a row per tab painted in keep_h or with its breach open: a tab nobody opens now is not under (null), as a route nobody asks
+  const paintRows = t => [...new Set([...paints.keys(), ...[...open.keys()].filter(k => k.startsWith('paint ')).map(k => k.slice(6))])].map(tab => {
+    const xs = (paints.get(tab) ?? []).filter(x => x.at > t - win).map(x => x.ms), p = pct(xs, 0.95);
+    return { budget: `paint ${tab}`, route: null, value: r1(p), limit: B.paint.p95_ms, unit: 'ms', over: p !== null && xs.length >= B.paint.min_n && p > B.paint.p95_ms }; });
   // every budget with its value over the window: { budget, route, value, limit, unit, over }
   function values(t) {
     const out = [];
@@ -167,10 +171,7 @@ export function speedwatch(o = {}) {
       row('kb', last?.bytes === null || last?.bytes === undefined ? null : r1(last.bytes / 1024), 'KB');
       for (const k of ['starts', 'log_reads']) row(k, warm.length ? Math.max(...warm.map(x => x[k])) : null, 'n');
     }
-    // D5: a row per tab painted in keep_h or with its breach open: a tab nobody opens now is not under (null), as a route nobody asks
-    const tabs = new Set([...paints.keys(), ...[...open.keys()].filter(k => k.startsWith('paint ')).map(k => k.slice(6))]);
-    for (const tab of tabs) { const xs = (paints.get(tab) ?? []).filter(x => x.at > t - win).map(x => x.ms), p = pct(xs, 0.95);
-      out.push({ budget: `paint ${tab}`, route: null, value: r1(p), limit: B.paint.p95_ms, unit: 'ms', over: p !== null && xs.length >= B.paint.min_n && p > B.paint.p95_ms }); }
+    out.push(...paintRows(t));
     const P = B.process, ls = loop.filter(x => x.at > t - win), rss = rssLimit;
     // p99 only over a minute with enough ticks to have one (6000 a minute): a short first minute is no sample
     const p99 = ls.filter(x => x.count >= 1000).map(x => x.p99);
