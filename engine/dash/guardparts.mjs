@@ -48,6 +48,19 @@ const kindsOf = rows => Object.fromEntries(KIND_ORDER.map(k => [k, rows.filter(r
  * (H- / T- rows: low, never warn, no chip; on a big project most of the rows) and without patch text; the counts stay whole */
 export const chipView = g => ({ ...g, rows: (g.rows || []).filter(r => !/^[HT]-/.test(r.id)).map(r => capPlaces(typeof r.patch === 'string' ? { ...r, patch: true } : r)) });
 
+// RM-42 S2: By age's second chart - the structure series the daily stores per day (series.json days[d].structure, lib/slop/measure.mjs
+// structurePoint): functions over any cap and over each cap, one line each, and the last day's numbers. The caps are named in the labels
+// (lib/slop/measure.mjs CAPS; this file is served to the page, which cannot load lib/).
+const STRUCT_LINES = [['over_any', 'over a cap'], ['complexity', 'complexity over 20'], ['lines', 'lines over 80'], ['depth', 'depth over 4'], ['params', 'params over 6']];
+export const STRUCT_DAYS = 90;
+/** series.json's days -> { days, series: [{ key, label, points }], last: { day, ...structure } } over the last STRUCT_DAYS days with a structure point | null (none yet) */
+export function structureOf(days = {}) {
+  const pts = Object.entries(days).filter(([, p]) => p?.structure).sort(([a], [b]) => (a < b ? -1 : 1)).slice(-STRUCT_DAYS).map(([day, p]) => ({ day, ...p.structure }));
+  if (!pts.length) return null;
+  const y = (p, k) => (k === 'over_any' ? p.over_any : p.over?.[k] ?? 0);
+  return { days: pts.map(p => p.day), series: STRUCT_LINES.map(([k, label]) => ({ key: 'st-' + k, label, points: pts.map(p => ({ x: p.day, y: y(p, k) })) })), last: pts.at(-1) };
+}
+
 /** the guard view (guardOf) without its lists */
 export function guardSummary(g) {
   const rows = g.rows || [];
@@ -132,6 +145,6 @@ export function guardPart(g, name, limit = SUB_CAP, batch = null, finding = null
   if (name === 'types') return { types: { rows: g.types || [], n: (g.types || []).length, hist: g.hist ?? null } };   // hist: lib/slophist.mjs histTypes
   // slop-rules-ui S1: table = every rule of the project (check.mjs ruleTable, the route adds it for this part only); a model row carries its thumbs
   if (name === 'rules') return { rules: { ledger: g.ledger ?? null, table: g.table ?? [], linters: g.linters ?? null, ...((c) => ({ ...c, rows: c.rows.map(capPlaces) }))(capList(ruleRows(g), limit)) } };
-  if (name === 'age') return { age: { trend: g.trend ?? null } };
+  if (name === 'age') return { age: { trend: g.trend ?? null, structure: g.structure } };   // structure: structureOf's (none: absent), the route adds it for this part only
   throw Object.assign(new Error(`unknown part ${name} (summary, or one of ${GUARD_SUBS.map(x => x[0]).join(', ')})`), { status: 400 });
 }

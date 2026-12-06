@@ -18,13 +18,13 @@ import { projectHome } from '../../lib/monorepo.mjs';
 import { guardRows, guardView, openRefusals } from '../../lib/guardview.mjs';
 import { crossingsAsync, placeText } from '../../lib/advisory.mjs';
 import { slopHist } from '../../lib/slophist.mjs';
-import { slopHolds, unwaived, slopFiles, meterSeries, waiverCmd, voiceFindings, voicePrecision, hostWrite, slopChecks } from '../../lib/slop/host.mjs';
+import { slopHolds, unwaived, slopFiles, meterSeries, waiverCmd, voiceFindings, voicePrecision, hostWrite, slopChecks, slopSeries } from '../../lib/slop/host.mjs';
 import { activeWaivers } from '../../lib/slop/waivers.mjs';
 import { meterDelta, loadMeter } from '../../lib/slop/meter.mjs';
 import { effectiveRules, explainOf, primeRules, ruleTable } from '../../lib/slop/check.mjs';
 import { lintersFiles } from '../../lib/slop/linters.mjs';
 import { REFUSAL_DAYS } from '../../lib/scope.mjs';
-import { guardSummary, guardPart, chipView, fixSheet, fixPick, fixOne } from '../guardparts.mjs';
+import { guardSummary, guardPart, chipView, fixSheet, fixPick, fixOne, structureOf } from '../guardparts.mjs';
 import { SUB_CAP } from '../subviews.mjs';
 
 export default cx => {
@@ -107,6 +107,7 @@ export default cx => {
     const g = await guardOf(p), name = url.searchParams.get('part'), lim = Number(url.searchParams.get('limit'));
     if (name === null) return chipView(g);
     if (name === 'rules') g.table = await ruleRows(p, g.precision);   // S5: the header + chips: no hint / tighten rows, no patch text
+    if (name === 'age') try { g.structure = structureOf(slopSeries(p.state).days); } catch (e) { g.structure = { error: String(e.message).slice(0, 200) }; }   // RM-42 S2: series.json (primed with the slop files); a torn file is said in the chart's place
     if (name === 'sheet') return { sheet: { ...fixSheet(g), usage: await fixUsage(p) } };   // S6: the Fix all sheet
     return name === 'summary' ? guardSummary(g) : guardPart(g, name, Number.isInteger(lim) && lim > 0 ? lim : SUB_CAP, url.searchParams.get('batch'), url.searchParams.get('finding'));
   }

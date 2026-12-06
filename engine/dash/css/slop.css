@@ -33,3 +33,5 @@
 .srules th:first-child{width:42%}.srules th:last-child{width:22%}
 .srules tr.patched td:first-child{box-shadow:inset 3px 0 0 var(--warn)}
 @media (max-width:600px){.srules,.srules tbody,.srules tr,.srules td{display:block;width:auto}.srules thead{display:none}.srules td{border-top:0;padding:2px 10px}.srules tr{border-top:1px solid var(--line);padding:4px 0}}
+/* RM-42 S2: By age's structure chart - the last day's numbers under it wrap anywhere (a file list), so nothing scrolls sideways at 390 px. */
+.sstruct{margin:8px 0 0;min-width:0;overflow-wrap:anywhere}
