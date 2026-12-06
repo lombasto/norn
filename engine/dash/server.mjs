@@ -679,7 +679,9 @@ export function createDashboard(o) {
     // DEC-341: a new instruction view / the end of a rebuild a page shows as "refreshing" goes out at once, outside the pulse window
     // (bounded: one change per rebuild, a rebuild at most one per insTtlMs)
     urgent: () => cx.use('context').insSig(p.name),
-    kick: () => fresh(async () => { await primeFor([p]); cx.use('spend').accountKick(); }).catch(() => { /* the next kick retries */ }) });   // the children: the refresher's
+    // CI-47601162502: a kick is a read under the state dir (tracked: close() awaits it), and one whose prime outlasts the start of close()
+    // kicks no account worker - the close hooks already ended the running one, a new one wrote state/<p>/account-usage.json under the caller's rmSync
+    kick: () => track(fresh(async () => { await primeFor([p]); if (!closing) cx.use('spend').accountKick(); })).catch(() => { /* the next kick retries */ }) });   // the children: the refresher's
   async function openStream(req, res, url) {
     const ps = pick(url, { all: true }), from = decodeCursor(req.headers['last-event-id'] ?? '');
     if (!(await streams.join(ps.map(p => p.name).join('|'), ps.map(streamSource), res, from))) throw fail(429, `Too many dashboard tabs open (max ${STREAM_MAX})`);
