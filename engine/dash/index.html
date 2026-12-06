@@ -312,15 +312,17 @@ async function render(force = false, why = []) {
     step('render:loadTab ' + S.tab); const d = await want;
     if (seq !== S.renderSeq) return;
     // S11d: a stream render whose page reads were all 304 (the objects the last paint used) on the same tab and view paints nothing:
-    // the scroll, the focus and the drafts stay as they are
+    // the scroll, the focus and the drafts stay as they are. Not while the page shown still waits on its parts (S.last.parts_loading:
+    // partsFetch failed, or its paint was dropped): this repaint is what calls partsFetch again (CI 47704699669: Slop › To fix stayed
+    // "loading" 20 s, every stream render a 304 that painted nothing)
     const shown = { key: `${S.project}|${S.tab}`, reads };
-    if (keep && samePaint(S.shown, shown)) { S.lastTab = S.tab; err(''); document.body.dataset.ready = S.tab; return; }
+    if (keep && !S.last?.parts_loading && samePaint(S.shown, shown)) { S.lastTab = S.tab; err(''); document.body.dataset.ready = S.tab; return; }
     // Settings: a stream re-render never wipes edits, search or scroll - re-render only on a new version (and never over unsaved edits)
     if (S.tab === 'settings' && !force && $('#setview .settings')) {
       if (d.version === S.setVersion) { err(''); return; }
       if (S.setDirty) { err('Settings changed elsewhere: Discard to reload (saving these edits would be refused, 409).'); return; }
     }
-    step('render:paint ' + S.tab); S.shown = shown; S.last = d; S.lastTab = S.tab; if (S.tab === 'roadmap') S.rmData = d; paintMain(d);
+    step('render:paint ' + S.tab); S.last = d; S.lastTab = S.tab; if (S.tab === 'roadmap') S.rmData = d; paintMain(d); S.shown = shown;   // S.shown after the paint: a paint that threw is never "the same" as the next
     if ((S.tab === 'context' || S.tab === 'slop' || S.tab === 'docs' || S.tab === 'tests' || S.tab === 'runs') && d.parts_loading) partsFetch(S.tab, d);   // META-UX-BUILD S1-S3: the lists / the sub-view's part / the open file load by themselves after the list paints
     if (S.tab === 'docs' && S.docScroll && $('#main [data-focus]')) { S.docScroll = false; $('#main [data-focus]').scrollIntoView({ block: 'center' }); }   // META-TEND P3: a rule's home / a finding opens its line
     // ui-pass S3: a new place (a link, a reload, a jump) - a lane's group shown and its row open (one repaint), then scrolled to; a found
