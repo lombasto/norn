@@ -235,7 +235,8 @@ test('S4a: the stuck notice, the wake text and the review brief\'s first line ca
   const { state } = sandbox(), { notices } = stuckSweep(state, [n]);
   assert.ok(notices[0].body.startsWith(`RM-7 water picture: 3 runs, 0 days, 3 stopped in a row; ${clause}. Further rounds`), notices[0].body);
   assert.equal(readStuck(state)['RM-7'].cost, clause);
-  assert.match(stuckWake(state, 'changed: stuck:RM-7'), new RegExp(`RM-7 stuck \(3 stopped in a row; 3 runs, 0 days, 3 stopped in a row; ${clause.replace('$', '\$')}\); last stops`));
+  const w = stuckWake(state, 'changed: stuck:RM-7');
+  assert.ok(w.includes(`RM-7 stuck (3 stopped in a row; 3 runs, 0 days, 3 stopped in a row; ${clause}); last stops`), w);
   const b = reviewBrief('RM-7', n, reach(node, W).runs).split('\n');
   assert.equal(b[2], `RM-7 water picture is stuck: 3 stopped in a row; 3 runs, 0 days, 3 stopped in a row; ${clause}; last merge never.`);
 });

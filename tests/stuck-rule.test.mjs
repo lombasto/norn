@@ -181,8 +181,8 @@ test('S3b: road show prints the item\'s reviews on one line; the notice and the 
   const t = mkTmp('stuck-s3b-'), flag = { ts: iso(T0 + 5 * H), why: ['3 stopped in a row'] };
   const it = { id: 'RM-7', title: 'water picture', links: ['lane:water'], reviews: d.reviews, stuck: { ...d.stuck, flag } };
   const sw = stuckSweep(t, [it]);
-  assert.match(sw.notices[0].body, /^RM-7 water picture: 3 runs, 0 days, 3 stopped in a row; reviewed before: DEC-b-56 keep 24 Dec\. Further rounds/);
-  assert.match(stuckWake(t, 'changed: stuck:RM-7'), /RM-7 stuck \(3 stopped in a row; 3 runs, 0 days, 3 stopped in a row; reviewed before: DEC-b-56 keep 24 Dec\); last stops:/);
+  assert.match(sw.notices[0].body, /^RM-7 water picture: 3 runs, 0 days, 3 stopped in a row; since the last merge 3 ended rounds, \? tokens, \$\?; reviewed before: DEC-b-56 keep 24 Dec\. Further rounds/);
+  assert.match(stuckWake(t, 'changed: stuck:RM-7'), /RM-7 stuck \(3 stopped in a row; 3 runs, 0 days, 3 stopped in a row; since the last merge 3 ended rounds, \? tokens, \$\?; reviewed before: DEC-b-56 keep 24 Dec\); last stops:/);
   const late = { ...it, reviews: [...d.reviews, { id: 'DEC-b-57', ts: iso(T0 + 6 * H), by: 'owner', verdict: 'keep' }], stuck: { ...it.stuck, flag: { ...flag, ts: iso(T0 + 4 * H) } } };
   const t2 = mkTmp('stuck-s3b-');
   assert.match(stuckSweep(t2, [late]).notices[0].body, /reviewed before: DEC-b-56 keep/, 'a review after the flag is not "before"');
