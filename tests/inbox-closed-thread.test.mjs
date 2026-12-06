@@ -66,6 +66,7 @@ test('the Inbox and Home draw a held closed thread as resolved, with its closing
   const home = renderThread(homeEvents({ needs: [HELD] }), { project: 'p' });
   assert.match(home, /RESOLVED[\s\S]*more than one main gun\?[\s\S]*Ruled in your words, any number\.[\s\S]*data-act="got-it"[^>]*data-seen="5"/);
   assert.doesNotMatch(home, /data-act="answer"|answer in your words/);
+  assert.match(home, /:<\/span> <span class="prose pinline">Ruled in your words, any number\.<\/span>/, 'readable-text S5: the reply through the one renderer, inline');
 });
 
 test('dashboard: /api/inbox keeps the closed thread as a resolved question (not under Resolved) until Got it; a stale tap is 409; then Resolved', async () => {

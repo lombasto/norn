@@ -88,6 +88,18 @@ test('renderThread: the check-in is ONE line (never the ledger prose) that expan
     assert.ok(!/details\.ck|ck-full/.test(blk), 'the phone uses the same check-in markup and rules'); }
 });
 
+test('readable-text S5: a check-in\'s line, headline and clauses carry the marks of S1 (id ranges, GRD, a home\'s lane, a sha after main) through the one renderer', () => {
+  const line = parseLedgerLine(`- meta ${T(2).slice(0, 16)}Z: reviewed RUN-b-1959 (done: Q-b-138..145 answered); merged on main 0f38d14; next: GRD-b-239 on b/ci-fix`);
+  const ev = homeEvents({ runs: ITEMS.filter(i => i.kind === 'run'), items: ITEMS, ledger: [line] }).filter(e => e.kind === 'checkin');
+  const html = renderThread(ev, { project: 'p', prose: { p: { lanes: ['ci-fix'], homes: ['b'], repo: 'acme/norn' } }, sanitize: x => x });
+  const sum = html.match(/<summary[^>]*>([\s\S]*?)<\/summary>/)[1], full = html.slice(html.indexOf('ck-full'));
+  assert.match(sum, /<span class="prose pinline">reviewed <a class="rid r-run"[^>]*data-rid="RUN-31"/, 'the facts line: inline, chips');
+  assert.match(full, /data-rid="Q-b-138"[\s\S]*data-rid="Q-b-145"/, 'a range is two chips');
+  assert.match(full, /href="https:\/\/github\.com\/acme\/norn\/commit\/0f38d14"/, 'a sha after main links');
+  assert.match(full, /data-grd="GRD-b-239"/); assert.match(full, /title="lane ci-fix of home b"/);
+  assert.ok(!/<div class="prose/.test(full), 'every line of the expand is inline (a <span>)');
+});
+
 test('pickProject: the URL, else the viewer\'s last pick (if still registered), else the first project that needs you, else the first registered', () => {
   const ps = [{ name: 'alpha', needs: 0 }, { name: 'beta', needs: 2 }, { name: 'gamma', needs: 1 }];
   assert.equal(pickProject(ps, { url: 'gamma', saved: 'alpha' }), 'gamma');
