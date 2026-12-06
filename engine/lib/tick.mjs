@@ -715,8 +715,7 @@ function tickPass(o, g = {}) {
     // META-AUTH: while the login is down a check-in dies in 0.1 s - it holds like a dispatch (a passing probe makes it the canary)
     const ah = authRefusal(state, executorInfo(executor)?.harness ?? executor, { spec: { executor, exe: cx.exe } });
     if (ah) { noteSkip(state, ah); tickLog(state, `${tag}: skip: ${ah}`); return { code: 0, msg: `${tag}: ${s.line}; skip: ${ah}` }; }
-    // META-LIMIT-GATE: a check-in executor out of quota holds like a login outage (until its reset); model-limits stage 1b: its own model
-    // goes with it, so a closed model (Fable) holds only a check-in on that model and one on Opus runs
+    // META-LIMIT-GATE: a check-in executor out of quota holds like a login outage (until its reset), or its own model does (stage 1b)
     const lh = limitRefusal(state, { executor, model });
     if (lh) { noteSkip(state, lh); tickLog(state, `${tag}: skip: ${lh}`); return { code: 0, msg: `${tag}: ${s.line}; skip: ${lh}` }; }
     const r = startRun({
