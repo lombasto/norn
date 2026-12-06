@@ -318,7 +318,9 @@ export function tickFix(p, state, { metaCmd, spawnFn, items, now = Date.now() } 
 
 /** the result cards of a project: ONE per ended fixer run with no verdict yet. { run, directive, dec, curate (the curated file, S5, or null), notes, state ready|failed|declined, files
  *  [{ file, hunks [{ id, line, patch }] }], n (hunks), status (drafted / skipped / missing per id), ids, left, more (the rest: runs) } */
+export const fixCardsBuilds = { n: 0 };   // dash-speed S11f: counted (inbox-speed.test: a repeat GET builds none)
 export function fixCards(items, { batch = 40, readNotes = readText, readBrief = readRunBrief, root = '', readFile = readOrNull } = {}) {
+  fixCardsBuilds.n++;
   const out = [], all = Object.values(items);
   for (const d of all.filter(i => i.kind === 'directive' && i.data?.fixall)) {
     const plan = fixPlan(d, items, { batch, readBrief }), judged = new Set(verdicts(items, d.id).map(v => v.data.run));

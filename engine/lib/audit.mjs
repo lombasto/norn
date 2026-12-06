@@ -26,6 +26,8 @@ const under = (f, d) => !!d && (fwd(f).toLowerCase() + '/').startsWith(fwd(d).re
 const readJson = readJsonS;
 const readText = f => { try { return readTextS(f); } catch { return null; } };
 export const auditsDir = state => path.join(state, 'audits');
+// dash-speed S11f: the walks over every item for the audit runs and the Audits view builds, counted (inbox-speed.test: a repeat GET makes none)
+export const auditWalks = { n: 0 };
 
 /** the audit's scope: the project's own steering files (in its repo, its project folder, or its memory) - never user-level files */
 export function auditScope(rows, p) {
@@ -54,7 +56,7 @@ export function writeStamp(state, stamp) {
   const tmp = `${f}.${process.pid}.tmp`; fs.writeFileSync(tmp, JSON.stringify(stamp, null, 1)); fs.renameSync(tmp, f);
 }
 /** META-DASH-ASYNC R1: the files auditsView reads (the stamp + each audit run's notes), for the dash to prime */
-export const auditFiles = (p, items) => [path.join(auditsDir(p.state), 'stamp.json'), ...Object.values(items).filter(i => i.kind === 'run' && i.data?.kind === 'audit' && i.data?.lane !== 'fixall' && i.data?.notes).map(r => r.data.notes)];
+export const auditFiles = (p, items) => (auditWalks.n++, [path.join(auditsDir(p.state), 'stamp.json'), ...Object.values(items).filter(i => i.kind === 'run' && i.data?.kind === 'audit' && i.data?.lane !== 'fixall' && i.data?.notes).map(r => r.data.notes)]);
 export const readStamp = state => (state ? readJson(path.join(auditsDir(state), 'stamp.json')) : null);
 
 /** -> [{ key, why }]: the events that call for an audit now (empty = none) */
@@ -196,6 +198,7 @@ export function stopRule(audits) {
 }
 /** the Audits view: { runs [{ id, created, state, outcome, scope, hunks, accepted, declined, open, watch }], cards (open hunks), advisories (watch alarms), triggers, rule, command } */
 export function auditsView(p, items, { rows = [], cards = [], machine = null } = {}) {
+  auditWalks.n++;
   const runs = Object.values(items).filter(i => i.kind === 'run' && i.data?.kind === 'audit' && i.data?.lane !== 'fixall').sort((a, b) => String(a.created).localeCompare(String(b.created)));
   const audits = runs.map(r => {
     const hunks = auditHunks(r, p, items).map(h => ({ ...h, watch: watchAfter(h, items) }));
