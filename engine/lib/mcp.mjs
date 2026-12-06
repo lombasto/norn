@@ -462,7 +462,7 @@ function mailTool(a, ctx) {
 }
 
 // the worker run this server serves took a dwarf (a check-in, a merge, a helper took none: no memory to write to)
-const hasDwarf = ctx => { try { return !!(ctx.state && runDwarf(ctx.state, ctx.env?.META_RUN_ID)); } catch { return false; } };
+const hasDwarf = ctx => { try { return !!(ctx.state && runDwarf(ctx.state, ctx.env?.META_RUN_ID)); } catch { return false; /* no run, no dwarf, or no records here: the tool is not offered */ } };
 function lessonTool(a, ctx) {
   let r;
   try { r = proposeLesson(ctx.state, { run: ctx.env?.META_RUN_ID, text: a.text, scope: a.where }); } catch (e) { if (e instanceof CrewError) bad(e.message); throw e; }

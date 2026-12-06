@@ -160,7 +160,7 @@ export function landedLessons(d, root) {
   const out = [];
   for (const l of d?.memory?.lessons || []) {
     if (l.state !== 'promoted' || !l.doc || !root) continue;
-    let text; try { text = fs.readFileSync(path.join(root, l.doc), 'utf8'); } catch { continue; }
+    let text; try { text = fs.readFileSync(path.join(root, l.doc), 'utf8'); } catch { continue; /* no such doc in this worktree (yet): the lesson stays promoted and loaded */ }
     if (text.split('\n').some(line => norm(line.replace(/^\s*[-*]\s+/, '')).includes(norm(l.text)))) out.push(l.n);
   }
   return out;
