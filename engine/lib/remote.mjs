@@ -83,30 +83,34 @@ const PUBLIC = d => ({ id: d.id, name: d.name, login: d.login, created: d.create
 /**
  * The paired devices (file = <meta>/local/remote-devices.json: ids, names, logins, sha256 of the secret - never the secret) and the
  * one open pairing code (memory only: a dashboard restart drops it). -> { open, pending, claim, verify, touch, list, revoke }
+ * claim, touch and revoke write on fs.promises and return Promises: they run on the dashboard's request thread (dash-speed S8b1).
  */
 export function createPairing({ file, now = Date.now, rand = randomBytes }) {
   let code = null;
-  const load = () => { try { return JSON.parse(fs.readFileSync(file, 'utf8')).devices ?? []; } catch (e) { if (e.code === 'ENOENT') return []; throw e; } };
-  let devices = load();
-  const save = () => {
-    fs.mkdirSync(path.dirname(file), { recursive: true });
+  const parse = t => JSON.parse(t).devices ?? [], none = e => { if (e.code === 'ENOENT') return []; throw e; };
+  let devices; try { devices = parse(fs.readFileSync(file, 'utf8')); } catch (e) { devices = none(e); }   // once, as the dashboard turns remote on
+  const load = () => fs.promises.readFile(file, 'utf8').then(parse, none);
+  const save = async () => {
+    await fs.promises.mkdir(path.dirname(file), { recursive: true });
     const tmp = `${file}.${process.pid}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify({ schema: 1, devices }, null, 1) + '\n'); fs.renameSync(tmp, file);
+    await fs.promises.writeFile(tmp, JSON.stringify({ schema: 1, devices }, null, 1) + '\n'); await fs.promises.rename(tmp, file);
   };
+  // one change at a time: two saves share the tmp name, and a claim's re-read of the file must not miss a revoke still being saved
+  let q = Promise.resolve();
+  const turn = fn => { const p = q.then(fn); q = p.catch(() => {}); return p; };
   const iso = t => new Date(t).toISOString();
   return {
     /** a new single-use code (replaces an open one): { code: 'ABCD-EFGH', expires } */
     open() { code = { code: newCode(rand), expires: now() + CODE_TTL_MS, tries: 0 }; return { code: `${code.code.slice(0, 4)}-${code.code.slice(4)}`, expires: iso(code.expires) }; },
     pending() { return code && now() < code.expires ? { expires: iso(code.expires) } : null; },
     /** a phone's claim: the code once, within its 10 min; 5 wrong tries burn it. -> { device, cookie } */
-    claim(input, { name, login }) {
+    async claim(input, { name, login }) {   // the code is checked and spent before the first await: a second claim never finds it open
       if (!code || now() >= code.expires) { code = null; throw deny('No pairing code is open: press "Pair a device" on the desktop dashboard'); }
       if (!eq(norm(input), code.code)) { if (++code.tries >= CLAIM_TRIES) code = null; throw deny('Wrong pairing code'); }
       code = null;
       const id = 'dev-' + rand(4).toString('hex'), secret = rand(32).toString('base64url'), t = iso(now());
       const d = { id, name: String(name ?? '').replace(/[\x00-\x1f]/g, ' ').trim().slice(0, 40) || 'phone', login: String(login).toLowerCase(), created: t, last_seen: t, hash: sha(secret) };
-      devices = [...load().filter(x => x.id !== id), d]; save();
-      return { device: PUBLIC(d), cookie: `${id}.${secret}` };
+      return turn(async () => { devices = [...(await load()).filter(x => x.id !== id), d]; await save(); return { device: PUBLIC(d), cookie: `${id}.${secret}` }; });
     },
     /** cookie value + the request's login -> the device, or null (unknown, revoked, wrong secret, another login) */
     verify(value, login) {
@@ -118,11 +122,11 @@ export function createPairing({ file, now = Date.now, rand = randomBytes }) {
     },
     /** last seen, written at most every 10 min per device */
     touch(id) {
-      const d = devices.find(x => x.id === id);
-      if (d && now() - Date.parse(d.last_seen) > 10 * 60000) { d.last_seen = iso(now()); save(); }
+      return turn(async () => { const d = devices.find(x => x.id === id); if (d && now() - Date.parse(d.last_seen) > 10 * 60000) { d.last_seen = iso(now()); await save(); } });
     },
     list() { return devices.map(PUBLIC); },
-    revoke(id) { const n = devices.length; devices = devices.filter(x => x.id !== id); if (devices.length === n) return false; save(); return true; },
+    /** -> Promise<true>; Promise<false> for an unknown id (the route's 404) */
+    revoke(id) { return turn(async () => { const n = devices.length; devices = devices.filter(x => x.id !== id); if (devices.length === n) return false; await save(); return true; }); },
   };
 }
 export const devicesFile = meta => path.join(meta, 'local', 'remote-devices.json');
