@@ -26,6 +26,8 @@ import { turnsOf, checkOf, refit, CHECK } from '../../lib/tokencheck.mjs';
 import { stageSizes, verdict, sizingThresholds } from '../../lib/sizing.mjs';
 import { usageWeek, formatUsageWeek, fileLine } from '../../lib/usageweek.mjs';
 import { readingsNow } from '../../lib/calib.mjs';
+import { idleReport, formatIdle, findSession, CAP } from '../../lib/idlegaps.mjs';
+import { threadFile } from '../../lib/chatact.mjs';
 import { speedReport, formatSpeed } from '../../lib/speed.mjs';
 import { fail } from '../../lib/clierr.mjs';
 import { shapeUsage, readJsonFile, where, machineOf, projectsDirOf, spendSources, cvOf, readPrice, handoffOf } from './shared.mjs';
@@ -212,18 +214,27 @@ export function fixCmd(argv, env, out, err) {
 // ---------- META-GTP-MAIL: norn mail send | check [--inject] | ack | list (agent mail; engine/lib/mail.mjs) ----------
 // ---------- META-GTP-CV piece 2: norn cv (the worker track record per routing key; read-only but for views/CV.md via `norn rec views`) ----------
 // ---------- META-GUARD R1 item 2: norn usage - where the week's tokens went (per lane + stage, top 5 spenders, the context producers) ----------
-export const USAGE_USAGE = 'usage: norn usage [--week] [--json] [--sources] [--project project.json | --state D] [--machine F] [--budget F] [--now UTC]    (read-only; default the last 7 days to now, --week = the plan week since the budget reset, with the account readings now (weekly + each calibrated model; none on API billing); --sources reads every run\'s transcript for its context producers and the files it read)';
+export const USAGE_USAGE = 'usage: norn usage [--week] [--json] [--sources] [--project project.json | --state D] [--machine F] [--budget F] [--now UTC]    (read-only; default the last 7 days to now, --week = the plan week since the budget reset, with the account readings now (weekly + each calibrated model; none on API billing); --sources reads every run\'s transcript for its context producers and the files it read)\n'
+  + `       norn usage --idle [--session <id>]... [--cap N] [--json] [--project project.json | --state D] [--machine F] [--now UTC]    (read-only: what idle gaps cost a session's prompt cache, from its CLI session log - cold returns per gap, the lifetime its writes were marked with, the replay of a ping every 50 idle minutes at most K in a row (* = --cap, default ${CAP}); no --session = the project's chat sessions; an id or its first characters)`;
+
+/** norn usage's command line -> flags (--session repeats: one report over several sessions) */
+function usageFlags(argv) {
+  const flags = { session: [] };
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (['--week', '--json', '--sources', '--idle'].includes(a)) { flags[a.slice(2)] = true; continue; }
+    if (!['--project', '--state', '--machine', '--budget', '--now', '--session', '--cap'].includes(a)) throw new RunError(`unexpected ${a}`);
+    if (i + 1 >= argv.length) throw new RunError(`${a} needs a value`);
+    if (a === '--session') flags.session.push(argv[++i]); else flags[a.slice(2)] = argv[++i];
+  }
+  if (!flags.idle && (flags.session.length || flags.cap)) throw new RunError('--session and --cap go with --idle');
+  return flags;
+}
 
 export function usageCmd(argv, env, out, err) {
   try {
-    const flags = {};
-    for (let i = 0; i < argv.length; i++) {
-      const a = argv[i];
-      if (['--week', '--json', '--sources'].includes(a)) { flags[a.slice(2)] = true; continue; }
-      if (!['--project', '--state', '--machine', '--budget', '--now'].includes(a)) throw new RunError(`unexpected ${a}`);
-      if (i + 1 >= argv.length) throw new RunError(`${a} needs a value`);
-      flags[a.slice(2)] = argv[++i];
-    }
+    const flags = usageFlags(argv);
+    if (flags.idle) return idleCmd(flags, env, out, err);
     const m = machineOf(flags, env);
     let targets;
     if (flags.project || flags.state) { const { project, state } = where(flags, env); targets = [{ project, state }]; }
@@ -241,6 +252,25 @@ export function usageCmd(argv, env, out, err) {
     if (e instanceof RunError || e instanceof ConfigError) return fail(err, e.message, USAGE_USAGE);
     throw e;
   }
+}
+
+// cache-warm S1: norn usage --idle - the before / after reading of the keep-warm rule (lib/idlegaps.mjs). The sessions: the ids given, else
+// every vendor session of the project's chat thread (its segment lines); a segment whose session never began has no log and is skipped
+function idleCmd(flags, env, out, err) {
+  const now = flags.now ? Date.parse(flags.now) : Date.now(), cap = flags.cap === undefined ? CAP : Number(flags.cap);
+  if (!Number.isFinite(now)) throw new RunError(`--now ${flags.now} is not a date`);
+  if (!Number.isInteger(cap) || cap < 1 || cap > 24) throw new RunError(`--cap ${flags.cap}: a whole number of pings, 1 to 24`);
+  const dir = projectsDirOf(machineOf(flags, env).machine, env), files = [];
+  if (flags.session.length) for (const sid of flags.session) { const f = findSession(dir, sid); if (!f) return fail(err, `no session log ${sid} in the CLI's projects folder`, null); files.push(f); }
+  else {
+    const tf = threadFile(where(flags, env).state), rows = (fs.existsSync(tf) ? fs.readFileSync(tf, 'utf8') : '').split('\n');
+    const sids = [...new Set(rows.flatMap(r => { try { const l = JSON.parse(r); return l.kind === 'segment' && l.session_id ? [l.session_id] : []; } catch { return []; } }))];   // a torn line (the chat writing it) names no segment
+    for (const sid of sids) { const f = findSession(dir, sid); if (f) files.push(f); }
+    if (!files.length) { out(`no chat session with a log yet (${sids.length} segment${sids.length === 1 ? '' : 's'} in the thread); name one with --session <id>`); return 0; }
+  }
+  const r = idleReport(files.map(f => ({ sid: path.basename(f, '.jsonl'), text: fs.readFileSync(f, 'utf8') })), { now, cap });
+  out(flags.json ? JSON.stringify(r, (k, v) => (v === Infinity ? 'all' : v), 1) : formatIdle(r));
+  return 0;
 }
 
 // ---------- code-tokens S6: norn tokens check - the counter against the counts in the runs' transcripts (a report: exit 0, writes nothing) ----------
@@ -606,7 +636,7 @@ export const COMMANDS = {
   critique: { run: critiqueCmd },
   audit: { run: auditCmd, usage: AUDIT_USAGE },
   fix: { run: fixCmd },
-  usage: { run: usageCmd, usage: USAGE_USAGE, help: [['Plan and land work', 110, 'norn usage                        where the week\'s tokens went: per lane + stage, top 5 spenders (--sources: what fills the contexts, the files read most)']] },
+  usage: { run: usageCmd, usage: USAGE_USAGE, help: [['Plan and land work', 110, 'norn usage                        where the week\'s tokens went: per lane + stage, top 5 spenders (--sources: what fills the contexts, the files read most)\n                                   (--idle: what idle gaps cost a session\'s prompt cache, the replay of a capped keep-warm ping)']] },
   tokens: { run: tokensCmd, help: [['Plan and land work', 120, 'norn tokens check                 the token counter\'s error per model against the runs\' own counts; whether its weights hold']] },
   speed: { run: speedCmd, help: [['Plan and land work', 140, 'norn speed                        worker speed: tok/s, model / tools / tests / idle per ended run, by workers running (the cap\'s data)']] },
   guard: { run: guardCmd, usage: GUARD_USAGE, help: [['Plan and land work', 130, 'norn guard                        the usage guard: live runs vs their peers, open alarms (watch / rule / sources)']] },
