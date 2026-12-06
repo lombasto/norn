@@ -19,8 +19,8 @@ import { profileOf, launchSig, memoryOf, PROFILE_ROLES } from '../../lib/launchp
 import { insSummary, insPart } from '../insparts.mjs';
 
 export default cx => {
-  // the settings stretch's helpers (capsRec .. profileNow, decNum) are the core's until D9: calls on cx; adopt's factsKnown is cx.use('adopt')'s
-  const { o, fail, st, one, rec, machine, home, settingsState, policyOf, reloadProjects, capsRec, profileFor, profileNow, decNum } = cx;
+  // the profile helpers (capsRec, profileFor, profileNow, decNum) are cx.use('settings')'s, adopt's factsKnown cx.use('adopt')'s
+  const { o, fail, st, one, rec, machine, home, settingsState, policyOf, reloadProjects } = cx;
   // META-UX-BUILD S1: Context and Slop read ONE instruction scan per project, never run in a request: the last view
   // is served at once (from memory, else <state>/instructions-view.json, so a restart is not cold) and, once older than o.insTtlMs
   // (60 s), rebuilt by a worker thread (lib/guard-scan.mjs, this server's own home + machine) - one rebuild at a time per project.
@@ -64,8 +64,8 @@ export default cx => {
   /** where the caps were chosen: a caps profile decision, else a cap in budget.json (Settings writes it) that is not the starter cap
    *  `norn setup` wrote unasked (the default profile's), else null - nobody chose them */
   function capsChosen(p, s, items) {
-    if (items.some(capsRec)) return 'decision';
-    const prof = loadProfiles().profiles.find(x => x.default), starter = prof ? profileBudget(prof, { found: profileFor(p, s).found }) : {};
+    if (items.some(cx.use('settings').capsRec)) return 'decision';
+    const prof = loadProfiles().profiles.find(x => x.default), starter = prof ? profileBudget(prof, { found: cx.use('settings').profileFor(p, s).found }) : {};
     return REQUIRED_CAPS.some(k => Number.isFinite(s.budget[k]) && s.budget[k] !== starter[k]) ? 'budget' : null;
   }
   /** the setup gaps of one project: rules, caps chosen, the merge gate, the roadmap (a corrupt one throws: it is no "empty roadmap") */
@@ -76,7 +76,7 @@ export default cx => {
     const caps = capsChosen(p, s, items);
     return { project: p.name, rules: rulesFrom.length > 0, rules_from: rulesFrom, caps_chosen: !!caps, caps_from: caps, gate: p.merge?.gate?.cmd ?? null,
       found_gate: facts?.commands?.find(c => c.id === 'test')?.cmd ?? null,
-      roadmap, agent_files: agentFiles, version: s.version, caps: Object.fromEntries(['max_claude_workers', 'max_codex', ...(view.max_agy != null ? ['max_agy'] : []), 'weekly_stop_pct'].map(k => [k, view[k] ?? null])), profile_now: profileNow(p, s) };
+      roadmap, agent_files: agentFiles, version: s.version, caps: Object.fromEntries(['max_claude_workers', 'max_codex', ...(view.max_agy != null ? ['max_agy'] : []), 'weekly_stop_pct'].map(k => [k, view[k] ?? null])), profile_now: cx.use('settings').profileNow(p, s) };
   }
   // context-breakdown S6 (PLAN 4.3): Context > Review the setup - one role's review (ctxsetup setupOf; keep_used: "Keep what the runs used")
   // from the Context view's measured items, and its save on the Settings write path: the version the page saw (stale: 409, nothing written),
@@ -85,7 +85,7 @@ export default cx => {
   const setupRec = i => i.kind === 'decision' && i.data?.lane === 'settings' && i.data?.question === SETUP_Q;
   const launchNow = s => s.proj.policy?.launch ?? null;
   function setupUndoOf(p, s = settingsState(p)) {
-    const d = Object.values(st(p).items).filter(setupRec).sort((a, b) => decNum(b) - decNum(a))[0];
+    const { decNum } = cx.use('settings'), d = Object.values(st(p).items).filter(setupRec).sort((a, b) => decNum(b) - decNum(a))[0];
     return d && !d.data.undoes && JSON.stringify(d.data.to ?? null) === JSON.stringify(launchNow(s))
       ? { id: d.id, role: d.data.role, choice: d.data.choice, at: d.created, after: d.data.launch_sig?.after ?? null, median_before: d.data.median_before ?? null, predicted: d.data.predicted ?? null } : null;
   }
