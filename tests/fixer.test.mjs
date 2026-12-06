@@ -727,3 +727,24 @@ test('H6-FIX: a check that throws in `norn fix keep` marks the job failed, so th
   assert.equal(w.run(['fix', 'keep', r]), 0);
   assert.match(w.o.join('\n'), /already checked .*: failed\)/);
 });
+
+// slop-rules-ui S2 row 6: one writer of overrides.json - Install of a slop proposal and the switch route go through check.mjs overridePlan
+test('S2: installGuarantor and the switch route leave the same bytes in overrides.json for the same change (one writer)', async () => {
+  const seed = dir => { const d = path.join(dir, 'rules', 'slop'); fs.mkdirSync(d, { recursive: true }); fs.writeFileSync(path.join(d, 'overrides.json'), '{"K16":{"level":"WARN"}}');
+    fs.writeFileSync(registerFile(dir), JSON.stringify({ sources: { repo: ['CLAUDE.md'] }, rows: [SLOP_ROW] })); return path.join(d, 'overrides.json'); };
+  const a = guarantorAnswer(jsonAnswer(SLOP_RULE), { row: SLOP_ROW, replay: () => [] });
+  assert.equal(a.state, 'card', a.why);
+  const proj = mkTmp('s2-one-writer-'), of = seed(proj);
+  installGuarantor(proj, a, { mode: 'watch' });
+  const viaInstall = fs.readFileSync(of, 'utf8');
+  assert.deepEqual(JSON.parse(viaInstall), { K16: { level: 'WARN' }, 'P-no-pyautogui': { shadow: true } });
+  const f = await fixture();
+  try {
+    const of2 = seed(f.pa.project_dir);
+    installGuarantor(f.pa.project_dir, { ...a, on_ok: true }, { mode: 'on' });
+    assert.equal(JSON.parse(fs.readFileSync(of2, 'utf8'))['P-no-pyautogui'], undefined, 'on is the rule file\'s own state: no patch entry');
+    const r = await f.post('/api/guarantor', { project: 'kestrel', id: 'P-no-pyautogui', from: 'on', to: 'watch', why: 'watch it first' });
+    assert.equal(r.status, 200, JSON.stringify(r.data));
+    assert.equal(fs.readFileSync(of2, 'utf8'), viaInstall, 'the same bytes');
+  } finally { await f.done(); }
+});

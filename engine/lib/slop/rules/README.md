@@ -22,11 +22,21 @@ fixed or waived (`norn rec add waiver`).
 
 `overrides.json` may set `enabled`, `level`, `shadow` and `params` (only the parameters listed for that kind in
 `KIND_PARAMS`, `engine/lib/slop/check.mjs`). It never replaces a rule's text: patterns, ast-grep match data, lint rules and fixtures stay
-those of the rule file.
+those of the rule file. A parameter replaces the rule file's value whole: an `exclude` names the file's own globs too. `files` and
+`exclude` are lists of globs; a string does not load.
 
 ```json
-{ "K16": { "level": "WARN" }, "K11": { "enabled": false }, "LJ": { "params": { "levels": { "no-undef": "BLOCK" } } }, "K12": { "params": { "exclude": ["**/vendor/**", "gen/**"] } } }
+{ "K16": { "level": "WARN" }, "K11": { "enabled": false }, "LJ": { "params": { "levels": { "no-undef": "BLOCK" } } }, "K12": { "params": { "exclude": ["**/vendor/**", "**/third_party/**", "gen/**"] } } }
 ```
+
+**One writer, one record** (slop-rules-ui S2). Norn writes `overrides.json` in one place, `overridePlan` (`check.mjs`): the switch of
+Slop › Rules and of a slop row on Docs › Guarantors (`POST /api/guarantor`), `norn slop rule <id> [--to on|watch|off] [--level L]
+[--exclude glob,... | none] [--params JSON] --why W --as controller`, and the Install of a slop guarantor proposal. Each change is checked
+as the loader checks it, then the patched rule whole, then (when its parameters change) its own fixture, where code can run it: not a
+tool rule (its answer is recorded), a model rule or a machine rule. A key equal to the rule file's leaves the patch, so a rule changed
+back leaves no entry. The decision comes first (lane `slop-rules`, `data.slop_rule`: the rule, its state before and after, the whole
+file before and after, the why), then the file. Only the owner (the dashboard) or the controller loosens a rule - off, watch, a lower
+level, a new `exclude` - the record refuses it from any other role. A change holds on this machine only (Slop › Rules says where).
 
 ## Kinds
 
@@ -216,7 +226,7 @@ the landings with a lower sum plus half the equal ones. The line names the three
 M1 and M3 to M6 ship `shadow: true`: recorded, on the Slop page only. M2 (a compatibility shim kept alive) is a plain WARN (no-shim S1):
 its findings are in the PR body's WARN list (`doorWarns`) and hold nothing. A thumb on a model finding in the Guard records a rating (`<state>/slop/ratings.jsonl`, the
 last one counts); Slop › Rules shows each rule's precision. At 90 % over 20 rated a rule may go to `BLOCK`, under 50 % (over 20
-rated) to `TREND`: the owner or the controller records that in `overrides.json`; nothing changes a level by itself.
+rated) to `TREND`: the owner (Slop › Rules, Change) or the controller (`norn slop rule <id> --level L`) records that; nothing changes a level by itself.
 
 ## Test smells (T4, T5)
 
@@ -362,8 +372,9 @@ More than that stays shadow, or the rule's data is fixed.
   Each unrated finding is listed under its row as `rate <fingerprint> <file>:<line> <snippet>`, and BLOCK reads
   `n/a: k of n findings not rated` until every finding is rated. A rule with no finding meets both.
 - A merge the rule could not run on makes the row `n/a: could not run on k of n merges`, never a pass.
-- Nothing promotes itself. When a rule x language meets the budget on BOTH projects, the controller writes `overrides.json` (drops
-  the language from `shadow_langs`, or the sub-rule from `shadow_rules`) with a record that cites the replay. The owner may veto.
+- Nothing promotes itself. When a rule x language meets the budget on BOTH projects, the controller changes the patch with
+  `norn slop rule <id> --params '{"shadow_langs": [...]}'` (the language dropped from `shadow_langs`, or the sub-rule from
+  `shadow_rules`), its `--why` citing the replay. The owner may veto.
 
 ## On a pull request
 
