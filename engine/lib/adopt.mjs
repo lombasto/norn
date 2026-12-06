@@ -27,7 +27,9 @@ import { adapterFor, harnessOf } from './harness/index.mjs';
 export class AdoptError extends Error { constructor(msg, code = 2) { super(msg); this.code = code; } }
 // META-DASH-ASYNC R1 (option a): the review's writes (decide / close / rule / apply) are yielded effects (lib/steps.mjs): the CLI and the
 // MCP run them on the sync io, the dash server on fs.promises (+ the lane's git as an async child). Their reads stay sync (named).
-const SYNC_IO = { ...LANE_IO.sync, write: (f, t) => fs.writeFileSync(f, t), roadmapView: (s, tree, f) => writeRoadmapView(s, tree, f), budget: writeBudget };
+// dash-speed S8b2: apply's link check and roadmap tree ask git: the CLI runs them here, the dash server in its worker (adoptApplyAsync's work)
+const SYNC_IO = { ...LANE_IO.sync, write: (f, t) => fs.writeFileSync(f, t), roadmapView: (s, tree, f) => writeRoadmapView(s, tree, f), budget: writeBudget,
+  links: o => checkLinks(o.stateDir, o.links, { project: o.project }), tree: buildTree };
 const ASYNC_IO = { ...LANE_IO.async, write: (f, t) => fs.promises.writeFile(f, t), roadmapView: (s, tree, f) => writeRoadmapViewAsync(s, tree, f), budget: writeBudgetAsync };
 
 const fwd = p => String(p).replace(/\\/g, '/');
@@ -585,9 +587,11 @@ function* closeSteps(stateDir, { why, by } = {}) {
 export async function adoptApply(stateDir, { project, by, dryRun = false, metaRoot, extra = {} } = {}) {
   return withLock(path.join(stateDir, 'adopt-apply.lock'), () => runSteps(applySteps(stateDir, { project, by, dryRun, metaRoot, extra }), SYNC_IO));
 }
-/** adoptApply for the dash server: the same steps under the same lock file, the writes on fs.promises, the lane's git as an async child */
-export async function adoptApplyAsync(stateDir, { project, by, dryRun = false, metaRoot, extra = {} } = {}) {
-  return withLockAsync(path.join(stateDir, 'adopt-apply.lock'), () => runStepsAsync(applySteps(stateDir, { project, by, dryRun, metaRoot, extra }), ASYNC_IO));
+/** adoptApply for the dash server: the same steps under the same lock file, the writes on fs.promises, the lane's git as an async child,
+ *  the link check and the roadmap tree through work(op, o) (the dashboard's syncWork: a worker thread) */
+export async function adoptApplyAsync(stateDir, { project, by, dryRun = false, metaRoot, extra = {}, work } = {}) {
+  const io = { ...ASYNC_IO, links: o => work('links', o), tree: o => work('tree', o) };
+  return withLockAsync(path.join(stateDir, 'adopt-apply.lock'), () => runStepsAsync(applySteps(stateDir, { project, by, dryRun, metaRoot, extra }), io));
 }
 
 function* applySteps(stateDir, { project, by, dryRun, metaRoot, extra = {} }) {
@@ -608,13 +612,13 @@ function* applySteps(stateDir, { project, by, dryRun, metaRoot, extra = {} }) {
       t.items.push({ title: l.text, ...(l.horizon ? { horizon: l.horizon } : {}), ...(l.stages?.length ? { stages: l.stages } : {}), ...(l.note ? { note: l.note } : {}), links: l.links, legacy: l.legacy, line: l.id });
     }
     const { events, links, counts } = planEvents({ themes }, 'migration', { legacy_by: by });
-    checkLinks(stateDir, links, { project });
+    if (links.length) yield ['links', { stateDir, links, project }];
     say('roadmap', `${counts.item} item(s) in ${themes.length} theme(s) (${counts.theme} new) -> roadmap.jsonl`);
     if (!dryRun) {
       const out = yield ['record', stateDir, events, { views: false }];
       let k = 0;
       for (const t of themes) { if (!t.id) k++; for (const it of t.items) rm[it.line] = out[k++].id; }
-      try { yield ['roadmapView', stateDir, buildTree({ stateDir, project }), roadmapViewPath(stateDir, project)]; } catch { /* the next norn road writes it */ }
+      try { const tree = yield ['tree', { stateDir, project }]; yield ['roadmapView', stateDir, tree, roadmapViewPath(stateDir, project)]; } catch { /* the next norn road writes it */ }
     }
   }
   if (P('roadmap')) done.push('roadmap');
