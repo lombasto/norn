@@ -186,8 +186,8 @@ function targetsCard(T) {
 // META-UX-BUILD S2: the sub-view pattern (subviews.mjs): To fix / Per type / Rules / By age, the chosen part; the lead holds only what
 // is acted on (the errors, Fix all, the sent line, the fixer's cards). d = the summary (guardparts.mjs) + d[d.sub] once its part is here.
 // META-UX-BUILD S5 (DIR-64): the tab is Slop (the route /api/guard stays). ui-spend-slop: no banner, no counter row, no footer.
-export function slopPage(d, ctx = {}) {
-  const px = pageProse(ctx, d.project ?? ctx.project), fresh = d.new || 0, total = d.total ?? 0, labels = d.labels || {}, K = d.kinds || {};
+export function slopPage(d, ctx) {
+  const px = pageProse(ctx, d.project), fresh = d.new || 0, total = d.total ?? 0, labels = d.labels || {}, K = d.kinds || {};
   const offer = d.offer ?? (K.ready ?? 0) + (K.drafts ?? 0) + (K.call ?? 0), sentL = d.sent || [];
   const fixBtn = offer ? `<button class="primary" data-act="fixall-open" id="slop-fixall">Fix all (${int(d.fixable ?? 0)})</button>` : '';
   // findings already sent (an active Fix all directive): said here, so a Send is not lost when the tab is left; Fix all leaves them out

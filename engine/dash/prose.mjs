@@ -238,7 +238,7 @@ function ciChip(n, label, ctx) { const u = gh(ctx, `actions/runs/${n}`); return 
 const unesc = s => s.replace(/&(amp|lt|gt|quot|#39|#x27);/g, (_, e) => ({ amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'", '#x27': "'" }[e]));
 
 /** a page's keys for a project's texts: what GET /api/prose gave the page for it (ctx.prose[project]), the project and the page's sanitize */
-export const pageProse = (ctx, project = ctx.project) => ({ ...(ctx.prose?.[project] || {}), project, sanitize: ctx.sanitize });
+export const pageProse = (ctx = {}, project = ctx.project) => ({ ...(ctx.prose?.[project] || {}), project, sanitize: ctx.sanitize });
 /** a text inside a line (a finding's why, a reason after a chip) with those keys: renderProse inline */
 export const proseLine = (text, px) => renderProse(text, { ...px, inline: true });
 

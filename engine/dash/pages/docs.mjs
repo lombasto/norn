@@ -245,7 +245,7 @@ function docReader(f, ctx, d = {}) {
   const lang = /\.json$/i.test(f.path) ? 'json' : f.code ?? null, text = f.text ?? '', lines = fileLines(text);
   const findings = f.findings || [], L = d.line, foc = (a, b) => (L && a <= L && L <= b ? ' focus" data-focus="1' : '');
   const pf = (ctx.find && findings.find(x => x.id === ctx.find)) || null, me = low(f.path);
-  const by = { ...findingsByLine(findings, lines.length, me), me, pf, pop: ctx.pop ?? null, px: pageProse(ctx, d.project ?? ctx.project) }, whole = by.whole, lf = lineFacts(f, lines.length);
+  const by = { ...findingsByLine(findings, lines.length, me), me, pf, pop: ctx.pop ?? null, px: pageProse(ctx, d.project) }, whole = by.whole, lf = lineFacts(f, lines.length);
   let body;
   if (d.src) body = srcBody(lines, lf, by, foc);
   else if (lang) {   // a code file: one highlighted block, the whole-file findings on top
