@@ -13,6 +13,7 @@ import { fixture, homeShipped, SID } from './helpers/dash-fixture.mjs';
 import { record } from '../engine/lib/records.mjs';
 import { FAKE_CHAT } from '../engine/lib/harness/fake.mjs';
 import { emit } from '../engine/lib/chatact.mjs';
+import { sigsFile, findingSig } from '../engine/lib/fixer.mjs';
 
 const SYNC = ['readFileSync', 'statSync', 'lstatSync', 'existsSync', 'readdirSync', 'openSync', 'readSync', 'fstatSync', 'closeSync',
   'writeFileSync', 'appendFileSync', 'mkdirSync', 'unlinkSync', 'renameSync', 'fsyncSync', 'accessSync', 'rmSync'];
@@ -117,6 +118,44 @@ test('no warmed Slop > Rules GET with rule history and a hand edit makes a sync 
     const n = [...c.seen.values()].reduce((a, b) => a + b, 0);
     if (n || st !== 200) out.push(`${r} (${st}): ${n} sync calls\n    ` + [...c.seen].map(([k, v]) => `${v}x ${k}`).join('\n    '));
     assert.deepEqual(body.rules.files.notices.map(x => x.rules), [['K16']], 'the case read the store and saw the hand edit');
+  } finally { await f.done(); }
+  assert.equal(out.length, 0, out.join('\n'));
+});
+
+// guard-speed S1 (RM-b-82): warm GET /api/guard - the full view, the summary and each part - with the logs it reads (slop checks and
+// ratings, scope refusals) grown since the answer before, a slop meter and a finding an ended fixer run declined: 0 event-log reads (the
+// speed watch's count, the live budget's) and 0 sync fs calls. Live on 6 Dec: 1-2 log reads per answer (checks.jsonl, refusals.jsonl,
+// each read whole on every change), meter.json and the fixer's briefs read sync
+test('no warmed Guard part reads an event log or makes a sync fs call while its logs grow', async () => {
+  const f = await fixture({ dash: { speedEvalMs: 0 } }), S = f.pa.state, out = [], at = () => new Date().toISOString();
+  const add = (file, row) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.appendFileSync(file, JSON.stringify(row) + '\n'); };
+  const [chk, rat, ref] = [['slop', 'checks.jsonl'], ['slop', 'ratings.jsonl'], ['scope', 'refusals.jsonl']].map(x => path.join(S, ...x));
+  const grow = i => { add(chk, { branch: `norn/b-${i}`, base: 'a', head: `h${i}`, hash: 'x', lane: 'seabed', run: 'RUN-1', at: at(), findings: [{ rule: 'M1', fp: `fp${i}`, file: 'a.mjs', line: 1, msg: 'm', voice: true }] });
+    add(rat, { fp: `fp${i - 1}`, rule: 'M1', up: true, by: 'census', at: at() }); add(ref, { at: at(), run: 'RUN-2', lane: 'render', tool: 'Edit', target: `a${i}.mjs`, why: 'outside Scope (DIR-1)' }); };
+  const logs = async () => (await f.get('/api/speed')).data.census['/api/guard']?.log_reads ?? [];
+  try {
+    grow(0);
+    fs.writeFileSync(path.join(S, 'slop', 'series.json'), JSON.stringify({ days: { [at().slice(0, 10)]: { loc: 1, meter: { score: 10, band: 'clean', groups: {}, top: [] } } } }));
+    // a Fix all directive on one finding and its ended fixer run that declined it (brief, sigs, notes: fixer-declines.test.mjs's shape)
+    for (let i = 0; i < 1200 && (await f.get('/api/guard?project=kestrel&part=summary')).data.pending; i++) await new Promise(ok => setTimeout(ok, 100));   // the instruction scan's rows
+    const row = (await f.get('/api/guard?project=kestrel&part=fix&limit=500')).data.fix.batches.flatMap(b => b.rows).find(r => r.places?.[0]?.file && (r.kind ?? 'drafts') !== 'count');
+    assert.ok(row, 'the fixture has a finding to decline');
+    const dir = record(S, { kind: 'directive', ev: 'create', by: 'dashboard', data: { text: 'fix all', via: 'dashboard', fixall: 'DEC-1', findings: [row.id] } });
+    const brief = path.join(S, 'fixer', `${dir.id}-20261206T000000.brief.md`), note = brief.replace(/\.brief\.md$/, '.md'); fs.mkdirSync(path.dirname(brief), { recursive: true });
+    let text = null; try { text = fs.readFileSync(row.places[0].file, 'utf8'); } catch { /* no file: the fingerprint holds null */ }
+    fs.writeFileSync(brief, `- id: ${row.id}\n  file: ${row.places[0].file}`); fs.writeFileSync(sigsFile(brief), JSON.stringify({ [row.id]: findingSig(row, text) }));
+    fs.writeFileSync(note, `## Findings\n- ${row.id}: skipped: the move is unsafe`);
+    const run = record(S, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'audit', executor: 'claude', lane: 'fixall', stage: 'fixer', brief, notes: note } });
+    record(S, { kind: 'run', ev: 'end', id: run.id, by: 'launcher', data: { exit: 0, outcome: 'done' } });
+    for (const [i, q] of ['', '&part=summary', '&part=fix', '&part=types', '&part=rules', '&part=age', '&part=sheet'].entries()) {
+      const r = `/api/guard?project=kestrel${q}`;
+      await fetch(f.url + r).then(x => x.text());   // warm
+      grow(i + 1);
+      const was = new Map((await logs()).map(x => [x.path, x.n])), c = census();
+      let st; try { st = (await fetch(f.url + r).then(async x => (await x.text(), x.status))); } finally { c.undo(); }
+      const read = (await logs()).filter(x => x.n > (was.get(x.path) ?? 0)).map(x => `${x.n - (was.get(x.path) ?? 0)}x ${x.path}`), n = [...c.seen.values()].reduce((a, b) => a + b, 0);
+      if (read.length || n || st !== 200) out.push(`${r} (${st}): ${read.length} event logs read, ${n} sync calls\n    ` + [...read, ...[...c.seen].map(([k, v]) => `${v}x ${k}`)].join('\n    '));
+    }
   } finally { await f.done(); }
   assert.equal(out.length, 0, out.join('\n'));
 });

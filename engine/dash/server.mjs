@@ -28,7 +28,8 @@ import { snap, newSnap, readText, readTextA, statS, statA, readdirA, prime, read
 import { loadFolder } from '../lib/folder.mjs';
 import { ledgerConfig } from '../lib/ledger.mjs';
 import { loopOf } from '../lib/sync.mjs';
-import { refusals, refusalsFile } from '../lib/scope.mjs';
+import { refusalsFile } from '../lib/scope.mjs';
+import { keep } from '../lib/slop/store.mjs';
 import { pauseState } from '../lib/pause.mjs';
 import { PAUSE_MODES, parsePause, stopsCheckins, holdsStarts } from '../lib/pausemode.mjs';
 import { nornVersion, diskSha, sameSha } from '../lib/version.mjs';
@@ -221,7 +222,7 @@ export function createDashboard(o) {
   const cx = { o, fail, hash, kid, track, pick, one, st, stAsync, runsOf, hbAge, viewsA, wroteHandoff, hoOfA, metaCli, readA, iso, line, projectsDir, codexDir, cache, metaRootDir, META_CLI, RECORD_FILES,
     hoHooks, foreign, machineFile, run, PKEY, pview, ixOf: p => ixOf(p), pauseOfP: p => pauseOfP(p), rec: (p, ev) => rec(p, ev),
     get projects() { return projects; }, projectOf: d => projectOf(d), stCached: p => stCached(p), policyOf: p => policyOf(p), cliFail: r => cliFail(r),
-    firstP, laneFrom, platform, str, tail, FIRST_LANE, pausedFiles: p => pausedFiles(p), refusedOf: p => refusedOf(p), perChange, fwdP: r => fwdP(r), get speed() { return speed; }, get ver() { return ver; },
+    firstP, laneFrom, platform, str, tail, FIRST_LANE, pausedFiles: p => pausedFiles(p), refusedOf: p => refusedOf(p), fwdP: r => fwdP(r), get speed() { return speed; }, get ver() { return ver; },
     machine, home, read, reloadProjects, reloadProjectsA, pauseView: ps => pauseView(ps), settingsState: p => settingsState(p),
     token, boot, get remote() { return remote; }, get pairing() { return pairing; }, get remoteRaw() { return remoteRaw; }, setRemote, listenPort: () => server.address()?.port, kids, statSig: f => statSig(f), pollStore: p => pollStore(p), hooks: (k, ...a) => hooks(k, ...a), primeFor: ps => primeFor(ps), timingView: () => timingView(),   // files, remote, stream, speed
     get syncL() { return syncL; }, startSyncLoop: m => startSyncLoop(m),   // Settings > Sync starts the loop after a join applied
@@ -306,16 +307,9 @@ export function createDashboard(o) {
   // ---------- tab data ----------
   // the sigs are stat'ed async: the refresher runs beside a request, and a sync stat blocks the loop it shares (dash-async-census)
   const rmSig = async p => (await Promise.all(RECORD_FILES.map(f => statA(path.join(p.state, f + '.jsonl')).then(s => s ? s.mtimeMs + ':' + s.size : '-')))).join('|');
-  // dash-speed S13: a log the Guard and the Records answers read whole (scope/refusals.jsonl, slop/checks.jsonl: 1.8 MB on
-  // solve-shack) is read and parsed once per change of it: a GET stats it on fs.promises and reads it only when its mtime or size
-  // moved (extra: what else the kept value was made from). Each was read and parsed in every /api/guard and /api/records answer.
-  const perFile = new Map();   // key -> { sig, v }
-  async function perChange(k, files, fn, extra = '') {
-    const sig = (await Promise.all(files.map(statSig))).join('|') + '|' + extra, c = perFile.get(k);
-    if (c?.sig === sig) return c.v;
-    await prime({ files }); const v = fn(); perFile.set(k, { sig, v }); return v;
-  }
-  const refusedOf = p => perChange('refused ' + p.state, [refusalsFile(p.state)], () => refusals(p.state));   // every refusal, oldest first
+  // guard-speed S1 (RM-b-82): scope/refusals.jsonl, which the Guard, Records and Docs answers read, is followed in memory by its appended
+  // bytes (lib/slop/store.mjs): a GET stats it. dash-speed S13 read it whole on each change - every few answers on a live machine
+  const refusedOf = p => keep('refused ' + p.state, [refusalsFile(p.state)], rows => rows.filter(r => r && Date.parse(r.at) >= 0));   // every refusal, oldest first
   // dash-speed S5 (PLAN.md 2.2): no GET and no stream kick starts a process. ONE machine-wide refresher, at boot and every o.refreshMs
   // (1 s), starts every child: per project the origin's repo once, the deliverables every deliverablesTtlMs; the roadmap and the plan once a page asked (rmDue;
   // the plan on a records change or a git move - branches.json, the repo's ref files: their mtime - at most every planTtlMs), and the
