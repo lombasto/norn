@@ -10,7 +10,7 @@ import { insViewFile } from '../../lib/ctxitems.mjs';
 import { storedFindings } from '../../lib/advisory.mjs';
 import { RULES_FILE, AGENT_FILES } from '../../lib/adopt.mjs';
 import { subdirOf } from '../../lib/monorepo.mjs';
-import { existsS } from '../../lib/fsnap.mjs';
+import { existsS, prime } from '../../lib/fsnap.mjs';
 import { loadProfiles, profileBudget } from '../../lib/profiles.mjs';
 import { REQUIRED_CAPS, atomicWriteAsync as atomicA } from '../../lib/policy.mjs';
 import { loadRoadmap } from '../../lib/roadmap.mjs';
@@ -128,6 +128,7 @@ export default cx => {
       'POST /api/context/setup/review': ({ data }) => { const p = cx.projectOf(data); return setupAnswer(p, setupReview(p, data)); },   // context-breakdown S6
       'POST /api/context/setup': ({ data }) => setupSave(cx.projectOf(data), data),
     },
+    prime: p => prime({ stats: [(p.project_dir || p.file) && rulesFile(p), ...(p.docs || []).map(d => d.path), ...agentPaths(p).map(([abs]) => abs)] }),   // the core's GET snapshot (primeFor) asks it
     refresh: p => { if (ins.has(p.name)) insCache(p); },   // the scan's worker once a page asked: the refresher's step
     close: () => Promise.all([...insWorkers].map(w => w.terminate())),   // its state-dir view file: once closing none starts (insCache)
     share: { ins, insCache, insSig, setupOf, rulesFile, agentPaths },

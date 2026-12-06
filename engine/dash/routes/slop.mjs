@@ -11,7 +11,7 @@ import { lanesState } from '../../lib/lanestate.mjs';
 import { prime, forget } from '../../lib/fsnap.mjs';
 import { pageTargets, targetsFile } from '../../lib/codetargets.mjs';
 import { keepSection } from '../../lib/instructions.mjs';
-import { auditsView, acceptText } from '../../lib/audit.mjs';
+import { auditsView, acceptText, auditFiles } from '../../lib/audit.mjs';
 import { keepFindings, writeFindings, fixerRows, curateRow, curateGuard, fixPlan, fixBatch, runsFor, fixCards, verdictText, verdictIds, readRunBrief, FIX_LANE, markDeclines, DECLINE_LANE } from '../../lib/fixer.mjs';
 import { testsFiles } from '../../lib/testscli.mjs';
 import { projectHome } from '../../lib/monorepo.mjs';
@@ -208,6 +208,7 @@ export default cx => {
         try { return { ok: true, ...hostWrite(p.state, { type: 'rating', fp: data.fp, up: data.up, by: 'dashboard' }) }; } catch (e) { throw fail(400, e.message); }
       },
     },
+    prime: (p, folded) => folded.then(x => prime({ files: auditFiles(p, x.items) })),   // the core's GET snapshot (primeFor) asks it: the audit stamp, each audit run's notes
     share: { meterView },   // the strip's meter (shell.mjs)
   };
 };

@@ -11,7 +11,7 @@ import { createFeeds, decodeCursor } from '../feed.mjs';
 import { briefItems, namedDone } from '../activity.mjs';
 import { RecordError, homeOf as homeIdOf, copyItemsAsync, RUN_ID_RE } from '../../lib/records.mjs';
 import { ADAPTERS, harnessOf } from '../../lib/harness/index.mjs';
-import { stopRunAsync, parseIntent, requeueRunAsync, queueOf, STALE_MS, noteCpuA, cpuLogFile } from '../../lib/runs.mjs';
+import { stopRunAsync, parseIntent, requeueRunAsync, queueOf, STALE_MS, noteCpuA, cpuLogFile, hbPath, loadPath } from '../../lib/runs.mjs';
 import { isWorker, speedWords } from '../../lib/speed.mjs';
 import { subListA, subOneA, subRows, teamSpeedA } from '../../lib/subagents.mjs';
 import { loadDeliverables } from '../../lib/deliverables.mjs';
@@ -269,6 +269,11 @@ export default cx => {
         catch (e) { if (e instanceof RecordError) throw fail(409, e.message); throw e; }
       },
     },
+    // the core's GET snapshot (primeFor) asks it: tick.lock, the machine load; each running run's result.json and heartbeat (handoffOf's
+    // reads, hoHooks), its notes and brief (worldOf's progress fact, relative to the state dir), a running hand-off resume's transcript tail
+    prime: (p, folded) => Promise.all([prime({ files: [path.join(p.state, 'tick.lock'), loadPath(p.state)], stats: [path.join(p.state, 'tick.lock')] }), folded.then(x => {
+      const live = runsOf(x).filter(r => r.state === 'running'), told = live.flatMap(r => [r.data.notes, r.data.brief]).filter(Boolean).map(f => path.resolve(p.state, f)), resumed = live.filter(r => r.data.resume_of);
+      return Promise.all([prime({ files: [...live.map(r => resultPath(p.state, r.id)), ...told], stats: [...live.map(r => hbPath(p.state, r.id)), ...told] }), txFind(resumed).then(() => primeAgents(resumed.map(txRun), { projectsDir, codexDir, cache }))]); })]),
     close: () => { clearInterval(cpuTimer); feeds.close(); },
     share: { txs, txFind, txRun, transcriptOf, get cpuPct() { return cpuPct; }, procsSample, sampleAgents, agentsState, agents, closureCtx, lockFresh, lockFreshA, feeds },
   };
