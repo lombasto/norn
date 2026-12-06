@@ -20,8 +20,8 @@ function tokens(cache, i) {
   if (!c || c.k !== k) { c = { k, ids: idsIn(textOf(i)) }; cache.set(i.id, c); }
   return c;
 }
-// an active directive's tokens for dupPairs, kept beside its ids; keep() drops the records no longer in the fold
-const dupTokens = cache => i => { const c = tokens(cache, i); return (c.dup ??= tokensOf(i.data.text)); };
+// an active directive's tokens for dupPairs, kept beside its ids (no data: no words, as dupPairs reads it); keep() drops the records no longer in the fold
+const dupTokens = cache => i => { const c = tokens(cache, i); return (c.dup ??= tokensOf(i.data?.text)); };
 const keep = (cache, all) => { const live = new Set(all.map(i => i.id)); for (const id of cache.keys()) if (!live.has(id)) cache.delete(id); };
 
 /**

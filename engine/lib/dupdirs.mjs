@@ -85,10 +85,11 @@ export const dupMessage = (d, flag = '--new') => `looks like a duplicate of ${d.
 /**
  * The digest's pairs: every two active owner directives where the newer looks like a restatement of the older, oldest pair first.
  * A pair the owner kept on purpose (the newer was created with --new against the older: data.distinct_from) is not listed.
- * tok(item) = the directive's tokens (tokensOf its text; recordweight.mjs passes the ones it keeps per record version).
+ * tok(item) = the directive's tokens (tokensOf its text; recordweight.mjs passes the ones it keeps per record version). Every active
+ * directive is tokenised up front, a lone one too, so a record without data (a test fold, a half-written create) has no words, never a throw.
  * -> [{ id: 'DIR-2~DIR-6', older, newer, why, line }]
  */
-export function dupPairs(items, tok = i => tokensOf(i.data.text)) {
+export function dupPairs(items, tok = i => tokensOf(i.data?.text)) {
   const dirs = Object.values(items || {}).filter(isOwnerActive).sort((a, b) => idNum(a.id) - idNum(b.id));
   const rows = [], T = new Map(dirs.map(d => [d.id, tok(d)]));
   for (let j = 1; j < dirs.length; j++) for (let i = 0; i < j; i++) {
