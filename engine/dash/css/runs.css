@@ -44,6 +44,8 @@
 .rd-sec{padding:10px 0;border-bottom:1px solid var(--line);min-width:0}.rd-sec:last-child{border-bottom:0}
 .rd-sec>h3{margin:0 0 6px;font-size:12px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--mute);display:flex;gap:8px;align-items:baseline}
 .rd-sec p{margin:4px 0}.rd-sec p.warn{color:var(--warn)}.rd-sec p.bad{color:var(--bad)}
+/* readable-text S4: the run's summary and why, each a block across the drawer above the facts grid (a long why in a grid cell was a column) */
+.rd-said{display:flex;flex-direction:column;gap:6px;margin:0 0 8px;min-width:0}.rd-text{min-width:0;overflow-wrap:anywhere}.rd-text>.mute{display:block}
 .rd-alarm{padding:8px 10px;border:1px solid var(--warn);border-radius:8px;background:var(--warn-bg);margin-bottom:6px}
 .rd-tline{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center}
 .rd-beads{display:flex;gap:8px;align-items:center;margin-top:4px}.beads{display:inline-flex;gap:4px}.beads i{width:10px;height:10px;border-radius:50%;border:2px solid var(--run)}.beads i.now{background:var(--run)}

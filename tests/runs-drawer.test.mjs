@@ -1,6 +1,7 @@
 // Runs: the agent and priority columns, the one-tap feed buttons and the compact run drawer (owner list 2026-11-23 item 4; SPEC 4
 // R1-R7): Summary / Activity / Feed / Facts on the drawer's head, one section shown, a row tap opening Summary and any other open
 // (a &run= load, another page's feed link) Feed; the close button with its Norn art and its classic X. Synthetic rows only.
+// reads: engine/dash/routes/runs.mjs, engine/dash/prose.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -10,6 +11,9 @@ import { renderTab } from '../engine/dash/ui.mjs';
 import { runsViewOf, runView, openRunView, RUN_VIEWS } from '../engine/dash/pages/runs.mjs';
 import { closeBtn } from '../engine/dash/norn/assets.mjs';
 import { alarmWords } from '../engine/lib/progress.mjs';
+import { record } from '../engine/lib/records.mjs';
+import { fixture } from './helpers/dash-fixture.mjs';
+import { openPage, skipWhy } from './helpers/cdp.mjs';
 
 const DASH = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'engine', 'dash');
 const NOW = Date.parse('2026-11-23T12:00:00Z'), ago = x => new Date(NOW - x * 60000).toISOString();
@@ -153,12 +157,14 @@ test('runs-look S1: the drawer explains each look reason - a tool-spam alarm wit
   assert.match(sec, /<h3>Needs a look/);
   const cards = [...sec.matchAll(/<div class="rd-alarm[^"]*" role="alert">[^]*?<!--\/look-->/g)].map(m => m[0]);
   assert.equal(cards.length, 2, 'the pace and the alarm, one card each');
-  assert.match(cards[0], /chip bad">stalled<[^]*measured<\/span><span>no commit, edit or test change for 52 min[^]*compared with<\/span><span>the stall line[^]*may be fine<\/span><span>a long read[^]*You can: open its Feed \/ mail it/);
+  // readable-text S4: measured / compared with / fixes go through the renderer - their words read as text here (txt), the marks in the S4 rows
+  const txt = h => h.replace(/<button[^>]*class="pcopy"[^>]*>[^<]*<\/button>/g, '').replace(/<[^>]+>/g, '').replace(/\u00a0/g, ' ');
+  assert.match(txt(cards[0]), /stalled[^]*measuredno commit, edit or test change for 52 min[^]*compared withthe stall line[^]*may be finea long read[^]*You can: open its Feed \/ mail it/);
   const t = cards[1];
-  assert.match(t, /measured<\/span><span>69 % of its cache reads are tool output \(test runner 60 %\)/);
-  assert.match(t, /compared with<\/span><span>[^<]*its stage peers \(6 ended worker · implementation runs\) spend a median 31 % on tool output: above its peers/);
+  assert.match(txt(t), /measured69 % of its cache reads are tool output \(test runner 60 %\)/);
+  assert.match(txt(t), /compared with[^]*its stage peers \(6 ended worker · implementation runs\) spend a median 31 % on tool output: above its peers/);
   assert.match(t, /may be fine<\/span><span>a first read of a big module/);
-  assert.match(t, /fixes<\/span><span><ul class="rd-fixes"><li>node --test tests\/a\.test\.mjs \(30 calls, 60 % of the cache reads\): log to a file/);
+  assert.match(t, /fixes<\/span><span><ul class="rd-fixes"><li><span class="prose pinline">/); assert.match(txt(t), /node --test tests\/a\.test\.mjs \(30 calls, 60 % of the cache reads\): log to a file/);
   assert.match(t, /<caption>by tool<\/caption>[^]*test runner<\/td><td>30 calls<\/td><td>~90k<\/td><td>60 %<\/td>[^]*file read/);
   assert.match(t, /<caption>commands<\/caption>[^]*<td class="mono">node --test tests\/a\.test\.mjs<\/td><td>30 calls<\/td><td>~90k<\/td><td>60 %<\/td>[^]*grep -rn foo engine\//);
   assert.match(t, /<caption>files read<\/caption>[^]*<td class="mono">engine\/lib\/guard\.mjs<\/td><td>3 reads \(2 whole\)<\/td><td>~9k<\/td><td>5 %<\/td>/);
@@ -167,7 +173,8 @@ test('runs-look S1: the drawer explains each look reason - a tool-spam alarm wit
   assert.match(t, /You can: mail it \(norn mail send --to run:RUN-2\)/, 'the move names the run');
   const ended = docOf(renderTab('runs', d, { now: NOW, projects: [], runsView: runsViewOf(new URLSearchParams()), run: 'RUN-1' }));
   const c = ended.match(/<div class="rd-alarm[^"]*" role="alert">[^]*?<!--\/look-->/)?.[0] ?? '';
-  assert.match(c, /chip warn">dirty work<[^]*measured<\/span><span>2 uncommitted files in C:\/wt\/old, no run uses it[^]*compared with<\/span><span>[^<]+[^]*may be fine<\/span><span>[^<]+[^]*You can: /);
+  assert.match(c, /chip warn">dirty work<[^]*may be fine<\/span><span>[^<]+[^]*You can: /);
+  assert.match(txt(c), /measured2 uncommitted files in …\/wt\/old, no run uses it[^]*compared with\S/, 'the worktree a path chip (its tail shown)');
 });
 
 test('ui-pass S5 a Runs row shows that a click opens its feed: a Feed cue in the run cell opens the drawer on Feed; one feed slot on the page', () => {
@@ -178,4 +185,65 @@ test('ui-pass S5 a Runs row shows that a click opens its feed: a Feed cue in the
   assert.equal((page('RUN-2').match(/id="run-feed-slot"/g) ?? []).length, 1, 'the drawer holds the one slot');
   assert.equal((h.match(/id="run-feed-slot"/g) ?? []).length, 0, 'no drawer: no feed');
   runView.run = null;
+});
+
+// readable-text S4 (PLAN section 5, RM-b-30): the run document's own texts go through the one renderer (prose.mjs) - the run's summary line
+// (once only a lane's Details had it) and its why in the Result block across the drawer's width; the closure line, the alarm cards'
+// measured / compared with / fixes and a refusal's why carry chips, values and path chips. The texts are of this home's records (RUN-b-432, RUN-b-1693)
+const S4_SUM = 'RM-b-9 contract: meta->norn shims + compat.json deleted, K16 31->0, tests green except launch-args/dod (also red on main); pushed bc77b18';
+const S4_WHY = 'norn slop check (82c09cda..HEAD): 1 BLOCK K10, an import cycle guard-scan -> instructions -> setup. setup.mjs\'s doctor line imports insViewFile from guard-scan.mjs. Smallest fix: move insViewFile into ctxitems.mjs and change every caller, which '
+  + 'touches guard-scan.mjs and engine/bin/norn.mjs, both outside Scope (owner/coordinator to approve). Also: 2 reds in the named tests, unconfirmed (dash-speedwatch loop_max 274>250 '
+  + 'under heavy load; the second file is not known); the rerun was refused because the test budget was spent. Details in NOTES ## S7 / RUN-b-1693.';   // 565 characters
+const S4_CTX = { now: NOW, projects: [], runsView: runsViewOf(new URLSearchParams()), prose: { kestrel: { lanes: ['wo-routes'], repo: 'o/r' } } };
+test('readable-text S4: the Result block shows the run\'s own summary and its why through the renderer, across the drawer; a live run has no Result', () => {
+  const d = data();
+  d.tree[1] = { ...d.tree[1], outcome: 'stopped', summary: S4_SUM, stop: { ev: 'end', by: 'launcher', why: S4_WHY } };
+  const doc = docOf(renderTab('runs', d, { ...S4_CTX, run: 'RUN-1' })), res = doc.match(/<section class="rd-sec" id="run-result">[^]*?<\/section>/)[0];
+  const said = res.match(/<div class="rd-said small">([^]*?)<div class="kv small">/)?.[1] ?? '';
+  const sum = said.match(/<div class="rd-text"><span class="mute">summary<\/span>([^]*?)<\/div><!--\/text-->/)?.[1] ?? '', why = said.match(/<div class="rd-text"><span class="mute">why<\/span>([^]*?)<\/div><!--\/text-->/)?.[1] ?? '';
+  assert.match(sum, /^<div class="prose/, 'the summary: a prose block'); assert.match(why, /^<div class="prose/, 'the why: a prose block');
+  assert.match(sum, /<a class="rid r-rm" href="#" data-rid="RM-b-9" data-project="kestrel">RM-b-9<\/a>/, 'RM-b-9 a chip of its project');
+  assert.match(sum, /<span class="pba" title="before → after"><span class="pv">31<\/span><span class="parr">→<\/span><span class="pv">0<\/span><\/span>,/, '31 -> 0 a pair, the comma outside');
+  assert.match(sum, /<span class="ppath" data-path="compat\.json" data-project="kestrel">/, 'compat.json a path chip');
+  assert.match(sum, /pushed <a class="rid r-sha" href="https:\/\/github\.com\/o\/r\/commit\/bc77b18"/, 'the sha a commit link');
+  assert.match(why, /guard-scan <span class="parr">→<\/span> instructions <span class="parr">→<\/span> setup/, 'the cycle as one chain');
+  assert.match(why, /data-path="guard-scan\.mjs"/); assert.match(why, /pclamp/, '565 characters: clamped, "more" on the phone');
+  assert.doesNotMatch(res.match(/<div class="kv small">[^]*$/)[0], /<span class="mute">why<\/span>/, 'the why left the two-column grid');
+  assert.doesNotMatch(docOf(renderTab('runs', d, { ...S4_CTX, run: 'RUN-2' })), /id="run-result"|rd-said/, 'a live run: no Result, no summary');
+  const bare = docOf(renderTab('runs', data(), { ...S4_CTX, run: 'RUN-1' }));
+  assert.doesNotMatch(bare, /rd-said/, 'no summary and no why: no block');
+});
+
+test('readable-text S4: the closure line, the alarm cards\' measured / compared with / fixes and a refusal\'s why carry chips, values and path chips', () => {
+  const d = data(), c = { state: 'carried', mark: { shape: 'arrow-ring', tone: 'blue' }, words: '3 commits not on main', reviewed: { kind: 'acted', by: 'RUN-8', refs: ['DEC-737'] },
+    followed: { kind: 'later', id: 'RUN-9', words: 'followed by RUN-9 (queued)' }, own: { n: 3, on_main: 'no' }, branch: null, worktree: null };
+  d.tree[1] = { ...d.tree[1], closure: c, stop: { ev: 'end', by: 'launcher', why: 'tests/dash-latency.test.mjs:82 red on main, 2 !== 1' },
+    refused: [{ ts: ago(70), guard: 'scope', words: 'out of scope', why: 'engine/dash/server.mjs is lane wo-routes\' (DEC-b-231)' }] };
+  const look = { cls: 'stalled', words: 'no move for 52 min', numbers: 'no commit for 52 min in engine/lib/guard.mjs', against: 'the stall line of DEC-b-12: 30 min', fine: 'a long read', fixes: ['log node --test tests/a.test.mjs to a file'], act: ['open its Feed'] };
+  d.tree[0] = { ...d.tree[0], progress: { ...d.tree[0].progress, pace: { ...d.tree[0].progress.pace, state: 'stalled', label: 'stalled' }, look } };
+  const h = renderTab('runs', d, S4_CTX), line = cell(rowOf(h, 'RUN-1'), 'pace');
+  assert.match(line, /<span class="prose pinline"><span class="ppath" data-path="tests\/dash-latency\.test\.mjs" data-project="kestrel" data-line="82">/, 'the why: a path chip with its line');
+  assert.match(line, /<span class="pop pmono">!==<\/span>/, '2 !== 1 as written');
+  assert.match(line, /<span class="mute"><span class="prose pinline">reviewed <a class="rid r-dec" href="#" data-rid="DEC-737" data-project="kestrel">DEC-737<\/a><\/span><\/span>/, 'reviewed: the record a chip');
+  assert.match(line, /followed by <button class="lnk" data-act="run-open" data-run="RUN-9"/, 'what followed keeps its run button');
+  const card = docOf(renderTab('runs', d, { ...S4_CTX, run: 'RUN-2' })).match(/<div class="rd-alarm[^"]*" role="alert">[^]*?<!--\/look-->/)?.[0] ?? '';
+  assert.match(card, /measured<\/span><span><span class="prose pinline">no commit for <span class="pv">52\u00a0min<\/span> in <span class="ppath" data-path="engine\/lib\/guard\.mjs"/);
+  assert.match(card, /compared with<\/span><span><span class="prose pinline">the stall line of <a class="rid r-dec" href="#" data-rid="DEC-b-12" data-project="kestrel">DEC-b-12<\/a>: <span class="pv">30\u00a0min<\/span>/);
+  assert.match(card, /<ul class="rd-fixes"><li><span class="prose pinline">log node --test <span class="ppath" data-path="tests\/a\.test\.mjs"/);
+  const facts = docOf(renderTab('runs', d, { ...S4_CTX, run: 'RUN-1' })).match(/<div class="kv small rd-facts">[^]*?<\/section>/)?.[0] ?? '';
+  assert.match(facts, /refused: out of scope<\/span> <span class="mute">[^<]* - <span class="prose pinline"><span class="ppath" data-path="engine\/dash\/server\.mjs"[^]*<a class="rid r-l" href="#" data-rid="L:wo-routes" data-project="kestrel">wo-routes<\/a>(?:'|&#39;)[^]*data-rid="DEC-b-231"/, 'a refusal\'s why: path, lane and record chips');
+});
+
+test('readable-text S4, the browser at 390 px: the drawer\'s Summary with a 565-character why and its summary scrolls nothing sideways', { skip: skipWhy, timeout: 180000 }, async () => {
+  const f = await fixture(), pg = await openPage([390, 844]);
+  try {
+    const S = f.pa.state, id = record(S, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane: 'gen' } }).id;
+    record(S, { kind: 'run', ev: 'end', id, by: 'launcher', data: { exit: 0, outcome: 'stopped', why: S4_WHY, summary: S4_SUM } });
+    await pg.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+    await pg.go(`${f.url}/?project=kestrel&tab=runs&window=12h&run=${id}`, 60000);
+    assert.ok(await pg.until(`document.querySelector('#run-doc')?.dataset.run === ${JSON.stringify(id)}`, 60000), 'the drawer opens on the run');
+    await pg.ev(`document.querySelector('#run-doc [data-act="run-view"][data-view="summary"]').click()`);
+    assert.ok(await pg.until(`!!document.querySelector('#run-result .rd-said .prose .ppath')`, 30000), 'the Summary shows the why through the renderer');
+    assert.equal(await pg.ev('document.documentElement.scrollWidth'), 390, 'no sideways scroll with the why and the summary');
+  } finally { await pg.close(); await f.done(); }
 });

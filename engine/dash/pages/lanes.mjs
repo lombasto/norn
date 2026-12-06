@@ -6,9 +6,12 @@
 // the elapsed bar is a CSS animation, rows redraw on stream events only. Waiting holds the queued lanes in fill order with the
 // retired Plan page's Up next (priority control, estimate, start, hold-ups; /api/plan). Its Branches / Worktrees sub-views list
 // every branch and worktree.
+// readable-text S4 (RM-b-30): a lane's texts - the row's line, the story's rulings, the run's status line, its Findings - go through the one
+// renderer (prose.mjs) with the lane's project's keys (pageProse); the story's id chips are its idChip.
 import { closeBtn } from '../norn/assets.mjs';
 import { esc, fin, dash, chip, exClass, exChip, projTag, homeChip, pendingChips, pauseAct, progDetail, backlogLine, runWho, int, plural, fmtTime, filterChips, factCell } from '../cells.mjs';
 import { renderMarkdown } from '../docs.mjs';
+import { renderProse, idChip, pageProse, proseLine } from '../prose.mjs';
 import { SUB_CAP, subviewPage, subMore } from '../subviews.mjs';
 
 // GAP-12: a running lane whose changed files overlap upstream work (a remote branch or an open PR; overlap.mjs) - one small chip each,
@@ -164,7 +167,6 @@ function flow(l) {
 // rulings) and what is Open. Decided and the PRs come from GET /api/lane: the last opened row loads it (S.laneDetail / S.laneDet); a row
 // opened another way (a link, a reload) offers Details to load it.
 const detailBtn = l => `<button class="ghost" data-act="lane-detail" data-project="${esc(l.project)}" data-lane="${esc(l.name)}" title="Load the rulings, findings, outputs and PRs of ${esc(l.name)}">Details</button>`;
-const ridLink = (id, title = '') => `<a data-rid="${esc(id)}" href="#"${title ? ` title="${esc(title)}"` : ''}>${esc(id)}</a>`;
 const prLink = p => (/^https:\/\//.test(p.url || '') ? `<a href="${esc(p.url)}" target="_blank" rel="noopener">#${esc(p.number ?? '?')}</a>` : `#${esc(p.number ?? '?')}`);
 // fair-slots item 2: the figure sums every run of the lane, and says so
 const laneUsd = l => (l.usd?.runs ? `<span class="mono lane-usd" title="every run of the lane; ~ = one is still running (an estimate)">${l.usd.live ? '~' : ''}$${l.usd.total.toFixed(2)} to date, all runs</span>` : '');
@@ -173,7 +175,7 @@ const laneUsd = l => (l.usd?.runs ? `<span class="mono lane-usd" title="every ru
 // only once its PRs are loaded and there is one. With none of these the line says what the loaded list says, "no pull request", and
 // before it is loaded only that: "nothing landed" was a claim no source made, beside a `before` fact that reads "landed as PR #8"
 function story(l, ctx) {
-  const d = ctx.laneDetail === laneKey(l.project, l.name) ? ctx.laneDet : undefined, det = d && !d.error ? d : null, now = ctx.now;
+  const d = ctx.laneDetail === laneKey(l.project, l.name) ? ctx.laneDet : undefined, det = d && !d.error ? d : null, now = ctx.now, px = pageProse(ctx, l.project);
   const brief = (l.driver?.sources || []).find(s => s.kind === 'brief');
   const asked = brief ? `${laneSrcLink(brief)} ${esc(brief.title)}` : '<span class="mute">no brief</span>';
   // the owner's case (slop-waiver-b9): a lane with no run says why in words, never a bare "no runs"
@@ -184,9 +186,9 @@ function story(l, ctx) {
     ...more.map(p => `${prLink(p)} ${chip(PR_CLS[p.state] ?? 'idle', p.state)}${p.merged_at ? ` <span class="small mute">${p.state === 'merged' ? '' : 'merged '}${esc(fmtTime(p.merged_at, now))}</span>` : ''}`)].filter(Boolean).join(' · ') || `<span class="mute">${det ? 'no pull request' : d === null ? 'loading ...' : 'not loaded'}</span>`;   // another PR's chip already says merged: the time alone
   const ruled = (det?.asks || []).filter(a => !a.open && a.answer), answer = a => [a.answer.choice && `(${a.answer.choice})`, a.answer.text].filter(Boolean).join(' ');
   const decided = d === undefined ? `<span class="mute">not loaded</span> ${detailBtn(l)}` : d === null ? '<span class="mute">loading ...</span>' : d.error ? `${chip('bad', 'not loaded')} <span class="small">${esc(d.error)}</span>`
-    : ruled.map(a => `<span class="ls-item">${ridLink(a.id, `${a.answer.by}, ${fmtTime(a.answer.at, now)}`)} ${esc(a.title)} <span class="mute">→ ${esc(answer(a))}</span></span>`).join(' ') || '<span class="mute">nothing ruled</span>';
+    : ruled.map(a => `<span class="ls-item">${idChip(a.id, px, { title: `${a.answer.by}, ${fmtTime(a.answer.at, now)}` })} ${proseLine(a.title, px)} <span class="mute">→ ${proseLine(answer(a), px)}</span></span>`).join(' ') || '<span class="mute">nothing ruled</span>';
   const asks = det ? det.asks.filter(a => a.open).length : l.st.facts.filter(f => f.key === 'ask').length, pick = det?.plan?.open ?? 0;
-  const open = [l.ask ? `${ridLink(l.ask)} open question` : '', asks ? `<button class="lnk" data-tab="inbox" title="questions on this lane waiting for your answer, in the Inbox">${plural(asks, 'open ruling')}</button>` : '',
+  const open = [l.ask ? `${idChip(l.ask, px)} open question` : '', asks ? `<button class="lnk" data-tab="inbox" title="questions on this lane waiting for your answer, in the Inbox">${plural(asks, 'open ruling')}</button>` : '',
     pick ? plural(pick, 'stage') + ' to pick' : ''].filter(Boolean).join(' · ') || '<span class="mute">nothing open</span>';
   const line = (k, v) => `<div class="ls-${k.toLowerCase()}"><dt>${k}</dt><dd>${v}</dd></div>`;
   return `<dl class="lstory" aria-label="${esc(`The story of ${l.name}`)}">${line('Asked', asked)}${line('Ran', ran)}${line('Cost', laneUsd(l) || '<span class="mute">no Claude spend</span>')}${line('Landed', landed)}${line('Decided', decided)}${line('Open', open)}</dl>`;
@@ -224,7 +226,7 @@ function row(l, ctx, up = null) {
   return `<article class="lrow b-${esc(l.st.group)}" id="lane-${esc(l.name)}" data-type="${esc(l.lane_type?.type ?? '')}">
     <span class="ltile t-${tok}" role="img" aria-label="${esc(word)}" title="${esc(word)}">${shape(tok)}</span>
     <div class="lmain"><div class="lhead"><b class="lname">${projTag(ctx, l.project)}${esc(l.name)}</b>${rmHead(l)}${l.lane_type?.type ? ` <span class="ltype small mute" title="${esc(`type from ${l.lane_type.signal ?? '-'}`)}">${esc(l.lane_type.type)}</span>` : ''} ${homeChip(l)}${pendingChips(l)}${conflictChips(l.conflicts)}${l.priority ? ` ${l.priority.live && up ? prioCtl(l, up) : prioChip(l)}` : ''}</div>
-      <div class="lnow small" title="${esc(l.line)}">${esc(l.line)}</div>${factLines(l)}${whoLine(l)}${upLine(up, ctx.now)}${work(l)}${why ? `<div class="lane-refused small">${esc(why)}</div>` : ''}</div>
+      <div class="lnow small" title="${esc(l.line)}">${proseLine(l.line ?? '', pageProse(ctx, l.project))}</div>${factLines(l)}${whoLine(l)}${upLine(up, ctx.now)}${work(l)}${why ? `<div class="lane-refused small">${esc(why)}</div>` : ''}</div>
     ${progress(l, ctx.now) || '<span class="lprog"></span>'}${strip(l)}${track(trackOf(l))}
     <div class="rowacts">${actions(l).join(' ')}</div>
     <button class="lopen" data-act="lane-open" data-project="${esc(l.project)}" data-lane="${esc(l.name)}" aria-expanded="${!!open}" aria-controls="lx-${esc(l.name)}" aria-label="${esc(`${open ? 'Close' : 'Open'} ${l.name}`)}"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="2"/></svg></button>
@@ -246,7 +248,7 @@ const planStage = r => (r.stage ? `${r.stage} next${r.left > 1 ? `, ${plural(r.l
 export const PLAN_SET = [['now', 'now'], ['next', 'next'], ['later', 'later'], ['', 'none']], planKey = (project, item) => `${project}#${item}`;
 const planSel = (r, ctx) => (!ctx.project || ctx.project === 'all' ? '' : `<label class="lplan-hz small">horizon <select class="plan-hz" data-act="plan-hz" data-project="${esc(r.project)}" data-item="${esc(r.item)}" data-rev="${esc(r.rev ?? '')}" aria-label="horizon of ${esc(r.item)}" title="the item's horizon in the roadmap (one roadmap edit)">${PLAN_SET.map(([v, w]) => `<option value="${v}"${(r.horizon ?? '') === v ? ' selected' : ''}>${w}</option>`).join('')}</select></label>`);
 function planRow(r, ctx) {
-  const lanesOf = r.lanes.map(l => ` <a class="rid r-l" href="#" data-rid="L:${esc(l.lane)}" title="${esc(`lane ${l.lane}: ${l.group}`)}">L:${esc(l.lane)}</a>`).join(''), line = `${planStage(r)} - ${r.reason}`, hz = r.horizon ?? 'no horizon', why = ctx.laneRefused?.[planKey(r.project, r.item)];
+  const lanesOf = r.lanes.map(l => ` ${idChip(`L:${l.lane}`, { project: r.project }, { title: `lane ${l.lane}: ${l.group}` })}`).join(''), line = `${planStage(r)} - ${r.reason}`, hz = r.horizon ?? 'no horizon', why = ctx.laneRefused?.[planKey(r.project, r.item)];
   return `<article class="lrow lplan" id="plan-${esc(r.project)}.${esc(r.item)}"><span class="ltile t-idle" role="img" aria-label="Planned, ${esc(hz)}" title="${esc(`Planned, horizon ${hz}`)}">${shape('idle')}</span>
     <div class="lmain"><div class="lhead">${projTag(ctx, r.project)}<a class="rid r-rm plan-rm" data-rid="${esc(r.item)}" data-project="${esc(r.project)}" href="?project=${esc(encodeURIComponent(r.project))}&amp;tab=roadmap#rm-${esc(r.item)}" title="${esc(r.title)}">${esc(r.item)}</a> <b class="lname">${esc(r.title)}</b>${r.next ? ' <span class="chip ok plan-next" title="the first row to start (norn road next marks it)">next</span>' : ''}${lanesOf}</div>
       <div class="lnow small" title="${esc(line)}">${esc(line)}</div>${planSel(r, ctx)}${why ? `<div class="lane-refused small">${esc(why)}</div>` : ''}</div></article>`;
@@ -289,13 +291,13 @@ const PR_CLS = { open: 'needs', approved: 'running', merged: 'ok', closed: 'idle
  * `file` = the open file.
  */
 export function laneDetail(d, ctx = {}, file = null) {
-  const t = iso => (iso ? esc(fmtTime(iso, ctx.now)) : '?');
-  const find = d.findings ? `<div class="md lane-find">${renderMarkdown(d.findings.text, { sanitize: ctx.sanitize }).html}</div>` : `<p class="small mute">No 'Summary for the owner' in the lane's NOTES.md.</p>`;
+  const t = iso => (iso ? esc(fmtTime(iso, ctx.now)) : '?'), px = pageProse(ctx, d.project ?? ctx.project);
+  const find = d.findings ? `<div class="lane-find">${renderProse(d.findings.text, px)}</div>` : `<p class="small mute">No 'Summary for the owner' in the lane's NOTES.md.</p>`;
   const plan = !d.plan ? '' : `<h4>${esc(d.plan.title)} <span class="small mute">(${esc(d.plan.run)}${d.plan.open ? `, ${plural(d.plan.open, 'stage')} to pick` : ''})</span></h4><ul class="small lane-stages">${d.plan.stages.map(s => `<li><b>${esc(s.key)}</b> ${esc(s.title || '')} - ${esc(s.where)}${s.by ? ` <span class="mute">(picked by ${esc(s.by)}, ${t(s.at)})</span>` : ''}</li>`).join('')}</ul>`;
   const open = file?.path;
   const outs = !d.outputs?.length ? `<p class="small mute">Nothing in ${esc(d.dir)}.</p>` : d.outputs.map(g => `<h4>${esc(g.label)} <span class="small mute">${int(g.files.length)}</span></h4><ul class="small lane-files">${g.files.map(f => `<li${f.path === open ? ' class="on"' : ''}><button class="lnk" data-act="lane-file" data-path="${esc(f.path)}">${esc(f.rel)}</button> <span class="mute">${kb(f.size)} · ${t(f.mtime)} · ${esc(f.run ?? 'no run')}</span></li>`).join('')}</ul>`).join('');
   const nr = d.written?.length ? `<div class="small">${chip('warn', 'written by the run that ended without a result')} ${esc(d.written.join(', '))}</div>` : '';
-  const said = `${d.status_line ? `<div class="lane-status small mute" title="the run's own last summary line">${esc(d.status_line)}</div>` : ''}${d.cutoff?.length ? `<div class="lane-cut small">${chip('warn', 'background work cut off: ' + d.cutoff.join(', '))}</div>` : ''}`;
+  const said = `${d.status_line ? `<div class="lane-status small mute" title="the run's own last summary line">${proseLine(d.status_line, px)}</div>` : ''}${d.cutoff?.length ? `<div class="lane-cut small">${chip('warn', 'background work cut off: ' + d.cutoff.join(', '))}</div>` : ''}`;
   return `<section class="lane-det" id="lane-det"><div class="lane-det-sec" id="lane-findings"><h4>Findings</h4>${said}${find}</div>
     ${plan ? `<div class="lane-det-sec" id="lane-follow"><h4>Follow-up</h4>${plan}</div>` : ''}
     <div class="lane-det-sec" id="lane-outputs"><h4>Outputs <span class="small mute inspath">${esc(d.dir)}</span></h4>${nr}${outs}</div>${fileViewer(file, ctx)}</section>`;

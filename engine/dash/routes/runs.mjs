@@ -95,6 +95,8 @@ export default cx => {
     const f = await findTranscriptA(projectsDir, sid); txs.set(sid, f ? { file: f } : { at: Date.now(), final: r.state !== 'running' }); }));
   const txRun = r => { const f = txNeeds(r) ? txs.get(r.data.session_id)?.file : null; return f ? { ...r, data: { ...r.data, transcript: f } } : r; };
   const transcriptOf = async r => r.end?.transcript || r.data?.transcript || (txNeeds(r) ? (await txFind([r]), txs.get(r.data.session_id)?.file ?? null) : null);
+  // readable-text S4: an ended run's own summary line (norn done --summary, kept on its end) for the run document's Result block
+  const said = r => (r?.end?.summary && r.state !== 'running' ? { summary: r.end.summary } : {});
   async function agents(p, win, { homes = false, part = null, cl = null } = {}) {   // homes: + the other homes' runs (the Runs page; the map keeps its own); part: RUN_PARTS
     const m = policyOf(p), { progressOf, primeBriefs, withDriver, rowsOf, worldOf, stopSaid, cardOf } = lanes();   // Lanes' views
     const gc = guardChips(p.state);   // META-GUARD R1: the open / ruled usage alarms of a run = chips on its node
@@ -111,7 +113,7 @@ export default cx => {
     const now = Date.now(), away = (homes ? await copyItemsAsync(p.state, 'run') : []).filter(r => (r.state === 'running' || r.state === 'queued' ? part !== 'history' : part !== 'live' && (!win || now - Date.parse(r.updated) <= win)))
       .map(r => ({ id: r.id, ...doerOf(r), kind: r.data.kind ?? 'worker', role: r.data.role ?? null, executor: r.data.executor ?? null, model: r.data.model ?? null, effort: r.data.effort ?? null,
         lane: r.data.lane ?? null, stage: r.data.stage ?? null, state: r.state, outcome: r.state === 'exited' ? r.history.findLast(h => h.ev === 'end')?.data?.outcome ?? null : null,
-        ...(stopSaid(r) ? { stop: stopSaid(r) } : {}), started: r.created, ended: r.state === 'running' || r.state === 'queued' ? null : r.updated, project: p.name, home: r.home, readonly: true, children: [] }));
+        ...(stopSaid(r) ? { stop: stopSaid(r) } : {}), started: r.created, ended: r.state === 'running' || r.state === 'queued' ? null : r.updated, project: p.name, home: r.home, readonly: true, children: [], ...said(r) }));
     // worker-speed: a worker run's tok/s and wall split (a live one: its last 10 min) - the same transcript tail, its own cache key;
     // subfeed SUB1: its subagents' requests and tool time counted in (subagents.mjs teamSpeedA), so a delegating run is not 100 % idle
     const sp = new Map(await Promise.all(tree.filter(n => isWorker(byId.get(n.id))).map(async n => [n.id, await teamSpeedA(byId.get(n.id), { projectsDir, cache, now })])));
@@ -122,7 +124,7 @@ export default cx => {
       return c ? { closure: c, ...(acts.get(r.data?.lane)?.length ? { lane_acts: acts.get(r.data.lane) } : {}) } : {}; };
     return [...tree.map(n => { const rf = refused(n.id), g = pg.get(n.id), pz = pauseState(byId.get(n.id)), l = n.lane && n.kind !== 'checkin' ? rows.get(n.lane) : null, v = speedOf(n.id);
       return { ...n, ...(stopSaid(byId.get(n.id)) ? { stop: stopSaid(byId.get(n.id)) } : {}), project: p.name, ...(gc.has(n.id) ? { guard: gc.get(n.id) } : {}), ...(rf.length ? { refused: rf } : {}), ...(g ? { progress: g } : {}), ...(pz ? { pause: pz } : {}), ...(v ? { speed: v } : {}),
-        ...(l ? { lane_card: cardOf({ ...l, stage: n.stage }, g) } : {}), ...closureOf(n) }; }), ...away];
+        ...(l ? { lane_card: cardOf({ ...l, stage: n.stage }, g) } : {}), ...closureOf(n), ...said(byId.get(n.id)) }; }), ...away];
   }
   // run-closure S4: the closure context (closure.mjs) of a project - the records, branches.json (one read), its branchesView rows, the
   // deliverables, the live runs, the acted-on run ids. No git, no file read per row.
@@ -147,7 +149,7 @@ export default cx => {
   const lookRuns = (p, cx, seen) => runsOf(st(p)).filter(r => isWorker(r) && !seen.has(r.id)).map(r => [r, runClosure(r, cx)]).filter(([, c]) => c && LOOK.includes(c.state))
     .map(([r, c]) => ({ id: r.id, ...doerOf(r), agent: r.data.agent ?? null, priority: r.data.priority ?? null, kind: r.data.kind ?? 'worker', executor: r.data.executor ?? null, model: r.end?.model ?? r.data.model ?? null,
       effort: r.end?.effort ?? r.data.effort ?? null, lane: r.data.lane ?? null, stage: r.data.stage ?? null, state: r.state, outcome: r.end?.outcome ?? null, stop: lanes().stopSaid(r) ?? stopOf(r), started: r.created, ended: endedAt(r),
-      project: p.name, children: [], closure: c, look: true }));
+      project: p.name, children: [], closure: c, look: true, ...said(r) }));
   // a running tick: tick.mjs's lock rule (a dead holder's lock is free at once, else the age rule)
   const lockFreshA = p => { const f = path.join(p.state, 'tick.lock'); return Promise.all([fs.promises.stat(f), fs.promises.readFile(f, 'utf8')]).then(([s, t]) => 'held' in tickLockRule(t, s.mtimeMs), () => false); };
   function lockFresh(p) { const f = path.join(p.state, 'tick.lock'), x = statS(f), t = x && readText(f); return t != null && 'held' in tickLockRule(t, x.mtimeMs); }

@@ -52,7 +52,7 @@ test('rows, chips and pending: Inbox, Lanes, Runs, Records, Roadmap and Delivera
     const away = { ...l, ask: null, st: { ...l.st, group: 'away' } };
     const lh = renderTab('lanes', { lanes: [...lanes.filter(x => x !== l), away] }, { now: Date.now(), laneShow: ['needs', 'running', 'stopped', 'waiting', 'land', 'away', 'parked', 'today', 'old', 'archived'] });
     has(lh, /class="chip onhome"[^>]*>on b</, 'the lane row shows "on b"');
-    has(lh, /id="lg-away"[\s\S]*?class="lnow small"[^>]*>At home b: 1 run running there - home b moves it next</, 'its group and its line');
+    has(lh, /id="lg-away"[\s\S]*?class="lnow small" title="At home b: 1 run running there - home b moves it next"><span class="prose pinline">/, 'its group and its line');
 
     const ag = (await f.get('/api/agents?project=kestrel&window=24h')).data, r = ag.tree.find(n => n.id === 'RUN-b-1');
     assert.ok(r, 'the foreign run is in the Runs tree: ' + JSON.stringify(ag.tree.map(n => n.id)));
