@@ -4,6 +4,8 @@
 // not. Then 24 h under budget clears it, and a restarted dashboard reads an open breach back from the file. Open breaches are one Inbox
 // row the page draws (the badge once counted 19 rows the page never showed). The ticker's count of a stall it plants is the loop_over test's
 // (no test here judges the runner's real loop: dash-latency's stall rows do).
+// perf-decay D1 (RM-b-83): a stall counts only if the process used CPU over it (both clocks planted: tickClock, cpuClock), a stall names
+// the refresher step in flight, a breach clears after 24 h of judged windows under, and an open row says its value now and its worst.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -57,13 +59,14 @@ test('a 300 ms loop block is a breach at the next evaluation, a 90 ms one is not
 // estimate off the minute histogram's percentile ladder (its steps halve: 2 stalls in a few dozen ticks read as 4); a stall is one late
 // tick, counted once, the way a stall row is one. The ticker reads the test's clock (o.tickClock): a real block counted the loaded
 // runner's own stalls too (PR #552, Windows: 300 + 150 ms read 6, not 2; idle once 3: RUN-b-1897), so the test plants each stall as
-// the clock's jump and waits one real tick (10 ms) for the ticker to read it; nothing else moves that clock
+// the clock's jump and waits one real tick (10 ms) for the ticker to read it; nothing else moves that clock. Each stall used its
+// time in CPU (cpuClock): an own block (perf-decay D1), not a starved one
 test('loop_over counts each stall once: a 300 ms block and one 150 ms stall are 2, not over loop_over_n; 3 more are', async () => {
-  let t = Date.parse('2026-12-01T10:00:00Z'), pt = 0;
-  const sw = speedwatch({ file: null, evalMs: 0, clock: () => t, tickClock: () => pt }), sleep = ms => new Promise(r => setTimeout(r, ms));
+  let t = Date.parse('2026-12-01T10:00:00Z'), pt = 0, cpu = 0;
+  const sw = speedwatch({ file: null, evalMs: 0, clock: () => t, tickClock: () => pt, cpuClock: () => cpu }), sleep = ms => new Promise(r => setTimeout(r, ms));
   const over = () => sw.evaluate().find(v => v.budget === 'loop_over');
   // a tick ms + 10 after the last one is ms late; the 20 ms sleep's timer is due after the 10 ms ticker's next run, so that run reads it
-  const planted = async ms => { pt += ms + 10; await sleep(20); t += MIN; return over(); };
+  const planted = async ms => { pt += ms + 10; cpu += ms; await sleep(20); t += MIN; return over(); };
   try {
     await planted(300);
     { const v = await planted(150); assert.deepEqual([v.value, v.over], [2, false], JSON.stringify(v)); }
@@ -127,7 +130,7 @@ test('memory over, then under: the open row and the Inbox line say the value now
   const f = await fixture({ dash: { speedEvalMs: 0, speedMemory: () => ({ rss: rss * 1048576, heapUsed: 0 }) } }), quiet = { count: 0, p99: 0, max: 0, over: 0 };
   try {
     const sw = f.app.speed;
-    for (const mb of [500, 520, 500, 160]) { rss = mb; sw.evaluate(quiet); }
+    for (const mb of [500, 500, 500, 520, 160]) { rss = mb; sw.evaluate(quiet); }   // open at the third sample over (rss_samples)
     const b = sw.breaches().find(x => x.budget === 'rss_mb');
     assert.deepEqual([b?.value, b?.worst, b?.limit], [160, 520, 400], JSON.stringify(sw.breaches()));
     const row = (await f.get('/api/inbox?project=kestrel')).data.items.find(i => i.type === 'speed');
