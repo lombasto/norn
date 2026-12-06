@@ -24,7 +24,7 @@ import { slopDir } from '../../lib/slop/host.mjs';
 import { isNeed, needsYou } from '../terms.mjs';
 
 export default cx => {
-  const { o, iso, st, stAsync, runsOf, read, readA, policyOf, pausedFiles, catalogueOf, pauseView, reachStrip, machine, machineFile, metaRootDir, projectsDir, FIRST_LANE } = cx;
+  const { o, iso, st, stAsync, runsOf, read, readA, policyOf, pausedFiles, pauseView, reachStrip, machine, machineFile, metaRootDir, projectsDir, FIRST_LANE } = cx;
   // dash-speed S13: spend = the API-billing figures of the last 24 h (spendDayOf; null for any other billing)
   const spendDayOf = async (p, m) => billingOf(m)?.type === 'api' ? await cx.use('spend').spendCached('day|' + path.dirname(p.state), () => spendDay(path.dirname(p.state), Date.now(), { projectsDir })) : null;
   // usage-onereading S1 (RM-a-129): the account's ONE reading (status.mjs usageReading: <state root>/usage-reading.json, the newest tick of
@@ -100,7 +100,7 @@ export default cx => {
     return { now: iso(), projects: ps.map(p => p.name), needs_you: needs,
       running: { ...claudePool(live.filter(claudeR).map(r => r.data.stage), m), codex: { n: live.filter(codexR).length, cap: m.max_codex ?? null }, agy: { n: live.filter(agyR).length, cap: m.max_agy ?? null } },
       home_names: await homeNamesOf(),
-      model_aliases: (await catalogueOf(ps[0])).aliases?.claude ?? {},   // the model chip names an alias run's version (cells.mjs exChip)
+      model_aliases: (await cx.use('settings').catalogueOf(ps[0])).aliases?.claude ?? {},   // the model chip names an alias run's version (cells.mjs exChip)
       headcount: await headcountOf(), reach: reachStrip(),   // header-agents S6: the one count the Workers box reads (the old pool / share payload is gone)
       usage: usage(ps[0], m, await spendDayOf(ps[0], m)), checkin: strip.checkin, strip, ...pauseView(ps), checkin_locked: ps.some(p => cx.use('runs').lockFresh(p)),
       first_run: ps.length === 1 && !Object.keys(st(ps[0]).items).length ? { project: ps[0].name, lane: FIRST_LANE,

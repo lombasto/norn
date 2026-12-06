@@ -36,7 +36,7 @@ import { withRefusals } from '../../lib/scope.mjs';
 import { pickHalf, nearEndMin, pauseState } from '../../lib/pause.mjs';
 export default cx => {
   // the factory runs before the core's stores and timers exist: it sets up its own state only; the services declared further down in
-  // the core are calls on cx, the project list a getter, and a page not moved yet (lanes: REST in server.mjs) is asked at the call
+  // the core are calls on cx, the project list a getter, and another page (lanes) is asked through cx.use at the call
   const { o, fail, kid, track, pick, one, st, stAsync, stCached, runsOf, policyOf, wroteHandoff, hoOfA, hbAge, viewsA, metaCli, cliFail, readA, iso, line, projectsDir, codexDir, cache, metaRootDir } = cx;
   const lanes = () => cx.use('lanes');
   // RM-39: each run's progress against its brief, pace, why slow and alarms in words (progress.mjs). The files are read on
@@ -96,7 +96,7 @@ export default cx => {
   const txRun = r => { const f = txNeeds(r) ? txs.get(r.data.session_id)?.file : null; return f ? { ...r, data: { ...r.data, transcript: f } } : r; };
   const transcriptOf = async r => r.end?.transcript || r.data?.transcript || (txNeeds(r) ? (await txFind([r]), txs.get(r.data.session_id)?.file ?? null) : null);
   async function agents(p, win, { homes = false, part = null, cl = null } = {}) {   // homes: + the other homes' runs (the Runs page; the map keeps its own); part: RUN_PARTS
-    const m = policyOf(p), { progressOf, primeBriefs, withDriver, rowsOf, worldOf, stopSaid, cardOf } = lanes();   // Lanes' views (REST until D3)
+    const m = policyOf(p), { progressOf, primeBriefs, withDriver, rowsOf, worldOf, stopSaid, cardOf } = lanes();   // Lanes' views
     const gc = guardChips(p.state);   // META-GUARD R1: the open / ruled usage alarms of a run = chips on its node
     const all = runsOf(st(p)); await txFind(all.filter(r => r.state === 'running' || (part !== 'live' && Date.now() - Date.parse(r.updated) <= (win || 7200000)))); const runs = all.map(txRun), byId = new Map(runs.map(r => [r.id, r]));
     // META-CHECKIN-GUARDS R1: the moves a guard refused this run (its run `refuse` events) - a plain row each on the tab

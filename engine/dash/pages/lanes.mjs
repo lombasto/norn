@@ -235,9 +235,10 @@ function row(l, ctx, up = null) {
 // next, no horizon and later each fold under one line with its count, in the roadmap's order (plannedRows); under All projects each
 // horizon by project, then place. Each row: S2's item chip (the generic id chip's jump: a planned row is no lane to come back to), the
 // title, its lanes as L: chips (group in the title), its next stage and why it has not started. Both order lines say what decides the
-// order and no more: Planned is no start order until an order binds (5.3 step 2)
+// order; S6 (5.3 step 2): the launcher binds Planned's (a first run past place 3 needs --why), so it is the start order and its first
+// startable row (plannedRows next, one per project) is marked next
 const PLAN_HZ = [['now', 'now'], ['next', 'next'], ['none', 'no horizon'], ['later', 'later']], hzOf = r => (PLAN_HZ.some(h => h[0] === r.horizon) ? r.horizon : 'none');
-const ORDER_LINE = { waiting: 'in fill order: a fix for a red main, then priority (landing first), then oldest', planned: 'in the roadmap\'s order: horizon now first. Not queued: the controller or a check-in starts it' };
+const ORDER_LINE = { waiting: 'in fill order: a fix for a red main, then priority (landing first), then oldest', planned: 'in start order: horizon now first, then the roadmap\'s order. Not queued: the controller or a check-in starts it; a first run past place 3 needs a why' };
 const orderLine = k => (ORDER_LINE[k] ? `<p class="lorder small mute">${esc(ORDER_LINE[k])}</p>` : '');
 const planStage = r => (r.stage ? `${r.stage} next${r.left > 1 ? `, ${plural(r.left, 'stage')} left` : ''}` : 'no stage named');
 // lanes-planned S4 (PLAN 5.4, DEC-b-345): the horizon select (lanes-acts.mjs planHz posts it); only for one project, as the Roadmap draws no
@@ -247,7 +248,7 @@ const planSel = (r, ctx) => (!ctx.project || ctx.project === 'all' ? '' : `<labe
 function planRow(r, ctx) {
   const lanesOf = r.lanes.map(l => ` <a class="rid r-l" href="#" data-rid="L:${esc(l.lane)}" title="${esc(`lane ${l.lane}: ${l.group}`)}">L:${esc(l.lane)}</a>`).join(''), line = `${planStage(r)} - ${r.reason}`, hz = r.horizon ?? 'no horizon', why = ctx.laneRefused?.[planKey(r.project, r.item)];
   return `<article class="lrow lplan" id="plan-${esc(r.project)}.${esc(r.item)}"><span class="ltile t-idle" role="img" aria-label="Planned, ${esc(hz)}" title="${esc(`Planned, horizon ${hz}`)}">${shape('idle')}</span>
-    <div class="lmain"><div class="lhead">${projTag(ctx, r.project)}<a class="rid r-rm plan-rm" data-rid="${esc(r.item)}" data-project="${esc(r.project)}" href="?project=${esc(encodeURIComponent(r.project))}&amp;tab=roadmap#rm-${esc(r.item)}" title="${esc(r.title)}">${esc(r.item)}</a> <b class="lname">${esc(r.title)}</b>${lanesOf}</div>
+    <div class="lmain"><div class="lhead">${projTag(ctx, r.project)}<a class="rid r-rm plan-rm" data-rid="${esc(r.item)}" data-project="${esc(r.project)}" href="?project=${esc(encodeURIComponent(r.project))}&amp;tab=roadmap#rm-${esc(r.item)}" title="${esc(r.title)}">${esc(r.item)}</a> <b class="lname">${esc(r.title)}</b>${r.next ? ' <span class="chip ok plan-next" title="the first row to start (norn road next marks it)">next</span>' : ''}${lanesOf}</div>
       <div class="lnow small" title="${esc(line)}">${esc(line)}</div>${planSel(r, ctx)}${why ? `<div class="lane-refused small">${esc(why)}</div>` : ''}</div></article>`;
 }
 /** the Planned group: null = the roadmap tree is not in yet (the server's planned), [] = no section */
