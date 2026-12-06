@@ -15,7 +15,7 @@ import { compileHookRule } from './scope.mjs';
 import { atomicWrite } from './policy.mjs';
 import { floorText, claudeRank, raiseToFloor } from './floor.mjs';
 import { installHookRule, effectiveRules, patterns, overridePlan, KIND_PARAMS, LEVELS, EXPLAIN } from './slop/check.mjs';
-import { loadRegister, registerFile, rowLine, uncovered, REG_CLASSES, GUARANTOR_KINDS } from './slop/register.mjs';
+import { loadRegister, registerFile, rowLine, uncovered, sentences, REG_CLASSES, GUARANTOR_KINDS } from './slop/register.mjs';
 import { HARD_RE, guarantorKind } from './slop/homes.mjs';
 
 export const FIX_LANE = 'fixall';
@@ -545,11 +545,13 @@ export function draftId(text, taken) {
   taken.add(id); return id;
 }
 const FOUND_KIND = { test: 'test', lint: 'ci', hook: 'hook', deny: 'hook' };
-// a found link: an id the brief may name (known[kind]) that the sentence names in backticks, or the ledger's found enforcement of that line
-function foundLink(s, source, rules, known) {
+// a found link: an id the brief may name (known[kind]) that the sentence names in backticks, or the ledger's found enforcement of that line.
+// The ledger is line-grained (a rule = a line with a must / never word), the draft sentence-grained: only a line's one starting sentence
+// (alone) owns its found enforcement; with two or more the run classes each, or a history sentence beside a rule gets its test (DEC-b-373)
+function foundLink(s, source, rules, known, alone) {
   const named = [...String(s.text).matchAll(/`([^`\n]+)`/g)].map(m => m[1].trim());
   for (const k of GUARANTOR_KINDS) { const ids = (known[k] || []).filter(id => named.includes(id)); if (ids.length) return { kind: k, ids }; }
-  const r = rules.find(x => x.unregistered && (x.homes || [x.home]).some(h => h && fwd(h.path).toLowerCase().endsWith(fwd(source).toLowerCase()) && h.line === s.line));
+  const r = alone && rules.find(x => x.unregistered && (x.homes || [x.home]).some(h => h && fwd(h.path).toLowerCase().endsWith(fwd(source).toLowerCase()) && h.line === s.line));
   const k = FOUND_KIND[r?.enforcement?.kind], id = r?.enforcement?.target;
   return k && (known[k] || []).includes(id) ? { kind: k, ids: [id] } : null;
 }
@@ -565,10 +567,13 @@ const headingAt = (text, line) => String(text).replace(/\r\n/g, '\n').split('\n'
  */
 export function registerDraft({ files = [], reg = null, rules = [], known = {}, batch = 40 } = {}) {
   const taken = new Set((reg?.rows || []).map(w => w.id)), filled = [], items = [];
-  for (const f of files) for (const s of uncovered(reg, f.source, f.text ?? '')) {
-    const g = foundLink(s, f.source, rules, known), hard = HARD_RE.test(s.text) || HARD_RE.test(headingAt(f.text, s.line));
-    if (g) filled.push({ id: draftId(s.text, taken), source: f.source, side: f.side, text: s.text, class: g.kind === 'test' || g.kind === 'hook' ? 'mechanical' : 'proxy', guarantor: g, how: `found by the scan: ${g.kind} ${g.ids.join(', ')}` });
-    else items.push({ id: `S-${items.length + 1}`, source: f.source, side: f.side, line: s.line, text: s.text, hard });
+  for (const f of files) {
+    const starts = {}; for (const s of sentences(f.text ?? '')) starts[s.line] = (starts[s.line] || 0) + 1;
+    for (const s of uncovered(reg, f.source, f.text ?? '')) {
+      const g = foundLink(s, f.source, rules, known, starts[s.line] === 1), hard = HARD_RE.test(s.text) || HARD_RE.test(headingAt(f.text, s.line));
+      if (g) filled.push({ id: draftId(s.text, taken), source: f.source, side: f.side, text: s.text, class: g.kind === 'test' || g.kind === 'hook' ? 'mechanical' : 'proxy', guarantor: g, how: `found by the scan: ${g.kind} ${g.ids.join(', ')}` });
+      else items.push({ id: `S-${items.length + 1}`, source: f.source, side: f.side, line: s.line, text: s.text, hard });
+    }
   }
   const batches = [];
   for (const src of [...new Set(items.map(x => x.source))]) { const xs = items.filter(x => x.source === src); for (let i = 0; i < xs.length; i += batch) batches.push(xs.slice(i, i + batch)); }
