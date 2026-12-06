@@ -64,12 +64,12 @@ function enqueue(state, i, row) {
 // long thread costs no whole read and parse per Home answer. A shorter file or another file at the path (its inode) starts over. rows:
 // the raw lines; items: each parsed once (null: torn), shared by every reader, so frozen
 const kept = new Map();   // resolved thread file -> { size (bytes taken), ino, rows, items }
-const parsed = r => { try { return JSON.parse(r); } catch { return null; } };
+const parsed = r => { try { return JSON.parse(r); } catch { return null; /* a torn line (a write cut short): readThread skips it, the count keeps it */ } };
 function keptFor(f, st) { let k = kept.get(f); if (!k || !st || st.size < k.size || st.ino !== k.ino) kept.set(f, k = { size: 0, ino: st?.ino ?? null, rows: [], items: [] }); return k; }
 /** the bytes read from `at`, taken up to their last newline (a torn tail waits for the next read), only if no other read took them first */
 function took(k, at, buf) {
   const end = buf.lastIndexOf(10) + 1; if (k.size !== at || !end) return;
-  let t = buf.toString('utf8', 0, end); if (!at) t = t.replace(/^﻿/, '');
+  let t = buf.toString('utf8', 0, end); if (!at) t = t.replace(/^\uFEFF/, '');
   for (const r of t.split('\n')) if (r) { const v = parsed(r); k.rows.push(r); k.items.push(v && Object.freeze(v)); }
   k.size = at + end;
 }
