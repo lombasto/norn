@@ -630,6 +630,13 @@ export function registerAnswer(text, { items, filled = [], taken = [], texts = {
 }
 // the checked draft waits in <state>/fixer/register-draft.json for its ONE card
 export const registerDraftFile = state => path.join(fixerDir(state), 'register-draft.json');
+// a draft file (<state>/fixer/register-<stamp>.draft.json) is open from its start to its last answer unless dropped; the start allows one per
+// project (H6f, DEC-b-377): between a batch's end and its keep no run is in flight, and two drafts would both end in the one card file
+export function openDrafts(state, project) {
+  const dir = fixerDir(state), open = d => d?.draft && d.project === project && !d.dropped && Object.keys(d.answers || {}).length < d.draft.batches.length;
+  return (fs.existsSync(dir) ? fs.readdirSync(dir) : []).filter(n => /^register-.*\.draft\.json$/.test(n)).sort().map(n => ({ file: path.join(dir, n), d: readJsonS(path.join(dir, n)) })).filter(x => open(x.d));
+}
+export const draftAnswered = d => `${Object.keys(d.answers || {}).length} of ${d.draft.batches.length} answered`;
 export function keepRegisterDraft(state, d) { const f = registerDraftFile(state); fs.mkdirSync(path.dirname(f), { recursive: true }); atomicWrite(f, JSON.stringify({ at: new Date().toISOString(), ...d }, null, 2) + '\n'); return f; }
 /** the register draft's ONE card: { at, rows (n), prose, dropped, sample (the first rows) } | null */
 export function registerDraftCard(state) {
@@ -690,6 +697,7 @@ export function keepProposalRun(state, job, text, { replay = null } = {}) {
  */
 export function keepRegisterRun(state, d, batch, text, { readSource }) {
   if (batch !== null) d.answers = { ...(d.answers || {}), [batch]: String(text ?? '') };
+  if (d.dropped) return { next: null, kept: null };   // norn register draft --drop: the answer stays on record, nothing chains, no card
   const next = d.draft.batches.findIndex((_, k) => !(k in (d.answers || {})));
   if (next >= 0) return { next, kept: null };
   const texts = Object.fromEntries([...d.draft.filled, ...d.draft.items].map(x => [x.source, readSource(x.source, x.side)]));
