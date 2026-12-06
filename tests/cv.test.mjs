@@ -183,7 +183,7 @@ test('checkinCv: the 7 d pack of a project state (top 5 keys by runs, <= 600 byt
     const pack = checkinCv({ name: 'demo', state: st }, { budget: { usd_per_pct: 1 } });
     assert.ok(Buffer.byteLength(pack) <= 600);
     assert.match(pack, /^CV 7 d/);
-    assert.match(pack, /claude \/ opus-5-5 \/ high \/ kestrel-implementer \| 1 \| 100\/0\/0 /);
+    assert.match(pack, /claude \/ Opus 5\.5 \/ high \/ kestrel-implementer \| 1 \| 100\/0\/0 /);
     assert.equal(checkinCv({ name: 'demo', state: st }, { now: Date.now() + 60 * DAYMS }), '', 'no run in the window');
     const p = { name: 'demo', root: d, state: st };
     assert.ok(fs.readFileSync(renderCheckin(p, { budgetFile: path.join(d, 'b.json'), cv: pack }), 'utf8').endsWith('\n' + pack));
