@@ -71,7 +71,7 @@ import { loadTab, loadParts, partsKey, renderTab, healthStates, pageTitle, needs
 import { rmScopeNext, rmUrlHash, parseRmHash, renderRmEditor, rmEditBody, rmFind } from '/pages/roadmap.mjs';
 import { esc, setHomeNames, setModelAliases } from '/cells.mjs';
 import DOMPurify from '/vendor/purify.es.mjs';
-import { renderDeliverable, dupRefusal, pauseMenu, stripCards } from '/ui.mjs';
+import { renderDeliverable, dupRefusal, pauseMenu, stripCards, paintWaitsStrip } from '/ui.mjs';
 import { matchText, syncLines, setHead } from '/pages/settings.mjs';
 import { LANE_SHOW, LANE_SHOW_DEFAULT } from '/pages/lanes.mjs';
 import { runsViewOf, runsViewQs } from '/pages/runs.mjs';
@@ -306,10 +306,11 @@ async function render(force = false, why = []) {
     const want = loadTab(tab, S.project, pg, { doc: S.doc, docLine: S.docLine, docSrc: S.docSrc, wide: !matchMedia('(max-width:700px)').matches, runsWindow: S.runsView.window, ledgerN: S.ledgerN, adoptAdd: S.adoptAdd, adoptScan: S.adoptScan, projects: S.projects, parts: S.parts, sub: S.sub, finding: tab === 'slop' ? S.finding : null, kind: S.slopKind, limit: S.subLimit, batch: S.batch, fixall: tab === 'slop' ? S.fixall : null, case: S.case, file: S.codeFile, dwarf: S.dwarf, sort: tab === 'tests' ? S.testsSort : tab === 'code' ? S.codeSort : null, q: S.testsQ, folder: S.codeFolder, reading: S.codeReading, laneShow: S.laneShow, place: S.place });
     // NORN-UI-NAV: the bar paints first, the strip (GET /api/strip) beside the page's own fetch, never in front of it
     document.body.dataset.tab = S.tab; $('#setview').hidden = S.tab !== 'settings'; paintNav(); if (!S.ov) paintStrip();   // Settings opens over the page (#setview)
-    step('render:header'); header(g, keep).catch(e => err('Status failed: ' + e.message)); if (guardDue(why)) guardHeader();
+    step('render:header'); const hd = header(g, keep).catch(e => err('Status failed: ' + e.message)); if (guardDue(why)) guardHeader();
     chatLive(S.tab === 'controller' && S.project && S.project !== 'all' ? S.project : null);
     S.tab = tab;
     step('render:loadTab ' + S.tab); const d = await want;
+    if (paintWaitsStrip(S.tab, S.ov)) { step('render:strip'); await hd; }   // ui.mjs paintWaitsStrip: Spend paints from the strip, which nothing repaints in it later
     if (seq !== S.renderSeq) return;
     // S11d: a stream render whose page reads were all 304 (the objects the last paint used) on the same tab and view paints nothing:
     // the scroll, the focus and the drafts stay as they are. Not while the page shown still waits on its parts (S.last.parts_loading:

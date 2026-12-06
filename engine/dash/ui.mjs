@@ -141,6 +141,10 @@ export async function loadTab(tab, project, get, ctx = {}) {
 /** the cards that read the status strip (/api/strip, ctx.strip), not the page's endpoint - the retired Overview's onboarding on Lanes (the first
  *  task, the setup gaps). index.html repaints #strip-cards when a newer strip lands. */
 export const stripCards = (tab, s) => `<div id="strip-cards">${!s ? '' : tab === 'lanes' ? firstTask(s.first_run) + setupGaps(s.setup) : ''}</div>`;
+/** CI-47706194942: Spend reads the strip in the page itself (the API tiles, Tokens' #spend-burn, the forecast's models), not in a
+ *  #strip-cards slot a later strip refills - so before the first strip has come, its paint waits on the strip read already in flight
+ *  (a page load whose /api/usage beat /api/strip painted plan-mode Spend and kept it) */
+export const paintWaitsStrip = (tab, s) => tab === 'spend' && !s;
 export function renderTab(tab, d, ctx = {}) {
   if (tab === 'adopt') return panel(tab, renderAdopt(adoptStep(d, ctx.adoptAsk), d, ctx));
   if (d?.one) return oneProject(tab);
