@@ -1,6 +1,6 @@
 // META-GUARD R1 (DIR-23, DIR-30): Norn guards the tokens while runs run.
 // RUNAWAY WATCH: every live Claude run, from its transcript as it grows (standing.mjs - the one reader: turns, context per call,
-// cumulative cache reads + output). Alarm when it passes k x the median of its PEERS (ended runs of the same kind + agent + effort,
+// cumulative cache reads + output). Alarm when it passes k x the median of its PEERS (ended runs of the same kind + agent + model family + effort,
 // last peer_days) above a floor, or sits above its hand-off line for over_handoff_turns calls without handing off.
 // CONTEXT GROWTH BY SOURCE: each piece of text a run appends (tool output by tool - test runners apart -, the model's own text,
 // injected text) x the calls that re-read it from the cache = the cache reads it causes. TOOL-SPAM: one tool result over
@@ -13,6 +13,7 @@
 // runs-look S1 (DIR-a-112): a flag carries its detail on its GRD - what was measured and against what; a tool-spam flag its commands
 // (standing.mjs cmdLine) and files under the classes, its largest results, its stage peers' median tool share and the fixes - so the
 // Runs drawer says whether the output is the work or a habit to fix without reading a transcript itself.
+// usage-context S7b: a peer also shares the model family it ran on (models.mjs runKey): an Opus and a Fable run at one effort spend apart.
 import { loadState, record, readEvents, recordsFile, fold, RecordError } from './records.mjs';
 import { sendMail } from './mail.mjs';
 import { measureRun, roleOfRun, familyOf, runTranscript, scan, transcriptTrace } from './standing.mjs';
@@ -21,6 +22,7 @@ import { ctxRole, ctxLimits } from './ctxlimit.mjs';
 import { TOKEN_METHOD } from './tokens.mjs';
 import { pctOf } from './progress.mjs';
 import { says as plural } from './collide.mjs';
+import { runKey } from './models.mjs';
 
 export const GUARD_DEFAULTS = POLICY_DEFAULTS.guard;   // policy.guard (policy.mjs: the defaults + settings rows)
 export const GUARD_ACTIONS = ['let-run', 'mail', 'stop'];
@@ -85,7 +87,8 @@ export function fileReads(t) {
 
 /** the hand-off line of a run's role (policy.context: ctxlimit.mjs ctxRole - check-ins their own row, the chat the controller's) */
 export const handoffK = (r, policy) => ctxLimits(policy, ctxRole(r.data || {})).handoff_k;   // META-CTX-ENFORCE R1: the one role mapping
-const peerKey = r => [roleOfRun(r), r.data?.agent || '-', r.data?.effort || '-'].join(' / ');
+// ran: the transcript model measureRun read (an ended run killed before its final); a live run's family is its request's (an alias names its family)
+const peerKey = (r, o) => { const k = runKey(r, o); return [roleOfRun(r), r.data?.agent || '-', k.family || '-', k.effort || '-'].join(' / '); };
 // runs-look S1: is a run's tool share normal for its stage? Its stage peers = the ended runs of its role and work class (data.class:
 // implementation, review, planning ...) whose transcripts still exist, the newest STAGE_PEERS of them; each one's tool share from its
 // trace (contextSources). Read in the tick's scan only for a flag not raised yet, so a dashboard request never parses a transcript
@@ -121,7 +124,7 @@ export function spamFixes(d, G = GUARD_DEFAULTS) {
 
 /**
  * Read-only: every live Claude run of project p with its numbers, its peers and its flags.
- * o: { projectsDir, now, cache (tail Map), memo } -> { at, policy, runs: [{ id, lane, stage, key, turns, ctx, cache_read, output, handoff_k,
+ * o: { projectsDir, now, cache (tail Map), memo, cat (the model catalogue: models.mjs) } -> { at, policy, runs: [{ id, lane, stage, key, turns, ctx, cache_read, output, handoff_k,
  *   peers { n, median_cr, median_turns }, ratio, sources, flags [{ cls, why }] }] }
  */
 export function guardScan(state, p = {}, o = {}) {
@@ -132,7 +135,7 @@ export function guardScan(state, p = {}, o = {}) {
   for (const r of ended) {
     const m = measureRun(r, { projectsDir: o.projectsDir, cache, memo, project: p });
     if (!Number.isFinite(m.cache_read)) continue;
-    const k = peerKey(r);
+    const k = peerKey(r, { cat: o.cat, ran: m.model });
     if (!peers.has(k)) peers.set(k, []);
     peers.get(k).push(m);
   }
@@ -141,7 +144,7 @@ export function guardScan(state, p = {}, o = {}) {
     const file = runTranscript(r, o), t0 = Date.parse(r.created) - 5000;
     const tot = file ? scan(file, t0, cache) : null, tr = file ? transcriptTrace(file, cache) : null;
     if (!tot) continue;
-    const s = contextSources(tr), key = peerKey(r), pm = peers.get(key) || [];
+    const s = contextSources(tr), key = peerKey(r, { cat: o.cat }), pm = peers.get(key) || [];
     const mc = median(pm.map(x => x.cache_read)), mt = median(pm.map(x => x.turns)), hk = handoffK(r, p.policy);
     const x = { id: r.id, lane: r.data?.lane ?? null, stage: r.data?.stage ?? null, key, turns: tot.turns, ctx: s.last_ctx, cache_read: tot.cache_read, output: tot.output,
       handoff_k: hk, peers: { n: pm.length, median_cr: mc, median_turns: mt }, ratio: mc ? tot.cache_read / mc : null, flags: [],
