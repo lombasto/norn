@@ -7,7 +7,8 @@
 // module and a REST entry stops the start, the census counts its GETs. W9D3: Lanes is the third, with its module-level views (cardOf,
 // laneCounts, runningRows, stopSaid) exported from it alone; every cx.use names a module or a REST entry. W9D4: the Inbox (with its
 // hand-edit card's two routes) and Records are the fourth and fifth: replyNow off the core, checkinStarting read through cx. W9D5: the
-// shell (strip, Overview, project list) and Spend (usage, the account worker, advice) are the sixth and seventh. Temp dirs only.
+// shell (strip, Overview, project list) and Spend (usage, the account worker, advice) are the sixth and seventh. W9D6: Context (the
+// instruction scan cache and its workers, the setup review) and Docs (the one reader) are the eighth and ninth. Temp dirs only.
 // reads: engine/dash/routes/*.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -141,6 +142,27 @@ test('the census counts every GET of the shell and the Spend page', () => {
   const census = fs.readFileSync(path.join(HERE, 'dash-async-census.test.mjs'), 'utf8');
   assert.ok(['shell', 'spend'].every(n => ROUTES.some(m => m.name === n)), 'routes/shell.mjs and routes/spend.mjs are loaded');
   for (const k of [...SHELL_KEYS, ...SPEND_KEYS].filter(x => x.startsWith('GET '))) assert.ok(census.includes(`'${k.slice(4)}`), `the census does not ask ${k}`);
+});
+
+// W9D6: the Context page (the instruction scan, its setup review) and the Docs page (the one reader); the scan cache both read is Context's
+const CONTEXT_KEYS = ['GET /api/instructions', 'POST /api/context/setup', 'POST /api/context/setup/review'], DOCS_KEYS = ['GET /api/docs'];
+test('the Context and Docs pages are routes/context.mjs and routes/docs.mjs: their keys there, their literals and stretches gone from server.mjs, no REST entry', () => {
+  for (const [name, keys, firsts] of [['context', CONTEXT_KEYS, ['insCache', 'insOf', 'rulesFile']], ['docs', DOCS_KEYS, ['docsList', 'fwdLow']]]) {   // regions.mjs MARKS of their stretches
+    const m = ROUTES.find(x => x.name === name);
+    assert.ok(m, `routes/${name}.mjs is loaded`);
+    const built = m.mod.default({ o: {}, projects: [], use: () => ({}) });
+    try { assert.deepEqual(Object.keys(built.routes).sort(), keys); } finally { built.close?.(); }
+    for (const k of keys) assert.ok(!SERVER.includes(`'${k.split(' ')[1]}'`), `server.mjs still names ${k}`);
+    for (const n of firsts) assert.ok(!new RegExp(`^ {2}(?:async )?(?:function|const|let) ${n}\\b`, 'm').test(SERVER), `server.mjs still declares ${n}`);
+    assert.ok(!REST_KEYS.includes(name), `${name} has a module: no REST entry`);
+  }
+  assert.ok(!/\binsWorkers\b/.test(SERVER), 'the scan\'s workers are the Context module\'s (its close hook ends them)');
+});
+
+test('the census counts every GET of the Context and Docs pages', () => {
+  const census = fs.readFileSync(path.join(HERE, 'dash-async-census.test.mjs'), 'utf8');
+  assert.ok(['context', 'docs'].every(n => ROUTES.some(m => m.name === n)), 'routes/context.mjs and routes/docs.mjs are loaded');
+  for (const k of [...CONTEXT_KEYS, ...DOCS_KEYS].filter(x => x.startsWith('GET '))) assert.ok(census.includes(`'${k.slice(4)}`), `the census does not ask ${k}`);
 });
 
 test('a key in two modules stops createDashboard naming both files; so does cx.use of a name no module has', async () => {
