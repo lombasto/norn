@@ -2,6 +2,7 @@
 // from records / runs / transcripts of the selected project (project switcher; "all" sums the overview), every button goes
 // through the records lib (D2), Settings are split machine budget vs project policy (D11). No folder discovery, no Markdown
 // question parser, no process probe. Node built-ins only; 127.0.0.1 only. UI = index.html + ui.mjs (S7).
+// loads: engine/dash/routes/*.mjs
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -66,7 +67,7 @@ import { gateFile } from '../lib/gate.mjs';
 import { newLaneAsync, LaneError } from '../lib/lanenew.mjs';
 import { proposalsOf, primeProposals } from '../lib/proposals.mjs';
 import { lanePlan, laneAsks, lanePrs, ownerSummary, summaryLine, walkOutputs, groupOutputs, laneRuns, notesDirOf, outcomeOf } from '../lib/laneout.mjs';
-import { loadRoadmap, itemsOf, checkLinks, linkForm, refTerm, writeRoadmapViewAsync, roadmapViewPath, RoadmapError, dlvCopyRow } from '../lib/roadmap.mjs';
+import { loadRoadmap, itemsOf, dlvCopyRow } from '../lib/roadmap.mjs';
 import { proposalOf, addRuleAsync, adoptDecideAsync, adoptApplyAsync, adoptCloseAsync, AdoptError, interviewOf, readExecutor, consentLine, ANSWER_KEYS, RULES_FILE, AGENT_FILES, laneNameOf } from '../lib/adopt.mjs';
 import { lanePaths } from '../lib/lanenew.mjs';
 import { loadMachine, loadProject, ConfigError } from '../lib/config.mjs';
@@ -80,6 +81,7 @@ import { Worker } from 'node:worker_threads';
 import { speedwatch, routeKey, countsOf } from './speedwatch.mjs';
 import { snap, key as snapKey, newSnap, readText, readTextA, existsA, existsS, statS, statA, readdirA, prime, forget, readJsonS } from '../lib/fsnap.mjs';
 import { ART_FILES } from './norn/assets.mjs';
+import { loadFolder } from '../lib/folder.mjs';
 import { homeEvents, answererOf } from './home.mjs';
 import { parseLedgerLine } from './ledger.mjs';
 import { ledgerConfig } from '../lib/ledger.mjs';
@@ -143,6 +145,24 @@ const NORN = ['palette.mjs', 'pixel.mjs', 'assets.mjs', 'motion.mjs', 'look.mjs'
 const PAGES = ['lanes.mjs', 'runs.mjs', 'lanes-acts.mjs', 'runs-acts.mjs', 'runs-feed.mjs', 'spend.mjs', 'spend-acts.mjs', 'slop.mjs', 'slop-acts.mjs', 'settings.mjs', 'context.mjs', 'context-acts.mjs', 'docs.mjs', 'roadmap.mjs', 'inbox.mjs', 'inbox-acts.mjs', 'ledger.mjs', 'ledger-acts.mjs', 'tests.mjs', 'code.mjs'], SHEETS = ['base.css', 'lanes.css', 'runs.css', 'spend.css', 'slop.css', 'context.css', 'roadmap.css', 'inbox.css', 'ledger.css', 'tests.css', 'code.css'];
 const TYPES = { js: 'text/javascript; charset=utf-8', mjs: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8', woff2: 'font/woff2', png: 'image/png' };
 const typeOf = f => TYPES[f.split('.').pop()];
+// W9D1 (PLAN-W9 3.4): a page's routes, its refresher step and what it shares live in its module of routes/, loaded by folder (this file
+// names none, so two lanes on two pages share no line here). o.routes: a test's list in loadFolder's shape
+const ROUTES = await loadFolder(new URL('./routes/', import.meta.url));
+/** list: [{ name, file, mod }]; cx: the core's services -> { mods (each module's built table + its file), routeOf(method, route) ->
+ *  { run, rest } | null }. A module is built once, on its first cx.use or here; a `path/*` key takes the rest of the path. A key in two
+ *  modules, a use of a name no module has, or a ring of uses while building stops the start, naming the files. */
+function routeModules(list, cx) {
+  const by = new Map(list.map(m => [m.name, m])), built = new Map(), table = new Map();
+  cx.use = name => { const m = by.get(name); if (!m) throw new Error(`cx.use('${name}'): no route module ${name}.mjs`);
+    if (!built.has(name)) { built.set(name, null); built.set(name, { ...m.mod.default(cx), file: m.file }); }
+    const b = built.get(name); if (!b) throw new Error(`cx.use('${name}'): a ring of uses while building ${m.file}`); return b.share ?? {}; };
+  const mods = list.map(m => (cx.use(m.name), built.get(m.name)));
+  for (const m of mods) for (const [k, run] of Object.entries(m.routes ?? {})) { if (table.has(k)) throw new Error(`createDashboard: the route ${k} is in ${table.get(k).file} and in ${m.file}`); table.set(k, { run, file: m.file }); }
+  const routeOf = (method, route) => { const k = `${method} ${route}`, x = table.get(k); if (x) return { run: x.run, rest: '' };
+    for (const [w, y] of table) if (w.endsWith('/*') && k.startsWith(w.slice(0, -1))) return { run: y.run, rest: k.slice(w.length - 1) };
+    return null; };
+  return { mods, routeOf };
+}
 export const TABS = ['controller', 'lanes', 'runs', 'inbox', 'spend', 'slop', 'tests', 'code', 'context', 'records', 'ledger', 'docs', 'roadmap', 'settings'];
 const hash = s => createHash('sha256').update(s).digest('hex');
 const fail = (status, message) => Object.assign(new Error(message), { status });
@@ -333,6 +353,12 @@ export function createDashboard(o) {
   let closing = false;
   const inflight = new Set(), track = pr => { const d = () => inflight.delete(pr); inflight.add(pr); pr.then(d, d); return pr; };
   const kids = new Set(), kid = (exe, args, opt) => (closing ? Promise.reject(fail(503, 'The dashboard is closing')) : run(exe, args, { ...opt, kids }));
+  // W9D1 (PLAN-W9 3.4): the route modules, built before any timer starts, so one that stops the start leaves nothing running. cx is what
+  // the core hands each: a service declared further down is reached through a call (built now, it would be read before its line), the
+  // project list through a getter (reloadProjects replaces it: a copy goes stale at Add a project)
+  const cx = { o, fail, hash, kid, track, pick, META_CLI, RECORD_FILES, get projects() { return projects; }, projectOf: d => projectOf(d),
+    asRefresher: fn => asRefresher(fn), rmSig: p => rmSig(p), gitSig: p => gitSig(p) };
+  const { mods, routeOf } = routeModules(o.routes ?? ROUTES, cx), hooks = (k, ...a) => mods.filter(m => m[k]).map(m => m[k](...a));
   const stores = new Map();   // p.state -> { store, homes (the listing it follows), polled (ms) }
   const logsOf = (p, hs) => [...RECORD_FILES.map(f => path.join(p.state, f + '.jsonl')), crewFile(p.state), path.join(p.state, 'relay.jsonl'),
     ...hs.flatMap(h => [...[...RECORD_FILES, 'relay'].map(f => path.join(p.state, 'homes', h, f + '.jsonl')), ...RECORD_FILES.map(f => path.join(p.state, 'homes', h, 'copy', f + '.jsonl'))])];
@@ -346,7 +372,7 @@ export function createDashboard(o) {
     return c;
   }
   const pollStore = p => track((async () => { const c = await storeOf(p); c.polled = Date.now(); await c.store.poll(); return c.store; })());
-  const storeTimer = setInterval(() => { for (const p of projects) if (Date.now() - (stores.get(p.state)?.polled ?? 0) >= 1000) pollStore(p).then(() => rmAppended(p)).catch(() => { /* the next poll retries */ }); }, 1000);
+  const storeTimer = setInterval(() => { for (const p of projects) if (Date.now() - (stores.get(p.state)?.polled ?? 0) >= 1000) pollStore(p).then(() => Promise.all(hooks('polled', p))).catch(() => { /* the next poll retries */ }); }, 1000);
   storeTimer.unref?.();
   for (const p of projects) pollStore(p).catch(() => { /* the timer retries */ });   // the stores at start
   // the parity check (PLAN.md 2.1), every o.parityMs (10 min): each store's fold against a plain read of its logs up to the store's
@@ -697,7 +723,7 @@ export function createDashboard(o) {
   function worldOf(p) {
     const sn = snap.getStore(), kept = sn && (snapWorlds.get(sn) ?? snapWorlds.set(sn, new Map()).get(sn)); if (kept?.has(p.state)) return kept.get(p.state);
     const now = Date.now(), s = st(p), home = homeIdOf(p.state), runs = runsOf(s), running = runs.filter(r => r.state === 'running'), abs = f => path.resolve(p.state, f), dir = path.resolve(p.state);
-    const dl = dlv.get(p.name), pl = runs.some(r => r.state === 'queued' && r.data?.lane) ? planOf(p) : null, tree = rmEntry(p).val, hooks = hoHooks(p), cpu = lazy(() => sweptCpu(p.state, { read: readJsonS }));
+    const dl = dlv.get(p.name), pl = runs.some(r => r.state === 'queued' && r.data?.lane) ? planOf(p) : null, tree = cx.use('roadmap').treeOf(p), hooks = hoHooks(p), cpu = lazy(() => sweptCpu(p.state, { read: readJsonS }));
     // a stale beat is only late when runs.hbLate finds the supervisor alive and busy (no .hb yet: since the run's start, as the sweep
     // reads it); talked matters to a hand-off resume alone (handoffs.mjs handoffOf)
     const live = Object.fromEntries(running.map(r => { const age = now - (statS(hbPath(p.state, r.id))?.mtimeMs ?? Date.parse(r.created));
@@ -1120,44 +1146,8 @@ export function createDashboard(o) {
         .catch(e => ({ error: String(e.message).slice(0, 300) }))
         .then(v => { c.val = { ...v, project: p.name }; c.at = Date.now(); c.busy = null; c.hash = hash(JSON.stringify({ ...v, now: null })); return c.val; });
   }
-  // The roadmap tree = `norn road show --json` in a child process (its derive asks git; git never blocks a poll), cached on the
-  // records files' mtime + size, built by the refresher once a page asked (dash-latency: the child takes 3 s idle, 4-13 s with workers
-  // running). An item append starts its build (as the refresher's) from the poll that saw it, a GET's included, and the GET AWAITS
-  // that build (as the first one), so the fetch a `rec` event triggers shows the append; a change to the other record files (they
-  // churn while workers run) serves the last tree and rebuilds behind it once the last build is done, a git move at most every
-  // o.deliverablesTtlMs. A changed tree reaches the page as the stream's `derived` event (its
-  // hash is in the stream sig). A roadmap write builds at once (rmBuild): it answers with the tree of its own append.
-  const rm = new Map();
   // the sigs are stat'ed async: the refresher runs beside a request, and a sync stat blocks the loop it shares (dash-async-census)
   const rmSig = async p => (await Promise.all(RECORD_FILES.map(f => statA(path.join(p.state, f + '.jsonl')).then(s => s ? s.mtimeMs + ':' + s.size : '-')))).join('|');
-  const rmOwn = sig => sig?.split('|')[RECORD_FILES.indexOf('roadmap')];   // the item records' own file in a sig
-  const rmEntry = p => { let c = rm.get(p.name); if (!c) { c = { sig: null, at: 0, val: null, busy: null, want: null, git: null }; c.first = new Promise(r => { c.land = r; }); rm.set(p.name, c); } return c; };
-  // lane-state S2a (R4.7): every project's tree is wanted from the start - a lane's next stage is the roadmap's (worldOf), and until the
-  // first tree is in a landed lane reads idle, "the roadmap is not read yet"; asked for by the first Lanes GET that was minutes of it
-  for (const p of projects) rmEntry(p);
-  /** a GET: the last tree, else the build of the first tree / of an item append (started by the refresher, never here) */
-  function roadmapOf(p) {
-    const c = rmEntry(p);
-    if (!c.val) return c.busy ?? c.first;
-    return c.busy && rmOwn(c.want) !== rmOwn(c.sig) ? c.busy : c.val;
-  }
-  /** the refresher's test (s, g: the sigs now): an item append at once; another records change once the last build is done (the
-   *  last tree serves meanwhile); a git move at most every deliverablesTtlMs */
-  function rmDue(c, s, g) {
-    if (rmOwn(s) !== rmOwn(c.busy ? c.want : c.sig)) return true;
-    return !c.busy && (s !== c.sig || (g !== c.git && Date.now() - c.at >= (o.deliverablesTtlMs ?? 60000)));
-  }
-  const sigsOf = p => Promise.all([rmSig(p), gitSig(p)]);
-  /** a build on the sigs s, g taken just before (sync from here: c.busy is set when it returns, so a GET right after awaits it) */
-  function rmBuild(p, s, g) {
-    const c = rmEntry(p);
-    if (c.busy && c.want === s) return c.busy;
-    c.want = s;
-    c.busy = (c.busy || Promise.resolve()).then(() => kid(process.execPath, [META_CLI, 'road', 'show', '--json', ...(p.file ? ['--project', p.file] : []), '--state', p.state], { timeout: 120000 }))
-        .then(out => JSON.parse(out), e => ({ project: p.name, themes: [], unplaced: [], counts: { items: 0, past: 0, present: 0, future: 0, live: 0, drift: 0, claimed: 0, idle: 0, gone: 0, unplaced: 0 }, error: 'roadmap: ' + String(e.message).slice(0, 300) }))
-        .then(v => { c.val = { ...v, project: p.name }; c.sig = s; c.git = g; c.at = Date.now(); c.hash = hash(JSON.stringify({ ...v, generated: null })); if (c.want === s) c.busy = null; c.land(c.val); return c.val; });
-    return c.busy;
-  }
   // dash-speed S13: spend = the API-billing figures of the last 24 h (spendDayOf; null for any other billing)
   const spendDayOf = async (p, m) => billingOf(m)?.type === 'api' ? await spendCached('day|' + path.dirname(p.state), () => spendDay(path.dirname(p.state), Date.now(), { projectsDir })) : null;
   // usage-onereading S1 (RM-a-129): the account's ONE reading (status.mjs usageReading: <state root>/usage-reading.json, the newest tick of
@@ -1454,14 +1444,11 @@ export function createDashboard(o) {
   async function refresh() {
     sampleAgents();
     await refreshSpend(); if (closing) return;
-    for (const p of [...projects]) for (const step of [() => refreshDlv(p), () => repoRead(p),
-      async () => { const r = rm.get(p.name), sg = r && await sigsOf(p); if (r && rmDue(r, ...sg)) rmBuild(p, ...sg); },
+    for (const p of [...projects]) for (const step of [() => refreshDlv(p), () => repoRead(p), ...mods.filter(m => m.refresh).map(m => () => m.refresh(p)),
       async () => { const c = plans.get(p.name); if (!c || c.busy) return; const basis = await rmSig(p) + '#' + await gitSig(p); if (!c.at || (c.basis !== basis && Date.now() - c.at > (o.planTtlMs ?? 30000))) refreshPlan(p, c, basis); },
       () => { if (ins.has(p.name)) insCache(p); }]) { if (closing) return; step(); await turn(); }
   }
   const asRefresher = fn => { const s = newSnap(); s.refresher = true; return snap.run(s, fn); }, refreshIn = () => track(asRefresher(refresh)).catch(() => { /* a step threw: the next tick runs them again */ });
-  // the stream hub's poll (and the store's own) starts an item append's rebuild before it sends the `rec`: the refetch awaits that build
-  const rmAppended = p => track(asRefresher(async () => { const r = rm.get(p.name), sg = r && await sigsOf(p); if (r && rmOwn(sg[0]) !== rmOwn(r.busy ? r.want : r.sig)) rmBuild(p, ...sg); }));
   const refresher = setInterval(refreshIn, o.refreshMs ?? 1000); refresher.unref?.();
   setImmediate(refreshIn);   // the boot run
   // the first answer: the summary (no list, the lists' counts) + at / refreshing / pending; ?part= one capped list (insparts.mjs)
@@ -1780,14 +1767,14 @@ export function createDashboard(o) {
   // runs in a fresh one (a stale snapshot would hide every flip); the kick primes its project first (its derivations then read memory)
   const fresh = fn => snap.run(newSnap(), fn);
   // dash-speed S5: poll = the hub's 1 s poll drives the project's store (the store's own timer then skips it); size = the store's stat
-  const streamSource = p => ({ project: p.name, hbDir: path.join(p.state, 'hb'), poll: async () => { const s = await pollStore(p); rmAppended(p); return f => s.entry(f)?.size ?? 0; },
+  const streamSource = p => ({ project: p.name, hbDir: path.join(p.state, 'hb'), poll: async () => { const s = await pollStore(p); hooks('polled', p); return f => s.entry(f)?.size ?? 0; },
     files: Object.fromEntries(RECORD_FILES.map(f => [f, path.join(p.state, f + '.jsonl')])),
     flags: () => fresh(async () => { const [a, b, quiet, tick_locked] = await Promise.all([...pausedFiles(p).map(existsA), existsA(quietFlag(p)), lockFreshA(p)]); return { paused: a || b, quiet, tick_locked }; }),
     // what the tabs show besides records: the ledger, the account usage reading (burn), live usage, the docs, the branch scan (a landed Scan now /
     // tick refresh repaints the Branches view), and the async caches (git-derived deliverables, account usage) - one stat per file +
     // two timestamps per poll; kick() keeps the caches fresh while watched
     sig: () => fresh(async () => (await Promise.all([p.ledger, readingFile(path.dirname(path.resolve(p.state))), o.liveUsage, branchesFile(p.state), ...(p.docs || []).map(d => d.path)].map(f => (f ? statSig(f) : '-'))))
-      .concat([dlv.get(p.name)?.sig ?? '-', acct.sig ?? '-', rm.get(p.name)?.hash ?? '-', plans.get(p.name)?.hash ?? '-']).join('|')),   // cache CONTENT hashes: an unchanged refresh is no event
+      .concat([dlv.get(p.name)?.sig ?? '-', acct.sig ?? '-', ...hooks('sig', p), plans.get(p.name)?.hash ?? '-']).join('|')),   // cache CONTENT hashes: an unchanged refresh is no event
     // DEC-341: a new instruction view / the end of a rebuild a page shows as "refreshing" goes out at once, outside the pulse window
     // (bounded: one change per rebuild, a rebuild at most one per insTtlMs)
     urgent: () => insSig(p.name),
@@ -1948,51 +1935,6 @@ data: ${JSON.stringify(l)}
   const projectOf = data => { if (!projects.length) throw noProject(); const p = projects.find(x => x.name === (data.project ?? firstP().name)); if (!p) throw fail(404, `Unknown project ${data.project}`); return p; };
   // META-DASH-ASYNC R1 (option a): a POST's record write + its views on fs.promises (recordAsync / writeViewsAsync)
   const rec = async (p, ev) => { try { const r = await recordAsync(p.state, ev); await viewsA(p); return { ok: true, id: r.id, seq: r.seq }; } catch (e) { if (e instanceof RecordError) throw fail(409, e.message); throw e; } };
-
-  // META-ROADMAP S3 (SPEC sec. 3): the owner's roadmap edits - ONE item event per POST, by dashboard (the page token, as every
-  // dashboard write). An edit of an existing item sends the rev it saw (its last event seq) and a move the order it saw under the
-  // target parent: either moved on = 409, nothing written. The reply carries the rebuilt tree; the ROADMAP view follows the edit.
-  const RM_OPS = ['add', 'edit', 'move', 'link', 'unlink', 'drop', 'reopen'];
-  async function roadEdit(p, op, data) {
-    if (!RM_OPS.includes(op)) throw fail(404, 'Not found');
-    for (const k of ['status', 'phase', 'progress']) if (k in data) throw fail(400, `${k} is derived from the item's links, never typed`);
-    const R = loadRoadmap(p.state), opt = (o, k, v = data[k]) => (v === undefined ? o : { ...o, [k]: v });
-    const strs = (v, name) => { if (v === undefined) return []; if (!Array.isArray(v) || v.some(x => typeof x !== 'string')) throw fail(400, `${name} must be a list of strings`); return v; };
-    let id, ev, links = [];
-    if (op === 'add') {
-      links = strs(data.links, 'links');
-      const theme = data.kind === 'theme';
-      ev = { ev: 'create', data: opt(opt(opt({ title: data.title, kind: theme ? 'theme' : 'item', links }, 'parent', theme ? undefined : data.parent), 'after'), 'horizon', data.horizon || undefined) };
-      if (data.note) ev.data.note = data.note;
-    } else {
-      id = String(data.id ?? '');
-      const it = R.items[id];
-      if (!it) throw fail(404, `${id} does not exist`);
-      if (!Number.isInteger(data.rev)) throw fail(400, 'rev is required: the last event seq of the item the page saw');
-      const cur = it.history.at(-1).seq;
-      if (data.rev !== cur) throw fail(409, `${id} changed elsewhere (seq ${cur}; the page saw ${data.rev}). Reload and edit again.`);
-      if (op === 'edit') ev = { data: ['title', 'note', 'horizon', 'caveat'].reduce((o, k) => opt(o, k, (k === 'horizon' || k === 'caveat') && data[k] === '' ? null : data[k]), {}) };
-      if (op === 'move') {
-        if (!Array.isArray(data.order)) throw fail(400, 'a move names the order it saw: order = the ids under the target parent');
-        const dest = 'parent' in data ? data.parent : it.parent, now = R.kids[dest || ''] || [];
-        if (JSON.stringify(now) !== JSON.stringify(data.order)) throw fail(409, `The order changed elsewhere (under ${dest || 'the root'}). Reload and move again.`);
-        ev = { data: opt(opt(opt({}, 'parent'), 'after'), 'ref', data.ref || undefined) };
-      }
-      if (op === 'link' || op === 'unlink') { ev = { data: { links: strs(data.links, 'links') } }; if (op === 'link') links = ev.data.links; else ev.data.links = ev.data.links.map(t => linkForm(t, id, homeIdOf(p.state))); }
-      if (op === 'drop') { ev = { data: opt({ why: data.why }, 'ref', data.ref || undefined) }; if (typeof data.ref === 'string' && data.ref) links = refTerm(data.ref); }
-      if (op === 'reopen') ev = { data: { why: data.why } };
-      ev.ev = op;
-    }
-    // ROAD-LINK-FORM: a link / add stores the form checkLinks returns (this home's lanes bare on its own items, another home's prefixed)
-    try { const st = checkLinks(p.state, links, { project: p, item: op === 'add' ? null : id }); if (op === 'add' || op === 'link') ev.data.links = st; } catch (e) { if (e instanceof RoadmapError) throw fail(400, e.message); throw e; }
-    let r;
-    try { r = await recordAsync(p.state, { kind: 'item', id, by: 'dashboard', ...ev }, { views: false }); }
-    catch (e) { if (e instanceof RecordError) throw fail(e.code === 2 ? 400 : 409, e.message); throw e; }
-    const tree = await rmBuild(p, ...await sigsOf(p));
-    if (tree && !tree.error) await writeRoadmapViewAsync(p.state, tree, roadmapViewPath(p.state, p));   // a hand-edited view stays refused (norn road warns)
-    return { ok: true, id: r.id, seq: r.seq, tree };
-  }
-
   // ---------- META-ADOPT A3 (SPEC meta-adopt sec. 5): the dashboard front end of `norn adopt` ----------
   // Every route is a thin call into what the CLI uses: the slow or git-heavy verbs (scan, project new, draft) run the CLI itself as a
   // child (the server never blocks on a 3 s scan), decide / apply / close call engine/lib/adopt.mjs in-process. Writes carry the page
@@ -2242,10 +2184,9 @@ data: ${JSON.stringify(l)}
   }
 
   async function post(route, data) {
+    const hit = routeOf('POST', route); if (hit) return hit.run({ data, rest: hit.rest });   // W9D1: a route module's POST (serial, as every POST here)
     if (route === '/api/project/new' || route.startsWith('/api/adopt/')) return adoptPost(route, data);
     const p = projectOf(data);
-    const rmo = route.match(/^\/api\/roadmap\/([a-z]+)$/);
-    if (rmo) return roadEdit(p, rmo[1], data);
     if (route === '/api/claim/take') {   // RM-46 S3: the owner's take over of another home's STALE work claim (the CLI checks stale on this home's clock)
       if (typeof data.lane !== 'string' || !/^[a-z][a-z0-9]{0,7}\/[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(data.lane)) throw fail(400, 'lane must be <home>/<lane>');
       const r = await metaCli(['claim', 'take', data.lane, '--project', p.name, ...(machineFile ? ['--machine', machineFile] : [])]);
@@ -2634,6 +2575,7 @@ data: ${JSON.stringify(l)}
           await primeFor(route === '/api/projects' || want === 'all' ? projects : projects.filter(x => x.name === want));
           tr.prime = performance.now() - t;
         }
+        const hit = routeOf('GET', route); if (hit) return send(200, await hit.run({ url, rest: hit.rest }));   // W9D1: a route module's GET
         if (route === '/api/speed') { await speed.ready; return send(200, speed.view()); }   // every budget with its value, the open breaches
         if (route === '/api/test/block' && o.testBlockMs) { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Math.min(Number(url.searchParams.get('ms')) || 0, o.testBlockMs)); return send(200, { ok: true }); }   // test only: a loop block
         if (route === '/api/timing') return send(200, { slow: timing.slow, stalls: timing.stalls, slow_ms: o.slowMs ?? 1000, stall_ms: o.stallMs ?? 250, file: timingFile(), file_lost: timing.lost, file_error: timing.error });
@@ -2697,12 +2639,6 @@ data: ${JSON.stringify(l)}
           return send(200, { rows: [...vs.flatMap(v => v.rows), ...away], backlog: backlogOf(ps), pending: vs.some(v => v.pending), error: vs.map(v => v.error).filter(Boolean).join('; ') || null, install: vs[0]?.install ?? null, git: vs.map(v => v.git ?? null) });
         }
         if (route === '/api/records') return send(200, await records(one(url), url));
-        if (route === '/api/roadmap') {   // road-hardening S4: "All projects" = every project's tree, asked side by side (a failed one keeps its error)
-          const ps = pick(url, { all: true });
-          await Promise.all(ps.map(rmAppended));   // an item append this GET's poll saw: its build starts now (as the refresher's), the answer awaits it
-          if (url.searchParams.get('project') !== 'all') return send(200, await roadmapOf(ps[0]));
-          return send(200, { all: true, projects: await Promise.all(ps.map(p => Promise.resolve().then(() => roadmapOf(p)).catch(e => ({ project: p.name, themes: [], unplaced: [], counts: {}, error: 'roadmap: ' + String(e.message).slice(0, 300) })))) });
-        }
         if (route === '/api/handedit/diff') {   // RM-35: last written by Norn vs now, for the diff viewer
           try { return send(200, await handEditDiff(one(url).state, url.searchParams.get('file') || '')); } catch (e) { if (e.code === 409) throw fail(409, e.message); throw e; }
         }
@@ -2806,7 +2742,7 @@ data: ${JSON.stringify(l)}
     if (cfg?.remote) { syncL = loopOf(cfg, { cli: args => kid(process.execPath, [META_CLI, ...args], { env: cliEnv, timeout: 120000 }).then(out => ({ code: 0, out, err: '' }), e => ({ code: 1, out: '', err: e.message })) }); syncL.start(); } };
   startSyncLoop();
   const close = async () => { closing = true; const looped = syncL?.stop(); clearInterval(verT); clearInterval(storeTimer); clearInterval(refresher); clearInterval(parityTimer); clearInterval(cpuTimer); feeds.close(); streams.close();
-    while (inflight.size) await Promise.allSettled([...inflight]);   // a read that ends may start the next (a poll's rmAppended): none past closing
+    while (inflight.size) await Promise.allSettled([...inflight]);   // a read that ends may start the next (a poll's roadmap rebuild): none past closing
     await Promise.all([...stores.values()].map(c => c.store.close())); await looped; await Promise.all([...kids].map(c => new Promise(r => { c.once('close', r); c.kill(); })));
     await speed.stop(); await timing.writes;
     for (const r of chatStreams) r.end();
