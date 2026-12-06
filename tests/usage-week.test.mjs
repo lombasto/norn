@@ -50,7 +50,7 @@ test('weekly table per lane + stage: runs, tokens by type, ~plan share, outcomes
   assert.equal(u.top[0].id, ids.w1);
   assert.match(u.top[0].why, /200 turns x ~100k context/);
   const txt = formatUsageWeek(u);
-  assert.match(txt, /water\s+S1\s+2\s+.*30\.0M/);
+  assert.match(txt, /water\s+S1\s+-\s+2\s+.*30\.0M/, 'no run named a model: the model column reads -');
   assert.match(txt, /~\d/, 'the plan share says ~');
   assert.match(txt, /Top 5 spenders/);
 });
@@ -109,4 +109,41 @@ test('dashboard: the Spend page shows the top 5, its drawer the lane and stage t
   const ag = renderTab('runs', { tree: [{ id: 'RUN-7', kind: 'run', state: 'running', executor: 'claude', lane: 'water', project: 'x',
     guard: [{ id: 'GRD-1', cls: 'runaway', why: '43.5M cache reads = 6.1x', state: 'open', action: null }] }], queue: [] }, { project: 'x', now: NOW });
   assert.match(ag, /guard-chip" title="GRD-1: 43\.5M cache reads = 6\.1x"><span class="chip bad">runaway<\/span>/);
+});
+
+// model-limits S2c: each row and top spender names its catalogue family (modelInfo of the run's data.model); norn usage prints the
+// account's readings (weekly + each calibrated family, the rest not calibrated) under the header
+test('model column: a row names the families of its runs, a top spender its own; the Readings line under the header', () => {
+  const st = mkTmp('meta-uw-model-'), at = t => ({ now: () => new Date(t), run: null });
+  const run = (lane, model, cr) => {
+    const id = record(st, { kind: 'run', ev: 'start', by: 'launcher', data: { executor: 'claude', kind: 'worker', lane, stage: 'S1', ...(model ? { model } : {}) } }, at('2026-11-12T08:00:00Z')).id;
+    record(st, { kind: 'run', ev: 'end', id, by: 'launcher', data: { outcome: 'done', exit: 0, usage: { cache_read_input_tokens: cr, cache_creation_input_tokens: 0, input_tokens: 0, output_tokens: 10 } } }, at('2026-11-12T09:00:00Z'));
+    return id;
+  };
+  const ids = { f: run('water', 'fable', 3e6), o: run('water', 'claude-opus-5-5', 2e6), n: run('docs', null, 1e6) };
+  const part = { project: 'x', items: Object.values(loadState(st).items), dlvs: [] };
+  const readings = { weekly: 78, models: [{ family: 'fable', label: 'Fable', reading: 83, rated: true }, { family: 'opus', label: 'Opus', reading: 8, rated: false }], uncalibrated: ['haiku', 'sonnet'] };
+  const u = usageWeek([part], { now: NOW, usdPerPct: 0.2, readings });
+  assert.deepEqual(u.rows.map(r => [r.lane, r.model]), [['water', 'fable+opus'], ['docs', '-']]);
+  assert.deepEqual(Object.fromEntries(u.top.map(t => [t.id, t.model])), { [ids.f]: 'fable', [ids.o]: 'opus', [ids.n]: null });
+  assert.deepEqual(u.readings, readings, 'the readings ride in the result (--json)');
+  const L = formatUsageWeek(u).split('\n');
+  assert.equal(L[1], 'Readings: weekly ~78.0 % · Fable ~83.0 % · Opus 8 % as calibrated (no rate yet) · not calibrated: haiku, sonnet');
+  assert.match(L.find(l => l.startsWith('lane')), /^lane\s+stage\s+model\s+runs/);
+  assert.match(L.find(l => l.startsWith('water')), /^water\s+S1\s+fable\+opus\s+2\s/);
+  assert.match(L.find(l => l.startsWith(`- ${ids.f} `)), new RegExp(`^- ${ids.f} water S1 fable done:`));
+  assert.ok(!formatUsageWeek(usageWeek([part], { now: NOW })).includes('Readings:'), 'no readings given (API billing, the dash): no line');
+  assert.equal(formatUsageWeek(usageWeek([part], { now: NOW, readings: { weekly: null, models: [], uncalibrated: ['haiku', 'sonnet', 'opus', 'fable'] } })).split('\n')[1],
+    'Readings: weekly not calibrated · not calibrated: haiku, sonnet, opus, fable');
+});
+
+test('norn usage --week: the Readings line from the budget (weekly estimate + model readings), read on a temp root', () => {
+  const st = mkTmp('meta-uw-read-'), root = path.dirname(st), cfg = mkTmp('meta-uw-cfg-');
+  fs.mkdirSync(path.join(root, 'local'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'local', 'budget.json'), JSON.stringify({ reset: '2026-11-11T14:00Z', calib_time_utc: '2026-11-12T00:00Z', calib_pct: 30, usd_per_pct: 2,
+    model_calib: { fable: { pct: 8, time_utc: '2026-11-12T00:00Z' } } }));
+  const o = [], e = [];
+  const code = main(['usage', '--week', '--state', st, '--now', new Date(NOW).toISOString()], { ...process.env, META_ROOT: root, CLAUDE_CONFIG_DIR: cfg }, s => o.push(s), s => e.push(s));
+  assert.equal(code, 0, e.join('\n'));
+  assert.equal(o.join('\n').split('\n')[1], 'Readings: weekly ~30.0 % · Fable 8 % as calibrated (no rate yet) · not calibrated: haiku, sonnet, opus');
 });

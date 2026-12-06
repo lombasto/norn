@@ -10,7 +10,8 @@ import { migrateBudgetPriced, CACHE_READ_CALIB } from '../../lib/migrate.mjs';
 import { ConfigError, loadProject, loadMachine, metaRoot, updateMachine, pickProject } from '../../lib/config.mjs';
 import { fillAll, fillWords, fillLogFile, queueOf, RunError } from '../../lib/runs.mjs';
 import { providersOf } from '../../lib/executors.mjs';
-import { writeStatus, roadItems, weeklyEstimate, perPctFrom } from '../../lib/status.mjs';
+import { writeStatus, roadItems } from '../../lib/status.mjs';
+import { calibChanges, CalibError } from '../../lib/calib.mjs';
 import { digest, tryDigest } from '../../lib/digest.mjs';
 import { projectOverlap, overlapOn, overlapText } from '../../lib/overlap.mjs';
 import { refreshBranches, projectBranches, branchLines, deleteBranch, restoreBranch, removeWorktree, restoreWorktree, adoptBranch, dropBranch, BranchActError, branchesView, readBranches } from '../../lib/branches.mjs';
@@ -407,14 +408,16 @@ export function billingCmd(argv, env, out, err) {
   }
 }
 
-// ---------- META-USAGE-WEEK: norn calib [--pct N] [--at <ISO UTC>] [--budget F] (a weekly reading -> the budget) ----------
-// usage-priced S1: the reading re-derives usd_per_pct (list-price $ per 1 %: the priced spend STATUS sums, accountSpend, over
+// ---------- META-USAGE-WEEK: norn calib [--pct N] [--model <family>] [--at <ISO UTC>] [--budget F] (a usage reading -> the budget) ----------
+// usage-priced S1: the weekly reading re-derives usd_per_pct (list-price $ per 1 %: the priced spend STATUS sums, accountSpend, over
 // [week start, the reading) / its %). With no --pct the reading is Claude Code's own (liveusage.readLive, under 30 min old: DEC-a-882).
-export const CALIB_USAGE = 'usage: norn calib [--pct N (0-100)] [--at <YYYY-MM-DDTHH:MMZ>, default now] [--budget F] [--machine F]    (records a weekly reading: calib_time_utc + calib_pct - the owner\'s claude.ai reading, or with no --pct Claude Code\'s live one (local/live-usage.json, under 30 min old); N >= 10 re-derives usd_per_pct, list-price $ per 1 %, from the week start; appends usage/CALIB.txt when it exists)';
+// model-limits S2c: --model records a model's reading (model_calib.<family>.*); the changes and their words are engine/lib/calib.mjs.
+export const CALIB_USAGE = 'usage: norn calib [--pct N (0-100)] [--model <family>] [--at <YYYY-MM-DDTHH:MMZ>, default now] [--budget F] [--machine F]    (records a weekly reading: calib_time_utc + calib_pct - the owner\'s claude.ai reading, or with no --pct Claude Code\'s live one (local/live-usage.json, under 30 min old); N >= 10 re-derives usd_per_pct, list-price $ per 1 %, from the week start; --model records that model\'s reading instead (model_calib.<family>.pct + .time_utc; a family haiku | sonnet | opus | fable, or a model name of one; needs --pct): its rate comes from the family\'s own cache reads at N >= 10; appends usage/CALIB.txt when it exists)';
 
 export function calibCmd(argv, env, out, err) {
   try {
-    const f = h1Flags(argv, ['pct', 'at', 'budget', 'machine']), now = Date.now();
+    const f = h1Flags(argv, ['pct', 'model', 'at', 'budget', 'machine']), now = Date.now();
+    if (f.model !== undefined && f.pct === undefined) throw new Usage('--model goes with --pct: the live reading is the weekly one', null);
     const live = f.pct === undefined ? readLive(liveFile(metaRoot(env)), 30, now) : null;
     if (f.pct === undefined && !live) throw new Usage('--pct is required: no live reading under 30 min old (local/live-usage.json)', null);
     if (live && f.at !== undefined) throw new Usage('--at goes with --pct: the live reading carries its own time', null);
@@ -424,29 +427,21 @@ export function calibCmd(argv, env, out, err) {
     if (!Number.isFinite(atMs) || atMs > now + 60000) throw new Usage(`--at must be a past UTC instant YYYY-MM-DDTHH:MMZ (got ${at})`, null);
     const m = machineOf({ budget: f.budget, machine: f.machine }, env);
     // + the node runs imported under the state root (META-GTP-FED-2 piece 2): the same sources the status sums
-    const o = { budget: m.budget, ...spendSources(m, env) };
-    const changes = { calib_time_utc: at, calib_pct: pct }, old = m.budget.usd_per_pct;
-    const d = pct >= 10 ? perPctFrom(o, m.budget, atMs, pct) : null;   // the same priced spend the status sums, over [week start, the reading)
-    if (d?.error) throw new Usage(d.error, null);
-    if (d) changes.usd_per_pct = d.usd_per_pct;
+    const c = calibChanges({ budget: m.budget, ...spendSources(m, env) }, { pct, at, model: f.model, src, now });
     let updated;
-    try { updated = applySettings(merged(m.budget, {}), floorChanges(merged(m.budget, {}), changes).changes); } catch (e) { if (e.status === 400) throw new Usage(e.message, null); throw e; }   // the policy rows, as the dash Settings save
+    try { updated = applySettings(merged(m.budget, {}), floorChanges(merged(m.budget, {}), c.changes).changes); } catch (e) { if (e.status === 400) throw new Usage(e.message, null); throw e; }   // the policy rows, as the dash Settings save
     writeBudget(m.budgetFile, m.budget, updated);
-    const B = { ...m.budget, ...split(updated).budget }, usd = x => (typeof x === 'number' && Number.isFinite(x) ? `$${x.toLocaleString('en-US', { maximumFractionDigits: 4 })}` : 'unset');
-    const est = weeklyEstimate({ ...o, budget: B, live: null }, new Date(now));   // the reading just recorded is the calibration point
-    const perLine = d ? `usd_per_pct ${usd(old)} -> ${usd(B.usd_per_pct)} (${usd(Math.round(d.usd * 100) / 100)} list price since the week start ${new Date(d.weekStartMs).toISOString().slice(0, 16)}Z / ${pct} %)`
-      : `usd_per_pct ${usd(old)} kept (under 10 %: too little data to re-derive)`;
     const cf = path.join(m.root, 'usage', 'CALIB.txt');
     if (fs.existsSync(cf)) {
       const txt = fs.readFileSync(cf, 'utf8'), n = Math.max(0, ...[...txt.matchAll(/^CALIBRATION (\d+) /gm)].map(x => Number(x[1]))) + 1;
-      fs.appendFileSync(cf, `${txt.endsWith('\n') || !txt ? '' : '\n'}\nCALIBRATION ${n} ${at}: ${src} ${pct}% weekly (norn calib; next reset ${est.next ? est.next.slice(0, 16) + 'Z' : '?'}). ${perLine}.\n`);
+      fs.appendFileSync(cf, `${txt.endsWith('\n') || !txt ? '' : '\n'}\nCALIBRATION ${n} ${at}: ${c.calib}\n`);
       out(`${cf}: CALIBRATION ${n} appended`);
     }
-    out(`calib ${m.budgetFile}: calib_time_utc ${at}, calib_pct ${pct} % (${src}); ${perLine}`);
-    out(`estimated weekly now ~${est.weekly.toFixed(1)} % (${est.inWeek ? `calib ${pct} %` : 'new week: base 0 %'})`);
+    out(`calib ${m.budgetFile}: ${c.lines[0]}`);
+    out(c.lines[1]);
     return 0;
   } catch (e) {
-    if (e instanceof Usage || e instanceof ConfigError) return fail(err, e.message, CALIB_USAGE);
+    if (e instanceof Usage || e instanceof ConfigError || e instanceof CalibError) return fail(err, e.message, CALIB_USAGE);
     throw e;
   }
 }

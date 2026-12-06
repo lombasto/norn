@@ -753,14 +753,15 @@ document.addEventListener('keydown', e => { if (e.key !== 'Escape') return; if (
 document.addEventListener('focusin', e => e.target.closest?.('.lhov')?.classList.remove('shut'));
 // NORN-UI-NAV: one run URL - every Feed link (Lanes, Inbox, Controller) goes to ?tab=runs&run=RUN-n, the run's document on Runs (a run of
 // another project switches to it; the all-projects view stays)
-/** a record id (a Docs chip, the go-to box) -> the page it lives on; L:name opens Lanes, every group shown, filtered to name, its row open.
- *  ui-pass S3: the found id is the page's place (&lane= / &rec= / &q=), so a reload or a copied link lands on it again */
-function ridGo(id) { const k = id.split(/[-:]/)[0];
-  if (k === 'RM') { S.tab = 'roadmap'; S.rm = { item: id, view: S.rm.view }; S.rmJump = true; history.replaceState(null, '', rmUrl()); render(); return; }   // META-ROADMAP S2
+/** a record id (a Docs chip, the go-to box, a lane row's item) -> the page it lives on; L:name opens Lanes, every group shown, filtered to name, its row open.
+ *  ui-pass S3: the found id is the page's place (&lane= / &rec= / &q=), so a reload or a copied link lands on it again. lanes-planned S2: a jump
+ *  is a new history entry (Back returns to the page it left); under All projects an item of a known project is #rm-<project>.<id>, its root opened and scrolled to */
+function ridGo(id, project = null) { const k = id.split(/[-:]/)[0];
+  if (k === 'RM') { S.tab = 'roadmap'; S.rm = { item: id, view: S.rm.view, ...(S.project === 'all' && project ? { proj: project } : {}) }; S.rmJump = true; history.pushState(null, '', rmUrl()); render(); return; }   // META-ROADMAP S2
   S.tab = { DEC: 'records', DIR: 'records', Q: 'inbox', RUN: 'runs', L: 'lanes' }[k] ?? 'records'; S.sub = null;
   if (S.tab === 'lanes') { S.find = id.slice(2); S.laneShow = new Set(LANE_SHOW.map(c => c[0])); S.laneType = null; }
   placeSet(S.tab === 'runs' ? null : { tab: S.tab, id: S.tab === 'lanes' ? id.slice(2) : id }); if (S.tab === 'runs') S.jump = 'node-' + id;
-  history.replaceState(null, '', tabUrl()); render(); }
+  history.pushState(null, '', tabUrl()); render(); }
 /** ui-pass S3: the page's place (lanes-acts.mjs placeOf); a new one is applied once after the next paint (S.placeGo); a record is also the filter */
 function placeSet(at) { S.place = at; S.placeGo = !!at; if (at?.tab === 'records') S.find = at.id; }
 // ui-pass S2: the go-to box (shell.mjs) - Enter parses the text (goto.mjs) and sends it through the jumps above: a run to its feed, a DLV
@@ -782,6 +783,10 @@ document.addEventListener('click', e => {
   const ab = e.target.closest('[data-act]'), af = ab && ACTS[ab.dataset.act]; if (af) { af(ab, C); return; }
   const fd = e.target.closest('[data-feed]');
   if (fd && !e.target.closest('button,a,input,.lcard')) { feedGo(fd.dataset.project, fd.dataset.feed); return; }
+  // lanes-planned S2: a lane row's item chip first makes that lane the page's place (&lane=, written over the current entry), so Back from
+  // the Roadmap shows Lanes with that row open; the jump carries the row's project for All projects
+  const lrm = e.target.closest('.lrow a.lane-rm[data-rid]');
+  if (lrm) { e.preventDefault(); S.place = { tab: 'lanes', id: lrm.dataset.lane }; history.replaceState(null, '', tabUrl()); ridGo(lrm.dataset.rid, lrm.dataset.project); return; }
   const rid = e.target.closest('a[data-rid]');   // record-id chips in Docs: open the item where it lives
   if (rid) { e.preventDefault(); ridGo(rid.dataset.rid); return; }
   const b = e.target.closest('button,[data-t],a[data-tab]'); if (!b) return;

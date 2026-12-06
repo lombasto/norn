@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { record } from '../engine/lib/records.mjs';
 import { renderTab } from '../engine/dash/ui.mjs';
 import { LANE_SHOW, LANE_SHOW_DEFAULT, strip, track } from '../engine/dash/pages/lanes.mjs';
 import { isNeed } from '../engine/dash/terms.mjs';
@@ -190,7 +191,12 @@ test('S3 the place params: read for their own page only, written by tabUrl and t
   assert.deepEqual([placeEl({ tab: 'lanes', id: 'go' }), placeEl({ tab: 'records', id: 'DEC-7' }), placeEl({ tab: 'inbox', id: 'Q-3' }), placeEl(null)], ['lane-go', 'rec-DEC-7', 'q-Q-3', null]);
   const html = fs.readFileSync(path.join(DASH, 'index.html'), 'utf8'), rid = html.slice(html.indexOf('function ridGo('), html.indexOf('\n// ui-pass S2: the go-to box'));
   assert.match(html, /const tabUrl = \(\) => `[^\n]*\$\{placeQs\(S\.tab, S\.place\)\}/, 'tabUrl writes the place');
-  assert.match(rid, /history\.replaceState\(null, '', tabUrl\(\)\)/, 'the jump writes its URL through tabUrl, the found id kept');
+  assert.match(rid, /history\.pushState\(null, '', tabUrl\(\)\)/, 'the jump writes its URL through tabUrl, the found id kept');
+  assert.match(rid, /history\.pushState\(null, '', rmUrl\(\)\)/, 'lanes-planned S2: the jump to an item is a new history entry too'); assert.doesNotMatch(rid, /replaceState/, 'a jump never overwrites the page it left');
+  // lanes-planned S2: a lane row's item chip writes that lane as the place over the current entry, then jumps with the row's project
+  assert.match(html, /if \(lrm\) \{ e\.preventDefault\(\); S\.place = \{ tab: 'lanes', id: lrm\.dataset\.lane \}; history\.replaceState\(null, '', tabUrl\(\)\); ridGo\(lrm\.dataset\.rid, lrm\.dataset\.project\); return; \}/);
+  assert.ok(html.indexOf('if (lrm)') < html.indexOf('if (rid) {'), 'before the plain id chip');
+  assert.match(rid, /S\.project === 'all' && project \? \{ proj: project \}/, 'under All projects the item carries its project');
   assert.doesNotMatch(rid, /`\?project=/, 'no hand-built jump URL that drops the id');
   assert.match(html, /placeSet\(placeOf\(S\.tab, qs\)\)/, 'the start reads the place'); assert.match(html, /placeSet\(placeOf\(t, q\)\)/, 'Back / Forward reads the place');
 });
@@ -241,6 +247,35 @@ test('S3 the browser: ?tab=lanes&lane= opens that row in view and a reload keeps
     assert.ok(await pg.until(`document.body.dataset.ready === 'records' && document.getElementById('rec-${rec}')?.classList.contains('hit')`, 90000), '&rec= marks the record');
     await pg.go(`${f.url}/?project=kestrel&tab=inbox&q=Q-1`);
     assert.ok(await pg.until(`document.body.dataset.ready === 'inbox' && document.getElementById('q-Q-1')?.classList.contains('hit')`, 90000), '&q= marks the question');
+  } finally { await pg.close(); await f.done(); }
+});
+
+// lanes-planned S2 (G6, G7): a lane row's item chip opens the Roadmap at that item as a new history entry, and Back shows Lanes with that row
+// open (&lane=); under All projects the hash carries the project and the item is scrolled to; a long lane name with the chip stays inside 390 px
+test('lanes-planned S2 the browser: the item chip jumps in a new history entry, Back reopens the row; All projects #rm-<project>.<id> scrolled to; 390 px with a long name', { skip: skipWhy, timeout: 300000 }, async () => {
+  const f = await fixture(), S = f.pa.state, long = 'a-lane-whose-name-is-long-enough-to-wrap-twice-on-a-phone-of-three-hundred-ninety-px';
+  record(S, { kind: 'lane', ev: 'create', by: 'controller', data: { name: long } });
+  const th = record(S, { kind: 'item', ev: 'create', by: 'controller', data: { title: 'Phone', kind: 'theme' } }).id;
+  const it = record(S, { kind: 'item', ev: 'create', by: 'controller', data: { title: 'the seabed item', kind: 'item', parent: th, links: ['lane:seabed', `lane:${long}`] } }).id;
+  const pg = await openPage([390, 844]), chip = n => `document.querySelector('#lane-${n} .lhead a.lane-rm[data-rid="${it}"]')`;
+  const inView = id => `(e => !!e && (r => r.bottom > 0 && r.top < innerHeight)(e.getBoundingClientRect()))(document.getElementById('${id}'))`;
+  try {
+    await pg.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });   // a headless window is never 390 px wide by itself (CI: 492)
+    await pg.go(`${f.url}/?project=kestrel&tab=lanes`);
+    assert.ok(await pg.until(`document.body.dataset.ready === 'lanes' && !!${chip('seabed')}`, 90000), 'the closed seabed row carries its item chip');
+    const n = await pg.ev('history.length');
+    await pg.ev(`${chip('seabed')}.click()`);
+    assert.ok(await pg.until(`document.body.dataset.tab === 'roadmap' && location.hash === '#rm-${it}' && ${inView('rm-' + it)}`, 90000), 'the Roadmap at the item, scrolled to');
+    assert.equal(await pg.ev('history.length'), n + 1, 'one new history entry');
+    await pg.ev('history.back()');
+    assert.ok(await pg.until(`document.body.dataset.tab === 'lanes' && new URLSearchParams(location.search).get('lane') === 'seabed' && document.querySelector('#lane-seabed .lopen')?.getAttribute('aria-expanded') === 'true'`, 90000), 'Back: Lanes with that row open');
+    await pg.go(`${f.url}/?project=all&tab=lanes`);
+    assert.ok(await pg.until(`document.body.dataset.ready === 'lanes' && !!${chip('seabed')}`, 90000), 'All projects: the chip');
+    await pg.ev(`${chip('seabed')}.click()`);
+    assert.ok(await pg.until(`location.hash === '#rm-kestrel.${it}' && ${inView('rm-kestrel.' + it)}`, 90000), 'All projects: #rm-<project>.<id>, that row scrolled to');
+    await pg.go(`${f.url}/?project=kestrel&tab=lanes&lane=${long}`);
+    assert.ok(await pg.until(`document.body.dataset.ready === 'lanes' && !!${chip(long)}`, 90000), 'the long-named row with its chip');
+    assert.equal(await pg.ev('document.documentElement.scrollWidth'), 390, 'no sideways scroll');
   } finally { await pg.close(); await f.done(); }
 });
 
