@@ -62,6 +62,19 @@ test('windowsTests / winShards: the Windows-sensitive share of a pick, in its or
   assert.equal(winShards(0), 0); assert.equal(winShards(1), 1); assert.equal(winShards(WIN_SHARD_FILES), 1); assert.equal(winShards(WIN_SHARD_FILES + 1), 2);
 });
 
+// pr-windows S2: #545 fixed a Windows-only EPERM in cdp.test.mjs's teardown, but its PR picked no Windows job (cdp was not in the set)
+test('ci-suite --plan: a PR touching only tests/cdp.test.mjs picks a Windows job, as does one touching another file that removes a browser profile', () => {
+  for (const f of ['tests/shot.test.mjs', 'tests/instructions.test.mjs', 'tests/pair-page.test.mjs']) assert.deepEqual(windowsTests(['tests/a.test.mjs', f]), [f]);
+  const t = mkTmp('meta-ci-plan-'), g = (...a) => spawnSync('git', ['-C', t, ...a], { encoding: 'utf8', windowsHide: true }), body = "import test from 'node:test';\ntest('a', () => {});\n";
+  fs.mkdirSync(path.join(t, 'tests')); fs.writeFileSync(path.join(t, 'known.txt'), '');
+  for (const n of ['a', 'cdp']) fs.writeFileSync(path.join(t, 'tests', `${n}.test.mjs`), body);
+  g('init', '-q', '-b', 'main'); g('add', '-A'); g('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'base');
+  g('switch', '-q', '-c', 'pr'); fs.appendFileSync(path.join(t, 'tests', 'cdp.test.mjs'), '// x\n'); g('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-am', 'pr');
+  const r = spawnSync(process.execPath, [CI, '--known', 'known.txt', '--changed', 'main', '--max', 'all', '--plan'], { cwd: t, encoding: 'utf8', windowsHide: true });
+  assert.equal(r.status, 0, r.stdout + r.stderr); assert.match(r.stdout, /^files=1\nshards=1\nmatrix=\[1\]\nwfiles=1\nwshards=1\nwmatrix=\[1\]$/m);
+  assert.match(r.stdout, /1 Windows-sensitive file\(s\) picked: tests\/cdp\.test\.mjs/);
+});
+
 test('WINDOWS_TESTS: every entry is a test file that exists (a rename or delete must update the list)', () => {
   for (const f of WINDOWS_TESTS) assert.ok(/^tests\/[\w-]+\.test\.mjs$/.test(f) && fs.existsSync(path.join(REPO, f)), f);
 });
