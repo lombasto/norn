@@ -8,6 +8,7 @@ import { atomicWriteAsync as atomicA } from '../../lib/policy.mjs';
 import { readJsonS } from '../../lib/fsnap.mjs';
 import { guarantorSwitch } from '../../lib/rules.mjs';
 import { guarantorProposal, installGuarantor, dropProposal, registerDraftFile, applyRegisterDraft } from '../../lib/fixer.mjs';
+import { beforeTexts, noteWritten } from '../../lib/slop/rulestore.mjs';
 
 export default cx => {
   const { fail } = cx;
@@ -43,8 +44,12 @@ export default cx => {
     if (!['watch', 'on', 'discard'].includes(to)) throw fail(400, 'a proposal goes to watch (Install off), on (Install on) or discard');
     if (!why) throw fail(400, `why is required: the decision on ${id} keeps your reason`);
     if (to !== 'discard') try { installGuarantor(p.project_dir, a, { mode: to, dry: true }); } catch (e) { throw fail(400, e.message); }
-    const d = await cx.rec(p, { kind: 'decision', ev: 'create', by: 'dashboard', data: { lane: 'guarantors', question: `proposed guarantor ${id} for ${a.row.id}`, choice: to === 'discard' ? 'discard' : `install ${to}`, why: why.slice(0, 600), proposal: { id, row: a.row.id, to } } });
+    // slop-rules-ui S3: a slop rule's Install keeps the texts it replaces in its decision (a second proposal with the same id replaces the
+    // P- file whole), and its writes are Norn's in the store (lib/slop/rulestore.mjs): no hand-edit notice
+    const was = to !== 'discard' && a.kind === 'slop' ? await beforeTexts(p.project_dir, [`${id}.json`, 'overrides.json']) : null;
+    const d = await cx.rec(p, { kind: 'decision', ev: 'create', by: 'dashboard', data: { lane: 'guarantors', question: `proposed guarantor ${id} for ${a.row.id}`, choice: to === 'discard' ? 'discard' : `install ${to}`, why: why.slice(0, 600), proposal: { id, row: a.row.id, to }, ...(was ? { rule_files: was } : {}) } });
     const written = to === 'discard' ? [] : installGuarantor(p.project_dir, a, { mode: to }).written;
+    if (was) await noteWritten(p.state, p.project_dir, Object.keys(was), d.id);
     dropProposal(p.state, a.row.id);
     rescan(p);
     return { ok: true, id, decision: d.id, state: to, written };

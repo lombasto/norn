@@ -23,6 +23,8 @@ import { activeWaivers } from '../../lib/slop/waivers.mjs';
 import { meterDelta, loadMeter } from '../../lib/slop/meter.mjs';
 import { effectiveRules, explainOf, primeRules, ruleTable } from '../../lib/slop/check.mjs';
 import { lintersFiles } from '../../lib/slop/linters.mjs';
+import { storeView, primeStore, foundPlan, acceptPlan, undoPlan, noteWritten } from '../../lib/slop/rulestore.mjs';
+import { atomicWriteAsync } from '../../lib/policy.mjs';
 import { REFUSAL_DAYS } from '../../lib/scope.mjs';
 import { guardSummary, guardPart, chipView, fixSheet, fixPick, fixOne, structureOf } from '../guardparts.mjs';
 import { SUB_CAP } from '../subviews.mjs';
@@ -106,7 +108,7 @@ export default cx => {
   async function guardAt(p, url) {
     const g = await guardOf(p), name = url.searchParams.get('part'), lim = Number(url.searchParams.get('limit'));
     if (name === null) return chipView(g);
-    if (name === 'rules') g.table = await ruleRows(p, g.precision);   // S5: the header + chips: no hint / tighten rows, no patch text
+    if (name === 'rules') Object.assign(g, await ruleRows(p, g.precision));   // S5: the header + chips: no hint / tighten rows, no patch text
     if (name === 'age') try { g.structure = structureOf(slopSeries(p.state).days); } catch (e) { g.structure = { error: String(e.message).slice(0, 200) }; }   // RM-42 S2: series.json (primed with the slop files); a torn file is said in the chart's place
     if (name === 'sheet') return { sheet: { ...fixSheet(g), usage: await fixUsage(p) } };   // S6: the Fix all sheet
     return name === 'summary' ? guardSummary(g) : guardPart(g, name, Number.isInteger(lim) && lim > 0 ? lim : SUB_CAP, url.searchParams.get('batch'), url.searchParams.get('finding'));
@@ -114,9 +116,27 @@ export default cx => {
   // slop-rules-ui S1 (RM-39): the rule table, only for the Rules part - every rule of the project with its levels, its patch, its 30 days of
   // findings and waivers, a model rule's thumbs (the precision guardOf read). The same reads as `norn slop rules` (lib/slop/cli.mjs), so
   // both print the same rows; checks.jsonl is read once per change of the slop logs (perChange), as the voice rows are
+  // S3: rulefiles = the store as the page shows it (lib/slop/rulestore.mjs storeView): the hand-edit notices, each rule's history; the
+  // table rows stay the CLI's
   async function ruleRows(p, precision) {
     const checks = await perChange('checks ' + p.state, slopFiles(p.state).filter(f => f.endsWith('.jsonl')), () => slopChecks(p.state));
-    return ruleTable({ projectDir: p.project_dir, checks, waivers: activeWaivers(p.state), precision });
+    await primeStore(p.state, p.project_dir);
+    return { table: ruleTable({ projectDir: p.project_dir, checks, waivers: activeWaivers(p.state), precision }), rulefiles: storeView({ projectDir: p.project_dir, state: p.state, items: st(p).items }) };
+  }
+  // slop-rules-ui S3 (RM-39): Slop > Rules' store acts - found (the first run: every rule file as it is), accept (a hand edit of one file:
+  // its difference) and undo (one decision's change of one rule, back through overridePlan, the switch's writer). Each is ONE decision
+  // of lane slop-rules first, then the file (undo only) and the store of Norn's last write. The owner's why is required
+  async function storeAct(p, data) {
+    if (!p.project_dir) throw fail(400, 'the slop rule files are in a project folder: this project has none');
+    const why = typeof data.why === 'string' ? data.why.trim() : '', o = { projectDir: p.project_dir, state: p.state, items: st(p).items };
+    if (!why) throw fail(400, 'why is required: the decision keeps your reason');
+    let x; try { x = data.act === 'found' ? foundPlan(o) : data.act === 'accept' ? acceptPlan({ ...o, file: String(data.file ?? '') }) : data.act === 'undo' ? undoPlan({ ...o, id: String(data.id ?? ''), dec: String(data.dec ?? '') }) : null; } catch (e) { throw fail(e.status ?? 400, e.message); }
+    if (!x) throw fail(400, 'act is found, accept or undo');
+    const d = await rec(p, { kind: 'decision', ev: 'create', by: 'dashboard', data: { lane: 'slop-rules', question: x.slop ? `slop rule ${x.slop.id}` : `slop rule files ${data.act === 'found' ? 'as found' : 'edited by hand'}`, choice: x.choice, why: why.slice(0, 600),
+      ...(x.slop ? { slop_rule: x.slop, undo: String(data.dec) } : x.data) } });
+    if (x.slop) await atomicWriteAsync(x.file, x.text);
+    await noteWritten(p.state, p.project_dir, x.names ?? ['overrides.json'], d.id, { found: data.act === 'found' });
+    return { ok: true, decision: d.id };
   }
   // the usage a Send approves: one docs-class run as Settings routes it today, at the class's measured median cache reads (7 days)
   async function fixUsage(p) {
@@ -213,6 +233,7 @@ export default cx => {
         await writeFindings(p.state, d.id, fixerRows(g.rows, x.ids));   // the brief's rows kept before the answer: the guard GET's keepFindings writes them after its own answer, not awaited
         return { ok: true, id: r.id, directive: d.id, n: x.ids.length, again: false };
       },
+      'POST /api/slop/rules': ({ data }) => storeAct(cx.projectOf(data), data),   // slop-rules-ui S3: found | accept | undo
       'POST /api/slop/rate': async ({ data }) => { const p = cx.projectOf(data);   // RM-43: a thumb on a second-voice finding = one rating line (the last one counts); only a stored model finding
         if (typeof data.fp !== 'string' || typeof data.up !== 'boolean') throw fail(400, 'fp (a finding fingerprint) and up (true or false) are needed');
         try { return { ok: true, ...hostWrite(p.state, { type: 'rating', fp: data.fp, up: data.up, by: 'dashboard' }) }; } catch (e) { throw fail(400, e.message); }
