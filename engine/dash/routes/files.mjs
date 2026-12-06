@@ -15,7 +15,8 @@ const ROOT = ['ui.mjs', 'docs.mjs', 'prose.mjs', 'ledger.mjs', 'adopt.mjs', 'hom
 const LIB = ['testcmd.mjs', 'nid.mjs'];
 // the Norn look (META-VISUAL-B): its modules + stylesheet; art files only by the asset map
 const NORN = ['palette.mjs', 'pixel.mjs', 'assets.mjs', 'motion.mjs', 'look.mjs', 'norn.css',
-  'orc.mjs'];   // META-TEND P6: SloppaChoppa's stage
+  'orc.mjs',   // META-TEND P6: SloppaChoppa's stage
+  'dwarf.mjs'];   // DWARVES 3.4: the dwarf icon cells.mjs draws beside every name
 const TYPES = { js: 'text/javascript; charset=utf-8', mjs: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8', woff2: 'font/woff2', png: 'image/png' };
 const HERE = path.dirname(fileURLToPath(import.meta.url)), typeOf = f => TYPES[f.split('.').pop()];
 const text = async f => { const t = await readTextA(f); if (t === null) throw Object.assign(new Error('Not found'), { status: 404 }); return t; };
