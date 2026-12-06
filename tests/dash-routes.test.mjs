@@ -16,7 +16,8 @@
 // and Claims blocks Settings > Sync reads too) are the last: the REST table of the pages not moved yet is gone. W9D10, the end: the core
 // answers no /api path of its own outside the gate (the guarantor switch, phone access, the timings, the token, the served files and
 // the state stream are modules), primeFor reads only the core's files and asks each module's prime, pages/ and css/ are served by
-// folder, and server.mjs imports nothing it does not use. Temp dirs only.
+// folder, and server.mjs imports nothing it does not use. H6c: Docs' POST /api/docs/propose (free, `norn register propose <row> --queue`,
+// one at a time) and the Rules part's proposals. Temp dirs only.
 // reads: engine/dash/routes/*.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -29,6 +30,8 @@ import { loadsOf } from '../engine/lib/cisuite.mjs';
 import { record } from '../engine/lib/records.mjs';
 import { fixture } from './helpers/dash-fixture.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
+import { registerFile } from '../engine/lib/slop/register.mjs';
+import { proposalFile } from '../engine/lib/fixer.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url)), DASH = path.join(HERE, '..', 'engine', 'dash'), ROUTES_DIR = path.join(DASH, 'routes');
 const SERVER = fs.readFileSync(path.join(DASH, 'server.mjs'), 'utf8');
@@ -146,7 +149,7 @@ test('the census counts every GET of the shell and the Spend page', () => {
 });
 
 // W9D6: the Context page (the instruction scan, its setup review) and the Docs page (the one reader); the scan cache both read is Context's
-const CONTEXT_KEYS = ['GET /api/instructions', 'POST /api/context/setup', 'POST /api/context/setup/review'], DOCS_KEYS = ['GET /api/docs'];
+const CONTEXT_KEYS = ['GET /api/instructions', 'POST /api/context/setup', 'POST /api/context/setup/review'], DOCS_KEYS = ['GET /api/docs', 'POST /api/docs/propose'];
 test('the Context and Docs pages are routes/context.mjs and routes/docs.mjs: their keys there, their literals and stretches gone from server.mjs', () => {
   for (const [name, keys, firsts] of [['context', CONTEXT_KEYS, ['insCache', 'insOf', 'rulesFile']], ['docs', DOCS_KEYS, ['docsList', 'fwdLow']]]) {   // regions.mjs MARKS of their stretches
     const m = ROUTES.find(x => x.name === name);
@@ -383,4 +386,53 @@ test('close leaves no child of a roadmap build: the fixture\'s folder is removed
   await new Promise(r => setTimeout(r, 1200));   // the store's poll saw it: a `road show` child is building
   await f.done();
   assert.equal(fs.existsSync(f.root), false);
+});
+
+// H6c: "Propose a guarantor" = ONE `norn register propose <row> --queue` (a test's CLI: it records the queued run and its job file as the
+// real one does, and starts nothing); a second tap while the first CLI runs, or while its run is in flight, is refused; a row with a
+// guarantor or no register row is refused by name; the Rules part then shows the row's run, its check and its card
+test('H6c: POST /api/docs/propose starts exactly one propose run for a register row with no guarantor and refuses a second while one is in flight; the Rules part follows it', { timeout: 120000 }, async () => {
+  const calls = []; let f, release; const gate = new Promise(r => { release = r; });
+  const cli = async args => { calls.push(args); await gate;
+    const brief = path.join(f.pa.state, 'fixer', `G-${args[2]}-2026120${calls.length}T000000000.brief.md`); fs.mkdirSync(path.dirname(brief), { recursive: true });
+    fs.writeFileSync(brief, '# brief\n'); fs.writeFileSync(brief.replace(/\.brief\.md$/, '.job.json'), JSON.stringify({ kind: 'guarantor', row: { id: args[2] } }));
+    const r = record(f.pa.state, { kind: 'run', ev: 'queue', by: 'launcher', data: { kind: 'audit', executor: 'fake', lane: 'fixall', stage: 'guarantor', brief, notes: brief.replace(/\.brief\.md$/, '.md') } });
+    return { code: 0, out: `QUEUED-noise\n${JSON.stringify({ run: r.id, queued: true, row: args[2], kind: 'command', brief })}\n`, err: '' }; };
+  f = await fixture({ dash: { proposeCli: cli } });
+  try {
+    fs.writeFileSync(path.join(f.pa.root, 'CLAUDE.md'), 'Never use git stash in a worktree.\nRun tests through norn tests run.\n');
+    fs.mkdirSync(path.dirname(registerFile(f.pa.project_dir)), { recursive: true });
+    fs.writeFileSync(registerFile(f.pa.project_dir), JSON.stringify({ sources: { repo: ['CLAUDE.md'] }, rows: [{ id: 'D-free', source: 'CLAUDE.md', text: 'Never use git stash in a worktree.', class: 'mechanical' },
+      { id: 'D-held', source: 'CLAUDE.md', text: 'Run tests through norn tests run.', class: 'mechanical', guarantor: { kind: 'hook', ids: ['H-tests-direct'] } }] }));
+    const ask = row => f.post('/api/docs/propose', { project: 'kestrel', row }), part = async () => (await f.get('/api/docs?project=kestrel&part=rules')).data.proposals;
+    assert.deepEqual(await part(), {}, 'no proposal yet');
+    const a = ask('D-free'); await until(() => calls.length === 1, 10000, 'the CLI asked');
+    const b = await ask('D-free');   // free: answered while the first CLI still runs (its run not recorded yet)
+    assert.equal(b.status, 409); assert.match(b.data.error, /a proposal run is starting: one proposal at a time/);
+    release(); const r = await a;
+    assert.equal(r.status, 200, JSON.stringify(r.data)); assert.deepEqual({ ...r.data, run: null }, { ok: true, row: 'D-free', run: null, queued: true, kind: 'command' }); assert.match(r.data.run, /^RUN-\d+$/);
+    assert.deepEqual(calls[0].slice(0, 9), ['register', 'propose', 'D-free', '--queue', '--json', '--project', f.pa.file, '--state', f.pa.state]); assert.deepEqual(calls[0].slice(-2), ['--as', 'dashboard']);
+    assert.ok(await until(async () => (await part())['D-free']?.state === 'queued', 10000, 'the Rules part shows the queued run'));
+    assert.deepEqual((await part())['D-free'], { state: 'queued', run: r.data.run });
+    const c = await ask('D-free');
+    assert.equal(c.status, 409); assert.match(c.data.error, new RegExp(`proposal run ${r.data.run} is queued: one proposal at a time`));
+    assert.equal(calls.length, 1, 'exactly one propose run'); assert.equal((await ask('D-held')).status, 409, 'a row with a guarantor');
+    assert.match((await ask('D-held')).data.error, /D-held has a guarantor \(hook H-tests-direct\): Docs > Guarantors shows it/);
+    const gone = await ask('D-nope'); assert.equal(gone.status, 404); assert.match(gone.data.error, /no register row D-nope/); assert.equal(calls.length, 1);
+    // its run as the queue fills it (the queued one taken, a run on its brief) and ends: checking until `norn fix keep` marks the job
+    const brief = fs.readdirSync(path.join(f.pa.state, 'fixer')).filter(n => n.endsWith('.brief.md')).map(n => path.join(f.pa.state, 'fixer', n))[0];
+    record(f.pa.state, { kind: 'run', ev: 'withdraw', id: r.data.run, by: 'owner', data: { why: 'the test runs it' } });
+    const run = record(f.pa.state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'audit', executor: 'fake', lane: 'fixall', stage: 'guarantor', brief } }).id;
+    assert.ok(await until(async () => (await part())['D-free']?.state === 'running', 10000, 'running'));
+    record(f.pa.state, { kind: 'run', ev: 'end', id: run, by: 'launcher', data: { outcome: 'done', exit: 0 } });
+    assert.ok(await until(async () => (await part())['D-free']?.state === 'checking', 10000, 'ended, its answer not checked yet'));
+    const jf = brief.replace(/\.brief\.md$/, '.job.json'), job = JSON.parse(fs.readFileSync(jf, 'utf8'));
+    fs.writeFileSync(jf, JSON.stringify({ ...job, checked: { at: new Date().toISOString(), state: 'failed', why: 'the fixture fails: hit a.py finds nothing' } }));
+    assert.deepEqual((await part())['D-free'], { state: 'failed', run, why: 'the fixture fails: hit a.py finds nothing' });
+    fs.mkdirSync(path.dirname(proposalFile(f.pa.state, 'D-free')), { recursive: true });
+    fs.writeFileSync(proposalFile(f.pa.state, 'D-free'), JSON.stringify({ at: new Date().toISOString(), state: 'card', row: { id: 'D-free' }, rule: { id: 'PH-free' } }));
+    assert.deepEqual((await part())['D-free'], { state: 'card', id: 'PH-free' }, 'the kept card');
+    assert.equal(calls.length, 1, 'no GET started a propose run');
+    const again = await ask('D-free'); assert.equal(again.status, 200, 'with no run in flight the act starts one again'); assert.equal(calls.length, 2);
+  } finally { await f.done(); }
 });
