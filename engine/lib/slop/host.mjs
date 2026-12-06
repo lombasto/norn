@@ -19,7 +19,9 @@ import { originOf } from './classes.mjs';
 
 export const slopDir = state => path.join(state, 'slop');
 const readJ = (f, dflt) => { const t = readText(f); return t === null ? dflt : JSON.parse(t); };   // META-DASH-ASYNC R1: snapshot-aware (lib/fsnap.mjs)
-export const slopFiles = state => [holdsFile(state), path.join(slopDir(state), 'report.json'), path.join(slopDir(state), 'series.json'), checksFile(state), ratingsFile(state)];
+export const slopFiles = state => [holdsFile(state), path.join(slopDir(state), 'report.json'), path.join(slopDir(state), 'series.json')];
+/** guard-speed S1: the logs the Guard reads (checks, ratings): the dashboard follows them in memory (store.mjs), never reads them whole */
+export const slopLogs = state => [checksFile(state), ratingsFile(state)];
 function writeJ(f, v) { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f + '.tmp', JSON.stringify(v, null, 1)); fs.renameSync(f + '.tmp', f); }
 const holdsFile = state => path.join(slopDir(state), 'holds.json');
 const checksFile = state => path.join(slopDir(state), 'checks.jsonl');
@@ -50,23 +52,24 @@ export const slopChecks = state => (readText(checksFile(state)) || '').split('\n
 // a model rule may be set to BLOCK at 90 % precision over 20 rated findings and drops to TREND under 50 % (over as many): the
 // precision view says so; the change itself is a record the owner or the controller makes (overrides.json), never automatic
 export const RATING = { rated: 20, block: 0.9, trend: 0.5 };
-/** fp -> its last rating { fp, rule, up, by, at } */
-export const slopRatings = state => new Map((readText(ratingsFile(state)) || '').split('\n').filter(Boolean).map(l => JSON.parse(l)).map(r => [r.fp, r]));
+/** rating rows (oldest first) -> fp -> its last rating { fp, rule, up, by, at } */
+export const ratedOf = rows => new Map(rows.map(r => [r.fp, r]));
+export const slopRatings = state => ratedOf((readText(ratingsFile(state)) || '').split('\n').filter(Boolean).map(l => JSON.parse(l)));
 const modelFinding = (state, fp) => slopChecks(state).flatMap(c => c.findings).find(f => f.fp === fp && f.voice) || null;
 /** the second voice's calls today (UTC), from the stored checks: the daily cap (policy.slop.voice_reads_per_day) counts these */
 export function voiceReadsToday(state, now = Date.now()) {
   const day = new Date(now).toISOString().slice(0, 10);
   return slopChecks(state).filter(c => String(c.at || '').slice(0, 10) === day).reduce((n, c) => n + (c.voice_reads || 0), 0);
 }
-/** the unrated model findings of each branch's last check: [{ branch, run, findings }] */
-export function voiceFindings(state) {
-  const rated = slopRatings(state), last = new Map();
-  for (const c of slopChecks(state)) if (c.branch) last.set(c.branch, c);
+/** the unrated model findings of each branch's last check: [{ branch, run, findings }]; checks / rated (ratedOf): the dashboard's kept rows (store.mjs), else read */
+export function voiceFindings(state, { checks = slopChecks(state), rated = slopRatings(state) } = {}) {
+  const last = new Map();
+  for (const c of checks) if (c.branch) last.set(c.branch, c);
   return [...last.values()].map(c => ({ branch: c.branch, run: c.run, findings: c.findings.filter(f => f.voice && !rated.has(f.fp)) })).filter(b => b.findings.length);
 }
 /** per model rule: { rule, title, level, shadow, rated, up, precision (null: none rated), suggest: 'BLOCK' | 'TREND' | null } */
-export function voicePrecision(state, rules) {
-  const all = [...slopRatings(state).values()];
+export function voicePrecision(state, rules, { rated = slopRatings(state) } = {}) {
+  const all = [...rated.values()];
   return rules.map(r => {
     const mine = all.filter(x => x.rule === r.id), up = mine.filter(x => x.up).length, precision = mine.length ? up / mine.length : null;
     const suggest = mine.length < RATING.rated ? null : precision >= RATING.block ? 'BLOCK' : precision < RATING.trend ? 'TREND' : null;

@@ -133,8 +133,9 @@ test('S13: a run\'s transcript is searched once: the second /api/agents answer s
 });
 
 // S13: scope/refusals.jsonl and slop/checks.jsonl were read and parsed whole in every /api/guard and /api/records answer (1.8 MB
-// of checks on a live project); the server keeps what it made of each until the file's size or mtime moves. Counted by the census.
-test('S13: the Guard and Records answers read scope/refusals.jsonl and slop/checks.jsonl once per change, not per answer', async () => {
+// of checks on a live project); S13 read them once per change, guard-speed S1 (RM-b-82) not at all: the server follows them in memory
+// by their appended bytes (lib/slop/store.mjs). Counted by the census, which sees a read whole, not a follow.
+test('S13, guard-speed S1: the Guard and Records answers read neither scope/refusals.jsonl nor slop/checks.jsonl, an append included', async () => {
   const f = await fixture({ dash: { speedEvalMs: 0 } }), S = f.pa.state, ref = path.join(S, 'scope', 'refusals.jsonl'), chk = path.join(S, 'slop', 'checks.jsonl');
   const row = why => JSON.stringify({ at: new Date().toISOString(), run: 'RUN-1', lane: 'seabed', tool: 'Edit', target: 'a.mjs', why }) + '\n';
   const GETS = ['/api/guard?project=kestrel', '/api/records?project=kestrel'];
@@ -148,12 +149,9 @@ test('S13: the Guard and Records answers read scope/refusals.jsonl and slop/chec
     fs.writeFileSync(ref, row('outside Scope (DIR-1)')); fs.writeFileSync(chk, JSON.stringify({ branch: 'norn/seabed', base: 'a', head: 'b', hash: 'h', at: new Date().toISOString(), findings: [] }) + '\n');
     for (let i = 0; i < 3; i++) for (const r of GETS) assert.equal((await f.get(r)).status, 200, r);
     const a = await reads();
-    assert.equal(a['refusals.jsonl'], 1, `6 answers read the refusals once: ${JSON.stringify(a)}`);
-    assert.ok(a['checks.jsonl'] <= 1, `3 Guard answers read the checks at most once: ${JSON.stringify(a)}`);
+    assert.deepEqual(a, { 'refusals.jsonl': 0, 'checks.jsonl': 0 }, '6 answers read neither log');
     fs.appendFileSync(ref, row('outside Scope again (DIR-1)'));
     for (const r of GETS) assert.equal((await f.get(r)).status, 200, r);
-    const b = await reads();
-    assert.equal(b['refusals.jsonl'], 2, `an append is read once more: ${JSON.stringify(b)}`);
-    assert.equal(b['checks.jsonl'], a['checks.jsonl'], 'the unchanged checks log is not read again');
+    assert.deepEqual(await reads(), { 'refusals.jsonl': 0, 'checks.jsonl': 0 }, 'an append is followed, not read whole');
   } finally { await f.done(); }
 });

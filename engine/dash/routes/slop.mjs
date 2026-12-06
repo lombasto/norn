@@ -8,17 +8,18 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { loadState } from '../../lib/records.mjs';
 import { lanesState } from '../../lib/lanestate.mjs';
-import { prime, forget } from '../../lib/fsnap.mjs';
+import { prime, forget, readText } from '../../lib/fsnap.mjs';
 import { pageTargets, targetsFile } from '../../lib/codetargets.mjs';
 import { keepSection } from '../../lib/instructions.mjs';
 import { auditsView, acceptText, auditFiles } from '../../lib/audit.mjs';
-import { keepFindings, writeFindings, fixerRows, curateRow, curateGuard, fixPlan, fixBatch, runsFor, fixCards, verdictText, verdictIds, readRunBrief, FIX_LANE, markDeclines, DECLINE_LANE } from '../../lib/fixer.mjs';
+import { keepFindings, writeFindings, fixerRows, curateRow, curateGuard, fixPlan, fixBatch, runsFor, fixCards, verdictText, verdictIds, readRunBrief, FIX_LANE, markDeclines, fixDeclines, sigsFile, DECLINE_LANE } from '../../lib/fixer.mjs';
 import { testsFiles } from '../../lib/testscli.mjs';
 import { projectHome } from '../../lib/monorepo.mjs';
 import { guardRows, guardView, openRefusals } from '../../lib/guardview.mjs';
 import { crossingsAsync, placeText } from '../../lib/advisory.mjs';
 import { slopHist } from '../../lib/slophist.mjs';
-import { slopHolds, unwaived, slopFiles, meterSeries, waiverCmd, voiceFindings, voicePrecision, hostWrite, slopChecks, slopSeries } from '../../lib/slop/host.mjs';
+import { slopHolds, unwaived, slopFiles, meterSeries, waiverCmd, voiceFindings, voicePrecision, hostWrite, slopLogs, ratedOf, slopSeries } from '../../lib/slop/host.mjs';
+import { logRows, keep } from '../../lib/slop/store.mjs';
 import { activeWaivers } from '../../lib/slop/waivers.mjs';
 import { meterDelta, loadMeter } from '../../lib/slop/meter.mjs';
 import { effectiveRules, explainOf, primeRules, ruleTable } from '../../lib/slop/check.mjs';
@@ -30,8 +31,8 @@ import { guardSummary, guardPart, chipView, fixSheet, fixPick, fixOne, structure
 import { SUB_CAP } from '../subviews.mjs';
 
 export default cx => {
-  // perChange / refusedOf: the core's per-change cache of a log read whole (the Records page reads the refusals too)
-  const { fail, one, st, rec, line, track, runsOf, policyOf, readA, refusedOf, perChange } = cx;
+  // refusedOf: the core's refusals, followed in memory (lib/slop/store.mjs; the Records and Docs pages read them too)
+  const { fail, one, st, rec, line, track, runsOf, policyOf, readA, refusedOf } = cx;
   // META-TEND P6: the Guard overview = a query over the advisory records of every phase + SloppaChoppa's open BLOCK findings (it owns
   // no data; first_seen / new come from the one seen store, advisory.mjs crossings). A part that fails names itself and the rest shows.
   // The instructions part is the Context module's shared scan (pending before its first answer).
@@ -39,6 +40,7 @@ export default cx => {
     const c = cx.use('context').insCache(p);
     return { v: c.v ?? (c.error ? { error: c.error } : null), pending: !c.v && !c.error };
   }
+  let bands = null;   // meter.json's bands: an engine file, read once (it was read sync in every answer)
   // slop-meter S1: the meter as the daily report stored it (series.json: a file read, never a scan) - the score, the band, the change in
   // 7 days; full: + the groups, 30 days of the total and the 10 worst offenders, each with its absolute path (the Docs reader's path: key)
   function meterView(p, { full = true } = {}) {
@@ -47,12 +49,11 @@ export default cx => {
     const head = { day: last.day, score: last.score, band: last.band, delta: meterDelta(s.slice(0, -1), last.day, last.score) };
     if (!full) return head;
     const home = projectHome(p), since = new Date(Date.parse(last.day + 'T00:00:00Z') - 29 * 864e5).toISOString().slice(0, 10);
-    return { ...head, bands: loadMeter().bands, groups: last.groups || {}, trend: s.filter(x => x.day >= since).map(x => ({ day: x.day, score: x.score })),
+    return { ...head, bands: (bands ??= loadMeter().bands), groups: last.groups || {}, trend: s.filter(x => x.day >= since).map(x => ({ day: x.day, score: x.score })),
       top: (last.top || []).map(o => ({ ...o, abs: path.join(home, o.file).replace(/\\/g, '/') })) };
   }
   async function guardOf(p) {
-    const slopLogs = slopFiles(p.state).filter(f => f.endsWith('.jsonl'));   // checks.jsonl, ratings.jsonl: kept per change (perChange), like the refusals
-    await Promise.all([prime({ files: [...testsFiles(p.state), ...slopFiles(p.state).filter(f => !slopLogs.includes(f)), targetsFile(p.state), ...lintersFiles()] }), primeRules(p.project_dir)]);   // META-DASH-ASYNC R1: the parts' files on fs.promises
+    await Promise.all([prime({ files: [...testsFiles(p.state), ...slopFiles(p.state), targetsFile(p.state), ...lintersFiles()] }), primeRules(p.project_dir)]);   // META-DASH-ASYNC R1: the parts' files on fs.promises
     const errors = [], fault = (name, e, dflt) => { errors.push(`${name}: ${String(e.message).slice(0, 200)}`); return dflt; };
     const part = (name, f, dflt) => { try { return f(); } catch (e) { return fault(name, e, dflt); } }, partA = async (name, f, dflt) => { try { return await f(); } catch (e) { return fault(name, e, dflt); } };
     const ig = insForGuard(p), ins = ig.v?.error ? (errors.push(ig.v.error), null) : ig.v, tests = part('tests', () => cx.use('tests').testedView(p.state), null), advice = await cx.use('spend').adviceOf(p).catch(e => { errors.push(`models: ${String(e.message).slice(0, 200)}`); return null; });
@@ -61,9 +62,10 @@ export default cx => {
     // S13: a held branch's open blocks from the one parse of holds.json (host.mjs openBlocks parses it again per branch: 1 MB, 8 branches on solve-shack)
     const holds = !slop ? [] : part('code', () => Object.entries(slopHolds(p.state)).map(([branch, h]) => ({ branch, run: h.run, lane: h.lane, blocks: unwaived(p.state, h.blocks) })), []);
     // RM-43: the second voice's unrated findings (thumbs) and each model rule's precision (the Rules view)
-    const voiceRows = !slop ? [] : await partA('voice', () => perChange('voice ' + p.state, slopLogs, () => voiceFindings(p.state)), []);
+    // guard-speed S1: checks.jsonl and ratings.jsonl are followed in memory (lib/slop/store.mjs): a GET stats them, reads no log whole
+    const voiceRows = !slop ? [] : await partA('voice', () => keep('voice ' + p.state, slopLogs(p.state), (checks, ratings) => voiceFindings(p.state, { checks, rated: ratedOf(ratings) })), []);
     const precision = !slop ? [] : await partA('voice', () => { const rules = effectiveRules({ projectDir: p.project_dir }).filter(r => r.kind === 'model');
-      return perChange('precision ' + p.state, slopLogs, () => voicePrecision(p.state, rules), JSON.stringify(rules.map(r => [r.id, r.title, r.level, !!r.shadow]))); }, []);
+      return keep('precision ' + p.state, slopLogs(p.state).slice(1), ratings => voicePrecision(p.state, rules, { rated: ratedOf(ratings) }), JSON.stringify(rules.map(r => [r.id, r.title, r.level, !!r.shadow]))); }, []);
     // the first Guard scan of a project is its baseline (<state>/advisory/guard-baseline.json, one timestamp): what was open then is
     // not NEW to anyone, on that scan or later - only a crossing after it warns. It is written once the instruction scan has landed.
     const bf = path.join(p.state, 'advisory', 'guard-baseline.json');
@@ -78,7 +80,10 @@ export default cx => {
     const crossed = (await crossingsAsync(p.state, guardRows({ ins, tests, advice, holds, voice: voiceRows, refusals: refused, docs: cx.use('docs').docsList(p) }))).map(r => (told.has(r.id) && told.get(r.id).what ? { ...r, explain: told.get(r.id) } : r));
     if (!Number.isFinite(at) && !ig.pending) { at = Date.now(); try { await fs.promises.mkdir(path.dirname(bf), { recursive: true }); await fs.promises.writeFile(bf, JSON.stringify({ at: new Date(at).toISOString() })); forget(bf); } catch { /* read-only state: no baseline */ } }
     const rows0 = crossed.map(r => (r.new && !(Number.isFinite(at) && Date.parse(r.first_seen) > at) ? { ...r, new: false } : r));   // no baseline yet (the scan is pending): nothing is new
-    const rows = part('declines', () => markDeclines(rows0, st(p).items), rows0);   // a fixer's reasoned decline stands on its finding until the finding or its file changes
+    // a fixer's reasoned decline stands on its finding until the finding or its file changes: each declined row's file read from the snapshot
+    const rows = await partA('declines', async () => { const items = st(p).items, declines = fixDeclines(items);
+      await prime({ files: rows0.filter(r => declines.has(r.id)).flatMap(r => r.places?.find(x => x.file)?.file ?? []) });
+      return markDeclines(rows0, items, { declines, readFile: readText }); }, rows0);
     const v = guardView(rows, { rules: ins?.rules?.counts ?? null, slop }), sent = fixSent(p, v.rows || []);
     // ui-spend-slop: the closed findings per type (lib/slophist.mjs), stepped only on a whole view - a pending scan or a failed part would close ids it merely lacks
     const hist = await slopHist(p.state, rows, { types: v.types.map(t => t.type), step: !ig.pending && !errors.length }).catch(() => null);
@@ -115,11 +120,11 @@ export default cx => {
   }
   // slop-rules-ui S1 (RM-39): the rule table, only for the Rules part - every rule of the project with its levels, its patch, its 30 days of
   // findings and waivers, a model rule's thumbs (the precision guardOf read). The same reads as `norn slop rules` (lib/slop/cli.mjs), so
-  // both print the same rows; checks.jsonl is read once per change of the slop logs (perChange), as the voice rows are
+  // both print the same rows; checks.jsonl is followed in memory (lib/slop/store.mjs), as the voice rows' logs are
   // S3: rulefiles = the store as the page shows it (lib/slop/rulestore.mjs storeView): the hand-edit notices, each rule's history; the
   // table rows stay the CLI's
   async function ruleRows(p, precision) {
-    const checks = await perChange('checks ' + p.state, slopFiles(p.state).filter(f => f.endsWith('.jsonl')), () => slopChecks(p.state));
+    const [checks] = await logRows(slopLogs(p.state).slice(0, 1));
     await primeStore(p.state, p.project_dir);
     return { table: ruleTable({ projectDir: p.project_dir, checks, waivers: activeWaivers(p.state), precision }), rulefiles: storeView({ projectDir: p.project_dir, state: p.state, items: st(p).items }) };
   }
@@ -239,7 +244,8 @@ export default cx => {
         try { return { ok: true, ...hostWrite(p.state, { type: 'rating', fp: data.fp, up: data.up, by: 'dashboard' }) }; } catch (e) { throw fail(400, e.message); }
       },
     },
-    prime: (p, folded) => folded.then(x => prime({ files: auditFiles(p, x.items) })),   // the core's GET snapshot (primeFor) asks it: the audit stamp, each audit run's notes
+    // the core's GET snapshot (primeFor) asks it: the audit stamp, each audit run's notes, each fixer run's brief, sigs and notes (fixSent's cards, the declines)
+    prime: (p, folded) => folded.then(x => prime({ files: [...auditFiles(p, x.items), ...Object.values(x.items).filter(i => i.kind === 'run' && i.data?.lane === FIX_LANE && i.data.brief).flatMap(r => [r.data.brief, sigsFile(r.data.brief), ...(r.data.notes ? [r.data.notes] : [])])] })),
     share: { meterView },   // the strip's meter (shell.mjs)
   };
 };
