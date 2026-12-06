@@ -1,5 +1,5 @@
 // META-SLOP-A (REVIEW-FABLE 2.5 "he returns data, Norn writes"): the ONE writer of SloppaChoppa. The checks, the line counts and
-// the sweep return result objects; hostWrite turns them into Norn's files under <state>/slop/:
+// the sweep return result objects; hostWrite turns them into Norn's files under <state>/slop/ (hostRate the owner's thumbs):
 //   holds.json   { [branch]: { lane, run, base, head, at, blocks, resumed? } } - a branch with BLOCK findings; the merge waits on it
 //   series.json  { days: { YYYY-MM-DD: { loc, sweep, meter?, structure? } } } - the daily points (trends); a day no daily ran is filled from git
 //                ({ loc, structure?, filled: true }); structure (RM-42 S2): the functions over each cap, the summed excess, the files over the file cap
@@ -110,7 +110,6 @@ function writeLandings(state, points, rebuild) {
  *         it, a day with no structure gets its structure), main (the sha the landed-unchecked list ran to) } -> the report files
  *  landings { points, rebuild? } -> one line per point whose sha is not stored yet in landings.jsonl -> { added }; rebuild: the file is
  *         these points (RM-42 S2: the stored points measured again from git, each with its moves)
- *  rating { fp, up (true: the finding is right), by } -> one line in ratings.jsonl; only a stored model finding is rated -> { rating }
  *  outcome { branch, lane?, run?, head (the unfixed head), fix? (the autofix commit), action, findings } -> one line per finding in
  *         outcomes.jsonl; a class this switches off is said ONCE on the digest's slop line (report.json; the next daily replaces it) -> { off }
  */
@@ -141,15 +140,6 @@ export function hostWrite(state, payload) {
     return { file: path.join(dir, 'REPORT.md') };
   }
   if (payload.type === 'landings') return writeLandings(state, payload.points, !!payload.rebuild);
-  if (payload.type === 'rating') {
-    if (typeof payload.up !== 'boolean') throw new Error('hostWrite rating: up is true or false');
-    const f = modelFinding(state, payload.fp);
-    if (!f) throw new Error(`hostWrite rating: no model finding ${payload.fp} in the stored checks`);
-    const rating = { fp: f.fp, rule: f.rule, up: payload.up, by: payload.by || null, at: new Date().toISOString() };
-    fs.mkdirSync(slopDir(state), { recursive: true });
-    fs.appendFileSync(ratingsFile(state), JSON.stringify(rating) + '\n');
-    return { rating };
-  }
   if (payload.type === 'outcome') {
     const was = fixOff(state), at = new Date().toISOString();
     fs.mkdirSync(slopDir(state), { recursive: true });
@@ -163,6 +153,17 @@ export function hostWrite(state, payload) {
     return { off };
   }
   throw new Error(`hostWrite: unknown payload type ${payload.type}`);
+}
+/** RM-43: a thumb on a model finding { fp, up (true: the finding is right), by } -> one line in ratings.jsonl (the last one counts); only a stored
+ *  model finding is rated -> { rating }. On fs.promises (dash-speed S8b3): the dashboard's thumb is its caller, and a sync append blocks its loop */
+export async function hostRate(state, { fp, up, by }) {
+  if (typeof up !== 'boolean') throw new Error('hostRate: up is true or false');
+  const f = modelFinding(state, fp);
+  if (!f) throw new Error(`hostRate: no model finding ${fp} in the stored checks`);
+  const rating = { fp: f.fp, rule: f.rule, up, by: by || null, at: new Date().toISOString() };
+  await fs.promises.mkdir(slopDir(state), { recursive: true });
+  await fs.promises.appendFile(ratingsFile(state), JSON.stringify(rating) + '\n');
+  return { rating };
 }
 
 /** one line per finding for a worker / a resume prompt; the path in backticks (it is code: the dashboard's prose shows it as a path) */

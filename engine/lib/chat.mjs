@@ -14,7 +14,7 @@
 // Harness-agnostic: the executor's adapter supplies chatCommand + chatEvents (caps.chat); nothing here knows a CLI's flags.
 import fs from 'node:fs';
 import path from 'node:path';
-import { readText, forget, addMarker, markOf } from './fsnap.mjs';
+import { snap, readText, forget, addMarker, markOf } from './fsnap.mjs';
 import { spawn, execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
@@ -60,14 +60,49 @@ function enqueue(state, i, row) {
   return w;
 }
 
+// home-speed S2: the thread's lines kept per file, read on from the end of the last whole line seen (the file is append-only), so a
+// long thread costs no whole read and parse per Home answer. A shorter file or another file at the path (its inode) starts over. rows:
+// the raw lines; items: each parsed once (null: torn), shared by every reader, so frozen
+const kept = new Map();   // resolved thread file -> { size (bytes taken), ino, rows, items }
+const parsed = r => { try { return JSON.parse(r); } catch { return null; /* a torn line (a write cut short): readThread skips it, the count keeps it */ } };
+function keptFor(f, st) { let k = kept.get(f); if (!k || !st || st.size < k.size || st.ino !== k.ino) kept.set(f, k = { size: 0, ino: st?.ino ?? null, rows: [], items: [] }); return k; }
+/** the bytes read from `at`, taken up to their last newline (a torn tail waits for the next read), only if no other read took them first */
+function took(k, at, buf) {
+  const end = buf.lastIndexOf(10) + 1; if (k.size !== at || !end) return;
+  let t = buf.toString('utf8', 0, end); if (!at) t = t.replace(/^\uFEFF/, '');
+  for (const r of t.split('\n')) if (r) { const v = parsed(r); k.rows.push(r); k.items.push(v && Object.freeze(v)); }
+  k.size = at + end;
+}
+async function keptA(f) {
+  const st = await fs.promises.stat(f).catch(() => null), k = keptFor(f, st);
+  if (st?.size > k.size) { const at = k.size, h = await fs.promises.open(f, 'r'); try { const b = Buffer.alloc(st.size - at), { bytesRead } = await h.read(b, 0, b.length, at); took(k, at, b.subarray(0, bytesRead)); } finally { await h.close(); } }
+  return k;
+}
+function keptS(f) {
+  let st = null; try { st = fs.statSync(f); } catch { /* no thread yet */ }
+  const k = keptFor(f, st);
+  if (st?.size > k.size) { const at = k.size, h = fs.openSync(f, 'r'); try { const b = Buffer.alloc(st.size - at); took(k, at, b.subarray(0, fs.readSync(h, b, 0, b.length, at))); } finally { fs.closeSync(h); } }
+  return k;
+}
+const primed = new WeakMap();   // request snapshot -> Map(thread file -> { k, n: its lines at the read })
+/** A GET's read of the thread (META-DASH-ASYNC R1): its new bytes on fs.promises, kept in the request snapshot; readThread is a lookup
+ *  after it. The mark is taken first (fsnap's rule), so a line queued from then on is merged by readThread */
+export async function readThreadA(state) {
+  const f = path.resolve(threadFile(state)), s = snap.getStore();
+  if (s?.marks && !s.marks.has(f)) s.marks.set(f, queueOf(f).done);
+  const k = await keptA(f);
+  if (s) (primed.get(s) ?? primed.set(s, new Map()).get(s)).set(f, { k, n: k.rows.length });
+}
 /** The thread lines from line `from` on: { count, items }. A torn last line (a write in flight) is skipped. */
 export function readThread(state, from = 0) {
-  const f = threadFile(state), mark = markOf(f) ?? queueOf(f).done;   // taken before the read (a snapshot's: before its read began)
-  const raw = readText(f) ?? '';   // META-DASH-ASYNC R1: snapshot-aware (lib/fsnap.mjs)
-  const rows = raw.split('\n').filter(Boolean), items = [];
-  for (let n = mark.next; n; n = n.next) if (!n.failed && n.i >= rows.length) rows.push(n.row);   // landed after the read began, or queued
-  for (const r of rows.slice(Math.max(0, from))) { try { items.push(JSON.parse(r)); } catch { /* torn */ } }
-  return { count: rows.length, items };
+  const f = path.resolve(threadFile(state)), mark = markOf(f) ?? queueOf(f).done;   // taken before the read (a snapshot's: before its read began)
+  const s = snap.getStore(), pr = s ? primed.get(s)?.get(f) : null;
+  let rows, items;
+  // in a request that did not readThreadA: the snapshot's whole read (lib/fsnap.mjs); else the kept lines (a sync tail read outside one)
+  if (s && !pr) { rows = (readText(f) ?? '').split('\n').filter(Boolean); items = rows.map(parsed); }
+  else { const k = pr?.k ?? keptS(f), n = pr?.n ?? k.rows.length; rows = k.rows.slice(0, n); items = k.items.slice(0, n); }
+  for (let q = mark.next; q; q = q.next) if (!q.failed && q.i >= rows.length) { rows.push(q.row); items.push(parsed(q.row)); }   // landed after the read began, or queued
+  return { count: rows.length, items: items.slice(Math.max(0, from)).filter(x => x !== null) };
 }
 
 /** The current segment of a thread and whether its vendor session exists yet (it said init, or the vendor made it). */
