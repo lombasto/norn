@@ -26,7 +26,9 @@ const ROWS = [lane('ask', 'needs', { ask: 'Q-7', st: { state: 'waits-you' } }), 
   lane('halt', 'stopped', { line: 'Stopped: red test - you move it next', st: { state: 'stopped' } }), lane('wait', 'waiting', { run_state: 'queued', line: 'Queued: RUN-4 (stage S1), waits for RUN-3 - Norn resumes it by itself', said: [{ key: 'before', tone: 'muted', words: 'RUN-3 (S0): done, landed as PR #8' }], st: { state: 'held' } }),
   lane('ship', 'land', { said: [dlvFact('pr', 12, 'blue', 'PR #12 open, waits for its checks')], st: { state: 'landing' } }), lane('far', 'away', { id: 'L:a/far', home: 'a', run: null, run_state: null, line: 'At home a: no run of it known here', st: { state: 'away' } }), lane('rest', 'parked', { state: 'parked', st: { state: 'parked' } }),
   lane('fresh', 'today', { st: { acts: ['archive'] } }), lane('dusty', 'old'), lane('gone', 'archived', { state: 'archived', st: { state: 'archived' } })];
-const page = (show = ALL) => renderTab('lanes', { lanes: ROWS }, { project: 'k', now: Date.now(), laneShow: show });
+// lanes-planned S3: one Planned row (GET /api/lanes planned), so every group of LANE_SHOW has one
+const PLANNED = [{ item: 'RM-9', title: 'planned work', parent: null, horizon: 'now', rev: 1, status: 'planned', stage: 'S1', left: 1, lanes: [], reason: 'no lane yet', startable: true, place: 1, next: true, project: 'k' }];
+const page = (show = ALL) => renderTab('lanes', { lanes: ROWS, planned: PLANNED }, { project: 'k', now: Date.now(), laneShow: show });
 
 // lane-live-work C1, as S2b prints it: the track is the delivery fact of the state's own run. A lane whose newer run is queued has no
 // delivery fact - the stage before is its `before` line - so its track is empty: no pip, no word, no "last delivery" of an older stage
@@ -47,8 +49,8 @@ test('every group from rows: its heading and count in page order; Old and Archiv
   const heads = [...h.matchAll(/<h2 class="lgh" id="lg-(\w+)">([^<]+) <b>(\d+)<\/b>/g)].map(m => `${m[1]}:${m[2]}:${m[3]}`);
   assert.deepEqual(heads, LANE_SHOW.map(([k, w]) => `${k}:${w}:1`), 'one panel per group, in LANE_SHOW order');
   for (const k of ['old', 'archived']) assert.match(h, new RegExp(`<button class="lnk" data-act="lane-show" data-show="${k}" aria-pressed="true">[^<]+ <b>1</b>`), k);
-  for (const k of ['needs', 'running', 'stopped', 'waiting', 'land', 'away', 'parked', 'today']) assert.match(h, new RegExp(`<button class="hf" data-act="lane-show" data-show="${k}"`), k);
-  assert.deepEqual(LANE_SHOW_DEFAULT, ['needs', 'running', 'stopped', 'waiting', 'land'], 'At another home, Parked, Done today, Old and Archived are off by default');
+  for (const k of ['needs', 'running', 'stopped', 'waiting', 'planned', 'land', 'away', 'parked', 'today']) assert.match(h, new RegExp(`<button class="hf" data-act="lane-show" data-show="${k}"`), k);
+  assert.deepEqual(LANE_SHOW_DEFAULT, ['needs', 'running', 'stopped', 'waiting', 'planned', 'land'], 'At another home, Parked, Done today, Old and Archived are off by default; Planned is on (lanes-planned S3)');
   const d = page(LANE_SHOW_DEFAULT);
   for (const k of ['far', 'rest', 'fresh', 'dusty', 'gone']) assert.ok(!d.includes(`id="lane-${k}"`), `${k} is folded away by default`);
   assert.match(d, /data-show="parked" aria-pressed="false">Parked <b>1<\/b>/, 'a folded group still shows its count');
@@ -276,6 +278,28 @@ test('lanes-planned S2 the browser: the item chip jumps in a new history entry, 
     await pg.go(`${f.url}/?project=kestrel&tab=lanes&lane=${long}`);
     assert.ok(await pg.until(`document.body.dataset.ready === 'lanes' && !!${chip(long)}`, 90000), 'the long-named row with its chip');
     assert.equal(await pg.ev('document.documentElement.scrollWidth'), 390, 'no sideways scroll');
+  } finally { await pg.close(); await f.done(); }
+});
+
+// lanes-planned S3 (red rows of PLAN sec 6 S3): the Planned group in the browser - a 200-character title stays inside 390 px, the Planned chip
+// turns the group off and on and is kept in &show=, and the filter box finds a planned row by its title
+test('lanes-planned S3 the browser: a planned row with a 200-character title, no sideways scroll at 390 px; the Planned chip in &show=; the filter box finds the row', { skip: skipWhy, timeout: 300000 }, async () => {
+  const f = await fixture(), S = f.pa.state, title = 'planned work whose title is long '.repeat(7).slice(0, 200);
+  const th = record(S, { kind: 'item', ev: 'create', by: 'controller', data: { title: 'Phone', kind: 'theme' } }).id;
+  const it = record(S, { kind: 'item', ev: 'create', by: 'controller', data: { title, kind: 'item', parent: th, horizon: 'now', stages: ['S1 the rows'] } }).id;
+  const pg = await openPage([390, 844]), rowJs = `document.getElementById('plan-kestrel.${it}')`;
+  try {
+    await pg.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });   // a headless window is never 390 px wide by itself (CI: 492)
+    await f.get('/api/roadmap?project=kestrel');   // the tree with the item
+    await pg.go(`${f.url}/?project=kestrel&tab=lanes`);
+    assert.ok(await pg.until(`document.body.dataset.ready === 'lanes' && !!${rowJs}`, 90000), 'the planned row is drawn');
+    assert.equal(await pg.ev('document.documentElement.scrollWidth'), 390, 'no sideways scroll with a 200-character title');
+    await pg.ev(`document.querySelector('[data-act=lane-show][data-show=planned]').click()`);
+    assert.ok(await pg.until(`!${rowJs} && !new URLSearchParams(location.search).get('show').split(',').includes('planned')`, 30000), 'the chip off: no Planned row, planned left out of &show=');
+    await pg.ev(`document.querySelector('[data-act=lane-show][data-show=planned]').click()`);
+    assert.ok(await pg.until(`!!${rowJs} && new URLSearchParams(location.search).get('show').split(',').includes('planned')`, 30000), 'on again: the row and &show= planned');
+    await pg.ev(`(b => { b.value = 'whose title is long'; b.dispatchEvent(new Event('input', { bubbles: true })); })(document.querySelector('[data-filter=lanes]'))`);
+    assert.ok(await pg.until(`${rowJs}.style.display === '' && document.getElementById('lane-seabed')?.style.display === 'none'`, 30000), 'the filter box: the planned row by its title, a lane without it hidden');
   } finally { await pg.close(); await f.done(); }
 });
 

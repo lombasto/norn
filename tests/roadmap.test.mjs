@@ -480,6 +480,30 @@ test('norn road audit prints D1-D5 and exits 1 while the Unplaced list is not em
   assert.equal(JSON.parse(o.out).counts.unplaced, 0);
 });
 
+// lanes-planned S5 (notes/lanes-planned/PLAN.md 5.3 and section 6 S5): the one start order, plannedRows, read on the command line
+test('norn road next: the planned rows in order, one line each, the first startable marked; --json = plannedRows; no roadmap: one line, exit 0', () => {
+  const s = seedState();
+  rec(s, 'create', { title: 'Now work', kind: 'item', parent: 'RM-1', horizon: 'now', stages: ['S1 build it', 'S2 wire it'] });
+  rec(s, 'create', { title: 'On alpha', kind: 'item', parent: 'RM-4', links: ['lane:alpha'] });   // alpha runs RUN-1: a running item, no row
+  rec(s, 'create', { title: 'Plain item', kind: 'item', parent: 'RM-4' });
+  let o = meta(['road', 'next', '--state', s]);
+  assert.equal(o.code, 0, o.err);
+  assert.deepEqual(o.out.split('\n'), [
+    '> 1  now    RM-5  S1 (2 left)  no lane yet  Now work',
+    '  2  none   RM-7  -            no lane yet  Plain item',
+    '  3  later  RM-3  -            no lane yet  Later idea'], 'RM-2 and RM-6 run: no row; horizon now, none, later; the first startable marked');
+  o = meta(['road', 'next', '--json', '--state', s]);
+  const rows = JSON.parse(o.out);
+  assert.deepEqual(rows.map(r => [r.place, r.item, r.horizon, r.stage, r.left, r.next, r.reason]), [[1, 'RM-5', 'now', 'S1', 2, true, 'no lane yet'],
+    [2, 'RM-7', null, null, 0, false, 'no lane yet'], [3, 'RM-3', 'later', null, 0, false, 'no lane yet']]);
+  assert.deepEqual([rows[0].title, rows[0].parent, rows[0].lanes, rows[0].startable], ['Now work', 'RM-1', [], true]);
+  assert.equal(meta(['road', 'next', 'RM-5', '--state', s]).code, 2, 'next takes no id');
+  const e = mkTmp('meta-rm-none-');
+  o = meta(['road', 'next', '--state', e]);
+  assert.deepEqual([o.code, o.out, o.err], [0, 'no roadmap: nothing planned (norn road add starts one)', '']);
+  assert.deepEqual(JSON.parse(meta(['road', 'next', '--json', '--state', e]).out), []);
+});
+
 // ---------- META-ROADMAP S4 (SPEC sec. 5): import a hand-kept catalogue, review the plan, apply, the view takes the old path ----------
 test('norn road import --legacy: a dry-run plan (nothing written), the review summary; apply as migration; the view replaces the frozen file', () => {
   const s = seedState(), root = path.join(s, '..', 'repo');
