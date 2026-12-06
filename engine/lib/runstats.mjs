@@ -27,7 +27,7 @@ const key = (project, id) => `${project ?? ''}|${id}`;
 /**
  * The rows. src: { runs (folded run items, each with .project), refusals ([{ run, project, watch? }]), questions (folded question
  * items with .project), merged ([{ project, run }]: the runs whose deliverable merged) }; since: ms (runs started before it are left out)
- * -> [{ id, project, lane, stage, dwarf, role, config, model, effort, class, brief_stats, attempt, outcome, landed, tokens, usd, diff,
+ * -> [{ id, project, lane, stage, dwarf (its name), dwarf_id, at (the start), role, config, model, effort, class, brief_stats, attempt, outcome, landed, tokens, usd, diff,
  *    slop, refusals, reds, redo_of, redo_by, questions, minutes, ctx_peak }] (null = not recorded)
  */
 export function runRows({ runs, refusals = [], questions = [], merged = [] }, { since = 0 } = {}) {
@@ -42,7 +42,7 @@ export function runRows({ runs, refusals = [], questions = [], merged = [] }, { 
   for (const r of runs) if (r.data?.redo_of) { const k = key(r.project, r.data.redo_of); redoBy.set(k, [...(redoBy.get(k) || []), r.id]); }
   return runs.filter(r => r.kind === 'run' && ENDED.includes(r.state) && takesDwarf(r.data) && !(Date.parse(r.created) < since)).map(r => {
     const d = r.data, e = r.end || {}, k = key(r.project, r.id), s2 = !!d.brief_stats;
-    return { id: r.id, project: r.project ?? null, lane: d.lane ?? null, stage: d.stage ?? null, dwarf: d.dwarf_name ?? d.dwarf ?? null, role: ctxRole(d),
+    return { id: r.id, project: r.project ?? null, lane: d.lane ?? null, stage: d.stage ?? null, dwarf: d.dwarf_name ?? d.dwarf ?? null, dwarf_id: d.dwarf ?? null, at: r.created ?? null, role: ctxRole(d),
       config: configOf(d), model: d.model ?? null, effort: d.effort ?? null, class: d.class ?? null, brief_stats: d.brief_stats ?? null,
       attempt: d.resume_of || d.resumes ? 'resume' : 'first', outcome: r.state === 'exited' ? e.outcome ?? null : r.state, landed: !!r.landed || landed.has(k),
       tokens: tokensOf(e), usd: typeof e.cost_usd === 'number' ? e.cost_usd : null, diff: e.diff ?? null, slop: e.slop ?? null,
@@ -136,7 +136,8 @@ const rowLine = r => [r.id, r.project ?? '-', `${r.lane ?? '-'}${r.stage ? '/' +
   `diff ${r.diff ? `${r.diff.files}f +${r.diff.added}/-${r.diff.removed}` : '?'}`, `slop ${r.slop ? `${r.slop.block}/${r.slop.warn}/${r.slop.info}` : '?'}`,
   `refused ${q(r.refusals)}`, `reds ${q(r.reds)}`, `redo_by ${r.redo_by.join(',') || '-'}`, `q ${q(r.questions)}`, `${q(r.minutes)}m`,
   `ctx ${kTok(r.ctx_peak)}`, briefWords(r.brief_stats)].join('  ');
-const cell = x => (!x.runs ? 'not recorded' : x.index === null ? 'no crew runs' : x.too_few ? `too few (${Math.round(x.too_few[0])} of ${x.too_few[1]})` : `${Math.round(x.index)} (${x.range.map(Math.round).join('-')})${x.verdict === 'level' ? '' : ' ' + x.verdict}`);
+/** one + stat in words (the CLI's cell, the Dwarves page's): not recorded, no crew runs, too few (n of 10), else index (range) and a verdict */
+export const statWords = x => (!x.runs ? 'not recorded' : x.index === null ? 'no crew runs' : x.too_few ? `too few (${Math.round(x.too_few[0])} of ${x.too_few[1]})` : `${Math.round(x.index)} (${x.range.map(Math.round).join('-')})${x.verdict === 'level' ? '' : ' ' + x.verdict}`);
 /** the text of runStats */
 export function formatRunStats(v) {
   const n = v.rows.length, lack = Object.entries(v.missing).filter(([, k]) => k).map(([f, k]) => `${f} ${k}`);
@@ -144,6 +145,6 @@ export function formatRunStats(v) {
     `not recorded (of ${n} runs; each stat leaves these runs out): ${lack.join(', ') || 'none'}`, '',
     `by ${v.by}:`,
     ...v.groups.flatMap(g => [`${g.group}: ${g.G} run(s), AVG ${g.avg === null ? '-' : g.avg.toFixed(3).replace(/^0/, '')}, RW ${g.rw}, Q ${g.q}, crash ${g.crash}, stopped ${g.stopped}, lost ${g.lost}`,
-      '  ' + STATS.map(s => `${s.label} ${cell(g.stats[s.key])}`).join('   ')]),
+      '  ' + STATS.map(s => `${s.label} ${statWords(g.stats[s.key])}`).join('   ')]),
     '', `Each + number compares the group with what the crew does on runs like its own: same role and model / effort, class, brief size, files in scope, first run or a resume (with under ${RS.min} such runs the last of these keys goes). 100 is the crew; above 100 is better. A number shows from ${RS.runs} runs (per-line ERR+: ${RS.lines.toLocaleString('en')} changed lines; RED+: ${RS.runs} landings); the range in brackets is how sure it is, and "better" / "worse" shows only when it leaves out 100.`].join('\n');
 }
