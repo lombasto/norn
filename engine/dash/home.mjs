@@ -7,7 +7,7 @@
 // and done cards (Undo -> POST /api/chat/undo) come from the chat profile's outbox lines; a card without a verb keeps its button disabled.
 import { dodChips, hoChip } from './widgets.mjs';   // META-DOD 1: a run's Ready / Done chips; the live hand-off chip
 import { dwarfName, runWho, fmtTime } from './cells.mjs';   // DWARVES 3.3: who ran a run
-import { NID } from '../lib/nid.mjs';   // a home's ids (DEC-b-5) link too; the browser gets it at /lib/nid.mjs (server.mjs)
+import { renderProse } from './prose.mjs';   // readable-text S5: the one renderer of a text (the Inbox's), no linker of its own
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fin = v => typeof v === 'number' && Number.isFinite(v);
 const ago = (iso, now) => { const t = Date.parse(iso ?? ''); if (!Number.isFinite(t)) return ''; const m = Math.max(0, (now - t) / 60000);
@@ -141,11 +141,11 @@ export function homeEvents({ thread = [], runs = [], items = null, ledger = [], 
 // ---------- the thread component ----------
 const shots = (imgs, project) => (imgs || []).length ? `<div class="shots">${imgs.map(p => { const u = fileUrl(project, p);
   return `<figure class="shot"><a href="${esc(u)}" target="_blank" rel="noopener" title="Open full size"><img src="${esc(u)}" alt="${esc(base(p))}" loading="lazy"></a><figcaption class="mono">${esc(base(p))}</figcaption></figure>`; }).join('')}</div>` : '';
-const rid = id => `<a href="#" class="id" data-rid="${esc(id)}">${esc(id)}</a>`;
-// ids in a text become record links (RUN-n, Q-n, DEC-n, DIR-n); `code` spans stay code. Input is escaped first.
-const RIDS = new RegExp(`\\b(${NID('(?:RUN|Q|DEC|DIR)')})\\b`, 'g');
-const inline = t => esc(t).split(/(`[^`\n]+`)/).map(s => s.startsWith('`') && s.endsWith('`') && s.length > 2 ? `<code>${s.slice(1, -1)}</code>`
-  : s.replace(RIDS, (m, id) => rid(id))).join('');
+const rid = id => `<a href="#" class="id" data-rid="${esc(id)}">${esc(id)}</a>`;   // a chip beside a text, not in it (S6 gives prose.mjs the one idChip)
+// readable-text S5: every text of the thread goes through prose.mjs with the page's keys of its project (ctx.prose, GET /api/prose), so
+// the Inbox's question body reads the same here: a message or a body as a block (lists, tables, code), a line inside a card inline
+const pcx = (ctx, p = ctx.project) => ({ ...(ctx.prose?.[p] || {}), project: p, sanitize: ctx.sanitize });
+const block = (t, ctx) => renderProse(t, pcx(ctx)), line = (t, ctx) => renderProse(t, { ...pcx(ctx), inline: true });
 const tag = (cls, word) => `<span class="tag tag-${cls}">${esc(word)}</span>`;
 const SHORT = m => String(m ?? '').replace(/^claude-/, '').replace(/-\d.*$/, '');
 const OUT = { done: ['ok', 'DONE'], stopped: ['bad', 'STOPPED'], handoff: ['run', 'HANDOFF'], killed: ['bad', 'KILLED'], lost: ['bad', 'LOST'] };
@@ -188,43 +188,43 @@ export const newerLine = hold => `This page is older than the running dashboard 
 export const reloadBtn = '<button class="ghost" data-act="reload-keep">Reload (your text is kept)</button>';   // beside a send refused for good
 function card(e, ctx) {
   const at = fmtTime(e.ts);
-  if (e.kind === 'you') return `<div class="who">you · ${at}</div><div class="bubble txt">${inline(e.text)}</div>`;
-  if (e.kind === 'controller') return `<div class="who">controller · ${at}</div><div class="msg txt">${inline(e.text)}</div>${shots(e.images, ctx.project)}`;
-  if (e.kind === 'norn') return `<div class="who">norn · ${at}</div><div class="msg txt pre">${inline(e.text)}</div>`;
+  if (e.kind === 'you') return `<div class="who">you · ${at}</div><div class="bubble txt">${block(e.text, ctx)}</div>`;
+  if (e.kind === 'controller') return `<div class="who">controller · ${at}</div><div class="msg txt">${block(e.text, ctx)}</div>${shots(e.images, ctx.project)}`;
+  if (e.kind === 'norn') return `<div class="who">norn · ${at}</div><div class="msg txt pre">${line(e.text, ctx)}</div>`;
   if (e.kind === 'tools') return e.names.map(n => `<code>${esc(n)}</code>`).join(' ');
   if (e.kind === 'segment') return `<span class="line">${e.n > 1 ? `new session · segment ${esc(e.n)}${e.why ? ` (${esc(e.why)})` : ''}` : 'the conversation starts'} · ${at}</span>`;
   if (e.kind === 'handoff') { const pl = (n, one, many) => `${n} ${n === 1 ? one : many}`;
     const carried = [pl(e.threads, 'open thread', 'open threads'), ...(e.holds ? [pl(e.holds, 'hold', 'holds')] : []), ...(e.cards ? [`${pl(e.cards, 'card', 'cards')} waiting`] : [])].join(', ');
     return `<span class="line">new session${e.forced ? ` (forced at ${kTok(e.ctx_from)})` : ''} · carried over ${carried} · context ${kTok(e.ctx_from)} → ${fin(e.ctx_to) ? kTok(e.ctx_to) : '…'}${e.file ? ` · <a href="${esc(fileUrl(ctx.project, e.file))}" target="_blank" rel="noopener" title="the hand-off file">hand-off ${esc(e.n)}</a>` : ''} · ${at}</span>`; }
   if (e.kind === 'stop') return `<span class="line">chat ${e.why === 'idle' ? 'idle - stopped; the next message resumes it' : `stopped (${esc(e.why ?? '?')}${fin(e.code) ? ` ${e.code}` : ''})`} · ${at}</span>`;
-  if (e.kind === 'checkin') return `<details class="ck"${ctx.open?.has?.(e.key) ? ' open' : ''}><summary class="line">check-in${e.ckrun ? ` ${rid(e.ckrun)}` : ''} · ${at} · ${e.line ? inline(e.line) : 'no run record'}</summary>`
-    + `<div class="ck-full">${[inline(e.headline), ...(e.subs || []).map(s => `${s.label ? `<b>${esc(s.label)}</b> ` : ''}${inline(s.text)}`)].map(t => `<div class="txt">${t}</div>`).join('')}${shots(e.images, ctx.project)}</div></details>`;
+  if (e.kind === 'checkin') return `<details class="ck"${ctx.open?.has?.(e.key) ? ' open' : ''}><summary class="line">check-in${e.ckrun ? ` ${rid(e.ckrun)}` : ''} · ${at} · ${e.line ? line(e.line, ctx) : 'no run record'}</summary>`
+    + `<div class="ck-full">${[line(e.headline, ctx), ...(e.subs || []).map(s => `${s.label ? `<b>${esc(s.label)}</b> ` : ''}${line(s.text, ctx)}`)].map(t => `<div class="txt">${t}</div>`).join('')}${shots(e.images, ctx.project)}</div></details>`;
   const who = `${e.stage === 'MERGE' || e.cat === 'merge' ? tag('merge', 'MERGE') : ''}${rid(e.run)}${dwarfName(e.dwarf)}${e.lane ? ` <b>${esc(e.lane)}</b>` : ''}${e.stage && e.stage !== 'MERGE' ? ` · ${esc(e.stage)}` : ''}`;
   if (e.kind === 'run-start') return `<div class="head">${tag('run', 'STARTED')}${who}<span class="spacer"></span><span class="mute small">${at}</span></div>
     <div class="txt small mute">${[e.executor, SHORT(e.model), e.effort].filter(Boolean).map(esc).join(' · ') || '-'}</div>`;
   if (e.kind === 'run-end') { const [c, w] = OUT[e.outcome] ?? ['idle', String(e.outcome ?? 'ended').toUpperCase()];
-    return `<div class="head">${tag(c, w)}${who}<span class="spacer"></span><span class="mute small">${at}</span></div>${e.why ? `<div class="txt">${inline(e.why)}</div>` : ''}${e.dod_ready || e.dod ? `<div class="txt">${dodChips(e.dod_ready, e.dod, { evidence: true })}</div>` : ''}${shots(e.images, ctx.project)}`; }
+    return `<div class="head">${tag(c, w)}${who}<span class="spacer"></span><span class="mute small">${at}</span></div>${e.why ? `<div class="txt">${line(e.why, ctx)}</div>` : ''}${e.dod_ready || e.dod ? `<div class="txt">${dodChips(e.dod_ready, e.dod, { evidence: true })}</div>` : ''}${shots(e.images, ctx.project)}`; }
   // inbox-thread S7: a question closed with a reply the owner has not read (the Inbox keeps it, resolved): the reply and Got it, no answer buttons
-  if (e.kind === 'question' && e.resolved) return `<div class="head">${tag('ok', 'RESOLVED')}${rid(e.id)} <b class="ttl">${esc(e.title)}</b><span class="spacer"></span><span class="mute small">${esc(e.lane ?? '')} · ${at}</span></div>
-    <div class="txt"><span class="mute">${esc(e.closing.who === 'checkin' ? 'controller (check-in)' : e.closing.who)}:</span> ${inline(e.closing.text)}</div>
+  if (e.kind === 'question' && e.resolved) return `<div class="head">${tag('ok', 'RESOLVED')}${rid(e.id)} <b class="ttl">${line(e.title, ctx)}</b><span class="spacer"></span><span class="mute small">${esc(e.lane ?? '')} · ${at}</span></div>
+    <div class="txt"><span class="mute">${esc(e.closing.who === 'checkin' ? 'controller (check-in)' : e.closing.who)}:</span> ${line(e.closing.text, ctx)}</div>
     <div class="acts"><button class="primary" data-act="got-it" data-project="${esc(e.project ?? ctx.project)}" data-id="${esc(e.id)}" data-seen="${esc(e.closing.seq)}">Got it</button><button class="ghost" data-tab="inbox">open</button></div>`;
-  if (e.kind === 'question') { const rk = e.recommend?.key ?? e.recommend?.k ?? null;
-    return `<div class="head">${tag('needs', 'NEEDS YOU')}${rid(e.id)} <b class="ttl">${esc(e.title)}</b><span class="spacer"></span><span class="mute small">${esc(e.lane ?? '')} · ${at}</span></div>
-    ${e.body ? `<div class="txt">${inline(e.body)}</div>` : ''}<div class="acts">${(e.options || []).map(o => { const k = o.key ?? o.k, t = o.text ?? o.t ?? '';
-      return `<button class="${k === rk ? 'primary rec' : ''}" data-act="answer" data-project="${esc(e.project ?? ctx.project)}" data-id="${esc(e.id)}" data-choice="${esc(k)}" data-text="${esc(`(${k}) ${t}`)}"><b>${esc(k)}</b> ${esc(t)}${k === rk ? ' <small>recommended</small>' : ''}</button>`; }).join('')}
+  if (e.kind === 'question') { const rk = e.recommend?.key ?? e.recommend?.k ?? null, pj = e.project ?? ctx.project;   // the body as the Inbox draws it (pages/inbox.mjs proseCx)
+    return `<div class="head">${tag('needs', 'NEEDS YOU')}${rid(e.id)} <b class="ttl">${line(e.title, ctx)}</b><span class="spacer"></span><span class="mute small">${esc(e.lane ?? '')} · ${at}</span></div>
+    ${e.body ? `<div class="txt">${renderProse(e.body, { ...pcx(ctx, pj), clamp: true, key: `${pj}:${e.id}` })}</div>` : ''}<div class="acts">${(e.options || []).map(o => { const k = o.key ?? o.k, t = o.text ?? o.t ?? '';
+      return `<button class="${k === rk ? 'primary rec' : ''}" data-act="answer" data-project="${esc(pj)}" data-id="${esc(e.id)}" data-choice="${esc(k)}" data-text="${esc(`(${k}) ${t}`)}"><b>${esc(k)}</b> ${esc(t)}${k === rk ? ' <small>recommended</small>' : ''}</button>`; }).join('')}
       <button class="ghost" data-tab="inbox">answer in your words</button></div>`; }
   if (e.kind === 'approval') { const live = e.state === 'pending' && e.id, pj = esc(e.project ?? ctx.project);
     const acts = e.state && e.state !== 'pending' ? `<span class="tag tag-${e.state === 'approved' ? 'ok' : 'bad'}">${esc(APPROVAL_SAID[e.state] ?? e.state)}</span>`
       : live ? `<button class="approve" data-act="approve" data-id="${esc(e.id)}" data-verdict="approve" data-project="${pj}">Approve once</button><button class="deny" data-act="approve" data-id="${esc(e.id)}" data-verdict="deny" data-project="${pj}">Deny</button>`
       : '<button class="approve" disabled title="no approval id: nothing to decide">Approve once</button><button class="deny" disabled title="no approval id: nothing to decide">Deny</button>';
-    return `<div class="head">${tag('ok', 'YOUR OK')}<b class="ttl">${esc(e.title)}</b>${e.id ? `<span class="spacer"></span><span class="mute small">${esc(e.id)} · ${at}</span>` : ''}</div><div class="txt">${inline(e.text)}${e.command ? ` <code>${esc(e.command)}</code>` : ''}</div>
+    return `<div class="head">${tag('ok', 'YOUR OK')}<b class="ttl">${line(e.title, ctx)}</b>${e.id ? `<span class="spacer"></span><span class="mute small">${esc(e.id)} · ${at}</span>` : ''}</div><div class="txt">${line(e.text, ctx)}${e.command ? ` <code>${esc(e.command)}</code>` : ''}</div>
     <div class="acts">${acts}${live && fin(e.timeout_min) ? `<span class="mute">waits ${e.timeout_min} min, then denies + pings you</span>` : ''}</div>`; }
   if (e.kind === 'done') { const undo = e.undone ? '<span class="mute">undone</span>'
       : e.undo && Number.isInteger(e.line) ? `<button data-act="undo" data-line="${e.line}" data-project="${esc(e.project ?? ctx.project)}" title="${esc(UNDO_SAID[e.undo.verb] ?? 'undo')}">Undo</button>`
       : '<button disabled title="this act has no undo verb">Undo</button>';
-    return `<div class="head">${tag('ok', 'DONE')}<b class="ttl">${inline(e.title)}</b></div>${(e.lines || []).map(l => `<div class="txt">${inline(l)}</div>`).join('')}
+    return `<div class="head">${tag('ok', 'DONE')}<b class="ttl">${line(e.title, ctx)}</b></div>${(e.lines || []).map(l => `<div class="txt">${line(l, ctx)}</div>`).join('')}
     <div class="acts">${e.hold ? `<span class="hold">lane ${esc(e.hold)} held by this chat${e.until ? ` until ${fmtTime(e.until)}` : ''}</span>` : ''}${undo}</div>`; }
-  if (e.kind === 'show') return `<div class="who">shown · ${at}</div><div class="txt">${e.caption ? `${inline(e.caption)} ` : ''}<code>${esc(e.path)}</code></div>${shots(e.images, ctx.project)}${e.excerpt ? `<pre class="excerpt">${esc(e.excerpt)}</pre>` : ''}`;
+  if (e.kind === 'show') return `<div class="who">shown · ${at}</div><div class="txt">${e.caption ? `${line(e.caption, ctx)} ` : ''}<code>${esc(e.path)}</code></div>${shots(e.images, ctx.project)}${e.excerpt ? `<pre class="excerpt">${esc(e.excerpt)}</pre>` : ''}`;
   // the other needs-you rows of the inbox: a login to redo, a drafted setup, a hold, an owner card
   return `<div class="head">${tag('needs', 'NEEDS YOU')}<span class="txt">${esc(e.title ?? e.id)}</span><span class="spacer"></span><button class="ghost" data-tab="inbox">open</button></div>`;
 }
