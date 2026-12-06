@@ -241,22 +241,27 @@ only a pairing page until it is paired with a single-use code from the desktop (
 phone). Every write from it, approvals included, is stamped with that device.
 
 1. **Tailscale Serve** (recommended): free Personal plan, about 10 minutes. Install Tailscale on the PC and the phone and sign in
-   to both with the same account. Then:
+   to both with the same account. Then, on the PC, the phone icon beside the dashboard's cog opens the phone-access panel: it
+   shows each step (installed, signed in, Serve, Norn, the address) with the fix for the one that fails. **Turn on** asks once,
+   runs `tailscale serve --bg http://127.0.0.1:8737` (your tailnet only) and writes `dash.remote` in machine.json; the running
+   dashboard takes it at once. Then **Pair a device**, and open `https://<pc>.<tailnet>.ts.net/` on the phone. **Turn off** undoes
+   it (paired devices stay paired). Both buttons work on the computer only; a paired phone sees them greyed.
+
+   The command line does the same, for a script or a PC without a browser:
 
 <!-- guide:skip reason=needs Tailscale installed; prints the plan and changes nothing without --apply -->
 ```
 node engine/bin/norn.mjs remote setup
 ```
 
-   It checks for tailscale and prints each command with what it does. Nothing runs until the human adds `--apply`, which runs
-   `tailscale serve --bg http://127.0.0.1:8737` (your tailnet only) and writes `dash.remote` in machine.json. Then run
-   `norn dash restart`, pair the phone, and open `https://<pc>.<tailnet>.ts.net/` on it. `norn remote off --apply` undoes it.
+   It checks for tailscale and prints each command with what it does. Nothing runs until the human adds `--apply`; a running
+   dashboard picks the new `dash.remote` up from machine.json by itself. `norn remote off --apply` undoes it.
    Never use `tailscale funnel`, which is the public internet: Norn refuses Funnel requests.
 2. **Cloudflare Tunnel + Cloudflare Access**: free plans, about 30-45 minutes, and it needs a domain on Cloudflare. It works in
    any phone browser without a VPN app, but the hostname is public (guarded by Access) and Cloudflare sees the traffic. Run
    `cloudflared` to `http://127.0.0.1:8737`, put an Access policy for the human's e-mail on the whole hostname, then set
    `"remote": { "enabled": true, "trust": "cloudflare-access", "hosts": ["norn.example.com"], "logins": ["you@example.com"] }`
-   under `dash` in local/machine.json and run `norn dash restart`. Norn checks the e-mail header that Access sets, but it does
+   under `dash` in local/machine.json (a running dashboard takes it at once). Norn checks the e-mail header that Access sets, but it does
    not verify Access's signed token, so the Access policy must cover the whole hostname. The device pairing is the second lock.
 
 `norn doctor` shows whether remote access is on, its host, logins and paired devices. ntfy notices then carry an "Open Norn"
