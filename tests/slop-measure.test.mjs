@@ -59,8 +59,9 @@ test('functionsOf reads the numbers out of ESLint\'s messages (recorded from a r
 });
 
 test('function ratchet: over a cap and grew, or newly crossing, is a shadow finding with base and head numbers; under the caps or not grown is none', () => {
-  const base = at(fn('big', { c: 25, l: 90 }) + fn('small', { c: 3 }) + fn('cross', { c: 19 }) + fn('same', { c: 30 }));
-  const head = at(fn('big', { c: 27, l: 90 }) + fn('small', { c: 4 }) + fn('cross', { c: 21, d: 5, l: 6, body: '  if (a) {\n    a++;\n  }\n' }) + fn('same', { c: 30 }) + fn('fresh', { p: 7 }));
+  const body = '  a++;\n'.repeat(87);   // a real 90-line span: a span over the next functions would nest them
+  const base = at(fn('big', { c: 25, l: 90, body }) + fn('small', { c: 3 }) + fn('cross', { c: 19 }) + fn('same', { c: 30 }));
+  const head = at(fn('big', { c: 27, l: 90, body }) +fn('small', { c: 4 }) + fn('cross', { c: 21, d: 5, l: 6, body: '  if (a) {\n    a++;\n  }\n' }) + fn('same', { c: 30 }) + fn('fresh', { p: 7 }));
   const r = ratchets({ file: 'a.mjs', base, head });
   assert.deepEqual(r.map(x => [x.ratchet, x.name, x.metrics]), [
     ['function', 'big', { complexity: [25, 27] }], ['function', 'cross', { complexity: [19, 21], depth: [0, 5] }], ['function', 'fresh', { params: [null, 7] }],

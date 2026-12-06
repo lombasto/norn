@@ -8,7 +8,7 @@ import { gitRun, blobs, diffEntries } from './check.mjs';
 import { areaOf, landings, num, delta } from './loc.mjs';
 import { classOf } from './classes.mjs';
 import { parseEslint } from './tools.mjs';
-import { classify, maskClasses, lineText, usesOf, isJs } from './scan.mjs';
+import { classify, maskClasses, lineText, isJs } from './scan.mjs';
 import { graphAt, fans } from '../codegraph.mjs';
 
 /** SPEC 4.1 b / c: the function caps, the file ratchet, the branch's WARN (growth.branch_warn); S4's replay proposes their levels */
@@ -33,22 +33,32 @@ function blockSpan(code, line, column, end) {
   for (let i = open, d = 0; i < code.length; i++) { if (code[i] === '{') d++; else if (code[i] === '}' && --d === 0) return [line, lineOf(i)]; }
   return [line, end];
 }
+// the lines of [line, end] that no function nested in it covers (fns sorted by start; the ones after `k` that start before its end)
+function ownLines(fns, k) {
+  const f = fns[k], spans = [];
+  for (let i = k + 1; i < fns.length && fns[i].line <= f.end; i++) if (fns[i].end <= f.end) spans.push([fns[i].line, fns[i].end]);
+  let covered = 0, to = 0;
+  for (const [a, b] of spans) { if (b > to) covered += b - Math.max(a, to + 1) + 1; to = Math.max(to, b); }   // sorted by start: count each line once
+  return f.span - covered;
+}
 /**
  * One file's ESLint messages of the measure run (parseEslint's shape) -> [{ name, key (name#n: the nth of that name, an id within this
- * side only: the ratchet pairs base and head by `partners`, not by key), line, end, complexity, lines, depth, params, statements,
- * extract: [a, b] (the largest nested block: the extraction candidate) }]
+ * side only: the ratchet pairs base and head by `partners`, not by key), line, end, span (ESLint's lines: brace to brace), complexity,
+ * lines (its own: the span less the lines of the functions nested in it, which are theirs; else a module's outer closure is measured
+ * as one function), depth, params, statements, extract: [a, b] (the largest nested block: the extraction candidate) }]
  */
 export function functionsOf(xs, text = '') {
   const by = new Map(), depth = [];
   for (const x of xs) {
-    const k = METRIC[x.rule];
+    const k = METRIC[x.rule] === 'lines' ? 'span' : METRIC[x.rule];
     if (k === 'depth') { depth.push(x); continue; }
     if (!k) continue;
-    const at = `${x.line}:${x.column}`, f = by.get(at) || by.set(at, { name: nameOf(x, text), line: x.line, column: x.column, complexity: 0, lines: 0, depth: 0, params: 0, statements: 0, blocks: [] }).get(at);
+    const at = `${x.line}:${x.column}`, f = by.get(at) || by.set(at, { name: nameOf(x, text), line: x.line, column: x.column, complexity: 0, span: 0, depth: 0, params: 0, statements: 0, blocks: [] }).get(at);
     f[k] = Number(/(?:of |\()(\d+)\)?\. Maximum/.exec(x.msg)?.[1] || 0);
   }
   const fns = [...by.values()].sort((a, b) => a.line - b.line || a.column - b.column), seen = {}, code = maskClasses(text, ['code'], classify(text));
-  for (const f of fns) { f.end = f.line + Math.max(f.lines, 1) - 1; f.key = `${f.name}#${(seen[f.name] = (seen[f.name] || 0) + 1)}`; }
+  for (const f of fns) { f.end = f.line + Math.max(f.span, 1) - 1; f.key = `${f.name}#${(seen[f.name] = (seen[f.name] || 0) + 1)}`; }
+  fns.forEach((f, k) => { f.lines = ownLines(fns, k); });
   // max-depth counts per function: a block belongs to the innermost function around it
   for (const x of depth) {
     const f = fns.filter(g => g.line <= x.line && x.line <= g.end).sort((a, b) => (a.end - a.line) - (b.end - b.line))[0];
@@ -57,7 +67,7 @@ export function functionsOf(xs, text = '') {
   return fns.map(({ blocks, column, ...f }) => ({ ...f, extract: blocks.sort((a, b) => (b[1] - b[0]) - (a[1] - a[0]) || a[0] - b[0])[0] || null }));
 }
 
-// ---------- the ratchets (SPEC 4.1 b, c and the anti-gaming row) ----------
+// ---------- the ratchets (SPEC 4.1 b, c) ----------
 const excessOf = fns => fns.reduce((s, f) => s + Object.keys(CAPS).reduce((t, m) => t + Math.max(0, f[m] - CAPS[m]), 0), 0);
 const codeLines = text => (text || '').split('\n').filter(l => /\S/.test(l)).length;
 // the base partner of each head function (head key -> base fn), within one name: a function whose body (its own lines, trimmed) is
@@ -67,37 +77,42 @@ const codeLines = text => (text || '').split('\n').filter(l => /\S/.test(l)).len
 const bodyOf = (text, f) => text.split('\n').slice(f.line - 1, f.end).map(l => l.trim());
 function shared(a, b) { const n = new Map(); for (const l of b) n.set(l, (n.get(l) || 0) + 1); return a.filter(l => n.get(l) > 0 && n.set(l, n.get(l) - 1)).length; }
 const gap = (a, b) => ['complexity', 'statements', 'params', 'depth', 'lines'].reduce((s, m) => s + Math.abs((a[m] || 0) - (b[m] || 0)), 0);
-const side = (fns, text, name) => fns.filter(f => f.name === name).map((f, i) => { const body = bodyOf(text, f); return { f, i, body, joined: body.join('\n') }; });
-const byLikeness = (x, y) => y.same - x.same || y.shared - x.shared || x.gap - y.gap || x.far - y.far || x.h.i - y.h.i;
-function partners(bfns, btext, hfns, htext) {
-  const out = new Map(), taken = new Set(), names = [...new Set(hfns.map(f => f.name))];   // pairs never cross names, so one sort serves all
-  const pairs = names.flatMap(name => { const bs = side(bfns, btext, name); return side(hfns, htext, name).flatMap(h => bs.map(b => ({ h, b, same: +(h.joined === b.joined), shared: shared(h.body, b.body), gap: gap(h.f, b.f), far: Math.abs(h.i - b.i) }))); });
-  for (const p of pairs.sort(byLikeness)) if (!out.has(p.h.f.key) && !taken.has(p.b)) { out.set(p.h.f.key, p.b.f); taken.add(p.b); }
+const sides = (fns, text) => fns.map(f => { const body = bodyOf(text, f); return { f, body, joined: body.join('\n') }; });
+const byLikeness = (x, y) => y.same - x.same || y.shared - x.shared || x.gap - y.gap || x.far - y.far || x.hi - y.hi;
+// bs, hs: sides() of one file, or of several (a move); keep(pair) narrows which pairs may form -> Map(head fn -> base fn)
+function partners(bs, hs, keep = () => true) {
+  const out = new Map(), taken = new Set(), named = xs => Map.groupBy(xs, x => x.f.name);
+  const B = named(bs), H = named(hs);   // pairs never cross names, so one sort serves all; i: the order within a name
+  const pairs = [...H].flatMap(([name, hx]) => (B.get(name) || []).flatMap((b, bi) => hx.map((h, hi) => ({ h, b, hi, same: +(h.joined === b.joined), shared: shared(h.body, b.body), gap: gap(h.f, b.f), far: Math.abs(hi - bi) })))).filter(keep);
+  for (const p of pairs.sort(byLikeness)) if (!out.has(p.h.f) && !taken.has(p.b.f)) { out.set(p.h.f, p.b.f); taken.add(p.b.f); }
   return out;
 }
-// a function new at head (no base partner) whose name is used once more in the file, inside another function, counts with that caller (main -> main2)
-function folded(fns, text, paired) {
-  const code = maskClasses(text, ['code'], classify(text)), out = fns.map(f => ({ ...f })), gone = new Set();
-  for (const f of out) {
-    if (paired.has(f.key) || f.name === '(anonymous)' || usesOf(code, f.name) !== 2) continue;
-    const re = new RegExp(`(?<![\\w$])${f.name.replace(/\$/g, '\\$')}(?![\\w$])`, 'g'), lines = [...code.matchAll(re)].map(m => code.slice(0, m.index).split('\n').length).filter(l => l < f.line || l > f.end);
-    const caller = lines.length === 1 && out.filter(g => g !== f && !gone.has(g) && g.line <= lines[0] && lines[0] <= g.end).sort((a, b) => (a.end - a.line) - (b.end - b.line))[0];
-    if (!caller) continue;
-    caller.complexity += f.complexity - 1; caller.lines += f.lines; caller.statements += f.statements; caller.depth = Math.max(caller.depth, f.depth); gone.add(f);
-  }
-  return out.filter(f => !gone.has(f));
+/**
+ * pairDiff([{ file, base: { text, fns } | null, head: { text, fns } | null (deleted) }]) -> per file { pairs: Map(head fn -> base fn),
+ * gone: Set(base fn that moved to another file) }. Within each file first; then a head function left without a partner pairs with a
+ * base function another file of the same diff lost (shrank or was deleted), so a moved function is not "new". Across files a pair
+ * needs half the shorter body in common: same-named functions that only share a name (two `main`s, two unnamed arrows) stay apart.
+ */
+export function pairDiff(files) {
+  const S = files.map(x => ({ b: x.base ? sides(x.base.fns, x.base.text) : [], h: x.head ? sides(x.head.fns, x.head.text) : [] })), local = S.map(s => partners(s.b, s.h));
+  const kept = new Set(local.flatMap(m => [...m.values()]));   // in one file a lost base and a lone head of one name cannot both be left: across pairs never stay in a file
+  const across = partners(S.flatMap(s => s.b.filter(x => !kept.has(x.f))), S.flatMap((s, k) => s.h.filter(x => !local[k].has(x.f))), p => 2 * p.shared >= Math.min(p.h.body.length, p.b.body.length));
+  const moved = new Set(across.values());
+  return S.map((s, k) => ({ pairs: new Map([...local[k], ...s.h.filter(x => across.has(x.f)).map(x => [x.f, across.get(x.f)])]), gone: new Set(s.b.filter(x => moved.has(x.f)).map(x => x.f)) }));
 }
 const metricWords = ms => Object.entries(ms).map(([m, [b, h]]) => `${m} ${b ?? 'new'} -> ${h}${CAPS[m] ? ` (cap ${CAPS[m]})` : ''}`).join(', ');
 /**
- * ratchets({ file, base: { text, fns } | null (the file is new), head: { text, fns } }) -> the shadow findings
+ * ratchets({ file, base: { text, fns } | null (the file is new), head: { text, fns }, pairs?, gone? }) -> the shadow findings
  * [{ ratchet: function | file | excess, file, line, name, metrics: { metric: [base, head] }, msg, extract?, shadow: true }]: a function over a
  * cap that grew in a metric over its cap, or newly crosses one; a file over FILE_CAP.lines that grew by more than FILE_CAP.grew; a
- * file whose summed excess over the caps grew (so splitting nothing off and shuffling cannot hide it).
+ * file whose summed excess over the caps grew. A helper is its own function: the excess is what sees a split that hides nothing (two
+ * halves both over the cap sum to more). pairs / gone: pairDiff's for this file (a diff's moves); alone, the file's own pairing.
+ * The base excess counts a function where it is at head, so a move adds to neither file.
  */
-export function ratchets({ file, base, head }) {
-  const out = [], { fns: bfns = [], text: bt = '' } = base || {}, ht = head.text || '', hf = head.fns || [], bk = partners(bfns, bt, hf, ht), hfns = folded(hf, ht, bk);
+export function ratchets({ file, base, head, pairs = null, gone = new Set() }) {
+  const out = [], { fns: bfns = [], text: bt = '' } = base || {}, ht = head.text || '', hfns = head.fns || [], bk = pairs || partners(sides(bfns, bt), sides(hfns, ht));
   for (const f of hfns) {
-    const b = bk.get(f.key), ms = {};
+    const b = bk.get(f), ms = {};
     for (const m of Object.keys(CAPS)) { const bm = b ? b[m] : null; if (f[m] > CAPS[m] && !(bm > CAPS[m] && f[m] <= bm)) ms[m] = [bm, f[m]]; }   // null (new) is never over a cap
     if (!Object.keys(ms).length) continue;
     const ex = f.extract && f.extract[1] > f.extract[0] ? `; extract lines ${f.extract[0]}-${f.extract[1]} (its largest nested block)` : '';
@@ -105,7 +120,7 @@ export function ratchets({ file, base, head }) {
   }
   const bl = codeLines(bt), hl = codeLines(ht);
   if (hl > FILE_CAP.lines && hl - bl > FILE_CAP.grew) out.push({ ratchet: 'file', file, line: 0, name: file, metrics: { lines: [bl, hl] }, msg: `file ${file}: ${num(bl)} -> ${num(hl)} code lines (over ${num(FILE_CAP.lines)}, grew by more than ${FILE_CAP.grew}): the split proposal`, shadow: true });
-  const be = excessOf(folded(bfns, bt, new Set(bfns.map(f => f.key)))), he = excessOf(hfns);
+  const own = new Set(bfns), be = excessOf([...bfns.filter(f => !gone.has(f)), ...[...bk.values()].filter(f => !own.has(f))]), he = excessOf(hfns);
   if (he > be) out.push({ ratchet: 'excess', file, line: 0, name: file, metrics: { excess: [be, he] }, msg: `file ${file}: its summed excess over the function caps grew ${be} -> ${he}`, shadow: true });
   return out;
 }
@@ -125,10 +140,10 @@ export function sizeOfNumstat(raw) {
   s.areas = Object.fromEntries(Object.entries(s.areas).filter(([, n]) => n).sort((x, y) => Math.abs(y[1]) - Math.abs(x[1]) || (x[0] < y[0] ? -1 : 1)));
   return s;
 }
-/** the size line: "size: code +412 net (engine/lib +300, ...), tests +80, docs +12"; WARN past `warn` net code lines, or when a fix / refactor brief (its first heading) made the code bigger */
-export function sizeLine(s, { warn = BRANCH_WARN, brief = null } = {}) {
+/** the size line: "size: code +412 net (engine/lib +300, ...), tests +80, docs +12"; WARN past `warn` net code lines */
+export function sizeLine(s, { warn = BRANCH_WARN } = {}) {
   const areas = Object.entries(s.areas || {}), shown = areas.slice(0, 4).map(([a, n]) => `${a} ${sign(n)}`), rest = areas.slice(4).reduce((t, [, n]) => t + n, 0);
-  const why = s.code > warn ? `past ${num(warn)} net code lines` : s.code > 0 && /^#+.*\b(fix|refactor)/im.test(brief || '') ? 'a fix brief made the code bigger' : null;
+  const why = s.code > warn ? `past ${num(warn)} net code lines` : null;
   const parts = [`code ${sign(s.code)} net${shown.length ? ` (${shown.join(', ')}${areas.length > 4 ? `, ${sign(rest)} in ${areas.length - 4} more` : ''})` : ''}`, ...['tests', 'docs', 'config'].filter(c => s[c]).map(c => `${c} ${sign(s[c])}`)];
   return `${why ? 'WARN ' : ''}size: ${parts.join(', ')}${why ? ` - ${why}` : ''}`;
 }
@@ -141,18 +156,19 @@ const measureTexts = (tool, side, texts) => {
   return by;
 };
 /**
- * measureDiff({ repo, base, head, tool, brief }) -> { size, line (the size line), ratchets, error? }: the size of base..head and the
- * ratchets over its touched JS code files (both sides; a rename's base under its old path). A measure run that throws is said
- * (error) and its ratchets are empty: they are shadow, so nothing passes or holds by it.
+ * measureDiff({ repo, base, head, tool }) -> { size, line (the size line), ratchets, error? }: the size of base..head and the
+ * ratchets over its touched JS code files (both sides; a rename's base under its old path; a deleted file's base, for the functions
+ * that moved out of it). A measure run that throws is said (error) and its ratchets are empty: they are shadow, so nothing passes or holds by it.
  */
-export function measureDiff({ repo, base, head, tool, brief = null }) {
-  const size = sizeOfNumstat(gitRun(repo, ['diff', '--numstat', '-z', '-M', base, head])), line = sizeLine(size, { brief });
-  const es = diffEntries(repo, base, head).filter(e => e.status !== 'D' && isJs(e.path) && classOf(e.path) === 'code');
+export function measureDiff({ repo, base, head, tool }) {
+  const size = sizeOfNumstat(gitRun(repo, ['diff', '--numstat', '-z', '-M', base, head])), line = sizeLine(size);
+  const es = diffEntries(repo, base, head).filter(e => isJs(e.path) && classOf(e.path) === 'code');
   const ht = blobs(repo, es.map(e => `${head}:${e.path}`)), olds = es.filter(e => e.old), ot = blobs(repo, olds.map(e => `${base}:${e.old}`)), bt = es.map(e => (e.old ? ot[olds.indexOf(e)] : null));
   try {
     const H = measureTexts(tool, 'head', new Map(es.map((e, k) => [e.path, ht[k]]).filter(([, t]) => t !== null)));
     const B = measureTexts(tool, 'base', new Map(es.map((e, k) => [e.old, bt[k]]).filter(([f, t]) => f && t !== null && t !== undefined)));
-    const rs = es.flatMap((e, k) => (ht[k] === null ? [] : ratchets({ file: e.path, base: bt[k] ? { text: bt[k], fns: functionsOf(B.get(e.old) || [], bt[k]) } : null, head: { text: ht[k], fns: functionsOf(H.get(e.path) || [], ht[k]) } })));
+    const files = es.map((e, k) => ({ file: e.path, base: bt[k] ? { text: bt[k], fns: functionsOf(B.get(e.old) || [], bt[k]) } : null, head: ht[k] === null ? null : { text: ht[k], fns: functionsOf(H.get(e.path) || [], ht[k]) } })), P = pairDiff(files);
+    const rs = files.flatMap((x, k) => (x.head ? ratchets({ ...x, ...P[k] }) : []));
     return { size, line, ratchets: rs };
   } catch (e) { return { size, line, ratchets: [], error: String(e.message).split('\n')[0] }; }
 }
