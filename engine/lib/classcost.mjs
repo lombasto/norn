@@ -5,8 +5,11 @@
 // weighted tokens of ALL its stages (cost.mjs WEIGHTS; the not-done ones are the waste) / done stages. Stages still running are out
 // (counted as open). A stage with any run whose class is inferred (recorded before the stamp, workclass.mjs) is an `inferred` row,
 // never mixed into a stamped one. Plus the window's Fable runs (owner Q4: the cost class).
+// usage-context S7b: model x effort = the last run's runKey (models.mjs): the version it ran on and the window it asked for (`model` = its
+// words, "Fable 5.2 1M"), so `fable`, `fable[1m]` and claude-fable-5-2 are no longer apart and an alias that ran on an older version shows.
 import { usageOfRun } from './cost.mjs';
 import { classOfRun, CLASS_LABELS, isFable } from './workclass.mjs';
+import { runKey } from './models.mjs';
 
 const RUNS = ['running', 'exited', 'killed', 'lost'];
 const nearest = (xs, q) => { if (!xs.length) return null; const s = [...xs].sort((a, b) => a - b); return s[Math.min(s.length - 1, Math.ceil(q * s.length) - 1)]; };
@@ -23,7 +26,7 @@ function unitKey(r, byId) {
 
 /**
  * parts: [{ project, items (fold items), dlvs: [{ id, runs, merged_at }], policy ({ executors, critical_lanes }) }];
- * o: { now, since (ms), projectsDir, codexDir, cache, memo } -> { since, rows, byClass, byClassModel, open, inferred_runs, fable }
+ * o: { now, since (ms), projectsDir, codexDir, cache, memo, cat (the model catalogue: models.mjs) } -> { since, rows, byClass, byClassModel, open, inferred_runs, fable }
  */
 export function classCost(parts, o = {}) {
   const now = o.now ?? Date.now(), since = o.since ?? now - 7 * 86400000, uo = { projectsDir: o.projectsDir, codexDir: o.codexDir, cache: o.cache || new Map(), memo: o.memo || new Map() };
@@ -43,7 +46,7 @@ export function classCost(parts, o = {}) {
     }
     for (const rs of groups.values()) {
       if (rs.some(r => r.state === 'running')) { open++; continue; }
-      const cls = rs.map(r => classOfRun(r.data, p.policy)), last = rs[rs.length - 1], lc = cls[cls.length - 1], d = last.data || {};
+      const cls = rs.map(r => classOfRun(r.data, p.policy)), last = rs[rs.length - 1], lc = cls[cls.length - 1], d = last.data || {}, k = runKey(last, { cat: o.cat });
       inferred += cls.filter(c => c.inferred).length;
       const done = rs.some(r => r.state === 'exited' && r.end?.outcome === 'done');
       const t = { cache_read: 0, output: 0, weighted: 0, other: 0, measured: true };
@@ -53,7 +56,7 @@ export function classCost(parts, o = {}) {
         else { t.measured = false; if (Number.isFinite(u.total)) t.other += u.total; }
       }
       units.push({ project: p.project, class: lc.class, src: cls.some(c => c.inferred) ? 'inferred' : 'stamped', basis: lc.basis,
-        executor: d.agent || d.executor || '-', model: d.model || '-', effort: d.effort || '-', runs: rs.length, done,
+        executor: d.agent || d.executor || '-', model: k.label ?? '-', window: k.window, effort: k.effort ?? '-', runs: rs.length, done,
         stopped: !done && (last.end?.outcome === 'stopped' || ['killed', 'lost'].includes(last.state)), merged: rs.some(r => merged.has(r.id)), t });
     }
   }
@@ -71,6 +74,6 @@ export function classCost(parts, o = {}) {
         cost_per_done: dn.length && weighted ? weighted / dn.length : null, other_tokens: us.reduce((a, u) => a + u.t.other, 0), measured: ms.length };
     }).sort((a, b) => String(a.project).localeCompare(String(b.project)) || (b.cost_per_done ?? -1) - (a.cost_per_done ?? -1) || b.stages - a.stages);
   };
-  return { since: new Date(since).toISOString(), now: new Date(now).toISOString(), rows: group(['project', 'class', 'src', 'executor', 'model', 'effort']),
-    byClass: group(['project', 'class', 'src']), byClassModel: group(['project', 'class', 'src', 'model']), open, inferred_runs: inferred, fable: { ...fable, count: fable.runs.length } };
+  return { since: new Date(since).toISOString(), now: new Date(now).toISOString(), rows: group(['project', 'class', 'src', 'executor', 'model', 'window', 'effort']),
+    byClass: group(['project', 'class', 'src']), byClassModel: group(['project', 'class', 'src', 'model', 'window']), open, inferred_runs: inferred, fable: { ...fable, count: fable.runs.length } };
 }
