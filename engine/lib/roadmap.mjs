@@ -124,6 +124,10 @@ const landedRun = (r, built, branches, W) => {
   }
   return null;
 };
+// the landed stages of an item's runs: each stage's (lane / stage) last started run -> landedRun; it built when any run of the stage made a commit
+const landedStages = (runs, branches, W) => { const last = new Map();
+  for (const r of runs.filter(r => !QUEUED.includes(r.state)).sort((a, b) => runTs(a) - runTs(b))) { const k = `${r.data?.lane || ''}/${r.data?.stage || '(run)'}`; last.set(k, { r, built: last.get(k)?.built || madeCommit(r) }); }
+  return new Map([...last.values()].map(({ r, built }) => [r.id, landedRun(r, built, branches, W)]).filter(x => x[1])); };
 const firstWord = s => String(s).trim().split(/\s+/)[0].toUpperCase();
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : w.endsWith('h') ? 'es' : 's'}`;
 
@@ -172,9 +176,7 @@ export function reach(node, W) {
     const onMain = state === 'merged' || state === 'installed';
     br.set(b, { name: b, dlv: null, state, on_main: onMain, at_target: W.hasInstall ? state === 'installed' : onMain, days: null, ts: g?.ref_date ?? null, merges: [] });
   }
-  const branches = [...br.values()], last = new Map();
-  for (const r of runs.filter(r => !QUEUED.includes(r.state)).sort((a, b) => runTs(a) - runTs(b))) { const k = `${r.data?.lane || ''}/${r.data?.stage || '(run)'}`; last.set(k, { r, built: last.get(k)?.built || madeCommit(r) }); }
-  const landed = new Map([...last.values()].map(({ r, built }) => [r.id, landedRun(r, built, branches, W)]).filter(x => x[1]));
+  const branches = [...br.values()], landed = landedStages(runs, branches, W);
   return { L, runs, branches, landed, merges: [...mergesOf(runs, branches), ...[...landed.values()].map(l => l.ts)] };
 }
 
