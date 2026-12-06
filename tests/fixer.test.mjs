@@ -6,10 +6,12 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fixPlan, fixerBrief, fixerPrompt, fixResult, briefIds, briefRows, fixBatch, runsFor, keepFindings, findingsFile, tickFix, fixCards, verdictText, verdictIds,
-  hunkMisfit, curateRow, curateId, curateGuard, CURATE_RULINGS, guarantorKind, guarantorBrief, guarantorAnswer, proposalCard, keepProposal, proposalCards, installGuarantor,
-  registerDraft, registerBrief, registerAnswer, applyRegisterDraft } from '../engine/lib/fixer.mjs';
-import { compileHookRule, hookRules, hookRulesDir } from '../engine/lib/scope.mjs';
-import { loadRegister } from '../engine/lib/slop/register.mjs';
+  hunkMisfit, curateRow, curateId, curateGuard, CURATE_RULINGS, guarantorBrief, guarantorAnswer, proposalCard, keepProposal, proposalCards, installGuarantor,
+  registerDraft, registerBrief, registerAnswer, applyRegisterDraft, registerDraftCard, jobFile, floorPick } from '../engine/lib/fixer.mjs';
+import { guarantorKind } from '../engine/lib/slop/homes.mjs';
+import { compileHookRule, hookRules, hookRulesDir, refusalsFile } from '../engine/lib/scope.mjs';
+import { loadRegister, registerFile } from '../engine/lib/slop/register.mjs';
+import { execFileSync } from 'node:child_process';
 import { withDefaults } from '../engine/lib/policy.mjs';
 import { main } from '../engine/bin/norn.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
@@ -92,7 +94,7 @@ test('rec show: a long id list prints as its first ids + a count; --full prints 
 });
 
 // ---- the start by code: the findings file the dash keeps, the tick's spawn, `norn fix start`; the result card ----
-import { record } from '../engine/lib/records.mjs';
+import { record, loadState } from '../engine/lib/records.mjs';
 
 const tmp = p => mkTmp(p);
 const guardRow = (id, extra = {}) => ({ id, type: 'instructions', kind: 'drafts', batch: 'instr-c16|drafts', places: [{ file: 'C:/r/CLAUDE.md', line: 3 }], why: `why ${id}`, action: 'move it', ...extra });
@@ -530,4 +532,110 @@ test('H6: the register draft - found links by code, the rest briefed in batches 
   assert.ok(a.rows.every(w => /^D-[\w-]+$/.test(w.id)));
   assert.equal(fs.readFileSync(path.join(repo, 'CLAUDE.md'), 'utf8'), before, 'nothing in the repo');
   assert.throws(() => applyRegisterDraft(proj, a), /has D-.* already: a draft only adds rows/);
+});
+
+// ---------- doc-findings-view H6b: the launcher - `norn register draft | propose <row>` start the read-only run on the fixer's queue path;
+// its end is `norn fix keep RUN-n` (the tick spawns it once): the answer checked by code, ONE card kept; the run held to the worker floor ----------
+const H6B_CLAUDE = ['# Rules', '', 'Run tests only through `norn tests run`, never with node --test.', '', 'Never use `git stash` in any worktree.', '', 'This file was split on 3 December 2026.', '', '## Hard stops', '', 'Never edit the uplinkhub folder by hand.', ''].join('\n');
+const H6B_ROW = 'D-never-use-git-stash';
+function h6world({ budget = { max_claude_workers: 0 }, guarantor = null } = {}) {
+  const root = tmp('h6b-'), state = path.join(root, 'state'), repo = path.join(root, 'repo'), pdir = path.join(root, 'proj'), fwd = s => s.split(path.sep).join('/');
+  fs.mkdirSync(repo, { recursive: true }); fs.writeFileSync(path.join(repo, 'CLAUDE.md'), H6B_CLAUDE);
+  for (const a of [['init', '-q'], ['add', '.']]) execFileSync('git', a, { cwd: repo, windowsHide: true, stdio: 'ignore' });   // the register's repo sources are the tracked files
+  const pf = path.join(pdir, 'kestrel.json'), bf = path.join(root, 'budget.json');
+  fs.mkdirSync(path.dirname(registerFile(pdir)), { recursive: true });
+  fs.writeFileSync(pf, JSON.stringify({ schema: 1, name: 'kestrel', title: 'K', root: fwd(repo), policy: { lanes: {}, fixer: { batch: 2 }, executors: { docs: { executor: 'fake', model: 'm', effort: 'low' } } } }));
+  fs.writeFileSync(bf, JSON.stringify(budget));
+  fs.writeFileSync(registerFile(pdir), JSON.stringify({ sources: { repo: ['CLAUDE.md'] }, rows: [{ id: H6B_ROW, source: 'CLAUDE.md', text: 'Never use `git stash` in any worktree.', class: 'mechanical', ...(guarantor ? { guarantor } : {}) }] }));
+  const o = [], e = [], run = argv => main([...argv, '--project', pf, '--state', state, '--budget', bf], { META_ROOT: root, META_ROLE: 'owner', META_NO_TICK: '1' }, s => o.push(s), s => e.push(s));
+  const files = re => { try { return fs.readdirSync(path.join(state, 'fixer')).filter(f => re.test(f)).sort().map(f => path.join(state, 'fixer', f)); } catch { return []; } };
+  const queued = () => Object.values(loadState(state).items).filter(i => i.kind === 'run' && i.state === 'queued');
+  // the queue fills a queued run as a new run with the same brief; here the queued one is withdrawn and its run recorded started + ended
+  const end = (brief, answer) => {
+    for (const q of queued()) record(state, { kind: 'run', ev: 'withdraw', id: q.id, by: 'owner', data: { why: 'the test runs it' } });
+    const notes = brief.replace(/\.brief\.md$/, '.md'); fs.writeFileSync(notes, answer);
+    const r = record(state, { kind: 'run', ev: 'start', by: 'launcher', data: { lane: 'fixall', stage: path.basename(brief).startsWith('G-') ? 'guarantor' : 'register', kind: 'audit', executor: 'fake', brief, notes } });
+    record(state, { kind: 'run', ev: 'end', id: r.id, by: 'launcher', data: { outcome: 'done', exit: 0 } });
+    return r.id;
+  };
+  return { root, state, repo, pdir, pf, o, e, run, files, queued, end };
+}
+
+test('H6b: norn register draft starts ONE read-only register run on the fixer\'s queue path - a generated brief per batch, a job file, lane fixall stage register; a second start waits', () => {
+  const w = h6world();
+  assert.equal(w.run(['register', 'draft', '--queue']), 0, w.e.join('\n'));
+  assert.match(w.o.join('\n'), /QUEUED RUN-\d+ register draft of kestrel: run 1 of 2, 2 sentence\(s\) of CLAUDE\.md, read-only, docs class \(fake m low\)/);
+  const briefs = w.files(/^register-.*\.brief\.md$/);
+  assert.equal(briefs.length, 1, 'one run at a time: the next batch starts at this one\'s end');
+  const b = fs.readFileSync(briefs[0], 'utf8');
+  assert.deepEqual(briefIds(b), ['S-1', 'S-2']);
+  for (const l of [/^Scope: none$/m, /worker floor \(none\)/, /not one of: D-never-use-git-stash/, /- hook: .*H-tests-direct/]) assert.match(b, l);
+  const job = JSON.parse(fs.readFileSync(jobFile(briefs[0]), 'utf8'));
+  assert.deepEqual([job.kind, job.batch], ['register', 0]);
+  const q = w.queued();
+  assert.deepEqual(q.map(r => [r.data.lane, r.data.stage, r.data.kind]), [['fixall', 'register', 'audit']]);
+  assert.equal(w.run(['register', 'draft', '--queue']), 2);
+  assert.match(w.e.join('\n'), /register run RUN-\d+ is queued \(one at a time\)/);
+  assert.equal(w.files(/^register-.*\.brief\.md$/).length, 1, 'the refused start wrote no brief');
+});
+
+test('H6b: a register run\'s end is `norn fix keep RUN-n` (the tick spawns it once): the answer joins the draft, the next batch starts, the last checks all and keeps ONE draft card', () => {
+  const w = h6world();
+  assert.equal(w.run(['register', 'draft', '--queue']), 0, w.e.join('\n'));
+  const r1 = w.end(w.files(/^register-.*-1\.brief\.md$/)[0], '- S-1: rule D-tests-runner mechanical hook H-tests-direct how: the test hook refuses node --test\n- S-2: prose\n');
+  const calls = [], spawnFn = (exe, args) => { calls.push(args); return { pid: 1 }; }, tick = (now = Date.now()) => tickFix({ file: w.pf }, w.state, { metaCmd: 'norn.mjs', items: loadState(w.state).items, spawnFn, now });
+  assert.equal(tick().length, 1);
+  assert.deepEqual(calls[0], ['norn.mjs', 'fix', 'keep', r1, '--project', w.pf, '--state', w.state]);
+  assert.equal(tick().length, 0, 'the stamp: no second spawn within 5 minutes');
+  w.o.length = 0;
+  assert.equal(w.run(['fix', 'keep', r1]), 0, w.e.join('\n'));
+  assert.match(w.o.join('\n'), new RegExp(`${r1}: register draft run 1 of 2 answered\\nQUEUED RUN-\\d+ register draft of kestrel: run 2 of 2, 1 sentence\\(s\\) of CLAUDE\\.md`));
+  assert.equal(registerDraftCard(w.state), null, 'no card before the last batch');
+  assert.equal(tick(Date.now() + 6 * 60000).length, 0, 'a checked run is not kept again');
+  const r2 = w.end(w.files(/^register-.*-2\.brief\.md$/)[0], '- S-3: prose\n');
+  w.o.length = 0;
+  assert.equal(w.run(['fix', 'keep', r2]), 0, w.e.join('\n'));
+  assert.match(w.o.join('\n'), /register draft checked: 2 row\(s\), 1 prose, 0 dropped: ONE card on Docs > Rules/);
+  const c = registerDraftCard(w.state);
+  assert.deepEqual([c.rows, c.prose], [2, 1]);
+  assert.deepEqual(c.sample.map(x => [x.id, x.class, x.guarantor]), [['D-tests-runner', 'mechanical', { kind: 'hook', ids: ['H-tests-direct'] }], [c.sample[1].id, 'unchecked', null]], 'a hard stop answered prose stays a rule');
+  w.o.length = 0;
+  assert.equal(w.run(['fix', 'keep', r2]), 0);
+  assert.match(w.o.join('\n'), new RegExp(`${r2}: already checked`));
+});
+
+test('H6b: norn register propose <row> starts the guarantor run of ONE register row (its place, its breaks); its end keeps ONE card, a failing answer none', () => {
+  const w = h6world({ guarantor: { kind: 'hook', ids: ['PH-no-stash'] } });
+  fs.mkdirSync(path.dirname(refusalsFile(w.state)), { recursive: true });
+  fs.writeFileSync(refusalsFile(w.state), JSON.stringify({ at: new Date().toISOString(), run: 'RUN-7', tool: 'Bash', target: 'git stash list', rule: 'PH-no-stash', why: 'w', watch: true }) + '\n');
+  assert.equal(w.run(['register', 'propose', 'D-gone', '--queue']), 2);
+  assert.match(w.e.join('\n'), /no register row D-gone/);
+  assert.equal(w.run(['register', 'propose', H6B_ROW, '--queue']), 0, w.e.join('\n'));
+  assert.match(w.o.join('\n'), new RegExp(`QUEUED RUN-\\d+ guarantor proposal of ${H6B_ROW}: a hook rule on a command \\(on: command\\), read-only, docs class \\(fake m low\\)`));
+  const brief = w.files(new RegExp(`^G-${H6B_ROW}-.*\\.brief\\.md$`))[0], b = fs.readFileSync(brief, 'utf8');
+  for (const l of [new RegExp(`# Guarantor proposal - kestrel, rule ${H6B_ROW}`), /places: CLAUDE\.md:5/, /RUN-7 .*Bash `git stash list` \(watch: would have stopped\)/]) assert.match(b, l);
+  const rule = { ...STASH_RULE, rule: H6B_ROW };
+  const bad = w.end(brief, jsonAnswer({ ...rule, fixture: { ...rule.fixture, hit: [...rule.fixture.hit, bashCall('git status --short')] } }));
+  w.o.length = 0;
+  assert.equal(w.run(['fix', 'keep', bad]), 0, w.e.join('\n'));
+  assert.match(w.o.join('\n'), new RegExp(`${bad}: guarantor proposal of ${H6B_ROW} failed: PH-no-stash: the fixture fails: hit .*git status --short`));
+  assert.deepEqual(proposalCards(w.state), [], 'a failing answer is no card');
+  assert.equal(w.run(['register', 'propose', H6B_ROW, '--queue']), 0, w.e.join('\n'));
+  const brief2 = w.files(new RegExp(`^G-${H6B_ROW}-.*\\.brief\\.md$`)).find(f => f !== brief), ok = w.end(brief2, jsonAnswer(rule));
+  w.o.length = 0;
+  assert.equal(w.run(['fix', 'keep', ok]), 0, w.e.join('\n'));
+  assert.match(w.o.join('\n'), new RegExp(`${ok}: guarantor proposal PH-no-stash of ${H6B_ROW}: ONE card on Docs > Guarantors`));
+  assert.deepEqual(proposalCards(w.state).map(c => [c.row, c.id, c.actions]), [[H6B_ROW, 'PH-no-stash', ['watch', 'discard']]]);
+});
+
+test('H6b: the run is raised to the worker floor whatever the docs class routes - a lower Claude model raised, another family on claude at the floor; the brief says the same floor', () => {
+  const f = { model: 'claude-opus-5-5', effort: 'high' };
+  assert.deepEqual(floorPick({ executor: 'codex', model: 'gpt-5' }, f), { executor: 'claude', model: 'claude-opus-5-5', effort: 'high' }, 'a family the floor cannot rank runs on claude at the floor');
+  assert.deepEqual(floorPick({ executor: 'claude', model: 'claude-haiku-5-5', effort: 'low' }, f), { executor: 'claude', model: 'claude-opus-5-5', effort: 'high' });
+  assert.deepEqual(floorPick({ executor: 'claude', model: 'claude-opus-5-5', effort: 'xhigh' }, f), { executor: 'claude', model: 'claude-opus-5-5', effort: 'xhigh' }, 'at or above the floor: as routed');
+  assert.deepEqual(floorPick({ executor: 'fake', model: 'm' }, null), { executor: 'fake', model: 'm' }, 'no floor: as routed');
+  const w = h6world({ budget: { max_claude_workers: 0, worker_min_model: 'claude-opus-5-5', worker_min_effort: 'high' } });
+  assert.equal(w.run(['register', 'draft', '--queue']), 0, w.e.join('\n'));
+  assert.match(w.o.join('\n'), /docs class \(claude claude-opus-5-5 high\)/);
+  assert.match(fs.readFileSync(w.files(/^register-.*\.brief\.md$/)[0], 'utf8'), /worker floor \(claude-opus-5-5 or a stronger Claude model, effort high or higher\)/);
 });
