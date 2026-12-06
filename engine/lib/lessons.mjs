@@ -77,6 +77,15 @@ function textRefusal(text) {
   if (t.length > LESSON_MAX) return `a lesson is at most ${LESSON_MAX} characters (got ${t.length})`;
   return null;
 }
+// a lesson's text and where (a proposal, a Fork's copy, an Edit)
+const lineRefusal = x => textRefusal(x.text) ?? (WHERE_RE.test(String(x.where ?? '')) ? null : `a lesson's where is any | project:<p> | lane:<p>/<l> (got ${JSON.stringify(x.where ?? '')})`);
+// S5b: an Edit changes a pending or loaded lesson, to a valid line, a known fault kind (or none), and changes something
+function editRefusal(d, l, x) {
+  if (!EDITABLE.includes(l.state)) return `${lessonRef(d.id, x.n)} is ${l.state}; edit needs ${EDITABLE.join(' | ')}`;
+  if (x.fault != null && !Object.hasOwn(FAULT_KINDS, x.fault)) return `a fault kind is ${Object.keys(FAULT_KINDS).join(' | ')} or none (got ${JSON.stringify(x.fault)})`;
+  if (x.text === l.text && x.where === l.where && (x.fault ?? null) === l.fault) return `nothing to change in ${lessonRef(d.id, x.n)}`;
+  return lineRefusal(x);
+}
 /** the proposal event of a lesson on dwarf d (stored pending): ['lesson', { act: 'add', n, text, where, from }] */
 export const lessonAdd = (d, { text, where, from }) => ['lesson', { act: 'add', n: nextN(d?.memory), text: String(text ?? '').trim(), where, from: from ?? null }];
 
@@ -85,18 +94,10 @@ export function lessonRefusal(d, ev, x = {}) {
   const mem = d.memory, l = mem.lessons.find(y => y.n === x.n);
   if (ev === 'memory-reset') return (x.ns || []).length || (x.rejected || []).length ? null : `${d.name} has no lesson to reset`;
   if (ev === 'memory-restore') { const s = mem.snapshots.find(y => y.seq === x.reset); return !s ? `${d.name} has no snapshot ${x.reset}` : s.restored ? `that snapshot of ${d.name} is already restored` : null; }
-  if (x.act === 'add' || x.act === 'copy') {
-    if (l) return `${d.name} already has lesson ${x.n}`;
-    return textRefusal(x.text) ?? (WHERE_RE.test(String(x.where ?? '')) ? null : `a lesson's where is any | project:<p> | lane:<p>/<l> (got ${JSON.stringify(x.where ?? '')})`);
-  }
+  if (x.act === 'add' || x.act === 'copy') return l ? `${d.name} already has lesson ${x.n}` : lineRefusal(x);
   if (!l) return `${d.name} has no lesson ${x.n} (norn dwarf lesson list ${d.id})`;
   if (x.act === 'revert') return STATES.includes(x.to) ? null : `a revert names a lesson state (${STATES.join(' | ')})`;
-  if (x.act === 'edit') {
-    if (!EDITABLE.includes(l.state)) return `${lessonRef(d.id, x.n)} is ${l.state}; edit needs ${EDITABLE.join(' | ')}`;
-    if (x.fault != null && !Object.hasOwn(FAULT_KINDS, x.fault)) return `a fault kind is ${Object.keys(FAULT_KINDS).join(' | ')} or none (got ${JSON.stringify(x.fault)})`;
-    if (x.text === l.text && x.where === l.where && (x.fault ?? null) === l.fault) return `nothing to change in ${lessonRef(d.id, x.n)}`;
-    return textRefusal(x.text) ?? (WHERE_RE.test(String(x.where ?? '')) ? null : `a lesson's where is any | project:<p> | lane:<p>/<l> (got ${JSON.stringify(x.where ?? '')})`);
-  }
+  if (x.act === 'edit') return editRefusal(d, l, x);
   if (!FROM[x.act]) return `unknown lesson act ${JSON.stringify(x.act)}`;
   if (!FROM[x.act].includes(l.state)) return `${lessonRef(d.id, x.n)} is ${l.state}; ${x.act} needs ${FROM[x.act].join(' | ')}`;
   if (x.act === 'reject' && !String(x.why ?? '').trim()) return 'reject needs --why';
