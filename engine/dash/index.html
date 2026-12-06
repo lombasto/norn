@@ -77,7 +77,7 @@ import { runsViewOf, runsViewQs } from '/pages/runs.mjs';
 import { acts as laneActs, laneEsc, placeOf, placeQs, placeEl, laneAt, planHz } from '/pages/lanes-acts.mjs';
 import { acts as runActs, runsClose } from '/pages/runs-acts.mjs';
 import { acts as contextActs } from '/pages/context-acts.mjs';
-import { acts as inboxActs, answerPaint, liveTick, pickClick, pickKey, pickKeep, pickFocus, sentState } from '/pages/inbox-acts.mjs';
+import { acts as inboxActs, answerPaint, liveTick, pickClick, pickKey, pickKeep, pickFocus, sentState, proseFit, proseLinks, proseKeys } from '/pages/inbox-acts.mjs';
 import { acts as ledgerActs } from '/pages/ledger-acts.mjs';
 import { acts as spendActs } from '/pages/spend-acts.mjs';
 import { acts as slopActs } from '/pages/slop-acts.mjs';
@@ -310,7 +310,7 @@ async function render(force = false, why = []) {
     if (S.find) { const box = document.querySelector('[data-filter]'); if (box) { box.value = S.find; draftNote(box); } S.find = null; }
     if (S.jump) { document.getElementById(S.jump)?.scrollIntoView({ block: 'center' }); S.jump = null; }
     if (S.tab === 'settings') { S.setVersion = d.version; S.setCat = document.querySelector('.scat:not([hidden])')?.dataset.cat ?? S.setCat; $('#set-search').value = S.setQ; setFilter(); dirty(); }
-    step('render:finish'); fxPaint(); proseFit(); applyFilters(); ORC.place(); err(''); step('ready');
+    step('render:finish'); fxPaint(); proseFit(C); applyFilters(); ORC.place(); err(''); step('ready');
     document.body.dataset.ready = S.tab;   // the ready signal: this tab's data is fetched and painted (tests wait on it, not on a clock)
   } catch (e) { err('Refresh failed: ' + e.message); document.body.dataset.ready = 'error'; }
 }
@@ -361,12 +361,13 @@ function paintMain(d) {
   // CI388: a repaint that draws the same page keeps the code map's frame - a rebuilt #main reloads it (the owner's open panel lost, a
   // request from it dropped), and a stream's derived event repaints Code with nothing new for the map
   if (S.tab === 'docs') S.docPop = Number($('#main details.dmark[open]')?.dataset.pop) || null;   // doc-findings-view S3: an open marker popover is drawn open again (the DOM, not 'toggle': a repaint can beat it)
-  const host = S.tab === 'settings' ? $('#setview-body') : $('#main'), html = renderTab(S.tab, d, { find: S.tab === 'docs' ? S.docFind : null, docShow: S.docShow, pop: S.docPop, theme: S.theme, run: S.run, strip: S.ov ?? null, project: S.project, setCat: S.setCat, setLevel: S.setLevel, syncOut: S.syncOut, sanitize, look: look(), art: assetImg, rm: S.rm, adoptAsk: S.adoptAsk, edits: S.adoptEdits, homeFilter: S.homeFilter, homeOpen: S.homeOpen, pickOpen: S.pickOpen, laneShow: S.laneShow, laneOpen: S.laneOpen, laneType: S.laneType, runsView: S.runsView, testsRt: S.testsRt, archiving: S.archiving, laneRefused: S.laneRefused, laneUndo: S.laneUndo, laneDetail: S.laneDetail, laneDet: S.laneDet, laneFile: S.laneFile, br: S.br, brUndo: S.brUndo });
+  const host = S.tab === 'settings' ? $('#setview-body') : $('#main'), html = renderTab(S.tab, d, { find: S.tab === 'docs' ? S.docFind : null, docShow: S.docShow, pop: S.docPop, theme: S.theme, run: S.run, strip: S.ov ?? null, project: S.project, setCat: S.setCat, setLevel: S.setLevel, syncOut: S.syncOut, sanitize, prose: proseKeys(C), look: look(), art: assetImg, rm: S.rm, adoptAsk: S.adoptAsk, edits: S.adoptEdits, homeFilter: S.homeFilter, homeOpen: S.homeOpen, pickOpen: S.pickOpen, laneShow: S.laneShow, laneOpen: S.laneOpen, laneType: S.laneType, runsView: S.runsView, testsRt: S.testsRt, archiving: S.archiving, laneRefused: S.laneRefused, laneUndo: S.laneUndo, laneDetail: S.laneDetail, laneDet: S.laneDet, laneFile: S.laneFile, br: S.br, brUndo: S.brUndo });
   if (!(html === S.painted && host.querySelector('#code-map-frame, #docs-split'))) host.innerHTML = html;   // ... and an unchanged Docs file is not drawn again (S3: its lit lines, its open popover stay)
   S.painted = html;
   if (S.tab === 'docs') { document.documentElement.style.setProperty('--hdr-h', ($('header')?.offsetHeight || 0) + 'px'); if (S.docHover) lightFind(host, S.docHover.id, S.docHover.lit); }   // the pinned bar sticks under the header; a hover outlives a repaint that drew the file anew
   if (S.tab === 'settings') $('#setview-title').innerHTML = setHead(d);   // settings-models S1: the heading names the project
   draftsRestore(keep); answerPaint(); pickFocus(pk);   // inbox-live S1: an answer in flight (or refused) shows on the new page too; S3: so does the selected option card, with the focus it had
+  proseLinks(C);   // readable-text S2: a path or GRD chip no key opened is asked about once a session; an answer makes it open its file / doc / run
   mountFeed(); for (const [k, run, top] of rs) { const el = $(k); if (el && (el.dataset.run ?? '') === run) el.scrollTop = top; } if (rrow) document.getElementById(rrow)?.focus({ preventScroll: true });   // the run document's live feed: its slot, else it stops
   if (home) homeRestore(home);
   if (lcard) document.getElementById(lcard)?.querySelector('.lhov > :first-child')?.focus();
@@ -489,8 +490,6 @@ document.addEventListener('click', e => {
   const j = e.target.closest?.('[data-rm-jump]'); if (j) { const el = document.getElementById(j.dataset.rmJump); if (el) { el.open = true; el.scrollIntoView({ block: 'start' }); } }
 });
 document.addEventListener('input', e => { const el = e.target.closest?.('[data-rmf]'); if (el) rmSet({ ...S.rm, [el.dataset.rmf]: el.type === 'checkbox' ? el.checked : el.value, item: null }); });
-// RM-30 S1 (prose.mjs): a long text is a 3-line preview + "more" on the phone; an opened one stays open over re-renders
-function proseFit() { for (const t of document.querySelectorAll('.prose.pclamp')) if (S.proseOpen.has(t.dataset.key)) { t.classList.add('open'); const b = t.nextElementSibling; if (b) { b.textContent = 'less'; b.setAttribute('aria-expanded', 'true'); } } }
 // RM-30 S1: a directive refused as a restatement (409 { dup }) = the plain-words notice under the bar (ui.mjs dupRefusal); its buttons
 // open the match, replace it with this wording (supersede, recorded) or keep both (new: true)
 function paintDup() { const el = $('#dupask'); el.innerHTML = S.dupAsk ? sanitize(dupRefusal(S.dupAsk)) : ''; el.hidden = !S.dupAsk; if (S.dupAsk) el.scrollIntoView({ block: 'nearest' }); }
@@ -637,7 +636,7 @@ document.addEventListener('change', e => { if (e.target.matches?.('#tests-q')) t
 document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches?.('#main tr[data-act=tests-case], #main tr[data-act=code-file]')) { e.preventDefault(); ACTS[e.target.dataset.act](e.target, C); }
   if (e.key === 'Escape' && !e.defaultPrevented) { if (S.tab === 'tests' && S.case) tcGo('case', null); else if (S.tab === 'code' && S.codeFile) tcGo('codeFile', null); } });
 const ACTS = { ...laneActs, ...runActs, ...contextActs, ...spendActs, ...slopActs, ...inboxActs, ...ledgerActs, ...tcActs, 'reload-keep': reloadKeep, 'reach-check': () => reachCheck() };
-const C = { S, render: () => render(), get, post, $, go: g => goTo(g), act, err, draftDrop, tabUrl, lanesRepaint, runsRepaint, feedGo: (p, r) => feedGo(p, r) };
+const C = { S, render: () => render(), get, post, $, go: g => goTo(g), act, err, draftDrop, tabUrl, lanesRepaint, runsRepaint, feedGo: (p, r) => feedGo(p, r), openStream: () => openStream(), openSrc: (f, l) => openSrc(f, l), sanitize };
 // ---- roadmap edit drawer (META-ROADMAP S3): a row's / theme's "..." or + Add opens it; each action = one POST /api/roadmap/<op>
 // (the page token, one record by dashboard). The reply's tree repaints the tab and the drawer at once; every other tab gets the
 // append through the state stream. A 409 (the item or the order moved on) says so and offers Reload: nothing was written. ----
@@ -765,6 +764,7 @@ document.addEventListener('focusin', e => e.target.closest?.('.lhov')?.classList
  *  is a new history entry (Back returns to the page it left); under All projects an item of a known project is #rm-<project>.<id>, its root opened and scrolled to */
 function ridGo(id, project = null) { const k = id.split(/[-:]/)[0];
   if (k === 'RM') { S.tab = 'roadmap'; S.rm = { item: id, view: S.rm.view, ...(S.project === 'all' && project ? { proj: project } : {}) }; S.rmJump = true; history.pushState(null, '', rmUrl()); render(); return; }   // META-ROADMAP S2
+  if (project && S.project === 'all') { S.project = project; openStream(); }   // readable-text S2: a chip's record opens in its project (Records, Lanes and Runs show one project's ids)
   S.tab = { DEC: 'records', DIR: 'records', Q: 'inbox', RUN: 'runs', L: 'lanes' }[k] ?? 'records'; S.sub = null;
   if (S.tab === 'lanes') { S.find = id.slice(2); S.laneShow = new Set(LANE_SHOW.map(c => c[0])); S.laneType = null; }
   placeSet(S.tab === 'runs' ? null : { tab: S.tab, id: S.tab === 'lanes' ? id.slice(2) : id }); if (S.tab === 'runs') S.jump = 'node-' + id;
@@ -917,10 +917,6 @@ document.addEventListener('click', e => {
   if (d.act === 'dup-replace' && S.dupAsk) { dirSend(S.dupAsk, { replace: d.id }); return; }
   if (d.act === 'dup-new' && S.dupAsk) { dirSend(S.dupAsk, { new: true }); return; }
   if (d.act === 'dup-open') { S.dupAsk = null; paintDup(); S.tab = 'records'; S.find = d.id; S.jump = 'rec-' + d.id; history.replaceState(null, '', `?project=${encodeURIComponent(S.project)}&tab=records`); render(); return; }
-  if (d.act === 'open-doc') { if (d.project && S.project !== d.project) S.project = d.project; S.tab = 'docs'; S.sub = null; S.doc = d.doc; S.docLine = null; S.docFind = null; history.pushState(null, '', tabUrl()); render(); return; }   // RM-30 S1: a path chip
-  if (d.act === 'copy-path') { navigator.clipboard?.writeText(d.copy).then(() => { b.textContent = '✓'; setTimeout(() => { b.textContent = '⧉'; }, 1200); }, () => err('Copy failed: the browser refused the clipboard')); return; }
-  if (d.act === 'prose-more') { const t = b.previousElementSibling, open = !t.classList.contains('open'); t.classList.toggle('open', open); b.setAttribute('aria-expanded', String(open)); b.textContent = open ? 'less' : 'more';
-    if (t.dataset.key) { if (open) S.proseOpen.add(t.dataset.key); else S.proseOpen.delete(t.dataset.key); } return; }
   if (d.act === 'settings-review') {   // META-PROFILE-BUG R1: each change in plain words + a flag on a recorded ruling / a retired executor
     const changes = {};
     for (const el of document.querySelectorAll(`${SETK}:not([disabled])`)) if (changed(el)) changes[el.dataset.key] = valueOf(el);

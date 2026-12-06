@@ -36,7 +36,7 @@ function census(only = null) {
 /** the calls of one census over the route's `now` allowance */
 const over = (r, seen) => { const left = { ...NOW[r.split('?')[0]] }; return [...seen].filter(([k, v]) => { const fn = k.split(' ')[0]; if (!(fn in left)) return true; left[fn] -= v; return left[fn] < 0; }); };
 
-const ROUTES = ['/', '/ui.mjs', '/norn/assets.json', '/api/projects', '/api/inbox', '/api/lanes', '/api/agents',
+const ROUTES = ['/', '/ui.mjs', '/norn/assets.json', '/api/projects', '/api/inbox', '/api/prose?project=kestrel', '/api/lanes', '/api/agents',
   '/api/map?project=kestrel', '/api/branches?project=kestrel', '/api/deliverables?project=kestrel', '/api/records?project=kestrel', '/api/roadmap?project=kestrel',
   '/api/usage', '/api/plan', '/api/docs?project=kestrel', '/api/instructions?project=kestrel', '/api/guard?project=kestrel',
   '/api/tests?project=kestrel', '/api/ledger?project=kestrel', '/api/settings?project=kestrel',

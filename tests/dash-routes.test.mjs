@@ -99,8 +99,8 @@ test('the census counts every GET of the Lanes page', () => {
   for (const k of LANES_KEYS.filter(x => x.startsWith('GET '))) assert.ok(census.includes(`'${k.slice(4)}`), `the census does not ask ${k}`);
 });
 
-// W9D4: the Inbox page's keys (its rows, the answer, a directive, the first task, the hand-edit card's two) and the Records page's
-const INBOX_KEYS = ['GET /api/handedit/diff', 'GET /api/inbox', 'POST /api/answer', 'POST /api/directive', 'POST /api/first-task', 'POST /api/handedit'];
+// W9D4: the Inbox page's keys (its rows, the answer, a directive, the first task, the hand-edit card's two, the prose context and its resolve call: readable-text S2) and the Records page's
+const INBOX_KEYS = ['GET /api/handedit/diff', 'GET /api/inbox', 'GET /api/prose', 'POST /api/answer', 'POST /api/directive', 'POST /api/first-task', 'POST /api/handedit', 'POST /api/prose/resolve'];
 const RECORDS_KEYS = ['GET /api/records', 'POST /api/decision/overrule', 'POST /api/directive/revoke'];
 test('the Inbox and Records pages are routes/inbox.mjs and routes/records.mjs: their keys there, their literals and stretches gone from server.mjs', () => {
   for (const [name, keys, firsts] of [['inbox', INBOX_KEYS, ['lazy', 'replyNow']], ['records', RECORDS_KEYS, ['noteTexts']]]) {   // regions.mjs MARKS of their stretches
