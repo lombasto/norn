@@ -15,7 +15,7 @@ import { BUDGETS } from '../engine/dash/speedwatch.mjs';
 import { lockSleeps } from '../engine/lib/records.mjs';
 import { snap } from '../engine/lib/fsnap.mjs';
 
-// one GET per budget row; `other` stands for every other /api/ GET (plan, projects, docs); the guard badge (part=badge) is not built yet
+// one GET per budget row; `other` stands for every other /api/ GET (plan, projects, docs)
 const ROUTES = [['/api/strip', '/api/strip?project=kestrel'], ['/api/lanes', '/api/lanes?project=kestrel'], ['/api/agents', '/api/agents?project=kestrel'],
   ['/api/home', '/api/home?project=kestrel'], ['/api/records', '/api/records?project=kestrel'], ['/api/guard', '/api/guard?project=kestrel'],
   ['/api/inbox', '/api/inbox?project=kestrel'], ['other', '/api/plan'], ['other', '/api/projects'],
@@ -25,12 +25,26 @@ const lim = (key, k) => BUDGETS.routes[key].now?.[k] ?? BUDGETS.routes[key][k];
 
 test('budgets.json: every route row has its five numbers, the process, alert and decay rows are whole', () => {
   for (const [key, b] of Object.entries(BUDGETS.routes)) {
-    if (key === '/api/stream') { assert.deepEqual([b.cpu_ms_per_poll, b.starts], [5, 0]); continue; }
     for (const k of ['p95_ms', 'max_ms', 'kb', 'starts', 'log_reads']) assert.ok(Number.isFinite(b[k]), `${key} ${k}`);
     for (const [k, v] of Object.entries(b.now ?? {})) assert.ok(v > b[k], `${key} now.${k} ${v} is a ratchet over its target ${b[k]}: delete it once at target`);
   }
   assert.deepEqual(Object.keys(BUDGETS).sort(), ['alert', 'decay', 'process', 'routes']);
   assert.deepEqual([BUDGETS.alert.window_min, BUDGETS.alert.clear_h, BUDGETS.decay.pct, BUDGETS.decay.days], [15, 24, 25, 7]);
+});
+
+// perf-decay D1 row 5 (RM-b-83): a budget row nothing measures is no budget (parsed_ratio, the stream's CPU per poll and the guard badge
+// were listed with no value for days): after the fixture's GETs and one fed loop minute (p99 needs a minute of ticks) every row has one
+test("after the fixture's GETs every row of budgets.json has a value; no row is left unmeasured", async () => {
+  const f = await fixture({ dash: { speedEvalMs: 0 } });
+  try {
+    for (const [, r] of ROUTES) for (let i = 0; i < 2; i++) assert.equal((await f.get(r)).status, 200, r);   // the second: past the warm-up, so its counts are judged
+    f.app.speed.evaluate({ count: 6000, p99: 5, max: 5, over: 0 });
+    const bs = (await f.get('/api/speed')).data.budgets, want = [...Object.keys(BUDGETS.routes).flatMap(k => ['p95_ms', 'max_ms', 'kb', 'starts', 'log_reads'].map(x => `${k} ${x}`)),
+      'loop_p99_ms', 'loop_max_ms', 'loop_over', 'rss_mb', 'lock_sleeps'];
+    assert.deepEqual(bs.map(b => b.budget).sort(), want.sort());
+    assert.deepEqual(bs.filter(b => b.value === null).map(b => b.budget), [], 'every budget measured');
+    assert.deepEqual(Object.keys(BUDGETS.process).sort(), ['lock_sleeps', 'loop_max_ms', 'loop_over_h', 'loop_over_ms', 'loop_over_n', 'loop_p99_ms', 'rss_mb', 'rss_samples']);
+  } finally { await f.done(); }
 });
 
 test('every budget route after its warm-up: 0 starts, log reads within now ?? log_reads, 0 sleeps, bytes within budget', async () => {
