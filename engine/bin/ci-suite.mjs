@@ -198,11 +198,13 @@ const runFile = (name, f, i) => new Promise(resolve => {
     `--test-reporter=${REPORTER}`, `--test-reporter-destination=${out}`, f], { env: { ...childEnv, TEMP: ft, TMP: ft, TMPDIR: ft, ...(census ? censusEnv(childEnv.NODE_OPTIONS, fwd(preload), cd) : {}) }, windowsHide: true });
   const buf = [];
   child.stdout.on('data', d => buf.push(d)); child.stderr.on('data', d => buf.push(d));
-  let hung = false, ended = false;
+  let hung = false, ended = false, held = false;
   // DEC-1088: its kills are receipted (kills.mjs: the calling run's state, else <tmp>/norn-kills.jsonl)
   const cap = setTimeout(() => { hung = true; killTree(child.pid, { killer: `ci-suite pid ${process.pid}`, reason: `${f}: no exit within the ${capS} s per-file cap` }); }, capS * 1000);
-  // a killed file ends at its exit even if a stray grandchild still holds its pipes
-  child.on('exit', () => { if (hung) setTimeout(() => end(null, 'killed'), 5000).unref(); });
+  // close-exit: 'close' waits for every holder of the file's stdout/stderr, so a grandchild that keeps them ended a file never (the
+  // cap then killed a dead pid and no 'exit' came again: the shard sat to the job's 60 min timeout). Every exit arms a 5 s bound; past
+  // it the file ends with its exit code, a LEAK names the held stdio, and our ends of the pipes are dropped. The cap is for no exit only.
+  child.on('exit', (code, sig) => { clearTimeout(cap); setTimeout(() => { held = !ended; end(code, sig); child.stdout.destroy(); child.stderr.destroy(); }, 5000).unref(); });
   const end = (status, signal) => {
     if (ended) return; ended = true; clearTimeout(cap); running.delete(f); doneN++;
     const wall = Date.now() - t0;
@@ -213,8 +215,10 @@ const runFile = (name, f, i) => new Promise(resolve => {
     const row = { ...timeRow(f, wall, lines ?? []), phase: name, ...(census ? censusCount(cd) : {}) };
     const fails = lines ? lines.filter(x => x.top == null)
       .map(x => ({ file: x.file ? fwd(path.relative(process.cwd(), x.file)) : f, name: x.name })) : hung ? [] : null;
-    const { left, leak } = leakAfter(f, ft);
+    const { left, leak: alive } = leakAfter(f, ft);
     for (const p of left) killTree(p.pid, { killer: `ci-suite pid ${process.pid}`, reason: `${f}: left alive after the file (its command line names ${fwd(ft)})` });
+    const stdio = held ? 'left its stdio still held 5 s after its exit (a process it started keeps the pipe open)' : null;
+    const leak = alive || stdio ? { file: f, name: [stdio, alive?.name].filter(Boolean).join('; ') } : null;
     resolve({ f, status, signal, fails, leak, hang, row });
   };
   child.on('close', end);

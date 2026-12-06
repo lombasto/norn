@@ -9,19 +9,24 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
 import { timed } from './helpers/race.mjs';
-import { BROWSERS } from '../engine/lib/shot.mjs';
+import { BROWSERS, removeProfile } from '../engine/lib/shot.mjs';
 import { killTree } from '../engine/lib/killtree.mjs';
 import { openPage } from './helpers/cdp.mjs';
 
 after(cleanTmp);
+// CI 47584371051 (windows): cleanTmp's plain rmSync met a meta-cdp dir still held - the fake browser's exe, script or log in it - and
+// failed EPERM. Each case removes its own dir through shot's teardown first: every process naming the dir (the fake msedge.exe,
+// mute-browser.mjs) waited for, then removed; one still on it is named in the red.
+const dropTmp = (t, tmp) => t.after(async () => { const r = await removeProfile(path.dirname(path.dirname(tmp))); assert.ok(r.ok, r.why); });
 const HERE = path.dirname(fileURLToPath(import.meta.url)), FAKE = path.join(HERE, 'fixtures', 'fake-browser.mjs');
 
 // MAIL-a-541 (CI 46940160170): msedge did not start and branches.test.mjs then sat to the 600 s cap. Its browser test opened the page
 // outside its try (`const f = await fixture(), pg = await openPage()`): the launch error skipped the finally, the dashboard server
 // stayed listening and held the file's event loop. The installed browser is faked through findBrowser's own env (Windows: the
 // ProgramFiles(x86) row; Linux: the first name on PATH); macOS rows are absolute /Applications paths, nothing to fake there.
-test('branches.test.mjs: the browser does not start - its browser test fails in seconds and the file exits, the dashboard closed', { skip: !['win32', 'linux'].includes(process.platform) && 'the browser rows are absolute app paths on macOS' }, async () => {
+test('branches.test.mjs: the browser does not start - its browser test fails in seconds and the file exits, the dashboard closed', { skip: !['win32', 'linux'].includes(process.platform) && 'the browser rows are absolute app paths on macOS' }, async t => {
   const tmp = mkTmp('meta-cdp-'), row = BROWSERS.find(b => b.os === process.platform), env = { ...process.env };
+  dropTmp(t, tmp);
   delete env.META_TEST_BROWSER; delete env.NODE_TEST_CONTEXT;   // its own run, its report in plain text
   let exe;
   if (process.platform === 'win32') { const key = Object.keys(env).find(k => k.toLowerCase() === 'programfiles(x86)') || 'ProgramFiles(x86)'; env[key] = tmp; exe = path.join(tmp, row.path.replace(/^%[^%]+%\//, '')); }
@@ -31,7 +36,7 @@ test('branches.test.mjs: the browser does not start - its browser test fails in 
   const child = spawn(process.execPath, ['--test-name-pattern=^the browser: Branches', path.join(HERE, 'branches.test.mjs')], { cwd: path.join(HERE, '..'), env, windowsHide: true });
   let out = ''; child.stdout.on('data', d => { out += d; }); child.stderr.on('data', d => { out += d; });
   const code = await timed(new Promise(r => child.once('exit', c => r(c))), 60000, 'HUNG');
-  if (code === 'HUNG') child.kill('SIGKILL');
+  if (code === 'HUNG') killTree(child.pid, { killer: `cdp.test pid ${process.pid}`, reason: 'branches.test.mjs did not exit in 60 s' });   // its browser too
   assert.notEqual(code, 'HUNG', `the file did not exit within 60 s of its browser failing to start:\n${out.slice(-3000)}`);
   assert.equal(code, 1, out.slice(-3000));
   assert.match(out, /no DevTools port from .*\(exit \d+\)/, 'the test failed on the launch, naming the exit');
@@ -39,8 +44,9 @@ test('branches.test.mjs: the browser does not start - its browser test fails in 
 
 // a browser that dies once its page is up closes the DevTools socket: a call still out was never answered and a later one went
 // nowhere (WebSocket.send drops a message on a closed socket) - either way the test's await never ended
-test('openPage: the browser dies with its page up - the next call fails at once naming the browser, it never waits', async () => {
+test('openPage: the browser dies with its page up - the next call fails at once naming the browser, it never waits', async t => {
   const tmp = mkTmp('meta-cdp-'), logf = path.join(tmp, 'fake.log');
+  dropTmp(t, tmp);
   process.env.FAKE_BROWSER_LOG = logf;
   let pg;
   try { pg = await openPage([800, 600], { browser: { kind: 'chrome', exe: process.execPath, prefix: [FAKE] } }); } finally { delete process.env.FAKE_BROWSER_LOG; }
@@ -57,15 +63,16 @@ test('openPage: the browser dies with its page up - the next call fails at once 
 });
 
 // a browser that took the WebSocket connection and then hung: no open, no error, no close of its own
-test('openPage: a DevTools WebSocket that never opens fails openPage in 10 s, the browser ended', async () => {
+test('openPage: a DevTools WebSocket that never opens fails openPage in 10 s, the browser ended', async t => {
   const tmp = mkTmp('meta-cdp-'), fake = path.join(tmp, 'mute-browser.mjs');
+  dropTmp(t, tmp);
   fs.writeFileSync(fake, `import fs from 'node:fs'; import path from 'node:path'; import http from 'node:http';
 const profile = process.argv.find(a => a.startsWith('--user-data-dir=')).slice(16), held = [];
 const srv = http.createServer((q, s) => s.end(JSON.stringify([{ type: 'page', webSocketDebuggerUrl: 'ws://127.0.0.1:' + srv.address().port + '/devtools/page/P1' }])));
 srv.on('upgrade', (q, sock) => held.push(sock));
 srv.listen(0, '127.0.0.1', () => fs.writeFileSync(path.join(profile, 'DevToolsActivePort'), srv.address().port + '\\n/devtools/browser/mute\\n'));
 `);
-  const t0 = Date.now(), r = await timed(openPage([800, 600], { browser: { kind: 'chrome', exe: process.execPath, prefix: [fake] } }).then(p => { p.close(); return 'opened'; }, e => e.message), 20000, 'HUNG');
+  const t0 = Date.now(), r = await timed(openPage([800, 600], { browser: { kind: 'chrome', exe: process.execPath, prefix: [fake] } }).then(async p => { await p.close(); return 'opened'; }, e => e.message), 20000, 'HUNG');
   assert.match(r, /DevTools WebSocket of .* did not open in 10 s/, r);
   assert.ok(Date.now() - t0 < 20000);
 });

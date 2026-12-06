@@ -162,6 +162,22 @@ test('ci-suite: each file prints "start <file>"; a file past --file-cap is kille
   assert.equal(bad.status, 2); assert.match(bad.stderr, /--file-cap/);
 });
 
+// close-exit (CI-47571393291 notes, latent): a file ended only on 'close', so a grandchild holding its stdio kept the shard to the job's
+// 60 min timeout. --test-isolation=none: the fixture's grandchild then inherits the pipe ci-suite reads, not the runner's own.
+test('a test file whose process exits while a grandchild keeps its stdout open ends within the bound and is reported as a leak, not a hang', { timeout: 120000 }, t => {
+  const held = path.join(mkTmp('meta-ci-held-'), 'pid'), env = { ...suiteEnv(process.env), CI_SUITE_HELD_PID: held };
+  // the grandchild ends by itself in 120 s (and with the suite's job on Windows): no pid file or a gone pid leaves nothing to kill
+  t.after(() => { try { process.kill(Number(fs.readFileSync(held, 'utf8'))); } catch (e) { if (!['ENOENT', 'ESRCH'].includes(e.code)) throw e; } });
+  env.NODE_OPTIONS = `${env.NODE_OPTIONS ?? ''} --test-isolation=none`.trim();
+  const t0 = Date.now();
+  const r = spawnSync(process.execPath, [CI, '--file-cap', '60', 'tests/fixtures/ci-suite-held/held.test.mjs'], { cwd: REPO, encoding: 'utf8', env, timeout: 90000, windowsHide: true });
+  assert.equal(r.error, undefined, 'the suite itself ended');
+  assert.ok(Date.now() - t0 < 40000, `ended within the bound, not at the cap: ${Date.now() - t0} ms\n${r.stdout}`);
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stdout, /LEAK RED: tests\/fixtures\/ci-suite-held\/held\.test\.mjs :: .*stdio still held/);
+  assert.match(r.stdout, /ci-suite: 0 listed red\(s\), 0 new, 1 leak\(s\), 0 hang\(s\)/);
+});
+
 // ---------- RM-26 S0: the per-file time JSON (--json) and the process census (--census) ----------
 test('timeRow: cases_ms sums the top-level case lines only; outside_ms is the rest of the wall', () => {
   assert.deepEqual(timeRow('tests/a.test.mjs', 1000.4, [{ top: 'a', ms: 100.2 }, { top: 'b', ms: 299.9 }, { file: null, name: 'b', nesting: 0 }]),
