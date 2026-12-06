@@ -35,6 +35,8 @@ function census(only = null) {
   syncBuiltinESMExports();   // the engine's named imports see the patched forms
   return { seen, undo: () => { for (const k of SYNC) fs[k] = orig[k]; for (const k of CP_SYNC) cp[k] = orig[k]; fs.realpathSync = rp; syncBuiltinESMExports(); } };
 }
+/** the dashboard's chat process: the fake chat CLI (bin/fake-chat.mjs) on the session the chat names */
+const fakeChat = (exe, args, opts) => { const i = args.findIndex(a => a === '--session-id' || a === '--resume'); return cp.spawn(process.execPath, [FAKE_CHAT, ...args.slice(i, i + 2)], opts); };
 /** the calls of one census over the route's `now` allowance */
 const over = (r, seen) => { const left = { ...NOW[r.split('?')[0]] }; return [...seen].filter(([k, v]) => { const fn = k.split(' ')[0]; if (!(fn in left)) return true; left[fn] -= v; return left[fn] < 0; }); };
 
@@ -147,7 +149,6 @@ test('no stream / chat / file route makes a sync fs call', async () => {
 // counted here (the GET census holds the reads). Each POST is valid and lands (2xx).
 const WRITES = new Set(['writeFileSync', 'appendFileSync', 'mkdirSync', 'unlinkSync', 'renameSync', 'fsyncSync', 'rmSync', 'openSync', ...CP_SYNC]);
 test('no warmed POST write route makes a sync fs write or a sync child process', async () => {
-  const fakeChat = (exe, args, opts) => { const i = args.findIndex(a => a === '--session-id' || a === '--resume'); return cp.spawn(process.execPath, [FAKE_CHAT, ...args.slice(i, i + 2)], opts); };
   const f = await fixture({ project: { lane_defaults: { worktree: '${state}/wt/${lane}', notes: '${state}/notes/${lane}/NOTES.md' } }, dash: { chatSpawnFn: fakeChat, chatIdleMs: 60000 } });
   // resume 3 step 3: two running runs to stop (warm + counted) and a git root for the first-task lane's worktree;
   // they run on gen, not on the lane the archive tap archives: a lane with a live run cannot be archived (records.mjs archiveGuard)
@@ -208,4 +209,28 @@ test('no warmed POST write route makes a sync fs write or a sync child process',
     }
   } finally { await f.done(); }
   assert.equal(out.length, 0, out.join('\n'));
+});
+
+// dash-speed S8a: the chat's outbox timer (every 500 ms while a chat process runs) drains N events - a read and an unlink each - beside
+// a GET: no sync fs call on the chat path in that window (the census's 0), and the GET answers while the drain still has files left
+test('a chat drain tick of many outbox events makes no sync fs call and does not hold up a concurrent GET', async () => {
+  const f = await fixture({ dash: { chatSpawnFn: fakeChat, chatIdleMs: 60000 } });
+  const N = 400, box = path.join(f.pa.state, 'chat', 'outbox'), left = async () => (await fs.promises.readdir(box).catch(() => [])).filter(n => n.endsWith('.json')).length;
+  try {
+    assert.equal((await f.post('/api/chat/send', { project: 'kestrel', text: 'census drain' })).status, 200);   // the process runs: its outbox timer is on
+    await f.get('/api/projects');   // warm
+    for (let i = 0; i < N; i++) emit(f.pa.state, { kind: 'show', path: `census-${i}.md` });
+    const c = census();
+    let ms, during;
+    try {
+      while ((await left()) === N) await new Promise(ok => setTimeout(ok, 5));   // the tick has begun
+      const t0 = Date.now(), st = (await fetch(f.url + '/api/projects')).status; ms = Date.now() - t0; during = await left();
+      assert.equal(st, 200);
+      for (const t1 = Date.now(); (await left()) && Date.now() - t1 < 30000;) await new Promise(ok => setTimeout(ok, 20));
+    } finally { c.undo(); }
+    const chatSync = [...c.seen].filter(([k]) => /chat(act)?.mjs/.test(k));
+    assert.deepEqual(chatSync, [], 'sync fs calls on the chat path during the drain');
+    assert.equal(await left(), 0, 'the drain took every event');
+    assert.ok(during > 0, `the GET answered in ${ms} ms, after the drain had ended: it waited for it`);
+  } finally { await f.done(); }
 });
