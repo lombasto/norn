@@ -16,10 +16,11 @@ import { openPage, skipWhy } from './helpers/cdp.mjs';
 
 const DASH = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'engine', 'dash');
 const ALL = LANE_SHOW.map(g => g[0]);
-// a GET /api/lanes row: st is lanestate.mjs's answer (built by hand here; extra.st overrides its fields), line its sentence and who moves it next
+// a GET /api/lanes row: st is lanestate.mjs's answer as the page reads it (built by hand here; extra.st overrides its fields; lanes-size S1: no
+// facts - said has them), line its sentence and who moves it next; a dwarf by its id (the answer's dwarves say who)
 // said = st.facts as the row prints them ({ key, tone, words, track }): the fact lines, the work cells and the PR track are read from it
-const lane = (name, group, { st = {}, ...extra } = {}) => ({ name, id: `L:${name}`, project: 'k', state: 'active', data: {}, run: `RUN-${name.length}`, run_state: 'exited', line: 'Finished: S1 landed - Norn archives it by itself', said: [], ...extra,
-  st: { lane: name, home: extra.home ?? null, state: 'finished', reason: 'Finished: S1 landed', who: 'Norn', run: extra.run === undefined ? `RUN-${name.length}` : extra.run, stage: null, group, since: null, as_of: null, facts: [], acts: [], valid_until: null, ...st } });
+const lane = (name, group, { st = {}, ...extra } = {}) => ({ name, id: `L:${name}`, project: 'k', state: 'active', run: `RUN-${name.length}`, run_state: 'exited', line: 'Finished: S1 landed - Norn archives it by itself', said: [], ...extra,
+  st: { state: 'finished', group, reason: 'Finished: S1 landed', who: 'Norn', stage: null, acts: [], ...st } });
 // a delivery fact with its place on the PR track (lanestate.mjs whereOf: { step, pr, url, install })
 const dlvFact = (step, pr, tone, words, install = false) => ({ key: 'delivery', tone, words, track: { step, pr, url: pr == null ? null : `https://example.invalid/pr/${pr}`, install } });
 const ROWS = [lane('ask', 'needs', { ask: 'Q-7', st: { state: 'waits-you' } }), lane('go', 'running', { run_state: 'running', line: 'Running claude for 5 min / budget 60 - Norn watches it', started: new Date(Date.now() - 3e5).toISOString(), budget_min: 60, st: { state: 'running' } }),
@@ -135,11 +136,11 @@ test('the PR track: done -> PR -> merged (-> installed for an install target, c3
 // owner list 2026-11-23 item 3 (SPEC 3 L1-L4): every lane with a run shows its priority (faded when the default), the select only
 // while its run is live, and a "who" line: the dwarf (or the kind word) · the agent file · the executor and model, Claude included
 test('L1-L4 the priority chip on every lane with a run, the select only while live; the who line names the dwarf, the agent and the model', () => {
-  const rows = [lane('ended', 'today', { priority: { p: 'P1', dflt: false, live: false }, dwarf: { id: 'brokk', name: 'Brokk' }, agent: 'kestrel-implementer', executor: 'claude', model: 'claude-opus-5-5', effort: 'medium' }),
+  const rows = [lane('ended', 'today', { priority: { p: 'P1', dflt: false, live: false }, dwarf: 'brokk', agent: 'kestrel-implementer', executor: 'claude', model: 'claude-opus-5-5', effort: 'medium' }),
     lane('queued', 'waiting', { run: 'RUN-9', run_state: 'queued', priority: { p: 'P1', dflt: false, live: true } }),
     lane('plain', 'today', { priority: { p: 'P2', dflt: true, live: false }, kind_word: 'check-in' }), lane('never', 'today', { run: null, run_state: null, priority: null })];
   const plan = { parts: [{ project: 'k', priorities: ['P0', 'P1', 'P2'], upnext: [{ id: 'RUN-9', priority: 'P1' }, { id: 'RUN-6', priority: 'P1' }] }] };
-  const h = renderTab('lanes', { lanes: rows, plan }, { project: 'k', now: Date.now(), laneShow: ALL }), art = n => h.match(new RegExp(`<article class="lrow[^"]*" id="lane-${n}"[^]*?</article>`))[0];
+  const h = renderTab('lanes', { lanes: rows, plan, dwarves: { brokk: { id: 'brokk', name: 'Brokk' } } }, { project: 'k', now: Date.now(), laneShow: ALL }), art = n => h.match(new RegExp(`<article class="lrow[^"]*" id="lane-${n}"[^]*?</article>`))[0];
   assert.match(art('ended'), /<span class="chip idle prio"[^>]*>P1<\/span>/, 'L1 an ended run keeps its priority'); assert.doesNotMatch(art('ended'), /<select/, 'L1 no select once it ended');
   assert.match(art('queued'), /<select class="pl-prio" data-act="prio" data-project="k" data-run="RUN-9"/, 'L2 a queued run: the select');
   assert.match(art('plain'), /<span class="chip idle prio dflt"[^>]*>P2<\/span>/, 'L3 no priority: P2, the default');
@@ -326,11 +327,11 @@ test('lanes-planned S4 the browser: the horizon select is at least 44 px tall at
 // Open - with the PR said once (Landed) and the details (GET /api/lane: findings, the plan, outputs) inside that row, never above the board
 const STORY = ['Asked', 'Ran', 'Cost', 'Landed', 'Decided', 'Open'];
 const READER = lane('pytest-reader', 'today', { run: 'RUN-140', ask: 'Q-81', usd: { total: 4.38, live: 0, runs: 4 },
-  driver: { objective: 'Read pytest output', sources: [{ kind: 'brief', id: 'task-reader-brief', title: 'Read pytest output into the run record', doc: 'brief:task-reader-brief', href: '?tab=docs' }] },
   runs: [{ id: 'RUN-137', stage: 'S1', cls: 'handoff', word: 'HANDOFF', min: 40, link: null, of: null, round: 1 }, { id: 'RUN-138', stage: 'S1', cls: 'done', word: 'DONE', min: 30, link: 'handoff', of: 'RUN-137', round: 1 },
     { id: 'RUN-139', stage: 'S1', cls: 'done', word: 'DONE', min: 5, link: 'round', of: 'RUN-137', round: 2 }, { id: 'RUN-140', stage: 'S1', cls: 'done', word: 'DONE', min: 4, link: 'round', of: 'RUN-137', round: 3 }],
   said: [dlvFact('merged', 350, 'green', 'landed as PR #350')] });
-const READER_DET = { project: 'k', lane: 'pytest-reader', dir: '/s/notes/pytest-reader', findings: { text: 'The reader parses **every** pytest line.' }, outputs: [], written: [],
+const READER_DET = { project: 'k', lane: 'pytest-reader', dir: '/s/notes/pytest-reader',   // lanes-size S1: the driver comes with the details
+  driver: { objective: 'Read pytest output', sources: [{ kind: 'brief', id: 'task-reader-brief', title: 'Read pytest output into the run record', doc: 'brief:task-reader-brief', href: '?tab=docs' }] }, findings: { text: 'The reader parses **every** pytest line.' }, outputs: [], written: [],
   plan: { run: 'RUN-136', title: 'Decide: pytest-reader plan', open: 1, stages: [{ key: 'S2', title: 'xdist', where: 'waiting for your pick' }] },
   asks: [{ id: 'Q-81', title: 'reader: keep xfail?', open: true, state: 'open' }, { id: 'Q-80', title: 'reader: where the parse lives', open: false, state: 'answered', answer: { choice: 'a', text: 'in lib', by: 'owner', at: '2026-11-30T10:00:00Z' } }],
   prs: [{ number: 350, url: 'https://example.invalid/pr/350', state: 'merged', merged_at: '2026-11-30T12:00:00Z', dlv: 'DLV-b-139', branch: 'norn/b/pytest-reader' }, { number: 349, url: 'https://example.invalid/pr/349', state: 'closed', dlv: 'DLV-b-138', branch: 'norn/b/pytest-reader' }] };
@@ -428,15 +429,15 @@ test('S4 the browser at 390 px: a click on the chevron opens the lane\'s story i
 // ui-pass S4 round 2: the live trial - a dashboard that has just started has no deliverables answer yet (GET /api/lanes backlog.pending,
 // server.mjs deliverablesOf, ~1 min): Landed must not say "nothing landed" / "no PR yet" about work that merged hours before. S2b: Landed
 // is the delivery fact of the lane's state, read from the records - it waits for no child's answer, so it is the same while pending
-const OUT = { text: 'code → PR to norn-public' };
+const OUT = { text: 'code → PR to norn-public' }, QUIET_DET = { project: 'k', lane: 'bare', dir: '/s/notes/bare', outputs: [], written: [], asks: [], prs: [], output: OUT };   // lanes-size S1: the output comes with the details
 test('S4 r2 Landed needs no deliverables answer: the delivery fact\'s track while it is pending too; with no such fact where the output goes, never nothing landed or no PR yet', () => {
-  const merged = lane('stage-landed', 'today', { output: OUT, said: [dlvFact('merged', 374, 'green', 'landed as PR #374')] });
-  const quiet = lane('bare', 'waiting', { run: null, run_state: null, runs: [], output: OUT }), none = lane('typeless', 'waiting', { run: null, run_state: null, runs: [] });
-  const at = (rows, backlog) => renderTab('lanes', { lanes: rows, backlog }, { project: 'k', now: Date.parse('2026-12-01T09:00:00Z'), laneShow: ALL, laneOpen: new Set(rows.map(l => `k:${l.name}`)) });
+  const merged = lane('stage-landed', 'today', { said: [dlvFact('merged', 374, 'green', 'landed as PR #374')] });
+  const quiet = lane('bare', 'waiting', { run: null, run_state: null, runs: [] }), none = lane('typeless', 'waiting', { run: null, run_state: null, runs: [] });
+  const at = (rows, backlog, det = null) => renderTab('lanes', { lanes: rows, backlog }, { project: 'k', now: Date.parse('2026-12-01T09:00:00Z'), laneShow: ALL, laneOpen: new Set(rows.map(l => `k:${l.name}`)), laneDetail: det && `k:${det.lane}`, laneDet: det });
   for (const backlog of [{ pending: true }, { pending: false, n: 0, text: 'done, not merged: 0' }]) {
     const h = at([merged, quiet, none], backlog), w = backlog.pending ? 'pending' : 'answered';
     assert.match(lineOf(expOf(h, 'stage-landed'), 'Landed'), /^<span class="ltrack"[^>]*aria-label="PR track: merged \(PR #374\)"/, `${w}: the merged PR, from the delivery fact`);
-    assert.equal(lineOf(expOf(h, 'bare'), 'Landed'), '<span class="lane-out">code → PR to norn-public</span>', `${w}: no delivery fact - where its output goes, and no word of a PR`);
+    assert.equal(lineOf(expOf(at([merged, quiet, none], backlog, QUIET_DET), 'bare'), 'Landed'), '<span class="lane-out">code → PR to norn-public</span>', `${w}: no delivery fact - where its output goes, and no word of a PR`);
     assert.equal(lineOf(expOf(h, 'typeless'), 'Landed'), '<span class="mute">not loaded</span>', `${w}: no fact, no output, its PRs not loaded - nothing is claimed`);
     for (const n of ['bare', 'typeless']) assert.equal(lineOf(expOf(h, n), 'Ran'), '<span class="mute">no run</span>', `${w} ${n}: by hand or nothing built is not known before its PRs are loaded`);
     assert.doesNotMatch(h, /no PR yet|nothing landed/, `${w}: no row states it, open or closed`);

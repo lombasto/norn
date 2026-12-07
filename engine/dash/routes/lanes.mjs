@@ -146,13 +146,26 @@ export default cx => {
   // folder (its mtime: a brief written or removed). A brief edited in place shows at the next records change.
   const drv = new WeakMap();
   const drvOf = p => { const s = st(p), key = `${dlv.get(p.name)?.sig ?? ''}|${statS(briefsDirOf(p))?.mtimeMs ?? ''}`; let m = drv.get(s); if (m?.key !== key) drv.set(s, m = { key, by: new Map() }); return m; };
+  // one lane's { driver, lane_type, output } from the kept map m; o: the shared inputs, built by the caller on its first miss only
+  const purposeOf = (p, m, lane, dl, o) => { let c = m.by.get(lane); if (c) return c; const dv = dl.filter(r => r.lane === lane), O = o();
+    const lane_type = laneType(lane, { ...O, commits: dv.map(r => r.subject).filter(Boolean) });
+    m.by.set(lane, c = { driver: laneDriver(lane, O), lane_type, output: laneOutput(lane_type.type, { deliverables: dv, notes: notesOf(p, lane, O.ix), repo: p.root ? path.basename(p.root) : null }) }); return c; };
+  const purposeIn = p => { let o = null; return () => (o ??= { items: st(p).items, ix: ixOf(p), roadmap: loadRoadmap(p.state), briefTitle: briefHead, briefsDir: briefsDirOf(p), project: p.name }); };
   function withDriver(p, rows) {
-    const m = drvOf(p), dl = deliverablesOf(p).rows || []; let o = null;   // o: built on the first miss only
-    return rows.map(l => { const dv = dl.filter(r => r.lane === l.name); let c = m.by.get(l.name);
-      if (!c) { o ??= { items: st(p).items, ix: ixOf(p), roadmap: loadRoadmap(p.state), briefTitle: briefHead, briefsDir: briefsDirOf(p), project: p.name };
-        const lane_type = laneType(l.name, { ...o, commits: dv.map(r => r.subject).filter(Boolean) });
-        m.by.set(l.name, c = { driver: laneDriver(l.name, o), lane_type, output: laneOutput(lane_type.type, { deliverables: dv, notes: notesOf(p, l.name, o.ix), repo: p.root ? path.basename(p.root) : null }) }); }
-      return { ...l, driver: c.driver, lane_type: c.lane_type, output: c.output }; });
+    const m = drvOf(p), dl = deliverablesOf(p).rows || [], o = purposeIn(p);
+    return rows.map(l => { const c = purposeOf(p, m, l.name, dl, o); return { ...l, driver: c.driver, lane_type: c.lane_type, output: c.output }; });
+  }
+  // lanes-size S1 (RM-b-82): GET /api/lanes was 488 KB for norn's 127 rows against its 200 KB row (649.8 KB archived): each row carried
+  // its dwarf's look again on every run bead, its lane card (a second copy of its driver, line and facts: the Runs page's lane cell builds
+  // its own), the lane record's data, st's facts beside said, and every driver source. The answer's row is what the closed row paints: a
+  // dwarf and a roadmap item by id, their names once per answer (dwarves, rm_titles), st as the page reads it. The open row's driver and
+  // output come with the lane's details (GET /api/lane); the rows the share hands the other routes keep their whole shape.
+  function answerOf(rows) {
+    const dwarves = {}, rm_titles = {}, who = d => { if (!d) return null; dwarves[d.id] = { ...d, ...dwarves[d.id] }; return d.id; };   // another home's run has no look: the first with one keeps it
+    const lanes = rows.map(({ card, data, driver, output, dwarf, runs, st: s, ...l }) => ({ ...l, dwarf: who(dwarf), runs: runs.map(r => ({ ...r, dwarf: who(r.dwarf) })),
+      st: { state: s.state, group: s.group, reason: s.reason, who: s.who, stage: s.stage, acts: s.acts },
+      rm: (driver?.sources ?? []).filter(x => x.kind === 'rm').map(x => { rm_titles[x.id] = x.title; return x.id; }) }));
+    return { lanes, dwarves, rm_titles };
   }
   /** run id -> its progress, for the worker runs among ids (a run with a brief and a lane); ctxOf(id) = its context now | null */
   async function progressOf(p, ids, ctxOf = () => null) {
@@ -185,26 +198,27 @@ export default cx => {
   // no closure and no ended run's line ("stopped at 3 of 3") of another reader beside the state
   async function withCards(p, rows) {
     const pg = await progressOf(p, rows.filter(l => l.run_state === 'running').map(l => l.run).filter(Boolean));
-    return rows.map(l => { const g = pg.get(l.run); return { ...l, ...(g ? { progress: g } : {}), card: cardOf({ ...l, stage: l.st.stage }, g) }; });
+    return rows.map(l => { const g = pg.get(l.run); return g ? { ...l, progress: g } : l; });
   }
   /**
    * GET /api/lane?project=&lane=: a lane's details - its Findings (the last 'Summary for the owner' of its NOTES.md, verbatim), its
    * Outputs (every file under its notes folder, grouped, with size, time and the run that wrote it; a file opens in the Docs reader
    * by its path - pathDoc / GET /api/file, the one path guard), the plan's decision and where each stage is now, the owner questions
    * on the lane with their answers, every PR it produced, its state (`st`: lanestate.mjs laneState, `line`: its one line, as on its
-   * row), and of its subject run, once ended, its own last summary line and the background work its CLI cut off
+   * row), of its subject run, once ended, its own last summary line and the background work its CLI cut off, and the open row's
+   * driver (why the lane exists, every source) and output (where its work goes) - lanes-size S1: no longer on every /api/lanes row
    */
   async function laneDetail(p, lane) {
     const items = st(p).items;
     if (!items[laneId(lane, p.state)]) throw fail(404, `No lane ${lane}`);
     const s = lanesState(worldOf(p), { all: true }).find(x => x.lane === lane), dir = notesDirOf(p.state, lane, items), runs = laneRuns(lane, items), r = items[s.run] ?? null, o = outcomeOf(r);
     const notesFile = [path.join(dir, 'NOTES.md'), r?.data.notes].filter(Boolean);
-    await Promise.all([primeProposals(items), prime({ files: notesFile })]);
-    const R = loadRoadmap(p.state), files = await walkOutputs(dir), dl = deliverablesOf(p).rows || [], prop = proposalsOf(items, R, { all: true }).find(x => x.lane === lane) ?? null;
+    await Promise.all([primeProposals(items), prime({ files: notesFile }), primeBriefs(p, [lane])]);
+    const R = loadRoadmap(p.state), files = await walkOutputs(dir), dl = deliverablesOf(p).rows || [], pu = purposeOf(p, drvOf(p), lane, dl, purposeIn(p)), prop = proposalsOf(items, R, { all: true }).find(x => x.lane === lane) ?? null;
     const notes = notesFile.map(readText).find(t => t !== null) ?? null;
     const written = ['no-result', 'crash', 'lost', 'killed'].includes(o) ? files.filter(f => Date.parse(f.mtime) >= Date.parse(r.created) - 60e3) : [];
     return { project: p.name, lane, dir: dir.split(path.sep).join('/'), findings: ownerSummary(notes), outputs: groupOutputs(files, runs), plan: lanePlan(prop, { items, R, rows: dl }),
-      asks: laneAsks(items, lane), prs: lanePrs(dl, lane), st: s, line: stateLine(s), status_line: o ? r.end?.summary ?? summaryLine(notes) : null, cutoff: r?.end?.cutoff ?? null, written: written.map(f => f.rel),
+      asks: laneAsks(items, lane), prs: lanePrs(dl, lane), st: s, line: stateLine(s), status_line: o ? r.end?.summary ?? summaryLine(notes) : null, cutoff: r?.end?.cutoff ?? null, written: written.map(f => f.rel), driver: pu.driver, output: pu.output,
       runs: runs.sort((a, b) => b.id.localeCompare(a.id, 'en', { numeric: true })).map(x => ({ id: x.id, stage: x.data.stage ?? null, state: x.state, outcome: outcomeOf(x), cutoff: x.end?.cutoff ?? null })) };
   }
   // o: laneRows' { all, pick } - which lanes get rows (dash-speed S13: the archived ones, or every other); their briefs primed first
@@ -272,10 +286,10 @@ export default cx => {
         await Promise.all(ps.map(cx.use('inbox').inbox));   // stage LANES: Needs you is the Inbox's rows that name a lane - the world's needs (worldOf), so the Inbox first
         const rows = await lanesWithSpend(ps, arch ? { all: true, pick: l => l.state === 'archived' } : {});
         const by = new Map((await Promise.all(ps.map(p => withCards(p, rows.filter(l => l.project === p.name))))).flat().map(l => [`${l.project}|${l.name}`, l]));
-        const lanesOut = rows.map(l => by.get(`${l.project}|${l.name}`));
-        if (arch) return { lanes: lanesOut };
+        const out = answerOf(rows.map(l => by.get(`${l.project}|${l.name}`)));
+        if (arch) return out;
         const pl = ps.map(plannedOf);
-        return { lanes: lanesOut, planned: pl.every(x => x === null) ? null : pl.flatMap(x => x ?? []), backlog: backlogOf(ps), archived_n: ps.reduce((n, p) => n + Object.values(st(p).items).filter(i => i.kind === 'lane' && i.state === 'archived').length, 0) }; },
+        return { ...out, planned: pl.every(x => x === null) ? null : pl.flatMap(x => x ?? []), backlog: backlogOf(ps), archived_n: ps.reduce((n, p) => n + Object.values(st(p).items).filter(i => i.kind === 'lane' && i.state === 'archived').length, 0) }; },
       'GET /api/lane': ({ url }) => laneDetail(one(url), String(url.searchParams.get('lane') ?? '')),
       'GET /api/branches': async ({ url }) => {
         const vs = await Promise.all(pick(url, { all: true }).map(branchesOf)), counts = {};

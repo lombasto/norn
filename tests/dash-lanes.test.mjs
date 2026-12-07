@@ -52,9 +52,9 @@ test('S13: the default /api/lanes answer leaves the archived lanes out and count
     assert.ok(!d.lanes.some(l => l.state === 'archived' || ['gone1', 'gone2'].includes(l.name)), 'no archived row in the default answer');
     assert.equal(d.archived_n, archived, 'archived_n counts the archived lanes'); assert.ok(d.backlog, 'the default answer keeps the backlog');
     const a = (await f.get('/api/lanes?project=kestrel&archived=1')).data;
-    assert.deepEqual(Object.keys(a), ['lanes'], 'the archived answer is the rows alone');
+    assert.deepEqual(Object.keys(a), ['lanes', 'dwarves', 'rm_titles'], 'the archived answer is the rows alone, with the dwarves and roadmap titles they name (lanes-size S1)');
     assert.deepEqual(a.lanes.map(l => l.name).sort(), Object.values(loadState(S).items).filter(i => i.kind === 'lane' && i.state === 'archived').map(i => i.data.name).sort());
-    for (const l of a.lanes) { assert.equal(l.st.group, 'archived', l.name); for (const k of ['driver', 'card', 'st', 'line']) assert.ok(k in l, `${l.name} has ${k}`); }
+    for (const l of a.lanes) { assert.equal(l.st.group, 'archived', l.name); for (const k of ['lane_type', 'rm', 'st', 'line', 'said']) assert.ok(k in l, `${l.name} has ${k}`); }   // lanes-size S1: the closed row's fields; the driver comes with GET /api/lane
   } finally { await f.done(); }
 });
 
@@ -109,14 +109,16 @@ test('check 3 over the server: each /api/lanes row\'s st is laneState over the s
     assert.equal(by('fresh').st.reason, 'No run yet'); assert.equal(by('parkd').st.reason, 'Parked by the controller, indefinitely: owner call');
     assert.match(by('seabed').st.reason, /^RUN-1 stopped: red test; /); assert.equal(by('mine').st.reason, `Waits for you: ${q} "which door"`);
     assert.match(by('gone').st.reason, /^Archived \d{4}-\d\d-\d\d by controller: no reason given$/);
-    for (const l of rows) { assert.equal(l.line, stateLine(l.st), l.name); assert.equal(l.run, l.st.run, l.name); for (const k of GONE) assert.ok(!(k in l), `${l.name} has no ${k}`); }
+    for (const l of rows) { assert.equal(l.line, stateLine(l.st), l.name); for (const k of GONE) assert.ok(!(k in l), `${l.name} has no ${k}`); }
   } finally { await f.done(); }
 });
 
+// lanes-size S1: the driver and the output come with the lane's details (GET /api/lane), its type and roadmap items with its row
 test('S13: a lane\'s driver is kept until a change: the same answer twice, a new one after a records change', async () => {
   const f = await fixture();
   try {
-    const kept = async () => Object.fromEntries((await f.get('/api/lanes?project=kestrel')).data.lanes.map(l => [l.name, { driver: l.driver, lane_type: l.lane_type, output: l.output }]));
+    const kept = async () => Object.fromEntries(await Promise.all((await f.get('/api/lanes?project=kestrel')).data.lanes.map(async l => { const d = (await f.get(`/api/lane?project=kestrel&lane=${l.name}`)).data;
+      return [l.name, { driver: d.driver, lane_type: l.lane_type, output: d.output, rm: l.rm }]; })));
     const one = await kept();
     assert.deepEqual(await kept(), one, 'nothing changed: the same driver, type and output');
     const dir = record(f.pa.state, { kind: 'directive', ev: 'create', by: 'owner', data: { text: 'dig the seabed deeper', via: 'chat', scope: ['seabed'] } }).id;
@@ -161,8 +163,8 @@ test('Lanes and Runs show the dwarf who ran it, the unreviewed stopped run in it
   const f = await fixture();
   try {
     const get = async p => (await f.get(p)).data;
-    const lanes = (await f.get('/api/lanes?project=kestrel')).data.lanes;
-    assert.deepEqual(lanes.find(l => l.name === 'render').dwarf, { id: 'vondrak-torchgrip', name: 'Vondrak Torchgrip' }, 'the name from the crew store');
+    const { lanes, dwarves } = (await f.get('/api/lanes?project=kestrel')).data;   // lanes-size S1: a row names its dwarf by id, the answer who that is once
+    assert.deepEqual(dwarves[lanes.find(l => l.name === 'render').dwarf], { id: 'vondrak-torchgrip', name: 'Vondrak Torchgrip' }, 'the name from the crew store');
     assert.ok(!lanes.some(l => 'run_name' in l), 'no run_name any more');
     const oin = '<a class="aname" href="?tab=dwarves&amp;dwarf=vondrak-torchgrip" data-dwarf="vondrak-torchgrip">Vondrak Torchgrip</a>';
     for (const tab of ['runs', 'lanes']) assert.ok(renderTab(tab, await loadTab(tab, 'kestrel', get), { project: 'kestrel' }).includes(oin), tab);
