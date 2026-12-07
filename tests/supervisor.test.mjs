@@ -445,3 +445,18 @@ test('run start: a lane worktree\'s part behind main\'s contract is logged and t
   assert.match(e.dod.rust, /norn-hook/, 'the Done check names the wrong part');
   assert.match(e.why, /^Done check failed: .*Rust part: norn-hook/);
 });
+
+// controller-window H1b (D6, W5 GAP 2, RUN-b-1876): the run-end `norn lane land` ran with its output ignored, so the run log said only
+// "land triggered" and a landing that did not happen could be read nowhere. Its lines (path to main: pushed / held / stuck, mergeq
+// started, an error) and its exit are now in the run log
+test('a DONE lane run\'s end land: its output lines and its exit are in the run log', async () => {
+  const d = sandbox(), pf = path.join(d.t, 'project.json');
+  fs.writeFileSync(pf, JSON.stringify({ name: 'demo', state: d.state }));
+  const id = d.run('mode: done\n', { tick: [process.execPath, '-e', ''], ctx_from: pf });
+  await d.end(id);
+  const log = () => fs.readFileSync(JSON.parse(fs.readFileSync(path.join(d.state, 'runs', `${id}.spec.json`), 'utf8')).log, 'utf8');
+  const pid = Number(log().match(/lane demo land triggered pid (\d+)/)?.[1]);
+  assert.ok(pid, log());
+  await waitFor(() => /lane demo land: exit \d+/.test(log()), { producer: () => alive(pid), what: 'the land\'s lines in the run log' });
+  assert.match(log(), /Z lane demo land: lane demo: nothing on its path to main\r?\n.*Z lane demo land: exit 0\r?\n/s);
+});
