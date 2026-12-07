@@ -221,5 +221,6 @@ export default cx => {
     },
     share: { factsKnown },   // the Context page's setup gaps
     refresh,   // the boot scans and the scans a GET asked for: the refresher's children, never a request's
+    close: () => { for (const c of scans.values()) c.asked?.(Promise.reject(fail(503, 'The dashboard is closing'))); },   // a GET waiting on a scan no refresher starts now: its connection would hold close()
   };
 };
