@@ -169,7 +169,7 @@ share is `cx.use(name)`. A key in two modules or a use of a name no module has s
   `/api/record?id=` (one record whole, its drawer)
 - `routes/lanes.mjs`: `/api/lanes`, `/api/lane`, `/api/branches`, `/api/deliverables`, `/api/plan`; `routes/roadmap.mjs`: `/api/roadmap`
 - `routes/runs.mjs`: `/api/agents` (`&window=2h|12h|24h|today`: ended runs kept; default 2h), `/api/feed?run=RUN-n` (SSE live feed of one run)
-- `routes/controller.mjs`: `/api/home`, `/api/chat`, `/api/file`; `routes/adopt.mjs`: `/api/adopt`, `/api/adopt/repos`
+- `routes/controller.mjs`: `/api/home`, `/api/chat/tail` and the chat POSTs (its lines and live events ride `/api/stream`), `/api/file`; `routes/adopt.mjs`: `/api/adopt`, `/api/adopt/repos`
 - `routes/spend.mjs`: `/api/usage`; `routes/slop.mjs`: `/api/guard?part=` - a part is required (`summary`, `header` - the rows the header, Runs and Settings read -, `fix`, `types`, `rules`, `age`, `sheet`; none or another: 400 naming them) (and `POST /api/slop/rules`: the rule files' Record as found / Accept a hand edit / Undo, lib/slop/rulestore.mjs); `routes/tests.mjs`: `/api/tests`; `routes/code.mjs`: `/api/code`, `/api/source?file=` (a repo file's text), `/api/source/history`, `/api/source/blame`, `/code-map/`
 - `routes/context.mjs`: `/api/instructions`; `routes/docs.mjs`: `/api/docs` (and `POST /api/docs/propose`, free: Docs > Rules' "Propose a guarantor"); `routes/ledger.mjs`: `/api/ledger`; `routes/settings.mjs`: `/api/settings`
 - `routes/stream.mjs`: `/api/stream` (SSE state stream: record appends, flag flips, heartbeat pulse, derived changes - the page re-renders from it)

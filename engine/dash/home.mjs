@@ -123,6 +123,7 @@ export function homeEvents({ thread = [], runs = [], items = null, ledger = [], 
     else if (l.kind === 'usage' && dividers.get(l.seg)?.ctx_to === null) dividers.get(l.seg).ctx_to = l.ctx ?? null;   // the new session's first context
     else if (l.kind === 'segment' && l.why !== 'handoff') out.push({ key, ts: l.ts, cat: 'chat', kind: 'segment', n: l.n ?? null, why: l.why ?? null });
     else if (l.kind === 'stop' && l.why !== 'handoff') out.push({ key, ts: l.ts, cat: 'chat', kind: 'stop', why: l.why ?? null, code: l.code ?? null });
+    else if (l.kind === 'interrupt') out.push({ key, ts: l.ts, cat: 'chat', kind: 'interrupt' });   // controller-window L2: the owner's Stop
     if (!['tool', 'result', 'usage', 'session', 'start', 'handoff', 'segment', 'stop'].includes(l.kind) && last?.open) delete last.open;   // a tool run ends at the next said thing
   });
   for (const e of out) delete e.open;
@@ -202,7 +203,7 @@ export const sendingRow = (text, f = null) => (f ? `<li class="ev ev-you ev-fail
 export const pendingDirRow = (k, x) => { const f = x.state === 'failed';
   return `<tr class="rec-pending${f ? ' rec-failed' : ''}" id="rec-pending-${esc(k)}" data-state="${f ? 'failed' : 'pending'}"${f ? ' role="alert"' : ''}><td class="id rnw mute">new</td><td><span class="chip ${f ? 'bad' : 'idle'}">${f ? 'not sent' : 'sending ...'}</span></td>
     <td class="rt">${esc(x.text)}${f ? `<div class="small qfail">Not sent: ${esc(x.msg)}</div>` : ''}</td><td><span class="mute">-</span></td><td class="small mute rnw">now · you</td><td>${f ? `${retryBtn('directive-retry', { k })}${x.stale ? ` ${reloadBtn}` : ''}` : ''}</td></tr>`; };
-/** S14: a chat thread line the live stream brought (GET /api/chat?live=1, id = its line number) -> its thread event, when the page can
+/** S14: a chat thread line the state stream brought (GET /api/stream's chat event, i = its line number) -> its thread event, when the page can
  *  draw it alone (the owner's words, the controller's text, Norn's answer); null = a line that changes more than itself (a tool run, a
  *  card, a verdict, the turn's end): the thread is read again */
 export function lineEvent(l, i) {
@@ -277,6 +278,7 @@ function card(e, ctx) {
   if (e.kind === 'handoff') { const pl = (n, one, many) => `${n} ${n === 1 ? one : many}`;
     const carried = [pl(e.threads, 'open thread', 'open threads'), ...(e.holds ? [pl(e.holds, 'hold', 'holds')] : []), ...(e.cards ? [`${pl(e.cards, 'card', 'cards')} waiting`] : [])].join(', ');
     return `<span class="line">new session${e.forced ? ` (forced at ${kTok(e.ctx_from)})` : ''} · carried over ${carried} · context ${kTok(e.ctx_from)} → ${fin(e.ctx_to) ? kTok(e.ctx_to) : '…'}${e.file ? ` · <a href="${esc(fileUrl(ctx.project, e.file))}" target="_blank" rel="noopener" title="the hand-off file">hand-off ${esc(e.n)}</a>` : ''} · ${at}</span>`; }
+  if (e.kind === 'interrupt') return `<span class="line">stopped by you · ${at}</span>`;
   if (e.kind === 'stop') return `<span class="line">chat ${e.why === 'idle' ? 'idle - stopped; the next message resumes it' : `stopped (${esc(e.why ?? '?')}${fin(e.code) ? ` ${e.code}` : ''})`} · ${at}</span>`;
   if (e.kind === 'checkin') return `<details class="ck" data-ck="${esc(e.ts)}"${ctx.open?.has?.(e.key) ? ' open' : ''}><summary class="line">check-in${e.ckrun ? ` ${rid(e.ckrun)}` : ''} · ${at} · ${e.line ? line(e.line, ctx) : 'no run record'}</summary>`
     + `<div class="ck-full">${checkinBody(ctx.full?.get?.(e.ts), ctx)}</div></details>`;
@@ -312,7 +314,7 @@ function card(e, ctx) {
 /** a check-in's expand: its entries (checkinFull) once loaded, the reason it could not load (a string), else a wait line the page fills on its first open */
 export const checkinBody = (full, ctx) => (Array.isArray(full) ? full.map(x => [line(x.headline, ctx), ...(x.subs || []).map(s => `${s.label ? `<b>${esc(s.label)}</b> ` : ''}${line(s.text, ctx)}`)].map(t => `<div class="txt">${t}</div>`).join('') + shots(x.images, ctx.project)).join('')
   : `<div class="txt mute small">${typeof full === 'string' ? `could not load the check-in's text: ${esc(full)}` : 'loading ...'}</div>`);
-const LINE = new Set(['segment', 'stop', 'checkin', 'handoff']), PLAIN = new Set(['you', 'controller', 'tools', 'show', 'norn']);
+const LINE = new Set(['segment', 'stop', 'interrupt', 'checkin', 'handoff']), PLAIN = new Set(['you', 'controller', 'tools', 'show', 'norn']);
 // META-CHAT-CONTROLS R1 (owner DIR-58): a filter with nothing in it says what it shows and why it is empty - never a blank screen
 const TALK_EMPTY = p => `This is Norn's own controller chat${p ? ` for ${esc(p)}` : ''}: a conversation of its own, separate from any Claude Code session in VS Code or a terminal (those are not shown here). It has no messages yet - type below to start; / shows the commands.`;
 const EMPTY = { needs: 'Nothing needs you right now.', checkin: 'No check-ins in the thread yet.', run: 'No runs in the thread yet.', merge: 'No merges in the thread yet.' };

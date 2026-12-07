@@ -1,6 +1,7 @@
 // The state stream (GET /api/stream; W9D10 moved it off server.mjs): record appends and flag flips pushed to the page, so it never polls.
 // The hub (stream.mjs) is this module's: the core's parity check resets a project through cx.use('stream').streams, close() ends it
-// through the close hook. Each source reads the core's store (cx.pollStore), every module's polled step and sig part (cx.hooks).
+// through the close hook. Each source reads the core's store (cx.pollStore), every module's polled step and sig part (cx.hooks), and feeds
+// the project's controller chat (controller-window L2: the controller module's chatFeed).
 import path from 'node:path';
 import { createStreams } from '../stream.mjs';
 import { decodeCursor } from '../feed.mjs';
@@ -32,7 +33,9 @@ export default cx => {
     urgent: () => ({ ins: cx.use('context').insSig(p.name) }),
     // CI-47601162502: a kick is a read under the state dir (tracked: close() awaits it), and one whose prime outlasts the start of close()
     // kicks no account worker - the close hooks already ended the running one, a new one wrote state/<p>/account-usage.json under the caller's rmSync
-    kick: () => track(fresh(async () => { await cx.primeFor([p]); if (!cx.closing) cx.use('spend').accountKick(); })).catch(() => { /* the next kick retries */ }) });   // the children: the refresher's
+    kick: () => track(fresh(async () => { await cx.primeFor([p]); if (!cx.closing) cx.use('spend').accountKick(); })).catch(() => { /* the next kick retries */ }),   // the children: the refresher's
+    // controller-window L2: the project's controller chat (its lines and live events) on this one stream, no second connection per tab
+    feed: emit => cx.use('controller').chatFeed(p, emit) });
   return {
     routes: {
       'GET /api/stream': async ({ req, res, url }) => { const ps = pick(url, { all: true }), from = decodeCursor(req.headers['last-event-id'] ?? '');
