@@ -109,7 +109,8 @@ import { badgeCount, badgeLabel, bestAction, orcLine, mayAppear, logAppearance, 
 import { createScheduler, play, rowKeys, enterNew } from '/norn/motion.mjs';
 import { routeTab, renderBar, renderMore, renderStatus, renderCog, renderVersion, renderReach, renderReachPop, checkinStatus, keysOf, refetchFor } from '/shell.mjs';
 import { workersBox, listOpts, listKey } from '/widgets.mjs';
-import { renderThread, checkinBody, pickProject, threadOnly, slashMenu, HOME_FILTERS, sendKey, sendingRow, createOutbox, pendingDirRow, lineEvent, threadRow, createPost, createGet, samePaint, mayKeep, guardDue, reloadHold, newerLine } from '/home.mjs';
+import { createChatView } from '/chatview.mjs';
+import { checkinBody, pickProject, slashMenu, HOME_FILTERS, sendKey, sendingRow, createOutbox, pendingDirRow, createPost, createGet, samePaint, mayKeep, guardDue, reloadHold, newerLine } from '/home.mjs';
 // META-CI-WORKCLASS R2 (DEC-332): body.dataset.step = the last boot / render() step reached (a test timeout names where ready stalled)
 const step = n => { document.body.dataset.step = n; };
 step('imports');
@@ -296,7 +297,6 @@ async function render(force = false, why = []) {
     // click's own task, so its start is the click; a stream's re-render, a repaint of the same tab, the first load and a hidden page are
     // no switch the owner waits on, and send nothing
     const t0 = !why.length && S.lastTab && (S.project ? S.tab : 'adopt') !== S.lastTab && !document.hidden ? performance.now() : null;
-    if (threadOnly(why, S.tab) && $('#thread')) { await paintThread(); return; }   // META-HOME-POLISH R1: a chat line repaints the thread only
     // NORN-UI-NAV: a pulse = the strip only. dash-speed S11d: the Guard header on a direct render, `all` and the key `guard` only
     const re = refetchFor(S.tab, why); if (!re.page) { if (guardDue(why)) guardHeader(); if (re.strip) await header(get, true); return; }
     const keep = mayKeep(why, force); if (!keep) S.shown = null;   // S11d: a direct, forced or record-poked render always paints, and so does any render after it (S.shown: the reads the last
@@ -418,6 +418,7 @@ function paintMain(d) {
   draftsRestore(keep); answerPaint(false); dirPaint(false); pickFocus(pk);   // inbox-live S1: an answer in flight (or refused) shows on the new page too; S3: so does the selected option card, with the focus it had
   proseLinks(C);   // readable-text S2: a path or GRD chip no key opened is asked about once a session; an answer makes it open its file / doc / run
   mountFeed(); for (const [k, run, top] of rs) { const el = $(k); if (el && (el.dataset.run ?? '') === run) el.scrollTop = top; } if (rrow) document.getElementById(rrow)?.focus({ preventScroll: true });   // the run document's live feed: its slot, else it stops
+  if (S.tab === 'controller') chatMount(d);   // L3: before homeRestore, which scrolls the thread
   if (home) homeRestore(home);
   if (lcard) document.getElementById(lcard)?.querySelector('.lhov > :first-child')?.focus();
   if (lchev) document.getElementById(lchev)?.querySelector('.lopen')?.focus();
@@ -437,7 +438,8 @@ function paintMain(d) {
   enterNew(host, had);
 }
 // ---- META-CONTROLLER C2: the Home thread. The composer text / focus / caret and the thread's scroll (pinned to the newest when it
-// was at the bottom) survive every re-paint; new thread lines arrive on the state stream's chat events (openStream) and poke one re-render ----
+// was at the bottom) survive every re-paint; controller-window L3: the thread is the conversation view (chatview.mjs), which draws the
+// state stream's chat events itself (openStream) - a chat line re-renders nothing ----
 const homeScroller = () => (matchMedia('(max-width:700px)').matches ? document.scrollingElement : $('#thread'));
 function homeKeep() {
   const sc = $('#thread') ? homeScroller() : null;
@@ -454,29 +456,20 @@ function homeRestore(k) {
   if (k.pick && $('#pick-model')) { [$('#pick-model').value, $('#pick-effort').value] = k.pick; pickDirty(); }
   const sc = homeScroller(); if (sc) sc.scrollTop = k.bottom ? sc.scrollHeight : k.top;
 }
-// META-HOME-POLISH R1: chat lines alone fetch /api/home and repaint #thread (+ the state word and the needs count), never the page
-async function paintThread() {
-  try {
-    const d = await get(`/api/home?project=${encodeURIComponent(S.project)}`), k = homeKeep(), had = rowKeys($('#thread'));   // S14: a line new to the thread fades in
-    S.last = d; S.lastTab = 'controller';
-    $('#thread').innerHTML = renderThread(d.events || [], { project: d.project ?? S.project, filter: S.homeFilter, open: S.homeOpen, full: S.homeFull.get(S.project), dwarves: d.dwarves, status: d.status });
-    const nb = $('[data-act="home-filter"][data-filter="needs"] b'); if (nb) nb.textContent = d.needs_you ?? 0;
-    homeRestore(k); enterNew($('#thread'), had); err('');
-  } catch (e) { err('Refresh failed: ' + e.message); }
-}
-// dash-speed S14: a thread line the page can draw alone (the owner's words, the controller's text, Norn's answer: home.mjs lineEvent)
-// goes into the thread as it lands - no read of /api/home first; any other line (a tool run, a card, the turn's end) reads the thread
-// again (paintThread). The thread pinned to its newest stays pinned. -> false: not landed (the caller pokes the read)
-function chatLand(l, i) {
-  const e = lineEvent(l, i), ol = $('#thread ol.thread'); if (!e || !ol || !Number.isInteger(i)) return false;
-  if (ol.querySelector(`li[data-key="${e.key}"]`)) return true;   // a read already drew it
-  const k = homeKeep(); ol.querySelector('.thread-empty:not([hidden])')?.remove();
-  const at = ol.querySelector('#chat-live-row, .ev-sending, .ev-failed'), html = threadRow(e, { project: S.project, filter: S.homeFilter, now: Date.now() });
-  if (at) at.insertAdjacentHTML('beforebegin', html); else ol.insertAdjacentHTML('beforeend', html);
-  if (e.kind === 'you' && chatOut.get('chat')?.text === e.text) { chatOut.landed('chat'); chatPaint(); }   // the owner's own line: it takes the mark's place
-  play([ol.querySelector(`li[data-key="${e.key}"]`)], 'enter');
-  const sc = homeScroller(); if (sc && k.bottom) sc.scrollTop = sc.scrollHeight;
-  return true;
+// controller-window L3: ONE conversation view for the page's life. Each paint of the Controller page moves its root into the page's slot
+// (a moved node keeps its rows, its text being written and its clocks); it reads its tail again only when the project changes. A row it
+// adds fades in and keeps a thread pinned to its newest pinned; the owner's own line takes the "sending" mark's place; a closed turn's
+// liveness numbers go to the browser's user timing (performance mark `chat-turn`: the ms from Enter to his line, the first and last
+// painted character, and "working" cleared)
+const chatView = createChatView({ get, ctx: () => ({ prose: proseKeys(C), sanitize, open: S.homeOpen, full: S.homeFull.get(S.project), dwarves: S.last?.dwarves }),
+  added: (li, e) => { const sc = homeScroller(); if (sc && sc.scrollHeight - sc.scrollTop - sc.clientHeight - li.offsetHeight < 60) sc.scrollTop = sc.scrollHeight; play([li], 'enter');
+    const x = chatOut.get('chat'); if (e.kind === 'you' && x && !x.landed && x.text === e.text) { chatOut.landed('chat'); chatPaint(); } },
+  state: st => { if (S.tab === 'controller') chatStatePaint(st); }, turned: t => performance.mark('chat-turn', { detail: t }) });
+function chatMount(d) {
+  const slot = $('#chat-slot'); if (!slot) return;
+  slot.replaceWith(chatView.root);
+  if (chatView.project !== S.project) chatView.open(S.project).catch(e => err('Chat failed: ' + e.message));
+  chatView.filter(S.homeFilter); chatView.side(d.events || []); chatView.status(d.status);
 }
 // META-CHAT-CONTROLS R1: the "/" menu under the box (Norn's commands, then the session's own), the picker's two buttons
 function slashShow() {
@@ -526,10 +519,10 @@ function chatPaint() {
 async function chatSend(text = $('#chat-text')?.value.trim()) {
   if (!text || !chatOut.send('chat', { text, typed: true })) return;
   const t = $('#chat-text'); if (t && t.value.trim() === text) { t.value = ''; slashShow(); } draftDrop('controller', '#chat-text');   // the words move from the box to the thread
-  chatPaint(); step('pending:chat'); const sc = homeScroller(); if (sc) sc.scrollTop = sc.scrollHeight;   // the owner's own words: in view
+  chatView.sent(); chatPaint(); step('pending:chat'); const sc = homeScroller(); if (sc) sc.scrollTop = sc.scrollHeight;   // the owner's own words: in view
   try { const r = await post('/api/chat/send', { project: S.project, text }); err('');
     chatOut.ok('chat'); if (!r?.command) chatSent = { at: Date.now() };
-    if (r?.command) await render(true); else if ($('#thread')) await paintThread();   // the thread's own line takes the mark's place; its status words the state line (chatStatePaint)
+    if (r?.command) await render(true);   // a command's answer (/model ...) changes the status: the page reads it; the thread's own lines come on the stream (chatView)
   }
   catch (e) { chatOut.fail('chat', e.message, { stale: e.stale }); err('Not sent: ' + e.message); }
   finally { chatPaint(); }
@@ -658,9 +651,9 @@ function openStream() {
   for (const k of ['rec', 'pulse', 'derived', 'reset']) es.addEventListener(k, m => { let d = {}; try { d = JSON.parse(m.data); } catch {} if (k !== 'pulse' || Date.now() - (S.at ?? 0) >= 60000) for (const x of keysOf(k, d)) sched.poke(x); if (k === 'rec') sched.poke('rec'); if (k === 'rec' && S.tab === 'inbox') recLand(d.records, C);   // dash-speed S14: an Inbox reply lands in its thread at once (pages/inbox-acts.mjs recLand), the poke's read follows
     if (k === 'pulse' && S.tab === 'inbox' && $('#main .qlive')) sched.poke('runs'); });   // inbox-live S2: a run beat while a reply is on its way = the Inbox reads the answerer's heartbeat again (the stream's pulse, at most one per 15 s; no loop of its own)
   // the Map's live events: a record appended = an event at its ts; a heartbeat = the running beads breathe
-  // controller-window L2: the controller chat rides this stream - a thread line of the project shown lands in its thread (or pokes its read);
-  // the live events (pieces, tools) wait for L3's drawing. The state line's clock moves with the chat's lines, never by a timer (META-VISUAL-B)
-  es.addEventListener('chat', m => { let d = {}; try { d = JSON.parse(m.data); } catch {} if (S.tab === 'controller' && d.project === S.project && d.line && !chatLand(d.line, d.i)) sched.poke('chat'); });
+  // controller-window L2/L3: the controller chat rides this stream - its lines and live events (pieces, tools) go to the conversation view,
+  // which draws them where they land (no read, no render; it keeps its rows when the page is another tab)
+  es.addEventListener('chat', m => { let d = {}; try { d = JSON.parse(m.data); } catch {} chatView.event(d); });
   es.addEventListener('state', m => { const d = JSON.parse(m.data); S.quietBy[d.project] = !!d.quiet; S.quiet = Object.values(S.quietBy).some(Boolean); setQuiet(S.quiet); for (const x of keysOf('state')) sched.poke(x); });
   es.onerror = () => { if (stream !== es) return; S.live = false; const st = $('#status'); if (st) st.innerHTML = st.innerHTML.replace(/live$/, 'reconnecting ...'); };
 }

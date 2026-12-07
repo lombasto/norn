@@ -6,7 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { homeEvents, renderThread, checkinFacts, checkinLine, checkinFull, pickProject, threadOnly } from '../engine/dash/home.mjs';
+import { homeEvents, renderThread, checkinFacts, checkinLine, checkinFull, pickProject } from '../engine/dash/home.mjs';
 import { parseLedgerLine } from '../engine/dash/ledger.mjs';
 import { fmtTime } from '../engine/dash/cells.mjs';
 import { record } from '../engine/lib/records.mjs';
@@ -129,18 +129,10 @@ test('/api/projects carries each project\'s needs-you count (the pick order read
   } finally { await f.done(); }
 });
 
-test('threadOnly: chat lines alone repaint only the thread (no header fetch, no page); anything else renders the page', () => {
-  assert.equal(threadOnly(['chat'], 'controller'), true);
-  assert.equal(threadOnly(['chat', 'again'], 'controller'), true, 'a queued repeat of chat lines');
-  assert.equal(threadOnly(['chat', 'visible'], 'controller'), true, 'chat lines that arrived while hidden');
-  assert.equal(threadOnly(['chat', 'rec'], 'controller'), false);
-  assert.equal(threadOnly(['chat'], 'lanes'), false);
-  assert.equal(threadOnly([], 'controller'), false); assert.equal(threadOnly(['again'], 'controller'), false);
+test('controller-window L3: a chat line re-renders nothing - the stream\'s chat event goes to the conversation view; no thread repaint, no chat poke', () => {
   const idx = fs.readFileSync(path.join(ENGINE, 'dash', 'index.html'), 'utf8');
-  const fn = idx.slice(idx.indexOf('async function render('), idx.indexOf('await header();', idx.indexOf('async function render(')));
-  assert.match(fn, /if \(threadOnly\(why, S\.tab\) && \$\('#thread'\)\) \{ await paintThread\(\); return; \}/, 'render() takes the thread-only path before header()');
-  const pt = idx.slice(idx.indexOf('async function paintThread('), idx.indexOf('\n}', idx.indexOf('async function paintThread(')));
-  assert.ok(pt.includes("/api/home?project=") && !pt.includes('/api/strip') && !pt.includes("$('#main').innerHTML"), 'paintThread fetches the home only and paints #thread only');
+  assert.match(idx, /es\.addEventListener\('chat', m => \{ let d = \{\}; try \{ d = JSON\.parse\(m\.data\); \} catch \{\} chatView\.event\(d\); \}\);/);
+  for (const gone of ['paintThread', 'chatLand', 'threadOnly', 'lineEvent', "poke('chat')"]) assert.ok(!idx.includes(gone), `${gone} is gone`);
 });
 
 test('README: the picture is the Home (a sandbox demo), "What you get" names the controller chat; no private names, no phone-reach claim', () => {

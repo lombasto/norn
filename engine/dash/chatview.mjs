@@ -1,0 +1,149 @@
+// controller-window L3 (PLAN 3.2 "Page", 2.2 cause 4): the conversation - one component with its own root that draws the controller chat by
+// ADDING. It reads the thread's last 80 lines once (GET /api/chat/tail) and older ones on scroll-up; after that every line and live event
+// comes on the page's one state stream (the `chat` event, L2) and is drawn where it lands: a line is one row (threadRow), a text piece goes
+// into ONE text node at most once a frame, a tool is a row that runs with a clock and closes with a tick and its duration. It never reads
+// /api/home for a line (that read was 0.27 to 0.54 s a line, MEASURED in PLAN 2.1). The page's other events (runs, check-ins, merges, what
+// needs the owner) come from the page's own read and are put among the rows by their time (side). Nothing here knows the tab: W1's window
+// mounts the same root. Each turn records the ms from Enter to the owner's line, the first and last painted character and the end of
+// "working" (turns: the liveness number of L3's kill). Pure DOM through `doc` (a node test's fake has the few calls used).
+import { chatFold, threadRow, renderThread, emptyRow, liveRow, filterCat } from './home.mjs';
+
+const TAIL = 80;
+/** o: { doc, get (the page's GET -> JSON), frame (requestAnimationFrame), now (ms clock), every / clear (setInterval / clearInterval), ctx () -> the rows' ctx
+ *  (prose keys, sanitize, open check-ins, loaded check-in text, dwarves), added (li, e) a row just drawn (the page fades it in, pins the
+ *  scroll), state (st) the chat's state changed (the page's state line), turned (t) a turn's record closed } -> { root, open, event, side, status, filter, sent, older, turns } */
+export function createChatView({ doc = globalThis.document, get, frame = fn => globalThis.requestAnimationFrame(fn), now = () => Date.now(), every = (fn, ms) => globalThis.setInterval(fn, ms), clear = h => globalThis.clearInterval(h), ctx = () => ({}), added = () => {}, state = () => {}, turned = () => {} } = {}) {
+  const root = doc.createElement('div'); root.className = 'hscroll chatview'; root.id = 'thread';
+  const more = doc.createElement('button'); more.className = 'ghost small chat-older'; more.type = 'button'; more.dataset.act = 'chat-older'; more.hidden = true; more.innerHTML = 'older messages';
+  let ol = doc.createElement('ol'); ol.className = 'thread'; root.appendChild(more); root.appendChild(ol);
+  let project = null, fold = chatFold(), cursor = 0, next = 0, loading = null, early = [], st = {}, filter = 'all', side = [], seq = 0;
+  const rows = new Map(), liveTools = new Map(), turns = [];   // key -> { e, li }; a tool id -> its row's key (a live start before its line)
+  let stream = null, turn = null, ticker = null;   // stream: the answer being written { li, node, buf, queued }; turn: the open turn record
+  const cx = () => ({ ...ctx(), project, filter, now: now() });
+  const fromHtml = h => { const t = doc.createElement('template'); t.innerHTML = h; return t.content.firstElementChild; };
+  const keyed = li => !!li?.dataset?.key;
+  const kids = () => [...ol.children];
+  const tail = () => kids().find(li => !keyed(li) && !li.classList.contains('thread-empty')) ?? null;   // the stream row, the page's sending row, the live row
+  const at = ts => { const v = Date.parse(ts ?? ''); return Number.isFinite(v) ? v : 0; };
+  // ---- rows
+  function put(e, before) {
+    const html = threadRow(e, cx()), li = fromHtml(html); rows.set(e.key, { e, li, html }); ol.insertBefore(li, before); added(li, e); return li;
+  }
+  function redraw(e) { const r = rows.get(e.key); if (!r) return; const html = threadRow(e, cx()), li = fromHtml(html); r.li.replaceWith(li); Object.assign(r, { li, e, html }); }
+  const sideAt = e => kids().find(li => keyed(li) && at(li.dataset.ts) > at(e.ts)) ?? tail();   // a side event among the rows by its time
+  function empty() {
+    for (const li of kids()) if (li.classList.contains('thread-empty')) li.remove();
+    const h = emptyRow([...rows.values()].map(r => r.e), { project, filter }); if (h) ol.insertBefore(fromHtml(h), ol.firstChild);
+  }
+  function tick() {   // a running tool's clock, once a second while one runs
+    const run = [...rows.values()].filter(r => r.e.kind === 'tool' && !r.e.done);
+    for (const r of run) redraw(r.e);
+    if (!run.length && ticker !== null) { clear(ticker); ticker = null; }
+  }
+  const clock = () => { if (ticker === null) ticker = every(tick, 1000); };
+  // ---- the chat's state (the live row where the reply will appear)
+  function setState(s) {
+    st = s; const old = kids().find(li => li.id === 'chat-live-row'), h = (filterCat(filter) ?? 'chat') === 'chat' ? liveRow(st, now()) : '';
+    if (old) old.remove(); if (h) ol.appendChild(fromHtml(h));
+    state(st);
+  }
+  // ---- the answer being written: pieces gather in buf, one frame writes them into the one text node
+  function piece(text) {
+    if (!stream) { const li = doc.createElement('li'); li.className = 'ev ev-controller ev-stream'; li.dataset.cat = 'chat';
+      const who = doc.createElement('div'); who.className = 'who'; who.innerHTML = 'controller · writing';
+      const msg = doc.createElement('div'); msg.className = 'msg txt pre'; const node = doc.createTextNode(''); msg.appendChild(node);
+      li.appendChild(who); li.appendChild(msg); ol.insertBefore(li, kids().find(x => x.id === 'chat-live-row') ?? null);
+      if (filterCat(filter) && filterCat(filter) !== 'chat') li.hidden = true;
+      stream = { li, node, buf: '', queued: false }; added(li, { kind: 'stream' }); }
+    stream.buf += text;
+    if (!stream.queued) { stream.queued = true; const s = stream; frame(() => flush(s)); }
+  }
+  function flush(s) {
+    s.queued = false; if (!s.buf || s !== stream) return;
+    s.node.appendData(s.buf); s.buf = '';
+    if (turn) { const t = now() - turn.enter; turn.first ??= t; turn.last = t; }
+  }
+  function streamEnd() { if (stream) { stream.li.remove(); stream = null; } }
+  function busy(doing) { if (!st.busy || st.doing !== doing) setState({ ...st, busy: true, since: st.since ?? now(), doing }); }
+  // ---- a thread line (i: its number in the thread file)
+  function line(l, i) {
+    if (i < next) return; next = i + 1;
+    const r = fold.line(l, i);
+    if (l.kind === 'text') { if (stream?.buf) flush(stream); streamEnd(); }   // the whole block takes the written row's place
+    if (r.add?.kind === 'tool' && r.add.id && liveTools.has(r.add.id)) {   // its live row was drawn at the start: the line names it
+      const k = liveTools.get(r.add.id), old = rows.get(k); liveTools.delete(r.add.id);
+      Object.assign(r.add, { since: old.e.since, ms: old.e.ms, done: old.e.done, error: old.e.error }); rows.delete(k); rows.set(r.add.key, { e: r.add, li: old.li }); redraw(r.add); }
+    else if (r.add) { put(r.add, tail()); empty(); }
+    for (const e of r.update) redraw(e);
+    if (r.add?.kind === 'tool' && !r.add.done) clock();
+    if (l.kind === 'owner') { if (turn && turn.own === undefined) turn.own = now() - turn.enter; busy(st.doing ?? 'thinking'); }
+    else if (l.kind === 'tool') busy(`running ${r.add?.name ?? l.name}`);
+    else if (l.kind === 'turn' || l.kind === 'stop' || l.kind === 'interrupt' || l.kind === 'norn') {   // the turn's real end (L1: busy is false at its line)
+      streamEnd(); setState({ ...st, busy: false, since: null, doing: null });
+      if (turn && turn.idle === undefined && turn.own !== undefined) { turn.idle = now() - turn.enter; turned(turn); turn = null; }
+    }
+  }
+  // ---- a live event (L1's LIVE: join, piece, thinking, tool_start, tool_done)
+  function live(v) {
+    if (v.kind === 'join') { if (v.text) piece(v.text); for (const t of v.tools || []) toolStart(t.id, t.name, t.since); if (v.text || v.tools?.length || v.thinking) busy(v.thinking ? 'thinking' : 'writing'); return; }
+    if (v.kind === 'piece') { piece(v.text ?? ''); busy('writing'); return; }
+    if (v.kind === 'thinking') { if (v.on) busy('thinking'); return; }
+    if (v.kind === 'tool_start') { toolStart(v.id, v.name, now()); busy(`running ${String(v.name).replace(/^mcp__norn__/, '')}`); return; }
+    if (v.kind === 'tool_done') { const k = liveTools.get(v.id) ?? [...rows.values()].find(r => r.e.kind === 'tool' && r.e.id === v.id)?.e.key, r = rows.get(k);
+      if (r) { Object.assign(r.e, { done: true, ms: v.ms ?? r.e.ms, error: !!v.is_error }); redraw(r.e); } }
+  }
+  function toolStart(id, name, since) {
+    if (!id || liveTools.has(id) || [...rows.values()].some(r => r.e.kind === 'tool' && r.e.id === id)) return;
+    if (stream?.buf) flush(stream); streamEnd();   // a tool after text: the text so far stays as written until its whole line comes
+    const e = { key: `t:${id}`, ts: new Date(since ?? now()).toISOString(), cat: 'chat', kind: 'tool', id, name: String(name ?? 'tool').replace(/^mcp__norn__/, ''), arg: '', since: since ?? now(), ms: null, done: false, error: false };
+    liveTools.set(id, e.key); put(e, tail()); empty(); clock();
+  }
+  // ---- the page's side events (runs, check-ins, merges, needs: GET /api/home's events that are not chat lines), put by their time
+  function setSide(events) {
+    side = events.filter(e => !/^c\d+$/.test(e.key));
+    const want = new Set(side.map(e => e.key));
+    for (const [k, r] of rows) if (r.side && !want.has(k)) { r.li.remove(); rows.delete(k); }
+    for (const e of side) { const r = rows.get(e.key);
+      if (!r) { put(e, sideAt(e)); rows.get(e.key).side = true; }
+      else if (threadRow(e, cx()) !== r.html) { redraw(e); r.side = true; } }   // a row that reads the same is left alone (an open check-in stays open)
+    empty();
+  }
+  // ---- first load and scroll-up
+  async function open(p) {
+    const my = ++seq; project = p; loading = get(`/api/chat/tail?project=${encodeURIComponent(p)}&n=${TAIL}`);
+    const d = await loading; if (my !== seq) return; loading = null;
+    fold = chatFold(); rows.clear(); liveTools.clear(); stream = null; cursor = d.cursor; next = d.cursor;
+    const evs = []; d.lines.forEach((l, j) => { const r = fold.line(l, d.cursor + j); if (r.add) evs.push(r.add); }); next = d.cursor + d.lines.length;
+    const fresh = fromHtml(renderThread(evs, { ...cx(), status: null })); ol.replaceWith(fresh); ol = fresh;
+    const by = new Map(evs.map(e => [e.key, e])); for (const li of kids()) if (keyed(li)) rows.set(li.dataset.key, { e: by.get(li.dataset.key), li, html: null });
+    more.hidden = cursor === 0; setSide(side); setState(st);
+    if (evs.some(e => e.kind === 'tool' && !e.done)) clock();
+    const wait = early; early = []; for (const x of wait) event(x);
+  }
+  async function older() {
+    if (!project || cursor === 0 || loading) return;
+    const p = project, my = seq; loading = get(`/api/chat/tail?project=${encodeURIComponent(p)}&n=${TAIL}&before=${cursor}`);
+    const d = await loading; loading = null; if (my !== seq) return;
+    const f = chatFold(), first = kids().find(keyed) ?? tail();
+    d.lines.forEach((l, j) => { const r = f.line(l, d.cursor + j); if (r.add && !rows.has(r.add.key)) put(r.add, first); });
+    cursor = d.cursor; more.hidden = cursor === 0; empty();
+  }
+  more.addEventListener('click', () => older());
+  root.addEventListener('scroll', () => { if (root.scrollTop < 40) older(); });
+  /** a state stream `chat` event: { project, i, line } | { project, live } */
+  function event(d) {
+    if (!d || d.project !== project) return;
+    if (loading && !d.live) { early.push(d); return; }   // the tail is on its way: its lines first, then these (a line it has is skipped)
+    if (d.live) live(d.live); else if (Number.isInteger(d.i) && d.line) line(d.line, d.i);
+  }
+  return {
+    root, turns, open, older, event, side: setSide,
+    get project() { return project; },
+    /** the page's read of the chat's state (GET /api/home status): the live row and the state line */
+    status: s => setState({ ...(s ?? {}) }),
+    /** a filter of the page's (HOME_FILTERS): the rows of other categories hide */
+    filter(f) { filter = f; const show = filterCat(f); for (const { e, li } of rows.values()) li.hidden = !!show && e.cat !== show; if (stream) stream.li.hidden = !!show && show !== 'chat'; empty(); setState(st); },
+    /** the owner pressed Enter: a new turn record (its own line, first and last character, "working" cleared: ms after this) */
+    sent() { turn = { enter: now() }; turns.push(turn); },
+  };
+}
