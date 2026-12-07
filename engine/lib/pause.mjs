@@ -7,11 +7,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { record, readEvents, recordsFile, fold, RecordError } from './records.mjs';
-import { queueRun, fillAll, renameRetry, stopIntent } from './runs.mjs';
+import { queueRun, fillAll, stopIntent } from './runs.mjs';
 import { sendMail } from './mail.mjs';
 import { isMergeStage, isLandingStage } from './usageguard.mjs';
 import { HANDOFF_CONTENT } from './result.mjs';
-import { POLICY_DEFAULTS } from './policy.mjs';
+import { POLICY_DEFAULTS, renameRetry } from './policy.mjs';
 import { MODE_NAMES, pauseFiles, readPause } from './pausemode.mjs';
 
 export class PauseError extends Error { constructor(msg, code = 2) { super(msg); this.code = code; } }

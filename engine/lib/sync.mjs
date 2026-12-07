@@ -26,8 +26,8 @@ import { ringDoorbell, doorbellStream } from './notify.mjs';
 import { setPause, clearPause } from './pause.mjs';
 import { boundedAsync } from './bounded.mjs';
 import { arrivalNotices, listMail } from './mail.mjs';
-import { withDefaults } from './policy.mjs';
-import { machineBudgetFile, liveBudget, renameRetry } from './runs.mjs';
+import { withDefaults, renameRetry } from './policy.mjs';
+import { machineBudgetFile, liveBudget } from './runs.mjs';
 import { CAPS_FILE, effectiveCaps, writeCaps } from './homecaps.mjs';
 
 // SPEC 3.3 as data: the shared kinds publish their log, the local kinds with a read-only copy publish it under copy/, the rest stay local
