@@ -1,5 +1,5 @@
 # The nightly on GitHub-hosted runners (Windows + Linux) - the e2e of the real loop on the fake executor (tests/e2e),
-# `norn smoke`, the load-flaky set (agnostic / delegate / queue) 3x under --test-concurrency=3, and the dashboard bench for its counts
+# `norn smoke`, the tier H timing file (tests/heavy, alone in its own step), the load-flaky set (agnostic / delegate / queue) 3x under --test-concurrency=3, and the dashboard bench for its counts
 # and KB (perf-decay D3: the time rule needs this machine's own history; a hosted runner is too noisy for it). Daily 06:00 UTC + on demand.
 # Never add retries: a flaking e2e means the fixture design is wrong.
 name: nightly
@@ -42,6 +42,9 @@ jobs:
             echo "round $i"
             node --test --test-concurrency=3 tests/agnostic.test.mjs tests/delegate.test.mjs tests/queue.test.mjs || exit 1
           done
+      - name: heavy timing (tier H, one file alone on the runner)
+        shell: bash
+        run: node --test tests/heavy/dash-loop-delay.test.mjs
       - name: dashboard bench (counts and KB on the seeded large fixture)
         shell: bash
         run: node engine/bin/dash-bench.mjs --counts --meta "$RUNNER_TEMP/bench-meta"
