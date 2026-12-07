@@ -16,7 +16,9 @@ const ok = (n = 0) => ({ rows: Array.from({ length: n }, (_, i) => ({ id: `DLV-$
 test('backlog-error 1: a project whose deliverables read fails names itself and the reason in GET /api/lanes, not a plain 0', async () => {
   const f = await fixture({ dash: { deliverablesTtlMs: 100 } });
   try {
-    fs.writeFileSync(f.pa.file, '{ not json');   // the deliverables child loads the project file: kestrel's read fails from here on
+    // the deliverables child loads the project from its file: a var that shadows a builtin is refused there (the dashboard keeps its
+    // loaded copy), so kestrel's read fails from here on and other's goes on
+    fs.writeFileSync(f.pa.file, JSON.stringify({ ...JSON.parse(fs.readFileSync(f.pa.file, 'utf8')), vars: { home: 'x' } }));
     let d;
     for (let i = 0; i < 300; i++) { d = (await f.get('/api/deliverables?project=kestrel')).data; if (d.error) break; await wait(100); }
     assert.match(d.error ?? '', /^deliverables: /, 'the deliverables child failed on the broken project file');
