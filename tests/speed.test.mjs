@@ -202,7 +202,7 @@ test('a lock whose median wait share at the top workers group is >= 15 % of wall
 test('formatSpeed prints `runs done per clock hour (all workers)`, never `done/h`', () => {
   const a = sideBySide(mkTmp('norn-speed-lbl-'), 1, 5), txt = formatSpeed(speedReport([{ project: 'demo', items: a.items }], { now: T0 + 3600000, hours: 24, projectsDir: a.projects }));
   assert.match(txt, /runs done per clock hour \(all workers\)/); assert.doesNotMatch(txt, /done\/h/);
-  assert.match(txt, /model%  tests%  build%  git%  agent%  wait%  tools%  idle%/);
+  assert.match(txt, /model% {2}tests% {2}build% {2}git% {2}agent% {2}wait% {2}tools% {2}idle%/);
 });
 
 test('the Runs line: the server\'s words, a live run marked as its last 10 min', () => {

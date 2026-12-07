@@ -258,7 +258,7 @@ export function writeSpeedReading(stateRoot, rep) {
 const agoWords = m => (m < 60 ? `${Math.max(0, Math.round(m))} min` : m < 48 * 60 ? `${Math.round(m / 60)} h` : `${Math.round(m / 1440)} d`);
 /** the STATUS line of the state root's speed reading at now (ms) | null (no reading, or torn mid-write) */
 export function speedReadingLine(stateRoot, now = Date.now()) {
-  let r; try { r = JSON.parse(fs.readFileSync(speedReadingFile(stateRoot), 'utf8')); } catch { return null; }
+  let r; try { r = JSON.parse(fs.readFileSync(speedReadingFile(stateRoot), 'utf8')); } catch { return null; }   // no `norn speed` run yet, or torn mid-write: STATUS shows no line until the next one
   if (r?.v !== 1 || !Number.isFinite(Date.parse(r.at))) return null;
   return `- worker speed (norn speed, ${agoWords((now - Date.parse(r.at)) / 60000)} ago, ${r.hours} h): ${r.verdict ? verdictWords(r.verdict) : `no lock over ${VERDICT_PCT} %`}`;
 }
