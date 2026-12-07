@@ -413,6 +413,9 @@ export function createDashboard(o) {
         timing.note('slow', { at: new Date().toISOString(), url: r.url, ms: Math.round(ms), prime: r.prime === null ? null : Math.round(r.prime), status: res.statusCode });
       if (!sse && req.method === 'GET' && (res.statusCode < 300 || res.statusCode === 304)) { const u = new URL(req.url, 'http://x');   // S11c: a 304 built the answer as a 200 did: judged alike
         speed.answer(routeKey(u.pathname), { ms, bytes: r.bytes, ...(res.statusCode === 304 ? { nm: true } : {}), ...countsOf(r.snap) }, u.pathname); } });
+    // dash-process P2: the counts are read, so the ring keeps no snapshot: 50 of them held every file text they read (41 MB, NOTES.md P1);
+    // close, after finish or for an answer cut short, so an aborted request's snapshot goes too
+    res.once('close', () => { r.snap = null; });
     return r;
   }
   // CI-46573686249: a closing dashboard serves nothing more. A connection kept alive past close() (its request was in flight) took the
