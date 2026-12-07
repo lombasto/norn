@@ -3,6 +3,7 @@
 // lane), and runClosure over every run indexes the records once (normRepo / idNum per record, not per pair). The answers are the
 // ones before the change: a digest of branchesView and every runClosure on the fixture. A lane's own answer is lanestate.mjs's, and
 // its cost is tests/lane-state-speed.test.mjs's.
+// dash-process P5: the dashboard's build keys its paths on fs.promises first - a GET /api/agents calls no sync realpath.
 // Counts, never wall time (docs/TESTING.md T3). Records + temp dirs, no git; S1b's tests below ask the dash fixture's server.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -10,7 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { mkTmp } from './helpers/tmp.mjs';
-import { branchesView, branchesFile } from '../engine/lib/branches.mjs';
+import { branchesView, branchesFile, viewCounts, viewKeysA } from '../engine/lib/branches.mjs';
 import { runClosure, closureCounts } from '../engine/lib/closure.mjs';
 import { record } from '../engine/lib/records.mjs';
 import { fixture as dashFixture } from './helpers/dash-fixture.mjs';
@@ -91,10 +92,20 @@ test('the answers are the ones before the change: branchesView, every runClosure
   assert.equal(crypto.createHash('sha256').update(text).digest('hex'), '1b017349ac548173131f7c7e401fedd98493629e937fc7f2ec68bb3b7d44b1d6');
 });
 
+// dash-process P5: the keys read on fs.promises (viewKeysA) build the same view with no sync realpath
+test('branchesView with its keys read beforehand: the same rows, 0 sync realpaths', async () => {
+  const f = fixture(), keys = await viewKeysA(f.facts, f.items), orig = fs.realpathSync.native;
+  let n = 0, v;
+  fs.realpathSync.native = function (...a) { n++; return orig.apply(this, a); };
+  try { v = branchesView({ facts: f.facts, items: f.items, live: f.live, dlvs: f.dlvs, project: 'p', now: NOW, keys }); } finally { fs.realpathSync.native = orig; }
+  assert.equal(n, 0, `${n} sync realpath calls with the keys handed in`);
+  assert.deepEqual(v, view(f));
+});
+
 // dash-speed S1b: the server's closureCtx is memoised per project. /api/lanes, /api/agents and /api/home asked twice with nothing
 // changed build each branchesView once; a records append, a branches.json rewrite or a run going live builds it again, and that answer is
-// a fresh dashboard's. branchesView keys every branches.json worktree path (one realpath each), so the realpaths of the scene's
-// hotwt/ paths count the builds. The reused answers equal the built ones (time and temp root scrubbed).
+// a fresh dashboard's. branchesView's own counter (viewCounts) counts the builds: since P5 the dashboard's build keys no path itself.
+// The reused answers equal the built ones (time and temp root scrubbed).
 const ROUTES = ['/api/lanes?project=kestrel', '/api/agents?project=kestrel', '/api/home?project=kestrel'];
 function hotScene(f) {
   const S = f.pa.state, wt = n => path.join(f.root, 'hotwt', n).split(path.sep).join('/'), H = 'b'.repeat(40);
@@ -124,21 +135,17 @@ const scrub = (f, x) => JSON.stringify(x).split(f.root.split(path.sep).join('/')
 // not landed, said "next stage unknown (the roadmap is not read yet)" (CI 47374502151, Windows: a child starts slower there). The
 // GET awaits the first tree (roadmapOf); it builds no branchesView, so hotCount's count is the routes' alone
 async function askAll(f) { await f.get('/api/roadmap?project=kestrel'); const out = []; for (const r of ROUTES) out.push(scrub(f, (await f.get(r)).data)); return out; }
-async function hotCount(fn) {
-  const orig = fs.realpathSync.native; let n = 0;
-  // only the keying of a branchesView: the routes realpath the same worktrees elsewhere too. S13: every branchesView a request builds
-  // counts, closureCtx's or any other (the Lanes rows read lanestate.mjs's world, no closure hook of their own)
-  fs.realpathSync.native = function (p, ...a) { if (String(p).split('\\').join('/').includes('/hotwt/') && /at branchesView /.test(new Error().stack)) n++; return orig.call(this, p, ...a); };
-  try { return { out: await fn(), n }; } finally { fs.realpathSync.native = orig; }
-}
+// S13: every branchesView a request builds counts, closureCtx's or any other (the Lanes rows read lanestate.mjs's world, no closure hook
+// of their own); the other project has no branches.json, so its views build nothing
+async function hotCount(fn) { const n0 = viewCounts.builds, out = await fn(); return { out, n: viewCounts.builds - n0 }; }
 
 test('lanes, agents and home asked twice with no change build branchesView once; the reused answers are the built ones',{ timeout: 120000 }, async () => {
   const f = await dashFixture();
   try {
     hotScene(f);
     const a = await hotCount(() => askAll(f)), b = await hotCount(() => askAll(f));
-    assert.ok(a.n > 0, `the first asks build branchesView (${a.n} hotwt realpaths)`);
-    assert.equal(b.n, 0, `the second asks reuse the closure context (${b.n} hotwt realpaths, the first asks made ${a.n})`);
+    assert.ok(a.n > 0, `the first asks build branchesView (${a.n} builds)`);
+    assert.equal(b.n, 0, `the second asks reuse the closure context (${b.n} builds, the first asks made ${a.n})`);
     assert.deepEqual(b.out, a.out, 'the reused answers are the built ones');
     // no digest of the answers here: #389 pinned one to prove the memo changed no byte. It held every field of three whole answers,
     // the words of an age ("2 s ago") among them: it went red on main once (CI 46942646398) on code where it passes elsewhere, and
@@ -161,5 +168,33 @@ test('a records append, a branches.json rewrite and a run going live each build 
       await f.restart();
       assert.deepEqual(c.out, await askAll(f), `${what}: the answer is a fresh dashboard's`);
     }
+  } finally { await f.done(); }
+});
+
+// dash-process P5 (RM-b-82): the closure context's paths are keyed on fs.promises before the build. 30 lane worktrees (half made, half
+// gone), a run in each, branches.json naming them: after a records append (a new fold, so the GET builds the context again), one
+// GET /api/agents?part=live calls fs.realpathSync (either form) 0 times while it is in flight, and it did build a branchesView
+test('GET /api/agents?part=live on 30 lane worktrees builds the closure context with no sync realpath', { timeout: 120000 }, async () => {
+  const f = await dashFixture();
+  try {
+    const S = f.pa.state, wt = n => path.join(f.root, 'p5wt', n).split(path.sep).join('/'), H = 'b'.repeat(40);
+    let t = Date.now(); const R = e => record(S, e, { now: () => new Date(t += 1000) });
+    const names = Array.from({ length: 30 }, (_, i) => `w${i}`);
+    names.forEach((n, i) => { if (i % 2 === 0) fs.mkdirSync(wt(n), { recursive: true });
+      R({ kind: 'lane', ev: 'create', by: 'controller', data: { name: n, branch: `norn/${n}`, worktree: wt(n) } });
+      const id = R({ kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane: n, stage: 'S1', base: B, worktree: wt(n) } }).id;
+      R({ kind: 'run', ev: 'end', id, by: 'launcher', data: { exit: 0, outcome: 'done', head: H, branch: `norn/${n}` } }); });
+    fs.writeFileSync(branchesFile(S), JSON.stringify({ at: new Date().toISOString(), main: 'main', prs: [], runs: {},
+      refs: names.map(n => ({ name: `norn/${n}`, local: { sha: H, last: Date.now() - 3600e3 }, remote: null, ahead: 1, behind: 0, merged: false, how: null })),
+      worktrees: names.map(n => ({ path: wt(n), branch: `norn/${n}`, dirty: 0, missing: false, primary: false, head: H })) }));
+    await f.get('/api/agents?project=kestrel&part=live');   // the boot build and the first one: the next GET's build is the one counted
+    R({ kind: 'directive', ev: 'create', by: 'owner', data: { text: 'a new fold', via: 'chat' } });
+    const sync = fs.realpathSync, native = fs.realpathSync.native, n0 = viewCounts.builds; let n = 0;
+    const count = fn => function (...a) { n++; return fn.apply(this, a); };
+    fs.realpathSync = Object.assign(count(sync), { native: count(native) });
+    let r; try { r = await f.get('/api/agents?project=kestrel&part=live'); } finally { fs.realpathSync = sync; }
+    assert.equal(r.status, 200);
+    assert.ok(viewCounts.builds > n0, 'the GET built the closure context again');
+    assert.equal(n, 0, `${n} sync realpath calls inside the GET`);
   } finally { await f.done(); }
 });
