@@ -1,6 +1,7 @@
 // RM-a-92 code-use S1: a counted process hands over one line at its end (codeuse.mjs). Real child processes against a layout whose
 // machine file registers this repo (tests/helpers/codeuse-fixture.mjs): called-not-loaded, len + sha of the executed source, no
 // argument in the spool, a killed child, one run in N, the server's intervals, an unwritable spool; and a test's processes never count.
+// hook-cost S1: the sha cache (<state>/code/src.json): a file is read and hashed once per content, the born rule before it, a broken cache a miss.
 // reads: tests/fixtures/codeuse/**
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -8,6 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
+import { pathToFileURL } from 'node:url';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
 import { useLayout, countedEnv, spoolLines, REPO } from './helpers/codeuse-fixture.mjs';
 import { handOver, slotFile, kindOf, USE } from '../engine/lib/codeuse.mjs';
@@ -109,4 +111,56 @@ test('handOver on a folder it cannot write does not throw, and the command\'s ex
   fs.mkdirSync(path.dirname(L.state), { recursive: true }); fs.writeFileSync(L.state, 'a file where the state goes');
   const r = run(path.join(FIX, 'entry.mjs'), ['code'], countedEnv(L, { CU_EXIT: '3' }));
   assert.deepEqual([r.status, r.stderr], [3, '']);
+});
+
+// a counted process that counts its own reads of the root's files: openCount on CU_ROOT / CU_STATE, mod.mjs imported after the session
+// and called; at the exit, after the take, it prints { reads }. Written by the test (the Scope holds no fixture file), outside the root.
+const PROBE = `import fs from 'node:fs';
+import { pathToFileURL } from 'node:url';
+import { openCount } from ${JSON.stringify(pathToFileURL(path.join(REPO, 'engine', 'lib', 'codeuse.mjs')).href)};
+const root = process.env.CU_ROOT, real = fs.readFileSync, fw = p => String(p).split(String.fromCharCode(92)).join('/');
+let reads = 0;
+fs.readFileSync = (p, ...a) => { if (fw(p).startsWith(root + '/')) reads++; return real(p, ...a); };
+openCount({ kind: 'cli', cmd: 'probe', entry: import.meta.url, state: process.env.CU_STATE, root });
+(await import(pathToFileURL(root + '/mod.mjs').href)).f();
+process.on('exit', () => console.log(JSON.stringify({ reads })));
+`;
+function probeLayout() {
+  const L = useLayout(), root = L.base + '/src', probe = L.base + '/probe.mjs';
+  fs.mkdirSync(root); fs.writeFileSync(probe, PROBE);
+  const once = () => { const r = run(probe, [], countedEnv(L, { CU_ROOT: root, CU_STATE: L.state })), lines = spoolLines(L.state), m = lines.at(-1)?.files['mod.mjs'];
+    assert.ok(m, r.stdout + r.stderr); return { reads: JSON.parse(r.stdout).reads, len: m.len, sha: m.sha }; };
+  return { ...L, root, mod: root + '/mod.mjs', cache: path.join(L.state, 'code', 'src.json'), once };
+}
+const hashed = text => ({ len: text.length, sha: sha(Buffer.from(text)) });
+
+test('the take hashes a source file once per content: a second process reads no source file; a rewritten file is read again and its entry renewed', () => {
+  const P = probeLayout(), one = 'export function f() { return 1; }\n', two = 'export function f() { return 22; }\n';
+  fs.writeFileSync(P.mod, one);
+  assert.deepEqual(P.once(), { reads: 1, ...hashed(one) });
+  assert.deepEqual(P.once(), { reads: 0, ...hashed(one) }, 'unchanged: the cache answers');
+  fs.writeFileSync(P.mod, two);
+  assert.deepEqual(P.once(), { reads: 1, ...hashed(two) }, 'rewritten: read and hashed again');
+  assert.deepEqual(P.once(), { reads: 0, ...hashed(two) }, 'the entry renewed');
+});
+
+test('a file changed since the process started gets no len / sha from the cache, even an entry that names its mtime and size', () => {
+  const P = probeLayout(), text = 'export function f() { return 3; }\n';
+  fs.writeFileSync(P.mod, text);
+  P.once();
+  // the file's mtime in the future (newer than the next process), and the cache's entry made to name that mtime with a false sha
+  const later = new Date(Date.now() + 3600e3), c = JSON.parse(fs.readFileSync(P.cache, 'utf8')), k = Object.keys(c).find(x => x.endsWith('/mod.mjs'));
+  fs.utimesSync(P.mod, later, later);
+  c[k] = [fs.statSync(P.mod).mtimeMs, ...c[k].slice(1, 3), 'f'.repeat(40)]; fs.writeFileSync(P.cache, JSON.stringify(c));
+  const { len, sha: s } = P.once();
+  assert.deepEqual({ len, sha: s }, hashed(text), 'the executed source, from V8');
+});
+
+test('a broken or half-written sha cache is a miss: the take still writes its line, reads the file and rewrites the cache whole', () => {
+  const P = probeLayout(), text = 'export function f() { return 4; }\n';
+  fs.writeFileSync(P.mod, text); fs.mkdirSync(path.dirname(P.cache), { recursive: true }); fs.writeFileSync(P.cache, '{');
+  assert.deepEqual(P.once(), { reads: 1, ...hashed(text) });
+  const c = JSON.parse(fs.readFileSync(P.cache, 'utf8'));
+  assert.deepEqual(Object.values(c).map(e => e.slice(2)), [[hashed(text).len, hashed(text).sha]]);
+  assert.deepEqual(P.once(), { reads: 0, ...hashed(text) });
 });

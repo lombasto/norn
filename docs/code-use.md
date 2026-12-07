@@ -21,6 +21,8 @@ One JSON object on one line, UTF-8, ended by `\n`, appended in one write to
 - `<path>`: relative to the repo root of the home project, `/` separators, as the code graph names files.
 - `len` and `sha`: the length (UTF-16 units) and the sha1 of the executed source as UTF-8 text, a leading BOM dropped. The fold reads
   the file under the repo and takes positions below file level only when both match (a file's time is no test).
+  The writer takes them from a machine cache, `<state>/code/src.json` (path, mtime and size -> len, sha; shared with the time line), so
+  an unchanged file is not read again; the rule's answer is kept in `<META_ROOT>/local/code-rule.json` until machine.json or a project file it read changes.
 - `f`: every function with a name and at least one call. `b`: the block ranges inside called functions (end exclusive), absent when
   blocks are off for that kind; a count of 0 is a block that did not run. A file listed with an empty `f` was loaded and not called.
 - `unit: "offset"`: positions are character offsets. `unit: "line"`: positions are 1-based lines, `len` and `sha` are absent (a
