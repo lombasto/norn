@@ -522,7 +522,7 @@ async function chatSend(text = $('#chat-text')?.value.trim()) {
   chatView.sent(); chatPaint(); step('pending:chat'); const sc = homeScroller(); if (sc) sc.scrollTop = sc.scrollHeight;   // the owner's own words: in view
   try { const r = await post('/api/chat/send', { project: S.project, text }); err('');
     chatOut.ok('chat'); if (!r?.command) chatSent = { at: Date.now() };
-    if (r?.command) await render(true);   // a command's answer (/model ...) changes the status: the page reads it; the thread's own lines come on the stream (chatView)
+    await render(true);   // a taken send changes the status (a message waits; a command's answer, /model ..., sets it): the page reads it once, and the state line says the send (chatStatePaint). The thread's own lines come on the stream (chatView)
   }
   catch (e) { chatOut.fail('chat', e.message, { stale: e.stale }); err('Not sent: ' + e.message); }
   finally { chatPaint(); }
