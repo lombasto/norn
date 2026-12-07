@@ -19,11 +19,12 @@ export function createChatView({ doc = globalThis.document, get, frame = fn => g
   let project = null, fold = chatFold(), cursor = 0, next = 0, loading = null, early = [], st = {}, filter = 'all', side = [], seq = 0;
   const rows = new Map(), liveTools = new Map(), turns = [];   // key -> { e, li }; a tool id -> its row's key (a live start before its line)
   let stream = null, turn = null, ticker = null;   // stream: the answer being written { li, node, buf, queued }; turn: the open turn record
+  const held = [];   // written rows a tool start closed before their whole text line came: each line takes the oldest one's place
   const cx = () => ({ ...ctx(), project, filter, now: now() });
   const fromHtml = h => { const t = doc.createElement('template'); t.innerHTML = h; return t.content.firstElementChild; };
   const keyed = li => !!li?.dataset?.key;
   const kids = () => [...ol.children];
-  const tail = () => kids().find(li => !keyed(li) && !li.classList.contains('thread-empty')) ?? null;   // the stream row, the page's sending row, the live row
+  const tail = () => kids().find(li => !keyed(li) && !li.classList.contains('thread-empty') && !li.classList.contains('ev-held')) ?? null;   // the stream row, the page's sending row, the live row
   const at = ts => { const v = Date.parse(ts ?? ''); return Number.isFinite(v) ? v : 0; };
   // ---- rows
   function put(e, before) {
@@ -63,16 +64,17 @@ export function createChatView({ doc = globalThis.document, get, frame = fn => g
     s.node.appendData(s.buf); s.buf = '';
     if (turn) { const t = now() - turn.enter; turn.first ??= t; turn.last = t; }
   }
-  function streamEnd() { if (stream) { stream.li.remove(); stream = null; } }
+  function streamEnd() { if (stream) { stream.li.remove(); stream = null; } for (const li of held.splice(0)) li.remove(); }
   function busy(doing) { if (!st.busy || st.doing !== doing) setState({ ...st, busy: true, since: st.since ?? now(), doing }); }
   // ---- a thread line (i: its number in the thread file)
   function line(l, i) {
     if (i < next) return; next = i + 1;
     const r = fold.line(l, i);
-    if (l.kind === 'text') { if (stream?.buf) flush(stream); streamEnd(); }   // the whole block takes the written row's place
     if (r.add?.kind === 'tool' && r.add.id && liveTools.has(r.add.id)) {   // its live row was drawn at the start: the line names it
       const k = liveTools.get(r.add.id), old = rows.get(k); liveTools.delete(r.add.id);
       Object.assign(r.add, { since: old.e.since, ms: old.e.ms, done: old.e.done, error: old.e.error }); rows.delete(k); rows.set(r.add.key, { e: r.add, li: old.li }); redraw(r.add); }
+    else if (l.kind === 'text') { if (stream?.buf) flush(stream); const old = held.shift() ?? stream?.li ?? null; if (old && old === stream?.li) stream = null;   // the whole block takes the written row's place
+      put(r.add, old ?? tail()); old?.remove(); empty(); }
     else if (r.add) { put(r.add, tail()); empty(); }
     for (const e of r.update) redraw(e);
     if (r.add?.kind === 'tool' && !r.add.done) clock();
@@ -94,7 +96,7 @@ export function createChatView({ doc = globalThis.document, get, frame = fn => g
   }
   function toolStart(id, name, since) {
     if (!id || liveTools.has(id) || [...rows.values()].some(r => r.e.kind === 'tool' && r.e.id === id)) return;
-    if (stream?.buf) flush(stream); streamEnd();   // a tool after text: the text so far stays as written until its whole line comes
+    if (stream) { if (stream.buf) flush(stream); stream.li.classList.add('ev-held'); held.push(stream.li); stream = null; }   // a tool after text: the text so far stays where it is until its whole line comes
     const e = { key: `t:${id}`, ts: new Date(since ?? now()).toISOString(), cat: 'chat', kind: 'tool', id, name: String(name ?? 'tool').replace(/^mcp__norn__/, ''), arg: '', since: since ?? now(), ms: null, done: false, error: false };
     liveTools.set(id, e.key); put(e, tail()); empty(); clock();
   }

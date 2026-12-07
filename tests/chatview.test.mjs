@@ -120,3 +120,14 @@ test('L3 each turn records Enter to first painted character', async () => {
   at(7000); view.sent(); at(7020); view.event({ project: 'p', i: 7, line: { ts: T(12), kind: 'owner', text: 'again' } });
   assert.equal(view.turns.length, 2, 'one record per turn'); assert.equal(view.turns[1].own, 20);
 });
+
+test('L3 text written before a tool starts stays above the tool row until its whole line takes its place', async () => {
+  const h = mk(LINES.filter(l => l.kind !== 'text')), { view, frame } = h;   // a tail with no controller text: the rows below are this test's
+  await view.open('p');
+  view.event({ project: 'p', live: { kind: 'piece', text: 'Let me look.' } }); frame();
+  view.event({ project: 'p', live: { kind: 'tool_start', id: 'tu9', name: 'Read' } });
+  const kinds = () => h.ol.children.filter(c => /ev-(stream|tool|controller)/.test(c.className)).map(c => c.classList.contains('ev-tool') ? 'tool' : c.dataset.key ? 'text' : 'written');
+  assert.deepEqual(kinds(), ['written', 'tool']);
+  view.event({ project: 'p', i: 4, line: { ts: T(9), kind: 'text', text: 'Let me look.' } });
+  assert.deepEqual(kinds(), ['text', 'tool'], 'the line in the written row\'s place, above the tool');
+});
