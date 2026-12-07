@@ -1,6 +1,6 @@
 // agents-speed S1 (RM-b-82): GET /api/agents (the Runs page) - the first call after a start under 300 ms. Live on 6 Dec: 105 KB, 1.18 s
 // for the first call after a restart against 166 ms warm. That first call tailed every transcript of the 2 h window whole (a JSON.parse
-// per line), built the closure context (branchesView: a sync realpath per worktree path of every run) and the lanes' rows. The refresher
+// per line), built the closure context (branchesView's keys: a realpath per worktree path of every run, viewKeysA) and the lanes' rows. The refresher
 // now builds them once per project at boot (routes/runs.mjs warmA); a GET still builds its answer from the records and the files.
 // The fixture is the live shape at scale, SYNTHETIC: 28 lanes with a worktree each and a branches.json naming them, 24 worker runs ended
 // in the last 2 h and 4 running, each with a Claude transcript of 80 turns (a 2 KB tool result each), 1,500 older ended runs on 200 old
@@ -53,14 +53,15 @@ function shape(f, L = 28, RUNNING = 4, OLD = 1500) {
     worktrees: Array.from({ length: L }, (_, i) => ({ path: wt(i), branch: `norn/l${i}`, dirty: 0, missing: false, primary: false, head: H })), prs: [], runs: {} }));
   return { files, wins, ctx, L, dir };
 }
-/** what a request does that the boot should have done: a realpath of a worktree path at branchesView (the closure context), a transcript opened (a tail) */
+/** what a request does that the boot should have done: a realpath of a worktree path keying branchesView's paths (the closure context; on
+ *  fs.promises at viewKeysA since dash-process P5, no longer sync inside branchesView), a transcript opened (a tail) */
 function counters(dir) {
-  const orig = { rp: fs.realpathSync.native, open: fs.promises.open, rf: fs.promises.readFile }, c = { keyed: 0, opened: new Set(), mine: p => String(p).startsWith(dir) && String(p).endsWith('.jsonl') };
-  fs.realpathSync.native = function (p, ...a) { if (String(p).split('\\').join('/').includes('/wt/') && /at branchesView /.test(new Error().stack)) c.keyed++; return orig.rp.call(this, p, ...a); };
+  const orig = { rp: fs.promises.realpath, open: fs.promises.open, rf: fs.promises.readFile }, c = { keyed: 0, opened: new Set(), mine: p => String(p).startsWith(dir) && String(p).endsWith('.jsonl') };
+  fs.promises.realpath = function (p, ...a) { if (String(p).split('\\').join('/').includes('/wt/') && /at viewKeysA /.test(new Error().stack)) c.keyed++; return orig.rp.call(this, p, ...a); };
   fs.promises.open = function (p, ...a) { if (c.mine(p)) c.opened.add(String(p)); return orig.open.call(this, p, ...a); };
   fs.promises.readFile = function (p, ...a) { if (c.mine(p)) c.opened.add(String(p)); return orig.rf.call(this, p, ...a); };
   c.reset = () => { c.keyed = 0; c.opened.clear(); };
-  c.off = () => { fs.realpathSync.native = orig.rp; Object.assign(fs.promises, { open: orig.open, readFile: orig.rf }); };
+  c.off = () => Object.assign(fs.promises, { realpath: orig.rp, open: orig.open, readFile: orig.rf });
   return c;
 }
 /** a dashboard on the shape, restarted (a start, as `norn dash restart`), once its boot build tailed every transcript and built the closure context */
@@ -69,7 +70,7 @@ async function started(t, L) {
   try {
     const ex = shape(f, L); c.reset(); await f.restart();
     const ok = await until(() => c.keyed >= ex.L && ex.files.every(x => c.opened.has(x)), 20000);
-    assert.ok(ok, `the boot built the Runs answer: ${c.keyed} worktree realpaths at branchesView, ${ex.files.filter(x => c.opened.has(x)).length}/${ex.files.length} transcripts tailed`);
+    assert.ok(ok, `the boot built the Runs answer: ${c.keyed} worktree realpaths at viewKeysA, ${ex.files.filter(x => c.opened.has(x)).length}/${ex.files.length} transcripts tailed`);
     await new Promise(r => setTimeout(r, 300));   // its last steps after the closure context (the lane states, the nodes)
     c.reset(); return { f, c, ex };
   } catch (e) { c.off(); await f.done(); throw e; }
@@ -86,7 +87,7 @@ test('the first GET /api/agents after a start: the boot built it - no transcript
   try {
     const t0 = performance.now(), r = await fetch(f.url + U), text = await r.text(), ms = performance.now() - t0;
     assert.equal(r.status, 200, text.slice(0, 300));
-    assert.equal(c.keyed, 0, `the first call built the closure context (${c.keyed} worktree realpaths at branchesView)`);
+    assert.equal(c.keyed, 0, `the first call built the closure context (${c.keyed} worktree realpaths at viewKeysA)`);
     assert.deepEqual([...c.opened], [], 'the first call read a transcript the boot had tailed (none grew)');
     const d = JSON.parse(text), byId = new Map(d.tree.map(n => [n.id, n]));
     assert.deepEqual(ex.wins.filter(id => byId.get(id)?.ctx !== ex.ctx[id]), [], 'every run of the window with its context from its transcript');
