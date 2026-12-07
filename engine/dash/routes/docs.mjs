@@ -20,7 +20,7 @@ export default cx => {
   const { o, fail, one, read, refusedOf, st, runsOf, metaCli, cliFail, machineFile } = cx;
   const docsList = p => (p.docs || []).map((d, i) => ({ i, tab: d.tab, path: d.path, exists: existsS(d.path) }));
   function insFile(p, id) {
-    const c = cx.use('context').insCache(p);
+    const c = cx.use('context').insCache(p);   // the kept view: the GET that shows it asked (docsAt)
     if (!c.v) throw fail(503, 'The first instruction scan of this project is still running');
     const v = c.v, r = v.rows.find(x => x.id === id && x.exists);
     if (!r) throw fail(404, 'No such instruction file');
@@ -53,7 +53,10 @@ export default cx => {
     return guarantorsPart(v, { what: { ...HOOK_WHAT, ...ownWhat(p) }, watched, fixed: HOOK_FIXED }).guarantors;
   }
   async function docsAt(p, url) {
-    const c = cx.use('context').insCache(p), name = url.searchParams.get('part'), lim = Number(url.searchParams.get('limit'));
+    // dash-process P3: the list, Rules, Guarantors and a Docs file ask for the scan (insAsk); a file a lane or a run links (path:, brief:,
+    // doc: keys, the Lanes page and the feed) reads the kept view and asks nothing
+    const name = url.searchParams.get('part'), lim = Number(url.searchParams.get('limit')), linked = name === 'file' && /^(path|brief|doc):/.test(url.searchParams.get('file') ?? '');
+    const c = linked ? cx.use('context').insCache(p) : cx.use('context').insAsk(p);
     if (name === null) return { project: p.name, ...docsListOf({ v: c.v, docs: docsList(p), limit: Number.isInteger(lim) && lim > 0 ? lim : SUB_CAP }),
       pending: !c.v && !c.error, refreshing: c.busy, error: c.v ? null : c.error, sig: cx.use('context').insSig(p.name) };
     // doc-findings-view H3: Docs > Rules and Docs > Guarantors, cut from the same stored scan (pending: null until it lands)

@@ -27,6 +27,7 @@ test('GET /api/guard: code, tests and the instruction scan in one ranked list, e
     fs.writeFileSync(path.join(S, 'tests', 'advisories.json'), JSON.stringify({ at: new Date().toISOString(), list: [advisory({ phase: 'TESTS', key: 'tests-copy-paste', severity: 'medium', surface: 'test file', places: [placeOf('tests/a.test.mjs')], why: 'copy-paste', source: 't', fix: { tier: 'flag', kind: 'drafts', action: 'look' } })] }));
     let g0 = await guardGet(f, 'header');   // S2b: the rows and counts as the header reads them; the whole row and the page from their parts
     assert.ok(g0.rows.every(r => !r.new), 'while the instruction scan is pending there is no baseline yet: nothing is new');
+    await guardGet(f, 'summary');   // dash-process P3: the header asks for no scan; the Slop page's summary does
     for (let i = 0; g0.pending && i < 1200; i++) { await sleep(100); g0 = await guardGet(f, 'header'); }
     assert.equal(g0.pending, false, 'the instruction scan lands from its worker');
     assert.ok(g0.rows.some(r => r.type === 'tests') && g0.rows.every(r => !r.new), 'the first full scan is the baseline: nothing in it is new');
@@ -92,6 +93,7 @@ test('the Slop row explains its finding on a phone: what / why / what to do / th
     fs.mkdirSync(path.join(S, 'slop'), { recursive: true });
     fs.writeFileSync(path.join(S, 'slop', 'holds.json'), JSON.stringify({ 'feat/a-rather-long-branch-name-for-a-phone': { lane: 'seabed', run: 'RUN-1', base: 'a', head: 'b', at: new Date().toISOString(),
       blocks: [{ rule: 'K2', level: 'BLOCK', file: 'engine/lib/some/deep/folder/a-module-with-a-long-name.mjs', line: 4, msg: 'an empty catch', fp: '0123456789abcdef' }] } }));
+    await guardGet(f, 'summary');   // the summary asks for the scan (the header does not), as in the test above
     let g = await guardGet(f, 'header');   // the instruction scan lands from its worker first, as in the test above
     for (let i = 0; g.pending && i < 1200; i++) { await sleep(100); g = await guardGet(f, 'header'); }
     assert.ok((await guardRow(f, 'S-0123456789abcdef'))?.explain, 'the API row carries the explanation');
