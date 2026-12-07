@@ -22,6 +22,7 @@ const ROUTES = [['/api/strip', '/api/strip?project=kestrel'], ['/api/lanes', '/a
   ['/api/home', '/api/home?project=kestrel'], ['/api/records', '/api/records?project=kestrel'], ['/api/guard', '/api/guard?project=kestrel&part=header'],
   ['/api/inbox', '/api/inbox?project=kestrel'], ['/api/usage', '/api/usage?project=kestrel'], ['/api/roadmap', '/api/roadmap?project=kestrel'], ['/api/settings', '/api/settings?project=kestrel'],
   ['/api/ledger', '/api/ledger?project=kestrel'], ['/api/dwarves', '/api/dwarves?project=kestrel'], ['/api/adopt', '/api/adopt?project=kestrel'],
+  ['/api/deliverables', '/api/deliverables?project=kestrel'], ['/api/branches', '/api/branches?project=kestrel'],   // lanes-size S2
   ['other', '/api/plan'], ['other', '/api/projects'],
   ['other', '/api/docs?project=kestrel'], ['other', '/api/docs?project=kestrel&part=file&file=doc-0'],   // doc-findings-view S1: the Docs list and one file part
   ['other', '/api/docs?project=kestrel&part=rules'], ['other', '/api/docs?project=kestrel&part=guarantors']];   // H3: Docs > Rules and Docs > Guarantors
@@ -87,7 +88,7 @@ test('no GET (cold or warm) and no stream held through 2 kicks starts a process:
   fs.promises.stat = async (p, ...r) => { if (late && path.resolve(String(p)) === path.resolve(hb)) { late = false; await new Promise(z => setTimeout(z, 600)); } return pst.call(fs.promises, p, ...r); };
   dc.subscribe('child_process', on);
   try {
-    for (const [, r] of [...ROUTES, ['', '/api/deliverables?project=kestrel']]) assert.equal((await f.get(r)).status, 200, r);
+    for (const [, r] of ROUTES) assert.equal((await f.get(r)).status, 200, r);
     late = true;
     // the hold starts at the answer: the hub's kicks run only once it opened, and a request cut before its answer is an 'error' (socket hang up)
     const res = await new Promise((ok, no) => http.get(`${f.url}/api/stream?project=kestrel`, ok).on('error', no)), t0 = Date.now();
