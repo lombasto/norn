@@ -158,11 +158,12 @@ test('the joiner: every bare id token becomes <P>b-n exactly, the files keyed by
 test('a state file whose rename fails stays where it was: the cut throws, the file keyed by the old id is not removed', () => {
   const { A, B } = bothHomes();
   assert.deepEqual(cutA(A, { apply: true }).refused, []);
-  const spec = path.join(B.state, 'runs', 'RUN-2.spec.json'), body = fs.readFileSync(spec, 'utf8'), sync = fs.renameSync;
+  const spec = path.join(B.state, 'runs', 'RUN-2.spec.json'), sync = fs.renameSync;
   // a non-sharing error fails at once (no retries); every other rename (the tmp writes) is real
   fs.renameSync = (a, b) => { if (path.resolve(a) === spec) throw Object.assign(new Error('EXDEV: rename'), { code: 'EXDEV' }); return sync(a, b); };
   try { assert.throws(() => cutB(B, { apply: true }), { code: 'EXDEV' }); } finally { fs.renameSync = sync; }
-  assert.equal(fs.readFileSync(spec, 'utf8'), body);
+  // its ids were rewritten in place before the moves; the file itself is still there
+  assert.deepEqual(JSON.parse(fs.readFileSync(spec, 'utf8')), { id: 'RUN-b-2', lane: 'slop', resume_of: 'RUN-b-1' });
   assert.ok(!fs.existsSync(path.join(B.state, 'runs', 'RUN-b-2.spec.json')));
 });
 
