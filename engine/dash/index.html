@@ -117,7 +117,7 @@ step('imports');
 for (const x of document.querySelectorAll('i[data-close]')) x.outerHTML = closeBtn(x.dataset.close);
 const sanitize = h => DOMPurify.sanitize(h, { ADD_ATTR: ['target'] }); // docs markdown: defence in depth over docs.mjs escaping
 const $ = s => document.querySelector(s), qs = new URLSearchParams(location.search);
-const S = { tab: routeTab(qs.get('tab')), run: qs.get('run') || null, homeFilter: HOME_FILTERS.some(x => x[0] === qs.get('filter')) ? qs.get('filter') : 'all', homeOpen: new Set(), homeFull: new Map(), projects: [], adoptAdd: false, adoptScan: null, adoptAsk: null, adoptEdits: {}, drafts: new Map(), adoptForm: null, project: qs.get('project') || null, laneType: laneTypeQs(qs.get('type')), laneShow: laneShowQs(qs.get('show')), laneOpen: new Set(), runsView: runsViewOf(qs), archiving: new Set(), laneRefused: {}, laneUndo: null, laneDetail: null, laneDet: null, laneFile: null, br: { states: new Set(), where: 'all', lane: '' }, brUndo: null, ledgerN: 100, proseOpen: new Set(), dupAsk: null, doc: qs.get('doc') || null, docLine: Number(qs.get('line')) || null, docFind: qs.get('find') || null, docPop: null, docHover: null, docSrc: false, docScroll: !!qs.get('line'), docShow: docShowQs(qs.get('show')), pause: null, ov: null, pauseOpen: false, half: null, at: null, needs: 0, setCat: qs.get('setcat'), setQ: qs.get('setq') || '', setLevel: (() => { try { return localStorage.getItem('meta-setlevel') || 'basic'; } catch { return 'basic'; } })(), setVersion: null, setDirty: 0, syncOut: {},
+const S = { tab: routeTab(qs.get('tab')), run: qs.get('run') || null, homeFilter: HOME_FILTERS.some(x => x[0] === qs.get('filter')) ? qs.get('filter') : 'all', homeOpen: new Set(), homeFull: new Map(), projects: [], adoptAdd: false, adoptScan: null, adoptAsk: null, adoptEdits: {}, drafts: new Map(), adoptForm: null, project: qs.get('project') || null, laneType: laneTypeQs(qs.get('type')), laneShow: laneShowQs(qs.get('show')), laneOpen: new Set(), runsView: runsViewOf(qs), archiving: new Set(), laneRefused: {}, laneUndo: null, laneDetail: null, laneDet: null, laneFile: null, br: { states: new Set(), where: 'all', lane: '' }, brUndo: null, ledgerN: 100, proseOpen: new Set(), dupAsk: null, doc: qs.get('doc') || null, docLine: Number(qs.get('line')) || null, docFind: qs.get('find') || null, docPop: null, docHover: null, docSrc: false, docScroll: !!qs.get('line'), docShow: docShowQs(qs.get('show')), pause: null, ov: null, pauseOpen: false, half: null, at: null, needs: 0, setCat: qs.get('setcat'), setQ: qs.get('setq') || '', setLevel: (() => { try { return localStorage.getItem('meta-setlevel') || 'basic'; } catch { return 'basic'; } })(), setVersion: null, setDirty: 0, held: new Map(), mainKey: null, syncOut: {},
   quiet: false,
   case: qs.get('case') || null, codeFile: qs.get('file') || null, dwarf: qs.get('dwarf') || null, testsSort: null, testsQ: '', codeSort: null, codeFolder: null, codeReading: null,
   sub: qs.get('sub'), finding: qs.get('finding'), findScroll: !!qs.get('finding'), slopKind: qs.get('kind') === 'ready' ? 'ready' : null, subLimit: null, parts: {}, partsBusy: {},
@@ -314,6 +314,11 @@ async function render(force = false, why = []) {
     step('render:header'); const hd = header(g, keep).catch(e => err('Status failed: ' + e.message)); if (guardDue(why)) guardHeader();
     chatLive(S.tab === 'controller' && S.project && S.project !== 'all' ? S.project : null);
     S.tab = tab;
+    // dash-speed S11e (Q-b-164 held-off): a direct render to another page this one painted before paints that page's last content at
+    // once, under #main[data-stale] with its controls off (staleMark), then waits on the fresh read; that paint (or the 304's) clears the
+    // mark. Settings never (its unsaved-edits rule below); a render on the page shown neither (an action's render would turn its buttons off)
+    const hk = `${tab}|${S.project}|${S.sub ?? ''}`, was = !why.length && tab !== 'settings' && hk !== S.mainKey ? S.held.get(hk) : null;
+    if (was) { step('render:held ' + tab); S.mainKey = hk; paintMain(was); staleMark(true); if (t0 !== null) play([$('#main')], 'swap'); }
     step('render:loadTab ' + S.tab); const d = await want;
     if (paintWaitsStrip(S.tab, S.ov)) { step('render:strip'); await hd; }   // ui.mjs paintWaitsStrip: Spend paints from the strip, which nothing repaints in it later
     if (seq !== S.renderSeq) return;
@@ -322,14 +327,15 @@ async function render(force = false, why = []) {
     // partsFetch failed, or its paint was dropped): this repaint is what calls partsFetch again (CI 47704699669: Slop › To fix stayed
     // "loading" 20 s, every stream render a 304 that painted nothing)
     const shown = { key: `${S.project}|${S.tab}`, reads };
-    if (keep && !S.last?.parts_loading && samePaint(S.shown, shown)) { S.lastTab = S.tab; err(''); document.body.dataset.ready = S.tab; return; }
+    if (keep && !S.last?.parts_loading && samePaint(S.shown, shown)) { S.lastTab = S.tab; staleMark(false); err(''); document.body.dataset.ready = S.tab; return; }
     // Settings: a stream re-render never wipes edits, search or scroll - re-render only on a new version (and never over unsaved edits)
     if (S.tab === 'settings' && !force && $('#setview .settings')) {
       if (d.version === S.setVersion) { err(''); return; }
       if (S.setDirty) { err('Settings changed elsewhere: Discard to reload (saving these edits would be refused, 409).'); return; }
     }
-    step('render:paint ' + S.tab); S.last = d; S.lastTab = S.tab; if (S.tab === 'roadmap') S.rmData = d; paintMain(d); S.shown = shown;   // S.shown after the paint: a paint that threw is never "the same" as the next
-    if (t0 !== null && S.tab !== 'settings') play([$('#main')], 'swap');   // S14: a tab switch fades the new page in (after its paint: no old data shown first)
+    step('render:paint ' + S.tab); S.last = d; S.lastTab = S.tab; if (S.tab === 'roadmap') S.rmData = d; if (S.tab !== 'settings') { staleMark(false); S.mainKey = hk; } paintMain(d); S.shown = shown;   // S.shown after the paint: a paint that threw is never "the same" as the next
+    if (S.tab !== 'settings') { S.held.delete(hk); S.held.set(hk, d); if (S.held.size > 8) S.held.delete(S.held.keys().next().value); }   // S11e: the last 8 pages painted, the oldest out first
+    if (t0 !== null && S.tab !== 'settings' && !was) play([$('#main')], 'swap');   // S14: a tab switch fades the new page in (after its paint: no old data shown first)
     if ((S.tab === 'context' || S.tab === 'slop' || S.tab === 'docs' || S.tab === 'tests' || S.tab === 'runs') && d.parts_loading) partsFetch(S.tab, d);   // META-UX-BUILD S1-S3: the lists / the sub-view's part / the open file load by themselves after the list paints
     if (S.tab === 'docs' && S.docScroll && $('#main [data-focus]')) { S.docScroll = false; $('#main [data-focus]').scrollIntoView({ block: 'center' }); }   // META-TEND P3: a rule's home / a finding opens its line
     // ui-pass S3: a new place (a link, a reload, a jump) - a lane's group shown and its row open (one repaint), then scrolled to; a found
@@ -380,6 +386,16 @@ function draftsRestore(keep) {
 // the Runs page re-paints from its last data on a chip or a lane keystroke; a new window refetches (the server cuts the tree)
 function runsRepaint() { history.replaceState(null, '', tabUrl()); if (S.tab === 'runs' && S.last && S.lastTab === 'runs') paintMain(S.last); else render(); }
 function lanesRepaint() { if (S.tab === 'lanes' && S.last && S.lastTab === 'lanes') { paintMain(S.last); applyFilters(); } else render(); }
+// dash-speed S11e: a held paint's controls are off (disabled, not hidden: the page keeps its shape) until the fresh paint; the ones
+// this turned off are kept here, not in a data- attribute (draftKey keys an input by its data-*), so a paint that kept its nodes (the
+// code map's frame) turns on exactly those. A non-button control (a [data-act] row) is stopped by the capture guard below
+const heldOff = new Set();
+function staleMark(on) {
+  const m = $('#main');
+  if (on) { m.dataset.stale = ''; for (const x of m.querySelectorAll('button, input, select, textarea')) if (!x.disabled) { x.disabled = true; heldOff.add(x); } return; }
+  if (!m.hasAttribute('data-stale')) return; delete m.dataset.stale; for (const x of heldOff) x.disabled = false; heldOff.clear();
+}
+document.addEventListener('click', e => { if (e.target.closest?.('#main[data-stale] [data-act]')) { e.preventDefault(); e.stopImmediatePropagation(); } }, true);
 let paintedOn = null;   // S14: the project and page the last paintMain drew
 function paintMain(d) {
   const a = document.activeElement, keep = draftsKeep(), pk = pickKeep(), fxSel =['[data-rmf="q"]', '[data-runs-lane]'].find(k => a?.matches?.(k)), fx = fxSel ? [a.selectionStart, a.selectionEnd] : null;
