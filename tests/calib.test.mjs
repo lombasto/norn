@@ -4,6 +4,7 @@
 // reads: engine/bin/cmd/ops.mjs
 // reads: engine/lib/calib.mjs
 // reads: engine/lib/usageweek.mjs
+// reads: engine/lib/liveusage.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
