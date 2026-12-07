@@ -2,7 +2,7 @@
 // One thread per project, append-only: <state>/chat/thread.jsonl, one line per normalised event, each { ts, seg, kind, ... }:
 //   segment { n, session_id, executor, model, effort, why: first | vendor | executor }   a vendor session begins (n counts them)
 //   owner { text }                                   the owner's message
-//   start { resume, pid, model, effort } / stop { why: idle | shutdown | exit | spawn | settings | handoff, code, err? }   the process came / went
+//   start { resume, pid, model, effort, warm? } / stop { why: idle | shutdown | exit | spawn | settings | handoff, code, err? }   the process came / went
 //   handoff { phase: turn, n, ctx } | { phase: done, n, from_seg, ctx, forced, file, carried { threads, holds, cards } }   C5: the hand-off
 //   session { session_id, model, permission_mode, mcp }   the vendor's init, once per process (it repeats it every turn: C0 finding 2)
 //   text / tool / result / usage / turn              the adapter's chatEvents (harness/claude.mjs)
@@ -12,6 +12,9 @@
 //   interrupt { by, via? }   controller-window L2: the owner stopped the running turn (interrupt()); the turn line follows, the process stays
 // Lazy start: the process starts on a message. Idle stop: idleMs after the last turn its stdin is closed (exit 0; a hard kill exits
 // 1 - C0 finding 3), a kill only if it has not gone after graceMs. The next message resumes the segment's session by id (C0 fact 1).
+// controller-window L4: warm while a window is open - attach(state) counts the pages that hold the project's stream open (routes/stream.mjs);
+// the first attach starts the process with no message (start { warm: true }: no turn, no tokens), the idle clock runs only with none
+// attached (idleMs after the last detach), and while attached a Settings change or a hand-off's new segment is warmed again at once.
 // controller-window L1: beside the thread, an in-memory LIVE channel (subscribeLive): the adapter's live events (harness/common.mjs LIVE:
 // text pieces, thinking, tool starts; tool_done is made here) and a joining subscriber's snapshot of what is open. Never a thread line.
 // Harness-agnostic: the executor's adapter supplies chatCommand + chatEvents (caps.chat); nothing here knows a CLI's flags.
@@ -40,6 +43,22 @@ const META_CLI = path.join(HERE, '..', 'bin', 'norn.mjs');
 export const IDLE_MS = 15 * 60000;   // SPEC: stopped after 15 idle minutes (C5: the default of Settings chat_idle_min, read live)
 const LIVE_KINDS = new Set(LIVE);
 const RESULT_MAX = 4000;             // a tool result is shown, not archived: the thread keeps its first 4000 characters
+const WARM_CHECK_MS = 2000;          // L4: while attached, how often the warm process's Settings are compared (a save anywhere: page, CLI, file)
+
+// L4: the open windows per project (its resolved state folder). Kept here, not on a chat: the stream makes no chat (createChat takes a
+// lease), so a tab that opens first counts once a GET or a send makes it. on = the live chat's listener (n after the change) or null.
+const windows = new Map();
+const windowOf = state => { const k = path.resolve(state); let w = windows.get(k); if (!w) windows.set(k, w = { k, n: 0, on: null }); return w; };
+const forgetWindow = w => { if (!w.n && !w.on) windows.delete(w.k); };
+/** a window of the project at state opens -> detach() (once: a second call does nothing) */
+export function attach(state) {
+  const w = windowOf(state);
+  let open = true;
+  w.n++; w.on?.(w.n);
+  return () => { if (!open) return; open = false; w.n--; w.on?.(w.n); forgetWindow(w); };
+}
+/** how many windows hold the project at state open */
+export const attached = state => windows.get(path.resolve(state))?.n ?? 0;
 
 // META-DASH-ASYNC R1 (option a): a thread line is appended on fs.promises through one in-process queue per thread file (the order and
 // the line numbers stay those of append()). The queue is the list of the appended lines in order (q.done = the last one on disk); a
@@ -351,6 +370,10 @@ export async function createChat(o) {
   let proc = null, seg = null, count = null, outbox = null, segCtx = null, rolling = null, closing = false, rollAfter = false, drainQ = Promise.resolve(), ticking = false;
   const outq = [];   // owner messages that wait in Norn while the process rolls over (a hand-off, a Settings restart)
   const live = me => { try { return cfgOf(); } catch { return me?.cfg ?? null; } };   // a Settings file being written: the last good one
+  // L4: an attach warms (or stops the idle clock of the process up); the last detach arms the clock of an idle one
+  const win = windowOf(p.state), onWindows = n => { if (closing) return; if (n) warm(); else if (proc && !proc.pending && !proc.handoff && !rolling) arm(proc); };
+  win.on = onWindows;
+  let checked = 0;   // when the warm process's Settings were last compared (tick)
 
   function append(kind, data = {}) {
     if (count === null) count = readThread(p.state).count;
@@ -400,7 +423,7 @@ export async function createChat(o) {
       system: rolePack(p), cwd: chatDir(p.state), addDirs: p.root ? [p.root] : [], rawShell: cfg.rawShell, profile: profileOf(p.policy, 'chat') });
     // cmd.cwd is the chat folder: the lease made it (no sync mkdir on a chat send)
     const child = spawnFn(cmd.exe, cmd.args, { cwd: cmd.cwd, env: { ...chatEnv(o.env ?? process.env), ...(cmd.env || {}) }, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
-    const me = { child, adapter, cfg, feed: Promise.resolve(), pending: 0, inited: false, why: null, idle: null, kill: null, settle: null, since: null, doing: null, buf: '', err: '', done: false, handoff: null };
+    const me = { child, adapter, cfg, resume, used: false, feed: Promise.resolve(), pending: 0, inited: false, why: null, idle: null, kill: null, settle: null, since: null, doing: null, buf: '', err: '', done: false, handoff: null };
     proc = me;
     clearInterval(outbox); outbox = setInterval(tick, o.outboxMs ?? 500); outbox.unref?.();
     child.stdout.on('data', b => {
@@ -514,7 +537,7 @@ export async function createChat(o) {
     append('handoff', { phase: 'done', n: h.n, from_seg: h.from_seg, ctx: h.ctx, forced: h.forced, file: h.file, carried: h.carried });
     newSegment(randomUUID(), 'handoff', live(me) ?? me.cfg, { handoff: h.n });
     rolling = null;
-    if (!closing) flush();
+    if (!closing) { flush(); if (win.n) warm(); }   // L4: the new segment's process is up before its first message (which still carries the hand-off)
   }
   /** the first message of segment sg, born of a hand-off: Norn's carry-over (the hand-off file + the state digest). dash-speed S7: the
    * digest's git runs in a `norn digest` child (execFile), never a spawnSync on the dashboard's thread; it failing = no digest (norn_boot carries it) */
@@ -536,12 +559,33 @@ export async function createChat(o) {
     append('stop', { why, code, ...(err ? { err } : {}) });
     if (me.handoff) { me.after = completeHandoff(me, why, code); return; }
     if (rolling === 'clear') newSegment(randomUUID(), 'clear', live(me) ?? me.cfg);   // R1: /clear - the next message starts a fresh session
-    if (rolling === 'settings' || rolling === 'clear') { rolling = null; if (!closing) flush(); }
+    if (rolling === 'settings' || rolling === 'clear') { rolling = null; if (!closing) { flush(); if (win.n) warm(); } }   // L4: a roll while attached warms again
   }
   function arm(me) {
     clearTimeout(me.idle);
-    me.idle = setTimeout(() => { if (proc === me && !me.pending && !me.handoff) stop('idle'); }, (live(me) ?? me.cfg).idleMs);
+    if (win.n) return;   // L4: a window is open - the clock starts at the last detach
+    me.idle = setTimeout(() => { if (proc === me && !me.pending && !me.handoff && !win.n) stop('idle'); }, (live(me) ?? me.cfg).idleMs);
     me.idle.unref?.();
+  }
+  // L4: start the process with no message (the session resumed, or the segment's new one named): the next message pays no start. A
+  // process up only loses its idle clock. Never during a roll (its end warms) or while messages wait (flush starts the process for them).
+  function warm() {
+    if (closing || rolling || outq.length) return;
+    if (proc) { clearTimeout(proc.idle); return; }
+    let cfg;
+    try { cfg = cfgOf(); chatCapable(cfg); } catch { return; }   // a bad Settings value: no warm start - the next send says why
+    const resume = prepare(cfg);
+    try { const me = start(resume, cfg); append('start', { resume, pid: me.child.pid ?? null, model: cfg.model, effort: cfg.effort, warm: true }); }
+    catch (e) { append('stop', { why: 'spawn', code: null, err: clip(e.message, 500) }); }
+  }
+  // L4: while attached, a warm process whose Settings changed (model, effort, executor, raw shell, a pick) is rolled and warmed again
+  // between turns, so the next message meets the new settings warm; with no window the next send rolls it (send), as before
+  function settingsCheck() {
+    const me = proc;
+    if (!win.n || !me || me.pending || me.handoff || rolling || outq.length || Date.now() - checked < (o.warmCheckMs ?? WARM_CHECK_MS)) return;
+    checked = Date.now();
+    const cfg = live(null);
+    if (cfg && SETTING_KEYS.some(k => me.cfg[k] !== cfg[k])) { rolling = 'settings'; stop('settings'); }
   }
   // the waiting owner messages go to the process that serves now (their owner lines are in the thread already)
   function flush() {
@@ -558,8 +602,9 @@ export async function createChat(o) {
     clearTimeout(me.idle);
     if (!me.pending) { me.since = Date.now(); me.doing = 'thinking'; }
     me.pending++;
-    // C5: the first message of a segment born of a hand-off carries it over
-    const carrySeg = fresh && !resume && seg.handoff ? seg : null;
+    // C5: the first message of a segment born of a hand-off carries it over (L4: the process's first message - a warm one got none yet)
+    const carrySeg = !me.used && !me.resume && seg.handoff ? seg : null;
+    me.used = true;
     const userLine = t => me.child.stdin.write(JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'text', text: t }] } }) + '\n');
     if (raw && carrySeg) me.pending++;
     feed(me, async () => {
@@ -676,6 +721,7 @@ export async function createChat(o) {
   /** stop the process (shutdown) and wait until it is gone */
   function close() {
     closing = true;
+    if (win.on === onWindows) { win.on = null; forgetWindow(win); }
     const dropped = dropLease(p), me = proc, settled = () => Promise.all([dropped, drainQ]).then(() => threadFlushed(p.state));   // the last drain's lines too
     if (!me) return settled();
     const gone = new Promise(r => me.child.once('close', r));
@@ -710,6 +756,7 @@ export async function createChat(o) {
   const drainFailed = e => process.emitWarning(`chat outbox drain failed: ${e.message}`);
   /** the 500 ms timer's pass: none while the last one still runs (a slow disk never piles up passes) */
   function tick() {
+    settingsCheck();
     if (ticking) return;
     ticking = true;
     drain().catch(drainFailed).finally(() => { ticking = false; });
@@ -723,5 +770,8 @@ export async function createChat(o) {
   }
   /** a line the dashboard writes for the owner (an undo) */
   function note(kind, data) { if (kind !== 'undone') throw new Error(`note: ${kind} is not a dashboard line`); return append(kind, data); }
+  // L4: windows already open warm the new chat - on the next turn of the loop, after its maker has subscribed the tabs waiting for it
+  // (routes/controller.mjs chatOf), so they see the segment and start lines; a send in that same turn starts the process itself
+  if (win.n) setImmediate(() => { if (win.n) warm(); });
   return { send, interrupt, stop, close, status, subscribe, subscribeLive, drain, decide, note, pick };
 }
