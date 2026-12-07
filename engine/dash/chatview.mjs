@@ -69,7 +69,9 @@ export function createChatView({ doc = globalThis.document, get, frame = fn => g
   // ---- a thread line (i: its number in the thread file)
   function line(l, i) {
     if (i < next) return; next = i + 1;
-    const r = fold.line(l, i);
+    const r = fold.line(l, i); draw(l, r); mark(l, r);
+  }
+  function draw(l, r) {   // the line's row: a tool's live row renamed, the written row replaced, else a row added; the rows it changed redrawn
     if (r.add?.kind === 'tool' && r.add.id && liveTools.has(r.add.id)) {   // its live row was drawn at the start: the line names it
       const k = liveTools.get(r.add.id), old = rows.get(k); liveTools.delete(r.add.id);
       Object.assign(r.add, { since: old.e.since, ms: old.e.ms, done: old.e.done, error: old.e.error }); rows.delete(k); rows.set(r.add.key, { e: r.add, li: old.li }); redraw(r.add); }
@@ -78,6 +80,8 @@ export function createChatView({ doc = globalThis.document, get, frame = fn => g
     else if (r.add) { put(r.add, tail()); empty(); }
     for (const e of r.update) redraw(e);
     if (r.add?.kind === 'tool' && !r.add.done) clock();
+  }
+  function mark(l, r) {   // the chat's state and the turn's record
     if (l.kind === 'owner') { if (turn && turn.own === undefined) turn.own = now() - turn.enter; busy(st.doing ?? 'thinking'); }
     else if (l.kind === 'tool') busy(`running ${r.add?.name ?? l.name}`);
     else if (l.kind === 'turn' || l.kind === 'stop' || l.kind === 'interrupt' || l.kind === 'norn') {   // the turn's real end (L1: busy is false at its line)
