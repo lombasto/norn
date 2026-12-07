@@ -5,6 +5,7 @@
 // reads: engine/dash/routes/controller.mjs, engine/dash/routes/stream.mjs, engine/dash/stream.mjs, engine/bin/fake-chat.mjs, engine/dash/home.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import { spawn } from 'node:child_process';
 import { readThread } from '../engine/lib/chat.mjs';
 import { FAKE_CHAT } from '../engine/lib/harness/fake.mjs';
@@ -154,4 +155,24 @@ test('L4: a page holding the project\'s stream keeps its chat warm - started wit
     await new Promise(r => setTimeout(r, 300));
     assert.equal(starts(), 2, 'the all-projects stream warms nothing again');
   } finally { await all.close(); await f.done(); }
+});
+
+test('L4: a Settings save while a window holds the warm process restarts it once with the new model (the budget read fresh, no loop)', async () => {
+  const f = await fixture({ dash: { chatSpawnFn: toFake, chatIdleMs: 300 } }), all = page(f.url + '/api/stream?project=all');
+  const starts = () => readThread(f.pa.state).items.filter(l => l.kind === 'start');
+  let a = null;
+  try {
+    await all.until(e => e.ev === 'hello');
+    await f.post('/api/chat/send', { project: 'kestrel', text: 'hi' });
+    await all.until(isLine('stop'));   // idle-stopped: the window's attach makes the warm start (in its primed snapshot)
+    a = page(f.url + '/api/stream?project=kestrel');
+    const first = (await all.until(e => isLine('start')(e) && e.d.line.warm)).d.line;
+    assert.equal(first.model, 'claude-opus-5-5');
+    fs.writeFileSync(f.budgetFile, JSON.stringify({ ...JSON.parse(fs.readFileSync(f.budgetFile, 'utf8')), chat_model: 'claude-sonnet-5-5' }));
+    const again = (await all.until(e => isLine('start')(e) && e.d.line.model === 'claude-sonnet-5-5')).d.line;
+    assert.deepEqual([again.warm, again.resume], [true, true], 'warm again, the session resumed');
+    assert.equal(readThread(f.pa.state).items.filter(l => l.kind === 'stop').at(-1).why, 'settings');
+    await new Promise(r => setTimeout(r, 3000));   // past the next Settings checks
+    assert.deepEqual(starts().map(s => s.model), ['claude-opus-5-5', 'claude-opus-5-5', 'claude-sonnet-5-5'], 'one restart, not a loop');
+  } finally { await a?.close(); await all.close(); await f.done(); }
 });

@@ -6,11 +6,11 @@
 import path from 'node:path';
 import { createStreams } from '../stream.mjs';
 import { decodeCursor } from '../feed.mjs';
-import { snap, newSnap, existsA } from '../../lib/fsnap.mjs';
+import { snap, newSnap, existsA, readTextA } from '../../lib/fsnap.mjs';
 import { quietFlag } from '../../lib/tick.mjs';
 import { readingFile } from '../../lib/status.mjs';
 import { branchesFile } from '../../lib/branches.mjs';
-import { attach } from '../../lib/chat.mjs';
+import { attach, readThreadA } from '../../lib/chat.mjs';
 
 export default cx => {
   const { o, fail, pick, track, statSig, STREAM_MAX, RECORD_FILES } = cx;
@@ -37,7 +37,13 @@ export default cx => {
     // kicks no account worker - the close hooks already ended the running one, a new one wrote state/<p>/account-usage.json under the caller's rmSync
     kick: () => track(fresh(async () => { await cx.primeFor([p]); if (!cx.closing) cx.use('spend').accountKick(); })).catch(() => { /* the next kick retries */ }),   // the children: the refresher's
     // controller-window L2: the project's controller chat (its lines and live events) on this one stream, no second connection per tab
-    feed: emit => { const off = cx.use('controller').chatFeed(p, emit), detach = window ? attach(p.state) : null; return () => { off(); detach?.(); }; } });
+    // L4: a window's tab attaches once what a warm start reads (the thread, project.json, the machine budget) is read on fs.promises into a
+    // snapshot of its own - the join reads no file sync; a tab gone by then attaches nothing
+    feed: emit => { const off = cx.use('controller').chatFeed(p, emit); if (!window) return off;
+      let detach = null, gone = false;
+      fresh(() => Promise.all([readThreadA(p.state), readTextA(p.file), readTextA(o.budgetFile)]).then(() => { if (!gone) detach = attach(p.state); }))
+        .catch(() => { if (!gone) detach = attach(p.state); /* a read failed: the attach goes on, the warm start reads what it needs itself */ });
+      return () => { gone = true; off(); detach?.(); }; } });
   return {
     routes: {
       'GET /api/stream': async ({ req, res, url }) => { const ps = pick(url, { all: true }), from = decodeCursor(req.headers['last-event-id'] ?? '');
