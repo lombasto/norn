@@ -14,6 +14,9 @@
 //                                                     as refreshing) -> sent at once, outside that window; it carries the
 //                                                     pending sig parts. Bounded by its source (one per rebuild).
 //   reset  {project, file}                            a records file shrank (rewritten): the page refetches everything
+//   chat   {project, i, line} | {project, live}       controller-window L2: a source's feed (the controller chat): each thread line (i =
+//                                                     its line number) and each live event, the join snapshot first. Per tab, from its
+//                                                     greeting on; no id (it moves no record cursor: a resume re-reads the chat's tail)
 // One poller per watched set, shared by its clients (refcounted, stops lingerMs after the last leaves). Cost per poll: one
 // stat per records file + flag + the hb dir, and the appended bytes - nothing when nothing changed (DEC-683: idle ~ free).
 // Read-only: it never writes a record or a file (DIR-72 strictly additive).
@@ -27,8 +30,9 @@ const CHUNK = 200;             // records per rec event
  * o: { pollMs = 1000, pulseMs = 15000, deriveMs = 60000, lingerMs = 10000, max = 16, boot = null }. boot: the server's start mark, in every
  *   hello (inbox-live S4: the reconnect after a restart tells an open page that it is older than the server).
  * join(key, sources, res, cursor): sources = [{ project, files: {name: path}, flags: () => object, hbDir, sig?: () => {part: string},
- *   urgent?: () => {part: string}, kick?: () => void, poll?: () => Promise<(path) => size> }] -> false at the cap. poll: the 1 s poll drives the
- *   caller's state store first and takes each file's size from it (no second stat).
+ *   urgent?: () => {part: string}, kick?: () => void, poll?: () => Promise<(path) => size>, feed?: (emit(event, data)) => off }] -> false at the cap.
+ *   poll: the 1 s poll drives the caller's state store first and takes each file's size from it (no second stat). feed: a push of the
+ *   source's own, subscribed per tab after its greeting and ended when it leaves.
  */
 export function createStreams({ pollMs = 1000, pulseMs = 15000, deriveMs = 60000, lingerMs = 10000, max = 16, boot = null } = {}) {
   const hubs = new Map();
@@ -115,6 +119,7 @@ export function createStreams({ pollMs = 1000, pulseMs = 15000, deriveMs = 60000
   function leave(h, c) {
     if (!h.clients.delete(c)) return;
     clients--;
+    for (const off of c.offs ?? []) off?.();
     if (!h.clients.size) { clearTimeout(h.linger); h.linger = setTimeout(() => { if (!h.clients.size) stop(h); }, lingerMs); h.linger.unref?.(); }
   }
 
@@ -153,6 +158,8 @@ export function createStreams({ pollMs = 1000, pulseMs = 15000, deriveMs = 60000
     if (res.destroyed) { leave(h, c); return true; }   // the tab went away while the hub opened
     res.on('close', () => leave(h, c));
     await exclusive(h, () => greet(h, c, sources, cursor));
+    // controller-window L2: each tab its own subscription to a source's push (the chat), from its greeting on - each line once per tab
+    if (h.clients.has(c)) c.offs = h.sources.map(s => s.feed?.((event, data) => write(res, event, data)));
     if (!h.timer) { h.timer = setInterval(() => tick(h), pollMs); h.timer.unref?.(); }
     return true;
   }

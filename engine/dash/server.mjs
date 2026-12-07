@@ -39,7 +39,7 @@ import { nornVersion, diskSha, sameSha } from '../lib/version.mjs';
 
 const DASH = path.dirname(fileURLToPath(import.meta.url));
 const META_CLI = path.join(DASH, '..', 'bin', 'norn.mjs');
-const STREAM_MAX = 16;   // the open event streams of one kind (state, chat) a dashboard holds
+const STREAM_MAX = 16;   // the open state streams (one per tab; the chat rides it: controller-window L2) a dashboard holds
 // W9D1 (PLAN-W9 3.4): a page's routes, its refresher step and what it shares live in its module of routes/, loaded by folder (this file
 // names none, so two lanes on two pages share no line here). o.routes: a test's list in loadFolder's shape
 const ROUTES = await loadFolder(new URL('./routes/', import.meta.url));
