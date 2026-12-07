@@ -69,8 +69,8 @@ test('S11a keys: an account change refetches Spend, not Lanes nor the strip; a c
 test('S11a: an append to a record file the strip does not read leaves /api/strip equal apart from now', async () => {
   const f = await fixture();
   try {
-    // the strip's two clock stamps: now and headcount.at (headcount.mjs: when the count was taken, new on every answer)
-    const S = f.pa.state, strip = async () => { const d = (await f.get('/api/strip?project=kestrel')).data; delete d.now; delete d.headcount.at; return d; };
+    // the strip's one clock stamp: now (the headcount carries none since dash-speed S11)
+    const S = f.pa.state, strip = async () => { const d = (await f.get('/api/strip?project=kestrel')).data; delete d.now; return d; };
     await strip(); const s0 = await strip();
     const by = { mail: () => record(S, { kind: 'mail', ev: 'create', by: 'controller', data: { from: roleAddr('controller', S), to: 'lane:render', subject: 'tests', body: 'look at the tests' } }),
       collide: () => record(S, { kind: 'collision', ev: 'open', by: 'tick', data: { key: 'territory/warn:render>gen', kind: 'territory', a: { lane: 'render' }, b: { lane: 'gen' }, files: ['x.mjs'], files_n: 1, why: 'same file' } }),
@@ -163,7 +163,7 @@ test('headcount: every project whatever the page shows; the other home from its 
     fs.writeFileSync(path.join(S, 'homes', 'b', 'caps.json'), JSON.stringify({ at: t0, home: 'b', project: 'kestrel', max_claude_workers: 8, merge_workers: 1, max_codex: 2, accounts: {}, reserve: 0, ceiling: 8 }) + '\n');
     fs.mkdirSync(f.ledgerDir, { recursive: true }); fs.writeFileSync(path.join(f.ledgerDir, 'sync-fetch.json'), JSON.stringify({ fetched_at: t0, fetch_error: null }));
     const ov = (await f.get('/api/strip?project=kestrel')).data, h = ov.headcount;
-    assert.deepEqual(Object.keys(h), ['at', 'me', 'norn', 'homes', 'unsynced', 'outside']);
+    assert.deepEqual(Object.keys(h), ['me', 'norn', 'homes', 'unsynced', 'outside'], 'no clock (dash-speed S11): the strip repeats as 304');
     assert.deepEqual(h.me, { home: 'a', name: null }, 'header-agents S8: this home, the name on the Workers box row of its own');
     assert.deepEqual(ov.projects, ['kestrel'], 'the page shows one project');
     assert.deepEqual([h.norn.workers, h.norn.merge, h.norn.codex], [{ n: 0, cap: 2 }, { n: 1, cap: 1 }, { n: 2, cap: 5 }], "other's merge and Codex run are counted on kestrel's page");

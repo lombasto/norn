@@ -53,7 +53,8 @@ function outsideOf(s) {
  * hands in only the runs at work, queued or running, and names the own executors of the rest, each listed at 0), beats: { id: ms | null }, share: { reserve, ceiling } | null, pause (its effective pause
  * mode: checkins | queue | all, or null; queue and all hold its queued runs), synced (it has a home.json) }], homes: [{ home, name, polled_at (its receipt's), heartbeat_min (the limit), projects
  * (the synced projects' names), runs (its copies, each with .project), caps ({ project: its caps.json copy }) }], sync: { fetched_at, fetch_error }, sessions: { sample
- * (agentprocs.mjs agentSessions), why, at }, me: { home, name } (this home, when synced) } -> { at, me, norn, homes, unsynced, outside } (plain JSON-safe data; inputs untouched).
+ * (agentprocs.mjs agentSessions), why, at }, me: { home, name } (this home, when synced) } -> { me, norn, homes, unsynced, outside } (plain JSON-safe data; inputs untouched; no clock:
+ * dash-speed S11 - a stamp here made every /api/strip answer new, so it never repeated as 304; the page ages a home by its own clock).
  * This home (DEC-a-747): a running run counts only with a fresh beat (no beat = its created time, as capacityOf). Another home: its
  * runs count by their recorded state, never a heartbeat (sync publishes none); the row's polled_at says how old the numbers are, and
  * stale = that heartbeat older than the limit, or the last fetch failed (an unknown heartbeat - an older Norn there - is not stale).
@@ -97,7 +98,7 @@ export function headcount({ now = Date.now(), staleMs, budget, projects = [], ho
     return { home: h.home, name: h.name ?? null, running, queued, by_project: [...per.values()].sort((a, b) => String(a.project).localeCompare(String(b.project))),
       polled_at: polled, ...fetched, stale: late || fetched.fetch_error !== null, caps: capsOf(newest(h.caps)) };
   });
-  return { at: new Date(now).toISOString(), me: me?.home ? { home: me.home, name: me.name ?? null } : null,
+  return { me: me?.home ? { home: me.home, name: me.name ?? null } : null,
     norn: { workers: { n: total.workers, cap: cap(budget?.max_claude_workers) }, merge: { n: total.merge, cap: mergeWorkers(budget) }, codex: { n: total.codex, cap: cap(budget?.max_codex) },
       own: [...own].sort(([a], [b]) => a.localeCompare(b)).map(([name, n]) => ({ name, n, cap: cap(budget?.[capKey(name)]) })), queued: sum('queued'), held: sum('held'), projects: rows },
     homes: away, unsynced: projects.filter(p => !p.synced).map(p => p.name), outside: outsideOf(sessions) };

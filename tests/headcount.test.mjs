@@ -57,7 +57,6 @@ test('kindOf: the engine\'s own split - chat, check-in, Codex, merge (a landing 
 
 test('this home: every project counted, n of cap per kind, own-account executors by name, queued and held, one row per project', () => {
   const x = headcount(deepFreeze({ ...base, projects: [kestrel, other] }));
-  assert.equal(x.at, new Date(NOW).toISOString());
   assert.deepEqual(x.norn.workers, { n: 3, cap: 4 }, 'r1 + its helper r11 + o2; the stale r2 is not');
   assert.deepEqual(x.norn.merge, { n: 2, cap: 2 }, 'a merge on each project: counted over both');
   assert.deepEqual(x.norn.codex, { n: 1, cap: 1 });
@@ -124,7 +123,7 @@ test('outside: a sample gives the two counts and its time; without one the reaso
 test('the answer is JSON-safe and the inputs are not mutated', () => {
   const x = headcount(deepFreeze({ ...base, projects: [kestrel, other], homes, sync: { fetched_at: ago(MIN), fetch_error: null }, sessions: { sample, at: ago(MIN) } }));
   assert.deepEqual(JSON.parse(JSON.stringify(x)), x);
-  assert.deepEqual(Object.keys(x), ['at', 'me', 'norn', 'homes', 'unsynced', 'outside']);
+  assert.deepEqual(Object.keys(x), ['me', 'norn', 'homes', 'unsynced', 'outside'], 'no clock (dash-speed S11): a stamp made every /api/strip answer new, never 304; the page ages a home on its own');
 });
 
 test('S4a: a home row with published caps (one per synced project) gives homes[].caps as the newest numbers (+ their time); without, or not an object, null', () => {
