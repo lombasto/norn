@@ -3,8 +3,9 @@
 // .time_utc only, no stored rate (PLAN-S2 4.1): the rate is the one status.modelReadings derives from the family's own cache reads.
 // norn calib saves the changes (applySettings, as a dash Settings save); norn usage prints readingsNow.
 import { BUILT_IN, loadCatalogue, modelInfo } from './models.mjs';
-import { weeklyEstimate, perPctFrom, modelReadings } from './status.mjs';
-import { weekStart, parseReset } from './cost.mjs';
+import { weeklyEstimate, perPctFrom, modelReadings, weekReset } from './status.mjs';
+import { weekStart } from './cost.mjs';
+import { liveNow } from './liveusage.mjs';
 import { isApi } from './billing.mjs';
 
 export class CalibError extends Error {}
@@ -33,7 +34,7 @@ function weeklyChanges(o, { pct, at, src, now }) {
   const d = pct >= 10 ? perPctFrom(o, B, Date.parse(at), pct) : null;   // the same priced spend the status sums, over [week start, the reading)
   if (d?.error) throw new CalibError(d.error);
   if (d) changes.usd_per_pct = d.usd_per_pct;
-  const est = weeklyEstimate({ ...o, budget: { ...B, ...changes }, live: null }, new Date(now));   // the reading just recorded is the calibration point
+  const est = weeklyEstimate({ ...o, budget: { ...B, ...changes } }, new Date(now), { liveCalib: false });   // the reading just recorded is the calibration point; a live one sets only the week
   const perLine = d ? `usd_per_pct ${usd(old)} -> ${usd(changes.usd_per_pct)} (${usd(Math.round(d.usd * 100) / 100)} list price since the week start ${min(d.weekStartMs)} / ${pct} %)`
     : `usd_per_pct ${usd(old)} kept (under 10 %: too little data to re-derive)`;
   return { changes, lines: [`calib_time_utc ${at}, calib_pct ${pct} % (${src}); ${perLine}`, `estimated weekly now ~${est.weekly.toFixed(1)} % (${est.inWeek ? `calib ${pct} %` : 'new week: base 0 %'})`],
@@ -44,7 +45,7 @@ function weeklyChanges(o, { pct, at, src, now }) {
 function modelChanges(o, { pct, at, family, src, now }) {
   const B = o.budget || {}, nb = { ...B, model_calib: { ...B.model_calib, [family]: { ...B.model_calib?.[family], pct, time_utc: at } } };
   const m = modelReadings({ ...o, budget: nb }, new Date(now)), x = m.models.find(r => r.family === family), L = x.label;
-  const ws = x.state === 'no reset' ? null : weekStart(Date.parse(parseReset(B.reset)), Date.parse(at));
+  const ws = x.state === 'no reset' ? null : weekStart(Date.parse(weekReset(B, liveNow(o, now)).iso), Date.parse(at));
   const rate = x.state === 'ok' ? `${L} cache reads ${M(x.per * pct)} since the week start ${min(ws)} = ${M(x.per)} per 1 %`
     : x.state === 'no reset' ? `no weekly reset set (Settings > Weekly reset): the ${L} rate cannot be set yet`
     : pct < 10 ? `a reading under 10 % cannot set the ${L} rate yet (calibrate again at >= 10 %)`

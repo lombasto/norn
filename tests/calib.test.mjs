@@ -4,6 +4,7 @@
 // reads: engine/bin/cmd/ops.mjs
 // reads: engine/lib/calib.mjs
 // reads: engine/lib/usageweek.mjs
+// reads: engine/lib/liveusage.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -87,4 +88,22 @@ test('norn calib --pct N (weekly): the same lines as before the derivation moved
   assert.deepEqual(['calib_time_utc', 'calib_pct', 'usd_per_pct'].map(k => JSON.parse(fs.readFileSync(bf, 'utf8'))[k]), [at, 50, 2]);
   const low = calib('--pct', '5', '--at', at);
   assert.equal(low.out.split('\n')[1], `calib ${bf}: calib_time_utc ${at}, calib_pct 5 % (owner reports); usd_per_pct $2 kept (under 10 %: too little data to re-derive)`);
+});
+
+// model-limits S3b: a fresh live reading (local/live-usage.json) with resets_at_utc is the week the weekly reading derives over, owner's
+// --pct or the live one; stale, the budget's reset. Claude Code's next reset in a day: its week started 6 days ago, the budget's 2 days ago.
+test('norn calib: a fresh live reading\'s resets_at_utc is the week start it derives from and the next reset it names; stale, the budget reset', () => {
+  const now = Date.now(), L = now + 24 * H, iso = ms => new Date(ms).toISOString();
+  const { root, calib, calibTxt } = fixture([[now - 96 * H, 300e6], [now - 24 * H, 200e6]], { reset: min(now - 48 * H), calib_time_utc: min(now - 200 * H), calib_pct: 3, usd_per_pct: 20 });
+  const lf = path.join(root, 'local', 'live-usage.json'), put = atMs => { fs.mkdirSync(path.dirname(lf), { recursive: true }); fs.writeFileSync(lf, JSON.stringify({ seven_day_pct: 40, resets_at_utc: iso(L), at_utc: iso(atMs) })); };
+  put(now - 5 * 60000);
+  for (const [args, src] of [[['--pct', '50', '--at', min(now - H)], 'owner reports'], [[], 'live reading']]) {
+    const r = calib(...args);
+    assert.equal(r.code, 0, r.err);
+    assert.match(r.out, new RegExp(`\\(${src}\\); usd_per_pct .* since the week start ${min(L - 7 * 24 * H)} / `), r.out);
+    assert.match(calibTxt(), new RegExp(`\\(norn calib; next reset ${min(L)}\\)`));
+  }
+  put(now - 31 * 60000);
+  const r = calib('--pct', '50', '--at', min(now - H));
+  assert.match(r.out, new RegExp(`since the week start ${min(now - 48 * H)} / `), 'stale: the budget reset');
 });
