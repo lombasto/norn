@@ -26,13 +26,13 @@ export function readingOf(event, now = new Date()) {
 /** the file's text -> the reading if it is a number under maxAgeMin old (the freshness rule of the dashboard's usage()), else null;
  *  the text, so a dashboard route reads the file on its own async read (readA) and the CLI readers on readLive */
 export function liveOf(text, maxAgeMin = 30, now = Date.now()) {
-  let live = null; try { live = JSON.parse(text); } catch { return null; }
+  let live; try { live = JSON.parse(text); } catch { return null; }   // a torn or half-written file: no reading, the estimate stands
   const at = Date.parse(live?.at_utc ?? '');
   return live && typeof live.seven_day_pct === 'number' && Number.isFinite(at) && Math.max(0, now - at) / 60000 < maxAgeMin ? live : null;
 }
 /** file -> liveOf its text; no file = null */
 export function readLive(file, maxAgeMin = 30, now = Date.now()) {
-  let t; try { t = fs.readFileSync(file, 'utf8'); } catch { return null; }
+  let t; try { t = fs.readFileSync(file, 'utf8'); } catch { return null; }   // no file yet (no chat turn on this machine): no reading, the estimate stands
   return liveOf(t, maxAgeMin, now);
 }
 /** model-limits S3b: THE reading the usage readers (status, the usage guard, norn calib's week) take - o.live when the caller gives one
