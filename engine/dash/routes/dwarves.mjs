@@ -3,7 +3,8 @@
 // dwarf and one per config, each + stat with its words and gate), the retired hall, and with &dwarf=<id> its dossier (the config of its
 // last run, the 4 numbers, Career: places and runs newest first, capped by &limit; S5 Memory: its lessons with where / from / by / at, the
 // history counts, the snapshot Restore brings back; S5b: each lesson's fault kind and, tied to one, its since line - lessons.mjs sinceLesson
-// over the dwarf's run rows). The GET reads every project (a career spans them).
+// over the dwarf's run rows). The GET reads every project (a career spans them); dwarves-speed S1: from memory - the run rows and box scores
+// kept until what they read changes, the refusals followed by offset (the core's refusedOf), the crew folded once per change of its store.
 // POST /api/dwarves/act { project, id, do: pin | unpin | retire | recall | reroll | pick | back | fork | reset | restore | accept | reject |
 // promote | drop | lesson-restore | edit, lane?, why?, pick?, n? (a lesson), doc? (promote), text? where? fault? (edit) } and POST /api/dwarves/undo { project, dec }:
 // crew.mjs crewActAsync - the crew events and a DEC by the dashboard on that project's records.
@@ -11,9 +12,7 @@
 import { crewState, crewActAsync, projectOf, CrewError, LOOK_LAYERS } from '../../lib/crew.mjs';
 import { loadedLessons, openSnapshot, lessonRef, sinceLesson, FAULT_KINDS, MEMORY_CAP } from '../../lib/lessons.mjs';
 import { readEventsAsync, crewFile } from '../../lib/records.mjs';
-import { runRows, groupStats, statWords, STATS } from '../../lib/runstats.mjs';
-import { refusals, refusalsFile } from '../../lib/scope.mjs';
-import { prime } from '../../lib/fsnap.mjs';
+import { runRows, groupStats, statWords, STATS, ENDED } from '../../lib/runstats.mjs';
 import { SUB_CAP } from '../subviews.mjs';
 
 const WEEK = 7 * 86400e3, LOOK_WAYS = ['reroll', 'pick', 'back'];
@@ -34,37 +33,62 @@ const slimStat = x => ({ index: x.index, range: x.range, verdict: x.verdict, sho
 const slimGroup = g => ({ group: g.group, G: g.G, avg: g.avg, rw: g.rw, q: g.q, crash: g.crash, stopped: g.stopped, lost: g.lost,
   stats: Object.fromEntries(Object.entries(g.stats).map(([k, x]) => [k, slimStat(x)])) });
 
+/** the box builds (dwarves-speed.test: a repeat GET makes none) */
+export const dwarvesBuilds = { n: 0 };
+const same = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
+
 export default cx => {
-  const { fail, pick, stAsync } = cx;
+  const { fail, pick, stAsync, refusedOf } = cx;
+  // dwarves-speed S1 (RM-b-82): the run rows and both box tables were built on every GET (runstats over every project's runs: 300 ms+
+  // live, 1-1.5 s on a busy dashboard) and each project's refusals read whole. Now each GET reads the folds (the store's: a new object
+  // after any append) and the refusal lists (refusedOf: followed by offset, the same array until the file grows); all the same, the kept
+  // answer parts are used as they are. A moved fold is walked again for the running dwarves and the lanes, and the box is built again
+  // only when its own inputs moved: an ended run's events or its dwarf's name (a crew rename: the fold's dwarf_name), a run's redo link,
+  // a question a run asked, a merge, a refusal list. The refresher's step does the same between GETs once the page was asked
+  // (o.dwarvesWantMs, 15 min), so a GET mostly finds it built.
+  let kept = { ins: [], v: null }, box = { sig: null, refused: [], v: null }, asked = 0;
   // every project's runs, questions, merged deliverables and refusals (runstats' src), the running dwarves and the lanes a pin can name
   async function gather() {
-    const src = { runs: [], refusals: [], questions: [], merged: [] }, busy = {}, lanes = [];
-    for (const p of cx.projects) {
-      const [s] = await Promise.all([stAsync(p), prime({ files: [refusalsFile(p.state)] })]), pre = projectOf(p.state);
-      for (const i of Object.values(s.items)) {
-        if (i.kind === 'run') { src.runs.push({ ...i, project: p.name }); if (i.state === 'running' && i.data?.dwarf) busy[i.data.dwarf] = { run: i.id, project: p.name, lane: i.data.lane ?? null }; }
-        else if (i.kind === 'question') src.questions.push({ ...i, project: p.name });
-        else if (i.kind === 'deliverable' && i.data?.run && (i.history || []).some(h => h.ev === 'merged')) src.merged.push({ project: p.name, run: i.data.run });
+    const ps = cx.projects, ins = (await Promise.all(ps.map(p => Promise.all([stAsync(p), refusedOf(p)])))).flat();
+    if (same(ins, kept.ins)) return kept.v;
+    const got = { runs: [], questions: [], merged: [] }, busy = {}, lanes = [], sig = [], refused = ins.filter((_, i) => i % 2);
+    ps.forEach((p, n) => { const pre = projectOf(p.state);
+      for (const i of Object.values(ins[2 * n].items)) {
+        if (i.kind === 'run') { got.runs.push([p, i]); if (i.state === 'running' && i.data?.dwarf) busy[i.data.dwarf] = { run: i.id, project: p.name, lane: i.data.lane ?? null };
+          if (ENDED.includes(i.state)) sig.push(`${p.name}|${i.id}|${i.state}|${i.history?.length}|${i.data?.dwarf_name}`); else if (i.data?.redo_of) sig.push(`${p.name}|${i.id}>${i.data.redo_of}`); }
+        else if (i.kind === 'question') { got.questions.push([p, i]); if (i.data?.ask?.run) sig.push(`${p.name}|${i.id}?`); }
+        else if (i.kind === 'deliverable' && i.data?.run && (i.history || []).some(h => h.ev === 'merged')) { got.merged.push({ project: p.name, run: i.data.run }); sig.push(`${p.name}|${i.data.run}+`); }
         else if (i.kind === 'lane' && i.state !== 'archived') lanes.push(`${pre}/${i.data?.name ?? i.id.replace(/^L:/, '')}`);
       }
-      for (const r of refusals(p.state)) src.refusals.push({ ...r, project: p.name });
+    });
+    const s = sig.join('\n');
+    if (s !== box.sig || !same(refused, box.refused)) {
+      const own = ([p, i]) => ({ ...i, project: p.name }), rows = runRows({ runs: got.runs.map(own), questions: got.questions.map(own), merged: got.merged,
+        refusals: ps.flatMap((p, n) => refused[n].map(r => ({ ...r, project: p.name }))) }), mine = new Map();
+      for (const r of [...rows].sort((a, b) => String(b.at).localeCompare(String(a.at)))) { if (!mine.has(r.dwarf_id)) mine.set(r.dwarf_id, []); mine.get(r.dwarf_id).push(r); }
+      dwarvesBuilds.n++;
+      box = { sig: s, refused, v: { rows, mine, dwarves: groupStats(rows, 'dwarf').groups.map(slimGroup), configs: groupStats(rows, 'config').groups.map(slimGroup) } };
     }
-    return { src, busy, lanes: lanes.sort() };
+    kept = { ins, v: { ...box.v, busy, lanes: lanes.sort() } };
+    return kept.v;
   }
+  // the crew once per change of its store (the store's events: one shared array until an append)
+  const crews = new WeakMap(), crewOf = es => { let c = crews.get(es); if (!c) crews.set(es, c = crewState(es)); return c; };
   async function view(url) {
-    const p0 = pick(url, { all: true })[0], st = crewState(await readEventsAsync(crewFile(p0.state)));
+    asked = Date.now();
+    const p0 = pick(url, { all: true })[0], { rows, mine: byDwarf, dwarves, configs, busy, lanes } = await gather(), st = crewOf(await readEventsAsync(crewFile(p0.state)));
     const want = url.searchParams.get('dwarf'), lim = Number(url.searchParams.get('limit')), limit = Number.isInteger(lim) && lim > 0 ? lim : SUB_CAP;
     if (want && !st.dwarves[want]) throw fail(404, `no dwarf ${want} in the crew`);
-    const { src, busy, lanes } = await gather(), rows = runRows(src), since = Date.now() - WEEK, all = Object.values(st.dwarves).sort((a, b) => a.order - b.order);
-    const mineOf = id => rows.filter(r => r.dwarf_id === id).sort((a, b) => String(b.at).localeCompare(String(a.at)));
+    const since = Date.now() - WEEK, all = Object.values(st.dwarves).sort((a, b) => a.order - b.order);
+    const mineOf = id => byDwarf.get(id) ?? [];
     const card = d => { const mine = mineOf(d.id);
       return { id: d.id, name: d.name, state: d.state, look: d.look?.config ?? null, pins: d.pins, hired: d.hired, ...(d.retired ? { retired: d.retired, why: d.why } : {}),
         busy: busy[d.id] ?? null, G: mine.length, avg: mine.length ? mine.filter(r => r.landed).length / mine.length : null, usd7: sum(mine.filter(r => Date.parse(r.at) >= since), r => r.usd ?? 0) }; };
     // the dwarf rows by name (runstats groups by the name a run shows); a run before the crew joins the crew's runs but is no row
     const ids = new Map(all.map(d => [d.name, d.id]));
-    const dwarfRows = groupStats(rows, 'dwarf').groups.filter(g => ids.has(g.group)).map(g => ({ ...slimGroup(g), id: ids.get(g.group) }));
+    const dwarfRows = dwarves.filter(g => ids.has(g.group)).map(g => ({ ...g, id: ids.get(g.group) }));
     const last = d => mineOf(d.id)[0] ?? null, active = all.filter(d => d.state === 'active');
-    const box = { labels: STATS.map(s => [s.key, s.label]), dwarves: dwarfRows, configs: groupStats(rows, 'config').groups.map(slimGroup),
+    const box = { labels: STATS.map(s => [s.key, s.label]), dwarves: dwarfRows, configs,
       one_config: new Set(active.map(last).filter(Boolean).map(r => r.config)).size === 1, runs: rows.length };
     const dossier = want ? (() => { const d = st.dwarves[want], mine = mineOf(want), r0 = mine[0], own = dwarfRows.find(g => g.id === want) ?? null;
       const places = new Map(); for (const r of mine) { const k = `${r.project}\u0000${r.lane}`; places.set(k, (places.get(k) || 0) + 1); }
@@ -93,5 +117,6 @@ export default cx => {
       'POST /api/dwarves/act': ({ data }) => act(data),
       'POST /api/dwarves/undo': ({ data }) => crewDo(cx.projectOf(data), { undo: String(data.dec ?? '') }),
     },
+    refresh: p => { if (p === cx.projects[0] && Date.now() - asked < (cx.o.dwarvesWantMs ?? 900000)) return gather(); },   // a moved input built between two GETs
   };
 };
