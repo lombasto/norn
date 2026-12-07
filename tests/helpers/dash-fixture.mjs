@@ -112,9 +112,15 @@ export async function fixture(extra = {}) {
   // inbox-live S4: the dashboard restarted on the same port and state, as `norn dash restart` does (f.app is the new one)
   // CI-46573686249: a close that does not end fails here with what holds it (and cuts it, so done() still ends) - an await without an
   // end ran the test into its timeout, past its finally: the browser and the server stayed up to the 600 s per-file cap
-  const restart = async () => { await app.feeds.close();
-    if (!await timed(app.close().then(() => true), 15000, false)) { const n = await new Promise(r => app.server.getConnections((e, c) => r(c)));
-      app.server.closeAllConnections(); throw new Error(`restart: the dashboard did not close within 15 s: ${n} connection(s) still open on it`); }
+  // fixture-bounds S1 (CI 47894681053): the feed hub's close waited on a tick or join that never settled - the same hang, one step earlier.
+  // It fails in closeMs naming what was open when it began. 15 s: app.close's bound, which drains every read the server has in flight
+  // (the feed hub's are one run's log polls); extra.closeMs only shortens it for the fixture's own test
+  const closeMs = extra.closeMs ?? 15000;
+  const feedsClosed = async step => { const open = `${app.feeds.tailers()} tailer(s) polling, ${app.feeds.clients()} feed client(s)`;
+    if (!await timed(app.feeds.close().then(() => true), closeMs, false)) throw new Error(`${step}: the feed hub did not close within ${closeMs / 1000} s: a tick or join still mid-read (${open} when the close began)`); };
+  const restart = async () => { await feedsClosed('restart');
+    if (!await timed(app.close().then(() => true), closeMs, false)) { const n = await new Promise(r => app.server.getConnections((e, c) => r(c)));
+      app.server.closeAllConnections(); throw new Error(`restart: the dashboard did not close within ${closeMs / 1000} s: ${n} connection(s) still open on it`); }
     app = createDashboard(dashOpts);
     await new Promise((r, j) => { app.server.once('error', j); app.server.listen(port, '127.0.0.1', r); }); };
   // CI-44593815866: one connection per request (agent: false), never a pooled one - this server shares the test's event loop, so a
@@ -125,6 +131,9 @@ export async function fixture(extra = {}) {
   const get = r => req(r);
   const post = (r, b, headers = {}) => req(r, { method: 'POST', headers: { 'content-type': 'application/json', 'x-dash-token': app.token, ...headers }, body: JSON.stringify(b) });
   return { get app() { return app; }, restart, root, pa, pb, url, ledgerDir, get, post, counts, budgetFile, target, rules, done: async () => {
-    // CI-46277363497: the feed hub's close settles once no tick / join is mid-read under state/ (app.close does not wait for it yet)
-    await app.feeds.close(); await app.close(); fs.rmSync(root, { recursive: true, force: true }); } };
+    // CI-46277363497: the feed hub's close settles once no tick / join is mid-read under state/ (app.close does not wait for it yet).
+    // One that does not settle fails done() after the server is closed (its listener would hold the file to the cap); the read it
+    // still holds would fail the rmSync on Windows (EPERM), so the dir is left (a file's after(cleanTmp) removes it)
+    const e = await feedsClosed('done').then(() => null, x => x); await app.close(); if (e) throw e;
+    fs.rmSync(root, { recursive: true, force: true }); } };
 }
