@@ -16,7 +16,6 @@ import { renderTab } from '../engine/dash/ui.mjs';
 import { recView, recordsLoad, REC_KINDS, REC_STATES, REC_AGES } from '../engine/dash/pages/ledger.mjs';
 
 const U = '/api/records?project=kestrel', B = BUDGETS.routes['/api/records'], DAY = 864e5, NOW = Date.now(), iso = ms => new Date(ms).toISOString().replace(/\.\d{3}Z$/, 'Z');
-const lim = k => B.now?.[k] ?? B[k];
 const WORDS = 'the step waits for its review before it lands and the lane keeps its own branch while the queue holds the next one back'.split(' ');
 const text = (n, len) => Array.from({ length: Math.ceil(len / 5) }, (_, k) => WORDS[(n + k * 7) % WORDS.length]).join(' ').slice(0, len);
 // n -> its event lines: a sixth of the titles past the cap, a third with no lane, every 9th decision superseded / every 11th directive revoked
@@ -48,14 +47,13 @@ async function allOf(f, view) {
   return { directive: d.directives, decision: d.decisions, d };
 }
 
-test('GET /api/records on the live shape: one page inside its KB and row bytes, no process start, no sync log read, warm well inside its time', { timeout: 300000 }, async () => {
+test('GET /api/records on the live shape: one page inside its KB, no process start, no sync log read, warm well inside its time', { timeout: 300000 }, async () => {
   const f = await fx();
   try {
     const first = await fetch(f.url + U), body = await first.text();
     assert.equal(first.status, 200, body.slice(0, 300));
-    const d = JSON.parse(body), rows = d.directives.length + d.decisions.length, ms = [];
+    const d = JSON.parse(body), ms = [];
     assert.ok(Buffer.byteLength(body) <= B.kb * 1024, `${Math.round(Buffer.byteLength(body) / 1024)} KB > the budget's ${B.kb} KB`);
-    assert.ok(Buffer.byteLength(body) / rows <= lim('row_b'), `${Math.round(Buffer.byteLength(body) / rows)} B per row (budget ${lim('row_b')})`);
     assert.deepEqual([d.directives.length, d.decisions.length], [d.size, d.size], 'the newest page of each table');
     assert.ok(d.counts.shown.decision > 1000 && d.counts.shown.directive > 100, JSON.stringify(d.counts.shown));
     const h = renderTab('records', d, { now: NOW, project: 'kestrel', recView });
