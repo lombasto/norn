@@ -16,7 +16,7 @@ class El {
   get textContent() { return this._text + this.children.map(c => (c.hidden ? '' : c.textContent)).join(' '); }
   setAttribute(k, v) { this.attrs[k] = String(v); } getAttribute(k) { return this.attrs[k] ?? null; }
   addEventListener(k, fn) { (this.on[k] ??= []).push(fn); }
-  fire(k, e = {}) { const ev = { target: this, preventDefault() { this.prevented = true; }, stopPropagation() {}, ...e }; for (let n = this; n; n = n.parentNode) for (const fn of n.on[k] ?? []) fn.call(n, { ...ev, currentTarget: n }); return ev; }
+  fire(k, e = {}) { const ev = { target: this, preventDefault() { this.prevented = true; }, stopPropagation() {}, ...e }; for (let n = this; n; n = n.parentNode) for (const fn of n.on[k] ?? []) { ev.currentTarget = n; fn.call(n, ev); } return ev; }
   appendChild(c) { c.parentNode?.children.splice(c.parentNode.children.indexOf(c), 1); this.children.push(c); c.parentNode = this; return c; }
   remove() { if (this.parentNode) { this.parentNode.children.splice(this.parentNode.children.indexOf(this), 1); this.parentNode = null; } }
   contains(n) { for (; n; n = n.parentNode) if (n === this) return true; return false; }
@@ -29,8 +29,9 @@ const fakeWin = (w = 1440, h = 900) => ({ innerWidth: w, innerHeight: h, on: {},
 const memStore = () => { const m = new Map(); return { m, getItem: k => m.get(k) ?? null, setItem: (k, v) => { m.set(k, String(v)); } }; };
 function mk({ w = 1440, h = 900, store = memStore(), last = () => '', clock = { t: 0 } } = {}) {
   const doc = fakeDoc(), win = fakeWin(w, h), chat = doc.createElement('div'), stops = [];
-  chat.className = 'hscroll chatview'; chat.id = 'thread';
+  chat.className = 'hscroll chatview'; chat.id = 'thread'; chat.scrollHeight = 2000; chat.clientHeight = 500;
   const cw = createWindow({ doc, win, store, chat, last, stop: () => stops.push(1), now: () => clock.t, every: () => 0, clear: () => {}, top: () => 100 });
+  cw.project('norn');
   return { doc, win, store, chat, cw, stops, clock, dock: () => doc.documentElement.style.getPropertyValue('--cw-dock') };
 }
 const btn = (cw, m) => cw.el.find(c => c.dataset.cw === m);
@@ -57,6 +58,7 @@ test('W1 a page change keeps the window\'s element (same node)', () => {
   assert.ok(el.contains(h.chat), 'it hosts the conversation');
   box.value = 'a draft in the box'; h.chat.scrollTop = 420; h.chat.fire('scroll');
   for (const tab of ['runs', 'roadmap', 'settings', 'lanes']) h.cw.page(tab);
+  h.cw.project(null); assert.equal(el.hidden, true, 'no project (all projects): no chat, no window'); h.cw.project('norn'); assert.equal(el.hidden, false);
   assert.equal(h.cw.el, el); assert.equal(h.cw.box, box); assert.equal(h.doc.body.children.filter(c => c === el).length, 1, 'one window, never built again');
   assert.equal(box.value, 'a draft in the box', 'the draft stays'); assert.equal(h.chat.scrollTop, 420, 'and the scroll place');
   h.cw.page('controller');
