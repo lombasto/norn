@@ -4,31 +4,65 @@
 // another route module.
 import path from 'node:path';
 import { proposalOf, addRuleAsync, adoptDecideAsync, adoptApplyAsync, adoptCloseAsync, AdoptError, interviewOf, readExecutor, consentLine, ANSWER_KEYS, laneNameOf } from '../../lib/adopt.mjs';
-import { readEvents, recordsFile, RecordError, laneId } from '../../lib/records.mjs';
+import { readEvents, readEventsAsync, fold, recordsFile, RecordError, laneId } from '../../lib/records.mjs';
 import { LaneError, lanePaths } from '../../lib/lanenew.mjs';
 import { dwarfOf } from '../../lib/crew.mjs';
 import { existsA, existsS, readdirA } from '../../lib/fsnap.mjs';
 import { syncWork } from '../syncwork.mjs';
 
 export default cx => {
-  const { o, fail, plain, str, line, one, st, runsOf, rec, viewsA, read, home, metaRootDir, platform, projectOf, reloadProjects, settingsState, metaCli, cliFail, fwdP } = cx;
+  const { o, fail, plain, str, line, one, st, runsOf, rec, viewsA, read, home, metaRootDir, platform, projectOf, reloadProjects, settingsState, metaCli, cliFail, fwdP, track } = cx;
   // ---------- META-ADOPT A3 (SPEC meta-adopt sec. 5): the dashboard front end of `norn adopt` ----------
   // Every route is a thin call into what the CLI uses: the slow or git-heavy verbs (scan, project new, draft) run the CLI itself as a
   // child (the server never blocks on a 3 s scan), decide / apply / close call engine/lib/adopt.mjs in-process. Writes carry the page
   // token and are recorded by role dashboard; a decide names the part sha the page saw (stale = 409, nothing written).
   const keyOf = r => path.resolve(String(r)).replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
   const projectAt = root => cx.projects.find(p => p.root && keyOf(p.root) === keyOf(root))?.name ?? null;
-  const scans = new Map();   // repo root -> { at, facts } (+ busy while a scan runs): one scan per root at a time, kept 10 min
-  async function scanRoot(root, { fresh = false } = {}) {
+  // adopt-speed S1 (RM-b-82): the scan is a CLI child (1-7 s: git over the whole repo), so no GET starts one. The refresher scans each
+  // project's repo once at boot (refresh) and whatever a GET asked for (want); a GET answers the kept facts, awaits a scan already running,
+  // and with none kept asks the refresher and waits for it. POST /api/adopt/scan (the page's own Scan) still starts its own.
+  const SCAN_MS = 600000;   // kept facts older than this are answered and scanned again behind
+  const scans = new Map();   // repo root -> { at, facts | error } (+ busy while a scan runs, want: a root the refresher scans next, asked: a GET waiting)
+  function scanRoot(root, { fresh = false } = {}) {
     const k = keyOf(root), c = scans.get(k);
     if (c?.busy) return c.busy;
-    if (c?.facts && !fresh && Date.now() - c.at < 600000) return c.facts;
+    if (c?.facts && !fresh && Date.now() - c.at < SCAN_MS) return Promise.resolve(c.facts);
     const busy = metaCli(['adopt', 'scan', '--root', root, '--json']).then(r => {
-      if (r.code) { scans.delete(k); throw cliFail(r); }
+      if (r.code) { const e = cliFail(r); scans.set(k, { at: Date.now(), error: e.message }); throw e; }
       const facts = JSON.parse(r.out); scans.set(k, { at: Date.now(), facts }); return facts;
     });
-    scans.set(k, { ...(c || {}), busy });
+    scans.set(k, { ...(c || {}), busy, want: null, asked: null });
+    c?.asked?.(busy);   // the GET that asked for it follows this scan
     return busy;
+  }
+  const notGit = root => `${fwdP(path.resolve(root))} is not a git repo`;   // the scan's own refusal, said without starting it
+  /** the refresher's scan of a root: a folder with no .git is refused here, as the scan would refuse it (no child for it) */
+  const scanStep = async root => {
+    if (await existsA(path.join(root, '.git'))) return scanRoot(root);
+    const k = keyOf(root), c = scans.get(k); scans.set(k, { at: Date.now(), error: notGit(root) }); c?.asked?.(Promise.reject(new Error(notGit(root))));
+  };
+  /** a GET's facts of a root: kept, the running scan, or the refresher's next one (asked); never a child of the request */
+  async function scanOf(root) {
+    const k = keyOf(root), c = scans.get(k);
+    if (c?.busy) return c.busy;
+    if (c && (c.facts || c.error)) { if (Date.now() - c.at >= SCAN_MS) c.want = root; if (c.error) throw new Error(c.error); return c.facts; }
+    if (!(await existsA(path.join(root, '.git')))) { scans.set(k, { at: Date.now(), error: notGit(root) }); throw new Error(notGit(root)); }
+    const d = scans.get(k) ?? {}; if (d.busy) return d.busy;   // the boot scan began while the stat ran
+    if (!d.wait) { d.wait = new Promise(r => { d.asked = r; }); d.want = root; scans.set(k, d); }
+    return d.wait;
+  }
+  /** a project with a proposal reads the facts its draft saw (factsKnown): no scan of its repo at boot. Read async, off the request */
+  async function draftedA(p) {
+    const ps = Object.values(fold(await readEventsAsync(recordsFile(p.state, 'proposal'))).items).sort((a, b) => Number(a.id.split('-').pop()) - Number(b.id.split('-').pop()));
+    const f = ps.at(-1)?.data.facts; return !!f && existsA(path.join(p.state, f));
+  }
+  const booted = new Set();   // the projects the refresher looked at once (a project added later is looked at on its next turn)
+  function refresh(p) {
+    if (cx.closing) return;
+    for (const c of scans.values()) if (c.want && !c.busy) { const root = c.want; c.want = null; track(scanStep(root)).catch(() => { /* kept as its error */ }); }
+    if (!p.root || booted.has(p.name)) return;
+    booted.add(p.name);
+    track(draftedA(p).then(d => (d || cx.closing ? null : scanStep(p.root)))).catch(() => { /* the GET asks again */ });
   }
   /** what the latest proposal saw, else a scan already cached; never a new scan (the Overview asks every poll) */
   function factsKnown(p) {
@@ -48,7 +82,7 @@ export default cx => {
   async function adoptView(p) {
     const P = existsS(p.state) ? proposalOf(p.state) : null;
     let facts = factsKnown(p), scanError = null;
-    if (!facts && p.root) { try { facts = await scanRoot(p.root); } catch (e) { scanError = e.message; } }
+    if (!facts && p.root) { try { facts = await scanOf(p.root); } catch (e) { scanError = e.message; } }
     const pick = readExecutor(p), consent = { ...pick, cap_min: 15 };
     consent.line = consentLine({ executor: pick.executor, model: pick.model, provider: p.executors?.[pick.executor]?.base_url ? p.executors[pick.executor] : undefined }).replace(/\. Choose --read.*$/, '');
     let rd = null;
@@ -186,5 +220,6 @@ export default cx => {
       'POST /api/adopt/*': ({ data, rest }) => adoptPost('/api/adopt/' + rest, data),   // serial, as every POST of the proposal was
     },
     share: { factsKnown },   // the Context page's setup gaps
+    refresh,   // the boot scans and the scans a GET asked for: the refresher's children, never a request's
   };
 };
