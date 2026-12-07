@@ -190,3 +190,28 @@ test('the browser: a stream render whose reads were all 304 keeps the scroll pos
     assert.deepEqual(await pg.ev(`JSON.stringify({ y: scrollY, mark: document.querySelector('#main').firstElementChild?.dataset.mark ?? null, ready: document.body.dataset.ready })`), JSON.stringify({ y: y0, mark: 'kept', ready: 'lanes' }));
   } finally { await pg.close(); await f.done(); }
 });
+
+// dash-speed S11e (RM-b-82, Q-b-164 held-off): a tab the page painted before paints its last content in the click's own task, under
+// #main[data-stale] with its buttons and inputs off (disabled, not hidden); the fresh answer clears the mark and turns them on. The
+// kill number (PLAN-S11.md S11e): the held paint of Lanes over 100 ms means a skeleton instead. 390 px: no sideways scroll meanwhile
+test('the browser: a tap on a held tab paints its last rows at once under data-stale, buttons off, until its GET answers; 390 px', { skip: skipWhy, timeout: 180000 }, async () => {
+  const f = await fixture(), pg = await openPage([390, 844]);
+  try {
+    await pg.go(`${f.url}/?project=kestrel&tab=lanes`);
+    assert.ok(await pg.until(`document.body.dataset.ready === 'lanes'`, 90000), 'Lanes painted');
+    await pg.ev(tap('inbox'));
+    assert.ok(await pg.until(`document.body.dataset.ready === 'inbox'`, 30000), 'Inbox painted');
+    await pg.ev(wrap('/api/lanes\?', 3000));   // the Lanes GET is held back 3 s
+    // render runs up to its first await in the click's task: the held paint is in by the time click() returns
+    const held = JSON.parse(await pg.ev(`(() => { document.body.dataset.ready = ''; const t = performance.now(); document.querySelector('#tab-lanes').click(); const ms = performance.now() - t, m = document.querySelector('#main');
+      const ctl = [...m.querySelectorAll('button, input, select, textarea')];
+      return JSON.stringify({ ms, stale: m.hasAttribute('data-stale'), rows: m.querySelectorAll('.lrow').length, ctl: ctl.length, on: ctl.filter(x => !x.disabled).map(x => x.outerHTML.slice(0, 80)), hidden: ctl.filter(x => x.hidden).length,
+        ready: document.body.dataset.ready, step: document.body.dataset.step, wide: document.documentElement.scrollWidth <= innerWidth + 1 }); })()`));
+    assert.ok(held.ms < 100, `kill: held paint ${Math.round(held.ms)} ms`);
+    assert.deepEqual({ stale: held.stale, rows: held.rows > 0, ctl: held.ctl > 0, on: held.on, hidden: held.hidden, ready: held.ready, step: held.step, wide: held.wide },
+      { stale: true, rows: true, ctl: true, on: [], hidden: 0, ready: '', step: 'render:loadTab lanes', wide: true }, JSON.stringify(held));
+    assert.ok(await pg.until(`document.body.dataset.ready === 'lanes'`, 30000), 'Lanes painted fresh');
+    const fresh = JSON.parse(await pg.ev(`JSON.stringify({ stale: document.querySelector('#main').hasAttribute('data-stale'), on: [...document.querySelectorAll('#main button')].filter(x => !x.disabled).length, lanes: window.__req.filter(x => x.u.startsWith('/api/lanes?') && x.t1).length, wide: document.documentElement.scrollWidth <= innerWidth + 1 })`));
+    assert.deepEqual({ ...fresh, on: fresh.on > 0 }, { stale: false, on: true, lanes: 1, wide: true }, JSON.stringify(fresh));
+  } finally { await pg.close(); await f.done(); }
+});
