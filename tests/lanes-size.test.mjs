@@ -75,7 +75,7 @@ test('GET /api/lanes on home b\'s live shape answers at most 200 KB, the archive
 
 // lanes-size S2: the live row counts, SYNTHETIC: 230 deliverables of this home (two in three merged by a PR) and 268 home b's copies;
 // 278 branches in the cached scan (branches.json: a third merged, a third with a worktree, three in four with a PR, 2 detached merge
-// worktrees), half of them a lane's
+// worktrees), half of them a lane's, a fifth with a deliverable
 const OWN = 230, AWAY = 268, BRANCHES = 278, kbOf = r => BUDGETS.routes[r].kb;
 function dlvShape(f) {
   const S = f.pa.state, B = path.join(f.root, 'home-b', 'kestrel'), now = Date.now();
@@ -94,18 +94,20 @@ function brShape(f) {
     if (n % 2) record(S, { kind: 'lane', ev: 'create', by: 'controller', data: { name: `lane-${n}`, branch: name } }, { views: false });
     refs.push({ name, local: n % 4 !== 3 ? tip : null, remote: n % 4 ? tip : null, ahead: merged ? 0 : 1 + n % 7, behind: n % 11, merged, how: merged ? (n % 9 ? 'on main' : 'patches on main') : null });
     if (n % 3 === 1 && n % 4 !== 3) worktrees.push({ path: wt(`lane-${n}`), branch: name, head: tip.sha, dirty: n % 2, missing: false, primary: false });
-    if (n % 4) prs.push({ head: name, number: 100 + n, state: merged ? 'merged' : 'open', url: `https://github.com/owner/demo/pull/${100 + n}` });
+    if (n % 5 === 0) record(S, { kind: 'deliverable', ev: 'create', by: 'launcher', data: { repo: 'owner/branches', branch: name, lane: `lane-${n}`, delivers: `lane-${n}` } }, { views: false });
+    if (n % 4 !== 2) prs.push({ head: name, number: 100 + n, state: merged ? 'merged' : 'open', url: `https://github.com/owner/demo/pull/${100 + n}` });
   }
   for (const k of [1, 2]) worktrees.push({ path: wt(`mq/merge-${k}`), branch: null, head: sha(k), dirty: 0, missing: false, primary: false });
   fs.writeFileSync(branchesFile(S), JSON.stringify({ at: new Date().toISOString(), main: 'main', remote: 'origin', github: 'owner/demo', main_sha: sha(1), refs, worktrees, prs, memo: {} }));
 }
 const ready = async f => { let d; for (let i = 0; i < 480; i++) { d = (await f.get('/api/deliverables?project=kestrel')).data; if (!d.pending) return d; await new Promise(r => setTimeout(r, 250)); } assert.fail('the deliverables child never answered'); };
 
-test('GET /api/deliverables on the live counts lists every deliverable within its KB; the drawer reads one row whole (&id=)', { timeout: 240000 }, async () => {
+test('GET /api/deliverables on the live counts lists every deliverable within its KB; the drawer reads one row whole (&id=)', { timeout: 240000 }, async t => {
   const f = await fixture({ synced: true });
   try {
     dlvShape(f);
     const d = await ready(f), ids = d.rows.map(r => r.id);
+    t.diagnostic(`${kb(d).toFixed(1)} KB, ${d.rows.length} rows`);
     assert.ok(d.rows.length >= OWN + AWAY, `${d.rows.length} rows`);
     assert.equal(new Set(d.rows.map(r => `${r.home ?? ''}|${r.id}`)).size, d.rows.length, 'each deliverable once');
     assert.ok(kb(d) <= kbOf('/api/deliverables'), `${kb(d).toFixed(1)} KB for ${d.rows.length} rows (budget ${kbOf('/api/deliverables')} KB)`);
@@ -122,11 +124,12 @@ test('GET /api/deliverables on the live counts lists every deliverable within it
   } finally { await f.done(); }
 });
 
-test('GET /api/branches on the live counts is within its KB; the Branches and Worktrees views paint the same rows, chips and counts as over the whole rows', { timeout: 240000 }, async () => {
+test('GET /api/branches on the live counts is within its KB; the Branches and Worktrees views paint the same rows, chips and counts as over the whole rows', { timeout: 240000 }, async t => {
   const f = await fixture();
   try {
     brShape(f);
     const d = (await f.get('/api/branches?project=kestrel')).data, full = projectBranches(f.pa);
+    t.diagnostic(`${kb(d).toFixed(1)} KB, ${d.rows.length} rows`);
     assert.ok(d.rows.length >= BRANCHES, `${d.rows.length} rows`);
     assert.ok(kb(d) <= kbOf('/api/branches'), `${kb(d).toFixed(1)} KB for ${d.rows.length} rows (budget ${kbOf('/api/branches')} KB)`);
     const now = Date.now(), whole = { rows: full.rows.map(r => ({ ...r, project: 'kestrel', ...(r.acts.includes('pr') ? { pr_new: d.rows.find(x => x.name === r.name)?.pr_new } : {}) })), states: d.states, scans: d.scans };
