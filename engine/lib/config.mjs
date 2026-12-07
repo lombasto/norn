@@ -174,14 +174,31 @@ export const noProjectHint = env => { const n = registeredProjects(env).map(p =>
 // issue #104: THE write path of local/machine.json, a read-modify-write. edit(raw) gets the stored file (unexpanded, BOM stripped; {} when
 // there is none) and returns the top-level keys its writer owns; a key returned as undefined is dropped on purpose; every other key (ledger
 // with its doorbell secret, usage, fed, any unknown one) is carried over unchanged, in its place. An unreadable file throws (never replaced
-// blind). Atomic: a pid tmp file + rename. -> the object written.
-export function updateMachine(file, edit) {
-  const raw = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '')) : {};
-  const next = { ...raw, ...edit(structuredClone(raw)) };
+// blind). Atomic: a pid tmp file + rename. -> the object written. updateMachineAsync is the same write on fs.promises, for the dashboard's
+// thread (phone access on / off, dash-speed S8); both make the file through nextMachine, so the two cannot drift.
+const nextMachine = (text, edit) => {   // the stored text (null: no file) -> the object to write
+  const raw = text == null ? {} : JSON.parse(text.replace(/^\uFEFF/, '')), next = { ...raw, ...edit(structuredClone(raw)) };
   for (const k of Object.keys(next)) if (next[k] === undefined) delete next[k];
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = `${file}.${process.pid}.tmp`; fs.writeFileSync(tmp, JSON.stringify(next, null, 1) + '\n'); fs.renameSync(tmp, file);
   return next;
+};
+const machineText = next => JSON.stringify(next, null, 1) + '\n';
+export function updateMachine(file, edit) {
+  const next = nextMachine(fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null, edit);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = `${file}.${process.pid}.tmp`; fs.writeFileSync(tmp, machineText(next)); fs.renameSync(tmp, file);
+  return next;
+}
+// one async write at a time: two share the tmp name, and each must read what the one before it wrote
+let machineQ = Promise.resolve();
+export function updateMachineAsync(file, edit) {
+  const p = machineQ.then(async () => {
+    const next = nextMachine(await fs.promises.readFile(file, 'utf8').catch(e => { if (e.code === 'ENOENT') return null; throw e; }), edit);
+    await fs.promises.mkdir(path.dirname(file), { recursive: true });
+    const tmp = `${file}.${process.pid}.tmp`; await fs.promises.writeFile(tmp, machineText(next)); await fs.promises.rename(tmp, file);
+    return next;
+  });
+  machineQ = p.catch(() => { /* the caller of this write gets its error from p; the next write still runs */ });
+  return p;
 }
 
 // the stored (unexpanded) form of a path: ${norn}/... when under the engine root, else absolute with forward slashes

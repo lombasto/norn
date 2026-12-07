@@ -117,6 +117,19 @@ test('status: runs of all projects vs caps, NEW since the last tick, Records blo
   assert.match(s2.text, new RegExp(`^- DIR-\\d+ active: ${'x'.repeat(80)}\\r?$`, 'm'));
 });
 
+test('STATUS prints the speed reading\'s verdict with its age under the workers line; no reading, no line', () => {
+  const t = tmp('meta-st-speed-'), p = project(t), now = new Date('2026-12-07T12:00:00Z');
+  const st = o => buildStatus({ state: p.state, project: 'demo', budget: { ...readBudget(), max_claude_workers: 4 }, projectsDir: path.join(t, 'none'), usageJson: {}, cacheFile: path.join(t, 'uc.json'), now, ...o }).text;
+  assert.doesNotMatch(st(), /worker speed/, 'no reading: no line');
+  const reading = verdict => JSON.stringify({ v: 1, at: '2026-12-07T09:00:00Z', hours: 168, projects: ['demo'], verdict, groups: [] });
+  fs.writeFileSync(path.join(t, 'state', 'speed-reading.json'), reading({ lock: 'cargo-build', pct: 22, workers: 4, runs: 9 }));
+  assert.match(st(), /^- claude workers alive: 0 \/ cap 4\r?\n- worker speed \(norn speed, 3 h ago, 168 h\): cargo-build waits are 22 % of wall at 4 workers \(9 runs\)\r?$/m);
+  fs.writeFileSync(path.join(t, 'state', 'speed-reading.json'), reading(null));
+  assert.match(st(), /^- worker speed \(norn speed, 3 h ago, 168 h\): no lock over 15 %\r?$/m);
+  fs.writeFileSync(path.join(t, 'state', 'speed-reading.json'), '{ torn');
+  assert.doesNotMatch(st(), /worker speed/, 'a torn reading: no line');
+});
+
 test('CHECKIN rendering: generic prompt + project extra, every placeholder filled', () => {
   const t = tmp('meta-ck-');
   const p = project(t);

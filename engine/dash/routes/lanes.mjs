@@ -324,7 +324,7 @@ export default cx => {
         return { ok: true, line: r.out.trim() };
       },
       // the Branches sub-view's row actions: `norn branches <verb>` in a child (git never blocks the loop); each answer carries its Undo
-      'POST /api/branches/refresh': ({ data }) => { const p = cx.projectOf(data); return { ok: true, started: spawnRefresh(p, p.state) }; },
+      'POST /api/branches/refresh': ({ data }) => { const p = cx.projectOf(data); return { ok: true, started: spawnRefresh(p, p.state, { spawnFn: cx.o.branchesSpawnFn }) }; },   // o.branchesSpawnFn: a test's child
       'POST /api/branches/act': async ({ data }) => { const p = cx.projectOf(data);
         const verb = String(data.act ?? ''), arg = verb === 'rmwt' ? data.path : data.branch;
         if (!['delete', 'rmwt', 'adopt', 'undo'].includes(verb)) throw fail(400, 'act must be delete | rmwt | adopt | undo');
