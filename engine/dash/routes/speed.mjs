@@ -1,7 +1,8 @@
 // The server's own timings (dash-latency, dash-speed S2; W9D10 moved their routes off server.mjs): GET /api/speed (every budget with its
 // value, the open breaches), GET /api/timing (the slow requests and loop stalls of the ring, the file they go to) and the test-only
-// GET /api/test/block (a loop block: o.testBlockMs caps it; unset, it is no route). The speedwatch and the timing ring stay in the core:
-// every request passes through them, and close() stops them after the children. None reads project state: no snapshot is primed.
+// GET /api/test/block (a loop block: o.testBlockMs caps it; unset, it is no route). The speedwatch and the timing ring run in the core:
+// every request passes through them, and close() stops them after the children; the ring's log (timingLog) is declared here, for
+// server.mjs's line cap. None reads project state: no snapshot is primed.
 // perf-decay D5: POST /api/speed/paint, the page's click-to-paint of one tab switch, judged per tab by the watcher (`paint <tab>`).
 // perf-decay D2 (filed S3, DEC-b-183): the urge. On the first project (the one whose Inbox shows the breach), the refresher's step queues
 // ONE speed-fix lane for the worst open breach that names a cause (lib/speedfix.mjs), P2, never a second while one is live, each breach
@@ -17,6 +18,21 @@ import { SPEED_FIX_LANE, AUTO_QUEUE, WAIVE_DAYS, causeOf, stageOf, fixRuns, scop
 
 const ROUTES_DIR = path.dirname(fileURLToPath(import.meta.url)), D = 864e5;
 const ratio = b => (b.limit ? b.value / b.limit : b.value > 0 ? Infinity : 0);
+/** dash-latency's timing log, the core's (server.mjs): the rings of the last 100 slow requests and stalls (recent: the last 50 requests,
+ *  a stall names them), and file() (null before listen: the ring only, A-21). PR #646 CI (windows): a row is held in memory and appended
+ *  on the dashboard's minute (everyMs: o.speedEvalMs, the watcher's clock; 0 = a test drives it: at close only) and at close, never on the
+ *  request that noticed it: a stall of a loaded runner's own is read at the next request's check, so a per-row append made the log file in
+ *  the middle of a free POST /api/speed/paint (and one append per row under load). A failed append: the ring keeps each row, /api/timing
+ *  says the file missed it. -> { slow, stalls, recent, lost, error, note(kind, row), flush(), close() } */
+export function timingLog(file, everyMs) {
+  const t = { slow: [], stalls: [], recent: [], pending: [], writes: Promise.resolve(), lost: 0, error: null };
+  t.note = (k, e) => { const a = t[k]; a.push(e); if (a.length > 100) a.shift(); t.pending.push(JSON.stringify({ kind: k, ...e })); };
+  t.flush = () => { const rows = t.pending.splice(0), f = file(); if (!rows.length || !f) return t.writes;
+    return (t.writes = t.writes.then(() => fs.promises.appendFile(f, rows.join('\n') + '\n')).catch(x => { t.lost += rows.length; t.error = String(x.message).slice(0, 200); })); };
+  const timer = everyMs === 0 ? null : setInterval(t.flush, everyMs ?? 60000); timer?.unref();
+  t.close = () => { clearInterval(timer); return t.flush(); };
+  return t;
+}
 export default cx => {
   const { o, fail, firstP, stAsync, rec, metaCli, cliFail } = cx, bare = fn => Object.assign(fn, { stateless: true });
   // the route modules' texts, read once (the brief's Scope: the module that declares a route); off the request path, in the urge only
