@@ -10,6 +10,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
 import { spawn } from 'node:child_process';
+import { syncBuiltinESMExports } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { remoteOf, classify, createPairing, remoteUrl, remoteSetup, remoteOff } from '../engine/lib/remote.mjs';
 import { notify } from '../engine/lib/notify.mjs';
@@ -477,5 +478,28 @@ test('S2: norn remote setup --apply / off --apply beside a running dashboard are
     assert.equal(await remoteOff({ machineFile: mf, machine: readJson(mf), apply: true, env: ts.env, out: s => out.push(s) }), 0);
     assert.equal((await until(async () => { const r = await raw(f.url, { headers: tail() }); return r.status === 403 && r; })).status, 403, 'and off again');
     assert.deepEqual(ts.changes().map(a => a.slice(0, 2)), [['serve', '--bg'], ['serve', '--https=443']]);
+  } finally { await f.done(); }
+});
+
+// dash-speed S8: Turn on / Turn off run on the dashboard's thread - the machine.json write is on fs.promises (main: mkdirSync, writeFileSync,
+// renameSync each). Every sync fs write made while the counted POST is in flight is counted with its first engine frame; a warm on / off
+// loads the modules first. The fake tailscale only: META_TAILSCALE points at it, so the machine's real one is never found
+const WRITES = ['writeFileSync', 'appendFileSync', 'mkdirSync', 'unlinkSync', 'renameSync', 'fsyncSync', 'rmSync', 'openSync'];
+const syncWrites = async fn => {
+  const seen = [], orig = Object.fromEntries(WRITES.map(k => [k, fs[k]]));
+  for (const k of WRITES) fs[k] = function (...a) { seen.push(`${k} ${new Error().stack.split('\n').slice(2).find(l => /engine[\\/]/.test(l))?.trim() ?? '?'}`); return orig[k].apply(this, a); };
+  syncBuiltinESMExports();   // the engine's named imports see the patched forms
+  try { return { r: await fn(), seen }; } finally { Object.assign(fs, orig); syncBuiltinESMExports(); }
+};
+test('S8: POST /api/remote/off and /api/remote/on make no sync fs write', async () => {
+  const ts = fakeTs({ serve: {} }), f = await fixture({ dash: { machine: reachMachine(null), env: ts.env, reachProbe: async () => ({ ok: true, ms: 7 }) } });
+  try {
+    const mf = machineJson(f.root), tap = r => raw(f.url, { method: 'POST', route: `/api/remote/${r}`, headers: { 'x-dash-token': f.app.token }, body: {} });
+    for (const r of ['on', 'off']) assert.equal((await tap(r)).json?.ok, true, `${r} warm`);
+    for (const r of ['on', 'off']) {
+      const { r: x, seen } = await syncWrites(() => tap(r));
+      assert.equal(x.json?.ok, true, `${r}: ${x.body}`); assert.deepEqual(seen, [], `${r}: sync writes`);
+      assert.equal(readJson(mf).dash.remote.enabled, r === 'on', `${r} is on disk`); assert.equal(readJson(mf).schema, 1, 'the other keys stay');
+    }
   } finally { await f.done(); }
 });

@@ -14,7 +14,7 @@ import { writeStatus, roadItems } from '../../lib/status.mjs';
 import { calibChanges, CalibError } from '../../lib/calib.mjs';
 import { digest, tryDigest } from '../../lib/digest.mjs';
 import { projectOverlap, overlapOn, overlapText } from '../../lib/overlap.mjs';
-import { refreshBranches, projectBranches, branchLines, deleteBranch, restoreBranch, removeWorktree, restoreWorktree, adoptBranch, dropBranch, BranchActError, branchesView, readBranches } from '../../lib/branches.mjs';
+import { refreshBranches, markRefresh, projectBranches, branchLines, deleteBranch, restoreBranch, removeWorktree, restoreWorktree, adoptBranch, dropBranch, BranchActError, branchesView, readBranches } from '../../lib/branches.mjs';
 import { runClosure, unclosedWork, unclosedActs, actedOn } from '../../lib/closure.mjs';
 import { renderDigest } from '../../lib/views.mjs';
 import { tick } from '../../lib/tick.mjs';
@@ -211,6 +211,7 @@ export function s5Cmd(argv, env, out, err) {
         for (const l of branchLines(v)) out(l);
         return 0;
       };
+      if (flags.refresh) markRefresh(state);   // the start mark the tick reads (branches.mjs tickBranches): the CLI writes it, not the dashboard
       return flags.refresh ? refreshBranches(p).then(c => { if (c.error) err(`branches ${project.name}: ${c.error}`); return show(); }) : show();
     }
     if (cmd === 'digest') {

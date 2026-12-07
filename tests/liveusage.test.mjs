@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { syncBuiltinESMExports } from 'node:module';
 import { readingOf, readLive, writeLive, liveFile } from '../engine/lib/liveusage.mjs';
 import { adapterFor } from '../engine/lib/harness/index.mjs';
 import { createChat } from '../engine/lib/chat.mjs';
@@ -32,16 +33,16 @@ test('readingOf: another window, a bad utilization, another event: null; unified
   assert.equal(readingOf(info({ utilization: 1.2 }), NOW).seven_day_pct, 120, 'overage up to 1.5 is a reading');
 });
 
-test('liveFile: <metaRoot>/local/live-usage.json; readLive keeps the 30 min rule; writeLive never steps back in time', () => {
+test('liveFile: <metaRoot>/local/live-usage.json; readLive keeps the 30 min rule; writeLive never steps back in time', async () => {
   const root = mkTmp('liveusage-'), f = liveFile(root);
   assert.equal(f, path.join(root, 'local', 'live-usage.json'));
   assert.equal(readLive(f), null, 'no file');
   const r = readingOf(EV, NOW);
-  assert.equal(writeLive(f, r), true);
+  assert.equal(await writeLive(f, r), true);
   assert.deepEqual(readLive(f, 30, NOW.getTime() + 29 * 60000), r);
   assert.equal(readLive(f, 30, NOW.getTime() + 31 * 60000), null, 'stale');
   assert.deepEqual(readLive(f, 60, NOW.getTime() + 31 * 60000), r);
-  assert.equal(writeLive(f, readingOf(info({ utilization: 0.1 }), new Date(NOW.getTime() - 60000))), false, 'an older reading loses');
+  assert.equal(await writeLive(f, readingOf(info({ utilization: 0.1 }), new Date(NOW.getTime() - 60000))), false, 'an older reading loses');
   assert.equal(JSON.parse(fs.readFileSync(f, 'utf8')).seven_day_pct, 52);
   fs.writeFileSync(f, JSON.stringify({ seven_day_pct: '52', at_utc: NOW.toISOString() }));
   assert.equal(readLive(f, 30, NOW.getTime()), null, 'not a number');
@@ -70,7 +71,7 @@ test('chat: a stream that carries the rate_limit_event leaves <META_ROOT>/local/
   const root = mkTmp('liveusage-meta-'), chat = await chatOn(root), t0 = Date.now();
   try {
     const t = turn(chat); chat.send('hi'); await t;
-    const got = JSON.parse(fs.readFileSync(path.join(root, 'local', 'live-usage.json'), 'utf8'));
+    const got = await landed(liveFile(root));
     assert.equal(got.seven_day_pct, 52);
     assert.ok(Date.parse(got.at_utc) >= t0 - 1000 && Date.parse(got.at_utc) <= Date.now(), 'fresh');
     assert.deepEqual(readLive(liveFile(root)), got);
@@ -84,4 +85,36 @@ test('chat: a turn with no rate_limit_event writes nothing and removes nothing',
     const t = turn(chat); chat.send('hi'); await t;
     assert.equal(fs.readFileSync(f, 'utf8'), '{"seven_day_pct":40,"at_utc":"2026-01-01T00:00:00.000Z"}');
   } finally { await chat.close(); }
+});
+
+// dash-speed S8: the reading is written on fs.promises - the chat runs on the dashboard's thread. Every sync fs call on a path under
+// <META_ROOT>/local while the turn runs is counted (main: readFileSync, mkdirSync, writeFileSync, renameSync)
+const SYNC = ['readFileSync', 'statSync', 'existsSync', 'readdirSync', 'openSync', 'writeFileSync', 'appendFileSync', 'mkdirSync', 'unlinkSync', 'renameSync', 'rmSync'];
+const syncCalls = async (dir, fn) => {
+  const seen = [], orig = Object.fromEntries(SYNC.map(k => [k, fs[k]])), under = a => typeof a === 'string' && path.resolve(a).startsWith(path.resolve(dir));
+  for (const k of SYNC) fs[k] = function (...a) { if (under(a[0])) seen.push(k); return orig[k].apply(this, a); };
+  syncBuiltinESMExports();   // the engine's named imports see the patched forms
+  try { await fn(); return seen; } finally { Object.assign(fs, orig); syncBuiltinESMExports(); }
+};
+const landed = async (f, ms = 10000) => { for (const end = Date.now() + ms; ; await new Promise(r => setTimeout(r, 20))) { try { return JSON.parse(await fs.promises.readFile(f, 'utf8')); } catch (e) { if (Date.now() > end) throw e; } } };
+
+test('chat: a rate event writes live-usage.json with no sync fs call', async () => {
+  const root = mkTmp('liveusage-meta-'), chat = await chatOn(root);
+  try {
+    const seen = await syncCalls(path.join(root, 'local'), async () => { const t = turn(chat); chat.send('hi'); await t; await landed(liveFile(root)); });
+    assert.deepEqual(seen, []);
+    assert.equal((await landed(liveFile(root))).seven_day_pct, 52);
+  } finally { await chat.close(); }
+});
+
+test('writeLive: two rate events in one tick leave the newer reading, either order, with no sync fs call', async () => {
+  const root = mkTmp('liveusage-'), f = liveFile(root), older = readingOf(info({ utilization: 0.4 }), new Date(NOW.getTime() - 60000)), newer = readingOf(EV, NOW);
+  let got;
+  const seen = await syncCalls(root, async () => { got = await Promise.all([writeLive(f, newer), writeLive(f, older)]); });
+  assert.deepEqual([seen, got], [[], [true, false]]);
+  assert.equal(JSON.parse(fs.readFileSync(f, 'utf8')).seven_day_pct, 52, 'newer first: the older one loses');
+  const later = readingOf(info({ utilization: 0.6 }), new Date(NOW.getTime() + 60000));
+  assert.deepEqual(await Promise.all([writeLive(f, older), writeLive(f, later)]), [false, true]);
+  assert.equal(JSON.parse(fs.readFileSync(f, 'utf8')).seven_day_pct, 60, 'the newer one written second wins');
+  assert.deepEqual(fs.readdirSync(root + '/local'), ['live-usage.json'], 'no tmp file left');
 });

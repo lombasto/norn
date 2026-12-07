@@ -406,3 +406,13 @@ test('no warmed slop rating makes a sync fs write', async () => {
   } finally { await f.done(); }
   assert.equal(out.length, 0, out.join('\n'));
 });
+// dash-speed S8: the Branches "Refresh" tap starts `norn branches --refresh` and writes nothing itself (the child writes its own start
+// mark). The child is injected (branchesSpawnFn): a real one left writing in the fixture folder would fail its removal on Windows
+test('no warmed branches refresh makes a sync fs write or a sync child process', async () => {
+  const kids = [], f = await fixture({ dash: { branchesSpawnFn: (exe, args) => { kids.push(args); return { pid: 4242 }; } } });
+  let out, mark;
+  try { out = await tapCount(f, [['/api/branches/refresh', () => ({ project: 'kestrel' })]]); mark = fs.existsSync(path.join(f.pa.state, 'branches.started')); } finally { await f.done(); }
+  assert.equal(out.length, 0, out.join('\n'));
+  assert.deepEqual(kids.map(a => a.slice(1, 3)), [['branches', '--refresh'], ['branches', '--refresh']], 'each tap starts the child');
+  assert.equal(mark, false, 'the dashboard writes no mark: the child does');
+});
