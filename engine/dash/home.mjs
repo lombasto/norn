@@ -170,8 +170,48 @@ const UNDO_SAID = { revoke: 'revoke the directive', stop: 'withdraw the queued r
 // inbox-live S1: the one send rule of the chat box and an Inbox answer box - Enter sends, Shift+Enter is a new line, never while a
 // composition is open (an IME's Enter picks a candidate), never on a coarse pointer (a phone's Enter key is its new line)
 export const sendKey = (e, coarse) => e.key === 'Enter' && !e.shiftKey && !e.isComposing && !coarse;
-// the owner's words in the thread from the tap on, until the server's own line replaces them
-export const sendingRow = text => `<li class="ev ev-you ev-sending" data-cat="chat"><div class="who">you · sending ...</div><div class="bubble txt">${esc(text)}</div></li>`;
+// dash-speed S14 (DIR-b-37: answering "doesn't feel as fluid"): a send shows in its list at once, pending, before the POST answers.
+// The server's answer confirms it (ok: the entry goes, the next paint draws the server's own row) or refuses it (fail: the row stays,
+// failed, with the reason and a Retry; back() hands the typed words to the box once). One outbox per kind of send - key: a question
+// id, 'chat', a directive's number. Pure state, so node tests drive it; the page paints from it after every repaint.
+export function createOutbox() {
+  const m = new Map();
+  return {
+    /** a send under key -> false while one is pending there (a second tap sends nothing); a failed one is replaced */
+    send(key, x) { if (m.get(key)?.state === 'pending') return false; m.set(key, { ...x, state: 'pending', msg: '', stale: false, back: false }); return true; },
+    ok(key) { m.delete(key); },
+    fail(key, msg, { stale = false } = {}) { const x = m.get(key); if (!x) return null; const f = { ...x, state: 'failed', msg: String(msg), stale: !!stale }; m.set(key, f); return f; },
+    drop(key) { m.delete(key); },
+    /** a refused send's typed words, once (the box takes them back); null after, for a pending one, one with no typed words or one whose line landed */
+    back(key) { const x = m.get(key); if (x?.state !== 'failed' || !x.typed || x.back || x.landed) return null; m.set(key, { ...x, back: true }); return x.text; },
+    /** a pending send whose own line the stream already brought: the page draws that line, not the mark */
+    landed(key) { const x = m.get(key); if (x?.state === 'pending') m.set(key, { ...x, landed: true }); },
+    get: key => m.get(key) ?? null,
+    pending: key => m.get(key)?.state === 'pending',
+    entries: () => [...m],
+  };
+}
+// a refused send's one button: it sends the same words again (a reload instead, beside it, when the page is too old to send)
+export const retryBtn = (act, data = {}) => `<button class="ghost" data-act="${esc(act)}"${Object.entries(data).map(([k, v]) => ` data-${k}="${esc(v)}"`).join('')}>Retry</button>`;
+// the owner's words in the thread from the tap on, until the server's own line replaces them; S14: refused, they stay, marked failed
+// with the reason and a Retry (f: the outbox entry)
+export const sendingRow = (text, f = null) => (f ? `<li class="ev ev-you ev-failed" data-cat="chat" role="alert"><div class="who">you · not sent: ${esc(f.msg)}</div><div class="bubble txt">${esc(text)}</div><div class="small qretry">${retryBtn('chat-retry')}${f.stale ? ` ${reloadBtn}` : ''}</div></li>`
+  : `<li class="ev ev-you ev-sending" data-cat="chat"><div class="who">you · sending ...</div><div class="bubble txt">${esc(text)}</div></li>`);
+// S14: a directive on its way stands first in the Records page's directive table, in a record row's six cells (pages/ledger.mjs row):
+// "sending", then the server's row at the next paint - or "not sent", the reason and a Retry (it opens the box again with the words)
+export const pendingDirRow = (k, x) => { const f = x.state === 'failed';
+  return `<tr class="rec-pending${f ? ' rec-failed' : ''}" id="rec-pending-${esc(k)}" data-state="${f ? 'failed' : 'pending'}"${f ? ' role="alert"' : ''}><td class="id rnw mute">new</td><td><span class="chip ${f ? 'bad' : 'idle'}">${f ? 'not sent' : 'sending ...'}</span></td>
+    <td class="rt">${esc(x.text)}${f ? `<div class="small qfail">Not sent: ${esc(x.msg)}</div>` : ''}</td><td><span class="mute">-</span></td><td class="small mute rnw">now · you</td><td>${f ? `${retryBtn('directive-retry', { k })}${x.stale ? ` ${reloadBtn}` : ''}` : ''}</td></tr>`; };
+/** S14: a chat thread line the live stream brought (GET /api/chat?live=1, id = its line number) -> its thread event, when the page can
+ *  draw it alone (the owner's words, the controller's text, Norn's answer); null = a line that changes more than itself (a tool run, a
+ *  card, a verdict, the turn's end): the thread is read again */
+export function lineEvent(l, i) {
+  const key = `c${i}`, base = { key, ts: l?.ts, cat: 'chat' };
+  if (l?.kind === 'owner') return { ...base, kind: 'you', text: l.text ?? '' };
+  if (l?.kind === 'text') return { ...base, kind: 'controller', text: l.text ?? '', images: imagePaths(l.text) };
+  if (l?.kind === 'norn') return { ...base, kind: 'norn', text: l.text ?? '', cmd: l.cmd ?? null };
+  return null;
+}
 // inbox-live S4 (owner: "I got a 'missing token, reload dashboard'"): the page's one POST. The dashboard makes its token anew at every
 // start; a POST refused for its token (403 stale_token) renews it from the page's own origin (GET /api/token) and goes once more - one
 // renewal for the sends refused together, none when another send renewed it meanwhile. A renewal that fails leaves the send refused:
@@ -278,11 +318,16 @@ const TALK_EMPTY = p => `This is Norn's own controller chat${p ? ` for ${esc(p)}
 const EMPTY = { needs: 'Nothing needs you right now.', checkin: 'No check-ins in the thread yet.', run: 'No runs in the thread yet.', merge: 'No merges in the thread yet.' };
 /** The thread list: one <li> per item (data-cat for the filters; hidden when the filter is another category). ctx: { project, filter, open (Set of
  * expanded check-in keys), full (Map ts -> a check-in's loaded expand), dwarves (GET /api/home's: id -> { id, name, look }) } */
+/** one event's row of the thread (renderThread; S14: a line the live stream brought, index.html chatLand) */
+export function threadRow(e, ctx = {}) {
+  const show = FILTER_CAT[ctx.filter] ?? null;
+  return `<li class="ev ev-${esc(e.kind)}${LINE.has(e.kind) ? ' ev-line' : PLAIN.has(e.kind) ? '' : ' ev-card'}" data-cat="${esc(e.cat)}"${show && e.cat !== show ? ' hidden' : ''} data-key="${esc(e.key)}">${card(e, ctx)}</li>`;
+}
 export function renderThread(events, ctx = {}) {
   const show = FILTER_CAT[ctx.filter] ?? null;
   if (!events.length && !show) return '<ol class="thread"><li class="thread-empty mute">Nothing in the thread yet: say something to the controller below. Check-ins, runs and questions appear here as they happen.</li></ol>';
   const empty = show && !events.some(e => e.cat === show) ? `<li class="thread-empty mute">${show === 'chat' ? TALK_EMPTY(ctx.project) : EMPTY[show]}</li>` : '';
-  return `<ol class="thread">${empty}${events.map(e => `<li class="ev ev-${esc(e.kind)}${LINE.has(e.kind) ? ' ev-line' : PLAIN.has(e.kind) ? '' : ' ev-card'}" data-cat="${esc(e.cat)}"${show && e.cat !== show ? ' hidden' : ''} data-key="${esc(e.key)}">${card(e, ctx)}</li>`).join('')}${ctx.status && (!show || show === 'chat') ? liveRow(ctx.status, ctx.now) : ''}</ol>`;   // inbox-live S2: the chat's state where its reply will appear
+  return `<ol class="thread">${empty}${events.map(e => threadRow(e, ctx)).join('')}${ctx.status && (!show || show === 'chat') ? liveRow(ctx.status, ctx.now) : ''}</ol>`;   // inbox-live S2: the chat's state where its reply will appear
 }
 
 // ---------- the Look 3 page ----------
