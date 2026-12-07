@@ -120,7 +120,7 @@ test('dash, remote on: unpaired phone sees only the pairing page; the desktop ma
     // the phone, not paired: the pairing page (no token in it), every API 403
     const page = await raw(f.url, { headers: tail() });
     assert.equal(page.status, 200); assert.match(page.body, /id="pair-code"/); assert.ok(!page.body.includes(f.app.token), 'no page token before pairing');
-    for (const route of ['/api/projects', '/api/inbox', '/api/remote', '/ui.mjs', '/api/chat?project=kestrel']) {
+    for (const route of ['/api/projects', '/api/inbox', '/api/remote', '/ui.mjs', '/api/chat/tail?project=kestrel']) {
       const r = await raw(f.url, { route, headers: tail() }); assert.equal(r.status, 403, route); assert.match(r.json?.error ?? '', /pair this device/i, route);
     }
     assert.equal((await raw(f.url, { route: '/api/projects', headers: { host: HOST } })).status, 403, 'no identity header = 403');

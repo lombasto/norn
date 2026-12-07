@@ -179,30 +179,38 @@ test('chat: messages queue in order on one process; an executor without chat is 
   } finally { await chat.close(); }
 });
 
-// ---------- piece 3: the endpoints - /api/chat?live=1 (the live events) and /api/chat/send ----------
+// ---------- piece 3: the endpoints - the thread's lines on the state stream (GET /api/stream's chat events) and /api/chat/send ----------
 // the dashboard runs the claude chat command; the spawn is the scripted fake CLI (no real claude)
 const toFake = calls => (exe, args, opts) => { calls.push({ exe, args, opts }); const i = args.findIndex(a => a === '--session-id' || a === '--resume'); return spawn(process.execPath, [FAKE_CHAT, ...args.slice(i, i + 2)], opts); };
-async function sse(url, until, ms = 15000) {
-  const ac = new AbortController(), t = setTimeout(() => ac.abort(), ms), got = [];
-  try {
-    const r = await fetch(url, { signal: ac.signal });
-    assert.equal(r.status, 200); assert.match(r.headers.get('content-type'), /text\/event-stream/);
-    let buf = '';
-    for await (const chunk of r.body) {
-      buf += Buffer.from(chunk).toString('utf8');
-      let i;
-      while ((i = buf.indexOf('\n\n')) >= 0) {
-        const block = buf.slice(0, i); buf = buf.slice(i + 2);
-        const id = block.match(/^id: (\d+)$/m)?.[1], data = block.match(/^data: (.*)$/m)?.[1];
-        if (data) got.push({ id: Number(id), line: JSON.parse(data) });
-        if (until(got)) return got;
+// the chat's thread lines a tab's state stream brings ({ id: its line number, line }) until until(got); hello: the stream greeted (the tab
+// is subscribed from then on)
+function sse(url, until, ms = 15000) {
+  let greeted; const hello = new Promise(r => { greeted = r; });
+  const done = (async () => {
+    const ac = new AbortController(), t = setTimeout(() => ac.abort(), ms), got = [];
+    try {
+      const r = await fetch(url, { signal: ac.signal });
+      assert.equal(r.status, 200); assert.match(r.headers.get('content-type'), /text\/event-stream/);
+      let buf = '';
+      for await (const chunk of r.body) {
+        buf += Buffer.from(chunk).toString('utf8');
+        let i;
+        while ((i = buf.indexOf('\n\n')) >= 0) {
+          const block = buf.slice(0, i); buf = buf.slice(i + 2);
+          const ev = block.match(/^event: (.*)$/m)?.[1], data = block.match(/^data: (.*)$/m)?.[1], d = ev === 'chat' ? JSON.parse(data) : null;
+          if (ev === 'hello') greeted();
+          if (d?.line) got.push({ id: d.i, line: d.line });
+          if (until(got)) return got;
+        }
       }
-    }
-    return got;
-  } finally { clearTimeout(t); ac.abort(); }
+      return got;
+    } finally { clearTimeout(t); ac.abort(); }
+  })();
+  done.then(greeted, greeted);   // a stream that failed before its hello: the caller's await of done reports it
+  return { hello, done };
 }
 
-test('endpoints: POST /api/chat/send starts the chat lazily (token-guarded); GET /api/chat?live=1 = the live events', async () => {
+test('endpoints: POST /api/chat/send starts the chat lazily (token-guarded); the state stream brings the thread\'s lines', async () => {
   const calls = [], f = await fixture({ dash: { chatSpawnFn: toFake(calls), chatIdleMs: 60000 } });
   try {
     const status = async () => (await f.get('/api/home?project=kestrel')).data.status;
@@ -210,19 +218,16 @@ test('endpoints: POST /api/chat/send starts the chat lazily (token-guarded); GET
     assert.equal((await f.post('/api/chat/send', { project: 'kestrel', text: 'hi' }, { 'x-dash-token': 'wrong' })).status, 403);
     assert.equal((await f.post('/api/chat/send', { project: 'kestrel', text: ' ' })).status, 400);
     assert.equal((await f.post('/api/chat/send', { project: 'kestrel', text: 'x'.repeat(8001) })).status, 400);
-    const live = sse(f.url + '/api/chat?project=kestrel&live=1', got => got.some(g => g.line.kind === 'turn'));
-    await new Promise(r => setTimeout(r, 100));
+    const live = sse(f.url + '/api/stream?project=kestrel', got => got.some(g => g.line.kind === 'turn'));
+    await live.hello;
     const s = await f.post('/api/chat/send', { project: 'kestrel', text: 'status please' });
     assert.equal(s.status, 200); assert.equal(s.data.seg, 1);
-    const evs = await live;
+    const evs = await live.done;
     assert.deepEqual(evs.map(e => e.id), evs.map((_, i) => i), 'ids = thread line numbers');
     assert.deepEqual(evs.map(e => e.line.kind).filter(k => k !== 'usage'), ['segment', 'owner', 'start', 'session', 'text', 'turn']);
     assert.equal(calls[0].exe, 'claude'); assert.ok(calls[0].args.includes('--input-format'));
     assert.equal(calls[0].args[calls[0].args.indexOf('--model') + 1], 'claude-opus-5-5', 'model + effort per Settings (chatModel)');
     const st = await status(); assert.equal(st.running, true); assert.equal(st.segment, 1);
-    // a reconnect from a cursor replays only what came after it
-    const again = sse(f.url + '/api/chat?project=kestrel&live=1&from=' + (evs.length - 1), got => got.length >= 1);
-    assert.deepEqual((await again).map(g => g.id), [evs.length - 1]);
     assert.equal(readThread(f.pb.state).items.length, 0, 'one thread per project');
     await f.app.close();
     assert.deepEqual(readThread(f.pa.state).items.filter(l => l.kind === 'stop').map(l => [l.why, l.code]), [['shutdown', 0]], 'dashboard close stops the chat by stdin');
