@@ -55,16 +55,18 @@
 // the other): off 483.2 ms (sd 49.9), counted dc +28.2 (se 12.9), timed dt +51.8 (se 13.6), limit 24.2. count 4 time 4: 20.0, upper
 // 29.2 (over); count 8 time 4: 16.5, upper 23.9 -> counted one in 8 (USE), timed one in 4. A cell of the real mix at 4 and 4
 // (HEAT_BOTH=1, off 858.8): d +26.2 ms (limit 42.9), upper 87.9: that cell's se is never divided by N, so its upper cannot get inside.
+// After hook-cost S1's two caches (codeuse.mjs; NOTES-S1 of hook-cost, 7 December 2026; the gate's layout now two projects, the caches
+// warm): off 464.8 ms (sd 63.4), dc +22.3 (se 15.0), dt +44.3 (se 14.6), limit 23.2; count 4 time 4: 16.7, upper 26.9 (over); count 8
+// time 4: 13.9, upper 21.9 -> the rates stay. The parts the caches cut, in the engine: the rule 3.63 -> 1.18 ms, the sources 2.05 -> 0.66.
 // The short kinds sample at 1 ms: the tick at 10 ms was no cheaper (+260.3 ms, se 360.8, 20 runs). A first tick gate without reaping
 // the tick's detached children (`norn slop daily` on a new state) read +5.8 s (+73 %): they piled up under the next runs.
 // A supervisor's one profile grows with its run: about 96 samples a second at 10 ms (S1: 81,453 samples and a 1.35 MB text in 15
 // minutes, its stop 31 ms and parse 13 ms), so a run of an hour stops and parses a profile of about 5 MB at its exit.
 import fs from 'node:fs';
 import path from 'node:path';
-import crypto from 'node:crypto';
 import v8 from 'node:v8';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { USE, useHome, slotFile } from './codeuse.mjs';
+import { USE, useHome, slotFile, srcCache } from './codeuse.mjs';
 
 // every: one run in N is timed (its line has w: N); interval_us: the sampling interval asked of V8 (Windows gives about 96 samples a
 // second at 10000, one per 1.6 ms at 1000). max_fns / max_lines: the bounds of one line. A kind with no row is not timed ("not
@@ -87,16 +89,13 @@ const FRAME = /"callFrame":\{"functionName":"(.*?)","lineNumber":(-?\d+),"column
 export const parseProfile = text => JSON.parse(text.replace(FRAME, (_, name, line, col, id, url) => `"callFrame":{"functionName":${JSON.stringify(name)},"lineNumber":${line},"columnNumber":${col},"scriptId":${id},"url":${JSON.stringify(url)}}`));
 
 /** a script's executed source -> { len, sha } (UTF-16 units, sha1 of the UTF-8 text, a leading BOM dropped): the file's text when the
- *  file is older than the process, so unchanged since it was loaded. Else {}: the text on disk is not the text that ran, and the
- *  fold then keeps the file's totals only. V8 is not asked for the old text as codeuse.mjs asks it: Debugger.enable stalled the
- *  fixture dashboard for 397 to 533 ms the first time and 37 to 70 ms after (NOTES-S1), and the fold drops another content's
- *  functions anyway. */
-export function sourceOf(url, born = performance.timeOrigin) {
-  try {
-    const file = fileURLToPath(url);
-    if (fs.statSync(file).mtimeMs < born) { const text = fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''); return { len: text.length, sha: crypto.createHash('sha1').update(text, 'utf8').digest('hex') }; }
-  } catch { /* no file URL, or the file is gone: no content to name */ }
-  return {};
+ *  file is older than the process, so unchanged since it was loaded, through cache (codeuse.mjs srcCache: the home state's sha cache,
+ *  shared with the call counter; a file unchanged since an earlier process is stat'ed, not read). Else {}: the text on disk is not the
+ *  text that ran, and the fold then keeps the file's totals only. V8 is not asked for the old text as codeuse.mjs asks it:
+ *  Debugger.enable stalled the fixture dashboard for 397 to 533 ms the first time and 37 to 70 ms after (NOTES-S1), and the fold
+ *  drops another content's functions anyway. */
+export function sourceOf(url, born = performance.timeOrigin, cache = srcCache(null)) {
+  try { return cache.of(fileURLToPath(url), born) ?? {}; } catch { return {}; /* no file URL, or the file is gone: no content to name */ }
 }
 
 /** one V8 CPU profile (Profiler.stop's `profile`) -> the line's measured part { wall_us, idle_us, gc_us, program_us, other_us, own_us,
@@ -164,11 +163,11 @@ const round = () => new Promise(r => setImmediate(r));   // the event loop's nex
 
 // the profiler, running from now on: take(last) -> the profile since the last take | null; read(profile): its sources, one per
 // round; compact(profile) -> the line's measured part | null
-function sampler({ root, interval_us }) {
-  const known = new Map(), rootUrl = pathToFileURL(root).href + '/', under = fold(rootUrl), begin = () => v8.startCpuProfile({ sampleInterval: interval_us / 1000 });
+function sampler({ root, state, interval_us }) {
+  const known = new Map(), cache = srcCache(state), rootUrl = pathToFileURL(root).href + '/', under = fold(rootUrl), begin = () => v8.startCpuProfile({ sampleInterval: interval_us / 1000 });
   let cur = begin();
   // the executed source, read once per script: a script named while its file was unchanged keeps that name when the file changes later
-  const src = (id, url) => known.get(id) || known.set(id, sourceOf(url)).get(id);
+  const src = (id, url) => known.get(id) || known.set(id, sourceOf(url, undefined, cache)).get(id);
   return {
     // the next profile starts BEFORE this one stops, so V8's profiler never stops between takes (the few microseconds both hold count twice)
     take(last) {
@@ -180,7 +179,8 @@ function sampler({ root, interval_us }) {
     // between. On the thread, not through fs.promises: Node's code for a promised read runs with no frame of this module on the
     // stack, so a sample that falls there is busy time of the next interval (an idle one then wrote a line in 4 runs of 11: NOTES-S1)
     async read(profile) { for (const { callFrame: c } of profile.nodes) if (!known.has(c.scriptId) && fold(c.url || '').startsWith(under)) { await round(); src(c.scriptId, c.url); } },
-    compact: profile => compactProfile(profile, rootUrl, src),   // a script read() did not name is read here (the exit, where no later turn comes)
+    // a script read() did not name is read here (the exit, where no later turn comes); then the sha cache is written once, if it learned
+    compact: profile => { try { return compactProfile(profile, rootUrl, src); } finally { cache.save(); } },
     end() { cur?.stop(); cur = null; },
   };
 }
@@ -200,7 +200,7 @@ export function timeServer({ env = process.env, argv = [], rand = Math.random, c
     if (!(v8.startCpuProfile?.length > 0)) return off('this Node cannot start a CPU profile at a set interval (v8.startCpuProfile with options: Node 26)');
     home = useHome(env, argv);
     if (!home) return off('the rule of code use gives no home project (codeuse.mjs useHome)');
-    s = sampler({ root: home.root, interval_us });
+    s = sampler({ root: home.root, state: home.state, interval_us });
   } catch (e) { return off('not timed: ' + e.message); }
   const held = [];   // the timer's profiles whose line is not written yet, oldest first: { at, profile }
   let reads = Promise.resolve();   // their source reads, one profile after the other, so the lines keep the takes' order
@@ -246,7 +246,7 @@ export function timeProcess({ kind, cmd, counted = false, env = process.env, arg
   try {
     const { why, home, w } = admitted(kind, counted, env, argv, rand);
     if (!home) return off(why);
-    const { interval_us } = TIME.kinds[kind], load_ms = +performance.now().toFixed(1), s = sampler({ root: home.root, interval_us });
+    const { interval_us } = TIME.kinds[kind], load_ms = +performance.now().toFixed(1), s = sampler({ root: home.root, state: home.state, interval_us });
     const word = /^[a-z][a-z-]*$/.test(cmd ?? '') ? cmd : '?';   // the command's first word only, as the use line (codeuse.mjs cmdOf)
     process.prependListener('exit', atExit(s, home.state, { v: TIME.v, src: 'node', kind, cmd: word, w, interval_us, counted: !!counted, load_ms }));
     return { timing: true, why: 'timing for ' + home.name };
