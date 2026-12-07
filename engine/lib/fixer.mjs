@@ -543,6 +543,7 @@ export function installGuarantor(projectDir, a, { mode = 'watch', dry = false } 
     const f = path.join(projectDir, 'rules', 'slop', `${a.rule.id}.json`);
     fs.mkdirSync(path.dirname(f), { recursive: true }); atomicWrite(f, JSON.stringify(a.rule, null, 2) + '\n'); written.push(fwd(f));
     if (!ov.same) { atomicWrite(ov.file, ov.after); written.push(ov.file); }
+    if (ov.copy?.changed) { atomicWrite(ov.copy.file, ov.copy.after); written.push(ov.copy.file); }   // slop-rules-ui S4: the published copy, the new P- rule in it
   }
   w.guarantor = { kind: gk, ids: [...new Set([...(w.guarantor?.ids || []), a.rule.id])] };
   atomicWrite(registerFile(projectDir), JSON.stringify(reg, null, 2) + '\n'); written.push(fwd(registerFile(projectDir)));

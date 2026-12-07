@@ -1,5 +1,5 @@
 // META-SLOP-A: `norn slop` - check | fix (SloppaChoppa 2 S1c) | loc | sweep | daily | fixtures | replay (S1b) | rules (slop-rules-ui S1) | rule (S2: one rule's
-// switch, level, exclude). Code only, no model; every write goes through hostWrite, a rule's patch through check.mjs overridePlan after its decision.
+// switch, level, exclude). Code only, no model; every write goes through hostWrite, a rule's patch (and S4: its published copy) through check.mjs overridePlan after its decision.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -7,7 +7,7 @@ import { loadRules, slopCheck, gitRun, replay, budget, budgetLines, ruleTable, e
 import { atomicWrite } from '../policy.mjs';
 import { fail } from '../clierr.mjs';
 import { loadState, laneId, record } from '../records.mjs';
-import { checkBranch, projectSlop } from './runend.mjs';
+import { checkBranch, projectSlop, copyAtMain } from './runend.mjs';
 import { hostWrite, findingLine, explainLines, explained, meterSeries, fixOff, slopChecks, voicePrecision } from './host.mjs';
 import { activeWaivers, covers, fileWaivers, WAIVER_FILE } from './waivers.mjs';
 import { planFixes, applyFixes, fixCounts } from './fix.mjs';
@@ -21,7 +21,7 @@ import { subdirOf, inDir } from '../monorepo.mjs';
 
 export const SLOP_USAGE = 'usage: norn slop check [--lane L | --diff base..head] [--ci] [--json] | fix [--lane L] | loc [--since YYYY-MM-DD] [--json] | sweep [--json] | meter [--json] | daily | fixtures | replay <rule> | rules [--json] | rule <id>'   // R2 reads the verbs from this first line
   + ' --as <ids,...> [--main REF] [--last N] [--config FILE] [--budget [--ratings FILE]] [--json] | rule <id> [--to on|watch|off] [--level L] [--exclude glob,... | none] [--params JSON] --why W [--as ROLE]    [--project P | --state D] [--repo DIR]   (check: exit 1 = open BLOCK findings;'
-  + ' --ci skips the rules that read the machine state; a block is waived by an active WVR record or an entry of slop-waivers.json at the merge base; fix: applies the fix lists of the rules to the open findings in the worktree, commits nothing; meter: how slopified main is, 0-100 and a band; fixtures: the real tools on the rule fixtures, nightly; replay: a rule beside its new form over the last N merges of main, SPEC 3.2; --budget: pass / fail per rule x language against PROVE, the real share from --ratings { fp: real | wrong }; rules: every rule of the project, an off one too - its source, its level built-in / here / on the PR job, what overrides.json changes, its new findings in 30 days and waivers in force; rule: switch, relevel or narrow one rule - the decision first (lane slop-rules: before, after, the why; only the owner or the controller loosens), then overrides.json, checked as the loader checks it and against the fixture of the rule)';
+  + ' --ci skips the rules that read the machine state; with no --project a check runs the rules the project published in slop-rules.json at the merge base; a block is waived by an active WVR record or an entry of slop-waivers.json at the merge base; fix: applies the fix lists of the rules to the open findings in the worktree, commits nothing; meter: how slopified main is, 0-100 and a band; fixtures: the real tools on the rule fixtures, nightly; replay: a rule beside its new form over the last N merges of main, SPEC 3.2; --budget: pass / fail per rule x language against PROVE, the real share from --ratings { fp: real | wrong }; rules: every rule of the project, an off one too - its source, its level built-in / here / on the PR job, what overrides.json changes, its new findings in 30 days, waivers in force and whether it differs from slop-rules.json at main; rule: switch, relevel or narrow one rule - the decision first (lane slop-rules: before, after, the why; only the owner or the controller loosens), then overrides.json and its published copy slop-rules.json at the repo root, checked as the loader checks it and against the fixture of the rule)';
 const FLAGS = { check: ['lane', 'diff', 'ci!', 'json!'], fix: ['lane'], loc: ['since', 'json!'], sweep: ['json!'], meter: ['json!'], daily: [], fixtures: [], rules: ['json!'], rule: ['to', 'level', 'exclude', 'params', 'why', 'as'], replay: ['as', 'main', 'last', 'config', 'budget!', 'ratings', 'json!'] };
 
 function parse(verb, argv) {
@@ -49,16 +49,20 @@ function warnRows(findings, told, projectDir) {
   return { lines, sum: warns.length || old ? `; warnings: ${warns.length} new${listed}, ${old} old${old ? ' (--json lists them)' : ''}` : '' };
 }
 
-// slop-rules-ui S1 (RM-39): `norn slop rules` - the rows Slop > Rules shows, from the same reads (routes/slop.mjs ruleRows); writes nothing
+// slop-rules-ui S1 (RM-39): `norn slop rules` - the rows Slop > Rules shows, from the same reads (routes/slop.mjs ruleRows); writes nothing.
+// S4: the project's published copy at main's tip (slop-rules.json, what the PR job reads at a PR's merge base); a root that is no checkout: none
+const mainCopy = project => { try { return project?.root ? copyAtMain(project.root, { main: project.deliverables?.main, remote: project.deliverables?.remote }) : null; } catch { return null; /* the root is not a git checkout: no copy */ } };
 function rulesCmd(f, project, state, out) {
   const pd = project?.project_dir ?? null, reads = state ? { checks: slopChecks(state), waivers: activeWaivers(state), precision: voicePrecision(state, effectiveRules({ projectDir: pd }).filter(r => r.kind === 'model')) } : {};
-  const rows = ruleTable({ projectDir: pd, ...reads });
+  const copy = pd ? mainCopy(project) : null, rows = ruleTable({ projectDir: pd, ...reads, copy });
   if (f.json) { out(JSON.stringify({ project: project?.name ?? null, rows }, null, 1)); return 0; }
   const here = r => (r.state === 'off' ? 'off' : r.state === 'watch' ? `${r.level} watch` : r.level), wi = Math.max(...rows.map(r => r.id.length)), wl = Math.max(...rows.map(r => here(r).length));
   const s = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`, thumbs = p => (p.precision === null ? 'none rated' : `${Math.round(p.precision * 100)} % of ${p.rated} rated right${p.suggest ? `: may go to ${p.suggest}` : ''}`);
-  for (const r of rows) out(`${r.id.padEnd(wi)}  ${here(r).padEnd(wl)}  ${r.levels}${r.patch.length ? ` · patch: ${r.patch.join(', ')}` : ''} · ${r.kind} · ${r.found} new in 30 d${r.waivers ? ` · ${s(r.waivers, 'waiver')}` : ''}${r.precision ? ` · ${thumbs(r.precision)}` : ''}`);
-  const own = rows.filter(r => r.source === 'project').length, patched = rows.filter(r => r.patch.length);
-  out(`slop rules: ${s(rows.length, 'rule')} (${rows.length - own} built-in, ${own} project), ${patched.length} patched${patched.length ? ` (${patched.map(r => r.id).join(' ')})` : ''}, ${rows.filter(r => r.state === 'off').length} off; ${pd ? 'a patch and a P- rule hold on this machine only: the PR job runs the built-in files, another home its own copy of the project folder' : 'no project named: the built-ins (--project P adds its own rules and its patch)'}`);
+  for (const r of rows) out(`${r.id.padEnd(wi)}  ${here(r).padEnd(wl)}  ${r.levels}${r.patch.length ? ` · patch: ${r.patch.join(', ')}` : ''} · ${r.kind} · ${r.found} new in 30 d${r.waivers ? ` · ${s(r.waivers, 'waiver')}` : ''}${r.precision ? ` · ${thumbs(r.precision)}` : ''}${r.copy === 'differs' ? ' · differs from slop-rules.json at main' : ''}`);
+  const own = rows.filter(r => r.source === 'project').length, patched = rows.filter(r => r.patch.length), differ = rows.filter(r => r.copy === 'differs').map(r => r.id);
+  const reach = copy ? `the PR job runs slop-rules.json at main${differ.length ? `; ${differ.length} differ from it (${differ.join(' ')}): they hold here until the copy's PR lands` : ', the same as the project folder'}`
+    : 'a patch and a P- rule hold on this machine only: the PR job runs the built-in files, another home its own copy of the project folder';
+  out(`slop rules: ${s(rows.length, 'rule')} (${rows.length - own} built-in, ${own} project), ${patched.length} patched${patched.length ? ` (${patched.map(r => r.id).join(' ')})` : ''}, ${rows.filter(r => r.state === 'off').length} off; ${pd ? reach : 'no project named: the built-ins (--project P adds its own rules and its patch)'}`);
   return 0;
 }
 
@@ -82,7 +86,8 @@ function ruleCmd(f, project, state, { env, out, err }) {
     d = record(state, { kind: 'decision', ev: 'create', by, data: { lane: 'slop-rules', question: `slop rule ${f.rule}`, choice: `${word(s.from)} -> ${word(s.to)}`, why: f.why.slice(0, 600), slop_rule: { id: f.rule, from: s.from, to: s.to, before: s.before, after: s.after } } });
   } catch (e) { err(`error: ${e.message}`); return 2; }
   fs.mkdirSync(path.dirname(s.file), { recursive: true }); atomicWrite(s.file, s.after);
-  out(`slop rule ${f.rule}: ${word(s.from)} -> ${word(s.to)} (${d.id}); wrote ${s.file}`);
+  if (s.copy?.changed) atomicWrite(s.copy.file, s.copy.after);   // S4: the published copy beside the patch (overridePlan made both)
+  out(`slop rule ${f.rule}: ${word(s.from)} -> ${word(s.to)} (${d.id}); wrote ${s.file}${s.copy?.changed ? ` and ${s.copy.file} (commit it in a PR: the PR job reads it at the merge base)` : ''}`);
   return 0;
 }
 

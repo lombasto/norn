@@ -119,7 +119,7 @@ function backTo(be, cur, b) {
 /**
  * Undo one decision's change of one rule: its patch entry as it was before that decision, written through overridePlan (the switch's
  * check and text). When the result means what the decision's `before` said, the earlier bytes are written (key order and a hand-written
- * layout come back too). -> { file, text, choice, slop (data.slop_rule) }
+ * layout come back too). -> { file, text, choice, slop (data.slop_rule), copy (S4: the published copy overridePlan made, to write after text; null = unchanged) }
  */
 export function undoPlan({ projectDir, state, items, id, dec }) {
   const d = items[dec], D = d?.kind === 'decision' && ruleDecisions(state, { [dec]: d }).length ? d.data : null;
@@ -131,7 +131,7 @@ export function undoPlan({ projectDir, state, items, id, dec }) {
   let s; try { s = overridePlan(projectDir, id, backTo(be, cur, b)); } catch (e) { throw err(400, e.message); }
   if (sameMeaning(parseOv(s.after), parseOv(s.before))) throw err(409, `${id} is as it was before ${dec} already`);
   const text = before !== null && sameMeaning(parseOv(s.after), parseOv(before)) ? before : s.after;
-  return { file: s.file, text, choice: `undo ${dec}: ${s.from.state} ${s.from.level} -> ${s.to.state} ${s.to.level}`, slop: { id, from: s.from, to: s.to, before: s.before, after: text } };
+  return { file: s.file, text, copy: s.copy?.changed ? s.copy : null, choice: `undo ${dec}: ${s.from.state} ${s.from.level} -> ${s.to.state} ${s.to.level}`, slop: { id, from: s.from, to: s.to, before: s.before, after: text } };
 }
 /** after Norn's own write (or an Accept): the named files' texts now are Norn's last write, by decision dec (fs.promises: the dash's POST).
  *  Before the first run (no store) only found starts it: a store of one file would make every other file a hand edit */

@@ -31,6 +31,7 @@ export default cx => {
     let written;
     if (s.file) { await fs.promises.mkdir(path.dirname(s.file), { recursive: true }); await atomicA(s.file, s.text); written = [s.file.split(path.sep).join('/')]; }
     else written = (await cx.use('settings').saveSettings(p, { [s.key]: s.value }, cx.settingsState(p).version)).written.map(x => x.split(path.sep).join('/'));
+    if (s.copy) { await atomicA(s.copy.file, s.copy.after); written.push(s.copy.file); }   // slop-rules-ui S4: the published copy overridePlan made beside the patch
     rescan(p);
     return { ok: true, id, decision: d.id, state: s.to, written };
   }

@@ -282,12 +282,13 @@ export function guarantorSwitch(p, id, to, { from, was, level, exclude } = {}) {
 }
 // slop-rules-ui S2 (RM-39): a slop rule on the same switch - on / watch (shadow) / off, a level, its exclude - written by check.mjs
 // overridePlan, the one writer of overrides.json. o.from / o.was: the state and level the page showed (stale = 409). The decision it takes
-// is records.mjs's data.slop_rule (only the owner or the controller loosens one); { slop } holds it, the caller writes it first
+// is records.mjs's data.slop_rule (only the owner or the controller loosens one); { slop } holds it, the caller writes it first, then
+// file and (S4) copy, the project's published slop-rules.json
 const slopWord = s => (s.state === 'off' ? 'off' : s.state === 'watch' ? `${s.level} watch` : s.level);
 function slopSwitch(p, id, to, { from, was, level, exclude }) {
   const s = overridePlan(p.project_dir, id, { state: to, ...(level !== undefined ? { level } : {}), ...(exclude !== undefined ? { params: { exclude } } : {}) }, { seen: { ...(from !== undefined ? { state: from } : {}), ...(was !== undefined ? { level: was } : {}) } });
   if (s.same) throw Object.assign(new Error(`${id} is ${s.to.state} ${s.to.level} already`), { stale: true });
-  return { id, from: s.from.state, to: s.to.state, file: s.file, text: s.after, choice: `${slopWord(s.from)} -> ${slopWord(s.to)}`, slop: { id, from: s.from, to: s.to, before: s.before, after: s.after } };
+  return { id, from: s.from.state, to: s.to.state, file: s.file, text: s.after, copy: s.copy?.changed ? s.copy : null, choice: `${slopWord(s.from)} -> ${slopWord(s.to)}`, slop: { id, from: s.from, to: s.to, before: s.before, after: s.after } };
 }
 /** the slop rules of a project: on (enabled, by id) and known (every id, a disabled one too) */
 function slopRules(projectDir) {

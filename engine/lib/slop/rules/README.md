@@ -19,6 +19,7 @@ fixed or waived (`norn rec add waiver`).
 | `<project folder>/rules/slop/P-<name>.json` | a project's own rule; its id is its file name |
 | `<project folder>/rules/slop/overrides.json` | a sparse patch of built-in or project rules, keyed by id |
 | `<project folder>/rules/slop/register.json` | the project's rule register (below): one row per rule sentence of its rule files |
+| `slop-rules.json` at the project's repo root | the published copy of the patch and the P- rules (below "Rules on the PR job"): what a check with no project folder runs |
 
 `overrides.json` may set `enabled`, `level`, `shadow` and `params` (only the parameters listed for that kind in
 `KIND_PARAMS`, `engine/lib/slop/check.mjs`). It never replaces a rule's text: patterns, ast-grep match data, lint rules and fixtures stay
@@ -36,7 +37,9 @@ as the loader checks it, then the patched rule whole, then (when its parameters 
 tool rule (its answer is recorded), a model rule or a machine rule. A key equal to the rule file's leaves the patch, so a rule changed
 back leaves no entry. The decision comes first (lane `slop-rules`, `data.slop_rule`: the rule, its state before and after, the whole
 file before and after, the why), then the file. Only the owner (the dashboard) or the controller loosens a rule - off, watch, a lower
-level, a new `exclude` - the record refuses it from any other role. A change holds on this machine only (Slop › Rules says where).
+level, a new `exclude` - the record refuses it from any other role. The same plan carries the project's published copy
+(`slop-rules.json`, below "Rules on the PR job"), and each writer writes it beside the patch; until that copy's PR lands, a change holds
+on this machine only (Slop › Rules and `norn slop rules` say where, and which rules differ from the copy at main).
 
 ## Kinds
 
@@ -55,6 +58,7 @@ level, a new `exclude` - the record refuses it from any other role. A change hol
 | `hotpath` | `calls` (external process starts, matched by name in the changed files' code), `handlers` (`file:name` a definition, or `glob:METHOD` every METHOD entry of a route module's table, `'GET /api/x': fn`, its span read from the text), `reads` (whole-log reads, names or patterns), `depth`, `files`, `exclude`: a chain of calls, the code graph's `callers()`, from a handler to a start that the merge base did not have, through a line the branch adds; and a read newly written in a route entry or in a definition of its file that the entry names, depth 1 from the text (HP1, WARN; its explain names what it cannot see, and one more it does not walk: a start in a file the branch leaves unchanged that only an unchanged caller reaches) | no |
 | `growth` | `measure` (`function`, `file`, `branch`: which number; never a patch), `threshold`, `grew` (a file over the threshold that grows by more), `files`, `exclude`: a number the branch makes past its threshold, from the measure run (`fnmeasure.mjs`, below "Growth"): G1 a function born at, or climbing to, complexity 30; G2 a code file that crosses 1,500 lines or grows by more than 20 over them; G3 a branch past 600 net code lines (G2 BLOCK, G1 and G3 WARN) | no |
 | `waivers` | none: an entry added to `slop-waivers.json` with no matching active waiver record (K28, below "Waivers on CI") | no |
+| `rulecopy` | none: an entry of `slop-rules.json` added, changed or dropped with no decision of the same change (K29, below "Rules on the PR job") | no |
 | `diff-check`, `command`, `dup`, `exports`, `refs` | engine-only: level, switch and listed parameters through `overrides.json` | no |
 
 An `ast` rule ties two places of one file with an ast-grep metavariable, still data: K21's JavaScript reads `NAME.FOO`, `NAME['FOO']`
@@ -419,6 +423,25 @@ records stay the source of truth on a machine; past its `until` an entry no long
 - K28 (`waivers`, BLOCK, `machine`) guards the copy: an entry a branch adds or changes with no active record of the same id, rule and
   scope is a BLOCK (no state: every added entry). A run therefore cannot waive itself: it cannot write a record, and a hand-written
   entry fails its run end and `norn merge-land`. `--ci` does not run K28 (no records to match); the owner reviews the PR diff.
+
+### Rules on the PR job: `slop-rules.json`
+
+A runner has no project folder either, so a patch and a P- rule would hold on the machine only (K11 a WARN here, a BLOCK on the PR job).
+The project folder stays the source; Norn publishes a copy of it at the root of the project's repo (slop-rules-ui S4, owner Q-b-158),
+one entry per line, ids sorted: `{ "overrides": { "<id>": <its overrides.json entry> }, "rules": { "P-<name>": <the rule file> } }`.
+
+- The writer is `overridePlan` (above "One writer, one record"): its plan carries the copy's new text (`copy`), made from the new patch,
+  the P- files and a rule Install is about to write, and each writer (the switch, `norn slop rule`, Install, Undo) writes it after the
+  patch, into project.json's `root` when it is a git checkout (no checkout: no copy). Commit it in a PR: it counts once it is on main.
+- A check with no project folder (`norn slop check` with no `--project`, so the PR job's `--ci --diff <merge base>..HEAD`) runs the
+  built-ins with the copy's patch and P- rules, read **at the merge base** (`runend.mjs` checkBranch): a branch cannot loosen its own
+  gate. A check with a project folder runs the folder, as before.
+- K29 (`rulecopy`, BLOCK, `machine`) guards the copy: an entry a branch adds, changes or drops with no decision of the same change -
+  `data.slop_rule` (the rule's entry in its `after`), `data.rule_files` (found / accept: every entry of a file's `after`) or a slop
+  proposal's Install (`data.proposal`) - is a BLOCK (no state: every changed entry). `--ci` does not run it (no decisions to match).
+  Run Slop › Rules' Record as found once before the first copy, so the entries the folder already holds are backed by a decision.
+- The rule list reads the copy at main's tip: a rule whose patch entry or P- file differs from it says `differs from slop-rules.json
+  at main` on its row (and its PR-job level is the copy's); a P- rule only the copy has is a row, off here.
 
 ### Make it a required status (owner, once)
 
