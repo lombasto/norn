@@ -163,10 +163,12 @@ const mostWork = (a, b) => b.n - a.n || b.queued - a.queued || String(a.project)
 /** every other home, ranked (rankOf): its name, counts, its synced projects (n of max - max = that project's ceiling there, else that home's
  *  machine cap, null when it published no caps - and its lanes at work), `top` (the busiest project, the one its line shows) and `lane`
  *  (that project's first lane at work, running before queued), the age of its numbers (null = not known, with why), stale and why (SPEC
- *  section 5: the counts stay, never zeroed) */
-export function homesOf(h) {
+ *  section 5: the counts stay, never zeroed). o.now: the clock the age is counted on (the page's: the time of the strip answer; dash-speed S11:
+ *  the headcount carries no clock of its own, a stamp in it made every /api/strip answer new) */
+export function homesOf(h, o = {}) {
+  const now = o.now ?? Date.now();
   return (h?.homes ?? []).map(x => {
-    const name = x.name || `Home ${x.home}`, age = x.polled_at ? Date.parse(h.at) - Date.parse(x.polled_at) : null;
+    const name = x.name || `Home ${x.home}`, age = x.polled_at ? now - Date.parse(x.polled_at) : null;
     const why = x.fetch_error ? `the last fetch failed: ${x.fetch_error}` : x.stale && age !== null ? `${name} has not published for ${ageLong(age)}` : null;
     const projects = (x.by_project ?? []).map(p => ({ project: p.project, r: p.running ?? {}, n: allWorkers(p.running ?? {}), merge: p.running?.merge ?? 0, max: fin(p.max) ? p.max : null, queued: p.queued ?? 0, runs: p.runs ?? [] }));
     const top = [...projects].sort(mostWork)[0] ?? null;
@@ -187,8 +189,8 @@ const SHOWN = 2;   // the lines the closed box draws; the rest is "+n more"
  *  home is stale), then a line for each of the two first homes (homesOf's rank): mark, name, the busiest project's n/max and slots, the
  *  project and its lane, the age of the numbers. No other home: nothing. Below 1280 px the CSS folds it to the sync mark and the count
  *  (amber when a home is stale; the area's tooltip names every home). */
-export function syncedArea(h) {
-  const bs = homesOf(h); if (!bs.length) return '';
+export function syncedArea(h, o = {}) {
+  const bs = homesOf(h, o); if (!bs.length) return '';
   const hid = bs.slice(SHOWN), late = hid.filter(b => b.stale).length, words = bs.map(homeWords);
   const more = hid.length ? `<span class="wsmore${late ? ' wold' : ''}" title="${esc(hid.map(homeWords).join('\n'))}">+${hid.length} more${late ? ` · ${late} stale` : ''}</span>` : '';
   const line = b => { const t = b.top, l = b.lane;
@@ -233,17 +235,19 @@ export function totalWhy(n) {
   return `every project on this computer: ${parts.join(', ')}${n.queued ? `; ${n.queued} queued${waits.length ? `: ${waits.map(([r, y]) => `${r.project} ${r.queued} ${y}`).join(', ')}` : ''}` : ''}`;
 }
 const hm = at => { const d = new Date(at); return Number.isFinite(d.getTime()) ? `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}` : '?'; };
-/** the sessions Norn did not start (headcount.outside): the two counts and the sample's time, or why they are not known */
-export function outsideWords(x) {
+/** the sessions Norn did not start (headcount.outside): the two counts, or why they are not known; at o.now, the page's clock at the strip
+ *  answer (the refresher samples each minute; the headcount carries no sample time, dash-speed S11) */
+export function outsideWords(x, o = {}) {
+  const at = o.now ?? Date.now();
   if (!x) return `outside Norn: ${NOT_YET}`;
-  if (!('unknown' in x)) return `outside Norn: Claude ${x.claude}, Codex ${x.codex}${x.agy ? `, Antigravity ${x.agy}` : ''}${x.at ? ` at ${hm(x.at)}` : ''}`;
+  if (!('unknown' in x)) return `outside Norn: Claude ${x.claude}, Codex ${x.codex}${x.agy ? `, Antigravity ${x.agy}` : ''} at ${hm(at)}`;
   const failed = /^the sample failed: ([\s\S]*)$/.exec(x.unknown);
-  return `outside Norn: ${failed ? `sample failed${x.at ? ` at ${hm(x.at)}` : ''}: ${failed[1]}` : x.unknown}`;
+  return `outside Norn: ${failed ? `sample failed at ${hm(at)}: ${failed[1]}` : x.unknown}`;
 }
 /** the open list's foot line: `3 queued are held: hemline is paused · outside Norn: Claude 2, Codex 0 at 18:07` */
-export function footWords(h) {
+export function footWords(h, o = {}) {
   const n = h?.norn, held = (n?.projects ?? []).filter(r => r.held).map(r => r.project);
-  return [...(n?.held ? [`${n.held} queued ${n.held === 1 ? 'is' : 'are'} held: ${andList(held)} ${held.length === 1 ? 'is' : 'are'} paused`] : []), outsideWords(h?.outside)].join(' · ');
+  return [...(n?.held ? [`${n.held} queued ${n.held === 1 ? 'is' : 'are'} held: ${andList(held)} ${held.length === 1 ? 'is' : 'are'} paused`] : []), outsideWords(h?.outside, o)].join(' · ');
 }
 /** the closed box: legend Workers, the harness-agnostic totals line (named after this home while other homes are synced) and the combobox
  *  row (the picked project, Total, or no project yet), the synced sessions beside them */
@@ -272,7 +276,7 @@ export function workersBox(h, o = {}) {
   const act = o.open && o.active >= 0 ? ` aria-activedescendant="wk-opt-${o.active}"` : '';
   return `<fieldset class="wkbox" id="workers"><legend>Workers</legend><div class="wkg"><div class="wktot" title="${esc(totT)}"><span class="lab mute">${esc(cut(self))}</span>${tot}<span></span></div>`
     + `<button type="button" class="wkrow" id="wk-row" role="combobox" aria-haspopup="listbox" aria-controls="wk-list" aria-expanded="${!!o.open}"${act} aria-label="${esc(aria)}" title="${esc(`${aria} - click to pick a project`)}">${row}<span class="chev" aria-hidden="true"></span></button></div>`
-    + `${syncedArea(h)}${o.open ? workersList(h, o) : ''}</fieldset>`;
+    + `${syncedArea(h, o)}${o.open ? workersList(h, o) : ''}</fieldset>`;
 }
 /** the open list's options in their order: the every-project option ('all', named by the box's label) with 2 projects or more, as the
  *  picker had it; every project; + Add a project; Capacity settings */
@@ -281,7 +285,7 @@ export const listOpts = (order = [], label = 'Total') => [...(order.length > 1 ?
  *  (every other home, ranked, a row each and a row per synced project under it: n/max and its lanes at work; the phone's form of the
  *  box's area), the foot line, the foot */
 export function workersList(h, o = {}) {
-  const label = o.label ?? 'Total', order = o.order ?? [], pick = o.project ?? null, n = h?.norn, bs = homesOf(h), opts = listOpts(order, label), why = n ? null : NOT_YET;
+  const label = o.label ?? 'Total', order = o.order ?? [], pick = o.project ?? null, n = h?.norn, bs = homesOf(h, o), opts = listOpts(order, label), why = n ? null : NOT_YET;
   const tp = n ? totalPool(n) : null;
   const opt = (id, cls, inner, title) => { const i = opts.findIndex(x => x.id === id); return `<div class="lr${cls}${i === o.active ? ' act' : ''}" role="option" id="wk-opt-${i}" data-pick="${esc(id)}" aria-selected="${id === pick}"${title ? ` title="${esc(title)}"` : ''}>${inner}</div>`; };
   const num = v => `<span class="n mono">${esc(v)}</span>`, unk3 = w => `<span class="wn">${unk(w)}</span>${['', ''].map(() => `<span class="n">${unk(w)}</span>`).join('')}`;
@@ -302,7 +306,7 @@ export function workersList(h, o = {}) {
   return `<div class="wklist${order.length > 8 ? ' long' : ''}" id="wk-list" role="listbox" aria-label="Projects and their workers"><span class="grip" aria-hidden="true"></span>`
     + `<div class="lr hd fix" aria-hidden="true"><span></span><span>project</span><span>workers</span><span class="n">merge</span><span class="n">queue</span></div>${total}`
     + `<div class="scr" role="group" aria-label="Projects">${order.map(prow).join('')}</div>${home}`
-    + `<div class="wsum" id="wk-sum">${esc(footWords(h))}</div><div class="wfoot">${opt('+add', ' lnk', '+ Add a project')}${opt('+cap', ' lnk', 'Capacity settings')}</div></div>`;
+    + `<div class="wsum" id="wk-sum">${esc(footWords(h, o))}</div><div class="wfoot">${opt('+add', ' lnk', '+ Add a project')}${opt('+cap', ' lnk', 'Capacity settings')}</div></div>`;
 }
 /**
  * the Workers combobox's keys as one pure step (SPEC section 10): s = { open, active, pick, query, at, opts: [{ id, label }] }, k = { key,

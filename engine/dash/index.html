@@ -1162,7 +1162,7 @@ function choose(id) {
 const wkOrder = () => S.projects.map(p => p.name);
 function paintWorkers() {
   const w = $('#workers'), t = document.createElement('template'); if (!w) return;
-  t.innerHTML = workersBox(S.ov?.headcount ?? null, { project: S.project, order: wkOrder(), open: S.wk.open, active: S.wk.active }); const nw = t.content.firstElementChild;
+  t.innerHTML = workersBox(S.ov?.headcount ?? null, { project: S.project, order: wkOrder(), open: S.wk.open, active: S.wk.active, now: S.at }); const nw = t.content.firstElementChild;   // S11: another home's age on the clock of the strip answer (the headcount carries none)
   const row = w.querySelector('#wk-row');
   if (!row) { w.replaceWith(nw); return; }
   const nr = nw.querySelector('#wk-row'), sc = w.querySelector('.scr')?.scrollTop ?? 0;   // the row stays the same element: it keeps the focus

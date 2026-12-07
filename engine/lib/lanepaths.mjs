@@ -22,8 +22,10 @@ export const pathRun = runs => { const on = runs.filter(x => x.state !== 'queued
 // DLV-a-237 (DEC-a-681, DEC-a-683): ci-fix lanes are reused and a check-in may not unarchive, so a DONE run can end on an archived lane: its
 // work newer than the lane's last archive takes the path to main (push, path row, PR); an archive after the run's end is the lane's closing
 // word (no git, no gh). The one rule of tickPaths and followerPrs (mergeland.mjs). l: the lane, r: its last work run.
-/** pathLane(l, r) -> true when the lane's last work run r is on the path to main: active / done lanes, an archived one only after its archive */
-export const pathLane = (l, r) => ['active', 'done'].includes(l.state) || (l.state === 'archived' && (r.history.findLast(h => h.ev === 'end')?.ts ?? '') > (l.history.findLast(h => h.ev === 'archive')?.ts ?? ''));
+// controller-window H1b (D7, RUN-b-1948): a park stops a lane's new runs, not the landing of its finished work - the check-in parked
+// lanes-planned while S1 ran, S1 ended DONE, and nothing pushed it until the controller did by hand.
+/** pathLane(l, r) -> true when the lane's last work run r is on the path to main: active / done / parked lanes, an archived one only after its archive */
+export const pathLane = (l, r) => ['active', 'done', 'parked'].includes(l.state) || (l.state === 'archived' && (r.history.findLast(h => h.ev === 'end')?.ts ?? '') > (l.history.findLast(h => h.ev === 'archive')?.ts ?? ''));
 
 /**
  * The tick's step, and the run's end's for its own lane (work-order W5: norn lane land, lanes.mjs landLane). o: { project (file, root,

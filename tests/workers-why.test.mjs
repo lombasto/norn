@@ -8,14 +8,14 @@ import assert from 'node:assert/strict';
 import { workersBox, workersList, waitWhy, rowWhy, totalWhy, footWords, outsideWords, splitOf } from '../engine/dash/widgets.mjs';
 import { dashCss } from './helpers/dash-css.mjs';
 
-const AT = '2026-12-01T18:10:00.000Z', ago = m => new Date(Date.parse(AT) - m * 60e3).toISOString();
+const AT = '2026-12-01T18:10:00.000Z', NOW = Date.parse(AT), ago = m => new Date(Date.parse(AT) - m * 60e3).toISOString();
 const row = (project, x = {}) => ({ project, workers: 0, merge: 0, codex: 0, own: 0, queued: 0, held: 0, pause: null, reserve: 0, ceiling: null, checkin: 0, chat: 0, helpers: 0, ...x });
 const ZERO = { workers: 0, merge: 0, codex: 0, own: 0 };
 const home = (id, x = {}) => ({ home: id, name: null, running: { ...ZERO, workers: 1 }, queued: 0, by_project: [], polled_at: ago(2), fetched_at: null, fetch_error: null, stale: false, caps: null, ...x });
 const hc = (projects, x = {}) => {
   const sum = k => projects.reduce((a, r) => a + r[k], 0);
-  return { at: AT, norn: { workers: { n: sum('workers'), cap: 'cap' in x ? x.cap : 8 }, merge: { n: sum('merge'), cap: 1 }, codex: { n: sum('codex'), cap: 2 }, own: x.own ?? [], queued: sum('queued'), held: sum('held'), projects },
-    homes: x.homes ?? [], unsynced: [], outside: 'outside' in x ? x.outside : { claude: 2, codex: 0, at: ago(3) } };
+  return { norn: { workers: { n: sum('workers'), cap: 'cap' in x ? x.cap : 8 }, merge: { n: sum('merge'), cap: 1 }, codex: { n: sum('codex'), cap: 2 }, own: x.own ?? [], queued: sum('queued'), held: sum('held'), projects },
+    homes: x.homes ?? [], unsynced: [], outside: 'outside' in x ? x.outside : { claude: 2, codex: 0 } };
 };
 // the look-check fixture: busy, hemline paused with 3 held, prism at its max with 4 queued
 const BUSY = [row('hemline', { pause: 'queue', queued: 3, held: 3 }), row('prism', { workers: 2, ceiling: 2, merge: 1, codex: 1, helpers: 2, chat: 1, queued: 4 }), row('sappers', { workers: 3 })];
@@ -73,12 +73,13 @@ test('the phone sheet shows the same words as visible text under each row with q
 });
 
 test('the foot line: held runs and the outside sessions, or why they are not known; above + Add a project; wraps on a phone', () => {
-  const h = hc(BUSY), at = ago(3), list = workersList(h, { order: ORDER });
-  assert.equal(footWords(h), `3 queued are held: hemline is paused · outside Norn: Claude 2, Codex 0 at ${hhmm(at)}`);
+  // dash-speed S11: the time is the page's clock at the strip answer (o.now); the headcount carries none (a sample time made every strip new)
+  const h = hc(BUSY), at = AT, list = workersList(h, { order: ORDER, now: NOW });
+  assert.equal(footWords(h, { now: NOW }), `3 queued are held: hemline is paused · outside Norn: Claude 2, Codex 0 at ${hhmm(at)}`);
   assert.match(list, /<div class="wsum" id="wk-sum">3 queued are held: hemline is paused · outside Norn: Claude 2, Codex 0 at \d\d:\d\d<\/div><div class="wfoot">[\s\S]*\+ Add a project/);
-  assert.equal(footWords(hc(BUSY, { outside: { unknown: 'not sampled yet', at: null } })), '3 queued are held: hemline is paused · outside Norn: not sampled yet');
-  assert.equal(outsideWords({ unknown: 'the sample failed: tasklist timed out', at }), `outside Norn: sample failed at ${hhmm(at)}: tasklist timed out`);
-  assert.equal(outsideWords({ unknown: 'process listing is off in a test', at: null }), 'outside Norn: process listing is off in a test');
+  assert.equal(footWords(hc(BUSY, { outside: { unknown: 'not sampled yet' } }), { now: NOW }), '3 queued are held: hemline is paused · outside Norn: not sampled yet');
+  assert.equal(outsideWords({ unknown: 'the sample failed: tasklist timed out' }, { now: NOW }), `outside Norn: sample failed at ${hhmm(at)}: tasklist timed out`);
+  assert.equal(outsideWords({ unknown: 'process listing is off in a test' }, { now: NOW }), 'outside Norn: process listing is off in a test');
   assert.equal(footWords(hc([row('a', { workers: 1 })], { outside: null })), 'outside Norn: not counted yet: the dashboard waits for its first count', 'no held runs: the outside part alone');
   const two = [row('a', { pause: 'all', queued: 1, held: 1 }), row('b', { pause: 'queue', queued: 2, held: 2 })];
   assert.match(footWords(hc(two)), /^3 queued are held: a and b are paused · /);
@@ -90,7 +91,7 @@ test('the foot line: held runs and the outside sessions, or why they are not kno
 
 test('more than one other home: one row per home in the synced sessions, the busiest first, in the list and in the box', () => {
   const homes = [home('b', { name: 'laptop' }), home('c', { name: 'tower', running: { ...ZERO, workers: 3 }, stale: true, polled_at: ago(50) })];
-  const h = hc(BUSY, { homes }), list = workersList(h, { order: ORDER }), box = workersBox(h, { project: 'prism', order: ORDER });
+  const h = hc(BUSY, { homes }), list = workersList(h, { now: NOW, order: ORDER }), box = workersBox(h, { now: NOW, project: 'prism', order: ORDER });
   assert.deepEqual([...list.matchAll(/<div class="lr fix info wsh"[^>]*><span>[\s\S]*?<span class="nm">([^<]+)<\/span>/g)].map(m => m[1]), ['tower', 'laptop']);
   assert.match(text(list), /tower 50m ago stale 3 0 0 Tower has not published for 50 min: the last known numbers\. laptop 2m ago 1 0 0 Its work on every project\./);
   assert.deepEqual([...box.matchAll(/<div class="wsh[^"]*" data-home="(\w+)"/g)].map(m => m[1]), ['c', 'b'], 'the box: both homes, the busiest first');

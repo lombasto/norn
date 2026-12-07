@@ -280,11 +280,12 @@ test('the browser: the header holds the pool, the check-ins box and the cog; the
 
 // remote-header S1 (PLAN section 2): the phone-access icon right before the cog. The design is wrong if at 390 px the pair cannot stay on
 // the first header row beside a three-digit needs count, or the 1440 px status loses "check-ins on". The strip and /api/remote answers are
-// rewritten in flight (123 need you; a reach of the ok state - the sampler is off in a test)
+// rewritten in flight (123 need you; a reach of the ok state - the sampler is off in a test). A 304 ends with no body (a quiet strip
+// repeats by etag): it passes as is, and the page keeps the rewritten answer it holds
 function rewrite(f, re, fn) {
   const srv = f.app.server, hs = srv.listeners('request');
   srv.removeAllListeners('request');
-  srv.on('request', (req, res) => { if (re.test(req.url)) { const end = res.end.bind(res); res.end = b => end(JSON.stringify(fn(JSON.parse(b)))); } hs.forEach(h => h(req, res)); });
+  srv.on('request', (req, res) => { if (re.test(req.url)) { const end = res.end.bind(res); res.end = b => (b === undefined ? end() : end(JSON.stringify(fn(JSON.parse(b))))); } hs.forEach(h => h(req, res)); });
 }
 test('the browser: the phone-access icon and the cog share the first header row at 1440 and 390 px with 123 need you; no sideways scroll; the status keeps check-ins on; the panel opens inside the viewport, light and dark', { skip: skipWhy, timeout: 300000 }, async () => {
   const f = await fixture(), reach = reachOf({ remote: { enabled: true, trust: 'cloudflare-access', hosts: ['norn.example.com'] }, probe: { ok: true, ms: 9 }, paired: 0 });
