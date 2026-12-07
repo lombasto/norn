@@ -17,7 +17,7 @@ import { makeGit } from './dlvgit.mjs';
 import { ownRevs } from './gitfacts.mjs';
 import { mergeConfig } from './mergecfg.mjs';
 import { readPrs } from './prcache.mjs';
-import { loadDeliverables, readAutoTries, noteAutoTry, handDeliverable, verdictHold, verdictRow, deliversOf } from './deliverables.mjs';
+import { loadDeliverables, readAutoTries, noteAutoTry, handDeliverable, verdictHold, verdictRow, deliversOf, droppedIn } from './deliverables.mjs';
 import { sameRepo } from './dlvmerge.mjs';
 import { record, loadState, laneName, idNum as runNum } from './records.mjs';
 import { readSync, writeSync } from './claims.mjs';
@@ -284,9 +284,12 @@ export function autoMergeOpen(stateDir, { project = {}, gh = makeGh(), dry = fal
 // tip in <state>/sync/leader-prs.json, so it costs no gh call again until the lane moves; a refusal is retried and said again only when its why changes.
 // land-push: a refusal is the branch's skip in mqwhy.mjs too (the deliverable and the Lanes row say it); an opened PR clears it.
 // work-order W5: the run's end opens its own lane's PR with no tick (lane: that lane only; lanes.mjs landLane); the tick's pass is the sweep.
+// controller-window H1b (D8): what the merge queue holds (mergeq.mjs mergeQueue: the controller's verdict at the done tip, a tip that holds dropped
+// work) gets no PR here either, by the same rules and with the same kind in mq/why.json - a PR's auto-merge would land what the queue keeps out.
 /** followerPrs(p, state, { git, gh, door, lane }) -> [{ branch, status, why, url?, lane, run }] of the branches it tried this pass (new words only) */
 export function followerPrs(p, state, { git = makeGit(), gh, door, lane = null } = {}) {
-  const items = loadState(state).items, main = mergeConfig(p).main, memo = readSync(state, 'prs'), out = [], skips = {};
+  const items = loadState(state).items, cfg = mergeConfig(p), main = cfg.main, memo = readSync(state, 'prs'), out = [], skips = {};
+  const dlvs = Object.values(loadDeliverables(state)), dropped = droppedIn(dlvs, cfg, git);
   const runs = Object.values(items).filter(r => r.kind === 'run' && r.data?.lane && isWork(r.data) && !isMergeRun(r.data)).sort((a, b) => runNum(a.id) - runNum(b.id));
   for (const l of Object.values(items)) {
     if (l.kind !== 'lane' || (lane && laneName(l.id, state) !== lane)) continue;
@@ -296,6 +299,9 @@ export function followerPrs(p, state, { git = makeGit(), gh, door, lane = null }
     if (!branch || branch === main || !wt) continue;
     const tip = git(wt, ['rev-parse', 'HEAD'], { allowFail: true })?.trim(), was = memo[branch];
     if (!tip || (was?.tip === tip && was.status !== 'refused')) continue;
+    const d = dlvs.findLast(x => x.state === 'open' && x.data.branch === branch && sameRepo(x.data.repo, cfg.repo)), row = d && { ...verdictRow(d), branch, repo: d.data.repo, tip };
+    const vh = row && verdictHold(row, cfg.review), dw = row && !vh ? dropped(row) : null, hold = vh || (dw && { kind: 'dropped', why: dw });
+    if (hold) { if (!(was?.tip === tip && was.why === hold.why)) out.push({ branch, status: 'refused', why: hold.why, lane: name, run: r.id }); memo[branch] = { tip, status: 'refused', why: hold.why }; skips[branch] = { tip, kind: hold.kind, why: hold.why }; continue; }
     const [x] = openProjectPrs(p, { wt, branches: [branch], run: r.id, git, ...(gh ? { gh } : {}), ...(door !== undefined ? { door } : {}) });
     if (!(was?.tip === tip && was.why === x.why)) out.push({ ...x, lane: name, run: r.id });
     memo[branch] = { tip, status: x.status, why: x.why, ...(x.url ? { url: x.url } : {}) };

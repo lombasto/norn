@@ -420,12 +420,17 @@ function postEndFollowup(outcome, limit, auth, data, slopOpen) {
   if (!resumed && spec.tick && spec.policy?.trigger_on_exit !== false) detach('tick', spec.tick);
 }
 
-// a step that outlives the supervisor: out of the run's job (spawnOutside), else a detached child; never waited for
-function detach(what, cmd) {
+// controller-window H1b (D6, W5 GAP 2): a step whose words belong in the run log (a missed landing is read there). A detached step has no stdio
+// of its own (jobguard's spawn passes none), so node runs it under this wrapper, which appends each line it printed, then its exit, stamped
+// as logLine stamps. argv: log file, label, exe, args
+const LOGGED = "const [log, what, exe, ...a] = process.argv.slice(1), r = require('child_process').spawnSync(exe, a, { encoding: 'utf8', windowsHide: true, timeout: 6e5 }), at = () => new Date().toISOString();"
+  + " require('fs').appendFileSync(log, [...`${r.stdout ?? ''}\\n${r.stderr ?? ''}`.split(/\\r?\\n/).filter(Boolean), r.error ? `failed: ${r.error.message}` : `exit ${r.status}`].map(l => `${at()} ${what}: ${l}\\n`).join(''));";
+// a step that outlives the supervisor: out of the run's job (spawnOutside), else a detached child; never waited for. log: its lines in the run log
+function detach(what, cmd, { log = false } = {}) {
   try {
-    const away = job ? spawnOutside(cmd[0], cmd.slice(1)) : null;
-    if (!away) spawn(cmd[0], cmd.slice(1), { detached: true, stdio: 'ignore', windowsHide: true }).unref();
-    logLine(`${what} triggered${away ? (away.breakaway ? ' (breakaway)' : ' (inside)') : ''}`);
+    const c = log ? [process.execPath, '-e', LOGGED, spec.log, what, ...cmd] : cmd, away = job ? spawnOutside(c[0], c.slice(1)) : null;
+    const pid = away?.pid ?? (() => { const ch = spawn(c[0], c.slice(1), { detached: true, stdio: 'ignore', windowsHide: true }); ch.unref(); return ch.pid; })();
+    logLine(`${what} triggered pid ${pid}${away ? (away.breakaway ? ' (breakaway)' : ' (inside)') : ''}`);
   } catch (e) { logLine(`${what} failed: ${e.message}`); }
 }
 // work-order W5 (PLAN 5.2 piece 2): a DONE lane run takes its work to main at its end - `norn lane land` (lanes.mjs landLane: the tick's
@@ -434,7 +439,7 @@ function detach(what, cmd) {
 function landEnd() {
   const pf = spec.ctx_from ?? spec.refill?.project_file;
   if (!spec.tick || !spec.lane || !pf || spec.kind === 'checkin' || spec.role === 'helper') return;
-  detach(`lane ${spec.lane} land`, [process.execPath, NORN_BIN, 'lane', 'land', spec.lane, '--project', pf, '--state', state]);
+  detach(`lane ${spec.lane} land`, [process.execPath, NORN_BIN, 'lane', 'land', spec.lane, '--project', pf, '--state', state], { log: true });
 }
 
 async function finish(code, signal, error) {

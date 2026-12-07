@@ -10,7 +10,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fold, readEvents, recordsFile, loadState, loadShared, record, idNum } from './records.mjs';
-import { makeGit, isAncestor } from './dlvgit.mjs';
+import { makeGit, isAncestor, refTip } from './dlvgit.mjs';
 import { pathKey } from './config.mjs';
 import { POLICY_DEFAULTS } from './policy.mjs';
 import { sameRepo, repoScanner, judge, mergeLatch, revertOf, stateWord, lastEv, fwd, doneTipOf, verdictOf } from './dlvmerge.mjs';
@@ -155,6 +155,20 @@ export function verdictHold(row, review = 'none') {
   return null;
 }
 export const verdictRow = it => ({ id: it.id, done_tip: doneTipOf(it), verdict: verdictOf(it) });
+// controller-window H1 (D8, PR #584): a drop ruling ends work for good, yet a later DONE on the same branch (DLV-b-206: a notes-only run after a MERGE
+// run merged main into the stale branch) made a new row whose tip still held DLV-b-140's dropped commits, and the queue landed them. A row whose tip
+// holds a dropped deliverable's done tip, not on main, waits: the lane starts again from main, or the drop is reopened. Only branches with a drop pay git.
+// H1b: here, not in mergeq.mjs, as a home that only opens PRs holds the same rows (mergeland.mjs followerPrs; it cannot import mergeq: a cycle through landing.mjs).
+/** droppedIn(dlvs: deliverable records, cfg: mergeConfig's { repo, main, remote }, git) -> (row: { id, branch, repo?, tip | done_tip }) -> why | null */
+export function droppedIn(dlvs, cfg, git = makeGit()) {
+  const gone = dlvs.filter(d => d.state === 'dropped' && doneTipOf(d));
+  if (!gone.length) return () => null;
+  const main = refTip(cfg.repo, cfg.main, { remote: cfg.remote, git }), anc = (a, b) => isAncestor(cfg.repo, a, b, git);
+  return r => {
+    const tip = r.tip || r.done_tip, d = tip && gone.find(x => x.id !== r.id && x.data.branch === r.branch && sameRepo(x.data.repo, r.repo || cfg.repo) && anc(doneTipOf(x), tip) && !(main && anc(doneTipOf(x), main)));
+    return d ? `holds ${d.id}'s dropped work at ${doneTipOf(d).slice(0, 7)} (${lastEv(d, ['drop'])?.data?.why ?? 'dropped'}): start the lane again from ${cfg.main}, or reopen ${d.id}` : null;
+  };
+}
 export function deliverablesView({ stateDir, project = {}, now = Date.now(), git = makeGit(), questions = null, refresh = false } = {}) {
   const t0 = Date.now();
   const cfg = deliverableConfig(project), stuckH = prStuckH(project.policy);
@@ -350,12 +364,16 @@ export function formatBackfill(plan) {
 // decision --on-runs`), or the run's review cites the decision (DEC-a-778) - the run or any hand-off it resumes, one piece of work.
 // runs: the lane's work runs (no MERGE / resolve), decisions: the decision records -> { run, tip, ruling? } | { why }
 const doneRun = r => r.end?.outcome === 'done' && r.end.dod?.ok !== false;
+// the first run of r's resume chain (resume_of: a hand-off and its resume are one piece of work); byId: run id -> run
+const chainRoot = (byId, r) => { let x = r; for (let i = 0; i < 50 && byId[x.data?.resume_of]; i++) x = byId[x.data.resume_of]; return x; };
 const rulesDoneAt = (d, tip) => [...String(d.data?.choice ?? '').matchAll(/(?<!\bnot )\bdone at ([0-9a-f]{7,40})\b/gi)].some(m => tip.startsWith(m[1].toLowerCase()));
 export function landableRun(runs, decisions = []) {
   const ended = runs.filter(r => r.end?.head).sort((a, b) => idNum(a.id) - idNum(b.id)), byId = Object.fromEntries(runs.map(r => [r.id, r]));
-  const root = r => { let x = r; for (let i = 0; i < 50 && byId[x.data?.resume_of]; i++) x = byId[x.data.resume_of]; return x; };
+  const root = r => chainRoot(byId, r);
   const headBefore = r => ended.filter(x => idNum(x.id) < idNum(r.id)).at(-1)?.end.head ?? null;
-  const last = ended.findLast(r => r.end.head !== headBefore(root(r)));
+  // controller-window H1b (D8b, PR #584): and only when it ended off its own start - a MERGE run (not a work run) between two work runs moved
+  // the head, so a no-commit DONE started at that merge read as committing and landed the branch it never touched
+  const last = ended.findLast(r => r.end.head !== headBefore(root(r)) && r.end.head !== root(r).data?.base);
   if (!last) return { why: 'no run of the lane committed' };
   const tip = last.end.head;
   if (doneRun(last)) return { run: last, tip };
@@ -372,7 +390,7 @@ export function landableRun(runs, decisions = []) {
 const nothingOffMain = (wt, tip, git, main = DEFAULTS.main) => [main, `refs/remotes/${DEFAULTS.remote}/${main}`].some(b => isAncestor(wt, tip, b, git));
 /** The launcher, after a run's `end` with outcome done: create the branch's deliverable, or append `done` to the existing one. */
 export function onRunDone(stateDir, runId, { now, git = makeGit() } = {}) {
-  const r = loadState(stateDir).items[runId];
+  const items = loadState(stateDir).items, r = items[runId];
   if (!isDeliveringRun(r)) return null;
   let info = null;
   if (r.data.worktree && fs.existsSync(r.data.worktree)) {
@@ -388,7 +406,10 @@ export function onRunDone(stateDir, runId, { now, git = makeGit() } = {}) {
   if (!info || isMainBranch(info.branch) || nothingOffMain(r.data.worktree, info.tip, git)) return null;
   const opts = { views: false, ...(now ? { now } : {}) };
   const done_utc = endTs(r);
-  const ex = findDlv(loadDeliverables(stateDir), info.repo, info.branch, { live: true });
+  const dlvs = loadDeliverables(stateDir), ex = findDlv(dlvs, info.repo, info.branch, { live: true });
+  // controller-window H1b (D8c, PR #584): a DONE that made no commit (HEAD still at its chain's start) on a branch whose deliverable was dropped
+  // delivers nothing - DLV-b-206 was a notes-only run there, and the queue landed the dropped commits under it
+  if (!ex && info.tip === chainRoot(items, r).data?.base && Object.values(dlvs).some(d => d.state === 'dropped' && sameRepo(d.data.repo, info.repo) && d.data.branch === info.branch)) return null;
   // lane-state S4a (header-agents): a lane's branch keeps one deliverable across its stages, so each `done` carries its own stage's title
   // (its brief's heading) and the landing PR is titled by the newest (deliversOf) - never by the stage that created the record
   const delivers = heading(r.data.brief) || heading(r.data.notes) || info.branch;
