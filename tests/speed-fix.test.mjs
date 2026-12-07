@@ -4,11 +4,12 @@
 // and a decision) and it opens again then if still over; a starved-only period and a breach that names no cause queue nothing and say
 // why; the check-in's digest lists the open breaches. The CLI the dashboard queues through is a test's fake (o.speedFixCli): it writes the
 // lane and the queued run to the temp state, so no real lane or model run starts. The 390 px row is a browser case (CI).
-// reads: engine/dash/routes/speed.mjs, engine/dash/routes/inbox.mjs, engine/dash/pages/inbox.mjs, engine/dash/pages/inbox-acts.mjs
+// reads: engine/dash/routes/speed.mjs, engine/bin/cmd/lanes.mjs, engine/dash/routes/inbox.mjs, engine/dash/pages/inbox.mjs, engine/dash/pages/inbox-acts.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { fixture } from './helpers/dash-fixture.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 import { openPage, skipWhy } from './helpers/cdp.mjs';
@@ -18,6 +19,7 @@ import { causeOf, scopeOf, foldSpeed, SPEED_FIX_LANE, AUTO_QUEUE } from '../engi
 import { digest } from '../engine/lib/digest.mjs';
 import { needsYou } from '../engine/dash/terms.mjs';
 import { inbox } from '../engine/dash/pages/inbox.mjs';
+import { laneCmd } from '../engine/bin/cmd/lanes.mjs';
 
 const MIN = 60000, D = 864e5;
 const until = async (fn, ms, what) => { const t0 = Date.now(); for (;;) { if (await fn()) return true; if (Date.now() - t0 > ms) assert.fail(`timed out: ${what}`); await new Promise(r => setTimeout(r, 50)); } };
@@ -67,6 +69,29 @@ test('a cause-named breach queues ONE speed-fix lane within one evaluation; a se
     // the Inbox row: a need while no lane works on it; with the lane queued it says so, and asks nothing
     const row = (await f.get('/api/inbox?project=kestrel')).data.items.find(i => i.type === 'speed');
     assert.equal(row.fix?.id, fixRunsOf(S)[0].id); assert.equal(row.ask, false); assert.equal(needsYou([row]), 0);
+  } finally { await f.done(); }
+});
+
+// the queue's `norn lane new` goes through the real CLI (laneCmd: its LANE_FLAGS check, then newLane on a git repo), not the fake:
+// a flag `lane new` does not take (RUN-b-2263: `--state`) is refused there, and no lane is made
+test('the queue makes the speed-fix lane through the real `norn lane new` argument check, then queues its run', { timeout: 60000 }, async () => {
+  let t = Date.parse('2026-12-06T10:00:00Z');
+  const box = {}, fx = fakeCli(box), seen = [];
+  const cli = async args => { if (args[0] !== 'lane') return fx.cli(args);
+    // the CLI the dashboard starts inherits its META_ROOT: here the fixture's root, so the project's state is the fixture's (laneCmd is sync)
+    seen.push(args); const out = [], err = [], was = process.env.META_ROOT; process.env.META_ROOT = box.f.root;
+    try { const code = laneCmd(args.slice(1), {}, s => out.push(s), s => err.push(s)); return { code, out: out.join('\n') + '\n', err: err.join('\n') }; }
+    finally { if (was === undefined) delete process.env.META_ROOT; else process.env.META_ROOT = was; } };
+  const f = box.f = await fixture({ project: { lane_defaults: { worktree: '${state}/wt/${lane}' } }, dash: { speedEvalMs: 0, speedClock: () => t, speedFixCli: cli } });
+  try {
+    const g = a => { const r = spawnSync('git', ['-C', f.pa.root, ...a], { encoding: 'utf8', windowsHide: true }); assert.equal(r.status, 0, r.stderr); };
+    g(['init', '-q', '-b', 'main']); g(['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'init']);
+    const sw = f.app.speed, S = f.pa.state;
+    slowAnswers(sw, '/api/lanes'); sw.evaluate(block(0));
+    await until(async () => fx.runs().length === 1 || !!(await f.get('/api/speed')).data.fix?.refused, 20000, 'the lane is queued or refused');
+    assert.equal((await f.get('/api/speed')).data.fix.refused, null, 'the CLI took the lane new call');
+    assert.equal(seen.length, 1); assert.equal(lanesOf(S).length, 1, 'the speed-fix lane is made by norn lane new');
+    assert.equal(fx.runs().length, 1, 'its run is queued');
   } finally { await f.done(); }
 });
 

@@ -25,6 +25,7 @@ import { homeDir } from '../lib/config.mjs';
 import { loadMachine, loadProject, ConfigError } from '../lib/config.mjs';
 const FIRST_LANE = 'first';   // META-OOTB F-1: the lane the first-task box opens
 import { speedwatch, routeKey, countsOf } from './speedwatch.mjs';
+import { timingLog } from './routes/speed.mjs';
 import { snap, newSnap, readText, readTextA, statS, statA, readdirA, prime, readJsonS } from '../lib/fsnap.mjs';
 import { loadFolder } from '../lib/folder.mjs';
 import { ledgerConfig } from '../lib/ledger.mjs';
@@ -392,19 +393,15 @@ export function createDashboard(o) {
   // the snapshot read of a GET); a request over o.slowMs (1 s; the SSE streams excepted) and an event-loop stall over o.stallMs
   // (250 ms: every request waited that long) go to a ring of the last 100 (GET /api/timing) and <norn>/local/dash-timing-<port>.jsonl. A
   // stall names the requests that ran in its window: one of them blocked the loop (a sync build), or the box starved this process.
-  const timing = { slow: [], stalls: [], recent: [], writes: Promise.resolve(), lost: 0, error: null };
   // A-21: one file per listening port, so a second dashboard (a lane's own, a test's) never mixes into the live one's; before listen: the ring only
   const timingFile = () => { const port = server.address()?.port; return metaRootDir && port ? path.join(metaRootDir, 'local', `dash-timing-${port}.jsonl`) : null; };
+  const timing = timingLog(timingFile, o.speedEvalMs);   // the ring and its file, appended on the minute and at close (routes/speed.mjs)
   const timingView = () => ({ slow: timing.slow, stalls: timing.stalls, slow_ms: o.slowMs ?? 1000, stall_ms: o.stallMs ?? 250, file: timingFile(), file_lost: timing.lost, file_error: timing.error });   // GET /api/timing (routes/speed.mjs)
-  const noteTiming = (k, e) => { const a = timing[k]; a.push(e); if (a.length > 100) a.shift();
-    const tf = timingFile();
-    if (tf) timing.writes = timing.writes.then(() => fs.promises.appendFile(tf, JSON.stringify({ kind: k, ...e }) + '\n'))
-      .catch(x => { timing.lost++; timing.error = String(x.message).slice(0, 200); }); };   // the ring keeps the entry; /api/timing says the file missed it
   // dash-speed S2: the loop delay, the budgets and the breaches (speedwatch.mjs); its loop histogram replaces the 100 ms stall timer,
   // and a stall row still names the requests in flight (timing.recent). o.speedEvalMs 0 / o.speedClock / o.speedMemory: a test drives the
   // evaluation and plants the memory
   const speed = speedwatch({ file: metaRootDir ? path.join(metaRootDir, 'local', 'dash-speed.jsonl') : null, clock: o.speedClock, evalMs: o.speedEvalMs, memory: o.speedMemory,
-    stallMs: o.stallMs, onStall: e => noteTiming('stalls', e), inFlight: () => timing.recent, rssMb: () => firstP() && policyOf(firstP()).dash_memory_mb });
+    stallMs: o.stallMs, onStall: e => timing.note('stalls', e), inFlight: () => timing.recent, rssMb: () => firstP() && policyOf(firstP()).dash_memory_mb });
   // norn-version S1: /api/strip's `version` is the code this process runs (nornVersion caches its first read); the disk's HEAD is read
   // once a minute off the request path (a git child per request would break the dash-speed budgets) and a newer one is `update`
   const nornRoot = o.nornRoot, ver = { ...nornVersion(nornRoot), update: null }, verT = setInterval(() => diskSha(nornRoot).then(d => { ver.update = d && ver.sha && !sameSha(d, ver.sha) ? d : null; }), o.versionEveryMs ?? 60000); verT.unref();
@@ -413,7 +410,7 @@ export function createDashboard(o) {
     timing.recent.push(r); if (timing.recent.length > 50) timing.recent.shift(); speed.check();
     res.on('finish', () => { r.t1 = performance.now(); const ms = r.t1 - r.t0, sse = String(res.getHeader('content-type') ?? '').startsWith('text/event-stream'); speed.check();
       if (ms > (o.slowMs ?? 1000) && !sse)
-        noteTiming('slow', { at: new Date().toISOString(), url: r.url, ms: Math.round(ms), prime: r.prime === null ? null : Math.round(r.prime), status: res.statusCode });
+        timing.note('slow', { at: new Date().toISOString(), url: r.url, ms: Math.round(ms), prime: r.prime === null ? null : Math.round(r.prime), status: res.statusCode });
       if (!sse && req.method === 'GET' && (res.statusCode < 300 || res.statusCode === 304)) { const u = new URL(req.url, 'http://x');   // S11c: a 304 built the answer as a 200 did: judged alike
         speed.answer(routeKey(u.pathname), { ms, bytes: r.bytes, ...(res.statusCode === 304 ? { nm: true } : {}), ...countsOf(r.snap) }, u.pathname); } });
     return r;
@@ -491,7 +488,7 @@ export function createDashboard(o) {
   const close = async () => { closing = true; const looped = syncL?.stop(); clearInterval(verT); clearInterval(storeTimer); clearInterval(refresher); clearInterval(parityTimer); const ended = hooks('close');
     while (inflight.size) await Promise.allSettled([...inflight]);   // a read that ends may start the next (a poll's roadmap rebuild): none past closing
     await Promise.all([...stores.values()].map(c => c.store.close())); await looped; await Promise.all([...kids].map(c => new Promise(r => { c.once('close', r); c.kill(); })));
-    await speed.stop(); await timing.writes;
+    await speed.stop(); await timing.close();
     await Promise.all(ended);   // the modules' workers and streams (spend's account refresh, context's instruction-scan workers, the controller's chat processes and streams)
     return new Promise(r => { if (!server.listening) return r(); server.close(r); server.closeIdleConnections(); }); };
   return { server, token, boot, feeds: cx.use('runs').feeds, streams: cx.use('stream').streams, close, speed, parity, staleMs: STALE_MS, accountRefresh: () => cx.use('spend').accountRefresh() };
