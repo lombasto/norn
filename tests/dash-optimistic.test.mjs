@@ -4,7 +4,7 @@
 // new row fades in <= 150 ms, a tab switch <= 120 ms, nothing moves without the root's motion class). The browser rows: inbox-live.test.mjs.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createOutbox, sendingRow, pendingDirRow, lineEvent, threadRow, homeEvents, renderThread } from '../engine/dash/home.mjs';
+import { createOutbox, sendingRow, pendingDirRow, chatFold, threadRow, homeEvents, renderThread } from '../engine/dash/home.mjs';
 import { inbox, sendingMsg, failNote, liveMsg } from '../engine/dash/pages/inbox.mjs';
 import { fx, freshOf, play, enterNew, ENTER_MS, SWAP_MS } from '../engine/dash/norn/motion.mjs';
 
@@ -59,12 +59,17 @@ test('a streamed reply lands as the Inbox draws it: the record\'s row is the row
   assert.equal(liveMsg({ kind: 'directive', ev: 'create', id: 'DIR-1', data: { text: 'x' } }, {}), null);
 });
 
-test('a chat line the live stream brings: the owner\'s words, the controller\'s text and Norn\'s answer are drawn alone, as the thread draws them; anything else reads the thread', () => {
-  const lines = [{ kind: 'owner', ts: '2026-12-06T11:00:00Z', text: 'hi' }, { kind: 'text', ts: '2026-12-06T11:00:05Z', text: 'hello **you**' }, { kind: 'norn', ts: '2026-12-06T11:00:06Z', text: 'model set', cmd: 'model' }];
-  const page = renderThread(homeEvents({ thread: lines }), { project: 'p' });
-  lines.forEach((l, i) => { const e = lineEvent(l, i); assert.equal(e.key, `c${i}`); assert.ok(page.includes(threadRow(e, { project: 'p' })), `${l.kind}: the same row as the read draws`); });
-  for (const kind of ['tool', 'approval', 'verdict', 'done', 'usage', 'stop', 'result']) assert.equal(lineEvent({ kind, ts: 'x' }, 3), null, kind);
-  assert.match(threadRow(lineEvent(lines[1], 1), { filter: 'needs' }), /^<li [^>]* hidden data-key="c1">/, 'a filter that hides the chat hides a landed line too');
+test('controller-window L3: a chat line folded alone (chatFold, as the conversation view does) draws the row the whole thread draws; a verdict, a result change the row they close', () => {
+  const lines = [{ kind: 'owner', ts: '2026-12-06T11:00:00Z', text: 'hi' }, { kind: 'text', ts: '2026-12-06T11:00:05Z', text: 'hello **you**' }, { kind: 'norn', ts: '2026-12-06T11:00:06Z', text: 'model set', cmd: 'model' },
+    { kind: 'approval', ts: '2026-12-06T11:00:07Z', id: 'A1', title: 'push', text: 'x' }, { kind: 'tool', ts: '2026-12-06T11:00:08Z', id: 't1', name: 'Read', input: { file_path: 'a.mjs' } },
+    { kind: 'result', ts: '2026-12-06T11:00:09.500Z', id: 't1', text: 'ok' }, { kind: 'verdict', ts: '2026-12-06T11:00:10Z', id: 'A1', verdict: 'approve' }];
+  const page = renderThread(homeEvents({ thread: lines }), { project: 'p' }), fold = chatFold(), got = lines.map((l, i) => fold.line(l, i));
+  for (const r of got.slice(0, 3)) assert.ok(page.includes(threadRow(r.add, { project: 'p' })), `${r.add.kind}: the same row as the read draws`);
+  assert.deepEqual(got.map(r => r.add?.kind ?? null), ['you', 'controller', 'norn', 'approval', 'tool', null, null]);
+  assert.equal(got[5].update[0], got[4].add, 'the result closes its tool row'); assert.deepEqual([got[4].add.done, got[4].add.ms, got[4].add.arg], [true, 1500, 'a.mjs']);
+  assert.equal(got[6].update[0], got[3].add, 'the verdict decides its card'); assert.equal(got[3].add.state, 'approved');
+  assert.ok(page.includes(threadRow(got[4].add, { project: 'p' })) && page.includes(threadRow(got[3].add, { project: 'p' })), 'once closed, the rows are the read\'s');
+  assert.match(threadRow(got[1].add, { filter: 'needs' }), /^<li [^>]* hidden data-ts="[^"]+" data-key="c1">/, 'a filter that hides the chat hides a drawn line too');
 });
 
 test('motion: a new row fades in within 150 ms, a tab switch within 120 ms; the Norn look reveals in steps (no translucency); nothing moves without the motion class (reduced motion, QUIET, hidden)', () => {
