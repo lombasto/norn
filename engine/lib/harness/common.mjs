@@ -35,6 +35,14 @@ export const RESUME_STYLES = ['flag', 'subcommand', 'none'];
 // in and out, resumed by session id) | 'turns' (one process per message, resumed) | 'cold' (a fresh run per message carrying the
 // last turns) | 'none'. A family with a chat style other than none has chatCommand(o) + chatEvents(line).
 export const CHATS = ['stream', 'turns', 'cold', 'none'];
+// controller-window L1: the LIVE chat events - what streams while a block is still being written; never a thread line (chat.mjs sends
+// them on its in-memory live channel, the whole block still comes as one text / tool event). Norn's names, no CLI's:
+//   piece { text }          a piece of the text block being written (the pieces joined = the block's text event)
+//   thinking { on }         the model began (true) / ended (false) a thinking block
+//   tool_start { id, name } a tool call began (its whole tool event, with the input, follows)
+//   tool_done { id, name, ms, is_error }   the hub's own: a started tool's result event arrived, ms after its tool_start
+// An adapter whose CLI writes no partial output emits none of them (codex): its whole blocks arrive as before.
+export const LIVE = ['piece', 'thinking', 'tool_start', 'tool_done'];
 export const CAP_KEYS = ['modes', 'resume', 'mcp', 'output', 'usage', 'skills', 'fork', 'hooks', 'resume_style', 'noninteractive', 'chat'];
 /** o.mode, else today's o.readonly flag; refuses a mode the family lacks. */
 export function modeOf(o, family, caps) {

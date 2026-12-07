@@ -12,6 +12,12 @@ from a scratch working folder with a scratch Norn state; replayed by tests/chat-
 - `codex-exec-quota.jsonl` - one `codex exec --json -s read-only` turn with the stub attached by `-c mcp_servers.norn.*`,
   refused for the plan's usage limit (Codex out of quota until 2026-11-15).
 
+- `claude-partial.jsonl` (controller-window L1, 2026-12-07, claude 2.1.337) - the chat flags plus `--include-partial-messages`,
+  `--model claude-sonnet-5-5 --effort medium`, no MCP: 2 turns (a one-sentence reply; a Read of a scratch file, then a reply). The
+  `stream_event` lines are the live pieces; each block's whole `assistant` line comes before its `content_block_stop`. Scrubbed as
+  below, and also: the API's message, request and tool ids -> `msg_fixture1` ... (same id, same placeholder), the
+  `api_message_id` field dropped (the secrets scanner reads it as a key; Norn does not read it).
+
 The stub server: Norn's `serve()` on profile controller plus a stub `norn_approve` (allow `mcp__norn__meta_*`, deny the rest).
 Scrubbed, nothing else changed: the home dir in paths -> `${home}` (tests/lint.test.mjs), the user name elsewhere ->
 `owner`; hook outputs over 300 chars (the user's SessionStart
