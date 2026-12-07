@@ -451,7 +451,7 @@ test('run start: a lane worktree\'s part behind main\'s contract is logged and t
 // started, an error) and its exit are now in the run log
 test('a DONE lane run\'s end land: its output lines and its exit are in the run log', async () => {
   const d = sandbox(), pf = path.join(d.t, 'project.json');
-  fs.writeFileSync(pf, JSON.stringify({ name: 'demo', state: d.state }));
+  fs.writeFileSync(pf, JSON.stringify({ schema: 1, name: 'demo', title: 'demo', root: d.wt }));
   const id = d.run('mode: done\n', { tick: [process.execPath, '-e', ''], ctx_from: pf });
   await d.end(id);
   const log = () => fs.readFileSync(JSON.parse(fs.readFileSync(path.join(d.state, 'runs', `${id}.spec.json`), 'utf8')).log, 'utf8');
