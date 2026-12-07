@@ -6,6 +6,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { threadId } from 'node:worker_threads';
 import { runSteps, runStepsAsync } from './steps.mjs';
 import { NID } from './nid.mjs';
 import { record, recordAsync, readEvents, fold, recordsFile, RecordError, holdOf, holdMessage, HELD_EXIT, noteRefusal, laneId, homeOf, loadShared, PRIORITIES, idNum } from './records.mjs';
@@ -269,7 +270,7 @@ export const hbPath = (state, run) => path.join(state, 'hb', run + '.hb');
 // writer must get past a holder. Returns beat(obj) -> 'rename' | 'in place' | 'mtime' | null (not written).
 export function hbWriter(file, { log = () => {}, rename = fs.renameSync, write = fs.writeFileSync, touch = (f, t) => fs.utimesSync(f, t, t), tries = 4, waitMs = 25 } = {}) {
   let streak = null;   // the current failure streak: { since, code, n }
-  const tmp = `${file}.${process.pid}.tmp`;
+  const tmp = `${file}.${process.pid}-${threadId}.tmp`;   // a supervisor's end-beat thread hands over while its main thread still beats
   return obj => {
     const body = JSON.stringify(obj);
     let how = null, code = null;

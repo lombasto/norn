@@ -43,6 +43,20 @@ test('a hand-off whose end steps outlast the stale limit: swept all along, the r
   assert.match(d.log(id), /exit=0/);
 });
 
+// CI-47733307589: the end-beat thread boots (an isolate + runs.mjs's import graph) while the main beat had already stopped; a loaded
+// Windows runner took past the stale limit to its first beat and the sweep ended the run from its result.json. A planted preload holds
+// every worker thread of the supervisor 2.5 stale limits before its first line: the main beat must run on until the thread has beaten
+test('an end-beat thread slow to start: the main beat runs on until its first beat - the run ends by its supervisor, never swept', async () => {
+  const d = sandbox(), pre = path.join(d.t, 'slow-worker.cjs');
+  fs.writeFileSync(pre, `if (!require('node:worker_threads').isMainThread) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ${STALE * 2.5});\n`);
+  const was = process.env.NODE_OPTIONS;
+  process.env.NODE_OPTIONS = `${was ? was + ' ' : ''}--require ${JSON.stringify(pre)}`;
+  let id; try { id = d.run(); } finally { if (was === undefined) delete process.env.NODE_OPTIONS; else process.env.NODE_OPTIONS = was; }
+  const swept = [], it = await waitFor(() => { swept.push(...sweepLost(d.state, { staleMs: STALE, load: () => 0 })); const x = d.item(id); return settled(x) && x; });
+  assert.deepEqual(swept, []);
+  assert.equal(it.state, 'exited'); assert.equal(it.end.outcome, 'handoff'); assert.equal(it.end.swept, undefined, 'its own end');
+});
+
 // the sweep cannot tell a frozen supervisor from a dead one; once the run's own result holds an outcome, that is the run's end
 test('sweep: a stale beat of a live supervisor whose result.json holds an outcome -> ended from the result, not lost; no result -> lost (stale)', () => {
   const d = sandbox();
