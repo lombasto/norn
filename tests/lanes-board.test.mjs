@@ -129,11 +129,11 @@ test('lane-live-work R2: a DONE merge run keeps its own delivery current', () =>
   assert.ok(!lane.said.some(f => f.key === 'before'), 'the build it lands is no run before');
 });
 
-// ---------- the page over rows of laneRows' shape (GET /api/lanes lanes[]): st is built by hand ----------
+// ---------- the page over rows of GET /api/lanes' shape (lanes[]; lanes-size S1: st as the page reads it, no facts): st is built by hand ----------
 const NOW = Date.parse('2026-11-20T12:00:00Z');
-const ST = o => ({ lane: 'x', home: null, state: 'idle', reason: 'Idle', who: 'you', run: null, stage: null, group: 'waiting', since: null, as_of: null, facts: [], acts: [], valid_until: null, ...o });
-const ROW = (name, st, o = {}) => ({ name, id: `LANE-${name}`, state: 'active', data: {}, created: '2026-11-19T10:00:00Z', project: 'p', run: st.run ?? null, run_state: null, runs: [], runs_total: 0, ask: null,
-  st: ST({ lane: name, ...st }), line: `${st.reason ?? 'Idle'} - ${st.who ?? 'you'} moves it next`, said: [], ...o });
+const ST = o => ({ state: 'idle', group: 'waiting', reason: 'Idle', who: 'you', run: null, stage: null, acts: [], ...o });
+const ROW = (name, { run = null, ...st }, o = {}) => ({ name, id: `LANE-${name}`, state: 'active', created: '2026-11-19T10:00:00Z', project: 'p', run, run_state: null, runs: [], runs_total: 0, ask: null,
+  st: ST({ run, ...st }), line: `${st.reason ?? 'Idle'} - ${st.who ?? 'you'} moves it next`, said: [], ...o });
 const ALL = LANE_SHOW.map(g => g[0]), ctx = (o = {}) => ({ now: NOW, laneShow: ALL, laneOpen: new Set(), ...o });
 const rowHtml = (h, name) => { const i = h.lastIndexOf('<article', h.indexOf(`id="lane-${name}"`)); assert.ok(i >= 0, name); return h.slice(i, h.indexOf('</article>', i)); };
 const actsOf = r => [...r.split('<div class="rowacts">')[1].split('</div>')[0].matchAll(/<(?:button|a)([^>]*)>([^<]*)</g)].map(m => [m[2], /class="[^"]*primary/.test(m[1])]);
@@ -177,22 +177,22 @@ test('the page: Archive leads, primary, iff st.acts holds archive; otherwise the
   assert.deepEqual(actsOf(rowHtml(h, 'd')).map(x => x[0]), ['Feed', 'Stop']);
 });
 
-test('the page: an open row\'s story counts the open rulings from st.facts and says a lane at another home runs there', () => {
-  const asks = ROW('a', { group: 'needs', state: 'waits-you', facts: [{ key: 'ask', run: null, stage: null, at: null, src: 'Q-1', words: 'Q-1 open', tone: 'needs' }, { key: 'ask', run: null, stage: null, at: null, src: 'Q-2', words: 'Q-2 open', tone: 'needs' }] });
-  const away = ROW('b', { group: 'away', state: 'away', home: 'b', reason: 'At home b: no run of it known here' }, { home: 'b' });
+test('the page: an open row\'s story counts the open rulings from its ask facts (said) and says a lane at another home runs there', () => {
+  const asks = ROW('a', { group: 'needs', state: 'waits-you' }, { said: [{ key: 'ask', tone: 'needs', words: 'Q-1 open' }, { key: 'ask', tone: 'needs', words: 'Q-2 open' }] });
+  const away = ROW('b', { group: 'away', state: 'away', reason: 'At home b: no run of it known here' }, { home: 'b' });
   const h = lanes({ lanes: [asks, away] }, ctx({ laneOpen: new Set(['p:a', 'p:b']) }));
   assert.match(rowHtml(h, 'a'), /2 open rulings/);
   assert.match(rowHtml(h, 'b'), /no run here: it runs at home b/); assert.match(rowHtml(h, 'b'), /At home b: no run of it known here/, 'the facts line says st.reason');
 });
 
 // lanes-planned S2 (G6): every row's head - the closed row too - links the lane's roadmap item: the dashboard's id chip of the driver's first
-// roadmap source, titled with the item's title, "+n" for the others; no roadmap source (a brief only, or no driver) = no chip
+// roadmap source, titled with the item's title, "+n" for the others; no roadmap source (a brief only, or no driver) = no chip. lanes-size S1:
+// the row names them by id (rm), the answer titles them once (rm_titles)
 test('lanes-planned S2: a row whose driver has a roadmap source has one a[data-rid] in its head, titled with the item; two: the first and "+1"; none: no chip', () => {
-  const src = (id, title) => ({ kind: 'rm', id, title, href: `?project=p&tab=roadmap#rm-${id}` }), brief = { kind: 'brief', id: 'task-x-brief.md', title: 'a brief', href: '?tab=docs', doc: 'brief:task-x-brief.md' };
-  const one = ROW('one', { group: 'running', state: 'running', run: 'RUN-1' }, { driver: { objective: 'Planned work on the board', sources: [src('RM-a-96', 'Planned work on the board'), brief], finding: null } });
-  const two = ROW('two', { group: 'waiting' }, { driver: { objective: 'A', sources: [src('RM-7', 'Item A'), src('RM-8', 'Item <B>'), brief], finding: null } });
-  const none = ROW('none', { group: 'waiting' }, { driver: { objective: 'a brief', sources: [brief], finding: null } }), bare = ROW('bare', { group: 'old' });
-  const h = lanes({ lanes: [one, two, none, bare] }, ctx()), head = n => rowHtml(h, n).split('<div class="lhead">')[1].split('<div class="lnow')[0];
+  const rm_titles = { 'RM-a-96': 'Planned work on the board', 'RM-7': 'Item A', 'RM-8': 'Item <B>' };
+  const one = ROW('one', { group: 'running', state: 'running', run: 'RUN-1' }, { rm: ['RM-a-96'] }), two = ROW('two', { group: 'waiting' }, { rm: ['RM-7', 'RM-8'] });
+  const none = ROW('none', { group: 'waiting' }, { rm: [] }), bare = ROW('bare', { group: 'old' });
+  const h = lanes({ lanes: [one, two, none, bare], rm_titles }, ctx()), head = n => rowHtml(h, n).split('<div class="lhead">')[1].split('<div class="lnow')[0];
   const rids = n => [...head(n).matchAll(/<a [^>]*data-rid="([^"]+)"[^>]*>/g)];
   assert.doesNotMatch(rowHtml(h, 'one'), /aria-expanded="true"/, 'the row is closed');
   assert.equal(rids('one').length, 1); assert.match(rids('one')[0][0], /class="rid r-rm lane-rm" data-rid="RM-a-96" data-project="p" data-lane="one" href="\?project=p&amp;tab=roadmap#rm-RM-a-96" title="Planned work on the board"/);
@@ -200,7 +200,7 @@ test('lanes-planned S2: a row whose driver has a roadmap source has one a[data-r
   assert.match(head('two'), /<span class="lane-rm-more small mute" title="RM-8: Item &lt;B&gt;">\+1<\/span>/, 'the others as "+1", their ids and titles in its title');
   assert.equal(rids('none').length, 0, 'a brief is no roadmap item'); assert.doesNotMatch(head('none'), /lane-rm/);
   assert.equal(rids('bare').length, 0, 'no driver: no chip');
-  assert.equal([...lanes({ lanes: [one] }, ctx({ laneOpen: new Set(['p:one']) })).split('<div class="lnow')[0].matchAll(/class="rid r-rm lane-rm"/g)].length, 1, 'open, the head keeps the one chip');
+  assert.equal([...lanes({ lanes: [one], rm_titles }, ctx({ laneOpen: new Set(['p:one']) })).split('<div class="lnow')[0].matchAll(/class="rid r-rm lane-rm"/g)].length, 1, 'open, the head keeps the one chip');
 });
 
 // lanes-planned S3 (PLAN 5.1 and 5.3 step 1, red rows of sec 6 S3): the Planned group after Waiting over GET /api/lanes planned (planned.mjs

@@ -27,7 +27,7 @@ function genRun(f) {
   return id;
 }
 
-test('the API: a Lanes row and a Runs node carry the run\'s progress and the lane card; the rows render the line and the card', { timeout: 120000 }, async () => {
+test('the API: a Lanes row and a Runs node carry the run\'s progress, the Runs node the lane card; the rows render the line and the card', { timeout: 120000 }, async () => {
   const f = await fixture();
   try {
     const id = genRun(f);
@@ -39,11 +39,9 @@ test('the API: a Lanes row and a Runs node carry the run\'s progress and the lan
     assert.ok(gen.progress.slow.reasons.some(x => /^1 mail added scope \(MAIL-\d+\)$/.test(x)));
     assert.match(gen.progress.line, /^0 of 3 items done/);
     assert.equal(gen.progress.pace.budget_min, 60);
-    assert.equal(gen.card.lane, 'gen');
-    assert.equal(gen.card.stage, `S1 · ${id}`);
-    assert.equal(gen.card.progress.run, id);
+    assert.ok(!('card' in gen), 'lanes-size S1: the Lanes row carries no lane card (the Runs node does: below)');
     // last / next are the lane state's facts as the row says them: gen's first run, nothing queued beside it and no rule - none
-    assert.deepEqual(gen.said.filter(x => ['before', 'queued', 'rule'].includes(x.key)), []); assert.deepEqual([gen.card.last, gen.card.next], [null, null]);
+    assert.deepEqual(gen.said.filter(x => ['before', 'queued', 'rule'].includes(x.key)), []);
     // the row's count is the state's progress fact: the brief's items the NOTES state done (## Checklist lines) - "What was built" is the checklist's evidence, not a stated tick
     assert.equal(gen.said.find(x => x.key === 'progress')?.words, '0 of 3');
     const html = renderTab('lanes', data, { project: 'kestrel', now: Date.now() }), row = html.match(/id="lane-gen"[^]*?<\/article>/)[0];
@@ -54,6 +52,9 @@ test('the API: a Lanes row and a Runs node carry the run\'s progress and the lan
     const runs = await f.get('/api/agents?project=kestrel'), node = runs.data.tree.find(n => n.id === id);
     assert.match(node.progress.line, /^0 of 3 items done/);
     assert.equal(node.lane_card.lane, 'gen');
+    assert.equal(node.lane_card.stage, `S1 · ${id}`);
+    assert.equal(node.lane_card.progress.run, id);
+    assert.deepEqual([node.lane_card.last, node.lane_card.next], [null, null]);
     const rhtml = renderTab('runs', { tree: runs.data.tree }, { project: 'kestrel', now: Date.now() }), rnode = rhtml.split('id="node-').find(x => x.startsWith(`${id}"`));
     assert.match(rnode, /<td class="rlane" data-label="lane"><span class="lhov"><a class="lanelink" data-act="rid" data-rid="L:gen"[^>]*>gen<\/a> · S1<div class="lcard" role="dialog"/);
     assert.match(rnode, /<div class="rline small">0 of 3 items done/, 'the live row: the brief line');
