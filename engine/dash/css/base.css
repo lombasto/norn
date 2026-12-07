@@ -420,6 +420,8 @@ button.rid{cursor:pointer;min-height:0;line-height:inherit}   /* readable-text S
 /* the Records tables (pages/ledger.mjs; the text is the prose renderer's, its clamp in css/ledger.css): ids / times never wrap mid-token;
    phone = one stacked card per row (like the Ledger), so no cell scrolls sideways */
 .rectab .rnw{white-space:nowrap}.rectab .rt{overflow-wrap:anywhere;min-width:12em}
+/* dash-speed S14: a directive on its way (home.mjs pendingDirRow) - an accent edge; refused, a bad-coloured one beside its reason */
+.rectab tr.rec-pending td:first-child{box-shadow:inset 3px 0 0 var(--accent)}.rectab tr.rec-failed td:first-child{box-shadow:inset 3px 0 0 var(--bad)}
 .rlist{margin:3px 0 0;padding-left:22px;line-height:1.45}.rlist li+li{margin-top:2px}
 @media (max-width:700px){.rectab thead{display:none}.rectab tr{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;padding:8px 10px;border-bottom:1px solid var(--line)}
  .rectab tr:last-child{border-bottom:0}.rectab td{border:0;padding:0}.rectab td.rt{flex-basis:100%;min-width:0}.rectab td:empty{display:none}
