@@ -322,3 +322,24 @@ test('a STOPPED run\'s commits, then a no-commit DONE run on the lane: not lande
   assert.match(r.land.skips['feat/s'].why, new RegExp(`${stopped}'s, which ended stopped`));
   assert.equal(x.prs.size, 0, 'no PR'); assert.deepEqual(x.calls, []);
 });
+
+// controller-window H1 (D8, the PR #584 replay): DEC-a-840 dropped DLV-b-140's S2 commits; a MERGE run merged main into the stale branch and a
+// notes-only planner's DONE made DLV-b-206 at that tip - the queue landed the dropped commits as a new PR, and the controller dropped it by hand
+test('a deliverable whose tip still holds a dropped deliverable\'s tip is not landed (kind dropped); started again from main, it lands', async () => {
+  const f = fixture([['feat/d', { 'engine/d.mjs': 'export const d = 1;\n' }]], { mainEdit: ['engine/m.mjs', 'export const m = 1;\n'] }), x = { ...fakeCli(), ...fakeGh() };
+  const wt = path.join(f.t, 'wt-d'), gone = f.tips['feat/d'];
+  record(f.state, { kind: 'deliverable', ev: 'drop', id: 'DLV-1', by: 'controller', data: { why: 'S2 dropped by ruling' } }, { views: false });
+  g(wt, 'fetch', '-q', 'origin'); g(wt, 'merge', '-q', '--no-edit', 'origin/main'); g(wt, 'push', '-q', 'origin', 'feat/d');
+  const id = record(f.state, { kind: 'deliverable', ev: 'create', by: 'launcher', data: { repo: fwd(f.repo), branch: 'feat/d', tip: g(wt, 'rev-parse', 'HEAD'), lane: 'd',
+    delivers: 'feat: P2 notes', done_utc: new Date().toISOString() } }, { views: false }).id;
+  const r = await pass(f, x);
+  assert.deepEqual(r.land.landed, [], r.why);
+  assert.equal(loadMqWhy(f.state)['feat/d'].kind, 'dropped');
+  assert.match(loadMqWhy(f.state)['feat/d'].why, new RegExp(`^holds DLV-1's dropped work at ${gone.slice(0, 7)} \\(S2 dropped by ruling\\)`));
+  assert.equal(x.prs.size, 0, 'no PR'); assert.deepEqual(x.calls, [], 'no MERGE queued');
+  g(wt, 'reset', '-q', '--hard', 'origin/main');   // S3a: the lane starts again from main - the dropped commits leave the tip, which lands
+  const fresh = commit(wt, 'engine/d.mjs', 'export const d = 3;\n', 'S3a');
+  g(wt, 'push', '-q', '--force', 'origin', 'feat/d');
+  record(f.state, { kind: 'deliverable', ev: 'done', id, by: 'launcher', data: { tip: fresh, done_utc: new Date().toISOString() } }, { views: false });
+  assert.deepEqual((await pass(f, x)).land.landed, [id]);
+});
