@@ -66,6 +66,15 @@ export function stopSaid(r) {
 // sends no `derived` and an age the page shows is at most an hour old. Pure: the hour is an argument.
 export const dlvHash = (rows, error, hour) => sha(JSON.stringify([rows.map(r => ({ ...r, days: null, ...(r.park ? { park: { ...r.park, days: null } } : {}) })), error ?? null, hour]));
 export const planHash = (plan, hour) => sha(JSON.stringify([{ ...plan, now: null }, hour]));
+const kept = o => Object.fromEntries(Object.entries(o).filter(([, v]) => v != null && v !== false && !(Array.isArray(v) && !v.length)));
+// lanes-size S2: a branch row as the Branches / Worktrees table paints it (live 198 KB for 278 rows whole): not its tip, merged flag,
+// live run or drop ruling (its state and why say them), not its worktree's head, its deliverable's branch only when tracked under another
+// name, no empty key. The closure context keeps the whole rows: runs.mjs judges a run's work from them
+const brRow = r => kept({ ...r, tip: null, merged: null, live: null, dropped: null, worktree: r.worktree && kept({ ...r.worktree, head: null }),
+  dlv: r.dlv && kept({ ...r.dlv, branch: r.dlv.via === 'branch' ? null : r.dlv.branch }) });
+// lanes-size S2: what the deliverables list keeps of a row - who, where and how far (live 468 KB for 498 rows whole, most of it the PR
+// history, merges, tips and words that only the drawer shows); the drawer asks for its one row whole (&id=)
+const DLV_LIST = ['id', 'project', 'home', 'readonly', 'branch', 'lane', 'run', 'state', 'days'];
 export default cx => {
   // the factory runs before the core's stores and timers exist: it sets up its own maps only; a service declared further down in the
   // core is a call on cx, and another page (inbox, spend) is asked through cx.use at the call, never here
@@ -245,7 +254,7 @@ export default cx => {
   // detached `norn branches --refresh`) + the records as they are now (lanes, runs, live heartbeats, deliverables). No git in a poll.
   async function branchesOf(p) {
     const { view: v } = await cx.use('runs').closureCtx(p);
-    return { ...v, project: p.name, rows: v.rows.map(r => ({ ...r, project: p.name, ...(r.acts.includes('pr') ? { pr_new: prUrl(v.github, v.main, r.name) } : {}) })) };
+    return { at: v.at, error: v.error, project: p.name, rows: v.rows.map(r => brRow({ ...r, project: p.name, ...(r.acts.includes('pr') ? { pr_new: prUrl(v.github, v.main, r.name) } : {}) })) };
   }
   // DELIVERABLES-SPEC 3: `norn deliverables --json --all` in a child process (git never blocks a poll), per project, run by the
   // refresher (at boot, then every o.deliverablesTtlMs, 60 s) and served from its cache. The child keeps its own git cache in the state
@@ -294,14 +303,15 @@ export default cx => {
         return { ...out, planned: pl.every(x => x === null) ? null : pl.flatMap(x => x ?? []), backlog: backlogOf(ps), archived_n: ps.reduce((n, p) => n + Object.values(st(p).items).filter(i => i.kind === 'lane' && i.state === 'archived').length, 0) }; },
       'GET /api/lane': ({ url }) => laneDetail(one(url), String(url.searchParams.get('lane') ?? '')),
       'GET /api/branches': async ({ url }) => {
-        const vs = await Promise.all(pick(url, { all: true }).map(branchesOf)), counts = {};
-        for (const v of vs) for (const [k, n] of Object.entries(v.counts)) counts[k] = (counts[k] || 0) + n;
-        return { rows: vs.flatMap(v => v.rows), counts, states: BRANCH_STATES, scans: vs.map(v => ({ project: v.project, at: v.at, error: v.error })) };
+        const vs = await Promise.all(pick(url, { all: true }).map(branchesOf));   // the page counts its state chips from the rows
+        return { rows: vs.flatMap(v => v.rows), states: BRANCH_STATES, scans: vs.map(v => ({ project: v.project, at: v.at, error: v.error })) };
       },
       'GET /api/deliverables': async ({ url }) => {
-        const ps = pick(url, { all: true }), vs = ps.map(deliverablesOf);   // RM-46 S3: + the other homes' DLVs (read-only copies)
+        const ps = pick(url, { all: true }), vs = ps.map(deliverablesOf), id = url.searchParams.get('id');   // RM-46 S3: + the other homes' DLVs (read-only copies)
         const away = (await Promise.all(ps.map(async p => (await copyItemsAsync(p.state, 'deliverable')).map(it => ({ ...dlvCopyRow(it), project: p.name }))))).flat();
-        return { rows: [...vs.flatMap(v => v.rows), ...away], backlog: backlogOf(ps), pending: vs.some(v => v.pending), error: vs.map(v => v.error).filter(Boolean).join('; ') || null, install: vs[0]?.install ?? null, git: vs.map(v => v.git ?? null) };
+        const rows = [...vs.flatMap(v => v.rows), ...away], pending = vs.some(v => v.pending);
+        if (id !== null) return { row: rows.find(r => r.id === id) ?? null, pending };
+        return { rows: rows.map(r => Object.fromEntries(DLV_LIST.filter(k => r[k] != null).map(k => [k, r[k]]))), backlog: backlogOf(ps), pending, error: vs.map(v => v.error).filter(Boolean).join('; ') || null };
       },
       'GET /api/plan': ({ url }) => ({ parts: pick(url, { all: true }).map(planOf) }),
       'POST /api/claim/take': async ({ data }) => { const p = cx.projectOf(data);   // RM-46 S3: the owner's take over of another home's STALE work claim (the CLI checks stale on this home's clock)

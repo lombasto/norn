@@ -124,8 +124,10 @@ const timer = setInterval(beat, spec.hbMs);
 // RM-a-121 (RUN-b-1471): the end steps after the executor's exit (the slop check, the autofix, git evidence, the Done check, the ledger)
 // run synchronous child processes for minutes, and a timer on this event loop does not fire meanwhile: the sweep read the stale beat as
 // lost. From the exit on, a worker thread beats (the .hb + the locks) - it runs whatever blocks this thread - until the .hb goes.
-// The flag: 0 idle, 2 the worker is writing, 1 stopped; stop waits out a write in progress, so no beat lands after the .hb is removed
-const END_BEAT = `const { workerData: w } = require('node:worker_threads');
+// The flag: 0 idle, 2 the worker is writing, 1 stopped; stop waits out a write in progress, so no beat lands after the .hb is removed.
+// CI-47733307589: the thread's start (an isolate, runs.mjs's import graph) took past the stale limit on a loaded runner while this
+// thread's beat had already stopped, and the sweep ended the run from its result.json: the hand-over waits for the thread's first beat
+const END_BEAT = `const { workerData: w, parentPort } = require('node:worker_threads');
 import(w.runs).then(({ hbWriter, refreshLock }) => {
   const write = hbWriter(w.hb);
   const beat = () => {
@@ -133,15 +135,22 @@ import(w.runs).then(({ hbWriter, refreshLock }) => {
     try { write({ ...w.beat, ts: new Date().toISOString() }); for (const lf of w.lockFiles) { try { refreshLock(lf, w.beat.run, { pid: w.beat.supervisor_pid }); } catch { /* the next beat */ } } }
     finally { Atomics.store(w.flag, 0, 0); Atomics.notify(w.flag, 0); }
   };
-  const t = setInterval(beat, w.hbMs); beat();
+  const t = setInterval(beat, w.hbMs); beat(); parentPort.postMessage('beat');
 });`;
+// -> a promise of stop, settled at the thread's first beat (or its failure: the beat stops with the exit); this thread's timer beats meanwhile
 function endBeat() {
   const flag = new Int32Array(new SharedArrayBuffer(4));
-  try {
-    new Worker(END_BEAT, { eval: true, workerData: { flag, hb: hbPath(state, run), lockFiles, hbMs: spec.hbMs, runs: new URL('./runs.mjs', import.meta.url).href,
-      beat: { run, pid: childPid, supervisor_pid: process.pid, supervisor_started: supStarted } } }).unref();
-  } catch (e) { logLine(`end steps: no heartbeat thread (${e.message}): the beat stops with the exit`); }
-  return () => { while (Atomics.compareExchange(flag, 0, 0, 1) === 2) Atomics.wait(flag, 0, 2, 50); };
+  const stop = () => { while (Atomics.compareExchange(flag, 0, 0, 1) === 2) Atomics.wait(flag, 0, 2, 50); };
+  const none = why => logLine(`end steps: no heartbeat thread (${why}): the beat stops with the exit`);
+  return new Promise(resolve => {
+    let w, done = false;
+    const settle = why => { if (done) return; done = true; if (why) none(why); resolve(stop); };
+    try {
+      w = new Worker(END_BEAT, { eval: true, workerData: { flag, hb: hbPath(state, run), lockFiles, hbMs: spec.hbMs, runs: new URL('./runs.mjs', import.meta.url).href,
+        beat: { run, pid: childPid, supervisor_pid: process.pid, supervisor_started: supStarted } } });
+    } catch (e) { return settle(e.message); }
+    w.once('message', () => settle()).once('error', e => settle(e.message)).once('exit', c => settle(`exited ${c} before its first beat`)).unref();
+  });
 }
 
 const env = { ...process.env };
@@ -249,15 +258,13 @@ async function leave(why) {
 }
 const watchTimer = setInterval(() => { const why = derelictWhy(); if (why) leave(why); }, spec.hbMs);
 
+// the beat timer is not among them: finish stops it at the end-beat thread's first beat
 function stopTimersAndFds() {
-  clearInterval(timer);
-  const stopBeat = endBeat();
   if (nudgeTimer) clearInterval(nudgeTimer);
   if (ctxTimer) clearInterval(ctxTimer);
   if (flagTimer) { clearInterval(flagTimer); try { clearFlag(state, run); } catch { /* state gone */ } }   // an ended run takes no more mail by hook
   if (capTimer) clearTimeout(capTimer);
   for (const fd of fds) { try { fs.closeSync(fd); } catch { /* closed */ } }
-  return stopBeat;
 }
 
 function writeAnswerNote() {
@@ -434,8 +441,10 @@ async function finish(code, signal, error) {
   if (finished) return;
   finished = true;
   await supStartedP;   // the end names the start time: the beat timer runs on until it is known
-  const stopBeat = stopTimersAndFds();
+  stopTimersAndFds();
   logLine(`exit=${code}${signal ? ' signal=' + signal : ''}${error ? ' error=' + error : ''}`);
+  const stopBeat = await endBeat();   // the main beat runs on until the end-beat thread has beaten
+  clearInterval(timer);
   writeAnswerNote();
   const cls = classifyOutcome(code);
   const data = buildEndData(code, signal, error, cls);

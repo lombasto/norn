@@ -1,5 +1,5 @@
 // The files the browser loads (W9D10 moved them off server.mjs): the page (index.html with this start's token and boot, the wordmark when
-// the art has one), GET /api/token (a page loaded before a restart renews its token), the dashboard's browser modules, the two lib
+// the art has one), GET /api/token (a page loaded before a restart renews its token), the web app manifest, the dashboard's browser modules, the two lib
 // modules they import, the pages' modules and sheets, the pinned vendor libraries, the Norn look and the owner's art. pages/, css/ and
 // vendor/ are served by their listing, so a new page module or sheet needs no line here; the root modules and the Norn look keep their
 // lists (their folders also hold server-side modules and build files). None reads project state: no snapshot is primed.
@@ -38,6 +38,10 @@ export default cx => {
       // inbox-live S4: its own origin only: the gate refused another Host / Origin, a cross-site fetch and an unpaired device; another
       // port or a typed address is refused here; no CORS header, so no other origin reads it
       'GET /api/token': bare(({ req }) => { const s = req.headers['sec-fetch-site']; if (s !== undefined && s !== 'same-origin') throw fail(403, 'The token is for this page only'); return { token: cx.token, boot: cx.boot }; }),
+      // dash-speed S15: the web app manifest (the browser's Install: an app window on the same origin, so the token flow above holds);
+      // its icons are art files of the asset map (app-*), served by /norn/art/ below. A paired phone reaches it like any GET (index.html
+      // asks with its cookie: crossorigin="use-credentials"); an unpaired one gets only the pairing page
+      'GET /manifest.webmanifest': bare(async ({ send }) => send(200, await text(path.join(DIR, 'manifest.webmanifest')), 'application/manifest+json; charset=utf-8')),
       ...Object.fromEntries(ROOT.map(f => [`GET /${f}`, js(path.join(DIR, f))])),
       ...Object.fromEntries(LIB.map(f => [`GET /lib/${f}`, js(path.join(HERE, '..', '..', 'lib', f))])),
       'GET /pages/*': listed('pages'), 'GET /css/*': listed('css'), 'GET /vendor/*': listed('vendor'),

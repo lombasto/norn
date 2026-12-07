@@ -4,7 +4,12 @@
 // its driver's sources. A row now carries what the closed row paints; a dwarf is sent once per answer (dwarves), the driver and the output
 // come with the lane's details (GET /api/lane). The fixture is home b's live shape, SYNTHETIC: 225 lanes (145 archived), 1,000 runs by 12
 // dwarves with a look each, 20 roadmap items naming the lanes, a brief per run.
-// reads: engine/dash/routes/lanes.mjs, engine/dash/pages/lanes.mjs, engine/dash/ui.mjs, engine/lib/lanes.mjs, engine/lib/purpose.mjs
+// lanes-size S2: GET /api/deliverables (live 7 Dec: 468 KB, 498 rows: 230 of this home's from the deliverables child, 268 home a's copies)
+// and GET /api/branches (198 KB, 278 rows) under their budgets.json rows. The deliverables list is read by no page: the drawer opens one
+// deliverable, and now asks for that one (&id=); the list keeps who, where and how far each one is. A branch row is what the Branches /
+// Worktrees table paints: no tip, merged flag, live run id, drop ruling or worktree head (the table says them in its why), no empty key.
+// reads: engine/dash/routes/lanes.mjs, engine/dash/pages/lanes.mjs, engine/dash/ui.mjs, engine/dash/index.html, engine/lib/lanes.mjs, engine/lib/purpose.mjs
+// reads: engine/lib/branches.mjs, engine/lib/deliverables.mjs, engine/dash/budgets.json
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -13,7 +18,9 @@ import { fixture } from './helpers/dash-fixture.mjs';
 import { record } from '../engine/lib/records.mjs';
 import { laneRows } from '../engine/lib/lanes.mjs';
 import { laneWorld } from '../engine/lib/lanestate.mjs';
-import { loadTab, renderTab } from '../engine/dash/ui.mjs';
+import { branchesFile, projectBranches } from '../engine/lib/branches.mjs';
+import { BUDGETS } from '../engine/dash/speedwatch.mjs';
+import { loadTab, renderTab, renderDeliverable } from '../engine/dash/ui.mjs';
 
 const LANES = 225, ARCH = 145, RUNS = 1000, DWARVES = 12, ITEMS = 20, KB = 200;
 const iso = t => new Date(t).toISOString().replace(/\.\d{3}Z$/, 'Z'), long = (w, n) => `${w}: ${Array.from({ length: n }, (_, i) => `word${i}`).join(' ')}`;
@@ -63,5 +70,86 @@ test('GET /api/lanes on home b\'s live shape answers at most 200 KB, the archive
     for (const w of want) { const row = html.match(new RegExp(`<article class="lrow[^"]*" id="lane-${w.name}"[^]*?</article>`))?.[0] ?? '';
       assert.ok(row.includes(`data-dwarf="${w.dwarf.id}"><span class="dwarf-tile"`), `${w.name}: its dwarf with the tile of its look`);
       assert.match(row, /<a class="rid r-rm lane-rm" data-rid="RM-\d+"[^>]*title="item \d+: word0/, `${w.name}: its roadmap chip, titled`); }
+  } finally { await f.done(); }
+});
+
+// lanes-size S2: the live row counts, SYNTHETIC: 230 deliverables of this home (two in three merged by a PR) and 268 home b's copies;
+// 278 branches in the cached scan (branches.json: a third merged, a third with a worktree, three in four with a PR, 2 detached merge
+// worktrees), half of them a lane's, a fifth with a deliverable
+const OWN = 230, AWAY = 268, BRANCHES = 278, kbOf = r => BUDGETS.routes[r].kb;
+function dlvShape(f) {
+  const S = f.pa.state, B = path.join(f.root, 'home-b', 'kestrel'), now = Date.now();
+  for (let n = 0; n < OWN; n++) {
+    const id = record(S, { kind: 'deliverable', ev: 'create', by: 'launcher', data: { repo: 'owner/demo', branch: `norn/b/lane-${n}`, lane: `lane-${n}`, run: `RUN-${100 + n}`, delivers: long(`lane-${n} / S${n % 5}`, 14), done_utc: iso(now - n * 3600e3) } }, { views: false }).id;
+    if (n % 3) record(S, { kind: 'deliverable', ev: 'merged', id, by: 'controller', data: { how: 'pr', pr: 100 + n } }, { views: false });
+  }
+  for (let n = 0; n < AWAY; n++) record(B, { kind: 'deliverable', ev: 'create', by: 'controller', data: { repo: 'owner/demo', branch: `feat/away-${n}`, lane: `away-${n}`, run: `RUN-${n}`, delivers: long(`task away-${n}`, 14), done_utc: iso(now - n * 7200e3) } }, { views: false });
+  fs.copyFileSync(path.join(B, 'deliverables.jsonl'), path.join(S, 'homes', 'b', 'copy', 'deliverables.jsonl'));
+}
+function brShape(f) {
+  const S = f.pa.state, sha = n => n.toString(16).padStart(40, '0'), t = Date.now(), wt = n => `${f.root}/wt/${n}`.split('\\').join('/');
+  const refs = [], prs = [], worktrees = [{ path: f.pa.root.split('\\').join('/'), branch: 'main', head: sha(1), dirty: 0, missing: false, primary: true }];
+  for (let n = 0; n < BRANCHES; n++) {
+    const name = `norn/b/lane-${n}`, merged = n % 3 === 0, tip = { sha: sha(1000 + n), last: t - n * 6 * 3600e3, author: 'Somebody', subject: long(`feat(lane-${n})`, 10) };
+    if (n % 2) record(S, { kind: 'lane', ev: 'create', by: 'controller', data: { name: `lane-${n}`, branch: name } }, { views: false });
+    refs.push({ name, local: n % 4 !== 3 ? tip : null, remote: n % 4 ? tip : null, ahead: merged ? 0 : 1 + n % 7, behind: n % 11, merged, how: merged ? (n % 9 ? 'on main' : 'patches on main') : null });
+    if (n % 3 === 1 && n % 4 !== 3) worktrees.push({ path: wt(`lane-${n}`), branch: name, head: tip.sha, dirty: n % 2, missing: false, primary: false });
+    if (n % 5 === 0) record(S, { kind: 'deliverable', ev: 'create', by: 'launcher', data: { repo: 'owner/branches', branch: name, lane: `lane-${n}`, delivers: `lane-${n}` } }, { views: false });
+    if (n % 4 !== 2) prs.push({ head: name, number: 100 + n, state: merged ? 'merged' : 'open', url: `https://github.com/owner/demo/pull/${100 + n}` });
+  }
+  for (const k of [1, 2]) worktrees.push({ path: wt(`mq/merge-${k}`), branch: null, head: sha(k), dirty: 0, missing: false, primary: false });
+  fs.writeFileSync(branchesFile(S), JSON.stringify({ at: new Date().toISOString(), main: 'main', remote: 'origin', github: 'owner/demo', main_sha: sha(1), refs, worktrees, prs, memo: {} }));
+}
+const ready = async f => { let d; for (let i = 0; i < 480; i++) { d = (await f.get('/api/deliverables?project=kestrel')).data; if (!d.pending) return d; await new Promise(r => setTimeout(r, 250)); } assert.fail('the deliverables child never answered'); };
+
+test('GET /api/deliverables on the live counts lists every deliverable within its KB; the drawer reads one row whole (&id=)', { timeout: 240000 }, async t => {
+  const f = await fixture({ synced: true });
+  try {
+    dlvShape(f);
+    const d = await ready(f), ids = d.rows.map(r => r.id);
+    t.diagnostic(`${kb(d).toFixed(1)} KB, ${d.rows.length} rows`);
+    assert.ok(d.rows.length >= OWN + AWAY, `${d.rows.length} rows`);
+    assert.equal(new Set(d.rows.map(r => `${r.home ?? ''}|${r.id}`)).size, d.rows.length, 'each deliverable once');
+    assert.ok(kb(d) <= kbOf('/api/deliverables'), `${kb(d).toFixed(1)} KB for ${d.rows.length} rows (budget ${kbOf('/api/deliverables')} KB)`);
+    // the drawer's part: the whole row, as the deliverables child and the home's copy give it; the list row is the same row's who and where
+    for (const id of [ids[0], ids[OWN >> 1], d.rows.find(r => r.home === 'b')?.id]) {
+      const p = (await f.get(`/api/deliverables?project=kestrel&id=${encodeURIComponent(id)}`)).data, row = p.row, li = d.rows.find(r => r.id === id);
+      assert.ok(row?.delivers && row.repo && 'done_utc' in row, `${id}: the whole row: ${JSON.stringify(row)}`);
+      for (const [k, v] of Object.entries(li)) assert.deepEqual(row[k], v, `${id}: the list's ${k} is the row's`);
+      assert.match(renderDeliverable(row, { now: Date.now() }), new RegExp(`<span class="id">${id}</span>[^]*${row.delivers.slice(0, 30)}`), `${id}: the drawer paints it`);
+    }
+    assert.equal((await f.get('/api/deliverables?project=kestrel&id=DLV-nope')).data.row, null, 'an unknown id: no row (the drawer says not found)');
+    const html = fs.readFileSync(path.join(import.meta.dirname, '..', 'engine', 'dash', 'index.html'), 'utf8');
+    assert.match(html, /async function openDlv\([^]*?fetch\(`\/api\/deliverables\?project=[^`]*&id=\$\{encodeURIComponent\(id\)\}`\)[^]*?renderDeliverable\(r\.row,/, 'the drawer asks for its one row');
+  } finally { await f.done(); }
+});
+
+test('GET /api/branches on the live counts is within its KB; the Branches and Worktrees views paint the same rows, chips and counts as over the whole rows', { timeout: 240000 }, async t => {
+  const f = await fixture();
+  try {
+    brShape(f);
+    const d = (await f.get('/api/branches?project=kestrel')).data, full = projectBranches(f.pa);
+    t.diagnostic(`${kb(d).toFixed(1)} KB, ${d.rows.length} rows`);
+    assert.ok(d.rows.length >= BRANCHES, `${d.rows.length} rows`);
+    assert.ok(kb(d) <= kbOf('/api/branches'), `${kb(d).toFixed(1)} KB for ${d.rows.length} rows (budget ${kbOf('/api/branches')} KB)`);
+    const now = Date.now(), whole = { rows: full.rows.map(r => ({ ...r, project: 'kestrel', ...(r.acts.includes('pr') ? { pr_new: d.rows.find(x => x.name === r.name)?.pr_new } : {}) })), states: d.states, scans: d.scans };
+    assert.ok(whole.rows.some(r => r.pr_new) && whole.rows.some(r => r.worktree) && whole.rows.some(r => r.kind === 'worktree') && whole.rows.some(r => r.dlv) && whole.rows.some(r => r.lane), 'every kind of cell');
+    for (const sub of ['branches', 'worktrees']) for (const br of [{}, { states: new Set(['stale', 'merged']) }, { where: 'remote' }, { lane: '-' }, { lane: 'lane-7' }]) {
+      const page = x => renderTab('lanes', { ...x, sub, limit: 1000 }, { project: 'kestrel', now, br });
+      assert.equal(page(d), page(whole), `${sub} ${JSON.stringify({ ...br, states: br.states && [...br.states] })}: the same page`);
+    }
+  } finally { await f.done(); }
+});
+
+test('GET /api/deliverables and GET /api/branches: no process start and no sync log read in the request', { timeout: 240000 }, async () => {
+  const f = await fixture({ synced: true, dash: { speedEvalMs: 0 } });
+  try {
+    dlvShape(f); brShape(f); await ready(f);
+    for (const u of ['/api/deliverables?project=kestrel', '/api/deliverables?project=kestrel&id=DLV-1', '/api/branches?project=kestrel']) for (let i = 0; i < 3; i++) assert.equal((await f.get(u)).status, 200, u);
+    const census = (await f.get('/api/speed')).data.census ?? {};
+    for (const r of ['/api/deliverables', '/api/branches']) { const c = census[r] ?? {};
+      assert.ok(BUDGETS.routes[r], `${r} has its budgets.json row (the census counts it by name)`);
+      assert.deepEqual(c.starts ?? [], [], `${r}: no process start`);
+      assert.deepEqual((c.log_reads ?? []).filter(x => /^sync /.test(x.path ?? x)), [], `${r}: no sync log read`); }
   } finally { await f.done(); }
 });

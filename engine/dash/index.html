@@ -4,6 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>norn</title>
+<!-- dash-speed S15: installable as a web app (the browser's Install; no service worker: the browser asks for none, and the data is live).
+     use-credentials: a paired phone's manifest request carries its device cookie (without it the gate answers the pairing page) -->
+<link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">
+<meta name="theme-color" content="#151c30">
+<link rel="apple-touch-icon" href="/norn/art/app-192.png">
 <!-- Engine dashboard UI (META-GENERAL-DESIGN 7, 12-S7). Look = the Norn project's design/mock/index.html; renderers in /ui.mjs. -->
 <link rel="stylesheet" href="/css/base.css">
 <link rel="stylesheet" href="/css/lanes.css">
@@ -769,8 +774,8 @@ matchMedia('(max-width:600px)').addEventListener('change', () => { if (!$('#dvpi
 // ---- deliverable drawer (DELIVERABLES-SPEC 3): the card's Open button ----
 async function openDlv(project, id) {
   $('#rmed').hidden = true; $('#dlv').hidden = false; $('#dlv-body').innerHTML = '<span class="small mute">loading ...</span>';
-  try { const r = await (await fetch(`/api/deliverables?project=${encodeURIComponent(project || S.project)}`)).json();
-    $('#dlv-body').innerHTML = renderDeliverable((r.rows || []).find(x => x.id === id && (!project || x.project === project)), { now: Date.now() }); }
+  try { const r = await (await fetch(`/api/deliverables?project=${encodeURIComponent(project || S.project)}&id=${encodeURIComponent(id)}`)).json();   // lanes-size S2: its one row, whole
+    $('#dlv-body').innerHTML = renderDeliverable(r.row, { now: Date.now() }); }
   catch (err) { $('#dlv-body').textContent = String(err); }
 }
 $('#dlv-close').onclick = () => { $('#dlv').hidden = true; };

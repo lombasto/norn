@@ -13,6 +13,8 @@
     "/api/ledger": { "p95_ms": 150, "max_ms": 1500, "kb": 200, "starts": 0, "log_reads": 0 },
     "/api/dwarves": { "p95_ms": 150, "max_ms": 1000, "kb": 60, "starts": 0, "log_reads": 0 },
     "/api/adopt": { "p95_ms": 100, "max_ms": 1000, "kb": 60, "starts": 0, "log_reads": 0 },
+    "/api/deliverables": { "p95_ms": 100, "max_ms": 1000, "kb": 120, "starts": 0, "log_reads": 0 },
+    "/api/branches": { "p95_ms": 150, "max_ms": 1000, "kb": 200, "starts": 0, "log_reads": 0 },
     "/api/source/history": { "p95_ms": 1000, "max_ms": 2500, "kb": 60, "starts": 4, "log_reads": 0 },
     "/api/source/blame": { "p95_ms": 1000, "max_ms": 2500, "kb": 200, "starts": 1, "log_reads": 0 },
     "other": { "p95_ms": 200, "max_ms": 1000, "kb": 100, "starts": 0, "log_reads": 0 }
