@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fold, readEvents, recordsFile, noteRed } from './records.mjs';
 import { deliverablesView, rehearsalWord, verdictHold, verdictRow, loadDeliverables, afterHold } from './deliverables.mjs';
-import { fwd } from './dlvmerge.mjs';
+import { fwd, doneTipOf, lastEv, sameRepo } from './dlvmerge.mjs';
 import { spawn } from 'node:child_process';
 import { makeGit, globToRe } from './dlvgit.mjs';
 import { pathKey } from './config.mjs';
@@ -61,9 +61,10 @@ function waitersOf(stateDir, runs) {
  * A row whose PR is open stays a row (landPass skips it: the owner merges it on GitHub); RM-b-69 S2: one whose PR was closed without a
  * merge is the owner's call (reopen, park or drop: the tick asks) - in held, never picked, updated or batched again. hand-landing H1b: so is
  * a row the controller refused at its done tip, and (policy.merge.review = controller) one it has not accepted there (deliverables.mjs verdictHold).
+ * controller-window H1 (D8): so is a row whose tip still holds a dropped deliverable's done tip on its branch (droppedIn).
  * Returns { rows: [{ ...view row, score, dlv_hours, retries, gate, word (rehearsal) }], cfg,
  *   held: [{ id, branch, why, kind?, tip? }] (META-CATCH S2: a look item's row without its picture proof or a newer pass verdict stays out;
- *   kind refused | review: the verdict's, mqwhy.mjs) }
+ *   kind refused | review: the verdict's, dropped: droppedIn's; mqwhy.mjs) }
  */
 export function mergeQueue({ stateDir, project = {}, now = Date.now(), git = makeGit(), view = null } = {}) {
   const cfg = mergeConfig(project), slop = slopOn(project.policy), hash = slop ? rulesHash(projectSlop({ projectDir: project.project_dir }).rules) : null;
@@ -72,6 +73,7 @@ export function mergeQueue({ stateDir, project = {}, now = Date.now(), git = mak
   const dlvs = Object.values(fold(readEvents(recordsFile(stateDir, 'deliverable'))).items);
   const red = loadMq(stateDir).red || {};   // piece 3: a bisect culprit stays out (no update, no batch) until its tip changes
   const waitOn = waitersOf(stateDir, runs);
+  const dropped = droppedIn(dlvs, cfg, git);
   const looks = Object.values((() => { try { return loadRoadmap(stateDir).items; } catch { return {}; } })()).filter(n => n.proof === 'look');
   const rows = [], held = [];
   for (const r of v.rows) {
@@ -81,6 +83,8 @@ export function mergeQueue({ stateDir, project = {}, now = Date.now(), git = mak
     // the hold ran out); with policy.merge.review = controller a tip with no accept waits. Its next DONE (a new tip) is judged again
     const vh = verdictHold(r, cfg.review) ?? afterHold(r);   // work-order W7: a row that lands after DONE work it conflicts with waits for it
     if (vh) { held.push({ id: r.id, branch: r.branch, tip: r.tip, kind: vh.kind, why: vh.why }); continue; }
+    const dw = dropped(r);
+    if (dw) { held.push({ id: r.id, branch: r.branch, tip: r.tip, kind: 'dropped', why: dw }); continue; }
     // META-CATCH S2: the entry check of a look item's row - a proven DONE (an image newer than its start) and a pass verdict newer than the head
     const lk = looks.length ? rowLookItems(looks, r) : [];
     if (lk.length) {
@@ -98,6 +102,19 @@ export function mergeQueue({ stateDir, project = {}, now = Date.now(), git = mak
   }
   rows.sort((a, b) => b.score - a.score || Number(a.id.slice(4)) - Number(b.id.slice(4)));
   return { rows, cfg, held };
+}
+
+// controller-window H1 (D8, PR #584): a drop ruling ends work for good, yet a later DONE on the same branch (DLV-b-206: a notes-only run after a MERGE
+// run merged main into the stale branch) made a new row whose tip still held DLV-b-140's dropped commits, and the queue landed them. A row whose tip
+// holds a dropped deliverable's done tip, not on main, waits: the lane starts again from main, or the drop is reopened. Only branches with a drop pay git.
+function droppedIn(dlvs, cfg, git) {
+  const gone = dlvs.filter(d => d.state === 'dropped' && doneTipOf(d));
+  if (!gone.length) return () => null;
+  const main = mainShaOf(cfg.repo, { main: cfg.main, remote: cfg.remote, git }), anc = (a, b) => git(cfg.repo, ['merge-base', '--is-ancestor', a, b], { allowFail: true }) !== null;
+  return r => {
+    const tip = r.tip || r.done_tip, d = tip && gone.find(x => x.id !== r.id && x.data.branch === r.branch && sameRepo(x.data.repo, r.repo || cfg.repo) && anc(doneTipOf(x), tip) && !(main && anc(doneTipOf(x), main)));
+    return d ? `holds ${d.id}'s dropped work at ${doneTipOf(d).slice(0, 7)} (${lastEv(d, ['drop'])?.data?.why ?? 'dropped'}): start the lane again from ${cfg.main}, or reopen ${d.id}` : null;
+  };
 }
 
 // the BLOCK findings of a row's stored check at its tip with this rule set (a waiver applied), or null: not checked yet
