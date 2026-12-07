@@ -457,11 +457,12 @@ export function split(m){const {policy,...budget}=m;return {budget,policy};}
 // Windows: a rename onto a file another process has open (a dash reader, a second writer) fails EPERM / EACCES / EBUSY for a moment -
 // retried every 25 ms (graceful-fs's rename practice), then thrown with the tmp removed (CI-47768668803: Settings save 500 EPERM).
 // They live here, not in runs.mjs: runs.mjs imports this module and reads its exports at load, so this one cannot import runs.mjs.
+// keep: the source is real data, not a tmp (relocate's move of an install folder or a worktree): a failed rename leaves it in place.
 const SHARING=['EPERM','EACCES','EBUSY'];
-export function renameRetry(t,f,tries=40){for(let i=0;;i++){try{return fs.renameSync(t,f);}catch(e){
-  if(!SHARING.includes(e.code)||i>=tries){try{fs.unlinkSync(t);}catch{/* the tmp is gone already: the rename's error is thrown next */}throw e;}Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,25);}}}
+export function renameRetry(t,f,{tries=40,keep=false}={}){for(let i=0;;i++){try{return fs.renameSync(t,f);}catch(e){
+  if(!SHARING.includes(e.code)||i>=tries){if(!keep)try{fs.unlinkSync(t);}catch{/* the tmp is gone already: the rename's error is thrown next */}throw e;}Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,25);}}}
 // the event-loop twin (the dash server's writes): the same retries on a timer
-export async function renameRetryAsync(t,f,tries=40){const fp=fs.promises;for(let i=0;;i++){try{return await fp.rename(t,f);}catch(e){
+export async function renameRetryAsync(t,f,{tries=40}={}){const fp=fs.promises;for(let i=0;;i++){try{return await fp.rename(t,f);}catch(e){
   if(!SHARING.includes(e.code)||i>=tries){await fp.unlink(t).catch(()=>{/* gone: the rename's error is thrown next */});throw e;}await new Promise(r=>setTimeout(r,25));}}}
 export function atomicWrite(p,contents){const tmp=p+'.dash-'+randomUUID()+'.tmp';
   try{fs.writeFileSync(tmp,contents,{encoding:'utf8',flag:'wx'});renameRetry(tmp,p);}finally{try{fs.unlinkSync(tmp);}catch{/* renamed or removed already: the write's own error, if any, goes up */}}}
