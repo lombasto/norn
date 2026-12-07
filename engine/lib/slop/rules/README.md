@@ -433,6 +433,7 @@ one entry per line, ids sorted: `{ "overrides": { "<id>": <its overrides.json en
 - The writer is `overridePlan` (above "One writer, one record"): its plan carries the copy's new text (`copy`), made from the new patch,
   the P- files and a rule Install is about to write, and each writer (the switch, `norn slop rule`, Install, Undo) writes it after the
   patch, into project.json's `root` when it is a git checkout (no checkout: no copy). Commit it in a PR: it counts once it is on main.
+  A `norn slop rule` that changes nothing while the copy is behind the folder (the first copy) writes the copy alone, with no decision.
 - A check with no project folder (`norn slop check` with no `--project`, so the PR job's `--ci --diff <merge base>..HEAD`) runs the
   built-ins with the copy's patch and P- rules, read **at the merge base** (`runend.mjs` checkBranch): a branch cannot loosen its own
   gate. A check with a project folder runs the folder, as before.

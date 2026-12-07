@@ -82,6 +82,9 @@ function ruleCmd(f, project, state, { env, out, err }) {
   let s, d;
   try {
     s = overridePlan(project.project_dir, f.rule, change);
+    // S4: nothing changes, but the published copy is behind the folder (the first copy, a P- file Install wrote before S4): the copy only,
+    // no decision (the folder's entries are backed by theirs, or by Slop > Rules' Record as found - K29 reads those)
+    if (s.same && s.copy?.changed) { atomicWrite(s.copy.file, s.copy.after); out(`slop rule ${f.rule}: ${word(s.to)} already; wrote ${s.copy.file}, the folder as it is (commit it in a PR)`); return 0; }
     if (s.same) { err(`error: ${f.rule} is ${word(s.to)} already`); return 2; }
     d = record(state, { kind: 'decision', ev: 'create', by, data: { lane: 'slop-rules', question: `slop rule ${f.rule}`, choice: `${word(s.from)} -> ${word(s.to)}`, why: f.why.slice(0, 600), slop_rule: { id: f.rule, from: s.from, to: s.to, before: s.before, after: s.after } } });
   } catch (e) { err(`error: ${e.message}`); return 2; }
