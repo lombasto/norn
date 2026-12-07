@@ -88,10 +88,11 @@ const recsOf = out => out.toString('utf8').split('\x1e').slice(1).map(rec => {
   return { hash, short, date: new Date(date).toISOString(), author, subject, parents: parents ? parents.split(' ') : [], d: diffsOf(z < 0 ? [] : rec.slice(z + 1).replace(/^\n/, '').split('\0'))[0] };
 });
 /** the file's commits, newest first, following renames (Commit.path the file's name in that commit, repo-relative), and per commit the
- *  name it had before (from, for the commit's change). source-speed S1: not `git log --follow`, which runs rename detection on every
- *  commit of the walk (4.5 s on a 4,200-commit repo for a file of 3 commits, against 0.5 s for the plain path walk): a path walk, and
- *  only at the commit that added the path (its walk reached the start; not a root commit) one `git show` asks whether the add was a
- *  rename; one was: the walk goes on from that commit's parent under the old name (at most GITFILE.renames of them) */
+ *  name it had before (from, for the commit's change). source-speed S1: not `git log --follow`, which walks every side of every merge
+ *  (no history simplification: 4.5 s on a 4,200-commit repo of PR merges for a file of 3 commits, against 0.5 s for the plain path walk,
+ *  as `git log -- file` lists it): a path walk, and only at the commit that added the path (its walk reached the start; not a root
+ *  commit) one `git show` asks whether the add was a rename; one was: the walk goes on from that commit's parent under the name it had
+ *  there (at most GITFILE.renames of them) */
 async function commitsOf(repo, file) {
   const w = await where(repo), f = fwd(file);
   return kept(keyOf('log', path.resolve(repo), f, w.head), async () => {
