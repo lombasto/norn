@@ -55,6 +55,9 @@
 // the other): off 483.2 ms (sd 49.9), counted dc +28.2 (se 12.9), timed dt +51.8 (se 13.6), limit 24.2. count 4 time 4: 20.0, upper
 // 29.2 (over); count 8 time 4: 16.5, upper 23.9 -> counted one in 8 (USE), timed one in 4. A cell of the real mix at 4 and 4
 // (HEAT_BOTH=1, off 858.8): d +26.2 ms (limit 42.9), upper 87.9: that cell's se is never divided by N, so its upper cannot get inside.
+// After hook-cost S1's two caches (codeuse.mjs; NOTES-S1 of hook-cost, 7 December 2026; the gate's layout now two projects, the caches
+// warm): off 464.8 ms (sd 63.4), dc +22.3 (se 15.0), dt +44.3 (se 14.6), limit 23.2; count 4 time 4: 16.7, upper 26.9 (over); count 8
+// time 4: 13.9, upper 21.9 -> the rates stay. The parts the caches cut, in the engine: the rule 3.63 -> 1.18 ms, the sources 2.05 -> 0.66.
 // The short kinds sample at 1 ms: the tick at 10 ms was no cheaper (+260.3 ms, se 360.8, 20 runs). A first tick gate without reaping
 // the tick's detached children (`norn slop daily` on a new state) read +5.8 s (+73 %): they piled up under the next runs.
 // A supervisor's one profile grows with its run: about 96 samples a second at 10 ms (S1: 81,453 samples and a 1.35 MB text in 15
