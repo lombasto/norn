@@ -1,7 +1,7 @@
 // The controller's routes (PLAN-W9 3.4, stage D8): the Home view, a thread image (GET /api/file, sent through q.send with its type), the
-// chat with its event stream (answered here on res) and POSTs, the check-in tap and the flag the Inbox's replyNow shares. The chat and
-// check-in POSTs say `free` (outside the serial POST queue, as before); the close hook ends the chat streams and processes. server.mjs
-// loads it with every module of the folder. It imports neither server.mjs nor another route module.
+// chat (its tail, its POSTs; controller-window L2: its lines and live events ride the state stream through chatFeed), the check-in tap and the
+// flag the Inbox's replyNow shares. The chat and check-in POSTs say `free` (outside the serial POST queue, as before); the close hook ends
+// the chat processes. server.mjs loads it with every module of the folder. It imports neither server.mjs nor another route module.
 import fs from 'node:fs';
 import path from 'node:path';
 import { createChat, readThread, readThreadA, threadFlushed, threadState, chatCost, chatPick, chatCommands, NORN_COMMANDS, CONTEXT_DEFAULT } from '../../lib/chat.mjs';
@@ -21,7 +21,7 @@ const EFFORTS = ['low', 'medium', 'high', 'xhigh'];
 const free = fn => Object.assign(fn, { free: true });   // the core runs it outside the serial POST queue: a chat turn waits on no other write
 
 export default cx => {
-  const { o, fail, one, st, runsOf, rec, viewsA, policyOf, pauseOfP, hoOf, tail, iso, machine, platform, projectOf, cliEnv, STREAM_MAX } = cx;
+  const { o, fail, one, st, runsOf, rec, viewsA, policyOf, pauseOfP, hoOf, tail, iso, machine, platform, projectOf, cliEnv } = cx;
   let checkinStarting = false;   // a check-in tap or replyNow (inbox) started one: no second for 5 s (the tick.lock shows only once the tick runs)
   // ---------- the controller chat: one thread per project (engine/lib/chat.mjs); the process is started by the first message and
   // stopped when idle. Harness, model, effort, idle minutes, raw shell and the hand-off thresholds (policy.context.controller) are
@@ -32,7 +32,7 @@ export default cx => {
     if (b.chat_executor !== 'claude') throw fail(400, `chat_executor ${b.chat_executor} is not wired yet (only claude; H5) - set it back to claude`);
     return b;
   }
-  const chats = new Map(), chatStreams = new Set();
+  const chats = new Map();
   function chatConfig(p) {
     const b = chatModel(p), model = b.chat_model || b.checkin_model, effort = b.chat_effort || b.checkin_effort, cat = loadCatalogue();
     if (!isCoordinatorModel(cat, model) || !EFFORTS.includes(effort)) throw fail(400, 'Invalid chat model or effort in the machine budget');
@@ -52,9 +52,23 @@ export default cx => {
       chatConfig(p);   // a bad Settings value is a 400 before any chat exists
       const c = await createChat({ project: p, config: () => chatConfig(p), spawnFn: o.chatSpawnFn, env: cliEnv });
       chats.set(p.name, c);
+      for (const w of waiting.get(p.name) ?? []) w.on(c);
+      waiting.delete(p.name);
       return c;
     })().finally(() => making.delete(p.name)));
     return making.get(p.name);
+  }
+  // controller-window L2: the chat rides the page's ONE state stream (routes/stream.mjs: a source's feed), not a connection of its own (a
+  // browser holds ~6 per site). A tab gets the live channel - its join snapshot first, then the pieces - and every thread line, from its own
+  // subscriptions (each tab each line once). The stream makes no chat (createChat takes a lease): a tab that joins before the chat exists is
+  // attached when a GET or a send makes it. -> off
+  const waiting = new Map();   // project name -> the tabs' feeds waiting for its chat
+  function chatFeed(p, emit) {
+    const w = { off: null, gone: false, on: c => { if (w.gone) return;
+      const a = c.subscribeLive(live => emit('chat', { project: p.name, live })), b = c.subscribe((line, i) => emit('chat', { project: p.name, i, line }));
+      w.off = () => { a(); b(); }; } };
+    if (chats.has(p.name)) w.on(chats.get(p.name)); else (waiting.get(p.name) ?? waiting.set(p.name, new Set()).get(p.name)).add(w);
+    return () => { w.gone = true; w.off?.(); waiting.get(p.name)?.delete(w); };
   }
   // META-DASH-ASYNC R1: a GET's drain - the outbox is listed first; only events waiting there run the drain (S8a: on fs.promises too);
   // the thread is read into the request snapshot first (readThread is a lookup after this; S13: a chat made by this GET read it sync
@@ -158,28 +172,15 @@ export default cx => {
     return { type, data: await fs.promises.readFile(real) };
   }
 
-  // GET /api/chat?live=1: Server-Sent Events, one `line` event per thread line (id = its line number) from `from` / Last-Event-ID + 1,
-  // then each line as it is appended
-  // META-DASH-ASYNC R1: the thread is read on fs.promises, so the replay and the subscription are no longer one tick - it subscribes
-  // first (lines appended meanwhile wait), reads, replays, then sends the waiting lines past the replay (by line number: no repeat, no gap)
-  async function openChat(p, res, from) {
-    if (chatStreams.size >= STREAM_MAX) throw fail(429, `Too many chat streams open (max ${STREAM_MAX})`);
-    const c = await chatOf(p), early = [];
-    let send = (l, i) => early.push([l, i]);
-    const off = c.subscribe((l, i) => send(l, i));
-    chatStreams.add(res);
-    res.on('close', () => { off(); chatStreams.delete(res); });
-    let t;
-    try { await readThreadA(p.state); t = readThread(p.state, from); } catch (e) { off(); chatStreams.delete(res); throw e; }
-    res.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-cache', connection: 'keep-alive' });
-    const write = (l, i) => { try { res.write(`id: ${i}
-event: line
-data: ${JSON.stringify(l)}
-
-`); } catch { /* the page went away: its close handler unsubscribes, nothing more is written */ } };
-    t.items.forEach((l, k) => write(l, from + k));
-    for (const [l, i] of early) if (i >= t.count && i >= from) write(l, i);
-    send = write;
+  // controller-window L2: GET /api/chat/tail - the thread's last n lines (80: the page's first load) and their cursor (the first one's line
+  // number); before=<cursor> gives the n before it (scroll-up). What comes after rides the state stream's chat events.
+  async function chatTail(p, url) {
+    const num = (k, min, max) => { const v = url.searchParams.get(k); if (v === null) return null; const x = Number(v);
+      if (!Number.isInteger(x) || x < min || x > max) throw fail(400, `${k} must be a whole number from ${min} to ${max}`); return x; };
+    const n = num('n', 1, 500) ?? 80, before = num('before', 0, Number.MAX_SAFE_INTEGER);
+    await drainChatA(p);
+    const count = readThread(p.state).count, end = Math.min(before ?? count, count), from = Math.max(0, end - n);
+    return { project: p.name, cursor: from, count, lines: readThread(p.state, from).items.slice(0, end - from) };
   }
   // META-DASH-ASYNC R1: a chat POST answers once its thread lines are on disk (the thread's write queue, lib/chat.mjs)
   const chatPost = fn => free(q => fn(q, async v => { await threadFlushed(projectOf(q.data).state); return v; }));   // fn's sendT waits for them
@@ -192,12 +193,7 @@ data: ${JSON.stringify(l)}
         if (!ts) throw fail(400, 'ts is required: the time of the check-in row');
         return { project: p.name, ts, entries: checkinFull(await ledgerOf(p), ts) }; },
       'GET /api/file': async ({ url, send }) => { const r = await fileOf(one(url), url); send(200, r.data, r.type); },
-      'GET /api/chat': async ({ url, req, res }) => {
-        const p = one(url), last = req.headers['last-event-id'];
-        await drainChatA(p);
-        const from = Math.max(0, (last ? Number(last) + 1 : Number(url.searchParams.get('from'))) || 0);
-        await openChat(p, res, from);
-      },
+      'GET /api/chat/tail': ({ url }) => chatTail(one(url), url),
       'POST /api/chat/approve': chatPost(async ({ data, via }, sendT) => {   // C3: an approval card's button (Approve once / Deny), as the owner - no model in between
         if (typeof data.id !== 'string' || !['approve', 'deny'].includes(data.verdict)) throw fail(400, 'id and verdict (approve | deny) are required');
         const c = await chatOf(projectOf(data));
@@ -216,6 +212,12 @@ data: ${JSON.stringify(l)}
         const r = await cx.use('settings').saveSettings(p, { chat_model: st0.model, chat_effort: st0.effort }, cx.settingsState(p).version);
         return sendT({ ...r, status: c.pick({ model: null, effort: null }) });
       }),
+      // controller-window L2: the owner's Stop - the running turn ends (its turn line follows), the process stays; no turn running = 409
+      'POST /api/chat/interrupt': chatPost(async ({ data, via }, sendT) => {
+        const c = chats.get(projectOf(data).name);
+        if (!c?.interrupt({ via })) throw fail(409, 'No turn is running: nothing to stop.');
+        return sendT({ ok: true, status: c.status() });
+      }),
       'POST /api/chat/send': chatPost(async ({ data, via }, sendT) => {
         if (typeof data.text !== 'string' || !data.text.trim() || data.text.length > 8000) throw fail(400, 'text is required (maximum 8000 characters)');
         return sendT((await chatOf(projectOf(data))).send(data.text, { via }));
@@ -228,7 +230,7 @@ data: ${JSON.stringify(l)}
         try { return await platform.tick(p); } finally { const t = setTimeout(() => { checkinStarting = false; }, 5000); t.unref(); }
       }),
     },
-    close: () => { for (const r of chatStreams) r.end(); return Promise.all([...chats.values()].map(c => c.close())); },
-    share: { IMAGE, get checkinStarting() { return checkinStarting; }, set checkinStarting(v) { checkinStarting = v; } },   // Docs' image check; replyNow (inbox)
+    close: () => Promise.all([...chats.values()].map(c => c.close())),
+    share: { IMAGE, chatFeed, get checkinStarting() { return checkinStarting; }, set checkinStarting(v) { checkinStarting = v; } },   // Docs' image check; the state stream's chat feed; replyNow (inbox)
   };
 };
