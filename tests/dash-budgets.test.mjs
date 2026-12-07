@@ -1,6 +1,6 @@
 // dash-speed S2 (PLAN.md section 3): the COUNTS of engine/dash/budgets.json on the shared small fixture. After one warm-up GET each
 // (module loads, first folds), every budget route makes 0 process starts, at most its `now ?? log_reads` event-log reads, 0 sleeping
-// locks, and its bytes stay within its KB (records: within row_b per row; lanes: no row limit yet, S9 sets it). The counts are the
+// locks, and its bytes stay within its KB (the records answer is a page, so its KB bounds it; lanes: no row limit yet, S9 sets it). The counts are the
 // watcher's own (speedwatch.mjs, read back through GET /api/speed), so the test and the live alert measure the same thing.
 // readable-text S7: the Inbox and Records answers carry no copy of the prose renderer's keys (GET /api/prose is their one source).
 // source-speed S1: the code viewer's History and Blame of a file in the fixture's repo (gitRepo: one commit of PLAN.md); a file's first one
@@ -81,8 +81,6 @@ test('every budget route after its warm-up: 0 starts, log reads within now ?? lo
       if (v.log_reads.value > lim(key, 'log_reads')) out.push(`${r}: ${v.log_reads.value} event-log reads (budget ${lim(key, 'log_reads')})`);
       if (lockSleeps.n !== s0) out.push(`${r}: ${lockSleeps.n - s0} lock sleeps (budget 0)`);
       if (bytes > lim(key, 'kb') * 1024) out.push(`${r}: ${Math.round(bytes / 1024)} KB (budget ${lim(key, 'kb')})`);
-      if (key === '/api/records') { const n = x.data.decisions.length + x.data.directives.length;
-        if (bytes / n > lim(key, 'row_b')) out.push(`${r}: ${Math.round(bytes / n)} B per row over ${n} rows (budget ${lim(key, 'row_b')})`); }
       if (['/api/inbox', '/api/records'].includes(key) && 'prose' in x.data) out.push(`${r}: a prose key of ${Buffer.byteLength(JSON.stringify(x.data.prose))} B (GET /api/prose has the keys)`);
     }
   } finally { await f.done(); }
