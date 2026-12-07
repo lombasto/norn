@@ -23,7 +23,8 @@ jobs:
   # makes `slop` a required status (engine/lib/slop/rules/README.md). This workflow has no path filter on purpose: a required status
   # a filter skips stays pending and blocks the PR. --ci skips the rules flagged `machine` in their data (K14 reads the machine's
   # generated files; a runner has none). Waivers: the runner has no records, so the check honours slop-waivers.json at the merge base
-  # (engine/lib/slop/rules/README.md "Waivers on CI"). META_ROOT pins Norn's tool cache (<META_ROOT>/state/tools, tools.mjs): the check installs
+  # (engine/lib/slop/rules/README.md "Waivers on CI"). Rules: the runner has no project folder, so the check (no --project) runs the
+  # project's published copy, slop-rules.json, read at the same merge base the --diff names (README "Rules on the PR job"). META_ROOT pins Norn's tool cache (<META_ROOT>/state/tools, tools.mjs): the check installs
   # the locked tool set tools/lint (npm ci --ignore-scripts) once per lock, and actions/cache carries it to the next run. META_ROOT
   # is set on the step because a job's env has no `runner` context and GitHub rejects the whole file for it (the PR check did not
   # run from 11-20 to this fix).
@@ -65,6 +66,7 @@ jobs:
               if (!r.ok) { console.error(r.why); process.exit(1); }
               console.log(p + ": " + binOf(p) + (r.built ? " built" : " cached") + " in " + ((Date.now() - t0) / 1000).toFixed(1) + " s");
             }'
+      # no --project on purpose: the rules are the built-ins plus slop-rules.json at "$base" (runend.mjs checkBranch)
       - name: slop check of the PR's diff from its merge base
         env:
           META_ROOT: ${{ runner.temp }}/norn
