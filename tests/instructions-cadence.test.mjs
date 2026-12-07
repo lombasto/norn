@@ -14,14 +14,17 @@ import { syncBuiltinESMExports } from 'node:module';
 import { fixture } from './helpers/dash-fixture.mjs';
 
 const sleep = ms => new Promise(r => setTimeout(r, ms)), SCAN_MS = 300;
+// a held stand-in (workerData.held) starts its SCAN_MS only on the test's go: a timed 300 ms scan can end before a slow runner's next GET
 const STAND_IN = `const { parentPort, workerData } = require('node:worker_threads');
-setTimeout(() => parentPort.postMessage({ ok: true, at: new Date().toISOString(), hash: 'h' + Date.now(), paras: [], ages: [],
-  v: { project: workerData.project.name, rows: [], findings: [], hints: [], suggest: [], rules: { rules: [], advisories: [], counts: {} }, evidence: { files: {} } } }), ${SCAN_MS});`;
-/** the scan workers the server starts: { s: start ms, e: exit ms | null } each, and how many ran at once at most */
-function watch() {
+const scan = () => setTimeout(() => parentPort.postMessage({ ok: true, at: new Date().toISOString(), hash: 'h' + Date.now(), paras: [], ages: [],
+  v: { project: workerData.project.name, rows: [], findings: [], hints: [], suggest: [], rules: { rules: [], advisories: [], counts: {} }, evidence: { files: {} } } }), ${SCAN_MS});
+if (workerData.held) parentPort.once('message', scan); else scan();`;
+/** the scan workers the server starts: { s: start ms, e: exit ms | null, go } each, and how many ran at once at most; the first `hold` wait for their go() */
+function watch({ hold = 0 } = {}) {
   const Real = wt.Worker, log = [], w = { log, most: 0, alive: () => log.filter(x => x.e === null).length };
-  wt.Worker = class extends Real { constructor(f, o) { const scan = String(f).includes('guard-scan'), x = { s: Date.now(), e: null }; super(scan ? STAND_IN : f, scan ? { ...o, eval: true } : o); if (!scan) return;
-    log.push(x); w.most = Math.max(w.most, w.alive()); this.once('exit', () => { x.e = Date.now(); }); } };
+  wt.Worker = class extends Real { constructor(f, o) { const scan = String(f).includes('guard-scan'), held = scan && log.length < hold, x = { s: Date.now(), e: null };
+    super(scan ? STAND_IN : f, scan ? { ...o, eval: true, workerData: { ...o.workerData, held } } : o); if (!scan) return;
+    x.go = () => this.postMessage('go'); log.push(x); w.most = Math.max(w.most, w.alive()); this.once('exit', () => { x.e = Date.now(); }); } };
   syncBuiltinESMExports();
   w.done = () => { wt.Worker = Real; syncBuiltinESMExports(); };
   return w;
@@ -55,11 +58,12 @@ test('asked all the time: the second scan starts no sooner than 10 times the fir
 });
 
 test('two projects due: one scan worker at a time, and the second project is scanned once the first one\'s worker exited', { timeout: 180000 }, async () => {
-  const w = watch(), f = await fixture({ dash: { insTtlMs: -1, refreshMs: 20 } });
+  const w = watch({ hold: 1 }), f = await fixture({ dash: { insTtlMs: -1, refreshMs: 20 } });   // kestrel's worker runs until its go
   try {
     fs.writeFileSync(path.join(f.pa.root, 'CLAUDE.md'), '# Rules\n');
     const a = (await f.get('/api/instructions?project=kestrel')).data, b = (await f.get('/api/docs?project=other')).data;
     assert.equal(a.refreshing, true); assert.equal(b.refreshing, false, 'the other project waits while kestrel\'s scan runs');
+    w.log[0].go();
     await until(() => w.log.length === 2 && w.log.every(x => x.e !== null));
     assert.equal(w.most, 1, 'never two scan workers at once');
     assert.ok(w.log[1].s >= w.log[0].e, 'the second started after the first exited');
