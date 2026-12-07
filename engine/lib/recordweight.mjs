@@ -23,6 +23,9 @@ function tokens(cache, i) {
 // an active directive's tokens for dupPairs, kept beside its ids (no data: no words, as dupPairs reads it); keep() drops the records no longer in the fold
 const dupTokens = cache => i => { const c = tokens(cache, i); return (c.dup ??= tokensOf(i.data?.text)); };
 const keep = (cache, all) => { const live = new Set(all.map(i => i.id)); for (const id of cache.keys()) if (!live.has(id)) cache.delete(id); };
+// the DIR / DEC ids of the ledger's lines, once per lines array (the dash keeps the array per file version: records-speed S1); the regex
+// over every line of a 0.8 MB ledger was a third of each weighing
+const ledgerIds = new WeakMap(), idsOfLines = ls => ledgerIds.get(ls) ?? ledgerIds.set(ls, ls.flatMap(idsIn)).get(ls);
 
 /**
  * recordWeights(items, { ledger: [line], notes: [{ run, lane, path, text }], refusals: [{ run, rule, why, at, tool, target, watch? }], now, cache })
@@ -50,7 +53,7 @@ export function recordWeights(items, { ledger = [], notes = [], refusals = [], n
     if (i.superseded_by) hit(i.superseded_by, w => w.supersedes.push(i.id));
   }
   for (const n of notes) for (const id of idsIn(n.text)) hit(id, w => { w.cited.notes++; w.by.notes.add(n.path); if (n.run) w.by.runs.add(n.run); if (n.lane) w.by.lanes.add(n.lane); });
-  for (const l of ledger) for (const id of idsIn(l)) hit(id, w => { w.cited.ledger++; });
+  for (const id of idsOfLines(ledger)) hit(id, w => { w.cited.ledger++; });
   for (const r of refusals) for (const id of idsIn(r.why)) hit(id, w => { w.violations.push({ source: 'scope hook', run: r.run ?? null, rule: r.rule ?? null, why: r.why, at: r.at ?? null, ...(r.watch ? { watch: true } : {}) }); if (r.run) w.by.runs.add(r.run); });
   for (const p of dupPairs(items, dupTokens(cache))) { hit(p.older, w => w.conflicts.push({ id: p.newer, why: `possible duplicate: ${p.why}` })); hit(p.newer, w => w.conflicts.push({ id: p.older, why: `possible duplicate: ${p.why}` })); }
   for (const t of targets) for (const h of (t.history || []).filter(x => x.ev === 'overrule')) out[t.id].conflicts.push({ id: h.by ?? 'owner', why: `overruled${h.data?.why ? `: ${h.data.why}` : ''}` });
@@ -60,7 +63,8 @@ export function recordWeights(items, { ledger = [], notes = [], refusals = [], n
   }
   return out;
 }
-const ageOf = (iso, until) => { const t = Date.parse(iso ?? ''); return Number.isFinite(t) ? Math.max(0, Math.floor((until - t) / DAY)) : null; };
+/** whole days from an ISO time to until (ms); null for no time */
+export const ageOf = (iso, until) => { const t = Date.parse(iso ?? ''); return Number.isFinite(t) ? Math.max(0, Math.floor((until - t) / DAY)) : null; };
 // when the record left force: its last history event that set a state outside force (a supersede, revoke, overrule, done); null = still in force
 function endOf(i) {
   if (IN_FORCE.includes(i.state)) return null;

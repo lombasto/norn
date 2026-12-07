@@ -83,7 +83,7 @@ test('readable-text S6: a record\'s history, conflicts and violations carry chip
 test('readable-text S7: Records, the record drawer and the Ledger read the page\'s keys (ctx.prose), not a key of the answer', () => {
   const KEYS = { lanes: ['ci-fix'], homes: ['b'], repo: 'acme/norn' }, now = Date.parse('2026-01-03T00:00:00Z'), text = 'b/ci-fix landed PR #5 for ci-fix';
   const r = { id: 'DIR-4', kind: 'directive', state: 'active', by: 'owner', created: '2026-01-01T00:00:00Z', title: text, data: { text }, history: [] };   // a row (title) and the drawer's record (data) in one
-  const rec = { project: 'demo', directives: [r], decisions: [] }, led = { file: 'L.md', ledger: [`- meta 2026-01-02T03:04Z: ${text}; next: ci-fix again`], total: 1, count: 100, offset: 0, more: false };
+  const rec = { project: 'demo', directives: [r], decisions: [], size: 40, counts: { kind: { directive: 1, decision: 0 }, group: { force: 1, ended: 0 }, lane: {}, shown: { directive: 1, decision: 0 } } }, led = { file: 'L.md', ledger: [`- meta 2026-01-02T03:04Z: ${text}; next: ci-fix again`], total: 1, count: 100, offset: 0, more: false };
   const marks = h => [/data-rid="L:b\/ci-fix"/.test(h), /href="https:\/\/github\.com\/acme\/norn\/pull\/5"/.test(h), /data-rid="L:ci-fix"/.test(h)];
   for (const [name, h] of [['a Records row', renderTab('records', rec, { project: 'demo', now, prose: { demo: KEYS } })], ['the drawer', renderRecord(r, rec, { now, prose: { demo: KEYS } })],
     ['a Ledger line', renderTab('ledger', led, { project: 'demo', now, prose: { demo: KEYS } })]]) assert.deepEqual(marks(h), [true, true, true], `${name}: the other home's lane, the PR link and the lane, from ctx.prose`);

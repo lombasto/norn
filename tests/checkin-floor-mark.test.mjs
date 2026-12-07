@@ -39,7 +39,8 @@ test('a check-in decision carries made_under from its run start; below the floor
   assert.match(decMark(items[d1.id]), /below-floor[^>]*title="made under claude-haiku-5-5, effort medium">below floor</);
   assert.equal(decMark(items[d2.id]), '');
   assert.equal(decMark(items[d3.id]), '', 'a record without made_under (as every older one) is simply unmarked');
-  const html = renderTab('records', { project: 'p', decisions: [items[d1.id], items[d2.id]], directives: [] }, { project: 'p' });
+  const html = renderTab('records', { project: 'p', decisions: [items[d1.id], items[d2.id]], directives: [], size: 40,
+    counts: { kind: { directive: 0, decision: 2 }, group: { force: 2, ended: 0 }, lane: { gen: 2 }, shown: { directive: 0, decision: 2 } } }, { project: 'p' });   // the route's answer shape (records-speed S1)
   assert.equal(html.match(/>below floor</g)?.length, 1, 'Records marks the below-floor decision only');
   fs.rmSync(dir, { recursive: true, force: true });
 });
