@@ -61,7 +61,7 @@ test('GET /api/dwarves on a week of runs: no process start, no sync read and no 
     const d = JSON.parse(text);
     assert.equal(d.crew.length, 14, 'the fixture\'s two dwarves and the 12 hired');
     assert.equal(d.box.dwarves.length, 13, 'a box row per dwarf with an ended run');
-    assert.equal(d.box.configs.length, 4);
+    assert.equal(d.box.configs.length, 5, 'the 4 configs and the fixture\'s run with none');
     assert.ok(d.box.dwarves.some(g => g.stats.scope.shown), 'SCOPE+ is counted from the refusals');
     await (await fetch(f.url + U)).arrayBuffer();
     const n = dwarvesBuilds.n, c = census(); let st; try { st = (await fetch(f.url + U)).status; } finally { c.undo(); }
