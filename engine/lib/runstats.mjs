@@ -80,24 +80,37 @@ export const STATS = [
   { key: 'usd', label: '$+', val: r => r.usd, median: true },
 ];
 
+// dwarves-speed S1: what one stat shares across the groups of a table - its recorded rows, the cap, every recorded row bucketed by
+// its stratum prefixes - kept per prefix table; a group's stratum is a bucket less its own rows. Bucketed again per group it was 250 ms
+// of each Dwarves answer (12 dwarves x 7 stats on 1,100 runs)
+const shared = new WeakMap();
+function sharedOf(s, rows, pre) {
+  let m = shared.get(pre); if (!m) shared.set(pre, m = { keys: new Map([...pre].map(([r, ps]) => [r, ps.map((p, d) => `${d}#${p}`)])), stats: new Map() });
+  let c = m.stats.get(s); if (c?.rows === rows) return c;
+  const rec = rows.filter(r => s.val(r) !== null), cap = s.median ? p95(rec.map(s.val)) : Infinity, buckets = new Map();
+  for (const x of rec) for (const k of m.keys.get(x)) { const b = buckets.get(k); if (b) b.push(x); else buckets.set(k, [x]); }
+  m.stats.set(s, c = { rows, rec, v: r => Math.min(s.val(r), cap), buckets, keys: m.keys }); return c;
+}
+
 /**
  * One + stat of one group: rows = every row, own = the group's test. -> { O, E, a, index, range: [lo, hi], verdict: better | worse |
  * level | null, shown, too_few?: [have, need], runs, fallback (own runs whose stratum dropped a key), missing }
  */
 export function statIndex(s, rows, own, pre = prefixTable(rows)) {
-  const rec = rows.filter(r => s.val(r) !== null), mine = rec.filter(own), pool = rec.filter(r => !own(r)), exp = s.exp || (() => 1);
-  const cap = s.median ? p95(rec.map(s.val)) : Infinity, v = r => Math.min(s.val(r), cap);
-  const top = pre.get(rows[0])?.length - 1 || 0, byDepth = Array.from({ length: top + 1 }, (_, i) => top - i), buckets = new Map();
-  for (const x of pool) pre.get(x).forEach((p, d) => { const k = `${d}#${p}`; if (!buckets.has(k)) buckets.set(k, []); buckets.get(k).push(x); });
+  const { rec, v, buckets, keys } = sharedOf(s, rows, pre), mine = rec.filter(own), pool = rec.filter(r => !own(r)), exp = s.exp || (() => 1);
+  const top = pre.get(rows[0])?.length - 1 || 0, byDepth = Array.from({ length: top + 1 }, (_, i) => top - i), ownN = new Map(), cut = new Map();
+  for (const x of mine) for (const k of keys.get(x)) ownN.set(k, (ownN.get(k) || 0) + 1);
+  // a stratum of the pool: the bucket less the group's own rows, in the bucket's order (the sums add in the order they always did), once per key
+  const stOf = k => { let c = cut.get(k); if (!c) { const st = (buckets.get(k) || []).filter(x => !own(x)); cut.set(k, c = { n: st.length, se: sum(st, exp), sv: sum(st, v), med: s.median && st.length ? median(st.map(v)) : null }); } return c; };
   let O = 0, E = 0, fallback = 0;
   for (const r of mine) {
-    let st = [], depth = 0;
-    for (depth of byDepth) { st = buckets.get(`${depth}#${pre.get(r)[depth]}`) || []; if (st.length >= RS.min) break; }
+    let k = '', depth = 0;
+    for (depth of byDepth) { k = keys.get(r)[depth]; if ((buckets.get(k)?.length || 0) - (ownN.get(k) || 0) >= RS.min) break; }
     if (depth < top) fallback++;
     O += v(r);
-    if (!st.length) continue;
-    const se = sum(st, exp);
-    E += s.median ? median(st.map(v)) * exp(r) : se ? (sum(st, v) / se) * exp(r) : 0;
+    const st = stOf(k);
+    if (!st.n) continue;
+    E += s.median ? st.med * exp(r) : st.se ? (st.sv / st.se) * exp(r) : 0;
   }
   const a = pool.length ? RS.a * (s.median ? median(pool.map(v)) : sum(pool, v) / pool.length) : null;
   const idx = o => { if (a === null) return null; const [n, d] = s.good ? [o + a, E + a] : [E + a, o + a]; return d ? (100 * n) / d : n ? null : 100; };
