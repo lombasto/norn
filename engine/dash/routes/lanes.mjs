@@ -158,11 +158,13 @@ export default cx => {
   // lanes-size S1 (RM-b-82): GET /api/lanes was 488 KB for norn's 127 rows against its 200 KB row (649.8 KB archived): each row carried
   // its dwarf's look again on every run bead, its lane card (a second copy of its driver, line and facts: the Runs page's lane cell builds
   // its own), the lane record's data, st's facts beside said, and every driver source. The answer's row is what the closed row paints: a
-  // dwarf and a roadmap item by id, their names once per answer (dwarves, rm_titles), st as the page reads it. The open row's driver and
-  // output come with the lane's details (GET /api/lane); the rows the share hands the other routes keep their whole shape.
+  // dwarf and a roadmap item by id, their names once per answer (dwarves, rm_titles), st as the page reads it, a run bead without its
+  // empty keys (most beads have no link, helper, starter or kind word), no created / at (the answer comes sorted). The open row's driver
+  // and output come with the lane's details (GET /api/lane); the rows the share hands the other routes keep their whole shape.
   function answerOf(rows) {
     const dwarves = {}, rm_titles = {}, who = d => { if (!d) return null; dwarves[d.id] = { ...d, ...dwarves[d.id] }; return d.id; };   // another home's run has no look: the first with one keeps it
-    const lanes = rows.map(({ card, data, driver, output, dwarf, runs, st: s, ...l }) => ({ ...l, dwarf: who(dwarf), runs: runs.map(r => ({ ...r, dwarf: who(r.dwarf) })),
+    const bead = ({ dwarf, ...r }) => ({ ...Object.fromEntries(Object.entries(r).filter(([k, v]) => v !== null && !(k === 'helpers' && v === 0))), ...(dwarf ? { dwarf: who(dwarf) } : {}) });
+    const lanes = rows.map(({ card, data, created, at, driver, output, dwarf, runs, st: s, ...l }) => ({ ...l, dwarf: who(dwarf), runs: runs.map(bead),
       st: { state: s.state, group: s.group, reason: s.reason, who: s.who, run: s.run, stage: s.stage, acts: s.acts },
       rm: (driver?.sources ?? []).filter(x => x.kind === 'rm').map(x => { rm_titles[x.id] = x.title; return x.id; }) }));
     return { lanes, dwarves, rm_titles };
