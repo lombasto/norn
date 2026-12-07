@@ -116,6 +116,12 @@ function nativePlatform() {
   };
 }
 
+// the timing log's held rows (timing.pending) in one append to file; the ring keeps each row, /api/timing says the file missed it
+function appendTiming(timing, file) {
+  const rows = timing.pending.splice(0); if (!rows.length || !file) return timing.writes;
+  return (timing.writes = timing.writes.then(() => fs.promises.appendFile(file, rows.join('\n') + '\n')).catch(x => { timing.lost += rows.length; timing.error = String(x.message).slice(0, 200); }));
+}
+
 /**
  * o: { projects [loadProject objects], machine (loadMachine object), budgetFile (machine local/budget.json), platform?, quietFile?,
  *      projectsDir?, codexDir?, liveUsage?, metaRoot?, env?, registered? }
@@ -399,12 +405,8 @@ export function createDashboard(o) {
   // PR #646 CI (windows): a row is held in memory and appended on the dashboard's minute (o.speedEvalMs, the watcher's clock; 0 = at
   // close only) and at close, never on the request that noticed it: a stall of a loaded runner's own is read at the next request's
   // check, so a per-row append made the log file in the middle of a free POST /api/speed/paint (and one append per row under load)
-  const noteTiming = (k, e) => { const a = timing[k]; a.push(e); if (a.length > 100) a.shift(); const tf = timingFile(); if (tf) timing.pending.push([tf, JSON.stringify({ kind: k, ...e }) + '\n']); };
-  const flushTiming = () => { const rows = timing.pending.splice(0); if (!rows.length) return timing.writes;
-    const by = new Map(); for (const [tf, line] of rows) by.set(tf, (by.get(tf) ?? '') + line);
-    for (const [tf, text] of by) timing.writes = timing.writes.then(() => fs.promises.appendFile(tf, text))
-      .catch(x => { timing.lost += text.split('\n').length - 1; timing.error = String(x.message).slice(0, 200); });   // the ring keeps the entry; /api/timing says the file missed it
-    return timing.writes; };
+  const noteTiming = (k, e) => { const a = timing[k]; a.push(e); if (a.length > 100) a.shift(); if (timingFile()) timing.pending.push(JSON.stringify({ kind: k, ...e })); };
+  const flushTiming = () => appendTiming(timing, timingFile());
   const timingT = o.speedEvalMs === 0 ? null : setInterval(flushTiming, o.speedEvalMs ?? 60000); timingT?.unref();
   // dash-speed S2: the loop delay, the budgets and the breaches (speedwatch.mjs); its loop histogram replaces the 100 ms stall timer,
   // and a stall row still names the requests in flight (timing.recent). o.speedEvalMs 0 / o.speedClock / o.speedMemory: a test drives the
