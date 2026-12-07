@@ -363,6 +363,8 @@ export async function createChat(o) {
     return adapterFor(fam);
   };
   chatCapable(cfgOf());   // before the lease: an executor without chat leaves no lease file behind
+  // L4: the chat has had a message (warm() asks it on a stream's join, where no sync read may run): read here with the pick, then kept by append
+  let spoke = readThread(p.state).items.some(l => l.kind === 'owner');
   await takeLease(p);
   const subs = new Set(), lives = new Set();
   // L1: the live channel's now - the text block being written, thinking, the started tools not yet ended (a joining subscriber's snapshot)
@@ -378,6 +380,7 @@ export async function createChat(o) {
   function append(kind, data = {}) {
     if (count === null) count = readThread(p.state).count;
     const line = { ts: new Date().toISOString(), seg: seg?.n ?? null, kind, ...data };
+    if (kind === 'owner') spoke = true;
     const i = count++;
     enqueue(p.state, i, JSON.stringify(line)).catch(e => process.emitWarning(`chat thread write failed: ${e.message}`));
     for (const fn of subs) { try { fn(line, i); } catch { /* a subscriber's fault is its own */ } }
@@ -422,10 +425,12 @@ export async function createChat(o) {
     const cmd = adapter.chatCommand({ exe: cfg.exe, model: cfg.model, effort: cfg.effort, session_id: seg.session_id, resume, mcp: chatMcp(p),
       system: rolePack(p), cwd: chatDir(p.state), addDirs: p.root ? [p.root] : [], rawShell: cfg.rawShell, profile: profileOf(p.policy, 'chat') });
     // cmd.cwd is the chat folder: the lease made it (no sync mkdir on a chat send)
-    const child = spawnFn(cmd.exe, cmd.args, { cwd: cmd.cwd, env: { ...chatEnv(o.env ?? process.env), ...(cmd.env || {}) }, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+    // L4: outside any request snapshot - a warm start can come from a GET whose snapshot holds the Settings files primed; the process's
+    // events and the outbox timer would keep that old text, and a Settings roll would warm again with the old settings
+    const child = snap.exit(() => spawnFn(cmd.exe, cmd.args, { cwd: cmd.cwd, env: { ...chatEnv(o.env ?? process.env), ...(cmd.env || {}) }, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] }));
     const me = { child, adapter, cfg, resume, used: false, feed: Promise.resolve(), pending: 0, inited: false, why: null, idle: null, kill: null, settle: null, since: null, doing: null, buf: '', err: '', done: false, handoff: null };
     proc = me;
-    clearInterval(outbox); outbox = setInterval(tick, o.outboxMs ?? 500); outbox.unref?.();
+    clearInterval(outbox); outbox = snap.exit(() => setInterval(tick, o.outboxMs ?? 500)); outbox.unref?.();
     child.stdout.on('data', b => {
       clearTimeout(me.settle);   // any output (thinking and progress lines too): the CLI is still working on a message
       me.buf += b.toString('utf8');
@@ -575,7 +580,7 @@ export async function createChat(o) {
   function warm() {
     if (closing || rolling || outq.length || warmBroke) return;
     if (proc) { clearTimeout(proc.idle); return; }
-    if (!readThread(p.state).items.some(l => l.kind === 'owner')) return;
+    if (!spoke) return;
     let cfg;
     try { cfg = cfgOf(); chatCapable(cfg); } catch { return; }   // a bad Settings value: no warm start - the next send says why
     const resume = prepare(cfg);
