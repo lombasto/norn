@@ -2,8 +2,9 @@
 // dashboard's event loop's max own delay (a late tick the process spent its CPU on: speedwatch.mjs perf-decay D1) stays under 50 ms
 // through POST /api/requeue and POST /api/chat/send. A wall-clock ceiling, so it runs only nightly, alone on the runner (nightly.yml):
 // RUN-b-2108 saw a loaded ubuntu shard leave the thread unscheduled 137 ms with no blocking step behind it. The lock and no-sleep facts
-// are tests/dash-write-async.test.mjs, in the main suite; both run tests/heavy/dash-hold.mjs's scenario.
-// reads: engine/dash/routes/runs.mjs, engine/dash/routes/controller.mjs, engine/lib/records.mjs, engine/lib/chat.mjs
+// are tests/dash-write-async.test.mjs, in the main suite; both run tests/heavy/dash-hold.mjs's scenario. The header names no hub
+// (records.mjs: DEC-a-803 rule 4); dash-hold.mjs imports it, so the import graph picks this file on its change.
+// reads: engine/dash/routes/runs.mjs, engine/dash/routes/controller.mjs, engine/lib/chat.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import os from 'node:os';
