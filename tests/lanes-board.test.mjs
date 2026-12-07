@@ -131,9 +131,9 @@ test('lane-live-work R2: a DONE merge run keeps its own delivery current', () =>
 
 // ---------- the page over rows of GET /api/lanes' shape (lanes[]; lanes-size S1: st as the page reads it, no facts): st is built by hand ----------
 const NOW = Date.parse('2026-11-20T12:00:00Z');
-const ST = o => ({ state: 'idle', group: 'waiting', reason: 'Idle', who: 'you', stage: null, acts: [], ...o });
+const ST = o => ({ state: 'idle', group: 'waiting', reason: 'Idle', who: 'you', run: null, stage: null, acts: [], ...o });
 const ROW = (name, { run = null, ...st }, o = {}) => ({ name, id: `LANE-${name}`, state: 'active', created: '2026-11-19T10:00:00Z', project: 'p', run, run_state: null, runs: [], runs_total: 0, ask: null,
-  st: ST(st), line: `${st.reason ?? 'Idle'} - ${st.who ?? 'you'} moves it next`, said: [], ...o });
+  st: ST({ run, ...st }), line: `${st.reason ?? 'Idle'} - ${st.who ?? 'you'} moves it next`, said: [], ...o });
 const ALL = LANE_SHOW.map(g => g[0]), ctx = (o = {}) => ({ now: NOW, laneShow: ALL, laneOpen: new Set(), ...o });
 const rowHtml = (h, name) => { const i = h.lastIndexOf('<article', h.indexOf(`id="lane-${name}"`)); assert.ok(i >= 0, name); return h.slice(i, h.indexOf('</article>', i)); };
 const actsOf = r => [...r.split('<div class="rowacts">')[1].split('</div>')[0].matchAll(/<(?:button|a)([^>]*)>([^<]*)</g)].map(m => [m[2], /class="[^"]*primary/.test(m[1])]);

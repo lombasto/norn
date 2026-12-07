@@ -20,7 +20,7 @@ const ALL = LANE_SHOW.map(g => g[0]);
 // facts - said has them), line its sentence and who moves it next; a dwarf by its id (the answer's dwarves say who)
 // said = st.facts as the row prints them ({ key, tone, words, track }): the fact lines, the work cells and the PR track are read from it
 const lane = (name, group, { st = {}, ...extra } = {}) => ({ name, id: `L:${name}`, project: 'k', state: 'active', run: `RUN-${name.length}`, run_state: 'exited', line: 'Finished: S1 landed - Norn archives it by itself', said: [], ...extra,
-  st: { state: 'finished', group, reason: 'Finished: S1 landed', who: 'Norn', stage: null, acts: [], ...st } });
+  st: { state: 'finished', group, reason: 'Finished: S1 landed', who: 'Norn', run: extra.run === undefined ? `RUN-${name.length}` : extra.run, stage: null, acts: [], ...st } });
 // a delivery fact with its place on the PR track (lanestate.mjs whereOf: { step, pr, url, install })
 const dlvFact = (step, pr, tone, words, install = false) => ({ key: 'delivery', tone, words, track: { step, pr, url: pr == null ? null : `https://example.invalid/pr/${pr}`, install } });
 const ROWS = [lane('ask', 'needs', { ask: 'Q-7', st: { state: 'waits-you' } }), lane('go', 'running', { run_state: 'running', line: 'Running claude for 5 min / budget 60 - Norn watches it', started: new Date(Date.now() - 3e5).toISOString(), budget_min: 60, st: { state: 'running' } }),

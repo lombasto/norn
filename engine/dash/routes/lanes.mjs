@@ -163,7 +163,7 @@ export default cx => {
   function answerOf(rows) {
     const dwarves = {}, rm_titles = {}, who = d => { if (!d) return null; dwarves[d.id] = { ...d, ...dwarves[d.id] }; return d.id; };   // another home's run has no look: the first with one keeps it
     const lanes = rows.map(({ card, data, driver, output, dwarf, runs, st: s, ...l }) => ({ ...l, dwarf: who(dwarf), runs: runs.map(r => ({ ...r, dwarf: who(r.dwarf) })),
-      st: { state: s.state, group: s.group, reason: s.reason, who: s.who, stage: s.stage, acts: s.acts },
+      st: { state: s.state, group: s.group, reason: s.reason, who: s.who, run: s.run, stage: s.stage, acts: s.acts },
       rm: (driver?.sources ?? []).filter(x => x.kind === 'rm').map(x => { rm_titles[x.id] = x.title; return x.id; }) }));
     return { lanes, dwarves, rm_titles };
   }

@@ -28,13 +28,17 @@ test('the Lanes rows: an RM source, a DIR source and none (the finding); the bri
   const f = await fixture();
   try {
     const { rm, dir } = drivers(f);
-    const { data } = await f.get('/api/lanes?project=kestrel'), by = n => data.lanes.find(l => l.name === n);
+    // lanes-size S1: the row names its roadmap items (rm); the driver comes with the lane's details (GET /api/lane), drawn in its open row
+    const { data } = await f.get('/api/lanes?project=kestrel'), det = {};
+    for (const n of ['gen', 'render', 'seabed']) det[n] = (await f.get(`/api/lane?project=kestrel&lane=${n}`)).data;
+    const by = n => det[n];
+    assert.deepEqual(data.lanes.find(l => l.name === 'gen').rm, [rm]); assert.equal(data.rm_titles[rm], 'Relief maps for every survey');
     assert.equal(by('gen').driver.objective, 'Relief maps for every survey');
     assert.deepEqual(by('gen').driver.sources.map(s => s.kind + ':' + s.id), [`rm:${rm}`, 'brief:task-gen-S1-brief.md']);
     assert.deepEqual(by('render').driver.sources.map(s => s.kind + ':' + s.id), [`dir:${dir}`]);
     assert.equal(by('render').driver.objective, 'Render the seabed in colour');
     assert.deepEqual(by('seabed').driver, { objective: null, sources: [], finding: 'no recorded driver' });
-    const html = renderTab('lanes', data, { project: 'kestrel', now: Date.now() }), row = n => html.match(new RegExp(`id="lane-${n}"[^]*?</article>`))[0];
+    const row = n => renderTab('lanes', data, { project: 'kestrel', now: Date.now(), laneOpen: new Set([`kestrel:${n}`]), laneDetail: `kestrel:${n}`, laneDet: det[n] }).match(new RegExp(`id="lane-${n}"[^]*?</article>`))[0];
     assert.match(row('gen'), /<details class="lane-why"><summary title="Relief maps for every survey">Relief maps for every survey<\/summary>/);
     assert.match(row('gen'), new RegExp(`<a class="lane-src" data-rid="${rm}" href="\\?project=kestrel&amp;tab=roadmap#rm-${rm}"`));
     assert.match(row('gen'), /data-go="docs" data-goins="brief:task-gen-S1-brief.md"[^>]*>brief</);
@@ -57,17 +61,19 @@ test('the Lanes rows: a type chip naming its signal and the output in words; the
   const f = await fixture();
   try {
     drivers(f); sketch(f);
-    const { data } = await f.get('/api/lanes?project=kestrel'), by = n => data.lanes.find(l => l.name === n);
+    const { data } = await f.get('/api/lanes?project=kestrel'), by = n => data.lanes.find(l => l.name === n), det = async n => (await f.get(`/api/lane?project=kestrel&lane=${n}`)).data;   // lanes-size S1: the output comes with the lane's details
+    const sketchDet = await det('sketch'), genDet = await det('gen');
     assert.deepEqual(by('sketch').lane_type, { type: 'design', signal: `${by('sketch').run}: agent planner` });
-    assert.equal(by('sketch').output.kind, 'documents');
-    assert.match(by('sketch').output.text, /^documents → (.+\/)?notes\/sketch\/ \(not in git; backed up only if the ledger is on\)$/);
+    assert.equal(sketchDet.output.kind, 'documents');
+    assert.match(sketchDet.output.text, /^documents → (.+\/)?notes\/sketch\/ \(not in git; backed up only if the ledger is on\)$/);
     assert.equal(by('gen').lane_type.type, 'build');
     // where the output goes, never whether it is merged (that is the lane's state, its delivery fact): no "· no PR yet" after it
-    assert.match(by('gen').output.text, /^code → PR to [^·]+$/);
+    assert.match(genDet.output.text, /^code → PR to [^·]+$/);
     assert.equal(by('seabed').lane_type.type, null, 'a run with no stage, brief, item or commit: no type');
-    // a code lane with a PR (the deliverables cache's row: its link), rendered
-    const lanes = data.lanes.map(l => l.name !== 'gen' ? l : { ...l, output: { kind: 'code', text: 'code → PR to example/kestrel', href: 'https://github.com/example/kestrel/pull/18' } });
-    const ALL = LANE_SHOW.map(g => g[0]), html = renderTab('lanes', { lanes }, { project: 'kestrel', now: Date.now(), laneShow: ALL }), row = n => html.match(new RegExp(`id="lane-${n}"[^]*?</article>`))?.[0];
+    // a code lane with a PR (the deliverables cache's row: its link), rendered; a row's story is drawn open with its details loaded
+    const lanes = data.lanes, gd = { ...genDet, output: { kind: 'code', text: 'code → PR to example/kestrel', href: 'https://github.com/example/kestrel/pull/18' } }, dets = { gen: gd, sketch: sketchDet };
+    const ALL = LANE_SHOW.map(g => g[0]), html = renderTab('lanes', { lanes }, { project: 'kestrel', now: Date.now(), laneShow: ALL });
+    const row = n => renderTab('lanes', { lanes }, { project: 'kestrel', now: Date.now(), laneShow: ALL, laneOpen: new Set([`kestrel:${n}`]), laneDetail: `kestrel:${n}`, laneDet: dets[n] ?? null }).match(new RegExp(`id="lane-${n}"[^]*?</article>`))?.[0];
     // the type is a quiet word by the name (its signal the title); "no type" shows once, as a filter count (SPEC 4.2 item 4)
     assert.match(row('gen'), /<span class="ltype small mute" title="type from RUN-\d+: stage S1">build<\/span>/);
     // ui-pass S4: where the output goes is the story's Landed line - the PR track of the state's delivery fact when it has one (the PR said
@@ -111,11 +117,12 @@ test('the browser at 390 px: Lanes (objective + links, type + output, the type f
     record(f.pa.state, { kind: 'directive', ev: 'create', by: 'owner', data: { text: 'a very long objective that keeps going and going so that the row would be far wider than a phone if it did not truncate on the page', scope: ['seabed'], via: 'cli' } });
     await pg.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
     await pg.go(`${f.url}/?project=kestrel&tab=lanes`);
-    assert.ok(await pg.until(`document.body.dataset.ready === 'lanes' && !!document.querySelector('#lane-seabed .lane-why summary')`, 90000), 'the open row holds the objective');
+    assert.ok(await pg.until(`document.body.dataset.ready === 'lanes' && !!document.querySelector('#lane-seabed .lopen')`, 90000), 'Lanes shows seabed');
     assert.equal(await pg.ev('document.documentElement.scrollWidth'), 390, 'no sideways scroll on Lanes at 390 px');
-    assert.equal(await pg.ev(`document.querySelector('#lx-seabed').hidden`), true, 'the objective waits in the closed row (A-08: rows stay short)');
+    assert.equal(await pg.ev(`document.querySelector('#lx-seabed').hidden`), true, 'the row starts closed (A-08: rows stay short)');
     await pg.ev(`document.querySelector('#lane-seabed .lopen').click()`);
-    assert.ok(await pg.until(`document.querySelector('#lx-seabed')?.hidden === false && document.querySelector('#lane-seabed .lopen').getAttribute('aria-expanded') === 'true'`, 30000), 'the chevron opens it');
+    // lanes-size S1: the objective comes with the lane's details (GET /api/lane), which the open row loads
+    assert.ok(await pg.until(`document.querySelector('#lx-seabed')?.hidden === false && document.querySelector('#lane-seabed .lopen').getAttribute('aria-expanded') === 'true' && !!document.querySelector('#lane-seabed .lane-why summary')`, 30000), 'the chevron opens it, the objective in it');
     assert.equal(await pg.ev('document.documentElement.scrollWidth'), 390, 'no sideways scroll with the row open');
     await pg.ev(`document.querySelector('#lane-seabed .lane-why summary').click()`);
     assert.equal(await pg.ev(`document.querySelector('#lane-seabed .lane-why').open`), true, 'a tap opens it in full');
