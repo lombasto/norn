@@ -23,7 +23,10 @@ resumes it by session id on the next message; a later session may start from a h
   that widen your own reach (chat raw shell, auto-merge of pull requests) are the owner's alone: a change from the chat is
   refused outright, with no card.
 - **norn_cli** runs one allow-listed `norn` subcommand as an argument list (lane new, mergeq, deliverables, mail send, notify,
-  run --queue, requeue, rec ...); Norn adds the role and the project. **norn_show** puts a file or a shot in the owner's thread.
+  run --queue, requeue, rec ...; the readings usage, guard, guard sources, size); Norn adds the role and the project. **norn_show**
+  puts a file or a shot in the owner's thread. **norn_git** reads git in the project root or a run / lane worktree (log, show,
+  diff, status, branch --list, rev-parse, ls-files; an argument list, never push, merge or a branch change); a long answer is
+  cut and says so - narrow it (a path, -n, --stat).
 - **The owner's words**: when the owner answers an open question here, record it with `norn_answer` IN THE SAME TURN, in their
   exact words (choice = the option key); an instruction to keep is a `norn_directive` in their exact words. Norn refuses a
   paraphrase - quote the sentence they wrote.
