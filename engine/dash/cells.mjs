@@ -115,7 +115,8 @@ export function laneCard(c, label) {
 }
 // MERGE-FIRST (4): "done, not merged: N (oldest Xh)" - the finished work not on its way to main yet (Lanes, Plan); over
 // policy.merge.backlog_max it warns: the check-in lands work before it starts new lanes
-export const backlogLine = b => (!b ? '' : `<p class="small backlog">${b.pending ? '<span class="mute">done, not merged: counting ...</span>'
+// backlog-error S2: a project's failed deliverables read leaves its count unknown - its words, never the number (a calm 0 hid a full queue)
+export const backlogLine = b => (!b ? '' : `<p class="small backlog">${b.error ? `${chip('bad', 'done, not merged: could not be read')} <span class="mute">${esc(b.error)}</span>` : b.pending ?'<span class="mute">done, not merged: counting ...</span>'
   : `${chip(b.over ? 'warn' : b.n ? 'idle' : 'ok', b.text)}${b.over ? ` <span class="mute">over ${int(b.max)}: new lanes wait while finished work lands</span>` : ''}`}</p>`);
 export const guardOn = (g, pick) => (g?.rows || []).filter(pick);
 export function guardChip(rows, go = null) {
