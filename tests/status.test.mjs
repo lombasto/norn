@@ -7,7 +7,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { spendSince, jsonSpendSince } from '../engine/lib/usage.mjs';
-import { buildStatus, ciMainLine, weeklyEstimate, weeklyCalib, perPctFrom } from '../engine/lib/status.mjs';
+import { buildStatus, ciMainLine, weeklyEstimate, weeklyCalib, perPctFrom, weekReset, modelReadings, readingWindow } from '../engine/lib/status.mjs';
 import { renderCheckin, tick } from '../engine/lib/tick.mjs';
 import { ADAPTERS, adapterFor } from '../engine/lib/sched/index.mjs';
 import { record, loadState } from '../engine/lib/records.mjs';
@@ -396,6 +396,32 @@ test("usage guard: a live reading newer than STATUS.md is the week's reading; ol
     assert.equal(q(spec(), w2 + 2 * 60000), null, 'the live file read: 20 %');
     assert.equal(q(spec(), w2 + 32 * 60000), 'weekly 97.0 % >= guard 95 %', 'the live file 30 min old: STATUS');
   } finally { if (was === undefined) delete process.env.META_ROOT; else process.env.META_ROOT = was; }
+});
+
+// model-limits S3b: a fresh live reading's resets_at_utc is the week boundary (the budget's reset is the owner's guess of it); stale, none,
+// or a reading without one: the budget's reset. Budget week R+7d..R+14d; Claude Code's reset R+16d, so its week starts R+9d.
+test('usage week (S3b): resets_at_utc of a fresh live reading is the week start and the next reset, STATUS says so; else the budget reset', () => {
+  const now = R + 10 * 24 * H, L = R + 16 * 24 * H, iso = ms => new Date(ms).toISOString();
+  const fx = weekFixture([[now - H, 10e6, 'claude-fable-5-2']]);
+  const B = { ...wkBudget(R + 8 * 24 * H), model_calib: { fable: { pct: 50, time_utc: iso(R + 8 * 24 * H) } } };
+  const live = { seven_day_pct: 40, resets_at_utc: iso(L), at_utc: iso(now - 10 * 60000) };
+  const o = l => ({ state: fx.state, project: 'demo', budget: B, projectsDir: fx.projectsDir, usageJson: {}, now: new Date(now), live: l });
+  const e = weeklyEstimate(o(live), new Date(now));
+  assert.deepEqual([e.weekStartMs, e.next, e.resetSrc], [R + 9 * 24 * H, iso(L), 'live']);
+  for (const l of [null, { ...live, resets_at_utc: null }]) {
+    const b = weeklyEstimate(o(l), new Date(now));
+    assert.deepEqual([b.weekStartMs, b.next, b.resetSrc], [R + 7 * 24 * H, iso(R + 14 * 24 * H), 'budget'], JSON.stringify(l));
+  }
+  assert.deepEqual([weekReset(B, live), weekReset(B, null)], [{ iso: iso(L), src: 'live' }, { iso: parseReset(B.reset), src: 'budget' }]);
+  // the Fable calibration (R+8d) lies in the budget's week but before Claude Code's: a new week there, base 0
+  assert.deepEqual([modelReadings(o(live), new Date(now)).models[0].inWeek, modelReadings(o(null), new Date(now)).models[0].inWeek], [false, true]);
+  assert.equal(modelReadings(o(live), new Date(now)).next, iso(L));
+  assert.equal(readingWindow(o(live), B, now).weekStartMs, R + 9 * 24 * H, 'norn calib derives over Claude Code\'s week');
+  assert.equal(readingWindow(o(null), B, now).weekStartMs, R + 7 * 24 * H);
+  const s = buildStatus(o(live)), Lmin = iso(L).slice(0, 16) + 'Z';
+  assert.match(grab(s.text, /^- estimated weekly now .*$/m)[0], new RegExp(`; reset ${Lmin} \\(Claude Code's\\)$`));
+  assert.equal(s.reading.next, iso(L), 'the account reading (the holds\' "clears at the weekly reset") carries the real reset');
+  assert.match(grab(buildStatus(o(null)).text, /^- estimated weekly now .*$/m)[0], new RegExp(`; reset ${iso(R + 14 * 24 * H).slice(0, 16)}Z$`));
 });
 
 // META-GTP-FED-2 piece 2: node runs' Claude usage counts in the home guard. The home fill imports node runs into <state>/fed-cache.json
