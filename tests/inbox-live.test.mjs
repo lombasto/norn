@@ -2,6 +2,8 @@
 // Inbox question's box (Shift+Enter = a new line), and every send shows at once that it was taken - the button reads "sending", the
 // words stand in the question's thread marked as being sent, a second Enter sends nothing - or says beside the box why it was not.
 // The Controller tab's box does the same. The page's fetch is wrapped: a post is counted, held open or refused on the test's word.
+// dash-speed S14: the words leave the box for the thread at once; refused, they stay there marked failed with the reason and a Retry,
+// and go back to the box.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fixture } from './helpers/dash-fixture.mjs';
@@ -29,7 +31,7 @@ async function enter(pg, shift = false) {
 const posts = (pg, path) => pg.ev(`JSON.stringify(window.__posts.filter(x => x.path === ${JSON.stringify(path)}))`).then(JSON.parse);
 const BOX = '#ans-Q-1', SEND = `[data-act=answer-text][data-id='Q-1']`, q = s => `document.querySelector(${JSON.stringify(s)})`;
 
-test('the browser: Enter sends an Inbox answer once (Shift+Enter = a line); a send shows at once it was taken; a refusal keeps the words and says why beside the box; Choose on a selected card reads "sending"', { skip: skipWhy, timeout: 240000 }, async () => {
+test('the browser: Enter sends an Inbox answer once (Shift+Enter = a line); a send shows at once it was taken; a refusal stays in the thread marked failed with why, the words back in the box; Choose on a selected card reads "sending"', { skip: skipWhy, timeout: 240000 }, async () => {
   const f = await fixture(); let pg;
   try {
     pg = await openPage();
@@ -45,7 +47,7 @@ test('the browser: Enter sends an Inbox answer once (Shift+Enter = a line); a se
     await pg.ev(typeInto(BOX, 'take the cheap model')); await enter(pg);
     await pg.until(`window.__posts.length === 1`);
     assert.deepEqual(await posts(pg, '/api/answer'), [{ path: '/api/answer', project: 'kestrel', id: 'Q-1', text: 'take the cheap model' }]);
-    assert.equal(await pg.ev(`${q(BOX)}.value`), 'take the cheap model', 'Enter added no line');
+    assert.equal(await pg.ev(`${q(BOX)}.value`), '', 'Enter added no line: the words left the box for the thread');
     assert.deepEqual(JSON.parse(await pg.ev(`(b => JSON.stringify([b.disabled, b.textContent]))(${q(SEND)})`)), [true, 'sending ...'], 'the button reads sending and is disabled');
     assert.match(await pg.ev(`${q('#qt-Q-1 .qsending')}?.textContent ?? ''`), /sending[\s\S]*take the cheap model/, 'the words stand in the thread, marked as being sent');
     await enter(pg); await pg.ev(`${q(SEND)}.click(); true`);
@@ -57,11 +59,11 @@ test('the browser: Enter sends an Inbox answer once (Shift+Enter = a line); a se
     // the server took it: the mark goes, the box empties, the message is in the thread, Send is back
     await pg.ev('window.__release()');
     assert.ok(await pg.until(`${q(BOX)}?.value === '' && !${q('.qsending')} && /take the cheap model/.test(${q('#qt-Q-1')}?.textContent ?? '') && ${q(SEND)}.textContent === 'Send' && !${q(SEND)}.disabled`, 30000), 'taken: no mark, an empty box, the message in the thread');
-    // refused: the words stay in the box and the reason stands beside it
+    // refused: the row stays in the thread, marked failed with the reason and a Retry; the words are back in the box
     await pg.ev(`window.__mode['/api/answer'] = 'refuse'; true`);
     await pg.ev(typeInto(BOX, 'second words')); await enter(pg);
-    assert.match(await pg.until(`${q('#q-Q-1 .qanswer .qfail')}?.textContent`), /Not sent: the home is away/, 'the reason beside the box');
-    assert.equal(await pg.ev(`${q(BOX)}.value`), 'second words', 'a refused send keeps the text');
+    assert.match(await pg.until(`${q('#qt-Q-1 .qfailed')}?.textContent`), /not sent: the home is away[\s\S]*second words[\s\S]*Retry/, 'the failed row, its reason and a Retry');
+    assert.equal(await pg.ev(`${q(BOX)}.value`), 'second words', 'a refused send\'s words are back in the box');
     assert.equal(await pg.ev(`!${q('.qsending')} && !${q(SEND)}.disabled && ${q(SEND)}.textContent`), 'Send', 'no mark left, Send works again');
     assert.equal((await posts(pg, '/api/answer')).length, 2);
     // Choose on the selected card (S3): "sending" and disabled until the repaint
@@ -69,13 +71,13 @@ test('the browser: Enter sends an Inbox answer once (Shift+Enter = a line); a se
     await pg.ev(`window.__mode['/api/answer'] = 'hold'; ${q('#q-Q-1 .opt[data-key=b]')}.click(); ${q(OPT)}.click(); true`);
     assert.deepEqual(JSON.parse(await pg.ev(`(b => JSON.stringify([b.disabled, b.textContent]))(${q(OPT)})`)), [true, 'sending ...']);
     assert.equal((await posts(pg, '/api/answer')).at(-1).choice, 'b');
-    assert.equal(await pg.ev(`!!${q('#q-Q-1 .qfail')}`), false, 'a new send clears the old reason');
+    assert.equal(await pg.ev(`!!${q('#q-Q-1 .qfail, #q-Q-1 .qfailed')}`), false, 'a new send clears the old refusal');
     await pg.ev('window.__release()');
     assert.ok(await pg.until(`!${q('#q-Q-1')}`, 30000), 'the repaint: the question is answered');
   } finally { await pg?.close(); await f.done(); }
 });
 
-test('the browser: the Controller box shows the sent words in the thread at once, sends once, and says a failure beside the box', { skip: skipWhy, timeout: 240000 }, async () => {
+test('the browser: the Controller box shows the sent words in the thread at once, sends once; a refusal stays there marked failed, its Retry sends it again', { skip: skipWhy, timeout: 240000 }, async () => {
   const f = await fixture(); let pg;
   try {
     pg = await openPage();
@@ -83,19 +85,20 @@ test('the browser: the Controller box shows the sent words in the thread at once
     await pg.until(`!!${q('#chat-text')}`); await pg.ev(HOOK);
     await pg.ev(`window.__mode['/api/chat/send'] = 'refuse'; true`);
     await pg.ev(typeInto('#chat-text', 'are you there')); await enter(pg);
-    assert.match(await pg.until(`${q('.composer #chat-fail')}?.textContent`), /Not sent: the home is away/, 'the reason beside the box');
-    assert.equal(await pg.ev(`${q('#chat-text')}.value`), 'are you there', 'a refused send keeps the text');
+    assert.match(await pg.until(`${q('#thread .ev-failed')}?.textContent`), /not sent: the home is away[\s\S]*are you there[\s\S]*Retry/, 'the failed row, its reason and a Retry');
+    assert.equal(await pg.ev(`${q('#chat-text')}.value`), 'are you there', 'a refused send\'s words are back in the box');
     assert.equal(await pg.ev(`!!${q('#thread .ev-sending')}`), false);
-    // a fake 200 held open: the words are in the thread at once, a second Enter sends nothing
+    // a fake 200 held open, sent by the Retry: the words are in the thread at once (and out of the box again), a second Enter sends nothing
     await pg.ev(`window.__mode['/api/chat/send'] = 'fake'; const f1 = window.fetch; window.fetch = (u, o) => String(u).startsWith('/api/chat/send') ? new Promise(r => window.__held.push(() => r(f1(u, o)))) : f1(u, o); true`);
-    await enter(pg);
+    await pg.ev(`${q('#thread .ev-failed [data-act=chat-retry]')}.click(); true`);
     assert.match(await pg.until(`${q('#thread .ev-sending')}?.textContent`), /sending[\s\S]*are you there/, 'the sent words show in the thread, marked as being sent');
-    assert.equal(await pg.ev(`!!${q('#chat-fail')}`), false, 'a new send clears the old reason');
+    assert.equal(await pg.ev(`!!${q('#thread .ev-failed')}`), false, 'the retry takes the failed row\'s place');
+    assert.equal(await pg.ev(`${q('#chat-text')}.value`), '', 'the words left the box again');
     assert.equal(await pg.ev(`${q('[data-act=chat-send]')}.disabled`), true);
     await enter(pg);
     await pg.ev('window.__release()');
     assert.ok(await pg.until(`${q('#chat-text')}.value === '' && !${q('#thread .ev-sending')} && !${q('[data-act=chat-send]')}.disabled`, 30000), 'taken: the box empties, the mark goes');
-    assert.equal((await posts(pg, '/api/chat/send')).length, 2, 'one refused, one taken: the Enter in flight sent nothing');
+    assert.equal((await posts(pg, '/api/chat/send')).length, 2, 'one refused, its retry taken: the Enter in flight sent nothing');
     // S3: the state line after a taken send, frame by frame. The test hands /api/home its status and a record makes the page fetch
     // one; every text the line took is kept, so an "idle" between the send and the turn would show
     const ST = '#chat-state', frame = async (st, want) => { await pg.ev(`window.__status = ${JSON.stringify(st)}; true`);
@@ -453,15 +456,16 @@ test('the browser: after a dashboard restart the open page says it is older and 
     assert.ok(await pg.until(`!window.__old && document.body.dataset.ready === 'inbox' && ${q(BOX)}?.value === 'second thought'`, 30000), 'the box is empty: the page reloaded by itself, the draft is back');
     assert.equal(await pg.ev(`${q('#newer')}.hidden`), true, 'the new page is as new as its server');
     assert.match(await pg.ev('location.search'), /project=kestrel&tab=inbox/, 'the same project and page');
-    // the renewal fails (the token route is down) and the server refuses the old token: the words stay, the reason and a reload button stand beside the box
+    // the renewal fails (the token route is down) and the server refuses the old token: the words stay in the thread marked failed with the reason
+    // and a reload button, and are back in the box
     await pg.ev(`(() => { const f0 = window.fetch; window.__old = true; window.fetch = (u, o) => { const p = String(u).split('?')[0];
       if (p === '/api/token') return Promise.reject(new TypeError('Failed to fetch'));
       if (o?.method === 'POST' && p === '/api/answer') return Promise.resolve(new Response(JSON.stringify({ error: 'Missing dashboard token. Reload the page.', stale_token: true }), { status: 403, headers: { 'content-type': 'application/json' } }));
       return f0(u, o); }; return true; })()`);
     await pg.ev(`${q(SEND)}.click(); true`);
-    assert.match(await pg.until(`${q('#q-Q-1 .qanswer .qfail')}?.textContent`), /Not sent: this page is older than the running dashboard[\s\S]*Reload \(your text is kept\)/);
-    assert.equal(await pg.ev(`${q(BOX)}.value`), 'second thought', 'a refused send keeps the text');
-    await pg.ev(`${q('#q-Q-1 .qfail [data-act=reload-keep]')}.click(); true`);
+    assert.match(await pg.until(`${q('#qt-Q-1 .qfailed')}?.textContent`), /not sent: this page is older than the running dashboard[\s\S]*Reload \(your text is kept\)/);
+    assert.equal(await pg.ev(`${q(BOX)}.value`), 'second thought', 'a refused send\'s words are back in the box');
+    await pg.ev(`${q('#qt-Q-1 .qfailed [data-act=reload-keep]')}.click(); true`);
     assert.ok(await pg.until(`!window.__old && document.body.dataset.ready === 'inbox' && ${q(BOX)}?.value === 'second thought'`, 30000), 'its reload keeps the draft');
     assert.deepEqual(await said(), ['take the cheap model'], 'the refused words were not sent');
   } finally { await pg?.close(); await f.done(); }

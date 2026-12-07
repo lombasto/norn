@@ -5,17 +5,20 @@
 // "Yes, rule it", "Got it" - on the Inbox, the Controller's side column and the Tests page) show at once that the tap was taken: the pressed
 // button reads "sending" and every answer button of that question is disabled until the repaint, typed words stand in the question's
 // thread marked as being sent, a second tap or Enter in flight sends nothing. A refusal keeps the words and says why beside the control.
+// dash-speed S14: the typed words leave the box for the thread at once (pending); refused, that row stays marked failed with the reason
+// and a Retry, and the words go back to the box. A reply the state stream brings lands in its question's thread at once (recLand).
 // readable-text S2: also the prose renderer's acts for every page's text (open a file, a doc, an alarm's run; copy a path; more / less).
-import { inboxView, sendingMsg, failNote } from './inbox.mjs';
+import { inboxView, sendingMsg, failNote, liveMsg } from './inbox.mjs';
 // inbox-live S3 (owner: "it should just be click to select the card itself (highlighting the card) and then the choose button is for
 // choosing your selected card"): an option card is a radio of its question's group. A click, Space or an arrow key selects it; the
 // question's one Choose button answers with the selected card and is disabled before. The selection is kept here, so a repaint keeps it.
-import { replyParts, chatParts, chatState, chatStateClass } from '../home.mjs';
+import { replyParts, chatParts, chatState, chatStateClass, createOutbox } from '../home.mjs';
+import { play } from '../norn/motion.mjs';
 import { pathOpen, alarmOpen } from '../prose.mjs';
 
-// question id -> the send in flight { act, choice, text } / the last refused one { act, choice, msg }: kept here, so a stream repaint
-// (it rebuilds #main) shows them again (index.html paintMain calls answerPaint)
-const out = new Map(), fails = new Map();
+// question id -> the send in flight or the last refused one { act, choice, project, body, text, typed, draft, state, msg } (home.mjs
+// createOutbox): kept here, so a stream repaint (it rebuilds #main) shows them again (index.html paintMain calls answerPaint)
+const out = createOutbox();
 const ANS = '[data-act="answer"],[data-act="answer-text"],[data-act="answer-from"],[data-act="rule"],[data-act="got-it"]';
 const btns = id => [...document.querySelectorAll(ANS)].filter(b => b.dataset.id === id);
 const pressed = (id, x) => btns(id).filter(b => b.dataset.act === x.act && (b.dataset.choice ?? '') === (x.choice ?? ''));
@@ -34,7 +37,7 @@ function pickPaint() {
     if (on) { b.dataset.choice = on.dataset.key; b.dataset.text = on.dataset.text; } else { delete b.dataset.choice; delete b.dataset.text; }
   }
 }
-function pick(card) { const id = card.dataset.id; if (out.has(id)) return; picked.set(id, card.dataset.key); pickPaint(); }   // an answer on its way: its card stays
+function pick(card) { const id = card.dataset.id; if (out.pending(id)) return; picked.set(id, card.dataset.key); pickPaint(); }   // an answer on its way: its card stays
 /** the key an arrow key or Space selects from `cur` in the group's keys (arrows wrap); null = not a key of the group */
 export function pickStep(keys, cur, key) {
   const d = key === 'ArrowRight' || key === 'ArrowDown' ? 1 : key === 'ArrowLeft' || key === 'ArrowUp' ? -1 : key === ' ' ? 0 : null; if (d === null) return null;
@@ -54,31 +57,57 @@ export function pickFocus(k) {
   if (!k) return; const art = document.getElementById('q-' + k.id);
   (k.key === null ? art?.querySelector(CHOOSE) : [...(art?.querySelectorAll(RADIO) ?? [])].find(c => c.dataset.key === k.key))?.focus({ preventScroll: true });
 }
-export function answerPaint() {
-  for (const el of document.querySelectorAll('#main .qsending, #main .qfail')) el.remove();
+// a question's thread; one nobody wrote in yet has none: a mark or a landed message opens one
+function threadOf(card, id) {
+  let ol = card.querySelector('.qthread');
+  if (!ol) { ol = document.createElement('ol'); ol.className = 'qthread'; ol.id = 'qt-' + id; card.querySelector('.qmaybe, .qanswer')?.before(ol); }
+  return ol;
+}
+// fade: a mark new to the page fades in (S14); index.html paintMain passes false - its own scan of the page before and after covers them
+const MARKS = '#main .qsending, #main .qfailed';
+export function answerPaint(fade = true) {
+  const had = new Set([...document.querySelectorAll(MARKS)].map(e => e.id));
+  for (const el of document.querySelectorAll('#main .qsending, #main .qfailed, #main .qfail')) el.remove();
   for (const b of document.querySelectorAll('#main [data-sending]')) { b.innerHTML = b.dataset.sending; delete b.dataset.sending; b.disabled = false; }
   pickPaint();   // before the sends: the Choose button of an answer on its way has its key again, then reads "sending"
-  for (const [id, x] of out) {
-    for (const b of btns(id)) { b.dataset.sending = b.innerHTML; b.disabled = true; }   // its own markup, put back as it was
-    for (const b of pressed(id, x)) b.textContent = 'sending ...';
-    const card = x.text ? document.getElementById('q-' + id) : null; if (!card) continue;
-    let ol = card.querySelector('.qthread');   // a question nobody wrote in yet has no thread: the mark opens one
-    if (!ol) { ol = document.createElement('ol'); ol.className = 'qthread'; ol.id = 'qt-' + id; card.querySelector('.qmaybe, .qanswer')?.before(ol); }
-    ol.insertAdjacentHTML('beforeend', sendingMsg(id, x.text));
+  for (const [id, x] of out.entries()) {
+    const failed = x.state === 'failed';
+    if (!failed) { for (const b of btns(id)) { b.dataset.sending = b.innerHTML; b.disabled = true; } for (const b of pressed(id, x)) b.textContent = 'sending ...'; }   // its own markup, put back as it was
+    const card = document.getElementById('q-' + id);
+    if (x.text && card) threadOf(card, id).insertAdjacentHTML('beforeend', sendingMsg(id, x.text, failed ? x : null));   // a choice stands as its "(b) text"
+    else if (failed) pressed(id, x)[0]?.parentElement.insertAdjacentHTML('beforeend', failNote(x.msg, x.stale, { id, project: x.project }));
+    const box = failed && document.getElementById('ans-' + id);
+    if (box) { const t = out.back(id); if (t !== null && !box.value.trim()) { box.value = t; box.dispatchEvent(new Event('input', { bubbles: true })); } }   // the words back in the box, once (the draft keeps them)
   }
-  for (const [id, x] of fails) pressed(id, x)[0]?.parentElement.insertAdjacentHTML('beforeend', failNote(x.msg, x.stale));
+  if (fade) play([...document.querySelectorAll(MARKS)].filter(e => !had.has(e.id)), 'enter');
 }
-// one POST /api/answer; text = the typed words (the box keeps them until the server took them)
-async function send(b, c, body, { text, draft = true } = {}) {
-  const d = b.dataset, id = d.id, x = { act: d.act, choice: d.choice }; if (out.has(id)) return;
-  out.set(id, { ...x, text }); fails.delete(id); answerPaint();
-  try { await c.post('/api/answer', { project: d.project || c.S.project, id, ...body }); }
-  catch (e) { out.delete(id); fails.set(id, { ...x, msg: e.message, stale: !!e.stale }); answerPaint(); c.err(e.message); return; }   // stale: home.mjs createPost
-  // the owner may have typed on while the post was out: only the sent words leave the box
-  const box = document.getElementById('ans-' + id), same = !text || !box || box.value.trim() === text;
-  if (text && box && same) box.value = '';
-  if (draft && same) c.draftDrop(null, '#ans-' + id);
-  out.delete(id); if (x.act === 'answer') picked.delete(id); c.err(''); await c.render(); answerPaint();   // the old page keeps its mark until the repaint; a failed refetch clears it here
+// one POST /api/answer for the outbox entry of question id; a refusal leaves it failed (its Retry sends it again)
+async function go(c, id, x) {
+  if (!out.send(id, x)) return;
+  if (x.typed) { const box = document.getElementById('ans-' + id); if (box && box.value.trim() === x.text) box.value = ''; c.draftDrop(null, '#ans-' + id); }   // the words move from the box to the thread
+  answerPaint(); c.step('pending:answer');
+  try { await c.post('/api/answer', { project: x.project, id, ...x.body }); }
+  catch (e) { out.fail(id, e.message, { stale: e.stale }); answerPaint(); c.err(e.message); return; }   // stale: home.mjs createPost
+  if (x.draft && !x.typed) c.draftDrop(null, '#ans-' + id);   // a picked answer closes the question: its box's draft goes too
+  out.ok(id); if (x.act === 'answer') picked.delete(id); c.err(''); await c.render(); answerPaint();   // the old page keeps its mark until the repaint; a failed refetch clears it here
+}
+// text: the typed words (typed) or a picked card's "(b) text" - either stands in the thread from the tap on
+const send = (b, c, body, { text, typed = false, draft = true } = {}) => { const d = b.dataset;
+  go(c, d.id, { act: d.act, choice: d.choice, project: d.project || c.S.project, body, text, typed, draft }); };
+/** S14: the records a state-stream rec event carried -> each question reply or owner message for a question on the page lands in its
+ *  thread at once (inbox.mjs liveMsg); a reply ends the "waiting" line under it. The stream's poke still reads the Inbox after, which
+ *  draws the same row (same id): nothing moves. -> the rows landed */
+export function recLand(records, c) {
+  let n = 0;
+  for (const r of records || []) {
+    const card = r?.kind === 'question' && document.getElementById('q-' + r.id), html = card && !document.getElementById(`qm-${r.id}-${r.seq}`) && liveMsg(r, { project: c.S.project, prose: proseKeys(c) });
+    if (!html) continue;
+    const ol = threadOf(card, r.id), wait = ol.querySelector('.qlive, .qsending, .qfailed');
+    if (wait) wait.insertAdjacentHTML('beforebegin', html); else ol.insertAdjacentHTML('beforeend', html);
+    if (r.ev === 'reply') ol.querySelector('.qlive')?.remove();
+    play([document.getElementById(`qm-${r.id}-${r.seq}`)], 'enter'); n++;
+  }
+  return n;
 }
 // inbox-live S2: the page's one clock. Each second it re-words the lines of a reply on its way (an Inbox question's phase line, the
 // Controller thread's line and its header twin) from the data the last paint left on them - it reads nothing from the server; the
@@ -186,10 +215,12 @@ export const acts = {
   'inbox-mail-read': (b, c) => mailRead(c),
   'inbox-mail-more': (b, c) => { const v = inboxView.mail; mailRead(c, { limit: Math.min(v.max, v.limit * 2) }); },
   'open-mail': (b, c) => mailGo(c, b.dataset.mail, b.dataset.project),
-  answer: (b, c) => { if (b.dataset.choice) send(b, c, { choice: b.dataset.choice, text: b.dataset.text }); },   // the Inbox's Choose carries a choice only once a card is selected
+  answer: (b, c) => { if (b.dataset.choice) send(b, c, { choice: b.dataset.choice, text: b.dataset.text }, { text: b.dataset.text }); },   // the Inbox's Choose carries a choice only once a card is selected
   'answer-from': (b, c) => send(b, c, { from: b.dataset.from }),
   // INBOX-REPLIES: a bare key picks; other words = a message in the Q's thread; a sent answer drops its draft
-  'answer-text': (b, c) => { const text = document.getElementById('ans-' + b.dataset.id)?.value.trim(); if (text) send(b, c, { text }, { text }); },
+  'answer-text': (b, c) => { const text = document.getElementById('ans-' + b.dataset.id)?.value.trim(); if (text) send(b, c, { text }, { text, typed: true }); },
+  // S14: a refused send's Retry: the same body again (its words leave the box again if they went back there)
+  'answer-retry': (b, c) => { const x = out.get(b.dataset.id); if (x?.state === 'failed') go(c, b.dataset.id, x); },
   rule: (b, c) => send(b, c, { ruling: Number(b.dataset.ruling) }, { draft: false }),   // INBOX-REPLIES: one tap confirms the ruling the controller proposed
   // inbox-thread S7: "Got it" on a closed thread (the Inbox, Home) = the owner read its closing reply (his seen on it); a stale tap is a 409
   'got-it': (b, c) => send(b, c, { seen: Number(b.dataset.seen) }, { draft: false }),

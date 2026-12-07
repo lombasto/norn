@@ -83,7 +83,7 @@ import { runsViewOf, runsViewQs } from '/pages/runs.mjs';
 import { acts as laneActs, laneEsc, placeOf, placeQs, placeEl, laneAt, planHz } from '/pages/lanes-acts.mjs';
 import { acts as runActs, runsClose } from '/pages/runs-acts.mjs';
 import { acts as contextActs } from '/pages/context-acts.mjs';
-import { acts as inboxActs, answerPaint, liveTick, pickClick, pickKey, pickKeep, pickFocus, sentState, proseFit, proseLinks, proseKeys, mailGo } from '/pages/inbox-acts.mjs';
+import { acts as inboxActs, answerPaint, recLand, liveTick, pickClick, pickKey, pickKeep, pickFocus, sentState, proseFit, proseLinks, proseKeys, mailGo } from '/pages/inbox-acts.mjs';
 import { acts as ledgerActs } from '/pages/ledger-acts.mjs';
 import { acts as spendActs } from '/pages/spend-acts.mjs';
 import { acts as slopActs } from '/pages/slop-acts.mjs';
@@ -106,10 +106,10 @@ const laneShowQs = v => { const k = String(v ?? '').split(',').filter(x => LANE_
 const laneTypeQs = v => v || null;
 import { initLook, setLook, setTheme, setQuiet, look, ground, assetImg, assetUrl, motion } from '/norn/look.mjs';
 import { badgeCount, badgeLabel, bestAction, orcLine, mayAppear, logAppearance, stillOnly, createStage, avoidRects } from '/norn/orc.mjs';
-import { createScheduler } from '/norn/motion.mjs';
+import { createScheduler, play, rowKeys, enterNew } from '/norn/motion.mjs';
 import { routeTab, renderBar, renderMore, renderStatus, renderCog, renderVersion, renderReach, renderReachPop, checkinStatus, keysOf, refetchFor } from '/shell.mjs';
 import { workersBox, listOpts, listKey } from '/widgets.mjs';
-import { renderThread, checkinBody, pickProject, threadOnly, slashMenu, HOME_FILTERS, sendKey, sendingRow, createPost, createGet, samePaint, mayKeep, guardDue, reloadHold, newerLine, reloadBtn } from '/home.mjs';
+import { renderThread, checkinBody, pickProject, threadOnly, slashMenu, HOME_FILTERS, sendKey, sendingRow, createOutbox, pendingDirRow, lineEvent, threadRow, createPost, createGet, samePaint, mayKeep, guardDue, reloadHold, newerLine } from '/home.mjs';
 // META-CI-WORKCLASS R2 (DEC-332): body.dataset.step = the last boot / render() step reached (a test timeout names where ready stalled)
 const step = n => { document.body.dataset.step = n; };
 step('imports');
@@ -329,6 +329,7 @@ async function render(force = false, why = []) {
       if (S.setDirty) { err('Settings changed elsewhere: Discard to reload (saving these edits would be refused, 409).'); return; }
     }
     step('render:paint ' + S.tab); S.last = d; S.lastTab = S.tab; if (S.tab === 'roadmap') S.rmData = d; paintMain(d); S.shown = shown;   // S.shown after the paint: a paint that threw is never "the same" as the next
+    if (t0 !== null && S.tab !== 'settings') play([$('#main')], 'swap');   // S14: a tab switch fades the new page in (after its paint: no old data shown first)
     if ((S.tab === 'context' || S.tab === 'slop' || S.tab === 'docs' || S.tab === 'tests' || S.tab === 'runs') && d.parts_loading) partsFetch(S.tab, d);   // META-UX-BUILD S1-S3: the lists / the sub-view's part / the open file load by themselves after the list paints
     if (S.tab === 'docs' && S.docScroll && $('#main [data-focus]')) { S.docScroll = false; $('#main [data-focus]').scrollIntoView({ block: 'center' }); }   // META-TEND P3: a rule's home / a finding opens its line
     // ui-pass S3: a new place (a link, a reload, a jump) - a lane's group shown and its row open (one repaint), then scrolled to; a found
@@ -379,6 +380,7 @@ function draftsRestore(keep) {
 // the Runs page re-paints from its last data on a chip or a lane keystroke; a new window refetches (the server cuts the tree)
 function runsRepaint() { history.replaceState(null, '', tabUrl()); if (S.tab === 'runs' && S.last && S.lastTab === 'runs') paintMain(S.last); else render(); }
 function lanesRepaint() { if (S.tab === 'lanes' && S.last && S.lastTab === 'lanes') { paintMain(S.last); applyFilters(); } else render(); }
+let paintedOn = null;   // S14: the project and page the last paintMain drew
 function paintMain(d) {
   const a = document.activeElement, keep = draftsKeep(), pk = pickKeep(), fxSel =['[data-rmf="q"]', '[data-runs-lane]'].find(k => a?.matches?.(k)), fx = fxSel ? [a.selectionStart, a.selectionEnd] : null;
   const home = S.tab === 'controller' ? homeKeep() : null;
@@ -392,12 +394,13 @@ function paintMain(d) {
   // CI388: a repaint that draws the same page keeps the code map's frame - a rebuilt #main reloads it (the owner's open panel lost, a
   // request from it dropped), and a stream's derived event repaints Code with nothing new for the map
   if (S.tab === 'docs') S.docPop = Number($('#main details.dmark[open]')?.dataset.pop) || null;   // doc-findings-view S3: an open marker popover is drawn open again (the DOM, not 'toggle': a repaint can beat it)
-  const host = S.tab === 'settings' ? $('#setview-body') : $('#main'), html = renderTab(S.tab, d, { find: S.tab === 'docs' ? S.docFind : null, docShow: S.docShow, pop: S.docPop, theme: S.theme, run: S.run, strip: S.ov ?? null, project: S.project, setCat: S.setCat, setLevel: S.setLevel, syncOut: S.syncOut, sanitize, prose: proseKeys(C), look: look(), art: assetImg, rm: S.rm, adoptAsk: S.adoptAsk, edits: S.adoptEdits, homeFilter: S.homeFilter, homeOpen: S.homeOpen, homeFull: S.homeFull.get(S.project), pickOpen: S.pickOpen, laneShow: S.laneShow, laneOpen: S.laneOpen, laneType: S.laneType, runsView: S.runsView, testsRt: S.testsRt, archiving: S.archiving, laneRefused: S.laneRefused, laneUndo: S.laneUndo, laneDetail: S.laneDetail, laneDet: S.laneDet, laneFile: S.laneFile, br: S.br, brUndo: S.brUndo });
+  const host = S.tab === 'settings' ? $('#setview-body') : $('#main'), had = paintedOn === `${S.project}|${S.tab}` ? rowKeys(host) : null; paintedOn = `${S.project}|${S.tab}`;   // S14: rows new since the last paint of this page fade in (another page: the swap)
+  const html = renderTab(S.tab, d, { find: S.tab === 'docs' ? S.docFind : null, docShow: S.docShow, pop: S.docPop, theme: S.theme, run: S.run, strip: S.ov ?? null, project: S.project, setCat: S.setCat, setLevel: S.setLevel, syncOut: S.syncOut, sanitize, prose: proseKeys(C), look: look(), art: assetImg, rm: S.rm, adoptAsk: S.adoptAsk, edits: S.adoptEdits, homeFilter: S.homeFilter, homeOpen: S.homeOpen, homeFull: S.homeFull.get(S.project), pickOpen: S.pickOpen, laneShow: S.laneShow, laneOpen: S.laneOpen, laneType: S.laneType, runsView: S.runsView, testsRt: S.testsRt, archiving: S.archiving, laneRefused: S.laneRefused, laneUndo: S.laneUndo, laneDetail: S.laneDetail, laneDet: S.laneDet, laneFile: S.laneFile, br: S.br, brUndo: S.brUndo });
   if (!(html === S.painted && host.querySelector('#code-map-frame, #docs-split'))) host.innerHTML = html;   // ... and an unchanged Docs file is not drawn again (S3: its lit lines, its open popover stay)
   S.painted = html;
   if (S.tab === 'docs') { document.documentElement.style.setProperty('--hdr-h', ($('header')?.offsetHeight || 0) + 'px'); if (S.docHover) lightFind(host, S.docHover.id, S.docHover.lit); }   // the pinned bar sticks under the header; a hover outlives a repaint that drew the file anew
   if (S.tab === 'settings') $('#setview-title').innerHTML = setHead(d);   // settings-models S1: the heading names the project
-  draftsRestore(keep); answerPaint(); pickFocus(pk);   // inbox-live S1: an answer in flight (or refused) shows on the new page too; S3: so does the selected option card, with the focus it had
+  draftsRestore(keep); answerPaint(false); dirPaint(false); pickFocus(pk);   // inbox-live S1: an answer in flight (or refused) shows on the new page too; S3: so does the selected option card, with the focus it had
   proseLinks(C);   // readable-text S2: a path or GRD chip no key opened is asked about once a session; an answer makes it open its file / doc / run
   mountFeed(); for (const [k, run, top] of rs) { const el = $(k); if (el && (el.dataset.run ?? '') === run) el.scrollTop = top; } if (rrow) document.getElementById(rrow)?.focus({ preventScroll: true });   // the run document's live feed: its slot, else it stops
   if (home) homeRestore(home);
@@ -416,6 +419,7 @@ function paintMain(d) {
   if (S.tab === 'roadmap') document.documentElement.style.setProperty('--rm-top', ($('header')?.offsetHeight || 0) + 'px');   // S2b: the board's heads stick under the header
   if (S.tab === 'slop' && S.findScroll && $('#main .grow.hit')) { S.findScroll = false; $('#main .grow.hit').scrollIntoView({ block: 'center' }); }   // &finding=: its row, once its part has painted
   if (S.tab === 'roadmap' && S.rmJump && S.rm.item) { S.rmJump = false; document.getElementById('rm-' + (S.rm.proj ? S.rm.proj + '.' : '') + S.rm.item)?.scrollIntoView({ block: 'center' }); }
+  enterNew(host, had);
 }
 // ---- META-CONTROLLER C2: the Home thread. The composer text / focus / caret and the thread's scroll (pinned to the newest when it
 // was at the bottom) survive every re-paint; new thread lines arrive on /api/chat?live=1 (SSE, from now on) and poke one re-render ----
@@ -438,11 +442,11 @@ function homeRestore(k) {
 // META-HOME-POLISH R1: chat lines alone fetch /api/home and repaint #thread (+ the state word and the needs count), never the page
 async function paintThread() {
   try {
-    const d = await get(`/api/home?project=${encodeURIComponent(S.project)}`), k = homeKeep();
+    const d = await get(`/api/home?project=${encodeURIComponent(S.project)}`), k = homeKeep(), had = rowKeys($('#thread'));   // S14: a line new to the thread fades in
     S.last = d; S.lastTab = 'controller';
     $('#thread').innerHTML = renderThread(d.events || [], { project: d.project ?? S.project, filter: S.homeFilter, open: S.homeOpen, full: S.homeFull.get(S.project), dwarves: d.dwarves, status: d.status });
     const nb = $('[data-act="home-filter"][data-filter="needs"] b'); if (nb) nb.textContent = d.needs_you ?? 0;
-    homeRestore(k); err('');
+    homeRestore(k); enterNew($('#thread'), had); err('');
   } catch (e) { err('Refresh failed: ' + e.message); }
 }
 // the state line's clock moves with the chat stream (each event re-renders it), never by a timer (META-VISUAL-B)
@@ -452,7 +456,22 @@ function chatLive(project) {
   if (chatEs) chatEs.close(); chatEs = null; chatFor = project;
   if (!project) return;
   chatEs = new EventSource(`/api/chat?project=${encodeURIComponent(project)}&live=1&from=1000000000`);
-  chatEs.addEventListener('line', () => sched.poke('chat'));
+  chatEs.addEventListener('line', m => { if (!chatLand(m)) sched.poke('chat'); });
+}
+// dash-speed S14: a thread line the page can draw alone (the owner's words, the controller's text, Norn's answer: home.mjs lineEvent)
+// goes into the thread as it lands - no read of /api/home first; any other line (a tool run, a card, the turn's end) reads the thread
+// again (paintThread). The thread pinned to its newest stays pinned. -> false: not landed (the caller pokes the read)
+function chatLand(m) {
+  let l; try { l = JSON.parse(m.data); } catch { return false; }
+  const e = lineEvent(l, Number(m.lastEventId)), ol = $('#thread ol.thread'); if (!e || !ol || !Number.isFinite(Number(m.lastEventId))) return false;
+  if (ol.querySelector(`li[data-key="${e.key}"]`)) return true;   // a read already drew it
+  const k = homeKeep(); ol.querySelector('.thread-empty:not([hidden])')?.remove();
+  const at = ol.querySelector('#chat-live-row, .ev-sending, .ev-failed'), html = threadRow(e, { project: S.project, filter: S.homeFilter, now: Date.now() });
+  if (at) at.insertAdjacentHTML('beforebegin', html); else ol.insertAdjacentHTML('beforeend', html);
+  if (e.kind === 'you' && chatOut.get('chat')?.text === e.text) { chatOut.landed('chat'); chatPaint(); }   // the owner's own line: it takes the mark's place
+  play([ol.querySelector(`li[data-key="${e.key}"]`)], 'enter');
+  const sc = homeScroller(); if (sc && k.bottom) sc.scrollTop = sc.scrollHeight;
+  return true;
 }
 // META-CHAT-CONTROLS R1: the "/" menu under the box (Norn's commands, then the session's own), the picker's two buttons
 function slashShow() {
@@ -479,8 +498,9 @@ async function ckLoad(ts) {
   if (S.project === p) for (const b of document.querySelectorAll(`#thread details.ck[data-ck="${CSS.escape(ts)}"] .ck-full`)) b.innerHTML = checkinBody(m.get(ts), { project: p, prose: proseKeys(C), sanitize });
 }
 // inbox-live S1: a message on its way stands in the thread at once (marked "sending") until the thread's own line replaces it; a second
-// Enter in flight sends nothing; a send the server refused keeps its words and says why over the box (both survive a repaint: chatPaint)
-const chatOut = { text: null, fail: '', stale: false };
+// Enter in flight sends nothing. dash-speed S14: the words leave the box for that row; a send the server refused stays in the thread
+// marked failed, with the reason and a Retry, and its words go back to the box (home.mjs createOutbox; both survive a repaint: chatPaint)
+const chatOut = createOutbox();
 // S3: the state line after every paint of the Controller page or its thread (homeRestore). A taken send (chatSent) stays said
 // until the status shows its turn: a repaint in between wrote the status's "idle" over it (pages/inbox-acts.mjs sentState has the rule)
 let chatSent = null;
@@ -489,21 +509,25 @@ function chatStatePaint(status) {
   const s = sentState(status, chatSent); chatSent = s.sent; el.textContent = s.text; el.className = s.cls;
 }
 function chatPaint() {
-  for (const el of document.querySelectorAll('#thread .ev-sending, #chat-fail')) el.remove();
-  if (chatOut.text !== null) $('#thread ol.thread')?.insertAdjacentHTML('beforeend', sendingRow(chatOut.text));
-  if (chatOut.fail && $('.composer')) { const n = document.createElement('div'); n.id = 'chat-fail'; n.className = 'small qfail'; n.setAttribute('role', 'alert'); n.textContent = 'Not sent: ' + chatOut.fail; if (chatOut.stale) n.insertAdjacentHTML('beforeend', ' ' + reloadBtn); $('.composer').append(n); }   // S4: a page too old to send
-  const btn = $('[data-act="chat-send"]'); if (btn) btn.disabled = chatOut.text !== null;
+  const ol = $('#thread ol.thread'), had = !!$('#thread .ev-sending, #thread .ev-failed');
+  for (const el of document.querySelectorAll('#thread .ev-sending, #thread .ev-failed')) el.remove();
+  const x = chatOut.get('chat');
+  if (x && !x.landed && ol) { const html = sendingRow(x.text, x.state === 'failed' ? x : null), at = $('#chat-live-row'); if (at) at.insertAdjacentHTML('beforebegin', html); else ol.insertAdjacentHTML('beforeend', html);
+    if (!had) play([$('#thread .ev-sending, #thread .ev-failed')], 'enter'); }
+  const t = $('#chat-text'); if (t) { const back = chatOut.back('chat'); if (back !== null && !t.value.trim()) { t.value = back; draftNote(t); } }   // a refused send's words back in the box, once
+  const btn = $('[data-act="chat-send"]'); if (btn) btn.disabled = chatOut.pending('chat');
 }
-async function chatSend() {
-  const t = $('#chat-text'), text = t?.value.trim(); if (!text || chatOut.text !== null) return;
-  chatOut.text = text; chatOut.fail = ''; chatOut.stale = false; chatPaint(); const sc = homeScroller(); if (sc) sc.scrollTop = sc.scrollHeight;   // the owner's own words: in view
-  // a live line may have re-painted the composer while the post was in flight: clear the one on the page now
-  try { const r = await post('/api/chat/send', { project: S.project, text }); const cur = $('#chat-text'); if (cur && cur.value.trim() === text) cur.value = ''; draftDrop('controller', '#chat-text'); err('');
-    chatOut.text = null; if (!r?.command) chatSent = { at: Date.now() };
+// text: the box's words (Enter, Send) or a refused send's (its Retry)
+async function chatSend(text = $('#chat-text')?.value.trim()) {
+  if (!text || !chatOut.send('chat', { text, typed: true })) return;
+  const t = $('#chat-text'); if (t && t.value.trim() === text) { t.value = ''; slashShow(); } draftDrop('controller', '#chat-text');   // the words move from the box to the thread
+  chatPaint(); step('pending:chat'); const sc = homeScroller(); if (sc) sc.scrollTop = sc.scrollHeight;   // the owner's own words: in view
+  try { const r = await post('/api/chat/send', { project: S.project, text }); err('');
+    chatOut.ok('chat'); if (!r?.command) chatSent = { at: Date.now() };
     if (r?.command) await render(true); else if ($('#thread')) await paintThread();   // the thread's own line takes the mark's place; its status words the state line (chatStatePaint)
   }
-  catch (e) { chatOut.fail = e.message; chatOut.stale = !!e.stale; err('Not sent: ' + e.message); }
-  finally { chatOut.text = null; chatPaint(); }
+  catch (e) { chatOut.fail('chat', e.message, { stale: e.stale }); err('Not sent: ' + e.message); }
+  finally { chatPaint(); }
 }
 document.addEventListener('keydown', e => { if (e.target.id !== 'chat-text') return; const m = $('#slash-menu');
   if (m && !m.hidden && (e.key === 'Tab' || e.key === 'Escape')) { e.preventDefault(); const first = m.querySelector('[data-slash]'); if (e.key === 'Tab' && first) { e.target.value = first.dataset.slash + ' '; draftNote(e.target); } m.hidden = true; } });
@@ -533,8 +557,21 @@ document.addEventListener('input', e => { const el = e.target.closest?.('[data-r
 // RM-30 S1: a directive refused as a restatement (409 { dup }) = the plain-words notice under the bar (ui.mjs dupRefusal); its buttons
 // open the match, replace it with this wording (supersede, recorded) or keep both (new: true)
 function paintDup() { const el = $('#dupask'); el.innerHTML = S.dupAsk ? sanitize(dupRefusal(S.dupAsk)) : ''; el.hidden = !S.dupAsk; if (S.dupAsk) el.scrollIntoView({ block: 'nearest' }); }
-const dirSend = (x, extra = {}) => act(async () => { try { await post('/api/directive', { project: x.project, text: x.text, ...(x.card ? { card: x.card } : {}), ...extra }); S.dupAsk = null; }
-  catch (e) { if (!e.body?.dup) throw e; S.dupAsk = { ...x, dup: e.body.dup }; } finally { paintDup(); } });
+// dash-speed S14: a directive on its way stands first in the Records page's directive table at once (home.mjs pendingDirRow), until the
+// repaint draws the server's row; refused (not as a restatement: that is the notice above), it stays marked failed with the reason and a
+// Retry that opens the box again with its words. k: the send's number (a restatement's Replace / Keep both send under the same one)
+const dirOut = createOutbox(); let dirN = 0;
+function dirPaint(fade = true) {   // fade: as answerPaint's (paintMain passes false)
+  const had = new Set([...document.querySelectorAll('#main .rec-pending')].map(e => e.id)); for (const el of document.querySelectorAll('#main .rec-pending')) el.remove();
+  const tb = $('#rec-directives tbody'); if (!tb) return;
+  for (const [k, x] of dirOut.entries()) tb.insertAdjacentHTML('afterbegin', pendingDirRow(k, x));
+  if (fade) play([...document.querySelectorAll('#main .rec-pending')].filter(e => !had.has(e.id)), 'enter');
+}
+function dirSend(x, extra = {}) {
+  const k = x.k ?? ++dirN; if (!dirOut.send(k, { ...x, k })) return; dirPaint(); step('pending:directive');
+  return act(async () => { try { await post('/api/directive', { project: x.project, text: x.text, ...(x.card ? { card: x.card } : {}), ...extra }); S.dupAsk = null; dirOut.ok(k); }
+    catch (e) { if (!e.body?.dup) { dirOut.fail(k, e.message, { stale: e.stale }); throw e; } dirOut.drop(k); S.dupAsk = { ...x, k, dup: e.body.dup }; } finally { paintDup(); dirPaint(); } });
+}
 // ---- Settings helpers: control value (same conversion the Review diff uses), search filter, unsaved-change marker ----
 function valueOf(el) {
   const ty = el.dataset.type;
@@ -613,7 +650,7 @@ function openStream() {
   es.addEventListener('hello', m => { S.live = true; sched.poke('all'); let d = {}; try { d = JSON.parse(m.data); } catch {} if (d.boot && d.boot !== bootSeen) newerSeen(d.boot); });   // S4: a new start mark
   // dash-speed S11d: a pulse refetches the strip at most once a minute (S.at: the last strip answer, whatever asked for it); a record
   // appended also pokes the reason 'rec' (no page key: it refetches nothing more) so its render paints (home.mjs mayKeep)
-  for (const k of ['rec', 'pulse', 'derived', 'reset']) es.addEventListener(k, m => { let d = {}; try { d = JSON.parse(m.data); } catch {} if (k !== 'pulse' || Date.now() - (S.at ?? 0) >= 60000) for (const x of keysOf(k, d)) sched.poke(x); if (k === 'rec') sched.poke('rec');
+  for (const k of ['rec', 'pulse', 'derived', 'reset']) es.addEventListener(k, m => { let d = {}; try { d = JSON.parse(m.data); } catch {} if (k !== 'pulse' || Date.now() - (S.at ?? 0) >= 60000) for (const x of keysOf(k, d)) sched.poke(x); if (k === 'rec') sched.poke('rec'); if (k === 'rec' && S.tab === 'inbox') recLand(d.records, C);   // dash-speed S14: an Inbox reply lands in its thread at once (pages/inbox-acts.mjs recLand), the poke's read follows
     if (k === 'pulse' && S.tab === 'inbox' && $('#main .qlive')) sched.poke('runs'); });   // inbox-live S2: a run beat while a reply is on its way = the Inbox reads the answerer's heartbeat again (the stream's pulse, at most one per 15 s; no loop of its own)
   // the Map's live events: a record appended = an event at its ts; a heartbeat = the running beads breathe
   es.addEventListener('state', m => { const d = JSON.parse(m.data); S.quietBy[d.project] = !!d.quiet; S.quiet = Object.values(S.quietBy).some(Boolean); setQuiet(S.quiet); for (const x of keysOf('state')) sched.poke(x); });
@@ -678,7 +715,7 @@ document.addEventListener('change', e => { if (e.target.matches?.('#tests-q')) t
 document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches?.('#main tr[data-act=tests-case], #main tr[data-act=code-file]')) { e.preventDefault(); ACTS[e.target.dataset.act](e.target, C); }
   if (e.key === 'Escape' && !e.defaultPrevented) { if (S.tab === 'tests' && S.case) tcGo('case', null); else if (S.tab === 'code' && S.codeFile) tcGo('codeFile', null); } });
 const ACTS = { ...laneActs, ...runActs, ...contextActs, ...spendActs, ...slopActs, ...inboxActs, ...ledgerActs, ...dwarfActs, ...tcActs, 'reload-keep': reloadKeep, 'reach-check': () => reachCheck(), 'remote-pair': remotePair, 'remote-on': b => remoteTurn(true, b.dataset), 'remote-off': () => remoteTurn(false) };
-const C = { S, render: () => render(), get, post, $, go: g => goTo(g), act, err, draftDrop, tabUrl, lanesRepaint, runsRepaint, feedGo: (p, r) => feedGo(p, r), openStream: () => openStream(), openSrc: (f, l) => openSrc(f, l), sanitize };
+const C = { S, render: () => render(), get, post, $, go: g => goTo(g), act, err, step, draftDrop, tabUrl, lanesRepaint, runsRepaint, feedGo: (p, r) => feedGo(p, r), openStream: () => openStream(), openSrc: (f, l) => openSrc(f, l), sanitize };
 // ---- roadmap edit drawer (META-ROADMAP S3): a row's / theme's "..." or + Add opens it; each action = one POST /api/roadmap/<op>
 // (the page token, one record by dashboard). The reply's tree repaints the tab and the drawer at once; every other tab gets the
 // append through the state stream. A 409 (the item or the order moved on) says so and offers Reload: nothing was written.
@@ -862,6 +899,7 @@ document.addEventListener('click', e => {
   if (d.act === 'look') { setLook(look() === 'norn' ? 'classic' : 'norn'); return; }   // Settings' Look / Theme (this browser)
   if (d.act === 'theme') { theme(modes[(modes.indexOf(S.theme) + 1) % 3]); lookWords(); return; }
   if (d.act === 'chat-send') { chatSend(); return; }
+  if (d.act === 'chat-retry') { const x = chatOut.get('chat'); if (x?.state === 'failed') chatSend(x.text); return; }   // S14: the words that went back to the box leave it again (chatSend)
   if (d.act === 'feed-doc') { if (F.project && F.project !== S.project) { S.project = F.project; openStream(); } goTo({ tab: 'docs', path: d.path }); return; }   // RM-36: a file the run touched opens in the Docs reader
   // C3: an approval card's tap and a done card's Undo - straight to the records as the owner, no model in between
   if (d.act === 'approve') { act(() => post('/api/chat/approve', { project: p, id: d.id, verdict: d.verdict })); return; }
@@ -966,6 +1004,7 @@ document.addEventListener('click', e => {
   if (d.act === 'dup-close') { S.dupAsk = null; paintDup(); return; }
   if (d.act === 'dup-replace' && S.dupAsk) { dirSend(S.dupAsk, { replace: d.id }); return; }
   if (d.act === 'dup-new' && S.dupAsk) { dirSend(S.dupAsk, { new: true }); return; }
+  if (d.act === 'directive-retry') { const x = dirOut.get(Number(d.k)); if (x?.state !== 'failed') return; const t = prompt('New directive (binds the check-in):', x.text); if (t) dirSend({ ...x, text: t }); return; }   // S14: the words back in the box
   if (d.act === 'dup-open') { S.dupAsk = null; paintDup(); S.tab = 'records'; S.find = d.id; S.jump = 'rec-' + d.id; history.replaceState(null, '', `?project=${encodeURIComponent(S.project)}&tab=records`); render(); return; }
   if (d.act === 'settings-review') {   // META-PROFILE-BUG R1: each change in plain words + a flag on a recorded ruling / a retired executor
     const changes = {};

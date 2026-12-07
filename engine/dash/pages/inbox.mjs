@@ -9,7 +9,7 @@ import { renderProse, pageProse, idChip } from '../prose.mjs';
 import { esc, int, fmtMin, plural, chip, projTag, homeChip, pendingChips, fmtTime, filterChips, minsSince, art } from '../cells.mjs';
 import { holdRow, loginRow, editRow, setupRow, auditCard, enforceCard } from '../cards.mjs';
 import { fxSection } from './slop.mjs';
-import { replyLine, reloadBtn } from '../home.mjs';   // inbox-live S2: the phase line of a reply on its way (who answers, what it does, the clock); S4: the reload that keeps the drafts
+import { replyLine, reloadBtn, retryBtn } from '../home.mjs';   // inbox-live S2: the phase line of a reply on its way (who answers, what it does, the clock); S4: the reload that keeps the drafts
 
 // the groups the chip row shows; the view lives in this module (one per page: the acts flip it, a stream repaint keeps it)
 export const INBOX_SHOW = [['questions', 'Questions'], ['cards', 'Cards'], ['resolved', 'Resolved'], ['mail', 'Mail']];
@@ -59,8 +59,20 @@ const tmsg = (x, q, now, px) => {
 // inbox-live S1: typed words stand in the thread from the tap on, marked, until the server's answer repaints it; a send the server
 // refused (or that never got there) says why beside the control that sent it (pages/inbox-acts.mjs paints both); S4: a page too old for
 // the running dashboard (stale: its token could not be renewed) offers a reload that keeps the words
-export const sendingMsg = (id, text) => `<li class="qmsg own qsending" id="qsend-${esc(id)}"><span class="small mute">you · sending ...</span><div>${esc(text)}</div></li>`;
-export const failNote = (msg, stale) => `<span class="small qfail" role="alert">Not sent: ${esc(msg)}${stale ? ` ${reloadBtn}` : ''}</span>`;
+// dash-speed S14: refused, the words stay in the thread marked failed, with the reason and a Retry (f: the page's outbox entry, home.mjs
+// createOutbox); a refused tap with no words (Choose's "already answered", a ruling, Got it) says why beside its button, with a Retry
+const retry = r => (r ? ` ${retryBtn('answer-retry', { id: r.id, project: r.project })}` : '');
+export const sendingMsg = (id, text, f = null) => (f ? `<li class="qmsg own qfailed" id="qsend-${esc(id)}" role="alert"><span class="small qfail">you · not sent: ${esc(f.msg)}</span><div>${esc(text)}</div><div class="small qretry">${retryBtn('answer-retry', { id, project: f.project })}${f.stale ? ` ${reloadBtn}` : ''}</div></li>`
+  : `<li class="qmsg own qsending" id="qsend-${esc(id)}"><span class="small mute">you · sending ...</span><div>${esc(text)}</div></li>`);
+export const failNote = (msg, stale, r = null) => `<span class="small qfail" role="alert">Not sent: ${esc(msg)}${stale ? ` ${reloadBtn}` : ''}${retry(r)}</span>`;
+/** S14: a question's thread message the state stream brought (a records line: a reply or the owner's words from elsewhere), drawn as
+ *  the page draws it (tmsg; lib/qthread.mjs threadOf maps the history the same way) - in the row at once, no refetch first. null: no message */
+export function liveMsg(r, ctx = {}) {
+  if (r?.kind !== 'question' || (r.ev !== 'reply' && r.ev !== 'say')) return null;
+  const d = r.data ?? {}, x = r.ev === 'say' ? { seq: r.seq, ts: r.ts, who: 'owner', ev: 'say', text: d.text }
+    : { seq: r.seq, ts: r.ts, who: r.by, run: r.run ?? null, ev: 'reply', text: d.text, ...(d.options ? { options: d.options } : {}), ...(d.propose ? { propose: d.propose } : {}) };
+  return tmsg(x, { id: r.id }, ctx.now ?? Date.now(), proseCx(ctx, r.project ?? ctx.project));
+}
 function qThread(q, now, px, stale) {
   const t = q.thread || [], P = q.proposal;
   if (!t.length) return '';
