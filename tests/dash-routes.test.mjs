@@ -192,7 +192,7 @@ test('the census counts every GET of the Slop, Tests and Code pages (the source 
 
 // W9D8: the controller (the Home view, a thread image, the chat's event stream and its five POSTs, the check-in) and adopt (the Add a
 // project page: the repos near, a scan, project new, the proposal's steps under /api/adopt/)
-const CONTROLLER_KEYS = ['GET /api/chat', 'GET /api/file', 'GET /api/home', 'POST /api/chat/approve', 'POST /api/chat/default', 'POST /api/chat/pick', 'POST /api/chat/send', 'POST /api/chat/undo', 'POST /api/checkin'];
+const CONTROLLER_KEYS = ['GET /api/chat/tail', 'GET /api/file', 'GET /api/home', 'POST /api/chat/approve', 'POST /api/chat/default', 'POST /api/chat/interrupt', 'POST /api/chat/pick', 'POST /api/chat/send', 'POST /api/chat/undo', 'POST /api/checkin'];
 const ADOPT_KEYS = ['GET /api/adopt', 'GET /api/adopt/repos', 'POST /api/adopt/*', 'POST /api/adopt/scan', 'POST /api/project/new'];
 const FREE = ['POST /api/chat/approve', 'POST /api/chat/default', 'POST /api/chat/interrupt', 'POST /api/chat/pick', 'POST /api/chat/send', 'POST /api/chat/undo', 'POST /api/checkin', 'POST /api/adopt/scan'];
 test('the controller and Add a project are routes/controller.mjs and routes/adopt.mjs: their keys there, their literals and stretches gone from server.mjs', () => {
