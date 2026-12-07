@@ -1,7 +1,7 @@
 // relocate's moves (the install folder, a renamed worktree) go through policy.mjs' renameRetry with keep: a Windows sharing error
 // (an indexer / antivirus holding a file a moment) is retried and the move lands; a failed move leaves its source where it was,
 // where a tmp write's failed rename removes its tmp.
-// reads: engine/lib/policy.mjs, engine/lib/relocate.mjs
+// reads: engine/lib/relocate.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
