@@ -15,7 +15,7 @@ import path from 'node:path';
 import http from 'node:http';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { buildFixture, benchFile, median } from '../lib/dashbench.mjs';
+import { buildFixture, prRepo, benchFile, median } from '../lib/dashbench.mjs';
 import { loadMachine, loadProject, metaRoot } from '../lib/config.mjs';
 import { loadState } from '../lib/records.mjs';
 import { nornVersion } from '../lib/version.mjs';
@@ -24,11 +24,13 @@ import { decayOf, BUDGETS } from '../dash/speedwatch.mjs';
 const argv = process.argv.slice(2), arg = k => (argv.includes(k) ? argv[argv.indexOf(k) + 1] : undefined), flag = k => argv.includes(k);
 const SELF = fileURLToPath(import.meta.url), LOW = os.constants.priority.PRIORITY_BELOW_NORMAL;
 // one GET per budget row (dash-budgets.test's routes); `other` stands for every other /api/ GET; /api/guard: the header part, the one every
-// page fetches (DEC-b-376)
-const routes = p => [['/api/strip', `/api/strip?project=${p}`], ['/api/lanes', `/api/lanes?project=${p}`], ['/api/agents', `/api/agents?project=${p}`], ['/api/home', `/api/home?project=${p}`],
+// page fetches (DEC-b-376); the code viewer's History and Blame (source-speed S1) of the fixture repo's file (prRepo), only where there is
+// a repo (git: the fixture; a copy's root is an empty folder)
+const routes = (p, git) => [['/api/strip', `/api/strip?project=${p}`], ['/api/lanes', `/api/lanes?project=${p}`], ['/api/agents', `/api/agents?project=${p}`], ['/api/home', `/api/home?project=${p}`],
   ['/api/records', `/api/records?project=${p}`], ['/api/guard', `/api/guard?project=${p}&part=header`], ['/api/inbox', `/api/inbox?project=${p}`], ['/api/usage', `/api/usage?project=${p}`],
   ['/api/roadmap', `/api/roadmap?project=${p}`], ['/api/settings', `/api/settings?project=${p}`], ['/api/ledger', `/api/ledger?project=${p}`],
-  ['/api/dwarves', `/api/dwarves?project=${p}`], ['other', '/api/projects']];
+  ['/api/dwarves', `/api/dwarves?project=${p}`], ['/api/adopt', `/api/adopt?project=${p}`], ['other', '/api/projects'],
+  ...(git ? [['/api/source/history', `/api/source/history?project=${p}&file=${git}`], ['/api/source/blame', `/api/source/blame?project=${p}&file=${git}`]] : [])];
 
 function get(port, url) {
   return new Promise((res, rej) => { const t0 = performance.now(); http.get({ host: '127.0.0.1', port, path: url, agent: false }, x => { const cs = [];
@@ -82,7 +84,8 @@ async function main() {
   try {
     const fx = fs.mkdtempSync(path.join(os.tmpdir(), 'norn-bench-')); temp.push(fx);
     buildFixture(fx, { seed, scale });
-    for (const x of await bench(fx, routes('bench'), low)) rows.push({ at, run: at, kind: 'fixture', seed, scale, sha, ...x });
+    const { file: src } = prRepo(path.join(fx, 'repo-bench'), { branches: Math.max(6, Math.round(60 * scale)) });
+    for (const x of await bench(fx, routes('bench', src), low)) rows.push({ at, run: at, kind: 'fixture', seed, scale, sha, ...x });
     if (flag('--copy')) {
       const cd = fs.mkdtempSync(path.join(os.tmpdir(), 'norn-bench-copy-')); temp.push(cd);
       for (const p of copyState(meta, cd)) {
