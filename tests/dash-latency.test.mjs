@@ -201,7 +201,7 @@ test('the browser: a tap on a held tab paints its last rows at once under data-s
     assert.ok(await pg.until(`document.body.dataset.ready === 'lanes'`, 90000), 'Lanes painted');
     await pg.ev(tap('inbox'));
     assert.ok(await pg.until(`document.body.dataset.ready === 'inbox'`, 30000), 'Inbox painted');
-    await pg.ev(wrap('/api/lanes\?', 3000));   // the Lanes GET is held back 3 s
+    await pg.ev(wrap('/api/lanes\\?', 3000));   // the Lanes GET is held back 3 s
     // render runs up to its first await in the click's task: the held paint is in by the time click() returns
     const held = JSON.parse(await pg.ev(`(() => { document.body.dataset.ready = ''; const t = performance.now(); document.querySelector('#tab-lanes').click(); const ms = performance.now() - t, m = document.querySelector('#main');
       const ctl = [...m.querySelectorAll('button, input, select, textarea')];
