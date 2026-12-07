@@ -19,6 +19,9 @@
 // would have opened it in their first quarter of an hour, where the GET budgets saw only the data's arrival.
 // perf-decay D2: the urge. The watcher keeps its own stalls (what a loop breach names as its cause), shares the census and them through
 // causes(), and waive() drops a breach until `until` (the Inbox's "Waive 7 days", routes/speed.mjs, which also queues the speed-fix lane).
+// dash-process P2 (RM-b-82): a stall is our own by the main thread's CPU (process.threadCpuUsage), not the process's, whose worker
+// threads ran while the loop waited; a stall row names a step in `steps` only if its sync part ran in the window, a step that waited
+// on its promise there in `waiting`, which a breach's cause does not read.
 // dash-speed S11c (PLAN-S11.md 4): a 304 (server.mjs send: the page holds the body) is judged like a 200 for ms, starts and log reads;
 // the kb row reads the last full body; GET /api/speed lists each route's answers in the window (n, n_304).
 import fs from 'node:fs';
@@ -95,7 +98,7 @@ export function decayOf(rows, { budgets: B = BUDGETS, time = true } = {}) {
 }
 /** the watcher. o: { file (the breach log, null = memory only), clock (ms, the test's), evalMs (0 = the caller evaluates),
  *  tickClock (the ticker's performance.now, the test's: it plants a stall of a known size where a loaded runner adds its own), cpuClock
- *  (this process's CPU ms, the test's: it plants whether a stall used CPU), memory (process.memoryUsage, the test's), stallMs, onStall(row), inFlight() (timing.recent: { url, t0, t1 }), rssMb() (the machine setting dash_memory_mb, read each minute; else budgets.json) } */
+ *  (the main thread's CPU ms, the test's: it plants whether a stall used CPU), memory (process.memoryUsage, the test's), stallMs, onStall(row), inFlight() (timing.recent: { url, t0, t1 }), rssMb() (the machine setting dash_memory_mb, read each minute; else budgets.json) } */
 export function speedwatch(o = {}) {
   const B = BUDGETS, now = o.clock ?? Date.now, win = B.alert.window_min * MIN;
   const ring = new Map(), seen = new Set(), full = new Map(), loop = [], mem = [], open = new Map(), waived = new Map(), steps = [], paints = new Map(), ownStalls = [];
@@ -118,30 +121,36 @@ export function speedwatch(o = {}) {
   // our own keeps the worst lateness since the last check instead. The same tick counts loop_over: each tick later than loop_over_ms is
   // one stall, as one is one stall row. Not the minute histogram's count past a percentile: its ladder steps halve, so 2 stalls in a few
   // dozen ticks read as 3 or 4 and a 300 ms block with one stall of a loaded runner's own was past loop_over_n (CI 47351483105).
-  // D1: each tick reads this process's CPU too. A tick late past loop_over_ms is our own block when the process ran for at least half
+  // D1: each tick reads the main thread's CPU too. A tick late past loop_over_ms is our own block when the thread ran for at least half
   // the lateness (a sync build, a spawn, GC: the thread was busy); with less, the thread waited for the CPU, which the machine's other
   // work held (92 % of the stalls behind the 64 h always-on alert named no request). Only own ticks feed loop_max_ms and loop_over;
-  // starved ones are counted apart. A wait that uses no CPU in our own code (Atomics.wait, a sync read of a slow disk) reads as starved
-  const tick = o.tickClock ?? (() => performance.now()), cpu = o.cpuClock ?? (() => { const u = process.cpuUsage(); return (u.user + u.system) / 1000; });
+  // starved ones are counted apart. A wait that uses no CPU in our own code (Atomics.wait, a sync read of a slow disk) reads as starved.
+  // dash-process P2: the main thread's CPU, not the process's: the worker threads (the instruction scan, the usage worker) and libuv's
+  // pool add theirs to process.cpuUsage, so a starved tick while a worker ran read as our own block
+  const tick = o.tickClock ?? (() => performance.now()), cpu = o.cpuClock ?? (() => { const u = process.threadCpuUsage(); return (u.user + u.system) / 1000; });
   let late = null, own = { max: 0, over: 0 }, starved = { n: 0, max: 0 }, tickAt = tick(), cpuAt = cpu(), checkedAt = performance.now();
   const ticker = setInterval(() => { const t = tick(), c = cpu(), l = t - tickAt - RES, used = c - cpuAt, mine = l <= B.process.loop_over_ms || used >= l / 2; tickAt = t; cpuAt = c;
     if (l > (late?.ms ?? 0)) late = { ms: l, cpu: used, mine };
     if (mine) { own.max = Math.max(own.max, l); if (l > B.process.loop_over_ms) own.over++; } else { starved.n++; starved.max = Math.max(starved.max, l); } }, RES); ticker.unref();
-  // a span ran in the stall's window long enough to be its cause: a request (inFlight) or a refresher step (step())
+  // a span ran in the stall's window long enough to be its cause: a request (inFlight) or a refresher step (step()). P2: a step is named
+  // in `steps` only when its own sync part (fn's call, to its return) ran in the window that long; a step in flight then that was waiting
+  // on its promise is `waiting` (it did not block the loop: causeOf in lib/speedfix.mjs reads `steps` only, so no fix lane is sent at it)
   function check() {
     const s = late, ms = s?.ms ?? 0, t = performance.now(), from = checkedAt - ms - 50; checkedAt = t; late = null;
     if (ms <= (o.stallMs ?? 250)) return;
-    const near = r => (r.t1 ?? t) >= from && (r.t1 ?? t) - r.t0 >= ms / 2, names = xs => [...new Set(xs)].slice(0, 10);
+    const near = r => (r.t1 ?? t) >= from && (r.t1 ?? t) - r.t0 >= ms / 2, ran = x => near({ t0: x.t0, t1: x.s1 }), names = xs => [...new Set(xs)].slice(0, 10);
     const row = { at: new Date(now()).toISOString(), ms: Math.round(ms), cpu_ms: Math.round(s.cpu), starved: !s.mine,
-      requests: names((o.inFlight?.() ?? []).filter(near).map(r => r.url)), steps: names(steps.filter(near).map(x => x.name)) };
+      requests: names((o.inFlight?.() ?? []).filter(near).map(r => r.url)), steps: names(steps.filter(ran).map(x => x.name)),
+      waiting: names(steps.filter(x => near(x) && !ran(x)).map(x => x.name)) };
     o.onStall?.(row);
     if (s.mine) { ownStalls.push({ ...row, t: now() }); if (ownStalls.length > 100) ownStalls.shift(); }   // D2: what a loop breach names as its cause (speedfix.mjs causeOf)
   }
-  /** run one refresher step (fn) under its name: a stall in its span (its sync part, or until its promise settles) names it */
+  /** run one refresher step (fn) under its name: a stall in its sync part (s1: fn returned) names it in `steps`, one later in its span
+   *  (until its promise settles) in `waiting` */
   function step(name, fn) {
-    const x = { name, t0: performance.now(), t1: null }, done = () => { x.t1 = performance.now(); };
+    const x = { name, t0: performance.now(), s1: null, t1: null }, done = () => { x.t1 = performance.now(); };
     steps.push(x); if (steps.length > 50) steps.shift();
-    try { const r = fn(); if (typeof r?.then === 'function') r.then(done, done); else done(); return r; } catch (e) { done(); throw e; }
+    try { const r = fn(); x.s1 = performance.now(); if (typeof r?.then === 'function') r.then(done, done); else done(); return r; } catch (e) { x.s1 = performance.now(); done(); throw e; }
   }
   /** one answer of a judged route (key from routeKey; path: its pathname, as `other` holds many). a.nm: a 304 (S11c), whose bytes are
    *  its path's last full body: the page holds that one, so the kb row reads it and a 304 does not hide an answer over its KB */
