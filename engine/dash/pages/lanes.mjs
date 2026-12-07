@@ -156,7 +156,7 @@ const runNo = id => Number(/(\d+)$/.exec(id)?.[1] ?? 0);
 const START = { handoff: ['⇢ hand-off', ' cont'], round: ['· round', ''] };
 function flow(l) {
   const rs = l.runs || [], last = rs.reduce((a, r) => (!a || runNo(r.id) > runNo(a.id) ? r : a), null), stages = [];
-  for (const r of rs) if (stages.at(-1)?.[0].stage === r.stage) stages.at(-1).push(r); else stages.push([r]);
+  for (const r of rs) if (stages.length && stages.at(-1)[0].stage === r.stage) stages.at(-1).push(r); else stages.push([r]);   // a run with no stage has no key (lanes-size)
   const start = r => { const [word, cls] = START[r.link] ?? ['· fresh start', '']; return `<span class="fl-j${cls}" title="${esc(linkWords(r) || 'a fresh start: no run before it on this stage')}">${word}${r.link === 'round' ? esc(` ${r.round} of ${r.of}`) : ''}</span>`; };
   const run = r => `${start(r)}<span class="fl-run t-${RUN_TOKEN[r.cls] ?? 'idle'}"><b>${esc(r.id)}</b>${runWho(r.dwarf, r.kind_word)} <span class="mute">${esc(ranWords(r))}</span>${r.helpers ? ` <span class="fl-h">+${r.helpers} helper${r.helpers === 1 ? '' : 's'}</span>` : ''}${shape(RUN_TOKEN[r.cls] ?? 'idle')}</span>`;
   const by = last?.by ? `<span class="small mute">${esc(last.id)} started by <b>${esc(last.by)}</b></span>` : '';
