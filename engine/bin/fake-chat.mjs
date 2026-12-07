@@ -8,6 +8,8 @@
 // controller-window L1: with --include-partial-messages it writes claude's stream_event lines (as tests/fixtures/chat/claude-partial.jsonl):
 // a thinking block, then the reply in 4 text pieces, each block's whole assistant line before its stop. "!slowtool <ms>": a Read first,
 // its result ms later, then the pieces ms apart (a subscriber can join mid-tool and mid-block).
+// controller-window L2: an interrupt control request is answered at once (control_response), not queued behind the turn; the running turn
+// stops at its next wait and ends with an error result (no whole text line for the cut block); the process stays for the next message.
 import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
@@ -21,7 +23,7 @@ const ev = event => { if (partial) out({ type: 'stream_event', event, session_id
 // one block: its start, its pieces (gap ms apart), the whole assistant line, its stop - in claude's order
 async function block(msg, b, pieces = [], gap = 0) {
   ev({ type: 'content_block_start', index: 0, content_block: b.type === 'text' ? { type: 'text', text: '' } : b.type === 'tool_use' ? { type: 'tool_use', id: b.id, name: b.name, input: {} } : { type: b.type, thinking: '' } });
-  for (const p of pieces) { ev({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: p } }); if (gap) await sleep(gap); }
+  for (const p of pieces) { ev({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: p } }); if (gap) await wait(gap); }
   out({ ...msg, message: { ...msg.message, content: [b] } });
   ev({ type: 'content_block_stop', index: 0 });
 }
@@ -38,7 +40,15 @@ if (!load()) fs.writeFileSync(file, JSON.stringify({ messages: [] }));
 const SLASH = ['clear', 'compact', 'context', 'model', 'effort', 'usage', 'norn-ping'];
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 let chain = Promise.resolve();
-readline.createInterface({ input: process.stdin }).on('line', line => { chain = chain.then(() => turn(line)); })
+let cut = false;   // an interrupt came for the running turn
+const CUT = Symbol('interrupted');
+const wait = async ms => { await sleep(ms); if (cut) throw CUT; };
+readline.createInterface({ input: process.stdin }).on('line', line => {
+  let j = null; try { j = JSON.parse(line); } catch { /* not JSON: turn() skips it */ }
+  if (j?.type === 'control_request' && j.request?.subtype === 'interrupt') { cut = true; out({ type: 'control_response', response: { subtype: 'success', request_id: j.request_id } }); return; }
+  chain = chain.then(() => { cut = false; return turn(line); }).catch(e => { if (e !== CUT) throw e;
+    out({ type: 'result', subtype: 'error_during_execution', is_error: true, session_id: sid, total_cost_usd: spent, permission_denials: [], usage: { input_tokens: 10, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, output_tokens: 1 } }); });
+})
   .on('close', () => { chain.then(() => process.exit(0)); });
 
 let spent = 0;
@@ -71,9 +81,9 @@ async function turn(line) {
     const id = `toolu_fake_${n}`;
     await block(msg(''), { type: 'tool_use', id, name: 'Read', input: { file_path: 'a.txt' } });
     ev({ type: 'message_delta', delta: { stop_reason: 'tool_use' } }); ev({ type: 'message_stop' });
-    await sleep(gap);
+    await wait(gap);
     out({ type: 'user', session_id: sid, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: '1\tfake file' }] } });
-    await sleep(gap);
+    await wait(gap);
     ev({ type: 'message_start', message: { id: `msg-${n}b`, model } });
   }
   await block(msg(tool ? 'b' : ''), { type: 'text', text: reply }, quarters(reply), gap);

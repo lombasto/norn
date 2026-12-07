@@ -9,6 +9,7 @@
 //   approval / verdict / done / show / undone        C3: the MCP chat profile's outbox (chatact.mjs), drained here; a tap; an undo
 //   pick { model, effort }   META-CHAT-CONTROLS R1: the chat's own model / effort (null = the Settings row), from the picker or /model, /effort
 //   norn { text, cmd }       R1: Norn's own answer to a slash command (no model turn); the owner line of a typed command carries cmd
+//   interrupt { by, via? }   controller-window L2: the owner stopped the running turn (interrupt()); the turn line follows, the process stays
 // Lazy start: the process starts on a message. Idle stop: idleMs after the last turn its stdin is closed (exit 0; a hard kill exits
 // 1 - C0 finding 3), a kill only if it has not gone after graceMs. The next message resumes the segment's session by id (C0 fact 1).
 // controller-window L1: beside the thread, an in-memory LIVE channel (subscribeLive): the adapter's live events (harness/common.mjs LIVE:
@@ -322,7 +323,7 @@ export function chatCost(lines, { day = null, since = null, perPct = null } = {}
  * o: { project (loadProject object: name, state, root, file?, install?), config? () -> { executor, exe?, model, effort, idleMs?, rawShell?,
  * context? { no_new_step_k, handoff_k, hard_max_k } } (C5: read LIVE - at each message, start and turn end; else the fixed fields below),
  * executor, exe?, model, effort, idleMs?, rawShell?, context?, graceMs?, spawnFn?, env?, outboxMs?, handoffMs? }
- * -> (a promise: the lease is taken on fs.promises) { send(text), status(), subscribe(fn) -> off, subscribeLive(fn) -> off, stop(why), close(),
+ * -> (a promise: the lease is taken on fs.promises) { send(text), interrupt(), status(), subscribe(fn) -> off, subscribeLive(fn) -> off, stop(why), close(),
  * drain() -> promise, decide(id, verdict) -> promise, note(kind, data) }. subscribe(fn): fn(line, index) for every line appended;
  * subscribeLive(fn): fn(event) for the join snapshot, then every live event (L1).
  */
@@ -662,6 +663,16 @@ export async function createChat(o) {
     });
     return true;
   }
+  /** controller-window L2: the owner's Stop - the CLI's interrupt control request (stream-json, as userLine) ends the running turn: its
+   *  result is the turn line, the process stays and answers the next message (PLAN 3.3: 4 ms, MEASURED). The thread says so first. Through
+   *  the feed: an owner message still on its way goes in before it. -> false when no turn runs (nothing to stop; a hand-off turn is Norn's) */
+  function interrupt(o = {}) {
+    const me = proc;
+    if (!me?.pending || me.handoff) return false;
+    append('interrupt', { by: 'owner', ...(o.via ? { via: o.via } : {}) });
+    feed(me, () => { me.child.stdin.write(JSON.stringify({ type: 'control_request', request_id: `interrupt-${randomUUID()}`, request: { subtype: 'interrupt' } }) + '\n'); });
+    return true;
+  }
   /** stop the process (shutdown) and wait until it is gone */
   function close() {
     closing = true;
@@ -712,5 +723,5 @@ export async function createChat(o) {
   }
   /** a line the dashboard writes for the owner (an undo) */
   function note(kind, data) { if (kind !== 'undone') throw new Error(`note: ${kind} is not a dashboard line`); return append(kind, data); }
-  return { send, stop, close, status, subscribe, subscribeLive, drain, decide, note, pick };
+  return { send, interrupt, stop, close, status, subscribe, subscribeLive, drain, decide, note, pick };
 }
