@@ -1,6 +1,7 @@
 # The nightly on GitHub-hosted runners (Windows + Linux) - the e2e of the real loop on the fake executor (tests/e2e),
 # `norn smoke`, the tier H timing file (tests/heavy, alone in its own step), the load-flaky set (agnostic / delegate / queue) 3x under --test-concurrency=3, and the dashboard bench for its counts
 # and KB (perf-decay D3: the time rule needs this machine's own history; a hosted runner is too noisy for it). Daily 06:00 UTC + on demand.
+# node26 (Linux): the whole suite on Node 26 under the read recorder's --import, so a Node-version red shows here first (RM-a-91).
 # Never add retries: a flaking e2e means the fixture design is wrong.
 name: nightly
 
@@ -48,3 +49,51 @@ jobs:
       - name: dashboard bench (counts and KB on the seeded large fixture)
         shell: bash
         run: node engine/bin/dash-bench.mjs --counts --meta "$RUNNER_TEMP/bench-meta"
+  # RM-a-91 (MAIL-b-291): the whole suite on Node 26, so a Node-version red shows here before it shows on a machine. NODE_OPTIONS holds
+  # the read recorder's --import as `norn tests run` sets it (testcache.mjs withRecorder): under an --import Node 26 sends `node x.txt`
+  # through the ESM loader (ERR_UNKNOWN_FILE_EXTENSION), and ci-suite adds no recorder of its own. Without NORN_READREC_DIR it records nothing.
+  node26:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+      - uses: actions/cache@v4
+        with:
+          path: .git/norn/rust/bin
+          key: rust-hook-code-jobguard-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('engine/hook-rs/**', '!engine/hook-rs/target/**', 'engine/code-rs/**', '!engine/code-rs/target/**', 'engine/jobguard-rs/**', '!engine/jobguard-rs/target/**') }}
+      - name: Norn's Rust parts (norn-hook, norn-code, norn-jobguard) - ensurePart, built only on a cache miss
+        env:
+          PARTS: hook code jobguard
+        shell: bash
+        run: |
+          cargo --version
+          node --input-type=module -e '
+            import { ensurePart, binOf } from "./engine/lib/rustbin.mjs";
+            for (const p of process.env.PARTS.split(" ")) {
+              const t0 = Date.now(), r = ensurePart(p, { err: s => console.error(s), start: () => console.log("building " + p) });
+              if (!r.ok) { console.error(r.why); process.exit(1); }
+              console.log(p + ": " + binOf(p) + (r.built ? " built" : " cached") + " in " + ((Date.now() - t0) / 1000).toFixed(1) + " s");
+            }'
+      # Chromium's Linux SUID sandbox (as ci.yml's shard): the helper beside each browser must be root-owned, mode 4755, else it aborts.
+      - name: configure the browsers' SUID sandbox helper (Linux)
+        shell: bash
+        run: |
+          for b in microsoft-edge microsoft-edge-stable google-chrome google-chrome-stable chromium chromium-browser; do
+            exe=$(command -v "$b") || continue
+            dir=$(dirname "$(readlink -f "$exe")")
+            for h in msedge-sandbox chrome-sandbox chrome_sandbox; do
+              [ -f "$dir/$h" ] || continue
+              sudo chown root:root "$dir/$h" && sudo chmod 4755 "$dir/$h"
+              ls -l "$dir/$h"
+            done
+          done
+      # the recorder's file URL is built on the runner (percent-encoded, as testcache.mjs READREC), never a hard-coded path
+      - name: suite on Node 26 under the read recorder (fails only on a red not in tests/KNOWN-REDS.txt)
+        shell: bash
+        run: |
+          rec=$(node -p "require('url').pathToFileURL('engine/lib/readrec.mjs').href")
+          export NODE_OPTIONS="--import $rec"
+          node engine/bin/ci-suite.mjs
