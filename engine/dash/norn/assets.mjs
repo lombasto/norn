@@ -15,6 +15,11 @@ export const ASSETS = {
   'favicon-32': { file: 'favicon-32.png', w: 32, h: 32, k: 1, use: 'header mark + tab icon' },
   'favicon-16': { file: 'favicon-16.png', w: 16, h: 16, k: 1, use: 'tab icon' },
   wordmark: { file: 'wordmark.png', w: 160, h: 40, k: 1, use: 'header' },
+  // dash-speed S15: the installed app's icons (manifest.webmanifest; Install asks for 192 and 512) - the logo art at integer scales
+  // (logo-64 x3, logo-128 x4), the maskable one logo-128 x3 inside the 80 % safe circle on the dark ground (void)
+  'app-192': { file: 'app-192.png', w: 192, h: 192, k: 1, use: 'installed app icon' },
+  'app-512': { file: 'app-512.png', w: 512, h: 512, k: 1, use: 'installed app icon, splash' },
+  'app-maskable-512': { file: 'app-maskable-512.png', w: 512, h: 512, k: 1, use: 'installed app icon, maskable (Android, a shaped launcher)' },
   ...Object.fromEntries(TOKENS.flatMap(t => [
     [`token-${t}-24`, { file: `token-${t}-24.png`, w: 24, h: 24, k: 1, use: `state token ${t} (cards)` }],
     [`token-${t}-16`, { file: `token-${t}-16.png`, w: 16, h: 16, k: 1, use: `state token ${t} (chips)` }]])),
