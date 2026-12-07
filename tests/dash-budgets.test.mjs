@@ -3,12 +3,15 @@
 // locks, and its bytes stay within its KB (records: within row_b per row; lanes: no row limit yet, S9 sets it). The counts are the
 // watcher's own (speedwatch.mjs, read back through GET /api/speed), so the test and the live alert measure the same thing.
 // readable-text S7: the Inbox and Records answers carry no copy of the prose renderer's keys (GET /api/prose is their one source).
+// source-speed S1: the code viewer's History and Blame of a file in the fixture's repo (gitRepo: one commit of PLAN.md); a file's first one
+// runs git in its own request (no refresher can know which file is opened next), so the cold no-start test leaves them out.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import dc from 'node:diagnostics_channel';
 import http from 'node:http';
 import fs from 'node:fs';
 import { createHash } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import { fixture, SID } from './helpers/dash-fixture.mjs';
 import { timed } from './helpers/race.mjs';
@@ -23,10 +26,18 @@ const ROUTES = [['/api/strip', '/api/strip?project=kestrel'], ['/api/lanes', '/a
   ['/api/inbox', '/api/inbox?project=kestrel'], ['/api/usage', '/api/usage?project=kestrel'], ['/api/roadmap', '/api/roadmap?project=kestrel'], ['/api/settings', '/api/settings?project=kestrel'],
   ['/api/ledger', '/api/ledger?project=kestrel'], ['/api/dwarves', '/api/dwarves?project=kestrel'], ['/api/adopt', '/api/adopt?project=kestrel'],
   ['/api/deliverables', '/api/deliverables?project=kestrel'], ['/api/branches', '/api/branches?project=kestrel'],   // lanes-size S2
+  ['/api/source/history', '/api/source/history?project=kestrel&file=PLAN.md'], ['/api/source/blame', '/api/source/blame?project=kestrel&file=PLAN.md'],
   ['other', '/api/plan'], ['other', '/api/projects'],
   ['other', '/api/docs?project=kestrel'], ['other', '/api/docs?project=kestrel&part=file&file=doc-0'],   // doc-findings-view S1: the Docs list and one file part
   ['other', '/api/docs?project=kestrel&part=rules'], ['other', '/api/docs?project=kestrel&part=guarantors']];   // H3: Docs > Rules and Docs > Guarantors
 const lim = (key, k) => BUDGETS.routes[key].now?.[k] ?? BUDGETS.routes[key][k];
+const GIT = new Set(['/api/source/history', '/api/source/blame']);
+/** the fixture's project root as a git repo of one commit (its PLAN.md), for the History and Blame routes -> f */
+function gitRepo(f) {
+  const git = (...a) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t.test', ...a], { cwd: f.pa.root, windowsHide: true, stdio: 'ignore' });
+  git('init', '-q', '-b', 'main'); git('add', 'PLAN.md'); git('commit', '-q', '-m', 'plan');
+  return f;
+}
 
 test('budgets.json: every route row has its five numbers, the process, alert and decay rows are whole', () => {
   for (const [key, b] of Object.entries(BUDGETS.routes)) {
@@ -44,7 +55,7 @@ test('budgets.json: every route row has its five numbers, the process, alert and
 // perf-decay D1 row 5 (RM-b-83): a budget row nothing measures is no budget (parsed_ratio, the stream's CPU per poll and the guard badge
 // were listed with no value for days): after the fixture's GETs and one fed loop minute (p99 needs a minute of ticks) every row has one
 test("after the fixture's GETs every row of budgets.json has a value; no row is left unmeasured", async () => {
-  const f = await fixture({ dash: { speedEvalMs: 0 } });
+  const f = gitRepo(await fixture({ dash: { speedEvalMs: 0 } }));
   try {
     for (const [, r] of ROUTES) for (let i = 0; i < 2; i++) assert.equal((await f.get(r)).status, 200, r);   // the second: past the warm-up, so its counts are judged
     f.app.speed.evaluate({ count: 6000, p99: 5, max: 5, over: 0 });
@@ -57,7 +68,7 @@ test("after the fixture's GETs every row of budgets.json has a value; no row is 
 });
 
 test('every budget route after its warm-up: 0 starts, log reads within now ?? log_reads, 0 sleeps, bytes within budget', async () => {
-  const f = await fixture({ dash: { speedEvalMs: 0 } });
+  const f = gitRepo(await fixture({ dash: { speedEvalMs: 0 } }));
   const out = [];
   try {
     for (const [key, r] of ROUTES) {
@@ -88,7 +99,7 @@ test('no GET (cold or warm) and no stream held through 2 kicks starts a process:
   fs.promises.stat = async (p, ...r) => { if (late && path.resolve(String(p)) === path.resolve(hb)) { late = false; await new Promise(z => setTimeout(z, 600)); } return pst.call(fs.promises, p, ...r); };
   dc.subscribe('child_process', on);
   try {
-    for (const [, r] of ROUTES) assert.equal((await f.get(r)).status, 200, r);
+    for (const [, r] of ROUTES.filter(([k]) => !GIT.has(k)))assert.equal((await f.get(r)).status, 200, r);
     late = true;
     // the hold starts at the answer: the hub's kicks run only once it opened, and a request cut before its answer is an 'error' (socket hang up)
     const res = await new Promise((ok, no) => http.get(`${f.url}/api/stream?project=kestrel`, ok).on('error', no)), t0 = Date.now();
