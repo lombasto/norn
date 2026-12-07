@@ -209,7 +209,7 @@ export function syncCut(o) {
   const failed = plan.branches.filter(b => b.action === 'failed');   // the logs name a branch only once it moved: re-plan without the failed ones
   if (failed.length) return syncCut({ ...o, failed: { ...o.failed, ...Object.fromEntries(failed.map(b => [b.old, b.why])) } });
   for (const [f, text] of Object.entries(texts)) writeAtomic(path.join(state, f), text);
-  for (const [a, b] of plan.files) renameRetry(path.join(state, a), path.join(state, b));
+  for (const [a, b] of plan.files) renameRetry(path.join(state, a), path.join(state, b), { keep: true });   // a real state file, not a tmp: a failed rename leaves it
   writeAtomic(path.join(state, 'home.json'), JSON.stringify({ id: home, bare_home: plan.bare_home, cut_at: new Date(now).toISOString().replace(/\.\d{3}Z$/, 'Z') }) + '\n');
   writeAtomic(path.join(state, 'ID-MAP.md'), idMap(project.name, home, plan, now));
   const views = [];
