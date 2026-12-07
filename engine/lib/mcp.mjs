@@ -3,7 +3,7 @@
 // and `via` come from the launch args, never from the model. Writes go through records.mjs (its lock + role gates).
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { asksOwner } from './qshown.mjs';
 import { unanswered } from './qthread.mjs';
@@ -20,7 +20,7 @@ import { renderDigest } from './views.mjs';
 import { formatInstructions } from './instructions.mjs';
 import { formatPlan } from './plan.mjs';
 import { checkMail, sendMail, ackMail, formatMail, mailRole } from './mail.mjs';
-import { tierOf, promptTier, reachRefusal, chatDir, cliPlan, ownerSaid, emit, requestApproval, showRoots, insideRoots, ActError, APPROVAL_MS, CLI_ALLOWED, HOLD_MIN } from './chatact.mjs';
+import { tierOf, promptTier, reachRefusal, chatDir, cliPlan, gitPlan, GIT_VERBS, secretOf, ownerSaid, emit, requestApproval, showRoots, insideRoots, ActError, APPROVAL_MS, CLI_ALLOWED, HOLD_MIN } from './chatact.mjs';
 import { readThread } from './chat.mjs';
 import { splitRepo, projectHome } from './monorepo.mjs';
 import { dupOf, dupMessage } from './dupdirs.mjs';
@@ -40,7 +40,7 @@ const RECORDS_DOC = path.join(HERE, '..', 'prompts', 'RECORDS.md');
 const SETUP_PROMPT = path.join(HERE, '..', 'prompts', 'SETUP.md');
 export const PROTOCOLS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
 // META-ADOPT A4: setup is machine-scoped (no project): 'set this repo up for Norn' from any MCP client
-// META-CONTROLLER C3: chat = the controller tools + norn_show / norn_cli / norn_approve, tier-gated (chatact.mjs), for Norn's chat only
+// META-CONTROLLER C3: chat = the controller tools + norn_show / norn_cli / norn_approve (+ H5 norn_git), tier-gated (chatact.mjs), for Norn's chat only
 export const PROFILES = ['controller', 'checkin', 'worker', 'setup', 'chat'];
 const HB_FRESH_MS = 10 * 60 * 1000;
 
@@ -185,6 +185,9 @@ export const TOOLS = [
     schema: obj({ path: S.str('absolute path'), caption: S.str() }, ['path']), run: showTool },
   { name: 'norn_cli', profiles: CHAT, description: 'One allow-listed meta subcommand as an argument list (never a shell): ' + CLI_ALLOWED.filter(c => !c.startsWith('rec ')).join(', ') + ', rec <verb>. Norn sets the role, project and via.',
     schema: obj({ args: { type: 'array', items: S.str() } }, ['args']), run: cliTool },
+  // controller-window H5: "what is on that branch" without a raw shell - read verbs only, in the roots norn_show may show
+  { name: 'norn_git', profiles: CHAT, description: `Read git as an argument list (never a shell): ${GIT_VERBS.join(', ')}. repo: the project root, a run / lane worktree or a folder inside one.`,
+    schema: obj({ repo: S.str('absolute path'), args: { type: 'array', items: S.str() } }, ['repo', 'args']), run: gitTool },
   // the chat CLI's --permission-prompt-tool: the owner answers it (a card), never the model; extra fields of the CLI's call are kept
   { name: 'norn_approve', profiles: CHAT, description: 'The permission prompt of the chat CLI: waits for the OWNER to tap Approve once / Deny on a card (30 min, then deny). It is not yours to answer.',
     schema: { type: 'object', properties: { tool_name: S.str(), input: { type: 'object' }, tool_use_id: S.str() }, required: ['tool_name'] }, run: approveTool },
@@ -642,6 +645,25 @@ function showTool(a, ctx) {
   }
   emit(ctx.state, { kind: 'show', path: fwd(real), caption: a.caption ?? null, image, ...(excerpt !== undefined ? { excerpt } : {}) });
   return { text: `shown in the thread: ${fwd(real)}`, data: { path: fwd(real), image } };
+}
+export const GIT_MS = 20000, GIT_CAP = 40000;   // a read that hangs (a huge repo, a lock) must not hold the chat; an answer past the cap would flood its context
+function gitTool(a, ctx) {
+  const plan = gitPlan(a.args);
+  if (!path.isAbsolute(a.repo) || /^[\\/]{2}/.test(a.repo)) bad('repo must be an absolute local path');
+  const real = insideRoots(showRoots(ctx.state, ctx.project), a.repo, true);
+  if (!real) bad(`${fwd(a.repo)} is outside the roots the chat may read (the project root, its state, the briefs dir, run / lane worktrees and NOTES folders)`);
+  const sec = secretOf(real); if (sec) bad(`${fwd(sec.at)}: ${sec.why} - keys and tokens are never reachable from a chat`);
+  // --no-optional-locks: status would refresh the index; core.fsmonitor off: no hook program runs for a read; no GIT_* from the
+  // server's env (a GIT_DIR / GIT_WORK_TREE there would point git at another repository than the one judged)
+  const env = Object.fromEntries(Object.entries({ ...process.env, ...ctx.env }).filter(([k]) => !/^GIT_/i.test(k)));
+  const r = spawnSync('git', ['-C', real, '--no-pager', '--no-optional-locks', '-c', 'core.fsmonitor=false', ...plan.args], { encoding: 'utf8', windowsHide: true, timeout: GIT_MS, maxBuffer: 4 * GIT_CAP,
+    env: { ...env, GIT_TERMINAL_PROMPT: '0' } });
+  const late = r.error?.code === 'ETIMEDOUT', full = r.error?.code === 'ENOBUFS';
+  if (r.error && !late && !full) bad(`git could not start: ${r.error.message}`);
+  if (r.status && !late && !full) bad(`git ${plan.verb} exited ${r.status}: ${clip((r.stderr || r.stdout).trim(), 2000)}`);
+  const out = String(r.stdout ?? ''), cut = full || out.length > GIT_CAP;
+  const note = late ? `\n[cut: git took longer than ${GIT_MS / 1000} s - narrow the command]` : cut ? `\n[cut at ${GIT_CAP} characters - narrow the command (a path, -n, --stat)]` : '';
+  return { text: (out.slice(0, GIT_CAP) || `git ${plan.verb}: no output`) + note, data: { repo: fwd(real), verb: plan.verb, cut: cut || late } };
 }
 // lane-collide S2a: a collide remedy's tier is its case's cell (the project's policy.collide may lower it)
 const actOf = ctx => ({ state: ctx.state, policy: ctx.project?.policy?.collide });
