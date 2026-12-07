@@ -388,25 +388,37 @@ export function landableRun(runs, decisions = []) {
 
 // main = DEFAULTS.main, the name judge uses when it has no project (onRunDone gets none); a repo without either ref creates the deliverable as before.
 const nothingOffMain = (wt, tip, git, main = DEFAULTS.main) => [main, `refs/remotes/${DEFAULTS.remote}/${main}`].some(b => isAncestor(wt, tip, b, git));
+// the branch a run's worktree holds: { branch, tip, repo } | null (no worktree, or git cannot read it)
+function wtBranch(wt, git) {
+  if (!wt || !fs.existsSync(wt)) return null;
+  // two calls: --abbrev-ref is sticky in one rev-parse, so a trailing HEAD there prints the branch name, not the sha
+  const o = git(wt, ['rev-parse', '--abbrev-ref', 'HEAD', '--git-common-dir'], { allowFail: true });
+  const tip = o && git(wt, ['rev-parse', 'HEAD'], { allowFail: true })?.trim();
+  if (!o || !tip) return null;
+  const [branch, common] = o.trim().split(/\r?\n/), abs = path.resolve(wt, common);
+  return { branch, tip, repo: fwd(path.basename(abs) === '.git' ? path.dirname(abs) : abs) };
+}
 /** The launcher, after a run's `end` with outcome done: create the branch's deliverable, or append `done` to the existing one. */
 export function onRunDone(stateDir, runId, { now, git = makeGit() } = {}) {
   const items = loadState(stateDir).items, r = items[runId];
-  if (!isDeliveringRun(r)) return null;
-  let info = null;
-  if (r.data.worktree && fs.existsSync(r.data.worktree)) {
-    // two calls: --abbrev-ref is sticky in one rev-parse, so a trailing HEAD there prints the branch name, not the sha
-    const o = git(r.data.worktree, ['rev-parse', '--abbrev-ref', 'HEAD', '--git-common-dir'], { allowFail: true });
-    const tip = o && git(r.data.worktree, ['rev-parse', 'HEAD'], { allowFail: true })?.trim();
-    if (o && tip) {
-      const [branch, common] = o.trim().split(/\r?\n/);
-      const abs = path.resolve(r.data.worktree, common);
-      info = { branch, tip, repo: fwd(path.basename(abs) === '.git' ? path.dirname(abs) : abs) };
-    }
-  }
+  return isDeliveringRun(r) ? writeDone(stateDir, items, r, wtBranch(r.data.worktree, git), { now, git }) : null;
+}
+// ruling-lands S1 (RM-a-86): the owner's ruling alone carries a lane - a stopped run whose tip a decision counts done (landableRun's ruling)
+// takes the path to main with no CLOSE or MERGE run after it, so its deliverable needs the `done` at that tip a DONE end would have written.
+// The run stays stopped on its record: the ruling makes its work landable, it does not rewrite the run.
+/** The tick, for a ruled lane (lanepaths.mjs pathGate): the deliverable's `done` at the ruled tip { run, tip, ruling: DEC-n }, once - none
+ *  while the worktree's HEAD is not that tip, or when the deliverable's newest `done` is already at it. -> the event | null */
+export function onRuledDone(stateDir, runId, { tip, ruling, now, git = makeGit() } = {}) {
+  const items = loadState(stateDir).items, r = items[runId], info = wtBranch(r?.data?.worktree, git);
+  return info?.tip === tip ? writeDone(stateDir, items, r, info, { ruling, now, git }) : null;
+}
+// the one writer of a run's `done` (onRunDone, onRuledDone): info, the branch its worktree holds; ruling, the decision that counts it done
+function writeDone(stateDir, items, r, info, { ruling = null, now, git }) {
   if (!info || isMainBranch(info.branch) || nothingOffMain(r.data.worktree, info.tip, git)) return null;
   const opts = { views: false, ...(now ? { now } : {}) };
   const done_utc = endTs(r);
   const dlvs = loadDeliverables(stateDir), ex = findDlv(dlvs, info.repo, info.branch, { live: true });
+  if (ruling && ex && doneTipOf(ex) === info.tip) return null;   // the tick asks every pass: one `done` per ruled tip
   // controller-window H1b (D8c, PR #584): a DONE that made no commit (HEAD still at its chain's start) on a branch whose deliverable was dropped
   // delivers nothing - DLV-b-206 was a notes-only run there, and the queue landed the dropped commits under it
   if (!ex && info.tip === chainRoot(items, r).data?.base && Object.values(dlvs).some(d => d.state === 'dropped' && sameRepo(d.data.repo, info.repo) && d.data.branch === info.branch)) return null;
@@ -414,13 +426,13 @@ export function onRunDone(stateDir, runId, { now, git = makeGit() } = {}) {
   // (its brief's heading) and the landing PR is titled by the newest (deliversOf) - never by the stage that created the record
   const delivers = heading(r.data.brief) || heading(r.data.notes) || info.branch;
   const after = landAfter(stateDir, r.data.lane, r.data.worktree, info.tip, git);
-  if (ex) return record(stateDir, { kind: 'deliverable', ev: 'done', id: ex.id, by: 'launcher', data: { run: r.id, tip: info.tip, done_utc, delivers, after } }, opts);
-  return record(stateDir, { kind: 'deliverable', ev: 'create', by: 'launcher', data: dlvData({ ...info, lane: r.data.lane, run: r.id, delivers, done_utc, source: 'run', after }) }, opts);
+  if (ex) return record(stateDir, { kind: 'deliverable', ev: 'done', id: ex.id, by: 'launcher', data: { run: r.id, tip: info.tip, done_utc, delivers, after, ...(ruling ? { ruling } : {}) } }, opts);
+  return record(stateDir, { kind: 'deliverable', ev: 'create', by: 'launcher', data: dlvData({ ...info, lane: r.data.lane, run: r.id, delivers, done_utc, source: 'run', after, ruling }) }, opts);
 }
 /** what a deliverable delivers now: the title its newest `done` carries (that stage's brief heading), else the one it was created with | null */
 export const deliversOf = it => it?.history?.findLast(h => h.ev === 'done' && h.data?.delivers)?.data.delivers ?? it?.data?.delivers ?? null;
-/** The data of a new deliverable (ev create), the one builder of onRunDone and handDeliverable: empty fields are left out. */
-const dlvData = ({ repo, branch, tip, lane, run, delivers, done_utc, source, after }) => Object.fromEntries(Object.entries({ repo, branch, tip, lane, run, delivers, done_utc, source, after }).filter(([, v]) => v));
+/** The data of a new deliverable (ev create), the one builder of writeDone and handDeliverable: empty fields are left out. */
+const dlvData = ({ repo, branch, tip, lane, run, delivers, done_utc, source, after, ruling }) => Object.fromEntries(Object.entries({ repo, branch, tip, lane, run, delivers, done_utc, source, after, ruling }).filter(([, v]) => v));
 
 // ---------- work-order W7 (PLAN 5.4 item 1): land in order ----------
 // 39 of 171 territory cases of the week of 28 Nov closed `merge: conflict`: two branches on one file raced to main and the second met
