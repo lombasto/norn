@@ -45,13 +45,14 @@ export default cx => {
     if (!queueCli) throw fail(409, "this dashboard is not the machine's own (norn dash): it queues no lane");
     asking = true;
     try {
+      // `norn lane new` takes --project only (its project selects the state); `norn run --queue` takes both
       const { breach: b, cause, stage } = f.target, cli = queueCli, loc = ['--project', p.file, '--state', p.state];
       const notes = p.lane_defaults?.notes ? path.resolve(expandLate(p.lane_defaults.notes, { lane: SPEED_FIX_LANE })).replace(/\\/g, '/') : null;
       const brief = path.join(path.resolve(p.briefs_dir || path.join(p.state, 'briefs')), `${SPEED_FIX_LANE}-${stage}-brief.md`);
       const others = cx.speed.breaches().filter(x => x.budget !== b.budget).map(breachWords);
       await fs.promises.mkdir(path.dirname(brief), { recursive: true });
       await fs.promises.writeFile(brief, briefText(b, cause, { stage, scope: scopeOf(cause, await routeFiles()), others, project: p.name, notes, root: cx.metaRootDir ? cx.fwdP(cx.metaRootDir) : null }));
-      const l = await cli(['lane', 'new', SPEED_FIX_LANE, ...loc, '--as', 'dashboard']);
+      const l = await cli(['lane', 'new', SPEED_FIX_LANE, '--project', p.file, '--as', 'dashboard']);
       if (l.code) { refused.set(stage, cliFail(l).message); throw cliFail(l); }
       const r = await cli(['run', '--queue', '--executor', p.executors?.claude || !p.executors ? 'claude' : Object.keys(p.executors)[0], '--lane', SPEED_FIX_LANE, '--stage', stage, '--brief', brief, '--priority', 'P2', ...loc, '--as', 'dashboard']);
       const m = r.code ? null : /\b(?:QUEUED|STARTED) (RUN-[\w-]+)/.exec(r.out);

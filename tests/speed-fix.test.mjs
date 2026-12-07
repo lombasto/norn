@@ -78,8 +78,10 @@ test('the queue makes the speed-fix lane through the real `norn lane new` argume
   let t = Date.parse('2026-12-06T10:00:00Z');
   const box = {}, fx = fakeCli(box), seen = [];
   const cli = async args => { if (args[0] !== 'lane') return fx.cli(args);
-    seen.push(args); const out = [], err = [], code = laneCmd(args.slice(1), {}, s => out.push(s), s => err.push(s));
-    return { code, out: out.join('\n') + '\n', err: err.join('\n') }; };
+    // the CLI the dashboard starts inherits its META_ROOT: here the fixture's root, so the project's state is the fixture's (laneCmd is sync)
+    seen.push(args); const out = [], err = [], was = process.env.META_ROOT; process.env.META_ROOT = box.f.root;
+    try { const code = laneCmd(args.slice(1), {}, s => out.push(s), s => err.push(s)); return { code, out: out.join('\n') + '\n', err: err.join('\n') }; }
+    finally { if (was === undefined) delete process.env.META_ROOT; else process.env.META_ROOT = was; } };
   const f = box.f = await fixture({ project: { lane_defaults: { worktree: '${state}/wt/${lane}' } }, dash: { speedEvalMs: 0, speedClock: () => t, speedFixCli: cli } });
   try {
     const g = a => { const r = spawnSync('git', ['-C', f.pa.root, ...a], { encoding: 'utf8', windowsHide: true }); assert.equal(r.status, 0, r.stderr); };
