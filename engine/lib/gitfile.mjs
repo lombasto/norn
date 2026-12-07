@@ -8,7 +8,7 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 
-export const GITFILE = { max_commits: 200, max_bytes: 2 * 1024 * 1024, timeout_ms: 10000, cache: 50 };
+export const GITFILE = { max_commits: 200, max_bytes: 2 * 1024 * 1024, timeout_ms: 10000, cache: 50, renames: 5 };
 /** how git is started: the program and the arguments before git's own (a test's fake git), and how many processes were started */
 export const GITRUN = { cmd: 'git', pre: [], started: 0 };
 const HEX40 = /^[0-9a-f]{40}$/;
@@ -69,20 +69,46 @@ const fwd = f => String(f).split('\\').join('/');
 const keyOf = (...a) => JSON.stringify(a);
 
 // ---------- history ----------
+/** a -z diff's tokens (--raw, then --numstat) -> [{ status, from, to, added, removed }] (paths as git gave them: top-relative) */
+function diffsOf(t) {
+  const out = [], by = new Map();
+  for (let i = 0; i < t.length; i++) {
+    if (t[i].startsWith(':')) { const status = t[i].split(' ').at(-1), two = /^[RC]/.test(status), d = { status, from: t[i + 1], to: t[two ? i + 2 : i + 1], added: null, removed: null };
+      out.push(d); by.set(d.to, d); i += two ? 2 : 1; continue; }
+    const m = /^(-|\d+)\t(-|\d+)\t(.*)$/.exec(t[i]); if (!m) continue;
+    const to = m[3] || t[i + 2], d = by.get(to); if (!m[3]) i += 2;
+    if (d) { d.added = m[1] === '-' ? null : +m[1]; d.removed = m[2] === '-' ? null : +m[2]; }
+  }
+  return out;
+}
+/** git's -z log of FORMAT with --raw --numstat -> [{ hash, short, date, author, subject, parents, d (the first diff | undefined: a merge) }] */
+const FORMAT = '--format=%x1e%H%x1f%h%x1f%aI%x1f%an%x1f%s%x1f%P';
+const recsOf = out => out.toString('utf8').split('\x1e').slice(1).map(rec => {
+  const z = rec.indexOf('\0'), [hash, short, date, author, subject, parents] = (z < 0 ? rec : rec.slice(0, z)).split('\x1f');
+  return { hash, short, date: new Date(date).toISOString(), author, subject, parents: parents ? parents.split(' ') : [], d: diffsOf(z < 0 ? [] : rec.slice(z + 1).replace(/^\n/, '').split('\0'))[0] };
+});
 /** the file's commits, newest first, following renames (Commit.path the file's name in that commit, repo-relative), and per commit the
- *  name it had before (from, for the commit's change) */
+ *  name it had before (from, for the commit's change). source-speed S1: not `git log --follow`, which walks every side of every merge
+ *  (no history simplification: 4.5 s on a 4,200-commit repo of PR merges for a file of 3 commits, against 0.5 s for the plain path walk,
+ *  as `git log -- file` lists it): a path walk, and only at the commit that added the path (its walk reached the start; not a root
+ *  commit) one `git show` asks whether the add was a rename; one was: the walk goes on from that commit's parent under the name it had
+ *  there (at most GITFILE.renames of them) */
 async function commitsOf(repo, file) {
   const w = await where(repo), f = fwd(file);
   return kept(keyOf('log', path.resolve(repo), f, w.head), async () => {
-    const { out } = await run(repo, ['log', '--follow', '-z', '--numstat', '-M', `-n${GITFILE.max_commits + 1}`, '--format=%x1e%H%x1f%h%x1f%aI%x1f%an%x1f%s', '--', f]);
-    const strip = p => p.startsWith(w.prefix) ? p.slice(w.prefix.length) : p, all = [];
-    let cur = f;   // the file's name walking back in time: from a rename's commit on, the name it had before
-    for (const rec of out.toString('utf8').split('\x1e').slice(1)) {
-      const z = rec.indexOf('\0'), [hash, short, date, author, subject] = (z < 0 ? rec : rec.slice(0, z)).split('\x1f'), t = z < 0 ? [] : rec.slice(z + 1).replace(/^\n/, '').split('\0');
-      let added = null, removed = null, from = cur, to = cur;
-      const m = /^(-|\d+)\t(-|\d+)\t(.*)$/.exec(t[0] ?? '');
-      if (m) { added = m[1] === '-' ? null : +m[1]; removed = m[2] === '-' ? null : +m[2]; if (m[3]) from = to = strip(m[3]); else { from = strip(t[1]); to = strip(t[2]); } }
-      all.push({ c: { hash, short, date: new Date(date).toISOString(), author, subject, added, removed, path: to }, from }); cur = from;
+    const strip = p => p.startsWith(w.prefix) ? p.slice(w.prefix.length) : p, all = [], max = GITFILE.max_commits + 1;
+    let at = 'HEAD', name = w.prefix + f;   // where the walk goes on and the file's name there (top-relative): a rename moves both back
+    for (let hop = 0; hop <= GITFILE.renames && all.length < max; hop++) {
+      const n = max - all.length, { out } = await run(repo, ['log', '--no-merges', '-z', '--raw', '--numstat', `-n${n}`, FORMAT, at, '--', `:(top,literal)${name}`]);
+      const rs = recsOf(out);
+      for (const r of rs) all.push({ c: { hash: r.hash, short: r.short, date: r.date, author: r.author, subject: r.subject, added: r.d?.added ?? null, removed: r.d?.removed ?? null, path: strip(name) }, from: strip(name) });
+      const last = rs.at(-1);
+      if (rs.length === n || last?.d?.status !== 'A' || !last.parents.length) break;   // cut at max, or the path's start is no add with a parent: no rename
+      const mv = diffsOf((await run(repo, ['show', '-z', '--raw', '--numstat', '-M', '--format=', '--diff-merges=first-parent', last.hash])).out.toString('utf8').replace(/^\n/, '').split('\0'))
+        .find(d => /^R/.test(d.status) && d.to === name);
+      if (!mv) break;
+      Object.assign(all.at(-1), { from: strip(mv.from) }); Object.assign(all.at(-1).c, { added: mv.added, removed: mv.removed });
+      at = `${last.hash}^`; name = mv.from;
     }
     return { head: w.head, list: all.slice(0, GITFILE.max_commits), truncated: all.length > GITFILE.max_commits };
   });
