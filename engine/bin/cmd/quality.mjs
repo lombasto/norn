@@ -37,7 +37,7 @@ import { usageWeek, formatUsageWeek, fileLine } from '../../lib/usageweek.mjs';
 import { readingsNow } from '../../lib/calib.mjs';
 import { idleReport, formatIdle, findSession, CAP } from '../../lib/idlegaps.mjs';
 import { threadFile } from '../../lib/chatact.mjs';
-import { speedReport, formatSpeed } from '../../lib/speed.mjs';
+import { speedReport, formatSpeed, writeSpeedReading } from '../../lib/speed.mjs';
 import { fail } from '../../lib/clierr.mjs';
 import { runStats, formatRunStats, RS_BY } from '../../lib/runstats.mjs';
 import { refusals, HOOK_RULES, hookRules } from '../../lib/scope.mjs';
@@ -504,7 +504,7 @@ export function tokensCmd(argv, env, out, err) {
 }
 
 // ---------- worker-speed: norn speed - tok/s and the wall split of each ended worker run, by the number of workers running beside it ----------
-const SPEED_USAGE = 'usage: norn speed [--hours N] [--json] [--project project.json | --state D] [--machine F] [--now UTC]    (read-only; default the last 24 h; no --project / --state = every project in machine.json)';
+const SPEED_USAGE = 'usage: norn speed [--hours N] [--json] [--project project.json | --state D] [--machine F] [--now UTC]    (default the last 24 h; no --project / --state = every project in machine.json; writes only <state root>/speed-reading.json, the verdict STATUS shows)';
 
 export function speedCmd(argv, env, out, err) {
   try {
@@ -526,8 +526,11 @@ export function speedCmd(argv, env, out, err) {
     else if (m.machine?.projects?.length) targets = m.machine.projects.map(p => { const project = loadProject(p.config, { meta: m.root }); return { project, state: project.state }; });
     else { const { project, state } = where(flags, env); targets = [{ project, state }]; }
     const parts = targets.map(t => ({ project: t.project?.name || path.basename(path.resolve(t.state)), items: Object.values(loadState(t.state).items) }));
-    const rep = speedReport(parts, { now, hours, projectsDir: projectsDirOf(m.machine, env), cpu: readCpu({ file: cpuLogFile(m.root), from: now - (hours + 48) * 3600000, to: now }) });
+    // tool-wait S1: each project's GPU lock (gpu_lock_file, the file gpu_lock.ps1 holds) is a lock its runs' shell results may name
+    const gpuLocks = [...new Set(targets.map(t => t.project?.gpu_lock_file).filter(Boolean).map(g => path.basename(g)))];
+    const rep = speedReport(parts, { now, hours, gpuLocks, projectsDir: projectsDirOf(m.machine, env), cpu: readCpu({ file: cpuLogFile(m.root), from: now - (hours + 48) * 3600000, to: now }) });
     out(flags.json ? JSON.stringify(rep, null, 1) : formatSpeed(rep));
+    writeSpeedReading(path.dirname(path.resolve(targets[0].state)), rep);   // the state root of the projects: STATUS reads it there
     return 0;
   } catch (e) {
     if (e instanceof RunError || e instanceof ConfigError) return fail(err, e.message, SPEED_USAGE);
@@ -827,7 +830,7 @@ export const COMMANDS = {
   usage: { run: usageCmd, usage: USAGE_USAGE, help: [['Plan and land work', 110, 'norn usage                        where the week\'s tokens went: per lane + stage, top 5 spenders (--sources: what fills the contexts, the files read most)\n                                   (--idle: what idle gaps cost a session\'s prompt cache, the replay of a capped keep-warm ping)']] },
   runstats: { run: runstatsCmd, usage: RUNSTATS_USAGE, help: [['Plan and land work', 115, 'norn runstats                     the box score: per ended worker run its facts, per lane / config / dwarf an index against the crew']] },
   tokens: { run: tokensCmd, help: [['Plan and land work', 120, 'norn tokens check                 the token counter\'s error per model against the runs\' own counts; whether its weights hold']] },
-  speed: { run: speedCmd, help: [['Plan and land work', 140, 'norn speed                        worker speed: tok/s, model / tools / tests / idle per ended run, by workers running (the cap\'s data)']] },
+  speed: { run: speedCmd, help: [['Plan and land work', 140, 'norn speed                        worker speed: tok/s, the wall split (model, tests, build, git, agent, lock waits, tools, idle) by workers running, the lock verdict']] },
   guard: { run: guardCmd, usage: GUARD_USAGE, help: [['Plan and land work', 130, 'norn guard                        the usage guard: live runs vs their peers, open alarms (watch / rule / sources)']] },
   models: { run: modelsCmd, usage: MODELS_USAGE, help: [['Machine', 50, 'norn models                      the models each harness offers this login, live (refresh: ask the CLIs now)']] },
   context: { run: contextCmd, help: [['Machine', 60, 'norn context probe               what each launch switch takes off turn 1 on this Claude Code version (21 Haiku launches)']] },

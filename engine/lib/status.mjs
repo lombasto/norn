@@ -23,6 +23,7 @@ import { ciMain } from './ciwatch.mjs';
 import { limitLines } from './limitgate.mjs';
 import { isApi, billingLine } from './billing.mjs';
 import { readPause, PAUSE_MODES, pauseFiles } from './pausemode.mjs';
+import { speedReadingLine } from './speed.mjs';
 
 const pad = n => String(n).padStart(2, '0');
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -232,6 +233,8 @@ function runCountsSection(o, B, items, now, lastCk, staleMs) {
   const L = [`## Runs (NEW = ended since the last tick ${localMd(lastCk)}; full: running, NEW, unreviewed; paths relative to STATE; caps count the live runs of every project)`,
     ...runLines(items, o.state, now, lastCk),
     `- claude workers alive: ${alive} / cap ${cs(B.max_claude_workers)}`,
+    // tool-wait S1: what the workers wait on, as the last `norn speed` read it (its reading at the state root; no transcript read here)
+    ...[speedReadingLine(o.stateRoot ?? path.dirname(path.resolve(o.state)), now.getTime())].filter(Boolean),
     `- codex exec runs: ${cx.length} / cap ${cs(B.max_codex)}`,
     `- codex split: astra=${astra} / cap ${cs(astraCap)}; sol=${sol} / cap ${cs(solCap)}`];
   if (agy || B.max_agy !== undefined) L.push(`- agy runs: ${agy} / cap ${cs(B.max_agy)}`);

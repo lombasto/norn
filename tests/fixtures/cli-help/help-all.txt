@@ -41,7 +41,7 @@ Plan and land work:
   norn runstats                     the box score: per ended worker run its facts, per lane / config / dwarf an index against the crew
   norn tokens check                 the token counter's error per model against the runs' own counts; whether its weights hold
   norn guard                        the usage guard: live runs vs their peers, open alarms (watch / rule / sources)
-  norn speed                        worker speed: tok/s, model / tools / tests / idle per ended run, by workers running (the cap's data)
+  norn speed                        worker speed: tok/s, the wall split (model, tests, build, git, agent, lock waits, tools, idle) by workers running, the lock verdict
   norn size                         the sessions of a lane stage: floor, first edit, peak against the marks they ran under, a verdict
   norn tests                        lean tests, measured: per-test time + coverage, mutant kill sets, the merge check, the wave gate
   norn slop                         SloppaChoppa: check a branch, fix, the rule list (rules), line counts, the meter, the daily report

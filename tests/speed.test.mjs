@@ -44,7 +44,8 @@ test('speedOf: tok/s of generation time, the wall split model / tools / tests / 
   assert.equal(s.model_ms, 24000);
   assert.equal(s.tok_s, 1100 / 24, '1100 output tokens in 5 + 5 + 10 + 4 s');
   assert.deepEqual([s.test_ms, s.tool_ms, s.idle_ms], [60000, 10000, 106000]);
-  assert.deepEqual(s.pct, { model: 12, tools: 5, tests: 30, idle: 53 });
+  assert.deepEqual(s.pct, { model: 12, tests: 30, build: 0, git: 0, agent: 0, wait: 0, tools: 5, idle: 53 });
+  assert.deepEqual(s.waits, {});
   assert.equal(s.out_per_h, 1100 * 18);
   assert.equal(s.ctx_per_h, 4000 * 18);
   assert.equal(speedWords(s), 'tok/s 46 · model 12 % · tests 30 %');
@@ -54,7 +55,7 @@ test('speedOf: a window counts the requests that ended in it and the part of eac
   const c = fold(LINES.slice(0, 4));   // the test command is still running
   const s = speedOf(c, { from: T0 + 30000, to: T0 + 50000 });
   assert.equal(s.requests, 0); assert.equal(s.tok_s, null);
-  assert.deepEqual(s.pct, { model: 0, tools: 0, tests: 100, idle: 0 }, 'the test command still running is test time');
+  assert.deepEqual(s.pct, { model: 0, tests: 100, build: 0, git: 0, agent: 0, wait: 0, tools: 0, idle: 0 }, 'the test command still running is test time');
   assert.deepEqual(speedOf(fold([...LINES.slice(0, 3), asst(7, 'm1', 'q1', 'r1', [{ type: 'tool_use', id: 't1', name: 'Read', input: {} }], 200)]), { from: T0 + 30000, to: T0 + 50000 }).pct.tools, 100);
   const w = speedOf(fold(), { from: T0 + 60000, to: T0 + 100000 });
   assert.equal(w.requests, 2); assert.equal(w.model_ms, 15000); assert.equal(w.test_ms, 7000); assert.equal(w.tool_ms, 10000);
@@ -119,12 +120,89 @@ test('speedReport: one row per ended worker run in the window, grouped by worker
   const h = Object.fromEntries(rep.hourly.map(x => [x.from.slice(11, 16), x]));
   assert.equal(h['11:00'].workers, 2); assert.equal(h['11:00'].done, 0, 'RUN-2 ended done at 12:00, in the next hour');
   assert.equal(h['12:00'].done, 1); assert.ok(Math.abs(h['12:00'].workers - 59 / 60) < 1e-9);
-  assert.deepEqual(rep.groups.map(g => [g.workers, g.hours, g.done_per_h]), [[1, 1, 1], [2, 1, 0]]);
+  assert.deepEqual(rep.groups.map(g => [g.workers, g.hours, g.runs_done_per_clock_h]), [[1, 1, 1], [2, 1, 0]]);
+  assert.deepEqual(rep.groups[0].shares, { model: 12, tests: 30, build: 0, git: 0, agent: 0, wait: 0, tools: 5, idle: 53 }); assert.deepEqual(rep.groups[0].waits, {});
+  assert.equal(rep.verdict, null, 'no group of 3 runs');
   const txt = formatSpeed(rep);
-  assert.match(txt, /RUN-1 +run-1 +opus-5-5 +medium +1\/1\.0\/1 +30 +46 +12 +5 +30 +53 +3 +1k +done/);
+  assert.match(txt, /RUN-1 +run-1 +opus-5-5 +medium +1\/1\.0\/1 +30 +46 +12 +30 +0 +0 +0 +0 +5 +53 +3 +1k +done/);
   assert.match(txt, /RUN-2 .* no transcript/);
-  assert.match(txt, /^2 +2 +- +- +80 +1 +0\.0$/m);
+  assert.match(txt, /^2 +2 +- +- +- +- +- +- +- +- +- +80 +1 +0\.0$/m);
   assert.doesNotMatch(txt, /demo:RUN-1/, 'one project: bare run ids');
+});
+
+// tool-wait S1 (RM-a-133): one tool call from s0 to s1 s (no model request: the wall is tool time and idle only), its result text
+const call = (s0, s1, id, name, input, text = 'ok') => [{ type: 'assistant', timestamp: at(s0), message: { id: 'c' + id, content: [{ type: 'tool_use', id, name, input }] } },
+  { type: 'user', timestamp: at(s1), message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: [{ type: 'text', text }] }] } }];
+const W100 = { from: T0, to: T0 + 100000 };
+
+test('a shell call whose result says `Blocking waiting for file lock on build directory` counts as wait:cargo-build, not tools', () => {
+  const s = speedOf(fold([...call(0, 60, 'b1', 'Bash', { command: 'cargo build --release' }, '    Blocking waiting for file lock on build directory\n   Compiling x v0.1.0')]), W100);
+  assert.deepEqual(s.waits, { 'cargo-build': 60000 });
+  assert.deepEqual([s.pct.wait, s.pct.build, s.pct.tools, s.pct.idle], [60, 0, 0, 40], 'a sign without a duration: the whole call is the wait (upper bound)');
+  const c = speedOf(fold([...call(0, 20, 'b2', 'Bash', { command: 'cargo check' }, 'Blocking waiting for file lock on package cache')]), W100);
+  assert.deepEqual(c.waits, { 'cargo-cache': 20000 });
+  const g = speedOf(fold([...call(0, 10, 'g1', 'Bash', { command: 'git commit -m x' }, 'fatal: Unable to create \'.git/index.lock\': File exists.\nAnother git process seems to be running')]), W100);
+  assert.deepEqual([g.waits, g.pct.git], [{ git: 10000 }, 0]);
+  // the project's GPU lock: a wait line naming its gpu_lock_file's base name, read when the fold is given the name
+  const gpu = call(0, 30, 'p1', 'PowerShell', { command: '.\\run_bench.ps1' }, 'waiting for GPU.lock (held by bench 10:02)');
+  assert.deepEqual(speedOf(fold(gpu), W100).waits, {}, 'no GPU lock named: no GPU wait');
+  const cg = speedInit(['GPU.lock']); for (const j of gpu) onSpeed(cg, j);
+  assert.deepEqual(speedOf(cg, W100).waits, { gpu: 30000 });
+  assert.deepEqual(speedOf(fold(call(0, 10, 'r1', 'Read', { file_path: 'log.txt' }, 'Blocking waiting for file lock on build directory')), W100).waits, {}, 'a file that quotes a sign is no wait: shell results only');
+});
+
+test('`gate lock: taken after 3.0 min` counts 3 min as wait:gate and the rest of the call as its own bin', () => {
+  const s = speedOf(fold(call(0, 600, 't1', 'Bash', { command: 'norn tests run tests/a.test.mjs' }, 'gate lock: held by pid 1 (ci-suite) - waiting\ngate lock: taken after 3.0 min\nℹ pass 3')), { from: T0, to: T0 + 600000 });
+  assert.deepEqual(s.waits, { gate: 180000 });
+  assert.deepEqual([s.wait_ms, s.test_ms, s.tool_ms], [180000, 420000, 0]);
+  assert.deepEqual([s.pct.wait, s.pct.tests], [30, 70]);
+});
+
+test('a `cargo build` call is build, a `git fetch` is git, an Agent / Task call is agent, a Read is other; the shares sum to ~100', () => {
+  const s = speedOf(fold([...call(0, 10, 'a', 'Bash', { command: 'cargo build --release' }), ...call(10, 20, 'b', 'Bash', { command: 'cd repo && git fetch origin' }),
+    ...call(20, 40, 'c', 'Agent', { prompt: 'x' }), ...call(40, 50, 'd', 'Task', { prompt: 'y' }), ...call(50, 60, 'e', 'Read', { file_path: 'a.mjs' }),
+    ...call(60, 65, 'f', 'PowerShell', { command: 'npm run build' }), ...call(65, 70, 'g', 'Bash', { command: 'cargo test --no-run' })]), W100);
+  assert.deepEqual(s.pct, { model: 0, tests: 0, build: 20, git: 10, agent: 30, wait: 0, tools: 10, idle: 30 });
+  assert.equal(Object.values(s.pct).reduce((a, b) => a + b, 0), 100);
+  // an open call is binned by its name and command too: a subagent still running is agent time
+  assert.equal(speedOf(fold(call(0, 50, 'x', 'Agent', { prompt: 'z' }).slice(0, 1)), W100).pct.agent, 100);
+});
+
+// N worker runs side by side over [0, 100 s], each with a transcript of one call that waited `waitS` s on `sign`
+function sideBySide(t, n, waitS, sign = 'Blocking waiting for file lock on build directory') {
+  const projects = path.join(t, 'projects'), dir = path.join(projects, 'C--wt'); fs.mkdirSync(dir, { recursive: true });
+  const items = Array.from({ length: n }, (_, i) => {
+    fs.writeFileSync(path.join(dir, `sid-${i}.jsonl`), call(0, waitS, 'w' + i, 'Bash', { command: 'cargo build' }, sign).concat(call(waitS, 90, 'r' + i, 'Read', { file_path: 'a' })).map(j => JSON.stringify(j)).join('\n') + '\n');
+    return { id: `RUN-${i + 1}`, kind: 'run', state: 'exited', created: at(0), history: [{ ev: 'end', ts: at(100) }], end: { outcome: 'done' }, data: { kind: 'worker', session_id: `sid-${i}` } };
+  });
+  return { projects, items };
+}
+
+test('groups carry the median share of each bin and each lock by workers running', () => {
+  const { projects, items } = sideBySide(mkTmp('norn-speed-grp-'), 3, 30);
+  const rep = speedReport([{ project: 'demo', items }], { now: T0 + 3600000, hours: 24, projectsDir: projects });
+  const g = rep.groups.find(x => x.workers === 3);
+  assert.equal(g.runs, 3);
+  assert.deepEqual(g.shares, { model: 0, tests: 0, build: 0, git: 0, agent: 0, wait: 30, tools: 60, idle: 10 });
+  assert.deepEqual(g.waits, { 'cargo-build': { ms: 30000, pct: 30 } });
+});
+
+test('a lock whose median wait share at the top workers group is >= 15 % of wall gives `rep.verdict`; none, no verdict', () => {
+  const a = sideBySide(mkTmp('norn-speed-vd-'), 3, 22);
+  const rep = speedReport([{ project: 'demo', items: a.items }], { now: T0 + 3600000, hours: 24, projectsDir: a.projects });
+  assert.deepEqual(rep.verdict, { lock: 'cargo-build', pct: 22, workers: 3, runs: 3 });
+  assert.match(formatSpeed(rep), /^cargo-build waits are 22 % of wall at 3 workers \(3 runs\): set the cap on this, or /m);
+  const b = sideBySide(mkTmp('norn-speed-vd-'), 3, 10);
+  const low = speedReport([{ project: 'demo', items: b.items }], { now: T0 + 3600000, hours: 24, projectsDir: b.projects });
+  assert.equal(low.verdict, null); assert.match(formatSpeed(low), /^no lock waits over 15 % of wall at 3 workers \(3 runs\)$/m);
+  const c = sideBySide(mkTmp('norn-speed-vd-'), 2, 50);
+  assert.equal(speedReport([{ project: 'demo', items: c.items }], { now: T0 + 3600000, hours: 24, projectsDir: c.projects }).verdict, null, 'under 3 runs at the top group: no verdict');
+});
+
+test('formatSpeed prints `runs done per clock hour (all workers)`, never `done/h`', () => {
+  const a = sideBySide(mkTmp('norn-speed-lbl-'), 1, 5), txt = formatSpeed(speedReport([{ project: 'demo', items: a.items }], { now: T0 + 3600000, hours: 24, projectsDir: a.projects }));
+  assert.match(txt, /runs done per clock hour \(all workers\)/); assert.doesNotMatch(txt, /done\/h/);
+  assert.match(txt, /model% {2}tests% {2}build% {2}git% {2}agent% {2}wait% {2}tools% {2}idle%/);
 });
 
 test('the Runs line: the server\'s words, a live run marked as its last 10 min', () => {
@@ -145,8 +223,12 @@ test('norn speed: the table and --json from the records, the transcripts and the
   const run = (...a) => spawnSync(process.execPath, [META, 'speed', '--state', state, '--now', at(3600), ...a], { encoding: 'utf8', timeout: 60000, env });
   const txt = run();
   assert.equal(txt.status, 0, txt.stderr);
-  assert.match(txt.stdout, /RUN-1 +gen +opus-5-5 +medium +1\/1\.0\/1 +55 +46 +12 +5 +30 +53/);
+  assert.match(txt.stdout, /RUN-1 +gen +opus-5-5 +medium +1\/1\.0\/1 +55 +46 +12 +30 +0 +0 +0 +0 +5 +53/);
   const j = JSON.parse(run('--json', '--hours', '2').stdout);
   assert.equal(j.hours, 2); assert.equal(j.rows[0].speed.out, 1100); assert.equal(j.rows[0].cpu.avg, 55); assert.match(j.method, /api-request/);
+  // the reading STATUS shows: at the state root (the state dir's parent), the last run's window and verdict
+  const reading = JSON.parse(fs.readFileSync(path.join(path.dirname(state), 'speed-reading.json'), 'utf8'));
+  assert.deepEqual([reading.v, reading.at, reading.hours, reading.verdict, reading.groups.map(g => [g.workers, g.runs])], [1, at(3600), 2, null, [[1, 1]]]);
+  assert.equal(reading.groups[0].shares.tests, 30);
   assert.equal(run('--hours', '0').status, 2); assert.equal(run('--bogus').status, 2);
 });
