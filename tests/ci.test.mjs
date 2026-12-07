@@ -194,3 +194,25 @@ test('nightly.yml: cron 06:00 UTC + dispatch; e2e, norn smoke, the load-flaky se
   const code = t.split(/\r?\n/).filter(l => !l.trim().startsWith('#')).join('\n');
   assert.doesNotMatch(code, /retry|retries|continue-on-error/i, 'never retries');
 });
+
+// RM-a-91 (MAIL-b-291): a Node-version red shows in CI first. A machine's `norn tests run` gives every test file NODE_OPTIONS=--import
+// of the read recorder (testcache.mjs withRecorder), and on Node 26 that import sends `node x.txt` through the ESM loader
+// (ERR_UNKNOWN_FILE_EXTENSION); ci-suite adds no recorder, so the job sets NODE_OPTIONS itself, its URL built on the runner.
+test('nightly.yml: a node26 job runs the whole suite on Node 26 under the read recorder\'s --import, Rust parts through ensurePart; no retry', () => {
+  const t = WF('nightly.yml'), lines = t.split(/\r?\n/), i = lines.indexOf('  node26:');
+  assert.ok(i > 0 && lines.indexOf('jobs:') < i, 'a node26 job');
+  const e = lines.findIndex((l, k) => k > i && /^ {0,2}\S/.test(l)), j = lines.slice(i + 1, e < 0 ? undefined : e).filter(l => l.trim() && !l.trim().startsWith('#')).map(l => l.trim());
+  assert.ok(j.includes('runs-on: ubuntu-latest') && j.includes('timeout-minutes: 60') && !j.some(l => /^(needs|continue-on-error|strategy):/.test(l)), 'ubuntu, 60 min, needs nothing');
+  const n = j.indexOf('- uses: actions/setup-node@v4');
+  assert.deepEqual(j.slice(n, n + 3), ['- uses: actions/setup-node@v4', 'with:', 'node-version: 26'], 'Node 26');
+  const key = WF('ci.yml').split(/\r?\n/).map(l => l.trim()).find(l => l.startsWith('key: rust-hook-code-jobguard-'));
+  const c = j.indexOf('path: .git/norn/rust/bin'), b = j.findIndex(l => l.startsWith("- name: Norn's Rust parts"));
+  assert.ok(c > n && j[c - 2] === '- uses: actions/cache@v4' && j[c + 1] === key, 'the Rust bin cache, ci.yml shard\'s key');
+  assert.ok(b > c && j.slice(b + 1, b + 5).join('|') === 'env:|PARTS: hook code jobguard|shell: bash|run: |' && j.includes('import { ensurePart, binOf } from "./engine/lib/rustbin.mjs";'), 'ensurePart after the cache');
+  const sb = j.indexOf('- name: configure the browsers\' SUID sandbox helper (Linux)'), s = j.indexOf('- name: suite on Node 26 under the read recorder (fails only on a red not in tests/KNOWN-REDS.txt)');
+  assert.ok(sb > b && s > sb, 'the SUID sandbox step, then the suite');
+  const step = j.slice(s + 1), body = step.slice(step.indexOf('run: |') + 1);
+  assert.deepEqual(body.slice(0, 3), [`rec=$(node -p "require('url').pathToFileURL('engine/lib/readrec.mjs').href")`, 'export NODE_OPTIONS="--import $rec"', 'node engine/bin/ci-suite.mjs'],
+    'NODE_OPTIONS holds the recorder\'s file URL built on the runner, then the whole suite (no shard, no --changed)');
+  assert.doesNotMatch(lines.filter(l => !l.trim().startsWith('#')).join('\n'), /retry|retries|continue-on-error/i, 'never retries');
+});
