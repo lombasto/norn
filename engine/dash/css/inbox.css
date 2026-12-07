@@ -1,5 +1,6 @@
 /* The Inbox page (pages/inbox.mjs): the title line with its filter chips and ? help, a question's head row, the answer row, the
-   "possibly answered" hint. The question card itself (.q, .opts, .qthread) is base.css's. */
+   "possibly answered" hint, a send on its way or refused (the Inbox's and the Controller thread's). The question card itself (.q, .opts,
+   .qthread) is base.css's; a directive on its way in the Records table (.rec-pending) too. */
 #inbox-needs .lhelp{margin-left:auto}
 .qhead{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.qtitle{font-size:15px;min-width:0;overflow-wrap:anywhere}
 /* the answer row: Choose, the typed box, Send. The box takes a line of its own where the row is too narrow for it (a phone: beside
@@ -16,10 +17,12 @@
 .opt[role=radio][aria-checked=true] .ohead::after{content:"selected";margin-left:auto;padding:0 7px;border-radius:5px;background:var(--ink);color:var(--bg);font-size:12px;font-weight:700}
 .qmaybe{margin:8px 0;padding:8px 10px}.qmaybe .primary{margin-left:8px}.qans{margin:6px 0}
 #inbox-machine,#inbox-audit,#inbox-fixer,#inbox-enforce{margin-bottom:12px}#inbox-clear{margin-bottom:12px}
-/* inbox-live S1: a message on its way (an Inbox thread, the Controller thread) and the reason of a send that was not taken, beside its control */
+/* inbox-live S1: a message on its way (an Inbox thread, the Controller thread) and the reason of a send that was not taken, beside its control.
+   dash-speed S14: a refused one stays in its thread, framed in the bad colour, its reason in its head and a Retry under it (solid: no fade) */
 .qsending,.ev-sending{opacity:.65}.qsending{border-left-style:dashed}
 .qfail{color:var(--bad);flex-basis:100%;overflow-wrap:anywhere;min-width:0}
-#chat-fail{position:absolute;left:14px;right:14px;bottom:100%;padding:4px 8px;background:var(--bad-bg);border:1px solid var(--bad)}
+.qfailed{border-left-color:var(--bad);border-left-style:dashed}.ev-failed .bubble{border:1px dashed var(--bad)}.ev-failed .who{color:var(--bad);overflow-wrap:anywhere}
+.qretry{display:flex;gap:6px;flex-wrap:wrap;margin-top:4px}.ev-failed .qretry{justify-content:flex-end}
 /* inbox-live S2: the line of a reply on its way (an Inbox question's thread, the Controller thread): a play triangle that moves (.pulse:
    norn.css animates it under the motion policy, so it is still under reduced motion and QUIET), who answers, what it does, a clock.
    A stall or an overdue answerer: a still pause mark in the warn colour. It wraps on a phone. */
