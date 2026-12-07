@@ -83,7 +83,7 @@ test('homeChip: "on <name>" with the title "home <id> (<name>)"; the bare id whe
 test('Settings > Sync: the Computers block has one row per home with a name input; this computer is marked; Save names', () => {
   setHomeNames({ a: 'Desk' });
   try {
-    const sync = { home: 'a', remote: 'set', head: 'abc1234567', pushed: true, fetched_at: '2026-11-23T10:00:00Z', homes: [{ home: 'b', head: 'def', lag_s: 300, ahead_s: 0 }] };
+    const sync = { home: 'a', remote: 'set', head: 'abc1234567', pushed: true, fetched_at: '2026-11-23T10:00:00Z', homes: [{ home: 'b', head: 'def', newest_at: '2026-11-23T09:55:00Z', ahead_s: 0 }] };
     const html = settings({ sections: SECTIONS.filter(c => c.id === 'sync'), settings: [], sync, project: 'demo', version: 'v1' }, { setCat: 'sync', now: T0 });
     const block = html.slice(html.indexOf('id="sync-homes"'));
     assert.ok(html.includes('id="sync-homes"'), 'the Computers block');

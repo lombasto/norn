@@ -129,7 +129,7 @@ test('the Ledger page: a Homes block (head, last fetch, lag, clock) and a Claims
     assert.equal(d.homes?.home, 'a', JSON.stringify(d.homes));
     const b = d.homes.rows.find(x => x.home === 'b');
     assert.ok(b && /^[0-9a-f]{40}$/.test(b.head), JSON.stringify(d.homes));
-    assert.ok(Number.isFinite(b.lag_s) && b.lag_s >= 0, 'lag in seconds');
+    assert.ok(Date.parse(b.newest_at) <= Date.now(), 'the newest record time (the page counts the lag)');
     assert.ok('ahead_s' in b, 'the clock offset field');
     assert.ok(d.homes.fetched_at, 'the last fetch');
     const w = d.claims?.work?.find(c => c.key === 'work/kestrel/b/slop.json');
