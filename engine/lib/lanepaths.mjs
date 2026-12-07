@@ -11,13 +11,13 @@ import { stageArgs, isMergeRun, checkinPolicy } from './checkins.mjs';
 import { isWork } from './gate.mjs';
 import { LIVE, endTs } from './lifecycle.mjs';
 import { lanePathsFile, workByRecords } from './lanestate.mjs';
-import { landableRun } from './deliverables.mjs';
+import { landableRun, onRuledDone } from './deliverables.mjs';
 
 // work-order W5r2: a lane's next stage QUEUED behind its PR (RUN-b-1834 under RUN-b-1835's fix on doc-findings-view, RUN-b-1838 under RUN-b-1837's
 // on work-order) has not touched the worktree: it neither holds the path nor is the lane's last run. Only a claimed / running run, which may
 // still commit, holds it - LIVE here held the end's push, and the tick's, until the queued run started. The one rule of tickPaths and followerPrs.
 /** pathRun(runs: the lane's work runs, oldest first) -> the run whose end the path to main judges, or null while one is claimed / running */
-export const pathRun = runs => { const on = runs.filter(x => x.state !== 'queued'); return on.some(x => LIVE.includes(x.state)) ? null : on.at(-1) ?? null; };
+const pathRun = runs => { const on = runs.filter(x => x.state !== 'queued'); return on.some(x => LIVE.includes(x.state)) ? null : on.at(-1) ?? null; };
 
 // DLV-a-237 (DEC-a-681, DEC-a-683): ci-fix lanes are reused and a check-in may not unarchive, so a DONE run can end on an archived lane: its
 // work newer than the lane's last archive takes the path to main (push, path row, PR); an archive after the run's end is the lane's closing
@@ -25,7 +25,26 @@ export const pathRun = runs => { const on = runs.filter(x => x.state !== 'queued
 // controller-window H1b (D7, RUN-b-1948): a park stops a lane's new runs, not the landing of its finished work - the check-in parked
 // lanes-planned while S1 ran, S1 ended DONE, and nothing pushed it until the controller did by hand.
 /** pathLane(l, r) -> true when the lane's last work run r is on the path to main: active / done / parked lanes, an archived one only after its archive */
-export const pathLane = (l, r) => ['active', 'done', 'parked'].includes(l.state) || (l.state === 'archived' && (r.history.findLast(h => h.ev === 'end')?.ts ?? '') > (l.history.findLast(h => h.ev === 'archive')?.ts ?? ''));
+const pathLane = (l, r) => ['active', 'done', 'parked'].includes(l.state) || (l.state === 'archived' && (r.history.findLast(h => h.ev === 'end')?.ts ?? '') > (l.history.findLast(h => h.ev === 'archive')?.ts ?? ''));
+
+// ruling-lands S1 (RM-a-86): the owner's ruling alone carries the lane. A stopped last run whose tip an in-force decision counts done
+// (landableRun's ruling: the one reader of rulings) takes the path to main with no CLOSE or MERGE run after it - DEC-a-778 counted
+// inbox-live's stopped S3 done, and nothing moved it until home a ran a no-commit close-out (DEC-a-787). Only while the branch is still
+// at the ruled tip: a commit after it is work the ruling never saw. The one gate of tickPaths and followerPrs (mergeland.mjs).
+/**
+ * pathGate(l, work: the lane's work runs oldest first, decisions, at: run -> { tip, ... } (where the caller reads that run's branch))
+ * -> { run, ...at(run), ruling? } when the lane takes the path to main: its last work run ended DONE, or a ruling counts the stopped
+ * work done at the branch tip (run: the run that made it, still stopped on its record) | null
+ */
+export function pathGate(l, work, decisions, at) {
+  const r = pathRun(work);
+  if (!r || r.state !== 'exited' || !pathLane(l, r)) return null;
+  if (r.end?.outcome === 'done') return { run: r, ...at(r) };
+  const land = landableRun(work, decisions);
+  if (!land.ruling) return null;
+  const w = at(land.run);
+  return w.tip === land.tip ? { run: land.run, ...w, ruling: land.ruling } : null;
+}
 
 /**
  * The tick's step, and the run's end's for its own lane (work-order W5: norn lane land, lanes.mjs landLane). o: { project (file, root,
@@ -38,22 +57,23 @@ export const pathLane = (l, r) => ['active', 'done', 'parked'].includes(l.state)
 export function tickPaths(state, { project: p = {}, now = Date.now(), git = makeGit(), cli = null, dry = false, lane = null } = {}) {
   const st = loadState(state), main = p.deliverables?.main || 'main', cp = checkinPolicy(p.policy);
   const before = readJsonS(lanePathsFile(state))?.paths || {};
-  const dlvs = Object.values(fold(readEvents(recordsFile(state, 'deliverable'))).items).filter(d => d.kind === 'deliverable');
+  const readDlvs = () => Object.values(fold(readEvents(recordsFile(state, 'deliverable'))).items).filter(d => d.kind === 'deliverable');
+  let dlvs = readDlvs();
   const byLane = {}, holds = (() => { try { return loadShared(state, 'lane').items; } catch { return {}; } })();
   for (const r of Object.values(st.items)) if (r.kind === 'run' && r.data?.lane && isWork(r.data)) (byLane[r.data.lane] ??= []).push(r);
   const paths = lane ? Object.fromEntries(Object.entries(before).filter(([k]) => k !== lane)) : {}, out = [], decisions = Object.values(st.items).filter(i => i.kind === 'decision');
   for (const l of Object.values(st.items)) {
     if (l.kind !== 'lane' || (lane && laneName(l.id, state) !== lane)) continue;
     const name = laneName(l.id, state), runs = (byLane[name] || []).sort((a, b) => runNum(a.id) - runNum(b.id));
-    const work = runs.filter(x => !isMergeRun(x.data)), r = pathRun(work);
-    if (!r || r.state !== 'exited' || r.end?.outcome !== 'done' || !pathLane(l, r)) continue;
-    const branch = r.end?.branch || r.data.branch, wt = r.data.worktree && fs.existsSync(r.data.worktree) ? r.data.worktree : null, dir = wt || p.root;
-    if (!branch || branch === main || !dir) continue;
-    const tip = git(dir, ['rev-parse', '--verify', '-q', `refs/heads/${branch}`], { allowFail: true })?.trim() || r.end?.head;
-    if (!tip) continue;
+    const work = runs.filter(x => !isMergeRun(x.data));
+    const at = x => { const branch = x.end?.branch || x.data.branch, wt = x.data.worktree && fs.existsSync(x.data.worktree) ? x.data.worktree : null, dir = wt || p.root;
+      return { branch, wt, dir, tip: branch && branch !== main && dir ? git(dir, ['rev-parse', '--verify', '-q', `refs/heads/${branch}`], { allowFail: true })?.trim() || x.end?.head : null }; };
+    const gate = pathGate(l, work, decisions, at);
+    if (!gate?.tip) continue;
+    const { run: r, branch, wt, dir, tip, ruling } = gate, ruled = ruling ? `, ruled done by ${ruling}` : '';
     if (before[name]?.state === 'merged' && before[name].tip === tip) { paths[name] = before[name]; continue; }   // merged stays merged: no git per tick
     const merges = runs.filter(x => isMergeRun(x.data) && runNum(x.id) > runNum(r.id));
-    const set = v => (paths[name] = { lane: name, run: r.id, branch, tip, since: endTs(r), ...v });
+    const set = v => (paths[name] = { lane: name, run: r.id, branch, tip, since: endTs(r), ...(ruling ? { ruling } : {}), ...v });
     const found = a => { const was = before[name], now_ = paths[name]; if (was?.state !== now_.state || was?.why !== now_.why) out.push({ id: l.id, act: a, note: now_.why }); };
     const ahead = Number(git(dir, ['rev-list', '--count', `${main}..${tip}`], { allowFail: true })?.trim() || 0);
     if (!ahead || workOnMain(dir, tip, main, { git })) { if (ahead || merges.some(m => m.end?.outcome === 'done')) set({ state: 'merged', sha: tip.slice(0, 7) }); continue; }
@@ -80,8 +100,10 @@ export function tickPaths(state, { project: p = {}, now = Date.now(), git = make
       const ok = !dry && !dirty && git(dir, ['push', 'origin', `${tip}:refs/heads/${branch}`], { allowFail: true }) !== null;
       if (!ok) { set({ state: 'at_risk', why: `${ahead} commit(s) on ${branch} not pushed${dirty || dry ? '' : ' (the push was refused)'}${risk ? ': ' + risk : ''}` }); found('at_risk'); continue; }
       git(dir, ['fetch', '-q', 'origin', branch], { allowFail: true });
-      out.push({ id: l.id, act: 'pushed', note: `pushed ${branch} ${tip.slice(0, 7)} (${ahead} commit(s) of ${r.id})` });
+      out.push({ id: l.id, act: 'pushed', note: `pushed ${branch} ${tip.slice(0, 7)} (${ahead} commit(s) of ${r.id}${ruled})` });
     }
+    // ruling-lands S1: no DONE end wrote the ruled tip's deliverable `done`, so the tick does, before it reads the open deliverable
+    if (ruling && !dry && onRuledDone(state, r.id, { tip, ruling, git })) dlvs = readDlvs();
     const open = dlvs.find(d => d.state === 'open' && d.data.lane === name && (!d.data.branch || d.data.branch === branch));
     if (open) { set({ state: 'pr', dlv: open.id, pr: open.data.pr ?? null, risk }); continue; }
     const tried = merges.at(-1);
