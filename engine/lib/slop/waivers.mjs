@@ -54,12 +54,12 @@ function copyChanges(ctx, file, entries, at) {
   const text = ctx.text('head', file), lines = (text ?? '').split('\n');
   let head, base;
   try { head = new Map(entries(text)); } catch (e) { return { bad: { file, line: 1, msg: e.message.split('\n')[0], snippet: 'unparsed' } }; }
-  try { base = new Map(entries(ctx.text('base', file))); } catch { base = new Map(); }
+  try { base = new Map(entries(ctx.text('base', file))); } catch { base = new Map(); /* a base copy that does not parse: every head entry reads as added */ }
   const keys = [...new Set([...head.keys(), ...base.keys()])].filter(k => canon(head.get(k)) !== canon(base.get(k)));
   return { changed: keys.map(k => ({ key: k, entry: head.get(k), line: Math.max(1, at(lines, k) + 1) })) };
 }
-// key order is no change: a hand-written entry and Norn's rewrite of it mean the same
-const isObj = x => !!x && typeof x === 'object' && !Array.isArray(x);
+// key order is no change: a hand-written entry and Norn's rewrite of it mean the same. isObj is check.mjs's too (it imports this module)
+export const isObj = x => !!x && typeof x === 'object' && !Array.isArray(x);
 const canon = v => JSON.stringify(v ?? null, (k, x) => (isObj(x) ? Object.fromEntries(Object.keys(x).sort().map(y => [y, x[y]])) : x));
 
 /** K28 (kind `waivers`, machine): every entry the branch adds to the copy (new, or changed from the base's) with no active record of the
@@ -96,7 +96,7 @@ const copyLine = (lines, key) => {
 // found / accept (data.rule_files: every entry of each file's `after`) -> Set(key + entry); a slop proposal's Install (data.proposal: its
 // decision keeps no text, so it backs its rule's P- file and patch entry whatever they say) -> Set(P- id)
 function decidedChanges(state) {
-  const made = new Set(), installed = new Set(), put = (k, e) => made.add(`${k} ${canon(e)}`), parse = t => { try { return t == null ? {} : JSON.parse(t); } catch { return {}; } };
+  const made = new Set(), installed = new Set(), put = (k, e) => made.add(`${k} ${canon(e)}`), parse = t => { try { return t == null ? {} : JSON.parse(t); } catch { return {}; /* a decision whose text does not parse backs no entry */ } };
   for (const d of Object.values(loadState(state).items)) {
     if (d.kind !== 'decision' || !d.data) continue;
     const { slop_rule: s, rule_files: files, proposal: p } = d.data;

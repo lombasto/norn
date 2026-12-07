@@ -18,7 +18,7 @@ import { model, SECRETS_RULE } from './voice.mjs';
 import { registerKind, loadRegister, registerFile } from './register.mjs';
 import { graphAt, cycles, ALL_KINDS, LOAD_KINDS } from '../codegraph.mjs';
 import { readText, readdirS, existsS, prime } from '../fsnap.mjs';
-import { waiverFile, rulesCopyFile, parseRulesCopy, renderRulesCopy, RULES_FILE } from './waivers.mjs';
+import { waiverFile, rulesCopyFile, parseRulesCopy, renderRulesCopy, RULES_FILE, isObj } from './waivers.mjs';
 import { placeOf } from '../advisory.mjs';
 import { compileHookRule, hookRulesDir } from '../scope.mjs';
 import { atomicWrite } from '../policy.mjs';
@@ -63,7 +63,6 @@ function checkRule(r, f) {
 }
 // slop-langs SPEC 3.4: tool ast-grep; match { <pack id>: [{ rule, constraints?, message }] } (ast-grep's own keys, passed through);
 // shadow_langs names packs of match. Nothing else: a rule of the deleted ESLint selector form (selectors) does not load.
-const isObj = x => !!x && typeof x === 'object' && !Array.isArray(x);
 const astData = r => r.tool === 'ast-grep' && !('selectors' in r) && isObj(r.match) && Object.keys(r.match).length > 0
   && Object.entries(r.match).every(([p, ms]) => PACKS[p] && Array.isArray(ms) && ms.length && ms.every(m => isObj(m.rule) && typeof m.message === 'string' && m.message.trim()
     && (m.constraints === undefined || isObj(m.constraints)) && Object.keys(m).every(k => ['rule', 'constraints', 'message'].includes(k))))
