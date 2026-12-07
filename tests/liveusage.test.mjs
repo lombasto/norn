@@ -7,7 +7,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { syncBuiltinESMExports } from 'node:module';
-import { readingOf, readLive, writeLive, liveFile } from '../engine/lib/liveusage.mjs';
+import { readingOf, readLive, writeLive, liveFile, liveNow, liveOf } from '../engine/lib/liveusage.mjs';
 import { adapterFor } from '../engine/lib/harness/index.mjs';
 import { createChat } from '../engine/lib/chat.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
@@ -48,6 +48,19 @@ test('liveFile: <metaRoot>/local/live-usage.json; readLive keeps the 30 min rule
   assert.equal(readLive(f, 30, NOW.getTime()), null, 'not a number');
   fs.writeFileSync(f, '{torn');
   assert.equal(readLive(f), null);
+});
+
+// model-limits S3b: the readers' one choice - o.live (a reading or null) when given, else the fresh file under metaRoot(o.env)
+test('liveNow: o.live wins (null = no reading); else the file under META_ROOT while under 30 min old; liveOf is readLive on a text', () => {
+  const root = mkTmp('liveusage-now-'), r = readingOf(EV, NOW), env = { META_ROOT: root }, t = NOW.getTime();
+  fs.mkdirSync(path.join(root, 'local'), { recursive: true }); fs.writeFileSync(liveFile(root), JSON.stringify(r));
+  assert.deepEqual(liveNow({ env }, t + 60000), r);
+  assert.equal(liveNow({ env }, t + 31 * 60000), null, 'stale');
+  assert.equal(liveNow({ env, live: null }, t), null, 'o.live null: none, the file unread');
+  assert.deepEqual(liveNow({ env: { META_ROOT: mkTmp('liveusage-none-') }, live: r }, t), r);
+  assert.equal(liveNow({ env: { META_ROOT: mkTmp('liveusage-none-') } }, t), null, 'no file');
+  assert.deepEqual(liveOf(JSON.stringify(r), 30, t), r);
+  for (const bad of ['null', '{torn', '', JSON.stringify({ ...r, seven_day_pct: '52' })]) assert.equal(liveOf(bad, 30, t), null, bad);
 });
 
 test('chatEvents claude: the rate_limit_event is handed on as a rate event (the stream fixture has exactly one)', () => {
