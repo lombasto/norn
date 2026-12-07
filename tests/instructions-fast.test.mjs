@@ -123,8 +123,9 @@ test('a stale view is served at once while ONE rebuild runs; the rebuild ends wi
   const f = await fixture({ dash: { insTtlMs: -1 } });   // -1, not 0: always stale, a view built in this very millisecond too (INS-RACE)
   try {
     fs.writeFileSync(path.join(f.pa.root, 'CLAUDE.md'), '# Rules\n');
-    let s = (await f.get('/api/instructions?project=kestrel')).data;
-    for (let i = 0; s.pending && i < 1200; i++) { await sleep(100); s = (await f.get('/api/instructions?project=kestrel')).data; }
+    // dash-process P3: a rebuild waits 10 x the last scan of this process; a view kept on disk (no scan yet) is stale on the ttl alone
+    fs.mkdirSync(f.pa.state, { recursive: true });
+    fs.writeFileSync(path.join(f.pa.state, VIEW_FILE), JSON.stringify({ v: bigView(), paras: [], at: new Date(Date.now() - 1000).toISOString(), hash: 'h0' }));
     const x = (await f.get('/api/instructions?project=kestrel')).data;   // ttl -1: stale -> served at once + a rebuild runs
     assert.equal(x.refreshing, true); assert.equal(x.pending, false); assert.ok(Date.parse(x.at));
     const at0 = x.at, y = (await f.get('/api/instructions?project=kestrel')).data;

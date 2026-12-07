@@ -35,9 +35,10 @@ export default cx => {
   const { fail, one, st, rec, line, track, runsOf, policyOf, readA, refusedOf } = cx;
   // META-TEND P6: the Guard overview = a query over the advisory records of every phase + SloppaChoppa's open BLOCK findings (it owns
   // no data; first_seen / new come from the one seen store, advisory.mjs crossings). A part that fails names itself and the rest shows.
-  // The instructions part is the Context module's shared scan (pending before its first answer).
-  function insForGuard(p) {
-    const c = cx.use('context').insCache(p);
+  // The instructions part is the Context module's shared scan (pending before its first answer). dash-process P3: the Slop page's parts
+  // ask for it (insAsk); the header part (every page's header, Runs, Settings) and the POSTs read the kept view and ask nothing.
+  function insForGuard(p, ask) {
+    const c = ask ? cx.use('context').insAsk(p) : cx.use('context').insCache(p);
     return { v: c.v ?? (c.error ? { error: c.error } : null), pending: !c.v && !c.error };
   }
   let bands = null;   // meter.json's bands: an engine file, read once (it was read sync in every answer)
@@ -52,11 +53,11 @@ export default cx => {
     return { ...head, bands: (bands ??= loadMeter().bands), groups: last.groups || {}, trend: s.filter(x => x.day >= since).map(x => ({ day: x.day, score: x.score })),
       top: (last.top || []).map(o => ({ ...o, abs: path.join(home, o.file).replace(/\\/g, '/') })) };
   }
-  async function guardOf(p) {
+  async function guardOf(p, { ask = false } = {}) {
     await Promise.all([prime({ files: [...testsFiles(p.state), ...slopFiles(p.state), targetsFile(p.state), ...lintersFiles()] }), primeRules(p.project_dir)]);   // META-DASH-ASYNC R1: the parts' files on fs.promises
     const errors = [], fault = (name, e, dflt) => { errors.push(`${name}: ${String(e.message).slice(0, 200)}`); return dflt; };
     const part = (name, f, dflt) => { try { return f(); } catch (e) { return fault(name, e, dflt); } }, partA = async (name, f, dflt) => { try { return await f(); } catch (e) { return fault(name, e, dflt); } };
-    const ig = insForGuard(p), ins = ig.v?.error ? (errors.push(ig.v.error), null) : ig.v, tests = part('tests', () => cx.use('tests').testedView(p.state), null), advice = await cx.use('spend').adviceOf(p).catch(e => { errors.push(`models: ${String(e.message).slice(0, 200)}`); return null; });
+    const ig = insForGuard(p, ask), ins = ig.v?.error ? (errors.push(ig.v.error), null) : ig.v, tests = part('tests', () => cx.use('tests').testedView(p.state), null), advice = await cx.use('spend').adviceOf(p).catch(e => { errors.push(`models: ${String(e.message).slice(0, 200)}`); return null; });
     // the project's one SloppaChoppa switch: off = no slop rows (his recorded holds stay on disk)
     const pol = policyOf(p).policy, slop = pol.slop.enabled;
     // S13: a held branch's open blocks from the one parse of holds.json (host.mjs openBlocks parses it again per branch: 1 MB, 8 branches on solve-shack)
@@ -114,7 +115,7 @@ export default cx => {
   async function guardAt(p, url) {
     const name = url.searchParams.get('part'), lim = Number(url.searchParams.get('limit'));
     if (!GUARD_PARTS.includes(name)) throw unknownPart(name);
-    const g = await guardOf(p);
+    const g = await guardOf(p, { ask: name !== 'header' });
     if (name === 'header') return guardHead(g);
     if (name === 'rules') Object.assign(g, await ruleRows(p, g.precision));   // slop-rules-ui S1: the rule table, for this part only
     if (name === 'age') try { g.structure = structureOf(slopSeries(p.state).days); } catch (e) { g.structure = { error: String(e.message).slice(0, 200) }; }   // RM-42 S2: series.json (primed with the slop files); a torn file is said in the chart's place

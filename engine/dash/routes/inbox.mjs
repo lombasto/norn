@@ -179,7 +179,7 @@ export default cx => {
   // paths as written -> { path: Docs key } for those the Docs reader holds (a scan row or a project doc; a bare name only when one such file has it)
   function docsOf(p, want) {
     const docs = {}; if (!want.length) return docs;
-    const { insCache } = cx.use('context'), { docsList, fwdLow } = cx.use('docs');   // the scan's files and the project's docs: their pages' shares
+    const { insCache } = cx.use('context'), { docsList, fwdLow } = cx.use('docs');   // the scan's files (the kept view: no ask, dash-process P3) and the project's docs
     const rows = [...(insCache(p).v?.rows || []).filter(r => r.exists).map(r => ({ key: r.id, path: r.path })), ...docsList(p).filter(d => d.exists).map(d => ({ key: docKey(d.i), path: d.path }))];
     const byPath = new Map(rows.map(r => [fwdLow(r.path), r.key])), byName = new Map();
     for (const r of rows) { const b = path.posix.basename(fwdLow(r.path)); byName.set(b, byName.has(b) ? null : r.key); }   // a name two files share opens neither
