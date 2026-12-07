@@ -86,7 +86,7 @@ export async function loadTab(tab, project, get, ctx = {}) {
     const arch = () => get(`/api/lanes?${q}&archived=1`), shown = new Set(ctx.laneShow ?? []).has('archived');
     const [l, plan, a0] = await Promise.all([get(`/api/lanes?${q}`), Promise.resolve().then(() => get(`/api/plan?${q}`)).catch(() => null), shown ? arch() : null]);
     const id = ctx.place?.tab === 'lanes' ? ctx.place.id : null, a = a0 ?? (id && l.archived_n > 0 && !(l.lanes || []).some(x => x.name === id) ? await arch() : null);
-    return { ...l, lanes: a ? [...(l.lanes || []), ...(a.lanes || [])] : l.lanes, archived_loaded: !!a, plan, sub, limit };
+    return { ...l, lanes: a ? [...(l.lanes || []), ...(a.lanes || [])] : l.lanes, dwarves: { ...l.dwarves, ...a?.dwarves }, rm_titles: { ...l.rm_titles, ...a?.rm_titles }, archived_loaded: !!a, plan, sub, limit };   // lanes-size S1: each answer names its rows' dwarves and roadmap items once
   }
   if (tab === 'runs') {   // stage RUNS: the live part + the queue's plan (up next: holds, estimate, priority); the last history part stands in, marked, until the new one lands
     const [a, plan, guard] = await Promise.all([get(`/api/agents?${q}&part=live${runsWin(ctx.runsWindow)}`), Promise.resolve().then(() => get(`/api/plan?${q}`)).catch(() => null), guardGet(get, q, all)]);

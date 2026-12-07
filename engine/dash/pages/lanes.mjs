@@ -38,7 +38,7 @@ export const LANE_SHOW_DEFAULT = ['needs', 'running', 'stopped', 'waiting', 'pla
 const LINKS = ['old', 'archived'];
 export const laneKey = (project, lane) => `${project}:${lane}`;
 // RM-34: why the lane exists (purpose.mjs laneDriver): the objective, its sources as small links (RM / DIR / DEC / Q open the record,
-// a brief or doc the Docs reader); no source = the finding as a chip. Shown in the open row.
+// a brief or doc the Docs reader); no source = the finding as a chip. Shown in the open row, from its details (GET /api/lane).
 const SRC_WORD = { brief: 'brief', doc: 'doc' };
 export const laneSrcLink = s => s.doc ? `<button class="lnk lane-src" data-go="docs" data-goins="${esc(s.doc)}" title="${esc(`${s.id}: ${s.title}`)}">${esc(SRC_WORD[s.kind])}</button>`
   : `<a class="lane-src" data-rid="${esc(s.id)}" href="${esc(s.href)}" title="${esc(s.title)}">${esc(s.id)}</a>`;
@@ -46,9 +46,9 @@ export const laneWhy = d => !d ? '' : !d.sources.length ? `<div class="lane-why"
   : `<details class="lane-why"><summary title="${esc(d.objective)}">${esc(d.objective)}</summary><ul class="small">${d.sources.map(s => `<li>${laneSrcLink(s)} ${esc(s.title)}</li>`).join('')}</ul></details>
     <div class="lane-srcs small">${d.sources.map(laneSrcLink).join(' ')}</div>`;
 // lanes-planned S2 (owner, DIR-b-35: "take you to the roadmap tab exactly with that roadmap piece"): the row's head, closed or open, carries
-// the lane's roadmap item as the id chip - its driver's first roadmap source, "+n" for the others (their ids and titles in its title); no
-// item, no chip. A tap goes through index.html's ridGo (the one jump), keeping this lane as the page's place so Back returns to its row
-const rmHead = l => { const rm = (l.driver?.sources || []).filter(s => s.kind === 'rm'), more = rm.slice(1); if (!rm.length) return '';
+// the lane's roadmap item as the id chip - its driver's first roadmap source (row.rm, resolved by rowOf), "+n" for the others (their ids and
+// titles in its title); no item, no chip. A tap goes through index.html's ridGo (the one jump), keeping this lane as the page's place so Back returns to its row
+const rmHead = l => { const rm = l.rm || [], more = rm.slice(1); if (!rm.length) return '';
   return ` <a class="rid r-rm lane-rm" data-rid="${esc(rm[0].id)}" data-project="${esc(l.project)}" data-lane="${esc(l.name)}" href="?project=${esc(encodeURIComponent(l.project))}&amp;tab=roadmap#rm-${esc(rm[0].id)}" title="${esc(rm[0].title)}">${esc(rm[0].id)}</a>${
     more.length ? `<span class="lane-rm-more small mute" title="${esc(more.map(s => `${s.id}: ${s.title}`).join('\n'))}">+${more.length}</span>` : ''}`; };
 // where the output goes (laneOutput: a PR to the repo, or the notes) is the story's Landed line when the lane's state has no delivery
@@ -156,7 +156,7 @@ const runNo = id => Number(/(\d+)$/.exec(id)?.[1] ?? 0);
 const START = { handoff: ['⇢ hand-off', ' cont'], round: ['· round', ''] };
 function flow(l) {
   const rs = l.runs || [], last = rs.reduce((a, r) => (!a || runNo(r.id) > runNo(a.id) ? r : a), null), stages = [];
-  for (const r of rs) if (stages.at(-1)?.[0].stage === r.stage) stages.at(-1).push(r); else stages.push([r]);
+  for (const r of rs) if (stages.length && stages.at(-1)[0].stage === r.stage) stages.at(-1).push(r); else stages.push([r]);   // a run with no stage has no key (lanes-size)
   const start = r => { const [word, cls] = START[r.link] ?? ['· fresh start', '']; return `<span class="fl-j${cls}" title="${esc(linkWords(r) || 'a fresh start: no run before it on this stage')}">${word}${r.link === 'round' ? esc(` ${r.round} of ${r.of}`) : ''}</span>`; };
   const run = r => `${start(r)}<span class="fl-run t-${RUN_TOKEN[r.cls] ?? 'idle'}"><b>${esc(r.id)}</b>${runWho(r.dwarf, r.kind_word)} <span class="mute">${esc(ranWords(r))}</span>${r.helpers ? ` <span class="fl-h">+${r.helpers} helper${r.helpers === 1 ? '' : 's'}</span>` : ''}${shape(RUN_TOKEN[r.cls] ?? 'idle')}</span>`;
   const by = last?.by ? `<span class="small mute">${esc(last.id)} started by <b>${esc(last.by)}</b></span>` : '';
@@ -176,18 +176,18 @@ const laneUsd = l => (l.usd?.runs ? `<span class="mono lane-usd" title="every ru
 // before it is loaded only that: "nothing landed" was a claim no source made, beside a `before` fact that reads "landed as PR #8"
 function story(l, ctx) {
   const d = ctx.laneDetail === laneKey(l.project, l.name) ? ctx.laneDet : undefined, det = d && !d.error ? d : null, now = ctx.now, px = pageProse(ctx, l.project);
-  const brief = (l.driver?.sources || []).find(s => s.kind === 'brief');
-  const asked = brief ? `${laneSrcLink(brief)} ${esc(brief.title)}` : '<span class="mute">no brief</span>';
+  const brief = (det?.driver?.sources || []).find(s => s.kind === 'brief'), unread = d === null ? 'loading ...' : 'not loaded';   // lanes-size S1: the driver and the output come with the details
+  const asked = brief ? `${laneSrcLink(brief)} ${esc(brief.title)}` : `<span class="mute">${det ? 'no brief' : unread}</span>`;
   // the owner's case (slop-waiver-b9): a lane with no run says why in words, never a bare "no runs"
   const prs = det?.prs || [], ran = (l.runs || []).length || l.run ? flow(l) : l.st.group === 'away' ? `<span class="mute">no run here: it runs at home ${esc(l.home)}</span>`
     : prs.length ? '<span>no run: committed by hand</span>' : `<span class="mute">${det ? 'nothing built yet' : 'no run'}</span>`;
   const dv = trackOf(l), mine = dv && prs.find(p => p.number === dv.pr), more = prs.filter(p => p !== mine);
-  const landed = [dv ? `${track(dv)}${mine?.merged_at ? ` <span class="small mute">merged ${esc(fmtTime(mine.merged_at, now))}</span>` : ''}` : laneOut(l.output),
-    ...more.map(p => `${prLink(p)} ${chip(PR_CLS[p.state] ?? 'idle', p.state)}${p.merged_at ? ` <span class="small mute">${p.state === 'merged' ? '' : 'merged '}${esc(fmtTime(p.merged_at, now))}</span>` : ''}`)].filter(Boolean).join(' · ') || `<span class="mute">${det ? 'no pull request' : d === null ? 'loading ...' : 'not loaded'}</span>`;   // another PR's chip already says merged: the time alone
+  const landed = [dv ? `${track(dv)}${mine?.merged_at ? ` <span class="small mute">merged ${esc(fmtTime(mine.merged_at, now))}</span>` : ''}` : laneOut(det?.output),
+    ...more.map(p => `${prLink(p)} ${chip(PR_CLS[p.state] ?? 'idle', p.state)}${p.merged_at ? ` <span class="small mute">${p.state === 'merged' ? '' : 'merged '}${esc(fmtTime(p.merged_at, now))}</span>` : ''}`)].filter(Boolean).join(' · ') || `<span class="mute">${det ? 'no pull request' : unread}</span>`;   // another PR's chip already says merged: the time alone
   const ruled = (det?.asks || []).filter(a => !a.open && a.answer), answer = a => [a.answer.choice && `(${a.answer.choice})`, a.answer.text].filter(Boolean).join(' ');
   const decided = d === undefined ? `<span class="mute">not loaded</span> ${detailBtn(l)}` : d === null ? '<span class="mute">loading ...</span>' : d.error ? `${chip('bad', 'not loaded')} <span class="small">${esc(d.error)}</span>`
     : ruled.map(a => `<span class="ls-item">${idChip(a.id, px, { title: `${a.answer.by}, ${fmtTime(a.answer.at, now)}` })} ${proseLine(a.title, px)} <span class="mute">→ ${proseLine(answer(a), px)}</span></span>`).join(' ') || '<span class="mute">nothing ruled</span>';
-  const asks = det ? det.asks.filter(a => a.open).length : l.st.facts.filter(f => f.key === 'ask').length, pick = det?.plan?.open ?? 0;
+  const asks = det ? det.asks.filter(a => a.open).length : saidOf(l, 'ask').length, pick = det?.plan?.open ?? 0;
   const open = [l.ask ? `${idChip(l.ask, px)} open question` : '', asks ? `<button class="lnk" data-tab="inbox" title="questions on this lane waiting for your answer, in the Inbox">${plural(asks, 'open ruling')}</button>` : '',
     pick ? plural(pick, 'stage') + ' to pick' : ''].filter(Boolean).join(' · ') || '<span class="mute">nothing open</span>';
   const line = (k, v) => `<div class="ls-${k.toLowerCase()}"><dt>${k}</dt><dd>${v}</dd></div>`;
@@ -199,13 +199,13 @@ function story(l, ctx) {
 const feedSlot = (l, ctx, open) => open && l.run && l.st.group !== 'away' && ctx.laneDetail === laneKey(l.project, l.name)
   ? `<section id="run-feed-slot" data-project="${esc(l.project)}" data-run="${esc(l.run)}" data-kind="tools" data-seed="lane"></section>` : '';
 function expand(l, ctx, open) {
-  const g = l.progress, k = laneKey(l.project, l.name), line = [progLine(l), subsWord(g)].filter(Boolean).join(', ');
+  const g = l.progress, k = laneKey(l.project, l.name), det = ctx.laneDetail === k && ctx.laneDet && !ctx.laneDet.error ? ctx.laneDet : null, line = [progLine(l), subsWord(g)].filter(Boolean).join(', ');
   const ex = l.executor && exClass(l.executor) !== 'claude' ? '' : l.executor ? `<span>${esc(l.executor)}</span>` : '';
   const facts = [`<span class="mono">${esc(l.id)}</span>`, l.run ? `<span class="mono">${esc(l.run)}</span>${runWho(l.dwarf, l.kind_word)}` : '', ex, `<span class="mute">${esc(l.st.reason)}</span>`].filter(Boolean).join(' · ');
   return `<div class="lexp" id="lx-${esc(l.name)}"${open ? '' : ' hidden'}>${story(l, ctx)}${feedSlot(l, ctx, open)}
     <div class="lexp-cols"><div>${line ? `<div class="small"><b>${esc(l.st.stage ?? 'Brief')}</b>: ${esc(line)}</div>` : ''}${g ? progDetail(g) : l.run_state === 'running' ? '<p class="small mute">No brief checklist for this run.</p>' : ''}</div>
-    <div>${laneWhy(l.driver)}${overlapChips(l.overlap)}${pathChips(l)}<div class="small lfacts">${facts}</div>${l.st.group !== 'archived' ? `<div class="rowacts">${btn('archive', l, 'Archive', 'ghost')}</div>` : ''}</div></div>
-    ${ctx.laneDetail === k && ctx.laneDet && !ctx.laneDet.error ? laneDetail(ctx.laneDet, ctx, ctx.laneFile) : ''}</div>`;
+    <div>${laneWhy(det?.driver)}${overlapChips(l.overlap)}${pathChips(l)}<div class="small lfacts">${facts}</div>${l.st.group !== 'archived' ? `<div class="rowacts">${btn('archive', l, 'Archive', 'ghost')}</div>` : ''}</div></div>
+    ${det ? laneDetail(det, ctx, ctx.laneFile) : ''}</div>`;
 }
 // owner 2026-11-23: who runs the lane - its latest run's dwarf (or kind word) · the agent file · the executor and model (Claude too)
 const whoLine = l => !l.run ? '' : `<div class="lwho small">${[runWho(l.dwarf, l.kind_word), l.agent ? `<span class="mono">${esc(l.agent)}</span>` : '', l.executor || l.model ? exChip(l.executor, l.model, l.effort) : ''].filter(Boolean).join(' · ')}</div>`;
@@ -302,11 +302,15 @@ export function laneDetail(d, ctx = {}, file = null) {
     ${plan ? `<div class="lane-det-sec" id="lane-follow"><h4>Follow-up</h4>${plan}</div>` : ''}
     <div class="lane-det-sec" id="lane-outputs"><h4>Outputs <span class="small mute inspath">${esc(d.dir)}</span></h4>${nr}${outs}</div>${fileViewer(file, ctx)}</section>`;
 }
+// lanes-size S1: an answer's row names its dwarves (its subject run's and each bead's) and its roadmap items by id, the answer once each
+// (dwarves, rm_titles: routes/lanes.mjs answerOf); the row is drawn with them in place
+const rowOf = (l, d) => { const dw = id => d.dwarves?.[id] ?? null;
+  return { ...l, dwarf: dw(l.dwarf), runs: (l.runs || []).map(r => ({ ...r, dwarf: dw(r.dwarf) })), rm: (l.rm || []).map(id => ({ id, title: d.rm_titles?.[id] ?? id })) }; };
 export function lanes(d, ctx) {
   const show = new Set(ctx.laneShow ?? LANE_SHOW_DEFAULT), hide = ctx.archiving ?? new Set(), undo = ctx.laneUndo;
   // dash-speed S13: the archived rows load only when shown (ui.mjs loadTab); not loaded, the answer's archived_n keeps their count true
   const left = d.archived_loaded ? 0 : d.archived_n ?? 0;
-  const all = (d.lanes || []).filter(l => !hide.has(laneKey(l.project, l.name))), n = k => (k === 'planned' ? (d.planned || []).length : all.filter(l => l.st.group === k).length + (k === 'archived' ? left : 0));
+  const all = (d.lanes || []).filter(l => !hide.has(laneKey(l.project, l.name))).map(l => rowOf(l, d)), n = k => (k === 'planned' ? (d.planned || []).length : all.filter(l => l.st.group === k).length + (k === 'archived' ? left : 0));
   // MAIL-29: the type filter - one type at a time (none = all); its chips count the types of the rows the groups show ("no type" once, here)
   const kind = ctx.laneType ?? null, typeOf = l => l.lane_type?.type ?? 'no type', shown = all.filter(l => show.has(l.st.group));
   const kinds = [...new Set([...shown.map(typeOf), ...(kind ? [kind] : [])])].sort();
