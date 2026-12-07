@@ -487,7 +487,7 @@ test('S2: norn remote setup --apply / off --apply beside a running dashboard are
 const WRITES = ['writeFileSync', 'appendFileSync', 'mkdirSync', 'unlinkSync', 'renameSync', 'fsyncSync', 'rmSync', 'openSync'];
 const syncWrites = async fn => {
   const seen = [], orig = Object.fromEntries(WRITES.map(k => [k, fs[k]]));
-  for (const k of WRITES) fs[k] = function (...a) { seen.push(`${k} ${new Error().stack.split('\n').slice(2).find(l => /engine[\/]/.test(l))?.trim() ?? '?'}`); return orig[k].apply(this, a); };
+  for (const k of WRITES) fs[k] = function (...a) { seen.push(`${k} ${new Error().stack.split('\n').slice(2).find(l => /engine[\\/]/.test(l))?.trim() ?? '?'}`); return orig[k].apply(this, a); };
   syncBuiltinESMExports();   // the engine's named imports see the patched forms
   try { return { r: await fn(), seen }; } finally { Object.assign(fs, orig); syncBuiltinESMExports(); }
 };

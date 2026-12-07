@@ -10,7 +10,7 @@ import path from 'node:path';
 import { randomBytes, createHash, timingSafeEqual } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { which } from './paths.mjs';
-import { updateMachine } from './config.mjs';
+import { updateMachineAsync } from './config.mjs';
 
 export class RemoteError extends Error { constructor(msg, status = 403) { super(msg); this.status = status; } }
 const deny = msg => new RemoteError(msg, 403);
@@ -165,7 +165,8 @@ const tsLine = a => `tailscale ${a.join(' ')}`, said = r => (r.status === 0 ? [r
  * remote-header S2 (PLAN 3.1 option 1): THE switch, one async core for `norn remote setup / off --apply` and the dashboard's Turn on / Turn off.
  * on: Serve on, then machine.json dash.remote (nothing is written unless Serve came up). off: Norn refuses first (dash.remote.enabled false),
  * then Serve off - a failed `serve off` still leaves the door shut on Norn's side, and its step says the command to run by hand. Paired
- * devices stay paired. o: { on, machineFile, port (the dashboard's), host?, login? (setup's overrides), env, kids, facts? (already read) }
+ * devices stay paired. machine.json is written on fs.promises (updateMachineAsync): Turn on / off run on the dashboard's thread (dash-speed S8).
+ * o: { on, machineFile, port (the dashboard's), host?, login? (setup's overrides), env, kids, facts? (already read) }
  * -> { ok, steps: [{ what, cmd (the command line or null), ok, said }], remote (dash.remote as written, or null when nothing was) }
  */
 export function remoteApply(a) {
@@ -173,7 +174,7 @@ export function remoteApply(a) {
   return (a.on ? applyOn : applyOff)({ ...a, exe: findTailscale(a.env ?? process.env), o: { env: a.env ?? process.env, kids: a.kids }, steps, step });
 }
 async function applyOff({ machineFile, exe, o, steps, step }) {
-  const m = updateMachine(machineFile, raw => (raw.dash?.remote ? { dash: { ...raw.dash, remote: { ...raw.dash.remote, enabled: false } } } : {}));
+  const m = await updateMachineAsync(machineFile, raw => (raw.dash?.remote ? { dash: { ...raw.dash, remote: { ...raw.dash.remote, enabled: false } } } : {}));
   step('Norn refuses the address', null, true, m.dash?.remote ? 'machine.json dash.remote.enabled = false' : 'dash.remote was not set');
   if (!exe) step('Serve off', null, true, 'tailscale not found - nothing to stop there');
   else { const r = await tailscaleA(exe, serveOffCmd(), o); step('Serve off', tsLine(serveOffCmd()), r.status === 0, r.status === 0 ? said(r) || 'stopped' : `failed (exit ${r.status}): ${said(r)} - run it yourself: ${tsLine(serveOffCmd())}`); }
@@ -186,7 +187,7 @@ async function applyOn({ machineFile, port, host = null, login = null, facts = n
   const r = await tailscaleA(exe, serveCmd(port), o);
   if (!step('Serve on', tsLine(serveCmd(port)), r.status === 0, r.status === 0 ? said(r) || 'serving' : `failed (exit ${r.status}): ${said(r)}`)) return { ok: false, steps, remote: null };
   const remote = { enabled: true, trust: 'tailscale', hosts: [H], logins: L ? [L] : [] };
-  updateMachine(machineFile, raw => ({ dash: { ...(raw.dash ?? { port, bind: '127.0.0.1' }), remote } }));
+  await updateMachineAsync(machineFile, raw => ({ dash: { ...(raw.dash ?? { port, bind: '127.0.0.1' }), remote } }));
   step('Norn accepts the address', null, true, `machine.json dash.remote: https://${H}/ for ${L ?? 'any login of your tailnet'}`);
   return { ok: true, steps, remote };
 }
