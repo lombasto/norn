@@ -100,9 +100,11 @@ export default cx => {
     dirs.set(p.name, L);
     const [refs, ls] = await gitPart(L); entry(L).asked = now;
     let ft = {}; try { ft = JSON.parse(await readA(path.join(L, 'sync-fetch.json'), '{}')) || {}; } catch { /* a torn file: no fetch shown */ }
+    // dash-process P4: a row carries the home's newest record time (newest_at), not a lag on this clock: the page counts the lag, so an
+    // answer with nothing changed keeps its etag (a nested clock field is in the hash) and is 304
     const rows = await Promise.all(refs.filter(([h]) => h !== home).map(async ([h, head]) => {
       const m = (await fs.promises.stat(path.join(p.state, 'homes', h, 'records.jsonl')).catch(() => null))?.mtimeMs, ts = newest[h];
-      return { home: h, head, lag_s: ts ? Math.max(0, Math.round((now - ts) / 1000)) : null, ahead_s: ts && m ? Math.max(0, Math.round((ts - m) / 1000)) : null };
+      return { home: h, head, newest_at: ts ? new Date(ts).toISOString() : null, ahead_s: ts && m ? Math.max(0, Math.round((ts - m) / 1000)) : null };
     }));
     // the claims at the fetched tip (kept: one ls-tree, one cat-file --batch per move); seen = this home's observer clock (S2b)
     let seen = {}; try { seen = JSON.parse(await readA(path.join(p.state, 'sync', 'claims-seen.json'), '{}')) || {}; } catch { /* a torn file: nothing seen yet */ }
