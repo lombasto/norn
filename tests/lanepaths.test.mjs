@@ -153,5 +153,5 @@ test('a follower opens no PR for a refused done tip nor for a tip that holds dro
   assert.deepEqual(gh.calls.filter(x => x[1] === 'create'), [], 'no PR opened');
   const why = loadMqWhy(r.state);
   assert.equal(why[a.branch].kind, 'refused'); assert.equal(why[b.branch].kind, 'dropped');
-  assert.match(why[b.branch].why, new RegExp(`^holds ${db}'s dropped work at ${b.head.slice(0, 7)} \(dropped by ruling\)`));
+  assert.match(why[b.branch].why, new RegExp(`^holds ${db}'s dropped work at ${b.head.slice(0, 7)} \\(dropped by ruling\\)`));
 });
