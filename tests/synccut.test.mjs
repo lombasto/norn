@@ -155,7 +155,18 @@ test('the joiner: every bare id token becomes <P>b-n exactly, the files keyed by
   assert.equal(listClaims(fedOf(B.cfg))['homes/b.json'].id, 'b');
 });
 
-test('ID_RE is the spec token: bare numeric ids of every numeric kind in KINDS (C4: COL- too) only', () => {
+test('a state file whose rename fails stays where it was: the cut throws, the file keyed by the old id is not removed', () => {
+  const { A, B } = bothHomes();
+  assert.deepEqual(cutA(A, { apply: true }).refused, []);
+  const spec = path.join(B.state, 'runs', 'RUN-2.spec.json'), body = fs.readFileSync(spec, 'utf8'), sync = fs.renameSync;
+  // a non-sharing error fails at once (no retries); every other rename (the tmp writes) is real
+  fs.renameSync = (a, b) => { if (path.resolve(a) === spec) throw Object.assign(new Error('EXDEV: rename'), { code: 'EXDEV' }); return sync(a, b); };
+  try { assert.throws(() => cutB(B, { apply: true }), { code: 'EXDEV' }); } finally { fs.renameSync = sync; }
+  assert.equal(fs.readFileSync(spec, 'utf8'), body);
+  assert.ok(!fs.existsSync(path.join(B.state, 'runs', 'RUN-b-2.spec.json')));
+});
+
+test('ID_RE is the spec token:bare numeric ids of every numeric kind in KINDS (C4: COL- too) only', () => {
   const hits = s => (s.match(new RegExp(ID_RE.source, 'g')) || []);
   assert.deepEqual(hits('Q-1 DEC-2 DIR-3 RUN-4 DLV-5 MAIL-7 RM-8 ADP-9 ICF-10 GRD-11 WVR-12 COL-13'), ['Q-1', 'DEC-2', 'DIR-3', 'RUN-4', 'DLV-5', 'MAIL-7', 'RM-8', 'ADP-9', 'ICF-10', 'GRD-11', 'WVR-12', 'COL-13']);
   const numeric = Object.values(KINDS).map(k => k.prefix).filter(p => p.endsWith('-'));
