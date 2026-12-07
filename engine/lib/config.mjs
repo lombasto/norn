@@ -30,8 +30,22 @@ export function realPath(p) {
     rest.unshift(path.basename(cur)); cur = up;
   }
 }
+// dash-process P5 (RM-b-82): realPath on fs.promises (libuv's realpath, = realpathSync.native) - a dashboard request keys its paths on
+// the threadpool: 252 sync realpaths in one closure context held the loop 2.2 s in 248 s
+export async function realPathA(p) {
+  const abs = path.resolve(String(p)), rest = [];
+  for (let cur = abs; ;) {
+    try { return path.join(await fs.promises.realpath(cur), ...rest); } catch { /* not there yet: try its parent */ }
+    const up = path.dirname(cur);
+    if (up === cur) return abs;
+    rest.unshift(path.basename(cur)); cur = up;
+  }
+}
+const keyOfReal = r => { const a = fwd(r).replace(/(.)\/+$/, '$1'); return process.platform === 'win32' ? a.toLowerCase() : a; };
 /** a path's identity for comparing / keying: canonical, forward slashes, no trailing slash, case-folded on Windows */
-export const pathKey = p => { const a = fwd(realPath(p)).replace(/(.)\/+$/, '$1'); return process.platform === 'win32' ? a.toLowerCase() : a; };
+export const pathKey = p => keyOfReal(realPath(p));
+/** pathKey on fs.promises */
+export const pathKeyA = async p => keyOfReal(await realPathA(p));
 export const metaRoot = (env = process.env) => fwd(env.META_ROOT || path.resolve(ENGINE, '..'));
 export const homeDir = () => fwd(os.homedir());
 const BUILTINS = ['home', 'norn', 'state', 'name', 'root', 'lane', 'project_dir'];

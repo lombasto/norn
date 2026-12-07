@@ -19,7 +19,7 @@ import { loadState, record, idNum, laneNameIn, homeOf } from './records.mjs';
 import { liveRuns } from './runs.mjs';
 import { deliverableConfig, loadDeliverables, deliverablesView } from './deliverables.mjs';
 import { githubRepo } from './overlap.mjs';
-import { pathKey } from './config.mjs';
+import { pathKey, pathKeyA } from './config.mjs';
 import { fwd } from './dlvmerge.mjs';
 
 export const BRANCHES_TTL_MS = 10 * 60000;
@@ -321,17 +321,19 @@ export function spawnRefresh(p, state, { spawnFn, mark = path.join(state, 'branc
 // ---------- the fast half: rows from the cached facts + the records now ----------
 /**
  * branchesView({ facts, items (loadState().items), live (Set of live run ids), dlvs (loadDeliverables() values), project (name), home (the home id: lane L:b/x is x), now,
- * staleDays, exists (path -> bool) }) -> { at, error, rows, counts { state: n } }. A row: name, kind branch|worktree, where local|remote|both,
+ * staleDays, exists (path -> bool), keys (path -> pathKey, from viewKeysA) }) -> { at, error, rows, counts { state: n } }. A row: name, kind branch|worktree, where local|remote|both,
  * diverged, tip, ahead, behind, last, author, subject, merged, how, worktree { path, dirty, missing, primary } | null, lane { name, state } | null,
  * run (the lane's / worktree's newest run) | null, dlv { id, via branch|lane|name } | null, pr { number, state, url } | null, live (a running / queued
  * run on it: its id) | null, dropped { why, dec } | null (a `norn branches drop` ruling on this tip), state, why, acts.
  */
-export function branchesView({ facts, items = {}, live = new Set(), dlvs = [], project = null, home = null, now = Date.now(), staleDays = STALE_DAYS, exists = p => fs.existsSync(p) } = {}) {
+export function branchesView({ facts, items = {}, live = new Set(), dlvs = [], project = null, home = null, now = Date.now(), staleDays = STALE_DAYS, exists = p => fs.existsSync(p), keys = new Map() } = {}) {
   if (!facts) return { at: null, error: null, rows: [], counts: {} };
+  viewCounts.builds++;
   const all = Object.values(items), laneRecs = all.filter(i => i.kind === 'lane'), runs = all.filter(i => i.kind === 'run');
   // dash-speed S1a: each path keyed once per call (pathKey is a sync realpath, and walks up the parents of a missing path). Local to
-  // this call: a process-wide memo goes stale when a worktree is made or removed
-  const keys = new Map(), keyOf = p => { if (!keys.has(p)) keys.set(p, pathKey(p)); return keys.get(p); };
+  // this call: a process-wide memo goes stale when a worktree is made or removed. dash-process P5: the dashboard hands in every key,
+  // read on fs.promises beforehand (viewKeysA), so its build realpaths nothing; the CLI's one-shot view keys here
+  const keyOf = p => { if (!keys.has(p)) keys.set(p, pathKey(p)); return keys.get(p); };
   const laneByName = new Map(laneRecs.map(l => [laneNameIn(l.id, home), l]));
   const newest = xs => xs.sort((a, b) => idNum(b.id) - idNum(a.id))[0] || null;
   const runsOfLane = new Map(), runsOfWt = new Map();
@@ -404,6 +406,14 @@ export function branchesView({ facts, items = {}, live = new Set(), dlvs = [], p
   const counts = Object.fromEntries(BRANCH_STATES.map(s => [s, rows.filter(x => x.state === s).length]));
   return { at: facts.at, error: facts.error ?? null, main: facts.main, github: facts.github ?? null, rows, counts };
 }
+
+/** the paths a branchesView keys: the runs' and lanes' worktrees, branches.json's worktrees */
+export const viewPaths = (facts, items = {}) => new Set([...Object.values(items).filter(i => (i.kind === 'run' || i.kind === 'lane') && i.data?.worktree).map(i => i.data.worktree),
+  ...(facts?.worktrees || []).map(w => w.path)]);
+/** dash-process P5: viewPaths keyed on fs.promises (path -> pathKey), for branchesView's keys: a request reads them off the loop */
+export const viewKeysA = async (facts, items) => new Map(await Promise.all([...viewPaths(facts, items)].map(async p => [p, await pathKeyA(p)])));
+/** the branchesView calls that built rows (a fold with no branches.json builds none): the dashboard's memo tests count them */
+export const viewCounts = { builds: 0 };
 
 // the owner's row actions: only what cannot lose unmerged work (a merged branch, a clean worktree); none while a run uses the row
 function actsOf(x, facts) {
