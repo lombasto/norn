@@ -4,6 +4,7 @@
 // below and exits before a test is declared. spin and tick are the measured code: they sit under the repo root that the layout
 // registers (tests/helpers/codeuse-fixture.mjs), and the child calls them only after the session started (a profiler started after a
 // function ran hot credits an inlined function's time to its caller: PLAN-code-heat 0, "start order").
+// hook-cost S1: sourceOf reads a file through the sha cache of codeuse.mjs (srcCache), once per content.
 // reads: engine/lib/codetime.mjs, engine/lib/codetimestore.mjs, engine/lib/codeuse.mjs, engine/lib/codecli.mjs
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -15,7 +16,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { mkTmp, cleanTmp, SYSTEM_TMP } from './helpers/tmp.mjs';
 import { useLayout, countedEnv, spoolLines, REPO } from './helpers/codeuse-fixture.mjs';
-import { USE, countServer, countProcess } from '../engine/lib/codeuse.mjs';
+import { USE, countServer, countProcess, srcCache } from '../engine/lib/codeuse.mjs';
 import { TIME, timeDir, compactProfile, parseProfile, sourceOf, handOverTime, timeServer, timeProcess, drawOf } from '../engine/lib/codetime.mjs';
 import { timeAt, foldTime } from '../engine/lib/codetimestore.mjs';
 import { codeCmd } from '../engine/lib/codecli.mjs';
@@ -282,6 +283,21 @@ test('sourceOf: the length and sha of a file older than the process; a file chan
   assert.deepEqual(sourceOf(url, Date.now() - MIN), {});   // the file changed after the process started: the text on disk is not the text that ran
   assert.deepEqual(sourceOf(url), {});   // this process is older than the file
   assert.deepEqual([sourceOf(pathToFileURL(f + '.none').href, Date.now() + MIN), sourceOf('node:fs', Date.now() + MIN)], [{}, {}]);
+});
+test('sourceOf uses the sha cache: a second cache over the same unchanged file reads it 0 times with the same len / sha; a rewritten file is read again', () => {
+  const d = mkTmp('meta-ct-sc-'), f = path.join(d, 'a.mjs'), state = path.join(d, 'state'), url = pathToFileURL(f).href, born = Date.now() + 60e3, real = fs.readFileSync;
+  let reads = 0;
+  fs.readFileSync = (p, ...a) => { if (path.resolve(String(p)) === f) reads++; return real(p, ...a); };
+  const once = (b = born) => { reads = 0; const c = srcCache(state), v = sourceOf(url, b, c); c.save(); return { reads, ...v }; };
+  try {
+    fs.writeFileSync(f, 'export const a = 1;\n');
+    assert.deepEqual(once(), { reads: 1, ...hashOf('export const a = 1;\n') });
+    assert.deepEqual(once(), { reads: 0, ...hashOf('export const a = 1;\n') }, 'unchanged: the cache answers');
+    fs.writeFileSync(f, 'export const a = 22;\n');
+    assert.deepEqual(once(), { reads: 1, ...hashOf('export const a = 22;\n') }, 'rewritten: read again');
+    assert.deepEqual(once(), { reads: 0, ...hashOf('export const a = 22;\n') }, 'the entry renewed');
+    assert.deepEqual(once(Date.now() - 60e3), { reads: 0 }, 'changed since the process started: nothing, not the cached entry');
+  } finally { fs.readFileSync = real; }
 });
 function repoOf() { const r = path.join(mkTmp('meta-ct-r-'), 'repo'); fs.mkdirSync(path.join(r, 'engine'), { recursive: true }); fs.writeFileSync(path.join(r, 'engine/x.mjs'), XS); fs.writeFileSync(path.join(r, 'engine/y.mjs'), YS); return r; }
 

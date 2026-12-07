@@ -6,6 +6,11 @@
 // a temporary state or a lane worktree's engine. The line holds file paths, function names, offsets and counts: never an argument.
 // Each file carries the executed script's length and the sha1 of its executed source: the file is read at the take when its mtime is
 // older than the process start (unchanged since it was loaded), else the source is asked of V8 (Debugger.getScriptSource).
+// hook-cost S1 (PLAN-hook-cost 3): two machine caches cut a short run's fixed cost. The rule's answer is kept in
+// <META_ROOT>/local/code-rule.json, keyed by the engine, the temp folder and the mtime + size of machine.json and the project files it
+// read (5.5 -> 0.8 ms; 10.45 cold with two projects); a source's len + sha in <home state>/code/src.json by path + mtime + size, so
+// an unchanged file is stat'ed, not read and hashed (shared with codetime.mjs sourceOf). Each is written whole through a rename (many
+// hook processes at once: the last writer wins, a lost entry costs one more read) and never throws: a cache error is a miss.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -13,6 +18,7 @@ import crypto from 'node:crypto';
 import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { ENGINE, metaRoot, pathKey, fwd, loadMachine, loadProject } from './config.mjs';
+import { renameRetry } from './policy.mjs';
 
 // every: one run in N is counted (its line has w: N); blocks: per-block counts beside the function counts. Set from S1's gate
 // (NOTES-S1, 40 interleaved runs per cell, counting on against off within max(5 %, 10 ms)): cli, hook and tick over it with blocks, so
@@ -27,6 +33,19 @@ const cmdOf = w => (typeof w === 'string' && /^[a-z][a-z-]*$/.test(w) ? w : '?')
 const under = (p, dir) => { const a = pathKey(p), b = pathKey(dir); return a === b || a.startsWith(b + '/'); };
 const require = createRequire(import.meta.url);   // node:inspector is loaded only by a counted process
 
+// a cache file: its object, {} when missing or no JSON (a half-written or broken file is a miss); written whole through a rename,
+// one retry only (a hook process must not wait out another's open handle: the entry is learned again next time); never throws
+const readCache = f => { try { const o = JSON.parse(fs.readFileSync(f, 'utf8')); return o && typeof o === 'object' && !Array.isArray(o) ? o : {}; } catch { return {}; } };
+function writeCache(f, o) {
+  const tmp = `${f}.${process.pid}-${crypto.randomBytes(4).toString('hex')}.tmp`;
+  try { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(tmp, JSON.stringify(o)); renameRetry(tmp, f, { tries: 1 }); } catch { try { fs.unlinkSync(tmp); } catch { /* never written, or renamed */ } }
+}
+// at most this many entries: the rule's per engine + temp folder (lane worktrees come and go), the sources' per file; the oldest go
+const keep = (o, n) => { const ks = Object.keys(o); for (const k of ks.slice(0, Math.max(0, ks.length - n))) delete o[k]; return o; };
+const RULE_KEEP = 32, SRC_KEEP = 4000;
+const stamp = f => { const s = fs.statSync(f); return [s.mtimeMs, s.size]; };
+const fresh = files => { try { return files.every(([f, m, z]) => { const [m2, z2] = stamp(f); return m2 === m && z2 === z; }); } catch { return false; } };
+
 /** the rule with its reason -> { home: { name, state, root, file } | null, why } */
 function homeWhy(env, argv, { tmp = os.tmpdir(), engine = ENGINE } = {}) {
   if (env.NODE_TEST_CONTEXT || env.META_TEST_OWNER) return { home: null, why: 'a test process' };
@@ -35,20 +54,48 @@ function homeWhy(env, argv, { tmp = os.tmpdir(), engine = ENGINE } = {}) {
   if (!fs.existsSync(mf)) return { home: null, why: 'no machine file' };
   const i = argv.indexOf('--state'), given = (i >= 0 ? argv[i + 1] : undefined) ?? env.META_STATE ?? env.META_RUN_STATE;
   if (given && under(given, tmp)) return { home: null, why: 'its state is under the temp folder' };
+  // the cache after the env checks (a test or a temporary state never reads or writes it); an entry holds while the files it read are
+  // unchanged. Each file is stamped before it is read, so a change during the read is a miss next time. An unreadable file is no
+  // answer to keep: the next run tries again
+  const cf = path.join(root, 'local', 'code-rule.json'), key = `${fwd(engine)}\n${fwd(tmp)}`, all = readCache(cf), hit = all[key];
+  if (hit && Array.isArray(hit.files) && fresh(hit.files)) return { home: hit.home, why: hit.why };
+  const files = [], read = f => { try { files.push([f, ...stamp(f)]); } catch { files.push([f, -1, -1]); /* the loader says why */ } return f; }, kept = a => { delete all[key]; all[key] = { files, ...a }; writeCache(cf, keep(all, RULE_KEEP)); return a; };
   try {
-    const machine = loadMachine(mf, { meta: root });
+    const machine = loadMachine(read(mf), { meta: root });
     for (const { config } of machine.projects || []) {
-      const p = loadProject(config, { home: machine.home, meta: root });
+      const p = loadProject(read(config), { home: machine.home, meta: root });
       if (!under(engine, p.root)) continue;
-      if (under(p.state, tmp)) return { home: null, why: `${p.name}'s state is under the temp folder` };
-      // policy.code.use, default true (policy.mjs POLICY_DEFAULTS.code.use): this module reads config.mjs only
-      if (p.policy?.code?.use === false) return { home: null, why: `policy.code.use is off for ${p.name}` };
-      return { home: { name: p.name, state: fwd(p.state), root: fwd(path.resolve(p.root)), file: p.file }, why: 'counting for ' + p.name };
+      if (under(p.state, tmp)) return kept({ home: null, why: `${p.name}'s state is under the temp folder` });
+      // policy.code.use, default true (policy.mjs POLICY_DEFAULTS.code.use): the project file's own policy, as config.mjs loads it
+      if (p.policy?.code?.use === false) return kept({ home: null, why: `policy.code.use is off for ${p.name}` });
+      return kept({ home: { name: p.name, state: fwd(p.state), root: fwd(path.resolve(p.root)), file: p.file }, why: 'counting for ' + p.name });
     }
   } catch (e) { return { home: null, why: 'machine or project file unreadable: ' + e.message }; }
-  return { home: null, why: 'no project root holds this engine (a lane worktree)' };
+  return kept({ home: null, why: 'no project root holds this engine (a lane worktree)' });
 }
 export const useHome = (env, argv, o) => homeWhy(env, argv, o).home;
+
+/** the sources' sha cache of one home state (null: none kept) -> { of(file, born), save() }. of -> { len, sha } of the file's text (UTF-16
+ *  units, sha1 of the UTF-8 text, a leading BOM dropped) when the file is older than born, so unchanged since the process loaded it;
+ *  else null. The born check comes first: an entry never names a file that changed under the process. Throws when the file is gone
+ *  (the caller's miss). The file is loaded at the first ask; save() writes it whole once, when it learned an entry. */
+export function srcCache(state) {
+  const f = state ? path.join(state, 'code', 'src.json') : null;
+  let m = null, dirty = false;
+  return {
+    of(file, born) {
+      const [mt, size] = stamp(file);
+      if (mt >= born) return null;
+      m ??= f ? readCache(f) : {};
+      const k = fwd(file), e = m[k];
+      if (Array.isArray(e) && e[0] === mt && e[1] === size) return { len: e[2], sha: e[3] };
+      const text = fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''), v = { len: text.length, sha: crypto.createHash('sha1').update(text, 'utf8').digest('hex') };
+      delete m[k]; m[k] = [mt, size, v.len, v.sha]; dirty = true;
+      return v;
+    },
+    save() { if (dirty && f) { dirty = false; writeCache(f, keep(m, SRC_KEEP)); } },
+  };
+}
 
 /** V8's answer -> the line's files: { <path under rootUrl>: { len, sha, f: [[name, start, calls]], b?: [[start, end, count]] } }.
  * A script is in when one of its functions ran since the session opened; f = the named ones called, b = the blocks of called functions.
@@ -85,17 +132,17 @@ export function handOver(state, line) {
 }
 
 // the session: started now; take() -> the line's files since the last take (a take resets V8's counters), or null when discard
-function counter({ blocks, root }) {
-  const { Session } = require('node:inspector'), s = new Session(), born = performance.timeOrigin, known = new Map(), rootUrl = pathToFileURL(root).href + '/';
+function counter({ blocks, root, state }) {
+  const { Session } = require('node:inspector'), s = new Session(), born = performance.timeOrigin, known = new Map(), rootUrl = pathToFileURL(root).href + '/', cache = srcCache(state);
   s.connect(); s.post('Profiler.enable'); s.post('Profiler.startPreciseCoverage', { callCount: true, detailed: blocks });
   const post = (m, p) => { let r = null; s.post(m, p, (e, x) => { if (!e) r = x; }); return r; };   // an in-process session answers synchronously
   const hash = text => ({ len: text.length, sha: crypto.createHash('sha1').update(text, 'utf8').digest('hex') });
   let debug = false;
-  // the executed source: the file when unchanged since the process started, else V8's own copy (Debugger: ~35 ms, only then)
+  // the executed source: the file when unchanged since the process started (through the sha cache), else V8's own copy (Debugger: ~35 ms, only then)
   const src = (id, url) => {
     if (known.has(id)) return known.get(id);
     let v = null;
-    try { const file = fileURLToPath(url); if (fs.statSync(file).mtimeMs < born) v = hash(fs.readFileSync(file, 'utf8').replace(/^﻿/, '')); } catch { /* gone: ask V8 */ }
+    try { v = cache.of(fileURLToPath(url), born); } catch { /* gone: ask V8 */ }
     if (!v) { if (!debug) { post('Debugger.enable'); debug = true; } const t = post('Debugger.getScriptSource', { scriptId: id })?.scriptSource; v = t == null ? {} : hash(t); }
     known.set(id, v);
     return v;
@@ -106,6 +153,7 @@ function counter({ blocks, root }) {
       if (discard) return null;
       const files = compactV8(r, rootUrl, { blocks, src });
       if (debug) { post('Debugger.disable'); debug = false; }
+      cache.save();
       return files;
     },
     stop() { try { post('Profiler.stopPreciseCoverage'); s.disconnect(); } catch { /* already gone */ } },
@@ -116,7 +164,7 @@ const lineOf = ({ kind, cmd, entry, root, w }, files) => ({ v: USE.v, src: 'node
 
 /** the session and the exit hand-over for a process the rule already passed -> { take() } (take: the line so far, counters reset) */
 export function openCount({ kind, cmd, entry, state, root, w = 1 }) {
-  const o = { kind, cmd, entry, root, w }, c = counter({ blocks: USE.kinds[kind]?.blocks ?? true, root }), take = () => lineOf(o, c.take());
+  const o = { kind, cmd, entry, root, w }, c = counter({ blocks: USE.kinds[kind]?.blocks ?? true, root, state }), take = () => lineOf(o, c.take());
   process.on('exit', () => { try { handOver(state, take()); } catch { /* never fails the command */ } });
   return { take };
 }
@@ -146,7 +194,7 @@ export function countServer({ env = process.env, argv = [], rand = Math.random }
   try { d = decide('dash', env, argv, rand); } catch (e) { d = { counting: false, why: 'not counted: ' + e.message }; }
   if (!d.counting) return { counting: false, why: d.why, hit, stop() {} };
   const o = { kind: 'dash', cmd: 'dash', entry: path.join(ENGINE, 'bin', 'norn.mjs'), root: d.home.root, w: d.every };
-  c = counter({ blocks: USE.kinds.dash.blocks, root: d.home.root });
+  c = counter({ blocks: USE.kinds.dash.blocks, root: d.home.root, state: d.home.state });
   const flush = () => { try { if (!hits) { c.take({ discard: true }); return; } hits = 0; handOver(d.home.state, lineOf(o, c.take())); } catch { /* never fails the server */ } };
   timer = setInterval(flush, USE.dash_interval_ms); timer.unref();
   process.on('exit', flush);

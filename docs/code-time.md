@@ -45,7 +45,7 @@ spool's naming):
 
 - `<path>`: relative to the home project's root, `/` separators. `len` and `sha`: the length (UTF-16 units) and the sha1 of the
   executed source as UTF-8 text, a leading BOM dropped (the use line's rule). The source is the file, read at the take when it is
-  older than the process. A file changed since the process started has neither field (the text on disk is no longer the text that
+  older than the process, through the use line's sha cache (`<state>/code/src.json`). A file changed since the process started has neither field (the text on disk is no longer the text that
   ran), so the fold keeps its file totals only. The time line does not ask V8 for the old text as the use line does: that call
   stalled a fixture dashboard for 397 to 533 ms the first time (engine/lib/codetime.mjs, the header).
 - `f`: the functions with time, line 1-based. `l`: the lines with self time. `rest_us`: the own time the line places on no source
