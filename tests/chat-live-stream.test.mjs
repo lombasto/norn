@@ -13,7 +13,7 @@ import { fixture } from './helpers/dash-fixture.mjs';
 
 // the claude chat command -> the fake CLI with its session and the partial-messages flag (the pieces)
 const toFake = (exe, args, opts) => { const i = args.findIndex(a => a === '--session-id' || a === '--resume');
-  return spawn(process.execPath, [FAKE_CHAT, ...args.slice(i, i + 2), ...args.filter(a => a === '--include-partial-messages')], opts); };
+  return spawn(process.execPath, [FAKE_CHAT, ...args.slice(i, i + 2), ...args.filter(a => a === '--include-partial-messages')], { ...opts, windowsHide: true }); };
 const dash = () => fixture({ dash: { chatSpawnFn: toFake, chatIdleMs: 60000 } });
 // one page's state stream: every event (name, data) as it lands; until(pred) resolves once one matches (it may have come already)
 function page(url) {
