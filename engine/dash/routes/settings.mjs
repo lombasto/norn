@@ -131,17 +131,27 @@ export default cx => {
   // META-PROFILE-BUG R1: a profile routes to the Codex executors this machine has (setup found codex) and the project did not switch
   // off, never to a retired one (retiredExecutors: its own cap 0 while Codex is open); the role names are the project's own agents
   const CODEX_EX = ['codex-sol', 'codex-astra'];
-  const profileFor = (p, s = settingsState(p)) => { const gone = retiredExecutors(s.budget);
-    return { found: ['claude', ...CODEX_EX.filter(x => machine.codex?.exe && p.executors?.[x]?.enabled !== false && !gone.includes(x))], agents: exExtra(p).agents, floor: floorOf(s.budget) }; };   // the worker floor: a profile is raised to it (profiles.mjs)
+  // foundOf alone for Context's setup gaps (dash-speed S11g): they need no agents, whose folder exExtra reads sync
+  const foundOf = (p, s) => { const gone = retiredExecutors(s.budget); return ['claude', ...CODEX_EX.filter(x => machine.codex?.exe && p.executors?.[x]?.enabled !== false && !gone.includes(x))]; };
+  const profileFor = (p, s = settingsState(p)) => ({ found: foundOf(p, s), agents: exExtra(p).agents, floor: floorOf(s.budget) });   // the worker floor: a profile is raised to it (profiles.mjs)
   const capsRec = i => i.kind === 'decision' && i.state !== 'overruled' && /caps profile$/.test(i.data?.question ?? '');
+  // dash-speed S11g: the profile in force once per fold and settings version (WeakMap on the fold, as ranByClass): every item was walked
+  // on each call, and the strip (setupOf) and Settings ask it on every answer
+  const nowOf = new WeakMap();
   /** the profile in force: the latest caps profile decision + how many of its keys (or the owner's own keys of that save) now differ */
   function profileNow(p, s = settingsState(p)) {
-    const d = Object.values(st(p).items).filter(capsRec).sort((a, b) => Number(b.id.split('-').pop()) - Number(a.id.split('-').pop()))[0];
+    const fold = st(p), hit = nowOf.get(fold); if (hit?.version === s.version) return hit.v;
+    const d = Object.values(fold.items).filter(capsRec).sort((a, b) => Number(b.id.split('-').pop()) - Number(a.id.split('-').pop()))[0];
     const name = d?.data?.profile ?? d?.data?.choice, prof = loadProfiles().profiles.find(x => x.name === name);
-    if (!d || !prof) return { kind: d ? 'kept' : 'none', label: d?.data?.choice ?? null, at: d?.created ?? null, own: 0 };
-    const view = withDefaults(s.view), differs = (k, v) => JSON.stringify(getPath(view, k)) !== JSON.stringify(v);
-    const own = new Set([...Object.entries(d.data.values ?? {}).filter(([k, v]) => differs(k, v)).map(([k]) => k), ...(d.data.own ?? [])]);
-    return { kind: 'profile', name: prof.name, label: prof.label, cost: d.data.cost ?? 'balanced', at: d.created, own: own.size };
+    let v;
+    if (!d || !prof) v = { kind: d ? 'kept' : 'none', label: d?.data?.choice ?? null, at: d?.created ?? null, own: 0 };
+    else {
+      const view = withDefaults(s.view), differs = (k, x) => JSON.stringify(getPath(view, k)) !== JSON.stringify(x);
+      const own = new Set([...Object.entries(d.data.values ?? {}).filter(([k, x]) => differs(k, x)).map(([k]) => k), ...(d.data.own ?? [])]);
+      v = { kind: 'profile', name: prof.name, label: prof.label, cost: d.data.cost ?? 'balanced', at: d.created, own: own.size };
+    }
+    nowOf.set(fold, { version: s.version, v });
+    return v;
   }
   /** Review changes: each change in plain words (the setting's label, from -> to) + flags: a recorded ruling names the key, a retired
    *  executor, a check-in model / effort below the check-in floor (policy CHECKIN_FLOOR: a warning, the save is not refused) */
@@ -320,6 +330,6 @@ export default cx => {
       }, { free: true }),
     },
     prime: p => prime({ files: [...(p.policy_targets || []), ...(o.quietFile ? [o.quietFile] : [])] }),   // the core's GET snapshot (primeFor) asks it: the marked policy lines' files, the quiet rules
-    share: { saveSettings, catalogueOf, capsRec, profileFor, profileNow, decNum },   // the chat's default, the advice tap, the guarantor switch; the shell's aliases; Context's setup review
+    share: { saveSettings, catalogueOf, capsRec, profileFor, foundOf, profileNow, decNum },   // the chat's default, the advice tap, the guarantor switch; the shell's aliases; Context's setup review
   };
 };

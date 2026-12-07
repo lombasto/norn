@@ -3,7 +3,7 @@
 // copy folded whole on each answer (6.6 MB on home b), every run of each project walked (and copied, for the pause) several times an
 // answer, and the ledger config (an OS host-name call) asked three times. The fixture is the live shape at scale, SYNTHETIC: 3,000 ended
 // runs of the project and 4,000 ended runs in home b's copy, a few at work in each.
-// reads: engine/dash/routes/shell.mjs, engine/lib/headcount.mjs
+// reads: engine/dash/routes/shell.mjs, engine/lib/headcount.mjs, engine/dash/routes/context.mjs, engine/dash/routes/settings.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -14,6 +14,7 @@ import { fixture } from './helpers/dash-fixture.mjs';
 import { record } from '../engine/lib/records.mjs';
 import { BUDGETS } from '../engine/dash/speedwatch.mjs';
 import { headcount, kindOf } from '../engine/lib/headcount.mjs';
+import { setupBuilds } from '../engine/dash/routes/context.mjs';
 
 const iso = t => new Date(t).toISOString().replace(/\.\d{3}Z$/, 'Z');
 /** n ended worker runs as raw event lines (as the fold reads them) appended to a runs log, ids `RUN-<pre><i>`; a start 3 min apart */
@@ -97,6 +98,32 @@ test('no strip answer goes stale after a write: a question, a queued run, a land
     assert.equal(hb(b).running.workers, hb(a).running.workers + 1, 'the run home b\'s fetched copy added');
     copyEv(f, { id: 'RUN-b-9001', kind: 'run', ev: 'end', to: 'exited', by: 'launcher', data: { exit: 0, outcome: 'done' } });
     assert.equal(hb(await get()).running.workers, hb(a).running.workers, 'and its end');
+  } finally { await f.done(); }
+});
+
+// dash-speed S11g: the strip's setup gaps (context.mjs setupOf) are built once per their inputs, not on every answer (3-4 ms of each live
+// warm strip); each input still shows in the next answer
+test('a repeat strip builds setupOf 0 times; a settings save, a roadmap item and a new rules file each show in the next GET', async () => {
+  const f = await fixture();
+  try {
+    const get = async () => (await f.get(U)).data.setup;
+    const a = await get(); await get();
+    const n = setupBuilds.n, b = await get();
+    assert.equal(setupBuilds.n - n, 0, 'a repeat GET builds setupOf 0 times');
+    assert.deepEqual(b, a);
+    const version = (await f.get('/api/settings?project=kestrel')).data.version, saved = await f.post('/api/settings', { project: 'kestrel', version, changes: { max_claude_workers: 3 } });
+    assert.equal(saved.status, 200, JSON.stringify(saved.data));
+    const s = await get();
+    assert.ok(setupBuilds.n > n, 'the save built it again (the counter is the strip\'s own)');
+    assert.notEqual(s.version, a.version, 'the save\'s settings version');
+    assert.equal(s.caps.max_claude_workers, 3, 'the saved cap');
+    assert.equal((await f.post('/api/roadmap/add', { project: 'kestrel', title: 'S11g theme', kind: 'theme' })).status, 200);
+    assert.equal((await get()).roadmap, a.roadmap + 1, 'the new open roadmap item');
+    fs.writeFileSync(path.join(f.pa.root, 'AGENTS.md'), '# rules\n');
+    const r = await get();
+    assert.ok(r.agent_files.includes('AGENTS.md') && r.rules_from.includes('AGENTS.md') && r.rules, `the new rules file: ${JSON.stringify(r.rules_from)}`);
+    const m = setupBuilds.n; await get();
+    assert.equal(setupBuilds.n - m, 0, 'kept again after');
   } finally { await f.done(); }
 });
 
