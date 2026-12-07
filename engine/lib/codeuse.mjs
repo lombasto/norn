@@ -35,7 +35,7 @@ const require = createRequire(import.meta.url);   // node:inspector is loaded on
 
 // a cache file: its object, {} when missing or no JSON (a half-written or broken file is a miss); written whole through a rename,
 // one retry only (a hook process must not wait out another's open handle: the entry is learned again next time); never throws
-const readCache = f => { try { const o = JSON.parse(fs.readFileSync(f, 'utf8')); return o && typeof o === 'object' && !Array.isArray(o) ? o : {}; } catch { return {}; } };
+const readCache = f => { try { const o = JSON.parse(fs.readFileSync(f, 'utf8')); return o && typeof o === 'object' && !Array.isArray(o) ? o : {}; } catch { return {}; /* missing, or not JSON (torn, broken): an empty cache, every ask a miss */ } };
 function writeCache(f, o) {
   const tmp = `${f}.${process.pid}-${crypto.randomBytes(4).toString('hex')}.tmp`;
   try { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(tmp, JSON.stringify(o)); renameRetry(tmp, f, { tries: 1 }); } catch { try { fs.unlinkSync(tmp); } catch { /* never written, or renamed */ } }
@@ -44,7 +44,7 @@ function writeCache(f, o) {
 const keep = (o, n) => { const ks = Object.keys(o); for (const k of ks.slice(0, Math.max(0, ks.length - n))) delete o[k]; return o; };
 const RULE_KEEP = 32, SRC_KEEP = 4000;
 const stamp = f => { const s = fs.statSync(f); return [s.mtimeMs, s.size]; };
-const fresh = files => { try { return files.every(([f, m, z]) => { const [m2, z2] = stamp(f); return m2 === m && z2 === z; }); } catch { return false; } };
+const fresh = files => { try { return files.every(([f, m, z]) => { const [m2, z2] = stamp(f); return m2 === m && z2 === z; }); } catch { return false; /* a file gone or an entry not of the shape: a miss, the rule runs */ } };
 
 /** the rule with its reason -> { home: { name, state, root, file } | null, why } */
 function homeWhy(env, argv, { tmp = os.tmpdir(), engine = ENGINE } = {}) {
