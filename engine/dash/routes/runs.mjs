@@ -23,7 +23,7 @@ import { listProcsAsync } from '../../lib/strays.mjs';
 import { agentSessions } from '../../lib/agentprocs.mjs';
 import { testOwner } from '../../lib/derelict.mjs';
 import { findTranscriptA } from '../../lib/harness/claude.mjs';
-import { branchesFile, branchesView } from '../../lib/branches.mjs';
+import { branchesFile, branchesView, viewKeysA } from '../../lib/branches.mjs';
 import { ctxView } from '../../lib/ctxlimit.mjs';
 import { tickLockRule } from '../../lib/tick.mjs';
 import { runHarness } from '../../lib/executors.mjs';
@@ -105,7 +105,7 @@ export default cx => {
     return { runs, tree: agentsTree(runs, { projectsDir, codexDir, cache, window: win, part, policy: policyOf(p).policy, wrote: wroteHandoff(p) }) };
   }
   // home-speed S2: the Home's Now column - each running run's minutes, context and hand-off step (run id -> { ran_min, ctx, handoff }).
-  // What agents() puts on the same nodes (the closure context with its branchesView realpaths, the lane rows and cards, progress, speed,
+  // What agents() puts on the same nodes (the closure context with its branchesView keys, the lane rows and cards, progress, speed,
   // guard chips) the Home never shows: it was most of the Home's first call (1.08 s live) and ~20 ms of each warm one
   const nowOf = async p => new Map((await treeOf(p, undefined, 'live')).tree.map(n => [n.id, { ran_min: n.ran_min, ctx: n.ctx, handoff: n.handoff }]));
   async function agents(p, win, { homes = false, part = null, cl = null } = {}) {   // homes: + the other homes' runs (the Runs page; the map keeps its own); part: RUN_PARTS
@@ -148,7 +148,8 @@ export default cx => {
     const key = [text, [...live].sort().join(' '), JSON.stringify(dlvs), wts.map(w => (existsS(w) ? 1 : 0)).join('')].join('\n'), m = ctxMemo.get(p.state);
     if (m && m.s === s && m.key === key && Date.now() - m.cx.now < 60e3) return { ...m.cx, now: Date.now() };
     let facts = null; try { facts = JSON.parse(text); } catch { facts = null; }
-    const view = branchesView({ facts, items, live, dlvs, project: p.name, exists: existsS });
+    // dash-process P5: its paths' canonical keys read on fs.promises first - keyed sync inside the build they were 2.2 s of 248 s of loop
+    const view = branchesView({ facts, items, live, dlvs, project: p.name, exists: existsS, keys: facts ? await viewKeysA(facts, items) : undefined });
     const cx = { items, facts, view, rows: view.rows, dlvs, live, cited: actedOn(Object.values(items)), home: homeIdOf(p.state), now: Date.now() };   // home: another home's lane is never ready here
     ctxMemo.set(p.state, { s, key, cx }); return cx;
   }
@@ -160,7 +161,7 @@ export default cx => {
       effort: r.end?.effort ?? r.data.effort ?? null, lane: r.data.lane ?? null, stage: r.data.stage ?? null, state: r.state, outcome: r.end?.outcome ?? null, stop: lanes().stopSaid(r) ?? stopOf(r), started: r.created, ended: endedAt(r),
       project: p.name, children: [], closure: c, look: true, ...said(r) }));
   // agents-speed S1 (RM-b-82): the Runs answer's cold work - every transcript of the default window tailed into the cache, the closure
-  // context with its branchesView realpaths, the lanes' rows and briefs - done once per project at boot by the refresher (its step, in a
+  // context with its branchesView keys, the lanes' rows and briefs - done once per project at boot by the refresher (its step, in a
   // snapshot of its own, flagged as the refresher's so the census does not count it as a request), not by the page's first GET: that
   // took 1.2-1.9 s after a restart against 60 ms warm. Nothing is answered from it: every GET still builds its answer from the records
   // and the files (the tails read on from their offsets, the memos keyed on the fold), so a write is in the next answer. A GET that comes
