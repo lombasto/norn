@@ -251,7 +251,7 @@ test('dashboard UI: agy chip, status strip, spend view, live activity tools, out
     sessions: { sample: { claude: { norn: 0, other: 1 }, codex: { norn: 0, other: 0 }, agy: { norn: 0, other: 2 } }, at: '2026-12-04T11:59:00Z' } });
   assert.equal(hc.outside.agy, 2);
   assert.match(outsideWords(hc.outside), /Claude 1, Codex 0, Antigravity 2/);
-  assert.doesNotMatch(outsideWords({ claude: 1, codex: 0, at: '2026-12-04T11:59:00Z' }), /Antigravity/);
+  assert.doesNotMatch(outsideWords({ claude: 1, codex: 0 }), /Antigravity/);
   const wb = workersBox(hc, { project: 'norn', order: ['norn', 'other'] });
   assert.match(wb.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' '), /Total 2\/5 merge 0\/1 queue 0/);
   assert.equal((wb.match(/<i class="use claude"><\/i>/g) || []).length, 2, 'Total + project row each draw 1 Claude-colored slot');

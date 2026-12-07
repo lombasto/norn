@@ -4,6 +4,7 @@
 // /api/speed lists each route's answers in the window (n, n_304).
 // S11d: the page sends it (home.mjs createGet), skips a paint whose reads were all 304, asks the Guard header by its key.
 // reads: engine/dash/speedwatch.mjs, engine/dash/routes/speed.mjs, engine/dash/home.mjs, engine/dash/index.html
+// reads: engine/dash/routes/shell.mjs, engine/lib/headcount.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -54,6 +55,19 @@ test('the same GET with its etag is 304 with no body; a record written between i
     const kb = v.budgets.find(x => x.budget === '/api/records kb').value;
     assert.ok(kb > 0 && kb === Math.round(Buffer.byteLength(c.text) / 102.4) / 10, `the kb row is the last full body (${kb})`);
     assert.equal((await raw(f.url + '/api/records?project=nope')).etag, null, 'an error answer has no etag');
+  } finally { await f.done(); }
+});
+
+// S11 (RM-b-82): the strip, the page's most frequent GET, carried headcount.at (the count's clock, new on every answer) nested, where
+// bodyOf's stamps do not reach, so it never repeated as 304. The Workers box ages the other homes from the client's clock now
+test('GET /api/strip twice with no change, the second with the first\'s etag, is 304', async () => {
+  const f = await fixture(), U = '/api/strip?project=kestrel';
+  try {
+    const a = await raw(f.url + U); assert.equal(a.status, 200, a.text.slice(0, 300));
+    await new Promise(r => setTimeout(r, 15));
+    const b = await raw(f.url + U, { 'if-none-match': a.etag });
+    assert.equal(b.status, 304, `nothing changed, yet ${b.status}: ${b.text.slice(0, 300)}`);
+    assert.equal(b.etag, a.etag);
   } finally { await f.done(); }
 });
 

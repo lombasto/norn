@@ -69,8 +69,8 @@ test('S11a keys: an account change refetches Spend, not Lanes nor the strip; a c
 test('S11a: an append to a record file the strip does not read leaves /api/strip equal apart from now', async () => {
   const f = await fixture();
   try {
-    // the strip's two clock stamps: now and headcount.at (headcount.mjs: when the count was taken, new on every answer)
-    const S = f.pa.state, strip = async () => { const d = (await f.get('/api/strip?project=kestrel')).data; delete d.now; delete d.headcount.at; return d; };
+    // the strip's one clock stamp: now (the headcount carries none since dash-speed S11)
+    const S = f.pa.state, strip = async () => { const d = (await f.get('/api/strip?project=kestrel')).data; delete d.now; return d; };
     await strip(); const s0 = await strip();
     const by = { mail: () => record(S, { kind: 'mail', ev: 'create', by: 'controller', data: { from: roleAddr('controller', S), to: 'lane:render', subject: 'tests', body: 'look at the tests' } }),
       collide: () => record(S, { kind: 'collision', ev: 'open', by: 'tick', data: { key: 'territory/warn:render>gen', kind: 'territory', a: { lane: 'render' }, b: { lane: 'gen' }, files: ['x.mjs'], files_n: 1, why: 'same file' } }),
@@ -163,7 +163,7 @@ test('headcount: every project whatever the page shows; the other home from its 
     fs.writeFileSync(path.join(S, 'homes', 'b', 'caps.json'), JSON.stringify({ at: t0, home: 'b', project: 'kestrel', max_claude_workers: 8, merge_workers: 1, max_codex: 2, accounts: {}, reserve: 0, ceiling: 8 }) + '\n');
     fs.mkdirSync(f.ledgerDir, { recursive: true }); fs.writeFileSync(path.join(f.ledgerDir, 'sync-fetch.json'), JSON.stringify({ fetched_at: t0, fetch_error: null }));
     const ov = (await f.get('/api/strip?project=kestrel')).data, h = ov.headcount;
-    assert.deepEqual(Object.keys(h), ['at', 'me', 'norn', 'homes', 'unsynced', 'outside']);
+    assert.deepEqual(Object.keys(h), ['me', 'norn', 'homes', 'unsynced', 'outside'], 'no clock (dash-speed S11): the strip repeats as 304');
     assert.deepEqual(h.me, { home: 'a', name: null }, 'header-agents S8: this home, the name on the Workers box row of its own');
     assert.deepEqual(ov.projects, ['kestrel'], 'the page shows one project');
     assert.deepEqual([h.norn.workers, h.norn.merge, h.norn.codex], [{ n: 0, cap: 2 }, { n: 1, cap: 1 }, { n: 2, cap: 5 }], "other's merge and Codex run are counted on kestrel's page");
@@ -177,12 +177,12 @@ test('headcount: every project whatever the page shows; the other home from its 
         models: [{ executor: 'codex-astra', model: null, n: 1 }, { executor: 'fake', model: null, n: 1 }] }]);
     assert.deepEqual(h.homes, [{ home: 'b', name: null, running: { workers: 1, merge: 0, codex: 0, own: 0 }, queued: 0,
       by_project: [{ project: 'kestrel', running: { workers: 1, merge: 0, codex: 0, own: 0 }, queued: 0, max: 8, runs: [{ lane: 'b/slop', stage: null, state: 'running', at: h.homes[0].by_project[0].runs[0]?.at }] }],
-      polled_at: t0, fetched_at: t0, fetch_error: null, stale: false, caps: { claude: 8, merge: 1, codex: 2, at: t0 } }]);
+      polled_at: t0, fetch_error: null, stale: false, caps: { claude: 8, merge: 1, codex: 2, at: t0 } }]);
     assert.deepEqual(h.unsynced, ['other']);
     assert.ok(!('pool' in ov) && !('share' in ov.running), 'header-agents S6: the old pool / share payload is gone (the Workers box reads headcount)');
     const out = await until(async () => { const x = (await headOf(f)).outside; return 'claude' in x ? x : null; });
     assert.ok(out, 'the sample lands though hb/ holds a file that is no JSON');
-    assert.deepEqual([out.claude, out.codex], [1, 1]); assert.ok(Number.isFinite(Date.parse(out.at)), 'with the time it was taken');
+    assert.deepEqual(out, { claude: 1, codex: 1 }, 'no sample time (dash-speed S11: new each minute, the strip never repeated as 304)');
     // a pause holds the queue: held = that project's queued runs
     fs.writeFileSync(path.join(O, 'PAUSED'), 'queue\n');
     const held = (await headOf(f)).norn;
@@ -211,7 +211,7 @@ test('headcount.outside is never a bare null: the listing off in a test, not sam
   const f = await fixture();
   try {
     const h = await headOf(f);
-    assert.deepEqual(h.outside, { unknown: 'process listing is off in a test', at: null });
+    assert.deepEqual(h.outside, { unknown: 'process listing is off in a test' });
     assert.deepEqual([h.homes, h.unsynced], [[], ['kestrel', 'other']], 'a solo Norn: no other home, nothing synced');
   } finally { await f.done(); }
   // dash-speed S13: the refresher takes the listing from the dashboard's start (no request starts it), so the listing is held open
@@ -219,14 +219,14 @@ test('headcount.outside is never a bare null: the listing off in a test, not sam
   let fail; const held = new Promise(r => { fail = r; });
   const g = await fixture({ dash: { listProcs: async () => { await held; throw new Error('boom'); } } });
   try {
-    assert.deepEqual((await headOf(g)).outside, { unknown: 'not sampled yet', at: null });
+    assert.deepEqual((await headOf(g)).outside, { unknown: 'not sampled yet' });
     fail();
-    const bad = await until(async () => { const x = (await headOf(g)).outside; return x.at ? x : null; });
-    assert.equal(bad?.unknown, 'the sample failed: boom'); assert.ok(Number.isFinite(Date.parse(bad.at)));
+    const bad = await until(async () => { const x = (await headOf(g)).outside; return x.unknown !== 'not sampled yet' ? x : null; });
+    assert.deepEqual(bad, { unknown: 'the sample failed: boom' });
   } finally { await g.done(); }
   const e = await fixture({ dash: { listProcs: async () => [] } });
   try {
-    const none = await until(async () => { const x = (await headOf(e)).outside; return x.at ? x : null; });
+    const none = await until(async () => { const x = (await headOf(e)).outside; return x.unknown !== 'not sampled yet' ? x : null; });
     assert.equal(none?.unknown, 'the sample failed: the process listing came back empty', 'a listing that failed is no counted zero');
   } finally { await e.done(); }
 });
