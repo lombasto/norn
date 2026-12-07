@@ -459,19 +459,19 @@ export function split(m){const {policy,...budget}=m;return {budget,policy};}
 // They live here, not in runs.mjs: runs.mjs imports this module and reads its exports at load, so this one cannot import runs.mjs.
 const SHARING=['EPERM','EACCES','EBUSY'];
 export function renameRetry(t,f,tries=40){for(let i=0;;i++){try{return fs.renameSync(t,f);}catch(e){
-  if(!SHARING.includes(e.code)||i>=tries){try{fs.unlinkSync(t);}catch{/* gone */}throw e;}Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,25);}}}
+  if(!SHARING.includes(e.code)||i>=tries){try{fs.unlinkSync(t);}catch{/* the tmp is gone already: the rename's error is thrown next */}throw e;}Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,25);}}}
 // the event-loop twin (the dash server's writes): the same retries on a timer
 export async function renameRetryAsync(t,f,tries=40){const fp=fs.promises;for(let i=0;;i++){try{return await fp.rename(t,f);}catch(e){
   if(!SHARING.includes(e.code)||i>=tries){await fp.unlink(t).catch(()=>{/* gone: the rename's error is thrown next */});throw e;}await new Promise(r=>setTimeout(r,25));}}}
 export function atomicWrite(p,contents){const tmp=p+'.dash-'+randomUUID()+'.tmp';
-  try{fs.writeFileSync(tmp,contents,{encoding:'utf8',flag:'wx'});renameRetry(tmp,p);}finally{try{fs.unlinkSync(tmp);}catch{/* renamed */}}}
+  try{fs.writeFileSync(tmp,contents,{encoding:'utf8',flag:'wx'});renameRetry(tmp,p);}finally{try{fs.unlinkSync(tmp);}catch{/* renamed or removed already: the write's own error, if any, goes up */}}}
 // the ONE writer of the machine budget (dash Settings save, norn calib): `updated` = applySettings' validated merged view; its machine part
 // goes over the file's budget (keys no setting names are kept), atomically. false = nothing changed, nothing written.
 export function writeBudget(file,budget,updated){const next=split(updated).budget;if(JSON.stringify(next)===JSON.stringify(budget))return false;
   fs.mkdirSync(path.dirname(file),{recursive:true});atomicWrite(file,JSON.stringify({...budget,...next},null,2)+'\n');return true;}
 // META-DASH-ASYNC R1 (option a): the dash server's forms on fs.promises (a sync write blocks the event loop); the CLI keeps the sync ones
 export async function atomicWriteAsync(p,contents){const fp=fs.promises,tmp=p+'.dash-'+randomUUID()+'.tmp';
-  try{await fp.writeFile(tmp,contents,{encoding:'utf8',flag:'wx'});await renameRetryAsync(tmp,p);}finally{await fp.unlink(tmp).catch(()=>{/* renamed */});}}
+  try{await fp.writeFile(tmp,contents,{encoding:'utf8',flag:'wx'});await renameRetryAsync(tmp,p);}finally{await fp.unlink(tmp).catch(()=>{/* renamed or removed already: the write's own error, if any, goes up */});}}
 export async function writeBudgetAsync(file,budget,updated){const next=split(updated).budget;if(JSON.stringify(next)===JSON.stringify(budget))return false;
   await fs.promises.mkdir(path.dirname(file),{recursive:true});await atomicWriteAsync(file,JSON.stringify({...budget,...next},null,2)+'\n');return true;}
 
