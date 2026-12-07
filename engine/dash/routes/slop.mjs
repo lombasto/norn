@@ -23,6 +23,7 @@ import { logRows, keep } from '../../lib/slop/store.mjs';
 import { activeWaivers } from '../../lib/slop/waivers.mjs';
 import { meterDelta, loadMeter } from '../../lib/slop/meter.mjs';
 import { effectiveRules, explainOf, primeRules, ruleTable } from '../../lib/slop/check.mjs';
+import { copyAtMainA } from '../../lib/slop/runend.mjs';
 import { lintersFiles } from '../../lib/slop/linters.mjs';
 import { storeView, primeStore, foundPlan, acceptPlan, undoPlan, noteWritten } from '../../lib/slop/rulestore.mjs';
 import { atomicWriteAsync } from '../../lib/policy.mjs';
@@ -130,7 +131,9 @@ export default cx => {
   async function ruleRows(p, precision) {
     const [checks] = await logRows(slopLogs(p.state).slice(0, 1));
     await primeStore(p.state, p.project_dir);
-    return { table: ruleTable({ projectDir: p.project_dir, checks, waivers: activeWaivers(p.state), precision }), rulefiles: storeView({ projectDir: p.project_dir, state: p.state, items: st(p).items }) };
+    // S4: the copy at main's tip (async git), so a row says what the PR job runs, as the CLI's does
+    const copy = p.project_dir && p.root ? await copyAtMainA(p.root, { main: p.deliverables?.main, remote: p.deliverables?.remote }) : null;
+    return { table: ruleTable({ projectDir: p.project_dir, checks, waivers: activeWaivers(p.state), precision, copy }), rulefiles: storeView({ projectDir: p.project_dir, state: p.state, items: st(p).items }) };
   }
   // slop-rules-ui S3 (RM-39): Slop > Rules' store acts - found (the first run: every rule file as it is), accept (a hand edit of one file:
   // its difference) and undo (one decision's change of one rule, back through overridePlan, the switch's writer). Each is ONE decision
@@ -144,6 +147,7 @@ export default cx => {
     const d = await rec(p, { kind: 'decision', ev: 'create', by: 'dashboard', data: { lane: 'slop-rules', question: x.slop ? `slop rule ${x.slop.id}` : `slop rule files ${data.act === 'found' ? 'as found' : 'edited by hand'}`, choice: x.choice, why: why.slice(0, 600),
       ...(x.slop ? { slop_rule: x.slop, undo: String(data.dec) } : x.data) } });
     if (x.slop) await atomicWriteAsync(x.file, x.text);
+    if (x.copy) await atomicWriteAsync(x.copy.file, x.copy.after);   // slop-rules-ui S4: the published copy, beside the patch
     await noteWritten(p.state, p.project_dir, x.names ?? ['overrides.json'], d.id, { found: data.act === 'found' });
     return { ok: true, decision: d.id };
   }

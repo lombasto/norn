@@ -1,10 +1,13 @@
 // META-SLOP-A (REVIEW-FABLE 3.1-3.2): the run-end backstop. Every lane run end that leaves commits is checked on its branch's diff
 // against main (the merge base; RM-44 D1: stopped, Done-red and hand-off too); a DONE's open BLOCK findings go back to the SAME lane
 // as one resume with the list (the supervisor). The merge doors (door.mjs) check the head they merge.
+// slop-rules-ui S4: a check with no project folder (the PR job) runs the project's published copy, slop-rules.json at its merge base.
+import { execFile } from 'node:child_process';
 import { gitRun, slopCheck, effectiveRules, fingerprint, rulesHash, matchAny } from './check.mjs';
 import { loadState, loadShared } from '../records.mjs';
 import { makeTool } from './tools.mjs';
 import { findingLine, explainLines, hostWrite, slopChecks, unwaived, voiceReadsToday } from './host.mjs';
+import { parseRulesCopy, RULES_FILE } from './waivers.mjs';
 import { voiceGate, leadLines, parseHunks } from './voice.mjs';
 import { codeRisk } from '../coderisk.mjs';
 
@@ -30,13 +33,24 @@ export function branchBase(repo, o = {}) {
   return base ? { branch, base } : null;
 }
 
+// slop-rules-ui S4 (RM-39): the published rules copy at a commit -> text | null (none there). The PR job reads it at the merge base (a
+// branch cannot loosen its own gate: K29 holds a change of it with no decision); the rule list reads it at main's tip, what the next PR's
+// merge base holds. copyAtMainA: the same for a dashboard GET, on an async git (no sync process on the loop)
+export const copyAt = (repo, rev) => gitRun(repo, ['show', `${rev}:${RULES_FILE}`], { ok: [0, 128] }) || null;
+export function copyAtMain(repo, o) { const tip = mainTip(repo, o); return tip ? copyAt(repo, tip) : null; }
+const gitA = (repo, args) => new Promise(res => execFile('git', ['-C', repo, ...args], { encoding: 'utf8', windowsHide: true, maxBuffer: 16 << 20 }, (e, out) => res(e ? null : out)));
+export async function copyAtMainA(repo, { main = 'main', remote = 'origin' } = {}) {
+  for (const ref of [`refs/remotes/${remote}/${main}`, `refs/heads/${main}`]) if ((await gitA(repo, ['rev-parse', '--verify', '--quiet', ref]))?.trim()) return (await gitA(repo, ['show', `${ref}:${RULES_FILE}`])) || null;
+  return null;
+}
+
 /**
  * The project's side of every check (RM-45 + RM-44): its effective rule set (built-ins + <project folder>/rules/slop/ P-*.json +
- * overrides.json) and K22's record resolver (state: the cited ids resolve there). The run end, the doors and the queue all take it
- * from here, so the rule-set hash a stored check carries is the one the door looks for.
+ * overrides.json; S4: with no folder, copy - the published copy, parsed) and K22's record resolver (state: the cited ids resolve there).
+ * The run end, the doors and the queue all take it from here, so the rule-set hash a stored check carries is the one the door looks for.
  */
-export function projectSlop({ state = null, projectDir = null } = {}) {
-  return { rules: effectiveRules({ projectDir }), resolve: state ? recordResolver(state) : null };
+export function projectSlop({ state = null, projectDir = null, copy = null } = {}) {
+  return { rules: effectiveRules({ projectDir, copy }), resolve: state ? recordResolver(state) : null };
 }
 // K22 cites DEC / DIR / Q (the records) and RM (the roadmap items, a shared kind: every home's). Folded here, not through roadmap.mjs:
 // that module reaches the merge queue, which reaches this one (a K10 cycle).
@@ -46,11 +60,11 @@ function recordResolver(state) {
 }
 
 /** check a checkout's committed branch: { branch, base, result } | null (no lane branch to check). state + projectDir: projectSlop;
- * brief: the run's brief text; machine false: skip the machine rules (slopCheck) */
+ * no projectDir and no rules: the copy at the merge base (S4); brief: the run's brief text; machine false: skip the machine rules (slopCheck) */
 export function checkBranch({ repo, state = null, base = null, head = 'HEAD', rules, tool = makeTool(), projectDir = null, brief = null, machine = true } = {}) {
   const bb = base ? { branch: branchBase(repo)?.branch ?? null, base } : branchBase(repo);
   if (!bb) return null;
-  const ps = projectSlop({ state, projectDir });
+  const ps = projectSlop({ state, projectDir, copy: projectDir || rules ? null : parseRulesCopy(copyAt(repo, bb.base)) });
   return { branch: bb.branch, base: bb.base, result: slopCheck({ repo, base: bb.base, head, tool, resolve: ps.resolve, rules: rules || ps.rules, brief, machine, state }) };
 }
 

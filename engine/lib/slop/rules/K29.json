@@ -1,0 +1,23 @@
+{
+  "id": "K29",
+  "level": "BLOCK",
+  "kind": "rulecopy",
+  "machine": true,
+  "title": "a rule change in slop-rules.json with no decision",
+  "explain": {
+    "what": "The branch adds, changes or drops an entry of slop-rules.json (the project's slop rules as published in the repo: the patch and the P- rules) that no decision of the same change backs.",
+    "why": "The PR job runs the rules of that copy at the merge base, so an entry a branch writes itself would loosen the gate of every later PR. Only a decision changes a rule (the switch, `norn slop rule`, an Install), and it writes the copy for you.",
+    "fix": "Take the entry out (git checkout the base's slop-rules.json). If the rule must change, the owner or the controller changes it with Slop > Rules or `norn slop rule <id> --why ...`, which records the decision and rewrites the copy; commit that copy."
+  },
+  "files": ["slop-rules.json"],
+  "fixture": {
+    "hit": {
+      "base": {"slop-rules.json":"{ \"overrides\": {\n\n}, \"rules\": {\n\n} }\n"},
+      "head": {"slop-rules.json":"{ \"overrides\": {\n  \"K11\": {\"level\":\"WARN\"}\n}, \"rules\": {\n\n} }\n"}
+    },
+    "miss": {
+      "base": {"slop-rules.json":"{ \"overrides\": { \"K11\": { \"level\": \"WARN\" } }, \"rules\": {} }\n","a.txt":"a\n"},
+      "head": {"slop-rules.json":"{ \"overrides\": {\n  \"K11\": {\"level\":\"WARN\"}\n}, \"rules\": {\n\n} }\n","a.txt":"b\n"}
+    }
+  }
+}
