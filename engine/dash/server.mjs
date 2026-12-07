@@ -431,7 +431,7 @@ export function createDashboard(o) {
       if (etag) { res.setHeader('ETag', etag); if (req.headers['if-none-match'] === etag) { tr.bytes = 0; res.writeHead(304); return void res.end(); } }   // the page holds this body (S11d sends the etag)
       tr.bytes = Buffer.byteLength(b); res.writeHead(status, { 'content-type': type }); res.end(b); };
     res.setHeader('Cache-Control', 'no-store'); res.setHeader('X-Content-Type-Options', 'nosniff'); res.setHeader('Referrer-Policy', 'no-referrer');
-    res.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src 'self'; img-src 'self' data:; frame-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
+    res.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src 'self'; img-src 'self' data:; manifest-src 'self'; frame-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
     try {
       const local = String(req.socket.localAddress ?? '').replace(/^::ffff:/, '');
       if (local !== '127.0.0.1') throw fail(403, 'Interface not served'); // 127.0.0.1 only: a phone comes in through the tunnel agent's local connection (C6, DEC-140 supersedes the game project's dashboard rule for this dashboard)
