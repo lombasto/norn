@@ -12,7 +12,10 @@ import { bodyOf } from '../engine/dash/server.mjs';
 import { speedwatch } from '../engine/dash/speedwatch.mjs';
 import { record } from '../engine/lib/records.mjs';
 import fs from 'node:fs';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { createGet, samePaint, mayKeep, guardDue } from '../engine/dash/home.mjs';
+import { renderTab } from '../engine/dash/ui.mjs';
 
 // one connection per request (the fixture's own rule, CI-44593815866); the raw text, as a 304 has none to parse
 const raw = (url, headers = {}) => new Promise((res, rej) => { http.get(url, { agent: false, headers }, x => { let t = ''; x.setEncoding('utf8');
@@ -123,4 +126,33 @@ test('guardDue: a direct render, `all` and the key `guard` ask for the Guard hea
   const calls = body.match(/[^\n;{}]*guardHeader\(\)/g) ?? [];
   assert.ok(calls.length > 0, 'render asks for the Guard header');
   for (const c of calls) assert.match(c, /(if \(guardDue\(why\)\) |guardDue\(why\) && )guardHeader\(\)$/, `a guardHeader call in render without guardDue(why): ${c.trim()}`);
+});
+
+// dash-process P4 (RM-b-82, PLAN 3): Settings > Sync's and the Ledger page's Homes rows carried lag_s, the other home's lag counted on
+// the server's clock. Nested, so the etag (it leaves out top-level stamps only) moved each second and a repeat with nothing changed was
+// 200. The rows carry the newest record's time now; the page counts the lag. The ledger repo: one other home's head and the fetch's file
+const GENV = { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t', GIT_CONFIG_NOSYSTEM: '1' };
+const git = (dir, args, input = '') => execFileSync('git', args, { env: { ...GENV, GIT_DIR: dir }, input, encoding: 'utf8', windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] }).trim();
+test('a synced project with one other home, nothing changed: /api/settings and /api/ledger asked 5 s later with the etag are 304', { timeout: 120000 }, async () => {
+  const f = await fixture({ synced: true }), L = f.ledgerDir, US = ['/api/settings?project=kestrel', '/api/ledger?project=kestrel'];
+  try {
+    fs.writeFileSync(path.join(f.root, 'local', 'machine.json'), JSON.stringify({ home: f.root, ledger: { dir: L, state_root: path.dirname(f.pa.state), remote: 'file:///nowhere-synthetic', home_id: 'a' } }));   // Settings > Sync: home a's ledger
+    execFileSync('git', ['init', '-q', '--bare', L], { env: GENV, windowsHide: true });
+    git(L, ['update-ref', 'refs/sync/home/b', git(L, ['commit-tree', git(L, ['mktree']), '-m', 'b1'])]);
+    fs.writeFileSync(path.join(L, 'sync-fetch.json'), JSON.stringify({ fetched_at: new Date(Date.now() - 30e3).toISOString(), fetch_error: null, failed_at: null, gone: [], pushed_at: { b: new Date(Date.now() - 600e3).toISOString() } }));
+    const first = [];
+    for (const u of US) { const a = await raw(f.url + u); assert.equal(a.status, 200, a.text.slice(0, 300)); first.push(a); }
+    const [s, l] = first.map(a => JSON.parse(a.text));
+    assert.deepEqual([s.sync.homes.map(h => h.home), l.homes.rows.map(r => r.home)], [['b'], ['b']], 'both list the other home');
+    // no lag on the server's clock: the newest record's time, and each page counts the lag from it on its own clock
+    const t = s.sync.homes[0].newest_at, now = Date.parse(t) + 600e3;
+    assert.deepEqual([Object.keys(s.sync.homes[0]).sort(), Object.keys(l.homes.rows[0]).sort(), l.homes.rows[0].newest_at], [['ahead_s', 'home', 'newest_at'], ['ahead_s', 'head', 'home', 'newest_at'], t]);
+    assert.match(renderTab('settings', s, { now, setCat: 'sync', project: 'kestrel' }), /home <b>b<\/b> <span class="mute">last record 10 min ago/, 'Settings > Sync');
+    assert.match(renderTab('ledger', l, { now, project: 'kestrel' }), /<td class="id">[0-9a-f]{10}<\/td><td>10 min<\/td>/, 'the Ledger page\'s Homes block');
+    await new Promise(r => setTimeout(r, 5000));
+    for (const [i, u] of US.entries()) {
+      const b = await raw(f.url + u, { 'if-none-match': first[i].etag });
+      assert.equal(b.status, 304, `${u}: nothing changed in 5 s, yet ${b.status}: ${b.status === 200 ? b.text.slice(0, 200) : ''}`);
+    }
+  } finally { await f.done(); }
 });
