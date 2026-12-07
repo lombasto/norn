@@ -19,7 +19,7 @@ import { ghSlug } from './mergeland.mjs';
 import { subdirOf } from './monorepo.mjs';
 import { fwd, updateMachine } from './config.mjs';
 import { readJsonS as readJson } from './fsnap.mjs';
-import { renameRetry } from './runs.mjs';
+import { renameRetry } from './policy.mjs';
 
 const PREFIXES = Object.values(KINDS).map(k => k.prefix).filter(p => p.endsWith('-')).map(p => p.slice(0, -1));
 /** SPEC 6 step 4: a bare numeric id token of every numeric kind in KINDS (the lane's L: is a name, not a number) */

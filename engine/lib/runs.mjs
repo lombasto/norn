@@ -47,7 +47,7 @@ import { touchedOf, workOf, gatherIntents, briefIntent, casesOf, rulingsOf, ring
 import { collisions, collidePolicy, holdsOf, holdTerm, workerLine, hitLines, caseKey, otherOf, ringsOf, ringWhy } from './collide.mjs';
 import { prompt as basePrompt } from './harness/common.mjs';
 export { touchedOf };   // the tick renews claims with it; intents.mjs gathers every git fact of open work
-import { syncPolicy, reservedHelpOn, crewMemoryOn, POLICY_DEFAULTS, MACHINE_DEFAULTS } from './policy.mjs';
+import { syncPolicy, reservedHelpOn, crewMemoryOn, POLICY_DEFAULTS, MACHINE_DEFAULTS, renameRetry, renameRetryAsync } from './policy.mjs';
 
 const fwd = p => String(p).replace(/\\/g, '/');
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -101,15 +101,6 @@ export function buildCommand(o) {
 export const normWt = pathKey;   // a worktree's identity in any spelling (8.3 short name, link, case): lock files key on it
 export const lockPath = (locksDir, wt) => path.join(locksDir, crypto.createHash('sha1').update(normWt(wt)).digest('hex') + '.json');
 const readJson = f => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } };
-// Windows: rename over a file another process has open fails EPERM / EACCES for a moment - retry (graceful-fs's rename practice)
-export function renameRetry(t, f, tries = 40) {
-  for (let i = 0; ; i++) {
-    try { return fs.renameSync(t, f); } catch (e) {
-      if (!['EPERM', 'EACCES', 'EBUSY'].includes(e.code) || i >= tries) { try { fs.unlinkSync(t); } catch { /* gone */ } throw e; }
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
-    }
-  }
-}
 // Windows sharing / delete-pending errors on a lock or flag file are transient (graceful-fs's EPERM practice, as renameRetry): retried
 // on the monotonic clock up to STALE_MS, then thrown - a caller logs it; never a silent lost wakeup (META-OOTB-FIX FLOW-STALL)
 const TRANSIENT = ['EPERM', 'EACCES', 'EBUSY'];
@@ -125,16 +116,7 @@ function retryTransient(fn, what) {
 }
 const writeAtomic = (f, obj) => { const t = `${f}.${process.pid}.tmp`; fs.writeFileSync(t, JSON.stringify(obj)); renameRetry(t, f); };
 // the dash server's writeAtomic (dash-speed S7): the same tmp + rename, its Windows rename retries on a timer
-async function writeAtomicAsync(f, obj, tries = 40) {
-  const t = `${f}.${process.pid}.tmp`, fp = fs.promises;
-  await fp.writeFile(t, JSON.stringify(obj));
-  for (let i = 0; ; i++) {
-    try { return await fp.rename(t, f); } catch (e) {
-      if (!['EPERM', 'EACCES', 'EBUSY'].includes(e.code) || i >= tries) { try { await fp.unlink(t); } catch { /* the tmp is gone already: the rename's error is thrown next */ } throw e; }
-      await new Promise(r => setTimeout(r, 25));
-    }
-  }
-}
+async function writeAtomicAsync(f, obj) { const t = `${f}.${process.pid}.tmp`; await fs.promises.writeFile(t, JSON.stringify(obj)); await renameRetryAsync(t, f); }
 
 // refresh only while the lock still names this run (a stop / stale break must not be undone)
 export function refreshLock(file, run, extra = {}) {
