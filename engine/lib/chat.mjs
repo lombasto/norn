@@ -11,6 +11,8 @@
 //   norn { text, cmd }       R1: Norn's own answer to a slash command (no model turn); the owner line of a typed command carries cmd
 // Lazy start: the process starts on a message. Idle stop: idleMs after the last turn its stdin is closed (exit 0; a hard kill exits
 // 1 - C0 finding 3), a kill only if it has not gone after graceMs. The next message resumes the segment's session by id (C0 fact 1).
+// controller-window L1: beside the thread, an in-memory LIVE channel (subscribeLive): the adapter's live events (harness/common.mjs LIVE:
+// text pieces, thinking, tool starts; tool_done is made here) and a joining subscriber's snapshot of what is open. Never a thread line.
 // Harness-agnostic: the executor's adapter supplies chatCommand + chatEvents (caps.chat); nothing here knows a CLI's flags.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -19,6 +21,7 @@ import { spawn, execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { adapterFor, capsOf, harnessOf } from './harness/index.mjs';
+import { LIVE } from './harness/common.mjs';
 import { drain as drainOutbox, decide as decideApproval, approvalsDir, readVerdict, readRequest, chatDir, threadFile } from './chatact.mjs';
 import { readEventsAsync, recordsFile, fold, loadStateAsync, heldLanes, holdWho, hhmm, roleAddr } from './records.mjs';
 import { POLICY_DEFAULTS } from './policy.mjs';
@@ -34,6 +37,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const CHAT_PROMPT = path.join(HERE, '..', 'prompts', 'CHAT.md');
 const META_CLI = path.join(HERE, '..', 'bin', 'norn.mjs');
 export const IDLE_MS = 15 * 60000;   // SPEC: stopped after 15 idle minutes (C5: the default of Settings chat_idle_min, read live)
+const LIVE_KINDS = new Set(LIVE);
 const RESULT_MAX = 4000;             // a tool result is shown, not archived: the thread keeps its first 4000 characters
 
 // META-DASH-ASYNC R1 (option a): a thread line is appended on fs.promises through one in-process queue per thread file (the order and
@@ -318,8 +322,9 @@ export function chatCost(lines, { day = null, since = null, perPct = null } = {}
  * o: { project (loadProject object: name, state, root, file?, install?), config? () -> { executor, exe?, model, effort, idleMs?, rawShell?,
  * context? { no_new_step_k, handoff_k, hard_max_k } } (C5: read LIVE - at each message, start and turn end; else the fixed fields below),
  * executor, exe?, model, effort, idleMs?, rawShell?, context?, graceMs?, spawnFn?, env?, outboxMs?, handoffMs? }
- * -> (a promise: the lease is taken on fs.promises) { send(text), status(), subscribe(fn) -> off, stop(why), close(), drain() -> promise,
- * decide(id, verdict) -> promise, note(kind, data) }. subscribe(fn): fn(line, index) for every line appended.
+ * -> (a promise: the lease is taken on fs.promises) { send(text), status(), subscribe(fn) -> off, subscribeLive(fn) -> off, stop(why), close(),
+ * drain() -> promise, decide(id, verdict) -> promise, note(kind, data) }. subscribe(fn): fn(line, index) for every line appended;
+ * subscribeLive(fn): fn(event) for the join snapshot, then every live event (L1).
  */
 export async function createChat(o) {
   const p = o.project, spawnFn = o.spawnFn ?? spawn, graceMs = o.graceMs ?? 30000;
@@ -339,7 +344,9 @@ export async function createChat(o) {
   };
   chatCapable(cfgOf());   // before the lease: an executor without chat leaves no lease file behind
   await takeLease(p);
-  const subs = new Set();
+  const subs = new Set(), lives = new Set();
+  // L1: the live channel's now - the text block being written, thinking, the started tools not yet ended (a joining subscriber's snapshot)
+  let now = { text: '', thinking: false, tools: new Map() };
   let proc = null, seg = null, count = null, outbox = null, segCtx = null, rolling = null, closing = false, rollAfter = false, drainQ = Promise.resolve(), ticking = false;
   const outq = [];   // owner messages that wait in Norn while the process rolls over (a hand-off, a Settings restart)
   const live = me => { try { return cfgOf(); } catch { return me?.cfg ?? null; } };   // a Settings file being written: the last good one
@@ -350,7 +357,27 @@ export async function createChat(o) {
     const i = count++;
     enqueue(p.state, i, JSON.stringify(line)).catch(e => process.emitWarning(`chat thread write failed: ${e.message}`));
     for (const fn of subs) { try { fn(line, i); } catch { /* a subscriber's fault is its own */ } }
+    liveClose(kind, data);
     return line;
+  }
+  function emitLive(ev) { for (const fn of lives) { try { fn(ev); } catch { /* a subscriber's fault is its own */ } } }
+  // a live event of the adapter (harness/common.mjs LIVE) -> the live channel only: never a thread line
+  function liveEvent(me, kind, data) {
+    if (kind === 'thinking') { if (now.thinking === !!data.on) return; now.thinking = !!data.on; }
+    else if (kind === 'piece') { now.text += data.text; me.doing = 'writing'; }
+    else if (kind === 'tool_start') { now.tools.set(data.id, { id: data.id, name: data.name, since: Date.now() }); me.doing = `running ${String(data.name).replace(/^mcp__norn__/, '')}`; }
+    emitLive({ kind, ...data });
+  }
+  // a thread line closes what the live channel had open: the whole text block, a started tool's result (tool_done), the turn
+  function liveClose(kind, data) {
+    if (kind === 'text') now.text = '';
+    else if (kind === 'result' && now.tools.has(data.id)) {
+      const t = now.tools.get(data.id); now.tools.delete(data.id);
+      emitLive({ kind: 'tool_done', id: t.id, name: t.name, ms: Date.now() - t.since, is_error: !!data.is_error });
+    } else if (kind === 'turn' || kind === 'stop') {
+      if (now.thinking) emitLive({ kind: 'thinking', on: false });
+      now = { text: '', thinking: false, tools: new Map() };
+    }
   }
   function newSegment(session_id, why, cfg, extra = {}) {
     seg = { n: (seg?.n ?? 0) + 1, session_id, executor: cfg.executor, model: cfg.model, effort: cfg.effort, ...extra };
@@ -398,15 +425,18 @@ export async function createChat(o) {
       }
       const { kind, ...data } = ev;
       if (kind === 'rate') { saveLive(data.event); continue; }   // no thread line: the reading is the dashboard's, not the owner's
+      if (LIVE_KINDS.has(kind)) { if (!me.handoff) liveEvent(me, kind, data); continue; }   // the hand-off turn's text goes to its file: none of it live
       if (kind === 'usage' && Number.isFinite(data.ctx)) segCtx = data.ctx;
       if (kind === 'text' && me.handoff) { me.handoff.text.push(data.text); continue; }   // the hand-off goes to its file, not the thread
       if (kind === 'result' && data.text.length > RESULT_MAX) data.text = data.text.slice(0, RESULT_MAX) + ` ... [${data.text.length - RESULT_MAX} more characters]`;
+      if (kind === 'turn') {   // L1: busy clears BEFORE the result line goes out - a subscriber of that line reads busy false
+        me.pending = Math.max(0, me.pending - 1);
+        if (!me.pending) me.since = null;
+      }
       append(kind, data);
       if (kind === 'tool') me.doing = `running ${String(data.name).replace(/^mcp__norn__/, '')}`;
       else if (kind === 'text') me.doing = 'writing';
       if (kind === 'turn') {
-        me.pending = Math.max(0, me.pending - 1);
-        if (!me.pending) me.since = null;
         if (me.handoff && !me.handoff.file) handoffTurnDone(me, data);
         // a message written while a turn ran is often folded INTO that turn (one result for two sends): a count still owed after the
         // CLI has gone quiet for SETTLE_MS is no turn at all - without this the next Settings roll (rollAfter) waited for it forever
@@ -649,6 +679,12 @@ export async function createChat(o) {
       effort: cfg.effort, raw_shell: cfg.rawShell, ctx, context: cfg.context, handing_off: rolling === 'handoff', pick: picked ?? null, defaults: cfg.defaults ?? null };
   }
   function subscribe(fn) { subs.add(fn); return () => subs.delete(fn); }
+  /** L1: the live channel - fn({ kind: 'join', text, thinking, tools [{ id, name, since }] }) at once (what is open now), then each live event */
+  function subscribeLive(fn) {
+    lives.add(fn);
+    try { fn({ kind: 'join', text: now.text, thinking: now.thinking, tools: [...now.tools.values()] }); } catch { /* a subscriber's fault is its own */ }
+    return () => lives.delete(fn);
+  }
   /** C3: the MCP chat profile's outbox (approval cards, timeouts, done cards, shown files) into the thread - its one writer. dash-speed
    *  S8a: on fs.promises, one pass after the other (two at once would take the same files twice) -> the count of events */
   function drain() {
@@ -676,5 +712,5 @@ export async function createChat(o) {
   }
   /** a line the dashboard writes for the owner (an undo) */
   function note(kind, data) { if (kind !== 'undone') throw new Error(`note: ${kind} is not a dashboard line`); return append(kind, data); }
-  return { send, stop, close, status, subscribe, drain, decide, note, pick };
+  return { send, stop, close, status, subscribe, subscribeLive, drain, decide, note, pick };
 }
