@@ -491,5 +491,5 @@ export function createDashboard(o) {
     await speed.stop(); await timing.close();
     await Promise.all(ended);   // the modules' workers and streams (spend's account refresh, context's instruction-scan workers, the controller's chat processes and streams)
     return new Promise(r => { if (!server.listening) return r(); server.close(r); server.closeIdleConnections(); }); };
-  return { server, token, boot, feeds: cx.use('runs').feeds, streams: cx.use('stream').streams, close, speed, parity, staleMs: STALE_MS, accountRefresh: () => cx.use('spend').accountRefresh() };
+  return { server, token, boot, timing, feeds:cx.use('runs').feeds, streams: cx.use('stream').streams, close, speed, parity, staleMs: STALE_MS, accountRefresh: () => cx.use('spend').accountRefresh() };
 }
