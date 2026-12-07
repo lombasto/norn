@@ -86,8 +86,9 @@ test('every count and filter of the Records page is the same as over all the row
       for (const [age] of REC_AGES) for (const lane of ['', 'lane-1', 'lane-200']) views.push({ ...recView, kinds: new Set(kinds), states: new Set(states), age, lane });
     views.push({ ...recView, sort: 'cited' }, { ...recView, sort: 'cited', lane: 'lane-7', states: new Set(['force']) });
     for (const v of views) {
-      // the first page as the page loads it (the counts, its rows); every page of the view for the two orders and one filtered view
-      const all = v.sort === 'cited' || v === views[0], d = all ? (await allOf(f, v)).d : await recordsLoad('project=kestrel', get(f), { view: v }), tag = JSON.stringify({ ...v, kinds: [...v.kinds], states: [...v.states] });
+      // the first page as the page loads it (the counts, its rows; limit null: index.html's S.subLimit before "Show older" - it was 0 pages
+      // and no answer, CI 47719403809); every page of the view for the two orders and one filtered view
+      const all = v.sort === 'cited' || v === views[0], d = all ? (await allOf(f, v)).d : await recordsLoad('project=kestrel', get(f), { limit: null, view: v }), tag = JSON.stringify({ ...v, kinds: [...v.kinds], states: [...v.states] });
       const cut = rs => (all ? rs : rs.slice(0, d.size));
       const pass = (r, skip) => (skip === 'kind' || v.kinds.has(r.kind)) && (skip === 'state' || v.states.has(group(r))) && (skip === 'age' || AGE[v.age](r.weight.age_days)) && (skip === 'lane' || !v.lane || r.data.lane === v.lane);
       const n = (skip, g) => full.filter(r => pass(r, skip) && g(r)).length, N = (skip, g) => n(skip, g).toLocaleString('en-US');   // N: as the page prints it (1,423)

@@ -23,8 +23,9 @@ const IN_FORCE = ['active', 'in-force'];
 const laneOf = r => r.data?.lane ?? null;
 /** records-speed S1: the Records page's data - the view's first limit rows a table (routes/records.mjs filters, orders and counts over all
  *  rows: 1,536 rows were 478 KB live) in pages of SUB_CAP, each page its own URL, so "Show older" (sub-more: limit + SUB_CAP) fetches only the new one */
-export async function recordsLoad(q, get, { limit = SUB_CAP, view: v = recView } = {}) {
-  const u = `/api/records?${q}&kind=${[...v.kinds].join(',')}&group=${[...v.states].join(',')}&age=${v.age}&lane=${encodeURIComponent(v.lane)}&sort=${v.sort}&size=${SUB_CAP}`, n = Math.ceil(limit / SUB_CAP);
+// limit: the page sends S.subLimit, null until "Show older" (a default parameter covers only undefined: null was 0 pages, no answer)
+export async function recordsLoad(q, get, { limit, view: v = recView } = {}) {
+  const u = `/api/records?${q}&kind=${[...v.kinds].join(',')}&group=${[...v.states].join(',')}&age=${v.age}&lane=${encodeURIComponent(v.lane)}&sort=${v.sort}&size=${SUB_CAP}`, n = Math.max(1, Math.ceil((limit ?? SUB_CAP) / SUB_CAP));
   const ps = await Promise.all(Array.from({ length: n }, (_, i) => get(`${u}&page=${i}`)));
   return { ...ps[0], limit: n * SUB_CAP, directives: ps.flatMap(p => p.directives), decisions: ps.flatMap(p => p.decisions) };
 }
