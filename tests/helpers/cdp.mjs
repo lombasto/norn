@@ -1,5 +1,5 @@
 // A real headless browser page for dashboard tests (norn shot's launcher, engine/lib/shot.mjs; the Chrome DevTools protocol over
-// the built-in WebSocket): open(size) -> { go(url) (waits for body data-ready), ev(expr), until(expr), close() } - a timeout throws with the page's state. browser null = skip.
+// the built-in WebSocket): open(size) -> { go(url) (waits for body data-ready), ev(expr, ms), until(expr), close() } - a timeout throws with the page's state. browser null = skip.
 import path from 'node:path';
 import { mkTmp } from './tmp.mjs';
 import { timed } from './race.mjs';
@@ -54,10 +54,16 @@ export async function openPage(size = [1440, 900], { browser = installed } = {})
   ws.onclose = e => { gone = `the DevTools socket of ${browser.exe} closed (code ${e.code}): the browser ended`; for (const [i, p] of pend) { pend.delete(i); p.j(new Error(gone)); } };
   // sessionId: a target attached with flatten (an out-of-process frame, Target.attachToTarget) - the message goes to that target
   const send = (method, params = {}, sessionId) => new Promise((r, j) => { if (gone) return j(new Error(gone)); const i = ++id; pend.set(i, { r, j, sessionId }); ws.send(JSON.stringify({ id: i, method, params, ...(sessionId ? { sessionId } : {}) })); });
-  const ev = async expr => (await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true }))?.result?.value;
+  const evalIn = expr => send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true }).then(r => r?.result?.value);
+  // fixture-bounds S1 (CI 47894681053): an evaluate the page never answers (a promise that never settles, a stalled renderer) held the
+  // test to its 240 s timeout with no message and the file past the 600 s cap - it fails at ms with the page's state. 60 s: twice the
+  // longest wait an expression awaits by design (dash-latency's settled: 30 s), far under the test's timeout
+  const ev = async (expr, ms = 60000) => { const r = await timed(evalIn(expr).then(v => ({ v })), ms, null);
+    if (!r) throw new Error(`ev(${expr.slice(0, 200)}) had no answer in ${ms} ms
+${await pageState()}`); return r.v; };
   await send('Page.enable'); await send('Runtime.enable'); await send('Network.enable'); await send('Log.enable');
   const pageState = async () => {
-    const st = await timed(ev(`JSON.stringify({ href: location.href, readyState: document.readyState, dataset: { ...document.body?.dataset }, error: document.querySelector('#error')?.textContent || null })`),
+    const st = await timed(evalIn(`JSON.stringify({ href: location.href, readyState: document.readyState, dataset: { ...document.body?.dataset }, error: document.querySelector('#error')?.textContent || null })`),
       5000, '(the page did not answer Runtime.evaluate in 5 s: its main thread is blocked)');
     const now = Date.now(), pending = [...story.net.values()].map(r => `${r.url.replace(/^https?:\/\/[^/]+/, '')} (${now - r.t0} ms)`);
     return `page: ${st}

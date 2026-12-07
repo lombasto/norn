@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
 import { timed } from './helpers/race.mjs';
 import { BROWSERS, removeProfile } from '../engine/lib/shot.mjs';
@@ -75,4 +75,23 @@ srv.listen(0, '127.0.0.1', () => fs.writeFileSync(path.join(profile, 'DevToolsAc
   const t0 = Date.now(), r = await timed(openPage([800, 600], { browser: { kind: 'chrome', exe: process.execPath, prefix: [fake] } }).then(async p => { await p.close(); return 'opened'; }, e => e.message), 20000, 'HUNG');
   assert.match(r, /DevTools WebSocket of .* did not open in 10 s/, r);
   assert.ok(Date.now() - t0 < 20000);
+});
+
+// fixture-bounds S1 (CI 47894681053): an evaluate the page never answered held inbox-live to its 240 s timeout with no message. The fake
+// browser behind a wrapper that drops its second Runtime.evaluate answer: that ev fails at its limit with the page's state (the third
+// evaluate, pageState's, is answered)
+test('openPage: an ev the page never answers fails at its limit with the page state, it never waits', async t => {
+  const tmp = mkTmp('meta-cdp-'), wrap = path.join(tmp, 'drop-eval.mjs');
+  dropTmp(t, tmp);
+  fs.writeFileSync(wrap, `import net from 'node:net'; const w = net.Socket.prototype.write; let evals = 0;
+net.Socket.prototype.write = function (d, ...a) { if (Buffer.isBuffer(d) && d.includes('"value":"eval@') && ++evals === 2) return true; return w.call(this, d, ...a); };
+await import(${JSON.stringify(pathToFileURL(FAKE).href)});
+`);
+  const pg = await openPage([800, 600], { browser: { kind: 'chrome', exe: process.execPath, prefix: [wrap] } });
+  try {
+    assert.equal(await pg.ev('1'), 'eval@about:blank', 'the first evaluate is answered');
+    const r = await timed(pg.ev('new Promise(() => {})', 1000).then(v => ['answered', v], e => ['threw', e.message]), 10000, ['HUNG']);
+    assert.equal(r[0], 'threw', r.join(' '));
+    assert.equal(r[1], 'ev(new Promise(() => {})) had no answer in 1000 ms\npage: eval@about:blank\npending: none\nerrors: none');
+  } finally { await pg.close(); }
 });
