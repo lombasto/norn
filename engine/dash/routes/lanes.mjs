@@ -65,7 +65,15 @@ export function stopSaid(r) {
 // (0.1-day steps: lib/deliverables.mjs), the plan's now - plus the hour (Math.floor(ms / 3600e3)), so a refresh that only aged a row
 // sends no `derived` and an age the page shows is at most an hour old. Pure: the hour is an argument.
 export const dlvHash = (rows, error, hour) => sha(JSON.stringify([rows.map(r => ({ ...r, days: null, ...(r.park ? { park: { ...r.park, days: null } } : {}) })), error ?? null, hour]));
-export const planHash = (plan, hour) => sha(JSON.stringify([{ ...plan, now: null }, hour]));
+/** The merge backlog of the projects shown, from each one's deliverables answer (parts: { name, d: deliverablesOf, max: its backlog_max }):
+ *  pending until every answer is in; over = any project past its own max. backlog-error S2 (RM-b-87): a read that failed has no rows,
+ *  so its count is unknown, not 0 - error names the project and the reason (one line), or the Lanes page showed a calm 0 */
+export function backlogOfParts(parts) {
+  const all = mergeBacklog(parts.flatMap(x => x.d.rows), { max: Math.min(...parts.map(x => x.max)) });
+  return { ...all, over: parts.some(x => mergeBacklog(x.d.rows, { max: x.max }).over), pending: parts.some(x => x.d.pending),
+    error: parts.filter(x => x.d.error).map(x => `${x.name}: ${String(x.d.error).replace(/\s+/g, ' ').trim()}`).join('; ') || null };
+}
+export const planHash =(plan, hour) => sha(JSON.stringify([{ ...plan, now: null }, hour]));
 const kept = o => Object.fromEntries(Object.entries(o).filter(([, v]) => v != null && v !== false && !(Array.isArray(v) && !v.length)));
 // lanes-size S2: a branch row as the Branches / Worktrees table paints it (live 198 KB for 278 rows whole): not its tip, merged flag,
 // live run or drop ruling (its state and why say them), not its worktree's head, its deliverable's branch only when tracked under another
@@ -270,12 +278,7 @@ export default cx => {
     }
   }
   const deliverablesOf = p => { const c = dlv.get(p.name); return c?.val ? { ...c.val, pending: false } : { rows: [], pending: true }; };
-  // the merge backlog of the projects shown (pending until the first deliverables answer); over = any project past its own backlog_max
-  function backlogOf(ps) {
-    const parts = ps.map(p => ({ p, d: deliverablesOf(p) }));
-    const all = mergeBacklog(parts.flatMap(x => x.d.rows), { max: Math.min(...ps.map(p => backlogMax(policyOf(p).policy))) });
-    return { ...all, over: parts.some(x => mergeBacklog(x.d.rows, { max: backlogMax(policyOf(x.p).policy) }).over), pending: parts.some(x => x.d.pending) };
-  }
+  const backlogOf = ps => backlogOfParts(ps.map(p => ({ name: p.name, d: deliverablesOf(p), max: backlogMax(policyOf(p).policy) })));
   // META-PLAN R1: the plan = `norn plan --json` in a child process (the fill walk samples the CPU for 1 s and asks git: never on a
   // poll), per project once a page asked, run by the refresher; before the first answer { pending: true }. R2: with the dashboard's
   // own budget file, so the Plan's weekly stop is the one every other tab shows (one source)
