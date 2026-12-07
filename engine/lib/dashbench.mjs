@@ -6,7 +6,7 @@
 // run copy, worktree paths half missing. Its paths are ${norn}-relative, so two builds from one seed are the same bytes in any folder.
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { spawn, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { spawnOutside } from './jobguard.mjs';
 import { readDash, pidAlive } from './dashlive.mjs';
@@ -52,6 +52,35 @@ export function buildFixture(dir, { seed = 1, scale = 1 } = {}) {
     n += bruns.out.at(-2).length + bruns.out.at(-1).length + 2; }
   write(path.join(B, 'records.jsonl'), brec.out.join('\n') + '\n'); write(path.join(B, 'copy', 'runs.jsonl'), bruns.out.join('\n') + '\n');
   return { project: path.join(dir, 'projects', 'bench.json'), sizes: N };
+}
+
+/** source-speed S1: the code viewer's repo, of norn's shape (its History / Blame cost is the walk over PR merges): `branches` PR branches
+ *  of `per` commits each merged --no-ff into main; 1 branch in 6 changes the viewed file, the middle one renames it lib/core.js ->
+ *  src/core.js on its first commit. ONE git fast-import (60 branches: 301 commits in about 1 s), dated from 1 Nov 2026 (one build is the same commits as the next);
+ *  files already in dir stay untracked.
+ *  -> { commits, touched (the commits that changed the file), file } */
+export function prRepo(dir, { branches = 60, per = 4 } = {}) {
+  execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: dir, windowsHide: true });
+  const out = [], blob = t => `data ${Buffer.byteLength(t)}\n${t}\n`, core = Array.from({ length: 200 }, (_, i) => `line ${i}`), mid = Math.floor(branches / 2);
+  let mark = 0, tip = 0, at = Date.parse('2026-11-01T00:00:00Z') / 1000, name = 'lib/core.js', touched = 1;
+  const commit = (ref, from, merge, files, msg) => { out.push(`commit ${ref}\nmark :${++mark}\ncommitter Ann <a@b.test> ${at += 600} +0000\n${blob(msg)}${from ? `from :${from}\n` : ''}${merge ? `merge :${merge}\n` : ''}`
+    + files.map(([f, t]) => t === null ? `D ${f}\n` : `M 100644 inline ${f}\n${blob(t)}`).join('')); return mark; };
+  tip = commit('refs/heads/main', 0, 0, [[name, core.join('\n') + '\n'], ...Array.from({ length: 40 }, (_, i) => [`src/m${i % 8}/f${i}.js`, `export const f${i} = 0;\n`])], 'root');
+  for (let b = 0; b < branches; b++) {
+    const changed = new Map(), mv = b === mid ? name : null; let last = tip;
+    if (mv) name = 'src/core.js';
+    for (let k = 0; k < per; k++) {
+      const files = [[`src/m${(b + k) % 8}/f${(b * per + k) % 40}.js`, `export const f = ${b * per + k};\n`]];
+      if (mv && k === 0) files.push([mv, null]);
+      if (b % 6 === 0 || mv) { core[(b * 7 + k * 13) % core.length] = `line changed by b${b} k${k}`; files.push([name, core.join('\n') + '\n']); touched++; }
+      for (const [f, t] of files) changed.set(f, t);
+      last = commit(`refs/heads/b${b}`, last, 0, files, `b${b}: change ${k}`);
+    }
+    tip = commit('refs/heads/main', tip, last, [...changed], `Merge pull request #${b} from b${b}`);   // the merge's tree: the branch's
+  }
+  execFileSync('git', ['fast-import', '--quiet'], { cwd: dir, input: out.join('\n') + '\n', windowsHide: true });
+  execFileSync('git', ['reset', '-q', '--hard', 'main'], { cwd: dir, windowsHide: true });
+  return { commits: mark, touched, file: name };
 }
 
 export const median = xs => { if (!xs.length) return null; const a = [...xs].sort((x, y) => x - y), m = a.length >> 1; return a.length % 2 ? a[m] : (a[m - 1] + a[m]) / 2; };
