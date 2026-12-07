@@ -275,11 +275,10 @@ test('S0 a Settings change of chat_raw_shell from the chat is refused outright, 
 
 // controller-window H5 (PLAN sec. 4 "git read", 500 hand-session lines): a read-only git tool and the usage / guard / size readings
 const git = (cwd, ...args) => spawnSync('git', args, { cwd, encoding: 'utf8', windowsHide: true });
-const gitRepo = (dir, msg) => { fs.mkdirSync(dir, { recursive: true }); git(dir, 'init', '-q', '-b', 'main'); fs.writeFileSync(path.join(dir, 'a.txt'), 'a
-');
+const gitRepo = (dir, msg) => { fs.mkdirSync(dir, { recursive: true }); git(dir, 'init', '-q', '-b', 'main'); fs.writeFileSync(path.join(dir, 'a.txt'), 'a\n');
   git(dir, 'add', '.'); git(dir, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', msg); return dir; };
 
-test('H5 usage, guard and size are tier 0 on the chat's allow-list; norn_git is tier 0; a guard ruling is not a reading', () => {
+test("H5 usage, guard and size are tier 0 on the chat's allow-list; norn_git is tier 0; a guard ruling is not a reading", () => {
   const cli = args => tierOf('norn_cli', { args });
   for (const args of [['usage'], ['usage', '--week', '--json'], ['guard'], ['guard', '--json'], ['guard', 'sources', 'RUN-1'], ['size', '--lane', 'x'], ['size', 'RUN-1']]) assert.equal(cli(args), 0, args.join(' '));
   for (const args of [['guard', 'watch'], ['guard', 'rule', 'GRD-1', '--action', 'stop', '--why', 'w']]) assert.throws(() => cliPlan(args), /not on the chat's list/, args.join(' '));
@@ -294,7 +293,7 @@ test('H5 norn_git push is refused with the list of read verbs; a write flag or a
   const r = await call(ctx, 'norn_git', { repo: wt, args: ['push', 'origin', 'main'] });
   assert.ok(r.isError); assert.match(txt(r), /push/); for (const v of GIT_VERBS) assert.ok(txt(r).includes(v), `names ${v}`);
   for (const args of [['diff', '--output=x.txt'], ['log', '--out=x.txt'], ['diff', '--no-index', 'a', 'b'], ['branch', 'x'], ['branch', '--list', '-D', 'main'], ['branch', '--del', 'main'],
-    ['commit', '-m', 'x'], ['-c', 'core.pager=x', 'log'], ['status', '-C', '/']]) {
+    ['commit', '-m', 'x'], ['-c', 'core.pager=x', 'log'], ['log', '-O/etc/order']]) {
     const x = await call(ctx, 'norn_git', { repo: wt, args });
     assert.ok(x.isError, JSON.stringify(args));
   }
