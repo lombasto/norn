@@ -448,7 +448,7 @@ export async function createChat(o) {
   // model-limits S3a: Claude Code's own weekly percentage -> the live file the dashboard's usage() trusts over the estimate
   function saveLive(event) {
     const r = readingOf(event);
-    if (r) try { writeLive(liveFile(metaRoot(o.env ?? process.env)), r); } catch (e) { process.emitWarning(`live usage write failed: ${e.message}`); }
+    if (r) writeLive(liveFile(metaRoot(o.env ?? process.env)), r).catch(e => process.emitWarning(`live usage write failed: ${e.message}`));
   }
   function turnEnded(me) {   // no turn running, none owed: a pick / Settings change waiting applies now, else the context check, else the idle clock
     me.doing = null;
