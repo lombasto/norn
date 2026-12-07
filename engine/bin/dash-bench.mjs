@@ -29,7 +29,7 @@ const SELF = fileURLToPath(import.meta.url), LOW = os.constants.priority.PRIORIT
 const routes = (p, git) => [['/api/strip', `/api/strip?project=${p}`], ['/api/lanes', `/api/lanes?project=${p}`], ['/api/agents', `/api/agents?project=${p}`], ['/api/home', `/api/home?project=${p}`],
   ['/api/records', `/api/records?project=${p}`], ['/api/guard', `/api/guard?project=${p}&part=header`], ['/api/inbox', `/api/inbox?project=${p}`], ['/api/usage', `/api/usage?project=${p}`],
   ['/api/roadmap', `/api/roadmap?project=${p}`], ['/api/settings', `/api/settings?project=${p}`], ['/api/ledger', `/api/ledger?project=${p}`],
-  ['/api/dwarves', `/api/dwarves?project=${p}`], ['/api/adopt', `/api/adopt?project=${p}`], ['other', '/api/projects'],
+  ['/api/dwarves', `/api/dwarves?project=${p}`], ['/api/adopt', `/api/adopt?project=${p}`], ['/api/deliverables', `/api/deliverables?project=${p}`], ['/api/branches', `/api/branches?project=${p}`], ['other', '/api/projects'],
   ...(git ? [['/api/source/history', `/api/source/history?project=${p}&file=${git}`], ['/api/source/blame', `/api/source/blame?project=${p}&file=${git}`]] : [])];
 
 function get(port, url) {
