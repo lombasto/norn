@@ -43,7 +43,8 @@ const STEP_FILE = { agents: 'runs', spend: 'spend', deliverables: 'lanes', plan:
 const stepFile = s => `engine/dash/routes/${STEP_FILE[s.split(' ')[0]] ?? s.split(' ')[0]}.mjs`;
 const ROUTE_K = ['p95_ms', 'max_ms', 'kb', 'starts', 'log_reads'];
 /** what a breach names as its cause, or why it names none. census: the watcher's per-route census (speedwatch census()); stalls: its own
- *  late ticks in the window ({ steps, requests }; starved ones are no breach and not there). -> { cause: { kind route | stall | decay,
+ *  late ticks in the window ({ steps, requests }; starved ones are no breach and not there; a row's `waiting` steps are not read: they
+ *  were awaiting a promise through the stall, so a fix lane sent at them would fix nothing, dash-process P2). -> { cause: { kind route | stall | decay,
  *  route, census, steps, requests } | null, why: null | the words the Inbox row shows } */
 export function causeOf(b, { census = {}, stalls = [] } = {}) {
   if (b.budget.startsWith('decay ')) return { cause: { kind: 'decay', route: b.route, census: census[b.route] ?? null, steps: [], requests: [] }, why: null };

@@ -16,6 +16,7 @@ import dc from 'node:diagnostics_channel';
 import { fixture } from './helpers/dash-fixture.mjs';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
 import { speedwatch, countsOf, cmdOf, BUDGETS } from '../engine/dash/speedwatch.mjs';
+import { causeOf } from '../engine/lib/speedfix.mjs';
 import { snap, newSnap, readTextA, key } from '../engine/lib/fsnap.mjs';
 import { inbox } from '../engine/dash/pages/inbox.mjs';
 import { needsYou } from '../engine/dash/terms.mjs';
@@ -108,6 +109,50 @@ test('a stall while the refresher\'s deliverables step runs and no request is in
     const st = (await f.get('/api/timing')).data.stalls;
     assert.ok(st.some(s => s.ms >= 350 && s.steps.includes('deliverables kestrel') && !s.requests.length), JSON.stringify(st));
   } finally { dc.unsubscribe('child_process', on); await f.done(); }
+});
+
+// dash-process P2 (RM-b-82) row 1: the request ring (timing.recent, the last 50) kept each request's snapshot, so every file text the
+// request read stayed held after its answer (41 MB on the live process, NOTES.md P1). Records reads the project's progress.md, padded to 1 MB
+test('after 60 GETs of a route that reads a 1 MB file, no finished entry of timing.recent holds a snapshot', async () => {
+  const f = await fixture({ dash: { speedEvalMs: 0 } }), prog = path.join(f.pa.root, 'progress.md');
+  fs.appendFileSync(prog, ('x'.repeat(1023) + '\n').repeat(1024));
+  let first = null; const rec = f.app.timing.recent, push = rec.push.bind(rec); rec.push = r => { first ??= r.snap; return push(r); };
+  try {
+    for (let i = 0; i < 60; i++) assert.equal((await f.get('/api/records?project=kestrel')).status, 200);
+    assert.ok([...first.files.values()].some(v => (v?.length ?? 0) > 1e6), 'the route read the 1 MB file into its snapshot');
+    const done = rec.filter(r => r.t1 !== null);
+    assert.ok(done.length >= 49, `${done.length} finished`);
+    assert.deepEqual(done.filter(r => r.snap).map(r => r.url), [], 'no finished entry holds its snapshot');
+  } finally { await f.done(); }
+});
+
+// row 2: the stall rule reads the main thread's CPU. The process's counts the worker threads (the instruction scan, the usage worker):
+// a late tick while one ran read as our own block. Both counters planted (no cpuClock: the watcher's own reading is what is tested)
+test('a 300 ms late tick with 10 ms of main-thread CPU and 400 ms of process CPU is starved', async () => {
+  let t = Date.parse('2026-12-01T10:00:00Z'), pt = 0, thread = 0, all = 0;
+  const p0 = process.cpuUsage, t0 = process.threadCpuUsage, sleep = ms => new Promise(r => setTimeout(r, ms));
+  process.cpuUsage = () => ({ user: all * 1000, system: 0 }); process.threadCpuUsage = () => ({ user: thread * 1000, system: 0 });
+  const rows = [], sw = speedwatch({ file: null, evalMs: 0, clock: () => t, tickClock: () => pt, onStall: r => rows.push(r) });
+  try {
+    pt += 310; thread += 10; all += 400; await sleep(20); sw.check(); t += MIN;
+    assert.deepEqual(rows.map(r => [r.ms, r.cpu_ms, r.starved]), [[300, 10, true]]);
+    assert.deepEqual([loopBreach(sw.evaluate()), sw.view().starved.n], [[], 1]);
+  } finally { process.cpuUsage = p0; process.threadCpuUsage = t0; await sw.stop(); }
+});
+
+// row 3: a stall row names a step in `steps` only when its own sync part ran in the window; a step awaiting its promise through the
+// block is `waiting`, and a loop breach's cause (speedfix causeOf) does not name it
+test('a step waiting on a promise through a planted block is not in steps, a step that blocks is', async () => {
+  let t = Date.parse('2026-12-01T10:00:00Z'), pt = 0, cpu = 0, release;
+  const rows = [], sw = speedwatch({ file: null, evalMs: 0, clock: () => t, tickClock: () => pt, cpuClock: () => cpu, onStall: r => rows.push(r) }), sleep = ms => new Promise(r => setTimeout(r, ms));
+  try {
+    const waits = sw.step('waits', () => new Promise(r => { release = r; }));
+    sw.step('blocks', () => { const a = performance.now(); while (performance.now() - a < 300) { /* the planted block */ } });
+    pt += 310; cpu += 300; await sleep(20); sw.check(); release(); await waits; t += MIN;
+    assert.deepEqual(rows.map(r => [r.steps, r.waiting]), [[['blocks'], ['waits']]], JSON.stringify(rows));
+    const b = loopBreach(sw.evaluate())[0]; assert.ok(b, 'the own block opens a loop breach');
+    assert.deepEqual(causeOf({ budget: b.budget, route: null }, sw.causes()).cause.steps, ['blocks']);
+  } finally { await sw.stop(); }
 });
 
 // row 3: a breach clears after 24 h of windows that judged it under, not 24 h of no value: a KB budget nobody asks is not under

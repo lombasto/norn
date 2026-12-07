@@ -182,7 +182,8 @@ share is `cx.use(name)`. A key in two modules or a use of a name no module has s
 lanes: [{ lane, group }], reason, startable, place, next, project }`; `null` until a shown project's first tree is built (the page says the
 roadmap is not read yet), a project whose tree is not in adds no row.
 `/api/timing`: the server's own timings - requests slower than 1 s and event-loop stalls over 250 ms (with the requests that ran in
-the stall), the last 100 of each; also appended to `local/dash-timing-<port>.jsonl` (one file per port), held in memory and written each minute and at close, never by the request that noticed the row. Every answer carries `Server-Timing` (`app` = ms in
+the stall, the refresher steps whose own sync part ran in it as `steps` and those awaiting a promise through it as `waiting`, and the
+main thread's CPU over it: with less than half the stall's length it is `starved`, the machine's other work), the last 100 of each; also appended to `local/dash-timing-<port>.jsonl` (one file per port), held in memory and written each minute and at close, never by the request that noticed the row. Every answer carries `Server-Timing` (`app` = ms in
 the server, `prime` = the snapshot read of a GET), shown in the browser's network panel. A GET reads one records fold per project (cached until a records file changes) and, beside it, that fold's lane index (`engine/lib/laneindex.mjs`), so the Lanes rows look up each lane's runs and questions instead of scanning every record per lane.
 
 ## Look

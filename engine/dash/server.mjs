@@ -413,6 +413,9 @@ export function createDashboard(o) {
         timing.note('slow', { at: new Date().toISOString(), url: r.url, ms: Math.round(ms), prime: r.prime === null ? null : Math.round(r.prime), status: res.statusCode });
       if (!sse && req.method === 'GET' && (res.statusCode < 300 || res.statusCode === 304)) { const u = new URL(req.url, 'http://x');   // S11c: a 304 built the answer as a 200 did: judged alike
         speed.answer(routeKey(u.pathname), { ms, bytes: r.bytes, ...(res.statusCode === 304 ? { nm: true } : {}), ...countsOf(r.snap) }, u.pathname); } });
+    // dash-process P2: the counts are read, so the ring keeps no snapshot: 50 of them held every file text they read (41 MB, NOTES.md P1);
+    // close, after finish or for an answer cut short, so an aborted request's snapshot goes too
+    res.once('close', () => { r.snap = null; });
     return r;
   }
   // CI-46573686249: a closing dashboard serves nothing more. A connection kept alive past close() (its request was in flight) took the
@@ -491,5 +494,5 @@ export function createDashboard(o) {
     await speed.stop(); await timing.close();
     await Promise.all(ended);   // the modules' workers and streams (spend's account refresh, context's instruction-scan workers, the controller's chat processes and streams)
     return new Promise(r => { if (!server.listening) return r(); server.close(r); server.closeIdleConnections(); }); };
-  return { server, token, boot, feeds: cx.use('runs').feeds, streams: cx.use('stream').streams, close, speed, parity, staleMs: STALE_MS, accountRefresh: () => cx.use('spend').accountRefresh() };
+  return { server, token, boot, timing, feeds:cx.use('runs').feeds, streams: cx.use('stream').streams, close, speed, parity, staleMs: STALE_MS, accountRefresh: () => cx.use('spend').accountRefresh() };
 }
