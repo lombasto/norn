@@ -103,7 +103,7 @@ test('the daily cap refuses on live spend: a long run past the cap holds new Cla
 async function apiFixture(o = {}) {
   const f = await fixture();
   // its callers' try starts once it returns: a throw here closes its own dashboard, else its server held the file open (CI-47739922938)
-  return apiSetup(f, o);
+  try { return await apiSetup(f, o); } catch (e) { await f.done(); throw e; }
 }
 async function apiSetup(f, { version } = {}) {   // version: the settings version the save sends (a stale one is refused, 409)
   const S = f.pa.state, now = Date.now();
@@ -127,6 +127,8 @@ async function apiSetup(f, { version } = {}) {   // version: the settings versio
 test('a refused API-mode setup closes its dashboard: the file exits and the failure keeps its message', async () => {
   const servers = () => process.getActiveResourcesInfo().filter(x => x === 'TCPServerWrap').length, before = servers();
   await assert.rejects(apiFixture({ version: 'stale' }), /changed elsewhere/);
+  // server.close's callback comes before libuv drops the handle (a few ms later): a bound, not a retry; a leaked server stays at 1
+  for (let i = 0; i < 100 && servers() > before; i++) await new Promise(r => setTimeout(r, 10));
   assert.equal(servers(), before, 'the fixture\'s dashboard server is closed');
 });
 
