@@ -26,35 +26,47 @@ export default cx => {
   // the profile helpers (capsRec, profileFor, profileNow, decNum) are cx.use('settings')'s, adopt's factsKnown cx.use('adopt')'s
   const { o, fail, st, one, rec, machine, home, settingsState, policyOf, reloadProjects, writeProject } = cx;
   // META-UX-BUILD S1: Context and Slop read ONE instruction scan per project, never run in a request: the last view
-  // is served at once (from memory, else <state>/instructions-view.json, so a restart is not cold) and, once older than o.insTtlMs
-  // (60 s), rebuilt by a worker thread (lib/guard-scan.mjs, this server's own home + machine) - one rebuild at a time per project.
-  // A new view, or the end of a rebuild a page was shown as "refreshing", reaches the page as the stream's derived event (in the sig).
-  const ins = new Map(), insWorkers = new Set();   // the running rebuilds: the close hook ends them
+  // is served at once (from memory, else <state>/instructions-view.json, so a restart is not cold) and rebuilt by a worker thread
+  // (lib/guard-scan.mjs, this server's own home + machine). A new view, or the end of a rebuild a page was shown as "refreshing",
+  // reaches the page as the stream's derived event (in the sig).
+  // dash-process P3 (RM-b-82): the scan runs for someone, and not back to back. Its worker (63-162 MB) was alive 68 % of the time: every
+  // project ever read was due again 60 s after its last scan ended. Now a scan is due only while a page that shows it (Context, Docs,
+  // the Slop page's lists: insAsk) asked in the last o.insWantMs (15 min); the Inbox, the header and the stream read the kept view
+  // (insCache) and ask nothing. The next scan starts no sooner than o.insTtlMs (60 s) and 10 times the last scan's duration after that
+  // worker exited (5 min for a 30 s scan), one worker at a time across projects. A project with no view yet waits only for the running one.
+  const ins = new Map(), insWorkers = new Set(), insLast = { end: 0, took: 0 };   // insWorkers: the running rebuild (at most one): the close hook ends it
+  /** the kept view of a project (loaded from its file once); starts nothing */
   function insCache(p) {
     let c = ins.get(p.name);
     if (!c) {
-      c = { at: 0, iso: null, v: null, paras: new Map(), ages: new Map(), hash: '-', busy: false, error: null, shown: false, ends: 0 }; ins.set(p.name, c);
+      c = { at: 0, iso: null, v: null, paras: new Map(), ages: new Map(), hash: '-', busy: false, error: null, shown: false, ends: 0, asked: 0, scans: 0 }; ins.set(p.name, c);
       let b = null; try { b = JSON.parse(fs.readFileSync(insViewFile(p.state), 'utf8')); } catch { /* no view kept yet: the first scan is cold */ }
       // doc-findings-view S2: a kept view of the old form (findings without places) is an error naming the migration, never read
       try { if (b) { storedFindings(b.v?.findings, 'instructions-view.json'); storedFindings(b.v?.rules?.advisories, 'instructions-view.json'); Object.assign(c, { v: b.v, paras: new Map(b.paras), ages: new Map(b.ages), iso: b.at, at: Date.parse(b.at), hash: b.hash }); } }
       catch (e) { c.error = 'instructions: ' + String(e.message).slice(0, 300); }
     }
-    if (!c.busy && !cx.closing && Date.now() - c.at > (o.insTtlMs ?? 60000)) {   // closing: none starts after the close hook ended them
-      c.busy = true;
-      const fin = r => { if (!c.busy) return; c.busy = false; if (c.shown) { c.shown = false; c.ends++; }
-        if (r.ok) Object.assign(c, { v: r.v, paras: new Map(r.paras), ages: new Map(r.ages), iso: r.at, at: Date.parse(r.at), hash: r.hash, error: null });
-        else Object.assign(c, { at: Date.now(), error: 'instructions: ' + String(r.error).slice(0, 300) }); };
-      let w;
-      try { w = new Worker(new URL('../../lib/guard-scan.mjs', import.meta.url), { workerData: { project: JSON.parse(JSON.stringify(p)), machine: machine.claude ? JSON.parse(JSON.stringify(machine)) : null, home } }); }
-      catch (e) { fin({ ok: false, error: e?.message || e }); }
-      if (w) { w.unref(); insWorkers.add(w); w.once('exit', () => insWorkers.delete(w)); w.once('message', fin); w.once('error', e => fin({ ok: false, error: e?.message || e })); w.once('exit', code => fin({ ok: false, error: 'worker exit ' + code })); }
-    }
     return c;
   }
+  // closing: none starts after the close hook ended them
+  const insDue = c => { const now = Date.now(), ttl = o.insTtlMs ?? 60000;
+    return !cx.closing && !insWorkers.size && now - c.asked < (o.insWantMs ?? 900000) && now - c.at > ttl && (!c.v && !c.scans || now - insLast.end >= Math.max(ttl, 10 * insLast.took)); };
+  function insStart(p, c) {
+    c.busy = true; c.scans++;
+    const t0 = Date.now(), fin = r => { if (!c.busy) return; c.busy = false; if (c.shown) { c.shown = false; c.ends++; }
+      if (r.ok) Object.assign(c, { v: r.v, paras: new Map(r.paras), ages: new Map(r.ages), iso: r.at, at: Date.parse(r.at), hash: r.hash, error: null });
+      else Object.assign(c, { at: Date.now(), error: 'instructions: ' + String(r.error).slice(0, 300) }); };
+    let w;
+    try { w = new Worker(new URL('../../lib/guard-scan.mjs', import.meta.url), { workerData: { project: JSON.parse(JSON.stringify(p)), machine: machine.claude ? JSON.parse(JSON.stringify(machine)) : null, home } }); }
+    catch (e) { Object.assign(insLast, { end: Date.now(), took: Date.now() - t0 }); fin({ ok: false, error: e?.message || e }); }
+    // the cadence counts from the exit: the thread holds its heap past its message, to its exit
+    if (w) { w.unref(); insWorkers.add(w); w.once('exit', () => { insWorkers.delete(w); Object.assign(insLast, { end: Date.now(), took: Date.now() - t0 }); }); w.once('message', fin); w.once('error', e => fin({ ok: false, error: e?.message || e })); w.once('exit', code => fin({ ok: false, error: 'worker exit ' + code })); }
+  }
+  /** a page that shows the scan asked: the kept view, and a rebuild started when one is due */
+  function insAsk(p) { const c = insCache(p); c.asked = Date.now(); if (insDue(c)) insStart(p, c); return c; }
   const insSig = name => { const c = ins.get(name); return c ? `${c.hash}:${c.ends}${c.error ? '!' : ''}` : '-'; };
   // the first answer: the summary (no list, the lists' counts) + at / refreshing / pending; ?part= one capped list (insparts.mjs)
   function insOf(p, url) {
-    const c = insCache(p), name = url.searchParams.get('part');
+    const c = insAsk(p), name = url.searchParams.get('part');
     if (name !== null) { if (!c.v) throw fail(503, 'The first instruction scan of this project is still running'); return insPart(c.v, name, { role: url.searchParams.get('role') }); }
     if (c.busy) c.shown = true;   // a page shows the chip: the rebuild's end is an event even when the view did not change
     if (!c.v) return { project: p.name, pending: !c.error, refreshing: c.busy, error: c.error };
@@ -107,7 +119,7 @@ export default cx => {
     const s = settingsState(p), role = String(data.role ?? '');
     if ((save || data.version !== undefined) && data.version !== s.version) throw fail(409, 'Settings changed elsewhere. Reload and review the setup again.');   // the first review asks without one
     if (!PROFILE_ROLES.includes(role)) throw fail(400, `role must be one of ${PROFILE_ROLES.join(', ')}`);
-    const m = insCache(p).v?.measured; if (!m) throw fail(503, 'The first instruction scan of this project is still running');
+    const m = insAsk(p).v?.measured; if (!m) throw fail(503, 'The first instruction scan of this project is still running');
     const part = m.items?.[role] ?? null, cells = (m.roles || []).find(r => r.key === role)?.cells ?? [], policy = s.proj.policy ?? {};
     const keep = data.keep_used === true ? keepUsed({ part, policy, role }) : null;
     if (keep?.none) return { s, none: keep };
@@ -143,8 +155,8 @@ export default cx => {
       'POST /api/context/setup': ({ data }) => setupSave(cx.projectOf(data), data),
     },
     prime: p => prime({ stats: [(p.project_dir || p.file) && rulesFile(p), ...(p.docs || []).map(d => d.path), ...agentPaths(p).map(([abs]) => abs)] }),   // the core's GET snapshot (primeFor) asks it
-    refresh: p => { if (ins.has(p.name)) insCache(p); },   // the scan's worker once a page asked: the refresher's step
+    refresh: p => { const c = ins.get(p.name); if (c && insDue(c)) insStart(p, c); },   // the scan's worker while a page asks (insDue): the refresher's step
     close: () => Promise.all([...insWorkers].map(w => w.terminate())),   // its state-dir view file: once closing none starts (insCache)
-    share: { ins, insCache, insSig, setupOf, rulesFile, agentPaths },
+    share: { ins, insCache, insAsk, insSig, setupOf, rulesFile, agentPaths },
   };
 };
