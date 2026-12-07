@@ -195,17 +195,21 @@ export function transcriptEvents(text) {
  * META-CONTROLLER C0 (SPEC sec. 1): one stream-json line of a chat session -> Norn's normalised chat events:
  * session { session_id, model, permission_mode, mcp [{ name, status }] } | text { text } | tool { name, id, input } |
  * result { id, is_error, text, permission? { decision, source } } | usage { ctx } | turn { ok, subtype, session_id, cost_usd, denials, error? }.
- * rate { event } (the raw rate_limit_event: model-limits S3a, liveusage.mjs reads the weekly window). Hooks, thinking and progress lines are no events.
+ * rate { event } (the raw rate_limit_event: model-limits S3a, liveusage.mjs reads the weekly window). Hooks and progress lines are no events.
+ * controller-window L1: the --include-partial-messages lines (stream_event) -> the LIVE events of common.mjs: piece, thinking on (its block
+ * starts; off = its whole block, which the CLI writes before the block's stop), tool_start. A subagent's partial lines are none.
  */
 export function chatEvents(line) {
   const j = jsonObject(line), m = j?.message;
   if (!j) return [];
+  if (j.type === 'stream_event') return j.parent_tool_use_id ? [] : liveEvents(j.event);
   if (j.type === 'system' && j.subtype === 'init')
     return [{ kind: 'session', session_id: j.session_id ?? null, model: j.model ?? null, permission_mode: j.permissionMode ?? null,
       mcp: (j.mcp_servers || []).map(s => ({ name: s.name, status: s.status })), ...(Array.isArray(j.slash_commands) ? { commands: j.slash_commands.map(String) } : {}) }];
   if (j.type === 'assistant' && Array.isArray(m?.content)) {
     const out = m.content.flatMap(b => b?.type === 'text' && String(b.text ?? '').trim() ? [{ kind: 'text', text: b.text }]
-      : b?.type === 'tool_use' ? [{ kind: 'tool', name: String(b.name ?? 'tool'), id: b.id ?? null, input: b.input ?? {} }] : []);
+      : b?.type === 'tool_use' ? [{ kind: 'tool', name: String(b.name ?? 'tool'), id: b.id ?? null, input: b.input ?? {} }]
+      : THINKING.has(b?.type) ? [{ kind: 'thinking', on: false }] : []);
     // R1: a local command's reply (/context ...) is a synthetic line with all-zero usage - no model call, so no context reading
     if (m.usage && usageCtx(m.usage) > 0) out.push({ kind: 'usage', ctx: usageCtx(m.usage) });
     return out;
@@ -229,6 +233,15 @@ export function chatEvents(line) {
   }
   return [];
 }
+const THINKING = new Set(['thinking', 'redacted_thinking']);
+// one partial-message event of the model API stream -> live events (a tool's input pieces and the message frame lines are none)
+function liveEvents(e) {
+  if (e?.type === 'content_block_delta') return e.delta?.type === 'text_delta' && e.delta.text ? [{ kind: 'piece', text: e.delta.text }] : [];
+  const b = e?.type === 'content_block_start' ? e.content_block : null;
+  if (THINKING.has(b?.type)) return [{ kind: 'thinking', on: true }];
+  if (b?.type === 'tool_use') return [{ kind: 'tool_start', id: b.id ?? null, name: String(b.name ?? 'tool') }];
+  return [];
+}
 
 /**
  * META-CONTROLLER C1 (SPEC sec. 1 + 3; C0 facts 1 + 4): the owner's controller chat = ONE long-lived process, stream-json in and out,
@@ -244,7 +257,8 @@ function chatCommand(o) {
   const mcp = o.mcp ? ['--mcp-config', JSON.stringify({ mcpServers: { [o.mcp.name]: { command: o.mcp.command, args: o.mcp.args } } }), '--allowedTools', `mcp__${o.mcp.name}`,
     '--permission-prompt-tool', `mcp__${o.mcp.name}__norn_approve`] : [];
   const chatOwn = [...(o.rawShell && o.rawShell !== 'off' ? [] : ['--disallowedTools', CLAUDE_RO_NOPE.join(',')]), ...mcp, '--strict-mcp-config'], chatExtra = mergeArgs(chatOwn, profileArgs(o.profile));   // the chat is always strict
-  return { exe: o.exe, cwd: o.cwd, stdin: 'stream', args: ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',
+  // L1: --include-partial-messages streams each text piece as it is written, and the turn's result line then comes on time (PLAN 2.2)
+  return { exe: o.exe, cwd: o.cwd, stdin: 'stream', args: ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--include-partial-messages',
     '--model', o.model, '--effort', o.effort, ...(o.resume ? ['--resume', o.session_id] : ['--session-id', o.session_id]),
     ...chatOwn, ...(o.system ? ['--append-system-prompt', o.system] : []),
     ...(o.addDirs || []).flatMap(d => ['--add-dir', d]), ...chatExtra, ...chatSettings(o.profile)],

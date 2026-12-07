@@ -5,6 +5,9 @@
 // keeps the conversation; --session-id of an existing session is refused (as claude: "already in use").
 // The reply: "heard <text> (turn <n>; first: <the session's first message>)". Messages starting "!": scripted behaviour -
 // "!crash" exits 3 mid-turn, "!slow <ms>" answers after ms, "!fold" gets no turn (a message folded into the one running); C5: "!ctx <n>" sets the context size, "!no-handoff" kills the hand-off turn. stdin end = exit 0 (C0 finding 3).
+// controller-window L1: with --include-partial-messages it writes claude's stream_event lines (as tests/fixtures/chat/claude-partial.jsonl):
+// a thinking block, then the reply in 4 text pieces, each block's whole assistant line before its stop. "!slowtool <ms>": a Read first,
+// its result ms later, then the pieces ms apart (a subscriber can join mid-tool and mid-block).
 import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
@@ -13,6 +16,16 @@ const argv = process.argv.slice(2), flag = n => { const i = argv.indexOf(n); ret
 const sid = flag('--resume') || flag('--session-id'), model = flag('--model') || 'fake';
 const store = path.join(process.cwd(), 'fake-sessions'), file = path.join(store, `${sid}.json`);
 const out = o => process.stdout.write(JSON.stringify(o) + '\n');
+const partial = argv.includes('--include-partial-messages');
+const ev = event => { if (partial) out({ type: 'stream_event', event, session_id: sid, parent_tool_use_id: null }); };
+// one block: its start, its pieces (gap ms apart), the whole assistant line, its stop - in claude's order
+async function block(msg, b, pieces = [], gap = 0) {
+  ev({ type: 'content_block_start', index: 0, content_block: b.type === 'text' ? { type: 'text', text: '' } : b.type === 'tool_use' ? { type: 'tool_use', id: b.id, name: b.name, input: {} } : { type: b.type, thinking: '' } });
+  for (const p of pieces) { ev({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: p } }); if (gap) await sleep(gap); }
+  out({ ...msg, message: { ...msg.message, content: [b] } });
+  ev({ type: 'content_block_stop', index: 0 });
+}
+const quarters = t => { const q = Math.ceil(t.length / 4); return [0, 1, 2, 3].map(i => t.slice(i * q, (i + 1) * q)).filter(Boolean); };
 const load = () => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; } };
 
 if (!sid) { process.stderr.write('fake-chat: --session-id or --resume is required\n'); process.exit(2); }
@@ -51,8 +64,20 @@ async function turn(line) {
     : `heard ${text} (turn ${n}; first: ${s.messages[0]})`;
   const usage = { input_tokens: 10, cache_read_input_tokens: read, cache_creation_input_tokens: 0, output_tokens: 5 };
   // as claude: one model call can arrive as several assistant lines (thinking, then text), each repeating the call's usage
-  out({ type: 'assistant', session_id: sid, message: { id: `msg-${n}`, model, content: [{ type: 'thinking', thinking: '...' }], usage } });
-  out({ type: 'assistant', session_id: sid, message: { id: `msg-${n}`, model, content: [{ type: 'text', text: reply }], usage } });
+  const msg = k => ({ type: 'assistant', session_id: sid, message: { id: `msg-${n}${k}`, model, usage } }), tool = text.match(/^!slowtool (\d+)$/), gap = tool ? Number(tool[1]) : 0;
+  ev({ type: 'message_start', message: { id: `msg-${n}`, model } });
+  await block(msg(''), { type: 'thinking', thinking: '...' });
+  if (tool) {
+    const id = `toolu_fake_${n}`;
+    await block(msg(''), { type: 'tool_use', id, name: 'Read', input: { file_path: 'a.txt' } });
+    ev({ type: 'message_delta', delta: { stop_reason: 'tool_use' } }); ev({ type: 'message_stop' });
+    await sleep(gap);
+    out({ type: 'user', session_id: sid, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: '1\tfake file' }] } });
+    await sleep(gap);
+    ev({ type: 'message_start', message: { id: `msg-${n}b`, model } });
+  }
+  await block(msg(tool ? 'b' : ''), { type: 'text', text: reply }, quarters(reply), gap);
+  ev({ type: 'message_delta', delta: { stop_reason: 'end_turn' } }); ev({ type: 'message_stop' });
   spent = Math.round((spent + 0.001) * 1e6) / 1e6;   // claude's total_cost_usd is the PROCESS's running total (C2 finding)
   out({ type: 'result', subtype: 'success', is_error: false, session_id: sid, total_cost_usd: spent, permission_denials: [], usage });
 }
