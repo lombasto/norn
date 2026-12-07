@@ -159,6 +159,16 @@ export default cx => {
     .map(([r, c]) => ({ id: r.id, ...doerOf(r), agent: r.data.agent ?? null, priority: r.data.priority ?? null, kind: r.data.kind ?? 'worker', executor: r.data.executor ?? null, model: r.end?.model ?? r.data.model ?? null,
       effort: r.end?.effort ?? r.data.effort ?? null, lane: r.data.lane ?? null, stage: r.data.stage ?? null, state: r.state, outcome: r.end?.outcome ?? null, stop: lanes().stopSaid(r) ?? stopOf(r), started: r.created, ended: endedAt(r),
       project: p.name, children: [], closure: c, look: true, ...said(r) }));
+  // agents-speed S1 (RM-b-82): the Runs answer's cold work - every transcript of the default window tailed into the cache, the closure
+  // context with its branchesView realpaths, the lanes' rows and briefs - done once per project at boot by the refresher (its step, in a
+  // snapshot of its own, flagged as the refresher's so the census does not count it as a request), not by the page's first GET: that
+  // took 1.2-1.9 s after a restart against 60 ms warm. Nothing is answered from it: every GET still builds its answer from the records
+  // and the files (the tails read on from their offsets, the memos keyed on the fold), so a write is in the next answer. A GET that comes
+  // while it runs waits for it rather than tail the same transcripts a second time beside it
+  const warm = new Map();   // project state dir -> the boot build's promise (kept once settled: it runs once per project)
+  const warmA = p => { if (!warm.has(p.state)) { const s = newSnap(); s.refresher = true;
+    warm.set(p.state, track(snap.run(s, () => cx.primeFor([p]).then(() => agents(p, windowMs('2h'), { homes: true })))).then(() => {}, () => { /* the page's first GET builds it */ })); } };
+  const warmed = ps => Promise.all(ps.map(p => warm.get(p.state)));
   // a running tick: tick.mjs's lock rule (a dead holder's lock is free at once, else the age rule)
   const lockFreshA = p => { const f = path.join(p.state, 'tick.lock'); return Promise.all([fs.promises.stat(f), fs.promises.readFile(f, 'utf8')]).then(([s, t]) => 'held' in tickLockRule(t, s.mtimeMs), () => false); };
   function lockFresh(p) { const f = path.join(p.state, 'tick.lock'), x = statS(f), t = x && readText(f); return t != null && 'held' in tickLockRule(t, x.mtimeMs); }
@@ -237,7 +247,7 @@ export default cx => {
         // NORN-UI-RUNS: ?part=live (running runs + the queue: the Runs page's first paint) | history (the ended runs in the window) | none: all
         const w = url.searchParams.get('window') ?? '2h'; if (!RUN_WINDOWS.includes(w)) throw fail(400, `window must be one of ${RUN_WINDOWS.join(', ')}`);
         const part = url.searchParams.get('part'); if (part !== null && !RUN_PARTS.includes(part)) throw fail(400, `part must be one of ${RUN_PARTS.join(', ')}`);
-        const ps = pick(url, { all: true }), win = windowMs(w);
+        const ps = pick(url, { all: true }), win = windowMs(w); await warmed(ps);
         // OVERVIEW-TRUTH (6): the window's runs counted by the one rule (runcount.mjs): bookkeeping apart, hand-off chains as one piece
         const inWin = ps.flatMap(p => runsOf(st(p)).filter(r => ['queued', 'claimed', 'running'].includes(r.state) || Date.now() - Date.parse(r.updated) <= win));
         const rc = runCounts(inWin), counts = { ...rc, text: countsLine(rc), scope: `${ps.length > 1 ? 'all projects' : ps[0]?.name ?? 'this project'}, runs active or updated ${w === 'today' ? 'today' : `in the last ${w.replace('h', ' h')}`}` };
@@ -285,6 +295,7 @@ export default cx => {
     prime: (p, folded) => Promise.all([prime({ files: [path.join(p.state, 'tick.lock'), loadPath(p.state)], stats: [path.join(p.state, 'tick.lock')] }), folded.then(x => {
       const live = runsOf(x).filter(r => r.state === 'running'), told = live.flatMap(r => [r.data.notes, r.data.brief]).filter(Boolean).map(f => path.resolve(p.state, f)), resumed = live.filter(r => r.data.resume_of);
       return Promise.all([prime({ files: [...live.map(r => resultPath(p.state, r.id)), ...told], stats: [...live.map(r => hbPath(p.state, r.id)), ...told] }), txFind(resumed).then(() => primeAgents(resumed.map(txRun), { projectsDir, codexDir, cache }))]); })]),
+    refresh: p => warmA(p),   // agents-speed S1: the boot build, once per project
     close: () => { clearInterval(cpuTimer); feeds.close(); },
     share: { txs, txFind, txRun, transcriptOf, get cpuPct() { return cpuPct; }, procsSample, sampleAgents, agentsState, nowOf, closureCtx, lockFresh, lockFreshA, feeds },
   };

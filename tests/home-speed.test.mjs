@@ -16,6 +16,7 @@ import { BUDGETS } from '../engine/dash/speedwatch.mjs';
 import { renderThread } from '../engine/dash/home.mjs';
 import { branchesFile } from '../engine/lib/branches.mjs';
 import { threadFile } from '../engine/lib/chatact.mjs';
+import { snap } from '../engine/lib/fsnap.mjs';
 
 const LOOK = { skin: 'deep', face: 'narrow', eyes: 'amber', hair: 'white', hairstyle: 'bald', beard: 'braided', moustache: 'handlebar', headwear: 'cap', extra: 'none', clothing: 'green', armour: 'leather', belt: 'brown', boots: 'black', tool: 'lantern' };
 const iso = t => new Date(t).toISOString().replace(/\.\d{3}Z$/, 'Z'), DW = ['harvald-marblekeg', 'vondrak-torchgrip'];
@@ -108,8 +109,10 @@ function liveLanes(f, L = 60, R = 8) {
 // the Windows runner (3.3 s, CI 47690878519) from the boot refresher's child starts that land in the same loop turns, not from the Home
 test('S2: the first call after a start builds no Runs rows (no closure context: no realpath of a lane worktree) and starts no process', { timeout: 120000 }, async () => {
   const f = await fixture({ dash: { speedEvalMs: 0 } }), orig = fs.realpathSync.native;
-  let n = 0;   // branchesView keys each worktree path by a sync realpath: the closure context's cost, counted as dash-hotloops counts it
-  fs.realpathSync.native = function (p, ...a) { if (String(p).split('\\').join('/').includes('/wt/l') && /at branchesView /.test(new Error().stack)) n++; return orig.call(this, p, ...a); };
+  // branchesView keys each worktree path by a sync realpath: the closure context's cost, counted as dash-hotloops counts it. A request's
+  // only: agents-speed S1's boot build of the Runs answer (routes/runs.mjs warmA, in the refresher's flagged snapshot) builds one at boot
+  let n = 0;
+  fs.realpathSync.native = function (p, ...a) { if (String(p).split('\\').join('/').includes('/wt/l') && /at branchesView /.test(new Error().stack) && !snap.getStore()?.refresher) n++; return orig.call(this, p, ...a); };
   try {
     bigHome(f); liveLanes(f);
     const d = (await f.get(U)).data;
