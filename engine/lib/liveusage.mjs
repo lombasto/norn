@@ -1,7 +1,8 @@
 // model-limits S3a: the weekly percentage Claude Code itself reports. Its stream-json carries a `rate_limit_event` (the real one:
 // tests/fixtures/chat/claude-stream.jsonl:10) that the dashboard chat already receives; this module turns it into the live reading
 // the dashboard's usage() reads (o.liveUsage, trusted while under 30 minutes old). Owner's rule (Q-a-121): Claude Code's own data
-// only - no network call, no extra process, no statusline. Pure but for writeLive's one file write.
+// only - no network call, no extra process, no statusline. Pure but for writeLive's one file write (on fs.promises: the chat that
+// calls it runs on the dashboard's thread, dash-speed S8).
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -28,11 +29,17 @@ export function readLive(file, maxAgeMin = 30, now = Date.now()) {
   return live && typeof live.seven_day_pct === 'number' && Number.isFinite(at) && Math.max(0, now - at) / 60000 < maxAgeMin ? live : null;
 }
 
-/** the reading -> file (tmp + rename); an on-disk reading with a newer at_utc wins, so two writers never step back in time */
+// one write at a time: two writes share the tmp name, and each must read what the one before it wrote (the never-step-back rule)
+let q = Promise.resolve();
+/** the reading -> file (tmp + rename); an on-disk reading with a newer at_utc wins, so two writers never step back in time. -> Promise<bool> */
 export function writeLive(file, reading) {
-  let cur = null; try { cur = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { /* none yet */ }
-  if (Date.parse(cur?.at_utc ?? '') > Date.parse(reading.at_utc)) return false;
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const t = `${file}.${process.pid}.tmp`; fs.writeFileSync(t, JSON.stringify(reading)); fs.renameSync(t, file);
-  return true;
+  const p = q.then(async () => {
+    let cur = null; try { cur = JSON.parse(await fs.promises.readFile(file, 'utf8')); } catch { /* none yet */ }
+    if (Date.parse(cur?.at_utc ?? '') > Date.parse(reading.at_utc)) return false;
+    await fs.promises.mkdir(path.dirname(file), { recursive: true });
+    const t = `${file}.${process.pid}.tmp`; await fs.promises.writeFile(t, JSON.stringify(reading)); await fs.promises.rename(t, file);
+    return true;
+  });
+  q = p.catch(() => { /* the caller of this write gets its error from p; the next write still runs */ });
+  return p;
 }

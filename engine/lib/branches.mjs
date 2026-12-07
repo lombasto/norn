@@ -305,13 +305,15 @@ export function tickBranches(p, state, { spawnFn, now = Date.now(), ttlMs = BRAN
   if (!p?.file) return null;
   const at = Date.parse(readBranches(state)?.at ?? '');
   if (Number.isFinite(at) && now - at < ttlMs) return null;
-  const mark = path.join(state, 'branches.started');
-  try { if (now - fs.statSync(mark).mtimeMs < ttlMs) return null; } catch { /* never started */ }
-  return spawnRefresh(p, state, { spawnFn, mark, now });
+  try { if (now - fs.statSync(refreshMark(state)).mtimeMs < ttlMs) return null; } catch { /* never started */ }
+  return spawnRefresh(p, state, { spawnFn });
 }
-/** start `norn branches --refresh` detached (the tick, and the page after an owner action) */
-export function spawnRefresh(p, state, { spawnFn, mark = path.join(state, 'branches.started'), now = Date.now() } = {}) {
-  try { fs.mkdirSync(state, { recursive: true }); fs.writeFileSync(mark, String(now)); } catch { /* still try */ }
+// the start mark of the last refresh. The child writes it (markRefresh, first thing in `norn branches --refresh`), never the dashboard's
+// thread: a tick that comes in the moment between the spawn and the child's mark starts at most one extra refresh
+const refreshMark = state => path.join(state, 'branches.started');
+export function markRefresh(state, now = Date.now()) { try { fs.mkdirSync(state, { recursive: true }); fs.writeFileSync(refreshMark(state), String(now)); } catch { /* the refresh still runs */ } }
+/** start `norn branches --refresh` detached (the tick, and the page after an owner action); it writes nothing itself */
+export function spawnRefresh(p, state, { spawnFn } = {}) {
   const args = [NORN, 'branches', '--refresh', '--project', p.file, '--state', state];
   let r = spawnFn ? spawnFn(process.execPath, args) : null;
   if (!r) { const c = spawn(process.execPath, args, { cwd: p.root || state, detached: true, stdio: 'ignore', windowsHide: true }); c.unref(); r = { pid: c.pid }; }
