@@ -84,7 +84,7 @@ export function reachRefusal(tool, a = {}) {
 }
 
 // ---------- tiers ----------
-const READ =new Set(['norn_boot', 'norn_status', 'norn_inbox', 'norn_records', 'norn_show', 'norn_approve']);
+const READ =new Set(['norn_boot', 'norn_status', 'norn_inbox', 'norn_records', 'norn_show', 'norn_approve', 'norn_git']);
 const ACT = new Set(['norn_answer', 'norn_directive', 'norn_question_add', 'norn_decision_add', 'norn_record_event', 'norn_run', 'norn_stop', 'norn_tick']);
 /** The tier of a Norn tool call (norn_cli by its subcommand; a refused subcommand throws). Unknown = 3 (off). */
 export function tierOf(tool, a = {}, o = {}) {
@@ -119,7 +119,7 @@ const REC_ACT = ['add question', 'add decision', 'add lane', 'apply', 'supersede
 const DLV_ACT = ['park', 'unpark', 'supersede', 'ask', 'resolve', 'refuse'];   // tier 1; accept is tier 2 (cliPlan)
 // META-CONTROLLER C4 (SPEC sec. 2): a controller's act on a lane holds it this long (a Settings row in C5)
 export const HOLD_MIN = 30;   // the default; Settings chat_hold_min (C5) is read by the MCP server on every act
-export const CLI_ALLOWED = ['instructions suggest', 'instructions confirm', 'instructions apply', 'lane new', 'lane claim', 'lane release', 'mergeq', 'deliverables', 'mail send', 'notify', 'run --queue', 'requeue', 'collide', ...[...REC_READ, ...REC_ACT].map(s => `rec ${s}`)];
+export const CLI_ALLOWED = ['usage', 'guard', 'guard sources', 'size', 'instructions suggest', 'instructions confirm', 'instructions apply', 'lane new', 'lane claim', 'lane release', 'mergeq', 'deliverables', 'mail send', 'notify', 'run --queue', 'requeue', 'collide', ...[...REC_READ, ...REC_ACT].map(s => `rec ${s}`)];
 /**
  * args: the `meta` argument list (no shell) -> { sub, tier, argv (as run: + the injected role where the verb takes no env role),
  * verbatim? (owner words this call records) }; a subcommand not on the list, or an injected flag, throws ActError.
@@ -149,6 +149,9 @@ export function cliPlan(args, o = {}) {
     if (sub === 'accept') { if (!/^[0-9a-f]{7,40}$/.test(flagOf(args, '--tip') ?? '')) throw new ActError('norn_cli: norn deliverables accept needs --tip <sha>: the tip you reviewed'); return { sub: 'deliverables accept', tier: 2, argv: args }; }
     return { sub: 'deliverables', tier: !sub || (sub === 'backfill' && !has(args, '--apply')) ? 0 : 1, argv: args };
   }
+  // controller-window H5: the readings (where the tokens went, the usage guard, a stage's size); guard watch / rule write, so they stay off
+  if (c === 'usage' || c === 'size') return { sub: c, tier: 0, argv: args };
+  if (c === 'guard') { if (s && !s.startsWith('-') && s !== 'sources') throw refuse(`guard ${s}`); return { sub: s === 'sources' ? 'guard sources' : 'guard', tier: 0, argv: args }; }
   if (c === 'mail') { if (s !== 'send') throw refuse(`mail ${s ?? ''}`.trim()); return { sub: 'mail send', tier: 1, argv: args }; }
   if (c === 'notify') return { sub: 'notify', tier: 1, argv: args };
   if (c === 'run') { if (!has(args, '--queue')) throw refuse('run (without --queue: use norn_run)'); return { sub: 'run --queue', tier: 1, argv: args }; }
@@ -173,6 +176,27 @@ export function cliPlan(args, o = {}) {
   throw refuse(c);
 }
 
+// ---------- controller-window H5: norn_git, read verbs only (PLAN sec. 4: the hand session's 500 git reads) ----------
+export const GIT_VERBS = ['log', 'show', 'diff', 'status', 'branch --list', 'rev-parse', 'ls-files'];
+// options that write a file or read one outside the repository; git takes any unique prefix of a long option, so --out is --output
+const GIT_NOPE = ['output', 'no-index', 'ext-diff', 'textconv', 'orderfile'];
+// branch changes refs with nearly every flag: only the listing ones pass (with --list, a bare word is a pattern, not a new branch)
+const BRANCH_LIST = new Set(['--list', '-l', '-a', '--all', '-r', '--remotes', '-v', '-vv', '--verbose', '--contains', '--no-contains', '--merged', '--no-merged', '--points-at', '--sort', '--format', '--column', '--no-column', '--color', '--no-color', '-i', '--ignore-case', '--omit-empty', '--abbrev', '--no-abbrev']);
+/** args: the git argument list (no shell) -> { verb, args }; anything but a read verb, or a writing option, throws ActError with the list */
+export function gitPlan(args) {
+  if (!Array.isArray(args) || !args.length || args.some(a => typeof a !== 'string')) throw new ActError('norn_git needs args: the git command as an argument list of strings');
+  const [v, ...rest] = args, refuse = why => new ActError(`norn_git: ${why} - the chat reads git only: ${GIT_VERBS.join(', ')}`);
+  if (!GIT_VERBS.some(g => g.split(' ')[0] === v)) throw refuse(`\`git ${v}\` is not a read verb`);
+  if (v === 'branch' && !(rest.includes('--list') || rest.includes('-l'))) throw refuse('git branch without --list makes a branch');
+  for (const a of rest) {
+    const long = /^--([^=]+)/.exec(a)?.[1];
+    if (long && GIT_NOPE.some(n => n.startsWith(long))) throw refuse(`${a.split('=')[0]} writes or reads outside the repository`);
+    if (/^-O/.test(a)) throw refuse(`${a} reads a file outside the repository`);
+    if (v === 'branch' && a.startsWith('-') && !BRANCH_LIST.has(a.split('=')[0])) throw refuse(`git branch ${a} changes a branch`);
+  }
+  return { verb: v === 'branch' ? 'branch --list' : v, args };
+}
+
 // ---------- the verbatim guard ----------
 const norm = s => String(s ?? '').normalize('NFKC').replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/\s+/g, ' ').trim().toLowerCase();
 const reEsc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -192,10 +216,10 @@ export function showRoots(state, project) {
   return [...new Set([project?.root, state, project?.briefs_dir, ...[...runs, ...lanes].flatMap(i => [i.data.worktree, notesDir(i)]), ...lanes.map(l => l.data.brief_dir)]
     .filter(Boolean).map(realOf).filter(Boolean))];
 }
-/** the real path of f when it lies inside one of the roots (no .. / link escapes), else null */
-export function insideRoots(roots, f) {
+/** the real path of f when it lies inside one of the roots (no .. / link escapes), else null. self: a root itself counts (a repository is a folder) */
+export function insideRoots(roots, f, self = false) {
   const real = realPath(f);   // a missing file too: its real folder + name, so it is judged (404) beside its roots, not refused by spelling
-  return roots.some(r => { const rel = path.relative(r, real); return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel); }) ? real : null;
+  return roots.some(r => { const rel = path.relative(r, real); return (self || rel !== '') && !rel.startsWith('..') && !path.isAbsolute(rel); }) ? real : null;
 }
 
 // ---------- the outbox (MCP server -> the dashboard's thread) ----------
