@@ -58,7 +58,7 @@ export default cx => {
     let w;
     try { w = new Worker(new URL('../../lib/guard-scan.mjs', import.meta.url), { workerData: { project: JSON.parse(JSON.stringify(p)), machine: machine.claude ? JSON.parse(JSON.stringify(machine)) : null, home } }); }
     catch (e) { Object.assign(insLast, { end: Date.now(), took: Date.now() - t0 }); fin({ ok: false, error: e?.message || e }); }
-    // the cadence counts from the exit: the thread holds its heap until then, after its message too
+    // the cadence counts from the exit: the thread holds its heap past its message, to its exit
     if (w) { w.unref(); insWorkers.add(w); w.once('exit', () => { insWorkers.delete(w); Object.assign(insLast, { end: Date.now(), took: Date.now() - t0 }); }); w.once('message', fin); w.once('error', e => fin({ ok: false, error: e?.message || e })); w.once('exit', code => fin({ ok: false, error: 'worker exit ' + code })); }
   }
   /** a page that shows the scan asked: the kept view, and a rebuild started when one is due */
