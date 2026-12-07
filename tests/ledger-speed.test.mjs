@@ -9,6 +9,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
+import dc from 'node:diagnostics_channel';
 import { fixture } from './helpers/dash-fixture.mjs';
 import { BUDGETS } from '../engine/dash/speedwatch.mjs';
 import { renderTab } from '../engine/dash/ui.mjs';
@@ -95,4 +96,41 @@ test('no answer goes stale after a write: a claim renewed, a claim gone, a home\
     assert.ok(d4.claims.work.some(w => w.lane === 'slop'), 'the refresher\'s rebuild');
     assert.ok(performance.now() - t < 1000, 'served from memory');
   } finally { await f.done(); }
+});
+
+// ledger-speed S2: the first GET after a start awaited the cold build in the request: 909 ms (S1's NOTES), 1,521 ms (speed-closeout's
+// REVIEW). The refresher's boot turn now builds a synced project's git part, so the first GET finds it kept. The builds are counted on the
+// child_process channel by their arguments (this process is the dashboard's): homes = the for-each-ref of the home refs, claims = the ls-tree.
+test('the first GET after a start answers from the boot build: under 500 ms, one build per part, a GET during the build waits for it, never stale', { timeout: 300000 }, async () => {
+  const f = await fx(), L = f.ledgerDir, built = { homes: [], claims: [], bodies: [] };
+  const kind = a => a.includes(`refs/sync/${'home'}/`) ? 'homes' : a.includes('refs/sync/claims^{commit}') ? 'claims' : a.includes('--batch') && a.includes('cat-file') ? 'bodies' : null;
+  const onSpawn = m => queueMicrotask(() => { const c = m?.process, k = kind(c?.spawnargs ?? []); if (!k) return; const e = { closed: false }; built[k].push(e); c.once('close', () => { e.closed = true; }); });
+  const until = async (ok, what) => { const t0 = Date.now(); while (!ok()) { assert.ok(Date.now() - t0 < 20000, `waited 20 s for ${what}`); await new Promise(r => setTimeout(r, 20)); } };
+  const reset = () => { for (const k in built) built[k].length = 0; };
+  const fresh = d => [d.claims.work.map(w => w.lane).sort(), d.homes.rows.map(r => [r.home, r.head]).sort()];
+  dc.subscribe('child_process', onSpawn);
+  try {
+    const want = fresh((await f.get(U)).data);
+    // 1. a GET once the boot build landed: from memory, no build of its own
+    reset(); await f.restart();
+    await until(() => built.homes[0]?.closed && built.bodies[0]?.closed, 'the boot build');
+    await new Promise(r => setTimeout(r, 50));   // its result is kept a few microtasks after the children close
+    const t = performance.now(), d1 = (await f.get(U)).data, ms = performance.now() - t;
+    assert.deepEqual(fresh(d1), want);
+    // the bound: a memory answer is 10-15 ms here (warm 18 ms live); 500 ms (the brief's target) is 30x for a hosted Windows runner
+    assert.ok(ms < 500, `first GET after the boot build: ${ms.toFixed(0)} ms`);
+    assert.deepEqual([built.homes.length, built.claims.length], [1, 1], 'the boot build only');
+    // 2. a GET while the boot build runs waits for it: the same answer, never a second build
+    reset(); await f.restart();
+    await until(() => built.homes.length || built.claims.length, 'the boot build to start');
+    assert.deepEqual(fresh((await f.get(U)).data), want);
+    assert.deepEqual([built.homes.length, built.claims.length], [1, 1], 'one build per part');
+    // 3. the refs move under a running boot build: the GET reads the new refs, so it waits for their build - never the boot's stale one
+    reset(); await f.restart();
+    await until(() => built.claims.length, 'the boot claims build to start');
+    claimsAt(L, LANES.filter(([, , l]) => l !== 'slop').concat([['kestrel', 'b', 'fresh']]), 'renew under the build'); homeAt(L, 'b', 'b3');
+    const d3 = (await f.get(U)).data, lanes = d3.claims.work.map(w => w.lane);
+    assert.ok(lanes.includes('fresh') && !lanes.includes('slop'), `the claims at the new tip: ${lanes.join(' ')}`);
+    assert.equal(d3.homes.rows.find(r => r.home === 'b').head, git(L, ['rev-parse', `refs/sync/${'home'}/b`]));
+  } finally { dc.unsubscribe('child_process', onSpawn); await f.done(); }
 });
