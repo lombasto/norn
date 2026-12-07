@@ -6,8 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { isApi, apiRefusal } from './billing.mjs';
 import { loadCatalogue, modelInfo, defaultModel } from './models.mjs';
-import { readLive, liveFile } from './liveusage.mjs';
-import { metaRoot } from './config.mjs';
+import { liveNow } from './liveusage.mjs';
 
 export const isMergeStage = stage => String(stage ?? '').toUpperCase() === 'MERGE';
 // a LANDING stage: a MERGE, or the resolve run that brings a branch up to main (landing priority, merge slot; it never hands off)
@@ -39,11 +38,11 @@ export function usageRefusal(spec, state, { rate = true, now = Date.now() } = {}
   const txt = statusText(spec, state);
   return (wantGuard && guardRefusal(spec, state, txt, now)) || (wantRate && rateRefusal(txt)) || null;
 }
-/** usage-priced S1 (MAIL-b-324, DEC-a-882): the week's reading - Claude Code's own seven-day % (liveusage.readLive: null once 30 min old;
+/** usage-priced S1 (MAIL-b-324, DEC-a-882): the week's reading - Claude Code's own seven-day % (liveusage.liveNow: null once 30 min old;
  *  spec.live overrides the file: a reading or null) when it is newer than STATUS.md, else STATUS's "estimated weekly now" (the priced
  *  estimate, anchored on the same reading when STATUS was written). -> '96.0' (the text the refusal carries) | null (unknown) */
 export function weeklyReading(spec, state, txt, now = Date.now()) {
-  const live = spec.live !== undefined ? spec.live : readLive(liveFile(metaRoot()), 30, now);
+  const live = liveNow(spec, now);
   let written = -Infinity; try { written = fs.statSync(spec.statusFile || path.join(state, 'STATUS.md')).mtimeMs; } catch { /* no STATUS: the live reading alone */ }
   if (live && Date.parse(live.at_utc) > written) return live.seven_day_pct.toFixed(1);
   return txt.match(/estimated weekly now ~([\d.]+) %/)?.[1] ?? null;

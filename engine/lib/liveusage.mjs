@@ -5,6 +5,7 @@
 // calls it runs on the dashboard's thread, dash-speed S8).
 import fs from 'node:fs';
 import path from 'node:path';
+import { metaRoot } from './config.mjs';
 
 /** the ONE path of the live reading: machine-local, beside budget.json (norn.mjs hands it to the dashboard, the chat derives it) */
 export const liveFile = metaRoot => path.join(metaRoot, 'local', 'live-usage.json');
@@ -22,12 +23,21 @@ export function readingOf(event, now = new Date()) {
   return { seven_day_pct: Math.round(u * 1000) / 10, resets_at_utc: typeof r === 'number' && Number.isFinite(r) ? new Date(r * 1000).toISOString() : null, at_utc: now.toISOString() };
 }
 
-/** file -> the reading if it is a number under maxAgeMin old (the freshness rule of the dashboard's usage()), else null */
-export function readLive(file, maxAgeMin = 30, now = Date.now()) {
-  let live = null; try { live = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; }
+/** the file's text -> the reading if it is a number under maxAgeMin old (the freshness rule of the dashboard's usage()), else null;
+ *  the text, so a dashboard route reads the file on its own async read (readA) and the CLI readers on readLive */
+export function liveOf(text, maxAgeMin = 30, now = Date.now()) {
+  let live = null; try { live = JSON.parse(text); } catch { return null; }
   const at = Date.parse(live?.at_utc ?? '');
   return live && typeof live.seven_day_pct === 'number' && Number.isFinite(at) && Math.max(0, now - at) / 60000 < maxAgeMin ? live : null;
 }
+/** file -> liveOf its text; no file = null */
+export function readLive(file, maxAgeMin = 30, now = Date.now()) {
+  let t; try { t = fs.readFileSync(file, 'utf8'); } catch { return null; }
+  return liveOf(t, maxAgeMin, now);
+}
+/** model-limits S3b: THE reading the usage readers (status, the usage guard, norn calib's week) take - o.live when the caller gives one
+ *  (a reading, or null = none: a test, or a caller that read it already), else this machine's file (liveFile(metaRoot(o.env))) while fresh */
+export const liveNow = (o = {}, now = Date.now()) => (o.live !== undefined ? o.live : readLive(liveFile(metaRoot(o.env)), 30, now));
 
 // one write at a time: two writes share the tmp name, and each must read what the one before it wrote (the never-step-back rule)
 let q = Promise.resolve();
