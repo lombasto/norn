@@ -3,6 +3,8 @@
    Docked, the page body gets narrower by the column (--cw-dock, set by the window), so it covers nothing. Colours are the dashboard's
    variables only (norn-look's palette lock); no fades. The Norn look's chrome for it is in norn/norn.css. */
 body{margin-right:var(--cw-dock,0px)}
+/* docked, the page is 460 px narrower than the viewport its media queries read: the header wraps instead of laying its boxes over each other */
+.cw-docked header{flex-wrap:wrap}
 .cw{position:fixed;z-index:4;display:flex;flex-direction:column;box-sizing:border-box;min-width:0;background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:8px;box-shadow:0 8px 28px var(--shadow)}
 .cw[hidden],.cw [hidden]{display:none}
 .cw[data-mode=minimized]{right:16px;bottom:16px;width:min(440px,calc(100vw - 32px));border-radius:22px}

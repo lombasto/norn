@@ -68,7 +68,7 @@ export function createWindow({ doc = globalThis.document, win = globalThis.windo
     el.hidden = off; el.dataset.mode = L.mode;
     bar.hidden = L.mode !== 'minimized'; head.hidden = body.hidden = form.hidden = L.mode === 'minimized';
     Object.assign(el.style, { left: f ? b.x + 'px' : '', top: f ? b.y + 'px' : '', width: f ? b.w + 'px' : '', height: f ? b.h + 'px' : '' });
-    root.setProperty('--cw-dock', (off ? 0 : L.dock) + 'px'); root.setProperty('--cw-top', top() + 'px');
+    root.setProperty('--cw-dock', (off ? 0 : L.dock) + 'px'); doc.documentElement.classList.toggle('cw-docked', !off && !!L.dock); root.setProperty('--cw-top', top() + 'px');
     for (const [m, x] of btns) x.setAttribute('aria-pressed', String(m === L.mode));
     if (st.busy && !off && ticker === null) ticker = every(paint, 1000); else if ((!st.busy || off) && ticker !== null) { clear(ticker); ticker = null; }
     paint();

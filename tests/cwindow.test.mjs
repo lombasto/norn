@@ -40,9 +40,9 @@ test('W1 docking narrows the page by 460 px; under 1,100 px it floats', () => {
   const h = mk();
   assert.equal(DOCK_W, 460); assert.equal(DOCK_MIN, 1100);
   h.cw.page('lanes'); btn(h.cw, 'docked').fire('click');
-  assert.equal(h.cw.el.dataset.mode, 'docked'); assert.equal(h.dock(), '460px', 'the page gets narrower by the column');
+  assert.equal(h.cw.el.dataset.mode, 'docked'); assert.equal(h.dock(), '460px', 'the page gets narrower by the column'); assert.ok(h.doc.documentElement.classList.contains('cw-docked'), 'and its header wraps (its media queries read the viewport)');
   h.win.resize(1000);
-  assert.equal(h.cw.el.dataset.mode, 'floating', 'under 1,100 px a docked window floats'); assert.equal(h.dock(), '0px', 'and the page has its width back');
+  assert.equal(h.cw.el.dataset.mode, 'floating', 'under 1,100 px a docked window floats'); assert.equal(h.dock(), '0px', 'and the page has its width back'); assert.ok(!h.doc.documentElement.classList.contains('cw-docked'));
   assert.equal(h.cw.mode, 'docked', 'the choice stays docked: wide again, it docks again');
   h.win.resize(1440); assert.equal(h.cw.el.dataset.mode, 'docked'); assert.equal(h.dock(), '460px');
   for (const m of ['floating', 'maximized', 'minimized']) { btn(h.cw, m).fire('click'); assert.equal(h.dock(), '0px', `${m} does not narrow the page`); }
