@@ -226,5 +226,9 @@ test('norn speed: the table and --json from the records, the transcripts and the
   assert.match(txt.stdout, /RUN-1 +gen +opus-5-5 +medium +1\/1\.0\/1 +55 +46 +12 +30 +0 +0 +0 +0 +5 +53/);
   const j = JSON.parse(run('--json', '--hours', '2').stdout);
   assert.equal(j.hours, 2); assert.equal(j.rows[0].speed.out, 1100); assert.equal(j.rows[0].cpu.avg, 55); assert.match(j.method, /api-request/);
+  // the reading STATUS shows: at the state root (the state dir's parent), the last run's window and verdict
+  const reading = JSON.parse(fs.readFileSync(path.join(path.dirname(state), 'speed-reading.json'), 'utf8'));
+  assert.deepEqual([reading.v, reading.at, reading.hours, reading.verdict, reading.groups.map(g => [g.workers, g.runs])], [1, at(3600), 2, null, [[1, 1]]]);
+  assert.equal(reading.groups[0].shares.tests, 30);
   assert.equal(run('--hours', '0').status, 2); assert.equal(run('--bogus').status, 2);
 });

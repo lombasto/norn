@@ -44,7 +44,7 @@ export const subRows = (subs, runLive) => subs.map(s => ({ id: s.id, name: s.age
 export function teamFold(folds) {
   const xs = folds.filter(Boolean), msgs = new Map();
   for (const c of xs) for (const [k, v] of c.msgs) if (!msgs.has(k) || v.out > msgs.get(k).out) msgs.set(k, v);
-  return { msgs, work: { calls: xs.flatMap(c => c.work.calls), open: Object.assign({}, ...xs.map(c => c.work.open)) } };
+  return { msgs, bins: xs.flatMap(c => c.bins), work: { calls: xs.flatMap(c => c.work.calls), open: Object.assign({}, ...xs.map(c => c.work.open)) } };
 }
 /** run r's speed with its subagents counted in: speedOf over teamFold for the whole run, + last10 (its last 10 min) while it runs |
  * null (no Claude transcript). o: { projectsDir, cache (Map), now } */
