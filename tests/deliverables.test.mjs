@@ -324,6 +324,18 @@ test('a lane whose first run handed off and whose resume ended DONE gets its del
   assert.equal(loadDeliverables(f.state)[r.id].data.branch, 'feat/a');
 });
 
+// controller-window H1b (D8c, PR #584): DLV-b-206 was made by a notes-only DONE on a branch whose deliverable had been dropped. A DONE that
+// made no commit there (its HEAD is its start) records nothing; one that committed is new work and gets its deliverable
+test('a no-commit DONE on a branch whose deliverable was dropped makes no new deliverable; a committing one does (D8c)', () => {
+  const f = backfillFixture(), d = onRunDone(f.state, f.run, { now: () => at(-30) });
+  record(f.state, { kind: 'deliverable', ev: 'drop', id: d.id, by: 'controller', data: { why: 'dropped by ruling' } }, { now: () => at(-20), views: false });
+  const head = g(f.wt, 'rev-parse', 'HEAD');
+  assert.equal(onRunDone(f.state, runDone(f.state, { lane: 'a', worktree: f.wt, brief: 'x.md', base: head }, -10), { now: () => at(-10) }), null);
+  const tip = commit(f.wt, 'a2.py', 'a2', 'feat(a): new work');
+  const n = onRunDone(f.state, runDone(f.state, { lane: 'a', worktree: f.wt, brief: 'x.md', base: head }, -5), { now: () => at(-5) });
+  assert.equal(n.ev, 'create'); assert.equal(n.data.tip, tip);
+});
+
 // ---------- CLI (DELIVERABLES-SPEC 6): norn deliverables [--json] | backfill [--apply] | park / unpark ----------
 import { main } from '../engine/bin/norn.mjs';
 function cli(argv) {
@@ -584,6 +596,12 @@ test('landable: a no-commit DONE run started at the stopped run\'s tip makes tha
 });
 test('landable: a DONE run started at another head does not clear it', () => {
   const state = tmp('lr-other'), s = lrRun(state, A, 'stopped', B); lrRun(state, A, 'done', B); lrRun(state, null, 'done', B);
+  assert.match(lrOf(state).why, new RegExp(`${s}'s, which ended stopped`));
+});
+// controller-window H1b (D8b, PR #584): a MERGE run (not in the lane's work runs) merged main in after the stopped run, and a notes-only DONE
+// started at that merge commit and made none: it ended at its own start, so it committed nothing and lands nothing
+test('landable: a no-commit DONE run started past a merge of main is no committing run (D8b)', () => {
+  const C = 'c'.repeat(40), state = tmp('lr-merge'), s = lrRun(state, A, 'stopped', B); lrRun(state, C, 'done', C);
   assert.match(lrOf(state).why, new RegExp(`${s}'s, which ended stopped`));
 });
 test('landable: a stopped run ruled done lands its commits (RM-a-86); a ruling on another tip does not', () => {

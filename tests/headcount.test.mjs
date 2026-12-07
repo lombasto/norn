@@ -57,7 +57,6 @@ test('kindOf: the engine\'s own split - chat, check-in, Codex, merge (a landing 
 
 test('this home: every project counted, n of cap per kind, own-account executors by name, queued and held, one row per project', () => {
   const x = headcount(deepFreeze({ ...base, projects: [kestrel, other] }));
-  assert.equal(x.at, new Date(NOW).toISOString());
   assert.deepEqual(x.norn.workers, { n: 3, cap: 4 }, 'r1 + its helper r11 + o2; the stale r2 is not');
   assert.deepEqual(x.norn.merge, { n: 2, cap: 2 }, 'a merge on each project: counted over both');
   assert.deepEqual(x.norn.codex, { n: 1, cap: 1 });
@@ -94,8 +93,8 @@ test('another home: running copies count by their recorded state however old (DE
     { home: 'b', name: 'laptop', running: { workers: 1, merge: 0, codex: 1, own: 0 }, queued: 1,
       by_project: [{ project: 'kestrel', running: { workers: 1, merge: 0, codex: 0, own: 0 }, queued: 0, max: null, runs: [{ lane: 'b/x', stage: null, state: 'running', at: ago(STALE_MS + 60 * MIN) }] },
         { project: 'norn', running: { workers: 0, merge: 0, codex: 1, own: 0 }, queued: 1, max: null, runs: [{ lane: 'b/y', stage: null, state: 'running', at: ago(3 * MIN) }, { lane: 'b/q', stage: null, state: 'queued', at: ago(5 * MIN) }] }],
-      polled_at: ago(7 * MIN), fetched_at: ago(2 * MIN), fetch_error: null, stale: false, caps: null },
-    { home: 'c', name: null, running: NONE, queued: 0, by_project: [], polled_at: null, fetched_at: ago(2 * MIN), fetch_error: null, stale: false, caps: null }]);
+      polled_at: ago(7 * MIN), fetch_error: null, stale: false, caps: null },
+    { home: 'c', name: null, running: NONE, queued: 0, by_project: [], polled_at: null, fetch_error: null, stale: false, caps: null }]);
   assert.deepEqual([x.norn.workers.n, x.norn.codex.n, x.norn.queued], [0, 0, 0], "another home's runs are not this machine's");
 });
 
@@ -105,26 +104,27 @@ test('stale: the heartbeat older than the limit, or a failed fetch; an unknown h
   assert.equal(h(ago(16 * MIN), {}).stale, true);
   assert.equal(h(ago(16 * MIN), {}, 30).stale, false, 'the limit is the policy\'s');
   const failed = h(ago(MIN), { fetched_at: ago(40 * MIN), fetch_error: 'gh: timeout' });
-  assert.deepEqual([failed.stale, failed.fetch_error, failed.fetched_at], [true, 'gh: timeout', ago(40 * MIN)]);
+  assert.deepEqual([failed.stale, failed.fetch_error, 'fetched_at' in failed], [true, 'gh: timeout', false], 'no fetch time (dash-speed S11: a clock in the strip, new on every fetch, never 304; no reader)');
   assert.deepEqual(failed.running, { workers: 1, merge: 0, codex: 1, own: 0 }, 'the last known counts, never zeroed');
   const old = h(null, {});
-  assert.deepEqual([old.polled_at, old.stale, old.fetched_at, old.fetch_error], [null, false, null, null]);
+  assert.deepEqual([old.polled_at, old.stale, old.fetch_error], [null, false, null]);
   assert.equal(h('not a time', {}).polled_at, null);
 });
 
-test('outside: a sample gives the two counts and its time; without one the reason is said - never a bare null', () => {
+// dash-speed S11: no sample time - it was new each minute, so /api/strip never repeated as 304; the page says its own clock at the answer
+test('outside: a sample gives the two counts; without one the reason is said - never a bare null', () => {
   const at = ago(MIN);
-  assert.deepEqual(headcount({ ...base, sessions: { sample, at } }).outside, { claude: 2, codex: 0, at });
-  assert.deepEqual(headcount({ ...base, sessions: { sample: null, why: 'process listing is off in a test', at: null } }).outside, { unknown: 'process listing is off in a test', at: null });
-  assert.deepEqual(headcount({ ...base, sessions: { sample: null, why: 'the sample failed: boom', at } }).outside, { unknown: 'the sample failed: boom', at });
-  assert.deepEqual(headcount({ ...base, sessions: { sample, why: 'the sample failed: boom', at } }).outside, { unknown: 'the sample failed: boom', at }, 'a failure after a good sample: the old numbers are not passed off as now');
-  for (const sessions of [undefined, null, {}, { sample: null, why: null }]) assert.deepEqual(headcount({ ...base, sessions }).outside, { unknown: 'not sampled yet', at: null });
+  assert.deepEqual(headcount({ ...base, sessions: { sample, at } }).outside, { claude: 2, codex: 0 });
+  assert.deepEqual(headcount({ ...base, sessions: { sample: null, why: 'process listing is off in a test', at: null } }).outside, { unknown: 'process listing is off in a test' });
+  assert.deepEqual(headcount({ ...base, sessions: { sample: null, why: 'the sample failed: boom', at } }).outside, { unknown: 'the sample failed: boom' });
+  assert.deepEqual(headcount({ ...base, sessions: { sample, why: 'the sample failed: boom', at } }).outside, { unknown: 'the sample failed: boom' }, 'a failure after a good sample: the old numbers are not passed off as now');
+  for (const sessions of [undefined, null, {}, { sample: null, why: null }]) assert.deepEqual(headcount({ ...base, sessions }).outside, { unknown: 'not sampled yet' });
 });
 
 test('the answer is JSON-safe and the inputs are not mutated', () => {
   const x = headcount(deepFreeze({ ...base, projects: [kestrel, other], homes, sync: { fetched_at: ago(MIN), fetch_error: null }, sessions: { sample, at: ago(MIN) } }));
   assert.deepEqual(JSON.parse(JSON.stringify(x)), x);
-  assert.deepEqual(Object.keys(x), ['at', 'me', 'norn', 'homes', 'unsynced', 'outside']);
+  assert.deepEqual(Object.keys(x), ['me', 'norn', 'homes', 'unsynced', 'outside'], 'no clock (dash-speed S11): a stamp made every /api/strip answer new, never 304; the page ages a home on its own');
 });
 
 test('S4a: a home row with published caps (one per synced project) gives homes[].caps as the newest numbers (+ their time); without, or not an object, null', () => {

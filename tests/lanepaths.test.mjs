@@ -14,6 +14,8 @@ import { tickPaths } from '../engine/lib/lanepaths.mjs';
 import { followerPrs } from '../engine/lib/mergeland.mjs';
 import { makeGit } from '../engine/lib/dlvgit.mjs';
 import { lanePathsFile } from '../engine/lib/lanestate.mjs';
+import { loadDeliverables } from '../engine/lib/deliverables.mjs';
+import { loadMqWhy } from '../engine/lib/mqwhy.mjs';
 import { landLane } from '../engine/bin/cmd/lanes.mjs';
 import { checksAnswer } from './helpers/gh-checks.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
@@ -126,4 +128,30 @@ test('a HEAD behind or diverged from origin is never force-pushed', () => {
   assert.notEqual(remote.b, f.head);
   const paths = JSON.parse(fs.readFileSync(lanePathsFile(r.state), 'utf8')).paths;
   assert.equal(paths.b.state, 'at_risk'); assert.match(paths.b.why, /not pushed \(the push was refused\)/);
+});
+
+// controller-window H1b (D7, RUN-b-1948): the check-in parked lane lanes-planned while S1 ran; S1 ended DONE and neither its end nor the
+// tick pushed it, though the queue said "the tick's path to main pushes it". A park stops new runs, not the landing of finished work
+test('a lane parked while its run ran: the DONE end pushes its work and starts the PR step', () => {
+  const r = rig(), p = r.lane('p', 1), mq = spawns();
+  rec(r.state, { kind: 'lane', ev: 'park', id: 'L:p', by: 'controller', data: { why: 'waits for its next stage' } }, T0 + H / 2);
+  const lines = landLane(r.project, r.state, { lane: 'p', now: T0 + 2 * H, spawnMergeq: mq });
+  assert.equal(r.onOrigin(p.branch), p.head, 'the parked lane\'s DONE work is pushed');
+  assert.deepEqual(lines, [`path to main L:p: pushed - pushed lane/p ${p.head.slice(0, 7)} (1 commit(s) of ${p.run})`, 'mergeq: started pid 4242']);
+});
+
+// controller-window H1b (D8): the merge queue holds a row the controller refused at its done tip, and one whose tip holds a dropped deliverable's
+// done tip (mergeq.mjs mergeQueue: kinds refused, dropped). A home that only opens PRs holds the same rows: no PR, the same kind in mq/why.json
+test('a follower opens no PR for a refused done tip nor for a tip that holds dropped work, and notes why as the queue does', () => {
+  const r = rig(), a = r.lane('a', 1, { push: true }), b = r.lane('b', 1, { push: true }), gh = fakeGh();
+  const dl = Object.values(loadDeliverables(r.state)), da = dl.find(d => d.data.lane === 'a').id, db = dl.find(d => d.data.lane === 'b').id;
+  rec(r.state, { kind: 'deliverable', ev: 'refuse', id: da, by: 'controller', data: { tip: a.head, why: 'not this' } });
+  rec(r.state, { kind: 'deliverable', ev: 'drop', id: db, by: 'controller', data: { why: 'dropped by ruling' } });
+  const f = later(r, b, 1); g(b.wt, 'push', '-q', 'origin', b.branch); g(b.wt, 'fetch', '-q', 'origin');
+  rec(r.state, { kind: 'deliverable', ev: 'create', by: 'launcher', data: { repo: r.repo, branch: b.branch, tip: f.head, lane: 'b', run: f.run } });
+  followerPrs(r.project, r.state, { git: ghGit(), gh, door: null });
+  assert.deepEqual(gh.calls.filter(x => x[1] === 'create'), [], 'no PR opened');
+  const why = loadMqWhy(r.state);
+  assert.equal(why[a.branch].kind, 'refused'); assert.equal(why[b.branch].kind, 'dropped');
+  assert.match(why[b.branch].why, new RegExp(`^holds ${db}'s dropped work at ${b.head.slice(0, 7)} \\(dropped by ruling\\)`));
 });
