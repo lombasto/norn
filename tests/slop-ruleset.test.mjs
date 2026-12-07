@@ -2,6 +2,7 @@
 // too, with its source, its level built-in / here / on the PR job and what the patch changes; `norn slop rules` and Slop > Rules print
 // the same rows. Temp dirs (mkTmp) and the shared dash fixture; the 390 px row is a page test (CI).
 // S2 (the switch): one writer of overrides.json (overridePlan), the decision first; the route, the record's role check and the CLI verb.
+// S4 (the published copy, slop-rules.json): read at the merge base with no project folder, K29, the list's differs mark, the writer.
 // reads: engine/bin/cmd/libs.mjs, engine/lib/slop/cli.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -9,8 +10,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { loadRules, ruleTable, overridePlan, KIND_PARAMS, PROJECT_KINDS, RULES_DIR } from '../engine/lib/slop/check.mjs';
+import { loadRules, ruleTable, overridePlan, slopCheck, KIND_PARAMS, PROJECT_KINDS, RULES_DIR } from '../engine/lib/slop/check.mjs';
 import { slopCmd } from '../engine/lib/slop/cli.mjs';
+import { checkBranch } from '../engine/lib/slop/runend.mjs';
+import { renderRulesCopy, parseRulesCopy } from '../engine/lib/slop/waivers.mjs';
+import { NO_TOOL } from './helpers/slop.mjs';
 import { hostWrite } from '../engine/lib/slop/host.mjs';
 import { record, loadState } from '../engine/lib/records.mjs';
 import { guardPart, guardSummary } from '../engine/dash/guardparts.mjs';
@@ -223,4 +227,81 @@ test('S2: each row of Slop > Rules carries its Change - the other states and lev
   assert.doesNotMatch(k11, /data-to="on">|data-level="WARN"/, 'not the state or level it has');
   const { acts } = await import('../engine/dash/pages/slop-acts.mjs');
   assert.equal(typeof acts['slop-rule'], 'function', 'the act is in the page\'s acts table');
+});
+
+// ---------- slop-rules-ui S4: the published copy (slop-rules.json) - read at the merge base, guarded by K29, a row on the list ----------
+const gitIn = (cwd, ...a) => { const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'core.autocrlf=false', '-c', 'commit.gpgsign=false', ...a], { cwd, encoding: 'utf8', windowsHide: true }); if (r.status !== 0) throw new Error(`git ${a.join(' ')}: ${r.stderr}`); return r.stdout.trim(); };
+const putIn = (dir, files) => { for (const [f, t] of Object.entries(files)) { fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true }); fs.writeFileSync(path.join(dir, f), t); } };
+// a repo: main = base files, feat/x = head files
+function copyRepo(base, head, dir = mkTmp('slop-s4-repo-')) {
+  gitIn(dir, 'init', '-q', '-b', 'main'); putIn(dir, base); gitIn(dir, 'add', '-A'); gitIn(dir, 'commit', '-q', '--allow-empty', '-m', 'base');
+  gitIn(dir, 'checkout', '-q', '-b', 'feat/x'); putIn(dir, head); gitIn(dir, 'add', '-A'); gitIn(dir, 'commit', '-q', '--allow-empty', '-m', 'head');
+  return dir;
+}
+const rawRule = id => JSON.parse(fs.readFileSync(path.join(PROJ, 'rules', 'slop', `${id}.json`), 'utf8'));
+const k29 = () => loadRules().filter(r => r.id === 'K29');
+const slopDec = (state, id, after, by = 'controller') => record(state, { kind: 'decision', ev: 'create', by, data: { lane: 'slop-rules', question: `slop rule ${id}`, choice: 'x', why: 'w',
+  slop_rule: { id, from: { state: 'on', level: 'BLOCK', exclude: null }, to: { state: 'on', level: 'WARN', exclude: null }, before: null, after } } });
+
+test('S4 row 1: a check with no project folder runs the copy at the merge base - its patch and its P- rules; a branch\'s own copy does not count', () => {
+  const copy = renderRulesCopy({ K1: { level: 'WARN' } }, { 'P-retired': rawRule('P-retired') }), head = { 'notes.txt': 'a line \n', 'docs/guide.md': '# Guide\n\nRun `oldtool stop`.\n' };
+  const found = (repo, o = {}) => { const c = checkBranch({ repo, tool: NO_TOOL, machine: false, ...o }); return id => c.result.findings.filter(f => f.rule === id && f.new).map(f => f.level); };
+  const pub = found(copyRepo({ 'slop-rules.json': copy, 'docs/guide.md': '# Guide\n' }, { ...head, 'slop-rules.json': renderRulesCopy({ K1: { enabled: false } }, {}) }));
+  assert.deepEqual(pub('K1'), ['WARN'], 'the base copy relevels K1; the branch\'s copy (K1 off) is not read');
+  assert.deepEqual(pub('P-retired'), ['BLOCK'], 'a P- rule of the copy runs with no project folder');
+  const self = copyRepo({ 'docs/guide.md': '# Guide\n' }, { ...head, 'slop-rules.json': copy }), own = found(self);
+  assert.deepEqual([own('K1'), own('P-retired')], [['BLOCK'], []], 'a copy the branch adds counts once it is on the merge base, not before');
+  const folder = found(self, { projectDir: PROJ });
+  assert.deepEqual([folder('K1'), folder('P-retired')], [['BLOCK'], ['BLOCK']], 'with a project folder the folder is the source');
+});
+
+test('S4 row 2: K29 holds a branch that changes slop-rules.json with no decision of the same change; a decided entry passes', () => {
+  const state = mkTmp('slop-s4-k29-');
+  slopDec(state, 'K16', '{ "K16": { "level": "WARN" }, "K12": { "enabled": false } }\n');
+  const repo = copyRepo({ 'slop-rules.json': renderRulesCopy({ K22: { shadow: true } }, {}) }, { 'slop-rules.json': renderRulesCopy({ K11: { enabled: false }, K16: { level: 'WARN' } }, { 'P-retired': rawRule('P-retired') }) });
+  const held = st => slopCheck({ repo, base: 'main', rules: k29(), state: st, tool: NO_TOOL }).findings.filter(f => f.new).map(f => `${f.snippet} :${f.line}`).sort();
+  assert.deepEqual(held(state), ['rule copy overrides/K11 :2', 'rule copy overrides/K22 :1', 'rule copy rules/P-retired :5'], 'K16 is backed by its decision; K11 added, K22 dropped and P-retired added are not');
+  assert.deepEqual(held(null), ['rule copy overrides/K11 :2', 'rule copy overrides/K16 :3', 'rule copy overrides/K22 :1', 'rule copy rules/P-retired :5'], 'no state: every changed entry');
+  assert.equal(slopCheck({ repo, base: 'main', rules: k29(), state, tool: NO_TOOL, machine: false }).findings.length, 0, 'machine: --ci does not run it');
+  const same = copyRepo({ 'slop-rules.json': '{ "overrides": { "K16": { "level": "WARN" } }, "rules": {} }\n' }, { 'slop-rules.json': renderRulesCopy({ K16: { level: 'WARN' } }, {}) });
+  assert.equal(slopCheck({ repo: same, base: 'main', rules: k29(), tool: NO_TOOL }).findings.length, 0, 'a new layout of the same entries is no change');
+});
+
+test('S4 row 3: the copy and the folder disagreeing is a row on norn slop rules - which rule differs, what the PR job runs', () => {
+  const copy = renderRulesCopy({ K16: { level: 'WARN' }, K22: { shadow: true }, K12: { params: { exclude: ['**/vendor/**', 'gen/**'] } }, K2: { level: 'WARN' } }, { 'P-hide': rawRule('P-hide'), 'P-gone': { ...rawRule('P-retired'), id: 'P-gone' } });
+  const rows = byId(ruleTable({ projectDir: PROJ, copy })), pick = id => { const r = rows.get(id); return [r.copy, r.pr, r.holds, r.levels]; };
+  assert.deepEqual(pick('K16'), ['same', 'WARN', 'every check', 'BLOCK built-in, WARN here, WARN on the PR job'], 'the copy carries the patch: the PR job runs it too');
+  assert.deepEqual(pick('K11').slice(0, 3), ['differs', 'BLOCK', 'this machine'], 'off in the folder, not in the copy');
+  assert.equal(rows.get('K2').copy, 'differs'); assert.equal(rows.get('K2').pr, 'WARN'); assert.match(rows.get('K2').levels, /, WARN on the PR job$/);
+  assert.deepEqual(pick('P-hide'), ['same', 'BLOCK', 'every check', 'BLOCK here, BLOCK on the PR job'], 'a P- rule in the copy runs on the PR job');
+  assert.deepEqual(pick('P-retired'), ['differs', null, 'this machine', 'BLOCK here, not on the PR job']);
+  assert.deepEqual([rows.get('P-gone').state, ...pick('P-gone')], ['off', 'differs', 'BLOCK', 'the PR job', 'not in the project folder, BLOCK on the PR job'], 'a P- rule only the copy has is a row');
+  assert.equal(rows.get('K1').copy, 'same');
+  assert.ok(ruleTable({ projectDir: PROJ }).every(r => r.copy === null), 'no copy: null on every row');
+  // the CLI reads the copy at main's tip of the project's repo
+  const repo = copyRepo({ 'slop-rules.json': copy }, {});
+  let text = ''; assert.equal(slopCmd(['rules'], { out: s => { text += s + '\n'; }, err: s => assert.fail(s), where: () => ({ project: { name: 'k', project_dir: PROJ, root: repo }, state: null }) }), 0);
+  assert.match(text, /^K11 +off +BLOCK built-in, off here, BLOCK on the PR job · patch: enabled .*· differs from slop-rules\.json at main$/m);
+  assert.doesNotMatch(text.split('\n').find(l => l.startsWith('K16 ')), /differs/);
+  assert.match(text, /the PR job runs slop-rules\.json at main; 4 differ from it \(K11 K2 P-retired P-gone\): they hold here until the copy's PR lands/);
+});
+
+test('S4 row 4: the one writer - overridePlan carries the copy beside the patch; norn slop rule writes both, and K29 passes the copy it wrote', () => {
+  const root = mkTmp('slop-s4-w-'), dir = withRules(path.join(root, 'projects', 'kestrel')), repo = path.join(root, 'repo'), state = path.join(root, 'state'), fwd = p => p.split(path.sep).join('/');
+  fs.mkdirSync(repo, { recursive: true }); fs.mkdirSync(state, { recursive: true }); gitIn(repo, 'init', '-q', '-b', 'main'); gitIn(repo, 'commit', '-q', '--allow-empty', '-m', 'root');
+  fs.writeFileSync(path.join(dir, 'project.json'), JSON.stringify({ schema: 1, name: 'kestrel', title: 'k', root: fwd(repo), ledger: '${root}/L.md', policy: {} }));
+  const s = overridePlan(dir, 'K16', { level: 'BLOCK' });
+  assert.deepEqual([s.copy.file, s.copy.before, s.copy.changed], [fwd(path.join(repo, 'slop-rules.json')), null, true]);
+  assert.deepEqual(parseRulesCopy(s.copy.after), { overrides: JSON.parse(s.after), rules: { 'P-hide': rawRule('P-hide'), 'P-retired': rawRule('P-retired') } }, 'the new patch and the P- files as written');
+  assert.equal(overridePlan(withRules(mkTmp('slop-s4-bare-')), 'K16', { level: 'BLOCK' }).copy, null, 'no project.json: no repo, no copy');
+  const err = []; gitIn(repo, 'checkout', '-q', '-b', 'feat/rules');
+  assert.equal(slopCmd(['rule', 'K16', '--level', 'BLOCK', '--as', 'controller', '--why', 'K16 back to its file'], { env: {}, out: () => {}, err: e => err.push(e), where: () => ({ project: { name: 'kestrel', project_dir: dir, root: fwd(repo) }, state }) }), 0, err.join('\n'));
+  assert.equal(fs.readFileSync(path.join(repo, 'slop-rules.json'), 'utf8'), s.copy.after, 'the CLI wrote the plan\'s copy');
+  gitIn(repo, 'add', '-A'); gitIn(repo, 'commit', '-q', '-m', 'the copy');
+  const held = () => slopCheck({ repo, base: 'main', rules: k29(), state, tool: NO_TOOL }).findings.filter(f => f.new).map(f => f.snippet).sort();
+  assert.deepEqual(held(), ['rule copy overrides/K11', 'rule copy overrides/K12', 'rule copy overrides/K22', 'rule copy rules/P-hide', 'rule copy rules/P-retired'], 'the first copy carries entries no decision of this home made');
+  const text = f => fs.readFileSync(path.join(dir, 'rules', 'slop', f), 'utf8');
+  record(state, { kind: 'decision', ev: 'create', by: 'controller', data: { lane: 'slop-rules', question: 'slop rule files as found', choice: 'as found', why: 'the first run', store: 'found',
+    rule_files: Object.fromEntries(['overrides.json', 'P-hide.json', 'P-retired.json'].map(f => [f, { before: null, after: text(f) }])) } });
+  assert.deepEqual(held(), [], 'S3\'s found decision backs them: the copy Norn wrote passes K29');
 });
