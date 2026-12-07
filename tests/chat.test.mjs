@@ -237,3 +237,62 @@ test('B-17: a news cursor that cannot be written loses no mail to role:controlle
   fs.rmSync(path.join(state, 'chat', 'news-cursor.json'), { recursive: true });
   assert.match(await newsBlock(state), /MAIL-\d+ from role:checkin: kept/);
 });
+
+// ---------- controller-window L1: the live channel beside the thread (createChat's subscribeLive) ----------
+// every live event a subscriber got: the join snapshot first, then the pieces, thinking, tool starts and ends
+const liveOf = chat => { const evs = []; return { evs, off: chat.subscribeLive(e => evs.push(e)) }; };
+const nextLive = (chat, pred, ms = 15000) => new Promise((res, rej) => {
+  let off = null, hit = null;
+  const t = setTimeout(() => { off?.(); rej(new Error('timeout waiting for a live event')); }, ms);
+  off = chat.subscribeLive(e => { if (!hit && e.kind !== 'join' && pred(e)) { hit = e; clearTimeout(t); setImmediate(() => off()); res(e); } });
+});
+
+test('chat L1: a text piece is a live event and makes no thread line; the whole block still makes ONE thread line, equal to the pieces joined', async () => {
+  const p = proj(), chat = await fakeChat(p);
+  try {
+    const seen = [], off = chat.subscribe(l => seen.push(l.kind)), live = liveOf(chat);
+    const t = turnEnd(chat); chat.send('hello'); await t; await threadFlushed(p.state);
+    assert.deepEqual(live.evs[0], { kind: 'join', text: '', thinking: false, tools: [] }, 'an idle chat: an empty snapshot');
+    const pieces = live.evs.filter(e => e.kind === 'piece');
+    assert.ok(pieces.length > 1, 'the reply came in pieces');
+    assert.ok(!seen.includes('piece') && !lines(p).some(l => ['piece', 'thinking', 'tool_start', 'tool_done', 'join'].includes(l.kind)), 'no thread line for a live event');
+    assert.deepEqual(texts(p), ['heard hello (turn 1; first: hello)'], 'one text line for the block');
+    assert.equal(pieces.map(e => e.text).join(''), texts(p)[0], 'equal to the pieces joined');
+    assert.deepEqual(live.evs.filter(e => e.kind === 'thinking').map(e => e.on), [true, false], 'thinking on, then off');
+    assert.deepEqual(liveOf(chat).evs, [{ kind: 'join', text: '', thinking: false, tools: [] }], 'the turn ended: the snapshot is empty again');
+    off(); live.off();
+  } finally { await chat.close(); }
+});
+
+test('chat L1: a subscriber that joins mid-block gets the text so far and the open tools, then the pieces; a tool ends with its duration', async () => {
+  const p = proj(), chat = await fakeChat(p);
+  try {
+    const end = turnEnd(chat);
+    chat.send('!slowtool 200');
+    await nextLive(chat, e => e.kind === 'tool_start');
+    const j1 = liveOf(chat);
+    assert.deepEqual(j1.evs[0].tools.map(x => x.name), ['Read'], 'the open tool'); assert.equal(j1.evs[0].text, '');
+    const done = await nextLive(chat, e => e.kind === 'tool_done');
+    assert.equal(done.name, 'Read'); assert.equal(done.is_error, false); assert.ok(done.ms >= 150, `the tool's duration ${done.ms} ms`);
+    await nextLive(chat, e => e.kind === 'piece');
+    const j2 = liveOf(chat);
+    await end; await threadFlushed(p.state);
+    const [snap, ...after] = j2.evs;
+    assert.equal(snap.kind, 'join'); assert.ok(snap.text.length > 0, 'the text so far'); assert.deepEqual(snap.tools, [], 'the tool has ended');
+    const rest = after.filter(e => e.kind === 'piece').map(e => e.text);
+    assert.ok(rest.length > 0, 'then the pieces');
+    assert.equal(snap.text + rest.join(''), texts(p).at(-1), 'the text so far + the pieces = the whole block');
+    assert.deepEqual(lines(p).filter(l => l.kind === 'tool' || l.kind === 'result').map(l => l.kind), ['tool', 'result'], 'the tool and its result stay thread lines');
+    j1.off(); j2.off();
+  } finally { await chat.close(); }
+});
+
+test("chat L1: busy is false at the turn's result line", async () => {
+  const p = proj(), chat = await fakeChat(p);
+  try {
+    const at = new Promise(res => { const off = chat.subscribe(l => { if (l.kind === 'turn') { off(); res(chat.status()); } }); });
+    chat.send('hello');
+    const s = await at;
+    assert.equal(s.busy, false, 'busy clears on the result line itself'); assert.equal(s.since, null);
+  } finally { await chat.close(); }
+});
