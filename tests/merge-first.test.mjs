@@ -85,17 +85,22 @@ test('merge reserve: while a merge waits (here on its held worktree), other runs
   const d = sandbox();
   const budget = { max_claude_workers: 2, merge_workers: 0 };   // no merge slot: the reserve keeps a normal one (merge-slot.test.mjs: with one)
   const mwt = d.wt(99);
-  fs.writeFileSync(lockPath(d.locks, mwt), JSON.stringify({ run: 'RUN-other', pid: process.pid, ts: new Date().toISOString() }));
+  // the holder beats its lock before each look, as a live run does: a lock written once went stale past the specs' staleMs 3000 on a
+  // slow runner, the merge took a slot and c found the cap full (CI-47754254875 windows, 3426 ms)
+  const hold = () => fs.writeFileSync(lockPath(d.locks, mwt), JSON.stringify({ run: 'RUN-other', pid: process.pid, ts: new Date().toISOString() }));
   const merge = d.q({ lane: 'land', stage: 'MERGE', worktree: mwt, budget });
   const a = d.q({ lane: 'a', stage: 'BUILD', budget, policy: { auto_resume_max: 0, fill: { merge_reserve: 1 } } });
   const b = d.q({ lane: 'b', stage: 'BUILD', budget, policy: { auto_resume_max: 0, fill: { merge_reserve: 1 } } });
+  hold();
   let rows = readiness(d.state, { resources: () => PIN });
   assert.match(rows.find(r => r.id === merge).terms.join(), /worktree held by RUN-other/);
   assert.equal(rows.find(r => r.id === a).ready, true, 'one slot of two is free beyond the reserve');
   assert.match(rows.find(r => r.id === b).terms.join(), /1 slot\(s\) kept for the queued merges \(fill\.merge_reserve\)/);
   // merge_reserve 0: no slot kept
   const c = d.q({ lane: 'c', stage: 'BUILD', budget, policy: { auto_resume_max: 0, fill: { merge_reserve: 0 } } });
+  hold();
   rows = readiness(d.state, { resources: () => PIN });
+  assert.match(rows.find(r => r.id === merge).terms.join(), /worktree held by RUN-other/, 'the merge still waits on its held worktree');
   assert.equal(rows.find(r => r.id === c).ready, true, 'its own merge_reserve 0: it may take the last slot');
   // the merge no longer waits: the lock is gone, so it takes a slot and the reserve is spent
   fs.rmSync(lockPath(d.locks, mwt));
