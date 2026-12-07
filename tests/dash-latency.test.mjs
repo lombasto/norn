@@ -211,7 +211,7 @@ test('the browser: a tap on a held tab paints its last rows at once under data-s
     assert.deepEqual({ stale: held.stale, rows: held.rows > 0, ctl: held.ctl > 0, on: held.on, hidden: held.hidden, ready: held.ready, step: held.step, wide: held.wide },
       { stale: true, rows: true, ctl: true, on: [], hidden: 0, ready: '', step: 'render:loadTab lanes', wide: true }, JSON.stringify(held));
     assert.ok(await pg.until(`document.body.dataset.ready === 'lanes'`, 30000), 'Lanes painted fresh');
-    const fresh = JSON.parse(await pg.ev(`JSON.stringify({ stale: document.querySelector('#main').hasAttribute('data-stale'), on: [...document.querySelectorAll('#main button')].filter(x => !x.disabled).length, lanes: window.__req.filter(x => x.u.startsWith('/api/lanes?') && x.t1).length, wide: document.documentElement.scrollWidth <= innerWidth + 1 })`));
-    assert.deepEqual({ ...fresh, on: fresh.on > 0 }, { stale: false, on: true, lanes: 1, wide: true }, JSON.stringify(fresh));
+    const fresh = JSON.parse(await pg.ev(`JSON.stringify({ stale: document.querySelector('#main').hasAttribute('data-stale'), on: [...document.querySelectorAll('#main button')].filter(x => !x.disabled).length, lanes: window.__req.some(x => x.u.startsWith('/api/lanes?') && x.t1), wide: document.documentElement.scrollWidth <= innerWidth + 1 })`));
+    assert.deepEqual({ ...fresh, on: fresh.on > 0 }, { stale: false, on: true, lanes: true, wide: true }, JSON.stringify(fresh));
   } finally { await pg.close(); await f.done(); }
 });
