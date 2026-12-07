@@ -345,9 +345,10 @@ export function formatBackfill(plan) {
 // DONE close-out started at that tip, and DEC-a-778 counted inbox-live's stopped S3 done at its tip (home a worked round it, DEC-a-787). So the
 // tip also lands (1) with a later DONE run of the lane (Done check not red) whose start head (data.base) IS the tip: it began from that work
 // and closed it out, so it is the deliverable's run - a DONE run started elsewhere (a commit came after it) or with no recorded start changes
-// nothing; (2) on a ruling: an in-force decision that the committing run's review cites and whose choice counts that tip done ("done at <sha>":
-// the decision has no structured verdict field, the sha pins the ruling to the tip it saw). runs: the lane's work runs (no MERGE / resolve),
-// decisions: the decision records -> { run, tip, ruling? } | { why }
+// nothing; (2) on a ruling: an in-force decision on the committing run and whose choice counts that tip done ("done at <sha>": the decision
+// has no structured verdict field, the sha pins the ruling to the tip it saw). On the run: the decision names it in its data.on_runs (`norn rec
+// decision --on-runs`), or the run's review cites the decision (DEC-a-778) - the run or any hand-off it resumes, one piece of work.
+// runs: the lane's work runs (no MERGE / resolve), decisions: the decision records -> { run, tip, ruling? } | { why }
 const doneRun = r => r.end?.outcome === 'done' && r.end.dod?.ok !== false;
 const rulesDoneAt = (d, tip) => [...String(d.data?.choice ?? '').matchAll(/(?<!\bnot )\bdone at ([0-9a-f]{7,40})\b/gi)].some(m => tip.startsWith(m[1].toLowerCase()));
 export function landableRun(runs, decisions = []) {
@@ -360,7 +361,9 @@ export function landableRun(runs, decisions = []) {
   if (doneRun(last)) return { run: last, tip };
   const closer = ended.find(r => idNum(r.id) > idNum(last.id) && doneRun(r) && r.data?.base === tip);
   if (closer) return { run: closer, tip };
-  const ruling = decisions.find(d => d.kind === 'decision' && d.state === 'in-force' && (last.review?.refs || []).includes(d.id) && rulesDoneAt(d, tip));
+  const work = []; for (let x = last, i = 0; x && i < 50; x = byId[x.data?.resume_of], i++) work.push(x);   // last and the hand-offs it resumes
+  const onWork = d => work.some(x => (d.data?.on_runs || []).includes(x.id) || (x.review?.refs || []).includes(d.id));
+  const ruling = decisions.find(d => d.kind === 'decision' && d.state === 'in-force' && onWork(d) && rulesDoneAt(d, tip));
   if (ruling) return { run: last, tip, ruling: ruling.id };
   return { why: `its commits at ${tip.slice(0, 7)} are ${last.id}'s, which ended ${last.end.outcome ?? last.state}${last.end.dod?.ok === false ? ' with its Done check red' : ''}: no later DONE run started at that tip, no ruling counts it done` };
 }
