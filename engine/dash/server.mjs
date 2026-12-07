@@ -392,14 +392,20 @@ export function createDashboard(o) {
   // the snapshot read of a GET); a request over o.slowMs (1 s; the SSE streams excepted) and an event-loop stall over o.stallMs
   // (250 ms: every request waited that long) go to a ring of the last 100 (GET /api/timing) and <norn>/local/dash-timing-<port>.jsonl. A
   // stall names the requests that ran in its window: one of them blocked the loop (a sync build), or the box starved this process.
-  const timing = { slow: [], stalls: [], recent: [], writes: Promise.resolve(), lost: 0, error: null };
+  const timing = { slow: [], stalls: [], recent: [], pending: [], writes: Promise.resolve(), lost: 0, error: null };
   // A-21: one file per listening port, so a second dashboard (a lane's own, a test's) never mixes into the live one's; before listen: the ring only
   const timingFile = () => { const port = server.address()?.port; return metaRootDir && port ? path.join(metaRootDir, 'local', `dash-timing-${port}.jsonl`) : null; };
   const timingView = () => ({ slow: timing.slow, stalls: timing.stalls, slow_ms: o.slowMs ?? 1000, stall_ms: o.stallMs ?? 250, file: timingFile(), file_lost: timing.lost, file_error: timing.error });   // GET /api/timing (routes/speed.mjs)
-  const noteTiming = (k, e) => { const a = timing[k]; a.push(e); if (a.length > 100) a.shift();
-    const tf = timingFile();
-    if (tf) timing.writes = timing.writes.then(() => fs.promises.appendFile(tf, JSON.stringify({ kind: k, ...e }) + '\n'))
-      .catch(x => { timing.lost++; timing.error = String(x.message).slice(0, 200); }); };   // the ring keeps the entry; /api/timing says the file missed it
+  // PR #646 CI (windows): a row is held in memory and appended on the dashboard's minute (o.speedEvalMs, the watcher's clock; 0 = at
+  // close only) and at close, never on the request that noticed it: a stall of a loaded runner's own is read at the next request's
+  // check, so a per-row append made the log file in the middle of a free POST /api/speed/paint (and one append per row under load)
+  const noteTiming = (k, e) => { const a = timing[k]; a.push(e); if (a.length > 100) a.shift(); const tf = timingFile(); if (tf) timing.pending.push([tf, JSON.stringify({ kind: k, ...e }) + '\n']); };
+  const flushTiming = () => { const rows = timing.pending.splice(0); if (!rows.length) return timing.writes;
+    const by = new Map(); for (const [tf, line] of rows) by.set(tf, (by.get(tf) ?? '') + line);
+    for (const [tf, text] of by) timing.writes = timing.writes.then(() => fs.promises.appendFile(tf, text))
+      .catch(x => { timing.lost += text.split('\n').length - 1; timing.error = String(x.message).slice(0, 200); });   // the ring keeps the entry; /api/timing says the file missed it
+    return timing.writes; };
+  const timingT = o.speedEvalMs === 0 ? null : setInterval(flushTiming, o.speedEvalMs ?? 60000); timingT?.unref();
   // dash-speed S2: the loop delay, the budgets and the breaches (speedwatch.mjs); its loop histogram replaces the 100 ms stall timer,
   // and a stall row still names the requests in flight (timing.recent). o.speedEvalMs 0 / o.speedClock / o.speedMemory: a test drives the
   // evaluation and plants the memory
@@ -491,7 +497,7 @@ export function createDashboard(o) {
   const close = async () => { closing = true; const looped = syncL?.stop(); clearInterval(verT); clearInterval(storeTimer); clearInterval(refresher); clearInterval(parityTimer); const ended = hooks('close');
     while (inflight.size) await Promise.allSettled([...inflight]);   // a read that ends may start the next (a poll's roadmap rebuild): none past closing
     await Promise.all([...stores.values()].map(c => c.store.close())); await looped; await Promise.all([...kids].map(c => new Promise(r => { c.once('close', r); c.kill(); })));
-    await speed.stop(); await timing.writes;
+    await speed.stop(); clearInterval(timingT); await flushTiming();
     await Promise.all(ended);   // the modules' workers and streams (spend's account refresh, context's instruction-scan workers, the controller's chat processes and streams)
     return new Promise(r => { if (!server.listening) return r(); server.close(r); server.closeIdleConnections(); }); };
   return { server, token, boot, feeds: cx.use('runs').feeds, streams: cx.use('stream').streams, close, speed, parity, staleMs: STALE_MS, accountRefresh: () => cx.use('spend').accountRefresh() };
