@@ -5,8 +5,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { handle, context, TOOLS, refusal } from '../engine/lib/mcp.mjs';
-import { tierOf, promptTier, cliPlan, drain, approvalsDir, readVerdict, threadFile } from '../engine/lib/chatact.mjs';
+import { tierOf, promptTier, cliPlan, gitPlan, GIT_VERBS, drain, approvalsDir, readVerdict, threadFile } from '../engine/lib/chatact.mjs';
 import { createChat, readThread } from '../engine/lib/chat.mjs';
 import { homeEvents, renderThread } from '../engine/dash/home.mjs';
 import { record, loadState } from '../engine/lib/records.mjs';
@@ -30,7 +31,7 @@ const fakeCli = calls => (argv, env, out) => { calls.push({ argv, role: env.META
 test('C3 role and tier table: profile chat = controller tools + norn_show, norn_cli, norn_approve; the tiers of SPEC sec. 3', async () => {
   const ctl = names('controller'), chat = names('chat');
   // lane-collide S2a: the chat applies a collide remedy through norn_cli (its tier is the case's cell), not norn_collide
-  assert.deepEqual([...chat].sort(), [...ctl.filter(n => n !== 'norn_collide'), 'norn_show', 'norn_cli', 'norn_approve'].sort());
+  assert.deepEqual([...chat].sort(), [...ctl.filter(n => n !== 'norn_collide'), 'norn_show', 'norn_cli', 'norn_approve', 'norn_git'].sort());
   assert.ok(ctl.length <= 16 && !ctl.includes('norn_cli'), 'the controller profile stays as it is');
   assert.match(refusal('chat', { META_RUN_ID: 'RUN-1' }), /refused/); assert.match(refusal('chat', { META_ROLE: 'checkin' }), /refused/); assert.equal(refusal('chat', {}), null);
   const cli = args => ['norn_cli', { args }];
@@ -270,4 +271,58 @@ test('S0 a Settings change of chat_raw_shell from the chat is refused outright, 
   assert.ok(!fs.existsSync(approvalsDir(s)), 'no card');
   assert.equal(tierOf('norn_settings', { set: { key: 'policy.pr.auto_merge', value: true } }), 3);
   assert.equal(tierOf('norn_settings', { get: ['chat_raw_shell'] }), 0, 'reading it stays allowed');
+});
+
+// controller-window H5 (PLAN sec. 4 "git read", 500 hand-session lines): a read-only git tool and the usage / guard / size readings
+const git = (cwd, ...args) => spawnSync('git', args, { cwd, encoding: 'utf8', windowsHide: true });
+const gitRepo = (dir, msg) => { fs.mkdirSync(dir, { recursive: true }); git(dir, 'init', '-q', '-b', 'main'); fs.writeFileSync(path.join(dir, 'a.txt'), 'a
+');
+  git(dir, 'add', '.'); git(dir, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', msg); return dir; };
+
+test('H5 usage, guard and size are tier 0 on the chat's allow-list; norn_git is tier 0; a guard ruling is not a reading', () => {
+  const cli = args => tierOf('norn_cli', { args });
+  for (const args of [['usage'], ['usage', '--week', '--json'], ['guard'], ['guard', '--json'], ['guard', 'sources', 'RUN-1'], ['size', '--lane', 'x'], ['size', 'RUN-1']]) assert.equal(cli(args), 0, args.join(' '));
+  for (const args of [['guard', 'watch'], ['guard', 'rule', 'GRD-1', '--action', 'stop', '--why', 'w']]) assert.throws(() => cliPlan(args), /not on the chat's list/, args.join(' '));
+  assert.throws(() => cliPlan(['usage', '--budget', 'x']), /set by Norn/);
+  assert.equal(tierOf('norn_git', { repo: '/r', args: ['log'] }), 0);
+});
+
+test('H5 norn_git push is refused with the list of read verbs; a write flag or a branch change is refused too (nothing runs)', async () => {
+  const s = mkTmp('meta-h5-', 'p'), wt = gitRepo(path.join(path.dirname(path.dirname(s)), 'wt'), 'first');
+  record(s, { kind: 'lane', ev: 'create', by: 'controller', data: { name: 'water', worktree: wt } });
+  const ctx = ctxOf(s);
+  const r = await call(ctx, 'norn_git', { repo: wt, args: ['push', 'origin', 'main'] });
+  assert.ok(r.isError); assert.match(txt(r), /push/); for (const v of GIT_VERBS) assert.ok(txt(r).includes(v), `names ${v}`);
+  for (const args of [['diff', '--output=x.txt'], ['log', '--out=x.txt'], ['diff', '--no-index', 'a', 'b'], ['branch', 'x'], ['branch', '--list', '-D', 'main'], ['branch', '--del', 'main'],
+    ['commit', '-m', 'x'], ['-c', 'core.pager=x', 'log'], ['status', '-C', '/']]) {
+    const x = await call(ctx, 'norn_git', { repo: wt, args });
+    assert.ok(x.isError, JSON.stringify(args));
+  }
+  assert.throws(() => gitPlan('log'), /argument list/);
+  assert.equal(git(wt, 'branch', '--list').stdout.trim(), '* main', 'no branch made or deleted');
+  assert.ok(!fs.existsSync(path.join(wt, 'x.txt')), 'no file written');
+});
+
+test('H5 norn_git: a repository outside the roots is refused, a link into one is judged by its real path', async () => {
+  const s = mkTmp('meta-h5-', 'p'), base = path.dirname(path.dirname(s)), out = gitRepo(path.join(base, 'elsewhere'), 'secret history');
+  const r = await call(ctxOf(s), 'norn_git', { repo: out, args: ['log', '--oneline'] });
+  assert.ok(r.isError); assert.match(txt(r), /outside the roots/); assert.doesNotMatch(txt(r), /secret history/);
+  const wt = gitRepo(path.join(base, 'wt'), 'lane work');
+  record(s, { kind: 'lane', ev: 'create', by: 'controller', data: { name: 'water', worktree: wt } });
+  fs.symlinkSync(out, path.join(wt, 'inner'), 'junction');
+  const l = await call(ctxOf(s), 'norn_git', { repo: path.join(wt, 'inner'), args: ['log', '--oneline'] });
+  assert.ok(l.isError, 'the link resolves outside the roots'); assert.match(txt(l), /outside the roots/); assert.doesNotMatch(txt(l), /secret history/);
+});
+
+test('H5 norn_git log on a lane worktree answers; a long answer says it was cut', async () => {
+  const s = mkTmp('meta-h5-', 'p'), wt = gitRepo(path.join(path.dirname(path.dirname(s)), 'wt'), 'lane work one');
+  record(s, { kind: 'lane', ev: 'create', by: 'controller', data: { name: 'water', worktree: wt } });
+  const r = await call(ctxOf(s), 'norn_git', { repo: wt, args: ['log', '--oneline'] });
+  assert.ok(!r.isError, txt(r)); assert.match(txt(r), /lane work one/);
+  assert.ok(!fs.existsSync(approvalsDir(s)), 'tier 0: no card');
+  const sub = path.join(wt, 'sub'); fs.mkdirSync(sub);
+  assert.match(txt(await call(ctxOf(s), 'norn_git', { repo: sub, args: ['branch', '--list'] })), /main/, 'a folder inside the worktree is its repository');
+  fs.writeFileSync(path.join(wt, 'big.txt'), 'x'.repeat(200000)); git(wt, 'add', '.'); git(wt, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'big');
+  const big = await call(ctxOf(s), 'norn_git', { repo: wt, args: ['show', 'HEAD'] });
+  assert.ok(!big.isError, txt(big)); assert.match(txt(big), /cut/); assert.ok(txt(big).length < 100000);
 });
