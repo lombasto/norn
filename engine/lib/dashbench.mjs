@@ -62,7 +62,7 @@ export function buildFixture(dir, { seed = 1, scale = 1 } = {}) {
 export function prRepo(dir, { branches = 60, per = 4 } = {}) {
   execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: dir, windowsHide: true });
   const out = [], blob = t => `data ${Buffer.byteLength(t)}\n${t}\n`, core = Array.from({ length: 200 }, (_, i) => `line ${i}`), mid = Math.floor(branches / 2);
-  let mark = 0, tip = 0, at = Date.parse('2026-11-01T00:00:00Z') / 1000, name = 'lib/core.js', touched = 1;
+  let mark = 0, tip, at = Date.parse('2026-11-01T00:00:00Z') / 1000, name = 'lib/core.js', touched = 1;
   const commit = (ref, from, merge, files, msg) => { out.push(`commit ${ref}\nmark :${++mark}\ncommitter Ann <a@b.test> ${at += 600} +0000\n${blob(msg)}${from ? `from :${from}\n` : ''}${merge ? `merge :${merge}\n` : ''}`
     + files.map(([f, t]) => t === null ? `D ${f}\n` : `M 100644 inline ${f}\n${blob(t)}`).join('')); return mark; };
   tip = commit('refs/heads/main', 0, 0, [[name, core.join('\n') + '\n'], ...Array.from({ length: 40 }, (_, i) => [`src/m${i % 8}/f${i}.js`, `export const f${i} = 0;\n`])], 'root');
