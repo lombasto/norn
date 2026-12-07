@@ -78,10 +78,8 @@ test('L2: two pages get each line once', async () => {
       for (const x of [a, b]) await x.until(() => x.chat().filter(c => c.line?.kind === 'turn').length >= at); }
     const n = readThread(f.pa.state).count;
     for (const x of [a, b]) {
-      // L4: the first page's attach warmed the chat (segment, start) - a page that joined after those lines gets the lines from its join on
-      const is = x.chat().filter(c => c.line).map(c => c.i), from = is[0];
-      assert.ok(from === 0 || from === 2, `from line 0, or from the warm start's end (${from})`);
-      assert.deepEqual(is, [...Array(n - from).keys()].map(k => k + from), 'every line once, in order');
+      const is = x.chat().filter(c => c.line).map(c => c.i);
+      assert.deepEqual(is, [...Array(n).keys()], 'every line once, in order');
       assert.deepEqual(x.chat().filter(c => c.live?.kind === 'join').length, 1, 'one snapshot per page');
       assert.equal(pieces(x.chat()), readThread(f.pa.state).items.filter(l => l.kind === 'text').map(l => l.text).join(''), 'each piece once');
     }
@@ -135,25 +133,25 @@ test('L2: an interrupt ends the turn, the thread says stopped by the owner, the 
   } finally { await a.close(); await f.done(); }
 });
 
-test('L4: a page holding the project\'s stream keeps its chat warm - started with no message once made, the idle stop only after the page leaves; a stream of all projects warms none', async () => {
+test('L4: a page holding the project\'s stream keeps its chat warm - started with no message, the idle stop only after the page leaves; a stream of all projects warms none', async () => {
   const f = await fixture({ dash: { chatSpawnFn: toFake, chatIdleMs: 300 } }), all = page(f.url + '/api/stream?project=all');
+  const starts = () => readThread(f.pa.state).items.filter(l => l.kind === 'start').length;
   try {
     await all.until(e => e.ev === 'hello');
-    assert.equal((await f.get('/api/chat/tail?project=kestrel')).status, 200);   // the chat exists, only the all-projects stream is open
-    await new Promise(r => setTimeout(r, 300));
-    assert.deepEqual(readThread(f.pa.state).items.map(l => l.kind), [], 'no window of the project: nothing starts');
-    const a = page(f.url + '/api/stream?project=kestrel');
+    assert.equal((await f.post('/api/chat/send', { project: 'kestrel', text: 'hi' })).status, 200);   // only the all-projects stream is open
+    assert.equal((await all.until(isLine('stop'))).d.line.why, 'idle', 'no window of the project: the idle stop, as before');
+    const n = readThread(f.pa.state).count, a = page(f.url + '/api/stream?project=kestrel');
     let gone = 0;
     try {
       const st = (await a.until(isLine('start'))).d.line;
-      assert.deepEqual([st.warm, st.resume], [true, false]);
+      assert.deepEqual([st.warm, st.resume], [true, true]);
       await new Promise(r => setTimeout(r, 900));
-      assert.deepEqual(readThread(f.pa.state).items.map(l => l.kind), ['segment', 'start'], 'attached: no turn, no usage, no idle stop (3x the idle time)');
+      assert.deepEqual(readThread(f.pa.state).items.slice(n).map(l => l.kind), ['start'], 'attached: no turn, no usage, no idle stop (3x the idle time)');
     } finally { await a.close(); gone = Date.now(); }
-    const stop = (await all.until(isLine('stop'))).d.line;
+    const stop = (await all.until(e => isLine('stop')(e) && e.d.i >= n)).d.line;
     assert.equal(stop.why, 'idle');
     assert.ok(Date.now() - gone >= 250, 'the idle time after the page left');
     await new Promise(r => setTimeout(r, 300));
-    assert.equal(readThread(f.pa.state).items.filter(l => l.kind === 'start').length, 1, 'the all-projects stream warms nothing again');
+    assert.equal(starts(), 2, 'the all-projects stream warms nothing again');
   } finally { await all.close(); await f.done(); }
 });

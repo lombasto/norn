@@ -224,9 +224,7 @@ test('endpoints: POST /api/chat/send starts the chat lazily (token-guarded); the
     assert.equal(s.status, 200); assert.equal(s.data.seg, 1);
     const evs = await live.done;
     assert.deepEqual(evs.map(e => e.id), evs.map((_, i) => i), 'ids = thread line numbers');
-    // controller-window L4: the page's stream attached the chat (made by the GET above): it started warm, the message went to that process
-    assert.deepEqual(evs.map(e => e.line.kind).filter(k => k !== 'usage'), ['segment', 'start', 'owner', 'session', 'text', 'turn']);
-    assert.equal(evs[1].line.warm, true); assert.equal(calls.length, 1, 'one process');
+    assert.deepEqual(evs.map(e => e.line.kind).filter(k => k !== 'usage'), ['segment', 'owner', 'start', 'session', 'text', 'turn']);
     assert.equal(calls[0].exe, 'claude'); assert.ok(calls[0].args.includes('--input-format'));
     assert.equal(calls[0].args[calls[0].args.indexOf('--model') + 1], 'claude-opus-5-5', 'model + effort per Settings (chatModel)');
     const st = await status(); assert.equal(st.running, true); assert.equal(st.segment, 1);

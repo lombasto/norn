@@ -373,7 +373,7 @@ export async function createChat(o) {
   // L4: an attach warms (or stops the idle clock of the process up); the last detach arms the clock of an idle one
   const win = windowOf(p.state), onWindows = n => { if (closing) return; if (n) warm(); else if (proc && !proc.pending && !proc.handoff && !rolling) arm(proc); };
   win.on = onWindows;
-  let checked = 0;   // when the warm process's Settings were last compared (tick)
+  let checked = 0, warmBroke = false;   // when the warm process's Settings were last compared (tick); a warm process died unused (warm)
 
   function append(kind, data = {}) {
     if (count === null) count = readThread(p.state).count;
@@ -557,6 +557,7 @@ export async function createChat(o) {
     clearTimeout(me.idle); clearTimeout(me.kill); clearTimeout(me.settle);
     if (proc === me) { proc = null; clearInterval(outbox); drain().catch(drainFailed); }   // the outbox's last events (a pass of its own: after the stop line)
     append('stop', { why, code, ...(err ? { err } : {}) });
+    if (me.warm && !me.used && (why === 'spawn' || why === 'exit')) warmBroke = true;
     if (me.handoff) { me.after = completeHandoff(me, why, code); return; }
     if (rolling === 'clear') newSegment(randomUUID(), 'clear', live(me) ?? me.cfg);   // R1: /clear - the next message starts a fresh session
     if (rolling === 'settings' || rolling === 'clear') { rolling = null; if (!closing) { flush(); if (win.n) warm(); } }   // L4: a roll while attached warms again
@@ -568,15 +569,18 @@ export async function createChat(o) {
     me.idle.unref?.();
   }
   // L4: start the process with no message (the session resumed, or the segment's new one named): the next message pays no start. A
-  // process up only loses its idle clock. Never during a roll (its end warms) or while messages wait (flush starts the process for them).
+  // process up only loses its idle clock. Never during a roll (its end warms) or while messages wait (flush starts the process for them);
+  // never for a chat that has had no message (a project the owner only reads holds no 200-400 MB process; its first message starts it,
+  // as before); never again after a warm process died unused (a broken CLI would start and fail at every tab's reconnect) until a send
   function warm() {
-    if (closing || rolling || outq.length) return;
+    if (closing || rolling || outq.length || warmBroke) return;
     if (proc) { clearTimeout(proc.idle); return; }
+    if (!readThread(p.state).items.some(l => l.kind === 'owner')) return;
     let cfg;
     try { cfg = cfgOf(); chatCapable(cfg); } catch { return; }   // a bad Settings value: no warm start - the next send says why
     const resume = prepare(cfg);
-    try { const me = start(resume, cfg); append('start', { resume, pid: me.child.pid ?? null, model: cfg.model, effort: cfg.effort, warm: true }); }
-    catch (e) { append('stop', { why: 'spawn', code: null, err: clip(e.message, 500) }); }
+    try { const me = start(resume, cfg); me.warm = true; append('start', { resume, pid: me.child.pid ?? null, model: cfg.model, effort: cfg.effort, warm: true }); }
+    catch (e) { warmBroke = true; append('stop', { why: 'spawn', code: null, err: clip(e.message, 500) }); }
   }
   // L4: while attached, a warm process whose Settings changed (model, effort, executor, raw shell, a pick) is rolled and warmed again
   // between turns, so the next message meets the new settings warm; with no window the next send rolls it (send), as before
@@ -604,7 +608,7 @@ export async function createChat(o) {
     me.pending++;
     // C5: the first message of a segment born of a hand-off carries it over (L4: the process's first message - a warm one got none yet)
     const carrySeg = !me.used && !me.resume && seg.handoff ? seg : null;
-    me.used = true;
+    me.used = true; warmBroke = false;
     const userLine = t => me.child.stdin.write(JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'text', text: t }] } }) + '\n');
     if (raw && carrySeg) me.pending++;
     feed(me, async () => {
