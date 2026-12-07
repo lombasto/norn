@@ -23,7 +23,7 @@ import { record, loadState, laneName, idNum as runNum } from './records.mjs';
 import { readSync, writeSync } from './claims.mjs';
 import { isWork } from './gate.mjs';
 import { isMergeRun } from './checkins.mjs';
-import { pathLane, pathRun } from './lanepaths.mjs';
+import { pathGate } from './lanepaths.mjs';
 import { slopOn, autoMergeOn, checkWaitMin } from './policy.mjs';
 import { doorCheck, doorWhy, doorWarns } from './slop/door.mjs';
 import { noteMqWhy } from './mqwhy.mjs';
@@ -286,24 +286,27 @@ export function autoMergeOpen(stateDir, { project = {}, gh = makeGh(), dry = fal
 // work-order W5: the run's end opens its own lane's PR with no tick (lane: that lane only; lanes.mjs landLane); the tick's pass is the sweep.
 // controller-window H1b (D8): what the merge queue holds (mergeq.mjs mergeQueue: the controller's verdict at the done tip, a tip that holds dropped
 // work) gets no PR here either, by the same rules and with the same kind in mq/why.json - a PR's auto-merge would land what the queue keeps out.
-/** followerPrs(p, state, { git, gh, door, lane }) -> [{ branch, status, why, url?, lane, run }] of the branches it tried this pass (new words only) */
+// ruling-lands S1: a lane whose stopped work an in-force ruling counts done at the worktree's HEAD takes the same pass (lanepaths.mjs pathGate)
+/** followerPrs(p, state, { git, gh, door, lane }) -> [{ branch, status, why, url?, lane, run, ruling? }] of the branches it tried this pass (new words only) */
 export function followerPrs(p, state, { git = makeGit(), gh, door, lane = null } = {}) {
   const items = loadState(state).items, cfg = mergeConfig(p), main = cfg.main, memo = readSync(state, 'prs'), out = [], skips = {};
   const dlvs = Object.values(loadDeliverables(state)), dropped = droppedIn(dlvs, cfg, git);
   const runs = Object.values(items).filter(r => r.kind === 'run' && r.data?.lane && isWork(r.data) && !isMergeRun(r.data)).sort((a, b) => runNum(a.id) - runNum(b.id));
+  const decisions = Object.values(items).filter(i => i.kind === 'decision');
+  // the lane's worktree HEAD is its tested merge (SPEC F21), so it is also the tip a ruling must name
+  const at = x => { const branch = x.end?.branch || x.data.branch, wt = x.data.worktree && fs.existsSync(x.data.worktree) ? x.data.worktree : null;
+    return { branch, wt, tip: branch && branch !== main && wt ? git(wt, ['rev-parse', 'HEAD'], { allowFail: true })?.trim() : null }; };
   for (const l of Object.values(items)) {
     if (l.kind !== 'lane' || (lane && laneName(l.id, state) !== lane)) continue;
-    const name = laneName(l.id, state), r = pathRun(runs.filter(r => r.data.lane === name));
-    if (!r || r.state !== 'exited' || r.end?.outcome !== 'done' || !pathLane(l, r)) continue;   // lanepaths.mjs: archived lanes
-    const branch = r.end?.branch || r.data.branch, wt = r.data.worktree && fs.existsSync(r.data.worktree) ? r.data.worktree : null;
-    if (!branch || branch === main || !wt) continue;
-    const tip = git(wt, ['rev-parse', 'HEAD'], { allowFail: true })?.trim(), was = memo[branch];
-    if (!tip || (was?.tip === tip && was.status !== 'refused')) continue;
+    const name = laneName(l.id, state), gate = pathGate(l, runs.filter(r => r.data.lane === name), decisions, at);   // lanepaths.mjs: archived lanes, a ruled stopped run
+    if (!gate?.tip) continue;
+    const { run: r, branch, wt, tip, ruling } = gate, was = memo[branch], ruled = ruling ? { ruling } : {};
+    if (was?.tip === tip && was.status !== 'refused') continue;
     const d = dlvs.findLast(x => x.state === 'open' && x.data.branch === branch && sameRepo(x.data.repo, cfg.repo)), row = d && { ...verdictRow(d), branch, repo: d.data.repo, tip };
     const vh = row && verdictHold(row, cfg.review), dw = row && !vh ? dropped(row) : null, hold = vh || (dw && { kind: 'dropped', why: dw });
-    if (hold) { if (!(was?.tip === tip && was.why === hold.why)) out.push({ branch, status: 'refused', why: hold.why, lane: name, run: r.id }); memo[branch] = { tip, status: 'refused', why: hold.why }; skips[branch] = { tip, kind: hold.kind, why: hold.why }; continue; }
+    if (hold) { if (!(was?.tip === tip && was.why === hold.why)) out.push({ branch, status: 'refused', why: hold.why, lane: name, run: r.id, ...ruled }); memo[branch] = { tip, status: 'refused', why: hold.why }; skips[branch] = { tip, kind: hold.kind, why: hold.why }; continue; }
     const [x] = openProjectPrs(p, { wt, branches: [branch], run: r.id, git, ...(gh ? { gh } : {}), ...(door !== undefined ? { door } : {}) });
-    if (!(was?.tip === tip && was.why === x.why)) out.push({ ...x, lane: name, run: r.id });
+    if (!(was?.tip === tip && was.why === x.why)) out.push({ ...x, lane: name, run: r.id, ...ruled });
     memo[branch] = { tip, status: x.status, why: x.why, ...(x.url ? { url: x.url } : {}) };
     const unpushed = /is not on .*push the lane branch/.test(x.why);
     skips[branch] = x.status !== 'refused' ? null : { tip, kind: unpushed ? 'unpushed' : /slop/i.test(x.why) ? 'slop' : 'failed', why: unpushed ? `not pushed at ${tip.slice(0, 7)}: the tick's path to main pushes it, then its PR opens` : `PR not opened: ${x.why}` };

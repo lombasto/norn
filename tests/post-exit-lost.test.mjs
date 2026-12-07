@@ -21,13 +21,13 @@ async function waitFor(fn, ms = 40000) {
 const STALE = 1500;
 // the supervisor runs `<git> status --porcelain=v2 --branch` in the worktree after the executor exits (gitEvidence, spawnSync 5 s):
 // node as git runs the worktree's file `status`, which blocks 4.5 s - three stale limits with no event loop
-function sandbox() {
+function sandbox({ stale = STALE } = {}) {
   const t = mkTmp('meta-postexit-');
   const d = { t, state: path.join(t, 'state', 'demo'), locks: path.join(t, 'state', 'locks'), wt: path.join(t, 'wt'), notes: path.join(t, 'NOTES.md'), ticks: path.join(t, 'ticks.txt') };
   for (const k of ['state', 'locks', 'wt']) fs.mkdirSync(d[k], { recursive: true });
   fs.writeFileSync(path.join(d.wt, 'status'), 'Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 4500);\n');
   const brief = path.join(t, 'brief.md'); fs.writeFileSync(brief, 'mode: handoff\n');
-  d.run = () => startRun({ state: d.state, locksDir: d.locks, executor: 'fake', lane: 'demo', worktree: d.wt, notes: d.notes, hbMs: 150, staleMs: STALE, git: process.execPath,
+  d.run = () => startRun({ state: d.state, locksDir: d.locks, executor: 'fake', lane: 'demo', worktree: d.wt, notes: d.notes, hbMs: 150, staleMs: stale, git: process.execPath,
     policy: { auto_resume_max: 0 }, budget: {}, brief, tick: [process.execPath, '-e', `require('fs').appendFileSync(${JSON.stringify(d.ticks)}, 'tick\\n')`] }).run;
   d.item = id => loadState(d.state).items[id];
   d.log = id => { try { return fs.readFileSync(JSON.parse(fs.readFileSync(path.join(d.state, 'runs', id + '.spec.json'), 'utf8')).log, 'utf8'); } catch { return ''; /* no spec or log yet: the wait polls again */ } };
@@ -53,6 +53,18 @@ test('an end-beat thread slow to start: the main beat runs on until its first be
   process.env.NODE_OPTIONS = `${was ? was + ' ' : ''}--require ${JSON.stringify(pre)}`;
   let id; try { id = d.run(); } finally { if (was === undefined) delete process.env.NODE_OPTIONS; else process.env.NODE_OPTIONS = was; }
   const swept = [], it = await waitFor(() => { swept.push(...sweepLost(d.state, { staleMs: STALE, load: () => 0 })); const x = d.item(id); return settled(x) && x; });
+  assert.deepEqual(swept, []);
+  assert.equal(it.state, 'exited'); assert.equal(it.end.outcome, 'handoff'); assert.equal(it.end.swept, undefined, 'its own end');
+});
+
+// CI-47921379100: a beat writes the .hb, then refreshes the run's locks. On Windows a rename onto a file any process holds open fails
+// (a scanner, a reader, the other beat thread of the hand-over), and the lock refresh retried it 40 x 25 ms on the beat's thread: each
+// beat held the next .hb back ~1.3 s, near the stale limit, and past it on a loaded runner. A reader holds the run's lock open from the
+// start (on POSIX the rename goes through: the run passes there either way); the limit is 1 s, so a beat may not spend most of it on a lock
+test('a lock held open by a reader: every beat still comes on time - the run ends by its supervisor, never swept', async () => {
+  const S = 1000, d = sandbox({ stale: S }), id = d.run(), [lf] = JSON.parse(fs.readFileSync(path.join(d.state, 'runs', id + '.spec.json'), 'utf8')).lockFiles;
+  const fd = fs.openSync(lf, 'r'), swept = [];
+  let it; try { it = await waitFor(() => { swept.push(...sweepLost(d.state, { staleMs: S, load: () => 0 })); const x = d.item(id); return settled(x) && x; }); } finally { fs.closeSync(fd); }
   assert.deepEqual(swept, []);
   assert.equal(it.state, 'exited'); assert.equal(it.end.outcome, 'handoff'); assert.equal(it.end.swept, undefined, 'its own end');
 });
