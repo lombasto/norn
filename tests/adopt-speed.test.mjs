@@ -86,7 +86,7 @@ test('the first /api/adopt after a restart answers the boot scan: under FIRST_MS
     assert.equal(kids.n.started, 1, 'one scan: the boot one');
     assert.ok(bytes < BUDGETS.routes['/api/adopt'].kb * 1024, `within its budgets.json row: ${Math.round(bytes / 1024)} KB`);
     // a proposal drafted outside the dashboard (the CLI's adopt draft, in-process here): the next answer has it and the facts it saw
-    const st = adoptStart(f.pa.state, { project: f.pa, by: 'test' });
+    const st = adoptStart(f.pa.state, { project: f.pa, by: 'owner' });
     let b = await f.get('/api/adopt?project=kestrel');
     assert.equal(b.data.proposal?.id, st.id); assert.equal(b.data.proposal.state, 'open'); assert.equal(b.data.facts.name, 'repo-kestrel');
     // a close through the dashboard: the next answer is closed
