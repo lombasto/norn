@@ -18,6 +18,7 @@ const dash = () => fixture({ dash: { chatSpawnFn: toFake, chatIdleMs: 60000 } })
 // one page's state stream: every event (name, data) as it lands; until(pred) resolves once one matches (it may have come already)
 function page(url) {
   const ac = new AbortController(), evs = [], waits = [];
+  let broke = null;   // the stream failed (not aborted): close() throws it
   const check = () => { for (const w of [...waits]) { const e = evs.find(w.pred); if (e) { waits.splice(waits.indexOf(w), 1); clearTimeout(w.t); w.res(e); } } };
   const done = (async () => {
     const r = await fetch(url, { signal: ac.signal }); assert.equal(r.status, 200);
@@ -32,9 +33,9 @@ function page(url) {
       }
       check();
     }
-  })().catch(e => { if (e.name !== 'AbortError') throw e; });
-  const until = (pred, ms = 15000) => new Promise((res, rej) => { const w = { pred, res, t: setTimeout(() => rej(new Error('timeout waiting for a stream event')), ms) }; waits.push(w); check(); });
-  return { evs, until, chat: () => evs.filter(e => e.ev === 'chat').map(e => e.d), close: () => { ac.abort(); return done; } };
+  })().catch(e => { if (e.name !== 'AbortError') broke = e; });   // kept for close(): no unhandled rejection while a wait runs
+  const until = (pred, ms = 15000) => new Promise((res, rej) => { const w = { pred, res, t: setTimeout(() => rej(broke ?? new Error('timeout waiting for a stream event')), ms) }; waits.push(w); check(); });
+  return { evs, until, chat: () => evs.filter(e => e.ev === 'chat').map(e => e.d), close: async () => { ac.abort(); await done; if (broke) throw broke; } };
 }
 const isLine = k => e => e.ev === 'chat' && e.d.line?.kind === k, isLive = k => e => e.ev === 'chat' && e.d.live?.kind === k;
 const pieces = cs => cs.filter(c => c.live?.kind === 'piece').map(c => c.live.text).join('');
@@ -67,10 +68,10 @@ test('L2: a text piece reaches a stream client as a chat event; a page that join
 });
 
 test('L2: two pages get each line once', async () => {
-  const f = await dash(), S = f.url + '/api/stream?project=kestrel';
-  assert.equal((await f.get('/api/chat/tail?project=kestrel')).status, 200);   // the chat exists before the pages join
-  const a = page(S), b = page(S);
+  const f = await dash(), S = f.url + '/api/stream?project=kestrel', pages = [];
   try {
+    assert.equal((await f.get('/api/chat/tail?project=kestrel')).status, 200);   // the chat exists before the pages join
+    const a = page(S), b = page(S); pages.push(a, b);
     await a.until(e => e.ev === 'hello'); await b.until(e => e.ev === 'hello');
     for (const t of ['one', 'two']) { const at = a.chat().filter(c => c.line?.kind === 'turn').length + 1;
       await f.post('/api/chat/send', { project: 'kestrel', text: t });
@@ -82,7 +83,7 @@ test('L2: two pages get each line once', async () => {
       assert.deepEqual(x.chat().filter(c => c.live?.kind === 'join').length, 1, 'one snapshot per page');
       assert.equal(pieces(x.chat()), readThread(f.pa.state).items.filter(l => l.kind === 'text').map(l => l.text).join(''), 'each piece once');
     }
-  } finally { await a.close(); await b.close(); await f.done(); }
+  } finally { for (const x of pages) await x.close(); await f.done(); }
 });
 
 test('L2: the tail gives the last n thread lines and a cursor for the older ones', async () => {

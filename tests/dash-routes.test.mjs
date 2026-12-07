@@ -194,7 +194,7 @@ test('the census counts every GET of the Slop, Tests and Code pages (the source 
 // project page: the repos near, a scan, project new, the proposal's steps under /api/adopt/)
 const CONTROLLER_KEYS = ['GET /api/chat', 'GET /api/file', 'GET /api/home', 'POST /api/chat/approve', 'POST /api/chat/default', 'POST /api/chat/pick', 'POST /api/chat/send', 'POST /api/chat/undo', 'POST /api/checkin'];
 const ADOPT_KEYS = ['GET /api/adopt', 'GET /api/adopt/repos', 'POST /api/adopt/*', 'POST /api/adopt/scan', 'POST /api/project/new'];
-const FREE = ['POST /api/chat/approve', 'POST /api/chat/default', 'POST /api/chat/pick', 'POST /api/chat/send', 'POST /api/chat/undo', 'POST /api/checkin', 'POST /api/adopt/scan'];
+const FREE = ['POST /api/chat/approve', 'POST /api/chat/default', 'POST /api/chat/interrupt', 'POST /api/chat/pick', 'POST /api/chat/send', 'POST /api/chat/undo', 'POST /api/checkin', 'POST /api/adopt/scan'];
 test('the controller and Add a project are routes/controller.mjs and routes/adopt.mjs: their keys there, their literals and stretches gone from server.mjs', () => {
   const built = {};
   for (const [name, keys, firsts] of [['controller', CONTROLLER_KEYS, ['chatModel', 'homeOf', 'fileOf', 'openChat']], ['adopt', ADOPT_KEYS, ['keyOf', 'scanRoot', 'adoptView', 'adoptPost']]]) {   // regions.mjs MARKS of their stretches
@@ -212,7 +212,8 @@ test('the controller and Add a project are routes/controller.mjs and routes/adop
   assert.equal(typeof built.adopt.share?.factsKnown, 'function', 'the setup review asks cx.use(\'adopt\').factsKnown');
   assert.equal(built.controller.share?.IMAGE?.png, 'image/png', 'Docs asks cx.use(\'controller\').IMAGE');
   assert.equal(built.controller.share?.checkinStarting, false, 'the Inbox reads and sets the check-in flag through cx.use(\'controller\')');
-  for (const n of ['factsKnown', 'IMAGE', 'chats', 'chatStreams', 'scans']) assert.ok(!new RegExp(`\\b${n}\\b`).test(SERVER), `server.mjs still names ${n}`);
+  assert.equal(typeof built.controller.share?.chatFeed, 'function', 'the state stream carries the chat through cx.use(\'controller\').chatFeed (controller-window L2)');
+  for (const n of ['factsKnown', 'IMAGE', 'chats', 'chatFeed', 'scans']) assert.ok(!new RegExp(`\\b${n}\\b`).test(SERVER), `server.mjs still names ${n}`);
 });
 
 test('the census counts every GET of the controller and Add a project (the chat\'s stream and the image are its stream / file rows)', () => {
@@ -313,13 +314,15 @@ test('no import of server.mjs is unused', () => {
   assert.deepEqual(names.filter(n => !new RegExp(`\\b${n}\\b`).test(body)), [], 'every imported name is used');
 });
 
-test('close ends the chat\'s event stream: the fixture\'s folder is removed with a live chat stream open', { timeout: 120000 }, async () => {
+test('close ends a state stream that carries the chat: the fixture\'s folder is removed with the chat\'s feed open', { timeout: 120000 }, async () => {
   const f = await fixture(), tf = path.join(f.pa.state, 'chat', 'thread.jsonl');
-  fs.mkdirSync(path.dirname(tf), { recursive: true }); fs.writeFileSync(tf, JSON.stringify({ kind: 'note', text: 'one line to replay' }) + '\n');
-  const x = await fetch(f.url + '/api/chat?project=kestrel&live=1');
+  fs.mkdirSync(path.dirname(tf), { recursive: true }); fs.writeFileSync(tf, JSON.stringify({ kind: 'note', text: 'one line in the tail' }) + '\n');
+  assert.match(JSON.stringify((await f.get('/api/chat/tail?project=kestrel')).data.lines), /one line in the tail/, 'the tail made the chat');
+  const x = await fetch(f.url + '/api/stream?project=kestrel');
   assert.equal(x.status, 200);
-  const rd = x.body.getReader();
-  assert.match(new TextDecoder().decode((await rd.read()).value), /one line to replay/, 'the replay came');
+  const rd = x.body.getReader(), dec = new TextDecoder();
+  let got = ''; for (let r; !/event: chat/.test(got);) { r = await rd.read(); if (r.done) break; got += dec.decode(r.value); }
+  assert.match(got, /event: chat/, 'the chat\'s join snapshot came: its feed is on (controller-window L2)');
   const ended = (async () => { try { for (;;) if ((await rd.read()).done) return true; } catch { return true; /* the connection was cut at close: ended too */ } })();
   await f.done();
   assert.equal(await Promise.race([ended, new Promise(r => setTimeout(() => r(false), 5000))]), true, 'the stream ended at close');

@@ -186,11 +186,11 @@ test('no warmed Lanes GET on a synced project reads a deliverable copy sync', as
 
 // the stream / chat / file routes: an SSE route is held open for a window of its own polls (the
 // feed / stream hubs' timers, the stream's kick of the derived caches) and then aborted - every sync call in the window counts
-const SSE = ['/api/feed?project=kestrel&run=RUN-1', '/api/feed?project=kestrel&run=RUN-2', '/api/stream?project=kestrel', '/api/chat?project=kestrel&live=1'];
+const SSE = ['/api/feed?project=kestrel&run=RUN-1', '/api/feed?project=kestrel&run=RUN-2', '/api/stream?project=kestrel'];
 test('no stream / chat / file route makes a sync fs call', async () => {
   const f = await fixture({ dash: { feedPollMs: 50, feedLingerMs: 100, streamPollMs: 50, streamPulseMs: 100, streamLingerMs: 100, deliverablesTtlMs: 100 } });
   fs.writeFileSync(path.join(f.pa.root, 'shot.png'), Buffer.from([137, 80, 78, 71]));
-  const plain = [`/api/file?project=kestrel&path=${encodeURIComponent(path.join(f.pa.root, 'shot.png'))}`];
+  const plain = ['/api/chat/tail?project=kestrel', `/api/file?project=kestrel&path=${encodeURIComponent(path.join(f.pa.root, 'shot.png'))}`];
   const hold = async r => {   // read the stream for 600 ms (its first events + a dozen polls), then abort
     const ac = new AbortController(), t = setTimeout(() => ac.abort(), 600);   // a stream with nothing to replay sends no header until its first line
     let st = 'open';
