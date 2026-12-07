@@ -91,14 +91,9 @@ function sharedOf(s, rows, pre) {
   for (const x of rec) for (const k of m.keys.get(x)) { const b = buckets.get(k); if (b) b.push(x); else buckets.set(k, [x]); }
   m.stats.set(s, c = { rows, rec, v: r => Math.min(s.val(r), cap), buckets, keys: m.keys }); return c;
 }
-
-/**
- * One + stat of one group: rows = every row, own = the group's test. -> { O, E, a, index, range: [lo, hi], verdict: better | worse |
- * level | null, shown, too_few?: [have, need], runs, fallback (own runs whose stratum dropped a key), missing }
- */
-export function statIndex(s, rows, own, pre = prefixTable(rows)) {
-  const { rec, v, buckets, keys } = sharedOf(s, rows, pre), mine = rec.filter(own), pool = rec.filter(r => !own(r)), exp = s.exp || (() => 1);
-  const top = pre.get(rows[0])?.length - 1 || 0, byDepth = Array.from({ length: top + 1 }, (_, i) => top - i), ownN = new Map(), cut = new Map();
+// a group's observed count O and expected E over its own runs (each in the deepest stratum of the pool with RS.min runs), and how many fell back
+function expected(s, { v, buckets, keys }, mine, own, top) {
+  const byDepth = Array.from({ length: top + 1 }, (_, i) => top - i), exp = s.exp || (() => 1), ownN = new Map(), cut = new Map();
   for (const x of mine) for (const k of keys.get(x)) ownN.set(k, (ownN.get(k) || 0) + 1);
   // a stratum of the pool: the bucket less the group's own rows, in the bucket's order (the sums add in the order they always did), once per key
   const stOf = k => { let c = cut.get(k); if (!c) { const st = (buckets.get(k) || []).filter(x => !own(x)); cut.set(k, c = { n: st.length, se: sum(st, exp), sv: sum(st, v), med: s.median && st.length ? median(st.map(v)) : null }); } return c; };
@@ -112,7 +107,17 @@ export function statIndex(s, rows, own, pre = prefixTable(rows)) {
     if (!st.n) continue;
     E += s.median ? st.med * exp(r) : st.se ? (st.sv / st.se) * exp(r) : 0;
   }
-  const a = pool.length ? RS.a * (s.median ? median(pool.map(v)) : sum(pool, v) / pool.length) : null;
+  return { O, E, fallback };
+}
+
+/**
+ * One + stat of one group: rows = every row, own = the group's test. -> { O, E, a, index, range: [lo, hi], verdict: better | worse |
+ * level | null, shown, too_few?: [have, need], runs, fallback (own runs whose stratum dropped a key), missing }
+ */
+export function statIndex(s, rows, own, pre = prefixTable(rows)) {
+  const c = sharedOf(s, rows, pre), { rec, v } = c, mine = rec.filter(own), pool = rec.filter(r => !own(r)), exp = s.exp || (() => 1);
+  const top = pre.get(rows[0])?.length - 1 || 0, { O, E, fallback } = expected(s, c, mine, own, top);
+  const a =pool.length ? RS.a * (s.median ? median(pool.map(v)) : sum(pool, v) / pool.length) : null;
   const idx = o => { if (a === null) return null; const [n, d] = s.good ? [o + a, E + a] : [E + a, o + a]; return d ? (100 * n) / d : n ? null : 100; };
   // a count's range is Poisson, O +- 1.96 sqrt(O) (O = 0 spreads as 1: no count is sure from none); a median stat's (tokens, $) is the
   // spread of the group's own runs, 1.96 x their sd x sqrt(n): a Poisson range on a token sum would have no width
