@@ -17,6 +17,10 @@ import { loadRoadmap } from '../../lib/roadmap.mjs';
 import { setupOf as ctxSetupOf, keepUsed, setupDecision, setupLines, withLaunch, SETUP_Q } from '../../lib/ctxsetup.mjs';
 import { profileOf, launchSig, memoryOf, PROFILE_ROLES } from '../../lib/launchpolicy.mjs';
 import { insSummary, insPart } from '../insparts.mjs';
+import { homeOf, loadShared, readEvents, recordsFile } from '../../lib/records.mjs';
+
+/** setupOf's builds (strip-speed.test: a repeat GET makes none) */
+export const setupBuilds = { n: 0 };
 
 export default cx => {
   // the profile helpers (capsRec, profileFor, profileNow, decNum) are cx.use('settings')'s, adopt's factsKnown cx.use('adopt')'s
@@ -65,18 +69,28 @@ export default cx => {
    *  `norn setup` wrote unasked (the default profile's), else null - nobody chose them */
   function capsChosen(p, s, items) {
     if (items.some(cx.use('settings').capsRec)) return 'decision';
-    const prof = loadProfiles().profiles.find(x => x.default), starter = prof ? profileBudget(prof, { found: cx.use('settings').profileFor(p, s).found }) : {};
+    const prof = loadProfiles().profiles.find(x => x.default), starter = prof ? profileBudget(prof, { found: cx.use('settings').foundOf(p, s) }) : {};
     return REQUIRED_CAPS.some(k => Number.isFinite(s.budget[k]) && s.budget[k] !== starter[k]) ? 'budget' : null;
   }
+  // dash-speed S11g (RM-b-82): the gaps are built once per (project object, fold, settings version, roadmap fold, the rules and agent files
+  // there, the gate the facts found): the walks over every item (capsChosen, profileNow) and the roadmap fold were 3-4 ms of each warm
+  // /api/strip on live state. The cheap reads (the files' stats, the facts) run on every call and are the key, so a new rules file, a scan,
+  // a save, a decision or a roadmap item shows in the next answer. The roadmap fold: the store's frozen log array (a new one per append),
+  // a synced dir's merged fold memo - a plain read gives a new array each time, so it builds again, never stale.
+  const setups = new Map();   // p.state -> { p, fold, rm, k, v }
+  const rmFold = p => (homeOf(p.state) ? loadShared(p.state, 'item') : readEvents(recordsFile(p.state, 'item')));
   /** the setup gaps of one project: rules, caps chosen, the merge gate, the roadmap (a corrupt one throws: it is no "empty roadmap") */
   function setupOf(p) {
-    const items = Object.values(st(p).items), facts = cx.use('adopt').factsKnown(p), s = settingsState(p), view = policyOf(p);
-    const roadmap = Object.values(loadRoadmap(p.state).items).filter(i => i.state === 'open').length;
+    const fold = st(p), rm = rmFold(p), facts = cx.use('adopt').factsKnown(p), s = settingsState(p), foundGate = facts?.commands?.find(c => c.id === 'test')?.cmd ?? null;
     const agentFiles = agentFilesIn(p), rulesFrom = [...((p.rules_read_whole || []).length || existsS(rulesFile(p)) ? [RULES_FILE] : []), ...agentFiles];
-    const caps = capsChosen(p, s, items);
-    return { project: p.name, rules: rulesFrom.length > 0, rules_from: rulesFrom, caps_chosen: !!caps, caps_from: caps, gate: p.merge?.gate?.cmd ?? null,
-      found_gate: facts?.commands?.find(c => c.id === 'test')?.cmd ?? null,
+    const k = JSON.stringify([s.version, rulesFrom, foundGate]), e = setups.get(p.state);
+    if (e?.p === p && e.fold === fold && e.rm === rm && e.k === k) return e.v;
+    setupBuilds.n++;
+    const view = policyOf(p), roadmap = Object.values(loadRoadmap(p.state).items).filter(i => i.state === 'open').length, caps = capsChosen(p, s, Object.values(fold.items));
+    const v = { project: p.name, rules: rulesFrom.length > 0, rules_from: rulesFrom, caps_chosen: !!caps, caps_from: caps, gate: p.merge?.gate?.cmd ?? null, found_gate: foundGate,
       roadmap, agent_files: agentFiles, version: s.version, caps: Object.fromEntries(['max_claude_workers', 'max_codex', ...(view.max_agy != null ? ['max_agy'] : []), 'weekly_stop_pct'].map(k => [k, view[k] ?? null])), profile_now: cx.use('settings').profileNow(p, s) };
+    setups.set(p.state, { p, fold, rm, k, v });
+    return v;
   }
   // context-breakdown S6 (PLAN 4.3): Context > Review the setup - one role's review (ctxsetup setupOf; keep_used: "Keep what the runs used")
   // from the Context view's measured items, and its save on the Settings write path: the version the page saw (stale: 409, nothing written),
