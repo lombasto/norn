@@ -256,6 +256,16 @@ test('S8 two and three other homes: the busiest first, then stale, then idle; th
   assert.deepEqual(lines(shownStale), [['e', 'old 0/4 norn idle 50m stale'], ['c', 'mini 0/4 norn idle 4m']], 'stale before idle; the stale line says so');
 });
 
+// S11 (RM-b-82): the headcount carries no clock (a stamp in it made every /api/strip new, never 304); the page passes the time of the strip answer
+test('the Workers box ages another home\'s numbers from the clock it is given', () => {
+  const h = hc(THREE, { homes: [away('b', 'laptop', [pj('norn', 0, 4)], { polled_at: ago(10) })] }), now = Date.parse(AT); delete h.at;
+  assert.equal(homesOf(h, { now })[0].age, '10m');
+  assert.deepEqual(lines(syncedArea(h, { now })), [['b', 'laptop 0/4 norn idle 10m']]);
+  assert.deepEqual(lines(workersBox(h, { project: 'prism', order: ORDER, now })), [['b', 'laptop 0/4 norn idle 10m']]);
+  assert.match(text(workersList(h, { order: ORDER, now })), /laptop 10m ago/);
+  assert.equal(homesOf(h, { now: now + 5 * 60e3 })[0].age, '15m', 'a later clock, an older number');
+});
+
 test('S8 no other home: no synced area, the left row stays Total', () => {
   const h = hc(THREE, { homes: [], me: { home: 'a', name: 'desk' } }), html = workersBox(h, { project: 'prism', order: ORDER, open: true });
   assert.equal(syncedArea(h), ''); assert.doesNotMatch(html, /wsync|Synced sessions/);
