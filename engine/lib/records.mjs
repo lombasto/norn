@@ -522,7 +522,12 @@ export async function loadStateAsync(stateDir) {
       ...hs.flatMap(d => [path.join(d, 'records.jsonl'), path.join(d, 'relay.jsonl')])].filter(f => !heldEntry(f)) });
     return loadState(stateDir);
   }
-  if (heldEntry(recordsFile(stateDir, 'run'))) return loadState(stateDir);
+  // the store's fold, with what it does not hold clean primed first: a log this process just appended to (wrote(): dirty until the
+  // next poll) is read plainly by loadState, so a refresher step that folds between a write and its poll read it sync (CI PR #643)
+  if (heldEntry(recordsFile(stateDir, 'run'))) {
+    await prime({ files: [recordsFile(stateDir, 'question'), recordsFile(stateDir, 'run'), crewFile(stateDir)].filter(f => !heldEntry(f)) });
+    return loadState(stateDir);
+  }
   const [qa, ru, cw] = await Promise.all([readEventsAsync(recordsFile(stateDir, 'question')), readEventsAsync(recordsFile(stateDir, 'run')), readEventsAsync(crewFile(stateDir)).catch(() => [])]);
   return joinFolds(fold(qa), withDwarves(fold(ru), crewDwarves(cw)));
 }
