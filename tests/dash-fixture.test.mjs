@@ -1,7 +1,9 @@
 // The dashboard fixture's own contract: its get / post reach the in-process server however long the test process stalls between them.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import { fixture } from './helpers/dash-fixture.mjs';
+import { timed } from './helpers/race.mjs';
 
 // CI-44593815866: the server shares this process's event loop; a step that stalls it past the server's keep-alive timeout (5 s; a
 // sync record on a starved Windows runner) left fetch's pooled socket due for the server's close, so the next request was reset
@@ -15,4 +17,19 @@ test('the fixture: requests after the loop stalled past the server keep-alive ti
       assert.equal((await f.post('/api/chat/approve', { project: f.pa.name, id: 'AP-00000000', verdict: 'approve' })).status, 404);
     }
   } finally { await f.done(); }
+});
+
+// fixture-bounds S1 (CI 47894681053): inbox-live ran into its 240 s timeout with no message, then held its file past the 600 s cap: the
+// feed hub's close, awaited without a bound in restart and done(), waited on a tick or join that never settled. Each fails in its bound
+// naming what was open, and done() still closes the server (its listener held the file).
+test('the fixture: a feed hub close that never settles fails restart and done within the bound, naming what was open, the server closed', async () => {
+  const f = await fixture({ closeMs: 500 }), feeds = f.app.feeds, real = feeds.close;
+  feeds.close = () => new Promise(() => { /* a tick or join that never settles */ });
+  try {
+    const r = await timed(f.restart().then(() => 'restarted', e => e.message), 10000, 'HUNG');
+    assert.equal(r, 'restart: the feed hub did not close within 0.5 s: a tick or join still mid-read (0 tailer(s) polling, 0 feed client(s) when the close began)');
+    const d = await timed(f.done().then(() => 'done', e => e.message), 10000, 'HUNG');
+    assert.match(d, /^done: the feed hub did not close within 0\.5 s: a tick or join still mid-read/, d);
+    assert.equal(f.app.server.listening, false, 'done() closed the server all the same');
+  } finally { feeds.close = real; await real(); if (f.app.server.listening) await f.app.close(); fs.rmSync(f.root, { recursive: true, force: true }); }
 });
