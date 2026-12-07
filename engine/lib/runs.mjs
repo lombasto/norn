@@ -118,12 +118,14 @@ const writeAtomic = (f, obj) => { const t = `${f}.${process.pid}.tmp`; fs.writeF
 // the dash server's writeAtomic (dash-speed S7): the same tmp + rename, its Windows rename retries on a timer
 async function writeAtomicAsync(f, obj) { const t = `${f}.${process.pid}.tmp`; await fs.promises.writeFile(t, JSON.stringify(obj)); await renameRetryAsync(t, f); }
 
-// refresh only while the lock still names this run (a stop / stale break must not be undone)
+// refresh only while the lock still names this run (a stop / stale break must not be undone). CI-47921379100: a beat refreshes the
+// locks after its .hb, on the beat's thread; writeAtomic's rename retry (40 x 25 ms) onto a lock file held open held each next .hb back
+// ~1.3 s, past the stale limit on a loaded runner: the lock goes through the .hb's own write (a few retries, then in place)
 export function refreshLock(file, run, extra = {}) {
   if (!file) return false;
   const cur = readJson(file);
   if (!cur || cur.run !== run) return false;
-  writeAtomic(file, { ...cur, run, ...extra, ts: new Date().toISOString() });
+  beatWrite(file, JSON.stringify({ ...cur, run, ...extra, ts: new Date().toISOString() }));
   return true;
 }
 export function releaseLock(file, run) {
@@ -249,18 +251,23 @@ export const hbPath = (state, run) => path.join(state, 'hb', run + '.hb');
 // retries the transient codes, then writes the .hb in place, then (a holder that refuses writes too) touches its mtime: the age every
 // reader goes by. The first failure of a streak and the recovery are logged. No reader can be made harmless: MoveFileEx's replace fails
 // on ANY open handle of the target, FILE_SHARE_DELETE included (Node's own readers open with it; tests/heartbeat.test.mjs), so the
-// writer must get past a holder. Returns beat(obj) -> 'rename' | 'in place' | 'mtime' | null (not written).
-export function hbWriter(file, { log = () => {}, rename = fs.renameSync, write = fs.writeFileSync, touch = (f, t) => fs.utimesSync(f, t, t), tries = 4, waitMs = 25 } = {}) {
+// writer must get past a holder. beatWrite: one such write (the .hb, a run's lock refresh) -> { how: 'rename' | 'in place' | 'mtime' |
+// null (not written), code }; the tmp names the thread: a supervisor's end-beat thread hands over while its main thread still beats.
+// hbWriter(file) -> beat(obj) -> how, with the streak logged.
+function beatWrite(file, body, { rename = fs.renameSync, write = fs.writeFileSync, touch = (f, t) => fs.utimesSync(f, t, t), tries = 4, waitMs = 25 } = {}) {
+  const tmp = `${file}.${process.pid}-${threadId}.tmp`;
+  let how = null, code = null;
+  try {
+    write(tmp, body);
+    for (let i = 0; ; i++) { try { rename(tmp, file); how = 'rename'; break; } catch (e) { if (!TRANSIENT.includes(e.code) || i >= tries) throw e; sleepMs(waitMs); } }
+  } catch (e) { code = e.code ?? e.message; try { fs.unlinkSync(tmp); } catch { /* not written */ } }
+  if (!how) { try { write(file, body); how = 'in place'; } catch { try { touch(file, new Date()); how = 'mtime'; } catch { /* not written */ } } }
+  return { how, code };
+}
+export function hbWriter(file, { log = () => {}, ...io } = {}) {
   let streak = null;   // the current failure streak: { since, code, n }
-  const tmp = `${file}.${process.pid}-${threadId}.tmp`;   // a supervisor's end-beat thread hands over while its main thread still beats
   return obj => {
-    const body = JSON.stringify(obj);
-    let how = null, code = null;
-    try {
-      write(tmp, body);
-      for (let i = 0; ; i++) { try { rename(tmp, file); how = 'rename'; break; } catch (e) { if (!TRANSIENT.includes(e.code) || i >= tries) throw e; sleepMs(waitMs); } }
-    } catch (e) { code = e.code ?? e.message; try { fs.unlinkSync(tmp); } catch { /* not written */ } }
-    if (!how) { try { write(file, body); how = 'in place'; } catch { try { touch(file, new Date()); how = 'mtime'; } catch { /* not written */ } } }
+    const { how, code } = beatWrite(file, JSON.stringify(obj), io);
     if (how === 'rename') { if (streak) log(`heartbeat: rename works again after ${streak.n} failed beat${streak.n === 1 ? '' : 's'} (since ${streak.since})`); streak = null; }
     else if (streak) streak.n++;
     else { streak = { since: new Date().toISOString(), code, n: 1 }; log(`heartbeat: rename onto ${path.basename(file)} failed (${code}); ${how ? `wrote ${how === 'mtime' ? 'its mtime only' : 'it in place'}` : 'not written'}`); }
