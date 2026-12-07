@@ -178,6 +178,36 @@ test('a test file whose process exits while a grandchild keeps its stdout open e
   assert.match(r.stdout, /ci-suite: 0 listed red\(s\), 0 new, 1 leak\(s\), 0 hang\(s\)/);
 });
 
+// CI-47761405625: from one moment on a Windows shard could start no process (every `node --test` exit 0xC0000142 in ~25 ms); the suite
+// still started its 70 files left, each "done" at once, then exited 2 with no report, and the join named 115 files "ran in no shard".
+// A preload ends each `node --test` before its reporter writes (no result): the suite stops at the first, names it once, still reports.
+test('ci-suite: a file that wrote no result stops the suite starting more; one line names it and the files left, the --json report keeps it', { timeout: 120000 }, () => {
+  const d = mkTmp('meta-ci-nostart-'), out = path.join(d, 'shard.json'), env = suiteEnv(process.env), g = s => s.split('\\').join('/');
+  fs.writeFileSync(path.join(d, 'nostart.cjs'), "if (process.execArgv.includes('--test')) process.exit(3);\n");
+  for (const n of ['a', 'b', 'c', 'd']) fs.writeFileSync(path.join(d, `${n}.test.mjs`), "import test from 'node:test';\ntest('ok', () => {});\n");
+  env.NODE_OPTIONS = `${env.NODE_OPTIONS ?? ''} --require "${g(path.join(d, 'nostart.cjs'))}"`.trim();
+  const r = spawnSync(process.execPath, [CI, '--concurrency', '1', '--json', out, `${g(d)}/*.test.mjs`], { cwd: REPO, encoding: 'utf8', env, timeout: 90000, windowsHide: true });
+  assert.equal(r.status, 2, r.stdout + r.stderr);
+  assert.equal((r.stdout.match(/ci-suite: start /g) ?? []).length, 1, `one file started, then none:\n${r.stdout}`);
+  assert.match(r.stderr, new RegExp(`ci-suite: ${g(d)}/a\\.test\\.mjs wrote no result \\(exit 3, signal null\\): no more files started, 3 left unrun; \\d+ process\\(es\\) on the machine`));
+  const j = JSON.parse(fs.readFileSync(out, 'utf8'));
+  assert.equal(j.exit, 2);
+  assert.deepEqual(j.broken, { file: `${g(d)}/a.test.mjs`, status: 3, signal: null });
+  assert.deepEqual(j.unrun, ['b', 'c', 'd'].map(n => `${g(d)}/${n}.test.mjs`));
+});
+
+test('ci-suite --join: a shard whose file wrote no result is one JOIN RED naming it (exit, files left), not one per file it left unrun', () => {
+  const d = mkTmp('meta-ci-join-broken-'), picked = ['tests/a.test.mjs', 'tests/b.test.mjs', 'tests/c.test.mjs', 'tests/d.test.mjs'];
+  const row = file => ({ file, wall_ms: 10, cases_ms: 5, outside_ms: 5, cases: 1, phase: 'parallel' }), base = { platform: 'win32', node: 'v24', concurrency: 3, census: false, picked, fails: [], leaks: [], hangs: [], quiet: [] };
+  fs.writeFileSync(path.join(d, 'shard-1.json'), JSON.stringify({ ...base, shard: { k: 1, n: 2 }, wall_ms: 100, exit: 0, files: [row('tests/a.test.mjs')] }));
+  fs.writeFileSync(path.join(d, 'shard-2.json'), JSON.stringify({ ...base, shard: { k: 2, n: 2 }, wall_ms: 100, exit: 2, files: [row('tests/b.test.mjs')],
+    broken: { file: 'tests/b.test.mjs', status: 3221225794, signal: null }, unrun: ['tests/c.test.mjs', 'tests/d.test.mjs'] }));
+  const r = spawnSync(process.execPath, [CI, '--join', `${d.split('\\').join('/')}/shard-*.json`, '--shards', '2'], { cwd: REPO, encoding: 'utf8', windowsHide: true });
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.deepEqual(r.stdout.match(/^JOIN RED: .*$/gm), ['JOIN RED: shard 2/2: tests/b.test.mjs wrote no result (exit 3221225794 = 0xC0000142, signal null); 2 file(s) left unrun']);
+  assert.match(r.stdout, /1 join error\(s\)/);
+});
+
 // ---------- RM-26 S0: the per-file time JSON (--json) and the process census (--census) ----------
 test('timeRow: cases_ms sums the top-level case lines only; outside_ms is the rest of the wall', () => {
   assert.deepEqual(timeRow('tests/a.test.mjs', 1000.4, [{ top: 'a', ms: 100.2 }, { top: 'b', ms: 299.9 }, { file: null, name: 'b', nesting: 0 }]),
