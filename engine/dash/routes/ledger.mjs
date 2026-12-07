@@ -1,5 +1,6 @@
 // The Ledger page's routes (PLAN-W9 3.4, stage D9): the ledger's lines a page at a time, and a synced project's Homes and Claims blocks
-// (async git on the local ledger repo only, kept in memory on its refs and rebuilt by the module's refresher step: ledger-speed S1),
+// (async git on the local ledger repo only, kept in memory on its refs, built at boot and rebuilt by the module's refresher step:
+// ledger-speed S1, S2),
 // which Settings > Sync reads too through cx.use('ledger').syncBlocks. server.mjs loads it
 // with every module of the folder. It imports neither server.mjs nor another route module. The prose renderer's keys are no part of the
 // answer: the page reads them as ctx.prose (GET /api/prose, readable-text S7).
@@ -56,9 +57,9 @@ export default cx => {
     },
   };
   /** part k of L at sig s: the kept value, else the build of s (queued behind one in flight, so the last sig asked lands last) */
+  const entry = L => { let e = kept.get(L); if (!e) kept.set(L, e = { asked: 0, homes: {}, claims: {} }); return e; };
   function partOf(L, k, s) {
-    let e = kept.get(L); if (!e) kept.set(L, e = { asked: 0, homes: {}, claims: {} });
-    const x = e[k];
+    const x = entry(L)[k];
     if (x.sig === s) return x.val;
     if (x.busy && x.want === s) return x.busy;
     x.want = s;
@@ -66,8 +67,18 @@ export default cx => {
     return b;
   }
   const gitPart = async L => { const s = await sigsOf(L); return Promise.all([partOf(L, 'homes', s.homes), partOf(L, 'claims', s.claims)]); };
-  /** the refresher's step: a project's repo once a page asked it in the window */
-  const refreshKept = p => { const L = dirs.get(p.name); if (L && Date.now() - kept.get(L).asked < (cx.o.ledgerWantMs ?? 900000)) return gitPart(L); };
+  // ledger-speed S2: the first GET after a start awaited that build in the request (909 ms S1, 1,521 ms speed-closeout: 3 git starts). The
+  // refresher's first turn per project builds a synced one's parts and the ledger's lines and counts as an ask, so the window keeps them
+  // fresh until a page asks; a GET in the meantime finds the build in flight on the same sig (partOf) and awaits it, never a second one
+  const booted = new Set();
+  async function bootKept(p) {
+    booted.add(p.name);
+    const r = await repoOf(p); if (!r) return;
+    dirs.set(p.name, r.L); entry(r.L).asked = Date.now();
+    await Promise.all([gitPart(r.L), p.ledger && linesOf(p.ledger)]);
+  }
+  /** the refresher's step: a project's repo at boot, then once a page asked it in the window */
+  const refreshKept = p => { if (!booted.has(p.name)) return bootKept(p); const L = dirs.get(p.name); if (L && Date.now() - entry(L).asked < (cx.o.ledgerWantMs ?? 900000)) return gitPart(L); };
   const gitA = (dir, args, input) => new Promise(res => { const c = execFile('git', args, { env: { ...process.env, GIT_DIR: dir }, encoding: 'buffer', windowsHide: true, maxBuffer: 32 << 20 }, (e, out) => res(e ? null : out)); if (input !== undefined) c.stdin.end(input); });
   // cat-file --batch output -> [body string | null] in the order asked ("<sha> <type> <size>\n<body>\n" or "<name> missing\n")
   function batchBodies(buf) {
@@ -77,13 +88,17 @@ export default cx => {
       const n = Number(head[2]); out.push(buf.subarray(nl + 1, nl + 1 + n).toString('utf8')); i = nl + 2 + n; }
     return out;
   }
-  async function syncBlocks(p) {
+  /** p's ledger repo dir and this home's id; null when p is not synced */
+  async function repoOf(p) {
     let home; try { home = JSON.parse(await readA(path.join(p.state, 'home.json'), 'null'))?.id; } catch { home = null; /* a torn home.json: shown as not synced, no blocks */ }
     const cfg = home ? ledgerConfig(machine, { metaRoot: metaRootDir ?? path.resolve(p.state, '..', '..') }) : null;
-    if (!cfg) return {};
-    const L = cfg.dir, now = Date.now(), s = await stAsync(p), newest = s.newest || {};
+    return cfg ? { home, L: cfg.dir } : null;
+  }
+  async function syncBlocks(p) {
+    const r = await repoOf(p); if (!r) return {};
+    const { home, L } = r, now = Date.now(), s = await stAsync(p), newest = s.newest || {};
     dirs.set(p.name, L);
-    const [refs, ls] = await gitPart(L); kept.get(L).asked = now;
+    const [refs, ls] = await gitPart(L); entry(L).asked = now;
     let ft = {}; try { ft = JSON.parse(await readA(path.join(L, 'sync-fetch.json'), '{}')) || {}; } catch { /* a torn file: no fetch shown */ }
     const rows = await Promise.all(refs.filter(([h]) => h !== home).map(async ([h, head]) => {
       const m = (await fs.promises.stat(path.join(p.state, 'homes', h, 'records.jsonl')).catch(() => null))?.mtimeMs, ts = newest[h];
@@ -101,7 +116,7 @@ export default cx => {
 
   return {
     routes: { 'GET /api/ledger': ({ url }) => ledgerPage(one(url), url) },
-    refresh: p => refreshKept(p),   // a kept repo whose refs moved, rebuilt between two GETs
+    refresh: p => refreshKept(p),   // the boot build, then a kept repo whose refs moved, rebuilt between two GETs
     share: { syncBlocks },   // Settings > Sync's Homes rows
   };
 };
