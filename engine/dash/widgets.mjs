@@ -235,17 +235,19 @@ export function totalWhy(n) {
   return `every project on this computer: ${parts.join(', ')}${n.queued ? `; ${n.queued} queued${waits.length ? `: ${waits.map(([r, y]) => `${r.project} ${r.queued} ${y}`).join(', ')}` : ''}` : ''}`;
 }
 const hm = at => { const d = new Date(at); return Number.isFinite(d.getTime()) ? `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}` : '?'; };
-/** the sessions Norn did not start (headcount.outside): the two counts and the sample's time, or why they are not known */
-export function outsideWords(x) {
+/** the sessions Norn did not start (headcount.outside): the two counts, or why they are not known; at o.now, the page's clock at the strip
+ *  answer (the refresher samples each minute; the headcount carries no sample time, dash-speed S11) */
+export function outsideWords(x, o = {}) {
+  const at = o.now ?? Date.now();
   if (!x) return `outside Norn: ${NOT_YET}`;
-  if (!('unknown' in x)) return `outside Norn: Claude ${x.claude}, Codex ${x.codex}${x.agy ? `, Antigravity ${x.agy}` : ''}${x.at ? ` at ${hm(x.at)}` : ''}`;
+  if (!('unknown' in x)) return `outside Norn: Claude ${x.claude}, Codex ${x.codex}${x.agy ? `, Antigravity ${x.agy}` : ''} at ${hm(at)}`;
   const failed = /^the sample failed: ([\s\S]*)$/.exec(x.unknown);
-  return `outside Norn: ${failed ? `sample failed${x.at ? ` at ${hm(x.at)}` : ''}: ${failed[1]}` : x.unknown}`;
+  return `outside Norn: ${failed ? `sample failed at ${hm(at)}: ${failed[1]}` : x.unknown}`;
 }
 /** the open list's foot line: `3 queued are held: hemline is paused · outside Norn: Claude 2, Codex 0 at 18:07` */
-export function footWords(h) {
+export function footWords(h, o = {}) {
   const n = h?.norn, held = (n?.projects ?? []).filter(r => r.held).map(r => r.project);
-  return [...(n?.held ? [`${n.held} queued ${n.held === 1 ? 'is' : 'are'} held: ${andList(held)} ${held.length === 1 ? 'is' : 'are'} paused`] : []), outsideWords(h?.outside)].join(' · ');
+  return [...(n?.held ? [`${n.held} queued ${n.held === 1 ? 'is' : 'are'} held: ${andList(held)} ${held.length === 1 ? 'is' : 'are'} paused`] : []), outsideWords(h?.outside, o)].join(' · ');
 }
 /** the closed box: legend Workers, the harness-agnostic totals line (named after this home while other homes are synced) and the combobox
  *  row (the picked project, Total, or no project yet), the synced sessions beside them */
@@ -304,7 +306,7 @@ export function workersList(h, o = {}) {
   return `<div class="wklist${order.length > 8 ? ' long' : ''}" id="wk-list" role="listbox" aria-label="Projects and their workers"><span class="grip" aria-hidden="true"></span>`
     + `<div class="lr hd fix" aria-hidden="true"><span></span><span>project</span><span>workers</span><span class="n">merge</span><span class="n">queue</span></div>${total}`
     + `<div class="scr" role="group" aria-label="Projects">${order.map(prow).join('')}</div>${home}`
-    + `<div class="wsum" id="wk-sum">${esc(footWords(h))}</div><div class="wfoot">${opt('+add', ' lnk', '+ Add a project')}${opt('+cap', ' lnk', 'Capacity settings')}</div></div>`;
+    + `<div class="wsum" id="wk-sum">${esc(footWords(h, o))}</div><div class="wfoot">${opt('+add', ' lnk', '+ Add a project')}${opt('+cap', ' lnk', 'Capacity settings')}</div></div>`;
 }
 /**
  * the Workers combobox's keys as one pure step (SPEC section 10): s = { open, active, pick, query, at, opts: [{ id, label }] }, k = { key,
