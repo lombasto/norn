@@ -31,7 +31,7 @@ import { killTree } from '../lib/killtree.mjs';
 import { listProcsAsync } from '../lib/strays.mjs';
 import { acquireGate, GATE_WAIT_MIN } from '../lib/gatelock.mjs';
 import { holdJob } from '../lib/jobguard.mjs';
-import { parseShard, planShards, timesOf, joinShards, prShards, windowsTests, winShards } from '../lib/ciShards.mjs';
+import { parseShard, planShards, timesOf, joinShards, exitName, prShards, windowsTests, winShards } from '../lib/ciShards.mjs';
 
 const LIB = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'lib');
 const REPORTER = pathToFileURL(path.join(LIB, 'ci-reporter.mjs')).href;
@@ -112,11 +112,11 @@ const SERIAL = new Set(['smoke.test.mjs']);
 let files = [...new Set(globs.flatMap(g => fs.globSync(fwd(g))).map(fwd))].sort();
 if (!files.length) { console.error(`ci-suite: no test file matches ${globs.join(' ')}`); process.exit(2); }
 // the --json report: the time rows, and for the join (ciShards joinShards) the shard, every file picked before the split, the reds, the exit
-const report = ({ picked, rows = [], fails = [], leaks = [], hangs = [], quiet = [], exit = 0, wallMs = 0 }) => {
+const report = ({ picked, rows = [], fails = [], leaks = [], hangs = [], quiet = [], exit = 0, wallMs = 0, broken }) => {
   if (!json) return;
   fs.mkdirSync(path.dirname(path.resolve(json)), { recursive: true });
   fs.writeFileSync(json, JSON.stringify({ platform: process.platform, node: process.version, concurrency: Number(conc), census, ...(shard ? { shard } : {}),
-    wall_ms: Math.round(wallMs), exit, picked, fails, leaks, hangs, quiet, files: [...rows].sort((a, b) => a.file.localeCompare(b.file)) }, null, 1) + '\n');
+    wall_ms: Math.round(wallMs), exit, picked, fails, leaks, hangs, quiet, ...(broken ? { broken: broken.at, unrun: broken.unrun } : {}), files: [...rows].sort((a, b) => a.file.localeCompare(b.file)) }, null, 1) + '\n');
   console.log(`ci-suite: ${rows.length} time row(s) written to ${json}`);
 };
 if (changed) {
@@ -225,13 +225,15 @@ const runFile = (name, f, i) => new Promise(resolve => {
 });
 const phase = async (name, c, files) => {
   console.log(`ci-suite: ${name} phase: ${name === 'serial' ? files.join(' ') : `${files.length} file(s)`}, concurrency ${c}`);
+  // CI-47761405625: a file that wrote no result (its `node --test` could not start: 0xC0000142) ends the suite red whatever follows, and
+  // on a runner that can start no process every later file fails the same way in ms: the first one stops the starts, the rest is unrun
   const t0 = Date.now(), res = [], todo = files.map((f, i) => [f, i]);
-  const worker = async () => { while (todo.length) { const [f, i] = todo.shift(); res.push(await runFile(name, f, i)); } };
+  let none = null;
+  const worker = async () => { while (todo.length && !none) { const [f, i] = todo.shift(), r = await runFile(name, f, i); res.push(r); if (!r.fails) none ??= r; } };
   await Promise.all(Array.from({ length: Math.max(1, Number(c) || 1) }, worker));
   const status = Math.max(0, ...res.map(r => r.status ?? 1));
   console.log(`ci-suite: ${name} phase took ${((Date.now() - t0) / 1000).toFixed(2)} s (exit ${status})`);
-  const none = res.find(r => !r.fails);
-  if (none) { console.error(`ci-suite: ${none.f} wrote no result (exit ${none.status}, signal ${none.signal})`); process.exit(2); }
+  if (none) return { name, rows: res.map(r => r.row), broken: { at: { file: none.f, status: none.status, signal: none.signal }, unrun: todo.map(([f]) => f) } };
   const quiet = res.filter(r => r.status !== 0 && !r.fails.length && !r.hang).map(r => r.f);
   return { name, status, quiet, rows: res.map(r => r.row), fails: res.flatMap(r => r.fails), leaks: res.map(r => r.leak).filter(Boolean), hangs: res.map(r => r.hang).filter(Boolean) };
 };
@@ -254,7 +256,19 @@ const pulse = setInterval(() => {
 }, pulseS * 1000);
 const runs = [];
 if (parFiles.length) runs.push(await phase('parallel', conc, parFiles));
-if (serFiles.length) runs.push(await phase('serial', '1', serFiles));
+if (serFiles.length && !runs[0]?.broken) runs.push(await phase('serial', '1', serFiles));
+const broke = runs.find(r => r.broken)?.broken;
+if (broke) {
+  // the one cause, named once; the machine's processes at that moment tell a leak (one image by the hundred) from a runner fault
+  const ps = await listProcsAsync(), by = {};
+  for (const p of ps) by[p.name] = (by[p.name] ?? 0) + 1;
+  const top = Object.entries(by).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([n, k]) => `${n} ${k}`).join(', ');
+  const unrun = [...broke.unrun, ...(runs.length === 1 && parFiles.length ? serFiles : [])], { file, status, signal } = broke.at;
+  console.error(`ci-suite: ${file} wrote no result (exit ${exitName(status)}, signal ${signal}): no more files started, ${unrun.length} left unrun; ${ps.length
+    ? `${ps.length} process(es) on the machine, ${procsNaming([tmp], ps).length} under the suite (most: ${top})` : 'the process listing failed too'}`);
+  report({ picked, rows: runs.flatMap(r => r.rows), exit: 2, wallMs: process.uptime() * 1000, broken: { at: broke.at, unrun } });
+  process.exit(2);
+}
 filesDone = true;   // every file ended and its leftovers were swept (runFile)
 clearInterval(pulse);
 const fails = runs.flatMap(r => r.fails), j = judge(fails, list), leaks = runs.flatMap(r => r.leaks), hangs = runs.flatMap(r => r.hangs);
