@@ -1,5 +1,5 @@
 // RM-a-92 code-use S1: the rule that tells a real project from a fixture (codeuse.mjs useHome, PLAN 4.5). A layout under a mkTmp folder
-// with `tmp` pointed elsewhere counts; each condition broken alone gives null.
+// with `tmp` pointed elsewhere counts; each condition broken alone gives null. hook-cost S1: the answer kept in local/code-rule.json.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -44,4 +44,37 @@ test('each condition alone -> null', () => {
 test('a project whose state is under the temp folder is not a home', () => {
   const L = setup();
   assert.equal(home(L, {}, [], { tmp: path.dirname(L.state) }), null);
+});
+
+// every fs.readFileSync of this process from now on, by path (config.mjs reads the machine and project files through it): n(file) -> the count
+function readSpy() {
+  const real = fs.readFileSync, seen = [];
+  fs.readFileSync = (p, ...a) => { seen.push(String(p).split(path.sep).join('/')); return real(p, ...a); };
+  return { n: f => seen.filter(x => x === f).length, reset: () => { seen.length = 0; }, done: () => { fs.readFileSync = real; } };
+}
+
+test('the rule answers from its cache: a second call with machine.json and the project files unchanged reads no project file', () => {
+  const L = setup(), cache = L.root + '/local/code-rule.json', spy = readSpy();
+  try {
+    const first = home(L);
+    assert.equal(spy.n(L.projectFile), 1);
+    assert.ok(fs.existsSync(cache), 'the answer is kept in local/code-rule.json');
+    spy.reset();
+    assert.deepEqual(home(L), first);
+    assert.equal(spy.n(L.projectFile), 0, 'a hit reads no project file');
+    // the project file changed (policy.code.use off, a new mtime): a miss that reads it and answers from it
+    const p = JSON.parse(fs.readFileSync(L.projectFile, 'utf8')), later = new Date(Date.now() + 60e3);
+    fs.writeFileSync(L.projectFile, JSON.stringify({ ...p, policy: { code: { use: false } } }, null, 2) + '\n'); fs.utimesSync(L.projectFile, later, later);
+    spy.reset();
+    assert.equal(home(L), null, 'policy.code.use is off');
+    assert.equal(spy.n(L.projectFile), 1);
+    spy.reset();
+    assert.equal(home(L), null);
+    assert.equal(spy.n(L.projectFile), 0, 'the new answer is kept too');
+    // a test process and a META_ROOT under the temp folder answer before the cache: no read of it, no write
+    fs.rmSync(cache); spy.reset();
+    assert.equal(home(L, { NODE_TEST_CONTEXT: 'child-v8' }), null);
+    assert.equal(home(L, {}, [], { tmp: L.base }), null);
+    assert.deepEqual([spy.n(cache), spy.n(L.projectFile), fs.existsSync(cache)], [0, 0, false]);
+  } finally { spy.done(); }
 });
