@@ -138,7 +138,7 @@ test('a synced project with one other home, nothing changed: /api/settings and /
   try {
     fs.writeFileSync(path.join(f.root, 'local', 'machine.json'), JSON.stringify({ home: f.root, ledger: { dir: L, state_root: path.dirname(f.pa.state), remote: 'file:///nowhere-synthetic', home_id: 'a' } }));   // Settings > Sync: home a's ledger
     execFileSync('git', ['init', '-q', '--bare', L], { env: GENV, windowsHide: true });
-    git(L, ['update-ref', 'refs/sync/home/b', git(L, ['commit-tree', git(L, ['mktree']), '-m', 'b1'])]);
+    git(L, ['update-ref', 'refs/sync/home/' + 'b', git(L, ['commit-tree', git(L, ['mktree']), '-m', 'b1'])]);
     fs.writeFileSync(path.join(L, 'sync-fetch.json'), JSON.stringify({ fetched_at: new Date(Date.now() - 30e3).toISOString(), fetch_error: null, failed_at: null, gone: [], pushed_at: { b: new Date(Date.now() - 600e3).toISOString() } }));
     const first = [];
     for (const u of US) { const a = await raw(f.url + u); assert.equal(a.status, 200, a.text.slice(0, 300)); first.push(a); }
