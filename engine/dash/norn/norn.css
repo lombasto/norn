@@ -81,6 +81,8 @@
 :root.norn tr.old { opacity: 1; color: var(--dim); }
 :root.norn .chip.prio.dflt { opacity: 1; color: var(--dim); }
 :root.norn .wslots i.off { opacity: 1; background: var(--bg); }
+/* the held paint (base.css #main[data-stale], S11e): solid, its ink dimmed; base.css's progress cursor still marks it */
+:root.norn #main[data-stale] { opacity: 1; color: var(--dim); }
 :root.norn .md h2.mk, :root.norn .md h3.mk, :root.norn #feed-now, :root.norn .fa-now { border-radius: 0; }
 
 /* the woven rule under section headings */
