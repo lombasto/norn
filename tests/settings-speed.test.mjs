@@ -62,7 +62,7 @@ test('GET /api/settings on the live shape: inside the byte budget, no process st
     const d = JSON.parse(text);
     assert.equal(d.sync.home, 'a');
     assert.deepEqual(d.sync.homes.map(h => h.home), ['b'], 'Settings > Sync lists the other home the fetch saw');
-    assert.ok(d.sync.homes[0].lag_s >= 0, 'with its lag (the copy\'s newest record)');
+    assert.ok(Date.parse(d.sync.homes[0].newest_at) <= Date.now(), 'with the copy\'s newest record time (the page counts the lag)');
     assert.ok(Object.values(d.routing_runs).some(r => r.n === 20), 'the routing card counts the last 20 runs of a class');
     await (await fetch(f.url + U)).arrayBuffer();
     const c = census(); let st; try { st = (await fetch(f.url + U)).status; } finally { c.undo(); }

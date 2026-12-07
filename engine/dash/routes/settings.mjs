@@ -196,7 +196,7 @@ export default cx => {
   }
   // NORN-UI-SYNC: Settings > Sync's state - this project solo or a home (home.json), machine.json ledger (the remote; the doorbell only as
   // on / off: the topic is a secret and never leaves the server), the last publish / fetch (the ledger dir's sync files, sync.mjs syncStatus's),
-  // the other homes' lag (homesOf). version = machine.json's hash: the ledger form refuses a stale one (409). Async reads only.
+  // the other homes' newest record (homesOf). version = machine.json's hash: the ledger form refuses a stale one (409). Async reads only.
   async function syncInfo(p) {
     const raw = machineFile ? await readA(machineFile, '') : '';
     let m = {}; try { m = JSON.parse(raw || '{}') || {}; } catch { m = {}; /* a torn machine.json: Sync shows no ledger, its version still refuses a stale save */ }
@@ -209,15 +209,17 @@ export default cx => {
       fetched_at: ft.fetched_at ?? null, fetch_error: ft.fetch_error ?? null, failed_at: ft.failed_at ?? null, homes: h && cfg?.remote ? await homesOf(p, h.id, ft) : [],
       projects: cx.projects.map(x => ({ name: x.name, home: homeIdOf(x.state)?.id ?? null })) };
   }
-  // settings-speed S1: Settings > Sync's Homes rows (home, lag_s, ahead_s) from the fetch's own file: sync.mjs fetchHomes writes
+  // settings-speed S1: Settings > Sync's Homes rows (home, newest_at, ahead_s) from the fetch's own file: sync.mjs fetchHomes writes
   // sync-fetch.json pushed_at (one key per other home's tip) right after it moves the refs, so the list is the one the refs hold. The
   // Ledger page's syncBlocks asked git for it (for-each-ref) and for the claims (ls-tree, cat-file) on each answer: 3 process starts,
   // 1.2 s of a 1.5 s warm GET live, for a claims block Settings never shows.
+  // dash-process P4: newest_at = the home's newest record time, not a lag on this clock - the page counts the lag, so an answer with
+  // nothing changed keeps its etag (a nested clock field is in the hash) and is 304
   async function homesOf(p, me, ft) {
-    const now = Date.now(), newest = (await stAsync(p)).newest || {};
+    const newest = (await stAsync(p)).newest || {};
     return Promise.all(Object.keys(ft.pushed_at || {}).filter(x => x !== me).sort().map(async x => {
       const m = (await statA(path.join(p.state, 'homes', x, 'records.jsonl')))?.mtimeMs, ts = newest[x];
-      return { home: x, lag_s: ts ? Math.max(0, Math.round((now - ts) / 1000)) : null, ahead_s: ts && m ? Math.max(0, Math.round((ts - m) / 1000)) : null };
+      return { home: x, newest_at: ts ? new Date(ts).toISOString() : null, ahead_s: ts && m ? Math.max(0, Math.round((ts - m) / 1000)) : null };
     }));
   }
   // the heavy steps (join check / apply, reconcile, home name) run the library in a worker (syncwork.mjs); tests pass o.syncWork (a fake gh)
