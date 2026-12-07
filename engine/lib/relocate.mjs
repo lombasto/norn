@@ -17,6 +17,7 @@ import { readDash, pidAlive } from './dashlive.mjs';
 import { adapterFor, realIo as schedIo, schedState, schedJobs } from './sched/index.mjs';
 import { fail } from './clierr.mjs';
 import { shaBuf as sha } from './setup.mjs';
+import { renameRetry } from './policy.mjs';
 
 export const RELOCATE_USAGE = 'usage: norn relocate --to <dir> [--apply] [--rename-worktrees]    (move this Norn install to <dir>: the default is a dry run listing every file it rewrites, every worktree it moves or repairs, the folder move and the Claude Code memory folders to move by hand; --apply does it, then runs the doctor checks. --rename-worktrees: lane worktrees beside the checkout (<old>-<lane>) become <new>-<lane>)';
 const CLI = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'norn.mjs');
@@ -205,15 +206,6 @@ export function planLines(p, { apply = false } = {}) {
   return l;
 }
 
-function renameRetry(a, b) {
-  for (let i = 0; ; i++) {
-    try { fs.renameSync(a, b); return; } catch (e) {
-      if (i >= 5 || !['EPERM', 'EBUSY', 'EACCES'].includes(e.code)) throw e;
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 300);   // an indexer / antivirus holding a file a moment
-    }
-  }
-}
-
 /** after the move: every rewritten file free of <old>, every worktree valid (git status works in it, git lists it, not prunable) */
 export function checkMoved(p) {
   const bad = [];
@@ -251,12 +243,13 @@ export function relocateApply(p, { io = schedIo, doctor = doctorAt, out }) {
   }
   if (WIN && under(process.cwd(), p.old)) process.chdir(path.dirname(p.old));   // Windows refuses to move a process's cwd
   fs.mkdirSync(path.dirname(p.nu), { recursive: true });
-  try { renameRetry(p.old, p.nu); } catch (e) {
+  // keep: the install folder is the source; a failed move leaves it where it was ("nothing changed")
+  try { renameRetry(p.old, p.nu, { keep: true }); } catch (e) {
     out(`error: could not move ${p.old} -> ${p.nu} (${e.code || e.message}): ${e.code === 'EXDEV' ? 'the target is on another drive - pick a folder on the same one' : 'close every shell, editor and program inside it (cd out of it), then run relocate again'}; nothing changed`);
     return 1;
   }
   out(`moved ${p.old} -> ${p.nu}`);
-  for (const x of p.worktrees) if (x.how === 'renamed') { renameRetry(x.path, x.to); out(`renamed worktree ${x.path} -> ${x.to}`); }
+  for (const x of p.worktrees) if (x.how === 'renamed') { renameRetry(x.path, x.to, { keep: true }); out(`renamed worktree ${x.path} -> ${x.to}`); }
   for (const r of p.rewrites) {
     const b = readBuf(r.to); if (!b) continue;
     const { text } = p.rw(b.toString('utf8'));
