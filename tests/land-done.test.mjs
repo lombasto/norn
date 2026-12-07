@@ -10,8 +10,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { record, loadState } from '../engine/lib/records.mjs';
-import { landableRun } from '../engine/lib/deliverables.mjs';
+import { landableRun, loadDeliverables } from '../engine/lib/deliverables.mjs';
 import { tickPaths } from '../engine/lib/lanepaths.mjs';
+import { followerPrs } from '../engine/lib/mergeland.mjs';
+import { makeGit } from '../engine/lib/dlvgit.mjs';
+import { lanePathsFile } from '../engine/lib/lanestate.mjs';
+import { checksAnswer } from './helpers/gh-checks.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
 const M = '0'.repeat(40), A = 'a'.repeat(40), B = 'b'.repeat(40);
@@ -81,7 +85,7 @@ function rig(name) {
   const b = commit('b'), rb = work('stopped', a, b);
   const project = { name: 'p', file: path.join(t, 'project.json'), root: repo, state: s, briefs_dir: path.join(t, 'briefs'), deliverables: { repo, main: 'main' } };
   const onOrigin = () => { try { return g(origin, 'rev-parse', '--verify', '-q', `refs/heads/${branch}`); } catch { return null; /* not on origin: git exits 1 */ } };
-  return { s, a, b, rb, work, project, onOrigin };
+  return { s, a, b, rb, work, commit, project, onOrigin };
 }
 test('the tick: a lane whose last run stopped is not pushed; a no-commit DONE close-out at its tip takes that tip to main, one started elsewhere does not', () => {
   const r = rig('close'), T = Date.parse('2026-12-06T10:00:00Z');
@@ -93,4 +97,51 @@ test('the tick: a lane whose last run stopped is not pushed; a no-commit DONE cl
   const c = r.work('done', r.b, r.b);
   assert.deepEqual(tickPaths(r.s, { project: r.project, now: T + 2 }).map(x => [x.act, x.note]), [['pushed', `pushed lane/l ${r.b.slice(0, 7)} (2 commit(s) of ${c})`]]);
   assert.equal(r.onOrigin(), r.b, 'B\'s commits are on their way to main');
+});
+
+// ruling-lands S1 (RM-a-86): the owner's ruling alone carries the lane. A decision counting B's tip done takes it to main with no CLOSE or
+// MERGE run after it: the tick pushes it, the lane's deliverable gets its `done` at that tip (naming the ruling, once), and a home that
+// only opens PRs opens its PR. B's own record still says stopped: the ruling makes its work landable, it does not rewrite the run.
+const dlvOf = s => Object.values(loadDeliverables(s)).find(d => d.data.lane === 'l');
+const ghGit = () => makeGit((cwd, args) => (args[0] === 'remote' && args[1] === 'get-url' ? 'https://github.com/o/r.git\n' : g(cwd, ...args) + '\n'));
+const fakeGh = () => { const calls = []; const gh = args => { calls.push(args); return checksAnswer(args) || (args[1] === 'list' ? { code: 0, out: '[]', err: '' } : { code: 0, out: 'https://github.com/o/r/pull/7\n', err: '' }); }; gh.calls = calls; return gh; };
+test('the tick: a ruling counting B\'s tip done pushes B\'s tip with no further run', () => {
+  const r = rig('ruled'), T = Date.parse('2026-12-07T10:00:00Z');
+  const d = decide(r.s, `S1 counts done at ${r.b.slice(0, 8)}, no re-run`, { on_runs: [r.rb] });
+  assert.deepEqual(tickPaths(r.s, { project: r.project, now: T }).map(x => [x.act, x.note]), [['pushed', `pushed lane/l ${r.b.slice(0, 7)} (2 commit(s) of ${r.rb}, ruled done by ${d})`]]);
+  assert.equal(r.onOrigin(), r.b, 'B\'s commits are on their way to main');
+  const row = JSON.parse(fs.readFileSync(lanePathsFile(r.s), 'utf8')).paths.l;
+  assert.equal(row.state, 'pr'); assert.equal(row.run, r.rb); assert.equal(row.ruling, d);
+  assert.equal(loadState(r.s).items[r.rb].end.outcome, 'stopped', 'the run stays stopped on its record');
+});
+test('the lane\'s deliverable carries a `done` at B\'s tip that names the ruling, once', () => {
+  const r = rig('ruled-dlv'), T = Date.parse('2026-12-07T10:00:00Z');
+  const d = decide(r.s, `S1 counts done at ${r.b.slice(0, 8)}`, { on_runs: [r.rb] });
+  tickPaths(r.s, { project: r.project, now: T });
+  const done = () => dlvOf(r.s).history.filter(h => h.ev === 'done');
+  assert.deepEqual(done().map(h => [h.data.run, h.data.tip, h.data.ruling]), [[r.rb, r.b, d]]);
+  assert.equal(dlvOf(r.s).state, 'open');
+  assert.deepEqual(tickPaths(r.s, { project: r.project, now: T + 1 }), [], 'the next tick: nothing new to say');
+  assert.equal(done().length, 1, 'a second tick writes no second done');
+});
+test('followerPrs takes the ruled lane: a home that only opens PRs opens B\'s PR', () => {
+  const r = rig('ruled-pr'), gh = fakeGh();
+  assert.deepEqual(followerPrs(r.project, r.s, { git: ghGit(), gh, door: null }), [], 'stopped, no ruling: no PR');
+  const d = decide(r.s, `S1 counts done at ${r.b.slice(0, 8)}`, { on_runs: [r.rb] });
+  tickPaths(r.s, { project: r.project, now: Date.parse('2026-12-07T10:00:00Z') });
+  const rows = followerPrs(r.project, r.s, { git: ghGit(), gh, door: null });
+  assert.deepEqual(rows.map(x => [x.lane, x.run, x.ruling, x.status]), [['l', r.rb, d, 'opened']]);
+  assert.deepEqual(gh.calls.filter(x => x[1] === 'create').map(x => x[x.indexOf('--head') + 1]), ['lane/l']);
+});
+test('nothing else moves: a stopped last run with no ruling, an overruled one, one at another tip, "not done at" - no push, no `done`', () => {
+  const r = rig('unruled'), T = Date.parse('2026-12-07T10:00:00Z'), gh = fakeGh();
+  const still = (why, i) => { assert.deepEqual(tickPaths(r.s, { project: r.project, now: T + i }), [], why); assert.equal(r.onOrigin(), null, why);
+    assert.deepEqual(dlvOf(r.s).history.filter(h => h.ev === 'done'), [], why); assert.deepEqual(followerPrs(r.project, r.s, { git: ghGit(), gh, door: null }), [], why); };
+  still('no ruling', 0);
+  const d = decide(r.s, `S1 counts done at ${r.b.slice(0, 8)}`, { on_runs: [r.rb] });
+  rec(r.s, { kind: 'decision', ev: 'overrule', id: d, by: 'owner', data: { text: 'resume it' } }); still('overruled', 1);
+  decide(r.s, `S1 counts done at ${r.a.slice(0, 8)}`, { on_runs: [r.rb] }); still('done at another tip', 2);
+  decide(r.s, `not done at ${r.b.slice(0, 8)}: resume S1`, { on_runs: [r.rb] }); still('"not done at"', 3);
+  r.commit('c'); decide(r.s, `S1 counts done at ${r.b.slice(0, 8)}`, { on_runs: [r.rb] }); still('the branch moved past the ruled tip (a commit of no run)', 4);
+  assert.deepEqual(gh.calls.filter(x => x[1] === 'create'), []);
 });
