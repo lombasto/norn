@@ -117,26 +117,32 @@ const shardsPresent = (reports, n, errors) => {
   for (let k = 1; k <= n; k++) if (!byK.has(k)) errors.push(`shard ${k}/${n} missing (no report: it did not run, or stopped before its end)`);
   return [...byK.values()].sort((a, b) => a.shard.k - b.shard.k);
 };
-// coverage: every shard picked the same files, and each of them ran in exactly one shard (none unpicked)
+// coverage: every shard picked the same files, and each of them ran in exactly one shard (none unpicked); a file a broken shard left
+// unrun is in that shard's one error (joinShards), not one more each
 const coverage = (rs, n, errors) => {
-  const picked = rs[0]?.picked ?? [], key = JSON.stringify(picked), ran = new Map();
+  const picked = rs[0]?.picked ?? [], key = JSON.stringify(picked), ran = new Map(), unrun = new Set(rs.flatMap(r => r.unrun ?? []));
   for (const r of rs) if (JSON.stringify(r.picked) !== key) errors.push(`shard ${r.shard.k}/${n} picked another file list (${r.picked?.length} files, shard ${rs[0].shard.k}: ${picked.length})`);
   for (const r of rs) for (const { file } of r.files ?? []) ran.set(file, [...ran.get(file) ?? [], r.shard.k]);
-  for (const f of picked) { const ks = ran.get(f) ?? []; if (ks.length !== 1) errors.push(ks.length ? `${f} ran in shards ${ks.join(', ')}` : `${f} ran in no shard`); }
+  for (const f of picked) { const ks = ran.get(f) ?? []; if (ks.length !== 1 && !(!ks.length && unrun.has(f))) errors.push(ks.length ? `${f} ran in shards ${ks.join(', ')}` : `${f} ran in no shard`); }
   const pickedSet = new Set(picked);
   for (const f of ran.keys()) if (!pickedSet.has(f)) errors.push(`${f} ran in shard ${ran.get(f).join(', ')} but was not picked`);
 };
+
+/** an exit status as printed: a Windows NTSTATUS (0xC0000142 = STATUS_DLL_INIT_FAILED, the process could not start) also in hex */
+export const exitName = s => s > 0xffff ? `${s} = 0x${s.toString(16).toUpperCase()}` : String(s);
 
 /**
  * The join of one run's shard reports (ci-suite --shard K/N --json: { shard: { k, n }, picked, files: [{ file }], fails, leaks, hangs,
  * quiet, exit, wall_ms }) against n shards and the KNOWN-REDS list -> { ok, errors, listed, fresh, fixed, leaks, hangs, slowest }.
  * errors: a shard missing or reported twice, a report of another N, a shard that picked another file list, a picked file that ran in no
- * shard or in two, a file run that was not picked, a shard that exited non-zero. The reds are judged over the union (one KNOWN-REDS read).
+ * shard or in two, a file run that was not picked, a shard that exited non-zero; a broken shard (broken: { file, status, signal }, a
+ * file that wrote no result, and unrun: the files it then did not start) is one error naming that file. The reds are judged over the union (one KNOWN-REDS read).
  */
 export function joinShards(reports, n, known) {
   const errors = [], rs = shardsPresent(reports, n, errors);
   coverage(rs, n, errors);
-  for (const r of rs) if (r.exit !== 0) errors.push(`shard ${r.shard.k}/${n} exited ${r.exit}`);
+  for (const r of rs) if (r.broken) errors.push(`shard ${r.shard.k}/${n}: ${r.broken.file} wrote no result (exit ${exitName(r.broken.status)}, signal ${r.broken.signal}); ${r.unrun?.length ?? 0} file(s) left unrun`);
+    else if (r.exit !== 0) errors.push(`shard ${r.shard.k}/${n} exited ${r.exit}`);
   for (const r of rs) for (const f of r.quiet ?? []) errors.push(`${f} (shard ${r.shard.k}/${n}) exited non-zero with no red reported`);
   const at = (r, x) => ({ ...x, shard: r.shard.k }), j = judge(rs.flatMap(r => (r.fails ?? []).map(x => at(r, x))), known);
   const leaks = rs.flatMap(r => (r.leaks ?? []).map(x => at(r, x))), hangs = rs.flatMap(r => (r.hangs ?? []).map(x => at(r, x)));
