@@ -445,7 +445,9 @@ test('the browser: after a dashboard restart the open page says it is older and 
     await f.restart();
     assert.match(await pg.until(`(n => n && !n.hidden && n.textContent)(${q('#newer')})`, 30000), /older than the running dashboard[\s\S]*unsaved text[\s\S]*reload now/, 'the stream came back with a new start: one quiet line');
     await pg.ev(`${q(SEND)}.click(); true`);
-    assert.ok(await pg.until(`${q(BOX)}?.value === '' && /take the cheap model/.test(${q('#qt-Q-1')}?.textContent ?? '')`, 30000), 'the old page sent it: the thread shows it');
+    // taken, not only on its way: since S14 the box empties and the thread shows the words (.qsending) before the POST leaves -
+    // waiting on that alone read the new server before the answer reached it (CI-47759047216, Linux and Windows)
+    assert.ok(await pg.until(`${q(BOX)}?.value === '' && !${q('#qt-Q-1 .qsending, #qt-Q-1 .qfailed')} && /take the cheap model/.test(${q('#qt-Q-1')}?.textContent ?? '')`, 30000), 'the old page sent it and the server took it: the thread shows it, no mark');
     assert.equal((await posts(pg, '/api/answer')).length, 1, 'ONE /api/answer left the page'); assert.deepEqual(await said(), ['take the cheap model'], 'and one reached the new server');
     await pg.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
     assert.equal(await pg.ev('document.documentElement.scrollWidth'), 390, 'the line does not scroll a phone sideways'); await pg.send('Emulation.clearDeviceMetricsOverride');
