@@ -1,6 +1,6 @@
-// RM-42 S3: the ratchets become rules, kind `growth` (rules G1-G3, each WARN: Q-b-160 is open, so nothing here holds a merge). G1 a
-// function born at, or climbing to, its complexity threshold (30, a parameter); G2 a file that crosses the file cap or grows by more
-// than `grew` while over it; G3 a branch past its net code lines. Their findings come from the measure run (measure.mjs), are stored
+// RM-42 S3: the ratchets become rules, kind `growth` (G1-G3). G1 a function born at, or climbing to, its complexity threshold (30, a
+// parameter); G2 a file that crosses the file cap or grows by more than `grew` while over it; G3 a branch past its net code lines.
+// RM-42 S4: the owner's answer to Q-b-160 ("files") makes G2 BLOCK at every door; G1 and G3 stay WARN. Their findings come from the measure run (measure.mjs), are stored
 // with the check, fingerprinted and so waivable; `norn slop check` prints no shadow ratchet line. Synthetic repos only; the ESLint
 // numbers come from a fake tool that writes ESLint's own message shapes (as tests/slop-measure.test.mjs).
 import test from 'node:test';
@@ -74,7 +74,7 @@ test('row 2: 19 -> the threshold is G1 (it crossed the cap and reached it); 45 -
 test('row 3: a file 1,490 -> 1,510 code lines is G2; one at 1,700 that grows by 10 is none, by 25 is G2', () => {
   const dir = repo({ 'src/a.mjs': lines(1490), 'src/b.mjs': lines(1700), 'src/c.mjs': lines(1700) }, { 'src/a.mjs': lines(1510), 'src/b.mjs': lines(1710), 'src/c.mjs': lines(1725) });
   const r = check(dir);
-  assert.deepEqual(of(r, 'G2').map(f => [f.level, f.file]), [['WARN', 'src/a.mjs'], ['WARN', 'src/c.mjs']]);
+  assert.deepEqual(of(r, 'G2').map(f => [f.level, f.file]), [['BLOCK', 'src/a.mjs'], ['BLOCK', 'src/c.mjs']]);
   assert.match(of(r, 'G2')[0].msg, /1,490 -> 1,510 code lines/);
   assert.deepEqual(of(r, 'G3'), [], '55 net lines: no G3');
 });
@@ -98,7 +98,7 @@ test('row 5: a waiver on a G1 fingerprint silences that function and no other, a
 
 test('row 6: `norn slop rules` lists G1 to G3; a patch may change G1\'s threshold and no key its kind does not list', () => {
   const rows = ruleTable().filter(r => /^G[123]$/.test(r.id));
-  assert.deepEqual(rows.map(r => [r.id, r.kind, r.level, r.state]), [['G1', 'growth', 'WARN', 'on'], ['G2', 'growth', 'WARN', 'on'], ['G3', 'growth', 'WARN', 'on']]);
+  assert.deepEqual(rows.map(r => [r.id, r.kind, r.level, r.state]), [['G1', 'growth', 'WARN', 'on'], ['G2', 'growth', 'BLOCK', 'on'], ['G3', 'growth', 'WARN', 'on']]);
   assert.ok(rows.every(r => r.params.includes('threshold') && !r.params.includes('measure')));
   const out = []; slopCmd(['rules'], { out: s => out.push(s) });
   for (const id of ['G1', 'G2', 'G3']) assert.ok(out.some(l => l.startsWith(`${id} `) && l.includes('growth')), `${id} in the list`);
@@ -119,4 +119,31 @@ test('row 7: norn slop check prints no shadow ratchet line and its JSON no measu
   assert.match(t.o, /^WARN G3 /m, 'the branch size is a G3 row'); assert.match(t.o, /^size: code \+70\d net/m, 'the size line stays, with no WARN word');
   const j = JSON.parse(run('--json').o);
   assert.equal('measure' in j, false); assert.equal(j.size.code > 600, true);
+});
+
+// RM-42 S4: the file cap holds. The PR job's door (`norn slop check --ci`: no state, so its waivers are the copy at the merge base only)
+const ci = dir => { const out = [], pdir = noToolRules(mkTmp('meta-slop-growth-proj-')); const code = slopCmd(['check', '--ci', '--diff', 'main..HEAD', '--repo', dir], { out: s => out.push(s), err: s => out.push(s), where: () => ({ project: { name: 'k', project_dir: pdir }, state: null }) }); return { code, o: out.join('\n') }; };
+const waiverCopy = until => JSON.stringify({ waivers: [{ id: 'WVR-1', rule: 'G2', scope: 'src/a.mjs', why: 'over the cap before G2 held: split it by the end date', by: 'controller', at: '2026-12-07T00:00:00Z', until }] });
+
+test('S4 row 1: a branch that takes a file over the cap is a G2 BLOCK that holds, and its explain text proposes the split', () => {
+  const r = check(repo({ 'src/a.mjs': lines(1490) }, { 'src/a.mjs': lines(1510) }), ['G2']);
+  assert.equal(G.G2.level, 'BLOCK');
+  assert.deepEqual(r.blocks.map(f => [f.rule, f.file]), [['G2', 'src/a.mjs']]);
+  assert.match(r.blocks[0].msg, /1,490 -> 1,510 code lines \(crossed the cap of 1,500\): split it/);
+  assert.match(explainOf('G2').fix, /^Split the file along its groups \(`norn code targets` proposes the cut/, 'the fix names the split proposal');
+  assert.doesNotMatch(explainOf('G2').why, /until then it warns/, 'the owner answered Q-b-160');
+});
+
+test('S4 row 2: a waiver of the file with an end date: no BLOCK until that date, the BLOCK again after it', () => {
+  const at = until => ci(repo({ 'src/a.mjs': lines(1600), 'slop-waivers.json': waiverCopy(until) }, { 'src/a.mjs': lines(1650) }));
+  const live = at('2099-01-01T00:00:00Z'), past = at('2020-01-01T00:00:00Z');
+  assert.equal(live.code, 0, live.o); assert.doesNotMatch(live.o, /^BLOCK G2 /m);
+  assert.equal(past.code, 1, past.o); assert.match(past.o, /^BLOCK G2 `src\/a\.mjs`/m, 'past its until the waiver no longer counts');
+});
+
+test('S4 row 3: the PR job holds the same branch: G2 is built-in and reads no machine state, so --ci runs it', () => {
+  assert.ok(!G.G2.machine, 'not a machine rule: the PR job and the daily run it');
+  const t = ci(repo({ 'src/a.mjs': lines(1490) }, { 'src/a.mjs': lines(1510) }));
+  assert.equal(t.code, 1, t.o);
+  assert.match(t.o, /^BLOCK G2 `src\/a\.mjs`/m); assert.match(t.o, /fix: +Split the file along its groups \(`norn code targets`/);
 });
