@@ -200,6 +200,22 @@ test('Fork hires a new dwarf with a copy of the memory (each lesson marked "from
   assert.equal(D(evs, 'oddal-ironfist').state, 'retired');
 });
 
+test('S4b Fork copies the config (role limit, override, prompt additions): the apprentice starts as the experiment\'s copy', () => {
+  let evs = step(hired(), actPlan(crewState(hired()), 'brakdun', 'config', { config: { roles: ['implementer'], model: 'opus', effort: 'high', prompt: 'Say what you checked.' } }), 'owner', 'DEC-1');
+  assert.deepEqual(D(evs).config, { roles: ['implementer'], model: 'opus', harness: 'claude', effort: 'high', prompt: 'Say what you checked.' });
+  const plan = actPlan(crewState(evs), 'brakdun', 'fork', { fork: { id: 'oddal-ironfist', name: 'Oddal Ironfist' } });
+  assert.match(plan.what, /and its config/);
+  evs = step(evs, plan, 'owner', 'DEC-2');
+  assert.deepEqual(D(evs, 'oddal-ironfist').config, D(evs).config);
+  assert.equal(D(evs, 'oddal-ironfist').prev_config, null, 'a fresh config: no Restore before its own first change');
+  // the copy changes on its own; the original keeps its config; Undo of a config is the config before it
+  evs = step(evs, actPlan(crewState(evs), 'oddal-ironfist', 'config', { config: { ...D(evs, 'oddal-ironfist').config, effort: 'low' } }), 'owner', 'DEC-3');
+  assert.equal(D(evs, 'oddal-ironfist').config.effort, 'low'); assert.equal(D(evs).config.effort, 'high');
+  evs = step(evs, undoPlan(crewState(evs), evs, 'DEC-3'), 'owner');
+  assert.equal(D(evs, 'oddal-ironfist').config.effort, 'high');
+  assert.equal(actPlan(crewState(hired()), 'brakdun', 'fork', { fork: { id: 'oddal-ironfist', name: 'Oddal Ironfist' } }).evs.some(([ev]) => ev === 'config'), false, 'no config: none copied');
+});
+
 test('Claude\'s own auto memory stays off for workers (the dwarf\'s memory is Norn\'s, reviewed and scoped)', () => {
   assert.equal(memoryOf(undefined, 'worker'), 'off');
   assert.equal(memoryEnv({}, memoryOf(undefined, 'worker')).CLAUDE_CODE_DISABLE_AUTO_MEMORY, '1');
