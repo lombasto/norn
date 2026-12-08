@@ -379,7 +379,8 @@ test('X2b the window\'s head shows model, effort, the context bar and today\'s c
   assert.match(hd.innerHTML, /<select id="cw-pick-model"[\s\S]*<select id="cw-pick-effort"/, 'the picker, with the window\'s own ids (the page\'s head may be painted too)');
   assert.match(hd.innerHTML, /data-act="chat-pick"[\s\S]*data-act="chat-default"/, 'its two buttons');
   assert.match(hd.innerHTML, /DIRECTIVE in your words/, 'the foot line');
-  st = { ...PST, ctx: 99000, cost: { ...PST.cost, turns: 4 } }; h.cw.feedPoke(); await flush();
+  assert.equal(hd.innerHTML, chatHead(PST, { pickId: 'cw-pick' }), 'drawn by the page\'s own chatHead from the feed\'s status');
+  st ={ ...PST, ctx: 99000, cost: { ...PST.cost, turns: 4 } }; h.cw.feedPoke(); await flush();
   assert.match(hd.innerHTML, /class="hctx amber"[\s\S]*99k/, 'a new feed redraws it: past the no-new-step mark it is amber'); assert.match(hd.innerHTML, /4 turns/);
   more.fire('click'); assert.equal(hd.hidden, true, 'the "..." closes it'); assert.equal(more.getAttribute('aria-expanded'), 'false');
   more.fire('click'); h.cw.set('minimized'); assert.equal(hd.hidden, true, 'minimized: the bar only');
