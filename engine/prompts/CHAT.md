@@ -27,6 +27,10 @@ resumes it by session id on the next message; a later session may start from a h
   puts a file or a shot in the owner's thread. **norn_git** reads git in the project root or a run / lane worktree (log, show,
   diff, status, branch --list, rev-parse, ls-files; an argument list, never push, merge or a branch change); a long answer is
   cut and says so - narrow it (a path, -n, --stat).
+- **Pictures and benchmark pairs** are orders, never a shell: `norn_order` kind pictures (q + shots, one per option) or bench_pair
+  (folders a and b) queues ONE runner run of the project's own command under its GPU lock. When that run has ended, `norn_order
+  attach RUN-n` puts the pictures on the question's options, or records the pair's two numbers. A project without the tools key
+  refuses: tell the owner which key to set, and do not work around it.
 - **The owner's words**: when the owner answers an open question here, record it with `norn_answer` IN THE SAME TURN, in their
   exact words (choice = the option key); an instruction to keep is a `norn_directive` in their exact words. Norn refuses a
   paraphrase - quote the sentence they wrote.

@@ -23,6 +23,7 @@ import { checkMail, sendMail, ackMail, formatMail, mailRole } from './mail.mjs';
 import { remindAt, openReminders } from './chatevents.mjs';
 import { tierOf, promptTier, reachRefusal, chatDir, cliPlan, gitPlan, GIT_VERBS, secretOf, ownerSaid, ownerNumber, emit, requestApproval, showRoots, insideRoots, ActError, APPROVAL_MS, CLI_ALLOWED, HOLD_MIN } from './chatact.mjs';
 import { readThread } from './chat.mjs';
+import { planOrder, recordOrder, orderResult, markAttached } from './orders.mjs';
 import { splitRepo, projectHome } from './monorepo.mjs';
 import { dupOf, dupMessage } from './dupdirs.mjs';
 import { PauseError, setPause, pauseRuns, pickHalf, nearEndMin, resumeRun, resumeAll } from './pause.mjs';
@@ -192,6 +193,11 @@ export const TOOLS = [
   // controller-window H4: a timed promise ("look again in about 6 hrs") as a record the tick fires once, waking this chat - never a sleep or a memory
   { name: 'norn_remind', profiles: CHAT, description: 'A reminder that wakes you once when due: at (UTC) or in (90m, 6h, 1h30m, 2d) with text; cancel REM-n; no arguments = the open ones.',
     schema: obj({ at: S.str('UTC time YYYY-MM-DDTHH:MMZ'), in: S.str('from now: 90m, 6h, 1h30m, 2d'), text: S.str('what to look at then'), cancel: S.str('REM-n') }), run: remindTool },
+  // controller-window H3: pictures and benchmark pairs without a raw shell - an order is ONE runner run of the project's own command
+  { name: 'norn_order', profiles: CHAT, description: "Order pictures or a benchmark pair: ONE runner run of the project's own command (tools.pictures / tools.bench_pair), under its GPU lock. kind pictures: q (Q-n, whose options get the pictures) + shots, one per option; kind bench_pair: a and b (the two folders, the same command on each) + args. attach RUN-n: a finished order's pictures onto its question's options, or its two numbers recorded.",
+    schema: obj({ kind: S.str('pictures | bench_pair', { enum: ['pictures', 'bench_pair'] }), q: S.str('Q-n'), what: S.str('what to show or measure'),
+      shots: { type: 'array', items: obj({ option: S.str('option key'), at: S.str('absolute folder to run in (default: the project root)'), args: S.strs }, ['option']) },
+      a: S.str('side A folder (absolute)'), b: S.str('side B folder (absolute)'), args: S.strs, attach: S.str('RUN-n: the order to attach') }), run: orderTool },
   // the chat CLI's --permission-prompt-tool: the owner answers it (a card), never the model; extra fields of the CLI's call are kept
   { name: 'norn_approve', profiles: CHAT, description: 'The permission prompt of the chat CLI: waits for the OWNER to tap Approve once / Deny on a card (30 min, then deny). It is not yours to answer.',
     schema: { type: 'object', properties: { tool_name: S.str(), input: { type: 'object' }, tool_use_id: S.str() }, required: ['tool_name'] }, run: approveTool },
@@ -691,6 +697,26 @@ function remindTool(a, ctx) {
 }
 // lane-collide S2a: a collide remedy's tier is its case's cell (the project's policy.collide may lower it)
 const actOf = ctx => ({ state: ctx.state, policy: ctx.project?.policy?.collide });
+// controller-window H3: an order queues ONE runner run (orders.mjs planOrder writes its brief); attach puts a finished order's pictures on
+// its question's options (a reply revising them: I2 draws an option's images) or records a pair's two numbers (said in the thread too)
+function orderTool(a, ctx) {
+  if (a.attach !== undefined) {
+    if (Object.keys(a).length > 1) bad('attach takes only the run id');
+    const r = orderResult(ctx.state, a.attach), o = r.order, q = o.q ? st(ctx).items[o.q] : null, u = x => (x ? ` ${x}` : '');
+    const said = r.images ? `Pictures from ${o.run}: ${Object.entries(r.images).map(([k, l]) => `option ${k} ${l.length}`).join(', ')}`
+      : `Bench pair ${o.run}, \`${o.line}\` on both sides: A ${r.numbers.a}${u(r.units.a)} (${o.sides.a}), B ${r.numbers.b}${u(r.units.b)} (${o.sides.b})`;
+    if (q) write(ctx, { kind: 'question', ev: 'reply', id: o.q, data: { text: said, ...(r.images ? { options: q.data.options.map(x => (r.images[x.key] ? { ...x, images: r.images[x.key] } : x)) } : {}) } });
+    markAttached(ctx.state, r);
+    return { text: q ? `${said} - in ${o.q}'s thread` : said, data: { run: o.run, q: o.q, ...(r.images ? { images: r.images } : { numbers: r.numbers, units: r.units }) } };
+  }
+  if (a.kind === undefined) bad('norn_order needs kind (pictures | bench_pair), or attach RUN-n');
+  const p = needProject(ctx), plan = planOrder(p, ctx.state, a, { roots: showRoots(ctx.state, p) });
+  const r = ctx.cliRun([...plan.argv, '--via', ctx.via]);
+  if (r.code) throw new ToolError(r.err || r.out || `norn run --queue exited ${r.code}`, r.code);
+  const run = r.out.match(new RegExp(`^(?:QUEUED|STARTED) (${NID('RUN')})`, 'm'))?.[1] ?? bad(`norn run --queue named no run: ${clip(r.out, 300)}`);
+  recordOrder(ctx.state, plan, run);
+  return { text: `${r.out}\nthe order's outputs: ${path.posix.dirname(plan.notes)} - attach with norn_order attach ${run} once it ends`, data: { run, lane: plan.lane, notes: plan.notes, brief: plan.brief } };
+}
 function cliTool(a, ctx) {
   const plan = cliPlan(a.args, actOf(ctx));
   if (plan.verbatim !== undefined) guard(ctx, plan.verbatim, 'norn lane new --task (an owner directive)');
@@ -736,6 +762,7 @@ function doneCard(t, a, r, ctx) {
   if (t.name === 'norn_directive') return emit(ctx.state, { kind: 'done', title: `${r.data.id} saved in your words`, lines: [a.text], undo: { verb: 'revoke', id: r.data.id } });
   if (t.name === 'norn_answer') return emit(ctx.state, { kind: 'done', title: `${a.q} answered in your words`, lines: [a.text] });
   if (t.name === 'norn_remind' && r.data?.at) return emit(ctx.state, { kind: 'done', title: `${r.data.id}: the controller looks again at ${r.data.at}`, lines: [r.data.text] });
+  if (t.name === 'norn_order' && r.data?.lane) return emit(ctx.state, { kind: 'done', title: `${r.data.run}: ${a.kind === 'pictures' ? 'pictures' : 'a bench pair'} ordered`, lines: [r.data.brief], undo: { verb: 'stop', run: r.data.run } });
   if (t.name !== 'norn_cli') return undefined;
   const out = r.data.out ?? '', q = out.match(new RegExp(`^QUEUED (${NID('RUN')})`, 'm')), rq = out.match(new RegExp(`^REQUEUED (${NID('RUN')}) -> (${NID('RUN')})`, 'm')), d = out.match(new RegExp(`^directive (${NID('DIR')}).*$`, 'm'));
   if (q) emit(ctx.state, { kind: 'done', title: `${q[1]} queued`, lines: [q.input.split('\n').find(l => l.startsWith('QUEUED'))], undo: { verb: 'stop', run: q[1] } });
