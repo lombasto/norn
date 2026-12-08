@@ -382,7 +382,7 @@ test("usage guard: a live reading newer than STATUS.md is the week's reading; ol
   fs.writeFileSync(sf, '- estimated weekly now ~50.0 % (calib 40 %)\n');
   const written = fs.statSync(sf).mtimeMs;
   assert.equal(q(spec(null)), null, 'no live reading: STATUS 50 %');
-  assert.equal(q(spec(reading(96, written + 60000))), 'weekly 96.0 % >= guard 95 %', 'newer than STATUS: the live reading');
+  assert.equal(q(spec(reading(96, written + 60000))), 'weekly 96.0 % (live) >= guard 95 %', 'newer than STATUS: the live reading');
   assert.equal(q(spec(reading(96, written - 60000))), null, 'older than STATUS: STATUS already counts it');
   fs.writeFileSync(sf, '- estimated weekly now ~97.0 %\n');
   const w2 = fs.statSync(sf).mtimeMs;
