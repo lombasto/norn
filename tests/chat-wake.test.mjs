@@ -29,6 +29,12 @@ const lines = p => readThread(p.state).items;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 async function until(fn, ms = 15000, what = 'a condition') { const t0 = Date.now(); while (!fn()) { if (Date.now() - t0 > ms) throw new Error(`timeout waiting for ${what}`); await sleep(50); } }
 const turns = p => lines(p).filter(l => l.kind === 'turn').length;
+// n acts gap ms apart -> the ms from the first act's start to the last act's end
+async function burst(n, gap, act) {
+  const t0 = Date.now();
+  for (let i = 0; i < n; i++) { act(i); if (i < n - 1) await sleep(gap); }
+  return Date.now() - t0;
+}
 
 test('E1 his message in a question\'s thread starts ONE turn whose line starts NORN EVENT; the thread shows a thin line', async () => {
   const p = proj(), chat = await fakeChat(p);
@@ -77,13 +83,21 @@ test('E1 five events in 2 s make one turn', async () => {
   const p = proj(), chat = await fakeChat(p);
   try {
     await sleep(300);
-    for (let i = 0; i < 5; i++) { say(p, `point ${i}`); await sleep(300); }
+    const span = await burst(5, 300, i => say(p, `point ${i}`));
     await until(() => turns(p) >= 1, 15000, 'the wake turn');
     await sleep(2500);
-    assert.equal(turns(p), 1, 'one turn for five events');
+    assert.equal(turns(p), 1, `one turn for five events (they landed within ${span} ms)`);
     const reply = lines(p).filter(l => l.kind === 'text').at(-1).text;
     for (let i = 0; i < 5; i++) assert.match(reply, new RegExp(`point ${i}`));
   } finally { await chat.close(); }
+});
+
+// CI 48011259368: on a loaded windows-latest a say (a sync record: lock, append + fsync, views) took ~250 ms; paced "say, then sleep 300"
+// the five events spanned over 2 s and the join rightly made a second turn for the late ones. The burst must hold 2 s however slow a record
+test('E1 the burst lands within 2 s even when each record takes 250 ms (a loaded runner)', async () => {
+  const block = ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+  const span = await burst(5, 300, () => block(250));
+  assert.ok(span < 2000, `five acts 300 ms apart spanned ${span} ms: past the 2 s join`);
 });
 
 test('E1 the 13th wake of an hour rides along', async () => {
