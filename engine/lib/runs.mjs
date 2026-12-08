@@ -710,9 +710,11 @@ const launcherOf = () => {
   const [script, verb, ...rest] = process.argv.slice(1), own = path.basename(script || '', '.mjs'), f = rest.indexOf('--for');
   return drop({ pid: process.pid, verb: own === 'norn' ? verb : own, parent_run: process.env.META_RUN_ID, for: own === 'norn' && verb === 'fill' && f >= 0 ? rest[f + 1] : undefined });
 };
+// agent_role (DWARVES S2b, R2): the resolved agent role (ctxRole) on every start, so a reader reads one field and never re-derives it;
+// `role` stays the helper mark only (claims, collide, caps and the pages read role === 'helper')
 const startFields = (o, info) => ({
   kind: o.kind || info.kind, executor: o.executor, project: o.project, lane: o.lane, stage: o.stage, round: o.round,
-  agent: o.agent, model: o.model, effort: o.effort, worktree: o.worktree, brief: o.brief, notes: o.notes });
+  agent: o.agent, agent_role: ctxRole({ ...o, kind: o.kind || info.kind }), model: o.model, effort: o.effort, worktree: o.worktree, brief: o.brief, notes: o.notes });
 const runTail = o => ({ budget_min: o.budgetMin, resumes: o.resumes || 0, resume_of: o.resumeOf, parent: o.parent, via: o.via, role: o.role, ...classStamp(o), q: o.q, tick_class: o.tickClass, trial: o.trial, fallback_of: o.fallbackOf, fallback: o.limitFallback,
   model_from: o.modelFrom,   // RM-b-87 S10: the earlier run of the stage the model / effort / agent came from (stageChoice)
   from_queue: o.fromQueue, requeue_of: o.requeueOf, after: o.after?.length ? o.after : undefined, inputs: o.inputs?.length ? o.inputs : undefined,

@@ -21,7 +21,7 @@ const table = () => [['/', servedFile('/')], ...SERVED.root.map(f => `/${f}`), .
   ...SERVED.listed.flatMap(d => fs.readdirSync(path.join(REPO, 'engine', 'dash', d)).map(f => `/${d}/${f}`))].map(u => (Array.isArray(u) ? u : [u, servedFile(u)])).filter(([, p]) => p);
 
 test('servedFile maps /ui.mjs, /lib/nid.mjs, /pages/<f>, /norn/<f> to their engine paths and an unknown URL to null', () => {
-  for (const [u, p] of [['/', 'engine/dash/index.html'], ['/ui.mjs', 'engine/dash/ui.mjs'], ['/lib/nid.mjs', 'engine/lib/nid.mjs'], ['/lib/testcmd.mjs', 'engine/lib/testcmd.mjs'], ['/pages/lanes.mjs', 'engine/dash/pages/lanes.mjs'],
+  for (const [u, p] of [['/', 'engine/dash/index.html'], ['/ui.mjs', 'engine/dash/ui.mjs'], ['/usecount.mjs', 'engine/dash/usecount.mjs'], ['/lib/nid.mjs', 'engine/lib/nid.mjs'], ['/lib/testcmd.mjs', 'engine/lib/testcmd.mjs'], ['/pages/lanes.mjs', 'engine/dash/pages/lanes.mjs'],
     ['/css/base.css', 'engine/dash/css/base.css'], ['/vendor/marked.esm.js', 'engine/dash/vendor/marked.esm.js'], ['/norn/look.mjs', 'engine/dash/norn/look.mjs'], ['/norn/norn.css', 'engine/dash/norn/norn.css']]) assert.equal(servedFile(u), p, u);
   for (const u of ['/server.mjs', '/syncwork.mjs', '/routes/files.mjs', '/lib/codetime.mjs', '/norn/make-palette.mjs', '/norn/palette.hex', '/norn/art/wordmark.png', '/pages/../server.mjs', '/pages/%2e%2e%2fserver.mjs',
     '/pages/Lanes.mjs', '/pages/notes.txt', '/vendor/VENDOR.md', '/pages/', '/pages/sub/x.mjs', '/ui.mjs/x', '', 'ui.mjs', '/api/token', '/terms.mjs']) assert.equal(servedFile(u), null, u);
