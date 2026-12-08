@@ -142,7 +142,7 @@ test('E1 the classes: the chat\'s own writes and heartbeats are never news; no c
 
 // E1b: the dashboard's chat reads the cap from the Settings row on every wake (chatConfig), not from the project it was made with
 test('E1b the wake cap is live from Settings: saved 0, his message wakes nothing; saved back, the next one wakes', async () => {
-  const calls = [], f = await fixture({ dash: { chatSpawnFn: (exe, args, opts) => { calls.push(args); const i = args.findIndex(a => a === '--session-id' || a === '--resume'); return spawn(process.execPath, [FAKE_CHAT, ...args.slice(i, i + 2)], opts); }, chatIdleMs: 60000 } });
+  const calls = [], f = await fixture({ dash: { chatSpawnFn: (exe, args, opts) => { calls.push(args); const i = args.findIndex(a => a === '--session-id' || a === '--resume'); return spawn(process.execPath, [FAKE_CHAT, ...args.slice(i, i + 2)], { ...opts, windowsHide: true }); }, chatIdleMs: 60000 } });
   const save = async v => assert.equal((await f.post('/api/settings', { project: 'kestrel', version: (await f.get('/api/settings?project=kestrel')).data.version, changes: { 'policy.chat.wakes_per_hour': v } })).status, 200);
   const evs = () => readThread(f.pa.state).items.filter(l => l.kind === 'event');
   try {
