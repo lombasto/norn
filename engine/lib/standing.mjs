@@ -167,6 +167,9 @@ const KEY = '\u0000standing:';
 // META-GUARD R1: the one transcript reader also keeps the run's TRACE - per API message [ts, cache_read, input, cache_create, output]
 // and each piece of text appended to the context ([after call #, source, tokens (tokens.mjs)]: tool:<key> = a tool result, model = the model's own
 // text / thinking / tool inputs, injected = user / hook / mail text) - for the runaway watch and the context-growth split (guard.mjs).
+// savings S1 (RM-b-23): the row also carries the model and the 5-min part of the cache write - [ts, cache_read, input, cache_create, output,
+// model, write_5m] - so savings.mjs prices each call through livecost usageUsd from this one parser; a later line of the same message id +
+// request id with more output replaces the row's usage (the CLI streams one message as several lines; the last carries the final output).
 // code-tokens S7: a Read result's item also names its file and whether the read was whole: [call, 'tool:Read', tokens, path, whole] (guard.mjs fileReads).
 // runs-look S1: a shell, Grep or Glob result's item names its command: [call, 'tool:<key>', tokens, command] (cmdLine; guard.mjs contextSources).
 // usage-context S2 (RM-a-102): shell output keyed by what printed it, so the tool-spam flag and its mail name the habit, not "Bash"
@@ -257,7 +260,7 @@ const ctok = c => (typeof c === 'string' ? tokensOf(c) : Array.isArray(c) ? c.re
   : b?.type === 'image' ? IMAGE_TOKENS : tokensOf(JSON.stringify(b ?? ''))), 0) : c ? tokensOf(JSON.stringify(c)) : 0);
 // WORK-SIZING S1: the MAIN chain's requests too - reqs = the context of each (usageCtx), uses = [request #, tool, path or command] of
 // each tool use - so sizing.mjs finds the first edit and the commits from this one tailed pass (no second read of the transcript)
-const traceInit = () => ({ seen: new Set(), e: [], items: [], tools: {}, reads: {}, cmds: {}, max: null, reqs: [], uses: [] });
+const traceInit = () => ({ seen: new Set(), at: new Map(), e: [], items: [], tools: {}, reads: {}, cmds: {}, max: null, reqs: [], uses: [] });
 // runs-look S1: what a shell / Grep / Glob result's item names - its command (cmdLine) or its pattern and path, never its output
 const cmdOf = (name, i = {}, key) => name === 'Bash' || name === 'PowerShell' ? cmdLine(i.command, key) : name === 'Grep' || name === 'Glob' ? [name, i.pattern, i.path].filter(Boolean).join(' ').slice(0, 100) : null;
 const useArg = (name, i = {}) => (name === 'Bash' || name === 'PowerShell' ? String(i.command ?? '').slice(0, 400) : i.file_path ?? i.notebook_path ?? i.path ?? null);
@@ -265,11 +268,13 @@ function onTrace(c, j) {
   const m = j.message, put = (src, n, ...rd) => { if (n > 0) c.items.push([c.e.length, src, n, ...rd]); };
   if (j.type === 'assistant' && m) {
     const u = m.usage, k = (m.id || '') + ':' + (j.requestId || '');
-    if (u && !c.seen.has(k)) {   // the call first: what it wrote is read from the NEXT call on
-      c.seen.add(k);
-      c.e.push([Date.parse(j.timestamp), num(u.cache_read_input_tokens), num(u.input_tokens), num(u.cache_creation_input_tokens), num(u.output_tokens)]);
+    const row = () => { const cw = num(u.cache_creation_input_tokens); return [Date.parse(j.timestamp), num(u.cache_read_input_tokens), num(u.input_tokens), cw, num(u.output_tokens), String(m.model ?? ''), Math.min(cw, num(u.cache_creation?.ephemeral_5m_input_tokens))]; };
+    if (u && m.model === '<synthetic>') { /* no API call: the CLI's own placeholder message */ }
+    else if (u && !c.seen.has(k)) {   // the call first: what it wrote is read from the NEXT call on
+      c.seen.add(k); c.at.set(k, c.e.length);
+      c.e.push(row());
       if (!j.isSidechain) c.reqs.push(usageCtx(u));
-    }
+    } else if (u && num(u.output_tokens) > c.e[c.at.get(k)][4]) { const x = c.e[c.at.get(k)]; c.e[c.at.get(k)] = [x[0], ...row().slice(1)]; }   // keeps the first line's time
     for (const b of Array.isArray(m.content) ? m.content : []) {
       if (b?.type === 'tool_use' && !j.isSidechain) c.uses.push([c.reqs.length - 1, String(b.name ?? ''), useArg(b.name, b.input ?? {})]);   // the lines of one message are contiguous: its request is the last
       if (b?.type === 'tool_use') {

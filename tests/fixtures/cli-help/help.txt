@@ -39,6 +39,7 @@ Plan and land work:
                                    (suggest: ranked tightening candidates; confirm <file>#<anchor>: "still true"; apply <S-id>: the owner's tap)
   norn usage                        where the week's tokens went: per lane + stage, top 5 spenders (--sources: what fills the contexts, the files read most)
                                    (--idle: what idle gaps cost a session's prompt cache, the replay of a capped keep-warm ping)
+  norn savings                      what the hand-offs saved against one plain session per task: saved, check-ins, net, with ranges
   norn runstats                     the box score: per ended worker run its facts, per lane / config / dwarf an index against the crew
   norn tokens check                 the token counter's error per model against the runs' own counts; whether its weights hold
   norn guard                        the usage guard: live runs vs their peers, open alarms (watch / rule / sources)

@@ -363,3 +363,20 @@ test('dropped but used: tools_off, agent_types_off, skills_off, a plugins list a
   assert.match(profileDrops({ name: 'full', skills_off: ['dataviz'] }, { role: 'worker', files: [f], skills: ['dataviz'] })[0].why, /skills_off/);
   assert.deepEqual(keptMcp({ launch: { mcp_servers: ['a'], lanes: { 'fea-*': { mcp_servers: ['ansys'] }, docs: { plugins: ['x@y'] } } } }), ['a', 'ansys']);
 });
+
+// savings S1 (RM-b-23): savings.mjs prices each call from this trace, so the row names its model and its 5-min write, and a message the CLI
+// streams as several lines counts the line with the most output (its final usage), at the first line's time
+test('a trace row carries the model and the 5-min write as fields 6 and 7; a later line of the same message with larger output updates the row', async () => {
+  const { transcriptTrace } = await import('../engine/lib/standing.mjs');
+  const dir = mkTmp('meta-standing-trace-'), t0 = Date.parse('2026-11-20T10:00:00Z'), iso = s => new Date(t0 + s * 1000).toISOString();
+  const a = (id, s, u, model = 'claude-opus-5-5') => L({ type: 'assistant', timestamp: iso(s), requestId: 'req_' + id, message: { id: 'msg_' + id, model, role: 'assistant', content: [{ type: 'text', text: 'x' }], usage: u } });
+  const f = w(path.join(dir, 's.jsonl'), [
+    a(1, 1, { input_tokens: 3, cache_read_input_tokens: 0, cache_creation_input_tokens: 9000, cache_creation: { ephemeral_5m_input_tokens: 9500, ephemeral_1h_input_tokens: 0 }, output_tokens: 5 }),
+    a(1, 2, { input_tokens: 3, cache_read_input_tokens: 0, cache_creation_input_tokens: 9000, cache_creation: { ephemeral_5m_input_tokens: 9500, ephemeral_1h_input_tokens: 0 }, output_tokens: 700 }),
+    a(1, 3, { input_tokens: 3, cache_read_input_tokens: 0, cache_creation_input_tokens: 9000, output_tokens: 20 }),
+    a(2, 4, { input_tokens: 0, output_tokens: 0 }, '<synthetic>'),
+    a(3, 5, { input_tokens: 1, cache_read_input_tokens: 9000, cache_creation_input_tokens: 800, cache_creation: { ephemeral_5m_input_tokens: 300 }, output_tokens: 40 }, 'claude-sonnet-5-5')].join('\n') + '\n');
+  const t = transcriptTrace(f);
+  assert.deepEqual(t.e, [[t0 + 1000, 0, 3, 9000, 700, 'claude-opus-5-5', 9000], [t0 + 5000, 9000, 1, 800, 40, 'claude-sonnet-5-5', 300]], 'the 5-min part is capped at the write; the synthetic message is no call');
+  assert.equal(t.reqs.length, 2);
+});
