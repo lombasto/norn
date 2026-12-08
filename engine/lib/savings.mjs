@@ -164,7 +164,10 @@ function projectOf(p, { now, since, ro, memo }) {
   const measured = new Map();
   for (const r of ended) { const m = callsOfRun(r, ro); if (m) measured.set(r.id, m); }
   const ok = ended.filter(r => measured.has(r.id)), work = ok.filter(r => r.data?.kind !== 'checkin'), checks = ok.filter(r => r.data?.kind === 'checkin');
-  const actual = sum(work, r => measured.get(r.id).usd), cli = work.filter(r => Number.isFinite(r.end?.cost_usd)), cliUsd = sum(cli, r => r.end.cost_usd);
+  // a run that resumes its predecessor's session (same session id) gets a CLI cost_usd of the WHOLE session, the predecessor's calls included
+  // (norn 11-16..11-21: all 23 runs priced below 0.98 of the CLI; the other 173 at 1.010): out of the CLI side of the ratio, never priced twice
+  const sameSession = r => !!r.data?.resume_of && byId.get(r.data.resume_of)?.data?.session_id === r.data.session_id;
+  const actual = sum(work, r => measured.get(r.id).usd), cli = work.filter(r => Number.isFinite(r.end?.cost_usd) && !sameSession(r)), cliUsd = sum(cli, r => r.end.cost_usd);
   const results = Object.fromEntries(['links', 'stage', 'lane', 'all'].map(mode => [mode, unitsOf(work, mode, byId).map(u => ({ u, x: unitResult(u, measured, memo) }))]));
   const plainOf = (mode, A, drop) => sum(results[mode], ({ x }) => x.by[vkey(A, drop)].usd);
   const range = RANGE_UNITS.flatMap(mode => A_POINTS.flatMap(A => [true, false].map(drop => plainOf(mode, A, drop))));
