@@ -8,6 +8,7 @@
 // it stays red while later runs are in progress or cancelled and leaves only when a LATER run on main is green.
 // ciJunit: each completed run of main or a pull request whose `norn-junit` artifact holds a pytest junit xml becomes case-log rows
 // marked `ci` (testcache.mjs appendCases), a bounded number per call; `norn tests ci-sync` runs it, the tick starts that.
+// legVerdicts: per matrix leg of one run, ok / not-run (GitHub gave it no runner) / red; ci.yml's `suite` gate reads it (no gh call here).
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -34,6 +35,19 @@ export function redRun(runs = []) {
     if (RED.includes(r.conclusion)) return r;
   }
   return null;
+}
+
+/** each matrix leg of a run from its job list (the jobs API: name, status, conclusion, steps, runner_name) and the legs' name pattern
+ *  (`rust (*)`, * = a matrix value) -> [{ leg, value, verdict, id, conclusion }]. `not-run`: cancelled with no step and no runner, the
+ *  shape GitHub leaves when no runner took the job (macOS capacity, 8 Dec: "not acquired by Runner of type hosted"); `ok`: success;
+ *  anything else, or no record of the leg, is `red` - a leg that ran and was cancelled, timed out or failed is a real red (RM-5) */
+export function legVerdicts(jobs = [], pattern = '', values = []) {
+  return values.map(value => {
+    const leg = pattern.split('*').join(value), j = (jobs || []).find(x => x && x.name === leg);
+    const verdict = !j ? 'red' : j.status === 'completed' && j.conclusion === 'success' ? 'ok'
+      : j.status === 'completed' && j.conclusion === 'cancelled' && !(j.steps || []).length && !j.runner_name ? 'not-run' : 'red';
+    return { leg, value, verdict, id: j?.id ?? null, conclusion: j ? j.conclusion ?? j.status : null };
+  });
 }
 
 /** failing test names from `gh run view --log-failed`: ci-suite's `NEW RED: <file> :: <name>` lines, else node's `✖ failing tests:` list */
