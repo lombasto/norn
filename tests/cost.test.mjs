@@ -1,4 +1,4 @@
-// META-OPS-R1 #7 cost per lane: tokens by type per run (ended = the CLI final usage, running = live transcript tail), the
+// META-OPS-R1 #7 cost per lane: tokens by type per run (ended = its session in the account cache when given, else the CLI final usage; running = live transcript tail), the
 // priced roll-up per lane / stage / executor / day (usage-priced S1: tokens x their model's list price / usd_per_pct), the check-in
 // baseline, and the ended-run memo. Temp dirs only.
 import test from 'node:test';
