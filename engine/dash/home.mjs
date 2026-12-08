@@ -348,26 +348,31 @@ export const filterCat = f => FILTER_CAT[f] ?? null;
 
 // ---------- the Look 3 page ----------
 const HARNESS = { claude: 'Claude Code', codex: 'Codex', agy: 'Antigravity', fake: 'fake' };
-const sh = (h, body) => `<section class="hs"><h4>${esc(h)}</h4>${body}</section>`;
+/** one box of the Controller page's side columns (a head, its rows); the inbox panel's Now and Orders views use it too (I1) */
+export const sideBox = (h, body) => `<section class="hs"><h4>${esc(h)}</h4>${body}</section>`;
 const NOW_GLYPH = { running: ['run', '▶'], queued: ['idle', '‖'], claimed: ['idle', '‖'] };
-function left(s, ctx) {
-  const now = (s.now || []).map(n => { const [c, g] = NOW_GLYPH[n.state] ?? ['idle', '○'];
+/** the Now column's rows: the runs running or queued (GET /api/home side.now); the controller window's inbox panel draws its Now view with it (I1) */
+export const nowRows = s => (s.now || []).map(n => { const [c, g] = NOW_GLYPH[n.state] ?? ['idle', '○'];
     return `<div class="hrow"><span class="gl gl-${c}" aria-label="${esc(n.state)}">${g}</span>${rid(n.run)}${runWho(n.dwarf, n.kind_word)} <span class="ell">${esc(n.lane ?? '')}</span><span class="spacer"></span><span class="mute small">${n.state === 'running' ? `${fin(n.ran_min) ? `${Math.round(n.ran_min)} min` : ''}${fin(n.ctx) ? ` · ${kTok(n.ctx)}` : ''}` : esc(n.state)}</span></div>${n.handoff ? `<div class="hrow ho-row">${hoChip(n.handoff, n.run)}</div>` : ''}`; }).join('')
     || '<div class="mute small">no run is running or queued</div>';
+function left(s) {
+  const now = nowRows(s);
   const u = s.usage || {}, pct = fin(u.used) ? u.used : null, mods = (u.models || []).map(x => ` · ${esc(x.label)} ${Math.round(x.pct)} %`).join('');   // model-limits S2e: each model reading beside the weekly
   const usage = `<div class="hbar"><i style="width:${pct === null ? 0 : Math.min(100, pct)}%"></i>${fin(u.stop) ? `<b style="left:${Math.min(100, u.stop)}%"></b>` : ''}</div>
     <div class="small mute">${pct === null ? 'usage not estimated' : `${Math.round(pct)} % ${mods ? `weekly${mods}` : 'of the weekly guard'}${fin(u.stop) ? ` (stops at ${u.stop} %)` : ''}`}</div>`;
   const next = s.checkins_paused ? 'check-ins are paused' : `on the next event, or every ${fin(s.interval_min) ? s.interval_min : '?'} min`;
   // META-LIMIT-GATE: an executor family out of quota (norn run refuses it, the fill holds it until the reset)
-  const quota = (s.limits || []).length ? sh('Out of quota', s.limits.map(l => `<div class="small">${esc(l)}</div>`).join('')) : '';
-  return `<aside class="home-l">${sh('Now', now)}${sh('Held by this chat', '<div class="mute small">no lane held</div>')}${sh('Usage this week', usage)}${quota}${sh('Next check-in', `<div class="small">${esc(next)}</div>`)}</aside>`;
+  const quota = (s.limits || []).length ? sideBox('Out of quota', s.limits.map(l => `<div class="small">${esc(l)}</div>`).join('')) : '';
+  return `<aside class="home-l">${sideBox('Now', now)}${sideBox('Held by this chat', '<div class="mute small">no lane held</div>')}${sideBox('Usage this week', usage)}${quota}${sideBox('Next check-in', `<div class="small">${esc(next)}</div>`)}</aside>`;
 }
+const srow = (id, text, note) => `<div class="hrow">${rid(id)} <span class="ell">${esc(text)}</span><span class="spacer"></span><span class="mute small">${esc(note ?? '')}</span></div>`;
+/** today's rulings and the standing orders (GET /api/home side): the right column's two lists, and the inbox panel's Orders view (I1) */
+export const ruledRows = s => (s.ruled || []).map(r => srow(r.id, r.text, fmtTime(r.created))).join('') || '<div class="mute small">no ruling today</div>';
+export const orderRows = s => (s.orders || []).map(o => srow(o.id, o.text, o.created ? String(o.created).slice(5, 10) : '')).join('') || '<div class="mute small">no standing order</div>';
 function right(s, ctx) {
-  const row = (id, text, note) => `<div class="hrow">${rid(id)} <span class="ell">${esc(text)}</span><span class="spacer"></span><span class="mute small">${esc(note ?? '')}</span></div>`;
-  const wait = (s.waiting || []).map(w => row(w.id, w.title ?? w.lane ?? w.type, ago(w.created, ctx.now))).join('') || '<div class="mute small">nothing waits for you</div>';
-  const ruled = (s.ruled || []).map(r => row(r.id, r.text, fmtTime(r.created))).join('') || '<div class="mute small">no ruling today</div>';
-  const orders = (s.orders || []).map(o => row(o.id, o.text, o.created ? String(o.created).slice(5, 10) : '')).join('') || '<div class="mute small">no standing order</div>';
-  return `<aside class="home-r">${sh('Waiting for you', wait)}${sh('Ruled for you today', ruled)}${sh('Your standing orders', orders)}</aside>`;
+  const wait = (s.waiting || []).map(w => srow(w.id, w.title ?? w.lane ?? w.type, ago(w.created, ctx.now))).join('') || '<div class="mute small">nothing waits for you</div>';
+  const ruled = ruledRows(s), orders = orderRows(s);
+  return `<aside class="home-r">${sideBox('Waiting for you', wait)}${sideBox('Ruled for you today', ruled)}${sideBox('Your standing orders', orders)}</aside>`;
 }
 // META-CHAT-CONTROLS R1 (owner DIR-58: "is that necessary"): the raw-shell row (Settings chat_raw_shell, policy.mjs) in plain words -
 // what the chat can and cannot do and why; the default (off) stays
@@ -495,7 +500,7 @@ export function renderHome(d, ctx = {}) {
   const c = st.cost, costLine = c ? `<div class="hcost small mute"${fin(c.usd) && c.turns ? ` title="~${c.usd.toFixed(2)} API-equivalent (the CLI's figure; on a subscription it is plan share, not money)"` : ''}>${c.turns
     ? `chat today ${c.tokens >= 1e6 ? (c.tokens / 1e6).toFixed(2) + 'M' : (c.tokens / 1000).toFixed(1) + 'k'} tokens${fin(c.weekly_pct) ? ` · ~${c.weekly_pct.toFixed(2)} % of the week` : ''} · ${c.turns} turn${c.turns === 1 ? '' : 's'}` : 'chat today: no turns'}</div>` : '';
   const filters = HOME_FILTERS.map(([k, l]) => `<button class="hf" data-act="home-filter" data-filter="${k}" aria-pressed="${k === filter}">${esc(l)}${k === 'needs' ? ` <b id="home-needs">${needs}</b>${approvals ? ` <span class="small">+ ${approvals} to approve</span>` : ''}` : ''}</button>`).join('');
-  return `<div class="home">${left(d.side || {}, ctx)}<section class="home-c">
+  return `<div class="home">${left(d.side || {})}<section class="home-c">
     <div class="htop"><div class="hhead"><span class="hn">Norn</span>${picker}${ctxBar}<button type="button" class="hnote" data-act="open-setting" data-setting="chat_raw_shell" title="${esc(sl.long)}">${esc(sl.short)}</button><span class="spacer"></span><span class="${chatStateClass(st)}" id="chat-state" role="status" aria-live="polite">${esc(state)}</span></div>
     <div class="hfilters" role="toolbar" aria-label="Show">${filters}</div></div>
     <div id="chat-slot" class="hscroll"></div>
