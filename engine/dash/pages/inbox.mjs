@@ -4,12 +4,13 @@
 // (a hold, a login, a hand-edited file, a drafted setup, an audit hunk, a fixer result, a correction to enforce). Lanes shows finished,
 // parked and unreviewed work; a lane's plan goes ahead inside its lane (no Decisions queue). One filter-chip row picks the groups
 // (Questions, Cards, Resolved, Mail: the agents' mail, read-only - readable-text S8); every text goes through the one prose renderer
-// (prose.mjs). ui.mjs keeps the dispatch line.
+// (prose.mjs). ui.mjs keeps the dispatch line. controller-window I1: the controller window's inbox panel (inboxPanel) draws the same
+// question card (question(): one component for both homes) and the same cards and resolved rows.
 import { renderProse, pageProse, idChip } from '../prose.mjs';
 import { esc, int, fmtMin, plural, chip, projTag, homeChip, pendingChips, fmtTime, filterChips, minsSince, art } from '../cells.mjs';
 import { holdRow, loginRow, editRow, setupRow, auditCard, enforceCard } from '../cards.mjs';
 import { fxSection } from './slop.mjs';
-import { replyLine, reloadBtn, retryBtn } from '../home.mjs';   // inbox-live S2: the phase line of a reply on its way (who answers, what it does, the clock); S4: the reload that keeps the drafts
+import { replyLine, reloadBtn, retryBtn, nowRows, ruledRows, orderRows } from '../home.mjs';   // inbox-live S2: the phase line of a reply on its way (who answers, what it does, the clock); S4: the reload that keeps the drafts
 
 // the groups the chip row shows; the view lives in this module (one per page: the acts flip it, a stream repaint keeps it)
 export const INBOX_SHOW = [['questions', 'Questions'], ['cards', 'Cards'], ['resolved', 'Resolved'], ['mail', 'Mail']];
@@ -149,6 +150,21 @@ const HELP = `<details class="lhelp"><summary aria-label="How answering works">?
   A question the controller closes with a reply to you stays here, marked resolved, until you press <b>Got it</b>; then it moves to <b>Resolved</b>.
   <b>Cards</b> are the other things only you can settle: a hold, a login, a hand-edited file, a drafted setup, an audit hunk, a fixer result, a correction to enforce.
   <b>Mail</b> is what the agents wrote to each other, newest first: to read, nothing to answer.</div></details>`;
+
+// controller-window I1 (PLAN 3.6): the inbox panel of the controller window (cwindow.mjs), one view at a time: Needs you (the open
+// questions and the cards that wait on a tap, d: GET /api/inbox), Now (the runs running or queued) and Orders (today's rulings, the standing
+// orders): the Controller page's side columns, drawn by home.mjs's rows (d: GET /api/home side), Resolved (d: GET /api/inbox). The cards
+// are this page's own (question, cards, resolved), so an answer in the panel is the same act with the same marks as on the page
+const hs = (h, body) => `<section class="hs"><h4>${esc(h)}</h4>${body}</section>`;
+export function inboxPanel(view, d, ctx) {
+  const items = d.items || [];
+  if (view === 'needs') { const qs = items.filter(i => i.type === 'question'), cs = items.filter(i => CARD_TYPES.includes(i.type));
+    return qs.length || cs.length ? qs.map(q => question(q, d, ctx)).join('') + cards(cs, ctx) : `<p class="cw-none">${chip('ok', 'all clear')} Nothing needs you.</p>`; }
+  if (view === 'resolved') { const rs = items.filter(i => i.type === 'resolved'); return rs.length ? rs.map(r => resolved(r, ctx)).join('') : '<p class="cw-none small mute">Nothing resolved yet.</p>'; }
+  if (view === 'now') return hs('Now', nowRows(d));
+  if (view === 'orders') return hs('Ruled for you today', ruledRows(d)) + hs('Your standing orders', orderRows(d));
+  throw new Error(`no panel view ${view}`);
+}
 
 export function inbox(d, ctx) {
   const items = d.items || [], show = ctx.inboxShow ?? inboxView.show;

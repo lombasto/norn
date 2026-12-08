@@ -19,6 +19,9 @@ import { pathOpen, alarmOpen } from '../prose.mjs';
 // question id -> the send in flight or the last refused one { act, choice, project, body, text, typed, draft, state, msg } (home.mjs
 // createOutbox): kept here, so a stream repaint (it rebuilds #main) shows them again (index.html paintMain calls answerPaint)
 const out = createOutbox();
+// controller-window I1: the cards live in two homes, the page (#main) and the controller window's inbox panel (#cwin, cwindow.mjs); the
+// panel never draws a card the page shows (on the Inbox page it says so), so a question's ids stay one per document
+const inHomes = sel => ['#main', '#cwin'].flatMap(h => sel.split(',').map(x => `${h} ${x.trim()}`)).join(', ');
 const ANS = '[data-act="answer"],[data-act="answer-text"],[data-act="answer-from"],[data-act="rule"],[data-act="got-it"]';
 const btns = id => [...document.querySelectorAll(ANS)].filter(b => b.dataset.id === id);
 const pressed = (id, x) => btns(id).filter(b => b.dataset.act === x.act && (b.dataset.choice ?? '') === (x.choice ?? ''));
@@ -28,7 +31,7 @@ const pressed = (id, x) => btns(id).filter(b => b.dataset.act === x.act && (b.da
 const picked = new Map();
 const RADIO = '.opt[role="radio"]', CHOOSE = '.qanswer [data-act="answer"]';
 function pickPaint() {
-  for (const g of document.querySelectorAll('#main .opts[role="radiogroup"]')) {
+  for (const g of document.querySelectorAll(inHomes('.opts[role="radiogroup"]'))) {
     const id = g.dataset.id, cards = [...g.querySelectorAll(RADIO)], on = cards.find(c => c.dataset.key === picked.get(id)), b = g.closest('.q')?.querySelector(CHOOSE);
     if (!on) picked.delete(id);
     cards.forEach((c, i) => { c.setAttribute('aria-checked', String(c === on)); c.tabIndex = (on ? c === on : !i) ? 0 : -1; });
@@ -64,11 +67,11 @@ function threadOf(card, id) {
   return ol;
 }
 // fade: a mark new to the page fades in (S14); index.html paintMain passes false - its own scan of the page before and after covers them
-const MARKS = '#main .qsending, #main .qfailed';
+const MARKS = inHomes('.qsending, .qfailed');
 export function answerPaint(fade = true) {
   const had = new Set([...document.querySelectorAll(MARKS)].map(e => e.id));
-  for (const el of document.querySelectorAll('#main .qsending, #main .qfailed, #main .qfail')) el.remove();
-  for (const b of document.querySelectorAll('#main [data-sending]')) { b.innerHTML = b.dataset.sending; delete b.dataset.sending; b.disabled = false; }
+  for (const el of document.querySelectorAll(inHomes('.qsending, .qfailed, .qfail'))) el.remove();
+  for (const b of document.querySelectorAll(inHomes('[data-sending]'))) { b.innerHTML = b.dataset.sending; delete b.dataset.sending; b.disabled = false; }
   pickPaint();   // before the sends: the Choose button of an answer on its way has its key again, then reads "sending"
   for (const [id, x] of out.entries()) {
     const failed = x.state === 'failed';
@@ -84,7 +87,7 @@ export function answerPaint(fade = true) {
 // one POST /api/answer for the outbox entry of question id; a refusal leaves it failed (its Retry sends it again)
 async function go(c, id, x) {
   if (!out.send(id, x)) return;
-  if (x.typed) { const box = document.getElementById('ans-' + id); if (box && box.value.trim() === x.text) box.value = ''; c.draftDrop(null, '#ans-' + id); }   // the words move from the box to the thread
+  if (x.typed) { const box = document.getElementById('ans-' + id); if (box && box.value.trim() === x.text.trim()) box.value = ''; c.draftDrop(null, '#ans-' + id); }   // the words move from the box to the thread
   answerPaint(); c.step('pending:answer');
   try { await c.post('/api/answer', { project: x.project, id, ...x.body }); }
   catch (e) { out.fail(id, e.message, { stale: e.stale }); answerPaint(); c.err(e.message); return; }   // stale: home.mjs createPost
@@ -215,7 +218,10 @@ export const acts = {
   'inbox-mail-read': (b, c) => mailRead(c),
   'inbox-mail-more': (b, c) => { const v = inboxView.mail; mailRead(c, { limit: Math.min(v.max, v.limit * 2) }); },
   'open-mail': (b, c) => mailGo(c, b.dataset.mail, b.dataset.project),
-  answer: (b, c) => { if (b.dataset.choice) send(b, c, { choice: b.dataset.choice, text: b.dataset.text }, { text: b.dataset.text }); },   // the Inbox's Choose carries a choice only once a card is selected
+  // the Inbox's Choose carries a choice only once a card is selected. I1 (PLAN 3.6): words in the question's box go with it exactly as he
+  // typed them (no trim, no rewrite: the dashboard records them itself); an empty box = the card's own "(b) text"
+  answer: (b, c) => { const d = b.dataset; if (!d.choice) return; const w = document.getElementById('ans-' + d.id)?.value ?? '', typed = !!w.trim(), text = typed ? w : d.text;
+    send(b, c, { choice: d.choice, text }, { text, typed }); },
   'answer-from': (b, c) => send(b, c, { from: b.dataset.from }),
   // INBOX-REPLIES: a bare key picks; other words = a message in the Q's thread; a sent answer drops its draft
   'answer-text': (b, c) => { const text = document.getElementById('ans-' + b.dataset.id)?.value.trim(); if (text) send(b, c, { text }, { text, typed: true }); },
