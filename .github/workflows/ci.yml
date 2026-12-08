@@ -155,6 +155,11 @@ jobs:
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # the Rust gate reads this run attempt's job list (actions) and a not-run leg's annotation (checks) with the run's own token
+    permissions:
+      contents: read
+      actions: read
+      checks: read
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -165,15 +170,33 @@ jobs:
         with:
           pattern: shard-*
           path: ${{ runner.temp }}/shards
-      # both joins run whatever the first says, so one log lists every red of the run; the Rust gate's result counts as well
+      # both joins run whatever the first says, so one log lists every red of the run; the Rust gate's result counts as well.
+      # RM-5: a macOS leg GitHub never gave a runner (cancelled after 15 min, no step, no runner; needs.rust.result reads `abandoned`)
+      # is not run, not red: when the gate is not success it reads this attempt's jobs (ciwatch legVerdicts) and passes such a leg with
+      # a warning naming the gap. A red leg, a not-run Windows or ubuntu leg, or a job list it cannot read stays red.
       - name: join the shards (Windows 4, ubuntu 2) and the Rust gate
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           ok=0
           node engine/bin/ci-suite.mjs --join "$RUNNER_TEMP/shards/shard-windows-latest-*/shard.json" --shards 4 --json "$RUNNER_TEMP/times/windows-latest/ci-times.json" || ok=1
           node engine/bin/ci-suite.mjs --join "$RUNNER_TEMP/shards/shard-ubuntu-latest-*/shard.json" --shards 2 --json "$RUNNER_TEMP/times/ubuntu-latest/ci-times.json" || ok=1
           echo "rust gate (windows, ubuntu, macos): ${{ needs.rust.result }}"
-          [ "${{ needs.rust.result }}" = success ] || ok=1
+          [ "${{ needs.rust.result }}" = success ] || node --input-type=module -e '
+            import { legVerdicts } from "./engine/lib/ciwatch.mjs";
+            const { GITHUB_API_URL: api, GITHUB_REPOSITORY: repo, GITHUB_RUN_ID: run, GITHUB_RUN_ATTEMPT: at, GH_TOKEN: tok } = process.env;
+            const get = p => fetch(`${api}/repos/${repo}/${p}`, { headers: { authorization: `Bearer ${tok}`, accept: "application/vnd.github+json" } }).then(r => r.ok ? r.json() : Promise.reject(new Error(`${p}: HTTP ${r.status}`)));
+            let jobs;
+            try { ({ jobs } = await get(`actions/runs/${run}/attempts/${at}/jobs?per_page=100`)); } catch (e) { console.log(`rust gate: the job list cannot be read (${e.message})`); process.exit(1); }
+            let red = 0;
+            for (const l of legVerdicts(jobs, "rust (*)", ["windows-latest", "ubuntu-latest", "macos-latest"])) {
+              if (l.verdict === "not-run" && l.value === "macos-latest") {
+                const why = await get(`check-runs/${l.id}/annotations`).then(a => a.find(x => x.annotation_level === "failure")?.message || "no annotation", e => `annotations: ${e.message}`);
+                console.log(`::warning::${l.leg}: not run - GitHub gave no runner (${why})`);
+              } else if (l.verdict !== "ok") { red = 1; console.log(`${l.leg}: ${l.conclusion || "no job record"}${l.verdict === "not-run" ? " - no runner, and only macOS may go unchecked" : ""}`); }
+            }
+            process.exit(red);' || ok=1
           exit $ok
       # RM-26 S0: one time row per test file, per OS (the artifact names of the one-job suite, so a refresh reads the same file)
       - name: upload the Windows times
