@@ -3,7 +3,7 @@
 // (now / held / usage / next check-in | waiting / ruled today / standing orders) on a desktop.
 // Pure: the same module runs in the browser (/home.mjs) and in node --test. homeEvents assembles (the server feeds it the thread
 // file, the run records, the ledger entries and the inbox rows); threadRow / renderThread draw its rows, chatFold folds the chat's lines
-// one at a time - the conversation view (chatview.mjs, controller-window L3) is the component built on them; renderHome is the Look 3 page around it. C3: approval cards (Approve once / Deny -> POST /api/chat/approve)
+// one at a time - the conversation view (chatview.mjs, controller-window L3) is the component built on them; renderHome is the Look 3 page around it; chatHead its head (the picker and the session's numbers), the controller window's too (X2b). C3: approval cards (Approve once / Deny -> POST /api/chat/approve)
 // and done cards (Undo -> POST /api/chat/undo) come from the chat profile's outbox lines; a card without a verb keeps its button disabled.
 import { dodChips, hoChip } from './widgets.mjs';   // META-DOD 1: a run's Ready / Done chips; the live hand-off chip
 import { dwarfName, runWho, fmtTime } from './cells.mjs';   // DWARVES 3.3: who ran a run
@@ -480,37 +480,48 @@ export function liveRow(st = {}, now = Date.now()) {
 }
 /** the state line's class: the pulsing dot while the chat works */
 export const chatStateClass = (st = {}) => (st.busy || st.handing_off ? 'small chat-live' : 'mute small');
-/** The Controller page body. d: GET /api/home; ctx: { project, homeFilter, pickOpen }. controller-window L3: the thread is the conversation view
- *  (chatview.mjs), mounted by the page into #chat-slot after the paint - the page's events go to it as its side rows (index.html chatMount) */
-export function renderHome(d, ctx = {}) {
-  const st = d.status || {}, filter = ctx.homeFilter ?? 'all', needs = d.needs_you, approvals = d.approvals;   // UX review 4: the Inbox's count; approvals by name beside it
+/** chatHead's model / effort picker (R1): the chip opens model + effort, from the next turn; id: its selects' id prefix */
+function chatPicker(st, sl, id, open) {
   const harness = `${HARNESS[st.executor] ?? esc(st.executor ?? 'claude')}${st.model ? ` · ${esc(SHORT(st.model))}` : ''}${st.effort ? `<span class="heff"> · ${esc(st.effort)}</span>` : ''}`;
-  const lim = fin(st.handoff_k) ? st.handoff_k * 1000 : null;
-  const amber = fin(st.ctx) && fin(st.no_new_step_k) && st.ctx >= st.no_new_step_k * 1000;
-  const ctxBar = fin(st.ctx) ? `<span class="hctx${amber ? ' amber' : ''}" title="context of this session vs the hand-off point${amber ? ' - past the no-new-step mark: a hand-off comes soon' : ''}"><span class="hbar"><i style="width:${lim ? Math.min(100, st.ctx / lim * 100) : 0}%"></i></span>${kTok(st.ctx)}${lim ? `<span class="hlim"> / ${kTok(lim)}</span>` : ''}</span>` : '';
-  const state = chatState(st);
-  const sl = shellLine(st.raw_shell);
-  // R1: the picker - the chip opens model + effort (from the next turn; a pick is this chat's, "make default" writes the Settings rows)
   const ch = st.choices, pk = st.pick, df = st.defaults || {};
   const opt = (list, cur, fmt) => list.map(v => `<option value="${esc(v)}"${v === cur ? ' selected' : ''}>${esc(fmt(v))}</option>`).join('');
   const inUse = pk ? `picked for this chat · Settings default: ${esc(SHORT(df.model))} · ${esc(df.effort ?? '')}` : 'the Settings default';
-  const picker = `<details class="hpick"${ctx.pickOpen ? ' open' : ''}><summary class="hchip" title="model and effort of this chat - tap to change"><i></i>${harness}</summary><div class="hpop">
+  return `<details class="hpick"${open ? ' open' : ''}><summary class="hchip" title="model and effort of this chat - tap to change"><i></i>${harness}</summary><div class="hpop">
     <div class="small"><b>In use:</b> ${esc(SHORT(st.model))} · ${esc(st.effort ?? '')} <span class="mute">(${inUse})</span></div>
-    ${ch ? `<div class="hpick-row"><label class="small">model <select id="pick-model">${opt(ch.models || [], st.model, SHORT)}</select></label><label class="small">effort <select id="pick-effort">${opt(ch.efforts || [], st.effort, x => x)}</select></label></div>
+    ${ch ? `<div class="hpick-row"><label class="small">model <select id="${id}-model">${opt(ch.models || [], st.model, SHORT)}</select></label><label class="small">effort <select id="${id}-effort">${opt(ch.efforts || [], st.effort, x => x)}</select></label></div>
     <div class="acts"><button type="button" class="primary" data-act="chat-pick">Use from the next turn</button><button type="button" data-act="chat-default"${pk ? '' : ' disabled title="this is the Settings default already"'}>Make this the default</button></div>`
     : '<div class="small mute">no chat harness is set up: see Settings › Chat harness</div>'}
     <div class="small mute">The conversation goes on under the new model. In the box: /model, /effort - and / for every command.</div>
     <div class="small hshell">${esc(sl.long)} <button type="button" class="ghost" data-act="open-setting" data-setting="chat_raw_shell">open that setting</button></div></div></details>`;
-  // C5 cost line: tokens are counted (per turn), the weekly % is an estimate (~); API-equivalent $ only in the hover (not money on a plan)
-  const c = st.cost, costLine = c ? `<div class="hcost small mute"${fin(c.usd) && c.turns ? ` title="~${c.usd.toFixed(2)} API-equivalent (the CLI's figure; on a subscription it is plan share, not money)"` : ''}>${c.turns
+}
+// C5 cost line: tokens are counted (per turn), the weekly % is an estimate (~); API-equivalent $ only in the hover (not money on a plan)
+function costLine(c) {
+  return c ? `<div class="hcost small mute"${fin(c.usd) && c.turns ? ` title="~${c.usd.toFixed(2)} API-equivalent (the CLI's figure; on a subscription it is plan share, not money)"` : ''}>${c.turns
     ? `chat today ${c.tokens >= 1e6 ? (c.tokens / 1e6).toFixed(2) + 'M' : (c.tokens / 1000).toFixed(1) + 'k'} tokens${fin(c.weekly_pct) ? ` · ~${c.weekly_pct.toFixed(2)} % of the week` : ''} · ${c.turns} turn${c.turns === 1 ? '' : 's'}` : 'chat today: no turns'}</div>` : '';
+}
+/** X2b (X2-PLAN 3, RM-a-104): the chat's head - the model / effort picker (R1: the chip opens model + effort, from the next turn; a pick is
+ *  this chat's, "make default" writes the Settings rows), the context bar, the raw-shell note, today's cost line and the foot line. ONE
+ *  markup: the Controller page draws it under its head row (renderHome), the controller window under the "..." in its head (cwindow.mjs).
+ *  st: the feed's status (GET /api/home status); ctx: { pickOpen, pickId } - pickId the selects' id prefix ('pick' on the page, 'cw-pick'
+ *  in the window: both heads can be in the document at once, an id stays one element's) */
+export function chatHead(st = {}, ctx = {}) {
+  const lim = fin(st.handoff_k) ? st.handoff_k * 1000 : null;
+  const amber = fin(st.ctx) && fin(st.no_new_step_k) && st.ctx >= st.no_new_step_k * 1000;
+  const ctxBar = fin(st.ctx) ? `<span class="hctx${amber ? ' amber' : ''}" title="context of this session vs the hand-off point${amber ? ' - past the no-new-step mark: a hand-off comes soon' : ''}"><span class="hbar"><i style="width:${lim ? Math.min(100, st.ctx / lim * 100) : 0}%"></i></span>${kTok(st.ctx)}${lim ? `<span class="hlim"> / ${kTok(lim)}</span>` : ''}</span>` : '';
+  const sl = shellLine(st.raw_shell);
+  return `<div class="chead">${chatPicker(st, sl, ctx.pickId ?? 'pick', ctx.pickOpen)}${ctxBar}<button type="button" class="hnote" data-act="open-setting" data-setting="chat_raw_shell" title="${esc(sl.long)}">${esc(sl.short)}</button>${costLine(st.cost)}<div class="hfoot small mute">An instruction becomes a DIRECTIVE in your words. Buttons write records directly - no model in between.</div></div>`;
+}
+/** The Controller page body. d: GET /api/home; ctx: { project, homeFilter, pickOpen }. controller-window L3: the thread is the conversation view
+ *  (chatview.mjs), mounted by the page into #chat-slot after the paint - the page's events go to it as its side rows (index.html chatMount) */
+export function renderHome(d, ctx = {}) {
+  const st = d.status || {}, filter = ctx.homeFilter ?? 'all', needs = d.needs_you, approvals = d.approvals;   // UX review 4: the Inbox's count; approvals by name beside it
+  const state = chatState(st);
   const filters = HOME_FILTERS.map(([k, l]) => `<button class="hf" data-act="home-filter" data-filter="${k}" aria-pressed="${k === filter}">${esc(l)}${k === 'needs' ? ` <b id="home-needs">${needs}</b>${approvals ? ` <span class="small">+ ${approvals} to approve</span>` : ''}` : ''}</button>`).join('');
   return `<div class="home">${left(d.side || {})}<section class="home-c">
-    <div class="htop"><div class="hhead"><span class="hn">Norn</span>${picker}${ctxBar}<button type="button" class="hnote" data-act="open-setting" data-setting="chat_raw_shell" title="${esc(sl.long)}">${esc(sl.short)}</button><span class="spacer"></span><span class="${chatStateClass(st)}" id="chat-state" role="status" aria-live="polite">${esc(state)}</span></div>
-    <div class="hfilters" role="toolbar" aria-label="Show">${filters}</div></div>
+    <div class="htop"><div class="hhead"><span class="hn">Norn</span><span class="spacer"></span><span class="${chatStateClass(st)}" id="chat-state" role="status" aria-live="polite">${esc(state)}</span></div>
+    ${chatHead(st, { pickOpen: ctx.pickOpen })}<div class="hfilters" role="toolbar" aria-label="Show">${filters}</div></div>
     <div id="chat-slot" class="hscroll"></div>
     <form class="composer" onsubmit="return false"><textarea id="chat-text" rows="1" maxlength="8000" placeholder="Message, or / for commands" aria-label="Message to the controller"></textarea><div id="slash-menu" class="slashmenu" hidden></div>
       <button type="button" class="ghost" disabled title="attachments come in a later stage">Attach</button><button type="button" class="primary send" data-act="chat-send">Send</button></form>
-    ${costLine}<div class="hfoot small mute">An instruction becomes a DIRECTIVE in your words. Buttons write records directly - no model in between.</div>
   </section>${right(d.side || {}, ctx)}</div>`;
 }

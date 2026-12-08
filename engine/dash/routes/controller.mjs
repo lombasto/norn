@@ -51,7 +51,9 @@ export default cx => {
     if (chats.has(p.name)) return Promise.resolve(chats.get(p.name));
     if (!making.has(p.name)) making.set(p.name, (async () => {
       chatConfig(p);   // a bad Settings value is a 400 before any chat exists
-      const c = await createChat({ project: p, config: () => chatConfig(p), spawnFn: o.chatSpawnFn, env: cliEnv });
+      // M1: /to reaches another project's controller through that project's own chat here (chatOf: made on demand, its own lease)
+      const peers = () => Object.fromEntries(cx.projects.map(q => [q.name, async (text, s) => (await chatOf(q)).send(text, s)]));
+      const c = await createChat({ project: p, config: () => chatConfig(p), spawnFn: o.chatSpawnFn, env: cliEnv, peers });
       chats.set(p.name, c);
       for (const w of waiting.get(p.name) ?? []) w.on(c);
       waiting.delete(p.name);
@@ -221,7 +223,7 @@ export default cx => {
       }),
       'POST /api/chat/send': chatPost(async ({ data, via }, sendT) => {
         if (typeof data.text !== 'string' || !data.text.trim() || data.text.length > 8000) throw fail(400, 'text is required (maximum 8000 characters)');
-        return sendT((await chatOf(projectOf(data))).send(data.text, { via }));
+        return sendT(await (await chatOf(projectOf(data))).send(data.text, { via }));   // M1: a /to answers once delivered (its Norn line then on disk)
       }),
       'POST /api/checkin': free(async ({ data }) => {
         const p = projectOf(data);

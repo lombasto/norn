@@ -6,7 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { homeEvents, renderThread, imagePaths, fileUrl, HOME_FILTERS } from '../engine/dash/home.mjs';
+import { homeEvents, renderThread, imagePaths, fileUrl, HOME_FILTERS, chatHead, renderHome } from '../engine/dash/home.mjs';
 import { TABS, renderTab, loadTab } from '../engine/dash/ui.mjs';
 import { BAR, renderBar } from '../engine/dash/shell.mjs';
 import { record } from '../engine/lib/records.mjs';
@@ -258,4 +258,23 @@ test('C2 the Controller tab at 390 x 844 (phone, both grounds): document scrollW
     const d = await measure(1440, 900, 'dark', false);
     assert.equal(d.w, 1440); assert.ok(d.sw <= d.w, `no sideways scroll at 1440 (a vertical scrollbar may take its width): ${JSON.stringify(d)}`); assert.equal(d.bar, 'static', 'the page bar under the header'); assert.equal(d.cols.length, 3, JSON.stringify(d)); assert.ok(d.cols[0] < d.cols[1] && d.cols[1] < d.cols[2]);
   } finally { await pg.close(); await f.done(); }
+});
+
+// X2b (X2-PLAN 3, RM-a-104): the chat's head - picker, context bar, raw-shell note, cost line, foot line - is ONE function, chatHead; the
+// Controller page draws it (renderHome) and the controller window draws it under its "..." (cwindow.mjs): no second copy of the markup
+test('X2b one picker markup: the page\'s and the window\'s are the same function', () => {
+  const st = { ...HOME.status, choices: { models: ['claude-opus-5-5', 'claude-sonnet-5-5'], efforts: ['low', 'medium'] }, raw_shell: 'ask', cost: { turns: 2, tokens: 4000, usd: 0.01, weekly_pct: null } };
+  for (const pickOpen of [false, true]) {
+    const page = renderHome({ ...HOME, status: st }, { project: 'kestrel', pickOpen }), head = chatHead(st, { pickOpen });
+    assert.ok(page.includes(head), `the page draws chatHead's markup as it is (pickOpen ${pickOpen})`);
+    assert.equal(page.split('<details class="hpick"').length, 2, 'one picker on the page');
+  }
+  assert.equal(chatHead(st, { pickId: 'cw-pick' }), chatHead(st).split('id="pick-').join('id="cw-pick-'), 'the window\'s is the same markup with its own select ids');
+  const head = chatHead(st);
+  for (const [what, re] of [['the picker', /<details class="hpick"[\s\S]*<select id="pick-model"[\s\S]*data-act="chat-pick"/], ['the context bar', /class="hctx"/], ['the raw-shell note', /class="hnote" data-act="open-setting" data-setting="chat_raw_shell"/],
+    ['the cost line', /class="hcost[^"]*"[^>]*>chat today 4\.0k tokens · 2 turns/], ['the foot line', /class="hfoot[^"]*">An instruction becomes a DIRECTIVE/]]) assert.match(head, re, what);
+  const src = f => fs.readFileSync(path.join(import.meta.dirname, '..', 'engine', 'dash', f), 'utf8');
+  assert.equal(src('home.mjs').split('<details class="hpick"').length, 2, 'home.mjs writes the picker once (in chatHead)'); assert.match(src('home.mjs'), /export function chatHead\(st = \{\}, ctx = \{\}\)/);
+  assert.match(src('cwindow.mjs'), /import \{[^}]*\bchatHead\b[^}]*\} from '\.\/home\.mjs'/, 'the window imports it');
+  for (const bit of ['<details', 'class="hctx', 'class="hcost', 'class="hfoot', 'class="hnote', '<select']) assert.ok(!src('cwindow.mjs').includes(bit), `no ${bit} markup of the window's own`);
 });

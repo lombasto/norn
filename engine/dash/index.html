@@ -448,7 +448,7 @@ const homeScroller = () => (S.tab === 'controller' && matchMedia('(max-width:700
 function homeKeep() {
   const sc = $('#thread') ? homeScroller() : null;
   if ($('#thread')) S.homeOpen = new Set([...document.querySelectorAll('#thread details.ck[open]')].map(x => x.closest('li')?.dataset.key).filter(Boolean));   // expanded check-ins stay expanded
-  const pm = $('#pick-model'), pe = $('#pick-effort'), hp = $('details.hpick');
+  const pm = $('#pick-model'), pe = $('#pick-effort'), hp = $('#main details.hpick');   // X2b: the page's picker (the window keeps its own)
   if (hp) S.pickOpen = hp.open;   // the DOM, not the 'toggle' event (a queued task a repaint can beat): an open just set stays open
   return { pick: pm && pe && S.pickOpen ? [pm.value, pe.value] : null, bottom: !sc || sc.scrollHeight - sc.scrollTop - sc.clientHeight < 60, top: sc?.scrollTop ?? 0 };
 }
@@ -474,9 +474,10 @@ const chatView = createChatView({ get, ctx: () => ({ prose: proseKeys(C), saniti
 // every page). The chat box is the one shown: the page's #chat-text on the Controller page, else the window's
 // I1: its inbox panel draws the Inbox page's own cards (pages/inbox.mjs inboxPanel) from GET /api/inbox, and Now / Orders from GET /api/home's
 // side columns; after each paint the answer marks and the prose chips, as on the page. X2a: off the Controller page it reads its own feed
-// (GET /api/home) and hands it to the same chatView (side / status / filter); its "/" menu is the page's slashMenu
+// (GET /api/home) and hands it to the same chatView (side / status / filter); its "/" menu is the page's slashMenu. X2b: its "..." head is
+// the page's chatHead (cwindow.mjs), its picker's buttons go through pickNow / pickDirty below
 const cwin = createWindow({ chat: chatView.root, last: () => chatView.last, top: () => ($('header')?.offsetHeight || 0) + ($('#tabs')?.offsetHeight || 0),
-  view: chatView, home: p => get(`/api/home?project=${encodeURIComponent(p)}`), menu: slashMenu, fail: e => err('The controller window could not read its feed: ' + e.message),
+  view: chatView, home: p => get(`/api/home?project=${encodeURIComponent(p)}`), menu: slashMenu, fail: e => err('The controller window could not read its feed: ' + e.message), headDrawn: () => pickDirty(),
   stop: () => post('/api/chat/interrupt', { project: chatView.project }).then(() => err('')).catch(e => err('Not stopped: ' + e.message)),
   inbox: async v => { const q = `project=${encodeURIComponent(S.project)}`, d = v === 'now' || v === 'orders' ? (await get(`/api/home?${q}`)).side ?? {} : await get(`/api/inbox?${q}`);
     return inboxPanel(v, d, { project: S.project, now: Date.now(), sanitize, prose: proseKeys(C), look: look(), art: assetImg }); },
@@ -502,16 +503,19 @@ function slashShow() {
   const html = document.activeElement === t ? slashMenu(t.value, S.last?.status) : '';
   m.innerHTML = html; m.hidden = !html;
 }
+// X2b: the picker shown - the page's (#pick-*) on the Controller page, else the window's (its "..." head, #cw-pick-*), judged against the
+// window's own feed's status (the page shown has no chat status of its own)
+const pickOf = k => $(S.tab === 'controller' ? `#pick-${k}` : `#cw-pick-${k}`), pickSt = () => (S.tab === 'controller' ? S.last?.status : cwin.fed);
 function pickDirty() {
-  const b = $('[data-act="chat-default"]'), st = S.last?.status; if (!b || !st) return;
-  b.disabled = !st.pick && $('#pick-model')?.value === st.defaults?.model && $('#pick-effort')?.value === st.defaults?.effort;
+  const b = pickOf('model')?.closest('.chead')?.querySelector('[data-act="chat-default"]'), st = pickSt(); if (!b || !st) return;
+  b.disabled = !st.pick && pickOf('model').value === st.defaults?.model && pickOf('effort').value === st.defaults?.effort;
 }
-const pickNow = () => post('/api/chat/pick', { project: S.project, model: $('#pick-model').value, effort: $('#pick-effort').value });
+const pickNow = () => post('/api/chat/pick', { project: S.project, model: pickOf('model').value, effort: pickOf('effort').value });
 document.addEventListener('input', e => { if (e.target.id === 'chat-text') slashShow(); });
-document.addEventListener('change', e => { if (e.target.id === 'pick-model' || e.target.id === 'pick-effort') pickDirty(); if (e.target.matches?.('select[data-br=lane]')) { S.br.lane = e.target.value; lanesRepaint(); } });
+document.addEventListener('change', e => { if (/^(cw-)?pick-(model|effort)$/.test(e.target.id)) pickDirty(); if (e.target.matches?.('select[data-br=lane]')) { S.br.lane = e.target.value; lanesRepaint(); } });
 document.addEventListener('focusin', e => { if (e.target.id === 'chat-text') slashShow(); });
 document.addEventListener('focusout', e => { if (e.target.id === 'chat-text') setTimeout(() => { if (!document.activeElement?.closest?.('#slash-menu')) { const m = $('#slash-menu'); if (m) m.hidden = true; } }, 150); });
-document.addEventListener('toggle', e => { if (e.target.classList?.contains('hpick')) S.pickOpen = e.target.open; if (e.target.open && e.target.matches?.('#thread details.ck[data-ck]')) ckLoad(e.target.dataset.ck); }, true);
+document.addEventListener('toggle', e => { if (e.target.classList?.contains('hpick') && e.target.closest('#main')) S.pickOpen = e.target.open; if (e.target.open && e.target.matches?.('#thread details.ck[data-ck]')) ckLoad(e.target.dataset.ck); }, true);
 // home-speed S1: a check-in row's ledger text comes on its first open (GET /api/home part=checkin), kept per project so a repaint draws it
 // at once; a failed load says why and is asked again on the next open
 async function ckLoad(ts) {
@@ -920,8 +924,8 @@ document.addEventListener('click', e => {
   if (d.act === 'home-filter') { S.homeFilter = d.filter; history.replaceState(null, '', `?project=${encodeURIComponent(S.project)}&tab=controller${S.homeFilter === 'all' ? '' : '&filter=' + S.homeFilter}`);
     if (S.tab === 'controller' && S.last && S.lastTab === 'controller') paintMain(S.last); else render(); return; }
   if (d.act === 'slash') { const t = chatBox(); t.value = d.slash + ' '; draftNote(t); t.focus(); for (const m of document.querySelectorAll('.slashmenu')) m.hidden = true; return; }
-  if (d.act === 'chat-pick') { act(pickNow); return; }
-  if (d.act === 'chat-default') { act(async () => { await pickNow(); await post('/api/chat/default', { project: S.project }); }); return; }
+  if (d.act === 'chat-pick') { act(async () => { await pickNow(); cwin.feedPoke(); }); return; }   // X2b: the window's chip shows the new model (its own feed)
+  if (d.act === 'chat-default') { act(async () => { await pickNow(); await post('/api/chat/default', { project: S.project }); cwin.feedPoke(); }); return; }
   if (d.act === 'open-setting') { settingsOpen(d.setting); return; }
   if (d.act === 'settings-close') { settingsClose(); return; }
   if (d.act === 'look') { setLook(look() === 'norn' ? 'classic' : 'norn'); return; }   // Settings' Look / Theme (this browser)

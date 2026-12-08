@@ -259,3 +259,29 @@ test('R2 a stalled page: go() and until() fail naming the step, the pending fetc
     await assert.rejects(pg.until('document.body.dataset.ready', 500), /until\(document\.body\.dataset\.ready\) still falsy after 500 ms[\s\S]*"step":"fetch"/);
   } finally { await pg?.close(); srv.closeAllConnections(); await new Promise(r => srv.close(r)); }
 });
+
+// X2b (X2-PLAN 3, RM-a-104): every control of the Controller page's head is reachable in the window - its "..." opens the page's own
+// chatHead; the picker applies a model from Lanes; at 390 px the sheet's head wraps (no sideways scroll)
+test('X2b the browser: on Lanes the window\'s "..." opens the picker, the context and the cost; Use from the next turn applies a model; at 390 px no sideways scroll', { skip: skipWhy, timeout: 180000 }, async () => {
+  const f = await fixture(); let pg;
+  try {
+    pg = await openPage([1440, 900]);
+    await pg.go(`${f.url}/?project=kestrel&tab=lanes`);
+    await pg.ev(`localStorage.setItem('meta-cw', JSON.stringify({ mode: 'floating', open: 'floating' })), true`);
+    await pg.go(`${f.url}/?project=kestrel&tab=lanes`);
+    assert.ok(await pg.until(`document.body.dataset.ready === 'lanes' && document.getElementById('cwin')?.dataset.mode === 'floating'`, 90000), 'Lanes painted with the window open');
+    await pg.ev(`document.querySelector('#cwin [data-cwp="more"]').click(), true`);
+    assert.ok(await pg.until(`!!document.querySelector('#cwin .cw-chead:not([hidden]) #cw-pick-model')`, 20000), 'the "..." shows the picker with the window\'s ids');
+    assert.match(await pg.ev(`document.querySelector('#cwin .cw-chead').textContent`), /DIRECTIVE in your words/, 'the foot line');
+    await pg.ev(`document.querySelector('#cwin details.hpick').open = true`);
+    await pg.ev(`(() => { const s = document.querySelector('#cw-pick-model'); s.value = 'claude-sonnet-5-5'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+    await pg.ev(`document.querySelector('#cwin [data-act=chat-pick]').click()`);
+    assert.match(await pg.until(`(t => t.includes('sonnet') && t)(document.querySelector('#cwin .hpick summary').textContent)`, 20000), /sonnet/, 'the window\'s chip shows the picked model');
+    assert.equal(await pg.ev(`document.querySelector('#cwin details.hpick').open`), true, 'the picker stays open across the redraw');
+    assert.equal(await pg.ev(`document.querySelector('#cwin [data-act=chat-default]').disabled`), false, 'a pick can become the default');
+    await pg.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+    assert.ok(await pg.until(`document.getElementById('cwin').dataset.mode === 'sheet'`, 10000), 'the sheet at 390 px');
+    assert.ok(await pg.until(`!document.querySelector('#cwin .cw-chead').hidden && document.documentElement.scrollWidth <= innerWidth + 1 && document.querySelector('#cwin .chead').scrollWidth <= document.querySelector('#cwin .chead').clientWidth + 1`, 10000),
+      `under the Chat tab, no sideways scroll: ${await pg.ev(`JSON.stringify({ doc: document.documentElement.scrollWidth, vw: innerWidth, head: document.querySelector('#cwin .chead')?.scrollWidth })`)}`);
+  } finally { await pg?.close(); await f.done(); }
+});
