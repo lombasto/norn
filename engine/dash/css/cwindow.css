@@ -25,10 +25,4 @@ body{margin-right:var(--cw-dock,0px)}
 .cw-body{display:flex;flex-direction:column;flex:1;min-height:0}
 .cw-body .chatview{flex:1;min-height:0;overflow-y:auto}
 .cw-box{flex:none}
-/* a phone (W2 makes its own form): the bar sits above the bottom tabs, open = the page area; no floating or docking offered */
-@media (max-width:700px){
- .cw[data-mode=minimized]{left:8px;right:8px;bottom:66px;width:auto}
- .cw[data-mode=maximized]{bottom:58px}
- .cw-tools [data-cw=floating],.cw-tools [data-cw=docked]{display:none}
- .cw-head .cw-state{display:none}
-}
+/* a phone (700 px or less, cwindow.mjs PHONE) shows no window: W2 makes its own form */

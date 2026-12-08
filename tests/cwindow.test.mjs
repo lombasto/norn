@@ -123,3 +123,17 @@ test('W1 the window follows the header\'s project; its sheet uses Norn\'s colour
   const html = fs.readFileSync(path.join(DASH, 'index.html'), 'utf8');
   assert.match(html, /<link rel="stylesheet" href="\/css\/cwindow\.css">[^]*<link rel="stylesheet" href="\/norn\/norn\.css">/, 'linked before the Norn look');
 });
+
+test('W1 a phone shows no window (W2 is its form); a page paint reads no layout and writes the root only on a change (CI RUN-b-2416: held paint 151 ms)', () => {
+  const h = mk({ w: 390, h: 844 }); h.cw.page('lanes');
+  for (const m of ['minimized', 'floating', 'docked', 'maximized']) { h.cw.set(m); assert.equal(h.cw.el.hidden, true, `390 px, ${m}: no window over the page`); assert.equal(h.dock(), '0px'); }
+  h.win.resize(1440); assert.equal(h.cw.el.hidden, false, 'a desktop width shows it again'); assert.equal(h.cw.el.dataset.mode, 'maximized');
+  h.win.resize(390); assert.equal(h.cw.el.hidden, true);
+  let tops = 0, writes = 0; const doc = fakeDoc(), win = fakeWin(), chat = doc.createElement('div'), set = doc.documentElement.style.setProperty;
+  doc.documentElement.style.setProperty = (k, v) => { writes++; set(k, v); };
+  const cw = createWindow({ doc, win, store: memStore(), chat, every: () => 0, clear: () => {}, top: () => { tops++; return 100; } });
+  cw.project('norn'); cw.set('floating'); const w0 = writes;
+  for (const tab of ['lanes', 'inbox', 'lanes', 'runs']) { cw.page(tab); cw.project('norn'); }
+  assert.equal(tops, 0, 'top() (a layout read) only for a maximized window'); assert.equal(writes, w0, 'no root write while nothing changed: a root custom property restyles the page');
+  cw.set('maximized'); assert.equal(tops, 1); assert.equal(doc.documentElement.style.getPropertyValue('--cw-top'), '100px');
+});

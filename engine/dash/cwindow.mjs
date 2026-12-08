@@ -5,17 +5,19 @@
 // gets narrower by it and nothing is covered; under 1,100 px it floats) and maximized (the page area). On the Controller page the page
 // is the conversation, so the window stands aside (the page's chatMount takes the root) until another page. Esc stops a running turn
 // when the box has the focus, else minimizes. The mode and place are kept per device (localStorage, each use in try/catch: without
-// it the window works and keeps nothing). The phone form is W2: here a phone gets the bar, and the page area when open.
+// it the window works and keeps nothing). A phone (700 px or less) shows no window: its form is W2's, and the Controller page is one tap
+// away. The window runs inside every page paint (the index's paintMain), so it never reads layout there and writes the root only on a
+// change: a held paint (dash-speed S11e) stays at once.
 export const DOCK_W = 460, DOCK_MIN = 1100, FLOAT_W = 452, FLOAT_H = 640, PHONE = 700, KEY = 'meta-cw';
 const MODES = ['minimized', 'floating', 'docked', 'maximized'], MARGIN = 8, MIN_W = 320, MIN_H = 240;
 const LABEL = { minimized: ['Min', 'Minimize to the bar'], floating: ['Float', 'Float over the page'], docked: ['Dock', 'Dock on the right (the page gets narrower)'], maximized: ['Max', 'Take the page area'] };
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const num = v => (Number.isFinite(v) ? v : null);
 
-/** the mode the window shows at a viewport (a docked choice under 1,100 px floats; an open window on a phone takes the page area), the
+/** the mode the window shows at a viewport (a docked choice under 1,100 px floats), the
  *  page's right inset (the dock), and the floating box kept on the screen. s: { mode, w, h, x, y } (x / y null = the bottom right) */
 export function layout(s, vw, vh) {
-  const mode = vw <= PHONE && s.mode !== 'minimized' ? 'maximized' : s.mode === 'docked' && vw < DOCK_MIN ? 'floating' : s.mode;
+  const mode = s.mode === 'docked' && vw < DOCK_MIN ? 'floating' : s.mode;
   const w = Math.max(Math.min(MIN_W, vw), Math.min(s.w, vw - 2 * MARGIN)), h = Math.max(Math.min(MIN_H, vh), Math.min(s.h, vh - 2 * MARGIN));
   return { mode, dock: mode === 'docked' ? DOCK_W : 0, box: { x: clamp(s.x ?? vw - w - MARGIN * 2, 0, vw - w), y: clamp(s.y ?? vh - h - MARGIN * 2, 0, vh - h), w, h } };
 }
@@ -36,7 +38,7 @@ function load(store) {
  *  -> { el, bar, box, mode, set, page, project, status, count, paint, move, size, place } */
 export function createWindow({ doc = globalThis.document, win = globalThis.window, store = globalThis.localStorage, chat, last = () => '', stop = () => {}, now = () => Date.now(), every = (fn, ms) => globalThis.setInterval(fn, ms), clear = h => globalThis.clearInterval(h), top = () => 0 } = {}) {
   const s = { mode: 'minimized', open: 'floating', x: null, y: null, w: FLOAT_W, h: FLOAT_H, ...load(store) };
-  let aside = true, proj = '', st = {}, n = 0, ticker = null, keep = { top: 0, end: true }, drag = null, resizing = false;   // aside: the Controller page shows the conversation (or no page painted yet)
+  let aside = true, proj = '', st = {}, n = 0, ticker = null, keep = { top: 0, end: true }, drag = null, resizing = false, rootDock = null, rootTop = null;   // aside: the Controller page shows the conversation (or no page painted yet)
   const mk = (tag, cls, text) => { const x = doc.createElement(tag); if (cls) x.className = cls; if (text) x.textContent = text; return x; };
   const el = mk('div', 'cw'); el.id = 'cwin'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', 'Controller'); el.hidden = true;
   const bar = mk('div', 'cw-bar'); bar.setAttribute('role', 'button'); bar.setAttribute('tabindex', '0'); bar.title = 'Open the controller';
@@ -64,11 +66,14 @@ export function createWindow({ doc = globalThis.document, win = globalThis.windo
     bState.classList.toggle('busy', !!st.busy); hState.classList.toggle('busy', !!st.busy);
   }
   function place() {
-    const L = shown(), f = L.mode === 'floating', b = L.box, root = doc.documentElement.style, off = aside || !proj;   // no project (none yet, or all projects): no chat to show
+    const L = shown(), f = L.mode === 'floating', b = L.box, root = doc.documentElement, off = aside || !proj || win.innerWidth <= PHONE;   // no project (none yet, or all projects): no chat to show; a phone: W2's form
     el.hidden = off; el.dataset.mode = L.mode;
     bar.hidden = L.mode !== 'minimized'; head.hidden = body.hidden = form.hidden = L.mode === 'minimized';
     Object.assign(el.style, { left: f ? b.x + 'px' : '', top: f ? b.y + 'px' : '', width: f ? b.w + 'px' : '', height: f ? b.h + 'px' : '' });
-    root.setProperty('--cw-dock', (off ? 0 : L.dock) + 'px'); doc.documentElement.classList.toggle('cw-docked', !off && !!L.dock); root.setProperty('--cw-top', top() + 'px');
+    // a root custom property restyles the whole page, and top() reads layout: each only when it changes / when it is used (maximized)
+    const dock = off ? 0 : L.dock, t = !off && L.mode === 'maximized' ? top() : rootTop ?? 0;
+    if (dock !== rootDock) { rootDock = dock; root.style.setProperty('--cw-dock', dock + 'px'); root.classList.toggle('cw-docked', !!dock); }
+    if (t !== rootTop) { rootTop = t; root.style.setProperty('--cw-top', t + 'px'); }
     for (const [m, x] of btns) x.setAttribute('aria-pressed', String(m === L.mode));
     if (st.busy && !off && ticker === null) ticker = every(paint, 1000); else if ((!st.busy || off) && ticker !== null) { clear(ticker); ticker = null; }
     paint();
@@ -98,7 +103,7 @@ export function createWindow({ doc = globalThis.document, win = globalThis.windo
     page(tab) {
       if (tab === 'controller') { if (!aside && body.contains(chat) && shown().mode !== 'minimized') keep = { top: chat.scrollTop, end: atEnd() }; aside = true; place(); return; }
       const moved = !body.contains(chat); if (moved) body.appendChild(chat);
-      aside = false; place(); if (moved) back();
+      aside = false; place(); if (moved && !el.hidden && !body.hidden) back();   // hidden or minimized it has no scroll to put back (set() does it on open), and a read here is a forced layout
     },
     project(p) { proj = p ?? ''; place(); },
     /** the chat's state (chatview's state callback): { busy, doing, since } */
