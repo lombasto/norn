@@ -83,6 +83,16 @@ test('drop removes a call that only reads the hand-off', () => {
   close(keep.usd - drop.usd, (10 * 4 + 26000 * 0.2) / 1e6);
 });
 
+test('drop removes the hand-off tail a shell heredoc writes (the trace keeps 400 characters: the norn done after it is cut off)', () => {
+  const dir = mkTmp('savings-tail-'), cmd = `cat > ../../notes/x-S1-handoff.md <<'EOF'\n# hand-off\n${'state '.repeat(80)}\nEOF\nnorn done --outcome handoff --handoff-file ../../notes/x-S1-handoff.md`;
+  const t1 = transcript(path.join(dir, 't', 'a.jsonl'), [[10, 0, 20000, 10, 1000], [20, 20000, 5000, 10, 1000, [['Bash', cmd, 'ok']]], [30, 26010, 0, 10, 50]]);
+  const t2 = transcript(path.join(dir, 't', 'b.jsonl'), [[110, 0, 15000, 10, 500]]);
+  const runs = [run('RUN-1', { from: 0, to: 50, outcome: 'handoff', transcript: t1 }), run('RUN-2', { from: 100, to: 150, resume_of: 'RUN-1', transcript: t2 })];
+  const unit = runs.map(r => ({ run: r, m: callsOfRun(r, { projectsDir: path.join(dir, 'none') }) }));
+  assert.equal(replay(unit, { A: A_CENTRAL, W, drop: true }).dropped, 2, 'the call that writes the hand-off and the one after it');
+  assert.equal(replay([unit[0]], { A: A_CENTRAL, W, drop: true }).dropped, 0, 'the last session\'s hand-off tail stays: nothing follows it');
+});
+
 test('a run with no transcript counts in unmeasured', () => {
   const dir = mkTmp('savings-unm-'), runs = chain(dir);
   const p = savingsOf([{ project: 'p', items: [...runs, run('RUN-4', { from: 300, to: 350, lane: 'other' })] }], { now: NOW, projectsDir: path.join(dir, 'none') }).projects[0];

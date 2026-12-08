@@ -68,7 +68,10 @@ export function callsOfRun(r, o = {}) {
 }
 
 // ---------- the calls a plain session would not make ----------
-const isHandoffWrite = t => (/^(Write|Edit)$/.test(t.name) && /handoff/i.test(t.path)) || (/^(Bash|PowerShell)$/.test(t.name) && /norn(\.mjs)?\s+done\s+--outcome\s+handoff/.test(t.cmd));
+// a shell write into a hand-off file counts too: the trace keeps a command's first 400 characters (standing.mjs useArg), so the `norn done
+// --outcome handoff` after a heredoc that writes the hand-off is often cut off (norn 11-16..11-21: 55 dropped calls fewer without it)
+const SHELL_HANDOFF = /norn(\.mjs)?\s+done\s+--outcome\s+handoff|(>|\b(tee|set-content|out-file)\s)\s*["']?[^\s|;&"']*hand-?off/i;
+const isHandoffWrite = t => (/^(Write|Edit)$/.test(t.name) && /handoff/i.test(t.path)) || (/^(Bash|PowerShell)$/.test(t.name) && SHELL_HANDOFF.test(t.cmd));
 /** a Read of session r: 'brief' | 'handoff' | 'notes' | 'rules' | 'reread' (a file an earlier session of the unit read) | null */
 function readClass(t, r, seenBefore) {
   if (t.name !== 'Read' || !t.path) return null;
