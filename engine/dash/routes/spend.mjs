@@ -8,7 +8,7 @@ import path from 'node:path';
 import { Worker } from 'node:worker_threads';
 import { billingOf, spendBreakdown } from '../../lib/billing.mjs';
 import { snap, key as snapKey, readdirA } from '../../lib/fsnap.mjs';
-import { primeUsage, accountUsage, weekStart, sessionUsageA, usageOfRun } from '../../lib/cost.mjs';
+import { primeUsage, accountUsage, weekStart, sessionUsageA, usageOfRun, pricedFrom, beforePriceWindow } from '../../lib/cost.mjs';
 import { weekReset } from '../../lib/status.mjs';
 import { liveOf } from '../../lib/liveusage.mjs';
 import { classCost } from '../../lib/classcost.mjs';
@@ -148,7 +148,11 @@ export default cx => {
     const { now: _n, rows, week, classes, ...rest } = r, out = week.outside;
     // usage-context S1c: the outside figure split as norn usage splits it (the week's sessions outside runs, same cache and window): three numbers
     if (rest.account && out) rest.account.outside.split = { hand: out.hand.usd, chat: out.chat.usd, elsewhere: out.elsewhere.usd };
-    return { ...rest, now: new Date(now).toISOString(), rows: costRows(rows), week: weekOf(week), classes: classesOf(classes), advice };
+    // usage-context S1d: the cache keeps 10 days, so where the page's widest window (the headline's or the rolling one) starts before the cache's span,
+    // its window line names where the prices start and the Claude runs before it (unpriced): the refresh's hand-over, no file read
+    const from = acct.data ? pricedFrom(acct.data) : null, lo = Math.min(Date.parse(rest.since), Date.parse(rest.secondary.rolling.since));
+    const priced = from !== null && lo < from ? { from: new Date(from).toISOString(), before: runsOf(fold).filter(x => Date.parse(x.created) >= lo && beforePriceWindow(x, from)).length } : null;
+    return { ...rest, priced, now: new Date(now).toISOString(), rows: costRows(rows), week: weekOf(week), classes: classesOf(classes), advice };
   }
   // the deliverables rows the merged counts came from (null: not read yet): a change, or a tick, is summed again behind the kept answer.
   // spend-fix S1 (CI 48083115899): the fold and the account entries decide a wait - since usage-context S1b every ended Claude run is priced

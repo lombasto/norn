@@ -199,3 +199,24 @@ test('Spend: the outside line shows hand sessions, Norn chat and elsewhere, summ
     assert.match(html, /outside runs \(interactive\).*hand sessions \$2\.00 · Norn chat \$4\.00 · elsewhere \$6\.00/s);
   } finally { await f.done(); }
 });
+
+// usage-context S1d (DEC-b-525): the account cache keeps 10 days, so a Claude run that started before it is unpriced; where the page's window
+// reaches past it (a 30-day rolling window) its window line names where the prices start and the runs left out; inside it, nothing
+test('Spend: a window that reaches past the account cache names the price window\'s start and the runs before it', async () => {
+  const f = await fixture();
+  try {
+    const S = f.pa.state, ts = d => new Date(Date.now() - d * 86400000).toISOString(), data = { kind: 'worker', executor: 'claude', model: 'claude-opus-5-5', lane: 'seabed', session_id: 'old-s' };
+    fs.appendFileSync(path.join(S, 'runs.jsonl'), [{ seq: 9001, ts: ts(15), id: 'RUN-90', ev: 'start', data }, { seq: 9002, ts: ts(14.9), id: 'RUN-90', ev: 'end', data: { exit: 0, outcome: 'done' } }]
+      .map(e => JSON.stringify({ v: 1, kind: 'run', by: 'launcher', run: null, ...e })).join('\n') + '\n');
+    onSession(f, 'RUN-1', SID, crOnly(1e6));
+    assert.ok((await f.app.accountRefresh()).ok);
+    const wide = (await f.get('/api/usage?project=kestrel&days=30')).data, p = wide.parts[0];
+    assert.equal(p.priced?.before, 1, 'RUN-90 (15 d ago) started before the cache\'s 10 days');
+    assert.ok(Math.abs(Date.parse(p.priced.from) - (Date.parse(p.account.at) - 10 * 86400000)) < 1000, p.priced.from);
+    const html = renderTab('spend', { ...wide, sub: 'tokens' }, { project: 'kestrel' });
+    assert.match(html, /id="spend-summary">.*priced from [^<]*; 1 run before it unpriced/s);
+    const near = (await f.get('/api/usage?project=kestrel&days=7')).data;
+    assert.equal(near.parts[0].priced, null, 'a window inside the cache: no note');
+    assert.doesNotMatch(renderTab('spend', { ...near, sub: 'tokens' }, { project: 'kestrel' }), /priced from/);
+  } finally { await f.done(); }
+});

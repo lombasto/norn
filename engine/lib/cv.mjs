@@ -4,7 +4,7 @@
 // the deliverables (merged via git) and cost.mjs (usageOfRun + costRollup's calibration); no new records, no second accounting
 // path - the window's runs and plan % must equal costRollup's for the same window (`check`).
 import path from 'node:path';
-import { usageOfRun, costRollup, homeSessions } from './cost.mjs';
+import { usageOfRun, costRollup, homeSessions, pricedFrom, PRE_WINDOW } from './cost.mjs';
 import { runKey } from './models.mjs';
 import { loadState } from './records.mjs';
 import { loadDeliverables, deliverablesView, deliverableConfig } from './deliverables.mjs';
@@ -58,7 +58,8 @@ function usdOf(r, u, executors) {
  * o: { now, days, by (key | executor | model | agent | lane), usdPerPct, projectsDir, codexDir, cache, memo }. plan % = a Claude run's
  * list-price $ (its tokens x its model's price per type, cost.mjs) / the budget's usd_per_pct (usage-priced S1).
  * -> { days, since, by, rows: [{ key, runs, ended, out %, wall_min, wall_budget, cacheR_per_done, merged72, reverted, usd_per_run,
- *    usd_runs, plan_pct, plan_pct_per_run }], totals: { runs, plan_pct }, rollup: { runs, plan_pct }, check: { runs, plan_pct } }
+ *    usd_runs, before, plan_pct, plan_pct_per_run }], totals: { runs, plan_pct }, rollup: { runs, plan_pct }, check: { runs, plan_pct },
+ *    priced_from (ISO: the account cache's span starts there, null none), before (the window's Claude runs that started before it: unpriced) }
  */
 export function cvWindow(parts, o = {}) {
   const now = o.now ?? Date.now(), days = o.days ?? 7, by = o.by ?? 'key', since = now - days * DAY;
@@ -66,9 +67,11 @@ export function cvWindow(parts, o = {}) {
   const memo = o.memo || new Map(), cache = o.cache || new Map(), groups = new Map();
   const rollup = { runs: 0, plan_pct: null };
   const tot = { runs: 0, plan_pct: null };
+  let from = null, before = 0;   // usage-context S1d: the cache keeps 10 days, so a 30 d window prices only its last 10 and says so
   for (const p of parts) {
     const runs = (p.items || []).filter(i => i.kind === 'run');
     const ro = { now, days, usdPerPct: o.usdPerPct ?? null, projectsDir: o.projectsDir, codexDir: o.codexDir, cache, memo, project: p.project, sessions: p.state ? homeSessions(p.state) : null };
+    from = Math.max(from ?? -Infinity, pricedFrom(ro.sessions) ?? -Infinity);
     const R = costRollup(runs, ro), perPct = o.usdPerPct || null;
     rollup.runs += R.rows.reduce((a, x) => a + x.runs, 0);
     if (R.totals.claude.pct !== null) rollup.plan_pct = (rollup.plan_pct ?? 0) + R.totals.claude.pct;
@@ -89,9 +92,10 @@ export function cvWindow(parts, o = {}) {
       const key = keyOf(r, by), k = JSON.stringify(key);
       let g = groups.get(k);
       if (!g) groups.set(k, g = { key, runs: 0, ended: 0, n: Object.fromEntries(OUTS.map(x => [x, 0])), walls: [], ratios: [], doneCr: 0, doneN: 0,
-        m72: 0, mOf: 0, reverted: 0, usd: 0, usdN: 0, plan: null, planN: 0 });
+        m72: 0, mOf: 0, reverted: 0, usd: 0, usdN: 0, before: 0, plan: null, planN: 0 });
       g.runs++; tot.runs++;
       const u = usageOfRun(r, ro);
+      if (u.why === PRE_WINDOW) { g.before++; before++; }
       const usd = usdOf(r, u, p.executors);
       if (usd !== null) { g.usd += usd; g.usdN++; }
       if (u.family === 'claude' && u.tokens && perPct) {
@@ -117,11 +121,12 @@ export function cvWindow(parts, o = {}) {
     return { key: g.key, runs: g.runs, ended: g.ended, out: Object.fromEntries(OUTS.map(x => [x, g.ended ? pct(g.n[x], g.ended) : null])),
       wall_min: wq, wall_budget: rq ? { ...rq, n: g.ratios.length } : null, cacheR_per_done: g.doneN ? g.doneCr / g.doneN : null,
       merged72: { n: g.m72, of: g.mOf, pct: pct(g.m72, g.mOf) }, reverted: g.reverted,
-      usd_per_run: g.usdN ? g.usd / g.usdN : null, usd_runs: g.usdN, plan_pct: g.plan, plan_pct_per_run: g.planN ? g.plan / g.planN : null };
+      usd_per_run: g.usdN ? g.usd / g.usdN : null, usd_runs: g.usdN, before: g.before, plan_pct: g.plan, plan_pct_per_run: g.planN ? g.plan / g.planN : null };
   }).sort((a, b) => b.runs - a.runs || keyText(a.key).localeCompare(keyText(b.key)));
   const close = (a, b) => (a === null || b === null ? a === b : Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(b)));
   return { days, since: new Date(since).toISOString(), by, rows, totals: tot, rollup,
-    check: { runs: tot.runs === rollup.runs, plan_pct: close(tot.plan_pct, rollup.plan_pct) } };
+    check: { runs: tot.runs === rollup.runs, plan_pct: close(tot.plan_pct, rollup.plan_pct) },
+    priced_from: Number.isFinite(from) ? new Date(from).toISOString() : null, before };
 }
 
 /** Both windows (7 d / 30 d), or the one o.days asks for. Ended runs are memoized once for both. */
@@ -156,17 +161,20 @@ export function dlvFacts(dlvItems, rows, { main = 'main', git }) {
 // ---------- text: `norn cv`, views/CV.md, the check-in pack ----------
 const f0 = x => (x === null || x === undefined ? '-' : String(Math.round(x)));
 const f2 = x => (x === null || x === undefined ? '-' : x.toFixed(2));
+// a row's $ / run is over its priced runs; its runs before the price window are named, so a row of only those is not read as unmeasured
+const usdCell = (r, $ = '$') => { const n = r.before ? `${r.before} pre-window` : ''; return r.usd_per_run === null ? n || '-' : $ + f2(r.usd_per_run) + (n && ` (${n})`); };
 const kTok = x => (x === null ? '-' : x >= 1e6 ? (x / 1e6).toFixed(1) + 'M' : Math.round(x / 1e3) + 'k');
 const COLS = 'runs | DONE % | STOP % | HO % | limit % | crash % | killed % | wall min med / p90 | wall/budget med / p90 | cacheR / DONE | merged 72 h | reverted | $ / run | plan % / run';
 function line(r) {
   const o = r.out, w = r.wall_min, b = r.wall_budget;
   return `| ${keyText(r.key)} | ${r.runs} | ${f0(o.done)} | ${f0(o.stopped)} | ${f0(o.handoff)} | ${f0(o.limit)} | ${f0(o.crash)} | ${f0(o.killed)} | `
     + `${w ? `${f0(w.median)} / ${f0(w.p90)}` : '-'} | ${b ? `${f2(b.median)} / ${f2(b.p90)}` : '-'} | ${kTok(r.cacheR_per_done)} | `
-    + `${r.merged72.of ? `${r.merged72.n}/${r.merged72.of}` : '-'} | ${r.reverted} | ${r.usd_per_run === null ? '-' : '$' + f2(r.usd_per_run)} | ${r.plan_pct_per_run === null ? '-' : f2(r.plan_pct_per_run)} |`;
+    + `${r.merged72.of ? `${r.merged72.n}/${r.merged72.of}` : '-'} | ${r.reverted} | ${usdCell(r)} | ${r.plan_pct_per_run === null ? '-' : f2(r.plan_pct_per_run)} |`;
 }
 const keyHead = by => (by === 'key' ? 'executor / model / effort / agent' : by);
 export function renderWindow(w, level = '##') {
-  const L = [`${level} ${w.days} d (runs started since ${w.since.slice(0, 16)}Z; by ${keyHead(w.by)})`, '',
+  const pre = w.priced_from && w.priced_from > w.since ? `; priced from ${w.priced_from.slice(0, 16)}Z; ${w.before} runs before it unpriced` : '';
+  const L = [`${level} ${w.days} d (runs started since ${w.since.slice(0, 16)}Z; by ${keyHead(w.by)}${pre})`, '',
     `| ${keyHead(w.by)} | ${COLS} |`, `|${'---|'.repeat(15)}`, ...w.rows.map(line), ''];
   L.push(`Totals: ${w.totals.runs} runs, plan % ${f2(w.totals.plan_pct)} - costRollup ${w.rollup.runs} runs, ${f2(w.rollup.plan_pct)} %`
     + `${w.check.runs && w.check.plan_pct ? ' (agree)' : ' DISAGREE: a second accounting path'}.`, '');
@@ -176,7 +184,7 @@ export function renderCv(c) {
   return [CV_HEADER, `# CV - worker track record (${c.projects.join(', ')}; ${c.now.slice(0, 16)}Z)`, '',
     'Outcome % over ended runs; wall = start -> end; merged 72 h = DONE runs whose deliverable reached main within 72 h of the run\'s end / '
     + 'DONE runs with a deliverable; reverted = MERGE runs STOPPED "smoke red ... reverted" on the lane\'s last DONE run; $ = list price '
-    + '(Claude: the tokens of its session x list price; typed executors: price_usd_per_mtok; else -); plan % = cost.mjs %-of-week share.', '',
+    + '(Claude: the tokens of its session x list price; typed executors: price_usd_per_mtok; else -; pre-window = Claude runs that started before the account cache\'s span, unpriced); plan % = cost.mjs %-of-week share.', '',
     ...c.windows.map(w => renderWindow(w))].join('\n');
 }
 /** The check-in pack's CV table: the top `top` keys by runs in the first (7 d) window, <= max bytes. */
@@ -186,7 +194,7 @@ export function cvPack(c, { top = 5, max = 600 } = {}) {
   for (const r of w.rows.slice(0, top)) {
     const o = r.out, k = keyText(r.key).replace(/claude-/g, '');
     L.push(`${k} | ${r.runs} | ${f0(o.done)}/${f0(o.stopped)}/${f0(o.handoff)} | ${r.wall_budget ? f2(r.wall_budget.median) : '-'} | `
-      + `${r.usd_per_run === null ? '-' : f2(r.usd_per_run)} | ${r.plan_pct_per_run === null ? '-' : f2(r.plan_pct_per_run)}`);
+      + `${usdCell(r, '')} | ${r.plan_pct_per_run === null ? '-' : f2(r.plan_pct_per_run)}`);
   }
   let s = L.join('\n') + '\n';
   while (Buffer.byteLength(s) > max && L.length > 2) { L.pop(); s = L.join('\n') + '\n'; }

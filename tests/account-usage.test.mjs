@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { refreshAccountUsage, readAccountUsage, accountUsage, accountSessions, sessionUsage, ACCOUNT_SOURCES, costRollup } from '../engine/lib/cost.mjs';
+import { refreshAccountUsage, readAccountUsage, accountUsage, accountSessions, sessionUsage, ACCOUNT_SOURCES, costRollup, usageOfRun, pricedFrom, beforePriceWindow } from '../engine/lib/cost.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
 const tmp = () => mkTmp('meta-acct-');
@@ -104,5 +104,22 @@ test('account sessions: each entry carries its model family; the window\'s entri
     assert.deepEqual([a.first, a.last], ['2026-11-08T10:00:00.000Z', '2026-11-08T10:05:00.000Z']);
     assert.deepEqual([b.folder, b.cache_read], ['C--b', 5]);
     assert.equal(accountSessions({ cacheFile: path.join(s.d, 'none.json'), since: SINCE, now: NOW }), null, 'no cache: null');
+  } finally { fs.rmSync(s.d, { recursive: true, force: true }); }
+});
+
+// usage-context S1d (DEC-b-525): the cache keeps RETAIN_DAYS (10), so its prices start at its last refresh minus 10 days - one reader
+// (pricedFrom) for a sessions read (cv, costRollup) and a refresh's hand-over (the Spend page); a run that started before it is not priced
+test('pricedFrom: the account cache\'s span starts at its refresh minus 10 days; an ended Claude run that started before it is before the price window', () => {
+  const s = setup();
+  try {
+    fs.writeFileSync(s.f('C--a/sid.jsonl'), line('a', '1', 100, '2026-11-08T10:00:00Z'));
+    const hand = refreshAccountUsage({ projectsDir: s.pd, cacheFile: s.cacheFile, now: NOW, entries: true }), S = sessionUsage(s.cacheFile), from = NOW - 10 * 86400000;
+    assert.deepEqual([pricedFrom(S), pricedFrom({ at: hand.at, entries: hand.entries }), pricedFrom(null)], [from, from, null]);
+    const r = (created, state = 'exited') => ({ id: 'RUN-1', kind: 'run', state, created, updated: created, data: { kind: 'worker', executor: 'claude', session_id: 'sid' },
+      history: [{ ev: 'end', ts: '2026-11-08T11:00:00Z' }] });
+    assert.equal(usageOfRun(r('2026-10-29T11:00:00Z'), { sessions: S }).why, 'before the price window', 'its session in the cache is only a part: not priced');
+    assert.equal(usageOfRun(r('2026-11-08T09:00:00Z'), { sessions: S }).tokens.cache_read, 100);
+    assert.deepEqual([beforePriceWindow(r('2026-10-29T11:00:00Z'), from), beforePriceWindow(r('2026-10-29T11:00:00Z', 'running'), from), beforePriceWindow(r('2026-11-08T09:00:00Z'), from),
+      beforePriceWindow(r('2026-10-29T11:00:00Z'), null)], [true, false, false, false], 'a live run is its transcript, not the cache');
   } finally { fs.rmSync(s.d, { recursive: true, force: true }); }
 });
