@@ -32,9 +32,9 @@ function testsAlerts(d) {
   const xs = d.alerts || [];
   if (!xs.length) return '';
   return `<div class="card" id="tests-alerts"><b>The test machinery needs you</b> <span class="small mute">each is an Inbox question: answer it here or there</span>${xs.map(q => {
-    const rk = q.recommend?.key;
+    const { key: rk = null } = q.recommend ?? {};   // an option is { key, text } (records.mjs): no key matches no option
     return `<div class="item" id="tests-alert-${esc(q.id)}">${chip('needs', q.id)}<div style="flex:1;min-width:0"><b>${esc(q.title)}</b>
-      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">${(q.options || []).map(o => { const k = o.key ?? o.k; return `<button class="${k === rk ? 'primary' : ''}" data-act="answer" data-project="${esc(d.project)}" data-id="${esc(q.id)}" data-choice="${esc(k)}" data-text="${esc(`(${k}) ${o.text ?? o.t ?? ''}`)}">${esc(o.text ?? o.t ?? k)}${k === rk ? ' - recommended' : ''}</button>`; }).join('')}
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">${(q.options || []).map(o => { const k = o.key; return `<button class="${k === rk ? 'primary' : ''}" data-act="answer" data-project="${esc(d.project)}" data-id="${esc(q.id)}" data-choice="${esc(k)}" data-text="${esc(`(${k}) ${o.text ?? ''}`)}">${esc(o.text ?? k)}${k === rk ? ' - recommended' : ''}</button>`; }).join('')}
       <button class="lnk" data-act="cw-panel" data-id="${esc(q.id)}">Open in Inbox</button></div></div></div>`; }).join('')}</div>`;
 }
 

@@ -14,6 +14,7 @@ import { SEVERITIES, TIERS } from '../engine/lib/advisory.mjs';
 import { renderTab } from '../engine/dash/ui.mjs';
 import { board } from '../engine/dash/widgets.mjs';
 import { rulesPart, docsList } from '../engine/dash/docparts.mjs';
+import { insPart } from '../engine/dash/insparts.mjs';
 import { record } from '../engine/lib/records.mjs';
 
 after(cleanTmp);
@@ -152,8 +153,8 @@ test('retired: a rule gone from the files since the last remembered scan', () =>
 });
 
 // doc-findings-view H3: the ladder left Context; Docs > Rules shows every rule once, its home a chip that opens the reader at the line
-test('Docs > Rules: every rule once, its home opens the reader at its line; the checks page keeps the said-again cards; chips on the rows', () => {
-  const f = fx(), v = view(f), html = ['role', 'file', 'growing', 'checkins', 'checks'].map(sub => renderTab('context', { ...v, sub, limit: 1000 }, {})).join('');
+test('Docs > Rules: every rule once, its home opens the reader at its line; the checks page keeps the repeats cards; chips on the rows', () => {
+  const f = fx(), v = view(f), html = ['role', 'file', 'growing', 'checkins', 'checks'].map(sub => renderTab('context', { ...v, ...insPart(v, 'repeats'), sub, limit: 1000 }, {})).join('');
   assert.doesNotMatch(html, /id="ins-ladder"/, 'no ladder on Context');
   assert.match(html, /id="ins-repeats"[\s\S]*3 times[\s\S]*data-act="adv-approve"/);
   const P = rulesPart(v);
