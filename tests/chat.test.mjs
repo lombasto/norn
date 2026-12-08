@@ -240,7 +240,7 @@ test('B-17: a news cursor that cannot be written loses no mail to role:controlle
   fs.mkdirSync(path.join(state, 'chat', 'news-cursor.json'), { recursive: true });   // a directory: the cursor write fails
   await assert.rejects(newsBlock(state), /EISDIR|EPERM/);
   fs.rmSync(path.join(state, 'chat', 'news-cursor.json'), { recursive: true });
-  assert.match(await newsBlock(state), /MAIL-\d+ from role:checkin: kept/);
+  assert.match((await newsBlock(state)).text, /MAIL-\d+ from role:checkin: kept/);
 });
 
 // ---------- controller-window L1: the live channel beside the thread (createChat's subscribeLive) ----------

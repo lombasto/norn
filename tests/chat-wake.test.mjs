@@ -1,0 +1,138 @@
+// controller-window E1 (PLAN 3.4, owner DEC-a-905 (1): always): Norn wakes the controller chat for the events that matter, with or without a
+// window open. A wake-now event starts ONE turn whose line to the model starts "NORN EVENT (from Norn, not the owner's words)"; events within
+// 2 s make one turn; past the hourly cap they ride along; his words in a question's thread are his for THAT question only; the chat marks the
+// message it took seen, so the gate wakes no check-in for it (one answerer). Fake chat CLI only (engine/bin/fake-chat.mjs).
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { createChat, readThread, attached } from '../engine/lib/chat.mjs';
+import { eventsSince } from '../engine/lib/chatevents.mjs';
+import { ownerSaid } from '../engine/lib/chatact.mjs';
+import { record, readEvents, recordsFile } from '../engine/lib/records.mjs';
+import { facts } from '../engine/lib/gate.mjs';
+import { mkTmp } from './helpers/tmp.mjs';
+
+const MIN = 60000, iso = ms => new Date(ms).toISOString().replace(/\.\d+Z$/, 'Z');
+function proj() {
+  const state = mkTmp('meta-wake-', 'p');
+  for (const name of ['water', 'relief']) record(state, { kind: 'lane', ev: 'create', by: 'controller', data: { name } });
+  for (const t of ['which ores?', 'which map?']) record(state, { kind: 'question', ev: 'create', by: 'controller', data: { title: t, lane: 'water', options: [{ key: 'a', text: 'three' }, { key: 'b', text: 'four' }] } });
+  return { name: 'p', state };
+}
+const say = (p, text, q = 'Q-1') => record(p.state, { kind: 'question', ev: 'say', id: q, by: 'dashboard', data: { text, via: 'dashboard' } });
+const fakeChat = (p, o = {}) => createChat({ project: p, executor: 'fake', model: 'fake-m', effort: 'high', idleMs: 60000, wakeMs: 100, ...o });
+const lines = p => readThread(p.state).items;
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+async function until(fn, ms = 15000, what = 'a condition') { const t0 = Date.now(); while (!fn()) { if (Date.now() - t0 > ms) throw new Error(`timeout waiting for ${what}`); await sleep(50); } }
+const turns = p => lines(p).filter(l => l.kind === 'turn').length;
+
+test('E1 his message in a question\'s thread starts ONE turn whose line starts NORN EVENT; the thread shows a thin line', async () => {
+  const p = proj(), chat = await fakeChat(p);
+  try {
+    await sleep(300);   // the chat's first look: what was there before it is not news
+    say(p, 'need more than 3-4 types');
+    await until(() => turns(p) === 1, 15000, 'the wake turn');
+    await sleep(2500);
+    assert.equal(turns(p), 1, 'one turn');
+    const reply = lines(p).filter(l => l.kind === 'text').at(-1).text;
+    assert.match(reply, /^heard NORN EVENT \(from Norn, not the owner's words\)/);
+    assert.match(reply, /Q-1 thread: the owner wrote \(#\d+\): "need more than 3-4 types"/);
+    const ev = lines(p).filter(l => l.kind === 'event');
+    assert.equal(ev.length, 1); assert.match(ev[0].text, /^Norn told the controller: Q-1 thread: the owner wrote/);
+    assert.equal(lines(p).filter(l => l.kind === 'owner').length, 0, 'no owner line: the event is Norn\'s, not his');
+  } finally { await chat.close(); }
+});
+
+test('E1 with no window attached the turn still starts (the wake starts the process: a cold start)', async () => {
+  const p = proj(), chat = await fakeChat(p);
+  try {
+    assert.equal(attached(p.state), 0); assert.equal(chat.status().running, false, 'no message yet: no process');
+    await sleep(300);
+    say(p, 'go ahead with four');
+    await until(() => turns(p) === 1, 15000, 'the cold-started turn');
+    assert.ok(lines(p).some(l => l.kind === 'start'), 'the process was started by the wake');
+  } finally { await chat.close(); }
+});
+
+test('E1 his thread words may be recorded for that question and no other', async () => {
+  const p = proj(), chat = await fakeChat(p);
+  try {
+    await sleep(300);
+    say(p, 'make it four ore types');
+    await until(() => turns(p) === 1, 15000, 'the wake turn');
+    const l = lines(p), q = l.find(x => x.kind === 'qsay');
+    assert.deepEqual([q.q, q.text], ['Q-1', 'make it four ore types'], 'his words carried as a thread line of their own kind');
+    assert.equal(ownerSaid(l, 'make it four ore types', 'Q-1'), true, 'for Q-1: his words');
+    assert.equal(ownerSaid(l, 'make it four ore types', 'Q-2'), false, 'for another question: not his');
+    assert.equal(ownerSaid(l, 'make it four ore types'), false, 'for a directive: not his');
+    assert.equal(ownerSaid(l, 'Norn told the controller'), false, 'nothing else in an event is his');
+  } finally { await chat.close(); }
+});
+
+test('E1 five events in 2 s make one turn', async () => {
+  const p = proj(), chat = await fakeChat(p);
+  try {
+    await sleep(300);
+    for (let i = 0; i < 5; i++) { say(p, `point ${i}`); await sleep(300); }
+    await until(() => turns(p) >= 1, 15000, 'the wake turn');
+    await sleep(2500);
+    assert.equal(turns(p), 1, 'one turn for five events');
+    const reply = lines(p).filter(l => l.kind === 'text').at(-1).text;
+    for (let i = 0; i < 5; i++) assert.match(reply, new RegExp(`point ${i}`));
+  } finally { await chat.close(); }
+});
+
+test('E1 the 13th wake of an hour rides along', async () => {
+  const p = proj(), now = Date.now();
+  fs.mkdirSync(path.join(p.state, 'chat'), { recursive: true });
+  fs.writeFileSync(path.join(p.state, 'chat', 'thread.jsonl'), Array.from({ length: 12 }, (_, i) => JSON.stringify({ ts: iso(now - (50 - i) * MIN), seg: null, kind: 'event', text: 'Norn told the controller: x', woke: true }) + '\n').join(''));
+  const chat = await fakeChat(p);
+  try {
+    await sleep(300);
+    say(p, 'the 13th');
+    await sleep(3500);
+    assert.equal(turns(p), 0, 'past the cap: no turn');
+    const t = new Promise(r => { const off = chat.subscribe(l => { if (l.kind === 'turn') { off(); r(); } }); });
+    chat.send('anything new?'); await t;
+    const reply = lines(p).filter(l => l.kind === 'text').at(-1).text;
+    assert.match(reply, /^heard NEWS since your last turn/); assert.match(reply, /the 13th/, 'it rode along in front of the next turn');
+  } finally { await chat.close(); }
+});
+
+test('E1 a run ending on a lane the chat does not hold wakes nothing; one on a lane it holds does', async () => {
+  const p = proj();
+  record(p.state, { kind: 'lane', ev: 'claim', id: 'L:water', by: 'controller', data: { until: iso(Date.now() + 30 * MIN), why: 'the chat works on it', via: 'chat:chat' } });
+  const run = lane => record(p.state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane } }, { run: null });
+  const a = run('relief'), b = run('water'), chat = await fakeChat(p);
+  try {
+    await sleep(300);
+    record(p.state, { kind: 'run', ev: 'end', id: a.id, by: 'launcher', data: { outcome: 'done', exit: 0 } }, { run: null });
+    await sleep(3000);
+    assert.equal(turns(p), 0, 'not its lane: no wake');
+    record(p.state, { kind: 'run', ev: 'end', id: b.id, by: 'launcher', data: { outcome: 'done', exit: 0 } }, { run: null });
+    await until(() => turns(p) === 1, 15000, 'the held lane\'s wake');
+    const reply = lines(p).filter(l => l.kind === 'text').at(-1).text;
+    assert.match(reply, new RegExp(`${b.id} ended DONE \\(lane water\\), a lane you hold`));
+    assert.match(reply, new RegExp(`NEWS since your last turn[\\s\\S]*${a.id} ended DONE \\(lane relief\\)`), 'the other run rides along with it');
+  } finally { await chat.close(); }
+});
+
+test('E1 no check-in is woken for a message the chat marked seen (one answerer)', async () => {
+  const p = proj(), chat = await fakeChat(p);
+  try {
+    await sleep(300);
+    const m = say(p, 'three is too few');
+    const wake = () => [...facts(readEvents(recordsFile(p.state, 'question')), [], { at: Date.now() })].filter(x => x.startsWith('thread:'));
+    assert.deepEqual(wake(), [`thread:Q-1:${m.seq}`], 'not taken yet: a check-in would be woken');
+    await until(() => turns(p) === 1, 15000, 'the wake turn');
+    assert.deepEqual(wake(), [], 'the chat took it: no check-in is woken for it');
+  } finally { await chat.close(); }
+});
+
+test('E1 the classes: the chat\'s own writes and heartbeats are never news; no cursor = nothing is news', () => {
+  const recs = [{ seq: 5, kind: 'question', ev: 'reply', id: 'Q-1', by: 'controller', data: { text: 'x', via: 'chat:chat' } }];
+  const runs = [{ seq: 3, kind: 'run', ev: 'alive', id: 'RUN-1', by: 'launcher', data: {} }];
+  assert.deepEqual(eventsSince(null, { recs, runs }).events, []);
+  assert.deepEqual(eventsSince({ seq: 0, runs_seq: 0 }, { recs, runs }).events, []);
+});
