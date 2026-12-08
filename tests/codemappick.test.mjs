@@ -84,3 +84,14 @@ test('areaSvg with a pick: a neighbour with no dependent of the picked file says
   assert.match(svg, /<text class="ext none"[^>]*>no file here depends on it<\/text>/, 'area a imports none of it: muted');
   assert.match(svg, /<text class="ext"[^>]*>1 file imports it<\/text>/, 'area c imports it: the accent');
 });
+
+// RM-a-95 S3: with the source browser (the page's own counts) a browser file's words are the browser's, the server's counts a second line
+test('pickUse: a file both ran - the browser\'s share on the line, the server\'s counts as the second; one the page never named: loaded, not called', () => {
+  const u = use(), b = fu({ source: 'browser', runs: 40, called_in: 30, loaded_in: 40, calls: 31, step: 4 });
+  u.sources.browser = { runs: 40 }; u.files.set('b/web.mjs', { ...b, each: { browser: b, node: fu({ called_in: 3, step: 1 }) } });
+  const D = data({ use: u }), w = f => pickUse(D, id(D, f), NOW);
+  assert.equal(D.step[id(D, 'b/web.mjs')], 4, 'the browser\'s step on the square');
+  assert.deepEqual(w('b/web.mjs'), { line: 'in the browser: ran in 30 of 40 runs, 75 %, last ran today 6:02', notes: ['node: ran in 3 of 2,140 runs, under 1 %'] });
+  assert.deepEqual(w('b/page.mjs'), { line: 'loaded, not called in the browser in the last 7 days', notes: ['the page counts its pages\' renders and its actions, not what they call'] });
+  assert.equal(w('a/p.mjs').line, 'ran in 312 of 2,140 runs, 15 %, last ran today 6:02', 'a server file: as before');
+});
