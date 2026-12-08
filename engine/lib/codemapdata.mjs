@@ -8,7 +8,7 @@
 // measured). Browser code the server ran keeps the server's step and flag 2 ("also runs in the browser, not counted there"); a data-only
 // file is stepped by its loads (useAt did that) and carries flag 1. A store row for a path the graph does not have is not drawn.
 import path from 'node:path';
-import { USE_STORE, useAt } from './codeusestore.mjs';
+import { USE_STORE, useAt, homesText } from './codeusestore.mjs';
 import { areaOf, areaTableAt, layoutMap, cmp, drawGraphMap, browserOf } from './codemapgraph.mjs';
 import { graphAt } from './codegraph.mjs';
 import { readJsonS } from './fsnap.mjs';
@@ -24,7 +24,7 @@ const viewOf = (m, ix) => ({ rows: m.rows.map(r => r.map(a => ix.get(a))), bands
  *  project paths), browser (Set of project paths), now (ms: drawn_at) } -> MapData (PLAN-code-use 5.3) */
 export function mapData({ graph: g, table, index, use, tests, browser, now = null }) {
   const pre = g.prefix || '', shown = layoutMap(g, table), files = shown.files, rows = new Map((index?.files || []).map(r => [r.file, r]));
-  const u = use?.ok ? use : null, sources = u ? Object.keys(u.sources).sort(cmp).map(name => ({ name, runs: u.sources[name].runs })) : [];
+  const u = use?.ok ? use : null, homes = u?.homes ?? {}, sources = u ? Object.keys(u.sources).sort(cmp).map(name => ({ name, runs: u.sources[name].runs })) : [];
   const srcIx = new Map(sources.map((s, i) => [s.name, i])), hasNode = !!u?.sources.node;
   const ids = shown.areas.map(a => a.id), aix = new Map(ids.map((a, i) => [a, i]));
   const step = [], useOf = [], fns = [], never = [], cmds = [];
@@ -43,7 +43,9 @@ export function mapData({ graph: g, table, index, use, tests, browser, now = nul
   const noTests = { ...g, files: new Map([...g.files].filter(([f]) => !(f.startsWith(pre) && tests.has(f.slice(pre.length))))) };
   return { v: MAP_DATA.v, commit: g.stamp.commit, drawn_at: now === null ? null : new Date(now).toISOString(),
     files, lines, tokens, area, areas, dep: shown.dependents, step, use: useOf, fns, never, cmds, sources,
-    window: { days: USE_STORE.window_days, since: u?.since ?? null, as_of: u?.as_of ?? null },
+    // RM-a-93 S3: the computers the counts are of (useAt's homes: each other home joined and its copy's last day) and those words once,
+    // here: the legend, the drawer and the Code page's line say them, and the frame script cannot import the store
+    window: { days: USE_STORE.window_days, since: u?.since ?? null, as_of: u?.as_of ?? null, homes, where: homesText(homes) },
     views: { hidden: viewOf(layoutMap(noTests, table), aix), shown: viewOf(shown, aix) } };
 }
 
@@ -64,6 +66,6 @@ export function drawMap({ state, repo, graph, table, index, now = Date.now() }) 
   if (!t.ok) return drawGraphMap({ state, graph: { ok: false, why: `the area table: ${t.why}` } });
   const ix = index ?? readJsonS(path.join(state, 'code', 'index.json')), u = useAt({ state, now }), files = layoutMap(g, t.rows).files;
   const tests = testsOf(files, ix), browser = browserOf(g, (ix?.files || []).filter(r => r.lang === 'html').map(r => r.file));
-  const use = u.ok ? { as_of: u.as_of, runs: Object.values(u.sources).reduce((n, S) => n + S.runs, 0), since: u.since } : null;
+  const use = u.ok ? { as_of: u.as_of, runs: Object.values(u.sources).reduce((n, S) => n + S.runs, 0), since: u.since, where: homesText(u.homes) } : null;
   return drawGraphMap({ state, graph: g, table: t.rows, data: mapData({ graph: g, table: t.rows, index: ix, use: u, tests, browser, now }), use });
 }

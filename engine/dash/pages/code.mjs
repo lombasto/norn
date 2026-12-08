@@ -194,22 +194,24 @@ function codeMap(d) {
   const g = d.map;
   if (!g) return '<div class="card" id="code-map"><p class="small mute" style="padding:0 12px"><span class="chip idle">not built yet</span> the import-graph map <span class="mute">(`norn code history` or `norn code map` draws it from the code graph; the tick starts it when HEAD moves)</span></p></div>' + areaCards(d);
   if (!g.sha) return `<div class="card" id="code-map"><p class="small mute" style="padding:0 12px">import-graph map: n/a: ${esc(g.na)}</p></div>${areaCards(d)}`;
-  return `<div class="card" id="code-map"><p class="small mute" style="padding:0 12px">import-graph map at <span class="mono">${esc(g.sha)}</span>, ${esc(String(g.at).slice(0, 16))} · ${int(g.files)} files in ${int(g.areas)} areas · drawn from the code graph, no model · a square = a file, coloured by its real use · click one: what depends on it</p>
+  return `<div class="card" id="code-map"><p class="small mute" style="padding:0 12px">import-graph map at <span class="mono">${esc(g.sha)}</span>, ${esc(String(g.at).slice(0, 16))} · ${int(g.files)} files in ${int(g.areas)} areas · drawn from the code graph, no model · a square = a file, coloured by its real use${g.use?.where ? ` on ${esc(g.use.where)}` : ''} · click one: what depends on it</p>
     <iframe id="code-map-frame" class="cmap" sandbox="allow-scripts" src="/code-map/?project=${esc(encodeURIComponent(d.project))}&amp;theme=${mapTheme()}" title="Code map (import graph)" loading="lazy" referrerpolicy="no-referrer"></iframe></div>${areaCards(d)}`;
 }
 // code-heat S11 (PLAN-code-heat 4.5-4.7): under the map's frame a card per area (codesummary.mjs readAreas, largest first): the model's text
 // with each sentence's sources as links into the file drawer, then one line that says how old the text is and what it rests on. A stale text
-// stays readable, marked; a pinned one is a person's. d.areas null: no inputs read yet; d.summary_switch: policy.code.summary.
+// stays readable, marked; a pinned one is a person's. d.areas null: no inputs read yet; d.summary_switch: policy.code.summary. RM-a-93 S3:
+// a text another home wrote (a.home, its copy read at this hash) says which home
 const PART_WORD = { for: 'For', owns: 'Owns', callers: 'Called by' };
 const srcLink = ([f, a, b]) => `<button type="button" class="lnk mono small csrc" data-act="code-file" data-id="${esc(f)}">${esc(`${f}:${a}-${b}`)}</button>`;
 const dayOf = t => esc(String(t ?? '?').slice(0, 10));
 function areaCard(a, on) {
   const pin = a.pinned, said = pin ? `<p class="small cstext">${esc(pin.text)}</p>`
     : (a.sentences || []).map(s => `<p class="small cstext"><b>${esc(PART_WORD[s.part] ?? s.part)}</b> ${esc(s.text)} ${s.sources.map(srcLink).join(' ')}</p>`).join('');
-  const line = a.state === 'fresh' ? `written ${dayOf(a.at)} at <span class="mono">${esc(String(a.commit ?? '?').slice(0, 12))}</span> by ${esc(a.model ?? '?')}`
+  const at = a.home ? ` at home ${esc(a.home)}` : '';
+  const line = a.state === 'fresh' ? `written ${dayOf(a.at)} at <span class="mono">${esc(String(a.commit ?? '?').slice(0, 12))}</span> by ${esc(a.model ?? '?')}${at}`
     : a.state === 'stale' ? `${chip('warn', 'stale')} written before the last changes: ${fin(a.changed) ? int(a.changed) : 'some'} files' headers or exports changed since ${dayOf(a.at)}`
       : a.state === 'missing' ? `not written yet · <span class="mono">norn code summary write ${esc(a.id)}</span>${on ? '' : ' · summaries are off (policy.code.summary)'}`
-        : `written by a person on ${dayOf(pin?.at)}${a.state === 'pinned-stale' ? ` · ${chip('warn', 'changed')} the area changed since: check it` : ''}`;
+        : `written by a person on ${dayOf(pin?.at)}${at}${a.state === 'pinned-stale' ? ` · ${chip('warn', 'changed')} the area changed since: check it` : ''}`;
   const fix = !pin && a.sentences?.length ? `<p class="small mute">wrong? fix the header it cites, or <span class="mono">norn code summary pin ${esc(a.id)} --file &lt;f&gt;</span></p>` : '';
   return `<div class="card csum" data-area="${esc(a.id)}"><h3><span class="mono">${esc(a.id)}</span> <span class="mute small">${int(a.files)} files · ${int(a.lines)} lines</span></h3>${said}<p class="small mute">${line}</p>${fix}</div>`;
 }
