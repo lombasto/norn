@@ -307,9 +307,8 @@ export function homeOf(stateDir) {
   const j = idFile(stateDir, 'home.json', HOME_RE);
   return j ? { id: j.id, bare_home: typeof j.bare_home === 'string' ? j.bare_home : null } : null;
 }
-// The prefix of a state dir's new ids: its home id, else the id of <state>/node.json { id }, else none. Nothing writes node.json since
-// `norn node run` went; it stays until tests/homeids.test.mjs (outside the d-fed lane's Scope) drops its node case
-export const idPrefix = stateDir => homeOf(stateDir)?.id ?? idFile(stateDir, 'node.json', /^[a-z][a-z0-9]{0,15}$/)?.id ?? null;
+// The prefix of a state dir's new ids: its home id, else none (a solo dir)
+export const idPrefix = stateDir => homeOf(stateDir)?.id ?? null;
 // A lane as typed (x = this home's lane, b/x = home b's) -> its id / mail address; In = the home id given (saves the read in a loop)
 const laneRef = (name, h) => (h && !String(name).includes('/') ? `${h}/${name}` : String(name));
 export const laneIdIn = (name, h) => 'L:' + laneRef(name, h);
@@ -322,7 +321,7 @@ export const laneName = (id, stateDir) => laneNameIn(id, homeOf(stateDir)?.id);
 export const roleAddrIn = (role, h) => `role:${role}${h ? '@' + h : ''}`;
 export const roleAddr = (role, stateDir) => roleAddrIn(role, homeOf(stateDir)?.id);
 // The next number of a kind: a home counts its own prefix (the bare home also its bare ids), so RM-47 and RM-a-47 never both
-// exist; a solo dir or a fed node: 1 + the max over every id of the kind, as before
+// exist; a solo dir: 1 + the max over every id of the kind
 function nextNum(st, kind, home) {
   if (!home) return (st.next[kind] || 0) + 1;
   let n = 0;
@@ -1227,7 +1226,7 @@ export async function recordAsync(stateDir, evIn, opts = {}) {
   await fp.mkdir(stateDir, { recursive: true });
   try {
     const out = await withLockAsync(c.lock, () => snap.run(newSnap(), async () => {
-      await prime({ files: [c.file, recordsFile(stateDir, 'lane'), path.join(stateDir, 'home.json'), path.join(stateDir, 'node.json')] });
+      await prime({ files: [c.file, recordsFile(stateDir, 'lane'), path.join(stateDir, 'home.json')] });
       c.setIds(stateDir);
       const r = c.plan();
       const fh = await fp.open(c.file, 'a');

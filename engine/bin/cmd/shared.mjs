@@ -143,7 +143,7 @@ export function machineOf(flags, env) {
 
 export const projectsDirOf = (machine, env) => machine?.claude?.projects_dir || path.join(env.CLAUDE_CONFIG_DIR || path.join(env.USERPROFILE || env.HOME || '', '.claude'), 'projects');
 
-// usage-priced S1: the sources the priced spend sums (status.accountSpend) - transcripts, check-in / chat result jsons, the imported node runs
+// usage-priced S1: the sources the priced spend sums (status.accountSpend) - transcripts, check-in / chat result jsons
 export const spendSources = (m, env) => ({ projectsDir: projectsDirOf(m.machine, env), usageJson: m.machine?.usage || {}, stateRoot: path.join(m.root, 'state'), env });
 
 // outside-kills S1 (DEC-a-928): a CLI command never fills the queue in its own process tree. A check-in that killed its norn command mid-fill

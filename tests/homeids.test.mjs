@@ -98,13 +98,10 @@ test('a solo dir allocates exactly as before: bare ids, max over every id of the
   assert.equal(otherLane(null, 'norn/b/x'), false);
   const runs = { 'RUN-3': { id: 'RUN-3', data: { lane: 'x', kind: 'checkin' } } };
   assert.deepEqual([...mailboxOf(runs, 'RUN-3')], ['RUN-3', 'lane:x', 'role:checkin']);
-  // a fed node (node.json) keeps its prefix and today's rule
+  // no-shim S3a: nothing writes node.json since the federation went - a dir with only one is solo
   const n = mkTmp('meta-home-');
   fs.writeFileSync(path.join(n, 'node.json'), JSON.stringify({ id: 'wsl' }));
-  seed(n, 'item', ['RM-9']);
-  assert.equal(idPrefix(n), 'wsl');
-  assert.equal(rec(n, item).id, 'RM-wsl-10');
-  assert.equal(rec(n, { kind: 'lane', ev: 'create', by: 'controller', data: { name: 'x' } }).id, 'L:x');
+  assert.equal(idPrefix(n), null);
 });
 
 test('C17: a home.json that does not parse is an integrity error, never a solo dir (no id loses its home prefix)', () => {

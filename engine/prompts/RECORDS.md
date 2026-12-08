@@ -15,11 +15,10 @@ Every rule home (CHECKIN, DECISION-RULES, agent files, skills, ASK) points here 
 whose table does not know the event still applies it), `by` = role (owner | controller | checkin | launcher | dashboard | migration), `run` = the
 writer's RUN id from env `META_RUN_ID` (null for the owner). State = fold of events by id in seq order (pure function, tested).
 
-## 3.2a Id formats: solo, fed node, synced home
-- Solo state dir (no `home.json`, no `node.json`): ids `Q-n`, `RUN-n`, ...; the next number is 1 + the highest of the kind. Lanes
+## 3.2a Id formats: solo, synced home
+- Solo state dir (no `home.json`): ids `Q-n`, `RUN-n`, ...; the next number is 1 + the highest of the kind. Lanes
   `L:<name>` on branch `norn/<name>` (a monorepo project: `norn/<project>/<name>`). Mail addresses `RUN-n`, `lane:<name>`,
   `role:checkin`, `role:controller`.
-- Fed node (`<state>/node.json {id}`): new ids `<P><id>-n` (`RUN-wsl-3`), numbered as solo; lanes and branches as solo.
 - Synced home (`<state>/home.json {id, bare_home}`, written by the cut; id `[a-z][a-z0-9]{0,7}`): new ids `<P><home>-n`
   (`RM-b-30`, `Q-b2-3`). The next number is 1 + the highest id with the own prefix; the bare home (`bare_home` = its id) also counts
   its bare legacy ids, so `RM-47` and `RM-a-47` never both exist. Lanes `L:<home>/<name>` on branch `norn/<home>/<name>`

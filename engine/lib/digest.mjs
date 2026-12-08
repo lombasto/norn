@@ -83,26 +83,6 @@ function finished(runs, dlvRows, { now, git, main, cited }) {
   return rows;
 }
 
-// META-GTP-FED piece 3: the runs of the nodes, imported read-only by the home fill into <state>/fed-cache.json (never into runs.jsonl):
-// a node run DONE in the window and not on main is a sec. 1 row like a home run; its branch is checked in the worktree of the home run it
-// was claimed from (the node's own paths are the node's)
-function nodeFinished(stateDir, items, { now, git, main, cited }) {
-  let cache;
-  try { cache = JSON.parse(fs.readFileSync(path.join(stateDir, 'fed-cache.json'), 'utf8')); } catch { return []; }
-  const rows = [];
-  for (const [node, runs] of Object.entries(cache?.nodes || {})) for (const r of runs || []) {
-    const e = endOf(r);
-    if (!e || e.ev !== 'end' || e.data?.outcome !== 'done' || now - Date.parse(e.ts) > WINDOW_H * H || cited.has(r.id) || !isWork(r.data || {})) continue;
-    const wt = items[r.data?.claim_of?.run]?.data?.worktree || null;
-    const branch = e.data?.branch || null;
-    if (branch && isMain(branch)) continue;
-    if (branch && wt && isAncestor(wt, e.data?.head || branch, main, git)) continue;
-    rows.push({ id: r.id, kind: 'run', node, lane: r.data?.lane ?? null, stage: r.data?.stage ?? null, branch, worktree: fwd(wt) || null, review: 'none',
-      ended: e.ts, hours: age(now, e.ts), claim_of: r.data?.claim_of?.run ?? null, why: branch ? `DONE on node ${node}, branch not on main` : `DONE on node ${node}, branch unknown` });
-  }
-  return rows;
-}
-
 function ended(runs, { now }) {
   const rows = [];
   for (const r of runs) {
@@ -172,7 +152,7 @@ export function digest(stateDir, project = {}, { now = Date.now(), git = makeGit
   if (!dlvRows) dlvRows = deliverablesView({ stateDir, project, now, git }).rows;   // a git failure is an unknown row there, never a throw
   const main = deliverableConfig(project).main;
   const sections = {
-    finished: [...finished(runs, dlvRows, { now, git, main, cited: actedOn(items) }), ...nodeFinished(stateDir, st.items, { now, git, main, cited: actedOn(items) })],
+    finished: [...finished(runs, dlvRows, { now, git, main, cited: actedOn(items) })],
     queued: queued(items.filter(i => i.kind === 'run'), { evalAfter: evalAfter || makeEval(stateDir, { git }), ready: (ready ||= readiness(stateDir, { now })) }),
     questions: questions(items, { now, byId: st.items, bare: homeOf(stateDir)?.bare_home }),
     ended: ended(runs, { now }),
