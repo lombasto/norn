@@ -4,6 +4,7 @@
 // The controller window's box does the same. The page's fetch is wrapped: a post is counted, held open or refused on the test's word.
 // dash-speed S14: the words leave the box for the thread at once; refused, they stay there marked failed with the reason and a Retry,
 // and go back to the box.
+import { liveWorkers } from './helpers/workers.mjs';   // first: it lists every Worker made after it (the last row)
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fixture } from './helpers/dash-fixture.mjs';
@@ -554,12 +555,14 @@ test('readable-text S7: POST /api/prose/resolve - a bare name one file of the Co
 // CI-48017132967 and CI-48088941909 (Windows shard 4/4): every row passed, then the file's process never ended (no summary; killed at the
 // 600 s cap) - something a row started still held its event loop, and the log could not say what. Kept LAST: it names every ref'd handle
 // (a child with its command line, a socket with its ports, a server), timer and fs request left once the rows are done, so a hang is a red
-// that says what it waits on. A ref'd Worker shows in neither list: a hang with this row green is a worker
+// that says what it waits on. CI-48145329133 (the third, this row green): a Worker shows in neither list, and one alive past the rows -
+// ref'd, or unref'd but blocked in a native call node's exit joins - holds the exit; helpers/workers.mjs lists them. A request in
+// flight (a connect, a write, a lookup: *Wrap like the handles) is kept too
 const holders = () => { const own = new Set([process.stdout, process.stderr]);
   const hs = process._getActiveHandles().filter(h => !own.has(h)).map(h => (h.spawnargs ? `child ${h.pid}: ${h.spawnargs.join(' ').slice(0, 300)}`
     : h.remotePort ? `socket ${h.localPort} -> ${h.remoteAddress}:${h.remotePort}` : h.address?.() ? `server ${JSON.stringify(h.address())}` : h.constructor?.name ?? typeof h));
-  return [...hs, ...process.getActiveResourcesInfo().filter(r => !/Wrap$/.test(r))]; };   // the Wraps are the handles above (and the file's own stdio pipes)
-test('the rows leave nothing that holds the file\'s process up: once they are done no child, socket, server, timer or fs request is left', async () => {
+  return [...hs, ...process.getActiveResourcesInfo().filter(r => !/Wrap$/.test(r) || /Req|Connect|^WriteWrap$|^ShutdownWrap$/.test(r)), ...liveWorkers()]; };   // the handle Wraps are the handles above (and the file's own stdio pipes)
+test('the rows leave nothing that holds the file\'s process up: once they are done no child, socket, server, timer, fs request or worker is left', async () => {
   // a handle still closing (the last row's server) is gone within loop turns; one left 3 s after is held
   let left = holders();
   for (let i = 0; i < 30 && left.length; i++) { await new Promise(r => setTimeout(r, 100)); left = holders(); }
