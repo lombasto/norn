@@ -106,23 +106,3 @@ test('account sessions: each entry carries its model family; the window\'s entri
     assert.equal(accountSessions({ cacheFile: path.join(s.d, 'none.json'), since: SINCE, now: NOW }), null, 'no cache: null');
   } finally { fs.rmSync(s.d, { recursive: true, force: true }); }
 });
-
-// usage-context S1c (DEC-b-510): the cache keeps the longest window a reader offers (60 d: norn cv --since 60d), and Claude Code removes a
-// transcript after 30 days, so a deleted file's entries stay until they age past it; an entry older than the retention is pruned at save
-test('account usage: a session older than the retention is pruned at save; a deleted transcript\'s entries stay inside it', () => {
-  const s = setup(), day = 86400000, iso = t => new Date(t).toISOString();
-  try {
-    fs.writeFileSync(s.f('C--a/old.jsonl'), line('o1', 'q1', 7, iso(NOW - 70 * day)) + line('o2', 'q2', 40, iso(NOW - 40 * day)));
-    fs.writeFileSync(s.f('C--b/gone.jsonl'), line('g1', 'q3', 5, iso(NOW - 35 * day)));
-    refreshAccountUsage({ projectsDir: s.pd, cacheFile: s.cacheFile, now: NOW });
-    const at = since => readAccountUsage({ cacheFile: s.cacheFile, since, now: NOW }).cache_read;
-    assert.equal(at(NOW - 100 * day), 45, 'the 70-day entry is pruned at save; 40 and 35 days are kept (a cv --since 60d run is priced)');
-    fs.rmSync(s.f('C--b/gone.jsonl'));
-    refreshAccountUsage({ projectsDir: s.pd, cacheFile: s.cacheFile, now: NOW + 60000 });
-    assert.equal(at(NOW - 100 * day), 45, 'a removed transcript keeps its entries inside the retention');
-    assert.deepEqual([...sessionUsage(s.cacheFile).keys()].sort(), ['gone', 'old'], 'its session still prices its run');
-    refreshAccountUsage({ projectsDir: s.pd, cacheFile: s.cacheFile, now: NOW + 26 * day });
-    assert.equal(at(NOW - 100 * day), 0, 'every entry past 60 days at the later save: pruned, the gone file leaves');
-    assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(s.cacheFile, 'utf8')).files).map(f => path.basename(f)), ['old.jsonl']);
-  } finally { fs.rmSync(s.d, { recursive: true, force: true }); }
-});

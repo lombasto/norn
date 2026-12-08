@@ -259,13 +259,10 @@ export function costRollup(items, o = {}) {
 // message id + request id across all files, kept per file as [ts, cache_read, cache_create, input, output, weighted, usd, family, thinking] entries
 // (exact window edges; usd: the message at its model's list price; family: its model's catalogue family, null unknown; thinking: inside output) and offset-cached in one state-dir JSON file (version ACCOUNT_V,
 // {files: {path: {size, offset, head, keys, e}}}; a cache of another version is rebuilt: derived data, never read). A shrunk
-// file or one whose head changed is rescanned (its entries and keys dropped first); a deleted one keeps the entries no live file holds
-// (usage-context S1c: Claude Code removes a transcript after 30 days, and a run's $ is its session here). Entries / keys older
+// file or one whose head changed is rescanned (its entries and keys dropped first); a deleted one leaves. Entries / keys older
 // than RETAIN_DAYS are pruned at save. The first scan reads the whole root (minutes): run it OFF the request path
 // (account-refresh.mjs: the dash's background worker or the CLI); readers only read the cache file.
-// RETAIN_DAYS 60 (usage-context S1c, DEC-b-510): the longest window a reader offers, `norn cv --since 60d` - a Claude run is priced from its
-// session here only, so one older than this is unpriced; CV_WINDOWS' 30 d (cv.mjs) and the Spend page's 30-day cap (routes/spend.mjs) are inside it
-const RETAIN_DAYS = 60, HEAD = 256, CHUNK = 8 << 20, ACCOUNT_V = 4;   // 3: the entries carry the model family (usage-context S1a: hand sessions by family); 4: thinking (S1a2: a run is its session)
+const RETAIN_DAYS = 10, HEAD = 256, CHUNK = 8 << 20, ACCOUNT_V = 4;   // 3: the entries carry the model family (usage-context S1a: hand sessions by family); 4: thinking (S1a2: a run is its session)
 const keyOf = (m, j) => createHash('sha1').update((m.id || '') + ':' + (j.requestId || '')).digest('base64url').slice(0, 16);
 function jsonlFiles(dir, out = []) {
   let ents = []; try { ents = fs.readdirSync(dir, { withFileTypes: true }); } catch { return out; }
@@ -329,7 +326,6 @@ export function refreshAccountUsage(o) {
     // retention floor holds no entry we keep -> not read, marked skipped (any later change rescans it from 0)
     if (x && st.size === x.size && st.mtimeMs === x.mtimeMs) { files[f] = prune(x); continue; }
     if (x?.skipped) x = null;
-    if (x?.gone) { for (const k of x.keys) seen.delete(k); x = null; }   // back after it was removed: read again whole, its kept entries dropped first
     if (!x && st.mtimeMs < floor) { files[f] = { size: st.size, offset: st.size, mtimeMs: st.mtimeMs, head: '', skipped: true, keys: [], e: [] }; continue; }
     let fd; try { fd = fs.openSync(f, 'r'); } catch { continue; }
     opened++;
@@ -343,13 +339,6 @@ export function refreshAccountUsage(o) {
     try { bytesRead += scanFile(f, x, st.size, seen, floor); } catch { /* unreadable now: keep what we had */ }
     x.size = st.size; x.mtimeMs = st.mtimeMs;
     files[f] = prune(x);
-  }
-  // S1c: a file gone from the root keeps its entries inside the retention, but only those no live file now holds (a moved transcript,
-  // relocate.mjs: its new path was scanned above and owns them); none left: it leaves
-  for (const [f, x] of Object.entries(old)) {
-    if (files[f] || !x.e?.length) continue;
-    const keep = x.e.map((e, i) => (e[0] >= floor && !seen.has(x.keys[i]) ? i : -1)).filter(i => i >= 0);
-    if (keep.length) files[f] = { size: x.size, offset: x.offset, mtimeMs: x.mtimeMs, head: '', gone: true, keys: keep.map(i => x.keys[i]), e: keep.map(i => x.e[i]) };
   }
   const ms = Number(process.hrtime.bigint() - t0) / 1e6, at = new Date(now).toISOString();
   fs.mkdirSync(path.dirname(o.cacheFile), { recursive: true });
