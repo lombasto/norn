@@ -133,7 +133,7 @@ test('R2 names: the lane title (lane record / roadmap item) else the lane humani
 
 test('R2 forecast: queued work with no cost history = the executor + model median %/h x its estimated time, "~N % (rough)"', () => {
   const runs = [done(60, { lane: 'x', stage: 'Y' }, -200, -140, { usage: { cache_read_input_tokens: 1e8 } }), run(61, 'queued', { lane: 'z', budget_min: 30 })];
-  const p = buildPlan({ runs, ready: [], status: '- 1 % over 1 h = 0.5 %/h vs cap 1.5\n- estimated weekly now ~40 %\nRATE_OK=1\n', budget: { weekly_stop_pct: 98, usd_per_pct: 10 }, now: NOW });
+  const p = buildPlan({ runs, ready: [], reading: { weekly: 40, rate: 0.5, cap: 1.5, rateOK: true, next: null }, budget: { weekly_stop_pct: 98, usd_per_pct: 10 }, now: NOW });
   assert.equal(p.upnext[0].estimate.cost, 1, '2 %/h (2 % over 60 min) x 30 min');
   assert.equal(p.upnext[0].estimate.costBasis, 'rough');
   assert.equal(p.forecast.costLine, 'queued work ~1 % (rough) of the 58 % left (1 of 1 runs estimated)');
