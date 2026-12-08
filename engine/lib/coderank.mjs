@@ -10,7 +10,7 @@ import path from 'node:path';
 import { readJsonS } from './fsnap.mjs';
 import { atomicWrite } from './policy.mjs';
 import { projectHome } from './monorepo.mjs';
-import { useAt } from './codeusestore.mjs';
+import { useAt, homesText } from './codeusestore.mjs';
 import { timeAt } from './codetimestore.mjs';
 import { readSignals } from './codesignals.mjs';
 import { graphAt, FAN_KINDS } from './codegraph.mjs';
@@ -137,7 +137,7 @@ export function rank({ index, signals, use, time, graph, tests, browser, now }) 
   rows.sort((a, b) => first(a) - first(b) || within(a, b, first(a)) || cmp(a.file, b.file));
   return { v: 1, commit: sha, as_of: new Date(now).toISOString(),
     measured: { files: measured, not_measured: rows.length - measured, why: Object.fromEntries(Object.entries(whyN).sort((a, b) => b[1] - a[1] || cmp(a[0], b[0]))),
-      use: u ? { since: u.since, as_of: u.as_of, days, runs: Object.fromEntries(Object.keys(u.sources).sort(cmp).map(k => [k, u.sources[k].runs])) } : null,
+      use: u ? { since: u.since, as_of: u.as_of, days, homes: u.homes, runs: Object.fromEntries(Object.keys(u.sources).sort(cmp).map(k => [k, u.sources[k].runs])) } : null,
       time: t ? { since: t.since, as_of: t.as_of } : null, signals: S ? S.sha : null, graph: g ? g.stamp.commit.slice(0, 12) : null, why_none: [!u && use?.why, !t && time?.why, sWhy, gWhy].filter(Boolean) },
     rows };
 }
@@ -159,7 +159,7 @@ export async function readRank(state) {
 
 /** the first line: what was measured, since when, what not and why */
 export function rankHead(R) {
-  const m = R.measured, use = m.use ? `use since ${m.use.since} (${m.use.days} days; runs ${Object.entries(m.use.runs).map(([k, n]) => `${k} ${n}`).join(', ')}; this computer)` : 'use: not measured';
+  const m = R.measured, use = m.use ? `use since ${m.use.since} (${m.use.days} days; runs ${Object.entries(m.use.runs).map(([k, n]) => `${k} ${n}`).join(', ')}; ${homesText(m.use.homes)})` : 'use: not measured';
   const not = Object.entries(m.why).map(([w, n]) => `${n} ${w}`).join(', ');
   return `rank at ${R.commit} as of ${R.as_of}: ${m.files} files measured, ${m.not_measured} not${not ? ` (${not})` : ''}; ${use}; ${m.time ? `time since ${m.time.since}` : 'time: not measured'}; `
     + `${m.signals ? `change: signals at ${m.signals}` : 'change: not measured'}; ${m.graph ? `imports: graph at ${m.graph}` : 'imports: no code graph'}`;
