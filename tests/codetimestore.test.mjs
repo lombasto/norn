@@ -91,8 +91,8 @@ test('a file edited since its profile keeps its totals and loses its functions a
   const r = foldTime({ state, repo, now: NOW });
   assert.equal(r.skipped.stale_content, 1);
   assert.deepEqual(dayFile(state, '2026-12-02').files.dash['lib/x.mjs'], { self_us: 250000, total_us: 250000, c: {} });
-  assert.deepEqual(await timeFile({ state, repo, file: 'lib/x.mjs', now: NOW }), { measured: true, kinds: ['dash'], self_us: 250000, total_us: 250000, stale: true, fns: [], lines: [] });
-  assert.deepEqual(await timeFile({ state, repo, file: 'lib/y.mjs', now: NOW }), { measured: true, kinds: ['dash'], self_us: 50000, total_us: 50000, stale: false, fns: [['c', 2, null, 50000, 50000]], lines: [[2, 50000]] });
+  assert.deepEqual(await timeFile({ state, repo, file: 'lib/x.mjs', now: NOW }), { measured: true, kinds: ['dash'], self_us: 250000, total_us: 250000, samples: {}, stale: true, fns: [], lines: [] });
+  assert.deepEqual(await timeFile({ state, repo, file: 'lib/y.mjs', now: NOW }), { measured: true, kinds: ['dash'], self_us: 50000, total_us: 50000, samples: {}, stale: false, fns: [['c', 2, null, 50000, 50000]], lines: [[2, 50000]] });
   fs.writeFileSync(path.join(repo, 'lib/y.mjs'), Y + '// edited after the fold\n');   // the disk moved on after the fold
   const y = await timeFile({ state, repo, file: 'lib/y.mjs', now: NOW });
   assert.deepEqual([y.stale, y.self_us, y.fns, y.lines], [true, 50000, [], []]);
@@ -100,6 +100,16 @@ test('a file edited since its profile keeps its totals and loses its functions a
   assert.equal(n.measured, false); assert.match(n.why, /lib\/none\.mjs/);
   const e = await timeFile({ state: mkTmp('meta-cts-'), repo, file: 'lib/x.mjs', now: NOW });
   assert.equal(e.measured, false); assert.match(e.why, /nothing folded/);
+});
+
+test('timeFile keeps a samples kind out of self_us, total_us, functions and lines, and names it with its count (code-heat S13)', async () => {
+  const { repo, state } = setup(), at = NOW - 60 * MIN;
+  handOverTime(state, line(at));
+  handOverTime(state, line(at, { src: 'py-spy', kind: 'file', unit: 'samples', interval_us: null, files: { 'lib/x.mjs': { ...hashOf(X), f: [['a', 2, 7, 9], ['b', 5, 3, 3]], l: [[3, 7], [6, 3]] } } }));
+  foldTime({ state, repo, now: NOW });
+  assert.deepEqual(await timeFile({ state, repo, file: 'lib/x.mjs', now: NOW }), { measured: true, kinds: ['dash'], self_us: 250000, total_us: 250000, samples: { 'file:py-spy:samples': 10 }, stale: false,
+    fns: [['a', 2, null, 200000, 250000], ['b', 5, null, 50000, 50000]], lines: [[3, 200000], [6, 50000]] }, 'the counts are no microseconds: apart, never added');
+  assert.deepEqual(await timeFile({ state, repo, file: 'lib/y.mjs', now: NOW }), { measured: true, kinds: ['dash'], self_us: 50000, total_us: 50000, samples: {}, stale: false, fns: [['c', 2, null, 50000, 50000]], lines: [[2, 50000]] });
 });
 
 test('keeping: the day 30 days before today is removed at the next fold, the one 29 days before stays', () => {

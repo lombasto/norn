@@ -66,6 +66,7 @@ export function rank({ index, signals, use, time, graph, tests, browser, now }) 
   // time per file: its self time per kind (the share is over its kind's busy time, never across kinds) and its functions over the kinds
   const tk = new Map(), tf = new Map();
   for (const x of t?.fns || []) {
+    if (t.kinds[x.kind]?.unit === 'samples') continue;   // a count is no microseconds: it would outweigh us in tf and in the 80 % cut over T.self_us (us only)
     const k = tk.get(x.file) || tk.set(x.file, new Map()).get(x.file); k.set(x.kind, (k.get(x.kind) || 0) + x.self_us);
     const fm = tf.get(x.file) || tf.set(x.file, new Map()).get(x.file), id = x.name + '\0' + x.line, e = fm.get(id) || fm.set(id, { name: x.name, line: x.line, n: 0 }).get(id); e.n += x.self_us;
   }
