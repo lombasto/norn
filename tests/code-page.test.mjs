@@ -125,6 +125,21 @@ test('code-heat S3 Heat: "Where the time goes" heads the view, the top functions
   assert.deepEqual(CODE_SUBS.map(([k]) => k), ['files', 'growth', 'heat', 'map'], 'still four views');
 });
 
+test('code-heat S13: the time table prints N samples for a samples kind\'s rows and its kind words, never ms / s; the drawer names its count apart', () => {
+  const SK = 'file:py-spy:samples', t = { ...TIME, kinds: { ...TIME.kinds, [SK]: { profiles: 1, wall_us: 36, idle_us: 0, busy_us: 36, counted: false, interval_us: null, unit: 'samples' } },
+    fns: [...TIME.fns, { kind: SK, file: 'game/main.py', name: 'inner', line: 2, self_us: 10, total_us: 20, share: 10 / 36 }] };
+  const h = code(base({ sub: 'heat', size: [], growth: [], churn: [], time: t }));
+  assert.match(h, /data-id="game\/main\.py" tabindex="0"><td data-label="function"><span class="mono small">inner<\/span><\/td><td data-label="file"><span class="mono small">game\/main\.py:2<\/span><\/td><td data-label="self" class="num">10 samples<\/td><td data-label="total" class="num">20 samples<\/td><td data-label="share of busy" class="num">27\.8 %<\/td>/);
+  assert.match(h, /900\.0 ms<\/td>/, 'the us kind\'s rows stay in ms');
+  const words = h.match(/file:py-spy:samples: [^;·]*/)[0];
+  assert.equal(words, 'file:py-spy:samples: 1 profile, busy 36 samples (no sampling rate given: shares only) ');
+  const file = { ...row('engine/a.mjs', { lines: 12 }), born: '2026-07-01', bytes: 80, days: WEEKS, last: [], signals: 'abc123def456', partners: [], fixes: { n_90d: 0, n_365d: 0, last: [] }, fixes_na: null };
+  const ft = { measured: true, kinds: ['dash'], self_us: 250000, total_us: 400000, samples: { [SK]: 10 }, stale: false, fns: [['a', 2, null, 200000, 250000]], lines: [] };
+  assert.match(code(base({ sub: 'files', list: LIST, file_id: 'engine/a.mjs', file, file_time: ft })), /id="code-file-time">self 250\.0 ms · total 400\.0 ms in the last 7 days \(dash\) · file:py-spy:samples: 10 samples self \(no sampling rate given: counts, not time\)<\/p>/);
+  const only = code(base({ sub: 'files', list: LIST, file_id: 'engine/a.mjs', file, file_time: { ...ft, kinds: [], self_us: 0, total_us: 0, fns: [] } }));
+  assert.match(only, /id="code-file-time">file:py-spy:samples: 10 samples self \(no sampling rate given: counts, not time\)<\/p>/, 'no us kind: no 0 ms');
+});
+
 // code-heat S7: the ranked list (coderank.mjs, rank.json's rows with a reading) and the sessions (codetimestore.mjs sessionsAt), as part=heat returns them
 const use = o => ({ listed: true, source: 'node', runs: 2140, called_in: 3, loaded_in: 3, calls: 9, step: 1, last: '2026-11-30', fns_total: 12, fns_never: 9, data_only: false, browser: false, ...o });
 const RANKED = { v: 1, commit: 'abc123def456', as_of: '2026-12-02T10:00:00.000Z',

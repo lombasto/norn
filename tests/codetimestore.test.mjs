@@ -102,6 +102,16 @@ test('a file edited since its profile keeps its totals and loses its functions a
   assert.equal(e.measured, false); assert.match(e.why, /nothing folded/);
 });
 
+test('timeFile keeps a samples kind out of self_us, total_us, functions and lines, and names it with its count (code-heat S13)', async () => {
+  const { repo, state } = setup(), at = NOW - 60 * MIN;
+  handOverTime(state, line(at));
+  handOverTime(state, line(at, { src: 'py-spy', kind: 'file', unit: 'samples', interval_us: null, files: { 'lib/x.mjs': { ...hashOf(X), f: [['a', 2, 7, 9], ['b', 5, 3, 3]], l: [[3, 7], [6, 3]] } } }));
+  foldTime({ state, repo, now: NOW });
+  assert.deepEqual(await timeFile({ state, repo, file: 'lib/x.mjs', now: NOW }), { measured: true, kinds: ['dash'], self_us: 250000, total_us: 250000, samples: { 'file:py-spy:samples': 10 }, stale: false,
+    fns: [['a', 2, null, 200000, 250000], ['b', 5, null, 50000, 50000]], lines: [[3, 200000], [6, 50000]] }, 'the counts are no microseconds: apart, never added');
+  assert.deepEqual(await timeFile({ state, repo, file: 'lib/y.mjs', now: NOW }), { measured: true, kinds: ['dash'], self_us: 50000, total_us: 50000, samples: {}, stale: false, fns: [['c', 2, null, 50000, 50000]], lines: [[2, 50000]] });
+});
+
 test('keeping: the day 30 days before today is removed at the next fold, the one 29 days before stays', () => {
   const { repo, state } = setup(), d30 = NOW - 30 * DAY, d29 = NOW - 29 * DAY;
   handOverTime(state, line(d30)); handOverTime(state, line(d29));
