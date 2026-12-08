@@ -153,9 +153,14 @@ test('the Norn page bar (stage NAV): one row of 4 links + More, the open one fil
 
 // META-TEND P6: SloppaChoppa's vendored art (norn-art-orc/out, ORC-1 round 5 + 6) under the asset map's names: each file its exact
 // size, palette-indexed (colour type 3), binary alpha, and every colour its pixels use on palette.hex
-test('the orc art: every orc asset present at its size, indexed, binary alpha, on the palette', () => {
+// RM-b-33 S2: the header busts' mood faces (orc-32 / orc-16 -uneasy|angry|furious) sit at their base's size and scale
+test('the orc art: orc-32 and orc-16 have uneasy, angry and furious variants, each at its base size, indexed, binary alpha, on the palette', () => {
   const orc = Object.values(ASSETS).filter(a => a.file.startsWith('orc-'));
-  assert.equal(orc.length, 10);
+  assert.equal(orc.length, 16);
+  for (const b of ['orc-32', 'orc-16']) for (const m of ['uneasy', 'angry', 'furious']) {
+    const v = ASSETS[`${b}-${m}`]; assert.ok(v, `${b}-${m}`);
+    assert.deepEqual([v.file, v.w, v.h, v.k], [`${b}-${m}.png`, ASSETS[b].w, ASSETS[b].h, ASSETS[b].k], `${b}-${m}: its base's size and scale`);
+  }
   for (const a of orc) {
     const b = fs.readFileSync(path.join(N, 'art', a.file));
     assert.deepEqual([b.readUInt32BE(16), b.readUInt32BE(20), b[24], b[25]], [a.w, a.h, 8, 3], a.file);

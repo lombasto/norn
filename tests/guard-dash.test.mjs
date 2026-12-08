@@ -43,7 +43,7 @@ test('GET /api/guard: code, tests and the instruction scan in one ranked list, e
     assert.deepEqual((await guardRow(f, code.id)).explain, { ...explainOf('K2'), waiver: 'norn rec add waiver --rule K2 --scope fp1 --why "<why it may stay>"' }, 'RM-27: the row explains its rule and names the waiver path');
     assert.equal(g.rows[0].id, code.id, 'the new blocker ranks first');
     assert.ok(g.rows.some(r => r.type === 'tests' && r.go.tab === 'tests' && !r.new), 'a baseline row stays not new on a later scan');
-    assert.deepEqual(g.voice, { popups: 'off', daily_cap: 3, mood_colour: true, mood_top: 100, mood_uneasy: 25, mood_angry: 50, mood_furious: 75 },
+    assert.deepEqual(g.voice, { popups: 'off', daily_cap: 3, mood_colour: true, mood_face: true, mood_top: 100, mood_uneasy: 25, mood_angry: 50, mood_furious: 75 },
       'pop-ups ship off (DIR-36); the header part carries the mood defaults in voice (RM-b-33)');
     assert.equal(types.find(t => t.type === 'code').open, 1);
     assert.deepEqual(sum.errors, []);

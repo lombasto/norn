@@ -4,7 +4,7 @@
 // the deliverables (merged via git) and cost.mjs (usageOfRun + costRollup's calibration); no new records, no second accounting
 // path - the window's runs and plan % must equal costRollup's for the same window (`check`).
 import path from 'node:path';
-import { usageOfRun, costRollup } from './cost.mjs';
+import { usageOfRun, costRollup, homeSessions } from './cost.mjs';
 import { runKey } from './models.mjs';
 import { loadState } from './records.mjs';
 import { loadDeliverables, deliverablesView, deliverableConfig } from './deliverables.mjs';
@@ -44,15 +44,17 @@ function quant(xs) {
 }
 const pct = (n, of) => (of ? (100 * n) / of : null);
 
-/** The list price of one run in $: Claude = the recorded cost_usd; a typed executor = its price_usd_per_mtok x tokens; else null. */
+/** The list price of one run in $: Claude = its tokens x their model's list price (usage-context S1b: its session in the account cache, the
+ *  runs table's $; the CLI's cost_usd left out the subagents); a typed executor = its price_usd_per_mtok x tokens; else null. */
 function usdOf(r, u, executors) {
-  if (typeof r.end?.cost_usd === 'number') return r.end.cost_usd;
+  if (u.family === 'claude') return u.tokens ? u.tokens.usd : null;   // a provider's tokens carry a Claude list $: its own price below
   const price = executors?.[r.data?.executor]?.price_usd_per_mtok;
   return typeof price === 'number' && Number.isFinite(u.total) ? (u.total / 1e6) * price : null;
 }
 
 /**
- * One window. parts: [{ project, items (fold items; runs are kind 'run'), dlvs: dlvFacts(...) rows, executors (project.json executors) }];
+ * One window. parts: [{ project, items (fold items; runs are kind 'run'), dlvs: dlvFacts(...) rows, executors (project.json executors), state (its
+ * state dir: the home's account cache, cost.mjs homeSessions; none = ended Claude runs unpriced) }];
  * o: { now, days, by (key | executor | model | agent | lane), usdPerPct, projectsDir, codexDir, cache, memo }. plan % = a Claude run's
  * list-price $ (its tokens x its model's price per type, cost.mjs) / the budget's usd_per_pct (usage-priced S1).
  * -> { days, since, by, rows: [{ key, runs, ended, out %, wall_min, wall_budget, cacheR_per_done, merged72, reverted, usd_per_run,
@@ -66,7 +68,7 @@ export function cvWindow(parts, o = {}) {
   const tot = { runs: 0, plan_pct: null };
   for (const p of parts) {
     const runs = (p.items || []).filter(i => i.kind === 'run');
-    const ro = { now, days, usdPerPct: o.usdPerPct ?? null, projectsDir: o.projectsDir, codexDir: o.codexDir, cache, memo, project: p.project };
+    const ro = { now, days, usdPerPct: o.usdPerPct ?? null, projectsDir: o.projectsDir, codexDir: o.codexDir, cache, memo, project: p.project, sessions: p.state ? homeSessions(p.state) : null };
     const R = costRollup(runs, ro), perPct = o.usdPerPct || null;
     rollup.runs += R.rows.reduce((a, x) => a + x.runs, 0);
     if (R.totals.claude.pct !== null) rollup.plan_pct = (rollup.plan_pct ?? 0) + R.totals.claude.pct;
@@ -174,7 +176,7 @@ export function renderCv(c) {
   return [CV_HEADER, `# CV - worker track record (${c.projects.join(', ')}; ${c.now.slice(0, 16)}Z)`, '',
     'Outcome % over ended runs; wall = start -> end; merged 72 h = DONE runs whose deliverable reached main within 72 h of the run\'s end / '
     + 'DONE runs with a deliverable; reverted = MERGE runs STOPPED "smoke red ... reverted" on the lane\'s last DONE run; $ = list price '
-    + '(Claude: recorded cost_usd; typed executors: price_usd_per_mtok; else -); plan % = cost.mjs %-of-week share.', '',
+    + '(Claude: the tokens of its session x list price; typed executors: price_usd_per_mtok; else -); plan % = cost.mjs %-of-week share.', '',
     ...c.windows.map(w => renderWindow(w))].join('\n');
 }
 /** The check-in pack's CV table: the top `top` keys by runs in the first (7 d) window, <= max bytes. */
@@ -197,7 +199,7 @@ export function cvPart(project = {}, { state = project.state, git = makeGit(), d
   const items = Object.values(loadState(state).items);
   const dl = dlvs ? Object.values(loadDeliverables(state)) : [];
   const facts = dl.length ? dlvFacts(dl, deliverablesView({ stateDir: state, project, git }).rows, { main: deliverableConfig(project).main, git }) : [];
-  return { project: project.name || path.basename(path.resolve(state)), items, dlvs: facts, executors: project.executors || {} };
+  return { project: project.name || path.basename(path.resolve(state)), items, dlvs: facts, executors: project.executors || {}, state };
 }
 
 /** Write <stateDir>/views/CV.md (or file) like every view: a hand edit (text whose hash is not the last written) is refused.

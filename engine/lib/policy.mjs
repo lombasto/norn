@@ -90,8 +90,8 @@ export const POLICY_DEFAULTS={
     // code-heat S11 (codecli.mjs tickSummary): summary = the tick writes the area summaries (one area at a time, at most weekly each), off | on;
     // off by default: on at one home only until RM-a-93 joins the homes' code stores (PLAN-code-heat 4.5); `norn code summary write` works either way
   overlap:{enabled:true},   // GAP-12: the overlap check of running lanes against the remote's branches and open PRs (overlap.mjs overlapOn)
-  voice:{popups:'off',daily_cap:3,mood_colour:true,mood_top:100,mood_uneasy:25,mood_angry:50,mood_furious:75},   // META-TEND P6 (DEC-264, DIR-36): SloppaChoppa's pop-ups ship OFF until the owner's 11-21 review; the badge works from day one
-    // RM-b-33 S1 (DIR-b-5): the header bubble's mood colour - the open count's band; the three edges are % of mood_top (norn/orc.mjs moodBand)
+  voice:{popups:'off',daily_cap:3,mood_colour:true,mood_face:true,mood_top:100,mood_uneasy:25,mood_angry:50,mood_furious:75},   // META-TEND P6 (DEC-264, DIR-36): SloppaChoppa's pop-ups ship OFF until the owner's 11-21 review; the badge works from day one
+    // RM-b-33 S1 (DIR-b-5): the header bubble's mood colour - the open count's band; the three edges are % of mood_top (norn/orc.mjs moodBand); S2: his face per band
   launch:{roles:{worker:'full',merge:'full',checkin:'full',chat:'full'},profiles:{}},
   // META-GUARD R1 (DIR-23): the live usage guard (guard.mjs) - runaway = k x the peers' median above floor_m M cache reads; over the hand-off line for N calls; tool spam (tool_result_k 36 = the ~80,000 characters its old 20 meant, counted by tokens.mjs)
   guard:{k:3,floor_m:5,min_peers:3,peer_days:14,over_handoff_turns:5,tool_result_k:36,tool_share_pct:40,tool_share_floor_m:2,mail_tool_spam:true,push:false},
@@ -201,6 +201,7 @@ export const SETTINGS=[
   S('voice','policy.voice.popups','SloppaChoppa pop-ups',en(['off','on','quiet']),'He pops up bottom-right by himself only for a NEW finding at warn level or above, once per finding: on = animated, quiet = still frames, off = never (the header badge and the Guard page work either way; a click on him always calls him up).','off','On = an interruption per new finding, up to the daily cap; never while you type, never over Send.',['dashboard header + Guard page']),
   S('voice','policy.voice.daily_cap','SloppaChoppa pop-ups per day',int(0,10),'At most this many unprompted appearances a day (this browser); 0 = none.','3','Higher = more interruptions.',['dashboard header']),
   S('voice','policy.voice.mood_colour','Header mood colour',bool,'On: the SloppaChoppa bubble in the header shows the open findings of the project (the number the Slop page counts) and turns cyan, yellow, orange, then red as they pile up, by the bands below. Off: it shows the warn-level findings new since you last opened Slop, amber (cyan when one is high).','on','Display only.',['dashboard header']),
+  S('voice','policy.voice.mood_face','Header mood face',bool,'On: the face of SloppaChoppa in the header (his axe on a phone) follows the same bands: calm, uneasy, angry, then furious as open findings pile up, and the name of the button says his mood. Off: his calm face at every count. The Norn look only (the classic look shows a word).','on','Display only.',['dashboard header']),
   S('voice','policy.voice.mood_top','Header mood: top end (open findings)',int(4,10000),'The open count the bands are measured against: the edges below are percents of it, so changing it moves every band. At it and past it the bubble stays red.','100','Display only: lower = red sooner.',['dashboard header']),
   S('voice','policy.voice.mood_uneasy','Header mood: yellow from (% of the top end)',int(1,99),'The bubble turns yellow at this percent of the top end (cyan below it). The three edges must rise.','25','Display only.',['dashboard header']),
   S('voice','policy.voice.mood_angry','Header mood: orange from (% of the top end)',int(1,99),'The bubble turns orange at this percent of the top end; above the yellow edge, below the red one.','50','Display only.',['dashboard header']),
@@ -345,7 +346,7 @@ export const SECTIONS=[
   {id:'voice',label:'Slop voice',help:'SloppaChoppa on the Slop page: his pop-ups and how often (DEC-264), and his header bubble\'s colour.',subs:[
     {id:'onoff',label:'On / off',help:'One switch for all of SloppaChoppa in this project (DIR-52); his pop-ups are the row below.'},
     {id:'popups',label:'Pop-ups',help:'Off by default until the owner review of SloppaChoppa (DIR-36).'},
-    {id:'mood',label:'Header mood',help:'The colour of his header bubble as open findings pile up: cyan, yellow, orange, red (DIR-b-5).'}]},
+    {id:'mood',label:'Header mood',help:'The colour of his header bubble and his face as open findings pile up: cyan, yellow, orange, red; calm, uneasy, angry, furious (DIR-b-5).'}]},
   // NORN-UI-SYNC: multi-home sync - a pane sub renders from the server's sync block (ui.mjs syncPane); the leases are normal rows; basic: set up from
   // the page, like Notifications
   {id:'sync',label:'Sync',basic:true,help:'Multi-home sync: this machine as one home of a project built on several machines (docs/MULTI-HOME.md).',subs:[

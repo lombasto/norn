@@ -12,7 +12,7 @@ import { readSignals } from './codesignals.mjs';
 import { testsFor, IMPACT_FILE } from './testtimes.mjs';
 import { POLICY_DEFAULTS } from './policy.mjs';
 import { idNum } from './records.mjs';
-import { usageOfRun } from './cost.mjs';
+import { usageOfRun, homeSessions } from './cost.mjs';
 import { runTranscript } from './standing.mjs';
 import { transcriptReads } from './readev.mjs';
 import { defaultProjectsDir } from './billing.mjs';
@@ -103,7 +103,7 @@ export const cardMarks = state => (fs.existsSync(markDir(state)) ? fs.readdirSyn
 /** the finished marked runs per group: tokens per run, distinct files read per run, the done rate -> { ok, why?, min, groups: { <test>, control } }.
  *  marks: [{ run, group }] (default the card's), names: [test group, control group] (default card, control);
  *  usageOf(item) -> { total } (cost.mjs), readsOf(item) -> number | null (the run's transcript Read calls); a run they cannot measure is counted apart */
-export function cardReport({ state, items, marks = cardMarks(state), names = ['card', 'control'], projectsDir = defaultProjectsDir(), usageOf = it => usageOfRun(it, { projectsDir }), readsOf = it => readsOfRun(it, projectsDir) }) {
+export function cardReport({ state, items, marks = cardMarks(state), names = ['card', 'control'], projectsDir = defaultProjectsDir(), usageOf = (sessions => it => usageOfRun(it, { projectsDir, sessions }))(homeSessions(state)), readsOf = it => readsOfRun(it, projectsDir) }) {
   const groups = Object.fromEntries(names.map(k => [k, []])), [a, b] = names;
   for (const m of marks) { const it = items[m.run]; if (it && ENDED.includes(it.state) && groups[m.group]) groups[m.group].push(it); }
   const sizes = Object.fromEntries(names.map(k => [k, { runs: groups[k].length }])), min = CARD_LIMITS.min_group;

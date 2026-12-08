@@ -35,6 +35,7 @@ import { tickSlop } from './slop/daily.mjs';
 import { refreshDue, notOfferedNow, BUILT_IN } from './models.mjs';
 import { tickTests } from './testscli.mjs';
 import { tickBench } from './dashbench.mjs';
+import { tickSpeed } from './speed.mjs';
 import { tickCode } from './codecli.mjs';
 import { tickBranches } from './branches.mjs';
 import { checkinCv } from './cv.mjs';
@@ -43,7 +44,7 @@ import { projectOverlap, laneConflicts } from './overlap.mjs';
 import { gatherIntents, casesOf, actionsOf, rulingsOf, openCase, caseAction, itemStages, collideFile, readCollide, roleOf, mainRef, firstParentBefore, ownWork } from './intents.mjs';
 import { landOutcome } from './landing.mjs';
 import { tickDeploy } from './deploy.mjs';
-import { runsTotal } from './cost.mjs';
+import { runsTotal, homeSessions } from './cost.mjs';
 import { refusals } from './scope.mjs';
 import { collisions, collidePolicy, staleCaveats, caveatSuffix, laneAlive, ahead, wholeRepo, closeCause, realOf, demotedClasses, otherOf, absorbedOf } from './collide.mjs';
 import { sendMail } from './mail.mjs';
@@ -530,7 +531,7 @@ export function outcomePass(state, p, { now = Date.now(), usage = {}, lanes = nu
   const cfg = deliverableConfig(p), repo = cfg.repo || p.root, ref = repo && fs.existsSync(repo) ? mainRef(repo, { main: cfg.main, remote: cfg.remote }) : null;
   const all = loadState(state).items, runs = Object.values(fold(readEvents(recordsFile(state, 'run'))).items).filter(r => r.kind === 'run');
   const dlvs = Object.values(fold(readEvents(recordsFile(state, 'deliverable'))).items).filter(x => x.kind === 'deliverable'), F = { runs, dlvs, items: all, state, lanes }, out = [];
-  const total = rs => runsTotal(rs, { now, ...usage }), byId = new Map(runs.map(r => [r.id, r]));
+  const sessions = homeSessions(state), total = rs => runsTotal(rs, { now, sessions, ...usage }), byId = new Map(runs.map(r => [r.id, r]));
   for (const c of open) {
     const d = c.data || {}, opened = msOf(c.history[0].ts), stale = d.kind === 'stale';
     const a = stale ? null : sideOf(d.a?.lane, opened, F), b = stale ? null : sideOf(d.b?.lane, opened, F), cause = closeCause(c, { a, b }, now);
@@ -636,6 +637,9 @@ function tickPass(o, g = {}) {
     // the Tests tab's charts: a detached `norn tests history` (git only) once a day (a dry tick only with o.spawnTests)
     if (o.tests !== false && (!o.dry || o.spawnTests)) { try { const t = tickTests(p, state, { metaCmd: META_CMD, spawnFn: o.spawnTests }); if (t) tickLog(state, `${tag}: ${t}`); } catch (e) { tickLog(state, `${tag}: tests history: ${e.message}`); } }
     ph.lap('tests');
+    // tool-wait S2: the worker speed reading STATUS shows - a detached `norn speed --hours 168` once a day per state root (a dry tick only with o.spawnSpeed)
+    if (o.speed !== false && (!o.dry || o.spawnSpeed)) { try { const s = tickSpeed(state, { metaCmd: META_CMD, spawnFn: o.spawnSpeed }); if (s) tickLog(state, `${tag}: ${s}`); } catch (e) { tickLog(state, `${tag}: speed reading: ${e.message}`); } }
+    ph.lap('speed');
     if (o.code !== false && (!o.dry || o.spawnCode)) { try { const t = tickCode(p, state, { metaCmd: META_CMD, spawnFn: o.spawnCode }); if (t) tickLog(state, `${tag}: ${t}`); } catch (e) { tickLog(state, `${tag}: code history: ${e.message}`); } }
     ph.lap('code');
     // perf-decay D3: the dashboard's daily bench - a detached low-priority `dash-bench.mjs --copy` once a local day after 02:00 (a dry tick only with o.spawnBench)

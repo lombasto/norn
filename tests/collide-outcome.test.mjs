@@ -16,6 +16,7 @@ import { collidePass, outcomePass } from '../engine/lib/tick.mjs';
 import { casesOf, caseView, readCollide, gatherIntents } from '../engine/lib/intents.mjs';
 import { closeCause, realOf, demotedClasses, collideReport } from '../engine/lib/collide.mjs';
 import { digest } from '../engine/lib/digest.mjs';
+import { refreshAccountUsage } from '../engine/lib/cost.mjs';
 
 const NORN = path.join(import.meta.dirname, '..', 'engine', 'bin', 'norn.mjs');
 const OLD = '2026-01-05T10:00:00Z';
@@ -39,8 +40,15 @@ function repo(files, at = OLD) {
   const r = { t, home, state, p: { name: 'k', root: fwd(home), state, policy: {} } };
   r.lane = (lane, from = 'origin/main') => { const wt = path.join(t, 'wt', lane); git(home, at, 'worktree', 'add', '-q', '-b', `norn/${lane}`, wt, from); return wt; };
   r.edit = (wt, at2, file, fn, msg) => { const f = path.join(wt, file); put(f, fn(fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : BASE(file))); git(wt, at2, 'add', '-A'); git(wt, at2, 'commit', '-qm', msg); return git(wt, at2, 'rev-parse', 'HEAD'); };
-  r.run = (lane, stage, o = {}) => record(state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane, stage, ...o } }).id;
-  r.end = (id, outcome = 'done', u = null) => record(state, { kind: 'run', ev: 'end', id, by: 'launcher', data: { outcome, exit: outcome === 'done' ? 0 : 1, ...(u ? { usage: u } : {}) } });
+  let n = 0;
+  r.run = (lane, stage, o = {}) => record(state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane, stage, session_id: `s-${++n}`, ...o } }).id;
+  // usage-context S1b: a run's tokens are its session's in the home's account cache: u is one call at its start, then the cache is refreshed
+  r.end = (id, outcome = 'done', u = null) => {
+    if (u) { const x = loadState(state).items[id], pd = path.join(t, 'claude-projects');
+      put(path.join(pd, 'C--wt', x.data.session_id + '.jsonl'), JSON.stringify({ type: 'assistant', timestamp: x.created, requestId: 'q' + id, message: { id: 'm' + id, model: 'claude-opus-5-5', usage: u } }) + '\n');
+      refreshAccountUsage({ projectsDir: pd, cacheFile: path.join(state, 'account-usage.json') }); }
+    return record(state, { kind: 'run', ev: 'end', id, by: 'launcher', data: { outcome, exit: outcome === 'done' ? 0 : 1 } });
+  };
   r.dlv = (lane, tip, run) => record(state, { kind: 'deliverable', ev: 'create', by: 'launcher', data: { repo: fwd(home), branch: `norn/${lane}`, tip, lane, run, delivers: lane, source: 'run', done_utc: new Date().toISOString() } }).id;
   r.merged = (id, tip, at2, mc) => record(state, { kind: 'deliverable', ev: 'merged', id, by: 'launcher', data: { how: 'git', tip, merged_at: at2, ...(mc ? { merge_commit: mc } : {}) } });
   r.pr = (id, number) => record(state, { kind: 'deliverable', ev: 'pr', id, by: 'launcher', data: { url: `https://example.invalid/pull/${number}`, number, repo: 'o/r', head: 'x', base: 'main' } });

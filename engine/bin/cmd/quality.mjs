@@ -35,6 +35,7 @@ import { turnsOf, checkOf, refit, CHECK } from '../../lib/tokencheck.mjs';
 import { stageSizes, verdict, sizingThresholds, agentSizes, startupNeed, rowFor, startupLine } from '../../lib/sizing.mjs';
 import { ctxLimits } from '../../lib/ctxlimit.mjs';
 import { usageWeek, formatUsageWeek, fileLine } from '../../lib/usageweek.mjs';
+import { accountCacheFile } from '../../lib/cost.mjs';
 import { readingsNow } from '../../lib/calib.mjs';
 import { idleReport, formatIdle, findSession, CAP } from '../../lib/idlegaps.mjs';
 import { threadFile } from '../../lib/chatact.mjs';
@@ -391,10 +392,11 @@ export function usageCmd(argv, env, out, err) {
     if (!Number.isFinite(now)) throw new RunError(`--now ${flags.now} is not a date`);
     const B = withDefaults(m.budget || {});
     const readings = flags.week ? readingsNow({ budget: B, ...spendSources(m, env) }, new Date(now)) : null;   // model-limits S2c: the weekly estimate + model readings
-    // usage-context S1a: the sessions outside runs read the account cache the dashboard's refresher keeps (its first project's state; read only, never scanned here)
+    // usage-context S1a / S1b: the sessions outside runs and every ended Claude run's $ read the account cache the dashboard's refresher keeps
+    // (the newest of the home's project states: a project first before keeps a stale one; read only, never scanned here)
     const u = usageWeek(targets.map(t => ({ ...cvPart(t.project || {}, { state: t.state }), root: t.project?.root ?? null, state: t.state })), { now, week: !!flags.week, resetAt: B.reset, usdPerPct: B.usd_per_pct ?? null,
       projectsDir: projectsDirOf(m.machine, env), codexDir: path.join(env.USERPROFILE || env.HOME || '', '.codex', 'sessions'), sources: !!flags.sources, lean: true, readings,
-      accountFile: path.join(targets[0].state, 'account-usage.json') });
+      accountFile: accountCacheFile(targets[0].state) });
     out(flags.json ? JSON.stringify(u, null, 1) : formatUsageWeek(u, { by: flags.by }));
     return 0;
   } catch (e) {

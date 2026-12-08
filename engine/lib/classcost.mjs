@@ -26,10 +26,10 @@ function unitKey(r, byId) {
 
 /**
  * parts: [{ project, items (fold items), dlvs: [{ id, runs, merged_at }], policy ({ executors, critical_lanes }) }];
- * o: { now, since (ms), projectsDir, codexDir, cache, memo, cat (the model catalogue: models.mjs) } -> { since, rows, byClass, byClassModel, open, inferred_runs, fable }
+ * o: { now, since (ms), projectsDir, codexDir, cache, memo, sessions (the account cache: cost.mjs sessionUsage), cat (the model catalogue: models.mjs) } -> { since, rows, byClass, byClassModel, open, inferred_runs, fable }
  */
 export function classCost(parts, o = {}) {
-  const now = o.now ?? Date.now(), since = o.since ?? now - 7 * 86400000, uo = { projectsDir: o.projectsDir, codexDir: o.codexDir, cache: o.cache || new Map(), memo: o.memo || new Map() };
+  const now = o.now ?? Date.now(), since = o.since ?? now - 7 * 86400000, uo = { projectsDir: o.projectsDir, codexDir: o.codexDir, cache: o.cache || new Map(), memo: o.memo || new Map(), sessions: o.sessions };
   const units = [], fable = { runs: [], projects: {} };
   let open = 0, inferred = 0;
   for (const p of parts) {

@@ -2,7 +2,7 @@
 // the run records + deliverables + cost.mjs (no new records). Temp dirs / in-memory fold items only.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { costRollup } from '../engine/lib/cost.mjs';
+import { costRollup, refreshAccountUsage, homeSessions, fromUsage } from '../engine/lib/cost.mjs';
 import { cv, cvWindow, renderCv, cvPack, dlvFacts, CV_HEADER } from '../engine/lib/cv.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
@@ -37,6 +37,19 @@ function fixture() {
     run('RUN-12', 0.5, W('kestrel-implementer', { budget_min: 60 }), null),                     // running
   ];
 }
+// usage-context S1b: a Claude run's $ is its session in the home's account cache. Each ended Claude run's end usage becomes its session's one
+// call (a second after its start) in a cache in state (homeSessions finds it there) -> the part's state. A provider run keeps its own bill
+function onAccount(items, state = mkTmp('meta-cv-acct-'), now = NOW) {
+  const pd = path.join(state, 'projects'); fs.mkdirSync(path.join(pd, 'C--wt'), { recursive: true });
+  for (const r of items) {
+    const u = r.end?.usage; if (r.kind !== 'run' || !u || r.data.kind === 'provider') continue;
+    r.data.session_id ??= r.id;
+    fs.writeFileSync(path.join(pd, 'C--wt', r.data.session_id + '.jsonl'), JSON.stringify({ type: 'assistant', timestamp: new Date(Date.parse(r.created) + 1000).toISOString(), requestId: 'q' + r.id,
+      message: { id: 'm' + r.id, model: r.data.model, role: 'assistant', content: [], usage: u } }) + '\n');
+  }
+  refreshAccountUsage({ projectsDir: pd, cacheFile: path.join(state, 'account-usage.json'), now });
+  return state;
+}
 const part = (items, extra = {}) => ({ project: 'kestrel', items, dlvs: [], executors: { glm: { type: 'claude-compatible', price_usd_per_mtok: 2 } }, ...extra });
 const O = { now: NOW, usdPerPct: 1 };
 const row = (w, agent, effort = 'medium') => w.rows.find(r => r.key.agent === agent && r.key.effort === effort);
@@ -57,13 +70,14 @@ test('cvWindow: one row per (executor, model, effort, agent); outcome % over end
 });
 
 test('cvWindow: wall minutes and wall / budget_min (median, p90); cacheR per DONE; $ per run beside plan % per run', () => {
-  const w = cvWindow([part(fixture())], { ...O, days: 7 });
+  const items = fixture(), w = cvWindow([part(items, { state: onAccount(items) })], { ...O, days: 7 });
   const im = row(w, 'kestrel-implementer');
   assert.deepEqual(im.wall_min, { median: 60, p90: 120 }, 'ended walls 30, 90, 60, 120, 6');
   assert.deepEqual(im.wall_budget, { median: 1, p90: 2, n: 5 });
   assert.equal(im.cacheR_per_done, 2000, '(1000 + 3000) / 2 DONE');
-  assert.equal(im.usd_runs, 4, 'killed RUN-5 has no recorded cost: unpriced');
-  assert.equal(im.usd_per_run, 5 / 4);
+  assert.equal(im.usd_runs, 4, 'killed RUN-5 has no session in the cache: unpriced');
+  const list = [usage(1000, 10), usage(3000, 10), usage(500), usage(500)].reduce((a, u) => a + fromUsage(u, 'claude-opus-5-5').usd, 0);
+  assert.ok(Math.abs(im.usd_per_run - list / 4) < 1e-12, "a Claude run's $ is its session's tokens at list price, not the CLI's cost_usd");
   assert.ok(im.plan_pct > 0 && Math.abs(im.plan_pct_per_run - im.plan_pct / 4) < 1e-12, 'plan % per measured Claude run');
   const cx = w.rows.find(r => r.key.executor === 'codex-sol');
   assert.equal(cx.usd_per_run, null, 'codex: no published price in the executor data -> -');
@@ -76,8 +90,8 @@ test('cvWindow: wall minutes and wall / budget_min (median, p90); cacheR per DON
 
 test('kill criterion: runs and plan % equal costRollup over the same window (cost.mjs reused, never a second accounting path)', () => {
   for (const days of [7, 30]) {
-    const items = fixture(), w = cvWindow([part(items)], { ...O, days });
-    const r = costRollup(items, { now: NOW, days, usdPerPct: 1 });
+    const items = fixture(), state = onAccount(items), w = cvWindow([part(items, { state })], { ...O, days });
+    const r = costRollup(items, { now: NOW, days, usdPerPct: 1, sessions: homeSessions(state) });
     const runs = r.rows.reduce((a, x) => a + x.runs, 0);
     assert.equal(w.totals.runs, runs);
     assert.equal(w.rows.reduce((a, x) => a + x.runs, 0), runs);
@@ -147,8 +161,9 @@ function tempState() {
   const ts = h => new Date(Date.now() - h * H).toISOString();
   const ev = (seq, id, e, h, data) => JSON.stringify({ v: 1, seq, ts: ts(h), id, kind: 'run', ev: e, by: 'launcher', run: null, data }) + '\n';
   const d1 = { kind: 'worker', executor: 'claude', model: 'claude-opus-5-5', effort: 'high', agent: 'kestrel-implementer', lane: 'x', budget_min: 60 };
-  fs.writeFileSync(path.join(st, 'runs.jsonl'), ev(1, 'RUN-1', 'start', 2, d1) + ev(2, 'RUN-1', 'end', 1, { outcome: 'done', usage: usage(100), cost_usd: 0.25 })
-    + ev(3, 'RUN-2', 'start', 40 * 24, d1) + ev(4, 'RUN-2', 'end', 40 * 24 - 1, { outcome: 'stopped', usage: usage(100), cost_usd: 1 }));
+  fs.writeFileSync(path.join(st, 'runs.jsonl'), ev(1, 'RUN-1', 'start', 2, { ...d1, session_id: 'S-1' }) + ev(2, 'RUN-1', 'end', 1, { outcome: 'done', usage: usage(100), cost_usd: 0.25 })
+    + ev(3, 'RUN-2', 'start', 40 * 24, { ...d1, session_id: 'S-2' }) + ev(4, 'RUN-2', 'end', 40 * 24 - 1, { outcome: 'stopped', usage: usage(100), cost_usd: 1 }));
+  onAccount(Object.values(loadState(st).items), st, Date.now());   // the CLI reads the home's account cache (cvPart's state)
   return { d, st };
 }
 const cli = (args, env) => { const o = [], e = []; const code = main(args, env, s => o.push(s), s => e.push(s)); return { code, out: o.join('\n'), err: e.join('\n') }; };
@@ -164,7 +179,7 @@ test('norn cv [--by] [--since Nd] [--json]: both windows by default; one with --
     const j = JSON.parse(cli(['cv', '--state', st, '--since', '60d', '--json'], env).out);
     assert.deepEqual(j.windows.map(w => w.days), [60]);
     assert.equal(j.windows[0].rows[0].runs, 2);
-    assert.equal(j.windows[0].rows[0].usd_per_run, 0.625);
+    assert.deepEqual([j.windows[0].rows[0].usd_runs, j.windows[0].rows[0].usd_per_run], [1, fromUsage(usage(100), 'claude-opus-5-5').usd], "RUN-2 (40 d) is past the account cache's 10 days: unpriced");
     assert.deepEqual(JSON.parse(cli(['cv', '--state', st, '--by', 'lane', '--json'], env).out).windows[0].rows.map(r => r.key), [{ lane: 'x' }]);
     assert.equal(cli(['cv', '--state', st, '--by', 'persona'], env).code, 2);
     assert.equal(cli(['cv', '--state', st, '--since', 'week'], env).code, 2);
