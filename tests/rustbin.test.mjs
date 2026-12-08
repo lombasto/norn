@@ -173,7 +173,7 @@ test('the cov variant of a part is named <bin>-<sha12>-cov and built with instru
   assert.equal(path.basename(exe), `norn-code-${sha}-cov${EXE}`);
   assert.equal(path.dirname(exe), path.dirname(binOf('code', { src, store })), 'beside the release binary in the one store');
   assert.equal(targetOf('code', store, true), path.join(store, 'target', 'code-cov'));
-  assert.match(buildOf('code', { src, store, cov: true }), /^RUSTFLAGS="-C instrument-coverage" cargo build --release --locked --target-dir "[^"]+\/target\/code-cov" /);
+  assert.match(buildOf('code', { src, store, cov: true }), /^RUSTFLAGS="-C instrument-coverage" LLVM_PROFILE_FILE="[^"]+\/target\/code-cov\/build-%m\.profraw" cargo build --release --locked --target-dir "[^"]+\/target\/code-cov" /);
   const run = (c, a, o) => { calls.push({ c, a, o }); return c === 'cargo' ? cargoSync('norn-code', [])(a) : version(c); };
   assert.deepEqual(ensurePart('code', { src, store, cov: true, cc: () => null, run }), { ok: true, built: true });
   const cargo = calls.filter(x => x.c === 'cargo');
