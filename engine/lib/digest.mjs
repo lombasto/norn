@@ -249,8 +249,9 @@ export function digest(stateDir, project = {}, { now = Date.now(), git = makeGit
   return { project: project?.name ?? null, at: new Date(now).toISOString(), window_h: WINDOW_H, sections, counts };
 }
 
-// the split? rows of the queued runs (one state fold shared by every prediction; the class the queue record stamped)
-const splitRows = (items, policy) => Object.values(items).filter(r => r.kind === 'run' && r.state === 'queued').flatMap(r => {
+// the split? rows of the queued runs of a stage (no stage: nothing to split, as at launch; one state fold shared by every prediction; the class
+// the queue record stamped)
+const splitRows = (items, policy) => Object.values(items).filter(r => r.kind === 'run' && r.state === 'queued' && r.data.stage).flatMap(r => {
   const p = predictTurns(null, { lane: r.data.lane, stage: r.data.stage, agent: r.data.agent ?? null, cls: r.data.class ?? null }, { items }), line = splitLine(p, policy);
   return line ? [{ id: r.id, lane: r.data.lane ?? null, stage: r.data.stage ?? null, median: p.median, p75: p.p75, split_turns: sizingThresholds(policy).split_turns, basis: p.basis, peers: p.peers.map(x => x.run), line }] : [];
 });
