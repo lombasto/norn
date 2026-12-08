@@ -254,10 +254,10 @@ test('norn size: each session line names its churn part; a hand-off chain lists 
   const cli = (...a) => spawnSync(process.execPath, [META, 'size', ...a, '--state', state], { encoding: 'utf8', timeout: 60000, windowsHide: true });
   const txt = cli('--lane', 'sap');
   assert.equal(txt.status, 0, txt.stderr);
-  assert.match(txt.stdout, new RegExp(`^- ${ids[0]} handoff: .*; churn 0 \(no predecessor\)$`, 'm'));
-  assert.match(txt.stdout, new RegExp(`^- ${ids[1]} handoff: .*; churn 410k = start-up 50k \+ ${ids[0]} past 170k 360k$`, 'm'));
-  assert.match(txt.stdout, new RegExp(`^- ${ids[2]} done: .*; churn 305k = start-up 125k \+ ${ids[1]} past 170k 180k$`, 'm'));
-  assert.match(txt.stdout, new RegExp(`^chain ${ids.join(' -> ')}: churn 715k \(${ids[1]} 410k, ${ids[2]} 305k\)$`, 'm'));
+  assert.match(txt.stdout, new RegExp(`^- ${ids[0]} handoff: .*; churn 0 \\(no predecessor\\)$`, 'm'));
+  assert.match(txt.stdout, new RegExp(`^- ${ids[1]} handoff: .*; churn 410k = start-up 50k \\+ ${ids[0]} past 170k 360k$`, 'm'));
+  assert.match(txt.stdout, new RegExp(`^- ${ids[2]} done: .*; churn 305k = start-up 125k \\+ ${ids[1]} past 170k 180k$`, 'm'));
+  assert.match(txt.stdout, new RegExp(`^chain ${ids.join(' -> ')}: churn 715k \\(${ids[1]} 410k, ${ids[2]} 305k\\)$`, 'm'));
   const j = JSON.parse(cli('--lane', 'sap', '--json').stdout);
   assert.deepEqual(j.sessions.map(s => s.churn.churn), [0, 410000, 305000]);
   assert.deepEqual(j.chains, [{ runs: ids, churn: 715000 }]);

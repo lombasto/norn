@@ -32,7 +32,7 @@ import { guardScan, guardWatch, openGuards, formatGuard, contextSources, fileRea
 import { runTranscript, transcriptTrace, contextProbe, probeTable, probeFile } from '../../lib/standing.mjs';
 import { sessionTranscripts } from '../../lib/readev.mjs';
 import { turnsOf, checkOf, refit, CHECK } from '../../lib/tokencheck.mjs';
-import { stageSizes, verdict, sizingThresholds, agentSizes, startupNeed, rowFor, startupLine } from '../../lib/sizing.mjs';
+import { stageSizes, verdict, sizingThresholds, agentSizes, startupNeed, rowFor, startupLine, chainsOf } from '../../lib/sizing.mjs';
 import { ctxLimits } from '../../lib/ctxlimit.mjs';
 import { usageWeek, formatUsageWeek, fileLine } from '../../lib/usageweek.mjs';
 import { accountCacheFile } from '../../lib/cost.mjs';
@@ -746,6 +746,8 @@ export const SIZE_USAGE = 'usage: norn size [RUN-n | --lane L [--stage STAGE]] [
   + 'start-up need: the p75 of the first-edit context of the ended sessions of the stage + their median growth after it (no peer in the stage: '
   + 'the last 20 runs of the agent), against the no-new-step mark of the row of the role in the project policy now; below it, the smallest row '
   + 'of the role (then its _1m row) whose mark covers it. '
+  + 'churn (what a hand-off costs beyond the work): the context of a continuation summed before its first work edit + that of its predecessor summed at or '
+  + 'past the no-new-step mark the predecessor ran under; a first session has none; a chain line sums its continuations. '
   + 'Counted as: ' + TOKEN_METHOD;
 
 export function sizeCmd(argv, env, out, err) {
@@ -783,14 +785,20 @@ export function sizeCmd(argv, env, out, err) {
     const raise = line && need.need_k > ctxLimits(project?.policy, s.role).no_new_step_k, v = verdict(s.sessions, sizingThresholds(project?.policy), raise ? line : null);
     const startup = need ? { ...need, role: s.role, row: rowFor(need.need_k, project?.policy, s.role), line } : null;
     for (const x of s.sessions) { const d = items[x.run]?.data || {}; x.read_price = readPrice(d.brief, d.worktree, x.marks?.handoff_k ?? handoffOf(project?.policy, d)); }
-    if (flags.json) { out(JSON.stringify({ ...s, verdict: v, startup }, null, 1)); return 0; }
-    const k = n => (Number.isFinite(n) ? `${Math.round(n / 1000)}k` : '-');
+    const chains = chainsOf(s.sessions);
+    if (flags.json) { out(JSON.stringify({ ...s, verdict: v, startup, chains }, null, 1)); return 0; }
+    const k = n => (Number.isFinite(n) ? `${Math.round(n / 1000)}k` : '-'), byRun = new Map(s.sessions.map(x => [x.run, x]));
+    // usage-context S3: the churn part of a session - a continuation's start-up + its predecessor's context past the mark that one ran under
+    const churnWords = x => { const c = x.churn; if (!c) return 'churn not measured'; if (!x.resume_of) return 'churn 0 (no predecessor)';
+      const pm = (byRun.get(x.resume_of)?.marks ?? items[x.resume_of]?.data?.ctx_marks)?.no_new_step_k;
+      return `churn ${k(c.churn)} = start-up ${k(c.startup_cr)} + ${x.resume_of} ${pm ? `past ${pm}k ${k(c.tail_cr)}` : 'marks not recorded'}`; };
     out(`${s.lane}${s.stage ? ' / ' + s.stage : ''}: ${s.sessions.length} session(s)`);
     for (const x of s.sessions) {
       const z = x.size || {}, mk = x.marks ? `${x.marks.no_new_step_k}/${x.marks.handoff_k}/${x.marks.hard_max_k}k` : 'not recorded';
-      out(`- ${x.run} ${x.outcome || '-'}: floor ${k(z.floor)}, first edit ${k(z.first_edit)}, peak ${k(z.peak)}; marks ${mk}; orders ${x.orders.join(', ') || 'none'}; commits ${z.commits ?? '-'}`);
+      out(`- ${x.run} ${x.outcome || '-'}: floor ${k(z.floor)}, first edit ${k(z.first_edit)}, peak ${k(z.peak)}; marks ${mk}; orders ${x.orders.join(', ') || 'none'}; commits ${z.commits ?? '-'}; ${churnWords(x)}`);
       out(`  ${x.read_price?.line ?? 'reading list: no brief file'}`);
     }
+    for (const c of chains) out(`chain ${c.runs.join(' -> ')}: churn ${k(c.churn)} (${c.runs.slice(1).map(r => `${r} ${k(byRun.get(r).churn?.churn)}`).join(', ')})`);
     out(`verdict: ${v.words}`);
     if (line && !(raise && v.code === 'thrashing')) out(line);   // a thrashing verdict already ends with it
     return 0;
