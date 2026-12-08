@@ -175,7 +175,7 @@ test('code-heat S3 the drawer\'s Time block: totals, functions (8 at most) and h
   const file = { ...row('engine/a.mjs', { lines: 12 }), born: '2026-07-01', bytes: 80, days: WEEKS, last: [], signals: 'abc123def456', partners: [], fixes: { n_90d: 0, n_365d: 0, last: [] }, fixes_na: null };
   const text = ['// a', 'export function a() {', '  return 1;', '}', 'export function b() {', `  return '${'x'.repeat(100)}';`, '}'].join('\n') + '\n';
   const fns = [['a', 2, null, 200000, 250000], ['b', 5, null, 50000, 50000], ...Array.from({ length: 7 }, (_, i) => [`f${i}`, 8 + i, null, 1000 - i, 1000])];
-  const ft = { measured: true, kinds: ['dash'], self_us: 250000, total_us: 400000, stale: false, fns, lines: [[3, 200000], [6, 50000]] };
+  const ft = { measured: true, kinds: ['dash'], self_us: 250000, total_us: 400000, samples: {}, stale: false, fns, lines: [[3, 200000], [6, 50000]] };
   const h = code(base({ sub: 'files', list: LIST, file_id: 'engine/a.mjs', file, file_time: ft, source: { file: 'engine/a.mjs', text } }));
   assert.match(h, /<h4>Changes together with<\/h4>[^]*<h4>Time<\/h4>[^]*<h4>Last fixes<\/h4>/);
   assert.match(h, /<p class="small" id="code-file-time">self 250\.0 ms · total 400\.0 ms in the last 7 days \(dash\)<\/p>/);

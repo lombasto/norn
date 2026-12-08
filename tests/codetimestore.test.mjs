@@ -91,8 +91,8 @@ test('a file edited since its profile keeps its totals and loses its functions a
   const r = foldTime({ state, repo, now: NOW });
   assert.equal(r.skipped.stale_content, 1);
   assert.deepEqual(dayFile(state, '2026-12-02').files.dash['lib/x.mjs'], { self_us: 250000, total_us: 250000, c: {} });
-  assert.deepEqual(await timeFile({ state, repo, file: 'lib/x.mjs', now: NOW }), { measured: true, kinds: ['dash'], self_us: 250000, total_us: 250000, stale: true, fns: [], lines: [] });
-  assert.deepEqual(await timeFile({ state, repo, file: 'lib/y.mjs', now: NOW }), { measured: true, kinds: ['dash'], self_us: 50000, total_us: 50000, stale: false, fns: [['c', 2, null, 50000, 50000]], lines: [[2, 50000]] });
+  assert.deepEqual(await timeFile({ state, repo, file: 'lib/x.mjs', now: NOW }), { measured: true, kinds: ['dash'], self_us: 250000, total_us: 250000, samples: {}, stale: true, fns: [], lines: [] });
+  assert.deepEqual(await timeFile({ state, repo, file: 'lib/y.mjs', now: NOW }), { measured: true, kinds: ['dash'], self_us: 50000, total_us: 50000, samples: {}, stale: false, fns: [['c', 2, null, 50000, 50000]], lines: [[2, 50000]] });
   fs.writeFileSync(path.join(repo, 'lib/y.mjs'), Y + '// edited after the fold\n');   // the disk moved on after the fold
   const y = await timeFile({ state, repo, file: 'lib/y.mjs', now: NOW });
   assert.deepEqual([y.stale, y.self_us, y.fns, y.lines], [true, 50000, [], []]);
