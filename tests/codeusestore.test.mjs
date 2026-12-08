@@ -172,7 +172,7 @@ test('with the code graph: loads by static imports, functions never called, data
 });
 
 // RM-a-93 S1: what sync.mjs publishes on the home branch: the window's closed days with a file, never today's, never one before the window
-test('closedDays: the window's days before today that have a day file, as code/use/days/<d>.json under the state', () => {
+test('closedDays: the window\'s days before today that have a day file, as code/use/days/<d>.json under the state', () => {
   const state = path.join(mkTmp('cds-'), 'state'), days = path.join(state, 'code', 'use', 'days'), d = n => new Date(NOW - n * DAY).toISOString().slice(0, 10);
   assert.deepEqual(closedDays(state, NOW), [], 'no store: none');
   fs.mkdirSync(days, { recursive: true });

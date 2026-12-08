@@ -30,8 +30,8 @@ import { arrivalNotices, listMail } from './mail.mjs';
 import { withDefaults, renameRetry } from './policy.mjs';
 import { machineBudgetFile, liveBudget } from './runs.mjs';
 import { CAPS_FILE, effectiveCaps, writeCaps } from './homecaps.mjs';
-import { closedDays as useDays, daysDir as useDaysDir } from './codeusestore.mjs';
-import { closedDays as timeDays, daysDir as timeDaysDir } from './codetimestore.mjs';
+import { closedDays as useDays, dirs as useDirs } from './codeusestore.mjs';
+import { closedDays as timeDays, dirs as timeDirs } from './codetimestore.mjs';
 
 // SPEC 3.3 as data: the shared kinds publish their log, the local kinds with a read-only copy publish it under copy/, the rest stay local
 const COPIED = ['run', 'deliverable'];
@@ -595,7 +595,7 @@ async function primedHome(cfg) {
   await snap.run(s, async () => {
     const ps = (await readdirA(cfg.state_root)).filter(e => e.isDirectory() && SEG.test(e.name)).map(e => path.join(cfg.state_root, e.name));
     await prime({ files: [...ps.map(p => path.join(p, 'home.json')), at(cfg, 'manifest')], stats: [at(cfg, 'stopped'), ...ps.flatMap(p => HOME_FILES.map(x => path.join(p, x.from)))],
-      dirs: ps.flatMap(p => [useDaysDir(p), timeDaysDir(p)]) });
+      dirs: ps.flatMap(p => [useDirs(p).days, timeDirs(p).days]) });
     // the code stores' closed days, listed from the folders just primed: homeWalk stats each of them
     await prime({ stats: ps.flatMap(p => [...useDays(p, Date.now()), ...timeDays(p, Date.now())].map(r => path.join(p, r))) });
   });

@@ -174,7 +174,7 @@ test('norn code time fold [--json] folds now; the tick starts it detached when a
 });
 
 // RM-a-93 S1: what sync.mjs publishes on the home branch: the window's closed days with a file, never today's, never one before the window
-test('closedDays: the window's days before today that have a day file, as code/time/days/<d>.json under the state', () => {
+test('closedDays: the window\'s days before today that have a day file, as code/time/days/<d>.json under the state', () => {
   const state = path.join(mkTmp('cds-'), 'state'), days = path.join(state, 'code', 'time', 'days'), d = n => new Date(NOW - n * DAY).toISOString().slice(0, 10);
   assert.deepEqual(closedDays(state, NOW), [], 'no store: none');
   fs.mkdirSync(days, { recursive: true });
