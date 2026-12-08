@@ -55,15 +55,27 @@ test('pickUse: the share in words and numbers; never ran with the counted-since 
   assert.equal(w('b/web.mjs').line, 'ran in 3 of 2,140 runs, under 1 %, last ran today 6:02');
   assert.deepEqual(w('b/web.mjs').notes, ['also runs in the browser, not counted there']);
   assert.deepEqual(w('b/page.mjs'), { line: 'not measured', notes: ['browser code: not counted there'] });
-  assert.deepEqual(w('c/x.rs'), { line: 'not measured', notes: ['no counter for this language yet'] });
+  assert.deepEqual(w('c/x.rs'), { line: 'not measured', notes: ['counted only by its part\'s coverage build: norn code use rust build <part>'] }, 'Rust with no source rust: the counter is a build away');
   assert.deepEqual(w('tests/p.test.mjs'), { line: 'a test: left out on purpose', notes: [] });
   const none = data({ use: null });
   assert.deepEqual(pickUse(none, id(none, 'a/p.mjs'), NOW), { line: 'not measured', notes: ['no counts yet'] });
   const two = data({ use: use({ b: { to: '2026-11-30' } }) }), w2 = f => pickUse(two, id(two, f), NOW), on2 = 'counted on 2 computers (here and home b to 2026-11-30)';
   assert.deepEqual(w2('a/p.mjs').notes, [on2], 'a copy joined: the drawer says both computers');
   assert.deepEqual(w2('a/u.mjs').notes, [on2, 'counted since 2026-11-25', 'last ran 19 days ago']);
-  assert.deepEqual(w2('c/x.rs'), { line: 'not measured', notes: ['no counter for this language yet'] }, 'not measured: no computers named');
+  assert.deepEqual(w2('c/x.rs'), { line: 'not measured', notes: ['counted only by its part\'s coverage build: norn code use rust build <part>'] }, 'not measured: no computers named');
   assert.equal(pickWhen(NOW - DAY, NOW), `yesterday 12:00`); assert.equal(pickWhen(NOW - 3 * DAY, NOW), '3 days ago');
+});
+
+// RM-a-95 S5: Norn's Rust parts counted by their cov variants (the source rust, `norn code use rust export`)
+test('a Rust file the source rust has steps by it on the map; without it in the export, or without the source, the reason says which', () => {
+  const withRust = (files = []) => { const u = use(); u.sources.rust = { runs: 4 }; for (const [f, x] of files) u.files.set(f, x); return data({ use: u }); };
+  const D = withRust([['c/x.rs', fu({ source: 'rust', runs: 4, called_in: 3, loaded_in: 3, calls: 70, step: 4, cmds: [] })]]), x = id(D, 'c/x.rs');
+  assert.equal(D.step[x], 4, 'stepped by the source rust');
+  assert.equal(D.sources[D.use[x][5]].name, 'rust');
+  assert.deepEqual(pickUse(D, x, NOW), { line: 'ran in 3 of 4 runs, 75 %, last ran today 6:02', notes: [] }, 'out of the rust runs');
+  const E = withRust();
+  assert.deepEqual(pickUse(E, id(E, 'c/x.rs'), NOW), { line: 'not measured', notes: ['in no rust export yet: its part ran no counted process, or it has no function'] }, 'no longer "no counter for this language yet"');
+  assert.equal(pickUse(data(), id(data(), 'c/x.rs'), NOW).notes[0], 'counted only by its part\'s coverage build: norn code use rust build <part>');
 });
 
 test('areaSvg with a pick: a neighbour with no dependent of the picked file says so in the muted words, not the accent', async () => {

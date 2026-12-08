@@ -1,12 +1,13 @@
 // RM-a-92 code-use S1: the rule that tells a real project from a fixture (codeuse.mjs useHome, PLAN 4.5). A layout under a mkTmp folder
 // with `tmp` pointed elsewhere counts; each condition broken alone gives null. hook-cost S1: the answer kept in local/code-rule.json.
+// RM-a-95 S5: rustUse, the one choice of a Rust part's binary (release or cov variant) and its profile's env, under the same rule.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { cleanTmp } from './helpers/tmp.mjs';
 import { useLayout } from './helpers/codeuse-fixture.mjs';
-import { useHome } from '../engine/lib/codeuse.mjs';
+import { useHome, rustUse, RUST_USE } from '../engine/lib/codeuse.mjs';
 
 after(cleanTmp);
 
@@ -77,4 +78,50 @@ test('the rule answers from its cache: a second call with machine.json and the p
     assert.equal(home(L, {}, [], { tmp: L.base }), null);
     assert.deepEqual([spy.n(cache), spy.n(L.projectFile), fs.existsSync(cache)], [0, 0, false]);
   } finally { spy.done(); }
+});
+
+// RM-a-95 S5: a cov variant beside the release binary in a store under the layout (no build: the files are empty, only their names count)
+function rustSetup(o = {}) {
+  const L = setup(o), bin = L.base + '/store/bin', sha = 'abcdef012345';
+  fs.mkdirSync(bin, { recursive: true });
+  const release = bin + `/norn-hook-${sha}.exe`, cov = bin + `/norn-hook-${sha}-cov.exe`;
+  fs.writeFileSync(release, ''); fs.writeFileSync(cov, '');
+  return { ...L, release, cov, sha };
+}
+const use = (L, o = {}) => rustUse('hook', { release: L.release, cov: L.cov, env: { META_ROOT: L.root }, argv: [], rule: { tmp: L.tmp, engine: L.engine }, rand: () => 0, ...o });
+
+test('rustUse: a counted run of a part runs its cov variant with LLVM_PROFILE_FILE under <home state>/code/use/rust/<part>, one run in N', () => {
+  const L = rustSetup(), u = use(L), N = RUST_USE.hook.every;
+  assert.equal(u.exe, L.cov);
+  assert.equal(u.counting, true);
+  assert.deepEqual(u.env, { LLVM_PROFILE_FILE: `${L.state}/code/use/rust/hook/${L.sha}-%p-%m.profraw` }, 'named by the variant (export reads it against that binary), one file per process and module');
+  assert.ok(fs.statSync(L.state + '/code/use/rust/hook').isDirectory(), 'its folder is made');
+  assert.ok(N > 1);
+  assert.equal(use(L, { rand: () => 1 / N - 1e-9 }).exe, L.cov, 'drawn: under 1 / N');
+  const not = use(L, { rand: () => 1 / N });
+  assert.deepEqual([not.exe, not.env, not.counting, not.why], [L.release, null, false, `not drawn (one run in ${N})`]);
+  assert.equal(rustUse('jobguard', { release: 'r', cov: 'c', rand: () => 0 }).exe, 'r', 'a part with no rate is never counted');
+});
+
+test('rustUse: an uncounted run, a test, a fixture state or a lane worktree\'s engine get the release binary and no env', () => {
+  const L = rustSetup();
+  for (const [o, why] of [[{ env: { META_ROOT: L.root, NODE_TEST_CONTEXT: 'child-v8' } }, 'a test process'], [{ argv: ['--state', L.tmp + '/state/x'] }, 'its state is under the temp folder'],
+    [{ rule: { tmp: L.tmp, engine: L.base + '/worktree/engine' } }, 'no project root holds this engine (a lane worktree)']]) {
+    const u = use(L, o);
+    assert.deepEqual([u.exe, u.env, u.counting, u.why], [L.release, null, false, why]);
+  }
+  assert.equal(fs.existsSync(L.state + '/code/use/rust'), false, 'nothing written for an uncounted run');
+});
+
+test('rustUse: a cov variant not built is never built: the release binary, and one reason kept for norn code use', () => {
+  const L = rustSetup();
+  fs.rmSync(L.cov);
+  const u = use(L), kept = L.state + '/code/use/rust/hook/unbuilt';
+  assert.deepEqual([u.exe, u.env, u.counting], [L.release, null, false]);
+  assert.match(u.why, /hook part's cov variant is not built for its source .*: norn code use rust build hook$/);
+  assert.equal(fs.readFileSync(kept, 'utf8'), u.why + '\n', 'one line');
+  assert.deepEqual(fs.readdirSync(L.base + '/store/bin'), [path.basename(L.release)], 'no build: the store holds the release binary only');
+  fs.writeFileSync(L.cov, '');
+  assert.equal(use(L).exe, L.cov);
+  assert.equal(fs.existsSync(kept), false, 'built since: the reason is gone');
 });
