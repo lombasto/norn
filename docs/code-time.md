@@ -144,7 +144,7 @@ over an LCOV file for code use (docs/code-use.md, "Feeding a source"), and its f
     its `profile` saved as JSON), fed as `--source browser`. DevTools > Performance > save writes a trace (`traceEvents`), not a V8
     profile: refused as neither format. The browser names its scripts by the URLs it loaded them from: a URL of
     `http://127.0.0.1`, `localhost` or `[::1]` (any port, the query dropped) is the repo file the dashboard serves for its path
-    (`engine/lib/dashserved.mjs` `servedFile`, the table `routes/files.mjs` serves from: `/ui.mjs` -> `engine/dash/ui.mjs`,
+    (`engine/lib/dashserved.mjs` `servedFile`, the table `engine/dash/routes/files.mjs` serves from: `/ui.mjs` -> `engine/dash/ui.mjs`,
     `/lib/nid.mjs` -> `engine/lib/nid.mjs`, `/pages/<f>`, `/norn/<f>`, `/` -> `engine/dash/index.html`). Another host's frame, or a
     path the dashboard serves no file for, adds to `other`. Only Norn's own repo holds these files, so feed it with `--project norn`.
   - **Collapsed stacks**: one stack a line, frames joined by `;`, the sample count at the end. py-spy's `--format raw` writes a frame
