@@ -1,7 +1,7 @@
 // META-UX-BUILD S1: the Instructions view in parts - the first answer is a small summary (the lists' counts, no list); each list is
 // its own part (GET /api/instructions?part=<name>), capped at what the page shows + its full count. Shared by the server (it cuts
 // the parts from the cached view) and the page. Pure, no I/O: the browser loads it too.
-export const INS_PARTS = ['files', 'rules', 'findings', 'hints', 'suggest', 'items'];
+export const INS_PARTS = ['files', 'repeats', 'findings', 'hints', 'suggest', 'items'];
 // suggest 30 = the Tighten list's length; hints / findings: the first 60 / 120 (the Guard lists every finding)
 // context-breakdown S2: items 300 per role (the part of one role, ?part=items&role=<role>); S3: the biggest 20 never- and 20 rarely-called
 // items of each launch profile (the card "Loaded, never called"; the rest counted, and in the figures)
@@ -35,8 +35,9 @@ export function insPart(v, name, { role = null } = {}) {
   if (name === 'suggest') return { suggest: (v.suggest || []).slice(0, INS_CAPS.suggest), suggest_n: (v.suggest || []).length };
   if (name === 'hints') return { hints: (v.hints || []).slice(0, INS_CAPS.hints), hints_n: (v.hints || []).length };
   if (name === 'findings') return { findings: (v.findings || []).slice(0, INS_CAPS.findings), findings_n: (v.findings || []).length };
-  // doc-findings-view H3: the rules themselves are Docs > Rules (docparts rulesPart); the checks page keeps the said-again cards
-  if (name === 'rules') return { rules: v.rules ? { cards: v.rules.cards || [] } : null };
+  // doc-findings-view H3: the rules themselves are Docs > Rules (docparts rulesPart); the checks page keeps the repeated-correction cards,
+  // cut from the scan's rule ledger (v.rules) as the part `repeats` (no-shim S3c: the part is named for what it shows)
+  if (name === 'repeats') return { repeats: v.rules ? { cards: v.rules.cards || [] } : null };
   throw Object.assign(new Error(`unknown part ${name} (one of ${INS_PARTS.join(', ')})`), { status: 400 });
 }
 

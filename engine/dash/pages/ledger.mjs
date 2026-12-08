@@ -129,14 +129,13 @@ export function renderRecord(r, d, ctx = {}) {
 
 // ---------- Ledger: one row per entry, newest first - time, kind chip, headline + labelled sub-lines, all through the prose renderer ----------
 const LED_CHIP = { 'check-in': 'ok', minor: 'idle', auto: 'warn', controller: 'claude', other: 'idle' };
-const LED_WORD = k => (k === 'other' ? 'notes' : k);
 export function ledgerRows(entries, d, ctx) {
   const px = pageProse(ctx), inl = t => proseLine(t, px);
   const subOf = x => `${x.label ? `<b>${esc(x.label)}</b> ` : ''}${inl(x.text)}`;
   return [...entries].map((e, i) => [e, i]).reverse().map(([e, i]) => {
     const body = e.kind === 'other' ? renderProse(e.raw, px) : `<div class="ledhead">${inl(e.headline)}</div>${e.subs.map(x => `<div class="ledsub">${subOf(x)}</div>`).join('')}`;
     const who = e.kind === 'controller' ? `<div class="id">${esc(e.label)}</div>` : '';
-    return `<tr id="led-${i}" data-state="${esc(e.kind)}"><td class="small mute ledt">${e.ts ? fmtTime(e.ts, ctx.now) : ''}</td><td class="ledk">${chip(LED_CHIP[e.kind], LED_WORD(e.kind))}${who}</td><td class="ledb">${body}</td></tr>`;
+    return `<tr id="led-${i}" data-state="${esc(e.kind)}"><td class="small mute ledt">${e.ts ? fmtTime(e.ts, ctx.now) : ''}</td><td class="ledk">${chip(LED_CHIP[e.kind], e.kind)}${who}</td><td class="ledb">${body}</td></tr>`;
   }).join('');
 }
 // RM-46 S3: a synced project's Homes + Claims blocks, above the ledger lines on the same page (no new tab); secs = a duration in words
@@ -157,7 +156,7 @@ function syncBlocks(d, ctx) {
 export function ledger(d, ctx) {
   const v = ctx.ledgerView ?? ledgerView, all = parseLedger(d.ledger), entries = all.filter(e => v.kinds.has(e.kind));
   const more = d.more ? `<button class="ghost" data-act="ledger-more">Show older (${esc(d.count ?? 100)} more lines)</button>` : '';
-  const kinds = filterChips('Kinds', LEDGER_KINDS.map(k => ({ act: 'ledger-kind', data: { show: k }, text: LED_WORD(k), n: all.filter(e => e.kind === k).length, on: v.kinds.has(k) })));
+  const kinds = filterChips('Kinds', LEDGER_KINDS.map(k => ({ act: 'ledger-kind', data: { show: k }, text: k, n: all.filter(e => e.kind === k).length, on: v.kinds.has(k) })));
   return `<div class="phead pagehead" id="ledger-head"><h2 class="ptitle">Ledger</h2>${kinds}</div>${syncBlocks(d, ctx)}
    <div class="filters"><input type="search" data-filter="ledger" placeholder="search text, ids  (e.g. RUN-12, merged)" aria-label="Search the ledger"><span class="small mute">${esc(d.file ?? 'no ledger file in project.json')} · ${esc(d.ledger.length)} of ${esc(d.total ?? d.ledger.length)} lines</span></div>
    <div class="tablecard"><table class="ledtab" id="ledger-lines" data-rows="ledger"><thead><tr><th>when</th><th>kind</th><th>entry</th></tr></thead><tbody>${ledgerRows(entries, d, ctx) || '<tr><td colspan="3" class="mute">empty</td></tr>'}</tbody></table>

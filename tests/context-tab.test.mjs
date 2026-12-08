@@ -43,7 +43,30 @@ test('the tab is Context (label + URL id); the API route stays /api/instructions
   assert.deepEqual(CONTEXT_SUBS.map(x => x[1]), ['Per role', 'Per file', 'Growth', 'Check-ins per day']);
 });
 
-test('4 numbers at most: one check-in, one worker, today by N sessions, the check-in load since the first day of the trend', () => {
+// no-shim S3c (RM-38): the checks page's part of repeated corrections is `repeats` in its id, its answer key and its title; `rules` is no part
+test('INS_PARTS holds repeats, not rules, and the title of each part names its id', () => {
+  assert.ok(INS_PARTS.includes('repeats')); assert.ok(!INS_PARTS.includes('rules'));
+  const cards = [{ id: 'c1' }], v = { rules: { rules: [], advisories: [], cards } };
+  assert.deepEqual(insPart(v, 'repeats'), { repeats: { cards } });
+  assert.throws(() => insPart(v, 'rules'), e => e.status === 400 && e.message.includes(INS_PARTS.join(', ')));
+  const s = { ...summary(), sub: 'checks', parts_loading: true, rows: ROWS };
+  const wait = renderTab('context', s);
+  for (const k of ['findings', 'repeats']) assert.match(wait, new RegExp(`id="ins-wait-${k}"><h3>${k[0].toUpperCase()}${k.slice(1)}</h3>`), `${k}: its loading card is titled by its id`);
+  assert.match(renderTab('context', { ...s, parts_loading: false, findings: [], repeats: { cards: [] } }), /id="ins-repeats"><h3>Repeats </, 'the card is titled by its id');
+});
+
+test('/api/instructions?part=rules is a 400 naming the parts; ?part=repeats answers the cards', { timeout: 120000 }, async () => {
+  const f = await fixture({ dash: { insTtlMs: 1e9 } });
+  try {
+    fs.writeFileSync(insViewFile(f.pa.state), JSON.stringify({ at: new Date().toISOString(), hash: 'h1', paras: [], ages: [], v: { project: 'kestrel', rows: [], hints: [], suggest: [], findings: [], rules: { rules: [], advisories: [], cards: [] } } }));
+    const old = await f.get('/api/instructions?project=kestrel&part=rules');
+    assert.equal(old.status, 400, JSON.stringify(old.data)); assert.match(old.data.error, new RegExp(`one of ${INS_PARTS.join(', ')}`));
+    const r = await f.get('/api/instructions?project=kestrel&part=repeats');
+    assert.equal(r.status, 200, JSON.stringify(r.data)); assert.deepEqual(r.data, { repeats: { cards: [] } });
+  } finally { await f.done(); }
+});
+
+test('4 numbers at most:one check-in, one worker, today by N sessions, the check-in load since the first day of the trend', () => {
   const ns = contextNumbers(summary());
   assert.equal(ns.length, 4);
   assert.deepEqual(ns.map(x => x.n), ['~32.8k', '~21.1k', '~386.5k', '-40 %']);
@@ -97,7 +120,7 @@ test('each sub-view is its own part: Per file (count card, file map, most tokens
   assert.match(growth, /<norn-chart id="ctx-growth"><script type="application\/json">[^]*<svg [^>]*preserveAspectRatio="xMidYMid meet"/, 'the zoomable chart');
   assert.doesNotMatch(renderTab('context', { ...s, sub: 'growing', parts_loading: false }), /id="ins-trend"/, 'no alias: sub=growing opens the first view');
   assert.match(renderTab('context', { ...s, sub: 'checkins', parts_loading: false }), /id="ins-checkins"[\s\S]*9<\/b> \(5 mechanical/);
-  const checks = renderTab('context', { ...s, sub: 'checks', parts_loading: false, rows: ROWS, findings: [], hints: [], suggest: [], rules: { cards: [] } });
+  const checks = renderTab('context', { ...s, sub: 'checks', parts_loading: false, rows: ROWS, findings: [], hints: [], suggest: [], repeats: { cards: [] } });
   for (const id of ['ins-managed', 'ins-findings-card', 'ins-repeats', 'ins-audits', 'ins-memory']) assert.match(checks, new RegExp(`id="${id}"`), id);
   // doc-findings-view H3: the ladder left the checks page for Docs > Rules (every rule once); no alias, no board of rules here
   for (const gone of ['ins-ladder', 'ins-board', 'ins-rule-findings']) assert.doesNotMatch(checks, new RegExp(`id="${gone}"`), `${gone} is gone`);

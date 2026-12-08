@@ -36,14 +36,14 @@ test('the summary carries no list, only its count; each part is capped at what t
   for (const k of ['rows', 'hints', 'suggest', 'findings', 'rules', 'evidence']) assert.equal(s[k], undefined, `${k} is a part, not in the first answer`);
   assert.deepEqual(s.counts, { files: 3, hints: 200, suggest: 700, findings: 300, rules: 220, advisories: 90 });
   assert.equal(s.managed.open, 300);
-  assert.deepEqual(INS_PARTS, ['files', 'rules', 'findings', 'hints', 'suggest', 'items']);
+  assert.deepEqual(INS_PARTS, ['files', 'repeats', 'findings', 'hints', 'suggest', 'items']);
   assert.equal(insPart(v, 'files').rows.length, 3);
   const sg = insPart(v, 'suggest');
   assert.equal(sg.suggest.length, INS_CAPS.suggest); assert.equal(sg.suggest_n, 700); assert.equal(sg.suggest[0].id, 'S-0');
   const h = insPart(v, 'hints'); assert.equal(h.hints.length, INS_CAPS.hints); assert.equal(h.hints_n, 200);
   const f = insPart(v, 'findings'); assert.equal(f.findings.length, INS_CAPS.findings); assert.equal(f.findings_n, 300);
-  // doc-findings-view H3: the ladder left Context (Docs > Rules cuts its own part); the checks page's rules part is its said-again cards
-  assert.deepEqual(insPart(v, 'rules'), { rules: { cards: v.rules.cards || [] } });
+  // doc-findings-view H3: the ladder left Context (Docs > Rules cuts its own part); the checks page's repeats part is the scan's repeated-correction cards
+  assert.deepEqual(insPart(v, 'repeats'), { repeats: { cards: v.rules.cards || [] } });
   assert.throws(() => insPart(v, 'nope'), /unknown part/);
   // context-breakdown S2: a role's items part is cut from the kept view: capped, its full count, and no file read on the request path
   const items = Array.from({ length: 450 }, (_, i) => ({ kind: 'skill', name: `made-up-skill-${i}`, source: 'user', part: 'skills', chars: 40, tokens: 12, loaded_in: 3 }));
@@ -67,7 +67,7 @@ test('the page: a pending first scan shows the refreshing chip (never blank); pa
   const calls = [];
   const parts = await loadParts('context', 'kestrel', { ...s, sub: 'checks' }, async u => { calls.push(u); return insPart(v, new URL(u, 'http://x').searchParams.get('part')); });
   assert.deepEqual(calls, contextParts('checks').map(k => `/api/instructions?project=kestrel&part=${k}`));
-  assert.deepEqual(contextParts('checks'), ['files', 'rules', 'findings']);
+  assert.deepEqual(contextParts('checks'), ['files', 'repeats', 'findings']);
   const html = renderTab('context', { ...s, sub: 'checks', refreshing: false, ...parts });
   assert.doesNotMatch(html, /id="ins-refreshing"/); assert.doesNotMatch(html, /inspart">loading/);
   assert.match(html, /data-go="slop" data-gosub="fix"/, 'S5: Hints + Tighten moved to Slop, one link away');
