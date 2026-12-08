@@ -791,14 +791,14 @@ export function sizeCmd(argv, env, out, err) {
     // usage-context S3: the churn part of a session - a continuation's start-up + its predecessor's context past the mark that one ran under
     const churnWords = x => { const c = x.churn; if (!c) return 'churn not measured'; if (!x.resume_of) return 'churn 0 (no predecessor)';
       const pm = (byRun.get(x.resume_of)?.marks ?? items[x.resume_of]?.data?.ctx_marks)?.no_new_step_k;
-      return `churn ${k(c.churn)} = start-up ${k(c.startup_cr)} + ${x.resume_of} ${pm ? `past ${pm}k ${k(c.tail_cr)}` : 'marks not recorded'}`; };
+      return `churn ${mTok(c.churn)} = start-up ${mTok(c.startup_cr)} + ${x.resume_of} ${pm ? `past ${pm}k ${mTok(c.tail_cr)}` : 'marks not recorded'}`; };
     out(`${s.lane}${s.stage ? ' / ' + s.stage : ''}: ${s.sessions.length} session(s)`);
     for (const x of s.sessions) {
       const z = x.size || {}, mk = x.marks ? `${x.marks.no_new_step_k}/${x.marks.handoff_k}/${x.marks.hard_max_k}k` : 'not recorded';
       out(`- ${x.run} ${x.outcome || '-'}: floor ${k(z.floor)}, first edit ${k(z.first_edit)}, peak ${k(z.peak)}; marks ${mk}; orders ${x.orders.join(', ') || 'none'}; commits ${z.commits ?? '-'}; ${churnWords(x)}`);
       out(`  ${x.read_price?.line ?? 'reading list: no brief file'}`);
     }
-    for (const c of chains) out(`chain ${c.runs.join(' -> ')}: churn ${k(c.churn)} (${c.runs.slice(1).map(r => `${r} ${k(byRun.get(r).churn?.churn)}`).join(', ')})`);
+    for (const c of chains) out(`chain ${c.runs.join(' -> ')}: churn ${mTok(c.churn)} (${c.runs.slice(1).map(r => `${r} ${mTok(byRun.get(r).churn?.churn)}`).join(', ')})`);
     out(`verdict: ${v.words}`);
     if (line && !(raise && v.code === 'thrashing')) out(line);   // a thrashing verdict already ends with it
     return 0;
