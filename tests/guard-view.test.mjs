@@ -126,3 +126,11 @@ test('readable-text S6: a Slop finding\'s why, what / why / what to do and a dec
   const aud = auditCard({ id: 'AUD-1', severity: 'medium', places: [{ file: 'C:/v/CLAUDE.md', line: 3 }], why: 'repeats DIR-2 of RULES.md', run: 'RUN-b-1', fix: { patch: '' } }, 'p');
   assert.match(aud, /<b>CLAUDE.md:3<\/b> <span class="prose pinline">repeats <a class="rid r-dir" href="#" data-rid="DIR-2" data-project="p">DIR-2<\/a> of <span class="ppath"/, 'the audit card\'s why');
 });
+
+test('no-shim S3b: a voice row says what its rule does - a shadow rule records, a plain WARN (M2) warns in the PR; one title per batch', () => {
+  const f = (rule, shadow) => ({ rule, level: 'WARN', file: 'src/a.mjs', line: 1, msg: `${rule} finding`, snippet: 'x', fp: 'fp-' + rule, new: true, voice: true, ...(shadow ? { shadow } : {}) });
+  const rows = guardRows({ voice: [{ branch: 'feat/v', run: 'RUN-1', findings: [f('M2'), f('M1', true)] }] }), by = Object.fromEntries(rows.map(r => [r.rate.rule, r]));
+  assert.doesNotMatch(by.M2.source, /shadow/); assert.match(by.M2.source, /warns in the PR, holds nothing/); assert.doesNotMatch(by.M2.title, /shadow/);
+  assert.match(by.M1.source, /shadow: recorded, never holds/); assert.match(by.M1.title, /shadow/);
+  assert.notEqual(by.M1.batch, by.M2.batch, 'two batches, each with its one title');
+});

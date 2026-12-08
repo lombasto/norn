@@ -61,7 +61,7 @@ function one(ws, depth) {
   const ci = /(^|[\\/])ci-suite\.mjs$/, script = name !== 'node' ? ws[0] : ws.some(x => x === '--check' || x === '-c') ? undefined : ws.slice(1).find(x => !x.startsWith('-'));
   if (script !== undefined && ci.test(script)) return { kind: ws.includes('--changed') ? 'test' : 'full', files: [], runner: 'ci-suite' };
   // test-diet S1: `norn tests run` is the runner of a run's node tests (testcache.mjs: the machine's result cache, policy.tests)
-  const nornAt = name === 'node' && /(^|[\\/])(norn|meta)\.mjs$/.test(ws[1] ?? '') ? 2 : /^(norn|meta)$/.test(name) ? 1 : -1;
+  const nornAt = name === 'node' && /(^|[\\/])norn\.mjs$/.test(ws[1] ?? '') ? 2 : name === 'norn' ? 1 : -1;
   if (nornAt > 0 && ws[nornAt] === 'tests' && ws[nornAt + 1] === 'run') { const pos = args(ws, nornAt + 2, /^--(base|project|state)$/); return { kind: 'test', files: pos.map(fileName).filter(Boolean), paths: pos.filter(fileName), runner: 'norn' }; }
   if (name === 'node' && ws.includes('--test')) {
     const pos = args(ws, 1, NODE_VAL);
@@ -75,7 +75,7 @@ function one(ws, depth) {
   if (/^(npm|yarn|pnpm)$/.test(name) && (ws[1] === 'test' || ws[1] === 't' || (ws[1] === 'run' && ws[2] === 'test'))) return { kind: 'full', files: [], runner: name };
   const other = name === 'npx' ? base(ws[1] ?? '') : name;
   if (/^(jest|vitest)$/.test(other) || (name === 'cargo' && /^(test|nextest)$/.test(ws[1])) || (name === 'go' && ws[1] === 'test') || name === 'ctest'
-    || (name === 'dotnet' && ws[1] === 'test') || (name === 'node' && /(^|[\\/])(norn|meta)\.mjs$/.test(ws[1] ?? '') && ws[2] === 'smoke') || (/^(norn|meta)$/.test(name) && ws[1] === 'smoke'))
+    || (name === 'dotnet' && ws[1] === 'test') || (name === 'node' && /(^|[\\/])norn\.mjs$/.test(ws[1] ?? '') && ws[2] === 'smoke') || (name === 'norn' && ws[1] === 'smoke'))
     return { kind: 'test', files: args(ws, 1, /^$/).map(fileName).filter(Boolean), runner: other };
   if (name === 'tail' && ws.slice(1).some(x => /^-[A-Za-z]*[fF]/.test(x) || x === '--follow' || x.startsWith('--follow='))) return { kind: 'watch', files: [], runner: 'tail' };
   if (/^(get-content|gc|cat|type)$/.test(name) && ws.some(x => /^-wait$/i.test(x))) return { kind: 'watch', files: [], runner: 'get-content' };

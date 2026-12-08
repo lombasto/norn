@@ -113,6 +113,7 @@ test('scope: the calls scope.mjs surely allows pass without Node; every other ca
   const test = pay('Bash', { command: 'node --test tests/a.test.mjs' }, w.wt), nt = pay('Bash', { command: 'norn tests run --changed' }, w.wt);
   assert.equal(JSON.parse(fs.readFileSync(scopeFile(w.state, 'RUN-1'), 'utf8')).tests_free, false);
   for (const p of [test, nt]) assert.equal(hook('scope', w.state, { input: p, node: NO_NODE }).status, 1, `Node judges: ${p}`);
+  silent(hook('scope', w.state, { input: pay('Bash', { command: 'meta tests run --changed' }, w.wt), node: NO_NODE }), 'no-shim S3b: the retired name `meta` is no test run');
   const free = path.join(w.root, 'free.json');
   fs.writeFileSync(free, JSON.stringify({ schema: 1, name: 'demo', title: 'Demo', root: w.root.replace(/\\/g, '/'), policy: { tests: { mode: 'changed', run_budget_min: 0, browser: 'allow', full_suite: 'allow' } } }));
   const spec = JSON.parse(fs.readFileSync(path.join(w.state, 'runs', 'RUN-1.spec.json'), 'utf8'));
