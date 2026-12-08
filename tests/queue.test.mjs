@@ -16,6 +16,7 @@ import { renderTab } from '../engine/dash/ui.mjs';
 import { tick } from '../engine/lib/tick.mjs';
 import { settled } from './helpers/settled.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
+import { readingFile, readingStamp } from '../engine/lib/liveusage.mjs';
 import { pageRow } from './helpers/lane-fixture.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -25,6 +26,8 @@ async function waitFor(fn, ms = 20000) {
   const t0 = performance.now();   // monotonic: a wall-clock step (the WSL runner's ~16 s) never expires the deadline early
   for (;;) { const v = fn(); if (v) return v; if (performance.now() - t0 > ms) throw new Error('timeout waiting'); await sleep(50); }
 }
+// the account's one usage reading (liveusage.mjs usageReading) at state root `root`, counted under `budget`: what the usage guard reads
+const writeReading = (root, budget, x) => fs.writeFileSync(readingFile(root), JSON.stringify({ v: 1, at: new Date().toISOString(), stamp: readingStamp(budget), models: [], ...x }));
 function sandbox() {
   const t = mkTmp('meta-queue-');
   const d = { t, state: path.join(t, 'state', 'demo'), locks: path.join(t, 'state', 'locks'), notes: path.join(t, 'NOTES.md') };
@@ -248,41 +251,40 @@ test('dash: queued runs are not agentsTree roots; Runs shows them as queued rows
 // only its RATE_OK exemption (NORN-WATCH S4 / DEC-688); a run off the Claude account (codex / typed) is not held by either
 test('fill: a Claude run stays queued past the weekly guard or at RATE_OK=0; MERGE is exempt from RATE_OK only', async () => {
   const d = sandbox();
-  const status = path.join(d.t, 'STATUS.md');
-  const setStatus = (weekly, ok) => fs.writeFileSync(status, `## Usage\r\n- estimated weekly now ~${weekly} % (calib 1 %)\r\nRATE_OK=${ok}\r\n`);
   const budget = { max_claude_workers: 1, weekly_stop_pct: 95, usage_rate_cap_pct_per_h: 0.43 };
-  const q = (stage, n) => queueRun(d.opts({ brief: d.brief('mode: done\n', `b${n}.md`), worktree: d.wt(n), lane: `l${n}`, stage, budget, statusFile: status })).run;
+  const setReading = (weekly, ok) => writeReading(path.dirname(d.state), budget, { weekly, rateOK: ok });
+  const q = (stage, n) => queueRun(d.opts({ brief: d.brief('mode: done\n', `b${n}.md`), worktree: d.wt(n), lane: `l${n}`, stage, budget })).run;
   const work = q('S1', 1), merge = q('MERGE', 2);
-  setStatus(96, 1);
+  setReading(96, true);
   assert.deepEqual(fillQueue(d.state), [], 'past the guard: nothing starts, MERGE included');
   assert.equal(d.item(work).state, 'queued');
   assert.equal(d.item(merge).state, 'queued');
-  setStatus(50, 0);
+  setReading(50, false);
   const got = fillQueue(d.state);
   assert.deepEqual(got.map(x => x.queued), [merge], 'RATE_OK=0: only the MERGE stage starts');
   assert.equal(d.item(work).state, 'queued');
   await d.ended(got[0].next);
-  setStatus(50, 1);
+  setReading(50, true);
   assert.deepEqual(fillQueue(d.state).map(x => x.queued), [work], 'under the guard and RATE_OK=1: it starts');
   const u = sandbox();
-  const held = queueRun(u.opts({ brief: u.brief('mode: done\n'), budget, statusFile: path.join(u.t, 'none.md') })).run;
-  assert.deepEqual(fillQueue(u.state), [], 'no STATUS: weekly unknown = held (as the auto-resume)');
+  const held = queueRun(u.opts({ brief: u.brief('mode: done\n'), budget })).run;
+  assert.deepEqual(fillQueue(u.state), [], 'no account reading: weekly unknown = held (as the auto-resume)');
   assert.equal(u.item(held).state, 'queued');
 });
 
 test('usageRefusal: one home for the weekly guard + RATE_OK (fill and auto-resume)', async () => {
   const { usageRefusal } = await import('../engine/lib/usageguard.mjs');
-  const t = mkTmp('meta-guard-'), sf = path.join(t, 'STATUS.md');
-  fs.writeFileSync(sf, '- estimated weekly now ~80.0 % (calib 1 %)\nRATE_OK=0\n');
-  const spec = (budget, stage) => ({ budget, stage, statusFile: sf });
-  assert.equal(usageRefusal(spec({}), t), null, 'no guard, no cap: nothing to check');
-  assert.equal(usageRefusal(spec({ weekly_stop_pct: 80 }), t), 'weekly 80.0 % >= guard 80 %');
-  // model-limits S3c: the term names its source - (live) when the number is Claude Code's own reading (newer than STATUS), nothing for the estimate
-  assert.equal(usageRefusal({ ...spec({ weekly_stop_pct: 95 }), live: { seven_day_pct: 96, resets_at_utc: null, at_utc: new Date(Date.now() + 60000).toISOString() } }, t, { rate: false }), 'weekly 96.0 % (live) >= guard 95 %');
-  assert.equal(usageRefusal(spec({ weekly_stop_pct: 95, usage_rate_cap_pct_per_h: 0.4 }), t), 'RATE_OK=0');
-  assert.equal(usageRefusal(spec({ weekly_stop_pct: 95, usage_rate_cap_pct_per_h: 0.4 }, 'MERGE'), t), null);
-  assert.equal(usageRefusal(spec({ weekly_stop_pct: 95, usage_rate_cap_pct_per_h: 0.4 }), t, { rate: false }), null, 'the auto-resume checks the guard only');
-  assert.equal(usageRefusal({ budget: { weekly_stop_pct: 95 }, statusFile: path.join(t, 'x') }, t), 'weekly unknown');
+  const t = mkTmp('meta-guard-'), state = path.join(t, 'demo');
+  // the account's one reading (80 %, RATE_OK=0) under each spec's budget: the guard reads it from the state dir's parent
+  const spec = (budget, stage) => { writeReading(t, budget, { weekly: 80, rateOK: false }); return { budget, stage }; };
+  assert.equal(usageRefusal(spec({}), state), null, 'no guard, no cap: nothing to check');
+  assert.equal(usageRefusal(spec({ weekly_stop_pct: 80 }), state), 'weekly 80.0 % >= guard 80 %');
+  // model-limits S3c: the term names its source - (live) when the number is Claude Code's own reading (newer than the account reading), nothing for the estimate
+  assert.equal(usageRefusal({ ...spec({ weekly_stop_pct: 95 }), live: { seven_day_pct: 96, resets_at_utc: null, at_utc: new Date(Date.now() + 60000).toISOString() } }, state, { rate: false }), 'weekly 96.0 % (live) >= guard 95 %');
+  assert.equal(usageRefusal(spec({ weekly_stop_pct: 95, usage_rate_cap_pct_per_h: 0.4 }), state), 'RATE_OK=0');
+  assert.equal(usageRefusal(spec({ weekly_stop_pct: 95, usage_rate_cap_pct_per_h: 0.4 }, 'MERGE'), state), null);
+  assert.equal(usageRefusal(spec({ weekly_stop_pct: 95, usage_rate_cap_pct_per_h: 0.4 }), state, { rate: false }), null, 'the auto-resume checks the guard only');
+  assert.equal(usageRefusal({ budget: { weekly_stop_pct: 95 } }, path.join(mkTmp('meta-guard-none-'), 'demo')), 'weekly unknown', 'no reading');
 });
 
 // META-GTP-CI-FILLWAKE F2: a fill that finds queue.lock held must not lose its wakeup. Deterministic interleave via the onPass seam

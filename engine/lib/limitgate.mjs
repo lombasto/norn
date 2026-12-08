@@ -117,7 +117,7 @@ function familyRefusal(spec, l, all) {
 // then refuses / holds it with the model's words. An explicit --model fable is routed work too (no flag forces the closed model).
 const machineExe = harness => { try { const mf = path.join(metaRoot(), 'local', 'machine.json'); return fs.existsSync(mf) ? loadMachine(mf)?.[harness]?.exe : undefined; } catch { return undefined; } };
 // model-limits S2b (PLAN-S2 4.3): a model the usage guard holds (usageguard.modelHold: its reading at weekly_stop_pct) is routed the
-// same way, why `usage guard: Fable 96.0 % >= 95 %`, until the weekly reset on its STATUS line. A model with no reading (unknown) waits.
+// same way, why `usage guard: Fable 96.0 % >= 95 %`, until the account reading's next weekly reset. A model with no reading (unknown) waits.
 const guardHold = o => { const h = modelHold(o, o.state); return h && !h.unknown ? { model: h.model, line: `usage guard: ${h.label} ${h.reading} % >= ${h.stop} %`, reset: h.reset } : null; };
 export function limitFallback(o, { now = o.now, limits, exeOf = machineExe } = {}) {
   const ml = modelLimit(o.state, o, { now, limits }) || guardHold(o);

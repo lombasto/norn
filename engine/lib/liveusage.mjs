@@ -2,7 +2,8 @@
 // tests/fixtures/chat/claude-stream.jsonl:10) that the dashboard chat already receives; this module turns it into the live reading
 // the dashboard's usage() reads (o.liveUsage, trusted while under 30 minutes old). Owner's rule (Q-a-121): Claude Code's own data
 // only - no network call, no extra process, no statusline. Pure but for writeLive's one file write (on fs.promises: the chat that
-// calls it runs on the dashboard's thread, dash-speed S8).
+// calls it runs on the dashboard's thread, dash-speed S8). It also holds the reader of the account's one reading (usageReading below):
+// a leaf, so the usage guard reads it without importing status.mjs (status -> runs / limitgate -> usageguard would close a cycle).
 import fs from 'node:fs';
 import path from 'node:path';
 import { metaRoot } from './config.mjs';
@@ -52,4 +53,20 @@ export function writeLive(file, reading) {
   });
   q = p.catch(() => { /* the caller of this write gets its error from p; the next write still runs */ });
   return p;
+}
+
+// usage-onereading S1 (RM-a-129): ONE usage reading per account - the state root (every project's state dir under it shares the machine's
+// budget and its Claude account). Each tick's status (status.mjs writeReading) writes it to <stateRoot>/usage-reading.json; every page reads it through
+// usageReading, never a project's STATUS.md: that copy is as old as its own project's last tick (the Sappers view showed 102 % under a
+// calibration the Norn tick had already replaced). A reading counted under other budget usage keys (a calibration since) reads null:
+// unknown until the next tick of any project counts it again, never the old number.
+export const readingFile = stateRoot => path.join(stateRoot, 'usage-reading.json');
+const READING_KEYS = ['billing', 'reset', 'calib_time_utc', 'calib_pct', 'usd_per_pct', 'usage_rate_cap_pct_per_h', 'model_calib'];   // the keys the estimate reads (usage-priced: $ per 1 %)
+export const readingStamp = B => JSON.stringify(READING_KEYS.map(k => B?.[k] ?? null));
+/** the account's reading under budget B: { at, weekly, rate, cap, rateOK, models [{ family, label, state, reading, rated, stale (true only), calib_pct, calib_at }],
+ * uncalibrated, next } | null (none, or counted under other budget usage keys). text: the file's text when the caller read it already (the dashboard's snapshot) */
+export function usageReading(stateRoot, B, text) {
+  let r;
+  try { r = JSON.parse(text ?? fs.readFileSync(readingFile(stateRoot), 'utf8')); } catch { return null; }   // no reading yet or torn mid-write: unknown until the next tick writes one
+  return r && r.v === 1 && r.stamp === readingStamp(B) ? r : null;
 }

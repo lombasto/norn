@@ -10,8 +10,10 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { cleanTmp, mkTmp } from './helpers/tmp.mjs';
 import { fixture, budget0 } from './helpers/dash-fixture.mjs';
-import { writeStatus, usageReading, readingFile, readingStamp } from '../engine/lib/status.mjs';
+import { writeStatus } from '../engine/lib/status.mjs';
+import { usageReading, readingFile, readingStamp } from '../engine/lib/liveusage.mjs';
 import { usageUsd } from '../engine/lib/livecost.mjs';
+import { usageRefusal, modelHold } from '../engine/lib/usageguard.mjs';
 
 after(cleanTmp);
 const NORN = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'engine', 'bin', 'norn.mjs');
@@ -88,4 +90,31 @@ test('the Forecast: two projects whose STATUS.md say 102 % and 86 % show the one
   }
   const stale = plan(states[0], { ...B, calib_pct: 90 });   // the owner calibrated since: the reading's stamp is not this budget's
   assert.deepEqual([stale.weekly, stale.rate, stale.cap, stale.rateOk, stale.reset, stale.line], [null, null, null, null, null, 'usage not measured yet']);
+});
+
+// usage-onereading S4 (RM-a-129): the launch guard reads the same one reading. Before, it regex-read the project's own STATUS.md: Sappers'
+// copy said 102 % and refused a resume (RUN-930, "weekly 102.0 % >= guard 98 %") on an account Norn's tick had re-counted at 86 %
+test('the usage guard: the account reading, never the project\'s STATUS.md; another budget\'s reading = unknown; models[] holds; rateOK', () => {
+  const root = path.dirname(mkTmp('meta-onereading-guard-', 'sappers')), state = path.join(root, 'sappers'), now = Date.now(), next = now + 50 * H;
+  const calAt = isoMin(now - 2 * H), B = { weekly_stop_pct: 98, usage_rate_cap_pct_per_h: 1.5, calib_time_utc: isoMin(now - H), calib_pct: 85, usd_per_pct: 3 };
+  fs.mkdirSync(state, { recursive: true });
+  fs.writeFileSync(path.join(state, 'STATUS.md'), `## Usage\r\n- estimated weekly now ~102.0 % (calib 40 %)\r\n- model reading fable: Fable ~10.0 % (calib)\r\nRATE_OK=1\r\n`);
+  const reading = (budget, x = {}) => fs.writeFileSync(readingFile(root), JSON.stringify({ v: 1, at: new Date(now - 60e3).toISOString(), stamp: readingStamp(budget), weekly: 86, rate: 0.05, cap: 1.5, rateOK: true, models: [], uncalibrated: [], next: new Date(next).toISOString(), ...x }));
+  const spec = (budget, x = {}) => ({ budget, live: null, ...x });
+  reading(B);
+  assert.equal(usageRefusal(spec(B), state), null, 'STATUS.md says 102 %, the account reading 86 %: not refused');
+  assert.equal(usageRefusal(spec({ ...B, calib_pct: 90 }), state), 'weekly unknown', 'counted under another budget: unknown, fail closed');
+  assert.equal(usageRefusal(spec({ ...B, calib_pct: 90 }), state, { rate: false }), 'weekly unknown');
+  const F = { ...B, model_calib: { fable: { pct: 98, time_utc: calAt } } };
+  reading(F, { models: [{ family: 'fable', label: 'Fable', state: 'too little', reading: 98, rated: false, calib_pct: 98, calib_at: calAt }] });
+  assert.equal(usageRefusal(spec(F, { model: 'fable' }), state), 'Fable 98 % >= guard 98 %', 'the Fable entry of models[], not STATUS\'s 10 %');
+  assert.deepEqual(modelHold(spec(F, { model: 'fable' }), state), { model: 'fable', label: 'Fable', reading: '98', stop: 98, reset: isoMin(next), calibratedAt: calAt });
+  reading(F, { models: [{ family: 'fable', label: 'Fable', state: 'ok', reading: 99.04, rated: true, calib_pct: 98, calib_at: calAt }] });
+  assert.deepEqual(modelHold(spec(F, { model: 'fable' }), state), { model: 'fable', label: 'Fable', reading: '99.0', stop: 98, reset: isoMin(next) }, 'rated: no as calibrated');
+  reading(F, { models: [] });
+  assert.equal(usageRefusal(spec(F, { model: 'fable' }), state), 'Fable unknown', 'a calibrated family the reading has no entry for: fail closed');
+  reading(B, { rateOK: false });
+  assert.equal(usageRefusal(spec(B), state), 'RATE_OK=0', 'STATUS.md says RATE_OK=1, the reading rateOK false');
+  assert.equal(usageRefusal(spec(B, { stage: 'MERGE' }), state), null, 'a MERGE stage is exempt from RATE_OK only');
+  assert.equal(usageRefusal(spec(B), state, { rate: false }), null);
 });

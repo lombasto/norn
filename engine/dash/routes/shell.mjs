@@ -6,9 +6,9 @@
 // cx.use('shell'). It imports neither server.mjs nor another route module.
 import path from 'node:path';
 import { billingOf, spendDay, usdCap } from '../../lib/billing.mjs';
-import { usageReading, readingFile, weekReset } from '../../lib/status.mjs';
+import { weekReset } from '../../lib/status.mjs';
 import { nextReset } from '../../lib/cost.mjs';
-import { liveOf } from '../../lib/liveusage.mjs';
+import { liveOf, usageReading, readingFile } from '../../lib/liveusage.mjs';
 import { isLandingStage } from '../../lib/usageguard.mjs';
 import { hbPath, STALE_MS, mergeWorkers } from '../../lib/runs.mjs';
 import { lanesState } from '../../lib/lanestate.mjs';

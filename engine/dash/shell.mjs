@@ -133,7 +133,7 @@ export function renderStatus(s, ctx = {}) {
 export const PARTS = ['ledger', 'reading', 'live', 'branches', 'docs', 'dlv', 'plan', 'roadmap', 'account', 'guard', 'ins'];
 // a tab whose reads are not traced part by part lists every part
 export const PAGE_KEYS = {
-  lanes: ['records', 'runs', 'deliverables', 'mail', 'dlv', 'plan', 'branches', 'roadmap'],   // /api/lanes (worldOf: deliverables from git, the plan, the branch scan, the tree), /api/plan, /api/branches
+  lanes: ['records', 'runs', 'deliverables', 'mail', 'collide', 'dlv', 'plan', 'branches', 'roadmap'],   // /api/lanes (worldOf: deliverables from git, the plan, the branch scan, the tree), /api/plan, /api/branches
   runs: ['runs', 'records', 'mail', ...PARTS], inbox: ['records', 'runs', 'deliverables', 'state', ...PARTS],
   spend: ['records', 'runs', ...PARTS], slop: PARTS, tests: ['runs', ...PARTS], code: PARTS, context: PARTS,
   records: ['records'], ledger: ['ledger'], docs: ['docs', 'ins'],   // /api/docs: the project's docs and the instruction scan's rows

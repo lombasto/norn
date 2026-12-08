@@ -102,7 +102,10 @@ export function createStore({ files = [] } = {}) {
   const pollAll = async () => {
     const out = { changed: [], reset: [], broken: [] };
     if (!open) return out;   // closed: a log another store still holds is its to read
-    for (const e of mine) { if (held.get(e.key) !== e) continue; const r = await follow(e); if (r) out[r].push(e.file); }
+    // every log at once (each keeps its own read chain, e.tail): one after another, a busy machine gave each stat its own CPU slice
+    // and every GET (primeFor) waited N of them (CI-48036554342). out stays in file order
+    const rs = await Promise.all(mine.map(e => (held.get(e.key) === e ? follow(e) : null)));
+    rs.forEach((r, i) => { if (r) out[r].push(mine[i].file); });
     return out;
   };
   let last = Promise.resolve();

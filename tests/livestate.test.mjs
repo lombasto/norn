@@ -185,6 +185,24 @@ test('close() settles once the poll in flight has read and closed its log; a clo
   } finally { await sa.close(); await sb.close(); }
 });
 
+// CI-48036554342: every GET polls the store (primeFor); a busy runner gives each serial fs round a CPU slice, so a poll that stats
+// its N logs one after another waited N slices (ledger-speed's warm median 337 ms). Round of a stat = stats that ended before it began
+test('one poll stats every log of the store at once (0 serial rounds for 10 logs) and reports them in file order', async () => {
+  const dir = tmp(), files = Array.from({ length: 10 }, (_, i) => path.join(dir, `log${i}.jsonl`));
+  for (const f of files) fs.writeFileSync(f, line(1, 'a'));
+  const s = createStore({ files }), stat = fs.promises.stat;
+  try {
+    await s.poll();
+    for (const f of files.toReversed()) fs.appendFileSync(f, line(2, 'b'));
+    let ended = 0; const rounds = [];
+    fs.promises.stat = async (...a) => { rounds.push(ended); try { return await stat(...a); } finally { ended++; } };
+    let r; try { r = await s.poll(); } finally { fs.promises.stat = stat; }
+    assert.equal(rounds.length, 10, 'one stat a log');
+    assert.equal(Math.max(...rounds), 0, `no stat waits for another: ${rounds.join(' ')}`);
+    assert.deepEqual(r.changed, files, 'changed in file order');
+  } finally { await s.close(); }
+});
+
 test('S5: a relay-only append (home a refuses b\'s answer) changes b\'s pending and conflicts through the store, no parity rebuild', async () => {
   const homeDir = id => { const d = path.join(tmp(), 'state', 'demo'); fs.mkdirSync(d, { recursive: true }); fs.writeFileSync(path.join(d, 'home.json'), JSON.stringify({ id, bare_home: 'a', cut_at: '2026-11-20T09:00:00Z' }) + '\n'); return d; };
   const a = homeDir('a'), b = homeDir('b'), copyA = path.join(b, 'homes', 'a');

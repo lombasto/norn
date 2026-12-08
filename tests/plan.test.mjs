@@ -18,7 +18,7 @@ const run = (n, state, data = {}, o = {}) => {
   return r;
 };
 const after = (id, state = 'done') => ({ kind: 'run', id, state });
-// the account's one usage reading (status.mjs usageReading): what the forecast reads, never a project's STATUS.md
+// the account's one usage reading (liveusage.mjs usageReading): what the forecast reads, never a project's STATUS.md
 const READING = rate => ({ weekly: 35.9, rate, cap: 1.5, rateOK: true, next: '2026-11-18T14:00:00.000Z' });
 const MAIN_RED = { main: { run: 7, sha: 'abc', at: T(-5) } };   // prcache.mjs fixFacts: main's last CI run is red
 

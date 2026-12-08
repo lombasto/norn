@@ -8,7 +8,7 @@ import { createStreams } from '../stream.mjs';
 import { decodeCursor } from '../feed.mjs';
 import { snap, newSnap, existsA, readTextA } from '../../lib/fsnap.mjs';
 import { quietFlag } from '../../lib/tick.mjs';
-import { readingFile } from '../../lib/status.mjs';
+import { readingFile } from '../../lib/liveusage.mjs';
 import { branchesFile } from '../../lib/branches.mjs';
 import { attach, readThreadA } from '../../lib/chat.mjs';
 

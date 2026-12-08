@@ -660,7 +660,7 @@ function helperLockCheck(o) {
  * RUN start, spawn the detached supervisor. Returns { run, pid (supervisor), log, final, session_id }.
  * o: { state, locksDir, executor, brief, worktree, lane, notes?, stage?, round?, agent?, model?, effort?, budgetMin?, project?,
  *      exe?, headless?, env?, writable_roots?, resumes?, resumeOf?, policy {auto_resume_handoff, auto_resume_max, trigger_on_exit},
- *      budget {caps, weekly_stop_pct}, paused [files], statusFile?, ledger?, projectsDir?, tick [cmd] | null, hbMs?, staleMs? }
+ *      budget {caps, weekly_stop_pct}, paused [files], ledger?, projectsDir?, tick [cmd] | null, hbMs?, staleMs? }
  */
 // the launch preconditions of run spec o (shared by startRun and queueRun); returns its executor info
 function launchable(o) {
