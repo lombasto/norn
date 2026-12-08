@@ -40,3 +40,6 @@ body{margin-right:var(--cw-dock,0px)}
  .cw-barred body{padding-bottom:calc(112px + 16 * var(--px, 0px))}
  .cw-state{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
 }
+/* W3: his line written while a turn runs, until the CLI takes it - a dashed bubble and a chip under it (wraps: never wider than the thread at 390 px) */
+.ev-waiting .bubble{border-style:dashed}
+.cw-wait{display:block;width:max-content;max-width:100%;margin:4px 0 0 auto;background:var(--soft);color:var(--mute);font-weight:500;white-space:normal}

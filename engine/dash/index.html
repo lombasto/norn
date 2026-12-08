@@ -541,7 +541,8 @@ async function chatSend(text = chatBox().value.trim()) {
   finally { chatPaint(); }
 }
 document.addEventListener('keydown', e => { if (e.target.id !== 'chat-text') return; const m = $('#slash-menu');
-  if (m && !m.hidden && (e.key === 'Tab' || e.key === 'Escape')) { e.preventDefault(); const first = m.querySelector('[data-slash]'); if (e.key === 'Tab' && first) { e.target.value = first.dataset.slash + ' '; draftNote(e.target); } m.hidden = true; } });
+  if (m && !m.hidden && (e.key === 'Tab' || e.key === 'Escape')) { e.preventDefault(); const first = m.querySelector('[data-slash]'); if (e.key === 'Tab' && first) { e.target.value = first.dataset.slash + ' '; draftNote(e.target); } m.hidden = true; }
+  else if (e.key === 'Escape' && cwin.interrupt()) e.preventDefault(); });   // W3: Esc in the Controller page's box stops the running turn, once (the window's guard)
 // the one send rule (home.mjs sendKey) for the chat box and an Inbox answer box (inbox-live S1: Enter in #ans-<Q> = its Send button)
 document.addEventListener('keydown', e => { const t = e.target, ans = t.id?.startsWith('ans-') ? t.parentElement?.querySelector('[data-act="answer-text"]') : null;
   if ((t.id !== 'chat-text' && t.id !== 'cw-text' && !ans) || !sendKey(e, matchMedia('(pointer:coarse)').matches)) return;

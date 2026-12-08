@@ -4,7 +4,8 @@
 // count of what needs the owner), floating (452 x 640, moved by its head, resizable), docked (a 460 px column on the right: the page
 // gets narrower by it and nothing is covered; under 1,100 px it floats) and maximized (the page area). On the Controller page the page
 // is the conversation, so the window stands aside (the page's chatMount takes the root) until another page. Esc stops a running turn
-// when the box has the focus, else minimizes. The mode and place are kept per device (localStorage, each use in try/catch: without
+// when the box has the focus, else minimizes; W3: once per turn (a held Esc repeats; interrupt() is the Controller page's box's way in,
+// same guard), and the box and Send stay open while it works - a message written then waits for the next step (chatview's chip). The mode and place are kept per device (localStorage, each use in try/catch: without
 // it the window works and keeps nothing). A phone (700 px or less, W2) gets the bar above the bottom tabs, and open a sheet above them
 // with two tabs, Chat and Inbox (floating, docked and maximized are not offered; the desktop choice is kept for a desktop). The on-screen
 // keyboard shrinks the visual viewport, not the layout viewport the fixed sheet sits in, so the sheet takes the visual viewport's place
@@ -44,10 +45,10 @@ function load(store) {
 
 /** o: { doc, win, store (localStorage), chat (the conversation's root node), last () -> its newest words, stop () the running turn,
  *  now, every / clear (setInterval / clearInterval: the bar's clock), top () -> px above the page area (the header and the page bar) }
- *  -> { el, bar, box, mode, set, page, project, status, count, paint, move, size, place } */
+ *  -> { el, bar, box, mode, set, page, project, status, count, paint, move, size, place, interrupt } */
 export function createWindow({ doc = globalThis.document, win = globalThis.window, store = globalThis.localStorage, chat, last = () => '', stop = () => {}, now = () => Date.now(), every = (fn, ms) => globalThis.setInterval(fn, ms), clear = h => globalThis.clearInterval(h), top = () => 0 } = {}) {
   const s = { mode: 'minimized', open: 'floating', x: null, y: null, w: FLOAT_W, h: FLOAT_H, ...load(store) };
-  let aside = true, proj = '', st = {}, n = 0, ticker = null, keep = { top: 0, end: true }, drag = null, resizing = false, rootDock = null, rootTop = null, rootBar = null, pane = 'chat', kb = { top: 0, bottom: 0 };   // aside: the Controller page shows the conversation (or no page painted yet); pane: the sheet's tab; kb: keyboard()
+  let aside = true, proj = '', st = {}, n = 0, ticker = null, keep = { top: 0, end: true }, drag = null, resizing = false, rootDock = null, rootTop = null, rootBar = null, pane = 'chat', kb = { top: 0, bottom: 0 }, stopped = false;   // aside: the Controller page shows the conversation (or no page painted yet); pane: the sheet's tab; kb: keyboard()
   const mk = (tag, cls, text) => { const x = doc.createElement(tag); if (cls) x.className = cls; if (text) x.textContent = text; return x; };
   const el = mk('div', 'cw'); el.id = 'cwin'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', 'Controller'); el.hidden = true;
   const bar = mk('div', 'cw-bar'); bar.setAttribute('role', 'button'); bar.setAttribute('tabindex', '0'); bar.title = 'Open the controller';
@@ -107,7 +108,9 @@ export function createWindow({ doc = globalThis.document, win = globalThis.windo
   bar.addEventListener('click', () => set(s.open));
   bar.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); set(s.open); } });
   el.addEventListener('keydown', e => { if (e.key !== 'Escape' || shown().mode === 'minimized') return; e.preventDefault(); e.stopPropagation();
-    if (e.target === box && st.busy) stop(); else set('minimized'); });
+    if (e.target === box && st.busy) interrupt(); else set('minimized'); });
+  // W3: the running turn's one interrupt - a turn is the same while busy holds with the same start (since); a new one can be stopped again
+  function interrupt() { if (!st.busy || stopped) return false; stopped = true; stop(); return true; }
   // moved by its head, resized by its corner (CSS resize): the size is read when the hand lets go
   head.addEventListener('pointerdown', e => { const L = shown(); if (L.mode !== 'floating' || e.target.closest?.('button')) return; drag = { dx: e.clientX - L.box.x, dy: e.clientY - L.box.y }; head.setPointerCapture?.(e.pointerId); });
   head.addEventListener('pointermove', e => { if (drag) move(e.clientX - drag.dx, e.clientY - drag.dy); });
@@ -126,7 +129,8 @@ export function createWindow({ doc = globalThis.document, win = globalThis.windo
     },
     project(p) { proj = p ?? ''; place(); },
     /** the chat's state (chatview's state callback): { busy, doing, since } */
-    status(x) { st = { ...(x ?? {}) }; place(); },
+    status(x) { const y = { ...(x ?? {}) }; if (!y.busy || y.since !== st.since) stopped = false; st = y; place(); },
+    interrupt,
     count(c) { n = Number(c) || 0; paint(); },
   };
 }
