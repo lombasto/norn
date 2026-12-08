@@ -6,8 +6,9 @@
 // cx.use('shell'). It imports neither server.mjs nor another route module.
 import path from 'node:path';
 import { billingOf, spendDay, usdCap } from '../../lib/billing.mjs';
-import { usageReading, readingFile } from '../../lib/status.mjs';
-import { nextReset, parseReset } from '../../lib/cost.mjs';
+import { usageReading, readingFile, weekReset } from '../../lib/status.mjs';
+import { nextReset } from '../../lib/cost.mjs';
+import { liveOf } from '../../lib/liveusage.mjs';
 import { isLandingStage } from '../../lib/usageguard.mjs';
 import { hbPath, STALE_MS, mergeWorkers } from '../../lib/runs.mjs';
 import { lanesState } from '../../lib/lanestate.mjs';
@@ -39,10 +40,9 @@ export default cx => {
   const readingOf = (p, m) => { const root = path.dirname(path.resolve(p.state)); return usageReading(root, m, read(readingFile(root))); };
   function usage(p, m, spend) {
     const r = readingOf(p, m), parsed = { rate: r?.rate ?? null, cap: r?.cap ?? null, weekly: r?.weekly ?? null, rateOK: r ? r.rateOK : null, models: readingsOf(r), readingAt: r?.at ?? null };
-    let live = null; try { live = o.liveUsage ? JSON.parse(read(o.liveUsage, 'null')) : null; } catch { live = null; }
-    const at = Date.parse(live?.at_utc ?? ''), ageMinutes = Number.isFinite(at) ? Math.max(0, (Date.now() - at) / 60000) : null;
-    const fresh = !!live && typeof live.seven_day_pct === 'number' && ageMinutes !== null && ageMinutes < 30;
-    const stop = m.weekly_stop_pct ?? null, used = fresh ? live.seven_day_pct : parsed.weekly;
+    // model-limits S3c: the account's own reading by liveusage's one freshness rule (liveOf), as STATUS, the guard and calib take it
+    const live = o.liveUsage ? liveOf(read(o.liveUsage, 'null')) : null;
+    const stop = m.weekly_stop_pct ?? null, used = live ? live.seven_day_pct : parsed.weekly;
     // billing modes (lib/billing.mjs): the mode in words; API billing = the last 24 h of spend vs the daily $ cap, no weekly guard
     const bm = billingOf(m), b = bm ? { name: bm.name, label: bm.label, type: bm.type } : null;
     if (bm?.type === 'api') {
@@ -50,8 +50,8 @@ export default cx => {
       const s = spend, cap = usdCap(m);   // dash-speed S13: the kept figures (spendDayOf), never computed per answer
       return { ...parsed, source: 'api', billing: { ...b, usd: s.usd, runs: s.runs, ended_usd: s.ended_usd, live_usd: s.live_usd, live_runs: s.live_runs, chat_usd: s.chat_usd, chat_turns: s.chat_turns, live: s.live, cap }, weeklyStopPct: null, weeklyUsed: null, resetAt: null, guard: cap !== null && s.usd >= cap ? 'STOP' : 'ok' };
     }
-    return { ...parsed, source: fresh ? 'live' : 'estimate', billing: b, estimate: { weekly: parsed.weekly, rate: parsed.rate, cap: parsed.cap },
-      weeklyStopPct: stop, weeklyUsed: used ?? null, resetAt: nextReset(parseReset(m.reset)),
+    return { ...parsed, source: live ? 'live' : 'estimate', billing: b, estimate: { weekly: parsed.weekly, rate: parsed.rate, cap: parsed.cap },
+      weeklyStopPct: stop, weeklyUsed: used ?? null, resetAt: nextReset(weekReset(m, live).iso),
       guard: stop === null || used === null || used === undefined ? 'unknown' : used >= stop ? 'STOP' : 'ok' };
   }
   // RM-18 S2: the strip's counts, one set per Norn. Urd = what landed (a MERGE run that ended done, or a run ruled landed: norn
