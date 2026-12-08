@@ -70,12 +70,12 @@ USE_STORE  // { v: 1, keep_days: 30, window_days: 7, max_bytes: 50 * 1024 * 1024
 USE_STEPS  // ['never ran', 'under 1 %', '1 to 10 %', '10 to 50 %', 'over 50 %']
 stepOf(ranIn, runs)                       // 0 when ranIn is 0; else by ranIn / runs: < 0.01 -> 1, < 0.10 -> 2, <= 0.50 -> 3, else 4
 foldUse({ state, repo, now })             // -> { ok, slots, runs, skipped: { old_version, torn, stale_content }, days_dropped, as_of }
-useAt({ state, now })                     // sync -> Use | { ok: false, why }
+useAt({ state, now })                     // sync -> Use | { ok: false, why }; both computers' days (below)
 await useFile({ state, repo, file, now }) // fs.promises only (a request path) -> FileLines
 ```
 
 ```
-Use       { ok: true, v: 1, window: { days: 7, from, to } (UTC days, 'YYYY-MM-DD'), since ('YYYY-MM-DD', the store's first day), as_of (ISO, the last fold),
+Use       { ok: true, v: 1, window: { days: 7, from, to } (UTC days, 'YYYY-MM-DD'), homes: { [home id]: { to } } (the other homes joined), since ('YYYY-MM-DD', the store's first day), as_of (ISO, the last fold),
             sources: { [name]: { runs, kinds: { [kind]: runs }, every: { [kind]: N } } },
             files: Map<path, FileUse>, skipped: { old_version, torn, stale_content } }
 FileUse   { source, runs (its source's runs in the window), called_in, loaded_in (number | null: no graph at the fold), calls,
@@ -92,11 +92,18 @@ FileLines { measured: false, why } | { measured: true, source, runs, called_in, 
 - A path absent from `files` was counted by no source in the store. A path seen before the window and not in it has `called_in` 0 and
   its `last`.
 - A file's source is the one it was called in most runs of (then loaded).
+- Both computers (RM-a-93 S2): the window holds this computer's day files plus each other home's copy of its closed days
+  (`<state>/homes/<h>/code/use/days/`, see "Shared with the other homes"), every day file read once and summed with the rest. A copy
+  ends a day back: today's file never rides, so `homes.<h>.to` is the last day that home has in the window (at best yesterday); a home with
+  no day in the window is not joined. A copy that left the window stays on disk and is not read.
+- The meta is this computer's: since, as_of, a path's `last` and `seen`, a content's definitions (`fns_total`, `fns_never`, `data_only`; useFile's `since` and the
+  definitions it paints). The repo is the same, so a path only the other home ran reads its counts without them.
+- The first line of `norn code use` and of `norn code rank` says "this computer" with no copy joined, else "2 computers (here and home b to <day>)".
 
 ## The command
 
 `norn code use [<file>] [--json] [--project P | --state D] [--repo DIR]`: exit 0; 3 with the reason when there is no store. The text
-form's first line says what the numbers are: this computer, the last 7 days, the runs per source and kind, counted since, as of, what
+form's first line says what the numbers are: the computers (this one, or how many and where each copy ends), the last 7 days, the runs per source and kind, counted since, as of, what
 was taken (one run in N, blocks off, per kind) and what was skipped; then the five steps with their file counts. For a file: its
 `FileUse` in words and its most-called functions. `norn code use fold [--json]` folds now.
 

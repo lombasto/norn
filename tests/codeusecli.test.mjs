@@ -179,3 +179,15 @@ test('a hand-over of 5 MB is written as one whole file and folds', () => {
   assert.deepEqual([f.slots, f.runs], [1, 1]);
   assert.equal(useAt({ state: s.state, now }).files.get('game/play.py').called_in, 1);
 });
+
+// RM-a-93 S2: the use joined from another home's copied days (codeusestore.mjs homeWindow): the first line stops saying "this computer"
+test('the first line names both computers and the day the copy ends; with no copy it says this computer', () => {
+  const s = setup(), there = setup(), now = Date.UTC(2026, 11, 1, 12, 0);
+  spool(s.state, [line(now - 60 * MIN)]); run(['fold'], s, now);
+  assert.match(run([], s, now).out[0], /^code use on this computer, the last 7 days \(2026-11-25 to 2026-12-01\): node 1 runs/);
+  spool(there.state, [line(now - 25 * 60 * MIN, { w: 2 })]); run(['fold'], there, now);
+  fs.cpSync(path.join(useDir(there.state), 'days'), path.join(s.state, 'homes', 'b', 'code', 'use', 'days'), { recursive: true });
+  const head = run([], s, now).out[0];
+  assert.match(head, /^code use on 2 computers \(here and home b to 2026-11-30\), the last 7 days \(2026-11-25 to 2026-12-01\): node 3 runs/);
+  assert.doesNotMatch(head, /this computer/);
+});
