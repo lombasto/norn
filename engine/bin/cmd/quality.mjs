@@ -32,7 +32,8 @@ import { guardScan, guardWatch, openGuards, formatGuard, contextSources, fileRea
 import { runTranscript, transcriptTrace, contextProbe, probeTable, probeFile } from '../../lib/standing.mjs';
 import { sessionTranscripts } from '../../lib/readev.mjs';
 import { turnsOf, checkOf, refit, CHECK } from '../../lib/tokencheck.mjs';
-import { stageSizes, verdict, sizingThresholds } from '../../lib/sizing.mjs';
+import { stageSizes, verdict, sizingThresholds, agentSizes, startupNeed, rowFor, startupLine } from '../../lib/sizing.mjs';
+import { ctxLimits } from '../../lib/ctxlimit.mjs';
 import { usageWeek, formatUsageWeek, fileLine } from '../../lib/usageweek.mjs';
 import { readingsNow } from '../../lib/calib.mjs';
 import { idleReport, formatIdle, findSession, CAP } from '../../lib/idlegaps.mjs';
@@ -738,6 +739,9 @@ export const SIZE_USAGE = 'usage: norn size [RUN-n | --lane L [--stage STAGE]] [
   + 'Shown per session (the brief as it is on disk now, its paths against the run\'s worktree) beside the measured floor, first edit and peak; '
   + 'norn run prints it at a launch. It prices the list read whole once: it knows nothing of what else the run reads, nor how often a file is read '
   + 'again. A folder, a missing file or a binary is not priced; at most the first 200 entries. A line, never a gate: nothing is refused or stored. '
+  + 'start-up need: the p75 of the first-edit context of the ended sessions of the stage + their median growth after it (no peer in the stage: '
+  + 'the last 20 runs of the agent), against the no-new-step mark of the row of the role in the project policy now; below it, the smallest row '
+  + 'of the role (then its _1m row) whose mark covers it. '
   + 'Counted as: ' + TOKEN_METHOD;
 
 export function sizeCmd(argv, env, out, err) {
@@ -769,9 +773,13 @@ export function sizeCmd(argv, env, out, err) {
       if (!r || r.kind !== 'run') throw new RunError(`no run ${pos[0]}`);
       at = { lane: r.data.lane, stage: r.data.stage ?? null };
     }
-    const s = stageSizes(state, at, { projectsDir: projectsDirOf(m.machine, env) }), v = verdict(s.sessions, sizingThresholds(project?.policy)), items = loadState(state).items;
+    const s = stageSizes(state, at, { projectsDir: projectsDirOf(m.machine, env) }), items = loadState(state).items;
+    // usage-context S4: the stage's start-up need beside the mark its role starts under now (the agent's runs when the stage has no peer)
+    const need = s.role && startupNeed(s.sessions, agentSizes(state, s.agent)), line = need ? startupLine(need, project?.policy, s.role) : null;
+    const raise = line && need.need_k > ctxLimits(project?.policy, s.role).no_new_step_k, v = verdict(s.sessions, sizingThresholds(project?.policy), raise ? line : null);
+    const startup = need ? { ...need, role: s.role, row: rowFor(need.need_k, project?.policy, s.role), line } : null;
     for (const x of s.sessions) { const d = items[x.run]?.data || {}; x.read_price = readPrice(d.brief, d.worktree, x.marks?.handoff_k ?? handoffOf(project?.policy, d)); }
-    if (flags.json) { out(JSON.stringify({ ...s, verdict: v }, null, 1)); return 0; }
+    if (flags.json) { out(JSON.stringify({ ...s, verdict: v, startup }, null, 1)); return 0; }
     const k = n => (Number.isFinite(n) ? `${Math.round(n / 1000)}k` : '-');
     out(`${s.lane}${s.stage ? ' / ' + s.stage : ''}: ${s.sessions.length} session(s)`);
     for (const x of s.sessions) {
@@ -780,6 +788,7 @@ export function sizeCmd(argv, env, out, err) {
       out(`  ${x.read_price?.line ?? 'reading list: no brief file'}`);
     }
     out(`verdict: ${v.words}`);
+    if (line && !(raise && v.code === 'thrashing')) out(line);   // a thrashing verdict already ends with it
     return 0;
   } catch (e) {
     if (e instanceof RunError || e instanceof ConfigError || (e instanceof RecordError && e.code === 2)) return fail(err, e.message, shapeUsage(e, SIZE_USAGE));
