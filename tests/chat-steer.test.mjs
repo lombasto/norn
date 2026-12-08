@@ -6,6 +6,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createChat, readThread } from '../engine/lib/chat.mjs';
+import { chatEvents } from '../engine/lib/harness/claude.mjs';
+import { adapterFor } from '../engine/lib/harness/index.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
 const proj = () => { const state = mkTmp('meta-steer-', 'p'), root = path.join(path.dirname(path.dirname(state)), 'root'); fs.mkdirSync(root, { recursive: true }); return { name: 'p', state, root }; };
@@ -57,4 +59,15 @@ test('W3 the 15 s settle guess is gone from the chat', () => {
   assert.ok(!/SETTLE_MS|settleMs|\.settle\b/.test(src), 'no quiet-time guess: the echo and the result decide');
   const fake = fs.readFileSync(path.join(import.meta.dirname, '..', 'engine', 'bin', 'fake-chat.mjs'), 'utf8');
   assert.ok(!/!fold/.test(fake), 'the fake folds as the CLI does (a message taken at the next step), not on a scripted word');
+});
+
+test('W3 claude\'s echo of a taken message is the taken event; a tool result and an interrupt\'s note are not (shapes MEASURED, claude 2.x)', () => {
+  const sid = 'ae4c7a83-0000-4000-8000-000000000000';
+  const echo = { type: 'user', message: { role: 'user', content: [{ type: 'text', text: 'Also tell me the word BANANA at the end.' }] }, session_id: sid, parent_tool_use_id: null, uuid: 'u1', timestamp: '2026-12-08T01:13:10.795Z', isReplay: true };
+  assert.deepEqual(chatEvents(JSON.stringify(echo)), [{ kind: 'taken', text: 'Also tell me the word BANANA at the end.' }]);
+  const result = { type: 'user', message: { role: 'user', content: [{ tool_use_id: 'toolu_1', type: 'tool_result', content: 'one', is_error: false }] }, parent_tool_use_id: null, session_id: sid, uuid: 'u2' };
+  assert.deepEqual(chatEvents(JSON.stringify(result)).map(e => e.kind), ['result']);
+  const cut = { type: 'user', message: { role: 'user', content: [{ type: 'text', text: '[Request interrupted by user for tool use]' }] }, session_id: sid, parent_tool_use_id: null, uuid: 'u3' };
+  assert.deepEqual(chatEvents(JSON.stringify(cut)), [], 'not a replay: no message of his was taken');
+  assert.ok(adapterFor('claude').chatCommand({ exe: 'claude', model: 'm', effort: 'e', session_id: sid }).args.includes('--replay-user-messages'));
 });
