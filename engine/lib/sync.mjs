@@ -9,6 +9,7 @@
 // fetch). NORN-UI-SYNC: the join pauses each project it cuts and resumes it at the end; dry = the plan only (the dashboard's check step);
 // bare = the first home (the cut --bare of the given projects). Node built-ins + the git binary (+ gh for the private check).
 // header-agents S4a: the publish first writes each synced project's caps.json (homecaps.mjs), one more file of HOME_FILES.
+// RM-a-93 S1: the walk adds each project's closed code use and code time day files in the 7-day window (code/{use,time}/days/<d>.json).
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -29,6 +30,8 @@ import { arrivalNotices, listMail } from './mail.mjs';
 import { withDefaults, renameRetry } from './policy.mjs';
 import { machineBudgetFile, liveBudget } from './runs.mjs';
 import { CAPS_FILE, effectiveCaps, writeCaps } from './homecaps.mjs';
+import { closedDays as useDays, dirs as useDirs } from './codeusestore.mjs';
+import { closedDays as timeDays, dirs as timeDirs } from './codetimestore.mjs';
 
 // SPEC 3.3 as data: the shared kinds publish their log, the local kinds with a read-only copy publish it under copy/, the rest stay local
 const COPIED = ['run', 'deliverable'];
@@ -66,13 +69,18 @@ export const syncedDirs = cfg => { const id = homeIdOf(cfg); return id ? project
 // cfg + its home_id, or null (off); throws like homeIdOf
 const synced = cfg => { const id = homeIdOf(cfg); return id ? { ...cfg, home_id: id } : null; };
 
-// the publish walk: { files: Map<rel on home/<id>, abs>, stat: { rel: "size:mtime" } }
-function homeWalk(cfg) {
+// the publish walk at now (ms): { files: Map<rel on home/<id>, abs>, stat: { rel: "size:mtime" } }. After HOME_FILES (a fixed list) come the
+// code stores' closed days in the window, a set that moves each day: a day that leaves the window leaves the walk, so the index (built
+// fresh each pass) drops it from the branch; today's file is never one (every 15-minute fold rewrites it: a commit per fold)
+function homeWalk(cfg, now) {
   const files = new Map(), stat = {};
-  for (const p of projects(cfg, cfg.home_id)) for (const x of HOME_FILES) {
-    const abs = path.join(cfg.state_root, p, x.from);
-    const st = statS(abs);
-    if (st?.isFile()) { files.set(`${p}/${x.to}`, abs); stat[`${p}/${x.to}`] = `${st.size}:${st.mtimeMs}`; }
+  for (const p of projects(cfg, cfg.home_id)) {
+    const st0 = path.join(cfg.state_root, p);
+    for (const x of [...HOME_FILES, ...[...useDays(st0, now), ...timeDays(st0, now)].map(r => ({ from: r, to: r }))]) {
+      const abs = path.join(st0, x.from);
+      const st = statS(abs);
+      if (st?.isFile()) { files.set(`${p}/${x.to}`, abs); stat[`${p}/${x.to}`] = `${st.size}:${st.mtimeMs}`; }
+    }
   }
   return { files, stat };
 }
@@ -160,14 +168,14 @@ function foreignTip(cfg, f, ref, head, pushed) {
 export function publishHome(cfg0, o = {}) {
   let cfg; try { cfg = synced(cfg0); } catch (e) { return { error: e.message }; }
   if (!cfg) return { off: true };
-  const f = fedOf(cfg), ref = `refs/heads/home/${cfg.home_id}`, now = new Date(o.now ?? Date.now()).toISOString();
+  const f = fedOf(cfg), ref = `refs/heads/home/${cfg.home_id}`, nowMs = new Date(o.now ?? Date.now()).getTime(), now = new Date(nowMs).toISOString();
   try {
     ensureLedger(cfg);
     return withLock(path.join(cfg.dir, 'home.lock'), () => {
       const stopped = fs.existsSync(at(cfg, 'stopped')) ? fs.readFileSync(at(cfg, 'stopped'), 'utf8').trim() : null;
       if (stopped) return { stopped };
       publishCaps(cfg, now);
-      const m = readJsonS(at(cfg, 'manifest')), { files, stat } = homeWalk(cfg), unchanged = m && same(m.files || {}, stat);
+      const m = readJsonS(at(cfg, 'manifest')), { files, stat } = homeWalk(cfg, nowMs), unchanged = m && same(m.files || {}, stat);
       if (idle(m, files, stat)) return { noop: true };
       const held = Object.fromEntries([...files].filter(([rel]) => rel.endsWith('/seen.json')).map(([rel, abs]) => [rel, heldOf(abs)]));
       const changed = Object.keys({ ...stat, ...(m?.files || {}) }).filter(k => m?.files?.[k] !== stat[k]);
@@ -556,10 +564,10 @@ export async function ringHome(cfg0, o = {}) {
   catch (e) { logTo(cfg, `doorbell ring failed (the other homes poll): ${e.message}`); return { error: e.message }; }
 }
 /** the publish would do something (cheap: a stat walk, no git) - the loop spawns `norn sync publish` only then */
-export function publishDue(cfg0) {
+export function publishDue(cfg0, now = Date.now()) {
   let cfg; try { cfg = synced(cfg0); } catch { return false; }
   if (!cfg || existsS(at(cfg, 'stopped'))) return false;
-  const { files, stat } = homeWalk(cfg);
+  const { files, stat } = homeWalk(cfg, now);
   return !idle(readJsonS(at(cfg, 'manifest')), files, stat);
 }
 
@@ -586,7 +594,10 @@ async function primedHome(cfg) {
   const s = newSnap();
   await snap.run(s, async () => {
     const ps = (await readdirA(cfg.state_root)).filter(e => e.isDirectory() && SEG.test(e.name)).map(e => path.join(cfg.state_root, e.name));
-    await prime({ files: [...ps.map(p => path.join(p, 'home.json')), at(cfg, 'manifest')], stats: [at(cfg, 'stopped'), ...ps.flatMap(p => HOME_FILES.map(x => path.join(p, x.from)))] });
+    await prime({ files: [...ps.map(p => path.join(p, 'home.json')), at(cfg, 'manifest')], stats: [at(cfg, 'stopped'), ...ps.flatMap(p => HOME_FILES.map(x => path.join(p, x.from)))],
+      dirs: ps.flatMap(p => [useDirs(p).days, timeDirs(p).days]) });
+    // the code stores' closed days, listed from the folders just primed: homeWalk stats each of them
+    await prime({ stats: ps.flatMap(p => [...useDays(p, Date.now()), ...timeDays(p, Date.now())].map(r => path.join(p, r))) });
   });
   return fn => snap.run(s, fn);
 }

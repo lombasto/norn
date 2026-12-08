@@ -10,7 +10,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
 import { timeDir, handOverTime } from '../engine/lib/codetime.mjs';
-import { TIME_STORE, timeFoldable, foldTime, timeAt, timeTop, timeFile } from '../engine/lib/codetimestore.mjs';
+import { TIME_STORE, timeFoldable, foldTime, timeAt, timeTop, timeFile, closedDays } from '../engine/lib/codetimestore.mjs';
 import { codeCmd, tickTime } from '../engine/lib/codecli.mjs';
 
 after(cleanTmp);
@@ -171,6 +171,15 @@ test('norn code time fold [--json] folds now; the tick starts it detached when a
   assert.deepEqual([JSON.parse(j.out[0]).slots, JSON.parse(j.out[0]).profiles], [1, 1]);
   assert.match(run(state, repo, 'fold').out[0], /^code time fold: 0 slots, 0 profiles; skipped 0 of another version, 0 torn, 0 of another content; 0 days dropped; as of /);
   assert.equal(tickTime(p, state, { metaCmd: 'norn.mjs', spawnFn, now: NOW + 16 * MIN }), null, 'nothing left to fold');
+});
+
+// RM-a-93 S1: what sync.mjs publishes on the home branch: the window's closed days with a file, never today's, never one before the window
+test('closedDays: the window\'s days before today that have a day file, as code/time/days/<d>.json under the state', () => {
+  const state = path.join(mkTmp('cds-'), 'state'), days = path.join(state, 'code', 'time', 'days'), d = n => new Date(NOW - n * DAY).toISOString().slice(0, 10);
+  assert.deepEqual(closedDays(state, NOW), [], 'no store: none');
+  fs.mkdirSync(days, { recursive: true });
+  for (const n of [0, 1, 4, 6, 7]) fs.writeFileSync(path.join(days, d(n) + '.json'), '{}');
+  assert.deepEqual(closedDays(state, NOW), [6, 4, 1].map(n => `code/time/days/${d(n)}.json`));
 });
 
 // no-shim S3d (RM-38, DEC-b-490): a day file is a cache. One folded before S8 (a kind with no unplaced_us) is refused, counted as
