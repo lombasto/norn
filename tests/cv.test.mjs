@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { costRollup, refreshAccountUsage, homeSessions, fromUsage } from '../engine/lib/cost.mjs';
-import { cv, cvWindow, renderCv, cvPack, dlvFacts, CV_HEADER } from '../engine/lib/cv.mjs';
+import { cv, cvWindow, renderCv, renderWindow, cvPack, dlvFacts, CV_HEADER } from '../engine/lib/cv.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
 const NOW = Date.parse('2026-11-08T12:00:00Z'), H = 3600000;
@@ -98,6 +98,30 @@ test('kill criterion: runs and plan % equal costRollup over the same window (cos
     assert.ok(Math.abs(w.totals.plan_pct - r.totals.claude.pct) < 1e-9, `${days} d: ${w.totals.plan_pct} vs ${r.totals.claude.pct}`);
     assert.deepEqual(w.check, { runs: true, plan_pct: true });
   }
+});
+
+// usage-context S1d (DEC-b-525): the account cache keeps 10 days, so a Claude run that started before its span is counted "before the price
+// window" - never a $0 or a - row - a row's $ / run is over its priced runs only, and the head line names the window's start and the runs left out
+test('S1d: a run that started before the account cache\'s span is before the price window; $ / run over priced runs; the head line says so', () => {
+  const items = [...fixture(), run('RUN-13', 11 * 24, W('kestrel-planner', { effort: 'low' }), done(1, 1), 11 * 24 * 60 - 60)];   // 11 d ago, ended 1 h ago
+  const state = onAccount(items);
+  // RUN-13's session wrote inside the span too (a call 2 h ago): only a part of it is cached, so it is not priced from that part
+  fs.appendFileSync(path.join(state, 'projects', 'C--wt', 'RUN-13.jsonl'), JSON.stringify({ type: 'assistant', timestamp: at(2), requestId: 'q13b',
+    message: { id: 'm13b', model: 'claude-opus-5-5', role: 'assistant', content: [], usage: usage(5000, 10) } }) + '\n');
+  refreshAccountUsage({ projectsDir: path.join(state, 'projects'), cacheFile: path.join(state, 'account-usage.json'), now: NOW });
+  const p = [part(items, { state })], w7 = cvWindow(p, { ...O, days: 7 }), w30 = cvWindow(p, { ...O, days: 30 });
+  assert.equal(w30.priced_from, new Date(NOW - 10 * 86400000).toISOString(), "the price window starts at the cache's retention floor");
+  assert.equal(w30.before, 2, 'RUN-11 (20 d) and RUN-13 (11 d) started before it');
+  const im = row(w30, 'kestrel-implementer'), old = row(w30, 'kestrel-planner', 'low');
+  assert.deepEqual([im.runs, im.before, im.usd_runs], [7, 1, 4], 'RUN-11 is counted before the window, not as an unpriced run of the row');
+  assert.equal(im.usd_per_run, row(w7, 'kestrel-implementer').usd_per_run, '$ / run over the priced runs only');
+  assert.deepEqual([old.runs, old.before, old.usd_runs, old.usd_per_run, old.plan_pct], [1, 1, 0, null, null], 'RUN-13: no $ from the part of its session in the span');
+  const t30 = renderWindow(w30), t7 = renderWindow(w7);
+  assert.match(t30, /priced from 2026-10-29T12:00Z; 2 runs before it unpriced/);
+  assert.match(t30.split('\n').find(l => l.includes('kestrel-planner')), /\| 1 pre-window \| - \|$/, 'the row says why it has no $, not -');
+  assert.match(t30.split('\n').find(l => l.includes('kestrel-implementer')), /\| \$\d+\.\d\d \(1 pre-window\) \|/);
+  assert.equal(w7.before, 0); assert.doesNotMatch(t7, /priced from/, 'a window inside the cache names nothing');
+  assert.deepEqual(w30.check, { runs: true, plan_pct: true }, 'costRollup leaves the same runs out');
 });
 
 test('merged within 72 h (DLV run -> merged_at) and reverted (a MERGE STOPPED "smoke red ... reverted" -> the lane\'s last DONE run)', () => {
