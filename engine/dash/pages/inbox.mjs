@@ -41,12 +41,12 @@ const line = (t, px) => renderProse(t ?? '', { ...px, inline: true });
 // the ones it withheld are said, not drawn
 const base = p => String(p).split(/[\\/]/).pop();
 const optPics = (o, q) => (o.images?.length ? `<div class="shots opics">${o.images.map(p => { const u = fileUrl(q.project, p);
-  return `<figure class="shot"><img src="${esc(u)}" alt="${esc(`(${o.key ?? o.k}) ${base(p)}`)}" loading="lazy"></figure>`; }).join('')}</div>` : '')
+  return `<figure class="shot"><img src="${esc(u)}" alt="${esc(`(${o.key}) ${base(p)}`)}" loading="lazy"></figure>`; }).join('')}</div>` : '')
   + (o.images_out ? `<div class="small mute opicsout">${plural(o.images_out, 'picture')} not shown: outside the folders the dashboard may show, missing, or not an image</div>` : '');
 function optCard(o, rk, q, px, pick, i) {
-  const k = o.key ?? o.k, rec = k === rk, cost = o.cost ?? o.c;
-  const radio = pick ? ` role="radio" aria-checked="false" tabindex="${i ? -1 : 0}" data-id="${esc(q.id)}" data-text="${esc(`(${k}) ${o.text ?? o.t ?? ''}`)}"` : '';
-  return `<div class="opt${rec ? ' rec' : ''}" data-key="${esc(k)}"${radio}><div class="ohead"><b class="okey">${esc(k)}</b>${rec ? ` ${chip('needs', `recommended${recFrom(q.recommend) ? ` · ${recFrom(q.recommend)}` : ''}`)}` : ''}${o.added_by ? ` <span class="small mute qadded">added by ${esc(o.added_by)}</span>` : ''}</div>${renderProse(o.text ?? o.t, px)}${optPics(o, q)}
+  const k = o.key, rec = k === rk, cost = o.cost;
+  const radio = pick ? ` role="radio" aria-checked="false" tabindex="${i ? -1 : 0}" data-id="${esc(q.id)}" data-text="${esc(`(${k}) ${o.text ?? ''}`)}"` : '';
+  return `<div class="opt${rec ? ' rec' : ''}" data-key="${esc(k)}"${radio}><div class="ohead"><b class="okey">${esc(k)}</b>${rec ? ` ${chip('needs', `recommended${recFrom(q.recommend) ? ` · ${recFrom(q.recommend)}` : ''}`)}` : ''}${o.added_by ? ` <span class="small mute qadded">added by ${esc(o.added_by)}</span>` : ''}</div>${renderProse(o.text, px)}${optPics(o, q)}
     ${cost ? `<div class="ocost"><span class="olab">cost</span>${renderProse(cost, px)}</div>` : ''}${rec && q.recommend.why ? `<div class="owhy"><span class="olab">why</span>${renderProse(q.recommend.why, px)}</div>` : ''}</div>`;
 }
 
@@ -91,12 +91,12 @@ function qThread(q, now, px, stale) {
 // so in their place (with its source), so "no choices were given" is not read as "the choices failed to load"
 function question(q, d, ctx) {
   if (q.resolved) return closedQ(q, ctx);
-  const rk =q.recommend ? q.recommend.key ?? q.recommend.k : null, opts = q.options || [], px = proseCx(ctx, q.project);
+  const { key: rk = null } = q.recommend ?? {}, opts = q.options || [], px = proseCx(ctx, q.project);
   const answered = (q.pending || []).some(e => e.ev === 'answer');   // RM-46 S3: answered here, its home relays it - no second answer (SPEC 3.8)
   return `<article class="q openq" id="q-${esc(q.id)}"><div class="qhead">${chip('open', q.id + ' open')}${homeChip(q)}${pendingChips(q)}<b class="qtitle">${line(q.title, px)}</b><span class="spacer"></span><span class="small mute">${projTag(ctx, q.project)}${esc(q.lane ?? '-')} · ${fmtMin(minsSince(q.created, ctx.now))} ago${q.class ? ` · class ${esc(q.class)}` : ''}</span></div>
     ${q.body ? `<div class="qbody">${renderProse(q.body, proseCx(ctx, q.project, `${q.project}:${q.id}`))}</div>` : ''}
     ${opts.length ? `${optsHead(q)}<div class="opts"${answered ? '' : ` role="radiogroup" aria-label="Options of ${esc(q.id)}" data-id="${esc(q.id)}"`}>${opts.map((o, i) => optCard(o, rk, q, px, !answered, i)).join('')}</div>` : optsHead(q, 'No options were given: write your answer below.')}
-    ${rk && !opts.some(o => (o.key ?? o.k) === rk) ? `<div class="small owhy"><b>Recommendation (${esc(rk)}${recFrom(q.recommend) ? `, ${esc(recFrom(q.recommend))}` : ''}):</b> ${line(q.recommend.why, px)}</div>` : ''}
+    ${rk && !opts.some(o => o.key === rk) ? `<div class="small owhy"><b>Recommendation (${esc(rk)}${recFrom(q.recommend) ? `, ${esc(recFrom(q.recommend))}` : ''}):</b> ${line(q.recommend.why, px)}</div>` : ''}
     ${qThread(q, ctx.now ?? Date.now(), px, d.stale_ms)}
     ${q.answered_by ? `<div class="card needs qmaybe"><span class="small">Possibly answered in <b class="mono">${esc(q.answered_by.id)}</b>${q.answered_by.words ? `: <q>${line(q.answered_by.words, px)}</q>` : ` (${line(q.answered_by.why, px)})`}</span>
       ${q.answered_by.words ? `<button class="primary" data-act="answer-from" data-project="${esc(q.project)}" data-id="${esc(q.id)}" data-from="${esc(q.answered_by.id)}">Yes - already answered in ${esc(q.answered_by.id)}</button>` : ''}</div>` : ''}
