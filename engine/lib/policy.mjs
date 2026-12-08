@@ -391,7 +391,7 @@ export const SECTION_RULES=[
   [/^(checkin_model|checkin_effort|checkin_minor_model|checkin_minor_effort)$/,'checkins/model'],
   [/^(checkin_executor|checkin_executor_trial)$/,'advanced/harness'],
   [/^chat_(executor|model|effort|idle_min)$/,'chat/session'],
-  [/^policy.chat.wakes_per_hour$/,'chat/session'],   // controller-window E1: how often Norn starts a chat turn by itself sits beside the idle stop
+  [/^policy\.chat\.wakes_per_hour$/,'chat/session'],   // controller-window E1: how often Norn starts a chat turn by itself sits beside the idle stop
   [/^chat_(hold_min|raw_shell)$/,'chat/acting'],
   [/^policy\.sync\./,'sync/leases'],
   [/^policy\.speed_mode\./,'rules/switches'],
