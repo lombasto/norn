@@ -395,10 +395,10 @@ export function lint(rows, { project: p = {}, commands = knownCommands(), home }
       const spans = [...l.matchAll(/`([^`\n]+)`/g)].map(m => m[1]);
       const bare = l.replace(/`[^`\n]*`/g, ' ').match(/(?<![\w/])(?:[A-Za-z]:[\\/]|~\/|\$\{(?:home|root|meta|project_dir|state|dev)\}\/)[^\s`'"<>|*?,;()[\]]+/g) || [];
       for (const s of spans) {
-        const c = s.trim().match(/^(norn|meta) ([a-z][\w-]*)/);
-        if (c && commands.size && !commands.has(c[2])) hint('unknown-command', n, `\`${c[1]} ${c[2]}\` is not a norn command`);
+        const c = s.trim().match(/^norn ([a-z][\w-]*)/);   // `norn` only: `meta` is the retired CLI name (RM-38), a `meta ...` span is prose
+        if (c && commands.size && !commands.has(c[1])) hint('unknown-command', n, `\`norn ${c[1]}\` is not a norn command`);
       }
-      for (const tok of [...spans.filter(s => !/^(?:norn|meta)\s/.test(s.trim())).flatMap(s => s.split(/\s+/)), ...bare]) {
+      for (const tok of [...spans.filter(s => !/^norn\s/.test(s.trim())).flatMap(s => s.split(/\s+/)), ...bare]) {
         const c = pathCandidate(tok, vars);
         if (!c || seen.has(c.t)) continue;
         seen.add(c.t);
