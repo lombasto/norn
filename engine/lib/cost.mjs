@@ -1,6 +1,7 @@
 // Cost per lane (META-OPS-R1, META-OVERVIEW-2026-11-08 #7): tokens by type per RUN and their roll-up per day / lane / stage /
-// executor, priced to a %-of-week through the budget's calibration (usd_per_pct: list-price $ per 1 %, usage-priced S1). Claude: an ended run counts its CLI final
-// usage (claude -p json, = its transcript sum), a running / killed / lost one its transcript (+ subagents), tailed incrementally.
+// executor, priced to a %-of-week through the budget's calibration (usd_per_pct: list-price $ per 1 %, usage-priced S1). Claude: an ended run counts its
+// session - its transcript and its subagent files - from the account cache's per-session grouping when the caller hands it (o.sessions:
+// sessionUsage, usage-context S1a2), else its CLI final usage; a running / killed / lost one its transcript (+ subagents), tailed incrementally.
 // Codex: totals only (rollout token_count live, end.tokens at the end) - its own plan, no Claude %. Providers bill their own
 // account. Node built-ins only; the transcript tail is the Runs page's (agents.mjs), the file finders the harness adapters'.
 import { tail, codexInfo, codexInfoA, agyInfo, subFiles } from './agents.mjs';
@@ -66,12 +67,14 @@ const NONE = family => ({ family, src: null, tokens: null, total: null });
 
 const PRIMED_KEY = '\u0000codex-live:';   // a live codex run's measure, primed by primeUsage into the same shared cache
 /**
- * Usage of one run (a records fold item). o: { projectsDir, codexDir, cache (tail Map), memo (Map: ended runs, never re-read), stats }
- * -> { family: claude | codex | provider | grok, src: end | live | transcript | null, tokens (Claude / provider types) | null, total }.
+ * Usage of one run (a records fold item). o: { projectsDir, codexDir, cache (tail Map), memo (Map: ended runs, never re-read), stats,
+ * sessions (sessionUsage: an ended Claude run is its session there) } -> { family: claude | codex | provider | grok, src: end | live |
+ * transcript | session | null, tokens (Claude / provider types) | null, total, why? (no measure: the reason) }.
  * A live codex run primed in o.cache (primeUsage) answers its primed measure: no read here
  */
 export function usageOfRun(r, o = {}) {
   const live = r.state === 'running', memo = o.memo, mk = r.id + '@' + r.updated;
+  if (o.sessions && !live && onAccount(r.data || {})) return ofSession(r, o.sessions);   // a Map lookup: no memo (the cache grows under an ended run's tail)
   if (!live && memo?.has(mk)) return memo.get(mk);
   const pr = live ? o.cache?.get(PRIMED_KEY + r.id) : null;
   if (pr?.mk === mk) return pr.v;
@@ -130,6 +133,16 @@ function measureClaude(r, d, end, o, cache, live) {
   st.bytesRead = (st.bytesRead || 0) + tu.bytesRead;
   return { family, src: live ? 'live' : 'transcript', tokens: tu.tokens, total: sum4(tu.tokens) };
 }
+
+// usage-context S1a2: the CLI's final usage left out the subagents and most of the main thread (RUN-804: $7.53 of a $66.67 session), so the
+// runs table missed the account by 15 %. A session gone from the cache (pruned, never written) is not priced: no guess from that usage
+const onAccount = d => !['codex', 'agy'].includes(runHarness(d)) && d.executor !== 'grok' && d.kind !== 'provider';
+function ofSession(r, sessions) {
+  const t = sessions.get(runSession(r));
+  return t ? { family: 'claude', src: 'session', tokens: { ...t }, total: sum4(t) } : { ...NONE('claude'), why: 'no transcript left' };
+}
+/** The Claude session a run ran in: its session id, else its transcript's name (end.transcript: a check-in; data.transcript), null none. */
+export function runSession(r) { const v = r.data?.session_id ?? r.end?.transcript ?? r.data?.transcript; return v ? path.basename(v, '.jsonl') : null; }
 
 function measure(r, o, live) {
   const d = r.data || {}, end = r.end || {}, cache = o.cache || new Map(), fam = runHarness(d);
@@ -238,13 +251,13 @@ export function costRollup(items, o = {}) {
 
 // ---------- account usage (META-OPS-R3): the account's weekly number, not only the norn runs ----------
 // Every assistant message in the Claude transcripts root (machine.json claude.projects_dir) with a claude-* model, deduped on
-// message id + request id across all files, kept per file as [ts, cache_read, cache_create, input, output, weighted, usd, family] entries
-// (exact window edges; usd: the message at its model's list price; family: its model's catalogue family, null unknown) and offset-cached in one state-dir JSON file (version ACCOUNT_V,
+// message id + request id across all files, kept per file as [ts, cache_read, cache_create, input, output, weighted, usd, family, thinking] entries
+// (exact window edges; usd: the message at its model's list price; family: its model's catalogue family, null unknown; thinking: inside output) and offset-cached in one state-dir JSON file (version ACCOUNT_V,
 // {files: {path: {size, offset, head, keys, e}}}; a cache of another version is rebuilt: derived data, never read). A shrunk
 // file or one whose head changed is rescanned (its entries and keys dropped first); a deleted one leaves. Entries / keys older
 // than RETAIN_DAYS are pruned at save. The first scan reads the whole root (minutes): run it OFF the request path
 // (account-refresh.mjs: the dash's background worker or the CLI); readers only read the cache file.
-const RETAIN_DAYS = 10, HEAD = 256, CHUNK = 8 << 20, ACCOUNT_V = 3;   // 3: the entries carry the model family (usage-context S1a: hand sessions by family)
+const RETAIN_DAYS = 10, HEAD = 256, CHUNK = 8 << 20, ACCOUNT_V = 4;   // 3: the entries carry the model family (usage-context S1a: hand sessions by family); 4: thinking (S1a2: a run is its session)
 const keyOf = (m, j) => createHash('sha1').update((m.id || '') + ':' + (j.requestId || '')).digest('base64url').slice(0, 16);
 function jsonlFiles(dir, out = []) {
   let ents = []; try { ents = fs.readdirSync(dir, { withFileTypes: true }); } catch { return out; }
@@ -280,7 +293,7 @@ function scanFile(file, x, size, seen, floor) {
         if (seen.has(k)) continue;
         seen.add(k); x.keys.push(k);
         const t = fromUsage(us, m.model);
-        x.e.push([ts, t.cache_read, t.cache_create, t.input, t.output, t.weighted, t.usd, familyOf(m.model)]);
+        x.e.push([ts, t.cache_read, t.cache_create, t.input, t.output, t.weighted, t.usd, familyOf(m.model), t.thinking]);
       }
       used += nl + 1; carry = buf.subarray(nl + 1);
     }
@@ -344,14 +357,14 @@ export function readAccountUsage(o) {
   if (!c) return null;
   return { ...sumEntries(Object.values(c.files).flatMap(x => x.e), c.at, o), provider: c.provider || 'claude', files: Object.keys(c.files).length, scan_ms: c.scan_ms ?? null };
 }
-/** Entries [ts, cacheR, cacheC, input, output, weighted, usd, family] in [since, until) -> sums + messages + cache reads by family + first / last
+/** Entries [ts, cacheR, cacheC, input, output, weighted, usd, family, thinking] in [since, until) -> sums + messages + cache reads by family + first / last
  *  (ISO, null none) + the cache age. */
 function sumEntries(entries, at, o) {
   const since = o.since ?? -Infinity, until = o.until ?? Infinity, now = o.now ?? Date.now(), s = { ...zero(), messages: 0 }, fam = {};
   let first = Infinity, last = -Infinity;
   for (const e of entries) {
     if (!(e[0] >= since && e[0] < until)) continue;
-    s.cache_read += e[1]; s.cache_create += e[2]; s.input += e[3]; s.output += e[4]; s.weighted += e[5]; s.usd += e[6]; s.messages++;
+    s.cache_read += e[1]; s.cache_create += e[2]; s.input += e[3]; s.output += e[4]; s.weighted += e[5]; s.usd += e[6]; s.thinking += e[8]; s.messages++;
     const k = e[7] ?? 'other'; fam[k] = (fam[k] || 0) + e[1];
     if (e[0] < first) first = e[0]; if (e[0] > last) last = e[0];
   }
@@ -374,6 +387,22 @@ export function accountSessions(o) {
   const sessions = [...by.values()].map(({ e, ...g }) => { const { provider: _p, files: _f, at: _a, age_s: _s, ...sum } = sumEntries(e, c.at, o); return { ...g, ...sum }; }).filter(g => g.messages);
   const total = sumEntries(Object.values(c.files).flatMap(x => x.e), c.at, o);
   return { at: c.at, age_s: total.age_s, total, sessions };
+}
+const SESS = new WeakMap();   // the cache read -> its sessions' sums: one pass per cache, every run a lookup
+/** usage-context S1a2: every session's whole sum in the account cache (no window: a run is all of its session) -> Map(session id -> { cache_read,
+ *  cache_create, input, output, thinking, weighted, usd }), subagent files under their parent (sessionOf); null no cache. usageOfRun's o.sessions */
+export function sessionUsage(cacheFile) {
+  const c = cacheOf(cacheFile);
+  if (!c) return null;
+  if (SESS.has(c)) return SESS.get(c);
+  const m = new Map();
+  for (const [f, x] of Object.entries(c.files)) {
+    if (!x.e.length) continue;
+    const id = sessionOf(path.relative(c.projectsDir, f)).id, { provider: _p, messages: _m, by_family: _b, first: _f, last: _l, files: _n, at: _a, age_s: _s, ...t } = sumEntries(x.e, c.at, {});
+    const g = m.get(id); if (g) add(g, t); else m.set(id, t);
+  }
+  SESS.set(c, m);
+  return m;
 }
 /** Claude account usage from the entries a refresh handed over (o.entries + o.at) or else from the cache file (o.cacheFile). */
 const readClaude = o => (o.entries ? sumEntries(o.entries, o.at, o) : readAccountUsage(o));

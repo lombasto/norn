@@ -8,11 +8,13 @@
 // (norn usage --by model) and the cross block (a lane / agent that ran on 2+ keys), so the key rows cannot drift from the lane totals.
 // usage-speed S1: usagePool, the dashboard's worker thread for the Spend page's roll-ups (at the end of this file). usage-context S1a: the sessions outside
 // runs (outsideOf): each Claude session in a project's folders on no run record, and the account headline split into runs, hand sessions and elsewhere.
+// usage-context S1a2: with the account cache (o.accountFile) an ended Claude run is priced from its session there (cost.mjs sessionUsage: the
+// transcript and its subagent files), the source the split reads, so runs + hand + elsewhere = the headline.
 import fs from 'node:fs';
 import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
-import { usageOfRun, weekStart, parseReset, costRollup, primeUsage, accountSessions } from './cost.mjs';
+import { usageOfRun, weekStart, parseReset, costRollup, primeUsage, accountSessions, sessionUsage, runSession } from './cost.mjs';
 import { classCost } from './classcost.mjs';
 import { openStore, ctxStoreDir } from './ctxitems.mjs';
 import { measureRun, runTranscript, transcriptTrace } from './standing.mjs';
@@ -106,7 +108,7 @@ function factOf(r, x) {
   return { r, project: x.p.project, lane: d.lane ?? '-', stage: d.stage ?? '-', agent: d.agent || d.kind || '-', family: key.family, key, state: r.state,
     outcome: r.state === 'exited' ? r.end?.outcome : null, tokens: u.tokens ? Object.fromEntries(Object.keys(zero()).map(k => [k, u.tokens[k]])) : null, usd: u.tokens?.usd ?? 0,
     pct: u.tokens && u.family === 'claude' && x.perPct ? u.tokens.usd / x.perPct : null, other_tokens: !u.tokens && Number.isFinite(u.total) ? u.total : 0,
-    merged: x.merged.get(r.id) ?? null, turns: m?.turns ?? null, turn1: m?.turn1 ?? null, effort_ran: ran, account: u.family };   // account: whose plan bills it (claude | codex | provider | grok)
+    merged: x.merged.get(r.id) ?? null, turns: m?.turns ?? null, turn1: m?.turn1 ?? null, effort_ran: ran, account: u.family, why: u.why ?? null };   // account: whose plan bills it (claude | codex | provider | grok)
 }
 // the cross: the same lane / agent on 2+ keys, its cells side by side (PLAN-effort S7c) - a pointer for routing, not a measurement
 function crossOf(facts) {
@@ -156,7 +158,7 @@ function folderTest(p) {
 // every session id on a run or check-in record of the parts (any time: a run started before the window spends in it): its session_id, its transcript's name
 function runSessionIds(parts) {
   const ids = new Set();
-  for (const p of parts) for (const r of p.items || []) if (r.kind === 'run') for (const v of [r.data?.session_id, r.end?.transcript, r.data?.transcript]) if (v) ids.add(path.basename(v, '.jsonl'));
+  for (const p of parts) for (const r of p.items || []) if (r.kind === 'run') { const v = runSession(r); if (v) ids.add(v); }
   return ids;
 }
 const addS = (a, s) => { a.usd += s.usd; a.cache_read += s.cache_read; a.sessions++; return a; };
@@ -190,19 +192,19 @@ function outsideOf(parts, facts, o, since, now, perPct) {
  * the sessions outside runs; none = outside null) }
  * -> { since, days, window, rows (per project / lane / stage; model: its runs' families joined by +, '-' none known), models (per runKey:
  * key { model, family, label, window, effort }), cross ([{ project, lane, agent, cells (per key, with usd_per_turn, turns_per_piece) }]),
- * totals, top (each with key and effort_ran when its transcript ran at another effort), outside ({ headline, runs, hand, elsewhere, run_sessions, residual,
+ * totals (unmeasured: the runs with no transcript left, not priced), top (each with key and effort_ran when its transcript ran at another effort), outside ({ headline, runs, hand, elsewhere, run_sessions, residual,
  * sessions (the hand sessions: calls, cache reads by family, mean context per call, $, first / last, folder) } | null), readings?, producers?, files_read? }
  */
 export function usageWeek(parts, o = {}) {
   const now = o.now ?? Date.now(), resetMs = Date.parse(parseReset(o.resetAt) ?? o.resetAt ?? '');
   const week = !!o.week && Number.isFinite(resetMs), since = week ? weekStart(resetMs, now) : now - 7 * DAY;
   const cache = o.cache || new Map(), memo = o.memo || new Map(), smemo = o.smemo || new Map(), perPct = o.usdPerPct || null;
-  const facts = [], prod = new Map(), files = new Map(), windowRuns = [], cat = loadCatalogue();
+  const facts = [], prod = new Map(), files = new Map(), windowRuns = [], cat = loadCatalogue(), sessions = o.accountFile ? sessionUsage(o.accountFile) : null;
   for (const p of parts) {
     const inWin = (p.items || []).filter(i => i.kind === 'run' && Date.parse(i.created) >= since && Date.parse(i.created) <= now);
     windowRuns.push(...inWin);
     const runs = inWin.filter(r => !BOOKKEEPING.includes(r.state));   // OVERVIEW-TRUTH (6): a queue entry is no run of the group
-    const ro = { projectsDir: o.projectsDir, codexDir: o.codexDir, cache, memo, project: p.project };
+    const ro = { projectsDir: o.projectsDir, codexDir: o.codexDir, cache, memo, project: p.project, sessions };
     const merged = new Map();
     for (const d of p.dlvs || []) if (d.merged_at) for (const id of d.runs || []) merged.set(id, d.id);
     const x = { p, ro, so: { projectsDir: o.projectsDir, codexDir: o.codexDir, cache, memo: smemo, project: p, store: o.store }, merged, cat, perPct, cache, money: !!o.money };
@@ -217,7 +219,7 @@ export function usageWeek(parts, o = {}) {
   const models = cellSum(facts, f => f.key).map(({ families: _f, ...x }) => ({ ...x, pct_approx: true })).sort(byPlan);
   const cross = crossOf(facts);
   const totals = { runs: out.reduce((a, x) => a + x.runs, 0), tokens: out.reduce((a, x) => { for (const k of Object.keys(a)) a[k] += x.tokens[k]; return a; }, zero()),
-    pct: out.some(x => x.pct !== null) ? out.reduce((a, x) => a + (x.pct ?? 0), 0) : null, merged: out.reduce((a, x) => a + x.merged, 0) };
+    pct: out.some(x => x.pct !== null) ? out.reduce((a, x) => a + (x.pct ?? 0), 0) : null, merged: out.reduce((a, x) => a + x.merged, 0), unmeasured: facts.filter(f => f.why).length };
   const top = facts.filter(f => f.tokens).sort((a, b) => b.usd - a.usd).slice(0, 5).map(topOf);
   const c = runCounts(windowRuns), counts = { ...c, text: countsLine(c) };   // OVERVIEW-TRUTH (6): the one count rule (runcount.mjs)
   const res = { now: new Date(now).toISOString(), since: new Date(since).toISOString(), days: Math.round((now - since) / DAY * 10) / 10, window: week ? 'week' : 'rolling', rows: out, models, cross, totals, counts, top };
@@ -281,7 +283,7 @@ function outsideLines(o) {
 export function formatUsageWeek(u, { by = 'lane' } = {}) {
   const L = [`Where the tokens went: ${u.window === 'week' ? 'this plan week' : 'last 7 days'} since ${u.since.slice(0, 16)}Z (${u.days} d) - ${u.totals.runs} runs, ~plan ${pc(u.totals.pct)}, ${u.totals.merged} merged`];
   if (u.readings) L.push(readingsLine(u.readings));
-  L.push(`  ${u.counts.text}`);
+  L.push(`  ${u.counts.text}${u.totals.unmeasured ? ` · ${u.totals.unmeasured} run${u.totals.unmeasured === 1 ? '' : 's'} with no transcript left (not priced)` : ''}`);
   L.push(...(by === 'model' ? keyLines(u) : laneLines(u)));
   L.push('', 'Top 5 spenders:');
   L.push(...u.top.map(topLine));
