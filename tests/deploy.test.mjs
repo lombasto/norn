@@ -1,6 +1,7 @@
 // controller-window H2 (RM-a-104, PLAN sec. 4 Deploy row): a project's deploy step, run by Norn after a landing or on order, and
 // recorded (commit, result, log). The tick's trigger takes main's tip as given and its spawn as a function, so no git and no detached
 // child here: the test runs the queued deploy itself, as `norn deploy --exec` does.
+// reads: engine/bin/cmd/deploy.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
