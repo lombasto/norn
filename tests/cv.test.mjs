@@ -118,7 +118,7 @@ test('S1d: a run that started before the account cache\'s span is before the pri
   assert.deepEqual([old.runs, old.before, old.usd_runs, old.usd_per_run, old.plan_pct], [1, 1, 0, null, null], 'RUN-13: no $ from the part of its session in the span');
   const t30 = renderWindow(w30), t7 = renderWindow(w7);
   assert.match(t30, /priced from 2026-10-29T12:00Z; 2 runs before it unpriced/);
-  assert.match(t30.split('\n').find(l => l.includes('kestrel-planner')), /\| 1 pre-window \| - \|$/, 'the row says why it has no $, not -');
+  assert.match(t30.split('\n').find(l => l.includes('/ low / kestrel-planner')), /\| 1 pre-window \| - \|$/, 'the row says why it has no $, not -');
   assert.match(t30.split('\n').find(l => l.includes('kestrel-implementer')), /\| \$\d+\.\d\d \(1 pre-window\) \|/);
   assert.equal(w7.before, 0); assert.doesNotMatch(t7, /priced from/, 'a window inside the cache names nothing');
   assert.deepEqual(w30.check, { runs: true, plan_pct: true }, 'costRollup leaves the same runs out');

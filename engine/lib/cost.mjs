@@ -137,10 +137,13 @@ function measureClaude(r, d, end, o, cache, live) {
 // usage-context S1a2: the CLI's final usage left out the subagents and most of the main thread (RUN-804: $7.53 of a $66.67 session), so the
 // runs table missed the account by 15 %. A session gone from the cache (pruned, never written) is not priced: no guess from that usage.
 // A run takes its session's calls from its start to its end: a resumed session (a hand-off on the same id) is two runs, each its own span, once.
-// S1b: the cache is the only source - with none handed (no refresh has written one) an ended run is unpriced and says so, no other measure
+// S1b: the cache is the only source - with none handed (no refresh has written one) an ended run is unpriced and says so, no other measure.
+// S1d (DEC-b-525): a run that started before the cache's span (pricedFrom) has only the tail of its session there, or none: before the price window
 const onAccount = d => !['codex', 'agy'].includes(runHarness(d)) && d.executor !== 'grok' && d.kind !== 'provider';
+export const PRE_WINDOW = 'before the price window';
 function ofSession(r, sessions) {
   if (!sessions) return { ...NONE('claude'), why: 'no account cache' };
+  if (beforePriceWindow(r, pricedFrom(sessions))) return { ...NONE('claude'), why: PRE_WINDOW };
   const e = sessions.get(runSession(r)), end = endTs(r);
   if (!e) return { ...NONE('claude'), why: 'no transcript left' };
   const { provider: _p, messages: _m, by_family: _b, first: _f, last: _l, files: _n, at: _a, age_s: _s, ...t } = sumEntries(e, null, { since: Date.parse(r.created), until: Number.isFinite(end) ? end + 1 : Infinity });
@@ -417,9 +420,19 @@ function sessionsOf(c) {
     const id = sessionOf(path.relative(c.projectsDir, f)).id, g = m.get(id);
     if (g) g.push(...x.e); else m.set(id, [...x.e]);
   }
-  SESS.set(c, m);
+  SESS.set(c, m); SESS_AT.set(m, c.at);
   return m;
 }
+const SESS_AT = new WeakMap();   // a sessions read -> its cache's refresh time (pricedFrom)
+/** usage-context S1d (DEC-b-525): where the account cache's prices start (ms; null no cache): its last refresh minus RETAIN_DAYS - every entry
+ *  older was pruned at that save. Not the oldest entry: a session's first call comes after its run's start, so that would cut a whole run.
+ *  src: a sessions read (sessionUsage / homeSessions) or a refresh's hand-over ({ at, entries }); a time read, no file read */
+export function pricedFrom(src) {
+  const t = Date.parse((src instanceof Map ? SESS_AT.get(src) : src?.at) ?? '');
+  return Number.isFinite(t) ? t - RETAIN_DAYS * DAY : null;
+}
+/** an ended Claude run on the account that started before from (pricedFrom): not priced, counted "before the price window" (a live run is its transcript) */
+export const beforePriceWindow = (r, from) => from !== null && r.state !== 'running' && onAccount(r.data || {}) && Date.parse(r.created) < from;
 /** usage-context S1b: the account cache every reader prices an ended Claude run from. The dashboard's refresher keeps it in its first project's
  *  state, and a project that was first before left an older one beside it (a stale cache prices last week's sessions), so a reader with only
  *  its own state takes the newest of the home's project states (state's siblings); none: its own state's name (no file: sessionUsage null) */
