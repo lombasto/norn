@@ -17,8 +17,8 @@ export default cx => {
   async function ledgerPage(p, url) {
     const n = url.searchParams.get('count'), o = url.searchParams.get('offset');
     const count = Math.min(2000, Math.max(1, Number.parseInt(n ?? '', 10) || 100)), offset = Math.max(0, Number.parseInt(o ?? '', 10) || 0);
-    const all = p.ledger ? await linesOf(p.ledger) : [], end = Math.max(0, all.length - offset), start = Math.max(0, end - count);
-    const sync = await syncBlocks(p);
+    // the lines and the blocks side by side: each serial fs round waits a CPU slice on a busy machine (CI-48036554342)
+    const [all, sync] = await Promise.all([p.ledger ? linesOf(p.ledger) : [], syncBlocks(p)]), end = Math.max(0, all.length - offset), start = Math.max(0, end - count);
     return { file: p.ledger ?? null, ledger: all.slice(start, end), total: all.length, count, offset, more: start > 0, ...sync };
   }
   // ledger-speed S1: the file's lines kept on its mtime + size (a GET stats it): the live ledger is 0.8 MB, read and split on every answer
@@ -42,9 +42,9 @@ export default cx => {
   const kept = new Map(), dirs = new Map();   // ledger dir -> { asked (ms), homes, claims: { sig, val, want, busy } }; project -> its ledger dir
   const refText = f => fs.promises.readFile(f, 'utf8').then(t => t.trim(), () => '-');
   async function sigsOf(L) {
-    const hd = path.join(L, 'refs', 'sync', 'home'), names = (await fs.promises.readdir(hd).catch(() => [])).sort(), packed = await statSig(path.join(L, 'packed-refs'));
-    const homes = await Promise.all(names.map(h => refText(path.join(hd, h)).then(t => `${h} ${t}`)));
-    return { homes: `${homes.join(',')}|${packed}`, claims: `${await refText(path.join(L, 'refs', 'sync', 'claims'))}|${packed}` };
+    const hd = path.join(L, 'refs', 'sync', 'home'), homes = fs.promises.readdir(hd).catch(() => []).then(ns => Promise.all(ns.sort().map(h => refText(path.join(hd, h)).then(t => `${h} ${t}`))));
+    const [hs, packed, claims] = await Promise.all([homes, statSig(path.join(L, 'packed-refs')), refText(path.join(L, 'refs', 'sync', 'claims'))]);
+    return { homes: `${hs.join(',')}|${packed}`, claims: `${claims}|${packed}` };
   }
   const BUILD = {
     homes: async L => String(await gitA(L, ['for-each-ref', '--format=%(refname:lstrip=3) %(objectname)', 'refs/sync/home/']) || '').split('\n').filter(Boolean).map(l => l.split(' ')),
@@ -94,12 +94,16 @@ export default cx => {
     const cfg = home ? ledgerConfig(machine, { metaRoot: metaRootDir ?? path.resolve(p.state, '..', '..') }) : null;
     return cfg ? { home, L: cfg.dir } : null;
   }
+  // a file the blocks read beside the git parts; a read that failed (a busy file) shows as empty, as when it was awaited in the try
+  const small = f => readA(f, '{}').catch(() => '{}');
   async function syncBlocks(p) {
     const r = await repoOf(p); if (!r) return {};
-    const { home, L } = r, now = Date.now(), s = await stAsync(p), newest = s.newest || {};
+    const { home, L } = r, now = Date.now();
     dirs.set(p.name, L);
-    const [refs, ls] = await gitPart(L); entry(L).asked = now;
-    let ft = {}; try { ft = JSON.parse(await readA(path.join(L, 'sync-fetch.json'), '{}')) || {}; } catch { /* a torn file: no fetch shown */ }
+    // the fold, the kept git parts and the two small files at once: one fs round, not four, per GET (CI-48036554342)
+    const [s, [refs, ls], ftText, seenText] = await Promise.all([stAsync(p), gitPart(L), small(path.join(L, 'sync-fetch.json')), small(path.join(p.state, 'sync', 'claims-seen.json'))]);
+    entry(L).asked = now; const newest = s.newest || {};
+    let ft = {}; try { ft = JSON.parse(ftText) || {}; } catch { /* a torn file: no fetch shown */ }
     // dash-process P4: a row carries the home's newest record time (newest_at), not a lag on this clock: the page counts the lag, so an
     // answer with nothing changed keeps its etag (a nested clock field is in the hash) and is 304
     const rows = await Promise.all(refs.filter(([h]) => h !== home).map(async ([h, head]) => {
@@ -107,7 +111,7 @@ export default cx => {
       return { home: h, head, newest_at: ts ? new Date(ts).toISOString() : null, ahead_s: ts && m ? Math.max(0, Math.round((ts - m) / 1000)) : null };
     }));
     // the claims at the fetched tip (kept: one ls-tree, one cat-file --batch per move); seen = this home's observer clock (S2b)
-    let seen = {}; try { seen = JSON.parse(await readA(path.join(p.state, 'sync', 'claims-seen.json'), '{}')) || {}; } catch { /* a torn file: nothing seen yet */ }
+    let seen = {}; try { seen = JSON.parse(seenText) || {}; } catch { /* a torn file: nothing seen yet */ }
     const pol = policyOf(p).policy.sync, work = [], lk = leaderKey(p.name);
     let leader = null;
     for (const { key, c } of ls) { if (c === null || !(key.startsWith(`work/${p.name}/`) || key === lk)) continue;   // a body that is not JSON: that claim is left out
