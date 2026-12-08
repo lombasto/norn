@@ -48,6 +48,11 @@
       "batch_max": { "type": "integer", "minimum": 1 }, "scratch": { "type": "string" }, "ui": { "type": "array", "items": { "type": "string" } } } },
     "deploy": { "type": "object", "additionalProperties": false, "required": ["cmd", "when"], "properties": {
       "cmd": { "type": ["string", "array"], "items": { "type": "string" } }, "when": { "enum": ["landing", "order"] }, "timeout_min": { "type": "number", "minimum": 0 } } },
+    "tools": { "type": "object", "additionalProperties": false, "properties": {
+      "pictures": { "type": "object", "additionalProperties": false, "required": ["cmd", "out"], "properties": {
+        "cmd": { "type": ["string", "array"], "items": { "type": "string" } }, "timeout_min": { "type": "number", "minimum": 1 }, "out": { "type": "string" } } },
+      "bench_pair": { "type": "object", "additionalProperties": false, "required": ["cmd"], "properties": {
+        "cmd": { "type": ["string", "array"], "items": { "type": "string" } }, "timeout_min": { "type": "number", "minimum": 1 }, "out": { "type": "string" } } } } },
     "policy": { "type": "object" }
   }
 }

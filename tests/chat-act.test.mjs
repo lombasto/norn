@@ -31,7 +31,7 @@ const fakeCli = calls => (argv, env, out) => { calls.push({ argv, role: env.META
 test('C3 role and tier table: profile chat = controller tools + norn_show, norn_cli, norn_approve; the tiers of SPEC sec. 3', async () => {
   const ctl = names('controller'), chat = names('chat');
   // lane-collide S2a: the chat applies a collide remedy through norn_cli (its tier is the case's cell), not norn_collide
-  assert.deepEqual([...chat].sort(), [...ctl.filter(n => n !== 'norn_collide'), 'norn_show', 'norn_cli', 'norn_approve', 'norn_git', 'norn_remind'].sort());
+  assert.deepEqual([...chat].sort(), [...ctl.filter(n => n !== 'norn_collide'), 'norn_show', 'norn_cli', 'norn_approve', 'norn_git', 'norn_remind', 'norn_order'].sort());
   assert.ok(ctl.length <= 16 && !ctl.includes('norn_cli'), 'the controller profile stays as it is');
   assert.match(refusal('chat', { META_RUN_ID: 'RUN-1' }), /refused/); assert.match(refusal('chat', { META_ROLE: 'checkin' }), /refused/); assert.equal(refusal('chat', {}), null);
   const cli = args => ['norn_cli', { args }];
@@ -40,7 +40,7 @@ test('C3 role and tier table: profile chat = controller tools + norn_show, norn_
     [0, 'norn_status', { view: 'ledger' }], [0, 'norn_show', { path: '/x.png' }], [0, 'norn_settings', { get: ['a'] }], [0, 'norn_settings', { set: { key: 'a', value: 1 }, dry_run: true }],
     [0, ...cli(['rec', 'list'])], [0, ...cli(['mergeq', '--json'])], [0, ...cli(['deliverables', '--due'])],
     [1, 'norn_run', { lane: 'x', brief: 'b' }], [1, 'norn_stop', { run: 'RUN-1', intent: 'withdrawn', why: 'w' }], [1, 'norn_decision_add', {}], [1, 'norn_question_add', {}],
-    [1, 'norn_record_event', {}], [1, 'norn_answer', {}], [1, 'norn_directive', {}], [1, 'norn_tick', {}], [1, 'norn_run_show', { run: 'RUN-1', ask: 'why?' }],
+    [1, 'norn_record_event', {}], [1, 'norn_answer', {}], [1, 'norn_directive', {}], [1, 'norn_tick', {}], [1, 'norn_run_show', { run: 'RUN-1', ask: 'why?' }], [1, 'norn_order', { kind: 'pictures' }],
     [1, ...cli(['run', '--queue', '--lane', 'x'])], [1, ...cli(['requeue', 'RUN-1', '--after', 'none', '--why', 'w'])], [1, ...cli(['mail', 'send', '--to', 'role:checkin'])],
     [1, ...cli(['notify', '--title', 't'])], [1, ...cli(['lane', 'new', 'x'])], [1, ...cli(['rec', 'add', 'decision'])], [1, ...cli(['mergeq', '--update'])],
     [1, ...cli(['deliverables', 'resolve', 'DLV-1'])],
