@@ -15,9 +15,10 @@ after(cleanTmp);
 const NOW = Date.parse('2026-11-13T12:00:00Z');
 // usage-context S1b: an ended Claude run is priced from its session in the account cache only. Each run's end usage here becomes its
 // session's one call (a second after its start) in a cache of its own -> usageWeek's o.sessions. The record keeps it: the turns reader
-// (standing.mjs) still keys on it; that the $ never comes from it is the red rows' (STATUS, Spend, the counts line)
-function onAccount(part) {
-  const d = mkTmp('meta-uw-acct-'), pd = path.join(d, 'projects'), cacheFile = path.join(d, 'state', 'account-usage.json');
+// (standing.mjs) still keys on it; that the $ never comes from it is the red rows' (STATUS, Spend, the counts line). d: where the cache goes
+// (a state dir: the CLI finds it there, as accountCacheFile does)
+function onAccount(part, d = mkTmp('meta-uw-acct-')) {
+  const pd = path.join(d, 'projects'), cacheFile = path.join(d, 'account-usage.json');
   fs.mkdirSync(path.join(pd, 'C--wt'), { recursive: true });
   for (const r of part.items) {
     const e = r.end;
@@ -34,7 +35,7 @@ function fixture() {
   const run = (lane, stage, day, outcome, cr, out, turns) => {
     const fin = path.join(st, 'f', `${lane}-${stage}-${day}.json`);
     fs.mkdirSync(path.dirname(fin), { recursive: true }); fs.writeFileSync(fin, JSON.stringify({ num_turns: turns }));
-    const id = record(st, { kind: 'run', ev: 'start', by: 'launcher', data: { executor: 'claude', kind: 'worker', lane, stage, final: fin } }, at(`2026-11-${day}T08:00:00Z`)).id;
+    const id = record(st, { kind: 'run', ev: 'start', by: 'launcher', data: { executor: 'claude', kind: 'worker', lane, stage, final: fin, session_id: `s-${lane}-${stage}-${day}` } }, at(`2026-11-${day}T08:00:00Z`)).id;
     record(st, { kind: 'run', ev: 'end', id, by: 'launcher', data: { outcome, exit: 0, usage: { cache_read_input_tokens: cr, cache_creation_input_tokens: 1000, input_tokens: 10, output_tokens: out } } }, at(`2026-11-${day}T09:00:00Z`));
     return id;
   };
@@ -74,7 +75,8 @@ test('weekly table per lane + stage: runs, tokens by type, ~plan share, outcomes
 });
 
 test('norn usage [--week] [--json]: the CLI prints the table (read-only)', () => {
-  const { st } = fixture();
+  const { st, part } = fixture();
+  onAccount(part, st);   // the run's $ is its session in the home's account cache: none, and the top 5 is empty
   const o = [], e = [];
   const code = main(['usage', '--json', '--state', st, '--now', new Date(NOW).toISOString()], { ...process.env, META_ROOT: path.dirname(st) }, s => o.push(s), s => e.push(s));
   assert.equal(code, 0, e.join('\n'));
@@ -86,13 +88,13 @@ test('norn usage [--week] [--json]: the CLI prints the table (read-only)', () =>
 
 test('--sources: the files the runs read, summed per project file (a worktree copy is the project\'s file), ranked by the cache reads they caused; the producers unchanged', () => {
   const st = mkTmp('meta-uw-files-'), at = t => ({ now: () => new Date(t), run: null }), L = o => JSON.stringify(o);
-  const asst = (i, cr, cc, tool) => L({ type: 'assistant', timestamp: '2026-11-12T08:00:00Z', requestId: 'q' + i, message: { id: 'm' + i, content: tool ? [{ type: 'tool_use', id: 'tu' + i, name: 'Read', input: tool }] : [],
+  const asst = (i, cr, cc, tool, n) => L({ type: 'assistant', timestamp: '2026-11-12T08:00:00Z', requestId: 'q' + n + i, message: { id: 'm' + n + i, model: 'claude-opus-5-5', content: tool ? [{ type: 'tool_use', id: 'tu' + i, name: 'Read', input: tool }] : [],
     usage: { input_tokens: 0, cache_creation_input_tokens: cc, cache_read_input_tokens: cr, output_tokens: 10 } } });
   const res = (i, chars) => L({ type: 'user', timestamp: '2026-11-12T08:00:00Z', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'tu' + i, content: 'x'.repeat(chars) }] } });
   const run = (n, wt, reads) => {
-    const tr = path.join(st, 'tr', n + '.jsonl'), lines = [];
-    reads.forEach((input, i) => lines.push(asst(i, 1000 * i, 1000, input), res(i, 4000)));
-    lines.push(asst(reads.length, 1000 * reads.length, 0, null), asst(reads.length + 1, 1000 * reads.length, 0, null));
+    const tr = path.join(st, 'tr', 'C--dev-x', n + '.jsonl'), lines = [];
+    reads.forEach((input, i) => lines.push(asst(i, 1000 * i, 1000, input, n), res(i, 4000)));
+    lines.push(asst(reads.length, 1000 * reads.length, 0, null, n), asst(reads.length + 1, 1000 * reads.length, 0, null, n));
     fs.mkdirSync(path.dirname(tr), { recursive: true }); fs.writeFileSync(tr, lines.join('\n') + '\n');
     const id = record(st, { kind: 'run', ev: 'start', by: 'launcher', data: { executor: 'claude', kind: 'worker', lane: 'water', stage: 'S1', worktree: wt, transcript: tr } }, at('2026-11-12T08:00:00Z')).id;
     record(st, { kind: 'run', ev: 'end', id, by: 'launcher', data: { outcome: 'done', exit: 0, usage: { cache_read_input_tokens: 9000, cache_creation_input_tokens: 1000, input_tokens: 10, output_tokens: 10 } } }, at('2026-11-12T09:00:00Z'));
@@ -100,7 +102,9 @@ test('--sources: the files the runs read, summed per project file (a worktree co
   run('a', 'C:\\dev\\x-water', [{ file_path: 'C:\\dev\\x-water\\src\\sim.rs' }, { file_path: 'C:/dev/x-water/src/sim.rs', offset: 5, limit: 10 }, { file_path: 'D:/elsewhere/notes.md' }]);
   run('b', 'C:/dev/x', [{ file_path: 'C:/dev/x/state/x/wt/map/src/sim.rs' }]);
   const part = { project: 'x', items: Object.values(loadState(st).items), dlvs: [] };
-  const u = usageWeek([part], { now: NOW, sources: true });
+  const cacheFile = path.join(st, 'account-usage.json');
+  refreshAccountUsage({ projectsDir: path.join(st, 'tr'), cacheFile, now: NOW });
+  const u = usageWeek([part], { now: NOW, sources: true, sessions: sessionUsage(cacheFile) });
   const sim = u.files_read.find(z => z.file === 'src/sim.rs');
   assert.deepEqual([sim.runs, sim.reads, sim.whole], [2, 3, 2], 'a worktree path and a wt/<lane> copy are one project file; a read with offset / limit is no whole read');
   assert.ok(u.files_read.some(z => z.file === 'D:/elsewhere/notes.md'), 'a file outside the project keeps its full path');
