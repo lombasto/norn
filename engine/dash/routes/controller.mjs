@@ -39,6 +39,7 @@ export default cx => {
     return { executor: b.chat_executor, exe: machine.claude?.exe ?? 'claude', model, effort,
       idleMs: o.chatIdleMs ?? (Number.isInteger(b.chat_idle_min) && b.chat_idle_min > 0 ? b.chat_idle_min * 60000 : undefined),
       rawShell: ['off', 'ask', 'on'].includes(b.chat_raw_shell) ? b.chat_raw_shell : 'off', context: { ...CONTEXT_DEFAULT, ...(b.policy?.context?.controller || {}) },
+      wakeCap: b.policy?.chat?.wakes_per_hour,   // E1: the Settings row, live (the chat's own p.policy is the copy it was made with)
       // what the picker / /model / /effort may choose (the Settings rows' own lists: the coordinator models, and the catalogue's Claude
       // aliases that name one, so /model fable cannot reach a model the row does not offer), the usage estimate for /cost
       choices: { models: coordinatorModels(cat), efforts: EFFORTS, alias: Object.fromEntries(Object.entries(cat.aliases.claude).filter(([, id]) => isCoordinatorModel(cat, id))) }, perPct: b.usd_per_pct || null };

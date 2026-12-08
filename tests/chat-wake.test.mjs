@@ -6,12 +6,15 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { spawn } from 'node:child_process';
 import { createChat, readThread, attached } from '../engine/lib/chat.mjs';
 import { eventsSince } from '../engine/lib/chatevents.mjs';
 import { ownerSaid } from '../engine/lib/chatact.mjs';
 import { record, readEvents, recordsFile } from '../engine/lib/records.mjs';
 import { facts } from '../engine/lib/gate.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
+import { fixture } from './helpers/dash-fixture.mjs';
+import { FAKE_CHAT } from '../engine/lib/harness/fake.mjs';
 
 const MIN = 60000, iso = ms => new Date(ms).toISOString().replace(/\.\d+Z$/, 'Z');
 function proj() {
@@ -135,4 +138,24 @@ test('E1 the classes: the chat\'s own writes and heartbeats are never news; no c
   const runs = [{ seq: 3, kind: 'run', ev: 'alive', id: 'RUN-1', by: 'launcher', data: {} }];
   assert.deepEqual(eventsSince(null, { recs, runs }).events, []);
   assert.deepEqual(eventsSince({ seq: 0, runs_seq: 0 }, { recs, runs }).events, []);
+});
+
+// E1b: the dashboard's chat reads the cap from the Settings row on every wake (chatConfig), not from the project it was made with
+test('E1b the wake cap is live from Settings: saved 0, his message wakes nothing; saved back, the next one wakes', async () => {
+  const calls = [], f = await fixture({ dash: { chatSpawnFn: (exe, args, opts) => { calls.push(args); const i = args.findIndex(a => a === '--session-id' || a === '--resume'); return spawn(process.execPath, [FAKE_CHAT, ...args.slice(i, i + 2)], opts); }, chatIdleMs: 60000 } });
+  const save = async v => assert.equal((await f.post('/api/settings', { project: 'kestrel', version: (await f.get('/api/settings?project=kestrel')).data.version, changes: { 'policy.chat.wakes_per_hour': v } })).status, 200);
+  const evs = () => readThread(f.pa.state).items.filter(l => l.kind === 'event');
+  try {
+    const q = record(f.pa.state, { kind: 'question', ev: 'create', by: 'controller', data: { title: 'which ores?', lane: 'gen', options: [{ key: 'a', text: 'three' }] } }).id;
+    assert.equal((await f.get('/api/chat/tail?project=kestrel')).status, 200);   // makes the chat with the project's 12 (its first look: nothing before is news)
+    await sleep(1500);
+    await save(0);
+    record(f.pa.state, { kind: 'question', ev: 'say', id: q, by: 'dashboard', data: { text: 'held by the cap', via: 'dashboard' } });
+    await sleep(3500);
+    assert.equal(evs().length, 0, 'cap 0 (the saved row): no wake'); assert.equal(calls.length, 0, 'no process started');
+    await save(12);
+    record(f.pa.state, { kind: 'question', ev: 'say', id: q, by: 'dashboard', data: { text: 'now it wakes', via: 'dashboard' } });
+    await until(() => evs().length === 1, 15000, 'the wake once the cap is back');
+    assert.match(evs()[0].text, /now it wakes/);
+  } finally { await f.done(); }
 });
