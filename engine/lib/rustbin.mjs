@@ -86,17 +86,21 @@ const hashOf = (p, src) => (pathKey(src) === pathKey(srcOf(p)) ? (PINNED[p] ??= 
 export const binOf = (p, { src = srcOf(p), store: st = store(), cov = false, source } = {}) => path.join(st, 'bin', `${part(p).bin}-${source ?? hashOf(p, src)}${cov ? '-cov' : ''}${EXE}`);
 /** the rustc flags of the cov variant: LLVM's source-based coverage, whose counts the binary writes at exit to LLVM_PROFILE_FILE */
 export const COV_FLAGS = '-C instrument-coverage';
+/** where the cov build's own instrumented processes write: RUSTFLAGS instruments the build scripts and proc macros too, and unset, LLVM
+ *  writes default_%m_%p.profraw into the folder each runs in (measured, PR #741: engine/code-rs and the cargo registry). They are not
+ *  use counts (export never reads them): one file per instrumented module (%m: LLVM merges each run into it), under the cov target dir */
+export const buildProfileOf = (p, st = store()) => path.join(targetOf(p, st, true), 'build-%m.profraw');
 // bounded.mjs is a leaf (the git modules import it), so it cannot import this module: it is handed this engine's norn-jobguard here.
 // A process that loads Norn's CLI loads this module, so its bounded children run under the native helper once that is built
 useRunHelper(() => binOf('jobguard'));
 /** the command a BLOCK names: the build ensurePart runs (it then copies target/release/<bin> to binOf) */
-const flagsOf = cov => (cov ? `RUSTFLAGS="${COV_FLAGS}" ` : '');
+const flagsOf = (p, st, cov) => (cov ? `RUSTFLAGS="${COV_FLAGS}" LLVM_PROFILE_FILE="${fwd(buildProfileOf(p, st))}" ` : '');
 export const buildOf = (p, { src = srcOf(p), store: st = store(), cov = false } = {}) =>
-  `${flagsOf(cov)}cargo build --release --locked --target-dir "${fwd(targetOf(p, st, cov))}" --manifest-path "${fwd(path.join(src, 'Cargo.toml'))}"`;
+  `${flagsOf(p, st, cov)}cargo build --release --locked --target-dir "${fwd(targetOf(p, st, cov))}" --manifest-path "${fwd(path.join(src, 'Cargo.toml'))}"`;
 /** the clean ensurePart runs before that build (its package is named as its bin). --locked: without it cargo clean rewrites a
  *  Cargo.lock it would format otherwise (measured: it added cargo's header) - a changed source, so another binary name */
 export const cleanOf = (p, { src = srcOf(p), store: st = store(), cov = false } = {}) =>
-  `${flagsOf(cov)}cargo clean -p ${part(p).bin} --release --locked --target-dir "${fwd(targetOf(p, st, cov))}" --manifest-path "${fwd(path.join(src, 'Cargo.toml'))}"`;
+  `${flagsOf(p, st, cov)}cargo clean -p ${part(p).bin} --release --locked --target-dir "${fwd(targetOf(p, st, cov))}" --manifest-path "${fwd(path.join(src, 'Cargo.toml'))}"`;
 
 /** the --settings hook entry of `sub` (mail | scope): Claude Code's exec form (command + args, spawned with no shell - seen on 2.1.329;
  *  Git Bash costs ~220 ms more per call on this machine). norn-hook reads the run from META_RUN_ID (the run's env); node + norn.mjs are
@@ -195,7 +199,7 @@ function settle(p, r, o) {
   return left ? no(`${left} after its build (${buildOf(p, o)})`) : { ok: true, built: true };
 }
 const opts = (p, { err = () => {}, start = () => {}, run = spawnSync, cc = ccProblem, src = srcOf(p), store: st = store(), cov = false, exe } = {}) =>
-  ({ err, start, run, cc, src, store: st, cov, env: cov ? { ...process.env, RUSTFLAGS: COV_FLAGS } : undefined, exe: exe ?? binOf(p, { src, store: st, cov }) });
+  ({ err, start, run, cc, src, store: st, cov, env: cov ? { ...process.env, RUSTFLAGS: COV_FLAGS, LLVM_PROFILE_FILE: buildProfileOf(p, st) } : undefined, exe: exe ?? binOf(p, { src, store: st, cov }) });
 // the race (NORN-DONE-FRESH S2): builds of DIFFERENT sources of one part share <target>/release/<bin>, and cargo's own lock covers its
 // build only, so between its release and our copy-out another build could replace that file and its binary be stored under this
 // source's name. One lock per part (records.mjs withLock: exclusive create, a stale one broken; LOCK above) is held from the plan

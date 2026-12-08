@@ -155,6 +155,10 @@ drift from it. So:
   norn-code binary"), named by the same source hash: `RUSTFLAGS="-C instrument-coverage" cargo build --release --locked` into its own
   target dir `target/<part>-cov` under its own lock `<part>-cov.lock`. It is the one builder of rustbin.mjs (`ensurePart` with `cov`):
   the clean first, the binary's `version` proof of its source.
+- The flags instrument the build's own build scripts and proc macros too, and each writes a profile when it runs. So the build gets
+  `LLVM_PROFILE_FILE=target/<part>-cov/build-%m.profraw` (one file per instrumented module, merged by LLVM), and the `version` proof
+  `target/<part>-cov/version.profraw`. Unset, LLVM writes `default_%m_%p.profraw` into the folder each runs in: the crate in the repo
+  and the cargo registry. These are not use counts; export never reads them.
 - Built on ask only: `norn setup`, a run start and the Done check build release binaries alone (a cold norn-code takes minutes).
 - The variant writes its counts at every exit to `LLVM_PROFILE_FILE`. The command prints the value to run it with:
   `<state>/code/use/rust/<part>/<sha12>-%p.profraw`, one profile per process, named by the variant that wrote it (llvm-cov reads a

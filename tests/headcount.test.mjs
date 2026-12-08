@@ -91,8 +91,8 @@ test('another home: running copies count by their recorded state however old (DE
   const x = headcount(deepFreeze({ ...base, homes, sync: { fetched_at: ago(2 * MIN), fetch_error: null } }));
   assert.deepEqual(x.homes, [
     { home: 'b', name: 'laptop', running: { workers: 1, merge: 0, codex: 1, own: 0 }, queued: 1,
-      by_project: [{ project: 'kestrel', running: { workers: 1, merge: 0, codex: 0, own: 0 }, queued: 0, max: null, runs: [{ lane: 'b/x', stage: null, state: 'running', at: ago(STALE_MS + 60 * MIN) }] },
-        { project: 'norn', running: { workers: 0, merge: 0, codex: 1, own: 0 }, queued: 1, max: null, runs: [{ lane: 'b/y', stage: null, state: 'running', at: ago(3 * MIN) }, { lane: 'b/q', stage: null, state: 'queued', at: ago(5 * MIN) }] }],
+      by_project: [{ project: 'kestrel', running: { workers: 1, merge: 0, codex: 0, own: 0 }, queued: 0, max: null, runs: [{ lane: 'b/x', stage: null, role: 'worker', state: 'running', at: ago(STALE_MS + 60 * MIN) }] },
+        { project: 'norn', running: { workers: 0, merge: 0, codex: 1, own: 0 }, queued: 1, max: null, runs: [{ lane: 'b/y', stage: null, role: 'worker', state: 'running', at: ago(3 * MIN) }, { lane: 'b/q', stage: null, role: 'worker', state: 'queued', at: ago(5 * MIN) }] }],
       polled_at: ago(7 * MIN), fetch_error: null, stale: false, caps: null },
     { home: 'c', name: null, running: NONE, queued: 0, by_project: [], polled_at: null, fetch_error: null, stale: false, caps: null }]);
   assert.deepEqual([x.norn.workers.n, x.norn.codex.n, x.norn.queued], [0, 0, 0], "another home's runs are not this machine's");
@@ -148,8 +148,8 @@ test('S8: a project ceiling wins over the machine cap; no caps file = no max; qu
     { ...run('s1', 'running', { kind: 'checkin' }), project: 'sappers' }] };
   const [h] = headcount(deepFreeze({ ...base, homes: [row] })).homes, by = Object.fromEntries(h.by_project.map(p => [p.project, p]));
   assert.deepEqual(h.by_project.map(p => [p.project, p.max]), [['kestrel', 2], ['norn', 8], ['sappers', null]], 'the ceiling wins; none of its own = the machine cap; no caps file = null');
-  assert.deepEqual(by.norn.runs, [{ lane: 'code-use', stage: 'S7', state: 'running', at: ago(41 * MIN) }, { lane: 'late', stage: 'S1', state: 'running', at: ago(9 * MIN) },
-    { lane: 'ui-pass', stage: 'S2', state: 'queued', at: ago(2 * MIN) }], 'running first (the oldest first), then queued; ended runs and check-ins are no lane at work');
+  assert.deepEqual(by.norn.runs, [{ lane: 'code-use', stage: 'S7', role: 'worker', state: 'running', at: ago(41 * MIN) }, { lane: 'late', stage: 'S1', role: 'worker', state: 'running', at: ago(9 * MIN) },
+    { lane: 'ui-pass', stage: 'S2', role: 'worker', state: 'queued', at: ago(2 * MIN) }], 'running first (the oldest first), then queued; ended runs and check-ins are no lane at work');
   assert.deepEqual([by.kestrel.runs, by.sappers.runs], [[], []]);
   assert.equal(h.caps.claude, 8);
 });
@@ -158,4 +158,13 @@ test('S8: me = this home (its id and name) when the caller knows it, else null',
   assert.deepEqual(headcount({ ...base, me: { home: 'a', name: 'desk' } }).me, { home: 'a', name: 'desk' });
   assert.deepEqual(headcount({ ...base, me: { home: 'a' } }).me, { home: 'a', name: null });
   assert.equal(headcount(base).me, null);
+});
+
+test('S9 an other home\'s run carries its role (worker, helper, merge) beside lane and stage', () => {
+  const row = { home: 'b', name: 'laptop', polled_at: ago(MIN), heartbeat_min: 15, projects: ['norn'], runs: [
+    { ...run('w1', 'running', { lane: 'code-use', stage: 'S7' }, ago(3 * MIN)), project: 'norn' },
+    { ...run('h1', 'running', { lane: 'helper', role: 'helper', parent: 'w1' }, ago(2 * MIN)), project: 'norn' },
+    { ...run('m1', 'running', { lane: 'code-use', stage: 'MERGE' }, ago(MIN)), project: 'norn' }] };
+  const [h] = headcount(deepFreeze({ ...base, homes: [row] })).homes;
+  assert.deepEqual(h.by_project[0].runs.map(r => [r.lane, r.stage, r.role]), [['code-use', 'S7', 'worker'], ['helper', null, 'helper'], ['code-use', 'MERGE', 'merge']], 'a helper by its data.role; a landing stage is merge; else a worker');
 });
