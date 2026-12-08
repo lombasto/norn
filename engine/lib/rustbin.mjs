@@ -22,6 +22,7 @@ import { which } from './paths.mjs';
 import { linuxFamily } from './prereqs.mjs';
 import { boundedAsync, useRunHelper } from './bounded.mjs';
 import { withLock, withLockAsync } from './records.mjs';
+import { rustUse } from './codeuse.mjs';
 
 const ENGINE = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const META_BIN = path.join(ENGINE, 'bin', 'norn.mjs');
@@ -105,9 +106,15 @@ export const cleanOf = (p, { src = srcOf(p), store: st = store(), cov = false } 
 /** the --settings hook entry of `sub` (mail | scope): Claude Code's exec form (command + args, spawned with no shell - seen on 2.1.329;
  *  Git Bash costs ~220 ms more per call on this machine). norn-hook reads the run from META_RUN_ID (the run's env); node + norn.mjs are
  *  this engine's, for the calls it hands to Node. The scope hook blocks the call when it cannot answer (onFailure block: a missing
- *  binary, a crash, a timeout - the guard fails closed); a failed mail hook only leaves that mail for the next call. */
-export const hookEntry = (sub, state) => ({ type: 'command', command: fwd(binOf('hook')), args: [sub, '--state', fwd(path.resolve(state)), '--node', fwd(process.execPath), '--norn', fwd(META_BIN)],
-  timeout: 30, ...(sub === 'scope' ? { onFailure: 'block' } : {}) });
+ *  binary, a crash, a timeout - the guard fails closed); a failed mail hook only leaves that mail for the next call. RM-a-95 S5: a
+ *  counted run (codeuse.mjs rustUse, drawn per entry at the launch) runs the cov norn-hook, and its entry's env names the profile:
+ *  Claude Code gives a hook the session's env only (measured on 2.1.340: an entry's own env is not passed), so the claude harness
+ *  moves it to the settings' env (harness/claude.mjs runSettings). o: { store, and rustUse's env, rand, rule } */
+export function hookEntry(sub, state, { store: st = store(), ...o } = {}) {
+  const u = rustUse('hook', { release: binOf('hook', { store: st }), cov: binOf('hook', { store: st, cov: true }), argv: ['--state', path.resolve(state)], ...o });
+  return { type: 'command', command: fwd(u.exe), args: [sub, '--state', fwd(path.resolve(state)), '--node', fwd(process.execPath), '--norn', fwd(META_BIN)],
+    timeout: 30, ...(sub === 'scope' ? { onFailure: 'block' } : {}), ...(u.env ? { env: u.env } : {}) };
+}
 
 /** what is wrong with the binary of part `p` for the sources in `src`: null = built (its content-named file exists), it is this
  *  source's binary and (this engine's own norn-code) of this engine's store schema. A changed source names another file, so "stale"
