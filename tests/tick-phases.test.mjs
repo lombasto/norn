@@ -53,7 +53,7 @@ test('a tick writes one phase line to tick.log: a full pass and a lock-held exit
 test('a dry tick starts no speed reading unless o.spawnSpeed; the speed phase is its own lap', async () => {
   const t = mkTmp('meta-tickspeed-'), state = path.join(t, 'state', 'demo'), root = path.join(t, 'root');
   for (const d of [state, root]) fs.mkdirSync(d, { recursive: true });
-  const fixture = JSON.parse(fs.readFileSync(path.join(HERE, 'fixtures', 'status', 'BUDGET.json'), 'utf8').replace(/^﻿/, ''));
+  const fixture = JSON.parse(fs.readFileSync(path.join(HERE, 'fixtures', 'status', 'BUDGET.json'), 'utf8').replace(/^\uFEFF/, ''));
   const base = { project: { name: 'demo', root, state, ledger: path.join(t, 'progress.md'), briefs_dir: t, checkin: { cwd: root } },
     machine: { claude: { exe: 'x', projects_dir: path.join(t, 'none') } }, budget: { ...fixture, max_claude_workers: 1, calib_time_utc: new Date().toISOString() },
     budgetFile: path.join(t, 'budget.json'), dry: true, hbMs: 150, staleMs: 3000, fakeMs: 200 };
