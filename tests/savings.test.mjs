@@ -1,0 +1,115 @@
+// savings S1 (RM-b-23, SAVINGS.md 3.1): the hand-off savings model - the same work as one plain session per unit, no hand-off - over
+// fixture transcripts with known per-call usage (claude-opus-5-5: input $4, output $20, cache read $0.20, 1-h write $8 per M), so every
+// figure is computed by hand below. Synthetic transcripts and fold items in a mkTmp folder; the command runs in-process (no spawn).
+import { test, after } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
+import { savingsOf, replay, callsOfRun, formatSavings, A_CENTRAL, W } from '../engine/lib/savings.mjs';
+import { savingsCmd } from '../engine/bin/cmd/quality.mjs';
+
+after(cleanTmp);
+const L = o => JSON.stringify(o), T0 = Date.parse('2026-11-20T10:00:00Z'), iso = s => new Date(T0 + s * 1000).toISOString();
+const close = (a, b, msg) => assert.ok(Math.abs(a - b) < 1e-9, `${msg ?? ''} ${a} != ${b}`);
+// one call: [second, cache_read, cache_create, input, output, tools?] -> transcript lines (tools: [[name, file_path, result text]])
+function transcript(file, calls, model = 'claude-opus-5-5') {
+  const lines = [];
+  calls.forEach(([s, cr, cw, inp, out, tools = []], i) => {
+    const content = tools.length ? tools.map(([name, p], j) => ({ type: 'tool_use', id: `tu_${s}_${j}`, name, input: name === 'Bash' ? { command: p } : { file_path: p } })) : [{ type: 'text', text: 'ok' }];
+    lines.push(L({ type: 'assistant', timestamp: iso(s), requestId: `req_${s}_${i}`, message: { id: `msg_${s}_${i}`, model, role: 'assistant', content,
+      usage: { input_tokens: inp, output_tokens: out, cache_read_input_tokens: cr, cache_creation_input_tokens: cw, cache_creation: { ephemeral_5m_input_tokens: 0, ephemeral_1h_input_tokens: cw } } } }));
+    tools.forEach(([, , text = ''], j) => lines.push(L({ type: 'user', timestamp: iso(s + 1), message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: `tu_${s}_${j}`, content: text }] } })));
+  });
+  fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, lines.join('\n') + '\n');
+  return file;
+}
+// a fold item of an ended run; o: { lane, stage, kind, resume_of, outcome, cost, transcript, from, to (seconds), resume (its resume event data) }
+const run = (id, o) => ({ id, kind: 'run', state: 'exited', created: iso(o.from), updated: iso(o.to + 30),
+  data: { kind: o.kind ?? 'worker', executor: 'claude', lane: o.lane ?? 'build', stage: o.stage ?? 'S1', session_id: 'sid-' + id, resume_of: o.resume_of, brief: o.brief, notes: o.notes },
+  end: { outcome: o.outcome ?? 'done', cost_usd: o.cost ?? 1, ...(o.transcript ? { transcript: o.transcript } : {}) },
+  history: [{ ev: 'start', ts: iso(o.from) }, { ev: 'end', ts: iso(o.to) }, ...(o.resume ? [{ ev: 'resume', ts: iso(o.to + 10), data: o.resume }] : [])] });
+
+// the 3-session chain: actual 0.18004 + 0.06404 | 0.13004 + 0.09304 | 0.10004 + 0.03044 = $0.59764
+function chain(dir, extra = {}) {
+  const t1 = transcript(path.join(dir, 't', 'a.jsonl'), [[10, 0, 20000, 10, 1000], [20, 20000, 5000, 10, 1000]]);
+  const t2 = transcript(path.join(dir, 't', 'b.jsonl'), [[110, 0, 15000, 10, 500], ...(extra.read ? [[115, 15000, 0, 10, 0, [['Read', extra.read, '']]]] : []), [120, 15000, 10000, 10, 500]]);
+  const t3 = transcript(path.join(dir, 't', 'c.jsonl'), [[210, 0, 12000, 10, 200], [220, 12000, 3000, 10, 200]]);
+  return [run('RUN-1', { from: 0, to: 50, outcome: 'handoff', transcript: t1, resume: { next: 'RUN-2', count: 1, max: 2 } }),
+    run('RUN-2', { from: 100, to: 150, outcome: 'handoff', resume_of: 'RUN-1', transcript: t2, resume: { refused: 'cap 2/2', count: 2, max: 2 } }),
+    run('RUN-3', { from: 200, to: 250, resume_of: 'RUN-2', transcript: t3 })];
+}
+const NOW = T0 + 86400000;
+
+test('a 3-session chain with known per-call usage gives the hand-computed plain cost to the cent', () => {
+  const dir = mkTmp('savings-chain-'), s = savingsOf([{ project: 'p', items: chain(dir), state: dir }], { now: NOW, projectsDir: path.join(dir, 'none') });
+  const p = s.projects[0];
+  close(p.actual_usd, 0.59764, 'actual');
+  // session 1 as recorded (0.24408); E = 25010 + 1000. Session 2: off 11000, its first call reads 26000 (0.01524), the next reads 26000 +
+  // writes 10000 (0.09524); E = 25010 + 500 + 11000. Session 3: off 24500, reads 36500 (0.01134), then 36500 + writes 3000 (0.03534)
+  close(p.plain.central, 0.40124, 'plain');
+  assert.equal(Math.round(p.plain.central * 100), 40);
+  close(p.saved.central, 0.40124 - 0.59764);
+  assert.equal(p.units.length, 1); assert.equal(p.units[0].sessions, 3); assert.equal(p.units[0].plain_peak, 15010 + 24500, 'session 3\'s last call carries 24500 more');
+  close(p.priced_ratio, 0.59764 / 3, 'priced / the CLI\'s 3 x $1');
+});
+
+test('a single-session unit saves 0', () => {
+  const dir = mkTmp('savings-one-'), t = transcript(path.join(dir, 't', 'a.jsonl'), [[10, 0, 20000, 10, 1000], [20, 20000, 5000, 10, 1000]]);
+  const p = savingsOf([{ project: 'p', items: [run('RUN-1', { from: 0, to: 50, transcript: t })] }], { now: NOW }).projects[0];
+  close(p.actual_usd, 0.24408);
+  for (const k of ['low', 'central', 'high']) close(p.saved[k], 0, k);
+  assert.match(formatSavings(savingsOf([{ project: 'p', items: [run('RUN-1', { from: 0, to: 50, transcript: t })] }], { now: NOW })), /1 unit of one session: none: no hand-off/);
+});
+
+test('a chain that passes A compacts once and its next call reads C0 and writes W', () => {
+  const dir = mkTmp('savings-compact-'), runs = chain(dir), o = { projectsDir: path.join(dir, 'none'), cache: new Map() };
+  const unit = runs.map(r => ({ run: r, m: callsOfRun(r, o) }));
+  // A 30k, W 2k: session 2's second call would carry 36010 -> one summarising call (reads 36010, writes 8k output: 0.167202), then that call
+  // reads C0 = 20010 and writes W = 2000 (0.030042); off = 22010 - 25010. Session 3: off 10500 (0.00854 + 0.03254)
+  const r = replay(unit, { A: 30000, W: 2000, drop: false });
+  assert.equal(r.compactions, 1);
+  close(r.usd, 0.24408 + 0.01524 + 0.167202 + 0.030042 + 0.00854 + 0.03254);
+  assert.equal(replay(unit, { A: A_CENTRAL, W, drop: false }).compactions, 0);
+});
+
+test('drop removes a call that only reads the hand-off', () => {
+  const dir = mkTmp('savings-drop-'), runs = chain(dir, { read: path.join(dir, 'results', 'RUN-1', 'HANDOFF.md') }), o = { projectsDir: path.join(dir, 'none'), cache: new Map() };
+  const unit = runs.map(r => ({ run: r, m: callsOfRun(r, o) }));
+  assert.deepEqual(unit[1].m.calls[1].tools.map(t => t.name), ['Read']);
+  const drop = replay(unit, { A: A_CENTRAL, W, drop: true }), keep = replay(unit, { A: A_CENTRAL, W, drop: false });
+  assert.equal(drop.dropped, 1); assert.equal(keep.dropped, 0);
+  // the dropped call read 26000 from the cache (0.0052 + 0.00004 input); with no output and an empty result it carried nothing: the rest is equal
+  close(keep.usd - drop.usd, (10 * 4 + 26000 * 0.2) / 1e6);
+});
+
+test('a run with no transcript counts in unmeasured', () => {
+  const dir = mkTmp('savings-unm-'), runs = chain(dir);
+  const p = savingsOf([{ project: 'p', items: [...runs, run('RUN-4', { from: 300, to: 350, lane: 'other' })] }], { now: NOW, projectsDir: path.join(dir, 'none') }).projects[0];
+  assert.equal(p.unmeasured, 1); assert.equal(p.runs, 3); close(p.actual_usd, 0.59764);
+});
+
+test('`net` = `saved` - check-in cost, negative shown as it is', () => {
+  const dir = mkTmp('savings-net-'), ck = transcript(path.join(dir, 't', 'k.jsonl'), [[400, 0, 500000, 10, 1000]]);
+  fs.mkdirSync(path.join(dir, 'ctx'), { recursive: true }); fs.writeFileSync(path.join(dir, 'ctx', 'RUN-2.json'), L({ sent: ['no_new_step'] }));
+  fs.writeFileSync(path.join(dir, 'guard.jsonl'), [L({ v: 1, seq: 1, ts: iso(130), id: 'GRD-1', kind: 'guard', ev: 'create', data: {} }), L({ v: 1, seq: 2, ts: iso(140), id: 'GRD-1', kind: 'guard', ev: 'rule', data: { action: 'mail' } })].join('\n') + '\n');
+  const items = [...chain(dir), run('RUN-9', { from: 390, to: 450, kind: 'checkin', lane: null, stage: null, transcript: ck })];
+  const s = savingsOf([{ project: 'p', items, state: dir }], { now: NOW, projectsDir: path.join(dir, 'none') }), p = s.projects[0];
+  close(p.checkins.usd, (40 + 20000 + 4000000) / 1e6); assert.equal(p.checkins.ticks, 1);
+  for (const k of ['low', 'central', 'high']) close(p.net[k], p.saved[k] - p.checkins.usd, k);
+  assert.ok(p.net.central < 0);
+  assert.match(formatSavings(s), /check-ins cost \$4\.02 \(1\) · net about -\$4 \(/);
+  assert.deepEqual(p.counts, { pieces: 2, chained: 1, auto_resumes: 1, refused: { cap: 1 }, slop_resumes: 0, orders: { no_new_step: 1, handoff: 0 }, alarms: { raised: 1, ruled: { mail: 1 } } });
+});
+
+test('norn savings --json prints low, central, high, check-ins, net and priced_ratio per project', () => {
+  const dir = mkTmp('savings-cli-'), items = chain(dir);
+  const evs = items.flatMap(r => r.history.map(h => ({ ts: h.ts, id: r.id, kind: 'run', ev: h.ev, by: 'launcher', run: null, data: h.ev === 'start' ? r.data : h.ev === 'end' ? r.end : h.data })));
+  fs.writeFileSync(path.join(dir, 'runs.jsonl'), evs.map((e, i) => L({ v: 1, seq: i + 1, ...e })).join('\n') + '\n');
+  let out = '', err = '';
+  const code = savingsCmd(['--state', dir, '--now', new Date(NOW).toISOString(), '--json'], { META_ROOT: path.join(dir, 'root'), CLAUDE_CONFIG_DIR: path.join(dir, 'cfg') }, s => { out += s; }, s => { err += s; });
+  assert.equal(code, 0, err);
+  const p = JSON.parse(out).projects[0];
+  for (const k of ['low', 'central', 'high']) { assert.equal(typeof p.saved[k], 'number'); assert.equal(typeof p.net[k], 'number'); }
+  close(p.plain.central, 0.40124); assert.equal(typeof p.checkins.usd, 'number'); assert.equal(typeof p.priced_ratio, 'number');
+});

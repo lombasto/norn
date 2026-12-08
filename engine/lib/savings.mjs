@@ -1,0 +1,218 @@
+// savings S1 (RM-b-23, SAVINGS.md 3.1): what the hand-offs saved - the same work's cost as ONE plain session per unit of work, no hand-off.
+// ACTUAL: each ended Claude run's model calls from its transcript (standing.mjs transcriptTrace: one row per message id + request id, the
+// line with the most output) inside its own time (start - 5 s .. end + 2 min: a resumed session's file holds the earlier run's lines too),
+// plus its subagents', each priced at the list price table (livecost.mjs usageUsd). priced_ratio = that / the CLI's own cost_usd.
+// COUNTERFACTUAL: a unit's sessions in start order become one session. A call keeps its own output, input and cache write; its cache read
+// grows by `off` = the plain context at the end of the previous session minus this session's first context. A later session's first call
+// writes nothing new (its write becomes a cache read: a plain session starts once); a call that missed the cache writes `off` again too.
+// When the plain context reaches A the harness compacts: one summarising call (reads the context from the cache, writes S_OUT output),
+// then the context is C0 (the unit's first context) + W, and that call reads C0 and writes W. Subagents cost the same on both sides.
+// ASSUMPTION (written in SAVINGS_METHOD): the plain session makes the same calls with the same outputs; it only carries more context.
+// RANGE: unit (resume links | lane + stage, classcost.mjs unitKey) x A (200k, 570k, 967k) x drop (calls a plain session would not make:
+// the hand-off writing, and reads of the brief / hand-off / notes / rules / a file an earlier session of the unit read) or keep.
+// Central = lane + stage, 967k, drop. lane and all are the what-if (one session per lane, one for the whole project). Check-ins are
+// priced apart (`checkins`): net = saved - check-in cost, shown as it is when negative (Q-b-14). Reads only; Node built-ins only.
+import path from 'node:path';
+import fs from 'node:fs';
+import { transcriptTrace, runTranscript } from './standing.mjs';
+import { subFiles } from './agents.mjs';
+import { usageUsd } from './livecost.mjs';
+import { unitKey } from './classcost.mjs';
+import { runCounts, outcomeOf, BOOKKEEPING } from './runcount.mjs';
+import { readEvents } from './records.mjs';
+
+// SAVINGS.md 3.2, the 47 compactions recorded on this machine: before = 203k minimum, 570k median, 967k a full window (no idle gap)
+export const A_POINTS = [200000, 570000, 967000];
+export const A_CENTRAL = 967000;
+export const W = 41000;       // SAVINGS.md 3.2: the cache write of the first call after a compaction, median (27k to 76k)
+export const S_OUT = 8000;    // SAVINGS.md 3.1: the output of one summarising call (the transcripts do not record its usage)
+const DAY = 86400000, ENDED = ['exited', 'killed', 'lost'], RANGE_UNITS = ['links', 'stage'], WHAT_IF_A = [570000, 967000];
+
+export const SAVINGS_METHOD = 'saved = the cost of the same work run as ONE plain session per unit of work (no hand-off) minus its actual cost. '
+  + 'Actual: every ended Claude run\'s model calls from its transcript (and its subagents\'), priced at the list price table; priced_ratio = that / the CLI\'s own cost_usd, '
+  + 'shown because the price table is an estimate. Plain: the unit\'s sessions in start order as one session - each call keeps its output, input and cache write and reads '
+  + 'from the cache the context the earlier sessions left (a later session\'s first write becomes a read); at A the harness compacts (one call reads the context and '
+  + 'writes 8k output; the context is then the first context + 41k). Assumption: the plain session makes the same calls with the same outputs, it only carries more '
+  + 'context; nothing recorded can test that. Range: unit = a resume chain or a lane + stage; A = 200k, 570k or 967k (smallest, median, full window of the compactions '
+  + 'measured here); drop or keep the calls a plain session would not make (hand-off writing; reads of the brief, hand-off, notes, rules or a file an earlier session read). '
+  + 'Central: lane + stage, 967k, drop. Net = saved - the check-ins\' cost. Not in it: the reading a hand-off saves, prevented waste (counted, not priced), '
+  + 'shell reads of files (the drop variant cannot see them: the true low end is slightly lower), runs with no transcript (not measured), running runs';
+
+const norm = p => String(p ?? '').toLowerCase().replace(/\\/g, '/').replace(/\/+/g, '/');
+const sum = (xs, f) => xs.reduce((a, x) => a + f(x), 0);
+const pos = v => Math.max(0, v);
+/** one call at its model's list price with the given cache read and 5-min / 1-h writes (livecost usageUsd: the one price formula) */
+const priced = (c, cr, w5, w1) => usageUsd({ input_tokens: c.inp, output_tokens: c.out, cache_read_input_tokens: pos(cr), cache_creation_input_tokens: pos(w5) + pos(w1),
+  cache_creation: { ephemeral_5m_input_tokens: pos(w5) } }, c.model);
+const actualUsd = c => priced(c, c.cr, c.cw5, c.cw - c.cw5);
+
+// ---------- one run's calls ----------
+// trace rows [ts, cache_read, input, cache_create, output, model, write_5m]; tools by request # (uses: main chain only, so a transcript with
+// side-chain lines, older Claude Code, maps none and its drop variant drops nothing); a call's results = the tool items written after it
+function callsOf(file, from, to, cache) {
+  const t = transcriptTrace(file, cache); if (!t) return null;
+  const tools = new Map(), tok = new Map();
+  if (t.reqs.length === t.e.length) for (const [i, name, arg] of t.uses) { if (!tools.has(i)) tools.set(i, []); tools.get(i).push({ name, path: /^(Read|Write|Edit|NotebookEdit)$/.test(name) ? norm(arg) : '', cmd: /^(Bash|PowerShell)$/.test(name) ? String(arg ?? '') : '' }); }
+  for (const [at, src, n] of t.items) if (String(src).startsWith('tool:')) tok.set(at - 1, (tok.get(at - 1) ?? 0) + n);
+  return t.e.map((x, i) => ({ t: x[0], cr: x[1], inp: x[2], cw: x[3], out: x[4], model: x[5] || null, cw5: x[6] ?? 0, ctx: x[1] + x[2] + x[3], tools: tools.get(i) ?? [], tok: tok.get(i) ?? 0 }))
+    .filter(c => c.ctx > 0 && c.t >= from && c.t <= to).sort((a, b) => a.t - b.t);
+}
+const endedAt = r => Date.parse(r.history?.findLast?.(h => /^(end|kill|lost)$/.test(h.ev))?.ts ?? r.updated);
+/** an ended run (fold item) -> { calls, sub, usd } | null (no transcript); o: { projectsDir, cache } */
+export function callsOfRun(r, o = {}) {
+  const file = runTranscript(r, o); if (!file) return null;
+  const from = Date.parse(r.created) - 5000, to = endedAt(r) + 120000, calls = callsOf(file, from, to, o.cache);
+  if (!calls) return null;
+  const sub = subFiles(file).flatMap(f => callsOf(f, from, to, o.cache) ?? []);
+  return { calls, sub, usd: sum(calls, actualUsd) + sum(sub, actualUsd) };
+}
+
+// ---------- the calls a plain session would not make ----------
+const isHandoffWrite = t => (/^(Write|Edit)$/.test(t.name) && /handoff/i.test(t.path)) || (/^(Bash|PowerShell)$/.test(t.name) && /norn(\.mjs)?\s+done\s+--outcome\s+handoff/.test(t.cmd));
+/** a Read of session r: 'brief' | 'handoff' | 'notes' | 'rules' | 'reread' (a file an earlier session of the unit read) | null */
+function readClass(t, r, seenBefore) {
+  if (t.name !== 'Read' || !t.path) return null;
+  const d = r.data || {}, brief = norm(d.brief), notes = norm(d.notes);
+  if (brief && t.path === brief) return 'brief';
+  if (/handoff/i.test(t.path)) return 'handoff';
+  if (notes && (t.path === notes || t.path.startsWith(path.posix.dirname(notes) + '/'))) return 'notes';
+  if (/(^|\/)(claude|agents)\.md$|\/instructions\/|decision-rules|\/packs\//.test(t.path)) return 'rules';
+  return seenBefore.has(t.path) ? 'reread' : null;
+}
+
+// ---------- the replay ----------
+/** unit: [{ run, m }] in start order; v: { A, W, drop } -> { usd, compactions, peak, dropped } (the plain session's cost and context) */
+export function replay(unit, v) {
+  let usd = 0, compactions = 0, peak = 0, dropped = 0, E = null, C0 = null;
+  const seen = new Set();   // files read by earlier sessions of the unit
+  for (let s = 0; s < unit.length; s++) {
+    const { run, m } = unit[s], calls = m.calls;
+    usd += sum(m.sub, actualUsd);   // subagents: the same in a plain session
+    if (!calls.length) continue;
+    C0 ??= calls[0].ctx;
+    // the hand-off tail: from the first call that writes the hand-off to the session's end (not the last session's: nothing follows it)
+    const hand = outcomeOf(run) === 'handoff' && s < unit.length - 1 ? calls.findIndex(c => c.tools.some(isHandoffWrite)) : -1;
+    let off = E === null ? 0 : E - calls[0].ctx;
+    const here = new Set();
+    for (let i = 0; i < calls.length; i++) {
+      const c = calls[i], cls = c.tools.map(t => readClass(t, run, seen));
+      for (const t of c.tools) if (t.name === 'Read' && t.path) here.add(t.path);
+      // a later session's call whose every action re-reads what one session already holds, or the hand-off tail: not made; what it appended is not carried
+      if (v.drop && ((E !== null && c.tools.length > 0 && cls.every(Boolean)) || (hand >= 0 && i >= hand))) { dropped++; off -= c.tok + c.out; continue; }
+      const ctx = c.ctx + off;
+      if (ctx >= v.A) {   // the harness compacts before this call, which then reads C0 and writes W
+        usd += usageUsd({ cache_read_input_tokens: ctx, output_tokens: S_OUT }, c.model) + usageUsd({ input_tokens: c.inp, output_tokens: c.out, cache_read_input_tokens: C0, cache_creation_input_tokens: v.W }, c.model);
+        compactions++; off = C0 + v.W - c.ctx; peak = Math.max(peak, C0 + v.W);
+        continue;
+      }
+      peak = Math.max(peak, ctx);
+      const first = E !== null && i === 0, miss = i > 0 && c.cr < 0.5 * c.ctx;   // miss: the cache had expired, the carried context is written again too
+      usd += first ? priced(c, c.cr + off + c.cw, 0, c.cw5) : miss ? priced(c, c.cr, c.cw5, c.cw - c.cw5 + off) : priced(c, c.cr + off, c.cw5, c.cw - c.cw5);
+    }
+    const L = calls.at(-1);
+    E = L.ctx + L.out + off;
+    for (const x of here) seen.add(x);
+  }
+  return { usd, compactions, peak, dropped };
+}
+
+// ---------- units ----------
+const linksKey = (r, byId) => unitKey({ ...r, data: { ...r.data, stage: null } }, byId);
+const KEYS = { links: linksKey, stage: unitKey, lane: (r, byId) => r.data?.lane ?? linksKey(r, byId), all: () => 'all' };
+/** runs (fold items) -> [{ key, runs }] for unit mode links | stage | lane | all, each in start order */
+export function unitsOf(runs, mode, byId) {
+  const g = new Map();
+  for (const r of runs) { const k = KEYS[mode](r, byId); if (!g.has(k)) g.set(k, []); g.get(k).push(r); }
+  return [...g.entries()].map(([key, rs]) => ({ key, runs: rs.sort((a, b) => Date.parse(a.created) - Date.parse(b.created)) }));
+}
+const vkey = (A, drop) => `${A}|${drop ? 'drop' : 'keep'}`;
+// an ended unit's replays, memoised on its runs' ids + updated (as cost.mjs usageOfRun): every A x drop / keep
+function unitResult(u, measured, memo) {
+  const mk = 'savings:' + u.runs.map(r => r.id + '@' + r.updated).join(',');
+  if (memo.has(mk)) return memo.get(mk);
+  const unit = u.runs.map(run => ({ run, m: measured.get(run.id) })), by = {};
+  for (const A of A_POINTS) for (const drop of [true, false]) by[vkey(A, drop)] = replay(unit, { A, W, drop });
+  const v = { actual: sum(unit, x => x.m.usd), peak: Math.max(0, ...unit.flatMap(x => x.m.calls.map(c => c.ctx))), by };
+  memo.set(mk, v);
+  return v;
+}
+const span = xs => ({ low: Math.min(...xs), high: Math.max(...xs) });
+
+// ---------- counted, not priced (SAVINGS.md 3.4) ----------
+function countsOf(p, runs, since, now) {
+  const real = runs.filter(r => !BOOKKEEPING.includes(r.state)), c = runCounts(runs, () => 0);
+  const resumes = real.flatMap(r => (r.history || []).filter(h => h.ev === 'resume').map(h => [r, h.data || {}]));
+  const refused = {}, orders = { no_new_step: 0, handoff: 0 }, ruled = {};
+  for (const [, d] of resumes) if (d.refused) { const k = String(d.refused).replace(/\s*\d+\s*\/\s*\d+\s*$/, '').trim() || 'other'; refused[k] = (refused[k] ?? 0) + 1; }
+  for (const r of p.state ? real : []) {
+    let x = null; try { x = JSON.parse(fs.readFileSync(path.join(p.state, 'ctx', r.id + '.json'), 'utf8')); } catch { /* no order sent to this run */ }
+    for (const k of Object.keys(orders)) if (x?.sent?.includes(k)) orders[k]++;
+  }
+  const g = p.state ? readEvents(path.join(p.state, 'guard.jsonl')).filter(e => Date.parse(e.ts) >= since && Date.parse(e.ts) <= now) : [];
+  for (const e of g.filter(e => e.ev === 'rule')) { const k = e.data?.action ?? 'other'; ruled[k] = (ruled[k] ?? 0) + 1; }
+  return { pieces: c.work.pieces, chained: c.work.chained, auto_resumes: resumes.filter(([r, d]) => d.next && outcomeOf(r) === 'handoff').length, refused,
+    slop_resumes: real.filter(r => r.data?.slop_of).length, orders, alarms: { raised: g.filter(e => e.ev === 'create').length, ruled } };
+}
+
+// ---------- one project ----------
+function projectOf(p, { now, since, ro, memo }) {
+  const all = (p.items || []).filter(i => i.kind === 'run'), byId = new Map(all.map(i => [i.id, i]));
+  const inWin = all.filter(i => Date.parse(i.created) >= since && Date.parse(i.created) <= now), ended = inWin.filter(i => ENDED.includes(i.state));
+  const measured = new Map();
+  for (const r of ended) { const m = callsOfRun(r, ro); if (m) measured.set(r.id, m); }
+  const ok = ended.filter(r => measured.has(r.id)), work = ok.filter(r => r.data?.kind !== 'checkin'), checks = ok.filter(r => r.data?.kind === 'checkin');
+  const actual = sum(work, r => measured.get(r.id).usd), cli = work.filter(r => Number.isFinite(r.end?.cost_usd)), cliUsd = sum(cli, r => r.end.cost_usd);
+  const results = Object.fromEntries(['links', 'stage', 'lane', 'all'].map(mode => [mode, unitsOf(work, mode, byId).map(u => ({ u, x: unitResult(u, measured, memo) }))]));
+  const plainOf = (mode, A, drop) => sum(results[mode], ({ x }) => x.by[vkey(A, drop)].usd);
+  const range = RANGE_UNITS.flatMap(mode => A_POINTS.flatMap(A => [true, false].map(drop => plainOf(mode, A, drop))));
+  const plain = { ...span(range), central: plainOf('stage', A_CENTRAL, true) };
+  const saved = { low: plain.low - actual, central: plain.central - actual, high: plain.high - actual };
+  const checkins = { ticks: checks.length, usd: sum(checks, r => measured.get(r.id).usd) };
+  const whatIf = mode => span(WHAT_IF_A.flatMap(A => [true, false].map(drop => plainOf(mode, A, drop) - actual)));
+  const units = results.stage.map(({ u, x }) => {
+    const ps = A_POINTS.flatMap(A => [true, false].map(drop => x.by[vkey(A, drop)].usd)), c = x.by[vkey(A_CENTRAL, true)], d = u.runs[0].data || {};
+    return { key: u.key, lane: d.lane ?? null, stage: d.stage ?? null, sessions: u.runs.length, runs: u.runs.map(r => r.id), actual_usd: x.actual, plain_usd: c.usd,
+      plain_low: Math.min(...ps), plain_high: Math.max(...ps), saved_usd: c.usd - x.actual, peak: x.peak, plain_peak: c.peak };
+  }).sort((a, b) => b.saved_usd - a.saved_usd);
+  return { project: p.project, runs: work.length, actual_usd: actual, cli_usd: cliUsd, priced_ratio: cliUsd > 0 ? sum(cli, r => measured.get(r.id).usd) / cliUsd : null,
+    plain, saved, checkins, net: { low: saved.low - checkins.usd, central: saved.central - checkins.usd, high: saved.high - checkins.usd },
+    what_if: { lane: whatIf('lane'), all: whatIf('all') }, units, counts: countsOf(p, inWin, since, now), unmeasured: ended.length - ok.length };
+}
+
+/**
+ * parts: [{ project, items (fold items), state (its state dir: ctx/ orders, guard.jsonl) }] (as usageWeek); o: { now, since | days (7), projectsDir,
+ * cache (transcript tails), memo (ended units) } -> { now, since, days, window, projects: [{ project, runs, actual_usd, cli_usd, priced_ratio,
+ * plain, saved, net: { low, central, high }, checkins: { ticks, usd }, what_if: { lane, all: { low, high } }, units, counts, unmeasured }], method }
+ */
+export function savingsOf(parts, o = {}) {
+  const now = o.now ?? Date.now(), since = o.since ?? now - (o.days ?? 7) * DAY, ro = { projectsDir: o.projectsDir, cache: o.cache || new Map() }, memo = o.memo || new Map();
+  return { now: new Date(now).toISOString(), since: new Date(since).toISOString(), days: Math.round((now - since) / DAY * 10) / 10, window: 'rolling',
+    projects: parts.map(p => projectOf(p, { now, since, ro, memo })), method: SAVINGS_METHOD };
+}
+
+// ---------- the words (SAVINGS.md 7.2 / 7.3: always "about", always the range, the check-ins and the net beside the saving) ----------
+const usd2 = v => `$${v.toFixed(2)}`, usd0 = v => `${v < 0 ? '-' : ''}$${Math.abs(Math.round(v))}`, sgn = v => (Math.round(v) > 0 ? '+' : '') + usd0(v);
+const k = v => `${Math.round(v / 1000)}k`;
+const rng = (x, f = usd0) => `${f(x.low)} to ${f(x.high)}`;
+/** savingsOf -> the text of `norn savings` */
+export function formatSavings(s) {
+  const out = [];
+  for (const p of s.projects) {
+    out.push(`${p.project}: the last ${s.days} days (since ${s.since.slice(0, 16)}Z), ended runs`);
+    if (!p.runs) { out.push(`  no ended work run with a transcript${p.unmeasured ? `; not measured (${p.unmeasured})` : ''}`, ''); continue; }
+    out.push(`  The work cost ${usd2(p.actual_usd)} in ${p.runs} runs. Run as one plain session per task, with no hand-off, the same model calls would have cost about ${usd0(p.plain.central)} (${rng(p.plain)}).`,
+      `  saved about ${usd0(p.saved.central)} (${rng(p.saved)}) · check-ins cost ${usd2(p.checkins.usd)} (${p.checkins.ticks}) · net about ${sgn(p.net.central)} (${rng(p.net, sgn)})`,
+      `  what if one plain session per lane: saved ${rng(p.what_if.lane)}; one for the whole project: ${rng(p.what_if.all)} (A 570k to 967k)`,
+      `  priced / CLI cost: ${p.priced_ratio === null ? '-' : p.priced_ratio.toFixed(3)} (the price table is an estimate; the CLI's own figure ${usd2(p.cli_usd)})${p.unmeasured ? ` · not measured (${p.unmeasured}): no transcript` : ''}`);
+    const multi = p.units.filter(u => u.sessions > 1), one = p.units.length - multi.length;
+    if (multi.length) {
+      out.push('  lane | stage                          sessions    actual  one plain session (range)        saved   peak context Norn / plain');
+      for (const u of multi) out.push(`  ${u.key.slice(0, 38).padEnd(38)} ${String(u.sessions).padStart(5)}  ${usd2(u.actual_usd).padStart(9)}  ${usd2(u.plain_usd).padStart(9)} (${usd2(u.plain_low)} to ${usd2(u.plain_high)})  ${usd2(u.saved_usd).padStart(8)}   ${k(u.peak)} / ${k(u.plain_peak)}`);
+    }
+    if (one) out.push(`  ${one} unit${one === 1 ? '' : 's'} of one session: none: no hand-off`);
+    const c = p.counts, ref = Object.entries(c.refused).map(([w, n]) => `${n} ${w}`).join(', '), ru = Object.entries(c.alarms.ruled).map(([w, n]) => `${n} ${w}`).join(', ');
+    out.push(`  counted, not priced: ${c.auto_resumes} auto-resumes after a hand-off · resumes refused ${ref || '0'} · ${c.slop_resumes} sent back by the slop check · orders ${c.orders.no_new_step} no-new-step / ${c.orders.handoff} hand-off · ${c.alarms.raised} usage alarms${ru ? ` (rulings: ${ru})` : ''} · ${c.pieces} pieces of work, ${c.chained} continued by hand-off`, '');
+  }
+  out.push(`how this is estimated: ${s.method}`);
+  return out.join('\n');
+}
