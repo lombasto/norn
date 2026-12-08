@@ -23,12 +23,14 @@ const LOST_MS = 10 * 60e3;   // a queued deploy whose child never started is no 
 /** the project's deploy step, or null (no key: nothing is ever deployed) */
 export const deployOf = p => (p?.deploy?.cmd ? p.deploy : null);
 
-const lines = state => { let t; try { t = fs.readFileSync(deployFile(state), 'utf8'); } catch { return []; } return t.split('\n').filter(Boolean).flatMap(l => { try { return [JSON.parse(l)]; } catch { return []; } }); };   // a torn last line (a crash mid-append) is skipped
+const textOf = state => { try { return fs.readFileSync(deployFile(state), 'utf8'); } catch { return ''; } };
+const lines = t => t.split('\n').filter(Boolean).flatMap(l => { try { return [JSON.parse(l)]; } catch { return []; } });   // a torn last line (a crash mid-append) is skipped
 const append = (state, e) => { fs.mkdirSync(state, { recursive: true }); const x = { ts: new Date().toISOString(), ...e }; fs.appendFileSync(deployFile(state), JSON.stringify(x) + '\n'); return x; };
 /** every deploy, oldest first: { id, commit, by, log, queued_at, pid?, started_at?, result?, code?, ended_at?, mail? } (the arming line is no deploy) */
-export function readDeploys(state) {
+export const readDeploys = state => fold(textOf(state));
+function fold(t) {
   const by = new Map();
-  for (const l of lines(state)) {
+  for (const l of lines(t)) {
     if (l.ev === 'queue') by.set(l.id, { id: l.id, commit: l.commit, by: l.by, log: l.log, queued_at: l.ts });
     const d = by.get(l.id); if (!d) continue;
     if (l.ev === 'start') Object.assign(d, { pid: l.pid, started_at: l.ts });
@@ -58,7 +60,7 @@ export function tickDeploy(p, state, { tip, metaCmd, spawnFn } = {}) {
   if (deployOf(p)?.when !== 'landing') return null;
   if (tip === undefined) { const c = deliverableConfig(p); tip = c.repo && fs.existsSync(c.repo) ? mainRef(c.repo, { main: c.main, remote: c.remote }).sha : null; }
   if (!tip) return null;
-  const all = lines(state);
+  const all = lines(textOf(state));
   if (all.some(l => l.commit === tip)) return null;   // deployed, failed or armed at this commit: never twice for one commit
   if (!all.length) { append(state, { ev: 'base', commit: tip, by: 'landing' }); return `deploy: armed at ${short(tip)} - the next landing deploys`; }
   const busy = readDeploys(state).find(d => inFlight(d));
@@ -106,8 +108,11 @@ export async function runDeploy(p, state, id) {
 }
 
 /** the strip's fact: the newest finished deploy { commit, result, at } of a project with the step; null without the step or a deploy */
-export function deployFact(p, state) {
+export const deployFact = (p, state) => (deployOf(p) ? factOf(readDeploys(state)) : null);
+/** deployFact on fs.promises: the strip's GET (routes/shell.mjs headcountOf) never reads sync */
+export async function deployFactA(p, state) {
   if (!deployOf(p)) return null;
-  const d = readDeploys(state).filter(x => x.result).at(-1);
-  return d ? { commit: d.commit, result: d.result, at: d.ended_at } : null;
+  let t; try { t = await fs.promises.readFile(deployFile(state), 'utf8'); } catch { return null; }
+  return factOf(fold(t));
 }
+const factOf = ds => { const d = ds.filter(x => x.result).at(-1); return d ? { commit: d.commit, result: d.result, at: d.ended_at } : null; };

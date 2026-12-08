@@ -1,18 +1,19 @@
 // controller-window H2 (RM-a-104, PLAN sec. 4 Deploy row): a project's deploy step, run by Norn after a landing or on order, and
 // recorded (commit, result, log). The tick's trigger takes main's tip as given and its spawn as a function, so no git and no detached
 // child here: the test runs the queued deploy itself, as `norn deploy --exec` does.
-// reads: engine/bin/cmd/deploy.mjs, engine/schema/project.schema.json
+// reads: engine/bin/cmd/deploy.mjs, engine/schema/project.schema.json, engine/dash/routes/shell.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { tickDeploy, runDeploy, readDeploys, deployFact, startDeploy } from '../engine/lib/deploy.mjs';
+import { tickDeploy, runDeploy, readDeploys, deployFact, startDeploy, deployFile } from '../engine/lib/deploy.mjs';
 import { loadMail } from '../engine/lib/mail.mjs';
 import { tierOf, drain } from '../engine/lib/chatact.mjs';
 import { handle, context } from '../engine/lib/mcp.mjs';
 import { headcount } from '../engine/lib/headcount.mjs';
 import { workersBox } from '../engine/dash/widgets.mjs';
 import { checkProject } from '../engine/lib/config.mjs';
+import { fixture } from './helpers/dash-fixture.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
 const A = 'a'.repeat(40), B = 'b'.repeat(40);
@@ -121,4 +122,15 @@ test('project.json validates the deploy key: cmd and when required, no default c
   assert.throws(() => ok({ when: 'landing' }), /deploy\.cmd is required/);
   assert.throws(() => ok({ cmd: 'x', when: 'push' }), /deploy\.when must be one of/);
   assert.throws(() => ok({ cmd: 'x', when: 'order', dir: 'y' }), /deploy\.dir is not allowed/);
+});
+
+test('/api/strip: the headcount row carries the deploy fact for a project with the step, no key for one without', async () => {
+  const f = await fixture({ project: { deploy: { cmd: 'x', when: 'order' } } });
+  try {
+    const at = '2026-12-07T09:55:00Z', line = e => JSON.stringify(e) + '\n';
+    fs.writeFileSync(deployFile(f.pa.state), line({ ts: at, ev: 'queue', id: 'D1', commit: B, by: 'order' }) + line({ ts: at, ev: 'end', id: 'D1', result: 'ok', code: 0 }));
+    const rows = (await f.get('/api/strip?project=kestrel')).data.headcount.norn.projects, row = n => rows.find(r => r.project === n);
+    assert.deepEqual(row('kestrel').deploy, { commit: B, result: 'ok', at });
+    assert.equal('deploy' in row('other'), false, 'no step: the strip says nothing');
+  } finally { await f.done(); }
 });
