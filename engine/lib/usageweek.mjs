@@ -6,12 +6,13 @@
 // each row names the catalogue families its runs ran on; the caller's readings (calib.readingsNow) ride along. usage-context S7c: one fact
 // per run (its runKey: model version, window, effort - models.mjs) summed by ONE cell sum (cellSum) into the lane / stage rows, the key rows
 // (norn usage --by model) and the cross block (a lane / agent that ran on 2+ keys), so the key rows cannot drift from the lane totals.
-// usage-speed S1: usagePool, the dashboard's worker thread for the Spend page's roll-ups (at the end of this file).
+// usage-speed S1: usagePool, the dashboard's worker thread for the Spend page's roll-ups (at the end of this file). usage-context S1a: the sessions outside
+// runs (outsideOf): each Claude session in a project's folders on no run record, and the account headline split into runs, hand sessions and elsewhere.
 import fs from 'node:fs';
 import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
-import { usageOfRun, weekStart, parseReset, costRollup, primeUsage } from './cost.mjs';
+import { usageOfRun, weekStart, parseReset, costRollup, primeUsage, accountSessions } from './cost.mjs';
 import { classCost } from './classcost.mjs';
 import { openStore, ctxStoreDir } from './ctxitems.mjs';
 import { measureRun, runTranscript, transcriptTrace } from './standing.mjs';
@@ -143,15 +144,54 @@ function addSources(r, p, o, cache, prod, files) {
 }
 const byPlan = (a, b) => (b.pct ?? -1) - (a.pct ?? -1) || b.usd - a.usd;
 
+// ---------- usage-context S1a: the sessions outside runs (a hand-run controller chat is the biggest single cost and was only "outside") ----------
+// Claude Code's folder of a cwd: every character but a letter or digit becomes '-' (relocate.mjs mangle: not imported, relocate > tick > status > here)
+const claudeFolder = p => fwd(path.resolve(p)).replace(/[^A-Za-z0-9]/g, '-').toLowerCase();
+// a part's folders: its root and its state exactly; its lane worktrees (<state>/wt/<lane>) and Claude Code's (<root>/.claude/worktrees/<n>) by
+// prefix. Exact or by those prefixes only: a bare root prefix would take a sibling folder (norn-public2) and another project's state under the root
+function folderTest(p) {
+  const ex = [p.root, p.state].filter(Boolean).map(claudeFolder), pre = [p.state && claudeFolder(p.state) + '-wt-', p.root && claudeFolder(p.root) + '--claude-worktrees-'].filter(Boolean);
+  return f => { const k = f.toLowerCase(); return ex.includes(k) || pre.some(x => k.startsWith(x)); };
+}
+// every session id on a run or check-in record of the parts (any time: a run started before the window spends in it): its session_id, its transcript's name
+function runSessionIds(parts) {
+  const ids = new Set();
+  for (const p of parts) for (const r of p.items || []) if (r.kind === 'run') for (const v of [r.data?.session_id, r.end?.transcript, r.data?.transcript]) if (v) ids.add(path.basename(v, '.jsonl'));
+  return ids;
+}
+const addS = (a, s) => { a.usd += s.usd; a.cache_read += s.cache_read; a.sessions++; return a; };
+const sumS = () => ({ usd: 0, cache_read: 0, sessions: 0 });
+/** the account headline split: runs (the runs table's Claude $), each project's hand sessions (rows), elsewhere (no project's folder), the residual
+ *  (headline - the three: sessions missed or counted twice); run_sessions = the account side of the runs (their sessions' entries), for that check */
+function outsideOf(parts, facts, o, since, now, perPct) {
+  const A = o.accountFile ? accountSessions({ cacheFile: o.accountFile, since, until: now + 1, now }) : null;
+  if (!A) return null;
+  const ids = runSessionIds(parts), mine = parts.map(p => ({ project: p.project, has: folderTest(p) }));
+  const hand = sumS(), elsewhere = sumS(), runSess = sumS(), sessions = [];
+  for (const s of A.sessions) {
+    if (ids.has(s.id)) { addS(runSess, s); continue; }
+    const p = mine.find(m => m.has(s.folder));
+    if (!p) { addS(elsewhere, s); continue; }
+    addS(hand, s);
+    sessions.push({ id: s.id, project: p.project, folder: s.folder, calls: s.messages, cache_read: s.cache_read, by_family: s.by_family,
+      ctx_mean: s.messages ? (s.cache_read + s.cache_create + s.input) / s.messages : null, usd: s.usd, pct: perPct ? s.usd / perPct : null, first: s.first, last: s.last, files: s.files });
+  }
+  const runs = { usd: facts.filter(f => f.account === 'claude').reduce((a, f) => a + f.usd, 0) }, H = A.total, res = H.usd - runs.usd - hand.usd - elsewhere.usd;
+  return { at: A.at, age_s: A.age_s, headline: { usd: H.usd, cache_read: H.cache_read, messages: H.messages, pct: perPct ? H.usd / perPct : null }, runs, hand, elsewhere,
+    run_sessions: runSess, residual: { usd: res, pct: H.usd ? res / H.usd * 100 : null }, sessions: sessions.sort((a, b) => b.usd - a.usd) };
+}
+
 /**
- * parts: [{ project, items (fold items), dlvs: [{ id, runs, merged_at }] }]; o: { now, week (bool: the plan's weekly window from
+ * parts: [{ project, items (fold items), dlvs: [{ id, runs, merged_at }], root?, state? (its folders: the sessions outside runs) }]; o: { now, week (bool: the plan's weekly window from
  * resetAt), resetAt, usdPerPct, projectsDir, codexDir, cache, memo, store (ctxitems openStore: an ended run on record is not read again),
  * sources (bool: read every run's transcript for its producers), money (bool: the $ only - no run's turns, context or transcript effort,
  * so no transcript of an ended run that has its end usage is read: STATUS's top-keys line, usage-context S7d),
- * readings (calib.readingsNow: the account's weekly + model readings, printed under the header; none = no line) }
+ * readings (calib.readingsNow: the account's weekly + model readings, printed under the header; none = no line), accountFile (the account cache:
+ * the sessions outside runs; none = outside null) }
  * -> { since, days, window, rows (per project / lane / stage; model: its runs' families joined by +, '-' none known), models (per runKey:
  * key { model, family, label, window, effort }), cross ([{ project, lane, agent, cells (per key, with usd_per_turn, turns_per_piece) }]),
- * totals, top (each with key and effort_ran when its transcript ran at another effort), readings?, producers?, files_read? }
+ * totals, top (each with key and effort_ran when its transcript ran at another effort), outside ({ headline, runs, hand, elsewhere, run_sessions, residual,
+ * sessions (the hand sessions: calls, cache reads by family, mean context per call, $, first / last, folder) } | null), readings?, producers?, files_read? }
  */
 export function usageWeek(parts, o = {}) {
   const now = o.now ?? Date.now(), resetMs = Date.parse(parseReset(o.resetAt) ?? o.resetAt ?? '');
@@ -182,6 +222,7 @@ export function usageWeek(parts, o = {}) {
   const c = runCounts(windowRuns), counts = { ...c, text: countsLine(c) };   // OVERVIEW-TRUTH (6): the one count rule (runcount.mjs)
   const res = { now: new Date(now).toISOString(), since: new Date(since).toISOString(), days: Math.round((now - since) / DAY * 10) / 10, window: week ? 'week' : 'rolling', rows: out, models, cross, totals, counts, top };
   if (o.readings) res.readings = o.readings;
+  res.outside = outsideOf(parts, facts, o, since, now, perPct);
   if (o.sources) {
     const all = [...prod.values()], byKey = new Map();
     for (const z of all) { const k = byKey.get(z.key) || { key: z.key, cls: z.cls, tokens: 0, reread: 0, runs: 0 }; k.tokens += z.tokens; k.reread += z.reread; k.runs += z.runs; byKey.set(z.key, k); }
@@ -224,6 +265,18 @@ const laneLines = u => ['lane          stage    model       runs  input  cache-w
     + `${dsh(r.outcomes).padEnd(14)}  ${String(r.merged).padStart(6)}  ${r.per_merged ? `${M(r.per_merged.cache_read)} / ${M(r.per_merged.output)}` : '-'}`
     + `${r.other_tokens ? `  (+${M(r.other_tokens)} other-plan tokens)` : ''}`; })];
 const topLine = t => `- ${t.id} ${t.lane} ${t.stage} ${keyWords(t.key)}${t.effort_ran ? ` (ran ${t.effort_ran})` : ''} ${t.outcome ?? t.state}: ${pc(t.pct)} plan, ${M(t.cache_read)} cache reads - ${t.why}`;
+// the sessions outside runs: the split of the account headline, then the hand sessions (the ten that cost most)
+const hm = s => (s ? s.slice(5, 16).replace('T', ' ') : '-');
+function outsideLines(o) {
+  const n = x => `${x.sessions} session${x.sessions === 1 ? '' : 's'}`, H = o.headline, r = o.residual;
+  const L = [`Sessions outside runs (the account cache, ${Math.round(o.age_s / 60)} min old): account ${usd(H.usd)} (${pc(H.pct)}) = runs ${usd(o.runs.usd)} + hand sessions ${usd(o.hand.usd)} (${n(o.hand)}) `
+    + `+ elsewhere ${usd(o.elsewhere.usd)} (${n(o.elsewhere)}), residual ${usd(r.usd)}${r.pct === null ? '' : ` (${r.pct.toFixed(1)} %)`}; the runs' own sessions read ${usd(o.run_sessions.usd)} on the account`];
+  for (const s of o.sessions.slice(0, 10)) L.push(`- ${s.id.slice(0, 8)} ${s.project}: ${s.calls} calls, ${M(s.cache_read)} cache reads (${Object.entries(s.by_family).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ${M(v)}`).join(', ')}), `
+    + `~${M(s.ctx_mean)} context/call, ${usd(s.usd)} ${pc(s.pct)}, ${hm(s.first)} - ${hm(s.last)}Z, ${s.folder}`);
+  if (!o.sessions.length) L.push('- none: no session in the projects\' folders outside their runs');
+  else if (o.sessions.length > 10) L.push(`- and ${o.sessions.length - 10} more (--json: all)`);
+  return L;
+}
 /** text for `norn usage`; o.by: lane (the lane / stage table, default) | model (the runKey table and the cross) */
 export function formatUsageWeek(u, { by = 'lane' } = {}) {
   const L = [`Where the tokens went: ${u.window === 'week' ? 'this plan week' : 'last 7 days'} since ${u.since.slice(0, 16)}Z (${u.days} d) - ${u.totals.runs} runs, ~plan ${pc(u.totals.pct)}, ${u.totals.merged} merged`];
@@ -232,6 +285,7 @@ export function formatUsageWeek(u, { by = 'lane' } = {}) {
   L.push(...(by === 'model' ? keyLines(u) : laneLines(u)));
   L.push('', 'Top 5 spenders:');
   L.push(...u.top.map(topLine));
+  if (u.outside) L.push('', ...outsideLines(u.outside));
   if (u.producers) {
     L.push('', 'Context producers (cache reads each causes; norn guard sources RUN-n for one run):');
     for (const z of u.producers.ranked.slice(0, 10)) L.push(`- ${z.key.replace(/^tool:/, 'tool ')}: ~${M(z.tokens)} tokens written -> ${M(z.reread)} cache reads (${pc(z.share === null ? null : z.share * 100)} of the window's), ${z.runs} runs`);
