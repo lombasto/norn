@@ -107,6 +107,30 @@ test('/api/usage account headline (META-OPS-R3): never scanned inline - a backgr
   } finally { await f.done(); }
 });
 
+// usage-context S7d (RM-a-102): the Agent CLI view lists each CLI's key rows (usageweek cellSum by runKey: model version x window x
+// effort) under the executor table - one row per key, grouped under the CLI whose plan runs that model
+test('Spend: the Agent CLI view shows Opus 5.5 std high and xhigh as two rows under claude', async () => {
+  const f = await fixture();
+  try {
+    const run = (effort, cr) => { const r = record(f.pa.state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane: 'keys', stage: 'S1', model: 'claude-opus-5-5', effort } });
+      record(f.pa.state, { kind: 'run', ev: 'end', id: r.id, by: 'launcher', data: { exit: 0, outcome: 'done', model: 'claude-opus-5-5',
+        usage: { cache_read_input_tokens: cr, cache_creation_input_tokens: 1000, input_tokens: 10, output_tokens: 2000 } } }); };
+    run('high', 2e6); run('xhigh', 6e6); run('xhigh', 1e6);
+    const d = await loadTab('spend', 'kestrel', getter(f)), w = d.parts[0].week;
+    const ks = w.models.filter(m => m.key.label === 'Opus 5.5');
+    assert.deepEqual(ks.map(m => [m.cli, m.key.window, m.key.effort, m.runs]).sort(), [['claude', 'std', 'high', 1], ['claude', 'std', 'xhigh', 2]]);
+    assert.deepEqual(Object.keys(ks[0]).sort(), ['cli', 'ctx_mean', 'key', 'outcomes', 'pct', 'per_done', 'runs', 'turns', 'usd'], 'only what the view shows');
+    const html = renderTab('spend', { ...d, sub: 'cli' }, { project: 'kestrel' }), txt = h => h.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+    assert.ok(html.includes('id="spend-executor"') && html.includes('id="spend-keys"'), 'the executor table, then the key rows');
+    const keys = html.slice(html.indexOf('id="spend-keys"')), rows = [...keys.matchAll(/<tr[^>]*>(.*?)<\/tr>/gs)].map(m => txt(m[1]));
+    const at = rows.indexOf('claude'), opus = rows.slice(at + 1).filter(r => r.startsWith('Opus 5.5'));
+    assert.ok(at > 0, 'a claude group row: ' + rows.join(' | '));
+    assert.equal(opus.length, 2, opus.join(' | '));
+    assert.match(opus.find(r => / high /.test(r)), /^Opus 5\.5 std high 1 /);
+    assert.match(opus.find(r => / xhigh /.test(r)), /^Opus 5\.5 std xhigh 2 .*\$[\d.]+ .*2 done/);
+  } finally { await f.done(); }
+});
+
 // S7e (RM-a-102): a model reading whose rate comes from an older week's calibration (status state 'stale') shows a stale chip beside
 // that model on the guard row and in the Forecast card; a fresh one shows none
 test('Spend: the guard row shows stale beside a model calibrated in an older week, and the forecast card too', async () => {
