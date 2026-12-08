@@ -20,7 +20,6 @@ import { laneWorld, lanesState } from './lanestate.mjs';
 import { lanePolicy } from './lifecycle.mjs';
 import { waitWords, prFixWords, MAIN_FIX_WORDS } from './waitwords.mjs';
 import { fromUsage } from './cost.mjs';
-import { usageReading } from './status.mjs';
 import { isApi, usdCap, spendDay } from './billing.mjs';
 
 const MIN = 60000, DAY = 24 * 3600000;
@@ -445,16 +444,16 @@ export function buildPlan({ project = null, runs = [], ready = [], reading = nul
   return { project, now: new Date(now).toISOString(), zone, upnext, chains, landing, landing_error: merges?.error ?? null, backlog, priorities: PRIORITIES, forecast, method: ESTIMATE_METHOD };
 }
 
-/** gather the inputs from a state dir and build the plan. o: { state, project (loaded project.json), budget, now, git } */
-export function loadPlan({ state, project = null, budget = {}, now = Date.now(), git } = {}) {
+/** gather the inputs from a state dir and build the plan. o: { state, project (loaded project.json), budget, reading (status.mjs usageReading of the
+ * state root under budget: the caller reads it - status.mjs reaches plan.mjs through speed.mjs), now, git } */
+export function loadPlan({ state, project = null, budget = {}, reading = null, now = Date.now(), git } = {}) {
   const runs = Object.values(fold(readEvents(recordsFile(state, 'run'))).items);
   // a lane log that does not read is an integrity error (as in deliverables.mjs): it throws, never an empty lane list
   const home = homeOf(state)?.id, lanes = Object.values(loadShared(state, 'lane').items).filter(l => l.kind === 'lane').map(l => ({ name: laneNameIn(l.id, home), title: l.data?.title ?? null }));
   const ready = readiness(state, { now });
   // one world per plan: the lanes' states over the same fill walk rows the plan reads
   const states = lanesState(laneWorld(state, { now, policy: lanePolicy(project?.policy), queue: { at: new Date(now).toISOString(), rows: Object.fromEntries(ready.map(r => [r.id, { ready: r.ready, terms: r.terms }])) } }));
-  // the account's one reading (all projects under the state root share it) and, under API billing, billing.mjs's 24 h spend
-  const root = path.dirname(path.resolve(state)), reading = usageReading(root, budget), api = isApi(budget) ? spendDay(root, now) : null;
+  const api = isApi(budget) ? spendDay(path.dirname(path.resolve(state)), now) : null;   // API billing: every project's 24 h spend under the state root (the cap's total)
   let merges = null, backlog = null;
   if (project) {
     try { const view = deliverablesView({ stateDir: state, project, now, ...(git ? { git } : {}) }); backlog = mergeBacklog(view.rows, { now, max: backlogMax(project.policy) }); merges = mergeQueue({ stateDir: state, project, now, view, ...(git ? { git } : {}) }); }
