@@ -277,6 +277,8 @@ test('usageRefusal: one home for the weekly guard + RATE_OK (fill and auto-resum
   const spec = (budget, stage) => ({ budget, stage, statusFile: sf });
   assert.equal(usageRefusal(spec({}), t), null, 'no guard, no cap: nothing to check');
   assert.equal(usageRefusal(spec({ weekly_stop_pct: 80 }), t), 'weekly 80.0 % >= guard 80 %');
+  // model-limits S3c: the term names its source - (live) when the number is Claude Code's own reading (newer than STATUS), nothing for the estimate
+  assert.equal(usageRefusal({ ...spec({ weekly_stop_pct: 95 }), live: { seven_day_pct: 96, resets_at_utc: null, at_utc: new Date(Date.now() + 60000).toISOString() } }, t, { rate: false }), 'weekly 96.0 % (live) >= guard 95 %');
   assert.equal(usageRefusal(spec({ weekly_stop_pct: 95, usage_rate_cap_pct_per_h: 0.4 }), t), 'RATE_OK=0');
   assert.equal(usageRefusal(spec({ weekly_stop_pct: 95, usage_rate_cap_pct_per_h: 0.4 }, 'MERGE'), t), null);
   assert.equal(usageRefusal(spec({ weekly_stop_pct: 95, usage_rate_cap_pct_per_h: 0.4 }), t, { rate: false }), null, 'the auto-resume checks the guard only');

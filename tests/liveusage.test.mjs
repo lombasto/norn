@@ -51,6 +51,14 @@ test('liveFile: <metaRoot>/local/live-usage.json; readLive keeps the 30 min rule
 });
 
 // model-limits S3b: the readers' one choice - o.live (a reading or null) when given, else the fresh file under metaRoot(o.env)
+// model-limits S3c: liveNow is the readers' one choice - no engine module outside liveusage.mjs picks the file and its age itself
+test('readLive: no engine module but liveusage.mjs imports it (the readers take liveNow / liveOf)', () => {
+  const walk = d => fs.readdirSync(d, { withFileTypes: true }).flatMap(e => e.isDirectory() ? walk(path.join(d, e.name)) : e.name.endsWith('.mjs') ? [path.join(d, e.name)] : []);
+  const eng = fileURLToPath(new URL('../engine', import.meta.url));
+  const users = walk(eng).filter(f => path.basename(f) !== 'liveusage.mjs' && /import\s*\{[^}]*\breadLive\b[^}]*\}\s*from\s*'[^']*liveusage\.mjs'/.test(fs.readFileSync(f, 'utf8')));
+  assert.deepEqual(users.map(f => path.relative(eng, f)), []);
+});
+
 test('liveNow: o.live wins (null = no reading); else the file under META_ROOT while under 30 min old; liveOf is readLive on a text', () => {
   const root = mkTmp('liveusage-now-'), r = readingOf(EV, NOW), env = { META_ROOT: root }, t = NOW.getTime();
   fs.mkdirSync(path.join(root, 'local'), { recursive: true }); fs.writeFileSync(liveFile(root), JSON.stringify(r));
