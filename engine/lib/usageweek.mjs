@@ -94,13 +94,18 @@ function txOf(r, x) {
 }
 // one run's fact (cellSum's input): its usage, its key, its turns, the effort its transcript ran at. x: { p, ro, so (measureRun's o), merged, cat, perPct, cache,
 // money (no measureRun: a run with no end model is keyed by the model it asked for, not the one its transcript ran) }
+// a run's transcript reads: its measure (turns, the model it ran) and the effort it ran at; none in money mode
+function readsOf(r, u, x) {
+  if (x.money) return { m: null, ran: null };
+  const m = u.tokens ? measureRun(r, x.so) : null, tf = u.family === 'claude' && r.data?.effort ? m?.transcript ?? txOf(r, x) : null;
+  return { m, ran: tf ? ranEffort(tf, x.cache) : null };
+}
 function factOf(r, x) {
-  const d = r.data || {}, u = usageOfRun(r, x.ro), m = u.tokens && !x.money ? measureRun(r, x.so) : null;
-  const key = runKey(r, { cat: x.cat, ran: m?.transcript ? m.model : null }), tf = u.family === 'claude' && d.effort && !x.money ? m?.transcript ?? txOf(r, x) : null;
+  const d = r.data || {}, u = usageOfRun(r, x.ro), { m, ran } = readsOf(r, u, x), key = runKey(r, { cat: x.cat, ran: m?.transcript ? m.model : null });
   return { r, project: x.p.project, lane: d.lane ?? '-', stage: d.stage ?? '-', agent: d.agent || d.kind || '-', family: key.family, key, state: r.state,
     outcome: r.state === 'exited' ? r.end?.outcome : null, tokens: u.tokens ? Object.fromEntries(Object.keys(zero()).map(k => [k, u.tokens[k]])) : null, usd: u.tokens?.usd ?? 0,
     pct: u.tokens && u.family === 'claude' && x.perPct ? u.tokens.usd / x.perPct : null, other_tokens: !u.tokens && Number.isFinite(u.total) ? u.total : 0,
-    merged: x.merged.get(r.id) ?? null, turns: m?.turns ?? null, turn1: m?.turn1 ?? null, effort_ran: tf ? ranEffort(tf, x.cache) : null, account: u.family };   // account: whose plan bills it (claude | codex | provider | grok)
+    merged: x.merged.get(r.id) ?? null, turns: m?.turns ?? null, turn1: m?.turn1 ?? null, effort_ran: ran, account: u.family };   // account: whose plan bills it (claude | codex | provider | grok)
 }
 // the cross: the same lane / agent on 2+ keys, its cells side by side (PLAN-effort S7c) - a pointer for routing, not a measurement
 function crossOf(facts) {
