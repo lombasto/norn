@@ -20,6 +20,7 @@ Every day:
   norn requeue                     re-queue a queued run with new conditions or priority (its dependants follow)
   norn rec                         questions, decisions, directives, lanes: the records
   norn digest                      what needs attention now (read-only)
+  norn boot                        the role pack + the state digest in one generated text (also <state>/CONTROLLER.rendered.md)
   norn wait                        the controller's wake: block until a run, PR, main, question, the owner or mail moves
   norn notify                      send the owner a notice
 
