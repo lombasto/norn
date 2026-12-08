@@ -314,7 +314,7 @@ test('norn boot --role controller, the controller file and norn_boot give the sa
   fs.rmSync(path.join(s, 'mcp'), { recursive: true, force: true });
   const cli = spawnSync(process.execPath, [META, 'boot', '--role', 'controller', '--state', s], { env: cleanEnv(), encoding: 'utf8', windowsHide: true });
   assert.equal(cli.status, 0, cli.stderr);
-  const w = writeController(s, null);
+  const w = writeController(s, null, bootText);
   assert.equal(w.file, path.join(s, 'CONTROLLER.rendered.md'));
   assert.match(viaMcp, /NORN CONTROLLER[\s\S]*## State digest[\s\S]*Questions \(1\)/);
   assert.equal(at(cli.stdout), at(viaMcp + '\n'), 'the CLI prints the norn_boot text');

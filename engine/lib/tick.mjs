@@ -12,7 +12,6 @@ import { trackHold, holdNoticeDue, noticeMin } from './holds.mjs';
 import { writeStatus } from './status.mjs';
 import { usageReading } from './liveusage.mjs';
 import { tryDigest } from './digest.mjs';
-import { bootText } from './mcp.mjs';
 import { tokensOf } from './tokens.mjs';
 import { providersOf, executorInfo } from './executors.mjs';
 import { authRefusal, authNoticeDue, loginHolds } from './authguard.mjs';
@@ -146,10 +145,11 @@ export function renderCheckin(p, o = {}) {
   fs.writeFileSync(out, checkinText(p, o));
   return out;
 }
-/** usage-context S6: the controller's boot text (mcp.mjs bootText) -> <state>/CONTROLLER.rendered.md beside CHECKIN.rendered.md, so a
- * session off the MCP reads one generated file; rewritten only when the text changed. -> { file, written, tokens } */
-export function writeController(state, p, { resume } = {}) {
-  const file = path.join(state, 'CONTROLLER.rendered.md'), { text } = bootText(state, p, 'controller', resume ? { resume } : {});
+/** usage-context S6: the controller's boot text -> <state>/CONTROLLER.rendered.md beside CHECKIN.rendered.md, so a session off the MCP
+ * reads one generated file; rewritten only when the text changed. boot = mcp.mjs bootText, passed in: mcp.mjs reaches this module through
+ * orders.mjs, so an import back would be a cycle (slop K10). -> { file, written, tokens } */
+export function writeController(state, p, boot, { resume } = {}) {
+  const file = path.join(state, 'CONTROLLER.rendered.md'), { text } = boot(state, p, 'controller', resume ? { resume } : {});
   let old = null; try { old = fs.readFileSync(file, 'utf8'); } catch { /* first write */ }
   if (old !== text) { fs.mkdirSync(state, { recursive: true }); fs.writeFileSync(file, text); }
   return { file, written: old !== text, tokens: tokensOf(text) };
@@ -228,7 +228,8 @@ export function waitedMergeCli(state, cli) {
 }
 /**
  * One tick for one project. o: { project (loaded project.json), machine, budget, budgetFile, reason, dry (FAKE claude),
- * hbMs?, staleMs?, fakeMs?, derelicts (false = no derelict sweep), listProcs / killProc (the sweep's listing + kill, for tests) }. Returns { code, msg }; every "nothing to do" path is code 0 (scheduler IgnoreNew semantics).
+ * hbMs?, staleMs?, fakeMs?, derelicts (false = no derelict sweep), listProcs / killProc (the sweep's listing + kill, for tests), boot (mcp.mjs bootText:
+ * the controller file; writeController) }. Returns { code, msg }; every "nothing to do" path is code 0 (scheduler IgnoreNew semantics).
  */
 export function tick(o) {
   let r;
@@ -711,8 +712,9 @@ function tickPass(o, g = {}) {
     const s = writeStatus({ state, project: p.name, policy: p.policy, providers: providersOf(p), budget: B, projectsDir: machine.claude?.projects_dir, usageJson: machine.usage || {},
       cacheFile: path.join(state, 'usage-cache.json'), paused, staleMs, ci: p.ci, digest: resume, roadmap: road });
     ph.lap('status');
-    // usage-context S6: the controller file every full pass, paused or gated too (a controller reads the state, not the check-in); never fails the tick
-    try { writeController(state, p, { resume }); } catch (e) { tickLog(state, `${tag}: controller file: ${e.message}`); }
+    // usage-context S6: the controller file every full pass, paused or gated too (a controller reads the state, not the check-in); o.boot = the
+    // renderer `norn tick` passes in (writeController); never fails the tick
+    if (o.boot) try { writeController(state, p, o.boot, { resume }); } catch (e) { tickLog(state, `${tag}: controller file: ${e.message}`); }
     ph.lap('controller');
     { const pz = readPause(paused); if (stopsCheckins(pz)) { notePaused(state); tickLog(state, `${tag}: ${pz.label} - no check-in`); return { code: 0, msg: `${tag}: ${s.line}; PAUSED (${pz.label}) - no check-in` }; } }
     // META-CHECKIN-GATE: wake the LLM only on a material change since the last real check-in (or past checkin_max_quiet_min)

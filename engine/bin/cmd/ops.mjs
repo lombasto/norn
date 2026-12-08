@@ -124,7 +124,7 @@ export function s5Cmd(argv, env, out, err) {
         flushes.push(import('../../lib/notify.mjs').then(({ flushNotices, batchHours }) => flushNotices({ state: proj.state, batchH: batchHours(proj), machine: m.machine, env }))
           .then(x => { if (x.sent) out(`tick ${proj.name}: notify: FYI digest of ${x.count} sent`); }, e => err(`tick ${proj.name}: notify flush failed: ${e.message}`)));
         const r = tick({ project: proj, machine: { ...(m.machine || {}), claude: { ...(m.machine?.claude || {}), projects_dir: projectsDirOf(m.machine, env) } },
-          budget: m.budget, budgetFile: m.budgetFile, reason: flags.reason || 'manual', dry: !!flags.dry, ledger: ledgerConfig(m.machine, { metaRoot: m.root, machineFile: m.mf }), ...(env.META_HB_MS ? { hbMs: Number(env.META_HB_MS) } : {}) });
+          budget: m.budget, budgetFile: m.budgetFile, reason: flags.reason || 'manual', dry: !!flags.dry, ledger: ledgerConfig(m.machine, { metaRoot: m.root, machineFile: m.mf }), boot: bootText, ...(env.META_HB_MS ? { hbMs: Number(env.META_HB_MS) } : {}) });
         (r.code ? err : out)(r.msg);
         if (!flags.dry) roadView(proj.state, proj, err);   // issue #87: a run the sweep ended / a fill started shows in the roadmap view
         if (r.notice) flushes.push(import('../../lib/notify.mjs').then(({ notify }) => notify({ title: r.notice.title, body: r.notice.body, cls: 'alert', machine: m.machine, state: proj.state, env }))   // META-AUTH: once per outage
