@@ -163,6 +163,24 @@ test('controller writes: answer is the owner, via is stamped by the server (chat
   assert.equal(h('DEC-1')[0].data.via, 'chat:codex');
 });
 
+// controller-window E1b: a wake carries his words in a question's thread as a qsay line (chat.mjs); the chat profile's verbatim guard takes
+// them for norn_answer on THAT question only - on another question, or as a directive, they are not his words in this chat
+test('E1b norn_answer (chat profile): a qsay line for Q-1 records on Q-1; the same words are refused on Q-2 and as a directive', async () => {
+  const { handle, context } = await import('../engine/lib/mcp.mjs'), { threadFile } = await import('../engine/lib/chatact.mjs');
+  const s = tmp(), ctx = context({ state: s, project: null, profile: 'chat', client: 'chat', env: {}, cli: () => 0, approvalMs: 60000, pollMs: 10, notifyFn: () => {} });
+  for (const t of ['which ores?', 'which map?']) record(s, { kind: 'question', ev: 'create', by: 'controller', data: { title: t, lane: 'gen', options: [{ key: 'a', text: 'three' }] } });
+  fs.mkdirSync(path.dirname(threadFile(s)), { recursive: true });
+  fs.appendFileSync(threadFile(s), JSON.stringify({ ts: new Date().toISOString(), seg: 1, kind: 'qsay', q: 'Q-1', seq: 3, text: 'three ores, keep it cheap' }) + '\n');
+  let n = 0; const call = async (name, a) => (await handle({ jsonrpc: '2.0', id: ++n, method: 'tools/call', params: { name, arguments: a } }, ctx)).result;
+  const other = await call('norn_answer', { q: 'Q-2', text: 'three ores, keep it cheap' });
+  assert.ok(other.isError); assert.match(text(other), /verbatim guard/);
+  assert.ok((await call('norn_directive', { text: 'keep it cheap' })).isError, 'a thread word is no directive');
+  const ok = await call('norn_answer', { q: 'Q-1', text: 'three ores, keep it cheap', choice: 'a' });
+  assert.ok(!ok.isError, text(ok));
+  const st = loadState(s);
+  assert.deepEqual([st.items['Q-1'].state, st.items['Q-1'].history.at(-1).by, st.items['Q-2'].state], ['answered', 'owner', 'open']);
+});
+
 test('inbox-thread S2: norn_decision_add carries the reply into the thread of the Q it closes, before the answer (one act)', async () => {
   const s = tmp();
   const m = server(['--state', s, '--profile', 'controller', '--client', 'codex']); await m.init();

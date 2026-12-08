@@ -294,7 +294,7 @@ function records(a, ctx) {
   return { text: rows.map(i => `${i.id}  ${i.state}  ${i.data.lane ?? ''}  ${title(i)}`).join('\n') || '(none)', data: { rows } };
 }
 function answer(a, ctx) {
-  guard(ctx, a.text, 'norn_answer');
+  guard(ctx, a.text, 'norn_answer', a.q);
   const e = write(ctx, { kind: 'question', ev: 'answer', id: a.q, data: { text: a.text, ...(a.choice !== undefined ? { choice: a.choice } : {}) } }, 'owner');
   return { text: `${e.id} answered`, data: { id: e.id, state: 'answered' } };
 }
@@ -623,10 +623,10 @@ const PROMPTS = [
 
 // ---------- META-CONTROLLER C3: the chat profile - verbatim guard, norn_show / norn_cli / norn_approve, the tier gate ----------
 // the verbatim guard (SPEC sec. 3): owner words are recorded only when the owner wrote them in this thread (profile chat; the other
-// profiles keep the rule as prose in their role packs)
-function guard(ctx, text, what) {
+// profiles keep the rule as prose in their role packs); q: an answer's question - his words in THAT question's thread (qsay, E1) count too
+function guard(ctx, text, what, q = null) {
   if (ctx.profile !== 'chat') return;
-  if (!ownerSaid(readThread(ctx.state).items, text)) bad(`${what} refused (verbatim guard): those are not the owner's own words in this thread - quote the owner's sentence exactly, or ask them to write it`);
+  if (!ownerSaid(readThread(ctx.state).items, text, q)) bad(`${what} refused (verbatim guard): those are not the owner's own words in this thread - quote the owner's sentence exactly, or ask them to write it`);
 }
 const clip = (t, n) => (String(t).length > n ? String(t).slice(0, n) + ' ...' : String(t));
 function showTool(a, ctx) {
