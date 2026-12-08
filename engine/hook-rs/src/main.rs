@@ -761,13 +761,27 @@ fn scope(a: &Args) -> ! {
             .ok()
         })
         .and_then(|b| parse(&b));
+    // writeScopeFile writes every field at launch; a file without one is no scope file this hook can read: Node judges every call
     let c = sc.as_ref().and_then(|j| {
+        if let Some(k) = ["worktree", "free", "scope", "tests_free"]
+            .into_iter()
+            .find(|k| j.get(k).is_none())
+        {
+            eprintln!(
+                "norn-hook: {}.scope.json has no {k}: Node judges every call",
+                run.as_deref().unwrap_or("?")
+            );
+            return None;
+        }
         Some(Scope {
             worktree: j.get("worktree")?.str()?.to_string(),
             free: j.get("free")?.strs()?,
             scope: j.get("scope")?.strs()?,
             brief_same: brief_same(j),
-            tests_free: matches!(j.get("tests_free"), Some(J::Bool(true))), // absent (a file from before test-diet) = Node judges every test command
+            tests_free: match j.get("tests_free")? {
+                J::Bool(b) => *b,
+                _ => return None,
+            },
             needles: j.get("needles").and_then(J::strs),
         })
     });
