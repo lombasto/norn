@@ -4,7 +4,6 @@
 // numerals (CSS), one accent colour for "needs you", no animation and no timer (index.html re-renders from the /api/stream state stream).
 import { renderProse, idChip } from './prose.mjs';
 import { renderAdopt, adoptStep } from './adopt.mjs';
-import { renderHome } from './home.mjs';
 import { CONTEXT_SUBS, contextParts } from './insparts.mjs';
 import { SUB_CAP, pickSub } from './subviews.mjs';
 import { GUARD_SUBS } from './guardparts.mjs';
@@ -23,12 +22,12 @@ import { code, codeLoad } from './pages/code.mjs';
 import { inbox } from './pages/inbox.mjs';
 import { records, ledger, recordsLoad } from './pages/ledger.mjs';
 import { dwarves, dwarvesLoad } from './pages/dwarves.mjs';
-// NORN-UI-NAV: every page, the bar's four first (shell.mjs BAR), then the More sheet's (shell.mjs MORE), then Settings (the header's
+// NORN-UI-NAV: every page, the bar's three first (shell.mjs BAR; X2c: the controller is the window's, cwindow.mjs, not a page), then the More sheet's (shell.mjs MORE), then Settings (the header's
 // cog, shell.mjs COG). Label = id = URL (?tab=<id>)
-export const TABS = [['controller', 'Controller'], ['lanes', 'Lanes'], ['runs', 'Runs'], ['inbox', 'Inbox'],
+export const TABS = [['lanes', 'Lanes'], ['runs', 'Runs'], ['inbox', 'Inbox'],
   ['spend', 'Spend'], ['slop', 'Slop'], ['tests', 'Tests'], ['code', 'Code'], ['context', 'Context'], ['records', 'Records'], ['ledger', 'Ledger'], ['docs', 'Docs'], ['dwarves', 'Dwarves'],
   ['roadmap', 'Roadmap'], ['settings', 'Settings']];
-export const ONE_PROJECT = ['controller', 'records', 'docs', 'context', 'slop', 'ledger', 'settings', 'tests', 'code'];
+export const ONE_PROJECT = ['records', 'docs', 'context', 'slop', 'ledger', 'settings', 'tests', 'code'];
 
 
 const panel = (tab, html) => `<div id="panel-${tab}">${html}</div>`;
@@ -77,7 +76,6 @@ export async function loadTab(tab, project, get, ctx = {}) {
   }
   const q = `project=${encodeURIComponent(project)}`, all = project === 'all';
   if (all && ONE_PROJECT.includes(tab)) return { one: true };
-  if (tab === 'controller') return get(`/api/home?${q}`);   // META-CONTROLLER C2 (the route keeps its name: routes stay, labels and the URL tab move)
   if (tab === 'inbox') return get(`/api/inbox?${q}`);
   if (tab === 'lanes') {   // the Lanes page's sub-views: the lane table (+ the queue's plan: Up next on the Waiting lanes), or every branch / worktree of the repo (branches.mjs, the cached scan)
     const sub = pickSub(LANES_SUBS, ctx.sub), limit = ctx.limit || SUB_CAP;
@@ -150,7 +148,6 @@ export function renderTab(tab, d, ctx = {}) {
   if (d?.one) return oneProject(tab);
   const now = ctx.now ?? Date.now();
   if (tab === 'lanes') return panel(tab, stripCards(tab, ctx.strip) + lanesPage(d, { ...ctx, now }));
-  if (tab === 'controller') return panel(tab, renderHome(d, { ...ctx, now }));
   return panel(tab, ({ inbox, lanes: lanesPage, runs, roadmap, records, docs, context, ledger, settings, tests, code, slop: slopPage, spend, dwarves })[tab](d, { ...ctx, now }));
 }
 

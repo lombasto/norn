@@ -105,7 +105,7 @@ button.ghost{background:transparent}
 button.strong{border-color:var(--ink);font-weight:600}
 a{color:inherit}
 .spacer{flex:1}.mute{color:var(--mute)}.small{font-size:12px}.mono{font-family:ui-monospace,Consolas,monospace;font-size:12.5px}
-/* NORN-UI-NAV: the bar (shell.mjs renderBar) - Controller, Lanes, Runs, Inbox, More on every page, one row, a glyph beside each word; a
+/* NORN-UI-NAV: the bar (shell.mjs renderBar) - Lanes, Runs, Inbox, More on every page (X2c: the controller is the window's, cwindow.css), one row, a glyph beside each word; a
    phone pins it to the bottom (thumb reach). The More sheet: a popover under More on a desktop, a bottom sheet on a phone, a glyph before each word. The status
    strip under the header (renderStatus): running / cap, usage, the next check-in, the needs count */
 .pagebar{display:flex;gap:2px;padding:0 20px;background:var(--panel);border-bottom:1px solid var(--line)}
@@ -118,13 +118,16 @@ a{color:inherit}
 .sheet h3{margin:8px 14px 2px;font-size:13px;font-weight:600;font-variant:small-caps;letter-spacing:0;color:var(--mute)}
 .sheet a{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:40px;padding:0 14px;color:var(--ink);text-decoration:none}.sheet a .bl{flex:1}
 /* ui-pass S2: the go-to box - at the end of the bar from 900 px up, in the More sheet below (the desktop dropdown from 701 to 899 px,
-   the phone's bottom sheet at 700 and under); a miss on its own line under the input. Below 900 px (Norn look) the five tabs and a
+   the phone's bottom sheet at 700 and under); a miss on its own line under the input. Below 900 px of page (Norn look) the tabs and a
    208 px box do not fit, and the box must never cut a tab label, so it moves rather than shrinks. The input selector carries
    [type=search]: the page-wide input[type=search]{width:260px} below has the same weight as a bare `.goto input` and comes later,
-   so it won and the input stuck out 52 px past its form (the bar scrolled sideways). In the sheet the box takes the links' 14 px inset */
+   so it won and the input stuck out 52 px past its form (the bar scrolled sideways). In the sheet the box takes the links' 14 px inset.
+   X2c: the controller window docks (cwindow.css, from 1,100 px) and the page is 460 px narrower than the viewport the media query reads,
+   so docked the 900 px of page is a 1,360 px viewport (the box ran 89 px under the window at 1,100) */
 .goto{position:relative;margin-left:auto;align-self:center;flex:0 0 208px;padding:0 0 0 8px}.goto input[type=search]{width:100%;min-width:0;box-sizing:border-box}
 .goto-miss{position:absolute;right:0;top:100%;z-index:5;padding:2px 8px;font-size:13px;color:var(--bad);background:var(--panel);white-space:nowrap}.sheet .goto{display:none}
 @media (max-width:899px){.pagebar .goto{display:none}.sheet .goto{display:block;margin:0;padding:6px 14px 8px}.sheet .goto-miss{position:static;padding:4px 0 0;white-space:normal;overflow-wrap:anywhere}}
+@media (max-width:1359px){.cw-docked .pagebar .goto{display:none}.cw-docked .sheet .goto{display:block;margin:0;padding:6px 14px 8px}.cw-docked .sheet .goto-miss{position:static;padding:4px 0 0;white-space:normal;overflow-wrap:anywhere}}
 .sheet a:hover,.sheet a:focus-visible{background:var(--soft)}.sheet a[aria-current=page]{font-weight:600;box-shadow:inset 3px 0 0 var(--ink)}
 .sstrip{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 18px;padding:6px 20px;font-size:13px;color:var(--mute);border-bottom:1px solid var(--line)}
 .sstrip a{color:inherit;text-decoration:none}.sstrip a:hover{color:var(--ink);text-decoration:underline}.sstrip b{color:var(--ink);font-weight:600}
@@ -464,28 +467,20 @@ mark.dv-w{color:var(--on-accent);border-radius:2px}.dv-del mark.dv-w{background:
  .srow,.srow.inline{grid-template-columns:minmax(0,1fr)}.srow .sc{justify-content:flex-start}}
 /* the Home tab: the thread between the side columns, full bleed under the bar; the composer
    under the thread. Phone: one column, the page scrolls, the composer sticks over the bottom bar (Home / Inbox / Runs / Plan / More) */
-body[data-tab=controller] main{padding:0;max-width:none}
-.home{display:grid;grid-template-columns:minmax(220px,290px) minmax(0,1fr) minmax(220px,290px);height:calc(100vh - var(--home-top,110px));min-height:420px}
-.home-l,.home-r{background:var(--panel);padding:12px 14px;overflow-y:auto;min-width:0;font-size:13px}
-.home-l{border-right:1px solid var(--line)}.home-r{border-left:1px solid var(--line)}
 .hs+.hs{margin-top:20px}.hs h4{margin:0 0 6px;font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:var(--mute);font-weight:600}
 .hrow{display:flex;gap:6px;align-items:baseline;padding:6px 0;border-bottom:1px solid var(--soft);min-width:0}
 .hrow .id{white-space:nowrap;flex:none}.hrow .ell{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.hrow>.small{white-space:nowrap;padding-left:4px}
 .gl{flex:none;width:16px;text-align:center}.gl-run{color:var(--run)}.gl-idle{color:var(--mute)}
 .hbar{display:block;position:relative;height:8px;border:1px solid var(--line);background:var(--bg);margin:4px 0}
 .hbar i{position:absolute;left:0;top:0;bottom:0;background:var(--warn)}.hbar b{position:absolute;top:-3px;bottom:-3px;width:1px;background:var(--run)}
-.home-c{display:flex;flex-direction:column;min-width:0;min-height:0}
-.hhead{display:flex;align-items:center;gap:10px;padding:8px 14px;border-bottom:1px solid var(--line);background:var(--panel);font-size:12.5px;white-space:nowrap;overflow:hidden;min-width:0}
-#chat-state{overflow:hidden;text-overflow:ellipsis;min-width:0}.chat-live{color:var(--accent);font-variant-numeric:tabular-nums}
+.chat-live{color:var(--accent);font-variant-numeric:tabular-nums}
 .chat-live::before{content:'';display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--accent);margin-right:6px;vertical-align:middle}
-.hn{font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:var(--accent)}
 .hchip{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--warn);color:var(--warn);padding:2px 8px;min-width:0;overflow:hidden;text-overflow:ellipsis}
 .hchip i{flex:none;width:8px;height:8px;background:var(--ok);display:inline-block}
 .hctx{display:inline-flex;align-items:center;gap:6px;color:var(--mute)}.hctx .hbar{width:90px;margin:0}
 .hctx.amber{color:var(--warn)}.hctx.amber .hbar i{background:var(--warn)}
 .hcost{padding:2px 14px 0;background:var(--panel);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .hnote{border:1px solid var(--line);padding:2px 8px;color:var(--mute);overflow:hidden;text-overflow:ellipsis;min-width:0}
-.htop{position:relative}
 .hpick>summary{list-style:none;cursor:pointer}.hpick>summary::-webkit-details-marker{display:none}.hpick>summary::after{content:'\25BE';margin-left:2px}
 .hpop{position:absolute;left:14px;top:38px;z-index:5;width:min(460px,calc(100vw - 28px));white-space:normal;background:var(--panel);border:1px solid var(--line);padding:10px 12px;display:flex;flex-direction:column;gap:8px;box-shadow:0 6px 18px var(--shadow)}
 /* RM-37: the header's pause menu (ui.mjs pauseMenu): one row per mode (its button, its effect), what waits, Pause half, Resume all */
@@ -497,8 +492,7 @@ button.hnote{cursor:pointer;background:none;font:inherit;font-size:12px}
 .slash{list-style:none;margin:0 0 4px;padding:4px;max-height:280px;overflow:auto;background:var(--panel);border:1px solid var(--line);box-shadow:0 -4px 14px var(--shadow)}
 .slash button{display:block;width:100%;text-align:left;border:0;background:none;padding:4px 8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.slash button:hover,.slash button:focus{background:var(--run-bg)}
 .txt.pre{white-space:pre-wrap}.ev-norn .who{color:var(--accent)}
-.hfilters{display:flex;flex-wrap:wrap;gap:6px;padding:8px 14px;border-bottom:1px solid var(--line);background:var(--panel)}
-.hf{font-size:12.5px;padding:3px 10px;background:var(--panel)}.hf[aria-pressed=true]{border-color:var(--run);color:var(--ink);background:var(--run-bg)}
+.hf{font-size:12.5px;padding:3px 10px;background:var(--panel)}.hf[aria-pressed=true]{border-color:var(--run);color:var(--ink);background:var(--run-bg)}   /* a filter chip (Runs feed and views, cells.mjs filterChips) */
 .hscroll{flex:1;min-height:0;overflow-y:auto;padding:14px 18px 8px}
 .thread{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:10px}.thread>li[hidden]{display:none}
 .ev{min-width:0;max-width:820px}.ev .who{font-size:11.5px;color:var(--mute);margin-bottom:2px}
@@ -524,8 +518,8 @@ details.ck .ck-full{text-align:left;margin:6px 0 2px;padding:8px 10px;border:1px
 .ev-card.ev-done{border-left-color:var(--ok)}.ev-card.ev-approval{border-left-color:var(--run);background:var(--accent-bg)}
 .ev .head{display:flex;flex-wrap:wrap;gap:6px 8px;align-items:center;min-width:0}
 /* the thread's event tags (home.mjs tag): scoped to Home, so the other pages' plain .tag keeps its own look */
-.home .tag{font-size:10.5px;letter-spacing:.14em;padding:2px 6px;font-weight:700;background:var(--soft);color:var(--mute)}
-.home .tag-ok{background:var(--ok-bg);color:var(--ok)}.home .tag-bad,.home .tag-needs{background:var(--bad-bg);color:var(--bad)}.home .tag-run{background:var(--run-bg);color:var(--run)}.home .tag-merge{background:var(--codex-bg);color:var(--codex)}
+.chatview .tag{font-size:10.5px;letter-spacing:.14em;padding:2px 6px;font-weight:700;background:var(--soft);color:var(--mute)}
+.chatview .tag-ok{background:var(--ok-bg);color:var(--ok)}.chatview .tag-bad,.chatview .tag-needs{background:var(--bad-bg);color:var(--bad)}.chatview .tag-run{background:var(--run-bg);color:var(--run)}.chatview .tag-merge{background:var(--codex-bg);color:var(--codex)}
 .ev .acts{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px;align-items:center}.ev .acts button{min-width:0;white-space:normal;text-align:left;padding:6px 10px}
 .ev .acts .rec small{font-size:11px}.ev .hold{border:1px solid var(--run);color:var(--run);padding:2px 8px;overflow-wrap:anywhere}
 .ev .approve{background:var(--ok-bg);border-color:var(--ok);color:var(--ok)}.ev .deny{background:var(--bad-bg);border-color:var(--bad);color:var(--bad)}
@@ -538,12 +532,9 @@ details.ck .ck-full{text-align:left;margin:6px 0 2px;padding:8px 10px;border:1px
 .composer .send{font-weight:700;padding:9px 18px}
 .hfoot{padding:0 14px 8px;background:var(--panel);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #needs-btn{display:none}
-@media (max-width:700px){.home{display:grid;grid-template-columns:minmax(0,1fr);height:auto;min-height:0}
- .home-l,.home-r{display:none}
- .htop{position:sticky;top:var(--hdr-h,0px);z-index:1}
+@media (max-width:700px){
  .hpop{left:10px;width:calc(100vw - 20px)}.ppop{right:10px}.pm-mode{flex-direction:column;gap:2px}.slashmenu{left:10px;right:10px}
- .hhead{padding:6px 10px;gap:8px}.hnote,.heff,.hlim{display:none}.hctx .hbar{width:54px}
- .hfilters{padding:6px 10px;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}.hf{flex:none}
+ .hnote,.heff,.hlim{display:none}.hctx .hbar{width:54px}
  .hscroll{overflow:visible;padding:10px 10px 4px}.ev-card{margin-left:0;padding:9px 10px}
  .shot img{width:150px;height:92px}
  .composer{position:sticky;bottom:58px;padding:8px 10px}.hfoot{padding:0 10px 6px}.hcost{padding:2px 10px 0}
@@ -554,7 +545,7 @@ details.ck .ck-full{text-align:left;margin:6px 0 2px;padding:8px 10px;border:1px
  .pagebar>[aria-current=page]{box-shadow:inset 0 3px 0 var(--ink)}.pagebar .count{position:absolute;top:3px;left:55%;font-size:10px;padding:0 4px}.pagebar .dot{position:absolute;top:8px;left:58%}
  .sheet{top:auto;left:0;right:0;bottom:58px;width:auto;max-height:70vh;border-radius:10px 10px 0 0}.sheet a{min-height:44px}
  .sstrip{padding:6px 10px;gap:2px 12px}
- button,select,input:not([type=checkbox]):not([type=radio]):not([type=range]),.hf{min-height:44px}.hfilters{gap:8px}
+ button,select,input:not([type=checkbox]):not([type=radio]):not([type=range]),.hf{min-height:44px}
  body:not(.more) header>#ckbox,body:not(.more) header>#pause-pop{display:none}
  .ckbox{flex-wrap:wrap;max-width:100%}.cog{width:44px;height:44px}.nver{display:none}
  /* remote-header S1: the icon and the cog stay on the first row beside a three-digit needs count (measured: brand, wordmark, 123 need you,

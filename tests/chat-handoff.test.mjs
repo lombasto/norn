@@ -16,7 +16,7 @@ import { record, loadState, holdOf } from '../engine/lib/records.mjs';
 import { handle, context } from '../engine/lib/mcp.mjs';
 import { main } from '../engine/bin/norn.mjs';
 import { settingsFor, sectionOf, withDefaults, applySettings, POLICY_DEFAULTS } from '../engine/lib/policy.mjs';
-import { homeEvents, renderThread, renderHome } from '../engine/dash/home.mjs';
+import { homeEvents, renderThread, chatHead } from '../engine/dash/home.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 import { fixture } from './helpers/dash-fixture.mjs';
 
@@ -47,9 +47,9 @@ test('C5 90k: past no_new_step_k the meter turns amber and nothing else happens 
     assert.equal(segs(p).length, 1);
     const st = chat.status();
     assert.equal(st.ctx, 95000); assert.deepEqual(st.context, CTX);
-    const html = renderHome({ project: 'p', status: { ...st, executor: 'fake', handoff_k: 110, no_new_step_k: 90 }, events: [] }, { now: Date.now() });
+    const html = chatHead({ ...st, executor: 'fake', handoff_k: 110, no_new_step_k: 90 });
     assert.match(html, /class="hctx amber"/, 'the meter is amber past 90k');
-    const calm = renderHome({ project: 'p', status: { ctx: 50000, handoff_k: 110, no_new_step_k: 90 }, events: [] }, { now: Date.now() });
+    const calm = chatHead({ ctx: 50000, handoff_k: 110, no_new_step_k: 90 });
     assert.doesNotMatch(calm, /hctx amber/);
   } finally { await chat.close(); }
 });
@@ -305,9 +305,9 @@ test('C5 cost: per-turn tokens (never the repeated per-message usage), per-proce
   assert.equal(Math.round(c.weekly_pct * 1e9), Math.round((opus + fable) / 1e6 / 0.5 * 1e9));
   assert.equal(c.estimate, true);
   assert.equal(chatCost(L, { day }).weekly_pct, null, 'no calibration: no %');
-  const html = renderHome({ project: 'p', status: { cost: { ...c, weekly_pct: 0.12 } }, events: [] }, { now: Date.parse(`${day}T12:00:00Z`) });
+  const html = chatHead({ cost: { ...c, weekly_pct: 0.12 } });
   assert.match(html, /chat today[^<]*130\.0k tokens[^<]*~0\.12 % of the week[^<]*3 turns/);
-  const none = renderHome({ project: 'p', status: { cost: { turns: 0, tokens: 0, usd: 0, weekly_pct: null } }, events: [] }, {});
+  const none = chatHead({ cost: { turns: 0, tokens: 0, usd: 0, weekly_pct: null } });
   assert.match(none, /chat today: no turns/);
 });
 

@@ -1,5 +1,5 @@
-// NORN-UI-NAV (SPEC 4.1 item 2): the dashboard shell - one flat bar of 5 (Controller, Lanes, Runs, Inbox, More) the same on desktop and
-// phone, as link nav (`<nav>` + aria-current, not a tablist: the APG keeps tabs for panels on one page); the More sheet (the low-use
+// NORN-UI-NAV (SPEC 4.1 item 2): the dashboard shell - one flat bar of 4 (Lanes, Runs, Inbox, More; X2c: the controller is the window's,
+// cwindow.mjs, its bar above this one on a phone) the same on desktop and phone, as link nav (`<nav>` + aria-current, not a tablist: the APG keeps tabs for panels on one page); the More sheet (the low-use
 // pages under plain group headings, a popover on desktop and a bottom sheet on a phone); the status strip under the header (from
 // GET /api/strip, which never builds the run tree); the router (a page id opens itself, anything else opens Lanes - the router's
 // default rule, no alias table); and the keyed refetch contract: each page declares the state-stream keys it reads, so a pulse
@@ -12,14 +12,13 @@ import { TABS } from './ui.mjs';
 import { esc, fin, int, pct, fmtTime, worstState, scopeWords } from './cells.mjs';
 import { reachPanel } from './pages/settings.mjs';
 
-// the bar's 4 pages, in order: [id, label, glyph]. Glyphs (the bar's, the cog's and the More sheet's) pass the blind-label test (a speech bubble, a list of rows, play, a tray,
+// the bar's 3 pages, in order: [id, label, glyph]. Glyphs (the bar's, the cog's and the More sheet's) pass the blind-label test (a list of rows, play, a tray,
 // ⋯ for More; a cog for Settings in the header), always beside the word; drawn as SVG in currentColor so both looks and grounds colour them
 const svg = d => `<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false">${d}</svg>`;
 const G = {
   lanes: svg('<circle cx="2.5" cy="4" r="1.2" fill="currentColor"/><circle cx="2.5" cy="8" r="1.2" fill="currentColor"/><circle cx="2.5" cy="12" r="1.2" fill="currentColor"/><path d="M6 4h8M6 8h8M6 12h8" stroke="currentColor" stroke-width="1.6" fill="none"/>'),
   runs: svg('<path d="M4.5 2.5l9 5.5-9 5.5z" fill="currentColor"/>'),
   inbox: svg('<path d="M1.5 9.5h4l1 2h3l1-2h4v4h-13zM1.5 9.5l2-7h9l2 7" stroke="currentColor" stroke-width="1.4" fill="none" stroke-linejoin="round"/>'),
-  controller: svg('<path d="M1.5 2.5h13v8.5h-7l-3.5 3v-3h-2.5z" stroke="currentColor" stroke-width="1.4" fill="none" stroke-linejoin="round"/>'),
   settings: svg('<circle cx="8" cy="8" r="2.2" stroke="currentColor" stroke-width="1.4" fill="none"/><path d="M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2M3.4 3.4l1.4 1.4M11.2 11.2l1.4 1.4M3.4 12.6l1.4-1.4M11.2 4.8l1.4-1.4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="8" cy="8" r="4.3" stroke="currentColor" stroke-width="1.4" fill="none"/>'),
   more: svg('<circle cx="3" cy="8" r="1.5" fill="currentColor"/><circle cx="8" cy="8" r="1.5" fill="currentColor"/><circle cx="13" cy="8" r="1.5" fill="currentColor"/>'),
   // the More sheet's 9 by the same rule: Spend a bank card, Slop a bug, Tests a tick in a ring, Code the angle brackets, Context an
@@ -36,7 +35,7 @@ const G = {
   dwarves: svg('<path d="M2 5.5C4.5 2.5 11.5 2.5 14 5.5C11.5 4.3 4.5 4.3 2 5.5z" stroke="currentColor" stroke-width="1.4" fill="none" stroke-linejoin="round"/><path d="M8 4.5v10" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>'),
   roadmap: svg('<path d="M3.6 8h2M10.4 8h1.9" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/><circle cx="2.2" cy="8" r="1.7" fill="currentColor"/><circle cx="8" cy="8" r="2.4" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/><circle cx="8" cy="8" r="1" fill="currentColor"/><circle cx="13.6" cy="8" r="1.5" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/>'),
 };
-export const BAR = [['controller', 'Controller'], ['lanes', 'Lanes'], ['runs', 'Runs'], ['inbox', 'Inbox']];
+export const BAR = [['lanes', 'Lanes'], ['runs', 'Runs'], ['inbox', 'Inbox']];
 // the More sheet: [group heading, page ids]
 export const MORE = [['Health', ['spend', 'slop', 'tests', 'code', 'context']], ['History', ['records', 'ledger', 'docs', 'dwarves']], ['Plan', ['roadmap']]];
 /** the page the header's cog opens (over the page: index.html #setview) - the one page on neither the bar nor the More sheet */
@@ -53,7 +52,7 @@ const dot = (st, words) => (st === 'warn' || st === 'bad' ? `<span class="dot to
 // ui-pass S2: the one go-to box (goto.mjs parses it, index.html gotoOpen opens it) - at the end of the bar from 900 px up, in the More sheet below
 // (base.css shows one of the two). o.goto: { text, miss } keeps the typed text across a repaint and shows a miss on the box's own line
 const goto = (id, g = {}) => `<form class="goto" role="search" data-goto><input id="${id}" type="search" name="q" aria-label="Go to" placeholder="go to" autocomplete="off" spellcheck="false" value="${esc(g.text ?? '')}">${g.miss ? `<div class="goto-miss" role="status">not found: ${esc(g.miss)}</div>` : ''}</form>`;
-/** the bar: 4 links + the More button + the go-to box. o: { project, needs, health: { spend|slop|tests|context: 'ok'|'warn'|'bad'|null }, goto } */
+/** the bar: 3 links + the More button + the go-to box. o: { project, needs, health: { spend|slop|tests|context: 'ok'|'warn'|'bad'|null }, goto } */
 export function renderBar(tab, o = {}) {
   const inMore = MORE.some(([, ids]) => ids.includes(tab)), sick = worstState(o.health);
   const links = BAR.map(([k, l]) => `<a href="${href(o.project, k)}" id="tab-${k}" data-tab="${k}"${k === tab ? ' aria-current="page"' : ''}>${G[k]}<span class="bl">${l}</span>${k === 'inbox' ? badge(o.needs) : ''}</a>`).join('');
@@ -134,7 +133,7 @@ export const PARTS = ['ledger', 'reading', 'live', 'branches', 'docs', 'dlv', 'p
 export const PAGE_KEYS = {
   lanes: ['records', 'runs', 'deliverables', 'mail', 'dlv', 'plan', 'branches', 'roadmap'],   // /api/lanes (worldOf: deliverables from git, the plan, the branch scan, the tree), /api/plan, /api/branches
   runs: ['runs', 'records', 'mail', ...PARTS], inbox: ['records', 'runs', 'deliverables', 'state', ...PARTS],
-  controller: ['records', 'runs', 'state'], spend: ['records', 'runs', ...PARTS], slop: PARTS, tests: ['runs', ...PARTS], code: PARTS, context: PARTS,
+  spend: ['records', 'runs', ...PARTS], slop: PARTS, tests: ['runs', ...PARTS], code: PARTS, context: PARTS,
   records: ['records'], ledger: ['ledger'], docs: ['docs', 'ins'],   // /api/docs: the project's docs and the instruction scan's rows
   dwarves: ['runs', 'records', 'deliverables'], roadmap: ['records', 'runs', 'deliverables'], settings: ['state', ...PARTS], adopt: ['records', ...PARTS],
 };

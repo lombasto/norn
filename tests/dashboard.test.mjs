@@ -118,28 +118,25 @@ test('usage reads the account reading when live usage is stale', async () => {
 });
 
 // model-limits S2e (PLAN-S2 4.4): each model reading of the account reading (STATUS's `- model reading <family>: <Label> ~X %` lines) beside
-// the weekly one - the strip, the Controller's usage tile and the Spend guard row; no model reading = the words of before
-test('model readings: the strip, the home tile and the Spend guard row show each model beside the weekly; none reads as before', async () => {
+// the weekly one - the strip and the Spend guard row (X2c: the usage tile went with its page); no model reading = the words of before
+test('model readings: the strip and the Spend guard row show each model beside the weekly; none reads as before', async () => {
   const txt = h => h.replace(/<[^>]+>/g, '');
   const shows = async (reading, now = Date.now()) => {
     const f = await fixture({ reading });
     try {
       fs.rmSync(path.join(f.root, 'live-usage.json'));   // the weekly is the reading's, not a live figure
       const get = async r => (await f.get(r)).data, strip = await get('/api/strip?project=kestrel');
-      const home = renderTab('controller', await loadTab('controller', 'kestrel', get), { project: 'kestrel', now });
       const spend = renderTab('spend', await loadTab('spend', 'kestrel', get), { project: 'kestrel', strip, now });
-      return { u: strip.usage, strip: txt(renderStatus(strip, { look: 'classic', project: 'kestrel', now })), home: txt(home), guard: txt(spend.match(/id="spend-guard">.*?<\/div>/)[0]) };
+      return { u: strip.usage, strip: txt(renderStatus(strip, { look: 'classic', project: 'kestrel', now })), guard: txt(spend.match(/id="spend-guard">.*?<\/div>/)[0]) };
     } finally { await f.done(); }
   };
   const m = await shows({ weekly: 78, models: [{ family: 'fable', label: 'Fable', state: 'ok', reading: 83, rated: true, calib_pct: 50, calib_at: '2026-11-30T09:00Z' }] });
   assert.deepEqual(m.u.models, [{ family: 'fable', label: 'Fable', pct: 83 }]); assert.equal(m.u.weeklyUsed, 78);
   assert.match(m.strip, /usage 78\.0 % · Fable 83\.0 % of 95 %/);
-  assert.match(m.home, /78 % weekly · Fable 83 % \(stops at 95 %\)/);
   assert.match(m.guard, /guard · 78\.0 % weekly · Fable 83\.0 % of 95 %/);
   const n = await shows({ weekly: 78 });
   assert.deepEqual(n.u.models, []);
   assert.match(n.strip, /usage 78\.0 % of 95 %/); assert.doesNotMatch(n.strip, /weekly|Fable/);
-  assert.match(n.home, /78 % of the weekly guard \(stops at 95 %\)/);
   assert.match(n.guard, /guard · 78\.0 % of the 95 % stop/);
   // the Forecast: one meter per model reading, each against the weekly stop
   const f = { weekly: 78, stop: 95, rate: 0.1, cap: 0.43, reset: null, line: 'x' };

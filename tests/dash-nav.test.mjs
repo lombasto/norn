@@ -13,15 +13,16 @@ import { TABS } from '../engine/dash/ui.mjs';
 import { BAR, MORE, COG, routeTab, renderBar, renderMore, renderStatus, renderCog, checkinStatus, PAGE_KEYS, keysOf, refetchFor } from '../engine/dash/shell.mjs';
 import { fmtTime, fmtDate } from '../engine/dash/cells.mjs';
 import { workersBox } from '../engine/dash/widgets.mjs';
+import { DOCK_W } from '../engine/dash/cwindow.mjs';
 import { agentOf, agentSessions } from '../engine/lib/agentprocs.mjs';
 import { reachOf } from '../engine/lib/reach.mjs';
 import { fixture, ENGINE } from './helpers/dash-fixture.mjs';
 import { openPage, skipWhy } from './helpers/cdp.mjs';
 
-const RETIRED = ['overview', 'work', 'health', 'history', 'home'], IDS = TABS.map(t => t[0]);
+const RETIRED = ['overview', 'work', 'health', 'history', 'home', 'talk', 'controller'], IDS = TABS.map(t => t[0]);
 
-test('the bar is Controller, Lanes, Runs, Inbox + More: links with aria-current, the Inbox badge, no tablist; More lists every other page but Settings (the cog)', () => {
-  assert.deepEqual(BAR.map(b => b[0]), ['controller', 'lanes', 'runs', 'inbox']);
+test('the bar is Lanes, Runs, Inbox + More (X2c: the controller lives in the window): links with aria-current, the Inbox badge, no tablist; More lists every other page but Settings (the cog)', () => {
+  assert.deepEqual(BAR.map(b => b[0]), ['lanes', 'runs', 'inbox']);
   for (const r of RETIRED) assert.ok(!IDS.includes(r), `${r} retired`);
   const more = MORE.flatMap(([, ids]) => ids);
   assert.deepEqual([...BAR.map(b => b[0]), ...more, COG].sort(), [...IDS].sort(), 'every page once: on the bar, in More or the cog');
@@ -29,7 +30,7 @@ test('the bar is Controller, Lanes, Runs, Inbox + More: links with aria-current,
   assert.deepEqual(MORE.map(g => g[0]), ['Health', 'History', 'Plan']);
   const html = renderBar('runs', { project: 'p', needs: 4 });
   assert.match(html, /^<nav class="pagebar" id="tabs" aria-label="Pages">/); assert.ok(!/role="tab/.test(html), 'link nav, not a tablist');
-  assert.equal((html.match(/<a /g) || []).length, 4); assert.equal((html.match(/data-act="more"/g) || []).length, 1, '4 links + More');
+  assert.equal((html.match(/<a /g) || []).length, BAR.length); assert.equal((html.match(/data-act="more"/g) || []).length, 1, 'the bar links + More');
   assert.match(html, /<a href="\?project=p&amp;tab=runs" id="tab-runs" data-tab="runs" aria-current="page">/);
   assert.match(html, /id="tab-inbox"[^>]*>[^]*?Inbox<\/span><span class="count" aria-label="4 need you">4<\/span><\/a>/);
   assert.match(renderBar('lanes', { project: 'p', needs: 0 }), /Inbox<\/span><\/a>/, 'no badge at 0');
@@ -203,14 +204,14 @@ test('the browser: the bar paints before /api/strip answers; both looks; the bad
       try {
         const release = hold(f, /^\/api\/strip\b/);
         await pg.send('Page.navigate', { url: `${f.url}/?project=kestrel&tab=lanes` });
-        assert.equal(await pg.until(BAR_IDS, 30000), 'tab-controller,tab-lanes,tab-runs,tab-inbox,tab-more', 'the bar while the strip is held');
+        assert.equal(await pg.until(BAR_IDS, 30000), 'tab-lanes,tab-runs,tab-inbox,tab-more', 'the bar while the strip is held');
         assert.ok(await pg.until(`document.querySelector('#status-strip')?.textContent.includes('…')`), 'the strip waits with "…"');
         release();
         for (const look of ['norn', 'classic']) for (const t of [...IDS, ...RETIRED]) {
           await pg.go(`${f.url}/?project=kestrel&tab=${t}&look=${look}`, 90000);
           const open = RETIRED.includes(t) ? 'lanes' : t;
           assert.equal(await pg.ev('document.body.dataset.tab'), open, `${t} -> ${open}`);
-          assert.equal(await pg.ev(BAR_IDS), 'tab-controller,tab-lanes,tab-runs,tab-inbox,tab-more', `${look} ${t}: 5 items`);
+          assert.equal(await pg.ev(BAR_IDS), 'tab-lanes,tab-runs,tab-inbox,tab-more', `${look} ${t}: 4 items`);
           assert.ok(await pg.until(`document.querySelector('#tab-inbox .count')?.textContent === '${need}'`), `${look} ${t} ${size[0]}: the badge`);
           // the bar is drawn, not squashed by another .bar rule (the 6 px meter): full height, the badge inside it
           assert.ok(await pg.ev(`(() => { const n = document.querySelector('#tabs').getBoundingClientRect(), b = document.querySelector('#tab-inbox .count').getBoundingClientRect(); return n.height >= 36 && b.height > 0 && b.top >= n.top - 1 && b.bottom <= n.bottom + 1; })()`), `${look} ${t} ${size[0]}: the bar shows its items`);
@@ -316,9 +317,10 @@ test('the browser: the phone-access icon and the cog share the first header row 
   } finally { await f.done(); }
 });
 
-// ui-pass S2 round 4: the box has its own breakpoint - the bar from 900 px up (208 px), the More sheet below (the desktop dropdown from
-// 701 to 899 px, the phone sheet at 390), so it never cuts a tab label; checked in both looks
-test('the browser: the go-to box - from 900 px up at the end of the bar (208 px), below 900 px in the More sheet; no tab label cut, no sideways scroll; both looks', { skip: skipWhy, timeout: 400000 }, async () => {
+// ui-pass S2 round 4: the box has its own breakpoint - the bar from 900 px of page up (208 px), the More sheet below (the desktop dropdown
+// from 701 to 899 px, the phone sheet at 390), so it never cuts a tab label; checked in both looks. X2c: from 1,100 px a desktop's first
+// open docks the controller window and the page is 460 px narrower, so 1,100 and 1,440 are 640 and 980 px of page (base.css)
+test('the browser: the go-to box - from 900 px of page up at the end of the bar (208 px), below 900 px of page in the More sheet (the docked window takes its column); no tab label cut, no sideways scroll; both looks', { skip: skipWhy, timeout: 400000 }, async () => {
   const f = await fixture();
   try {
     for (const w of [1440, 1100, 900, 899, 820, 701, 390]) {
@@ -332,7 +334,8 @@ test('the browser: the go-to box - from 900 px up at the end of the bar (208 px)
           const cut = JSON.parse(await pg.ev(`JSON.stringify([...document.querySelectorAll('.pagebar .bl')].filter(b => b.offsetParent && b.scrollWidth > b.clientWidth).map(b => b.textContent + ' ' + b.scrollWidth + '/' + b.clientWidth))`));
           assert.deepEqual(cut, [], `${look} ${w}: no tab label is cut`);
           const box = JSON.parse(await pg.ev(`(() => { const i = document.querySelector('#goto'), r = i.getBoundingClientRect(), t = document.querySelector('#tabs').getBoundingClientRect(); return JSON.stringify({ shown: !!i.offsetParent && r.width > 0, left: r.left, right: r.right, form: i.form.getBoundingClientRect().width, end: t.right - parseFloat(getComputedStyle(document.querySelector('#tabs')).paddingRight) }); })()`));
-          if (w >= 900) {
+          const page = w - (await pg.ev(`document.documentElement.classList.contains('cw-docked')`) ? DOCK_W : 0);
+          if (page >= 900) {
             assert.ok(box.shown, `${look} ${w}: the box shows in the bar`);
             assert.equal(Math.round(box.form), 208, `${look} ${w}: its form is 208 px`);
             assert.ok(box.right <= w && box.left >= 0, `${look} ${w}: #goto lies wholly inside the page (right ${box.right})`);

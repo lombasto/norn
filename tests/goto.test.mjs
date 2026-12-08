@@ -53,8 +53,11 @@ test('the bar box shows from 900 px up, the sheet box below 900 px (dropdown and
   assert.match(narrow, /\.sheet \.goto\{display:block;margin:0;padding:6px 14px 8px\}/, 'the sheet has it, padded like the sheet links (14 px), dropdown and phone sheet alike');
   assert.match(narrow, /\.sheet \.goto-miss\{position:static;[^}]*white-space:normal;overflow-wrap:anywhere\}/, 'the miss line stays inside the sheet');
   assert.ok(css.indexOf('@media (max-width:899px){') > css.indexOf('.sheet .goto{display:none}'), 'the narrow rule comes after the wide one');
-  assert.equal(css.split('.pagebar .goto{display:none}').length, 2, 'one rule hides the bar box (no second copy in the phone block)');
-  assert.equal(css.split('.sheet .goto{display:block').length, 2, 'one rule shows the sheet box');
+  // X2c: docked, the controller window takes 460 px of the viewport, so the same move holds below 900 px of page (a 1,360 px viewport)
+  const docked = css.match(/@media \(max-width:1359px\)\{([^\n]*)\}\n/)?.[1] ?? '';
+  assert.equal(docked, narrow.split('.pagebar ').join('.cw-docked .pagebar ').split('.sheet ').join('.cw-docked .sheet '), 'docked: the narrow rules under .cw-docked');
+  assert.equal(css.match(/(?<!\.cw-docked )\.pagebar \.goto\{display:none\}/g)?.length, 1, 'one rule hides the bar box undocked (no second copy in the phone block)');
+  assert.equal(css.match(/(?<!\.cw-docked )\.sheet \.goto\{display:block/g)?.length, 1, 'one rule shows the sheet box undocked');
   assert.match(css, /\.goto input\[type=search\]\{[^}]*min-width:0/, 'the input shrinks: no sideways scroll at 390 px');
 });
 
