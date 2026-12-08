@@ -95,7 +95,7 @@ test('W1 a reload restores mode and place', () => {
   btn(b.cw, 'docked').fire('click'); btn(b.cw, 'minimized').fire('click');
   const c = mk({ store }); c.cw.page('lanes');
   assert.equal(c.cw.el.dataset.mode, 'minimized'); c.cw.bar.fire('click'); assert.equal(c.cw.el.dataset.mode, 'docked', 'and the mode it opens to');
-  assert.deepEqual(JSON.parse(store.m.get(KEY)), { mode: 'docked', open: 'docked', x: 120, y: 80, w: 500, h: 600, panel: false }, 'and whether the inbox panel is open (I1)');
+  assert.deepEqual(JSON.parse(store.m.get(KEY)), { mode: 'docked', open: 'docked', x: 120, y: 80, w: 500, h: 600, panel: false, filter: 'all' }, 'and whether the inbox panel is open (I1), and its filter (X2a)');
   // the place is kept on the screen: a smaller window brings it back in
   const d = mk({ store, w: 1200, h: 500 }); btn(d.cw, 'floating').fire('click'); d.cw.page('lanes');
   assert.equal(d.cw.el.style.height, '484px'); assert.equal(d.cw.el.style.top, '16px');
