@@ -13,16 +13,20 @@ export const dwarfOpen = ({ S, tabUrl, render }, id) => { S.tab = 'dwarves'; S.d
 const where = S => (S.project === 'all' ? S.last?.project : S.project);
 // the result line of an act that answered { dec, what }: its words, and Undo unless it was an undo itself
 const answered = (by, r, undo) => { if (by) { by.what = r.what; by.undo = undo ? null : { act: 'dwarf-undo', word: 'Undo', dec: r.dec }; } };
+// the boxes an act's body reads, by its do (a lesson's Edit: the boxes of that lesson's number)
+const BOXES = {
+  pin: $ => ({ lane: $('#dwarf-pin-lane')?.value }),
+  pick: $ => ({ pick: $('#dwarf-pick-layer')?.value }),
+  config: $ => ({ roles: [...document.querySelectorAll('.dwarf-config-role:checked')].map(i => i.value), model: $('#dwarf-config-model')?.value ?? '',
+    effort: $('#dwarf-config-effort')?.value ?? '', prompt: $('#dwarf-config-prompt')?.value ?? '' }),
+  edit: ($, n) => ({ text: $(`#dwarf-edit-text-${n}`)?.value, where: $(`#dwarf-edit-where-${n}`)?.value, fault: $(`#dwarf-edit-fault-${n}`)?.value ?? '' }),
+};
 export const acts = {
   'dwarf-close': (b, c) => dwarfOpen(c, null),
   'dwarf-act': (b, c) => {
     const { S, $ } = c, d = b.dataset, by = S.by, body = { project: where(S), id: d.dwarf, do: d.do };
-    if (d.do === 'pin') body.lane = $('#dwarf-pin-lane')?.value;
-    if (d.do === 'pick') body.pick = $('#dwarf-pick-layer')?.value;
     if (d.n) { body.n = Number(d.n); body.why = $('#dwarf-lesson-why')?.value.trim() || undefined; }
-    if (d.do === 'config') Object.assign(body, { roles: [...document.querySelectorAll('.dwarf-config-role:checked')].map(i => i.value), model: $('#dwarf-config-model')?.value ?? '',
-      effort: $('#dwarf-config-effort')?.value ?? '', prompt: $('#dwarf-config-prompt')?.value ?? '' });
-    if (d.do === 'edit') Object.assign(body, { text: $(`#dwarf-edit-text-${d.n}`)?.value, where: $(`#dwarf-edit-where-${d.n}`)?.value, fault: $(`#dwarf-edit-fault-${d.n}`)?.value ?? '' });
+    Object.assign(body, BOXES[d.do]?.($, d.n));
     if (d.do === 'reject' && !body.why) { c.err('Reject needs a why: write it in the why box above the lessons.'); return; }
     if (d.do === 'promote') { body.doc = $('#dwarf-lesson-doc')?.value.trim(); if (!body.doc) { c.err('To the docs needs the doc: write its path in the doc box above the lessons.'); return; } }
     if (d.do === 'reset' && !confirmAct({ does: `Reset ${d.name}'s memory: every lesson is archived as one snapshot and pending ones are rejected; its next run starts with none.`, undo: 'Undo on the result line, or Restore on the Memory view' })) return;
