@@ -22,7 +22,8 @@ import { running } from '../../lib/procs.mjs';
 import { overlapOn } from '../../lib/overlap.mjs';
 import { quietFlag } from '../../lib/tick.mjs';
 import { POLICY_DEFAULTS, slopOn } from '../../lib/policy.mjs';
-import { CLASS_LABELS } from '../../lib/workclass.mjs';
+import { CLASS_LABELS, workClass } from '../../lib/workclass.mjs';
+import { predictTurns, splitLine } from '../../lib/sizing.mjs';
 import { isLandingStage } from '../../lib/usageguard.mjs';
 import { delegateWait } from '../../lib/delegate.mjs';
 import { mergeConfig } from '../../lib/mergecfg.mjs';
@@ -161,6 +162,10 @@ function modelWords(flags, o, prev, project) {
   return null;
 }
 
+// usage-context S5: the brief's predicted turns from its peers (sizing.mjs), one split? line over policy.sizing.split_turns - a line, never a
+// refusal, never a changed exit code; the class is the one the run record stamps (workclass.mjs). A launch with no --stage has no stage to split: no fold
+const splitOf = (state, o, project) => o.stage && splitLine(predictTurns(state, { lane: o.lane, stage: o.stage, agent: o.agent ?? null, cls: workClass(o, o.workPolicy).class }), project?.policy);
+
 export function runCmd(argv, env, out, err) {
   const [cmd, ...rest] = argv;
   try {
@@ -229,6 +234,7 @@ export function runCmd(argv, env, out, err) {
       out(`QUEUED ${r.run} lane ${o.lane} ${ex} ${o.model} ${o.effort} position ${r.position} (${r.why})`);
       const ml = modelWords(flags, o, prev, project); if (ml) out(ml);   // RM-b-87 S10: a check-in / controller sees where the model came from
       const rp = readPrice(o.brief, o.worktree, handoffOf(project?.policy, o)); if (rp) out(rp.line);   // code-tokens S5: the reading list's price, never a gate
+      const sp = splitOf(state, o, project); if (sp) out(sp);
       for (const l of r.collide || []) out(l);   // lane-collide S1b: the hold's evidence and SloppaChoppa's pick (SPEC 5.2)
       for (const c of holds) out(`WAITS ${r.run} for the plan review ${c.id} (after run:${c.id}:reviewed: a clean review releases it, findings wait for the check-in's review)`);
       if (o.after?.length) fillOutside(state, 'run', out);   // S4: met now = starts now
@@ -236,6 +242,7 @@ export function runCmd(argv, env, out, err) {
     }
     out(`STARTED ${r.run} lane ${o.lane} ${ex}${o.model === ex ? '' : ' ' + o.model} ${o.effort} supervisor pid ${r.pid} log ${r.log}`);
     const rp = readPrice(o.brief, o.worktree, handoffOf(project?.policy, o)); if (rp) out(rp.line);
+    const sp = splitOf(state, o, project); if (sp) out(sp);
     for (const w of r.warnings || []) out(`WARNING ${r.run}: ${w}`);   // NORN-WATCH S5 durable lane output
     for (const l of r.collide || []) out(l);   // lane-collide S1b: one collide: line per warn hit (SPEC 5.3)
     if (flags.wait) {   // META-OOTB F-1: block until the run ends and say how (the first-task walk-through; exit 1 unless DONE)

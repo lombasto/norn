@@ -9,8 +9,11 @@
 // usage-context S3 (RM-a-102): hand-off churn - what a hand-off costs beyond the work: the continuation's context before its first work edit
 // (startup_cr, re-reading what its predecessor already had) + the predecessor's context at or past the no-new-step mark it ran under (tail_cr:
 // requests that may start no new step). churnOf is pure; runChurn sizes both sessions from their transcripts. Readers: norn size, norn usage.
+// usage-context S5 (RM-a-102): stage size at queue time - predictTurns reads a brief's peers' turns (S3's end.ctx.requests: the lane's stages of its
+// kind, a hand-off chain summed, else the agent + class's runs) as median + p75; splitLine is one line over policy.sizing.split_turns. A line, never a
+// refusal. Readers: norn run (the launch line), digest.mjs (the split? row).
 import path from 'node:path';
-import { loadState } from './records.mjs';
+import { loadState, fold, readEvents, recordsFile } from './records.mjs';
 import { transcriptTrace, runTranscript } from './standing.mjs';
 import { POLICY_DEFAULTS, withDefaults, merged } from './policy.mjs';
 import { readJsonS } from './fsnap.mjs';
@@ -126,6 +129,42 @@ export function startupLine(need, policy, role) {
 
 /** the sizing thresholds of a project policy (defaults filled in) */
 export const sizingThresholds = policy => ({ ...POLICY_DEFAULTS.sizing, ...withDefaults(merged({}, policy || {})).policy.sizing });
+
+// S5: a stage's kind is its name without its number and suffix (S1, S3a, S7crit -> s; MERGE; resolve): a new stage has no run of its own,
+// its lane's earlier stages of the kind are its peers
+const stageKind = s => { const t = String(s ?? '').toLowerCase(); return t.replace(/\d.*$/, '') || t; };
+const endedAt = r => r.history?.find(h => h.ev === 'end')?.ts ?? null;
+// one peer per hand-off chain (a stage's sessions are one piece of work): its root run and its sessions' turns summed
+function chainTurns(runs) {
+  const by = new Map(runs.map(r => [r.id, r])), root = r => { let y = r; for (const seen = new Set(); y.data.resume_of && by.has(y.data.resume_of) && !seen.has(y.id);) { seen.add(y.id); y = by.get(y.data.resume_of); } return y.id; };
+  const g = new Map();
+  for (const r of runs) { const k = root(r); g.set(k, (g.get(k) ?? 0) + r.end.ctx.requests); }
+  return [...g].map(([run, turns]) => ({ run, turns }));
+}
+/**
+ * The predicted turns of a brief at queue time -> { median, p75, peers: [{ run, turns }], basis 'stage' | 'agent', kind } | null (no peer).
+ * Peers: the lane's ended runs of the stage's kind, a hand-off chain summed (basis 'stage'); else the last 20 ended runs of the same agent and
+ * class in any lane (basis 'agent'; neither given = none). Turns = S3's per-session requests on the end record (end.ctx): no transcript is read on
+ * the launch path. o: { before (ISO: only the runs ended before it - a replay at queue time), items (loadState's, when the caller has it; else the
+ * run log alone is folded, as runs.mjs runsOf: no question or dwarf fold on a launch) }
+ */
+export function predictTurns(state, { lane, stage, agent = null, cls = null } = {}, o = {}) {
+  const ended = Object.values(o.items || fold(readEvents(recordsFile(state, 'run'))).items).filter(r => r.kind === 'run' && Number.isFinite(r.end?.ctx?.requests) && (!o.before || String(endedAt(r) ?? '') < o.before))
+    .sort((a, b) => String(a.created).localeCompare(String(b.created)));
+  const kind = stageKind(stage), own = ended.filter(r => r.data.lane === lane && stageKind(r.data.stage) === kind);
+  const [runs, basis] = own.length ? [own, 'stage'] : agent || cls ? [ended.filter(r => (r.data.agent ?? null) === agent && (r.data.class ?? null) === cls).slice(-20), 'agent'] : [[], null];
+  if (!runs.length) return null;
+  const peers = chainTurns(runs), t = peers.map(p => p.turns);
+  return { median: median(t), p75: p75(t), peers, basis, kind, lane, agent, cls };
+}
+/** the one split? line of a prediction under `policy` (null: no prediction, or its p75 at or under policy.sizing.split_turns). Never a refusal */
+export function splitLine(pred, policy) {
+  const max = sizingThresholds(policy).split_turns;
+  if (!pred || !(pred.p75 > max)) return null;
+  const top = [...pred.peers].sort((a, b) => b.turns - a.turns), named = top.slice(0, 6).map(p => `${p.run} ${p.turns}`).join(', ');
+  const whose = pred.basis === 'stage' ? `lane ${pred.lane} ${pred.kind.toUpperCase() || '(no stage)'} stages` : `the agent ${pred.agent ?? '(default)'}'s ${pred.cls ?? 'unclassed'} runs`;
+  return `split? predicted ~${Math.round(pred.median)} turns (p75 ${Math.round(pred.p75)}) over policy.sizing.split_turns ${max}, from ${pred.peers.length} peer${pred.peers.length === 1 ? '' : 's'} (${whose}): ${named}${top.length > 6 ? ` +${top.length - 6} more` : ''} - consider splitting the brief`;
+}
 
 /**
  * The verdict on the ended sessions of one lane stage (WORK-SIZING.md 4.1; `too-big` is S5's) -> { code, words, numbers }.
