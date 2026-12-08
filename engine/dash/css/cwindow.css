@@ -49,7 +49,7 @@ body{margin-right:var(--cw-dock,0px)}
 .cw-inlist{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;padding:10px 12px}
 .cw-inlist .q{min-width:0;overflow-wrap:anywhere}
 .cw-inlist .opts{grid-template-columns:repeat(2,minmax(0,1fr))}
-.cw-inlist .opt{min-width:0}
+.cw-inlist .ohead{flex-wrap:wrap}
 .cw-inlist .qanswer{flex-wrap:wrap}.cw-inlist .qanswer textarea{min-width:0;flex:1 1 100%}
 .cw-none{padding:6px 0}
 .cw-paneled{display:grid;grid-template-columns:minmax(0,508px) minmax(280px,1fr);grid-template-rows:auto minmax(0,1fr) auto}
