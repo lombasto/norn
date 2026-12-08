@@ -297,6 +297,7 @@ test('status: CI main line from gh run list, cached 10 min, a gh failure reads u
 // META-USAGE-WEEK: the weekly estimate rolls at the weekly reset; the rate window is always the trailing 2 h (fixed clock)
 import { parseReset, nextReset } from '../engine/lib/cost.mjs';
 import { usageRefusal } from '../engine/lib/usageguard.mjs';
+import { usageWeek } from '../engine/lib/usageweek.mjs';
 function weekFixture(recs) {   // recs: [[ms, cacheR, model?, output?]] -> one transcript under a temp projects dir (mtime = the last record)
   const t = tmp('meta-week-'), f = path.join(t, 'p', 'C--w', 'w.jsonl');
   fs.mkdirSync(path.dirname(f), { recursive: true });
@@ -422,6 +423,25 @@ test('usage week (S3b): resets_at_utc of a fresh live reading is the week start 
   assert.match(grab(s.text, /^- estimated weekly now .*$/m)[0], new RegExp(`; reset ${Lmin} \\(Claude Code's\\)$`));
   assert.equal(s.reading.next, iso(L), 'the account reading (the holds\' "clears at the weekly reset") carries the real reset');
   assert.match(grab(buildStatus(o(null)).text, /^- estimated weekly now .*$/m)[0], new RegExp(`; reset ${iso(R + 14 * 24 * H).slice(0, 16)}Z$`));
+});
+
+// usage-context S7d (RM-a-102): ## Usage carries ONE model line - the week's top 3 keys (model version, window, effort) by list $, from
+// the same cell sum as norn usage --by model (usageweek cellSum), the rest left to that command; never the table (PLAN-effort 3.1 D)
+test('STATUS has one model line, under 200 chars, naming the week\'s top 3 keys by $', () => {
+  const now = R + 7 * 24 * H + 3 * 24 * H, fx = weekFixture([[now - 30 * 60000, 1]]), at = t => ({ now: () => new Date(t), run: null });
+  const run = (model, effort, cr) => { const id = record(fx.state, { kind: 'run', ev: 'start', by: 'launcher', data: { executor: 'claude', kind: 'worker', lane: 'l', stage: 'S1', model, effort } }, at(now - 5 * H)).id;
+    record(fx.state, { kind: 'run', ev: 'end', id, by: 'launcher', data: { exit: 0, outcome: 'done', model, usage: { cache_read_input_tokens: cr, cache_creation_input_tokens: 0, input_tokens: 0, output_tokens: 1000 } } }, at(now - 4 * H)); };
+  run('claude-opus-5-5', 'high', 40e6); run('claude-opus-5-5', 'high', 10e6); run('claude-fable-5-2', 'xhigh', 20e6); run('claude-opus-5-5', 'medium', 8e6); run('claude-sonnet-5-5', 'low', 1e6);
+  run('claude-opus-5-5', 'xhigh', 30e6);
+  const B = wkBudget(R + 7 * 24 * H + H), s = wkStatus(fx, B, now), lines = s.text.split('\r\n').filter(l => /^- top keys /.test(l));
+  assert.equal(lines.length, 1, 'one model line');
+  assert.ok(lines[0].length < 200, `${lines[0].length} chars`);
+  const u = usageWeek([{ project: 'demo', items: Object.values(loadState(fx.state).items), dlvs: [] }], { now, week: true, resetAt: B.reset, usdPerPct: B.usd_per_pct, projectsDir: fx.projectsDir });
+  const top = [...u.models].sort((a, b) => b.usd - a.usd).slice(0, 3).map(m => `${m.key.label} ${m.key.effort} $${m.usd.toFixed(2)}`);
+  assert.equal(top.length, 3); assert.ok(!top.some(x => x.startsWith('Sonnet')));
+  assert.equal(lines[0], `- top keys this week: ${top.join(', ')} (norn usage --week --by model for the rest)`, 'the same cells as norn usage --by model');
+  const sec = s.text.slice(s.text.indexOf('## Usage'));
+  assert.ok(sec.includes(lines[0]), 'in ## Usage');
 });
 
 // no-shim S3a (RM-38): the federation went (d-fed), so nothing writes <state>/fed-cache.json or <state>/node.json: their readers went

@@ -14,6 +14,7 @@ import { liveOf } from '../../lib/liveusage.mjs';
 import { classCost } from '../../lib/classcost.mjs';
 import { advise, decidedKeys, writeAdviceCache, loadAdviceDataAsync } from '../../lib/advice.mjs';
 import { usagePool } from '../../lib/usageweek.mjs';
+import { modelInfo, BUILT_IN } from '../../lib/models.mjs';
 import { replayReportFile } from '../../lib/eval/report.mjs';
 
 export default cx => {
@@ -111,8 +112,9 @@ export default cx => {
   const pool = usagePool(), kept = new Map(), asked = new Set(), DEF_DAYS = 7;   // project|days -> { fold, sig, dl, at, v, run (the ask in flight) }
   const err = e => ({ error: String(e.message).slice(0, 200) }), pick = (x, ks) => Object.fromEntries(ks.filter(k => k in x).map(k => [k, x[k]]));
   // only what pages/spend.mjs shows (each field checked against it, state/norn/notes/usage-speed/NOTES.md lists the kept ones): the cost
-  // rows summed over stage (the page groups them by lane, agent CLI and day), the week's lane / stage rows, its top 5 and its counts
-  // line; the cross table, the key rows, the model and $ per row were 60 % of the answer and shown nowhere
+  // rows summed over stage (the page groups them by lane, agent CLI and day), the week's lane / stage rows, its top 5, its counts line
+  // and its key rows (usage-context S7d: the Agent CLI view lists them under the CLI whose plan runs the model, the catalogue's harness;
+  // BUILT_IN, the catalogue usageWeek keys them by); the cross table and the model and $ per lane row were 60 % of the answer, shown nowhere
   const ROW = ['runs', 'running', 'tokens', 'cache_read', 'cache_create', 'input', 'output', 'pct'];
   function costRows(rows) { const m = new Map();
     for (const r of rows) { const k = [r.day, r.lane, r.executor, r.family].join('|'), g = m.get(k);
@@ -121,7 +123,9 @@ export default cx => {
   const weekOf = w => (w.error ? w : { window: w.window, totals: pick(w.totals, ['runs', 'pct', 'merged']), counts: { text: w.counts.text },
     rows: w.rows.map(r => ({ ...pick(r, ['lane', 'stage', 'runs', 'running', 'pct', 'merged']), tokens: pick(r.tokens, ['input', 'cache_create', 'cache_read', 'output']),
       outcomes: pick(r.outcomes, ['done', 'stopped', 'handoff']), per_merged: r.per_merged && pick(r.per_merged, ['cache_read', 'output', 'pct']) })),
-    top: w.top.map(t => pick(t, ['id', 'lane', 'stage', 'state', 'outcome', 'pct', 'cache_read', 'why'])) });
+    top: w.top.map(t => pick(t, ['id', 'lane', 'stage', 'state', 'outcome', 'pct', 'cache_read', 'why'])),
+    models: w.models.map(m => ({ key: pick(m.key, ['label', 'window', 'effort']), cli: m.key.model ? modelInfo(BUILT_IN, m.key.model).harness : null,
+      ...pick(m, ['runs', 'turns', 'ctx_mean', 'usd', 'pct', 'per_done']), outcomes: pick(m.outcomes, ['done', 'stopped', 'handoff']) })) });
   const ENDED = ['done', 'stages', 'stop_rate', 'merged_rate', 'cost_per_done', 'label', 'src'];
   const classesOf = c => (c.error ? c : { open: c.open, inferred_runs: c.inferred_runs, fable: pick(c.fable, ['count', 'runs']),
     byClass: c.byClass.map(r => pick(r, [...ENDED, 'class', 'runs_per_done'])), byClassModel: c.byClassModel.map(r => pick(r, [...ENDED, 'model'])),

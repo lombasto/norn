@@ -22,6 +22,7 @@ import { limitLines } from './limitgate.mjs';
 import { isApi, billingLine } from './billing.mjs';
 import { readPause, PAUSE_MODES, pauseFiles } from './pausemode.mjs';
 import { speedReadingLine } from './speed.mjs';
+import { usageWeek } from './usageweek.mjs';
 
 const pad = n => String(n).padStart(2, '0');
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -239,7 +240,16 @@ function recordLines(st, items, dirs, state, now) {
   return ['## Records', ...(recs.length ? recs : ['- (nothing open)'])];
 }
 
-function usageSection(o, B, now) {
+// usage-context S7d (PLAN-effort 3.1 A, D rejected): the week's top 3 keys (model version, window, effort) by list $ - this project's runs,
+// the cells norn usage --week --by model prints (usageweek cellSum: one accounting path, never a second sum). money: no run's turns or
+// transcript effort, the $ only - the full sum read every transcript of the week, 10-28 s on the live norn state; this 0.3-0.7 s
+// (state/norn/notes/usage-context/NOTES-S7d.md). One line, not the table: every check-in reads STATUS
+function topKeysLine(o, B, now, items) {
+  const u = usageWeek([{ project: o.project, items, dlvs: [] }], { now: now.getTime(), week: true, resetAt: B.reset, usdPerPct: B.usd_per_pct ?? null, projectsDir: o.projectsDir, money: true });
+  const top = u.models.filter(m => m.usd > 0).sort((a, b) => b.usd - a.usd).slice(0, 3).map(m => `${m.key.label ?? '-'}${m.key.effort ? ' ' + m.key.effort : ''} ${usd(m.usd)}`);
+  return `- top keys ${u.window === 'week' ? 'this week' : 'last 7 days'}: ${top.join(', ') || 'none priced'} (norn usage ${u.window === 'week' ? '--week ' : ''}--by model for the rest)`;
+}
+function usageSection(o, B, now, items) {
   const L = ['## Usage'];
   const per = Number(B.usd_per_pct), measured = per > 0 && Number.isFinite(per);
   const est = weeklyEstimate(o, now, { transcripts: measured }), { all } = est, cal = est.calib;
@@ -258,7 +268,7 @@ function usageSection(o, B, now) {
   }
   const mr = api ? null : modelReadings(o, now);   // kept: the account reading below carries the same model readings
   if (mr) L.push(...modelLines(mr, B));   // model-limits S2a: after the weekly line, so its parsers never meet them
-  L.push(`- dashboard chat spend included: ${usd(all.chat)}`, `RATE_OK=${over ? 0 : 1}`);
+  L.push(topKeysLine(o, B, now, items), `- dashboard chat spend included: ${usd(all.chat)}`, `RATE_OK=${over ? 0 : 1}`);
   // usage-onereading S1: the same numbers as the account's one reading (usageReading), stamped with the budget they were counted under
   const reading = { v: 1, at: now.toISOString(), stamp: readingStamp(B), weekly, rate, cap: Number.isFinite(cap) ? cap : null, rateOK: !over,
     models: (mr?.models ?? []).map(x => ({ family: x.family, label: x.label, state: x.state, reading: x.reading ?? x.asCalibrated, rated: x.reading !== null, ...(x.state === 'stale' ? { stale: true } : {}), calib_pct: x.pct, calib_at: x.at })),
@@ -281,7 +291,7 @@ export function buildStatus(o) {
   L.push(...recordLines(st, items, dirs, o.state, now), '');
   L.push('## Lanes (is it running; if not, why, and who moves it next)', ...laneLines(o, pz), '');
   if (o.digest) L.push(...(o.digest.error ? ['## Digest', `- could not be built: ${o.digest.error}`] : renderDigest(o.digest).trimEnd().split('\n')), '');
-  const us = usageSection(o, B, now);
+  const us = usageSection(o, B, now, items);
   L.push(...us.lines);
   return { text: L.join('\r\n') + '\r\n', rate: us.rate, rateOk: us.rateOk, weekly: us.weekly, alive: rc.alive, codex: rc.codex, reading: us.reading };
 }

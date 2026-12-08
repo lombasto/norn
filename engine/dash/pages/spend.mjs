@@ -237,12 +237,27 @@ export function forecastCard(f, now = Date.now(), models = []) {
     <p><b>${esc(f.lineAt ? `${f.linePre}${fmtTime(f.lineAt, now)}${f.linePost}` : f.line)}</b>${f.costLine ? `<br><span class="small">${esc(f.costLine)}</span>` : ''}</p></div>`;
   return `<div class="tablecard" id="spend-forecast"><h3>Forecast</h3>${fc}</div>`;
 }
+// usage-context S7d (PLAN-effort 3.1 A): the week's key rows (usageweek cellSum by runKey: model version x window x effort) under the
+// executor table, grouped by the CLI whose plan runs the model - one table, the S7c columns that fit (no token split: the CLI table has it;
+// norn usage --week --by model has every column)
+const KEY_CLIS = ['claude', 'codex', 'agy'];
+function keysTable(w) {
+  if (!w || w.error || !w.models) return '';
+  const cli = m => (KEY_CLIS.includes(m.cli) ? m.cli : 'other'), groups = [...KEY_CLIS, 'other'].map(c => [c, w.models.filter(m => cli(m) === c)]).filter(([, ms]) => ms.length);
+  const row = m => `<tr><td><b>${esc(m.key.label ?? '-')}</b></td><td>${m.key.window === '1m' ? '1M' : esc(m.key.window)}</td><td>${esc(m.key.effort ?? '-')}</td><td class="mono">${m.runs}</td>
+    <td class="mono">${fin(m.turns) && m.turns ? int(m.turns) : dash}</td><td class="mono">${fin(m.ctx_mean) ? mTok(m.ctx_mean) : dash}</td><td class="mono">${m.usd ? $usd(m.usd) : dash}</td>
+    <td class="mono">${pcA(m.pct)}</td><td class="mono">${fin(m.per_done) ? $usd(m.per_done) : dash}</td><td class="small">${m.outcomes.done} done · ${m.outcomes.stopped} stopped · ${m.outcomes.handoff} handoff</td></tr>`;
+  const body = groups.map(([c, ms]) => `<tr class="spend-keycli"><td colspan="10">${chip(exClass(c), c)}</td></tr>${ms.map(row).join('')}`).join('')
+    || '<tr><td colspan="10" class="mute">No runs in the window.</td></tr>';
+  return `<div class="tablecard" id="spend-keys"><h3>By model version <span class="mute small">each agent CLI's model, context window and effort, ${w.window === 'week' ? 'since the weekly reset' : 'last 7 days'} · every column: norn usage --week --by model</span></h3>
+   <table><thead><tr><th>model</th><th>window</th><th>effort</th><th>runs</th><th>turns</th><th>context per turn</th><th>$ at list price</th><th>~% of week</th><th>$ per done task</th><th>how the runs ended</th></tr></thead><tbody>${body}</tbody></table></div>`;
+}
 // the drawer's one view per project (maxPct: the lane table's bar scale, the window's biggest lane)
 const maxPct = rows => Math.max(0.01, ...spendGroup(rows, ['lane']).map(g => g.pct ?? 0));
 const VIEW = {
   lane: p => apiSpend(p.spend) + spendTable('spend-lane', 'By lane', `each line of work, ${winWords(p)}`, spendGroup(p.rows || [], ['lane']), ['lane'], maxPct(p.rows || [])),
   stage: p => stageCard(p.week),
-  cli: p => spendTable('spend-executor', 'By agent CLI', 'claude, codex, agy, or fake (the free rehearsal)', spendGroup(p.rows || [], ['executor']), ['executor'], maxPct(p.rows || [])),
+  cli: p => spendTable('spend-executor', 'By agent CLI', 'claude, codex, agy, or fake (the free rehearsal)', spendGroup(p.rows || [], ['executor']), ['executor'], maxPct(p.rows || [])) + keysTable(p.week),
   day: p => spendTable('spend-day', 'By day', 'the day the run started', spendGroup(p.rows || [], ['day']).sort((a, b) => String(b.day).localeCompare(String(a.day))), ['day'], maxPct(p.rows || [])),
   work: p => classCard(p.classes, p.advice),
   checkins: p => checkinsView(p) + replayCard(p.replay),
