@@ -4,7 +4,7 @@
 // to a palette-drawn placeholder otherwise. Sizes are art px; `k` = device px per art px when shown (1 = native, 'ui' =
 // the UI art scale --px). Every final PNG is palette-indexed (palette.hex) with binary alpha (art brief).
 import { glyphPixels } from './pixel.mjs';
-import { MOODS } from './orc.mjs';
+import { MOODS, YELL } from './orc.mjs';
 export const TOKENS = ['running', 'done', 'handoff', 'stopped', 'parked', 'needs', 'idle'];
 export const EMPTIES = ['no-runs', 'nothing-needs-you', 'no-questions', 'all-delivered'];
 // SloppaChoppa's 96 strips -> frame count (orc.mjs STRIPS holds the per-frame times)
@@ -32,6 +32,9 @@ export const ASSETS = {
   ...Object.fromEntries(MOODS.slice(1).flatMap(m => [
     [`orc-32-${m}`, { file: `orc-32-${m}.png`, w: 32, h: 32, k: 1, use: `header: SloppaChoppa ${m} (mood face)` }],
     [`orc-16-${m}`, { file: `orc-16-${m}.png`, w: 16, h: 16, k: 'ui', use: `phone header: SloppaChoppa's axe ${m} (mood face)` }]])),
+  // RM-b-33 S3: the furious band's yell burst - the two slots' strips, one frame per orc.mjs YELL time, at their base's scale
+  'orc-32-yell': { file: 'orc-32-yell.png', w: 32 * YELL.length, h: 32, k: 1, use: `header: SloppaChoppa yelling (furious burst), ${YELL.length} frames` },
+  'orc-16-yell': { file: 'orc-16-yell.png', w: 16 * YELL.length, h: 16, k: 'ui', use: `phone header: SloppaChoppa's axe shaking (furious burst), ${YELL.length} frames` },
   'icon-close-16': { file: 'icon-close-16.png', w: 16, h: 16, k: 'ui', use: 'the close button of every drawer (closeBtn)' },
   ...Object.fromEntries(Object.entries(ORC_STRIPS).map(([s, n]) => [`orc-96-${s}`, { file: `orc-96-${s}.png`, w: 96 * n, h: 96, k: 2, use: `SloppaChoppa ${s} strip, ${n} frames` }])),
 };

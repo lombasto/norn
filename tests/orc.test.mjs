@@ -2,8 +2,8 @@
 // once each, the daily cap, never while the owner types, Mute, one at a time, pop-ups off unless Settings turns them on.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ORC_STRIPS } from '../engine/dash/norn/assets.mjs';
-import { badgeCount, bestAction, orcLine, inWords, badgeLabel, orcBadge, moodBand, MOODS, mayAppear, logAppearance, stillOnly, stageBottom, avoidRects, STRIPS } from '../engine/dash/norn/orc.mjs';
+import { ORC_STRIPS, ASSETS } from '../engine/dash/norn/assets.mjs';
+import { badgeCount, bestAction, orcLine, inWords, badgeLabel, orcBadge, moodBand, MOODS, mayAppear, logAppearance, stillOnly, stageBottom, avoidRects, STRIPS, YELL, BURST_LOOPS, moodBurst, playStrip, framePos } from '../engine/dash/norn/orc.mjs';
 
 const now = Date.parse('2026-11-14T12:00:00Z');
 const rows = [
@@ -113,4 +113,42 @@ test('the face per band: calm orc-32, uneasy, angry, furious; mood_face off = or
   const fs = await import('node:fs'), html = fs.readFileSync(new URL('../engine/dash/index.html', import.meta.url), 'utf8');
   const paint = html.slice(html.indexOf('function paintOrc'), html.indexOf('\n}', html.indexOf('function paintOrc')));
   assert.match(paint, /assetImg\(o\.faces\[0\], 'o32'\)/, 'the 32 slot paints the face'); assert.match(paint, /assetImg\(o\.faces\[1\], 'o16'\)/, 'the 16 slot paints the face');
+});
+// RM-b-33 S3 (owner DIR-b-5): at the furious band he yells - a ~3 s burst of the yell strips when the open count enters the band or rises in
+// it, then the furious face again. A burst, not a loop (DEC-683: render on change); nothing moves without motion or with mood_frenzy off.
+const B = (prev, n, o = {}) => moodBurst({ prev, n, band: moodBand(n, BANDS), on: true, motion: true, ...o });
+test('the burst plays when the count enters the furious band and when it rises in it; a repaint at the same count, a fall, or any lower band plays nothing', () => {
+  assert.equal(B(74, 75), true, 'enters the furious band'); assert.equal(B(10, 90), true, 'jumps into it from calm'); assert.equal(B(80, 81), true, 'rises in it');
+  assert.equal(B(80, 80), false, 'a repaint at the same count'); assert.equal(B(90, 80), false, 'a fall in the band'); assert.equal(B(null, 90), false, 'no last count (a first visit): not a rise');
+  for (const [p, n] of [[10, 30], [30, 60], [50, 74], [0, 24]]) assert.equal(B(p, n), false, `${p} -> ${n}: below the furious band`);
+});
+test('reduced motion, QUIET or a hidden page: no burst, the furious face stays', async () => {
+  const { motionAllowed } = await import('../engine/dash/norn/motion.mjs');
+  for (const m of [{ reduced: true }, { quiet: true }, { hidden: true }]) assert.equal(B(74, 90, { motion: motionAllowed(m) }), false, JSON.stringify(m));
+  assert.deepEqual(orcBadge({ rows, seenAt: 0, total: 90, voice: { ...faceOn, mood_frenzy: true } }).faces, ['orc-32-furious', 'orc-16-furious'], 'the resting face is the furious one');
+  const fs = await import('node:fs'), html = fs.readFileSync(new URL('../engine/dash/index.html', import.meta.url), 'utf8');
+  const paint = html.slice(html.indexOf('function paintOrc'), html.indexOf('\n}', html.indexOf('function paintOrc')));
+  assert.match(paint, /moodBurst\(\{[^}]*motion: motion\(\)/, 'paintOrc asks the root motion class (look.mjs motion())');
+  assert.match(paint, /ls\(orcKey\('n'\)/, 'the last count lives in the meta-orc-* keys, so a reload is not a rise');
+});
+test('mood_frenzy off: no burst at any count', () => {
+  for (const [p, n] of [[74, 75], [80, 81], [10, 250]]) assert.equal(B(p, n, { on: false }), false, `${p} -> ${n}`);
+});
+test('the yell strip times come from one table and the art has that many frames; the stage and the burst share one stepper', () => {
+  assert.ok(YELL.length >= 3 && YELL.length <= 4, '3-4 frames');
+  for (const b of ['orc-32', 'orc-16']) { const a = ASSETS[`${b}-yell`]; assert.deepEqual([a.w, a.h, a.k], [ASSETS[b].w * YELL.length, ASSETS[b].h, ASSETS[b].k], `${b}-yell: one ${ASSETS[b].w} px frame per time`); }
+  const ms = YELL.reduce((a, b) => a + b, 0) * BURST_LOOPS; assert.ok(ms >= 2500 && ms <= 3500, `about 3 s (${ms} ms)`);
+  const q = [], seen = []; let ended = 0;   // a fake clock: playStrip steps every frame at its time, BURST_LOOPS passes, then ends once
+  playStrip(YELL, BURST_LOOPS, i => seen.push(i), () => ended++, { set: (f, t) => q.push([f, t]), clear: () => {} });
+  let t = 0; while (q.length) { const [f, d] = q.shift(); t += d; f(); }
+  assert.deepEqual([seen.length, ended, t], [YELL.length * BURST_LOOPS, 1, ms]);
+  assert.deepEqual([framePos(4, 0), framePos(4, 3), framePos(1, 0)], ['0% 0', '100% 0', '0% 0']);
+  const cleared = []; const stop = playStrip(YELL, 1, () => {}, () => ended++, { set: () => 7, clear: id => cleared.push(id) }); stop();
+  assert.deepEqual([cleared, ended], [[7], 1], 'stop() clears the pending frame and never ends');
+});
+test('a burst stopped from its own frame (motion went away mid-burst) sets no next frame', () => {
+  const q = []; let stop = null, n = 0;
+  stop = playStrip(YELL, BURST_LOOPS, i => { n++; if (i === 2) stop(); }, () => assert.fail('a stopped burst never ends'), { set: f => { q.push(f); return q.length; }, clear: () => {} });
+  while (q.length) q.shift()();
+  assert.equal(n, 3, 'frames 0, 1, 2, then nothing');
 });

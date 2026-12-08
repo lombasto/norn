@@ -2,11 +2,14 @@
 // the header badge (NEW warn-level findings since the Slop page was last opened; with Settings mood colour on, the open count in its mood
 // band; mood face on, his face per band), his line (a template, the number in plain words), the one best action, and the pop-up gate
 // (Settings mode off / on / quiet, the daily cap, once per finding, never while the owner types, one appearance at a time). The browser part (createStage) plays the ORC-1 round-6 strips frame by frame at their real
-// times; still frames when the mode is quiet or nothing may move (motion.mjs: QUIET, reduced motion, a hidden page).
+// times; still frames when the mode is quiet or nothing may move (motion.mjs: QUIET, reduced motion, a hidden page). RM-b-33 S3: at the
+// furious band the header face yells in a short burst (moodBurst), stepped by the same playStrip as the stage.
 export const STRIPS = {   // ORC-1 R8 (norn-art-orc out-r8/anim/timings.json): frames left to right, ms per frame
   appear: [80, 90, 90, 100, 110, 300], idle: [700, 180, 260, 180, 100, 380], speak: [120, 110, 150, 110, 100, 150], 'fidget-axe': [300, 140, 240, 170, 150, 350],
   'fidget-look': [300, 120, 600, 180, 120, 600, 300], chop: [180, 170, 240, 60, 110, 160, 180, 350], warn: [150, 130, 350, 180, 170, 300], exit: [220, 150, 100, 100, 100, 500],
 };
+// RM-b-33 S3: the header's yell strips (orc-32-yell / orc-16-yell, one frame per time), played BURST_LOOPS times (~3 s) per burst
+export const YELL = [140, 90, 160, 90], BURST_LOOPS = 6;
 export const POPUP_MODES = ['off', 'on', 'quiet'];
 const WORDS = ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve', 'thirteen', 'fourteen',
   'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen', 'twenty'];
@@ -40,6 +43,12 @@ export const MOODS = ['calm', 'uneasy', 'angry', 'furious'];
 export const moodBand = (n, { top, edges }) => edges.filter(e => n >= top * e / 100).length;
 /** his header art for band m: [the desktop 32 bust, the phone's 16 axe]; calm = the base art (RM-b-33 S2 drew the other three) */
 export const orcFaces = m => ['orc-32', 'orc-16'].map(b => (m ? `${b}-${MOODS[m]}` : b));
+/**
+ * does a repaint start the yell burst? Only on a change (DEC-683: a burst, never a loop): the open count n is in the furious band and
+ * above prev, the last count this browser painted for the project (null = never painted: a first visit is not a rise). A repaint at
+ * the same count, a fall, a lower band, mood_frenzy off (on) or no motion (look.mjs motion(): reduced motion, QUIET, a hidden page) = none.
+ */
+export const moodBurst = ({ prev, n, band, on, motion }) => !!(on && motion && band === MOODS.length - 1 && prev != null && n > prev);
 /**
  * the header badge paintOrc draws -> { n, badge, text, label, title, mood, faces }: badge = the Norn look's bubble classes ('' = no bubble),
  * text = the classic look's .ocl classes, faces = the art of the two slots (orcFaces). voice = the header part's policy.voice. Mood colour on:
@@ -86,6 +95,18 @@ export function stageBottom({ innerHeight, avoid = [] }) {
  */
 export const avoidRects = els => els.filter(Boolean).map(e => e.getBoundingClientRect()).filter(r => r.width > 0 && r.height > 0);
 
+/**
+ * the ONE frame stepper (the stage's strips and the header's yell burst): onFrame(i) at each frame for its time in ms, loops passes, then
+ * onEnd() once -> stop() (clears the pending frame; onEnd never runs; safe from inside onFrame). Timers injected so node tests drive it.
+ */
+export function playStrip(ms, loops, onFrame, onEnd, { set = setTimeout, clear = clearTimeout } = {}) {
+  let i = 0, k = 0, t = null, off = false;
+  const step = () => { onFrame(i); if (off) return; t = set(() => { i++; if (i >= ms.length) { i = 0; k++; } if (k >= loops) onEnd(); else step(); }, ms[i]); };
+  step(); return () => { off = true; clear(t); };
+}
+/** frame i of an n-frame strip drawn over its box (background-position / object-position, the strip scaled to n boxes wide) */
+export const framePos = (n, i) => `${n > 1 ? (100 * i) / (n - 1) : 0}% 0`;
+
 /* ---------- browser: the stage ---------- */
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 /**
@@ -93,15 +114,13 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
  * One stage element, made on show and removed after exit. Fidgets play now and then while he waits (only while on stage and moving).
  */
 export function createStage({ url, still, onAct, avoid = () => [] }) {
-  let el = null, timer = null, fid = null;
+  let el = null, stop = null, fid = null;
   const fig = () => el?.querySelector('.orc-fig');
-  const frame = (name, i) => { const f = fig(); if (!f) return; f.style.backgroundImage = `url(${url(name)})`; f.style.backgroundSize = `${STRIPS[name].length * 100}% 100%`; f.style.backgroundPosition = `${STRIPS[name].length > 1 ? (100 * i) / (STRIPS[name].length - 1) : 0}% 0`; };
+  const frame = (name, i) => { const f = fig(); if (!f) return; f.style.backgroundImage = `url(${url(name)})`; f.style.backgroundSize = `${STRIPS[name].length * 100}% 100%`; f.style.backgroundPosition = framePos(STRIPS[name].length, i); };
   const play = (name, loops = 1) => new Promise(done => {
-    clearTimeout(timer);
+    stop?.();
     if (still()) { frame('idle', 0); done(); return; }
-    const ms = STRIPS[name]; let i = 0, k = 0;
-    const step = () => { frame(name, i); timer = setTimeout(() => { i++; if (i >= ms.length) { i = 0; k++; } if (k >= loops) { frame('idle', 0); done(); } else step(); }, ms[i]); };
-    step();
+    stop = playStrip(STRIPS[name], loops, i => frame(name, i), () => { frame('idle', 0); done(); });
   });
   const fidget = () => { clearTimeout(fid); if (!el || still()) return; fid = setTimeout(async () => { if (!el) return; await play(Math.random() < 0.5 ? 'fidget-axe' : 'fidget-look'); fidget(); }, 5000 + Math.random() * 4000); };
   const place = () => { if (el) el.style.bottom = stageBottom({ innerHeight: window.innerHeight, avoid: avoid() }) + 'px'; };
