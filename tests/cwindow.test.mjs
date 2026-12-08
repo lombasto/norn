@@ -29,10 +29,10 @@ const fakeDoc = () => { const doc = { createElement: t => new El(t), documentEle
 const fakeWin = (w = 1440, h = 900) => ({ innerWidth: w, innerHeight: h, on: {}, addEventListener(k, fn) { (this.on[k] ??= []).push(fn); },
   visualViewport: { height: h, offsetTop: 0, scale: 1, on: {}, addEventListener(k, fn) { (this.on[k] ??= []).push(fn); } }, resize(w2, h2) { this.innerWidth = w2; this.innerHeight = h2 ?? this.innerHeight; for (const fn of this.on.resize ?? []) fn(); } });
 const memStore = () => { const m = new Map(); return { m, getItem: k => m.get(k) ?? null, setItem: (k, v) => { m.set(k, String(v)); } }; };
-function mk({ w = 1440, h = 900, store = memStore(), last = () => '', clock = { t: 0 }, inbox, home, view, menu } = {}) {
+function mk({ w = 1440, h = 900, store = memStore(), last = () => '', clock = { t: 0 }, inbox, home, view, menu, open } = {}) {
   const doc = fakeDoc(), win = fakeWin(w, h), chat = doc.createElement('div'), stops = [];
   chat.className = 'hscroll chatview'; chat.id = 'thread'; chat.scrollHeight = 2000; chat.clientHeight = 500;
-  const cw = createWindow({ doc, win, store, chat, last, stop: () => stops.push(1), now: () => clock.t, every: () => 0, clear: () => {}, top: () => 100, inbox, home, view, menu, later: fn => fn() });
+  const cw = createWindow({ doc, win, store, chat, last, stop: () => stops.push(1), now: () => clock.t, every: () => 0, clear: () => {}, top: () => 100, inbox, home, view, menu, open, later: fn => fn() });
   cw.project('norn');
   return { doc, win, store, chat, cw, stops, clock, dock: () => doc.documentElement.style.getPropertyValue('--cw-dock') };
 }
@@ -480,4 +480,69 @@ test('X2d a reply record lands in its open thread in the panel at once; a run be
   assert.match(on, /k === 'pulse' && document\.querySelector\('#main \.qlive, #cwin \.cw-inbox:not\(\[hidden\]\) \.qlive'\)/, 'the heartbeat: a reply on its way on the page or in the shown panel');
   const acts = fs.readFileSync(path.join(DASH, 'pages', 'inbox-acts.mjs'), 'utf8'), land = acts.slice(acts.indexOf('export function recLand'), acts.indexOf('export function livePaint'));
   assert.match(land, /document\.getElementById\('q-' \+ r\.id\)/, 'the card by its one id: the panel draws the Inbox\'s card (one id per card)');
+});
+
+// ---- M1b (RM-a-104, PLAN 3.5 + 3.8): the window's project switcher. A select in its head lists the registered projects; a pick shows that
+// project's conversation in the window (its feed, its chat: o.open) and leaves the page and the header's project alone. The pick is kept per
+// device with the header's project it was made under, until the header changes project
+const switchOf = cw => cw.el.find(c => c.classList.contains('cw-switch'));
+const pickIn = (cw, p) => { const sw = switchOf(cw); sw.value = p; sw.fire('change'); };
+test('M1b picking another project in the window\'s head shows that project\'s conversation and keeps the page where it is', async () => {
+  const opens = [], reads = [], view = spyView(), h = mk({ view, open: p => opens.push(p), home: async p => { reads.push(p); return { ...FEED, events: [] }; } });
+  h.cw.page('lanes'); h.cw.set('floating'); h.cw.projects(['norn', 'sappers', 'kestrel']); await flush();
+  const sw = switchOf(h.cw); assert.ok(sw, 'a switcher in the head'); assert.equal(sw.parentNode.classList.contains('cw-head'), true); assert.equal(sw.hidden, false);
+  assert.equal(sw.tagName, 'SELECT'); assert.equal(sw.getAttribute('aria-label'), 'Project of this window'); assert.equal(sw.value, 'norn', 'it shows the header\'s project');
+  assert.equal(h.cw.shows, 'norn'); assert.deepEqual(opens, ['norn'], 'the first project re-points the chat once');
+  pickIn(h.cw, 'sappers'); await flush();
+  assert.equal(h.cw.shows, 'sappers'); assert.deepEqual(opens, ['norn', 'sappers'], 'the window\'s chat mount re-pointed to sappers (o.open)');
+  assert.equal(reads.at(-1), 'sappers', 'its feed is sappers\'s'); assert.match(h.cw.bar.textContent, /sappers/); assert.equal(sw.value, 'sappers');
+  assert.equal(h.cw.el.dataset.mode, 'floating', 'the window stays as it was');
+  h.cw.project('norn'); assert.equal(h.cw.shows, 'sappers', 'a page paint (the same header project) keeps the pick'); assert.deepEqual(opens, ['norn', 'sappers']);
+  pickIn(h.cw, 'norn'); assert.equal(h.cw.shows, 'norn', 'back to the header\'s own'); assert.deepEqual(opens, ['norn', 'sappers', 'norn']);
+  // the index: the pick re-points the conversation, the sends and the picker go to the window's project, the page and the header stay
+  const html = fs.readFileSync(path.join(DASH, 'index.html'), 'utf8'), on = html.slice(html.indexOf('open: p =>'), html.indexOf('\n', html.indexOf('open: p =>')));
+  assert.match(on, /chatView\.open\(p\)/, 'the window\'s chat mount re-pointed'); assert.doesNotMatch(on, /S\.project =|render\(|goTo\(|history\./, 'the page stays where it is');
+  assert.match(html, /post\('\/api\/chat\/send', \{ project: cwin\.shows, text \}\)/, 'his words go to the project the window shows');
+  assert.match(html, /const pickNow = \(\) => post\('\/api\/chat\/pick', \{ project: cwin\.shows,/, 'the picker sets the window\'s project\'s model');
+  assert.match(html, /post\('\/api\/chat\/default', \{ project: cwin\.shows \}\)/);
+  // its live lines: the page's stream is the header's one project, so another project's lines ride a stream of its own while the two differ
+  const ws = html.slice(html.indexOf('function cwStream'), html.indexOf('\n}', html.indexOf('function cwStream')));
+  assert.match(ws, /p === S\.project \|\| S\.project === 'all'/, 'none while the window shows the header\'s project'); assert.match(ws, /new EventSource\(`\/api\/stream\?project=\$\{encodeURIComponent\(p\)\}`\)/);
+  assert.match(ws, /addEventListener\('chat'[^\n]*chatView\.event\(d\)/, 'its chat lines go to the conversation'); assert.match(ws, /cwin\.feedPoke\(\)/, 'its records poke the window\'s feed');
+});
+
+test('M1b the window remembers the picked project per device until the header changes project', () => {
+  const store = memStore(), h = mk({ store }); h.cw.projects(['norn', 'sappers', 'kestrel']); pickIn(h.cw, 'sappers');
+  assert.deepEqual(JSON.parse(store.m.get(KEY)).pick, { on: 'norn', to: 'sappers' }, 'kept with the header\'s project it was picked under');
+  const opens = [], again = mk({ store, open: p => opens.push(p) }); again.cw.projects(['norn', 'sappers', 'kestrel']);
+  assert.equal(again.cw.shows, 'sappers', 'a reload under the same header project shows the pick'); assert.equal(opens.at(-1), 'sappers');
+  again.cw.project('kestrel'); assert.equal(again.cw.shows, 'kestrel', 'the header changed project: the window follows it'); assert.equal(JSON.parse(store.m.get(KEY)).pick, null, 'and the pick is gone');
+  again.cw.project('norn'); assert.equal(again.cw.shows, 'norn', 'not back to the old pick');
+  const s2 = memStore(), a = mk({ store: s2 }); a.cw.projects(['norn', 'sappers']); pickIn(a.cw, 'sappers'); a.cw.project('all');
+  assert.equal(a.cw.shows, 'all', 'all projects is a header change too'); assert.equal(switchOf(a.cw).hidden, true, 'under all projects no switcher (the panel only, X2d)');
+  const s3 = memStore(), b = mk({ store: s3 }); b.cw.projects(['norn', 'sappers']); pickIn(b.cw, 'sappers');
+  const c = mk({ store: s3 }); c.cw.project(null); c.cw.project('norn'); c.cw.projects(['norn', 'sappers']); assert.equal(c.cw.shows, 'sappers', 'no project yet (the boot) is no change');
+  for (const bad of ['{"pick":"sappers"}', '{"pick":{"on":1,"to":"sappers"}}']) { const s = memStore(); s.setItem(KEY, bad); const x = mk({ store: s }); x.cw.projects(['norn', 'sappers']); assert.equal(x.cw.shows, 'norn', bad); }
+});
+
+test('M1b the switcher lists only registered projects', () => {
+  const opens = [], h = mk({ open: p => opens.push(p) }); h.cw.set('floating');
+  assert.equal(switchOf(h.cw).hidden, true, 'the registry not read yet: no switcher, the name only');
+  h.cw.projects(['norn', 'sappers']);
+  assert.deepEqual(switchOf(h.cw).children.map(o => [o.tagName, o.value, o.textContent]), [['OPTION', 'norn', 'norn'], ['OPTION', 'sappers', 'sappers']], 'one option per registered project');
+  assert.equal(h.cw.el.find(c => c.classList.contains('cw-head')).find(c => c.classList.contains('cw-proj')).hidden, true, 'the select names the project: no second name');
+  pickIn(h.cw, 'ghost'); assert.equal(h.cw.shows, 'norn', 'a name not registered is no pick'); assert.deepEqual(opens, ['norn']);
+  pickIn(h.cw, 'sappers'); h.cw.projects(['norn', 'kestrel']);
+  assert.equal(h.cw.shows, 'norn', 'a picked project no longer registered: back to the header\'s'); assert.deepEqual(switchOf(h.cw).children.map(o => o.value), ['norn', 'kestrel']);
+  const one = mk(); one.cw.set('floating'); one.cw.projects(['norn']); assert.equal(switchOf(one.cw).hidden, true, 'one project: nothing to switch to');
+  const html = fs.readFileSync(path.join(DASH, 'index.html'), 'utf8'), lp = html.slice(html.indexOf('async function loadProjects'), html.indexOf('\n}', html.indexOf('async function loadProjects')));
+  assert.match(lp, /cwin\.projects\(projects\.map\(p => p\.name\)\)/, 'the registry: GET /api/projects');
+});
+
+test('M1b at 390 px the head does not overflow', () => {
+  const h = mk({ w: 390, h: 844 }); h.cw.projects(['norn', 'a-project-with-a-very-long-name-indeed']); h.cw.bar.fire('click');
+  assert.equal(h.cw.el.dataset.mode, 'sheet'); assert.equal(switchOf(h.cw).hidden, false, 'the sheet\'s head has the switcher');
+  const css = fs.readFileSync(path.join(DASH, 'css', 'cwindow.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  assert.match(css, /\.cw-switch\{[^}]*flex:0 1 auto[^}]*min-width:0[^}]*max-width:12em/, 'it shrinks before the head overflows, never wider than the bar\'s name');
+  assert.match(css, /\.cw-head\{[^}]*min-width:0/, 'the head itself shrinks to the sheet');
 });
