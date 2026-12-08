@@ -12,7 +12,7 @@ import { atomicWrite } from './policy.mjs';
 import { USE, useDir, slotFile } from './codeuse.mjs';
 import { parseLcov } from './codeuselcov.mjs';
 import { fail } from './clierr.mjs';
-import { USE_STORE, USE_STEPS, foldUse, useAt } from './codeusestore.mjs';
+import { USE_STORE, USE_STEPS, foldUse, useAt, homesText } from './codeusestore.mjs';
 import { graphAt } from './codegraph.mjs';
 import { graphMapAt } from './codemapgraph.mjs';
 import { drawMap } from './codemapdata.mjs';
@@ -67,7 +67,7 @@ function headLine(u, meta) {
     return `${k} ${parts.join(', ')}`;
   }));
   const sk = u.skipped, dropped = meta?.blocks_dropped?.length ? `; blocks dropped for ${meta.blocks_dropped.join(', ')} (the store was over ${USE_STORE.max_bytes / 1048576} MB)` : '';
-  return `code use on this computer, the last ${u.window.days} days (${u.window.from} to ${u.window.to}): ${src}; counted since ${u.since ?? '-'}, as of ${u.as_of ?? '-'}; `
+  return `code use on ${homesText(u.homes)}, the last ${u.window.days} days (${u.window.from} to ${u.window.to}): ${src}; counted since ${u.since ?? '-'}, as of ${u.as_of ?? '-'}; `
     + `taken: ${taken.join(', ') || '-'}; skipped: ${sk.old_version} of another version, ${sk.torn} torn, ${sk.stale_content} of another content${dropped}`;
 }
 /** a FileUse in words */

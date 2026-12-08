@@ -106,7 +106,7 @@ await timeFile({ state, repo, file, now }) // fs.promises only (a request path) 
 ```
 
 ```
-Time      { ok: true, v: 1, window: { days: 7, from, to } (UTC days), since ('YYYY-MM-DD', the store's first day), as_of (ISO, the last fold),
+Time      { ok: true, v: 1, window: { days: 7, from, to } (UTC days), homes: { [home id]: { to } } (the other homes joined), since ('YYYY-MM-DD', the store's first day), as_of (ISO, the last fold),
             lines_dropped: [days], kinds: { [kind]: { profiles, wall_us, idle_us, busy_us, gc_us, program_us, other_us, own_us, rest_us,
             unplaced_us, counted, interval_us (null: no rate given), unit ('us' | 'samples': its _us fields hold samples) } },
             fns: [{ kind, file, name, line, self_us, total_us, share }] (most self first; a function's times add up over its contents),
@@ -117,10 +117,18 @@ FileTime  { measured: false, why } | { measured: true, kinds: [the kinds whose p
             fns: [[name, line, end_line (null), self_us, total_us]] (most self first), lines: [[line, self_us]] (most first) }
 ```
 
+- Both computers (RM-a-93 S2): the window holds this computer's day files plus each other home's copy of its closed days
+  (`<state>/homes/<h>/code/time/days/`, see "Shared with the other homes"), every day file read once and summed with the rest. A copy
+  ends a day back: today's file never rides, so `homes.<h>.to` is the last day that home has in the window (at best yesterday); a home with
+  no day in the window is not joined. A copy that left the window stays on disk and is not read.
+- The meta is this computer's: since, as_of, the days whose line times were dropped. A share is over the busy time of its kind summed over
+  both computers. The repo is the same, so a path only the other home ran reads its counts without them.
+- The first line of `norn code time` says "this computer" with no copy joined, else "2 computers (here and home b to <day>)".
+
 ## The command
 
 `norn code time [<file>] [--top N] [--json] [--project P | --state D] [--repo DIR]`: exit 0; 3 with the reason when nothing is folded
-or no profile is in the window. The first line says what the numbers are: this computer, the last 7 days, per kind the profiles, busy
+or no profile is in the window. The first line says what the numbers are: the computers (this one, or how many and where each copy ends), the last 7 days, per kind the profiles, busy
 against idle, where the busy time went (Norn's own code, Node's, gc, program), measured with the counters on or off, the interval
 asked, what was skipped, the days whose line times were dropped, since and as of. Then the top N functions (default 20): self ms,
 total ms, share of busy, `file:line name` (a kind in samples: samples, not ms). Then, when a fed source has frames with no file,

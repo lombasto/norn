@@ -147,17 +147,19 @@ export default cx => {
     const { now: _n, rows, week, classes, ...rest } = r;
     return { ...rest, now: new Date(now).toISOString(), rows: costRows(rows), week: weekOf(week), classes: classesOf(classes), advice };
   }
-  // the deliverables rows the merged counts came from (null: not read yet) and the account entries: a change of either, or a tick, is summed
-  // again behind the kept answer (the fold alone decides a wait)
+  // the deliverables rows the merged counts came from (null: not read yet): a change, or a tick, is summed again behind the kept answer.
+  // spend-fix S1 (CI 48083115899): the fold and the account entries decide a wait - since usage-context S1b every ended Claude run is priced
+  // from its session in the account cache, so figures kept from older entries (the boot's ask, summed before the first refresh landed:
+  // runs $ 0) are another runs $ than norn usage's on the same cache
   const dlOf = p => { const d = cx.use('lanes').deliverablesOf(p); return d.pending ? null : d.rows; };
-  /** one project's kept figures: { v, cached } - waits only for a fold it has not summed */
+  /** one project's kept figures: { v, cached } - waits only for a fold or account entries it has not summed */
   async function usagePart(p, days) {
-    const k = p.name + '|' + days, fold = stCached(p), c = kept.get(k);
-    if (c?.fold === fold && c.v) {
-      if (!c.run && (c.sig !== (acct.sig ?? '-') || c.dl !== dlOf(p) || Date.now() - c.at >= USAGE_TICK_MS)) usageAsk(k, p, days, fold, c.v).catch(() => { /* the kept figures stand: asked again at the next view */ });
+    const k = p.name + '|' + days, fold = stCached(p), c = kept.get(k), same = c?.fold === fold && c.sig === (acct.sig ?? '-');
+    if (same && c.v) {
+      if (!c.run && (c.dl !== dlOf(p) || Date.now() - c.at >= USAGE_TICK_MS)) usageAsk(k, p, days, fold, c.v).catch(() => { /* the kept figures stand: asked again at the next view */ });
       return { v: c.v, cached: true };
     }
-    return { v: await (c?.fold === fold && c.run ? c.run : usageAsk(k, p, days, fold, null)), cached: false };
+    return { v: await (same && c.run ? c.run : usageAsk(k, p, days, fold, null)), cached: false };
   }
   function usageAsk(k, p, days, fold, v) {
     const c = { fold, sig: acct.sig ?? '-', dl: dlOf(p), at: 0, v, run: null };

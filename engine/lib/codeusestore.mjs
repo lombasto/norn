@@ -12,8 +12,8 @@ import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { USE, useDir } from './codeuse.mjs';
 import { atomicWrite } from './policy.mjs';
-import { readJsonS, readdirS } from './fsnap.mjs';
-import { withLock } from './records.mjs';
+import { readJsonS, readdirS, readText, readTextA, readdirA } from './fsnap.mjs';
+import { withLock, HOME_RE } from './records.mjs';
 import { graphAt, reach, symbols, LOAD_KINDS } from './codegraph.mjs';
 
 export const USE_STORE = { v: 1, keep_days: 30, window_days: 7, max_bytes: 50 * 1024 * 1024, redraw_min: 15, bounds: [0.01, 0.10, 0.50] };
@@ -181,6 +181,26 @@ function foldLocked(o, { state, repo, now }) {
 
 // ---- the readers: never fold, never write ----
 
+// RM-a-93 S2: a store's window is this computer's days plus every other home's copy of its closed days (<state>/homes/<h>/, S1's publish
+// then the fetch, which never copies this home's own branch). Each home's day file of a day is that home's own count, so each is read
+// once and merged with the rest; a copy that left the window stays on disk and is not read. The copy ends a day back (today never rides).
+const roots = (state, ents) => { const hs = ents.filter(d => d.isDirectory() && HOME_RE.test(d.name)).map(d => d.name).sort(); return { hs, at: [state, ...hs.map(h => path.join(state, 'homes', h))] }; };
+/** each root's window texts -> { texts: all of them (null: no day file), homes: { <id>: { to: its last day with a file } } (none in the window: not joined) } */
+const joined = (hs, per, wd) => ({ texts: per.flat(), homes: Object.fromEntries(hs.flatMap((h, i) => { const j = per[i + 1].findLastIndex(t => t !== null); return j < 0 ? [] : [[h, { to: wd[j] }]]; })) });
+/** the window's day texts of a store at this computer and every other home (daysOf: the store's days folder under a state) -> joined's answer */
+export function homeWindow(state, daysOf, wd) {
+  const { hs, at } = roots(state, readdirS(path.join(state, 'homes')));
+  return joined(hs, at.map(r => wd.map(k => readText(path.join(daysOf(r), k + '.json')))), wd);
+}
+/** homeWindow for a request path: fs.promises only */
+export async function homeWindowA(state, daysOf, wd) {
+  const { hs, at } = roots(state, await readdirA(path.join(state, 'homes')));
+  return joined(hs, await Promise.all(at.map(r => Promise.all(wd.map(k => readTextA(path.join(daysOf(r), k + '.json')))))), wd);
+}
+/** the computers an answer counts, for a head line: this computer, or how many and up to which day each other home's copy goes */
+export const homesText = homes => { const hs = Object.entries(homes); return hs.length ? `${hs.length + 1} computers (here and ${hs.map(([h, x]) => `home ${h} to ${x.to}`).join(' and ')})` : 'this computer'; };
+const daysOf = r => dirs(r).days;
+
 /** the window's day files (parsed) -> { days: [day objects of v 1], old: count of another version } */
 function windowOf(texts) {
   const out = { days: [], old: 0 };
@@ -223,7 +243,7 @@ export function useAt({ state, now = Date.now() }) {
   const o = dirs(state), meta = readJsonS(o.meta);
   if (!meta) return { ok: false, why: `no code use store: nothing folded yet in ${o.d}` };
   if (meta.v !== USE_STORE.v) return { ok: false, why: `the code use store is version ${meta.v}, this Norn reads ${USE_STORE.v}` };
-  const wd = windowDays(now), w = windowOf(wd.map(k => { try { return fs.readFileSync(path.join(o.days, k + '.json'), 'utf8'); } catch { return null; } }));
+  const wd = windowDays(now), hw = homeWindow(state, daysOf, wd), w = windowOf(hw.texts);
   const m = merge(w.days), files = new Map();
   m.skipped.old_version += w.old;
   for (const p of new Set([...Object.keys(meta.paths), ...m.paths.keys()])) {
@@ -239,7 +259,7 @@ export function useAt({ state, now = Date.now() }) {
       fns_total: defs ? defs.length : null, fns_never: defs ? defs.filter(d => !ranIn(starts, d)).length : null, data_only, gone: !!mp.gone });
   }
   const sources = Object.fromEntries(Object.entries(m.sources).map(([k, S]) => [k, { runs: S.runs, kinds: S.kinds, every: S.every }]));
-  return { ok: true, v: USE_STORE.v, window: { days: USE_STORE.window_days, from: wd[0], to: wd.at(-1) }, since: meta.since, as_of: meta.as_of, sources, files, skipped: m.skipped };
+  return { ok: true, v: USE_STORE.v, window: { days: USE_STORE.window_days, from: wd[0], to: wd.at(-1) }, homes: hw.homes, since: meta.since, as_of: meta.as_of, sources, files, skipped: m.skipped };
 }
 
 /** a file's lines as the viewer reads them (a request path: fs.promises only) -> FileLines */
@@ -248,7 +268,7 @@ export async function useFile({ state, repo, file, now = Date.now() }) {
   const mt = await read(o.meta);
   let meta = null; try { meta = JSON.parse(mt); } catch { /* none or torn: meta stays null and the answer below is "no store" */ }
   if (!meta || meta.v !== USE_STORE.v) return { measured: false, why: `no code use store in ${o.d}` };
-  const w = windowOf(await Promise.all(windowDays(now).map(k => read(path.join(o.days, k + '.json')))));
+  const w = windowOf((await homeWindowA(state, daysOf, windowDays(now))).texts);
   const m = merge(w.days), mp = meta.paths[file], [src, e] = pick(m.paths.get(file), null) || [];
   if (!src) return { measured: false, why: `no source counted ${file} in the last ${USE_STORE.window_days} days` };
   const text = await read(path.join(repo, file)), c = text == null ? null : contentOf(text), C = c && e.c[c.sha];

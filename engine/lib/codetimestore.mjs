@@ -18,6 +18,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { TIME, timeDir } from './codetime.mjs';
 import { USE } from './codeuse.mjs';
+import { homeWindow, homeWindowA, homesText } from './codeusestore.mjs';
 import { atomicWrite } from './policy.mjs';
 import { readJsonS, readdirS } from './fsnap.mjs';
 import { withLock } from './records.mjs';
@@ -162,6 +163,7 @@ function foldLocked(o, { repo, now }) {
 
 // ---- the readers: never fold, never write ----
 
+const daysOf = r => dirs(r).days;
 /** the window's day files (texts) -> { days: [current day objects], old: count of another version (a day folded before S8 among them) } */
 function windowOf(texts) {
   const out = { days: [], old: 0 };
@@ -173,22 +175,23 @@ const noStore = o => `no code time store: nothing folded yet in ${o.d} (norn cod
 /** the store as `norn code time` reads it (sync) -> { ok: true, v, window: { days, from, to }, since, as_of, lines_dropped: [days],
  *  kinds: { <kind>: { profiles, wall_us, idle_us, busy_us, gc_us, program_us, other_us, own_us, rest_us, counted, interval_us } },
  *  fns: [{ kind, file, name, line, self_us, total_us, share }] (most self first), files: Map<path, { self_us, total_us }>,
- *  skipped: { old_version, torn, stale_content } } | { ok: false, why }. A function's times add up over the contents that ran. */
+ *  skipped: { old_version, torn, stale_content }, homes: { <id>: { to } } (RM-a-93 S2: the other homes whose copied days are joined) } |
+ *  { ok: false, why }. A function's times add up over the contents that ran, and over the computers. */
 export function timeAt({ state, now = Date.now() }) {
   const o = dirs(state), meta = readJsonS(o.meta), wd = windowDays(now);
-  return meta?.v === TIME_STORE.v ? sumOf(o, meta, wd, wd.map(k => { try { return fs.readFileSync(path.join(o.days, k + '.json'), 'utf8'); } catch { return null; /* no day file: no profile that day */ } })) : notOk(o, meta);
+  return meta?.v === TIME_STORE.v ? sumOf(o, meta, wd, homeWindow(state, daysOf, wd)) : notOk(o, meta);
 }
 /** timeAt for a request path (the Code page's Heat): fs.promises only, the top TIME_STORE.top functions -> as timeAt, its fns cut to those */
 export async function timeTop({ state, now = Date.now() }) {
   const o = dirs(state), read = f => fs.promises.readFile(f, 'utf8').catch(() => null), wd = windowDays(now);
   let meta = null; try { meta = JSON.parse(await read(o.meta)); } catch { /* none or torn: no store */ }
   if (meta?.v !== TIME_STORE.v) return notOk(o, meta);
-  const t = sumOf(o, meta, wd, await Promise.all(wd.map(k => read(path.join(o.days, k + '.json')))));
+  const t = sumOf(o, meta, wd, await homeWindowA(state, daysOf, wd));
   return t.ok ? { ...t, fns: t.fns.slice(0, TIME_STORE.top) } : t;
 }
 const notOk = (o, meta) => ({ ok: false, why: !meta ? noStore(o) : `the code time store is version ${meta.v}, this Norn reads ${TIME_STORE.v}` });
-/** the window's day texts (null: no day file) summed -> timeAt's answer */
-function sumOf(o, meta, wd, texts) {
+/** the window's day texts of every computer (homeWindow's answer; null: no day file) summed -> timeAt's answer */
+function sumOf(o, meta, wd, { texts, homes }) {
   const w = windowOf(texts), kinds = {}, fns = new Map(), files = new Map(), unplaced = new Map(), skipped = newSkipped();
   skipped.old_version += w.old;
   for (const D of w.days) {
@@ -214,7 +217,7 @@ function sumOf(o, meta, wd, texts) {
   for (const K of Object.values(kinds)) K.busy_us = K.wall_us - K.idle_us;
   for (const e of [...fns.values(), ...unplaced.values()]) e.share = kinds[e.kind]?.busy_us > 0 ? e.self_us / kinds[e.kind].busy_us : null;
   const most = (a, b) => b.self_us - a.self_us || b.total_us - a.total_us;
-  return { ok: true, v: TIME_STORE.v, window: { days: TIME_STORE.window_days, from: wd[0], to: wd.at(-1) }, since: meta.since, as_of: meta.as_of, lines_dropped: meta.lines_dropped || [], kinds,
+  return { ok: true, v: TIME_STORE.v, window: { days: TIME_STORE.window_days, from: wd[0], to: wd.at(-1) }, homes, since: meta.since, as_of: meta.as_of, lines_dropped: meta.lines_dropped || [], kinds,
     fns: [...fns.values()].sort(most), files, unplaced: [...unplaced.values()].sort(most), skipped };
 }
 
@@ -225,7 +228,7 @@ export async function timeFile({ state, repo, file, now = Date.now() }) {
   const o = dirs(state), read = f => fs.promises.readFile(f, 'utf8').catch(() => null);
   let meta = null; try { meta = JSON.parse(await read(o.meta)); } catch { /* none or torn: no store */ }
   if (!meta || meta.v !== TIME_STORE.v) return { measured: false, why: noStore(o) };
-  const w = windowOf(await Promise.all(windowDays(now).map(k => read(path.join(o.days, k + '.json'))))), kinds = [], mine = { self_us: 0, total_us: 0 }, fns = {}, lines = {};
+  const w = windowOf((await homeWindowA(state, daysOf, windowDays(now))).texts), kinds = [], mine = { self_us: 0, total_us: 0 }, fns = {}, lines = {};
   const text = repo ? await read(path.join(repo, file)) : null, sha = text == null ? null : contentOf(text).sha;
   let seen = false;
   for (const D of w.days) for (const [kind, F] of Object.entries(D.files)) {
@@ -272,7 +275,7 @@ function headLine(t) {
   });
   const s = t.skipped, sk = s.old_version + s.torn + s.stale_content ? `; skipped: ${s.old_version} of another version, ${s.torn} torn, ${s.stale_content} of another content (file totals only)` : '';
   const dropped = t.lines_dropped.length ? `; line times dropped for size: ${t.lines_dropped.join(', ')}` : '';
-  return `code time on this computer, the last ${t.window.days} days (${t.window.from} to ${t.window.to}), CPU time by sampling profilers: ${kinds.join('; ')}${sk}${dropped}; since ${t.since}, as of ${t.as_of}`;
+  return `code time on ${homesText(t.homes)}, the last ${t.window.days} days (${t.window.from} to ${t.window.to}), CPU time by sampling profilers: ${kinds.join('; ')}${sk}${dropped}; since ${t.since}, as of ${t.as_of}`;
 }
 /** a function's row; a kind in samples (no rate) reads samples, never ms. at: `file:line name`, or an unplaced name with its kind */
 const row = (e, unit, at = `${e.file}:${e.line} ${e.name}`) => { const v = n => (unit === 'samples' ? `${Math.round(n)} samples` : ms(n));
