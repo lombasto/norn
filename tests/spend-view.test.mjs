@@ -124,7 +124,7 @@ test('Spend: the guard row shows stale beside a model calibrated in an older wee
   assert.deepEqual(s.u.models, [{ family: 'fable', label: 'Fable', pct: 3, stale: true }, { family: 'opus', label: 'Opus', pct: 83 }]);
   assert.match(txt(s.guard), /guard · 78\.0 % weekly · Fable 3\.0 % stale · Opus 83\.0 % of 95 %/);
   assert.equal((s.guard.match(/class="chip warn">stale</g) || []).length, 1, 'the chip on Fable only');
-  assert.match(txt(s.fc), /Fable~3\.0 % of the 95 % stop stale/); assert.equal((s.fc.match(/class="chip warn">stale</g) || []).length, 1);
+  assert.match(txt(s.fc), /Fable ~3\.0 % of the 95 % stop stale/); assert.equal((s.fc.match(/class="chip warn">stale</g) || []).length, 1);
   const ok = await shows([m('ok', 83)]);
   assert.doesNotMatch(ok.guard + ok.fc, /stale/);
 });
