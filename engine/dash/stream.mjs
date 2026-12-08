@@ -19,12 +19,17 @@
 //                                                     greeting on; no id (it moves no record cursor: a resume re-reads the chat's tail)
 // One poller per watched set, shared by its clients (refcounted, stops lingerMs after the last leaves). Cost per poll: one
 // stat per records file + flag + the hb dir, and the appended bytes - nothing when nothing changed (DEC-683: idle ~ free).
+// controller-window E1 (PLAN 3.4 "faster source"): a hub also watches the folders of its records files (fs.watch); a change there polls at
+// once (a burst of writes = one poll, WATCH_MS later), so a record reaches the tabs in tens of ms, not up to a second. The 1,000 ms poll
+// stays as the net: a watch that drops an event, a folder fs.watch cannot watch (a network share), a change during a poll.
 // Read-only: it never writes a record or a file (DIR-72 strictly additive).
 import fs from 'node:fs';
+import path from 'node:path';
 import { encodeCursor } from './feed.mjs';
 
 const MAX_CATCHUP = 1 << 20;   // a resume further back than 1 MB per file is a reset (the page refetches)
 const CHUNK = 200;             // records per rec event
+const WATCH_MS = 30;           // E1: a change seen by the watch polls this long after it (the writes of one act land together)
 
 /**
  * o: { pollMs = 1000, pulseMs = 15000, deriveMs = 60000, lingerMs = 10000, max = 16, boot = null }. boot: the server's start mark, in every
@@ -115,7 +120,19 @@ export function createStreams({ pollMs = 1000, pulseMs = 15000, deriveMs = 60000
       else if (d.pend.size && Date.now() - d.at >= pulseMs) { d.at = Date.now(); sendDerived(d, s, all); }
     }
   }
-  function stop(h) { clearInterval(h.timer); clearTimeout(h.linger); hubs.delete(h.key); }
+  // E1: each folder holding a watched file, once; only a change to one of those files counts (a chat thread write beside them does not)
+  function watch(h) {
+    const by = new Map();
+    for (const s of h.sources) for (const f of Object.values(s.files)) { const d = path.dirname(path.resolve(f)); (by.get(d) ?? by.set(d, new Set()).get(d)).add(path.basename(f)); }
+    for (const [d, names] of by) {
+      try {
+        const w = fs.watch(d, { persistent: false }, (ev, name) => { if (name && !names.has(String(name))) return; if (!h.soon && h.clients.size) h.soon = setTimeout(() => { h.soon = null; tick(h); }, WATCH_MS); });
+        w.on('error', () => w.close());   // the folder went away: the poll stays
+        h.watches.push(w);
+      } catch { /* not watchable here (no folder yet, a share): the poll alone */ }
+    }
+  }
+  function stop(h) { clearInterval(h.timer); clearTimeout(h.linger); clearTimeout(h.soon); for (const w of h.watches) w.close(); hubs.delete(h.key); }
   function leave(h, c) {
     if (!h.clients.delete(c)) return;
     clients--;
@@ -133,8 +150,9 @@ export function createStreams({ pollMs = 1000, pulseMs = 15000, deriveMs = 60000
       derived.set(s.project, { sig: (await partsOf(s.sig)) ?? {}, urgent: (await partsOf(s.urgent)) ?? {}, pend: new Set(), at: 0, kicked: Date.now() });
       flags.set(s.project, JSON.stringify(await flagsOf(s)));
     }
-    const h = { key, sources, clients: new Set(), cursor: cur, flags, pulse, derived, timer: null, linger: null, busy: false };
+    const h = { key, sources, clients: new Set(), cursor: cur, flags, pulse, derived, timer: null, linger: null, busy: false, watches: [], soon: null };
     hubs.set(key, h);
+    watch(h);
     return h;
   }
   /** -> Promise<false at the cap | true> */

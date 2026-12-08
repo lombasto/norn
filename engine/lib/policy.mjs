@@ -45,6 +45,7 @@ export const POLICY_DEFAULTS={
   agents:{max_lane_writers:1},
   delegate:{max_per_parent:4},
   ask:{max_per_day:10},
+  chat:{wakes_per_hour:12},   // controller-window E1 (DEC-a-905: always): the wakes of the controller chat in any hour; past it events ride along
   fixer:{batch:40},   // META-UX-BUILD S7: the findings one fixer run (docs class) takes; a Send approves ceil(n / batch) runs (fixer.mjs)
   mail:{nudge_after_min:10,checkin_take_min:15,unacked_alert_min:30,urgent_alert_min:10},   // META-GTP-MAIL: an urgent mail not acked this long nudges the run (0 = off); HOME-MAIL S2 (DEC-a-581): a check-in takes controller mail older than this; S3: the tick tells the sender of mail another home has not acked past these
   pause:{clean_min:20,near_end_min:10},
@@ -285,6 +286,7 @@ export const SETTINGS=[
   S('cadence','chat_effort','Chat effort',en(['',...EFFORTS]),'Effort of the controller chat. Blank = the check-in effort.','(the check-in effort)','Higher effort = more thinking tokens per turn.',['dashboard Home chat']),
   S('cadence','chat_idle_min','Chat idle stop (min)',int(1,240),'The chat process is stopped after this many idle minutes with no window of the project open - the clock runs only once the last one closes. While a window is open the process stays up, started warm with no message (no tokens). The next message after a stop resumes the session.','15','Longer saves the process start (about 1 to 4 s) on the first message after a gap with no window open; it does not keep the prompt cache warm. An idle process holds ~200-400 MB RAM.',['dashboard Home chat']),
   S('cadence','chat_hold_min','Lane hold length (min)',int(5,240),'A controller act on a lane holds it this long (check-ins skip a held lane, exit 5); each act extends it.','30','Longer = check-ins stay off a lane the chat touched for longer.',['norn mcp (chat / controller profiles)']),
+  S('cadence','policy.chat.wakes_per_hour','Chat wakes per hour',int(0,60),'Norn starts a controller chat turn by itself for an event that matters (his message or pick in a question thread, a run ending on a lane the chat holds, a red gate on a landing, urgent mail to the controller), with or without a window open. At most this many such turns in any hour; past it the events wait and go in front of the next turn. 0 = Norn never wakes the chat.','12','Each wake is one controller turn that re-reads its context; 12 an hour around the clock is the most it can cost.',['dashboard Home chat']),
   S('cadence','chat_raw_shell','Chat raw shell and file edits',en(['off','ask','on']),'Shell (Bash / PowerShell) and file-edit tools in the chat: off = refused; ask = an approval card each time; on = allowed.','off','On lets the chat change files and run commands with no tap - off by default (SPEC sec. 3 tier 3).',['dashboard Home chat','norn mcp (chat profile)']),
   S('agents','claude_model','Claude worker model (default)',en(WORKER_MODELS),'Worker default when the check-in passes no model.',OPUS,'Opus costs ~5x Sonnet.',['worker.ps1 (default)']),
   // the worker floor (floor.mjs): no worker run below it; a worker setting below it is refused, raising it raises the ones below
@@ -324,8 +326,8 @@ export const SECTIONS=[
   {id:'checkins',label:'Check-ins & scheduling',help:'When the scheduled check-in runs and on which model.',subs:[
     {id:'schedule',label:'Schedule',help:'Task Scheduler repetition and exit triggers.'},
     {id:'model',label:'Check-in model',help:'The check-in and the dashboard Controller.'}]},
-  {id:'chat',label:'Controller chat',help:'The controller chat on the Home tab: its harness, model, idle stop, lane holds and raw shell. Read live - no restart.',subs:[
-    {id:'session',label:'Session',help:'Harness, model, effort and idle stop of the chat process (the next message obeys a change).'},
+  {id:'chat',label:'Controller chat',help:'The controller chat on the Home tab: its harness, model, idle stop, wakes, lane holds and raw shell. Read live - no restart.',subs:[
+    {id:'session',label:'Session',help:'Harness, model, effort, idle stop and the wake cap of the chat process (the next message obeys a change).'},
     {id:'acting',label:'Acting',help:'How long a chat act holds a lane, and whether shell / file edits are off, ask, or on.'}]},
   {id:'rules',label:'Rule switches',help:'Project rule switches (DECISION-RULES) and the house rule line.',subs:[
     {id:'switches',label:'Rule switches A-D',help:'An OFF item does not apply (generated into DECISION-RULES.md).'},
@@ -389,6 +391,7 @@ export const SECTION_RULES=[
   [/^(checkin_model|checkin_effort|checkin_minor_model|checkin_minor_effort)$/,'checkins/model'],
   [/^(checkin_executor|checkin_executor_trial)$/,'advanced/harness'],
   [/^chat_(executor|model|effort|idle_min)$/,'chat/session'],
+  [/^policy\.chat\.wakes_per_hour$/,'chat/session'],   // controller-window E1: how often Norn starts a chat turn by itself sits beside the idle stop
   [/^chat_(hold_min|raw_shell)$/,'chat/acting'],
   [/^policy\.sync\./,'sync/leases'],
   [/^policy\.speed_mode\./,'rules/switches'],

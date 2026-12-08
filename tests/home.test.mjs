@@ -88,6 +88,19 @@ test('C2 renderThread on a fixture thread: every card kind, escaped text, shots 
   assert.match(renderThread([], { project: 'kestrel' }), /class="thread-empty/);
 });
 
+// controller-window E1b: a wake's lines in the thread - his words it carried (qsay, on that question) and one thin "Norn told the controller" row
+test('E1b a wake draws his thread words on their question and one thin row "Norn told the controller: ..." (cat chat, kind norn-event)', () => {
+  const ev = homeEvents({ thread: [
+    { ts: T(1), seg: 1, kind: 'qsay', q: 'Q-1', seq: 4, text: 'need more than 3-4 <types>' },
+    { ts: T(1), seg: 1, kind: 'event', text: 'Norn told the controller: Q-1 thread: the owner wrote (#4): "need more than 3-4 <types>"', woke: true }] });
+  assert.deepEqual(ev.map(e => [e.cat, e.kind]), [['chat', 'qsay'], ['chat', 'norn-event']]);
+  const html = renderThread(ev, { project: 'kestrel' }), rows = html.match(/<li class="ev [^"]*"/g);
+  assert.deepEqual(rows, ['<li class="ev ev-qsay"', '<li class="ev ev-norn-event ev-line"'], 'his words a plain row, the event one thin line');
+  assert.match(html, /you · in the thread of <a href="#" class="id" data-rid="Q-1">Q-1<\/a>/); assert.match(html, /need more than 3-4 &lt;types&gt;/);
+  assert.match(html, /<span class="line">(?:<span [^>]*>)?Norn told the controller: /);
+  assert.ok(!html.includes('<types>'), 'escaped');
+});
+
 // readable-text S5: every text of the thread goes through the one renderer (prose.mjs) with the page's keys (ctx.prose), as the Inbox's do
 const KEYS = { lanes: ['ci-fix', 'mail-hook'], homes: ['b'], repo: 'acme/norn' }, PCX = { project: 'p', prose: { p: KEYS }, sanitize: h => h };
 const Q46 = '- The PostToolUse hook `norn mail check --inject` ran 12,379 times in 11-16..19. It printed something only 112 times.\n'

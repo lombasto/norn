@@ -205,12 +205,14 @@ export function gitPlan(args) {
 // ---------- the verbatim guard ----------
 const norm = s => String(s ?? '').normalize('NFKC').replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/\s+/g, ' ').trim().toLowerCase();
 const reEsc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-/** Did the owner write these words in the thread (case and spacing aside, at word boundaries; outer quotes / a final stop ignored)? */
-export function ownerSaid(lines, text) {
+/** Did the owner write these words in the thread (case and spacing aside, at word boundaries; outer quotes / a final stop ignored)?
+ *  controller-window E1: q = the question an answer is recorded on - his words in THAT question's thread, carried by a wake (a qsay
+ *  line), count too; for any other question or a directive (no q) they do not. Nothing else a wake carries (an event line) is his. */
+export function ownerSaid(lines, text, q = null) {
   const t = norm(text).replace(/^["'`]+|["'`]+$/g, '').replace(/[.!?;:,]+$/, '').trim();
   if (!t) return false;
   const re = new RegExp(`(?:^|[^\\p{L}\\p{N}])${reEsc(t)}(?=$|[^\\p{L}\\p{N}])`, 'u');
-  return lines.some(l => l.kind === 'owner' && re.test(norm(l.text)));
+  return lines.some(l => (l.kind === 'owner' || (q && l.kind === 'qsay' && l.q === q)) && re.test(norm(l.text)));
 }
 
 // ---------- what may be shown (norn_show, GET /api/file): the project root, its state, the briefs dir, run + lane worktrees and NOTES folders

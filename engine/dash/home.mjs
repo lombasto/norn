@@ -117,6 +117,9 @@ export function chatFold() {
     if (l.kind === 'owner') return add({ key, ts: l.ts, cat: 'chat', kind: 'you', text: l.text ?? '' });
     if (l.kind === 'norn') return add({ key, ts: l.ts, cat: 'chat', kind: 'norn', text: l.text ?? '', cmd: l.cmd ?? null });   // META-CHAT-CONTROLS R1: Norn's answer to a command
     if (l.kind === 'text') return add({ key, ts: l.ts, cat: 'chat', kind: 'controller', text: l.text ?? '', images: imagePaths(l.text) });
+    // controller-window E1: a wake - his words it carried (qsay: his on that question only) and the one thin line of what Norn told the controller
+    if (l.kind === 'qsay') return add({ key, ts: l.ts, cat: 'chat', kind: 'qsay', q: l.q ?? null, text: l.text ?? '' });
+    if (l.kind === 'event') return add({ key, ts: l.ts, cat: 'chat', kind: 'norn-event', text: l.text ?? '' });
     if (l.kind === 'tool') { const e = { key, ts: l.ts, cat: 'chat', kind: 'tool', id: l.id ?? null, name: tool(l.name), arg: shortArg(l.input), since: at(l.ts), ms: null, done: false, error: false };
       if (e.id) tools.set(e.id, e); open.add(e); return add(e); }
     if (l.kind === 'result') { const e = tools.get(l.id); if (!e) return none; tools.delete(l.id); open.delete(e);
@@ -278,6 +281,8 @@ function card(e, ctx) {
   if (e.kind === 'you') return `<div class="who">you · ${at}</div><div class="bubble txt">${block(e.text, ctx)}</div>`;
   if (e.kind === 'controller') return `<div class="who">controller · ${at}</div><div class="msg txt">${block(e.text, ctx)}</div>${shots(e.images, ctx.project)}`;
   if (e.kind === 'norn') return `<div class="who">norn · ${at}</div><div class="msg txt pre">${line(e.text, ctx)}</div>`;
+  if (e.kind === 'qsay') return `<div class="who">you · in the thread of ${e.q ? rid(e.q) : "a question"} · ${at}</div><div class="bubble txt">${block(e.text, ctx)}</div>`;
+  if (e.kind === 'norn-event') return `<span class="line">${line(e.text, ctx)} · ${at}</span>`;
   if (e.kind === 'tool') { const now = ctx.now ?? Date.now(), s = fin(e.since) ? Math.max(0, Math.floor((now - e.since) / 1000)) : null;   // L3: running with its clock, then a tick and the duration
     return `<span class="tmark" aria-label="${e.done ? (e.error ? 'failed' : 'done') : 'running'}">${e.done ? (e.error ? '✗' : '✓') : '▸'}</span><code>${esc(e.name)}</code>${e.arg ? ` <span class="targ">${esc(e.arg)}</span>` : ''}`
       + (e.done ? (fin(e.ms) ? ` <span class="tdur">${e.ms < 1000 ? `${Math.round(e.ms)} ms` : e.ms < 60000 ? `${(e.ms / 1000).toFixed(1)} s` : mss(Math.round(e.ms / 1000))}</span>` : '') : ` <b class="tclock">${s === null ? '…' : mss(s)}</b>`); }
@@ -321,7 +326,7 @@ function card(e, ctx) {
 /** a check-in's expand: its entries (checkinFull) once loaded, the reason it could not load (a string), else a wait line the page fills on its first open */
 export const checkinBody = (full, ctx) => (Array.isArray(full) ? full.map(x => [line(x.headline, ctx), ...(x.subs || []).map(s => `${s.label ? `<b>${esc(s.label)}</b> ` : ''}${line(s.text, ctx)}`)].map(t => `<div class="txt">${t}</div>`).join('') + shots(x.images, ctx.project)).join('')
   : `<div class="txt mute small">${typeof full === 'string' ? `could not load the check-in's text: ${esc(full)}` : 'loading ...'}</div>`);
-const LINE = new Set(['segment', 'stop', 'interrupt', 'checkin', 'handoff']), PLAIN = new Set(['you', 'controller', 'tool', 'show', 'norn']);
+const LINE = new Set(['segment', 'stop', 'interrupt', 'checkin', 'handoff', 'norn-event']), PLAIN = new Set(['you', 'qsay', 'controller', 'tool', 'show', 'norn']);
 // META-CHAT-CONTROLS R1 (owner DIR-58): a filter with nothing in it says what it shows and why it is empty - never a blank screen
 const TALK_EMPTY = p => `This is Norn's own controller chat${p ? ` for ${esc(p)}` : ''}: a conversation of its own, separate from any Claude Code session in VS Code or a terminal (those are not shown here). It has no messages yet - type below to start; / shows the commands.`;
 const EMPTY = { needs: 'Nothing needs you right now.', checkin: 'No check-ins in the thread yet.', run: 'No runs in the thread yet.', merge: 'No merges in the thread yet.' };
