@@ -93,7 +93,7 @@ test('(d) no model_calib: every model "not calibrated", the weekly lines as with
   assert.equal(line(sp, /^- model readings not calibrated:/), '- model readings not calibrated: haiku, sonnet, opus, fable (norn calib --pct N --model <family>, or Settings > Usage calibration)');
   assert.doesNotMatch(sp, /^- model reading /m);
   for (const re of [/^- trailing 2 h/, /^- estimated weekly now/, /^RATE_OK=/, /^- dashboard chat/]) assert.equal(line(sm, re), line(sp, re), re + ' unchanged');
-  assert.equal(line(sp, /^- since calibration/), `- since calibration ${iso(T)}: transcripts $10.60 (+ check-ins $0.00) (+ nodes $0.00 for 0.0M cache reads at the window's $ per cache read, as of the last fill's ledger import: one push of lag) = 5.30 % at $2.00 per 1 %`, 'no model recorded: priced at the default model, no by-model part');
+  assert.equal(line(sp, /^- since calibration/), `- since calibration ${iso(T)}: transcripts $10.60 (+ check-ins $0.00) = 5.30 % at $2.00 per 1 %`, 'no model recorded: priced at the default model, no by-model part');
   assert.equal(line(sm, /^- since calibration/), line(sp, /^- since calibration/) + '; by model: Opus $10.00, Fable $0.60');
   const api = status(modeled, budget({ ...weekly(T), ...fableCalib(40, T), billing: 'api' }), now).text;
   assert.doesNotMatch(api, /model reading/);
