@@ -33,6 +33,6 @@ test('pageFn names, for every page, a served module that exports that render fun
   for (const tab of [...tabs, 'adopt']) {
     const [u, fn] = pageFn(tab), p = servedFile(u);
     assert.ok(p, `${tab}: ${u} is served`);
-    assert.match(fs.readFileSync(path.join(REPO, p), 'utf8'), new RegExp(`export (?:async )?function ${fn}\b|export const ${fn}\b`), `${tab}: ${p} exports ${fn}`);
+    assert.ok(new RegExp(`^export (?:async )?function ${fn}\\(|^export const ${fn} =`, 'm').test(fs.readFileSync(path.join(REPO, p), 'utf8')), `${tab}: ${p} exports ${fn}`);
   }
 });

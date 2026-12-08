@@ -19,13 +19,15 @@ import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { ENGINE, metaRoot, pathKey, fwd, loadMachine, loadProject } from './config.mjs';
 import { renameRetry } from './policy.mjs';
+import { servedFile } from './dashserved.mjs';
 
 // every: one run in N is counted (its line has w: N); blocks: per-block counts beside the function counts. Set from S1's gate
 // (NOTES-S1, 40 interleaved runs per cell, counting on against off within max(5 %, 10 ms)): cli, hook and tick over it with blocks, so
 // blocks off and the smallest N whose mean is inside; the supervisor and the server inside at every run with blocks. hook's budget
 // is shared with timing (DEC-a-927): counted one in 8 and timed one in 4, the two together within the gate (codetime.mjs's header).
 export const USE = { v: 1, slot_min: 15, grace_ms: 60000, dash_interval_ms: 900000,
-  kinds: { cli: { every: 4, blocks: false }, hook: { every: 8, blocks: false }, tick: { every: 8, blocks: false }, supervisor: { every: 1, blocks: true }, dash: { every: 1, blocks: true } } };
+  kinds: { cli: { every: 4, blocks: false }, hook: { every: 8, blocks: false }, tick: { every: 8, blocks: false }, supervisor: { every: 1, blocks: true }, dash: { every: 1, blocks: true },
+    page: { every: 1, blocks: false } } };   // RM-a-95 S2: the dashboard page's posts (countBrowser): every post, no blocks (the page has none)
 export const useDir = state => path.join(state, 'code', 'use');
 export const kindOf = argv => (['hook', 'scope'].includes(argv[0]) ? 'hook' : argv[0] === 'tick' ? 'tick' : argv[0] === 'dash' ? 'dash' : 'cli');
 // the command's first word only: a second word can be free text (norn ask "<text>")
@@ -131,6 +133,60 @@ export function handOver(state, line) {
   try { const f = slotFile(state, line.at); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.appendFileSync(f, JSON.stringify(line) + '\n'); return f; } catch { return null; }
 }
 
+// RM-a-95 S2: the dashboard page's own use (engine/dash/usecount.mjs, POST /api/code/use). The browser gives no offsets, so its line is
+// unit line: each name goes on the line of the code graph's definition of it in that file, an act handler (a property of a page's acts
+// object: no definition of its own) on its property's line inside a definition the graph has. A name placed neither way is left out and
+// counted in the line's skipped. The defs are the graph's at HEAD: a page served from uncommitted work may place a name a few lines off.
+const POSTED = { files: 200, names: 400, calls: 1e6 }, FN_KINDS = ['function', 'method'];
+const refused = why => Object.assign(new Error('code use post refused: ' + why), { status: 400 });
+const isObj = o => !!o && typeof o === 'object' && !Array.isArray(o);
+/** a post's body -> [[project path, [[name, calls]]]]; throws 400 on any URL the dashboard does not serve, a bad name or count, too many */
+export function postedFiles(data) {
+  if (!isObj(data?.files)) throw refused('no files');
+  const es = Object.entries(data.files);
+  if (es.length > POSTED.files) throw refused(`over ${POSTED.files} files`);
+  return es.map(([u, names]) => {
+    const p = servedFile(u);
+    if (!p) throw refused(`${u} is not a file the dashboard serves`);
+    if (!isObj(names) || Object.keys(names).length > POSTED.names) throw refused(`${u}: no names, or over ${POSTED.names}`);
+    const ns = Object.entries(names);
+    for (const [n, c] of ns) if (!/^[\w$-]{1,80}$/.test(n) || !Number.isInteger(c) || c < 1 || c > POSTED.calls) throw refused(`${u}: ${n.slice(0, 80)}`);
+    return [p, ns];
+  });
+}
+/** posted files, defsOf(path) -> Def[] | null (the graph's), textOf(path) -> source | null -> { files: { path: { f: [[name, line, calls]] } }, skipped (names) } */
+export function placeNames(posted, defsOf, textOf) {
+  const files = {}; let skipped = 0;
+  for (const [p, ns] of posted) {
+    const defs = defsOf(p) ?? [], f = []; let lines = null;
+    for (const [n, c] of ns) {
+      let at = defs.find(d => d.name === n && FN_KINDS.includes(d.kind))?.line;
+      if (at == null && defs.length) {
+        lines ??= (textOf(p) ?? '').split('\n');
+        const re = new RegExp(`^\\s*(['"]?)${n.split('$').join('\\$')}\\1\\s*:`), i = lines.findIndex((l, j) => re.test(l) && defs.some(d => d.line <= j + 1 && j + 1 <= d.end_line));
+        if (i >= 0) at = i + 1;
+      }
+      if (at == null) skipped++; else f.push([n, at, c]);
+    }
+    if (f.length) files[p] = { f };
+  }
+  return { files, skipped };
+}
+/** one post of the page -> { ok, counted, why, files?, skipped? }: refused (throws 400) before the rule; under the rule (policy.code.use,
+ *  useHome: never a test, a fixture state or a lane's dashboard) one line in the home state's spool. defsOf(paths) -> symbols' answer
+ *  (a test's stub; else the graph's of the home repo at HEAD, on an async norn-code run); no graph: nothing written */
+export async function countBrowser(data, { env = process.env, rand = Math.random, rule, defsOf, now = Date.now } = {}) {
+  const posted = postedFiles(data), d = decide('page', env, [], rand, rule);
+  if (!d.counting) return { ok: true, counted: false, why: d.why };
+  const { root, state } = d.home, rel = p => fwd(path.relative(root, path.join(ENGINE, '..', p))), files = posted.map(([p, ns]) => [rel(p), ns]);
+  const r = await (defsOf ?? (async ps => (await import('./codegraph.mjs')).symbolsA({ repo: root, files: ps })))(files.map(([p]) => p));
+  if (!r || r.ok === false) return { ok: true, counted: false, why: 'no code graph: ' + (r?.why ?? 'no answer') };
+  const text = p => { try { return fs.readFileSync(path.join(root, p), 'utf8'); } catch { return null; /* gone: only the graph's own names place */ } };
+  const placed = placeNames(files, p => r.files?.[p]?.defs ?? null, text);
+  const line = { v: USE.v, src: 'browser', kind: 'page', cmd: 'page', entry: 'engine/dash/index.html', at: now(), w: d.every, unit: 'line', ...placed };
+  return { ok: true, counted: !!handOver(state, line), why: d.why, files: Object.keys(placed.files).length, skipped: placed.skipped };
+}
+
 // the session: started now; take() -> the line's files since the last take (a take resets V8's counters), or null when discard
 function counter({ blocks, root, state }) {
   const { Session } = require('node:inspector'), s = new Session(), born = performance.timeOrigin, known = new Map(), rootUrl = pathToFileURL(root).href + '/', cache = srcCache(state);
@@ -169,11 +225,11 @@ export function openCount({ kind, cmd, entry, state, root, w = 1 }) {
   return { take };
 }
 
-// the draw first (an uncounted run reads no file), then the rule -> { counting, why, home, every }
-function decide(kind, env, argv, rand) {
+// the draw first (an uncounted run reads no file), then the rule (rule: homeWhy's tmp / engine, a test's layout) -> { counting, why, home, every }
+function decide(kind, env, argv, rand, rule) {
   const every = USE.kinds[kind]?.every ?? 1;
   if (every > 1 && !(rand() < 1 / every)) return { counting: false, why: `not drawn (one run in ${every})` };
-  const { home, why } = homeWhy(env, argv);
+  const { home, why } = homeWhy(env, argv, rule);
   return { counting: !!home, why, home, every };
 }
 
