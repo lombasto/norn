@@ -36,9 +36,12 @@ import { closedDays as timeDays, dirs as timeDirs } from './codetimestore.mjs';
 // SPEC 3.3 as data: the shared kinds publish their log, the local kinds with a read-only copy publish it under copy/, the rest stay local
 const COPIED = ['run', 'deliverable'];
 const logsOf = ks => [...new Set(ks.map(k => KINDS[k].file + '.jsonl'))];
-/** what a home branch carries per project: { from: file in the state dir, to: path under <project>/ on home/<id> (and under homes/<h>/) } */
+/** what a home branch carries per project: { from: file in the state dir, to: path under <project>/ on home/<id> (and under homes/<h>/) }; a
+ *  file a home does not have is not published (RM-a-93 S3: code/summaries.json, the area summaries, written at the one home whose
+ *  policy.code.summary is on; the other home reads the copy, codesummary.mjs readSummaries) */
 export const HOME_FILES = [{ from: 'home.json', to: 'home.json' }, ...logsOf(SHARED_KINDS).map(f => ({ from: f, to: f })), { from: 'relay.jsonl', to: 'relay.jsonl' },
-  ...logsOf(COPIED).map(f => ({ from: f, to: `copy/${f}` })), { from: 'seen.json', to: 'seen.json' }, { from: CAPS_FILE, to: CAPS_FILE }];
+  ...logsOf(COPIED).map(f => ({ from: f, to: `copy/${f}` })), { from: 'seen.json', to: 'seen.json' }, { from: CAPS_FILE, to: CAPS_FILE },
+  { from: 'code/summaries.json', to: 'code/summaries.json' }];
 const HOME_SPEC = '+refs/heads/home/*:refs/sync/home/*';
 const SEG = /^[A-Za-z0-9][A-Za-z0-9_.-]*$/;
 

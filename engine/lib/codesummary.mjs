@@ -5,8 +5,9 @@
 // without tools through the second voice's route and launcher (slop/voice.mjs voiceRoute, askVoice) at the policy table's `summary` class,
 // then checks every sentence's [path:from-to] against the headers it was shown: a sentence with no source or a bad one is dropped, fewer
 // than two checked sentences store nothing. The one store <state>/code/summaries.json, the one reader readSummaries. A person's pinned text
-// is never overwritten. S11: every `norn code summary` run that reads the facts stores each area's input hash, files, lines and per-file
-// header hashes (<state>/code/summary-inputs.json), so the page (readAreas) and the tick (nextArea, codecli.mjs tickSummary, behind
+// is never overwritten. RM-a-93 S3: one home writes, both read: the reader fills an area this home has no entry for from another home's
+// copy (the sync fetch's homes/<h>/code/summaries.json) written at this very input hash. S11: every `norn code summary` run that reads
+// the facts stores each area's input hash, files, lines and per-file header hashes (<state>/code/summary-inputs.json), so the page (readAreas) and the tick (nextArea, codecli.mjs tickSummary, behind
 // policy.code.summary) know what is missing or stale without the graph; a refused write is kept in summary-tried.json so the tick waits.
 import fs from 'node:fs';
 import os from 'node:os';
@@ -23,6 +24,7 @@ import { voiceRoute, askVoice } from './slop/voice.mjs';
 import { classExecutor } from './critique.mjs';
 import { projectHome } from './monorepo.mjs';
 import { readJsonS } from './fsnap.mjs';
+import { HOME_RE } from './records.mjs';
 import { loadMachine, metaRoot } from './config.mjs';
 import { num } from './slop/loc.mjs';
 
@@ -150,16 +152,26 @@ async function saveStore(state, st) { await fs.promises.mkdir(path.dirname(summa
 
 /** a stored entry against its input's hash now -> 'missing' | 'fresh' | 'stale' | 'pinned' | 'pinned-stale' (readSummaries' states) */
 export const stateOf = (e, h) => !e || (!e.text && !e.pinned) ? 'missing' : e.pinned ? (e.pinned.hash === h ? 'pinned' : 'pinned-stale') : e.hash === h ? 'fresh' : 'stale';
+// RM-a-93 S3: the other homes' stores as the sync fetch copied them (<state>/homes/<h>/code/summaries.json; the home with the switch off
+// publishes none), in home order. Read only: a write, the tick and nextArea read this home's own store.
+async function copiesOf(state) {
+  const hs = (await fs.promises.readdir(path.join(state, 'homes'), { withFileTypes: true }).catch(e => { if (e.code === 'ENOENT') return []; throw e; }))
+    .filter(d => d.isDirectory() && HOME_RE.test(d.name)).map(d => d.name).sort();
+  return Promise.all(hs.map(async h => ({ h, st: await readStore(path.join(state, 'homes', h)) })));
+}
 /**
- * The one reader: hashes (Map<area, the hash of its input now>) -> { [area]: { state, ...stored } } for those areas. state: 'missing'
+ * The one reader: hashes (Map<area, the hash of its input now>) -> { [area]: { state, home, ...stored } } for those areas. state: 'missing'
  * (nothing written), 'fresh' / 'stale' (the stored hash is / is not the input's), 'pinned' / 'pinned-stale' (a person's text, written at
- * this hash / before the area changed).
+ * this hash / before the area changed). home: null (this home's store) or the home whose copy gave it: one home writes and both read, so an
+ * area this home has no entry for takes another home's entry written at this very hash (same commit, same headers); this home's own wins.
  */
 export async function readSummaries(state, hashes) {
-  const st = await readStore(state), out = {};
+  const st = await readStore(state), copies = await copiesOf(state), out = {};
   for (const [area, h] of hashes) {
-    const e = st.areas[area];
-    const s = stateOf(e, h); out[area] = s === 'missing' ? { state: s } : { ...e, state: s };
+    const e = st.areas[area], s = stateOf(e, h);
+    if (s !== 'missing') { out[area] = { ...e, state: s, home: null }; continue; }
+    const c = copies.map(({ h: home, st: o }) => ({ home, e: o.areas[area], s: stateOf(o.areas[area], h) })).find(x => x.s === 'fresh' || x.s === 'pinned');
+    out[area] = c ? { ...c.e, state: c.s, home: c.home } : { state: s };
   }
   return out;
 }
@@ -173,7 +185,8 @@ export async function saveInputs(state, F, now = Date.now()) {
   await atomicWriteAsync(inputsFile(state), JSON.stringify({ v: SUMMARY.v, commit: F.commit ?? F.graph.stamp?.commit ?? null, at: new Date(now).toISOString(), areas }, null, 1));
 }
 /**
- * The Map's cards (code-heat S11): per area of the stored inputs { id, files, lines, state, at, commit, model, text, sentences, pinned,
+ * The Map's cards (code-heat S11): per area of the stored inputs { id, files, lines, state, at, commit, model, text, sentences, pinned, home
+ * (readSummaries': null, or the home whose copy wrote it),
  * changed (the files whose header or exports moved since the text was written, added and removed ones too: 0 when fresh; null when
  * missing or written before S11 kept them) }, largest first | null (no inputs read yet: `norn code summary` reads them). A broken
  * summaries.json throws (readSummaries).
@@ -183,7 +196,7 @@ export async function readAreas(state) {
   if (!ins) return null;
   const read = await readSummaries(state, new Map(Object.entries(ins.areas).map(([a, x]) => [a, x.hash])));
   const moved = (was, now) => (was ? [...new Set([...Object.keys(was), ...Object.keys(now || {})])].filter(f => was[f] !== now?.[f]).length : null);
-  return Object.entries(ins.areas).map(([id, x]) => { const e = read[id]; return { id, files: x.files, lines: x.lines ?? null, state: e.state, at: e.at ?? null, commit: e.commit ?? null, model: e.model ?? null, text: e.text ?? null, sentences: e.sentences ?? [], pinned: e.pinned ?? null, changed: e.state === 'missing' ? null : moved(e.heads, x.heads) }; }).sort(byLines);
+  return Object.entries(ins.areas).map(([id, x]) => { const e = read[id]; return { id, files: x.files, lines: x.lines ?? null, state: e.state, at: e.at ?? null, commit: e.commit ?? null, model: e.model ?? null, text: e.text ?? null, sentences: e.sentences ?? [], pinned: e.pinned ?? null, home: e.home ?? null, changed: e.state === 'missing' ? null : moved(e.heads, x.heads) }; }).sort(byLines);
 }
 /**
  * The tick's pick (pure): inputs (summary-inputs.json), store (summaries.json), tried (summary-tried.json), now -> the area to write | null:
@@ -285,12 +298,13 @@ export async function summaryCmd(argv, { out, err, where, facts = null, ask = nu
     return 0;
   }
   const shown = area ? [area] : areas, read = await readSummaries(w.state, new Map(shown.map(a => [a, inputOf(a).hash])));
-  const rows = shown.map(a => { const e = read[a]; return { area: a, state: e.state, at: e.at ?? null, age_d: e.at ? Math.floor((now - Date.parse(e.at)) / day) : null, commit: e.commit ?? null, model: e.model ?? null, tokens: e.tokens ?? null, cut: e.cut ?? null, dropped: e.dropped ?? null, text: e.pinned?.text ?? e.text ?? null, pinned: e.pinned ?? null }; });
+  const rows = shown.map(a => { const e = read[a]; return { area: a, state: e.state, at: e.at ?? null, age_d: e.at ? Math.floor((now - Date.parse(e.at)) / day) : null, commit: e.commit ?? null, model: e.model ?? null, tokens: e.tokens ?? null, cut: e.cut ?? null, dropped: e.dropped ?? null, text: e.pinned?.text ?? e.text ?? null, pinned: e.pinned ?? null, home: e.home ?? null }; });
   if (f.json) { out(JSON.stringify(rows)); return 0; }
   const spent = rows.reduce((s, r) => ({ in: s.in + (r.tokens?.in ?? 0), out: s.out + (r.tokens?.out ?? 0) }), { in: 0, out: 0 });
+  const at = r => (r.home ? ` at home ${r.home}` : '');   // another home's copy (readSummaries)
   const line = r => r.state === 'missing' ? `${r.area}  missing: not written yet (norn code summary write ${r.area})`
-    : r.state.startsWith('pinned') ? `${r.area}  ${r.state}: written by ${r.pinned.by} on ${r.pinned.at.slice(0, 10)}${r.state === 'pinned-stale' ? ': the area changed since, check it' : ''}`
-    : `${r.area}  ${r.state}: written ${r.at.slice(0, 10)} (${r.age_d} d ago) at ${String(r.commit).slice(0, 12)} by ${r.model}, headers cut at ${r.cut}, ${r.dropped} dropped; tokens ${num(r.tokens.in)} in, ${num(r.tokens.out)} out${r.state === 'stale' ? ': written before the last changes to its headers, exports or files' : ''}`;
+    : r.state.startsWith('pinned') ? `${r.area}  ${r.state}: written by ${r.pinned.by} on ${r.pinned.at.slice(0, 10)}${at(r)}${r.state === 'pinned-stale' ? ': the area changed since, check it' : ''}`
+    : `${r.area}  ${r.state}: written ${r.at.slice(0, 10)} (${r.age_d} d ago) at ${String(r.commit).slice(0, 12)} by ${r.model}${at(r)}, headers cut at ${r.cut}, ${r.dropped} dropped; tokens ${num(r.tokens.in)} in, ${num(r.tokens.out)} out${r.state === 'stale' ? ': written before the last changes to its headers, exports or files' : ''}`;
   out([`code summary: ${rows.length} area${rows.length === 1 ? '' : 's'}, tokens spent on the stored texts ${num(spent.in)} in, ${num(spent.out)} out`, ...rows.map(line), ...(area && rows[0].text ? ['', rows[0].text] : [])].join('\n'));
   return 0;
 }

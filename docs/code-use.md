@@ -60,7 +60,10 @@ the slots it holds), `meta.json` (since, as of, each path's last call and first 
   changed makes no commit.
 - **The map**: a fold that folded at least one run redraws Code > Map (`codemapdata.mjs` `drawMap`) when the drawn page's counts
   (`map.json` `use.as_of`) are `USE_STORE.redraw_min` (15) minutes old or more, from the stored graph (`noIndex`); no graph keeps the
-  drawn page. The fold's answer carries `map`: `null` (not due) or `{ drawn, sha | why }`.
+  drawn page. The fold's answer carries `map`: `null` (not due) or `{ drawn, sha | why }`. The map counts what the readers join (below):
+  MapData's `window.homes` is useAt's `homes` and `window.where` its words (`homesText`), so the legend reads "real use on this computer" or
+  "real use on 2 computers (here and home b to <day>)", the drawer adds "counted on 2 computers (...)" when a copy was joined, and the
+  Code page's map line (`map.json` `use.where`) says the same.
 
 ## The readers (never fold, never write)
 

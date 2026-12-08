@@ -35,6 +35,7 @@ export function pickUse(D, i, now) {
     return { line: 'not measured', notes: [!D.window.as_of ? 'no counts yet' : js && node ? 'browser code: not counted there' : 'no counter for this language yet'] };
   }
   const runs = u ? D.sources[u[5]]?.runs ?? 0 : D.sources.find(x => x.name === 'node')?.runs ?? 0, flags = u ? u[6] : 0;
+  if (Object.keys(D.window.homes).length) notes.push(`counted on ${D.window.where}`);   // another home's days joined: the runs are both computers'
   if (s === 0) {
     const since = [D.window.since, u && u[4] !== null ? pkDay(u[4]) : null].filter(Boolean).sort().pop();
     if (since) notes.push(`counted since ${since}`);
