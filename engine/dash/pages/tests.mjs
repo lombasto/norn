@@ -1,5 +1,5 @@
 // The Tests page (SPEC dash-owner-1123 s.1; its renderers copied from ui.mjs, which the SHELL lane then drops and wires this module in):
-// a summary of numbers, the open alerts the test machinery raised (linked to their Inbox question), four sub-views (testparts.mjs
+// a summary of numbers, the open alerts the test machinery raised (each opens its question in the controller window's inbox panel, X2d), four sub-views (testparts.mjs
 // TESTS_SUBS), each its own part of /api/tests, and the test detail drawer (#tests-case, URL &case=<id>):
 //   Suite            - every test case (`norn tests index` cases.json) with its lines, last and median time here (the machine's case log)
 //                      and, apart, its last time and result on the CI runner (rows marked ci), sorted and filtered, capped with show more;
@@ -35,7 +35,7 @@ function testsAlerts(d) {
     const rk = q.recommend?.key;
     return `<div class="item" id="tests-alert-${esc(q.id)}">${chip('needs', q.id)}<div style="flex:1;min-width:0"><b>${esc(q.title)}</b>
       <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">${(q.options || []).map(o => { const k = o.key ?? o.k; return `<button class="${k === rk ? 'primary' : ''}" data-act="answer" data-project="${esc(d.project)}" data-id="${esc(q.id)}" data-choice="${esc(k)}" data-text="${esc(`(${k}) ${o.text ?? o.t ?? ''}`)}">${esc(o.text ?? o.t ?? k)}${k === rk ? ' - recommended' : ''}</button>`; }).join('')}
-      <button class="lnk" data-tab="inbox">Open in Inbox</button></div></div></div>`; }).join('')}</div>`;
+      <button class="lnk" data-act="cw-panel" data-id="${esc(q.id)}">Open in Inbox</button></div></div></div>`; }).join('')}</div>`;
 }
 
 // ---- Suite: the over-time charts (folded), then every test case ----
@@ -85,7 +85,7 @@ function testsCase(d) {
     : '<p class="small mute">no CI run read for it</p>';
   const prot = `<div class="small">reaches <b>${int((c.reaches || []).length)}</b> source files · sole test of <b>${int(soleSet.size)}</b> <span class="mute">(its file's impact)</span></div>
     <p class="small tsrcs">${[...soleSet].map(s => `${srcBtn(s, null, s)} <span class="chip warn">sole</span>`).concat(others.slice(0, 20).map(s => srcBtn(s, null, s))).join(' ')}${others.length > 20 ? ` <span class="mute">+${int(others.length - 20)} more</span>` : ''}</p>`;
-  const al = (c.alerts || []).length ? (c.alerts || []).map(a => `<div>${chip('needs', a.id)} <button class="lnk" data-tab="inbox">${esc(a.title)}</button></div>`).join('') : '<span class="mute">none</span>';
+  const al = (c.alerts || []).length ? (c.alerts || []).map(a => `<div>${chip('needs', a.id)} <button class="lnk" data-act="cw-panel" data-id="${esc(a.id)}">${esc(a.title)}</button></div>`).join('') : '<span class="mute">none</span>';
   return `<aside id="tests-case" class="drawer tcase" aria-label="Test detail"><div class="dh"><b class="tname">${esc(c.name)}</b><span class="spacer"></span>${x}</div>
     <div class="small mono">${esc(c.file)}:${esc(c.line)}-${esc(c.line + c.lines - 1)} · ${int(c.lines)} line${c.lines === 1 ? '' : 's'} · ${esc(c.runner)}</div>
     <p class="small">checks: ${esc(c.desc)}</p>
