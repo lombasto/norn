@@ -47,7 +47,7 @@ const pct = (n, of) => (of ? (100 * n) / of : null);
 /** The list price of one run in $: Claude = its tokens x their model's list price (usage-context S1b: its session in the account cache, the
  *  runs table's $; the CLI's cost_usd left out the subagents); a typed executor = its price_usd_per_mtok x tokens; else null. */
 function usdOf(r, u, executors) {
-  if (u.tokens) return u.tokens.usd;
+  if (u.family === 'claude') return u.tokens ? u.tokens.usd : null;   // a provider's tokens carry a Claude list $: its own price below
   const price = executors?.[r.data?.executor]?.price_usd_per_mtok;
   return typeof price === 'number' && Number.isFinite(u.total) ? (u.total / 1e6) * price : null;
 }
