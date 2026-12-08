@@ -86,6 +86,12 @@ its own.
   readers count it as another version (`old_version`), and the next fold of that day starts it over.
 - **Keeping**: day files older than 30 days are removed at each fold. When `days/` is over 20 MB, the line maps (`l`) of the oldest
   days are dropped first (`lines_dropped`); `norn code time` names those days.
+- **Shared with the other homes** (RM-a-93): on a synced project, each publish (`engine/lib/sync.mjs`) puts the closed day files of
+  the 7-day window on the home branch, verbatim: `closedDays(state, now)` lists them, the window's days before today that have a file
+  (`code/time/days/<YYYY-MM-DD>.json`). Today's file is never shared, since every fold rewrites it, so the other homes see a day once
+  it has closed: a day late at most. A day that leaves the window leaves the branch. Another home's fetch writes the copy at
+  `<state>/homes/<h>/code/time/days/<YYYY-MM-DD>.json`, and keeps a copy whose day left the branch. A publish where no closed day
+  changed makes no commit.
 
 ## The readers (never fold, never write)
 
