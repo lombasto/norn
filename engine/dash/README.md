@@ -28,7 +28,7 @@ when nothing is synced), `homes` = each other home from its read-only run copy w
 its heartbeat (`polled_at`), the last fetch, `stale` (heartbeat older than `policy.sync.heartbeat_min`, or the fetch failed), its
 machine caps (the newest of its published `caps.json`) and `by_project`: per synced project its running and queued counts, its `max`
 (that project's published ceiling, else that home's machine cap; `null` when it published no caps for it) and `runs`, its lanes at work
-(lane, stage, state, start; running first), `unsynced` = the projects with no `home.json`, `outside` = the sessions Norn did not start, as
+(lane, stage, role - worker, helper or merge -, state, start; running first), `unsynced` = the projects with no `home.json`, `outside` = the sessions Norn did not start, as
 `{ claude, codex, at }` or `{ unknown: '<why>', at }` (never a bare `null`). A number that is not known is `null` with its reason.
 It is the header's one source: the old `pool` and `running.share` fields are gone (header-agents S6).
 
@@ -59,7 +59,10 @@ setup --apply` beside it) is taken the same way. No restart.
   count when it published no caps), the project and its lane at work (`idle` when none), the age of its numbers (amber with a `stale` tag
   when stale); the other homes are `+n more`, amber with `n stale` when a hidden one is stale. Then the totals line is named after this
   home instead of `Total`. Below 1280 px the area folds to the sync mark and the count (amber when a home is stale) on the box's top edge;
-  on a phone it leaves the closed box. Open, one row
+  on a phone it leaves the closed box. A click on a home's line (or its row in the open list) opens that home's panel (`homePanel`, S9:
+  a row per synced project with its n/max, each run under it with lane, stage, role, queued and age; why when stale; no link to its runs,
+  the Runs page has none for another home); `+n more` or the folded count opens every synced session (`allPanel`: a row per home, a
+  click opens its panel). Esc, a click outside or a project change closes it, the focus back on its button; on a phone it is a sheet. Open, one row
   per project in the picker's order, Total, the synced sessions (every other home, a row each with a row per synced project under it:
   its n/max and its lanes at work, and what they cover), a foot line (`3 queued are held: hemline is paused · outside
   Norn: Claude 2, Codex 0 at 18:07`, or why the outside sessions are not known), `+ Add a project`, `Capacity settings`. Each

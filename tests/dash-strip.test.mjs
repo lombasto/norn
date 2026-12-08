@@ -181,7 +181,7 @@ test('headcount: every project whatever the page shows; the other home from its 
       { project: 'other', workers: 0, merge: 1, codex: 1, own: 0, queued: 1, held: 0, pause: null, reserve: 0, ceiling: null, checkin: 0, chat: 0, helpers: 0,
         models: [{ executor: 'codex-astra', model: null, n: 1 }, { executor: 'fake', model: null, n: 1 }] }]);
     assert.deepEqual(h.homes, [{ home: 'b', name: null, running: { workers: 1, merge: 0, codex: 0, own: 0 }, queued: 0,
-      by_project: [{ project: 'kestrel', running: { workers: 1, merge: 0, codex: 0, own: 0 }, queued: 0, max: 8, runs: [{ lane: 'b/slop', stage: null, state: 'running', at: h.homes[0].by_project[0].runs[0]?.at }] }],
+      by_project: [{ project: 'kestrel', running: { workers: 1, merge: 0, codex: 0, own: 0 }, queued: 0, max: 8, runs: [{ lane: 'b/slop', stage: null, role: 'worker', state: 'running', at: h.homes[0].by_project[0].runs[0]?.at }] }],
       polled_at: t0, fetch_error: null, stale: false, caps: { claude: 8, merge: 1, codex: 2, at: t0 } }]);
     assert.deepEqual(h.unsynced, ['other']);
     assert.ok(!('pool' in ov) && !('share' in ov.running), 'header-agents S6: the old pool / share payload is gone (the Workers box reads headcount)');

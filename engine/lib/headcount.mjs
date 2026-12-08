@@ -39,7 +39,8 @@ const capsOf = c => (obj(c) ? { claude: cap(c.max_claude_workers), merge: cap(c.
 const newest = by => (obj(by) ? Object.values(by).filter(obj).reduce((a, c) => (!a || Date.parse(c.at ?? '') > Date.parse(a.at ?? '') ? c : a), null) : null);
 // header-agents S8: a synced project's max there - its own ceiling, else that home's machine cap; no caps file for it = no max
 const maxOf = c => (obj(c) ? cap(c.ceiling) ?? cap(c.max_claude_workers) : null);
-const laneOf = r => ({ lane: r.data?.lane ?? null, stage: r.data?.stage ?? null, state: r.state, at: time(r.created) });
+// header-agents S9: its role for the home's panel (mock C) - a helper by its data.role, a landing stage is merge, else a worker
+const laneOf = (r, k) => ({ lane: r.data?.lane ?? null, stage: r.data?.stage ?? null, role: r.data?.role ?? (k === 'merge' ? 'merge' : 'worker'), state: r.state, at: time(r.created) });
 const atWork = (a, b) => (a.state === b.state ? String(a.at).localeCompare(String(b.at)) : a.state === 'running' ? -1 : 1);
 // the outside sessions: a sample gives the two counts; without one the reason must be said ("not counted" with no reason is not
 // representable). A reason wins over an older sample: after a failed listing the last numbers are not passed off as now. No sample time
@@ -94,7 +95,7 @@ export function headcount({ now = Date.now(), staleMs, budget, projects = [], ho
     for (const r of h.runs ?? []) {
       const k = kindOf(r.data); if (!queues(k) || (r.state !== 'running' && r.state !== 'queued')) continue;
       const name = r.project ?? null; if (!per.has(name)) per.set(name, row(name));
-      const p = per.get(name); p.runs.push(laneOf(r));
+      const p = per.get(name); p.runs.push(laneOf(r, k));
       if (r.state === 'queued') { queued++; p.queued++; } else { running[k]++; p.running[k]++; }
     }
     for (const p of per.values()) p.runs.sort(atWork);

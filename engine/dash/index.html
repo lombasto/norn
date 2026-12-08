@@ -109,7 +109,7 @@ import { initLook, setLook, setTheme, setQuiet, look, ground, assetImg, assetUrl
 import { badgeCount, orcBadge, bestAction, orcLine, mayAppear, logAppearance, stillOnly, createStage, avoidRects, MOODS, YELL, BURST_LOOPS, moodBurst, playStrip, framePos } from '/norn/orc.mjs';
 import { createScheduler, play, rowKeys, enterNew } from '/norn/motion.mjs';
 import { routeTab, renderBar, renderMore, renderStatus, renderCog, renderVersion, renderReach, renderReachPop, checkinStatus, keysOf, refetchFor } from '/shell.mjs';
-import { workersBox, listOpts, listKey } from '/widgets.mjs';
+import { workersBox, listOpts, listKey, panelKey } from '/widgets.mjs';
 import { createChatView } from '/chatview.mjs';
 import { createWindow, questionOf, FEED_KEYS } from '/cwindow.mjs';
 import { inboxPanel } from '/pages/inbox.mjs';
@@ -126,6 +126,7 @@ const S = { tab: routeTab(qs.get('tab')), run: qs.get('run') || null, homeOpen: 
   case: qs.get('case') || null, codeFile: qs.get('file') || null, dwarf: qs.get('dwarf') || null, testsSort: null, testsQ: '', codeSort: null, codeFolder: null, codeReading: null,
   sub: qs.get('sub'), finding: qs.get('finding'), findScroll: !!qs.get('finding'), slopKind: qs.get('kind') === 'ready' ? 'ready' : null, subLimit: null, parts: {}, partsBusy: {},
   wk: { open: false, active: 0, query: '', at: 0 },   // header-agents S5: the Workers box's list (open, its active option, the typed letters)
+  wkPanel: null, wkFrom: null,   // header-agents S9: the open synced panel (a home id, 'all' or null) and what opened it (its selector, the project then)
   rm: parseRmHash(location.hash), rmJump: /^#(w+-)?rm-/.test(location.hash) };   // META-ROADMAP S2: the Roadmap filters; the scope / a deep link live in the hash
 // META-ROADMAP S2b: the Roadmap view (tree / board) - the hash first, else this viewer's last choice, else the tree (also on a phone)
 S.rm.view = S.rm.view || (() => { try { return localStorage.getItem('meta-rmview'); } catch { return null; } })() || null;
@@ -1153,7 +1154,8 @@ function choose(id) {
 const wkOrder = () => S.projects.map(p => p.name);
 function paintWorkers() {
   const w = $('#workers'), t = document.createElement('template'); if (!w) return;
-  t.innerHTML = workersBox(S.ov?.headcount ?? null, { project: S.project, order: wkOrder(), open: S.wk.open, active: S.wk.active, now: S.at }); const nw = t.content.firstElementChild;   // S11: another home's age on the clock of the strip answer (the headcount carries none)
+  if (S.wkPanel && S.wkFrom?.project !== S.project) { S.wkPanel = null; S.wkFrom = null; }   // header-agents S9: a project change closes the panel
+  t.innerHTML = workersBox(S.ov?.headcount ?? null, { project: S.project, order: wkOrder(), open: S.wk.open, active: S.wk.active, panel: S.wkPanel, now: S.at }); const nw = t.content.firstElementChild;   // S11: another home's age on the clock of the strip answer (the headcount carries none)
   const row = w.querySelector('#wk-row');
   if (!row) { w.replaceWith(nw); return; }
   const nr = nw.querySelector('#wk-row'), sc = w.querySelector('.scr')?.scrollTop ?? 0;   // the row stays the same element: it keeps the focus
@@ -1163,25 +1165,46 @@ function paintWorkers() {
   w.querySelector('.wsync')?.remove(); const sy = nw.querySelector('.wsync'); if (sy) w.querySelector('.wkg').after(sy);   // header-agents S8: the synced sessions
   const ol = w.querySelector('#wk-list'), nl = nw.querySelector('#wk-list');
   if (ol) ol.remove(); if (nl) { w.append(nl); nl.querySelector('.scr').scrollTop = sc; }
+  const op = w.querySelector('#wk-panel'), np = nw.querySelector('#wk-panel'), had = op?.contains(document.activeElement);   // S9: a new count redraws the panel; it keeps the focus in it
+  op?.remove(); if (np) { w.append(np); if (had) np.focus(); } else if (S.wkPanel) { S.wkPanel = null; S.wkFrom = null; }   // its home left the count: closed
+}
+// header-agents S9: open or close the synced panel (one home's or every session's); it and the list are never open together. Closed with the
+// focus back: the button that opened it if it is still shown (a phone's list row is gone with the list: the combobox row)
+function wkPanelSet(s) {
+  const by = S.wkFrom?.by; S.wkPanel = s.panel; S.wkFrom = s.panel ? s.from : null;
+  if (s.panel) S.wk = { ...S.wk, open: false };
+  paintWorkers();
+  if (s.panel) $('#wk-panel')?.focus();
+  else if (s.focus) ([...document.querySelectorAll(`#workers ${by}`)].find(x => x.offsetParent) ?? $('#wk-row'))?.focus();
 }
 function wkSet(s) {
-  S.wk = { open: s.open, active: s.active, query: s.query ?? '', at: s.at ?? 0 }; paintWorkers();
+  S.wk = { open: s.open, active: s.active, query: s.query ?? '', at: s.at ?? 0 }; if (s.open) { S.wkPanel = null; S.wkFrom = null; } paintWorkers();
   if (s.open) document.getElementById('wk-opt-' + s.active)?.scrollIntoView({ block: 'nearest' });
   if (s.focus) $('#wk-row')?.focus();
   if (s.chose) choose(s.chose);
 }
 const wkState = () => ({ ...S.wk, pick: S.project, opts: listOpts(wkOrder()) });
 document.addEventListener('keydown', e => {
+  const p = e.target.closest?.('#wk-panel');
+  if (p) {   // S9: the panel's keys (panelKey); Tab out closes it after the browser has moved the focus on
+    const bs = [...p.querySelectorAll('button')], s0 = { panel: S.wkPanel, from: S.wkFrom }, s = panelKey(s0, { key: e.key, shift: e.shiftKey, first: e.target === p || e.target === bs[0], last: e.target === bs.at(-1) });
+    if (s === s0) return; if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); wkPanelSet(s); } else setTimeout(() => wkPanelSet(s)); return;
+  }
   if (e.target.id !== 'wk-row') return;
   const s0 = wkState(), s = listKey(s0, { key: e.key, alt: e.altKey, ctrl: e.ctrlKey, meta: e.metaKey, now: Date.now() });
   if (s === s0) return;
   if (e.key !== 'Tab') e.preventDefault(); if (e.key === 'Escape') e.stopPropagation();
   wkSet(s);
 });
-// a click on the row opens or closes the list, on an option picks it; a click outside closes it without picking
+// a click on the row opens or closes the list, on an option picks it; a click outside closes it without picking. S9: a synced home (its line,
+// its list row, its row in every session's panel) opens its panel, "+n more" or the folded count every session's; again, or outside, closes
 document.addEventListener('click', e => {
   const o = e.target.closest?.('#wk-list [data-pick]');
   if (o) { wkSet({ ...wkState(), open: false, chose: o.dataset.pick, focus: true }); return; }
+  const h = e.target.closest?.('#workers [data-home], #workers [data-all]');
+  if (h) { const id = h.dataset.home ?? 'all', inner = !!h.closest('#wk-panel'); wkPanelSet(S.wkPanel === id && !inner ? { panel: null } : { panel: id, from: inner ? S.wkFrom : { by: h.dataset.home ? `[data-home="${CSS.escape(id)}"]` : '[data-all]', project: S.project } }); return; }
+  if (e.target.closest?.('#wk-panel [data-close]')) { wkPanelSet({ panel: null, focus: true }); return; }
+  if (S.wkPanel && !e.target.closest?.('#wk-panel')) wkPanelSet({ panel: null });
   if (e.target.closest?.('#wk-row')) { const s = wkState(); wkSet(s.open ? { ...s, open: false } : listKey({ ...s, open: false }, { key: 'Enter' })); return; }
   if (S.wk.open && !e.target.closest?.('#wk-list')) wkSet({ ...wkState(), open: false });
 });
