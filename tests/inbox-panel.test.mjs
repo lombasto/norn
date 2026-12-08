@@ -27,6 +27,15 @@ test('I1 the Inbox page and the panel draw the card from one component', () => {
   for (const x of ['openq', 'class="opt', 'data-act="answer"', 'radiogroup']) assert.ok(!cw.includes(x), `cwindow.mjs draws no ${x}`);
 });
 
+// no-shim S3c (RM-38): an option is { key, text, cost? } (records.mjs takes no other shape); the short spellings are no option fields
+test('an option { k, t, c } renders no key; { key, text, cost } renders as today', () => {
+  const old = { ...Q, id: 'Q-9', options: [{ k: 'x', t: 'short door', c: '9 h' }], recommend: { k: 'x', why: 'old' } }, html = card(inbox({ items: [old] }, ctx), 'Q-9');
+  assert.ok(html, 'the card draws');
+  for (const x of ['data-key="x"', '>x</b>', 'short door', '9 h', '(x)', 'recommended']) assert.ok(!html.includes(x), `the short spelling draws no ${x}`);
+  const now = card(inbox({ items: [Q] }, ctx), 'Q-4');
+  for (const x of ['data-key="a"', 'data-key="b"', '<b class="okey">a</b>', 'one door', 'two doors', '1 h', 'data-text="(a) one door"', 'recommended']) assert.ok(now.includes(x), x);
+});
+
 test('I1 the panel\'s four views: Needs you (questions and cards), Now, Orders, Resolved', () => {
   const needs = inboxPanel('needs', { items: [Q, HOLD, R] }, ctx);
   assert.ok(card(needs, 'Q-4')); assert.match(needs, /id="inbox-machine"/, 'the cards that wait on a tap'); assert.doesNotMatch(needs, /id="qr-Q-2"/, 'no resolved one');

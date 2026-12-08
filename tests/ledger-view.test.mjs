@@ -46,6 +46,15 @@ test('the Ledger tab: newest first, one row per entry, time + kind chip, a filte
   assert.ok(!none.includes('data-act="ledger-more"'));
 });
 
+// no-shim S3c (RM-38): a kind's chip and its filter chip say the kind's own name (`other` was shown as "notes")
+test('the Ledger shows each kind by its own name', () => {
+  const lines = ['- meta 2026-01-02T03:00Z: a check-in', '- meta 2026-01-02T03:01Z minor: quiet', '- auto 2026-01-02T03:02Z: x', '# a heading'];
+  const html = renderTab('ledger', { file: 'L.md', ledger: lines, total: 4, count: 100, offset: 0, more: false }, { project: 'demo', now: Date.parse('2026-01-02T05:00Z') });
+  for (const k of LEDGER_KINDS) assert.match(html, new RegExp(`data-act="ledger-kind" data-show="${k}" aria-pressed="true">${k} <b>`), `the ${k} filter chip says ${k}`);
+  assert.match(html, /data-state="other"><td[^>]*>[^<]*<\/td><td class="ledk"><span class="chip [^"]*">other<\/span>/, 'the row chip says other');
+  assert.doesNotMatch(html, />notes</, 'no second word for the kind');
+});
+
 test('parseLedger keeps the entry shapes (the Talk thread reads them too)', () => {
   const e = parseLedgerLine('- meta 2026-01-02T03:04Z minor: a; rate 1 %/h; records: none new');
   assert.equal(e.kind, 'minor'); assert.equal(e.headline, 'a'); assert.deepEqual(e.subs, [{ label: 'rate', text: '1 %/h' }, { label: 'records', text: 'none new' }]);
