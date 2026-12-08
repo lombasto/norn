@@ -31,6 +31,7 @@ import { doerOf, lanePinsAsync } from '../../lib/crew.mjs';
 import { snap, newSnap, readText, existsS, statS, prime } from '../../lib/fsnap.mjs';
 import { guardChips } from '../../lib/guard.mjs';
 import { runCounts, countsLine } from '../../lib/runcount.mjs';
+import { usageOfRun, homeSessions } from '../../lib/cost.mjs';
 import { GUARD_WORDS } from '../../lib/checkinguards.mjs';
 import { withRefusals } from '../../lib/scope.mjs';
 import { pickHalf, nearEndMin, pauseState } from '../../lib/pause.mjs';
@@ -140,7 +141,7 @@ export default cx => {
   // dash-speed S1b: kept per project until an input changes - lanes, agents, home and overview each built it, and branchesView was most
   // of their time. The key: the fold object by identity (a records change folds a NEW one), the branches.json text, the live ids, the
   // deliverables, which lane worktrees exist (branchesView reads all five); at most a minute old (its ages are in days; `now` is fresh per ask)
-  const ctxMemo = new Map();
+  const ctxMemo = new Map(), usdMemo = new Map();   // usdMemo: an ended non-Claude run's measure for the counts line (never re-read)
   async function closureCtx(p) {
     const text = await readA(branchesFile(p.state), 'null'), s = st(p), items = s.items, runs = runsOf(s).filter(r => r.state === 'running'), live = new Set(runs.filter(r => hbAge(p)(r.id) < STALE_MS).map(r => r.id)), dlvs = Object.values(loadDeliverables(p.state));
     const wts = Object.values(items).filter(i => i.kind === 'lane' && i.state !== 'archived' && i.data?.worktree).map(i => i.data.worktree);
@@ -251,7 +252,9 @@ export default cx => {
         const ps = pick(url, { all: true }), win = windowMs(w); await warmed(ps);
         // OVERVIEW-TRUTH (6): the window's runs counted by the one rule (runcount.mjs): bookkeeping apart, hand-off chains as one piece
         const inWin = ps.flatMap(p => runsOf(st(p)).filter(r => ['queued', 'claimed', 'running'].includes(r.state) || Date.now() - Date.parse(r.updated) <= win));
-        const rc = runCounts(inWin), counts = { ...rc, text: countsLine(rc), scope: `${ps.length > 1 ? 'all projects' : ps[0]?.name ?? 'this project'}, runs active or updated ${w === 'today' ? 'today' : `in the last ${w.replace('h', ' h')}`}` };
+        // usage-context S1b: a run's $ is the runs table's (its session in the home's account cache), so this line and the Spend page agree
+        const ses = inWin.length ? homeSessions(ps[0].state) : null, usd = r => r.state === 'running' ? 0 : usageOfRun(r, { sessions: ses, projectsDir, codexDir, cache, memo: usdMemo }).tokens?.usd ?? 0;
+        const rc = runCounts(inWin, usd), counts = { ...rc, text: countsLine(rc), scope: `${ps.length > 1 ? 'all projects' : ps[0]?.name ?? 'this project'}, runs active or updated ${w === 'today' ? 'today' : `in the last ${w.replace('h', ' h')}`}` };
         const cls = await Promise.all(ps.map(closureCtx)), win0 = (await Promise.all(ps.map((p, i) => agents(p, win, { homes: true, part, cl: cls[i] })))).flat();
         const looks = part === 'live' ? [] : ps.flatMap((p, i) => lookRuns(p, cls[i], new Set(win0.filter(n => n.project === p.name).map(n => n.id)))).sort((a, b) => String(a.ended).localeCompare(String(b.ended)));
         const listed = looks.slice(0, LOOK_MAX); if (looks.length > LOOK_MAX) listed[LOOK_MAX - 1] = { ...listed[LOOK_MAX - 1], look_more: looks.length - LOOK_MAX };
