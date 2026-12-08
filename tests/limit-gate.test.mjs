@@ -9,7 +9,7 @@ import { startRun, queueRun, requeueRun, fillQueue, readiness, classifyLimit, Ru
 import { limitPatterns } from '../engine/lib/executors.mjs';
 import { limitRefusal, openLimits, limitLines } from '../engine/lib/limitgate.mjs';
 import { record, loadState } from '../engine/lib/records.mjs';
-import { renderHome } from '../engine/dash/home.mjs';
+import { inboxPanel } from '../engine/dash/pages/inbox.mjs';
 import { settled } from './helpers/settled.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
@@ -167,12 +167,12 @@ test('limit gate: queue fill skips a closed executor until its reset, then start
   assert.equal((await d.ended(started[0].next)).end.outcome, 'done');
 });
 
-test('limit gate: the dashboard home shows "out of quota until X"; nothing when every executor is open', () => {
+test('limit gate: the Now view of the controller window panel shows "out of quota until X"; nothing when every executor is open', () => {
   const d = sandbox();
   d.ended_as('codex-sol', 'limit', RESET);
   const side = { now: [], usage: {}, limits: limitLines(d.state, { now: BEFORE }) };
-  const html = renderHome({ project: 'demo', events: [], status: {}, side }, { now: new Date(BEFORE) });
+  const html = inboxPanel('now', side, {});
   assert.match(html, /Out of quota/);
   assert.match(html, /codex \(codex-sol, codex-astra\): out of quota until 2026-11-15T23:01:00Z/);
-  assert.doesNotMatch(renderHome({ project: 'demo', events: [], status: {}, side: { ...side, limits: [] } }, { now: new Date(BEFORE) }), /Out of quota/);
+  assert.doesNotMatch(inboxPanel('now', { ...side, limits: [] }, {}), /Out of quota/);
 });

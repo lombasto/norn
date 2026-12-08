@@ -86,9 +86,9 @@ test('the browser: a tab render fetches the header (/api/strip) and the tab at o
     assert.ok(ib.t0 - ov.t0 < 400, `the Inbox request went out ${Math.round(ib.t0 - ov.t0)} ms after the header's: a waterfall`);
     // a page change's render asks for the strip once (a state-stream event may refresh it later) and never for the run tree's
     // /api/overview (the strip reads the run records). The Inbox's held strip read answers first: a tap while it is out joins it (the
-    // join row below), so a Controller tapped in its 800 ms sent no strip read at all (PR #563 CI 47606793108)
-    assert.ok(await pg.ev(settled(`(${listen}, ${wrap('^$', 0)}, ${tap('controller')})`)), 'the held strip read answered');
-    assert.ok(await pg.until(`document.body.dataset.ready === 'controller'`, 30000), 'Controller painted');
+    // join row below), so a page tapped in its 800 ms sent no strip read at all (PR #563 CI 47606793108)
+    assert.ok(await pg.ev(settled(`(${listen}, ${wrap('^$', 0)}, ${tap('runs')})`)), 'the held strip read answered');
+    assert.ok(await pg.until(`document.body.dataset.ready === 'runs'`, 30000), 'Runs painted');
     const o = await pg.ev('window.__req'), st = o.filter(x => x.u.startsWith('/api/strip?')), evs = await pg.ev('window.__ev');
     assert.ok(st.length >= 1, JSON.stringify(o)); assert.equal(st.filter(x => x.t0 - st[0].t0 < 50).length, 1, `one strip request per render: ${JSON.stringify(o)}
 stream events: ${JSON.stringify(evs)}`);
@@ -112,12 +112,11 @@ test('the browser: a tap while a stream-poked render waits on the header joins i
     await pg.ev(wrap('/api/(strip|guard)\\?', 3000));
     const q = quietFlag(f.pa); fs.mkdirSync(path.dirname(q), { recursive: true }); fs.writeFileSync(q, '');
     assert.ok(await pg.until(`window.__req.some(x => x.u.startsWith('/api/strip?'))`, 30000), 'a poked render sent its strip read');
-    const k = await pg.ev('window.__req.length'); await pg.ev(tap('controller'));
-    assert.ok(await pg.until(`document.body.dataset.ready === 'controller'`, 30000), 'Controller painted');
-    // the reads up to the tap's own (its page read /api/home goes out with its header reads): a later stream refresh is another render.
-    // Its /api/home is the first after the tap: off the Controller page the window reads its own feed on the same state poke (X2a, cwindow.mjs feed)
-    const o = await pg.ev('window.__req'), home = o.slice(k).find(x => x.u.startsWith('/api/home?')), n = re => o.filter(x => re.test(x.u) && x.t0 - home.t0 < 50).length;
-    assert.ok(home, JSON.stringify(o));
+    const k = await pg.ev('window.__req.length'); await pg.ev(tap('lanes'));
+    assert.ok(await pg.until(`document.body.dataset.ready === 'lanes'`, 30000), 'Lanes painted');
+    // the reads up to the tap's own (its page read /api/lanes goes out with its header reads): a later stream refresh is another render
+    const o = await pg.ev('window.__req'), page = o.slice(k).find(x => x.u.startsWith('/api/lanes?')), n = re => o.filter(x => re.test(x.u) && x.t0 - page.t0 < 50).length;
+    assert.ok(page, JSON.stringify(o));
     assert.deepEqual({ strip: n(/^\/api\/strip\?/), guard: n(/^\/api\/guard\?/) }, { strip: 1, guard: 1 }, JSON.stringify(o));
   } finally { await pg.close(); await f.done(); }
 });
@@ -161,8 +160,8 @@ test('the browser: a tab switch posts one paint row of under 200 B; a stream re-
     await new Promise(r => setTimeout(r, 1000));
     assert.equal((await pg.ev('window.__paint')).length, 1, 'a stream re-render posts none');
     await pg.ev(`(() => { Object.defineProperty(document, 'hidden', { configurable: true, get: () => true }); return true; })()`);
-    await pg.ev(tap('controller'));
-    assert.ok(await pg.until(`document.body.dataset.ready === 'controller'`, 30000), 'Controller painted');
+    await pg.ev(tap('runs'));
+    assert.ok(await pg.until(`document.body.dataset.ready === 'runs'`, 30000), 'Runs painted');
     await new Promise(r => setTimeout(r, 500));
     assert.equal((await pg.ev('window.__paint')).length, 1, 'a hidden page posts none');
     assert.ok((await f.get('/api/speed')).data.paint.some(p => p.tab === 'inbox' && p.n === 1), 'the watcher has the row');

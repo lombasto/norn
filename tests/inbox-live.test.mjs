@@ -1,7 +1,7 @@
 // inbox-live S1 (owner DIR-a-89: "i hit send, then nothing ... it looks like nothing registered"): Enter sends a typed answer in an
 // Inbox question's box (Shift+Enter = a new line), and every send shows at once that it was taken - the button reads "sending", the
 // words stand in the question's thread marked as being sent, a second Enter sends nothing - or says beside the box why it was not.
-// The Controller tab's box does the same. The page's fetch is wrapped: a post is counted, held open or refused on the test's word.
+// The controller window's box does the same. The page's fetch is wrapped: a post is counted, held open or refused on the test's word.
 // dash-speed S14: the words leave the box for the thread at once; refused, they stay there marked failed with the reason and a Retry,
 // and go back to the box.
 import test from 'node:test';
@@ -77,40 +77,40 @@ test('the browser: Enter sends an Inbox answer once (Shift+Enter = a line); a se
   } finally { await pg?.close(); await f.done(); }
 });
 
-test('the browser: the Controller box shows the sent words in the thread at once, sends once; a refusal stays there marked failed, its Retry sends it again', { skip: skipWhy, timeout: 240000 }, async () => {
+test('the browser: the controller window box shows the sent words in the thread at once, sends once; a refusal stays there marked failed, its Retry sends it again', { skip: skipWhy, timeout: 240000 }, async () => {
   const f = await fixture(); let pg;
   try {
     pg = await openPage();
-    assert.equal(await pg.go(`${f.url}/?project=kestrel&tab=controller`), 'controller');
-    await pg.until(`!!${q('#chat-text')}`); await pg.ev(HOOK);
+    assert.equal(await pg.go(`${f.url}/?project=kestrel&tab=lanes`), 'lanes');   // X2c: the window holds the conversation on every page, docked at 1440
+    await pg.until(`!!${q('#cw-text')}`); await pg.ev(HOOK);
     await pg.ev(`window.__mode['/api/chat/send'] = 'refuse'; true`);
-    await pg.ev(typeInto('#chat-text', 'are you there')); await enter(pg);
+    await pg.ev(typeInto('#cw-text', 'are you there')); await enter(pg);
     assert.match(await pg.until(`${q('#thread .ev-failed')}?.textContent`), /not sent: the home is away[\s\S]*are you there[\s\S]*Retry/, 'the failed row, its reason and a Retry');
-    assert.equal(await pg.ev(`${q('#chat-text')}.value`), 'are you there', 'a refused send\'s words are back in the box');
+    assert.equal(await pg.ev(`${q('#cw-text')}.value`), 'are you there', 'a refused send\'s words are back in the box');
     assert.equal(await pg.ev(`!!${q('#thread .ev-sending')}`), false);
     // a fake 200 held open, sent by the Retry: the words are in the thread at once (and out of the box again), a second Enter sends nothing
     await pg.ev(`window.__mode['/api/chat/send'] = 'fake'; const f1 = window.fetch; window.fetch = (u, o) => String(u).startsWith('/api/chat/send') ? new Promise(r => window.__held.push(() => r(f1(u, o)))) : f1(u, o); true`);
     await pg.ev(`${q('#thread .ev-failed [data-act=chat-retry]')}.click(); true`);
     assert.match(await pg.until(`${q('#thread .ev-sending')}?.textContent`), /sending[\s\S]*are you there/, 'the sent words show in the thread, marked as being sent');
     assert.equal(await pg.ev(`!!${q('#thread .ev-failed')}`), false, 'the retry takes the failed row\'s place');
-    assert.equal(await pg.ev(`${q('#chat-text')}.value`), '', 'the words left the box again');
+    assert.equal(await pg.ev(`${q('#cw-text')}.value`), '', 'the words left the box again');
     assert.equal(await pg.ev(`${q('[data-act=chat-send]')}.disabled`), true);
     await enter(pg);
     await pg.ev('window.__release()');
-    assert.ok(await pg.until(`${q('#chat-text')}.value === '' && !${q('#thread .ev-sending')} && !${q('[data-act=chat-send]')}.disabled`, 30000), 'taken: the box empties, the mark goes');
+    assert.ok(await pg.until(`${q('#cw-text')}.value === '' && !${q('#thread .ev-sending')} && !${q('[data-act=chat-send]')}.disabled`, 30000), 'taken: the box empties, the mark goes');
     assert.equal((await posts(pg, '/api/chat/send')).length, 2, 'one refused, its retry taken: the Enter in flight sent nothing');
-    // S3: the state line after a taken send, frame by frame. The test hands /api/home its status and a record makes the page fetch
+    // S3: the state line after a taken send, frame by frame. The test hands /api/home its status and a record makes the window fetch
     // one; every text the line took is kept, so an "idle" between the send and the turn would show
-    const ST = '#chat-state', frame = async (st, want) => { await pg.ev(`window.__status = ${JSON.stringify(st)}; true`);
+    const ST = '#cwin .cw-head .cw-state', frame = async (st, want) => { await pg.ev(`window.__status = ${JSON.stringify(st)}; true`);
       await recordAsync(f.pa.state, { kind: 'directive', ev: 'create', by: 'owner', data: { text: 'a frame ' + JSON.stringify(st), via: 'cli' } });
       assert.ok(await pg.until(`${want}.test(${q(ST)}?.textContent ?? '')`, 30000), `the line reads ${want} on ${JSON.stringify(st)}; it reads: ${await pg.ev(`${q(ST)}?.textContent`)}`); };
     await pg.ev(`(() => { const f2 = window.fetch; window.__status = { running: true, busy: false, queued: 1 }; window.__seen = [];
       window.fetch = async (u, o) => { const home = String(u).startsWith('/api/home') && o?.method !== 'POST';
         const r = await f2(u, home ? {} : o); if (!home) return r;   // asked in full (no held etag): a 304 has no body to hand the status to
         const d = await r.json(); return new Response(JSON.stringify({ ...d, status: { ...d.status, since: null, doing: null, rolling: null, handing_off: false, ...window.__status } }), { status: 200, headers: { 'content-type': 'application/json' } }); };
-      new MutationObserver(() => { const t = document.querySelector('#chat-state')?.textContent; if (t != null && t !== window.__seen.at(-1)) window.__seen.push(t); }).observe(document.body, { childList: true, subtree: true, characterData: true });
+      new MutationObserver(() => { const t = document.querySelector('#cwin .cw-head .cw-state')?.textContent; if (t != null && t !== window.__seen.at(-1)) window.__seen.push(t); }).observe(document.body, { childList: true, subtree: true, characterData: true });
       return true; })()`);
-    const say = async text => { await pg.ev(typeInto('#chat-text', text)); await enter(pg); await pg.until('window.__held.length === 1'); await pg.ev('window.__release()'); };   // the post is still the held fake 200
+    const say = async text => { await pg.ev(typeInto('#cw-text', text)); await enter(pg); await pg.until('window.__held.length === 1'); await pg.ev('window.__release()'); };   // the post is still the held fake 200
     await say('and now?');
     assert.equal(await pg.until(`${q(ST)}?.textContent === 'sent / waiting for the controller to start' && ${q(ST)}.textContent`, 30000), 'sent / waiting for the controller to start');
     await frame({ running: true, busy: false, queued: 1 }, '/^sent . waiting for the controller to start$/');   // a repaint before the turn: the line holds
@@ -126,9 +126,9 @@ test('the browser: the Controller box shows the sent words in the thread at once
 });
 
 // ---------- the pure parts (no browser): the one send rule, the box's placeholder, the rows a send paints ----------
-import { sendKey, sendingRow, answererOf, replyPhase, replyLine, liveRow, renderThread } from '../engine/dash/home.mjs';
+import { sendKey, sendingRow, answererOf, replyPhase, replyLine, liveRow, renderThread, sentState } from '../engine/dash/home.mjs';
 import { inbox, sendingMsg, failNote } from '../engine/dash/pages/inbox.mjs';
-import { sentState, pickStep } from '../engine/dash/pages/inbox-acts.mjs';
+import { pickStep } from '../engine/dash/pages/inbox-acts.mjs';
 test('the send rule of both boxes: Enter sends; Shift+Enter, an open composition and a coarse pointer do not', () => {
   const k = (o = {}) => ({ key: 'Enter', shiftKey: false, isComposing: false, ...o });
   assert.equal(sendKey(k(), false), true);
@@ -229,7 +229,7 @@ test('the phase line: who, what, a clock that takes a now; unknown parts read "n
   assert.match(inbox({ items: [{ ...qq, reply: undefined }] }, { now: T0, sanitize: x => x, projects: [] }), /qlive[\s\S]*Who answers: not known yet/, 'a payload without the part says so');
 });
 
-test('the Controller thread: while the chat works, its state stands where the reply will appear - the same mark, what it does, a clock that takes a now', () => {
+test('the controller thread: while the chat works, its state stands where the reply will appear - the same mark, what it does, a clock that takes a now', () => {
   const st = { running: true, busy: true, since: T0, doing: 'running norn_status', queued: 1 };
   assert.equal(liveRow(st, T0 + 75000), '<li class="ev ev-live qlive" id="chat-live-row" data-cat="chat" role="status" data-chat="' + JSON.stringify(st).replace(/"/g, '&quot;') + '"><span class="lmark pulse" aria-hidden="true">▶</span><span class="ltext">The controller is answering · running norn_status · <b class="lclock">1:15</b> · 1 message waiting</span></li>');
   assert.match(liveRow({ busy: true, since: null, doing: null }, T0), /is answering · thinking · how long: not known yet/);
@@ -325,7 +325,7 @@ test('the arrow keys move the selection through the group and wrap; Space select
   assert.equal(pickStep(K, 'b', ' '), 'b');
   assert.equal(pickStep(K, 'b', 'Enter'), null); assert.equal(pickStep(K, 'b', 'x'), null);
 });
-test('the Controller state line after a taken send: "sent / waiting for the controller to start" until the status shows the turn; a status with no turn and nothing waiting is said as that; never "idle" in between', () => {
+test('the controller window state line after a taken send: "sent / waiting for the controller to start" until the status shows the turn; a status with no turn and nothing waiting is said as that; never "idle" in between', () => {
   const sent = { at: 1 }, now = 60000;
   assert.deepEqual(sentState({ running: false, busy: false, queued: 0 }, null, now), { text: 'idle', cls: 'mute small', sent: null }, 'nothing sent: the status\'s own words');
   assert.deepEqual(sentState({ running: false, busy: false, queued: 1 }, sent, now), { text: 'sent / waiting for the controller to start', cls: 'small chat-live', sent });

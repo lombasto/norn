@@ -52,6 +52,10 @@ const TABLE = [
   ['grep -n browser engine/bin/ci-suite.mjs', null, null, []],
   ['node --check engine/bin/ci-suite.mjs', null, null, []],
   ['norn tests for engine/lib/x.mjs', null, null, []],
+  // no-shim S3b (RM-38): the CLI's retired name `meta` is no command (CLAUDE.md: no alias keeps an old name working)
+  ['meta tests run tests/a.test.mjs', null, null, []],
+  ['node engine/bin/meta.mjs tests run --changed', null, null, []],
+  ['meta smoke', null, null, []],
 ];
 
 test('classify: each command -> its kind, runner and test files', () => {
