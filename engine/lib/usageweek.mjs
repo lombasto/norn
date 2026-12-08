@@ -160,6 +160,13 @@ function addSources(r, p, o, cache, prod, files) {
   if (o.lean) cache.delete('\u0000standing:' + f);   // a full-week scan: keep the memory flat
 }
 const byPlan = (a, b) => (b.pct ?? -1) - (a.pct ?? -1) || b.usd - a.usd;
+// the window's totals over the lane / stage rows; churn_share = the rows' churn / the window's cache reads (S3's footer)
+function totalsOf(out, facts) {
+  const sum = k => out.reduce((a, x) => a + (x[k] ?? 0), 0), t = { runs: sum('runs'), tokens: out.reduce((a, x) => { for (const k of Object.keys(a)) a[k] += x.tokens[k]; return a; }, zero()),
+    pct: out.some(x => x.pct !== null) ? sum('pct') : null, merged: sum('merged'), unmeasured: facts.filter(f => f.why).length,
+    unpriced: facts.reduce((a, f) => (f.why ? { ...a, [f.why]: (a[f.why] ?? 0) + 1 } : a), {}), churn: out.some(x => x.churn !== null) ? sum('churn') : null };
+  return { ...t, churn_share: t.churn !== null && t.tokens.cache_read ? t.churn / t.tokens.cache_read : null };
+}
 
 // ---------- usage-context S1a: the sessions outside runs (a hand-run controller chat is the biggest single cost and was only "outside") ----------
 // Claude Code's folder of a cwd: every character but a letter or digit becomes '-' (relocate.mjs mangle: not imported, relocate > tick > status > here)
@@ -238,11 +245,7 @@ export function usageWeek(parts, o = {}) {
     model: [...families].join('+') || '-' })).sort(byPlan);
   const models = cellSum(facts, f => f.key).map(({ families: _f, ...x }) => ({ ...x, pct_approx: true })).sort(byPlan);
   const cross = crossOf(facts);
-  const totals = { runs: out.reduce((a, x) => a + x.runs, 0), tokens: out.reduce((a, x) => { for (const k of Object.keys(a)) a[k] += x.tokens[k]; return a; }, zero()),
-    pct: out.some(x => x.pct !== null) ? out.reduce((a, x) => a + (x.pct ?? 0), 0) : null, merged: out.reduce((a, x) => a + x.merged, 0), unmeasured: facts.filter(f => f.why).length,
-    unpriced: facts.reduce((a, f) => (f.why ? { ...a, [f.why]: (a[f.why] ?? 0) + 1 } : a), {}) };
-  totals.churn = out.some(x => x.churn !== null) ? out.reduce((a, x) => a + (x.churn ?? 0), 0) : null;
-  totals.churn_share = totals.churn !== null && totals.tokens.cache_read ? totals.churn / totals.tokens.cache_read : null;
+  const totals = totalsOf(out, facts);
   const top = facts.filter(f => f.tokens).sort((a, b) => b.usd - a.usd).slice(0, 5).map(topOf);
   // OVERVIEW-TRUTH (6): the one count rule (runcount.mjs); S1b: a run's $ there is its fact's (its session), the runs table's own figure
   const usdOf = new Map(facts.map(f => [f.r, f.usd])), c = runCounts(windowRuns, r => usdOf.get(r) ?? 0), counts = { ...c, text: countsLine(c) };
