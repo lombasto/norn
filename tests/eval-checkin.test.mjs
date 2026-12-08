@@ -47,6 +47,11 @@ test('isActionCall: meta write verbs, ledger appends and file writes are actions
     assert.equal(isActionCall('Bash', { command: c }), null, c);
 });
 
+test('isActionCall: a `meta run` line is not counted as a check-in write (the CLI name `meta` is retired: RM-38)', () => {
+  for (const c of ['meta run --lane a', 'node meta.mjs stop RUN-4', 'meta requeue RUN-5']) assert.equal(isActionCall('Bash', { command: c }), null, c);
+  assert.ok(isActionCall('Bash', { command: 'norn run --lane a' }));
+});
+
 const ev = (seq, kind, evn, id, run, data, by = 'checkin', ts = '2026-11-08T10:00:00Z') => ({ v: 1, seq, ts, id, kind, ev: evn, by, run, data });
 const runEvs = [
   ev(1, 'run', 'start', 'RUN-1', null, { kind: 'checkin', lane: 'checkin', worktree: 'C:/m' }, 'launcher'),
