@@ -1,11 +1,12 @@
 // META-OPS-R1 #7: the Spend page - /api/usage over fixture state (Claude transcript fallback for a run with no final json, Codex
 // live rollout total), cached one UI tick (15 s), the window clamp, All projects; the renderer and its group-by. Temp dirs only.
+// reads: engine/dash/routes/shell.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { loadTab, renderTab } from '../engine/dash/ui.mjs';
-import { spendGroup } from '../engine/dash/pages/spend.mjs';
+import { spendGroup, forecastCard } from '../engine/dash/pages/spend.mjs';
 import { TABS as SERVER_TABS } from '../engine/dash/server.mjs';
 import { fixture } from './helpers/dash-fixture.mjs';
 import { record } from '../engine/lib/records.mjs';
@@ -104,4 +105,26 @@ test('/api/usage account headline (META-OPS-R3): never scanned inline - a backgr
     const na = renderTab('spend', { ...a, sub: 'tokens' }, { project: 'kestrel' });
     assert.ok(na.includes('account: n/a'), 'no account number: n/a + the runs headline');
   } finally { await f.done(); }
+});
+
+// S7e (RM-a-102): a model reading whose rate comes from an older week's calibration (status state 'stale') shows a stale chip beside
+// that model on the guard row and in the Forecast card; a fresh one shows none
+test('Spend: the guard row shows stale beside a model calibrated in an older week, and the forecast card too', async () => {
+  const txt = h => h.replace(/<[^>]+>/g, ''), m = (state, reading) => ({ family: 'fable', label: 'Fable', state, reading, rated: true, ...(state === 'stale' ? { stale: true } : {}), calib_pct: 40, calib_at: '2026-11-20T09:00Z' });
+  const shows = async models => {
+    const f = await fixture({ reading: { weekly: 78, models } });
+    try {
+      fs.rmSync(path.join(f.root, 'live-usage.json'));   // the weekly is the reading's, not a live figure
+      const get = getter(f), strip = await get('/api/strip?project=kestrel');
+      const spend = renderTab('spend', await loadTab('spend', 'kestrel', get), { project: 'kestrel', strip });
+      return { u: strip.usage, guard: spend.match(/id="spend-guard">.*?<\/div>/)[0], fc: forecastCard({ weekly: 78, stop: 95, rate: 0.1, cap: 0.43, reset: null, line: 'x' }, Date.now(), strip.usage.models) };
+    } finally { await f.done(); }
+  };
+  const s = await shows([m('stale', 3), { ...m('ok', 83), family: 'opus', label: 'Opus' }]);
+  assert.deepEqual(s.u.models, [{ family: 'fable', label: 'Fable', pct: 3, stale: true }, { family: 'opus', label: 'Opus', pct: 83 }]);
+  assert.match(txt(s.guard), /guard · 78\.0 % weekly · Fable 3\.0 % stale · Opus 83\.0 % of 95 %/);
+  assert.equal((s.guard.match(/class="chip warn">stale</g) || []).length, 1, 'the chip on Fable only');
+  assert.match(txt(s.fc), /Fable~3\.0 % of the 95 % stop stale/); assert.equal((s.fc.match(/class="chip warn">stale</g) || []).length, 1);
+  const ok = await shows([m('ok', 83)]);
+  assert.doesNotMatch(ok.guard + ok.fc, /stale/);
 });
