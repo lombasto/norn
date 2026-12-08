@@ -128,7 +128,8 @@ export default cx => {
     rows: w.rows.map(r => ({ ...pick(r, ['lane', 'stage', 'runs', 'running', 'pct', 'merged']), tokens: pick(r.tokens, ['input', 'cache_create', 'cache_read', 'output']),
       outcomes: pick(r.outcomes, ['done', 'stopped', 'handoff']), per_merged: r.per_merged && pick(r.per_merged, ['cache_read', 'output', 'pct']) })),
     top: w.top.map(t => pick(t, ['id', 'lane', 'stage', 'state', 'outcome', 'pct', 'cache_read', 'why'])),
-    models: w.models.map(m => ({ key: pick(m.key, ['label', 'window', 'effort']), cli: m.key.model ? modelInfo(BUILT_IN, m.key.model).harness : null,
+    // S1c: the runs' key rows only - the hand / chat sessions (kind hand | chat) are the outside line's split, not a CLI's runs
+    models: w.models.filter(m => m.kind === 'run').map(m => ({ key: pick(m.key, ['label', 'window', 'effort']), cli: m.key.model ? modelInfo(BUILT_IN, m.key.model).harness : null,
       ...pick(m, ['runs', 'turns', 'ctx_mean', 'usd', 'pct', 'per_done']), outcomes: pick(m.outcomes, ['done', 'stopped', 'handoff']) })) });
   const ENDED = ['done', 'stages', 'stop_rate', 'merged_rate', 'cost_per_done', 'label', 'src'];
   const classesOf = c => (c.error ? c : { open: c.open, inferred_runs: c.inferred_runs, fable: pick(c.fable, ['count', 'runs']),
@@ -141,10 +142,12 @@ export default cx => {
     adviceData ??= await loadAdviceDataAsync();
     const B = policyOf(p), now = Date.now(), resetAt = await resetOf(B, now), resetMs = Date.parse(resetAt ?? ''), since = Number.isFinite(resetMs) ? weekStart(resetMs, now) : null;
     const account = since === null || !acct.data ? null : accountUsage('claude', { ...acct.data, since, now });   // provider of the runs headline: Claude
-    const r = await pool.ask({ project: p.name, state: p.state, items: runsOf(fold), dlvs: dlvFacts(p), policy: pick(B.policy, ['executors', 'critical_lanes']) },
+    const r = await pool.ask({ project: p.name, state: p.state, root: p.root, items: runsOf(fold), dlvs: dlvFacts(p), policy: pick(B.policy, ['executors', 'critical_lanes']) },
       { now, days, resetAt, usdPerPct: B.usd_per_pct ?? null, since, account, accountFile: accountCacheFile, projectsDir, codexDir });
     let advice; try { advice = r.classes.error ? { error: r.classes.error } : adviceFor(p, r.classes, now); } catch (e) { advice = err(e); }
-    const { now: _n, rows, week, classes, ...rest } = r;
+    const { now: _n, rows, week, classes, ...rest } = r, out = week.outside;
+    // usage-context S1c: the outside figure split as norn usage splits it (the week's sessions outside runs, same cache and window): three numbers
+    if (rest.account && out) rest.account.outside.split = { hand: out.hand.usd, chat: out.chat.usd, elsewhere: out.elsewhere.usd };
     return { ...rest, now: new Date(now).toISOString(), rows: costRows(rows), week: weekOf(week), classes: classesOf(classes), advice };
   }
   // the deliverables rows the merged counts came from (null: not read yet): a change, or a tick, is summed again behind the kept answer.

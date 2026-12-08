@@ -379,7 +379,7 @@ function sumEntries(entries, at, o) {
 }
 // the session a transcript file belongs to: <folder>/<sid>.jsonl, or a file under <folder>/<sid>/ (its subagents: the parent's)
 const sessionOf = rel => { const p = rel.split(/[\\/]/); return { folder: p[0], id: p.length === 2 ? p[1].replace(/\.jsonl$/, '') : p[1] }; };
-/** usage-context S1a: the window's account entries grouped by session. o: { cacheFile, since, until?, now? } -> { at, age_s, total (the
+/** usage-context S1a: the window's account entries grouped by session. o: { cacheFile, since, until?, now? } -> { at, age_s, projectsDir (S1c: where a session's transcript is), total (the
  *  headline: readAccountUsage's sums), sessions: [{ id, folder, files, ...sums (sumEntries) }] (only sessions with an entry in the window) } | null */
 export function accountSessions(o) {
   const c = cacheOf(o.cacheFile);
@@ -392,7 +392,7 @@ export function accountSessions(o) {
   }
   const sessions = [...by.values()].map(({ e, ...g }) => { const { provider: _p, files: _f, at: _a, age_s: _s, ...sum } = sumEntries(e, c.at, o); return { ...g, ...sum }; }).filter(g => g.messages);
   const total = sumEntries(Object.values(c.files).flatMap(x => x.e), c.at, o);
-  return { at: c.at, age_s: total.age_s, total, sessions };
+  return { at: c.at, age_s: total.age_s, projectsDir: c.projectsDir, total, sessions };
 }
 const SESS = new WeakMap();   // the cache read -> its sessions' entries: one pass per cache, every run a lookup and a sum of its own
 /** usage-context S1a2: every session's entries in the account cache -> Map(session id -> entries [ts, cacheR, cacheC, input, output, weighted,

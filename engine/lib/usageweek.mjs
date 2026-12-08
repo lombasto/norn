@@ -12,6 +12,8 @@
 // transcript and its subagent files), the source the split reads, so runs + hand + elsewhere = the headline.
 // usage-context S3: each fact carries its hand-off churn (sizing.mjs runChurn); the cell sum adds the turns' median and max and the churn,
 // shown on the lane / stage rows with ctx/turn, and a footer line: the window's churn as a share of its cache reads.
+// usage-context S1c: Norn's own chat (its thread's segment sessions) is its own outside row, and each hand / chat session is keyed like a run
+// (runKey: the model of its first request, the effort its transcript or segment records) and summed by the same cellSum into the key rows.
 import fs from 'node:fs';
 import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
@@ -22,6 +24,7 @@ import { openStore, ctxStoreDir } from './ctxitems.mjs';
 import { measureRun, runTranscript, transcriptTrace } from './standing.mjs';
 import { contextSources, fileReads, FILES_METHOD, M } from './guard.mjs';
 import { fwd } from './config.mjs';
+import { threadFile } from './chatact.mjs';
 import { runCounts, countsLine, BOOKKEEPING } from './runcount.mjs';
 import { loadCatalogue, runKey } from './models.mjs';
 import { runChurn } from './sizing.mjs';
@@ -39,8 +42,9 @@ function projectFile(file, wt) {
 
 // usage-context S7c: the effort a session ran on = its transcript's first assistant line's `effort` (Claude Code writes it on each; no
 // record keeps it). Read from the head only (the final measures an ended run, so its transcript is otherwise not read whole), found once.
-function ranEffort(file, cache) {
-  const k = '\u0000effort:' + file;
+// S1c: and that line's model (a hand / chat session's key: no record names it). -> { model, effort } | null (no transcript, or no assistant line)
+function txHead(file, cache) {
+  const k = '\u0000head:' + file;
   if (cache.has(k)) return cache.get(k);
   let fd;
   try { fd = fs.openSync(file, 'r'); } catch { return null; }   // no transcript (moved, pruned): the effort it ran at is not known, no flag
@@ -54,7 +58,7 @@ function ranEffort(file, cache) {
         if (!l.includes('"type":"assistant"')) continue;
         let j = null;
         try { j = JSON.parse(l); } catch { continue; }   // a torn line: the next assistant line answers
-        if (j.type === 'assistant') { const e = j.effort ?? null; cache.set(k, e); return e; }
+        if (j.type === 'assistant') { const h = { model: j.message?.model ?? null, effort: j.effort ?? null }; cache.set(k, h); return h; }
       }
     }
     return null;
@@ -107,7 +111,7 @@ function txOf(r, x) {
 function readsOf(r, u, x) {
   if (x.money) return { m: null, ran: null };
   const m = u.tokens ? measureRun(r, x.so) : null, tf = u.family === 'claude' && r.data?.effort ? m?.transcript ?? txOf(r, x) : null;
-  return { m, ran: tf ? ranEffort(tf, x.cache) : null };
+  return { m, ran: tf ? txHead(tf, x.cache)?.effort ?? null : null };
 }
 // usage-context S3: a continuation's churn (its and its predecessor's transcripts), once per ended pair; no predecessor 0; money mode reads none
 function churnOfRun(r, x) {
@@ -185,25 +189,54 @@ function runSessionIds(parts) {
 }
 const addS = (a, s) => { a.usd += s.usd; a.cache_read += s.cache_read; a.sessions++; return a; };
 const sumS = () => ({ usd: 0, cache_read: 0, sessions: 0 });
-/** the account headline split: runs (the runs table's Claude $), each project's hand sessions (rows), elsewhere (no project's folder), the residual
- *  (headline - the three: sessions missed or counted twice); run_sessions = the account side of the runs (their sessions' entries), for that check */
-function outsideOf(parts, facts, o, since, now, perPct) {
+// S1c: Norn's own chat - the sessions its thread's segment lines name (chat.mjs l.3), each with the model / effort the chat asked for; a part with no
+// state or no thread has none. Read whole: one short line per event, and only `norn usage` and the Spend worker ask
+function chatSessions(parts) {
+  const m = new Map();
+  for (const p of parts) {
+    if (!p.state) continue;
+    let t = ''; try { t = fs.readFileSync(threadFile(p.state), 'utf8'); } catch { continue; }   // no chat thread in this project: no chat session
+    for (const l of t.split('\n')) {
+      if (!l.includes('"segment"')) continue;
+      let j; try { j = JSON.parse(l); } catch { continue; }   // a torn last line (a write in flight): its segment is read at the next ask
+      if (j.kind === 'segment' && j.session_id) m.set(j.session_id, { project: p.project, model: j.model ?? null, effort: j.effort ?? null });
+    }
+  }
+  return m;
+}
+// a hand / chat session keyed like a run (runKey): the model its first request ran on, the window and effort the chat asked for (a hand session:
+// the effort its transcript records, the window std - no record names it: PLAN-effort 1.2), kind hand | chat
+function sessionKey(s, kind, chat, dir, cat, cache) {
+  const h = txHead(path.join(dir, s.folder, s.id + '.jsonl'), cache);
+  return { ...runKey({ data: { model: chat?.model ?? null, effort: chat?.effort ?? h?.effort ?? null }, end: { model: h?.model ?? null } }, { cat }), kind };
+}
+const sessionRow = (s, project, key, perPct) => ({ id: s.id, project, folder: s.folder, key, calls: s.messages, cache_read: s.cache_read, by_family: s.by_family,
+  tokens: { input: s.input, cache_create: s.cache_create, cache_read: s.cache_read, output: s.output, thinking: s.thinking },
+  ctx_mean: s.messages ? (s.cache_read + s.cache_create + s.input) / s.messages : null, usd: s.usd, pct: perPct ? s.usd / perPct : null, first: s.first, last: s.last, files: s.files });
+/** the account headline split: runs (the runs table's Claude $), each project's hand sessions (rows), Norn chat (its thread's sessions, S1c), elsewhere
+ *  (no project's folder), the residual (headline - the four: sessions missed or counted twice); run_sessions = the account side of the runs (their
+ *  sessions' entries), for that check */
+function outsideOf(parts, facts, o, since, now, perPct, cat, cache) {
   const A = o.accountFile ? accountSessions({ cacheFile: o.accountFile, since, until: now + 1, now }) : null;
   if (!A) return null;
-  const ids = runSessionIds(parts), mine = parts.map(p => ({ project: p.project, has: folderTest(p) }));
-  const hand = sumS(), elsewhere = sumS(), runSess = sumS(), sessions = [];
+  const ids = runSessionIds(parts), chats = chatSessions(parts), mine = parts.map(p => ({ project: p.project, has: folderTest(p) }));
+  const hand = sumS(), chat = sumS(), elsewhere = sumS(), runSess = sumS(), sessions = [], chatRows = [];
   for (const s of A.sessions) {
     if (ids.has(s.id)) { addS(runSess, s); continue; }
+    const c = chats.get(s.id);
+    if (c) { addS(chat, s); chatRows.push(sessionRow(s, c.project, sessionKey(s, 'chat', c, A.projectsDir, cat, cache), perPct)); continue; }
     const p = mine.find(m => m.has(s.folder));
     if (!p) { addS(elsewhere, s); continue; }
     addS(hand, s);
-    sessions.push({ id: s.id, project: p.project, folder: s.folder, calls: s.messages, cache_read: s.cache_read, by_family: s.by_family,
-      ctx_mean: s.messages ? (s.cache_read + s.cache_create + s.input) / s.messages : null, usd: s.usd, pct: perPct ? s.usd / perPct : null, first: s.first, last: s.last, files: s.files });
+    sessions.push(sessionRow(s, p.project, sessionKey(s, 'hand', null, A.projectsDir, cat, cache), perPct));
   }
-  const runs = { usd: facts.filter(f => f.account === 'claude').reduce((a, f) => a + f.usd, 0) }, H = A.total, res = H.usd - runs.usd - hand.usd - elsewhere.usd;
-  return { at: A.at, age_s: A.age_s, headline: { usd: H.usd, cache_read: H.cache_read, messages: H.messages, pct: perPct ? H.usd / perPct : null }, runs, hand, elsewhere,
-    run_sessions: runSess, residual: { usd: res, pct: H.usd ? res / H.usd * 100 : null }, sessions: sessions.sort((a, b) => b.usd - a.usd) };
+  const runs = { usd: facts.filter(f => f.account === 'claude').reduce((a, f) => a + f.usd, 0) }, H = A.total, res = H.usd - runs.usd - hand.usd - chat.usd - elsewhere.usd, byUsd = (a, b) => b.usd - a.usd;
+  return { at: A.at, age_s: A.age_s, headline: { usd: H.usd, cache_read: H.cache_read, messages: H.messages, pct: perPct ? H.usd / perPct : null }, runs, hand, chat, elsewhere,
+    run_sessions: runSess, residual: { usd: res, pct: H.usd ? res / H.usd * 100 : null }, sessions: sessions.sort(byUsd), chat_sessions: chatRows.sort(byUsd) };
 }
+// S1c: a hand / chat session as a cellSum fact - one piece of work, no outcome, its calls its turns - so its key row is summed as a run's is
+const sessionFact = s => ({ r: { kind: 'run', id: s.id, state: 'exited' }, family: s.key.family, key: s.key, state: 'exited', outcome: null, tokens: s.tokens, usd: s.usd, pct: s.pct,
+  other_tokens: 0, merged: null, turns: s.calls, effort_ran: null, churn: null });
 
 // usage-context S1b: the account cache's sessions every ended Claude run is priced from - handed (STATUS: homeSessions) or read from the file
 // that also gives the sessions outside runs (norn usage, the Spend worker)
@@ -217,9 +250,9 @@ const sessionsOf = o => o.sessions ?? (o.accountFile ? sessionUsage(o.accountFil
  * the ended Claude runs' sessions and the sessions outside runs; none = outside null), sessions (cost.mjs sessionUsage: the runs' sessions without
  * the outside block; S1b) }
  * -> { since, days, window, rows (per project / lane / stage; model: its runs' families joined by +, '-' none known), models (per runKey:
- * key { model, family, label, window, effort }), cross ([{ project, lane, agent, cells (per key, with usd_per_turn, turns_per_piece) }]),
- * totals (unmeasured: the runs with no transcript left, not priced), top (each with key and effort_ran when its transcript ran at another effort), outside ({ headline, runs, hand, elsewhere, run_sessions, residual,
- * sessions (the hand sessions: calls, cache reads by family, mean context per call, $, first / last, folder) } | null), readings?, producers?, files_read? }
+ * key { model, family, label, window, effort }, kind run | hand | chat: S1c, a hand / chat session keyed like a run), cross ([{ project, lane, agent, cells (per key, with usd_per_turn, turns_per_piece) }]),
+ * totals (unmeasured: the runs with no transcript left, not priced), top (each with key and effort_ran when its transcript ran at another effort), outside ({ headline, runs, hand, chat, elsewhere, run_sessions, residual,
+ * sessions (the hand sessions: key, calls, tokens, cache reads by family, mean context per call, $, first / last, folder), chat_sessions (the same, Norn chat's) } | null), readings?, producers?, files_read? }
  */
 export function usageWeek(parts, o = {}) {
   const now = o.now ?? Date.now(), resetMs = Date.parse(parseReset(o.resetAt) ?? o.resetAt ?? '');
@@ -243,7 +276,9 @@ export function usageWeek(parts, o = {}) {
   }
   const out = cellSum(facts, f => ({ project: f.project, lane: f.lane, stage: f.stage })).map(({ key, families, effort_differs: _e, ...x }) => ({ ...key, ...x, pct_approx: true,
     model: [...families].join('+') || '-' })).sort(byPlan);
-  const models = cellSum(facts, f => f.key).map(({ families: _f, ...x }) => ({ ...x, pct_approx: true })).sort(byPlan);
+  const outside = outsideOf(parts, facts, o, since, now, perPct, cat, cache), sfacts = outside ? [...outside.sessions, ...outside.chat_sessions].map(sessionFact) : [];
+  // S1c: the runs' keys and the hand / chat sessions' in one cell sum (kind run | hand | chat), so the key rows = the lane totals + the outside rows
+  const models = cellSum([...facts, ...sfacts], f => f.key).map(({ families: _f, key: { kind = 'run', ...key }, ...x }) => ({ ...x, key, kind, pct_approx: true })).sort(byPlan);
   const cross = crossOf(facts);
   const totals = totalsOf(out, facts);
   const top = facts.filter(f => f.tokens).sort((a, b) => b.usd - a.usd).slice(0, 5).map(topOf);
@@ -251,7 +286,7 @@ export function usageWeek(parts, o = {}) {
   const usdOf = new Map(facts.map(f => [f.r, f.usd])), c = runCounts(windowRuns, r => usdOf.get(r) ?? 0), counts = { ...c, text: countsLine(c) };
   const res = { now: new Date(now).toISOString(), since: new Date(since).toISOString(), days: Math.round((now - since) / DAY * 10) / 10, window: week ? 'week' : 'rolling', rows: out, models, cross, totals, counts, top };
   if (o.readings) res.readings = o.readings;
-  res.outside = outsideOf(parts, facts, o, since, now, perPct);
+  res.outside = outside;
   if (o.sources) {
     const all = [...prod.values()], byKey = new Map();
     for (const z of all) { const k = byKey.get(z.key) || { key: z.key, cls: z.cls, tokens: 0, reread: 0, runs: 0 }; k.tokens += z.tokens; k.reread += z.reread; k.runs += z.runs; byKey.set(z.key, k); }
@@ -279,7 +314,7 @@ function keyLines(u) {
   const L = ['model             effort   runs  pieces  turns  cache-r  cache-w  output  thinking  ctx/turn  done/stop/hand  ~plan     list $   $/done  $/merged (n)'];
   for (const r of u.models) {
     const t = r.tokens;
-    L.push(`${(r.key.label ?? '-').padEnd(17)} ${(r.key.effort ?? '-').padEnd(7)} ${String(r.runs).padStart(5)}  ${String(r.pieces).padStart(6)}  ${String(r.turns).padStart(5)}  ${M(t.cache_read).padStart(7)}  ${M(t.cache_create).padStart(7)}  `
+    L.push(`${((r.key.label ?? '-') + (r.kind === 'run' ? '' : ` [${r.kind}]`)).padEnd(17)} ${(r.key.effort ?? '-').padEnd(7)} ${String(r.runs).padStart(5)}  ${String(r.pieces).padStart(6)}  ${String(r.turns).padStart(5)}  ${M(t.cache_read).padStart(7)}  ${M(t.cache_create).padStart(7)}  `
       + `${M(t.output - t.thinking).padStart(6)}  ${M(t.thinking).padStart(8)}  ${M(r.ctx_mean).padStart(8)}  ${dsh(r.outcomes).padEnd(14)}  ${pc(r.pct).padEnd(8)}  ${usd(r.usd).padStart(7)}  ${usd(r.per_done).padStart(7)}  `
       + `${r.per_merged ? `${usd(r.per_merged.usd)} (${r.merged})` : '-'}${r.effort_differs ? `  (${r.effort_differs} ran at another effort)` : ''}${r.other_tokens ? `  (+${M(r.other_tokens)} other-plan tokens)` : ''}`);
   }
@@ -302,7 +337,7 @@ const hm = s => (s ? s.slice(5, 16).replace('T', ' ') : '-');
 function outsideLines(o) {
   const n = x => `${x.sessions} session${x.sessions === 1 ? '' : 's'}`, H = o.headline, r = o.residual;
   const L = [`Sessions outside runs (the account cache, ${Math.round(o.age_s / 60)} min old): account ${usd(H.usd)} (${pc(H.pct)}) = runs ${usd(o.runs.usd)} + hand sessions ${usd(o.hand.usd)} (${n(o.hand)}) `
-    + `+ elsewhere ${usd(o.elsewhere.usd)} (${n(o.elsewhere)}), residual ${usd(r.usd)}${r.pct === null ? '' : ` (${r.pct.toFixed(1)} %)`}; the runs' own sessions read ${usd(o.run_sessions.usd)} on the account`];
+    + `+ Norn chat ${usd(o.chat.usd)} (${n(o.chat)}) + elsewhere ${usd(o.elsewhere.usd)} (${n(o.elsewhere)}), residual ${usd(r.usd)}${r.pct === null ? '' : ` (${r.pct.toFixed(1)} %)`}; the runs' own sessions read ${usd(o.run_sessions.usd)} on the account`];
   for (const s of o.sessions.slice(0, 10)) L.push(`- ${s.id.slice(0, 8)} ${s.project}: ${s.calls} calls, ${M(s.cache_read)} cache reads (${Object.entries(s.by_family).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ${M(v)}`).join(', ')}), `
     + `~${M(s.ctx_mean)} context/call, ${usd(s.usd)} ${pc(s.pct)}, ${hm(s.first)} - ${hm(s.last)}Z, ${s.folder}`);
   if (!o.sessions.length) L.push('- none: no session in the projects\' folders outside their runs');
@@ -331,7 +366,8 @@ export function formatUsageWeek(u, { by = 'lane' } = {}) {
     L.push(FILES_METHOD);
   }
   L.push('', 'Tokens by type are never added up: each type has its own list price per model (engine/presets/prices/claude.json). ~plan = a run\'s list-price $ / the usage calibration (usd_per_pct).');
-  if (by === 'model') L.push('A key = the model version a run ran on (its end record), the window it asked for (1M) and the effort it asked for. Thinking is part of output, priced as output, shown apart. $/done = all the key\'s runs\' $ over its done runs.');
+  if (by === 'model') L.push('A key = the model version a run ran on (its end record), the window it asked for (1M) and the effort it asked for. Thinking is part of output, priced as output, shown apart. $/done = all the key\'s runs\' $ over its done runs. '
+    + '[hand] = sessions in a project\'s folders on no run, [chat] = Norn\'s chat (its thread\'s sessions): keyed by the model of the first request and the recorded effort, runs = sessions.');
   return L.join('\n');
 }
 
@@ -347,12 +383,12 @@ function storeOf(state, m) {
   let x = m.stores.get(state); if (!x || x.n !== n) m.stores.set(state, x = { n, s: { runs: openStore(state).runs, set: () => null, put: () => {} } });
   return x.s;
 }
-async function spendFigures({ project, state, items, dlvs, policy }, o, m) {
+async function spendFigures({ project, state, root, items, dlvs, policy }, o, m) {
   // usage-context S1b: every roll-up prices an ended Claude run from its session in the dashboard's account cache (o.accountFile), as norn usage does
   const uo = { projectsDir: o.projectsDir, codexDir: o.codexDir, cache: m.cache, memo: m.memo, sessions: o.accountFile ? sessionUsage(o.accountFile) : null }, err = e => ({ error: String(e.message).slice(0, 200) });
   await primeUsage(items, uo);
   const r = costRollup(items, { ...uo, project, now: o.now, days: o.days, resetAt: o.resetAt, usdPerPct: o.usdPerPct, account: o.account });
-  try { r.week = usageWeek([{ project, items, dlvs }], { ...uo, now: o.now, week: !!o.resetAt, resetAt: o.resetAt, usdPerPct: o.usdPerPct, smemo: m.smemo, store: storeOf(state, m) }); } catch (e) { r.week = err(e); }
+  try { r.week = usageWeek([{ project, items, dlvs, state, root }], { ...uo, accountFile: o.accountFile, now: o.now, week: !!o.resetAt, resetAt: o.resetAt, usdPerPct: o.usdPerPct, smemo: m.smemo, store: storeOf(state, m) }); } catch (e) { r.week = err(e); }
   try { r.classes = classCost([{ project, items, dlvs, policy }], { ...uo, now: o.now, since: o.since ?? o.now - 7 * DAY }); } catch (e) { r.classes = err(e); }
   return r;
 }
