@@ -65,7 +65,7 @@ async function pump() {
   running = false;
   if (closed) process.exit(0);
 }
-const words = line => { try { return JSON.parse(line).message.content.map(c => c.text ?? '').join(''); } catch { return null; } };
+const words = line => { try { return JSON.parse(line).message.content.map(c => c.text ?? '').join(''); } catch { return null; } };   // not a user line (bad JSON, no content): null, and turn() skips it as claude ignores it
 const echo = text => { if (replay && !text.startsWith('/')) out({ type: 'user', message: { role: 'user', content: [{ type: 'text', text }] }, session_id: sid, parent_tool_use_id: null, uuid: randomUUID(), isReplay: true }); };
 
 let spent = 0;

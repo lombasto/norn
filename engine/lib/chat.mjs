@@ -18,7 +18,7 @@
 // controller-window L1: beside the thread, an in-memory LIVE channel (subscribeLive): the adapter's live events (harness/common.mjs LIVE:
 // text pieces, thinking, tool starts; tool_done is made here) and a joining subscriber's snapshot of what is open. Never a thread line.
 // controller-window W3: writing while it works - a message goes to the CLI at once, even mid-turn. The CLI echoes each line it takes
-// (the adapter's taken event); a line waits until then (me.waiting), the echo puts it in the running turn and goes out live (taken { text }:
+// (the adapter's taken event); a line is in me.waiting from its write to its echo, the echo puts it in the running turn and goes out live (taken { text }:
 // the page's "waiting" chip turns into his line), and a result ends the turn of every line taken in it - a message folded into a running
 // turn is owed nothing more, one not taken yet still owes its own turn. busy = a line waiting, a passed-through command unanswered, or a turn.
 // Harness-agnostic: the executor's adapter supplies chatCommand + chatEvents (caps.chat); nothing here knows a CLI's flags.
