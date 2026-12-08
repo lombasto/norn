@@ -58,7 +58,8 @@ function txHead(file, cache) {
         if (!l.includes('"type":"assistant"')) continue;
         let j = null;
         try { j = JSON.parse(l); } catch { continue; }   // a torn line: the next assistant line answers
-        if (j.type === 'assistant') { const h = { model: j.message?.model ?? null, effort: j.effort ?? null }; cache.set(k, h); return h; }
+        // a <synthetic> line (an interrupted request, Claude Code's own) ran no model: the first claude-* request, the ones the account counts
+        if (j.type === 'assistant' && /^claude-/.test(j.message?.model ?? '')) { const h = { model: j.message?.model ?? null, effort: j.effort ?? null }; cache.set(k, h); return h; }
       }
     }
     return null;

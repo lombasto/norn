@@ -275,7 +275,8 @@ function handFixture({ chat = false } = {}) {
     message: { id, model, role: 'assistant', content: [], usage: { cache_read_input_tokens: cr, cache_creation_input_tokens: cc, input_tokens: inp, output_tokens: 0 } } }) + '\n';
   const w = (rel, s) => { const f = path.join(pd, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, s); return f; };
   const R = claudeDir(root), W = claudeDir(path.join(st, 'wt', 'water'));
-  w(`${R}/hand1.jsonl`, L('h1', 3e6, '2026-11-12T10:00:00Z', 'claude-fable-5-2', 1000, 10) + L('h2', 1e6, '2026-11-12T11:00:00Z', 'claude-opus-5-5', 0, 0));
+  // a Claude Code <synthetic> line first (an interrupted request): no request the account counts, so not the session's model
+  w(`${R}/hand1.jsonl`, L('h0', 0, '2026-11-12T09:59:00Z', '<synthetic>') + L('h1', 3e6, '2026-11-12T10:00:00Z', 'claude-fable-5-2', 1000, 10) + L('h2', 1e6, '2026-11-12T11:00:00Z', 'claude-opus-5-5', 0, 0));
   const ck = w(`${R}/ck1.jsonl`, L('k1', 2e6, '2026-11-12T09:00:00Z'));
   w(`${W}/runw.jsonl`, L('r1', 5e6, '2026-11-12T08:10:00Z'));
   w(`${W}/runw/subagents/agent-a.jsonl`, L('r2', 1e6, '2026-11-12T08:20:00Z'));
@@ -386,7 +387,7 @@ test('a hand session on Fable at medium effort is a --by model row beside the ru
   const u = usageWeek([part], { now: NOW, usdPerPct: 0.2, accountFile }), row = (k, l) => u.models.find(m => m.kind === k && m.key.label === l);
   const h = row('hand', 'Fable 5.2'), c = row('chat', 'Sonnet 5.5');
   assert.ok(h, JSON.stringify(u.models.map(m => [m.kind, m.key.label, m.key.effort])));
-  assert.deepEqual([h.key.effort, h.runs, h.tokens.cache_read, h.turns], ['medium', 1, 4e6, 2], 'keyed by its first request\'s model and its transcript\'s effort; its calls are its turns');
+  assert.deepEqual([h.key.effort, h.runs, h.tokens.cache_read, h.turns], ['medium', 1, 4e6, 2], 'keyed by its first request\'s model (not the <synthetic> line before it) and its transcript\'s effort; its calls are its turns');
   assert.deepEqual([c.key.effort, c.runs, c.tokens.cache_read], ['low', 1, 6e6], 'the chat session: the effort its segment line records');
   assert.ok(u.models.some(m => m.kind === 'run'), 'the runs\' rows stay, marked run');
   const sum = k => u.models.filter(m => m.kind === k).reduce((a, m) => a + m.usd, 0);
