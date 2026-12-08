@@ -22,8 +22,8 @@ const RUNS = 240, TURNS = 30, DAY = 864e5;
 // what the first ask after a restart may take once the boot ask has landed: a kept answer is a Map lookup and ~50 KB of JSON (10-40 ms
 // here); 1 s is 25x that for a hosted Windows runner, and the brief's own target for the live machine
 const FIRST_MS = 1000;
-// the answer's size: the Spend page shows per lane x stage (the week's rows) and per day x lane x agent CLI (the cost rows); the
-// fixture's 240 runs on 12 lanes x 4 stages answer ~50 KB. The cut fields (the cross table, the key rows, $ and model per row) doubled it
+// the answer's size: the Spend page shows per lane x stage (the week's rows), per day x lane x agent CLI (the cost rows) and per key (S7d); the
+// fixture's 240 runs on 12 lanes x 4 stages answer ~50 KB. The cut fields (the cross table, $ and model per lane row) doubled it
 const MAX_KB = 80;
 const LANES = Array.from({ length: 12 }, (_, i) => `lane-${i}`), STAGES = ['S1', 'S2', 'S3', '-'];
 const iso = t => new Date(t).toISOString();
@@ -43,7 +43,7 @@ function weekOfRuns(f) {
   const file = recordsFile(f.pa.state, 'run'), lines = fs.readFileSync(file, 'utf8').trim().split('\n'), dir = path.join(f.root, 'claude-projects', 'C--fx-week');
   let seq = Math.max(...lines.map(l => JSON.parse(l).seq)); const out = [], now = Date.now(); fs.mkdirSync(dir, { recursive: true });
   for (let i = 1; i <= RUNS; i++) { const t = now - 6 * DAY + i * (6 * DAY / RUNS), id = `RUN-${100 + i}`, lane = LANES[i % LANES.length];
-    out.push({ v: 1, seq: ++seq, ts: iso(t), id, kind: 'run', ev: 'start', to: 'running', by: 'launcher', run: null, data: { kind: 'worker', executor: 'claude', lane, stage: STAGES[i % STAGES.length], effort: 'high', session_id: sid(i) } });
+    out.push({ v: 1, seq: ++seq, ts: iso(t), id, kind: 'run', ev: 'start', to: 'running', by: 'launcher', run: null, data: { kind: 'worker', executor: 'claude', lane, stage: STAGES[i % STAGES.length], effort: i % 2 ? 'high' : 'xhigh', session_id: sid(i) } });
     out.push({ v: 1, seq: ++seq, ts: iso(t + TURNS * 20000), id, kind: 'run', ev: 'end', to: 'exited', by: 'launcher', run: null, data: { exit: 0, outcome: i % 5 ? 'done' : 'stopped' } });
     fs.writeFileSync(path.join(dir, sid(i) + '.jsonl'), transcript(i, t)); }
   fs.appendFileSync(file, out.map(e => JSON.stringify(e)).join('\n') + '\n');
@@ -85,7 +85,13 @@ test('the first /api/usage after a restart answers kept: under FIRST_MS, no star
     assert.ok(bytes < MAX_KB * 1024, `answer ${Math.round(bytes / 1024)} KB (limit ${MAX_KB})`);
     assert.ok(bytes < BUDGETS.routes['/api/usage'].kb * 1024, 'within its budgets.json row');
     // what the page does not show is not sent (each one checked against engine/dash/pages/spend.mjs)
-    for (const k of ['models', 'cross', 'since', 'days']) assert.ok(!(k in p.week), `week.${k}`);
+    for (const k of ['cross', 'since', 'days']) assert.ok(!(k in p.week), `week.${k}`);
+    // usage-context S7d: the key rows ride along (the Agent CLI view lists them), with only the fields it shows
+    const ks = p.week.models.filter(m => m.key.effort);   // the fixture's own runs name no effort
+    assert.deepEqual(ks.map(m => m.key.effort).sort(), ['high', 'xhigh'], 'one row per key: the week at high and at xhigh');
+    assert.equal(ks.reduce((n, m) => n + m.runs, 0), inWeek, 'every week run in one key row');
+    assert.deepEqual(Object.keys(p.week.models[0]).sort(), ['cli', 'ctx_mean', 'key', 'outcomes', 'pct', 'per_done', 'runs', 'turns', 'usd']);
+    assert.deepEqual(Object.keys(p.week.models[0].key).sort(), ['effort', 'label', 'window']);
     assert.deepEqual(Object.keys(p.rows[0]).sort(), ['cache_create', 'cache_read', 'day', 'executor', 'family', 'input', 'lane', 'output', 'pct', 'running', 'runs', 'tokens']);
     assert.ok(!('cache' in a.data.account_refresh), 'no state path in the answer');
     // a run recorded after the answer: the next answer has it (an append folds a new object; a kept answer of the old fold is not served)
