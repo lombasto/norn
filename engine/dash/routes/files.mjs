@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { readTextA, existsA, readdirA } from '../../lib/fsnap.mjs';
 import { ART_FILES } from '../norn/assets.mjs';
 
-const ROOT = ['ui.mjs', 'docs.mjs', 'prose.mjs', 'ledger.mjs', 'adopt.mjs', 'home.mjs', 'shell.mjs', 'cells.mjs', 'cards.mjs', 'widgets.mjs', 'insparts.mjs', 'subviews.mjs', 'terms.mjs', 'guardparts.mjs', 'docparts.mjs', 'activity.mjs', 'testparts.mjs', 'srchistory.mjs', 'diffview.mjs', 'goto.mjs', 'confirm.mjs', 'chatview.mjs'];
+const ROOT = ['ui.mjs', 'docs.mjs', 'prose.mjs', 'ledger.mjs', 'adopt.mjs', 'home.mjs', 'shell.mjs', 'cells.mjs', 'cards.mjs', 'widgets.mjs', 'insparts.mjs', 'subviews.mjs', 'terms.mjs', 'guardparts.mjs', 'docparts.mjs', 'activity.mjs', 'testparts.mjs', 'srchistory.mjs', 'diffview.mjs', 'goto.mjs', 'confirm.mjs', 'chatview.mjs', 'cwindow.mjs'];
 // activity.mjs's one lib import (TEST-GOVERNANCE S1: the test-command classifier); the id rule docs / home / prose build their id patterns from (cli-faults S4)
 const LIB = ['testcmd.mjs', 'nid.mjs'];
 // the Norn look (META-VISUAL-B): its modules + stylesheet; art files only by the asset map

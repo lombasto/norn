@@ -272,6 +272,13 @@
 :root.norn .dvbox { border: calc(2 * var(--px)) solid var(--line); border-radius: 0; }
 :root.norn .dv-head { border-bottom: calc(1 * var(--px)) solid var(--line); }
 :root.norn mark.dv-w, :root.norn .dvpip-tools button { border-radius: 0; }
+/* controller-window W1: the controller window (cwindow.mjs, css/cwindow.css) in the panel's 9-slice chrome, square, its name in the pixel
+   font; docked it is a column, so only its left edge is drawn */
+:root.norn .cw { border: calc(8 * var(--px)) solid transparent; border-radius: 0; border-image: var(--pn) 8 fill / calc(8 * var(--px)) repeat; box-shadow: none; }
+:root.norn .cw[data-mode=docked] { border-width: 0 0 0 calc(8 * var(--px)); }
+:root.norn .cw-head { border-bottom: calc(2 * var(--px)) solid var(--line); }
+:root.norn .cw-name { font-family: var(--pix); font-weight: 400; font-size: calc(8 * var(--px)); letter-spacing: 0; -webkit-font-smoothing: none; text-transform: uppercase; }
+:root.norn .cw-tools button, :root.norn .cw-count { border-radius: 0; }
 :root.norn .dv-row.dv-cur { outline: calc(2 * var(--px)) solid var(--gold); }
 /* the drawers' close button (norn/assets.mjs closeBtn): one per look - the Norn art, else the classic SVG X (this sheet loads in
    both looks); a 44 px touch target */
