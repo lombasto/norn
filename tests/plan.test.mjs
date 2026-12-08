@@ -18,7 +18,9 @@ const run = (n, state, data = {}, o = {}) => {
   return r;
 };
 const after = (id, state = 'done') => ({ kind: 'run', id, state });
-const STATUS = rate => `# META STATUS\r\nCI main: success abc 5 min\r\n- trailing 2 h since x: cacheR 62.4M over 2.0 h = ${rate} %/h vs cap 1.5 -> within cap\r\n- estimated weekly now ~35.9 % (new week: base 0 %); reset 2026-11-18T14:00Z\r\nRATE_OK=1\r\n`;
+// the account's one usage reading (status.mjs usageReading): what the forecast reads, never a project's STATUS.md
+const READING = rate => ({ weekly: 35.9, rate, cap: 1.5, rateOK: true, next: '2026-11-18T14:00:00.000Z' });
+const MAIN_RED = { main: { run: 7, sha: 'abc', at: T(-5) } };   // prcache.mjs fixFacts: main's last CI run is red
 
 test('Up next: every queued run in the fill order itself (queueOf, priority then FIFO) - no second sort', () => {
   const runs = [run(5, 'queued', { lane: 'adopt', stage: 'A2' }), run(3, 'queued', { lane: 'adopt', stage: 'A1', priority: 'P3' }),
@@ -116,9 +118,9 @@ test('landing next: merging now, then the merge queue in its order, plain-words 
   const runs = [run(1, 'running', { lane: 'road', stage: 'MERGE' }), run(2, 'queued', { lane: 'adopt', stage: 'MERGE' })];
   const ready = [{ id: 'RUN-2', ready: false, terms: ['merge slots full: 2 merge(s) running in /r (RUN-1, RUN-9; policy.merge.parallel 2)'] }];
   const merges = { rows: [{ id: 'DLV-7', lane: 'cv', branch: 'feat/cv', word: 'clean', delivers: 'cv view' }, { id: 'DLV-3', lane: 'adopt', branch: 'feat/adopt', word: 'conflict: a.mjs' }] };
-  const p = buildPlan({ runs, ready, merges, now: NOW, status: STATUS('0.62') });
+  const p = buildPlan({ runs, ready, merges, now: NOW });
   assert.deepEqual(p.landing.map(l => [l.id, l.word]), [['RUN-1', 'merging now'], ['DLV-7', 'ready to merge'], ['DLV-3', 'waits for a merge slot (2 merges running)']]);
-  const red = buildPlan({ runs: [], ready: [], merges, now: NOW, status: STATUS('0.62').replace('CI main: success', 'CI main: failure') });
+  const red = buildPlan({ runs: [], ready: [], merges, now: NOW, prs: MAIN_RED });
   assert.deepEqual(red.landing.map(l => l.word), ['blocked: CI red on main', 'blocked: CI red on main']);
 });
 
@@ -132,11 +134,11 @@ test('landing next + up next + chains: the lane\'s landing words; a PR waiting f
   runs[4].data.after = [after('RUN-1')];
   const merges = { rows: [{ id: 'DLV-7', lane: 'cv', branch: 'feat/cv', word: 'clean', pr: { url: 'https://github.com/o/r/pull/9', number: 9 } }, { id: 'DLV-3', lane: 'adopt', branch: 'feat/adopt', word: 'clean' }] };
   const landing = st('adopt', 'landing', 'RUN-1 done (A1); its merge RUN-2 is queued'), approve = st('cv', 'waits-you', 'Waits for you: approve PR #9 (RUN-3)', [{ key: 'delivery' }]);
-  const p = buildPlan({ runs: runs.slice(0, 4), ready: [{ id: 'RUN-2', ready: true, terms: [] }], merges, states: [landing, approve], now: NOW, status: STATUS('0.62') });
+  const p = buildPlan({ runs: runs.slice(0, 4), ready: [{ id: 'RUN-2', ready: true, terms: [] }], merges, states: [landing, approve], now: NOW });
   assert.deepEqual(p.landing.map(l => [l.id, l.land_words, l.word]), [['DLV-7', approve.reason, approve.reason], ['DLV-3', landing.reason, 'starts next']]);
   assert.equal(p.landing[0].pr.number, 9);
   assert.equal(p.upnext.find(u => u.id === 'RUN-2').land_words, landing.reason);
-  const red = buildPlan({ runs: runs.slice(0, 4), ready: [], merges, states: [landing, approve], now: NOW, status: STATUS('0.62').replace('CI main: success', 'CI main: failure') });
+  const red = buildPlan({ runs: runs.slice(0, 4), ready: [], merges, states: [landing, approve], now: NOW, prs: MAIN_RED });
   assert.equal(red.landing[0].word, approve.reason, 'a PR to approve is not blocked by CI red on main: it waits for the owner');
   // a lane that waits for you on a question, not on its PR, is not on its way to main; no lane state: the PR in plain words
   const asks = buildPlan({ runs: runs.slice(0, 4), ready: [], merges, states: [st('cv', 'waits-you', 'Waits for you: Q-3 "which?"', [{ key: 'ask' }])], now: NOW });
@@ -163,18 +165,18 @@ test('loadPlan: the lanes\' states come from one laneWorld of the state dir - a 
 });
 
 test('forecast arithmetic: rate vs cap, weekly vs the stop, "lasts to the reset" or the stop time, queued cost vs headroom', () => {
-  const f = forecastOf({ status: STATUS('0.62'), budget: { weekly_stop_pct: 95 }, now: NOW, queuedCost: { pct: 2, n: 2, of: 3 } });
+  const f = forecastOf({ reading: READING(0.62), budget: { weekly_stop_pct: 95 }, now: NOW, queuedCost: { pct: 2, n: 2, of: 3 } });
   assert.equal(f.rate, 0.62); assert.equal(f.cap, 1.5); assert.equal(f.weekly, 35.9); assert.equal(f.stop, 95);
   assert.ok(Math.abs(f.headroom - 59.1) < 1e-9);
   assert.equal(f.reset, '2026-11-18T14:00:00.000Z');
   // 59.1 % left / 0.62 %/h = 95.3 h; the reset is 136 h away -> the stop comes first
   assert.equal(f.line, 'at this rate the weekly stop is reached Mon 21:19');   // R2: within the week = the weekday
   assert.equal(f.costLine, 'queued work ~2 % of the 59.1 % left (2 of 3 runs estimated)');
-  const slow = forecastOf({ status: STATUS('0.3'), budget: { weekly_stop_pct: 95 }, now: NOW });
+  const slow = forecastOf({ reading: READING(0.3), budget: { weekly_stop_pct: 95 }, now: NOW });
   assert.equal(slow.line, 'at this rate it lasts to the reset (Wed 14:00)');   // 197 h > 136 h
-  const over = forecastOf({ status: STATUS('0.3').replace('~35.9', '~96.0'), budget: { weekly_stop_pct: 95 }, now: NOW });
+  const over = forecastOf({ reading: { ...READING(0.3), weekly: 96 }, budget: { weekly_stop_pct: 95 }, now: NOW });
   assert.equal(over.line, 'weekly stop reached: new Claude work waits for the reset (Wed 14:00)');
-  assert.equal(forecastOf({ status: '', budget: {}, now: NOW }).line, 'usage not measured yet');
+  assert.equal(forecastOf({ reading: null, budget: {}, now: NOW }).line, 'usage not measured yet', 'no reading (none yet, or counted under another budget): unknown');
 });
 
 test('norn plan: the text and --json from a state dir (read-only), usage errors exit 2', async () => {
@@ -219,7 +221,7 @@ test('ui: the Plan page is gone (owner 2026-11-20: Up next folds into Lanes); Ru
   for (const s of ['id="spend-forecast"', 'Forecast', 'Usage not measured yet.']) assert.ok(fc0.includes(s), s);
   assert.equal(forecastCard(null, NOW), '');
   const runs = [run(1, 'running', { lane: 'adopt', stage: 'A1', budget_min: 60 }, { created: T(-20) }), run(2, 'queued', { lane: 'adopt', stage: 'A2', after: [after('RUN-1', 'merged')] })];
-  const p = buildPlan({ project: 'demo', runs, ready: [{ id: 'RUN-2', ready: false, terms: ['after run:RUN-1:merged unmet'] }], status: STATUS('0.62'), budget: { weekly_stop_pct: 95 }, now: NOW });
+  const p = buildPlan({ project: 'demo', runs, ready: [{ id: 'RUN-2', ready: false, terms: ['after run:RUN-1:merged unmet'] }], reading: READING(0.62), budget: { weekly_stop_pct: 95 }, now: NOW });
   assert.ok(forecastCard(p.forecast, NOW).includes('at this rate the weekly stop is reached'));
   // Up next on Lanes: the queued lane in the Waiting group carries its priority control and what it waits for, in words
   const lanes = [{ project: 'demo', name: 'adopt', run: 'RUN-2', run_state: 'queued', line: 'Queued: RUN-2 (stage A2)', before: null, priority: { p: 'P2', dflt: true, live: true }, position: 1, runs: [],

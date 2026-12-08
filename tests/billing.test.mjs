@@ -11,7 +11,7 @@ import { usageRefusal } from '../engine/lib/usageguard.mjs';
 import { billingChanges, billingChoices, spendDay, billingLine, BILLING_NAMES } from '../engine/lib/billing.mjs';
 import { liveBudget } from '../engine/lib/runs.mjs';
 import { capsMissing } from '../engine/lib/policy.mjs';
-import { forecastOf } from '../engine/lib/plan.mjs';
+import { loadPlan } from '../engine/lib/plan.mjs';
 import { waitWords } from '../engine/lib/waitwords.mjs';
 import { buildStatus } from '../engine/lib/status.mjs';
 
@@ -89,14 +89,17 @@ test('a queued spec reads the budget in force (GAP-2): its budget file only; gon
   assert.throws(() => liveBudget({ budget_file: bf }), /budget .*budget\.json unreadable .*: held until it parses/);
 });
 
-test('STATUS + forecast: API billing says the spend and the cap, asks for no calibration, RATE_OK=1', () => {
-  const r = root([[2, 3.5]]);
-  const s = buildStatus({ state: r.state, project: 'demo', stateRoot: r.stateRoot, budget: { billing: 'api', api_usd_per_day: 10, usage_rate_cap_pct_per_h: 0.1, max_claude_workers: 1 },
+test('STATUS + forecast: API billing says the spend and the cap, asks for no calibration, RATE_OK=1; the forecast\'s 24 h spend is billing.mjs\'s figure', () => {
+  const r = root([[2, 3.5]]), B = { billing: 'api', api_usd_per_day: 10, usage_rate_cap_pct_per_h: 0.1, max_claude_workers: 1 };
+  const s = buildStatus({ state: r.state, project: 'demo', stateRoot: r.stateRoot, budget: B,
     projectsDir: path.join(r.t, 'none'), usageJson: {}, cacheFile: path.join(r.t, 'uc.json') });
   assert.match(s.text, /- billing: API \(pay per token, no weekly limit\); api spend last 24 h \$3\.50 \(1 run\) \+ \$0\.00 running = \$3\.50 of the \$10\.00 daily cap/);
   assert.doesNotMatch(s.text, /usage not estimated|estimated weekly now/);
   assert.match(s.text, /^RATE_OK=1/m);
-  const f = forecastOf({ status: s.text, budget: { billing: 'api' } });
+  // usage-onereading S3: the forecast reads billing.mjs's spend (spendDay), not a STATUS.md copy of it (as old as its project's last tick)
+  fs.writeFileSync(path.join(r.state, 'STATUS.md'), s.text.replace('= $3.50 of the', '= $9.99 of the'));
+  const f = loadPlan({ state: r.state, budget: B }).forecast;
+  assert.equal(spendDay(r.stateRoot).usd, 3.5);
   assert.deepEqual(f.api, { usd: 3.5, cap: 10 });
   assert.equal(f.line, 'API billing: $3.50 of the $10.00 daily cap in the last 24 h');
 });

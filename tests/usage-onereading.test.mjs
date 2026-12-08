@@ -5,9 +5,10 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { cleanTmp } from './helpers/tmp.mjs';
+import { cleanTmp, mkTmp } from './helpers/tmp.mjs';
 import { fixture, budget0 } from './helpers/dash-fixture.mjs';
-import { writeStatus, usageReading, readingFile } from '../engine/lib/status.mjs';
+import { writeStatus, usageReading, readingFile, readingStamp } from '../engine/lib/status.mjs';
+import { loadPlan } from '../engine/lib/plan.mjs';
 import { usageUsd } from '../engine/lib/livecost.mjs';
 
 after(cleanTmp);
@@ -56,4 +57,25 @@ test('two projects of one account, calibrated through one, show the same weekly 
     const u = (await f.get(`/api/strip?project=${f.pb.name}`)).data.usage;
     assert.equal(u.weeklyUsed, null); assert.equal(u.guard, 'unknown'); assert.deepEqual(u.models, []);
   } finally { await f.done(); }
+});
+
+// usage-onereading S3: the Spend page's Forecast (/api/plan = norn plan --json = plan.mjs loadPlan) reads the same one reading. Before,
+// loadPlan regex-read the viewed project's STATUS.md: as old as that project's last tick (the Sappers view's 102 %)
+test('the Forecast: two projects whose STATUS.md say 102 % and 86 % show the one reading; a reading under another budget = not measured yet', () => {
+  const root = path.dirname(mkTmp('meta-onereading-plan-', 'sappers')), now = Date.parse('2026-12-08T12:00:00Z');
+  const B = { weekly_stop_pct: 98, usage_rate_cap_pct_per_h: 1.5, calib_time_utc: '2026-12-08T01:00Z', calib_pct: 85, usd_per_pct: 3 };
+  const states = [['sappers', 102], ['norn', 86]].map(([name, pct]) => {
+    const state = path.join(root, name);
+    fs.mkdirSync(state, { recursive: true });
+    fs.writeFileSync(path.join(state, 'STATUS.md'), `# STATUS\r\n- trailing 2 h since x: $9 list price over 2.0 h = 2.90 %/h vs cap 1.5 -> OVER CAP\r\n- estimated weekly now ~${pct}.0 % (calib 40 %); reset 2026-12-09T14:00Z\r\nRATE_OK=0\r\n`);
+    return state;
+  });
+  fs.writeFileSync(readingFile(root), JSON.stringify({ v: 1, at: new Date(now - 60e3).toISOString(), stamp: readingStamp(B), weekly: 94, rate: 0.05, cap: 1.5, rateOK: true, models: [], uncalibrated: [], next: '2026-12-10T14:00:00.000Z' }));
+  for (const state of states) {
+    const f = loadPlan({ state, budget: B, now }).forecast;
+    assert.deepEqual([f.weekly, f.rate, f.cap, f.rateOk, f.reset], [94, 0.05, 1.5, true, '2026-12-10T14:00:00.000Z'], path.basename(state));
+    assert.match(f.line, /^at this rate it lasts to the reset/, '4 % left at 0.05 %/h = 80 h; the reset is 50 h away');
+  }
+  const stale = loadPlan({ state: states[0], budget: { ...B, calib_pct: 90 }, now }).forecast;   // the owner calibrated since: the reading's stamp is not this budget's
+  assert.deepEqual([stale.weekly, stale.rate, stale.cap, stale.rateOk, stale.reset, stale.line], [null, null, null, null, null, 'usage not measured yet']);
 });
