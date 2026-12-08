@@ -106,7 +106,7 @@ const laneShowQs = v => { const k = String(v ?? '').split(',').filter(x => LANE_
 // carry (purpose.mjs LANE_TYPES on the server), so any word is kept and an unknown one just matches no row
 const laneTypeQs = v => v || null;
 import { initLook, setLook, setTheme, setQuiet, look, ground, assetImg, assetUrl, motion } from '/norn/look.mjs';
-import { badgeCount, orcBadge, bestAction, orcLine, mayAppear, logAppearance, stillOnly, createStage, avoidRects } from '/norn/orc.mjs';
+import { badgeCount, orcBadge, bestAction, orcLine, mayAppear, logAppearance, stillOnly, createStage, avoidRects, MOODS, YELL, BURST_LOOPS, moodBurst, playStrip, framePos } from '/norn/orc.mjs';
 import { createScheduler, play, rowKeys, enterNew } from '/norn/motion.mjs';
 import { routeTab, renderBar, renderMore, renderStatus, renderCog, renderVersion, renderReach, renderReachPop, checkinStatus, keysOf, refetchFor } from '/shell.mjs';
 import { workersBox, listOpts, listKey } from '/widgets.mjs';
@@ -198,13 +198,24 @@ const typing = () => { const a = document.activeElement; return !!a?.matches?.('
 document.addEventListener('keydown', () => { S.keyAt = Date.now(); }, true);
 const ORC = createStage({ url: n => assetUrl('orc-96-' + n), still: () => stillOnly(S.guard?.voice?.popups ?? 'off', motion()), onAct: g => goTo(g),
   avoid: () => avoidRects([$('[data-act="chat-send"]'), $('#bbar'), $('#cwin')]) });
+// RM-b-33 S3 (DIR-b-5): the furious yell - a burst of the yell strips in the two face slots (orc.mjs moodBurst decides, playStrip steps,
+// ~3 s), then the furious face again: no loop runs past it (DEC-683). The last painted count per project sits in meta-orc-n, so a reload
+// is not a rise. A repaint keeps a running burst's frame; one that changes the band, the project or the look stops it.
+const YELLS = [['orc-32-yell', 'o32'], ['orc-16-yell', 'o16']], H = { key: '', stop: null, i: -1 };
+function yellFrame() { if (H.i < 0) return; for (const [a, c] of YELLS) { const im = $(`#orc img.${c}`); if (im) { im.src = assetUrl(a); im.style.objectFit = 'cover'; im.style.objectPosition = framePos(YELL.length, H.i); } } }
+function yellStop() { H.stop?.(); H.stop = null; H.i = -1; }
 function paintOrc() {
   const b = $('#orc'), g = S.guard;
   b.hidden = !g || g.slop === false || !S.project || S.project === 'all';   // META-BETA-PREP: the project's SloppaChoppa switch off = no orc
-  if (b.hidden) return;
+  if (b.hidden) { yellStop(); H.key = ''; return; }
   const o = orcBadge({ rows: g.rows, seenAt: Number(ls(orcKey('seen'))) || 0, total: g.total ?? 0, voice: g.voice ?? {} });   // RM-b-33: the count, classes, words and face (orc.mjs)
+  const n = g.total ?? 0, prev = ls(orcKey('n')), key = `${S.project}|${o.mood}|${look()}`;
+  if (key !== H.key) yellStop(); H.key = key; if (prev !== n) ls(orcKey('n'), n);
   b.setAttribute('aria-label', o.label); b.title = o.title;
   b.innerHTML = look() === 'norn' ? `${assetImg(o.faces[0], 'o32')}${assetImg(o.faces[1], 'o16')}${o.badge ? `<span class="${o.badge}">${o.n}</span>` : ''}` : `<span class="${o.text}">Choppa${o.n ? ' ' + o.n : ''}</span>`;
+  if (look() === 'norn' && moodBurst({ prev, n, band: MOODS.indexOf(o.mood), on: !!(g.voice?.mood_frenzy && g.voice?.mood_face), motion: motion() })) {
+    yellStop(); H.stop = playStrip(YELL, BURST_LOOPS, i => { if (!motion()) { yellStop(); paintOrc(); return; } H.i = i; yellFrame(); }, () => { H.stop = null; H.i = -1; paintOrc(); });
+  } else yellFrame();
 }
 // RM-18 S1: the bar in its Norn colours; Health's colour needs the Guard rows, so the bar repaints (alone) when they land
 // NORN-UI-NAV: the bar and the More sheet (shell.mjs) paint from the static page list - at boot, before any fetch - and repaint when the
