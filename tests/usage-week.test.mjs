@@ -8,6 +8,7 @@ import path from 'node:path';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
 import { record, loadState } from '../engine/lib/records.mjs';
 import { usageWeek, formatUsageWeek } from '../engine/lib/usageweek.mjs';
+import { refreshAccountUsage, accountSessions } from '../engine/lib/cost.mjs';
 import { main } from '../engine/bin/norn.mjs';
 
 after(cleanTmp);
@@ -212,4 +213,73 @@ test('a run whose transcript effort differs from data.effort is keyed by data.ef
   assert.deepEqual(t, { [ids[0]]: 'medium', [ids[1]]: null }, 'only the run that ran at another effort names it');
   assert.match(formatUsageWeek(u, { by: 'model' }), /^Opus 5\.5\s+high .*\(1 ran at another effort\)/m);
   assert.match(formatUsageWeek(u), new RegExp(`^- ${ids[0]} water S1 Opus 5\\.5 high \\(ran medium\\) done:`, 'm'));
+});
+
+// usage-context S1a: the sessions outside runs - each Claude session in the project's folders (its root, its state, its worktrees, as
+// Claude Code names the folder) whose id is on no run or check-in record; the account headline split into runs, this project's hand
+// sessions and elsewhere. Read from the account cache (cost.mjs accountSessions), never a second sum.
+const claudeDir = p => path.resolve(p).split(path.sep).join('/').replace(/[^A-Za-z0-9]/g, '-');
+function handFixture() {
+  const st = mkTmp('meta-uw-hand-'), root = path.dirname(path.dirname(st)), pd = path.join(mkTmp('meta-uw-cl-'), 'projects'), at = t => ({ now: () => new Date(t), run: null });
+  const L = (id, cr, ts, model = 'claude-opus-5-5', cc = 0, inp = 0) => JSON.stringify({ type: 'assistant', timestamp: ts, requestId: 'q' + id,
+    message: { id, model, role: 'assistant', content: [], usage: { cache_read_input_tokens: cr, cache_creation_input_tokens: cc, input_tokens: inp, output_tokens: 0 } } }) + '\n';
+  const w = (rel, s) => { const f = path.join(pd, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, s); return f; };
+  const R = claudeDir(root), W = claudeDir(path.join(st, 'wt', 'water'));
+  w(`${R}/hand1.jsonl`, L('h1', 3e6, '2026-11-12T10:00:00Z', 'claude-fable-5-2', 1000, 10) + L('h2', 1e6, '2026-11-12T11:00:00Z', 'claude-opus-5-5', 0, 0));
+  const ck = w(`${R}/ck1.jsonl`, L('k1', 2e6, '2026-11-12T09:00:00Z'));
+  w(`${W}/runw.jsonl`, L('r1', 5e6, '2026-11-12T08:10:00Z'));
+  w(`${W}/runw/subagents/agent-a.jsonl`, L('r2', 1e6, '2026-11-12T08:20:00Z'));
+  w('C--elsewhere/away.jsonl', L('e1', 4e6, '2026-11-12T12:00:00Z'));
+  const run = (data, end, t) => { const id = record(st, { kind: 'run', ev: 'start', by: 'launcher', data: { executor: 'claude', model: 'claude-opus-5-5', ...data } }, at(t)).id;
+    record(st, { kind: 'run', ev: 'end', id, by: 'launcher', data: { outcome: 'done', exit: 0, ...end } }, at(t.replace('T08', 'T09'))); return id; };
+  const u = cr => ({ cache_read_input_tokens: cr, cache_creation_input_tokens: 0, input_tokens: 0, output_tokens: 0 });
+  run({ kind: 'worker', lane: 'water', stage: 'S1', session_id: 'runw' }, { usage: u(6e6) }, '2026-11-12T08:00:00Z');
+  run({ kind: 'checkin' }, { usage: u(2e6), transcript: ck }, '2026-11-12T08:30:00Z');
+  const cacheFile = path.join(st, 'account-usage.json');
+  refreshAccountUsage({ projectsDir: pd, cacheFile, now: NOW });
+  const part = { project: 'x', items: Object.values(loadState(st).items), dlvs: [], root, state: st };
+  return { st, root, pd, part, account: accountSessions({ cacheFile, since: NOW - 7 * 86400000, now: NOW }) };
+}
+
+test('a transcript in the project root with no run record is a hand-session row with its model family split', () => {
+  const { part, account, root } = handFixture();
+  const o = usageWeek([part], { now: NOW, usdPerPct: 0.2, account }).outside;
+  assert.deepEqual(o.sessions.map(s => s.id), ['hand1']);
+  const h = o.sessions[0];
+  assert.deepEqual([h.project, h.folder, h.calls, h.cache_read, h.by_family], ['x', claudeDir(root), 2, 4e6, { fable: 3e6, opus: 1e6 }]);
+  assert.equal(h.ctx_mean, (4e6 + 1000 + 10) / 2, 'mean context per call: cache reads + writes + input over the calls');
+  assert.deepEqual([h.first, h.last], ['2026-11-12T10:00:00.000Z', '2026-11-12T11:00:00.000Z']);
+  assert.ok(h.usd > 0 && Math.abs(h.pct - h.usd / 0.2) < 1e-9);
+  assert.deepEqual([o.hand.sessions, o.hand.usd], [1, h.usd]);
+  const txt = formatUsageWeek(usageWeek([part], { now: NOW, usdPerPct: 0.2, account }));
+  assert.match(txt, /Sessions outside runs/); assert.match(txt, /hand1 .*fable 3\.0M.*opus 1\.0M/);
+});
+
+test('a run\'s own transcript (and its subagent files) is never counted as a hand session', () => {
+  const { part, account } = handFixture();
+  const o = usageWeek([part], { now: NOW, usdPerPct: 0.2, account }).outside;
+  assert.ok(!o.sessions.some(s => ['runw', 'ck1', 'agent-a'].includes(s.id)), 'the worker (session id), the check-in (transcript path) and the subagent file are runs');
+  assert.deepEqual([o.run_sessions.sessions, o.run_sessions.cache_read], [2, 8e6], 'the account side of the runs: 5M + its subagent 1M + the check-in 2M');
+});
+
+test('a session in a folder of no project is counted under elsewhere', () => {
+  const { part, account } = handFixture();
+  const o = usageWeek([part], { now: NOW, usdPerPct: 0.2, account }).outside;
+  assert.deepEqual([o.elsewhere.sessions, o.elsewhere.cache_read], [1, 4e6]);
+  assert.ok(!o.sessions.some(s => s.id === 'away'));
+  const none = usageWeek([part], { now: NOW, usdPerPct: 0.2 });
+  assert.equal(none.outside, null, 'no account cache: no block');
+});
+
+test('runs + hand sessions + elsewhere = the account headline', () => {
+  const { st, part, account } = handFixture();
+  const u = usageWeek([part], { now: NOW, usdPerPct: 0.2, account }), o = u.outside;
+  assert.equal(o.headline.cache_read, 18e6);
+  assert.ok(o.runs.usd > 0 && Math.abs(o.runs.usd - u.rows.reduce((a, r) => a + r.usd, 0)) < 1e-9, 'runs = the runs table\'s $ (one sum)');
+  assert.ok(Math.abs(o.runs.usd + o.hand.usd + o.elsewhere.usd - o.headline.usd) < 1e-9, JSON.stringify(o));
+  assert.ok(Math.abs(o.residual.usd) < 1e-9 && Math.abs(o.residual.pct) < 1e-9);
+  const out = [], err = [];
+  assert.equal(main(['usage', '--json', '--state', st, '--now', new Date(NOW).toISOString()], { ...process.env, META_ROOT: path.dirname(st) }, s => out.push(s), s => err.push(s)), 0, err.join('\n'));
+  const j = JSON.parse(out.join('\n'));
+  assert.deepEqual([j.outside.headline.cache_read, j.outside.hand.sessions + j.outside.elsewhere.sessions], [18e6, 2], '--json carries the block (the account cache of the state dir; --state alone names no root)');
 });
