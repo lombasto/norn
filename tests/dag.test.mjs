@@ -42,10 +42,12 @@ function sandbox() {
   // progress-based (DEC-84 B): fails when the run's supervisor is gone unsettled, never on a clock
   d.ended = id => runEnded(d.state, id);
   // CI 47990541586 LEAK RED: `norn run --after` asks for a detached `norn fill --for run:<pid>` ("fill requested: norn fill pid N") and
-  // returns; nothing waited for it, so it outlived the file. d.meta keeps each filler's pid; fillsLeft names the ones still alive.
+  // returns; nothing waited for it, so it outlived the file. d.meta keeps each filler's pid; fillsDone waits them out (their starts
+  // recorded), fillsLeft names the ones still alive.
   d.fillers = [];
   d.meta = (args, env) => { const r = meta(args, env), m = r.out.match(/norn fill pid (\d+)/); if (m) d.fillers.push(Number(m[1])); return r; };
   d.fillsLeft = () => d.fillers.filter(pid => alive(pid));
+  d.fillsDone = () => waitFor(() => !d.fillsLeft().length, { what: 'the requested fills done' });
   return d;
 }
 
@@ -134,7 +136,7 @@ test('run:RUN-n:merged follows a HANDOFF successor to the run that ended DONE an
   assert.ok(asked.some(a => a.startsWith('merge-base --is-ancestor bbbb222')), 'the DONE successor\'s head, not the HANDOFF one');
 });
 
-test('norn run --priority Pn: the queued run carries it; a priority outside P0-P4 is refused', () => {
+test('norn run --priority Pn: the queued run carries it; a priority outside P0-P4 is refused', async () => {
   const d = sandbox();
   const run = (lane, n, ...more) => d.meta(['run', '--executor', 'fake', '--lane', lane, '--brief', d.brief('mode: done\n'), '--worktree', d.wt(n), '--locks', d.locks, ...more, '--state', d.state]);
   const dir = record(d.state, { kind: 'directive', ev: 'create', by: 'owner', data: { text: 'go', via: 'chat' } }, { views: false }).id;
@@ -143,6 +145,7 @@ test('norn run --priority Pn: the queued run carries it; a priority outside P0-P
   assert.equal(d.item(q.out.match(/QUEUED (RUN-\d+)/)[1]).data.priority, 'P0');
   assert.equal(run('w3', 3, '--priority', 'high').code, 2, 'bad priority');
   assert.equal(d.fillers.length, 1, 'the --after run asked for a fill');
+  await d.fillsDone();   // the after is unmet: it starts nothing, but it still runs past the CLI's return
   assert.deepEqual(d.fillsLeft(), [], 'no requested fill outlives its case');
 });
 
@@ -264,7 +267,9 @@ test('resource gate: norn run --queue with a free slot queues when resources are
   const spec = JSON.parse(fs.readFileSync(path.join(d.state, 'runs', `${id}.queue.json`), 'utf8'));
   assert.deepEqual(spec.policy.fill, { min_free_gb: 4, max_cpu_pct: 90, merge_reserve: 1 }, 'no project policy.fill: the defaults');
   // the CLI's own fill (met now = starts now) samples the real box: with RAM to spare it starts the queued run. Every run this test
-  // caused settles here - left to the exit reap, its supervisor outlived the file on Linux (CI 43540726632 LEAK RED, RUN-3).
+  // caused settles here - left to the exit reap, its supervisor outlived the file on Linux (CI 43540726632 LEAK RED, RUN-3). The fill
+  // first: before it starts a run, no run is busy and the wait below ends at once with the filler still alive (CI 47990541586).
+  await d.fillsDone();
   await waitFor(() => !stateBusy(d.state)(), { what: 'every run the CLI fill started settled' });
   assert.equal(d.fillers.length, 1, 'the --after run asked for a fill');
   assert.deepEqual(d.fillsLeft(), [], 'no requested fill outlives its case');
