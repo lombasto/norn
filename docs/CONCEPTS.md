@@ -10,6 +10,16 @@ Norn's version is one line in `engine/VERSION`, in semver form (`major.minor.pat
 
 Norn has no tag and no release step, and nothing bumps the version automatically. The pull request that changes `engine/VERSION` is the release.
 
+## Pictures and benchmark pairs (orders)
+
+Norn's chat has no raw shell, so it orders pictures and benchmark pairs: `norn_order` queues ONE runner run that runs the project's own command. The commands are keys of `project.json`: `tools.pictures` and `tools.bench_pair`, each `{ "cmd": ..., "timeout_min": 30, "out": "out/owner" }`. There is no default command: a project without the key refuses the order and the refusal names the key to set. `cmd` is a string or an argument list; `out` is the folder the command writes into (required for pictures).
+
+- A picture order names a question and, per option, the folder to run in (default the project root) and extra arguments. A bench pair names two folders, A and B, and runs the same command line on each.
+- Norn writes the run's brief from `engine/prompts/ORDER-PICTURES.md` or `ORDER-BENCH-PAIR.md`: the command, its time limit, the project's GPU lock (`gpu_lock_file`: wait while it exists, hold it while the command runs) and the QUIET rule. Each order has its own lane (`shots-<time>`, `pair-<time>`) and notes folder. The outputs land there, in Norn's state, never in a repository and never committed.
+- When the run has ended, `norn_order` with `attach: RUN-n` reads the outputs once. Each option's pictures (`<notes folder>/<option>/`) go onto that option of the question, and the Inbox card draws them. A pair's `pair.json` gives both numbers, and they are recorded only when both sides ran the order's exact command line. The numbers are also said in the question's thread.
+
+Orders are recorded in `<state>/orders.jsonl`: `queue` (run, kind, question, lane, command line, folders) and `attach` (the pictures or the two numbers).
+
 ## Deploy
 
 A project can have a deploy step: `deploy: { "cmd": ..., "when": "landing" | "order", "timeout_min": 30 }` in its `project.json`. There is no default command. A project without the key never deploys, and the dashboard says nothing about deploys for it.
