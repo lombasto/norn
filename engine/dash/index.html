@@ -22,6 +22,7 @@
 <link rel="stylesheet" href="/css/tests.css">
 <link rel="stylesheet" href="/css/dwarves.css">
 <link rel="stylesheet" href="/css/code.css">
+<link rel="stylesheet" href="/css/cwindow.css">
 <link rel="stylesheet" href="/norn/norn.css">
 </head>
 <body>
@@ -110,6 +111,7 @@ import { createScheduler, play, rowKeys, enterNew } from '/norn/motion.mjs';
 import { routeTab, renderBar, renderMore, renderStatus, renderCog, renderVersion, renderReach, renderReachPop, checkinStatus, keysOf, refetchFor } from '/shell.mjs';
 import { workersBox, listOpts, listKey } from '/widgets.mjs';
 import { createChatView } from '/chatview.mjs';
+import { createWindow } from '/cwindow.mjs';
 import { checkinBody, pickProject, slashMenu, HOME_FILTERS, sendKey, sendingRow, createOutbox, pendingDirRow, createPost, createGet, samePaint, mayKeep, guardDue, reloadHold, newerLine } from '/home.mjs';
 // META-CI-WORKCLASS R2 (DEC-332): body.dataset.step = the last boot / render() step reached (a test timeout names where ready stalled)
 const step = n => { document.body.dataset.step = n; };
@@ -169,7 +171,7 @@ theme(theme0);
 // keep (a stream render): a strip answer that is the held object (a 304) repaints nothing but the status line's time
 async function header(g = get, keep = false) {
   if (!S.project) {   // META-ADOPT A3: zero projects - the page is Add a project; nothing to pause or check in
-    S.needs = 0; S.usage = null; document.title = pageTitle(0, 'no project yet', look()); paintWorkers();
+    S.needs = 0; S.usage = null; document.title = pageTitle(0, 'no project yet', look()); paintWorkers(); cwin.count(0);
     $('#status').textContent = 'no project yet'; $('#pause').disabled = $('#tick').disabled = true; return null;
   }
   pauseWords(); paintWorkers();
@@ -177,7 +179,7 @@ async function header(g = get, keep = false) {
   if (want !== S.project) return null;
   const same = keep && ov === S.ov; S.at = Date.now();   // S11d: "status HH:MM" is the client's clock at the answer (a 304 carries no new `now`)
   if (same) { statusLine(ov); return ov; }
-  S.needs = needsCount(ov); S.usage = ov.usage ?? null; S.pause = ov.pause; S.ov = ov; pausePaint(); reachPaint(); paintStrip(); paintNav(); paintStripCards(); $('#nver').outerHTML = renderVersion(ov.version);
+  S.needs = needsCount(ov); S.usage = ov.usage ?? null; S.pause = ov.pause; S.ov = ov; pausePaint(); reachPaint(); paintStrip(); paintNav(); paintStripCards(); $('#nver').outerHTML = renderVersion(ov.version); cwin.count(S.needs);
   document.title = pageTitle(S.needs, S.project, look());
   statusLine(ov); paintWorkers(); setHomeNames(ov.home_names ?? {}); setModelAliases(ov.model_aliases ?? {});
   $('#tick').disabled = $('#tick').disabled || !!ov.pause?.checkins || ov.checkin_locked;
@@ -193,7 +195,7 @@ const orcKey = k => `meta-orc-${k}:${S.project}`;
 const typing = () => { const a = document.activeElement; return !!a?.matches?.('textarea, input[type=text], input[type=search], input:not([type]), [contenteditable=true]') || Date.now() - (S.keyAt || 0) < 4000; };
 document.addEventListener('keydown', () => { S.keyAt = Date.now(); }, true);
 const ORC = createStage({ url: n => assetUrl('orc-96-' + n), still: () => stillOnly(S.guard?.voice?.popups ?? 'off', motion()), onAct: g => goTo(g),
-  avoid: () => avoidRects([$('[data-act="chat-send"]'), $('#bbar')]) });
+  avoid: () => avoidRects([$('[data-act="chat-send"]'), $('#bbar'), $('#cwin')]) });
 function paintOrc() {
   const b = $('#orc'), g = S.guard;
   b.hidden = !g || g.slop === false || !S.project || S.project === 'all';   // META-BETA-PREP: the project's SloppaChoppa switch off = no orc
@@ -418,7 +420,8 @@ function paintMain(d) {
   draftsRestore(keep); answerPaint(false); dirPaint(false); pickFocus(pk);   // inbox-live S1: an answer in flight (or refused) shows on the new page too; S3: so does the selected option card, with the focus it had
   proseLinks(C);   // readable-text S2: a path or GRD chip no key opened is asked about once a session; an answer makes it open its file / doc / run
   mountFeed(); for (const [k, run, top] of rs) { const el = $(k); if (el && (el.dataset.run ?? '') === run) el.scrollTop = top; } if (rrow) document.getElementById(rrow)?.focus({ preventScroll: true });   // the run document's live feed: its slot, else it stops
-  if (S.tab === 'controller') chatMount(d);   // L3: before homeRestore, which scrolls the thread
+  if (S.tab === 'controller') chatMount(d); else cwin.page(S.tab);   // L3: before homeRestore, which scrolls the thread; W1: any other page = the window hosts the conversation
+  chatFollow();
   if (home) homeRestore(home);
   if (lcard) document.getElementById(lcard)?.querySelector('.lhov > :first-child')?.focus();
   if (lchev) document.getElementById(lchev)?.querySelector('.lopen')?.focus();
@@ -440,7 +443,7 @@ function paintMain(d) {
 // ---- META-CONTROLLER C2: the Home thread. The composer text / focus / caret and the thread's scroll (pinned to the newest when it
 // was at the bottom) survive every re-paint; controller-window L3: the thread is the conversation view (chatview.mjs), which draws the
 // state stream's chat events itself (openStream) - a chat line re-renders nothing ----
-const homeScroller = () => (matchMedia('(max-width:700px)').matches ? document.scrollingElement : $('#thread'));
+const homeScroller = () => (S.tab === 'controller' && matchMedia('(max-width:700px)').matches ? document.scrollingElement : $('#thread'));   // W1: in the window the thread scrolls itself
 function homeKeep() {
   const sc = $('#thread') ? homeScroller() : null;
   if ($('#thread')) S.homeOpen = new Set([...document.querySelectorAll('#thread details.ck[open]')].map(x => x.closest('li')?.dataset.key).filter(Boolean));   // expanded check-ins stay expanded
@@ -463,13 +466,23 @@ function homeRestore(k) {
 // painted character, and "working" cleared)
 const chatView = createChatView({ get, ctx: () => ({ prose: proseKeys(C), sanitize, open: S.homeOpen, full: S.homeFull.get(S.project), dwarves: S.last?.dwarves }),
   added: (li, e) => { const sc = homeScroller(); if (sc && sc.scrollHeight - sc.scrollTop - sc.clientHeight - li.offsetHeight < 60) sc.scrollTop = sc.scrollHeight; play([li], 'enter');
-    const x = chatOut.get('chat'); if (e.kind === 'you' && x && !x.landed && x.text === e.text) { chatOut.landed('chat'); chatPaint(); } },
-  state: st => { if (S.tab === 'controller') chatStatePaint(st); }, turned: t => performance.mark('chat-turn', { detail: t }) });
+    const x = chatOut.get('chat'); if (e.kind === 'you' && x && !x.landed && x.text === e.text) { chatOut.landed('chat'); chatPaint(); } cwin.paint(); },
+  state: st => { if (S.tab === 'controller') chatStatePaint(st); cwin.status(st); }, turned: t => performance.mark('chat-turn', { detail: t }) });
+// controller-window W1: the controller window (cwindow.mjs), mounted once on the body outside #main, so a page change never rebuilds it:
+// off the Controller page it hosts the same conversation root, with its own box (its draft and the thread's scroll place live through
+// every page). The chat box is the one shown: the page's #chat-text on the Controller page, else the window's
+const cwin = createWindow({ chat: chatView.root, last: () => chatView.last, top: () => ($('header')?.offsetHeight || 0) + ($('#tabs')?.offsetHeight || 0),
+  stop: () => post('/api/chat/interrupt', { project: chatView.project }).then(() => err('')).catch(e => err('Not stopped: ' + e.message)) });
+const chatBox = () => $('#chat-text') ?? cwin.box;
 function chatMount(d) {
   const slot = $('#chat-slot'); if (!slot) return;
-  slot.replaceWith(chatView.root);
-  if (chatView.project !== S.project) chatView.open(S.project).catch(e => err('Chat failed: ' + e.message));
+  cwin.page('controller'); slot.replaceWith(chatView.root);   // the window keeps the thread's scroll place before the root moves
   chatView.filter(S.homeFilter); chatView.side(d.events || []); chatView.status(d.status);
+}
+// the conversation and the window follow the header's project: its tail is read again only when the project changes
+function chatFollow() {
+  if (S.project && S.project !== 'all' && chatView.project !== S.project) chatView.open(S.project).catch(e => err('Chat failed: ' + e.message));
+  cwin.project(S.project === 'all' ? null : S.project);
 }
 // META-CHAT-CONTROLS R1: the "/" menu under the box (Norn's commands, then the session's own), the picker's two buttons
 function slashShow() {
@@ -512,13 +525,13 @@ function chatPaint() {
   const x = chatOut.get('chat');
   if (x && !x.landed && ol) { const html = sendingRow(x.text, x.state === 'failed' ? x : null), at = $('#chat-live-row'); if (at) at.insertAdjacentHTML('beforebegin', html); else ol.insertAdjacentHTML('beforeend', html);
     if (!had) play([$('#thread .ev-sending, #thread .ev-failed')], 'enter'); }
-  const t = $('#chat-text'); if (t) { const back = chatOut.back('chat'); if (back !== null && !t.value.trim()) { t.value = back; draftNote(t); } }   // a refused send's words back in the box, once
-  const btn = $('[data-act="chat-send"]'); if (btn) btn.disabled = chatOut.pending('chat');
+  const t = chatBox(); if (t) { const back = chatOut.back('chat'); if (back !== null && !t.value.trim()) { t.value = back; draftNote(t); } }   // a refused send's words back in the box, once
+  for (const btn of document.querySelectorAll('[data-act="chat-send"]')) btn.disabled = chatOut.pending('chat');   // the page's and the window's
 }
 // text: the box's words (Enter, Send) or a refused send's (its Retry)
-async function chatSend(text = $('#chat-text')?.value.trim()) {
+async function chatSend(text = chatBox().value.trim()) {
   if (!text || !chatOut.send('chat', { text, typed: true })) return;
-  const t = $('#chat-text'); if (t && t.value.trim() === text) { t.value = ''; slashShow(); } draftDrop('controller', '#chat-text');   // the words move from the box to the thread
+  const t = chatBox(); if (t.value.trim() === text) { t.value = ''; slashShow(); } draftDrop('controller', '#chat-text');   // the words move from the box to the thread
   chatView.sent(); chatPaint(); step('pending:chat'); const sc = homeScroller(); if (sc) sc.scrollTop = sc.scrollHeight;   // the owner's own words: in view
   try { const r = await post('/api/chat/send', { project: S.project, text }); err('');
     chatOut.ok('chat'); if (!r?.command) chatSent = { at: Date.now() };
@@ -531,7 +544,7 @@ document.addEventListener('keydown', e => { if (e.target.id !== 'chat-text') ret
   if (m && !m.hidden && (e.key === 'Tab' || e.key === 'Escape')) { e.preventDefault(); const first = m.querySelector('[data-slash]'); if (e.key === 'Tab' && first) { e.target.value = first.dataset.slash + ' '; draftNote(e.target); } m.hidden = true; } });
 // the one send rule (home.mjs sendKey) for the chat box and an Inbox answer box (inbox-live S1: Enter in #ans-<Q> = its Send button)
 document.addEventListener('keydown', e => { const t = e.target, ans = t.id?.startsWith('ans-') ? t.parentElement?.querySelector('[data-act="answer-text"]') : null;
-  if ((t.id !== 'chat-text' && !ans) || !sendKey(e, matchMedia('(pointer:coarse)').matches)) return;
+  if ((t.id !== 'chat-text' && t.id !== 'cw-text' && !ans) || !sendKey(e, matchMedia('(pointer:coarse)').matches)) return;
   e.preventDefault(); if (ans) ACTS['answer-text'](ans, C); else chatSend(); });
 // inbox-live S3: an option card is selected by a click on it, by Space or by the arrow keys of its group (pages/inbox-acts.mjs)
 document.addEventListener('click', pickClick); document.addEventListener('keydown', pickKey);
