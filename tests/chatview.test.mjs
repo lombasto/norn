@@ -131,3 +131,15 @@ test('L3 text written before a tool starts stays above the tool row until its wh
   view.event({ project: 'p', i: 4, line: { ts: T(9), kind: 'text', text: 'Let me look.' } });
   assert.deepEqual(kinds(), ['text', 'tool'], 'the line in the written row\'s place, above the tool');
 });
+
+test('W1 last is the newest words: the answer being written, else the newest row of the owner, the controller or Norn', async () => {
+  const h0 = mk(), { view, frame } = h0;
+  assert.equal(view.last, '', 'nothing read yet');
+  await view.open('p');
+  assert.equal(view.last, 'hi there', 'the tail\'s newest words (a turn line has none)');
+  view.event({ project: 'p', i: 4, line: { ts: T(9), kind: 'owner', text: 'and now?' } }); assert.equal(view.last, 'and now?');
+  view.event({ project: 'p', live: { kind: 'piece', text: 'writ' } }); assert.equal(view.last, 'writ', 'a piece before its frame counts');
+  frame(); view.event({ project: 'p', live: { kind: 'piece', text: 'ing' } }); assert.equal(view.last, 'writing');
+  view.event({ project: 'p', i: 5, line: { ts: T(10), kind: 'text', text: 'written' } }); assert.equal(view.last, 'written');
+  view.event({ project: 'p', i: 6, line: { ts: T(11), kind: 'tool', id: 't1', name: 'Bash', input: { command: 'ls' } } }); assert.equal(view.last, 'written', 'a tool row has no words');
+});

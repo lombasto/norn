@@ -8,10 +8,10 @@
 // "working" (turns: the liveness number of L3's kill). Pure DOM through `doc` (a node test's fake has the few calls used).
 import { chatFold, threadRow, renderThread, emptyRow, liveRow, filterCat } from './home.mjs';
 
-const TAIL = 80;
+const TAIL = 80, WORDS = new Set(['you', 'controller', 'norn']);
 /** o: { doc, get (the page's GET -> JSON), frame (requestAnimationFrame), now (ms clock), every / clear (setInterval / clearInterval), ctx () -> the rows' ctx
  *  (prose keys, sanitize, open check-ins, loaded check-in text, dwarves), added (li, e) a row just drawn (the page fades it in, pins the
- *  scroll), state (st) the chat's state changed (the page's state line), turned (t) a turn's record closed } -> { root, open, event, side, status, filter, sent, older, turns } */
+ *  scroll), state (st) the chat's state changed (the page's state line), turned (t) a turn's record closed } -> { root, open, event, side, status, filter, sent, older, turns, project, last } */
 export function createChatView({ doc = globalThis.document, get, frame = fn => globalThis.requestAnimationFrame(fn), now = () => Date.now(), every = (fn, ms) => globalThis.setInterval(fn, ms), clear = h => globalThis.clearInterval(h), ctx = () => ({}), added = () => {}, state = () => {}, turned = () => {} } = {}) {
   const root = doc.createElement('div'); root.className = 'hscroll chatview'; root.id = 'thread';
   const more = doc.createElement('button'); more.className = 'ghost small chat-older'; more.type = 'button'; more.dataset.act = 'chat-older'; more.hidden = true; more.innerHTML = 'older messages';
@@ -145,6 +145,8 @@ export function createChatView({ doc = globalThis.document, get, frame = fn => g
   return {
     root, turns, open, older, event, side: setSide,
     get project() { return project; },
+    /** the newest words (W1's minimized bar): the answer being written, else the newest row of the owner, the controller or Norn */
+    get last() { if (stream) return stream.node.data + stream.buf; for (const li of kids().reverse()) { const e = rows.get(li.dataset?.key)?.e; if (e && WORDS.has(e.kind)) return e.text ?? ''; } return ''; },
     /** the page's read of the chat's state (GET /api/home status): the live row and the state line */
     status: s => setState({ ...(s ?? {}) }),
     /** a filter of the page's (HOME_FILTERS): the rows of other categories hide */
