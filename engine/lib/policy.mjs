@@ -326,8 +326,8 @@ export const SECTIONS=[
   {id:'checkins',label:'Check-ins & scheduling',help:'When the scheduled check-in runs and on which model.',subs:[
     {id:'schedule',label:'Schedule',help:'Task Scheduler repetition and exit triggers.'},
     {id:'model',label:'Check-in model',help:'The check-in and the dashboard Controller.'}]},
-  {id:'chat',label:'Controller chat',help:'The controller chat on the Home tab: its harness, model, idle stop, lane holds and raw shell. Read live - no restart.',subs:[
-    {id:'session',label:'Session',help:'Harness, model, effort and idle stop of the chat process (the next message obeys a change).'},
+  {id:'chat',label:'Controller chat',help:'The controller chat on the Home tab: its harness, model, idle stop, wakes, lane holds and raw shell. Read live - no restart.',subs:[
+    {id:'session',label:'Session',help:'Harness, model, effort, idle stop and the wake cap of the chat process (the next message obeys a change).'},
     {id:'acting',label:'Acting',help:'How long a chat act holds a lane, and whether shell / file edits are off, ask, or on.'}]},
   {id:'rules',label:'Rule switches',help:'Project rule switches (DECISION-RULES) and the house rule line.',subs:[
     {id:'switches',label:'Rule switches A-D',help:'An OFF item does not apply (generated into DECISION-RULES.md).'},
@@ -391,6 +391,7 @@ export const SECTION_RULES=[
   [/^(checkin_model|checkin_effort|checkin_minor_model|checkin_minor_effort)$/,'checkins/model'],
   [/^(checkin_executor|checkin_executor_trial)$/,'advanced/harness'],
   [/^chat_(executor|model|effort|idle_min)$/,'chat/session'],
+  [/^policy.chat.wakes_per_hour$/,'chat/session'],   // controller-window E1: how often Norn starts a chat turn by itself sits beside the idle stop
   [/^chat_(hold_min|raw_shell)$/,'chat/acting'],
   [/^policy\.sync\./,'sync/leases'],
   [/^policy\.speed_mode\./,'rules/switches'],
