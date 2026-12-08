@@ -188,6 +188,21 @@ test('the cov variant of a part is named <bin>-<sha12>-cov and built with instru
   assert.deepEqual(ensurePart('code', { src, store, cov: true, run: (c, a, o) => (c === 'cargo' ? assert.fail('built once') : version(c, a, o)) }), { ok: true, built: false });
 });
 
+// RM-a-95 S4fix (PR #741): RUSTFLAGS instruments the build scripts and proc macros too, which write LLVM's default_%m_%p.profraw into
+// their package's folder at every build (measured: engine/code-rs and the cargo registry). So every process of the cov build and its
+// checks is told where its profile goes: under the cov target dir, never unset
+test('every process the cov variant\'s build and its checks start has LLVM_PROFILE_FILE under the cov target dir', async () => {
+  const t = mkTmp('rb-covenv-'), src = path.join(checkout(path.join(t, 'wt'), { dirs: ['code-rs'] }), 'code-rs'), store = path.join(t, 'store'), tgt = targetOf('code', store, true);
+  fs.mkdirSync(tgt, { recursive: true });
+  const under = f => typeof f === 'string' && path.relative(tgt, f) !== '' && !path.relative(tgt, f).startsWith('..') && !path.isAbsolute(path.relative(tgt, f));
+  const seen = [], run = (c, a, o) => { seen.push({ c, a0: a[0], env: o?.env }); return c === 'cargo' ? cargoSync('norn-code', [])(a) : version(c); };
+  assert.deepEqual(ensurePart('code', { src, store, cov: true, cc: () => null, run }), { ok: true, built: true });
+  fs.rmSync(binOf('code', { src, store, cov: true }));
+  assert.deepEqual(await ensurePartAsync('code', { src, store, cov: true, cc: () => null, run, cargo: async (a, ms, env) => run('cargo', a, { env }) }), { ok: true, built: true });
+  assert.deepEqual(seen.filter(x => x.c === 'cargo').map(x => x.a0), ['clean', 'build', 'clean', 'build'], 'the sync and the async form, each with its clean');
+  for (const x of seen) assert.ok(under(x.env?.LLVM_PROFILE_FILE), `${x.c === 'cargo' ? `cargo ${x.a0}` : 'version'}: LLVM_PROFILE_FILE ${x.env?.LLVM_PROFILE_FILE ?? 'unset'}`);
+});
+
 test('setup and run start never build the cov variant: partsOf / ensureParts name release binaries only; only `norn code use rust build` asks for cov', async () => {
   const t = mkTmp('rb-nocov-'), wt = path.join(t, 'wt'); checkout(wt, { dirs: ['hook-rs', 'code-rs', 'jobguard-rs'] });
   const list = partsOf({ parts: [], worktree: wt }), seen = [];
