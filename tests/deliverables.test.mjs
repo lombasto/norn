@@ -8,7 +8,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { record, loadState, RecordError } from '../engine/lib/records.mjs';
 import { scanRepo, globToRe, makeGit } from '../engine/lib/dlvgit.mjs';
-import { deliverablesView, loadDeliverables, lastInstall, deliverableConfig, formatDeliverable, latchMerged, backfillPlan, applyBackfill, formatBackfill, onRunDone, deliversOf, askDeliverable, closeLandedQuestions, landableRun } from '../engine/lib/deliverables.mjs';
+import { deliverablesView, loadDeliverables, lastInstall, deliverableConfig, formatDeliverable, latchMerged, backfillPlan, applyBackfill, formatBackfill, onRunDone, deliversOf, askDeliverable, closeLandedQuestions, landableRun, resolveDeliverable } from '../engine/lib/deliverables.mjs';
 import '../engine/lib/lanestate.mjs';   // the lane archive guard asks it (records.mjs archiveReads: registered when it loads)
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
 import { fromTemplate } from './helpers/git-template.mjs';
@@ -466,6 +466,28 @@ test('a merged deliverable with an earlier question shows no asked and its quest
   assert.equal(items['Q-2'].state, 'withdrawn'); assert.equal(items['Q-3'].state, 'open', 'a question about other work stays');
 });
 
+// no-shim S3d (DEC-b-493): a row without a lane (a backfill of a branch no run named, solve-shack DLV-25) reads no lane, never its
+// branch's last segment: it asks no question (a question names its lane) and owns no lane's question, only one naming its id
+test('a deliverable row without a lane reads none: no question is asked for it, and a lane\'s question naming its branch is not its own', () => {
+  const { repo, a } = fixture();
+  const state = tmp('state'), p = { ...project(repo, tmp('doors'), { target: 'main' }), state };
+  mkDlv(state, { repo, branch: 'feat/a', tip: a, delivers: 'native a', done_utc: at(-30).toISOString(), source: 'backfill' }, -30);
+  assert.equal(deliverablesView({ stateDir: state, project: p, now: NOW }).rows[0].lane, null);
+  assert.match(askDeliverable(state, 'DLV-1', { project: p, by: 'checkin', nowMs: NOW }).refused, /^DLV-1 has no lane/);
+  record(state, { kind: 'question', ev: 'create', by: 'checkin', data: { title: 'feat/a conflicts with main: resolve now or wait?', lane: 'a', options: [] } }, { views: false, now: () => at(-2) });
+  record(state, { kind: 'question', ev: 'create', by: 'checkin', data: { title: 'DLV-1: land it?', lane: 'x', deliverable: 'DLV-1', options: [] } }, { views: false, now: () => at(-2) });
+  g(repo, 'merge', '-q', '--no-ff', '-m', 'merge a', 'feat/a');
+  assert.deepEqual(closeLandedQuestions(state, { project: p, nowMs: NOW }).map(c => c.q), ['Q-2'], 'its own question (by id) only');
+  assert.equal(loadState(state).items['Q-1'].state, 'open', 'lane a\'s question is not read as the laneless row\'s');
+  // the tick's "cannot tell if merged" ask: a laneless row is named as not asked, and the tick goes on
+  mkDlv(state, { repo, branch: 'feat/gone', tip: a, delivers: 'x', done_utc: at(-30).toISOString(), source: 'backfill' });
+  g(repo, 'reset', '-q', '--hard', 'HEAD~1');
+  const out = latchMerged(state, { project: p, nowMs: NOW }).filter(o => o.dlv === 'DLV-2');
+  assert.deepEqual(out.map(o => o.ev), ['question not asked']); assert.match(out[0].why, /no lane/);
+  assert.equal(Object.values(loadState(state).items).filter(i => i.kind === 'question').length, 2, 'no question written');
+  assert.match(resolveDeliverable(state, 'DLV-2', { project: p, nowMs: NOW }).refused, /^DLV-2 has no lane: a resolve run runs on a lane/);
+});
+
 // DEC-b-86 (rm7, Q-b-73): DLV-b-3 was superseded by PR #8, but its branch held 11 later commits not on main - the tick withdrew the
 // question about landing them as "superseded ... is on main". A superseded deliverable withdraws a question only when its branch is.
 test('a superseded deliverable whose branch has later commits off main keeps its question; one with none still withdraws', () => {
@@ -540,8 +562,8 @@ test('due + ask: one question per deliverable; parked = quiet; a park resurfaces
 test('norn deliverables --due lists only the due rows; ask through the CLI refuses a second time (exit 3)', () => {
   const { repo, a } = fixture();
   const state = tmp('state'), p = { ...project(repo, tmp('doors')), state };
-  mkDlv(state, { repo, branch: 'feat/a', tip: a, delivers: 'native a', done_utc: new Date(Date.now() - 48 * 3600e3).toISOString() }, -48);
-  mkDlv(state, { repo, branch: 'fix/b', delivers: 'docs b', done_utc: new Date(Date.now() - 3600e3).toISOString() }, -1);
+  mkDlv(state, { repo, branch: 'feat/a', tip: a, lane: 'a', delivers: 'native a', done_utc: new Date(Date.now() - 48 * 3600e3).toISOString() }, -48);
+  mkDlv(state, { repo, branch: 'fix/b', lane: 'b', delivers: 'docs b', done_utc: new Date(Date.now() - 3600e3).toISOString() }, -1);
   const base = ['deliverables', '--project', projectFile(p), '--state', state];
   const due = cli([...base, '--due']);
   assert.match(due.out, /DLV-1 .*DUE/); assert.doesNotMatch(due.out, /DLV-2/);

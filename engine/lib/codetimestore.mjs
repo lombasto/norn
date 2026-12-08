@@ -54,6 +54,8 @@ const windowDays = now => Array.from({ length: TIME_STORE.window_days }, (_, i) 
 const contentOf = text => { text = text.replace(/^\uFEFF/, ''); return { len: text.length, sha: crypto.createHash('sha1').update(text, 'utf8').digest('hex') }; };
 const newKind = () => ({ profiles: 0, wall_us: 0, idle_us: 0, gc_us: 0, program_us: 0, other_us: 0, own_us: 0, rest_us: 0, unplaced_us: 0, counted: true, interval_us: null, unit: 'us' });
 const newSkipped = () => ({ old_version: 0, torn: 0, stale_content: 0 });
+/** a day file of this version whose kinds carry every sum: a day folded before S8 has no unplaced_us, so it is read as another version */
+const current = D => D?.v === TIME_STORE.v && Object.values(D.kinds || {}).every(K => SUMS.every(k => Number.isFinite(K[k])));
 /** add a function's times at its line: two names on one line (a dense line) share the entry as "a, b" */
 function addFn(F, at, names, self, total) {
   const e = (F[at] ??= [names, 0, 0]), have = e[0].split(', ');
@@ -85,7 +87,8 @@ function foldLocked(o, { repo, now }) {
   for (const n of ls(o.spool)) { const s = slotOf(n); if (s && s.end + USE.grace_ms < now) claim(path.join(o.spool, n), n); }
   const meta = readJsonS(o.meta) || { v: TIME_STORE.v, since: null, as_of: null, lines_dropped: [] };
   const skipped = newSkipped(), days = new Map(), asIso = new Date(now).toISOString();
-  const day = k => { if (!days.has(k)) days.set(k, readJsonS(path.join(o.days, k + '.json')) ?? { v: TIME_STORE.v, day: k, slots: [], kinds: {}, files: {}, skipped: newSkipped() }); return days.get(k); };
+  // a day of this version folded before S8 (not current) starts over: the day files are a cache, never read in an old form
+  const day = k => { if (!days.has(k)) { const D = readJsonS(path.join(o.days, k + '.json')); days.set(k, D && (D.v !== TIME_STORE.v || current(D)) ? D : { v: TIME_STORE.v, day: k, slots: [], kinds: {}, files: {}, skipped: newSkipped() }); } return days.get(k); };
   const disk = new Map();   // path -> its content now (null: gone or no repo), read once per fold
   const onDisk = p => { if (!disk.has(p)) { let c = null; try { if (repo) c = contentOf(fs.readFileSync(path.join(repo, p), 'utf8')); } catch { /* gone or unreadable: its lines keep file totals only */ } disk.set(p, c); } return disk.get(p); };
   let slots = 0, profiles = 0;
@@ -93,7 +96,7 @@ function foldLocked(o, { repo, now }) {
   function addLine(line, D) {
     const w = Number(line.w) > 0 ? Number(line.w) : 1, kind = kindOf(line), K = (D.kinds[kind] ??= newKind()), F = (D.files[kind] ??= {});
     K.profiles++; profiles++; K.counted &&= line.counted === true; K.interval_us = line.interval_us ?? K.interval_us; K.unit = line.unit === 'samples' ? 'samples' : 'us';
-    for (const k of SUMS) K[k] = (K[k] || 0) + w * (Number(line[k]) || 0);
+    for (const k of SUMS) K[k] += w * (Number(line[k]) || 0);
     if (line.unplaced?.length) { const U = ((D.unplaced ??= {})[kind] ??= {}); for (const [name, self, total] of line.unplaced) { const e = (U[name] ??= [0, 0]); e[0] += w * (Number(self) || 0); e[1] += w * (Number(total) || 0); } }
     for (const [p, x] of Object.entries(line.files || {})) {
       const E = (F[p] ??= { self_us: 0, total_us: 0, c: {} }), f = x.f || [];
@@ -152,10 +155,10 @@ function foldLocked(o, { repo, now }) {
 
 // ---- the readers: never fold, never write ----
 
-/** the window's day files (texts) -> { days: [day objects of this version], old: count of another version } */
+/** the window's day files (texts) -> { days: [current day objects], old: count of another version (a day folded before S8 among them) } */
 function windowOf(texts) {
   const out = { days: [], old: 0 };
-  for (const t of texts) { if (t == null) continue; let D; try { D = JSON.parse(t); } catch { continue; /* a torn day file is read as no day */ } if (D?.v === TIME_STORE.v) out.days.push(D); else out.old++; }
+  for (const t of texts) { if (t == null) continue; let D; try { D = JSON.parse(t); } catch { continue; /* a torn day file is read as no day */ } if (current(D)) out.days.push(D); else out.old++; }
   return out;
 }
 const noStore = o => `no code time store: nothing folded yet in ${o.d} (norn code time fold)`;
@@ -186,7 +189,7 @@ function sumOf(o, meta, wd, texts) {
     for (const [kind, X] of Object.entries(D.kinds)) {
       const K = (kinds[kind] ??= { ...newKind(), busy_us: 0 });
       K.profiles += X.profiles; K.counted &&= X.counted; K.interval_us = X.interval_us ?? K.interval_us; K.unit = X.unit ?? K.unit;
-      for (const k of SUMS) K[k] += X[k] || 0;   // unplaced_us is S8's: a day folded before it has none
+      for (const k of SUMS) K[k] += X[k];
     }
     for (const [kind, U] of Object.entries(D.unplaced || {})) for (const [name, [self, total]] of Object.entries(U)) {
       const k = `${kind}\n${name}`, e = unplaced.get(k) || unplaced.set(k, { kind, name, self_us: 0, total_us: 0, share: null }).get(k);

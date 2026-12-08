@@ -172,3 +172,18 @@ test('norn code time fold [--json] folds now; the tick starts it detached when a
   assert.match(run(state, repo, 'fold').out[0], /^code time fold: 0 slots, 0 profiles; skipped 0 of another version, 0 torn, 0 of another content; 0 days dropped; as of /);
   assert.equal(tickTime(p, state, { metaCmd: 'norn.mjs', spawnFn, now: NOW + 16 * MIN }), null, 'nothing left to fold');
 });
+
+// no-shim S3d (RM-38, DEC-b-490): a day file is a cache. One folded before S8 (a kind with no unplaced_us) is refused, counted as
+// another version, never summed as 0; the next fold of that day starts it over
+test('a day without unplaced_us is refused (old_version), not summed as 0; the next fold of that day starts it over', () => {
+  const { repo, state } = setup();
+  handOverTime(state, line(NOW - 60 * MIN)); foldTime({ state, repo, now: NOW });
+  const { unplaced_us, ...pre } = dayFile(state, '2026-12-02').kinds.dash;
+  fs.writeFileSync(path.join(timeDir(state), 'days', '2026-12-01.json'), JSON.stringify({ v: 1, day: '2026-12-01', slots: ['20261201-0900'], kinds: { dash: pre }, files: {}, skipped: { old_version: 0, torn: 0, stale_content: 0 } }));
+  const t = timeAt({ state, now: NOW });
+  assert.deepEqual([t.kinds.dash.profiles, t.kinds.dash.wall_us, t.skipped.old_version], [1, 1000000, 1]);
+  handOverTime(state, line(NOW - DAY)); foldTime({ state, repo, now: NOW });
+  const D = dayFile(state, '2026-12-01');
+  assert.deepEqual([D.slots, D.kinds.dash.profiles, D.kinds.dash.unplaced_us], [['20261201-1200'], 1, 0]);
+  assert.deepEqual([timeAt({ state, now: NOW }).kinds.dash.profiles, timeAt({ state, now: NOW }).skipped.old_version], [2, 0]);
+});

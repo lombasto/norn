@@ -99,12 +99,15 @@ test('(d) no model_calib: every model "not calibrated", the weekly lines as with
   assert.doesNotMatch(api, /model reading/);
 });
 
-test('(e) a calibration from last week: base 0 from the week start, the rate from that week', () => {
+// S7e (RM-a-102): base 0 from the week start, the rate from that older week applied to this one - still computed, but the reading says so
+test('(e) a Fable calibration from last week with a rate reads state stale and its STATUS line says stale (calibrated in an older week: calibrate again)', () => {
   const T = R + 5 * D, ws = R + 7 * D, now = ws + D;
   const fx = fixture([[T - H, 400e6, FABLE], [T + H, 70e6, FABLE], [ws + H, 30e6, FABLE]]);
   const b = budget(fableCalib(40, T));
   const fable = modelReadings({ budget: b, projectsDir: fx.projectsDir, usageJson: {} }, new Date(now)).models[0];
-  assert.deepEqual([fable.state, fable.inWeek, fable.per, fable.cr, fable.reading], ['ok', false, 10e6, 30e6, 3]);
-  assert.equal(line(status(fx, b, now).text, /^- model reading fable:/),
-    `- model reading fable: Fable ~3.0 % (new week: base 0 %; calib 40 % at ${iso(T)}; Fable cache reads 30.0M since week start ${utcMin(ws)} at 10.0M per 1 %); reset ${utcMin(ws + 7 * D)}`);
+  assert.deepEqual([fable.state, fable.inWeek, fable.per, fable.cr, fable.reading], ['stale', false, 10e6, 30e6, 3]);
+  const st = status(fx, b, now);
+  assert.deepEqual(st.reading.models, [{ family: 'fable', label: 'Fable', state: 'stale', reading: 3, rated: true, stale: true, calib_pct: 40, calib_at: iso(T) }]);
+  assert.equal(line(st.text, /^- model reading fable:/),
+    `- model reading fable: Fable ~3.0 % stale (calibrated in an older week: calibrate again) (new week: base 0 %; calib 40 % at ${iso(T)}; Fable cache reads 30.0M since week start ${utcMin(ws)} at 10.0M per 1 %); reset ${utcMin(ws + 7 * D)}`);
 });

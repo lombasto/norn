@@ -216,6 +216,13 @@ test('model guard: Fable work over the stop starts on opus-xhigh with the why; w
 // round 2 (DEC-a-821): a calibrated model with no rate reads its calibrated per cent while its week lasts, 0 % in a later week (STATUS knows the week)
 const asCalib = (pct, line) => ({ calib: { fable: { pct, time_utc: '2026-11-30T09:00:00Z' } }, status: STATUS_96.replace(/^- model reading fable:.*$/m, '- model reading fable: ' + line) });
 const NO_RATE = ' (does not advance: no rate yet; a reading under 10 % cannot set the rate: calibrate again at >= 10 %); reset 2026-12-02T14:00Z';
+// S7e (RM-a-102): a stale reading's words come after its number, so the guard reads the same number
+test('model guard: modelHold still reads the stale line\'s number', () => {
+  const st = asCalib(50, 'Fable ~96.0 % stale (calibrated in an older week: calibrate again) (new week: base 0 %; calib 50 % at 2026-11-20T09:00:00Z; Fable cache reads 960.0M since week start 2026-11-25T14:00Z at 10.0M per 1 %); reset 2026-12-02T14:00Z');
+  const d = sandbox(), o = guarded(d, st)({ model: 'fable', now: BEFORE });
+  assert.deepEqual(modelHold(o, d.state), { model: 'fable', label: 'Fable', reading: '96.0', stop: 95, reset: '2026-12-02T14:00Z' });
+  assert.equal(usageRefusal(o, d.state), 'Fable 96.0 % >= guard 95 %');
+});
 test('model guard: calibrated 5 % with no rate inside this week reads 5 %: a Fable spec starts', () => {
   const d = sandbox(), g = guarded(d, asCalib(5, 'Fable 5 % as calibrated at 2026-11-30T09:00:00Z' + NO_RATE)), o = g({ model: 'fable', now: BEFORE });
   assert.equal(usageRefusal(o, d.state), null);

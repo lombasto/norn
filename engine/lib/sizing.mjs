@@ -3,12 +3,15 @@
 // request (floor), of its first real edit, its peak and end, its requests and its `git commit` calls. stageSizes lists the sessions of
 // a lane stage with that size (the end record's ctx, else measured live), the marks recorded on the run at launch (ctx_marks) and the
 // orders sent; verdict judges them (WORK-SIZING.md 4.1). Readers: the supervisor's end write (end.ctx), `norn size`; the pages from S2.
+// usage-context S4 (RM-a-102): startupNeed reads the context a stage needs before and through its work from its peers, rowFor the smallest
+// policy.context row of the role whose no-new-step mark covers it: a mark below the peers' first edit thrashes by construction. A signal
+// (norn size, the thrashing words), never a launch change; dyn-effort's picker calls the same two when it lands (one picker).
 import path from 'node:path';
 import { loadState } from './records.mjs';
 import { transcriptTrace, runTranscript } from './standing.mjs';
 import { POLICY_DEFAULTS, withDefaults, merged } from './policy.mjs';
 import { readJsonS } from './fsnap.mjs';
-import { kTok } from './ctxlimit.mjs';
+import { kTok, ctxLimits, ctxRole } from './ctxlimit.mjs';
 import { pctOf } from './progress.mjs';
 import { median } from './plan.mjs';
 
@@ -39,14 +42,49 @@ export function stageSizes(state, { lane, stage } = {}, o = {}) {
   const started = r => r.history?.some(h => h.ev === 'start');   // a queue record that was filled is no session (its fill is)
   const runs = Object.values(loadState(state).items).filter(r => r.kind === 'run' && r.data?.lane === lane && started(r)).sort((a, b) => String(a.created).localeCompare(String(b.created)));
   const st = stage ?? runs.at(-1)?.data.stage ?? null, cache = o.cache || new Map();
-  const sessions = runs.filter(r => (r.data.stage ?? null) === st).map(r => {
-    const d = r.data, end = r.end || null, live = r.state === 'running';
-    let size = end?.ctx ?? null;
-    if (!size) { const f = runTranscript(r, o); size = f ? sizeOfRun(f, { notesDir: notesDirOf(d), cache }) : null; }
-    return { run: r.id, created: r.created, live, outcome: end?.outcome ?? (live ? 'running' : null), size, marks: d.ctx_marks ?? null,
-      orders: readJsonS(path.join(state, 'ctx', `${r.id}.json`))?.sent ?? [] };
-  });
-  return { lane, stage: st, sessions };
+  return { lane, stage: st, agent: runs.at(-1)?.data.agent ?? null, role: runs.length ? ctxRole(runs.at(-1).data) : null,
+    sessions: runs.filter(r => (r.data.stage ?? null) === st).map(r => sessionOf(state, r, o, cache)) };
+}
+function sessionOf(state, r, o, cache) {
+  const d = r.data, end = r.end || null, live = r.state === 'running';
+  let size = end?.ctx ?? null;
+  if (!size && o.measure !== false) { const f = runTranscript(r, o); size = f ? sizeOfRun(f, { notesDir: notesDirOf(d), cache }) : null; }
+  return { run: r.id, created: r.created, live, outcome: end?.outcome ?? (live ? 'running' : null), size, marks: d.ctx_marks ?? null,
+    orders: readJsonS(path.join(state, 'ctx', `${r.id}.json`))?.sent ?? [] };
+}
+/** the last `n` ended sessions of agent `agent` in any lane, sized from their end records only (an agent has hundreds of runs: no transcript read) */
+export function agentSizes(state, agent, n = 20) {
+  if (!agent) return [];
+  const runs = Object.values(loadState(state).items).filter(r => r.kind === 'run' && r.data?.agent === agent && r.end?.ctx).sort((a, b) => String(a.created).localeCompare(String(b.created)));
+  return runs.slice(-n).map(r => sessionOf(state, r, { measure: false }, null));
+}
+
+const p75 = xs => { const s = [...xs].sort((a, b) => a - b), i = 0.75 * (s.length - 1), lo = Math.floor(i); return s[lo] + (s[Math.min(lo + 1, s.length - 1)] - s[lo]) * (i - lo); };
+const peersOf = ss => ss.filter(s => !s.live && s.outcome && Number.isFinite(s.size?.first_edit));
+/**
+ * The start-up need of a stage -> { need_k, peers, basis } | null (no peer): its peers' first-edit context p75 + their median growth after the
+ * first edit (peak - first edit). Peers: the ended sessions of the stage that edited (basis 'stage'), else `agentSessions` (basis 'agent').
+ */
+export function startupNeed(sessions, agentSessions = []) {
+  const [peers, basis] = peersOf(sessions).length ? [peersOf(sessions), 'stage'] : [peersOf(agentSessions), 'agent'];
+  if (!peers.length) return null;
+  const need = p75(peers.map(s => s.size.first_edit)) + median(peers.map(s => Math.max(0, s.size.peak - s.size.first_edit)));
+  return { need_k: Math.ceil(need / 1000), peers: peers.length, basis };
+}
+/** the smallest policy.context row of `role`'s kind (the role, then its _1m row) whose no-new-step mark covers `need_k` -> ctxLimits row | null.
+ *  Never a row below the role's own (MAIL-a-524: marks are only ever raised); judged on the no-new-step mark, not the hard max (critique, RUN-a-2614) */
+export function rowFor(need_k, policy, role) {
+  const base = String(role).replace(/_1m$/, ''), own = ctxLimits(policy, role);
+  return [base, `${base}_1m`].filter(r => POLICY_DEFAULTS.context[r]).map(r => ctxLimits(policy, r)).filter(r => r.no_new_step_k >= own.no_new_step_k)
+    .sort((a, b) => a.no_new_step_k - b.no_new_step_k).find(r => r.no_new_step_k >= need_k) ?? null;
+}
+/** the words of a start-up need against `role`'s row under `policy` (null: no need measured) */
+export function startupLine(need, policy, role) {
+  if (!need) return null;
+  const own = ctxLimits(policy, role), head = `start-up need ~${need.need_k}k${need.basis === 'agent' ? " (the agent's runs)" : ''}: the ${role} no-new-step mark ${own.no_new_step_k}k`;
+  if (need.need_k <= own.no_new_step_k) return `${head} covers it`;
+  const row = rowFor(need.need_k, policy, role), base = String(role).replace(/_1m$/, ''), top = POLICY_DEFAULTS.context[`${base}_1m`] ? ctxLimits(policy, `${base}_1m`) : null;
+  return `${head} is below it - ${row ? `the ${row.role} row covers it` : `no ${base} row covers it${top ? ` (${top.role} ${top.no_new_step_k}k)` : ''}`}`;
 }
 
 /** the sizing thresholds of a project policy (defaults filled in) */
@@ -55,10 +93,11 @@ export const sizingThresholds = policy => ({ ...POLICY_DEFAULTS.sizing, ...withD
 /**
  * The verdict on the ended sessions of one lane stage (WORK-SIZING.md 4.1; `too-big` is S5's) -> { code, words, numbers }.
  * The start-up share is measured against no_new_step_k (the order that ended the sessions, 2.2), fits / loose against handoff_k; each
- * session against the marks it RAN under. A hand-off that is not thrashing reads `tight` (the table leaves two early-editing hand-offs
- * and a late single one open: both are work that outgrew one session, not a start-up that ate it).
+ * session against the marks it RAN under; `startup` (startupLine, S4) closes the thrashing words. A hand-off that is not thrashing reads
+ * `tight` (the table leaves two early-editing hand-offs and a late single one open: both are work that outgrew one session, not a start-up
+ * that ate it).
  */
-export function verdict(sessions, thresholds = POLICY_DEFAULTS.sizing) {
+export function verdict(sessions, thresholds = POLICY_DEFAULTS.sizing, startup = null) {
   const th = { ...POLICY_DEFAULTS.sizing, ...thresholds }, ended = sessions.filter(s => !s.live && s.outcome && s.size);
   if (!ended.length) return { code: 'none', words: 'not measured yet', numbers: { sessions: 0 } };
   const judged = ended.filter(s => s.marks), unmarked = ended.length - judged.length;
@@ -71,7 +110,7 @@ export function verdict(sessions, thresholds = POLICY_DEFAULTS.sizing) {
     if (hand.length >= 2 && (share * 100 >= th.thrash_startup_pct || bare)) {
       return { code: 'thrashing', numbers: { ...base, share, floor, first_edit: first, mark, no_commit: bare },
         words: `thrashing: ${hand.length} hand-offs, ${pctOf(share)} of the no-new-step mark used before the first edit (floor ${kTok(floor)}, first edit ${kTok(first)}, mark ${kTok(mark)})`
-          + `${bare ? `, ${bare} without a commit` : ''} - raise the mark or trim the start-up` };
+          + `${bare ? `, ${bare} without a commit` : ''} - ${startup ?? 'raise the mark or trim the start-up'}` };
     }
     const last = hand.at(-1), commits = hand.reduce((n, s) => n + s.size.commits, 0);
     return { code: 'tight', numbers: { ...base, share, peak: last.size.peak, commits },
