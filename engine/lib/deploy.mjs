@@ -89,8 +89,9 @@ export async function runDeploy(p, state, id) {
     let child, late = false, done = false;
     const end = (code, error) => { if (done) return; done = true; clearTimeout(timer); resolve({ code, timedOut: late, error }); };
     const timer = setTimeout(() => { late = true; killTree(child?.pid, { state, killer: `deploy ${id} pid ${process.pid}`, reason: `deploy past ${min} min: log ${d.log}` }); }, min * 60e3);
-    const o = { cwd: p.root, windowsHide: true, detached: process.platform !== 'win32', stdio: ['ignore', fd, fd], env };
-    try { child = Array.isArray(c.cmd) ? spawn(c.cmd[0], c.cmd.slice(1), o) : spawn(c.cmd, { ...o, shell: true }); } catch (e) { end(-1, e.message); return; }
+    // an argument list runs without a shell; a string runs through the project's shell
+    const [exe, args, shell] = Array.isArray(c.cmd) ? [c.cmd[0], c.cmd.slice(1), false] : [c.cmd, [], true];
+    try { child = spawn(exe, args, { cwd: p.root, windowsHide: true, shell, detached: process.platform !== 'win32', stdio: ['ignore', fd, fd], env }); } catch (e) { end(-1, e.message); return; }
     append(state, { ev: 'start', id, pid: child.pid ?? null });
     child.on('error', e => end(-1, e.message));
     child.on('exit', code => end(code ?? -1));
