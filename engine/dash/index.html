@@ -106,7 +106,7 @@ const laneShowQs = v => { const k = String(v ?? '').split(',').filter(x => LANE_
 // carry (purpose.mjs LANE_TYPES on the server), so any word is kept and an unknown one just matches no row
 const laneTypeQs = v => v || null;
 import { initLook, setLook, setTheme, setQuiet, look, ground, assetImg, assetUrl, motion } from '/norn/look.mjs';
-import { badgeCount, badgeLabel, bestAction, orcLine, mayAppear, logAppearance, stillOnly, createStage, avoidRects } from '/norn/orc.mjs';
+import { badgeCount, orcBadge, bestAction, orcLine, mayAppear, logAppearance, stillOnly, createStage, avoidRects } from '/norn/orc.mjs';
 import { createScheduler, play, rowKeys, enterNew } from '/norn/motion.mjs';
 import { routeTab, renderBar, renderMore, renderStatus, renderCog, renderVersion, renderReach, renderReachPop, checkinStatus, keysOf, refetchFor } from '/shell.mjs';
 import { workersBox, listOpts, listKey } from '/widgets.mjs';
@@ -188,7 +188,8 @@ async function header(g = get, keep = false) {
   return ov;
 }
 function statusLine(ov) { $('#status').innerHTML = checkinStatus({ ...ov, now: new Date(S.at).toISOString() }, { live: S.live, remote: REMOTE?.name }); $('#status').title = $('#status').textContent; }
-// ---- META-TEND P6: SloppaChoppa (DEC-264). The badge = warn-level findings new since this browser last opened the Guard; a click calls
+// ---- META-TEND P6: SloppaChoppa (DEC-264). The badge = warn-level findings new since this browser last opened the Guard (Settings mood
+// colour on, RM-b-33: the project's open count in its mood band colour); a click calls
 // him up (always); he pops up by himself only when Settings turns pop-ups on, per orc.mjs mayAppear. Per browser: the Guard's last
 // open, the day's appearances and the findings he already showed. /api/guard never blocks a render (fetched beside it). ----
 const ls = (k, v) => { try { if (v === undefined) return JSON.parse(localStorage.getItem(k) ?? 'null'); localStorage.setItem(k, JSON.stringify(v)); } catch { return null; } return v; };
@@ -201,9 +202,9 @@ function paintOrc() {
   const b = $('#orc'), g = S.guard;
   b.hidden = !g || g.slop === false || !S.project || S.project === 'all';   // META-BETA-PREP: the project's SloppaChoppa switch off = no orc
   if (b.hidden) return;
-  const n = badgeCount(g.rows, Number(ls(orcKey('seen'))) || 0), hot = n && g.rows.some(r => r.severity === 'high' && (r.new || Date.parse(r.first_seen) > (Number(ls(orcKey('seen'))) || 0)));
-  b.setAttribute('aria-label', badgeLabel(n));
-  b.innerHTML = look() === 'norn' ? `${assetImg('orc-32', 'o32')}${assetImg('orc-16', 'o16')}${n ? `<span class="obadge${hot ? ' hot' : ''}">${n}</span>` : ''}` : `<span class="ocl">Choppa${n ? ' ' + n : ''}</span>`;
+  const o = orcBadge({ rows: g.rows, seenAt: Number(ls(orcKey('seen'))) || 0, total: g.total ?? 0, voice: g.voice ?? {} });   // RM-b-33: the count, classes and words (orc.mjs)
+  b.setAttribute('aria-label', o.label); b.title = o.title;
+  b.innerHTML = look() === 'norn' ? `${assetImg('orc-32', 'o32')}${assetImg('orc-16', 'o16')}${o.badge ? `<span class="${o.badge}">${o.n}</span>` : ''}` : `<span class="${o.text}">Choppa${o.n ? ' ' + o.n : ''}</span>`;
 }
 // RM-18 S1: the bar in its Norn colours; Health's colour needs the Guard rows, so the bar repaints (alone) when they land
 // NORN-UI-NAV: the bar and the More sheet (shell.mjs) paint from the static page list - at boot, before any fetch - and repaint when the
