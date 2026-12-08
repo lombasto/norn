@@ -539,7 +539,7 @@ export async function loadStateAsync(stateDir) {
   return joinFolds(fold(qa), withDwarves(fold(ru), crewDwarves(cw)));
 }
 
-// ---------- lock (exclusive create, retry 25 ms, stale after 10 s or at once when its holder pid on this host is gone) ----------
+// ---------- lock (exclusive link of a written record, retry 25 ms, stale after 10 s or at once when its holder pid on this host is gone) ----------
 const sleepMs = ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 // dash-speed S2: a sleep blocks the whole dashboard (its budget is 0); the dashboard sets `dash`, then each sleep is counted for its
 // watcher (speedwatch.mjs) and on the request whose snapshot it ran in
@@ -566,11 +566,20 @@ const lockBreakable = (text, staleMs) => {
   let r; try { r = JSON.parse(text); } catch { return false; }   // being written / removed
   const ts = Date.parse(r?.ts); return Number.isFinite(ts) && Date.now() - ts > staleMs;
 };
+// CI-48026662442: a lock appears with its record in one step - the record goes to a temp file beside it, then link() makes it the lock
+// (EEXIST while held: still one holder). writeFile(wx) opened the lock, then wrote it: the dash's async acquire stalled between the two
+// (the test's sync record() blocked its loop), and a holder killed there leaves the same empty lock - no rule breaks one (no pid, no ts),
+// so every writer failed "held > 60000 ms". The temp name is unique per attempt (this process's async acquires overlap) and ends in
+// .lock, so every rule that leaves locks out (the ledger walk and its .gitignore) leaves it out too
+let lockTmps = 0;
+const lockTmp = lockFile => `${lockFile}.${process.pid}-${++lockTmps}.lock`;
+const takeLock = lockFile => { const t = lockTmp(lockFile); try { fs.writeFileSync(t, lockRecord()); fs.linkSync(t, lockFile); } finally { try { fs.unlinkSync(t); } catch { /* not written */ } } };
+const takeLockAsync = async lockFile => { const t = lockTmp(lockFile), fp = fs.promises; try { await fp.writeFile(t, lockRecord()); await fp.link(t, lockFile); } finally { try { await fp.unlink(t); } catch { /* not written */ } } };
 export function withLock(lockFile, fn, { retryMs = 25, staleMs = 10000, timeoutMs = 60000 } = {}) {
   const t0 = Date.now();
   for (;;) {
     try {
-      fs.writeFileSync(lockFile, lockRecord(), { flag: 'wx' });
+      takeLock(lockFile);
       break;
     } catch (e) {
       if (e.code !== 'EEXIST' && e.code !== 'EPERM' && e.code !== 'EACCES') throw e;
@@ -589,7 +598,7 @@ export function withLock(lockFile, fn, { retryMs = 25, staleMs = 10000, timeoutM
 export async function withLockAsync(lockFile, fn, { retryMs = 25, staleMs = 10000, timeoutMs = 60000 } = {}) {
   const t0 = Date.now(), fp = fs.promises;
   for (;;) {
-    try { await fp.writeFile(lockFile, lockRecord(), { flag: 'wx' }); break; }
+    try { await takeLockAsync(lockFile); break; }
     catch (e) {
       if (e.code !== 'EEXIST' && e.code !== 'EPERM' && e.code !== 'EACCES') throw e;
       let text = null;
