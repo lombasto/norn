@@ -28,8 +28,9 @@ import { cacheFile as vendorCacheFile } from '../../lib/vendorstatus.mjs';
 import { needsYou } from '../terms.mjs';
 import { deployFactA } from '../../lib/deploy.mjs';
 
-// model-limits S2e: the reading's model readings ({ family, label, pct }: STATUS's `- model reading` lines; a fresh live weekly replaces only the weekly)
-const readingsOf = r => (r?.models ?? []).filter(x => Number.isFinite(x.reading)).map(x => ({ family: x.family, label: x.label, pct: x.reading }));
+// model-limits S2e: the reading's model readings ({ family, label, pct, stale (S7e: rated off an older week's calibration; true only) }: STATUS's
+// `- model reading` lines; a fresh live weekly replaces only the weekly)
+const readingsOf = r => (r?.models ?? []).filter(x => Number.isFinite(x.reading)).map(x => ({ family: x.family, label: x.label, pct: x.reading, ...(x.stale ? { stale: true } : {}) }));
 
 export default cx => {
   const { o, iso, st, stAsync, runsOf, read, readA, policyOf, pausedFiles, pauseView, machine, machineFile, metaRootDir, projectsDir, FIRST_LANE } = cx;

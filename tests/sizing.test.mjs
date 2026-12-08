@@ -1,15 +1,17 @@
 // WORK-SIZING S1 (RM-25): the size of a session from its transcript (floor, first real edit, peak, commits), the verdict on a lane
 // stage against the marks each session RAN under (never today's policy), the marks on a run's start record and `norn size`.
 // FAKE executor, temp dirs only.
+// usage-context S4 (RM-a-102): the start-up need of a stage and the policy row whose no-new-step mark covers it, on `norn size`.
+// reads: engine/bin/cmd/quality.mjs, engine/lib/sizing.mjs, engine/lib/ctxlimit.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { sizeOfRun, stageSizes, verdict, sizingThresholds } from '../engine/lib/sizing.mjs';
+import { sizeOfRun, stageSizes, verdict, sizingThresholds, startupNeed, rowFor, startupLine } from '../engine/lib/sizing.mjs';
 import { startRun } from '../engine/lib/runs.mjs';
-import { loadState } from '../engine/lib/records.mjs';
+import { loadState, record } from '../engine/lib/records.mjs';
 import { POLICY_DEFAULTS, SETTINGS, sectionOf } from '../engine/lib/policy.mjs';
 import { readTokens } from '../engine/lib/tokens.mjs';
 import { settled } from './helpers/settled.mjs';
@@ -157,4 +159,61 @@ test('norn size --brief prices one brief with no run: paths against the current 
   assert.equal(run().stdout.trim(), 'reading list: none in the brief');
   assert.deepEqual(fs.readdirSync(t).sort(), before, 'nothing written');
   assert.equal(spawnSync(process.execPath, [META, 'size', '--brief', brief, '--lane', 'x'], { encoding: 'utf8', timeout: 60000, windowsHide: true }).status, 2);
+});
+
+// usage-context S4 (RM-a-102): the start-up need of a stage (its peers' first-edit p75 + their median growth after it) and the smallest
+// policy.context row of the role whose no-new-step mark covers it - judged against the no-new-step mark, never the hard max (the critique's
+// 231k on 170/200/240k). A signal on `norn size` and the thrashing words; it changes no launch.
+const SAP = { context: { implementer: { no_new_step_k: 170, handoff_k: 200, hard_max_k: 240 } } };
+const E = (run, first_edit, peak, outcome = 'handoff') => S(run, outcome, { first_edit, peak }, M(170, 200, 240));
+test('startupNeed + rowFor: peers first editing at 165k, 170k, 180k need more than a 170k no-new-step mark: the line names the row that covers it', () => {
+  const need = startupNeed([E('RUN-1', 165000, 185000), E('RUN-2', 170000, 190000), E('RUN-3', 180000, 200000), { ...E('RUN-4', 300000, 310000), live: true }]);
+  assert.deepEqual(need, { need_k: 195, peers: 3, basis: 'stage' }, 'p75 175k + median growth 20k; a live session is no peer');
+  assert.deepEqual(rowFor(195, SAP, 'implementer'), { role: 'implementer_1m', ...POLICY_DEFAULTS.context.implementer_1m });
+  assert.equal(startupLine(need, SAP, 'implementer'), 'start-up need ~195k: the implementer no-new-step mark 170k is below it - the implementer_1m row covers it');
+  assert.equal(rowFor(195, {}, 'implementer').role, 'implementer', 'the default 270k row covers it: no raise');
+  assert.equal(startupLine(need, {}, 'implementer'), 'start-up need ~195k: the implementer no-new-step mark 270k covers it');
+  assert.equal(rowFor(195, {}, 'implementer_1m').role, 'implementer_1m', 'never a lower row than the run\'s own');
+  const thr = verdict([E('RUN-1', 165000, 185000), E('RUN-2', 170000, 190000), E('RUN-3', 180000, 200000)], sizingThresholds({}), startupLine(need, SAP, 'implementer'));
+  assert.equal(thr.code, 'thrashing');
+  assert.match(thr.words, / - start-up need ~195k: the implementer no-new-step mark 170k is below it - the implementer_1m row covers it$/, 'the thrashing words name the row');
+  const sameAgent = startupNeed([], [E('RUN-7', 100000, 140000, 'done'), E('RUN-8', 120000, 150000, 'done')]);
+  assert.deepEqual(sameAgent, { need_k: 150, peers: 2, basis: 'agent' }, 'no stage peer: the same agent\'s runs (p75 115k + growth 35k)');
+});
+test('rowFor: a need above the standard row\'s hard max names the _1m row; so does a need between its no-new-step mark and its hard max; past every row, none', () => {
+  assert.equal(rowFor(260, SAP, 'implementer').role, 'implementer_1m', '260k > hard max 240k');
+  assert.equal(rowFor(231, SAP, 'implementer').role, 'implementer_1m', '231k < hard max 240k but > the 170k no-new-step mark (the critique ruling)');
+  assert.equal(rowFor(600, SAP, 'implementer'), null);
+  assert.equal(startupLine({ need_k: 600, peers: 2, basis: 'stage' }, SAP, 'implementer'), 'start-up need ~600k: the implementer no-new-step mark 170k is below it - no implementer row covers it (implementer_1m 450k)');
+  assert.equal(rowFor(260, SAP, 'controller').role, 'controller', 'a role without a _1m row: its own row (270k) covers it');
+  assert.equal(rowFor(300, SAP, 'controller'), null);
+});
+test('startupNeed: with no peers there is no line', () => {
+  assert.equal(startupNeed([]), null);
+  assert.equal(startupNeed([E('RUN-1', null, 90000), { ...E('RUN-2', 165000, 185000), live: true }, { ...E('RUN-3', 165000, 185000), size: null }]), null, 'no first edit, live, or not measured: no peer');
+  assert.equal(startupLine(null, SAP, 'implementer'), null);
+  const v = verdict([E('RUN-1', 165000, 185000), E('RUN-2', 170000, 190000)], sizingThresholds({}), startupLine(null, SAP, 'implementer'));
+  assert.match(v.words, / - raise the mark or trim the start-up$/, 'the thrashing words as before');
+});
+test('norn size prints the start-up need from the records (end ctx): the line, the thrashing words, --json; an agent with no peer anywhere: none', () => {
+  const t = mkTmp('norn-size-'), state = path.join(t, 'state', 'demo'), pf = path.join(t, 'project.json');
+  fs.mkdirSync(state, { recursive: true });
+  fs.writeFileSync(pf, JSON.stringify({ schema: 1, name: 'demo', title: 'Demo', root: t.replace(/\\/g, '/'), policy: SAP }));
+  const marks = { role: 'implementer', no_new_step_k: 170, handoff_k: 200, hard_max_k: 240, src: 'role' };
+  const run = (lane, agent, fe, peak) => { const id = record(state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'fake', lane, stage: 'S1', agent, ctx_marks: marks } }, { views: false }).id;
+    record(state, { kind: 'run', ev: 'end', id, by: 'launcher', data: { exit: 0, outcome: 'handoff', ctx: { floor: 40000, first_edit: fe, peak, end: peak, requests: 30, commits: 1 } } }, { views: false }); return id; };
+  for (const [fe, peak] of [[165000, 185000], [170000, 190000], [180000, 200000]]) run('sap', 'demo-implementer', fe, peak);
+  run('fresh', 'demo-implementer', null, 150000); run('lone', 'other-implementer', null, 150000);
+  const cli = (...a) => spawnSync(process.execPath, [META, 'size', ...a, '--project', pf, '--state', state], { encoding: 'utf8', timeout: 60000, windowsHide: true });
+  const txt = cli('--lane', 'sap');
+  assert.equal(txt.status, 0, txt.stderr);
+  assert.match(txt.stdout, /^verdict: thrashing: 3 hand-offs, .* - start-up need ~195k: the implementer no-new-step mark 170k is below it - the implementer_1m row covers it$/m);
+  const j = JSON.parse(cli('--lane', 'sap', '--json').stdout);
+  assert.deepEqual([j.startup.need_k, j.startup.peers, j.startup.basis, j.startup.role, j.startup.row.role], [195, 3, 'stage', 'implementer', 'implementer_1m']);
+  const fresh = cli('--lane', 'fresh');
+  assert.match(fresh.stdout, /^start-up need ~195k \(the agent's runs\): the implementer no-new-step mark 170k is below it - the implementer_1m row covers it$/m, 'no stage peer: the same agent\'s runs');
+  const lone = cli('--lane', 'lone');
+  assert.equal(lone.status, 0, lone.stderr);
+  assert.doesNotMatch(lone.stdout, /start-up need/, 'no peer: no line');
+  assert.equal(JSON.parse(cli('--lane', 'lone', '--json').stdout).startup, null);
 });

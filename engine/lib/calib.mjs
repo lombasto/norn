@@ -46,11 +46,11 @@ function modelChanges(o, { pct, at, family, src, now }) {
   const B = o.budget || {}, nb = { ...B, model_calib: { ...B.model_calib, [family]: { ...B.model_calib?.[family], pct, time_utc: at } } };
   const m = modelReadings({ ...o, budget: nb }, new Date(now)), x = m.models.find(r => r.family === family), L = x.label;
   const ws = x.state === 'no reset' ? null : weekStart(Date.parse(weekReset(B, liveNow(o, now)).iso), Date.parse(at));
-  const rate = x.state === 'ok' ? `${L} cache reads ${M(x.per * pct)} since the week start ${min(ws)} = ${M(x.per)} per 1 %`
+  const rate = x.per !== null ? `${L} cache reads ${M(x.per * pct)} since the week start ${min(ws)} = ${M(x.per)} per 1 %`
     : x.state === 'no reset' ? `no weekly reset set (Settings > Weekly reset): the ${L} rate cannot be set yet`
     : pct < 10 ? `a reading under 10 % cannot set the ${L} rate yet (calibrate again at >= 10 %)`
     : `no ${L} cache reads between the week start ${min(ws)} and the reading: the ${L} rate cannot be set yet`;
-  const est = x.state === 'ok' ? `estimated ${L} now ~${x.reading.toFixed(1)} % (${x.inWeek ? `calib ${pct} %` : 'new week: base 0 %'})` : `estimated ${L} now ${x.asCalibrated} % as calibrated (no rate yet)`;
+  const est = x.reading !== null ? `estimated ${L} now ~${x.reading.toFixed(1)} % (${x.inWeek ? `calib ${pct} %` : 'new week: base 0 %'})` : `estimated ${L} now ${x.asCalibrated} % as calibrated (no rate yet)`;
   return { changes: { [`model_calib.${family}.pct`]: pct, [`model_calib.${family}.time_utc`]: at }, family, lines: [`model_calib.${family} ${pct} % at ${at} (${src}); ${rate}`, est],
     calib: `${src} ${pct}% ${L} (norn calib --model ${family}; next reset ${m.next ? m.next.slice(0, 16) + 'Z' : '?'}). ${rate}.` };
 }
@@ -61,6 +61,6 @@ export function readingsNow(o, now = new Date()) {
   const B = o.budget || {}, per = Number(B.usd_per_pct);
   if (isApi(B)) return null;
   const w = per > 0 && Number.isFinite(per) ? weeklyEstimate(o, now).weekly : NaN, m = modelReadings(o, now);
-  return { weekly: Number.isFinite(w) ? w : null, models: m.models.map(x => ({ family: x.family, label: x.label, reading: x.state === 'ok' ? x.reading : x.asCalibrated, rated: x.state === 'ok' })),
+  return { weekly: Number.isFinite(w) ? w : null, models: m.models.map(x => ({ family: x.family, label: x.label, reading: x.reading ?? x.asCalibrated, rated: x.reading !== null })),
     uncalibrated: m.uncalibrated };
 }

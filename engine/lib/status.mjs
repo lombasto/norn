@@ -117,9 +117,11 @@ const famLabel = f => f.charAt(0).toUpperCase() + f.slice(1);   // a catalogue f
 /** model-limits S2a (PLAN-S2 4.2): a usage reading per catalogue family with budget model_calib.<family>.pct + time_utc. No stored rate:
  * per = the family's cache reads over [week start of the calibration, calibration) / pct (pct >= 10, as norn calib); the anchor and the
  * base follow weeklyEstimate (the calibration inside the current week: base pct; else the week start: base 0). Node runs carry no model.
- * Returns { models: [{ family, label, pct, at, state ('ok' | 'too little' | 'no reset'), inWeek, anchor, per, cr, reading, asCalibrated }],
- * uncalibrated, next }; reading (the rated one) is null unless state is 'ok'; asCalibrated is the reading of the two other states (DEC-a-821:
- * no rate, so the calibrated per cent while its own week lasts, 0 % in a later week), null for 'ok'. No calibrated family = no transcript read. */
+ * Returns { models: [{ family, label, pct, at, state ('ok' | 'stale' | 'too little' | 'no reset'), inWeek, anchor, per, cr, reading, asCalibrated }],
+ * uncalibrated, next }; 'stale' (S7e, RM-a-102) = rated, but the calibration lies before this week's start: its older week's rate is applied
+ * to this one, still computed, and said. reading (the rated one) is null unless state is 'ok' or 'stale'; asCalibrated is the reading of the
+ * two other states (DEC-a-821: no rate, so the calibrated per cent while its own week lasts, 0 % in a later week), else null. No calibrated
+ * family = no transcript read. */
 export function modelReadings(o, now = new Date()) {
   const B = o.budget || {}, cal = B.model_calib || {}, resetIso = weekReset(B, liveNow(o, now.getTime())).iso, resetMs = Date.parse(resetIso ?? '');
   const weekStartMs = Number.isFinite(resetMs) ? weekStart(resetMs, now.getTime()) : null;
@@ -132,17 +134,18 @@ export function modelReadings(o, now = new Date()) {
     const win = pct >= 10 ? accountSpend(o, weekStart(resetMs, atMs), { until: atMs }).byFamily[family] || 0 : 0;
     if (!win) return { ...base, state: 'too little' };
     const per = win / pct, cr = accountSpend(o, anchor.getTime()).byFamily[family] || 0;
-    return { ...base, state: 'ok', per, cr, reading: (inWeek ? pct : 0) + cr / per, asCalibrated: null };
+    return { ...base, state: inWeek ? 'ok' : 'stale', per, cr, reading: (inWeek ? pct : 0) + cr / per, asCalibrated: null };
   });
   return { models, uncalibrated: BUILT_IN.families.filter(f => !isCal(f)), next: resetIso ? nextReset(resetIso, now.getTime()) : null };
 }
 // the STATUS words of modelReadings (PLAN-S2 4.2): one line per calibrated family, one for the rest. A reading with no rate (DEC-a-821)
-// prints its number without the ~ (as entered, not estimated) so usageguard.modelHold reads it with the rated one's expression
+// prints its number without the ~ (as entered, not estimated) so usageguard.modelHold reads it with the rated one's expression; a stale one's
+// words come after its number for the same reason
 function modelLines(m, B) {
   const M = x => `${N(x / 1e6, 1)}M`, reset = m.next ? utcMin(new Date(m.next)) : ps(B.reset);
   const fix = x => (x.state === 'no reset' ? 'no weekly reset set: Settings > Weekly reset' : 'a reading under 10 % cannot set the rate: calibrate again at >= 10 %');
-  return [...m.models.map(x => `- model reading ${x.family}: ${x.state === 'ok'
-    ? `${x.label} ~${N(x.reading, 1)} % (${x.inWeek ? `calib ${x.pct} % at ${x.at}; ${x.label} cache reads ${M(x.cr)} since then`
+  return [...m.models.map(x => `- model reading ${x.family}: ${x.reading !== null
+    ? `${x.label} ~${N(x.reading, 1)} %${x.state === 'stale' ? ' stale (calibrated in an older week: calibrate again)' : ''} (${x.inWeek ? `calib ${x.pct} % at ${x.at}; ${x.label} cache reads ${M(x.cr)} since then`
       : `new week: base 0 %; calib ${x.pct} % at ${x.at}; ${x.label} cache reads ${M(x.cr)} since week start ${utcMin(x.anchor)}`} at ${M(x.per)} per 1 %); reset ${reset}`
     : x.inWeek ? `${x.label} ${x.asCalibrated} % as calibrated at ${x.at} (does not advance: no rate yet; ${fix(x)})${m.next ? `; reset ${reset}` : ''}`
     : `${x.label} ${x.asCalibrated} % (new week; calib ${x.pct} % at ${x.at} no longer counts; no rate yet: calibrate again at >= 10 %); reset ${reset}`}`),
@@ -258,7 +261,7 @@ function usageSection(o, B, now) {
   L.push(`- dashboard chat spend included: ${usd(all.chat)}`, `RATE_OK=${over ? 0 : 1}`);
   // usage-onereading S1: the same numbers as the account's one reading (usageReading), stamped with the budget they were counted under
   const reading = { v: 1, at: now.toISOString(), stamp: readingStamp(B), weekly, rate, cap: Number.isFinite(cap) ? cap : null, rateOK: !over,
-    models: (mr?.models ?? []).map(x => ({ family: x.family, label: x.label, state: x.state, reading: x.state === 'ok' ? x.reading : x.asCalibrated, rated: x.state === 'ok', calib_pct: x.pct, calib_at: x.at })),
+    models: (mr?.models ?? []).map(x => ({ family: x.family, label: x.label, state: x.state, reading: x.reading ?? x.asCalibrated, rated: x.reading !== null, ...(x.state === 'stale' ? { stale: true } : {}), calib_pct: x.pct, calib_at: x.at })),
     uncalibrated: mr?.uncalibrated ?? [], next: est.next ?? null };
   return { lines: L, rate, rateOk: over ? 0 : 1, weekly, reading };
 }
@@ -291,7 +294,7 @@ export function buildStatus(o) {
 export const readingFile = stateRoot => path.join(stateRoot, 'usage-reading.json');
 const READING_KEYS = ['billing', 'reset', 'calib_time_utc', 'calib_pct', 'usd_per_pct', 'usage_rate_cap_pct_per_h', 'model_calib'];   // the keys the estimate reads (usage-priced: $ per 1 %)
 export const readingStamp = B => JSON.stringify(READING_KEYS.map(k => B?.[k] ?? null));
-/** the account's reading under budget B: { at, weekly, rate, cap, rateOK, models [{ family, label, state, reading, rated, calib_pct, calib_at }],
+/** the account's reading under budget B: { at, weekly, rate, cap, rateOK, models [{ family, label, state, reading, rated, stale (true only), calib_pct, calib_at }],
  * uncalibrated, next } | null (none, or counted under other budget usage keys). text: the file's text when the caller read it already (the dashboard's snapshot) */
 export function usageReading(stateRoot, B, text) {
   let r;
