@@ -229,12 +229,14 @@ function handFixture() {
   const ck = w(`${R}/ck1.jsonl`, L('k1', 2e6, '2026-11-12T09:00:00Z'));
   w(`${W}/runw.jsonl`, L('r1', 5e6, '2026-11-12T08:10:00Z'));
   w(`${W}/runw/subagents/agent-a.jsonl`, L('r2', 1e6, '2026-11-12T08:20:00Z'));
+  w(`${W}/runw/subagents/agent-b.jsonl`, L('r3', 2e6, '2026-11-12T08:25:00Z', 'claude-sonnet-5-5'));
   w('C--elsewhere/away.jsonl', L('e1', 4e6, '2026-11-12T12:00:00Z'));
   const run = (data, end, t) => { const id = record(st, { kind: 'run', ev: 'start', by: 'launcher', data: { executor: 'claude', model: 'claude-opus-5-5', ...data } }, at(t)).id;
     record(st, { kind: 'run', ev: 'end', id, by: 'launcher', data: { outcome: 'done', exit: 0, ...end } }, at(t.replace('T08', 'T09'))); return id; };
   const u = cr => ({ cache_read_input_tokens: cr, cache_creation_input_tokens: 0, input_tokens: 0, output_tokens: 0 });
-  run({ kind: 'worker', lane: 'water', stage: 'S1', session_id: 'runw' }, { usage: u(6e6) }, '2026-11-12T08:00:00Z');
-  run({ kind: 'checkin' }, { usage: u(2e6), transcript: ck }, '2026-11-12T08:30:00Z');
+  // the final usage as Claude Code writes it: low (no subagents, part of the main thread) - the runs are priced from their sessions
+  run({ kind: 'worker', lane: 'water', stage: 'S1', session_id: 'runw' }, { usage: u(1e6) }, '2026-11-12T08:00:00Z');
+  run({ kind: 'checkin' }, { usage: u(5e5), transcript: ck }, '2026-11-12T08:30:00Z');
   const cacheFile = path.join(st, 'account-usage.json');
   refreshAccountUsage({ projectsDir: pd, cacheFile, now: NOW });
   const part = { project: 'x', items: Object.values(loadState(st).items), dlvs: [], root, state: st };
@@ -259,7 +261,7 @@ test('a run\'s own transcript (and its subagent files) is never counted as a han
   const { part, accountFile } = handFixture();
   const o = usageWeek([part], { now: NOW, usdPerPct: 0.2, accountFile }).outside;
   assert.ok(!o.sessions.some(s => ['runw', 'ck1', 'agent-a'].includes(s.id)), 'the worker (session id), the check-in (transcript path) and the subagent file are runs');
-  assert.deepEqual([o.run_sessions.sessions, o.run_sessions.cache_read], [2, 8e6], 'the account side of the runs: 5M + its subagent 1M + the check-in 2M');
+  assert.deepEqual([o.run_sessions.sessions, o.run_sessions.cache_read], [2, 10e6], 'the account side of the runs: 5M + its subagents 1M + 2M + the check-in 2M');
 });
 
 test('a session in a folder of no project is counted under elsewhere', () => {
@@ -271,15 +273,28 @@ test('a session in a folder of no project is counted under elsewhere', () => {
   assert.equal(none.outside, null, 'no account cache: no block');
 });
 
-test('runs + hand sessions + elsewhere = the account headline', () => {
+test('the weekly split (runs + hand + elsewhere) sums to the headline within 1 %', () => {
   const { st, part, accountFile } = handFixture();
   const u = usageWeek([part], { now: NOW, usdPerPct: 0.2, accountFile }), o = u.outside;
-  assert.equal(o.headline.cache_read, 16e6, 'hand 4M + check-in 2M + worker 5M + its subagent 1M + elsewhere 4M');
+  assert.equal(o.headline.cache_read, 18e6, 'hand 4M + check-in 2M + worker 5M + its subagents 1M + 2M + elsewhere 4M');
+  assert.ok(Math.abs(o.residual.pct) < 1, `residual ${o.residual.pct} %`);
+  assert.ok(Math.abs(o.runs.usd - o.run_sessions.usd) < 1e-9, 'the runs table: its sessions\' $ on the account');
+  assert.equal(u.totals.tokens.cache_read, 10e6, 'the runs table reads the sessions (subagents in), not the final usage (1.5M)');
   assert.ok(o.runs.usd > 0 && Math.abs(o.runs.usd - u.rows.reduce((a, r) => a + r.usd, 0)) < 1e-9, 'runs = the runs table\'s $ (one sum)');
   assert.ok(Math.abs(o.runs.usd + o.hand.usd + o.elsewhere.usd - o.headline.usd) < 1e-9, JSON.stringify(o));
   assert.ok(Math.abs(o.residual.usd) < 1e-9 && Math.abs(o.residual.pct) < 1e-9);
   const out = [], err = [];
   assert.equal(main(['usage', '--json', '--state', st, '--now', new Date(NOW).toISOString()], { ...process.env, META_ROOT: path.dirname(st) }, s => out.push(s), s => err.push(s)), 0, err.join('\n'));
   const j = JSON.parse(out.join('\n'));
-  assert.deepEqual([j.outside.headline.cache_read, j.outside.hand.sessions + j.outside.elsewhere.sessions], [16e6, 2], '--json carries the block (the account cache of the state dir; --state alone names no root)');
+  assert.deepEqual([j.outside.headline.cache_read, j.outside.hand.sessions + j.outside.elsewhere.sessions], [18e6, 2], '--json carries the block (the account cache of the state dir; --state alone names no root)');
+});
+
+test('norn usage says how many runs have no transcript left (not priced, no guess from the final usage)', () => {
+  const { st, part, accountFile } = handFixture(), at = t => ({ now: () => new Date(t), run: null });
+  const id = record(st, { kind: 'run', ev: 'start', by: 'launcher', data: { executor: 'claude', kind: 'worker', lane: 'map', stage: 'S2', session_id: 'gone' } }, at('2026-11-12T10:00:00Z')).id;
+  record(st, { kind: 'run', ev: 'end', id, by: 'launcher', data: { outcome: 'done', exit: 0, usage: { cache_read_input_tokens: 9e6, cache_creation_input_tokens: 0, input_tokens: 0, output_tokens: 0 } } }, at('2026-11-12T11:00:00Z'));
+  const u = usageWeek([{ ...part, items: Object.values(loadState(st).items) }], { now: NOW, usdPerPct: 0.2, accountFile });
+  assert.equal(u.totals.unmeasured, 1);
+  assert.equal(u.totals.tokens.cache_read, 10e6, 'the gone run adds nothing');
+  assert.match(formatUsageWeek(u), /1 run with no transcript left \(not priced\)/);
 });

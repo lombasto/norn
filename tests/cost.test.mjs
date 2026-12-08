@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { fromUsage, transcriptUsage, usageOfRun, primeUsage, costRollup, runsTotal, weekStart, WEIGHTS } from '../engine/lib/cost.mjs';
+import { fromUsage, transcriptUsage, usageOfRun, primeUsage, costRollup, runsTotal, weekStart, WEIGHTS, refreshAccountUsage, sessionUsage } from '../engine/lib/cost.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
 const tmp = () => mkTmp('meta-cost-');
@@ -232,4 +232,37 @@ test('costRollup: with the budget reset the % of week is over the CURRENT weekly
   assert.deepEqual([r.secondary.last24h.runs, r.secondary.last24h.cache_read], [1, 3000]); near(r.secondary.last24h.pct, 3);
   const old = costRollup(runs, { now: NOW, days: 7, usdPerPct: per });
   assert.equal(old.window, 'rolling'); near(old.totals.claude.pct, 9, 'no reset known: the rolling window, as before');
+});
+
+// usage-context S1a2 (RM-a-102): a Claude run's $ is its whole session - the main transcript plus its subagent files, read from the account
+// cache's per-session grouping (sessionUsage), the source the weekly split reads. The CLI's final usage left out subagents and most of the main thread
+test('a run\'s $ is its session\'s transcript plus its subagent files', () => {
+  const d = tmp(), pd = path.join(d, 'projects'), cacheFile = path.join(d, 'state', 'account-usage.json'), W = path.join(pd, 'C--wt');
+  fs.mkdirSync(path.join(W, 'sid1', 'subagents'), { recursive: true });
+  fs.writeFileSync(path.join(W, 'sid1.jsonl'), line('m1', 'r1', u(1000, 100, 10, 50)) + line('m2', 'r2', { ...u(2000, 0, 0, 100), output_tokens_details: { thinking_tokens: 30 } }));
+  fs.writeFileSync(path.join(W, 'sid1', 'subagents', 'agent-a.jsonl'), line('a1', 'q1', u(5000, 500, 0, 20), undefined, 'claude-sonnet-5-5'));
+  fs.writeFileSync(path.join(W, 'sid1', 'subagents', 'agent-b.jsonl'), line('b1', 'q2', u(7000, 0, 5, 30)));
+  refreshAccountUsage({ projectsDir: pd, cacheFile, now: NOW });
+  const sessions = sessionUsage(cacheFile), o = { projectsDir: pd, cache: new Map(), memo: new Map(), sessions };
+  const r = run('RUN-S', 3, { kind: 'worker', executor: 'claude', lane: 'gen', session_id: 'sid1' }, { usage: u(1000, 100, 10, 50), outcome: 'done' });
+  const m = usageOfRun(r, o), want = [1000, 2000, 5000, 7000].map((cr, i) => fromUsage(u(cr, [100, 0, 500, 0][i], [10, 0, 0, 5][i], [50, 100, 20, 30][i]), i === 2 ? 'claude-sonnet-5-5' : 'claude-opus-5-5'));
+  assert.equal(m.src, 'session', 'priced from its session, not the final usage');
+  assert.deepEqual([m.tokens.cache_read, m.tokens.cache_create, m.tokens.input, m.tokens.output, m.tokens.thinking], [15000, 600, 15, 200, 30], 'main 2 calls + 2 subagent files');
+  near(m.tokens.usd, want.reduce((a, t) => a + t.usd, 0), 'each call at its own model');
+  assert.equal(m.total, 15000 + 600 + 15 + 200);
+  const byEnd = run('RUN-E', 3, { kind: 'worker', executor: 'claude', lane: 'gen', transcript: path.join(W, 'sid1.jsonl') }, { usage: u(1, 0, 0, 0), outcome: 'done' });
+  assert.equal(usageOfRun(byEnd, o).tokens.cache_read, 15000, 'the session named by the transcript path');
+});
+
+test('a run with no transcript left falls back to nothing and says so (no guess)', () => {
+  const d = tmp(), pd = path.join(d, 'projects'), cacheFile = path.join(d, 'state', 'account-usage.json');
+  fs.mkdirSync(path.join(pd, 'C--wt'), { recursive: true });
+  fs.writeFileSync(path.join(pd, 'C--wt', 'other.jsonl'), line('m1', 'r1', u(1000, 0, 0, 0)));
+  refreshAccountUsage({ projectsDir: pd, cacheFile, now: NOW });
+  const o = { projectsDir: pd, cache: new Map(), memo: new Map(), sessions: sessionUsage(cacheFile) };
+  const gone = run('RUN-G', 3, { kind: 'worker', executor: 'claude', lane: 'gen', session_id: 'pruned' }, { usage: u(9000, 0, 0, 90), outcome: 'done' });
+  assert.deepEqual(usageOfRun(gone, o), { family: 'claude', src: null, tokens: null, total: null, why: 'no transcript left' }, 'not the final usage: nothing, and why');
+  const t = runsTotal([gone], o);
+  assert.deepEqual([t.runs, t.unmeasured, t.tokens], [1, 1, 0]);
+  assert.equal(sessionUsage(path.join(d, 'none.json')), null, 'no account cache: no sessions');
 });
