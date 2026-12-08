@@ -193,7 +193,8 @@ test('the browser: a stream render whose reads were all 304 keeps the scroll pos
 
 // dash-speed S11e (RM-b-82, Q-b-164 held-off): a tab the page painted before paints its last content in the click's own task, under
 // #main[data-stale] with its buttons and inputs off (disabled, not hidden); the fresh answer clears the mark and turns them on. The
-// kill number (PLAN-S11.md S11e): the held paint of Lanes over 100 ms means a skeleton instead. 390 px: no sideways scroll meanwhile
+// kill number (PLAN-S11.md S11e): the held paint of Lanes over 100 ms means a skeleton instead. 390 px: no sideways scroll meanwhile.
+// controller-window W2: the controller window's bar is shown above the bottom tabs all the while (it is outside #main; it runs in every page paint)
 test('the browser: a tap on a held tab paints its last rows at once under data-stale, buttons off, until its GET answers; 390 px', { skip: skipWhy, timeout: 180000 }, async () => {
   const f = await fixture(), pg = await openPage([390, 844]);
   try {
@@ -206,10 +207,11 @@ test('the browser: a tap on a held tab paints its last rows at once under data-s
     const held = JSON.parse(await pg.ev(`(() => { document.body.dataset.ready = ''; const t = performance.now(); document.querySelector('#tab-lanes').click(); const ms = performance.now() - t, m = document.querySelector('#main');
       const ctl = [...m.querySelectorAll('button, input, select, textarea')];
       return JSON.stringify({ ms, stale: m.hasAttribute('data-stale'), rows: m.querySelectorAll('.lrow').length, ctl: ctl.length, on: ctl.filter(x => !x.disabled).map(x => x.outerHTML.slice(0, 80)), hidden: ctl.filter(x => x.hidden).length,
-        ready: document.body.dataset.ready, step: document.body.dataset.step, wide: document.documentElement.scrollWidth <= innerWidth + 1 }); })()`));
+        ready: document.body.dataset.ready, step: document.body.dataset.step, wide: document.documentElement.scrollWidth <= innerWidth + 1,
+        bar: !!document.querySelector('#cwin:not([hidden]) .cw-bar:not([hidden])')?.getClientRects().length }); })()`));
     assert.ok(held.ms < 100, `kill: held paint ${Math.round(held.ms)} ms`);
-    assert.deepEqual({ stale: held.stale, rows: held.rows > 0, ctl: held.ctl > 0, on: held.on, hidden: held.hidden, ready: held.ready, step: held.step, wide: held.wide },
-      { stale: true, rows: true, ctl: true, on: [], hidden: 0, ready: '', step: 'render:loadTab lanes', wide: true }, JSON.stringify(held));
+    assert.deepEqual({ stale: held.stale, rows: held.rows > 0, ctl: held.ctl > 0, on: held.on, hidden: held.hidden, ready: held.ready, step: held.step, wide: held.wide, bar: held.bar },
+      { stale: true, rows: true, ctl: true, on: [], hidden: 0, ready: '', step: 'render:loadTab lanes', wide: true, bar: true }, JSON.stringify(held));
     assert.ok(await pg.until(`document.body.dataset.ready === 'lanes'`, 30000), 'Lanes painted fresh');
     const fresh = JSON.parse(await pg.ev(`JSON.stringify({ stale: document.querySelector('#main').hasAttribute('data-stale'), on: [...document.querySelectorAll('#main button')].filter(x => !x.disabled).length, lanes: window.__req.some(x => x.u.startsWith('/api/lanes?') && x.t1), wide: document.documentElement.scrollWidth <= innerWidth + 1 })`));
     assert.deepEqual({ ...fresh, on: fresh.on > 0 }, { stale: false, on: true, lanes: true, wide: true }, JSON.stringify(fresh));

@@ -1,4 +1,4 @@
-// controller-window W1 (PLAN 3.5, 6 W1): the controller window on a desktop - mounted once outside the page area, minimized / floating /
+// controller-window W1 + W2 (PLAN 3.5, 6 W1 W2): the controller window on a desktop and its phone form - mounted once outside the page area, minimized / floating /
 // docked / maximized, its mode and place kept per device. Node tests of its state rules on a small fake DOM: the window builds its own
 // few elements (createElement, appendChild, classList, style, dataset, listeners), so the fake below is all of the DOM it touches.
 import test from 'node:test';
@@ -25,7 +25,8 @@ class El {
   find(fn) { for (const c of this.children) { if (fn(c)) return c; const x = c.find(fn); if (x) return x; } return null; }
 }
 const fakeDoc = () => { const doc = { createElement: t => new El(t), documentElement: new El('html'), body: new El('body'), activeElement: null }; doc.documentElement.appendChild(doc.body); return doc; };
-const fakeWin = (w = 1440, h = 900) => ({ innerWidth: w, innerHeight: h, on: {}, addEventListener(k, fn) { (this.on[k] ??= []).push(fn); }, resize(w2, h2) { this.innerWidth = w2; this.innerHeight = h2 ?? this.innerHeight; for (const fn of this.on.resize ?? []) fn(); } });
+const fakeWin = (w = 1440, h = 900) => ({ innerWidth: w, innerHeight: h, on: {}, addEventListener(k, fn) { (this.on[k] ??= []).push(fn); },
+  visualViewport: { height: h, offsetTop: 0, scale: 1, on: {}, addEventListener(k, fn) { (this.on[k] ??= []).push(fn); } }, resize(w2, h2) { this.innerWidth = w2; this.innerHeight = h2 ?? this.innerHeight; for (const fn of this.on.resize ?? []) fn(); } });
 const memStore = () => { const m = new Map(); return { m, getItem: k => m.get(k) ?? null, setItem: (k, v) => { m.set(k, String(v)); } }; };
 function mk({ w = 1440, h = 900, store = memStore(), last = () => '', clock = { t: 0 } } = {}) {
   const doc = fakeDoc(), win = fakeWin(w, h), chat = doc.createElement('div'), stops = [];
@@ -124,16 +125,77 @@ test('W1 the window follows the header\'s project; its sheet uses Norn\'s colour
   assert.match(html, /<link rel="stylesheet" href="\/css\/cwindow\.css">[^]*<link rel="stylesheet" href="\/norn\/norn\.css">/, 'linked before the Norn look');
 });
 
-test('W1 a phone shows no window (W2 is its form); a page paint reads no layout and writes the root only on a change (CI RUN-b-2416: held paint 151 ms)', () => {
+// controller-window W2 (PLAN 3.5's Phone column, 6 W2): 700 px and less the window is the bar above the bottom tabs, and open a sheet above
+// them with two tabs, Chat and Inbox; floating, docked and maximized are not offered. The on-screen keyboard is the visual viewport's
+// (a phone browser shrinks it, not the layout viewport the fixed sheet sits in), read only in its own events: never in a page paint.
+const vvOf = (win, height, offsetTop = 0) => { const vv = win.visualViewport; vv.height = height; vv.offsetTop = offsetTop; for (const fn of vv.on.resize ?? []) fn(); for (const fn of vv.on.scroll ?? []) fn(); };
+const tabOf = (cw, name) => cw.el.find(c => c.getAttribute('role') === 'tab' && c.textContent === name);
+const pane = cw => cw.el.find(c => c.classList.contains('cw-inbox'));
+
+test('W2 at 390 px the open window is a sheet and the document is 390 px wide', () => {
   const h = mk({ w: 390, h: 844 }); h.cw.page('lanes');
-  for (const m of ['minimized', 'floating', 'docked', 'maximized']) { h.cw.set(m); assert.equal(h.cw.el.hidden, true, `390 px, ${m}: no window over the page`); assert.equal(h.dock(), '0px'); }
-  h.win.resize(1440); assert.equal(h.cw.el.hidden, false, 'a desktop width shows it again'); assert.equal(h.cw.el.dataset.mode, 'maximized');
-  h.win.resize(390); assert.equal(h.cw.el.hidden, true);
-  let tops = 0, writes = 0; const doc = fakeDoc(), win = fakeWin(), chat = doc.createElement('div'), set = doc.documentElement.style.setProperty;
-  doc.documentElement.style.setProperty = (k, v) => { writes++; set(k, v); };
+  assert.equal(h.cw.el.hidden, false, 'a phone shows the window'); assert.equal(h.cw.el.dataset.mode, 'minimized');
+  h.cw.bar.fire('click');
+  assert.equal(h.cw.el.dataset.mode, 'sheet', 'open on a phone = the sheet'); assert.equal(h.cw.mode, 'floating', 'the desktop choice stays');
+  for (const k of ['left', 'top', 'width', 'height']) assert.equal(h.cw.el.style[k], '', `no floating ${k}: the sheet is the viewport's width (CSS)`);
+  assert.equal(h.dock(), '0px', 'nothing narrows the page');
+  for (const m of ['floating', 'docked', 'maximized']) { assert.equal(btn(h.cw, m).hidden, true, `${m} not offered on a phone`); h.cw.set(m); assert.equal(h.cw.el.dataset.mode, 'sheet'); }
+  assert.equal(btn(h.cw, 'minimized').hidden, false, 'Min goes back to the bar');
+  for (const m of ['floating', 'docked', 'maximized']) assert.equal(layout({ mode: m, w: 452, h: 640 }, 700, 844).mode, 'sheet');
+  assert.equal(layout({ mode: 'minimized', w: 452, h: 640 }, 390, 844).mode, 'minimized'); assert.equal(layout({ mode: 'docked', w: 452, h: 640 }, 701, 844).mode, 'floating');
+  // two tabs, Chat and Inbox: Chat is the conversation and its box; the Inbox panel is I1's, said so until it is built (no made-up list)
+  const chatTab = tabOf(h.cw, 'Chat'), inboxTab = tabOf(h.cw, 'Inbox'), body = h.cw.el.find(c => c.classList.contains('cw-body'));
+  assert.ok(chatTab && inboxTab, 'the Chat and Inbox tabs'); assert.equal(chatTab.parentNode.hidden, false);
+  assert.equal(chatTab.getAttribute('aria-selected'), 'true'); assert.equal(body.hidden, false); assert.equal(pane(h.cw).hidden, true);
+  h.chat.scrollTop = 300; h.chat.fire('scroll'); inboxTab.fire('click');
+  assert.equal(inboxTab.getAttribute('aria-selected'), 'true'); assert.equal(body.hidden, true); assert.equal(h.cw.box.parentNode.hidden, true, 'no box under the inbox');
+  assert.equal(pane(h.cw).hidden, false); assert.match(pane(h.cw).textContent, /inbox panel comes in I1/); assert.equal(pane(h.cw).find(c => c.tagName === 'LI'), null, 'no fake list');
+  h.chat.scrollTop = 0; chatTab.fire('click'); assert.equal(body.hidden, false); assert.equal(h.chat.scrollTop, 300, 'back on Chat at its place');
+  // the desktop again: W1's window, as it was
+  h.win.resize(1440); assert.equal(h.cw.el.dataset.mode, 'maximized', 'the last choice'); assert.equal(chatTab.parentNode.hidden, true, 'no tabs on a desktop'); assert.equal(pane(h.cw).hidden, true);
+  for (const m of ['floating', 'docked', 'maximized', 'minimized']) assert.equal(btn(h.cw, m).hidden, false);
+  const css = fs.readFileSync(path.join(DASH, 'css', 'cwindow.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  assert.match(css, /\.cw\[data-mode=sheet\]\{[^}]*left:0;right:0/, 'the sheet spans the viewport, never wider'); assert.match(css, /\.cw\[data-mode=sheet\]\{[^}]*bottom:58px/, 'above the bottom tabs (58 px, base.css .pagebar)');
+});
+
+test('W2 the box stays above the on-screen keyboard (visualViewport)', () => {
+  const h = mk({ w: 390, h: 844 }); h.cw.page('lanes'); h.cw.bar.fire('click');
+  assert.equal(h.cw.el.style.bottom, '', 'no keyboard: the CSS place above the bottom tabs');
+  vvOf(h.win, 500); assert.equal(h.cw.el.style.bottom, '344px', 'the keyboard up: the sheet ends where it starts, so the box at the sheet\'s foot is above it'); assert.equal(h.cw.el.style.top, '0px');
+  vvOf(h.win, 500, 120); assert.equal(h.cw.el.style.top, '120px', 'the browser scrolled the visual viewport: the sheet follows it'); assert.equal(h.cw.el.style.bottom, '224px');
+  assert.equal(h.cw.box.parentNode.parentNode, h.cw.el); assert.equal(h.cw.el.children.at(-1), h.cw.box.parentNode, 'the box is the sheet\'s last row');
+  vvOf(h.win, 844); assert.equal(h.cw.el.style.bottom, ''); assert.equal(h.cw.el.style.top, '', 'the keyboard down: back above the bottom tabs');
+  vvOf(h.win, 500); h.cw.set('minimized'); assert.equal(h.cw.el.style.bottom, '', 'the bar keeps its place (its CSS one)');
+  h.cw.bar.fire('click'); assert.equal(h.cw.el.style.bottom, '344px'); h.win.resize(1440, 844); assert.equal(h.cw.el.style.bottom, '', 'a desktop window is never moved by it');
+  vvOf(h.win, 422); assert.equal(h.cw.el.style.bottom, '');
+  h.win.resize(390, 844); h.win.visualViewport.scale = 2; vvOf(h.win, 422, 200); assert.equal(h.cw.el.style.bottom, '', 'a pinch zoom shrinks the visual viewport too: not a keyboard');
+});
+
+test('W2 the bar sits above the bottom tabs', () => {
+  const h = mk({ w: 390, h: 844 }); h.cw.page('lanes');
+  assert.equal(h.cw.bar.hidden, false); assert.ok(h.doc.documentElement.classList.contains('cw-barred'), 'the page keeps room below its last row for the bar');
+  h.cw.bar.fire('click'); assert.ok(!h.doc.documentElement.classList.contains('cw-barred'), 'open, the sheet covers the page');
+  h.cw.set('minimized'); h.cw.page('controller'); assert.ok(!h.doc.documentElement.classList.contains('cw-barred'), 'the Controller page: no bar');
+  const css = fs.readFileSync(path.join(DASH, 'css', 'cwindow.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, ''), phone = css.slice(css.indexOf('@media (max-width:700px)'));
+  assert.ok(phone.length < css.length, 'a phone block');
+  assert.match(phone, /\.cw\[data-mode=minimized\]\{left:8px;right:8px;bottom:66px;width:auto/, 'the bar spans the phone above the 58 px bottom tabs, 8 px clear');
+  assert.match(phone, /\.cw-barred body\{padding-bottom:/, 'and the page scrolls its last row out from under it');
+});
+
+test('W2 a held tab still paints at once with the bar shown: a page paint reads no layout and writes the root only on a change (dash-speed S11e)', () => {
+  let tops = 0, writes = 0, vvReads = 0; const doc = fakeDoc(), win = fakeWin(390, 844), chat = doc.createElement('div'), set = doc.documentElement.style.setProperty, vv = win.visualViewport;
+  doc.documentElement.style.setProperty = (k, v) => { writes++; set(k, v); }; const cls = doc.documentElement.classList; let toggles = 0;
+  Object.defineProperty(doc.documentElement, 'classList', { get: () => ({ ...cls, toggle: (c, on) => { toggles++; cls.toggle(c, on); }, contains: c => cls.contains(c) }) });
+  let hgt = 844; Object.defineProperty(vv, 'height', { get: () => { vvReads++; return hgt; }, set: v => { hgt = v; } });
   const cw = createWindow({ doc, win, store: memStore(), chat, every: () => 0, clear: () => {}, top: () => { tops++; return 100; } });
-  cw.project('norn'); cw.set('floating'); const w0 = writes;
-  for (const tab of ['lanes', 'inbox', 'lanes', 'runs']) { cw.page(tab); cw.project('norn'); }
-  assert.equal(tops, 0, 'top() (a layout read) only for a maximized window'); assert.equal(writes, w0, 'no root write while nothing changed: a root custom property restyles the page');
+  cw.project('norn'); cw.page('lanes'); const w0 = writes, t0 = toggles, r0 = vvReads;
+  assert.equal(cw.el.hidden, false); assert.equal(cw.bar.hidden, false, 'the bar shown');
+  for (const tab of ['inbox', 'lanes', 'runs', 'lanes']) { cw.page(tab); cw.project('norn'); }
+  assert.equal(tops, 0, 'no top() (a layout read)'); assert.equal(vvReads, r0, 'no visual viewport read in a page paint'); assert.equal(writes, w0, 'no root property write'); assert.equal(toggles, t0, 'no root class write');
+  cw.set('floating'); for (const tab of ['inbox', 'lanes']) cw.page(tab);
+  assert.equal(tops, 0, 'the sheet needs no top(): it is the whole page'); assert.equal(vvReads, r0);
+  // W1's rule on a desktop, kept: top() only for a maximized window, the root written only on a change
+  win.resize(1440); const w1 = writes; for (const tab of ['inbox', 'lanes', 'runs']) cw.page(tab);
+  assert.equal(tops, 0); assert.equal(writes, w1, 'no root write while nothing changed: a root custom property restyles the page');
   cw.set('maximized'); assert.equal(tops, 1); assert.equal(doc.documentElement.style.getPropertyValue('--cw-top'), '100px');
 });
