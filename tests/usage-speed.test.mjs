@@ -68,6 +68,8 @@ test('the first /api/usage after a restart answers kept: under FIRST_MS, no star
   try {
     const starts = weekOfRuns(f);
     const adv = path.join(f.pa.state, 'advice.json'); fs.rmSync(adv, { force: true });
+    // usage-context S1b: an ended Claude run's $ is its session in the account cache, which a live home keeps on disk across restarts
+    assert.ok((await f.app.accountRefresh()).ok);
     await f.restart();   // a new dashboard: a new usage worker, its memos empty
     // the boot ask (the refresher's, off the request) writes the advice cache when its figures land: then the page asks
     assert.ok(await until(() => fs.existsSync(adv), 60000), 'the refresher summed the week at boot');
