@@ -156,7 +156,7 @@ test('the Norn page bar (stage NAV): one row of 4 links + More, the open one fil
 // RM-b-33 S2: the header busts' mood faces (orc-32 / orc-16 -uneasy|angry|furious) sit at their base's size and scale
 test('the orc art: orc-32 and orc-16 have uneasy, angry and furious variants, each at its base size, indexed, binary alpha, on the palette', () => {
   const orc = Object.values(ASSETS).filter(a => a.file.startsWith('orc-'));
-  assert.equal(orc.length, 16);
+  assert.equal(orc.length, 18, 'the 96 strips, the two busts, their three moods each, the two yell strips');
   for (const b of ['orc-32', 'orc-16']) for (const m of ['uneasy', 'angry', 'furious']) {
     const v = ASSETS[`${b}-${m}`]; assert.ok(v, `${b}-${m}`);
     assert.deepEqual([v.file, v.w, v.h, v.k], [`${b}-${m}.png`, ASSETS[b].w, ASSETS[b].h, ASSETS[b].k], `${b}-${m}: its base's size and scale`);
@@ -172,6 +172,18 @@ test('the orc art: orc-32 and orc-16 have uneasy, angry and furious variants, ea
       const hex = plte.subarray(3 * i, 3 * i + 3).toString('hex');
       assert.ok(PAL.has('#' + hex), `${a.file}: #${hex} is not on palette.hex`);
     }
+  }
+});
+
+// RM-b-33 S3: the furious band's yell strips - frames side by side at the base bust's size and scale (the times: orc.mjs YELL);
+// the loop above checks them indexed, binary alpha and on the palette like every orc file
+test('orc-32-yell and orc-16-yell: frames x base size, indexed, binary alpha, on the palette', () => {
+  for (const b of ['orc-32', 'orc-16']) {
+    const a = ASSETS[`${b}-yell`], base = ASSETS[b]; assert.ok(a, `${b}-yell`);
+    assert.ok(a.w % base.w === 0 && a.w / base.w >= 3 && a.w / base.w <= 4, `${b}-yell: 3-4 frames of ${base.w} px`);
+    assert.deepEqual([a.file, a.h, a.k], [`${b}-yell.png`, base.h, base.k]);
+    const p = fs.readFileSync(path.join(N, 'art', a.file));
+    assert.deepEqual([p.readUInt32BE(16), p.readUInt32BE(20), p[24], p[25]], [a.w, a.h, 8, 3], `${a.file}: frames x base size, 8-bit indexed`);
   }
 });
 

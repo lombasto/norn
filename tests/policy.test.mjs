@@ -154,7 +154,7 @@ test('the mood settings save and read back: policy.voice.mood_top, the three edg
   const b=merged(budget(),policy()),view=settingsView(b,{quietFile:'/x/common-rules.txt'});
   assert.deepEqual(keys.map(k=>view.find(x=>x.key===k).value),[true,100,25,50,75],'the defaults fill a missing policy block');
   const r=applySettings(b,{'policy.voice.mood_top':40,'policy.voice.mood_uneasy':10,'policy.voice.mood_angry':30,'policy.voice.mood_furious':90,'policy.voice.mood_colour':false});
-  assert.deepEqual(r.policy.voice,{popups:'off',daily_cap:3,mood_colour:false,mood_face:true,mood_top:40,mood_uneasy:10,mood_angry:30,mood_furious:90});
+  assert.deepEqual(r.policy.voice,{popups:'off',daily_cap:3,mood_colour:false,mood_face:true,mood_frenzy:true,mood_top:40,mood_uneasy:10,mood_angry:30,mood_furious:90});
   assert.throws(()=>applySettings(b,{'policy.voice.mood_angry':25}),e=>e.status===400&&/rise/.test(e.message),'an edge equal to the one below');
   assert.throws(()=>applySettings(b,{'policy.voice.mood_uneasy':60}),e=>e.status===400,'an edge above the next');
   assert.throws(()=>applySettings(b,{'policy.voice.mood_furious':100}),e=>e.status===400,'the top edge at 100');
@@ -169,6 +169,15 @@ test('policy.voice.mood_face saves and reads back, default on',()=>{
   const off=applySettings(b,{'policy.voice.mood_face':false});assert.equal(off.policy.voice.mood_face,false);
   assert.equal(settingsView(off,{quietFile:'/x/common-rules.txt'}).find(x=>x.key===s.key).value,false,'reads back');
   assert.equal(applySettings(off,{'policy.voice.mood_face':true}).policy.voice.mood_face,true);
+});
+// RM-b-33 S3: at the furious band his face yells in a short burst - one switch beside the face, in the same sub, read by the dashboard header
+test('policy.voice.mood_frenzy saves and reads back, default on',()=>{
+  const s=SETTINGS.find(x=>x.key==='policy.voice.mood_frenzy');assert.ok(s);assert.equal(s.type,'bool');assert.deepEqual(sectionOf(s),['voice','mood']);assert.equal(scopeOf(s.key),'project');assert.ok(s.readers.includes('dashboard header'));
+  assert.equal(POLICY_DEFAULTS.voice.mood_frenzy,true);
+  const b=merged(budget(),policy());assert.equal(settingsView(b,{quietFile:'/x/common-rules.txt'}).find(x=>x.key===s.key).value,true,'the default fills a missing policy block');
+  const off=applySettings(b,{'policy.voice.mood_frenzy':false});assert.equal(off.policy.voice.mood_frenzy,false);
+  assert.equal(settingsView(off,{quietFile:'/x/common-rules.txt'}).find(x=>x.key===s.key).value,false,'reads back');
+  assert.equal(applySettings(off,{'policy.voice.mood_frenzy':true}).policy.voice.mood_frenzy,true);
 });
 // settings-models S2: the routing model rows take the catalogue's names; every model row carries its words; a blank one what it resolves to
 test('routing model rows offer and accept every catalogue alias and id; labels and the blank\'s resolves come from models.mjs',async()=>{
