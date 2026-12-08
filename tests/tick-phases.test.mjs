@@ -6,8 +6,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { loadState } from '../engine/lib/records.mjs';
-import { tick, phaseClock } from '../engine/lib/tick.mjs';
+import { loadState, record } from '../engine/lib/records.mjs';
+import { tick, phaseClock, writeController } from '../engine/lib/tick.mjs';
+import { bootText, BOOT_TOKENS } from '../engine/lib/mcp.mjs';
 import { settled } from './helpers/settled.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
@@ -46,4 +47,26 @@ test('a tick writes one phase line to tick.log: a full pass and a lock-held exit
   for (const r of Object.values(loadState(state).items).filter(i => i.kind === 'run')) {   // the fake check-in the full pass started
     for (const t0 = performance.now(); !settled(loadState(state).items[r.id]) && performance.now() - t0 < 20000;) await sleep(50);
   }
+});
+
+// usage-context S6: the tick keeps <state>/CONTROLLER.rendered.md current beside CHECKIN.rendered.md; an unchanged text is not rewritten
+test('the tick rewrites the controller file when the digest changed', async () => {
+  const t = mkTmp('meta-tickctl-'), state = path.join(t, 'state', 'demo'), root = path.join(t, 'root');
+  for (const d of [state, root]) fs.mkdirSync(d, { recursive: true });
+  const fixture = JSON.parse(fs.readFileSync(path.join(HERE, 'fixtures', 'status', 'BUDGET.json'), 'utf8').replace(/^\uFEFF/, ''));
+  const p = { name: 'demo', root, state, ledger: path.join(t, 'progress.md'), briefs_dir: t, checkin: { cwd: root } };
+  const base = { project: p, machine: { claude: { exe: 'x', projects_dir: path.join(t, 'none') } }, budget: { ...fixture, max_claude_workers: 1, calib_time_utc: new Date().toISOString() },
+    budgetFile: path.join(t, 'budget.json'), dry: true, hbMs: 150, staleMs: 3000, fakeMs: 200, boot: bootText };
+  const f = path.join(state, 'CONTROLLER.rendered.md');
+  assert.equal(tick({ ...base, reason: 'schedule' }).code, 0);
+  assert.match(fs.readFileSync(f, 'utf8'), /^# NORN CONTROLLER - you steer the demo project[\s\S]*## State digest[\s\S]*Questions \(0\)/);
+  for (const r of Object.values(loadState(state).items).filter(i => i.kind === 'run')) {   // the fake check-in: its end changes last_checkin
+    for (const t0 = performance.now(); !settled(loadState(state).items[r.id]) && performance.now() - t0 < 20000;) await sleep(50);
+  }
+  assert.equal(writeController(state, p, bootText).written, true, 'the check-in ended: the text changed');
+  assert.equal(writeController(state, p, bootText).written, false, 'nothing changed: the file is not rewritten');
+  record(state, { kind: 'question', ev: 'create', by: 'checkin', data: { title: 'which way', lane: 'gen' } });
+  const w = writeController(state, p, bootText);
+  assert.equal(w.written, true); assert.ok(w.tokens > 0 && w.tokens <= BOOT_TOKENS, `${w.tokens} tokens`);
+  assert.match(fs.readFileSync(f, 'utf8'), /Questions \(1\)\n- Q-\S+ open .*which way/);
 });

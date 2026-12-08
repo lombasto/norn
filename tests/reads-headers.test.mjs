@@ -72,7 +72,6 @@ const UNDECIDED = new Map([
   ['tests/ledger.test.mjs', 'reached by stem / graph: ledger status/log/restore (ledger.mjs stem)'],
   ['tests/look.test.mjs', 'reached by stem / graph: done --look, road edit/verdict (look.mjs stem; result.mjs, roadmap.mjs imported)'],
   ['tests/mail-homes.test.mjs', 'reached by stem / graph: mail list/check (mail.mjs stem)'],
-  ['tests/mcp.test.mjs', 'reached by stem / graph: mcp (mcp.mjs stem)'],
   ['tests/merge-first.test.mjs', 'reached by stem / graph: requeue (runs.mjs hub; after.mjs imported)'],
   ['tests/merge-marker.test.mjs', 'reached by stem / graph: run, done (mergebrief.mjs imported; runs.mjs hub)'],
   ['tests/migrate.test.mjs', 'reached by stem / graph: migrate (migrate.mjs stem)'],

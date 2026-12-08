@@ -12,6 +12,7 @@ import { trackHold, holdNoticeDue, noticeMin } from './holds.mjs';
 import { writeStatus } from './status.mjs';
 import { usageReading } from './liveusage.mjs';
 import { tryDigest } from './digest.mjs';
+import { tokensOf } from './tokens.mjs';
 import { providersOf, executorInfo } from './executors.mjs';
 import { authRefusal, authNoticeDue, loginHolds } from './authguard.mjs';
 import { limitRefusal } from './limitgate.mjs';
@@ -119,8 +120,9 @@ export function launchValues(p, budget = {}, { cat = catalogueOf(p.state), now =
   return { executors: exs.join(' | '), models: models + today, efforts: efforts.join(' | ') || 'none' };
 }
 
-/** Fill engine/prompts/CHECKIN.md (or o.template: CHECKIN-MINOR.md) + the project's checkin_extra -> state/<NAME>.rendered.md; returns that path. */
-export function renderCheckin(p, { budgetFile, budget = {}, statusFile = path.join(p.state, 'STATUS.md'), metaRoot = path.join(ENGINE, '..'), template = CHECKIN_PROMPT, wake = '(not given)', cv = '' } = {}) {
+/** Fill engine/prompts/CHECKIN.md (or o.template: CHECKIN-MINOR.md) + the project's checkin_extra -> the text (usage-context S6: norn_boot and
+ * `norn boot` read it without writing, so a boot never overwrites the file a starting check-in reads). */
+export function checkinText(p, { budgetFile, budget = {}, statusFile = path.join(p.state, 'STATUS.md'), metaRoot = path.join(ENGINE, '..'), template = CHECKIN_PROMPT, wake = '(not given)', cv = '' } = {}) {
   const v = {
     project: p.name, norn: `node "${fwd(META_CMD)}"`,
     meta_root: fwd(metaRoot), status: fwd(statusFile), budget: fwd(budgetFile || '(none)'),
@@ -131,14 +133,26 @@ export function renderCheckin(p, { budgetFile, budget = {}, statusFile = path.jo
     paths: [['ROOT', p.root], ['STATE', p.state], ['BRIEFS', p.briefs_dir], ['LEDGER', p.ledger]].filter(([, x]) => x).map(([k, x]) => `${k}=${fwd(x)}`).join('  '),
   };
   const fill = (txt, src) => txt.replace(/\{\{(\w+)\}\}/g, (_, k) => { if (!(k in v)) throw new Error(`${src}: unknown placeholder {{${k}}}`); return v[k]; });
-  const name = path.basename(template, '.md');
   let txt = fill(fs.readFileSync(template, 'utf8'), path.basename(template));
   if (p.checkin_extra) txt += '\n' + fill(fs.readFileSync(p.checkin_extra, 'utf8'), p.checkin_extra);
   if (cv) txt += '\n' + cv;   // META-GTP-CV piece 3: the 5-line CV table (cv.mjs checkinCv) so routing cites evidence
-  const out = path.join(p.state, `${name}.rendered.md`);
+  return txt;
+}
+/** checkinText -> state/<NAME>.rendered.md (NAME: the template's); returns that path. */
+export function renderCheckin(p, o = {}) {
+  const out = path.join(p.state, `${path.basename(o.template || CHECKIN_PROMPT, '.md')}.rendered.md`);
   fs.mkdirSync(p.state, { recursive: true });
-  fs.writeFileSync(out, txt);
+  fs.writeFileSync(out, checkinText(p, o));
   return out;
+}
+/** usage-context S6: the controller's boot text -> <state>/CONTROLLER.rendered.md beside CHECKIN.rendered.md, so a session off the MCP
+ * reads one generated file; rewritten only when the text changed. boot = mcp.mjs bootText, passed in: mcp.mjs reaches this module through
+ * orders.mjs, so an import back would be a cycle (slop K10). -> { file, written, tokens } */
+export function writeController(state, p, boot, { resume } = {}) {
+  const file = path.join(state, 'CONTROLLER.rendered.md'), { text } = boot(state, p, 'controller', resume ? { resume } : {});
+  let old = null; try { old = fs.readFileSync(file, 'utf8'); } catch { /* first write */ }
+  if (old !== text) { fs.mkdirSync(state, { recursive: true }); fs.writeFileSync(file, text); }
+  return { file, written: old !== text, tokens: tokensOf(text) };
 }
 
 // CHECKIN-V2 piece 4 (H7 trial): the executor of one check-in. claude (today) unless checkin_executor names another MCP-capable
@@ -214,7 +228,8 @@ export function waitedMergeCli(state, cli) {
 }
 /**
  * One tick for one project. o: { project (loaded project.json), machine, budget, budgetFile, reason, dry (FAKE claude),
- * hbMs?, staleMs?, fakeMs?, derelicts (false = no derelict sweep), listProcs / killProc (the sweep's listing + kill, for tests) }. Returns { code, msg }; every "nothing to do" path is code 0 (scheduler IgnoreNew semantics).
+ * hbMs?, staleMs?, fakeMs?, derelicts (false = no derelict sweep), listProcs / killProc (the sweep's listing + kill, for tests), boot (mcp.mjs bootText:
+ * the controller file; writeController) }. Returns { code, msg }; every "nothing to do" path is code 0 (scheduler IgnoreNew semantics).
  */
 export function tick(o) {
   let r;
@@ -693,10 +708,14 @@ function tickPass(o, g = {}) {
     try { const tr = Object.keys(loadRoadmap(state).items).length ? buildTree({ stateDir: state, project: p }) : null; road = tr ? itemsOf(tr) : []; const sw = stuckSweep(state, road, { project: p.name }); if (sw.notices.length) g.stuck = sw.notices; }
     catch (e) { tickLog(state, `${tag}: stuck sweep failed: ${e.message}`); }
     ph.lap('stuck');
-    const start = new Date().toISOString();
+    const start = new Date().toISOString(), resume = tryDigest(state, p);
     const s = writeStatus({ state, project: p.name, policy: p.policy, providers: providersOf(p), budget: B, projectsDir: machine.claude?.projects_dir, usageJson: machine.usage || {},
-      cacheFile: path.join(state, 'usage-cache.json'), paused, staleMs, ci: p.ci, digest: tryDigest(state, p), roadmap: road });
+      cacheFile: path.join(state, 'usage-cache.json'), paused, staleMs, ci: p.ci, digest: resume, roadmap: road });
     ph.lap('status');
+    // usage-context S6: the controller file every full pass, paused or gated too (a controller reads the state, not the check-in); o.boot = the
+    // renderer `norn tick` passes in (writeController); never fails the tick
+    if (o.boot) try { writeController(state, p, o.boot, { resume }); } catch (e) { tickLog(state, `${tag}: controller file: ${e.message}`); }
+    ph.lap('controller');
     { const pz = readPause(paused); if (stopsCheckins(pz)) { notePaused(state); tickLog(state, `${tag}: ${pz.label} - no check-in`); return { code: 0, msg: `${tag}: ${s.line}; PAUSED (${pz.label}) - no check-in` }; } }
     // META-CHECKIN-GATE: wake the LLM only on a material change since the last real check-in (or past checkin_max_quiet_min)
     const live = { band: Number.isFinite(s.weekly) ? Math.floor(s.weekly / 5) : null, rate_ok: s.rateOk, rate_band: rateBand(s.rate, B.usage_rate_cap_pct_per_h),

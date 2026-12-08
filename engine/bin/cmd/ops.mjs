@@ -1,4 +1,4 @@
-// `norn status|fill|tick|beat|runs|sched|digest|overlap|branches|dash|remote|smoke|billing|calib|notify|shot` command handlers.
+// `norn status|boot|fill|tick|beat|runs|sched|digest|overlap|branches|dash|remote|smoke|billing|calib|notify|shot` command handlers.
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
@@ -17,6 +17,7 @@ import { projectOverlap, overlapOn, overlapText } from '../../lib/overlap.mjs';
 import { refreshBranches, markRefresh, projectBranches, branchLines, deleteBranch, restoreBranch, removeWorktree, restoreWorktree, adoptBranch, dropBranch, BranchActError, branchesView, readBranches } from '../../lib/branches.mjs';
 import { runClosure, unclosedWork, unclosedActs, actedOn } from '../../lib/closure.mjs';
 import { renderDigest } from '../../lib/views.mjs';
+import { bootText } from '../../lib/mcp.mjs';
 import { tick } from '../../lib/tick.mjs';
 import { beat } from '../../lib/beat.mjs';
 import { applySettings, floorChanges, merged, split, writeBudget, capsMissing } from '../../lib/policy.mjs';
@@ -41,11 +42,12 @@ export const S5_USAGE = {
   runs: 'norn runs [--unreviewed] [--lane L] [--json] [--homes (+ the runs of the other homes of a synced project, read-only: their fetched copies, each "on <home>")] [--project <name | F> | --state D]  |  norn runs review RUN-n --refs X,Y --as checkin|controller  |  norn runs landed RUN-n --why W [--sha S] --as checkin|controller|owner    (a ruling: the work of the run counts as merged on main where git cannot see it - run:RUN-n:merged / :done conditions on its family are met)  |  norn runs drop RUN-n --why W [--refs X,Y] --as checkin|controller|owner    (a ruling: the ended run\'s work is given up - its closure reads dropped, the commits stay on its branch; refused on a live run and on one that ended DONE). The list\'s 4th column is the closure state (closure.mjs); --json carries the closure object',
   overlap: 'norn overlap [--project <name | project.json>] [--state D] [--force]    (GAP-12: fetch origin (at most every 10 min; --force now) and list each running lane overlaps with the remote branches and open PRs (gh, GitHub); policy.overlap.enabled false = off)',
   branches: 'norn branches [--project P] [--state D] [--refresh] [--json] | delete <branch> | rmwt <path> | adopt <branch> [--lane L] | drop <branch> --why W [--refs X,Y] (a ruling on its tip now: its work is given up, nothing is deleted; a new commit voids it) | --unclosed [--json] (every branch / worktree whose work nothing carries and every branch more than deliverables.resolve_behind behind with unmerged work, worst first) | undo --undo <json>    (every worktree, local and origin branch of the repo: its lane, state, ahead / behind main, PR, deliverable; --refresh = scan git now (the tick does every 10 min); the verbs are the dashboard row actions: only a merged branch / a clean worktree, never by itself)',
+  boot: 'norn boot --role controller|checkin [--project <name | project.json> | --state D]    (usage-context S6: the norn_boot text - the role pack + the state digest - for a session off the MCP; the tick keeps the controller one in <state>/CONTROLLER.rendered.md; read-only)',
   digest: 'norn digest [--project F | --state D] [--json | --hook]    (NORN-WATCH S1: the level-triggered resume digest; --hook = a SessionStart hook payload; read-only)',
   sched: 'norn sched show|install|remove [--machine F]    (the machine scheduler, D13: the tick every scheduler.interval_min min and the beat every budget beat_min min, 0 = no beat; install / remove touch the real OS scheduler)',
 };
 
-const S5_FLAGS = ['for', 'project', 'state', 'machine', 'budget', 'out', 'reason', 'dry!', 'force!', 'unreviewed!', 'lane', 'json!', 'refs', 'as', 'hook!', 'homes!', 'why', 'sha', 'at', 'refresh!', 'undo', 'unclosed!'];
+const S5_FLAGS = ['role', 'for', 'project', 'state', 'machine', 'budget', 'out', 'reason', 'dry!', 'force!', 'unreviewed!', 'lane', 'json!', 'refs', 'as', 'hook!', 'homes!', 'why', 'sha', 'at', 'refresh!', 'undo', 'unclosed!'];
 
 function s5Flags(argv) {
   const flags = {}, pos = [];
@@ -122,7 +124,7 @@ export function s5Cmd(argv, env, out, err) {
         flushes.push(import('../../lib/notify.mjs').then(({ flushNotices, batchHours }) => flushNotices({ state: proj.state, batchH: batchHours(proj), machine: m.machine, env }))
           .then(x => { if (x.sent) out(`tick ${proj.name}: notify: FYI digest of ${x.count} sent`); }, e => err(`tick ${proj.name}: notify flush failed: ${e.message}`)));
         const r = tick({ project: proj, machine: { ...(m.machine || {}), claude: { ...(m.machine?.claude || {}), projects_dir: projectsDirOf(m.machine, env) } },
-          budget: m.budget, budgetFile: m.budgetFile, reason: flags.reason || 'manual', dry: !!flags.dry, ledger: ledgerConfig(m.machine, { metaRoot: m.root, machineFile: m.mf }), ...(env.META_HB_MS ? { hbMs: Number(env.META_HB_MS) } : {}) });
+          budget: m.budget, budgetFile: m.budgetFile, reason: flags.reason || 'manual', dry: !!flags.dry, ledger: ledgerConfig(m.machine, { metaRoot: m.root, machineFile: m.mf }), boot: bootText, ...(env.META_HB_MS ? { hbMs: Number(env.META_HB_MS) } : {}) });
         (r.code ? err : out)(r.msg);
         if (!flags.dry) roadView(proj.state, proj, err);   // issue #87: a run the sweep ended / a fill started shows in the roadmap view
         if (r.notice) flushes.push(import('../../lib/notify.mjs').then(({ notify }) => notify({ title: r.notice.title, body: r.notice.body, cls: 'alert', machine: m.machine, state: proj.state, env }))   // META-AUTH: once per outage
@@ -213,6 +215,12 @@ export function s5Cmd(argv, env, out, err) {
       };
       if (flags.refresh) markRefresh(state);   // the start mark the tick reads (branches.mjs tickBranches): the CLI writes it, not the dashboard
       return flags.refresh ? refreshBranches(p).then(c => { if (c.error) err(`branches ${project.name}: ${c.error}`); return show(); }) : show();
+    }
+    if (cmd === 'boot') {   // usage-context S6: the norn_boot text for a session off the MCP (mcp.mjs bootText: no heartbeat, nothing written)
+      if (pos.length) throw new RunError(`unexpected ${pos[0]}`);
+      if (!['controller', 'checkin'].includes(flags.role)) throw new RunError('boot needs --role controller or --role checkin');
+      out(bootText(state, project, flags.role, { env }).text);
+      return 0;
     }
     if (cmd === 'digest') {
       if (pos.length) throw new RunError(`unexpected ${pos[0]}`);
@@ -495,6 +503,7 @@ export const COMMANDS = {
   beat: { run: whole('beat', s5Cmd), usage: S5_USAGE.beat, help: [['Plumbing', 20, 'norn beat                        the scheduler\'s minute pass: main moved = fetch it, latch the merged PRs, fill']] },
   runs: { run: whole('runs', s5Cmd), usage: S5_USAGE.runs, help: [['Every day', 20, 'norn runs                        list the runs of a project (review one: norn runs review RUN-n)']] },
   sched: { run: whole('sched', s5Cmd), usage: S5_USAGE.sched, help: [['Machine', 20, 'norn sched                       show / install / remove the OS scheduler']] },
+  boot: { run: whole('boot', s5Cmd), usage: S5_USAGE.boot, help: [['Every day', 105, 'norn boot                        the role pack + the state digest in one generated text (also <state>/CONTROLLER.rendered.md)']] },
   digest: { run: whole('digest', s5Cmd), usage: S5_USAGE.digest, help: [['Every day', 100, 'norn digest                      what needs attention now (read-only)']] },
   overlap: { run: whole('overlap', s5Cmd), usage: S5_USAGE.overlap },
   branches: { run: whole('branches', s5Cmd), usage: S5_USAGE.branches },
