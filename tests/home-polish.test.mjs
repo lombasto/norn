@@ -83,7 +83,8 @@ test('renderThread: the check-in is ONE line (never the ledger prose) that expan
   assert.match(again, new RegExp(`data-key="${key}"><details class="ck" data-ck="[^"]+" open>`));
   assert.ok(!new RegExp(`data-key="${lis[1][1]}"><details class="ck" data-ck="[^"]+" open>`).test(again));
   const idx = fs.readFileSync(path.join(ENGINE, 'dash', 'index.html'), 'utf8');
-  assert.match(idx, /details\.ck\[open\]/, 'homeKeep collects the open check-in keys');
+  // X2c: the window's thread is redrawn row by row (chatview.mjs setSide), so the keys follow each check-in's toggle, not a DOM read before a page repaint
+  assert.match(idx, /#thread details\.ck\[data-ck\][\s\S]{0,120}S\.homeOpen\.add\(ck\)[\s\S]{0,60}S\.homeOpen\.delete\(ck\)/, 'a toggle keeps the open check-in keys');
   assert.match(idx, /open: S\.homeOpen, full: S\.homeFull\.get\(S\.project\)/, 'and every thread paint hands them back, with the loaded texts');
   assert.match(idx, /part=checkin&ts=/, 'a first open loads the text');
   const css = dashCss();

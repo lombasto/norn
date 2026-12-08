@@ -18,8 +18,8 @@ scheduled check-in reviews what finished and starts what is next, and you answer
   task does not re-read one huge conversation on every turn.
 - **Check-ins.** `norn tick` is one short agent turn, run by the OS scheduler and after each event. It reviews finished runs,
   queues merges, starts the next steps and asks you what only you can decide.
-- **A controller chat.** In the controller window, docked beside every page (a bar above the tabs on a phone), you talk to an agent that answers from the records and acts only through Norn's
-  own commands; anything that needs your OK waits on an approval card.
+- **A controller chat.** In the controller window, docked beside every page, you talk to an agent that answers from the records
+  and acts only through Norn's own commands; anything that needs your OK waits on an approval card.
 - **Done is checked.** When an agent says it is done, Norn can check that the tree is clean, the changes are inside the brief's
   `Scope:` and its `Tests:` pass (per project, in Settings).
 - **Landing.** Finished branches are brought up to date with main, checked and opened as pull requests, one at a time
