@@ -59,6 +59,9 @@ const unk = why => `<b class="mono wq" title="${esc(why)}">?</b>`;
 // the marks: the owner's state tokens (norn.css draws --tk-running / --tk-idle / --tk-parked; the classic look a play, a ring, two bars)
 const mk = (cls, words) => `<span class="wmk ${cls}" role="img" aria-label="${esc(words)}" title="${esc(words)}"></span>`;
 const mark = r => (r.pause ? mk('parked', PAUSED[r.pause]) : ran(r) ? mk('running', 'running') : mk('idle', 'idle'));
+// controller-window H2 (PLAN sec. 4 Deploy row): "is it deployed" read off the row, no model - only a project with a deploy step has the fact
+const deployWords = (d, now) => (!d ? '' : d.result === 'ok' ? `deployed ${String(d.commit).slice(0, 7)} ${ageShort(now - Date.parse(d.at))}` : 'deploy failed');
+const deployTag = (d, now) => (d ? `<span class="wtag${d.result === 'ok' ? '' : ' wold'}" title="${esc(`${deployWords(d, now)}: ${d.commit} at ${d.at}`)}">${esc(deployWords(d, now))}</span>` : '');
 const CLS_ORDER = ['claude', 'codex', 'agy', 'prov'];
 function segsOfRow(r) {
   const counts = Object.fromEntries(CLS_ORDER.map(c => [c, 0]));
@@ -270,8 +273,8 @@ export function workersBox(h, o = {}) {
     row = `<span class="who"><span class="nm">${esc(cut(pick))}</span></span><span class="wn">${unk(w)}</span>${st('merge', unk(w), 'px')}${st('queue', unk(w))}`; aria = `Project ${pick}: ${w}`;
   } else {
     const mx = atMax(r), w = allWorkers(r), pm = projectMax(n, r);
-    row = `<span class="who">${mark(r)}<span class="nm">${esc(cut(pick))}</span>${r.pause ? '<span class="wtag">paused</span>' : ''}</span><span class="wn">${slotsOf(n, r, true)}</span>${st('merge', nb(r.merge), 'px')}${st('queue', nb(r.queued))}`;
-    aria = `Project ${pick}${r.pause ? `, ${PAUSED[r.pause]}` : ''}: ${w} workers${fin(r.ceiling) && (r.codex ?? 0) + (r.own ?? 0) === 0 ? ` of its max ${r.ceiling}` : fin(pm) ? ` of the machine cap ${pm}` : ''}${mx ? ' (at its max)' : ''}, merge ${r.merge}, ${r.queued} queued${r.held ? `, ${r.held} of them held` : ''}`;
+    row = `<span class="who">${mark(r)}<span class="nm">${esc(cut(pick))}</span>${r.pause ? '<span class="wtag">paused</span>' : ''}${deployTag(r.deploy, o.now ?? Date.now())}</span><span class="wn">${slotsOf(n, r, true)}</span>${st('merge', nb(r.merge), 'px')}${st('queue', nb(r.queued))}`;
+    aria = `Project ${pick}${r.pause ? `, ${PAUSED[r.pause]}` : ''}: ${w} workers${fin(r.ceiling) && (r.codex ?? 0) + (r.own ?? 0) === 0 ? ` of its max ${r.ceiling}` : fin(pm) ? ` of the machine cap ${pm}` : ''}${mx ? ' (at its max)' : ''}, merge ${r.merge}, ${r.queued} queued${r.held ? `, ${r.held} of them held` : ''}${r.deploy ? `, ${deployWords(r.deploy, o.now ?? Date.now())}` : ''}`;
   }
   const act = o.open && o.active >= 0 ? ` aria-activedescendant="wk-opt-${o.active}"` : '';
   return `<fieldset class="wkbox" id="workers"><legend>Workers</legend><div class="wkg"><div class="wktot" title="${esc(totT)}"><span class="lab mute">${esc(cut(self))}</span>${tot}<span></span></div>`
