@@ -65,10 +65,10 @@ function filesUnder(dir) {
 
 // project sources hold ${...} forms only (S3 lint); text files are installed with the project's builtin vars rendered (S8).
 // ${var:win} = the same value with backslashes (Windows-form paths in today's hand-kept targets, H3). Unknown ${...} (shell vars,
-// the late ${lane}) stay as written. Binary files (NUL byte) are copied as they are.
+// the late ${lane}, the retired ${meta}: RM-38) stay as written. Binary files (NUL byte) are copied as they are.
 function renderText(s, p, home) {
-  const v = { norn: p.meta, meta: p.meta, home: fwd(home), root: p.root, dev: p.dev, name: p.name, state: p.state, project_dir: p.project_dir };
-  return s.replace(/\$\{(norn|meta|home|root|dev|name|state|project_dir)(:win)?\}/g, (all, k, w) => (v[k] == null ? all : w ? String(v[k]).replace(/\//g, '\\') : v[k]));
+  const v = { norn: p.meta, home: fwd(home), root: p.root, dev: p.dev, name: p.name, state: p.state, project_dir: p.project_dir };
+  return s.replace(/\$\{(norn|home|root|dev|name|state|project_dir)(:win)?\}/g, (all, k, w) => (v[k] == null ? all : w ? String(v[k]).replace(/\//g, '\\') : v[k]));
 }
 function rendered(src, p, home) {
   const b = fs.readFileSync(src);
