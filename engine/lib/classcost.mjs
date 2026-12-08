@@ -16,7 +16,7 @@ const nearest = (xs, q) => { if (!xs.length) return null; const s = [...xs].sort
 const median = xs => { if (!xs.length) return null; const s = [...xs].sort((a, b) => a - b), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
 const LINKS = ['resume_of', 'fallback_of', 'requeue_of', 'replaces'];
 
-function unitKey(r, byId) {
+export function unitKey(r, byId) {
   const d = r.data || {};
   if (d.stage) return `${d.lane ?? '-'}|${d.stage}`;
   let x = r;
