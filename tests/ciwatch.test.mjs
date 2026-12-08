@@ -11,7 +11,7 @@ import { checkinGate, noteCheckin } from '../engine/lib/gate.mjs';
 import { gateProbes } from '../engine/lib/tick.mjs';
 import { digest } from '../engine/lib/digest.mjs';
 import { renderDigest } from '../engine/lib/views.mjs';
-import { ciMain, ciProbe, projectCi, redRun, failedTests, pickWorkflow, ciJunit, fromProject, junitMemoFile, CI_TTL_MS } from '../engine/lib/ciwatch.mjs';
+import { ciMain, ciProbe, projectCi, redRun, failedTests, pickWorkflow, ciJunit, fromProject, junitMemoFile, legVerdicts, CI_TTL_MS } from '../engine/lib/ciwatch.mjs';
 import { ciMainLine } from '../engine/lib/status.mjs';
 import { caseLog } from '../engine/lib/testcache.mjs';
 import { readJunit } from '../engine/lib/junit.mjs';
@@ -280,4 +280,30 @@ test('fromProject: a junit written from the monorepo top (<folder>/tests/...) is
   assert.deepEqual(fromProject(rows, 'kiln').map(r => [r.file, r.id]).slice(0, 2), [['tests/test_a.py', 'tests/test_a.py::test_plain'], ['tests/test_a.py', 'tests/test_a.py::TestCalc::test_method']]);
   assert.deepEqual(fromProject(rows, null), rows, 'no folder: as written');
   assert.equal(fromProject(readJunit(JUNIT), 'kiln')[0].id, 'tests/test_a.py::test_plain', 'pytest run in the project folder: unchanged');
+});
+
+// RM-5 macos-not-run: a matrix leg GitHub never gave a runner (8 Dec: 18 macOS jobs, `cancelled`, 0 steps, runner name empty, after
+// 15 min; annotation "not acquired by Runner of type hosted") is `not-run`, told apart from a leg that ran and ended badly (`red`).
+// The two records are the jobs API's, trimmed (tests/fixtures/ci/macos-not-acquired.json).
+test('legVerdicts: a cancelled leg with no step and no runner is not-run; any other end that is not success, or no record, is red', () => {
+  const [rust, smoke] = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, 'fixtures', 'ci', 'macos-not-acquired.json'), 'utf8')).jobs;
+  const OS = ['windows-latest', 'ubuntu-latest', 'macos-latest'];
+  const step = (n, conclusion = 'success') => ({ name: n, status: 'completed', conclusion, number: 1 });
+  const job = (name, conclusion, steps = [step('Set up job')], runner_name = 'GitHub Actions 1000012636') => ({ name, status: 'completed', conclusion, steps, runner_name });
+  const ran = os => job(`rust (${os})`, 'success');
+  const v = (jobs, pattern = 'rust (*)') => legVerdicts(jobs, pattern, OS).map(l => [l.leg, l.verdict]);
+  assert.deepEqual(v([ran('windows-latest'), ran('ubuntu-latest'), ran('macos-latest'), job('suite', 'failure'), job('shard 1/4 (windows-latest)', 'failure')]),
+    [['rust (windows-latest)', 'ok'], ['rust (ubuntu-latest)', 'ok'], ['rust (macos-latest)', 'ok']], 'every leg green; jobs outside the pattern are not legs');
+  assert.deepEqual(v([ran('windows-latest'), ran('ubuntu-latest'), rust]), [['rust (windows-latest)', 'ok'], ['rust (ubuntu-latest)', 'ok'], ['rust (macos-latest)', 'not-run']], 'ci 48162003447');
+  assert.deepEqual(v([job('smoke (windows-latest)', 'success'), job('smoke (ubuntu-latest)', 'success'), smoke], 'smoke (*)').pop(), ['smoke (macos-latest)', 'not-run'], 'smoke 48162020328');
+  assert.equal(legVerdicts([rust], 'rust (*)', OS).pop().id, 147816736049, 'the job id: its annotations name why');
+  for (const [m, why] of [[job('rust (macos-latest)', 'cancelled', [step('Set up job'), step('Run actions/checkout@v4', 'cancelled')]), 'cancelled after a step ran'],
+    [job('rust (macos-latest)', 'cancelled', []), 'cancelled with a runner, before its first step'],
+    [job('rust (macos-latest)', 'failure', [step('Set up job'), step('cargo test', 'failure')]), 'a failed step'],
+    [{ ...rust, conclusion: 'failure' }, 'failure with no step: not the not-acquired shape'],
+    [{ ...rust, status: 'in_progress', conclusion: null }, 'still running'],
+    [{ ...rust, conclusion: 'timed_out' }, 'timed out']])
+    assert.deepEqual(v([ran('windows-latest'), ran('ubuntu-latest'), m]).pop(), ['rust (macos-latest)', 'red'], why);
+  assert.deepEqual(v([ran('windows-latest'), rust]), [['rust (windows-latest)', 'ok'], ['rust (ubuntu-latest)', 'red'], ['rust (macos-latest)', 'not-run']], 'a leg with no record is red');
+  assert.deepEqual(v([]).map(l => l[1]), ['red', 'red', 'red'], 'no job list: every leg red');
 });
