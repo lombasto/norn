@@ -1,13 +1,14 @@
 // DWARVES S1 (DWARVES.md 1.3, 1.5, 1.6): the crew store, who takes a worker run, the generated names (unique across the homes this
 // machine sees, never a canon character), the one-time rename of a dwarf hired before the names, `norn crew`. Temp dirs only; the fake
 // executor stands in for claude.
+// reads: engine/lib/crew.mjs, engine/lib/runs.mjs, engine/bin/cmd/lanes.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { crewState, pickDwarf, dwarfDisplay, dwarfOf, withCrew, lanePins, kindWord, drawName, nameOf, nameKey, slugOf, seenNames, homeSeed, DENY,
+import { crewState, pickDwarf, dwarfOverride, dwarfDisplay, dwarfOf, withCrew, lanePins, kindWord, drawName, nameOf, nameKey, slugOf, seenNames, homeSeed, DENY,
   GIVEN_HEAD, GIVEN_TAIL, CLAN_HEAD, CLAN_TAIL } from '../engine/lib/crew.mjs';
 import { startRun, stopRun, queueOf, readiness, takesDwarf, RunRefused } from '../engine/lib/runs.mjs';
 import { loadState, loadStateAsync, record, crewFile, copyItems } from '../engine/lib/records.mjs';
@@ -294,4 +295,64 @@ test('an unreadable crew store refuses the launch in words: no run starts withou
   assert.throws(() => startRun(d.opts({ lane: 'a' })), e => e instanceof RunRefused && e.code === 3 && /crew store .*crew\.jsonl unreadable/.test(e.message));
   assert.equal(Object.values(loadState(d.state).items).filter(i => i.kind === 'run').length, 0, 'nothing recorded');
   assert.equal(norn(['crew', 'list', '--state', d.state]).code, 1);
+});
+
+// ---------- S4b (DWARVES 1.3, 1.5 Config): a dwarf's role limit, model / effort override and prompt additions ----------
+test('S4b pickDwarf skips a dwarf whose role limit excludes the run\'s role; a dwarf with an override takes no run whose model the brief or a flag fixed', () => {
+  const st = crew([...hireAll(['brak', 'dun', 'gor']), ['config', 'brak', { roles: ['planner'], prev: {} }], ['config', 'dun', { model: 'opus', harness: 'claude', effort: 'high', prev: {} }]]);
+  const run = (o = {}) => ({ project: 'p', lane: 'a', role: 'implementer', harness: 'claude', fixed: false, ...o });
+  const past = [{ dwarf: 'brak', project: 'p', lane: 'a', at: '2026-11-19T03:00:00Z' }];
+  assert.deepEqual(pickDwarf(st, run(), {}, past), { dwarf: 'dun' }, 'brak worked the lane last, but its role limit says planner only');
+  assert.deepEqual(pickDwarf(st, run({ role: 'planner' }), {}, past), { dwarf: 'brak' });
+  assert.deepEqual(pickDwarf(st, run({ fixed: true }), {}, past), { dwarf: 'gor' }, 'a fixed model: not the dwarf with the override');
+  assert.deepEqual(pickDwarf(st, run({ harness: 'codex' }), {}, past), { dwarf: 'gor' }, 'a claude model override does not fit a codex run');
+  assert.deepEqual(pickDwarf(st, run({ fixed: true }), { gor: 'RUN-9' }, past), { hire: true });
+  assert.deepEqual(dwarfOverride(st.dwarves.dun, run()), { model: 'opus', effort: 'high' });
+  assert.equal(dwarfOverride(st.dwarves.dun, run({ fixed: true })), null, 'the brief or flag wins');
+  assert.equal(dwarfOverride(st.dwarves.gor, run()), null, 'no override');
+  // the pin wins (an owner's choice): a pinned dwarf takes its lane's runs; with a fixed model the override is not applied
+  const pin = crew([...hireAll(['dun']), ['config', 'dun', { roles: ['planner'], effort: 'high', prev: {} }], ['pin', 'dun', { lane: 'p/a' }]]);
+  assert.deepEqual(pickDwarf(pin, run({ fixed: true })), { dwarf: 'dun' });
+  assert.equal(dwarfOverride(pin.dwarves.dun, run({ fixed: true })), null);
+});
+
+test('S4b norn crew config: --effort high writes a config event and a DEC; --restore returns the previous one; a prompt addition over 400 characters is refused with the limit', () => {
+  const d = sandbox();
+  const [a] = withCrew(d.state, c => [c.hire('owner')]);
+  const as = ['--state', d.state, '--as', 'owner'], cfg = () => d.dwarves()[a].config;
+  let r = norn(['crew', 'config', a, '--effort', 'high', ...as]);
+  assert.equal(r.code, 0, r.err); assert.match(r.out, /^DEC-1: config .*effort high/);
+  assert.deepEqual(crewEvents(d.state).filter(e => e.ev === 'config').map(e => [e.data.effort, e.data.prev, e.data.dec]), [['high', {}, 'DEC-1']]);
+  assert.deepEqual(loadState(d.state).items['DEC-1'].data.links, [`dwarf:${a}`]);
+  r = norn(['crew', 'config', a, '--model', 'opus', '--roles', 'implementer,planner', '--prompt', 'Say what you checked.', ...as]);
+  assert.equal(r.code, 0, r.err);
+  assert.deepEqual(cfg(), { roles: ['implementer', 'planner'], model: 'opus', harness: 'claude', effort: 'high', prompt: 'Say what you checked.' }, 'a flag changes its part, the rest stays');
+  assert.match(norn(['crew', 'show', a, '--state', d.state]).out, /config +roles implementer, planner · model opus · effort high · prompt "Say what you checked\."/);
+  r = norn(['crew', 'config', a, '--restore', ...as]);
+  assert.equal(r.code, 0, r.err); assert.deepEqual(cfg(), { effort: 'high' }, 'the previous config');
+  assert.equal(norn(['crew', 'config', a, '--effort', 'none', ...as]).code, 0); assert.deepEqual(cfg(), {}, 'none clears a part');
+  r = norn(['crew', 'config', a, '--prompt', 'x'.repeat(401), ...as]);
+  assert.equal(r.code, 2); assert.match(r.err, /prompt additions are at most 400 characters \(got 401\)/);
+  assert.match(norn(['crew', 'config', a, '--effort', 'turbo', ...as]).err, /--effort wants low \| medium \| high \| xhigh/);
+  assert.match(norn(['crew', 'config', a, '--model', 'no-such-model', ...as]).err, /no-such-model is not in the model list/);
+  assert.match(norn(['crew', 'config', a, '--roles', 'checkin', ...as]).err, /--roles wants implementer \| planner \| runner/);
+  assert.match(norn(['crew', 'config', a, ...as]).err, /config takes --roles, --model, --effort, --prompt or --restore/);
+  assert.deepEqual(cfg(), {}, 'a refused config writes nothing');
+});
+
+test('S4b a run a dwarf with an override takes starts with the override\'s model / effort and its prompt additions; a run whose model a flag fixed takes another dwarf', async () => {
+  const d = sandbox();
+  const [a] = withCrew(d.state, c => [c.hire('owner')]);
+  assert.equal(norn(['crew', 'config', a, '--model', 'sonnet', '--effort', 'low', '--prompt', 'Say what you checked.', '--state', d.state, '--as', 'owner']).code, 0);
+  const r = startRun(d.opts({ lane: 'a', model: 'fake', effort: '-' }));
+  await runEnded(d.state, r.run);
+  const x = d.item(r.run).data, spec = JSON.parse(fs.readFileSync(path.join(d.state, 'runs', `${r.run}.spec.json`), 'utf8'));
+  assert.equal(x.dwarf, a); assert.equal(x.model, 'sonnet'); assert.equal(x.effort, 'low');
+  assert.equal(spec.model, 'sonnet'); assert.equal(spec.effort, 'low');
+  assert.deepEqual(x.dwarf_config, { model: 'sonnet', effort: 'low', prompt: 21 }, 'the start says what the config changed');
+  assert.ok(spec.promptText.includes('Say what you checked.'), 'the prompt additions ride beside the memory block');
+  const f = startRun(d.opts({ lane: 'a', model: 'fake', effort: '-', refill: { explicit: { model: 'fake' } } }));
+  await runEnded(d.state, f.run);
+  const y = d.item(f.run).data;
+  assert.notEqual(y.dwarf, a, 'the flag fixed the model: not the dwarf with the override'); assert.equal(y.model, 'fake'); assert.equal(y.dwarf_config, undefined);
 });

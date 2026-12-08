@@ -40,7 +40,8 @@ const dossier = (o = {}) => ({ ...card('brakdun', 'Brakdun Stonebeard', { busy: 
   numbers: { runs: 12, landed: 5, usd7: 8.5, best: { label: 'TOK+', index: 131, n: 12 } },
   career: { places: [{ project: 'norn', lane: 'capacity-ux', n: 9 }, { project: 'solve', lane: 'gen', n: 3 }], n: 12,
     rows: Array.from({ length: 12 }, (_, i) => ({ id: `RUN-${300 - i}`, project: 'norn', lane: 'capacity-ux', stage: 'S1', outcome: i % 2 ? 'handoff' : 'done', usd: 1.25, landed: !(i % 3), at: `2026-12-0${(i % 5) + 1}T10:00:00Z` })) },
-  box: grow('Brakdun Stonebeard', { id: 'brakdun' }), of: null, memory: memory(), ...o });
+  box: grow('Brakdun Stonebeard', { id: 'brakdun' }), of: null, memory: memory(),
+  owner_config: {}, config_back: false, config_roles: ['implementer', 'planner', 'runner'], config_efforts: ['low', 'medium', 'high', 'xhigh'], ...o });
 function memory(o = {}) {
   const l = (n, state, x = {}) => ({ n, ref: `brakdun#${n}`, text: `lesson ${n}: run one test file with norn tests run`, where: 'lane:norn/capacity-ux', from: `RUN-${200 + n}`, of: null, by: state === 'pending' ? null : 'checkin', at: state === 'pending' ? null : '2026-12-02T10:00:00Z', state, why: null, doc: null, ...x });
   return { lessons: [l(1, 'accepted', { fault: 'scope', since: { fault: 'scope', repeats: 0, runs: 9 } }), l(2, 'promoted', { doc: 'docs/TESTING.md' }), l(3, 'pending', { text: 'a-very-long-unbroken-lesson-text-'.repeat(5) }), l(4, 'archived', { of: 'Oddal Ironfist' })],
@@ -123,6 +124,25 @@ test('the dossier: identity card with the figure (4x, 3x on a phone), the config
   assert.doesNotMatch(html, /data-do="recall"/);
   const gone = dwarves({ ...answer({ dossier: dossier({ state: 'retired', busy: null, pins: [], retired: '2026-12-01T00:00:00Z', why: 'w' }) }) });
   assert.match(gone, /data-do="recall"/); assert.doesNotMatch(gone, /data-do="retire"/); assert.doesNotMatch(gone, /data-do="pin"/);
+});
+
+test('S4b the dossier shows the config (the override marked, the prompt additions in full) and a Config act on the identity card', () => {
+  const own = { roles: ['implementer'], model: 'opus', harness: 'claude', effort: 'high', prompt: 'Say what you checked & why.' };
+  const html = dwarves({ ...answer({ dossier: dossier({ owner_config: own, config_back: true }) }), sub: 'career' });
+  const card = html.slice(html.indexOf('class="card dwid"'), html.indexOf('id="dw-career"'));
+  assert.match(card, /id="dw-config"[^]*roles <b>implementer<\/b>[^]*model <b>opus<\/b> <span class="chip warn">override<\/span>[^]*effort <b>high<\/b> <span class="chip warn">override<\/span>/);
+  assert.match(card, /prompt additions <q>Say what you checked &amp; why\.<\/q>/, 'in full, escaped');
+  assert.match(card, /<details class="dwconfig"><summary>Config<\/summary>/);
+  assert.match(card, /id="dwarf-config-roles"[^]*value="implementer" checked[^]*value="planner">/);
+  assert.match(card, /<input type="text" id="dwarf-config-model"[^>]*value="opus"/);
+  assert.match(card, /<select id="dwarf-config-effort"[^>]*><option value="">no override<\/option>[^]*<option value="high" selected>high<\/option>/);
+  assert.match(card, /<textarea id="dwarf-config-prompt"[^>]*maxlength="400"[^>]*>Say what you checked &amp; why\.<\/textarea>/);
+  assert.match(card, /data-act="dwarf-act" data-do="config" data-dwarf="brakdun"[^>]*>Save config/);
+  assert.match(card, /data-do="config-restore"[^>]*>Restore config/);
+  const none = dwarves({ ...answer({ dossier: dossier() }) });
+  assert.match(none, /id="dw-config"[^>]*>[^<]*no role limit, no override, no prompt additions/); assert.doesNotMatch(none, /config-restore/);
+  const gone = dwarves({ ...answer({ dossier: dossier({ state: 'retired', busy: null, pins: [], retired: '2026-12-01T00:00:00Z', owner_config: own }) }) });
+  assert.match(gone, /id="dw-config"/); assert.doesNotMatch(gone, /data-do="config"/, 'a retired dwarf shows its config, no act');
 });
 
 test('the dossier\'s Memory: lessons with where / from / by / at; pending ones highlighted with Accept / Reject; the history counts; Reset / Restore', () => {
@@ -251,6 +271,26 @@ test('the acts: Pin / Look / Retire / Recall each write crew events + a DEC by t
     // every act is one DEC on the project's records, with the dwarf in its links
     const decs = Object.values(loadState(S).items).filter(i => i.kind === 'decision' && (i.data.links || []).includes('dwarf:harvald-marblekeg'));
     assert.equal(decs.length, 9);
+  } finally { await f.done(); }
+});
+
+test('S4b the Config act: a config event + a DEC by the dashboard; a prompt addition over 400 characters is refused; Restore config and Undo return the previous one', { timeout: 120000 }, async () => {
+  const f = await fixture();
+  try {
+    addLooks(f);
+    const S = f.pa.state, ID = 'harvald-marblekeg', st = () => crewState(readCrew(S)).dwarves[ID], act = b => f.post('/api/dwarves/act', { project: 'kestrel', id: ID, ...b });
+    const a = await act({ do: 'config', roles: ['implementer'], model: 'opus', effort: 'high', prompt: 'Say what you checked.' });
+    assert.equal(a.status, 200, JSON.stringify(a.data)); assert.match(a.data.what, /config Harvald Marblekeg/);
+    assert.deepEqual(st().config, { roles: ['implementer'], model: 'opus', harness: 'claude', effort: 'high', prompt: 'Say what you checked.' });
+    assert.deepEqual(loadState(S).items[a.data.dec].data.links, [`dwarf:${ID}`]);
+    const d = (await f.get(`/api/dwarves?project=kestrel&dwarf=${ID}`)).data.dossier;
+    assert.deepEqual(d.owner_config, st().config); assert.equal(d.config_back, true); assert.deepEqual(d.config_roles, ['implementer', 'planner', 'runner']); assert.ok(d.config_efforts.includes('xhigh'));
+    const long = await act({ do: 'config', prompt: 'x'.repeat(401) });
+    assert.equal(long.status, 409); assert.match(long.data.error ?? JSON.stringify(long.data), /at most 400 characters \(got 401\)/);
+    assert.equal((await act({ do: 'config', effort: 'low' })).status, 200); assert.deepEqual(st().config, { effort: 'low' }, 'the form sends the whole config');
+    assert.equal((await act({ do: 'config-restore' })).status, 200); assert.equal(st().config.prompt, 'Say what you checked.', 'Restore config: the one before');
+    const u = await f.post('/api/dwarves/undo', { project: 'kestrel', dec: a.data.dec });
+    assert.equal(u.status, 200, JSON.stringify(u.data)); assert.deepEqual(st().config, {}, 'Undo of the first config: none');
   } finally { await f.done(); }
 });
 
