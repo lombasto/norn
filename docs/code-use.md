@@ -198,8 +198,8 @@ drift from it. So:
   and the cargo registry. These are not use counts; export never reads them.
 - Built on ask only: `norn setup`, a run start and the Done check build release binaries alone (a cold norn-code takes minutes).
 - The variant writes its counts at every exit to `LLVM_PROFILE_FILE`. The command prints the value to run it with:
-  `<state>/code/use/rust/<part>/<sha12>-%p.profraw`, one profile per process, named by the variant that wrote it (llvm-cov reads a
-  profile only against that binary). Running it in real use is a later stage (S5).
+  `<state>/code/use/rust/<part>/<sha12>-%p-%m.profraw`, one profile per process, named by the variant that wrote it (llvm-cov reads a
+  profile only against that binary); `%m` makes a reused pid merge into its file instead of overwriting it.
 
 `norn code use rust export <part> [--json] [--project P | --state D] [--repo DIR]`
 
@@ -214,6 +214,31 @@ drift from it. So:
   so a later export takes them. A profile with no sha in its name, or whose variant is gone from the store, is left and named. No
   profile to take: exit 3.
 - Function names are kept as llvm-cov writes them (mangled, `_RNv...`); the lines carry the counts.
+
+In real use (RM-a-95 S5) one choice decides which binary a process of a part runs (codeuse.mjs `rustUse`), under the same switch and
+rule as the Node counter (`policy.code.use`, `useHome`: never a test, a fixture or temporary state, or a lane worktree's engine).
+When a process is drawn and the rule passes, it runs the cov variant with `LLVM_PROFILE_FILE` set to the home state's
+`<state>/code/use/rust/<part>/<sha12>-%p-%m.profraw`. Otherwise it runs the release binary.
+
+| part | drawn | where it is chosen | cost per counted one (NOTES-S4, 20-core Windows) |
+| --- | --- | --- | --- |
+| hook (norn-hook) | one claude run in 20 | at the launch, per hook entry (rustbin.mjs `hookEntry`): its command is fixed in the run's settings, so a counted run's every tool call runs the cov hook and leaves one profile | the cov variant runs 1.5-2x slower; a profile per call until the next export |
+| code (norn-code) | one spawn in 10 | per spawn (codegraph.mjs `codeExe`: the CLI, the tick's index, the dashboard's reads) | a cold `index` 21.4 s against 11.1 s, a warm one 2.8 s against 1.9 s; 6.2 MB of profile |
+| jobguard (norn-jobguard) | never | - | - |
+
+- Claude Code gives a hook the session's env, not an entry's own (measured on 2.1.340). So a counted hook entry carries the env, and the
+  claude harness moves it to the settings' `env` (harness/claude.mjs). Every process of that session sees `LLVM_PROFILE_FILE`. Release
+  binaries ignore it, and a counted norn-code sets its own.
+- jobguard is not counted: its profile path would have to reach the helper's env, and bounded.mjs (a leaf the git modules import)
+  takes only the helper's path.
+- A cov variant that is not built is never built here. The process runs the release binary, and the one reason is kept in
+  `<state>/code/use/rust/<part>/unbuilt`: `norn code use` prints it as `rust <part>: not counted: ... norn code use rust build <part>`.
+  It is removed once a counted process runs the variant, or `norn code use rust build` builds it.
+- The tick runs `norn code use rust export <part>` detached when profiles wait under the part's folder (a profile named by a variant
+  the store holds: an orphan would only be named again), at most once every 15 minutes, a fold's gap (codecli.mjs `tickRust`).
+  The export costs about 1 s per 6 MB profile. The next fold takes its line, and the map's Rust files step by the source `rust`.
+- On the map, a Rust file not in the store says why. With the source `rust`, it is in no export yet: its part ran no counted process,
+  or it has no function. Without the source, it is counted only by its part's coverage build (`norn code use rust build <part>`).
 
 ## Three limits
 
