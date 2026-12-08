@@ -430,7 +430,7 @@ test('no engine file reads fed-cache.json or node.json (the files nothing writes
   const ENGINE = path.join(HERE, '..', 'engine'), hits = [];
   for (const rel of fs.readdirSync(ENGINE, { recursive: true })) {
     const p = path.join(ENGINE, rel);
-    if (fs.statSync(p).isFile() && /fed-cache.json|node.json/.test(fs.readFileSync(p, 'utf8'))) hits.push(rel);
+    if (fs.statSync(p).isFile() && /fed-cache\.json|\bnode\.json/.test(fs.readFileSync(p, 'utf8'))) hits.push(rel);
   }
   assert.deepEqual(hits, []);
 });
