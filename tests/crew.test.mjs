@@ -1,7 +1,6 @@
 // DWARVES S1 (DWARVES.md 1.3, 1.5, 1.6): the crew store, who takes a worker run, the generated names (unique across the homes this
 // machine sees, never a canon character), the one-time rename of a dwarf hired before the names, `norn crew`. Temp dirs only; the fake
 // executor stands in for claude.
-// reads: engine/lib/crew.mjs, engine/lib/runs.mjs, engine/bin/cmd/lanes.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

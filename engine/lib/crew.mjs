@@ -12,6 +12,8 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fold, readEvents, readEventsAsync, parseEvents, withLock, withLockAsync, isoSec, homeOf, copyFile, crewFile, loadState } from './records.mjs';
 import { wrote } from './livestate.mjs';
+import { EFFORT_ORDER } from './floor.mjs';
+import { BUILT_IN, modelInfo, loadCatalogueA } from './models.mjs';
 import { dwarfMemory, lessonRefusal, lessonPlan, resetPlan, restorePlan, forkCopies, memoryReverse, lessonAdd, lessonRef, whereOf, WHERE_SCOPES } from './lessons.mjs';
 
 export class CrewError extends Error {
@@ -129,6 +131,7 @@ export const CREW_KINDS = { dwarf: { events: {
   retire: { from: ['active'], to: 'retired' },
   recall: { from: ['retired'], to: 'active' },
   look: { from: ['active', 'retired'], to: null },
+  config: { from: ['active'], to: null },   // S4b (1.5 Config): the role limit, model / effort override and prompt additions, whole, with the one it replaced
   lesson: { from: ['active', 'retired'], to: null },   // S5: the memory (lessons.mjs); a retired dwarf's stays, ruled and restorable
   'memory-reset': { from: ['active', 'retired'], to: null },
   'memory-restore': { from: ['active', 'retired'], to: null },
@@ -147,14 +150,15 @@ export function readCrew(state) {
   }
 }
 
-/** events -> { dwarves: { id: { id, name, named, state, hired, order, pins, look, prev_look, of, memory, retired?, why? } } } (pure; named: a hire / rename gave the
+/** events -> { dwarves: { id: { id, name, named, state, hired, order, pins, look, prev_look, config, prev_config, of, memory, retired?, why? } } } (pure; named: a hire / rename gave the
  * name, else it is the id; look / prev_look: the newest `look` event's { roll, config } and the one before it, Back's target; null before the first;
- * of: the dwarf a Fork made this one an apprentice of; memory: lessons.mjs dwarfMemory) */
+ * of: the dwarf a Fork made this one an apprentice of; memory: lessons.mjs dwarfMemory; config / prev_config: the newest `config` event's
+ * config ({} = none) and the one it replaced, Restore's target (null: nothing to restore - no config yet, or a Fork's copy) */
 export function crewState(events) {
   const { items } = fold(events.map(e => ({ ...e, ts: e.at })), CREW_KINDS);
   const dwarves = {};
   for (const it of Object.values(items)) {
-    let pins = [], retired = null, why = null, name = null, look = null, prev = null;
+    let pins = [], retired = null, why = null, name = null, look = null, prev = null, config = {}, prevConfig = null;
     for (const h of it.history) {
       if ((h.ev === 'hire' || h.ev === 'rename') && typeof h.data.name === 'string' && h.data.name.trim()) name = h.data.name;
       if (h.ev === 'pin' && !pins.includes(h.data.lane)) pins.push(h.data.lane);
@@ -162,8 +166,9 @@ export function crewState(events) {
       if (h.ev === 'retire') { retired = { seq: h.seq, at: h.ts }; why = h.data.why ?? null; }
       if (h.ev === 'recall') { retired = null; why = null; }
       if (h.ev === 'look') { prev = look; look = { roll: h.data.roll, config: h.data.config }; }
+      if (h.ev === 'config') { config = configPart(h.data); prevConfig = h.data.prev ?? null; }
     }
-    dwarves[it.id] = { id: it.id, name: name ?? it.id, named: !!name, state: it.state, hired: it.created, order: it.history[0].seq, pins, look, prev_look: prev,
+    dwarves[it.id] = { id: it.id, name: name ?? it.id, named: !!name, state: it.state, hired: it.created, order: it.history[0].seq, pins, look, prev_look: prev, config, prev_config: prevConfig,
       of: it.history[0].data?.of ?? null, memory: dwarfMemory(it.history),
       ...(retired ? { retired: retired.at, retired_seq: retired.seq, why } : {}) };
   }
@@ -171,9 +176,11 @@ export function crewState(events) {
 }
 
 /**
- * Who takes a worker run (pure, 1.3 rules 1-3). run: { project, lane }; busy: { dwarf id: RUN id of its running run };
+ * Who takes a worker run (pure, 1.3 rules 1-3). run: { project, lane, role, harness, fixed } (role: the run's agent role; harness: its
+ * executor's; fixed: the brief or a flag gave its model / effort); busy: { dwarf id: RUN id of its running run };
  * past: [{ dwarf, project, lane, at }] (every run a dwarf took, machine-wide); help: policy.crew.reserved_help, read by the caller
- * (policy.mjs reservedHelpOn). -> { dwarf } | { hire: true } | { wait: words }
+ * (policy.mjs reservedHelpOn). -> { dwarf } | { hire: true } | { wait: words }. Rule 2 picks only among dwarves whose config allows the
+ * run (takesRun); a pin is the owner's own choice and wins over the dwarf's config (a fixed model then runs without the override).
  */
 export function pickDwarf(state, run, busy = {}, past = [], { help = false } = {}) {
   const key = `${run.project}/${run.lane}`, active = Object.values(state.dwarves).filter(d => d.state === 'active');
@@ -181,7 +188,7 @@ export function pickDwarf(state, run, busy = {}, past = [], { help = false } = {
   if (pinned) return busy[pinned.id] ? { wait: `dwarf: ${pinned.name} is busy on ${busy[pinned.id]}` } : { dwarf: pinned.id };
   // owner Q-b-25 (softhelp): an unpinned dwarf first; with help on, an idle pinned one before a hire (this lane has no pin, so it is
   // unreserved; a reserved lane returned above). The same rule 2 order then picks within the pool.
-  const notBusy = active.filter(d => !busy[d.id]), unpinned = notBusy.filter(d => !d.pins.length);
+  const notBusy = active.filter(d => !busy[d.id] && takesRun(d, run)), unpinned = notBusy.filter(d => !d.pins.length);
   const free = unpinned.length || !help ? unpinned : notBusy;
   if (!free.length) return { hire: true };
   const ids = new Set(free.map(d => d.id)), mine = past.filter(p => ids.has(p.dwarf));
@@ -193,6 +200,50 @@ export function pickDwarf(state, run, busy = {}, past = [], { help = false } = {
   const [best] = free.sort((a, b) => (n[b.id] || 0) - (n[a.id] || 0) || idle(a).localeCompare(idle(b)) || a.order - b.order);
   return { dwarf: best.id };
 }
+
+// ---------- the config (S4b, 1.3 / 1.5): a role limit, a model / effort override (an owner's experiment), prompt additions ----------
+/** the agent roles a dwarf's role limit names (ctxlimit.mjs ctxRole, its _1m tier aside; a check-in takes no dwarf) */
+export const DWARF_ROLES = ['implementer', 'planner', 'runner'];
+export const PROMPT_MAX = 400;
+const CONFIG_KEYS = ['roles', 'model', 'harness', 'effort', 'prompt'];
+const configPart = x => Object.fromEntries(CONFIG_KEYS.filter(k => x?.[k] !== undefined).map(k => [k, x[k]]));
+const overrides = c => !!(c.model || c.effort);
+// a config event's refusal (every event: an act's, an Undo's, a Fork's copy), else null; harness: the model's, so a pick can match the run's
+function configRefusal(c) {
+  if (c.roles !== undefined && (!Array.isArray(c.roles) || !c.roles.length || c.roles.some(r => !DWARF_ROLES.includes(r)))) return `--roles wants ${DWARF_ROLES.join(' | ')}, comma-separated (got ${JSON.stringify(c.roles)})`;
+  if (c.model !== undefined && (typeof c.model !== 'string' || !/^\S+$/.test(c.model) || typeof c.harness !== 'string')) return `a model override needs a model and its harness (got ${JSON.stringify(c.model)})`;
+  if (c.harness !== undefined && c.model === undefined) return 'a harness without a model override';
+  if (c.effort !== undefined && !EFFORT_ORDER.includes(c.effort)) return `--effort wants ${EFFORT_ORDER.join(' | ')} (got ${JSON.stringify(c.effort)})`;
+  if (c.prompt !== undefined && (typeof c.prompt !== 'string' || !c.prompt.trim())) return 'prompt additions are text';
+  if (c.prompt !== undefined && c.prompt.length > PROMPT_MAX) return `prompt additions are at most ${PROMPT_MAX} characters (got ${c.prompt.length})`;
+  return null;
+}
+/** a config from the CLI's or the form's parts (pure; '', none or any clears a part; roles a list or comma-separated); the model's
+ *  harness from the catalogue cat (an unknown model is refused) -> { roles?, model?, harness?, effort?, prompt? } */
+export function configFrom(x = {}, cat = BUILT_IN) {
+  const none = v => v === undefined || v === null || ['', 'none', 'any'].includes(String(v).trim()), out = {};
+  if (!none(x.roles)) out.roles = [...new Set((Array.isArray(x.roles) ? x.roles : String(x.roles).split(',')).map(r => String(r).trim()).filter(Boolean))];
+  if (!none(x.model)) {
+    out.model = String(x.model).trim(); out.harness = modelInfo(cat, out.model).harness;
+    if (!out.harness) throw new CrewError(`--model ${out.model} is not in the model list (norn models)`);
+  }
+  if (!none(x.effort)) out.effort = String(x.effort).trim();
+  if (!none(x.prompt)) out.prompt = String(x.prompt).trim();
+  const why = configRefusal(out);
+  if (why) throw new CrewError(why);
+  return out;
+}
+export const configWords = c => [c.roles && `roles ${c.roles.join(', ')}`, c.model && `model ${c.model}`, c.effort && `effort ${c.effort}`, c.prompt && `prompt ${JSON.stringify(c.prompt)}`].filter(Boolean).join(' · ')
+  || 'no role limit, no override, no prompt additions';
+/** the model / effort a dwarf's override gives run (pickDwarf's run), else null: none set, the run's model fixed by the brief or a flag
+ *  (1.3: the owner's experiment never overrules an explicit choice), or a model of another harness than the run's executor */
+export function dwarfOverride(d, run) {
+  const c = d.config || {};
+  if (!overrides(c) || run.fixed || (c.model && run.harness && c.harness !== run.harness)) return null;
+  return { ...(c.model ? { model: c.model } : {}), ...(c.effort ? { effort: c.effort } : {}) };
+}
+// rule 2's filter: the role limit names the run's role, and an override applies to it
+const takesRun = (d, run) => (!d.config?.roles || !run.role || d.config.roles.includes(run.role)) && (!overrides(d.config || {}) || !!dwarfOverride(d, run));
 
 // ---------- the names a draw must avoid and the home its seed carries (machine-wide: every state dir under the crew's state root) ----------
 const dirsOf = d => { try { return fs.readdirSync(d, { withFileTypes: true }).filter(e => e.isDirectory()).map(e => e.name).sort(); } catch { return []; } };
@@ -237,6 +288,7 @@ function checkEvent(st, { ev, id, data }) {
   }
   if (ev === 'retire' && !String(data.why || '').trim()) throw new CrewError('retire needs --why');
   if (ev === 'look') checkLook(data);
+  if (ev === 'config') { const c = configRefusal(data); if (c) throw new CrewError(c); }
   const mem = ev === 'lesson' || ev.startsWith('memory-') ? lessonRefusal(d, ev, data) : null;
   if (mem) throw new CrewError(mem);
 }
@@ -281,7 +333,7 @@ export function withCrew(state, fn, { now = () => new Date(), home, seen } = {})
 
 // ---------- the owner's acts (1.5): one plan for `norn crew` and the Dwarves page; each act is its crew events + one DEC (the dwarf in its
 // links, every event carrying the DEC's id), and Undo is the reverse events + a DEC that cites the first ----------
-export const CREW_ACTS = ['pin', 'unpin', 'retire', 'recall', 'look', 'fork', 'reset', 'restore', 'lesson'];
+export const CREW_ACTS = ['pin', 'unpin', 'retire', 'recall', 'look', 'config', 'fork', 'reset', 'restore', 'lesson'];
 export const lookWords = l => (l ? `roll ${l.roll}: ${Object.values(l.config).join(' ')}` : 'none yet');
 /** the look act's next look from the dwarf's stored one (pure). how: { reroll } | { pick: '<layer>=<option>' } | { back } -> { roll, config, act, what } */
 export function nextLook(d, how = {}) {
@@ -298,10 +350,11 @@ export function nextLook(d, how = {}) {
 }
 /**
  * The events of one act on dwarf `id` (pure): { id, evs: [[ev, data, id?]], what, name, fork?, question? } (an event's own id: a Fork's
- * apprentice). o: { lane (pin), why (retire), how (look: nextLook's), fork: { id, name } (the apprentice's drawn name), lesson: { verb, n,
- * why, doc } (lessons.mjs lessonPlan) }. Retire drops the pins in the same act; an unpin names the lanes it drops, so its Undo can pin them
- * again. Fork (1.5) hires the apprentice with its own look and a copy of the memory, each lesson marked from this dwarf; Reset / Restore
- * and a lesson's ruling are lessons.mjs's plans. A dwarf has no config of its own yet (role limit, override): a Fork copies none.
+ * apprentice). o: { lane (pin), why (retire), how (look: nextLook's), config (the whole new config's parts: configFrom) | restore (config),
+ * cat (the model catalogue a config's model is checked in), fork: { id, name } (the apprentice's drawn name), lesson: { verb, n, why, doc }
+ * (lessons.mjs lessonPlan) }. Retire drops the pins in the same act; an unpin names the lanes it drops, so its Undo can pin them
+ * again. Fork (1.5) hires the apprentice with its own look, a copy of the config and of the memory, each lesson marked from this dwarf;
+ * Reset / Restore and a lesson's ruling are lessons.mjs's plans.
  */
 export function actPlan(st, id, act, o = {}) {
   if (!CREW_ACTS.includes(act)) throw new CrewError(`unknown crew act ${JSON.stringify(act)} (${CREW_ACTS.join(' | ')})`);
@@ -314,11 +367,23 @@ export function actPlan(st, id, act, o = {}) {
   if (act === 'retire') evs.push(['retire', { why: o.why }]);
   if (act === 'recall') evs.push(['recall', {}]);
   if (look) evs.push(['look', { roll: look.roll, config: look.config, prev: d.look, act: look.act }]);
+  const cfg = act === 'config' ? nextConfig(d, o) : null;
+  if (cfg) evs.push(['config', { ...cfg.config, prev: d.config }]);
   const mem = memoryAct(st, d, act, o);
   if (mem) return { id, name: d.name, ...mem };
-  const what = look?.what ?? { pin: `pin ${d.name} to ${o.lane}`, unpin: `unpin ${d.name} (${d.pins.join(', ') || 'no pins'})`,
+  const what = look?.what ?? cfg?.what ?? { pin: `pin ${d.name} to ${o.lane}`, unpin: `unpin ${d.name} (${d.pins.join(', ') || 'no pins'})`,
     retire: `retire ${d.name}${d.pins.length ? ` and drop the pins ${d.pins.join(', ')}` : ''}`, recall: `recall ${d.name}` }[act];
   return { id, evs, what, name: d.name };
+}
+// the config act's next config: the given parts (the whole config), or --restore the one the newest config event replaced
+function nextConfig(d, o) {
+  if (o.restore) {
+    if (!d.prev_config) throw new CrewError(`${d.name} has no config before this one`);
+    return { config: d.prev_config, what: `restore ${d.name}'s config: ${configWords(d.prev_config)}` };
+  }
+  if (!o.config) throw new CrewError('config takes --roles, --model, --effort, --prompt or --restore');
+  const config = configFrom(o.config, o.cat);
+  return { config, what: `config ${d.name}: ${configWords(config)}` };
 }
 // Fork, Reset, Restore and a lesson ruling as a plan (lessons.mjs refusals said as a CrewError), else null
 function memoryAct(st, d, act, o) {
@@ -331,8 +396,10 @@ function memoryAct(st, d, act, o) {
   const k = o.fork;
   if (!k?.id || !nameKey(k.name)) throw new CrewError("fork needs the apprentice's drawn name");
   const others = Object.values(st.dwarves).filter(x => x.state === 'active' && x.look).map(x => x.look.config), copies = forkCopies(d);
-  return { fork: k.id, evs: [['hire', { name: k.name, of: d.id }, k.id], ['look', { ...hireLook(k.id, others), prev: null, act: 'hire' }, k.id], ...copies.map(([ev, x]) => [ev, x, k.id])],
-    what: `fork ${d.name}: hire ${k.name}, an apprentice of ${d.name} with ${copies.length} lesson${copies.length === 1 ? '' : 's'} copied` };
+  // the config copied whole (the experiment's start: change the copy's effort and compare); prev null - the copy has nothing to restore
+  const cfg = Object.keys(d.config).length ? [['config', { ...d.config, prev: null }, k.id]] : [];
+  return { fork: k.id, evs: [['hire', { name: k.name, of: d.id }, k.id], ['look', { ...hireLook(k.id, others), prev: null, act: 'hire' }, k.id], ...cfg, ...copies.map(([ev, x]) => [ev, x, k.id])],
+    what: `fork ${d.name}: hire ${k.name}, an apprentice of ${d.name} with ${copies.length} lesson${copies.length === 1 ? '' : 's'} copied${cfg.length ? ' and its config' : ''}` };
 }
 // the reverse of one act's event (Undo): a pin unpins its lane, an unpin pins the lanes it dropped, retire and recall swap, a look goes back
 const REVERSE = { pin: x => [['unpin', { lane: x.lane }]], unpin: x => (x.lane ? [x.lane] : x.lanes || []).map(lane => ['pin', { lane }]),
@@ -346,6 +413,7 @@ export function undoPlan(st, events, dec) {
   const id = mine[0].id, d = st.dwarves[id], evs = [];
   for (const e of [...mine].reverse()) {
     if (e.ev === 'lesson' || e.ev.startsWith('memory-')) { evs.push(...memoryReverse(e)); continue; }
+    if (e.ev === 'config') { evs.push(['config', { ...(e.data.prev ?? {}), prev: d.config }]); continue; }
     if (e.ev !== 'look') { evs.push(...REVERSE[e.ev](e.data, dec)); continue; }
     if (!e.data.prev) throw new CrewError(`${dec} gave ${d.name} a first look: there is none before it`, 1);
     evs.push(['look', { roll: e.data.prev.roll, config: e.data.prev.config, prev: d.look, act: 'back' }]);
@@ -370,7 +438,7 @@ export const planDecision = (plan, act, why) => ({ lane: 'crew', question: `crew
  * One act (or the Undo of DEC req.undo) on fs.promises, for the dashboard: under the crew lock (the launch's own, withCrew's), the plan is
  * checked, rec(decision) writes the DEC (the caller's records writer), then the events land with its id. The store is read plainly under
  * the lock (the dashboard's state store may not have polled the last append yet) and marked written after (livestate wrote, as record()
- * does). -> { dec, what, id }. req: { act, id, by, lane, why, how, lesson, undo } (a Fork draws its apprentice's name here)
+ * does). -> { dec, what, id }. req: { act, id, by, lane, why, how, lesson, config, restore, undo } (a Fork draws its apprentice's name here)
  */
 export async function crewActAsync(state, req, { rec, now = () => new Date() }) {
   const dir = crewDir(state), file = crewFile(state);
@@ -379,7 +447,8 @@ export async function crewActAsync(state, req, { rec, now = () => new Date() }) 
     const raw = await fs.promises.readFile(file, 'utf8').catch(e => { if (e.code === 'ENOENT') return ''; throw e; });
     const events = parseEvents(file, raw), st = crewState(events);
     const fork = req.act === 'fork' && !req.undo ? { fork: freshName(state, events, st, seenNames(state)) } : {};
-    const plan = req.undo ? undoPlan(st, events, req.undo) : actPlan(st, req.id, req.act, { ...req, ...fork });
+    const cat = req.act === 'config' && !req.undo ? { cat: await loadCatalogueA(path.dirname(crewDir(state))) } : {};   // the live model list beside the crew dir
+    const plan = req.undo ? undoPlan(st, events, req.undo) : actPlan(st, req.id, req.act, { ...req, ...fork, ...cat });
     const envs = stagePlan(events, plan, req.by, now());   // refused before anything is written
     const dec = await rec({ kind: 'decision', ev: 'create', by: req.by, data: planDecision(plan, req.act, req.why) });
     try { await fs.promises.appendFile(file, envs.map(e => JSON.stringify({ ...e, data: { ...e.data, dec: dec.id } }) + '\n').join('')); } finally { wrote(file); }

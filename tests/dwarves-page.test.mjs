@@ -3,7 +3,7 @@
 // 4 summary numbers, three views - Career, Box score, Memory (S5: lessons with where / from / by / at, pending ones with Accept / Reject,
 // the history counts, Reset / Restore) - the acts Pin / Look / Fork / Retire / Recall and the lesson rulings, each a crew event + a DEC,
 // Undo the reverse + a DEC citing the first; S5b: Edit of a pending or loaded lesson's text / where / fault kind, and a lesson tied to a fault
-// kind says "since this lesson: <n> repeats in <m> runs"). Every dwarf name chip links to its dossier; the route is a W9 module whose GET reads every project and is in the census.
+// kind says "since this lesson: <n> repeats in <m> runs"; S4b: the owner's config on the card and its Config act - Save config / Restore config, each a DEC with Undo). Every dwarf name chip links to its dossier; the route is a W9 module whose GET reads every project and is in the census.
 // The pure renders on made-up answers; the route and the acts on the shared dash fixture (temp state); the 390 px row in a browser (CI).
 import test from 'node:test';
 import assert from 'node:assert/strict';
