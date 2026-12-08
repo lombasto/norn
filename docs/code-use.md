@@ -52,6 +52,12 @@ the slots it holds), `meta.json` (since, as of, each path's last call and first 
   `fns_total`, `fns_never` and `data_only` are `null`, never a guess.
 - **Keeping**: day files older than 30 days are removed at each fold; each path's `last` and `seen` stay. When `days/` is over 50 MB,
   the blocks of the oldest days are dropped first, and `norn code use` names those days.
+- **Shared with the other homes** (RM-a-93): on a synced project, each publish (`engine/lib/sync.mjs`) puts the closed day files of
+  the 7-day window on the home branch, verbatim: `closedDays(state, now)` lists them, the window's days before today that have a file
+  (`code/use/days/<YYYY-MM-DD>.json`). Today's file is never shared, since every fold rewrites it, so the other homes see a day once
+  it has closed: a day late at most. A day that leaves the window leaves the branch. Another home's fetch writes the copy at
+  `<state>/homes/<h>/code/use/days/<YYYY-MM-DD>.json`, and keeps a copy whose day left the branch. A publish where no closed day
+  changed makes no commit.
 - **The map**: a fold that folded at least one run redraws Code > Map (`codemapdata.mjs` `drawMap`) when the drawn page's counts
   (`map.json` `use.as_of`) are `USE_STORE.redraw_min` (15) minutes old or more, from the stored graph (`noIndex`); no graph keeps the
   drawn page. The fold's answer carries `map`: `null` (not due) or `{ drawn, sha | why }`.
