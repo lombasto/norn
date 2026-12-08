@@ -24,8 +24,11 @@ const RULE_KEY = /^(rule-|enforcement-)/;
 export const SLOP_FIX = { kind: 'call', ways: ['Fix it on the branch', 'Waive it (norn rec add waiver)'], title: 'Code checks hold a branch' };
 /** META-DOD 2: a refused call - the brief was too narrow (widen Scope) or the guard did its job (leave it) - the owner's call */
 export const SCOPE_FIX = { kind: 'call', ways: ['Widen the brief Scope and resume', 'Leave it refused'], title: 'Norn refused a call outside the run scope' };
-/** stage F (RM-43): the second voice's findings are in shadow - nothing to fix or send; each is rated (thumbs), which gives the rule its precision */
-export const VOICE_FIX = { kind: 'count', title: 'The second voice (shadow): is each finding right?' };
+/** stage F (RM-43): a second-voice finding is rated (thumbs), which gives the rule its precision - nothing to fix or send. no-shim S3b: the row
+ *  says what its rule does - a shadow rule (M1, M3-M6) records, a plain WARN (M2 since no-shim S1) warns in the PR; one batch, one title each */
+export const VOICE_FIX = {
+  shadow: { kind: 'count', title: 'The second voice (shadow): is each finding right?', source: 'SloppaChoppa second voice (shadow: recorded, never holds)' },
+  warn: { kind: 'count', title: 'The second voice warns: is each finding right?', source: 'SloppaChoppa second voice (warns in the PR, holds nothing)' } };
 /** the batch title of the advisory checks that are not instruction-file checks (those use CHECKS' title) */
 const BATCH_TITLE = { 'rule-several-homes': 'A rule with several homes', 'rule-drift-claim': 'Says it is enforced, nothing enforces it', 'rule-drift-policy': 'A policy line differs from Settings',
   'rule-path-unknown': 'A rule names a path git never had', 'rule-drift-path': 'A rule points at code that is gone', 'enforcement-unexplained': 'Hooks and gates no rule explains',
@@ -92,10 +95,12 @@ export function guardRows({ ins = null, tests = null, advice = null, holds = [],
     out.push({ id: 'S-' + b.fp, type: 'code', severity: 'high', surface: `branch ${h.branch}`, places: codePlaces(b), why: `${b.rule}: ${b.msg}`,
       source: 'SloppaChoppa (norn slop check)', action: 'fix it on the branch, or waive it (norn rec add waiver)', run: h.run ?? null, rule: b.rule, msg: b.msg, branch: h.branch, ...fixOf('slop-block', SLOP_FIX, SLOP_FIX.title),
       go: { tab: 'slop', jump: 'slop-S-' + b.fp } });   // its own Slop row (an ended run is on no live Runs view)
-  for (const v of voice) for (const f of v.findings || [])
+  for (const v of voice) for (const f of v.findings || []) {
+    const vk = f.shadow ? 'shadow' : 'warn', vf = VOICE_FIX[vk];
     out.push({ id: 'V-' + f.fp, type: 'code', severity: 'low', surface: `branch ${v.branch} · second voice`, places: codePlaces(f), why: `${f.rule}: ${f.msg}`, quote: f.snippet,
-      source: 'SloppaChoppa second voice (shadow: recorded, never holds)', action: 'rate it: right or wrong', run: v.run ?? null, rate: { fp: f.fp, rule: f.rule },
-      ...fixOf('slop-voice', VOICE_FIX, VOICE_FIX.title), go: { tab: 'slop', jump: 'slop-V-' + f.fp } });
+      source: vf.source, action: 'rate it: right or wrong', run: v.run ?? null, rate: { fp: f.fp, rule: f.rule },
+      ...fixOf(`slop-voice-${vk}`, vf, vf.title), go: { tab: 'slop', jump: 'slop-V-' + f.fp } });
+  }
   // META-DOD 2: a call Norn's scope hook refused (scope.mjs refusals: the run, its tool, the target, its rule, the plain reason); H4a: a
   // watch rule's row (watch: true) is what it would have stopped - the call passed
   for (const r of refusals)
