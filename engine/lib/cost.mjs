@@ -333,7 +333,7 @@ export function refreshAccountUsage(o) {
 
 const readMemo = new Map();   // cacheFile -> { mtimeMs, size, c }: the dash re-parses the cache only when it changed
 function cacheOf(cacheFile) {
-  let st; try { st = fs.statSync(cacheFile); } catch { return null; }
+  let st; try { st = fs.statSync(cacheFile); } catch { return null; }   // no cache yet (no refresh has run): the caller shows account n/a
   let h = readMemo.get(cacheFile);
   if (!h || h.mtimeMs !== st.mtimeMs || h.size !== st.size) { const c = loadCache(cacheFile); if (!c) return null; readMemo.set(cacheFile, h = { mtimeMs: st.mtimeMs, size: st.size, c }); }
   return h.c;
