@@ -3,17 +3,19 @@
 // sending the answer drops its draft. The answer box is a textarea (a type=search box clears on Esc).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { record } from '../engine/lib/records.mjs';
+import { recordAsync } from '../engine/lib/records.mjs';
 import { fixture } from './helpers/dash-fixture.mjs';
 import { openPage, skipWhy } from './helpers/cdp.mjs';
 
 // type into the element as the owner would (an input event), then put the caret at [s, e]
 const typeInto = (sel, text, s, e) => `(() => { const t = document.querySelector(${JSON.stringify(sel)}); t.focus(); t.value = ${JSON.stringify(text)};
   t.dispatchEvent(new Event('input', { bubbles: true })); t.setSelectionRange(${s}, ${e}); return true; })()`;
-// a live record makes the stream re-render #main: wait until the element is a new node
+// a live record makes the stream re-render #main: wait until the element is a new node. CI-48026662442: the fixture's server runs in this
+// process, so the write waits for its lock on a timer (recordAsync) - a sync record() blocked the server's loop while it waited, as a CLI
+// writer (its own process) never does
 async function liveRepaint(f, pg, sel) {
   await pg.ev(`window.__old = document.querySelector(${JSON.stringify(sel)}); true`);
-  record(f.pa.state, { kind: 'directive', ev: 'create', by: 'owner', data: { text: 'a live change ' + Date.now(), via: 'cli' } });
+  await recordAsync(f.pa.state, { kind: 'directive', ev: 'create', by: 'owner', data: { text: 'a live change ' + Date.now(), via: 'cli' } });
   assert.ok(await pg.until(`(n => !!n && n !== window.__old)(document.querySelector(${JSON.stringify(sel)}))`, 30000), 'the page re-rendered live');
 }
 const state = sel => `(t => t && JSON.stringify({ tag: t.tagName, value: t.value, focus: document.activeElement === t, sel: [t.selectionStart, t.selectionEnd] }))(document.querySelector(${JSON.stringify(sel)}))`;
