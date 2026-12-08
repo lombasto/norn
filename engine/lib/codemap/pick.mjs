@@ -31,18 +31,21 @@ export const PK_PAGE = 'the page counts its pages\' renders and its actions, not
 /** D, a use's 8th entry [called_in, loaded_in, source index] (the other source that ran a browser file) -> its counts in words */
 const pkAlso = (D, [c, l, k]) => { const S = D.sources[k]; return `${S.name}: ${c > 0 ? `ran in ${pkN(c)} of ${pkN(S.runs)} runs, ${pkPct(c, S.runs)}` : l ? `loaded in ${pkN(l)} of ${pkN(S.runs)} runs, no function called` : 'loaded, no function called'}`; };
 
+/** D, a file id of step -1 -> why it is not measured
+ *  RM-a-95 S5: Norn's Rust parts are counted by their cov variants (source rust); a Rust file it lacks is in no export yet (its part was
+ *  not drawn, or the file has no function), and with no source rust at all the counter is a build away */
+function pkWhyNot(D, i) {
+  const js = /\.[cm]?[jt]sx?$/.test(D.files[i]), rs = /\.rs$/.test(D.files[i]), has = n => D.sources.some(x => x.name === n);
+  return !D.window.as_of ? 'no counts yet' : js && has('node') ? 'browser code: not counted there'
+    : rs && has('rust') ? 'in no rust export yet: its part ran no counted process, or it has no function'
+      : rs ? 'counted only by its part\'s coverage build: norn code use rust build <part>' : 'no counter for this language yet';
+}
+
 /** D, a file id, now (ms) -> the panel's use in words and numbers: { line, notes: [text] } (never a bare zero) */
 export function pickUse(D, i, now) {
   const s = D.step[i], u = D.use[i], days = D.window.days, notes = [];
   if (s === -2) return { line: 'a test: left out on purpose', notes };
-  if (s === -1) {
-    // RM-a-95 S5: Norn's Rust parts are counted by their cov variants (source rust); a Rust file it lacks is in no export yet (its part
-    // was not drawn, or the file has no function), and with no source rust at all the counter is a build away
-    const js = /\.[cm]?[jt]sx?$/.test(D.files[i]), rs = /\.rs$/.test(D.files[i]), has = n => D.sources.some(x => x.name === n);
-    return { line: 'not measured', notes: [!D.window.as_of ? 'no counts yet' : js && has('node') ? 'browser code: not counted there'
-      : rs && has('rust') ? 'in no rust export yet: its part ran no counted process, or it has no function'
-        : rs ? 'counted only by its part\'s coverage build: norn code use rust build <part>' : 'no counter for this language yet'] };
-  }
+  if (s === -1) return { line: 'not measured', notes: [pkWhyNot(D, i)] };
   const runs = u ? D.sources[u[5]]?.runs ?? 0 : D.sources.find(x => x.name === 'node')?.runs ?? 0, flags = u ? u[6] : 0, web = flags & 4 ? 'in the browser: ' : '';
   if (web && u[7]) notes.push(pkAlso(D, u[7]));   // stepped by the page's counts: the server's are the second line
   if (Object.keys(D.window.homes).length) notes.push(`counted on ${D.window.where}`);   // another home's days joined: the runs are both computers'
