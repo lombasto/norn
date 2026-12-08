@@ -95,16 +95,17 @@ export function createWindow({ doc = globalThis.document, win = globalThis.windo
   }
   // the panel's part of place(): shown (the sheet's Inbox tab, or the desktop's Inbox button), panel left and conversation right (docked:
   // the panel is beside the dock, CSS), the buttons' pressed state -> the floating box's left and width, widened to the left by the panel
-  // so the conversation stays where it was
+  // so the conversation stays where it was. Just shown, it reads its view (a hidden panel reads nothing)
   function panelPlace(L, off, b) {
-    const f = L.mode === 'floating', sh = L.mode === 'sheet'; pOn = !off && L.mode !== 'minimized' && (sh ? pane === 'inbox' : s.panel);
+    const f = L.mode === 'floating', sh = L.mode === 'sheet', was = pOn; pOn = !off && L.mode !== 'minimized' && (sh ? pane === 'inbox' : s.panel);
+    if (pOn && !was) fill();
     el.classList.toggle('cw-paneled', pOn && (f || L.mode === 'maximized')); inbox.hidden = !pOn; ibtn.hidden = sh; ibtn.setAttribute('aria-pressed', String(!sh && s.panel));
     for (const [v, x] of viewBtns) x.setAttribute('aria-pressed', String(v === view));
     const w = f && pOn ? Math.min(b.w + PANEL_W, win.innerWidth) : b.w; return { w, x: f && pOn ? clamp(b.x + b.w - w, 0, win.innerWidth - w) : b.x };
   }
   function place() {
     const L = shown(), f = L.mode === 'floating', min = L.mode === 'minimized', sh = L.mode === 'sheet', k = sh && kb.bottom > 0, b = L.box, root = doc.documentElement, off = aside || !proj;   // no project (none yet, or all projects): no chat to show
-    const was = pOn, P = panelPlace(L, off, b);
+    const P = panelPlace(L, off, b);
     el.hidden = off; el.dataset.mode = L.mode;
     bar.hidden = !min; head.hidden = min; tabs.hidden = !sh; body.hidden = form.hidden = min || (sh && pane === 'inbox');
     Object.assign(el.style, { left: f ? P.x + 'px' : '', top: f ? b.y + 'px' : k ? kb.top + 'px' : '', width: f ? P.w + 'px' : '', height: f ? b.h + 'px' : '', bottom: k ? kb.bottom + 'px' : '' });
@@ -117,7 +118,6 @@ export function createWindow({ doc = globalThis.document, win = globalThis.windo
     for (const [p, x] of tabBtns) x.setAttribute('aria-selected', String(p === pane));
     if (st.busy && !off && ticker === null) ticker = every(paint, 1000); else if ((!st.busy || off) && ticker !== null) { clear(ticker); ticker = null; }
     paint();
-    if (pOn && !was) fill();   // it has just been shown: read the view (a hidden panel reads nothing)
   }
   // the panel's view, read and drawn. A view the Inbox page shows is not drawn twice; a later read wins over an earlier one still on its way
   async function fill() {
