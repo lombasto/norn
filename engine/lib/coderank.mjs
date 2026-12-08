@@ -16,6 +16,7 @@ import { readSignals } from './codesignals.mjs';
 import { graphAt, FAN_KINDS } from './codegraph.mjs';
 import { testsOf } from './codemapdata.mjs';
 import { browserOf } from './codemapgraph.mjs';
+import { PK_PAGE } from './codemap/pick.mjs';
 
 /** every rule's threshold (docs/code-rank.md gives each one's reason); entries: the processes that count their use (codeuse callers) */
 export const RANK = Object.freeze({ big_lines: 150, split_lines: 400, split_min_fns: 10, split_never_share: 0.6, split_hot_share: 0.8, split_max_hot: 5, hot_step: 3, hot_time_share: 0.01,
@@ -50,6 +51,10 @@ function fewest(fns, total) {
   return null;
 }
 
+/** a file's use: a FileUse x of `runs` runs (null: listed by none, measured and zero; its source `src`) -> Rank's use */
+const useOf = (x, runs, browser = true, src = 'browser') => (x ? { listed: true, source: x.source, runs, called_in: x.called_in, loaded_in: x.loaded_in, calls: x.calls, step: x.step, last: x.last, fns_total: x.fns_total, fns_never: x.fns_never, data_only: x.data_only, browser }
+  : { listed: false, source: src, runs, called_in: 0, loaded_in: 0, calls: 0, step: 0, last: null, fns_total: null, fns_never: null, data_only: null, browser });
+
 /**
  * o: { index (index.json), signals (readSignals | null), use (useAt's answer | null), time (timeAt's answer | null), graph (graphAt's,
  * noIndex), tests (Set of project paths), browser (Set of project paths), now (ms) } -> Rank (docs/code-rank.md). Pure.
@@ -79,14 +84,16 @@ export function rank({ index, signals, use, time, graph, tests, browser, now }) 
     const x = u?.files.get(p) ?? null;
     if (!u) nu = 'no use store';
     else if (tests.has(f)) nu = 'a test';
+    // RM-a-95 S3: with the page's own counts in the window a browser file is the browser's (its entry, or measured and never called)
+    else if (browser.has(f) && u.sources.browser && SERVER.has(r.lang)) use = useOf(x?.source === 'browser' ? x : x?.each?.browser ?? null, u.sources.browser.runs);
     else if (browser.has(f) && !(x?.step > 0)) nu = 'browser code';
-    else if (x) use = { listed: true, source: x.source, runs: x.runs, called_in: x.called_in, loaded_in: x.loaded_in, calls: x.calls, step: x.step, last: x.last, fns_total: x.fns_total, fns_never: x.fns_never, data_only: x.data_only, browser: browser.has(f) };
+    else if (x) use = useOf(x, x.runs, browser.has(f));
     else if (FED[r.lang]) nu = `${FED[r.lang]}: no hit-count file fed`;
     else if (!SERVER.has(r.lang)) nu = `${r.lang}: not counted`;
     else if (!u.sources.node) nu = 'the use store has no node source';
     else if (gWhy) nu = gWhy;
     else if (!reached.has(p)) nu = 'no counted process imports it';
-    else use = { listed: false, source: 'node', runs: u.sources.node.runs, called_in: 0, loaded_in: 0, calls: 0, step: 0, last: null, fns_total: null, fns_never: null, data_only: null, browser: false };
+    else use = useOf(null, u.sources.node.runs, false, 'node');
     if (nu) { why.push(nu); whyN[nu] = (whyN[nu] || 0) + 1; } else measured++;
     // time: the file's self time and its largest share of one kind's busy time
     const T = t?.files.get(p) ?? null;
@@ -114,7 +121,7 @@ export function rank({ index, signals, use, time, graph, tests, browser, now }) 
       if (few && few.length <= RANK.split_max_hot) { readings.push('split'); hot_fns = few.map(h => [h.name, h.line, byTime ? callsOf.get(h.name + '\0' + h.line) ?? null : h.n, byTime ? h.n : null]); }
     }
     // delete: big and never used, once the store is old and deep enough to say so
-    if (use?.browser && use.called_in === 0) why.push('browser code: its runs in the browser are not counted');
+    if (use?.browser && use.called_in === 0) why.push(use.source === 'browser' ? `browser code: ${PK_PAGE}` : 'browser code: its runs in the browser are not counted');
     if (loose && r.lines >= RANK.big_lines && use.called_in === 0 && use.last === null) {
       if (use.data_only !== false && use.loaded_in === null) why.push('no code graph at the fold: its loads are not known');
       else if (use.data_only === false || use.loaded_in === 0) {
