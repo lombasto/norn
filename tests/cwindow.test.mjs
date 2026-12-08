@@ -21,7 +21,7 @@ class El {
   appendChild(c) { c.parentNode?.children.splice(c.parentNode.children.indexOf(c), 1); this.children.push(c); c.parentNode = this; return c; }
   remove() { if (this.parentNode) { this.parentNode.children.splice(this.parentNode.children.indexOf(this), 1); this.parentNode = null; } }
   contains(n) { for (; n; n = n.parentNode) if (n === this) return true; return false; }
-  closest(sel) { for (let n = this; n; n = n.parentNode) if (sel === 'button' ? n.tagName === 'BUTTON' : false) return n; return null; }
+  closest(sel) { for (let n = this; n; n = n.parentNode) if (sel.split(',').some(t => n.tagName === t.trim().toUpperCase())) return n; return null; }
   get offsetWidth() { return parseFloat(this.style.width) || 0; } get offsetHeight() { return parseFloat(this.style.height) || 0; }
   find(fn) { for (const c of this.children) { if (fn(c)) return c; const x = c.find(fn); if (x) return x; } return null; }
 }
@@ -90,7 +90,7 @@ test('W1 a reload restores mode and place', () => {
   btn(b.cw, 'docked').fire('click'); btn(b.cw, 'minimized').fire('click');
   const c = mk({ store }); c.cw.page('lanes');
   assert.equal(c.cw.el.dataset.mode, 'minimized'); c.cw.bar.fire('click'); assert.equal(c.cw.el.dataset.mode, 'docked', 'and the mode it opens to');
-  assert.deepEqual(JSON.parse(store.m.get(KEY)), { mode: 'docked', open: 'docked', x: 120, y: 80, w: 500, h: 600, panel: false, filter: 'all' }, 'and whether the inbox panel is open (I1), and its filter (X2a)');
+  assert.deepEqual(JSON.parse(store.m.get(KEY)), { pick: null, mode: 'docked', open: 'docked', x: 120, y: 80, w: 500, h: 600, panel: false, filter: 'all' }, 'and whether the inbox panel is open (I1), its filter (X2a) and its project pick (M1b)');
   // the place is kept on the screen: a smaller window brings it back in
   const d = mk({ store, w: 1200, h: 500 }); btn(d.cw, 'floating').fire('click'); d.cw.page('lanes');
   assert.equal(d.cw.el.style.height, '484px'); assert.equal(d.cw.el.style.top, '16px');
@@ -501,7 +501,7 @@ test('M1b picking another project in the window\'s head shows that project\'s co
   pickIn(h.cw, 'norn'); assert.equal(h.cw.shows, 'norn', 'back to the header\'s own'); assert.deepEqual(opens, ['norn', 'sappers', 'norn']);
   // the index: the pick re-points the conversation, the sends and the picker go to the window's project, the page and the header stay
   const html = fs.readFileSync(path.join(DASH, 'index.html'), 'utf8'), on = html.slice(html.indexOf('open: p =>'), html.indexOf('\n', html.indexOf('open: p =>')));
-  assert.match(on, /chatView\.open\(p\)/, 'the window\'s chat mount re-pointed'); assert.doesNotMatch(on, /S\.project =|render\(|goTo\(|history\./, 'the page stays where it is');
+  assert.match(on, /chatView\.open\(p\)[^\n]*cwStream\(p\)/, 'the window\'s chat mount re-pointed, its live lines with it'); assert.doesNotMatch(on, /S\.project =|render\(|goTo\(|history\./, 'the page stays where it is');
   assert.match(html, /post\('\/api\/chat\/send', \{ project: cwin\.shows, text \}\)/, 'his words go to the project the window shows');
   assert.match(html, /const pickNow = \(\) => post\('\/api\/chat\/pick', \{ project: cwin\.shows,/, 'the picker sets the window\'s project\'s model');
   assert.match(html, /post\('\/api\/chat\/default', \{ project: cwin\.shows \}\)/);
