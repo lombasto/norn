@@ -7,7 +7,9 @@ import fs from 'node:fs';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import path from 'node:path';
-import { RUST_PARTS, storeOf, srcOf, sourceHash, binOf, buildOf, partsOf, partProblem, ensurePart, ensurePartAsync, ensureParts, targetOf, lockOf, graphReads, llvmTools, BUILD_MS, CODE_STORE_SCHEMA } from '../engine/lib/rustbin.mjs';
+import { RUST_PARTS, storeOf, srcOf, sourceHash, binOf, buildOf, partsOf, partProblem, ensurePart, ensurePartAsync, ensureParts, targetOf, lockOf, graphReads, llvmTools, hookEntry, BUILD_MS, CODE_STORE_SCHEMA } from '../engine/lib/rustbin.mjs';
+import claude from '../engine/lib/harness/claude.mjs';
+import { useLayout } from './helpers/codeuse-fixture.mjs';
 import { fwd } from '../engine/lib/config.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
@@ -346,6 +348,43 @@ const cargoOn = () => assert.equal(spawnSync('cargo', ['--version'], { windowsHi
 // names that sort one way by UTF-16 unit (JavaScript's sort) and the other by UTF-8 byte (U+FF5E vs U+1F600), '-' before '/', a
 // target/ below the root (left out at any depth), an empty file and bytes that are no text
 const VECTOR = { 'data/～.txt': 'bmp', 'data/\u{1f600}.txt': 'astral', 'src-x.txt': 'dash', 'data/target/skip.txt': 'never hashed', 'data/empty': '', 'data/bytes.bin': Buffer.from([0, 255, 0, 10, 13]) };
+// RM-a-95 S5: the run's two hook entries under the counting rule (codeuse.mjs rustUse; a layout whose project root holds this engine, its
+// temp folder elsewhere; this process's env carries the test marks, so each row gives its own). A store under mkTmp with an empty cov file
+const hookWorld = ({ cov = true } = {}) => {
+  const L = useLayout(), st = mkTmp('meta-rust-hook-'), c = binOf('hook', { store: st, cov: true });
+  fs.mkdirSync(path.dirname(c), { recursive: true }); if (cov) fs.writeFileSync(c, '');
+  return { L, st, cov: c, rule: { tmp: L.tmp }, env: { META_ROOT: L.root } };
+};
+test('a counted run\'s hook entries name the cov norn-hook and its profile folder, one run in N; the claude settings carry it as the session env', () => {
+  const w = hookWorld(), counted = { store: w.st, env: w.env, rule: w.rule, rand: () => 0 }, sha = sourceHash(srcOf('hook'));
+  for (const sub of ['mail', 'scope']) {
+    const h = hookEntry(sub, w.L.state, counted);
+    assert.equal(h.command, fwd(w.cov), sub);
+    assert.deepEqual(h.env, { LLVM_PROFILE_FILE: `${w.L.state}/code/use/rust/hook/${sha}-%p-%m.profraw` }, sub);
+    assert.equal(hookEntry(sub, w.L.state, { ...counted, rand: () => 0.999 }).command, fwd(binOf('hook', { store: w.st })), `${sub}: not drawn, the release binary`);
+  }
+  // Claude Code passes a hook the session's env, not an entry's own: the entry's env goes up to the settings, the entry loses it
+  const run = claude.command({ exe: 'claude', promptText: 'x', mail_hook: hookEntry('mail', w.L.state, counted) }).args, set = JSON.parse(run[run.indexOf('--settings') + 1]);
+  assert.deepEqual(set.env, { LLVM_PROFILE_FILE: `${w.L.state}/code/use/rust/hook/${sha}-%p-%m.profraw` });
+  assert.equal(set.hooks.PostToolUse[0].hooks[0].env, undefined);
+  assert.equal(set.hooks.PostToolUse[0].hooks[0].command, fwd(w.cov));
+});
+test('an uncounted run, a fixture state or a lane worktree\'s engine gets the release binary; a cov variant not built: the release binary and one reason, no build', () => {
+  const w = hookWorld(), release = fwd(binOf('hook', { store: w.st })), o = { store: w.st, env: w.env, rule: w.rule, rand: () => 0 };
+  for (const x of [{ env: { ...w.env, NODE_TEST_CONTEXT: 'child-v8' } }, { rule: { ...w.rule, engine: w.L.base + '/worktree/engine' } }]) {
+    const h = hookEntry('mail', w.L.state, { ...o, ...x });
+    assert.deepEqual([h.command, h.env], [release, undefined]);
+  }
+  assert.equal(hookEntry('scope', w.L.tmp + '/state/x', o).command, release, 'a fixture: the run state under the temp folder');
+  const run = claude.command({ exe: 'claude', promptText: 'x', mail_hook: hookEntry('mail', w.L.state, { ...o, rand: () => 0.999 }) }).args;
+  assert.equal(JSON.parse(run[run.indexOf('--settings') + 1]).env, undefined, 'no counted entry: no settings env');
+  const u = hookWorld({ cov: false }), calls = [];
+  const h = hookEntry('mail', u.L.state, { store: u.st, env: u.env, rule: u.rule, rand: () => { calls.push(1); return 0; } });
+  assert.deepEqual([h.command, h.env, calls.length], [fwd(binOf('hook', { store: u.st })), undefined, 1]);
+  assert.match(fs.readFileSync(path.join(u.L.state, 'code', 'use', 'rust', 'hook', 'unbuilt'), 'utf8'), /^the hook part's cov variant is not built for its source .*: norn code use rust build hook\n$/);
+  assert.equal(fs.existsSync(path.join(u.st, 'target')), false, 'no build started');
+});
+
 test('build.rs: one file in every crate, the source-hash rule of rustbin.mjs sourceHash', () => {
   assert.equal(fs.readFileSync(path.join(srcOf('code'), 'build.rs'), 'utf8'), fs.readFileSync(path.join(srcOf('hook'), 'build.rs'), 'utf8'), 'engine/code-rs/build.rs = engine/hook-rs/build.rs');
   assert.equal(fs.readFileSync(path.join(srcOf('jobguard'), 'build.rs'), 'utf8'), fs.readFileSync(path.join(srcOf('hook'), 'build.rs'), 'utf8'), 'engine/jobguard-rs/build.rs = engine/hook-rs/build.rs');
