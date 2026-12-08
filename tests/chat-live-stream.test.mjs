@@ -5,6 +5,7 @@
 // reads: engine/dash/routes/controller.mjs, engine/dash/routes/stream.mjs, engine/dash/stream.mjs, engine/bin/fake-chat.mjs, engine/dash/home.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import { spawn } from 'node:child_process';
 import { readThread } from '../engine/lib/chat.mjs';
 import { FAKE_CHAT } from '../engine/lib/harness/fake.mjs';
@@ -131,4 +132,47 @@ test('L2: an interrupt ends the turn, the thread says stopped by the owner, the 
     const ev = homeEvents({ thread: after, runs: [], items: [], ledger: [], needs: [] }).find(e => e.kind === 'interrupt');
     assert.match(threadRow(ev, { project: 'kestrel' }), /stopped by you/);
   } finally { await a.close(); await f.done(); }
+});
+
+test('L4: a page holding the project\'s stream keeps its chat warm - started with no message, the idle stop only after the page leaves; a stream of all projects warms none', async () => {
+  const f = await fixture({ dash: { chatSpawnFn: toFake, chatIdleMs: 300 } }), all = page(f.url + '/api/stream?project=all');
+  const starts = () => readThread(f.pa.state).items.filter(l => l.kind === 'start').length;
+  try {
+    await all.until(e => e.ev === 'hello');
+    assert.equal((await f.post('/api/chat/send', { project: 'kestrel', text: 'hi' })).status, 200);   // only the all-projects stream is open
+    assert.equal((await all.until(isLine('stop'))).d.line.why, 'idle', 'no window of the project: the idle stop, as before');
+    const n = readThread(f.pa.state).count, a = page(f.url + '/api/stream?project=kestrel');
+    let gone = 0;
+    try {
+      const st = (await a.until(isLine('start'))).d.line;
+      assert.deepEqual([st.warm, st.resume], [true, true]);
+      await new Promise(r => setTimeout(r, 900));
+      assert.deepEqual(readThread(f.pa.state).items.slice(n).map(l => l.kind), ['start'], 'attached: no turn, no usage, no idle stop (3x the idle time)');
+    } finally { await a.close(); gone = Date.now(); }
+    const stop = (await all.until(e => isLine('stop')(e) && e.d.i >= n)).d.line;
+    assert.equal(stop.why, 'idle');
+    assert.ok(Date.now() - gone >= 250, 'the idle time after the page left');
+    await new Promise(r => setTimeout(r, 300));
+    assert.equal(starts(), 2, 'the all-projects stream warms nothing again');
+  } finally { await all.close(); await f.done(); }
+});
+
+test('L4: a Settings save while a window holds the warm process restarts it once with the new model (the budget read fresh, no loop)', async () => {
+  const f = await fixture({ dash: { chatSpawnFn: toFake, chatIdleMs: 300 } }), all = page(f.url + '/api/stream?project=all');
+  const starts = () => readThread(f.pa.state).items.filter(l => l.kind === 'start');
+  let a = null;
+  try {
+    await all.until(e => e.ev === 'hello');
+    await f.post('/api/chat/send', { project: 'kestrel', text: 'hi' });
+    await all.until(isLine('stop'));   // idle-stopped: the window's attach makes the warm start (in its primed snapshot)
+    a = page(f.url + '/api/stream?project=kestrel');
+    const first = (await all.until(e => isLine('start')(e) && e.d.line.warm)).d.line;
+    assert.equal(first.model, 'claude-opus-5-5');
+    fs.writeFileSync(f.budgetFile, JSON.stringify({ ...JSON.parse(fs.readFileSync(f.budgetFile, 'utf8')), chat_model: 'claude-sonnet-5-5' }));
+    const again = (await all.until(e => isLine('start')(e) && e.d.line.model === 'claude-sonnet-5-5')).d.line;
+    assert.deepEqual([again.warm, again.resume], [true, true], 'warm again, the session resumed');
+    assert.equal(readThread(f.pa.state).items.filter(l => l.kind === 'stop').at(-1).why, 'settings');
+    await new Promise(r => setTimeout(r, 3000));   // past the next Settings checks
+    assert.deepEqual(starts().map(s => s.model), ['claude-opus-5-5', 'claude-opus-5-5', 'claude-sonnet-5-5'], 'one restart, not a loop');
+  } finally { await a?.close(); await all.close(); await f.done(); }
 });

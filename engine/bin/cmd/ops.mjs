@@ -23,7 +23,7 @@ import { applySettings, floorChanges, merged, split, writeBudget, capsMissing } 
 import { adapterFor, schedState, liveName, schedApply, schedJobs } from '../../lib/sched/index.mjs';
 import { writeDash, clearDash, dashRestart, DashError } from '../../lib/dashlive.mjs';
 import { remoteSetup, remoteOff } from '../../lib/remote.mjs';
-import { liveFile, readLive } from '../../lib/liveusage.mjs';
+import { liveFile, liveNow } from '../../lib/liveusage.mjs';
 import { deliverableConfig, loadDeliverables } from '../../lib/deliverables.mjs';
 import { fixFacts } from '../../lib/prcache.mjs';
 import { ledgerConfig } from '../../lib/ledger.mjs';
@@ -411,7 +411,7 @@ export function billingCmd(argv, env, out, err) {
 
 // ---------- META-USAGE-WEEK: norn calib [--pct N] [--model <family>] [--at <ISO UTC>] [--budget F] (a usage reading -> the budget) ----------
 // usage-priced S1: the weekly reading re-derives usd_per_pct (list-price $ per 1 %: the priced spend STATUS sums, accountSpend, over
-// [week start, the reading) / its %). With no --pct the reading is Claude Code's own (liveusage.readLive, under 30 min old: DEC-a-882).
+// [week start, the reading) / its %). With no --pct the reading is Claude Code's own (liveusage.liveNow, the readers' one choice: under 30 min old, DEC-a-882).
 // model-limits S2c: --model records a model's reading (model_calib.<family>.*); the changes and their words are engine/lib/calib.mjs.
 export const CALIB_USAGE = 'usage: norn calib [--pct N (0-100)] [--model <family>] [--at <YYYY-MM-DDTHH:MMZ>, default now] [--budget F] [--machine F]    (records a weekly reading: calib_time_utc + calib_pct - the owner\'s claude.ai reading, or with no --pct Claude Code\'s live one (local/live-usage.json, under 30 min old); N >= 10 re-derives usd_per_pct, list-price $ per 1 %, from the week start; --model records that model\'s reading instead (model_calib.<family>.pct + .time_utc; a family haiku | sonnet | opus | fable, or a model name of one; needs --pct): its rate comes from the family\'s own cache reads at N >= 10; appends usage/CALIB.txt when it exists)';
 
@@ -419,7 +419,7 @@ export function calibCmd(argv, env, out, err) {
   try {
     const f = h1Flags(argv, ['pct', 'model', 'at', 'budget', 'machine']), now = Date.now();
     if (f.model !== undefined && f.pct === undefined) throw new Usage('--model goes with --pct: the live reading is the weekly one', null);
-    const live = f.pct === undefined ? readLive(liveFile(metaRoot(env)), 30, now) : null;
+    const live = f.pct === undefined ? liveNow({ env }, now) : null;
     if (f.pct === undefined && !live) throw new Usage('--pct is required: no live reading under 30 min old (local/live-usage.json)', null);
     if (live && f.at !== undefined) throw new Usage('--at goes with --pct: the live reading carries its own time', null);
     if (!live && (!/^\d+(\.\d+)?$/.test(f.pct) || Number(f.pct) > 100)) throw new Usage(`--pct must be a number 0-100 (got ${f.pct})`, null);
