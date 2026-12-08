@@ -6,7 +6,8 @@
 //   role) until 8 remain. Index = 100 (O + a) / (E + a), inverted for bad counts so above 100 is better; a = 5 runs at the crew's rate.
 //   Range from O +- 1.96 sqrt(O) (Poisson); "better" / "worse" only when it leaves out 100. Gates: 10 recorded runs (per-line stats:
 //   2,000 changed lines; reds: 10 landings). Tokens and $ compare with the stratum median, winsorized at the crew's p95.
-//   The role is the start's resolved agent role (ctxRole: implementer / planner / runner, from its agent; data.role names only a helper).
+//   The role is the start's agent_role (S2b: the resolved agent role, implementer / planner / runner; data.role names only a helper); a start
+//   from before S2b has none: its role is derived the same way (ctxRole) and the run counts as "not recorded" for agent_role.
 //   Reds and redo links are S2-era facts: a run whose start has no brief_stats predates them and reads "not recorded" for both.
 import { takesDwarf } from './runs.mjs';
 import { ctxRole } from './ctxlimit.mjs';
@@ -29,7 +30,7 @@ const key = (project, id) => `${project ?? ''}|${id}`;
 /**
  * The rows. src: { runs (folded run items, each with .project), refusals ([{ run, project, watch? }]), questions (folded question
  * items with .project), merged ([{ project, run }]: the runs whose deliverable merged) }; since: ms (runs started before it are left out)
- * -> [{ id, project, lane, stage, dwarf (its name), dwarf_id, at (the start), role, config, model, effort, class, brief_stats, attempt, outcome, landed, tokens, usd, diff,
+ * -> [{ id, project, lane, stage, dwarf (its name), dwarf_id, at (the start), role, agent_role, config, model, effort, class, brief_stats, attempt, outcome, landed, tokens, usd, diff,
  *    slop, refusals, reds, redo_of, redo_by, questions, minutes, ctx_peak }] (null = not recorded)
  */
 export function runRows({ runs, refusals = [], questions = [], merged = [] }, { since = 0 } = {}) {
@@ -44,7 +45,7 @@ export function runRows({ runs, refusals = [], questions = [], merged = [] }, { 
   for (const r of runs) if (r.data?.redo_of) { const k = key(r.project, r.data.redo_of); redoBy.set(k, [...(redoBy.get(k) || []), r.id]); }
   return runs.filter(r => r.kind === 'run' && ENDED.includes(r.state) && takesDwarf(r.data) && !(Date.parse(r.created) < since)).map(r => {
     const d = r.data, e = r.end || {}, k = key(r.project, r.id), s2 = !!d.brief_stats;
-    return { id: r.id, project: r.project ?? null, lane: d.lane ?? null, stage: d.stage ?? null, dwarf: d.dwarf_name ?? d.dwarf ?? null, dwarf_id: d.dwarf ?? null, at: r.created ?? null, role: ctxRole(d),
+    return { id: r.id, project: r.project ?? null, lane: d.lane ?? null, stage: d.stage ?? null, dwarf: d.dwarf_name ?? d.dwarf ?? null, dwarf_id: d.dwarf ?? null, at: r.created ?? null, role: d.agent_role ?? ctxRole(d), agent_role: d.agent_role ?? null,
       config: configOf(d), model: d.model ?? null, effort: d.effort ?? null, class: d.class ?? null, brief_stats: d.brief_stats ?? null,
       attempt: d.resume_of || d.resumes ? 'resume' : 'first', outcome: r.state === 'exited' ? e.outcome ?? null : r.state, landed: !!r.landed || landed.has(k),
       tokens: tokensOf(e), usd: usdOf(e), diff: e.diff ?? null, slop: e.slop ?? null,
@@ -54,7 +55,7 @@ export function runRows({ runs, refusals = [], questions = [], merged = [] }, { 
 }
 
 /** the fields a row may lack -> { field: runs that lack it } */
-export const MISSING = ['dwarf', 'brief_stats', 'diff', 'slop', 'refusals', 'reds', 'questions', 'tokens', 'usd', 'minutes', 'ctx_peak'];
+export const MISSING = ['dwarf', 'agent_role', 'brief_stats', 'diff', 'slop', 'refusals', 'reds', 'questions', 'tokens', 'usd', 'minutes', 'ctx_peak'];
 export const missingOf = rows => Object.fromEntries(MISSING.map(f => [f, rows.filter(r => r[f] === null).length]));
 
 // the stratum keys, most general first: a fallback drops them from the end
