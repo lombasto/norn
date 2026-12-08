@@ -9,7 +9,8 @@
 export const TYPES = { js: 'text/javascript; charset=utf-8', mjs: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8', woff2: 'font/woff2', png: 'image/png' };
 export const typeOf = f => TYPES[f.split('.').pop()];
 export const SERVED = {
-  root: ['ui.mjs', 'docs.mjs', 'prose.mjs', 'ledger.mjs', 'adopt.mjs', 'home.mjs', 'shell.mjs', 'cells.mjs', 'cards.mjs', 'widgets.mjs', 'insparts.mjs', 'subviews.mjs', 'guardparts.mjs', 'docparts.mjs', 'activity.mjs', 'testparts.mjs', 'srchistory.mjs', 'diffview.mjs', 'goto.mjs', 'confirm.mjs', 'chatview.mjs', 'cwindow.mjs'],
+  root: ['ui.mjs', 'docs.mjs', 'prose.mjs', 'ledger.mjs', 'adopt.mjs', 'home.mjs', 'shell.mjs', 'cells.mjs', 'cards.mjs', 'widgets.mjs', 'insparts.mjs', 'subviews.mjs', 'guardparts.mjs', 'docparts.mjs', 'activity.mjs', 'testparts.mjs', 'srchistory.mjs', 'diffview.mjs', 'goto.mjs', 'confirm.mjs', 'chatview.mjs', 'cwindow.mjs',
+    'usecount.mjs'],   // RM-a-95 S2: the page's own use counter
   // activity.mjs's one lib import (TEST-GOVERNANCE S1: the test-command classifier); the id rule docs / home / prose build their id patterns from (cli-faults S4)
   lib: ['testcmd.mjs', 'nid.mjs'],
   // the Norn look (META-VISUAL-B): its modules + stylesheet; art files only by the asset map (routes/files.mjs, the owner's drop-in folder, no repo file)
