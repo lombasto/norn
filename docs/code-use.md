@@ -143,6 +143,37 @@ npx c8 --reporter=lcov --report-dir cov node game.js
 norn code use add cov/lcov.info --source "play session" --project hero
 ```
 
+## Norn's Rust parts
+
+Norn's own Rust parts (rustbin.mjs `RUST_PARTS`: hook, code, jobguard) are counted the same way, from a coverage build run in real
+use. Counting the crates' own tests (`cargo llvm-cov`) would measure the tests, not use; counters written into the Rust code would
+drift from it. So:
+
+`norn code use rust build <part> [--json] [--project P | --state D] [--repo DIR]`
+
+- Builds the part's cov variant `<bin>-<sha12>-cov[.exe]` beside its release binary in the shared store (docs/code-graph.md "The
+  norn-code binary"), named by the same source hash: `RUSTFLAGS="-C instrument-coverage" cargo build --release --locked` into its own
+  target dir `target/<part>-cov` under its own lock `<part>-cov.lock`. It is the one builder of rustbin.mjs (`ensurePart` with `cov`):
+  the clean first, the binary's `version` proof of its source.
+- Built on ask only: `norn setup`, a run start and the Done check build release binaries alone (a cold norn-code takes minutes).
+- The variant writes its counts at every exit to `LLVM_PROFILE_FILE`. The command prints the value to run it with:
+  `<state>/code/use/rust/<part>/<sha12>-%p.profraw`, one profile per process, named by the variant that wrote it (llvm-cov reads a
+  profile only against that binary). Running it in real use is a later stage (S5).
+
+`norn code use rust export <part> [--json] [--project P | --state D] [--repo DIR]`
+
+- Needs the Rust toolchain's own llvm-profdata and llvm-cov (`<sysroot>/lib/rustlib/<host>/bin`, the LLVM of the rustc that built the
+  variant). Without them: exit 2, one reason naming `rustup component add llvm-tools-preview`.
+- Per variant (the sha in a profile's name) whose binary is in the store: its profiles are taken (moved into a folder of this
+  process), merged (`llvm-profdata merge -sparse`), exported (`llvm-cov export -format=lcov`) and read like `add` (`parseLcov`), as ONE
+  run of the source `rust` (`cmd` `"rust export"`). llvm-cov names the crate's files by the folder the variant was built in, maybe
+  another worktree's: the folder holding `<dir>/src/main.rs` is renamed `engine/<dir>` (codeuselcov.mjs `rebaseCrate`). The cargo
+  registry and std lie outside the repo and are left out.
+- The profiles it handed over are removed; a failed merge or export, or an export with no file in the repo, puts them back (exit 2),
+  so a later export takes them. A profile with no sha in its name, or whose variant is gone from the store, is left and named. No
+  profile to take: exit 3.
+- Function names are kept as llvm-cov writes them (mangled, `_RNv...`); the lines carry the counts.
+
 ## Three limits
 
 - A process killed before its end hands over nothing: its counts are lost (a supervisor or hook killed by its parent).

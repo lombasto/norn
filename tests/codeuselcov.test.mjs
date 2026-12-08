@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { parseLcov } from '../engine/lib/codeuselcov.mjs';
+import { parseLcov, rebaseCrate } from '../engine/lib/codeuselcov.mjs';
 
 const FIX = path.join(import.meta.dirname, 'fixtures', 'codeuse', 'lcov'), read = n => fs.readFileSync(path.join(FIX, n), 'utf8');
 
@@ -41,4 +41,15 @@ test('posix roots, CRLF line ends, a relative path climbing out, no SF at all', 
   assert.deepEqual(r.files, { 'a.py': { f: [], b: [[1, 1, 2]] }, 'c/d.py': { f: [['f', 2, 0]], b: [[2, 2, 0]] } });
   assert.deepEqual(r.outside, ['../b.py']);
   assert.deepEqual(parseLcov('TN:x\nDA:1,1\n', { root: '/srv/game' }), { files: {}, outside: [], records: 0 });
+});
+
+// RM-a-95 S4: llvm-cov export names Norn's own crate by the folder its cov variant was built in (any checkout with the same sources):
+// rebaseCrate names it from the repo root; the cargo registry and std stay absolute, so parseLcov leaves them out and names them
+test('rebaseCrate: the crate\'s files from the folder holding <dir>/src/main.rs become <to>/...; paths outside the repo (cargo registry, std) are dropped', () => {
+  const text = 'SF:C:\\x\\wt\\lane\\engine\\code-rs\\src\\main.rs\nDA:1,1\nend_of_record\nSF:C:\\x\\wt\\lane\\engine\\code-rs\\src\\graph\\walk.rs\nDA:2,3\nend_of_record\n'
+    + 'SF:D:/cargo-home/registry/src/index.crates.io-1/code-rs-ish-0.1/src/lib.rs\nDA:1,5\nend_of_record\nSF:/rustc/0123abcd/library/std/src/rt.rs\nDA:1,1\nend_of_record\n';
+  const r = parseLcov(rebaseCrate(text, { dir: 'code-rs', to: 'engine/code-rs' }), { root: 'c:/games/norn' });
+  assert.deepEqual(Object.keys(r.files), ['engine/code-rs/src/main.rs', 'engine/code-rs/src/graph/walk.rs']);
+  assert.deepEqual(r.outside, ['D:/cargo-home/registry/src/index.crates.io-1/code-rs-ish-0.1/src/lib.rs', '/rustc/0123abcd/library/std/src/rt.rs']);
+  assert.equal(rebaseCrate('SF:/srv/other/src/main.rs\nDA:1,1\n', { dir: 'code-rs', to: 'engine/code-rs' }), 'SF:/srv/other/src/main.rs\nDA:1,1\n', 'no main.rs of the crate: unchanged');
 });

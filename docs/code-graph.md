@@ -505,6 +505,8 @@ machine without cargo. Measured: ~11 ms over a direct start, against ~30 ms for 
   contract, a build error) is logged and the run starts, so it can merge main; the Done check names it at the end.
 - Measured on a 20-core Windows machine: a cold build 224 s and 166 MB of target/, an incremental one 114 s (lto, one codegen
   unit), a no-op 0.4 s; the binary is 7.3 MB.
+- A part's coverage variant `bin/<bin>-<sha12>-cov` (its own `target/<part>-cov` and `<part>-cov.lock`) is built by the same
+  `ensurePart` with `cov`, on ask only (`norn code use rust build`, docs/code-use.md "Norn's Rust parts"), never at setup or run start.
 
 ## Thresholds
 
