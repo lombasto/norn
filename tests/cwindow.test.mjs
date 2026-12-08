@@ -414,3 +414,33 @@ test('X2b Use from the next turn posts /api/chat/pick from the window', async ()
   g.cw.feedPoke(); await flush();
   assert.equal(sel.value, 'claude-opus-5-5', 'the choice not yet applied stays'); assert.match(gh.innerHTML, /<details class="hpick" open>/, 'and the picker stays open');
 });
+
+// ---- X2c (X2-PLAN 3, RM-a-104, DEC-a-903): the Controller tab is gone and the window is the controller's one home. It hosts the
+// conversation from its first paint on any page (no page stands it aside), the first open on a desktop is docked (DEC-a-905, Q-a-150),
+// and the state line's rule of a taken send (inbox-live S3: never "idle" between the send and the turn) is the window's head's
+const stateOf = cw => cw.el.find(c => c.classList.contains('cw-head')).find(c => c.classList.contains('cw-state')).textContent;
+test('X2c a boot on any page paints the window with the conversation; the first open on a desktop is docked', async () => {
+  const reads = [], view = spyView(), h = mk({ view, home: async p => { reads.push(p); return FEED; } });
+  assert.ok(h.cw.el.contains(h.chat), 'the conversation is in the window before any page paints'); assert.equal(h.cw.el.hidden, false, 'shown once a project is set');
+  await flush(); assert.deepEqual(reads, ['norn'], 'its feed read once'); assert.equal(view.sides.length, 1);
+  assert.equal(h.cw.el.dataset.mode, 'docked', 'a first visit on a desktop: docked (Q-a-150)'); assert.equal(h.dock(), '460px', 'the page narrower by the column');
+  for (const tab of ['controller', 'lanes', 'inbox', 'runs']) { h.cw.page(tab); assert.equal(h.cw.el.hidden, false, `${tab}: shown`); assert.ok(h.cw.el.contains(h.chat), `${tab}: the conversation stays in the window`); }
+  await flush(); assert.equal(reads.length, 1, 'a page paint reads nothing');
+  h.cw.set('minimized'); h.cw.bar.fire('click'); assert.equal(h.cw.el.dataset.mode, 'docked', 'the bar opens it docked: the first open mode');
+  const n = mk({ w: 1000 }); assert.equal(n.cw.el.dataset.mode, 'floating', 'under 1,100 px the docked first open floats'); assert.equal(n.cw.mode, 'docked');
+  const p = mk({ w: 390, h: 844 }); assert.equal(p.cw.el.dataset.mode, 'minimized', 'a phone: the bar above the bottom tabs'); p.cw.bar.fire('click'); assert.equal(p.cw.el.dataset.mode, 'sheet');
+  p.win.resize(1440); assert.equal(p.cw.el.dataset.mode, 'docked', 'opened on a phone, a desktop shows it docked');
+  const src = fs.readFileSync(path.join(DASH, 'cwindow.mjs'), 'utf8');
+  assert.doesNotMatch(src, /\baside\b|'controller'|Controller page/, 'no rule of a page that shows the conversation');
+});
+
+test('X2c a taken send stays said in the window\'s head until its turn (inbox-live S3)', () => {
+  const h = mk(); h.cw.set('floating');
+  h.cw.status({ running: true, busy: false, queued: 0 }); assert.equal(stateOf(h.cw), 'session open', 'the status\'s own words');
+  h.cw.sent(); h.cw.status({ running: true, busy: false, queued: 1 }); assert.equal(stateOf(h.cw), 'sent / waiting for the controller to start');
+  h.cw.status({ running: true, busy: false, queued: 1 }); assert.equal(stateOf(h.cw), 'sent / waiting for the controller to start', 'a repaint before the turn: the line holds');
+  assert.match(h.cw.bar.textContent, /sent \/ waiting/, 'the bar says it too');
+  h.cw.status({ running: true, busy: true, since: 0, doing: 'thinking', queued: 0 }); assert.match(stateOf(h.cw), /^thinking · 0:00/, 'the status shows the turn');
+  h.cw.status({ running: true, busy: false, queued: 0 }); assert.equal(stateOf(h.cw), 'session open', 'the turn over: the status\'s words again');
+  h.cw.sent(); h.cw.status({ running: false, busy: false, queued: 0 }); assert.equal(stateOf(h.cw), 'sent / no turn is running', 'a send the status knows nothing of');
+});
