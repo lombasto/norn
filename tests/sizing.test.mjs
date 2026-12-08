@@ -298,10 +298,12 @@ test('norn run --queue prints the split line for a brief over 60 predicted turns
   const t = mkTmp('norn-split-'), state = path.join(t, 'state', 'demo'), wt = path.join(t, 'wt'), brief = path.join(t, 'brief.md');
   fs.mkdirSync(wt, { recursive: true }); fs.writeFileSync(brief, 'mode: done\n');
   for (const [s, n] of [['S1', 80], ['S2', 95], ['S3', 110]]) turnsRun(state, { lane: 'sap', stage: s }, n);
+  fs.writeFileSync(path.join(state, 'PAUSED'), 'test');   // nothing starts: a free slot would start the queued run and hold the worktree
   const run = (lane, stage) => spawnSync(process.execPath, [META, 'run', '--executor', 'fake', '--lane', lane, '--stage', stage, '--brief', brief, '--worktree', wt, '--state', state, '--locks', path.join(t, 'locks'), '--queue', '--no-tick'],
     { encoding: 'utf8', timeout: 60000, windowsHide: true, env: { ...process.env, META_ROLE: '', META_PROJECT: '', META_STATE: '', META_RUN_ID: '', META_NO_TICK: '1' } });
   const big = run('sap', 'S4');
   assert.equal(big.status, 0, big.stderr);
+  assert.match(big.stdout, /^QUEUED /m);
   assert.equal(big.stdout.split('\n').filter(l => /^split\? /.test(l)).length, 1, big.stdout);
   const fresh = run('fresh', 'S1');
   assert.equal(fresh.status, 0, fresh.stderr);
