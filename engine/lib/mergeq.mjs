@@ -317,9 +317,11 @@ function gateJunit(gate, addopts, say) {
 // The sha merged = the pushed tip, or the tip recorded at DONE while the lane has a live writer (the staged rule of piece 0).
 // RM-44 D1: the door - door(row, sha) -> its open BLOCK count (the stored check of that sha, or the check run now); a door that
 // throws (no main, an unreadable sha) leaves the row out. Slop off (META-BETA-PREP): the caller passes () => 0.
+// RM-44 A2: the default door checks with the project's rule set (projectDir: built-ins + P- rules + overrides) - the hash the run end
+// stored and storedSlop / batchSlop read, so a clean run-end check is read, not re-run, and a P- BLOCK or an override holds the pick too.
 // skips: filled with the reason of each batchable row left out (queueSkips: the Lanes "why not"); the row's own fields say the rest.
 // held: lane -> its live hold (DEC-99: a held lane's row is the holder's to land, never batched; its MERGE would run on lane mq, past the hold).
-export function pickBatch(rows, { cfg, mq, stateDir, locksDir, writer = laneWriter, door = (r, sha) => doorCheck({ state: stateDir, repo: r.repo || cfg.repo, branch: r.branch, head: sha }).open.length, skips = {}, held = laneHolds(stateDir) }) {
+export function pickBatch(rows, { cfg, mq, stateDir, locksDir, projectDir = null, writer = laneWriter, door = (r, sha) => doorCheck({ state: stateDir, repo: r.repo || cfg.repo, branch: r.branch, head: sha, projectDir, lane: r.lane }).open.length, skips = {}, held = laneHolds(stateDir) }) {
   const pick = [], s7 = s => String(s || '').slice(0, 7), skip = (r, kind, why) => { skips[r.id] = { tip: r.tip, kind, why }; };
   for (const r of rows) {
     if (r.gate !== 'batch' || r.word !== 'clean') continue;
@@ -524,7 +526,7 @@ async function mergeqPass({ stateDir, project = {}, locksDir, git = makeGit(), n
         fixers = fixesMain(rows, { files: mainRedsOf(redBase).map(t => t.file), base: redBase.base, cfg, git });
         rows = [...rows.filter(r => fixers.includes(r.id)), ...rows.filter(r => !fixers.includes(r.id))];
       }
-      const skips = {}, pick = pickBatch(rows, { cfg, mq, stateDir, locksDir, skips, held: laneHolds(stateDir, now), ...(slopOn(project.policy) ? {} : { door: () => 0 }) });
+      const skips = {}, pick = pickBatch(rows, { cfg, mq, stateDir, locksDir, projectDir: project.project_dir, skips, held: laneHolds(stateDir, now), ...(slopOn(project.policy) ? {} : { door: () => 0 }) });
       noteMqWhy(stateDir, queueSkips(q, { updates: out.updates, picked: pick.map(p => p.id), skips }), { now });
       if (!pick.length) return { ...out, why: 'no batchable row (clean, fast-gated, slop-checked clean, not red at its sha)' };
       const key = ms => ms.map(m => `${m.id}@${m.sha}`).sort().join(' ');
