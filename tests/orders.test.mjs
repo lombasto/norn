@@ -10,6 +10,7 @@ import { handle, context } from '../engine/lib/mcp.mjs';
 import { tierOf } from '../engine/lib/chatact.mjs';
 import { record, loadState } from '../engine/lib/records.mjs';
 import { readOrders } from '../engine/lib/orders.mjs';
+import { checkProject, ConfigError } from '../engine/lib/config.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
 const PNG = Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d4944415478da63f8ffff3f0005fe02fea7d6a5f20000000049454e44ae426082', 'hex');
@@ -106,4 +107,12 @@ test('H3 a bench pair order runs both sides with the same command and records bo
   assert.match(reply.data.text, /12\.5 ms/); assert.match(reply.data.text, /11 ms/);
   const out = await t.call('norn_order', { kind: 'bench_pair', a: t.root, b: path.join(t.s, '..', 'elsewhere') });
   assert.ok(out.isError, 'a side outside the project\'s folders is refused'); assert.match(out.content[0].text, /outside/);
+});
+
+test('H3 project.json takes tools.pictures / tools.bench_pair (command, time limit, output folder) and refuses a malformed one', () => {
+  const P = tools => ({ schema: 1, name: 'p', title: 'p', root: '/r', tools });
+  assert.equal(checkProject(P({ pictures: { cmd: ['node', 'x'], out: 'o', timeout_min: 5 }, bench_pair: { cmd: 'node b' } })).tools.bench_pair.cmd, 'node b');
+  for (const [why, tools] of [['a picture tool with no out', { pictures: { cmd: 'node x' } }], ['a pair tool with no cmd', { bench_pair: { out: 'o' } }],
+    ['an unknown tool', { shots: { cmd: 'node x', out: 'o' } }], ['an unknown key', { pictures: { cmd: 'node x', out: 'o', gpu: true } }]])
+    assert.throws(() => checkProject(P(tools)), ConfigError, why);
 });
