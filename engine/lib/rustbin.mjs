@@ -60,9 +60,12 @@ export function storeOf(engine = ENGINE) {
 }
 let STORE = null;
 const store = () => (STORE ??= storeOf());
-export const targetOf = (p, st = store()) => path.join(st, 'target', p);
-/** the build lock of part `p` in store `st` (records.mjs withLock): held from before cargo starts until the content-named file is stored */
-export const lockOf = (p, st = store()) => path.join(st, `${p}.lock`);
+/** cargo's target dir of part `p`; its cov variant has its own (its every unit is built with other flags, so sharing one would rebuild
+ *  each from scratch at every switch) */
+export const targetOf = (p, st = store(), cov = false) => path.join(st, 'target', cov ? `${p}-cov` : p);
+/** the build lock of part `p` in store `st` (records.mjs withLock): held from before cargo starts until the content-named file is stored;
+ *  the cov variant's own, as its target dir is */
+export const lockOf = (p, st = store(), cov = false) => path.join(st, `${p}${cov ? '-cov' : ''}.lock`);
 
 // the source files of a crate dir, target/ left out, repo-style relative paths, sorted
 const files = (d, rel = '') => fs.readdirSync(path.join(d, rel), { withFileTypes: true })
@@ -77,18 +80,23 @@ export function sourceHash(src) {
 // this engine's own sources are hashed once per process (the pin above); any other checkout's are read as they are now
 const PINNED = {};
 const hashOf = (p, src) => (pathKey(src) === pathKey(srcOf(p)) ? (PINNED[p] ??= sourceHash(src)) : sourceHash(src));
-/** the binary of part `p` for the sources in `src` (default: this engine's), in store `st` */
-export const binOf = (p, { src = srcOf(p), store: st = store() } = {}) => path.join(st, 'bin', `${part(p).bin}-${hashOf(p, src)}${EXE}`);
+/** the binary of part `p` for the sources in `src` (default: this engine's), in store `st`; cov: its coverage variant beside it
+ *  (RM-a-95 S4, `norn code use rust build`: the same sources built with COV_FLAGS, named <bin>-<sha12>-cov); source: a hash named
+ *  elsewhere (a profile's name) in place of the sources' own */
+export const binOf = (p, { src = srcOf(p), store: st = store(), cov = false, source } = {}) => path.join(st, 'bin', `${part(p).bin}-${source ?? hashOf(p, src)}${cov ? '-cov' : ''}${EXE}`);
+/** the rustc flags of the cov variant: LLVM's source-based coverage, whose counts the binary writes at exit to LLVM_PROFILE_FILE */
+export const COV_FLAGS = '-C instrument-coverage';
 // bounded.mjs is a leaf (the git modules import it), so it cannot import this module: it is handed this engine's norn-jobguard here.
 // A process that loads Norn's CLI loads this module, so its bounded children run under the native helper once that is built
 useRunHelper(() => binOf('jobguard'));
 /** the command a BLOCK names: the build ensurePart runs (it then copies target/release/<bin> to binOf) */
-export const buildOf = (p, { src = srcOf(p), store: st = store() } = {}) =>
-  `cargo build --release --locked --target-dir "${fwd(targetOf(p, st))}" --manifest-path "${fwd(path.join(src, 'Cargo.toml'))}"`;
+const flagsOf = cov => (cov ? `RUSTFLAGS="${COV_FLAGS}" ` : '');
+export const buildOf = (p, { src = srcOf(p), store: st = store(), cov = false } = {}) =>
+  `${flagsOf(cov)}cargo build --release --locked --target-dir "${fwd(targetOf(p, st, cov))}" --manifest-path "${fwd(path.join(src, 'Cargo.toml'))}"`;
 /** the clean ensurePart runs before that build (its package is named as its bin). --locked: without it cargo clean rewrites a
  *  Cargo.lock it would format otherwise (measured: it added cargo's header) - a changed source, so another binary name */
-export const cleanOf = (p, { src = srcOf(p), store: st = store() } = {}) =>
-  `cargo clean -p ${part(p).bin} --release --locked --target-dir "${fwd(targetOf(p, st))}" --manifest-path "${fwd(path.join(src, 'Cargo.toml'))}"`;
+export const cleanOf = (p, { src = srcOf(p), store: st = store(), cov = false } = {}) =>
+  `${flagsOf(cov)}cargo clean -p ${part(p).bin} --release --locked --target-dir "${fwd(targetOf(p, st, cov))}" --manifest-path "${fwd(path.join(src, 'Cargo.toml'))}"`;
 
 /** the --settings hook entry of `sub` (mail | scope): Claude Code's exec form (command + args, spawned with no shell - seen on 2.1.329;
  *  Git Bash costs ~220 ms more per call on this machine). norn-hook reads the run from META_RUN_ID (the run's env); node + norn.mjs are
@@ -103,13 +111,15 @@ export const hookEntry = (sub, state) => ({ type: 'command', command: fwd(binOf(
  *  the sourceHash of the files it was built from (its build.rs); an entry whose answer is not the hash in its name is not this
  *  source's binary, whatever put it there (cargo calling another source fresh, a racer, a hand copy), and ensurePart replaces it. A
  *  binary of another engine's sources (a lane worktree's, partsOf) is proved by its source alone: its store schema is that engine's */
-export function partProblem(p, { run = spawnSync, src = srcOf(p), exe = binOf(p, { src }) } = {}) {
+export function partProblem(p, { run = spawnSync, src = srcOf(p), cov = false, exe = binOf(p, { src, cov }) } = {}) {
   const { bin } = part(p);
   if (!fs.existsSync(path.join(src, 'Cargo.toml'))) return `${bin}'s source is missing (${fwd(src)})`;
   if (!fs.existsSync(exe)) return `${bin} is not built for its source (${fwd(exe)})`;
-  const r = run(exe, ['version'], { encoding: 'utf8', windowsHide: true, timeout: 30000 });
+  // a cov variant writes its counts at every exit: this ask's go to one file in its own target dir, not into the caller's cwd
+  const env = cov ? { ...process.env, LLVM_PROFILE_FILE: path.join(targetOf(p, path.dirname(path.dirname(exe)), true), 'version.profraw') } : undefined;
+  const r = run(exe, ['version'], { encoding: 'utf8', windowsHide: true, timeout: 30000, env });
   let v = null; try { v = JSON.parse(r.stdout); } catch { /* no JSON: named below */ }
-  const named = /-([0-9a-f]{12})(?:\.exe)?$/.exec(path.basename(exe))?.[1] ?? 'n/a', said = typeof v?.source === 'string' ? v.source : null;
+  const named = /-([0-9a-f]{12})(?:-cov)?(?:\.exe)?$/.exec(path.basename(exe))?.[1] ?? 'n/a', said = typeof v?.source === 'string' ? v.source : null;
   if (said !== named) return `${bin} at ${fwd(exe)} is not this source's binary: it answers source ${said ?? `n/a (${v ? 'no source in its version answer' : r.error?.code || `exit ${r.status}`})`}, its name says ${named}`;
   if (p === 'code' && pathKey(src) === pathKey(srcOf(p)) && v.store_schema !== CODE_STORE_SCHEMA) return `${bin} at ${fwd(exe)} answers store_schema ${v.store_schema ?? 'n/a'}, this engine reads ${CODE_STORE_SCHEMA}`;
   return null;
@@ -127,6 +137,19 @@ export function ccProblem({ env = process.env, platform = process.platform, exis
   const fam = platform === 'win32' || platform === 'darwin' ? platform : linuxFamily(osRelease ?? (() => { try { return fs.readFileSync('/etc/os-release', 'utf8'); } catch { return ''; } })());
   return `no C compiler found (norn-code's tree-sitter grammars are C): install ${CC_INSTALL[fam]}`;
 }
+const LLVM_TOOLS = 'rustup component add llvm-tools-preview';
+/** the two LLVM tools that read a cov variant's profiles (`norn code use rust export`) -> { ok: true, profdata, cov } | { ok: false, why }
+ *  (the ONE reason, naming the rustup command). Only the toolchain's own (<sysroot>/lib/rustlib/<host>/bin, where that component puts
+ *  them): a profile's format is the LLVM version of the rustc that built the binary, so an llvm-profdata of another LLVM on PATH may
+ *  refuse it */
+export function llvmTools({ run = spawnSync } = {}) {
+  const r = run('rustc', ['--print', 'sysroot'], { encoding: 'utf8', windowsHide: true, timeout: 30000 });
+  if (r.error || r.status !== 0) return { ok: false, why: `rustc is not on PATH (install Rust: https://rustup.rs), then: ${LLVM_TOOLS}` };
+  const lib = path.join(String(r.stdout).trim(), 'lib', 'rustlib'), hosts = (() => { try { return fs.readdirSync(lib); } catch { return []; } })();
+  const find = n => hosts.map(h => path.join(lib, h, 'bin', n + EXE)).find(f => fs.existsSync(f)) ?? null;
+  const t = { profdata: find('llvm-profdata'), cov: find('llvm-cov') }, gone = [!t.profdata && 'llvm-profdata', !t.cov && 'llvm-cov'].filter(Boolean);
+  return gone.length ? { ok: false, why: `${gone.join(' and ')} ${gone.length > 1 ? 'are' : 'is'} not in the Rust toolchain (${fwd(lib)}/<host>/bin): ${LLVM_TOOLS}` } : { ok: true, ...t };
+}
 
 // the build of part `p`, split so ensurePart (spawnSync) and ensurePartAsync (off the event loop: a supervisor's heartbeat beats on)
 // share every step, both under the part's build lock: plan -> { done } when nothing is to build or it cannot start, else { clean,
@@ -141,8 +164,8 @@ function plan(p, o) {
   if (!partProblem(p, o)) return { done: { ok: true, built: false } };
   const noCc = needsCc ? o.cc() : null;
   if (noCc) return { done: { ok: false, built: false, part: p, why: `${bin} (${why}) cannot build: ${noCc}; build command: ${buildOf(p, o)}` } };
-  const at = ['--target-dir', targetOf(p, o.store), '--manifest-path', path.join(o.src, 'Cargo.toml')];
-  return { clean: fs.existsSync(targetOf(p, o.store)) ? ['clean', '-p', bin, '--release', '--locked', ...at] : null, build: ['build', '--release', '--locked', ...at] };
+  const at = ['--target-dir', targetOf(p, o.store, o.cov), '--manifest-path', path.join(o.src, 'Cargo.toml')];
+  return { clean: fs.existsSync(targetOf(p, o.store, o.cov)) ? ['clean', '-p', bin, '--release', '--locked', ...at] : null, build: ['build', '--release', '--locked', ...at] };
 }
 const lastError = s => { const ls = String(s ?? '').split(/\r?\n/).map(l => l.trim()).filter(Boolean); return ls.find(l => /^error\b/.test(l)) ?? ls.at(-1) ?? ''; };
 function failed(p, r, o, step) {
@@ -159,7 +182,7 @@ function settle(p, r, o) {
   if (f) return f;
   // cargo's output is copied to the content-named file (temp + rename: a racer building the same sources leaves one whole file; a
   // wrong entry under the name is replaced)
-  const out = path.join(targetOf(p, o.store), 'release', part(p).bin + EXE), tmp = `${o.exe}.${process.pid}.tmp`;
+  const out = path.join(targetOf(p, o.store, o.cov), 'release', part(p).bin + EXE), tmp = `${o.exe}.${process.pid}.tmp`;
   try { fs.mkdirSync(path.dirname(o.exe), { recursive: true }); fs.copyFileSync(out, tmp); fs.renameSync(tmp, o.exe); }
   catch (e) {
     try { fs.unlinkSync(tmp); } catch { /* the copy never started */ }
@@ -171,7 +194,8 @@ function settle(p, r, o) {
   const left = partProblem(p, o);
   return left ? no(`${left} after its build (${buildOf(p, o)})`) : { ok: true, built: true };
 }
-const opts = (p, { err = () => {}, start = () => {}, run = spawnSync, cc = ccProblem, src = srcOf(p), store: st = store(), exe } = {}) => ({ err, start, run, cc, src, store: st, exe: exe ?? binOf(p, { src, store: st }) });
+const opts = (p, { err = () => {}, start = () => {}, run = spawnSync, cc = ccProblem, src = srcOf(p), store: st = store(), cov = false, exe } = {}) =>
+  ({ err, start, run, cc, src, store: st, cov, env: cov ? { ...process.env, RUSTFLAGS: COV_FLAGS } : undefined, exe: exe ?? binOf(p, { src, store: st, cov }) });
 // the race (NORN-DONE-FRESH S2): builds of DIFFERENT sources of one part share <target>/release/<bin>, and cargo's own lock covers its
 // build only, so between its release and our copy-out another build could replace that file and its binary be stored under this
 // source's name. One lock per part (records.mjs withLock: exclusive create, a stale one broken; LOCK above) is held from the plan
@@ -188,30 +212,30 @@ export function ensurePart(p, o = {}) {
   fs.mkdirSync(x.store, { recursive: true });
   let held = false;
   try {
-    return withLock(lockOf(p, x.store), () => {
+    return withLock(lockOf(p, x.store, x.cov), () => {
       held = true;
       const pl = plan(p, x);
       if (pl.done) return pl.done;
       x.start(p);
-      const cargo = (args, timeout) => x.run('cargo', args, { encoding: 'utf8', windowsHide: true, timeout });
+      const cargo = (args, timeout) => x.run('cargo', args, { encoding: 'utf8', windowsHide: true, timeout, env: x.env });
       return (pl.clean && failed(p, cargo(pl.clean, CLEAN_MS), x, 'clean')) ?? settle(p, cargo(pl.build, BUILD_MS), x);
     }, LOCK);
   } catch (e) { if (held) throw e; return lockBusy(p, x, e); }
 }
 /** ensurePart without blocking the event loop: cargo(args, timeout) (default boundedAsync: the tree dies at its timeout, CLEAN_MS or
  *  BUILD_MS) resolves spawnSync's shape; the wait for the lock is a timer, so a supervisor's heartbeat beats on */
-export async function ensurePartAsync(p, { cargo = (args, timeout) => boundedAsync('cargo', args, { timeout }), ...o } = {}) {
+export async function ensurePartAsync(p, { cargo = (args, timeout, env) => boundedAsync('cargo', args, { timeout, env }), ...o } = {}) {
   const x = opts(p, o);
   if (!partProblem(p, x)) return { ok: true, built: false };
   await fs.promises.mkdir(x.store, { recursive: true });
   let held = false;
   try {
-    return await withLockAsync(lockOf(p, x.store), async () => {
+    return await withLockAsync(lockOf(p, x.store, x.cov), async () => {
       held = true;
       const pl = plan(p, x);
       if (pl.done) return pl.done;
       x.start(p);
-      return (pl.clean && failed(p, await cargo(pl.clean, CLEAN_MS), x, 'clean')) ?? settle(p, await cargo(pl.build, BUILD_MS), x);
+      return (pl.clean && failed(p, await cargo(pl.clean, CLEAN_MS, x.env), x, 'clean')) ?? settle(p, await cargo(pl.build, BUILD_MS, x.env), x);
     }, LOCK);
   } catch (e) { if (held) throw e; return lockBusy(p, x, e); }
 }
