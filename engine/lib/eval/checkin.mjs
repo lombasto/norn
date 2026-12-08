@@ -15,9 +15,9 @@ import { duplicateIn } from '../runs.mjs';
 
 const READ_TOOLS = new Set(['Bash', 'PowerShell', 'Read', 'Grep', 'Glob']);
 const WRITE_TOOLS = new Set(['Write', 'Edit', 'NotebookEdit', 'MultiEdit']);
-// meta write verbs (records + runs), a ledger append, a file write from the shell
+// norn write verbs (records + runs), a ledger append, a file write from the shell. `norn` only: `meta` is the retired CLI name (RM-38)
 const ACTION_RES = [
-  [/\b(?:norn|meta)(\.mjs)?["']?\s+run\s/, 'norn run'], [/\b(?:norn|meta)(\.mjs)?["']?\s+stop\s/, 'norn stop'], [/\b(?:norn|meta)(\.mjs)?["']?\s+requeue\s/, 'norn requeue'], [/\bruns\s+landed\s/, 'runs landed'],
+  [/\bnorn(\.mjs)?["']?\s+run\s/, 'norn run'], [/\bnorn(\.mjs)?["']?\s+stop\s/, 'norn stop'], [/\bnorn(\.mjs)?["']?\s+requeue\s/, 'norn requeue'], [/\bruns\s+landed\s/, 'runs landed'],
   [/\brec\s+(add|apply|supersede|withdraw|answer|reopen|overrule|done|revoke|park|unpark|archive|unarchive)\b/, 'rec write'],
   [/\bruns\s+review\s/, 'runs review'], [/\broad\s+(add|edit|move|link|unlink|drop|reopen|apply)\b/, 'road write'], [/>>\s*\S*progress\.md|Add-Content\b[^|;]*progress\.md/i, 'ledger append'],
   [/\b(Set-Content|Out-File|New-Item)\b|(^|[^>&0-9])>\s*["']?[A-Za-z]:?[\\/]\S*\.(md|json|txt)/, 'file write'],
