@@ -8,7 +8,7 @@ import path from 'node:path';
 import { Worker } from 'node:worker_threads';
 import { billingOf, spendBreakdown } from '../../lib/billing.mjs';
 import { snap, key as snapKey, readdirA } from '../../lib/fsnap.mjs';
-import { primeUsage, accountUsage, weekStart, sessionUsage } from '../../lib/cost.mjs';
+import { primeUsage, accountUsage, weekStart, sessionUsageA, usageOfRun } from '../../lib/cost.mjs';
 import { weekReset } from '../../lib/status.mjs';
 import { liveOf } from '../../lib/liveusage.mjs';
 import { classCost } from '../../lib/classcost.mjs';
@@ -75,11 +75,15 @@ export default cx => {
   const dlvFacts = p => (cx.use('lanes').deliverablesOf(p).rows || []).map(r => ({ id: r.id, runs: [r.run, ...(r.runs || [])].filter(Boolean), merged_at: ['merged', 'installed'].includes(r.state) ? 'merged' : null }));
   // dash-speed S6: the codex runs' measures on fs.promises (the log, the rollout walk, its tail) before a sync roll-up reads them. Every
   // reader of costTail (usageView, classesFor's callers) primes first: a live run's primed measure is as fresh as the last prime
-  const primeCost = ps => primeUsage(ps.flatMap(p => runsOf(stCached(p))), { codexDir, cache: costTail, memo: costMemo });
+  // usage-context S1b: and the account cache's sessions (an ended Claude run's $), read on fs.promises here so classesFor stays sync
+  let acctSessions = null;
+  const primeCost = async ps => { [acctSessions] = await Promise.all([sessionUsageA(accountCacheFile), primeUsage(ps.flatMap(p => runsOf(stCached(p))), { codexDir, cache: costTail, memo: costMemo })]); };
+  /** a page's run $ (the Runs page's counts line): this page's measure on the same cache and memo, so the two never disagree */
+  const usdOfRuns = async ps => { await primeCost(ps); const sessions = acctSessions; return r => r.state === 'running' ? 0 : usageOfRun(r, { sessions, projectsDir, codexDir, cache: costTail, memo: costMemo }).tokens?.usd ?? 0; };
   function classesFor(p, now, since) {   // its caller primes (primeCost)
     const pol = policyOf(p).policy;
     return classCost([{ project: p.name, items: runsOf(stCached(p)), dlvs: dlvFacts(p), policy: { executors: pol.executors, critical_lanes: pol.critical_lanes } }],
-      { now, since: since ?? now - 7 * 86400000, projectsDir, codexDir, cache: costTail, memo: costMemo, sessions: sessionUsage(accountCacheFile) });
+      { now, since: since ?? now - 7 * 86400000, projectsDir, codexDir, cache: costTail, memo: costMemo, sessions: acctSessions });
   }
   // the open advice of a project = advise() over its class table and its effective settings; a decided card (a decision
   // with data.advice = its key) is hidden. Cached per project for the Inbox (ADVICE_TTL_MS); the last count goes to <state>/advice.json
@@ -189,6 +193,6 @@ export default cx => {
     // request reads it (stAsync: into the refresher's snapshot; loadState there read home.json and the logs sync, inside a page's GET), and
     // after the figures: the settings apiOn reads are primed
     close: () => Promise.all([acct.worker?.terminate().catch(() => {}), pool.close()]),   // its state-dir cache file: a caller that removes the state after close never races it
-    share: { apiOn, spendOf, spendCached, refreshSpend, accountRefresh, accountKick, adviceOf, classesFor, primeCost },
+    share: { apiOn, spendOf, spendCached, refreshSpend, accountRefresh, accountKick, adviceOf, classesFor, primeCost, usdOfRuns },
   };
 };

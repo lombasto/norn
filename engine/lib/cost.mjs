@@ -306,7 +306,8 @@ function scanFile(file, x, size, seen, floor) {
   x.offset += used;
   return used;
 }
-const loadCache = f => { try { const c = JSON.parse(fs.readFileSync(f, 'utf8')); return c?.version === ACCOUNT_V && c.files ? c : null; } catch { return null; } };
+const validCache = c => (c?.version === ACCOUNT_V && c.files ? c : null);
+const loadCache = f => { try { return validCache(JSON.parse(fs.readFileSync(f, 'utf8'))); } catch { return null; } };
 
 /** o: { projectsDir, cacheFile, now?, entries? } -> { files, bytesRead, rescanned, opened, ms, at, entries? (o.entries) }; writes the cache file atomically. */
 export function refreshAccountUsage(o) {
@@ -396,9 +397,19 @@ export function accountSessions(o) {
 const SESS = new WeakMap();   // the cache read -> its sessions' entries: one pass per cache, every run a lookup and a sum of its own
 /** usage-context S1a2: every session's entries in the account cache -> Map(session id -> entries [ts, cacheR, cacheC, input, output, weighted,
  *  usd, family, thinking]), subagent files under their parent (sessionOf); null no cache. usageOfRun's o.sessions (a run sums its span) */
-export function sessionUsage(cacheFile) {
-  const c = cacheOf(cacheFile);
-  if (!c) return null;
+export function sessionUsage(cacheFile) { const c = cacheOf(cacheFile); return c ? sessionsOf(c) : null; }
+/** sessionUsage on fs.promises, for a dashboard request (no sync fs call in a GET, META-DASH-ASYNC): the same memo per cache read */
+export async function sessionUsageA(cacheFile) {
+  let st; try { st = await fs.promises.stat(cacheFile); } catch { return null; }
+  let h = readMemo.get(cacheFile);
+  if (!h || h.mtimeMs !== st.mtimeMs || h.size !== st.size) {
+    let c; try { c = validCache(JSON.parse(await fs.promises.readFile(cacheFile, 'utf8'))); } catch { return null; }
+    if (!c) return null;
+    readMemo.set(cacheFile, h = { mtimeMs: st.mtimeMs, size: st.size, c });
+  }
+  return sessionsOf(h.c);
+}
+function sessionsOf(c) {
   if (SESS.has(c)) return SESS.get(c);
   const m = new Map();
   for (const [f, x] of Object.entries(c.files)) {
