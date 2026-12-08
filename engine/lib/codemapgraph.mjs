@@ -1,6 +1,8 @@
 // Code > Map drawn from the code graph (RM-a-66): no model, deterministic, free. Read ONLY through the graph's reader (codegraph.mjs,
-// docs/code-graph.md). Areas, folders first: a file's folder cut to MAP_GRAPH.area_depth segments of its project path (a file at the
-// project root is the area "(root)"); the drawn files are the project's own graph-language files that are not excluded (no manifest,
+// docs/code-graph.md). Areas (RM-a-94, docs/code-summary.md "Areas"): the project's committed table code-areas.json, read at the graph's
+// commit (areaTableAt: the table is the code's fact, so every computer and every reader sees one map per commit), its first row whose glob
+// holds the file; a file no row holds is in its folder cut to MAP_GRAPH.area_depth segments of its project path (a file at the project
+// root is the area "(root)"). No table, or a broken one, is an error the reader shows, never the folder rule alone. The drawn files are the project's own graph-language files that are not excluded (no manifest,
 // no vendored / generated file; an edge leaving the project folder is not drawn). A band between two areas is as wide as the distinct
 // file-to-file import edges between them (FAN_KINDS, no self-edge). Layout: our own layered one (no dependency; a few hundred boxes):
 // back edges of a DFS in id order dropped, each area's layer the longest path to an area that imports nothing, importers drawn above
@@ -12,6 +14,7 @@
 // scripts of the project's .html files reach.
 import fs from 'node:fs';
 import path from 'node:path';
+import { spawnSync, execFile } from 'node:child_process';
 import { FAN_KINDS, LANGS, reach } from './codegraph.mjs';
 import { readJsonS } from './fsnap.mjs';
 import { atomicWrite } from './policy.mjs';
@@ -25,15 +28,47 @@ export const MAP_GRAPH = { area_depth: 2, band_min_px: 2, band_max_px: 26, cell:
 export const graphMapDir = state => path.join(state, 'code', 'graphmap');
 export const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 
-/** a project path -> its area: the folder cut to MAP_GRAPH.area_depth segments; '(root)' for a file in the project root */
-export function areaOf(file) {
+/** a project path and the area table's rows (areaTable's) -> its area: the first row whose glob holds it, else its folder cut to
+ *  MAP_GRAPH.area_depth segments ('(root)' for a file in the project root). Pure: the callers read the table once and pass it */
+export function areaOf(file, table) {
+  for (const r of table) if (r.re.test(file)) return r.area;
   const d = file.split('/').slice(0, -1);
   return d.length ? d.slice(0, MAP_GRAPH.area_depth).join('/') : '(root)';
 }
 
-/** g (graphAt's Graph) -> the drawing's model: { commit, indexed_at, files, areas: [{ id, files, x, y, w, h, cols }], bands: [{ from, to, n, w, d }],
+export const AREA_TABLE = 'code-areas.json';   // at the project folder's root, beside slop-waivers.json
+// a glob, project-relative: `**` any run of segments, `*` within one segment, anything else literal
+const globRe = g => g.split(/(\*\*\/?|\*)/).map(p => (p === '**' ? '.*' : p === '**/' ? '(?:.*/)?' : p === '*' ? '[^/]*' : p.replace(/[.+?^${}()|[\]\\]/g, '\\$&'))).join('');
+/** the table's text (null: no such file at the commit) and where it was read -> { ok: true, rows: [{ area, files, re }] } | { ok: false, why }.
+ *  A row: { area: '<folder>:<name>', files: [glob] }, every glob under that folder (an area id never reads as a real folder, and a folder
+ *  area keeps its id); ids unique; { v: 1, areas: [] } keeps the folder areas */
+export function areaTable(text, at = '') {
+  if (text === null) return { ok: false, why: `no ${AREA_TABLE}${at ? ` at ${at}` : ''}` };
+  let t; try { t = JSON.parse(text); } catch (e) { return { ok: false, why: `${AREA_TABLE} is not JSON (${e.message})` }; }
+  if (t?.v !== 1 || !Array.isArray(t.areas)) return { ok: false, why: `${AREA_TABLE} is not { v: 1, areas: [...] }` };
+  const rows = [], seen = new Set();
+  for (const [i, r] of t.areas.entries()) {
+    const m = /^([^:*]+):([\w-]+)$/.exec(r?.area ?? ''), bad = why => ({ ok: false, why: `${AREA_TABLE} row ${i + 1}${r?.area ? ` (${r.area})` : ''}: ${why}` });
+    if (!m) return bad('the area is not <folder>:<name>');
+    if (seen.has(r.area)) return bad('a second row of this area');
+    if (!Array.isArray(r.files) || !r.files.length || !r.files.every(g => typeof g === 'string' && g.startsWith(`${m[1]}/`))) return bad(`files is not a list of globs under ${m[1]}/`);
+    seen.add(r.area); rows.push({ area: r.area, files: r.files, re: new RegExp(`^(?:${r.files.map(globRe).join('|')})$`) });
+  }
+  return { ok: true, rows };
+}
+const tableArgs = g => ['-C', g.root, 'cat-file', 'blob', `${g.stamp.commit}:${g.prefix || ''}${AREA_TABLE}`];
+const tableAt = g => `${String(g.stamp.commit).slice(0, 12)}`;
+/** the area table of graph g, read from the blob at its commit (a table edited but not committed does not move the map) -> areaTable's answer */
+export function areaTableAt(g) {
+  const r = spawnSync('git', tableArgs(g), { encoding: 'utf8', maxBuffer: 1 << 24, windowsHide: true });
+  return areaTable(r.status === 0 ? r.stdout : null, tableAt(g));
+}
+/** the same without a sync process start (the drawer's request path) */
+export const areaTableAtA = g => new Promise(res => execFile('git', tableArgs(g), { encoding: 'utf8', maxBuffer: 1 << 24, windowsHide: true }, (e, out) => res(areaTable(e ? null : out, tableAt(g)))));
+
+/** g (graphAt's Graph), table (areaTable's rows) -> the drawing's model: { commit, indexed_at, files, areas: [{ id, files, x, y, w, h, cols }], bands: [{ from, to, n, w, d }],
  *  dependents: [[file index]] (the direct importers of each file), rows: [[area id]] (the layers, top to bottom, in drawn order), W, H } */
-export function layoutMap(g) {
+export function layoutMap(g, table) {
   const P = MAP_GRAPH, pre = g.prefix || '', kinds = new Set(FAN_KINDS);
   const files = [...g.files].filter(([f, r]) => f.startsWith(pre) && LANGS.includes(r.lang) && !r.excluded).map(([f]) => f.slice(pre.length)).sort(cmp);
   const ix = new Map(files.map((f, i) => [f, i])), seen = new Set(), dependents = files.map(() => []), bandN = new Map();
@@ -42,12 +77,12 @@ export function layoutMap(g) {
     const a = ix.get(e.from.slice(pre.length)), b = ix.get(e.to.slice(pre.length)), k = `${a} ${b}`;
     if (a === undefined || b === undefined || a === b || seen.has(k)) continue;
     seen.add(k); dependents[b].push(a);
-    const A = areaOf(files[a]), B = areaOf(files[b]);
+    const A = areaOf(files[a], table), B = areaOf(files[b], table);
     if (A !== B) bandN.set(`${A}\n${B}`, (bandN.get(`${A}\n${B}`) ?? 0) + 1);
   }
   for (const d of dependents) d.sort((x, y) => x - y);
   const byArea = new Map();
-  files.forEach((f, i) => { const a = areaOf(f); if (!byArea.has(a)) byArea.set(a, []); byArea.get(a).push(i); });
+  files.forEach((f, i) => { const a = areaOf(f, table); if (!byArea.has(a)) byArea.set(a, []); byArea.get(a).push(i); });
   const ids = [...byArea.keys()].sort(cmp), out = new Map(ids.map(a => [a, []]));
   const pairs = [...bandN].map(([k, n]) => { const [from, to] = k.split('\n'); return { from, to, n }; }).sort((x, y) => cmp(x.from, y.from) || cmp(x.to, y.to));
   for (const b of pairs) out.get(b.from).push(b.to);
@@ -100,14 +135,14 @@ export function layoutMap(g) {
   return { commit: g.stamp.commit, indexed_at: g.stamp.indexed_at, files, areas: ids.map(a => box.get(a)), bands, dependents, rows, W: r1(W), H: r1(H) };
 }
 
-/** store the drawn map. o: { state, graph (graphAt's answer), data (mapData's answer for it), use ({ as_of, runs, since } | null) } ->
+/** store the drawn map. o: { state, graph (graphAt's answer), table (its area table's rows), data (mapData's answer for it), use ({ as_of, runs, since } | null) } ->
  *  { drawn, sha?, why?, file?, use? }. A graph that cannot be had is stored as n/a with its reason (the page served nothing until the
  *  next draw), never a guess. */
-export function drawGraphMap({ state, graph: g, data, use = null }) {
+export function drawGraphMap({ state, graph: g, table, data, use = null }) {
   const dir = graphMapDir(state), file = path.join(dir, 'index.html');
   fs.mkdirSync(dir, { recursive: true });
   if (!g.ok) { fs.rmSync(file, { force: true }); atomicWrite(path.join(dir, 'map.json'), JSON.stringify({ at: new Date().toISOString(), sha: null, na: g.why })); return { drawn: false, why: g.why }; }
-  const m = layoutMap(g), { html, csp } = renderMap(data), short = m.commit.slice(0, 12);
+  const m = layoutMap(g, table), { html, csp } = renderMap(data), short = m.commit.slice(0, 12);
   atomicWrite(file, html);
   atomicWrite(path.join(dir, 'map.json'), JSON.stringify({ at: new Date().toISOString(), sha: short, commit: m.commit, indexed_at: m.indexed_at, files: m.files.length, areas: m.areas.length, bands: m.bands.length,
     edges: m.dependents.reduce((n, d) => n + d.length, 0), bytes: Buffer.byteLength(html), etag: `"${sha(html).slice(0, 16)}"`, csp, use, na: null }));
