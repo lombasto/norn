@@ -9,3 +9,5 @@
 .rectab .pmore{display:inline-block;margin:2px 0;padding:0 8px;font-size:12px;line-height:18px}
 .recd{padding:4px 2px;overflow-wrap:anywhere}.reckv{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:4px 12px;margin:10px 0}.reckv dt{color:var(--mute);font-size:12px}
 .reckv dd{margin:0}.rhist{padding-left:18px}.recacts{margin-top:10px}
+/* X2d: the Records page's Mail kind - the mail cards (inbox.css .q .qmail) inside the table card, never wider than it at 390 px */
+.rmails{padding:10px 14px;min-width:0}.rmails .q{min-width:0;overflow-wrap:anywhere}

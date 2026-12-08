@@ -2,7 +2,8 @@
 // filter-chip row (Directives / Decisions) and filtered by state, age and lane; each row (GET /api/records: one page of the view, the
 // newest or most cited first, and every count the page shows; the title, the weight's counts) shows how much the record matters now (lib/recordweight.mjs: cited where, edits, conflicts, how long it stood, recorded
 // violations) and opens its drawer (GET /api/record: the record whole, the runs, lanes and records that cite it, its history,
-// Revoke / Overrule). Ledger: the project's ledger lines, newest first, a chip per kind, with the Homes / Claims blocks of a synced project. Every text goes through the one prose renderer (prose.mjs).
+// Revoke / Overrule). X2d: a third kind chip, Mail (off by default) - the agents' mail, read-only, newest first (GET /api/mail; it was the
+// Inbox page's group, readable-text S8). Ledger: the project's ledger lines, newest first, a chip per kind, with the Homes / Claims blocks of a synced project. Every text goes through the one prose renderer (prose.mjs).
 import { renderProse, idChip, proseLine, pageProse } from '../prose.mjs';
 import { parseLedger, recordMarkdown, LEDGER_KINDS } from '../ledger.mjs';
 import { esc, int, plural, chip, homeChip, pendingChips, fmtTime, filterChips } from '../cells.mjs';
@@ -14,6 +15,7 @@ export const decMark = r => (r.data?.made_under?.below_floor ? ` <span class="ch
 
 // the views live in this module (one per page: the acts flip them, a stream repaint keeps them)
 export const REC_KINDS = [['directive', 'Directives'], ['decision', 'Decisions']];
+const MAIL_ID = /^MAIL-(?:[a-z][a-z0-9]{0,15}-)?\d+$/, MAIL_MAX = 500;   // routes/inbox.mjs GET /api/mail: its id form and its largest limit
 export const REC_STATES = [['force', 'In force'], ['ended', 'Ended']];
 export const REC_AGES = [['', 'any age'], ['7', 'under 7 d'], ['30', '7-30 d'], ['old', 'over 30 d']];
 export const recView = { kinds: new Set(['directive', 'decision']), states: new Set(['force', 'ended']), age: '', lane: '', sort: 'new' };
@@ -23,11 +25,15 @@ const IN_FORCE = ['active', 'in-force'];
 const laneOf = r => r.data?.lane ?? null;
 /** records-speed S1: the Records page's data - the view's first limit rows a table (routes/records.mjs filters, orders and counts over all
  *  rows: 1,536 rows were 478 KB live) in pages of SUB_CAP, each page its own URL, so "Show older" (sub-more: limit + SUB_CAP) fetches only the new one */
-// limit: the page sends S.subLimit, null until "Show older" (a default parameter covers only undefined: null was 0 pages, no answer)
-export async function recordsLoad(q, get, { limit, view: v = recView } = {}) {
-  const u = `/api/records?${q}&kind=${[...v.kinds].join(',')}&group=${[...v.states].join(',')}&age=${v.age}&lane=${encodeURIComponent(v.lane)}&sort=${v.sort}&size=${SUB_CAP}`, n = Math.max(1, Math.ceil((limit ?? SUB_CAP) / SUB_CAP));
+// limit: the page sends S.subLimit, null until "Show older" (a default parameter covers only undefined: null was 0 pages, no answer).
+// X2d: with Mail on, the mails too (GET /api/mail, as many as the tables' rows); open: the page's place - a mail (a MAIL chip followed, its
+// link reloaded) turns Mail on and is asked for by id, so it is listed past the limit. A failed mail read is the Mail part's, not the page's
+export async function recordsLoad(q, get, { limit, view: v = recView, open = null } = {}) {
+  const mailId = MAIL_ID.test(open ?? '') ? open : null; if (mailId) v.kinds.add('mail');
+  const u = `/api/records?${q}&kind=${REC_KINDS.map(k => k[0]).filter(k => v.kinds.has(k)).join(',')}&group=${[...v.states].join(',')}&age=${v.age}&lane=${encodeURIComponent(v.lane)}&sort=${v.sort}&size=${SUB_CAP}`, n = Math.max(1, Math.ceil((limit ?? SUB_CAP) / SUB_CAP));
+  const mail = v.kinds.has('mail') ? get(`/api/mail?${q}&limit=${Math.min(MAIL_MAX, n * SUB_CAP)}${mailId ? `&id=${encodeURIComponent(mailId)}` : ''}`).catch(e => ({ error: e?.message ?? String(e) })) : null;
   const ps = await Promise.all(Array.from({ length: n }, (_, i) => get(`${u}&page=${i}`)));
-  return { ...ps[0], limit: n * SUB_CAP, directives: ps.flatMap(p => p.directives), decisions: ps.flatMap(p => p.decisions) };
+  return { ...ps[0], limit: n * SUB_CAP, directives: ps.flatMap(p => p.directives), decisions: ps.flatMap(p => p.decisions), ...(mail ? { mail: await mail } : {}) };
 }
 // readable-text S7: the page's keys (ctx.prose, GET /api/prose), as every page - /api/records and /api/ledger carry none
 const proseCx = (d, ctx, key) => ({ ...pageProse(ctx, d.project ?? ctx.project), ...(key ? { clamp: true, key } : {}) });
@@ -59,14 +65,33 @@ function table(kind, rs, d, ctx) {
     <tbody>${rs.map(r => row(r, d, ctx)).join('') || `<tr><td colspan="6" class="mute">no ${label.toLowerCase()} under these filters</td></tr>`}</tbody></table>
     ${more > 0 ? `<div style="padding:10px 14px"><button class="ghost" data-act="sub-more">Show older (${int(more)} more of ${int(total - rs.length)})</button></div>` : ''}</div>`;
 }
+// X2d (readable-text S8, DEC-b-391): one mail, read-only - who sent it to whom, its subject, its state, its body through the renderer, clamped
+// like a question's. Its card id is the Records page's place element (rec-<id>, lanes-acts.mjs placeEl), so a followed MAIL chip is marked
+const MAIL_STATE = { queued: 'open', delivered: 'idle', acked: 'done' };
+const addr = (a, px) => (/^RUN-/.test(a ?? '') ? idChip(a, px) : `<span class="mono">${esc(a ?? '-')}</span>`);
+export function mailCard(m, d, ctx) {
+  const px = proseCx(d, ctx);
+  return `<article class="q qmail" id="rec-${esc(m.id)}"><div class="qhead">${chip(MAIL_STATE[m.state] ?? 'idle', m.state)}${m.urgent ? chip('warn', 'urgent') : ''}<span class="mono small">${esc(m.id)}</span><b class="qtitle">${proseLine(m.subject ?? '', px)}</b><span class="spacer"></span><span class="small mute">${addr(m.from, px)} → ${addr(m.to, px)} · ${esc(fmtTime(m.created, ctx.now))}${m.where && m.where !== m.state ? ` · ${esc(m.where)}` : ''}</span></div>
+    ${m.body ? `<div class="qbody">${renderProse(m.body, proseCx(d, ctx, `${m.project}:${m.id}`))}</div>` : ''}</article>`;
+}
+// the Mail part: the mails as read with the page, newest first; the older ones with the tables' "Show older" while the route allows more
+function mailTable(m, d, ctx) {
+  const head = n => `<h3>Mail${n === undefined ? '' : ` <b>${int(n)}</b>`} <span class="small mute">what the agents wrote to each other: to read, nothing to answer</span></h3>`;
+  if (m.error) return `<div class="tablecard" id="rec-mails">${head()}<p class="small" style="padding:10px 14px">Could not read the mail: ${esc(m.error)}</p></div>`;
+  const left = m.n - m.mails.length, more = left > 0 && m.limit < m.max;
+  return `<div class="tablecard" id="rec-mails">${head(m.n)}<div class="rmails">${m.mails.map(x => mailCard(x, d, ctx)).join('') || '<p class="mute">no mail</p>'}</div>
+    ${more ? `<div style="padding:10px 14px"><button class="ghost" data-act="sub-more">Show older (${int(Math.min(SUB_CAP, left))} more of ${int(left)})</button></div>` : ''}</div>`;
+}
 const HELP = `<details class="lhelp"><summary aria-label="About the records">?</summary><div class="small">Only <b>active</b> directives and <b>in-force</b> decisions bind the check-in.
   <b>Weight</b>: <b>cited</b> counts the other records, runs, run notes and ledger lines that name the record; <b>conflicts</b> are possible duplicate directives and owner overrules;
-  <b>stood</b> is how long it was in force; a <b>violation</b> shows only where a guard or Norn's scope hook recorded one citing it. Tap an id for who cites it.</div></details>`;
+  <b>stood</b> is how long it was in force; a <b>violation</b> shows only where a guard or Norn's scope hook recorded one citing it. Tap an id for who cites it.
+  <b>Mail</b> is what the agents wrote to each other, newest first: to read, nothing to answer.</div></details>`;
 
 // the rows come filtered and ordered (recordsLoad); each count is the server's over all rows (d.counts: a chip's passes every filter but its own)
 export function records(d, ctx) {
   const v = ctx.recView ?? recView, n = d.counts;
-  const kinds = filterChips('Show', REC_KINDS.map(([k, t]) => ({ act: 'rec-kind', data: { show: k }, text: t, n: n.kind[k], on: v.kinds.has(k) })));
+  const kinds = filterChips('Show', [...REC_KINDS.map(([k, t]) => ({ act: 'rec-kind', data: { show: k }, text: t, n: n.kind[k], on: v.kinds.has(k) })),
+    { act: 'rec-kind', data: { show: 'mail' }, text: 'Mail', n: d.mail?.n, on: v.kinds.has('mail') }]);   // X2d: its count once read (the mails are read with Mail on only)
   const st = filterChips('State', REC_STATES.map(([k, t]) => ({ act: 'rec-state', data: { show: k }, text: t, n: n.group[k], on: v.states.has(k) })));
   const age = filterChips('Age', REC_AGES.map(([k, t]) => ({ act: 'rec-age', data: { show: k }, text: t, on: v.age === k })));
   const lanes = Object.keys(n.lane).sort();
@@ -76,7 +101,7 @@ export function records(d, ctx) {
   const shown = k => (k === 'directive' ? d.directives : d.decisions);
   return `<div class="phead pagehead" id="records-head"><h2 class="ptitle">Records</h2>${kinds}<span class="spacer"></span><button class="strong" data-act="directive" data-project="${esc(d.project)}">Add directive</button>${HELP}</div>
    <div class="filters rfilters"><input type="search" data-filter="records" placeholder="search id, lane, title" aria-label="Search the records">${st}${age}${lane}${sort}</div>
-   ${REC_KINDS.filter(([k]) => v.kinds.has(k)).map(([k]) => table(k, shown(k), d, ctx)).join('') || '<p class="mute">Pick Directives or Decisions above.</p>'}`;
+   ${REC_KINDS.filter(([k]) => v.kinds.has(k)).map(([k]) => table(k, shown(k), d, ctx)).join('')}${v.kinds.has('mail') && d.mail ? mailTable(d.mail, d, ctx) : ''}${v.kinds.size ? '' : '<p class="mute">Pick Directives, Decisions or Mail above.</p>'}`;
 }
 
 // the drawer (index.html #srcview, pages/ledger-acts.mjs rec-open): the record whole, its weight in numbers and who cites it - each run,

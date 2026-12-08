@@ -3,17 +3,17 @@
 // not read yet (resolved, its thread, Got it: inbox-thread S7) and the owner cards that wait on a tap
 // (a hold, a login, a hand-edited file, a drafted setup, an audit hunk, a fixer result, a correction to enforce). Lanes shows finished,
 // parked and unreviewed work; a lane's plan goes ahead inside its lane (no Decisions queue). One filter-chip row picks the groups
-// (Questions, Cards, Resolved, Mail: the agents' mail, read-only - readable-text S8); every text goes through the one prose renderer
+// (Questions, Cards, Resolved; X2d: the agents' mail is a kind on the Records page); every text goes through the one prose renderer
 // (prose.mjs). ui.mjs keeps the dispatch line. controller-window I1: the controller window's inbox panel (inboxPanel) draws the same
 // question card (question(): one component for both homes) and the same cards and resolved rows.
-import { renderProse, pageProse, idChip } from '../prose.mjs';
+import { renderProse, pageProse } from '../prose.mjs';
 import { esc, int, fmtMin, plural, chip, projTag, homeChip, pendingChips, fmtTime, filterChips, minsSince, art } from '../cells.mjs';
 import { holdRow, loginRow, editRow, setupRow, auditCard, enforceCard } from '../cards.mjs';
 import { fxSection } from './slop.mjs';
 import { replyLine, reloadBtn, retryBtn, nowRows, ruledRows, orderRows, sideBox, quotaBox, fileUrl } from '../home.mjs';   // inbox-live S2: the phase line of a reply on its way (who answers, what it does, the clock); S4: the reload that keeps the drafts
 
 // the groups the chip row shows; the view lives in this module (one per page: the acts flip it, a stream repaint keeps it)
-export const INBOX_SHOW = [['questions', 'Questions'], ['cards', 'Cards'], ['resolved', 'Resolved'], ['mail', 'Mail']];
+export const INBOX_SHOW = [['questions', 'Questions'], ['cards', 'Cards'], ['resolved', 'Resolved']];
 const CARD_TYPES = ['hold', 'login', 'handedit', 'setup', 'speed', 'context', 'audit', 'fixresult', 'enforce'];
 // the dashboard's open speed breaches (routes/inbox.mjs speedRows): the worst in the title, the rest folded; GET /api/speed has every budget.
 // perf-decay D2: what is done about it - the speed-fix lane at work, or the two acts (queue one when a breach names a cause, waive the
@@ -26,9 +26,7 @@ const speedRow = (i, ctx) => `<div class="item" id="inbox-speed">${chip('warn', 
 // context-breakdown S7: a project's Context flags (server.mjs contextRows): the worst in the title (a drop a run needed in red), the rest
 // folded, a link to the tab; nothing to answer, it is not counted
 const contextRow = (i, ctx) => `<div class="item" id="inbox-context-${esc(i.project)}">${chip(i.kind === 'dropped' ? 'bad' : 'warn', 'context')}<div style="flex:1;min-width:0"><b>${esc(i.title)}</b><div class="small mute">${projTag(ctx, i.project)}what its sessions load and never call (Context); nothing to answer · <button class="lnk" data-go="context">Open Context</button>${i.others?.length ? `<details><summary>the other ${int(i.others.length)}</summary>${i.others.map(o => `<div>${esc(o)}</div>`).join('')}</details>` : ''}</div></div></div>`;
-// mail: the Mail group's last GET /api/mail { project, mails, n, limit, max, at } or { project, loading } (pages/inbox-acts.mjs reads it when the
-// chip is pressed), null before
-export const inboxView = { show: new Set(['questions', 'cards']), mail: null };
+export const inboxView = { show: new Set(['questions', 'cards']) };
 
 // RM-30 S1: the Inbox's text goes through the one prose renderer (prose.mjs) with its project's keys; readable-text S7: the page's keys
 // (ctx.prose, GET /api/prose), as every page - /api/inbox carries none
@@ -132,31 +130,10 @@ function cards(items, ctx) {
     + fxSection(of('fixresult').map(i => [i.card, i.project, px(i)]), 'inbox-fixer', 'tablecard')
     + (enf.length ? `<section class="tablecard" id="inbox-enforce"><h3>Make it enforced? <b>${int(enf.length)}</b></h3><ul>${enf.map(i => enforceCard({ ...i.card, approve: i.approve, asked: i.asked }, i.project, px(i))).join('')}</ul></section>` : '');
 }
-// readable-text S8 (DEC-b-391, Q-b-146 'inbox'): one mail, read-only - who sent it to whom, its subject, its state, its body through the
-// renderer, clamped like a question's. Its card id is the Inbox's place element (q-<id>, lanes-acts.mjs placeEl), so a followed MAIL chip
-// is marked and scrolled to like a found question. Exported: a lane's row could list its own mails with it (Q-b-146's 'lane' option).
-const MAIL_STATE = { queued: 'open', delivered: 'idle', acked: 'done' };
-const addr = (a, px) => (/^RUN-/.test(a ?? '') ? idChip(a, px) : `<span class="mono">${esc(a ?? '-')}</span>`);
-export function mailCard(m, ctx) {
-  const px = proseCx(ctx, m.project);
-  return `<article class="q qmail" id="q-${esc(m.id)}"><div class="qhead">${chip(MAIL_STATE[m.state] ?? 'idle', m.state)}${m.urgent ? chip('warn', 'urgent') : ''}<span class="mono small">${esc(m.id)}</span><b class="qtitle">${line(m.subject, px)}</b><span class="spacer"></span><span class="small mute">${projTag(ctx, m.project)}${addr(m.from, px)} → ${addr(m.to, px)} · ${esc(fmtTime(m.created, ctx.now))}${m.where && m.where !== m.state ? ` · ${esc(m.where)}` : ''}</span></div>
-    ${m.body ? `<div class="qbody">${renderProse(m.body, proseCx(ctx, m.project, `${m.project}:${m.id}`))}</div>` : ''}</article>`;
-}
-// the group: this project's mails as last read, with when and "Read again"; the older ones on a tap while the route allows more. Read for
-// another project (the project changed) or not read (a failed read): one button reads them
-const again = '<button type="button" class="lnk" data-act="inbox-mail-read">Read again</button>';
-function mailGroup(ctx) {
-  const v = ctx.inboxMail !== undefined ? ctx.inboxMail : inboxView.mail;
-  if (v?.project === ctx.project && v.loading && !v.mails) return '<section id="inbox-mail" aria-busy="true"><p class="small mute">loading the mail ...</p></section>';
-  if (v?.project !== ctx.project || !v.mails) return '<section id="inbox-mail"><button type="button" data-act="inbox-mail-read">Show the mail</button></section>';
-  const left = v.n - v.mails.length, more = left > 0 && !(v.limit >= v.max);
-  return `<section id="inbox-mail"${v.loading ? ' aria-busy="true"' : ''}><p class="small mute">${plural(v.n, 'mail')}, newest first${v.at ? ` · read ${esc(fmtTime(v.at, ctx.now))}` : ''} · ${again}</p>${v.mails.map(m => mailCard(m, ctx)).join('')}${more ? `<button type="button" class="ghost" data-act="inbox-mail-more">Show the ${int(left)} older</button>` : ''}</section>`;
-}
 const HELP = `<details class="lhelp"><summary aria-label="How answering works">?</summary><div class="small">Click an option's card to select it (or Tab to the options and use the arrow keys); <b>Choose</b> then answers with the selected card. The next tick applies it and unparks its lane.
   Words you send go to the controller, who replies in the thread: the question stays open until you pick an option or confirm a ruling (a bare key such as <span class="mono">b</span> picks it).
   A question the controller closes with a reply to you stays here, marked resolved, until you press <b>Got it</b>; then it moves to <b>Resolved</b>.
-  <b>Cards</b> are the other things only you can settle: a hold, a login, a hand-edited file, a drafted setup, an audit hunk, a fixer result, a correction to enforce.
-  <b>Mail</b> is what the agents wrote to each other, newest first: to read, nothing to answer.</div></details>`;
+  <b>Cards</b> are the other things only you can settle: a hold, a login, a hand-edited file, a drafted setup, an audit hunk, a fixer result, a correction to enforce.</div></details>`;
 
 // controller-window I1 (PLAN 3.6): the inbox panel of the controller window (cwindow.mjs), one view at a time: Needs you (the open
 // questions and the cards that wait on a tap, d: GET /api/inbox), Now (the runs running or queued) and Orders (today's rulings, the standing
@@ -167,6 +144,8 @@ export function inboxPanel(view, d, ctx) {
   if (view === 'needs') { const qs = items.filter(i => i.type === 'question'), cs = items.filter(i => CARD_TYPES.includes(i.type));
     return qs.length || cs.length ? qs.map(q => question(q, d, ctx)).join('') + cards(cs, ctx) : `<p class="cw-none">${chip('ok', 'all clear')} Nothing needs you.</p>`; }
   if (view === 'resolved') { const rs = items.filter(i => i.type === 'resolved'); return rs.length ? rs.map(r => resolved(r, ctx)).join('') : '<p class="cw-none small mute">Nothing resolved yet.</p>'; }
+  // X2d: under all projects the panel lists every project's questions; Now and Orders are one project's (GET /api/home)
+  if ((view === 'now' || view === 'orders') && ctx.project === 'all') return '<p class="cw-none small mute">Now and Orders are one project\'s: choose a project in the header.</p>';
   if (view === 'now') return sideBox('Now', nowRows(d)) + quotaBox(d);
   if (view === 'orders') return sideBox('Ruled for you today', ruledRows(d)) + sideBox('Your standing orders', orderRows(d));
   throw new Error(`no panel view ${view}`);
@@ -175,10 +154,10 @@ export function inboxPanel(view, d, ctx) {
 export function inbox(d, ctx) {
   const items = d.items || [], show = ctx.inboxShow ?? inboxView.show;
   const qs = items.filter(i => i.type === 'question'), cs = items.filter(i => CARD_TYPES.includes(i.type)), rs = items.filter(i => i.type === 'resolved');
-  const n = { questions: qs.length, cards: cs.length, resolved: rs.length, mail: d.mail_n ?? undefined };
+  const n = { questions: qs.length, cards: cs.length, resolved: rs.length };
   const chips = filterChips('Show in the Inbox', INBOX_SHOW.map(([k, t]) => ({ act: 'inbox-show', data: { show: k }, text: t, n: n[k], on: show.has(k) })));
   const clear = !qs.length && !cs.length ? `<div class="card" id="inbox-clear">${art(ctx, 'empty-no-questions', 'empty')}${chip('ok', 'all clear')} <span>Nothing needs you.</span></div>` : '';
   const body = [show.has('questions') ? qs.map(q => question(q, d, ctx)).join('') : '', show.has('cards') ? cards(cs, ctx) : '',
-    show.has('resolved') && rs.length ? `<section id="inbox-resolved">${rs.map(r => resolved(r, ctx)).join('')}</section>` : '', show.has('mail') ? mailGroup(ctx) : ''].join('');
+    show.has('resolved') && rs.length ? `<section id="inbox-resolved">${rs.map(r => resolved(r, ctx)).join('')}</section>` : ''].join('');
   return `<div class="phead pagehead" id="inbox-needs"><h2 class="ptitle">Inbox</h2>${chips}${HELP}</div>${clear}${body}`;
 }
