@@ -14,7 +14,7 @@ import { openPage, skipWhy } from './helpers/cdp.mjs';
 
 // the real solve-shack Q-4 body (one paragraph, \r\n, four brief names, measurements, a run id, a lane, a long absolute path)
 const Q4 = 'RUN-146 (perf-audit) is done and measured the slow paths. It queued nothing; four ranked briefs sit in D:/work/norn-public/state/solve-shack/notes/perf-audit/: brief-worker-gil.md (one-line GIL switch interval, UI stalls 2.4 s -> ~0.5 s for every worker), brief-inspect-fast.md (Inspect on New job 10.1 s -> ~5.5 s, instant on repeat), brief-long-run-ui.md (5 160-iteration runs stall 0.6-1.9 s per open; rests on synthetic sizes), brief-residual-rust.md (residual file parse 2.7-4.3 s; needs the mesh Rust lane on main; synthetic sizes). Which to queue, and in what order? Check-ins queue none of them without your pick.\r\n';
-const CTX = { project: 'solve-shack', lanes: ['perf-audit', 'mesh', 'main'], repo: 'acme/solve', docs: {} };
+const CTX = { project: 'solve-shack', lanes: ['perf-audit', 'mesh', 'main'], repo: 'acme/solve' };
 const text = h => h.replace(/<[^>]+>/g, '');
 
 test('the Q-4 body: run + lane chips, the long path shortened (full path in the title and the copy button), pairs, ranges', () => {
@@ -109,8 +109,6 @@ test('long text clamps behind "more" only when asked; sanitize runs last; shortP
   assert.equal(renderProse('no **context** line', { inline: true }), '<span class="prose pinline">no <strong>context</strong> line</span>');
   assert.equal(shortPath('engine/dash/ui.mjs'), '…/dash/ui.mjs');
   assert.equal(shortPath('dash/ui.mjs'), 'dash/ui.mjs');
-  const doc = renderProse('read `engine/prompts/CHECKIN.md`', { ...CTX, docs: { 'engine/prompts/CHECKIN.md': 'ins-7' } });
-  assert.match(doc, /<button type="button" class="pp lnk" data-act="open-doc" data-doc="ins-7" data-project="solve-shack" title="engine\/prompts\/CHECKIN.md - open in Docs">…\/prompts\/CHECKIN.md<\/button>/);
 });
 
 // readable-text S1 (RM-b-30): the renderer's three faults (F1-F3) and the marks the records need (G1, G2, G4-G8, G11); every probe is
@@ -149,7 +147,6 @@ test('S1 G2: a path keeps its line inside the chip as data-line; pathsIn gives t
   assert.match(h, /<span class="ppath" data-path="ui.mjs" data-project="norn" data-line="40-44"><code class="pp" title="ui.mjs:40-44">ui.mjs:40-44<\/code>/);
   assert.match(h, /<span class="ppath" data-path="engine\/dash\/prose.mjs" data-project="norn" data-line="12"><code class="pp" title="engine\/dash\/prose.mjs:12">…\/dash\/prose.mjs:12<\/code>/);
   assert.deepEqual(pathsIn('tests/dash-latency.test.mjs:82 and ui.mjs:40-44 and `engine/dash/prose.mjs:12`'), ['tests/dash-latency.test.mjs', 'ui.mjs', 'engine/dash/prose.mjs']);
-  assert.match(renderProse('read ui.mjs:40-44', { ...B, docs: { 'ui.mjs': 'k-1' } }), /data-doc="k-1"/, 'the Docs key is of the path without its line');
 });
 
 test('S1 G4-G7: guard and CI ids, lanes of a home, id ranges, a sha after main / head / tip / at / red', () => {
@@ -192,9 +189,10 @@ test('S2: an unresolved path or GRD chip names what the page asks about and its 
   assert.equal(pathOpen('D:/w/repo/engine/dash/ui.mjs', { code: 'engine/dash/ui.mjs' }, 'norn'), '<button type="button" class="pp lnk" data-act="open-file" data-file="engine/dash/ui.mjs" data-project="norn" title="D:/w/repo/engine/dash/ui.mjs - open in Code">…/dash/ui.mjs</button>');
   assert.equal(pathOpen('PLAN.md:3', { doc: 'doc-0' }, 'norn'), '<button type="button" class="pp lnk" data-act="open-doc" data-doc="doc-0" data-line="3" data-project="norn" title="PLAN.md:3 - open in Docs">PLAN.md:3</button>');
   assert.equal(pathOpen('x.md', { doc: 'doc-1' }, null), '<button type="button" class="pp lnk" data-act="open-doc" data-doc="doc-1" title="x.md - open in Docs">x.md</button>', 'no project: no data-project');
-  // a path the server already resolved into ctx.docs is drawn with the same opener and is not asked about again (no data-path)
+  // S7b: the resolve route is the one way a path opens - a docs field (no answer sends one since S7) draws no opener; the chip names
+  // its path (data-path), which the page asks POST /api/prose/resolve about
   const d = renderProse('read ui.mjs:40', { ...B, docs: { 'ui.mjs': 'k-1' } });
-  assert.ok(d.includes(`<span class="ppath" data-line="40">${pathOpen('ui.mjs:40', { doc: 'k-1' }, 'norn')}<button type="button" class="pcopy"`), d);
+  assert.match(d, /<span class="ppath" data-path="ui.mjs" data-project="norn" data-line="40"><code class="pp" title="ui.mjs:40">/); assert.doesNotMatch(d, /data-doc|open-doc/);
   assert.equal(alarmOpen('GRD-b-238', 'RUN-b-7', 'norn', '238'), '<button type="button" class="rid r-grd" data-act="open-alarm" data-run="RUN-b-7" data-project="norn" title="GRD-b-238: open RUN-b-7, where its alarm card is">238</button>');
   assert.match(alarmOpen('GRD-1', 'RUN-2', null, '<b>'), /^<button type="button" class="rid r-grd" data-act="open-alarm" data-run="RUN-2" title="GRD-1: open RUN-2, where its alarm card is">&lt;b&gt;<\/button>$/, 'the label escaped');
 });
