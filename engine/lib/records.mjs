@@ -80,6 +80,14 @@ export const KINDS = {
     claim: { from: ['active', 'parked'], to: null, roles: ['controller', ...OWNER] },
     release: { from: ['active', 'parked', 'done', 'archived'], to: null, roles: ['controller', ...OWNER] },
   } },
+  // controller-window H4: a timed promise of the controller ("re-evaluate in about 6 hrs") - { at ISO UTC, text, via }. In records.jsonl,
+  // the log the chat's wake watches: the tick's fire ({ at, text }) is one wake event of the chat (chatevents.mjs), and open -> fired
+  // makes it once. Home-local (not in SHARED_KINDS): each home's tick fires its own chat's reminders
+  reminder: { prefix: 'REM-', file: 'records', events: {
+    create: { from: null, to: 'open', roles: ['controller', ...OWNER] },
+    fire: { from: ['open'], to: 'fired', roles: ['tick'] },
+    cancel: { from: ['open'], to: 'cancelled', roles: ['controller', ...OWNER] },
+  } },
   run: { prefix: 'RUN-', file: 'runs', events: {
     start: { from: null, to: 'running', roles: ['launcher'] },
     // from lost too: a stalled supervisor that ends after the sweep called it lost, and the sweep's own end of a dead lost run (runs.mjs endLost)
