@@ -14,10 +14,17 @@ import { usageWeek } from '../engine/lib/usageweek.mjs';
 import { weekStart } from '../engine/lib/cost.mjs';
 
 const getter = f => async r => { const x = await f.get(r); if (x.status !== 200) throw new Error(`${r} -> ${x.status} ${x.data.error}`); return x.data; };
+// usage-context S1b: an ended Claude run is priced from its session in the account cache only, and the fixture's transcript predates its
+// runs: one call at the run's start is appended to its session (sid); the dashboard's refresher (f.app.accountRefresh) then writes the cache
+const onSession = (f, id, sid, usage) => fs.appendFileSync(path.join(f.root, 'claude-projects', 'C--fx-wt', sid + '.jsonl'), JSON.stringify({ type: 'assistant',
+  timestamp: loadState(f.pa.state).items[id].created, requestId: 'rq-' + id, message: { id: 'm-' + id, model: 'claude-opus-5-5', usage } }) + '\n');
+const crOnly = cr => ({ cache_read_input_tokens: cr, cache_creation_input_tokens: 0, input_tokens: 0, output_tokens: 0 });
 
 test('/api/usage: per-run rows from the fixture transcripts + rollout, list-price % via the budget calibration, cached one tick', async () => {
   const f = await fixture();
   try {
+    onSession(f, 'RUN-1', SID, { cache_read_input_tokens: 2e6, cache_creation_input_tokens: 1000, input_tokens: 10, output_tokens: 5000 });
+    assert.ok((await f.app.accountRefresh()).ok);
     const a = await f.get('/api/usage?project=kestrel');
     assert.equal(a.status, 200);
     assert.equal(a.data.parts.length, 1);
@@ -26,7 +33,7 @@ test('/api/usage: per-run rows from the fixture transcripts + rollout, list-pric
     assert.equal(p.window, 'week', 'the budget reset sets the headline window'); assert.equal(p.since, new Date(weekStart(Date.parse('2026-11-04T08:00'), Date.parse(p.now))).toISOString());
     const seabed = p.rows.find(r => r.lane === 'seabed');
     assert.equal(seabed.family, 'claude'); assert.equal(seabed.runs, 1);
-    assert.ok(seabed.cache_read > 0 && seabed.output > 0, 'the stopped run without a final usage counts its transcript');
+    assert.ok(seabed.cache_read > 0 && seabed.output > 0, 'the stopped run is priced from its session in the account cache');
     assert.ok(seabed.pct > 0 && Math.abs(p.totals.claude.pct - p.totals.claude.usd / 8.18) < 1e-12);
     const render = p.rows.find(r => r.lane === 'render');
     assert.deepEqual([render.family, render.executor, render.running, render.pct], ['codex', 'codex-sol', 1, null]);
@@ -44,9 +51,11 @@ test('Spend page: one screen (tiles, top 5, the check-ins line), the drawer view
   const f = await fixture();
   try {
     const get = getter(f);
-    const ck = record(f.pa.state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'checkin', executor: 'claude', lane: 'checkin' } });
-    record(f.pa.state, { kind: 'run', ev: 'end', id: ck.id, by: 'launcher', data: { exit: 0, outcome: 'done',
-      usage: { cache_read_input_tokens: 1361736, cache_creation_input_tokens: 53419, input_tokens: 36, output_tokens: 9867 } } });
+    const ck = record(f.pa.state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'checkin', executor: 'claude', lane: 'checkin', session_id: 'ck-session' } });
+    onSession(f, ck.id, 'ck-session', { cache_read_input_tokens: 1361736, cache_creation_input_tokens: 53419, input_tokens: 36, output_tokens: 9867 });
+    record(f.pa.state, { kind: 'run', ev: 'end', id: ck.id, by: 'launcher', data: { exit: 0, outcome: 'done' } });
+    onSession(f, 'RUN-1', SID, crOnly(1e6));
+    assert.ok((await f.app.accountRefresh()).ok);
     const d = await loadTab('spend', 'kestrel', get), view = (sub, x = d) => renderTab('spend', { ...x, sub }, { project: 'kestrel' }), page = view(null);
     for (const id of ['panel-spend', 'spend-head', 'spend-adv', 'spend-more', 'spend-24h', 'spend-total', 'spend-runs', 'spend-guard', 'spend-top', 'spend-checkins']) assert.ok(page.includes(`id="${id}"`), id);
     assert.ok(!page.includes('id="spend-drawer"'), 'the breakdowns open on demand, in the drawer');
@@ -87,13 +96,12 @@ test('spendGroup: Claude types and % summed per key, Codex / provider tokens apa
 });
 
 // usage-context S1b (RM-a-102): the Spend page prices an ended Claude run from its session in the account cache, the one source norn usage
-// reads - its runs $ is norn usage's on the same state. The fixture's transcript predates its runs, so a call inside RUN-1's span is appended
+// reads - its runs $ is norn usage's on the same state (onSession: a call inside RUN-1's span)
 test('Spend: the page\'s runs $ is norn usage\'s - an ended Claude run is its session in the account cache', async () => {
   const f = await fixture();
   try {
-    const S = f.pa.state, r1 = loadState(S).items['RUN-1'], pd = path.join(f.root, 'claude-projects');
-    fs.appendFileSync(path.join(pd, 'C--fx-wt', SID + '.jsonl'), JSON.stringify({ type: 'assistant', timestamp: r1.created, requestId: 'rq-s1b',
-      message: { id: 'm-s1b', model: 'claude-opus-5-5', usage: { cache_read_input_tokens: 50e6, cache_creation_input_tokens: 0, input_tokens: 0, output_tokens: 0 } } }) + '\n');
+    const S = f.pa.state, pd = path.join(f.root, 'claude-projects');
+    onSession(f, 'RUN-1', SID, crOnly(50e6));
     assert.ok((await f.app.accountRefresh()).ok);
     const p = (await f.get('/api/usage?project=kestrel')).data.parts[0];
     const u = usageWeek([{ project: 'kestrel', items: Object.values(loadState(S).items), dlvs: [] }], { now: Date.parse(p.now), projectsDir: pd, accountFile: path.join(S, 'account-usage.json') });
