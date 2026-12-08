@@ -40,18 +40,21 @@ export function usageRefusal(spec, state, { rate = true, now = Date.now() } = {}
 }
 /** usage-priced S1 (MAIL-b-324, DEC-a-882): the week's reading - Claude Code's own seven-day % (liveusage.liveNow: null once 30 min old;
  *  spec.live overrides the file: a reading or null) when it is newer than STATUS.md, else STATUS's "estimated weekly now" (the priced
- *  estimate, anchored on the same reading when STATUS was written). -> '96.0' (the text the refusal carries) | null (unknown) */
+ *  estimate, anchored on the same reading when STATUS was written). -> { pct: '96.0' (the text the refusal carries), live: true when it is
+ *  the live reading } | null (unknown) */
 export function weeklyReading(spec, state, txt, now = Date.now()) {
   const live = liveNow(spec, now);
   let written = -Infinity; try { written = fs.statSync(spec.statusFile || path.join(state, 'STATUS.md')).mtimeMs; } catch { /* no STATUS: the live reading alone */ }
-  if (live && Date.parse(live.at_utc) > written) return live.seven_day_pct.toFixed(1);
-  return txt.match(/estimated weekly now ~([\d.]+) %/)?.[1] ?? null;
+  if (live && Date.parse(live.at_utc) > written) return { pct: live.seven_day_pct.toFixed(1), live: true };
+  const pct = txt.match(/estimated weekly now ~([\d.]+) %/)?.[1];
+  return pct === undefined ? null : { pct, live: false };
 }
 // the weekly guard: the week's reading, then (model-limits S2b) the reading of the spec's model, each against weekly_stop_pct
 function guardRefusal(spec, state, txt, now) {
   const stop = spec.budget.weekly_stop_pct, w = weeklyReading(spec, state, txt, now);
   if (w === null) return 'weekly unknown';
-  if (Number(w) >= stop) return `weekly ${w} % >= guard ${stop} %`;
+  // model-limits S3c: the term names its number's source - (live) for Claude Code's own reading, nothing for the estimate (waitwords reads both)
+  if (Number(w.pct) >= stop) return `weekly ${w.pct} %${w.live ? ' (live)' : ''} >= guard ${stop} %`;
   const h = modelHold(spec, state, { txt });
   return h && (h.unknown ? `${h.label} unknown` : `${h.label} ${h.reading} % >= guard ${h.stop} %`);
 }

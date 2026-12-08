@@ -70,8 +70,9 @@ function usageWords(t, { billing, reading }) {
     fix: 'run norn status (the tick writes STATUS.md every pass; the tick log says why it did not); on API billing set Billing (Settings) to api', extra: { command: 'norn status' } });
   if (t === 'usage: RATE_OK=0') return W('usage', 'held: usage over the hourly cap', { reason: 'Claude usage over the last 2 h is above the hourly rate cap', setting: 'usage_rate_cap_pct_per_h',
     clears: 'by itself as the trailing 2 h rate falls under the cap', fix: 'wait, or raise the usage rate cap (Settings)' });
-  if ((m = t.match(/^usage: weekly ([\d.]+) % >= guard ([\d.]+) %$/))) {
-    return W('usage', `held: weekly usage at the stop (${m[1]} % of ${m[2]} %)`, { reason: `the week's usage (${m[1]} %) reached the weekly stop (${m[2]} %)`, setting: 'weekly_stop_pct',
+  // model-limits S3c (usageguard.guardRefusal): " (live)" = the number is Claude Code's own reading; without it, Norn's estimate
+  if ((m = t.match(/^usage: weekly ([\d.]+) %( \(live\))? >= guard ([\d.]+) %$/))) {
+    return W('usage', `held: weekly usage at the stop (${m[1]} % of ${m[3]} %)`, { reason: `the week's usage (${m[1]} %, ${m[2] ? "Claude Code's live reading" : "Norn's estimate"}) reached the weekly stop (${m[3]} %)`, setting: 'weekly_stop_pct',
       clears: reset ? `by itself at the weekly reset (${hhmm(reset)})` : 'by itself at the weekly reset', fix: 'wait for the reset, or raise the weekly stop (Settings)' });
   }
   // model-limits S2b (usageguard.modelHold): a calibrated model's reading at the weekly stop holds that model's work only; a reading with no

@@ -82,6 +82,7 @@ const LITERAL = {
   'usage: RATE_OK unknown': ['usage', /^held: hourly usage not measured yet$/],
   'usage: RATE_OK=0': ['usage', /^held: usage over the hourly cap$/],
   'usage: weekly 95.2 % >= guard 95 %': ['usage', /^held: weekly usage at the stop \(95\.2 % of 95 %\)$/],
+  'usage: weekly 96.0 % (live) >= guard 95 %': ['usage', /^held: weekly usage at the stop \(96\.0 % of 95 %\)$/],   // model-limits S3c: the number was Claude Code's live reading
   'usage: Fable 96.0 % >= guard 95 %': ['usage', /^held: Fable usage at the stop \(96\.0 % of 95 %\)$/],   // model-limits S2b: a calibrated model at the weekly stop
   'usage: Fable 96 % >= guard 95 %': ['usage', /^held: Fable usage at the stop \(96 % of 95 %\)$/],   // round 2: an as-calibrated reading (no rate), the same term
   'usage: Fable unknown': ['usage', /^held: Fable usage not measured$/],
@@ -140,6 +141,9 @@ test('literal samples: every term kind has its code and words, never the raw ter
   assert.equal(none.clears, 'by itself at the weekly reset'); assert.doesNotMatch(none.reason, /as calibrated/);
   assert.equal(none.fix, 'wait for the reset, or route Fable work elsewhere (policy.fallbacks)');
   assert.equal(waitWords('usage: weekly 96.0 % >= guard 95 %', { reading: null }).clears, 'by itself at the weekly reset');
+  // model-limits S3c: the reason says which reading the guard's number is - Claude Code's live one, or Norn's estimate
+  assert.equal(waitWords('usage: weekly 96.0 % (live) >= guard 95 %').reason, "the week's usage (96.0 %, Claude Code's live reading) reached the weekly stop (95 %)");
+  assert.equal(waitWords('usage: weekly 96.0 % >= guard 95 %').reason, "the week's usage (96.0 %, Norn's estimate) reached the weekly stop (95 %)");
   assert.doesNotMatch(waitWords('usage: Fable unknown').fix, /under 10 %/, 'a calibration under 10 % is no longer unknown');
   assert.equal(waitWords('reserved: the free Claude slot is kept for other (reserve_claude_workers, 1 owed)').setting, 'reserve_claude_workers');
 });
