@@ -87,7 +87,9 @@ test('the first /api/usage after a restart answers kept: under FIRST_MS, no star
     // what the page does not show is not sent (each one checked against engine/dash/pages/spend.mjs)
     for (const k of ['cross', 'since', 'days']) assert.ok(!(k in p.week), `week.${k}`);
     // usage-context S7d: the key rows ride along (the Agent CLI view lists them), with only the fields it shows
-    assert.deepEqual(p.week.models.map(m => m.key.effort).sort(), ['high', 'xhigh'], 'one row per key: the week at high and at xhigh');
+    const ks = p.week.models.filter(m => m.key.effort);   // the fixture's own runs name no effort
+    assert.deepEqual(ks.map(m => m.key.effort).sort(), ['high', 'xhigh'], 'one row per key: the week at high and at xhigh');
+    assert.equal(ks.reduce((n, m) => n + m.runs, 0), inWeek, 'every week run in one key row');
     assert.deepEqual(Object.keys(p.week.models[0]).sort(), ['cli', 'ctx_mean', 'key', 'outcomes', 'pct', 'per_done', 'runs', 'turns', 'usd']);
     assert.deepEqual(Object.keys(p.week.models[0].key).sort(), ['effort', 'label', 'window']);
     assert.deepEqual(Object.keys(p.rows[0]).sort(), ['cache_create', 'cache_read', 'day', 'executor', 'family', 'input', 'lane', 'output', 'pct', 'running', 'runs', 'tokens']);

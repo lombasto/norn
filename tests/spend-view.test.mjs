@@ -1,6 +1,6 @@
 // META-OPS-R1 #7: the Spend page - /api/usage over fixture state (Claude transcript fallback for a run with no final json, Codex
 // live rollout total), cached one UI tick (15 s), the window clamp, All projects; the renderer and its group-by. Temp dirs only.
-// reads: engine/dash/routes/shell.mjs
+// reads: engine/dash/routes/shell.mjs, engine/dash/routes/spend.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
