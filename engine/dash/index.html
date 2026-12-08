@@ -445,7 +445,7 @@ function paintMain(d) {
 // only when the project changes. A row it adds fades in and keeps a thread pinned to its newest pinned; the owner's own line takes the "sending" mark's place; a closed turn's
 // liveness numbers go to the browser's user timing (performance mark `chat-turn`: the ms from Enter to his line, the first and last
 // painted character, and "working" cleared)
-const chatView = createChatView({ get, ctx: () => ({ prose: proseKeys(C), sanitize, open: S.homeOpen, full: S.homeFull.get(S.project), dwarves: S.last?.dwarves }),
+const chatView = createChatView({ get, ctx: () => ({ prose: proseKeys(C), sanitize, open: S.homeOpen, full: S.homeFull.get(chatView.project), dwarves: S.last?.dwarves }),
   added: (li, e) => { const sc = chatView.root; if (sc.scrollHeight - sc.scrollTop - sc.clientHeight - li.offsetHeight < 60) sc.scrollTop = sc.scrollHeight; play([li], 'enter');
     const x = chatOut.get('chat'); if (e.kind === 'you' && x && !x.landed && x.text === e.text) { chatOut.landed('chat'); chatPaint(); } cwin.paint(); },
   state: st => cwin.status(st), turned: t => performance.mark('chat-turn', { detail: t }) });
@@ -454,24 +454,31 @@ const chatView = createChatView({ get, ctx: () => ({ prose: proseKeys(C), saniti
 // controller's one home). I1: its inbox panel draws the Inbox page's own cards (pages/inbox.mjs inboxPanel) from GET /api/inbox, and
 // Now / Orders from GET /api/home's side rows; after each paint the answer marks and the prose chips, as on the page. X2a: it reads its
 // own feed (GET /api/home) and hands it to the same chatView (side / status / filter); its "/" menu is home.mjs slashMenu. X2b: its "..."
-// head is home.mjs chatHead (cwindow.mjs), its picker's buttons go through pickNow / pickDirty below
-const cwin = createWindow({ chat: chatView.root, last: () => chatView.last, top: () => ($('header')?.offsetHeight || 0) + ($('#tabs')?.offsetHeight || 0),
+// head is home.mjs chatHead (cwindow.mjs), its picker's buttons go through pickNow / pickDirty below. M1b: its head's switcher shows another
+// project's controller (cwin.shows); open re-points the one conversation to it, and the page stays where it is
+const cwin = createWindow({ open: p => { if (chatView.project !== p) chatView.open(p).catch(e => err('Chat failed: ' + e.message)); cwStream(p); }, chat: chatView.root, last: () => chatView.last, top: () => ($('header')?.offsetHeight || 0) + ($('#tabs')?.offsetHeight || 0),
   view: chatView, home: p => get(`/api/home?project=${encodeURIComponent(p)}`), menu: slashMenu, fail: e => err('The controller window could not read its feed: ' + e.message), headDrawn: () => pickDirty(),
   stop: () => post('/api/chat/interrupt', { project: chatView.project }).then(() => err('')).catch(e => err('Not stopped: ' + e.message)),
   // X2d: under all projects Needs you and Resolved are every project's (the Inbox's route reads all); Now and Orders are one project's (inboxPanel says so)
-  inbox: async v => { const q = `project=${encodeURIComponent(S.project)}`, one = v === 'now' || v === 'orders', d = one ? S.project === 'all' ? {} : (await get(`/api/home?${q}`)).side ?? {} : await get(`/api/inbox?${q}`);
-    return inboxPanel(v, d, { project: S.project, now: Date.now(), sanitize, prose: proseKeys(C), look: look(), art: assetImg }); },
+  inbox: async v => { const w = cwin.shows, q = `project=${encodeURIComponent(w)}`, one = v === 'now' || v === 'orders', d = one ? w === 'all' ? {} : (await get(`/api/home?${q}`)).side ?? {} : await get(`/api/inbox?${q}`);
+    return inboxPanel(v, d, { project: w, now: Date.now(), sanitize, prose: proseKeys(C), look: look(), art: assetImg }); },
   drawn: () => { answerPaint(false); proseLinks(C); } });
 // I1: a link with a question id (#q=Q-n) opens the window on that question, at the start and on a hash change; the hash is then dropped
 // (the window keeps the question, a reload does not open it again)
 function qLink() { const id = questionOf(location.hash); if (!id) return; cwin.question(id); history.replaceState(null, '', location.pathname + location.search); }
 addEventListener('hashchange', qLink); qLink();
 const chatBox = () => cwin.box;
-// the conversation and the window follow the header's project: its tail is read again only when the project changes; under all projects
-// there is no one conversation, the window shows its inbox panel only (X2d)
-function chatFollow() {
-  if (S.project && S.project !== 'all' && chatView.project !== S.project) chatView.open(S.project).catch(e => err('Chat failed: ' + e.message));
-  cwin.project(S.project);
+// the conversation and the window follow the header's project, or the window's pick (M1b: cwin's open re-points the conversation; its tail is
+// read again only when the project changes); under all projects there is no one conversation, the window shows its inbox panel only (X2d)
+function chatFollow() { cwin.project(S.project); cwStream(cwin.shows); }
+// M1b: the page's stream is the header's one project, so a picked project's chat lines and feed pokes ride a stream of its own while the two
+// differ (a second connection only then); a stream of all projects carries every chat already
+let cwES = null;
+function cwStream(p) {
+  if (p === S.project || S.project === 'all') p = null; if (cwES?.p === p) return; cwES?.close(); cwES = null; if (!p) return;
+  const w = cwES = new EventSource(`/api/stream?project=${encodeURIComponent(p)}`); w.p = p;
+  w.addEventListener('chat', m => { let d = {}; try { d = JSON.parse(m.data); } catch {} chatView.event(d); });
+  for (const k of ['hello', 'rec', 'derived', 'state']) w.addEventListener(k, () => { cwin.feedPoke(); if (k === 'rec') cwin.inboxPoke(); });
 }
 // META-CHAT-CONTROLS R1: the "/" menu under the box (Norn's commands, then the session's own), the picker's two buttons
 // X2b: the picker in the window's "..." head, judged against the window's own feed's status
@@ -480,16 +487,16 @@ function pickDirty() {
   const b = pickOf('model')?.closest('.chead')?.querySelector('[data-act="chat-default"]'), st = pickSt(); if (!b || !st) return;
   b.disabled = !st.pick && pickOf('model').value === st.defaults?.model && pickOf('effort').value === st.defaults?.effort;
 }
-const pickNow = () => post('/api/chat/pick', { project: S.project, model: pickOf('model').value, effort: pickOf('effort').value });
+const pickNow = () => post('/api/chat/pick', { project: cwin.shows, model: pickOf('model').value, effort: pickOf('effort').value });
 document.addEventListener('change', e => { if (/^pick-(model|effort)$/.test(e.target.id)) pickDirty(); if (e.target.matches?.('select[data-br=lane]')) { S.br.lane = e.target.value; lanesRepaint(); } });
 document.addEventListener('toggle', e => { const ck = e.target.matches?.('#thread details.ck[data-ck]') ? e.target.closest('li')?.dataset.key : null; if (!ck) return; if (e.target.open) { S.homeOpen.add(ck); ckLoad(e.target.dataset.ck); } else S.homeOpen.delete(ck); }, true);
 // home-speed S1: a check-in row's ledger text comes on its first open (GET /api/home part=checkin), kept per project so a repaint draws it
 // at once; a failed load says why and is asked again on the next open
 async function ckLoad(ts) {
-  const p = S.project, m = S.homeFull.get(p) ?? S.homeFull.set(p, new Map()).get(p);
+  const p = chatView.project, m = S.homeFull.get(p) ?? S.homeFull.set(p, new Map()).get(p);   // M1b: the thread's project (the window's)
   if (Array.isArray(m.get(ts))) return;
   try { m.set(ts, (await get(`/api/home?project=${encodeURIComponent(p)}&part=checkin&ts=${encodeURIComponent(ts)}`)).entries); } catch (x) { m.set(ts, x.message); }
-  if (S.project === p) for (const b of document.querySelectorAll(`#thread details.ck[data-ck="${CSS.escape(ts)}"] .ck-full`)) b.innerHTML = checkinBody(m.get(ts), { project: p, prose: proseKeys(C), sanitize });
+  if (chatView.project === p) for (const b of document.querySelectorAll(`#thread details.ck[data-ck="${CSS.escape(ts)}"] .ck-full`)) b.innerHTML = checkinBody(m.get(ts), { project: p, prose: proseKeys(C), sanitize });
 }
 // inbox-live S1: a message on its way stands in the thread at once (marked "sending") until the thread's own line replaces it; a second
 // Enter in flight sends nothing. dash-speed S14: the words leave the box for that row; a send the server refused stays in the thread
@@ -509,7 +516,7 @@ async function chatSend(text = chatBox().value.trim()) {
   if (!text || !chatOut.send('chat', { text, typed: true })) return;
   const t = chatBox(); if (t.value.trim() === text) { t.value = ''; cwin.slash(); }   // the words move from the box to the thread
   chatView.sent(); chatPaint(); step('pending:chat'); chatView.root.scrollTop = chatView.root.scrollHeight;   // the owner's own words: in view
-  try { const r = await post('/api/chat/send', { project: S.project, text }); err('');
+  try { const r = await post('/api/chat/send', { project: cwin.shows, text }); err('');
     chatOut.ok('chat'); if (!r?.command) cwin.sent();
     cwin.feedPoke();   // a taken send changes the status (a message waits; a command's answer, /model ..., sets it): the window reads its feed once, and its state words say the send (X2c, home.mjs sentState). The thread's own lines come on the stream (chatView)
   }
@@ -882,7 +889,7 @@ document.addEventListener('click', e => {
   // R1: the filter lives in the URL too (a reload keeps it); a paint uses Home data only (S.last of another tab = a fresh render)
   if (d.act === 'slash') { const t = chatBox(); t.value = d.slash + ' '; draftNote(t); t.focus(); for (const m of document.querySelectorAll('.slashmenu')) m.hidden = true; return; }
   if (d.act === 'chat-pick') { act(async () => { await pickNow(); cwin.feedPoke(); }); return; }   // X2b: the window's chip shows the new model (its own feed)
-  if (d.act === 'chat-default') { act(async () => { await pickNow(); await post('/api/chat/default', { project: S.project }); cwin.feedPoke(); }); return; }
+  if (d.act === 'chat-default') { act(async () => { await pickNow(); await post('/api/chat/default', { project: cwin.shows }); cwin.feedPoke(); }); return; }
   if (d.act === 'open-setting') { settingsOpen(d.setting); return; }
   if (d.act === 'settings-close') { settingsClose(); return; }
   if (d.act === 'look') { setLook(look() === 'norn' ? 'classic' : 'norn'); return; }   // Settings' Look / Theme (this browser)
@@ -1049,7 +1056,7 @@ $('#tick').onclick = () => { if (!confirmAct({ does: `Run ${S.project}'s check-i
 // (or /api/project/new) with the page token; the step is derived from GET /api/adopt, so a reload / another device lands in the same place ----
 async function loadProjects() {
   const { projects } = await get('/api/projects');
-  S.projects = projects;
+  S.projects = projects; cwin.projects(projects.map(p => p.name));   // M1b: the window's switcher lists the registered projects
   if (S.project && S.project !== 'all' && !projects.some(p => p.name === S.project)) S.project = null;
   if (S.project || !S.adoptAdd) S.project = pickProject(projects, { url: S.project, saved: (() => { try { return localStorage.getItem('meta-project'); } catch { return null; } })() });   // META-HOME-POLISH R1
   paintWorkers();

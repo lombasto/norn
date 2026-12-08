@@ -32,6 +32,11 @@
 // X2d (X2-PLAN 3): every link that opened the Inbox page opens the panel (question(id): the index's one act cw-panel, id optional - a
 // question or a card's element id, marked). Under all projects (project 'all') the window shows the panel only: every project's
 // questions, read by the index from GET /api/inbox?project=all; there is no one conversation, so its place says "choose a project".
+// M1b (PLAN 3.5, 3.8, RM-a-104): a switcher in the head (a select of the registered projects: projects(names), the index's GET /api/projects)
+// shows another project's controller in the window and leaves the page and the header's project alone: the window's project (shows) is the
+// pick, else the header's. o.open(p) re-points the conversation when it changes (index.html: chatView.open and the window's own stream).
+// The pick is kept per device with the header's project it was made under, and dropped when the header changes project (all projects too:
+// there the window shows the panel only) or the picked project is no longer registered. One project registered: nothing to switch to.
 import { HOME_FILTERS, chatHead, sentState } from './home.mjs';
 export const DOCK_W = 460, DOCK_MIN = 1100, FLOAT_W = 452, FLOAT_H = 640, PHONE = 700, KEY = 'meta-cw', PANEL_W = 508;
 /** the state stream's keys the feed (GET /api/home: the thread's run, check-in and merge rows, the chat's status) may change on */
@@ -65,7 +70,8 @@ export function keyboard(vv, vh) {
 }
 function load(store) {
   try { const v = JSON.parse(store.getItem(KEY) ?? 'null'); if (!v || typeof v !== 'object') return {};
-    return { mode: MODES.includes(v.mode) ? v.mode : 'minimized', open: MODES.includes(v.open) && v.open !== 'minimized' ? v.open : 'docked', x: num(v.x), y: num(v.y), w: num(v.w) ?? FLOAT_W, h: num(v.h) ?? FLOAT_H, panel: v.panel === true,
+    const k = v.pick, pick = k && typeof k.on === 'string' && typeof k.to === 'string' ? { on: k.on, to: k.to } : null;   // M1b: { on: the header's project, to: the pick }
+    return { pick, mode: MODES.includes(v.mode) ? v.mode : 'minimized', open: MODES.includes(v.open) && v.open !== 'minimized' ? v.open : 'docked', x: num(v.x), y: num(v.y), w: num(v.w) ?? FLOAT_W, h: num(v.h) ?? FLOAT_H, panel: v.panel === true,
       filter: HOME_FILTERS.some(f => f[0] === v.filter) ? v.filter : 'all' }; }
   catch { return {}; }   // no storage (private mode, a blocked site) or a value that is not JSON: the window starts minimized with its default place
 }
@@ -74,25 +80,27 @@ function load(store) {
  *  now, every / clear (setInterval / clearInterval: the bar's clock), top () -> px above the page area (the header and the page bar),
  *  inbox (view) -> Promise<HTML> the panel's view, drawn (el) after each panel paint (index.html: the answer marks, the prose chips),
  *  home (project) -> Promise<GET /api/home> the feed, view { side, status, filter } the conversation's, menu (text, status) -> HTML the "/" menu,
- *  later (fn, ms) setTimeout, fail (error) a feed read that failed, headDrawn () the head redrawn with a choice kept in its selects }
- *  -> { el, bar, box, mode, fed, set, page, project, status, count, paint, move, size, place, question, sent, inboxPoke, feedPoke, slash } */
+ *  open (p) the window's project changed to one with a conversation (M1b: re-point the chat), later (fn, ms) setTimeout, fail (error) a feed read that failed, headDrawn () the head redrawn with a choice kept in its selects }
+ *  -> { el, bar, box, mode, fed, shows, set, page, project, projects, status, count, paint, move, size, place, question, sent, inboxPoke, feedPoke, slash } */
 export function createWindow({ doc = globalThis.document, win = globalThis.window, store = globalThis.localStorage, chat, last = () => '', stop = () => {}, now = () => Date.now(), every = (fn, ms) => globalThis.setInterval(fn, ms), clear = h => globalThis.clearInterval(h), top = () => 0, inbox: read = null, drawn = () => {},
-  home = null, view: conv = null, menu = null, later = (fn, ms) => globalThis.setTimeout(fn, ms), fail = () => {}, headDrawn = () => {} } = {}) {
-  const s = { mode: win.innerWidth > PHONE ? 'docked' : 'minimized', open: 'docked', x: null, y: null, w: FLOAT_W, h: FLOAT_H, panel: false, filter: 'all', ...load(store) };
+  home = null, view: conv = null, menu = null, later = (fn, ms) => globalThis.setTimeout(fn, ms), fail = () => {}, headDrawn = () => {}, open = () => {} } = {}) {
+  const s = { mode: win.innerWidth > PHONE ? 'docked' : 'minimized', open: 'docked', x: null, y: null, w: FLOAT_W, h: FLOAT_H, panel: false, filter: 'all', pick: null, ...load(store) };
   let hosting = false, fSeq = 0, fOut = false, fAgain = false, fed = null, approvals = 0, hOn = false, hHtml = null;   // hOn: the "..." head shown; hHtml its last markup   // X2a: the window hosts the conversation (its feed read on the change), the feed's read number / one out / a poke meanwhile, its last status, its approvals
   let tab = '', view = 'needs', qOn = null, qGo = false, pOn = false, seq = 0, html = null;   // the page shown, the panel's view, the question a link opened it on (qGo: not yet brought into view), the panel shown, its read's number, its last HTML
-  let sent = null, proj = '', st = {}, n = 0, ticker = null, keep = { top: 0, end: true }, drag = null, resizing = false, rootDock = null, rootTop = null, rootBar = null, pane = 'chat', kb = { top: 0, bottom: 0 }, stopped = false;   // sent: a taken send its turn has not shown yet (X2c); pane: the sheet's tab; kb: keyboard()
+  let sent = null, proj = '', st = {}, n = 0, ticker = null, keep = { top: 0, end: true }, drag = null, resizing = false, rootDock = null, rootTop = null, rootBar = null, pane = 'chat', kb = { top: 0, bottom: 0 }, stopped = false, hp = '', names = null, swKey = null;   // hp: the header's project, names: the registered ones (M1b); sent: a taken send its turn has not shown yet (X2c); pane: the sheet's tab; kb: keyboard()
   const mk = (tag, cls, text) => { const x = doc.createElement(tag); if (cls) x.className = cls; if (text) x.textContent = text; return x; };
   const el = mk('div', 'cw'); el.id = 'cwin'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', 'Controller'); el.hidden = true;
   const bar = mk('div', 'cw-bar'); bar.setAttribute('role', 'button'); bar.setAttribute('tabindex', '0'); bar.title = 'Open the controller';
   const bProj = mk('b', 'cw-proj'), bState = mk('span', 'cw-state'), bLast = mk('span', 'cw-last'), bCount = mk('span', 'cw-count');
   for (const x of [bProj, bState, bLast, bCount]) bar.appendChild(x);
   const head = mk('div', 'cw-head'), hName = mk('b', 'cw-name', 'Controller'), hProj = mk('span', 'cw-proj'), hState = mk('span', 'cw-state'), tools = mk('span', 'cw-tools');
+  // M1b: the switcher - the select names the window's project (hProj then hidden: one name)
+  const sw = mk('select', 'cw-switch'); sw.setAttribute('aria-label', 'Project of this window'); sw.title = "Talk to another project's controller here (the page stays)"; sw.hidden = true; sw.addEventListener('change', () => pickTo(sw.value));
   const ibtn = mk('button', 'ghost cw-ibtn', 'Inbox'); ibtn.type = 'button'; ibtn.dataset.cwp = 'inbox'; ibtn.title = 'The inbox beside the conversation'; ibtn.addEventListener('click', () => { s.panel = !s.panel; save(); place(); });
   // X2b: the "..." opens the chat's head (home.mjs chatHead) under the head row
   const more = mk('button', 'ghost cw-more', '…'); more.type = 'button'; more.dataset.cwp = 'more'; more.title = "Model, effort, context and today's cost"; more.setAttribute('aria-label', more.title); more.addEventListener('click', () => { hOn = !hOn; place(); });
   const cHead = mk('div', 'cw-chead');
-  for (const x of [hName, hProj, hState, mk('span', 'spacer'), more, ibtn, tools]) head.appendChild(x);
+  for (const x of [hName, hProj, sw, hState, mk('span', 'spacer'), more, ibtn, tools]) head.appendChild(x);
   // X2a: the six filters (home.mjs HOME_FILTERS) under the head; the choice goes to the conversation and is kept per device
   const filters = mk('div', 'cw-filters'); filters.setAttribute('role', 'group'); filters.setAttribute('aria-label', 'Show');
   const fBtns = new Map(HOME_FILTERS.map(([f, name]) => { const b = mk('button', 'ghost', name); b.type = 'button'; b.dataset.cwf = f; b.addEventListener('click', () => { s.filter = f; save(); conv?.filter(f); place(); }); filters.appendChild(b); return [f, b]; }));
@@ -112,7 +120,7 @@ export function createWindow({ doc = globalThis.document, win = globalThis.windo
   for (const x of [bar, head, tabs, cHead, filters, pick, body, inbox, form]) el.appendChild(x);   // the box last: on a phone the sheet's foot, above the keyboard
   body.appendChild(chat); doc.body.appendChild(el);   // X2c: the conversation's one home, from the first paint
 
-  const save = () => { try { store.setItem(KEY, JSON.stringify({ mode: s.mode, open: s.open, x: s.x, y: s.y, w: s.w, h: s.h, panel: s.panel, filter: s.filter })); } catch { /* private mode, a full quota: kept for this page only */ } };
+  const save = () => { try { store.setItem(KEY, JSON.stringify({ pick: s.pick, mode: s.mode, open: s.open, x: s.x, y: s.y, w: s.w, h: s.h, panel: s.panel, filter: s.filter })); } catch { /* private mode, a full quota: kept for this page only */ } };
   const shown = () => layout(s, win.innerWidth, win.innerHeight);
   const atEnd = () => chat.scrollHeight - chat.scrollTop - chat.clientHeight < 60;
   const back = () => { chat.scrollTop = keep.end ? chat.scrollHeight : keep.top; };   // a moved or re-shown node lost its scroll offset: put it back (pinned to the newest if it was)
@@ -141,6 +149,7 @@ export function createWindow({ doc = globalThis.document, win = globalThis.windo
     el.hidden = off; el.dataset.mode = L.mode;
     bar.hidden = !min; head.hidden = min; tabs.hidden = !sh; body.hidden = form.hidden = filters.hidden = away || all; pick.hidden = away || !all; more.hidden = all; cHead.hidden = !hOn || body.hidden; more.setAttribute('aria-expanded', String(hOn));
     for (const [f, x] of fBtns) x.setAttribute('aria-pressed', String(f === s.filter));
+    const swOn = !off && !all && names?.length > 1 && names.includes(proj); sw.hidden = !swOn; hProj.hidden = swOn; if (swOn && sw.value !== proj) sw.value = proj;   // M1b
     Object.assign(el.style, { left: f ? P.x + 'px' : '', top: f ? b.y + 'px' : k ? kb.top + 'px' : '', width: f ? P.w + 'px' : '', height: f ? b.h + 'px' : '', bottom: k ? kb.bottom + 'px' : '' });
     // a root custom property restyles the whole page, and top() reads layout: each only when it changes / when it is used (maximized)
     const dock = off ? 0 : L.dock, t = !off && L.mode === 'maximized' ? top() : rootTop ?? 0;
@@ -201,6 +210,15 @@ export function createWindow({ doc = globalThis.document, win = globalThis.windo
     const was = shown().mode; s.mode = m; if (m !== 'minimized') s.open = m; save(); place();
     if (was === 'minimized' && m !== 'minimized') { back(); if (focus && shown().mode !== 'sheet') box.focus?.(); }   // a phone's keyboard would cover half the sheet just opened to read; a question link opens it to read the question
   }
+  // M1b: the window's project - the pick made under the header's project (still registered), else the header's. A change re-points the
+  // conversation first (o.open), then drops what the old project's reads were (the inbox's, the feed's) and reads the new one's
+  const picked = () => { const k = s.pick; return k && hp && hp !== 'all' && k.on === hp && (!names || names.includes(k.to)) ? k.to : hp; };
+  function follow() {
+    const was = proj, on = pOn, host = hosting; proj = picked(); const moved = proj !== was;
+    if (moved) { if (proj && proj !== 'all') open(proj); html = null; fSeq++; fOut = fAgain = false; fed = null; approvals = 0; if (was) { qOn = null; qGo = false; delete inbox.dataset.q; } }
+    place(); if (moved && proj && on) fill(); if (moved && host && hosting) feed();
+  }
+  function pickTo(p) { if (!names?.includes(p) || !hp || hp === 'all') { sw.value = proj; return; } s.pick = p === hp ? null : { on: hp, to: p }; save(); follow(); }   // a name not registered is no pick
   function show(p) { pane = p; place(); if (p === 'chat' && !body.hidden) back(); }   // the chat came back from display:none without its scroll offset
   // the keyboard, read in the visual viewport's own events (never in a page paint): a change moves an open sheet
   const vv = win.visualViewport, keys = () => { const x = keyboard(vv, win.innerHeight); if (x.top !== kb.top || x.bottom !== kb.bottom) { kb = x; place(); } };
@@ -217,7 +235,7 @@ export function createWindow({ doc = globalThis.document, win = globalThis.windo
   // W3: the running turn's one interrupt - a turn is the same while busy holds with the same start (since); a new one can be stopped again
   function interrupt() { if (!st.busy || stopped) return false; stopped = true; stop(); return true; }
   // moved by its head, resized by its corner (CSS resize): the size is read when the hand lets go
-  head.addEventListener('pointerdown', e => { const L = shown(); if (L.mode !== 'floating' || e.target.closest?.('button')) return; drag = { dx: e.clientX - L.box.x, dy: e.clientY - L.box.y }; head.setPointerCapture?.(e.pointerId); });
+  head.addEventListener('pointerdown', e => { const L = shown(); if (L.mode !== 'floating' || e.target.closest?.('button, select')) return; drag = { dx: e.clientX - L.box.x, dy: e.clientY - L.box.y }; head.setPointerCapture?.(e.pointerId); });
   head.addEventListener('pointermove', e => { if (drag) move(e.clientX - drag.dx, e.clientY - drag.dy); });
   head.addEventListener('pointerup', () => { drag = null; });
   el.addEventListener('pointerdown', e => { resizing = shown().mode === 'floating' && !head.contains(e.target); });
@@ -226,12 +244,18 @@ export function createWindow({ doc = globalThis.document, win = globalThis.windo
   place();
   return {
     el, bar, box, get mode() { return s.mode; }, /** X2b: the feed's last status (index.html pickDirty) */ get fed() { return fed; }, set, move, size, place, paint,
+    /** M1b: the project the window shows (its chat, its sends, its picker): the pick, else the header's */
+    get shows() { return proj; },
     /** the page painted (index.html paintMain): nothing of the window moves - only to or from the Inbox page the panel draws the cards the page does not */
     page(tabp) { const swap = (tab === 'inbox') !== (tabp === 'inbox'); tab = tabp; if (swap && pOn) fill(); },
     // another project's inbox: read again if it was shown (newly shown, place() reads it); a link's question is kept through the first project the page sets
     // X2a: another project's feed too - the read out for the old one is dropped; hosting already, read it now (newly hosting, place() reads it)
-    project(p) { const was = proj, on = pOn, host = hosting; proj = p ?? ''; if (proj !== was) { html = null; fSeq++; fOut = fAgain = false; fed = null; approvals = 0; if (was) { qOn = null; qGo = false; delete inbox.dataset.q; } }
-      place(); if (proj !== was && proj && on) fill(); if (proj !== was && host && hosting) feed(); },
+    // M1b: the header's project; another one (no project yet at the boot is none) drops the pick
+    project(p) { const h = p ?? ''; if (h && s.pick && s.pick.on !== h) { s.pick = null; save(); } hp = h; follow(); },
+    /** M1b: the registered projects' names (GET /api/projects): the switcher's options; a pick no longer registered is dropped */
+    projects(list) { names = [...(list ?? [])]; if (s.pick && !names.includes(s.pick.to)) { s.pick = null; save(); }
+      const k = names.join('|'); if (k !== swKey) { swKey = k; sw.textContent = ''; for (const n of names) { const o = mk('option', '', n); o.value = n; sw.appendChild(o); } }
+      follow(); },
     /** the chat's state (chatview's state callback): { busy, doing, since } */
     status(x) { const y = { ...(x ?? {}) }; if (!y.busy || y.since !== st.since) stopped = false; if (y.busy) sent = null; st = y; place(); },   // a turn settles a taken send
     /** X2c: a send was taken (index.html chatSend): the state words say so until the status shows its turn */

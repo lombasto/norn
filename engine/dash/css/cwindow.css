@@ -20,6 +20,8 @@ body{margin-right:var(--cw-dock,0px)}
 /* the head: name, project, state; the four states as buttons. Floating, it is the handle the window is moved by */
 .cw-head{display:flex;align-items:center;gap:8px;min-width:0;padding:6px 10px;border-bottom:1px solid var(--line);background:var(--soft);user-select:none}
 .cw-head .cw-proj{color:var(--mute)}
+/* M1b: the project switcher names the window's project; it shrinks (its name cut) before the head overflows at 390 px */
+.cw-switch{flex:0 1 auto;min-width:0;max-width:12em;padding:1px 4px;text-overflow:ellipsis;font-size:13px}
 .cw[data-mode=floating] .cw-head{cursor:move;touch-action:none}
 .cw-tools{display:flex;flex:none;gap:2px;cursor:default}.cw-tools button{padding:2px 8px}.cw-tools button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
 /* X2a: the six filters under the head (home.mjs HOME_FILTERS), wrapped: never wider than the window at 390 px */
