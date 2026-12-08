@@ -140,8 +140,8 @@ export function modelReadings(o, now = new Date()) {
   return { models, uncalibrated: BUILT_IN.families.filter(f => !isCal(f)), next: resetIso ? nextReset(resetIso, now.getTime()) : null };
 }
 // the STATUS words of modelReadings (PLAN-S2 4.2): one line per calibrated family, one for the rest. A reading with no rate (DEC-a-821)
-// prints its number without the ~ (as entered, not estimated) so usageguard.modelHold reads it with the rated one's expression; a stale one's
-// words come after its number for the same reason
+// prints its number without the ~ (as entered, not estimated); a stale one's words come after its number. The usage guard reads the
+// account reading's models[] (usageguard.modelHold), not these words
 function modelLines(m, B) {
   const M = x => `${N(x / 1e6, 1)}M`, reset = m.next ? utcMin(new Date(m.next)) : ps(B.reset);
   const fix = x => (x.state === 'no reset' ? 'no weekly reset set: Settings > Weekly reset' : 'a reading under 10 % cannot set the rate: calibrate again at >= 10 %');
@@ -309,7 +309,7 @@ function writeReading(stateRoot, reading) {
 // one line a lane of this home that is not archived: lanestate.mjs stateLine, the words the Lanes row says, over the state dir's files,
 // the digest's queued rows (the fill walk's ready / terms; none without a digest), the PAUSED file buildStatus read and the derived roadmap
 // items (another home's lane reads 'away': that home's STATUS lists it) and the project's lane rules (o.policy: the project's policy). L-21: a log the world cannot read (a torn deliverables log) is
-// one line that says so, as the Digest says its own - STATUS.md is still written (the fill reads its RATE_OK), and no lane line is
+// one line that says so, as the Digest says its own - STATUS.md is still written (the check-in reads its RATE_OK), and no lane line is
 // guessed from the logs that did parse
 function laneLines(o, pause) {
   const dg = o.digest && !o.digest.error ? o.digest : null, home = homeOf(o.state)?.id ?? null;

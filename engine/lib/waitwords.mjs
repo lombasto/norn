@@ -66,8 +66,8 @@ function usageWords(t, { billing, reading }) {
       : W('usage', short, { reason: 'the weekly usage is not measured yet, and the usage guard holds Claude work it cannot measure (Billing is not set)', setting: 'billing',
         fix: 'set Billing (Settings): on API billing choose api (no weekly limit, nothing to measure); on a plan (pro, max-5x, max-20x, ultra) choose it, then run norn calib --pct N with the weekly % claude.ai shows', extra: { command: 'norn calib --pct N' } });
   }
-  if (t === 'usage: RATE_OK unknown') return W('usage', 'held: hourly usage not measured yet', { reason: 'the hourly usage rate is not measured yet (STATUS.md has no RATE_OK line)', setting: 'billing',
-    fix: 'run norn status (the tick writes STATUS.md every pass; the tick log says why it did not); on API billing set Billing (Settings) to api', extra: { command: 'norn status' } });
+  if (t === 'usage: RATE_OK unknown') return W('usage', 'held: hourly usage not measured yet', { reason: 'the hourly usage rate is not measured yet (no account usage reading under this budget yet: a tick of any project counts it)', setting: 'billing',
+    fix: 'run norn status (every tick writes the account reading; the tick log says why it did not); on API billing set Billing (Settings) to api', extra: { command: 'norn status' } });
   if (t === 'usage: RATE_OK=0') return W('usage', 'held: usage over the hourly cap', { reason: 'Claude usage over the last 2 h is above the hourly rate cap', setting: 'usage_rate_cap_pct_per_h',
     clears: 'by itself as the trailing 2 h rate falls under the cap', fix: 'wait, or raise the usage rate cap (Settings)' });
   // model-limits S3c (usageguard.guardRefusal): " (live)" = the number is Claude Code's own reading; without it, Norn's estimate

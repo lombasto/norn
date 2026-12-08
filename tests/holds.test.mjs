@@ -12,6 +12,7 @@ import { digest } from '../engine/lib/digest.mjs';
 import { renderDigest } from '../engine/lib/views.mjs';
 import { renderTab } from '../engine/dash/ui.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
+import { readingFile, readingStamp } from '../engine/lib/liveusage.mjs';
 import { fixture } from './helpers/dash-fixture.mjs';
 
 const W = 'usage: weekly unknown';
@@ -73,12 +74,12 @@ test('trackHold / holdItem / holdNoticeDue: one episode, its since kept, one not
 test('the queue + the digest: a weekly-unknown hold of every queued run is digest row 0b (and leaves with the hold)', () => {
   const t = mkTmp('meta-holds-q-'), state = path.join(t, 'state', 'demo'), locks = path.join(t, 'state', 'locks');
   for (const d of [state, locks]) fs.mkdirSync(d, { recursive: true });
-  const status = path.join(state, 'STATUS.md'), budget_file = path.join(t, 'budget.json');
-  fs.writeFileSync(budget_file, JSON.stringify({ max_claude_workers: 1, weekly_stop_pct: 95, billing: 'max-5x' }));   // GAP-2: the fill reads the budget file live
+  const budget_file = path.join(t, 'budget.json'), budget = { max_claude_workers: 1, weekly_stop_pct: 95, billing: 'max-5x' };
+  fs.writeFileSync(budget_file, JSON.stringify(budget));   // GAP-2: the fill reads the budget file live
   for (const [n, stage] of [[1, 'S1'], [2, 'MERGE']]) {
     const wt = path.join(t, 'wt' + n), brief = path.join(t, `b${n}.md`);
     fs.mkdirSync(wt, { recursive: true }); fs.writeFileSync(brief, 'mode: done\n');
-    queueRun({ state, locksDir: locks, executor: 'fake', lane: 'l' + n, stage, worktree: wt, notes: path.join(t, 'NOTES.md'), brief, budget_file, statusFile: status, policy: { auto_resume_max: 0 }, tick: null });
+    queueRun({ state, locksDir: locks, executor: 'fake', lane: 'l' + n, stage, worktree: wt, notes: path.join(t, 'NOTES.md'), brief, budget_file, policy: { auto_resume_max: 0 }, tick: null });
   }
   const now = Date.now(), rows = readiness(state, { now });
   assert.ok(rows.every(r => r.account === true && r.terms.includes(W)), JSON.stringify(rows));
@@ -90,7 +91,7 @@ test('the queue + the digest: a weekly-unknown hold of every queued run is diges
   const md = renderDigest(d);
   assert.match(md, /0b EVERYTHING HELD .*\n- HOLD 2 queued run\(s\) incl\. 1 merge\(s\) held since .* \(90 min\) on "usage: weekly unknown": .*fix: run norn calib --pct N/);
   assert.equal(digest(state, { policy: { holds: { notice_min: 120 } } }, { now, git: () => null, dlv: [] }).sections.hold, undefined, 'under its own threshold: no row');
-  fs.writeFileSync(status, '- estimated weekly now ~40.0 %\nRATE_OK=1\n');
+  fs.writeFileSync(readingFile(path.dirname(state)), JSON.stringify({ v: 1, at: new Date(now).toISOString(), stamp: readingStamp(budget), weekly: 40, rateOK: true, models: [] }));   // the account's one reading
   assert.equal(digest(state, {}, { now, git: () => null, dlv: [] }).sections.hold, undefined, 'the walk no longer holds: the row leaves (hold.json is stale until the tick)');
 });
 
