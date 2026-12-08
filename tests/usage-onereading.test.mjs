@@ -1,16 +1,20 @@
 // usage-onereading S1 (RM-a-129): one usage reading per account. Two projects of one account (one budget, one state root): the owner
 // calibrates, one project's tick counts it, the other's STATUS.md still holds the count under the old calibration (its tick has not
 // run: the Sappers view showed 102 % while Norn's showed 86 %). Every page of both projects shows the same weekly and model readings.
+// reads: engine/bin/cmd/lanes.mjs, engine/lib/plan.mjs
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { cleanTmp } from './helpers/tmp.mjs';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { cleanTmp, mkTmp } from './helpers/tmp.mjs';
 import { fixture, budget0 } from './helpers/dash-fixture.mjs';
-import { writeStatus, usageReading, readingFile } from '../engine/lib/status.mjs';
+import { writeStatus, usageReading, readingFile, readingStamp } from '../engine/lib/status.mjs';
 import { usageUsd } from '../engine/lib/livecost.mjs';
 
 after(cleanTmp);
+const NORN = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'engine', 'bin', 'norn.mjs');
 const H = 3600e3, pad = n => String(n).padStart(2, '0');
 const localKey = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())} local`;
 const isoMin = ms => new Date(ms).toISOString().slice(0, 16) + 'Z';
@@ -56,4 +60,32 @@ test('two projects of one account, calibrated through one, show the same weekly 
     const u = (await f.get(`/api/strip?project=${f.pb.name}`)).data.usage;
     assert.equal(u.weeklyUsed, null); assert.equal(u.guard, 'unknown'); assert.deepEqual(u.models, []);
   } finally { await f.done(); }
+});
+
+// usage-onereading S3: the Spend page's Forecast (/api/plan runs `norn plan --json`: engine/bin/cmd/lanes.mjs planCmd -> plan.mjs loadPlan)
+// reads the same one reading. Before, loadPlan regex-read the viewed project's STATUS.md: as old as that project's last tick (the Sappers view's 102 %)
+test('the Forecast: two projects whose STATUS.md say 102 % and 86 % show the one reading; a reading under another budget = not measured yet', () => {
+  const root = path.dirname(mkTmp('meta-onereading-plan-', 'sappers')), now = Date.now(), next = new Date(now + 50 * H).toISOString();
+  const B = { weekly_stop_pct: 98, usage_rate_cap_pct_per_h: 1.5, calib_time_utc: isoMin(now - H), calib_pct: 85, usd_per_pct: 3 };
+  const states = [['sappers', 102], ['norn', 86]].map(([name, pct]) => {
+    const state = path.join(root, name);
+    fs.mkdirSync(state, { recursive: true });
+    fs.writeFileSync(path.join(state, 'STATUS.md'), `# STATUS\r\n- trailing 2 h since x: $9 list price over 2.0 h = 2.90 %/h vs cap 1.5 -> OVER CAP\r\n- estimated weekly now ~${pct}.0 % (calib 40 %); reset 2026-12-09T14:00Z\r\nRATE_OK=0\r\n`);
+    return state;
+  });
+  fs.writeFileSync(readingFile(root), JSON.stringify({ v: 1, at: new Date(now - 60e3).toISOString(), stamp: readingStamp(B), weekly: 94, rate: 0.05, cap: 1.5, rateOK: true, models: [], uncalibrated: [], next }));
+  const plan = (state, budget) => {
+    const bf = path.join(root, 'budget.json');
+    fs.writeFileSync(bf, JSON.stringify(budget));
+    const x = spawnSync(process.execPath, [NORN, 'plan', '--json', '--state', state, '--budget', bf], { encoding: 'utf8', windowsHide: true, timeout: 120000, env: { ...process.env, META_ROOT: path.dirname(root), META_NO_TICK: '1' } });
+    assert.equal(x.status, 0, x.stderr);
+    return JSON.parse(x.stdout).forecast;
+  };
+  for (const state of states) {
+    const f = plan(state, B);
+    assert.deepEqual([f.weekly, f.rate, f.cap, f.rateOk, f.reset], [94, 0.05, 1.5, true, next], path.basename(state));
+    assert.match(f.line, /^at this rate it lasts to the reset/, '4 % left at 0.05 %/h = 80 h; the reset is 50 h away');
+  }
+  const stale = plan(states[0], { ...B, calib_pct: 90 });   // the owner calibrated since: the reading's stamp is not this budget's
+  assert.deepEqual([stale.weekly, stale.rate, stale.cap, stale.rateOk, stale.reset, stale.line], [null, null, null, null, null, 'usage not measured yet']);
 });

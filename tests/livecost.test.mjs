@@ -82,7 +82,7 @@ test('spend with a running run: ended + running (estimate) + chats; the running 
   assert.deepEqual(s.live, [{ project: 'demo', id: 'RUN-2', lane: 'b', usd: 10.14 }]);
   const line = billingLine({ billing: 'api', api_usd_per_day: 50 }, r.state, { now: r.now, projectsDir: r.pd });
   assert.match(line, /api spend last 24 h \$2\.00 \(1 run\) \+ \$10\.14 running \(1 run, estimate\) \+ \$0\.75 chats = \$12\.89 of the \$50\.00 daily cap$/);
-  assert.deepEqual(forecastOf({ status: `- ${line}\n`, budget: { billing: 'api' } }).api, { usd: 12.89, cap: 50 });
+  assert.deepEqual(forecastOf({ api: s, budget: { billing: 'api', api_usd_per_day: 50 } }).api, { usd: 12.89, cap: 50 }, 'the forecast reads the same spend');
   const b = spendBreakdown(r.stateRoot, { now: r.now, projectsDir: r.pd })[0];
   assert.deepEqual(b.lanes.map(g => [g.lane, g.week, g.live]), [['b', 10.14, 1], ['a', 2, 0]]);
   assert.equal(b.chats.week, 0.75);
