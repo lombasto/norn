@@ -392,7 +392,7 @@ test('X2b Use from the next turn posts /api/chat/pick from the window', async ()
   assert.equal(h.cw.fed?.model, 'claude-sonnet-5-5', 'the window\'s status (its feed) is what pickDirty compares against');
   const html = fs.readFileSync(path.join(DASH, 'index.html'), 'utf8');
   assert.match(html, /const pickOf = k => \$\(`#pick-\$\{k\}`\)/, 'pickDirty / pickNow read the window\'s picker');
-  assert.match(html, /const pickNow = \(\) => post\('\/api\/chat\/pick', \{ project: S\.project, model: pickOf\('model'\)\.value, effort: pickOf\('effort'\)\.value \}\)/, 'and post the window\'s choice');
+  assert.match(html, /const pickNow = \(\) => post\('\/api\/chat\/pick', \{ project: cwin\.shows, model: pickOf\('model'\)\.value, effort: pickOf\('effort'\)\.value \}\)/, 'and post the window\'s choice');
   assert.match(html, /pickSt = \(\) => cwin\.fed/, 'the Make-default button is judged against the window\'s status');
   assert.match(html, /if \(d\.act === 'chat-pick'\) \{ act\(async \(\) => \{ await pickNow\(\); cwin\.feedPoke\(\); \}\)/, 'the window reads its feed again after a pick (its chip shows the new model)');
   assert.match(html, /\/\^pick-\(model\|effort\)\$\/\.test\(e\.target\.id\)/, 'a change in the picker re-judges Make default');
