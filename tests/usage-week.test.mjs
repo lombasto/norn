@@ -216,6 +216,34 @@ test('two runs of one lane at high and xhigh give two rows and one cross line', 
   assert.match(formatUsageWeek(u), /^- RUN-\d+ water S1 Opus 5\.5 xhigh handoff:/m, 'effort on every run line');
 });
 
+// usage-context S3: turns (median / max), context per turn and hand-off churn on the lane / stage rows, from the one cell sum
+test('a lane / stage row of runs of 40, 60 and 90 turns shows median 60, max 90 and its ctx/turn', () => {
+  const { part, sessions } = keyFixture([{ lane: 'water', turns: 40 }, { lane: 'water', turns: 60 }, { lane: 'water', turns: 90 }]);
+  const u = usageWeek([part], { now: NOW, usdPerPct: 0.2, sessions }), w = u.rows[0];
+  assert.deepEqual([w.turns, w.turns_med, w.turns_max], [190, 60, 90]);
+  assert.equal(w.ctx_mean, 3e6 / 190);
+  assert.equal(w.churn, 0, 'no continuation: no churn');
+  assert.match(formatUsageWeek(u), /^lane\s+stage\s+model\s+runs\s+turns med\/max\s+ctx\/turn\s+churn\s/m);
+  assert.match(formatUsageWeek(u), /^water\s+S1\s+\S+\s+3\s+60\/90\s+16k\s+0k\s/m);
+  assert.equal(u.models[0].turns_max, 90, 'the key rows read the same cell sum');
+});
+test('a continuation\'s churn sums into its row, the totals and the footer: its start-up + its predecessor\'s context past its no-new-step mark', () => {
+  const st = mkTmp('meta-uw-churn-'), at = t => ({ now: () => new Date(t), run: null }), wt = path.join(st, 'wt');
+  const tr = (n, rows) => { const f = path.join(st, 'tr', n + '.jsonl'); fs.mkdirSync(path.dirname(f), { recursive: true });
+    fs.writeFileSync(f, rows.map(([c, edit], i) => JSON.stringify({ type: 'assistant', timestamp: '2026-11-10T08:0' + i + ':00Z', requestId: `q${n}${i}`, message: { id: `m${n}${i}`, model: 'claude-opus-5-5', role: 'assistant',
+      usage: { input_tokens: 0, cache_creation_input_tokens: 0, cache_read_input_tokens: c, output_tokens: 1 }, content: edit ? [{ type: 'tool_use', id: `t${n}${i}`, name: 'Edit', input: { file_path: path.join(wt, edit) } }] : [] } })).join('\n') + '\n'); return f; };
+  const marks = { role: 'implementer', no_new_step_k: 170, handoff_k: 200, hard_max_k: 240, src: 'role' }, ids = [];
+  for (const [i, f] of [tr('a', [[40000, 'a.mjs'], [170000], [190000]]), tr('b', [[50000], [70000, 'b.mjs'], [80000]])].entries()) {
+    const id = record(st, { kind: 'run', ev: 'start', by: 'launcher', data: { executor: 'claude', kind: 'worker', lane: 'water', stage: 'S1', model: 'claude-opus-5-5', transcript: f, ctx_marks: marks, ...(i ? { resume_of: ids[0] } : {}) } }, at(`2026-11-1${i}T08:00:00Z`)).id;
+    record(st, { kind: 'run', ev: 'end', id, by: 'launcher', data: { outcome: i ? 'done' : 'handoff', exit: 0, model: 'claude-opus-5-5', usage: { cache_read_input_tokens: (2 - i) * 1e6, cache_creation_input_tokens: 0, input_tokens: 0, output_tokens: 1 } } }, at(`2026-11-1${i}T09:00:00Z`));
+    ids.push(id);
+  }
+  const part = { project: 'x', items: Object.values(loadState(st).items), dlvs: [] }, u = usageWeek([part], { now: NOW, usdPerPct: 0.2, sessions: onAccount(part) });
+  assert.equal(u.rows[0].churn, 410000, '50k start-up + 190k and 170k at or past the 170k mark');
+  assert.deepEqual([u.totals.churn, u.totals.churn_share], [410000, 410000 / 3e6]);
+  assert.match(formatUsageWeek(u), /^Hand-off churn 410k = ~13\.7 % of the window's cache reads /m);
+  assert.equal(usageWeek([part], { now: NOW, sessions: onAccount(part), money: true }).totals.churn, null, 'money mode reads no transcript: no churn');
+});
 test('thinking is shown apart and the weighted / $ total is unchanged (norn usage)', () => {
   const kf = x => { const k = keyFixture([x]); return usageWeek([k.part], { now: NOW, usdPerPct: 0.2, sessions: k.sessions }); };
   const a = kf({ lane: 'water', effort: 'high', out: 1000, think: 600 }), b = kf({ lane: 'water', effort: 'high', out: 1000 });
