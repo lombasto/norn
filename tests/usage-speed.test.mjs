@@ -4,7 +4,7 @@
 // same object. On a week of run logs (RUNS Claude runs, each with its own transcript): the first page ask after a restart answers kept,
 // fast, with no process start and no sync file read in its request; the answer carries only what the Spend page shows (KB); and a run
 // recorded after an answer is in the next one (the kept answer is never served for a fold it was not summed from).
-// reads: engine/dash/routes/spend.mjs, engine/lib/usageweek.mjs, engine/lib/cost.mjs, engine/dash/budgets.json
+// reads: engine/dash/routes/spend.mjs, engine/lib/usageweek.mjs, engine/lib/cost.mjs, engine/lib/liveusage.mjs, engine/dash/budgets.json
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -96,5 +96,20 @@ test('the first /api/usage after a restart answers kept: under FIRST_MS, no star
     assert.equal(b.data.parts[0].week.totals.runs, p.week.totals.runs + 1);
     assert.ok(b.data.parts[0].week.rows.some(x => x.lane === 'late-lane' && x.stage === 'S9'), 'the new run\'s lane and stage');
     assert.ok(b.ms < FIRST_MS * 2, `a sum on the warm worker: ${Math.round(b.ms)} ms`);
+  } finally { await f.done(); }
+});
+
+// model-limits S3b: the Spend page's week starts at Claude Code's own reset (the fresh live reading's resets_at_utc), not the budget's
+// guess of it; the live file is read on the route's async read (readA), so the request stays free of sync reads
+test('/api/usage: a fresh live reading with resets_at_utc sets the week the page sums (since = that reset - 7 d); without one, the budget reset', async () => {
+  const f = await fixture(), lf = path.join(f.root, 'live-usage.json'), L = Date.now() + DAY + 0.5 * 3600000;
+  const since = async () => { await f.restart(); const a = await f.get('/api/usage?project=kestrel'); assert.equal(a.status, 200, JSON.stringify(a.data).slice(0, 300)); return a.data.parts[0].since; };
+  try {
+    const budget = await since();
+    fs.writeFileSync(lf, JSON.stringify({ seven_day_pct: 40, resets_at_utc: iso(L), at_utc: iso(Date.now()) }));
+    assert.equal(await since(), iso(L - 7 * DAY), 'Claude Code\'s week');
+    assert.notEqual(budget, iso(L - 7 * DAY));
+    fs.writeFileSync(lf, JSON.stringify({ seven_day_pct: 40, resets_at_utc: iso(L), at_utc: iso(Date.now() - 31 * 60000) }));
+    assert.equal(await since(), budget, 'a stale reading: the budget reset');
   } finally { await f.done(); }
 });

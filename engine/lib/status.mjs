@@ -13,8 +13,7 @@ import { qShown } from './qshown.mjs';
 import { liveRuns, sweepLost, STALE_MS } from './runs.mjs';
 import { spendSince, jsonSpendSince } from './usage.mjs';
 import { PRICES, priceOf } from './livecost.mjs';
-import { readLive, liveFile } from './liveusage.mjs';
-import { metaRoot } from './config.mjs';
+import { liveNow } from './liveusage.mjs';
 import { capKey, capDefault, capsOfRun, runHarness } from './executors.mjs';
 import { BUILT_IN } from './models.mjs';
 import { capText } from './policy.mjs';
@@ -98,19 +97,25 @@ export function accountSpend(o, sinceMs, { transcripts = true, until = Infinity 
 }
 export const usdTotal = c => c.tr + c.ck + c.chat + (c.nodes || 0);
 /** usage-priced S1 (MAIL-b-324, DEC-a-882): THE weekly calibration point - one function, so a later stage (the passive usage reading,
- * RM-a-79 S3) can be its automatic source. Claude Code's own seven-day % (liveusage.readLive: the dashboard chat's rate_limit_event,
+ * RM-a-79 S3) can be its automatic source. Claude Code's own seven-day % (liveusage.liveNow: the dashboard chat's rate_limit_event,
  * null once 30 min old; o.live overrides the file: a reading or null) wins over the owner's last reading in the budget (calib_pct at
  * calib_time_utc) unless that one is newer. -> { pct, at (ISO; unset = no reading yet), src: 'live' | 'budget' } */
 export function weeklyCalib(B = {}, o = {}, now = Date.now()) {
-  const live = o.live !== undefined ? o.live : readLive(liveFile(metaRoot(o.env)), 30, now);
-  const own = { pct: Number(B.calib_pct), at: B.calib_time_utc, src: 'budget' };
+  const live = liveNow(o, now), own = { pct: Number(B.calib_pct), at: B.calib_time_utc, src: 'budget' };
   return live && !(Date.parse(own.at ?? '') > Date.parse(live.at_utc)) ? { pct: live.seven_day_pct, at: live.at_utc, src: 'live' } : own;
+}
+/** model-limits S3b: the reset instant the weekly windows step from - Claude Code's own (the live reading's resets_at_utc, the next
+ * reset of the account's seven-day window) when the reading carries one, else the budget's reset (the owner's word for it). Any reset of
+ * the weekly cadence serves: weekStart / nextReset step it by whole weeks. -> { iso (null = neither), src: 'live' | 'budget' } */
+export function weekReset(B = {}, live = null) {
+  const r = live?.resets_at_utc;
+  return typeof r === 'string' && Number.isFinite(Date.parse(r)) ? { iso: new Date(r).toISOString(), src: 'live' } : { iso: parseReset(B.reset), src: 'budget' };
 }
 /** usage-priced S1: the window one weekly reading at atMs measures - [its week start (the budget's reset), the reading) - and the
  * priced spend the status sums over it (accountSpend). One window for norn calib and the budget migration.
  * -> { usd, cr (cache reads, every source), weekStartMs } | { error } (no valid reset, or nothing priced in the window) */
 export function readingWindow(o, B, atMs) {
-  const resetIso = parseReset(B.reset), ws = resetIso ? weekStart(Date.parse(resetIso), atMs) : null;
+  const resetIso = weekReset(B, liveNow(o)).iso, ws = resetIso ? weekStart(Date.parse(resetIso), atMs) : null;
   if (ws === null) return { error: `the budget has no valid reset (${B.reset ?? 'none'}): cannot derive usd_per_pct` };
   const all = accountSpend(o, ws, { until: atMs }), usd = usdTotal(all), cr = all.cr.tr + all.cr.ck + all.cr.chat + all.cr.nodes;
   if (!(usd > 0)) return { error: `no priced usage between the week start ${new Date(ws).toISOString().slice(0, 16)}Z and the reading: cannot derive usd_per_pct` };
@@ -125,14 +130,16 @@ export function perPctFrom(o, B, atMs, pct) {
 /** META-USAGE-WEEK: the ONE weekly estimator. The anchor is the calibration point (weeklyCalib) while it lies inside the current week
  * (base its pct), else the start of the current week (base 0: the weekly reset zeroed the account). No valid budget reset = the
  * calibration as before. pct = the priced spend since the anchor / budget usd_per_pct. Returns { weekly, pct, all (accountSpend), per,
- * calib (weeklyCalib), anchor, inWeek, weekStartMs, next (ISO of the next reset | null) }. */
-export function weeklyEstimate(o, now = new Date(), { transcripts = true } = {}) {
-  const B = o.budget || {}, resetIso = parseReset(B.reset), resetMs = Date.parse(resetIso ?? '');
+ * calib (weeklyCalib), anchor, inWeek, weekStartMs, next (ISO of the next reset | null), resetSrc (weekReset's src) }. The week is
+ * weekReset's; liveCalib false = the live reading sets the week only, the budget's reading is the calibration (norn calib's estimate after
+ * the reading it just recorded). */
+export function weeklyEstimate(o, now = new Date(), { transcripts = true, liveCalib = true } = {}) {
+  const B = o.budget || {}, live = liveNow(o, now.getTime()), wr = weekReset(B, live), resetIso = wr.iso, resetMs = Date.parse(resetIso ?? '');
   const weekStartMs = Number.isFinite(resetMs) ? weekStart(resetMs, now.getTime()) : null;
-  const cal = weeklyCalib(B, o, now.getTime()), calib = new Date(cal.at), inWeek = weekStartMs === null || !(calib.getTime() < weekStartMs);
+  const cal = weeklyCalib(B, { live: liveCalib ? live : null }, now.getTime()), calib = new Date(cal.at), inWeek = weekStartMs === null || !(calib.getTime() < weekStartMs);
   const anchor = inWeek ? calib : new Date(weekStartMs);
   const all = accountSpend(o, anchor.getTime(), { transcripts }), per = Number(B.usd_per_pct), pct = usdTotal(all) / per;
-  return { weekly: (inWeek ? Number(cal.pct) : 0) + pct, pct, all, per, calib: cal, anchor, inWeek, weekStartMs, next: resetIso ? nextReset(resetIso, now.getTime()) : null };
+  return { weekly: (inWeek ? Number(cal.pct) : 0) + pct, pct, all, per, calib: cal, anchor, inWeek, weekStartMs, next: resetIso ? nextReset(resetIso, now.getTime()) : null, resetSrc: wr.src };
 }
 const famLabel = f => f.charAt(0).toUpperCase() + f.slice(1);   // a catalogue family as STATUS names it: fable -> Fable
 /** model-limits S2a (PLAN-S2 4.2): a usage reading per catalogue family with budget model_calib.<family>.pct + time_utc. No stored rate:
@@ -142,7 +149,7 @@ const famLabel = f => f.charAt(0).toUpperCase() + f.slice(1);   // a catalogue f
  * uncalibrated, next }; reading (the rated one) is null unless state is 'ok'; asCalibrated is the reading of the two other states (DEC-a-821:
  * no rate, so the calibrated per cent while its own week lasts, 0 % in a later week), null for 'ok'. No calibrated family = no transcript read. */
 export function modelReadings(o, now = new Date()) {
-  const B = o.budget || {}, cal = B.model_calib || {}, resetIso = parseReset(B.reset), resetMs = Date.parse(resetIso ?? '');
+  const B = o.budget || {}, cal = B.model_calib || {}, resetIso = weekReset(B, liveNow(o, now.getTime())).iso, resetMs = Date.parse(resetIso ?? '');
   const weekStartMs = Number.isFinite(resetMs) ? weekStart(resetMs, now.getTime()) : null;
   const isCal = f => Number.isFinite(cal[f]?.pct) && Number.isFinite(Date.parse(cal[f]?.time_utc ?? ''));
   const models = BUILT_IN.families.filter(isCal).map(family => {
@@ -272,7 +279,7 @@ function usageSection(o, B, now) {
   else if (!api) {
     L.push(`- trailing 2 h since ${utcMin(winStart)}: ${usd(winUsd)} list price over ${N(hours, 1)} h = ${N(rate, 2)} %/h vs cap ${cs(B.usage_rate_cap_pct_per_h)} -> ${over ? 'OVER CAP -> no new Claude dispatch' : 'within cap'}`);
     L.push(`- since ${est.inWeek ? calWord : `week start ${utcMin(est.anchor)} (${calWord} predates it)`}: transcripts ${usd(all.tr)} (+ check-ins ${usd(all.ck)}) (+ nodes ${usd(all.nodes)} for ${N(all.cr.nodes / 1e6, 1)}M cache reads at the window's $ per cache read, as of the last fill's ledger import: one push of lag) = ${N(est.pct, 2)} % at ${usd(per)} per 1 %${byModel(all.usdByFamily)}`);
-    L.push(`- estimated weekly now ~${N(weekly, 1)} % (${est.inWeek ? calBase : 'new week: base 0 %'}); reset ${est.next ? utcMin(new Date(est.next)) : ps(B.reset)}`);
+    L.push(`- estimated weekly now ~${N(weekly, 1)} % (${est.inWeek ? calBase : 'new week: base 0 %'}); reset ${est.next ? utcMin(new Date(est.next)) : ps(B.reset)}${est.resetSrc === 'live' ? " (Claude Code's)" : ''}`);
   }
   const mr = api ? null : modelReadings(o, now);   // kept: the account reading below carries the same model readings
   if (mr) L.push(...modelLines(mr, B));   // model-limits S2a: after the weekly line, so its parsers never meet them

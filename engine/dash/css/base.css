@@ -507,7 +507,11 @@ button.hnote{cursor:pointer;background:none;font:inherit;font-size:12px}
 .ev div.prose{white-space:normal}.ev .prose pre.code code{border:0;white-space:pre-wrap}
 .ev code{font:12px ui-monospace,Consolas,monospace;background:var(--bg);border:1px solid var(--line);padding:1px 5px;overflow-wrap:anywhere;white-space:pre-wrap}
 .ev-you{align-self:flex-end;max-width:min(680px,88%)}.ev-you .who{text-align:right}.ev-you .bubble{background:var(--soft);border:1px solid var(--line);padding:8px 12px}
-.ev-tools{margin:-6px 0 0 14px;display:flex;flex-wrap:wrap;gap:6px}.ev-tools code{border-style:dashed;color:var(--mute);font-size:11.5px}
+/* controller-window L3: one row per tool - its name, its short argument (cut, never wider than the thread), a running clock, then a tick and the duration */
+.ev-tool{margin:-6px 0 0 14px;display:flex;align-items:baseline;gap:6px;min-width:0;font-size:11.5px;color:var(--mute)}.ev-tool code{border-style:dashed;flex:none}
+.ev-tool .targ{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ev-tool .tdur,.ev-tool .tclock{flex:none;font-variant-numeric:tabular-nums}
+.ev-tool .tmark{flex:none;color:var(--ok)}.ev-tool.running .tmark,.ev-tool.running .tclock{color:var(--accent)}.ev-tool:has(.tmark[aria-label=failed]) .tmark{color:var(--bad)}
+.ev-stream .msg{white-space:pre-wrap;overflow-wrap:anywhere}.ev-stream .msg::after{content:'▍';color:var(--accent);margin-left:1px}.chat-older{align-self:center;margin:0 auto 10px;display:block}
 .ev-controller .msg{border-left:2px solid var(--run);padding:2px 0 2px 12px}
 .ev-line{align-self:stretch;justify-content:center;color:var(--mute);font-size:12px;display:flex;align-items:center;gap:8px;text-align:center}
 .ev-line::before,.ev-line::after{content:'';flex:0 1 40px;min-width:12px;height:1px;background:var(--line)}.ev-line .line{min-width:0;overflow-wrap:anywhere}

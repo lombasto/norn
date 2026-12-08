@@ -2,8 +2,8 @@
 // controller's, check-in events, runs, merges, needs-you cards and shots in ONE time-ordered list with filters; the side columns
 // (now / held / usage / next check-in | waiting / ruled today / standing orders) on a desktop.
 // Pure: the same module runs in the browser (/home.mjs) and in node --test. homeEvents assembles (the server feeds it the thread
-// file, the run records, the ledger entries and the inbox rows); renderThread is the reusable component (Look 2's dock later
-// mounts the same list); renderHome is the Look 3 page around it. C3: approval cards (Approve once / Deny -> POST /api/chat/approve)
+// file, the run records, the ledger entries and the inbox rows); threadRow / renderThread draw its rows, chatFold folds the chat's lines
+// one at a time - the conversation view (chatview.mjs, controller-window L3) is the component built on them; renderHome is the Look 3 page around it. C3: approval cards (Approve once / Deny -> POST /api/chat/approve)
 // and done cards (Undo -> POST /api/chat/undo) come from the chat profile's outbox lines; a card without a verb keeps its button disabled.
 import { dodChips, hoChip } from './widgets.mjs';   // META-DOD 1: a run's Ready / Done chips; the live hand-off chip
 import { dwarfName, runWho, fmtTime } from './cells.mjs';   // DWARVES 3.3: who ran a run
@@ -90,11 +90,47 @@ export function pickProject(projects = [], { url = null, saved = null } = {}) {
   if (saved && has(saved)) return saved;
   return (projects.find(p => (p.needs ?? 0) > 0) ?? projects[0])?.name ?? null;
 }
-// pokes that only carry earlier ones along (a queued repeat, a catch-up after a hidden tab)
-const CARRY = new Set(['again', 'visible']);
-/** A re-render poked by chat lines alone (on Controller) repaints only the thread: no strip, no page. */
-export const threadOnly = (why = [], tab) => tab === 'controller' && why.some(r => r === 'chat') && why.every(r => r === 'chat' || CARRY.has(r));
 
+// controller-window L3: a tool row's short argument from the tool line's input (the chat thread keeps the input, not the transcript's summary;
+// harness/common.mjs argSummary reads node:fs's module and cannot load in the page) - the first known key, else the first string, one line
+const ARG = ['file_path', 'command', 'pattern', 'path', 'url', 'query', 'skill', 'description', 'prompt'];
+export const shortArg = (inp = {}) => { const v = ARG.map(k => inp?.[k]).find(x => typeof x === 'string' && x.trim()) ?? Object.values(inp ?? {}).find(x => typeof x === 'string' && x.trim()) ?? '';
+  const t = v.split(/\r?\n/).map(x => x.trim()).find(Boolean) ?? ''; return t.length > 80 ? t.slice(0, 79) + '…' : t; };
+const VERDICT = v => (v.verdict === 'approve' ? 'approved' : v.why === 'timeout' ? 'timeout' : 'denied');
+/**
+ * controller-window L3: the chat thread's lines folded one at a time - homeEvents folds a whole thread with it, the conversation view
+ * (chatview.mjs) each line the stream brings. fold.line(l, i) -> { add: a new event | null, update: [events changed in place] } (a verdict
+ * decides its card, an undone line its done card, a result closes its tool, the next session's first usage fills its hand-off divider, the
+ * turn's end closes a tool left open). One row per tool: its name, short argument, and once closed its duration (result ts - tool ts).
+ */
+export function chatFold() {
+  const cards = new Map(), dones = new Map(), dividers = new Map(), tools = new Map(), open = new Set(), none = { add: null, update: [] };   // tools: by id (its result closes it); open: every tool not closed
+  const at = ts => { const v = Date.parse(ts ?? ''); return Number.isFinite(v) ? v : null; };
+  return { line(l, i) {
+    const key = `c${i}`, add = e => ({ add: e, update: [] }), upd = (...e) => ({ add: null, update: e.filter(Boolean) });
+    if (l.kind === 'approval') { const e = { key, ts: l.ts, cat: 'needs', kind: 'approval', id: l.id, title: l.title ?? '', text: l.text ?? '', command: l.command ?? null,
+      timeout_min: l.timeout_min ?? null, expires: l.expires ?? null, state: 'pending', line: i }; cards.set(l.id, e); return add(e); }
+    if (l.kind === 'verdict') { const e = cards.get(l.id); if (e) { e.state = VERDICT(l); e.cat = 'chat'; } return upd(e); }
+    if (l.kind === 'done') { const e = { key, ts: l.ts, cat: 'chat', kind: 'done', title: l.title ?? '', lines: l.lines || [], undo: l.undo ?? null, undone: false, line: i }; dones.set(i, e); return add(e); }
+    if (l.kind === 'undone') { const e = dones.get(l.line); if (e) e.undone = true; return upd(e); }
+    if (l.kind === 'show') return add({ key, ts: l.ts, cat: 'chat', kind: 'show', path: l.path ?? '', caption: l.caption ?? null, images: l.image ? [l.path] : [], excerpt: l.excerpt ?? null });
+    if (l.kind === 'owner') return add({ key, ts: l.ts, cat: 'chat', kind: 'you', text: l.text ?? '' });
+    if (l.kind === 'norn') return add({ key, ts: l.ts, cat: 'chat', kind: 'norn', text: l.text ?? '', cmd: l.cmd ?? null });   // META-CHAT-CONTROLS R1: Norn's answer to a command
+    if (l.kind === 'text') return add({ key, ts: l.ts, cat: 'chat', kind: 'controller', text: l.text ?? '', images: imagePaths(l.text) });
+    if (l.kind === 'tool') { const e = { key, ts: l.ts, cat: 'chat', kind: 'tool', id: l.id ?? null, name: tool(l.name), arg: shortArg(l.input), since: at(l.ts), ms: null, done: false, error: false };
+      if (e.id) tools.set(e.id, e); open.add(e); return add(e); }
+    if (l.kind === 'result') { const e = tools.get(l.id); if (!e) return none; tools.delete(l.id); open.delete(e);
+      const t = at(l.ts); Object.assign(e, { done: true, error: !!l.is_error, ms: e.ms ?? (t !== null && e.since !== null ? t - e.since : null) }); return upd(e); }
+    if (l.kind === 'turn' || l.kind === 'stop' || l.kind === 'interrupt') { const shut = [...open]; tools.clear(); open.clear(); for (const e of shut) e.done = true;   // cut off: ended, no duration
+      const own = l.kind === 'interrupt' ? { key, ts: l.ts, cat: 'chat', kind: 'interrupt' } : l.kind === 'stop' && l.why !== 'handoff' ? { key, ts: l.ts, cat: 'chat', kind: 'stop', why: l.why ?? null, code: l.code ?? null } : null;   // L2: the owner's Stop
+      return { add: own, update: shut }; }
+    if (l.kind === 'handoff' && l.phase === 'done') { const c = l.carried || {}, e = { key, ts: l.ts, cat: 'chat', kind: 'handoff', n: l.n ?? null, threads: c.threads ?? 0, holds: c.holds ?? 0,
+      cards: c.cards ?? 0, ctx_from: l.ctx ?? null, ctx_to: null, forced: !!l.forced, file: l.file ?? null }; dividers.set(l.seg + 1, e); return add(e); }
+    if (l.kind === 'usage' && dividers.get(l.seg)?.ctx_to === null) { const e = dividers.get(l.seg); e.ctx_to = l.ctx ?? null; return upd(e); }   // the new session's first context
+    if (l.kind === 'segment' && l.why !== 'handoff') return add({ key, ts: l.ts, cat: 'chat', kind: 'segment', n: l.n ?? null, why: l.why ?? null });
+    return none;
+  } };
+}
 /**
  * One time-ordered thread. o: { thread (chat lines), runs (run items of the records fold), items (all items of the fold, for the
  * check-in facts; default runs), ledger (ledger entries: kind and ts are read), needs (inbox rows), count (the newest N, default 300) } ->
@@ -104,29 +140,8 @@ export const threadOnly = (why = [], tab) => tab === 'controller' && why.some(r 
  * quarter of the bytes); a check-in row is its facts line - its ledger text is the expand's, loaded on its first open (checkinFull).
  */
 export function homeEvents({ thread = [], runs = [], items = null, ledger = [], needs = [], count = 300 } = {}) {
-  const out = [], cards = new Map(), dones = new Map(), dividers = new Map();
-  const VERDICT = v => (v.verdict === 'approve' ? 'approved' : v.why === 'timeout' ? 'timeout' : 'denied');
-  thread.forEach((l, i) => {
-    const key = `c${i}`, last = out.at(-1);
-    if (l.kind === 'approval') { const e = { key, ts: l.ts, cat: 'needs', kind: 'approval', id: l.id, title: l.title ?? '', text: l.text ?? '', command: l.command ?? null,
-      timeout_min: l.timeout_min ?? null, expires: l.expires ?? null, state: 'pending', line: i }; cards.set(l.id, e); out.push(e); }
-    else if (l.kind === 'verdict') { const e = cards.get(l.id); if (e) { e.state = VERDICT(l); e.cat = 'chat'; } }
-    else if (l.kind === 'done') { const e = { key, ts: l.ts, cat: 'chat', kind: 'done', title: l.title ?? '', lines: l.lines || [], undo: l.undo ?? null, undone: false, line: i }; dones.set(i, e); out.push(e); }
-    else if (l.kind === 'undone') { const e = dones.get(l.line); if (e) e.undone = true; }
-    else if (l.kind === 'show') out.push({ key, ts: l.ts, cat: 'chat', kind: 'show', path: l.path ?? '', caption: l.caption ?? null, images: l.image ? [l.path] : [], excerpt: l.excerpt ?? null });
-    else if (l.kind === 'owner') out.push({ key, ts: l.ts, cat: 'chat', kind: 'you', text: l.text ?? '' });
-    else if (l.kind === 'norn') out.push({ key, ts: l.ts, cat: 'chat', kind: 'norn', text: l.text ?? '', cmd: l.cmd ?? null });   // META-CHAT-CONTROLS R1: Norn's answer to a command
-    else if (l.kind === 'text') out.push({ key, ts: l.ts, cat: 'chat', kind: 'controller', text: l.text ?? '', images: imagePaths(l.text) });
-    else if (l.kind === 'tool') { if (last?.kind === 'tools' && last.open) last.names.push(tool(l.name)); else out.push({ key, ts: l.ts, cat: 'chat', kind: 'tools', names: [tool(l.name)], open: true }); }
-    else if (l.kind === 'handoff' && l.phase === 'done') { const c = l.carried || {}, e = { key, ts: l.ts, cat: 'chat', kind: 'handoff', n: l.n ?? null, threads: c.threads ?? 0, holds: c.holds ?? 0,
-      cards: c.cards ?? 0, ctx_from: l.ctx ?? null, ctx_to: null, forced: !!l.forced, file: l.file ?? null }; dividers.set(l.seg + 1, e); out.push(e); }
-    else if (l.kind === 'usage' && dividers.get(l.seg)?.ctx_to === null) dividers.get(l.seg).ctx_to = l.ctx ?? null;   // the new session's first context
-    else if (l.kind === 'segment' && l.why !== 'handoff') out.push({ key, ts: l.ts, cat: 'chat', kind: 'segment', n: l.n ?? null, why: l.why ?? null });
-    else if (l.kind === 'stop' && l.why !== 'handoff') out.push({ key, ts: l.ts, cat: 'chat', kind: 'stop', why: l.why ?? null, code: l.code ?? null });
-    else if (l.kind === 'interrupt') out.push({ key, ts: l.ts, cat: 'chat', kind: 'interrupt' });   // controller-window L2: the owner's Stop
-    if (!['tool', 'result', 'usage', 'session', 'start', 'handoff', 'segment', 'stop'].includes(l.kind) && last?.open) delete last.open;   // a tool run ends at the next said thing
-  });
-  for (const e of out) delete e.open;
+  const out = [], fold = chatFold();
+  thread.forEach((l, i) => { const r = fold.line(l, i); if (r.add) out.push(r.add); });
   for (const r of runs) {
     const d = r.data || {};
     if (d.kind === 'checkin' || d.role === 'helper') continue;
@@ -203,16 +218,6 @@ export const sendingRow = (text, f = null) => (f ? `<li class="ev ev-you ev-fail
 export const pendingDirRow = (k, x) => { const f = x.state === 'failed';
   return `<tr class="rec-pending${f ? ' rec-failed' : ''}" id="rec-pending-${esc(k)}" data-state="${f ? 'failed' : 'pending'}"${f ? ' role="alert"' : ''}><td class="id rnw mute">new</td><td><span class="chip ${f ? 'bad' : 'idle'}">${f ? 'not sent' : 'sending ...'}</span></td>
     <td class="rt">${esc(x.text)}${f ? `<div class="small qfail">Not sent: ${esc(x.msg)}</div>` : ''}</td><td><span class="mute">-</span></td><td class="small mute rnw">now · you</td><td>${f ? `${retryBtn('directive-retry', { k })}${x.stale ? ` ${reloadBtn}` : ''}` : ''}</td></tr>`; };
-/** S14: a chat thread line the state stream brought (GET /api/stream's chat event, i = its line number) -> its thread event, when the page can
- *  draw it alone (the owner's words, the controller's text, Norn's answer); null = a line that changes more than itself (a tool run, a
- *  card, a verdict, the turn's end): the thread is read again */
-export function lineEvent(l, i) {
-  const key = `c${i}`, base = { key, ts: l?.ts, cat: 'chat' };
-  if (l?.kind === 'owner') return { ...base, kind: 'you', text: l.text ?? '' };
-  if (l?.kind === 'text') return { ...base, kind: 'controller', text: l.text ?? '', images: imagePaths(l.text) };
-  if (l?.kind === 'norn') return { ...base, kind: 'norn', text: l.text ?? '', cmd: l.cmd ?? null };
-  return null;
-}
 // inbox-live S4 (owner: "I got a 'missing token, reload dashboard'"): the page's one POST. The dashboard makes its token anew at every
 // start; a POST refused for its token (403 stale_token) renews it from the page's own origin (GET /api/token) and goes once more - one
 // renewal for the sends refused together, none when another send renewed it meanwhile. A renewal that fails leaves the send refused:
@@ -273,7 +278,9 @@ function card(e, ctx) {
   if (e.kind === 'you') return `<div class="who">you · ${at}</div><div class="bubble txt">${block(e.text, ctx)}</div>`;
   if (e.kind === 'controller') return `<div class="who">controller · ${at}</div><div class="msg txt">${block(e.text, ctx)}</div>${shots(e.images, ctx.project)}`;
   if (e.kind === 'norn') return `<div class="who">norn · ${at}</div><div class="msg txt pre">${line(e.text, ctx)}</div>`;
-  if (e.kind === 'tools') return e.names.map(n => `<code>${esc(n)}</code>`).join(' ');
+  if (e.kind === 'tool') { const now = ctx.now ?? Date.now(), s = fin(e.since) ? Math.max(0, Math.floor((now - e.since) / 1000)) : null;   // L3: running with its clock, then a tick and the duration
+    return `<span class="tmark" aria-label="${e.done ? (e.error ? 'failed' : 'done') : 'running'}">${e.done ? (e.error ? '✗' : '✓') : '▸'}</span><code>${esc(e.name)}</code>${e.arg ? ` <span class="targ">${esc(e.arg)}</span>` : ''}`
+      + (e.done ? (fin(e.ms) ? ` <span class="tdur">${e.ms < 1000 ? `${Math.round(e.ms)} ms` : e.ms < 60000 ? `${(e.ms / 1000).toFixed(1)} s` : mss(Math.round(e.ms / 1000))}</span>` : '') : ` <b class="tclock">${s === null ? '…' : mss(s)}</b>`); }
   if (e.kind === 'segment') return `<span class="line">${e.n > 1 ? `new session · segment ${esc(e.n)}${e.why ? ` (${esc(e.why)})` : ''}` : 'the conversation starts'} · ${at}</span>`;
   if (e.kind === 'handoff') { const pl = (n, one, many) => `${n} ${n === 1 ? one : many}`;
     const carried = [pl(e.threads, 'open thread', 'open threads'), ...(e.holds ? [pl(e.holds, 'hold', 'holds')] : []), ...(e.cards ? [`${pl(e.cards, 'card', 'cards')} waiting`] : [])].join(', ');
@@ -314,23 +321,30 @@ function card(e, ctx) {
 /** a check-in's expand: its entries (checkinFull) once loaded, the reason it could not load (a string), else a wait line the page fills on its first open */
 export const checkinBody = (full, ctx) => (Array.isArray(full) ? full.map(x => [line(x.headline, ctx), ...(x.subs || []).map(s => `${s.label ? `<b>${esc(s.label)}</b> ` : ''}${line(s.text, ctx)}`)].map(t => `<div class="txt">${t}</div>`).join('') + shots(x.images, ctx.project)).join('')
   : `<div class="txt mute small">${typeof full === 'string' ? `could not load the check-in's text: ${esc(full)}` : 'loading ...'}</div>`);
-const LINE = new Set(['segment', 'stop', 'interrupt', 'checkin', 'handoff']), PLAIN = new Set(['you', 'controller', 'tools', 'show', 'norn']);
+const LINE = new Set(['segment', 'stop', 'interrupt', 'checkin', 'handoff']), PLAIN = new Set(['you', 'controller', 'tool', 'show', 'norn']);
 // META-CHAT-CONTROLS R1 (owner DIR-58): a filter with nothing in it says what it shows and why it is empty - never a blank screen
 const TALK_EMPTY = p => `This is Norn's own controller chat${p ? ` for ${esc(p)}` : ''}: a conversation of its own, separate from any Claude Code session in VS Code or a terminal (those are not shown here). It has no messages yet - type below to start; / shows the commands.`;
 const EMPTY = { needs: 'Nothing needs you right now.', checkin: 'No check-ins in the thread yet.', run: 'No runs in the thread yet.', merge: 'No merges in the thread yet.' };
 /** The thread list: one <li> per item (data-cat for the filters; hidden when the filter is another category). ctx: { project, filter, open (Set of
  * expanded check-in keys), full (Map ts -> a check-in's loaded expand), dwarves (GET /api/home's: id -> { id, name, look }) } */
-/** one event's row of the thread (renderThread; S14: a line the live stream brought, index.html chatLand) */
+/** one event's row of the thread (renderThread; L3: each row the conversation view adds or redraws, chatview.mjs) */
 export function threadRow(e, ctx = {}) {
   const show = FILTER_CAT[ctx.filter] ?? null;
-  return `<li class="ev ev-${esc(e.kind)}${LINE.has(e.kind) ? ' ev-line' : PLAIN.has(e.kind) ? '' : ' ev-card'}" data-cat="${esc(e.cat)}"${show && e.cat !== show ? ' hidden' : ''} data-key="${esc(e.key)}">${card(e, ctx)}</li>`;
+  return `<li class="ev ev-${esc(e.kind)}${LINE.has(e.kind) ? ' ev-line' : PLAIN.has(e.kind) ? '' : ' ev-card'}${e.kind === 'tool' && !e.done ? ' running' : ''}" data-cat="${esc(e.cat)}"${show && e.cat !== show ? ' hidden' : ''} data-ts="${esc(e.ts ?? '')}" data-key="${esc(e.key)}">${card(e, ctx)}</li>`;
 }
+/** the list's empty line for a filter, '' when a row shows (L3: the conversation view redraws it as rows come and the filter changes) */
+export function emptyRow(events, ctx = {}) {
+  const show = FILTER_CAT[ctx.filter] ?? null;
+  if (!events.length && !show) return '<li class="thread-empty mute">Nothing in the thread yet: say something to the controller below. Check-ins, runs and questions appear here as they happen.</li>';
+  return show && !events.some(e => e.cat === show) ? `<li class="thread-empty mute">${show === 'chat' ? TALK_EMPTY(ctx.project) : EMPTY[show]}</li>` : '';
+}
+/** the whole list at once: the view's first paint of a tail (chatview.mjs open) and the pure tests' */
 export function renderThread(events, ctx = {}) {
   const show = FILTER_CAT[ctx.filter] ?? null;
-  if (!events.length && !show) return '<ol class="thread"><li class="thread-empty mute">Nothing in the thread yet: say something to the controller below. Check-ins, runs and questions appear here as they happen.</li></ol>';
-  const empty = show && !events.some(e => e.cat === show) ? `<li class="thread-empty mute">${show === 'chat' ? TALK_EMPTY(ctx.project) : EMPTY[show]}</li>` : '';
-  return `<ol class="thread">${empty}${events.map(e => threadRow(e, ctx)).join('')}${ctx.status && (!show || show === 'chat') ? liveRow(ctx.status, ctx.now) : ''}</ol>`;   // inbox-live S2: the chat's state where its reply will appear
+  return `<ol class="thread">${emptyRow(events, ctx)}${events.map(e => threadRow(e, ctx)).join('')}${ctx.status && (!show || show === 'chat') ? liveRow(ctx.status, ctx.now) : ''}</ol>`;   // inbox-live S2: the chat's state where its reply will appear
 }
+/** a filter id -> the category it shows (null: everything) */
+export const filterCat = f => FILTER_CAT[f] ?? null;
 
 // ---------- the Look 3 page ----------
 const HARNESS = { claude: 'Claude Code', codex: 'Codex', agy: 'Antigravity', fake: 'fake' };
@@ -456,7 +470,8 @@ export function liveRow(st = {}, now = Date.now()) {
 }
 /** the state line's class: the pulsing dot while the chat works */
 export const chatStateClass = (st = {}) => (st.busy || st.handing_off ? 'small chat-live' : 'mute small');
-/** The Controller page body. d: GET /api/home; ctx: { project, homeFilter, homeOpen, homeFull (renderThread's open / full), now } */
+/** The Controller page body. d: GET /api/home; ctx: { project, homeFilter, pickOpen }. controller-window L3: the thread is the conversation view
+ *  (chatview.mjs), mounted by the page into #chat-slot after the paint - the page's events go to it as its side rows (index.html chatMount) */
 export function renderHome(d, ctx = {}) {
   const st = d.status || {}, filter = ctx.homeFilter ?? 'all', needs = d.needs_you, approvals = d.approvals;   // UX review 4: the Inbox's count; approvals by name beside it
   const harness = `${HARNESS[st.executor] ?? esc(st.executor ?? 'claude')}${st.model ? ` · ${esc(SHORT(st.model))}` : ''}${st.effort ? `<span class="heff"> · ${esc(st.effort)}</span>` : ''}`;
@@ -483,7 +498,7 @@ export function renderHome(d, ctx = {}) {
   return `<div class="home">${left(d.side || {}, ctx)}<section class="home-c">
     <div class="htop"><div class="hhead"><span class="hn">Norn</span>${picker}${ctxBar}<button type="button" class="hnote" data-act="open-setting" data-setting="chat_raw_shell" title="${esc(sl.long)}">${esc(sl.short)}</button><span class="spacer"></span><span class="${chatStateClass(st)}" id="chat-state" role="status" aria-live="polite">${esc(state)}</span></div>
     <div class="hfilters" role="toolbar" aria-label="Show">${filters}</div></div>
-    <div class="hscroll" id="thread">${renderThread(d.events || [], { project: d.project ?? ctx.project, filter, open: ctx.homeOpen, full: ctx.homeFull, dwarves: d.dwarves, status: st, now: ctx.now })}</div>
+    <div id="chat-slot" class="hscroll"></div>
     <form class="composer" onsubmit="return false"><textarea id="chat-text" rows="1" maxlength="8000" placeholder="Message, or / for commands" aria-label="Message to the controller"></textarea><div id="slash-menu" class="slashmenu" hidden></div>
       <button type="button" class="ghost" disabled title="attachments come in a later stage">Attach</button><button type="button" class="primary send" data-act="chat-send">Send</button></form>
     ${costLine}<div class="hfoot small mute">An instruction becomes a DIRECTIVE in your words. Buttons write records directly - no model in between.</div>

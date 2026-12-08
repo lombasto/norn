@@ -8,7 +8,9 @@ import path from 'node:path';
 import { Worker } from 'node:worker_threads';
 import { billingOf, spendBreakdown } from '../../lib/billing.mjs';
 import { snap, key as snapKey, readdirA } from '../../lib/fsnap.mjs';
-import { primeUsage, accountUsage, weekStart, parseReset } from '../../lib/cost.mjs';
+import { primeUsage, accountUsage, weekStart } from '../../lib/cost.mjs';
+import { weekReset } from '../../lib/status.mjs';
+import { liveOf } from '../../lib/liveusage.mjs';
 import { classCost } from '../../lib/classcost.mjs';
 import { advise, decidedKeys, writeAdviceCache, loadAdviceDataAsync } from '../../lib/advice.mjs';
 import { usagePool } from '../../lib/usageweek.mjs';
@@ -82,6 +84,8 @@ export default cx => {
   // with data.advice = its key) is hidden. Cached per project for the Inbox (ADVICE_TTL_MS); the last count goes to <state>/advice.json
   // for the digest line. Never writes a policy: POST /api/advice does, on a tap.
   const adviceMemo = new Map(), ADVICE_TTL_MS = 300000;
+  // model-limits S3b: the week's reset - Claude Code's own (the fresh live reading's resets_at_utc), else the budget's; the live file on readA
+  const resetOf = async (B, now) => weekReset(B, o.liveUsage ? liveOf(await readA(o.liveUsage, 'null'), 30, now) : null).iso;
   function adviceFor(p, classes, now = Date.now()) {
     const a = advise(classes, policyOf(p), { project: p.name, now, data: adviceData, decided: decidedKeys(Object.values(st(p).items)) });
     track(writeAdviceCache(p.state, a));   // the digest's cache, on fs.promises: close() awaits it
@@ -94,7 +98,7 @@ export default cx => {
     await Promise.all([stAsync(p), readA(p.file), o.budgetFile ? readA(o.budgetFile, '{}') : null]);
     adviceData ??= await loadAdviceDataAsync();
     await primeCost([p]);
-    const now = Date.now(), resetMs = Date.parse(parseReset(policyOf(p).reset) ?? '');
+    const now = Date.now(), resetMs = Date.parse((await resetOf(policyOf(p), now)) ?? '');
     return adviceFor(p, classesFor(p, now, Number.isFinite(resetMs) ? weekStart(resetMs, now) : null), now);
   }
   let adviceData = null;   // the shipped advice table (presets/advice/models.json): read once, on fs.promises
@@ -127,7 +131,7 @@ export default cx => {
   async function figures(p, days, fold) {
     await Promise.all([readA(p.file), o.budgetFile ? readA(o.budgetFile, '{}') : null]);   // the settings policyOf reads: a refresher's snapshot is not primed
     adviceData ??= await loadAdviceDataAsync();
-    const B = policyOf(p), resetAt = parseReset(B.reset), now = Date.now(), resetMs = Date.parse(resetAt ?? ''), since = Number.isFinite(resetMs) ? weekStart(resetMs, now) : null;
+    const B = policyOf(p), now = Date.now(), resetAt = await resetOf(B, now), resetMs = Date.parse(resetAt ?? ''), since = Number.isFinite(resetMs) ? weekStart(resetMs, now) : null;
     const account = since === null || !acct.data ? null : accountUsage('claude', { ...acct.data, since, now });   // provider of the runs headline: Claude
     const r = await pool.ask({ project: p.name, state: p.state, items: runsOf(fold), dlvs: dlvFacts(p), policy: pick(B.policy, ['executors', 'critical_lanes']) },
       { now, days, resetAt, usdPerPct: B.usd_per_pct ?? null, since, account, projectsDir, codexDir });

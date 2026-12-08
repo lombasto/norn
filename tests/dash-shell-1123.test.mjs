@@ -12,7 +12,6 @@ import { mkTmp } from './helpers/tmp.mjs';
 import { TABS, ONE_PROJECT, loadTab, renderTab } from '../engine/dash/ui.mjs';
 import { BAR, MORE, PAGE_KEYS, PARTS, routeTab, renderStatus, renderBar } from '../engine/dash/shell.mjs';
 import { TABS as SERVER_TABS } from '../engine/dash/server.mjs';
-import { threadOnly } from '../engine/dash/home.mjs';
 import { ledgerConfig } from '../engine/lib/ledger.mjs';
 import { fedOf } from '../engine/lib/claimsref.mjs';
 import { registerHome } from '../engine/lib/claims.mjs';
@@ -29,8 +28,7 @@ test('N1-N3: one name Controller - TABS, BAR, PAGE_KEYS and the server TABS hold
   assert.match(renderBar('controller', { project: 'kestrel' }), /id="tab-controller" data-tab="controller" aria-current="page"><svg[^]*?<span class="bl">Controller<\/span>/);
   const seen = [], d = await loadTab('controller', 'kestrel', async p => { seen.push(p); return { project: 'kestrel', events: [] }; });
   assert.deepEqual(seen, ['/api/home?project=kestrel']);
-  assert.match(renderTab('controller', d, { project: 'kestrel' }), /<div id="panel-controller">[^]*id="thread"/);
-  assert.equal(threadOnly(['chat'], 'controller'), true); assert.equal(threadOnly(['chat'], 'talk'), false);
+  assert.match(renderTab('controller', d, { project: 'kestrel' }), /<div id="panel-controller">[^]*id="chat-slot"/, 'the conversation view\'s slot (chatview.mjs, controller-window L3)');
   const html = fs.readFileSync(path.join(DASH, 'index.html'), 'utf8');
   assert.doesNotMatch(html, /'talk'|tab=talk/, 'index.html names the page controller everywhere');
 });

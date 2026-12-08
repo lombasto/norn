@@ -21,7 +21,7 @@ const SHOT = 'C:/rev/meta/shots/plan-desktop-dark.png';
 const FIX = [
   { key: 'k1', ts: T(1), cat: 'checkin', kind: 'checkin', headline: 'reviewed RUN-401', subs: [{ label: 'skipped', text: 'meta-ledger (held by chat)' }] },
   { key: 'c1', ts: T(2), cat: 'chat', kind: 'you', text: 'stop RUN-399 <script>x</script>\nre-queue it' },
-  { key: 'c2', ts: T(3), cat: 'chat', kind: 'tools', names: ['norn_boot', 'norn_status'] },
+  { key: 'c2', ts: T(3), cat: 'chat', kind: 'tool', id: 't1', name: 'norn_boot', arg: '', since: Date.parse(T(3)), ms: 900, done: true, error: false },
   { key: 'c3', ts: T(4), cat: 'chat', kind: 'controller', text: `Done. Shots: ${SHOT}`, images: [SHOT] },
   { key: 'r1', ts: T(5), cat: 'run', kind: 'run-start', run: 'RUN-413', lane: 'meta-ledger', stage: 'R2', executor: 'claude', model: 'claude-opus-5-5', effort: 'high' },
   { key: 'r2', ts: T(6), cat: 'run', kind: 'run-end', run: 'RUN-399', lane: 'meta-notify', outcome: 'stopped', why: 'stalled 40 min', images: [] },
@@ -53,10 +53,11 @@ test('C2 homeEvents: the chat thread, check-in ledger lines, run starts / ends, 
   const needs = [{ type: 'question', id: 'Q-1', title: 'pick', created: T(8), options: [] }];
   const ev = homeEvents({ thread, runs, ledger, needs });
   assert.deepEqual(ev.map(e => [e.cat, e.kind]), [
-    ['chat', 'segment'], ['chat', 'you'], ['chat', 'tools'], ['chat', 'controller'], ['run', 'run-start'], ['merge', 'run-start'], ['merge', 'run-end'],
+    ['chat', 'segment'], ['chat', 'you'], ['chat', 'tool'], ['chat', 'tool'], ['chat', 'controller'], ['run', 'run-start'], ['merge', 'run-start'], ['merge', 'run-end'],
     ['checkin', 'checkin'], ['needs', 'question'], ['run', 'run-end'], ['chat', 'stop']]);
-  assert.deepEqual(ev[2].names, ['norn_boot', 'norn_status'], 'consecutive tool lines fold into one, the MCP prefix dropped');
-  assert.deepEqual(ev[3].images, [SHOT], 'images named in the controller text (not the .txt)');
+  assert.deepEqual([ev[2].name, ev[3].name], ['norn_boot', 'norn_status'], 'controller-window L3: one row per tool, the MCP prefix dropped');
+  assert.deepEqual([ev[2].done, ev[3].done], [true, true], 'the turn\'s end closes a tool left without a result');
+  assert.deepEqual(ev[4].images, [SHOT], 'images named in the controller text (not the .txt)');
   assert.deepEqual(ev.find(e => e.kind === 'run-end' && e.run === 'RUN-5').images, [SHOT], 'a run marker line carries its shots');
   assert.ok(!ev.some(e => e.run === 'RUN-6' || e.run === 'RUN-7'), 'check-in runs (the ledger line says it) and helpers are not thread items');
   assert.ok(!ev.some(e => e.kind === 'answered'), 'only what needs you now');
@@ -68,7 +69,7 @@ test('C2 homeEvents: the chat thread, check-in ledger lines, run starts / ends, 
 
 test('C2 renderThread on a fixture thread: every card kind, escaped text, shots through /api/file, filters hide by category, action cards disabled until C3', () => {
   const html = renderThread(FIX, { project: 'kestrel', now: Date.parse(T(60)) });
-  for (const k of ['checkin', 'you', 'tools', 'controller', 'run-start', 'run-end', 'question', 'approval', 'done']) assert.match(html, new RegExp(`class="ev ev-${k}`), k);
+  for (const k of ['checkin', 'you', 'tool', 'controller', 'run-start', 'run-end', 'question', 'approval', 'done']) assert.match(html, new RegExp(`class="ev ev-${k}`), k);
   assert.ok(!html.includes('<script>x'), 'owner text escaped'); assert.match(html, /&lt;script&gt;x/);
   assert.ok(html.includes(`src="${fileUrl('kestrel', SHOT).replace(/&/g, '&amp;')}"`), 'the shot inline through /api/file');
   assert.match(html, /plan-desktop-dark\.png/);
