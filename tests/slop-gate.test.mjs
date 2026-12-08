@@ -125,6 +125,37 @@ test('D1 merge queue: pickBatch checks an unchecked row at its sha and leaves a 
   assert.deepEqual(pickBatch(rows, { cfg: { batch_max: 4 }, mq: { red: {} }, stateDir: state, writer: () => null, door: failing }), [], 'a check that cannot run picks nothing');
 });
 
+/** a project folder with the fixture's P-retired BLOCK rule (a pattern: no tool) and every tool rule off; returns its path */
+function retiredProject() {
+  const pdir = mkTmp('meta-slopgate-pd-');
+  fs.mkdirSync(path.join(pdir, 'rules', 'slop'), { recursive: true });
+  fs.copyFileSync(path.join(import.meta.dirname, 'fixtures', 'slop-project', 'rules', 'slop', 'P-retired.json'), path.join(pdir, 'rules', 'slop', 'P-retired.json'));
+  return noToolRules(pdir);
+}
+
+test("D1 merge queue (A2): pickBatch's own door checks with the project's rule set - a P- BLOCK rule the diff hits leaves the row out", () => {
+  const repo = repoWith(), state = stateDir(), projectDir = retiredProject();
+  git(repo, 'checkout', '-q', '-b', 'feat/old'); const tip = commit(repo, { 'docs/guide.md': 'Run `oldtool stop` first.\n' }, 'old term');
+  git(repo, 'checkout', '-q', 'main');
+  const skips = {}, row = { id: 'DLV-1', gate: 'batch', word: 'clean', tip, lane: 'old', branch: 'feat/old', repo, into: 'main' };
+  assert.deepEqual(pickBatch([row], { cfg: { batch_max: 4 }, mq: { red: {} }, stateDir: state, writer: () => null, skips, projectDir }), []);
+  assert.equal(skips['DLV-1']?.kind, 'slop', JSON.stringify(skips));
+  const c = slopChecks(state).at(-1);
+  assert.equal(c.hash, rulesHash(projectSlop({ projectDir }).rules), "the door's check carries the project's rule-set hash");
+  assert.deepEqual(c.findings.filter(f => f.level === 'BLOCK').map(f => f.rule), ['P-retired']);
+  assert.equal(c.lane, 'old');
+});
+
+test("D1 merge queue (A2): a row whose run end stored a clean check with the project's rule set is picked from that line, not checked again", () => {
+  const repo = repoWith(), state = stateDir(), projectDir = retiredProject();
+  git(repo, 'checkout', '-q', '-b', 'feat/ok'); const tip = commit(repo, { 'ok.txt': 'ok\n' }, 'ok');
+  git(repo, 'checkout', '-q', 'main');
+  hostWrite(state, { type: 'check', branch: 'feat/ok', lane: 'ok', run: 'RUN-1', base: git(repo, 'rev-parse', 'main'), head: tip, hash: rulesHash(projectSlop({ projectDir }).rules), blocks: [], findings: [] });
+  const row = { id: 'DLV-2', gate: 'batch', word: 'clean', tip, lane: 'ok', branch: 'feat/ok', repo, into: 'main' };
+  assert.deepEqual(pickBatch([row], { cfg: { batch_max: 4 }, mq: { red: {} }, stateDir: state, writer: () => null, projectDir }).map(p => p.id), ['DLV-2']);
+  assert.equal(slopChecks(state).length, 1, "the run end's line fits: no second check");
+});
+
 test('D1 merge-land: refuses a lane branch whose pushed head has an open BLOCK; opens the PR for a checked-clean one', () => {
   const root = mkTmp('meta-slopgate-ml-'), origin = path.join(root, 'origin'), repo = path.join(root, 'repo'), wt = path.join(root, 'mwt'), state = path.join(root, 'st');
   git(root, 'init', '-q', '--bare', '-b', 'main', origin);
