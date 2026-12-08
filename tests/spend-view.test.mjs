@@ -8,8 +8,9 @@ import path from 'node:path';
 import { loadTab, renderTab } from '../engine/dash/ui.mjs';
 import { spendGroup, forecastCard } from '../engine/dash/pages/spend.mjs';
 import { TABS as SERVER_TABS } from '../engine/dash/server.mjs';
-import { fixture } from './helpers/dash-fixture.mjs';
-import { record } from '../engine/lib/records.mjs';
+import { fixture, SID } from './helpers/dash-fixture.mjs';
+import { record, loadState } from '../engine/lib/records.mjs';
+import { usageWeek } from '../engine/lib/usageweek.mjs';
 import { weekStart } from '../engine/lib/cost.mjs';
 
 const getter = f => async r => { const x = await f.get(r); if (x.status !== 200) throw new Error(`${r} -> ${x.status} ${x.data.error}`); return x.data; };
@@ -83,6 +84,23 @@ test('spendGroup: Claude types and % summed per key, Codex / provider tokens apa
   assert.deepEqual(g.executors, ['claude', 'codex-sol', 'glm']);
   assert.deepEqual(spendGroup(rows, ['lane', 'stage']).map(x => x.stage), ['S1', 'S2'], 'sorted by % first');
   assert.equal(spendGroup(rows.slice(2, 3), ['lane'])[0].pct, null, 'no Claude row: no %');
+});
+
+// usage-context S1b (RM-a-102): the Spend page prices an ended Claude run from its session in the account cache, the one source norn usage
+// reads - its runs $ is norn usage's on the same state. The fixture's transcript predates its runs, so a call inside RUN-1's span is appended
+test('Spend: the page\'s runs $ is norn usage\'s - an ended Claude run is its session in the account cache', async () => {
+  const f = await fixture();
+  try {
+    const S = f.pa.state, r1 = loadState(S).items['RUN-1'], pd = path.join(f.root, 'claude-projects');
+    fs.appendFileSync(path.join(pd, 'C--fx-wt', SID + '.jsonl'), JSON.stringify({ type: 'assistant', timestamp: r1.created, requestId: 'rq-s1b',
+      message: { id: 'm-s1b', model: 'claude-opus-5-5', usage: { cache_read_input_tokens: 50e6, cache_creation_input_tokens: 0, input_tokens: 0, output_tokens: 0 } } }) + '\n');
+    assert.ok((await f.app.accountRefresh()).ok);
+    const p = (await f.get('/api/usage?project=kestrel')).data.parts[0];
+    const u = usageWeek([{ project: 'kestrel', items: Object.values(loadState(S).items), dlvs: [] }], { now: Date.parse(p.now), projectsDir: pd, accountFile: path.join(S, 'account-usage.json') });
+    assert.ok(Math.abs(u.outside.runs.usd - 10) < 1e-9, `norn usage: RUN-1's span of its session, 50M Opus 5.5 cache reads = $10 (${u.outside.runs.usd})`);
+    assert.ok(Math.abs(p.totals.claude.usd - u.outside.runs.usd) < 1e-9, `the page's runs $ ${p.totals.claude.usd} = norn usage's`);
+    assert.ok(Math.abs(p.week.models.reduce((a, m) => a + m.usd, 0) - u.outside.runs.usd) < 1e-9, 'its key rows too');
+  } finally { await f.done(); }
 });
 
 test('/api/usage account headline (META-OPS-R3): never scanned inline - a background refresh writes the cache, the view reads it', async () => {

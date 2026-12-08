@@ -298,3 +298,19 @@ test('norn usage says how many runs have no transcript left (not priced, no gues
   assert.equal(u.totals.tokens.cache_read, 10e6, 'the gone run adds nothing');
   assert.match(formatUsageWeek(u), /1 run with no transcript left \(not priced\)/);
 });
+
+// usage-context S1b (RM-a-102): the counts line's unfinished $ is the runs table's - each run's session in the account cache - never the CLI's
+// end.cost_usd (a third source: the main thread without its subagents)
+test('the unfinished $ of the counts line reads the same source as the runs table', () => {
+  const { st, pd, part, accountFile } = handFixture(), at = t => ({ now: () => new Date(t), run: null });
+  const W = path.join(pd, claudeDir(path.join(st, 'wt', 'water')));
+  fs.writeFileSync(path.join(W, 'stop1.jsonl'), JSON.stringify({ type: 'assistant', timestamp: '2026-11-12T10:30:00Z', requestId: 'qs',
+    message: { id: 'ms', model: 'claude-opus-5-5', role: 'assistant', content: [], usage: { cache_read_input_tokens: 3e6, cache_creation_input_tokens: 0, input_tokens: 0, output_tokens: 0 } } }) + '\n');
+  refreshAccountUsage({ projectsDir: pd, cacheFile: accountFile, now: NOW });
+  const id = record(st, { kind: 'run', ev: 'start', by: 'launcher', data: { executor: 'claude', kind: 'worker', lane: 'water', stage: 'S2', session_id: 'stop1' } }, at('2026-11-12T10:00:00Z')).id;
+  record(st, { kind: 'run', ev: 'end', id, by: 'launcher', data: { outcome: 'stopped', exit: 0, cost_usd: 0.01, usage: { cache_read_input_tokens: 1, cache_creation_input_tokens: 0, input_tokens: 0, output_tokens: 0 } } }, at('2026-11-12T11:00:00Z'));
+  const u = usageWeek([{ ...part, items: Object.values(loadState(st).items) }], { now: NOW, usdPerPct: 0.2, accountFile });
+  assert.ok(Math.abs(u.counts.unfinished.usd - 0.6) < 1e-9, `3M Opus 5.5 cache reads = $0.60, not end.cost_usd: ${u.counts.unfinished.usd}`);
+  assert.match(u.counts.text, /unfinished 1 \(\$0\.60: 1 stopped\)/);
+  assert.ok(Math.abs(u.counts.usd - u.outside.runs.usd) < 1e-9, 'the counts\' $ is the runs table\'s');
+});
