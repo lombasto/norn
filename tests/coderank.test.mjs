@@ -137,6 +137,16 @@ test('time: the split counts self time when the time store has the file; time nu
   assert.equal(of(n, f).time, null);
 });
 
+test('time (code-heat S13): a file with a us kind and a samples kind orders its hot functions by the us kind only, the 80 % cut over us', () => {
+  const f = 'engine/lib/big.mjs', fns = [['a', 10, 500], ['b', 90, 400], ['c', 200, 100]];
+  const use = useOf({ [f]: fu({ called_in: 300, calls: 1000, step: 4, last: NOW, fns, fns_total: 20, fns_never: 15 }) });
+  const time = { ok: true, since: day(NOW - 3 * DAY), kinds: { dash: { busy_us: 1e6, unit: 'us' }, 'file:py-spy:samples': { busy_us: 1000, unit: 'samples' } }, files: new Map([[f, { self_us: 100000, total_us: 200000 }]]),
+    fns: [{ kind: 'file:py-spy:samples', file: f, name: 'b', line: 90, self_us: 900000, total_us: 900000 }, { kind: 'dash', file: f, name: 'c', line: 200, self_us: 90000, total_us: 1 }, { kind: 'dash', file: f, name: 'a', line: 10, self_us: 10000, total_us: 1 }] };
+  const x = of(rank(input({ index: { sha: SHA, files: [row(ENTRY, 100), row(f, 600)] }, graph: graphOf([ENTRY, f], [[ENTRY, f]]), use, time })), f);
+  assert.deepEqual(x.hot_fns, [['c', 200, 100, 90000]], '900000 samples are no 900 ms');
+  assert.deepEqual(x.time, { self_us: 100000, total_us: 200000, share: 0.1, kind: 'dash' });
+});
+
 test('(7) the same input gives the same JSON text, whatever the order of the input', () => {
   const f = 'engine/lib/a.mjs', g = 'engine/lib/b.mjs', h = 'x/c.rs';
   const mk = rev => input({ index: { sha: SHA, files: (rev ? [row(h, 500), row(g, 300), row(f, 300), row(ENTRY, 100)] : [row(ENTRY, 100), row(f, 300), row(g, 300), row(h, 500)]) },
