@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createWindow, layout, barParts, questionOf, DOCK_W, DOCK_MIN, KEY, PANEL_W } from '../engine/dash/cwindow.mjs';
+import { chatHead } from '../engine/dash/home.mjs';
 
 const DASH = path.join(import.meta.dirname, '..', 'engine', 'dash');
 class El {
@@ -358,7 +359,6 @@ test('X2a a page paint off the window reads no layout (the S11e rule stays with 
 // X2b (X2-PLAN 3, RM-a-104): the window's head carries what only the Controller page's head had - the model / effort picker, the context
 // bar, the raw-shell note, today's cost and the foot line - behind a "..." in its head (on the phone sheet under the Chat tab), drawn by
 // the page's own function (home.mjs chatHead) from the window's own feed's status
-import { chatHead } from '../engine/dash/home.mjs';
 const PST = { busy: false, executor: 'claude', model: 'claude-sonnet-5-5', effort: 'low', pick: { model: 'claude-sonnet-5-5', effort: 'low' }, defaults: { model: 'claude-opus-5-5', effort: 'medium' },
   choices: { models: ['claude-opus-5-5', 'claude-sonnet-5-5'], efforts: ['low', 'medium', 'high'] }, raw_shell: 'off', ctx: 62000, handoff_k: 110, no_new_step_k: 90,
   cost: { turns: 3, tokens: 130000, usd: 0.05, weekly_pct: 0.12 }, norn_commands: {}, commands: [] };

@@ -6,7 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { homeEvents, renderThread, imagePaths, fileUrl, HOME_FILTERS } from '../engine/dash/home.mjs';
+import { homeEvents, renderThread, imagePaths, fileUrl, HOME_FILTERS, chatHead, renderHome } from '../engine/dash/home.mjs';
 import { TABS, renderTab, loadTab } from '../engine/dash/ui.mjs';
 import { BAR, renderBar } from '../engine/dash/shell.mjs';
 import { record } from '../engine/lib/records.mjs';
@@ -262,7 +262,6 @@ test('C2 the Controller tab at 390 x 844 (phone, both grounds): document scrollW
 
 // X2b (X2-PLAN 3, RM-a-104): the chat's head - picker, context bar, raw-shell note, cost line, foot line - is ONE function, chatHead; the
 // Controller page draws it (renderHome) and the controller window draws it under its "..." (cwindow.mjs): no second copy of the markup
-import { chatHead, renderHome } from '../engine/dash/home.mjs';
 test('X2b one picker markup: the page\'s and the window\'s are the same function', () => {
   const st = { ...HOME.status, choices: { models: ['claude-opus-5-5', 'claude-sonnet-5-5'], efforts: ['low', 'medium'] }, raw_shell: 'ask', cost: { turns: 2, tokens: 4000, usd: 0.01, weekly_pct: null } };
   for (const pickOpen of [false, true]) {
