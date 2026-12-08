@@ -142,7 +142,8 @@ test("D1 merge queue (A2): pickBatch's own door checks with the project's rule s
   assert.equal(skips['DLV-1']?.kind, 'slop', JSON.stringify(skips));
   const c = slopChecks(state).at(-1);
   assert.equal(c.hash, rulesHash(projectSlop({ projectDir }).rules), "the door's check carries the project's rule-set hash");
-  assert.deepEqual(c.findings.filter(f => f.level === 'BLOCK').map(f => f.rule), ['P-retired']);
+  // the holding BLOCKs (not shadow): K27 is a shadow rule that could not run here (no code signals), recorded but never a hold
+  assert.deepEqual(c.findings.filter(f => f.level === 'BLOCK' && !f.shadow).map(f => f.rule), ['P-retired']);
   assert.equal(c.lane, 'old');
 });
 
