@@ -205,6 +205,18 @@ test('a worker run\'s start event carries its dwarf and the dwarf\'s name; check
   assert.equal(kindWord({ kind: 'checkin' }), 'check-in'); assert.equal(kindWord({ kind: 'worker', stage: 'MERGE' }), 'merge');
 });
 
+test('S2b (DWARVES R2): every start records its resolved agent role (agent_role); a helper\'s start still reads as a helper (role)', async () => {
+  const d = sandbox();
+  const imp = startRun(d.opts({ lane: 'i', agent: 'norn-implementer' })), pl = startRun(d.opts({ lane: 'p', agent: 'norn-planner' })), h = startRun(d.opts({ lane: 'h', role: 'helper' }));
+  for (const r of [imp, pl, h]) await runEnded(d.state, r.run);
+  assert.equal(d.item(imp.run).data.agent_role, 'implementer');
+  assert.equal(d.item(pl.run).data.agent_role, 'planner');
+  const hd = d.item(h.run).data;
+  assert.equal(hd.agent_role, 'implementer', 'a helper has a resolved role too');
+  assert.equal(hd.role, 'helper'); assert.equal(hd.dwarf, undefined, 'a helper takes no dwarf'); assert.equal(takesDwarf(hd), false); assert.equal(kindWord(hd), 'helper');
+  assert.equal(d.item(imp.run).data.role, undefined, 'role names only a helper');
+});
+
 test('one run per dwarf under two concurrent launches (two processes, one crew lock)', async () => {
   const d = sandbox();
   const script = path.join(d.t, 'launch.mjs'), runsUrl = new URL('../engine/lib/runs.mjs', import.meta.url).href;
