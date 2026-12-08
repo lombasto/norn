@@ -30,14 +30,16 @@ import { sha } from './views.mjs';
 import { runsOf } from './delegate.mjs';
 import { fwd } from './config.mjs';
 import { CI_FIX_LANE } from './usageguard.mjs';
+import { autoMergeOn } from './policy.mjs';
 import { laneWorld, lanesState, tickArchives, roadmapLeft, stateLine, ts, IDLE_H, ARCHIVE_DAYS, laneRulesFile, laneBranchNames } from './lanestate.mjs';
 
 export const LIVE = ['queued', 'claimed', 'running'];
 export const endTs = r => r?.history.findLast(h => ['end', 'lost', 'kill', 'withdraw', 'fill'].includes(h.ev))?.ts ?? r?.updated ?? null;
 
-/** the lane policy in force: { idleH, archiveDays } from a project policy (policy.idle_lanes.hours, policy.done_lanes.archive_days) */
+/** the lane policy in force: { idleH, archiveDays, autoMerge } from a project policy (policy.idle_lanes.hours, policy.done_lanes.archive_days,
+ *  policy.pr.auto_merge: whether Norn merges an open PR itself once its checks pass - lanestate.mjs whereOf) */
 export const lanePolicy = (policy = {}) => ({ idleH: Number.isFinite(policy?.idle_lanes?.hours) ? policy.idle_lanes.hours : IDLE_H,
-  archiveDays: Number.isFinite(policy?.done_lanes?.archive_days) ? policy.done_lanes.archive_days : ARCHIVE_DAYS });
+  archiveDays: Number.isFinite(policy?.done_lanes?.archive_days) ? policy.done_lanes.archive_days : ARCHIVE_DAYS, autoMerge: autoMergeOn(policy) });
 
 const deliverables = state => Object.values(fold(readEvents(recordsFile(state, 'deliverable'))).items).filter(d => d.kind === 'deliverable');   // a broken log throws: the tick must not act on a guess
 // the states the controller moves next with nothing queued or running: its run stopped, failed or left work off main, or the lane sat

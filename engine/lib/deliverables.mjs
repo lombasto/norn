@@ -124,11 +124,11 @@ function lastPr(it, prs, tries) {
 }
 /** lane-state S6: GitHub's answer for each deliverable's PR from the state dir's files alone (deliverables-pr.json, the auto-merge asks;
  *  no git, no gh) - what every lane reader hands laneState, the dashboard's worldOf as much as STATUS.md -> { <dlv id>: { number,
- *  state open | approved | merged | closed, auto, approved, at: when GitHub gave that answer } }. A PR GitHub has not answered for has
+ *  state open | approved | merged | closed, auto, approved, draft, refused (autoOf), checks (prcache.mjs checksWord), at: when GitHub gave that answer } }. A PR GitHub has not answered for has
  *  no row: the lane line says "not read", never the rows' 'open' guess. One rule with deliverablesView's pr (lastPr) */
 export function prRows(stateDir, items = loadDeliverables(stateDir)) {
   const prs = readPrs(stateDir), tries = readAutoTries(stateDir), out = {};
-  for (const it of Object.values(items)) { const l = lastPr(it, prs, tries); if (l?.c) out[it.id] = { number: l.pr.number, state: l.pr.state, auto: l.pr.auto, approved: l.pr.state === 'approved', at: l.c.at ?? null }; }
+  for (const it of Object.values(items)) { const l = lastPr(it, prs, tries); if (l?.c) out[it.id] = { number: l.pr.number, state: l.pr.state, auto: l.pr.auto, approved: l.pr.state === 'approved', draft: l.pr.draft, refused: l.pr.refused, checks: l.c.checks ?? null, at: l.c.at ?? null }; }
   return out;
 }
 

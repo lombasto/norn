@@ -464,6 +464,19 @@ for (const [name, build, , lane = 'x'] of SCENARIOS) test(`lane row ${name}: the
   for (const re of NEVER[name.split(' ')[0]] ?? []) for (const l of texts) assert.doesNotMatch(l, re, `the never column of the plan, on every text of the row: ${l}`);
 });
 
+// lane-pr-wait: the Lanes row of a lane in Needs you names its Inbox row (the world's needs) and its button opens that row; a PR that
+// waits for your approval with no Inbox row opens the PR - never an Open Inbox onto an Inbox that holds nothing of the lane
+test('lane-pr-wait: a Needs you row opens its Inbox row when the Inbox holds one, else the PR to approve', () => {
+  const acts = fx => { const l = laneRows(fx.world, { all: true }).find(x => x.name === 'x'); return [l.inbox, /<div class="rowacts">([^]*?)<\/div>/.exec(rowHtml(fx.world))[1]]; };
+  const [none, pr] = acts(laneFixture(b => prWait(b, {}, { auto_merge: false })));
+  assert.equal(none, null, 'no Inbox row of the lane');
+  assert.match(pr, /^<a class="btn primary" href="https:\/\/github\.com\/o\/r\/pull\/12" target="_blank" rel="noopener">Open PR<\/a>/, 'approve PR #12: Open PR first');
+  assert.doesNotMatch(pr, /Open Inbox|cw-panel/, 'no Open Inbox');
+  let d; const [id, inbox] = acts(laneFixture(b => { d = prWait(b, {}, { auto_merge: false }); b.needs('x', [d]); }));
+  assert.equal(id, d, 'the row names the Inbox row');
+  assert.match(inbox, new RegExp(`^<button class="primary" data-act="cw-panel" data-id="${d}">Open Inbox</button>`), 'Open Inbox, on that row of the window\'s panel');
+});
+
 // S4a (PLAN 2.3 rules 3 to 5): a run's progress is its own. An ended run's count is the one its `norn done` wrote into its result and
 // its end record keeps; a queued run has none, whatever the lane's one notes file says (the 3 December row); the notes are never asked
 // for an ended run, so a later stage that rewrites them changes nothing of it
@@ -610,7 +623,8 @@ test('lane claim: a claim is released as landed exactly where the state is idle 
 // landed (44, 62a: Norn has it, LANE-TRUTH), a ruling the check-in applies (16), a hold or a pause the controller set (23, 26b, 26c). Never asked: a lane that runs,
 // is queued or lands by itself, one that waits for you (a question, your Archive), dropped work (19, 33, 50c: Finished), another home's
 // lane. The states are read over the fixture's files at its own clock, as the server reads a state dir: the heartbeats are files (S6),
-// so a running run reads running there too. S6: a run the sweep recorded lost (60a, 60b) and a stop with no commit (61) ask
+// so a running run reads running there too. S6: a run the sweep recorded lost (60a, 60b) and a stop with no commit (61) ask; lane-pr-wait:
+// an open PR whose checks are red under the auto-merge policy (57a: the controller queues its fix run)
 const ASKS = ['5 off-main, the controller: unreviewed run', '6a stopped, the controller: unreviewed run', '7a parked, the controller: parked lane + unreviewed run', '7b parked, the controller: parked lane + unreviewed run',
   '9 off-main, the controller: unreviewed run', '16 applying, the check-in: parked lane + unreviewed run',
   '18 off-main, the controller: unreviewed run', '21 off-main, the controller: unreviewed run', '23 landing, the controller: unreviewed run', '26b paused, the controller: unreviewed run', '26c paused, the controller: unreviewed run',
@@ -618,7 +632,7 @@ const ASKS = ['5 off-main, the controller: unreviewed run', '6a stopped, the con
   '48a stopped, the controller: unreviewed run', '48d parked, the controller: parked lane + unreviewed run', '49 stopped, the controller: unreviewed run',
   // S4b: a stop that waits on a run (51a, 55) or is closed with nothing lost (50b) asks nothing; one whose condition came about, whose commits are off main or that has no intent does
   '51b stopped, the controller: unreviewed run', '52a blocked, the controller: unreviewed run', '52b stopped, the controller: unreviewed run', '53a failed, the controller: unreviewed run',
-  '54 stopped, the controller: unreviewed run', '60a failed, the controller: unreviewed run', '60b failed, the controller: unreviewed run', '61 stopped, the controller: unreviewed run'];
+  '54 stopped, the controller: unreviewed run', '57a landing, the controller: unreviewed run', '60a failed, the controller: unreviewed run', '60b failed, the controller: unreviewed run', '61 stopped, the controller: unreviewed run'];
 test('lane to-do: the controller\'s to-do names a lane\'s parked record and unreviewed runs exactly when its state says the controller or the check-in moves it next, an idle lane never (check 4)', () => {
   const MINE = ['the controller', 'the check-in'], seen = { asks: 0, quiet: 0, idle: 0 }, asked = [];
   for (const [name, build, , lane = 'x'] of SCENARIOS) {
