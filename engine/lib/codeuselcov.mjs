@@ -14,6 +14,18 @@ function relOf(root, sf) {
   return inside && a.length > R.length + 1 ? a.slice(R.length + 1) : null;
 }
 
+/** RM-a-95 S4: llvm-cov export names a crate's files by the folder it was built in, and a Norn part's cov variant is shared by every
+ *  checkout with the same sources (rustbin.mjs binOf), so that folder may be another worktree's. The folder whose `<dir>/src/main.rs`
+ *  the text names is the crate's: every SF under it is renamed `<to>/<rest>` (relative to the repo); the rest (the cargo registry,
+ *  std) is left as it is, for parseLcov to leave out. No such main.rs: the text unchanged */
+export function rebaseCrate(text, { dir, to }) {
+  const sf = l => (l.startsWith('SF:') ? slash(l.slice(3).trim()) : null), tail = `/${dir}/src/main.rs`;
+  const main = text.split('\n').map(sf).find(p => p?.endsWith(tail));
+  if (!main) return text;
+  const from = main.slice(0, -'src/main.rs'.length);
+  return text.split('\n').map(l => { const p = sf(l); return p?.startsWith(from) ? `SF:${to}/${p.slice(from.length)}` : l; }).join('\n');
+}
+
 /** text: the tracefile; root: the repo root -> { files: { [path]: { f: [[name, line, count]], b: [[line, line, count]] } }, outside: [path], records (SF records read) } */
 export function parseLcov(text, { root }) {
   const acc = new Map(), outside = new Set();   // path -> { fn: Map<name, [line, count]>, da: Map<line, count> }

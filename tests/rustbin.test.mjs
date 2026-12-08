@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import path from 'node:path';
-import { RUST_PARTS, storeOf, srcOf, sourceHash, binOf, partsOf, partProblem, ensurePart, ensurePartAsync, ensureParts, targetOf, lockOf, graphReads, BUILD_MS, CODE_STORE_SCHEMA } from '../engine/lib/rustbin.mjs';
+import { RUST_PARTS, storeOf, srcOf, sourceHash, binOf, buildOf, partsOf, partProblem, ensurePart, ensurePartAsync, ensureParts, targetOf, lockOf, graphReads, llvmTools, BUILD_MS, CODE_STORE_SCHEMA } from '../engine/lib/rustbin.mjs';
 import { fwd } from '../engine/lib/config.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
@@ -164,6 +164,56 @@ test('ensureParts: every part in order, what was built named; the first that can
   assert.equal(f.ok, false); assert.equal(f.part, 'code'); assert.match(f.why, /^norn-code .* cannot build: no C compiler found/);
   assert.deepEqual(f.built, [], 'the hook was fresh: no build');
   assert.equal(seen.length, 0);
+});
+
+// RM-a-95 S4: the coverage variant of a part (`norn code use rust build`), the same build with the profile counters compiled in
+test('the cov variant of a part is named <bin>-<sha12>-cov and built with instrument-coverage into its own target dir', () => {
+  const t = mkTmp('rb-cov-'), src = path.join(checkout(path.join(t, 'wt'), { dirs: ['code-rs'] }), 'code-rs'), store = path.join(t, 'store'), calls = [];
+  const exe = binOf('code', { src, store, cov: true }), sha = sourceHash(src);
+  assert.equal(path.basename(exe), `norn-code-${sha}-cov${EXE}`);
+  assert.equal(path.dirname(exe), path.dirname(binOf('code', { src, store })), 'beside the release binary in the one store');
+  assert.equal(targetOf('code', store, true), path.join(store, 'target', 'code-cov'));
+  assert.match(buildOf('code', { src, store, cov: true }), /^RUSTFLAGS="-C instrument-coverage" cargo build --release --locked --target-dir "[^"]+\/target\/code-cov" /);
+  const run = (c, a, o) => { calls.push({ c, a, o }); return c === 'cargo' ? cargoSync('norn-code', [])(a) : version(c); };
+  assert.deepEqual(ensurePart('code', { src, store, cov: true, cc: () => null, run }), { ok: true, built: true });
+  const cargo = calls.filter(x => x.c === 'cargo');
+  assert.deepEqual(cargo.map(x => x.a[0]), ['build']);
+  assert.equal(cargo[0].a[cargo[0].a.indexOf('--target-dir') + 1], targetOf('code', store, true));
+  assert.equal(cargo[0].o.env.RUSTFLAGS, '-C instrument-coverage'); assert.equal(cargo[0].o.windowsHide, true);
+  assert.equal(fs.existsSync(binOf('code', { src, store })), false, 'the release binary is not touched');
+  assert.equal(JSON.parse(fs.readFileSync(exe, 'utf8')).source, sha);
+  const asks = calls.filter(x => x.c === exe);
+  assert.ok(asks.length && asks.every(x => x.o.env.LLVM_PROFILE_FILE === path.join(targetOf('code', store, true), 'version.profraw')), 'its version ask writes no profile into the cwd');
+  assert.equal(partProblem('code', { src, exe, cov: true, run: version }), null, 'the -cov name carries its source hash');
+  assert.deepEqual(ensurePart('code', { src, store, cov: true, run: (c, a, o) => (c === 'cargo' ? assert.fail('built once') : version(c, a, o)) }), { ok: true, built: false });
+});
+
+test('setup and run start never build the cov variant: partsOf / ensureParts name release binaries only; only `norn code use rust build` asks for cov', async () => {
+  const t = mkTmp('rb-nocov-'), wt = path.join(t, 'wt'); checkout(wt, { dirs: ['hook-rs', 'code-rs', 'jobguard-rs'] });
+  const list = partsOf({ parts: [], worktree: wt }), seen = [];
+  assert.ok(list.every(x => !/-cov(\.exe)?$/.test(x.exe)));
+  const r = await ensureParts(list, { run: version, cc: () => null, cargo: async (a, ms, env) => { seen.push({ a, env }); return cargoSync(path.basename(srcArg(a)) === 'code-rs' ? 'norn-code' : path.basename(srcArg(a)) === 'hook-rs' ? 'norn-hook' : 'norn-jobguard')(a); } });
+  assert.equal(r.ok, true, r.why);
+  assert.ok(seen.length >= 3 && seen.every(x => !/instrument-coverage/.test(x.env?.RUSTFLAGS ?? '') && !/-cov$/.test(x.a[x.a.indexOf('--target-dir') + 1])));
+  const engine = path.join(import.meta.dirname, '..', 'engine'), mjs = d => fs.readdirSync(d, { withFileTypes: true }).flatMap(e => e.isDirectory() ? mjs(path.join(d, e.name)) : e.name.endsWith('.mjs') ? [path.join(d, e.name)] : []);
+  const askers = mjs(engine).filter(f => /\bcov: true\b/.test(fs.readFileSync(f, 'utf8'))).map(f => path.relative(engine, f).split(path.sep).join('/'));
+  assert.deepEqual(askers, ['lib/codeusecli.mjs'], 'setup, smoke, the supervisor and the Done check never pass cov');
+});
+
+test('no llvm-tools is one reason naming the rustup command; found, both tools are the toolchain\'s own', () => {
+  const t = mkTmp('rb-llvm-'), sys = path.join(t, 'sysroot'), bin = path.join(sys, 'lib', 'rustlib', 'x86_64-pc-windows-msvc', 'bin');
+  fs.mkdirSync(bin, { recursive: true }); fs.mkdirSync(path.join(sys, 'lib', 'rustlib', 'etc'));
+  const calls = [], run = (c, a, o) => { calls.push({ c, a, o }); return { status: 0, stdout: sys + '\n', stderr: '' }; };
+  const none = llvmTools({ run });
+  assert.equal(none.ok, false);
+  assert.match(none.why, /^llvm-profdata and llvm-cov are not in the Rust toolchain \(.+\): rustup component add llvm-tools-preview$/);
+  assert.deepEqual(calls.map(x => [x.c, x.a, x.o.windowsHide]), [['rustc', ['--print', 'sysroot'], true]]);
+  fs.writeFileSync(path.join(bin, `llvm-profdata${EXE}`), '');
+  assert.match(llvmTools({ run }).why, /^llvm-cov is not in the Rust toolchain .*: rustup component add llvm-tools-preview$/);
+  fs.writeFileSync(path.join(bin, `llvm-cov${EXE}`), '');
+  assert.deepEqual(llvmTools({ run }), { ok: true, profdata: path.join(bin, `llvm-profdata${EXE}`), cov: path.join(bin, `llvm-cov${EXE}`) });
+  const noRustc = llvmTools({ run: () => ({ status: null, stdout: '', error: Object.assign(new Error('spawn rustc ENOENT'), { code: 'ENOENT' }) }) });
+  assert.match(noRustc.why, /^rustc is not on PATH \(install Rust: https:\/\/rustup\.rs\), then: rustup component add llvm-tools-preview$/);
 });
 
 test('graphReads: the ONE condition for norn-code - an `imports` rule with a root the worktree holds; no such root or rule = no graph', () => {
