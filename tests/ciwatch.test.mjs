@@ -29,16 +29,26 @@ const LOG = [
   'suite (self-hosted, Linux, X64)\tsuite\t2026-11-09T17:56:52.11Z ci-suite: 0 listed red(s), 1 new',
 ].join('\n');
 
-// a fake gh: `runs` is the list it answers (newest first, as gh does); every call is counted by verb
-function fakeGh(runs, { log = LOG } = {}) {
+// a run's job list as the jobs API answers it: a real red (a failed shard, suite failure) unless a test says otherwise
+const MAC = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, 'fixtures', 'ci', 'macos-not-acquired.json'), 'utf8')).jobs[0];
+const job = (name, conclusion, o = {}) => ({ name, status: 'completed', conclusion, steps: [{ name: 'Set up job', status: 'completed', conclusion: 'success', number: 1 }], runner_name: 'GitHub Actions 1000012636', ...o });
+const legs = (mac = MAC) => [job('rust (windows-latest)', 'success'), job('rust (ubuntu-latest)', 'success'), mac];
+const shards = (bad = '') => ['1/4 (windows-latest)', '2/4 (windows-latest)', '1/2 (ubuntu-latest)'].map(s => job(`shard ${s}`, s === bad ? 'failure' : 'success'));
+const RED_JOBS = [...legs(job('rust (macos-latest)', 'success')), ...shards('2/4 (windows-latest)'), job('suite', 'failure')];
+const GAP_JOBS = [...legs(), ...shards(), job('suite', 'success')];   // ci 48162003447's shape with suite passing under the new gate
+// a fake gh: `runs` is the list it answers (newest first, as gh does); `jobs` (run id -> job list, or throws) the jobs API; every call
+// is counted by verb (the jobs API as `api <id>`)
+function fakeGh(runs, { log = LOG, jobs = () => RED_JOBS } = {}) {
   const g = args => {
-    g.calls.push(args.slice(0, 2).join(' '));
+    const api = args[0] === 'api' && args[1].match(/^repos\/[^/]+\/[^/]+\/actions\/runs\/(\d+)\/jobs\?per_page=100$/);
+    g.calls.push(api ? `api ${api[1]}` : args.slice(0, 2).join(' '));
+    if (api) return JSON.stringify({ total_count: 9, jobs: g.jobs(Number(api[1])) });
     if (args[0] === 'run' && args[1] === 'list') return JSON.stringify(g.runs);
     if (args[0] === 'run' && args[1] === 'view') { assert.ok(args.includes('--log-failed')); return log; }
     if (args[0] === 'workflow' && args[1] === 'list') return JSON.stringify([{ name: 'CI', path: '.github/workflows/ci.yml', state: 'active' }]);
     throw new Error('unexpected gh ' + args.join(' '));
   };
-  g.runs = runs; g.calls = [];
+  g.runs = runs; g.jobs = jobs; g.calls = [];
   return g;
 }
 
@@ -58,7 +68,7 @@ test('failedTests: the ci-suite NEW RED lines (file :: name), else the node runn
   assert.deepEqual(failedTests('no failures here'), []);
 });
 
-test('ciMain: one gh call per call at most - the list once per 10 min, the failed log once per red run; gh absent = no red, never a throw', () => {
+test('ciMain: one gh call per call at most - the list once per 10 min, the jobs then the failed log once per red run; gh absent = no red, never a throw', () => {
   const t = tmp('meta-ciw-'), cacheFile = path.join(t, 'ci-main.json');
   const gh = fakeGh([run(42667438887, 'failure', '2026-11-09T17:43:00Z'), run(42663820965, 'success', '2026-11-09T17:00:00Z')]);
   const o = { repo: 'example/norn', workflow: 'ci.yml', cacheFile, gh };
@@ -67,13 +77,15 @@ test('ciMain: one gh call per call at most - the list once per 10 min, the faile
   assert.equal(c.red.databaseId, 42667438887); assert.equal(c.red.seen, min(0).toISOString(), 'first seen = when Norn first read it red');
   assert.equal(c.red.failing, null, 'names not read yet');
   c = ciMain({ ...o, now: min(1) });
-  assert.deepEqual(gh.calls, ['run list', 'run view'], 'the failed log, once');
+  assert.deepEqual(gh.calls, ['run list', 'api 42667438887'], 'the jobs first: a real red'); assert.equal(c.red.failing, null);
+  c = ciMain({ ...o, now: min(2) });
+  assert.deepEqual(gh.calls.slice(2), ['run view'], 'then the failed log, once');
   assert.equal(c.red.failing.length, 2); assert.equal(c.red.seen, min(0).toISOString());
-  for (const m of [2, 5, 9]) c = ciMain({ ...o, now: min(m) });
-  assert.equal(gh.calls.length, 2, 'cached: no call inside 10 min');
+  for (const m of [3, 5, 9]) c = ciMain({ ...o, now: min(m) });
+  assert.equal(gh.calls.length, 3, 'cached: no call inside 10 min');
   gh.runs = [run(42668000000, '', '2026-11-09T18:05:00Z'), ...gh.runs];
   c = ciMain({ ...o, now: new Date(T0 + CI_TTL_MS) });
-  assert.deepEqual(gh.calls.slice(2), ['run list']); assert.equal(c.red.databaseId, 42667438887, 'in progress after the red: still red');
+  assert.deepEqual(gh.calls.slice(3), ['run list']); assert.equal(c.red.databaseId, 42667438887, 'in progress after the red: still red');
   assert.equal(c.red.failing.length, 2, 'names kept for the same red run'); assert.equal(c.latest.databaseId, 42668000000);
   gh.runs[0] = run(42668000000, 'success', '2026-11-09T18:05:00Z');
   c = ciMain({ ...o, now: new Date(T0 + 2 * CI_TTL_MS) });
@@ -88,9 +100,9 @@ test('ciMain: one gh call per call at most - the list once per 10 min, the faile
   // a failed log read leaves the names unknown and is retried after the TTL, not on every call
   const g2 = fakeGh([run(7, 'failure', '2026-11-09T17:43:00Z')]);
   const b2 = { repo: 'o/r', cacheFile: path.join(t, 'g2.json') };
-  ciMain({ ...b2, gh: g2, now: min(0) });
-  assert.equal(ciMain({ ...b2, gh: broken, now: min(1) }).red.failing, null);
-  ciMain({ ...b2, gh: broken, now: min(2) });
+  ciMain({ ...b2, gh: g2, now: min(0) }); ciMain({ ...b2, gh: g2, now: min(1) });
+  assert.equal(ciMain({ ...b2, gh: broken, now: min(2) }).red.failing, null);
+  ciMain({ ...b2, gh: broken, now: min(3) });
   assert.equal(n, 2, 'one failed log read inside the TTL');
 });
 
@@ -146,7 +158,8 @@ test('digest: a CI-red row (run, sha, failing tests) while main is red; it leave
   let d = digest(state, p, opt(0));
   assert.deepEqual(d.sections.ci.map(r => [r.id, r.run, r.sha, r.failing]), [['CI-42667438887', 42667438887, 'e48344a0123456789', null]]);
   assert.equal(d.counts.ci, 1);
-  d = digest(state, p, opt(1));   // second read: the failing tests
+  digest(state, p, opt(1));   // second read: the jobs (a real red)
+  d = digest(state, p, opt(2));   // third read: the failing tests
   assert.deepEqual(d.sections.ci[0].failing, failedTests(LOG));
   const md = renderDigest(d);
   assert.match(md, /CI red on main \(1\)/);
@@ -306,4 +319,87 @@ test('legVerdicts: a cancelled leg with no step and no runner is not-run; any ot
     assert.deepEqual(v([ran('windows-latest'), ran('ubuntu-latest'), m]).pop(), ['rust (macos-latest)', 'red'], why);
   assert.deepEqual(v([ran('windows-latest'), rust]), [['rust (windows-latest)', 'ok'], ['rust (ubuntu-latest)', 'red'], ['rust (macos-latest)', 'not-run']], 'a leg with no record is red');
   assert.deepEqual(v([]).map(l => l[1]), ['red', 'red', 'red'], 'no job list: every leg red');
+});
+
+// RM-5 macos-not-run round 2: GitHub calls a run `failure` when its only bad job is a macOS leg it gave no runner, whatever `suite` says,
+// and `gh run list` has no job field. The watch follows the gate: once per red run it reads the run's jobs; `suite` success and every
+// other non-success job a not-run macOS leg (legVerdicts) = green with a gap, which clears an older red (decision of 8 Dec, option A).
+const at = id => `2026-11-09T17:${String(id).padStart(2, '0')}:00Z`;
+test('ciMain: a run whose only bad jobs are a not-run macOS leg and suite passed is green with a gap, named by run; the jobs read once', () => {
+  const t = tmp('meta-ciwn-');
+  // a. the run alone: red on the list read, green with the gap after its jobs read; no failed log for it
+  const gh = fakeGh([run(7, 'failure', at(7), 'e48344a0123456789')], { jobs: () => GAP_JOBS }), o = { repo: 'o/r', workflow: 'ci.yml', cacheFile: path.join(t, 'a.json'), gh };
+  assert.equal(ciMain({ ...o, now: min(0) }).red.databaseId, 7, 'the list alone cannot tell');
+  let c = ciMain({ ...o, now: min(1) });
+  assert.equal(c.red, null);
+  assert.deepEqual(c.gap, { run: 7, sha: 'e48344a0123456789', legs: ['rust (macos-latest)'], why: 'GitHub gave no runner' });
+  for (const m of [2, 5, 9]) c = ciMain({ ...o, now: min(m) });
+  assert.deepEqual(gh.calls, ['run list', 'api 7'], 'a cleared run needs no failed log');
+  // f. the jobs read is cached beside the failed log: after the TTL the list is read again, the jobs never
+  for (const m of [10, 11, 21, 22]) c = ciMain({ ...o, now: min(m) });
+  assert.deepEqual(gh.calls.slice(2), ['run list', 'run list'], 'no second jobs call on the same run'); assert.equal(c.red, null); assert.equal(c.gap.run, 7);
+  // b. an older real red, then such a run: the red is cleared, the old red's jobs are never read
+  const gb = fakeGh([run(8, 'failure', at(8)), run(6, 'failure', at(6))], { jobs: id => (id === 8 ? GAP_JOBS : RED_JOBS) }), ob = { repo: 'o/r', workflow: 'ci.yml', cacheFile: path.join(t, 'b.json'), gh: gb };
+  assert.equal(ciMain({ ...ob, now: min(0) }).red.databaseId, 8);
+  for (const m of [1, 2, 3]) c = ciMain({ ...ob, now: min(m) });
+  assert.equal(c.red, null); assert.equal(c.gap.run, 8); assert.deepEqual(gb.calls, ['run list', 'api 8']);
+  // a later real red is red again, and the gap is no longer the verdict
+  gb.runs = [run(9, 'failure', at(9)), ...gb.runs];
+  c = ciMain({ ...ob, now: min(10) }); c = ciMain({ ...ob, now: min(11) });
+  assert.equal(c.red.databaseId, 9); assert.equal(c.gap, null); assert.deepEqual(gb.calls.slice(2), ['run list', 'api 9']);
+});
+
+test('ciMain: suite red, a failed shard, a not-run Windows or ubuntu leg beside the not-run macOS leg - red as today, then its failed log', () => {
+  const t = tmp('meta-ciwr-');
+  const cases = [['c. suite failure', [...legs(), ...shards(), job('suite', 'failure')]],
+    ['c. a failed shard, suite success', [...legs(), ...shards('1/2 (ubuntu-latest)'), job('suite', 'success')]],
+    ['c. no suite job', [...legs(), ...shards()]],
+    ['d. a not-run Windows leg', [{ ...MAC, name: 'rust (windows-latest)' }, job('rust (ubuntu-latest)', 'success'), MAC, ...shards(), job('suite', 'success')]],
+    ['d. a not-run ubuntu leg', [job('rust (windows-latest)', 'success'), { ...MAC, name: 'rust (ubuntu-latest)' }, MAC, ...shards(), job('suite', 'success')]],
+    ['a macOS leg that ran and was cancelled', [...legs(job('rust (macos-latest)', 'cancelled')), ...shards(), job('suite', 'success')]]];
+  for (const [why, jobs] of cases) {
+    const gh = fakeGh([run(7, 'failure', at(7))], { jobs: () => jobs }), o = { repo: 'o/r', workflow: 'ci.yml', cacheFile: path.join(t, `${why.replace(/\W+/g, '-')}.json`), gh };
+    for (const m of [0, 1, 2, 3]) ciMain({ ...o, now: min(m) });
+    const c = ciMain({ ...o, now: min(4) });
+    assert.equal(c.red?.databaseId, 7, why); assert.equal(c.gap, null, why); assert.equal(c.red.failing.length, 2, why);
+    assert.deepEqual(gh.calls, ['run list', 'api 7', 'run view'], why);
+  }
+});
+
+test('ciMain: the jobs call fails or times out - red as today with error, never a throw; tried again only after the TTL', () => {
+  const t = tmp('meta-ciwe-');
+  for (const msg of ['gh exited 1: HTTP 502', 'spawnSync gh ETIMEDOUT']) {
+    let fail = true;
+    const gh = fakeGh([run(7, 'failure', at(7))], { jobs: () => { if (fail) throw new Error(msg); return GAP_JOBS; } }), o = { repo: 'o/r', workflow: 'ci.yml', cacheFile: path.join(t, `${msg.length}.json`), gh };
+    ciMain({ ...o, now: min(0) });
+    let c = ciMain({ ...o, now: min(1) });
+    assert.equal(c.red.databaseId, 7); assert.ok(c.error.includes(msg), c.error); assert.match(c.error, /jobs of run 7/);
+    for (const m of [2, 3, 9]) c = ciMain({ ...o, now: min(m) });
+    assert.deepEqual(gh.calls, ['run list', 'api 7', 'run view'], 'one failed jobs read inside the TTL, then the failed log');
+    fail = false;
+    ciMain({ ...o, now: min(10) });
+    c = ciMain({ ...o, now: min(11) });
+    assert.deepEqual(gh.calls.slice(3), ['run list', 'api 7']); assert.equal(c.red, null); assert.equal(c.error, undefined); assert.equal(c.gap.run, 7);
+  }
+});
+
+test('ciMain f: no jobs call for a success or cancelled run, nor for a red run a later green has cleared', () => {
+  const gh = fakeGh([run(9, 'success', at(9)), run(8, 'cancelled', at(8)), run(6, 'failure', at(6))], { jobs: () => { throw new Error('no jobs call expected'); } });
+  const o = { repo: 'o/r', workflow: 'ci.yml', cacheFile: path.join(tmp('meta-ciwf-'), 'ci-main.json'), gh };
+  for (const m of [0, 1, 2, 10, 11]) ciMain({ ...o, now: min(m) });
+  gh.runs = [run(10, 'cancelled', at(10)), ...gh.runs];
+  for (const m of [20, 21]) ciMain({ ...o, now: min(m) });
+  assert.deepEqual(gh.calls, ['run list', 'run list', 'run list']);
+});
+
+test('the gate fact and the digest row read the same cache: green for a run whose only gap is a not-run macOS leg', () => {
+  const state = path.join(tmp('meta-ciwgn-'), 'state', 'demo');
+  fs.mkdirSync(state, { recursive: true });
+  const gh = fakeGh([run(7, 'failure', at(7)), run(6, 'failure', at(6))], { jobs: () => GAP_JOBS });
+  const p = { name: 'demo', state, ci: { repo: 'o/r', workflow: 'ci.yml', gh } };
+  assert.deepEqual(ciProbe(p, { now: min(0) })({ at: min(0).getTime() }), ['ci:red:7'], 'the list read alone');
+  assert.deepEqual(ciProbe(p, { now: min(1) })({ at: min(1).getTime() }), [], 'the jobs read: no gate fact');
+  const opt = m => ({ now: T0 + m * 60000, dlv: [], evalAfter: () => ({ met: false, gone: false }), ready: [] });
+  assert.deepEqual(digest(state, p, opt(2)).sections.ci, [], 'no CI-red row, the older red included');
+  assert.deepEqual(gh.calls, ['run list', 'api 7']);
 });
