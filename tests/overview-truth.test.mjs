@@ -72,7 +72,7 @@ test('run counts: queue bookkeeping apart, a hand-off chain is one piece of work
     run(4, { outcome: 'stopped', end: { cost_usd: 1.5 } }), run(5, { state: 'lost' }), run(6, { outcome: 'crash', end: { cost_usd: 0.25 } }), run(7, { outcome: 'no-result' }), run(8, { state: 'running' }),
     run(9, { state: 'withdrawn', withdraw: {} }), run(10, { state: 'withdrawn', withdraw: { why: 'landed by hand: PR #12' } }), run(11, { state: 'withdrawn', withdraw: { why: 'owner bump to P0', next: 'RUN-12' } }),
     run(13, { state: 'withdrawn', withdraw: { why: 'priority P0 by the owner' } }), run(14, { state: 'filled', fill: { next: 'RUN-4' } })];
-  const c = runCounts(rs);
+  const c = runCounts(rs, r => r.end?.cost_usd ?? 0);   // the caller's measure (usage-context S1b: the runs table's $)
   assert.equal(c.runs, 8, 'withdrawn and filled are not runs');
   assert.deepEqual(c.work, { pieces: 6, sessions: 8, chained: 1 });
   assert.equal(c.unfinished.n, 4); assert.equal(c.unfinished.usd, 1.75);

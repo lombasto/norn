@@ -8,6 +8,7 @@ import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
 import { record, loadState } from '../engine/lib/records.mjs';
 import { workClass, classOfRun, CLASS_LABELS, isFable } from '../engine/lib/workclass.mjs';
 import { classCost } from '../engine/lib/classcost.mjs';
+import { refreshAccountUsage, sessionUsage } from '../engine/lib/cost.mjs';
 import { POLICY_DEFAULTS } from '../engine/lib/policy.mjs';
 import { queueRun } from '../engine/lib/runs.mjs';
 
@@ -78,13 +79,26 @@ function fixture() {
     live: run({ ...imp, lane: 'open', stage: 'S1' }, 12, null, 0, 0),
     old: run({ ...imp, lane: 'water', stage: 'S0' }, '01', 'done', 99e6, 1),
   };
-  const dlvs = [{ id: 'DLV-1', runs: [ids.w1, ids.w2], merged_at: 'merged' }];
-  return { ids, part: { project: 'x', items: Object.values(loadState(st).items), dlvs, policy: POL } };
+  const dlvs = [{ id: 'DLV-1', runs: [ids.w1, ids.w2], merged_at: 'merged' }], items = Object.values(loadState(st).items);
+  return { ids, part: { project: 'x', items, dlvs, policy: POL }, sessions: onAccount(items) };
+}
+// usage-context S1b: an ended Claude run is priced from its session in the account cache only. Each run's end usage becomes its session's one
+// call (a second after its start) in a cache of its own -> classCost's o.sessions
+function onAccount(items) {
+  const d = mkTmp('meta-cc-acct-'), pd = path.join(d, 'projects'), cacheFile = path.join(d, 'account-usage.json');
+  fs.mkdirSync(path.join(pd, 'C--wt'), { recursive: true });
+  for (const r of items.filter(r => r.kind === 'run' && r.end?.usage)) {
+    r.data.session_id = r.id;
+    fs.writeFileSync(path.join(pd, 'C--wt', r.id + '.jsonl'), JSON.stringify({ type: 'assistant', timestamp: new Date(Date.parse(r.created) + 1000).toISOString(), requestId: 'q' + r.id,
+      message: { id: 'm' + r.id, model: r.end.model ?? r.data.model, role: 'assistant', content: [], usage: r.end.usage } }) + '\n');
+  }
+  refreshAccountUsage({ projectsDir: pd, cacheFile, now: NOW });
+  return sessionUsage(cacheFile);
 }
 
 test('classCost: per completed stage by class x executor x model x effort; resumes fold into their stage; inferred apart; Fable counted', () => {
-  const { ids, part } = fixture();
-  const c = classCost([part], { now: NOW, since: NOW - 7 * 86400000 });
+  const { ids, part, sessions } = fixture();
+  const c = classCost([part], { now: NOW, since: NOW - 7 * 86400000, sessions });
   const row = (cls, src = 'stamped', model = 'Opus 5.5') => c.rows.find(r => r.class === cls && r.src === src && r.model === model);
   const imp = row('implementation');
   assert.equal(imp.stages, 3, 'water/S1 (2 runs) + map/S2 + sky/S1; the live stage and the old one are out');
@@ -127,8 +141,8 @@ test('norn run --class: a known class is stamped (basis given), none = derived, 
 
 test('Spend page: the per-kind-of-work card (cost per finished task by class, by model, the full grid with bars) and the Fable count', async () => {
   const { renderTab } = await import('../engine/dash/ui.mjs');
-  const { part } = fixture();
-  const classes = classCost([part], { now: NOW, since: NOW - 7 * 86400000 });
+  const { part, sessions } = fixture();
+  const classes = classCost([part], { now: NOW, since: NOW - 7 * 86400000, sessions });
   const zero = { cache_read: 0, cache_create: 0, input: 0, output: 0, weighted: 0, usd: 0, pct: null, runs: 0, tokens: 0 };
   const p = { project: 'x', window: 'rolling', days: 7, since: '2026-11-06T12:00:00Z', rows: [], totals: { claude: zero, codex: zero, provider: zero, unmeasured: 0 },
     checkins: { ticks: 0 }, calib: { usd_per_pct: 0.2 }, cost: { runs: 0, ms: 1, bytesRead: 0 },

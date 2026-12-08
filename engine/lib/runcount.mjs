@@ -5,7 +5,6 @@
 
 export const BOOKKEEPING = ['withdrawn', 'filled'];          // queue entries, never a session of their own
 export const UNFINISHED = ['stopped', 'lost', 'crash', 'no-result'];
-const usd = r => (typeof r.end?.cost_usd === 'number' ? r.end.cost_usd : 0);
 /** a run's outcome word: its end outcome, or lost / killed / running / queued from its state; an exit with no outcome = no-result */
 export const outcomeOf = r => r.state === 'exited' ? r.end?.outcome ?? 'no-result' : r.state === 'claimed' ? 'queued' : r.state;
 // why a queue entry was withdrawn, in a few classes (the record's why; none = 'no reason recorded', which code now refuses)
@@ -19,11 +18,12 @@ export function withdrawClass(r) {
 }
 
 /**
- * runs (fold run items) -> { runs (real sessions), usd, work: { pieces, sessions, chained (pieces of more than one session) },
+ * runs (fold run items), usd (run -> its list $: the caller's measure, usage-context S1b - the runs table's, so the line and the table never
+ * disagree; the CLI's end.cost_usd left out the subagents) -> { runs (real sessions), usd, work: { pieces, sessions, chained (pieces of more than one session) },
  *   outcomes { word: n }, unfinished: { n, usd, by: { stopped|lost|crash|no-result: { n, usd } } },
  *   bookkeeping: { withdrawn, filled, why: { class: n } } }
  */
-export function runCounts(runs) {
+export function runCounts(runs, usd) {
   const all = runs.filter(r => r.kind === 'run'), real = all.filter(r => !BOOKKEEPING.includes(r.state)), byId = new Map(real.map(r => [r.id, r]));
   const root = r => { let x = r; for (const seen = new Set(); x.data?.resume_of && byId.has(x.data.resume_of) && !seen.has(x.id);) { seen.add(x.id); x = byId.get(x.data.resume_of); } return x.id; };
   const pieces = new Map();

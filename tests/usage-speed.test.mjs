@@ -67,7 +67,12 @@ test('the first /api/usage after a restart answers kept: under FIRST_MS, no star
   const f = await fixture();
   try {
     const starts = weekOfRuns(f);
-    const adv = path.join(f.pa.state, 'advice.json'); fs.rmSync(adv, { force: true });
+    // the first dashboard's own boot ask lands first (once per project: it writes no advice cache after it), so the file the new one is
+    // waited on below is the new one's - on a slow runner that ask landed during the account refresh below and the page asked early (CI 48068798763)
+    const adv = path.join(f.pa.state, 'advice.json');
+    assert.ok(await until(() => fs.existsSync(adv), 60000), 'the first dashboard\'s boot ask landed'); fs.rmSync(adv, { force: true });
+    // usage-context S1b: an ended Claude run's $ is its session in the account cache, which a live home keeps on disk across restarts
+    assert.ok((await f.app.accountRefresh()).ok);
     await f.restart();   // a new dashboard: a new usage worker, its memos empty
     // the boot ask (the refresher's, off the request) writes the advice cache when its figures land: then the page asks
     assert.ok(await until(() => fs.existsSync(adv), 60000), 'the refresher summed the week at boot');

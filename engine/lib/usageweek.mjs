@@ -65,7 +65,7 @@ function ranEffort(file, cache) {
  * all its runs / its done runs), per_merged, families, effort_differs }] in first-seen order
  */
 export function cellSum(facts, keyOf) {
-  const cells = new Map();
+  const cells = new Map(), usdOf = new Map(facts.map(f => [f.r, f.usd]));
   for (const f of facts) {
     const key = keyOf(f), id = JSON.stringify(key);
     let c = cells.get(id);
@@ -83,7 +83,7 @@ export function cellSum(facts, keyOf) {
   }
   return [...cells.values()].map(({ rs, branches, turnCr, ...c }) => {
     const n = branches.size;
-    return { ...c, runs: rs.length, pieces: runCounts(rs).work.pieces, ctx_mean: c.turns ? turnCr / c.turns : null, outcomes: { ...c.outcomes, merged: n }, merged: n,
+    return { ...c, runs: rs.length, pieces: runCounts(rs, r => usdOf.get(r)).work.pieces, ctx_mean: c.turns ? turnCr / c.turns : null, outcomes: { ...c.outcomes, merged: n }, merged: n,
       per_done: c.outcomes.done ? c.usd / c.outcomes.done : null,
       per_merged: n ? { cache_read: c.tokens.cache_read / n, output: c.tokens.output / n, pct: c.pct === null ? null : c.pct / n, usd: c.usd / n } : null };
   });
@@ -183,13 +183,17 @@ function outsideOf(parts, facts, o, since, now, perPct) {
     run_sessions: runSess, residual: { usd: res, pct: H.usd ? res / H.usd * 100 : null }, sessions: sessions.sort((a, b) => b.usd - a.usd) };
 }
 
+// usage-context S1b: the account cache's sessions every ended Claude run is priced from - handed (STATUS: homeSessions) or read from the file
+// that also gives the sessions outside runs (norn usage, the Spend worker)
+const sessionsOf = o => o.sessions ?? (o.accountFile ? sessionUsage(o.accountFile) : null);
 /**
  * parts: [{ project, items (fold items), dlvs: [{ id, runs, merged_at }], root?, state? (its folders: the sessions outside runs) }]; o: { now, week (bool: the plan's weekly window from
  * resetAt), resetAt, usdPerPct, projectsDir, codexDir, cache, memo, store (ctxitems openStore: an ended run on record is not read again),
  * sources (bool: read every run's transcript for its producers), money (bool: the $ only - no run's turns, context or transcript effort,
- * so no transcript of an ended run that has its end usage is read: STATUS's top-keys line, usage-context S7d),
+ * so no transcript of an ended run is read - it is its session: STATUS's top-keys line, usage-context S7d),
  * readings (calib.readingsNow: the account's weekly + model readings, printed under the header; none = no line), accountFile (the account cache:
- * the sessions outside runs; none = outside null) }
+ * the ended Claude runs' sessions and the sessions outside runs; none = outside null), sessions (cost.mjs sessionUsage: the runs' sessions without
+ * the outside block; S1b) }
  * -> { since, days, window, rows (per project / lane / stage; model: its runs' families joined by +, '-' none known), models (per runKey:
  * key { model, family, label, window, effort }), cross ([{ project, lane, agent, cells (per key, with usd_per_turn, turns_per_piece) }]),
  * totals (unmeasured: the runs with no transcript left, not priced), top (each with key and effort_ran when its transcript ran at another effort), outside ({ headline, runs, hand, elsewhere, run_sessions, residual,
@@ -199,7 +203,7 @@ export function usageWeek(parts, o = {}) {
   const now = o.now ?? Date.now(), resetMs = Date.parse(parseReset(o.resetAt) ?? o.resetAt ?? '');
   const week = !!o.week && Number.isFinite(resetMs), since = week ? weekStart(resetMs, now) : now - 7 * DAY;
   const cache = o.cache || new Map(), memo = o.memo || new Map(), smemo = o.smemo || new Map(), perPct = o.usdPerPct || null;
-  const facts = [], prod = new Map(), files = new Map(), windowRuns = [], cat = loadCatalogue(), sessions = o.accountFile ? sessionUsage(o.accountFile) : null;
+  const facts = [], prod = new Map(), files = new Map(), windowRuns = [], cat = loadCatalogue(), sessions = sessionsOf(o);
   for (const p of parts) {
     const inWin = (p.items || []).filter(i => i.kind === 'run' && Date.parse(i.created) >= since && Date.parse(i.created) <= now);
     windowRuns.push(...inWin);
@@ -219,9 +223,11 @@ export function usageWeek(parts, o = {}) {
   const models = cellSum(facts, f => f.key).map(({ families: _f, ...x }) => ({ ...x, pct_approx: true })).sort(byPlan);
   const cross = crossOf(facts);
   const totals = { runs: out.reduce((a, x) => a + x.runs, 0), tokens: out.reduce((a, x) => { for (const k of Object.keys(a)) a[k] += x.tokens[k]; return a; }, zero()),
-    pct: out.some(x => x.pct !== null) ? out.reduce((a, x) => a + (x.pct ?? 0), 0) : null, merged: out.reduce((a, x) => a + x.merged, 0), unmeasured: facts.filter(f => f.why).length };
+    pct: out.some(x => x.pct !== null) ? out.reduce((a, x) => a + (x.pct ?? 0), 0) : null, merged: out.reduce((a, x) => a + x.merged, 0), unmeasured: facts.filter(f => f.why).length,
+    unpriced: facts.reduce((a, f) => (f.why ? { ...a, [f.why]: (a[f.why] ?? 0) + 1 } : a), {}) };
   const top = facts.filter(f => f.tokens).sort((a, b) => b.usd - a.usd).slice(0, 5).map(topOf);
-  const c = runCounts(windowRuns), counts = { ...c, text: countsLine(c) };   // OVERVIEW-TRUTH (6): the one count rule (runcount.mjs)
+  // OVERVIEW-TRUTH (6): the one count rule (runcount.mjs); S1b: a run's $ there is its fact's (its session), the runs table's own figure
+  const usdOf = new Map(facts.map(f => [f.r, f.usd])), c = runCounts(windowRuns, r => usdOf.get(r) ?? 0), counts = { ...c, text: countsLine(c) };
   const res = { now: new Date(now).toISOString(), since: new Date(since).toISOString(), days: Math.round((now - since) / DAY * 10) / 10, window: week ? 'week' : 'rolling', rows: out, models, cross, totals, counts, top };
   if (o.readings) res.readings = o.readings;
   res.outside = outsideOf(parts, facts, o, since, now, perPct);
@@ -283,7 +289,7 @@ function outsideLines(o) {
 export function formatUsageWeek(u, { by = 'lane' } = {}) {
   const L = [`Where the tokens went: ${u.window === 'week' ? 'this plan week' : 'last 7 days'} since ${u.since.slice(0, 16)}Z (${u.days} d) - ${u.totals.runs} runs, ~plan ${pc(u.totals.pct)}, ${u.totals.merged} merged`];
   if (u.readings) L.push(readingsLine(u.readings));
-  L.push(`  ${u.counts.text}${u.totals.unmeasured ? ` · ${u.totals.unmeasured} run${u.totals.unmeasured === 1 ? '' : 's'} with no transcript left (not priced)` : ''}`);
+  L.push(`  ${u.counts.text}${Object.entries(u.totals.unpriced).map(([w, n]) => ` · ${n} run${n === 1 ? '' : 's'} with ${w} (not priced)`).join('')}`);
   L.push(...(by === 'model' ? keyLines(u) : laneLines(u)));
   L.push('', 'Top 5 spenders:');
   L.push(...u.top.map(topLine));
@@ -315,7 +321,8 @@ function storeOf(state, m) {
   return x.s;
 }
 async function spendFigures({ project, state, items, dlvs, policy }, o, m) {
-  const uo = { projectsDir: o.projectsDir, codexDir: o.codexDir, cache: m.cache, memo: m.memo }, err = e => ({ error: String(e.message).slice(0, 200) });
+  // usage-context S1b: every roll-up prices an ended Claude run from its session in the dashboard's account cache (o.accountFile), as norn usage does
+  const uo = { projectsDir: o.projectsDir, codexDir: o.codexDir, cache: m.cache, memo: m.memo, sessions: o.accountFile ? sessionUsage(o.accountFile) : null }, err = e => ({ error: String(e.message).slice(0, 200) });
   await primeUsage(items, uo);
   const r = costRollup(items, { ...uo, project, now: o.now, days: o.days, resetAt: o.resetAt, usdPerPct: o.usdPerPct, account: o.account });
   try { r.week = usageWeek([{ project, items, dlvs }], { ...uo, now: o.now, week: !!o.resetAt, resetAt: o.resetAt, usdPerPct: o.usdPerPct, smemo: m.smemo, store: storeOf(state, m) }); } catch (e) { r.week = err(e); }
@@ -327,7 +334,7 @@ if (!isMainThread && workerData?.usagePool) {
   parentPort.on('message', ({ id, part, o }) => spendFigures(part, o, m).then(v => parentPort.postMessage({ id, ok: true, v }), e => parentPort.postMessage({ id, ok: false, error: String(e?.stack || e) })));
 }
 /** the dashboard's handle on the worker: ask(part, o) -> costRollup's answer + week (usageWeek) + classes (classCost); o: { now, days,
- *  resetAt, usdPerPct, since, account, projectsDir, codexDir }. Started on the first ask; a worker that dies fails its open asks and the
+ *  resetAt, usdPerPct, since, account, accountFile (the account cache: the ended Claude runs' sessions), projectsDir, codexDir }. Started on the first ask; a worker that dies fails its open asks and the
  *  next ask starts another (its memos lost: one slow ask) */
 export function usagePool() {
   let w = null, n = 0, shut = false;   // shut: closed - a late ask (a boot step that resolved after close) starts no worker over a removed state
