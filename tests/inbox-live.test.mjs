@@ -126,10 +126,9 @@ test('the browser: the controller window box shows the sent words in the thread 
 });
 
 // ---------- the pure parts (no browser): the one send rule, the box's placeholder, the rows a send paints ----------
-import { sendKey, sendingRow, answererOf, replyPhase, replyLine, liveRow, renderThread } from '../engine/dash/home.mjs';
+import { sendKey, sendingRow, answererOf, replyPhase, replyLine, liveRow, renderThread, sentState } from '../engine/dash/home.mjs';
 import { inbox, sendingMsg, failNote } from '../engine/dash/pages/inbox.mjs';
 import { pickStep } from '../engine/dash/pages/inbox-acts.mjs';
-import { sentState } from '../engine/dash/home.mjs';
 test('the send rule of both boxes: Enter sends; Shift+Enter, an open composition and a coarse pointer do not', () => {
   const k = (o = {}) => ({ key: 'Enter', shiftKey: false, isComposing: false, ...o });
   assert.equal(sendKey(k(), false), true);
