@@ -22,11 +22,11 @@ body{margin-right:var(--cw-dock,0px)}
 .cw-head .cw-proj{color:var(--mute)}
 .cw[data-mode=floating] .cw-head{cursor:move;touch-action:none}
 .cw-tools{display:flex;flex:none;gap:2px;cursor:default}.cw-tools button{padding:2px 8px}.cw-tools button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
-/* X2a: the six filters under the head (the Controller page's), wrapped: never wider than the window at 390 px */
+/* X2a: the six filters under the head (home.mjs HOME_FILTERS), wrapped: never wider than the window at 390 px */
 .cw-filters{display:flex;flex:none;flex-wrap:wrap;gap:2px;padding:4px 10px;border-bottom:1px solid var(--line)}
 .cw-filters button{padding:1px 8px;font-size:13px}.cw-filters button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
-/* X2b: the chat's head (home.mjs chatHead: picker, context bar, raw-shell note, cost line, foot line) - the Controller page's under its head
-   row and the window's under its "...". It wraps (never wider than the window at 390 px); the cost and foot lines take their own rows; the
+/* X2b: the chat's head (home.mjs chatHead: picker, context bar, raw-shell note, cost line, foot line) - the window's
+   under its "...". It wraps (never wider than the window at 390 px); the cost and foot lines take their own rows; the
    picker pops inside the head's width, under it */
 .chead{position:relative;display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;min-width:0;padding:6px 14px;border-bottom:1px solid var(--line);background:var(--panel);font-size:12.5px}
 .chead .hcost,.chead .hfoot{flex:1 1 100%;min-width:0;padding:0}

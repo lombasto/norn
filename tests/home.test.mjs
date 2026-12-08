@@ -6,14 +6,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { homeEvents, renderThread, imagePaths, fileUrl, HOME_FILTERS, chatHead, renderHome } from '../engine/dash/home.mjs';
-import { TABS, renderTab, loadTab } from '../engine/dash/ui.mjs';
+import { homeEvents, renderThread, imagePaths, fileUrl, HOME_FILTERS, chatHead } from '../engine/dash/home.mjs';
+import { TABS } from '../engine/dash/ui.mjs';
 import { BAR, renderBar } from '../engine/dash/shell.mjs';
 import { record } from '../engine/lib/records.mjs';
 import { threadFile } from '../engine/lib/chatact.mjs';
 import { fixture } from './helpers/dash-fixture.mjs';
 import { renderProse } from '../engine/dash/prose.mjs';
-import { inbox } from '../engine/dash/pages/inbox.mjs';
+import { inbox, inboxPanel } from '../engine/dash/pages/inbox.mjs';
 
 const T = m => new Date(Date.parse('2026-11-13T00:00:00.000Z') + m * 60000).toISOString();
 const SHOT = 'C:/rev/meta/shots/plan-desktop-dark.png';
@@ -146,31 +146,20 @@ const HOME = {
     ruled: [{ id: 'DEC-112', text: 'autonomy R1 first' }], orders: [{ id: 'DIR-15', text: 'no merges 23-07', created: T(0) }] },
 };
 
-test('C2 renderHome (Look 3): the side columns, the thread header (harness, context vs hand-off), the filters with the needs count, the composer', () => {
-  const html = renderTab('controller', HOME, { project: 'kestrel', look: 'norn', now: Date.parse(T(60)) });
-  assert.match(html, /id="panel-controller"/);
-  for (const h of ['Now', 'Held by this chat', 'Usage this week', 'Next check-in', 'Waiting for you', 'Ruled for you today', 'Your standing orders']) assert.ok(html.includes(`>${h}<`), h);
-  assert.match(html, /class="home-l"/); assert.match(html, /class="home-r"/); assert.match(html, /class="home-c"/);
-  const text = html.replace(/<[^>]+>/g, '');
+test('X2c home.mjs draws no page (DEC-a-903): no renderHome, no side columns; the window draws the chat head, the inbox panel the Now and Orders rows', () => {
+  const src = fs.readFileSync(path.join(import.meta.dirname, '..', 'engine', 'dash', 'home.mjs'), 'utf8');
+  for (const bit of ['renderHome', 'home-l', 'home-r', 'home-c', 'chat-slot', 'chat-text', 'chat-state', 'home-filter', 'Held by this chat', 'Usage this week']) assert.ok(!src.includes(bit), `no ${bit}`);
+  const text = chatHead(HOME.status).replace(/<[^>]+>/g, '');
   assert.match(text, /Claude Code · opus · medium/); assert.match(text, /62k \/ 110k/);
-  assert.match(html, /<span class="heff"> · medium<\/span>/); assert.match(html, /<span class="hlim"> \/ 110k<\/span>/, 'effort and the hand-off limit can drop on a phone');
-  assert.match(html, /data-act="home-filter" data-filter="needs"[^>]*>needs you <b id="home-needs">2<\/b>/);   // UX review 4: the Inbox's count (terms.mjs)
-  assert.match(html, /data-act="home-filter" data-filter="all" aria-pressed="true"/);
-  assert.match(html, /<textarea id="chat-text"[^>]*maxlength="8000"/); assert.match(html, /data-act="chat-send"/);
-  assert.match(html, /data-rid="DEC-112"/); assert.match(html, /data-rid="DIR-15"/); assert.match(html, /RUN-411/);
-  assert.match(html, /38 % of the weekly guard/); assert.match(html, /every 15 min/);
-  assert.match(renderTab('controller', HOME, { project: 'kestrel', homeFilter: 'run' }), /data-filter="run" aria-pressed="true"/);
-  assert.match(renderTab('controller', { one: true }, { project: 'all' }), /belongs to one project/);
+  assert.match(chatHead(HOME.status), /<span class="heff"> · medium<\/span>[\s\S]*<span class="hlim"> \/ 110k<\/span>/, 'effort and the hand-off limit can drop on a phone');
+  const now = inboxPanel('now', HOME.side, { project: 'kestrel' }), orders = inboxPanel('orders', HOME.side, { project: 'kestrel' });
+  assert.match(now, />Now<[\s\S]*RUN-411/); assert.match(orders, /data-rid="DEC-112"[\s\S]*data-rid="DIR-15"/);
 });
 
-test('C2 nav: the thread is Controller, the first page on the one bar (UI redesign 2026-11-20; Lanes stays the landing; the same bar on desktop and phone)', async () => {
-  assert.deepEqual(TABS[0], ['controller', 'Controller']); assert.deepEqual(BAR[0], ['controller', 'Controller']);
-  const bar = renderBar('controller', { project: 'kestrel', needs: 2 });
-  assert.match(bar, /data-tab="controller" aria-current="page"/); assert.match(bar, /aria-label="2 need you">2</); assert.match(bar, /data-act="more"/);
-  const seen = [];
-  const d = await loadTab('controller', 'kestrel', async p => { seen.push(p); return p.startsWith('/api/home') ? { project: 'kestrel', events: [] } : {}; });
-  assert.deepEqual(seen, ['/api/home?project=kestrel']); assert.equal(d.project, 'kestrel');
-  assert.deepEqual(await loadTab('controller', 'all', async () => assert.fail('no fetch for all')), { one: true });
+test('X2c nav: the bar is Lanes, Runs, Inbox and More - the controller lives in the window (UI redesign 2026-11-20; Lanes the landing; the same bar on desktop and phone)', () => {
+  assert.ok(!TABS.some(t => t[0] === 'controller')); assert.deepEqual(BAR[0], ['lanes', 'Lanes']);
+  const bar = renderBar('lanes', { project: 'kestrel', needs: 2 });
+  assert.match(bar, /data-tab="lanes" aria-current="page"/); assert.match(bar, /aria-label="2 need you">2</); assert.match(bar, /data-act="more"/);
 });
 
 test('C2 /api/home on the fixture state: the thread file, runs, needs, the side columns and the chat status (no process started)', async () => {
@@ -227,9 +216,9 @@ test('C2 /api/file: images inside the allow-listed roots (project root, state, r
 // stalled step ran into the 120 s test timeout without a word and the finally (browser + server close) never ran - the file hung to
 // the 600 s cap. The shared openPage: every wait bounded, a timeout fails naming the page's state, pg.close in the finally.
 import { openPage, skipWhy } from './helpers/cdp.mjs';
-test('C2 the Controller tab at 390 x 844 (phone, both grounds): document scrollWidth == the viewport width; at 1440 the three columns sit side by side', {
+test('X2c a boot on any page paints the window with the conversation: ?tab=controller opens Lanes and the window (docked on a desktop, the bar above the page bar at 390 x 844, both grounds, no sideways scroll)', {
   skip: skipWhy, timeout: 120000 }, async () => {
-  const f = await fixture(), pg = await openPage([390, 844]);
+  const f = await fixture(), pg = await openPage([1440, 900]);
   try {
     fs.mkdirSync(path.dirname(threadFile(f.pa.state)), { recursive: true });
     const long = 'x'.repeat(300), cmd = 'git push --force-with-lease origin feat/dash-phone-header-and-a-very-long-branch-name-that-does-not-break';
@@ -238,38 +227,38 @@ test('C2 the Controller tab at 390 x 844 (phone, both grounds): document scrollW
     fs.writeFileSync(threadFile(f.pa.state), [{ ts: T(0), seg: 1, kind: 'owner', text: `look at ${long}` }, { ts: T(1), seg: 1, kind: 'text', text: `run \`${cmd}\` ${long} C:/nowhere/a-very-long-shot-name-for-the-phone-test.png` },
       { ts: T(2), seg: 1, kind: 'text', text: `the run:\n\n${fence}` }]
       .map(l => JSON.stringify(l)).join('\n') + '\n');
+    const READ = `({ error: document.querySelector('#error')?.textContent || null, sw: document.documentElement.scrollWidth, w: innerWidth, mode: document.querySelector('#cwin')?.dataset.mode,
+      shown: !!document.querySelector('#cwin') && !document.querySelector('#cwin').hidden, ev: document.querySelectorAll('#cwin #thread .ev').length, bar: getComputedStyle(document.querySelector('#tabs')).position,
+      ids: [...document.querySelectorAll('#tabs > a, #tabs > button')].map(x => x.id).join(','), above: (document.querySelector('#cwin .cw-bar')?.getBoundingClientRect().bottom ?? 1e9) <= document.querySelector('#tabs').getBoundingClientRect().top })`;
     const measure = async (w, h, ground, mobile) => {
       await pg.send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: mobile ? 2 : 1, mobile });
       await pg.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: ground }] });
-      // read only the NEW page, and only once it says it painted (go: the load event, then body data-ready = the tab or 'error')
-      const ready = await pg.go(`${f.url}/?project=kestrel&tab=controller&theme=${ground}`);
-      return { ready, ...await pg.ev(`new Promise(r => setTimeout(() => r({ error: document.querySelector('#error')?.textContent || null,
-        sw: document.documentElement.scrollWidth, w: innerWidth, ev: document.querySelectorAll('#panel-controller .ev').length,
-        bar: getComputedStyle(document.querySelector('#tabs')).position, l: document.querySelector('.home-l') && getComputedStyle(document.querySelector('.home-l')).display,
-        cols: [...document.querySelectorAll('.home > *')].filter(e => getComputedStyle(e).display !== 'none').map(e => Math.round(e.getBoundingClientRect().left)) }), 300))`) };
+      const ready = await pg.go(`${f.url}/?project=kestrel&tab=controller&theme=${ground}`);   // no page of that id: the router's unknown-tab rule
+      await pg.until(`document.querySelectorAll('#cwin #thread .ev').length >= 3`, 30000).catch(() => null);
+      return { ready, ...await pg.ev(READ) };
     };
+    const d = await measure(1440, 900, 'dark', false);
+    assert.equal(d.ready, 'lanes', `?tab=controller opens Lanes (${JSON.stringify(d)})`); assert.ok(d.shown, 'and the window'); assert.equal(d.mode, 'docked', `the first open on a desktop is docked (Q-a-150): ${JSON.stringify(d)}`);
+    assert.ok(d.ev >= 3, `the conversation's rows in the window (${JSON.stringify(d)})`); assert.ok(d.sw <= d.w, `no sideways scroll at 1440: ${JSON.stringify(d)}`); assert.equal(d.bar, 'static', 'the page bar under the header');
     for (const ground of ['dark', 'light']) {
       const m = await measure(390, 844, ground, true);
-      assert.equal(m.ready, 'controller', `${ground}: the page painted the Controller tab (${JSON.stringify(m)})`);
-      assert.ok(m.ev >= 3, `${ground}: the thread rendered (${JSON.stringify(m)})`);
+      assert.equal(m.ready, 'lanes', `${ground}: Lanes (${JSON.stringify(m)})`); assert.ok(m.ev >= 3, `${ground}: the conversation's rows in the window (${JSON.stringify(m)})`);
+      assert.equal(m.ids, 'tab-lanes,tab-runs,tab-inbox,tab-more', `${ground}: the phone bar`); assert.equal(m.bar, 'fixed', 'the page bar at the bottom');
       assert.equal(m.sw, m.w, `${ground}: no sideways scroll at 390 (${JSON.stringify(m)})`); assert.equal(m.w, 390);
-      assert.equal(m.bar, 'fixed', 'the page bar at the bottom'); assert.equal(m.l, 'none');
+      if (m.mode === 'minimized') assert.ok(m.above, `${ground}: the window's bar above the page bar (${JSON.stringify(m)})`);
+      await pg.ev(`document.querySelector('#cwin').dataset.mode === 'minimized' ? (document.querySelector('#cwin .cw-bar').click(), true) : true`);
+      const o = await pg.ev(READ); assert.equal(o.mode, 'sheet', `${ground}: open on a phone it is the sheet`); assert.equal(o.sw, o.w, `${ground}: the open sheet does not scroll sideways (${JSON.stringify(o)})`);
+      await pg.ev(`document.querySelector('#cwin [data-cw=minimized]').click(), true`);
     }
-    const d = await measure(1440, 900, 'dark', false);
-    assert.equal(d.w, 1440); assert.ok(d.sw <= d.w, `no sideways scroll at 1440 (a vertical scrollbar may take its width): ${JSON.stringify(d)}`); assert.equal(d.bar, 'static', 'the page bar under the header'); assert.equal(d.cols.length, 3, JSON.stringify(d)); assert.ok(d.cols[0] < d.cols[1] && d.cols[1] < d.cols[2]);
   } finally { await pg.close(); await f.done(); }
 });
 
 // X2b (X2-PLAN 3, RM-a-104): the chat's head - picker, context bar, raw-shell note, cost line, foot line - is ONE function, chatHead; the
-// Controller page draws it (renderHome) and the controller window draws it under its "..." (cwindow.mjs): no second copy of the markup
-test('X2b one picker markup: the page\'s and the window\'s are the same function', () => {
+// controller window draws it under its "..." (cwindow.mjs): no second copy of the markup. X2c: the window is its one caller, so its selects
+// have one name (pick-model, pick-effort)
+test('X2b one picker markup: the window\'s head is chatHead', () => {
   const st = { ...HOME.status, choices: { models: ['claude-opus-5-5', 'claude-sonnet-5-5'], efforts: ['low', 'medium'] }, raw_shell: 'ask', cost: { turns: 2, tokens: 4000, usd: 0.01, weekly_pct: null } };
-  for (const pickOpen of [false, true]) {
-    const page = renderHome({ ...HOME, status: st }, { project: 'kestrel', pickOpen }), head = chatHead(st, { pickOpen });
-    assert.ok(page.includes(head), `the page draws chatHead's markup as it is (pickOpen ${pickOpen})`);
-    assert.equal(page.split('<details class="hpick"').length, 2, 'one picker on the page');
-  }
-  assert.equal(chatHead(st, { pickId: 'cw-pick' }), chatHead(st).split('id="pick-').join('id="cw-pick-'), 'the window\'s is the same markup with its own select ids');
+  assert.match(chatHead(st, { pickOpen: true }), /^<div class="chead"><details class="hpick" open>/); assert.equal(chatHead(st).split('<details class="hpick"').length, 2, 'one picker');
   const head = chatHead(st);
   for (const [what, re] of [['the picker', /<details class="hpick"[\s\S]*<select id="pick-model"[\s\S]*data-act="chat-pick"/], ['the context bar', /class="hctx"/], ['the raw-shell note', /class="hnote" data-act="open-setting" data-setting="chat_raw_shell"/],
     ['the cost line', /class="hcost[^"]*"[^>]*>chat today 4\.0k tokens · 2 turns/], ['the foot line', /class="hfoot[^"]*">An instruction becomes a DIRECTIVE/]]) assert.match(head, re, what);

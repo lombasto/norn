@@ -19,18 +19,24 @@ import { registerHome } from '../engine/lib/claims.mjs';
 const DASH = path.join(ENGINE, 'dash');
 const raw = (url, p) => new Promise((ok, no) => http.get(url + p, { agent: false }, r => { let t = ''; r.setEncoding('utf8'); r.on('data', c => { t += c; }); r.on('end', () => ok({ status: r.statusCode, text: t })); }).on('error', no));
 
-test('N1-N3: one name Controller - TABS, BAR, PAGE_KEYS and the server TABS hold controller and none holds talk; ?tab=talk opens Lanes; the page renders the thread', async () => {
+test('N1-N3 + X2c: no page holds talk or controller (X2-PLAN 3 X2c, DEC-a-903: the window is the controller\'s one home); ?tab=talk and ?tab=controller open Lanes, no alias', () => {
   for (const [what, ids] of [['ui TABS', TABS.map(t => t[0])], ['BAR', BAR.map(b => b[0])], ['server TABS', SERVER_TABS], ['PAGE_KEYS', Object.keys(PAGE_KEYS)], ['ONE_PROJECT', ONE_PROJECT]]) {
-    assert.ok(ids.includes('controller'), `${what} holds controller`); assert.ok(!ids.includes('talk'), `${what} holds no talk`);
+    assert.ok(!ids.includes('controller'), `${what} holds no controller`); assert.ok(!ids.includes('talk'), `${what} holds no talk`);
   }
-  assert.deepEqual(TABS[0], ['controller', 'Controller']); assert.deepEqual(BAR[0], ['controller', 'Controller']);
-  assert.equal(routeTab('talk'), 'lanes'); assert.equal(routeTab('controller'), 'controller');
-  assert.match(renderBar('controller', { project: 'kestrel' }), /id="tab-controller" data-tab="controller" aria-current="page"><svg[^]*?<span class="bl">Controller<\/span>/);
-  const seen = [], d = await loadTab('controller', 'kestrel', async p => { seen.push(p); return { project: 'kestrel', events: [] }; });
-  assert.deepEqual(seen, ['/api/home?project=kestrel']);
-  assert.match(renderTab('controller', d, { project: 'kestrel' }), /<div id="panel-controller">[^]*id="chat-slot"/, 'the conversation view\'s slot (chatview.mjs, controller-window L3)');
+  assert.deepEqual(BAR.map(b => b[0]), ['lanes', 'runs', 'inbox'], 'the bar: Lanes, Runs, Inbox (+ More); the window\'s bar is the controller\'s');
+  for (const id of ['talk', 'controller']) assert.equal(routeTab(id), 'lanes', `?tab=${id} is no page: the router's unknown-tab rule opens Lanes`);
+  assert.doesNotMatch(renderBar('lanes', { project: 'kestrel' }), /controller/i);
   const html = fs.readFileSync(path.join(DASH, 'index.html'), 'utf8');
-  assert.doesNotMatch(html, /'talk'|tab=talk/, 'index.html names the page controller everywhere');
+  assert.doesNotMatch(html, /'talk'|tab=talk|'controller'|chatMount|chat-slot|#chat-text|#chat-state/, 'index.html has no page path of the conversation');
+});
+
+// X2c: no file of the engine, the docs or the top-level docs names the retired page or links to it
+test('X2c grep: engine/, docs/ and *.md name no tab=controller, Controller page, Controller tab, data-tab="controller"', () => {
+  const ROOT = path.dirname(ENGINE), bad = /tab=controller|Controller page|Controller tab|data-tab="controller"/, hits = [];
+  const scan = p => fs.readFileSync(p, 'utf8').split(/\r?\n/).forEach((l, i) => { if (bad.test(l)) hits.push(`${path.relative(ROOT, p)}:${i + 1}`); });
+  const walk = d => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, e.name); if (e.isDirectory()) { if (e.name !== 'node_modules') walk(p); } else if (/\.(mjs|js|html|css|md|json)$/.test(e.name)) scan(p); } };
+  walk(ENGINE); walk(path.join(ROOT, 'docs')); for (const f of fs.readdirSync(ROOT)) if (f.endsWith('.md')) scan(path.join(ROOT, f));
+  assert.deepEqual(hits, []);
 });
 
 test('K5: ?tab=code routes (More > Health after Tests); /api/code serves its parts, /api/source a repo file, /api/tests/source is a 404; the pages and sheets are served', async () => {
