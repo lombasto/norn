@@ -187,15 +187,16 @@ test('the close icon: a 9 x 9 X glyph on the red ramp (palette only, the lock ab
   assert.deepEqual(PLACEHOLDER('icon-close-16'), { glyph: 'close' });
 });
 
-// RM-b-38 S1 (ui-pass): at 390 px the bottom bar's five cells share the width and no label is cut ("CONTROLLER" showed as "CONTROLLEF").
+// RM-b-38 S1 (ui-pass): at 390 px the bottom bar's cells (BAR + More; X2c: four) share the width and no label is cut ("CONTROLLER"
+// showed as "CONTROLLEF").
 // Reads the phone rules (every @media (max-width: 700px) block) as text: the cells may shrink, the label may wrap and never outgrows its
-// cell (both looks), and the Norn pixel label's size fits the longest bar label (from shell.mjs) in a fifth of 390 px.
+// cell (both looks), and the Norn pixel label's size fits the longest bar label (from shell.mjs) in its share of 390 px.
 const phone = text => [...text.matchAll(/@media\s*\(max-width:\s*700px\)\s*\{/g)].map(m => {
   let i = m.index + m[0].length, d = 1; const s = i;
   for (; d && i < text.length; i++) d += text[i] === '{' ? 1 : text[i] === '}' ? -1 : 0;
   return text.slice(s, i - 1);
 }).join('\n');
-test('the phone page bar: five cells share 390 px, a label wraps inside its cell, the Norn pixel label fits the longest bar label', async () => {
+test('the phone page bar: its cells share 390 px, a label wraps inside its cell, the Norn pixel label fits the longest bar label', async () => {
   const { BAR } = await import('../engine/dash/shell.mjs');
   const body = (text, sel) => rules(phone(text)).filter(r => r.sel.split(',').map(s => s.trim()).includes(sel)).map(r => r.body).join(';');
   const cell = body(classic, '.pagebar>a');
@@ -206,8 +207,8 @@ test('the phone page bar: five cells share 390 px, a label wraps inside its cell
   const nbl = body(css, ':root.norn .pagebar .bl'), fs_ = nbl.match(/font-size\s*:\s*(?:calc\(\s*(\d+)\s*\*\s*var\(--px\)\s*\)|(\d+)px)/);
   assert.ok(fs_, 'the Norn look sizes its pixel label for the phone');
   const px = fs_[1] ? Number(fs_[1]) * Number(css.match(/--px\s*:\s*(\d+)px/)[1]) : Number(fs_[2]);
-  const longest = Math.max(...[...BAR.map(b => b[1]), 'More'].map(l => l.length));
+  const cells = BAR.length + 1, longest = Math.max(...[...BAR.map(b => b[1]), 'More'].map(l => l.length));
   // Silkscreen: an 8-unit em, an upper-case letter at most 5 units + 1 gap (0.75 em, the safe bound); the phone cell has no side padding
-  assert.ok(longest * 0.75 * px <= 390 / 5, `${longest} letters at ${px}px (${longest * 0.75 * px}px) fit a ${390 / 5}px cell`);
+  assert.ok(longest * 0.75 * px <= 390 / cells, `${longest} letters at ${px}px (${longest * 0.75 * px}px) fit a ${390 / cells}px cell`);
   assert.ok(!/white-space\s*:\s*nowrap/.test(nbl), 'the Norn label does not undo the wrap');
 });

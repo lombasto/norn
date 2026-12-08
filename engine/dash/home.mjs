@@ -1,17 +1,15 @@
-// META-CONTROLLER C2 (SPEC sec. 8 + 10, owner Q-25 = Look 3 "Thread home"): the Controller page (named Talk until 11-23, before that Home) is the thread - your messages, the
-// controller's, check-in events, runs, merges, needs-you cards and shots in ONE time-ordered list with filters; the side columns
-// (now / held / usage / next check-in | waiting / ruled today / standing orders) on a desktop.
+// META-CONTROLLER C2 (SPEC sec. 8 + 10, owner Q-25 = Look 3 "Thread home"): the controller's thread - your messages, the controller's,
+// check-in events, runs, merges, needs-you cards and shots in ONE time-ordered list with filters. Since X2c (DEC-a-903) it lives in the
+// controller window (cwindow.mjs) on every page; the page that drew it with side columns is gone.
 // Pure: the same module runs in the browser (/home.mjs) and in node --test. homeEvents assembles (the server feeds it the thread
 // file, the run records, the ledger entries and the inbox rows); threadRow / renderThread draw its rows, chatFold folds the chat's lines
-// one at a time - the conversation view (chatview.mjs, controller-window L3) is the component built on them; renderHome is the Look 3 page around it; chatHead its head (the picker and the session's numbers), the controller window's too (X2b). C3: approval cards (Approve once / Deny -> POST /api/chat/approve)
+// one at a time - the conversation view (chatview.mjs, controller-window L3) is the component built on them; chatHead its head (the picker and the session's numbers, X2b); sideBox and the rows the inbox panel's Now and Orders views. C3: approval cards (Approve once / Deny -> POST /api/chat/approve)
 // and done cards (Undo -> POST /api/chat/undo) come from the chat profile's outbox lines; a card without a verb keeps its button disabled.
 import { dodChips, hoChip } from './widgets.mjs';   // META-DOD 1: a run's Ready / Done chips; the live hand-off chip
 import { dwarfName, runWho, fmtTime } from './cells.mjs';   // DWARVES 3.3: who ran a run
 import { renderProse } from './prose.mjs';   // readable-text S5: the one renderer of a text (the Inbox's), no linker of its own
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fin = v => typeof v === 'number' && Number.isFinite(v);
-const ago = (iso, now) => { const t = Date.parse(iso ?? ''); if (!Number.isFinite(t)) return ''; const m = Math.max(0, (now - t) / 60000);
-  return m < 60 ? `${Math.round(m)} min` : m < 48 * 60 ? `${Math.round(m / 60)} h` : `${Math.round(m / 1440)} d`; };
 const kTok = n => (fin(n) ? `${Math.round(n / 1000)}k` : '-');
 const base = p => String(p).split('/').pop();
 
@@ -351,34 +349,22 @@ export function renderThread(events, ctx = {}) {
 /** a filter id -> the category it shows (null: everything) */
 export const filterCat = f => FILTER_CAT[f] ?? null;
 
-// ---------- the Look 3 page ----------
+// ---------- the chat head and the inbox panel's Now / Orders rows ----------
 const HARNESS = { claude: 'Claude Code', codex: 'Codex', agy: 'Antigravity', fake: 'fake' };
-/** one box of the Controller page's side columns (a head, its rows); the inbox panel's Now and Orders views use it too (I1) */
+/** one box of the inbox panel's Now and Orders views (a head, its rows; I1) */
 export const sideBox = (h, body) => `<section class="hs"><h4>${esc(h)}</h4>${body}</section>`;
 const NOW_GLYPH = { running: ['run', '▶'], queued: ['idle', '‖'], claimed: ['idle', '‖'] };
-/** the Now column's rows: the runs running or queued (GET /api/home side.now); the controller window's inbox panel draws its Now view with it (I1) */
+/** the inbox panel's Now view's rows: the runs running or queued (GET /api/home side.now; I1) */
 export const nowRows = s => (s.now || []).map(n => { const [c, g] = NOW_GLYPH[n.state] ?? ['idle', '○'];
     return `<div class="hrow"><span class="gl gl-${c}" aria-label="${esc(n.state)}">${g}</span>${rid(n.run)}${runWho(n.dwarf, n.kind_word)} <span class="ell">${esc(n.lane ?? '')}</span><span class="spacer"></span><span class="mute small">${n.state === 'running' ? `${fin(n.ran_min) ? `${Math.round(n.ran_min)} min` : ''}${fin(n.ctx) ? ` · ${kTok(n.ctx)}` : ''}` : esc(n.state)}</span></div>${n.handoff ? `<div class="hrow ho-row">${hoChip(n.handoff, n.run)}</div>` : ''}`; }).join('')
     || '<div class="mute small">no run is running or queued</div>';
-function left(s) {
-  const now = nowRows(s);
-  const u = s.usage || {}, pct = fin(u.used) ? u.used : null, mods = (u.models || []).map(x => ` · ${esc(x.label)} ${Math.round(x.pct)} %`).join('');   // model-limits S2e: each model reading beside the weekly
-  const usage = `<div class="hbar"><i style="width:${pct === null ? 0 : Math.min(100, pct)}%"></i>${fin(u.stop) ? `<b style="left:${Math.min(100, u.stop)}%"></b>` : ''}</div>
-    <div class="small mute">${pct === null ? 'usage not estimated' : `${Math.round(pct)} % ${mods ? `weekly${mods}` : 'of the weekly guard'}${fin(u.stop) ? ` (stops at ${u.stop} %)` : ''}`}</div>`;
-  const next = s.checkins_paused ? 'check-ins are paused' : `on the next event, or every ${fin(s.interval_min) ? s.interval_min : '?'} min`;
-  // META-LIMIT-GATE: an executor family out of quota (norn run refuses it, the fill holds it until the reset)
-  const quota = (s.limits || []).length ? sideBox('Out of quota', s.limits.map(l => `<div class="small">${esc(l)}</div>`).join('')) : '';
-  return `<aside class="home-l">${sideBox('Now', now)}${sideBox('Held by this chat', '<div class="mute small">no lane held</div>')}${sideBox('Usage this week', usage)}${quota}${sideBox('Next check-in', `<div class="small">${esc(next)}</div>`)}</aside>`;
-}
+/** META-LIMIT-GATE: an executor family out of quota (norn run refuses it, the fill holds it until the reset), '' when none - under the inbox
+ *  panel's Now view (X2c: the side column it stood in went with its page) */
+export const quotaBox = s => ((s.limits || []).length ? sideBox('Out of quota', s.limits.map(l => `<div class="small">${esc(l)}</div>`).join('')) : '');
 const srow = (id, text, note) => `<div class="hrow">${rid(id)} <span class="ell">${esc(text)}</span><span class="spacer"></span><span class="mute small">${esc(note ?? '')}</span></div>`;
-/** today's rulings and the standing orders (GET /api/home side): the right column's two lists, and the inbox panel's Orders view (I1) */
+/** today's rulings and the standing orders (GET /api/home side): the inbox panel's Orders view (I1) */
 export const ruledRows = s => (s.ruled || []).map(r => srow(r.id, r.text, fmtTime(r.created))).join('') || '<div class="mute small">no ruling today</div>';
 export const orderRows = s => (s.orders || []).map(o => srow(o.id, o.text, o.created ? String(o.created).slice(5, 10) : '')).join('') || '<div class="mute small">no standing order</div>';
-function right(s, ctx) {
-  const wait = (s.waiting || []).map(w => srow(w.id, w.title ?? w.lane ?? w.type, ago(w.created, ctx.now))).join('') || '<div class="mute small">nothing waits for you</div>';
-  const ruled = ruledRows(s), orders = orderRows(s);
-  return `<aside class="home-r">${sideBox('Waiting for you', wait)}${sideBox('Ruled for you today', ruled)}${sideBox('Your standing orders', orders)}</aside>`;
-}
 // META-CHAT-CONTROLS R1 (owner DIR-58: "is that necessary"): the raw-shell row (Settings chat_raw_shell, policy.mjs) in plain words -
 // what the chat can and cannot do and why; the default (off) stays
 const SHELL_WHY = 'Why: a paired phone reaches this chat too, so a typed message never becomes a command on this PC without you.';
@@ -480,15 +466,25 @@ export function liveRow(st = {}, now = Date.now()) {
 }
 /** the state line's class: the pulsing dot while the chat works */
 export const chatStateClass = (st = {}) => (st.busy || st.handing_off ? 'small chat-live' : 'mute small');
-/** chatHead's model / effort picker (R1): the chip opens model + effort, from the next turn; id: its selects' id prefix */
-function chatPicker(st, sl, id, open) {
+/** inbox-live S3: the chat's state words once a send was taken (sent: { at }, null = none) - the controller window's head and bar (X2c). Until
+ * the status shows the turn they say the message waits - never the status's "idle" / "session open", which a read between the send and the
+ * turn put there. A turn (busy) settles the send; a hand-off or a restart says itself and the send still waits; a status with no turn and
+ * nothing waiting is said as that. -> { text, cls, sent: the send still to show } */
+export function sentState(st = {}, sent = null, now = Date.now()) {
+  const own = { text: chatState(st, now), cls: chatStateClass(st) };
+  if (st.busy) return { ...own, sent: null };
+  if (!sent || st.handing_off || (st.rolling === 'settings' && !st.since)) return { ...own, sent };
+  return st.queued ? { text: 'sent / waiting for the controller to start', cls: 'small chat-live', sent } : { text: 'sent / no turn is running', cls: 'mute small', sent };
+}
+/** chatHead's model / effort picker (R1): the chip opens model + effort, from the next turn */
+function chatPicker(st, sl, open) {
   const harness = `${HARNESS[st.executor] ?? esc(st.executor ?? 'claude')}${st.model ? ` · ${esc(SHORT(st.model))}` : ''}${st.effort ? `<span class="heff"> · ${esc(st.effort)}</span>` : ''}`;
   const ch = st.choices, pk = st.pick, df = st.defaults || {};
   const opt = (list, cur, fmt) => list.map(v => `<option value="${esc(v)}"${v === cur ? ' selected' : ''}>${esc(fmt(v))}</option>`).join('');
   const inUse = pk ? `picked for this chat · Settings default: ${esc(SHORT(df.model))} · ${esc(df.effort ?? '')}` : 'the Settings default';
   return `<details class="hpick"${open ? ' open' : ''}><summary class="hchip" title="model and effort of this chat - tap to change"><i></i>${harness}</summary><div class="hpop">
     <div class="small"><b>In use:</b> ${esc(SHORT(st.model))} · ${esc(st.effort ?? '')} <span class="mute">(${inUse})</span></div>
-    ${ch ? `<div class="hpick-row"><label class="small">model <select id="${id}-model">${opt(ch.models || [], st.model, SHORT)}</select></label><label class="small">effort <select id="${id}-effort">${opt(ch.efforts || [], st.effort, x => x)}</select></label></div>
+    ${ch ? `<div class="hpick-row"><label class="small">model <select id="pick-model">${opt(ch.models || [], st.model, SHORT)}</select></label><label class="small">effort <select id="pick-effort">${opt(ch.efforts || [], st.effort, x => x)}</select></label></div>
     <div class="acts"><button type="button" class="primary" data-act="chat-pick">Use from the next turn</button><button type="button" data-act="chat-default"${pk ? '' : ' disabled title="this is the Settings default already"'}>Make this the default</button></div>`
     : '<div class="small mute">no chat harness is set up: see Settings › Chat harness</div>'}
     <div class="small mute">The conversation goes on under the new model. In the box: /model, /effort - and / for every command.</div>
@@ -500,28 +496,12 @@ function costLine(c) {
     ? `chat today ${c.tokens >= 1e6 ? (c.tokens / 1e6).toFixed(2) + 'M' : (c.tokens / 1000).toFixed(1) + 'k'} tokens${fin(c.weekly_pct) ? ` · ~${c.weekly_pct.toFixed(2)} % of the week` : ''} · ${c.turns} turn${c.turns === 1 ? '' : 's'}` : 'chat today: no turns'}</div>` : '';
 }
 /** X2b (X2-PLAN 3, RM-a-104): the chat's head - the model / effort picker (R1: the chip opens model + effort, from the next turn; a pick is
- *  this chat's, "make default" writes the Settings rows), the context bar, the raw-shell note, today's cost line and the foot line. ONE
- *  markup: the Controller page draws it under its head row (renderHome), the controller window under the "..." in its head (cwindow.mjs).
- *  st: the feed's status (GET /api/home status); ctx: { pickOpen, pickId } - pickId the selects' id prefix ('pick' on the page, 'cw-pick'
- *  in the window: both heads can be in the document at once, an id stays one element's) */
+ *  this chat's, "make default" writes the Settings rows), the context bar, the raw-shell note, today's cost line and the foot line. The
+ *  controller window draws it under the "..." in its head (cwindow.mjs). st: the feed's status (GET /api/home status); ctx: { pickOpen } */
 export function chatHead(st = {}, ctx = {}) {
   const lim = fin(st.handoff_k) ? st.handoff_k * 1000 : null;
   const amber = fin(st.ctx) && fin(st.no_new_step_k) && st.ctx >= st.no_new_step_k * 1000;
   const ctxBar = fin(st.ctx) ? `<span class="hctx${amber ? ' amber' : ''}" title="context of this session vs the hand-off point${amber ? ' - past the no-new-step mark: a hand-off comes soon' : ''}"><span class="hbar"><i style="width:${lim ? Math.min(100, st.ctx / lim * 100) : 0}%"></i></span>${kTok(st.ctx)}${lim ? `<span class="hlim"> / ${kTok(lim)}</span>` : ''}</span>` : '';
   const sl = shellLine(st.raw_shell);
-  return `<div class="chead">${chatPicker(st, sl, ctx.pickId ?? 'pick', ctx.pickOpen)}${ctxBar}<button type="button" class="hnote" data-act="open-setting" data-setting="chat_raw_shell" title="${esc(sl.long)}">${esc(sl.short)}</button>${costLine(st.cost)}<div class="hfoot small mute">An instruction becomes a DIRECTIVE in your words. Buttons write records directly - no model in between.</div></div>`;
-}
-/** The Controller page body. d: GET /api/home; ctx: { project, homeFilter, pickOpen }. controller-window L3: the thread is the conversation view
- *  (chatview.mjs), mounted by the page into #chat-slot after the paint - the page's events go to it as its side rows (index.html chatMount) */
-export function renderHome(d, ctx = {}) {
-  const st = d.status || {}, filter = ctx.homeFilter ?? 'all', needs = d.needs_you, approvals = d.approvals;   // UX review 4: the Inbox's count; approvals by name beside it
-  const state = chatState(st);
-  const filters = HOME_FILTERS.map(([k, l]) => `<button class="hf" data-act="home-filter" data-filter="${k}" aria-pressed="${k === filter}">${esc(l)}${k === 'needs' ? ` <b id="home-needs">${needs}</b>${approvals ? ` <span class="small">+ ${approvals} to approve</span>` : ''}` : ''}</button>`).join('');
-  return `<div class="home">${left(d.side || {})}<section class="home-c">
-    <div class="htop"><div class="hhead"><span class="hn">Norn</span><span class="spacer"></span><span class="${chatStateClass(st)}" id="chat-state" role="status" aria-live="polite">${esc(state)}</span></div>
-    ${chatHead(st, { pickOpen: ctx.pickOpen })}<div class="hfilters" role="toolbar" aria-label="Show">${filters}</div></div>
-    <div id="chat-slot" class="hscroll"></div>
-    <form class="composer" onsubmit="return false"><textarea id="chat-text" rows="1" maxlength="8000" placeholder="Message, or / for commands" aria-label="Message to the controller"></textarea><div id="slash-menu" class="slashmenu" hidden></div>
-      <button type="button" class="ghost" disabled title="attachments come in a later stage">Attach</button><button type="button" class="primary send" data-act="chat-send">Send</button></form>
-  </section>${right(d.side || {}, ctx)}</div>`;
+  return `<div class="chead">${chatPicker(st, sl, ctx.pickOpen)}${ctxBar}<button type="button" class="hnote" data-act="open-setting" data-setting="chat_raw_shell" title="${esc(sl.long)}">${esc(sl.short)}</button>${costLine(st.cost)}<div class="hfoot small mute">An instruction becomes a DIRECTIVE in your words. Buttons write records directly - no model in between.</div></div>`;
 }

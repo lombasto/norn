@@ -84,7 +84,7 @@ import { runsViewOf, runsViewQs } from '/pages/runs.mjs';
 import { acts as laneActs, laneEsc, placeOf, placeQs, placeEl, laneAt, planHz } from '/pages/lanes-acts.mjs';
 import { acts as runActs, runsClose } from '/pages/runs-acts.mjs';
 import { acts as contextActs } from '/pages/context-acts.mjs';
-import { acts as inboxActs, answerPaint, recLand, liveTick, pickClick, pickKey, pickKeep, pickFocus, sentState, proseFit, proseLinks, proseKeys, mailGo } from '/pages/inbox-acts.mjs';
+import { acts as inboxActs, answerPaint, recLand, liveTick, pickClick, pickKey, pickKeep, pickFocus, proseFit, proseLinks, proseKeys, mailGo } from '/pages/inbox-acts.mjs';
 import { acts as ledgerActs } from '/pages/ledger-acts.mjs';
 import { acts as spendActs } from '/pages/spend-acts.mjs';
 import { acts as slopActs } from '/pages/slop-acts.mjs';
@@ -108,12 +108,12 @@ const laneTypeQs = v => v || null;
 import { initLook, setLook, setTheme, setQuiet, look, ground, assetImg, assetUrl, motion } from '/norn/look.mjs';
 import { badgeCount, badgeLabel, bestAction, orcLine, mayAppear, logAppearance, stillOnly, createStage, avoidRects } from '/norn/orc.mjs';
 import { createScheduler, play, rowKeys, enterNew } from '/norn/motion.mjs';
-import { routeTab, renderBar, renderMore, renderStatus, renderCog, renderVersion, renderReach, renderReachPop, checkinStatus, keysOf, refetchFor, PAGE_KEYS } from '/shell.mjs';
+import { routeTab, renderBar, renderMore, renderStatus, renderCog, renderVersion, renderReach, renderReachPop, checkinStatus, keysOf, refetchFor } from '/shell.mjs';
 import { workersBox, listOpts, listKey } from '/widgets.mjs';
 import { createChatView } from '/chatview.mjs';
-import { createWindow, questionOf } from '/cwindow.mjs';
+import { createWindow, questionOf, FEED_KEYS } from '/cwindow.mjs';
 import { inboxPanel } from '/pages/inbox.mjs';
-import { checkinBody, pickProject, slashMenu, HOME_FILTERS, sendKey, sendingRow, createOutbox, pendingDirRow, createPost, createGet, samePaint, mayKeep, guardDue, reloadHold, newerLine } from '/home.mjs';
+import { checkinBody, pickProject, slashMenu, sendKey, sendingRow, createOutbox, pendingDirRow, createPost, createGet, samePaint, mayKeep, guardDue, reloadHold, newerLine } from '/home.mjs';
 // META-CI-WORKCLASS R2 (DEC-332): body.dataset.step = the last boot / render() step reached (a test timeout names where ready stalled)
 const step = n => { document.body.dataset.step = n; };
 step('imports');
@@ -121,7 +121,7 @@ step('imports');
 for (const x of document.querySelectorAll('i[data-close]')) x.outerHTML = closeBtn(x.dataset.close);
 const sanitize = h => DOMPurify.sanitize(h, { ADD_ATTR: ['target'] }); // docs markdown: defence in depth over docs.mjs escaping
 const $ = s => document.querySelector(s), qs = new URLSearchParams(location.search);
-const S = { tab: routeTab(qs.get('tab')), run: qs.get('run') || null, homeFilter: HOME_FILTERS.some(x => x[0] === qs.get('filter')) ? qs.get('filter') : 'all', homeOpen: new Set(), homeFull: new Map(), projects: [], adoptAdd: false, adoptScan: null, adoptAsk: null, adoptEdits: {}, drafts: new Map(), adoptForm: null, project: qs.get('project') || null, laneType: laneTypeQs(qs.get('type')), laneShow: laneShowQs(qs.get('show')), laneOpen: new Set(), runsView: runsViewOf(qs), archiving: new Set(), laneRefused: {}, laneUndo: null, laneDetail: null, laneDet: null, laneFile: null, br: { states: new Set(), where: 'all', lane: '' }, brUndo: null, ledgerN: 100, proseOpen: new Set(), dupAsk: null, doc: qs.get('doc') || null, docLine: Number(qs.get('line')) || null, docFind: qs.get('find') || null, docPop: null, docHover: null, docSrc: false, docScroll: !!qs.get('line'), docShow: docShowQs(qs.get('show')), pause: null, ov: null, pauseOpen: false, half: null, at: null, needs: 0, setCat: qs.get('setcat'), setQ: qs.get('setq') || '', setLevel: (() => { try { return localStorage.getItem('meta-setlevel') || 'basic'; } catch { return 'basic'; } })(), setVersion: null, setDirty: 0, held: new Map(), mainKey: null, syncOut: {},
+const S = { tab: routeTab(qs.get('tab')), run: qs.get('run') || null, homeOpen: new Set(), homeFull: new Map(), projects: [], adoptAdd: false, adoptScan: null, adoptAsk: null, adoptEdits: {}, drafts: new Map(), adoptForm: null, project: qs.get('project') || null, laneType: laneTypeQs(qs.get('type')), laneShow: laneShowQs(qs.get('show')), laneOpen: new Set(), runsView: runsViewOf(qs), archiving: new Set(), laneRefused: {}, laneUndo: null, laneDetail: null, laneDet: null, laneFile: null, br: { states: new Set(), where: 'all', lane: '' }, brUndo: null, ledgerN: 100, proseOpen: new Set(), dupAsk: null, doc: qs.get('doc') || null, docLine: Number(qs.get('line')) || null, docFind: qs.get('find') || null, docPop: null, docHover: null, docSrc: false, docScroll: !!qs.get('line'), docShow: docShowQs(qs.get('show')), pause: null, ov: null, pauseOpen: false, half: null, at: null, needs: 0, setCat: qs.get('setcat'), setQ: qs.get('setq') || '', setLevel: (() => { try { return localStorage.getItem('meta-setlevel') || 'basic'; } catch { return 'basic'; } })(), setVersion: null, setDirty: 0, held: new Map(), mainKey: null, syncOut: {},
   quiet: false,
   case: qs.get('case') || null, codeFile: qs.get('file') || null, dwarf: qs.get('dwarf') || null, testsSort: null, testsQ: '', codeSort: null, codeFolder: null, codeReading: null,
   sub: qs.get('sub'), finding: qs.get('finding'), findScroll: !!qs.get('finding'), slopKind: qs.get('kind') === 'ready' ? 'ready' : null, subLimit: null, parts: {}, partsBusy: {},
@@ -285,7 +285,7 @@ document.addEventListener('focusout', e => { if (S.tab === 'docs' && !e.relatedT
 // setting's own link opens it; the page under it keeps its state, and Close (Esc) puts that page's URL back (S.setFrom)
 function settingsOpen(q) {
   if (S.moreOpen) moreShow(false, false); if (S.tab !== 'settings') S.setFrom = location.search;
-  S.pickOpen = false; S.tab = 'settings'; if (q) { S.setQ = q; S.jump = 'set-' + q; }
+  S.tab = 'settings'; if (q) { S.setQ = q; S.jump = 'set-' + q; }
   history.pushState(null, '', `?project=${encodeURIComponent(S.project)}&tab=settings${q ? '&setq=' + encodeURIComponent(q) : ''}`); render();
 }
 function settingsClose() {
@@ -401,7 +401,6 @@ document.addEventListener('click', e => { if (e.target.closest?.('#main[data-sta
 let paintedOn = null;   // S14: the project and page the last paintMain drew
 function paintMain(d) {
   const a = document.activeElement, keep = draftsKeep(), pk = pickKeep(), fxSel =['[data-rmf="q"]', '[data-runs-lane]'].find(k => a?.matches?.(k)), fx = fxSel ? [a.selectionStart, a.selectionEnd] : null;
-  const home = S.tab === 'controller' ? homeKeep() : null;
   const lcard = a?.closest?.('#main .lhov') ? a.closest('#main [id]')?.id : null;   // RM-39: a stream repaint keeps an open lane card (focus) open
   const lchev = a?.matches?.('#main .lrow .lopen') ? a.closest('.lrow')?.id : null;   // a focused lane chevron (Esc gave it back) keeps the focus
   const lx = a?.closest?.('#main .lrow .lexp'), lxSel = lx ? (a.dataset.act ? `[data-act="${a.dataset.act}"]` : a.tagName.toLowerCase()) : null, lxKeep = lx ? [lx.id, [...lx.querySelectorAll(lxSel)].indexOf(a)] : null;   // CI-46564601718: ... and so does a control inside an open lane row (else Esc lands on body and the row stays open)
@@ -413,7 +412,7 @@ function paintMain(d) {
   // request from it dropped), and a stream's derived event repaints Code with nothing new for the map
   if (S.tab === 'docs') S.docPop = Number($('#main details.dmark[open]')?.dataset.pop) || null;   // doc-findings-view S3: an open marker popover is drawn open again (the DOM, not 'toggle': a repaint can beat it)
   const host = S.tab === 'settings' ? $('#setview-body') : $('#main'), had = paintedOn === `${S.project}|${S.tab}` ? rowKeys(host) : null; paintedOn = `${S.project}|${S.tab}`;   // S14: rows new since the last paint of this page fade in (another page: the swap)
-  const html = renderTab(S.tab, d, { find: S.tab === 'docs' ? S.docFind : null, docShow: S.docShow, pop: S.docPop, theme: S.theme, run: S.run, strip: S.ov ?? null, project: S.project, setCat: S.setCat, setLevel: S.setLevel, syncOut: S.syncOut, sanitize, prose: proseKeys(C), look: look(), art: assetImg, rm: S.rm, adoptAsk: S.adoptAsk, edits: S.adoptEdits, homeFilter: S.homeFilter, homeOpen: S.homeOpen, homeFull: S.homeFull.get(S.project), pickOpen: S.pickOpen, laneShow: S.laneShow, laneOpen: S.laneOpen, laneType: S.laneType, runsView: S.runsView, testsRt: S.testsRt, archiving: S.archiving, laneRefused: S.laneRefused, laneUndo: S.laneUndo, laneDetail: S.laneDetail, laneDet: S.laneDet, laneFile: S.laneFile, br: S.br, brUndo: S.brUndo });
+  const html = renderTab(S.tab, d, { find: S.tab === 'docs' ? S.docFind : null, docShow: S.docShow, pop: S.docPop, theme: S.theme, run: S.run, strip: S.ov ?? null, project: S.project, setCat: S.setCat, setLevel: S.setLevel, syncOut: S.syncOut, sanitize, prose: proseKeys(C), look: look(), art: assetImg, rm: S.rm, adoptAsk: S.adoptAsk, edits: S.adoptEdits, laneShow: S.laneShow, laneOpen: S.laneOpen, laneType: S.laneType, runsView: S.runsView, testsRt: S.testsRt, archiving: S.archiving, laneRefused: S.laneRefused, laneUndo: S.laneUndo, laneDetail: S.laneDetail, laneDet: S.laneDet, laneFile: S.laneFile, br: S.br, brUndo: S.brUndo });
   if (!(html === S.painted && host.querySelector('#code-map-frame, #docs-split'))) host.innerHTML = html;   // ... and an unchanged Docs file is not drawn again (S3: its lit lines, its open popover stay)
   S.painted = html;
   if (S.tab === 'docs') { document.documentElement.style.setProperty('--hdr-h', ($('header')?.offsetHeight || 0) + 'px'); if (S.docHover) lightFind(host, S.docHover.id, S.docHover.lit); }   // the pinned bar sticks under the header; a hover outlives a repaint that drew the file anew
@@ -421,9 +420,8 @@ function paintMain(d) {
   draftsRestore(keep); answerPaint(false); dirPaint(false); pickFocus(pk);   // inbox-live S1: an answer in flight (or refused) shows on the new page too; S3: so does the selected option card, with the focus it had
   proseLinks(C);   // readable-text S2: a path or GRD chip no key opened is asked about once a session; an answer makes it open its file / doc / run
   mountFeed(); for (const [k, run, top] of rs) { const el = $(k); if (el && (el.dataset.run ?? '') === run) el.scrollTop = top; } if (rrow) document.getElementById(rrow)?.focus({ preventScroll: true });   // the run document's live feed: its slot, else it stops
-  if (S.tab === 'controller') chatMount(d); else cwin.page(S.tab);   // L3: before homeRestore, which scrolls the thread; W1: any other page = the window hosts the conversation
+  cwin.page(S.tab);   // W1 + X2c: the window hosts the conversation on every page
   chatFollow();
-  if (home) homeRestore(home);
   if (lcard) document.getElementById(lcard)?.querySelector('.lhov > :first-child')?.focus();
   if (lchev) document.getElementById(lchev)?.querySelector('.lopen')?.focus();
   if (lxKeep) { const x = document.getElementById(lxKeep[0]); if (x && !x.hidden && !x.contains(document.activeElement)) x.querySelectorAll(lxSel)[lxKeep[1]]?.focus({ preventScroll: true }); }   // a draft box or a lane card in the row has its focus back already
@@ -441,41 +439,22 @@ function paintMain(d) {
   if (S.tab === 'roadmap' && S.rmJump && S.rm.item) { S.rmJump = false; document.getElementById('rm-' + (S.rm.proj ? S.rm.proj + '.' : '') + S.rm.item)?.scrollIntoView({ block: 'center' }); }
   enterNew(host, had);
 }
-// ---- META-CONTROLLER C2: the Home thread. The composer text / focus / caret and the thread's scroll (pinned to the newest when it
-// was at the bottom) survive every re-paint; controller-window L3: the thread is the conversation view (chatview.mjs), which draws the
-// state stream's chat events itself (openStream) - a chat line re-renders nothing ----
-const homeScroller = () => (S.tab === 'controller' && matchMedia('(max-width:700px)').matches ? document.scrollingElement : $('#thread'));   // W1: in the window the thread scrolls itself
-function homeKeep() {
-  const sc = $('#thread') ? homeScroller() : null;
-  if ($('#thread')) S.homeOpen = new Set([...document.querySelectorAll('#thread details.ck[open]')].map(x => x.closest('li')?.dataset.key).filter(Boolean));   // expanded check-ins stay expanded
-  const pm = $('#pick-model'), pe = $('#pick-effort'), hp = $('#main details.hpick');   // X2b: the page's picker (the window keeps its own)
-  if (hp) S.pickOpen = hp.open;   // the DOM, not the 'toggle' event (a queued task a repaint can beat): an open just set stays open
-  return { pick: pm && pe && S.pickOpen ? [pm.value, pe.value] : null, bottom: !sc || sc.scrollHeight - sc.scrollTop - sc.clientHeight < 60, top: sc?.scrollTop ?? 0 };
-}
-function homeRestore(k) {
-  document.documentElement.style.setProperty('--hdr-h', ($('header')?.offsetHeight || 0) + 'px');
-  document.documentElement.style.setProperty('--home-top', (($('header')?.offsetHeight || 0) + ($('#tabs')?.offsetHeight || 0) + ($('#error')?.offsetHeight || 0)) + 'px');
-  if ($('#chat-text')) { slashShow(); chatPaint(); }   // its text, focus and caret: draftsRestore
-  if (S.lastTab === 'controller') chatStatePaint(S.last?.status);
-  if (k.pick && $('#pick-model')) { [$('#pick-model').value, $('#pick-effort').value] = k.pick; pickDirty(); }
-  const sc = homeScroller(); if (sc) sc.scrollTop = k.bottom ? sc.scrollHeight : k.top;
-}
-// controller-window L3: ONE conversation view for the page's life. Each paint of the Controller page moves its root into the page's slot
-// (a moved node keeps its rows, its text being written and its clocks); it reads its tail again only when the project changes. A row it
-// adds fades in and keeps a thread pinned to its newest pinned; the owner's own line takes the "sending" mark's place; a closed turn's
+// ---- META-CONTROLLER C2: the thread. controller-window L3: the conversation view (chatview.mjs) draws the state stream's chat events
+// itself (openStream) - a chat line re-renders nothing; X2c: it lives in the controller window, which keeps its scroll place ----
+// controller-window L3: ONE conversation view for the page's life, in the controller window (X2c: its one home); it reads its tail again
+// only when the project changes. A row it adds fades in and keeps a thread pinned to its newest pinned; the owner's own line takes the "sending" mark's place; a closed turn's
 // liveness numbers go to the browser's user timing (performance mark `chat-turn`: the ms from Enter to his line, the first and last
 // painted character, and "working" cleared)
 const chatView = createChatView({ get, ctx: () => ({ prose: proseKeys(C), sanitize, open: S.homeOpen, full: S.homeFull.get(S.project), dwarves: S.last?.dwarves }),
-  added: (li, e) => { const sc = homeScroller(); if (sc && sc.scrollHeight - sc.scrollTop - sc.clientHeight - li.offsetHeight < 60) sc.scrollTop = sc.scrollHeight; play([li], 'enter');
+  added: (li, e) => { const sc = chatView.root; if (sc.scrollHeight - sc.scrollTop - sc.clientHeight - li.offsetHeight < 60) sc.scrollTop = sc.scrollHeight; play([li], 'enter');
     const x = chatOut.get('chat'); if (e.kind === 'you' && x && !x.landed && x.text === e.text) { chatOut.landed('chat'); chatPaint(); } cwin.paint(); },
-  state: st => { if (S.tab === 'controller') chatStatePaint(st); cwin.status(st); }, turned: t => performance.mark('chat-turn', { detail: t }) });
+  state: st => cwin.status(st), turned: t => performance.mark('chat-turn', { detail: t }) });
 // controller-window W1: the controller window (cwindow.mjs), mounted once on the body outside #main, so a page change never rebuilds it:
-// off the Controller page it hosts the same conversation root, with its own box (its draft and the thread's scroll place live through
-// every page). The chat box is the one shown: the page's #chat-text on the Controller page, else the window's
-// I1: its inbox panel draws the Inbox page's own cards (pages/inbox.mjs inboxPanel) from GET /api/inbox, and Now / Orders from GET /api/home's
-// side columns; after each paint the answer marks and the prose chips, as on the page. X2a: off the Controller page it reads its own feed
-// (GET /api/home) and hands it to the same chatView (side / status / filter); its "/" menu is the page's slashMenu. X2b: its "..." head is
-// the page's chatHead (cwindow.mjs), its picker's buttons go through pickNow / pickDirty below
+// it hosts the conversation root with its box (its draft and the thread's scroll place live through every page; X2c: on every page, the
+// controller's one home). I1: its inbox panel draws the Inbox page's own cards (pages/inbox.mjs inboxPanel) from GET /api/inbox, and
+// Now / Orders from GET /api/home's side rows; after each paint the answer marks and the prose chips, as on the page. X2a: it reads its
+// own feed (GET /api/home) and hands it to the same chatView (side / status / filter); its "/" menu is home.mjs slashMenu. X2b: its "..."
+// head is home.mjs chatHead (cwindow.mjs), its picker's buttons go through pickNow / pickDirty below
 const cwin = createWindow({ chat: chatView.root, last: () => chatView.last, top: () => ($('header')?.offsetHeight || 0) + ($('#tabs')?.offsetHeight || 0),
   view: chatView, home: p => get(`/api/home?project=${encodeURIComponent(p)}`), menu: slashMenu, fail: e => err('The controller window could not read its feed: ' + e.message), headDrawn: () => pickDirty(),
   stop: () => post('/api/chat/interrupt', { project: chatView.project }).then(() => err('')).catch(e => err('Not stopped: ' + e.message)),
@@ -486,36 +465,22 @@ const cwin = createWindow({ chat: chatView.root, last: () => chatView.last, top:
 // (the window keeps the question, a reload does not open it again)
 function qLink() { const id = questionOf(location.hash); if (!id) return; cwin.question(id); history.replaceState(null, '', location.pathname + location.search); }
 addEventListener('hashchange', qLink); qLink();
-const chatBox = () => $('#chat-text') ?? cwin.box;
-function chatMount(d) {
-  const slot = $('#chat-slot'); if (!slot) return;
-  cwin.page('controller'); slot.replaceWith(chatView.root);   // the window keeps the thread's scroll place before the root moves
-  chatView.filter(S.homeFilter); chatView.side(d.events || []); chatView.status(d.status);
-}
+const chatBox = () => cwin.box;
 // the conversation and the window follow the header's project: its tail is read again only when the project changes
 function chatFollow() {
   if (S.project && S.project !== 'all' && chatView.project !== S.project) chatView.open(S.project).catch(e => err('Chat failed: ' + e.message));
   cwin.project(S.project === 'all' ? null : S.project);
 }
 // META-CHAT-CONTROLS R1: the "/" menu under the box (Norn's commands, then the session's own), the picker's two buttons
-function slashShow() {
-  cwin.slash(); const t = $('#chat-text'), m = $('#slash-menu'); if (!t || !m) return;   // X2a: the window's box has its own (cwindow.mjs)
-  const html = document.activeElement === t ? slashMenu(t.value, S.last?.status) : '';
-  m.innerHTML = html; m.hidden = !html;
-}
-// X2b: the picker shown - the page's (#pick-*) on the Controller page, else the window's (its "..." head, #cw-pick-*), judged against the
-// window's own feed's status (the page shown has no chat status of its own)
-const pickOf = k => $(S.tab === 'controller' ? `#pick-${k}` : `#cw-pick-${k}`), pickSt = () => (S.tab === 'controller' ? S.last?.status : cwin.fed);
+// X2b: the picker in the window's "..." head, judged against the window's own feed's status
+const pickOf = k => $(`#pick-${k}`), pickSt = () => cwin.fed;
 function pickDirty() {
   const b = pickOf('model')?.closest('.chead')?.querySelector('[data-act="chat-default"]'), st = pickSt(); if (!b || !st) return;
   b.disabled = !st.pick && pickOf('model').value === st.defaults?.model && pickOf('effort').value === st.defaults?.effort;
 }
 const pickNow = () => post('/api/chat/pick', { project: S.project, model: pickOf('model').value, effort: pickOf('effort').value });
-document.addEventListener('input', e => { if (e.target.id === 'chat-text') slashShow(); });
-document.addEventListener('change', e => { if (/^(cw-)?pick-(model|effort)$/.test(e.target.id)) pickDirty(); if (e.target.matches?.('select[data-br=lane]')) { S.br.lane = e.target.value; lanesRepaint(); } });
-document.addEventListener('focusin', e => { if (e.target.id === 'chat-text') slashShow(); });
-document.addEventListener('focusout', e => { if (e.target.id === 'chat-text') setTimeout(() => { if (!document.activeElement?.closest?.('#slash-menu')) { const m = $('#slash-menu'); if (m) m.hidden = true; } }, 150); });
-document.addEventListener('toggle', e => { if (e.target.classList?.contains('hpick') && e.target.closest('#main')) S.pickOpen = e.target.open; if (e.target.open && e.target.matches?.('#thread details.ck[data-ck]')) ckLoad(e.target.dataset.ck); }, true);
+document.addEventListener('change', e => { if (/^pick-(model|effort)$/.test(e.target.id)) pickDirty(); if (e.target.matches?.('select[data-br=lane]')) { S.br.lane = e.target.value; lanesRepaint(); } });
+document.addEventListener('toggle', e => { const ck = e.target.matches?.('#thread details.ck[data-ck]') ? e.target.closest('li')?.dataset.key : null; if (!ck) return; if (e.target.open) { S.homeOpen.add(ck); ckLoad(e.target.dataset.ck); } else S.homeOpen.delete(ck); }, true);
 // home-speed S1: a check-in row's ledger text comes on its first open (GET /api/home part=checkin), kept per project so a repaint draws it
 // at once; a failed load says why and is asked again on the next open
 async function ckLoad(ts) {
@@ -528,13 +493,6 @@ async function ckLoad(ts) {
 // Enter in flight sends nothing. dash-speed S14: the words leave the box for that row; a send the server refused stays in the thread
 // marked failed, with the reason and a Retry, and its words go back to the box (home.mjs createOutbox; both survive a repaint: chatPaint)
 const chatOut = createOutbox();
-// S3: the state line after every paint of the Controller page or its thread (homeRestore). A taken send (chatSent) stays said
-// until the status shows its turn: a repaint in between wrote the status's "idle" over it (pages/inbox-acts.mjs sentState has the rule)
-let chatSent = null;
-function chatStatePaint(status) {
-  const el = $('#chat-state'); if (!el || !status) return;
-  const s = sentState(status, chatSent); chatSent = s.sent; el.textContent = s.text; el.className = s.cls;
-}
 function chatPaint() {
   const ol = $('#thread ol.thread'), had = !!$('#thread .ev-sending, #thread .ev-failed');
   for (const el of document.querySelectorAll('#thread .ev-sending, #thread .ev-failed')) el.remove();
@@ -547,21 +505,18 @@ function chatPaint() {
 // text: the box's words (Enter, Send) or a refused send's (its Retry)
 async function chatSend(text = chatBox().value.trim()) {
   if (!text || !chatOut.send('chat', { text, typed: true })) return;
-  const t = chatBox(); if (t.value.trim() === text) { t.value = ''; slashShow(); } draftDrop('controller', '#chat-text');   // the words move from the box to the thread
-  chatView.sent(); chatPaint(); step('pending:chat'); const sc = homeScroller(); if (sc) sc.scrollTop = sc.scrollHeight;   // the owner's own words: in view
+  const t = chatBox(); if (t.value.trim() === text) { t.value = ''; cwin.slash(); }   // the words move from the box to the thread
+  chatView.sent(); chatPaint(); step('pending:chat'); chatView.root.scrollTop = chatView.root.scrollHeight;   // the owner's own words: in view
   try { const r = await post('/api/chat/send', { project: S.project, text }); err('');
-    chatOut.ok('chat'); if (!r?.command) chatSent = { at: Date.now() };
-    await render(true);   // a taken send changes the status (a message waits; a command's answer, /model ..., sets it): the page reads it once, and the state line says the send (chatStatePaint). The thread's own lines come on the stream (chatView)
+    chatOut.ok('chat'); if (!r?.command) cwin.sent();
+    cwin.feedPoke();   // a taken send changes the status (a message waits; a command's answer, /model ..., sets it): the window reads its feed once, and its state words say the send (X2c, home.mjs sentState). The thread's own lines come on the stream (chatView)
   }
   catch (e) { chatOut.fail('chat', e.message, { stale: e.stale }); err('Not sent: ' + e.message); }
   finally { chatPaint(); }
 }
-document.addEventListener('keydown', e => { if (e.target.id !== 'chat-text') return; const m = $('#slash-menu');
-  if (m && !m.hidden && (e.key === 'Tab' || e.key === 'Escape')) { e.preventDefault(); const first = m.querySelector('[data-slash]'); if (e.key === 'Tab' && first) { e.target.value = first.dataset.slash + ' '; draftNote(e.target); } m.hidden = true; }
-  else if (e.key === 'Escape' && cwin.interrupt()) e.preventDefault(); });   // W3: Esc in the Controller page's box stops the running turn, once (the window's guard)
 // the one send rule (home.mjs sendKey) for the chat box and an Inbox answer box (inbox-live S1: Enter in #ans-<Q> = its Send button)
 document.addEventListener('keydown', e => { const t = e.target, ans = t.id?.startsWith('ans-') ? t.parentElement?.querySelector('[data-act="answer-text"]') : null;
-  if ((t.id !== 'chat-text' && t.id !== 'cw-text' && !ans) || !sendKey(e, matchMedia('(pointer:coarse)').matches)) return;
+  if ((t.id !== 'cw-text' && !ans) || !sendKey(e, matchMedia('(pointer:coarse)').matches)) return;
   e.preventDefault(); if (ans) ACTS['answer-text'](ans, C); else chatSend(); });
 // inbox-live S3: an option card is selected by a click on it, by Space or by the arrow keys of its group (pages/inbox-acts.mjs)
 document.addEventListener('click', pickClick); document.addEventListener('keydown', pickKey);
@@ -626,7 +581,7 @@ function setFilter() {
   const ll = $('#set-level-line'); if (ll) ll.textContent = on ? 'Search: all settings' : basic ? ll.dataset.hides : 'All settings shown.';   // settings-models S1: the bar says what is shown
   const nm = $('#set-navmore'); if (nm) nm.hidden = !basic;
 }
-// a Settings input: [data-key] inside the Settings sheet only - the page under it (the Controller's thread rows, Inbox options) uses data-key too
+// a Settings input: [data-key] inside the Settings sheet only - the page and the window under it (the thread's rows, Inbox options) uses data-key too
 const SETK = '#setview-body [data-key]';
 function dirty() {
   let n = 0;
@@ -671,7 +626,7 @@ const poked = createScheduler({ render: why => render(false, why), hidden: () =>
 liveTick();   // inbox-live S2: the one clock of the lines of a reply on its way (text only, it fetches nothing)
 document.addEventListener('visibilitychange', () => { if (!document.hidden) sched.visible(); });
 let stream = null;
-const feedKey = x => x === 'all' || PAGE_KEYS.controller.includes(x);   // X2a: a stream event the Controller page would read its feed again for: the window reads its own (cwindow.mjs feedPoke)
+const feedKey = x => x === 'all' || FEED_KEYS.includes(x);   // X2a: a stream event the window reads its feed again for (cwindow.mjs feedPoke)
 function openStream() {
   if (stream) stream.close();
   S.quietBy = {}; S.live = false;
@@ -704,7 +659,7 @@ const textBox = el => el.matches('textarea, input:is(:not([type]),[type=text],[t
 const unsaved = () => [...document.querySelectorAll('textarea, input')].some(el => textBox(el) && el.value !== el.defaultValue && !el.closest('[hidden]') && !el.matches('[data-rmf]')
   && !(draftEl(el) && !el.matches(DRAFT_SKIP) && S.drafts.get(draftId(draftKey(el))) === el.value));
 function reloadKeep() {
-  try { sessionStorage.setItem(KEEP, JSON.stringify({ drafts: [...S.drafts], keep: draftsKeep(), y: scrollY, home: homeScroller()?.scrollTop ?? null })); } catch { /* private mode: the URL only */ }
+  try { sessionStorage.setItem(KEEP, JSON.stringify({ drafts: [...S.drafts], keep: draftsKeep(), y: scrollY, home: chatView.root.scrollTop })); } catch { /* private mode: the URL only */ }
   location.reload();
 }
 function newerCheck() {
@@ -718,7 +673,7 @@ function newerSeen(boot) {
 }
 // a self-reload's drafts before the first paint; its focus, caret and scroll after it
 function keptTake() { try { const k = JSON.parse(sessionStorage.getItem(KEEP)); sessionStorage.removeItem(KEEP); if (k) S.drafts = new Map(k.drafts); return k; } catch { return null; } }
-function keptPut(k) { draftsRestore(k.keep ?? {}); scrollTo(0, k.y ?? 0); const sc = homeScroller(); if (sc && k.home != null) sc.scrollTop = k.home; }
+function keptPut(k) { draftsRestore(k.keep ?? {}); scrollTo(0, k.y ?? 0); if (k.home != null) chatView.root.scrollTop = k.home; }
 document.addEventListener('input', e => { if (e.target.matches('[data-filter],[data-filter-state]')) applyFilters();
   if (e.target.matches('[data-runs-lane]')) { S.runsView.lane = e.target.value; runsRepaint(); }
   if (e.target.matches('[data-set-search]')) { S.setQ = e.target.value; setFilter(); } if (e.target.matches(SETK)) dirty(); });
@@ -875,7 +830,7 @@ document.addEventListener('click', e => { const dv = e.target.closest?.('[data-d
 document.addEventListener('keydown', e => { if (e.key !== 'Escape') return; if (laneEsc(e, C)) return; const h = document.activeElement?.closest?.('.lhov') ?? document.querySelector('.lhov:hover');
   if (h) { h.classList.add('shut'); document.activeElement?.blur?.(); h.addEventListener('mouseleave', () => h.classList.remove('shut'), { once: true }); } });
 document.addEventListener('focusin', e => e.target.closest?.('.lhov')?.classList.remove('shut'));
-// NORN-UI-NAV: one run URL - every Feed link (Lanes, Inbox, Controller) goes to ?tab=runs&run=RUN-n, the run's document on Runs (a run of
+// NORN-UI-NAV: one run URL - every Feed link (Lanes, Inbox, the controller window) goes to ?tab=runs&run=RUN-n, the run's document on Runs (a run of
 // another project switches to it; the all-projects view stays)
 /** a record id (a Docs chip, the go-to box, a lane row's item) -> the page it lives on; L:name opens Lanes, every group shown, filtered to name, its row open.
  *  ui-pass S3: the found id is the page's place (&lane= / &rec= / &q=), so a reload or a copied link lands on it again. lanes-planned S2: a jump
@@ -921,8 +876,6 @@ document.addEventListener('click', e => {
   if (b.tagName === 'A') { if (e.ctrlKey || e.metaKey || e.shiftKey || e.button) return; e.preventDefault(); }   // RM-18 S2: a strip link - a plain click stays in the page, a modified one opens its URL
   const p = b.dataset.project, d = b.dataset;
   // R1: the filter lives in the URL too (a reload keeps it); a paint uses Home data only (S.last of another tab = a fresh render)
-  if (d.act === 'home-filter') { S.homeFilter = d.filter; history.replaceState(null, '', `?project=${encodeURIComponent(S.project)}&tab=controller${S.homeFilter === 'all' ? '' : '&filter=' + S.homeFilter}`);
-    if (S.tab === 'controller' && S.last && S.lastTab === 'controller') paintMain(S.last); else render(); return; }
   if (d.act === 'slash') { const t = chatBox(); t.value = d.slash + ' '; draftNote(t); t.focus(); for (const m of document.querySelectorAll('.slashmenu')) m.hidden = true; return; }
   if (d.act === 'chat-pick') { act(async () => { await pickNow(); cwin.feedPoke(); }); return; }   // X2b: the window's chip shows the new model (its own feed)
   if (d.act === 'chat-default') { act(async () => { await pickNow(); await post('/api/chat/default', { project: S.project }); cwin.feedPoke(); }); return; }

@@ -61,7 +61,7 @@ function routeModules(list, cx) {
     return { mods, routeOf };
   } catch (e) { for (const b of built.values()) b?.close?.(); throw e; }
 }
-export const TABS = ['controller', 'lanes', 'runs', 'inbox', 'spend', 'slop', 'tests', 'code', 'context', 'records', 'ledger', 'docs', 'dwarves', 'roadmap', 'settings'];
+export const TABS = ['lanes', 'runs', 'inbox', 'spend', 'slop', 'tests', 'code', 'context', 'records', 'ledger', 'docs', 'dwarves', 'roadmap', 'settings'];
 const hash = s => createHash('sha256').update(s).digest('hex');
 // dash-speed S11c (PLAN-S11.md 4, DEC-b-388): a JSON GET answer's ETag is the hash of its body without the top-level clock stamps, so two
 // answers that differ only in when they were built share it; a GET that names it gets 304 and no body. By content, so it cannot be stale.

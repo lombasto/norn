@@ -111,6 +111,6 @@ const pageCode = dir => fs.readdirSync(dir, { withFileTypes: true }).flatMap(e =
 test('D-28: every var() a classic sheet reads without a fallback is set somewhere; one bare .tag; no phone rule reset by a later sheet', () => {
   const set = new Set([...[all, ...pageCode(D)].join('\n').matchAll(/(--[\w-]+)\s*:|setProperty\('(--[\w-]+)'/g)].map(m => m[1] ?? m[2]));
   assert.deepEqual([...new Set([...classic.matchAll(/var\((--[\w-]+)\)/g)].map(m => m[1]))].filter(v => !set.has(v)), [], 'undefined custom properties');
-  assert.equal([...all.matchAll(/(?:^|[}\n])\s*\.tag\s*\{/g)].length, 1, 'a second bare .tag re-styles every tag'); assert.match(all, /\.home \.tag\s*\{/, 'the Talk tag is scoped');
+  assert.equal([...all.matchAll(/(?:^|[}\n])\s*\.tag\s*\{/g)].length, 1, 'a second bare .tag re-styles every tag'); assert.match(all, /\.chatview \.tag\s*\{/, 'the thread tag is scoped (X2c: the thread lives in the window, chatview.mjs)');
   assert.doesNotMatch(all, /\.docsrc tr td:last-child\{grid-column/, 'set in base.css only to be reset in context.css');
 });

@@ -60,21 +60,25 @@ test('the browser: a link with a question id opens the panel on it; at 390 px th
   } finally { await pg.close(); await f.done(); }
 });
 
-// X2a (X2-PLAN 3): the window reads its own feed - a fresh load on Lanes shows the same run, check-in, merge and needs rows as the
-// Controller page, with no visit to it; its filter is kept over a reload. The keys of the rows that are not chat lines, in a thread
-const sideKeys = sel => `JSON.stringify([...document.querySelectorAll(${JSON.stringify(sel)} + ' li[data-key]')].filter(li => li.dataset.cat !== 'chat').map(li => li.dataset.key).sort())`;
+// X2a (X2-PLAN 3): the window reads its own feed - a fresh load on Lanes shows the project's run, check-in and merge rows (GET /api/home's
+// events) with no other page visited (X2c: there is no other home of the thread); the rows and its filter are kept over a reload. The keys
+// of the rows that are not chat lines, in the window's thread
+const sideKeys = `JSON.stringify([...document.querySelectorAll('#cwin #thread li[data-key]')].filter(li => li.dataset.cat !== 'chat').map(li => li.dataset.key).sort())`;
 
-test('the browser: a fresh load on Lanes shows the Controller page\'s run, check-in and merge rows in the window; its filter is kept over a reload', { skip: skipWhy, timeout: 180000 }, async () => {
+test('the browser: a fresh load on Lanes shows the project\'s run, check-in and merge rows in the window; the rows and its filter are kept over a reload', { skip: skipWhy, timeout: 180000 }, async () => {
   const f = await fixture(), pg = await openPage([1440, 900]);
   try {
-    await pg.go(`${f.url}/?project=kestrel&tab=controller`);
-    assert.ok(await pg.until(`document.body.dataset.ready === 'controller' && !!document.querySelector('#main #thread li[data-key]')`, 90000), 'the Controller page painted its thread');
-    const page = JSON.parse(await pg.ev(sideKeys('#main #thread')));
-    assert.ok(page.length > 0, 'the fixture project has rows that are not chat lines');
+    const api = new Map(((await f.get('/api/home?project=kestrel')).data.events ?? []).map(e => [e.key, e.cat]));
+    await pg.go(`${f.url}/?project=kestrel&tab=lanes`);
+    assert.ok(await pg.until(`document.body.dataset.ready === 'lanes' && document.getElementById('cwin')?.dataset.mode === 'docked' && !!document.querySelector('#cwin #thread li[data-key]:not([data-cat="chat"])')`, 90000), 'Lanes painted, the window docked (a desktop\'s first open) with its rows');
+    const rows = JSON.parse(await pg.ev(sideKeys));
+    assert.ok(rows.length > 0, 'the fixture project has rows that are not chat lines');
+    assert.deepEqual(rows.filter(k => !api.has(k)), [], 'every row is one of the feed\'s events');
+    assert.ok(rows.some(k => api.get(k) === 'run'), `a run row: ${rows.map(k => api.get(k)).join(' ')}`);
     await pg.ev(`localStorage.setItem('meta-cw', JSON.stringify({ mode: 'floating', open: 'floating' })), true`);
     await pg.go(`${f.url}/?project=kestrel&tab=lanes`);
     assert.ok(await pg.until(`document.body.dataset.ready === 'lanes' && document.getElementById('cwin')?.dataset.mode === 'floating'`, 90000), 'Lanes painted with the window open');
-    assert.ok(await pg.until(`${sideKeys('#cwin #thread')} === ${JSON.stringify(JSON.stringify(page))}`, 20000), `the window shows the page's rows: ${await pg.ev(sideKeys('#cwin #thread'))} vs ${JSON.stringify(page)}`);
+    assert.ok(await pg.until(`${sideKeys} === ${JSON.stringify(JSON.stringify(rows))}`, 20000), `the same rows after a reload: ${await pg.ev(sideKeys)} vs ${JSON.stringify(rows)}`);
     await pg.ev(`document.querySelector('#cwin [data-cwf="run"]').click(), true`);
     const shownChat = `[...document.querySelectorAll('#cwin #thread li[data-cat="chat"]')].filter(li => !li.hidden).length`;
     assert.equal(await pg.ev(shownChat), 0, 'runs: no chat row shown');

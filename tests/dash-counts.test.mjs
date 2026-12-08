@@ -1,5 +1,5 @@
 // UX review 4: one count per thing. The needs-you count in the status strip (/api/strip), the Inbox page, the Inbox badge, the page
-// title, the Controller filter and the project picker come from ONE function (engine/dash/terms.mjs needsYou) and agree on the fixture state.
+// title, the controller window's bar count and the project picker come from ONE function (engine/dash/terms.mjs needsYou) and agree on the fixture state.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -7,7 +7,7 @@ import path from 'node:path';
 import { fixture } from './helpers/dash-fixture.mjs';
 import { renderTab, needsCount, pageTitle } from '../engine/dash/ui.mjs';
 import { renderBar } from '../engine/dash/shell.mjs';
-import { renderHome } from '../engine/dash/home.mjs';
+import { barParts } from '../engine/dash/cwindow.mjs';
 import { isNeed, needsYou } from '../engine/dash/terms.mjs';
 
 test('terms.mjs: a resolved question and an enforce card already asked for are listed in the Inbox but do not need you; every other row does', () => {
@@ -15,7 +15,7 @@ test('terms.mjs: a resolved question and an enforce card already asked for are l
   assert.equal(needsYou(items), 5); assert.equal(needsYou(null), 0); assert.equal(isNeed(null), false);
 });
 
-test('the needs-you count: status strip = Inbox page = Inbox badge = page title = Controller filter = project picker, per project and for all', async () => {
+test('the needs-you count: status strip = Inbox page = Inbox badge = page title = controller window = project picker, per project and for all', async () => {
   const f = await fixture();
   try {
     for (const project of ['kestrel', 'all']) {
@@ -28,13 +28,13 @@ test('the needs-you count: status strip = Inbox page = Inbox badge = page title 
       const ctx = { project, now: Date.parse(ov.now) };
       // the Inbox page counts on its chips (Questions, Cards): its questions all need you
       assert.match(renderTab('inbox', ib, ctx), new RegExp(`id="inbox-needs"[^]*?Questions <b>${qs}</b>`), `${project}: Inbox page head`);
-      // index.html: S.needs = needsCount(the strip) feeds the badge and the title
-      assert.match(renderBar('controller', { project, needs: needsCount(ov) }), new RegExp(`id="tab-inbox"[^]*?Inbox</span><span class="count" aria-label="${n} need you">${n}</span>`), `${project}: tab badge`);
+      // index.html: S.needs = needsCount(the strip) feeds the badge, the title and the window's bar (cwin.count)
+      assert.match(renderBar('lanes', { project, needs: needsCount(ov) }), new RegExp(`id="tab-inbox"[^]*?Inbox</span><span class="count" aria-label="${n} need you">${n}</span>`), `${project}: tab badge`);
       assert.match(pageTitle(needsCount(ov), project), new RegExp(`^\\(${n}\\) `), `${project}: page title`);
       if (project === 'all') continue;
       const home = (await f.get(`/api/home?${q}`)).data;
-      assert.equal(home.needs_you, n, 'Controller = the same count');
-      assert.match(renderHome(home, { project }), new RegExp(`id="home-needs">${n}</b>`), 'the Controller "needs you" filter');
+      assert.equal(home.needs_you, n, '/api/home = the same count');
+      assert.equal(barParts({ count: needsCount(ov) }).count, String(n), 'the window bar count');
       const picker = (await f.get('/api/projects')).data.projects.find(p => p.name === project);
       assert.equal(picker.needs, n, 'the project picker');
     }
