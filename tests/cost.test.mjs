@@ -1,4 +1,4 @@
-// META-OPS-R1 #7 cost per lane: tokens by type per run (ended = its session in the account cache when given, else the CLI final usage; running = live transcript tail), the
+// META-OPS-R1 #7 cost per lane: tokens by type per run (ended = its session in the account cache, none = unpriced; running = live transcript tail), the
 // priced roll-up per lane / stage / executor / day (usage-priced S1: tokens x their model's list price / usd_per_pct), the check-in
 // baseline, and the ended-run memo. Temp dirs only.
 import test from 'node:test';
@@ -72,31 +72,48 @@ function run(id, h, data, end, state = end ? 'exited' : 'running', dur_s = 120) 
   if (end) { const ts = new Date(Date.parse(created) + dur_s * 1000).toISOString(); r.end = end; r.updated = ts; r.history.push({ ev: 'end', ts }); }
   return r;
 }
+// usage-context S1b: an ended Claude run is priced from its session in the account cache only. Each run's usage here becomes its session's
+// one call (a transcript named by the run id, a second after its start), the cache refreshed over them; the run keeps no end.usage (none is read)
+function onAccount(runs) {
+  const d = tmp(), wt = path.join(d, 'projects', 'C--wt'), cacheFile = path.join(d, 'state', 'account-usage.json');
+  fs.mkdirSync(wt, { recursive: true });
+  for (const r of runs) {
+    const e = r.end;
+    if (!e?.usage || !('cache_read_input_tokens' in e.usage) || r.data?.kind === 'provider') continue;
+    fs.writeFileSync(path.join(wt, r.id + '.jsonl'), line('m-' + r.id, 'q-' + r.id, e.usage, new Date(Date.parse(r.created) + 1000).toISOString(), e.model ?? 'claude-opus-5-5'));
+    r.data = { ...r.data, session_id: r.id }; delete e.usage;
+  }
+  refreshAccountUsage({ projectsDir: path.join(d, 'projects'), cacheFile, now: NOW });
+  return sessionUsage(cacheFile);
+}
 
-test('usageOfRun: Claude ended = final usage, running = live transcript; Codex totals only; provider own account; grok none', () => {
+test('usageOfRun: Claude ended = its session in the account cache, running = live transcript; Codex totals only; provider own account; grok none', () => {
   const d = tmp();
   try {
     const pd = path.join(d, 'projects'), wt = path.join(pd, 'C--wt');
     fs.mkdirSync(wt, { recursive: true });
     fs.writeFileSync(path.join(wt, 'live-sid.jsonl'), line('m1', 'r1', u(700, 70, 1, 7)));
-    const o = { projectsDir: pd, codexDir: path.join(d, 'codex'), cache: new Map(), memo: new Map() };
-    const ended = usageOfRun(run('RUN-1', 3, { kind: 'worker', executor: 'claude', lane: 'gen' }, { usage: u(1000, 100, 10, 50) }), o);
-    assert.deepEqual({ ...ended, tokens: { ...ended.tokens, usd: 0 } }, { family: 'claude', src: 'end', tokens: { cache_read: 1000, cache_create: 100, input: 10, output: 50, thinking: 0, weighted: 1000 + 2000 + 100 + 2500, usd: 0 }, total: 1160 });
-    near(ended.tokens.usd, OPUS(1000, 100, 10, 50), 'no model on the run: the default');
-    near(usageOfRun(run('RUN-1F', 3, { kind: 'worker', executor: 'claude', lane: 'gen', model: 'opus' }, { usage: u(1000, 0, 0, 50), model: 'claude-fable-5-2' }), o).tokens.usd,
-      (1000 * 0.2 + 50 * 40) / 1e6, 'an ended run at the model its end record resolved to');
+    const e1 = run('RUN-1', 3, { kind: 'worker', executor: 'claude', lane: 'gen' }, { usage: u(1000, 100, 10, 50) });
+    const e2 = run('RUN-1F', 3, { kind: 'worker', executor: 'claude', lane: 'gen', model: 'opus' }, { usage: u(1000, 0, 0, 50), model: 'claude-fable-5-2' });
+    const k = run('RUN-3', 2, { kind: 'worker', executor: 'claude', lane: 'gen' }, { usage: u(400, 0, 0, 4) }, 'killed');
+    const o = { projectsDir: pd, codexDir: path.join(d, 'codex'), cache: new Map(), memo: new Map(), sessions: onAccount([e1, e2, k]) };
+    const ended = usageOfRun(e1, o);
+    assert.deepEqual({ ...ended, tokens: { ...ended.tokens, usd: 0 } }, { family: 'claude', src: 'session', tokens: { cache_read: 1000, cache_create: 100, input: 10, output: 50, thinking: 0, weighted: 1000 + 2000 + 100 + 2500, usd: 0 }, total: 1160 });
+    near(ended.tokens.usd, OPUS(1000, 100, 10, 50), 'each call at its own model');
+    near(usageOfRun(e2, o).tokens.usd, (1000 * 0.2 + 50 * 40) / 1e6, 'an ended run at the model its calls ran on');
     const live = usageOfRun(run('RUN-2', 1, { kind: 'worker', executor: 'claude', lane: 'gen', session_id: 'live-sid' }), o);
     assert.equal(live.src, 'live'); assert.equal(live.tokens.cache_read, 700); assert.equal(live.total, 778);
-    const killed = usageOfRun(run('RUN-3', 2, { kind: 'worker', executor: 'claude', lane: 'gen', session_id: 'live-sid' }, null, 'killed'), o);
-    assert.equal(killed.src, 'transcript', 'a killed run has no final json: its transcript still counts');
-    assert.equal(killed.tokens.cache_read, 700);
+    const killed = usageOfRun(k, o);
+    assert.equal(killed.src, 'session', 'a killed run has no final json: its session still counts');
+    assert.equal(killed.tokens.cache_read, 400);
+    assert.deepEqual(usageOfRun(e1, { ...o, sessions: null }), { family: 'claude', src: null, tokens: null, total: null, why: 'no account cache' }, 'no cache: unpriced, said, no other measure');
     assert.deepEqual(usageOfRun(run('RUN-4', 2, { kind: 'codex', executor: 'codex-sol', lane: 'r' }, { tokens: 7000, usage: { tokens: 7000 } }), o),
       { family: 'codex', src: 'end', tokens: null, total: 7000 });
     const prov = usageOfRun(run('RUN-5', 2, { kind: 'provider', executor: 'glm', lane: 'r' }, { usage: u(10, 0, 5, 5) }), o);
     assert.equal(prov.family, 'provider'); assert.equal(prov.total, 20);
     assert.deepEqual(usageOfRun(run('RUN-6', 2, { kind: 'worker', executor: 'grok', lane: 'r' }, { outcome: 'done' }), o), { family: 'grok', src: null, tokens: null, total: null });
     assert.deepEqual(usageOfRun(run('RUN-7', 2, { kind: 'worker', executor: 'claude', lane: 'r', session_id: 'nope' }, { outcome: 'done' }), o),
-      { family: 'claude', src: null, tokens: null, total: null });
+      { family: 'claude', src: null, tokens: null, total: null, why: 'no transcript left' });
   } finally { fs.rmSync(d, { recursive: true, force: true }); }
 });
 
@@ -125,10 +142,11 @@ test('primeUsage: a live codex run answers its primed measure, read again only b
 test('runsTotal: tokens and minutes over a set of runs; a run with no measure is counted, not guessed', () => {
   const d = tmp();
   try {
-    const o = { projectsDir: path.join(d, 'projects'), codexDir: path.join(d, 'codex'), cache: new Map() };
-    const t = runsTotal([run('RUN-1', 3, { kind: 'worker', executor: 'claude', lane: 'gen' }, { usage: u(1000, 100, 10, 50) }, 'exited', 600),
+    const rs = [run('RUN-1', 3, { kind: 'worker', executor: 'claude', lane: 'gen' }, { usage: u(1000, 100, 10, 50) }, 'exited', 600),
       run('RUN-2', 3, { kind: 'codex', executor: 'codex-sol', lane: 'gen' }, { tokens: 7000 }, 'exited', 300),
-      run('RUN-3', 3, { kind: 'worker', executor: 'claude', lane: 'gen', session_id: 'nope' }, { outcome: 'done' }, 'exited', 60)], o);
+      run('RUN-3', 3, { kind: 'worker', executor: 'claude', lane: 'gen', session_id: 'nope' }, { outcome: 'done' }, 'exited', 60)];
+    const o = { projectsDir: path.join(d, 'projects'), codexDir: path.join(d, 'codex'), cache: new Map(), sessions: onAccount(rs) };
+    const t = runsTotal(rs, o);
     assert.deepEqual(t, { runs: 3, tokens: 1160 + 7000, min: 16, unmeasured: 1 });
     assert.deepEqual(runsTotal([], o), { runs: 0, tokens: 0, min: 0, unmeasured: 0 });
   } finally { fs.rmSync(d, { recursive: true, force: true }); }
@@ -145,7 +163,7 @@ test('costRollup: rows per day / lane / stage / executor; a row\'s %-of-week = i
     run('RUN-7', 2, { kind: 'provider', executor: 'glm', lane: 'gen', stage: 'S1' }, { usage: u(10, 0, 5, 5) }),
     { id: 'Q-1', kind: 'question', created: at(1), data: {} },
   ];
-  const r = costRollup(runs, { now: NOW, days: 7, usdPerPct: 0.001, project: 'kestrel' });
+  const sessions = onAccount(runs), r = costRollup(runs, { now: NOW, days: 7, usdPerPct: 0.001, project: 'kestrel', sessions });
   assert.equal(r.since, new Date(NOW - 7 * 86400000).toISOString());
   assert.ok(!r.rows.some(x => x.lane === 'old'), 'runs started before the window are out');
   const gen = r.rows.find(x => x.lane === 'gen' && x.executor === 'claude');
@@ -173,7 +191,7 @@ test('costRollup: rows per day / lane / stage / executor; a row\'s %-of-week = i
   near(c.last24h.pct, OPUS(2000, 50, 1, 10) / 0.001, 'the last 24 h of check-ins: priced');
   near(c.per_tick.pct * 2, claude.filter(x => x.lane === 'checkin').reduce((a, x) => a + x.pct, 0));
   assert.equal(r.cost.runs, 7); assert.ok(Number.isFinite(r.cost.ms));
-  assert.equal(costRollup(runs, { now: NOW, days: 7, usdPerPct: null }).totals.claude.pct, null, 'no calibration: no %');
+  assert.equal(costRollup(runs, { now: NOW, days: 7, usdPerPct: null, sessions }).totals.claude.pct, null, 'no calibration: no %');
 });
 
 // usage-priced S1 (DEC-a-879): the meter is priced spend, so the % follows the dollars, not the cache reads
@@ -187,7 +205,7 @@ test('costRollup: a Fable-heavy window and an Opus-only window with the same lis
     run('RUN-2', 2, { kind: 'worker', executor: 'claude', lane: 'gen', model: 'opus' }, { usage: u(250000, 0, 0, 2500), model: 'claude-opus-5-5' }), // $0.05 + $0.05
   ];
   const o = { now: NOW, days: 7, usdPerPct: 0.2 };
-  const a = costRollup(opusOnly, o), b = costRollup(fableHeavy, o);
+  const a = costRollup(opusOnly, { ...o, sessions: onAccount(opusOnly) }), b = costRollup(fableHeavy, { ...o, sessions: onAccount(fableHeavy) });
   assert.notEqual(a.totals.claude.cache_read, b.totals.claude.cache_read, 'the windows differ in cache reads (3M vs 1.25M)');
   near(a.totals.claude.usd, 0.8); near(b.totals.claude.usd, 0.8);
   near(a.totals.claude.pct, 4, 'opus-only: $0.8 / $0.2 per %'); near(b.totals.claude.pct, 4, 'fable-heavy: the same $, the same %');
@@ -196,7 +214,7 @@ test('costRollup: a Fable-heavy window and an Opus-only window with the same lis
 test('costRollup: the same cache reads on two models read different % (each at its own list price)', () => {
   const on = (model, usage) => [run('RUN-1', 2, { kind: 'worker', executor: 'claude', lane: 'gen' }, { usage, model })];
   const o = { now: NOW, days: 7, usdPerPct: 0.1 };
-  const pct = (model, usage) => costRollup(on(model, usage), o).totals.claude.pct;
+  const pct = (model, usage) => { const rs = on(model, usage); return costRollup(rs, { ...o, sessions: onAccount(rs) }).totals.claude.pct; };
   near(pct('claude-opus-5-5', u(1e6, 0, 0, 0)), 2, 'opus 5.5: 1M cache reads = $0.2');
   near(pct('claude-sonnet-5-5', u(1e6, 0, 0, 0)), 1, 'sonnet 5.5: 1M cache reads = $0.1');
   near(pct('claude-opus-5-5', u(1e6, 0, 0, 10000)), 4, 'opus: + 10k output at $20/M');
@@ -221,8 +239,8 @@ test('costRollup: with the budget reset the % of week is over the CURRENT weekly
   // the reset is a recurring weekly instant: an older one steps forward by whole weeks to the last one <= now
   assert.equal(weekStart(Date.parse('2026-10-21T14:00:00Z'), NOW), Date.parse('2026-11-04T14:00:00Z'));
   assert.equal(weekStart(Date.parse('2026-11-11T14:00:00Z'), NOW), Date.parse('2026-11-04T14:00:00Z'), 'a future reset steps back');
-  const per = OPUS(1000, 0, 0, 0);   // 1 % = 1000 opus cache reads
-  const r = costRollup(runs, { now: NOW, days: 7, usdPerPct: per, resetAt: '2026-11-04T14:00:00.000Z' });
+  const per = OPUS(1000, 0, 0, 0), sessions = onAccount(runs);   // 1 % = 1000 opus cache reads
+  const r = costRollup(runs, { now: NOW, days: 7, usdPerPct: per, resetAt: '2026-11-04T14:00:00.000Z', sessions });
   assert.equal(r.window, 'week');
   assert.equal(r.since, '2026-11-04T14:00:00.000Z'); assert.equal(r.next_reset, '2026-11-11T14:00:00.000Z');
   assert.ok(!r.rows.some(x => x.lane === 'old'), 'a run before the weekly reset is out of the headline and the lane rows');
@@ -230,7 +248,7 @@ test('costRollup: with the budget reset the % of week is over the CURRENT weekly
   near(r.rows.filter(x => x.lane === 'gen').reduce((a, x) => a + x.pct, 0), 4, 'per-lane % over the same weekly window');
   assert.deepEqual([r.secondary.rolling.days, r.secondary.rolling.runs, r.secondary.rolling.cache_read], [7, 3, 9000]); near(r.secondary.rolling.pct, 9);
   assert.deepEqual([r.secondary.last24h.runs, r.secondary.last24h.cache_read], [1, 3000]); near(r.secondary.last24h.pct, 3);
-  const old = costRollup(runs, { now: NOW, days: 7, usdPerPct: per });
+  const old = costRollup(runs, { now: NOW, days: 7, usdPerPct: per, sessions });
   assert.equal(old.window, 'rolling'); near(old.totals.claude.pct, 9, 'no reset known: the rolling window, as before');
 });
 

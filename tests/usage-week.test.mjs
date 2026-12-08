@@ -8,11 +8,27 @@ import path from 'node:path';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
 import { record, loadState } from '../engine/lib/records.mjs';
 import { usageWeek, formatUsageWeek } from '../engine/lib/usageweek.mjs';
-import { refreshAccountUsage } from '../engine/lib/cost.mjs';
+import { refreshAccountUsage, sessionUsage, runSession } from '../engine/lib/cost.mjs';
 import { main } from '../engine/bin/norn.mjs';
 
 after(cleanTmp);
 const NOW = Date.parse('2026-11-13T12:00:00Z');
+// usage-context S1b: an ended Claude run is priced from its session in the account cache only. Each run's end usage here becomes its
+// session's one call (a second after its start) in a cache of its own -> usageWeek's o.sessions. The record keeps it: the turns reader
+// (standing.mjs) still keys on it; that the $ never comes from it is the red rows' (STATUS, Spend, the counts line)
+function onAccount(part) {
+  const d = mkTmp('meta-uw-acct-'), pd = path.join(d, 'projects'), cacheFile = path.join(d, 'state', 'account-usage.json');
+  fs.mkdirSync(path.join(pd, 'C--wt'), { recursive: true });
+  for (const r of part.items) {
+    const e = r.end;
+    if (r.kind !== 'run' || !e?.usage) continue;
+    const sid = runSession(r) ?? (r.data.session_id = r.id), model = e.model ?? (/^claude-/.test(r.data.model ?? '') ? r.data.model : 'claude-opus-5-5');
+    fs.writeFileSync(path.join(pd, 'C--wt', sid + '.jsonl'), JSON.stringify({ type: 'assistant', timestamp: new Date(Date.parse(r.created) + 1000).toISOString(), requestId: 'q' + r.id,
+      message: { id: 'm' + r.id, model, role: 'assistant', content: [], usage: e.usage } }) + '\n');
+  }
+  refreshAccountUsage({ projectsDir: pd, cacheFile, now: NOW });
+  return sessionUsage(cacheFile);
+}
 function fixture() {
   const st = mkTmp('meta-uw-'), at = t => ({ now: () => new Date(t), run: null });
   const run = (lane, stage, day, outcome, cr, out, turns) => {
@@ -28,12 +44,13 @@ function fixture() {
     d1: run('docs', 'S1', 13, 'done', 2e6, 4000, 25), old: run('water', 'S1', '01', 'done', 99e6, 1, 1),
   };
   const dlvs = [{ id: 'DLV-1', runs: [ids.w1, ids.w2], merged_at: '2026-11-12T10:00:00Z' }, { id: 'DLV-2', runs: [ids.m1], merged_at: null }];
-  return { st, ids, part: { project: 'x', items: Object.values(loadState(st).items), dlvs } };
+  const part = { project: 'x', items: Object.values(loadState(st).items), dlvs };
+  return { st, ids, part, sessions: onAccount(part) };
 }
 
 test('weekly table per lane + stage: runs, tokens by type, ~plan share, outcomes, merged, tokens per merged branch; top 5 with why', () => {
-  const { ids, part } = fixture();
-  const u = usageWeek([part], { now: NOW, usdPerPct: 0.2 });
+  const { ids, part, sessions } = fixture();
+  const u = usageWeek([part], { now: NOW, usdPerPct: 0.2, sessions });
   assert.equal(u.days, 7);
   const row = (lane, stage) => u.rows.find(r => r.lane === lane && r.stage === stage);
   const w = row('water', 'S1');
@@ -99,8 +116,8 @@ test('--sources: the files the runs read, summed per project file (a worktree co
 
 test('dashboard: the Spend page shows the top 5, its drawer the lane and stage table; an Agents run node carries its usage-guard chip', async () => {
   const { renderTab } = await import('../engine/dash/ui.mjs');
-  const { part } = fixture();
-  const week = usageWeek([part], { now: NOW, usdPerPct: 0.2 });
+  const { part, sessions } = fixture();
+  const week = usageWeek([part], { now: NOW, usdPerPct: 0.2, sessions });
   const zero = { cache_read: 0, cache_create: 0, input: 0, output: 0, weighted: 0, usd: 0, pct: null, runs: 0, tokens: 0 };
   const p = { project: 'x', window: 'rolling', days: 7, since: '2026-11-06T12:00:00Z', rows: [], totals: { claude: zero, codex: zero, provider: zero, unmeasured: 0 },
     checkins: { ticks: 0 }, calib: { usd_per_pct: 0.2 }, cost: { runs: 0, ms: 1, bytesRead: 0 },
@@ -125,7 +142,7 @@ test('model column: a row names the families of its runs, a top spender its key;
   const ids = { f: run('water', 'fable', 3e6), o: run('water', 'claude-opus-5-5', 2e6), n: run('docs', null, 1e6) };
   const part = { project: 'x', items: Object.values(loadState(st).items), dlvs: [] };
   const readings = { weekly: 78, models: [{ family: 'fable', label: 'Fable', reading: 83, rated: true }, { family: 'opus', label: 'Opus', reading: 8, rated: false }], uncalibrated: ['haiku', 'sonnet'] };
-  const u = usageWeek([part], { now: NOW, usdPerPct: 0.2, readings });
+  const u = usageWeek([part], { now: NOW, usdPerPct: 0.2, readings, sessions: onAccount(part) });
   assert.deepEqual(u.rows.map(r => [r.lane, r.model]), [['water', 'fable+opus'], ['docs', '-']]);
   assert.deepEqual(Object.fromEntries(u.top.map(t => [t.id, t.key.family])), { [ids.f]: 'fable', [ids.o]: 'opus', [ids.n]: null }, 'a top spender carries its runKey (S7c)');
   assert.deepEqual(u.readings, readings, 'the readings ride in the result (--json)');
@@ -165,14 +182,15 @@ function keyFixture(runs) {
       usage: { cache_read_input_tokens: x.cr ?? 1e6, cache_creation_input_tokens: 1000, input_tokens: 10, output_tokens: x.out ?? 1000, ...(x.think ? { output_tokens_details: { thinking_tokens: x.think } } : {}) } } }, at(`2026-11-${day}T09:00:00Z`));
     ids.push(id);
   }
-  return { ids, part: { project: 'x', items: Object.values(loadState(st).items), dlvs: [] } };
+  const part = { project: 'x', items: Object.values(loadState(st).items), dlvs: [] };
+  return { ids, part, sessions: onAccount(part) };
 }
 const keyOfRow = r => `${r.key.label} ${r.key.effort}`;
 
 test('two runs of one lane at high and xhigh give two rows and one cross line', () => {
-  const { part } = keyFixture([{ lane: 'water', effort: 'high', turns: 20, cr: 2e6 }, { lane: 'water', effort: 'xhigh', turns: 40, cr: 6e6, outcome: 'handoff' },
+  const { part, sessions } = keyFixture([{ lane: 'water', effort: 'high', turns: 20, cr: 2e6 }, { lane: 'water', effort: 'xhigh', turns: 40, cr: 6e6, outcome: 'handoff' },
     { lane: 'docs', effort: 'high', turns: 5 }]);
-  const u = usageWeek([part], { now: NOW, usdPerPct: 0.2 });
+  const u = usageWeek([part], { now: NOW, usdPerPct: 0.2, sessions });
   assert.deepEqual(u.models.map(keyOfRow).sort(), ['Opus 5.5 high', 'Opus 5.5 xhigh']);
   const hi = u.models.find(r => r.key.effort === 'high');
   assert.deepEqual([hi.runs, hi.pieces, hi.turns, hi.outcomes.done], [2, 2, 25, 2]);
@@ -195,8 +213,8 @@ test('two runs of one lane at high and xhigh give two rows and one cross line', 
 });
 
 test('thinking is shown apart and the weighted / $ total is unchanged (norn usage)', () => {
-  const a = usageWeek([keyFixture([{ lane: 'water', effort: 'high', out: 1000, think: 600 }]).part], { now: NOW, usdPerPct: 0.2 });
-  const b = usageWeek([keyFixture([{ lane: 'water', effort: 'high', out: 1000 }]).part], { now: NOW, usdPerPct: 0.2 });
+  const kf = x => { const k = keyFixture([x]); return usageWeek([k.part], { now: NOW, usdPerPct: 0.2, sessions: k.sessions }); };
+  const a = kf({ lane: 'water', effort: 'high', out: 1000, think: 600 }), b = kf({ lane: 'water', effort: 'high', out: 1000 });
   assert.equal(a.models[0].tokens.thinking, 600); assert.equal(a.models[0].tokens.output, 1000, 'output keeps its thinking');
   assert.equal(a.rows[0].tokens.thinking, 600); assert.equal(a.totals.tokens.thinking, 600);
   assert.equal(a.models[0].usd, b.models[0].usd); assert.equal(a.totals.pct, b.totals.pct);
@@ -205,8 +223,8 @@ test('thinking is shown apart and the weighted / $ total is unchanged (norn usag
 });
 
 test('a run whose transcript effort differs from data.effort is keyed by data.effort and flagged', () => {
-  const { ids, part } = keyFixture([{ lane: 'water', effort: 'high', ran: 'medium' }, { lane: 'water', effort: 'high', ran: 'high' }]);
-  const u = usageWeek([part], { now: NOW, usdPerPct: 0.2 });
+  const { ids, part, sessions } = keyFixture([{ lane: 'water', effort: 'high', ran: 'medium' }, { lane: 'water', effort: 'high', ran: 'high' }]);
+  const u = usageWeek([part], { now: NOW, usdPerPct: 0.2, sessions });
   assert.deepEqual(u.models.map(keyOfRow), ['Opus 5.5 high']);
   assert.equal(u.models[0].effort_differs, 1);
   const t = Object.fromEntries(u.top.map(x => [x.id, x.effort_ran ?? null]));
