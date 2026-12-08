@@ -50,6 +50,14 @@ const ls = d => readdirS(d).map(e => e.name);   // [] when the folder is not the
 const DAY_FILE = /^\d{4}-\d{2}-\d{2}\.json$/;
 /** the window's UTC days, oldest first: today and the 6 before it */
 const windowDays = now => Array.from({ length: TIME_STORE.window_days }, (_, i) => daysBack(now, TIME_STORE.window_days - 1 - i));
+/** the folder of the day files: sync.mjs's loop primes it (fsnap) before closedDays lists it */
+export const daysDir = state => dirs(state).days;
+/** RM-a-93 S1: the window's closed days that have a day file -> their paths under the state, 'code/time/days/<d>.json', oldest first.
+ * Today's is left out: every fold rewrites it. sync.mjs publishes these on the home branch; read through fsnap (the dashboard's loop) */
+export function closedDays(state, now) {
+  const days = daysDir(state), have = new Set(readdirS(days).map(e => e.name)), rel = path.relative(state, days).split(path.sep).join('/');
+  return windowDays(now).slice(0, -1).filter(d => have.has(d + '.json')).map(d => `${rel}/${d}.json`);
+}
 /** a file's text as the profiler hashes the executed source (codetime.mjs: utf-8, BOM dropped, len in UTF-16 units) */
 const contentOf = text => { text = text.replace(/^\uFEFF/, ''); return { len: text.length, sha: crypto.createHash('sha1').update(text, 'utf8').digest('hex') }; };
 const newKind = () => ({ profiles: 0, wall_us: 0, idle_us: 0, gc_us: 0, program_us: 0, other_us: 0, own_us: 0, rest_us: 0, unplaced_us: 0, counted: true, interval_us: null, unit: 'us' });

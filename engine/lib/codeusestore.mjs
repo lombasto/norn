@@ -12,7 +12,7 @@ import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { USE, useDir } from './codeuse.mjs';
 import { atomicWrite } from './policy.mjs';
-import { readJsonS } from './fsnap.mjs';
+import { readJsonS, readdirS } from './fsnap.mjs';
 import { withLock } from './records.mjs';
 import { graphAt, reach, symbols, LOAD_KINDS } from './codegraph.mjs';
 
@@ -40,6 +40,14 @@ const claimOf = name => { const m = /^(.+\.jsonl)\.(\d+)\.claim$/.exec(name); re
 const ls = d => { try { return fs.readdirSync(d); } catch { return []; } };
 /** the window's UTC days, oldest first: today and the 6 before it */
 const windowDays = now => Array.from({ length: USE_STORE.window_days }, (_, i) => dayOf(now - (USE_STORE.window_days - 1 - i) * DAY_MS));
+/** the folder of the day files: sync.mjs's loop primes it (fsnap) before closedDays lists it */
+export const daysDir = state => dirs(state).days;
+/** RM-a-93 S1: the window's closed days that have a day file -> their paths under the state, 'code/use/days/<d>.json', oldest first.
+ * Today's is left out: every fold rewrites it. sync.mjs publishes these on the home branch; read through fsnap (the dashboard's loop) */
+export function closedDays(state, now) {
+  const days = daysDir(state), have = new Set(readdirS(days).map(e => e.name)), rel = path.relative(state, days).split(path.sep).join('/');
+  return windowDays(now).slice(0, -1).filter(d => have.has(d + '.json')).map(d => `${rel}/${d}.json`);
+}
 /** a file's text as the counter hashes it (S1: utf-8, BOM dropped; len in UTF-16 units) -> { len, sha, starts } */
 function contentOf(text) {
   text = text.replace(/^﻿/, '');
