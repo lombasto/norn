@@ -19,7 +19,7 @@ test('R1 the browser: a filter of the controller window stays pressed and applie
     assert.equal(await pg.ev(pressed), 'talk', 'pressed after the click');
     // X2c: the live re-render is the window's own (its feed read again on the record, chatview setSide), not the page's: Lanes reads the
     // same after a record and its paint is skipped. A new question adds a needs-you row, which the pressed filter must hide
-    const q = record(f.pa.state, { kind: 'question', ev: 'create', by: 'checkin', data: { title: 'a live change', options: [{ key: 'a', text: 'yes' }, { key: 'b', text: 'no' }] } }).id;
+    const q = record(f.pa.state, { kind: 'question', ev: 'create', by: 'checkin', data: { title: 'a live change', lane: 'gen', options: [{ key: 'a', text: 'yes' }, { key: 'b', text: 'no' }] } }).id;
     const row = `document.querySelector('#cwin #thread li[data-key="n${q}"]')`;
     assert.ok(await pg.until(`!!${row}`, 30000), 'the window re-rendered live: the row of the question came');
     assert.equal(await pg.ev(pressed), 'talk', 'still pressed after the live re-render');
