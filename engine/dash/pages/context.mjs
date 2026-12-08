@@ -1,6 +1,6 @@
 // The Context page (moved from ui.mjs, ui-context-docs): what every session loads before any work and what it costs - the summary
 // numbers once under the view switch, Per role / Per file / Growth / Check-ins per day, and the checks page one link away
-// (sub=checks: findings, said again, audits, memory; the rules themselves are Docs > Rules). Every file name opens the Docs reader. ui.mjs keeps the dispatch line.
+// (sub=checks: findings, repeats, audits, memory; the rules themselves are Docs > Rules). Every file name opens the Docs reader. ui.mjs keeps the dispatch line.
 // The shared steering-file cells (load words and chips, ~tokens, the memory gauge) live here; pages/docs.mjs imports them. The audit
 // and enforce cards and the severity chips are cards.mjs's (the Inbox shows the same cards).
 import { esc, fin, dash, int, plural, chip, fmtTime, goAttrs, filterChips } from '../cells.mjs';
@@ -17,7 +17,8 @@ export const INS_CHIP = { session: 'warn', checkin: 'claude', chat: 'claude', ro
 const DRIFT_CHIP = { ok: 'ok', missing: 'bad', drift: 'bad', unmanaged: 'bad', stale: 'warn', adoptable: 'idle', same: 'idle' };
 export const tk = n => (!fin(n) ? '-' : n >= 1000 ? `~${(n / 1000).toFixed(1)}k` : `~${n}`);
 // META-UX-BUILD S1: a rebuild in the worker (or the first scan) shows a chip, never a blank page; a part not here yet says so
-const INS_TITLE = { files: 'Files', rules: 'Said again', findings: 'Findings', hints: 'Hints', suggest: 'Tighten' };
+// each part's title names its id (no-shim S3c); the checks page waits on these two
+const INS_TITLE = { findings: 'Findings', repeats: 'Repeats' };
 const insWait = k => `<div class="tablecard" id="ins-wait-${k}"><h3>${INS_TITLE[k]}</h3><p class="small mute inspart">loading ...</p></div>`;
 function insRefreshing(d, now) {
   if (d.pending) return `<div class="card" id="ins-refreshing">${chip('run', 'refreshing')} <b>The first scan of ${esc(d.project ?? 'this project')} is running</b> in the background
@@ -121,11 +122,11 @@ function ctxRoles(d) {
 // the checks page (one link from Context, not a sub-view): every check the Instructions tab showed, until the Slop slice moves them
 // px: the page's prose keys - a finding's why and fix, an audit card's why go through the inline renderer (readable-text S6)
 function ctxChecks(d, px) {
-  const wait = k => d.parts_loading && (k === 'rules' ? d.rules === undefined : k === 'files' ? d.rows === undefined : d[k] === undefined);
+  const wait = k => d.parts_loading && d[k] === undefined;
   return `<div class="small" id="ctx-checks-head"><button class="lnk" data-act="sub" data-sub="role">‹ Context</button> · <b>The checks</b> <span class="mute">of the files a session loads; tap a file to read it in Docs</span> · the lint's hints and the tightening candidates are rows in <button class="lnk" data-go="slop" data-gosub="fix">Slop › To fix</button></div>
    ${insManaged(d.managed)}
    ${wait('findings') ? insWait('findings') : insFindings(d, px)}
-   ${wait('rules') ? insWait('rules') : insRepeats(d.rules)}
+   ${wait('repeats') ? insWait('repeats') : insRepeats(d.repeats)}
    ${insAudits(d.audits, px)}
    ${insMemory(d.memory_map)}
 `;
@@ -162,7 +163,7 @@ function insTrend(m) {
 function insRepeats(L) {
   if (!L) return '';
   const cs = L.cards || [];
-  return `<div class="tablecard" id="ins-repeats"><h3>Said again <span class="mute small">${int(cs.length)} repeated correction(s), ranked · each card drafts the enforcement; Norn installs nothing (the Inbox holds the same cards)</span></h3>
+  return `<div class="tablecard" id="ins-repeats"><h3>Repeats <span class="mute small">${int(cs.length)} repeated correction(s), ranked · each card drafts the enforcement; Norn installs nothing (the Inbox holds the same cards)</span></h3>
     ${cs.length ? `<ul>${cs.map(c => enforceCard(c, null)).join('')}</ul>` : '<p class="mute" style="padding:0 12px">no correction said 3 times</p>'}</div>`;
 }
 // META-PRACTICE-P1: the static checks in place - one "managed" line, then the findings per file (severity chips, counts, the fix)

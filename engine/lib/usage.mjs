@@ -2,8 +2,8 @@
 // (only appended bytes are parsed on the next call), plus the no-persistence result jsons status.ps1 adds. Node built-ins only.
 // Semantics = tokens.js: files with mtime >= since, records with timestamp >= since, dedupe on message.id + requestId.
 // usage-priced S1 (DEC-a-879): each message is priced at its model's list price per token type (livecost.usageUsd, the one pricer):
-// usd is the measure STATUS's weekly estimate and 2 h rate divide by usd_per_pct; the cache reads stay beside it (the per-model
-// readings of model-limits S2a still split cache reads by catalogue family: byFamily).
+// usd is the measure STATUS's weekly estimate and 2 h rate divide by usd_per_pct, and usdByFamily the one the per-model readings divide
+// by their own $ per 1 % (usage-priced S2); the total cache reads stay beside it (norn migrate prices an old cache-read calibration).
 import fs from 'node:fs';
 import path from 'node:path';
 import { modelInfo, loadCatalogue } from './models.mjs';
@@ -43,14 +43,14 @@ function parse(buf, entries) {
   return nl + 1;
 }
 
-/** The spend over transcripts under projectsDir in [sinceMs, until): { usd (list price), cr (cache reads), byFamily { <family>: cr },
- *  usdByFamily { <family>: usd }, bytesRead, files }. A message on several content-block lines counts once, at its largest usd (livecost's rule). */
+/** The spend over transcripts under projectsDir in [sinceMs, until): { usd (list price), cr (cache reads), usdByFamily { <family>: usd },
+ *  bytesRead, files }. A message on several content-block lines counts once, at its largest usd (livecost's rule). */
 export function spendSince(projectsDir, sinceMs, { cacheFile, until = Infinity } = {}) {
   const cache = cacheFile ? loadCache(cacheFile) : { v: CACHE_V, files: {} };
   let bytesRead = 0, files = 0;
   const seen = new Map();
   let cr = 0, usd = 0;
-  const byFamily = {}, usdByFamily = {};
+  const usdByFamily = {};
   for (const f of walk(projectsDir)) {
     let st; try { st = fs.statSync(f); } catch { continue; }
     if (st.mtimeMs < sinceMs) continue;
@@ -69,7 +69,7 @@ export function spendSince(projectsDir, sinceMs, { cacheFile, until = Infinity }
     for (const [t, k, v, fam, $] of c.entries) {
       if (t < sinceMs || t >= until) continue;
       const was = seen.get(k);
-      if (was === undefined) { cr += v; addTo(byFamily, fam, v); }
+      if (was === undefined) cr += v;
       if (was === undefined || $ > was) { usd += $ - (was ?? 0); addTo(usdByFamily, fam, $ - (was ?? 0)); seen.set(k, $); }
     }
   }
@@ -79,7 +79,7 @@ export function spendSince(projectsDir, sinceMs, { cacheFile, until = Infinity }
     fs.writeFileSync(tmp, JSON.stringify(cache));
     fs.renameSync(tmp, cacheFile);
   }
-  return { usd, cr, byFamily, usdByFamily, bytesRead, files };
+  return { usd, cr, usdByFamily, bytesRead, files };
 }
 
 // "dir/prefix-*.json" (one * in the file name) -> files; result jsons (claude -p --output-format json) with mtime >= since
@@ -90,11 +90,11 @@ function globFiles(pattern) {
   try { names = fs.readdirSync(dir); } catch { return []; }
   return names.filter(n => base.includes('*') ? n.startsWith(pre) && n.endsWith(post) && n.length >= pre.length + post.length : n === base).map(n => path.join(dir, n));
 }
-// -> { usd, cr, byFamily, usdByFamily }: usd = the file at list price (livecost.resultUsd: each modelUsage model at its own price; no
-// modelUsage = its usage at the default model), cr from its usage, the family splits from its modelUsage (keys = model ids)
+// -> { usd, cr, usdByFamily }: usd = the file at list price (livecost.resultUsd: each modelUsage model at its own price; no
+// modelUsage = its usage at the default model), cr from its usage, the family split from its modelUsage (keys = model ids)
 export function jsonSpendSince(patterns = [], sinceMs, { until = Infinity } = {}) {
   let cr = 0, usd = 0;
-  const byFamily = {}, usdByFamily = {};
+  const usdByFamily = {};
   for (const p of patterns) for (const f of globFiles(p)) {
     try {
       const mt = fs.statSync(f).mtimeMs;
@@ -102,9 +102,9 @@ export function jsonSpendSince(patterns = [], sinceMs, { until = Infinity } = {}
       const j = JSON.parse(fs.readFileSync(f, 'utf8').replace(/^﻿/, ''));
       cr += Number(j.usage?.cache_read_input_tokens) || 0; usd += resultUsd(j);
       for (const [model, u] of Object.entries(j.modelUsage || {})) {
-        addTo(byFamily, familyOf(model), Number(u?.cacheReadInputTokens) || 0); addTo(usdByFamily, familyOf(model), resultUsd({ usage: j.usage, modelUsage: { [model]: u } }));
+        addTo(usdByFamily, familyOf(model), resultUsd({ usage: j.usage, modelUsage: { [model]: u } }));
       }
     } catch { /* torn / not a result json */ }
   }
-  return { usd, cr, byFamily, usdByFamily };
+  return { usd, cr, usdByFamily };
 }

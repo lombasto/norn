@@ -301,9 +301,9 @@ function card(e, ctx) {
   if (e.kind === 'question' && e.resolved) return `<div class="head">${tag('ok', 'RESOLVED')}${rid(e.id)} <b class="ttl">${line(e.title, ctx)}</b><span class="spacer"></span><span class="mute small">${esc(e.lane ?? '')} · ${at}</span></div>
     <div class="txt"><span class="mute">${esc(e.closing.who === 'checkin' ? 'controller (check-in)' : e.closing.who)}:</span> ${line(e.closing.text, ctx)}</div>
     <div class="acts"><button class="primary" data-act="got-it" data-project="${esc(e.project ?? ctx.project)}" data-id="${esc(e.id)}" data-seen="${esc(e.closing.seq)}">Got it</button><button class="ghost" data-act="cw-panel" data-id="${esc(e.id)}">open</button></div>`;
-  if (e.kind === 'question') { const rk = e.recommend?.key ?? e.recommend?.k ?? null, pj = e.project ?? ctx.project;   // the body as the Inbox draws it (pages/inbox.mjs proseCx)
+  if (e.kind === 'question') { const { key: rk = null } = e.recommend ?? {}, pj = e.project ?? ctx.project;   // the body as the Inbox draws it (pages/inbox.mjs proseCx)
     return `<div class="head">${tag('needs', 'NEEDS YOU')}${rid(e.id)} <b class="ttl">${line(e.title, ctx)}</b><span class="spacer"></span><span class="mute small">${esc(e.lane ?? '')} · ${at}</span></div>
-    ${e.body ? `<div class="txt">${renderProse(e.body, { ...pcx(ctx, pj), clamp: true, key: `${pj}:${e.id}` })}</div>` : ''}<div class="acts">${(e.options || []).map(o => { const k = o.key ?? o.k, t = o.text ?? o.t ?? '';
+    ${e.body ? `<div class="txt">${renderProse(e.body, { ...pcx(ctx, pj), clamp: true, key: `${pj}:${e.id}` })}</div>` : ''}<div class="acts">${(e.options || []).map(o => { const k = o.key, t = o.text ?? '';
       return `<button class="${k === rk ? 'primary rec' : ''}" data-act="answer" data-project="${esc(pj)}" data-id="${esc(e.id)}" data-choice="${esc(k)}" data-text="${esc(`(${k}) ${t}`)}"><b>${esc(k)}</b> ${esc(t)}${k === rk ? ' <small>recommended</small>' : ''}</button>`; }).join('')}
       <button class="ghost" data-act="cw-panel" data-id="${esc(e.id)}">answer in your words</button></div>`; }
   if (e.kind === 'approval') { const live = e.state === 'pending' && e.id, pj = esc(e.project ?? ctx.project);

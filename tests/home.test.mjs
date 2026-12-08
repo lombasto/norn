@@ -124,6 +124,15 @@ test('readable-text S5: the question card\'s body equals the Inbox\'s rendering 
   for (const b of btns) assert.doesNotMatch(b, /<a\b|class="rid|ppath|prose/, 'a button holds no link');
 });
 
+// no-shim S3c (RM-38): the controller card's answer buttons read an option's key and text only, as the Inbox does
+test('an option { k, t } renders no key on the controller card; { key, text } renders as today', () => {
+  const q = { key: 'q9', ts: T(8), cat: 'needs', kind: 'question', id: 'Q-9', project: 'kestrel', title: 't', lane: 'l', options: [{ k: 'x', t: 'short door' }], recommend: { k: 'x', why: 'w' } };
+  const old = renderThread([q], { project: 'kestrel' }).match(/<button[^>]*data-act="answer"[\s\S]*?<\/button>/g);
+  assert.equal(old.length, 1); for (const x of ['data-choice="x"', '<b>x</b>', 'short door', 'recommended', 'primary']) assert.ok(!old[0].includes(x), `the short spelling draws no ${x}`);
+  const now = renderThread([FIX.find(e => e.key === 'q1')], { project: 'kestrel' }).match(/<button[^>]*data-act="answer"[\s\S]*?<\/button>/g);
+  assert.match(now[0], /class="primary rec"[^>]*data-choice="a" data-text="\(a\) top strip"><b>a<\/b> top strip <small>recommended<\/small>/); assert.match(now[1], /data-choice="b"[^>]*><b>b<\/b> own card</);
+});
+
 test('readable-text S5: a controller message draws its list, table and fenced code; the owner\'s message keeps its line breaks; a run\'s why carries the marks inline', () => {
   const ev = [{ key: 'c1', ts: T(1), cat: 'chat', kind: 'you', text: 'stop RUN-399\nre-queue it' },
     { key: 'c2', ts: T(2), cat: 'chat', kind: 'controller', images: [], text: 'Done:\n\n- RUN-b-705 DONE\n- `fed.mjs` meter 26.0 -> 26.3\n\n| lane | state |\n|---|---|\n| ci-fix | red |\n\n```\nnorn tests run tests/x.test.mjs\n```' },
