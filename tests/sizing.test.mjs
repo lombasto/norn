@@ -2,6 +2,7 @@
 // stage against the marks each session RAN under (never today's policy), the marks on a run's start record and `norn size`.
 // FAKE executor, temp dirs only.
 // usage-context S4 (RM-a-102): the start-up need of a stage and the policy row whose no-new-step mark covers it, on `norn size`.
+// usage-context S3 (RM-a-102): hand-off churn per session (startup_cr, tail_cr past the mark the predecessor ran under), on `norn size` with the chains.
 // reads: engine/bin/cmd/quality.mjs, engine/lib/sizing.mjs, engine/lib/ctxlimit.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -9,7 +10,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { sizeOfRun, stageSizes, verdict, sizingThresholds, startupNeed, rowFor, startupLine } from '../engine/lib/sizing.mjs';
+import { sizeOfRun, stageSizes, verdict, sizingThresholds, startupNeed, rowFor, startupLine, churnOf, runChurn } from '../engine/lib/sizing.mjs';
 import { startRun } from '../engine/lib/runs.mjs';
 import { loadState, record } from '../engine/lib/records.mjs';
 import { POLICY_DEFAULTS, SETTINGS, sectionOf } from '../engine/lib/policy.mjs';
@@ -42,11 +43,11 @@ test('sizeOfRun: floor, first real edit (not the notes folder, not a hand-off fi
     req(6, 90000, [['Edit', { file_path: path.join(wt, 'src', 'a.mjs') }]]),
     req(7, 95000, [['PowerShell', { command: 'git -C x commit -m "c"' }]]),
     req(8, 88000)]);
-  assert.deepEqual(sizeOfRun(f, { notesDir: notes }), { floor: 39000, first_edit: 74000, peak: 95000, end: 88000, requests: 8, commits: 2 });
+  assert.deepEqual(sizeOfRun(f, { notesDir: notes }), { floor: 39000, first_edit: 74000, peak: 95000, end: 88000, requests: 8, commits: 2, startup_cr: 219000 });
   const g = write(path.join(t, 'p', 'x', 'e.jsonl'), [req(0, 30000), req(1, 41000, [['Write', { file_path: path.join(notes, 'NOTES.md') }]]), req(2, 52000, [['Edit', { file_path: path.join(wt, 'b.mjs') }]])]);
   assert.equal(sizeOfRun(g, { notesDir: notes }).first_edit, 52000, 'the first Edit outside the notes folder');
   const h = write(path.join(t, 'p', 'x', 'n.jsonl'), [req(0, 30000), req(1, 41000, [['Write', { file_path: path.join(t, 'handoff.md') }]])]);
-  assert.deepEqual(sizeOfRun(h, { notesDir: notes }), { floor: 30000, first_edit: null, peak: 41000, end: 41000, requests: 2, commits: 0 });
+  assert.deepEqual(sizeOfRun(h, { notesDir: notes }), { floor: 30000, first_edit: null, peak: 41000, end: 41000, requests: 2, commits: 0, startup_cr: 71000 });
   assert.equal(sizeOfRun(path.join(t, 'none.jsonl')), null);
 });
 
@@ -100,7 +101,7 @@ test('fake run: the start record keeps the marks it launched under after the pol
   const end = await waitFor(() => { const it = loadState(state).items[r.run]; return settled(it) && it.history.find(h => h.ev === 'end'); });
   assert.equal(end.data.outcome, 'done');
   assert.deepEqual(loadState(state).items[r.run].data.ctx_marks, row, 'still the launch marks after the policy file changed');
-  assert.deepEqual(end.data.ctx, { floor: 40000, first_edit: null, peak: 95000, end: 80000, requests: 3, commits: 0 });
+  assert.deepEqual(end.data.ctx, { floor: 40000, first_edit: null, peak: 95000, end: 80000, requests: 3, commits: 0, startup_cr: 215000 });
   const s = stageSizes(state, { lane: 'demo' }, { projectsDir: projects });
   assert.equal(s.stage, 'S1'); assert.deepEqual(s.sessions.map(x => [x.run, x.outcome]), [[r.run, 'done']]);
   const cli = spawnSync(process.execPath, [META, 'size', '--lane', 'demo', '--json', '--state', state], { encoding: 'utf8', timeout: 60000 });
@@ -216,4 +217,48 @@ test('norn size prints the start-up need from the records (end ctx): the line, t
   assert.equal(lone.status, 0, lone.stderr);
   assert.doesNotMatch(lone.stdout, /start-up need/, 'no peer: no line');
   assert.equal(JSON.parse(cli('--lane', 'lone', '--json').stdout).startup, null);
+});
+
+// usage-context S3 (RM-a-102): hand-off churn - a continuation's context before its first work edit (startup_cr) + its predecessor's
+// context at or past the no-new-step mark the predecessor RAN under (tail_cr); per session on `norn size`, a chain's parts listed.
+test('a continuation\'s churn is its cache reads before its first edit plus its predecessor\'s reads past the no-new-step mark it ran under', () => {
+  const t = mkTmp('norn-churn-'), wt = path.join(t, 'wt');
+  const pf = write(path.join(t, 'p', 'a.jsonl'), [req(0, 40000), req(1, 120000, [['Edit', { file_path: path.join(wt, 'a.mjs') }]]), req(2, 170000), req(3, 185000), req(4, 120000), req(5, 175000)]);
+  const cf = write(path.join(t, 'p', 'b.jsonl'), [req(0, 45000), req(1, 60000, [['Read', { file_path: path.join(wt, 'a.mjs') }]]), req(2, 80000, [['Edit', { file_path: path.join(wt, 'b.mjs') }]]), req(3, 90000)]);
+  assert.equal(sizeOfRun(cf).startup_cr, 105000, 'the requests before the one that made the first work edit');
+  assert.equal(sizeOfRun(pf, { mark_k: 170 }).tail_cr, 530000, 'every request at or past 170k (the one after a compaction is not)');
+  assert.equal('tail_cr' in sizeOfRun(pf), false, 'no mark: no tail');
+  const prev = { id: 'RUN-1', data: { transcript: pf, ctx_marks: M(170, 200) }, end: { outcome: 'handoff' } }, cur = { id: 'RUN-2', data: { transcript: cf, resume_of: 'RUN-1' }, end: { outcome: 'done' } };
+  assert.deepEqual(runChurn(cur, prev), { startup_cr: 105000, tail_cr: 530000, churn: 635000 });
+  assert.deepEqual(churnOf({ size: { startup_cr: 105000 } }, { size: { tail_cr: 530000 }, marks: M(170, 200) }), { startup_cr: 105000, tail_cr: 530000, churn: 635000 });
+  assert.equal(runChurn(cur, { ...prev, data: { ...prev.data, ctx_marks: M(180, 200) } }).tail_cr, 185000, 'the mark the predecessor ran under, never today\'s');
+  assert.deepEqual(runChurn(cur, { ...prev, data: { transcript: pf } }), { startup_cr: 105000, tail_cr: null, churn: 105000 }, 'marks not recorded: no tail counted');
+});
+test('a run with no predecessor and no hand-off has churn 0', () => {
+  const t = mkTmp('norn-churn-'), f = write(path.join(t, 'p', 'c.jsonl'), [req(0, 45000), req(1, 60000), req(2, 80000, [['Edit', { file_path: path.join(t, 'c.mjs') }]])]);
+  assert.deepEqual(runChurn({ id: 'RUN-3', data: { transcript: f }, end: { outcome: 'done' } }, null), { startup_cr: 0, tail_cr: 0, churn: 0 });
+  assert.deepEqual(churnOf({ size: { startup_cr: 105000 } }, null), { startup_cr: 0, tail_cr: 0, churn: 0 }, 'a first session\'s start-up is the work\'s, not churn');
+});
+test('norn size: each session line names its churn part; a hand-off chain lists its parts', () => {
+  const t = mkTmp('norn-churn-'), state = path.join(t, 'state', 'demo'), wt = path.join(t, 'wt');
+  fs.mkdirSync(state, { recursive: true });
+  const marks = { role: 'implementer', no_new_step_k: 170, handoff_k: 200, hard_max_k: 240, src: 'role' };
+  const tr = [write(path.join(t, 'p', '1.jsonl'), [req(0, 40000, [['Edit', { file_path: path.join(wt, 'a.mjs') }]]), req(1, 170000), req(2, 190000)]),
+    write(path.join(t, 'p', '2.jsonl'), [req(0, 50000), req(1, 70000, [['Edit', { file_path: path.join(wt, 'b.mjs') }]]), req(2, 180000)]),
+    write(path.join(t, 'p', '3.jsonl'), [req(0, 60000), req(1, 65000), req(2, 90000, [['Edit', { file_path: path.join(wt, 'c.mjs') }]])])];
+  const ids = [];
+  for (const [i, f] of tr.entries()) {
+    const id = record(state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'fake', lane: 'sap', stage: 'S1', agent: 'demo-implementer', ctx_marks: marks, transcript: f, ...(i ? { resume_of: ids[i - 1] } : {}) } }, { views: false }).id;
+    record(state, { kind: 'run', ev: 'end', id, by: 'launcher', data: { exit: 0, outcome: i < 2 ? 'handoff' : 'done' } }, { views: false }); ids.push(id);
+  }
+  const cli = (...a) => spawnSync(process.execPath, [META, 'size', ...a, '--state', state], { encoding: 'utf8', timeout: 60000, windowsHide: true });
+  const txt = cli('--lane', 'sap');
+  assert.equal(txt.status, 0, txt.stderr);
+  assert.match(txt.stdout, new RegExp(`^- ${ids[0]} handoff: .*; churn 0 \(no predecessor\)$`, 'm'));
+  assert.match(txt.stdout, new RegExp(`^- ${ids[1]} handoff: .*; churn 410k = start-up 50k \+ ${ids[0]} past 170k 360k$`, 'm'));
+  assert.match(txt.stdout, new RegExp(`^- ${ids[2]} done: .*; churn 305k = start-up 125k \+ ${ids[1]} past 170k 180k$`, 'm'));
+  assert.match(txt.stdout, new RegExp(`^chain ${ids.join(' -> ')}: churn 715k \(${ids[1]} 410k, ${ids[2]} 305k\)$`, 'm'));
+  const j = JSON.parse(cli('--lane', 'sap', '--json').stdout);
+  assert.deepEqual(j.sessions.map(s => s.churn.churn), [0, 410000, 305000]);
+  assert.deepEqual(j.chains, [{ runs: ids, churn: 715000 }]);
 });
