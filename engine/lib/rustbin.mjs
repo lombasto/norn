@@ -145,8 +145,7 @@ const LLVM_TOOLS = 'rustup component add llvm-tools-preview';
 export function llvmTools({ run = spawnSync } = {}) {
   const r = run('rustc', ['--print', 'sysroot'], { encoding: 'utf8', windowsHide: true, timeout: 30000 });
   if (r.error || r.status !== 0) return { ok: false, why: `rustc is not on PATH (install Rust: https://rustup.rs), then: ${LLVM_TOOLS}` };
-  // a sysroot with no rustlib folder holds no tool: both are named missing below
-  const lib = path.join(String(r.stdout).trim(), 'lib', 'rustlib'), hosts = (() => { try { return fs.readdirSync(lib); } catch { return []; } })();
+  const lib = path.join(String(r.stdout).trim(), 'lib', 'rustlib'), hosts = (() => { try { return fs.readdirSync(lib); } catch { return []; /* a sysroot with no rustlib folder holds no tool: both are named missing below */ } })();
   const find = n => hosts.map(h => path.join(lib, h, 'bin', n + EXE)).find(f => fs.existsSync(f)) ?? null;
   const t = { profdata: find('llvm-profdata'), cov: find('llvm-cov') }, gone = [!t.profdata && 'llvm-profdata', !t.cov && 'llvm-cov'].filter(Boolean);
   return gone.length ? { ok: false, why: `${gone.join(' and ')} ${gone.length > 1 ? 'are' : 'is'} not in the Rust toolchain (${fwd(lib)}/<host>/bin): ${LLVM_TOOLS}` } : { ok: true, ...t };

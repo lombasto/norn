@@ -131,8 +131,7 @@ const lastLine = s => String(s ?? '').trim().split(/\r?\n/).at(-1) ?? '';
 function exportVariant({ at, exe, names, dir, T, run, repo }) {
   const take = path.join(at, `.take-${process.pid}`), opt = { encoding: 'utf8', windowsHide: true, timeout: LLVM_MS, maxBuffer: ADD_MAX_BYTES };
   fs.mkdirSync(take, { recursive: true });
-  // a rename that fails is a profile another export moved first: it is that one's to hand over
-  const mine = names.filter(n => { try { fs.renameSync(path.join(at, n), path.join(take, n)); return true; } catch { return false; } });
+  const mine = names.filter(n => { try { fs.renameSync(path.join(at, n), path.join(take, n)); return true; } catch { return false; /* another export moved it first: it is that one's to hand over */ } });
   const back = m => {
     for (const n of mine) fs.renameSync(path.join(take, n), path.join(at, n));
     fs.rmSync(take, { recursive: true, force: true });
@@ -168,8 +167,7 @@ function rustCmd(f, { out, err, state, repo, now, run, rust }) {
   const T = llvmTools({ run });
   if (!T.ok) return no(T.why);
   const at = rustDir(state, p), left = [], groups = new Map();
-  // no folder yet: no profile was ever written, the "nothing to take" below
-  for (const n of (() => { try { return fs.readdirSync(at); } catch { return []; } })().filter(n => n.endsWith('.profraw')).sort()) {
+  for (const n of (() => { try { return fs.readdirSync(at); } catch { return []; /* no folder yet: no profile was ever written, the "nothing to take" below */ } })().filter(n => n.endsWith('.profraw')).sort()) {
     const sha = profileName.exec(n)?.[1], exe = sha && binOf(p, { ...rust, cov: true, source: sha });
     if (!sha) left.push(`${n} (no source hash in its name)`);
     else if (!fs.existsSync(exe)) left.push(`${n} (no ${path.basename(exe).replace(/\.exe$/, '')} in the store)`);
