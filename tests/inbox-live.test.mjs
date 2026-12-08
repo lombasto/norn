@@ -550,3 +550,18 @@ test('readable-text S7: POST /api/prose/resolve - a bare name one file of the Co
     assert.deepEqual((await f.post('/api/prose/resolve', { project: 'kestrel', paths: ['dup.mjs', 'ui.mjs'], grd: [] })).data.paths, { 'dup.mjs': { code: 'a/dup.mjs' }, 'ui.mjs': null }, 'a new index is read again');
   } finally { await f.done(); }
 });
+
+// CI-48017132967 and CI-48088941909 (Windows shard 4/4): every row passed, then the file's process never ended (no summary; killed at the
+// 600 s cap) - something a row started still held its event loop, and the log could not say what. Kept LAST: it names every ref'd handle
+// (a child with its command line, a socket with its ports, a server), timer and fs request left once the rows are done, so a hang is a red
+// that says what it waits on. A ref'd Worker shows in neither list: a hang with this row green is a worker
+const holders = () => { const own = new Set([process.stdout, process.stderr]);
+  const hs = process._getActiveHandles().filter(h => !own.has(h)).map(h => (h.spawnargs ? `child ${h.pid}: ${h.spawnargs.join(' ').slice(0, 300)}`
+    : h.remotePort ? `socket ${h.localPort} -> ${h.remoteAddress}:${h.remotePort}` : h.address?.() ? `server ${JSON.stringify(h.address())}` : h.constructor?.name ?? typeof h));
+  return [...hs, ...process.getActiveResourcesInfo().filter(r => !/Wrap$/.test(r))]; };   // the Wraps are the handles above (and the file's own stdio pipes)
+test('the rows leave nothing that holds the file\'s process up: once they are done no child, socket, server, timer or fs request is left', async () => {
+  // a handle still closing (the last row's server) is gone within loop turns; one left 3 s after is held
+  let left = holders();
+  for (let i = 0; i < 30 && left.length; i++) { await new Promise(r => setTimeout(r, 100)); left = holders(); }
+  assert.deepEqual(left, [], 'still holding the event loop after every row ended');
+});
