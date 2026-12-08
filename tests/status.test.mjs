@@ -130,6 +130,17 @@ test('STATUS prints the speed reading\'s verdict with its age under the workers 
   assert.doesNotMatch(st(), /worker speed/, 'a torn reading: no line');
 });
 
+test('STATUS marks a speed reading over 48 h old `stale` after its age and leaves out its verdict', () => {
+  const t = tmp('meta-st-speedold-'), p = project(t), now = new Date('2026-12-07T12:00:00Z');
+  const st = () => buildStatus({ state: p.state, project: 'demo', budget: { ...readBudget(), max_claude_workers: 4 }, projectsDir: path.join(t, 'none'), usageJson: {}, cacheFile: path.join(t, 'uc.json'), now }).text;
+  const put = at => fs.writeFileSync(path.join(t, 'state', 'speed-reading.json'), JSON.stringify({ v: 1, at, hours: 168, projects: ['demo'], verdict: { lock: 'cargo-build', pct: 22, workers: 4, runs: 9 }, groups: [] }));
+  put('2026-12-04T12:00:00Z');
+  assert.match(st(), /^- worker speed \(norn speed, 3 d ago, stale: the tick refreshes it daily\)\r?$/m);
+  assert.doesNotMatch(st(), /cargo-build/, 'a stale reading sets no cap');
+  put('2026-12-05T13:00:00Z');   // 47 h: still the verdict
+  assert.match(st(), /^- worker speed \(norn speed, 47 h ago, 168 h\): cargo-build waits are 22 %/m);
+});
+
 test('CHECKIN rendering: generic prompt + project extra, every placeholder filled', () => {
   const t = tmp('meta-ck-');
   const p = project(t);

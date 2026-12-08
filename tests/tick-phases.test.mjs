@@ -49,6 +49,26 @@ test('a tick writes one phase line to tick.log: a full pass and a lock-held exit
   }
 });
 
+// tool-wait S2: the daily speed reading is its own phase; a dry tick starts no `norn speed` unless o.spawnSpeed stands in for it
+test('a dry tick starts no speed reading unless o.spawnSpeed; the speed phase is its own lap', async () => {
+  const t = mkTmp('meta-tickspeed-'), state = path.join(t, 'state', 'demo'), root = path.join(t, 'root');
+  for (const d of [state, root]) fs.mkdirSync(d, { recursive: true });
+  const fixture = JSON.parse(fs.readFileSync(path.join(HERE, 'fixtures', 'status', 'BUDGET.json'), 'utf8').replace(/^﻿/, ''));
+  const base = { project: { name: 'demo', root, state, ledger: path.join(t, 'progress.md'), briefs_dir: t, checkin: { cwd: root } },
+    machine: { claude: { exe: 'x', projects_dir: path.join(t, 'none') } }, budget: { ...fixture, max_claude_workers: 1, calib_time_utc: new Date().toISOString() },
+    budgetFile: path.join(t, 'budget.json'), dry: true, hbMs: 150, staleMs: 3000, fakeMs: 200 };
+  const mark = path.join(t, 'state', 'speed-reading.started');
+  assert.equal(tick({ ...base, reason: 'schedule' }).code, 0);
+  assert.ok(!fs.existsSync(mark), 'a dry tick: no speed child, no mark');
+  const calls = [];
+  assert.equal(tick({ ...base, reason: 'schedule', spawnSpeed: (exe, args) => { calls.push(args); return { pid: 7 }; } }).code, 0);
+  assert.equal(calls.length, 1); assert.deepEqual(calls[0].slice(1), ['speed', '--hours', '168']);
+  assert.match(fs.readFileSync(path.join(state, 'tick.log'), 'utf8'), /speed reading: started pid 7/);
+  for (const r of Object.values(loadState(state).items).filter(i => i.kind === 'run')) {   // the fake check-ins the passes started
+    for (const t0 = performance.now(); !settled(loadState(state).items[r.id]) && performance.now() - t0 < 20000;) await sleep(50);
+  }
+});
+
 // usage-context S6: the tick keeps <state>/CONTROLLER.rendered.md current beside CHECKIN.rendered.md; an unchanged text is not rewritten
 test('the tick rewrites the controller file when the digest changed', async () => {
   const t = mkTmp('meta-tickctl-'), state = path.join(t, 'state', 'demo'), root = path.join(t, 'root');

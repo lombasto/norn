@@ -7,7 +7,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
-import { speedInit, onSpeed, speedOf, runSpeed, workersDuring, workerSpans, cpuDuring, speedReport, formatSpeed, speedWords, isWorker } from '../engine/lib/speed.mjs';
+import { speedInit, onSpeed, speedOf, runSpeed, workersDuring, workerSpans, cpuDuring, speedReport, formatSpeed, speedWords, isWorker, tickSpeed, READING_H } from '../engine/lib/speed.mjs';
 import { noteCpu, readCpu } from '../engine/lib/runs.mjs';
 import { speedLine } from '../engine/dash/cells.mjs';
 import { record } from '../engine/lib/records.mjs';
@@ -231,4 +231,40 @@ test('norn speed: the table and --json from the records, the transcripts and the
   assert.deepEqual([reading.v, reading.at, reading.hours, reading.verdict, reading.groups.map(g => [g.workers, g.runs])], [1, at(3600), 2, null, [[1, 1]]]);
   assert.equal(reading.groups[0].shares.tests, 30);
   assert.equal(run('--hours', '0').status, 2); assert.equal(run('--bogus').status, 2);
+});
+
+// tool-wait S2: the tick keeps the reading fresh - one detached `norn speed --hours 168` per state root a day (spawnFn stands in)
+const spy = () => { const calls = []; const fn = (exe, args) => { calls.push({ exe, args }); return { pid: 4242 }; }; return { calls, fn }; };
+const putReading = (root, atMs) => { fs.mkdirSync(root, { recursive: true }); fs.writeFileSync(path.join(root, 'speed-reading.json'), JSON.stringify({ v: 1, at: new Date(atMs).toISOString(), hours: 168, projects: ['demo'], verdict: null, groups: [] })); };
+
+test('a tick with no speed reading, or one over 24 h old, starts one detached `norn speed --hours 168` for the state root', () => {
+  const root = mkTmp('norn-speed-tick-'), state = path.join(root, 'demo'), s = spy(), now = T0 + 100 * 3600000;
+  fs.mkdirSync(state, { recursive: true });
+  assert.match(tickSpeed(state, { metaCmd: META, spawnFn: s.fn, now }), /^speed reading: started pid 4242$/);
+  assert.equal(s.calls.length, 1); assert.equal(s.calls[0].exe, process.execPath);
+  assert.deepEqual(s.calls[0].args, [META, 'speed', '--hours', '168']);
+  const later = now + 3 * 3600000;   // past the started mark's gap
+  putReading(root, later - 1 * 3600000);
+  assert.equal(tickSpeed(state, { metaCmd: META, spawnFn: s.fn, now: later }), null, 'a reading 1 h old: none');
+  putReading(root, later - (READING_H.due + 1) * 3600000);
+  assert.match(tickSpeed(state, { metaCmd: META, spawnFn: s.fn, now: later }), /started/, 'a reading 25 h old: one');
+  assert.equal(s.calls.length, 2);
+});
+
+test('a second tick within the gap starts none (the started mark); two projects of one state root share it', () => {
+  const root = mkTmp('norn-speed-gap-'), a = path.join(root, 'a'), b = path.join(root, 'b'), s = spy(), now = T0;
+  for (const d of [a, b]) fs.mkdirSync(d, { recursive: true });
+  assert.ok(tickSpeed(a, { metaCmd: META, spawnFn: s.fn, now }));
+  assert.equal(tickSpeed(a, { metaCmd: META, spawnFn: s.fn, now: now + 60000 }), null, 'the same project a minute later');
+  assert.equal(tickSpeed(b, { metaCmd: META, spawnFn: s.fn, now: now + 60000 }), null, 'the other project of the root');
+  assert.equal(s.calls.length, 1);
+  assert.ok(fs.existsSync(path.join(root, 'speed-reading.started')), 'the mark is at the state root');
+});
+
+test('the reading covers every project of the state root, as `norn speed` with no --project does', () => {
+  const root = mkTmp('norn-speed-all-'), state = path.join(root, 'demo'), s = spy();
+  fs.mkdirSync(state, { recursive: true });
+  tickSpeed(state, { metaCmd: META, spawnFn: s.fn, now: T0 });
+  const args = s.calls[0].args;
+  for (const f of ['--project', '--state', '--machine', '--json']) assert.ok(!args.includes(f), `no ${f}: speedCmd loads every project in machine.json`);
 });
