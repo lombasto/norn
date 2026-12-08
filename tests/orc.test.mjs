@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ORC_STRIPS } from '../engine/dash/norn/assets.mjs';
-import { badgeCount, bestAction, orcLine, inWords, badgeLabel, mayAppear, logAppearance, stillOnly, stageBottom, avoidRects, STRIPS } from '../engine/dash/norn/orc.mjs';
+import { badgeCount, bestAction, orcLine, inWords, badgeLabel, orcBadge, moodBand, MOODS, mayAppear, logAppearance, stillOnly, stageBottom, avoidRects, STRIPS } from '../engine/dash/norn/orc.mjs';
 
 const now = Date.parse('2026-11-14T12:00:00Z');
 const rows = [
@@ -67,4 +67,34 @@ test('the stage clears the phone bottom nav: a fixed nav (offsetParent null) is 
   const call = html.match(/avoid:\s*\(\)\s*=>[^\n]*/)?.[0] ?? '';
   assert.match(call, /avoidRects\(/, 'the dash measures the avoided elements with avoidRects');
   assert.ok(!/offsetParent/.test(call), 'no offsetParent test (null for a position:fixed nav)');
+});
+
+// RM-b-33 S1 (owner DIR-b-5): the header bubble's mood - the project's open count in bands cyan -> yellow -> orange -> red; the edges are
+// percents of the top end (Settings policy.voice.mood_*), and mood colour off keeps the new-since-seen badge exactly as it was
+const BANDS = { top: 100, edges: [25, 50, 75] };
+const voiceOn = { popups: 'off', daily_cap: 3, mood_colour: true, mood_top: 100, mood_uneasy: 25, mood_angry: 50, mood_furious: 75 };
+test('the mood band: 24 calm, 25 uneasy, 49 uneasy, 50 angry, 74 angry, 75 furious, 100 and 250 furious (top 100, edges 25/50/75)', () => {
+  assert.deepEqual([0, 24, 25, 49, 50, 74, 75, 100, 250].map(n => MOODS[moodBand(n, BANDS)]), ['calm', 'calm', 'uneasy', 'uneasy', 'angry', 'angry', 'furious', 'furious', 'furious']);
+});
+test('the edges are percents of the top end: top 40 puts 10 in uneasy and 30 in furious', () => {
+  const b = { top: 40, edges: [25, 50, 75] };
+  assert.deepEqual([9, 10, 30].map(n => MOODS[moodBand(n, b)]), ['calm', 'uneasy', 'furious']);
+});
+test('mood colour off: the badge is today\'s (new-since-seen count, obadge / obadge hot, no mood class)', () => {
+  const off = { ...voiceOn, mood_colour: false };
+  const hot = orcBadge({ rows, seenAt: 0, total: 3, voice: off });
+  assert.deepEqual([hot.n, hot.badge, hot.text, hot.label, hot.mood], [1, 'obadge hot', 'ocl', badgeLabel(1), null], 'one new high finding: cyan hot');
+  const warm = orcBadge({ rows: rows.slice(1).map(r => ({ ...r, new: true })), seenAt: 0, total: 2, voice: off });
+  assert.deepEqual([warm.n, warm.badge], [1, 'obadge'], 'a new medium only: amber');
+  const none = orcBadge({ rows, seenAt: now, total: 3, voice: off });
+  assert.deepEqual([none.n, none.badge, none.title], [0, '', 'SloppaChoppa: call him up'], 'nothing new: no bubble, the button keeps its title');
+});
+test('mood colour on: the bubble shows the open count with its band class, and nothing when the count is 0', () => {
+  const o = orcBadge({ rows, seenAt: 0, total: 57, voice: voiceOn });
+  assert.deepEqual([o.n, o.badge, o.text, o.mood], [57, 'obadge m2', 'ocl m2', 'angry']);
+  assert.equal(o.label, 'SloppaChoppa: 57 open, one new'); assert.equal(o.title, o.label);
+  assert.equal(orcBadge({ rows, seenAt: 0, total: 3, voice: voiceOn }).badge, 'obadge m0', 'few open: calm cyan');
+  assert.equal(orcBadge({ rows, seenAt: 0, total: 3, voice: { ...voiceOn, mood_top: 4 } }).badge, 'obadge m3', 'a lower top end moves every band');
+  const z = orcBadge({ rows: [], seenAt: 0, total: 0, voice: voiceOn });
+  assert.deepEqual([z.n, z.badge, z.text, z.label], [0, '', 'ocl', 'SloppaChoppa: nothing open']);
 });
