@@ -9,11 +9,12 @@ adds the tick (behind `policy.code.summary`) and the Map's cards, which read the
 
 ```js
 import { readSummaries } from '<norn>/engine/lib/codesummary.mjs';
-const s = await readSummaries(state, hashes);   // hashes: Map<area, the hash of its input now> -> { [area]: { state, ...stored } }
+const s = await readSummaries(state, hashes);   // hashes: Map<area, the hash of its input now> -> { [area]: { state, home, ...stored } }
 ```
 
 The caller hands in the areas it shows and the hash of each one's input now (`areaInput(...).hash`); the reader answers for those areas
-only. From the shell: `norn code summary [<area>] --json`.
+only. From the shell: `norn code summary [<area>] --json`. `home` is `null` for this home's own entry, else the home whose copy gave it
+(see "Stored where").
 
 ## Areas
 
@@ -98,7 +99,7 @@ the reason is printed.
 
 ## The store
 
-`<state>/code/summaries.json`, written atomically, per computer:
+`<state>/code/summaries.json`, written atomically, by this computer only (see "Stored where" for the other home's copy):
 
 ```
 { v: 1, areas: { <area>: { hash, at, commit, model, effort, cut, text, sentences: [{ part, text, sources: [[file, from, to]] }], dropped,
@@ -110,6 +111,18 @@ now, added and removed ones too. A text written before S11 has none; its card sa
 
 `text` is the kept sentences in their three parts, each followed by its sources. `tokens` are the prompt's and the reply's counted with
 `tokensOf` (Norn's estimate, not the harness's bill). A store of another `v` is read as empty.
+
+## Stored where: one home writes, both read (RM-a-93 S3)
+
+The switch is on at one home only, so the area summaries are paid for once. That home's `code/summaries.json` rides on its home branch
+with the other shared files (`engine/lib/sync.mjs` `HOME_FILES`; a home that wrote none publishes none), and the other home's fetch copies
+it to `<state>/homes/<h>/code/summaries.json`.
+
+The reader takes this home's own entry for an area when it has one (any state). For an area with no entry here, it takes the first other
+home's copy, in home order, whose entry was written at this home's input hash now (`fresh`, or `pinned` at that hash): the same commit's
+same headers, so the text is true here too. A copy written at another hash is not shown; the area reads `missing`. The answer's `home`
+names the home of a copy, and the card and `norn code summary` say "at home <h>". Nothing is ever written into a copy: a write, a pin, the
+tick and `nextArea` read and write this home's own store only.
 
 ## The states
 
@@ -144,7 +157,7 @@ commit the hashes are of; a page or a tick after later commits reads the states 
 
 `policy.code.summary`: `off` (the default) or `on`, in the project's policy. Off: the tick writes nothing; `norn code summary write`
 by hand works either way. The owner picked Sonnet 5.5 at medium, at most weekly per area and on ask (DEC-b-199); the switch ships off
-because the store is per computer: turn it on at one home only until both homes share the code store (PLAN-code-heat 4.5).
+and is turned on at one home only: the other home reads that home's texts ("Stored where"), so a text is paid for once.
 
 On, each tick (engine/lib/codecli.mjs `tickSummary`):
 
@@ -161,7 +174,7 @@ Code > Map, under the map's frame: one card per area of the stored inputs, large
 `areas` and `summary_switch`). The card names the area, its files and lines, then its text, each sentence's sources as links that open
 the file drawer at that file, then one line:
 
-- fresh: "written <date> at <commit> by <model>"
+- fresh: "written <date> at <commit> by <model>", and "at home <h>" when another home's copy gave it (pinned too)
 - stale: the text stays readable, marked "written before the last changes: <n> files' headers or exports changed since <date>"
 - missing: "not written yet" and the command; with the switch off also "summaries are off (policy.code.summary)"
 - pinned: "written by a person on <date>"; pinned-stale adds "the area changed since: check it"
