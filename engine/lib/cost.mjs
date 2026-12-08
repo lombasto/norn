@@ -400,10 +400,10 @@ const SESS = new WeakMap();   // the cache read -> its sessions' entries: one pa
 export function sessionUsage(cacheFile) { const c = cacheOf(cacheFile); return c ? sessionsOf(c) : null; }
 /** sessionUsage on fs.promises, for a dashboard request (no sync fs call in a GET, META-DASH-ASYNC): the same memo per cache read */
 export async function sessionUsageA(cacheFile) {
-  let st; try { st = await fs.promises.stat(cacheFile); } catch { return null; }
+  let st; try { st = await fs.promises.stat(cacheFile); } catch { return null; }   // no cache yet (no refresh has run): ended Claude runs unpriced, as sessionUsage
   let h = readMemo.get(cacheFile);
   if (!h || h.mtimeMs !== st.mtimeMs || h.size !== st.size) {
-    let c; try { c = validCache(JSON.parse(await fs.promises.readFile(cacheFile, 'utf8'))); } catch { return null; }
+    let c; try { c = validCache(JSON.parse(await fs.promises.readFile(cacheFile, 'utf8'))); } catch { return null; }   // torn or old-version cache: unpriced until the refresher rewrites it
     if (!c) return null;
     readMemo.set(cacheFile, h = { mtimeMs: st.mtimeMs, size: st.size, c });
   }
