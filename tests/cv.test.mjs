@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { costRollup, refreshAccountUsage, homeSessions, fromUsage } from '../engine/lib/cost.mjs';
-import { cv, cvWindow, renderCv, renderWindow, cvPack, dlvFacts, CV_HEADER } from '../engine/lib/cv.mjs';
+import { cv, cvWindow, renderCv, renderWindow, cvPack, CV_HEADER } from '../engine/lib/cv.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
 const NOW = Date.parse('2026-11-08T12:00:00Z'), H = 3600000;
