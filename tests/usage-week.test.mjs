@@ -269,9 +269,9 @@ test('a run whose transcript effort differs from data.effort is keyed by data.ef
 // Claude Code names the folder) whose id is on no run or check-in record; the account headline split into runs, this project's hand
 // sessions and elsewhere. Read from the account cache (o.accountFile: cost.mjs accountSessions), never a second sum.
 const claudeDir = p => path.resolve(p).split(path.sep).join('/').replace(/[^A-Za-z0-9]/g, '-');
-function handFixture() {
+function handFixture({ chat = false } = {}) {
   const st = mkTmp('meta-uw-hand-'), root = path.dirname(path.dirname(st)), pd = path.join(mkTmp('meta-uw-cl-'), 'projects'), at = t => ({ now: () => new Date(t), run: null });
-  const L = (id, cr, ts, model = 'claude-opus-5-5', cc = 0, inp = 0) => JSON.stringify({ type: 'assistant', timestamp: ts, requestId: 'q' + id,
+  const L = (id, cr, ts, model = 'claude-opus-5-5', cc = 0, inp = 0) => JSON.stringify({ type: 'assistant', timestamp: ts, requestId: 'q' + id, effort: 'medium',
     message: { id, model, role: 'assistant', content: [], usage: { cache_read_input_tokens: cr, cache_creation_input_tokens: cc, input_tokens: inp, output_tokens: 0 } } }) + '\n';
   const w = (rel, s) => { const f = path.join(pd, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, s); return f; };
   const R = claudeDir(root), W = claudeDir(path.join(st, 'wt', 'water'));
@@ -281,6 +281,11 @@ function handFixture() {
   w(`${W}/runw/subagents/agent-a.jsonl`, L('r2', 1e6, '2026-11-12T08:20:00Z'));
   w(`${W}/runw/subagents/agent-b.jsonl`, L('r3', 2e6, '2026-11-12T08:25:00Z', 'claude-sonnet-5-5'));
   w('C--elsewhere/away.jsonl', L('e1', 4e6, '2026-11-12T12:00:00Z'));
+  // S1c: Norn's own chat - its thread's segment line names the session; it ran in the project root folder, where a hand session would be
+  if (chat) { w(`${R}/chat1.jsonl`, L('c1', 6e6, '2026-11-12T13:00:00Z', 'claude-sonnet-5-5'));
+    fs.mkdirSync(path.join(st, 'chat'), { recursive: true });
+    fs.writeFileSync(path.join(st, 'chat', 'thread.jsonl'), JSON.stringify({ ts: '2026-11-12T12:59:00Z', seg: 1, kind: 'segment', n: 1, session_id: 'chat1', executor: 'claude', model: 'claude-sonnet-5-5', effort: 'low', why: 'first' }) + '
+'); }
   const run = (data, end, t) => { const id = record(st, { kind: 'run', ev: 'start', by: 'launcher', data: { executor: 'claude', model: 'claude-opus-5-5', ...data } }, at(t)).id;
     record(st, { kind: 'run', ev: 'end', id, by: 'launcher', data: { outcome: 'done', exit: 0, ...end } }, at(t.replace('T08', 'T09'))); return id; };
   const u = cr => ({ cache_read_input_tokens: cr, cache_creation_input_tokens: 0, input_tokens: 0, output_tokens: 0 });
@@ -363,4 +368,31 @@ test('the unfinished $ of the counts line reads the same source as the runs tabl
   assert.ok(Math.abs(u.counts.unfinished.usd - 0.6) < 1e-9, `3M Opus 5.5 cache reads = $0.60, not end.cost_usd: ${u.counts.unfinished.usd}`);
   assert.match(u.counts.text, /unfinished 1 \(\$0\.60: 1 stopped\)/);
   assert.ok(Math.abs(u.counts.usd - u.outside.runs.usd) < 1e-9, 'the counts\' $ is the runs table\'s');
+});
+
+// usage-context S1c (DEC-b-510): Norn's own chat (<state>/chat/thread.jsonl, its sessions named by its segment lines) is its own row, and
+// each hand / chat session is keyed like a run (the model of its requests, the effort its transcript records) into the same key rows
+test('a session named by the chat thread\'s segment line is the row Norn chat, not a hand session', () => {
+  const { part, accountFile } = handFixture({ chat: true });
+  const u = usageWeek([part], { now: NOW, usdPerPct: 0.2, accountFile }), o = u.outside;
+  assert.deepEqual(o.sessions.map(s => s.id), ['hand1'], 'the chat session is no hand session');
+  assert.deepEqual([o.chat.sessions, o.chat.cache_read], [1, 6e6]);
+  assert.deepEqual(o.chat_sessions.map(s => [s.id, s.project]), [['chat1', 'x']]);
+  assert.ok(Math.abs(o.runs.usd + o.hand.usd + o.chat.usd + o.elsewhere.usd - o.headline.usd) < 1e-9, 'the split still sums to the headline');
+  assert.match(formatUsageWeek(u), /\+ Norn chat \$[\d.]+ \(1 session\)/);
+});
+
+test('a hand session on Fable at medium effort is a --by model row beside the runs\' rows, marked hand', () => {
+  const { part, accountFile } = handFixture({ chat: true });
+  const u = usageWeek([part], { now: NOW, usdPerPct: 0.2, accountFile }), row = (k, l) => u.models.find(m => m.kind === k && m.key.label === l);
+  const h = row('hand', 'Fable 5.2'), c = row('chat', 'Sonnet 5.5');
+  assert.ok(h, JSON.stringify(u.models.map(m => [m.kind, m.key.label, m.key.effort])));
+  assert.deepEqual([h.key.effort, h.runs, h.tokens.cache_read, h.turns], ['medium', 1, 4e6, 2], 'keyed by its first request\'s model and its transcript\'s effort; its calls are its turns');
+  assert.deepEqual([c.key.effort, c.runs, c.tokens.cache_read], ['low', 1, 6e6], 'the chat session: the effort its segment line records');
+  assert.ok(u.models.some(m => m.kind === 'run'), 'the runs\' rows stay, marked run');
+  const sum = k => u.models.filter(m => m.kind === k).reduce((a, m) => a + m.usd, 0);
+  assert.ok(Math.abs(sum('run') - u.rows.reduce((a, r) => a + r.usd, 0)) < 1e-9, 'the run key rows = the lane totals');
+  assert.ok(Math.abs(sum('hand') - u.outside.hand.usd) < 1e-9 && Math.abs(sum('chat') - u.outside.chat.usd) < 1e-9, 'the hand / chat key rows = the outside rows (one sum)');
+  const txt = formatUsageWeek(u, { by: 'model' });
+  assert.match(txt, /^Fable 5\.2 \[hand\]\s+medium\s+1 /m); assert.match(txt, /^Sonnet 5\.5 \[chat\]\s+low\s+1 /m);
 });

@@ -178,3 +178,24 @@ test('Spend: the guard row shows stale beside a model calibrated in an older wee
   const ok = await shows([m('ok', 83)]);
   assert.doesNotMatch(ok.guard + ok.fc, /stale/);
 });
+
+// usage-context S1c (DEC-b-510): the outside figure split as norn usage splits it - hand sessions (a project's folders, on no run), Norn chat
+// (the thread's segment sessions) and elsewhere (no project's folder) - from the same account cache and window
+test('Spend: the outside line shows hand sessions, Norn chat and elsewhere, summing to the outside figure', async () => {
+  const f = await fixture();
+  try {
+    const pd = path.join(f.root, 'claude-projects'), folder = p => path.resolve(p).split(path.sep).join('/').replace(/[^A-Za-z0-9]/g, '-'), at = new Date(Date.now() - 3600e3).toISOString();
+    const put = (dir, sid, cr) => { fs.mkdirSync(path.join(pd, dir), { recursive: true }); fs.writeFileSync(path.join(pd, dir, sid + '.jsonl'), JSON.stringify({ type: 'assistant', timestamp: at,
+      requestId: 'rq-' + sid, effort: 'high', message: { id: 'm-' + sid, model: 'claude-opus-5-5', usage: crOnly(cr) } }) + '\n'); };
+    put(folder(f.pa.root), 'hand-s', 10e6); put(folder(path.join(f.pa.state, 'chat')), 'chat-s', 20e6); put('C--elsewhere', 'away-s', 30e6);
+    fs.mkdirSync(path.join(f.pa.state, 'chat'), { recursive: true });
+    fs.writeFileSync(path.join(f.pa.state, 'chat', 'thread.jsonl'), JSON.stringify({ ts: at, seg: 1, kind: 'segment', n: 1, session_id: 'chat-s', executor: 'claude', model: 'claude-opus-5-5', effort: 'high', why: 'first' }) + '\n');
+    onSession(f, 'RUN-1', SID, crOnly(1e6));
+    assert.ok((await f.app.accountRefresh()).ok);
+    const d = await loadTab('spend', 'kestrel', getter(f)), out = d.parts[0].account.outside, s = out.split;
+    assert.deepEqual([s.hand, s.chat, s.elsewhere].map(x => Math.round(x * 1e6) / 1e6), [2, 4, 6], 'Opus 5.5 cache reads at $0.2 / M');
+    assert.ok(Math.abs(s.hand + s.chat + s.elsewhere - out.usd) < 1e-9, `hand + chat + elsewhere = the outside figure ${out.usd}`);
+    const html = renderTab('spend', { ...d, sub: 'tokens' }, { project: 'kestrel' }).replace(/<[^>]+>/g, '');
+    assert.match(html, /outside runs \(interactive\).*hand sessions \$2\.00 · Norn chat \$4\.00 · elsewhere \$6\.00/s);
+  } finally { await f.done(); }
+});

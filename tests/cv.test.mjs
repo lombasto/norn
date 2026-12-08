@@ -179,7 +179,7 @@ test('norn cv [--by] [--since Nd] [--json]: both windows by default; one with --
     const j = JSON.parse(cli(['cv', '--state', st, '--since', '60d', '--json'], env).out);
     assert.deepEqual(j.windows.map(w => w.days), [60]);
     assert.equal(j.windows[0].rows[0].runs, 2);
-    assert.deepEqual([j.windows[0].rows[0].usd_runs, j.windows[0].rows[0].usd_per_run], [1, fromUsage(usage(100), 'claude-opus-5-5').usd], "RUN-2 (40 d) is past the account cache's 10 days: unpriced");
+    assert.deepEqual([j.windows[0].rows[0].usd_runs, j.windows[0].rows[0].usd_per_run], [2, fromUsage(usage(100), 'claude-opus-5-5').usd], 'a Claude run 40 days old is priced in cv --since 60d: the account cache keeps the longest reader window');
     assert.deepEqual(JSON.parse(cli(['cv', '--state', st, '--by', 'lane', '--json'], env).out).windows[0].rows.map(r => r.key), [{ lane: 'x' }]);
     assert.equal(cli(['cv', '--state', st, '--by', 'persona'], env).code, 2);
     assert.equal(cli(['cv', '--state', st, '--since', 'week'], env).code, 2);
