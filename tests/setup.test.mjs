@@ -281,13 +281,13 @@ test('doctor without machine.json says to run setup', () => {
 });
 
 // S8: project sources carry ${...} forms only (lint); install renders the project's builtin vars so the installed agent works
-test('install renders ${norn} / ${home} / ${root} / ${name} in agent and skill text; other ${...} kept; doctor ok, stale after a source edit', () => {
+test('install renders ${norn} / ${home} / ${root} / ${name} in agent and skill text; other ${...} kept (the retired ${meta} too: RM-38); doctor ok, stale after a source edit', () => {
   const sb = sandbox(); const f = project(sb);
   const src = path.join(sb.root, 'projects', 'demo', 'agents', 'demo-impl.md');
-  fs.writeFileSync(src, '# impl\nrules ${norn}/house-rules.txt, repo ${root}, home ${home}, project ${name}, shell ${HOME} ${lane}\n');
+  fs.writeFileSync(src, '# impl\nrules ${norn}/house-rules.txt, repo ${root}, home ${home}, project ${name}, shell ${HOME} ${lane}, old ${meta}\n');
   assert.equal(sb.run('setup', '--non-interactive', '--no-scheduler', '--project', f).code, 0);
   assert.equal(fs.readFileSync(path.join(sb.cfg, 'agents', 'demo-impl.md'), 'utf8'),
-    `# impl\nrules ${fwd(sb.root)}/house-rules.txt, repo ${fwd(sb.home)}/dev/demo, home ${fwd(sb.home)}, project demo, shell \${HOME} \${lane}\n`);
+    `# impl\nrules ${fwd(sb.root)}/house-rules.txt, repo ${fwd(sb.home)}/dev/demo, home ${fwd(sb.home)}, project demo, shell \${HOME} \${lane}, old \${meta}\n`);
   const d = sb.run('doctor'); assert.equal(d.code, 0, d.out); assert.match(d.out, /doctor: ok/);
   fs.appendFileSync(src, 'more\n');
   const d2 = sb.run('doctor'); assert.equal(d2.code, 1); assert.match(d2.out, /demo-impl\.md: stale/);
