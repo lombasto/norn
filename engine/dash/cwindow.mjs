@@ -12,7 +12,16 @@
 // while it is up: its box, the last row, stays above the keys. The window runs inside every page paint (the index's paintMain), so it
 // never reads layout there (the visual viewport only in its own events) and writes the root only on a change: a held paint (dash-speed
 // S11e) stays at once.
-export const DOCK_W = 460, DOCK_MIN = 1100, FLOAT_W = 452, FLOAT_H = 640, PHONE = 700, KEY = 'meta-cw';
+// I1 (PLAN 3.6): the inbox panel, beside the conversation - on a desktop the head's Inbox button widens a floating window to 960 px (the
+// panel left, the conversation right, grown to the left so the conversation stays put); docked, the panel opens over the page beside the
+// dock; on a phone it is the sheet's Inbox tab. Four views (Needs you, Now, Orders, Resolved: the house limit), each drawn by the page's
+// own code (o.inbox(view) -> HTML: pages/inbox.mjs inboxPanel, the Inbox page's question card), read when the panel shows, on a view
+// change and on inboxPoke() (index.html: a records line on the state stream). On the Inbox page the page shows the same cards, so the
+// panel draws no second copy of them (one id per card). question(id) opens the window on a question (a #q=Q-n link: questionOf).
+export const DOCK_W = 460, DOCK_MIN = 1100, FLOAT_W = 452, FLOAT_H = 640, PHONE = 700, KEY = 'meta-cw', PANEL_W = 508;
+const VIEWS = [['needs', 'Needs you'], ['now', 'Now'], ['orders', 'Orders'], ['resolved', 'Resolved']], PAGE_HAS = new Set(['needs', 'resolved']);
+/** a link's hash -> the question id it opens the window on (#q=Q-n, a home's Q-b-n too), else null */
+export const questionOf = h => /^#q=(Q-(?:[a-z][a-z0-9]{0,15}-)?\d+)$/.exec(h ?? '')?.[1] ?? null;
 const MODES = ['minimized', 'floating', 'docked', 'maximized'], MARGIN = 8, MIN_W = 320, MIN_H = 240;
 const LABEL = { minimized: ['Min', 'Minimize to the bar'], floating: ['Float', 'Float over the page'], docked: ['Dock', 'Dock on the right (the page gets narrower)'], maximized: ['Max', 'Take the page area'] };
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
@@ -39,15 +48,17 @@ export function keyboard(vv, vh) {
 }
 function load(store) {
   try { const v = JSON.parse(store.getItem(KEY) ?? 'null'); if (!v || typeof v !== 'object') return {};
-    return { mode: MODES.includes(v.mode) ? v.mode : 'minimized', open: MODES.includes(v.open) && v.open !== 'minimized' ? v.open : 'floating', x: num(v.x), y: num(v.y), w: num(v.w) ?? FLOAT_W, h: num(v.h) ?? FLOAT_H }; }
+    return { mode: MODES.includes(v.mode) ? v.mode : 'minimized', open: MODES.includes(v.open) && v.open !== 'minimized' ? v.open : 'floating', x: num(v.x), y: num(v.y), w: num(v.w) ?? FLOAT_W, h: num(v.h) ?? FLOAT_H, panel: v.panel === true }; }
   catch { return {}; }   // no storage (private mode, a blocked site) or a value that is not JSON: the window starts minimized with its default place
 }
 
 /** o: { doc, win, store (localStorage), chat (the conversation's root node), last () -> its newest words, stop () the running turn,
- *  now, every / clear (setInterval / clearInterval: the bar's clock), top () -> px above the page area (the header and the page bar) }
- *  -> { el, bar, box, mode, set, page, project, status, count, paint, move, size, place, interrupt } */
-export function createWindow({ doc = globalThis.document, win = globalThis.window, store = globalThis.localStorage, chat, last = () => '', stop = () => {}, now = () => Date.now(), every = (fn, ms) => globalThis.setInterval(fn, ms), clear = h => globalThis.clearInterval(h), top = () => 0 } = {}) {
-  const s = { mode: 'minimized', open: 'floating', x: null, y: null, w: FLOAT_W, h: FLOAT_H, ...load(store) };
+ *  now, every / clear (setInterval / clearInterval: the bar's clock), top () -> px above the page area (the header and the page bar),
+ *  inbox (view) -> Promise<HTML> the panel's view, drawn (el) after each panel paint (index.html: the answer marks, the prose chips) }
+ *  -> { el, bar, box, mode, set, page, project, status, count, paint, move, size, place, interrupt, question, inboxPoke } */
+export function createWindow({ doc = globalThis.document, win = globalThis.window, store = globalThis.localStorage, chat, last = () => '', stop = () => {}, now = () => Date.now(), every = (fn, ms) => globalThis.setInterval(fn, ms), clear = h => globalThis.clearInterval(h), top = () => 0, inbox: read = null, drawn = () => {} } = {}) {
+  const s = { mode: 'minimized', open: 'floating', x: null, y: null, w: FLOAT_W, h: FLOAT_H, panel: false, ...load(store) };
+  let tab = '', view = 'needs', qOn = null, qGo = false, pOn = false, seq = 0, html = null;   // the page shown, the panel's view, the question a link opened it on (qGo: not yet brought into view), the panel shown, its read's number, its last HTML
   let aside = true, proj = '', st = {}, n = 0, ticker = null, keep = { top: 0, end: true }, drag = null, resizing = false, rootDock = null, rootTop = null, rootBar = null, pane = 'chat', kb = { top: 0, bottom: 0 }, stopped = false;   // aside: the Controller page shows the conversation (or no page painted yet); pane: the sheet's tab; kb: keyboard()
   const mk = (tag, cls, text) => { const x = doc.createElement(tag); if (cls) x.className = cls; if (text) x.textContent = text; return x; };
   const el = mk('div', 'cw'); el.id = 'cwin'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', 'Controller'); el.hidden = true;
@@ -55,11 +66,14 @@ export function createWindow({ doc = globalThis.document, win = globalThis.windo
   const bProj = mk('b', 'cw-proj'), bState = mk('span', 'cw-state'), bLast = mk('span', 'cw-last'), bCount = mk('span', 'cw-count');
   for (const x of [bProj, bState, bLast, bCount]) bar.appendChild(x);
   const head = mk('div', 'cw-head'), hName = mk('b', 'cw-name', 'Controller'), hProj = mk('span', 'cw-proj'), hState = mk('span', 'cw-state'), tools = mk('span', 'cw-tools');
-  for (const x of [hName, hProj, hState, mk('span', 'spacer'), tools]) head.appendChild(x);
+  const ibtn = mk('button', 'ghost cw-ibtn', 'Inbox'); ibtn.type = 'button'; ibtn.dataset.cwp = 'inbox'; ibtn.title = 'The inbox beside the conversation'; ibtn.addEventListener('click', () => { s.panel = !s.panel; save(); place(); });
+  for (const x of [hName, hProj, hState, mk('span', 'spacer'), ibtn, tools]) head.appendChild(x);
   const btns = new Map(MODES.map(m => { const b = mk('button', 'ghost', LABEL[m][0]); b.type = 'button'; b.dataset.cw = m; b.title = LABEL[m][1]; b.setAttribute('aria-label', LABEL[m][1]); b.addEventListener('click', () => set(m)); tools.appendChild(b); return [m, b]; }));
-  // the phone sheet's two tabs: Chat (the conversation and its box) and Inbox (the inbox panel is stage I1's of RM-a-104: the tab says so)
-  const tabs = mk('div', 'cw-tabs'), inbox = mk('div', 'cw-inbox', 'The inbox panel comes in I1. Until then, what needs you is on the Inbox page.');   // RM-a-104 I1 builds the panel
-  tabs.setAttribute('role', 'tablist'); inbox.setAttribute('role', 'tabpanel');
+  // the phone sheet's two tabs: Chat (the conversation and its box) and Inbox (the inbox panel: its four views and the list of the one shown)
+  const tabs = mk('div', 'cw-tabs'), inbox = mk('div', 'cw-inbox'), views = mk('div', 'cw-views'), list = mk('div', 'cw-inlist');
+  tabs.setAttribute('role', 'tablist'); inbox.setAttribute('role', 'tabpanel'); inbox.setAttribute('aria-label', 'Inbox'); views.setAttribute('role', 'group'); views.setAttribute('aria-label', 'Inbox views');
+  const viewBtns = new Map(VIEWS.map(([v, name]) => { const b = mk('button', 'ghost', name); b.type = 'button'; b.dataset.cwv = v; b.addEventListener('click', () => { view = v; qOn = null; qGo = false; delete inbox.dataset.q; place(); fill(); }); views.appendChild(b); return [v, b]; }));
+  inbox.appendChild(views); inbox.appendChild(list);
   const tabBtns = new Map(['Chat', 'Inbox'].map(name => { const b = mk('button', 'ghost', name), p = name.toLowerCase(); b.type = 'button'; b.setAttribute('role', 'tab'); b.addEventListener('click', () => show(p)); tabs.appendChild(b); return [p, b]; }));
   const body = mk('div', 'cw-body'), form = mk('form', 'composer cw-box'), box = mk('textarea'), send = mk('button', 'primary send', 'Send');
   box.id = 'cw-text'; box.rows = 1; box.maxLength = 8000; box.placeholder = 'Message the controller'; box.setAttribute('aria-label', 'Message to the controller');
@@ -68,7 +82,7 @@ export function createWindow({ doc = globalThis.document, win = globalThis.windo
   for (const x of [bar, head, tabs, body, inbox, form]) el.appendChild(x);   // the box last: on a phone the sheet's foot, above the keyboard
   doc.body.appendChild(el);
 
-  const save = () => { try { store.setItem(KEY, JSON.stringify({ mode: s.mode, open: s.open, x: s.x, y: s.y, w: s.w, h: s.h })); } catch { /* private mode, a full quota: kept for this page only */ } };
+  const save = () => { try { store.setItem(KEY, JSON.stringify({ mode: s.mode, open: s.open, x: s.x, y: s.y, w: s.w, h: s.h, panel: s.panel })); } catch { /* private mode, a full quota: kept for this page only */ } };
   const shown = () => layout(s, win.innerWidth, win.innerHeight);
   const atEnd = () => chat.scrollHeight - chat.scrollTop - chat.clientHeight < 60;
   const back = () => { chat.scrollTop = keep.end ? chat.scrollHeight : keep.top; };   // a moved or re-shown node lost its scroll offset: put it back (pinned to the newest if it was)
@@ -76,14 +90,25 @@ export function createWindow({ doc = globalThis.document, win = globalThis.windo
   function paint() {
     const P = barParts({ st, last: last(), count: n, now: now() });
     bProj.textContent = proj; hProj.textContent = proj; bState.textContent = P.state; hState.textContent = P.state; bLast.textContent = P.last; bLast.title = P.last;
-    bCount.textContent = P.count; bCount.hidden = !P.count; bCount.title = P.count ? `${P.count} need you` : '';
+    bCount.textContent = P.count; bCount.hidden = !P.count; bCount.title = P.count ? `${P.count} need you` : ''; ibtn.textContent = P.count ? `Inbox ${P.count}` : 'Inbox';
     bState.classList.toggle('busy', !!st.busy); hState.classList.toggle('busy', !!st.busy);
+  }
+  // the panel's part of place(): shown (the sheet's Inbox tab, or the desktop's Inbox button), panel left and conversation right (docked:
+  // the panel is beside the dock, CSS), the buttons' pressed state -> the floating box's left and width, widened to the left by the panel
+  // so the conversation stays where it was. Just shown, it reads its view (a hidden panel reads nothing)
+  function panelPlace(L, off, b) {
+    const f = L.mode === 'floating', sh = L.mode === 'sheet', was = pOn; pOn = !off && L.mode !== 'minimized' && (sh ? pane === 'inbox' : s.panel);
+    if (pOn && !was) fill();
+    el.classList.toggle('cw-paneled', pOn && (f || L.mode === 'maximized')); inbox.hidden = !pOn; ibtn.hidden = sh; ibtn.setAttribute('aria-pressed', String(!sh && s.panel));
+    for (const [v, x] of viewBtns) x.setAttribute('aria-pressed', String(v === view));
+    const w = f && pOn ? Math.min(b.w + PANEL_W, win.innerWidth) : b.w; return { w, x: f && pOn ? clamp(b.x + b.w - w, 0, win.innerWidth - w) : b.x };
   }
   function place() {
     const L = shown(), f = L.mode === 'floating', min = L.mode === 'minimized', sh = L.mode === 'sheet', k = sh && kb.bottom > 0, b = L.box, root = doc.documentElement, off = aside || !proj;   // no project (none yet, or all projects): no chat to show
+    const P = panelPlace(L, off, b);
     el.hidden = off; el.dataset.mode = L.mode;
-    bar.hidden = !min; head.hidden = min; tabs.hidden = !sh; body.hidden = form.hidden = min || (sh && pane === 'inbox'); inbox.hidden = !sh || pane !== 'inbox';
-    Object.assign(el.style, { left: f ? b.x + 'px' : '', top: f ? b.y + 'px' : k ? kb.top + 'px' : '', width: f ? b.w + 'px' : '', height: f ? b.h + 'px' : '', bottom: k ? kb.bottom + 'px' : '' });
+    bar.hidden = !min; head.hidden = min; tabs.hidden = !sh; body.hidden = form.hidden = min || (sh && pane === 'inbox');
+    Object.assign(el.style, { left: f ? P.x + 'px' : '', top: f ? b.y + 'px' : k ? kb.top + 'px' : '', width: f ? P.w + 'px' : '', height: f ? b.h + 'px' : '', bottom: k ? kb.bottom + 'px' : '' });
     // a root custom property restyles the whole page, and top() reads layout: each only when it changes / when it is used (maximized)
     const dock = off ? 0 : L.dock, t = !off && L.mode === 'maximized' ? top() : rootTop ?? 0;
     if (dock !== rootDock) { rootDock = dock; root.style.setProperty('--cw-dock', dock + 'px'); root.classList.toggle('cw-docked', !!dock); }
@@ -94,10 +119,30 @@ export function createWindow({ doc = globalThis.document, win = globalThis.windo
     if (st.busy && !off && ticker === null) ticker = every(paint, 1000); else if ((!st.busy || off) && ticker !== null) { clear(ticker); ticker = null; }
     paint();
   }
-  function set(m) {
+  // the panel's view, read and drawn. A view the Inbox page shows is not drawn twice; a later read wins over an earlier one still on its way
+  async function fill() {
+    if (!pOn || !read) return; const n0 = ++seq, v = view;
+    if (tab === 'inbox' && PAGE_HAS.has(v)) { put('<p class="cw-none small mute">The Inbox page shows these cards: answer them there.</p>'); return; }
+    let h; try { h = await read(v); } catch (e) { if (n0 === seq) { html = null; list.textContent = `Could not read the inbox: ${e?.message ?? e}`; } return; }
+    if (n0 !== seq || !pOn) return;
+    put(h);
+    // the question a link opened it on: marked, and brought into view once (a later read does not scroll him back); answered since, it is under Resolved
+    const q = qOn && (list.querySelector?.(`#q-${qOn}`) ?? list.querySelector?.(`#qr-${qOn}`));
+    if (q) { q.classList.add('hit'); q.setAttribute('aria-current', 'true'); if (qGo) { qGo = false; q.scrollIntoView?.({ block: 'start' }); } }
+    else if (qGo && v === 'needs' && list.querySelector) { view = 'resolved'; place(); fill(); }
+  }
+  // the same HTML is not drawn again (a selected card, a caret stay); a new one keeps the words in its answer boxes and its scroll place
+  function put(h) {
+    if (h === html) return; html = h;
+    const boxes = [...(list.querySelectorAll?.('textarea[id]') ?? [])].map(t => [t.id, t.value, doc.activeElement === t ? [t.selectionStart, t.selectionEnd] : null]), y = list.scrollTop;
+    list.innerHTML = h;
+    for (const [id, v, sel] of boxes) { const t = list.querySelector?.('#' + id); if (!t) continue; t.value = v; if (sel) { t.focus(); t.setSelectionRange(...sel); } }
+    list.scrollTop = y; drawn(list);
+  }
+  function set(m, focus = true) {
     if (!MODES.includes(m)) return;
     const was = shown().mode; s.mode = m; if (m !== 'minimized') s.open = m; save(); place();
-    if (was === 'minimized' && m !== 'minimized' && !aside) { back(); if (shown().mode !== 'sheet') box.focus?.(); }   // a phone's keyboard would cover half the sheet just opened to read
+    if (was === 'minimized' && m !== 'minimized' && !aside) { back(); if (focus && shown().mode !== 'sheet') box.focus?.(); }   // a phone's keyboard would cover half the sheet just opened to read; a question link opens it to read the question
   }
   function show(p) { pane = p; place(); if (p === 'chat' && !aside && !body.hidden) back(); }   // the chat came back from display:none without its scroll offset
   // the keyboard, read in the visual viewport's own events (never in a page paint): a change moves an open sheet
@@ -122,15 +167,22 @@ export function createWindow({ doc = globalThis.document, win = globalThis.windo
   return {
     el, bar, box, get mode() { return s.mode; }, set, move, size, place, paint,
     /** the page painted: tab 'controller' = the page shows the conversation (its chatMount takes the root), any other = the window hosts it */
-    page(tab) {
-      if (tab === 'controller') { if (!aside && body.contains(chat) && shown().mode !== 'minimized') keep = { top: chat.scrollTop, end: atEnd() }; aside = true; place(); return; }
+    page(tabp) {
+      if (tabp === 'controller') { tab = tabp; if (!aside && body.contains(chat) && shown().mode !== 'minimized') keep = { top: chat.scrollTop, end: atEnd() }; aside = true; place(); return; }
       const moved = !body.contains(chat); if (moved) body.appendChild(chat);
-      aside = false; place(); if (moved && !el.hidden && !body.hidden) back();   // hidden or minimized it has no scroll to put back (set() does it on open), and a read here is a forced layout
+      const swap = (tab === 'inbox') !== (tabp === 'inbox'); tab = tabp;   // to or from the Inbox page: the panel draws the cards the page does not
+      aside = false; place(); if (swap && pOn) fill(); if (moved && !el.hidden && !body.hidden) back();   // hidden or minimized it has no scroll to put back (set() does it on open), and a read here is a forced layout
     },
-    project(p) { proj = p ?? ''; place(); },
+    // another project's inbox: read again if it was shown (newly shown, place() reads it); a link's question is kept through the first project the page sets
+    project(p) { const was = proj, on = pOn; proj = p ?? ''; if (proj !== was) { html = null; if (was) { qOn = null; qGo = false; delete inbox.dataset.q; } } place(); if (proj !== was && proj && on) fill(); },
     /** the chat's state (chatview's state callback): { busy, doing, since } */
     status(x) { const y = { ...(x ?? {}) }; if (!y.busy || y.since !== st.since) stopped = false; st = y; place(); },
     interrupt,
     count(c) { n = Number(c) || 0; paint(); },
+    /** a link with a question id (#q=Q-n): the window opens with its panel on Needs you, the question marked (Resolved if answered since) */
+    question(id) { const was = pOn; qOn = id; qGo = true; inbox.dataset.q = id; view = 'needs'; s.panel = true; pane = 'inbox'; save();
+      if (shown().mode === 'minimized') set(s.open, false); else place(); if (was) fill(); },
+    /** what the panel shows may have changed (a records line on the state stream, an answer sent): read it again if it is shown */
+    inboxPoke() { if (pOn) fill(); },
   };
 }
