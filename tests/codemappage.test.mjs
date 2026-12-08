@@ -70,7 +70,7 @@ test('no store: the legend says "no counts yet" in place of the counted line and
 });
 
 // ---- with a browser: the page as Code > Map serves it ----
-const draw = (state, d) => drawGraphMap({ state, graph: graph(), data: d });
+const draw = (state, d) => drawGraphMap({ state, graph: graph(), table: [], data: d });
 const look = `[...document.querySelectorAll('#map rect.sq')].map(r => ({ i: +r.dataset.i, cls: r.getAttribute('class'), fill: getComputedStyle(r).fill }))`;
 const rgb = h => `rgb(${[1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)).join(', ')})`;
 
@@ -209,7 +209,7 @@ test('renderMap: the panel beside the map and the legend\'s kinds of link, both 
 test('the browser: a pick outlines the four kinds and fades the rest to 0.2, its band says its own share, the panel its use, Imported by picks and opens, the buttons ask for the viewer, a second click and Esc unpick', { skip: skipWhy, timeout: 300000 }, async () => {
   const f = await fixture(), pg = await openPage([1440, 900]), d = data6(), ix = p => d.files.indexOf(p);
   try {
-    drawGraphMap({ state: f.pa.state, graph: graph6(), data: d });
+    drawGraphMap({ state: f.pa.state, graph: graph6(), table: [], data: d });
     await pg.go(`${f.url}/code-map/?project=kestrel&theme=light#file=app%2Flib%2Fcore.mjs`);
     const m = await pg.ev(marks), of = i => m.find(x => x.i === i);
     assert.ok(of(ix('app/lib/core.mjs')).cls.includes('m0') && of(ix('app/cli/main.mjs')).cls.includes('m1') && of(ix('README.js')).cls.includes('m2') && of(ix('app/lib/util.mjs')).cls.includes('mi'), JSON.stringify(m));
@@ -252,7 +252,7 @@ test('the browser: at 390 px the panel is under the map and nothing scrolls side
   const f = await fixture(), pg = await openPage([390, 844]), d = data6();
   try {
     await pg.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
-    drawGraphMap({ state: f.pa.state, graph: graph6(), data: d });
+    drawGraphMap({ state: f.pa.state, graph: graph6(), table: [], data: d });
     for (const theme of ['light', 'dark']) {   // another query each: a change of the hash alone loads nothing
       await pg.go(`${f.url}/code-map/?project=kestrel&theme=${theme}#area=app%2Flib&file=app%2Flib%2Fcore.mjs`);
       const [mapB, panT, panR] = await pg.ev(`[document.getElementById('mapwrap').getBoundingClientRect().bottom, document.getElementById('panel').getBoundingClientRect().top, document.getElementById('panel').getBoundingClientRect().right]`);
