@@ -17,6 +17,8 @@ import { lanesState, stateLine, roadmapLeft, laneRulesFile, lanePathsFile, stopO
 import { laneDriver, laneBriefFiles, laneType, laneOutput } from '../../lib/purpose.mjs';
 import { lanePolicy } from '../../lib/lifecycle.mjs';
 import { overlapFile, overlapOn } from '../../lib/overlap.mjs';
+import { collideFile } from '../../lib/intents.mjs';
+import { collidePolicy } from '../../lib/collide.mjs';
 import { tailA } from '../../lib/agents.mjs';
 import { runProgress, workInit, onWork, mergeWork, sessionsOf } from '../../lib/progress.mjs';
 import { loadMail } from '../../lib/mail.mjs';
@@ -140,10 +142,20 @@ export default cx => {
   }
   // the Lanes rows of one project: lanes.mjs laneRows over the world, + what only the dashboard knows - the project, another home's
   // chip and pending events, the overlap cache's chips (the tick / a lane start refresh it; never a fetch here) and the predicted
-  // cross-home conflicts, the subject run's Pause / pausing / Resume (RM-37). o: laneRows' { all, pick }
+  // cross-home conflicts, the open collision cases of collide.json (RM-a-50 S3), the subject run's Pause / pausing / Resume (RM-37).
+  // o: laneRows' { all, pick }
   function rowsOf(p, o = {}) {
-    const ov = overlapOn(policyOf(p).policy) ? readJsonS(overlapFile(p.state))?.lanes || {} : {}, s = st(p), pz = l => pauseState(s.items[l.run]);
-    return laneRows(worldOf(p), { ...o, fixes: fixFacts(p.state) }).map(l => ({ ...l, project: p.name, ...foreign(p, s, l.id), ...(l.run_state === 'running' && ov[l.name]?.overlaps?.length ? { overlap: ov[l.name].overlaps } : {}), ...(ov[l.name]?.conflicts?.length ? { conflicts: ov[l.name].conflicts } : {}), ...(pz(l) ? { pause: pz(l) } : {}) }));
+    const pol = policyOf(p).policy, ov = overlapOn(pol) ? readJsonS(overlapFile(p.state))?.lanes || {} : {}, s = st(p), pz = l => pauseState(s.items[l.run]), co = collideOf(p, pol);
+    return laneRows(worldOf(p), { ...o, fixes: fixFacts(p.state) }).map(l => ({ ...l, project: p.name, ...foreign(p, s, l.id), ...(l.run_state === 'running' && ov[l.name]?.overlaps?.length ? { overlap: ov[l.name].overlaps } : {}), ...(ov[l.name]?.conflicts?.length ? { conflicts: ov[l.name].conflicts } : {}), ...(co.has(l.name) && l.state !== 'archived' ? { collide: co.get(l.name) } : {}), ...(pz(l) ? { pause: pz(l) } : {}) }));
+  }
+  // RM-a-50 S3: lane -> its open collision cases, one per row of the tick's collide.json on each of its two lanes (side: 'lane' the later
+  // side the tick judged, 'other' the lane it collides with). Read as the overlap cache is (primed with the request's files), never judged
+  // here; handled, wide and demoted are the digest's lines, not cases
+  function collideOf(p, pol) {
+    const by = new Map(), rows = collidePolicy(pol).enabled === false ? [] : readJsonS(collideFile(p.state))?.rows || [];
+    const put = (name, side, other, r) => { if (name) (by.get(name) ?? by.set(name, []).get(name)).push({ col: r.col, side, other, verdict: r.verdict, kind: r.kind, grade: r.grade ?? null, why: r.why, files: r.files || [], files_n: r.files_n ?? (r.files || []).length, pick: r.pick ?? null }); };
+    for (const r of rows) { put(r.lane, 'lane', r.other, r); put(r.other, 'other', r.lane, r); }
+    return by;
   }
   // RM-34: each Lanes row's driver (purpose.mjs: the objective + where it is written); the briefs it reads are primed by primeBriefs
   const briefsDirOf = p => path.resolve(p.briefs_dir || path.join(p.state, 'briefs'));
@@ -339,7 +351,7 @@ export default cx => {
         return rec(p, { kind: 'lane', ev: data.unarchive === true ? 'unarchive' : 'archive', id: laneId(String(data.lane), p.state), by: 'dashboard', data: data.override ? { override: String(data.override) } : {} }); },
     },
     // the core's GET snapshot (primeFor) asks it: the deliverables cache, the PR fix cache, the lane rules and paths, the branch scan, the overlap, the briefs folder
-    prime: p => prime({ files: [path.join(p.state, AUTO_FILE), ...fixFiles(p.state), laneRulesFile(p.state), lanePathsFile(p.state), branchesFile(p.state), overlapFile(p.state)], stats: [briefsDirOf(p)] }),
+    prime: p => prime({ files: [path.join(p.state, AUTO_FILE), ...fixFiles(p.state), laneRulesFile(p.state), lanePathsFile(p.state), branchesFile(p.state), overlapFile(p.state), collideFile(p.state)], stats: [briefsDirOf(p)] }),
     sig: p => ({ dlv: dlv.get(p.name)?.sig ?? '-', plan: plans.get(p.name)?.hash ?? '-' }),   // the deliverables' and the plan's content hashes: the stream's `derived` parts dlv, plan
     share: { worldOf, rowsOf, withDriver, primeBriefs, progressOf, cardOf, stopSaid, laneCounts, briefsDirOf, backlogOf, deliverablesOf, refreshDlv, plans, refreshPlan },
   };

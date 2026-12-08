@@ -29,6 +29,17 @@ const overlapChips = os => !(os || []).length ? '' : os.length === 1 ? `<div cla
 export const conflictChips = cs => [...new Set((cs || []).map(c => c.home))].map(h => {
   const mine = cs.filter(c => c.home === h), tip = mine.flatMap(c => [`${c.ref}: ${c.n} file${c.n === 1 ? '' : 's'}`, ...(c.files || []).map(x => '  ' + x)]).join('\n');
   return ` <span class="chip bad lane-conflict" title="${esc(tip)}">conflicts with ${esc(h)}</span>`; }).join('');
+// RM-a-50 S3: an open collision case of this home (the tick's collide.json, joined by the route as row.collide on both its lanes) is one
+// chip naming the other lane, bad when it holds or refuses a run; its title is the case as the digest has it (the head of collide.mjs
+// hitLines, the why, at most 8 files) and SloppaChoppa's pick as `norn collide` shows it. Past two cases one +N chip names the rest, so
+// a lane in many cases keeps its head on one line
+const colBad = c => c.verdict === 'hold' || c.verdict === 'refuse';
+const colHead = c => `${c.col}: ${c.kind}${c.grade ? ` (${c.grade})` : ''}, ${c.verdict} - lane ${c.other}`;
+const colTip = c => { const fl = (c.files || []).slice(0, 8), more = (c.files_n ?? fl.length) - fl.length;
+  return [colHead(c), c.why, ...fl, ...(more > 0 ? [`+${more} more`] : []), ...(c.pick?.remedy ? [`SloppaChoppa: ${c.pick.remedy} (${c.pick.why})`] : [])].filter(Boolean).join('\n'); };
+export const collideChips = cs => { const a = cs || [], shown = a.slice(0, 2), rest = a.slice(2);
+  return [...shown.map(c => ` <span class="chip ${colBad(c) ? 'bad' : 'warn'} lane-collide" title="${esc(colTip(c))}">collides with ${esc(c.other)}</span>`),
+    ...(rest.length ? [` <span class="chip ${rest.some(colBad) ? 'bad' : 'warn'} lane-collide-more" title="${esc(rest.map(colHead).join('\n'))}">+${rest.length}</span>`] : [])].join(''); };
 // The board groups in page order (lanestate.mjs's group splits the rows: row.st.group). The group buttons are the filter,
 // kept in S.laneShow and the URL as &show=; At another home (another home's lane with no run here), Parked and
 // Done today start collapsed, Old and Archived are links with counts. Planned (lanes-planned S3) is the one group of roadmap items, not lanes.
@@ -225,7 +236,7 @@ function row(l, ctx, up = null) {
   const word = `${groupWord(l.st.group)}${late ? ', heartbeat late' : ''}`;
   return `<article class="lrow b-${esc(l.st.group)}" id="lane-${esc(l.name)}" data-type="${esc(l.lane_type?.type ?? '')}">
     <span class="ltile t-${tok}" role="img" aria-label="${esc(word)}" title="${esc(word)}">${shape(tok)}</span>
-    <div class="lmain"><div class="lhead"><b class="lname">${projTag(ctx, l.project)}${esc(l.name)}</b>${rmHead(l)}${l.lane_type?.type ? ` <span class="ltype small mute" title="${esc(`type from ${l.lane_type.signal ?? '-'}`)}">${esc(l.lane_type.type)}</span>` : ''} ${homeChip(l)}${pendingChips(l)}${conflictChips(l.conflicts)}${l.priority ? ` ${l.priority.live && up ? prioCtl(l, up) : prioChip(l)}` : ''}</div>
+    <div class="lmain"><div class="lhead"><b class="lname">${projTag(ctx, l.project)}${esc(l.name)}</b>${rmHead(l)}${l.lane_type?.type ? ` <span class="ltype small mute" title="${esc(`type from ${l.lane_type.signal ?? '-'}`)}">${esc(l.lane_type.type)}</span>` : ''} ${homeChip(l)}${pendingChips(l)}${conflictChips(l.conflicts)}${collideChips(l.collide)}${l.priority ? ` ${l.priority.live && up ? prioCtl(l, up) : prioChip(l)}` : ''}</div>
       <div class="lnow small" title="${esc(l.line)}">${proseLine(l.line ?? '', pageProse(ctx, l.project))}</div>${factLines(l)}${whoLine(l)}${upLine(up, ctx.now)}${work(l)}${why ? `<div class="lane-refused small">${esc(why)}</div>` : ''}</div>
     ${progress(l, ctx.now) || '<span class="lprog"></span>'}${strip(l)}${track(trackOf(l))}
     <div class="rowacts">${actions(l).join(' ')}</div>

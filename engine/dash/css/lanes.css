@@ -84,7 +84,7 @@ details.lane-overlap>summary::after{content:' \25B8'}details.lane-overlap[open]>
 /* lane-outputs: the lane's details inside its open row (the run's last summary line, the work its CLI cut off) and a notes file opened in place */
 .lane-up{margin-top:2px;overflow-wrap:anywhere}.lhead .pl-prio{font-size:12px;padding:0 2px;max-width:56px}
 /* lanes-planned S2: the row's roadmap item chip and its "+n" stay one unit on the head's line (a long lane name wraps, never the chip) */
-.lhead .lane-rm{white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis}.lhead .lane-rm-more{white-space:nowrap}
+.lhead .lane-rm,.lhead .lane-collide{white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis}.lhead .lane-collide{display:inline-block}.lhead .lane-rm-more{white-space:nowrap}
 /* lanes-planned S3: a group's order line under its heading; the Planned group's rows (a roadmap item: tile and text, no strip, track or
    action) and its folded horizons (next, no horizon, later: one line each with its count). A 200-character title wraps, never the page */
 .lorder{margin:0;padding:5px 14px;border-bottom:1px solid var(--line);overflow-wrap:anywhere}.lorder+.lrow{border-top:0}
