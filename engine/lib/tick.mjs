@@ -35,6 +35,7 @@ import { tickSlop } from './slop/daily.mjs';
 import { refreshDue, notOfferedNow, BUILT_IN } from './models.mjs';
 import { tickTests } from './testscli.mjs';
 import { tickBench } from './dashbench.mjs';
+import { tickSpeed } from './speed.mjs';
 import { tickCode } from './codecli.mjs';
 import { tickBranches } from './branches.mjs';
 import { checkinCv } from './cv.mjs';
@@ -636,6 +637,9 @@ function tickPass(o, g = {}) {
     // the Tests tab's charts: a detached `norn tests history` (git only) once a day (a dry tick only with o.spawnTests)
     if (o.tests !== false && (!o.dry || o.spawnTests)) { try { const t = tickTests(p, state, { metaCmd: META_CMD, spawnFn: o.spawnTests }); if (t) tickLog(state, `${tag}: ${t}`); } catch (e) { tickLog(state, `${tag}: tests history: ${e.message}`); } }
     ph.lap('tests');
+    // tool-wait S2: the worker speed reading STATUS shows - a detached `norn speed --hours 168` once a day per state root (a dry tick only with o.spawnSpeed)
+    if (o.speed !== false && (!o.dry || o.spawnSpeed)) { try { const s = tickSpeed(state, { metaCmd: META_CMD, spawnFn: o.spawnSpeed }); if (s) tickLog(state, `${tag}: ${s}`); } catch (e) { tickLog(state, `${tag}: speed reading: ${e.message}`); } }
+    ph.lap('speed');
     if (o.code !== false && (!o.dry || o.spawnCode)) { try { const t = tickCode(p, state, { metaCmd: META_CMD, spawnFn: o.spawnCode }); if (t) tickLog(state, `${tag}: ${t}`); } catch (e) { tickLog(state, `${tag}: code history: ${e.message}`); } }
     ph.lap('code');
     // perf-decay D3: the dashboard's daily bench - a detached low-priority `dash-bench.mjs --copy` once a local day after 02:00 (a dry tick only with o.spawnBench)
