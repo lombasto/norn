@@ -32,7 +32,7 @@ const index = () => ({ files: FILES.map((f, i) => ({ file: f, lines: 100 * (i + 
 const fu = (called_in, step) => ({ source: 'node', runs: 1000, called_in, loaded_in: 1000, calls: called_in * 3, step, last: NOW - 3600e3, seen: NOW - 5 * 86400e3, cmds: [['help', 9]], fns: [['f1', 1, 30]], fns_total: 2, fns_never: 1, data_only: false, gone: false });
 const use = () => ({ ok: true, v: 1, since: '2026-11-20', as_of: '2026-12-01T11:50:00.000Z', sources: { node: { runs: 1000 }, cargo: { runs: 5 } },
   files: new Map([['app/lib/core.mjs', fu(900, 4)], ['app/lib/util.mjs', fu(300, 3)], ['app/lib/deep/x.mjs', fu(50, 2)], ['app/cli/args.mjs', fu(3, 1)]]) });
-const data = (o = {}) => mapData({ graph: graph(), index: index(), use: use(), tests: TESTS, browser: new Set(), now: NOW, ...o });
+const data = (o = {}) => mapData({ graph: graph(), index: index(), use: use(), tests: TESTS, browser: new Set(), now: NOW, table: [], ...o });
 const h256 = s => `'sha256-${crypto.createHash('sha256').update(s).digest('base64')}'`;
 
 test('renderMap: one module script bundled from lib/codemap/ (it parses as a module), the CSP hashes the style and the script; codemapgraph keeps no page text', () => {
@@ -59,7 +59,7 @@ test('the legend: the seven words with their looks, the band key, the counted li
   assert.match(html, /<input type="checkbox" id="tests"[^>]*>[^]*Show tests[^]*hides 1 area, 2 files, 1,700 lines, 1 band/);
   assert.match(html, /<input id="find"[^>]*list="files"/); assert.match(html, /<datalist id="files"><option value="README\.js">/);
   assert.match(html, /<div id="info"[^>]*aria-live="polite"/, 'the line a hover or a tap names a square in');
-  const one = mapData({ graph: graph(), index: index(), use: { ...use(), sources: { node: { runs: 1 } } }, tests: TESTS, browser: new Set(), now: NOW });
+  const one = mapData({ graph: graph(), index: index(), use: { ...use(), sources: { node: { runs: 1 } } }, tests: TESTS, browser: new Set(), now: NOW, table: [] });
   assert.match(renderMap(one).html, /· 1 run · counted since 2026-11-20 · as of 2026-12-01 11:50 UTC</, 'node alone: no source list');
 });
 
@@ -196,7 +196,7 @@ test('the browser: an opened area at 390 px stacks with its neighbours in one co
 // ---- S6: a picked file (SPEC 6.5) ----
 // README.js imports app/cli/main.mjs: core.mjs then has every kind of link - main.mjs imports it, README.js through main, it imports util.mjs
 const graph6 = () => { const g = graph(); g.edges.push(e('README.js', 'app/cli/main.mjs')); return g; };
-const data6 = () => mapData({ graph: graph6(), index: index(), use: use(), tests: TESTS, browser: new Set(), now: NOW });
+const data6 = () => mapData({ graph: graph6(), index: index(), use: use(), tests: TESTS, browser: new Set(), now: NOW, table: [] });
 const marks = `[...document.querySelectorAll('#map rect[data-i]')].map(r => ({ i: +r.dataset.i, cls: r.getAttribute('class').split(' '), op: getComputedStyle(r).opacity }))`;
 
 test('renderMap: the panel beside the map and the legend\'s kinds of link, both hidden until a pick; nothing lists under the map', () => {

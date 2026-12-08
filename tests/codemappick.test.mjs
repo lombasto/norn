@@ -22,7 +22,7 @@ const fu = (o = {}) => ({ source: 'node', runs: 2140, called_in: 312, loaded_in:
 const use = () => ({ ok: true, v: 1, since: '2026-11-20', as_of: '2026-12-01T11:50:00.000Z', sources: { node: { runs: 2140 } },
   files: new Map([['a/p.mjs', fu()], ['a/u.mjs', fu({ called_in: 0, calls: 0, step: 0, last: NOW - 19 * DAY, seen: new Date(2026, 10, 25, 12).getTime() })],
     ['b/data.mjs', fu({ called_in: 0, loaded_in: 107, calls: 0, step: 2, data_only: true, fns: [], fns_total: 0, fns_never: 0 })], ['b/web.mjs', fu({ called_in: 3, step: 1 })]]) });
-const data = (o = {}) => mapData({ graph: graph(), index: index(), use: use(), tests: TESTS, browser: new Set(['b/web.mjs', 'b/page.mjs']), now: NOW, ...o });
+const data = (o = {}) => mapData({ graph: graph(), index: index(), use: use(), tests: TESTS, browser: new Set(['b/web.mjs', 'b/page.mjs']), now: NOW, table: [], ...o });
 const id = (D, f) => D.files.indexOf(f), area = (D, a) => D.areas.findIndex(x => x.id === a);
 
 test('pickModel: the depths (direct, through others, a cycle ends), a file both importing and imported, per area, the bands\' own share, the totals', () => {

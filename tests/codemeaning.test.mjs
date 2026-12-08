@@ -10,6 +10,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { headerOf, meaningOf, MEANING } from '../engine/lib/codemeaning.mjs';
 import { codeCmd } from '../engine/lib/codecli.mjs';
+import { areaTable } from '../engine/lib/codemapgraph.mjs';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
 
 test.after(cleanTmp);
@@ -45,6 +46,7 @@ test('headerOf: a marker inside a function body is never in the header text', ()
 // a synthetic Graph (codegraph.mjs's shape: files, edges, prefix) and a symbols reader
 const G = (edges, prefix = '') => ({ ok: true, prefix, stamp: { commit: 'c'.repeat(40) }, files: new Map([...new Set(edges.flatMap(([a, b]) => [a, b]))].map(f => [f, { lang: 'javascript', excluded: null }])),
   edges: edges.map(([from, to]) => ({ from, to, kind: 'import', how: 'exact' })) });
+const NONE = () => ({ ok: true, rows: [] });   // an empty area table: the folder areas
 const def = (name, line, end_line, o = {}) => ({ name, line, end_line, kind: 'function', exported: true, ...o });
 
 test('meaningOf: called_by groups the importers by the map\'s areas (most files first, at most 6); owns: exported top-level names, then +N more', async () => {
@@ -58,7 +60,7 @@ test('meaningOf: called_by groups the importers by the map\'s areas (most files 
   const defs = [def('a', 2, 9), def('inner', 3, 4), def('Shape', 10, 20, { kind: 'class' }), def('area', 11, 12, { kind: 'method' }), def('_hidden', 21, 22, { exported: false }),
     ...Array.from({ length: 25 }, (_, i) => def(`e${i}`, 30 + i, 30 + i, { kind: 'const' }))];
   const asked = [];
-  const read = { graphAt: o => { asked.push(o); return g; }, symbols: o => { asked.push(o); return { defs: defs.map(x => ({ ...x, file: o.file })) }; } };
+  const read = { graphAt: o => { asked.push(o); return g; }, symbols: o => { asked.push(o); return { defs: defs.map(x => ({ ...x, file: o.file })) }; }, areas: NONE };
   const m = await meaningOf({ state: path.join(d, 'state'), repo, file: Q, sha, read });
   assert.deepEqual(m.header, { from: 1, to: 1, text: 'The queue.' });
   assert.equal(m.source, `${Q}:1-1`);
@@ -74,11 +76,17 @@ test('meaningOf: called_by groups the importers by the map\'s areas (most files 
   const no = await meaningOf({ state: path.join(d, 'state'), repo, file: Q, sha, read: { graphAt: () => ({ ok: false, why: 'norn-code is not built' }), symbols: () => assert.fail('no graph: no symbols') } });
   assert.deepEqual([no.owns, no.called_by, no.graph_why, no.header.text], [null, null, 'norn-code is not built', 'The queue.']);
   // a monorepo project: the graph's paths carry the prefix; areas are the project's
-  const sub = await meaningOf({ state: path.join(d, 'state'), repo, file: Q, sha, read: { graphAt: () => G([['proj/engine/x/a.mjs', `proj/${Q}`]], 'proj/'), symbols: o => { assert.equal(o.file, `proj/${Q}`); return { defs: [] }; } } });
+  const sub = await meaningOf({ state: path.join(d, 'state'), repo, file: Q, sha, read: { graphAt: () => G([['proj/engine/x/a.mjs', `proj/${Q}`]], 'proj/'), symbols: o => { assert.equal(o.file, `proj/${Q}`); return { defs: [] }; }, areas: NONE } });
   assert.deepEqual([sub.called_by, sub.owns], [[{ area: 'engine/x', files: 1 }], []]);
   // a file the graph lacks (another commit's snapshot): no callers known, no guess
   const gone = await meaningOf({ state: path.join(d, 'state'), repo, file: 'engine/lib/new.mjs', sha, read });
   assert.deepEqual([gone.header, gone.called_by, gone.owns], [null, null, null]);
+  // RM-a-94: the called-by areas are the area table's (read at the graph's commit); a broken table: called_by null with its why, owns still read
+  const split = areaTable(JSON.stringify({ v: 1, areas: [{ area: 'engine/dash:ui', files: ['engine/dash/p.mjs', 'engine/dash/q.mjs'] }, { area: 'engine/lib:runs', files: ['engine/lib/b.mjs'] }] }));
+  const t = await meaningOf({ state: path.join(d, 'state'), repo, file: Q, sha, read: { ...read, areas: gr => { assert.equal(gr, g, 'the table of the graph read'); return split; } } });
+  assert.deepEqual(t.called_by, [['engine/dash:ui', 2], ['(root)', 1], ['docs/t', 1], ['engine/dash', 1], ['engine/lib', 1], ['engine/lib:runs', 1]].map(([area, files]) => ({ area, files })), 'a row splits a folder; a file no row holds keeps its folder');
+  const bad = await meaningOf({ state: path.join(d, 'state'), repo, file: Q, sha, read: { ...read, areas: () => areaTable(null, 'c0ffee') } });
+  assert.deepEqual([bad.called_by, bad.graph_why, bad.owns.length], [null, 'the area table: no code-areas.json at c0ffee', MEANING.owns + 1]);
 });
 
 test('norn code meaning <file> [--json] prints the header, its source line, what it owns and who calls it; no header says so', async () => {
