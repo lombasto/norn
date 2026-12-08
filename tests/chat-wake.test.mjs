@@ -29,10 +29,11 @@ const lines = p => readThread(p.state).items;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 async function until(fn, ms = 15000, what = 'a condition') { const t0 = Date.now(); while (!fn()) { if (Date.now() - t0 > ms) throw new Error(`timeout waiting for ${what}`); await sleep(50); } }
 const turns = p => lines(p).filter(l => l.kind === 'turn').length;
-// n acts gap ms apart -> the ms from the first act's start to the last act's end
+// n acts gap ms apart -> the ms from the first act's start to the last act's end. Act i is due at i * gap from the first, not gap after
+// the one before: a slow act (a record on a loaded runner) delays only itself, never stretches the burst past the 2 s join (CI 48011259368)
 async function burst(n, gap, act) {
   const t0 = Date.now();
-  for (let i = 0; i < n; i++) { act(i); if (i < n - 1) await sleep(gap); }
+  for (let i = 0; i < n; i++) { await sleep(t0 + i * gap - Date.now()); act(i); }
   return Date.now() - t0;
 }
 
@@ -93,7 +94,7 @@ test('E1 five events in 2 s make one turn', async () => {
 });
 
 // CI 48011259368: on a loaded windows-latest a say (a sync record: lock, append + fsync, views) took ~250 ms; paced "say, then sleep 300"
-// the five events spanned over 2 s and the join rightly made a second turn for the late ones. The burst must hold 2 s however slow a record
+// the five events spanned over 2 s and the join rightly made a second turn for the late ones. The burst must hold 2 s however slow a record.
 test('E1 the burst lands within 2 s even when each record takes 250 ms (a loaded runner)', async () => {
   const block = ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
   const span = await burst(5, 300, () => block(250));
