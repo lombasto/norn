@@ -3,14 +3,15 @@
 // FAKE executor, temp dirs only.
 // usage-context S4 (RM-a-102): the start-up need of a stage and the policy row whose no-new-step mark covers it, on `norn size`.
 // usage-context S3 (RM-a-102): hand-off churn per session (startup_cr, tail_cr past the mark the predecessor ran under), on `norn size` with the chains.
-// reads: engine/bin/cmd/quality.mjs, engine/lib/sizing.mjs, engine/lib/ctxlimit.mjs
+// usage-context S5 (RM-a-102): the predicted turns of a brief from its peers and the one split line of `norn run`.
+// reads: engine/bin/cmd/quality.mjs, engine/bin/cmd/run.mjs, engine/lib/sizing.mjs, engine/lib/ctxlimit.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { sizeOfRun, stageSizes, verdict, sizingThresholds, startupNeed, rowFor, startupLine, churnOf, runChurn } from '../engine/lib/sizing.mjs';
+import { sizeOfRun, stageSizes, verdict, sizingThresholds, startupNeed, rowFor, startupLine, churnOf, runChurn, predictTurns, splitLine } from '../engine/lib/sizing.mjs';
 import { startRun } from '../engine/lib/runs.mjs';
 import { loadState, record } from '../engine/lib/records.mjs';
 import { POLICY_DEFAULTS, SETTINGS, sectionOf } from '../engine/lib/policy.mjs';
@@ -56,7 +57,7 @@ const S = (run, outcome, size, marks = M(110, 130)) => ({ run, outcome, live: fa
 
 test('verdict: thrashing, tight, fits, loose, none - each against the marks the session ran under', () => {
   const th = sizingThresholds({});
-  assert.deepEqual(th, { thrash_startup_pct: 60, loose_pct: 40 });
+  assert.deepEqual(th, { thrash_startup_pct: 60, loose_pct: 40, split_turns: 60 });
   const thr = verdict(['RUN-1', 'RUN-2', 'RUN-3'].map(r => S(r, 'handoff', { first_edit: 85800, peak: 112000 })), th);
   assert.equal(thr.code, 'thrashing');
   assert.match(thr.words, /78 %/); assert.match(thr.words, /floor 39k/); assert.match(thr.words, /first edit 86k/); assert.match(thr.words, /mark 110k/);
@@ -76,12 +77,12 @@ test('verdict: thrashing, tight, fits, loose, none - each against the marks the 
   assert.equal(verdict(['RUN-1', 'RUN-2'].map(r => S(r, 'handoff', { first_edit: 85800 })), { thrash_startup_pct: 80 }).code, 'tight', 'the threshold is the policy\'s');
 });
 
-test('policy: sizing defaults, two Settings rows under Agents & context', () => {
-  assert.deepEqual(POLICY_DEFAULTS.sizing, { thrash_startup_pct: 60, loose_pct: 40 });
+test('policy: sizing defaults, three Settings rows under Agents & context', () => {
+  assert.deepEqual(POLICY_DEFAULTS.sizing, { thrash_startup_pct: 60, loose_pct: 40, split_turns: 60 });
   const rows = SETTINGS.filter(s => s.key.startsWith('policy.sizing.'));
-  assert.deepEqual(rows.map(s => [s.key, s.min, s.max]), [['policy.sizing.thrash_startup_pct', 30, 95], ['policy.sizing.loose_pct', 5, 90]]);
+  assert.deepEqual(rows.map(s => [s.key, s.min, s.max]), [['policy.sizing.thrash_startup_pct', 30, 95], ['policy.sizing.loose_pct', 5, 90], ['policy.sizing.split_turns', 10, 500]]);
   for (const s of rows) assert.deepEqual(sectionOf(s), ['agents', 'context', 'sizing']);
-  assert.deepEqual(sizingThresholds({ sizing: { loose_pct: 25 } }), { thrash_startup_pct: 60, loose_pct: 25 });
+  assert.deepEqual(sizingThresholds({ sizing: { loose_pct: 25 } }), { thrash_startup_pct: 60, loose_pct: 25, split_turns: 60 });
 });
 
 test('fake run: the start record keeps the marks it launched under after the policy changes; the end record its size; norn size --lane --json', async () => {
@@ -261,4 +262,48 @@ test('norn size: each session line names its churn part; a hand-off chain lists 
   const j = JSON.parse(cli('--lane', 'sap', '--json').stdout);
   assert.deepEqual(j.sessions.map(s => s.churn.churn), [0, 410000, 305000]);
   assert.deepEqual(j.chains, [{ runs: ids, churn: 715000 }]);
+});
+
+// usage-context S5 (RM-a-102): a brief's predicted turns at queue time - its peers' median and p75 (the lane's ended stages of the same kind,
+// a hand-off chain summed; else the agent + class's runs) from S3's per-session turns (end.ctx.requests); over policy.sizing.split_turns the
+// launch prints ONE line, never a refusal.
+const turnsRun = (state, data, requests, outcome = 'done') => { const id = record(state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'fake', ...data } }, { views: false }).id;
+  if (requests !== null) record(state, { kind: 'run', ev: 'end', id, by: 'launcher', data: { exit: 0, outcome, ctx: { floor: 40000, first_edit: 60000, peak: 90000, end: 90000, requests, commits: 1 } } }, { views: false }); return id; };
+test('predictTurns: a brief whose peers ran 80, 95, 110 turns gets the split line at 60', () => {
+  const t = mkTmp('norn-split-'), state = path.join(t, 'state', 'demo');
+  const a = turnsRun(state, { lane: 'sap', stage: 'S1' }, 80), b1 = turnsRun(state, { lane: 'sap', stage: 'S2' }, 50, 'handoff');
+  turnsRun(state, { lane: 'sap', stage: 'S2', resume_of: b1 }, 45);   // a hand-off chain is one stage: 95 turns
+  const c = turnsRun(state, { lane: 'sap', stage: 'S3a' }, 110);
+  turnsRun(state, { lane: 'sap', stage: 'MERGE' }, 12); turnsRun(state, { lane: 'other', stage: 'S1' }, 20); turnsRun(state, { lane: 'sap', stage: 'S4' }, null);   // another kind, lane, a live run: no peer
+  const p = predictTurns(state, { lane: 'sap', stage: 'S4' });
+  assert.deepEqual([p.median, p.p75, p.basis, p.peers.map(x => [x.run, x.turns])], [95, 102.5, 'stage', [[a, 80], [b1, 95], [c, 110]]]);
+  const line = splitLine(p, {});
+  assert.match(line, /^split\? predicted ~95 turns \(p75 103\) over policy\.sizing\.split_turns 60, from 3 peers \(lane sap S stages\): /);
+  assert.ok(line.includes(`${c} 110`) && line.includes(`${b1} 95`) && !line.includes('\n'), line);
+  assert.equal(splitLine(p, { sizing: { split_turns: 110 } }), null, 'p75 under the line: none');
+  assert.equal(predictTurns(state, { lane: 'sap', stage: 'S4' }, { before: '2000-01-01T00:00:00Z' }), null, 'a replay counts only the peers ended before the queue time');
+});
+test('predictTurns: no peers, no line; no stage peer = the agent + class\'s runs', () => {
+  const t = mkTmp('norn-split-'), state = path.join(t, 'state', 'demo');
+  assert.equal(predictTurns(state, { lane: 'fresh', stage: 'S1' }), null);
+  assert.equal(splitLine(null, {}), null);
+  for (const n of [70, 90]) turnsRun(state, { lane: `l${n}`, stage: 'S1', agent: 'demo-implementer', class: 'implementation' }, n);
+  turnsRun(state, { lane: 'lx', stage: 'S1', agent: 'demo-implementer', class: 'planning' }, 300);
+  const p = predictTurns(state, { lane: 'fresh', stage: 'S1', agent: 'demo-implementer', cls: 'implementation' });
+  assert.deepEqual([p.median, p.p75, p.basis, p.peers.length], [80, 85, 'agent', 2]);
+  assert.match(splitLine(p, {}), /from 2 peers \(the agent demo-implementer's implementation runs\)/);
+  assert.equal(predictTurns(state, { lane: 'fresh', stage: 'S1' }), null, 'no agent, no class: no fallback');
+});
+test('norn run --queue prints the split line for a brief over 60 predicted turns and nothing otherwise; the exit code is unchanged', () => {
+  const t = mkTmp('norn-split-'), state = path.join(t, 'state', 'demo'), wt = path.join(t, 'wt'), brief = path.join(t, 'brief.md');
+  fs.mkdirSync(wt, { recursive: true }); fs.writeFileSync(brief, 'mode: done\n');
+  for (const [s, n] of [['S1', 80], ['S2', 95], ['S3', 110]]) turnsRun(state, { lane: 'sap', stage: s }, n);
+  const run = (lane, stage) => spawnSync(process.execPath, [META, 'run', '--executor', 'fake', '--lane', lane, '--stage', stage, '--brief', brief, '--worktree', wt, '--state', state, '--locks', path.join(t, 'locks'), '--queue', '--no-tick'],
+    { encoding: 'utf8', timeout: 60000, windowsHide: true, env: { ...process.env, META_ROLE: '', META_PROJECT: '', META_STATE: '', META_RUN_ID: '', META_NO_TICK: '1' } });
+  const big = run('sap', 'S4');
+  assert.equal(big.status, 0, big.stderr);
+  assert.equal(big.stdout.split('\n').filter(l => /^split\? /.test(l)).length, 1, big.stdout);
+  const fresh = run('fresh', 'S1');
+  assert.equal(fresh.status, 0, fresh.stderr);
+  assert.doesNotMatch(fresh.stdout, /split\?/);
 });

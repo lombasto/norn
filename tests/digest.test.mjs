@@ -321,3 +321,18 @@ test('plansProbe: a stalled plan stage is the gate fact plans:stall:RUN-n:S<k>, 
   assert.deepEqual(plansProbe({ plans: { stall_hours: 48 } }, null)(ctx(30)), []);
   assert.deepEqual(plansProbe(undefined, null)(ctx(30)), [`plans:stall:${run}:S1`], 'default policy.plans.stall_hours 24');
 });
+
+// usage-context S5 (RM-a-102): a queued run whose predicted turns (sizing.mjs predictTurns: its peers' p75) are over policy.sizing.split_turns
+// is one split? row with its peers named; a run under the line, or with no peers, has none. A row, never a hold.
+test('digest split?: a queued run whose predicted p75 is over the line is a row with its peers; under it or with no peers, none', () => {
+  const state = path.join(tmp('meta-dgs-'), 'state', 'demo');
+  const peers = [['S1', 80], ['S2', 95], ['S3', 110]].map(([stage, requests], i) => { const r = start(state, i * 10, { lane: 'sap', stage });
+    end(state, r.id, i * 10 + 5, { ctx: { floor: 40000, first_edit: 60000, peak: 90000, end: 90000, requests, commits: 1 } }); return r.id; });
+  const q = id => record(state, { kind: 'run', ev: 'queue', by: 'launcher', data: { kind: 'worker', executor: 'claude', ...id } }, { now: at(60), run: null });
+  const big = q({ lane: 'sap', stage: 'S4' }), fresh = q({ lane: 'fresh', stage: 'S1' });
+  const d = dg(state);
+  assert.deepEqual(d.sections.split.map(r => [r.id, r.lane, r.stage, r.median, r.p75, r.split_turns, r.peers]), [[big.id, 'sap', 'S4', 95, 102.5, 60, peers]]);
+  assert.match(d.sections.split[0].line, /^split\? predicted ~95 turns \(p75 103\) over policy\.sizing\.split_turns 60/);
+  assert.ok(!ids(d.sections.split).includes(fresh.id), 'no peers: no row');
+  assert.equal(digest(state, { policy: { sizing: { split_turns: 120 } } }, { now: T0 + 120 * 60000, git: fakeGit(), dlv: [] }).sections.split, undefined, 'p75 under the line: no section');
+});

@@ -222,3 +222,12 @@ test('Q-a-112: the check-in, minor check-in and chat rows offer Fable 5.2 and sa
     for (const t of [s.help, s.cost]) assert.match(t, new RegExp(`Fable 5\.2 costs ${x}x Opus 5\.5 per input and output token`), k);
   }
 });
+
+test('usage-context S5 (DEC-a-886): policy.sizing.split_turns - default 60 turns; a Settings row beside the sizing verdict; applySettings writes it',()=>{
+  assert.equal(POLICY_DEFAULTS.sizing.split_turns,60);
+  const s=SETTINGS.find(x=>x.key==='policy.sizing.split_turns');
+  assert.ok(s,'the Settings row'); assert.deepEqual(sectionOf(s),['agents','context','sizing']); assert.ok(s.readers.includes('norn run'),'norn run reads it');
+  const b=merged(budget(),policy());
+  assert.equal(settingsView(b,{quietFile:'/x/common-rules.txt'}).find(x=>x.key==='policy.sizing.split_turns').value,60,'the default fills a missing policy block');
+  assert.equal(applySettings(b,{'policy.sizing.split_turns':80}).policy.sizing.split_turns,80);
+});
