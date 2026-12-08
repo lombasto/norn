@@ -45,17 +45,19 @@ function lastMarker(notes) {
 // One line on the project's CI (WASTE-CI-SIGNAL; project.json `ci: {repo, workflow?, branch?}`): the newest main run from ciwatch.mjs
 // ciMain (META-CIWATCH: one cache file shared with the gate fact and the digest row, so a tick costs at most one gh list per
 // 10 min; ci.workflow unset: ciwatch workflowOf picks it by the project's name); any gh failure (absent, not logged in, timeout, no
-// run, no workflow) reads 'CI <branch>: unknown'. gh is injectable for tests.
+// run, no workflow) reads 'CI <branch>: unknown'. A run GitHub calls failure only because a macOS leg got no runner while `suite` passed
+// (ciwatch's gap run) reads green with the gap named: the watch follows the gate, and the line says what was not checked. gh is injectable for tests.
 const age = ms => {
   const m = Math.max(0, Math.floor(ms / 60000)), h = Math.floor(m / 60), d = Math.floor(h / 24);
   return d ? `${d}d${h % 24}h` : h ? `${h}h${m % 60}m` : `${m}m`;
 };
 export function ciMainLine({ repo, workflow, branch = 'main', subdir, name, cacheFile, now = new Date(), gh } = {}) {
   const label = `CI ${branch}:`;
-  let r = null;
-  try { r = ciMain({ repo, workflow, branch, subdir, name, cacheFile, now, gh }).latest; } catch { r = null; }
+  let r = null, gap = null;
+  try { ({ latest: r, gap } = ciMain({ repo, workflow, branch, subdir, name, cacheFile, now, gh })); } catch { r = null; }
   if (!r || !r.headSha || !Date.parse(r.createdAt)) return `${label} unknown`;
-  return `${label} ${r.conclusion || r.status || 'unknown'} ${r.headSha.slice(0, 9)} ${age(now - Date.parse(r.createdAt))}`;
+  const on = gap && gap.run === r.databaseId;
+  return `${label} ${on ? 'green' : r.conclusion || r.status || 'unknown'} ${r.headSha.slice(0, 9)} ${age(now - Date.parse(r.createdAt))}${on ? ` (macOS not checked on ${r.headSha.slice(0, 7)}: ${gap.why})` : ''}`;
 }
 
 /** usage-priced S1 (DEC-a-879): the account's list-price spend in [sinceMs, until), by source: transcripts, check-in and dashboard chat
