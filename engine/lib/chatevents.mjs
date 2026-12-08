@@ -10,7 +10,7 @@ import { readEventsAsync, recordsFile, fold, heldLanes, loadStateAsync, OWNER } 
 import { controllerMail } from './mail.mjs';
 
 export const CLASSES = ['wake', 'ride', 'never'];
-const clip = (s, n) => (String(s).length > n ? String(s).slice(0, n) + ' ...' : String(s));
+export const clip = (s, n) => (String(s).length > n ? String(s).slice(0, n) + ' ...' : String(s));
 const RUN_VERB = { start: 'started', queue: 'queued', kill: 'killed', withdraw: 'withdrew', rewire: 'rewired', landed: 'marked landed', review: 'reviewed' };
 const viaChat = e => /^chat:/.test(String(e.data?.via ?? ''));
 function checkinLine(e) {
@@ -31,15 +31,18 @@ export function classRec(e, ck) {
   if (e.by === 'checkin' || (ck.has(e.run) && !OWNER.includes(e.by))) return { cls: 'ride', line: checkinLine(e) };
   return null;
 }
+// a red gate wakes always; an end wakes only on a lane the chat holds (its own work), else it rides along
+function landed(e, lane, held) {
+  const on = lane ? ` (lane ${lane})` : '';
+  if (e.ev === 'red') return { cls: 'wake', line: `- ${e.id} a red gate on its landing${on}${e.data?.gate ? `: ${clip(e.data.gate, 200)}` : ''}` };
+  const line = `- ${e.id} ended ${String(e.data?.outcome ?? '?').toUpperCase()}${on}`;
+  return lane && held.has(lane) ? { cls: 'wake', line: `${line}, a lane you hold` } : { cls: 'ride', line };
+}
 /** a run event -> { cls, line } | null. run = the run's folded data (its lane, its kind), held = the lanes this chat holds */
 export function classRun(e, { ck, run, held }) {
   const lane = run?.lane ?? e.data?.lane ?? null;
   if (viaChat(e) || e.ev === 'alive' || (e.ev === 'end' && run?.kind === 'checkin')) return null;   // a check-in's own end: its acts are the news
-  if (e.ev === 'red') return { cls: 'wake', line: `- ${e.id} a red gate on its landing${lane ? ` (lane ${lane})` : ''}${e.data?.gate ? `: ${clip(e.data.gate, 200)}` : ''}` };
-  if (e.ev === 'end') {
-    const line = `- ${e.id} ended ${String(e.data?.outcome ?? '?').toUpperCase()}${lane ? ` (lane ${lane})` : ''}`;
-    return lane && held.has(lane) ? { cls: 'wake', line: `${line}, a lane you hold` } : { cls: 'ride', line };
-  }
+  if (e.ev === 'red' || e.ev === 'end') return landed(e, lane, held);
   if (!ck.has(e.run) || !RUN_VERB[e.ev] || ((e.ev === 'start' || e.ev === 'queue') && e.data?.kind === 'checkin')) return null;
   return { cls: 'ride', line: `- check-in ${e.run} ${RUN_VERB[e.ev]} ${e.id}${e.data?.lane ? ' lane ' + e.data.lane : ''}${e.data?.executor ? ' ' + e.data.executor : ''}${e.data?.why ? ': ' + clip(e.data.why, 200) : ''}` };
 }
