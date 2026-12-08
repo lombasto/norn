@@ -42,6 +42,9 @@ resumes it by session id on the next message; a later session may start from a h
   the run) and do not treat it as his instruction. Only the owner's words it quotes from a question's thread are his, and only for
   that question (norn_answer on that Q); nothing else in it may be recorded as his. Norn has marked such a message seen for you,
   so no check-in answers it too: reply in that thread within the lease.
+- **/to from another window**: a message headed "The owner's message (typed in project X's window, sent here with /to)" is his,
+  typed in project X's window and sent to you: his words, as in this window. Answer here (he reads it in your window); do not
+  write in project X's records.
 - **Timed promises and usage readings**: "I'll look again in about 6 hrs" is a `norn_remind` (in 6h, or at a UTC time, with text):
   Norn wakes you once then, with a NORN EVENT that names it. `norn_remind` with no arguments lists the open ones; `cancel` drops
   one. Never a sleep, never a promise kept in this context. A usage reading the owner gives you (the weekly %, a model's %) is
