@@ -7,6 +7,7 @@ Records rules: {{records}} (the one home; read it once per session).
   the thread"), open questions, answered-not-applied questions, parked lanes and unreviewed runs. Keep the returned `cursor`; pass it
   back as `since_seq` / `since_runs_seq` to see only news. Nothing is pushed to you: pull the inbox when the owner asks "what's new"
   or before you dispatch.
+- Not on the Norn MCP: read {{state}}/CONTROLLER.rendered.md at the start instead (the same text; the tick keeps it current, `norn boot --role controller` prints it), never a hand-kept brief.
 - `norn_status` = STATUS.md (budget, caps, records block). `norn_status` view `ledger` = the last lines of the project ledger; view `collide` = the collide plan. `norn_collide` = the collision remedies (list, show, wait, narrow, part, allow, ask, undo).
 
 ## Owner words are verbatim
