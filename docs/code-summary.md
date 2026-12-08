@@ -114,7 +114,7 @@ now, added and removed ones too. A text written before S11 has none; its card sa
 
 ## Stored where: one home writes, both read (RM-a-93 S3)
 
-The switch is on at one home only, so the area summaries are paid for once. That home's `code/summaries.json` rides on its home branch
+The switch is on at one home only, so the area summaries are paid for once. That home's `<state>/code/summaries.json` rides on its home branch
 with the other shared files (`engine/lib/sync.mjs` `HOME_FILES`; a home that wrote none publishes none), and the other home's fetch copies
 it to `<state>/homes/<h>/code/summaries.json`.
 
