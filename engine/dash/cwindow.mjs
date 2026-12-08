@@ -93,15 +93,21 @@ export function createWindow({ doc = globalThis.document, win = globalThis.windo
     bCount.textContent = P.count; bCount.hidden = !P.count; bCount.title = P.count ? `${P.count} need you` : ''; ibtn.textContent = P.count ? `Inbox ${P.count}` : 'Inbox';
     bState.classList.toggle('busy', !!st.busy); hState.classList.toggle('busy', !!st.busy);
   }
+  // the panel's part of place(): shown (the sheet's Inbox tab, or the desktop's Inbox button), panel left and conversation right (docked:
+  // the panel is beside the dock, CSS), the buttons' pressed state -> the floating box's left and width, widened to the left by the panel
+  // so the conversation stays where it was
+  function panelPlace(L, off, b) {
+    const f = L.mode === 'floating', sh = L.mode === 'sheet'; pOn = !off && L.mode !== 'minimized' && (sh ? pane === 'inbox' : s.panel);
+    el.classList.toggle('cw-paneled', pOn && (f || L.mode === 'maximized')); inbox.hidden = !pOn; ibtn.hidden = sh; ibtn.setAttribute('aria-pressed', String(!sh && s.panel));
+    for (const [v, x] of viewBtns) x.setAttribute('aria-pressed', String(v === view));
+    const w = f && pOn ? Math.min(b.w + PANEL_W, win.innerWidth) : b.w; return { w, x: f && pOn ? clamp(b.x + b.w - w, 0, win.innerWidth - w) : b.x };
+  }
   function place() {
     const L = shown(), f = L.mode === 'floating', min = L.mode === 'minimized', sh = L.mode === 'sheet', k = sh && kb.bottom > 0, b = L.box, root = doc.documentElement, off = aside || !proj;   // no project (none yet, or all projects): no chat to show
-    const was = pOn; pOn = !off && !min && (sh ? pane === 'inbox' : s.panel);   // the panel shown: the sheet's Inbox tab, or the desktop's Inbox button
-    el.hidden = off; el.dataset.mode = L.mode; el.classList.toggle('cw-paneled', pOn && (f || L.mode === 'maximized'));   // panel left, conversation right (docked: the panel is beside the dock, CSS)
-    bar.hidden = !min; head.hidden = min; tabs.hidden = !sh; body.hidden = form.hidden = min || (sh && pane === 'inbox'); inbox.hidden = !pOn; ibtn.hidden = sh;
-    ibtn.setAttribute('aria-pressed', String(!sh && s.panel));
-    for (const [v, x] of viewBtns) x.setAttribute('aria-pressed', String(v === view));
-    const pw = f && pOn ? Math.min(b.w + PANEL_W, win.innerWidth) : b.w, px = f && pOn ? clamp(b.x + b.w - pw, 0, win.innerWidth - pw) : b.x;   // widened to the left: the conversation stays where it was
-    Object.assign(el.style, { left: f ? px + 'px' : '', top: f ? b.y + 'px' : k ? kb.top + 'px' : '', width: f ? pw + 'px' : '', height: f ? b.h + 'px' : '', bottom: k ? kb.bottom + 'px' : '' });
+    const was = pOn, P = panelPlace(L, off, b);
+    el.hidden = off; el.dataset.mode = L.mode;
+    bar.hidden = !min; head.hidden = min; tabs.hidden = !sh; body.hidden = form.hidden = min || (sh && pane === 'inbox');
+    Object.assign(el.style, { left: f ? P.x + 'px' : '', top: f ? b.y + 'px' : k ? kb.top + 'px' : '', width: f ? P.w + 'px' : '', height: f ? b.h + 'px' : '', bottom: k ? kb.bottom + 'px' : '' });
     // a root custom property restyles the whole page, and top() reads layout: each only when it changes / when it is used (maximized)
     const dock = off ? 0 : L.dock, t = !off && L.mode === 'maximized' ? top() : rootTop ?? 0;
     if (dock !== rootDock) { rootDock = dock; root.style.setProperty('--cw-dock', dock + 'px'); root.classList.toggle('cw-docked', !!dock); }
@@ -117,7 +123,7 @@ export function createWindow({ doc = globalThis.document, win = globalThis.windo
   async function fill() {
     if (!pOn || !read) return; const n0 = ++seq, v = view;
     if (tab === 'inbox' && PAGE_HAS.has(v)) { put('<p class="cw-none small mute">The Inbox page shows these cards: answer them there.</p>'); return; }
-    let h; try { h = await read(v); } catch (e) { h = null; if (n0 === seq) { html = null; list.textContent = `Could not read the inbox: ${e?.message ?? e}`; } return; }
+    let h; try { h = await read(v); } catch (e) { if (n0 === seq) { html = null; list.textContent = `Could not read the inbox: ${e?.message ?? e}`; } return; }
     if (n0 !== seq || !pOn) return;
     put(h);
     // the question a link opened it on: marked, and brought into view once (a later read does not scroll him back); answered since, it is under Resolved

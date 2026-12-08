@@ -348,7 +348,8 @@ export const filterCat = f => FILTER_CAT[f] ?? null;
 
 // ---------- the Look 3 page ----------
 const HARNESS = { claude: 'Claude Code', codex: 'Codex', agy: 'Antigravity', fake: 'fake' };
-const sh = (h, body) => `<section class="hs"><h4>${esc(h)}</h4>${body}</section>`;
+/** one box of the Controller page's side columns (a head, its rows); the inbox panel's Now and Orders views use it too (I1) */
+export const sideBox = (h, body) => `<section class="hs"><h4>${esc(h)}</h4>${body}</section>`;
 const NOW_GLYPH = { running: ['run', '▶'], queued: ['idle', '‖'], claimed: ['idle', '‖'] };
 /** the Now column's rows: the runs running or queued (GET /api/home side.now); the controller window's inbox panel draws its Now view with it (I1) */
 export const nowRows = s => (s.now || []).map(n => { const [c, g] = NOW_GLYPH[n.state] ?? ['idle', '○'];
@@ -361,8 +362,8 @@ function left(s) {
     <div class="small mute">${pct === null ? 'usage not estimated' : `${Math.round(pct)} % ${mods ? `weekly${mods}` : 'of the weekly guard'}${fin(u.stop) ? ` (stops at ${u.stop} %)` : ''}`}</div>`;
   const next = s.checkins_paused ? 'check-ins are paused' : `on the next event, or every ${fin(s.interval_min) ? s.interval_min : '?'} min`;
   // META-LIMIT-GATE: an executor family out of quota (norn run refuses it, the fill holds it until the reset)
-  const quota = (s.limits || []).length ? sh('Out of quota', s.limits.map(l => `<div class="small">${esc(l)}</div>`).join('')) : '';
-  return `<aside class="home-l">${sh('Now', now)}${sh('Held by this chat', '<div class="mute small">no lane held</div>')}${sh('Usage this week', usage)}${quota}${sh('Next check-in', `<div class="small">${esc(next)}</div>`)}</aside>`;
+  const quota = (s.limits || []).length ? sideBox('Out of quota', s.limits.map(l => `<div class="small">${esc(l)}</div>`).join('')) : '';
+  return `<aside class="home-l">${sideBox('Now', now)}${sideBox('Held by this chat', '<div class="mute small">no lane held</div>')}${sideBox('Usage this week', usage)}${quota}${sideBox('Next check-in', `<div class="small">${esc(next)}</div>`)}</aside>`;
 }
 const srow = (id, text, note) => `<div class="hrow">${rid(id)} <span class="ell">${esc(text)}</span><span class="spacer"></span><span class="mute small">${esc(note ?? '')}</span></div>`;
 /** today's rulings and the standing orders (GET /api/home side): the right column's two lists, and the inbox panel's Orders view (I1) */
@@ -371,7 +372,7 @@ export const orderRows = s => (s.orders || []).map(o => srow(o.id, o.text, o.cre
 function right(s, ctx) {
   const wait = (s.waiting || []).map(w => srow(w.id, w.title ?? w.lane ?? w.type, ago(w.created, ctx.now))).join('') || '<div class="mute small">nothing waits for you</div>';
   const ruled = ruledRows(s), orders = orderRows(s);
-  return `<aside class="home-r">${sh('Waiting for you', wait)}${sh('Ruled for you today', ruled)}${sh('Your standing orders', orders)}</aside>`;
+  return `<aside class="home-r">${sideBox('Waiting for you', wait)}${sideBox('Ruled for you today', ruled)}${sideBox('Your standing orders', orders)}</aside>`;
 }
 // META-CHAT-CONTROLS R1 (owner DIR-58: "is that necessary"): the raw-shell row (Settings chat_raw_shell, policy.mjs) in plain words -
 // what the chat can and cannot do and why; the default (off) stays
