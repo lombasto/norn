@@ -90,7 +90,8 @@ test('H3 a bench pair order runs both sides with the same command and records bo
   assert.equal(runs(t.calls).length, 1, 'ONE run holds both sides');
   const brief = fs.readFileSync(flag(runs(t.calls)[0], '--brief'), 'utf8'), line = 'node tools/bench.mjs --frames 300';
   assert.equal(brief.split(line).length - 1 >= 2, true, 'the same command for each side');
-  assert.ok(brief.includes(fwd(t.root)) && brief.includes(fwd(b)), 'both sides\' folders named');
+  const real = d => fwd(fs.realpathSync.native(d));
+  assert.ok(brief.includes(`Side A, in ${real(t.root)}`) && brief.includes(`Side B, in ${real(b)}`), 'both sides\' folders named (real paths)');
   const o = readOrders(t.state)[0], dir = path.dirname(o.notes);
   finish(t.state, o.lane);
   fs.writeFileSync(path.join(dir, 'pair.json'), JSON.stringify({ a: { cmd: line, value: 12.5, unit: 'ms' }, b: { cmd: line + ' --fast', value: 11, unit: 'ms' } }));
