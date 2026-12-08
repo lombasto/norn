@@ -695,7 +695,7 @@ fn shell_may_act(cmd: &str, tests_free: bool) -> bool {
     let has = |w: &[&str]| toks.iter().any(|t| w.contains(t));
     let tests = !tests_free
         && (has(&["--test", "ci-suite", "pytest", "npm", "yarn", "pnpm"])
-            || (has(&["norn", "meta"]) && has(&["tests"]) && has(&["run"])));
+            || (has(&["norn"]) && has(&["tests"]) && has(&["run"])));
     tests
         || has(&["rm", "remove-item", "ri", "del", "erase", "rmdir", "rd"])
         || (has(&["git"]) && has(&["push", "reset", "clean", "branch", "worktree"]))
