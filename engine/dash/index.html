@@ -729,10 +729,11 @@ const tcActs = { 'tests-case': b => tcGo('case', b.dataset.id), 'tests-case-clos
 document.addEventListener('change', e => { if (e.target.matches?.('#tests-q')) tcList('testsQ', e.target.value.trim()); else if (e.target.matches?.('#code-folder')) tcList('codeFolder', e.target.value || null); });
 document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches?.('#main tr[data-act=tests-case], #main tr[data-act=code-file]')) { e.preventDefault(); ACTS[e.target.dataset.act](e.target, C); }
   if (e.key === 'Escape' && !e.defaultPrevented) { if (S.tab === 'tests' && S.case) tcGo('case', null); else if (S.tab === 'code' && S.codeFile) tcGo('codeFile', null); } });
-// RM-a-95 S2: every action counts as a call of its acts module's handler (by its key; the page's own acts are this file's)
-const ACTS = Object.fromEntries([['/pages/lanes-acts.mjs', laneActs], ['/pages/runs-acts.mjs', runActs], ['/pages/context-acts.mjs', contextActs], ['/pages/spend-acts.mjs', spendActs], ['/pages/slop-acts.mjs', slopActs], ['/pages/inbox-acts.mjs', inboxActs], ['/pages/ledger-acts.mjs', ledgerActs], ['/pages/dwarves-acts.mjs', dwarfActs],
-  ['/', { ...tcActs, 'reload-keep': reloadKeep, 'cw-panel': b => cwin.question(b.dataset.id), 'reach-check': () => reachCheck(), 'remote-pair': remotePair, 'remote-on': b => remoteTurn(true, b.dataset), 'remote-off': () => remoteTurn(false) }]]
-  .flatMap(([u, acts]) => Object.entries(acts).map(([k, f]) => [k, (b, c) => { useCount.count(u, k); return f(b, c); }])));
+const ACTS = { ...laneActs, ...runActs, ...contextActs, ...spendActs, ...slopActs, ...inboxActs, ...ledgerActs, ...dwarfActs, ...tcActs, 'reload-keep': reloadKeep, 'cw-panel': b => cwin.question(b.dataset.id), 'reach-check': () => reachCheck(), 'remote-pair': remotePair, 'remote-on': b => remoteTurn(true, b.dataset), 'remote-off': () => remoteTurn(false) };
+// RM-a-95 S2: every action counts as a call of its acts module's handler (by its key): the module whose handler the table holds, the
+// page's own acts this file's ('/')
+const ACT_MODS = [['/pages/lanes-acts.mjs', laneActs], ['/pages/runs-acts.mjs', runActs], ['/pages/context-acts.mjs', contextActs], ['/pages/spend-acts.mjs', spendActs], ['/pages/slop-acts.mjs', slopActs], ['/pages/inbox-acts.mjs', inboxActs], ['/pages/ledger-acts.mjs', ledgerActs], ['/pages/dwarves-acts.mjs', dwarfActs]];
+for (const [k, f] of Object.entries(ACTS)) { const u = ACT_MODS.find(([, a]) => a[k] === f)?.[0] || '/'; ACTS[k] = (b, c) => { useCount.count(u, k); return f(b, c); }; }
 const C = { S, render: () => render(), get, post, $, go: g => goTo(g), act, err, step, draftDrop, tabUrl, lanesRepaint, runsRepaint, feedGo: (p, r) => feedGo(p, r), openStream: () => openStream(), openSrc: (f, l) => openSrc(f, l), sanitize };
 // ---- roadmap edit drawer (META-ROADMAP S3): a row's / theme's "..." or + Add opens it; each action = one POST /api/roadmap/<op>
 // (the page token, one record by dashboard). The reply's tree repaints the tab and the drawer at once; every other tab gets the
