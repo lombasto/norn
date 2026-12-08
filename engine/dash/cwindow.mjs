@@ -56,8 +56,8 @@ export function createWindow({ doc = globalThis.document, win = globalThis.windo
   const head = mk('div', 'cw-head'), hName = mk('b', 'cw-name', 'Controller'), hProj = mk('span', 'cw-proj'), hState = mk('span', 'cw-state'), tools = mk('span', 'cw-tools');
   for (const x of [hName, hProj, hState, mk('span', 'spacer'), tools]) head.appendChild(x);
   const btns = new Map(MODES.map(m => { const b = mk('button', 'ghost', LABEL[m][0]); b.type = 'button'; b.dataset.cw = m; b.title = LABEL[m][1]; b.setAttribute('aria-label', LABEL[m][1]); b.addEventListener('click', () => set(m)); tools.appendChild(b); return [m, b]; }));
-  // the phone sheet's two tabs: Chat (the conversation and its box) and Inbox (the inbox panel is I1's: until it is built the tab says so)
-  const tabs = mk('div', 'cw-tabs'), inbox = mk('div', 'cw-inbox', 'The inbox panel comes in I1. Until then, what needs you is on the Inbox page.');
+  // the phone sheet's two tabs: Chat (the conversation and its box) and Inbox (the inbox panel is stage I1's of RM-a-104: the tab says so)
+  const tabs = mk('div', 'cw-tabs'), inbox = mk('div', 'cw-inbox', 'The inbox panel comes in I1. Until then, what needs you is on the Inbox page.');   // RM-a-104 I1 builds the panel
   tabs.setAttribute('role', 'tablist'); inbox.setAttribute('role', 'tabpanel');
   const tabBtns = new Map(['Chat', 'Inbox'].map(name => { const b = mk('button', 'ghost', name), p = name.toLowerCase(); b.type = 'button'; b.setAttribute('role', 'tab'); b.addEventListener('click', () => show(p)); tabs.appendChild(b); return [p, b]; }));
   const body = mk('div', 'cw-body'), form = mk('form', 'composer cw-box'), box = mk('textarea'), send = mk('button', 'primary send', 'Send');
