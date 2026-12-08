@@ -30,7 +30,7 @@ const graph = () => ({ ok: true, stamp: { commit: C, tree: 'f'.repeat(40), index
     e('app/lib/deep/x.mjs', 'app/lib/util.mjs'), e('tests/core.test.mjs', 'app/lib/core.mjs'), e('tests/util.test.mjs', 'app/lib/util.mjs'), e('tests/util.test.mjs', 'app/lib/core.mjs')], unresolved: [], indexed: null });
 const index = () => ({ files: FILES.map((f, i) => ({ file: f, lines: 100 * (i + 1), tokens: 900, test_tokens: TESTS.has(f) ? 900 : 0, lang: f.endsWith('.rs') ? 'rust' : 'javascript' })) });
 const fu = (called_in, step) => ({ source: 'node', runs: 1000, called_in, loaded_in: 1000, calls: called_in * 3, step, last: NOW - 3600e3, seen: NOW - 5 * 86400e3, cmds: [['help', 9]], fns: [['f1', 1, 30]], fns_total: 2, fns_never: 1, data_only: false, gone: false });
-const use = () => ({ ok: true, v: 1, since: '2026-11-20', as_of: '2026-12-01T11:50:00.000Z', sources: { node: { runs: 1000 }, cargo: { runs: 5 } },
+const use = (homes = {}) => ({ ok: true, v: 1, homes, since: '2026-11-20', as_of: '2026-12-01T11:50:00.000Z', sources: { node: { runs: 1000 }, cargo: { runs: 5 } },
   files: new Map([['app/lib/core.mjs', fu(900, 4)], ['app/lib/util.mjs', fu(300, 3)], ['app/lib/deep/x.mjs', fu(50, 2)], ['app/cli/args.mjs', fu(3, 1)]]) });
 const data = (o = {}) => mapData({ graph: graph(), index: index(), use: use(), tests: TESTS, browser: new Set(), now: NOW, table: [], ...o });
 const h256 = s => `'sha256-${crypto.createHash('sha256').update(s).digest('base64')}'`;
@@ -56,6 +56,8 @@ test('the legend: the seven words with their looks, the band key, the counted li
   for (const s of STEPS) { assert.ok(text.includes(STEP[s].word), `the legend says ${STEP[s].word}`); assert.match(legend, new RegExp(`class="sw s${s}"`)); }
   assert.match(legend, /id="bandkey"/);
   assert.match(text, /real use on this computer · the last 7 days · 1,005 runs · counted since 2026-11-20 · as of 2026-12-01 11:50 UTC · cargo 5 runs, node 1,000 runs/);
+  const two = renderMap(mapData({ graph: graph(), index: index(), use: use({ b: { to: '2026-11-30' } }), tests: TESTS, browser: new Set(), now: NOW, table: [] })).html;
+  assert.match(two.replace(/<[^>]+>/g, ' '), /real use on 2 computers \(here and home b to 2026-11-30\) · the last 7 days/, 'a copy joined: the counted line names both computers');
   assert.match(html, /<input type="checkbox" id="tests"[^>]*>[^]*Show tests[^]*hides 1 area, 2 files, 1,700 lines, 1 band/);
   assert.match(html, /<input id="find"[^>]*list="files"/); assert.match(html, /<datalist id="files"><option value="README\.js">/);
   assert.match(html, /<div id="info"[^>]*aria-live="polite"/, 'the line a hover or a tap names a square in');

@@ -7,6 +7,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import path from 'node:path';
 import { areaInput, summaryAreas, writeSummary, readSummaries, readAreas, summaryCmd, summaryFile, inputsFile, triedFile, SUMMARY } from '../engine/lib/codesummary.mjs';
 import { tickSummary } from '../engine/lib/codecli.mjs';
 import { POLICY_DEFAULTS } from '../engine/lib/policy.mjs';
@@ -225,10 +226,41 @@ test('readAreas (10): per area of the stored inputs its files, lines, state and 
   const ins = JSON.parse(fs.readFileSync(inputsFile(state), 'utf8'));
   let a = await readAreas(state);
   assert.deepEqual(a.map(x => x.id), ['engine/lib', 'engine/bin', 'engine/dash'], 'largest first, then the name');
-  assert.deepEqual(Object.keys(a[0]).sort(), ['at', 'changed', 'commit', 'files', 'id', 'lines', 'model', 'pinned', 'sentences', 'state', 'text'].sort());
+  assert.deepEqual(Object.keys(a[0]).sort(), ['at', 'changed', 'commit', 'files', 'home', 'id', 'lines', 'model', 'pinned', 'sentences', 'state', 'text'].sort());
   assert.deepEqual([a[0].state, a[0].files, a[0].changed, a[0].sentences.length, a[1].state], ['fresh', 2, 0, 3, 'missing']);
   ins.areas['engine/lib'].hash = 'moved'; ins.areas['engine/lib'].heads['engine/lib/r.mjs'] = 'moved'; ins.areas['engine/lib'].heads['engine/lib/s.mjs'] = 'new';
   fs.writeFileSync(inputsFile(state), JSON.stringify(ins));
   a = await readAreas(state);
   assert.deepEqual([a[0].state, a[0].changed, a[0].sentences.length], ['stale', 2, 3], 'r.mjs changed, s.mjs is new: 2 files; the old text stays');
+});
+
+// RM-a-93 S3: one home writes, both read. The other home's copy (<state>/homes/<h>/code/summaries.json, the sync fetch) fills an area this
+// home has no entry for, only at this home's input hash; this home's own entry wins; nothing is written into the copy.
+const stored = (hash, text, o = {}) => ({ hash, at: '2026-12-01T10:00:00.000Z', commit: 'c'.repeat(40), model: 'm', effort: 'medium', cut: 600, text, sentences: [{ part: 'for', text, sources: [['engine/lib/q.mjs', 1, 1]] }], dropped: 0, tokens: { in: 1, out: 1 }, pinned: null, heads: {}, ...o });
+function homesState() {
+  const state = mkTmp('meta-summary-homes-'), put = (f, j) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, JSON.stringify(j)); };
+  put(inputsFile(state), { v: 1, commit: 'c'.repeat(40), at: '2026-12-01T10:00:00.000Z', areas: { own: { hash: 'h-own', files: 4, lines: 400, heads: {} }, copied: { hash: 'h-copy', files: 3, lines: 300, heads: {} }, moved: { hash: 'h-now', files: 2, lines: 200, heads: {} }, none: { hash: 'h-none', files: 1, lines: 100, heads: {} } } });
+  put(summaryFile(state), { v: 1, areas: { own: stored('h-own', 'Mine.') } });
+  const copy = summaryFile(path.join(state, 'homes', 'b'));
+  put(copy, { v: 1, areas: { own: stored('h-own', 'Theirs.'), copied: stored('h-copy', 'Written at b.'), moved: stored('h-old', 'Before the change.') } });
+  return { state, copy, bytes: fs.readFileSync(copy, 'utf8') };
+}
+
+test('readSummaries (11): an area with no entry here reads the other home\'s fresh entry, marked written at home <h>; this home\'s own entry wins over a copy', async () => {
+  const { state, copy, bytes } = homesState();
+  const r = await readSummaries(state, new Map([['own', 'h-own'], ['copied', 'h-copy']]));
+  assert.deepEqual([r.own.state, r.own.text, r.own.home], ['fresh', 'Mine.', null], 'own entry wins');
+  assert.deepEqual([r.copied.state, r.copied.text, r.copied.home], ['fresh', 'Written at b.', 'b']);
+  const a = Object.fromEntries((await readAreas(state)).map(x => [x.id, x]));
+  assert.deepEqual([a.copied.state, a.copied.home, a.copied.sentences[0].text], ['fresh', 'b', 'Written at b.']);
+  assert.deepEqual([a.own.home, a.own.text], [null, 'Mine.']);
+  assert.equal(fs.readFileSync(copy, 'utf8'), bytes, 'nothing written into the copy');
+});
+
+test('readSummaries (12): a copy whose hash is not this input\'s is not shown; an area no home wrote is missing', async () => {
+  const { state } = homesState();
+  const r = await readSummaries(state, new Map([['moved', 'h-now'], ['none', 'h-none']]));
+  assert.deepEqual(r.moved, { state: 'missing' }); assert.deepEqual(r.none, { state: 'missing' });
+  const a = Object.fromEntries((await readAreas(state)).map(x => [x.id, x]));
+  assert.deepEqual([a.moved.state, a.moved.text, a.moved.home], ['missing', null, null]);
 });

@@ -43,7 +43,7 @@ const tree = (dir, ref) => g(dir, 'ls-tree', '-r', '--name-only', ref).out.split
 
 test('sync publish: home/<id> carries exactly the shared files + copy/runs + copy/deliverables of each synced project, verbatim; pushed; a second pass is a no-op', () => {
   const remote = remoteRepo(), a = home('a', remote);
-  assert.deepEqual(HOME_FILES.map(x => x.to), ['home.json', 'records.jsonl', 'roadmap.jsonl', 'mail.jsonl', 'waivers.jsonl', 'relay.jsonl', 'copy/runs.jsonl', 'copy/deliverables.jsonl', 'seen.json', 'caps.json']);
+  assert.deepEqual(HOME_FILES.map(x => x.to), ['home.json', 'records.jsonl', 'roadmap.jsonl', 'mail.jsonl', 'waivers.jsonl', 'relay.jsonl', 'copy/runs.jsonl', 'copy/deliverables.jsonl', 'seen.json', 'caps.json', 'code/summaries.json']);
   const r = publishHome(a.cfg, { now: T0 });
   assert.ok(r.sha && r.pushed, JSON.stringify(r));
   const want = ['demo/caps.json', 'demo/copy/deliverables.jsonl', 'demo/copy/runs.jsonl', 'demo/home.json', 'demo/mail.jsonl', 'demo/records.jsonl', 'demo/relay.jsonl', 'demo/roadmap.jsonl', 'demo/waivers.jsonl'];
@@ -75,7 +75,7 @@ test('sync fetch: b writes byte-identical copies of home a under <state>/homes/a
   assert.ok(publishHome(a.cfg, { now: T0 }).pushed); assert.ok(publishHome(b.cfg, { now: T0 }).pushed);
   const r = fetchHomes(b.cfg, { now: T0 });
   assert.deepEqual(r.homes, ['a']);
-  const has = HOME_FILES.filter(x => x.to !== 'seen.json');   // home a has not fetched yet: no receipts of its own to publish
+  const has = HOME_FILES.filter(x => fs.existsSync(path.join(a.st, x.from)));   // home a has not fetched yet (no receipts of its own: no seen.json) and writes no summaries
   for (const x of has) assert.deepEqual(fs.readFileSync(path.join(b.st, 'homes', 'a', x.to)), fs.readFileSync(path.join(a.st, x.from)), x.to);
   assert.ok(!fs.existsSync(path.join(b.st, 'homes', 'b')), 'own home is never copied');
   assert.ok(!fs.existsSync(path.join(b.meta, 'state', 'solo', 'homes')), 'a solo project gets no copies');
@@ -152,6 +152,18 @@ test('sync code days: the fetch writes another home\'s day files under homes/<h>
     const f = rel.split('/').slice(1);
     assert.deepEqual(fs.readFileSync(path.join(b.st, 'homes', 'a', ...f)), fs.readFileSync(path.join(a.st, ...f)));
   }
+});
+
+// RM-a-93 S3: the writing home's area summaries ride beside the day files; the home with the switch off has none and publishes none
+test('sync code summaries: the writing home\'s summaries.json is on its home branch, the other home gets it under homes/<h>/code/; none written, none published', () => {
+  const remote = remoteRepo(), a = home('a', remote), b = home('b', remote), sums = '{"v":1,"areas":{"engine/lib":{"hash":"h1","text":"t"}}}\n';
+  w(path.join(a.st, 'code', 'summaries.json'), sums);
+  assert.ok(publishHome(a.cfg, { now: T0 }).pushed); assert.ok(publishHome(b.cfg, { now: T0 }).pushed);
+  assert.deepEqual(codeOn(remote, ref('a')), ['demo/code/summaries.json']);
+  assert.equal(g(remote, 'cat-file', 'blob', `${ref('a')}:demo/code/summaries.json`).out, sums.trim());
+  assert.deepEqual(codeOn(remote, ref('b')), [], 'b writes none: nothing published');
+  assert.ok(fetchHomes(b.cfg, { now: T0 }).written.includes('demo/homes/a/code/summaries.json'));
+  assert.equal(fs.readFileSync(path.join(b.st, 'homes', 'a', 'code', 'summaries.json'), 'utf8'), sums);
 });
 
 test('sync code days: a publish with no new closed day makes no commit (today\'s file rewritten, the same day later)', () => {
