@@ -244,14 +244,25 @@ test('a run\'s $ is its session\'s transcript plus its subagent files', () => {
   fs.writeFileSync(path.join(W, 'sid1', 'subagents', 'agent-b.jsonl'), line('b1', 'q2', u(7000, 0, 5, 30)));
   refreshAccountUsage({ projectsDir: pd, cacheFile, now: NOW });
   const sessions = sessionUsage(cacheFile), o = { projectsDir: pd, cache: new Map(), memo: new Map(), sessions };
-  const r = run('RUN-S', 3, { kind: 'worker', executor: 'claude', lane: 'gen', session_id: 'sid1' }, { usage: u(1000, 100, 10, 50), outcome: 'done' });
+  const r = run('RUN-S', 3, { kind: 'worker', executor: 'claude', lane: 'gen', session_id: 'sid1' }, { usage: u(1000, 100, 10, 50), outcome: 'done' }, 'exited', 2 * 3600);
   const m = usageOfRun(r, o), want = [1000, 2000, 5000, 7000].map((cr, i) => fromUsage(u(cr, [100, 0, 500, 0][i], [10, 0, 0, 5][i], [50, 100, 20, 30][i]), i === 2 ? 'claude-sonnet-5-5' : 'claude-opus-5-5'));
   assert.equal(m.src, 'session', 'priced from its session, not the final usage');
   assert.deepEqual([m.tokens.cache_read, m.tokens.cache_create, m.tokens.input, m.tokens.output, m.tokens.thinking], [15000, 600, 15, 200, 30], 'main 2 calls + 2 subagent files');
   near(m.tokens.usd, want.reduce((a, t) => a + t.usd, 0), 'each call at its own model');
   assert.equal(m.total, 15000 + 600 + 15 + 200);
-  const byEnd = run('RUN-E', 3, { kind: 'worker', executor: 'claude', lane: 'gen', transcript: path.join(W, 'sid1.jsonl') }, { usage: u(1, 0, 0, 0), outcome: 'done' });
+  const byEnd = run('RUN-E', 3, { kind: 'worker', executor: 'claude', lane: 'gen', transcript: path.join(W, 'sid1.jsonl') }, { usage: u(1, 0, 0, 0), outcome: 'done' }, 'exited', 2 * 3600);
   assert.equal(usageOfRun(byEnd, o).tokens.cache_read, 15000, 'the session named by the transcript path');
+});
+
+test('a session two runs share (a resumed session) is priced once: each run its own span of it', () => {
+  const d = tmp(), pd = path.join(d, 'projects'), cacheFile = path.join(d, 'state', 'account-usage.json');
+  fs.mkdirSync(path.join(pd, 'C--wt', 'sid2', 'subagents'), { recursive: true });
+  fs.writeFileSync(path.join(pd, 'C--wt', 'sid2.jsonl'), line('m1', 'r1', u(1000, 0, 0, 0), at(5.5)) + line('m2', 'r2', u(2000, 0, 0, 0), at(2.5)));
+  fs.writeFileSync(path.join(pd, 'C--wt', 'sid2', 'subagents', 'agent-a.jsonl'), line('a1', 'q1', u(400, 0, 0, 0), at(2.4)));
+  refreshAccountUsage({ projectsDir: pd, cacheFile, now: NOW });
+  const o = { sessions: sessionUsage(cacheFile) }, d1 = { kind: 'worker', executor: 'claude', lane: 'gen', session_id: 'sid2' };
+  const first = usageOfRun(run('RUN-A', 6, d1, { outcome: 'handoff' }, 'exited', 3600), o), second = usageOfRun(run('RUN-B', 3, d1, { outcome: 'done' }, 'exited', 3600), o);
+  assert.deepEqual([first.tokens.cache_read, second.tokens.cache_read], [1000, 2400], 'the first its hour, the resume its hour with its subagent');
 });
 
 test('a run with no transcript left falls back to nothing and says so (no guess)', () => {
