@@ -427,7 +427,7 @@ export function calibCmd(argv, env, out, err) {
     const at = live ? live.at_utc.slice(0, 19) + 'Z' : f.at ?? new Date(now).toISOString().slice(0, 16) + 'Z', atMs = Date.parse(at);
     if (!Number.isFinite(atMs) || atMs > now + 60000) throw new Usage(`--at must be a past UTC instant YYYY-MM-DDTHH:MMZ (got ${at})`, null);
     const m = machineOf({ budget: f.budget, machine: f.machine }, env);
-    // + the node runs imported under the state root (META-GTP-FED-2 piece 2): the same sources the status sums
+    // the same sources the status sums
     const c = calibChanges({ budget: m.budget, ...spendSources(m, env) }, { pct, at, model: f.model, src, now });
     let updated;
     try { updated = applySettings(merged(m.budget, {}), floorChanges(merged(m.budget, {}), c.changes).changes); } catch (e) { if (e.status === 400) throw new Usage(e.message, null); throw e; }   // the policy rows, as the dash Settings save

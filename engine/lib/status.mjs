@@ -12,7 +12,6 @@ import { threadStatus } from './qthread.mjs';
 import { qShown } from './qshown.mjs';
 import { liveRuns, sweepLost, STALE_MS } from './runs.mjs';
 import { spendSince, jsonSpendSince } from './usage.mjs';
-import { PRICES, priceOf } from './livecost.mjs';
 import { liveNow } from './liveusage.mjs';
 import { capKey, capDefault, capsOfRun, runHarness } from './executors.mjs';
 import { BUILT_IN } from './models.mjs';
@@ -58,44 +57,17 @@ export function ciMainLine({ repo, workflow, branch = 'main', subdir, name, cach
   return `${label} ${r.conclusion || r.status || 'unknown'} ${r.headSha.slice(0, 9)} ${age(now - Date.parse(r.createdAt))}`;
 }
 
-// fedCacheR stays until tests/status.test.mjs (outside the d-fed lane's Scope) drops its fed-cache case: nothing writes fed-cache.json now
-/** the cache_read of the node runs in the fed-cache.json of every project under stateRoot whose end is at or after sinceMs. One key per
- * project / node / run: each cache file is rewritten whole by its fill, so a re-import never counts a run twice. */
-function fedCacheR(stateRoot, sinceMs, until = Infinity) {
-  if (!stateRoot) return 0;
-  let dirs = [];
-  try { dirs = fs.readdirSync(stateRoot, { withFileTypes: true }).filter(e => e.isDirectory()).map(e => e.name); } catch { return 0; }
-  const seen = new Map();
-  for (const p of dirs) {
-    let c;
-    try { c = JSON.parse(fs.readFileSync(path.join(stateRoot, p, 'fed-cache.json'), 'utf8')); } catch { continue; }
-    for (const [node, runs] of Object.entries(c?.nodes || {})) for (const r of runs || []) {
-      const e = (r?.history || []).find(h => h.ev === 'end'), ms = Date.parse(e?.ts ?? '');
-      if (!(ms >= sinceMs && ms < until)) continue;
-      seen.set(`${p}/${node}/${r.id}`, Number(e.data?.node_usage?.cache_read) || 0);
-    }
-  }
-  let sum = 0;
-  for (const v of seen.values()) sum += v;
-  return sum;
-}
 /** usage-priced S1 (DEC-a-879): the account's list-price spend in [sinceMs, until), by source: transcripts, check-in and dashboard chat
- * result jsons (each message / modelUsage entry x its model's list price: livecost.usageUsd, the one pricer), and (META-GTP-FED-2 piece 2)
- * the node runs the home fills imported into every project's fed-cache.json under the state root (o.stateRoot, else the parent of
- * o.state). A node run carries cache reads only (no model, no token types): priced by ONE rule, the window's own $ per cache read (the
- * account's mix over the same window), else the default model's cache-read price. -> { tr, ck, chat, nodes ($), cr { tr, ck, chat, nodes }
- * (cache reads), byFamily (model-limits S2a: cache reads per catalogue family; node runs carry no model), usdByFamily } */
+ * result jsons (each message / modelUsage entry x its model's list price: livecost.usageUsd, the one pricer). -> { tr, ck, chat ($),
+ * cr { tr, ck, chat } (cache reads), byFamily (model-limits S2a: cache reads per catalogue family), usdByFamily } */
 export function accountSpend(o, sinceMs, { transcripts = true, until = Infinity } = {}) {
-  const root = o.stateRoot ?? (o.state ? path.dirname(path.resolve(o.state)) : null);
   const tr = transcripts ? spendSince(o.projectsDir, sinceMs, { cacheFile: o.cacheFile, until }) : { usd: 0, cr: 0, byFamily: {}, usdByFamily: {} };
   const ck = jsonSpendSince(o.usageJson?.checkin, sinceMs, { until }), chat = jsonSpendSince(o.usageJson?.chat, sinceMs, { until }), byFamily = {}, usdByFamily = {};
   for (const x of [tr, ck, chat]) for (const [k, v] of Object.entries(x.byFamily)) byFamily[k] = (byFamily[k] || 0) + v;
   for (const x of [tr, ck, chat]) for (const [k, v] of Object.entries(x.usdByFamily)) usdByFamily[k] = (usdByFamily[k] || 0) + v;
-  const nodeCr = fedCacheR(root, sinceMs, until), cr = tr.cr + ck.cr + chat.cr;
-  const perCr = cr > 0 ? (tr.usd + ck.usd + chat.usd) / cr : priceOf(PRICES.default).cache_read / 1e6;
-  return { tr: tr.usd, ck: ck.usd, chat: chat.usd, nodes: nodeCr * perCr, cr: { tr: tr.cr, ck: ck.cr, chat: chat.cr, nodes: nodeCr }, byFamily, usdByFamily };
+  return { tr: tr.usd, ck: ck.usd, chat: chat.usd, cr: { tr: tr.cr, ck: ck.cr, chat: chat.cr }, byFamily, usdByFamily };
 }
-export const usdTotal = c => c.tr + c.ck + c.chat + (c.nodes || 0);
+export const usdTotal = c => c.tr + c.ck + c.chat;
 /** usage-priced S1 (MAIL-b-324, DEC-a-882): THE weekly calibration point - one function, so a later stage (the passive usage reading,
  * RM-a-79 S3) can be its automatic source. Claude Code's own seven-day % (liveusage.liveNow: the dashboard chat's rate_limit_event,
  * null once 30 min old; o.live overrides the file: a reading or null) wins over the owner's last reading in the budget (calib_pct at
@@ -117,7 +89,7 @@ export function weekReset(B = {}, live = null) {
 export function readingWindow(o, B, atMs) {
   const resetIso = weekReset(B, liveNow(o)).iso, ws = resetIso ? weekStart(Date.parse(resetIso), atMs) : null;
   if (ws === null) return { error: `the budget has no valid reset (${B.reset ?? 'none'}): cannot derive usd_per_pct` };
-  const all = accountSpend(o, ws, { until: atMs }), usd = usdTotal(all), cr = all.cr.tr + all.cr.ck + all.cr.chat + all.cr.nodes;
+  const all = accountSpend(o, ws, { until: atMs }), usd = usdTotal(all), cr = all.cr.tr + all.cr.ck + all.cr.chat;
   if (!(usd > 0)) return { error: `no priced usage between the week start ${new Date(ws).toISOString().slice(0, 16)}Z and the reading: cannot derive usd_per_pct` };
   return { usd, cr, weekStartMs: ws };
 }
@@ -278,7 +250,7 @@ function usageSection(o, B, now) {
   if (!api && !measured) L.push(`- usage not estimated: no usage calibration yet (Settings > Usage calibration, or norn calib --pct N once the week shows >= 10 %); rate cap ${cs(B.usage_rate_cap_pct_per_h)}`);
   else if (!api) {
     L.push(`- trailing 2 h since ${utcMin(winStart)}: ${usd(winUsd)} list price over ${N(hours, 1)} h = ${N(rate, 2)} %/h vs cap ${cs(B.usage_rate_cap_pct_per_h)} -> ${over ? 'OVER CAP -> no new Claude dispatch' : 'within cap'}`);
-    L.push(`- since ${est.inWeek ? calWord : `week start ${utcMin(est.anchor)} (${calWord} predates it)`}: transcripts ${usd(all.tr)} (+ check-ins ${usd(all.ck)}) (+ nodes ${usd(all.nodes)} for ${N(all.cr.nodes / 1e6, 1)}M cache reads at the window's $ per cache read, as of the last fill's ledger import: one push of lag) = ${N(est.pct, 2)} % at ${usd(per)} per 1 %${byModel(all.usdByFamily)}`);
+    L.push(`- since ${est.inWeek ? calWord : `week start ${utcMin(est.anchor)} (${calWord} predates it)`}: transcripts ${usd(all.tr)} (+ check-ins ${usd(all.ck)}) = ${N(est.pct, 2)} % at ${usd(per)} per 1 %${byModel(all.usdByFamily)}`);
     L.push(`- estimated weekly now ~${N(weekly, 1)} % (${est.inWeek ? calBase : 'new week: base 0 %'}); reset ${est.next ? utcMin(new Date(est.next)) : ps(B.reset)}${est.resetSrc === 'live' ? " (Claude Code's)" : ''}`);
   }
   const mr = api ? null : modelReadings(o, now);   // kept: the account reading below carries the same model readings

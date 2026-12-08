@@ -7,7 +7,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { spendSince, jsonSpendSince } from '../engine/lib/usage.mjs';
-import { buildStatus, ciMainLine, weeklyEstimate, weeklyCalib, perPctFrom, weekReset, modelReadings, readingWindow } from '../engine/lib/status.mjs';
+import { buildStatus, ciMainLine, weeklyEstimate, weeklyCalib, perPctFrom, weekReset, modelReadings, readingWindow, accountSpend } from '../engine/lib/status.mjs';
 import { renderCheckin, tick } from '../engine/lib/tick.mjs';
 import { ADAPTERS, adapterFor } from '../engine/lib/sched/index.mjs';
 import { record, loadState } from '../engine/lib/records.mjs';
@@ -424,37 +424,22 @@ test('usage week (S3b): resets_at_utc of a fresh live reading is the week start 
   assert.match(grab(buildStatus(o(null)).text, /^- estimated weekly now .*$/m)[0], new RegExp(`; reset ${iso(R + 14 * 24 * H).slice(0, 16)}Z$`));
 });
 
-// META-GTP-FED-2 piece 2: node runs' Claude usage counts in the home guard. The home fill imports node runs into <state>/fed-cache.json
-// (a full rewrite per import); every node run's end carries node_usage { tokens, cache_read }. Kill criterion: the estimate moves by
-// EXACTLY a node run's priced cache_read / usd_per_pct - never 0, never twice. usage-priced S1: a node run has no model and no token
-// types, so its cache reads are priced at the window's own $ per cache read (here all Opus 5.5: $0.2 / M).
-function fedCache(state, nodes) {   // nodes: { node: [[id, endMs, cache_read | undefined]] } -> fed-cache.json (folded run items, as importForeign)
-  const runs = rs => rs.map(([id, ms, cr]) => {
-    const end = { ev: 'end', ts: new Date(ms).toISOString(), by: 'launcher', data: { exit: 0, outcome: 'done', ...(cr === undefined ? {} : { node_usage: { tokens: cr + 45, cache_read: cr } }) } };
-    return { id, kind: 'run', state: 'exited', data: { kind: 'worker', executor: 'claude' }, history: [{ ev: 'start', ts: new Date(ms - H).toISOString(), data: {} }, end], end: end.data, updated: end.ts };
-  });
-  fs.writeFileSync(path.join(state, 'fed-cache.json'), JSON.stringify({ at: new Date().toISOString(), nodes: Object.fromEntries(Object.entries(nodes).map(([n, rs]) => [n, runs(rs)])) }));
-}
-test('usage + nodes: the weekly estimate and the 2 h rate add the cache_read of node runs ended since the anchor - exactly once, every project', () => {
-  const calib = R + 7 * 24 * H + 5 * 24 * H, now = calib + 3 * H;
-  const fx = weekFixture([[calib + H, 50e6]]);
-  const o = { state: fx.state, project: 'demo', budget: wkBudget(calib), projectsDir: fx.projectsDir, usageJson: {}, now: new Date(now) };
-  const before = weeklyEstimate(o, new Date(now)), sBefore = buildStatus(o);
-  assert.equal(before.weekly, 95);
-  fedCache(fx.state, { nodew: [['RUN-wsl-1', now - 30 * 60000, 7e6], ['RUN-wsl-0', calib - H, 900e6], ['RUN-wsl-2', now - 20 * 60000, undefined]] });
-  const other = path.join(path.dirname(fx.state), 'other'); fs.mkdirSync(other);
-  fedCache(other, { nodew: [['RUN-wsl-1', calib + 30 * 60000, 3e6]] });   // another project's node run (its own id space)
-  const after = weeklyEstimate(o, new Date(now));
-  assert.equal(after.all.cr.nodes, 10e6, 'ended since the anchor: 7M + 3M; the run before the calibration and a run without usage add 0');
-  assert.ok(Math.abs(after.all.nodes - 2) < 1e-9, '10M cache reads at the window\'s $0.2 / M');
-  assert.ok(Math.abs(after.weekly - before.weekly - 2 / 2) < 1e-9, 'exactly the priced node cache_read / usd_per_pct');
-  const s = buildStatus(o);
-  assert.equal(weeklyOf(s), 96);
-  assert.match(grab(s.text, /^- since calibration .*$/m)[0], /\(\+ nodes \$2\.00 for 10\.0M cache reads/);
-  const rate = t => num(grab(t, /^- trailing 2 h since \S+: \$([\d.]+) list price/m)[1]);
-  assert.ok(Math.abs(rate(s.text) - rate(sBefore.text) - 1.4) < 1e-9, 'the 2 h window: only the node run that ended inside it (7M = $1.40)');
-  fedCache(fx.state, { nodew: [['RUN-wsl-1', now - 30 * 60000, 7e6], ['RUN-wsl-0', calib - H, 900e6], ['RUN-wsl-2', now - 20 * 60000, undefined]] });   // the next fill re-imports
-  assert.equal(weeklyEstimate(o, new Date(now)).weekly, after.weekly, 're-import = the same estimate (idempotent, never twice)');
+// no-shim S3a (RM-38): the federation went (d-fed), so nothing writes <state>/fed-cache.json or <state>/node.json: their readers went
+// with the last tests that kept them, and the priced spend has no node-runs source
+test('no engine file reads fed-cache.json or node.json (the files nothing writes since the federation went)', () => {
+  const ENGINE = path.join(HERE, '..', 'engine'), hits = [];
+  for (const rel of fs.readdirSync(ENGINE, { recursive: true })) {
+    const p = path.join(ENGINE, rel);
+    if (fs.statSync(p).isFile() && /fed-cache\.json|\bnode\.json/.test(fs.readFileSync(p, 'utf8'))) hits.push(rel);
+  }
+  assert.deepEqual(hits, []);
+});
+test('accountSpend: transcripts, check-ins and chat only - no nodes key, even with a fed-cache.json in the state root', () => {
+  const calib = R + 7 * 24 * H + 5 * 24 * H, fx = weekFixture([[calib + H, 50e6]]);
+  fs.writeFileSync(path.join(fx.state, 'fed-cache.json'), JSON.stringify({ at: new Date().toISOString(), nodes: { nodew: [] } }));
+  const all = accountSpend({ state: fx.state, projectsDir: fx.projectsDir, usageJson: {} }, calib);
+  assert.deepEqual(Object.keys(all).sort(), ['byFamily', 'chat', 'ck', 'cr', 'tr', 'usdByFamily']);
+  assert.deepEqual(Object.keys(all.cr).sort(), ['chat', 'ck', 'tr']);
 });
 
 // META-CONTROLLER C1 (C0 finding: norn_status took ~58 s on an empty state): with no usage calibration the status shows no usage
