@@ -37,7 +37,7 @@ test('frozenContext keeps the prompt + read results, drops actions, thinking, ow
   assert.ok(f.text.includes('RATE_OK=1') && f.text.includes('C:/s/STATUS.md'));
 });
 
-test('isActionCall: meta write verbs, ledger appends and file writes are actions; reads are not', () => {
+test('isActionCall: norn write verbs, ledger appends and file writes are actions; reads are not', () => {
   for (const c of ['node norn.mjs run --lane a', 'norn rec add question --lane a', 'node norn.mjs rec apply Q-1 --refs DEC-2',
     'norn rec supersede DIR-1 --by DIR-2', 'norn runs review RUN-3 --refs X', 'node norn.mjs stop RUN-4 --as controller',
     'echo "- meta x" >> C:/p/progress.md', 'Add-Content -Path C:/p/progress.md -Value $line', 'norn rec park L:x --why w'])
@@ -45,6 +45,11 @@ test('isActionCall: meta write verbs, ledger appends and file writes are actions
   assert.ok(isActionCall('Write', { file_path: 'x' }) && isActionCall('Edit', { file_path: 'x' }));
   for (const c of ['node norn.mjs runs --unreviewed', 'norn rec list --open --kind DIR', 'tail -40 progress.md', 'norn rec show Q-1', 'norn runs show RUN-1'])
     assert.equal(isActionCall('Bash', { command: c }), null, c);
+});
+
+test('isActionCall: a `meta run` line is not counted as a check-in write (the CLI name `meta` is retired: RM-38)', () => {
+  for (const c of ['meta run --lane a', 'node meta.mjs stop RUN-4', 'meta requeue RUN-5']) assert.equal(isActionCall('Bash', { command: c }), null, c);
+  assert.ok(isActionCall('Bash', { command: 'norn run --lane a' }));
 });
 
 const ev = (seq, kind, evn, id, run, data, by = 'checkin', ts = '2026-11-08T10:00:00Z') => ({ v: 1, seq, ts, id, kind, ev: evn, by, run, data });

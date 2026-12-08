@@ -33,7 +33,7 @@ const OLD = new Date(Date.now() - 3 * 86400000);
  * project dir (rules, checkin_extra, an agent + a skill for norn gen) and a state with directives. */
 function fx() {
   const state = mkTmp('meta-ins-'), base = path.dirname(path.dirname(state)), repo = path.join(base, 'repo'), home = path.join(base, 'home'), pd = path.join(base, 'proj');
-  w(path.join(repo, 'CLAUDE.md'), `# Repo rules\n@AGENTS.md\n\nRead \`docs/real.md\` and \`engine/missing.mjs\` first; run \`norn gen --check\` and \`meta frobnicate\`.\n\n${DUP}\n\nSee DIR-1 for the old cadence.\n`);
+  w(path.join(repo, 'CLAUDE.md'), `# Repo rules\n@AGENTS.md\n\nRead \`docs/real.md\` and \`engine/missing.mjs\` first; run \`norn gen --check\` and \`norn frobnicate\`.\n\n${DUP}\n\nSee DIR-1 for the old cadence.\n`);
   w(path.join(repo, 'AGENTS.md'), '# Agents\nUse the tests.\n');
   w(path.join(repo, 'GEMINI.md'), '# Gemini\nBe brief.\n');
   w(path.join(repo, 'sub', 'CLAUDE.md'), '# Sub\nOnly here.\n');
@@ -145,7 +145,7 @@ test('lint hints (read-only): a missing path, an unknown norn command, a duplica
   const of = (rel, kind) => hints.filter(h => h.kind === kind && h.places[0].file.toLowerCase().endsWith(rel.toLowerCase()));
   assert.equal(of('repo/CLAUDE.md', 'missing-path').length, 1); assert.match(of('repo/CLAUDE.md', 'missing-path')[0].text, /engine\/missing\.mjs/);
   assert.ok(of('repo/CLAUDE.md', 'missing-path')[0].places[0].line >= 1);
-  assert.equal(of('repo/CLAUDE.md', 'unknown-command').length, 1); assert.match(of('repo/CLAUDE.md', 'unknown-command')[0].text, /meta frobnicate/);
+  assert.equal(of('repo/CLAUDE.md', 'unknown-command').length, 1); assert.match(of('repo/CLAUDE.md', 'unknown-command')[0].text, /norn frobnicate/);
   assert.equal(of('repo/CLAUDE.md', 'duplicate').length, 1); assert.match(of('repo/CLAUDE.md', 'duplicate')[0].text, /other\.md/);
   assert.equal(of('rules/other.md', 'duplicate').length, 1);
   assert.equal(of('repo/CLAUDE.md', 'stale-citation').length, 1); assert.match(of('repo/CLAUDE.md', 'stale-citation')[0].text, /DIR-1.*superseded.*DIR-2/);
@@ -154,6 +154,14 @@ test('lint hints (read-only): a missing path, an unknown norn command, a duplica
   assert.ok(!hints.some(h => h.kind === 'unknown-command' && /norn gen/.test(h.text)), 'norn gen exists');
   assert.ok(!hints.some(h => /docs\/real\.md/.test(h.text)), 'an existing path is no hint');
   assert.equal(fs.readFileSync(path.join(f.repo, 'CLAUDE.md'), 'utf8'), before, 'lint edits nothing');
+});
+
+test('lint: `meta frobnicate` is no command form (the CLI name `meta` is retired: RM-38); its path tokens are checked like any span', () => {
+  const d = mkTmp('norn-instr-meta-'), f = path.join(d, 'AGENTS.md');
+  fs.writeFileSync(f, '# A\n- Run `meta frobnicate docs/gone.md` and `norn frobnicate`.\n');
+  const hints = lint([{ id: 'a1', path: f, exists: true, generated: false, chars: fs.statSync(f).size }], { project: { root: d }, home: d, commands: new Set(['gen']) });
+  assert.deepEqual(hints.filter(h => h.kind === 'unknown-command').map(h => h.text), ['`norn frobnicate` is not a norn command']);
+  assert.ok(hints.some(h => h.kind === 'missing-path' && /docs\/gone\.md/.test(h.text)), 'a `meta ...` span is prose: its path is checked');
 });
 
 test('lint: a ${root} / ~/ path on a POSIX root is an absolute path, still checked (CI-RED-42B7708: Linux roots start with /)', () => {
