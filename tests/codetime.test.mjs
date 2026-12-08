@@ -102,8 +102,20 @@ function part(name, env, args = []) {
 const spoolDir = state => path.join(timeDir(state), 'spool');
 const rawSpool = state => (fs.existsSync(spoolDir(state)) ? fs.readdirSync(spoolDir(state)).sort().map(f => fs.readFileSync(path.join(spoolDir(state), f), 'utf8')).join('') : '');
 const timeLines = state => rawSpool(state).split('\n').filter(Boolean).map(l => JSON.parse(l));
-// spool lines -> what in them looks like a URL: [] when none
-const urlsIn = lines => (/api\/|\?|127\.0\.0\.1|https?:/.test(lines.map(l => JSON.stringify(l)).join('\n')) ? ['no URL'] : []);
+// spool lines -> what in them looks like a URL: [] when none. V8 names a function in an object literal after its key, so a route
+// handler is named `GET /api/lanes`: a name with `api/` is a route key, not a request, when it stands quoted in its source at its line (DEC-b-532)
+const URLISH = /api\/|\?|127\.0\.0\.1|https?:/, srcLines = new Map();
+const urlsIn = lines => {
+  const bad = [], rest = lines.map(l => JSON.stringify({ ...l, files: Object.fromEntries(Object.entries(l.files).map(([p, x]) => [p, { ...x, f: x.f.map(r => ['', ...r.slice(1)]) }])) }));
+  if (URLISH.test(rest.join('\n'))) bad.push('no URL outside the names');
+  for (const l of lines) for (const [p, x] of Object.entries(l.files)) for (const [name, line] of x.f) {
+    if (/\?|127\.0\.0\.1|https?:/.test(name)) { bad.push(`no URL: ${name} at ${p}:${line}`); continue; }
+    if (!name.includes('api/')) continue;
+    const text = srcLines.get(p) || srcLines.set(p, fs.readFileSync(path.join(REPO, p), 'utf8').split('\n')).get(p), s = text[line - 1] || '';
+    if (!["'", '"', '`'].some(q => s.includes(q + name + q))) bad.push(`no URL: ${name} at ${p}:${line} is no route key in its source`);
+  }
+  return bad;
+};
 // a Node whose v8.startCpuProfile takes no sampling interval (before 26; CI runs 24) times nothing: the three tests of a timed child are a gap there, not a pass
 const TIMED = { skip: v8.startCpuProfile?.length > 0 ? false : 'this Node cannot start a CPU profile at a set interval: the dashboard is not timed on it' };
 const KEYS = ['v', 'src', 'kind', 'cmd', 'at', 'w', 'interval_us', 'counted', 'wall_us', 'idle_us', 'gc_us', 'program_us', 'other_us', 'own_us', 'rest_us', 'files'];
@@ -220,7 +232,7 @@ test('no URL, planted: a handler named by its route key in the source at its lin
   const lineOf = name => compactProfile(profileOf([[[frame(name, lanes, line - 1)], 1000]]), at, src);
   assert.ok(line > 0);
   assert.deepEqual(urlsIn([lineOf('GET /api/lanes')]), []);
-  for (const name of ['GET /api/lanes/abc123', 'tick?x=1']) assert.notDeepEqual(urlsIn([lineOf(name)]), [], name);
+  for (const name of ['GET /api/lanes/abc123', 'tick?x=1']) { const bad = urlsIn([lineOf(name)]); assert.ok(bad.length === 1 && bad[0].includes(`${name} at engine/dash/routes/lanes.mjs:${line}`), `${name}: ${bad}`); }
 });
 
 test('a test process, a temp META_ROOT, a lane worktree\'s engine and policy.code.use false open no session', () => {
