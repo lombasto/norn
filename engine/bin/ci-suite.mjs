@@ -28,6 +28,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseKnown, judge, suiteEnv, pickTests, isBrowserTest, timeRow, pulseLine, CENSUS_PRELOAD, censusEnv, censusCount } from '../lib/cisuite.mjs';
 import { procsNaming, leakAfter } from '../lib/testprocs.mjs';
 import { killTree } from '../lib/killtree.mjs';
+import { treeOf } from '../lib/kills.mjs';
+import { procList } from '../lib/jobguard.mjs';
 import { listProcsAsync } from '../lib/strays.mjs';
 import { acquireGate, GATE_WAIT_MIN } from '../lib/gatelock.mjs';
 import { holdJob } from '../lib/jobguard.mjs';
@@ -185,6 +187,28 @@ if (process.platform === 'win32') { const j = await holdJob(process.pid, { name:
 // the pids (never a listed red: KNOWN-REDS cannot hold it), and the suite kills them. 11-13: 22 supervisor + fake-executor pairs.
 const running = new Map();
 let doneN = 0;
+// inbox-hang S1 (CI 48181076613): inbox-live passed every row, then sat to the cap with one process under the suite and nothing named.
+// Under the runner's default isolation a grandchild that inherits the file subprocess's stdout holds the runner's pipe after that
+// subprocess ended, and names no temp dir (fixture ci-suite-held/runner-held.test.mjs). So the cap names, from the listing its kill then
+// walks: the runner's tree, and every process born since the file started whose parent is gone (Windows keeps an orphan's dead parent
+// pid, POSIX hands it to init) with its tree, less another running file's tree - an orphan's own file cannot be told; and whether the
+// file's test subprocess had ended. A hang stays red: this only says what held it.
+const runners = new Map();
+const tail2 = p => p.split(/[\\/]+/).filter(Boolean).slice(-2).join('/');
+// a command line's head, every absolute path cut to its last two parts: no home path or user name in a CI log
+const cmdHead = cmd => { const s = String(cmd || '').replace(/"((?:[A-Za-z]:)?[\\/][^"]*)"|(?<![\w.\\/])((?:[A-Za-z]:)?[\\/][^\s"]*)/g, (m, q, u) => tail2(q ?? u)).replace(/"/g, '').replace(/\s+/g, ' ').trim(); return s.length > 120 ? `${s.slice(0, 120)}...` : s; };
+const heldAt = (pid, f, t0, ps, others) => {
+  if (!ps.length) return 'the process listing at the cap failed';
+  const now = Date.now(), byPid = new Map(ps.map(p => [p.pid, p])), tree = treeOf(pid, ps).filter(p => byPid.has(p.pid)), mine = new Set(tree.map(p => p.pid));
+  const elsewhere = new Set(others.flatMap(o => treeOf(o, ps).map(p => p.pid)));
+  const gone = p => { const par = byPid.get(p.ppid); return !par || (process.platform !== 'win32' && p.ppid === 1) || (par.created != null && p.created != null && par.created > p.created); };
+  // POSIX lists a start time in whole seconds: a second of slack before the file's start
+  const orphans = ps.filter(p => !mine.has(p.pid) && !elsewhere.has(p.pid) && p.created != null && p.created >= t0 - 1000 && gone(p)).sort((a, b) => a.created - b.created)
+    .flatMap(o => treeOf(o.pid, ps)).filter(p => !mine.has(p.pid) && !elsewhere.has(p.pid) && (mine.add(p.pid), true));
+  const sub = tree.find(p => p.ppid === pid && fwd(p.cmd).toLowerCase().includes(path.basename(f).toLowerCase())), all = [...tree, ...orphans];
+  const one = p => `pid ${p.pid} ${p.name || '?'} ${p.created != null ? Math.round((now - p.created) / 1000) : '?'} s old "${cmdHead(p.cmd)}"${p.pid === pid ? ' [runner]' : p === sub ? ' [subprocess]' : orphans.includes(p) && gone(p) ? ' [parent gone]' : ''}`;
+  return `at the cap its test subprocess ${sub ? `was alive (pid ${sub.pid})` : 'had ended'}, alive under it: ${all.length ? all.slice(0, 12).map(one).join('; ') : 'nothing listed'}${all.length > 12 ? `; ${all.length - 12} more` : ''}`;
+};
 const runFile = (name, f, i) => new Promise(resolve => {
   const ft = path.join(tmp, `${name}-${i}`), out = path.join(tmp, `${name}-${i}.jsonl`);
   fs.mkdirSync(ft);
@@ -200,17 +224,21 @@ const runFile = (name, f, i) => new Promise(resolve => {
   child.stdout.on('data', d => buf.push(d)); child.stderr.on('data', d => buf.push(d));
   let hung = false, ended = false, held = false;
   // DEC-1088: its kills are receipted (kills.mjs: the calling run's state, else <tmp>/norn-kills.jsonl)
-  const cap = setTimeout(() => { hung = true; killTree(child.pid, { killer: `ci-suite pid ${process.pid}`, reason: `${f}: no exit within the ${capS} s per-file cap` }); }, capS * 1000);
+  runners.set(f, child.pid);
+  let atCap = '';
+  // inbox-hang S1: the listing is taken BEFORE the kill (heldAt names what was alive), and the kill walks that same listing
+  const cap = setTimeout(() => { hung = true; const ps = procList(); atCap = heldAt(child.pid, f, t0, ps, [...runners].filter(([g]) => g !== f).map(([, p]) => p));
+    killTree(child.pid, { killer: `ci-suite pid ${process.pid}`, reason: `${f}: no exit within the ${capS} s per-file cap` }, ps.length ? { list: () => ps } : {}); }, capS * 1000);
   // close-exit: 'close' waits for every holder of the file's stdout/stderr, so a grandchild that keeps them ended a file never (the
   // cap then killed a dead pid and no 'exit' came again: the shard sat to the job's 60 min timeout). Every exit arms a 5 s bound; past
   // it the file ends with its exit code, a LEAK names the held stdio, and our ends of the pipes are dropped. The cap is for no exit only.
   child.on('exit', (code, sig) => { clearTimeout(cap); setTimeout(() => { held = !ended; end(code, sig); child.stdout.destroy(); child.stderr.destroy(); }, 5000).unref(); });
   const end = (status, signal) => {
-    if (ended) return; ended = true; clearTimeout(cap); running.delete(f); doneN++;
+    if (ended) return; ended = true; clearTimeout(cap); running.delete(f); runners.delete(f); doneN++;
     const wall = Date.now() - t0;
     process.stdout.write(Buffer.concat(buf));
     console.log(`ci-suite: done ${f}`);
-    const hang = hung ? { file: f, name: `no exit within the ${capS} s per-file cap (killed)` } : null;
+    const hang = hung ? { file: f, name: `no exit within the ${capS} s per-file cap (killed); ${atCap}` } : null;
     const lines = fs.existsSync(out) ? fs.readFileSync(out, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l)) : null;
     const row = { ...timeRow(f, wall, lines ?? []), phase: name, ...(census ? censusCount(cd) : {}) };
     const fails = lines ? lines.filter(x => x.top == null)
