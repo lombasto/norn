@@ -5,7 +5,7 @@
 // and kind, since when, as of when, what was taken (one run in N, blocks off) and what was skipped. S9: `norn code use add <file> --source <name>`
 // hands an LCOV file over as one run of that source (codeuselcov.mjs parseLcov), its own spool file written whole; the next fold takes it.
 // RM-a-95 S4: `norn code use rust build|export <part>` does the same for Norn's own Rust parts: a coverage build of the part (rustbin.mjs
-// binOf cov), whose LLVM profiles llvm-profdata merges and llvm-cov exports as LCOV, handed over as the source rust.
+// covOf), whose LLVM profiles llvm-profdata merges and llvm-cov exports as LCOV, handed over as the source rust.
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -14,7 +14,7 @@ import { readJsonS } from './fsnap.mjs';
 import { atomicWrite } from './policy.mjs';
 import { USE, useDir, slotFile, rustDir, rustProfile, RUST_PROFILE_NAME } from './codeuse.mjs';
 import { parseLcov, rebaseCrate } from './codeuselcov.mjs';
-import { RUST_PARTS, binOf, buildOf, ensurePart, llvmTools } from './rustbin.mjs';
+import { RUST_PARTS, covOf, buildOf, ensurePart, llvmTools } from './rustbin.mjs';
 import { fail } from './clierr.mjs';
 import { USE_STORE, USE_STEPS, foldUse, useAt, homesText } from './codeusestore.mjs';
 import { graphAt } from './codegraph.mjs';
@@ -152,7 +152,7 @@ function exportVariant({ at, exe, names, dir, T, run, repo }) {
 function rustCmd(f, { out, err, state, repo, now, run, rust }) {
   const [, verb, p] = f._, { bin, dir } = RUST_PARTS[p], no = m => fail(err, `code use rust ${verb}: ${m}`, null);
   if (verb === 'build') {
-    const exe = binOf(p, { ...rust, cov: true }), sha = path.basename(exe).slice(bin.length + 1, bin.length + 13);
+    const exe = covOf(p, rust), sha = path.basename(exe).slice(bin.length + 1, bin.length + 13);
     const b = ensurePart(p, { ...rust, cov: true, run, err, start: () => err(`building ${bin}'s cov variant (a cold norn-code takes minutes): ${buildOf(p, { ...rust, cov: true })}`) });
     if (!b.ok) return no(b.why);
     const profile = rustProfile(state, p, sha);
@@ -166,7 +166,7 @@ function rustCmd(f, { out, err, state, repo, now, run, rust }) {
   if (!T.ok) return no(T.why);
   const at = rustDir(state, p), left = [], groups = new Map();
   for (const n of (() => { try { return fs.readdirSync(at); } catch { return []; /* no folder yet: no profile was ever written, the "nothing to take" below */ } })().filter(n => n.endsWith('.profraw')).sort()) {
-    const sha = RUST_PROFILE_NAME.exec(n)?.[1], exe = sha && binOf(p, { ...rust, cov: true, source: sha });
+    const sha = RUST_PROFILE_NAME.exec(n)?.[1], exe = sha && covOf(p, { ...rust, source: sha });
     if (!sha) left.push(`${n} (no source hash in its name)`);
     else if (!fs.existsSync(exe)) left.push(`${n} (no ${path.basename(exe).replace(/\.exe$/, '')} in the store)`);
     else groups.set(exe, [...(groups.get(exe) ?? []), n]);

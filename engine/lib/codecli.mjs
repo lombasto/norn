@@ -47,7 +47,7 @@ import { foldable } from './codeusestore.mjs';
 import { timeCmd, timeFoldable, timeTop, timeFile, sessionsAt, TIME_USAGE } from './codetimestore.mjs';
 import { rankCmd, readRank, RANK_USAGE, RANK_FILE } from './coderank.mjs';
 import { useDir, rustDir, RUST_PROFILE_NAME } from './codeuse.mjs';
-import { RUST_PARTS, binOf } from './rustbin.mjs';
+import { RUST_PARTS, covOf } from './rustbin.mjs';
 import { timeDir } from './codetime.mjs';
 import { meaningCmd, meaningOf, MEANING_USAGE } from './codemeaning.mjs';
 import { summaryCmd, SUMMARY_USAGE, readAreas, nextArea, inputsFile, summaryFile, triedFile } from './codesummary.mjs';
@@ -348,7 +348,7 @@ function tickFold(store, can, p, state, o) { return can(state, o.now ?? Date.now
  *  by a cov variant the store holds (what the export takes; an orphan it would only name again), not while one started in the last 15
  *  minutes (the mark <state>/code/rust-<part>.started), so at most once a fold -> the tick-log words | null */
 export function tickRust(p, state, o = {}) {
-  const waits = part => { try { return fs.readdirSync(rustDir(state, part)).some(n => { const sha = RUST_PROFILE_NAME.exec(n)?.[1]; return sha && fs.existsSync(binOf(part, { cov: true, source: sha, ...o.rust })); }); } catch { return false; /* no folder: no counted process of the part yet */ } };
+  const waits = part => { try { return fs.readdirSync(rustDir(state, part)).some(n => { const sha = RUST_PROFILE_NAME.exec(n)?.[1]; return sha && fs.existsSync(covOf(part, { source: sha, ...o.rust })); }); } catch { return false; /* no folder: no counted process of the part yet */ } };
   return Object.keys(RUST_PARTS).filter(waits).map(part => startGapped('use', ['rust', 'export', part], p, state, { ...o, mark: `rust-${part}`, words: `code use rust export ${part}` })).filter(Boolean).join('; ') || null;
 }
 /** code-heat S6: `norn code rank --write` detached when rank.json is older than index.json, the use store's meta.json or the time store's

@@ -10,7 +10,7 @@ import { spawnSync, spawn, execFile } from 'node:child_process';
 import { fwd } from './config.mjs';
 import { readJsonS } from './fsnap.mjs';
 import { globToRe } from './dlvgit.mjs';
-import { binOf, buildOf, partProblem, CODE_STORE_SCHEMA as STORE_SCHEMA } from './rustbin.mjs';
+import { binOf, covOf, buildOf, partProblem, CODE_STORE_SCHEMA as STORE_SCHEMA } from './rustbin.mjs';
 import { rustUse } from './codeuse.mjs';
 
 /** every edge kind norn-code writes; LOAD_KINDS order loading (cycles' default); FAN_KINDS count for fan-in / fan-out */
@@ -51,7 +51,7 @@ function codeOut(args, r) {
 /** RM-a-95 S5: which norn-code a spawn runs (codeuse.mjs rustUse, drawn per spawn): a counted one the cov variant, with its profile in
  *  its env. o: { store, and rustUse's env, rand, rule } -> { exe, env (the spawn's whole env) | undefined (this process's) } */
 export function codeExe({ store, ...o } = {}) {
-  const u = rustUse('code', { release: binOf('code', { store }), cov: binOf('code', { store, cov: true }), ...o });
+  const u = rustUse('code', { release: binOf('code', { store }), cov: covOf('code', { store }), ...o });
   return { exe: u.exe, env: u.env ? { ...process.env, ...u.env } : undefined };
 }
 // every read and process start of the graph's readers is a step [op, ...args] its body yields (locate, graphBody, query: generators), and
