@@ -183,13 +183,17 @@ function outsideOf(parts, facts, o, since, now, perPct) {
     run_sessions: runSess, residual: { usd: res, pct: H.usd ? res / H.usd * 100 : null }, sessions: sessions.sort((a, b) => b.usd - a.usd) };
 }
 
+// usage-context S1b: the account cache's sessions every ended Claude run is priced from - handed (STATUS: homeSessions) or read from the file
+// that also gives the sessions outside runs (norn usage, the Spend worker)
+const sessionsOf = o => o.sessions ?? (o.accountFile ? sessionUsage(o.accountFile) : null);
 /**
  * parts: [{ project, items (fold items), dlvs: [{ id, runs, merged_at }], root?, state? (its folders: the sessions outside runs) }]; o: { now, week (bool: the plan's weekly window from
  * resetAt), resetAt, usdPerPct, projectsDir, codexDir, cache, memo, store (ctxitems openStore: an ended run on record is not read again),
  * sources (bool: read every run's transcript for its producers), money (bool: the $ only - no run's turns, context or transcript effort,
- * so no transcript of an ended run that has its end usage is read: STATUS's top-keys line, usage-context S7d),
+ * so no transcript of an ended run is read - it is its session: STATUS's top-keys line, usage-context S7d),
  * readings (calib.readingsNow: the account's weekly + model readings, printed under the header; none = no line), accountFile (the account cache:
- * the sessions outside runs; none = outside null) }
+ * the ended Claude runs' sessions and the sessions outside runs; none = outside null), sessions (cost.mjs sessionUsage: the runs' sessions without
+ * the outside block; S1b) }
  * -> { since, days, window, rows (per project / lane / stage; model: its runs' families joined by +, '-' none known), models (per runKey:
  * key { model, family, label, window, effort }), cross ([{ project, lane, agent, cells (per key, with usd_per_turn, turns_per_piece) }]),
  * totals (unmeasured: the runs with no transcript left, not priced), top (each with key and effort_ran when its transcript ran at another effort), outside ({ headline, runs, hand, elsewhere, run_sessions, residual,
@@ -199,7 +203,7 @@ export function usageWeek(parts, o = {}) {
   const now = o.now ?? Date.now(), resetMs = Date.parse(parseReset(o.resetAt) ?? o.resetAt ?? '');
   const week = !!o.week && Number.isFinite(resetMs), since = week ? weekStart(resetMs, now) : now - 7 * DAY;
   const cache = o.cache || new Map(), memo = o.memo || new Map(), smemo = o.smemo || new Map(), perPct = o.usdPerPct || null;
-  const facts = [], prod = new Map(), files = new Map(), windowRuns = [], cat = loadCatalogue(), sessions = o.sessions ?? (o.accountFile ? sessionUsage(o.accountFile) : null);
+  const facts = [], prod = new Map(), files = new Map(), windowRuns = [], cat = loadCatalogue(), sessions = sessionsOf(o);
   for (const p of parts) {
     const inWin = (p.items || []).filter(i => i.kind === 'run' && Date.parse(i.created) >= since && Date.parse(i.created) <= now);
     windowRuns.push(...inWin);

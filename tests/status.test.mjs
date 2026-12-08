@@ -295,7 +295,7 @@ test('status: CI main line from gh run list, cached 10 min, a gh failure reads u
 });
 
 // META-USAGE-WEEK: the weekly estimate rolls at the weekly reset; the rate window is always the trailing 2 h (fixed clock)
-import { parseReset, nextReset, refreshAccountUsage } from '../engine/lib/cost.mjs';
+import { parseReset, refreshAccountUsage } from '../engine/lib/cost.mjs';
 import { usageRefusal } from '../engine/lib/usageguard.mjs';
 import { readingFile, readingStamp } from '../engine/lib/liveusage.mjs';
 import { usageWeek } from '../engine/lib/usageweek.mjs';
