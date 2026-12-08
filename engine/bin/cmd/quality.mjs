@@ -36,6 +36,7 @@ import { stageSizes, verdict, sizingThresholds, agentSizes, startupNeed, rowFor,
 import { ctxLimits } from '../../lib/ctxlimit.mjs';
 import { usageWeek, formatUsageWeek, fileLine } from '../../lib/usageweek.mjs';
 import { accountCacheFile } from '../../lib/cost.mjs';
+import { savingsOf, formatSavings } from '../../lib/savings.mjs';
 import { readingsNow } from '../../lib/calib.mjs';
 import { idleReport, formatIdle, findSession, CAP } from '../../lib/idlegaps.mjs';
 import { threadFile } from '../../lib/chatact.mjs';
@@ -401,6 +402,37 @@ export function usageCmd(argv, env, out, err) {
     return 0;
   } catch (e) {
     if (e instanceof RunError || e instanceof ConfigError) return fail(err, e.message, USAGE_USAGE);
+    throw e;
+  }
+}
+
+// savings S1 (RM-b-23): what the hand-offs saved against one plain session per task (lib/savings.mjs), with the check-ins' cost and the net
+export const SAVINGS_USAGE = 'usage: norn savings [--project <name | project.json> | --state D | --all] [--days N] [--json] [--machine F] [--now UTC]    (read-only; the ended runs '
+  + 'of the last N days (default 7): their cost against the same model calls as one plain session per task with no hand-off - saved, check-ins, net, each with its range - '
+  + 'per lane + stage, the counts priced nowhere, the priced / CLI cost ratio and how it is estimated; --all = every project of machine.json)';
+export function savingsCmd(argv, env, out, err) {
+  try {
+    const flags = {};
+    for (let i = 0; i < argv.length; i++) {
+      const a = argv[i];
+      if (['--all', '--json'].includes(a)) { flags[a.slice(2)] = true; continue; }
+      if (!['--project', '--state', '--machine', '--days', '--now'].includes(a)) throw new RunError(`unexpected ${a}`);
+      if (i + 1 >= argv.length) throw new RunError(`${a} needs a value`);
+      flags[a.slice(2)] = argv[++i];
+    }
+    if (flags.all && (flags.project || flags.state)) throw new RunError('--all or --project / --state, not both');
+    const now = flags.now ? Date.parse(flags.now) : Date.now(), days = flags.days === undefined ? 7 : Number(flags.days);   // the caller's clock (tests pin it)
+    if (!Number.isFinite(now)) throw new RunError(`--now ${flags.now} is not a date`);
+    if (!(days > 0)) throw new RunError(`--days must be a number above 0 (got ${flags.days})`);
+    const m = machineOf(flags, env);
+    if (flags.all && !m.machine?.projects?.length) throw new RunError(`--all needs a machine.json with projects (${m.mf})`);
+    const targets = flags.all ? m.machine.projects.map(p => loadProject(p.config, { meta: m.root })).map(p => ({ name: p.name, state: p.state })) : [where(flags, env)].map(t => ({ name: t.project?.name, state: t.state }));
+    const parts = targets.map(t => ({ project: t.name || path.basename(path.resolve(t.state)), items: Object.values(loadState(t.state).items), state: t.state }));
+    const s = savingsOf(parts, { now, days, projectsDir: projectsDirOf(m.machine, env) });
+    out(flags.json ? JSON.stringify(s, null, 1) : formatSavings(s));
+    return 0;
+  } catch (e) {
+    if (e instanceof RunError || e instanceof ConfigError) return fail(err, e.message, SAVINGS_USAGE);
     throw e;
   }
 }
@@ -849,6 +881,7 @@ export const COMMANDS = {
   audit: { run: auditCmd, usage: AUDIT_USAGE },
   fix: { run: fixCmd },
   usage: { run: usageCmd, usage: USAGE_USAGE, help: [['Plan and land work', 110, 'norn usage                        where the week\'s tokens went: per lane + stage, top 5 spenders (--sources: what fills the contexts, the files read most)\n                                   (--idle: what idle gaps cost a session\'s prompt cache, the replay of a capped keep-warm ping)']] },
+  savings: { run: savingsCmd, usage: SAVINGS_USAGE, help: [['Plan and land work', 112, 'norn savings                      what the hand-offs saved against one plain session per task: saved, check-ins, net, with ranges']] },
   runstats: { run: runstatsCmd, usage: RUNSTATS_USAGE, help: [['Plan and land work', 115, 'norn runstats                     the box score: per ended worker run its facts, per lane / config / dwarf an index against the crew']] },
   tokens: { run: tokensCmd, help: [['Plan and land work', 120, 'norn tokens check                 the token counter\'s error per model against the runs\' own counts; whether its weights hold']] },
   speed: { run: speedCmd, help: [['Plan and land work', 140, 'norn speed                        worker speed: tok/s, the wall split (model, tests, build, git, agent, lock waits, tools, idle) by workers running, the lock verdict']] },
