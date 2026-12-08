@@ -139,7 +139,14 @@ over an LCOV file for code use (docs/code-use.md, "Feeding a source"), and its f
   - **A V8 profile** (JSON with `nodes`, `samples`, `timeDeltas`: `node --cpu-prof`, Chrome's `Profiler.stop`, a session's
     `.cpuprofile`): compacted by the dashboard's own `compactProfile` with the repo's root, so its numbers follow the definitions
     above. Its file URLs are taken in their long form (a temp folder may come as an 8.3 short name). `--hz` is refused: the profile
-    carries its own times. A browser profile names its scripts by `http://` URLs, which lie under no folder: not supported yet.
+    carries its own times.
+  - **A browser profile** of the dashboard is such a V8 profile too (the DevTools protocol's `Profiler.start` / `Profiler.stop`,
+    its `profile` saved as JSON), fed as `--source browser`. DevTools > Performance > save writes a trace (`traceEvents`), not a V8
+    profile: refused as neither format. The browser names its scripts by the URLs it loaded them from: a URL of
+    `http://127.0.0.1`, `localhost` or `[::1]` (any port, the query dropped) is the repo file the dashboard serves for its path
+    (`engine/lib/dashserved.mjs` `servedFile`, the table `routes/files.mjs` serves from: `/ui.mjs` -> `engine/dash/ui.mjs`,
+    `/lib/nid.mjs` -> `engine/lib/nid.mjs`, `/pages/<f>`, `/norn/<f>`, `/` -> `engine/dash/index.html`). Another host's frame, or a
+    path the dashboard serves no file for, adds to `other`. Only Norn's own repo holds these files, so feed it with `--project norn`.
   - **Collapsed stacks**: one stack a line, frames joined by `;`, the sample count at the end. py-spy's `--format raw` writes a frame
     as `name (<path>:<line>)`, the line the frame stood on, and a sample with no Python frame as ` 1` (other). inferno's folded
     output (`inferno-collapse-perf`, `cargo flamegraph`) has symbol names only. `--hz N` is the sampler's rate (py-spy's default is
@@ -172,6 +179,10 @@ norn code time add session.folded --source "play session" --project hero
 # JavaScript (run here: Node 26.14, Windows 11)
 node --cpu-prof --cpu-prof-dir prof game.js
 norn code time add prof/<the .cpuprofile written> --source "play session" --project hero
+
+# The dashboard in a browser (not run here yet: tests/codetimeadd.test.mjs feeds a profile of the same shape): a DevTools protocol
+# session on the dashboard's tab sends Profiler.enable, Profiler.start, then Profiler.stop and saves its `profile` as dash.cpuprofile
+norn code time add dash.cpuprofile --source browser --project norn
 ```
 
 - py-spy on Windows: started with a bare `python` (from Git Bash and from cmd on this machine) it stopped with "A device attached
