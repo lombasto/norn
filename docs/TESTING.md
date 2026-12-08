@@ -65,6 +65,9 @@ ci.yml's `rust` job builds norn-hook, norn-code and norn-jobguard once per OS (R
 with the store's bin/ cached by the parts' sources, and runs norn-code's cargo test, fmt and clippy in that build's target dir. Each
 shard restores the same cache, so its ensurePart and the suite's `test.before(rustReady)` find the binaries and build nothing (on a
 cache miss they build them).
+A macOS `rust` leg that GitHub never gave a runner (cancelled after 15 min with no step; `needs.rust.result` reads `abandoned`) is not
+run, not red: `suite` passes it with a `::warning::` that names the gap (ciwatch `legVerdicts`). GitHub still calls that run `failure`,
+so the CI watch and the run page show it red (RM-5). Any other macOS end that is not success fails `suite`.
 
 ## The run budget: policy.tests (ruling Q-28, test-diet S1)
 
