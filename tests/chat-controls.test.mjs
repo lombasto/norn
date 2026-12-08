@@ -17,10 +17,13 @@ test('R1 the browser: a filter of the controller window stays pressed and applie
     await pg.ev('document.querySelector("#cwin [data-cwf=talk]").click()');
     const pressed = 'document.querySelector("#cwin [data-cwf][aria-pressed=true]")?.dataset.cwf';
     assert.equal(await pg.ev(pressed), 'talk', 'pressed after the click');
-    await pg.ev('document.querySelector("#main").dataset.mark = "old"');
-    record(f.pa.state, { kind: 'directive', ev: 'create', by: 'owner', data: { text: 'a live change', via: "cli" } });
-    assert.ok(await pg.until('document.querySelector("#main").dataset.mark !== "old"', 30000), 'the page re-rendered');
+    // X2c: the live re-render is the window's own (its feed read again on the record, chatview setSide), not the page's: Lanes reads the
+    // same after a record and its paint is skipped. A new question adds a needs-you row, which the pressed filter must hide
+    const q = record(f.pa.state, { kind: 'question', ev: 'create', by: 'checkin', data: { title: 'a live change', options: [{ key: 'a', text: 'yes' }, { key: 'b', text: 'no' }] } }).id;
+    const row = `document.querySelector('#cwin #thread li[data-key="n${q}"]')`;
+    assert.ok(await pg.until(`!!${row}`, 30000), 'the window re-rendered live: the row of the question came');
     assert.equal(await pg.ev(pressed), 'talk', 'still pressed after the live re-render');
+    assert.equal(await pg.ev(`${row}.hidden`), true, 'and applied: the new needs-you row is hidden under "you + controller"');
   } finally { await pg?.close(); await f.done(); }
 });
 
