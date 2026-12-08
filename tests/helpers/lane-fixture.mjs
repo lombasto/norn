@@ -87,10 +87,10 @@ export function laneFixture(build, { home = 'b' } = {}) {
     supersede: (d, by, why, h = -3) => dlvEv('supersede', d, { by, why }, h, 'controller'),
     revert: (d, commit, h = -3) => dlvEv('revert', d, { how: 'git', commit }, h, 'checkin'),
     /** GitHub's answer for the deliverable's last PR, written as the tick's ask stores it (deliverables.mjs latchMerged: deliverables-pr.json
-     *  by URL), answered at h; the world's rows are read back from it (prRows). A PR with no answer is not read */
-    prRow: (d, { state: said = 'open', auto = false, approved = false }, h = -0.25) => {
+     *  by URL), answered at h; the world's rows are read back from it (prRows). A PR with no answer is not read. checks: prcache.mjs checksWord */
+    prRow: (d, { state: said = 'open', auto = false, approved = false, draft = false, checks = null }, h = -0.25) => {
       const url = loadDeliverables(state)[d].history.findLast(x => x.ev === 'pr').data.url;
-      prs[url] = { at: iso(h), state: { merged: 'MERGED', closed: 'CLOSED' }[said] ?? 'OPEN', merged_at: null, merge_commit: null, review: approved ? 'APPROVED' : null, closed_at: null, draft: false, auto, head: null, merge_state: null, checks: null };
+      prs[url] = { at: iso(h), state: { merged: 'MERGED', closed: 'CLOSED' }[said] ?? 'OPEN', merged_at: null, merge_commit: null, review: approved ? 'APPROVED' : null, closed_at: null, draft, auto, head: null, merge_state: null, checks };
       fs.writeFileSync(prFile(b.state), JSON.stringify(prs)); },
     /** the project's policy (its lane rules: idle_lanes.hours, done_lanes.archive_days) */
     policy: p => { policy = p; },

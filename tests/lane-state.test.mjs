@@ -50,6 +50,7 @@ import { digest } from '../engine/lib/digest.mjs';
 import { loadProject } from '../engine/lib/config.mjs';
 import { projectFile } from './helpers/dash-fixture.mjs';
 import { readResult } from '../engine/lib/result.mjs';
+import { noteAutoTry } from '../engine/lib/deliverables.mjs';
 import { runProgress } from '../engine/lib/progress.mjs';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
 
@@ -73,12 +74,18 @@ const dec3 = b => {
   b.brief('x-S2', ['one', 'two', 'three']);
   const r2 = b.queue('x', { stage: 'S2', brief: 'briefs/x-S2.md' }); b.walk(r2, false, [CAP]); b.stages('x', ['S2'], 'RM-1'); return r2;
 };
-const parked7 = b => { b.lane('x'); const r1 = b.run('x', 'done'); const d = b.dlv('x', r1); b.pr(d, 12); b.prRow(d, { auto: false }); b.park('x', 'wait for the design'); return d; };
+const parked7 = b => { b.policy({ pr: { auto_merge: false } }); b.lane('x'); const r1 = b.run('x', 'done'); const d = b.dlv('x', r1); b.pr(d, 12); b.prRow(d, { auto: false }); b.park('x', 'wait for the design'); return d; };
 const done1 = b => { b.lane('x'); return b.run('x', 'done'); };
+// lane-pr-wait: a DONE run's PR #12 open, GitHub auto-merge not on, not approved, with GitHub's answer (said: prRow's) under the project's pr policy
+const prWait = (b, said, pr = null) => { if (pr) b.policy({ pr }); const r1 = done1(b); const d = b.dlv('x', r1); b.pr(d, 12); b.prRow(d, said); return d; };
+// Norn's auto-merge ask GitHub refused, as merge-land stores it (deliverables.mjs AUTO_FILE, noteAutoTry)
+const refuseAuto = (b, n) => noteAutoTry(b.state, `https://github.com/o/r/pull/${n}`, { head: null, on: false, why: 'Pull request is in clean status', merge_state: null, at: iso(-0.2) });
+const RED12 = 'PR #12: checks red, the controller queues its fix run';
 // facts as [key, run, words]: the words are the fact's own (factWords adds another run's name)
 // a run that exited on auth (class login | vendor) and the launcher's re-queue of it -> the queued run
 const authRequeue = (b, cls) => { b.lane('x'); const r1 = b.run('x', null, { h: -1 }); b.end(r1, 'auth', -0.5, { exit: 1, auth_class: cls }); return b.queue('x', { data: { requeue_of: r1 }, h: -0.4 }); };
 const row = (state, reason, who, run, stage, group, facts = [], acts = []) => ({ state, reason, who, run, stage, group, facts: facts.map(([key, of, words]) => ({ key, run: of, words })), acts });
+const APPROVE12 = row('waits-you', 'Waits for you: approve PR #12 (RUN-1, S1)', 'you', 'RUN-1', 'S1', 'needs', [['delivery', 'RUN-1', 'PR #12 open, awaits your approval']]);
 const DIRTY6 = '6 uncommitted files in wt/x (a.rs, b.rs, c.rs, ...) at the 17:00Z scan, no run uses it';
 const NO_GIT = 'not checked against git yet (no git facts read)', OFF = '2 commits not on main: no pull request, no run - open a pull request, or drop them';
 // the tick's rule (the rule fact lifecycle.mjs tickLanes acts on): a parked lane whose work is on main archives at the next tick, a done lane 7 days after its end
@@ -366,8 +373,19 @@ export const SCENARIOS = [
     row('running', `Paused by the controller until RUN-2 (audit) ends (then norn resume RUN-1): ${SLOT}; RUN-1 hands off, then resumes at the front`, 'nobody', 'RUN-1', 'S1', 'running')],
   // ---- S6 (CHECK-C3 section 6): every reader gets the PR's state - the row the owner must see where a PR waits for them (usage-context
   // and doc-findings-view on 5 December: the page said approve PR #501, STATUS.md "Norn resumes it by itself"), the project's lane rules
-  ['57 done, PR #12 open, auto-merge off, not parked', b => { const r1 = done1(b); const d = b.dlv('x', r1); b.pr(d, 12); b.prRow(d, { auto: false }); },
-    row('waits-you', 'Waits for you: approve PR #12 (RUN-1, S1)', 'you', 'RUN-1', 'S1', 'needs', [['delivery', 'RUN-1', 'PR #12 open, awaits your approval']])],
+  ['57 done, PR #12 open, policy.pr.auto_merge off, not parked', b => { prWait(b, {}, { auto_merge: false }); }, APPROVE12],
+  // lane-pr-wait (owner, 8 Dec, code-heat's PR #749: "says open inbox but no message in inbox"): an open PR whose GitHub auto-merge Norn has
+  // not asked for yet (its checks red, then running) under policy.pr.auto_merge on is Norn's - it merges the PR once its checks pass
+  // (mergeland.mjs autoMergeOpen, the tick) - or, red, its fix run's. It waits for you only where Norn will not merge it: the policy
+  // off (57), GitHub refused Norn's ask, a draft (Norn leaves drafts alone)
+  ['57a done, PR #12 checks red, auto-merge not asked, the policy on', b => prWait(b, { checks: 'red' }),
+    row('landing', `RUN-1 done (S1): ${RED12}`, 'the controller', 'RUN-1', 'S1', 'land', [['delivery', 'RUN-1', RED12]])],
+  ['57b the same, its checks running', b => prWait(b, { checks: 'pending' }),
+    row('landing', 'RUN-1 done (S1): PR #12: checks running, merges when they pass', 'Norn', 'RUN-1', 'S1', 'land', [['delivery', 'RUN-1', 'PR #12: checks running, merges when they pass']])],
+  ['57c the same, its checks green', b => prWait(b, { checks: 'green' }),
+    row('landing', 'RUN-1 done (S1): PR #12: checks green, Norn merges it on its next tick', 'Norn', 'RUN-1', 'S1', 'land', [['delivery', 'RUN-1', 'PR #12: checks green, Norn merges it on its next tick']])],
+  ['57d the same once GitHub refused Norn\'s auto-merge ask', b => { prWait(b, { checks: 'green' }); refuseAuto(b, 12); }, APPROVE12],
+  ['57e a draft PR, its checks green', b => prWait(b, { checks: 'green', draft: true }), APPROVE12],
   ['58 no run for 5 h in a project whose lanes idle after 4', b => { b.policy({ idle_lanes: { hours: 4 } }); b.lane('x', { h: -5.5 }); },
     row('new', 'Idle: no run for 5 h - start it, park it or archive it', 'the controller', null, null, 'old')],
   // the pin rows: right today by CHECK-C3's probes, held from here (section 2, instances 12, 18 and 11). 59: a done lane that made no
