@@ -1,5 +1,6 @@
 // RM-18 S2 + stage NAV: the status strip of the three Norns (server stripOf -> /api/strip .strip): Urd landed today + last landed,
-// Verdandi running + parked, Skuld open questions + queued + next check-in; the rendered strip links running to Runs, needs to Inbox.
+// Verdandi running + parked, Skuld open questions + queued + next check-in; the rendered strip links running to Runs; its needs count opens
+// the controller window's inbox panel on Needs you (X2d: no link points at the Inbox page).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -33,19 +34,22 @@ test('the strip counts landed, running, parked, questions, queued and times the 
     const start = ck.ts;   // the start event's own time
     assert.equal(s.checkin.next, new Date(Date.parse(start) + every * 60000).toISOString(), 'next check-in = last check-in start + cadence');
     const h = renderStatus(ov, { look: 'norn', project: 'kestrel', now: Date.parse(ov.now) });
-    for (const [tone, tab] of [['verd', 'runs'], ['skuld', 'inbox']])
-      assert.match(h, new RegExp(`<span class="np tone-${tone}"><b>[A-Za-z]+</b><span><a href="\\?project=kestrel&amp;tab=${tab}" data-tab="${tab}"`), `${tone} links to ${tab}`);
+    assert.match(h, /<span class="np tone-verd"><b>[A-Za-z]+<\/b><span><a href="\?project=kestrel&amp;tab=runs" data-tab="runs"/, 'verd links to runs');
+    assert.match(h, /<span class="np tone-skuld"><b>[A-Za-z]+<\/b><span><button type="button" class="lnk" data-act="cw-panel" title="[^"]+"><b>\d+<\/b> need you<\/button>/, 'X2d: skuld\'s needs open the panel on Needs you');
+    assert.ok(!h.includes('tab=inbox'), 'no link to the Inbox page');
     assert.deepEqual(ov.speed, { state: 'ok', worst: null }, 'no speed breach on a fresh dashboard');
     assert.ok(!h.includes('strip-slow'));
   } finally { await f.done(); }
 });
 
-// dash-speed S2: an open speed breach puts "slow: <route> <value> (budget <limit>)" in the strip, a link to the Inbox row (both looks)
+// dash-speed S2: an open speed breach puts "slow: <route> <value> (budget <limit>)" in the strip; X2d: it opens the panel on Needs you
+// with the speed card marked (both looks)
 const SLOW = { state: 'slow', worst: { budget: '/api/lanes p95_ms', route: '/api/lanes', value: 2300, limit: 200, unit: 'ms', since: '2026-12-01T14:05:00Z' } };
 test('the strip says slow: the worst open speed breach, its value and its budget', () => {
   for (const look of ['norn', 'classic']) {
     const h = renderStatus({ running: {}, speed: SLOW }, { look, project: 'kestrel' });
-    assert.match(h, /<a href="\?project=kestrel&amp;tab=inbox" data-tab="inbox" id="strip-slow"[^>]*>slow: <b>lanes<\/b> 2\.3 s \(budget 0\.2 s\)<\/a>/, look);
+    assert.match(h, /<button type="button" class="lnk" data-act="cw-panel" data-id="inbox-speed" id="strip-slow"[^>]*>slow: <b>lanes<\/b> 2\.3 s \(budget 0\.2 s\)<\/button>/, look);
+    assert.ok(!h.includes('tab=inbox'), `${look}: no link to the Inbox page`);
   }
   const loop = renderStatus({ running: {}, speed: { state: 'slow', worst: { budget: 'loop_max_ms', route: null, value: 331.4, limit: 250, unit: 'ms' } } }, { project: 'kestrel' });
   assert.ok(!renderStatus({ running: {}, speed: { state: 'ok', worst: null } }, { project: 'kestrel' }).includes('strip-slow'), 'ok: no slow word');
@@ -98,13 +102,14 @@ test('the status strip fits a phone in both looks and grounds, and each link is 
         assert.ok(await pg.until(`document.querySelector('#status-strip a')`, 60000), `${look}/${theme}: the strip shows`);
         assert.equal(await pg.ev('document.documentElement.scrollWidth'), 390, `${look}/${theme}: no sideways scroll on a phone`);
         assert.ok(await pg.ev(`(r => r.width === 0 || (r.left >= 0 && r.right <= 390))(document.querySelector('#nver').getBoundingClientRect())`), `${look}/${theme}: the version hides or fits`);
-        assert.equal(await pg.ev(`document.querySelectorAll('#status-strip a[href]').length`), 2, 'two real links: running -> Runs, need you -> Inbox');
-        assert.ok(await pg.ev(`[...document.querySelectorAll('#status-strip a')].every(a => { const r = a.getBoundingClientRect(); return r.left >= 0 && r.right <= 390 && r.width > 0 && r.height > 0; })`), `${look}/${theme}: every part on screen`);
-        assert.ok(await pg.ev(`[...document.querySelectorAll('#status-strip a')].every(a => { a.focus(); return document.activeElement === a; })`), 'every part takes keyboard focus');
+        assert.equal(await pg.ev(`document.querySelectorAll('#status-strip a[href]').length`), 1, 'one real link: running -> Runs (need you opens the panel, X2d)');
+        assert.ok(await pg.ev(`[...document.querySelectorAll('#status-strip a, #status-strip button')].every(a => { const r = a.getBoundingClientRect(); return r.left >= 0 && r.right <= 390 && r.width > 0 && r.height > 0; })`), `${look}/${theme}: every part on screen`);
+        assert.ok(await pg.ev(`[...document.querySelectorAll('#status-strip a, #status-strip button')].every(a => { a.focus(); return document.activeElement === a; })`), 'every part takes keyboard focus');
         await shot(pg, `strip-${look}-${theme}-390.png`);
         if (look === 'norn' && theme === 'dark') {
-          await pg.ev(`document.querySelector('#status-strip a[data-tab=inbox]').click()`);
-          assert.ok(await pg.until(`new URLSearchParams(location.search).get('tab') === 'inbox'`, 30000), 'the needs-you count opens Inbox');
+          await pg.ev(`document.querySelector('#status-strip [data-act=cw-panel]').click()`);
+          assert.ok(await pg.until(`document.querySelector('#cwin .cw-inbox')?.hidden === false && document.querySelector('#cwin [data-cwv=needs]')?.getAttribute('aria-pressed') === 'true'`, 30000), 'X2d: the needs-you count opens the panel on Needs you');
+          assert.equal(await pg.ev(`new URLSearchParams(location.search).get('tab')`), 'lanes', 'the page stays');
         }
       } finally { await pg.close(); }
     }
