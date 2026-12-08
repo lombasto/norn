@@ -110,6 +110,59 @@ test('sync caps: a publishes its effective caps per synced project, b receives t
   } finally { if (was === undefined) delete process.env.META_ROOT; else process.env.META_ROOT = was; }
 });
 
+// RM-a-93 S1: the closed day files of the code use and code time stores in the 7-day window ride on home/<id> as <project>/code/<store>/days/<d>.json
+const DAY = 86400e3, dayAt = ms => new Date(ms).toISOString().slice(0, 10);
+// a day file per store for each of the days n days before at (0 = today), its bytes naming the store and the day
+const codeDays = (st, at, ns) => { for (const s of ['use', 'time']) for (const n of ns) w(path.join(st, 'code', s, 'days', `${dayAt(at - n * DAY)}.json`), `{"v":1,"store":"${s}","n":${n}}\n`); };
+const codeRels = (at, ns) => ['use', 'time'].flatMap(s => ns.map(n => `demo/code/${s}/days/${dayAt(at - n * DAY)}.json`));
+const codeOn = (dir, r) => tree(dir, r).filter(f => f.startsWith('demo/code/'));
+
+test('sync code days: a home\'s closed use and time day files in the window are on its home branch, verbatim', () => {
+  const remote = remoteRepo(), a = home('a', remote);
+  codeDays(a.st, T0, [1, 2, 6]);
+  assert.ok(publishHome(a.cfg, { now: T0 }).pushed);
+  assert.deepEqual(codeOn(remote, ref('a')), codeRels(T0, [1, 2, 6]).sort());
+  assert.equal(g(remote, 'cat-file', 'blob', `${ref('a')}:demo/code/time/days/${dayAt(T0 - DAY)}.json`).out, '{"v":1,"store":"time","n":1}');
+  assert.ok(!tree(remote, ref('a')).some(f => f.startsWith('solo/')), 'a project without home.json publishes no days');
+});
+
+test('sync code days: today\'s day file is not published, nor a day before the window', () => {
+  const remote = remoteRepo(), a = home('a', remote);
+  codeDays(a.st, T0, [0, 1, 7]);
+  assert.ok(publishHome(a.cfg, { now: T0 }).pushed);
+  assert.deepEqual(codeOn(remote, ref('a')), codeRels(T0, [1]).sort());
+});
+
+test('sync code days: a day that left the window leaves the branch; the day that closed joins it', () => {
+  const remote = remoteRepo(), a = home('a', remote);
+  codeDays(a.st, T0, [0, 1, 6]);
+  assert.ok(publishHome(a.cfg, { now: T0 }).pushed);
+  const r = publishHome(a.cfg, { now: T0 + DAY });
+  assert.ok(r.sha && r.pushed, JSON.stringify(r));
+  assert.deepEqual(codeOn(remote, ref('a')), codeRels(T0, [0, 1]).sort());
+});
+
+test('sync code days: the fetch writes another home\'s day files under homes/<h>/code/, byte-identical', () => {
+  const remote = remoteRepo(), a = home('a', remote), b = home('b', remote);
+  codeDays(a.st, T0, [1, 3]);
+  assert.ok(publishHome(a.cfg, { now: T0 }).pushed);
+  const r = fetchHomes(b.cfg, { now: T0 });
+  for (const rel of codeRels(T0, [1, 3])) {
+    assert.ok(r.written.includes(rel.replace(/^demo\//, 'demo/homes/a/')), rel);
+    const f = rel.split('/').slice(1);
+    assert.deepEqual(fs.readFileSync(path.join(b.st, 'homes', 'a', ...f)), fs.readFileSync(path.join(a.st, ...f)));
+  }
+});
+
+test('sync code days: a publish with no new closed day makes no commit (today\'s file rewritten, the same day later)', () => {
+  const remote = remoteRepo(), a = home('a', remote);
+  codeDays(a.st, T0, [0, 2]);
+  assert.ok(publishHome(a.cfg, { now: T0 }).pushed);
+  w(path.join(a.st, 'code', 'use', 'days', `${dayAt(T0)}.json`), '{"v":1,"store":"use","n":0,"folded":"again"}\n');
+  w(path.join(a.st, 'code', 'use', 'spool', 'x.jsonl'), 'spool\n');
+  assert.deepEqual(publishHome(a.cfg, { now: T0 + 3600e3 }), { noop: true });
+});
+
 test('sync publish offline: the commit stays local and the next pass pushes it (fast-forward only)', () => {
   const remote = remoteRepo(), a = home('a', remote);
   const off = { ...a.cfg, remote: fwdp(path.join(a.t, 'missing.git')) };

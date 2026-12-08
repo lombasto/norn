@@ -147,6 +147,20 @@ test('dwarves S5b: policy.crew.memory - default off; a yes / no Settings row rig
   assert.equal(crewMemoryOn({}),false,'missing = the default (off)'); assert.equal(crewMemoryOn({crew:{memory:true}}),true); assert.equal(crewMemoryOn({crew:{memory:'yes'}}),false,'only true turns it on');
 });
 
+// RM-b-33 S1 (owner DIR-b-5): the header mood - its top end, three edges (% of the top) and the colour switch, one Settings sub (voice/mood)
+test('the mood settings save and read back: policy.voice.mood_top, the three edges, policy.voice.mood_colour; edges not strictly rising, or the top edge at or past 100, are refused',()=>{
+  const keys=['policy.voice.mood_colour','policy.voice.mood_top','policy.voice.mood_uneasy','policy.voice.mood_angry','policy.voice.mood_furious'];
+  for(const k of keys){const s=SETTINGS.find(x=>x.key===k);assert.ok(s,k);assert.deepEqual(sectionOf(s),['voice','mood']);assert.equal(scopeOf(k),'project');assert.ok(s.readers.includes('dashboard header'),k+' names its reader');}
+  const b=merged(budget(),policy()),view=settingsView(b,{quietFile:'/x/common-rules.txt'});
+  assert.deepEqual(keys.map(k=>view.find(x=>x.key===k).value),[true,100,25,50,75],'the defaults fill a missing policy block');
+  const r=applySettings(b,{'policy.voice.mood_top':40,'policy.voice.mood_uneasy':10,'policy.voice.mood_angry':30,'policy.voice.mood_furious':90,'policy.voice.mood_colour':false});
+  assert.deepEqual(r.policy.voice,{popups:'off',daily_cap:3,mood_colour:false,mood_top:40,mood_uneasy:10,mood_angry:30,mood_furious:90});
+  assert.throws(()=>applySettings(b,{'policy.voice.mood_angry':25}),e=>e.status===400&&/rise/.test(e.message),'an edge equal to the one below');
+  assert.throws(()=>applySettings(b,{'policy.voice.mood_uneasy':60}),e=>e.status===400,'an edge above the next');
+  assert.throws(()=>applySettings(b,{'policy.voice.mood_furious':100}),e=>e.status===400,'the top edge at 100');
+  assert.throws(()=>applySettings(b,{'policy.voice.mood_top':0}),e=>e.status===400);
+});
+
 // settings-models S2: the routing model rows take the catalogue's names; every model row carries its words; a blank one what it resolves to
 test('routing model rows offer and accept every catalogue alias and id; labels and the blank\'s resolves come from models.mjs',async()=>{
   const pm=await import('../engine/lib/policy.mjs');
