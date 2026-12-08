@@ -5,7 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { createWindow, layout, barParts, DOCK_W, DOCK_MIN, KEY } from '../engine/dash/cwindow.mjs';
+import { createWindow, layout, barParts, questionOf, DOCK_W, DOCK_MIN, KEY, PANEL_W } from '../engine/dash/cwindow.mjs';
 
 const DASH = path.join(import.meta.dirname, '..', 'engine', 'dash');
 class El {
@@ -28,10 +28,10 @@ const fakeDoc = () => { const doc = { createElement: t => new El(t), documentEle
 const fakeWin = (w = 1440, h = 900) => ({ innerWidth: w, innerHeight: h, on: {}, addEventListener(k, fn) { (this.on[k] ??= []).push(fn); },
   visualViewport: { height: h, offsetTop: 0, scale: 1, on: {}, addEventListener(k, fn) { (this.on[k] ??= []).push(fn); } }, resize(w2, h2) { this.innerWidth = w2; this.innerHeight = h2 ?? this.innerHeight; for (const fn of this.on.resize ?? []) fn(); } });
 const memStore = () => { const m = new Map(); return { m, getItem: k => m.get(k) ?? null, setItem: (k, v) => { m.set(k, String(v)); } }; };
-function mk({ w = 1440, h = 900, store = memStore(), last = () => '', clock = { t: 0 } } = {}) {
+function mk({ w = 1440, h = 900, store = memStore(), last = () => '', clock = { t: 0 }, inbox } = {}) {
   const doc = fakeDoc(), win = fakeWin(w, h), chat = doc.createElement('div'), stops = [];
   chat.className = 'hscroll chatview'; chat.id = 'thread'; chat.scrollHeight = 2000; chat.clientHeight = 500;
-  const cw = createWindow({ doc, win, store, chat, last, stop: () => stops.push(1), now: () => clock.t, every: () => 0, clear: () => {}, top: () => 100 });
+  const cw = createWindow({ doc, win, store, chat, last, stop: () => stops.push(1), now: () => clock.t, every: () => 0, clear: () => {}, top: () => 100, inbox });
   cw.project('norn');
   return { doc, win, store, chat, cw, stops, clock, dock: () => doc.documentElement.style.getPropertyValue('--cw-dock') };
 }
@@ -169,13 +169,13 @@ test('W2 at 390 px the open window is a sheet and the document is 390 px wide', 
   assert.equal(btn(h.cw, 'minimized').hidden, false, 'Min goes back to the bar');
   for (const m of ['floating', 'docked', 'maximized']) assert.equal(layout({ mode: m, w: 452, h: 640 }, 700, 844).mode, 'sheet');
   assert.equal(layout({ mode: 'minimized', w: 452, h: 640 }, 390, 844).mode, 'minimized'); assert.equal(layout({ mode: 'docked', w: 452, h: 640 }, 701, 844).mode, 'floating');
-  // two tabs, Chat and Inbox: Chat is the conversation and its box; the Inbox panel is I1's, said so until it is built (no made-up list)
+  // two tabs, Chat and Inbox: Chat is the conversation and its box; Inbox is the inbox panel (I1: its rows are cwindow's I1 test's)
   const chatTab = tabOf(h.cw, 'Chat'), inboxTab = tabOf(h.cw, 'Inbox'), body = h.cw.el.find(c => c.classList.contains('cw-body'));
   assert.ok(chatTab && inboxTab, 'the Chat and Inbox tabs'); assert.equal(chatTab.parentNode.hidden, false);
   assert.equal(chatTab.getAttribute('aria-selected'), 'true'); assert.equal(body.hidden, false); assert.equal(pane(h.cw).hidden, true);
   h.chat.scrollTop = 300; h.chat.fire('scroll'); inboxTab.fire('click');
   assert.equal(inboxTab.getAttribute('aria-selected'), 'true'); assert.equal(body.hidden, true); assert.equal(h.cw.box.parentNode.hidden, true, 'no box under the inbox');
-  assert.equal(pane(h.cw).hidden, false); assert.match(pane(h.cw).textContent, /inbox panel comes in I1/); assert.equal(pane(h.cw).find(c => c.tagName === 'LI'), null, 'no fake list');
+  assert.equal(pane(h.cw).hidden, false); assert.match(pane(h.cw).textContent, /Needs you/, 'the panel and its views');
   h.chat.scrollTop = 0; chatTab.fire('click'); assert.equal(body.hidden, false); assert.equal(h.chat.scrollTop, 300, 'back on Chat at its place');
   // the desktop again: W1's window, as it was
   h.win.resize(1440); assert.equal(h.cw.el.dataset.mode, 'maximized', 'the last choice'); assert.equal(chatTab.parentNode.hidden, true, 'no tabs on a desktop'); assert.equal(pane(h.cw).hidden, true);
@@ -224,4 +224,58 @@ test('W2 a held tab still paints at once with the bar shown: a page paint reads 
   win.resize(1440); const w1 = writes; for (const tab of ['inbox', 'lanes', 'runs']) cw.page(tab);
   assert.equal(tops, 0); assert.equal(writes, w1, 'no root write while nothing changed: a root custom property restyles the page');
   cw.set('maximized'); assert.equal(tops, 1); assert.equal(doc.documentElement.style.getPropertyValue('--cw-top'), '100px');
+});
+
+// ---- controller-window I1 (PLAN 3.6, 6 I1): the inbox panel. Four views (Needs you, Now, Orders, Resolved), drawn by the page's
+// code (inbox(view) -> its HTML: pages/inbox.mjs inboxPanel, the Inbox page's own card); desktop: the window widens to 960 px, panel
+// left, conversation right (docked: the panel over the page beside the dock); phone: the sheet's Inbox tab. A link with a question id
+// (#q=Q-n) opens the window on that question.
+const flush = () => new Promise(r => setImmediate(r));
+const viewBtn = (cw, name) => cw.el.find(c => c.dataset.cwv && c.textContent === name);
+const panelOf = cw => cw.el.find(c => c.classList.contains('cw-inbox'));
+const toggle = cw => cw.el.find(c => c.dataset.act === 'cw-inbox');
+
+test('I1 a link with a question id opens the panel on it', async () => {
+  assert.equal(questionOf('#q=Q-7'), 'Q-7'); assert.equal(questionOf('#q=Q-b-12'), 'Q-b-12', 'a home-tagged id');
+  for (const x of ['', '#', '#q=', '#q=Q-', '#q=DEC-3', '#q=Q-7x', '#rec=Q-7', null, undefined]) assert.equal(questionOf(x), null, String(x));
+  const loads = [], h = mk({ inbox: async v => { loads.push(v); return `<p>${v}</p>`; } }); h.cw.page('lanes');
+  assert.equal(h.cw.el.dataset.mode, 'minimized'); assert.equal(panelOf(h.cw).hidden, true, 'closed, the panel is not shown'); assert.deepEqual(loads, [], 'and not read');
+  h.cw.question('Q-7'); await flush();
+  assert.equal(h.cw.el.dataset.mode, 'floating', 'the window opens (its last open mode)'); assert.equal(panelOf(h.cw).hidden, false, 'with the panel');
+  assert.equal(viewBtn(h.cw, 'Needs you').getAttribute('aria-pressed'), 'true', 'on Needs you, where an open question is');
+  assert.deepEqual(loads, ['needs']); assert.equal(panelOf(h.cw).dataset.q, 'Q-7', 'the question it was opened on');
+  // a phone: the sheet, on its Inbox tab
+  const p = mk({ w: 390, h: 844, inbox: async v => `<p>${v}</p>` }); p.cw.page('lanes'); p.cw.question('Q-b-3'); await flush();
+  assert.equal(p.cw.el.dataset.mode, 'sheet'); assert.equal(tabOf(p.cw, 'Inbox').getAttribute('aria-selected'), 'true'); assert.equal(panelOf(p.cw).hidden, false);
+  assert.equal(p.cw.box.parentNode.hidden, true, 'the Inbox tab: no chat box under it'); assert.equal(panelOf(p.cw).dataset.q, 'Q-b-3');
+  // the index reads the link at its start and on each hash change, and hands the id to the window
+  const html = fs.readFileSync(path.join(DASH, 'index.html'), 'utf8');
+  assert.match(html, /questionOf\(location\.hash\)/, 'the index reads #q= from the address'); assert.match(html, /addEventListener\('hashchange'/, 'and on a hash change');
+});
+
+test('I1 the panel: four views; on a desktop beside the conversation (960 px), docked over the page beside the dock', async () => {
+  const loads = [], h = mk({ inbox: async v => { loads.push(v); return `<p>${v} rows</p>`; } }); h.cw.page('lanes'); h.cw.set('floating'); h.cw.move(900, 200);
+  assert.ok(toggle(h.cw), 'an Inbox button in the head'); assert.equal(panelOf(h.cw).hidden, true);
+  assert.equal(h.cw.el.style.width, '452px');
+  toggle(h.cw).fire('click'); await flush();
+  assert.equal(toggle(h.cw).getAttribute('aria-pressed'), 'true'); assert.equal(panelOf(h.cw).hidden, false);
+  assert.equal(PANEL_W + 452, 960, 'the window widens to 960 px'); assert.equal(h.cw.el.style.width, '960px');
+  assert.equal(h.cw.el.style.left, (900 + 452 - 960) + 'px', 'it grows to the left: the conversation stays where it was');
+  assert.ok(h.cw.el.classList.contains('cw-paneled'), 'panel left, conversation right (CSS grid)');
+  assert.deepEqual(h.cw.el.find(c => c.classList.contains('cw-views')).children.map(c => c.textContent), ['Needs you', 'Now', 'Orders', 'Resolved'], 'four views, the house limit');
+  assert.deepEqual(loads, ['needs']);
+  for (const [name, v] of [['Now', 'now'], ['Orders', 'orders'], ['Resolved', 'resolved']]) { viewBtn(h.cw, name).fire('click'); await flush(); assert.equal(loads.at(-1), v); assert.equal(viewBtn(h.cw, name).getAttribute('aria-pressed'), 'true'); }
+  // a fresh read (index.html: a records line on the state stream) repaints the view shown, only while the panel is shown
+  const n = loads.length; h.cw.inboxPoke(); await flush(); assert.equal(loads.length, n + 1); assert.equal(loads.at(-1), 'resolved');
+  h.cw.set('minimized'); h.cw.inboxPoke(); await flush(); assert.equal(loads.length, n + 1, 'minimized: nothing read');
+  // docked: the window keeps its 460 px column, the panel opens over the page beside it
+  h.cw.set('docked'); assert.equal(h.dock(), DOCK_W + 'px', 'the page narrower by the dock only'); assert.equal(panelOf(h.cw).hidden, false);
+  const css = fs.readFileSync(path.join(DASH, 'css', 'cwindow.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  assert.match(css, /\.cw\[data-mode=docked\] \.cw-inbox\{[^}]*position:fixed[^}]*right:460px/, 'docked: the panel over the page beside the dock');
+  assert.match(css, /\.cw-paneled\{[^}]*display:grid/, 'panel left, conversation right');
+  // on the Inbox page the same cards are the page's: the panel says so and draws no second copy of them (one id per card)
+  h.cw.page('inbox'); viewBtn(h.cw, 'Needs you').fire('click'); await flush();
+  assert.notEqual(loads.at(-1), 'needs', 'not read'); assert.match(panelOf(h.cw).textContent + (panelOf(h.cw).find(c => c.classList.contains('cw-inlist'))?.innerHTML ?? ''), /Inbox page/);
+  viewBtn(h.cw, 'Now').fire('click'); await flush(); assert.equal(loads.at(-1), 'now', 'Now and Orders are not on that page: drawn');
+  toggle(h.cw).fire('click'); assert.equal(panelOf(h.cw).hidden, true, 'the button closes it'); h.cw.set('floating'); assert.equal(h.cw.el.style.width, '452px');
 });
