@@ -53,8 +53,9 @@ const age = ms => {
 };
 export function ciMainLine({ repo, workflow, branch = 'main', subdir, name, cacheFile, now = new Date(), gh } = {}) {
   const label = `CI ${branch}:`;
-  let r = null, gap = null;
-  try { ({ latest: r, gap } = ciMain({ repo, workflow, branch, subdir, name, cacheFile, now, gh })); } catch { r = null; }
+  let c = null;
+  try { c = ciMain({ repo, workflow, branch, subdir, name, cacheFile, now, gh }); } catch { /* a fault ciMain did not catch itself: the line reads unknown below */ }
+  const r = c?.latest, gap = c?.gap;
   if (!r || !r.headSha || !Date.parse(r.createdAt)) return `${label} unknown`;
   const on = gap && gap.run === r.databaseId;
   return `${label} ${on ? 'green' : r.conclusion || r.status || 'unknown'} ${r.headSha.slice(0, 9)} ${age(now - Date.parse(r.createdAt))}${on ? ` (macOS not checked on ${r.headSha.slice(0, 7)}: ${gap.why})` : ''}`;

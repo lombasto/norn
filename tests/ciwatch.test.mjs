@@ -81,7 +81,7 @@ test('ciMain: one gh call per call at most - the list once per 10 min, the jobs 
   c = ciMain({ ...o, now: min(2) });
   assert.deepEqual(gh.calls.slice(2), ['run view'], 'then the failed log, once');
   assert.equal(c.red.failing.length, 2); assert.equal(c.red.seen, min(0).toISOString());
-  for (const m of [3, 5, 9]) c = ciMain({ ...o, now: min(m) });
+  for (const m of [3, 5, 9]) ciMain({ ...o, now: min(m) });
   assert.equal(gh.calls.length, 3, 'cached: no call inside 10 min');
   gh.runs = [run(42668000000, '', '2026-11-09T18:05:00Z'), ...gh.runs];
   c = ciMain({ ...o, now: new Date(T0 + CI_TTL_MS) });
@@ -345,7 +345,7 @@ test('ciMain: a run whose only bad jobs are a not-run macOS leg and suite passed
   assert.equal(c.red, null); assert.equal(c.gap.run, 8); assert.deepEqual(gb.calls, ['run list', 'api 8']);
   // a later real red is red again, and the gap is no longer the verdict
   gb.runs = [run(9, 'failure', at(9)), ...gb.runs];
-  c = ciMain({ ...ob, now: min(10) }); c = ciMain({ ...ob, now: min(11) });
+  ciMain({ ...ob, now: min(10) }); c = ciMain({ ...ob, now: min(11) });
   assert.equal(c.red.databaseId, 9); assert.equal(c.gap, null); assert.deepEqual(gb.calls.slice(2), ['run list', 'api 9']);
 });
 
@@ -374,7 +374,7 @@ test('ciMain: the jobs call fails or times out - red as today with error, never 
     ciMain({ ...o, now: min(0) });
     let c = ciMain({ ...o, now: min(1) });
     assert.equal(c.red.databaseId, 7); assert.ok(c.error.includes(msg), c.error); assert.match(c.error, /jobs of run 7/);
-    for (const m of [2, 3, 9]) c = ciMain({ ...o, now: min(m) });
+    for (const m of [2, 3, 9]) ciMain({ ...o, now: min(m) });
     assert.deepEqual(gh.calls, ['run list', 'api 7', 'run view'], 'one failed jobs read inside the TTL, then the failed log');
     fail = false;
     ciMain({ ...o, now: min(10) });
