@@ -60,15 +60,16 @@ header>#orc,header>#orc[hidden]+#ckbox{margin-left:auto}
 .wsyncl{border-top:1px dashed var(--field-line);background:var(--bg)}.wsyncl .wsign{padding:4px 12px 0}.wsyncl .lr.wsj{min-height:24px;font-size:12px}.wsyncl .lr.wsj .nm{font-weight:500;font-size:12px;flex:none}
 .wsyncl .who>.mute{overflow:hidden;text-overflow:ellipsis}
 /* header-agents S9: the openers (a home's line, "+n more", the count, a home row of the list) are buttons that look as before; the panel
-   (one home, or every synced session) drops under the box at its right edge, wraps rather than widens */
-.wsync .wsh,.wsmore,.wsc,.wsyncl .lr.wsh,.wpa,.wpx{font:inherit;color:inherit;background:none;border:0;cursor:pointer;text-align:left}
+   (one home, or every synced session) drops under the box at its right edge, wraps rather than widens. Under .wkbox: the theme's border on
+   every button (:root.norn button) must lose; base.css's button rule already inherits the font and colour */
+.wkbox .wsync .wsh,.wkbox .wsign .wsc,.wkbox .wsign .wsmore,.wkbox .wsyncl .lr.wsh,.wkbox .wkpanel .wpa{background:none;border:0;border-radius:0;text-align:left}
 .wsync .wsh,.wsc{padding:0}.wsmore{padding:0 0 0 6px}.wsign .wsc{color:var(--ink);font-weight:650}.wsyncl .lr.wsh{width:100%}
 .wsh:hover .wsn,.wpa:hover .wsn,.wsmore:hover,.wsc:hover{text-decoration:underline}
 .wkpanel{position:absolute;right:-1px;top:100%;margin-top:6px;z-index:5;width:min(440px,calc(100vw - 16px));max-height:70vh;overflow:auto;background:var(--panel);border:1px solid var(--line);box-shadow:0 6px 18px var(--shadow);font-size:12.5px;white-space:normal}
 .wph{display:flex;align-items:center;gap:6px;padding:4px 4px 4px 12px;border-bottom:1px dashed var(--field-line);background:var(--bg)}.wph .wpx{margin-left:auto;padding:0 8px;font-size:16px;line-height:26px}
 .wpj{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 12px 2px}.wpj .nm{font-weight:650}
 .wpr{display:flex;flex-wrap:wrap;align-items:center;gap:2px 8px;padding:1px 12px 1px 28px;min-width:0;overflow-wrap:anywhere}.wpl{min-width:0}
-.wpa{display:flex;align-items:center;gap:6px;width:100%;padding:6px 12px;min-width:0}.wpa:hover{background:var(--bg)}.wpa .wsp{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wpa{display:flex;align-items:center;gap:6px;width:100%;padding:6px 12px;min-width:0}.wkbox .wkpanel .wpa:hover{background:var(--bg)}.wpa .wsp{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 @media (max-width:1279px){.wsync{position:absolute;top:-17px;right:10px;margin:0;padding:0 5px;border:0;border-radius:0;background:var(--panel);line-height:16px}
  .wsync .wsh,.wsync .wsw,.wsmore{display:none}.wsync.one .wsc{display:inline}.wsc.late{color:var(--warn)}}
 /* the open list: our own listbox. The head, Total, home b and the foot stay put; past 8 projects the project rows scroll inside */
