@@ -304,6 +304,23 @@ for (const [name, wl] of [['withLock', (lk, o) => withLock(lk, () => 7, o)], ['w
     }
   });
 }
+// CI-48026662442: the dash fixture's server runs in the test's process. withLockAsync's writeFile(wx) opened records.lock (threadpool),
+// then the test's sync record() blocked the loop before the write callback: an empty lock no rule breaks, held > 60 s. The lock must
+// appear with its record in one step, so a holder stopped (or killed) between the two leaves no empty lock behind. writeFile here is
+// Node 24's (CI): open, then write - Node 26 writes small data in one threadpool step, which hid the gap on a newer machine
+test('lock: an async acquire stalled mid-way by a blocked event loop leaves no empty lock: a sync withLock in the same process takes it', async () => {
+  const d = tmp(), lk = path.join(d, 'records.lock'), order = [], nap = ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+  const fp = fs.promises, writeFile = fp.writeFile;
+  fp.writeFile = async (f, data, o) => { const fh = await fp.open(f, o?.flag ?? 'w'); try { await fh.write(data); } finally { await fh.close(); } };
+  try {
+    const a = withLockAsync(lk, async () => { order.push('async'); return 'a'; });
+    for (const t0 = Date.now(); !fs.readdirSync(d).length && Date.now() - t0 < 2000;) nap(5);   // the acquire's open has run
+    nap(50);   // its write cannot start: the loop is blocked, as under a sync waiter
+    assert.equal(withLock(lk, () => { order.push('sync'); return 's'; }, { staleMs: 200, timeoutMs: 1500 }), 's');
+    assert.equal(await a, 'a'); assert.deepEqual(order, ['sync', 'async']);
+    assert.deepEqual(fs.readdirSync(d), [], 'no lock and no temp file left behind');
+  } finally { fp.writeFile = writeFile; }
+});
 test('lock: the record names its holder (pid, ts, host, start)', () => {
   const lk = path.join(tmp(), 'home.lock');
   const r = withLock(lk, () => JSON.parse(fs.readFileSync(lk, 'utf8')));
