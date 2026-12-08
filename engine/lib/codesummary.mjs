@@ -15,7 +15,7 @@ import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { atomicWriteAsync, withDefaults } from './policy.mjs';
 import { tokensOf } from './tokens.mjs';
-import { areaOf } from './codemapgraph.mjs';
+import { areaOf, areaTableAt } from './codemapgraph.mjs';
 import { headerOf, langOf, topNames } from './codemeaning.mjs';
 import { graphAt, symbols, FAN_KINDS, LANGS } from './codegraph.mjs';
 import { classOf } from './slop/classes.mjs';
@@ -39,23 +39,23 @@ export const triedFile = state => path.join(state, 'code', 'summary-tried.json')
 const NOT_CODE = new Set(['tests', 'fixtures', 'vendored', 'generated']), isCode = f => !NOT_CODE.has(classOf(f));   // a test, its fixtures and others' code are not the area's
 // the graph's first-party source files, project-relative
 const sourcesOf = g => { const pre = g.prefix || ''; return [...g.files].filter(([f, r]) => f.startsWith(pre) && LANGS.includes(r.lang) && !r.excluded).map(([f]) => f.slice(pre.length)); };
-/** the areas that get a summary: the map's areas of the graph's non-test source files, sorted (a test area gets none) */
-export const summaryAreas = g => [...new Set(sourcesOf(g).filter(isCode).map(areaOf))].sort();
+/** the areas that get a summary: the map's areas (table: the area table's rows) of the graph's non-test source files, sorted (a test area gets none) */
+export const summaryAreas = (g, table) => [...new Set(sourcesOf(g).filter(isCode).map(f => areaOf(f, table)))].sort();
 
 /**
- * One area's input, pure: graph (codegraph.mjs Graph), index (codeindex.mjs index | null: its lines order the files), read: { text(file) ->
+ * One area's input, pure: graph (codegraph.mjs Graph), table (its area table's rows), index (codeindex.mjs index | null: its lines order the files), read: { text(file) ->
  * string | null, defs(file) -> Def[] | null } (project-relative paths), cap: the token cap (SUMMARY.max_input_tokens) -> { area, files: n,
  * text, hash, sources: Map<file, { from, to }> (the header lines shown), cut (the header characters it fit at), tokens, over (still over
  * the cap at the last cut) }. Files: largest first by a size band (a doubling), so a body edit reorders nothing unless it doubles a file.
  */
-export function areaInput({ graph, index, area, read, cap = SUMMARY.max_input_tokens }) {
+export function areaInput({ graph, table, index, area, read, cap = SUMMARY.max_input_tokens }) {
   const pre = graph.prefix || '', kinds = new Set(FAN_KINDS), all = new Set(sourcesOf(graph)), lines = new Map((index?.files || []).map(x => [x.file, x.lines]));
-  const mine = [...all].filter(f => areaOf(f) === area && isCode(f)), callers = new Map(mine.map(f => [f, new Set()])), imports = new Set();
+  const mine = [...all].filter(f => areaOf(f, table) === area && isCode(f)), callers = new Map(mine.map(f => [f, new Set()])), imports = new Set();
   for (const e of graph.edges) {
     if (!kinds.has(e.kind) || !e.from?.startsWith(pre) || !e.to?.startsWith(pre)) continue;
     const a = e.from.slice(pre.length), b = e.to.slice(pre.length);
     if (!all.has(a) || !all.has(b) || !isCode(a)) continue;   // a test importing a file is not a caller
-    const A = areaOf(a), B = areaOf(b);
+    const A = areaOf(a, table), B = areaOf(b, table);
     if (A === area && B !== area && isCode(b)) imports.add(B);
     if (B === area && A !== area && callers.has(b)) callers.get(b).add(A);
   }
@@ -94,16 +94,18 @@ function blobs(root, commit, files) {
   }
   return out;
 }
-/** the facts an input is built from, read once: the graph at HEAD, the index, the files' text at the graph's commit and their defs (one
- *  norn-code run) -> { graph, index, read, commit } | { ok: false, why } */
+/** the facts an input is built from, read once: the graph at HEAD, its area table, the index, the files' text at the graph's commit and their
+ *  defs (one norn-code run) -> { graph, table (the rows), index, read, commit } | { ok: false, why } */
 export function loadFacts({ state, repo }) {
   const graph = graphAt({ state, repo });
   if (!graph.ok) return graph;
+  const t = areaTableAt(graph);
+  if (!t.ok) return { ok: false, why: `the area table: ${t.why}` };
   const pre = graph.prefix || '', commit = graph.stamp.commit, files = sourcesOf(graph).map(f => pre + f);
   const s = files.length ? symbols({ state, repo, files, at: commit }) : { files: {} };
   if (s.ok === false) return { ok: false, why: `the exported names could not be read: ${s.why}` };
   const text = blobs(graph.root, commit, files);
-  return { graph, index: readJsonS(path.join(state, 'code', 'index.json')), commit, read: { text: f => text.get(pre + f) ?? null, defs: f => s.files[pre + f]?.defs ?? null } };
+  return { graph, table: t.rows, index: readJsonS(path.join(state, 'code', 'index.json')), commit, read: { text: f => text.get(pre + f) ?? null, defs: f => s.files[pre + f]?.defs ?? null } };
 }
 
 /** the prompt of one area: the rules, then the input */
@@ -166,7 +168,7 @@ const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0), byLines = (a, b) => (b.lines
 async function readInputs(state) { const j = await fs.promises.readFile(inputsFile(state), 'utf8').then(JSON.parse, () => null); return j?.v === SUMMARY.v && j.areas ? j : null; }   // none, broken or another version: not read yet
 /** every area's input of these facts (loadFacts') -> <state>/code/summary-inputs.json { v, commit, at, areas: { [area]: { hash, files, lines, heads } } } */
 export async function saveInputs(state, F, now = Date.now()) {
-  const areas = Object.fromEntries(summaryAreas(F.graph).map(a => { const x = areaInput({ graph: F.graph, index: F.index, area: a, read: F.read, cap: F.cap ?? SUMMARY.max_input_tokens }); return [a, { hash: x.hash, files: x.files, lines: x.lines, heads: x.heads }]; }));
+  const areas = Object.fromEntries(summaryAreas(F.graph, F.table).map(a => { const x = areaInput({ graph: F.graph, table: F.table, index: F.index, area: a, read: F.read, cap: F.cap ?? SUMMARY.max_input_tokens }); return [a, { hash: x.hash, files: x.files, lines: x.lines, heads: x.heads }]; }));
   await fs.promises.mkdir(path.dirname(inputsFile(state)), { recursive: true });
   await atomicWriteAsync(inputsFile(state), JSON.stringify({ v: SUMMARY.v, commit: F.commit ?? F.graph.stamp?.commit ?? null, at: new Date(now).toISOString(), areas }, null, 1));
 }
@@ -215,8 +217,8 @@ export function summaryRoute({ project, machine = null, env = process.env }) {
 export async function writeSummary({ project, state, repo, area, force = false, facts = null, ask = null, route = null, machine = null, now = Date.now() }) {
   const F = facts ?? loadFacts({ state, repo });
   if (F.ok === false) return { status: 'refused', why: F.why };
-  if (!summaryAreas(F.graph).includes(area)) return { status: 'refused', why: `${area} is not an area of the map (norn code summary lists them)` };
-  const x = areaInput({ graph: F.graph, index: F.index, area, read: F.read, cap: F.cap ?? SUMMARY.max_input_tokens }), st = await readStore(state), had = st.areas[area];
+  if (!summaryAreas(F.graph, F.table).includes(area)) return { status: 'refused', why: `${area} is not an area of the map (norn code summary lists them)` };
+  const x = areaInput({ graph: F.graph, table: F.table, index: F.index, area, read: F.read, cap: F.cap ?? SUMMARY.max_input_tokens }), st = await readStore(state), had = st.areas[area];
   if (had?.pinned) return { status: 'pinned', why: `pinned by ${had.pinned.by} on ${had.pinned.at.slice(0, 10)}: never overwritten (norn code summary unpin ${area} gives it back)` };
   if (!force && had?.text && had.hash === x.hash) return { status: 'fresh', why: `written ${had.at.slice(0, 10)} from this same input: nothing spent (--force rewrites)` };
   const refuse = async o => { await markTried(state, area, o.why, now); return { status: 'refused', ...o }; };
@@ -259,9 +261,9 @@ export async function summaryCmd(argv, { out, err, where, facts = null, ask = nu
     return r.status === 'refused' ? 1 : 0;
   }
   if (F.ok === false) { err(`error: code summary: ${F.why}`); return 1; }
-  const areas = summaryAreas(F.graph);
+  const areas = summaryAreas(F.graph, F.table);
   if (area && !areas.includes(area)) { err(`error: code summary: ${area} is not an area of the map (areas: ${areas.join(', ')})`); return 1; }
-  const inputOf = a => areaInput({ graph: F.graph, index: F.index, area: a, read: F.read, cap: F.cap ?? SUMMARY.max_input_tokens });
+  const inputOf = a => areaInput({ graph: F.graph, table: F.table, index: F.index, area: a, read: F.read, cap: F.cap ?? SUMMARY.max_input_tokens });
   if (f.verb === 'input') {
     const x = inputOf(area);
     out(f.json ? JSON.stringify({ ...x, sources: Object.fromEntries(x.sources) }) : `${x.text}\n-- ${num(x.tokens)} tokens, headers cut at ${x.cut} characters, hash ${x.hash.slice(0, 12)}${x.over ? `: OVER the cap of ${num(SUMMARY.max_input_tokens)}, a write is refused` : ''}`);

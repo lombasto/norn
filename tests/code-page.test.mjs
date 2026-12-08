@@ -333,8 +333,8 @@ const frameUntil = async (pg, expr, ms = 20000) => { const t0 = Date.now(); for 
 test('the browser: Open code, History and Blame in the map\'s panel each open the viewer on the file; a message from another window opens nothing', { skip: skipWhy, timeout: 300000 }, async () => {
   const f = await fixture(), pg = await openPage([1440, 900]);
   try {
-    const d = mapData({ graph: g6(), index: { files: F6.map(file => ({ file, lines: 40, tokens: 300, test_tokens: 0, lang: 'javascript' })) }, use: null, tests: new Set(), browser: new Set(), now: Date.now() });
-    drawGraphMap({ state: f.pa.state, graph: g6(), data: d });
+    const d = mapData({ graph: g6(), index: { files: F6.map(file => ({ file, lines: 40, tokens: 300, test_tokens: 0, lang: 'javascript' })) }, use: null, tests: new Set(), browser: new Set(), now: Date.now(), table: [] });
+    drawGraphMap({ state: f.pa.state, graph: g6(), table: [], data: d });
     const repo = path.join(f.root, 'repo-kestrel'); fs.mkdirSync(path.join(repo, 'app/lib'), { recursive: true }); fs.writeFileSync(path.join(repo, 'app/lib/core.mjs'), 'export const x = 1;\n');
     for (const a of [['init', '-q'], ['add', '-A'], ['commit', '-qm', 'core']]) execFileSync('git', ['-C', repo, '-c', 'user.email=a@b.c', '-c', 'user.name=Ann', ...a], { windowsHide: true });   // S8: History and Blame have a commit
     await pg.go(`${f.url}/?project=kestrel&tab=code&sub=map`);

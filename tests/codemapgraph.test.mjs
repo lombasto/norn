@@ -1,5 +1,5 @@
 // RM-a-66 (Code > Map from the code graph, no model): lib/codemapgraph.mjs over a SYNTHETIC Graph (the reader's shape, docs/code-graph.md) -
-// the area rule (folders first), the layered layout (importers above what they import), bands as wide as the import edges between two
+// the area rule (RM-a-94: the committed table's first row holding a file, else its folder; a broken or missing table is an error the map names), the layered layout (importers above what they import), bands as wide as the import edges between two
 // areas, the click's dependents (direct + transitive) shipped as data, the drawn file under <state>/code/graphmap with its CSP hashes, an
 // n/a graph stored as n/a (never a guess), and GET /code-map/ (Code > Map) served under mapCsp with an ETag;
 // `norn code map` and codeAt's map part; RM-a-92 S3: the page embeds codemapdata.mjs's MapData (v 2), browser code is what the tracked .html files'
@@ -9,8 +9,10 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
-import { areaOf, layoutMap, graphMapAt, graphMapPage, mapCsp, browserOf, MAP_GRAPH } from '../engine/lib/codemapgraph.mjs';
+import { execFileSync } from 'node:child_process';
+import { areaOf, areaTable, areaTableAt, layoutMap, graphMapAt, graphMapPage, mapCsp, browserOf, MAP_GRAPH } from '../engine/lib/codemapgraph.mjs';
 import { drawMap } from '../engine/lib/codemapdata.mjs';
+import { classOf } from '../engine/lib/slop/classes.mjs';
 import { codeCmd, codeAt } from '../engine/lib/codecli.mjs';
 
 test.after(cleanTmp);
@@ -23,13 +25,60 @@ const graph = (o = {}) => ({ ok: true, stamp: { commit: C, tree: 'f'.repeat(40),
     e('app/lib/core.mjs', 'app/lib/util.mjs'), e('app/lib/deep/x.mjs', 'app/lib/util.mjs'), e('tests/core.test.mjs', 'app/lib/core.mjs'), e('app/lib/core.mjs', 'vendor/v.js'),
     e('app/lib/core.mjs', 'app/lib/core.mjs'), e('app/lib/util.mjs', 'app/lib/core.mjs', 'package-init')], unresolved: [], indexed: null, ...o });
 
-test('areaOf: folders first - a file\'s folder cut to MAP_GRAPH.area_depth segments; a file at the project root is the "(root)" area', () => {
+const NONE = { ok: true, rows: [] };   // an empty table: the folder areas
+const T = rows => { const t = areaTable(JSON.stringify({ v: 1, areas: rows })); assert.ok(t.ok, t.why); return t.rows; };
+const SPLIT = T([{ area: 'app/lib:core', files: ['app/lib/core.mjs', 'app/lib/deep/**'] }, { area: 'app/lib:util', files: ['app/lib/u*'] }, { area: 'app/lib:all', files: ['app/lib/**'] }]);
+
+test('areaOf, no row holds the file: its folder cut to MAP_GRAPH.area_depth segments; a file at the project root is the "(root)" area; an empty table: the folders', () => {
   assert.equal(MAP_GRAPH.area_depth, 2);
-  assert.equal(areaOf('app/lib/deep/x.mjs'), 'app/lib'); assert.equal(areaOf('app/cli/main.mjs'), 'app/cli'); assert.equal(areaOf('tests/core.test.mjs'), 'tests'); assert.equal(areaOf('README.js'), '(root)');
+  assert.equal(areaOf('app/lib/deep/x.mjs', []), 'app/lib'); assert.equal(areaOf('app/cli/main.mjs', []), 'app/cli'); assert.equal(areaOf('tests/core.test.mjs', []), 'tests'); assert.equal(areaOf('README.js', []), '(root)');
+  assert.equal(areaOf('app/cli/main.mjs', SPLIT), 'app/cli', 'a file no row holds keeps its two-segment folder'); assert.equal(areaOf('README.js', SPLIT), '(root)');
+});
+
+test('areaOf, a table row\'s glob holds the file: that row\'s area; two rows holding one file: the first wins; * stays in a segment, ** crosses', () => {
+  assert.equal(areaOf('app/lib/core.mjs', SPLIT), 'app/lib:core'); assert.equal(areaOf('app/lib/deep/x.mjs', SPLIT), 'app/lib:core', '** crosses segments');
+  assert.equal(areaOf('app/lib/util.mjs', SPLIT), 'app/lib:util', 'the first row holding it, not the later app/lib/**');
+  assert.equal(areaOf('app/lib/other.mjs', SPLIT), 'app/lib:all');
+  const star = T([{ area: 'app/lib:u', files: ['app/lib/u*'] }]);
+  assert.equal(areaOf('app/lib/u/x.mjs', star), 'app/lib', '* does not cross a /'); assert.equal(areaOf('app/lib/uXmjs', T([{ area: 'app/lib:d', files: ['app/lib/u.mjs'] }])), 'app/lib', 'a . is literal');
+});
+
+test('areaTable: a broken table is an error naming why, never the folder rule; areaTableAt reads the blob at the graph\'s commit', () => {
+  const why = (text, re) => { const t = areaTable(text); assert.equal(t.ok, false); assert.match(t.why, re); };
+  why(null, /no code-areas\.json/); why('{ v: 1', /not JSON/); why('{"v":2,"areas":[]}', /not \{ v: 1, areas/);
+  why(JSON.stringify({ v: 1, areas: [{ area: 'app/lib', files: ['app/lib/x.mjs'] }] }), /row 1 \(app\/lib\): the area is not <folder>:<name>/);
+  why(JSON.stringify({ v: 1, areas: [{ area: 'app/lib:x', files: ['app/cli/x.mjs'] }] }), /files is not a list of globs under app\/lib\//);
+  why(JSON.stringify({ v: 1, areas: [{ area: 'app/lib:x', files: [] }] }), /files is not a list/);
+  why(JSON.stringify({ v: 1, areas: [{ area: 'app/lib:x', files: ['app/lib/a.mjs'] }, { area: 'app/lib:x', files: ['app/lib/b.mjs'] }] }), /row 2 \(app\/lib:x\): a second row/);
+  assert.deepEqual(areaTable('{"v":1,"areas":[]}'), { ok: true, rows: [] });
+  // a real repo: a commit with no table is an error; a table edited but not committed does not move the areas of the commit
+  const root = mkTmp('cmg-git-'), git = (...a) => execFileSync('git', ['-C', root, ...a], { encoding: 'utf8', windowsHide: true }).trim();
+  const commit = () => { git('add', '-A'); git('-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'x'); return git('rev-parse', 'HEAD'); };
+  git('init', '-q'); fs.writeFileSync(path.join(root, 'a.mjs'), '');
+  const none = commit(), at = c => areaTableAt({ root, prefix: '', stamp: { commit: c } });
+  assert.deepEqual(at(none), { ok: false, why: `no code-areas.json at ${none.slice(0, 12)}` });
+  fs.writeFileSync(path.join(root, 'code-areas.json'), JSON.stringify({ v: 1, areas: [{ area: 'app/lib:a', files: ['app/lib/a*'] }] }));
+  const one = commit();
+  fs.writeFileSync(path.join(root, 'code-areas.json'), JSON.stringify({ v: 1, areas: [{ area: 'app/lib:b', files: ['app/lib/b*'] }] }));
+  assert.deepEqual(at(one).rows.map(r => r.area), ['app/lib:a'], 'the committed table, not the worktree\'s');
+  fs.mkdirSync(path.join(root, 'sub')); fs.renameSync(path.join(root, 'code-areas.json'), path.join(root, 'sub', 'code-areas.json'));
+  const sub = commit();
+  assert.deepEqual(areaTableAt({ root, prefix: 'sub/', stamp: { commit: sub } }).rows.map(r => r.area), ['app/lib:b'], 'a monorepo project: its own folder\'s table');
+});
+
+test('the committed code-areas.json: every code file of engine/lib and engine/dash in exactly one row, no row empty or over 40 files', () => {
+  const repo = path.resolve(import.meta.dirname, '..'), t = areaTable(fs.readFileSync(path.join(repo, 'code-areas.json'), 'utf8'));
+  assert.ok(t.ok, t.why);
+  // the files the map draws there: graph languages, not vendored or generated (the graph excludes those)
+  const files = execFileSync('git', ['-C', repo, 'ls-files', '-z', 'engine/lib', 'engine/dash'], { encoding: 'utf8', windowsHide: true }).split('\0').filter(f => /\.(mjs|js|ts|py|rs)$/.test(f) && !['vendored', 'generated'].includes(classOf(f)));
+  assert.ok(files.length > 300, `${files.length} files`);
+  const holds = f => t.rows.filter(r => r.re.test(f)).map(r => r.area);
+  assert.deepEqual(files.filter(f => holds(f).length !== 1).map(f => `${f}: ${holds(f).join(', ') || 'no row (place it in a row of code-areas.json)'}`), []);
+  for (const r of t.rows) { const n = files.filter(f => areaOf(f, t.rows) === r.area).length; assert.ok(n > 0 && n <= 40, `${r.area}: ${n} files`); }
 });
 
 test('layoutMap: graph-language, non-excluded files of the project in areas; bands = distinct import edges between two areas; importers above', () => {
-  const m = layoutMap(graph());
+  const m = layoutMap(graph(), []);
   assert.equal(m.commit, C);
   assert.deepEqual(m.areas.map(a => [a.id, a.files.map(i => m.files[i])]).sort(), [['(root)', ['README.js']], ['app/cli', ['app/cli/args.mjs', 'app/cli/main.mjs']], ['app/lib', ['app/lib/core.mjs', 'app/lib/deep/x.mjs', 'app/lib/util.mjs']], ['tests', ['tests/core.test.mjs']]]);
   assert.ok(!m.files.includes('vendor/v.js') && !m.files.includes('Cargo.toml'), 'excluded files and manifests are not drawn');
@@ -45,19 +94,40 @@ test('layoutMap: graph-language, non-excluded files of the project in areas; ban
   assert.deepEqual(dep('app/lib/util.mjs'), ['app/cli/args.mjs', 'app/cli/main.mjs', 'app/lib/core.mjs', 'app/lib/deep/x.mjs'], 'direct importers; no package-init edge, no self-edge');
   assert.deepEqual(dep('README.js'), []);
   assert.deepEqual(m.rows.map(r => [...r].sort()), [['app/cli', 'tests'], ['(root)', 'app/lib']], 'rows: the layers, top to bottom (importers above)');
-  assert.deepEqual(layoutMap(graph()), m, 'deterministic');
+  assert.deepEqual(layoutMap(graph(), []), m, 'deterministic');
 });
 
 test('layoutMap: a monorepo project draws only its own folder (Graph.prefix), paths shown project-relative', () => {
-  const m = layoutMap(graph({ prefix: 'app/' }));
+  const m = layoutMap(graph({ prefix: 'app/' }), []);
   assert.deepEqual([...m.files].sort(), ['cli/args.mjs', 'cli/main.mjs', 'lib/core.mjs', 'lib/deep/x.mjs', 'lib/util.mjs']);
   assert.deepEqual(m.bands.map(b => [b.from, b.to, b.n]), [['cli', 'lib', 3], ['lib/deep', 'lib', 1]], 'the area depth counts from the project folder');
+});
+
+test('layoutMap with a table: two areas inside one folder get their own boxes and a band as wide as their distinct file edges', () => {
+  const m = layoutMap(graph(), SPLIT), ids = m.areas.map(a => a.id).sort();
+  assert.deepEqual(ids, ['(root)', 'app/cli', 'app/lib:core', 'app/lib:util', 'tests']);
+  assert.ok(!ids.includes('app/lib'), 'the folder area is gone: every file of it is in a row');
+  const band = (a, b) => m.bands.find(x => x.from === a && x.to === b)?.n;
+  assert.equal(band('app/lib:core', 'app/lib:util'), 2, 'core->util and deep/x->util: two distinct file edges (the package-init edge is not one)');
+  assert.equal(band('app/cli', 'app/lib:util'), 2, 'args->util, main->util (import and dynamic count once)'); assert.equal(band('app/cli', 'app/lib:core'), 1);
+  assert.ok(m.rows.findIndex(r => r.includes('app/lib:core')) < m.rows.findIndex(r => r.includes('app/lib:util')), 'an importer above what it imports, inside one folder too');
+});
+
+test('drawMap: a broken area table is an error the map names ("the area table: <why>"), not the folder rule; drawMap reads the table at the graph\'s commit', () => {
+  const state = path.join(mkTmp('cmg-'), 'state');
+  const r = drawMap({ state, graph: graph(), table: areaTable('{ v: 1') });
+  assert.equal(r.drawn, false); assert.match(r.why, /^the area table: code-areas\.json is not JSON/);
+  assert.match(graphMapAt(state).na, /^the area table: /); assert.equal(graphMapPage(state).status, 404, 'no page drawn by the folder rule');
+  const root = mkTmp('cmg-git-'), git = (...a) => execFileSync('git', ['-C', root, ...a], { encoding: 'utf8', windowsHide: true }).trim();
+  git('init', '-q'); fs.writeFileSync(path.join(root, 'x.txt'), ''); git('add', '-A'); git('-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '-m', 'x');
+  const c = git('rev-parse', 'HEAD'), no = drawMap({ state, graph: graph({ root, stamp: { ...graph().stamp, commit: c } }) });
+  assert.deepEqual([no.drawn, no.why], [false, `the area table: no code-areas.json at ${c.slice(0, 12)}`]);
 });
 
 test('drawMap -> drawGraphMap: stores index.html + map.json under <state>/code/graphmap; an n/a graph is stored as n/a; GET /code-map/ under mapCsp with an ETag', () => {
   const state = path.join(mkTmp('cmg-'), 'state');
   assert.equal(graphMapAt(state), null); assert.equal(graphMapPage(state).status, 404);
-  const r = drawMap({ state, graph: graph() });
+  const r = drawMap({ state, graph: graph(), table: NONE });
   assert.equal(r.drawn, true); assert.equal(r.sha, C.slice(0, 12));
   assert.ok(fs.existsSync(path.join(state, 'code', 'graphmap', 'index.html')));
   const at = graphMapAt(state);
@@ -77,7 +147,7 @@ test('drawMap: the page embeds MapData v 2 (the index\'s test files -2, no store
   const state = path.join(mkTmp('cmg-'), 'state');
   fs.mkdirSync(path.join(state, 'code'), { recursive: true });
   fs.writeFileSync(path.join(state, 'code', 'index.json'), JSON.stringify({ files: FILES.map(f => ({ file: f, lines: 4, tokens: 9, test_tokens: f.startsWith('tests/') ? 9 : 0, lang: 'javascript' })) }));
-  const r = drawMap({ state, graph: graph(), now: Date.UTC(2026, 11, 1) });
+  const r = drawMap({ state, graph: graph(), table: NONE, now: Date.UTC(2026, 11, 1) });
   assert.equal(r.use, null);
   const html = fs.readFileSync(path.join(state, 'code', 'graphmap', 'index.html'), 'utf8'), d = JSON.parse(/id="mapdata">([^]*?)<\/script>/.exec(html)[1]);
   assert.equal(d.v, 2); assert.equal(d.drawn_at, '2026-12-01T00:00:00.000Z'); assert.equal(d.step[d.files.indexOf('tests/core.test.mjs')], -2);
@@ -112,7 +182,7 @@ test('norn code map: no flags; it draws the import-graph map; codeAt map part = 
   assert.equal(await codeCmd(['map', '--refresh'], { out: () => {}, err: s => errs.push(s), where: () => ({ state }) }), 2, 'map takes no --refresh');
   assert.match(errs.join('\n'), /norn code map \[--project P/);
   assert.deepEqual(await codeAt({ name: 'kestrel', state }, new URL('http://x/api/code?part=map')), { map: null, areas: null, summary_switch: 'off' });
-  drawMap({ state, graph: graph() });
+  drawMap({ state, graph: graph(), table: NONE });
   const { map } = await codeAt({ name: 'kestrel', state }, new URL('http://x/api/code?part=map'));
   assert.deepEqual([map.sha, map.files, map.areas, map.na, map.use], [C.slice(0, 12), 7, 4, null, null]);
 });

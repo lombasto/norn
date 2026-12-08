@@ -15,10 +15,37 @@ const s = await readSummaries(state, hashes);   // hashes: Map<area, the hash of
 The caller hands in the areas it shows and the hash of each one's input now (`areaInput(...).hash`); the reader answers for those areas
 only. From the shell: `norn code summary [<area>] --json`.
 
-## What an area is
+## Areas
 
-The map's area: `areaOf` of engine/lib/codemapgraph.mjs (the folder cut to two segments; `(root)` for a file in the project root). When
-the map's areas get finer, the summaries follow through the same function: the new areas read `missing` and are written once.
+An area is one box of the code map, one summary, and one name in a file card's "Called by". All of them come from one function,
+`areaOf(file, table)` of engine/lib/codemapgraph.mjs; no reader has a rule of its own.
+
+**The table.** `code-areas.json` at the project folder's root (beside slop-waivers.json), committed with the code:
+
+```json
+{ "v": 1, "areas": [
+  { "area": "engine/lib:core", "files": ["engine/lib/config.mjs", "engine/lib/policy.mjs"] },
+  { "area": "engine/lib:code", "files": ["engine/lib/code*", "engine/lib/codemap/**"] }
+] }
+```
+
+A row is `{ area, files }`. The area id is `<folder>:<name>`: the colon cannot be in a path, so an id never reads as a real folder, and
+every glob of the row lies under that folder. Globs are project-relative: `*` stays within one segment, `**` crosses segments, the rest is
+literal. Ids are unique. `{ "v": 1, "areas": [] }` is a valid table: every area is a folder.
+
+**The rule.** A file's area is the first row whose glob holds it. A file no row holds is in its folder cut to two segments (`MAP_GRAPH.area_depth`;
+`(root)` for a file in the project root). The table is read from the blob at the graph's commit (`areaTableAt`; `areaTableAtA` on the
+drawer's request path), once per map draw, once per `norn code summary` run and once per file card, and passed to `areaOf`: so both
+computers, and every reader, draw the same areas for one commit, and an edit to the table counts only once committed. A missing or broken
+table is an error the reader names (`the area table: <why>`): the map is stored n/a, `norn code summary` refuses, the card's "Called by"
+shows the why. There is no fallback to the folders alone. In Norn, tests/codemapgraph.test.mjs checks that every code file of
+engine/lib and engine/dash is held by exactly one row and that no row is empty or over 40 files, so the PR that adds a file there also
+places it.
+
+**The cost of a change.** A new or renamed area has no stored summary: it reads `missing` and the tick writes it once (one area per tick,
+the largest first), and the area it left behind is no longer listed. A file moved between rows changes both areas' input hashes, and so
+both texts go `stale`. They are rewritten at most every `every_days`. The first split (RM-a-94: engine/lib into 15 rows, engine/dash
+into 4) is one pass of 19 writes: about 496,000 tokens in and 11,400 out, mostly the launcher's own context. The map is redrawn at the next `norn code history`.
 
 The files of an area are the code graph's first-party sources in it (JavaScript / TypeScript, Python, Rust; vendored and generated files
 left out) that are not tests or test fixtures (slop/classes.mjs `classOf`). An area with no such file (`tests`, `tests/fixtures`) gets no
@@ -26,7 +53,7 @@ summary.
 
 ## The input (`areaInput`, pure)
 
-`areaInput({ graph, index, area, read })` returns `{ area, files, text, hash, sources, cut, tokens, over }`. `text` holds, in this order:
+`areaInput({ graph, table, index, area, read })` returns `{ area, files, text, hash, sources, cut, tokens, over }`. `text` holds, in this order:
 
 1. `Area <area>: <n> files (tests left out)` and the areas this area imports from (names, sorted).
 2. Per file, largest first: its path; its header comment (codemeaning.mjs `headerOf`) cut at `head_chars` characters, with the line range

@@ -22,7 +22,7 @@ const use = () => ({ ok: true, v: 1, window: { days: 7, from: '2026-11-25', to: 
   files: new Map([['lib/rare.mjs', fu('node', 1000, 5, 1)], ['lib/hot.mjs', fu('node', 1000, 600, 4)], ['dash/ui.mjs', fu('node', 1000, 0, 0)], ['dash/both.mjs', fu('node', 1000, 600, 4)],
     ['lib/data.mjs', fu('node', 1000, 0, 4, { data_only: true, fns: [], fns_total: 0, fns_never: 0 })], ['crate/src/fed.rs', fu('cargo', 5, 5, 4)], ['lib/gone.mjs', fu('node', 1000, 900, 4, { gone: true })]]),
   skipped: { old_version: 0, torn: 0, stale_content: 0 } });
-const input = (o = {}) => ({ graph: graph(), index: index(), use: use(), tests: new Set(['tests/a.test.mjs']), browser: new Set(['dash/ui.mjs', 'dash/both.mjs']), now: NOW, ...o });
+const input = (o = {}) => ({ graph: graph(), index: index(), use: use(), tests: new Set(['tests/a.test.mjs']), browser: new Set(['dash/ui.mjs', 'dash/both.mjs']), now: NOW, table: [], ...o });
 const at = (d, f) => d.files.indexOf(f);
 
 test('mapData: one file of each class gets its step, its use entry and its flags', () => {
