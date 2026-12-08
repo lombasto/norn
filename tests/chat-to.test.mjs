@@ -20,8 +20,8 @@ const next = (chat, pred, ms = 15000) => new Promise((res, rej) => {
 // two projects' chats in one process, each finding the other by name (what routes/controller.mjs wires through chatOf)
 async function pair() {
   const a = proj('sappers'), b = proj('norn'), chats = {};
-  const peer = name => (chats[name] ? { send: async (text, s) => chats[name].send(text, s) } : null);
-  const mk = p => createChat({ project: p, executor: 'fake', model: 'fake-m', effort: 'high', idleMs: 60000, peer });
+  const peers = () => Object.fromEntries(Object.keys(chats).map(n => [n, async (text, s) => chats[n].send(text, s)]));
+  const mk = p => createChat({ project: p, executor: 'fake', model: 'fake-m', effort: 'high', idleMs: 60000, peers });
   chats.sappers = await mk(a); chats.norn = await mk(b);
   return { a, b, chats, close: () => Promise.all(Object.values(chats).map(c => c.close())) };
 }

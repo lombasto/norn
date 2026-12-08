@@ -1,7 +1,7 @@
 // META-CONTROLLER C1 (SPEC sec. 1 "The shape"): the owner's controller chat. The conversation is Norn's, the process is disposable.
 // One thread per project, append-only: <state>/chat/thread.jsonl, one line per normalised event, each { ts, seg, kind, ... }:
 //   segment { n, session_id, executor, model, effort, why: first | vendor | executor }   a vendor session begins (n counts them)
-//   owner { text }                                   the owner's message
+//   owner { text, from? }                            the owner's message; M1: from = the project whose window he typed it in (/to)
 //   start { resume, pid, model, effort, warm? } / stop { why: idle | shutdown | exit | spawn | settings | handoff, code, err? }   the process came / went
 //   handoff { phase: turn, n, ctx } | { phase: done, n, from_seg, ctx, forced, file, carried { threads, holds, cards } }   C5: the hand-off
 //   session { session_id, model, permission_mode, mcp }   the vendor's init, once per process (it repeats it every turn: C0 finding 2)
@@ -178,7 +178,7 @@ export function chatCommands(lines) {
 export const NORN_COMMANDS = { model: 'the chat model from the next turn (/model alone shows it; /model default = the Settings row)',
   effort: 'the chat effort from the next turn (/effort default = the Settings row)', clear: 'a fresh session: a new segment (the records stay)',
   compact: 'a hand-off now: the controller writes its hand-off, a fresh session carries it over', cost: "the chat's usage today (Norn's count)",
-  usage: 'the same as /cost', help: 'this list' };
+  usage: 'the same as /cost', to: "/to <project> <text>: your words to another project's controller, as your message there (no model turn here)", help: 'this list' };
 const CMD = /^\/([A-Za-z][\w:.-]*)(?:\s+([\s\S]*))?$/;
 
 /** The chat role pack: CHAT.md (project filled in) + the project's own roles/controller.md when it has one. */
@@ -332,8 +332,9 @@ export function chatCost(lines, { day = null, since = null, perPct = null } = {}
 /**
  * o: { project (loadProject object: name, state, root, file?, install?), config? () -> { executor, exe?, model, effort, idleMs?, rawShell?,
  * context? { no_new_step_k, handoff_k, hard_max_k } } (C5: read LIVE - at each message, start and turn end; else the fixed fields below),
- * executor, exe?, model, effort, idleMs?, rawShell?, context?, graceMs?, spawnFn?, env?, outboxMs?, handoffMs? }
- * -> (a promise: the lease is taken on fs.promises) { send(text), interrupt(), status(), subscribe(fn) -> off, subscribeLive(fn) -> off, stop(why), close(),
+ * executor, exe?, model, effort, idleMs?, rawShell?, context?, graceMs?, spawnFn?, env?, outboxMs?, handoffMs?, peers? () -> { [project name]: (text,
+ * { via?, from }) -> promise (that project's send) } (M1: what /to reaches - the dashboard's chats) }
+ * -> (a promise: the lease is taken on fs.promises) { send(text, { via?, from? }) (a /to: a promise), interrupt(), status(), subscribe(fn) -> off, subscribeLive(fn) -> off, stop(why), close(),
  * drain() -> promise, decide(id, verdict) -> promise, note(kind, data) }. subscribe(fn): fn(line, index) for every line appended;
  * subscribeLive(fn): fn(event) for the join snapshot, then every live event (L1).
  */
@@ -605,7 +606,7 @@ export async function createChat(o) {
   function flush() {
     const q = outq.splice(0);
     if (!q.length) return;
-    try { const cfg = cfgOf(); for (const t of q) deliver(t.text, cfg, false, {}, t.raw); }
+    try { const cfg = cfgOf(); for (const t of q) deliver(t.text, cfg, false, t.stamp, t.raw); }
     catch (e) { append('stop', { why: 'spawn', code: null, err: clip(e.message, 500) }); }
   }
   function deliver(text, cfg, ownerLine, stamp = {}, raw = false) {
@@ -630,7 +631,9 @@ export async function createChat(o) {
       const carry = carrySeg ? await carryOver(carrySeg) : '';
       // R1: a passed-through command goes verbatim (the CLI dispatches only a message that IS the command); a carry-over goes first, on its own
       if (raw) { if (carry) { const cw = { owner: null, line: null }; me.waiting.push(cw); owe(me); userLine(carry, cw); } userLine(text); return; }
-      userLine(carry || news ? `${[carry, news].filter(Boolean).join('\n\n')}\n\nThe owner's message:\n${text}` : text, w);
+      // M1: a /to message tells the model the window it was typed in (the owner line keeps his words alone)
+      const pre = [carry, news].filter(Boolean).join('\n\n'), head = stamp.from ? `The owner's message (typed in project ${stamp.from}'s window, sent here with /to):` : "The owner's message:";
+      userLine(pre || stamp.from ? `${pre ? pre + '\n\n' : ''}${head}\n${text}` : text, w);
     });
     return { ok: true, seg: seg.n, session_id: seg.session_id, ...(raw ? { sent: true } : {}) };
   }
@@ -642,10 +645,10 @@ export async function createChat(o) {
     const cfg = cfgOf();
     chatCapable(cfg);
     const m = text.match(CMD), name = m?.[1] ?? null, raw = !!m;
-    const stamp = { ...(m ? { cmd: name } : {}), ...(o.via ? { via: o.via } : {}) };
+    const stamp = { ...(m ? { cmd: name } : {}), ...(o.via ? { via: o.via } : {}), ...(o.from ? { from: o.from } : {}) };
     if (m && NORN_COMMANDS[name.toLowerCase()]) return command(name.toLowerCase(), (m[2] ?? '').trim(), text, stamp, cfg);
     if (m) { const why = refusal(name, chatCommands(readThread(p.state).items)); if (why) { append('owner', { text, ...stamp }); return say(name, why); } }
-    const wait = () => { append('owner', { text, ...stamp }); outq.push({ text, raw }); return { ok: true, queued: true, seg: seg?.n ?? null, session_id: seg?.session_id ?? null, ...(raw ? { sent: true } : {}) }; };
+    const wait = () => { append('owner', { text, ...stamp }); outq.push({ text, raw, stamp }); return { ok: true, queued: true, seg: seg?.n ?? null, session_id: seg?.session_id ?? null, ...(raw ? { sent: true } : {}) }; };
     if (rolling || outq.length) return wait();
     // C5: Settings obeyed live - an idle process started with other settings is ended; the message goes to a fresh one (the session resumes).
     // R1: a busy one first finishes its turn (rollAfter), then the same - a pick applies from the next turn
@@ -701,6 +704,7 @@ export async function createChat(o) {
       beginHandoff(me, ctx, cfg.context);
       return r;
     }
+    if (name === 'to') return toPeer(arg, stamp);
     if (name === 'cost' || name === 'usage') {
       const all = items(), c = chatCost(all, { perPct: cfg.perPct }), ctx = segCtx ?? (seg ? lastCtx(all, seg.n) : null);
       const tok = c.tokens >= 1e6 ? (c.tokens / 1e6).toFixed(2) + 'M' : (c.tokens / 1000).toFixed(1) + 'k';
@@ -710,6 +714,22 @@ export async function createChat(o) {
     const list = chatCommands(items());
     return say(name, ['Norn chat commands (answered by Norn, no model turn):', ...Object.entries(NORN_COMMANDS).map(([k, w]) => `/${k} - ${w}`),
       list ? `This session's own commands (${list.length}, passed to the CLI exactly as typed): type / for the menu.` : "This session's own commands are listed once the chat has started."].join('\n'));
+  }
+  /** M1 (PLAN 3.8): /to <project> <text> - his words go to that project's controller through ITS chat (o.peers(): the dashboard's chats by
+   *  project name; never this process writing the other project's files): there an owner line stamped from, and its turn; here one Norn line */
+  async function toPeer(arg, stamp) {
+    const m = arg.match(/^(\S+)\s+(\S[\s\S]*)$/);
+    if (!m) return say('to', "write /to <project> <text>: your words go to that project's controller as your message. Not sent.");
+    const [, to, body] = m, peers = o.peers?.() ?? null;
+    if (!peers) return say('to', 'this chat reaches no other project (it runs outside the dashboard). Not sent.');
+    if (to === p.name) return say('to', `${to} is this window's own project: write here without /to. Not sent.`);
+    if (!peers[to]) return say('to', `${to} is not a project of this dashboard (${Object.keys(peers).filter(n => n !== p.name).join(', ') || 'none other'}). Not sent.`);
+    // a Norn or CLI command would run in the other project's chat behind its window: words only
+    if (body.startsWith('/')) return say('to', `${body.split(/\s/)[0]}: a command is not sent to another project - open ${to}'s window for it. Not sent.`);
+    try {
+      const r = await peers[to](body, { ...(stamp.via ? { via: stamp.via } : {}), from: p.name });
+      return { ...say('to', `sent to ${to}'s controller as your message${r?.queued ? ' (it waits there for its chat to restart)' : ''}; it answers in ${to}'s window.`), sent: true };
+    } catch (e) { return say('to', `not sent to ${to}: ${e.message}`); }
   }
   /** close stdin (the CLI ends its turn and exits 0); kill the tree only if it is still there after graceMs */
   function stop(why = 'owner') {
