@@ -135,11 +135,14 @@ function measureClaude(r, d, end, o, cache, live) {
 }
 
 // usage-context S1a2: the CLI's final usage left out the subagents and most of the main thread (RUN-804: $7.53 of a $66.67 session), so the
-// runs table missed the account by 15 %. A session gone from the cache (pruned, never written) is not priced: no guess from that usage
+// runs table missed the account by 15 %. A session gone from the cache (pruned, never written) is not priced: no guess from that usage.
+// A run takes its session's calls from its start to its end: a resumed session (a hand-off on the same id) is two runs, each its own span, once
 const onAccount = d => !['codex', 'agy'].includes(runHarness(d)) && d.executor !== 'grok' && d.kind !== 'provider';
 function ofSession(r, sessions) {
-  const t = sessions.get(runSession(r));
-  return t ? { family: 'claude', src: 'session', tokens: { ...t }, total: sum4(t) } : { ...NONE('claude'), why: 'no transcript left' };
+  const e = sessions.get(runSession(r)), end = endTs(r);
+  if (!e) return { ...NONE('claude'), why: 'no transcript left' };
+  const { provider: _p, messages: _m, by_family: _b, first: _f, last: _l, files: _n, at: _a, age_s: _s, ...t } = sumEntries(e, null, { since: Date.parse(r.created), until: Number.isFinite(end) ? end + 1 : Infinity });
+  return { family: 'claude', src: 'session', tokens: t, total: sum4(t) };
 }
 /** The Claude session a run ran in: its session id, else its transcript's name (end.transcript: a check-in; data.transcript), null none. */
 export function runSession(r) { const v = r.data?.session_id ?? r.end?.transcript ?? r.data?.transcript; return v ? path.basename(v, '.jsonl') : null; }
@@ -388,9 +391,9 @@ export function accountSessions(o) {
   const total = sumEntries(Object.values(c.files).flatMap(x => x.e), c.at, o);
   return { at: c.at, age_s: total.age_s, total, sessions };
 }
-const SESS = new WeakMap();   // the cache read -> its sessions' sums: one pass per cache, every run a lookup
-/** usage-context S1a2: every session's whole sum in the account cache (no window: a run is all of its session) -> Map(session id -> { cache_read,
- *  cache_create, input, output, thinking, weighted, usd }), subagent files under their parent (sessionOf); null no cache. usageOfRun's o.sessions */
+const SESS = new WeakMap();   // the cache read -> its sessions' entries: one pass per cache, every run a lookup and a sum of its own
+/** usage-context S1a2: every session's entries in the account cache -> Map(session id -> entries [ts, cacheR, cacheC, input, output, weighted,
+ *  usd, family, thinking]), subagent files under their parent (sessionOf); null no cache. usageOfRun's o.sessions (a run sums its span) */
 export function sessionUsage(cacheFile) {
   const c = cacheOf(cacheFile);
   if (!c) return null;
@@ -398,8 +401,8 @@ export function sessionUsage(cacheFile) {
   const m = new Map();
   for (const [f, x] of Object.entries(c.files)) {
     if (!x.e.length) continue;
-    const id = sessionOf(path.relative(c.projectsDir, f)).id, { provider: _p, messages: _m, by_family: _b, first: _f, last: _l, files: _n, at: _a, age_s: _s, ...t } = sumEntries(x.e, c.at, {});
-    const g = m.get(id); if (g) add(g, t); else m.set(id, t);
+    const id = sessionOf(path.relative(c.projectsDir, f)).id, g = m.get(id);
+    if (g) g.push(...x.e); else m.set(id, [...x.e]);
   }
   SESS.set(c, m);
   return m;
