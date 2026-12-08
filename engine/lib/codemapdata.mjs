@@ -9,7 +9,7 @@
 // file is stepped by its loads (useAt did that) and carries flag 1. A store row for a path the graph does not have is not drawn.
 import path from 'node:path';
 import { USE_STORE, useAt } from './codeusestore.mjs';
-import { areaOf, layoutMap, cmp, drawGraphMap, browserOf } from './codemapgraph.mjs';
+import { areaOf, areaTableAt, layoutMap, cmp, drawGraphMap, browserOf } from './codemapgraph.mjs';
 import { graphAt } from './codegraph.mjs';
 import { readJsonS } from './fsnap.mjs';
 import { classOf } from './slop/classes.mjs';
@@ -20,10 +20,10 @@ const SERVER_LANGS = new Set(['javascript', 'typescript']);   // what the source
 /** a layout's layers and bands, each area as its index (ix: area id -> index) -> View */
 const viewOf = (m, ix) => ({ rows: m.rows.map(r => r.map(a => ix.get(a))), bands: m.bands.map(b => ({ from: ix.get(b.from), to: ix.get(b.to), n: b.n })) });
 
-/** o: { graph (graphAt's Graph), index (the code index | null), use (useAt's answer | null), tests (Set of project paths), browser (Set of
- *  project paths), now (ms: drawn_at) } -> MapData (PLAN-code-use 5.3) */
-export function mapData({ graph: g, index, use, tests, browser, now = null }) {
-  const pre = g.prefix || '', shown = layoutMap(g), files = shown.files, rows = new Map((index?.files || []).map(r => [r.file, r]));
+/** o: { graph (graphAt's Graph), table (its area table's rows), index (the code index | null), use (useAt's answer | null), tests (Set of
+ *  project paths), browser (Set of project paths), now (ms: drawn_at) } -> MapData (PLAN-code-use 5.3) */
+export function mapData({ graph: g, table, index, use, tests, browser, now = null }) {
+  const pre = g.prefix || '', shown = layoutMap(g, table), files = shown.files, rows = new Map((index?.files || []).map(r => [r.file, r]));
   const u = use?.ok ? use : null, sources = u ? Object.keys(u.sources).sort(cmp).map(name => ({ name, runs: u.sources[name].runs })) : [];
   const srcIx = new Map(sources.map((s, i) => [s.name, i])), hasNode = !!u?.sources.node;
   const ids = shown.areas.map(a => a.id), aix = new Map(ids.map((a, i) => [a, i]));
@@ -39,12 +39,12 @@ export function mapData({ graph: g, index, use, tests, browser, now = null }) {
   }
   const lines = files.map(f => rows.get(f)?.lines ?? 0), tokens = files.map(f => rows.get(f)?.tokens ?? null);
   const areas = shown.areas.map(a => ({ id: a.id, tests: a.files.every(i => tests.has(files[i])), files: [...a.files].sort((p, q) => p - q), lines: a.files.reduce((n, i) => n + lines[i], 0) }));
-  const area = files.map(f => aix.get(areaOf(f)));
+  const area = files.map(f => aix.get(areaOf(f, table)));
   const noTests = { ...g, files: new Map([...g.files].filter(([f]) => !(f.startsWith(pre) && tests.has(f.slice(pre.length))))) };
   return { v: MAP_DATA.v, commit: g.stamp.commit, drawn_at: now === null ? null : new Date(now).toISOString(),
     files, lines, tokens, area, areas, dep: shown.dependents, step, use: useOf, fns, never, cmds, sources,
     window: { days: USE_STORE.window_days, since: u?.since ?? null, as_of: u?.as_of ?? null },
-    views: { hidden: viewOf(layoutMap(noTests), aix), shown: viewOf(shown, aix) } };
+    views: { hidden: viewOf(layoutMap(noTests, table), aix), shown: viewOf(shown, aix) } };
 }
 
 /** the test files (project paths): the Code page's rule - an index row all of whose tokens are test tokens (codeindex.mjs: classOf, and a
@@ -54,13 +54,16 @@ export function testsOf(files, index) {
   return new Set(files.filter(f => { const r = rows.get(f); return r?.tokens ? r.test_tokens === r.tokens : classOf(f) === 'tests'; }));
 }
 
-/** read the inputs, join them and store the page. o: { state, repo, graph (read here when not given), index (<state>/code/index.json when
+/** read the inputs, join them and store the page. o: { state, repo, graph (read here when not given), table (its area table, areaTable's
+ *  answer: read at the graph's commit when not given; not ok: the map is stored n/a with its why), index (<state>/code/index.json when
  *  not given: `norn code history` passes the one it is about to write), now } -> drawGraphMap's answer */
-export function drawMap({ state, repo, graph, index, now = Date.now() }) {
+export function drawMap({ state, repo, graph, table, index, now = Date.now() }) {
   const g = graph ?? graphAt({ state, repo });
   if (!g.ok) return drawGraphMap({ state, graph: g });
-  const ix = index ?? readJsonS(path.join(state, 'code', 'index.json')), u = useAt({ state, now }), files = layoutMap(g).files;
+  const t = table ?? areaTableAt(g);   // read once per draw: every layout and area of this page is drawn from it
+  if (!t.ok) return drawGraphMap({ state, graph: { ok: false, why: `the area table: ${t.why}` } });
+  const ix = index ?? readJsonS(path.join(state, 'code', 'index.json')), u = useAt({ state, now }), files = layoutMap(g, t.rows).files;
   const tests = testsOf(files, ix), browser = browserOf(g, (ix?.files || []).filter(r => r.lang === 'html').map(r => r.file));
   const use = u.ok ? { as_of: u.as_of, runs: Object.values(u.sources).reduce((n, S) => n + S.runs, 0), since: u.since } : null;
-  return drawGraphMap({ state, graph: g, data: mapData({ graph: g, index: ix, use: u, tests, browser, now }), use });
+  return drawGraphMap({ state, graph: g, table: t.rows, data: mapData({ graph: g, table: t.rows, index: ix, use: u, tests, browser, now }), use });
 }

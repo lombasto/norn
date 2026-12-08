@@ -32,7 +32,7 @@ const index = () => ({ files: FILES.map((f, i) => ({ file: f, lines: 100 * (i + 
 const fu = (called_in, step) => ({ source: 'node', runs: 1000, called_in, loaded_in: 1000, calls: called_in * 3, step, last: NOW - 3600e3, seen: NOW - 5 * 86400e3, cmds: [['help', 9]], fns: [['f1', 1, 30]], fns_total: 2, fns_never: 1, data_only: false, gone: false });
 const use = () => ({ ok: true, v: 1, since: '2026-11-20', as_of: '2026-12-01T11:50:00.000Z', sources: { node: { runs: 1000 }, cargo: { runs: 5 } },
   files: new Map([['app/lib/core.mjs', fu(900, 4)], ['app/lib/util.mjs', fu(300, 3)], ['app/lib/deep/x.mjs', fu(50, 2)], ['app/cli/args.mjs', fu(3, 1)]]) });
-const data = (o = {}) => mapData({ graph: graph(), index: index(), use: use(), tests: TESTS, browser: new Set(), now: NOW, ...o });
+const data = (o = {}) => mapData({ graph: graph(), index: index(), use: use(), tests: TESTS, browser: new Set(), now: NOW, table: [], ...o });
 const h256 = s => `'sha256-${crypto.createHash('sha256').update(s).digest('base64')}'`;
 
 test('renderMap: one module script bundled from lib/codemap/ (it parses as a module), the CSP hashes the style and the script; codemapgraph keeps no page text', () => {
@@ -59,7 +59,7 @@ test('the legend: the seven words with their looks, the band key, the counted li
   assert.match(html, /<input type="checkbox" id="tests"[^>]*>[^]*Show tests[^]*hides 1 area, 2 files, 1,700 lines, 1 band/);
   assert.match(html, /<input id="find"[^>]*list="files"/); assert.match(html, /<datalist id="files"><option value="README\.js">/);
   assert.match(html, /<div id="info"[^>]*aria-live="polite"/, 'the line a hover or a tap names a square in');
-  const one = mapData({ graph: graph(), index: index(), use: { ...use(), sources: { node: { runs: 1 } } }, tests: TESTS, browser: new Set(), now: NOW });
+  const one = mapData({ graph: graph(), index: index(), use: { ...use(), sources: { node: { runs: 1 } } }, tests: TESTS, browser: new Set(), now: NOW, table: [] });
   assert.match(renderMap(one).html, /· 1 run · counted since 2026-11-20 · as of 2026-12-01 11:50 UTC</, 'node alone: no source list');
 });
 
@@ -70,7 +70,7 @@ test('no store: the legend says "no counts yet" in place of the counted line and
 });
 
 // ---- with a browser: the page as Code > Map serves it ----
-const draw = (state, d) => drawGraphMap({ state, graph: graph(), data: d });
+const draw = (state, d) => drawGraphMap({ state, graph: graph(), table: [], data: d });
 const look = `[...document.querySelectorAll('#map rect.sq')].map(r => ({ i: +r.dataset.i, cls: r.getAttribute('class'), fill: getComputedStyle(r).fill }))`;
 const rgb = h => `rgb(${[1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)).join(', ')})`;
 
@@ -196,7 +196,7 @@ test('the browser: an opened area at 390 px stacks with its neighbours in one co
 // ---- S6: a picked file (SPEC 6.5) ----
 // README.js imports app/cli/main.mjs: core.mjs then has every kind of link - main.mjs imports it, README.js through main, it imports util.mjs
 const graph6 = () => { const g = graph(); g.edges.push(e('README.js', 'app/cli/main.mjs')); return g; };
-const data6 = () => mapData({ graph: graph6(), index: index(), use: use(), tests: TESTS, browser: new Set(), now: NOW });
+const data6 = () => mapData({ graph: graph6(), index: index(), use: use(), tests: TESTS, browser: new Set(), now: NOW, table: [] });
 const marks = `[...document.querySelectorAll('#map rect[data-i]')].map(r => ({ i: +r.dataset.i, cls: r.getAttribute('class').split(' '), op: getComputedStyle(r).opacity }))`;
 
 test('renderMap: the panel beside the map and the legend\'s kinds of link, both hidden until a pick; nothing lists under the map', () => {
@@ -209,7 +209,7 @@ test('renderMap: the panel beside the map and the legend\'s kinds of link, both 
 test('the browser: a pick outlines the four kinds and fades the rest to 0.2, its band says its own share, the panel its use, Imported by picks and opens, the buttons ask for the viewer, a second click and Esc unpick', { skip: skipWhy, timeout: 300000 }, async () => {
   const f = await fixture(), pg = await openPage([1440, 900]), d = data6(), ix = p => d.files.indexOf(p);
   try {
-    drawGraphMap({ state: f.pa.state, graph: graph6(), data: d });
+    drawGraphMap({ state: f.pa.state, graph: graph6(), table: [], data: d });
     await pg.go(`${f.url}/code-map/?project=kestrel&theme=light#file=app%2Flib%2Fcore.mjs`);
     const m = await pg.ev(marks), of = i => m.find(x => x.i === i);
     assert.ok(of(ix('app/lib/core.mjs')).cls.includes('m0') && of(ix('app/cli/main.mjs')).cls.includes('m1') && of(ix('README.js')).cls.includes('m2') && of(ix('app/lib/util.mjs')).cls.includes('mi'), JSON.stringify(m));
@@ -252,7 +252,7 @@ test('the browser: at 390 px the panel is under the map and nothing scrolls side
   const f = await fixture(), pg = await openPage([390, 844]), d = data6();
   try {
     await pg.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
-    drawGraphMap({ state: f.pa.state, graph: graph6(), data: d });
+    drawGraphMap({ state: f.pa.state, graph: graph6(), table: [], data: d });
     for (const theme of ['light', 'dark']) {   // another query each: a change of the hash alone loads nothing
       await pg.go(`${f.url}/code-map/?project=kestrel&theme=${theme}#area=app%2Flib&file=app%2Flib%2Fcore.mjs`);
       const [mapB, panT, panR] = await pg.ev(`[document.getElementById('mapwrap').getBoundingClientRect().bottom, document.getElementById('panel').getBoundingClientRect().top, document.getElementById('panel').getBoundingClientRect().right]`);

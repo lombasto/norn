@@ -7,9 +7,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { areaInput, writeSummary, readSummaries, readAreas, summaryCmd, summaryFile, inputsFile, triedFile, SUMMARY } from '../engine/lib/codesummary.mjs';
+import { areaInput, summaryAreas, writeSummary, readSummaries, readAreas, summaryCmd, summaryFile, inputsFile, triedFile, SUMMARY } from '../engine/lib/codesummary.mjs';
 import { tickSummary } from '../engine/lib/codecli.mjs';
 import { POLICY_DEFAULTS } from '../engine/lib/policy.mjs';
+import { areaTable } from '../engine/lib/codemapgraph.mjs';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
 
 test.after(cleanTmp);
@@ -28,7 +29,22 @@ const base = () => ({
   'tests/q.test.mjs': `// tests the queue.\n`,
 });
 const EDGES = [['engine/dash/p.mjs', 'engine/lib/q.mjs'], ['tests/q.test.mjs', 'engine/lib/q.mjs'], ['engine/lib/q.mjs', 'engine/bin/x.mjs'], ['engine/lib/r.mjs', 'engine/lib/q.mjs']];
-const input = (files = base(), edges = EDGES, o = {}) => areaInput({ graph: G(files, edges), index: null, area: 'engine/lib', read: R(files), ...o });
+const input = (files = base(), edges = EDGES, o = {}) => areaInput({ graph: G(files, edges), table: [], index: null, area: 'engine/lib', read: R(files), ...o });
+
+// RM-a-94: the area table splits a folder; its rows are the summaries' areas
+const SPLIT = areaTable(JSON.stringify({ v: 1, areas: [{ area: 'engine/lib:queue', files: ['engine/lib/q.mjs'] }, { area: 'engine/lib:runs', files: ['engine/lib/r.mjs'] }] })).rows;
+
+test('summaryAreas lists the table\'s areas (a folder no row splits keeps its folder area; tests none); areaInput reads the table\'s areas', () => {
+  const g = G(base(), EDGES);
+  assert.deepEqual(summaryAreas(g, []), ['engine/bin', 'engine/dash', 'engine/lib']);
+  assert.deepEqual(summaryAreas(g, SPLIT), ['engine/bin', 'engine/dash', 'engine/lib:queue', 'engine/lib:runs'], 'engine/lib is no longer an area');
+  const q = input(base(), EDGES, { table: SPLIT, area: 'engine/lib:queue' });
+  assert.equal(q.files, 1); assert.match(q.text, /^Area engine\/lib:queue: 1 files/);
+  assert.match(q.text, /The area imports from the areas: engine\/bin\n/);
+  assert.match(q.text, /== engine\/lib\/q\.mjs\n[^]*?imported by areas: engine\/dash, engine\/lib:runs\n/, 'a caller in the same folder is another area now');
+  assert.match(input(base(), EDGES, { table: SPLIT, area: 'engine/lib:runs' }).text, /The area imports from the areas: engine\/lib:queue\n/);
+  assert.equal(input(base(), EDGES, { table: SPLIT }).files, 0, 'the folder area holds none of its split files');
+});
 
 test('SUMMARY is frozen with the stated limits; the policy table has a summary class', () => {
   assert.deepEqual({ ...SUMMARY }, { v: 1, head_chars: 600, max_words: 120, max_exports: 12, every_days: 7, max_input_tokens: 90000 });
@@ -68,7 +84,7 @@ test('areaInput (2): a body edit leaves the hash unchanged; a header, a new file
 const stub = reply => { const s = { calls: 0, prompts: [] }; s.ask = async (route, prompt) => { s.calls++; s.prompts.push(prompt); return typeof reply === 'function' ? reply(prompt) : reply; }; return s; };
 const GOOD = 'for: The area runs the queue and its ledger [engine/lib/q.mjs:1-1].\nowns: It owns the queue [engine/lib/q.mjs:1-2] and the ledger [engine/lib/r.mjs:1-2].\ncallers: The page reads the queue [engine/lib/q.mjs:1-1].\n';
 const PROJECT = { policy: {}, executors: {} };
-const facts = (files = base(), edges = EDGES) => ({ graph: G(files, edges), index: null, read: R(files), commit: 'c'.repeat(40) });
+const facts = (files = base(), edges = EDGES) => ({ graph: G(files, edges), table: [], index: null, read: R(files), commit: 'c'.repeat(40) });
 const write = (state, o = {}) => writeSummary({ project: PROJECT, state, repo: null, area: 'engine/lib', facts: o.facts ?? facts(), ask: o.ask, route: { executor: 'claude', model: 'claude-sonnet-5-5', effort: 'medium' }, force: o.force, now: o.now ?? Date.parse('2026-12-03T10:00:00Z') });
 
 test('writeSummary (3): a fresh area does not call the launcher; a stale one does; the store holds the stated shape', async () => {
