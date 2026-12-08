@@ -12,7 +12,7 @@ import { spawnSync } from 'node:child_process';
 import { projectHome } from './monorepo.mjs';
 import { readJsonS } from './fsnap.mjs';
 import { atomicWrite } from './policy.mjs';
-import { USE, useDir, slotFile } from './codeuse.mjs';
+import { USE, useDir, slotFile, rustDir, rustProfile, RUST_PROFILE_NAME } from './codeuse.mjs';
 import { parseLcov, rebaseCrate } from './codeuselcov.mjs';
 import { RUST_PARTS, binOf, buildOf, ensurePart, llvmTools } from './rustbin.mjs';
 import { fail } from './clierr.mjs';
@@ -120,10 +120,7 @@ function addCmd(f, { out, err, state, repo, now }) {
   return 0;
 }
 
-/** <state>/code/use/rust/<part>: where a part's cov variant writes its profiles, one per process: LLVM_PROFILE_FILE=<dir>/<sha12>-%p.profraw,
- *  the sha naming the variant that wrote it (llvm-cov reads a profile only against the binary that wrote it) */
-export const rustDir = (state, p) => path.join(useDir(state), 'rust', p);
-const LLVM_MS = 300000, profileName = /^([0-9a-f]{12})-[^\\/]*\.profraw$/;
+const LLVM_MS = 300000;
 const lastLine = s => String(s ?? '').trim().split(/\r?\n/).at(-1) ?? '';
 
 /** one variant's profiles taken (moved into .take-<pid>), merged and exported -> { take, n, r } (r: parseLcov's; the caller hands it
@@ -158,7 +155,8 @@ function rustCmd(f, { out, err, state, repo, now, run, rust }) {
     const exe = binOf(p, { ...rust, cov: true }), sha = path.basename(exe).slice(bin.length + 1, bin.length + 13);
     const b = ensurePart(p, { ...rust, cov: true, run, err, start: () => err(`building ${bin}'s cov variant (a cold norn-code takes minutes): ${buildOf(p, { ...rust, cov: true })}`) });
     if (!b.ok) return no(b.why);
-    const profile = path.join(rustDir(state, p), `${sha}-%p.profraw`);
+    const profile = rustProfile(state, p, sha);
+    fs.rmSync(path.join(rustDir(state, p), 'unbuilt'), { force: true });   // a counted process of the part now runs it
     if (f.json) { out(JSON.stringify({ ok: true, part: p, exe, built: b.built, profile })); return 0; }
     out(`code use rust build: ${bin}'s cov variant ${b.built ? 'built' : 'is built'}: ${exe}`);
     out(`  run it with LLVM_PROFILE_FILE=${profile}, then: norn code use rust export ${p}`);
@@ -168,7 +166,7 @@ function rustCmd(f, { out, err, state, repo, now, run, rust }) {
   if (!T.ok) return no(T.why);
   const at = rustDir(state, p), left = [], groups = new Map();
   for (const n of (() => { try { return fs.readdirSync(at); } catch { return []; /* no folder yet: no profile was ever written, the "nothing to take" below */ } })().filter(n => n.endsWith('.profraw')).sort()) {
-    const sha = profileName.exec(n)?.[1], exe = sha && binOf(p, { ...rust, cov: true, source: sha });
+    const sha = RUST_PROFILE_NAME.exec(n)?.[1], exe = sha && binOf(p, { ...rust, cov: true, source: sha });
     if (!sha) left.push(`${n} (no source hash in its name)`);
     else if (!fs.existsSync(exe)) left.push(`${n} (no ${path.basename(exe).replace(/\.exe$/, '')} in the store)`);
     else groups.set(exe, [...(groups.get(exe) ?? []), n]);
@@ -209,7 +207,7 @@ export function useCmd(argv, { out, err, where, now = Date.now(), run = spawnSyn
     return 0;
   }
   const u = useAt({ state: w.state, now });
-  if (!u.ok) { err(`code use: n/a: ${u.why}`); return 3; }
+  if (!u.ok) { err(`code use: n/a: ${u.why}`); for (const l of unbuiltLines(w.state)) err(l); return 3; }
   const meta = readJsonS(path.join(useDir(w.state), 'meta.json')), file = f._[0]?.replace(/\\/g, '/');
   if (f.json) { out(JSON.stringify(file ? { file, use: u.files.get(file) ?? null } : { ...u, files: Object.fromEntries(u.files), blocks_dropped: meta?.blocks_dropped || [] })); return 0; }
   out(headLine(u, meta));
@@ -217,5 +215,8 @@ export function useCmd(argv, { out, err, where, now = Date.now(), run = spawnSyn
   const by = USE_STEPS.map(() => 0);
   for (const x of u.files.values()) by[x.step]++;
   for (let i = USE_STEPS.length - 1; i >= 0; i--) out(`  ${USE_STEPS[i].padEnd(11)} ${String(by[i]).padStart(6)} files`);
+  for (const l of unbuiltLines(w.state)) out(l);
   return 0;
 }
+/** RM-a-95 S5: per Rust part, the one reason a drawn process ran its release binary (codeuse.mjs rustUse keeps it) -> lines */
+const unbuiltLines = state => Object.keys(RUST_PARTS).flatMap(p => { try { return [`  rust ${p}: not counted: ${fs.readFileSync(path.join(rustDir(state, p), 'unbuilt'), 'utf8').trim()}`]; } catch { return []; /* none kept: counted, or never drawn */ } });
