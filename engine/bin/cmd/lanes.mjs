@@ -5,6 +5,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { record, loadState, KINDS, RecordError, holdOf, holdWho, hhmm, laneId, homeOf } from '../../lib/records.mjs';
 import { ConfigError, loadProject, loadMachine, metaRoot, fwd } from '../../lib/config.mjs';
 import { loadPlan, formatPlan } from '../../lib/plan.mjs';
+import { usageReading } from '../../lib/status.mjs';
 import { readiness, RunRefused, RunError, laneWriter, crewLoad, fillQueue, fillWords } from '../../lib/runs.mjs';
 import { withCrew, crewState, readCrew, CrewError, CREW_ACTS, lookWords, actPlan, planDecision, proposeLesson } from '../../lib/crew.mjs';
 import { LESSON_VERBS, parseRef, lessonRef } from '../../lib/lessons.mjs';
@@ -532,7 +533,8 @@ export function planCmd(argv, env, out, err) {
     const { project, state } = where(flags, env);
     const bf = flags.budget || path.join(metaRoot(env), 'local', 'budget.json');
     const budget = fs.existsSync(bf) ? readJsonFile(bf) : {};
-    const p = loadPlan({ state, project, budget });
+    // usage-onereading S3: the account's one reading (every project under the state root shares it), never the project's STATUS.md
+    const p = loadPlan({ state, project, budget, reading: usageReading(path.dirname(path.resolve(state)), budget) });
     out(flags.json ? JSON.stringify(p, null, 1) : formatPlan(p));
     return 0;
   } catch (e) {
