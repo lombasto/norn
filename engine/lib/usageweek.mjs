@@ -92,10 +92,11 @@ function txOf(r, x) {
   if (ended && x.cache.has(k)) return x.cache.get(k);
   const f = runTranscript(r, x.so); if (ended) x.cache.set(k, f); return f;
 }
-// one run's fact (cellSum's input): its usage, its key, its turns, the effort its transcript ran at. x: { p, ro, so (measureRun's o), merged, cat, perPct, cache }
+// one run's fact (cellSum's input): its usage, its key, its turns, the effort its transcript ran at. x: { p, ro, so (measureRun's o), merged, cat, perPct, cache,
+// money (no measureRun: a run with no end model is keyed by the model it asked for, not the one its transcript ran) }
 function factOf(r, x) {
-  const d = r.data || {}, u = usageOfRun(r, x.ro), m = u.tokens ? measureRun(r, x.so) : null;
-  const key = runKey(r, { cat: x.cat, ran: m?.transcript ? m.model : null }), tf = u.family === 'claude' && d.effort ? m?.transcript ?? txOf(r, x) : null;
+  const d = r.data || {}, u = usageOfRun(r, x.ro), m = u.tokens && !x.money ? measureRun(r, x.so) : null;
+  const key = runKey(r, { cat: x.cat, ran: m?.transcript ? m.model : null }), tf = u.family === 'claude' && d.effort && !x.money ? m?.transcript ?? txOf(r, x) : null;
   return { r, project: x.p.project, lane: d.lane ?? '-', stage: d.stage ?? '-', agent: d.agent || d.kind || '-', family: key.family, key, state: r.state,
     outcome: r.state === 'exited' ? r.end?.outcome : null, tokens: u.tokens ? Object.fromEntries(Object.keys(zero()).map(k => [k, u.tokens[k]])) : null, usd: u.tokens?.usd ?? 0,
     pct: u.tokens && u.family === 'claude' && x.perPct ? u.tokens.usd / x.perPct : null, other_tokens: !u.tokens && Number.isFinite(u.total) ? u.total : 0,
@@ -140,7 +141,8 @@ const byPlan = (a, b) => (b.pct ?? -1) - (a.pct ?? -1) || b.usd - a.usd;
 /**
  * parts: [{ project, items (fold items), dlvs: [{ id, runs, merged_at }] }]; o: { now, week (bool: the plan's weekly window from
  * resetAt), resetAt, usdPerPct, projectsDir, codexDir, cache, memo, store (ctxitems openStore: an ended run on record is not read again),
- * sources (bool: read every run's transcript for its producers),
+ * sources (bool: read every run's transcript for its producers), money (bool: the $ only - no run's turns, context or transcript effort,
+ * so no transcript of an ended run that has its end usage is read: STATUS's top-keys line, usage-context S7d),
  * readings (calib.readingsNow: the account's weekly + model readings, printed under the header; none = no line) }
  * -> { since, days, window, rows (per project / lane / stage; model: its runs' families joined by +, '-' none known), models (per runKey:
  * key { model, family, label, window, effort }), cross ([{ project, lane, agent, cells (per key, with usd_per_turn, turns_per_piece) }]),
@@ -158,7 +160,7 @@ export function usageWeek(parts, o = {}) {
     const ro = { projectsDir: o.projectsDir, codexDir: o.codexDir, cache, memo, project: p.project };
     const merged = new Map();
     for (const d of p.dlvs || []) if (d.merged_at) for (const id of d.runs || []) merged.set(id, d.id);
-    const x = { p, ro, so: { projectsDir: o.projectsDir, codexDir: o.codexDir, cache, memo: smemo, project: p, store: o.store }, merged, cat, perPct, cache };
+    const x = { p, ro, so: { projectsDir: o.projectsDir, codexDir: o.codexDir, cache, memo: smemo, project: p, store: o.store }, merged, cat, perPct, cache, money: !!o.money };
     for (const r of runs) {
       const fact = factOf(r, x);
       facts.push(fact);
