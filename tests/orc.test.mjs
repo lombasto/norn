@@ -98,3 +98,19 @@ test('mood colour on: the bubble shows the open count with its band class, and n
   const z = orcBadge({ rows: [], seenAt: 0, total: 0, voice: voiceOn });
   assert.deepEqual([z.n, z.badge, z.text, z.label], [0, '', 'ocl', 'SloppaChoppa: nothing open']);
 });
+// RM-b-33 S2: his face follows the band (Settings policy.voice.mood_face): the desktop 32 bust and the phone's 16 axe, calm = today's art
+const faceOn = { ...voiceOn, mood_face: true };
+test('the face per band: calm orc-32, uneasy, angry, furious; mood_face off = orc-32 at every count', async () => {
+  const face = (total, voice) => orcBadge({ rows, seenAt: 0, total, voice }).faces;
+  assert.deepEqual([0, 24, 25, 50, 75, 250].map(n => face(n, faceOn)), [['orc-32', 'orc-16'], ['orc-32', 'orc-16'], ['orc-32-uneasy', 'orc-16-uneasy'],
+    ['orc-32-angry', 'orc-16-angry'], ['orc-32-furious', 'orc-16-furious'], ['orc-32-furious', 'orc-16-furious']]);
+  for (const v of [{ ...faceOn, mood_face: false }, { ...faceOn, mood_face: false, mood_colour: false }]) for (const n of [0, 30, 60, 250]) assert.deepEqual(face(n, v), ['orc-32', 'orc-16'], `face off, ${n} open`);
+  assert.deepEqual(face(60, { ...faceOn, mood_colour: false }), ['orc-32-angry', 'orc-16-angry'], 'the face follows the band with the colour off');
+  const o = orcBadge({ rows, seenAt: 0, total: 57, voice: faceOn });
+  assert.equal(o.label, 'SloppaChoppa, angry: 57 open, one new', 'the accessible name names his mood'); assert.equal(o.title, o.label);
+  assert.equal(orcBadge({ rows, seenAt: 0, total: 57, voice: { ...faceOn, mood_colour: false } }).label, 'SloppaChoppa, angry: one new finding');
+  assert.equal(orcBadge({ rows, seenAt: 0, total: 57, voice: voiceOn }).label, 'SloppaChoppa: 57 open, one new', 'face off: no mood word');
+  const fs = await import('node:fs'), html = fs.readFileSync(new URL('../engine/dash/index.html', import.meta.url), 'utf8');
+  const paint = html.slice(html.indexOf('function paintOrc'), html.indexOf('\n}', html.indexOf('function paintOrc')));
+  assert.match(paint, /assetImg\(o\.faces\[0\], 'o32'\)/, 'the 32 slot paints the face'); assert.match(paint, /assetImg\(o\.faces\[1\], 'o16'\)/, 'the 16 slot paints the face');
+});
