@@ -196,7 +196,7 @@ function chatSessions(parts) {
   const m = new Map();
   for (const p of parts) {
     if (!p.state) continue;
-    let t = ''; try { t = fs.readFileSync(threadFile(p.state), 'utf8'); } catch { continue; }   // no chat thread in this project: no chat session
+    let t; try { t = fs.readFileSync(threadFile(p.state), 'utf8'); } catch { continue; }   // no chat thread in this project: no chat session
     for (const l of t.split('\n')) {
       if (!l.includes('"segment"')) continue;
       let j; try { j = JSON.parse(l); } catch { continue; }   // a torn last line (a write in flight): its segment is read at the next ask
