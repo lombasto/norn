@@ -1,7 +1,7 @@
 // controller-window H2 (RM-a-104, PLAN sec. 4 Deploy row): a project's deploy step, run by Norn after a landing or on order, and
 // recorded (commit, result, log). The tick's trigger takes main's tip as given and its spawn as a function, so no git and no detached
 // child here: the test runs the queued deploy itself, as `norn deploy --exec` does.
-// reads: engine/bin/cmd/deploy.mjs
+// reads: engine/bin/cmd/deploy.mjs, engine/schema/project.schema.json
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -12,6 +12,7 @@ import { tierOf, drain } from '../engine/lib/chatact.mjs';
 import { handle, context } from '../engine/lib/mcp.mjs';
 import { headcount } from '../engine/lib/headcount.mjs';
 import { workersBox } from '../engine/dash/widgets.mjs';
+import { checkProject } from '../engine/lib/config.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
 const A = 'a'.repeat(40), B = 'b'.repeat(40);
@@ -111,4 +112,13 @@ test('a project with no deploy key deploys nothing and the strip says nothing', 
   const q = startDeploy(pd, d, { commit: B, by: 'order', metaCmd: 'norn.mjs', spawnFn: spawns([]) });
   await runDeploy(pd, d, q.id);
   assert.deepEqual([deployFact(pd, d).commit, deployFact(pd, d).result], [B, 'ok']);
+});
+
+test('project.json validates the deploy key: cmd and when required, no default command', () => {
+  const base = { schema: 1, name: 'p', title: 'P', root: '.' }, ok = deploy => checkProject({ ...base, deploy }).deploy;
+  assert.deepEqual(ok({ cmd: 'x', when: 'landing' }), { cmd: 'x', when: 'landing' });
+  assert.deepEqual(ok({ cmd: ['a', 'b'], when: 'order', timeout_min: 5 }).cmd, ['a', 'b']);
+  assert.throws(() => ok({ when: 'landing' }), /deploy\.cmd is required/);
+  assert.throws(() => ok({ cmd: 'x', when: 'push' }), /deploy\.when must be one of/);
+  assert.throws(() => ok({ cmd: 'x', when: 'order', dir: 'y' }), /deploy\.dir is not allowed/);
 });
