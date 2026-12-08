@@ -5,7 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { createWindow, layout, barParts, questionOf, DOCK_W, DOCK_MIN, KEY, PANEL_W } from '../engine/dash/cwindow.mjs';
+import { createWindow, layout, barParts, questionOf, DOCK_W, DOCK_MIN, KEY, PANEL_W, FEED_KEYS } from '../engine/dash/cwindow.mjs';
 import { chatHead } from '../engine/dash/home.mjs';
 
 const DASH = path.join(import.meta.dirname, '..', 'engine', 'dash');
@@ -63,18 +63,12 @@ test('W1 a page change keeps the window\'s element (same node)', () => {
   h.cw.project(null); assert.equal(el.hidden, true, 'no project (all projects): no chat, no window'); h.cw.project('norn'); assert.equal(el.hidden, false);
   assert.equal(h.cw.el, el); assert.equal(h.cw.box, box); assert.equal(h.doc.body.children.filter(c => c === el).length, 1, 'one window, never built again');
   assert.equal(box.value, 'a draft in the box', 'the draft stays'); assert.equal(h.chat.scrollTop, 420, 'and the scroll place');
-  h.cw.page('controller');
-  assert.equal(el.hidden, true, 'on the Controller page the page is the conversation: the window stands aside');
-  const slot = h.doc.createElement('div'); h.doc.body.appendChild(slot); slot.appendChild(h.chat); h.chat.scrollTop = 0;   // the page's chatMount takes the root
-  h.cw.page('lanes');
-  assert.equal(el.hidden, false); assert.ok(el.contains(h.chat), 'the same conversation node comes back'); assert.equal(h.chat.scrollTop, 420, 'at its place');
-  assert.equal(h.cw.el, el); assert.equal(box.value, 'a draft in the box');
 });
 
 test('W1 the minimized bar shows the state, the last line and the count', () => {
   const clock = { t: 13_000 }, h = mk({ clock, last: () => 'first line\nthe last line of the answer\n' });
   h.cw.page('lanes'); h.cw.project('norn');
-  assert.equal(h.cw.el.dataset.mode, 'minimized', 'a first visit starts minimized');
+  assert.equal(h.cw.el.dataset.mode, 'docked', 'a first visit on a desktop starts docked (X2c, Q-a-150)'); h.cw.set('minimized');
   h.cw.status({ busy: true, doing: 'writing', since: 1_000 }); h.cw.count(3);
   const bar = h.cw.bar;
   assert.equal(bar.hidden, false); assert.equal(h.cw.el.find(c => c.classList.contains('cw-head')).hidden, true, 'minimized: the bar only');
@@ -84,7 +78,7 @@ test('W1 the minimized bar shows the state, the last line and the count', () => 
   h.cw.status({ busy: false }); h.cw.count(0);
   assert.match(bar.textContent, /idle/); assert.equal(bar.find(c => c.classList.contains('cw-count')).hidden, true, 'no count at 0');
   assert.deepEqual(barParts({ st: { busy: true, doing: 'running Bash', since: 0 }, last: 'x', count: 2, now: 75_000 }), { state: 'running Bash · 1:15', last: 'x', count: '2' });
-  bar.fire('click'); assert.equal(h.cw.el.dataset.mode, 'floating', 'the bar opens the window as it was last open');
+  bar.fire('click'); assert.equal(h.cw.el.dataset.mode, 'docked', 'the bar opens the window as it was last open');
 });
 
 test('W1 a reload restores mode and place', () => {
@@ -132,12 +126,11 @@ test('W3 Esc while busy posts one interrupt', () => {
   h.cw.status({ busy: true, doing: 'writing', since: 0 });
   h.cw.box.fire('keydown', { key: 'Escape' }); h.cw.box.fire('keydown', { key: 'Escape' }); h.cw.box.fire('keydown', { key: 'Escape' });   // a held key repeats
   assert.equal(h.stops.length, 1, 'one interrupt for the running turn'); assert.equal(h.cw.el.dataset.mode, 'floating', 'a second Esc does not minimize the window under him');
-  assert.equal(h.cw.interrupt(), false, 'the page\'s own box (the Controller page) shares the guard: nothing posted again');
   h.cw.status({ busy: true, doing: 'running Read', since: 0 }); h.cw.box.fire('keydown', { key: 'Escape' });
   assert.equal(h.stops.length, 1, 'still the same turn');
   h.cw.status({ busy: false }); h.cw.status({ busy: true, doing: 'thinking', since: 5 });
-  assert.equal(h.cw.interrupt(), true, 'the next turn: the page\'s box stops it'); assert.equal(h.stops.length, 2);
-  h.cw.status({ busy: false }); assert.equal(h.cw.interrupt(), false, 'nothing running: nothing posted'); assert.equal(h.stops.length, 2);
+  h.cw.box.fire('keydown', { key: 'Escape' }); assert.equal(h.stops.length, 2, 'the next turn: Esc stops it');
+  h.cw.status({ busy: false }); h.cw.box.fire('keydown', { key: 'Escape' }); assert.equal(h.stops.length, 2, 'nothing running: nothing posted (Esc minimizes)');
 });
 
 test('W3 a turn never disables Send', () => {
@@ -163,7 +156,7 @@ test('W2 at 390 px the open window is a sheet and the document is 390 px wide', 
   const h = mk({ w: 390, h: 844 }); h.cw.page('lanes');
   assert.equal(h.cw.el.hidden, false, 'a phone shows the window'); assert.equal(h.cw.el.dataset.mode, 'minimized');
   h.cw.bar.fire('click');
-  assert.equal(h.cw.el.dataset.mode, 'sheet', 'open on a phone = the sheet'); assert.equal(h.cw.mode, 'floating', 'the desktop choice stays');
+  assert.equal(h.cw.el.dataset.mode, 'sheet', 'open on a phone = the sheet'); assert.equal(h.cw.mode, 'docked', 'the desktop choice stays (docked: the first open, X2c)');
   for (const k of ['left', 'top', 'width', 'height']) assert.equal(h.cw.el.style[k], '', `no floating ${k}: the sheet is the viewport's width (CSS)`);
   assert.equal(h.dock(), '0px', 'nothing narrows the page');
   for (const m of ['floating', 'docked', 'maximized']) { assert.equal(btn(h.cw, m).hidden, true, `${m} not offered on a phone`); h.cw.set(m); assert.equal(h.cw.el.dataset.mode, 'sheet'); }
@@ -202,7 +195,7 @@ test('W2 the bar sits above the bottom tabs', () => {
   const h = mk({ w: 390, h: 844 }); h.cw.page('lanes');
   assert.equal(h.cw.bar.hidden, false); assert.ok(h.doc.documentElement.classList.contains('cw-barred'), 'the page keeps room below its last row for the bar');
   h.cw.bar.fire('click'); assert.ok(!h.doc.documentElement.classList.contains('cw-barred'), 'open, the sheet covers the page');
-  h.cw.set('minimized'); h.cw.page('controller'); assert.ok(!h.doc.documentElement.classList.contains('cw-barred'), 'the Controller page: no bar');
+  h.cw.set('minimized'); h.cw.project(null); assert.ok(!h.doc.documentElement.classList.contains('cw-barred'), 'no project (all projects): no bar');
   const css = fs.readFileSync(path.join(DASH, 'css', 'cwindow.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, ''), phone = css.slice(css.indexOf('@media (max-width:700px)'));
   assert.ok(phone.length < css.length, 'a phone block');
   assert.match(phone, /\.cw\[data-mode=minimized\]\{left:8px;right:8px;bottom:66px;width:auto/, 'the bar spans the phone above the 58 px bottom tabs, 8 px clear');
@@ -239,7 +232,7 @@ const toggle = cw => cw.el.find(c => c.dataset.cwp === 'inbox');
 test('I1 a link with a question id opens the panel on it', async () => {
   assert.equal(questionOf('#q=Q-7'), 'Q-7'); assert.equal(questionOf('#q=Q-b-12'), 'Q-b-12', 'a home-tagged id');
   for (const x of ['', '#', '#q=', '#q=Q-', '#q=DEC-3', '#q=Q-7x', '#rec=Q-7', null, undefined]) assert.equal(questionOf(x), null, String(x));
-  const loads = [], h = mk({ inbox: async v => { loads.push(v); return `<p>${v}</p>`; } }); h.cw.page('lanes');
+  const loads = [], h = mk({ inbox: async v => { loads.push(v); return `<p>${v}</p>`; } }); h.cw.page('lanes'); h.cw.set('floating'); h.cw.set('minimized');
   assert.equal(h.cw.el.dataset.mode, 'minimized'); assert.equal(panelOf(h.cw).hidden, true, 'closed, the panel is not shown'); assert.deepEqual(loads, [], 'and not read');
   h.cw.question('Q-7'); await flush();
   assert.equal(h.cw.el.dataset.mode, 'floating', 'the window opens (its last open mode)'); assert.equal(panelOf(h.cw).hidden, false, 'with the panel');
@@ -282,9 +275,8 @@ test('I1 the panel: four views; on a desktop beside the conversation (960 px), d
 });
 
 // ---- controller-window X2a (X2-PLAN 3, RM-a-104): the window feeds itself. It reads GET /api/home for its project when it is shown and
-// on a poke (index.html: a stream event with a key of the Controller page's, PAGE_KEYS.controller), one read at a time, never in a page
-// paint; it hands the read's events and status to the conversation (chatview's side / status, the functions the Controller page's
-// chatMount calls), keeps a filter per device with its mode, and opens the "/" menu under its own box.
+// on a poke (index.html: a stream event with a key of FEED_KEYS), one read at a time, never in a page paint; it hands the read's events and
+// status to the conversation (chatview's side / status), keeps a filter per device with its mode, and opens the "/" menu under its own box.
 const FEED = { events: [
   { key: 'c4', ts: '2026-12-07T10:00:00.000Z', cat: 'chat', kind: 'you', text: 'hello' },
   { key: 'rRUN-b-1', ts: '2026-12-07T10:01:00.000Z', cat: 'run', kind: 'run-start', run: 'RUN-b-1' },
@@ -295,7 +287,7 @@ const spyView = () => { const v = { sides: [], statuses: [], filters: [] }; retu
 const filterBtn = (cw, f) => cw.el.find(c => c.dataset.cwf === f);
 const menuOf = cw => cw.el.find(c => c.classList.contains('slashmenu'));
 
-test('X2a a fresh load on Lanes shows the run, check-in and merge rows in the window with no visit to the Controller page', async () => {
+test('X2a a fresh load on Lanes shows the run, check-in and merge rows in the window', async () => {
   const reads = [], view = spyView(), h = mk({ view, home: async p => { reads.push(p); return FEED; } });
   h.cw.page('lanes'); await flush();
   assert.deepEqual(reads, ['norn'], 'shown on Lanes: it reads its project\'s feed once');
@@ -305,22 +297,21 @@ test('X2a a fresh load on Lanes shows the run, check-in and merge rows in the wi
   assert.equal(reads.length, 1, 'a page paint reads nothing');
   h.cw.feedPoke(); h.cw.feedPoke(); h.cw.feedPoke(); await flush(); await flush();
   assert.equal(reads.length, 3, 'a poke reads once; pokes while a read is out make one more read, not one each');
-  h.cw.page('controller'); h.cw.feedPoke(); await flush(); assert.equal(reads.length, 3, 'on the Controller page the page reads its own feed: the window none');
-  h.cw.page('lanes'); await flush(); assert.equal(reads.length, 4, 'shown again: read once');
-  h.cw.project(null); h.cw.feedPoke(); await flush(); assert.equal(reads.length, 4, 'no project: no window, no read');
+  h.cw.project(null); h.cw.feedPoke(); await flush(); assert.equal(reads.length, 3, 'no project: no window, no read');
+  h.cw.project('norn'); await flush(); assert.equal(reads.length, 4, 'shown again: read once');
   // a project change: the new project read; an answer for the old one that comes late is dropped
   let slow; const r2 = [], v2 = spyView(), g = mk({ view: v2, home: p => { r2.push(p); return p === 'norn' ? new Promise(res => { slow = res; }) : Promise.resolve({ ...FEED, events: [] }); } });
   g.cw.page('lanes'); g.cw.project('kestrel'); await flush(); slow(FEED); await flush();
   assert.deepEqual(r2, ['norn', 'kestrel']); assert.deepEqual(v2.sides, [[]], 'only kestrel\'s rows');
-  // the index: the window reads GET /api/home for its project and hands it to the same chatView the Controller page mounts
+  // the index: the window reads GET /api/home for its project and hands it to the one chatView
   const html = fs.readFileSync(path.join(DASH, 'index.html'), 'utf8');
   assert.match(html, /home: p => get\(`\/api\/home\?project=\$\{encodeURIComponent\(p\)\}`\)/, 'the window\'s read'); assert.match(html, /view: chatView/, 'the conversation\'s own side / status / filter');
-  assert.match(html, /PAGE_KEYS\.controller/, 'poked on the Controller page\'s keys (records runs state)'); assert.match(html, /cwin\.feedPoke\(\)/);
+  assert.match(html, /FEED_KEYS\.includes\(x\)/, 'poked on the feed\'s keys'); assert.deepEqual(FEED_KEYS, ['records', 'runs', 'state']); assert.match(html, /cwin\.feedPoke\(\)/);
 });
 
 test('X2a the window\'s filter `runs` hides the chat rows and is kept over a reload', () => {
   const store = memStore(), view = spyView(), h = mk({ store, view }); h.cw.page('lanes'); h.cw.set('floating');
-  assert.deepEqual(['all', 'talk', 'needs', 'checkin', 'run', 'merge'].map(f => !!filterBtn(h.cw, f)), Array(6).fill(true), 'the six filters of the Controller page, in the head');
+  assert.deepEqual(['all', 'talk', 'needs', 'checkin', 'run', 'merge'].map(f => !!filterBtn(h.cw, f)), Array(6).fill(true), 'the six filters (home.mjs HOME_FILTERS)');
   assert.equal(filterBtn(h.cw, 'all').getAttribute('aria-pressed'), 'true'); assert.equal(view.filters.at(-1), 'all', 'the window gives the conversation its filter');
   filterBtn(h.cw, 'run').fire('click');
   assert.equal(view.filters.at(-1), 'run', 'runs: chatview hides the other categories (filterCat: the chat rows too)'); assert.equal(filterBtn(h.cw, 'run').getAttribute('aria-pressed'), 'true');
@@ -356,9 +347,9 @@ test('X2a a page paint off the window reads no layout (the S11e rule stays with 
   assert.equal(tops, 0, 'no top() (a layout read)'); assert.equal(writes, w0, 'no root write'); assert.equal(reads.length, 2, 'the paints read nothing; the poke once');
 });
 
-// X2b (X2-PLAN 3, RM-a-104): the window's head carries what only the Controller page's head had - the model / effort picker, the context
-// bar, the raw-shell note, today's cost and the foot line - behind a "..." in its head (on the phone sheet under the Chat tab), drawn by
-// the page's own function (home.mjs chatHead) from the window's own feed's status
+// X2b (X2-PLAN 3, RM-a-104): the window's head carries the model / effort picker, the context bar, the raw-shell note, today's cost and
+// the foot line - behind a "..." in its head (on the phone sheet under the Chat tab), drawn by home.mjs chatHead from the window's own
+// feed's status
 const PST = { busy: false, executor: 'claude', model: 'claude-sonnet-5-5', effort: 'low', pick: { model: 'claude-sonnet-5-5', effort: 'low' }, defaults: { model: 'claude-opus-5-5', effort: 'medium' },
   choices: { models: ['claude-opus-5-5', 'claude-sonnet-5-5'], efforts: ['low', 'medium', 'high'] }, raw_shell: 'off', ctx: 62000, handoff_k: 110, no_new_step_k: 90,
   cost: { turns: 3, tokens: 130000, usd: 0.05, weekly_pct: 0.12 }, norn_commands: {}, commands: [] };
@@ -376,15 +367,14 @@ test('X2b the window\'s head shows model, effort, the context bar and today\'s c
   assert.match(hd.innerHTML, /class="hctx"[\s\S]*62k[\s\S]*\/ 110k/, 'the context bar vs the hand-off point');
   assert.match(hd.innerHTML, /chat today[^<]*130\.0k tokens[^<]*~0\.12 % of the week[^<]*3 turns/, 'today\'s cost');
   assert.match(hd.innerHTML, /data-act="open-setting" data-setting="chat_raw_shell"[^>]*>[^<]*no shell, no file edits/, 'the raw-shell note');
-  assert.match(hd.innerHTML, /<select id="cw-pick-model"[\s\S]*<select id="cw-pick-effort"/, 'the picker, with the window\'s own ids (the page\'s head may be painted too)');
+  assert.match(hd.innerHTML, /<select id="pick-model"[\s\S]*<select id="pick-effort"/, 'the picker');
   assert.match(hd.innerHTML, /data-act="chat-pick"[\s\S]*data-act="chat-default"/, 'its two buttons');
   assert.match(hd.innerHTML, /DIRECTIVE in your words/, 'the foot line');
-  assert.equal(hd.innerHTML, chatHead(PST, { pickId: 'cw-pick' }), 'drawn by the page\'s own chatHead from the feed\'s status');
+  assert.equal(hd.innerHTML, chatHead(PST), 'drawn by chatHead from the feed\'s status');
   st ={ ...PST, ctx: 99000, cost: { ...PST.cost, turns: 4 } }; h.cw.feedPoke(); await flush();
   assert.match(hd.innerHTML, /class="hctx amber"[\s\S]*99k/, 'a new feed redraws it: past the no-new-step mark it is amber'); assert.match(hd.innerHTML, /4 turns/);
   more.fire('click'); assert.equal(hd.hidden, true, 'the "..." closes it'); assert.equal(more.getAttribute('aria-expanded'), 'false');
   more.fire('click'); h.cw.set('minimized'); assert.equal(hd.hidden, true, 'minimized: the bar only');
-  h.cw.set('floating'); h.cw.page('controller'); assert.equal(h.cw.el.hidden, true, 'on the Controller page the page\'s head shows it (until X2c)');
   // the phone sheet: under the Chat tab, not the Inbox tab; at 390 px it wraps (no sideways scroll)
   const p = mk({ w: 390, h: 844, view: spyView(), home: async () => ({ ...FEED, status: PST }) }); p.cw.page('lanes'); p.cw.bar.fire('click'); await flush();
   assert.equal(p.cw.el.dataset.mode, 'sheet'); assert.equal(moreBtn(p.cw).hidden, false, 'the "..." on the sheet'); moreBtn(p.cw).fire('click');
@@ -399,18 +389,48 @@ test('X2b Use from the next turn posts /api/chat/pick from the window', async ()
   const view = spyView(), h = mk({ view, home: async () => ({ ...FEED, status: PST }) }); h.cw.page('lanes'); h.cw.set('floating'); await flush(); moreBtn(h.cw).fire('click');
   const hd = headOf(h.cw);
   assert.match(hd.innerHTML, /<button type="button" class="primary" data-act="chat-pick">Use from the next turn<\/button>/, 'the page\'s button, handled by the page\'s one click handler (data-act)');
-  assert.equal(h.cw.fed?.model, 'claude-sonnet-5-5', 'the window\'s status (its feed) is what pickDirty compares against off the Controller page');
+  assert.equal(h.cw.fed?.model, 'claude-sonnet-5-5', 'the window\'s status (its feed) is what pickDirty compares against');
   const html = fs.readFileSync(path.join(DASH, 'index.html'), 'utf8');
-  assert.match(html, /const pickOf = k => \$\(S\.tab === 'controller' \? `#pick-\$\{k\}` : `#cw-pick-\$\{k\}`\)/, 'pickDirty / pickNow read the window\'s ids off the Controller page');
+  assert.match(html, /const pickOf = k => \$\(`#pick-\$\{k\}`\)/, 'pickDirty / pickNow read the window\'s picker');
   assert.match(html, /const pickNow = \(\) => post\('\/api\/chat\/pick', \{ project: S\.project, model: pickOf\('model'\)\.value, effort: pickOf\('effort'\)\.value \}\)/, 'and post the window\'s choice');
-  assert.match(html, /pickSt = \(\) => \(S\.tab === 'controller' \? S\.last\?\.status : cwin\.fed\)/, 'the Make-default button is judged against the window\'s status');
+  assert.match(html, /pickSt = \(\) => cwin\.fed/, 'the Make-default button is judged against the window\'s status');
   assert.match(html, /if \(d\.act === 'chat-pick'\) \{ act\(async \(\) => \{ await pickNow\(\); cwin\.feedPoke\(\); \}\)/, 'the window reads its feed again after a pick (its chip shows the new model)');
-  assert.match(html, /\/\^\(cw-\)\?pick-\(model\|effort\)\$\/\.test\(e\.target\.id\)/, 'a change in either picker re-judges Make default');
+  assert.match(html, /\/\^pick-\(model\|effort\)\$\/\.test\(e\.target\.id\)/, 'a change in the picker re-judges Make default');
   // a feed redraw while the picker is open keeps what he chose in the selects (the page's homeKeep rule)
-  const sel = { id: 'cw-pick-model', value: 'claude-opus-5-5' }, dt = { open: true };
+  const sel = { id: 'pick-model', value: 'claude-opus-5-5' }, dt = { open: true };
   const g = mk({ view: spyView(), home: async () => ({ ...FEED, status: PST }) });
   g.cw.page('lanes'); g.cw.set('floating'); await flush(); moreBtn(g.cw).fire('click');
-  const gh = headOf(g.cw); gh.querySelector = q => (q === 'details.hpick' ? dt : q === '#cw-pick-model' ? sel : null); gh.querySelectorAll = () => [sel];
+  const gh = headOf(g.cw); gh.querySelector = q => (q === 'details.hpick' ? dt : q === '#pick-model' ? sel : null); gh.querySelectorAll = () => [sel];
   g.cw.feedPoke(); await flush();
   assert.equal(sel.value, 'claude-opus-5-5', 'the choice not yet applied stays'); assert.match(gh.innerHTML, /<details class="hpick" open>/, 'and the picker stays open');
+});
+
+// ---- X2c (X2-PLAN 3, RM-a-104, DEC-a-903): the Controller tab is gone and the window is the controller's one home. It hosts the
+// conversation from its first paint on any page (no page stands it aside), the first open on a desktop is docked (DEC-a-905, Q-a-150),
+// and the state line's rule of a taken send (inbox-live S3: never "idle" between the send and the turn) is the window's head's
+const stateOf = cw => cw.el.find(c => c.classList.contains('cw-head')).find(c => c.classList.contains('cw-state')).textContent;
+test('X2c a boot on any page paints the window with the conversation; the first open on a desktop is docked', async () => {
+  const reads = [], view = spyView(), h = mk({ view, home: async p => { reads.push(p); return FEED; } });
+  assert.ok(h.cw.el.contains(h.chat), 'the conversation is in the window before any page paints'); assert.equal(h.cw.el.hidden, false, 'shown once a project is set');
+  await flush(); assert.deepEqual(reads, ['norn'], 'its feed read once'); assert.equal(view.sides.length, 1);
+  assert.equal(h.cw.el.dataset.mode, 'docked', 'a first visit on a desktop: docked (Q-a-150)'); assert.equal(h.dock(), '460px', 'the page narrower by the column');
+  for (const tab of ['lanes', 'inbox', 'runs']) { h.cw.page(tab); assert.equal(h.cw.el.hidden, false, `${tab}: shown`); assert.ok(h.cw.el.contains(h.chat), `${tab}: the conversation stays in the window`); }
+  await flush(); assert.equal(reads.length, 1, 'a page paint reads nothing');
+  h.cw.set('minimized'); h.cw.bar.fire('click'); assert.equal(h.cw.el.dataset.mode, 'docked', 'the bar opens it docked: the first open mode');
+  const n = mk({ w: 1000 }); assert.equal(n.cw.el.dataset.mode, 'floating', 'under 1,100 px the docked first open floats'); assert.equal(n.cw.mode, 'docked');
+  const p = mk({ w: 390, h: 844 }); assert.equal(p.cw.el.dataset.mode, 'minimized', 'a phone: the bar above the bottom tabs'); p.cw.bar.fire('click'); assert.equal(p.cw.el.dataset.mode, 'sheet');
+  p.win.resize(1440); assert.equal(p.cw.el.dataset.mode, 'docked', 'opened on a phone, a desktop shows it docked');
+  const src = fs.readFileSync(path.join(DASH, 'cwindow.mjs'), 'utf8');
+  assert.doesNotMatch(src, /\baside\b|'controller'|Controller page/, 'no rule of a page that shows the conversation');
+});
+
+test('X2c a taken send stays said in the window\'s head until its turn (inbox-live S3)', () => {
+  const h = mk(); h.cw.set('floating');
+  h.cw.status({ running: true, busy: false, queued: 0 }); assert.equal(stateOf(h.cw), 'session open', 'the status\'s own words');
+  h.cw.sent(); h.cw.status({ running: true, busy: false, queued: 1 }); assert.equal(stateOf(h.cw), 'sent / waiting for the controller to start');
+  h.cw.status({ running: true, busy: false, queued: 1 }); assert.equal(stateOf(h.cw), 'sent / waiting for the controller to start', 'a repaint before the turn: the line holds');
+  assert.match(h.cw.bar.textContent, /sent \/ waiting/, 'the bar says it too');
+  h.cw.status({ running: true, busy: true, since: 0, doing: 'thinking', queued: 0 }); assert.match(stateOf(h.cw), /^thinking · 0:00/, 'the status shows the turn');
+  h.cw.status({ running: true, busy: false, queued: 0 }); assert.equal(stateOf(h.cw), 'session open', 'the turn over: the status\'s words again');
+  h.cw.sent(); h.cw.status({ running: false, busy: false, queued: 0 }); assert.equal(stateOf(h.cw), 'sent / no turn is running', 'a send the status knows nothing of');
 });

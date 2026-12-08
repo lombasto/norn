@@ -2,7 +2,7 @@
 // A chip shows or hides its group (Questions, Cards, Resolved, Mail); the view stays in pages/inbox.mjs through stream repaints. readable-text
 // S8: Mail loads its mails (GET /api/mail) when it is turned on, and a MAIL chip in any text opens it there (open-mail).
 // inbox-live S1 (owner DIR-a-89: "i hit send, then nothing"): the buttons that answer a question (an option, Send, "already answered in",
-// "Yes, rule it", "Got it" - on the Inbox, the Controller's side column and the Tests page) show at once that the tap was taken: the pressed
+// "Yes, rule it", "Got it" - on the Inbox, the controller window's inbox panel and the Tests page) show at once that the tap was taken: the pressed
 // button reads "sending" and every answer button of that question is disabled until the repaint, typed words stand in the question's
 // thread marked as being sent, a second tap or Enter in flight sends nothing. A refusal keeps the words and says why beside the control.
 // dash-speed S14: the typed words leave the box for the thread at once (pending); refused, that row stays marked failed with the reason
@@ -12,7 +12,7 @@ import { inboxView, sendingMsg, failNote, liveMsg } from './inbox.mjs';
 // inbox-live S3 (owner: "it should just be click to select the card itself (highlighting the card) and then the choose button is for
 // choosing your selected card"): an option card is a radio of its question's group. A click, Space or an arrow key selects it; the
 // question's one Choose button answers with the selected card and is disabled before. The selection is kept here, so a repaint keeps it.
-import { replyParts, chatParts, chatState, chatStateClass, createOutbox } from '../home.mjs';
+import { replyParts, chatParts, createOutbox } from '../home.mjs';
 import { play } from '../norn/motion.mjs';
 import { pathOpen, alarmOpen } from '../prose.mjs';
 
@@ -113,7 +113,7 @@ export function recLand(records, c) {
   return n;
 }
 // inbox-live S2: the page's one clock. Each second it re-words the lines of a reply on its way (an Inbox question's phase line, the
-// Controller thread's line and its header twin) from the data the last paint left on them - it reads nothing from the server; the
+// controller thread's live row) from the data the last paint left on them - it reads nothing from the server; the
 // mark's element stays, so its movement (CSS, the motion policy) never restarts. now: a test's clock.
 const CLOCK = '<b class="lclock">';
 export function livePaint(now = Date.now()) {
@@ -125,18 +125,7 @@ export function livePaint(now = Date.now()) {
     else if (at >= 0) t.querySelector('.lclock').textContent = p.html.slice(at + CLOCK.length, end);   // the same words: only the clock's text moves (a link in the line keeps its element under a click)
     if (m.textContent !== p.mark) m.textContent = p.mark;
     m.classList.toggle('pulse', !p.stall && p.mark === '▶'); el.classList.toggle('qstall', p.stall);
-    const hd = d.chat && document.getElementById('chat-state'); if (hd) hd.textContent = chatState(JSON.parse(d.chat), now);
   }
-}
-/** inbox-live S3: the Controller's state line once a send was taken (sent: { at }, null = none). Until the status shows the turn the
- * line says the message waits - never the status's "idle" / "session open", which a repaint between the send and the turn put there.
- * A turn (busy) settles the send; a hand-off or a restart says itself and the send still waits; a status with no turn and nothing
- * waiting is said as that. -> { text, cls, sent: the send still to show } */
-export function sentState(st = {}, sent = null, now = Date.now()) {
-  const own = { text: chatState(st, now), cls: chatStateClass(st) };
-  if (st.busy) return { ...own, sent: null };
-  if (!sent || st.handing_off || (st.rolling === 'settings' && !st.since)) return { ...own, sent };
-  return st.queued ? { text: 'sent / waiting for the controller to start', cls: 'small chat-live', sent } : { text: 'sent / no turn is running', cls: 'mute small', sent };
 }
 export function liveTick() { livePaint(); setTimeout(liveTick, 1000); }
 
