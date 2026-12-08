@@ -1,6 +1,6 @@
 // RM-a-95 S2: engine/dash/usecount.mjs, the dashboard page's own use counter (pure, driven here with a fake clock and send). It counts
 // by served URL and function name, posts what it holds at most once per 15 minutes (on a count that comes due) and at pagehide, never
-// an empty post; pageFn names every page's render function by its module's served URL.
+// an empty post; pageFn names every page's render function by its module's served URL, as ui.mjs renderTab renders it.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -27,12 +27,14 @@ test('the page\'s counter posts at most once per 15 minutes and on pagehide', ()
   c.count('/pages/code.mjs', 'code'); assert.deepEqual(c.take(), { '/pages/code.mjs': { code: 1 } }); assert.equal(c.take(), null, 'take empties the counts');
 });
 
-test('pageFn names, for every page, a served module that exports that render function', () => {
-  const tabs = /export const TABS = \[([^\]]+)\]/.exec(fs.readFileSync(path.join(REPO, 'engine', 'dash', 'server.mjs'), 'utf8'))[1].match(/[a-z]+/g);
-  assert.ok(tabs.length > 10, tabs.join());
-  for (const tab of [...tabs, 'adopt']) {
-    const [u, fn] = pageFn(tab), p = servedFile(u);
-    assert.ok(p, `${tab}: ${u} is served`);
-    assert.ok(new RegExp(`^export (?:async )?function ${fn}\\(|^export const ${fn} =`, 'm').test(fs.readFileSync(path.join(REPO, p), 'utf8')), `${tab}: ${p} exports ${fn}`);
+// ui.mjs renderTab's own table ({ inbox, lanes: lanesPage, ... })[tab] and its imports: the function each page id renders with, and its module
+test('pageFn names, for every page, the function renderTab renders it with and that function\'s served module', () => {
+  const ui = fs.readFileSync(path.join(REPO, 'engine', 'dash', 'ui.mjs'), 'utf8'), from = fn => new RegExp(`^import \\{[^}]*\\b${fn}\\b[^}]*\\} from '\\./([^']+)'`, 'm').exec(ui)?.[1];
+  const table = /return panel\(tab, \(\{ ([^}]+) \}\)\[tab\]/.exec(ui)[1].split(',').map(x => x.trim().split(/:\s*/)).map(([tab, fn = tab]) => [tab, fn]);
+  assert.ok(table.length > 10, JSON.stringify(table));
+  for (const [tab, fn] of [...table, ['adopt', /if \(tab === 'adopt'\) return panel\(tab, (\w+)\(/.exec(ui)[1]]]) {
+    const [u, name] = pageFn(tab);
+    assert.equal(name, fn, `${tab}: renderTab renders it with ${fn}`);
+    assert.equal(servedFile(u), `engine/dash/${from(fn)}`, `${tab}: ${fn} is imported from the served ${u}`);
   }
 });

@@ -27,6 +27,7 @@ One JSON object on one line, UTF-8, ended by `\n`, appended in one write to
   blocks are off for that kind; a count of 0 is a block that did not run. A file listed with an empty `f` was loaded and not called.
 - `unit: "offset"`: positions are character offsets. `unit: "line"`: positions are 1-based lines, `len` and `sha` are absent (a
   hit-count file: `src` is the source's name, `kind` `"file"`, `cmd` `"add"`, `entry` null); `b` is `[line, line, count]` per measured line.
+  The dashboard page's line is also `unit: "line"` (see "The browser").
 - `cmd`: the command's first word when it matches `^[a-z][a-z-]*$`, else `?`. Never an argument: the line holds paths, function names,
   offsets and counts only.
 - `w`: one run in N is counted (`USE.kinds` in codeuse.mjs, per kind); the line stands for N runs and its counts are multiplied by N.
@@ -142,6 +143,42 @@ norn code use add session.lcov --source "play session" --project hero
 npx c8 --reporter=lcov --report-dir cov node game.js
 norn code use add cov/lcov.info --source "play session" --project hero
 ```
+
+## The browser
+
+The dashboard page counts its own use in the owner's browser (RM-a-95 S2): real use, never a test number. It cannot run V8's counter on
+itself, so it counts what it knows without instrumenting a module (`engine/dash/usecount.mjs`):
+
+- **A paint** is one call of the page module's render function (`pageFn`: `lanesPage` in `/pages/lanes.mjs`, `runs` in
+  `/pages/runs.mjs`, as `engine/dash/ui.mjs` `renderTab` renders the page), a stream's repaint included.
+- **An action** (a `data-act` click, its Enter key) is one call of its acts module's handler, by its key (`lane-open` in
+  `/pages/lanes-acts.mjs`); the page's own actions are `engine/dash/index.html`'s.
+- **Not counted**: everything those functions call. A shared part (`engine/dash/cells.mjs`, `engine/dash/widgets.mjs`, a view's builder) reads as loaded (the line's
+  `entry` is `engine/dash/index.html`, so the fold marks every module it imports as loaded), never as called. A paint the page keeps
+  (the same HTML) still counts its render.
+
+The page holds the counts in memory and posts them as `{ files: { "<served URL>": { "<name>": <calls> } } }` to
+`POST /api/code/use` at most once per 15 minutes (on the count that comes due) and at `pagehide`, as a keepalive fetch: the post needs
+the dashboard token header, which `sendBeacon` cannot carry. The server's POST checks (the token, the origin) refuse any other sender;
+`engine/lib/codeuse.mjs` `countBrowser` refuses (400) a URL `servedFile` does not map to a file, a name not `^[\w$-]{1,80}$`, a count not a positive
+integer, over 200 files or 400 names in a file. Then the counting rule decides, as for the server's own count: `useHome`
+(never a test process, a state or `META_ROOT` under the temp folder, a lane worktree's dashboard) and `policy.code.use`; `USE.kinds.page`
+takes every post (`w: 1`).
+
+A counted post is one hand-over line in the home state's spool, appended like the others:
+
+```
+{ "v": 1, "src": "browser", "kind": "page", "cmd": "page", "entry": "engine/dash/index.html", "at": <ms>, "w": 1, "unit": "line",
+  "files": { "<path>": { "f": [["<name>", <line>, <calls>], ...] } }, "skipped": <names left out> }
+```
+
+- Each name goes on the line of the code graph's definition of it in that file (`symbols` at the home repo's HEAD, one norn-code run per
+  post), a function or a method. An action's handler has no definition of its own (a property of the module's `acts` object): it goes
+  on its property's line when that line is inside a definition the graph has. A name placed neither way is left out and counted in
+  `skipped`; a file with no name placed is not listed. No graph: nothing is written (`counted: false`, the reason).
+- The page's own actions sit in `engine/dash/index.html`, which the graph gives no definitions: they are always `skipped`.
+- The defs are HEAD's: a page served from uncommitted work may place a name a few lines off.
+- Each post is one run of the source `browser`: its shares are per post, never mixed with `node`'s runs.
 
 ## Norn's Rust parts
 
