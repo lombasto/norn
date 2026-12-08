@@ -536,6 +536,7 @@ export function askDeliverable(stateDir, id, { project = {}, by = 'checkin', now
   if (row.dropped) return { refused: `${id} is dropped (${row.dropped.why}): nothing to ask` };
   if (row.state !== 'done') return { refused: `${id} is ${row.state}: nothing to ask` };
   if (row.superseded) return { refused: `${id} is superseded by ${row.superseded.by}: nothing to ask` };
+  if (!row.lane) return { refused: NO_LANE(id) };
   const held = row.pr && row.pr.state !== 'merged' ? row.pr : null;
   if (held && held.state !== 'closed' && !held.stuck)
     return { refused: `${id}: PR #${held.number ?? '?'} is open: ${held.auto ? 'it merges on GitHub when its checks pass' : 'it waits for the owner on GitHub'} (${stuckH ? `asked again after ${stuckH} h` : 'never asked while open: policy.pr.stuck_h is 0'})` };
@@ -545,8 +546,11 @@ export function askDeliverable(stateDir, id, { project = {}, by = 'checkin', now
   const e = record(stateDir, { kind: 'question', ev: 'create', by, data }, { views: project.views || {}, ...(now ? { now } : {}) });
   return { id: e.id };
 }
+// a question names its lane (records.mjs); a row without one (a backfill of a branch no run named) is never asked, never given its branch's
+// last segment as a lane (no-shim S3d, DEC-b-493): the owner rules it by hand (norn deliverables park | drop | supersede)
+const NO_LANE = id => `${id} has no lane: a question names its lane, so none is asked (rule it by hand)`;
 const title120 = s => s.length > 120 ? s.slice(0, 119) + '~' : s;
-const qData = (row, title, body, options, recommend) => ({ title: title120(title), lane: row.lane ?? row.branch.split('/').pop(), body, options, recommend,
+const qData = (row, title, body, options, recommend) => ({ title: title120(title), lane: row.lane, body, options, recommend,
   class: 'iii', blocks: [], source: `deliverable ${row.id}`, deliverable: row.id });
 // "merge, batch or park?": a DONE row with no held PR, past ask_after_h
 function mergeQuestion(row, cfg, by) {
@@ -614,8 +618,8 @@ const namesBranch = (t, b) => t.split(b).slice(1).some(after => !/^[\w.\/-]/.tes
 const names = (q, r) => { const t = [q.data?.title, q.data?.body, q.data?.source].filter(Boolean).join('\n');
   return new RegExp(`(^|[^\\w-])${r.id}(?![\\w-])`).test(t) || (!!r.branch && namesBranch(t, r.branch)); };
 // Q-b-78: a lane's question citing another lane's deliverable (a stop quoting its notes) is not about it. Lane names compared bare: a
-// question of another home's lane reads b/x; a row's lane, null on old rows, reads as its branch's last segment (as the ask does)
-const ofLane = (q, r) => !q.data?.lane || String(q.data.lane).split('/').pop() === (r.lane ?? r.branch?.split('/').pop());
+// question of another home's lane reads b/x; a row without a lane owns no lane's question (only one naming its id)
+const ofLane = (q, r) => !q.data?.lane || (!!r.lane && String(q.data.lane).split('/').pop() === r.lane);
 export function closeLandedQuestions(stateDir, { project = {}, now, nowMs, git, dry = false } = {}) {
   const open = Object.values(loadShared(stateDir, 'question').items).filter(q => q.kind === 'question' && q.state === 'open');
   if (!open.length) return [];
@@ -804,11 +808,12 @@ export function latchMerged(stateDir, { project = {}, git = makeGit(), gh = null
     const openQ = asked.find(x => x.data.deliverable === r.id && x.state === 'open');
     if (r.state !== 'unknown') { if (openQ) q({ ev: 'withdraw', id: openQ.id, data: { why: `${r.id} is ${r.state_word}: no ruling needed (closed by the tick)` }, dlv: r.id }, `${openQ.id} withdrawn`); continue; }
     if (it.state !== 'open' || openQ || asked.some(x => x.data.deliverable === r.id && Date.parse(x.created) >= lastDoneAt(it))) continue;
+    if (!r.lane) { out.push({ dlv: r.id, ev: 'question not asked', why: NO_LANE(r.id) }); continue; }
     let title = `${r.id} ${r.branch}: cannot tell if merged - mark merged or still open?`;
     if (title.length > 120) title = title.slice(0, 119) + '~';
     const body = [`${r.id}: ${r.delivers}`, `Cannot tell if merged: ${r.unknown_why}.`,
       `repo ${r.repo}, branch ${r.branch}, tip at DONE ${String(r.done_tip ?? '-').slice(0, 9)}, lane ${r.lane ?? '-'}, DONE run ${r.run ?? '-'} (${r.done_utc})${r.pr ? `, PR ${r.pr.url}` : ''}.`].join('\n');
-    q({ ev: 'create', data: { title, lane: r.lane ?? r.branch.split('/').pop(), body, class: 'iii', blocks: [], source: `deliverable ${r.id}`, deliverable: r.id, ruling: 'merged',
+    q({ ev: 'create', data: { title, lane: r.lane, body, class: 'iii', blocks: [], source: `deliverable ${r.id}`, deliverable: r.id, ruling: 'merged',
       options: [{ key: RULING.merged, text: 'Mark it merged: its work is on main (it leaves the Inbox and the merge backlog)', cost: 'none' },
         { key: RULING.open, text: 'Still open: its work is not on main yet (it reads DONE again and waits for a merge)', cost: 'stays in the backlog' }] } }, `asked: ${r.unknown_why}`);
   }
@@ -845,6 +850,7 @@ export function resolveDeliverable(stateDir, id, { project = {}, nowMs = Date.no
   const cfg = deliverableConfig(project);
   const row = deliverablesView({ stateDir, project, now: nowMs, git }).rows.find(r => r.id === id);
   if (!row) return { refused: `${id} does not exist` };
+  if (!row.lane) return { refused: `${id} has no lane: a resolve run runs on a lane (rule it by hand)` };   // no-shim S3d: never its branch's last segment
   if (row.dropped) return { refused: `${id} is dropped (${row.dropped.why}): nothing to resolve` };
   if (row.state !== 'done') return { refused: `${id} is ${row.state}: nothing to resolve` };
   if (row.superseded) return { refused: `${id} is superseded by ${row.superseded.by}: nothing to resolve` };
@@ -853,7 +859,7 @@ export function resolveDeliverable(stateDir, id, { project = {}, nowMs = Date.no
   if (row.branch_exists === false) return { refused: `${id} ${row.branch}: the branch is gone (only its recorded tip is left)` };
   const live = liveResolve(stateDir, id);
   if (live) return { refused: `${id} already has a live resolve run ${live.id} (${live.state}); one writer per deliverable` };
-  const lane = row.lane || row.branch.split('/').pop();
+  const { lane } = row;
   const wt = resolveWorktree(row.repo, row.branch, lane, git);
   if (wt.inMain) return { refused: `${id} ${row.branch} is checked out in the main checkout ${row.repo}: a resolve run needs its own worktree` };
   const mainSha = (git(row.repo, ['rev-parse', '--verify', '--quiet', cfg.main], { allowFail: true }) || '').trim();
