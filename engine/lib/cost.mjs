@@ -307,7 +307,7 @@ function scanFile(file, x, size, seen, floor) {
   return used;
 }
 const validCache = c => (c?.version === ACCOUNT_V && c.files ? c : null);
-const loadCache = f => { try { return validCache(JSON.parse(fs.readFileSync(f, 'utf8'))); } catch { return null; } };
+const loadCache = f => { try { return validCache(JSON.parse(fs.readFileSync(f, 'utf8'))); } catch { return null; } };   // none or torn: a refresh rescans, a reader shows n/a
 
 /** o: { projectsDir, cacheFile, now?, entries? } -> { files, bytesRead, rescanned, opened, ms, at, entries? (o.entries) }; writes the cache file atomically. */
 export function refreshAccountUsage(o) {
