@@ -48,9 +48,8 @@ export function layout(s, vw, vh) {
   const w = Math.max(Math.min(MIN_W, vw), Math.min(s.w, vw - 2 * MARGIN)), h = Math.max(Math.min(MIN_H, vh), Math.min(s.h, vh - 2 * MARGIN));
   return { mode, dock: mode === 'docked' ? DOCK_W : 0, box: { x: clamp(s.x ?? vw - w - MARGIN * 2, 0, vw - w), y: clamp(s.y ?? vh - h - MARGIN * 2, 0, vh - h), w, h } };
 }
-const clock = ms => { const t = Math.max(0, Math.floor(ms / 1000)); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`; };
 /** the bar's words: what the controller does now with its clock (home.mjs chatState; a taken send said until its turn: sent { at }), its last
- *  line (one line, cut), the count of what needs him ('' at 0) */
+ *  line (one line, cut), the count of what needs the owner ('' at 0) */
 export function barParts({ st = {}, last = '', count = 0, now = Date.now(), sent = null }) {
   const since = typeof st.since === 'number' ? st.since : Date.parse(st.since ?? ''), line = String(last ?? '').split('\n').map(x => x.replace(/\s+/g, ' ').trim()).filter(Boolean).at(-1) ?? '';
   return { state: sentState({ ...st, since: Number.isFinite(since) ? since : null }, sent, now).text, last: line.length > 160 ? line.slice(0, 159) + '…' : line, count: count > 0 ? String(count) : '' };

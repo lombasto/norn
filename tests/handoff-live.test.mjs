@@ -1,6 +1,6 @@
 // The live hand-off state (handoffs.mjs handoffOf): one server-side field every page reads. Unit cases over a real records fold (fresh
 // run, hand-off pending at each step, resumed, ended, refused, a slop resume), then one dashboard fixture walked through a hand-off:
-// the Lanes, Runs, Map and Controller pages, the live feed head and the plain log each show the chip / line.
+// the Lanes, Runs and Map pages, the controller window's Now view, the live feed head and the plain log each show the chip / line.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -10,6 +10,7 @@ import { handoffOf, handoffWords } from '../engine/lib/handoffs.mjs';
 import { renderTab, loadTab, loadParts } from '../engine/dash/ui.mjs';
 import { renderFeedHead } from '../engine/dash/cells.mjs';
 import { hoChip } from '../engine/dash/widgets.mjs';
+import { inboxPanel } from '../engine/dash/pages/inbox.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 import { fixture } from './helpers/dash-fixture.mjs';
 
@@ -104,9 +105,9 @@ test('dashboard: every page that shows the run or its lane carries the hand-off 
     const lanes = await loadTab('lanes', 'kestrel', ui);
     assert.deepEqual([lanes.lanes.find(l => l.name === 'relay')?.st.run, lanes.lanes.find(l => l.name === 'relay')?.st.reason], [b, 'Hand-off in progress - session 2 starting']);
     assert.match(renderTab('lanes', lanes, ctx), /id="lane-relay"[^]*?class="lnow small" title="Hand-off in progress - session 2 starting"><span class="prose pinline">Hand-off in progress - session 2 starting</, 'the Lanes row says it in its now line');
-    const home = await loadTab('controller', 'kestrel', ui);
-    assert.equal(home.side.now.find(n => n.run === b)?.handoff?.step, 'starting');
-    assert.match(renderTab('controller', home, ctx), /class="hrow ho-row"><span class="ho pending"/);
+    const side = (await ui('/api/home?project=kestrel')).side;   // the window's panel reads its Now view from here (index.html inbox)
+    assert.equal(side.now.find(n => n.run === b)?.handoff?.step, 'starting');
+    assert.match(inboxPanel('now', side, ctx), /class="hrow ho-row"><span class="ho pending"/);
     // 3. session 2 talks: resumed
     const dir = path.join(f.root, 'claude-projects', 'C--fx-wt');
     fs.writeFileSync(path.join(dir, `${sid2}.jsonl`), JSON.stringify({ type: 'assistant', timestamp: new Date().toISOString(), requestId: 'r1',

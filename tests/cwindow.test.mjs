@@ -414,7 +414,7 @@ test('X2c a boot on any page paints the window with the conversation; the first 
   assert.ok(h.cw.el.contains(h.chat), 'the conversation is in the window before any page paints'); assert.equal(h.cw.el.hidden, false, 'shown once a project is set');
   await flush(); assert.deepEqual(reads, ['norn'], 'its feed read once'); assert.equal(view.sides.length, 1);
   assert.equal(h.cw.el.dataset.mode, 'docked', 'a first visit on a desktop: docked (Q-a-150)'); assert.equal(h.dock(), '460px', 'the page narrower by the column');
-  for (const tab of ['controller', 'lanes', 'inbox', 'runs']) { h.cw.page(tab); assert.equal(h.cw.el.hidden, false, `${tab}: shown`); assert.ok(h.cw.el.contains(h.chat), `${tab}: the conversation stays in the window`); }
+  for (const tab of ['lanes', 'inbox', 'runs']) { h.cw.page(tab); assert.equal(h.cw.el.hidden, false, `${tab}: shown`); assert.ok(h.cw.el.contains(h.chat), `${tab}: the conversation stays in the window`); }
   await flush(); assert.equal(reads.length, 1, 'a page paint reads nothing');
   h.cw.set('minimized'); h.cw.bar.fire('click'); assert.equal(h.cw.el.dataset.mode, 'docked', 'the bar opens it docked: the first open mode');
   const n = mk({ w: 1000 }); assert.equal(n.cw.el.dataset.mode, 'floating', 'under 1,100 px the docked first open floats'); assert.equal(n.cw.mode, 'docked');

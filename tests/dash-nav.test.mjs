@@ -20,7 +20,7 @@ import { openPage, skipWhy } from './helpers/cdp.mjs';
 
 const RETIRED = ['overview', 'work', 'health', 'history', 'home', 'talk', 'controller'], IDS = TABS.map(t => t[0]);
 
-test('the bar is Lanes, Runs, Inbox + More (X2c: the controller is the window's): links with aria-current, the Inbox badge, no tablist; More lists every other page but Settings (the cog)', () => {
+test('the bar is Lanes, Runs, Inbox + More (X2c: the controller lives in the window): links with aria-current, the Inbox badge, no tablist; More lists every other page but Settings (the cog)', () => {
   assert.deepEqual(BAR.map(b => b[0]), ['lanes', 'runs', 'inbox']);
   for (const r of RETIRED) assert.ok(!IDS.includes(r), `${r} retired`);
   const more = MORE.flatMap(([, ids]) => ids);
@@ -29,7 +29,7 @@ test('the bar is Lanes, Runs, Inbox + More (X2c: the controller is the window's)
   assert.deepEqual(MORE.map(g => g[0]), ['Health', 'History', 'Plan']);
   const html = renderBar('runs', { project: 'p', needs: 4 });
   assert.match(html, /^<nav class="pagebar" id="tabs" aria-label="Pages">/); assert.ok(!/role="tab/.test(html), 'link nav, not a tablist');
-  assert.equal((html.match(/<a /g) || []).length, 4); assert.equal((html.match(/data-act="more"/g) || []).length, 1, '4 links + More');
+  assert.equal((html.match(/<a /g) || []).length, BAR.length); assert.equal((html.match(/data-act="more"/g) || []).length, 1, 'the bar links + More');
   assert.match(html, /<a href="\?project=p&amp;tab=runs" id="tab-runs" data-tab="runs" aria-current="page">/);
   assert.match(html, /id="tab-inbox"[^>]*>[^]*?Inbox<\/span><span class="count" aria-label="4 need you">4<\/span><\/a>/);
   assert.match(renderBar('lanes', { project: 'p', needs: 0 }), /Inbox<\/span><\/a>/, 'no badge at 0');
