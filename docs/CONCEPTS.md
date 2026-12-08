@@ -9,3 +9,14 @@ Norn's version is one line in `engine/VERSION`, in semver form (`major.minor.pat
 - **Major**: `0` while Norn is a beta and its formats (records, policy, state files) may still change without a migration. `1.0.0` is the owner's call, the day those formats are promised to stay readable.
 
 Norn has no tag and no release step, and nothing bumps the version automatically. The pull request that changes `engine/VERSION` is the release.
+
+## Deploy
+
+A project can have a deploy step: `deploy: { "cmd": ..., "when": "landing" | "order", "timeout_min": 30 }` in its `project.json`. There is no default command. A project without the key never deploys, and the dashboard says nothing about deploys for it.
+
+- `cmd` is a string, which runs through the shell, or an argument list such as `["bash", "deploy-vps.sh"]`, which runs without one. It runs in the project root. The variable `NORN_DEPLOY_COMMIT` holds the commit being deployed.
+- `when: "landing"`: after a landing, when main's tip (as the tick last fetched it) is a commit no deploy has had yet, the tick starts one deploy of it. The first tick that sees the step only arms it at the current tip, so turning the step on does not deploy what is already on main. One deploy runs at a time.
+- `when: "order"`: only `norn deploy --run` deploys. From the chat, `norn deploy --run` is a card you approve.
+- `timeout_min` (default 30): past it, Norn stops the process tree it started and records the deploy as timed out.
+
+Every deploy is recorded in `<state>/deploy.jsonl` with its commit, result (`ok`, `failed` or `timeout`), exit code and log (`<state>/logs/deploy/<id>.log`). A deploy that fails mails the controller once. Norn never retries it by itself: the next landing deploys its new commit, or you order one with `norn deploy --run`. `norn deploy` lists the step and the last deploys. The Workers row of the picked project says `deployed <sha> <age>` or `deploy failed`.
