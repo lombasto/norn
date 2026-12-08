@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { inbox, inboxPanel } from '../engine/dash/pages/inbox.mjs';
-import { acts } from '../engine/dash/pages/inbox-acts.mjs';
+import { acts, proseKeys } from '../engine/dash/pages/inbox-acts.mjs';
 
 const DASH = path.join(import.meta.dirname, '..', 'engine', 'dash');
 const NOW = Date.parse('2026-12-07T11:00:00Z'), ctx = { now: NOW, sanitize: x => x, projects: [], project: 'p' };
@@ -85,4 +85,25 @@ test('X2d under all projects the panel lists every project\'s questions', async 
     assert.match(h, /other project question/);
   } finally { await f.done(); }
   for (const v of ['now', 'orders']) assert.match(inboxPanel(v, {}, { ...ctx, project: 'all' }), /<p class="cw-none small mute">[^<]*one project's[^<]*choose a project/i, `${v}: one project's`);
+});
+
+// readable-text S7b: the renderer's keys (GET /api/prose, pages/inbox-acts.mjs proseKeys) come after a page's first paint, so their
+// arrival repaints it once - keys that land together are one repaint - and All projects asks for every registered project's keys
+const keyCtl = (S, asked) => { const c = { S, renders: 0, render: () => { c.renders++; }, get: u => new Promise(r => asked.push([u, r])) }; return c; };
+test('S7b proseKeys repaints once when a project\'s keys arrive, and not again for a project already held', async () => {
+  const asked = [], c = keyCtl({ project: 's7b-one' }, asked);
+  assert.deepEqual(proseKeys(c), {}, 'nothing held before the answer'); proseKeys(c);
+  assert.deepEqual(asked.map(a => a[0]), ['/api/prose?project=s7b-one'], 'asked once, also while in flight');
+  asked[0][1]({ lanes: ['gen'], homes: [], repo: null }); await flush();
+  assert.equal(c.renders, 1, 'the keys arriving repaint the page');
+  assert.deepEqual(proseKeys(c)['s7b-one'], { lanes: ['gen'], homes: [], repo: null });
+  await flush(); assert.equal(c.renders, 1, 'a project already held asks nothing and repaints nothing'); assert.equal(asked.length, 1);
+});
+test('S7b under All proseKeys asks /api/prose once for each project of S.projects; keys landing together are one repaint', async () => {
+  const asked = [], c = keyCtl({ project: 'all', projects: [{ name: 's7b-a' }, { name: 's7b-b' }, { name: 's7b-one' }] }, asked);
+  proseKeys(c); proseKeys(c);
+  assert.deepEqual(asked.map(a => a[0]), ['/api/prose?project=s7b-a', '/api/prose?project=s7b-b'], 'each project not held yet, once (s7b-one is held from the test above)');
+  for (const a of asked) a[1]({ lanes: [], homes: [], repo: null });
+  await flush(); assert.equal(c.renders, 1, 'two answers landing together: one repaint');
+  assert.deepEqual(Object.keys(proseKeys(c)).sort(), ['s7b-a', 's7b-b', 's7b-one']); assert.equal(asked.length, 2);
 });

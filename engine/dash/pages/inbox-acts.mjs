@@ -146,9 +146,10 @@ const proseActs = {
 export function proseFit(c) { for (const t of document.querySelectorAll('.prose.pclamp')) if (c.S.proseOpen.has(t.dataset.key)) { t.classList.add('open'); const b = t.nextElementSibling; if (b) { b.textContent = 'less'; b.setAttribute('aria-expanded', 'true'); } } }
 // project -> the renderer's keys { lanes, homes, repo } (GET /api/prose, once a session; null while asked): index.html hands them to every page as ctx.prose
 const keys = new Map();
+let repaint = false;   // S7b: the keys come after the first paint, so they repaint it - once for all the answers that land together
 export function proseKeys(c) {
-  const p = c.S.project;
-  if (p && p !== 'all' && !keys.has(p)) { keys.set(p, null); c.get(`/api/prose?project=${encodeURIComponent(p)}`).then(k => keys.set(p, k), () => keys.delete(p)); }
+  const S = c.S, want = S.project === 'all' ? (S.projects ?? []).map(x => x.name) : S.project ? [S.project] : [];   // All: its texts are every project's
+  for (const p of want) if (!keys.has(p)) { keys.set(p, null); c.get(`/api/prose?project=${encodeURIComponent(p)}`).then(k => { keys.set(p, k); if (!repaint) { repaint = true; queueMicrotask(() => { repaint = false; c.render(); }); } }, () => keys.delete(p)); }
   return Object.fromEntries([...keys].filter(([, k]) => k));
 }
 // project -> { paths, grd: Map(name -> undefined while asked, null for nothing, the hit) }: what this page asked the server this session

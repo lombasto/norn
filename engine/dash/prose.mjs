@@ -10,14 +10,13 @@
 //       lanes     [lane name]: bare known lane names become lane chips (a plain-word name only right after "lane")
 //       homes     [home name]: "b/ci-fix" (a known home / a known lane) is that home's lane chip; "home b" an agent mark
 //       repo      'owner/name' on GitHub: PR #n, commit shas and CI-n (an Actions run) link there
-//       docs      { <path as written>: <Docs file key> } (the server resolves pathsIn): such a path opens in the Docs reader
 //       sanitize  html -> html (the browser's DOMPurify), run last
 //       clamp     true: long text shows a 3-line preview + "more" on the phone; key = a stable id so "more" survives a re-render
 //       inline    true: one <span class="prose pinline"> for text inside a line (a reason after a chip, in a <p> or <li>): inline
 //                 markdown only (no lists or paragraphs; a line break is a <br>), never clamped
 //   idChip(id, ctx, { label, title, cls }?) -> the id chip every page draws beside a text (readable-text S6: no page builds the anchor)
 //   pageProse(ctx, project?) -> a page's keys for a project's texts (ctx.prose[project], GET /api/prose); proseLine(text, keys) -> renderProse inline
-//   pathsIn(text) -> [path as written, its :line cut off]: the file paths renderProse shows as path chips (what the server resolves into ctx.docs)
+//   pathsIn(text) -> [path as written, its :line cut off]: the file paths renderProse shows as path chips (what the page asks POST /api/prose/resolve about)
 //   pathOpen(path, { code } | { doc }, project), alarmOpen(GRD id, run, project, label) -> the button a resolved chip becomes (readable-text
 //     S2: a chip no key opens names itself, .ppath[data-path] / .r-grd[data-grd]; the page asks POST /api/prose/resolve once and swaps it in)
 // What it marks, never inside code, links or paths: RUN- Q- DEC- DIR- DLV- RM- WVR- MAIL- GRD- ids, L:lane and L:home/lane as chips
@@ -128,18 +127,17 @@ export function shortPath(p) {
   const parts = String(p).split(/[\\/]+/).filter(Boolean);
   return parts.length <= 2 ? String(p) : `…/${parts.slice(-2).join('/')}`;
 }
-/** a path chip's opener once the server resolved it (POST /api/prose/resolve, or ctx.docs): { code: repo-relative path } opens Code at
+/** a path chip's opener once the server resolved it (POST /api/prose/resolve): { code: repo-relative path } opens Code at
  *  its line, { doc: Docs key } the Docs reader -> the button that stands where the plain path was (the page swaps it in: inbox-acts.mjs) */
 export function pathOpen(p, hit, project) {
   const [file, line] = splitLine(p), short = shortPath(file) + (line ? `:${line}` : ''), at = `${line ? ` data-line="${line}"` : ''}${project ? ` data-project="${esc(project)}"` : ''}`;
   const [act, where] = hit.code ? [`open-file" data-file="${esc(hit.code)}`, 'Code'] : [`open-doc" data-doc="${esc(hit.doc)}`, 'Docs'];
   return `<button type="button" class="pp lnk" data-act="${act}"${at} title="${esc(`${p} - open in ${where}`)}">${esc(short)}</button>`;
 }
-// a path no key opens yet names itself and its project (data-path): the page asks the server about it once a session
+// a path names itself and its project (data-path): the page asks the server about it once a session and swaps the opener in
 function pathChip(p, ctx) {
-  const [file, line] = splitLine(p), key = ctx.docs?.[file], short = shortPath(file) + (line ? `:${line}` : '');
-  const label = key ? pathOpen(p, { doc: key }, ctx.project) : `<code class="pp" title="${esc(p)}">${esc(short)}</code>`;
-  return `<span class="ppath"${key ? '' : ` data-path="${esc(file)}"${pj(ctx)}`}${line ? ` data-line="${line}"` : ''}>${label}<button type="button" class="pcopy" data-act="copy-path" data-copy="${esc(p)}" title="Copy the full path" aria-label="Copy the full path ${esc(p)}">⧉</button></span>`;
+  const [file, line] = splitLine(p), short = shortPath(file) + (line ? `:${line}` : '');
+  return `<span class="ppath" data-path="${esc(file)}"${pj(ctx)}${line ? ` data-line="${line}"` : ''}><code class="pp" title="${esc(p)}">${esc(short)}</code><button type="button" class="pcopy" data-act="copy-path" data-copy="${esc(p)}" title="Copy the full path" aria-label="Copy the full path ${esc(p)}">⧉</button></span>`;
 }
 /** a GRD chip whose alarm the server found (POST /api/prose/resolve): a button that opens the run it was raised on, on its Summary */
 export const alarmOpen = (id, run, project, label = id) => `<button type="button" class="rid r-grd" data-act="open-alarm" data-run="${esc(run)}"${project ? ` data-project="${esc(project)}"` : ''} title="${esc(`${id}: open ${run}, where its alarm card is`)}">${esc(label)}</button>`;
