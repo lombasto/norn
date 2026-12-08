@@ -26,7 +26,7 @@ Every day:
 
 Plan and land work:
   norn lane                        a new lane: its worktree / branch (--task: an owner directive + its first brief)
-  norn crew                        the dwarves who take the worker runs: list, pin to a lane, retire, recall, their look, fork, memory
+  norn crew                        the dwarves who take the worker runs: list, pin to a lane, retire, recall, their look, config, fork, memory
   norn road                        the roadmap: themes, items, derived status, audit
   norn stuck                       stuck roadmap items: the flags, the approach-review brief, --replay
   norn collide                     lane collisions: what a run would meet now, and SloppaChoppa's pick (plan)

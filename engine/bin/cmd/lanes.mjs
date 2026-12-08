@@ -7,7 +7,8 @@ import { ConfigError, loadProject, loadMachine, metaRoot, fwd } from '../../lib/
 import { loadPlan, formatPlan } from '../../lib/plan.mjs';
 import { usageReading } from '../../lib/liveusage.mjs';
 import { readiness, RunRefused, RunError, laneWriter, crewLoad, fillQueue, fillWords } from '../../lib/runs.mjs';
-import { withCrew, crewState, readCrew, CrewError, CREW_ACTS, lookWords, actPlan, planDecision, proposeLesson } from '../../lib/crew.mjs';
+import { withCrew, crewState, readCrew, CrewError, CREW_ACTS, lookWords, configWords, actPlan, planDecision, proposeLesson } from '../../lib/crew.mjs';
+import { loadCatalogue } from '../../lib/models.mjs';
 import { LESSON_VERBS, parseRef, lessonRef } from '../../lib/lessons.mjs';
 import { readyWords } from '../../lib/after.mjs';
 import { newLane, LaneError } from '../../lib/lanenew.mjs';
@@ -546,10 +547,19 @@ export function planCmd(argv, env, out, err) {
 // ---------- DWARVES S1: norn crew (the machine's dwarves, crew.mjs): list | show | pin | unpin | retire | recall | look ----------
 // Each act writes its crew event and a DEC by the caller (dwarf in its links) under the crew lock; retire drops the pins in the same DEC.
 // look (S3, DWARVES 3.4): --reroll the next roll, --pick one layer, --back the look before; the event holds the full config and the one it replaced.
-// fork / reset / restore (S5, DWARVES 1.5): an apprentice with a copy of the memory; the memory archived as one snapshot; that snapshot back.
-export const CREW_USAGE = "norn crew list [--json] | show <id> [--json] | pin <id> --lane <project>/<lane> [--why W] | unpin <id> [--why W] | retire <id> --why W | recall <id> [--why W] | look <id> --reroll | --pick <layer>=<option> | --back [--why W] | fork <id> [--why W] | reset <id> [--why W] | restore <id> [--why W]    [--project F | --state D] [--as role]    (the dwarves who take the worker runs, machine-wide; a pinned dwarf takes only its lanes' runs; a look is the icon and figure's config; fork hires an apprentice with a copy of the memory, reset archives the memory as one snapshot, restore brings it back)";
+// fork / reset / restore (S5, DWARVES 1.5): an apprentice with a copy of the memory and config; the memory archived as one snapshot; that snapshot back.
+// config (S4b, DWARVES 1.5): each flag sets its part of the config (none / any clears it), the rest stays; --restore the config before.
+export const CREW_USAGE = "norn crew list [--json] | show <id> [--json] | pin <id> --lane <project>/<lane> [--why W] | unpin <id> [--why W] | retire <id> --why W | recall <id> [--why W] | look <id> --reroll | --pick <layer>=<option> | --back [--why W] | config <id> [--roles implementer,planner,runner|any] [--model M|none] [--effort E|none] [--prompt \"text\"|none] | --restore [--why W] | fork <id> [--why W] | reset <id> [--why W] | restore <id> [--why W]    [--project F | --state D] [--as role]    (the dwarves who take the worker runs, machine-wide; a pinned dwarf takes only its lanes' runs; a look is the icon and figure's config; config is the role limit, the model / effort override - used only on runs whose model no brief or flag fixed - and prompt additions of at most 400 characters; fork hires an apprentice with a copy of the config and memory, reset archives the memory as one snapshot, restore brings it back)";
 
-const CREW_FLAGS = ['project', 'state', 'as', 'lane', 'why', 'pick', 'json!', 'reroll!', 'back!'];
+const CREW_FLAGS = ['project', 'state', 'as', 'lane', 'why', 'pick', 'roles', 'model', 'effort', 'prompt', 'json!', 'reroll!', 'back!', 'restore!'];
+const CONFIG_FLAGS = ['roles', 'model', 'effort', 'prompt'];
+// the config act's options: --restore alone, else the dwarf's config with the given parts over it (checked in the live model list)
+function configOpts(d, flags, state) {
+  const given = CONFIG_FLAGS.filter(k => flags[k] !== undefined);
+  if (flags.restore && given.length) throw new RunError(`config --restore takes no --${given[0]}`);
+  if (flags.restore) return { restore: true };
+  return given.length ? { config: { ...d?.config, ...Object.fromEntries(given.map(k => [k, flags[k]])) }, cat: loadCatalogue(path.dirname(path.resolve(state))) } : {};
+}
 // the crew and dwarf commands' arguments: --flag <value>, a switch (name!) alone, the rest positional -> { flags, pos }
 function crewArgs(argv, known) {
   const flags = {}, pos = [];
@@ -584,7 +594,7 @@ export function crewCmd(argv, env, out, err) {
       if (!id || !st.dwarves[id]) throw new RunError(id ? `no dwarf ${id} in the crew (norn crew list)` : 'show needs a dwarf id');
       const r = { ...row(st.dwarves[id]), career: past.filter(p => p.dwarf === id).sort((a, b) => String(a.at).localeCompare(String(b.at))) };
       if (flags.json) { out(JSON.stringify(r, null, 1)); return 0; }
-      out(`${line(r)}\n  hired ${r.hired}${r.retired ? `, retired ${r.retired}` : ''}\n  look ${lookWords(r.look)}`);
+      out(`${line(r)}\n  hired ${r.hired}${r.retired ? `, retired ${r.retired}` : ''}\n  look ${lookWords(r.look)}\n  config ${configWords(r.config)}`);
       for (const p of r.career) out(`  ${p.at}  ${p.project}/${p.lane ?? '-'}  ${p.run}  ${p.state}`);
       return 0;
     }
@@ -593,7 +603,7 @@ export function crewCmd(argv, env, out, err) {
     const by = actorOf(flags, env);
     if (sub === 'pin') pinTarget(state, flags.lane);
     if (sub === 'retire' && !String(flags.why ?? '').trim()) throw new RunError('retire needs --why');
-    const r = crewAct(state, by, c => actPlan(c.state, id, sub, { lane: flags.lane, why: flags.why, how: flags, ...(sub === 'fork' ? { fork: c.draw() } : {}) }), sub, flags.why || `norn crew ${sub}`);
+    const r = crewAct(state, by, c => actPlan(c.state, id, sub, { lane: flags.lane, why: flags.why, how: flags, ...(sub === 'fork' ? { fork: c.draw() } : {}), ...(sub === 'config' ? configOpts(c.state.dwarves[id], flags, state) : {}) }), sub, flags.why || `norn crew ${sub}`);
     out(`${r.dec}: ${r.what}`);
     return 0;
   } catch (e) {
@@ -697,6 +707,6 @@ export const COMMANDS = {
   mergeq: { run: mergeqCmd, usage: MQ_USAGE, help: [['Plan and land work', 190, 'norn mergeq                      the merge queue of finished branches']] },
   ready: { run: readyCmd, usage: READY_USAGE, help: [['Plumbing', 10, 'norn ready                       what can start now']] },
   plan: { run: planCmd, usage: PLAN_USAGE, help: [['Plan and land work', 90, 'norn plan                        what happens next, and when (up next, chains, landing, forecast)']] },
-  crew: { run: crewCmd, usage: CREW_USAGE, help: [['Plan and land work', 20, 'norn crew                        the dwarves who take the worker runs: list, pin to a lane, retire, recall, their look, fork, memory']] },
+  crew: { run: crewCmd, usage: CREW_USAGE, help: [['Plan and land work', 20, 'norn crew                        the dwarves who take the worker runs: list, pin to a lane, retire, recall, their look, config, fork, memory']] },
   dwarf: { run: dwarfCmd, usage: DWARF_USAGE, help: [['Inside a run', 30, 'norn dwarf lesson                propose a lesson for your dwarf\'s memory (reviewed by the check-in before any run reads it)']] },
 };

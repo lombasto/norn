@@ -62,3 +62,6 @@ a.aname{text-decoration:none}a.aname:hover,a.aname:focus-visible{text-decoration
 }
 @media (max-width:700px) and (min-resolution:1.5dppx){.dwfig svg{width:calc(192 * var(--d1));height:calc(252 * var(--d1))}}
 @media (max-width:700px) and (min-resolution:2.5dppx){.dwfig svg{width:calc(288 * var(--d1));height:calc(378 * var(--d1))}}
+/* S4b the Config form: it wraps at 390 px like the Memory boxes; the prompt additions in full, broken anywhere */
+.dwconfig{margin-top:4px}.dwconfig>summary{cursor:pointer;font-size:.9em}.dwconfig textarea{flex:1 1 100%;max-width:100%;min-width:0;box-sizing:border-box}
+.dwconfline{overflow-wrap:anywhere}
