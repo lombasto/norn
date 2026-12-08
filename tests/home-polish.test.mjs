@@ -85,7 +85,7 @@ test('renderThread: the check-in is ONE line (never the ledger prose) that expan
   const idx = fs.readFileSync(path.join(ENGINE, 'dash', 'index.html'), 'utf8');
   // X2c: the window's thread is redrawn row by row (chatview.mjs setSide), so the keys follow each check-in's toggle, not a DOM read before a page repaint
   assert.match(idx, /#thread details\.ck\[data-ck\][\s\S]{0,120}S\.homeOpen\.add\(ck\)[\s\S]{0,60}S\.homeOpen\.delete\(ck\)/, 'a toggle keeps the open check-in keys');
-  assert.match(idx, /open: S\.homeOpen, full: S\.homeFull\.get\(S\.project\)/, 'and every thread paint hands them back, with the loaded texts');
+  assert.match(idx, /open: S\.homeOpen, full: S\.homeFull\.get\(chatView\.project\)/, 'and every thread paint hands them back, with the loaded texts (the thread\'s project: the window\'s pick, M1b)');
   assert.match(idx, /part=checkin&ts=/, 'a first open loads the text');
   const css = dashCss();
   for (const m of css.matchAll(/@media \(max-width[^{]*\{/g)) { let i = m.index + m[0].length, depth = 1; while (depth && i < css.length) { if (css[i] === '{') depth++; else if (css[i] === '}') depth--; i++; }
