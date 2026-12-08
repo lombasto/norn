@@ -263,6 +263,8 @@ test('a sed -n result is keyed file read, a cargo build is build', () => {
   assert.equal(sh('npm run build'), 'build');
   assert.equal(sh('git log --oneline -5 && git diff --stat'), 'git');
   assert.equal(sh('node engine/bin/norn.mjs guard sources RUN-4'), 'norn');
+  assert.equal(sh('meta guard sources RUN-4'), 'other', 'no-shim S3b: the retired name `meta` is no Norn call');
+  assert.equal(sh('node engine/bin/meta.mjs guard sources RUN-4'), 'other');
   assert.equal(sh('git log -3 && sed -n 1,80p a.mjs'), 'file read', 'the bulkier kind of two commands wins');
   assert.equal(sh('bash -c "sed -n 1,9p a.txt"'), 'file read', 'a shell -c is read inside');
   assert.equal(sh('ls -la && echo done'), 'other');
