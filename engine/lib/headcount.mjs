@@ -78,13 +78,15 @@ function countProject(p, { now, staleMs, total, own }) {
   const models = [...byModel.values()].sort((a, b) => a.executor.localeCompare(b.executor) || String(a.model ?? '').localeCompare(String(b.model ?? '')));
   const pause = MODE_NAMES.includes(p.pause) ? p.pause : null;   // S5: the header marks a paused project whatever its queue holds
   return { project: p.name, workers: by.workers, merge: by.merge, codex: by.codex, own: by.own, queued, held: holdsStarts({ mode: pause }) ? queued : 0, pause,
-    reserve: p.share?.reserve ?? null, ceiling: p.share?.ceiling ?? null, checkin: by.checkin, chat: by.chat, helpers, models,
-    ...(p.deploy ? { deploy: p.deploy } : {}) };   // controller-window H2: the newest finished deploy (deploy.mjs deployFact), only on a project with the step
+    reserve: p.share?.reserve ?? null, ceiling: p.share?.ceiling ?? null, checkin: by.checkin, chat: by.chat, helpers, models };
 }
+
+// controller-window H2: the newest finished deploy (deploy.mjs deployFact) rides on the row, only for a project with the step
+const withDeploy = (r, p) => (p.deploy ? { ...r, deploy: p.deploy } : r);
 
 export function headcount({ now = Date.now(), staleMs, budget, projects = [], homes = [], sync, sessions, me } = {}) {
   const total = zero(), own = new Map(Object.keys(budget ?? {}).filter(k => k.startsWith('max_') && !POOL_KEYS.has(k) && Number.isInteger(budget[k])).map(k => [k.slice(4), 0]));
-  const rows = projects.map(p => countProject(p, { now, staleMs, total, own }));
+  const rows = projects.map(p => withDeploy(countProject(p, { now, staleMs, total, own }), p));
   const sum = k => rows.reduce((a, r) => a + r[k], 0), fetched = { fetch_error: typeof sync?.fetch_error === 'string' && sync.fetch_error ? sync.fetch_error : null };   // no fetch time (S11: a clock, new on every fetch; nothing in the strip reads it)
   const away = homes.map(h => {
     const caps = obj(h.caps) ? h.caps : {}, row = n => ({ project: n, running: zero(), queued: 0, max: maxOf(caps[n]), runs: [] });

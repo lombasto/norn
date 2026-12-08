@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { killTree } from './killtree.mjs';
+import { running } from './procs.mjs';
 import { sendMail } from './mail.mjs';
 import { mainRef } from './intents.mjs';
 import { deliverableConfig } from './deliverables.mjs';
@@ -35,9 +36,8 @@ export function readDeploys(state) {
   }
   return [...by.values()];
 }
-const alive = pid => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
 // in flight: not ended, and its process alive (started) or its child still due to start (queued); a dead one blocks nothing
-const inFlight = (d, now = Date.now()) => !d.result && (d.pid ? alive(d.pid) : now - Date.parse(d.queued_at) < LOST_MS);
+const inFlight = (d, now = Date.now()) => !d.result && (d.pid ? running(d.pid) : now - Date.parse(d.queued_at) < LOST_MS);
 
 /** queue a deploy of commit and start it detached (`norn deploy --exec <id>`); -> the queued deploy */
 export function startDeploy(p, state, { commit, by, metaCmd, spawnFn }) {
