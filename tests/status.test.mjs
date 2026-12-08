@@ -67,7 +67,7 @@ test('usage: offset-cached transcript reader = tokens.js semantics, re-reads onl
   assert.equal(spendSince(path.join(t, 'p'), Date.now() - 60000, { cacheFile }).cr, 1000, 'window filter by record timestamp');
   fs.writeFileSync(f, extra);                                  // rewritten (smaller) file -> read from 0
   assert.equal(spendSince(path.join(t, 'p'), since, { cacheFile }).cr, 1000);
-  assert.deepEqual(jsonSpendSince([path.join(t, 'none', '*.json')], 0), { usd: 0, cr: 0, byFamily: {}, usdByFamily: {} });
+  assert.deepEqual(jsonSpendSince([path.join(t, 'none', '*.json')], 0), { usd: 0, cr: 0, usdByFamily: {} });
 });
 
 
@@ -480,7 +480,7 @@ test('accountSpend: transcripts, check-ins and chat only - no nodes key, even wi
   const calib = R + 7 * 24 * H + 5 * 24 * H, fx = weekFixture([[calib + H, 50e6]]);
   fs.writeFileSync(path.join(fx.state, 'fed-cache.json'), JSON.stringify({ at: new Date().toISOString(), nodes: { nodew: [] } }));
   const all = accountSpend({ state: fx.state, projectsDir: fx.projectsDir, usageJson: {} }, calib);
-  assert.deepEqual(Object.keys(all).sort(), ['byFamily', 'chat', 'ck', 'cr', 'tr', 'usdByFamily']);
+  assert.deepEqual(Object.keys(all).sort(), ['chat', 'ck', 'cr', 'tr', 'usdByFamily']);
   assert.deepEqual(Object.keys(all.cr).sort(), ['chat', 'ck', 'tr']);
 });
 
