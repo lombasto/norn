@@ -92,8 +92,8 @@ test('the foot line: held runs and the outside sessions, or why they are not kno
 test('more than one other home: one row per home in the synced sessions, the busiest first, in the list and in the box', () => {
   const homes = [home('b', { name: 'laptop' }), home('c', { name: 'tower', running: { ...ZERO, workers: 3 }, stale: true, polled_at: ago(50) })];
   const h = hc(BUSY, { homes }), list = workersList(h, { now: NOW, order: ORDER }), box = workersBox(h, { now: NOW, project: 'prism', order: ORDER });
-  assert.deepEqual([...list.matchAll(/<div class="lr fix info wsh"[^>]*><span>[\s\S]*?<span class="nm">([^<]+)<\/span>/g)].map(m => m[1]), ['tower', 'laptop']);
+  assert.deepEqual([...list.matchAll(/<button type="button" class="lr fix info wsh"[^>]*><span>[\s\S]*?<span class="nm">([^<]+)<\/span>/g)].map(m => m[1]), ['tower', 'laptop']);
   assert.match(text(list), /tower 50m ago stale 3 0 0 Tower has not published for 50 min: the last known numbers\. laptop 2m ago 1 0 0 Its work on every project\./);
-  assert.deepEqual([...box.matchAll(/<div class="wsh[^"]*" data-home="(\w+)"/g)].map(m => m[1]), ['c', 'b'], 'the box: both homes, the busiest first');
+  assert.deepEqual([...box.matchAll(/<button type="button" class="wsh[^"]*" data-home="(\w+)"/g)].map(m => m[1]), ['c', 'b'], 'the box: both homes, the busiest first');
   assert.doesNotMatch(box, /more</, 'two homes: none hidden');
 });

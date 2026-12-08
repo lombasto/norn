@@ -188,22 +188,50 @@ const laneW = (b, r) => `${laneName(b, r)}${r.stage ? ` ${r.stage}` : ''}${r.sta
 /** a synced home in words (its line's tooltip, the area's aria): `laptop: 1 running, 1 queued; norn 1/2: code-use S7, ui-pass S2 (queued); as of 4m ago` */
 export const homeWords = b => `${b.name}: ${b.running} running, ${b.queued} queued${b.projects.map(p => `; ${p.project} ${nMax(p.n, p.max)}${p.runs.length ? `: ${p.runs.map(r => laneW(b, r)).join(', ')}` : ''}`).join('')}${b.age === null ? '' : `; as of ${b.age} ago`}${b.why ? ` - stale: ${b.why}` : ''}`;
 const SHOWN = 2;   // the lines the closed box draws; the rest is "+n more"
+// header-agents S9: what opens a panel - a home (data-home: its own panel) or every synced session (data-all); o.panel = the open one
+const opens = (o, id, t) => ` aria-haspopup="dialog" aria-expanded="${o.panel === id}" title="${esc(t)}"`;
+const homeOpens = (o, b) => opens(o, b.home, `${homeWords(b)} - click to open ${b.name}'s panel`);
 /** the synced sessions (DIR-a-105, mock D): the sign (sync mark + "Synced sessions", the count, "+n more" - amber with "n stale" when a hidden
  *  home is stale), then a line for each of the two first homes (homesOf's rank): mark, name, the busiest project's n/max and slots, the
  *  project and its lane, the age of the numbers. No other home: nothing. Below 1280 px the CSS folds it to the sync mark and the count
- *  (amber when a home is stale; the area's tooltip names every home). */
+ *  (amber when a home is stale; the area's tooltip names every home). A line opens its home's panel, "+n more" and the count every session's. */
 export function syncedArea(h, o = {}) {
   const bs = homesOf(h, o); if (!bs.length) return '';
   const hid = bs.slice(SHOWN), late = hid.filter(b => b.stale).length, words = bs.map(homeWords);
-  const more = hid.length ? `<span class="wsmore${late ? ' wold' : ''}" title="${esc(hid.map(homeWords).join('\n'))}">+${hid.length} more${late ? ` · ${late} stale` : ''}</span>` : '';
+  const more = hid.length ? `<button type="button" class="wsmore${late ? ' wold' : ''}" data-all="1"${opens(o, 'all', `${hid.map(homeWords).join('\n')} - click to see every synced session`)}>+${hid.length} more${late ? ` · ${late} stale` : ''}</button>` : '';
   const line = b => { const t = b.top, l = b.lane;
-    return `<div class="wsh${b.stale ? ' stale' : ''}" data-home="${esc(b.home)}" title="${esc(homeWords(b))}">${runMk(b.running)}<b class="wsn">${esc(cut(b.name))}</b>`
+    return `<button type="button" class="wsh${b.stale ? ' stale' : ''}" data-home="${esc(b.home)}"${homeOpens(o, b)}>${runMk(b.running)}<b class="wsn">${esc(cut(b.name))}</b>`
       + `<span class="wn">${nb(t ? nMax(t.n, t.max) : '0')}${t ? cells(segsOfRow(t.r), t.max ?? t.n) : ''}</span>`
       + `<span class="wsp">${t ? `<span class="mute">${esc(t.project)}</span> ${l ? esc(laneW(b, l)) : '<span class="mute">idle</span>'}` : '<span class="mute">no synced project</span>'}</span>`
-      + `${ageCell(b)}${b.stale ? '<span class="wtag">stale</span>' : ''}</div>`; };
+      + `${ageCell(b)}${b.stale ? '<span class="wtag">stale</span>' : ''}</button>`; };
   const aria = `Synced sessions, ${bs.length} other ${bs.length === 1 ? 'home' : 'homes'}: ${words.join('; ')}`;
-  return `<div class="wsync${bs.length === 1 ? ' one' : ''}" role="group" aria-label="${esc(aria)}" title="${esc(['Synced sessions', ...words].join('\n'))}"><div class="wsign"><span class="wsyn" aria-hidden="true">⇄</span><span class="wsw">Synced sessions</span><b class="mono wsc${bs.some(b => b.stale) ? ' late' : ''}">${bs.length}</b>${more}</div>`
+  return `<div class="wsync${bs.length === 1 ? ' one' : ''}" role="group" aria-label="${esc(aria)}" title="${esc(['Synced sessions', ...words].join('\n'))}"><div class="wsign"><span class="wsyn" aria-hidden="true">⇄</span><span class="wsw">Synced sessions</span>`
+    + `<button type="button" class="mono wsc${bs.some(b => b.stale) ? ' late' : ''}" data-all="1" aria-haspopup="dialog" aria-expanded="${o.panel === 'all'}" aria-label="${many(bs.length, 'synced session')} - open every synced session" title="${esc(['Synced sessions', ...words].join('\n'))}">${bs.length}</button>${more}</div>`
     + `${bs.slice(0, SHOWN).map(line).join('')}</div>`;
+}
+const panelHead = (inner, stale) => `<div class="wph"><span class="wsyn" aria-hidden="true">⇄</span>${inner}${stale ? '<span class="wtag">stale</span>' : ''}<button type="button" class="wpx" data-close="1" aria-label="Close">×</button></div>`;
+const staleNote = b => (b.why ? `<div class="wnote"><span class="wold">${esc(b.why[0].toUpperCase() + b.why.slice(1))}: the last known numbers.</span></div>` : '');
+/** one synced home's own panel (mock C, header-agents S9): its name, its counts and the age of its numbers (why when stale), then a row per
+ *  synced project (n/max and its slots) and under it each run at work there - lane, stage, role, queued, how long ago it started - or idle.
+ *  No link to its runs: the Runs page has no link form for another home's runs. An unknown home (gone from the count): nothing. */
+export function homePanel(h, home, o = {}) {
+  const b = homesOf(h, o).find(x => x.home === home); if (!b) return '';
+  const now = o.now ?? Date.now(), when = r => { const t = Date.parse(r.at ?? ''); return Number.isFinite(t) ? ageShort(now - t) : '?'; };
+  const run = r => `<div class="wpr"><span class="wpl">${esc(laneName(b, r))}</span>${r.stage ? `<span>${esc(r.stage)}</span>` : ''}${r.role ? `<span class="mute">${esc(r.role)}</span>` : ''}${r.state === 'queued' ? '<span class="wtag">queued</span>' : ''}<span class="mute">${when(r)}</span></div>`;
+  const proj = p => `<div class="wpj"><span class="nm">${esc(p.project)}</span><span class="wn">${nb(nMax(p.n, p.max))}${cells(segsOfRow(p.r), p.max ?? p.n)}</span></div>${p.runs.length ? p.runs.map(run).join('') : '<div class="wpr mute">idle</div>'}`;
+  return `<div class="wkpanel" id="wk-panel" role="dialog" aria-label="${esc(`${b.name}'s synced session`)}" tabindex="-1">`
+    + panelHead(`<b>${esc(b.name)}</b><span class="mute">${b.running} running, ${b.queued} queued</span>${b.age === null ? unk(b.unknown) : `<span class="${b.stale ? 'wold' : 'mute'}">as of ${esc(b.age)} ago</span>`}`, b.stale)
+    + `${staleNote(b)}${b.projects.length ? b.projects.map(proj).join('') : '<div class="wpr mute">no synced project</div>'}</div>`;
+}
+/** every synced session ("+n more" or the folded count, header-agents S9): a row per other home in homesOf's rank - name, its running of its
+ *  machine cap, the projects it works on (the busiest first) and its lane, the age - each opening that home's panel */
+export function allPanel(h, o = {}) {
+  const bs = homesOf(h, o); if (!bs.length) return '';
+  const row = b => { const at = [...b.projects].sort(mostWork).filter(p => p.runs.length).map(p => p.project);
+    return `<button type="button" class="wpa${b.stale ? ' stale' : ''}" data-home="${esc(b.home)}" title="${esc(`${homeWords(b)} - click to open ${b.name}'s panel`)}">${runMk(b.running)}<b class="wsn">${esc(b.name)}</b>`
+      + `<span class="wn">${nb(nMax(allWorkers(b.r), b.cap))}</span><span class="wsp">${at.length ? `<span class="mute">${esc(at.join(', '))}</span>${b.lane ? ` · ${esc(laneW(b, b.lane))}` : ''}` : '<span class="mute">idle</span>'}</span>${ageCell(b)}${b.stale ? '<span class="wtag">stale</span>' : ''}</button>`; };
+  return `<div class="wkpanel all" id="wk-panel" role="dialog" aria-label="Synced sessions, ${bs.length} other ${bs.length === 1 ? 'home' : 'homes'}" tabindex="-1">`
+    + `${panelHead(`<b>Synced sessions</b><span class="mute">${bs.length} other ${bs.length === 1 ? 'home' : 'homes'}</span>`, false)}${bs.map(row).join('')}</div>`;
 }
 const rowOf = (h, name) => h?.norn?.projects?.find(r => r.project === name) ?? null;
 const NOT_YET = 'not counted yet: the dashboard waits for its first count';
@@ -253,7 +281,7 @@ export function footWords(h, o = {}) {
   return [...(n?.held ? [`${n.held} queued ${n.held === 1 ? 'is' : 'are'} held: ${andList(held)} ${held.length === 1 ? 'is' : 'are'} paused`] : []), outsideWords(h?.outside, o)].join(' · ');
 }
 /** the closed box: legend Workers, the harness-agnostic totals line (named after this home while other homes are synced) and the combobox
- *  row (the picked project, Total, or no project yet), the synced sessions beside them */
+ *  row (the picked project, Total, or no project yet), the synced sessions beside them; o.panel (a home id or 'all'): that open panel */
 export function workersBox(h, o = {}) {
   const label = o.label ?? 'Total', order = o.order ?? [], pick = o.project ?? null, n = h?.norn, why = n ? null : NOT_YET;
   const self = h?.homes?.length && h.me ? h.me.name || `Home ${h.me.home}` : label;
@@ -279,7 +307,7 @@ export function workersBox(h, o = {}) {
   const act = o.open && o.active >= 0 ? ` aria-activedescendant="wk-opt-${o.active}"` : '';
   return `<fieldset class="wkbox" id="workers"><legend>Workers</legend><div class="wkg"><div class="wktot" title="${esc(totT)}"><span class="lab mute">${esc(cut(self))}</span>${tot}<span></span></div>`
     + `<button type="button" class="wkrow" id="wk-row" role="combobox" aria-haspopup="listbox" aria-controls="wk-list" aria-expanded="${!!o.open}"${act} aria-label="${esc(aria)}" title="${esc(`${aria} - click to pick a project`)}">${row}<span class="chev" aria-hidden="true"></span></button></div>`
-    + `${syncedArea(h, o)}${o.open ? workersList(h, o) : ''}</fieldset>`;
+    + `${syncedArea(h, o)}${o.open ? workersList(h, o) : ''}${o.panel === 'all' ? allPanel(h, o) : o.panel ? homePanel(h, o.panel, o) : ''}</fieldset>`;
 }
 /** the open list's options in their order: the every-project option ('all', named by the box's label) with 2 projects or more, as the
  *  picker had it; every project; + Add a project; Capacity settings */
@@ -302,9 +330,9 @@ export function workersList(h, o = {}) {
   const total = order.length > 1 ? opt('all', ' fix', `<span></span><span class="who"><span class="nm">${esc(label)}</span><span class="mute">all ${order.length} projects</span></span>${n ? `<span class="wn">${nb(nOf(tp))}${fin(tp.cap) ? cells(segsOfTotal(n), tp.cap) : ''}</span>${num(nOf(n.merge))}${num(n.queued)}${poolChips(n)}` : unk3(why)}`, n ? `${label}: ${totalWhy(n)}` : `${label}: ${why}`) : '';
   const off = order.filter(x => (h?.unsynced ?? []).includes(x)), on = order.filter(x => !off.includes(x));
   const covers = !off.length ? 'Its work on every project.' : !on.length ? 'No project is synced: its work is not known.' : `Its work on ${on.join(', ')} only: ${off.length > 3 ? 'the other projects are' : `${off.join(' and ')} ${off.length === 1 ? 'is' : 'are'}`} not synced.`;
-  const homeRow = x => `<div class="lr fix info wsh" data-home="${esc(x.home)}" title="${esc(homeWords(x))}"><span>${runMk(x.running)}</span><span class="who"><span class="nm">${esc(x.name)}</span>${ageCell(x, ' ago')}${x.stale ? '<span class="wtag">stale</span>' : ''}</span><span class="wn">${nb(nMax(allWorkers(x.r), x.cap))}${cells(segsOfRow(x.r), x.cap ?? allWorkers(x.r))}</span>${num(x.r.merge)}${num(x.queued)}</div>`
+  const homeRow = x => `<button type="button" class="lr fix info wsh" data-home="${esc(x.home)}" aria-haspopup="dialog" title="${esc(`${homeWords(x)} - click to open ${x.name}'s panel`)}"><span>${runMk(x.running)}</span><span class="who"><span class="nm">${esc(x.name)}</span>${ageCell(x, ' ago')}${x.stale ? '<span class="wtag">stale</span>' : ''}</span><span class="wn">${nb(nMax(allWorkers(x.r), x.cap))}${cells(segsOfRow(x.r), x.cap ?? allWorkers(x.r))}</span>${num(x.r.merge)}${num(x.queued)}</button>`
     + x.projects.map(p => `<div class="lr fix info wsj"><span></span><span class="who"><span class="nm">${esc(p.project)}</span><span class="mute">${esc(p.runs.length ? p.runs.map(r => laneW(x, r)).join(', ') : 'idle')}</span></span><span class="wn">${nb(nMax(p.n, p.max))}${cells(segsOfRow(p.r), p.max ?? p.n)}</span>${num(p.merge)}${num(p.queued)}</div>`).join('')
-    + (x.why ? `<div class="wnote"><span class="wold">${esc(x.why[0].toUpperCase() + x.why.slice(1))}: the last known numbers.</span></div>` : '');
+    + staleNote(x);
   const home = bs.length ? `<div class="wsyncl" role="group" aria-label="Synced sessions"><div class="wsign"><span class="wsyn" aria-hidden="true">⇄</span><span>Synced sessions</span></div>${bs.map(homeRow).join('')}<div class="wnote">${esc(covers)}</div></div>` : '';
   return `<div class="wklist${order.length > 8 ? ' long' : ''}" id="wk-list" role="listbox" aria-label="Projects and their workers"><span class="grip" aria-hidden="true"></span>`
     + `<div class="lr hd fix" aria-hidden="true"><span></span><span>project</span><span>workers</span><span class="n">merge</span><span class="n">queue</span></div>${total}`
@@ -331,6 +359,14 @@ export function listKey(s, k) {
   const q = (s.query && now - (s.at ?? 0) < 700 ? s.query : '') + key.toLowerCase(), from = q.length === 1 ? s.active + 1 : s.active;
   for (let j = 0; j < n; j++) { const i = (from + j) % n; if (s.opts[i].label.toLowerCase().startsWith(q)) return { ...s, active: i, query: q, at: now }; }
   return { ...s, query: q, at: now };
+}
+/** the open synced panel's keys as one pure step, as listKey (header-agents S9): s = { panel, from } (from: what opened it, so the page gives
+ *  that button its focus back), k = { key, shift, first, last } (first / last: the focus is on the panel's first / last focusable). Esc
+ *  closes with the focus back; Tab past its last (Shift+Tab before its first) closes and lets the focus move on. Other keys: unchanged. */
+export function panelKey(s, k) {
+  if (!s.panel) return s;
+  if (k.key === 'Escape') return { ...s, panel: null, focus: true };
+  return k.key === 'Tab' && (k.shift ? k.first : k.last) ? { ...s, panel: null, focus: false } : s;
 }
 
 /** one value against a max -> a single bar, an optional tick at `mark` (a p90, a hand-off line); no data = a dash */

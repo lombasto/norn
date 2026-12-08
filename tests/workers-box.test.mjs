@@ -49,10 +49,10 @@ test('at its max with home b stale: workers as n/max in the warn colour, a max t
   const html = workersBox(H, { now: NOW, project: 'coreengine', order: ORDER }), r = rowOf(html);
   assert.match(r, /<b class="mono wold">2\/2<\/b><span class="wtag">max<\/span>/);
   assert.match(r, /aria-label="Project coreengine: 2 workers of its max 2 \(at its max\), merge 0, 1 queued"/);
-  const line = html.match(/<div class="wsh[\s\S]*?<\/div>/)[0];
-  assert.match(line, /^<div class="wsh stale" data-home="b"/); assert.match(line, /laptop/); assert.match(line, /class="wmk running"/);
+  const line = html.match(/<button type="button" class="wsh[\s\S]*?<\/button>/)[0];
+  assert.match(line, /^<button type="button" class="wsh stale" data-home="b"/); assert.match(line, /laptop/); assert.match(line, /class="wmk running"/);
   assert.match(line, /<span class="wold" title="laptop has not published for 42 min">42m<\/span><span class="wtag">stale<\/span>/);
-  assert.match(line, /title="laptop: 2 running, 1 queued; as of 42m ago - stale: laptop has not published for 42 min"/);
+  assert.match(line, /title="laptop: 2 running, 1 queued; as of 42m ago - stale: laptop has not published for 42 min - click to open laptop&#39;s panel"/);
   const [b] = homesOf(H, { now: NOW }); assert.equal(b.stale, true); assert.equal(b.age, '42m');
   const fresh = hc(THREE, { homes: [homeB({ stale: false, polled_at: ago(3) })] });
   assert.equal(homesOf(fresh, { now: NOW })[0].why, null); assert.match(workersBox(fresh, { now: NOW, project: 'prism', order: ORDER }), /<span class="mute">3m<\/span>/);
@@ -287,7 +287,7 @@ test('S8 CSS: below 1280 px the area folds to the sync mark and the count on the
 // each opening that home's panel). One panel at a time, never with the list; Esc closes it and gives the focus back (panelKey, a pure step).
 const roled = (l, role) => ({ ...lane(l, 'S7'), role });
 const B2 = away('b', 'laptop', [pj('kestrel', 0, 4), pj('norn', 1, 2, [roled('b/code-use', 'worker'), { ...lane('b/ui-pass', 'S2', 'queued'), role: 'worker', at: ago(3) }])]);
-const panelOf = html => html.match(/<div class="wkpanel[\s\S]*$/)?.[0] ?? null;
+const panelOf = html => html.match(/<div class="wkpanel[\s\S]*(?=<\/fieldset>$)/)?.[0] ?? null;
 
 test('S9 a synced home\'s line carries a button that names its home and says it opens its panel', () => {
   const h = hc(THREE, { homes: [B2] }), html = workersBox(h, { now: NOW, project: 'prism', order: ORDER });
