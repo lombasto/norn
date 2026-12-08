@@ -25,7 +25,8 @@ test('the browser: at 390 px the bar sits above the bottom tabs; open, the windo
     await pg.ev(`document.querySelector('#cwin .cw-bar').click(), true`);
     assert.ok(await pg.until(`document.getElementById('cwin').dataset.mode === 'sheet'`, 10000), 'the bar opens the sheet');
     const open = JSON.parse(await pg.ev(read));
-    assert.deepEqual({ l: open.win.l, r: open.win.r, t: open.win.t }, { l: 0, r: 390, t: 0 }, `a full sheet: ${JSON.stringify(open)}`);
+    // full width = the bottom tabs' width (fixed boxes end at a classic scrollbar: 375 of 390 px in a headless browser)
+    assert.deepEqual({ l: open.win.l, r: open.win.r, t: open.win.t }, { l: 0, r: open.tabs.r, t: 0 }, `a full sheet: ${JSON.stringify(open)}`); assert.ok(open.win.r <= open.vw, JSON.stringify(open));
     assert.ok(open.win.b <= open.tabs.t, `above the bottom tabs: ${JSON.stringify(open)}`); assert.ok(open.box && open.box.b <= open.tabs.t, `its box too: ${JSON.stringify(open)}`);
     assert.deepEqual(open.sheetTabs, ['Chat', 'Inbox']); assert.ok(open.doc <= open.vw + 1, `the document is 390 px wide: ${JSON.stringify(open)}`);
     await pg.ev(`[...document.querySelectorAll('#cwin [role=tab]')].find(x => x.textContent === 'Inbox').click(), true`);
