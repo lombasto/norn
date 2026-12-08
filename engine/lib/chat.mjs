@@ -223,8 +223,7 @@ export async function newsBlock(state, { wake = false } = {}) {
   await fs.promises.mkdir(chatDir(state), { recursive: true });
   await fs.promises.writeFile(cursorFile(state), JSON.stringify(cursor));
   const mail = (await checkMailAsync(state, { by: 'controller', to: roleAddr('controller', state), via: 'chat' }))
-    .map(m => `- ${m.id} from ${m.data.from}${m.data.urgent ? ' URGENT' : ''}: ${m.data.subject}
-\n  ${clip(String(m.text).trim(), 1200).replace(/\n/g, '\n  ')}`);
+    .map(m => `- ${m.id} from ${m.data.from}${m.data.urgent ? ' URGENT' : ''}: ${m.data.subject}\n  ${clip(String(m.text).trim(), 1200).replace(/\n/g, '\n  ')}`);
   const parts = [...(woke.length ? [[EVENT_HEAD, ...woke.map(e => e.line)].join('\n')] : []), ...(rest.length || (mail.length && !woke.length) ? [[NEWS_HEAD, ...capped(rest.map(e => e.line))].join('\n')] : []),
     ...(mail.length ? [['Mail to role:controller (delivered to you; ack with norn_cli mail ... when done):', ...mail].join('\n')] : [])];
   return { text: parts.join('\n'), woke: woke.map(e => e.line), threads: woke.filter(e => e.thread).map(e => e.thread) };
