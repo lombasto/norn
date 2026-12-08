@@ -126,6 +126,27 @@ export const rustDir = (state, p) => path.join(useDir(state), 'rust', p);
 const LLVM_MS = 300000, profileName = /^([0-9a-f]{12})-[^\\/]*\.profraw$/;
 const lastLine = s => String(s ?? '').trim().split(/\r?\n/).at(-1) ?? '';
 
+/** one variant's profiles taken (moved into .take-<pid>), merged and exported -> { take, n, r } (r: parseLcov's; the caller hands it
+ *  over, then removes take) | { why } (every profile back in place) | {} (another export took them all first) */
+function exportVariant({ at, exe, names, dir, T, run, repo }) {
+  const take = path.join(at, `.take-${process.pid}`), opt = { encoding: 'utf8', windowsHide: true, timeout: LLVM_MS, maxBuffer: ADD_MAX_BYTES };
+  fs.mkdirSync(take, { recursive: true });
+  // a rename that fails is a profile another export moved first: it is that one's to hand over
+  const mine = names.filter(n => { try { fs.renameSync(path.join(at, n), path.join(take, n)); return true; } catch { return false; } });
+  const back = m => {
+    for (const n of mine) fs.renameSync(path.join(take, n), path.join(at, n));
+    fs.rmSync(take, { recursive: true, force: true });
+    return { why: `${m}; the ${mine.length} profiles are kept` };
+  };
+  if (!mine.length) { fs.rmSync(take, { recursive: true, force: true }); return {}; }
+  const merged = path.join(take, 'merged.profdata'), m = run(T.profdata, ['merge', '-sparse', ...mine.map(n => path.join(take, n)), '-o', merged], opt);
+  if (m.error || m.status !== 0) return back(`llvm-profdata merge of ${mine.length} profiles failed (${m.error?.code ?? `exit ${m.status}`}: ${lastLine(m.stderr)})`);
+  const x = run(T.cov, ['export', '-format=lcov', `-instr-profile=${merged}`, exe], opt);
+  if (x.error || x.status !== 0) return back(`llvm-cov export against ${exe} failed (${x.error?.code ?? `exit ${x.status}`}: ${lastLine(x.stderr)})`);
+  const r = parseLcov(rebaseCrate(x.stdout, { dir, to: `engine/${dir}` }), { root: path.resolve(repo) });
+  return Object.keys(r.files).length ? { take, n: mine.length, r } : back(`no file of llvm-cov's export lies in the repo ${repo}`);
+}
+
 /** `norn code use rust build <part>`: its cov variant, built on ask only (a cold norn-code takes minutes; setup and run start never
  *  build it). `norn code use rust export <part>`: per variant (the sha in a profile's name), its profiles taken (moved into a folder of
  *  this process: a second export cannot take them too), merged by llvm-profdata, exported as LCOV by llvm-cov, the crate's files named
@@ -147,6 +168,7 @@ function rustCmd(f, { out, err, state, repo, now, run, rust }) {
   const T = llvmTools({ run });
   if (!T.ok) return no(T.why);
   const at = rustDir(state, p), left = [], groups = new Map();
+  // no folder yet: no profile was ever written, the "nothing to take" below
   for (const n of (() => { try { return fs.readdirSync(at); } catch { return []; } })().filter(n => n.endsWith('.profraw')).sort()) {
     const sha = profileName.exec(n)?.[1], exe = sha && binOf(p, { ...rust, cov: true, source: sha });
     if (!sha) left.push(`${n} (no source hash in its name)`);
@@ -155,21 +177,14 @@ function rustCmd(f, { out, err, state, repo, now, run, rust }) {
   }
   const leftLine = left.length ? `  left: ${left.join(', ')}` : null;
   if (!groups.size) { err(`code use rust export: n/a: no profile of ${bin}'s cov variant to take under ${at}`); if (leftLine) err(leftLine); return 3; }
-  const take = path.join(at, `.take-${process.pid}`), done = { profiles: 0, files: 0, fns: 0, outside: [], slots: [] };
-  const opt = { encoding: 'utf8', windowsHide: true, timeout: LLVM_MS, maxBuffer: ADD_MAX_BYTES };
+  const done = { profiles: 0, files: 0, fns: 0, outside: [], slots: [] };
   for (const [exe, names] of groups) {
-    fs.mkdirSync(take, { recursive: true });
-    for (const n of names) fs.renameSync(path.join(at, n), path.join(take, n));
-    const back = m => { for (const n of names) try { fs.renameSync(path.join(take, n), path.join(at, n)); } catch { /* not taken */ } fs.rmSync(take, { recursive: true, force: true }); return no(`${m}; the ${names.length} profiles are kept`); };
-    const merged = path.join(take, 'merged.profdata'), m = run(T.profdata, ['merge', '-sparse', ...names.map(n => path.join(take, n)), '-o', merged], opt);
-    if (m.error || m.status !== 0) return back(`llvm-profdata merge of ${names.length} profiles failed (${m.error?.code ?? `exit ${m.status}`}: ${lastLine(m.stderr)})`);
-    const x = run(T.cov, ['export', '-format=lcov', `-instr-profile=${merged}`, exe], opt);
-    if (x.error || x.status !== 0) return back(`llvm-cov export against ${exe} failed (${x.error?.code ?? `exit ${x.status}`}: ${lastLine(x.stderr)})`);
-    const r = parseLcov(rebaseCrate(x.stdout, { dir, to: `engine/${dir}` }), { root: path.resolve(repo) });
-    if (!Object.keys(r.files).length) return back(`no file of llvm-cov's export lies in the repo ${repo}`);
-    done.slots.push(spoolWhole(state, { src: 'rust', cmd: 'rust export', files: r.files, now }));
-    Object.assign(done, { profiles: done.profiles + names.length, files: done.files + Object.keys(r.files).length, fns: done.fns + fnsOf(r.files), outside: [...done.outside, ...r.outside] });
-    fs.rmSync(take, { recursive: true, force: true });
+    const x = exportVariant({ at, exe, names, dir, T, run, repo });
+    if (x.why) return no(x.why);
+    if (!x.r) continue;
+    done.slots.push(spoolWhole(state, { src: 'rust', cmd: 'rust export', files: x.r.files, now }));
+    Object.assign(done, { profiles: done.profiles + x.n, files: done.files + Object.keys(x.r.files).length, fns: done.fns + fnsOf(x.r.files), outside: [...done.outside, ...x.r.outside] });
+    fs.rmSync(x.take, { recursive: true, force: true });
   }
   if (f.json) { out(JSON.stringify({ ok: true, src: 'rust', part: p, ...done, left })); return 0; }
   out(`code use rust export: ${done.profiles} profiles of ${bin} as ${done.slots.length} run${done.slots.length > 1 ? 's' : ''} of the source "rust": ${done.files} files, ${done.fns} functions`);
