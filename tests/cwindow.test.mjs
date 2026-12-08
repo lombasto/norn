@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createWindow, layout, barParts, questionOf, DOCK_W, DOCK_MIN, KEY, PANEL_W } from '../engine/dash/cwindow.mjs';
+import { chatHead } from '../engine/dash/home.mjs';
 
 const DASH = path.join(import.meta.dirname, '..', 'engine', 'dash');
 class El {
@@ -353,4 +354,63 @@ test('X2a a page paint off the window reads no layout (the S11e rule stays with 
   for (const tab of ['inbox', 'lanes', 'runs', 'lanes']) { cw.page(tab); cw.project('norn'); cw.count(2); }
   cw.feedPoke(); await flush();
   assert.equal(tops, 0, 'no top() (a layout read)'); assert.equal(writes, w0, 'no root write'); assert.equal(reads.length, 2, 'the paints read nothing; the poke once');
+});
+
+// X2b (X2-PLAN 3, RM-a-104): the window's head carries what only the Controller page's head had - the model / effort picker, the context
+// bar, the raw-shell note, today's cost and the foot line - behind a "..." in its head (on the phone sheet under the Chat tab), drawn by
+// the page's own function (home.mjs chatHead) from the window's own feed's status
+const PST = { busy: false, executor: 'claude', model: 'claude-sonnet-5-5', effort: 'low', pick: { model: 'claude-sonnet-5-5', effort: 'low' }, defaults: { model: 'claude-opus-5-5', effort: 'medium' },
+  choices: { models: ['claude-opus-5-5', 'claude-sonnet-5-5'], efforts: ['low', 'medium', 'high'] }, raw_shell: 'off', ctx: 62000, handoff_k: 110, no_new_step_k: 90,
+  cost: { turns: 3, tokens: 130000, usd: 0.05, weekly_pct: 0.12 }, norn_commands: {}, commands: [] };
+const moreBtn = cw => cw.el.find(c => c.dataset.cwp === 'more');
+const headOf = cw => cw.el.find(c => c.classList.contains('cw-chead'));
+
+test('X2b the window\'s head shows model, effort, the context bar and today\'s cost from the status', async () => {
+  let st = PST; const view = spyView(), h = mk({ view, home: async () => ({ ...FEED, status: st }) });
+  h.cw.page('lanes'); h.cw.set('floating'); await flush();
+  const more = moreBtn(h.cw), hd = headOf(h.cw);
+  assert.ok(more, 'a "..." in the head'); assert.equal(more.parentNode, h.cw.el.find(c => c.classList.contains('cw-head')), 'in the head row'); assert.equal(hd.hidden, true, 'closed at first');
+  more.fire('click');
+  assert.equal(hd.hidden, false, 'the "..." opens it'); assert.equal(more.getAttribute('aria-expanded'), 'true');
+  assert.match(hd.innerHTML, /Claude Code · sonnet/, 'the model'); assert.match(hd.innerHTML, /<span class="heff"> · low<\/span>/, 'the effort');
+  assert.match(hd.innerHTML, /class="hctx"[\s\S]*62k[\s\S]*\/ 110k/, 'the context bar vs the hand-off point');
+  assert.match(hd.innerHTML, /chat today[^<]*130\.0k tokens[^<]*~0\.12 % of the week[^<]*3 turns/, 'today\'s cost');
+  assert.match(hd.innerHTML, /data-act="open-setting" data-setting="chat_raw_shell"[^>]*>[^<]*no shell, no file edits/, 'the raw-shell note');
+  assert.match(hd.innerHTML, /<select id="cw-pick-model"[\s\S]*<select id="cw-pick-effort"/, 'the picker, with the window\'s own ids (the page\'s head may be painted too)');
+  assert.match(hd.innerHTML, /data-act="chat-pick"[\s\S]*data-act="chat-default"/, 'its two buttons');
+  assert.match(hd.innerHTML, /DIRECTIVE in your words/, 'the foot line');
+  assert.equal(hd.innerHTML, chatHead(PST, { pickId: 'cw-pick' }), 'drawn by the page\'s own chatHead from the feed\'s status');
+  st ={ ...PST, ctx: 99000, cost: { ...PST.cost, turns: 4 } }; h.cw.feedPoke(); await flush();
+  assert.match(hd.innerHTML, /class="hctx amber"[\s\S]*99k/, 'a new feed redraws it: past the no-new-step mark it is amber'); assert.match(hd.innerHTML, /4 turns/);
+  more.fire('click'); assert.equal(hd.hidden, true, 'the "..." closes it'); assert.equal(more.getAttribute('aria-expanded'), 'false');
+  more.fire('click'); h.cw.set('minimized'); assert.equal(hd.hidden, true, 'minimized: the bar only');
+  h.cw.set('floating'); h.cw.page('controller'); assert.equal(h.cw.el.hidden, true, 'on the Controller page the page\'s head shows it (until X2c)');
+  // the phone sheet: under the Chat tab, not the Inbox tab; at 390 px it wraps (no sideways scroll)
+  const p = mk({ w: 390, h: 844, view: spyView(), home: async () => ({ ...FEED, status: PST }) }); p.cw.page('lanes'); p.cw.bar.fire('click'); await flush();
+  assert.equal(p.cw.el.dataset.mode, 'sheet'); assert.equal(moreBtn(p.cw).hidden, false, 'the "..." on the sheet'); moreBtn(p.cw).fire('click');
+  assert.equal(headOf(p.cw).hidden, false, 'shown under the Chat tab'); tabOf(p.cw, 'Inbox').fire('click'); assert.equal(headOf(p.cw).hidden, true, 'not under the Inbox tab');
+  tabOf(p.cw, 'Chat').fire('click'); assert.equal(headOf(p.cw).hidden, false);
+  const kids = p.cw.el.children; assert.ok(kids.indexOf(headOf(p.cw)) === kids.indexOf(tabOf(p.cw, 'Chat').parentNode) + 1, 'right under the tabs');
+  const css = fs.readFileSync(path.join(DASH, 'css', 'cwindow.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  assert.match(css, /\.chead\{[^}]*flex-wrap:wrap/, 'the head wraps: never wider than the window at 390 px'); assert.match(css, /\.chead \.hpop\{[^}]*left:\d+px;right:\d+px[^}]*width:auto/, 'its picker pops inside the head\'s width');
+});
+
+test('X2b Use from the next turn posts /api/chat/pick from the window', async () => {
+  const view = spyView(), h = mk({ view, home: async () => ({ ...FEED, status: PST }) }); h.cw.page('lanes'); h.cw.set('floating'); await flush(); moreBtn(h.cw).fire('click');
+  const hd = headOf(h.cw);
+  assert.match(hd.innerHTML, /<button type="button" class="primary" data-act="chat-pick">Use from the next turn<\/button>/, 'the page\'s button, handled by the page\'s one click handler (data-act)');
+  assert.equal(h.cw.fed?.model, 'claude-sonnet-5-5', 'the window\'s status (its feed) is what pickDirty compares against off the Controller page');
+  const html = fs.readFileSync(path.join(DASH, 'index.html'), 'utf8');
+  assert.match(html, /const pickOf = k => \$\(S\.tab === 'controller' \? `#pick-\$\{k\}` : `#cw-pick-\$\{k\}`\)/, 'pickDirty / pickNow read the window\'s ids off the Controller page');
+  assert.match(html, /const pickNow = \(\) => post\('\/api\/chat\/pick', \{ project: S\.project, model: pickOf\('model'\)\.value, effort: pickOf\('effort'\)\.value \}\)/, 'and post the window\'s choice');
+  assert.match(html, /pickSt = \(\) => \(S\.tab === 'controller' \? S\.last\?\.status : cwin\.fed\)/, 'the Make-default button is judged against the window\'s status');
+  assert.match(html, /if \(d\.act === 'chat-pick'\) \{ act\(async \(\) => \{ await pickNow\(\); cwin\.feedPoke\(\); \}\)/, 'the window reads its feed again after a pick (its chip shows the new model)');
+  assert.match(html, /\/\^\(cw-\)\?pick-\(model\|effort\)\$\/\.test\(e\.target\.id\)/, 'a change in either picker re-judges Make default');
+  // a feed redraw while the picker is open keeps what he chose in the selects (the page's homeKeep rule)
+  const sel = { id: 'cw-pick-model', value: 'claude-opus-5-5' }, dt = { open: true };
+  const g = mk({ view: spyView(), home: async () => ({ ...FEED, status: PST }) });
+  g.cw.page('lanes'); g.cw.set('floating'); await flush(); moreBtn(g.cw).fire('click');
+  const gh = headOf(g.cw); gh.querySelector = q => (q === 'details.hpick' ? dt : q === '#cw-pick-model' ? sel : null); gh.querySelectorAll = () => [sel];
+  g.cw.feedPoke(); await flush();
+  assert.equal(sel.value, 'claude-opus-5-5', 'the choice not yet applied stays'); assert.match(gh.innerHTML, /<details class="hpick" open>/, 'and the picker stays open');
 });
