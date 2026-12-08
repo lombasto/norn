@@ -39,12 +39,11 @@ export const SAVINGS_METHOD = 'saved = the cost of the same work run as ONE plai
   + 'shell reads of files (the drop variant cannot see them: the true low end is slightly lower), runs with no transcript (not measured), running runs';
 
 const norm = p => String(p ?? '').toLowerCase().replace(/\\/g, '/').replace(/\/+/g, '/');
-const sum = (xs, f) => xs.reduce((a, x) => a + f(x), 0);
 const pos = v => Math.max(0, v);
 /** one call at its model's list price with the given cache read and 5-min / 1-h writes (livecost usageUsd: the one price formula) */
 const priced = (c, cr, w5, w1) => usageUsd({ input_tokens: c.inp, output_tokens: c.out, cache_read_input_tokens: pos(cr), cache_creation_input_tokens: pos(w5) + pos(w1),
   cache_creation: { ephemeral_5m_input_tokens: pos(w5) } }, c.model);
-const actualUsd = c => priced(c, c.cr, c.cw5, c.cw - c.cw5);
+const actualUsd = c => priced(c, c.cr, c.cw5, c.cw - c.cw5), callsUsd = cs => cs.reduce((a, c) => a + actualUsd(c), 0);
 
 // ---------- one run's calls ----------
 // trace rows [ts, cache_read, input, cache_create, output, model, write_5m]; tools by request # (uses: main chain only, so a transcript with
@@ -64,7 +63,7 @@ export function callsOfRun(r, o = {}) {
   const from = Date.parse(r.created) - 5000, to = endedAt(r) + 120000, calls = callsOf(file, from, to, o.cache);
   if (!calls) return null;
   const sub = subFiles(file).flatMap(f => callsOf(f, from, to, o.cache) ?? []);
-  return { calls, sub, usd: sum(calls, actualUsd) + sum(sub, actualUsd) };
+  return { calls, sub, usd: callsUsd(calls) + callsUsd(sub) };
 }
 
 // ---------- the calls a plain session would not make ----------
@@ -90,7 +89,7 @@ export function replay(unit, v) {
   const seen = new Set();   // files read by earlier sessions of the unit
   for (let s = 0; s < unit.length; s++) {
     const { run, m } = unit[s], calls = m.calls;
-    usd += sum(m.sub, actualUsd);   // subagents: the same in a plain session
+    usd += callsUsd(m.sub);   // subagents: the same in a plain session
     if (!calls.length) continue;
     C0 ??= calls[0].ctx;
     // the hand-off tail: from the first call that writes the hand-off to the session's end (not the last session's: nothing follows it)
@@ -135,7 +134,7 @@ function unitResult(u, measured, memo) {
   if (memo.has(mk)) return memo.get(mk);
   const unit = u.runs.map(run => ({ run, m: measured.get(run.id) })), by = {};
   for (const A of A_POINTS) for (const drop of [true, false]) by[vkey(A, drop)] = replay(unit, { A, W, drop });
-  const v = { actual: sum(unit, x => x.m.usd), peak: Math.max(0, ...unit.flatMap(x => x.m.calls.map(c => c.ctx))), by };
+  const v = { actual: unit.reduce((a, x) => a + x.m.usd, 0), peak: Math.max(0, ...unit.flatMap(x => x.m.calls.map(c => c.ctx))), by };
   memo.set(mk, v);
   return v;
 }
@@ -167,20 +166,21 @@ function projectOf(p, { now, since, ro, memo }) {
   // a run that resumes its predecessor's session (same session id) gets a CLI cost_usd of the WHOLE session, the predecessor's calls included
   // (norn 11-16..11-21: all 23 runs priced below 0.98 of the CLI; the other 173 at 1.010): out of the CLI side of the ratio, never priced twice
   const sameSession = r => !!r.data?.resume_of && byId.get(r.data.resume_of)?.data?.session_id === r.data.session_id;
-  const actual = sum(work, r => measured.get(r.id).usd), cli = work.filter(r => Number.isFinite(r.end?.cost_usd) && !sameSession(r)), cliUsd = sum(cli, r => r.end.cost_usd);
+  const runsUsd = rs => rs.reduce((a, r) => a + measured.get(r.id).usd, 0);
+  const actual = runsUsd(work), cli = work.filter(r => Number.isFinite(r.end?.cost_usd) && !sameSession(r)), cliUsd = cli.reduce((a, r) => a + r.end.cost_usd, 0);
   const results = Object.fromEntries(['links', 'stage', 'lane', 'all'].map(mode => [mode, unitsOf(work, mode, byId).map(u => ({ u, x: unitResult(u, measured, memo) }))]));
-  const plainOf = (mode, A, drop) => sum(results[mode], ({ x }) => x.by[vkey(A, drop)].usd);
+  const plainOf = (mode, A, drop) => results[mode].reduce((a, { x }) => a + x.by[vkey(A, drop)].usd, 0);
   const range = RANGE_UNITS.flatMap(mode => A_POINTS.flatMap(A => [true, false].map(drop => plainOf(mode, A, drop))));
   const plain = { ...span(range), central: plainOf('stage', A_CENTRAL, true) };
   const saved = { low: plain.low - actual, central: plain.central - actual, high: plain.high - actual };
-  const checkins = { ticks: checks.length, usd: sum(checks, r => measured.get(r.id).usd) };
+  const checkins = { ticks: checks.length, usd: runsUsd(checks) };
   const whatIf = mode => span(WHAT_IF_A.flatMap(A => [true, false].map(drop => plainOf(mode, A, drop) - actual)));
   const units = results.stage.map(({ u, x }) => {
     const ps = A_POINTS.flatMap(A => [true, false].map(drop => x.by[vkey(A, drop)].usd)), c = x.by[vkey(A_CENTRAL, true)], d = u.runs[0].data || {};
     return { key: u.key, lane: d.lane ?? null, stage: d.stage ?? null, sessions: u.runs.length, runs: u.runs.map(r => r.id), actual_usd: x.actual, plain_usd: c.usd,
       plain_low: Math.min(...ps), plain_high: Math.max(...ps), saved_usd: c.usd - x.actual, peak: x.peak, plain_peak: c.peak };
   }).sort((a, b) => b.saved_usd - a.saved_usd);
-  return { project: p.project, runs: work.length, actual_usd: actual, cli_usd: cliUsd, priced_ratio: cliUsd > 0 ? sum(cli, r => measured.get(r.id).usd) / cliUsd : null,
+  return { project: p.project, runs: work.length, actual_usd: actual, cli_usd: cliUsd, priced_ratio: cliUsd > 0 ? runsUsd(cli) / cliUsd : null,
     plain, saved, checkins, net: { low: saved.low - checkins.usd, central: saved.central - checkins.usd, high: saved.high - checkins.usd },
     what_if: { lane: whatIf('lane'), all: whatIf('all') }, units, counts: countsOf(p, inWin, since, now), unmeasured: ended.length - ok.length };
 }
