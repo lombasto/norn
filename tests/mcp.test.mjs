@@ -1,4 +1,5 @@
 // H1 `norn mcp`: stdio MCP server (HARNESS-DESIGN sec. 4). Profiles pick the tools, the server stamps `via`, role refusal.
+// reads: engine/bin/cmd/ops.mjs
 import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -11,6 +12,9 @@ import { projectFile, budget0 } from './helpers/dash-fixture.mjs';
 import { loadProject } from '../engine/lib/config.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 import { rustReady } from './helpers/rust.mjs';
+import { bootText, BOOT_TOKENS } from '../engine/lib/mcp.mjs';
+import { writeController } from '../engine/lib/tick.mjs';
+import { tokensOf } from '../engine/lib/tokens.mjs';
 
 test.before(rustReady);   // the setup walk runs norn setup, which builds norn-hook and norn-code: a cold build runs here, never inside a step's time limit
 
@@ -298,6 +302,41 @@ test('prompts: controller + checkin packs; norn_boot returns the pack and a stat
   assert.deepEqual((await c.call('prompts/list')).result.prompts.map(p => p.name), ['checkin']);
   assert.equal((await c.tool('norn_boot', { role: 'controller' })).structuredContent.code, 2);
   await c.close();
+});
+
+// usage-context S6: one renderer for three readers. The MCP server's own heartbeat is gone before the CLI and the file render (an MCP boot
+// leaves its own pid out of other_controllers, any other process lists it); the digest's minute stamp is the only other difference.
+test('norn boot --role controller, the controller file and norn_boot give the same text', async () => {
+  const s = tmp(), at = t => t.replace(/\d{4}-\d\d-\d\dT\d\d:\d\dZ/g, 'AT');
+  record(s, { kind: 'question', ev: 'create', by: 'checkin', data: { title: 'T', lane: 'gen' } });
+  const m = server(['--state', s, '--profile', 'controller']); await m.init();
+  const viaMcp = text(await m.tool('norn_boot', { role: 'controller' })); await m.close();
+  fs.rmSync(path.join(s, 'mcp'), { recursive: true, force: true });
+  const cli = spawnSync(process.execPath, [META, 'boot', '--role', 'controller', '--state', s], { env: cleanEnv(), encoding: 'utf8', windowsHide: true });
+  assert.equal(cli.status, 0, cli.stderr);
+  const w = writeController(s, null);
+  assert.equal(w.file, path.join(s, 'CONTROLLER.rendered.md'));
+  assert.match(viaMcp, /NORN CONTROLLER[\s\S]*## State digest[\s\S]*Questions \(1\)/);
+  assert.equal(at(cli.stdout), at(viaMcp + '\n'), 'the CLI prints the norn_boot text');
+  assert.equal(at(fs.readFileSync(w.file, 'utf8')), at(viaMcp), 'the file holds the norn_boot text');
+});
+
+test('the boot text stays under its token budget: the digest\'s oldest rows go first, never the role pack', () => {
+  const s = tmp();
+  for (let i = 1; i <= 30; i++) record(s, { kind: 'question', ev: 'create', by: 'checkin', data: { title: `question ${i} ${'words to fill the row '.repeat(4)}`, lane: 'gen' } });
+  const pack = bootText(s, null, 'controller', { budget: 1 }).text.split('\n\n## State digest\n')[0];
+  const whole = bootText(s, null, 'controller', { budget: Infinity }).text;
+  assert.doesNotMatch(whole, /left out/); assert.match(whole, /Q-1 /);
+  const budget = tokensOf(whole) - 150, cut = bootText(s, null, 'controller', { budget });
+  assert.ok(tokensOf(cut.text) <= budget, `${tokensOf(cut.text)} <= ${budget}`);
+  assert.ok(cut.text.startsWith(pack + '\n\n## State digest\n'), 'the pack is whole');
+  assert.doesNotMatch(cut.text, /- Q-1 /, 'the oldest row went first'); assert.match(cut.text, /- Q-30 /, 'the newest row stays');
+  assert.match(cut.text, /\d+ older digest rows? left out for the \d+-token budget: norn digest shows every row/);
+  assert.equal(cut.digest.digest.questions.includes('Q-1'), false, 'the state digest names the rows the text shows');
+  const tiny = bootText(s, null, 'controller', { budget: 1 });
+  assert.ok(tiny.text.startsWith(pack) && /NORN CONTROLLER/.test(pack), 'a budget below the pack keeps the pack whole');
+  assert.match(tiny.text, /30 older digest rows left out/);
+  assert.equal(BOOT_TOKENS, 15000);
 });
 
 test('settings get / dry-run / set through policy validation; ledger tail; checkin may only get', async () => {
