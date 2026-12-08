@@ -1,7 +1,7 @@
 // META-TEND P6: SloppaChoppa, the ONE voice (owner DIR-49 = option A; DEC-264 = Clippy-like). The pure part (node tests drive it):
-// the header badge (NEW warn-level findings since the Slop page was last opened; with Settings mood colour on, the open count in its mood band), his line (a template, the number in plain words),
-// the one best action, and the pop-up gate (Settings mode off / on / quiet, the daily cap, once per finding, never while the owner
-// types, one appearance at a time). The browser part (createStage) plays the ORC-1 round-6 strips frame by frame at their real
+// the header badge (NEW warn-level findings since the Slop page was last opened; with Settings mood colour on, the open count in its mood
+// band; mood face on, his face per band), his line (a template, the number in plain words), the one best action, and the pop-up gate
+// (Settings mode off / on / quiet, the daily cap, once per finding, never while the owner types, one appearance at a time). The browser part (createStage) plays the ORC-1 round-6 strips frame by frame at their real
 // times; still frames when the mode is quiet or nothing may move (motion.mjs: QUIET, reduced motion, a hidden page).
 export const STRIPS = {   // ORC-1 R8 (norn-art-orc out-r8/anim/timings.json): frames left to right, ms per frame
   appear: [80, 90, 90, 100, 110, 300], idle: [700, 180, 260, 180, 100, 380], speak: [120, 110, 150, 110, 100, 150], 'fidget-axe': [300, 140, 240, 170, 150, 350],
@@ -32,24 +32,28 @@ export function orcLine({ rows = [], fresh = 0, pending = false, total = rows.le
   return `${cap(inWords(n))} ${what}${n === 1 ? '' : 's'}. The worst: ${top.why}`;
 }
 /** the badge's accessible name */
-export const badgeLabel = n => `SloppaChoppa: ${inWords(n)} new finding${n === 1 ? '' : 's'}`;   // UX review 4: the same word as his line and the Slop count
+export const badgeLabel = (n, who = 'SloppaChoppa') => `${who}: ${inWords(n)} new finding${n === 1 ? '' : 's'}`;   // UX review 4: the same word as his line and the Slop count
 // RM-b-33 S1 (owner DIR-b-5): his mood = the project's open count in four bands (cyan, yellow, orange, red); the edges are percents of the
 // top end, so moving the top end (Settings policy.voice.mood_top) moves every band
 export const MOODS = ['calm', 'uneasy', 'angry', 'furious'];
 /** the band 0..3 of open count n: how many edges (% of top) it has reached */
 export const moodBand = (n, { top, edges }) => edges.filter(e => n >= top * e / 100).length;
+/** his header art for band m: [the desktop 32 bust, the phone's 16 axe]; calm = the base art (RM-b-33 S2 drew the other three) */
+export const orcFaces = m => ['orc-32', 'orc-16'].map(b => (m ? `${b}-${MOODS[m]}` : b));
 /**
- * the header badge paintOrc draws -> { n, badge, text, label, title, mood }: badge = the Norn look's bubble classes ('' = no bubble), text =
- * the classic look's .ocl classes. voice = the header part's policy.voice. Mood colour on: the open count (`total`, the Slop page's number)
- * in its band class m0..m3; off: the warn-level count new since seenAt, amber, cyan (hot) when one is high - the badge as it was before.
+ * the header badge paintOrc draws -> { n, badge, text, label, title, mood, faces }: badge = the Norn look's bubble classes ('' = no bubble),
+ * text = the classic look's .ocl classes, faces = the art of the two slots (orcFaces). voice = the header part's policy.voice. Mood colour on:
+ * the open count (`total`, the Slop page's number) in its band class m0..m3; off: the warn-level count new since seenAt, amber, cyan (hot)
+ * when one is high - the badge as it was before. Mood face on: the band's face, and the accessible name says the mood ("SloppaChoppa, angry: ...").
  */
 export function orcBadge({ rows = [], seenAt = 0, total = 0, voice = {} } = {}) {
-  const k = badgeCount(rows, seenAt);
+  const k = badgeCount(rows, seenAt), banded = voice.mood_colour || voice.mood_face;
+  const m = banded ? moodBand(total, { top: voice.mood_top, edges: [voice.mood_uneasy, voice.mood_angry, voice.mood_furious] }) : 0;
+  const who = voice.mood_face ? `SloppaChoppa, ${MOODS[m]}` : 'SloppaChoppa', faces = orcFaces(voice.mood_face ? m : 0), mood = banded ? MOODS[m] : null;
   if (!voice.mood_colour) { const hot = k > 0 && rows.some(r => r.severity === 'high' && (r.new || Date.parse(r.first_seen) > seenAt));
-    return { n: k, badge: k ? `obadge${hot ? ' hot' : ''}` : '', text: 'ocl', label: badgeLabel(k), title: 'SloppaChoppa: call him up', mood: null }; }
-  const m = moodBand(total, { top: voice.mood_top, edges: [voice.mood_uneasy, voice.mood_angry, voice.mood_furious] });
-  const label = total ? `SloppaChoppa: ${inWords(total)} open, ${inWords(k)} new` : 'SloppaChoppa: nothing open';
-  return { n: total, badge: total ? `obadge m${m}` : '', text: total ? `ocl m${m}` : 'ocl', label, title: label, mood: MOODS[m] };
+    return { n: k, badge: k ? `obadge${hot ? ' hot' : ''}` : '', text: 'ocl', label: badgeLabel(k, who), title: 'SloppaChoppa: call him up', mood, faces }; }
+  const label = total ? `${who}: ${inWords(total)} open, ${inWords(k)} new` : `${who}: nothing open`;
+  return { n: total, badge: total ? `obadge m${m}` : '', text: total ? `ocl m${m}` : 'ocl', label, title: label, mood, faces };
 }
 
 /**

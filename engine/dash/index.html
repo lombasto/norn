@@ -202,9 +202,9 @@ function paintOrc() {
   const b = $('#orc'), g = S.guard;
   b.hidden = !g || g.slop === false || !S.project || S.project === 'all';   // META-BETA-PREP: the project's SloppaChoppa switch off = no orc
   if (b.hidden) return;
-  const o = orcBadge({ rows: g.rows, seenAt: Number(ls(orcKey('seen'))) || 0, total: g.total ?? 0, voice: g.voice ?? {} });   // RM-b-33: the count, classes and words (orc.mjs)
+  const o = orcBadge({ rows: g.rows, seenAt: Number(ls(orcKey('seen'))) || 0, total: g.total ?? 0, voice: g.voice ?? {} });   // RM-b-33: the count, classes, words and face (orc.mjs)
   b.setAttribute('aria-label', o.label); b.title = o.title;
-  b.innerHTML = look() === 'norn' ? `${assetImg('orc-32', 'o32')}${assetImg('orc-16', 'o16')}${o.badge ? `<span class="${o.badge}">${o.n}</span>` : ''}` : `<span class="${o.text}">Choppa${o.n ? ' ' + o.n : ''}</span>`;
+  b.innerHTML = look() === 'norn' ? `${assetImg(o.faces[0], 'o32')}${assetImg(o.faces[1], 'o16')}${o.badge ? `<span class="${o.badge}">${o.n}</span>` : ''}` : `<span class="${o.text}">Choppa${o.n ? ' ' + o.n : ''}</span>`;
 }
 // RM-18 S1: the bar in its Norn colours; Health's colour needs the Guard rows, so the bar repaints (alone) when they land
 // NORN-UI-NAV: the bar and the More sheet (shell.mjs) paint from the static page list - at boot, before any fetch - and repaint when the

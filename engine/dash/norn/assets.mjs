@@ -4,6 +4,7 @@
 // to a palette-drawn placeholder otherwise. Sizes are art px; `k` = device px per art px when shown (1 = native, 'ui' =
 // the UI art scale --px). Every final PNG is palette-indexed (palette.hex) with binary alpha (art brief).
 import { glyphPixels } from './pixel.mjs';
+import { MOODS } from './orc.mjs';
 export const TOKENS = ['running', 'done', 'handoff', 'stopped', 'parked', 'needs', 'idle'];
 export const EMPTIES = ['no-runs', 'nothing-needs-you', 'no-questions', 'all-delivered'];
 // SloppaChoppa's 96 strips -> frame count (orc.mjs STRIPS holds the per-frame times)
@@ -27,6 +28,10 @@ export const ASSETS = {
   // META-TEND P6: SloppaChoppa (ORC-1 round 5 + 6; the 96 strips = round 8, owner pick 11-17): the header bust, the phone's axe, the 96 strips of the stage
   'orc-32': { file: 'orc-32.png', w: 32, h: 32, k: 1, use: 'header: call SloppaChoppa up' },
   'orc-16': { file: 'orc-16.png', w: 16, h: 16, k: 'ui', use: 'phone header: call SloppaChoppa up (UI scale: fills the 44 px touch target)' },
+  // RM-b-33 S2: his mood faces (orc.mjs MOODS past calm; calm = the two above) - the 32 bust's brow, eyes and flush, the 16 axe's blood and rune
+  ...Object.fromEntries(MOODS.slice(1).flatMap(m => [
+    [`orc-32-${m}`, { file: `orc-32-${m}.png`, w: 32, h: 32, k: 1, use: `header: SloppaChoppa ${m} (mood face)` }],
+    [`orc-16-${m}`, { file: `orc-16-${m}.png`, w: 16, h: 16, k: 'ui', use: `phone header: SloppaChoppa's axe ${m} (mood face)` }]])),
   'icon-close-16': { file: 'icon-close-16.png', w: 16, h: 16, k: 'ui', use: 'the close button of every drawer (closeBtn)' },
   ...Object.fromEntries(Object.entries(ORC_STRIPS).map(([s, n]) => [`orc-96-${s}`, { file: `orc-96-${s}.png`, w: 96 * n, h: 96, k: 2, use: `SloppaChoppa ${s} strip, ${n} frames` }])),
 };
