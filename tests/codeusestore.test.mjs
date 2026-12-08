@@ -12,7 +12,7 @@ import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
 import { rustPart } from './helpers/rust.mjs';
 import { slotFile, useDir, USE } from '../engine/lib/codeuse.mjs';
 import { graphAt } from '../engine/lib/codegraph.mjs';
-import { stepOf, foldUse, useAt, useFile, USE_STORE, USE_STEPS } from '../engine/lib/codeusestore.mjs';
+import { stepOf, foldUse, useAt, useFile, closedDays, USE_STORE, USE_STEPS } from '../engine/lib/codeusestore.mjs';
 
 after(cleanTmp);
 
@@ -169,6 +169,15 @@ test('with the code graph: loads by static imports, functions never called, data
   fs.writeFileSync(path.join(repo, 'lib/b.mjs'), B + '// edited\n');
   const st = await useFile({ state, repo, file: 'lib/b.mjs', now: NOW });
   assert.deepEqual([st.measured, st.stale, st.lines], [true, true, []]);
+});
+
+// RM-a-93 S1: what sync.mjs publishes on the home branch: the window's closed days with a file, never today's, never one before the window
+test('closedDays: the window's days before today that have a day file, as code/use/days/<d>.json under the state', () => {
+  const state = path.join(mkTmp('cds-'), 'state'), days = path.join(state, 'code', 'use', 'days'), d = n => new Date(NOW - n * DAY).toISOString().slice(0, 10);
+  assert.deepEqual(closedDays(state, NOW), [], 'no store: none');
+  fs.mkdirSync(days, { recursive: true });
+  for (const n of [0, 1, 4, 6, 7]) fs.writeFileSync(path.join(days, d(n) + '.json'), '{}');
+  assert.deepEqual(closedDays(state, NOW), [6, 4, 1].map(n => `code/use/days/${d(n)}.json`));
 });
 
 test('useFile makes no sync file call (it runs on a request path)', () => {
