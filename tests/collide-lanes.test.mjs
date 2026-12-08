@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { fixture } from './helpers/dash-fixture.mjs';
 import { collideChips } from '../engine/dash/pages/lanes.mjs';
+import { renderTab } from '../engine/dash/ui.mjs';
 import { refetchFor } from '../engine/dash/shell.mjs';
 import { record, laneId } from '../engine/lib/records.mjs';
 import { collideFile } from '../engine/lib/intents.mjs';
@@ -18,18 +19,26 @@ const put = (state, rows) => fs.writeFileSync(collideFile(state), JSON.stringify
 const lanesOf = async (A, q = '') => (await A.get(`/api/lanes?project=kestrel${q}`)).data.lanes.filter(l => l.project === 'kestrel');
 const titleOf = html => (html.match(/title="([^"]*)"/) || [])[1]?.replace(/&#10;|\n/g, '\n').replace(/&#39;/g, '\'').replace(/&quot;/g, '"').replace(/&amp;/g, '&') ?? '';
 
-test('the Lanes chip: a collide.json row puts one chip on its lane and one on its other lane (GET /api/lanes); no file, no rows, policy off or an archived lane: no chip', { timeout: 60000 }, async () => {
+test('a collide.json row puts one chip on the row of its lane and one on the row of its other lane, through GET /api/lanes', { timeout: 60000 }, async () => {
   const A = await fixture();
   try {
     put(A.pa.state, [caseRow()]);
-    let rows = await lanesOf(A); const by = n => rows.find(l => l.name === n);
+    const ans = (await A.get('/api/lanes?project=kestrel')).data, rows = ans.lanes.filter(l => l.project === 'kestrel'), by = n => rows.find(l => l.name === n);
     assert.deepEqual(by('seabed').collide.map(c => [c.col, c.side, c.other, c.verdict, c.kind, c.grade]), [['COL-a-1', 'lane', 'render', 'warn', 'territory', 'same-files']]);
     assert.deepEqual(by('render').collide.map(c => [c.col, c.side, c.other]), [['COL-a-1', 'other', 'seabed']]);
     assert.deepEqual(by('render').collide[0].files, ['src/a.js']); assert.equal(by('render').collide[0].pick.remedy, 'wait');
     assert.equal(by('gen').collide, undefined, 'a handled row is no chip: gen has none');
     assert.equal((collideChips(by('seabed').collide).match(/collides with render/g) || []).length, 1);
-    // no rows, no file: no chip
-    put(A.pa.state, []); rows = await lanesOf(A);
+    const html = renderTab('lanes', ans, {});
+    assert.match(html, /id="lane-seabed"[^]*?<div class="lhead">[^]*?class="chip warn lane-collide"[^>]*>collides with render</, 'the chip sits in the row head');
+    assert.match(html, /id="lane-render"[^]*?<div class="lhead">[^]*?>collides with seabed</);
+  } finally { await A.done(); }
+});
+
+test('no collide.json, an empty rows, policy.collide.enabled false, or an archived lane: no chip', { timeout: 60000 }, async () => {
+  const A = await fixture();
+  try {
+    put(A.pa.state, []); let rows = await lanesOf(A);
     assert.ok(rows.every(l => l.collide === undefined), 'an empty rows: no chip');
     fs.rmSync(collideFile(A.pa.state)); rows = await lanesOf(A);
     assert.ok(rows.every(l => l.collide === undefined), 'no collide.json: no chip');
