@@ -179,3 +179,26 @@ test('W3 busy clears at the result when a message was folded into the turn (the 
   view.event({ project: 'p', i: 9, line: { ts: T(14), kind: 'turn', ok: true } });
   assert.ok(h.ol.children.some(c => c.id === 'chat-live-row'), 'a message still waiting at the result: the chat is still busy (it goes in next)');
 });
+
+// controller-window I2 (PLAN 3.6 "one flow"): an open question's thread (GET /api/home's question rows carry it) joins the conversation:
+// his message as his line and the reply as the controller's, each tagged with the question; his words a wake already carried (a qsay
+// chat line, E1) are drawn once
+const QEV = (thread, extra = {}) => ({ key: 'nQ-1', ts: T(4), cat: 'needs', kind: 'question', id: 'Q-1', title: 'which store?', options: [], thread, ...extra });
+const SAY = { seq: 7, ts: T(5), who: 'owner', ev: 'say', text: 'why not sqlite?' }, REPLY = { seq: 8, ts: T(6), who: 'checkin', ev: 'reply', text: 'it locks on the share' };
+test('I2 his message in Q-n shows in the conversation tagged Q-n, the reply too', async () => {
+  const h = mk(); await h.view.open('p');
+  h.view.side([QEV([SAY, REPLY])]);
+  const keys = rows(h.ol).map(r => r.dataset.key), say = rows(h.ol).find(r => r.dataset.key === 'q:Q-1:7'), rep = rows(h.ol).find(r => r.dataset.key === 'q:Q-1:8');
+  assert.ok(say && rep, `his message and the reply are rows of the conversation (rows: ${keys.join(' ')})`);
+  assert.match(say.innerHTML, /you · in the thread of <a[^>]*data-rid="Q-1"[^>]*>Q-1<\/a>/); assert.match(say.innerHTML, /why not sqlite\?/);
+  assert.match(rep.innerHTML, /controller · in the thread of <a[^>]*data-rid="Q-1"[^>]*>Q-1<\/a>/); assert.match(rep.innerHTML, /it locks on the share/);
+  assert.ok(keys.indexOf('q:Q-1:7') > keys.indexOf('c2') && keys.indexOf('q:Q-1:7') < keys.indexOf('q:Q-1:8'), 'placed by their time, after the chat lines before them');
+  h.view.side([QEV([SAY, REPLY])]);
+  assert.equal(rows(h.ol).length, keys.length, 'the next read of the same thread draws nothing twice');
+  h.view.event({ project: 'p', i: 4, line: { ts: T(7), kind: 'qsay', q: 'Q-1', text: SAY.text } });
+  assert.equal(rows(h.ol).filter(r => /why not sqlite/.test(r.innerHTML)).length, 1, 'a wake that carried his words: one row of them, the chat line');
+  h.view.side([QEV([SAY, REPLY])]);
+  assert.equal(rows(h.ol).filter(r => /why not sqlite/.test(r.innerHTML)).length, 1, 'and the next read does not draw them again');
+  h.view.side([QEV([SAY, REPLY], { resolved: true })]);
+  assert.ok(!rows(h.ol).some(r => r.dataset.key === 'q:Q-1:8'), 'a closed question\'s thread is not among the open threads');
+});
