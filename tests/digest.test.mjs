@@ -291,6 +291,16 @@ test('renderDigest prints the stale_decisions section (RM-a-58): id, title, the 
   assert.doesNotMatch(renderDigest({ ...d, sections: { ...d.sections, stale_decisions: undefined } }), /Decisions gone stale/, 'only while any');
 });
 
+// usage-context S5b (RM-a-102): the split? rows (digest.mjs splitRows) printed as sec. 17: id, lane, stage and the row's line; only while any
+test('renderDigest prints the split section (S5b): id, lane, stage and line under 17 Stages worth splitting; none, no heading', () => {
+  const d = { project: 'demo', at: '2026-12-08T00:00:00Z', sections: { finished: [], queued: [], questions: [], ended: [], directives: [],
+    split: [{ id: 'RUN-7', lane: 'big', stage: 'S2', median: 90, p75: 140, split_turns: 120, basis: 'lane+stage', peers: ['RUN-3', 'RUN-5'], line: 'split? p75 140 turns > 120 (peers RUN-3, RUN-5)' }] } };
+  const text = renderDigest(d), L = text.split('\n'), h = L.indexOf('### 17 Stages worth splitting (split?) (1)');
+  assert.ok(h >= 0, text);
+  assert.equal(L[h + 1], '- RUN-7 big S2: split? p75 140 turns > 120 (peers RUN-3, RUN-5)');
+  assert.doesNotMatch(renderDigest({ ...d, sections: { ...d.sections, split: undefined } }), /Stages worth splitting/, 'absent: no heading');
+});
+
 // stalled-plan S1 (DEC-a-679): a planner DONE on an active lane whose first open stage nobody queued for stall_hours is sec. 16
 function planFixture() {
   const state = path.join(tmp('meta-dg-plan-'), 'state', 'demo'), notes = path.join(state, 'notes', 'dwarves');
