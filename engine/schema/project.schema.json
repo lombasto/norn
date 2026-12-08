@@ -46,6 +46,8 @@
       "gate": { "type": "object", "additionalProperties": false, "required": ["cmd"], "properties": {
         "cmd": { "type": "string" }, "dir": { "type": "string" }, "timeout_min": { "type": "number", "minimum": 0 }, "fast": { "type": "boolean" } } },
       "batch_max": { "type": "integer", "minimum": 1 }, "scratch": { "type": "string" }, "ui": { "type": "array", "items": { "type": "string" } } } },
+    "deploy": { "type": "object", "additionalProperties": false, "required": ["cmd", "when"], "properties": {
+      "cmd": { "type": ["string", "array"], "items": { "type": "string" } }, "when": { "enum": ["landing", "order"] }, "timeout_min": { "type": "number", "minimum": 0 } } },
     "policy": { "type": "object" }
   }
 }
