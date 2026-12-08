@@ -112,10 +112,11 @@ test('the browser: a tap while a stream-poked render waits on the header joins i
     await pg.ev(wrap('/api/(strip|guard)\\?', 3000));
     const q = quietFlag(f.pa); fs.mkdirSync(path.dirname(q), { recursive: true }); fs.writeFileSync(q, '');
     assert.ok(await pg.until(`window.__req.some(x => x.u.startsWith('/api/strip?'))`, 30000), 'a poked render sent its strip read');
-    await pg.ev(tap('controller'));
+    const k = await pg.ev('window.__req.length'); await pg.ev(tap('controller'));
     assert.ok(await pg.until(`document.body.dataset.ready === 'controller'`, 30000), 'Controller painted');
-    // the reads up to the tap's own (its page read /api/home goes out with its header reads): a later stream refresh is another render
-    const o = await pg.ev('window.__req'), home = o.find(x => x.u.startsWith('/api/home?')), n = re => o.filter(x => re.test(x.u) && x.t0 - home.t0 < 50).length;
+    // the reads up to the tap's own (its page read /api/home goes out with its header reads): a later stream refresh is another render.
+    // Its /api/home is the first after the tap: off the Controller page the window reads its own feed on the same state poke (X2a, cwindow.mjs feed)
+    const o = await pg.ev('window.__req'), home = o.slice(k).find(x => x.u.startsWith('/api/home?')), n = re => o.filter(x => re.test(x.u) && x.t0 - home.t0 < 50).length;
     assert.ok(home, JSON.stringify(o));
     assert.deepEqual({ strip: n(/^\/api\/strip\?/), guard: n(/^\/api\/guard\?/) }, { strip: 1, guard: 1 }, JSON.stringify(o));
   } finally { await pg.close(); await f.done(); }

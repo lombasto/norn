@@ -59,6 +59,7 @@ import { tickProposals, plansProbe } from './proposals.mjs';
 import { lateNotice, cleanMin } from './pause.mjs';
 import { pauseFiles, readPause, stopsTick, stopsCheckins } from './pausemode.mjs';
 import { fedOf } from './claimsref.mjs';
+import { fireDue } from './chatevents.mjs';
 import { listClaims, localClaims, renewWork, releaseWork, observeClaims, isStale, readSync, writeSync, updateSync, claimLeader, leaderKey } from './claims.mjs';
 
 const ENGINE = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -565,6 +566,10 @@ function tickPass(o, g = {}) {
   ph.lap('pause');
   fillStep(state, tag);   // tick-speed S1: before the tick lock (a due not_before or a freed slot, META-GT12)
   ph.lap('fill');
+  // controller-window H4: a due reminder of the chat gets its one fire event (chatevents.mjs fireDue) - the chat's wake reads it from the
+  // log; before the tick lock, so a tick that meets a long one's lock still keeps the time (open -> fired: twice is refused, not repeated)
+  if (o.remind !== false) try { for (const id of fireDue(state, o.now ? { now: o.now().getTime() } : {})) tickLog(state, `${tag}: reminder ${id} due - the chat is woken`); } catch (e) { tickLog(state, `${tag}: reminders: ${e.message}`); }
+  ph.lap('remind');
   const lockF = path.join(state, 'tick.lock');
   const held = takeLock(lockF, lockRecord({ reason: o.reason || '-' }), m => tickLog(state, `${tag}: ${m}`));
   ph.lap('lock');

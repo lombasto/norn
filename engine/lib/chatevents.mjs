@@ -6,7 +6,8 @@
 //   ride  - the check-ins' acts and the runs they started / stopped, runs ending on lanes the chat does not hold: in front of the next turn.
 //   never - the chat's own writes (via chat:*), heartbeats (a run's alive), the owner's acts outside a question's thread (his own clicks).
 // Pure but for readEvents (the logs on fs.promises). Mail other than urgent is not here: checkMailAsync delivers it in the block, once.
-import { readEventsAsync, recordsFile, fold, heldLanes, loadStateAsync, OWNER } from './records.mjs';
+// controller-window H4: a reminder the chat set (norn_remind) is due -> the tick's fireDue writes its one fire event, a wake here.
+import { readEventsAsync, readEvents as readLog, record, RecordError, isoSec, recordsFile, fold, heldLanes, loadStateAsync, OWNER } from './records.mjs';
 import { controllerMail } from './mail.mjs';
 
 export const CLASSES = ['wake', 'ride', 'never'];
@@ -28,6 +29,7 @@ export function classRec(e, ck) {
     if (e.ev === 'say') return { cls: 'wake', line: `- ${e.id} thread: the owner wrote (#${e.seq}): "${clip(e.data.text, 600)}"`, thread: { q: e.id, seq: e.seq, text: e.data.text } };
     if (e.ev === 'answer') return { cls: 'wake', line: `- ${e.id}: the owner answered${e.data?.choice ? ` ${e.data.choice}` : ''}${e.data?.text ? `: "${clip(e.data.text, 300)}"` : ''}` };
   }
+  if (e.kind === 'reminder') return e.ev === 'fire' ? { cls: 'wake', line: `- ${e.id} reminder due at ${e.data?.at}: "${clip(e.data?.text ?? '', 600)}"` } : null;   // H4: set / cancelled: no news
   if (e.by === 'checkin' || (ck.has(e.run) && !OWNER.includes(e.by))) return { cls: 'ride', line: checkinLine(e) };
   return null;
 }
@@ -70,4 +72,39 @@ export async function readEvents(state, cursor) {
   try { mail = controllerMail(state); } catch { /* no mail log yet */ }
   const held = new Set(heldLanes(st?.items ?? {}).filter(h => h.holder === 'chat').map(h => h.lane));
   return eventsSince(cursor, { recs, runs, mail, held });
+}
+
+// ---------- controller-window H4: the reminder (PLAN sec. 1 "waited: 235 sleep loops and background jobs" - a promise kept in a head) ----------
+export const REMIND_MAX_D = 30;   // a promise further out than a month is a plan, not a reminder: a question or a roadmap item holds it
+const isoS = ms => isoSec(new Date(ms));
+/** { at: 'YYYY-MM-DDTHH:MM[:SS]Z' | in: '90m', '6h', '1h30m', '2d' } -> the due time (ISO UTC, seconds) | throws Error with the rule.
+ *  UTC only (a bare local time would be read in the server's zone, not the owner's); in the future, at most REMIND_MAX_D days out */
+export function remindAt(a, now = Date.now()) {
+  if ((a.at === undefined) === (a.in === undefined)) throw new Error('a reminder needs one of at (UTC, YYYY-MM-DDTHH:MMZ) or in (90m, 6h, 1h30m, 2d)');
+  let ms;
+  if (a.in !== undefined) {
+    const m = /^\s*(?:(\d+)\s*d)?\s*(?:(\d+)\s*h)?\s*(?:(\d+)\s*m(?:in)?)?\s*$/i.exec(String(a.in));
+    if (!m || !(m[1] || m[2] || m[3])) throw new Error(`in: ${JSON.stringify(a.in)} is not a length (90m, 6h, 1h30m, 2d)`);
+    ms = Math.floor(now / 1000) * 1000 + ((+m[1] || 0) * 1440 + (+m[2] || 0) * 60 + (+m[3] || 0)) * 60000;
+  } else {
+    if (!/^\d{4}-\d\d-\d\dT\d\d:\d\d(:\d\d)?Z$/.test(String(a.at))) throw new Error(`at: ${JSON.stringify(a.at)} is not a UTC time YYYY-MM-DDTHH:MMZ`);
+    ms = Date.parse(a.at);
+    if (!Number.isFinite(ms)) throw new Error(`at: ${a.at} is no such time`);
+  }
+  if (ms <= now) throw new Error(`${isoS(ms)} is not in the future (now ${isoS(now)})`);
+  if (ms - now > REMIND_MAX_D * 86400e3) throw new Error(`${isoS(ms)} is more than ${REMIND_MAX_D} days out: record it as a question or a roadmap item`);
+  return isoS(ms);
+}
+/** the open reminders of this home's log (folded items), the soonest first */
+export const openReminders = items => Object.values(items).filter(i => i.kind === 'reminder' && i.state === 'open').sort((a, b) => Date.parse(a.data.at) - Date.parse(b.data.at));
+/** the tick's step: every open reminder due by now gets its one fire event (by tick; its at and text, so the wake line needs no fold).
+ *  open -> fired under the records lock: a second tick, or a cancel that came first, is refused and skipped. -> the ids fired */
+export function fireDue(state, { now = Date.now() } = {}) {
+  const fired = [];
+  for (const r of openReminders(fold(readLog(recordsFile(state, 'reminder'))).items)) {
+    if (Date.parse(r.data.at) > now) break;
+    try { record(state, { kind: 'reminder', ev: 'fire', id: r.id, by: 'tick', data: { at: r.data.at, text: r.data.text } }); fired.push(r.id); }
+    catch (e) { if (!(e instanceof RecordError)) throw e; }
+  }
+  return fired;
 }

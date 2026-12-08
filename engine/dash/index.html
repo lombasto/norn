@@ -108,7 +108,7 @@ const laneTypeQs = v => v || null;
 import { initLook, setLook, setTheme, setQuiet, look, ground, assetImg, assetUrl, motion } from '/norn/look.mjs';
 import { badgeCount, badgeLabel, bestAction, orcLine, mayAppear, logAppearance, stillOnly, createStage, avoidRects } from '/norn/orc.mjs';
 import { createScheduler, play, rowKeys, enterNew } from '/norn/motion.mjs';
-import { routeTab, renderBar, renderMore, renderStatus, renderCog, renderVersion, renderReach, renderReachPop, checkinStatus, keysOf, refetchFor } from '/shell.mjs';
+import { routeTab, renderBar, renderMore, renderStatus, renderCog, renderVersion, renderReach, renderReachPop, checkinStatus, keysOf, refetchFor, PAGE_KEYS } from '/shell.mjs';
 import { workersBox, listOpts, listKey } from '/widgets.mjs';
 import { createChatView } from '/chatview.mjs';
 import { createWindow, questionOf } from '/cwindow.mjs';
@@ -473,8 +473,10 @@ const chatView = createChatView({ get, ctx: () => ({ prose: proseKeys(C), saniti
 // off the Controller page it hosts the same conversation root, with its own box (its draft and the thread's scroll place live through
 // every page). The chat box is the one shown: the page's #chat-text on the Controller page, else the window's
 // I1: its inbox panel draws the Inbox page's own cards (pages/inbox.mjs inboxPanel) from GET /api/inbox, and Now / Orders from GET /api/home's
-// side columns; after each paint the answer marks and the prose chips, as on the page
+// side columns; after each paint the answer marks and the prose chips, as on the page. X2a: off the Controller page it reads its own feed
+// (GET /api/home) and hands it to the same chatView (side / status / filter); its "/" menu is the page's slashMenu
 const cwin = createWindow({ chat: chatView.root, last: () => chatView.last, top: () => ($('header')?.offsetHeight || 0) + ($('#tabs')?.offsetHeight || 0),
+  view: chatView, home: p => get(`/api/home?project=${encodeURIComponent(p)}`), menu: slashMenu, fail: e => err('The controller window could not read its feed: ' + e.message),
   stop: () => post('/api/chat/interrupt', { project: chatView.project }).then(() => err('')).catch(e => err('Not stopped: ' + e.message)),
   inbox: async v => { const q = `project=${encodeURIComponent(S.project)}`, d = v === 'now' || v === 'orders' ? (await get(`/api/home?${q}`)).side ?? {} : await get(`/api/inbox?${q}`);
     return inboxPanel(v, d, { project: S.project, now: Date.now(), sanitize, prose: proseKeys(C), look: look(), art: assetImg }); },
@@ -496,7 +498,7 @@ function chatFollow() {
 }
 // META-CHAT-CONTROLS R1: the "/" menu under the box (Norn's commands, then the session's own), the picker's two buttons
 function slashShow() {
-  const t = $('#chat-text'), m = $('#slash-menu'); if (!t || !m) return;
+  cwin.slash(); const t = $('#chat-text'), m = $('#slash-menu'); if (!t || !m) return;   // X2a: the window's box has its own (cwindow.mjs)
   const html = document.activeElement === t ? slashMenu(t.value, S.last?.status) : '';
   m.innerHTML = html; m.hidden = !html;
 }
@@ -665,20 +667,21 @@ const poked = createScheduler({ render: why => render(false, why), hidden: () =>
 liveTick();   // inbox-live S2: the one clock of the lines of a reply on its way (text only, it fetches nothing)
 document.addEventListener('visibilitychange', () => { if (!document.hidden) sched.visible(); });
 let stream = null;
+const feedKey = x => x === 'all' || PAGE_KEYS.controller.includes(x);   // X2a: a stream event the Controller page would read its feed again for: the window reads its own (cwindow.mjs feedPoke)
 function openStream() {
   if (stream) stream.close();
   S.quietBy = {}; S.live = false;
   const es = stream = new EventSource(`/api/stream?project=${encodeURIComponent(S.project)}`);
-  es.addEventListener('hello', m => { S.live = true; sched.poke('all'); let d = {}; try { d = JSON.parse(m.data); } catch {} if (d.boot && d.boot !== bootSeen) newerSeen(d.boot); });   // S4: a new start mark
+  es.addEventListener('hello', m => { S.live = true; sched.poke('all'); cwin.feedPoke(); let d = {}; try { d = JSON.parse(m.data); } catch {} if (d.boot && d.boot !== bootSeen) newerSeen(d.boot); });   // S4: a new start mark
   // dash-speed S11d: a pulse refetches the strip at most once a minute (S.at: the last strip answer, whatever asked for it); a record
   // appended also pokes the reason 'rec' (no page key: it refetches nothing more) so its render paints (home.mjs mayKeep)
-  for (const k of ['rec', 'pulse', 'derived', 'reset']) es.addEventListener(k, m => { let d = {}; try { d = JSON.parse(m.data); } catch {} if (k !== 'pulse' || Date.now() - (S.at ?? 0) >= 60000) for (const x of keysOf(k, d)) sched.poke(x); if (k === 'rec') sched.poke('rec'); if (k === 'rec' && S.tab === 'inbox') recLand(d.records, C); if (k === 'rec') cwin.inboxPoke();   // dash-speed S14: an Inbox reply lands in its thread at once (pages/inbox-acts.mjs recLand), the poke's read follows
+  for (const k of ['rec', 'pulse', 'derived', 'reset']) es.addEventListener(k, m => { let d = {}; try { d = JSON.parse(m.data); } catch {} if (k !== 'pulse' || Date.now() - (S.at ?? 0) >= 60000) for (const x of keysOf(k, d)) sched.poke(x); if (k === 'rec') sched.poke('rec'); if (keysOf(k, d).some(feedKey)) cwin.feedPoke(); if (k === 'rec' && S.tab === 'inbox') recLand(d.records, C); if (k === 'rec') cwin.inboxPoke();   // dash-speed S14: an Inbox reply lands in its thread at once (pages/inbox-acts.mjs recLand), the poke's read follows
     if (k === 'pulse' && S.tab === 'inbox' && $('#main .qlive')) sched.poke('runs'); });   // inbox-live S2: a run beat while a reply is on its way = the Inbox reads the answerer's heartbeat again (the stream's pulse, at most one per 15 s; no loop of its own)
   // the Map's live events: a record appended = an event at its ts; a heartbeat = the running beads breathe
   // controller-window L2/L3: the controller chat rides this stream - its lines and live events (pieces, tools) go to the conversation view,
   // which draws them where they land (no read, no render; it keeps its rows when the page is another tab)
   es.addEventListener('chat', m => { let d = {}; try { d = JSON.parse(m.data); } catch {} chatView.event(d); });
-  es.addEventListener('state', m => { const d = JSON.parse(m.data); S.quietBy[d.project] = !!d.quiet; S.quiet = Object.values(S.quietBy).some(Boolean); setQuiet(S.quiet); for (const x of keysOf('state')) sched.poke(x); });
+  es.addEventListener('state', m => { const d = JSON.parse(m.data); S.quietBy[d.project] = !!d.quiet; S.quiet = Object.values(S.quietBy).some(Boolean); setQuiet(S.quiet); for (const x of keysOf('state')) sched.poke(x); cwin.feedPoke(); });
   es.onerror = () => { if (stream !== es) return; S.live = false; const st = $('#status'); if (st) st.innerHTML = st.innerHTML.replace(/live$/, 'reconnecting ...'); };
 }
 // ---- inbox-live S4: a page older than the running dashboard. The stream's hello carries the server's start mark; a new one (the dashboard
@@ -916,7 +919,7 @@ document.addEventListener('click', e => {
   // R1: the filter lives in the URL too (a reload keeps it); a paint uses Home data only (S.last of another tab = a fresh render)
   if (d.act === 'home-filter') { S.homeFilter = d.filter; history.replaceState(null, '', `?project=${encodeURIComponent(S.project)}&tab=controller${S.homeFilter === 'all' ? '' : '&filter=' + S.homeFilter}`);
     if (S.tab === 'controller' && S.last && S.lastTab === 'controller') paintMain(S.last); else render(); return; }
-  if (d.act === 'slash') { const t = $('#chat-text'); t.value = d.slash + ' '; draftNote(t); t.focus(); $('#slash-menu').hidden = true; return; }
+  if (d.act === 'slash') { const t = chatBox(); t.value = d.slash + ' '; draftNote(t); t.focus(); for (const m of document.querySelectorAll('.slashmenu')) m.hidden = true; return; }
   if (d.act === 'chat-pick') { act(pickNow); return; }
   if (d.act === 'chat-default') { act(async () => { await pickNow(); await post('/api/chat/default', { project: S.project }); }); return; }
   if (d.act === 'open-setting') { settingsOpen(d.setting); return; }

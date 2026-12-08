@@ -45,6 +45,11 @@ resumes it by session id on the next message; a later session may start from a h
 - **/to from another window**: a message headed "The owner's message (typed in project X's window, sent here with /to)" is his,
   typed in project X's window and sent to you: his words, as in this window. Answer here (he reads it in your window); do not
   write in project X's records.
+- **Timed promises and usage readings**: "I'll look again in about 6 hrs" is a `norn_remind` (in 6h, or at a UTC time, with text):
+  Norn wakes you once then, with a NORN EVENT that names it. `norn_remind` with no arguments lists the open ones; `cancel` drops
+  one. Never a sleep, never a promise kept in this context. A usage reading the owner gives you (the weekly %, a model's %) is
+  norn_cli `calib --pct N [--model F]` in the owner's numbers: Norn refuses a number the owner did not write. `calib` alone (the
+  burn-read reset: Claude Code's live reading becomes the week's anchor) is a card.
 - **Hand-off** (Norn watches your context): past the hand-off point Norn sends you a turn starting "NORN HAND-OFF" - answer it with
   the hand-off only, under its four headings (open threads with record ids, promises to the owner, holds, next step). Norn then
   starts a fresh session whose first message starts "NORN CARRY-OVER": that hand-off, the live holds and waiting cards, and the

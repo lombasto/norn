@@ -20,7 +20,8 @@ import { renderDigest } from './views.mjs';
 import { formatInstructions } from './instructions.mjs';
 import { formatPlan } from './plan.mjs';
 import { checkMail, sendMail, ackMail, formatMail, mailRole } from './mail.mjs';
-import { tierOf, promptTier, reachRefusal, chatDir, cliPlan, gitPlan, GIT_VERBS, secretOf, ownerSaid, emit, requestApproval, showRoots, insideRoots, ActError, APPROVAL_MS, CLI_ALLOWED, HOLD_MIN } from './chatact.mjs';
+import { remindAt, openReminders } from './chatevents.mjs';
+import { tierOf, promptTier, reachRefusal, chatDir, cliPlan, gitPlan, GIT_VERBS, secretOf, ownerSaid, ownerNumber, emit, requestApproval, showRoots, insideRoots, ActError, APPROVAL_MS, CLI_ALLOWED, HOLD_MIN } from './chatact.mjs';
 import { readThread } from './chat.mjs';
 import { splitRepo, projectHome } from './monorepo.mjs';
 import { dupOf, dupMessage } from './dupdirs.mjs';
@@ -188,6 +189,9 @@ export const TOOLS = [
   // controller-window H5: "what is on that branch" without a raw shell - read verbs only, in the roots norn_show may show
   { name: 'norn_git', profiles: CHAT, description: `Read git as an argument list (never a shell): ${GIT_VERBS.join(', ')}. repo: the project root, a run / lane worktree or a folder inside one.`,
     schema: obj({ repo: S.str('absolute path'), args: { type: 'array', items: S.str() } }, ['repo', 'args']), run: gitTool },
+  // controller-window H4: a timed promise ("look again in about 6 hrs") as a record the tick fires once, waking this chat - never a sleep or a memory
+  { name: 'norn_remind', profiles: CHAT, description: 'A reminder that wakes you once when due: at (UTC) or in (90m, 6h, 1h30m, 2d) with text; cancel REM-n; no arguments = the open ones.',
+    schema: obj({ at: S.str('UTC time YYYY-MM-DDTHH:MMZ'), in: S.str('from now: 90m, 6h, 1h30m, 2d'), text: S.str('what to look at then'), cancel: S.str('REM-n') }), run: remindTool },
   // the chat CLI's --permission-prompt-tool: the owner answers it (a card), never the model; extra fields of the CLI's call are kept
   { name: 'norn_approve', profiles: CHAT, description: 'The permission prompt of the chat CLI: waits for the OWNER to tap Approve once / Deny on a card (30 min, then deny). It is not yours to answer.',
     schema: { type: 'object', properties: { tool_name: S.str(), input: { type: 'object' }, tool_use_id: S.str() }, required: ['tool_name'] }, run: approveTool },
@@ -665,13 +669,39 @@ function gitTool(a, ctx) {
   const note = late ? `\n[cut: git took longer than ${GIT_MS / 1000} s - narrow the command]` : cut ? `\n[cut at ${GIT_CAP} characters - narrow the command (a path, -n, --stat)]` : '';
   return { text: (out.slice(0, GIT_CAP) || `git ${plan.verb}: no output`) + note, data: { repo: fwd(real), verb: plan.verb, cut: cut || late } };
 }
+// controller-window H4: set (at | in + text), cancel, or list the open reminders of this chat (chatevents.mjs: the tick fires them, once)
+function remindTool(a, ctx) {
+  const left = at => { const m = Math.max(0, Math.round((Date.parse(at) - Date.now()) / 60000)); return m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m}m`; };
+  if (a.cancel !== undefined) {
+    if (a.at !== undefined || a.in !== undefined || a.text !== undefined) bad('cancel takes only the reminder id');
+    if (kindOfId(a.cancel) !== 'reminder') bad(`${a.cancel} is not a reminder (REM-n)`);
+    write(ctx, { kind: 'reminder', ev: 'cancel', id: a.cancel, data: {} });
+    return { text: `${a.cancel} cancelled`, data: { id: a.cancel, state: 'cancelled' } };
+  }
+  if (a.at === undefined && a.in === undefined) {
+    if (a.text !== undefined) bad('a reminder needs at or in');
+    const open = openReminders(st(ctx).items);
+    return { text: open.length ? open.map(r => `${r.id} at ${r.data.at} (in ${left(r.data.at)}): ${r.data.text}`).join('\n') : 'no open reminders', data: { open: open.map(r => ({ id: r.id, at: r.data.at, text: r.data.text })) } };
+  }
+  const text = String(a.text ?? '').trim();
+  if (!text) bad('a reminder needs text: what to look at then');
+  let at; try { at = remindAt(a); } catch (e) { bad(e.message); }
+  const r = write(ctx, { kind: 'reminder', ev: 'create', data: { at, text } });
+  return { text: `${r.id} set for ${at} (in ${left(at)}): Norn wakes you once then`, data: { id: r.id, at, text } };
+}
 // lane-collide S2a: a collide remedy's tier is its case's cell (the project's policy.collide may lower it)
 const actOf = ctx => ({ state: ctx.state, policy: ctx.project?.policy?.collide });
 function cliTool(a, ctx) {
   const plan = cliPlan(a.args, actOf(ctx));
   if (plan.verbatim !== undefined) guard(ctx, plan.verbatim, 'norn lane new --task (an owner directive)');
+  // controller-window H4: a usage reading is recorded in the owner's numbers (and the model family in the owner's word), never the chat's estimate
+  if (plan.said) {
+    const lines = readThread(ctx.state).items, n = plan.said.numbers.find(x => !ownerNumber(lines, x));
+    if (n !== undefined) bad(`norn ${plan.sub} refused: ${n} is not a number the owner wrote in this thread - a usage reading is recorded in the owner's own words and numbers; ask the owner for it`);
+    for (const w of plan.said.words) guard(ctx, w, `norn ${plan.sub} --model`);
+  }
   const argv = ['run --queue', 'lane claim', 'lane release'].includes(plan.sub) ? [...plan.argv, '--via', ctx.via] : plan.argv;
-  const r = ctx.cliRun(argv, { META_ROLE: 'controller' });
+  const r = ctx.cliRun(argv, { META_ROLE: 'controller' }, plan.machine ? [] : undefined);
   if (r.code) throw new ToolError(r.err || r.out || `norn ${plan.sub} exited ${r.code}`, r.code);
   return { text: r.out || `norn ${plan.sub}: done (no output)`, data: { sub: plan.sub, out: r.out } };
 }
@@ -695,6 +725,8 @@ function cardOf(t, a, ctx) {
   if (t.name === 'norn_cli' && a.args[0] === 'deliverables' && a.args[1] === 'accept') { const tip = a.args[a.args.indexOf('--tip') + 1];
     return { title: `Accept ${a.args[2] ?? '?'} at ${String(tip).slice(0, 9)}`, command: 'norn ' + a.args.join(' '),
       text: `Lands the tip you reviewed, ${tip}, on main: the merge queue merges main in, runs the gate and opens the pull request; GitHub merges it. If a newer DONE moved the tip since, this is refused: review that tip.` }; }
+  if (t.name === 'norn_cli' && a.args[0] === 'calib') return { title: 'Reset the burn read (norn calib)', command: 'norn calib',
+    text: "Claude Code's own live reading (the seven-day %, under 30 min old) becomes the week's anchor: calib_time_utc and calib_pct; at 10 % or more usd_per_pct is re-derived from the week start. The weekly estimate counts on from it." };
   if (t.name === 'norn_cli') return { title: `norn ${cliPlan(a.args, actOf(ctx)).sub}`, command: 'norn ' + a.args.join(' '),
     text: a.args[0] === 'collide' ? 'A collision remedy above the check-in cell (SPEC 4A.3): applied as the owner.' : a.args.includes('--batching') ? 'The merge-queue kill switch.' : 'Builds and gates a merge batch; its MERGE run moves main.' };
   return { title: t.name, text: clip(JSON.stringify(a), 600) };
@@ -703,6 +735,7 @@ function cardOf(t, a, ctx) {
 function doneCard(t, a, r, ctx) {
   if (t.name === 'norn_directive') return emit(ctx.state, { kind: 'done', title: `${r.data.id} saved in your words`, lines: [a.text], undo: { verb: 'revoke', id: r.data.id } });
   if (t.name === 'norn_answer') return emit(ctx.state, { kind: 'done', title: `${a.q} answered in your words`, lines: [a.text] });
+  if (t.name === 'norn_remind' && r.data?.at) return emit(ctx.state, { kind: 'done', title: `${r.data.id}: the controller looks again at ${r.data.at}`, lines: [r.data.text] });
   if (t.name !== 'norn_cli') return undefined;
   const out = r.data.out ?? '', q = out.match(new RegExp(`^QUEUED (${NID('RUN')})`, 'm')), rq = out.match(new RegExp(`^REQUEUED (${NID('RUN')}) -> (${NID('RUN')})`, 'm')), d = out.match(new RegExp(`^directive (${NID('DIR')}).*$`, 'm'));
   if (q) emit(ctx.state, { kind: 'done', title: `${q[1]} queued`, lines: [q.input.split('\n').find(l => l.startsWith('QUEUED'))], undo: { verb: 'stop', run: q[1] } });
@@ -813,7 +846,7 @@ export function context(o) {
   const where = o.project ? ['--project', o.project.file] : o.state ? ['--state', o.state] : [];
   const run = async (argv, extra = {}) => { const out = [], err = []; const code = (await o.cli([...argv, ...where], { ...o.env, ...extra }, s => out.push(s), s => err.push(s))) ?? 0; return { code, out: out.join('\n'), err: err.join('\n') }; };
   const ctx = { ...o, writer, via: `chat:${o.client}`,
-    cliRun: (argv, extra = {}) => { const out = [], err = []; const code = o.cli([...argv, ...where], { ...o.env, ...extra }, s => out.push(s), s => err.push(s)) ?? 0; return { code, out: out.join('\n'), err: err.join('\n') }; },
+    cliRun: (argv, extra = {}, at = where) => { const out = [], err = []; const code = o.cli([...argv, ...at], { ...o.env, ...extra }, s => out.push(s), s => err.push(s)) ?? 0; return { code, out: out.join('\n'), err: err.join('\n') }; },
     cliRunAsync: run };
   // timeout = deny + ping: an immediate notice (class ask), recorded by norn notify; its failure never changes the deny
   if (o.profile === 'chat' && !o.notifyFn) ctx.notifyFn = n => { try { o.cli(['notify', '--title', n.title, '--body', n.body, '--class', 'ask', ...where], o.env, () => {}, () => {}); } catch { /* best effort */ } };

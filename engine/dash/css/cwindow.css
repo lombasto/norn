@@ -22,6 +22,9 @@ body{margin-right:var(--cw-dock,0px)}
 .cw-head .cw-proj{color:var(--mute)}
 .cw[data-mode=floating] .cw-head{cursor:move;touch-action:none}
 .cw-tools{display:flex;flex:none;gap:2px;cursor:default}.cw-tools button{padding:2px 8px}.cw-tools button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+/* X2a: the six filters under the head (the Controller page's), wrapped: never wider than the window at 390 px */
+.cw-filters{display:flex;flex:none;flex-wrap:wrap;gap:2px;padding:4px 10px;border-bottom:1px solid var(--line)}
+.cw-filters button{padding:1px 8px;font-size:13px}.cw-filters button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
 .cw-body{display:flex;flex-direction:column;flex:1;min-height:0}
 .cw-body .chatview{flex:1;min-height:0;overflow-y:auto}
 .cw-box{flex:none}
@@ -52,11 +55,12 @@ body{margin-right:var(--cw-dock,0px)}
 .cw-inlist .ohead{flex-wrap:wrap}
 .cw-inlist .qanswer{flex-wrap:wrap}.cw-inlist .qanswer textarea{min-width:0;flex:1 1 100%}
 .cw-none{padding:6px 0}
-.cw-paneled{display:grid;grid-template-columns:minmax(0,508px) minmax(280px,1fr);grid-template-rows:auto minmax(0,1fr) auto}
+.cw-paneled{display:grid;grid-template-columns:minmax(0,508px) minmax(280px,1fr);grid-template-rows:auto auto minmax(0,1fr) auto}
 .cw-paneled .cw-head{grid-column:1/-1}
-.cw-paneled .cw-inbox{grid-column:1;grid-row:2/4;border-right:1px solid var(--line)}
-.cw-paneled .cw-body{grid-column:2;grid-row:2}
-.cw-paneled .cw-box{grid-column:2;grid-row:3}
+.cw-paneled .cw-inbox{grid-column:1;grid-row:2/5;border-right:1px solid var(--line)}
+.cw-paneled .cw-filters{grid-column:2;grid-row:2}
+.cw-paneled .cw-body{grid-column:2;grid-row:3}
+.cw-paneled .cw-box{grid-column:2;grid-row:4}
 .cw[data-mode=docked] .cw-inbox{position:fixed;top:0;bottom:0;right:460px;width:508px;max-width:calc(100vw - 460px);background:var(--panel);border-left:1px solid var(--line);box-shadow:0 8px 28px var(--shadow)}
 /* W3: his line written while a turn runs, until the CLI takes it - a dashed bubble and a chip under it (wraps: never wider than the thread at 390 px) */
 .ev-waiting .bubble{border-style:dashed}

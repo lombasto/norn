@@ -92,6 +92,7 @@ export function tierOf(tool, a = {}, o = {}) {
   if (tool === 'norn_run_show') return a.ask !== undefined ? 1 : 0;   // an ask is a paid run, as a check-in may start
   if (tool === 'norn_settings') return reachRefusal(tool, a) ? 3 : a.set && !a.dry_run ? 2 : 0;
   if (tool === 'norn_pause') return a.half ? 0 : 2;   // RM-37: pause half's pick only reads
+  if (tool === 'norn_remind') return a.at !== undefined || a.in !== undefined || a.cancel !== undefined ? 1 : 0;   // H4: no arguments = the list
   if (tool === 'norn_cli') return cliPlan(a.args, o).tier;
   return ACT.has(tool) ? 1 : 3;
 }
@@ -119,7 +120,7 @@ const REC_ACT = ['add question', 'add decision', 'add lane', 'apply', 'supersede
 const DLV_ACT = ['park', 'unpark', 'supersede', 'ask', 'resolve', 'refuse'];   // tier 1; accept is tier 2 (cliPlan)
 // META-CONTROLLER C4 (SPEC sec. 2): a controller's act on a lane holds it this long (a Settings row in C5)
 export const HOLD_MIN = 30;   // the default; Settings chat_hold_min (C5) is read by the MCP server on every act
-export const CLI_ALLOWED = ['usage', 'guard', 'guard sources', 'size', 'instructions suggest', 'instructions confirm', 'instructions apply', 'lane new', 'lane claim', 'lane release', 'mergeq', 'deploy', 'deliverables', 'mail send', 'notify', 'run --queue', 'requeue', 'collide', ...[...REC_READ, ...REC_ACT].map(s => `rec ${s}`)];
+export const CLI_ALLOWED = ['usage', 'guard', 'guard sources', 'size', 'calib', 'instructions suggest', 'instructions confirm', 'instructions apply', 'lane new', 'lane claim', 'lane release', 'mergeq', 'deploy', 'deliverables', 'mail send', 'notify', 'run --queue', 'requeue', 'collide', ...[...REC_READ, ...REC_ACT].map(s => `rec ${s}`)];
 /**
  * args: the `meta` argument list (no shell) -> { sub, tier, argv (as run: + the injected role where the verb takes no env role),
  * verbatim? (owner words this call records) }; a subcommand not on the list, or an injected flag, throws ActError.
@@ -157,6 +158,17 @@ export function cliPlan(args, o = {}) {
   // controller-window H5: the readings (where the tokens went, the usage guard, a stage's size); guard watch / rule write, so they stay off
   if (c === 'usage' || c === 'size') return { sub: c, tier: 0, argv: args };
   if (c === 'guard') { if (s && !s.startsWith('-') && s !== 'sources') throw refuse(`guard ${s}`); return { sub: s === 'sources' ? 'guard sources' : 'guard', tier: 0, argv: args }; }
+  // controller-window H4: a usage reading (--pct, a model's with --model) is a recorded act in the OWNER's numbers - mcp.mjs checks the %
+  // and the family against the owner's thread words (said); `calib` alone is the burn-read reset (Claude Code's live reading becomes the
+  // week's anchor): the owner's tap. --at is not the chat's: a reading is recorded when the owner gives it. machine: the budget is the
+  // machine's, so no project flag is added
+  if (c === 'calib') {
+    if (!s) return { sub: 'calib (the burn-read reset)', tier: 2, argv: args, machine: true };
+    const pairs = args.slice(1), keys = pairs.filter((_, i) => i % 2 === 0), pct = flagOf(args, '--pct'), model = flagOf(args, '--model');
+    if (pct === undefined || pairs.length % 2 || keys.some(k => k !== '--pct' && k !== '--model') || new Set(keys).size !== keys.length)
+      throw new ActError("norn_cli: from the chat, norn calib is --pct N [--model F] in the owner's numbers (a usage reading), or calib alone (the burn-read reset, a card)");
+    return { sub: 'calib', tier: 1, argv: args, machine: true, said: { numbers: [pct], words: model !== undefined ? [model] : [] } };
+  }
   if (c === 'mail') { if (s !== 'send') throw refuse(`mail ${s ?? ''}`.trim()); return { sub: 'mail send', tier: 1, argv: args }; }
   if (c === 'notify') return { sub: 'notify', tier: 1, argv: args };
   if (c === 'run') { if (!has(args, '--queue')) throw refuse('run (without --queue: use norn_run)'); return { sub: 'run --queue', tier: 1, argv: args }; }
@@ -213,6 +225,12 @@ export function ownerSaid(lines, text, q = null) {
   if (!t) return false;
   const re = new RegExp(`(?:^|[^\\p{L}\\p{N}])${reEsc(t)}(?=$|[^\\p{L}\\p{N}])`, 'u');
   return lines.some(l => (l.kind === 'owner' || (q && l.kind === 'qsay' && l.q === q)) && re.test(norm(l.text)));
+}
+
+/** controller-window H4: did the owner write the number n in the thread (42 is 42.0; 4 is not in 42)? A usage reading is recorded in the owner's numbers only */
+export function ownerNumber(lines, n) {
+  const v = Number(n);
+  return /^\d+(\.\d+)?$/.test(String(n)) && lines.some(l => l.kind === 'owner' && (String(l.text ?? '').match(/\d+(?:[.,]\d+)?/g) ?? []).some(x => Number(x.replace(',', '.')) === v));
 }
 
 // ---------- what may be shown (norn_show, GET /api/file): the project root, its state, the briefs dir, run + lane worktrees and NOTES folders

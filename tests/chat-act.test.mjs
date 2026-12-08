@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { handle, context, TOOLS, refusal } from '../engine/lib/mcp.mjs';
-import { tierOf, promptTier, cliPlan, gitPlan, GIT_VERBS, drain, approvalsDir, readVerdict, threadFile } from '../engine/lib/chatact.mjs';
+import { tierOf, promptTier, cliPlan, gitPlan, GIT_VERBS, drain, approvalsDir, readVerdict, threadFile, decide } from '../engine/lib/chatact.mjs';
 import { createChat, readThread } from '../engine/lib/chat.mjs';
 import { homeEvents, renderThread } from '../engine/dash/home.mjs';
 import { record, loadState } from '../engine/lib/records.mjs';
@@ -31,7 +31,7 @@ const fakeCli = calls => (argv, env, out) => { calls.push({ argv, role: env.META
 test('C3 role and tier table: profile chat = controller tools + norn_show, norn_cli, norn_approve; the tiers of SPEC sec. 3', async () => {
   const ctl = names('controller'), chat = names('chat');
   // lane-collide S2a: the chat applies a collide remedy through norn_cli (its tier is the case's cell), not norn_collide
-  assert.deepEqual([...chat].sort(), [...ctl.filter(n => n !== 'norn_collide'), 'norn_show', 'norn_cli', 'norn_approve', 'norn_git'].sort());
+  assert.deepEqual([...chat].sort(), [...ctl.filter(n => n !== 'norn_collide'), 'norn_show', 'norn_cli', 'norn_approve', 'norn_git', 'norn_remind'].sort());
   assert.ok(ctl.length <= 16 && !ctl.includes('norn_cli'), 'the controller profile stays as it is');
   assert.match(refusal('chat', { META_RUN_ID: 'RUN-1' }), /refused/); assert.match(refusal('chat', { META_ROLE: 'checkin' }), /refused/); assert.equal(refusal('chat', {}), null);
   const cli = args => ['norn_cli', { args }];
@@ -324,4 +324,37 @@ test('H5 norn_git log on a lane worktree answers; a long answer says it was cut'
   fs.writeFileSync(path.join(wt, 'big.txt'), 'x'.repeat(200000)); git(wt, 'add', '.'); git(wt, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'big');
   const big = await call(ctxOf(s), 'norn_git', { repo: wt, args: ['show', 'HEAD'] });
   assert.ok(!big.isError, txt(big)); assert.match(txt(big), /cut/); assert.ok(txt(big).length < 100000);
+});
+
+// controller-window H4 (PLAN sec. 4 "Settings files": a usage reading and the burn-read reset were shell edits of budget.json by hand)
+test('H4 a usage reading is recorded in his numbers and refused when they are not in his message', async () => {
+  const s = mkTmp('meta-h4-'), calls = [], ctx = ctxOf(s, { cli: fakeCli(calls) });
+  own(s, 'claude.ai says 42 % for the week now; opus reads 61.5%');
+  for (const args of [['calib', '--pct', '40'], ['calib', '--pct', '4'], ['calib', '--pct', '61'], ['calib', '--pct', '61.5', '--model', 'sonnet'],
+    ['calib', '--pct', '42', '--at', '2026-12-07T10:00Z'], ['calib', '--model', 'opus'], ['calib', '--pct', '42', '--budget', 'b.json']]) {
+    const r = await call(ctx, 'norn_cli', { args });
+    assert.ok(r.isError, JSON.stringify(args)); assert.match(txt(r), /his numbers|own words|set by Norn|calib alone/, JSON.stringify(args));
+  }
+  assert.equal(calls.length, 0, 'nothing ran');
+  assert.ok(!fs.existsSync(approvalsDir(s)), 'a reading not in his words is refused, not put on a card');
+  assert.equal(tierOf('norn_cli', { args: ['calib', '--pct', '42'] }), 1);
+  const r = await call(ctx, 'norn_cli', { args: ['calib', '--pct', '42'] });
+  assert.ok(!r.isError, txt(r));
+  assert.deepEqual(calls[0], { argv: ['calib', '--pct', '42'], role: 'controller' }, "the machine's budget: no --state or --project added");
+  const m = await call(ctx, 'norn_cli', { args: ['calib', '--pct', '61.5', '--model', 'opus'] });
+  assert.ok(!m.isError, txt(m)); assert.deepEqual(calls[1].argv, ['calib', '--pct', '61.5', '--model', 'opus']);
+  assert.ok(!fs.existsSync(approvalsDir(s)), 'tier 1: no card');
+});
+
+test('H4 the burn-read reset is a card: norn calib alone (the live reading becomes the anchor) waits for his tap', async () => {
+  const s = mkTmp('meta-h4-'), calls = [], ctx = ctxOf(s, { cli: fakeCli(calls) });
+  assert.equal(tierOf('norn_cli', { args: ['calib'] }), 2);
+  const p = call(ctx, 'norn_cli', { args: ['calib'] });
+  const f = await until(() => { try { return fs.readdirSync(approvalsDir(s)).find(x => /^AP-[0-9a-f]{8}\.json$/.test(x)); } catch { return null; /* no approvals folder yet: no card so far, until asks again */ } });
+  const card = JSON.parse(fs.readFileSync(path.join(approvalsDir(s), f), 'utf8'));
+  assert.match(card.title, /burn read/i); assert.match(card.text, /live reading/); assert.equal(card.command, 'norn calib');
+  assert.equal(calls.length, 0, 'nothing before the tap');
+  await decide(s, card.id, 'approve');
+  const r = await p;
+  assert.ok(!r.isError, txt(r)); assert.deepEqual(calls[0].argv, ['calib']);
 });

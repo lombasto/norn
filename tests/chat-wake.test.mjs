@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { createChat, readThread, attached } from '../engine/lib/chat.mjs';
-import { eventsSince } from '../engine/lib/chatevents.mjs';
+import { eventsSince, fireDue } from '../engine/lib/chatevents.mjs';
 import { ownerSaid } from '../engine/lib/chatact.mjs';
 import { record, readEvents, recordsFile } from '../engine/lib/records.mjs';
 import { facts } from '../engine/lib/gate.mjs';
@@ -158,4 +158,21 @@ test('E1b the wake cap is live from Settings: saved 0, his message wakes nothing
     await until(() => evs().length === 1, 15000, 'the wake once the cap is back');
     assert.match(evs()[0].text, /now it wakes/);
   } finally { await f.done(); }
+});
+
+// controller-window H4: a reminder the chat set (norn_remind) wakes it once when due - the tick's fire is the event, on this same path
+test('H4 a due reminder wakes the chat once: one turn whose NORN EVENT names it; setting it wakes nothing', async () => {
+  const p = proj(), chat = await fakeChat(p);
+  try {
+    await sleep(300);
+    const id = record(p.state, { kind: 'reminder', ev: 'create', by: 'controller', data: { at: iso(Date.now() - 1000), text: 're-evaluate the burn in about 6 hrs', via: 'chat:chat' } }).id;
+    await sleep(1500);
+    assert.equal(turns(p), 0, "setting it is the chat's own write: no turn");
+    assert.deepEqual(fireDue(p.state), [id]);
+    await until(() => turns(p) === 1, 15000, 'the reminder turn');
+    assert.deepEqual(fireDue(p.state), [], 'fired once');
+    await sleep(2500);
+    assert.equal(turns(p), 1, 'one turn');
+    assert.match(lines(p).filter(l => l.kind === 'text').at(-1).text, new RegExp(`^heard NORN EVENT .*${id} reminder due at .*re-evaluate the burn in about 6 hrs`, 's'));
+  } finally { await chat.close(); }
 });
