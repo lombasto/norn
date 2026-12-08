@@ -59,7 +59,7 @@ test('every group from rows: its heading and count in page order; Old and Archiv
   assert.match(h, /<details class="lhelp"><summary aria-label="About this list">\?<\/summary>[^]*LANE records only/, 'the LANE-records note is in the ? popover');
   assert.match(h, /id="lane-wait"[^]*?class="lnow small" title="Queued: RUN-4 \(stage S1\), waits for RUN-3 - Norn resumes it by itself"><span class="prose pinline">[^]*?<\/span><\/div><div class="lfact small mute" data-fact="before">RUN-3 \(S0\): done, landed as PR #8<\/div>/, 'the row\'s line, the run before under it');
   assert.doesNotMatch(h.slice(h.indexOf('id="lane-halt"'), h.indexOf('id="lane-wait"')), /class="lfact /, 'no fact beside the state: no second line');
-  assert.match(h, /id="lane-ask"[^]*?<div class="rowacts"><button class="primary" data-tab="inbox">Answer<\/button>/, 'Needs you: Answer first, in the accent');
+  assert.match(h, /id="lane-ask"[^]*?<div class="rowacts"><button class="primary" data-act="cw-panel"( data-id="Q-[^"]+")?>Answer<\/button>/, 'Needs you: Answer first, in the accent; X2d: it opens the window\'s inbox panel');
   assert.match(h, /id="lane-fresh"[^]*?<div class="rowacts"><button class="primary" data-act="archive"/, 'st.acts holds archive: Archive first, in the accent');
   assert.match(d, /data-show="away" aria-pressed="false">At another home <b>1<\/b>/, 'another home\'s lanes: a folded group with its count');
   assert.match(h, /id="lane-far"[^]*?class="lnow small" title="At home a: no run of it known here"><span class="prose pinline">At home a: no run of it known here</, 'another home\'s lane says where it runs');

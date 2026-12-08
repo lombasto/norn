@@ -110,14 +110,16 @@ const slowWord = sp => { const w = sp?.state === 'slow' ? sp.worst : null; if (!
 /** s: the /api/strip answer (null = not come yet); ctx: { look, project, now } */
 export function renderStatus(s, ctx = {}) {
   const f = fields(s, { now: ctx.now ?? Date.now(), project: ctx.project }), st = s?.strip, slop = f.slop ? `<a href="${href(ctx.project, 'slop')}" data-tab="slop" id="strip-slop" title="the slop meter: 0-100, higher is sloppier; the arrow is the change in 7 days">${f.slop}</a>` : '', scope = ` title="counts for ${esc(scopeWords(ctx))}; usage: your Claude account (every project)"`, link = (id, html) => `<a href="${href(ctx.project, id)}" data-tab="${id}">${html}</a>`,
-    slow = f.slow ? `<a href="${href(ctx.project, 'inbox')}" data-tab="inbox" id="strip-slow" title="a dashboard speed budget is over: the Inbox row says since when">${f.slow}</a>` : '';
+    // X2d: what needs him opens the controller window's inbox panel on Needs you (index.html's act cw-panel), the slow word with its card marked
+    needs = `<button type="button" class="lnk" data-act="cw-panel" title="what needs you, in the controller window's inbox">${f.needs}</button>`,
+    slow = f.slow ? `<button type="button" class="lnk" data-act="cw-panel" data-id="inbox-speed" id="strip-slow" title="a dashboard speed budget is over: its row in the inbox says since when">${f.slow}</button>` : '';
   if (ctx.look === 'norn') {
     const part = (tone, name, html) => `<span class="np tone-${tone}"><b>${name}</b><span>${html}</span></span>`;
     return `<div class="sstrip norns" id="status-strip" aria-label="Status"${scope}>${part('urd', 'Urd', `${st ? `${int(st.landed_today)} landed today · ` : ''}${f.usage}`)}`
       + `${part('verd', 'Verdandi', `${link('runs', f.running)}${st ? ` · ${int(st.parked)} parked` : ''}${slop ? ` · ${slop}` : ''}${slow ? ` · ${slow}` : ''}`)}`
-      + `${part('skuld', 'Skuld', `${link('inbox', f.needs)}${st ? ` · ${int(st.queued)} queued` : ''} · ${f.checkin}`)}</div>`;
+      + `${part('skuld', 'Skuld', `${needs}${st ? ` · ${int(st.queued)} queued` : ''} · ${f.checkin}`)}</div>`;
   }
-  return `<div class="sstrip" id="status-strip" aria-label="Status"${scope}>${link('runs', f.running)}<span>${f.usage}</span><span>${f.checkin}</span>${link('inbox', f.needs)}${slop}${slow}</div>`;
+  return `<div class="sstrip" id="status-strip" aria-label="Status"${scope}>${link('runs', f.running)}<span>${f.usage}</span><span>${f.checkin}</span>${needs}${slop}${slow}</div>`;
 }
 
 // ---- keyed refetch (SPEC 4.1 item 2, concepts/AUDIT.md A-02): the state stream's events as keys - 'strip' (the status strip), a

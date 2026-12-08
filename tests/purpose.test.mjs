@@ -76,6 +76,7 @@ test('a lane with only questions and decisions: the open question, then the deci
   };
   assert.deepEqual(kinds(laneDriver('x', { items })), ['q:Q-1', 'dec:DEC-4']);
   assert.equal(laneDriver('x', { items }).objective, 'Which layout?');
+  assert.equal(laneDriver('x', { items, project: 'kestrel' }).sources[0].href, '?project=kestrel#q=Q-1', 'X2d: an open question opens the controller window\'s panel on it (cwindow.mjs questionOf), not the Inbox page');
   items['DIR-1'] = { id: 'DIR-1', kind: 'directive', state: 'superseded', superseded_by: 'DIR-2', data: { text: 'old ask', scope: ['x'] } };
   items['DIR-2'] = { id: 'DIR-2', kind: 'directive', state: 'active', data: { text: '## 3. **New** ask\nmore', scope: ['x'] } };
   assert.deepEqual(laneDriver('x', { items }), { objective: 'New ask', sources: [{ kind: 'dir', id: 'DIR-2', title: 'New ask', href: '?project=&tab=records' }], finding: null });

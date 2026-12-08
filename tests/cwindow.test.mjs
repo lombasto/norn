@@ -434,3 +434,50 @@ test('X2c a taken send stays said in the window\'s head until its turn (inbox-li
   h.cw.status({ running: true, busy: false, queued: 0 }); assert.equal(stateOf(h.cw), 'session open', 'the turn over: the status\'s words again');
   h.cw.sent(); h.cw.status({ running: false, busy: false, queued: 0 }); assert.equal(stateOf(h.cw), 'sent / no turn is running', 'a send the status knows nothing of');
 });
+
+// ---- controller-window X2d (X2-PLAN 3, RM-a-104): the panel takes the Inbox page's other jobs and every link opens it. One act, cw-panel
+// (optional id), opens it on Needs you; under all projects the window shows the panel only (GET /api/inbox?project=all: every project's
+// questions, each tagged with its project) and the conversation says "choose a project"; a reply record lands in its open thread in the
+// panel at once (pages/inbox-acts.mjs recLand finds the card wherever it is shown, the page's or the panel's).
+const noteOf = cw => cw.el.find(c => c.classList.contains('cw-pick'));
+test('X2d under all projects the window shows the panel only: every project\'s questions, the conversation says "choose a project"', async () => {
+  const loads = [], reads = [], h = mk({ inbox: async v => { loads.push(v); return `<p>${v}</p>`; }, home: async p => { reads.push(p); return FEED; }, view: spyView() });
+  await flush(); const fed = reads.length; h.cw.set('floating'); h.cw.project('all'); await flush();
+  assert.equal(h.cw.el.hidden, false, 'the window is there under all projects'); assert.equal(panelOf(h.cw).hidden, false, 'with its panel, no button needed');
+  assert.equal(viewBtn(h.cw, 'Needs you').getAttribute('aria-pressed'), 'true'); assert.equal(loads.at(-1), 'needs', 'read (the index: GET /api/inbox?project=all)');
+  assert.equal(h.cw.box.parentNode.hidden, true, 'no box: no conversation to write to'); assert.equal(h.chat.parentNode.hidden, true, 'no conversation');
+  assert.equal(noteOf(h.cw).hidden, false); assert.match(noteOf(h.cw).textContent, /choose a project/i, 'the conversation\'s place says why');
+  assert.equal(toggle(h.cw).hidden, true, 'the Inbox button would close the only thing shown'); assert.equal(reads.length, fed, 'no feed read: all projects have no one chat');
+  assert.equal(h.cw.bar.find(c => c.classList.contains('cw-proj')).textContent, 'all projects');
+  h.cw.set('minimized'); assert.equal(h.cw.el.hidden, false, 'minimized: the bar, with the count'); h.cw.set('floating');
+  h.cw.project('norn'); await flush(); assert.equal(noteOf(h.cw).hidden, true); assert.equal(h.chat.parentNode.hidden, false, 'one project: the conversation again');
+  assert.ok(reads.length > fed, 'and its feed read');
+  // a phone: the sheet's Chat tab says it too
+  const p = mk({ w: 390, h: 844, inbox: async v => `<p>${v}</p>` }); p.cw.project('all'); p.cw.question(); await flush();
+  assert.equal(p.cw.el.dataset.mode, 'sheet'); assert.equal(panelOf(p.cw).hidden, false); tabOf(p.cw, 'Chat').fire('click'); assert.equal(noteOf(p.cw).hidden, false);
+  // the index hands 'all' to the window (no project = none yet) and reads the panel for it from the Inbox's route
+  const html = fs.readFileSync(path.join(DASH, 'index.html'), 'utf8');
+  assert.match(html, /cwin\.project\(S\.project\)/, 'all projects is a project to the window'); assert.match(html, /\/api\/inbox\?\$\{q\}/);
+});
+
+test('X2d the act cw-panel opens the panel on Needs you, on a question or a card when it names one', async () => {
+  const loads = [], h = mk({ inbox: async v => { loads.push(v); return `<p>${v}</p>`; } }); h.cw.set('floating'); h.cw.set('minimized');
+  h.cw.question(); await flush();
+  assert.equal(h.cw.el.dataset.mode, 'floating', 'opened'); assert.equal(panelOf(h.cw).hidden, false); assert.equal(viewBtn(h.cw, 'Needs you').getAttribute('aria-pressed'), 'true');
+  assert.equal(panelOf(h.cw).dataset.q, undefined, 'no id: nothing marked'); assert.deepEqual(loads, ['needs']);
+  viewBtn(h.cw, 'Orders').fire('click'); await flush(); h.cw.question('inbox-speed'); await flush();
+  assert.equal(viewBtn(h.cw, 'Needs you').getAttribute('aria-pressed'), 'true', 'back on Needs you'); assert.equal(panelOf(h.cw).dataset.q, 'inbox-speed', 'a card id is marked too');
+  const html = fs.readFileSync(path.join(DASH, 'index.html'), 'utf8');
+  assert.match(html, /'cw-panel': b => cwin\.question\(b\.dataset\.id\)/, 'one act, in the one acts table');
+  assert.match(html, /<button class="ghost" id="needs-btn" data-act="cw-panel"/, 'the phone header\'s needs button opens the panel');
+  assert.doesNotMatch(html, /tab=inbox/, 'no link to the Inbox page');
+});
+
+test('X2d a reply record lands in its open thread in the panel at once; a run beat reads the answerer\'s heartbeat while a reply is on its way there', () => {
+  const html = fs.readFileSync(path.join(DASH, 'index.html'), 'utf8'), on = html.slice(html.indexOf("for (const k of ['rec', 'pulse'"), html.indexOf("es.addEventListener('chat'"));
+  assert.match(on, /if \(k === 'rec'\) \{ recLand\(d\.records, C\); cwin\.inboxPoke\(\); \}/, 'every records line: lands in its thread wherever the card is shown (page or panel), then the panel reads again');
+  assert.doesNotMatch(on, /S\.tab === 'inbox'/, 'not only on the Inbox page');
+  assert.match(on, /k === 'pulse' && document\.querySelector\('#main \.qlive, #cwin \.cw-inbox:not\(\[hidden\]\) \.qlive'\)/, 'the heartbeat: a reply on its way on the page or in the shown panel');
+  const acts = fs.readFileSync(path.join(DASH, 'pages', 'inbox-acts.mjs'), 'utf8'), land = acts.slice(acts.indexOf('export function recLand'), acts.indexOf('export function livePaint'));
+  assert.match(land, /document\.getElementById\('q-' \+ r\.id\)/, 'the card by its one id: the panel draws the Inbox\'s card (one id per card)');
+});

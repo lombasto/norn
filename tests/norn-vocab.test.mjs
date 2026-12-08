@@ -7,7 +7,7 @@ import { TABS } from '../engine/dash/ui.mjs';
 import { BAR, MORE, COG, renderBar, renderMore, renderCog, renderStatus } from '../engine/dash/shell.mjs';
 import { TABS as SERVER_TABS } from '../engine/dash/server.mjs';
 
-test('the Norn look: no Norn name in the bar or More; the three Norns on the status strip, Verdandi and Skuld linking to Runs and Inbox; every page its own link, its label the word of its id', () => {
+test('the Norn look: no Norn name in the bar or More; the three Norns on the status strip, Verdandi linking to Runs, Skuld opening the inbox panel; every page its own link, its label the word of its id', () => {
   for (const [k, label] of TABS) {
     const nav = renderBar(k, { project: 'x', needs: 3 }) + renderMore(k, { project: 'x' }) + renderCog(k, { project: 'x' });
     for (const n of ['Verdandi', 'Urd', 'Skuld', 'Wyrd']) assert.ok(!nav.includes(`>${n}<`), `no ${n} in the bar (${k})`);
@@ -20,6 +20,7 @@ test('the Norn look: no Norn name in the bar or More; the three Norns on the sta
     strip: { landed_today: 2, parked: 0, queued: 3 }, checkin: { every_min: 30, next: '2026-11-17T00:30:00Z' } };
   const h = renderStatus(s, { look: 'norn', project: 'x', now: Date.parse(s.now) });
   for (const [tone, name] of [['urd', 'Urd'], ['verd', 'Verdandi'], ['skuld', 'Skuld']]) assert.ok(h.includes(`<span class="np tone-${tone}"><b>${name}</b>`), name);
-  assert.match(h, /tone-verd[^]*href="\?project=x&amp;tab=runs"/); assert.match(h, /tone-skuld[^]*href="\?project=x&amp;tab=inbox"/);
+  assert.match(h, /tone-verd[^]*href="\?project=x&amp;tab=runs"/); assert.match(h, /tone-skuld[^]*data-act="cw-panel"/);   // questions are answered in the controller window's panel (DEC-a-903)
+  assert.ok(!h.includes('tab=inbox'), 'Skuld opens the panel, not the Inbox page');
   for (const t of ['2 landed today', '1 running', '0 parked', '1</b> need you', '3 queued', 'next check-in']) assert.ok(h.includes(t), t);
 });
