@@ -1,14 +1,15 @@
 // code-heat S9 (PLAN-code-heat 4.1): what a file is for, without a model. The author already wrote it: the module's header comment
 // (headerOf, pure: the first comment block after a shebang), shown with its exact lines so a reader can check it, next to what the file
 // owns (its exported top-level names, the code graph's symbols) and what calls into it (its direct importers counted per map area,
-// codemapgraph.mjs areaOf). Nothing is stored: the text is read from the blob at the asked sha each time (the drawer: the index's sha).
+// codemapgraph.mjs areaOf over the area table at the graph's commit; no table: called_by is null with the table's why). Nothing is
+// stored: the text is read from the blob at the asked sha each time (the drawer: the index's sha).
 // The graph is read with noIndex (a request path never starts norn-code's indexing), through the async readers (graphAtA, symbolsA: the
 // drawer's GET makes no sync read or process start); no graph: owns and called_by are null, with why.
 // `norn code meaning <file> [--json]` prints the same.
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { graphAtA, symbolsA, dependents, FAN_KINDS } from './codegraph.mjs';
-import { areaOf } from './codemapgraph.mjs';
+import { areaOf, areaTableAtA } from './codemapgraph.mjs';
 import { projectHome } from './monorepo.mjs';
 
 export const MEANING = { owns: 20, areas: 6, show_lines: 12 };
@@ -63,19 +64,19 @@ const ownsOf = defs => { const names = topNames(defs); return names.length > MEA
 
 /** what `file` (project-relative) is for at `sha` -> { file, header: { from, to, text } | null, source: '<file>:<from>-<to>' | null,
  *  owns: [name] | null, called_by: [{ area, files }] | null (most files first), graph_why: null | why owns / called_by are null }.
- *  read: the graph's readers, each answering a value or its promise (tests hand in their own) */
-export async function meaningOf({ state, repo, file, sha, read = { graphAt: graphAtA, symbols: symbolsA } }) {
+ *  read: the graph's readers and the area table's (areas(g)), each answering a value or its promise (tests hand in their own) */
+export async function meaningOf({ state, repo, file, sha, read = { graphAt: graphAtA, symbols: symbolsA, areas: areaTableAtA } }) {
   const header = headerOf(await blobAt(repo, sha, file), langOf(file)), base = { file, header, source: header ? `${file}:${header.from}-${header.to}` : null };
   const none = why => ({ ...base, owns: null, called_by: null, graph_why: why });
   const g = repo ? await read.graphAt({ state, repo, at: sha, noIndex: true }) : { ok: false, why: 'no repo folder' };
   if (!g.ok) return none(g.why);
   const pre = g.prefix || '', gf = pre + file;
   if (!g.files.has(gf)) return none(`${file} is not in the code graph at ${String(g.stamp.commit).slice(0, 12)}`);
-  const by = new Map();
-  for (const r of dependents(g, gf, { depth: 1, kinds: FAN_KINDS }).rows) if (r.file.startsWith(pre)) { const a = areaOf(r.file.slice(pre.length)); by.set(a, (by.get(a) ?? 0) + 1); }
-  const called_by = [...by].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)).slice(0, MEANING.areas).map(([area, files]) => ({ area, files }));
+  const t = await read.areas(g), by = new Map();
+  if (t.ok) for (const r of dependents(g, gf, { depth: 1, kinds: FAN_KINDS }).rows) if (r.file.startsWith(pre)) { const a = areaOf(r.file.slice(pre.length), t.rows); by.set(a, (by.get(a) ?? 0) + 1); }
+  const called_by = t.ok ? [...by].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)).slice(0, MEANING.areas).map(([area, files]) => ({ area, files })) : null;
   const s = await read.symbols({ state, repo, file: gf, at: g.stamp.commit });
-  return { ...base, owns: s.ok === false ? null : ownsOf(s.defs), called_by, graph_why: s.ok === false ? s.why : null };
+  return { ...base, owns: s.ok === false ? null : ownsOf(s.defs), called_by, graph_why: [s.ok === false ? s.why : null, t.ok ? null : `the area table: ${t.why}`].filter(Boolean).join('; ') || null };
 }
 
 const filesWord = n => `${n} file${n === 1 ? '' : 's'}`;
