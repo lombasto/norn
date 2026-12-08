@@ -11,6 +11,7 @@
 // declinks.mjs's stored index; read only; views.mjs renderDigest prints it as section 15).
 // mail (HOME-MAIL S2: each mail for this home's controller not acked yet, with its age; leaves at the ack),
 // sync (HOME-MAIL S3: a home's heartbeat past the limit, our mail unacked at another home past the limit; leaves when the rule holds).
+// split (usage-context S5: a queued run whose peers' p75 turns pass policy.sizing.split_turns, its peers named; leaves when it starts or the line moves).
 import { loadState, loadShared, heldLanes, heldReplies, holdWho, homeOf, laneName, SHARED_KINDS, KINDS, roleAddr } from './records.mjs';
 import { deliverablesView, deliverableConfig, mergeBacklog, backlogMax, loadDeliverables, revertRows } from './deliverables.mjs';
 import { fwd } from './dlvmerge.mjs';
@@ -45,6 +46,7 @@ import { stalledPlans, stallHours } from './proposals.mjs';
 import { homesStatus, alertLimits } from './sync.mjs';
 import { metaRoot } from './config.mjs';
 import { openBreaches, breachWords } from './speedfix.mjs';
+import { predictTurns, splitLine, sizingThresholds } from './sizing.mjs';
 
 const H = 3600e3;
 export const WINDOW_H = 72;
@@ -239,9 +241,19 @@ export function digest(stateDir, project = {}, { now = Date.now(), git = makeGit
   // policy.mail.unacked_alert_min - is a row while it holds (the tick told the owner once; norn sync status shows every home)
   const sy = homesStatus(stateDir, { now, limits: alertLimits(project?.policy) }).broken;
   if (sy.length) sections.sync = sy;
+  // usage-context S5 (RM-a-102): a queued run predicted over policy.sizing.split_turns (sizing.mjs predictTurns: its peers' p75) - one split? row
+  // each, its peers named: the check-in may split the brief before it starts. A row, never a hold; only while any
+  const spl = splitRows(st.items, project?.policy);
+  if (spl.length) sections.split = spl;
   const counts = Object.fromEntries(Object.entries(sections).map(([k, v]) => [k, v.length]));
   return { project: project?.name ?? null, at: new Date(now).toISOString(), window_h: WINDOW_H, sections, counts };
 }
+
+// the split? rows of the queued runs (one state fold shared by every prediction; the class the queue record stamped)
+const splitRows = (items, policy) => Object.values(items).filter(r => r.kind === 'run' && r.state === 'queued').flatMap(r => {
+  const p = predictTurns(null, { lane: r.data.lane, stage: r.data.stage, agent: r.data.agent ?? null, cls: r.data.class ?? null }, { items }), line = splitLine(p, policy);
+  return line ? [{ id: r.id, lane: r.data.lane ?? null, stage: r.data.stage ?? null, median: p.median, p75: p.p75, split_turns: sizingThresholds(policy).split_turns, basis: p.basis, peers: p.peers.map(x => x.run), line }] : [];
+});
 
 // run-closure S3 (SPEC 2.4): the standing check - every branch / worktree whose work nothing carries and every far-behind branch with
 // unmerged work (closure.mjs unclosedWork over branches.json, no git here), one row each with its acts (CHECKIN.md 2j: never delete).
