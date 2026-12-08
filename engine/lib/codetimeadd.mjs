@@ -11,6 +11,8 @@
 //   gives shares, never milliseconds.
 // A frame without a file is placed in a file only when the code graph (codegraph.mjs symbols) has exactly one definition of its name
 // (a Rust path's last segment, its generic arguments dropped); else its time is kept under `unplaced` with its name. No guess.
+// A browser profile (RM-a-95 S1) names its scripts by URLs: one of http://127.0.0.1, localhost or [::1] is the repo file the dashboard
+// serves for its path (dashserved.mjs servedFile); another host's adds to other.
 // Kept: paths under the repo, function names, lines, times. A frame whose path is not a file under the repo adds to other.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -21,6 +23,7 @@ import { slotFile } from './codeuse.mjs';
 import { atomicWrite } from './policy.mjs';
 import { graphAt, symbols } from './codegraph.mjs';
 import { projectHome } from './monorepo.mjs';
+import { servedFile } from './dashserved.mjs';
 
 export const ADD_USAGE = 'usage: norn code time add <file> --source <name> [--hz N] [--json] [--project P | --state D] [--repo DIR]   (one profile of the source <name> '
   + '(a-z 0-9 space _ -, not node): a V8 profile (node --cpu-prof) or collapsed stacks (py-spy --format raw, inferno folded); --hz N the sampler\'s rate for stacks '
@@ -69,11 +72,19 @@ export function stacksOf(text) {
 /** a symbol -> the name a definition carries: `<a::B as c::D>::fmt` -> fmt, `game::physics::step` -> step, a legacy hash suffix dropped */
 export const defName = sym => { let s = sym; while (/<[^<>]*>/.test(s)) s = s.replace(/<[^<>]*>/g, ''); return s.replace(/::h[0-9a-f]{16}$/, '').split('::').filter(Boolean).at(-1) ?? sym; };
 
-/** the profile with each file URL in its long form (realpath), so a profile of a short-named folder lies under the long root; a URL of
- *  no file stays as it is */
-function longUrls(prof) {
-  const seen = new Map(), long = u => { if (!seen.has(u)) { let x = u; try { x = pathToFileURL(fs.realpathSync.native(fileURLToPath(u))).href; } catch { /* gone, or not a file URL */ } seen.set(u, x); } return seen.get(u); };
-  return { ...prof, nodes: prof.nodes.map(n => (n.callFrame?.url?.startsWith('file:') ? { ...n, callFrame: { ...n.callFrame, url: long(n.callFrame.url) } } : n)) };
+// a URL of this machine's dashboard (RM-a-95 S1): a browser names the scripts it ran by the URLs it loaded them from
+const LOOPBACK = /^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?(\/[^?#]*)/;
+/** a loopback URL -> the repo file the dashboard serves for its path (dashserved.mjs), as a path in the repo | null (another host, or
+ *  no file served for it). Only Norn's own repo holds the file, so another project's localhost app stays other */
+const servedAt = (u, repo) => { const m = LOOPBACK.exec(u), p = m && servedFile(m[1]); return p && path.join(repo, p); };
+/** the profile with each file URL in its long form (realpath), so a profile of a short-named folder lies under the long root, and each
+ *  loopback dashboard URL as its file's URL; any other URL stays as it is (other) */
+function longUrls(prof, repo) {
+  const seen = new Map(), long = u => {
+    if (!seen.has(u)) { let x = u; try { x = pathToFileURL(fs.realpathSync.native(u.startsWith('file:') ? fileURLToPath(u) : servedAt(u, repo))).href; } catch { /* gone, not a file URL, or no served file */ } seen.set(u, x); }
+    return seen.get(u);
+  };
+  return { ...prof, nodes: prof.nodes.map(n => (n.callFrame?.url ? { ...n, callFrame: { ...n.callFrame, url: long(n.callFrame.url) } } : n)) };
 }
 
 /** the code graph's definitions by name, read once: place(name) -> { file, line } when exactly one definition has it, else null.
@@ -126,12 +137,12 @@ export function collapsedLine(stacks, { us, under, place, content }) {
 /** one profile -> { m: the line's measured part | null, unit, interval_us }. repo: the root in its long form; hz: --hz (stacks only) */
 function measure({ prof, stacks, hz, repo, place }) {
   if (prof) {
-    const m = compactProfile(longUrls(prof), pathToFileURL(repo).href, (id, url) => contentAt(fileURLToPath(url)));
+    const m = compactProfile(longUrls(prof, repo), pathToFileURL(repo).href, (id, url) => contentAt(fileURLToPath(url)));
     return { m: m && { ...m, unplaced_us: 0, unplaced: [] }, unit: 'us', interval_us: prof.samples.length && prof.endTime > prof.startTime ? Math.round((prof.endTime - prof.startTime) / prof.samples.length) : null };
   }
   const fold = p => (process.platform === 'win32' ? p.toLowerCase() : p), root = fold(repo + path.sep), interval_us = hz ? 1e6 / Number(hz) : null;
-  // a frame's path -> its path under the repo, `/` separators | null (outside, or no file there: a `<frozen runpy>` frame is no file)
-  const under = p => { try { const a = fs.realpathSync.native(path.resolve(repo, p)); return fold(a).startsWith(root) && fs.statSync(a).isFile() ? a.slice(root.length).split(path.sep).join('/') : null; } catch { return null; /* no such file, or no valid name */ } };
+  // a frame's path (or a loopback dashboard URL) -> its path under the repo, `/` separators | null (outside, or no file there: a `<frozen runpy>` frame is no file)
+  const under = p => { try { const a = fs.realpathSync.native(LOOPBACK.test(p) ? servedAt(p, repo) : path.resolve(repo, p)); return fold(a).startsWith(root) && fs.statSync(a).isFile() ? a.slice(root.length).split(path.sep).join('/') : null; } catch { return null; /* no such file, or no valid name */ } };
   return { m: collapsedLine(stacks, { us: interval_us ?? 1, under, place, content: p => contentAt(path.join(repo, p)) }), unit: hz ? 'us' : 'samples', interval_us };
 }
 
