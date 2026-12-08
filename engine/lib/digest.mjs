@@ -30,7 +30,7 @@ import { adviceDigestRow } from './advice.mjs';
 import { critiqueRows } from './critique.mjs';
 import { dupPairs } from './dupdirs.mjs';
 import { wholeHold, readHold, holdItem, noticeMin, holdBudget } from './holds.mjs';
-import { usageReading } from './status.mjs';
+import { usageReading } from './liveusage.mjs';
 import { overlapRows, overlapOn } from './overlap.mjs';
 import { lanesToActOn, lanePolicy, ciFixPlan } from './lifecycle.mjs';
 import { laneWorld, lanesState } from './lanestate.mjs';

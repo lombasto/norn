@@ -297,6 +297,7 @@ test('status: CI main line from gh run list, cached 10 min, a gh failure reads u
 // META-USAGE-WEEK: the weekly estimate rolls at the weekly reset; the rate window is always the trailing 2 h (fixed clock)
 import { parseReset, nextReset } from '../engine/lib/cost.mjs';
 import { usageRefusal } from '../engine/lib/usageguard.mjs';
+import { readingFile, readingStamp } from '../engine/lib/liveusage.mjs';
 import { usageWeek } from '../engine/lib/usageweek.mjs';
 function weekFixture(recs) {   // recs: [[ms, cacheR, model?, output?]] -> one transcript under a temp projects dir (mtime = the last record)
   const t = tmp('meta-week-'), f = path.join(t, 'p', 'C--w', 'w.jsonl');
@@ -328,9 +329,10 @@ test('usage week (b): the same budget one minute after the weekly reset -> 0 + c
   const fx = weekFixture([...old, [reset2 + 30000, 20e6]]), after = wkStatus(fx, wkBudget(calib), reset2 + 60000);
   assert.equal(weeklyOf(before), 103, 'old week: 90 + 13');
   assert.equal(weeklyOf(after), 2, 'new week: 0 + 20M / 10M');
-  const sf = path.join(fx.t, 'STATUS.md'), spec = { budget: { weekly_stop_pct: 98 }, statusFile: sf };
-  fs.writeFileSync(sf, before.text); assert.match(usageRefusal(spec, fx.state, { rate: false }), /weekly 103.0 % >= guard 98/);
-  fs.writeFileSync(sf, after.text); assert.equal(usageRefusal(spec, fx.state, { rate: false }), null);
+  // the guard reads the account's one reading these counts wrote (liveusage.mjs usageReading), never the STATUS text
+  const spec = { budget: wkBudget(calib) }, put = st => fs.writeFileSync(readingFile(path.dirname(fx.state)), JSON.stringify(st.reading));
+  put(before); assert.match(usageRefusal(spec, fx.state, { rate: false }), /weekly 103.0 % >= guard 98/);
+  put(after); assert.equal(usageRefusal(spec, fx.state, { rate: false }), null);
   assert.match(after.text, /^- since week start .*: transcripts \$4\.00 /m, '20M Opus cache reads = $4 list price');
 });
 
@@ -376,18 +378,18 @@ test('usage priced: a live reading is the calibration point (its % + the spend s
   assert.equal(weeklyCalib(wkBudget(now - 60000), { live }, now).src, 'budget', 'an owner reading newer than the live one wins');
 });
 
-// MAIL-b-324 / DEC-a-882: the usage guard takes the live reading as the week when it is newer than STATUS.md, else STATUS's priced estimate
-test("usage guard: a live reading newer than STATUS.md is the week's reading; older, stale or none, STATUS's estimate", () => {
-  const t = tmp('meta-guard-live-'), sf = path.join(t, 'STATUS.md'), spec = l => ({ budget: { weekly_stop_pct: 95 }, statusFile: sf, ...(l === undefined ? {} : { live: l }) });
-  const reading = (pct, ms) => ({ seven_day_pct: pct, resets_at_utc: null, at_utc: new Date(ms).toISOString() }), q = (s, now) => usageRefusal(s, t, { rate: false, now });
-  fs.writeFileSync(sf, '- estimated weekly now ~50.0 % (calib 40 %)\n');
-  const written = fs.statSync(sf).mtimeMs;
-  assert.equal(q(spec(null)), null, 'no live reading: STATUS 50 %');
-  assert.equal(q(spec(reading(96, written + 60000))), 'weekly 96.0 % (live) >= guard 95 %', 'newer than STATUS: the live reading');
-  assert.equal(q(spec(reading(96, written - 60000))), null, 'older than STATUS: STATUS already counts it');
-  fs.writeFileSync(sf, '- estimated weekly now ~97.0 %\n');
-  const w2 = fs.statSync(sf).mtimeMs;
-  assert.equal(q(spec(reading(20, w2 + 60000))), null, 'a newer live 20 % lifts a STATUS 97 %');
+// MAIL-b-324 / DEC-a-882: the usage guard takes the live reading as the week when it is newer than the account's one reading (liveusage.mjs
+// usageReading), else that reading's priced estimate
+test("usage guard: a live reading newer than the account reading is the week's reading; older, stale or none, the reading's estimate", () => {
+  const t = tmp('meta-guard-live-'), state = path.join(t, 'demo'), B = { weekly_stop_pct: 95 }, spec = l => ({ budget: B, ...(l === undefined ? {} : { live: l }) });
+  const reading = (pct, ms) => ({ seven_day_pct: pct, resets_at_utc: null, at_utc: new Date(ms).toISOString() }), q = (s, now) => usageRefusal(s, state, { rate: false, now });
+  const count = (weekly, ms) => { fs.writeFileSync(readingFile(t), JSON.stringify({ v: 1, at: new Date(ms).toISOString(), stamp: readingStamp(B), weekly, models: [] })); return ms; };
+  const written = count(50, Date.now());
+  assert.equal(q(spec(null)), null, 'no live reading: the account reading at 50 %');
+  assert.equal(q(spec(reading(96, written + 60000))), 'weekly 96.0 % (live) >= guard 95 %', 'newer than the account reading: the live reading');
+  assert.equal(q(spec(reading(96, written - 60000))), null, 'older than the account reading: that count already includes it');
+  const w2 = count(97, written + 1000);
+  assert.equal(q(spec(reading(20, w2 + 60000))), null, 'a newer live 20 % lifts the reading of 97 %');
   assert.equal(q(spec(null)), 'weekly 97.0 % >= guard 95 %');
   // no spec.live: the file the dashboard chat writes (liveFile(metaRoot())), under 30 min old
   const root = tmp('meta-guard-root-'), lf = path.join(root, 'local', 'live-usage.json'), was = process.env.META_ROOT;
@@ -395,7 +397,7 @@ test("usage guard: a live reading newer than STATUS.md is the week's reading; ol
   try {
     process.env.META_ROOT = root;
     assert.equal(q(spec(), w2 + 2 * 60000), null, 'the live file read: 20 %');
-    assert.equal(q(spec(), w2 + 32 * 60000), 'weekly 97.0 % >= guard 95 %', 'the live file 30 min old: STATUS');
+    assert.equal(q(spec(), w2 + 32 * 60000), 'weekly 97.0 % >= guard 95 %', 'the live file 30 min old: the account reading');
   } finally { if (was === undefined) delete process.env.META_ROOT; else process.env.META_ROOT = was; }
 });
 

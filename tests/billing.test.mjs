@@ -31,15 +31,15 @@ function root(runs = [], { provider = [] } = {}) {
   return { t, stateRoot, state };
 }
 
-test('a plan budget keeps the weekly guard: no STATUS estimate = weekly unknown (fail closed), as before', () => {
+test('a plan budget keeps the weekly guard: no account reading = weekly unknown (fail closed), as before', () => {
   const r = root();
-  assert.equal(usageRefusal({ budget: { weekly_stop_pct: 95 }, statusFile: path.join(r.t, 'none.md') }, r.state), 'weekly unknown');
-  assert.equal(usageRefusal({ budget: { billing: 'max-20x', weekly_stop_pct: 95 }, statusFile: path.join(r.t, 'none.md') }, r.state), 'weekly unknown');
+  assert.equal(usageRefusal({ budget: { weekly_stop_pct: 95 } }, r.state), 'weekly unknown');
+  assert.equal(usageRefusal({ budget: { billing: 'max-20x', weekly_stop_pct: 95 } }, r.state), 'weekly unknown');
 });
 
-test('API billing: no weekly guard and no rate cap, even with weekly_stop_pct set and no STATUS; the daily $ cap holds past it', () => {
+test('API billing: no weekly guard and no rate cap, even with weekly_stop_pct set and no account reading; the daily $ cap holds past it', () => {
   const r = root([[1, 12.5], [5, 20], [30, 500]], { provider: [] });
-  const spec = cap => ({ budget: { billing: 'api', weekly_stop_pct: 95, usage_rate_cap_pct_per_h: 0.5, ...(cap === undefined ? {} : { api_usd_per_day: cap }) }, statusFile: path.join(r.t, 'none.md') });
+  const spec = cap => ({ budget: { billing: 'api', weekly_stop_pct: 95, usage_rate_cap_pct_per_h: 0.5, ...(cap === undefined ? {} : { api_usd_per_day: cap }) } });
   assert.equal(usageRefusal(spec(), r.state), null, 'no cap: nothing holds');
   assert.equal(usageRefusal(spec(0), r.state), null, '0 = no cap');
   assert.equal(usageRefusal(spec(40), r.state), null, '$32.50 in 24 h (the 30 h old run is out of the window) is under $40');

@@ -11,6 +11,7 @@ import { digest } from '../engine/lib/digest.mjs';
 import { renderDigest } from '../engine/lib/views.mjs';
 import { parseAfter, makeEval } from '../engine/lib/after.mjs';
 import { loadState, record } from '../engine/lib/records.mjs';
+import { readingFile, readingStamp } from '../engine/lib/liveusage.mjs';
 import { fileURLToPath } from 'node:url';
 import { mkTmp } from './helpers/tmp.mjs';
 import { waitFor, runEnded, stateBusy } from './helpers/wait.mjs';
@@ -55,11 +56,11 @@ function sandbox() {
 // skipped the usage guard the fill applies. Refused = QUEUED (the fill starts it later); MERGE keeps its RATE_OK exemption.
 test('--queue with a free slot obeys the weekly guard + RATE_OK: refused = queued; MERGE exempt from RATE_OK only', async () => {
   const d = sandbox();
-  const status = path.join(d.t, 'STATUS.md');
-  const setStatus = (weekly, ok) => fs.writeFileSync(status, `- estimated weekly now ~${weekly} % (calib 1 %)\nRATE_OK=${ok}\n`);
   const budget = { max_claude_workers: 2, weekly_stop_pct: 95, usage_rate_cap_pct_per_h: 0.43 };
-  const o = (stage, n) => d.opts({ brief: d.brief('mode: done\n', `b${n}.md`), worktree: d.wt(n), lane: `l${n}`, stage, budget, statusFile: status, queue: true });
-  setStatus(50, 0);
+  // the account's one reading (liveusage.mjs usageReading) under this budget: what the guard reads
+  const setReading = (weekly, ok) => fs.writeFileSync(readingFile(path.dirname(d.state)), JSON.stringify({ v: 1, at: new Date().toISOString(), stamp: readingStamp(budget), weekly, rateOK: ok, models: [] }));
+  const o = (stage, n) => d.opts({ brief: d.brief('mode: done\n', `b${n}.md`), worktree: d.wt(n), lane: `l${n}`, stage, budget, queue: true });
+  setReading(50, false);
   const work = startRun(o('S1', 1));
   assert.equal(work.queued, true, 'RATE_OK=0: queued, not started');
   assert.match(work.why, /RATE_OK=0/);
@@ -67,10 +68,10 @@ test('--queue with a free slot obeys the weekly guard + RATE_OK: refused = queue
   const merge = startRun(o('MERGE', 2));
   assert.ok(!merge.queued, 'a MERGE stage starts at RATE_OK=0');
   await d.ended(merge.run);
-  setStatus(96, 1);
+  setReading(96, true);
   const past = startRun(o('MERGE', 3));
   assert.equal(past.queued, true, 'past the weekly guard: MERGE queues too');
-  setStatus(50, 1);
+  setReading(50, true);
   // the merge run's supervisor fills on its exit too (one filler at a time): level-triggered, either filler may start them
   await waitFor(() => { fillQueue(d.state); return [work.run, past.run].every(id => d.item(id).state === 'filled'); }, { producer: stateBusy(d.state), what: 'the fill starts both' });
   for (const id of [work.run, past.run]) await d.ended(d.item(id).fill.next);
