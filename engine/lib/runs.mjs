@@ -36,7 +36,7 @@ import { resolveAtFill, launchSig } from './launchpolicy.mjs';
 import { floorOf, raiseToFloor, floorBinds } from './floor.mjs';
 import { pathKey, metaRoot, loadProject } from './config.mjs';
 import { headOf } from './gitfacts.mjs';
-import { withCrew, pickDwarf, readCrew, crewState, projectOf, CrewError } from './crew.mjs';
+import { withCrew, pickDwarf, dwarfOverride, readCrew, crewState, projectOf, CrewError } from './crew.mjs';
 import { memoryBlock, memoryLessons, landedLessons, withMemory } from './lessons.mjs';
 import { shareOf, slotVerdict } from './share.mjs';
 import { resultDir, readResult, NO_RESULT } from './result.mjs';
@@ -530,20 +530,36 @@ export function dwarfWait(o, staleMs = STALE_MS) {
 // then the block of its loaded lessons that match this run (mem.block, '' for none) -> the caller puts it in the spec (lessons.mjs withMemory).
 // S5b: only while the project's CURRENT policy.crew.memory is on (default off); a land still happens when off - the review goes on, only
 // the load is held. The start says which (dwarf_memory: { on, lessons, chars }): the Context page's dwarf memory part reads it (standing.mjs).
+// S4b (1.3 Config): the pick sees the run's role, harness and whether its model is fixed (the role limit, the override rule); the picked
+// dwarf's override is applied to the spec BEFORE write stamps it (model, effort, the class it decides), raised to the worker floor like any
+// model, so the start record, the spec and the class all name the model that runs - one stamp. Its prompt additions join mem.block, after
+// the memory. write(dw, spec) -> its value; mem.o: the spec that runs.
 function withDwarf(o, info, staleMs, write, mem = {}) {
-  if (!takesDwarf({ ...o, kind: o.kind || info.kind })) return write({});
+  mem.o = o;
+  if (!takesDwarf({ ...o, kind: o.kind || info.kind })) return write({}, o);
   try {
     return withCrew(o.state, c => {
       const { busy, past } = crewLoad(o.state, staleMs), pol = specPolicy({ ctx_from: policySource(o) });
-      const p = pickDwarf(c.state, { project: projectOf(o.state), lane: o.lane }, busy, past, { help: reservedHelpOn(pol) });
+      const run = { project: projectOf(o.state), lane: o.lane, role: ctxRole(o).replace(/_1m$/, ''), harness: info.harness === 'fake' ? 'claude' : info.harness, fixed: modelFixed(o) };   // the fake stands in for claude
+      const p = pickDwarf(c.state, run, busy, past, { help: reservedHelpOn(pol) });
       if (p.wait) throw new RunRefused(p.wait, 3);
-      const id = p.dwarf ?? c.hire(), run = { project: projectOf(o.state), lane: o.lane };
+      const id = p.dwarf ?? c.hire();
       for (const n of landedLessons(c.state.dwarves[id], o.worktree)) c.act('lesson', id, 'launcher', { act: 'land', n, prev: 'promoted' });
-      const on = crewMemoryOn(pol), d = c.state.dwarves[id];
-      mem.block = on ? memoryBlock(d, run) : '';
-      return write({ dwarf: id, dwarf_name: d.name, dwarf_memory: on ? { on, lessons: memoryLessons(d, run).length, chars: mem.block.length } : { on } });
+      const on = crewMemoryOn(pol), d = c.state.dwarves[id], block = on ? memoryBlock(d, run) : '', over = dwarfOverride(d, run), add = d.config.prompt;
+      mem.block = [block, add && `The owner's standing instructions for ${d.name}:\n${add}`].filter(Boolean).join('\n\n');
+      if (over) mem.o = withFloor({ ...o, ...over });
+      return write({ dwarf: id, dwarf_name: d.name, dwarf_memory: on ? { on, lessons: memoryLessons(d, run).length, chars: block.length } : { on },
+        dwarf_config: over || add ? { ...over, ...(add ? { prompt: add.length } : {}) } : undefined }, mem.o);
     });
   } catch (e) { if (e instanceof CrewError) throw new RunRefused(e.message, 3); throw e; }
+}
+// 1.3: the brief or a flag fixed the run's model / effort: norn run's --model / --effort (refill.explicit; the controller passes a brief's
+// model there), or a usage-limit fallback's model. A part norn run took from the stage's earlier run (modelFrom) is no flag - a dwarf's
+// override that ran that stage would else lock itself out of the stage's next run. A spec with no refill named no flag.
+function modelFixed(o) {
+  if (o.fallbackOf || o.limitFallback) return true;
+  const x = o.refill?.explicit ?? {}, prev = o.modelFrom ? runsOf(o.state).find(r => r.id === o.modelFrom)?.data : null;
+  return ['model', 'effort'].some(k => x[k] !== undefined && x[k] !== prev?.[k]);
 }
 const onClaudeCap = data => data.kind !== 'checkin' && capsOfRun(data).includes('max_claude_workers');
 /**
@@ -1017,11 +1033,11 @@ function spawnTrackedRun(o, info, claim, col, hbMs, staleMs) {
     const session_id = o.resumeSid || (ad.needsSessionId ? crypto.randomUUID() : null);
     const resumes = o.resumes || 0;
     const warnings = [...notesWarnings(o), ...floorNotice(o), ...offerNotice(o), ...limitNotice(o), ...fableNotice(o), ...(o.dod?.mode === 'warn' && !o.dod.ok && !o.resumeOf ? [o.dod.why] : [])];
-    const ctx_marks = ad.hasCtxMarks ? { ...ctxLimits(specPolicy({ ctx_from: policySource(o) }), ctxRole(o)), src: 'role' } : undefined;
+    const ctxMarks = x => (ad.hasCtxMarks ? { ...ctxLimits(specPolicy({ ctx_from: policySource(x) }), ctxRole(x)), src: 'role' } : undefined);   // of the spec that runs: a dwarf's model can change the tier
     const facts = boxFacts(o, info);
-    const mem = {}, ev = withDwarf(o, info, staleMs, dw => record(o.state, { kind: 'run', ev: 'start', by: 'launcher', data: drop({ ...startFields(o, info), base: startBase(o), ...facts, ...dw, launcher: launcherOf(), log, final, session_id, ...runTail(o), ctx_marks, warnings: warnings.length ? warnings : undefined, claim: claim ?? undefined, collide: col?.stamp?.length ? col.stamp : undefined }) }), mem);
+    const mem = {}, ev = withDwarf(o, info, staleMs, (dw, s) => record(o.state, { kind: 'run', ev: 'start', by: 'launcher', data: drop({ ...startFields(s, info), base: startBase(s), ...facts, ...dw, launcher: launcherOf(), log, final, session_id, ...runTail(s), ctx_marks: ctxMarks(s), warnings: warnings.length ? warnings : undefined, claim: claim ?? undefined, collide: col?.stamp?.length ? col.stamp : undefined }) }), mem);
     const run = ev.id;
-    o = withMemory(o, mem.block, !!ad.appendsSystem, () => o.promptText ?? runPrompt(o));   // the dwarf's memory: the headless line, else the prompt's head
+    o = withMemory(mem.o, mem.block, !!ad.appendsSystem, () => mem.o.promptText ?? runPrompt(mem.o));   // the dwarf's memory and prompt additions: the headless line, else the prompt's head
     lock.refresh({ run });
     fs.mkdirSync(path.join(o.state, 'hb'), { recursive: true });
     fs.mkdirSync(path.join(o.state, 'logs'), { recursive: true });

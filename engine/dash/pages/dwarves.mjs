@@ -5,7 +5,8 @@
 // the config of its last run, hired / runs / state / pin, the acts), 4 numbers, then three views on subviewPage: Career, Box score and
 // (S5) Memory - its lessons with where / from / by / at, pending ones highlighted with Accept / Reject, the history counts, Reset memory
 // and Restore; S5b: Edit on a pending or loaded lesson (its text, where and fault kind) and, for a lesson tied to a fault kind, the line
-// "since this lesson: n repeats in m runs". Pure: the data is GET /api/dwarves (routes/dwarves.mjs); the acts are dwarves-acts.mjs.
+// "since this lesson: n repeats in m runs"; S4b: the owner's config on the card (role limit, model / effort override marked, the prompt
+// additions in full) and its Config act (a fold-out form: Save config, Restore config) beside the others - no new view. Pure: the data is GET /api/dwarves (routes/dwarves.mjs); the acts are dwarves-acts.mjs.
 import { esc, fin, chip, fmtDate, fmtTime, dwarfName } from '../cells.mjs';
 import { pickSub, subviewPage, subMore } from '../subviews.mjs';
 import { iconSvg, figureSvg } from '../norn/dwarf.mjs';
@@ -51,8 +52,24 @@ function dossierActs(x) {
   const pick = layers.length ? `<span class="dwact"><select id="dwarf-pick-layer" aria-label="One layer of the look">${layers.map(([l, os]) => `<optgroup label="${esc(l)}">${os.map(o => `<option value="${esc(`${l}=${o}`)}"${x.look?.[l] === o ? ' disabled' : ''}>${esc(`${l}: ${o}`)}</option>`).join('')}</optgroup>`).join('')}</select>${actBtn(x, 'pick', 'Pick')}</span>` : '';
   return `<div class="acts">${pin}${x.pins.length ? actBtn(x, 'unpin', 'Unpin', 'ghost') : ''}${actBtn(x, 'fork', 'Fork', 'ghost')}</div>
   <div class="acts"><span class="small mute">Look</span>${actBtn(x, 'reroll', 'Re-roll')}${pick}${x.prev_look ? actBtn(x, 'back', 'Back', 'ghost') : ''}</div>
+  ${configForm(x)}
   <div class="acts"><span class="dwact"><input type="text" id="dwarf-why" aria-label="Why retire" placeholder="why (Retire needs one)" maxlength="600">${actBtn(x, 'retire', 'Retire', 'ghost')}</span></div>`;
 }
+// ---------- the config (S4b, 1.5): what the owner set on this dwarf - an override says so, the prompt additions show whole (400 at most) ----------
+const OVERRIDE = chip('warn', 'override');
+const configLine = c => {
+  const parts = [c.roles && `roles ${c.roles.map(r => `<b>${esc(r)}</b>`).join(', ')}`, c.model && `model <b>${esc(c.model)}</b> ${OVERRIDE}`, c.effort && `effort <b>${esc(c.effort)}</b> ${OVERRIDE}`,
+    c.prompt && `prompt additions <q>${esc(c.prompt)}</q>`].filter(Boolean);
+  return parts.length ? `<div class="small dwconfline" id="dw-config">owner config: ${parts.join(' · ')}</div>` : '<div class="small mute" id="dw-config">owner config: no role limit, no override, no prompt additions</div>';
+};
+// the form sends the whole config (a blank part clears it); no role ticked = any role; the override is used only where no brief or flag fixed the model
+const configForm = x => { const c = x.owner_config || {};
+  return `<details class="dwconfig"><summary>Config</summary><div class="acts dwmemin">
+  <span id="dwarf-config-roles" class="dwact" role="group" aria-label="Role limit: none ticked takes any role">${(x.config_roles || []).map(r => `<label class="small"><input type="checkbox" class="dwarf-config-role" value="${esc(r)}"${c.roles?.includes(r) ? ' checked' : ''}> ${esc(r)}</label>`).join('')}</span>
+  <input type="text" id="dwarf-config-model" aria-label="Model override (blank: none)" placeholder="model override, e.g. opus" maxlength="80" value="${esc(c.model ?? '')}">
+  <select id="dwarf-config-effort" aria-label="Effort override"><option value="">no override</option>${(x.config_efforts || []).map(e => `<option value="${esc(e)}"${c.effort === e ? ' selected' : ''}>${esc(e)}</option>`).join('')}</select>
+  <textarea id="dwarf-config-prompt" aria-label="Prompt additions, at most 400 characters" maxlength="400" rows="3" placeholder="prompt additions (at most 400 characters)">${esc(c.prompt ?? '')}</textarea>
+  ${actBtn(x, 'config', 'Save config')}${x.config_back ? actBtn(x, 'config-restore', 'Restore config', 'ghost') : ''}</div></details>`; };
 const careerPart = c => `<section id="dw-career"><h3>Career</h3>${c.places.length ? `<ul class="dwplaces small">${c.places.map(p => `<li>${esc(p.project)} / ${esc(p.lane ?? '-')} <b>${esc(p.n)}</b></li>`).join('')}</ul>` : ''}
   ${c.rows.length ? `<table class="dwcareer"><thead><tr><th>run</th><th>lane / stage</th><th>outcome</th><th>$</th><th>landed</th><th>started</th></tr></thead><tbody>${c.rows.map(r => `<tr><td data-label="run"><span class="link mono" role="button" tabindex="0" data-feed="${esc(r.id)}" data-project="${esc(r.project)}">${esc(r.id)}</span></td>`
     + `<td data-label="lane / stage">${esc(r.project)} / ${esc(r.lane ?? '-')}${r.stage ? ` · ${esc(r.stage)}` : ''}</td><td data-label="outcome">${r.outcome ? chip(r.outcome, r.outcome) : '<span class="mute">not recorded</span>'}</td>`
@@ -91,6 +108,7 @@ function dossier(x, d) {
   const id = `<section class="card dwid"><div class="dwfig">${x.look ? figureSvg(x.look, x.name) : ''}</div><div class="dwwho">
   <div>${x.look ? `<span class="dwarf-tile" aria-hidden="true">${iconSvg(x.look)}</span>` : ''}<b>${esc(x.name)}</b> ${chip(x.state === 'retired' ? 'idle' : 'ok', x.state)}</div>
   <div class="small">${cfg}</div>
+  ${configLine(x.owner_config || {})}
   <div class="small">hired <span class="mute">${esc(fmtDate(x.hired))}</span> · ${esc(n.runs)} run${n.runs === 1 ? '' : 's'} · ${stateWords(x)}</div>
   <div class="small">${x.pins.length ? `pinned to ${x.pins.map(l => `<b>${esc(l)}</b>`).join(', ')}: takes only these lanes' runs` : '<span class="mute">not pinned</span>'}</div>
   ${dossierActs(x)}</div></section>`;
