@@ -29,10 +29,9 @@ import { parseKnown, judge, suiteEnv, pickTests, isBrowserTest, timeRow, pulseLi
 import { procsNaming, leakAfter } from '../lib/testprocs.mjs';
 import { killTree } from '../lib/killtree.mjs';
 import { treeOf } from '../lib/kills.mjs';
-import { procList } from '../lib/jobguard.mjs';
 import { listProcsAsync } from '../lib/strays.mjs';
 import { acquireGate, GATE_WAIT_MIN } from '../lib/gatelock.mjs';
-import { holdJob } from '../lib/jobguard.mjs';
+import { holdJob, procList } from '../lib/jobguard.mjs';
 import { parseShard, planShards, timesOf, joinShards, exitName, prShards, windowsTests, winShards } from '../lib/ciShards.mjs';
 
 const LIB = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'lib');
