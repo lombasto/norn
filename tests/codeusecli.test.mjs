@@ -2,7 +2,7 @@
 // tickUse. Two real `norn code use fold` processes started together count every run once (over the same slots, and over different
 // slots of one day); the text form's first line says what the numbers are and names what was skipped; no store is exit 3.
 // S9: `norn code use add` turns an LCOV file into one run of its source (its own spool file); bad input is refused with nothing written.
-// reads: engine/lib/codeusecli.mjs, engine/lib/codeusestore.mjs, engine/lib/codemapgraph.mjs, engine/lib/codeuselcov.mjs
+// reads: engine/lib/codeusecli.mjs, engine/lib/codeusestore.mjs, engine/lib/codemapgraph.mjs, engine/lib/codeuselcov.mjs, engine/lib/rustbin.mjs
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -11,7 +11,7 @@ import { spawn } from 'node:child_process';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
 import { slotFile, useDir } from '../engine/lib/codeuse.mjs';
 import { useAt, useFile, USE_STORE } from '../engine/lib/codeusestore.mjs';
-import { mapRedrawDue } from '../engine/lib/codeusecli.mjs';
+import { mapRedrawDue, useCmd } from '../engine/lib/codeusecli.mjs';
 import { codeCmd, tickUse } from '../engine/lib/codecli.mjs';
 
 after(cleanTmp);
@@ -190,4 +190,80 @@ test('the first line names both computers and the day the copy ends; with no cop
   const head = run([], s, now).out[0];
   assert.match(head, /^code use on 2 computers \(here and home b to 2026-11-30\), the last 7 days \(2026-11-25 to 2026-12-01\): node 3 runs/);
   assert.doesNotMatch(head, /this computer/);
+});
+
+// RM-a-95 S4: `norn code use rust export <part>`: the profiles a part's cov variant wrote under <state>/code/use/rust/<part>/ (named
+// <source sha12>-<pid>.profraw) merged by llvm-profdata, exported as LCOV by llvm-cov against that variant, handed over as source rust.
+// A fake toolchain (rustc's sysroot with the two tools, a run that answers for them) and a temp store: no cargo, no LLVM.
+const RS = { 'engine/code-rs/src/main.rs': 'fn main() {\n    go();\n}\n', 'engine/code-rs/src/graph.rs': 'pub fn go() {}\npub fn idle() {}\n' };
+const SHA = 'abcdef012345', CEXE = process.platform === 'win32' ? '.exe' : '';
+function setupRust({ tools = true } = {}) {
+  const s = setup(), d = path.dirname(s.repo), sys = path.join(d, 'sysroot'), bin = path.join(sys, 'lib', 'rustlib', 'x86_64-unknown-linux-gnu', 'bin'), store = path.join(d, 'store');
+  for (const [p, t] of Object.entries(RS)) { fs.mkdirSync(path.join(s.repo, path.dirname(p)), { recursive: true }); fs.writeFileSync(path.join(s.repo, p), t); }
+  fs.mkdirSync(bin, { recursive: true }); if (tools) for (const n of ['llvm-profdata', 'llvm-cov']) fs.writeFileSync(path.join(bin, n + CEXE), '');
+  const exe = path.join(store, 'bin', `norn-code-${SHA}-cov${CEXE}`); fs.mkdirSync(path.dirname(exe), { recursive: true }); fs.writeFileSync(exe, '');
+  const prof = path.join(s.state, 'code', 'use', 'rust', 'code'); fs.mkdirSync(prof, { recursive: true });
+  for (const n of [`${SHA}-101.profraw`, `${SHA}-202.profraw`]) fs.writeFileSync(path.join(prof, n), n);
+  return { ...s, sys, store, exe, prof };
+}
+// the LCOV llvm-cov exports: the crate under the folder it was built in (another checkout), a registry crate and std outside the repo
+const BUILT = 'C:\\elsewhere\\wt\\lane\\engine\\code-rs';
+const RUST_LCOV = `SF:${BUILT}\\src\\main.rs\nFN:1,_RNvCs1_9norn_code4main\nFNDA:2,_RNvCs1_9norn_code4main\nDA:1,2\nDA:2,2\nend_of_record\n`
+  + `SF:${BUILT}\\src\\graph.rs\nFN:1,_RNvCs1_5graph2go\nFN:2,_RNvCs1_5graph4idle\nFNDA:2,_RNvCs1_5graph2go\nFNDA:0,_RNvCs1_5graph4idle\nDA:1,2\nDA:2,0\nend_of_record\n`
+  + 'SF:D:\\cargo-home\\registry\\src\\index.crates.io-1\\serde-1.0\\src\\lib.rs\nDA:1,5\nend_of_record\n'
+  + 'SF:/rustc/0123abcd/library/std/src/rt.rs\nDA:1,1\nend_of_record\n';
+const fakeLlvm = (s, calls, { cov = () => ({ status: 0, stdout: RUST_LCOV, stderr: '' }) } = {}) => (c, a, o) => {
+  calls.push({ c: path.basename(c).replace(/\.exe$/, ''), a, o });
+  if (c === 'rustc') return { status: 0, stdout: s.sys + '\n', stderr: '' };
+  if (/llvm-profdata/.test(c)) { fs.writeFileSync(a[a.indexOf('-o') + 1], 'merged'); return { status: 0, stdout: '', stderr: '' }; }
+  return cov(a);
+};
+const runRust = (argv, s, o) => { const out = [], e = []; const code = useCmd(['rust', ...argv, '--state', s.state, '--repo', s.repo], { out: x => out.push(x), err: x => e.push(x), where: f => ({ project: null, state: f.state }), now: o.now, run: o.run, rust: { store: s.store } }); return { code, out, err: e }; };
+
+test('norn code use rust export <part> merges the profiles under <state>/code/use/rust/<part>/, exports LCOV and hands it over as source rust', () => {
+  const s = setupRust(), now = Date.UTC(2026, 11, 1, 12, 0), calls = [];
+  const r = runRust(['export', 'code', '--json'], s, { now: now - 30 * MIN, run: fakeLlvm(s, calls) });
+  assert.equal(r.code, 0, r.err.join('\n'));
+  assert.deepEqual(calls.map(x => x.c), ['rustc', 'llvm-profdata', 'llvm-cov']);
+  assert.ok(calls.every(x => x.o.windowsHide === true), 'every spawn windowsHide');
+  const [merge, exp] = calls.slice(1), out = merge.a[merge.a.indexOf('-o') + 1];
+  assert.deepEqual(merge.a.filter(a => a.endsWith('.profraw')).map(a => path.basename(a)).sort(), [`${SHA}-101.profraw`, `${SHA}-202.profraw`]);
+  assert.equal(merge.a[0], 'merge'); assert.ok(merge.a.includes('-sparse'));
+  assert.deepEqual(exp.a, ['export', '-format=lcov', `-instr-profile=${out}`, s.exe], 'exported against the cov variant the profiles name');
+  const j = JSON.parse(r.out[0]);
+  assert.deepEqual([j.src, j.part, j.profiles, j.files, j.fns], ['rust', 'code', 2, 2, 3]);
+  const sp = spoolNow(s.state);
+  assert.equal(sp.length, 1);
+  const L = JSON.parse(sp[0][1]);
+  assert.deepEqual([L.src, L.kind, L.cmd, L.unit, L.w], ['rust', 'file', 'rust export', 'line', 1]);
+  assert.deepEqual(L.files['engine/code-rs/src/graph.rs'], { f: [['_RNvCs1_5graph2go', 1, 2], ['_RNvCs1_5graph4idle', 2, 0]], b: [[1, 1, 2], [2, 2, 0]] });
+  assert.equal(run(['fold'], s, now).code, 0);
+  const u = useAt({ state: s.state, now });
+  assert.equal(u.sources.rust.runs, 1); assert.equal(u.files.get('engine/code-rs/src/main.rs').called_in, 1);
+});
+
+test('norn code use rust export: the profiles it took are removed, a failed export keeps them', () => {
+  const s = setupRust(), now = Date.UTC(2026, 11, 1, 12, 0), names = () => fs.readdirSync(s.prof).sort();
+  const before = names();
+  const bad = runRust(['export', 'code'], s, { now, run: fakeLlvm(s, [], { cov: () => ({ status: 1, stdout: '', stderr: 'error: malformed instrumentation profile data\n' }) }) });
+  assert.equal(bad.code, 2); assert.match(bad.err.join('\n'), /llvm-cov export.*exit 1: error: malformed instrumentation profile data/);
+  assert.deepEqual(names(), before, 'every profile back under its own name, no merge file left');
+  assert.deepEqual(spoolNow(s.state), [], 'nothing handed over');
+  const none = runRust(['export', 'code'], s, { now, run: fakeLlvm(s, [], { cov: () => ({ status: 0, stdout: 'SF:/elsewhere/x.rs\nDA:1,1\nend_of_record\n', stderr: '' }) }) });
+  assert.equal(none.code, 2); assert.deepEqual(names(), before, 'no file in the repo: kept');
+  fs.writeFileSync(path.join(s.prof, 'default.profraw'), 'x'); fs.writeFileSync(path.join(s.prof, `${'f'.repeat(12)}-7.profraw`), 'x');
+  const ok = runRust(['export', 'code'], s, { now, run: fakeLlvm(s, []) });
+  assert.equal(ok.code, 0, ok.err.join('\n'));
+  assert.deepEqual(names(), ['default.profraw', `${'f'.repeat(12)}-7.profraw`], 'the two it took removed; one with no source hash and one whose variant is gone stay');
+  assert.match(ok.out.join('\n'), /left: default\.profraw \(no source hash in its name\), ffffffffffff-7\.profraw \(no norn-code-ffffffffffff-cov in the store\)/);
+  assert.equal(runRust(['export', 'code'], { ...s }, { now, run: fakeLlvm(s, []) }).code, 3, 'nothing to take: exit 3');
+});
+
+test('norn code use rust export: no llvm-tools is one reason naming the rustup command, the profiles kept; a part not in RUST_PARTS is refused', () => {
+  const s = setupRust({ tools: false }), now = Date.UTC(2026, 11, 1, 12, 0), before = fs.readdirSync(s.prof).sort();
+  const r = runRust(['export', 'code'], s, { now, run: fakeLlvm(s, []) });
+  assert.equal(r.code, 2); assert.match(r.err.join('\n'), /rustup component add llvm-tools-preview/);
+  assert.deepEqual(fs.readdirSync(s.prof).sort(), before);
+  assert.equal(runRust(['export', 'nope'], s, { now, run: fakeLlvm(s, []) }).code, 2);
+  assert.equal(runRust(['frob', 'code'], s, { now, run: fakeLlvm(s, []) }).code, 2);
 });
