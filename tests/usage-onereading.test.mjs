@@ -42,8 +42,10 @@ test('two projects of one account, calibrated through one, show the same weekly 
     fs.writeFileSync(f.budgetFile, JSON.stringify(calibrated, null, 2) + '\n');
     tick(f.pa, calibrated);   // kestrel's tick counts it
     // usage-priced: the weekly estimate = calib % + the list price since the calibration / its $ per 1 % (old: $40 + $50 + $10 at $2 ~ 90 %,
-    // now: $50 + $10 at $3 ~ 105 %); the model readings still count cache reads
-    const oldWeekly = 40 + spend(ms, ws + 2 * H) / 2, weekly = 85 + spend(ms, now - H) / 3, fable = 20 + 50e6 / (100e6 / 20);
+    // now: $50 + $10 at $3 ~ 105 %); a model reading the same on its family's own list price (usage-priced S2): Fable's $ since its
+    // calibration over its $ in [week start, calibration) / 20 %
+    const oldWeekly = 40 + spend(ms, ws + 2 * H) / 2, weekly = 85 + spend(ms, now - H) / 3, fab = ms.filter(m => m[2] === 'claude-fable-5');
+    const fable = 20 + spend(fab, ws + 2 * H) / ((spend(fab, ws) - spend(fab, ws + 2 * H)) / 20);
     assert.ok(fs.readFileSync(path.join(f.pb.state, 'STATUS.md'), 'utf8').includes(`estimated weekly now ~${oldWeekly.toFixed(1)} %`), 'the other STATUS.md still says the old count');
     assert.notEqual(oldWeekly.toFixed(1), weekly.toFixed(1));
     for (const p of [f.pa, f.pb]) {

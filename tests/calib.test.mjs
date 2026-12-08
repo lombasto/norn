@@ -1,5 +1,5 @@
 // model-limits S2c: norn calib --pct N --model <family> writes model_calib.<family>.pct / .time_utc (the Settings rows, through
-// applySettings) and prints the rate modelReadings derives from the family's own cache reads; the weekly path prints what it printed
+// applySettings) and prints the rate modelReadings derives from the family's own list-price spend (usage-priced S2: $ per 1 %); the weekly path prints what it printed
 // before its derivation moved to engine/lib/calib.mjs. Temp META_ROOT / budget / transcripts only (never the live files).
 // reads: engine/bin/cmd/ops.mjs
 // reads: engine/lib/calib.mjs
@@ -34,7 +34,7 @@ function fixture(recs, budget) {
   return { t, root, bf, calib, calibTxt: () => fs.readFileSync(path.join(root, 'usage', 'CALIB.txt'), 'utf8').trimEnd().split('\n').at(-1) };
 }
 
-test('norn calib --pct N --model fable: writes model_calib.fable.pct + .time_utc, prints the rate from Fable\'s own cache reads and the estimate; the weekly keys stay', () => {
+test('norn calib --pct N --model fable: writes model_calib.fable.pct + .time_utc, prints the rate from Fable\'s own list-price spend ($ per 1 %) and the estimate; the weekly keys stay', () => {
   const now = Date.now(), R = now - 3 * 24 * H, at = min(now - H), atMs = Date.parse(at);
   const budget = { reset: min(R), calib_time_utc: '2026-11-01T00:00Z', calib_pct: 3, usd_per_pct: 20, weekly_stop_pct: 95, model_calib: { opus: { pct: 30, time_utc: at } }, lanes: { x: { note: 'kept' } } };
   const { bf, calib, calibTxt } = fixture([[R - H, 999e6, 'claude-fable-5-2'], [R + H, 300e6, 'claude-fable-5-2'], [R + 2 * H, 500e6, 'claude-opus-5-5'],
@@ -45,9 +45,9 @@ test('norn calib --pct N --model fable: writes model_calib.fable.pct + .time_utc
   assert.deepEqual(b.model_calib, { opus: { pct: 30, time_utc: at }, fable: { pct: 40, time_utc: at } }, 'the family written, a sibling kept');
   assert.deepEqual([b.calib_time_utc, b.calib_pct, b.usd_per_pct, b.lanes], [budget.calib_time_utc, 3, 20, budget.lanes], 'the weekly keys and the rest untouched');
   const lines = r.out.split('\n');
-  assert.match(lines.at(-2), new RegExp(`^calib .*budget\\.json: model_calib\\.fable 40 % at ${at} \\(owner reports\\); Fable cache reads 400\\.0M since the week start ${min(R)} = 10\\.0M per 1 %$`));
-  assert.equal(lines.at(-1), 'estimated Fable now ~45.0 % (calib 40 %)');   // 40 + 50M since the reading / 10M per 1 %
-  assert.match(calibTxt(), new RegExp(`^CALIBRATION 2 ${at}: owner reports 40% Fable \\(norn calib --model fable; next reset .*Z\\)\\. Fable cache reads 400\\.0M since the week start`));
+  assert.match(lines.at(-2), new RegExp(`^calib .*budget\\.json: model_calib\\.fable 40 % at ${at} \\(owner reports\\); Fable \\$80 list price since the week start ${min(R)} = \\$2 per 1 %$`));   // 400M Fable cache reads at $0.2 / M
+  assert.equal(lines.at(-1), 'estimated Fable now ~45.0 % (calib 40 %)');   // 40 + $10 since the reading / $2 per 1 %
+  assert.match(calibTxt(), new RegExp(`^CALIBRATION 2 ${at}: owner reports 40% Fable \\(norn calib --model fable; next reset .*Z\\)\\. Fable \\$80 list price since the week start ${min(R)} = \\$2 per 1 %\\.$`));
   // any value modelInfo maps to a family names it; under 10 % the reading is stored but sets no rate
   for (const v of ['Fable 5.2', 'claude-fable-5-2']) {
     const x = calib('--pct', '41', '--at', at, '--model', v);

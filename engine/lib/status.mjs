@@ -60,13 +60,12 @@ export function ciMainLine({ repo, workflow, branch = 'main', subdir, name, cach
 
 /** usage-priced S1 (DEC-a-879): the account's list-price spend in [sinceMs, until), by source: transcripts, check-in and dashboard chat
  * result jsons (each message / modelUsage entry x its model's list price: livecost.usageUsd, the one pricer). -> { tr, ck, chat ($),
- * cr { tr, ck, chat } (cache reads), byFamily (model-limits S2a: cache reads per catalogue family), usdByFamily } */
+ * cr { tr, ck, chat } (cache reads), usdByFamily (list $ per catalogue family: the model readings, the by-model split) } */
 export function accountSpend(o, sinceMs, { transcripts = true, until = Infinity } = {}) {
-  const tr = transcripts ? spendSince(o.projectsDir, sinceMs, { cacheFile: o.cacheFile, until }) : { usd: 0, cr: 0, byFamily: {}, usdByFamily: {} };
-  const ck = jsonSpendSince(o.usageJson?.checkin, sinceMs, { until }), chat = jsonSpendSince(o.usageJson?.chat, sinceMs, { until }), byFamily = {}, usdByFamily = {};
-  for (const x of [tr, ck, chat]) for (const [k, v] of Object.entries(x.byFamily)) byFamily[k] = (byFamily[k] || 0) + v;
+  const tr = transcripts ? spendSince(o.projectsDir, sinceMs, { cacheFile: o.cacheFile, until }) : { usd: 0, cr: 0, usdByFamily: {} };
+  const ck = jsonSpendSince(o.usageJson?.checkin, sinceMs, { until }), chat = jsonSpendSince(o.usageJson?.chat, sinceMs, { until }), usdByFamily = {};
   for (const x of [tr, ck, chat]) for (const [k, v] of Object.entries(x.usdByFamily)) usdByFamily[k] = (usdByFamily[k] || 0) + v;
-  return { tr: tr.usd, ck: ck.usd, chat: chat.usd, cr: { tr: tr.cr, ck: ck.cr, chat: chat.cr }, byFamily, usdByFamily };
+  return { tr: tr.usd, ck: ck.usd, chat: chat.usd, cr: { tr: tr.cr, ck: ck.cr, chat: chat.cr }, usdByFamily };
 }
 export const usdTotal = c => c.tr + c.ck + c.chat;
 /** usage-priced S1 (MAIL-b-324, DEC-a-882): THE weekly calibration point - one function, so a later stage (the passive usage reading,
@@ -116,9 +115,12 @@ export function weeklyEstimate(o, now = new Date(), { transcripts = true, liveCa
 }
 const famLabel = f => f.charAt(0).toUpperCase() + f.slice(1);   // a catalogue family as STATUS names it: fable -> Fable
 /** model-limits S2a (PLAN-S2 4.2): a usage reading per catalogue family with budget model_calib.<family>.pct + time_utc. No stored rate:
- * per = the family's cache reads over [week start of the calibration, calibration) / pct (pct >= 10, as norn calib); the anchor and the
- * base follow weeklyEstimate (the calibration inside the current week: base pct; else the week start: base 0). Node runs carry no model.
- * Returns { models: [{ family, label, pct, at, state ('ok' | 'stale' | 'too little' | 'no reset'), inWeek, anchor, per, cr, reading, asCalibrated }],
+ * per = the family's list $ over [week start of the calibration, calibration) / pct (pct >= 10, as norn calib); the anchor and the
+ * base follow weeklyEstimate (the calibration inside the current week: base pct; else the week start: base 0). usage-priced S2 (RM-a-101):
+ * $ (accountSpend's usdByFamily, every token type at its model's list price), as the weekly meter, so a family's meter moves with its own
+ * price and mix; cache reads alone read an Opus-xhigh hour and a Fable hour alike. Node runs carry no model.
+ * Returns { models: [{ family, label, pct, at, state ('ok' | 'stale' | 'too little' | 'no reset'), inWeek, anchor, per ($ per 1 %), usd (the
+ * family's $ since the anchor), reading, asCalibrated }],
  * uncalibrated, next }; 'stale' (S7e, RM-a-102) = rated, but the calibration lies before this week's start: its older week's rate is applied
  * to this one, still computed, and said. reading (the rated one) is null unless state is 'ok' or 'stale'; asCalibrated is the reading of the
  * two other states (DEC-a-821: no rate, so the calibrated per cent while its own week lasts, 0 % in a later week), else null. No calibrated
@@ -130,12 +132,12 @@ export function modelReadings(o, now = new Date()) {
   const models = BUILT_IN.families.filter(isCal).map(family => {
     const { pct, time_utc: at } = cal[family], atMs = Date.parse(at), label = famLabel(family);
     const inWeek = weekStartMs === null || !(atMs < weekStartMs), anchor = new Date(inWeek ? atMs : weekStartMs);
-    const base = { family, label, pct, at, inWeek, anchor, per: null, cr: null, reading: null, asCalibrated: inWeek ? pct : 0 };
+    const base = { family, label, pct, at, inWeek, anchor, per: null, usd: null, reading: null, asCalibrated: inWeek ? pct : 0 };
     if (weekStartMs === null) return { ...base, state: 'no reset' };
-    const win = pct >= 10 ? accountSpend(o, weekStart(resetMs, atMs), { until: atMs }).byFamily[family] || 0 : 0;
+    const win = pct >= 10 ? accountSpend(o, weekStart(resetMs, atMs), { until: atMs }).usdByFamily[family] || 0 : 0;
     if (!win) return { ...base, state: 'too little' };
-    const per = win / pct, cr = accountSpend(o, anchor.getTime()).byFamily[family] || 0;
-    return { ...base, state: inWeek ? 'ok' : 'stale', per, cr, reading: (inWeek ? pct : 0) + cr / per, asCalibrated: null };
+    const per = win / pct, usd = accountSpend(o, anchor.getTime()).usdByFamily[family] || 0;
+    return { ...base, state: inWeek ? 'ok' : 'stale', per, usd, reading: (inWeek ? pct : 0) + usd / per, asCalibrated: null };
   });
   return { models, uncalibrated: BUILT_IN.families.filter(f => !isCal(f)), next: resetIso ? nextReset(resetIso, now.getTime()) : null };
 }
@@ -143,11 +145,11 @@ export function modelReadings(o, now = new Date()) {
 // prints its number without the ~ (as entered, not estimated); a stale one's words come after its number. The usage guard reads the
 // account reading's models[] (usageguard.modelHold), not these words
 function modelLines(m, B) {
-  const M = x => `${N(x / 1e6, 1)}M`, reset = m.next ? utcMin(new Date(m.next)) : ps(B.reset);
+  const reset = m.next ? utcMin(new Date(m.next)) : ps(B.reset);
   const fix = x => (x.state === 'no reset' ? 'no weekly reset set: Settings > Weekly reset' : 'a reading under 10 % cannot set the rate: calibrate again at >= 10 %');
   return [...m.models.map(x => `- model reading ${x.family}: ${x.reading !== null
-    ? `${x.label} ~${N(x.reading, 1)} %${x.state === 'stale' ? ' stale (calibrated in an older week: calibrate again)' : ''} (${x.inWeek ? `calib ${x.pct} % at ${x.at}; ${x.label} cache reads ${M(x.cr)} since then`
-      : `new week: base 0 %; calib ${x.pct} % at ${x.at}; ${x.label} cache reads ${M(x.cr)} since week start ${utcMin(x.anchor)}`} at ${M(x.per)} per 1 %); reset ${reset}`
+    ? `${x.label} ~${N(x.reading, 1)} %${x.state === 'stale' ? ' stale (calibrated in an older week: calibrate again)' : ''} (${x.inWeek ? `calib ${x.pct} % at ${x.at}; ${x.label} ${usd(x.usd)} list price since then`
+      : `new week: base 0 %; calib ${x.pct} % at ${x.at}; ${x.label} ${usd(x.usd)} list price since week start ${utcMin(x.anchor)}`} at ${usd(x.per)} per 1 %); reset ${reset}`
     : x.inWeek ? `${x.label} ${x.asCalibrated} % as calibrated at ${x.at} (does not advance: no rate yet; ${fix(x)})${m.next ? `; reset ${reset}` : ''}`
     : `${x.label} ${x.asCalibrated} % (new week; calib ${x.pct} % at ${x.at} no longer counts; no rate yet: calibrate again at >= 10 %); reset ${reset}`}`),
   ...(m.uncalibrated.length ? [`- model readings not calibrated: ${m.uncalibrated.join(', ')} (norn calib --pct N --model <family>, or Settings > Usage calibration)`] : [])];
