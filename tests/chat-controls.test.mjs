@@ -8,18 +8,18 @@ import { openPage, skipWhy } from './helpers/cdp.mjs';
 
 // CI 44335427788 (ubuntu, HANG RED): openPage threw (no DevTools port in 30 s) before the try, so the server made before it
 // stayed open and held the file to the 600 s cap. openPage runs inside the try; the finally closes what was made.
-test('R1 the browser: a Home filter stays pressed and applied across a live re-render', { skip: skipWhy, timeout: 120000 }, async () => {
+test('R1 the browser: a filter of the controller window stays pressed and applied across a live re-render', { skip: skipWhy, timeout: 120000 }, async () => {
   const f = await fixture(); let pg;
   try {
     pg = await openPage();
-    assert.equal(await pg.go(`${f.url}/?project=kestrel&tab=controller`), 'controller');
-    await pg.until('!!document.querySelector("[data-act=home-filter][data-filter=talk]")');
-    await pg.ev('document.querySelector("[data-act=home-filter][data-filter=talk]").click()');
-    const pressed = 'document.querySelector("[data-act=home-filter][aria-pressed=true]")?.dataset.filter';
+    await pg.go(`${f.url}/?project=kestrel&tab=lanes`);
+    await pg.until('!!document.querySelector("#cwin [data-cwf=talk]")');
+    await pg.ev('document.querySelector("#cwin [data-cwf=talk]").click()');
+    const pressed = 'document.querySelector("#cwin [data-cwf][aria-pressed=true]")?.dataset.cwf';
     assert.equal(await pg.ev(pressed), 'talk', 'pressed after the click');
-    await pg.ev('window.__mark = 1; document.querySelector("#main").dataset.mark = "old"');
+    await pg.ev('document.querySelector("#main").dataset.mark = "old"');
     record(f.pa.state, { kind: 'directive', ev: 'create', by: 'owner', data: { text: 'a live change', via: "cli" } });
-    assert.ok(await pg.until('!document.querySelector("#main .home")?.closest("#main") || document.querySelector("#main").dataset.mark !== "old" || !document.querySelector("#main [data-act=home-filter]")?.isConnected || [...document.querySelectorAll(".home-r .hrow")].some(r => r.textContent.includes("a live change"))'), 'the page re-rendered live');
+    assert.ok(await pg.until('document.querySelector("#main").dataset.mark !== "old"', 30000), 'the page re-rendered');
     assert.equal(await pg.ev(pressed), 'talk', 'still pressed after the live re-render');
   } finally { await pg?.close(); await f.done(); }
 });
@@ -153,7 +153,7 @@ test('R1 server: a pick shows on /api/home as in use (with the Settings default 
 });
 
 // ---------- the Home renderers (engine/dash/home.mjs) ----------
-import { homeEvents, renderThread, renderHome, slashMenu, shellLine } from '../engine/dash/home.mjs';
+import { homeEvents, renderThread, chatHead, slashMenu, shellLine } from '../engine/dash/home.mjs';
 import { fmtTime } from '../engine/dash/cells.mjs';
 const TS = '2026-11-14T10:00:00.000Z';
 const RUNEV = [{ key: 'r1', ts: TS, cat: 'run', kind: 'run-start', run: 'RUN-1', lane: 'x' }];
@@ -175,7 +175,7 @@ const STATUS = { executor: 'claude', model: 'claude-sonnet-5-5', effort: 'low', 
   choices: { models: ['claude-opus-5-5', 'claude-sonnet-5-5'], efforts: ['low', 'medium', 'high', 'xhigh'] }, raw_shell: 'off', commands: ['clear', 'norn-ping'],
   norn_commands: { model: 'the chat model', help: 'this list' } };
 test('R1 the picker on the chat bar: what is in use vs the Settings default, model + effort selects, apply, make default; the shell line in plain words opens its Settings row', () => {
-  const html = renderHome({ project: 'norn', events: [], status: STATUS, side: {} }, { project: 'norn' });
+  const html = chatHead(STATUS);
   assert.match(html, /<details class="hpick"/);
   assert.match(html, /<summary[^>]*>[\s\S]*Claude Code · sonnet[\s\S]*low/);
   assert.match(html, /<select id="pick-model"[\s\S]*<option value="claude-sonnet-5-5" selected>/); assert.match(html, /<select id="pick-effort"[\s\S]*<option value="low" selected>/);
@@ -184,7 +184,7 @@ test('R1 the picker on the chat bar: what is in use vs the Settings default, mod
   assert.doesNotMatch(html, /acts through Norn verbs/, 'the old jargon line is gone');
   assert.match(html, /data-act="open-setting" data-setting="chat_raw_shell"[^>]*>[^<]*no shell, no file edits/);
   assert.match(html, /hpick[\s\S]*cannot run shell commands or edit files[\s\S]*paired phone/, 'the picker area says it in full');
-  const def = renderHome({ project: 'norn', events: [], status: { ...STATUS, pick: null, model: 'claude-opus-5-5', effort: 'medium' }, side: {} }, {});
+  const def = chatHead({ ...STATUS, pick: null, model: 'claude-opus-5-5', effort: 'medium' });
   assert.match(def, /data-act="chat-default"[^>]*disabled/); assert.match(def, /the Settings default/);
   assert.match(shellLine('ask').long, /only after you approve each one/); assert.match(shellLine('on').long, /with no tap/);
 });
@@ -197,36 +197,33 @@ test('R1 the "/" menu: Norn\'s commands first (with what they do), then the sess
 });
 
 // ---------- the browser: the filter across a reload, the "/" menu, the picker, the shell line's tap ----------
-test('R1 the browser: the filter survives a reload (URL); the empty "you + controller" view; "/" opens the menu; the picker applies a model; the shell line opens its Settings row', { skip: skipWhy, timeout: 180000 }, async () => {
+test('R1 the browser: the window\'s filter survives a reload; the empty "you + controller" view; "/" opens the menu; the picker applies a model; the shell line opens its Settings row', { skip: skipWhy, timeout: 180000 }, async () => {
   const f = await fixture(); let pg;
   try {
     pg = await openPage();
-    assert.equal(await pg.go(`${f.url}/?project=kestrel&tab=controller`), 'controller');
-    await pg.until('!!document.querySelector("[data-act=home-filter][data-filter=talk]")');
-    await pg.ev('document.querySelector("[data-act=home-filter][data-filter=talk]").click()');
-    assert.match(await pg.ev('location.search'), /filter=talk/, 'the filter is in the URL');
-    assert.match(await pg.until('document.querySelector("#thread .thread-empty")?.textContent'), /separate from any Claude Code session/, 'the empty chat view says what it is');
-    assert.equal(await pg.go(await pg.ev('location.href')), 'controller');
-    assert.equal(await pg.until('document.querySelector("[data-act=home-filter][aria-pressed=true]")?.dataset.filter'), 'talk', 'a reload keeps the filter');
-    // the "/" menu
-    await pg.ev('(() => { const t = document.querySelector("#chat-text"); t.focus(); t.value = "/"; t.dispatchEvent(new Event("input", { bubbles: true })); })()');
-    const menu = await pg.until('!document.querySelector("#slash-menu").hidden && document.querySelector("#slash-menu").textContent');
+    await pg.go(`${f.url}/?project=kestrel&tab=lanes`);
+    await pg.until('!!document.querySelector("#cwin [data-cwf=talk]")');
+    await pg.ev('document.querySelector("#cwin [data-cwf=talk]").click()');
+    assert.match(await pg.until('document.querySelector("#cwin #thread .thread-empty")?.textContent'), /separate from any Claude Code session/, 'the empty chat view says what it is');
+    await pg.go(`${f.url}/?project=kestrel&tab=lanes`);
+    assert.equal(await pg.until('document.querySelector("#cwin [data-cwf][aria-pressed=true]")?.dataset.cwf'), 'talk', 'a reload keeps the filter (kept per device with the mode)');
+    // the "/" menu under the window's box
+    await pg.ev('(() => { const t = document.querySelector("#cw-text"); t.focus(); t.value = "/"; t.dispatchEvent(new Event("input", { bubbles: true })); })()');
+    const menu = await pg.until('!document.querySelector("#cw-slash").hidden && document.querySelector("#cw-slash").textContent');
     assert.match(menu, /\/model[\s\S]*\/effort[\s\S]*\/clear[\s\S]*\/help/);
-    await pg.ev('document.querySelector("#slash-menu [data-slash=\'/effort\']").click()');
-    assert.equal(await pg.ev('document.querySelector("#chat-text").value'), '/effort ');
-    // CI-RED-44384DB: the details 'toggle' event is a queued task, so a live repaint (a stream poke) landing between the open and that
-    // task rebuilt the picker closed; here the repaint (a filter tap: paintMain, synchronous) runs in the same task as the open
-    await pg.ev('(d => { d.open = true; document.querySelector("[data-act=home-filter][aria-pressed=true]").click(); })(document.querySelector("details.hpick"))');
-    assert.equal(await pg.ev('new Promise(r => setTimeout(() => r(document.querySelector("details.hpick").open), 50))'), true, 'a repaint before the toggle event keeps the picker open');
-    // the picker: open, choose sonnet, apply -> the chip says sonnet
-    await pg.ev('document.querySelector("details.hpick").open = true');
+    await pg.ev('document.querySelector("#cw-slash [data-slash=\'/effort\']").click()');
+    assert.equal(await pg.ev('document.querySelector("#cw-text").value'), '/effort ');
+    // the picker under the "...": open, choose sonnet, apply -> the chip says sonnet, the picker stays open across the redraw
+    await pg.ev('document.querySelector("#cwin [data-cwp=more]").click()');
+    await pg.until('!!document.querySelector("#cwin details.hpick")', 20000);
+    await pg.ev('document.querySelector("#cwin details.hpick").open = true');
     await pg.ev('(() => { const s = document.querySelector("#pick-model"); s.value = "claude-sonnet-5-5"; s.dispatchEvent(new Event("change", { bubbles: true })); })()');
-    await pg.ev('document.querySelector("[data-act=chat-pick]").click()');
-    assert.match(await pg.until('(t => t.includes("sonnet") && t)(document.querySelector(".hpick summary").textContent)'), /sonnet/, 'the chip shows the picked model');
-    assert.equal(await pg.ev('document.querySelector("details.hpick").open'), true, 'the picker stays open across the repaint');
-    assert.equal(await pg.ev('document.querySelector("[data-act=chat-default]").disabled'), false);
+    await pg.ev('document.querySelector("#cwin [data-act=chat-pick]").click()');
+    assert.match(await pg.until('(t => t.includes("sonnet") && t)(document.querySelector("#cwin .hpick summary").textContent)', 20000), /sonnet/, 'the chip shows the picked model');
+    assert.equal(await pg.ev('document.querySelector("#cwin details.hpick").open'), true, 'the picker stays open across the redraw');
+    assert.equal(await pg.ev('document.querySelector("#cwin [data-act=chat-default]").disabled'), false);
     // the shell line opens the Settings row
-    await pg.ev('document.querySelector("button.hnote[data-act=open-setting]").click()');
+    await pg.ev('document.querySelector("#cwin button.hnote[data-act=open-setting]").click()');
     assert.equal(await pg.until('document.body.dataset.ready === "settings" && document.body.dataset.ready'), 'settings');
     assert.equal(await pg.until('(e => e && e.offsetParent !== null)(document.querySelector("#set-chat_raw_shell"))'), true, 'the chat_raw_shell row is shown');
   } finally { await pg?.close(); await f.done(); }
@@ -260,7 +257,7 @@ test('R2 a stalled page: go() and until() fail naming the step, the pending fetc
   } finally { await pg?.close(); srv.closeAllConnections(); await new Promise(r => srv.close(r)); }
 });
 
-// X2b (X2-PLAN 3, RM-a-104): every control of the Controller page's head is reachable in the window - its "..." opens the page's own
+// X2b (X2-PLAN 3, RM-a-104): every control of the chat's head is reachable in the window - its "..." opens
 // chatHead; the picker applies a model from Lanes; at 390 px the sheet's head wraps (no sideways scroll)
 test('X2b the browser: on Lanes the window\'s "..." opens the picker, the context and the cost; Use from the next turn applies a model; at 390 px no sideways scroll', { skip: skipWhy, timeout: 180000 }, async () => {
   const f = await fixture(); let pg;
@@ -271,10 +268,10 @@ test('X2b the browser: on Lanes the window\'s "..." opens the picker, the contex
     await pg.go(`${f.url}/?project=kestrel&tab=lanes`);
     assert.ok(await pg.until(`document.body.dataset.ready === 'lanes' && document.getElementById('cwin')?.dataset.mode === 'floating'`, 90000), 'Lanes painted with the window open');
     await pg.ev(`document.querySelector('#cwin [data-cwp="more"]').click(), true`);
-    assert.ok(await pg.until(`!!document.querySelector('#cwin .cw-chead:not([hidden]) #cw-pick-model')`, 20000), 'the "..." shows the picker with the window\'s ids');
+    assert.ok(await pg.until(`!!document.querySelector('#cwin .cw-chead:not([hidden]) #pick-model')`, 20000), 'the "..." shows the picker with the window\'s ids');
     assert.match(await pg.ev(`document.querySelector('#cwin .cw-chead').textContent`), /DIRECTIVE in your words/, 'the foot line');
     await pg.ev(`document.querySelector('#cwin details.hpick').open = true`);
-    await pg.ev(`(() => { const s = document.querySelector('#cw-pick-model'); s.value = 'claude-sonnet-5-5'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+    await pg.ev(`(() => { const s = document.querySelector('#pick-model'); s.value = 'claude-sonnet-5-5'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
     await pg.ev(`document.querySelector('#cwin [data-act=chat-pick]').click()`);
     assert.match(await pg.until(`(t => t.includes('sonnet') && t)(document.querySelector('#cwin .hpick summary').textContent)`, 20000), /sonnet/, 'the window\'s chip shows the picked model');
     assert.equal(await pg.ev(`document.querySelector('#cwin details.hpick').open`), true, 'the picker stays open across the redraw');

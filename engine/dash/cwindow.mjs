@@ -2,10 +2,11 @@
 // so a page change never rebuilds it: the conversation (chatview.mjs's root), the draft in its box and its scroll place live through
 // every page. Four states: minimized (a bar at the bottom right: project, what the controller does now with a clock, its last line, the
 // count of what needs the owner), floating (452 x 640, moved by its head, resizable), docked (a 460 px column on the right: the page
-// gets narrower by it and nothing is covered; under 1,100 px it floats) and maximized (the page area). On the Controller page the page
-// is the conversation, so the window stands aside (the page's chatMount takes the root) until another page. Esc stops a running turn
-// when the box has the focus, else minimizes; W3: once per turn (a held Esc repeats; interrupt() is the Controller page's box's way in,
-// same guard), and the box and Send stay open while it works - a message written then waits for the next step (chatview's chip). The mode and place are kept per device (localStorage, each use in try/catch: without
+// gets narrower by it and nothing is covered; under 1,100 px it floats) and maximized (the page area). X2c (DEC-a-903): it is the
+// controller's one home - no page shows the conversation, so it hosts it from its first paint on every page, and the first open on a
+// desktop is docked (DEC-a-905, Q-a-150; a phone starts at the bar). Esc stops a running turn when the box has the focus, else minimizes;
+// W3: once per turn (a held Esc repeats; interrupt() keeps the guard), and the box and Send stay open while it works - a message written
+// then waits for the next step (chatview's chip). The mode and place are kept per device (localStorage, each use in try/catch: without
 // it the window works and keeps nothing). A phone (700 px or less, W2) gets the bar above the bottom tabs, and open a sheet above them
 // with two tabs, Chat and Inbox (floating, docked and maximized are not offered; the desktop choice is kept for a desktop). The on-screen
 // keyboard shrinks the visual viewport, not the layout viewport the fixed sheet sits in, so the sheet takes the visual viewport's place
@@ -18,19 +19,20 @@
 // own code (o.inbox(view) -> HTML: pages/inbox.mjs inboxPanel, the Inbox page's question card), read when the panel shows, on a view
 // change and on inboxPoke() (index.html: a records line on the state stream). On the Inbox page the page shows the same cards, so the
 // panel draws no second copy of them (one id per card). question(id) opens the window on a question (a #q=Q-n link: questionOf).
-// X2a (X2-PLAN 3, RM-a-104): the window feeds itself. Shown off the Controller page (or its project changed) it reads its project's feed
-// (o.home: GET /api/home) and on feedPoke() (index.html: a stream event with a key of PAGE_KEYS.controller, records runs state), one read
-// out at a time (pokes meanwhile make one more), never in a page paint; it hands the events and status to the conversation through the
-// functions the Controller page's chatMount calls (o.view: chatview's side / status / filter), so the run, check-in and merge rows show on
-// every page. A filter row under the head (the page's HOME_FILTERS), kept per device with the mode; the "/" menu (o.menu: home.mjs
-// slashMenu, from the feed's status) opens under the window's own box.
-// X2b (X2-PLAN 3): the Controller page's head - the model / effort picker, the context bar, the raw-shell note, today's cost, the foot
-// line - behind a "..." in the window's head (on the phone sheet under the Chat tab), drawn by the page's own function (home.mjs
-// chatHead) from the feed's status, its selects with the window's ids (cw-pick-*). Redrawn only when its markup changes; open, a redraw
-// keeps the picker open and the choice not yet applied (o.headDrawn then: index.html judges Make default again). Its buttons are the
-// page's (data-act: chat-pick, chat-default, open-setting), handled by the index's one click handler.
-import { HOME_FILTERS, chatHead } from './home.mjs';
+// X2a (X2-PLAN 3, RM-a-104): the window feeds itself. Shown with a project (or its project changed) it reads its project's feed
+// (o.home: GET /api/home) and on feedPoke() (index.html: a stream event with a key of FEED_KEYS), one read out at a time (pokes meanwhile
+// make one more), never in a page paint; it hands the events and status to the conversation (o.view: chatview's side / status / filter),
+// so the run, check-in and merge rows show on every page. A filter row under the head (home.mjs HOME_FILTERS), kept per device with the
+// mode; the "/" menu (o.menu: home.mjs slashMenu, from the feed's status) opens under the window's box.
+// X2b (X2-PLAN 3): the chat's head - the model / effort picker, the context bar, the raw-shell note, today's cost, the foot line - behind
+// a "..." in the window's head (on the phone sheet under the Chat tab), drawn by home.mjs chatHead from the feed's status. Redrawn only
+// when its markup changes; open, a redraw keeps the picker open and the choice not yet applied (o.headDrawn then: index.html judges Make
+// default again). Its buttons (data-act: chat-pick, chat-default, open-setting) are handled by the index's one click handler.
+// X2c: the state words of the head and the bar keep a taken send said until its turn (sent(); home.mjs sentState, inbox-live S3).
+import { HOME_FILTERS, chatHead, sentState } from './home.mjs';
 export const DOCK_W = 460, DOCK_MIN = 1100, FLOAT_W = 452, FLOAT_H = 640, PHONE = 700, KEY = 'meta-cw', PANEL_W = 508;
+/** the state stream's keys the feed (GET /api/home: the thread's run, check-in and merge rows, the chat's status) may change on */
+export const FEED_KEYS = ['records', 'runs', 'state'];
 const VIEWS = [['needs', 'Needs you'], ['now', 'Now'], ['orders', 'Orders'], ['resolved', 'Resolved']], PAGE_HAS = new Set(['needs', 'resolved']);
 /** a link's hash -> the question id it opens the window on (#q=Q-n, a home's Q-b-n too), else null */
 export const questionOf = h => /^#q=(Q-(?:[a-z][a-z0-9]{0,15}-)?\d+)$/.exec(h ?? '')?.[1] ?? null;
@@ -47,10 +49,11 @@ export function layout(s, vw, vh) {
   return { mode, dock: mode === 'docked' ? DOCK_W : 0, box: { x: clamp(s.x ?? vw - w - MARGIN * 2, 0, vw - w), y: clamp(s.y ?? vh - h - MARGIN * 2, 0, vh - h), w, h } };
 }
 const clock = ms => { const t = Math.max(0, Math.floor(ms / 1000)); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`; };
-/** the bar's words: what the controller does now with its clock (or idle), its last line (one line, cut), the count of what needs him ('' at 0) */
-export function barParts({ st = {}, last = '', count = 0, now = Date.now() }) {
+/** the bar's words: what the controller does now with its clock (home.mjs chatState; a taken send said until its turn: sent { at }), its last
+ *  line (one line, cut), the count of what needs him ('' at 0) */
+export function barParts({ st = {}, last = '', count = 0, now = Date.now(), sent = null }) {
   const since = typeof st.since === 'number' ? st.since : Date.parse(st.since ?? ''), line = String(last ?? '').split('\n').map(x => x.replace(/\s+/g, ' ').trim()).filter(Boolean).at(-1) ?? '';
-  return { state: st.busy ? `${st.doing ?? 'working'}${Number.isFinite(since) ? ' · ' + clock(now - since) : ''}` : 'idle', last: line.length > 160 ? line.slice(0, 159) + '…' : line, count: count > 0 ? String(count) : '' };
+  return { state: sentState({ ...st, since: Number.isFinite(since) ? since : null }, sent, now).text, last: line.length > 160 ? line.slice(0, 159) + '…' : line, count: count > 0 ? String(count) : '' };
 }
 /** the on-screen keyboard from the visual viewport: { top, bottom } px of the layout viewport it leaves out (0, 0 = none). Under 80 px is a
  *  browser's toolbar, not keys; a pinch zoom shrinks the visual viewport too and is not a keyboard */
@@ -60,7 +63,7 @@ export function keyboard(vv, vh) {
 }
 function load(store) {
   try { const v = JSON.parse(store.getItem(KEY) ?? 'null'); if (!v || typeof v !== 'object') return {};
-    return { mode: MODES.includes(v.mode) ? v.mode : 'minimized', open: MODES.includes(v.open) && v.open !== 'minimized' ? v.open : 'floating', x: num(v.x), y: num(v.y), w: num(v.w) ?? FLOAT_W, h: num(v.h) ?? FLOAT_H, panel: v.panel === true,
+    return { mode: MODES.includes(v.mode) ? v.mode : 'minimized', open: MODES.includes(v.open) && v.open !== 'minimized' ? v.open : 'docked', x: num(v.x), y: num(v.y), w: num(v.w) ?? FLOAT_W, h: num(v.h) ?? FLOAT_H, panel: v.panel === true,
       filter: HOME_FILTERS.some(f => f[0] === v.filter) ? v.filter : 'all' }; }
   catch { return {}; }   // no storage (private mode, a blocked site) or a value that is not JSON: the window starts minimized with its default place
 }
@@ -70,13 +73,13 @@ function load(store) {
  *  inbox (view) -> Promise<HTML> the panel's view, drawn (el) after each panel paint (index.html: the answer marks, the prose chips),
  *  home (project) -> Promise<GET /api/home> the feed, view { side, status, filter } the conversation's, menu (text, status) -> HTML the "/" menu,
  *  later (fn, ms) setTimeout, fail (error) a feed read that failed, headDrawn () the head redrawn with a choice kept in its selects }
- *  -> { el, bar, box, mode, fed, set, page, project, status, count, paint, move, size, place, interrupt, question, inboxPoke, feedPoke, slash } */
+ *  -> { el, bar, box, mode, fed, set, page, project, status, count, paint, move, size, place, question, sent, inboxPoke, feedPoke, slash } */
 export function createWindow({ doc = globalThis.document, win = globalThis.window, store = globalThis.localStorage, chat, last = () => '', stop = () => {}, now = () => Date.now(), every = (fn, ms) => globalThis.setInterval(fn, ms), clear = h => globalThis.clearInterval(h), top = () => 0, inbox: read = null, drawn = () => {},
   home = null, view: conv = null, menu = null, later = (fn, ms) => globalThis.setTimeout(fn, ms), fail = () => {}, headDrawn = () => {} } = {}) {
-  const s = { mode: 'minimized', open: 'floating', x: null, y: null, w: FLOAT_W, h: FLOAT_H, panel: false, filter: 'all', ...load(store) };
+  const s = { mode: win.innerWidth > PHONE ? 'docked' : 'minimized', open: 'docked', x: null, y: null, w: FLOAT_W, h: FLOAT_H, panel: false, filter: 'all', ...load(store) };
   let hosting = false, fSeq = 0, fOut = false, fAgain = false, fed = null, approvals = 0, hOn = false, hHtml = null;   // hOn: the "..." head shown; hHtml its last markup   // X2a: the window hosts the conversation (its feed read on the change), the feed's read number / one out / a poke meanwhile, its last status, its approvals
   let tab = '', view = 'needs', qOn = null, qGo = false, pOn = false, seq = 0, html = null;   // the page shown, the panel's view, the question a link opened it on (qGo: not yet brought into view), the panel shown, its read's number, its last HTML
-  let aside = true, proj = '', st = {}, n = 0, ticker = null, keep = { top: 0, end: true }, drag = null, resizing = false, rootDock = null, rootTop = null, rootBar = null, pane = 'chat', kb = { top: 0, bottom: 0 }, stopped = false;   // aside: the Controller page shows the conversation (or no page painted yet); pane: the sheet's tab; kb: keyboard()
+  let sent = null, proj = '', st = {}, n = 0, ticker = null, keep = { top: 0, end: true }, drag = null, resizing = false, rootDock = null, rootTop = null, rootBar = null, pane = 'chat', kb = { top: 0, bottom: 0 }, stopped = false;   // sent: a taken send its turn has not shown yet (X2c); pane: the sheet's tab; kb: keyboard()
   const mk = (tag, cls, text) => { const x = doc.createElement(tag); if (cls) x.className = cls; if (text) x.textContent = text; return x; };
   const el = mk('div', 'cw'); el.id = 'cwin'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', 'Controller'); el.hidden = true;
   const bar = mk('div', 'cw-bar'); bar.setAttribute('role', 'button'); bar.setAttribute('tabindex', '0'); bar.title = 'Open the controller';
@@ -88,7 +91,7 @@ export function createWindow({ doc = globalThis.document, win = globalThis.windo
   const more = mk('button', 'ghost cw-more', '…'); more.type = 'button'; more.dataset.cwp = 'more'; more.title = "Model, effort, context and today's cost"; more.setAttribute('aria-label', more.title); more.addEventListener('click', () => { hOn = !hOn; place(); });
   const cHead = mk('div', 'cw-chead');
   for (const x of [hName, hProj, hState, mk('span', 'spacer'), more, ibtn, tools]) head.appendChild(x);
-  // X2a: the Controller page's six filters (home.mjs HOME_FILTERS) under the head; the choice goes to the conversation and is kept per device
+  // X2a: the six filters (home.mjs HOME_FILTERS) under the head; the choice goes to the conversation and is kept per device
   const filters = mk('div', 'cw-filters'); filters.setAttribute('role', 'group'); filters.setAttribute('aria-label', 'Show');
   const fBtns = new Map(HOME_FILTERS.map(([f, name]) => { const b = mk('button', 'ghost', name); b.type = 'button'; b.dataset.cwf = f; b.addEventListener('click', () => { s.filter = f; save(); conv?.filter(f); place(); }); filters.appendChild(b); return [f, b]; }));
   const btns = new Map(MODES.map(m => { const b = mk('button', 'ghost', LABEL[m][0]); b.type = 'button'; b.dataset.cw = m; b.title = LABEL[m][1]; b.setAttribute('aria-label', LABEL[m][1]); b.addEventListener('click', () => set(m)); tools.appendChild(b); return [m, b]; }));
@@ -100,18 +103,18 @@ export function createWindow({ doc = globalThis.document, win = globalThis.windo
   const tabBtns = new Map(['Chat', 'Inbox'].map(name => { const b = mk('button', 'ghost', name), p = name.toLowerCase(); b.type = 'button'; b.setAttribute('role', 'tab'); b.addEventListener('click', () => show(p)); tabs.appendChild(b); return [p, b]; }));
   const body = mk('div', 'cw-body'), form = mk('form', 'composer cw-box'), box = mk('textarea'), send = mk('button', 'primary send', 'Send'), slashEl = mk('div', 'slashmenu');
   box.id = 'cw-text'; box.rows = 1; box.maxLength = 8000; box.placeholder = 'Message, or / for commands'; box.setAttribute('aria-label', 'Message to the controller'); slashEl.id = 'cw-slash'; slashEl.hidden = true;
-  send.type = 'button'; send.dataset.act = 'chat-send';   // the page's one send (index.html chatSend: the box shown, this one off the Controller page)
+  send.type = 'button'; send.dataset.act = 'chat-send';   // index.html chatSend
   form.appendChild(box); form.appendChild(send); form.appendChild(slashEl); form.addEventListener('submit', e => e.preventDefault());   // the menu hangs above the box (base.css .slashmenu)
   for (const x of [bar, head, tabs, cHead, filters, body, inbox, form]) el.appendChild(x);   // the box last: on a phone the sheet's foot, above the keyboard
-  doc.body.appendChild(el);
+  body.appendChild(chat); doc.body.appendChild(el);   // X2c: the conversation's one home, from the first paint
 
   const save = () => { try { store.setItem(KEY, JSON.stringify({ mode: s.mode, open: s.open, x: s.x, y: s.y, w: s.w, h: s.h, panel: s.panel, filter: s.filter })); } catch { /* private mode, a full quota: kept for this page only */ } };
   const shown = () => layout(s, win.innerWidth, win.innerHeight);
   const atEnd = () => chat.scrollHeight - chat.scrollTop - chat.clientHeight < 60;
   const back = () => { chat.scrollTop = keep.end ? chat.scrollHeight : keep.top; };   // a moved or re-shown node lost its scroll offset: put it back (pinned to the newest if it was)
-  chat.addEventListener('scroll', () => { if (body.contains(chat) && !aside && shown().mode !== 'minimized') keep = { top: chat.scrollTop, end: atEnd() }; });
+  chat.addEventListener('scroll', () => { if (shown().mode !== 'minimized') keep = { top: chat.scrollTop, end: atEnd() }; });
   function paint() {
-    const P = barParts({ st, last: last(), count: n, now: now() });
+    const P = barParts({ st, last: last(), count: n, now: now(), sent });
     bProj.textContent = proj; hProj.textContent = proj; bState.textContent = P.state; hState.textContent = P.state; bLast.textContent = P.last; bLast.title = P.last;
     bCount.textContent = P.count; bCount.hidden = !P.count; bCount.title = P.count ? `${P.count} need you` : ''; ibtn.textContent = P.count ? `Inbox ${P.count}` : 'Inbox';
     const nb = fBtns.get('needs'), nt = `needs you${n > 0 ? ' ' + n : ''}${approvals > 0 ? ` + ${approvals} to approve` : ''}`; if (nb && nb.textContent !== nt) nb.textContent = nt;
@@ -128,7 +131,7 @@ export function createWindow({ doc = globalThis.document, win = globalThis.windo
     const w = f && pOn ? Math.min(b.w + PANEL_W, win.innerWidth) : b.w; return { w, x: f && pOn ? clamp(b.x + b.w - w, 0, win.innerWidth - w) : b.x };
   }
   function place() {
-    const L = shown(), f = L.mode === 'floating', min = L.mode === 'minimized', sh = L.mode === 'sheet', k = sh && kb.bottom > 0, b = L.box, root = doc.documentElement, off = aside || !proj;   // no project (none yet, or all projects): no chat to show
+    const L = shown(), f = L.mode === 'floating', min = L.mode === 'minimized', sh = L.mode === 'sheet', k = sh && kb.bottom > 0, b = L.box, root = doc.documentElement, off = !proj;   // no project (none yet, or all projects): no chat to show
     const P = panelPlace(L, off, b);
     el.hidden = off; el.dataset.mode = L.mode;
     bar.hidden = !min; head.hidden = min; tabs.hidden = !sh; body.hidden = form.hidden = filters.hidden = min || (sh && pane === 'inbox'); cHead.hidden = !hOn || body.hidden; more.setAttribute('aria-expanded', String(hOn));
@@ -143,7 +146,7 @@ export function createWindow({ doc = globalThis.document, win = globalThis.windo
     for (const [p, x] of tabBtns) x.setAttribute('aria-selected', String(p === pane));
     if (st.busy && !off && ticker === null) ticker = every(paint, 1000); else if ((!st.busy || off) && ticker !== null) { clear(ticker); ticker = null; }
     paint(); headPaint();
-    // X2a: it starts hosting the conversation (off the Controller page, a project set): its filter, and one read of its feed
+    // X2a: it starts hosting the conversation (a project set): its filter, and one read of its feed
     if (off) hosting = false; else if (!hosting) { hosting = true; conv?.filter(s.filter); feed(); }
   }
   // X2a: the feed, read and handed to the conversation (chatview side / status). One read out at a time: a poke meanwhile makes one more
@@ -159,7 +162,7 @@ export function createWindow({ doc = globalThis.document, win = globalThis.windo
   // X2b: the chat's head from the feed's status, drawn while shown and only when its markup changes; the picker open, its choice is kept
   function headPaint() {
     if (cHead.hidden) return; const open = !!cHead.querySelector?.('details.hpick')?.open, kept = open ? [...(cHead.querySelectorAll?.('select[id]') ?? [])].map(x => [x.id, x.value]) : [];
-    const h = chatHead(fed ?? {}, { pickId: 'cw-pick', pickOpen: open }); if (h === hHtml) return; hHtml = h; cHead.innerHTML = h;
+    const h = chatHead(fed ?? {}, { pickOpen: open }); if (h === hHtml) return; hHtml = h; cHead.innerHTML = h;
     for (const [id, v] of kept) { const x = cHead.querySelector?.('#' + id); if (x) x.value = v; }
     if (kept.length) headDrawn();
   }
@@ -190,9 +193,9 @@ export function createWindow({ doc = globalThis.document, win = globalThis.windo
   function set(m, focus = true) {
     if (!MODES.includes(m)) return;
     const was = shown().mode; s.mode = m; if (m !== 'minimized') s.open = m; save(); place();
-    if (was === 'minimized' && m !== 'minimized' && !aside) { back(); if (focus && shown().mode !== 'sheet') box.focus?.(); }   // a phone's keyboard would cover half the sheet just opened to read; a question link opens it to read the question
+    if (was === 'minimized' && m !== 'minimized') { back(); if (focus && shown().mode !== 'sheet') box.focus?.(); }   // a phone's keyboard would cover half the sheet just opened to read; a question link opens it to read the question
   }
-  function show(p) { pane = p; place(); if (p === 'chat' && !aside && !body.hidden) back(); }   // the chat came back from display:none without its scroll offset
+  function show(p) { pane = p; place(); if (p === 'chat' && !body.hidden) back(); }   // the chat came back from display:none without its scroll offset
   // the keyboard, read in the visual viewport's own events (never in a page paint): a change moves an open sheet
   const vv = win.visualViewport, keys = () => { const x = keyboard(vv, win.innerHeight); if (x.top !== kb.top || x.bottom !== kb.bottom) { kb = x; place(); } };
   vv?.addEventListener('resize', keys); vv?.addEventListener('scroll', keys);
@@ -216,28 +219,24 @@ export function createWindow({ doc = globalThis.document, win = globalThis.windo
   win.addEventListener('resize', () => place());
   place();
   return {
-    el, bar, box, get mode() { return s.mode; }, /** X2b: the feed's last status (index.html pickDirty off the Controller page) */ get fed() { return fed; }, set, move, size, place, paint,
-    /** the page painted: tab 'controller' = the page shows the conversation (its chatMount takes the root), any other = the window hosts it */
-    page(tabp) {
-      if (tabp === 'controller') { tab = tabp; if (!aside && body.contains(chat) && shown().mode !== 'minimized') keep = { top: chat.scrollTop, end: atEnd() }; aside = true; place(); return; }
-      const moved = !body.contains(chat); if (moved) body.appendChild(chat);
-      const swap = (tab === 'inbox') !== (tabp === 'inbox'); tab = tabp;   // to or from the Inbox page: the panel draws the cards the page does not
-      aside = false; place(); if (swap && pOn) fill(); if (moved && !el.hidden && !body.hidden) back();   // hidden or minimized it has no scroll to put back (set() does it on open), and a read here is a forced layout
-    },
+    el, bar, box, get mode() { return s.mode; }, /** X2b: the feed's last status (index.html pickDirty) */ get fed() { return fed; }, set, move, size, place, paint,
+    /** the page painted (index.html paintMain): nothing of the window moves - only to or from the Inbox page the panel draws the cards the page does not */
+    page(tabp) { const swap = (tab === 'inbox') !== (tabp === 'inbox'); tab = tabp; if (swap && pOn) fill(); },
     // another project's inbox: read again if it was shown (newly shown, place() reads it); a link's question is kept through the first project the page sets
     // X2a: another project's feed too - the read out for the old one is dropped; hosting already, read it now (newly hosting, place() reads it)
     project(p) { const was = proj, on = pOn, host = hosting; proj = p ?? ''; if (proj !== was) { html = null; fSeq++; fOut = fAgain = false; fed = null; approvals = 0; if (was) { qOn = null; qGo = false; delete inbox.dataset.q; } }
       place(); if (proj !== was && proj && on) fill(); if (proj !== was && host && hosting) feed(); },
     /** the chat's state (chatview's state callback): { busy, doing, since } */
-    status(x) { const y = { ...(x ?? {}) }; if (!y.busy || y.since !== st.since) stopped = false; st = y; place(); },
-    interrupt,
+    status(x) { const y = { ...(x ?? {}) }; if (!y.busy || y.since !== st.since) stopped = false; if (y.busy) sent = null; st = y; place(); },   // a turn settles a taken send
+    /** X2c: a send was taken (index.html chatSend): the state words say so until the status shows its turn */
+    sent() { sent = { at: now() }; paint(); },
     count(c) { n = Number(c) || 0; paint(); },
     /** a link with a question id (#q=Q-n): the window opens with its panel on Needs you, the question marked (Resolved if answered since) */
     question(id) { const was = pOn; qOn = id; qGo = true; inbox.dataset.q = id; view = 'needs'; s.panel = true; pane = 'inbox'; save();
       if (shown().mode === 'minimized') set(s.open, false); else place(); if (was) fill(); },
     /** what the panel shows may have changed (a records line on the state stream, an answer sent): read it again if it is shown */
     inboxPoke() { if (pOn) fill(); },
-    /** X2a: the feed may have changed (a stream event with a key of the Controller page's): read it again if the window hosts the conversation */
+    /** X2a: the feed may have changed (a stream event with a key of FEED_KEYS): read it again if the window hosts the conversation */
     feedPoke() { if (hosting) feed(); },
     /** X2a: the "/" menu again (index.html: the box emptied by a send) */
     slash,

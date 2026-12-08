@@ -237,7 +237,7 @@ for body text, tables or numbers.
   capped at 40 rows with "show more".
 - **Breakpoints.** 1100 px (tables tighten), 720 px and 700 px (phone: the bottom bar, the summary grid drops to 2 columns,
   optional columns hide), 600 px.
-- **Phone.** Under 700 px a fixed 58 px bottom bar shows Home, Inbox, Runs, Plan and More. More opens the full bar. Every page
+- **Phone.** Under 700 px a fixed 58 px bottom bar shows Lanes, Runs, Inbox and More, the controller window's bar above it. More opens the other pages. Every page
   must avoid sideways scrolling at 390 px (tested). Tables either hide optional columns or turn into stacked rows.
 - **Rhythm.** Gaps step through 2 / 4 / 6 / 8 / 10 / 14 / 16 px. Cards pad 14 px / 16 px, and table cells pad 8 px / 10 px.
   The norn look multiplies art sizes by `--px` (2 device px per art px) so its frames sit on whole pixels.

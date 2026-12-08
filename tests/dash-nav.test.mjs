@@ -18,10 +18,10 @@ import { reachOf } from '../engine/lib/reach.mjs';
 import { fixture, ENGINE } from './helpers/dash-fixture.mjs';
 import { openPage, skipWhy } from './helpers/cdp.mjs';
 
-const RETIRED = ['overview', 'work', 'health', 'history', 'home'], IDS = TABS.map(t => t[0]);
+const RETIRED = ['overview', 'work', 'health', 'history', 'home', 'talk', 'controller'], IDS = TABS.map(t => t[0]);
 
-test('the bar is Controller, Lanes, Runs, Inbox + More: links with aria-current, the Inbox badge, no tablist; More lists every other page but Settings (the cog)', () => {
-  assert.deepEqual(BAR.map(b => b[0]), ['controller', 'lanes', 'runs', 'inbox']);
+test('the bar is Lanes, Runs, Inbox + More (X2c: the controller is the window's): links with aria-current, the Inbox badge, no tablist; More lists every other page but Settings (the cog)', () => {
+  assert.deepEqual(BAR.map(b => b[0]), ['lanes', 'runs', 'inbox']);
   for (const r of RETIRED) assert.ok(!IDS.includes(r), `${r} retired`);
   const more = MORE.flatMap(([, ids]) => ids);
   assert.deepEqual([...BAR.map(b => b[0]), ...more, COG].sort(), [...IDS].sort(), 'every page once: on the bar, in More or the cog');
@@ -203,14 +203,14 @@ test('the browser: the bar paints before /api/strip answers; both looks; the bad
       try {
         const release = hold(f, /^\/api\/strip\b/);
         await pg.send('Page.navigate', { url: `${f.url}/?project=kestrel&tab=lanes` });
-        assert.equal(await pg.until(BAR_IDS, 30000), 'tab-controller,tab-lanes,tab-runs,tab-inbox,tab-more', 'the bar while the strip is held');
+        assert.equal(await pg.until(BAR_IDS, 30000), 'tab-lanes,tab-runs,tab-inbox,tab-more', 'the bar while the strip is held');
         assert.ok(await pg.until(`document.querySelector('#status-strip')?.textContent.includes('…')`), 'the strip waits with "…"');
         release();
         for (const look of ['norn', 'classic']) for (const t of [...IDS, ...RETIRED]) {
           await pg.go(`${f.url}/?project=kestrel&tab=${t}&look=${look}`, 90000);
           const open = RETIRED.includes(t) ? 'lanes' : t;
           assert.equal(await pg.ev('document.body.dataset.tab'), open, `${t} -> ${open}`);
-          assert.equal(await pg.ev(BAR_IDS), 'tab-controller,tab-lanes,tab-runs,tab-inbox,tab-more', `${look} ${t}: 5 items`);
+          assert.equal(await pg.ev(BAR_IDS), 'tab-lanes,tab-runs,tab-inbox,tab-more', `${look} ${t}: 4 items`);
           assert.ok(await pg.until(`document.querySelector('#tab-inbox .count')?.textContent === '${need}'`), `${look} ${t} ${size[0]}: the badge`);
           // the bar is drawn, not squashed by another .bar rule (the 6 px meter): full height, the badge inside it
           assert.ok(await pg.ev(`(() => { const n = document.querySelector('#tabs').getBoundingClientRect(), b = document.querySelector('#tab-inbox .count').getBoundingClientRect(); return n.height >= 36 && b.height > 0 && b.top >= n.top - 1 && b.bottom <= n.bottom + 1; })()`), `${look} ${t} ${size[0]}: the bar shows its items`);

@@ -4,7 +4,7 @@ Norn runs coding agents (Claude Code, Codex or any headless command-line agent) 
 at once without you watching. Each piece of work gets its own git worktree, a queue starts runs inside your usage limits, a
 scheduled check-in reviews what finished and starts what is next, and you answer only the questions Norn cannot decide.
 
-![The Controller page: the controller chat, the runs as they start and stop, and a question waiting for an answer](docs/img/home.png)
+![The controller chat: the runs as they start and stop, and a question waiting for an answer](docs/img/home.png)
 
 ## What you get
 
@@ -18,7 +18,7 @@ scheduled check-in reviews what finished and starts what is next, and you answer
   task does not re-read one huge conversation on every turn.
 - **Check-ins.** `norn tick` is one short agent turn, run by the OS scheduler and after each event. It reviews finished runs,
   queues merges, starts the next steps and asks you what only you can decide.
-- **A controller chat.** On the Controller page you talk to an agent that answers from the records and acts only through Norn's
+- **A controller chat.** In the controller window, docked beside every page (a bar above the tabs on a phone), you talk to an agent that answers from the records and acts only through Norn's
   own commands; anything that needs your OK waits on an approval card.
 - **Done is checked.** When an agent says it is done, Norn can check that the tree is clean, the changes are inside the brief's
   `Scope:` and its `Tests:` pass (per project, in Settings).
@@ -78,7 +78,7 @@ a second machine.
 
 ## The dashboard
 
-The bar is Controller, Lanes, Runs, Inbox and More. More opens Spend, Slop, Tests, Code, Context, Records, Ledger, Docs and
+The bar is Lanes, Runs, Inbox and More; the controller window sits beside every page. More opens Spend, Slop, Tests, Code, Context, Records, Ledger, Docs and
 Roadmap; the cog opens Settings. Every page works at phone width, and [SETUP.md](SETUP.md#reach-norn-from-your-phone) shows how to
 reach it from your phone over your own Tailscale network.
 
