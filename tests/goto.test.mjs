@@ -12,8 +12,8 @@ test('each kind of name opens its page', () => {
   assert.deepEqual(parseGoto(' run-b-1212 '), { tab: 'runs', run: 'RUN-b-1212' }, 'trimmed, the prefix upper-cased');
   assert.deepEqual(parseGoto('L:ui-pass'), { tab: 'lanes', find: 'ui-pass' });
   assert.deepEqual(parseGoto('ui-pass'), { tab: 'lanes', find: 'ui-pass' }, 'a bare lane name');
-  assert.deepEqual(parseGoto('Q-b-80'), { tab: 'inbox', find: 'Q-b-80' });
-  assert.deepEqual(parseGoto('MAIL-b-9'), { tab: 'inbox', mail: 'MAIL-b-9' }, 'a mail: the Inbox opens it (pages/inbox-acts.mjs mailGo)');
+  assert.deepEqual(parseGoto('Q-b-80'), { panel: 'Q-b-80' }, 'X2d: a question opens the window\'s panel on it');
+  assert.deepEqual(parseGoto('MAIL-b-9'), { tab: 'records', mail: 'MAIL-b-9' }, 'X2d: a mail opens Records with Mail on (pages/ledger-acts.mjs mailGo)');
   assert.deepEqual(parseGoto('DEC-a-824'), { tab: 'records', find: 'DEC-a-824' });
   assert.deepEqual(parseGoto('DIR-12'), { tab: 'records', find: 'DIR-12' });
   assert.deepEqual(parseGoto('RM-b-38'), { tab: 'roadmap', rm: 'RM-b-38' });
@@ -146,4 +146,17 @@ test('a chip with a project under All projects opens the record in that project 
   const html = fs.readFileSync(new URL('../engine/dash/index.html', import.meta.url), 'utf8');
   const go = html.slice(html.indexOf('function ridGo('), html.indexOf('function placeSet('));
   assert.match(go, /if \(project && S\.project === 'all'\) \{ S\.project = project; openStream\(\); \}/, go);
+});
+
+// controller-window X2d (X2-PLAN 3, RM-a-104): a Q chip (prose.mjs idChip, a Docs or Records chip) and a typed Q-n open the controller
+// window's inbox panel on that question (cwindow.mjs question: Needs you, the question marked; Resolved if answered since) - the page stays;
+// a typed MAIL opens Records with Mail on (pages/ledger-acts.mjs mailGo). No jump goes to the Inbox page.
+test('X2d a Q chip opens the panel on that question; the go-to box sends a Q there and a MAIL to Records', () => {
+  const html = fs.readFileSync(new URL('../engine/dash/index.html', import.meta.url), 'utf8');
+  const go = html.slice(html.indexOf('function ridGo('), html.indexOf('function placeSet('));
+  assert.match(go, /if \(k === 'Q'\) \{ cwin\.question\(id\); return; \}/, 'a Q chip: the panel, on that question');
+  assert.doesNotMatch(go, /'inbox'/, 'no Q goes to the Inbox page');
+  const open = html.slice(html.indexOf('function gotoOpen('), html.indexOf("document.addEventListener('submit'"));
+  assert.match(open, /if \(g\.panel\) \{ cwin\.question\(g\.panel\); return; \}/, 'a typed Q-n');
+  assert.match(open, /if \(g\.mail\) \{ mailGo\(C, g\.mail, null\); return; \}/); assert.match(html, /import \{[^}]*\bmailGo\b[^}]*\} from '\/pages\/ledger-acts\.mjs'/, 'mailGo is Records\'');
 });

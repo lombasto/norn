@@ -207,7 +207,7 @@ test('Tests tab: the summary (numbers, alerts as Inbox questions) and each sub-v
     assert.deepEqual([first.project, first.sub, first.git.points.length], ['kestrel', 'suite', 2]);
     const s = await view('suite');
     assert.equal(s.d.alerts.length, 1);
-    assert.match(s.html, /id="tests-alerts"[^]*failed 3 times under load[^]*data-act="answer"[^]*data-choice="a"[^]*quarantine this test - recommended[^]*data-tab="inbox"/);
+    assert.match(s.html, /id="tests-alerts"[^]*failed 3 times under load[^]*data-act="answer"[^]*data-choice="a"[^]*quarantine this test - recommended[^]*data-act="cw-panel" data-id="Q-[^"]+">Open in Inbox/, 'X2d: the alert opens its question in the window\'s inbox panel');
     assert.match(s.html, /id="tests-sum"[^]*<b class="mono">805<\/b><span class="small mute">test cases \(git\)[^]*<b class="mono">0\.38:1<\/b><span class="small mute">test lines per code line[^]*alerts: they need you/);
     for (const re of [/id="tests-time"/, /data-chart="tests-count"/, /data-chart="tests-lines"/]) assert.match(s.html, re);
     assert.match(s.html, /aria-label="test cases per day \(tests\), 2026-11-18 to 2026-11-19: test cases 805"/);   // UX review 6: the unit in the label

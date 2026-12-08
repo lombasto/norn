@@ -56,7 +56,7 @@ test('Records: one chip row Directives / Decisions, state / age / lane filters, 
   const decs = only({ kinds: new Set(['decision']) });
   assert.match(decs, /data-show="directive" aria-pressed="false">Directives <b>2<\/b>/); assert.match(decs, /data-show="decision" aria-pressed="true">/);
   assert.doesNotMatch(decs, /id="rec-directives"|id="rec-DIR-7"/, 'Directives off: no Directives table'); assert.match(decs, /id="rec-decisions"/);
-  assert.match(only({ kinds: new Set() }), /Pick Directives or Decisions above\./, 'both kinds off: no table, a hint');
+  assert.match(only({ kinds: new Set() }), /Pick Directives, Decisions or Mail above\./, 'every kind off: no table, a hint');
   const forced = only({ states: new Set(['force']) }); assert.match(forced, /data-show="force" aria-pressed="true"/); assert.match(forced, /data-show="ended" aria-pressed="false">Ended <b>1<\/b>/);
   const young = only({ age: '7' }); assert.match(young, /data-act="rec-age" data-show="7" aria-pressed="true"/); assert.match(young, /data-act="rec-age" data-show="" aria-pressed="false"/);
   const lane = only({ lane: 'alpha' }); assert.match(lane, /lane: <b>alpha<\/b>/); assert.match(lane, /data-act="rec-lane" data-show="alpha" aria-pressed="true">alpha <b>1<\/b>/);

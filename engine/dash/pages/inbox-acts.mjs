@@ -1,6 +1,6 @@
 // The Inbox page's handlers: data-act -> fn(el, c), dispatched by index.html's one registry (see pages/lanes-acts.mjs for c).
-// A chip shows or hides its group (Questions, Cards, Resolved, Mail); the view stays in pages/inbox.mjs through stream repaints. readable-text
-// S8: Mail loads its mails (GET /api/mail) when it is turned on, and a MAIL chip in any text opens it there (open-mail).
+// A chip shows or hides its group (Questions, Cards, Resolved); the view stays in pages/inbox.mjs through stream repaints. X2d: the agents'
+// mail is a kind on the Records page (pages/ledger-acts.mjs open-mail).
 // inbox-live S1 (owner DIR-a-89: "i hit send, then nothing"): the buttons that answer a question (an option, Send, "already answered in",
 // "Yes, rule it", "Got it" - on the Inbox, the controller window's inbox panel and the Tests page) show at once that the tap was taken: the pressed
 // button reads "sending" and every answer button of that question is disabled until the repaint, typed words stand in the question's
@@ -184,29 +184,8 @@ export function proseLinks(c) {
       proseSwap(c); }, () => { /* unanswered: the chips stay copy chips this session */ });
   }
 }
-// ---- readable-text S8 (DEC-b-391): the Mail group's mails, asked for only when the group is turned on or a MAIL chip is followed - never
-// with /api/inbox. The list is the one of its read (the group says when): a stream repaint does not refetch it, "Read again" does.
-// limit: the route's default unless "older" doubles it (up to the route's max); the group shows "loading" from the tap on
-async function mailLoad(c, { id = null, limit = null } = {}) {
-  const p = c.S.project; inboxView.mail = { ...(inboxView.mail?.project === p ? inboxView.mail : {}), project: p, loading: true };
-  try { const v = await c.get(`/api/mail?project=${encodeURIComponent(p)}${limit ? `&limit=${limit}` : ''}${id ? `&id=${encodeURIComponent(id)}` : ''}`);
-    inboxView.mail = { project: p, mails: v.mails, n: v.n, limit: v.limit, max: v.max, at: new Date().toISOString() }; }
-  catch (e) { inboxView.mail = null; c.err(`Mail failed: ${e.message}`); }   // the group offers its read again; the bar says why
-}
-const mailRead = (c, o) => { const done = mailLoad(c, o); c.render(); done.then(() => c.render()); };   // painted at once as loading, then with the mails
-/** a MAIL chip (prose.mjs idChip): the Inbox, in the chip's project, with Mail on and that mail as the page's place - marked and scrolled to
- *  after the paint like a found question (lanes-acts.mjs placeEl: q-<id>); a new history entry, so Back returns. The go-to box (index.html
- *  gotoOpen) opens a typed MAIL through it too */
-export async function mailGo(c, id, project) {
-  projTo(c, project); inboxView.show.add('mail'); await mailLoad(c, { id });
-  const S = c.S; S.tab = 'inbox'; S.sub = null; S.place = { tab: 'inbox', id }; S.placeGo = true; history.pushState(null, '', c.tabUrl()); c.render();
-}
 export const acts = {
-  'inbox-show': (b, c) => { const s = inboxView.show, k = b.dataset.show; if (s.has(k)) { s.delete(k); c.render(); return; }
-    s.add(k); if (k === 'mail') mailRead(c); else c.render(); },
-  'inbox-mail-read': (b, c) => mailRead(c),
-  'inbox-mail-more': (b, c) => { const v = inboxView.mail; mailRead(c, { limit: Math.min(v.max, v.limit * 2) }); },
-  'open-mail': (b, c) => mailGo(c, b.dataset.mail, b.dataset.project),
+  'inbox-show': (b, c) => { const s = inboxView.show, k = b.dataset.show; if (s.has(k)) s.delete(k); else s.add(k); c.render(); },
   // the Inbox's Choose carries a choice only once a card is selected. I1 (PLAN 3.6): words in the question's box go with it exactly as he
   // typed them (no trim, no rewrite: the dashboard records them itself); an empty box = the card's own "(b) text"
   answer: (b, c) => { const d = b.dataset; if (!d.choice) return; const w = document.getElementById('ans-' + d.id)?.value ?? '', typed = !!w.trim(), text = typed ? w : d.text;
