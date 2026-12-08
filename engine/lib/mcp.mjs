@@ -14,9 +14,10 @@ import { genAfterPolicy, projectNew, SetupError } from './setup.mjs';
 import { scan, interviewOf, proposalOf, adoptDecide, adoptApply, renderProposal, AdoptError, PARTS } from './adopt.mjs';
 import { POLICY_DEFAULTS, settingsView, applySettings, onlyChanged, floorChanges, withDefaults, merged, split, generatedLines, rewriteMarked, getPath, executorsFor } from './policy.mjs';
 import { providersOf, executorExtra } from './executors.mjs';
-import { renderCheckin, CHECKIN_PROMPT } from './tick.mjs';
+import { checkinText, CHECKIN_PROMPT } from './tick.mjs';
 import { tryDigest, digestIds } from './digest.mjs';
 import { renderDigest } from './views.mjs';
+import { tokensOf } from './tokens.mjs';
 import { formatInstructions } from './instructions.mjs';
 import { formatPlan } from './plan.mjs';
 import { checkMail, sendMail, ackMail, formatMail, mailRole } from './mail.mjs';
@@ -230,7 +231,7 @@ function pack(ctx, role) {
     if (!ctx.project) return fs.readFileSync(CHECKIN_PROMPT, 'utf8');
     const budgetFile = path.join(metaRoot(ctx.env), 'local', 'budget.json');
     const budget = fs.existsSync(budgetFile) ? JSON.parse(fs.readFileSync(budgetFile, 'utf8').replace(/^﻿/, '')) : {};
-    return fs.readFileSync(renderCheckin(ctx.project, { budgetFile, budget }), 'utf8');
+    return checkinText(ctx.project, { budgetFile, budget });
   }
   const v = { project: ctx.project?.name || '(no project)', state: fwd(path.resolve(ctx.state)), norn: `node "${fwd(META_CLI)}"`, meta: `node "${fwd(META_CLI)}"`, records: fwd(RECORDS_DOC) };
   return fs.readFileSync(CONTROLLER_PROMPT, 'utf8').replace(/\{\{(\w+)\}\}/g, (_, k) => v[k] ?? `{{${k}}}`);
@@ -248,18 +249,42 @@ function otherControllers(ctx) {
   }
   return out;
 }
+// usage-context S6 (RM-a-102): the one boot text - the role pack, the state digest JSON, the rendered resume digest - for norn_boot, `norn boot`
+// and the tick's <state>/CONTROLLER.rendered.md, so a session off the MCP reads the same generated file. It writes nothing (no heartbeat:
+// only a live MCP session is a controller the others should see). other_controllers leaves this process out, as the MCP boot always did.
+// The controller's cap is BOOT_TOKENS: its pack is ~4k tokens, and a hand session re-read ~300k of hand-kept notes each call; 15k keeps the
+// state in one read at ~5 % of that. Over it the digest's oldest rows go first (most hours, then the lowest id); never the pack. The
+// check-in has no cap: its pack alone is ~12k, and it acts on every row of the level-triggered digest, so it never loses one.
+export const BOOT_TOKENS = 15000;
+const rowAge = r => Number.isFinite(r.hours) ? r.hours : Number.isFinite(r.days) ? r.days * 24 : -1;
+const ALWAYS = ['finished', 'queued', 'questions', 'ended', 'directives'];   // renderDigest prints these sections even when empty
+export function bootText(state, project, role, { env = process.env, resume = tryDigest(state, project || {}), budget = role === 'controller' ? BOOT_TOKENS : Infinity } = {}) {
+  const ctx = { state, project, env }, s = loadState(state), items = Object.values(s.items), lh = ctxLanes(ctx);
+  const runs = items.filter(i => i.kind === 'run'), lastCk = runs.filter(i => i.data.kind === 'checkin').at(-1), head = pack(ctx, role);
+  const base = { project: project?.name ?? null, to_act: items.filter(i => controllerTodo(i, lh, state, s)).length,
+    running: runs.filter(i => i.state === 'running').map(i => ({ run: i.id, lane: i.data.lane ?? null, executor: i.data.executor ?? i.data.kind })),
+    last_checkin: lastCk ? { run: lastCk.id, state: lastCk.state, ts: lastCk.history[0].ts } : null,
+    other_controllers: otherControllers(ctx).map(h => ({ pid: h.pid, via: h.via, ts: h.ts })), pause: readPause(pauseFiles(state)) };   // RM-37: the mode in force (null = none)
+  // the rows oldest first; cut k = the digest without its k oldest rows
+  const rows = resume.error ? [] : Object.entries(resume.sections).flatMap(([k, v]) => v.map(r => ({ k, r })))
+    .sort((a, b) => rowAge(b.r) - rowAge(a.r) || (idNum(a.r.id) || Infinity) - (idNum(b.r.id) || Infinity));
+  const render = n => {
+    const gone = new Set(rows.slice(0, n).map(x => x.r)), d = resume.error ? resume : { ...resume, sections: Object.fromEntries(Object.entries(resume.sections)
+      .map(([k, v]) => [k, v.filter(r => !gone.has(r))]).filter(([k, v]) => v.length || ALWAYS.includes(k) || !resume.sections[k].length)) };
+    const digest = { project: base.project, to_act: base.to_act, digest: d.error ? { error: d.error } : digestIds(d), ...base };
+    const cut = n ? `\n- ${n} older digest row${n === 1 ? '' : 's'} left out for the ${budget}-token budget: norn digest shows every row` : '';
+    return { digest, text: head + '\n\n## State digest\n' + JSON.stringify(digest, null, 1) + '\n\n' + (d.error ? `## Digest\n- could not be built: ${d.error}` : renderDigest(d, { level: 2 }) + cut) };
+  };
+  let lo = 0, hi = rows.length;   // the fewest rows cut that fits (binary search: the text shrinks as rows go); all cut when even that does not fit
+  if (tokensOf(render(0).text) <= budget) hi = 0;
+  while (lo < hi) { const mid = (lo + hi) >> 1; if (tokensOf(render(mid).text) <= budget) hi = mid; else lo = mid + 1; }
+  return render(hi);
+}
 function boot({ role }, ctx) {
   if (ctx.profile === 'checkin' && role !== 'checkin') bad('profile checkin boots only the checkin role');
   heartbeat(ctx);
-  const s = st(ctx), items = Object.values(s.items);
-  const runs = items.filter(i => i.kind === 'run');
-  const lastCk = runs.filter(i => i.data.kind === 'checkin').at(-1);
-  const resume = tryDigest(ctx.state, ctx.project || {});   // the level-triggered resume digest, or the error that stopped it
-  const lh = ctxLanes(ctx), digest = { project: ctx.project?.name ?? null, to_act: items.filter(i => controllerTodo(i, lh, ctx.state, s)).length, digest: resume.error ? { error: resume.error } : digestIds(resume),
-    running: runs.filter(i => i.state === 'running').map(i => ({ run: i.id, lane: i.data.lane ?? null, executor: i.data.executor ?? i.data.kind })),
-    last_checkin: lastCk ? { run: lastCk.id, state: lastCk.state, ts: lastCk.history[0].ts } : null,
-    other_controllers: otherControllers(ctx).map(h => ({ pid: h.pid, via: h.via, ts: h.ts })), pause: readPause(pauseFiles(ctx.state)) };   // RM-37: the mode in force (null = none)
-  return { text: pack(ctx, role) + '\n\n## State digest\n' + JSON.stringify(digest, null, 1) + '\n\n' + (resume.error ? `## Digest\n- could not be built: ${resume.error}` : renderDigest(resume, { level: 2 })), data: { role, digest } };
+  const { text, digest } = bootText(ctx.state, ctx.project, role, { env: ctx.env });
+  return { text, data: { role, digest } };
 }
 function status(a, ctx) {
   if (a.project && a.project !== ctx.project?.name) bad(`this server serves ${ctx.project?.name ?? 'no named project'}, not ${a.project}`);
