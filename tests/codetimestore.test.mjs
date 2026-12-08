@@ -196,3 +196,32 @@ test('a day without unplaced_us is refused (old_version), not summed as 0; the n
   assert.deepEqual([D.slots, D.kinds.dash.profiles, D.kinds.dash.unplaced_us], [['20261201-1200'], 1, 0]);
   assert.deepEqual([timeAt({ state, now: NOW }).kinds.dash.profiles, timeAt({ state, now: NOW }).skipped.old_version], [2, 0]);
 });
+
+// RM-a-93 S2: the readers join the other homes' copies (<state>/homes/<h>/code/time/days/: S1's publish, then the fetch)
+const copyHome = (state, from, h) => fs.cpSync(path.join(timeDir(from), 'days'), path.join(state, 'homes', h, 'code', 'time', 'days'), { recursive: true });
+
+test('timeAt joins the other home\'s days, shares per kind over the joined busy time', async () => {
+  const here = setup(), there = setup();
+  handOverTime(here.state, line(NOW - 60 * MIN, {}, { f: [['b', 5, 400000, 450000]] }));
+  handOverTime(there.state, line(NOW - DAY, {}, { f: [['a', 2, 300000, 300000], ['b', 5, 100000, 100000]] }));
+  handOverTime(there.state, line(NOW - 8 * DAY, {}, { f: [['b', 5, 900000, 900000]] }));   // a copy that left the window: never read
+  foldTime({ ...here, now: NOW }); foldTime({ ...there, now: NOW }); copyHome(here.state, there.state, 'b');
+  const t = timeAt({ state: here.state, now: NOW });
+  assert.deepEqual([t.ok, t.homes, t.kinds.dash.profiles, t.kinds.dash.busy_us], [true, { b: { to: '2026-12-01' } }, 2, 800000]);
+  assert.deepEqual(t.fns.filter(e => e.file === 'lib/x.mjs'), [{ kind: 'dash', file: 'lib/x.mjs', name: 'b', line: 5, self_us: 500000, total_us: 550000, share: 0.625 }, { kind: 'dash', file: 'lib/x.mjs', name: 'a', line: 2, self_us: 300000, total_us: 300000, share: 0.375 }]);
+  const top = await timeTop({ state: here.state, now: NOW });
+  assert.deepEqual([top.homes, top.kinds, top.fns], [t.homes, t.kinds, t.fns.slice(0, TIME_STORE.top)]);
+  const f = await timeFile({ state: here.state, repo: here.repo, file: 'lib/x.mjs', now: NOW });
+  assert.deepEqual([f.self_us, f.stale, f.fns.map(x => [x[0], x[3]])], [800000, false, [['b', 500000], ['a', 300000]]]);
+});
+
+test('the head line names both computers and the day the copy ends; with no copy the answer and the head line are as before (this computer)', () => {
+  const here = setup(), there = setup();
+  handOverTime(here.state, line(NOW - 60 * MIN)); foldTime({ ...here, now: NOW });
+  assert.deepEqual(timeAt({ state: here.state, now: NOW }).homes, {});
+  assert.match(run(here.state, here.repo).out[0], /^code time on this computer, the last 7 days \(2026-11-26 to 2026-12-02\)/);
+  handOverTime(there.state, line(NOW - DAY)); foldTime({ ...there, now: NOW }); copyHome(here.state, there.state, 'b');
+  const head = run(here.state, here.repo).out[0];
+  assert.match(head, /^code time on 2 computers \(here and home b to 2026-12-01\), the last 7 days \(2026-11-26 to 2026-12-02\), CPU time by sampling profilers: dash: 2 profiles/);
+  assert.doesNotMatch(head, /this computer/);
+});
