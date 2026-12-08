@@ -5,7 +5,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { record, loadState, KINDS, RecordError, holdOf, holdWho, hhmm, laneId, homeOf } from '../../lib/records.mjs';
 import { ConfigError, loadProject, loadMachine, metaRoot, fwd } from '../../lib/config.mjs';
 import { loadPlan, formatPlan } from '../../lib/plan.mjs';
-import { usageReading } from '../../lib/status.mjs';
+import { usageReading } from '../../lib/liveusage.mjs';
 import { readiness, RunRefused, RunError, laneWriter, crewLoad, fillQueue, fillWords } from '../../lib/runs.mjs';
 import { withCrew, crewState, readCrew, CrewError, CREW_ACTS, lookWords, actPlan, planDecision, proposeLesson } from '../../lib/crew.mjs';
 import { LESSON_VERBS, parseRef, lessonRef } from '../../lib/lessons.mjs';

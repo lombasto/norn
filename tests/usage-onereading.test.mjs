@@ -10,7 +10,8 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { cleanTmp, mkTmp } from './helpers/tmp.mjs';
 import { fixture, budget0 } from './helpers/dash-fixture.mjs';
-import { writeStatus, usageReading, readingFile, readingStamp } from '../engine/lib/status.mjs';
+import { writeStatus } from '../engine/lib/status.mjs';
+import { usageReading, readingFile, readingStamp } from '../engine/lib/liveusage.mjs';
 import { usageUsd } from '../engine/lib/livecost.mjs';
 
 after(cleanTmp);

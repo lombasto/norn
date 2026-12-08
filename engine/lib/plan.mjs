@@ -2,7 +2,7 @@
 // the account's usage reading + the merge queue in -> the plan model out); loadPlan gathers those inputs from a state dir; the dashboard tab
 // (/api/plan), `norn plan` and the MCP tool norn_plan are thin front ends over it. Nothing here re-implements a gate: the hold-ups
 // are the words for the terms the fill's own walk wrote (runs.mjs readiness), the order is queueOf (the fill's order), run
-// successors are after.mjs follow, usage is the account's one reading (status.mjs usageReading) and billing.mjs's API spend.
+// successors are after.mjs follow, usage is the account's one reading (liveusage.mjs usageReading) and billing.mjs's API spend.
 // R2: one line per real chain (a step = one lane + stage, newest run wins), a run's time = its whole family, ETAs count the merge,
 // one day-aware clock ("today 21:41", "Fri 02:13") with the zone named once, plain names (lane title, else the lane humanized).
 import path from 'node:path';
@@ -159,7 +159,7 @@ export function estimator(runs, { per = null } = {}) {
 const isHeld = t => /^(usage:|resources:|PAUSED|MERGE )/.test(t);
 
 // ---------- forecast: the account's one usage reading + the budget ----------
-// usage-onereading S3 (RM-a-129): the reading (status.mjs usageReading), never the viewed project's STATUS.md - that copy is as old as its
+// usage-onereading S3 (RM-a-129): the reading (liveusage.mjs usageReading), never the viewed project's STATUS.md - that copy is as old as its
 // project's last tick (the Sappers view's 102 %); a null reading (none yet, or counted under another budget) is unknown, never an old number
 /** forecastOf({ reading (usageReading | null), api (billing.mjs spendDay: API billing's last 24 h | null), budget, now, queuedCost? {pct, n, of, rough} }) */
 export function forecastOf({ reading = null, api = null, budget = {}, now = Date.now(), queuedCost = null } = {}) {
@@ -194,7 +194,7 @@ export function forecastOf({ reading = null, api = null, budget = {}, now = Date
 const SHAPE = { done: 'check', merged: 'check', running: 'play', ready: 'ring', waiting: 'ring', offered: 'ring', held: 'pause', ruling: '!', stopped: 'stop', withdrawn: 'stop' };
 const LIVE = ['queued', 'running', 'claimed'];
 /**
- * buildPlan({ project, runs: run items (fold), ready: the fill walk's rows (runs.readiness), reading (status.mjs usageReading | null),
+ * buildPlan({ project, runs: run items (fold), ready: the fill walk's rows (runs.readiness), reading (liveusage.mjs usageReading | null),
  *   api (billing.mjs spendDay | null: API billing's last 24 h), budget,
  *   merges: { rows (mergeQueue order), error? }, roadmap: [{ id, title, links }], lanes: [{ name, title }], prs (prcache.mjs fixFacts),
  *   states (lanestate.mjs lanesState: one laneState per lane), now, zone })
@@ -444,7 +444,7 @@ export function buildPlan({ project = null, runs = [], ready = [], reading = nul
   return { project, now: new Date(now).toISOString(), zone, upnext, chains, landing, landing_error: merges?.error ?? null, backlog, priorities: PRIORITIES, forecast, method: ESTIMATE_METHOD };
 }
 
-/** gather the inputs from a state dir and build the plan. o: { state, project (loaded project.json), budget, reading (status.mjs usageReading of the
+/** gather the inputs from a state dir and build the plan. o: { state, project (loaded project.json), budget, reading (liveusage.mjs usageReading of the
  * state root under budget: the caller reads it - status.mjs reaches plan.mjs through speed.mjs), now, git } */
 export function loadPlan({ state, project = null, budget = {}, reading = null, now = Date.now(), git } = {}) {
   const runs = Object.values(fold(readEvents(recordsFile(state, 'run'))).items);

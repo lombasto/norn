@@ -19,7 +19,7 @@ const W = (code, text, o = {}) => ({ code, text, reason: o.reason ?? text, fix: 
 /**
  * one fill-walk term -> { code, text, reason, fix, clears, setting, command?, file?, resume?, run? }.
  * ctx: { label (run id -> its name; default the id), now, billing (the budget billing key), reading (the account's usage reading,
- *   status.usageReading: its next reset, models[] calib_at / rated; null = stale or none: no reset or calibration words),
+ *   liveusage.usageReading: its next reset, models[] calib_at / rated; null = stale or none: no reset or calibration words),
  *   clock ((ms, now) -> words; default the UTC minute; the Plan passes its day-aware dayClock - plan.mjs imports this module, not back) }
  */
 export function waitWords(term, { label = id => id, now = Date.now(), billing = null, reading = null, clock = ms => hhmm(new Date(ms).toISOString()) } = {}) {
