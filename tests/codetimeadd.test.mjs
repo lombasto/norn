@@ -2,8 +2,9 @@
 // profile of a project that is not Norn, as one time line of its source. py-spy's raw output (the shape py-spy 0.4.4 wrote here: frames
 // `name (<full path>:<line>)`, `<frozen ...>` frames, an empty stack ` 1`), a real `node --cpu-prof` profile (the same numbers as
 // compactProfile), Rust folded stacks over a committed repo's code graph (a unique symbol placed, an ambiguous one not), the refusals,
-// and a source's shares kept apart from node's.
-// reads: engine/lib/codetimeadd.mjs, engine/lib/codetimestore.mjs, engine/lib/codetime.mjs, engine/lib/codegraph.mjs
+// and a source's shares kept apart from node's. RM-a-95 S1: a browser profile's loopback dashboard URLs placed in the repo files
+// dashserved.mjs names, another host's frames other.
+// reads: engine/lib/codetimeadd.mjs, engine/lib/codetimestore.mjs, engine/lib/codetime.mjs, engine/lib/codegraph.mjs, engine/lib/dashserved.mjs
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -144,4 +145,38 @@ test('(5) a source\'s shares never mix with node\'s: each over its own busy time
   assert.equal(t.kinds.dash.busy_us, 400000, 'node\'s busy time holds none of the source\'s');
   assert.equal(fnOf(t, 'dash', 'a').share, 100000 / 400000);
   assert.equal(fnOf(t, 'file:play', 'inner').share, 100000 / 360000);
+});
+
+// RM-a-95 S1: a browser profile (DevTools > Performance > save, Profiler.stop) names its scripts by the dashboard's URLs: a loopback URL
+// is the repo file engine/lib/dashserved.mjs servedFile names; any other host, or a URL the dashboard serves no file for, is other
+const DASH = { 'engine/dash/ui.mjs': 'export function boot() {}\n', 'engine/dash/pages/lanes.mjs': 'export function lanesPage() {}\n', 'engine/lib/nid.mjs': 'export const NID = 1;\n', 'engine/dash/server.mjs': '// served to no browser\n' };
+const browserProf = urls => {
+  const cf = (functionName, url, lineNumber = 0) => ({ functionName, url, lineNumber, columnNumber: 0, scriptId: String(lineNumber) });
+  const tops = urls.map(([name, url], i) => ({ id: 10 + i, callFrame: cf(name, url, i + 1) }));
+  return JSON.stringify({ nodes: [{ id: 1, callFrame: cf('(root)', '', -1), children: [2, ...tops.map(n => n.id)] }, { id: 2, callFrame: cf('(idle)', '', -1) }, ...tops],
+    samples: [2, ...tops.flatMap(n => [n.id, n.id])], timeDeltas: [1000, ...tops.flatMap(() => [500, 500])], startTime: 0, endTime: 1000 + tops.length * 1000 });
+};
+
+test('(6) a browser .cpuprofile whose frames are loopback dashboard URLs is placed in engine/dash files (and engine/lib/nid.mjs)', () => {
+  const s = setup(DASH), f = s.put('dash.cpuprofile', browserProf([['boot', 'http://127.0.0.1:4317/ui.mjs'], ['lanesPage', 'http://localhost:4317/pages/lanes.mjs?v=2'], ['NID', 'http://[::1]:4317/lib/nid.mjs']]));
+  const a = run(s, 'add', f, '--source', 'browser');
+  assert.equal(a.code, 0, a.err);
+  const L = JSON.parse(spool(s.state)[0][1]);
+  assert.deepEqual(Object.keys(L.files).sort(), ['engine/dash/pages/lanes.mjs', 'engine/dash/ui.mjs', 'engine/lib/nid.mjs']);
+  assert.deepEqual(L.files['engine/dash/ui.mjs'].f.map(x => x[0]), ['boot']);
+  assert.equal(L.files['engine/dash/ui.mjs'].len, hashOf(DASH['engine/dash/ui.mjs']).len, 'the file\'s own content');
+  assert.equal(L.own_us, 3000); assert.equal(L.other_us, 0);
+});
+
+test('(7) a frame of another host, or a loopback URL the dashboard serves no file for, stays other', () => {
+  const s = setup(DASH), f = s.put('mixed.cpuprofile', browserProf([['boot', 'http://127.0.0.1:4317/ui.mjs'], ['cdn', 'https://cdn.example.com/ui.mjs'], ['lan', 'http://192.168.1.5:4317/ui.mjs'],
+    ['srv', 'http://127.0.0.1:4317/server.mjs'], ['up', 'http://127.0.0.1:4317/../engine/dash/server.mjs']]));
+  const a = run(s, 'add', f, '--source', 'browser');
+  assert.equal(a.code, 0, a.err);
+  const L = JSON.parse(spool(s.state)[0][1]);
+  assert.deepEqual(Object.keys(L.files), ['engine/dash/ui.mjs']);
+  assert.deepEqual(L.files['engine/dash/ui.mjs'].f.map(x => x[0]), ['boot']);
+  assert.equal(L.own_us, 1000); assert.equal(L.other_us, 4000);
+  const only = s.put('away.cpuprofile', browserProf([['cdn', 'https://cdn.example.com/ui.mjs']]));
+  assert.equal(run(s, 'add', only, '--source', 'browser').code, 2, 'no frame under the repo: refused');
 });
