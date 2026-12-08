@@ -108,7 +108,6 @@ const UNDECIDED = new Map([
   ['tests/setup-keeps-keys.test.mjs', 'reached by stem / graph: setup, project add/remove (setup.mjs stem)'],
   ['tests/setup.test.mjs', 'reached by stem / graph: setup, doctor, project (setup.mjs stem)'],
   ['tests/shot.test.mjs', 'reached by stem / graph: shot (shot.mjs stem)'],
-  ['tests/sizing.test.mjs', 'reached by stem / graph: size (sizing.mjs stem)'],
   ['tests/slop-fix.test.mjs', 'reached by stem / graph: slop fix (slop/** imported)'],
   ['tests/slop-gate.test.mjs', 'reached by stem / graph: slop check, merge-brief (slop/**, mergebrief.mjs reached)'],
   ['tests/slop-lint.test.mjs', 'reached by stem / graph: slop check (slop/** imported)'],
