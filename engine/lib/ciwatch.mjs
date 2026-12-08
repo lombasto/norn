@@ -1,13 +1,17 @@
 // META-CIWATCH: the project's CI, read through gh (project.json `ci: {repo, workflow?, branch?}`, the WASTE-CI-SIGNAL key).
 // One cache file per state dir (<state>/ci-main.json) serves the STATUS line (status.mjs ciMainLine), the gate fact (ciProbe) and
 // the digest row (digest.mjs sec. 6): each call makes AT MOST ONE gh call - the run list once per CI_TTL_MS, or (inside the TTL)
-// the failed log of the current red run, once per red run - plus, once per cache file, the repo's workflow list when `ci.workflow`
-// is not set (workflowOf: a monorepo's workflow is named after its project, not ci.yml). gh absent / logged out / timed out never
-// throws: the last runs stay, with `error` (gh's own first stderr line in it).
+// for the current red run, once per red run, its job list (the jobs API) and then, unless the jobs cleared it, its failed log - plus,
+// once per cache file, the repo's workflow list when `ci.workflow` is not set (workflowOf: a monorepo's workflow is named after its
+// project, not ci.yml). gh absent / logged out / timed out never throws: the last runs stay, with `error` (gh's own first stderr line in it).
 // RED = the newest run that concluded failure (or timed_out / startup_failure) with no success created after it: level-triggered,
-// it stays red while later runs are in progress or cancelled and leaves only when a LATER run on main is green.
+// it stays red while later runs are in progress or cancelled and leaves only when a LATER run on main is green. A GAP run is green:
+// GitHub calls a run failure when a macOS leg got no runner, whatever ci.yml's `suite` gate says, and run list has no job field, so
+// the jobs read marks a red run whose `suite` passed and whose every other bad job is a not-run macOS leg (`gap` on the cached run,
+// the STATUS line names it); it clears an older red as a success does (RM-5, decision of 8 Dec).
 // ciJunit: each completed run of main or a pull request whose `norn-junit` artifact holds a pytest junit xml becomes case-log rows
 // marked `ci` (testcache.mjs appendCases), a bounded number per call; `norn tests ci-sync` runs it, the tick starts that.
+// legVerdicts: per matrix leg of one run, ok / not-run (GitHub gave it no runner) / red; ci.yml's `suite` gate and the jobs read use it.
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -20,20 +24,45 @@ export const CI_TTL_MS = 10 * 60000;
 const FIELDS = 'databaseId,conclusion,status,headSha,createdAt';
 const LIST_N = 10;
 const RED = ['failure', 'timed_out', 'startup_failure'];
+const GATE_JOB = 'suite', MAC_LEG = /^(.+) \((macos[^)]*)\)$/, NO_RUNNER = 'GitHub gave no runner';
 // proc-hygiene: gh starts git; its timeout kills the tree (an orphaned 'git config --get-regexp ...gh-resolved' was gh's)
 const ghCli = (args, { timeout = 20000 } = {}) => { const r = boundedSync('gh', args, { timeout, maxBuffer: 64 * 2 ** 20 }); if (r.error) throw r.error;
   const why = String(r.stderr ?? '').split(/\r?\n/).map(l => l.trim()).find(Boolean);
   if (r.status !== 0) throw new Error(`gh exited ${r.status}${why ? `: ${why}` : ''}`); return r.stdout; };
 export const ciCacheFile = state => path.join(state, 'ci-main.json');
 
-/** the red run of a run list (any order), or null */
+const newest = runs => [...runs].filter(r => r && Date.parse(r.createdAt)).sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+/** the red run of a run list (any order), or null; a gap run counts as a success */
 export function redRun(runs = []) {
-  const by = [...runs].filter(r => r && Date.parse(r.createdAt)).sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
-  for (const r of by) {
-    if (r.conclusion === 'success') return null;
+  for (const r of newest(runs)) {
+    if (r.conclusion === 'success' || r.gap) return null;
     if (RED.includes(r.conclusion)) return r;
   }
   return null;
+}
+/** the gap run that is main's verdict (the newest run that concluded success, red or with a gap has the gap), or null */
+const gapRun = runs => { for (const r of newest(runs)) { if (r.gap) return r; if (r.conclusion === 'success' || RED.includes(r.conclusion)) return null; } return null; };
+
+/** each matrix leg of a run from its job list (the jobs API: name, status, conclusion, steps, runner_name) and the legs' name pattern
+ *  (`rust (*)`, * = a matrix value) -> [{ leg, value, verdict, id, conclusion }]. `not-run`: cancelled with no step and no runner, the
+ *  shape GitHub leaves when no runner took the job (macOS capacity, 8 Dec: "not acquired by Runner of type hosted"); `ok`: success;
+ *  anything else, or no record of the leg, is `red` - a leg that ran and was cancelled, timed out or failed is a real red (RM-5) */
+export function legVerdicts(jobs = [], pattern = '', values = []) {
+  return values.map(value => {
+    const leg = pattern.split('*').join(value), j = (jobs || []).find(x => x && x.name === leg);
+    const verdict = !j ? 'red' : j.status === 'completed' && j.conclusion === 'success' ? 'ok'
+      : j.status === 'completed' && j.conclusion === 'cancelled' && !(j.steps || []).length && !j.runner_name ? 'not-run' : 'red';
+    return { leg, value, verdict, id: j?.id ?? null, conclusion: j ? j.conclusion ?? j.status : null };
+  });
+}
+
+/** a red run's job list (the jobs API) -> its gap { legs, why } when the `suite` gate passed and every other job that is not success is
+ *  a not-run macOS leg, else null: a failed shard, a red or not-run Windows / ubuntu leg, no `suite` (another workflow) stay red */
+function notRunGap(jobs = []) {
+  const all = (jobs || []).filter(Boolean), bad = all.filter(j => j.name !== GATE_JOB && j.conclusion !== 'success');
+  if (all.find(j => j.name === GATE_JOB)?.conclusion !== 'success' || !bad.length) return null;
+  const v = bad.map(j => { const m = String(j.name).match(MAC_LEG); return m ? legVerdicts([j], `${m[1]} (*)`, [m[2]])[0] : null; });
+  return v.every(l => l?.verdict === 'not-run') ? { legs: v.map(l => l.leg), why: NO_RUNNER } : null;
 }
 
 /** failing test names from `gh run view --log-failed`: ci-suite's `NEW RED: <file> :: <name>` lines, else node's `✖ failing tests:` list */
@@ -76,37 +105,48 @@ function workflowOf(c, { repo, workflow, subdir, name, gh }) {
 
 /**
  * { repo, workflow (unset: workflowOf), branch, subdir, name (the project's, for workflowOf), cacheFile, now (Date), gh (args -> stdout; default the gh CLI) } ->
- * { runs (newest first as gh lists them), latest, workflow, red: null | { ...run, seen (ISO: when this cache first read it red), failing: [names] | null } }
+ * { runs (newest first as gh lists them; a gap run carries `gap`), latest, workflow, red: null | { ...run, seen (ISO: when this cache first read it
+ * red), failing: [names] | null }, gap: null | { run, sha, legs, why } (main's verdict is a gap run) }
  */
 export function ciMain({ repo, workflow, branch = 'main', subdir, name, cacheFile, now = new Date(), gh } = {}) {
   gh = gh || ghCli;
   const t = now.getTime();
   let c = null;
   try { c = JSON.parse(fs.readFileSync(cacheFile, 'utf8')); } catch { c = null; }
-  if (!c || !Array.isArray(c.runs)) c = { ts: -Infinity, runs: [], seen: {}, failed: {} };
+  if (!c || !Array.isArray(c.runs)) c = { ts: -Infinity, runs: [], seen: {}, failed: {}, jobs: {} };
+  const fresh = x => t - x.ts >= 0 && t - x.ts < CI_TTL_MS;
   const save = () => { try { fs.mkdirSync(path.dirname(cacheFile), { recursive: true }); fs.writeFileSync(cacheFile, JSON.stringify(c)); } catch { /* still answers */ } };
   if (!(t - c.ts >= 0 && t - c.ts < CI_TTL_MS)) {
     c.ts = t;
     try {   // gh down: the last runs and their facts stay (a red main stays red, its first-seen time stays) and the answer carries the error
       const wf = workflowOf(c, { repo, workflow, subdir, name, gh });
-      const runs = JSON.parse(gh(['run', 'list', '--repo', repo, '--workflow', wf, '--branch', branch, '-L', String(LIST_N), '--json', FIELDS]));
-      const r = redRun(runs);
+      const listed = JSON.parse(gh(['run', 'list', '--repo', repo, '--workflow', wf, '--branch', branch, '-L', String(LIST_N), '--json', FIELDS]));
+      // the jobs reads of listed runs stay (one per red run, ever): a gap run is marked again on every list
+      const jobs = Object.fromEntries(listed.filter(x => c.jobs?.[x.databaseId]).map(x => [x.databaseId, c.jobs[x.databaseId]]));
+      const runs = listed.map(x => (jobs[x.databaseId]?.gap ? { ...x, gap: jobs[x.databaseId].gap } : x)), r = redRun(runs);
       // keep only the current red run's facts (a new red run starts its own; a green drops them)
-      c = { ts: t, ...(c.wf ? { wf: c.wf } : {}), runs, seen: r ? { [r.databaseId]: c.seen?.[r.databaseId] || now.toISOString() } : {}, failed: r && c.failed?.[r.databaseId] ? { [r.databaseId]: c.failed[r.databaseId] } : {} };
+      c = { ts: t, ...(c.wf ? { wf: c.wf } : {}), runs, seen: r ? { [r.databaseId]: c.seen?.[r.databaseId] || now.toISOString() } : {}, failed: r && c.failed?.[r.databaseId] ? { [r.databaseId]: c.failed[r.databaseId] } : {}, jobs };
     } catch (e) { c.error = e.message; if (/workflow .* not found/i.test(e.message)) delete c.wf; }   // a renamed workflow: resolved again next time
     save();
   } else {
-    const r = redRun(c.runs), f = r && c.failed?.[r.databaseId];
-    if (r && r.databaseId && (!f || (f.names === null && !(t - f.ts >= 0 && t - f.ts < CI_TTL_MS)))) {
+    const r = redRun(c.runs), j = r && c.jobs?.[r.databaseId], f = r && c.failed?.[r.databaseId];
+    if (r && r.databaseId && (!j || (j.error && !fresh(j)))) {   // the jobs first: a run they clear needs no failed log
+      let gap = null, error = null;
+      try { gap = notRunGap(JSON.parse(gh(['api', `repos/${repo}/actions/runs/${r.databaseId}/jobs?per_page=100`])).jobs); } catch (e) { error = `jobs of run ${r.databaseId}: ${e.message}`; }
+      c.jobs = { ...c.jobs, [r.databaseId]: { ts: t, gap, ...(error ? { error } : {}) } };
+      if (gap) c = { ...c, runs: c.runs.map(x => (x.databaseId === r.databaseId ? { ...x, gap } : x)), seen: {}, failed: {} };
+      save();
+    } else if (r && r.databaseId && (!f || (f.names === null && !fresh(f)))) {
       let names = null;
       try { names = failedTests(gh(['run', 'view', String(r.databaseId), '--repo', repo, '--log-failed'])); } catch { names = null; }
       c.failed = { [r.databaseId]: { ts: t, names } };
       save();
     }
   }
-  const r = redRun(c.runs);
-  return { runs: c.runs, latest: c.runs[0] || null, workflow: workflow || c.wf?.file || null, ...(c.error ? { error: c.error } : {}),
-    red: r ? { ...r, seen: c.seen?.[r.databaseId] || null, failing: c.failed?.[r.databaseId]?.names ?? null } : null };
+  const r = redRun(c.runs), g = gapRun(c.runs), error = [c.error, r && c.jobs?.[r.databaseId]?.error].filter(Boolean).join('; ');
+  return { runs: c.runs, latest: c.runs[0] || null, workflow: workflow || c.wf?.file || null, ...(error ? { error } : {}),
+    red: r ? { ...r, seen: c.seen?.[r.databaseId] || null, failing: c.failed?.[r.databaseId]?.names ?? null } : null,
+    gap: g ? { run: g.databaseId, sha: g.headSha ?? null, ...g.gap } : null };
 }
 
 /** project p (with `ci` and `state`) -> its ciMain answer; p.ci.gh injects gh (tests) */

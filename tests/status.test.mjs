@@ -303,6 +303,13 @@ test('status: CI main line from gh run list, cached 10 min, a gh failure reads u
   const s = buildStatus({ state: p.state, project: 'demo', budget: readBudget(), projectsDir: path.join(t, 'none'), usageJson: {}, cacheFile: path.join(t, 'uc.json'),
     ci: { repo: 'o/r', workflow: 'ci.yml', gh, cacheFile, now: new Date(now.getTime() + 11 * 60000) } });
   assert.match(s.text, /^CI main: in_progress 66f342153 56m\r$/m);
+  // RM-5: GitHub calls the run failure, its only bad job a macOS leg GitHub gave no runner and suite passed: green, the gap named
+  const mac = { name: 'rust (macos-latest)', status: 'completed', conclusion: 'cancelled', steps: [], runner_name: '' }, ok = name => ({ name, status: 'completed', conclusion: 'success', steps: [{ name: 'Set up job' }], runner_name: 'r1' });
+  const gap = args => (args[0] === 'api' ? JSON.stringify({ jobs: [ok('rust (windows-latest)'), ok('rust (ubuntu-latest)'), mac, ok('suite')] })
+    : JSON.stringify([{ databaseId: 7, conclusion: 'failure', status: 'completed', headSha: 'cf2b2ce63aaaaaaaa', createdAt: '2026-11-07T06:47:35Z' }]));
+  const g = { repo: 'o/r', workflow: 'ci.yml', gh: gap, cacheFile: path.join(t, 'gap.json') };
+  assert.equal(ciMainLine({ ...g, now }), 'CI main: failure cf2b2ce63 1d5h', 'the list read alone');
+  assert.equal(ciMainLine({ ...g, now: new Date(now.getTime() + 60000) }), 'CI main: green cf2b2ce63 1d5h (macOS not checked on cf2b2ce: GitHub gave no runner)');
 });
 
 // META-USAGE-WEEK: the weekly estimate rolls at the weekly reset; the rate window is always the trailing 2 h (fixed clock)

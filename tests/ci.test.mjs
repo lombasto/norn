@@ -103,6 +103,49 @@ test('ci.yml: each Rust part is built once per job through ensurePart, and norn-
   assert.ok(!s.some(l => /cargo build/.test(l)), 'no second way to build');
 });
 
+// RM-5 macos-not-run: a macOS leg GitHub never gave a runner made `suite` red with no test red (8 Dec, 8 ci runs). The gate keeps its
+// line and, when the Rust result is not success, reads this attempt's jobs (ciwatch legVerdicts): a not-run macOS leg passes with a
+// ::warning:: naming the gap; a red leg, a not-run Windows/ubuntu leg or an unreadable list stays red. The script runs here against a
+// local stand-in for the API, fed the 8 Dec job record (tests/fixtures/ci/macos-not-acquired.json).
+test('ci.yml: the Rust gate passes a macOS leg GitHub gave no runner with a warning; every other bad end stays red', async () => {
+  const t = WF('ci.yml'), lines = t.split(/\r?\n/);
+  const sj = lines.indexOf('  suite:'), perm = lines.indexOf('    permissions:', sj);
+  assert.deepEqual(lines.slice(perm + 1, perm + 4).map(l => l.trim()), ['contents: read', 'actions: read', 'checks: read'], 'suite reads the job list and annotations with the run token');
+  const echo = lines.findIndex(l => l.trim() === 'echo "rust gate (windows, ubuntu, macos): ${{ needs.rust.result }}"');
+  assert.ok(echo > sj && lines[echo + 1].trim() === '[ "${{ needs.rust.result }}" = success ] || node --input-type=module -e \'', 'the gate line stays; the job list is read only when the Rust result is not success');
+  const end = lines.findIndex((l, k) => k > echo && l.trim() === "process.exit(red);' || ok=1"), js = lines.slice(echo + 2, end).join('\n') + '\nprocess.exit(red);';
+  const os = block(t, 'jobs').map(l => l.trim()).find(l => l.startsWith('os: [')).slice(5, -1).split(', ');
+  assert.ok(js.includes(`legVerdicts(jobs, "rust (*)", [${os.map(o => `"${o}"`).join(', ')}])`), 'the gate names every leg of the rust matrix');
+  assert.ok(lines.slice(sj, echo).some(l => l.trim() === 'GH_TOKEN: ${{ github.token }}'), 'the run token');
+  const [mac] = JSON.parse(fs.readFileSync(path.join(path.dirname(F), '..', '..', 'tests', 'fixtures', 'ci', 'macos-not-acquired.json'), 'utf8')).jobs;
+  const ran = (o, conclusion = 'success') => ({ id: o.length, name: `rust (${o})`, status: 'completed', conclusion, steps: [{ name: 'Set up job', conclusion: 'success' }], runner_name: 'GitHub Actions 1' });
+  const { default: http } = await import('node:http'), { spawn } = await import('node:child_process');
+  let jobs = null;
+  const srv = http.createServer((q, r) => {
+    const body = q.url.startsWith('/repos/o/r/actions/runs/7/attempts/2/jobs') && jobs ? { total_count: jobs.length, jobs }
+      : q.url === `/repos/o/r/check-runs/${mac.id}/annotations` ? [{ annotation_level: 'notice', message: 'capacity' }, { annotation_level: 'failure', message: 'The job was not acquired by Runner of type hosted even after multiple attempts' }] : null;
+    r.writeHead(body ? 200 : 500, { 'content-type': 'application/json' }).end(JSON.stringify(body || { message: 'down' }));
+  });
+  await new Promise(ok => srv.listen(0, '127.0.0.1', ok));
+  const gate = () => new Promise(ok => { const p = spawn(process.execPath, ['--input-type=module', '-e', js], { cwd: path.join(path.dirname(F), '..', '..'), windowsHide: true,
+    env: { ...process.env, GITHUB_API_URL: `http://127.0.0.1:${srv.address().port}`, GITHUB_REPOSITORY: 'o/r', GITHUB_RUN_ID: '7', GITHUB_RUN_ATTEMPT: '2', GH_TOKEN: 'x' } });
+    let out = ''; p.stdout.on('data', d => { out += d; }); p.stderr.on('data', d => { out += d; }); p.on('close', code => ok({ code, out })); });
+  try {
+    jobs = [ran('windows-latest'), ran('ubuntu-latest'), mac, { id: 9, name: 'suite', status: 'in_progress', conclusion: null, steps: [], runner_name: '' }];
+    let g = await gate();
+    assert.equal(g.code, 0, g.out);
+    assert.equal(g.out.trim(), '::warning::rust (macos-latest): not run - GitHub gave no runner (The job was not acquired by Runner of type hosted even after multiple attempts)');
+    jobs = [ran('windows-latest'), ran('ubuntu-latest'), ran('macos-latest', 'failure')];
+    g = await gate(); assert.deepEqual([g.code, g.out.trim()], [1, 'rust (macos-latest): failure'], 'a macOS leg that ran and failed is red');
+    jobs = [ran('windows-latest'), { ...mac, name: 'rust (ubuntu-latest)' }, ran('macos-latest')];
+    g = await gate(); assert.deepEqual([g.code, g.out.trim()], [1, 'rust (ubuntu-latest): cancelled - no runner, and only macOS may go unchecked']);
+    jobs = [ran('windows-latest'), mac];
+    g = await gate(); assert.deepEqual([g.code, g.out.split('\n')[0]], [1, 'rust (ubuntu-latest): no job record']);
+    jobs = null;
+    g = await gate(); assert.deepEqual([g.code, g.out.trim()], [1, 'rust gate: the job list cannot be read (actions/runs/7/attempts/2/jobs?per_page=100: HTTP 500)']);
+  } finally { srv.close(); }
+});
+
 // ci-shards S1: the tests check is plan (the pick, sized), shard (1 or 3, each its share) and tests (the join): slop and smoke wait for nothing.
 // pr-windows S1: windows runs the pick's Windows-sensitive share on windows-latest when it has one; tests joins it too.
 test('pr.yml: pull_request only; slop of the diff, norn smoke and ci-suite --changed --max all (planned, sharded, joined) side by side on Linux, the Windows-sensitive share on Windows; no full suite', () => {

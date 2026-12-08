@@ -9,8 +9,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { mkTmp } from './helpers/tmp.mjs';
-import { ensurePart } from '../engine/lib/rustbin.mjs';
-import { graphAt, graphAtA, symbolsA, dependencies, dependents, cycles, reach, fans, excluded, symbols, defsByHash, references, callers, ALL_KINDS, CALL_HOWS, TRUST } from '../engine/lib/codegraph.mjs';
+import { ensurePart, binOf, sourceHash, srcOf } from '../engine/lib/rustbin.mjs';
+import { useLayout } from './helpers/codeuse-fixture.mjs';
+import { codeExe, graphAt, graphAtA, symbolsA, dependencies, dependents, cycles, reach, fans, excluded, symbols, defsByHash, references, callers, ALL_KINDS, CALL_HOWS, TRUST } from '../engine/lib/codegraph.mjs';
 import { codeCmd } from '../engine/lib/codecli.mjs';
 
 const FIX = path.join(import.meta.dirname, 'fixtures', 'code-graph');
@@ -204,4 +205,17 @@ test('norn code graph callers: the --json shape, the text line with its how, 2 o
   assert.equal(text.code, 0); assert.match(text.out, /^ {2}1 {2}src\/calls\.mjs:25:5 {2}ambiguous of 2: .*Square\.area#0 {2}in src\/calls\.mjs#main$/m);
   assert.equal(run(['callers', ...at], r.state).code, 2); assert.equal(run(['callers', AREA, '--no-index', ...at], r.state).code, 2);
   assert.equal(run(['callers', 'src/shapes.mjs:area', ...at], r.state).code, 3);
+});
+
+// RM-a-95 S5: which norn-code a spawn runs (codeuse.mjs rustUse under the counting rule: a layout whose project root holds this engine; the
+// env is the row's, since this process carries the test marks). A store under mkTmp with an empty cov file, so nothing is built or run
+test('a counted norn-code spawn runs the cov variant and writes its profile under <home state>/code/use/rust/code', () => {
+  const L = useLayout(), st = mkTmp('meta-rust-code-'), cov = binOf('code', { store: st, cov: true }), o = { store: st, env: { META_ROOT: L.root }, rule: { tmp: L.tmp } };
+  fs.mkdirSync(path.dirname(cov), { recursive: true }); fs.writeFileSync(cov, '');
+  const c = codeExe({ ...o, rand: () => 0 });
+  assert.equal(c.exe, cov);
+  assert.equal(c.env.LLVM_PROFILE_FILE, `${L.state}/code/use/rust/code/${sourceHash(srcOf('code'))}-%p-%m.profraw`);
+  assert.equal(c.env.PATH ?? c.env.Path, process.env.PATH ?? process.env.Path, 'the spawn keeps this process\'s env beside it');
+  assert.deepEqual(codeExe({ ...o, rand: () => 0.999 }), { exe: binOf('code', { store: st }), env: undefined }, 'not drawn: the release binary, this process\'s env');
+  assert.deepEqual(codeExe({ store: st }), { exe: binOf('code', { store: st }), env: undefined }, 'a test process: never counted');
 });

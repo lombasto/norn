@@ -31,8 +31,12 @@ export function pickUse(D, i, now) {
   const s = D.step[i], u = D.use[i], days = D.window.days, notes = [];
   if (s === -2) return { line: 'a test: left out on purpose', notes };
   if (s === -1) {
-    const js = /\.[cm]?[jt]sx?$/.test(D.files[i]), node = D.sources.some(x => x.name === 'node');
-    return { line: 'not measured', notes: [!D.window.as_of ? 'no counts yet' : js && node ? 'browser code: not counted there' : 'no counter for this language yet'] };
+    // RM-a-95 S5: Norn's Rust parts are counted by their cov variants (source rust); a Rust file it lacks is in no export yet (its part
+    // was not drawn, or the file has no function), and with no source rust at all the counter is a build away
+    const js = /\.[cm]?[jt]sx?$/.test(D.files[i]), rs = /\.rs$/.test(D.files[i]), has = n => D.sources.some(x => x.name === n);
+    return { line: 'not measured', notes: [!D.window.as_of ? 'no counts yet' : js && has('node') ? 'browser code: not counted there'
+      : rs && has('rust') ? 'in no rust export yet: its part ran no counted process, or it has no function'
+        : rs ? 'counted only by its part\'s coverage build: norn code use rust build <part>' : 'no counter for this language yet'] };
   }
   const runs = u ? D.sources[u[5]]?.runs ?? 0 : D.sources.find(x => x.name === 'node')?.runs ?? 0, flags = u ? u[6] : 0;
   if (Object.keys(D.window.homes).length) notes.push(`counted on ${D.window.where}`);   // another home's days joined: the runs are both computers'

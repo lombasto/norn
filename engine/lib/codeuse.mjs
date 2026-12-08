@@ -226,11 +226,46 @@ export function openCount({ kind, cmd, entry, state, root, w = 1 }) {
 }
 
 // the draw first (an uncounted run reads no file), then the rule (rule: homeWhy's tmp / engine, a test's layout) -> { counting, why, home, every }
-function decide(kind, env, argv, rand, rule) {
-  const every = USE.kinds[kind]?.every ?? 1;
+const decide = (kind, env, argv, rand, rule) => drawn(USE.kinds[kind]?.every ?? 1, env, argv, rand, rule);
+function drawn(every, env, argv, rand, rule) {
   if (every > 1 && !(rand() < 1 / every)) return { counting: false, why: `not drawn (one run in ${every})` };
   const { home, why } = homeWhy(env, argv, rule);
   return { counting: !!home, why, home, every };
+}
+
+// RM-a-95 S5: Norn's Rust parts counted in real use. A counted process of a part runs its cov variant (rustbin.mjs binOf cov, built only
+// by `norn code use rust build`), with LLVM_PROFILE_FILE in the home state's rust/<part> folder; `norn code use rust export` (the tick:
+// codecli.mjs tickRust) hands the profiles over as the source rust. every: one process in N per part (NOTES-S5): a cov process runs
+// 1.5-2x slower and leaves one profile (norn-code: 6.2 MB) until the next export, which costs about 1 s per profile. hook is drawn per
+// claude run (its command is fixed in the run's settings), so a counted run's every tool call leaves one; code per norn-code spawn.
+// jobguard is not drawn: its profile path would have to reach the helper's env through bounded.mjs, a leaf that takes a path only
+export const RUST_USE = { hook: { every: 20 }, code: { every: 10 } };
+/** <state>/code/use/rust/<part>: where a part's cov variant writes its profiles; `unbuilt` there holds the one reason a drawn process ran the release binary */
+export const rustDir = (state, p) => path.join(useDir(state), 'rust', p);
+/** the LLVM_PROFILE_FILE of a cov variant (sha: the source hash in its name; export reads a profile only against the binary that wrote
+ *  it): one file per process (%p) and module (%m: a reused pid merges into its file, never overwrites it) */
+export const rustProfile = (state, p, sha) => path.join(rustDir(state, p), `${sha}-%p-%m.profraw`);
+/** a profile's file name -> its sha (group 1); no match: a file no cov variant named */
+export const RUST_PROFILE_NAME = /^([0-9a-f]{12})-[^\\/]*\.profraw$/;
+/** which binary a process of Rust part `p` runs: the release one, or when drawn (RUST_USE) and the rule passes (useHome: never a test,
+ *  a fixture state or a lane worktree's engine) its cov variant with the env that names its profile. A cov variant not built is never
+ *  built here: the release binary, and the reason kept in rust/<part>/unbuilt (one line, rewritten only when it changes).
+ *  o: { release, cov (the two paths), env, argv (the rule's: a run's ['--state', S]), rand, rule } -> { exe, env (to add) | null, counting, why } */
+export function rustUse(p, { release, cov, env = process.env, argv = process.argv.slice(2), rand = Math.random, rule } = {}) {
+  const plain = why => ({ exe: release, env: null, counting: false, why });
+  if (!RUST_USE[p]) return plain(`the ${p} part is not counted`);
+  try {
+    const d = drawn(RUST_USE[p].every, env, argv, rand, rule);
+    if (!d.counting) return plain(d.why);
+    const sha = /-([0-9a-f]{12})-cov(?:\.exe)?$/.exec(cov)?.[1], dir = rustDir(d.home.state, p);
+    if (!sha || !fs.existsSync(cov)) {
+      const why = `the ${p} part's cov variant is not built for its source (${fwd(cov)}): norn code use rust build ${p}`, f = path.join(dir, 'unbuilt');
+      try { if (fs.readFileSync(f, 'utf8') !== why + '\n') throw new Error('changed'); } catch { try { fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(f, why + '\n'); } catch { /* the reason is not kept: the run still starts */ } }
+      return plain(why);
+    }
+    fs.mkdirSync(dir, { recursive: true }); fs.rmSync(path.join(dir, 'unbuilt'), { force: true });
+    return { exe: cov, env: { LLVM_PROFILE_FILE: fwd(rustProfile(d.home.state, p, sha)) }, counting: true, why: d.why };
+  } catch (e) { return plain('not counted: ' + e.message); }
 }
 
 /** at an entry, after its static imports: count this process when drawn and the rule passes -> { counting, why } */

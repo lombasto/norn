@@ -10,7 +10,8 @@ import { spawnSync, spawn, execFile } from 'node:child_process';
 import { fwd } from './config.mjs';
 import { readJsonS } from './fsnap.mjs';
 import { globToRe } from './dlvgit.mjs';
-import { binOf, buildOf, partProblem, CODE_STORE_SCHEMA as STORE_SCHEMA } from './rustbin.mjs';
+import { binOf, covOf, buildOf, partProblem, CODE_STORE_SCHEMA as STORE_SCHEMA } from './rustbin.mjs';
+import { rustUse } from './codeuse.mjs';
 
 /** every edge kind norn-code writes; LOAD_KINDS order loading (cycles' default); FAN_KINDS count for fan-in / fan-out */
 export const ALL_KINDS = ['import', 'reexport', 'require', 'dynamic', 'type', 'import-local', 'package-init', 'native', 'mod', 'use', 'extern-crate', 'cargo-dep', 'embed'];
@@ -47,12 +48,18 @@ function codeOut(args, r) {
   if (j && (r.status === 0 || j.ok === false)) return j;
   return no(`norn-code ${args[0]} failed (${r.error?.code || `exit ${r.status}`}): ${String(r.stderr || '').trim().split('\n').slice(-2).join(' ') || 'printed no JSON'}`);
 }
+/** RM-a-95 S5: which norn-code a spawn runs (codeuse.mjs rustUse, drawn per spawn): a counted one the cov variant, with its profile in
+ *  its env. o: { store, and rustUse's env, rand, rule } -> { exe, env (the spawn's whole env) | undefined (this process's) } */
+export function codeExe({ store, ...o } = {}) {
+  const u = rustUse('code', { release: binOf('code', { store }), cov: covOf('code', { store }), ...o });
+  return { exe: u.exe, env: u.env ? { ...process.env, ...u.env } : undefined };
+}
 // every read and process start of the graph's readers is a step [op, ...args] its body yields (locate, graphBody, query: generators), and
 // a driver runs it: drive on the sync calls (the CLI, the slop check, the code index), driveA on fs.promises / async child processes
 // (graphAtA, symbolsA: the dashboard's GET, through codemeaning.mjs, blocks no event loop). One body, so the two forms cannot drift
 const IO = {
   git: (dir, args) => { const r = spawnSync('git', ['-C', dir, ...args], { encoding: 'utf8', windowsHide: true, timeout: 60000 }); return r.status === 0 ? r.stdout.trim() : null; },
-  code: (args, lines) => codeOut(args, spawnSync(binOf('code'), args, { encoding: 'utf8', windowsHide: true, timeout: LIMITS.index_ms, maxBuffer: 1 << 30, ...(lines ? { input: lines.join('\n') } : {}) })),
+  code: (args, lines) => { const { exe, env } = codeExe(); return codeOut(args, spawnSync(exe, args, { encoding: 'utf8', windowsHide: true, timeout: LIMITS.index_ms, maxBuffer: 1 << 30, env, ...(lines ? { input: lines.join('\n') } : {}) })); },
   exists: f => fs.existsSync(f),
   json: f => readJsonS(f),
   text: f => { try { return fs.readFileSync(f, 'utf8').trim(); } catch { return null; /* no HEAD file: the store was never written - the caller says "not indexed" */ } },
@@ -61,7 +68,7 @@ const IO = {
 const IO_A = {
   git: (dir, args) => new Promise(ok => execFile('git', ['-C', dir, ...args], { encoding: 'utf8', windowsHide: true, timeout: 60000 }, (e, out) => ok(e ? null : out.trim()))),
   code: (args, lines) => new Promise(ok => {   // spawn, not execFile: the batch verbs read their files / hashes on stdin
-    const c = spawn(binOf('code'), args, { windowsHide: true, timeout: LIMITS.index_ms }), out = [], err = [];
+    const { exe, env } = codeExe(), c = spawn(exe, args, { windowsHide: true, timeout: LIMITS.index_ms, env }), out = [], err = [];
     let error = null;
     c.stdout.on('data', b => out.push(b)); c.stderr.on('data', b => err.push(b)); c.stdin.on('error', () => { /* it exited before reading: its status says why */ });
     c.on('error', e => { error = e; });
