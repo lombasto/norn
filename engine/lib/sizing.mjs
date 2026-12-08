@@ -6,6 +6,9 @@
 // usage-context S4 (RM-a-102): startupNeed reads the context a stage needs before and through its work from its peers, rowFor the smallest
 // policy.context row of the role whose no-new-step mark covers it: a mark below the peers' first edit thrashes by construction. A signal
 // (norn size, the thrashing words), never a launch change; dyn-effort's picker calls the same two when it lands (one picker).
+// usage-context S3 (RM-a-102): hand-off churn - what a hand-off costs beyond the work: the continuation's context before its first work edit
+// (startup_cr, re-reading what its predecessor already had) + the predecessor's context at or past the no-new-step mark it ran under (tail_cr:
+// requests that may start no new step). churnOf is pure; runChurn sizes both sessions from their transcripts. Readers: norn size, norn usage.
 import path from 'node:path';
 import { loadState } from './records.mjs';
 import { transcriptTrace, runTranscript } from './standing.mjs';
@@ -23,34 +26,68 @@ const isCommit = (name, arg) => (name === 'Bash' || name === 'PowerShell') && CO
 /** an edit that is the work itself: not the run's own notes folder, not a hand-off file (writing those is the end of a session, not work) */
 const isWorkEdit = (name, arg, notesDir) => EDIT_TOOLS.includes(name) && !!arg && !(notesDir && inside(notesDir, arg)) && !/hand-?off/i.test(path.basename(String(arg)));
 
-/** one transcript -> { floor, first_edit, peak, end, requests, commits } (tokens; first_edit null = no edit) | null (no request yet) */
-export function sizeOfRun(transcriptFile, { notesDir = null, cache = new Map() } = {}) {
+const sum = xs => xs.reduce((a, x) => a + x, 0);
+/**
+ * one transcript -> { floor, first_edit, peak, end, requests, commits, startup_cr, tail_cr? } (tokens; first_edit null = no edit) | null (no request
+ * yet). startup_cr: the context summed over the requests before the one that made the first work edit (all of them: no edit). tail_cr, only with
+ * mark_k (a no-new-step mark, k): the context summed over the requests at or past it (one after a compaction, back under it, is not)
+ */
+export function sizeOfRun(transcriptFile, { notesDir = null, cache = new Map(), mark_k = null } = {}) {
   const t = transcriptFile ? transcriptTrace(transcriptFile, cache) : null;
   if (!t?.reqs?.length) return null;
   const ix = t.uses.find(([, n, a]) => isWorkEdit(n, a, notesDir) || isCommit(n, a))?.[0];
   return { floor: t.reqs[0], first_edit: ix === undefined ? null : t.reqs[Math.max(0, ix)], peak: Math.max(...t.reqs), end: t.reqs[t.reqs.length - 1],
-    requests: t.reqs.length, commits: t.uses.filter(([, n, a]) => isCommit(n, a)).length };
+    requests: t.reqs.length, commits: t.uses.filter(([, n, a]) => isCommit(n, a)).length, startup_cr: sum(t.reqs.slice(0, ix === undefined ? t.reqs.length : Math.max(0, ix))),
+    ...(Number.isFinite(mark_k) ? { tail_cr: sum(t.reqs.filter(c => c >= mark_k * 1000)) } : {}) };
 }
 const notesDirOf = d => (d.notes ? path.dirname(String(d.notes)) : null);
 
 /**
+ * The churn of one session -> { startup_cr, tail_cr, churn } (tokens). run / prev: { size (sizeOfRun; prev's with tail_cr against its own
+ * no-new-step mark), marks (ctx_marks) }. No predecessor: 0 (a first session's start-up is the work's own). A part not known (no transcript,
+ * marks not recorded) is null and counts 0 in churn
+ */
+export function churnOf(run, prev) {
+  if (!prev) return { startup_cr: 0, tail_cr: 0, churn: 0 };
+  const s = run?.size?.startup_cr ?? null, t = prev.marks ? prev.size?.tail_cr ?? null : null;
+  return { startup_cr: s, tail_cr: t, churn: (s ?? 0) + (t ?? 0) };
+}
+/** the churn of run item r whose predecessor (its resume_of) is item prev, read from their transcripts (an end record's ctx carries no tail:
+ *  the mark is the predecessor's) -> churnOf. o: { projectsDir, cache } */
+export function runChurn(r, prev, o = {}) {
+  if (!prev) return churnOf(null, null);
+  const cache = o.cache || new Map(), marks = prev.data?.ctx_marks ?? null;
+  const size = (x, mark_k) => { const f = runTranscript(x, o); return f ? sizeOfRun(f, { notesDir: notesDirOf(x.data || {}), cache, mark_k }) : null; };
+  return churnOf({ size: Number.isFinite(r.end?.ctx?.startup_cr) ? r.end.ctx : size(r) }, { size: marks ? size(prev, marks.no_new_step_k) : null, marks });
+}
+
+/**
  * The sessions of lane `lane` stage `stage` of `state` in start order (stage absent = the stage of the lane's last run) -> { lane, stage,
- * sessions: [{ run, created, live, outcome, size, marks, orders }] }. size = the end record's ctx, else measured now from the transcript;
- * marks = the run's start record ctx_marks (null for a run started before WORK-SIZING S1: never today's policy). o: { projectsDir, cache }
+ * sessions: [{ run, created, live, outcome, size, marks, orders, resume_of, churn }] }. size = the end record's ctx, else measured now from the transcript;
+ * marks = the run's start record ctx_marks (null for a run started before WORK-SIZING S1: never today's policy); churn = runChurn (null: not
+ * measured). o: { projectsDir, cache }
  */
 export function stageSizes(state, { lane, stage } = {}, o = {}) {
   const started = r => r.history?.some(h => h.ev === 'start');   // a queue record that was filled is no session (its fill is)
-  const runs = Object.values(loadState(state).items).filter(r => r.kind === 'run' && r.data?.lane === lane && started(r)).sort((a, b) => String(a.created).localeCompare(String(b.created)));
+  const items = loadState(state).items, runs = Object.values(items).filter(r => r.kind === 'run' && r.data?.lane === lane && started(r)).sort((a, b) => String(a.created).localeCompare(String(b.created)));
   const st = stage ?? runs.at(-1)?.data.stage ?? null, cache = o.cache || new Map();
   return { lane, stage: st, agent: runs.at(-1)?.data.agent ?? null, role: runs.length ? ctxRole(runs.at(-1).data) : null,
-    sessions: runs.filter(r => (r.data.stage ?? null) === st).map(r => sessionOf(state, r, o, cache)) };
+    sessions: runs.filter(r => (r.data.stage ?? null) === st).map(r => sessionOf(state, r, o, cache, items)) };
 }
-function sessionOf(state, r, o, cache) {
+function sessionOf(state, r, o, cache, items = {}) {
   const d = r.data, end = r.end || null, live = r.state === 'running';
   let size = end?.ctx ?? null;
   if (!size && o.measure !== false) { const f = runTranscript(r, o); size = f ? sizeOfRun(f, { notesDir: notesDirOf(d), cache }) : null; }
   return { run: r.id, created: r.created, live, outcome: end?.outcome ?? (live ? 'running' : null), size, marks: d.ctx_marks ?? null,
-    orders: readJsonS(path.join(state, 'ctx', `${r.id}.json`))?.sent ?? [] };
+    orders: readJsonS(path.join(state, 'ctx', `${r.id}.json`))?.sent ?? [], resume_of: d.resume_of ?? null,
+    churn: o.measure === false ? null : runChurn(r, items[d.resume_of] ?? null, { ...o, cache }) };
+}
+/** the hand-off chains among sessions (stageSizes, start order) -> [{ runs (first to last), churn (its continuations' summed) }], 2+ sessions each */
+export function chainsOf(sessions) {
+  const by = new Map(sessions.map(x => [x.run, x])), root = x => { let y = x; for (const seen = new Set(); y.resume_of && by.has(y.resume_of) && !seen.has(y.run);) { seen.add(y.run); y = by.get(y.resume_of); } return y.run; };
+  const g = new Map();
+  for (const x of sessions) { const k = root(x); if (!g.has(k)) g.set(k, []); g.get(k).push(x); }
+  return [...g.values()].filter(c => c.length > 1).map(c => ({ runs: c.map(x => x.run), churn: sum(c.map(x => x.churn?.churn ?? 0)) }));
 }
 /** the last `n` ended sessions of agent `agent` in any lane, sized from their end records only (an agent has hundreds of runs: no transcript read) */
 export function agentSizes(state, agent, n = 20) {
