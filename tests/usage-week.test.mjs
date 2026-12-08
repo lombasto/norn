@@ -284,8 +284,7 @@ function handFixture({ chat = false } = {}) {
   // S1c: Norn's own chat - its thread's segment line names the session; it ran in the project root folder, where a hand session would be
   if (chat) { w(`${R}/chat1.jsonl`, L('c1', 6e6, '2026-11-12T13:00:00Z', 'claude-sonnet-5-5'));
     fs.mkdirSync(path.join(st, 'chat'), { recursive: true });
-    fs.writeFileSync(path.join(st, 'chat', 'thread.jsonl'), JSON.stringify({ ts: '2026-11-12T12:59:00Z', seg: 1, kind: 'segment', n: 1, session_id: 'chat1', executor: 'claude', model: 'claude-sonnet-5-5', effort: 'low', why: 'first' }) + '
-'); }
+    fs.writeFileSync(path.join(st, 'chat', 'thread.jsonl'), JSON.stringify({ ts: '2026-11-12T12:59:00Z', seg: 1, kind: 'segment', n: 1, session_id: 'chat1', executor: 'claude', model: 'claude-sonnet-5-5', effort: 'low', why: 'first' }) + '\n'); }
   const run = (data, end, t) => { const id = record(st, { kind: 'run', ev: 'start', by: 'launcher', data: { executor: 'claude', model: 'claude-opus-5-5', ...data } }, at(t)).id;
     record(st, { kind: 'run', ev: 'end', id, by: 'launcher', data: { outcome: 'done', exit: 0, ...end } }, at(t.replace('T08', 'T09'))); return id; };
   const u = cr => ({ cache_read_input_tokens: cr, cache_creation_input_tokens: 0, input_tokens: 0, output_tokens: 0 });
