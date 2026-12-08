@@ -8,7 +8,7 @@ import path from 'node:path';
 import { Worker } from 'node:worker_threads';
 import { billingOf, spendBreakdown } from '../../lib/billing.mjs';
 import { snap, key as snapKey, readdirA } from '../../lib/fsnap.mjs';
-import { primeUsage, accountUsage, weekStart } from '../../lib/cost.mjs';
+import { primeUsage, accountUsage, weekStart, sessionUsage } from '../../lib/cost.mjs';
 import { weekReset } from '../../lib/status.mjs';
 import { liveOf } from '../../lib/liveusage.mjs';
 import { classCost } from '../../lib/classcost.mjs';
@@ -79,7 +79,7 @@ export default cx => {
   function classesFor(p, now, since) {   // its caller primes (primeCost)
     const pol = policyOf(p).policy;
     return classCost([{ project: p.name, items: runsOf(stCached(p)), dlvs: dlvFacts(p), policy: { executors: pol.executors, critical_lanes: pol.critical_lanes } }],
-      { now, since: since ?? now - 7 * 86400000, projectsDir, codexDir, cache: costTail, memo: costMemo });
+      { now, since: since ?? now - 7 * 86400000, projectsDir, codexDir, cache: costTail, memo: costMemo, sessions: sessionUsage(accountCacheFile) });
   }
   // the open advice of a project = advise() over its class table and its effective settings; a decided card (a decision
   // with data.advice = its key) is hidden. Cached per project for the Inbox (ADVICE_TTL_MS); the last count goes to <state>/advice.json
@@ -138,7 +138,7 @@ export default cx => {
     const B = policyOf(p), now = Date.now(), resetAt = await resetOf(B, now), resetMs = Date.parse(resetAt ?? ''), since = Number.isFinite(resetMs) ? weekStart(resetMs, now) : null;
     const account = since === null || !acct.data ? null : accountUsage('claude', { ...acct.data, since, now });   // provider of the runs headline: Claude
     const r = await pool.ask({ project: p.name, state: p.state, items: runsOf(fold), dlvs: dlvFacts(p), policy: pick(B.policy, ['executors', 'critical_lanes']) },
-      { now, days, resetAt, usdPerPct: B.usd_per_pct ?? null, since, account, projectsDir, codexDir });
+      { now, days, resetAt, usdPerPct: B.usd_per_pct ?? null, since, account, accountFile: accountCacheFile, projectsDir, codexDir });
     let advice; try { advice = r.classes.error ? { error: r.classes.error } : adviceFor(p, r.classes, now); } catch (e) { advice = err(e); }
     const { now: _n, rows, week, classes, ...rest } = r;
     return { ...rest, now: new Date(now).toISOString(), rows: costRows(rows), week: weekOf(week), classes: classesOf(classes), advice };

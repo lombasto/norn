@@ -15,7 +15,7 @@ import { landOutcome } from '../../lib/landing.mjs';
 import { proposalsOf, openStage, queueArgv, laterItem, pickDecision, renderProposals, PICKS } from '../../lib/proposals.mjs';
 import { scanAsks } from '../../lib/runasks.mjs';
 import { importLegacy, renderImport } from '../../lib/adopt.mjs';
-import { runsTotal } from '../../lib/cost.mjs';
+import { runsTotal, homeSessions } from '../../lib/cost.mjs';
 import { deliverableConfig } from '../../lib/deliverables.mjs';
 import { foldFacts, applyFold, undoFold, lanePolicy } from '../../lib/lifecycle.mjs';
 import { lanesState, laneWorld, roadmapLeft } from '../../lib/lanestate.mjs';
@@ -132,8 +132,8 @@ function collideHistory(pos, flags, env, out) {
   const since = flags.since ? Date.parse(flags.since) : Date.now() - 14 * 864e5;
   if (!Number.isFinite(since)) throw new RunError(`--since takes a date (${flags.since})`);
   const { project, state } = where(flags, env), P = project || {}, cfg = deliverableConfig(P), repo = cfg.repo || P.root, cases = casesOf(state);
-  const runs = loadState(state).items, sides = historySides(state, repo, { since, main: cfg.main, remote: cfg.remote }).map(x => {
-    const l = landOutcome(state, x.dlv), t = runsTotal(l.queued.map(id => runs[id]).filter(Boolean));
+  const runs = loadState(state).items, sessions = homeSessions(state), sides = historySides(state, repo, { since, main: cfg.main, remote: cfg.remote }).map(x => {
+    const l = landOutcome(state, x.dlv), t = runsTotal(l.queued.map(id => runs[id]).filter(Boolean), { sessions });
     return { ...x, conflict: l.merge === 'conflict', resolve_tokens: t.tokens };
   });
   const pairs = replayPairs(sides, { cases, policy: P.policy }).map(x => ({ ...x, resolve_tokens: sides.find(s => s.dlv === x.b.dlv)?.resolve_tokens ?? 0 }));

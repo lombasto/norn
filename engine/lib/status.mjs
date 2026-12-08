@@ -16,7 +16,7 @@ import { liveNow, readingFile, readingStamp } from './liveusage.mjs';
 import { capKey, capDefault, capsOfRun, runHarness } from './executors.mjs';
 import { BUILT_IN } from './models.mjs';
 import { capText } from './policy.mjs';
-import { weekStart, nextReset, parseReset } from './cost.mjs';
+import { weekStart, nextReset, parseReset, homeSessions } from './cost.mjs';
 import { ciMain } from './ciwatch.mjs';
 import { limitLines } from './limitgate.mjs';
 import { isApi, billingLine } from './billing.mjs';
@@ -243,9 +243,10 @@ function recordLines(st, items, dirs, state, now) {
 // usage-context S7d (PLAN-effort 3.1 A, D rejected): the week's top 3 keys (model version, window, effort) by list $ - this project's runs,
 // the cells norn usage --week --by model prints (usageweek cellSum: one accounting path, never a second sum). money: no run's turns or
 // transcript effort, the $ only - the full sum read every transcript of the week, 10-28 s on the live norn state; this 0.3-0.7 s
-// (state/norn/notes/usage-context/NOTES-S7d.md). One line, not the table: every check-in reads STATUS
+// (state/norn/notes/usage-context/NOTES-S7d.md). One line, not the table: every check-in reads STATUS. S1b: an ended run is its session in the
+// account cache (a lookup, no transcript read), the $ norn usage and the Spend page show
 function topKeysLine(o, B, now, items) {
-  const u = usageWeek([{ project: o.project, items, dlvs: [] }], { now: now.getTime(), week: true, resetAt: B.reset, usdPerPct: B.usd_per_pct ?? null, projectsDir: o.projectsDir, money: true });
+  const u = usageWeek([{ project: o.project, items, dlvs: [] }], { now: now.getTime(), week: true, resetAt: B.reset, usdPerPct: B.usd_per_pct ?? null, projectsDir: o.projectsDir, money: true, sessions: homeSessions(o.state) });
   const top = u.models.filter(m => m.usd > 0).sort((a, b) => b.usd - a.usd).slice(0, 3).map(m => `${m.key.label ?? '-'}${m.key.effort ? ' ' + m.key.effort : ''} ${usd(m.usd)}`);
   return `- top keys ${u.window === 'week' ? 'this week' : 'last 7 days'}: ${top.join(', ') || 'none priced'} (norn usage ${u.window === 'week' ? '--week ' : ''}--by model for the rest)`;
 }

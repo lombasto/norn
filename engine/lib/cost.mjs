@@ -1,7 +1,7 @@
 // Cost per lane (META-OPS-R1, META-OVERVIEW-2026-11-08 #7): tokens by type per RUN and their roll-up per day / lane / stage /
-// executor, priced to a %-of-week through the budget's calibration (usd_per_pct: list-price $ per 1 %, usage-priced S1). Claude: an ended run counts its
-// session - its transcript and its subagent files - from the account cache's per-session grouping when the caller hands it (o.sessions:
-// sessionUsage, usage-context S1a2), else its CLI final usage; a running / killed / lost one its transcript (+ subagents), tailed incrementally.
+// executor, priced to a %-of-week through the budget's calibration (usd_per_pct: list-price $ per 1 %, usage-priced S1). Claude: an ended (also
+// killed / lost) run counts its session - its transcript and its subagent files - from the account cache's per-session grouping (o.sessions:
+// sessionUsage / homeSessions, usage-context S1a2 / S1b), never its CLI final usage; a running one its transcript (+ subagents), tailed incrementally.
 // Codex: totals only (rollout token_count live, end.tokens at the end) - its own plan, no Claude %. Providers bill their own
 // account. Node built-ins only; the transcript tail is the Runs page's (agents.mjs), the file finders the harness adapters'.
 import { tail, codexInfo, codexInfoA, agyInfo, subFiles } from './agents.mjs';
@@ -74,7 +74,7 @@ const PRIMED_KEY = '\u0000codex-live:';   // a live codex run's measure, primed 
  */
 export function usageOfRun(r, o = {}) {
   const live = r.state === 'running', memo = o.memo, mk = r.id + '@' + r.updated;
-  if (o.sessions && !live && onAccount(r.data || {})) return ofSession(r, o.sessions);   // a Map lookup: no memo (the cache grows under an ended run's tail)
+  if (!live && onAccount(r.data || {})) return ofSession(r, o.sessions);   // a Map lookup: no memo (the cache grows under an ended run's tail)
   if (!live && memo?.has(mk)) return memo.get(mk);
   const pr = live ? o.cache?.get(PRIMED_KEY + r.id) : null;
   if (pr?.mk === mk) return pr.v;
@@ -124,10 +124,10 @@ function measureAgy(d, end, cache, live) {
   return Number.isFinite(fin) ? { family: 'agy', src: 'end', tokens: null, total: fin } : NONE('agy');
 }
 
+// a running Claude run (its transcript's tail), or a provider run: its own account, so its end usage at the model it resolved to is its bill
 function measureClaude(r, d, end, o, cache, live) {
   const family = d.kind === 'provider' ? 'provider' : 'claude', st = o.stats || {};
-  // the end record keeps the CLI's summed usage and the model the run resolved to: priced at that model (its subagents' tokens too)
-  if (!live && end.usage && 'cache_read_input_tokens' in end.usage) { const t = fromUsage(end.usage, end.model ?? d.model, { aggregate: true }); return { family, src: 'end', tokens: t, total: sum4(t) }; }
+  if (!live && family === 'provider' && end.usage && 'cache_read_input_tokens' in end.usage) { const t = fromUsage(end.usage, end.model ?? d.model, { aggregate: true }); return { family, src: 'end', tokens: t, total: sum4(t) }; }
   const file = runTranscript(r, o), tu = file ? transcriptUsage(file, cache) : null;
   if (!tu) return NONE(family);
   st.bytesRead = (st.bytesRead || 0) + tu.bytesRead;
@@ -136,9 +136,11 @@ function measureClaude(r, d, end, o, cache, live) {
 
 // usage-context S1a2: the CLI's final usage left out the subagents and most of the main thread (RUN-804: $7.53 of a $66.67 session), so the
 // runs table missed the account by 15 %. A session gone from the cache (pruned, never written) is not priced: no guess from that usage.
-// A run takes its session's calls from its start to its end: a resumed session (a hand-off on the same id) is two runs, each its own span, once
+// A run takes its session's calls from its start to its end: a resumed session (a hand-off on the same id) is two runs, each its own span, once.
+// S1b: the cache is the only source - with none handed (no refresh has written one) an ended run is unpriced and says so, no other measure
 const onAccount = d => !['codex', 'agy'].includes(runHarness(d)) && d.executor !== 'grok' && d.kind !== 'provider';
 function ofSession(r, sessions) {
+  if (!sessions) return { ...NONE('claude'), why: 'no account cache' };
   const e = sessions.get(runSession(r)), end = endTs(r);
   if (!e) return { ...NONE('claude'), why: 'no transcript left' };
   const { provider: _p, messages: _m, by_family: _b, first: _f, last: _l, files: _n, at: _a, age_s: _s, ...t } = sumEntries(e, null, { since: Date.parse(r.created), until: Number.isFinite(end) ? end + 1 : Infinity });
@@ -407,6 +409,18 @@ export function sessionUsage(cacheFile) {
   SESS.set(c, m);
   return m;
 }
+/** usage-context S1b: the account cache every reader prices an ended Claude run from. The dashboard's refresher keeps it in its first project's
+ *  state, and a project that was first before left an older one beside it (a stale cache prices last week's sessions), so a reader with only
+ *  its own state takes the newest of the home's project states (state's siblings); none: its own state's name (no file: sessionUsage null) */
+export function accountCacheFile(state) {
+  const root = path.dirname(path.resolve(state));
+  let best = { f: path.join(path.resolve(state), 'account-usage.json'), m: -Infinity }, dirs = [];
+  try { dirs = fs.readdirSync(root, { withFileTypes: true }).filter(d => d.isDirectory()); } catch { /* no state root yet: its own state's name */ }
+  for (const d of dirs) { const f = path.join(root, d.name, 'account-usage.json'); try { const m = fs.statSync(f).mtimeMs; if (m > best.m) best = { f, m }; } catch { /* this project keeps no cache */ } }
+  return best.f;
+}
+/** the home's sessions for a reader that has a project state (STATUS, the tick, cv, code card, collide): usageOfRun's o.sessions */
+export const homeSessions = state => sessionUsage(accountCacheFile(state));
 /** Claude account usage from the entries a refresh handed over (o.entries + o.at) or else from the cache file (o.cacheFile). */
 const readClaude = o => (o.entries ? sumEntries(o.entries, o.at, o) : readAccountUsage(o));
 /** Account-usage sources per provider (harness-agnostic): a provider without one has no account number ("account: n/a"). */
