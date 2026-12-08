@@ -47,7 +47,7 @@ export function callsOf(text) {
       else if (/^This session is being continued/.test(tx)) reason = 'compact';
       else if (/^<command-(message|name)>\/?loop</.test(tx)) wake = 'timer';   // a /loop fire: the session's own self-paced wake
       else if (j.isMeta || /^<(system-reminder|local-command|command-name|command-message|bash-input|bash-stdout)/.test(tx)) { /* a rider, not a wake */ }
-      else if (!kind && tx.trim()) { wake = 'owner'; owners++; }   // a log from before the origin field: plain text is the owner's
+      else if (!kind && tx.trim()) { wake = 'owner'; owners++; }   // Claude Code's transcript format, not Norn's: its lines from before the CLI wrote `origin` stay as written; plain text is the owner's
       continue;
     }
     if (j.type !== 'assistant' || !m?.usage || m.model === '<synthetic>') continue;

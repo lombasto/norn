@@ -415,7 +415,8 @@ export function ruleLedger(rows, { project: p = {}, items = {}, hints = [], home
   const cards = repeats(corrections(items, rows, now)).map(c => repeatCard(c, rules, rc, p, items));
   // retired: in the last remembered scan, gone now (<state>/instructions/rules.json, a cache)
   const file = p.state ? path.join(p.state, 'instructions', 'rules.json') : null, last = file ? readJson(file) : null;
-  // a rule whose id changed (an R- hash that a register row now names) is the same text, not retired
+  // an unregistered rule's id is R-<hash> and becomes its row's id once a register row covers it (both live forms): a rule of the
+  // last scan whose text still stands was registered since, not retired. rules.json is a cache this scan rewrites
   const ids = new Set(rules.map(r => r.id)), texts = new Set(rules.map(r => r.text)), retired = { ...(last?.retired || {}) };
   for (const [id, r] of Object.entries(last?.rules || {})) if (!ids.has(id) && !texts.has(r.text) && !retired[id]) retired[id] = { ...r, retired_at: iso };
   for (const id of ids) delete retired[id];
