@@ -32,7 +32,7 @@ test('I2 an option\'s picture inside the allowed roots is drawn; one outside is 
     assert.equal(fwd(fs.realpathSync.native(a.images[0])), fwd(fs.realpathSync.native(inside)));
     assert.equal(a.images_out, 3, 'the three it withheld are counted: outside the roots, not an image, not an absolute path');
     assert.ok(!b.images, 'an option with no pictures carries none');
-    assert.ok(!JSON.stringify(r.data).includes(path.basename(path.dirname(outside))), 'the outside path is not in the answer');
+    assert.ok(!JSON.stringify(r.data).includes('secret.png'), 'the outside path is not in the answer');
     const ctx = { project: 'kestrel', now: Date.now() };
     for (const [home, html] of [['page', card(renderTab('inbox', r.data, ctx), id)], ['panel', card(inboxPanel('needs', r.data, ctx), id)]]) {
       const imgs = [...html.matchAll(/<img [^>]*src="([^"]*)"/g)].map(m => m[1].split('&amp;').join('&'));
@@ -48,7 +48,7 @@ test('I2 an option\'s picture inside the allowed roots is drawn; one outside is 
   } finally { await f.done(); }
 });
 
-test('I2 kill: a reply to his thread message is in the conversation\'s read within 2 s of its record', async () => {
+test('I2 kill: a reply to his thread message is in the conversation\'s read within 2 s of its record', async t => {
   const f = await fixture();
   try {
     const id = record(f.pa.state, { kind: 'question', ev: 'create', by: 'controller', data: { title: 'which seabed?', lane: 'gen', options: [{ key: 'a', text: 'sand' }] } }).id;
@@ -59,6 +59,7 @@ test('I2 kill: a reply to his thread message is in the conversation\'s read with
     const r = await f.get('/api/home?project=kestrel'), ms = Date.now() - t0;
     const e = r.data.events.find(x => x.kind === 'question' && x.id === id);
     assert.deepEqual((e?.thread ?? []).map(x => [x.ev, x.text]), [['say', 'why sand?'], ['reply', 'it is the cheapest to render']], 'his message and the reply ride the question row the conversation reads');
+    t.diagnostic(`the reply is in the read ${ms} ms after its record`);
     assert.ok(ms < 2000, `the reply is in the read ${ms} ms after its record (kill: 2 s)`);
   } finally { await f.done(); }
 });

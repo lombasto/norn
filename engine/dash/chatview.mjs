@@ -8,9 +8,18 @@
 // "working" (turns: the liveness number of L3's kill). Pure DOM through `doc` (a node test's fake has the few calls used).
 // controller-window W3 (PLAN 3.3): his line written while a turn runs shows "waiting" until the CLI takes it (the live `taken` event, its
 // echo: at the turn's next step or as the next turn), then as his plain line; while one waits the chat stays busy (it goes in next).
+// controller-window I2 (PLAN 3.6 "one flow"): an open question's thread joins the conversation - his messages as his line and the replies
+// as the controller's, each tagged with the question (the side's question rows carry the thread: GET /api/home's needs, routes/inbox.mjs
+// messagesOf). The record stays the question's thread; a closed question's lines leave with its row. His words a wake already carried (a
+// qsay chat line, E1) are drawn once: the chat's own line.
 import { chatFold, threadRow, renderThread, emptyRow, liveRow, filterCat } from './home.mjs';
+import { esc } from './cells.mjs';
 
 const TAIL = 80, WORDS = new Set(['you', 'controller', 'norn']);
+const qRows = e => (e.kind !== 'question' || e.resolved ? [] : (e.thread || []).filter(x => x.ev === 'say' || x.ev === 'reply')
+  .map(x => ({ key: `q:${e.id}:${x.seq}`, ts: x.ts, cat: 'chat', kind: x.ev === 'say' ? 'qsay' : 'controller', q: e.id, text: x.text ?? '', images: [] })));
+// a reply's row is the controller's row with the question's tag in its head (home.mjs draws the tag on his qsay row; this is its other half)
+const QWHO = '<div class="who">controller · ', qTag = q => `<div class="who">controller · in the thread of <a href="#" class="id" data-rid="${esc(q)}">${esc(q)}</a> · `;
 /** o: { doc, get (the page's GET -> JSON), frame (requestAnimationFrame), now (ms clock), every / clear (setInterval / clearInterval), ctx () -> the rows' ctx
  *  (prose keys, sanitize, open check-ins, loaded check-in text, dwarves), added (li, e) a row just drawn (the page fades it in, pins the
  *  scroll), state (st) the chat's state changed (the page's state line), turned (t) a turn's record closed } -> { root, open, event, side, status, filter, sent, older, turns, project, last } */
@@ -24,6 +33,8 @@ export function createChatView({ doc = globalThis.document, get, frame = fn => g
   const held = [];   // written rows a tool start closed before their whole text line came: each line takes the oldest one's place
   const waits = new Set();   // W3: the keys of his rows written while busy and not yet taken by the CLI
   const cx = () => ({ ...ctx(), project, filter, now: now() });
+  const rowHtml = e => { const h = threadRow(e, cx()); return e.q && e.kind === 'controller' ? h.split(QWHO).join(qTag(e.q)) : h; };
+  const said = e => e.kind === 'qsay' && [...rows.values()].some(r => !r.side && r.e?.kind === 'qsay' && r.e.q === e.q && r.e.text === e.text);   // a wake's line has his words
   const fromHtml = h => { const t = doc.createElement('template'); t.innerHTML = h; return t.content.firstElementChild; };
   const keyed = li => !!li?.dataset?.key;
   const kids = () => [...ol.children];
@@ -31,9 +42,9 @@ export function createChatView({ doc = globalThis.document, get, frame = fn => g
   const at = ts => { const v = Date.parse(ts ?? ''); return Number.isFinite(v) ? v : 0; };
   // ---- rows
   function put(e, before) {
-    const html = threadRow(e, cx()), li = fromHtml(html); rows.set(e.key, { e, li, html }); ol.insertBefore(li, before); added(li, e); return li;
+    const html = rowHtml(e), li = fromHtml(html); rows.set(e.key, { e, li, html }); ol.insertBefore(li, before); added(li, e); return li;
   }
-  function redraw(e) { const r = rows.get(e.key); if (!r) return; const html = threadRow(e, cx()), li = fromHtml(html); r.li.replaceWith(li); Object.assign(r, { li, e, html }); if (waits.has(e.key)) chip(li); }
+  function redraw(e) { const r = rows.get(e.key); if (!r) return; const html = rowHtml(e), li = fromHtml(html); r.li.replaceWith(li); Object.assign(r, { li, e, html }); if (waits.has(e.key)) chip(li); }
   // W3: the waiting chip on his row (a redraw puts it back); taken() takes it off - the row stays, as his line
   function chip(li) { li.classList.add('ev-waiting'); if ([...li.children].some(c => c.classList?.contains('cw-wait'))) return;
     const c = doc.createElement('span'); c.className = 'chip cw-wait'; c.innerHTML = 'waiting · goes in at the next step'; li.appendChild(c); }
@@ -88,6 +99,7 @@ export function createChatView({ doc = globalThis.document, get, frame = fn => g
     else if (l.kind === 'text') { if (stream?.buf) flush(stream); const old = held.shift() ?? stream?.li ?? null; if (old && old === stream?.li) stream = null;   // the whole block takes the written row's place
       put(r.add, old ?? tail()); old?.remove(); empty(); }
     else if (r.add) { put(r.add, tail()); empty(); }
+    if (r.add?.kind === 'qsay') for (const [k, x] of rows) if (x.side && x.e.kind === 'qsay' && x.e.q === r.add.q && x.e.text === r.add.text) { x.li.remove(); rows.delete(k); }   // I2: his words once
     for (const e of r.update) redraw(e);
     if (r.add?.kind === 'tool' && !r.add.done) clock();
   }
@@ -121,12 +133,12 @@ export function createChatView({ doc = globalThis.document, get, frame = fn => g
   }
   // ---- the page's side events (runs, check-ins, merges, needs: GET /api/home's events that are not chat lines), put by their time
   function setSide(events) {
-    side = events.filter(e => !/^c\d+$/.test(e.key));
+    side = events.filter(e => !/^c\d+$/.test(e.key)).flatMap(e => [e, ...qRows(e)]).filter(e => !said(e));
     const want = new Set(side.map(e => e.key));
     for (const [k, r] of rows) if (r.side && !want.has(k)) { r.li.remove(); rows.delete(k); }
     for (const e of side) { const r = rows.get(e.key);
       if (!r) { put(e, sideAt(e)); rows.get(e.key).side = true; }
-      else if (threadRow(e, cx()) !== r.html) { redraw(e); r.side = true; } }   // a row that reads the same is left alone (an open check-in stays open)
+      else if (rowHtml(e) !== r.html) { redraw(e); r.side = true; } }   // a row that reads the same is left alone (an open check-in stays open)
     empty();
   }
   // ---- first load and scroll-up

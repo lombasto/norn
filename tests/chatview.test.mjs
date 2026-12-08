@@ -199,6 +199,6 @@ test('I2 his message in Q-n shows in the conversation tagged Q-n, the reply too'
   assert.equal(rows(h.ol).filter(r => /why not sqlite/.test(r.innerHTML)).length, 1, 'a wake that carried his words: one row of them, the chat line');
   h.view.side([QEV([SAY, REPLY])]);
   assert.equal(rows(h.ol).filter(r => /why not sqlite/.test(r.innerHTML)).length, 1, 'and the next read does not draw them again');
-  h.view.side([QEV([SAY, REPLY], { resolved: true })]);
+  h.view.side([QEV([SAY, REPLY], { resolved: true, closing: { who: 'checkin', text: REPLY.text, seq: 8 } })]);
   assert.ok(!rows(h.ol).some(r => r.dataset.key === 'q:Q-1:8'), 'a closed question\'s thread is not among the open threads');
 });
