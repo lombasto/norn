@@ -112,7 +112,8 @@ Time      { ok: true, v: 1, window: { days: 7, from, to } (UTC days), homes: { [
             fns: [{ kind, file, name, line, self_us, total_us, share }] (most self first; a function's times add up over its contents),
             files: Map<path, { self_us, total_us }> (kinds in us only: samples are no time), unplaced: [{ kind, name, self_us, total_us,
             share }] (most self first), skipped: { old_version, torn, stale_content } }
-FileTime  { measured: false, why } | { measured: true, kinds: [the kinds whose profiles hold the file], self_us, total_us,
+FileTime  { measured: false, why } | { measured: true, kinds: [the us kinds whose profiles hold the file], self_us, total_us,
+            samples: { [kind]: the file's self samples } (the kinds in samples, kept out of every time field, fns and lines),
             stale (bool: the file on disk is no content measured in the window: totals only, fns and lines empty),
             fns: [[name, line, end_line (null), self_us, total_us]] (most self first), lines: [[line, self_us]] (most first) }
 ```
@@ -165,7 +166,8 @@ over an LCOV file for code use (docs/code-use.md, "Feeding a source"), and its f
     as `name (<path>:<line>)`, the line the frame stood on, and a sample with no Python frame as ` 1` (other). inferno's folded
     output (`inferno-collapse-perf`, `cargo flamegraph`) has symbol names only. `--hz N` is the sampler's rate (py-spy's default is
     100): each sample is worth 1/N s. Without it the line holds samples (`unit: "samples"`) and the reader shows shares and sample
-    counts, never milliseconds; such a kind adds nothing to a file's time (`Time.files`).
+    counts, never milliseconds; such a kind adds nothing to a file's time (`Time.files`, `FileTime`: its count stands apart in
+    `samples`) nor to the code rank's hot functions of a file (docs/code-rank.md), and the Code page prints its numbers as samples.
 - A Python function is its file and name; its line is the lowest line a sample stood on (py-spy names the current line, not the
   `def`). Two functions sampled on one line share one entry in the store (as two JavaScript functions that start on one line).
 - **A frame without a file** (a Rust symbol) is placed in a file only when the code graph (docs/code-graph.md, `symbols`) has exactly
