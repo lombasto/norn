@@ -10,7 +10,7 @@ import { renderProse, pageProse, idChip } from '../prose.mjs';
 import { esc, int, fmtMin, plural, chip, projTag, homeChip, pendingChips, fmtTime, filterChips, minsSince, art } from '../cells.mjs';
 import { holdRow, loginRow, editRow, setupRow, auditCard, enforceCard } from '../cards.mjs';
 import { fxSection } from './slop.mjs';
-import { replyLine, reloadBtn, retryBtn, nowRows, ruledRows, orderRows, sideBox, quotaBox } from '../home.mjs';   // inbox-live S2: the phase line of a reply on its way (who answers, what it does, the clock); S4: the reload that keeps the drafts
+import { replyLine, reloadBtn, retryBtn, nowRows, ruledRows, orderRows, sideBox, quotaBox, fileUrl } from '../home.mjs';   // inbox-live S2: the phase line of a reply on its way (who answers, what it does, the clock); S4: the reload that keeps the drafts
 
 // the groups the chip row shows; the view lives in this module (one per page: the acts flip it, a stream repaint keeps it)
 export const INBOX_SHOW = [['questions', 'Questions'], ['cards', 'Cards'], ['resolved', 'Resolved'], ['mail', 'Mail']];
@@ -38,10 +38,17 @@ const line = (t, px) => renderProse(t ?? '', { ...px, inline: true });
 // inbox-live S3 (owner: "click to select the card itself"): pick = the question can still be answered here, so the card is a radio of
 // its question's group - never drawn selected (the recommended one neither); the page holds the selection (pages/inbox-acts.mjs
 // pickPaint) and the first card takes the Tab until one is selected. data-text = the answer text its Choose sends.
+// controller-window I2 (PLAN 3.6): an option's pictures - the real paths GET /api/inbox judged inside the allowed roots, each loaded through
+// GET /api/file (never a raw path in the page) as the thread's shots are, with no link of its own (the card is a radio: a tap selects it);
+// the ones it withheld are said, not drawn
+const base = p => String(p).split(/[\\/]/).pop();
+const optPics = (o, q) => (o.images?.length ? `<div class="shots opics">${o.images.map(p => { const u = fileUrl(q.project, p);
+  return `<figure class="shot"><img src="${esc(u)}" alt="${esc(`(${o.key ?? o.k}) ${base(p)}`)}" loading="lazy"></figure>`; }).join('')}</div>` : '')
+  + (o.images_out ? `<div class="small mute opicsout">${plural(o.images_out, 'picture')} not shown: outside the folders the dashboard may show, missing, or not an image</div>` : '');
 function optCard(o, rk, q, px, pick, i) {
   const k = o.key ?? o.k, rec = k === rk, cost = o.cost ?? o.c;
   const radio = pick ? ` role="radio" aria-checked="false" tabindex="${i ? -1 : 0}" data-id="${esc(q.id)}" data-text="${esc(`(${k}) ${o.text ?? o.t ?? ''}`)}"` : '';
-  return `<div class="opt${rec ? ' rec' : ''}" data-key="${esc(k)}"${radio}><div class="ohead"><b class="okey">${esc(k)}</b>${rec ? ` ${chip('needs', `recommended${recFrom(q.recommend) ? ` · ${recFrom(q.recommend)}` : ''}`)}` : ''}${o.added_by ? ` <span class="small mute qadded">added by ${esc(o.added_by)}</span>` : ''}</div>${renderProse(o.text ?? o.t, px)}
+  return `<div class="opt${rec ? ' rec' : ''}" data-key="${esc(k)}"${radio}><div class="ohead"><b class="okey">${esc(k)}</b>${rec ? ` ${chip('needs', `recommended${recFrom(q.recommend) ? ` · ${recFrom(q.recommend)}` : ''}`)}` : ''}${o.added_by ? ` <span class="small mute qadded">added by ${esc(o.added_by)}</span>` : ''}</div>${renderProse(o.text ?? o.t, px)}${optPics(o, q)}
     ${cost ? `<div class="ocost"><span class="olab">cost</span>${renderProse(cost, px)}</div>` : ''}${rec && q.recommend.why ? `<div class="owhy"><span class="olab">why</span>${renderProse(q.recommend.why, px)}</div>` : ''}</div>`;
 }
 
