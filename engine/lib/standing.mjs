@@ -223,7 +223,7 @@ function stageClass(ws, first, depth) {
   if (FILE_READ.test(name)) return name === 'sed' && a.some(x => /^(-i|--in-place)/.test(x)) ? 'other' : 'file read';
   if (name === 'git') return a.filter((x, k) => !x.startsWith('-') && !/^-[Cc]$/.test(a[k - 1] ?? ''))[0] === 'grep' ? 'search' : 'git';
   if (name === 'gh') return 'git';
-  if (/^(norn|meta)$/.test(name) || (name === 'node' && /(^|[\\/])(norn|meta)\.mjs$/.test(sub ?? ''))) return 'norn';
+  if (name === 'norn' || (name === 'node' && /(^|[\\/])norn\.mjs$/.test(sub ?? ''))) return 'norn';
   return isBuild(name, a, sub) ? 'build' : 'other';
 }
 /** a shell command that runs no tests -> 'file read' | 'search' | 'build' | 'git' | 'norn' | 'other' (the bulkiest kind of its statements;
