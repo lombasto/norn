@@ -17,7 +17,7 @@ const graph = () => ({ ok: true, stamp: { commit: C, tree: 'f'.repeat(40), index
 const index = () => ({ sha: C.slice(0, 12), files: FILES.map((f, i) => ({ file: f, lines: 10 * (i + 1), tokens: 100 * (i + 1), test_tokens: f.startsWith('tests/') ? 100 * (i + 1) : 0, lang: LANG[f.split('.').pop()] })) });
 const fu = (source, runs, called_in, step, o = {}) => ({ source, runs, called_in, loaded_in: runs, calls: called_in * 3, step, last: NOW - 3600e3, seen: NOW - 5 * 86400e3,
   cmds: [['help', 9], ['run', 5], ['code', 2], ['x', 1]], fns: [['f1', 1, 30], ['f2', 4, 20], ['f3', 7, 10], ['f4', 9, 5], ['f5', 11, 2], ['f6', 13, 1]], fns_total: 8, fns_never: 2, data_only: false, gone: false, ...o });
-const use = () => ({ ok: true, v: 1, window: { days: 7, from: '2026-11-25', to: '2026-12-01' }, since: '2026-11-20', as_of: '2026-12-01T11:50:00.000Z',
+const use = (homes = {}) => ({ ok: true, v: 1, window: { days: 7, from: '2026-11-25', to: '2026-12-01' }, homes, since: '2026-11-20', as_of: '2026-12-01T11:50:00.000Z',
   sources: { node: { runs: 1000, kinds: { cli: 1000 }, every: { cli: 1 } }, cargo: { runs: 5, kinds: { test: 5 }, every: { test: 1 } } },
   files: new Map([['lib/rare.mjs', fu('node', 1000, 5, 1)], ['lib/hot.mjs', fu('node', 1000, 600, 4)], ['dash/ui.mjs', fu('node', 1000, 0, 0)], ['dash/both.mjs', fu('node', 1000, 600, 4)],
     ['lib/data.mjs', fu('node', 1000, 0, 4, { data_only: true, fns: [], fns_total: 0, fns_never: 0 })], ['crate/src/fed.rs', fu('cargo', 5, 5, 4)], ['lib/gone.mjs', fu('node', 1000, 900, 4, { gone: true })]]),
@@ -45,7 +45,7 @@ test('mapData: one file of each class gets its step, its use entry and its flags
   assert.deepEqual(d.fns[i], [['f1', 30], ['f2', 20], ['f3', 10], ['f4', 5], ['f5', 2]], 'at most 5, [name, calls]');
   assert.deepEqual(d.never[i], [2, 8]); assert.deepEqual(d.cmds[i], [['help', 9], ['run', 5], ['code', 2]], 'at most 3');
   assert.equal(d.fns[at(d, 'lib/never.mjs')], null); assert.equal(d.never[at(d, 'lib/never.mjs')], null); assert.equal(d.cmds[at(d, 'lib/never.mjs')], null);
-  assert.deepEqual(d.window, { days: 7, since: '2026-11-20', as_of: '2026-12-01T11:50:00.000Z' });
+  assert.deepEqual(d.window, { days: 7, since: '2026-11-20', as_of: '2026-12-01T11:50:00.000Z', homes: {}, where: 'this computer' });
   assert.deepEqual([d.lines[i], d.tokens[i]], [60, 600]);
   assert.deepEqual(d.areas.map(a => [a.id, a.tests, a.files.map(j => d.files[j]), a.lines]), [['crate/src', false, ['crate/src/fed.rs', 'crate/src/r.rs'], 50], ['dash', false, ['dash/both.mjs', 'dash/ui.mjs'], 170],
     ['lib', false, ['lib/data.mjs', 'lib/hot.mjs', 'lib/never.mjs', 'lib/rare.mjs'], 220], ['tests', true, ['tests/a.test.mjs'], 10]]);
@@ -57,10 +57,18 @@ test('mapData: no store - no file is 0, the window has no as_of; a store with no
   for (const u of [null, { ok: false, why: 'no code use store' }]) {
     const d = mapData(input({ use: u }));
     assert.ok(!d.step.includes(0), 'no file never ran'); assert.deepEqual(d.step.filter(s => s !== -2 && s !== -1), []);
-    assert.deepEqual(d.window, { days: 7, since: null, as_of: null }); assert.deepEqual(d.sources, []); assert.ok(d.use.every(x => x === null));
+    assert.deepEqual(d.window, { days: 7, since: null, as_of: null, homes: {}, where: 'this computer' }); assert.deepEqual(d.sources, []); assert.ok(d.use.every(x => x === null));
   }
   const cargoOnly = use(); delete cargoOnly.sources.node; cargoOnly.files = new Map([...cargoOnly.files].filter(([, x]) => x.source === 'cargo'));
   assert.equal(mapData(input({ use: cargoOnly })).step[at(mapData(input()), 'lib/never.mjs')], -1, 'no node source: a JavaScript file is not measured');
+});
+
+// RM-a-93 S3: useAt joins the other homes' copied days (S2); the window says which and where each copy ends, for the legend and the drawer
+test('mapData: the window names the homes it joined and the day each copy ends; none joined: this computer', () => {
+  const d = mapData(input({ use: use({ b: { to: '2026-11-30' } }) }));
+  assert.deepEqual(d.window.homes, { b: { to: '2026-11-30' } });
+  assert.equal(d.window.where, '2 computers (here and home b to 2026-11-30)');
+  assert.equal(mapData(input()).window.where, 'this computer');
 });
 
 test('mapData: a store row for a path the graph does not have appears nowhere, and nothing throws', () => {

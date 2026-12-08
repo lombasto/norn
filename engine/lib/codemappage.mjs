@@ -1,6 +1,6 @@
 // RM-a-92 code-use S4 (PLAN-code-use 2 and 5.4, SPEC 6.3): the Code > Map page, one self-contained HTML file - its style (the step
 // colours of codemap/scale.mjs as CSS classes, light and dark: the frame's URL says which, `theme=light|dark|system`), the legend that
-// is always on screen (pinned to the frame's top; below 640 px without its side notes; an opened area adds its size key and the way back) (the steps in words with their looks, the band key, what is counted: real use on this computer, the window, the
+// is always on screen (pinned to the frame's top; below 640 px without its side notes; an opened area adds its size key and the way back) (the steps in words with their looks, the band key, what is counted: real use on this computer or both, the window, the
 // runs, since when, as of when, or "no counts yet"), the tests switch with what it hides, the find field, the embedded MapData
 // (codemapdata.mjs) and one inline module script. That script is bundled from the files of lib/codemap/ in FRAME_FILES order by dropping
 // their import lines and the word export (so those files use only named top-level exports with unique names and import only each
@@ -69,12 +69,12 @@ const PICK_KEY = [kw('<rect class="s4" x="1.5" y="1.5" width="23" height="13"/><
   kw('<rect class="s3 fade" x="1" y="1" width="24" height="14"/>', 'faded = no link to it'),
   kw('<rect class="bk" x="6" y="0" width="14" height="16"/><rect class="mkf" x="11.5" y="0" width="3" height="16"/>', 'band that carries its links') + '<span class="mute">(a band with none is faded)</span>'].join('');
 
-/** what the picture counts: real use on this computer, the window, the runs, since, as of, each source when there is more than node */
+/** what the picture counts: real use on the computers (MapData window.where: this one, or both and where the copy ends), the window, the runs, since, as of, each source when there is more than node */
 function countedLine(D) {
   if (!D.window.as_of) return 'no counts yet';
   const runs = D.sources.reduce((n, s) => n + s.runs, 0), at = D.window.as_of;
   const src = D.sources.length > 1 || D.sources[0]?.name !== 'node' ? ` · ${D.sources.map(s => `${fmX(s.name)} ${many(s.runs, 'run')}`).join(', ')}` : '';
-  return `real use on this computer · the last ${D.window.days} days · ${many(runs, 'run')}${D.window.since ? ` · counted since ${fmX(D.window.since)}` : ''} · as of ${fmX(at.slice(0, 10))} ${fmX(at.slice(11, 16))} UTC${src}`;
+  return `real use on ${fmX(D.window.where)} · the last ${D.window.days} days · ${many(runs, 'run')}${D.window.since ? ` · counted since ${fmX(D.window.since)}` : ''} · as of ${fmX(at.slice(0, 10))} ${fmX(at.slice(11, 16))} UTC${src}`;
 }
 
 /** what the tests switch hides: the areas only the shown view has, the test files, their lines, the bands only the shown view has */

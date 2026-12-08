@@ -19,7 +19,7 @@ const graph = () => ({ ok: true, stamp: { commit: C, tree: 'f'.repeat(40), index
   edges: [e('a/q.mjs', 'a/p.mjs'), e('a/p.mjs', 'a/q.mjs'), e('a/p.mjs', 'a/u.mjs'), e('b/r.mjs', 'a/q.mjs'), e('b/s.mjs', 'a/p.mjs'), e('c/t.mjs', 'b/r.mjs'), e('tests/p.test.mjs', 'a/p.mjs')], unresolved: [], indexed: null });
 const index = () => ({ files: FILES.map((f, i) => ({ file: f, lines: 10 * (i + 1), tokens: 90, test_tokens: TESTS.has(f) ? 90 : 0, lang: 'javascript' })) });
 const fu = (o = {}) => ({ source: 'node', runs: 2140, called_in: 312, loaded_in: 2140, calls: 9000, step: 3, last: new Date(2026, 11, 1, 6, 2).getTime(), seen: NOW - 30 * DAY, cmds: [['help', 9]], fns: [['f1', 1, 30]], fns_total: 2, fns_never: 1, data_only: false, gone: false, ...o });
-const use = () => ({ ok: true, v: 1, since: '2026-11-20', as_of: '2026-12-01T11:50:00.000Z', sources: { node: { runs: 2140 } },
+const use = (homes = {}) => ({ ok: true, v: 1, homes, since: '2026-11-20', as_of: '2026-12-01T11:50:00.000Z', sources: { node: { runs: 2140 } },
   files: new Map([['a/p.mjs', fu()], ['a/u.mjs', fu({ called_in: 0, calls: 0, step: 0, last: NOW - 19 * DAY, seen: new Date(2026, 10, 25, 12).getTime() })],
     ['b/data.mjs', fu({ called_in: 0, loaded_in: 107, calls: 0, step: 2, data_only: true, fns: [], fns_total: 0, fns_never: 0 })], ['b/web.mjs', fu({ called_in: 3, step: 1 })]]) });
 const data = (o = {}) => mapData({ graph: graph(), index: index(), use: use(), tests: TESTS, browser: new Set(['b/web.mjs', 'b/page.mjs']), now: NOW, table: [], ...o });
@@ -59,6 +59,10 @@ test('pickUse: the share in words and numbers; never ran with the counted-since 
   assert.deepEqual(w('tests/p.test.mjs'), { line: 'a test: left out on purpose', notes: [] });
   const none = data({ use: null });
   assert.deepEqual(pickUse(none, id(none, 'a/p.mjs'), NOW), { line: 'not measured', notes: ['no counts yet'] });
+  const two = data({ use: use({ b: { to: '2026-11-30' } }) }), w2 = f => pickUse(two, id(two, f), NOW), on2 = 'counted on 2 computers (here and home b to 2026-11-30)';
+  assert.deepEqual(w2('a/p.mjs').notes, [on2], 'a copy joined: the drawer says both computers');
+  assert.deepEqual(w2('a/u.mjs').notes, [on2, 'counted since 2026-11-25', 'last ran 19 days ago']);
+  assert.deepEqual(w2('c/x.rs'), { line: 'not measured', notes: ['no counter for this language yet'] }, 'not measured: no computers named');
   assert.equal(pickWhen(NOW - DAY, NOW), `yesterday 12:00`); assert.equal(pickWhen(NOW - 3 * DAY, NOW), '3 days ago');
 });
 

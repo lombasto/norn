@@ -263,6 +263,19 @@ test('code-heat S11 Map: a card per area under the frame, largest first: fresh w
   assert.match(code(base({ sub: 'map', map, areas: null, summary_switch: 'off' })), /id="code-summaries"[^]*not read yet[^]*norn code summary/, 'no inputs read: says what reads them');
 });
 
+// RM-a-93 S3: the map counts both computers' use once a copy is joined (map.json use.where, codemapdata.mjs drawMap); a card whose text
+// another home wrote (readAreas' home) says so
+test('RM-a-93 S3 Map: the Map card\'s line says both computers when a copy was joined, this computer when none; a copied summary says written at home <h>', () => {
+  const map = { at: '2026-11-24T10:00:00Z', sha: 'abc123def456', commit: SA, files: 783, areas: 21, bands: 60, edges: 2400, na: null, use: { as_of: '2026-11-24T09:50:00.000Z', runs: 10, since: '2026-11-20', where: '2 computers (here and home b to 2026-11-23)' } };
+  assert.match(code(base({ sub: 'map', map })), /id="code-map"[^]*coloured by its real use on 2 computers \(here and home b to 2026-11-23\)/);
+  assert.match(code(base({ sub: 'map', map: { ...map, use: { ...map.use, where: 'this computer' } } })), /id="code-map"[^]*coloured by its real use on this computer/);
+  const rows = [{ ...SUMS[1], home: 'b' }, { ...SUMS[3], id: 'app', home: 'b' }, { ...SUMS[2], home: null }];
+  const h = code(base({ sub: 'map', map, areas: rows, summary_switch: 'off' })), cards = Object.fromEntries(h.split('data-area="').slice(1).map(c => [c.slice(0, c.indexOf('"')), c]));
+  assert.match(cards['engine/lib'], /written 2026-12-01 at <span class="mono">abc123def456<\/span> by claude-sonnet-5-5 at home b/);
+  assert.match(cards.app, /written by a person on 2026-11-30 at home b/);
+  assert.doesNotMatch(cards['engine/dash'], /at home/, 'this home\'s own text names no home');
+});
+
 test('code-heat S11 codeAt: part=map carries the areas of the stored inputs (readAreas) and the switch', async () => {
   const d = mkTmp('meta-code-sum-'), state = path.join(d, 'state'), dir = path.join(state, 'code'); fs.mkdirSync(dir, { recursive: true });
   const at = pol => codeAt({ name: 'kestrel', state, root: d, policy: pol }, new URL('http://x/api/code?project=kestrel&part=map'));
