@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
-import { RANK, rank, readRank, rankCmd } from '../engine/lib/coderank.mjs';
+import { RANK, rank, readRank, rankCmd, rankHead } from '../engine/lib/coderank.mjs';
 import { tickRank } from '../engine/lib/codecli.mjs';
 
 after(cleanTmp);
@@ -23,7 +23,7 @@ const graphOf = (files, edges = []) => ({ ok: true, prefix: '', stamp: { commit:
 const fu = (o = {}) => ({ source: 'node', runs: 500, called_in: 0, loaded_in: 500, calls: 0, step: 0, last: null, seen: NOW - 30 * DAY, cmds: [], fns: [], fns_total: 5, fns_never: 5, data_only: false, gone: false, ...o });
 /** useAt's answer: the store began `days` days ago with `runs` runs of node */
 const useOf = (files, { days = 30, runs = 500 } = {}) => ({ ok: true, v: 1, window: { days: 7 }, since: day(NOW - days * DAY), as_of: new Date(NOW).toISOString(), sources: { node: { runs, kinds: { cli: runs }, every: {} } },
-  files: new Map(Object.entries(files)), skipped: {} });
+  files: new Map(Object.entries(files)), skipped: {}, homes: {} });
 const sigOf = (files, sha = SHA) => ({ sha, at: new Date(NOW).toISOString(), fixes: { status: 'measured' }, files });
 const input = (o = {}) => ({ index: { sha: SHA, files: [row(ENTRY, 100)] }, signals: null, use: useOf({}), time: null, graph: graphOf([ENTRY]), tests: new Set(), browser: new Set(), now: NOW, ...o });
 const of = (r, file) => r.rows.find(x => x.file === file);
@@ -167,4 +167,13 @@ test('norn code rank --write stores rank.json atomically; readRank reads it; the
   assert.deepEqual(t[0].slice(1, 4), ['code', 'rank', '--write']);
   assert.equal(tickRank(p, state, { metaCmd: 'norn.mjs', spawnFn, now: NOW + 60e3 }), null, 'started a minute ago');
   assert.equal(t.length, 1);
+});
+
+// RM-a-93 S2: the use store joins another home's copied days (useAt's homes): the head line names the computers it was counted on
+test('the head line names both computers and the day the copy ends; with no copy it says this computer', () => {
+  assert.match(rankHead(rank(input())), /; use since \S+ \(30 days; runs node 500; this computer\);/);
+  const r = rank(input({ use: { ...useOf({}), homes: { b: { to: day(NOW - DAY) } } } }));
+  assert.deepEqual(r.measured.use.homes, { b: { to: '2026-12-02' } });
+  assert.match(rankHead(r), /; use since \S+ \(30 days; runs node 500; 2 computers \(here and home b to 2026-12-02\)\);/);
+  assert.doesNotMatch(rankHead(r), /this computer/);
 });

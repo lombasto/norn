@@ -208,3 +208,55 @@ test('30 days kept under 50 MB: 31 days of 300 files with 13 functions and 60 bl
   assert.ok(!ds.includes(new Date(first).toISOString().slice(0, 10) + '.json'), 'day 1 is gone');
   assert.ok(bytes < USE_STORE.max_bytes, `${bytes} bytes`);
 });
+
+// RM-a-93 S2: the readers join the other homes' copies (<state>/homes/<h>/code/use/days/: S1's publish, then the fetch); the meta stays
+// this computer's, so a path only the other home ran reads its counts with no last call, first sight or definitions
+/** home h's day files copied into state where the fetch lands them */
+const copyHome = (state, from, h) => fs.cpSync(path.join(useDir(from), 'days'), path.join(state, 'homes', h, 'code', 'use', 'days'), { recursive: true });
+const dayAt = ms => new Date(ms).toISOString().slice(0, 10);
+
+test('useAt sums this computer\'s and another home\'s copied days per source', () => {
+  const here = setup(), there = setup({ 'game/a.rs': 'fn a() {}\n', 'lib/b.mjs': B });
+  spool(here.state, [line({ w: 3, files: { 'lib/b.mjs': bCalled() } })]);
+  spool(there.state, [line({ at: NOW - DAY, w: 2, files: { 'lib/b.mjs': bCalled() } }), line({ at: NOW - DAY, src: 'play', kind: 'file', cmd: 'add', unit: 'line', files: { 'game/a.rs': { f: [['a', 1, 1]], b: [[1, 1, 1]] } } })]);
+  spool(there.state, [line({ at: NOW - 8 * DAY, w: 50, files: { 'lib/b.mjs': bCalled() } })]);   // a copy that left the window: never read
+  foldUse({ ...here, now: NOW }); foldUse({ ...there, now: NOW }); copyHome(here.state, there.state, 'b');
+  const u = useAt({ state: here.state, now: NOW }), b = u.files.get('lib/b.mjs'), a = u.files.get('game/a.rs');
+  assert.deepEqual([u.sources.node.runs, u.sources.play.runs], [5, 1]);
+  assert.deepEqual(u.homes, { b: { to: dayAt(NOW - DAY) } });
+  assert.deepEqual([b.source, b.runs, b.called_in, b.calls, b.seen], ['node', 5, 5, 15, NOW]);
+  assert.deepEqual([a.source, a.runs, a.called_in, a.last, a.seen], ['play', 1, 1, null, null], 'a path only the other home ran: its counts, no meta');
+});
+
+test('a day file present at both homes is counted from each home once', () => {
+  const here = setup(), there = setup();
+  for (const [s, w] of [[here, 3], [there, 2]]) { spool(s.state, [line({ at: NOW - DAY, w, files: { 'lib/b.mjs': bCalled() } })]); foldUse({ ...s, now: NOW }); }
+  copyHome(here.state, there.state, 'b'); copyHome(here.state, there.state, 'Not-a-home');
+  const u = useAt({ state: here.state, now: NOW });
+  assert.deepEqual([u.sources.node.runs, u.files.get('lib/b.mjs').called_in], [5, 5], 'here 3, home b 2; a folder that is no home id is not read');
+  assert.deepEqual(u.homes, { b: { to: dayAt(NOW - DAY) } });
+});
+
+test('useFile paints a line from the other home\'s counts when the content sha matches', async () => {
+  const C = 'export const c = 1;\n', here = setup({ 'lib/b.mjs': B, 'lib/c.mjs': C }), there = setup();
+  spool(here.state, [line({ files: { 'lib/c.mjs': { ...hashOf(C), f: [] } } })]);
+  const hot = bCalled(B, { b: [[B.indexOf('function hot'), B.indexOf('\n}\nexport function cold') + 2, 3], [B.indexOf('{\n    return 1'), B.indexOf('  }\n  return 2') + 3, 0]] });
+  spool(there.state, [line({ at: NOW - DAY, files: { 'lib/b.mjs': hot } })]);
+  foldUse({ ...here, now: NOW }); foldUse({ ...there, now: NOW }); copyHome(here.state, there.state, 'b');
+  const fl = await useFile({ state: here.state, repo: here.repo, file: 'lib/b.mjs', now: NOW });
+  assert.deepEqual([fl.measured, fl.source, fl.runs, fl.called_in, fl.calls, fl.stale, fl.since], [true, 'node', 2, 1, 3, false, null]);
+  assert.deepEqual(fl.lines, [[2, 2, 3], [3, 5, 0], [6, 7, 3]]);
+  assert.deepEqual(fl.fns, [['hot', 2, 2, 3]], 'no definitions here for that content: the counted starts');
+  fs.writeFileSync(path.join(here.repo, 'lib/b.mjs'), B + '// edited\n');
+  assert.deepEqual((await useFile({ state: here.state, repo: here.repo, file: 'lib/b.mjs', now: NOW })).stale, true);
+});
+
+test('with no copy the answer is as before (this computer): homes {}; a copy holding only days outside the window joins nothing', () => {
+  const here = setup(), there = setup();
+  spool(here.state, [line({ w: 3, files: { 'lib/b.mjs': bCalled() } })]); foldUse({ ...here, now: NOW });
+  const u0 = useAt({ state: here.state, now: NOW });
+  assert.deepEqual([u0.homes, u0.sources.node.runs], [{}, 3]);
+  spool(there.state, [line({ at: NOW - 8 * DAY, files: { 'lib/b.mjs': bCalled() } })]); foldUse({ ...there, now: NOW }); copyHome(here.state, there.state, 'b');
+  const u1 = useAt({ state: here.state, now: NOW });
+  assert.deepEqual([u1.homes, u1.sources, u1.files], [{}, u0.sources, u0.files]);
+});
