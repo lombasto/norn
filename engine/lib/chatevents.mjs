@@ -7,7 +7,7 @@
 //   never - the chat's own writes (via chat:*), heartbeats (a run's alive), the owner's acts outside a question's thread (his own clicks).
 // Pure but for readEvents (the logs on fs.promises). Mail other than urgent is not here: checkMailAsync delivers it in the block, once.
 // controller-window H4: a reminder the chat set (norn_remind) is due -> the tick's fireDue writes its one fire event, a wake here.
-import { readEventsAsync, readEvents as readLog, record, RecordError, recordsFile, fold, heldLanes, loadStateAsync, OWNER } from './records.mjs';
+import { readEventsAsync, readEvents as readLog, record, RecordError, isoSec, recordsFile, fold, heldLanes, loadStateAsync, OWNER } from './records.mjs';
 import { controllerMail } from './mail.mjs';
 
 export const CLASSES = ['wake', 'ride', 'never'];
@@ -76,7 +76,7 @@ export async function readEvents(state, cursor) {
 
 // ---------- controller-window H4: the reminder (PLAN sec. 1 "waited: 235 sleep loops and background jobs" - a promise kept in a head) ----------
 export const REMIND_MAX_D = 30;   // a promise further out than a month is a plan, not a reminder: a question or a roadmap item holds it
-const isoS = ms => new Date(ms).toISOString().replace(/\.\d{3}Z$/, 'Z');
+const isoS = ms => isoSec(new Date(ms));
 /** { at: 'YYYY-MM-DDTHH:MM[:SS]Z' | in: '90m', '6h', '1h30m', '2d' } -> the due time (ISO UTC, seconds) | throws Error with the rule.
  *  UTC only (a bare local time would be read in the server's zone, not the owner's); in the future, at most REMIND_MAX_D days out */
 export function remindAt(a, now = Date.now()) {

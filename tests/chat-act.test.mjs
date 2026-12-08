@@ -350,7 +350,7 @@ test('H4 the burn-read reset is a card: norn calib alone (the live reading becom
   const s = mkTmp('meta-h4-'), calls = [], ctx = ctxOf(s, { cli: fakeCli(calls) });
   assert.equal(tierOf('norn_cli', { args: ['calib'] }), 2);
   const p = call(ctx, 'norn_cli', { args: ['calib'] });
-  const f = await until(() => { try { return fs.readdirSync(approvalsDir(s)).find(x => /^AP-[0-9a-f]{8}\.json$/.test(x)); } catch { return null; } });
+  const f = await until(() => { try { return fs.readdirSync(approvalsDir(s)).find(x => /^AP-[0-9a-f]{8}\.json$/.test(x)); } catch { return null; /* no approvals folder yet: no card so far, until asks again */ } });
   const card = JSON.parse(fs.readFileSync(path.join(approvalsDir(s), f), 'utf8'));
   assert.match(card.title, /burn read/i); assert.match(card.text, /live reading/); assert.equal(card.command, 'norn calib');
   assert.equal(calls.length, 0, 'nothing before the tap');
