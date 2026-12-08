@@ -34,7 +34,7 @@ const base = f => String(f).split(/[\\/]/).pop();   // a run's brief path is Win
  * finding: NO_DRIVER | null }. items = loadState(...).items; roadmap = foldRoadmap(...) ({ items }); briefTitle(path) -> the brief's first
  * heading | null (missing); briefsDir = the project's briefs_dir (the lane's own brief); project = the dashboard's ?project= (hrefs);
  * ix = laneIndex(items) (laneindex.mjs), passed by a caller that reads many lanes, else built here.
- * href: rm -> the Roadmap item, dir / dec -> Records, q -> Inbox, brief / doc -> the Docs viewer (key brief:<file> / doc:<path>).
+ * href: rm -> the Roadmap item, dir / dec -> Records, q -> the controller window's inbox panel on it (#q=, X2d), brief / doc -> the Docs viewer (key brief:<file> / doc:<path>).
  */
 // rm: lane links, then run links (newest run first), then the ids a brief heading names; a dropped item drives nothing
 function rmOf(name, runs, heads, roadmap) {
@@ -58,7 +58,7 @@ export function laneDriver(name, { items = {}, roadmap = { items: {} }, briefTit
   const sources = [
     ...rm.map(it => ({ kind: 'rm', id: it.id, title: plain(it.title), href: `${at}roadmap#rm-${it.id}` })),
     ...dirs.map(d => ({ kind: 'dir', id: d.id, title: plain(d.data.text), href: `${at}records` })),
-    ...qs.map(x => x.kind === 'question' ? { kind: 'q', id: x.id, title: plain(x.data.title ?? x.data.body), href: `${at}inbox` }
+    ...qs.map(x => x.kind === 'question' ? { kind: 'q', id: x.id, title: plain(x.data.title ?? x.data.body), href: `?project=${q(project)}#q=${x.id}` }
       : { kind: 'dec', id: x.id, title: plain(x.data.question ?? x.data.choice), href: `${at}records` }),
     ...heads.slice(0, 1).map(b => { const key = `brief:${base(b.file)}`; return { kind: 'brief', id: base(b.file), title: briefObjective(b.head), href: `${at}docs&doc=${q(key)}`, doc: key }; }),
     ...[...new Set(rm.flatMap(it => (it.links || []).filter(l => l.startsWith('doc:')).map(l => l.slice(4))))]

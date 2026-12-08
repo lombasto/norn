@@ -36,6 +36,8 @@ body{margin-right:var(--cw-dock,0px)}
 .cw-body{display:flex;flex-direction:column;flex:1;min-height:0}
 .cw-body .chatview{flex:1;min-height:0;overflow-y:auto}
 .cw-box{flex:none}
+/* X2d: under all projects the conversation's place says to choose a project (cwindow.mjs pick) */
+.cw-pick{flex:1;margin:0;padding:16px 14px}
 /* W2, a phone (700 px or less, cwindow.mjs PHONE): open = the sheet, the full width from the top down to the bottom tabs (58 px, base.css
    .pagebar); the keyboard up, the window sets its top and bottom inline (the visual viewport's place). Its tabs: Chat and Inbox */
 .cw[data-mode=sheet]{top:0;left:0;right:0;bottom:58px;border-width:0 0 1px;border-radius:0;box-shadow:none}
@@ -69,6 +71,7 @@ body{margin-right:var(--cw-dock,0px)}
 .cw-paneled .cw-chead{grid-column:2;grid-row:2}
 .cw-paneled .cw-filters{grid-column:2;grid-row:3}
 .cw-paneled .cw-body{grid-column:2;grid-row:4}
+.cw-paneled .cw-pick{grid-column:2;grid-row:4}
 .cw-paneled .cw-box{grid-column:2;grid-row:5}
 .cw[data-mode=docked] .cw-inbox{position:fixed;top:0;bottom:0;right:460px;width:508px;max-width:calc(100vw - 460px);background:var(--panel);border-left:1px solid var(--line);box-shadow:0 8px 28px var(--shadow)}
 /* W3: his line written while a turn runs, until the CLI takes it - a dashed bubble and a chip under it (wraps: never wider than the thread at 390 px) */

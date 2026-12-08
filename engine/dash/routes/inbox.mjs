@@ -1,7 +1,7 @@
 // The Inbox page's routes (PLAN-W9 3.4, stage D4): its rows (GET /api/inbox: the setup, hold, speed, context, hand-edit, login,
 // question, enforce, audit, fixer and Resolved rows), the prose renderer's keys - their one source, every page reads them as ctx.prose
-// (readable-text S7) - and what a page's chips name (GET /api/prose, POST /api/prose/resolve: readable-text S2), the Mail group's mails (GET /api/mail:
-// readable-text S8), the owner's answer in a thread and the check-in
+// (readable-text S7) - and what a page's chips name (GET /api/prose, POST /api/prose/resolve: readable-text S2), the agents' mails (GET /api/mail:
+// readable-text S8; X2d: the Records page's Mail kind), the owner's answer in a thread and the check-in
 // that replies at once (replyNow), a directive, the first task, and the hand-edit card's take back / keep and its diff (regions.mjs
 // files those two under lanes; the Inbox's card is their caller). The world's needs by lane (laneNeeds, lanes.mjs worldOf) are written
 // here. server.mjs loads it with every module of the folder; the core and the other pages take its share through cx.use('inbox'). The
@@ -10,7 +10,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { recordsFile, RecordError, homeOf as homeIdOf, laneNameIn, holdOnLane, holdWho, readEventsAsync, fold, idNum } from '../../lib/records.mjs';
-import { loadMail, listMail } from '../../lib/mail.mjs';
+import { listMail } from '../../lib/mail.mjs';
 import { heldEntry } from '../../lib/livestate.mjs';
 import { possibleAnswers } from '../../lib/qreconcile.mjs';
 import { messagesOf, seenOf, rulingOf, unanswered, pickOf, closingOf } from '../../lib/qthread.mjs';
@@ -211,8 +211,8 @@ export default cx => {
   const listOf = (data, k, re) => { const v = data[k] ?? [];
     if (!Array.isArray(v) || v.length > 200 || v.some(x => typeof x !== 'string' || !re.test(x))) throw fail(400, `${k} must be a list of at most 200 ${k === 'grd' ? 'GRD ids' : 'paths'}`);
     return [...new Set(v)]; };
-  // readable-text S8 (DEC-b-391, Q-b-146 'inbox'): the Inbox's Mail group, read-only. The mails ride on no Inbox answer, their count does
-  // (mail_n); GET /api/mail lists them when the chip is pressed. The logs are the store's (server.mjs logsOf holds every records file);
+  // readable-text S8 (DEC-b-391): the agents' mail, read-only - X2d: the Records page's Mail kind (pages/ledger.mjs recordsLoad), read only
+  // while Mail is on; the Inbox's answer carries none. The logs are the store's (server.mjs logsOf holds every records file);
   // what no store holds is primed on fs.promises first, as loadStateAsync does - home.json too: listMail asks for the home once per mail
   // (205 ms on 1,425 mails read from disk, 18 ms primed). Newest first by creation (ids of two homes do not sort by time).
   const MAIL_LIMIT = 50, MAIL_MAX = 500, MAIL_ID = /^MAIL-(?:[a-z][a-z0-9]{0,15}-)?\d+$/;
@@ -222,8 +222,6 @@ export default cx => {
   }
   const mailRows = async p => { await mailPrimed(p);
     return listMail(p.state).map(m => ({ id: m.id, project: p.name, from: m.from, to: m.to, subject: m.subject, state: m.state, urgent: m.urgent, created: m.created, body: m.body, where: m.where })); };
-  // a mail log that does not fold costs the chip its count, not the Inbox its questions (GET /api/mail then answers the fold's error)
-  const mailCount = p => mailPrimed(p).then(() => Object.keys(loadMail(p.state)).length).catch(() => null);
   // INBOX-REPLIES: start the check-in that replies in a Q's thread now; a running one (or a pause) leaves it to the next tick
   async function replyNow(p) {
     if (pausedFiles(p).some(existsS)) return 'paused';
@@ -233,8 +231,8 @@ export default cx => {
   }
   return {
     routes: {
-      'GET /api/inbox': async ({ url }) => { const ps = pick(url, { all: true }), [per, ns] = await Promise.all([Promise.all(ps.map(inbox)), Promise.all(ps.map(mailCount))]), items = per.flat();
-        return { items, needs_you: needsYou(items), stale_ms: STALE_MS, mail_n: ns.includes(null) ? null : ns.reduce((a, b) => a + b, 0) }; },   // stale_ms: the Runs page's stale mark, for the Inbox's stall line
+      'GET /api/inbox': async ({ url }) => { const items = (await Promise.all(pick(url, { all: true }).map(inbox))).flat();
+        return { items, needs_you: needsYou(items), stale_ms: STALE_MS }; },   // stale_ms: the Runs page's stale mark, for the Inbox's stall line
       // the named mail (id: a MAIL chip followed) is listed past the limit, so the page can show it
       'GET /api/mail': async ({ url }) => { const ps = pick(url, { all: true }), q = url.searchParams, limit = q.has('limit') ? Number(q.get('limit')) : MAIL_LIMIT, id = q.get('id');
         if (!Number.isInteger(limit) || limit < 1 || limit > MAIL_MAX) throw fail(400, `limit must be a whole number from 1 to ${MAIL_MAX}`);

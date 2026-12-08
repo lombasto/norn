@@ -31,5 +31,5 @@
 .qlive .lmark{flex:none;width:1em;text-align:center;color:var(--run)}:root .qlive .lmark.pulse{height:auto;width:1em;border-radius:0;background:none}
 .qlive.qstall{border-left-color:var(--warn);background:var(--warn-bg)}.qlive.qstall .lmark{color:var(--warn)}
 .ev-live{align-self:flex-start}
-/* readable-text S8: the Mail group (the agents' mails, read-only): a head's addresses wrap on a phone; "older" sits under the list */
-.qmail .qhead>.small{min-width:0;overflow-wrap:anywhere}#inbox-mail{margin-bottom:12px}#inbox-mail>.ghost{margin-top:4px}
+/* readable-text S8: a mail's card (the agents' mails, read-only; X2d: on the Records page's Mail kind): a head's addresses wrap on a phone */
+.qmail .qhead>.small{min-width:0;overflow-wrap:anywhere}

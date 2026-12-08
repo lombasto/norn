@@ -12,7 +12,9 @@ Roadmap; each row shows its page's glyph before the word, as the bar does (`shel
 Close (Esc) puts the page back. When one of the More pages is open, More is marked current; a
 Health page in a bad state puts a dot on More. Every page's label, tab id and URL are the same word (`?tab=runs` is Runs); an
 unknown or retired id (`overview`, `work`, `health`, `history`, `home`, `talk`, `controller`) opens Lanes - there is no alias or redirect table.
-The Inbox link carries the one needs-you count. A page with views (Slop, Context, Tests) shows its view switch on its own title
+The Inbox link carries the one needs-you count. No other link opens the Inbox page (X2d): the strip's needs count and slow word, a
+question chip, a Lanes row's Answer, a Tests alert and a `#q=Q-n` link open the controller window's inbox panel (`cwindow.mjs`
+`question`, the act `cw-panel`), and a MAIL chip opens Records with Mail on. A page with views (Slop, Context, Tests) shows its view switch on its own title
 line, never as a row under the bar. One run URL: `?tab=runs&run=RUN-n` opens that run's feed; every Feed link goes there.
 The status strip under the header (`renderStatus`, from `GET /api/strip`: the run records, never the run tree) shows the page's
 running count (its cap, reserve and merge slot are the Workers box's, never repeated), usage vs the weekly guard and the hourly cap, the next check-in and the needs-you count; in the norn look as the three Norns.
@@ -69,6 +71,7 @@ setup --apply` beside it) is taken the same way. No restart.
   the bottom) and the Check-ins box sits behind More. Every time on the dashboard
   is the browser's local time (`cells.mjs` `fmtTime` / `fmtDate`). The tab title shows `(n)` when something needs you.
 - The controller window (`cwindow.mjs`, no page since X2c): the controller chat and the check-in thread beside every page - docked on a desktop at the first open, a bar above the tabs on a phone.
+  Its inbox panel (Needs you, Now, Orders, Resolved) answers questions; under all projects the window shows the panel only, every project's questions.
 - Tests: the suite, its cases (`&case=` opens one), sort and search; Code: the code map (`&file=` opens one file). Both read a file's text from `GET /api/source`.
 - Inbox: open questions with their options as small cards (key, text, cost; the recommended one marked, with its why) and a
   free-text answer; answered-not-applied questions. Its text goes through the one prose renderer
@@ -119,7 +122,7 @@ setup --apply` beside it) is taken the same way. No restart.
   way, red = off main or lost, amber = not checked or uncommitted, muted = dropped), the PR track is the delivery fact's `track`
   (dropped, superseded and reverted are words off the track), and every other fact is one muted line under the now line; only a
   lane whose `st.acts` hold archive leads with Archive, the primary act (never as advice), and its runs' rows offer Archive lane.
-- Records: directives and decisions with their history; Add / Revoke directive, Overrule decision.
+- Records: directives and decisions with their history; Add / Revoke directive, Overrule decision. Its Mail kind (off by default) lists the agents' mail, read-only (`GET /api/mail`).
 - Docs: the project's `docs` list rendered as markdown (docs.mjs + pinned vendor/ libs, contents sidebar, record-id chips).
   Ledger: the project ledger, one row per entry, newest first (`ledger.mjs` parses check-in / minor / auto / controller lines into a headline + labelled sub-lines, record ids link to where they live, headings / prose as markdown), search + kind filter, 100 lines then "Show older" (`/api/ledger?count=&offset=`). Settings: categories from the schema (policy.mjs `SECTIONS`) with left nav, search (`@modified`),
   per-row file tag (machine `local/budget.json` | project `project.json` `policy`), modified marker + reset; Review changes shows
@@ -165,7 +168,7 @@ folded), refresh(p), polled(p), sig(p), close(), share }`; a `path/*` key gets t
 project state says `stateless` (no snapshot primed), one that reads every project `every`; a POST waits in the serial queue unless it
 says `free`; `prime` adds the module's files to a GET's snapshot (`primeFor`: the core's files + every module's prime); another page's
 share is `cx.use(name)`. A key in two modules or a use of a name no module has stops the start. The GETs, by module:
-- `routes/shell.mjs`: `/api/projects`, `/api/strip`; `routes/inbox.mjs`: `/api/inbox`, `/api/handedit/diff`; `routes/records.mjs`: `/api/records` (the list rows),
+- `routes/shell.mjs`: `/api/projects`, `/api/strip`; `routes/inbox.mjs`: `/api/inbox`, `/api/handedit/diff`, `/api/mail` (Records' Mail kind); `routes/records.mjs`: `/api/records` (the list rows),
   `/api/record?id=` (one record whole, its drawer)
 - `routes/lanes.mjs`: `/api/lanes`, `/api/lane`, `/api/branches`, `/api/deliverables`, `/api/plan`; `routes/roadmap.mjs`: `/api/roadmap`
 - `routes/runs.mjs`: `/api/agents` (`&window=2h|12h|24h|today`: ended runs kept; default 2h), `/api/feed?run=RUN-n` (SSE live feed of one run)
@@ -191,7 +194,7 @@ Norn (default; `engine/dash/norn/`: pixel kit, 9-slice panels, palette lock to `
 Norn vocabulary (display only; tab ids, routes, record kinds, paths and the CLI are unchanged): the bar is the same plain bar as
 classic (the Norn group frames left the bar in UX review 2); the title says Norn and the header shows the wordmark; empty lists show
 the empty-state art. In the Norn look the header's status strip is the strip of the three Norns (RM-18 S2), each part in its colour: Urd
-(landed today, usage), Verdandi (running, a link to Runs; parked; the slop meter, a link to Slop), Skuld (need you, a link to Inbox; queued; the next check-in). The picked art is vendored in `norn/art/` (source + name map in
+(landed today, usage), Verdandi (running, a link to Runs; parked; the slop meter, a link to Slop), Skuld (need you, opens the controller window's inbox panel; queued; the next check-in). The picked art is vendored in `norn/art/` (source + name map in
 its README). The classic look keeps the plain "norn" title and no art.
 
 ## Tests

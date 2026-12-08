@@ -127,7 +127,7 @@ const btn = (act, l, word, cls = '', extra = '') => `<button${cls ? ` class="${c
 function actions(l) {
   const feed = l.run ? `<button data-act="lane-feed" data-project="${esc(l.project)}" data-lane="${esc(l.name)}" data-run="${esc(l.run)}" title="Open ${esc(l.run)}'s live feed in this row">Feed</button>` : '';   // S5: opens this row, the feed inside
   const pa = pauseAct(l.pause, l.project, l.run).replace('data-act="run-resume"', 'class="primary" data-act="run-resume"');   // RM-37: Pause / pausing / Resume
-  const arch = btn('archive', l, 'Archive', 'ghost'), inbox = word => `<button class="primary" data-tab="inbox">${word}</button>`;
+  const arch = btn('archive', l, 'Archive', 'ghost'), inbox = word => `<button class="primary" data-act="cw-panel"${l.ask ? ` data-id="${esc(l.ask)}"` : ''}>${word}</button>`;   // X2d: the controller window's inbox panel, on the lane's question
   const url = trackOf(l)?.url, pr = url ? `<a class="btn primary" href="${esc(url)}" target="_blank" rel="noopener">Open PR</a>` : '';
   const a = { needs: [inbox(l.ask ? 'Answer' : 'Open Inbox'), feed], running: [pa, feed, l.run ? btn('stop', l, 'Stop', '', ` title="${esc(`Stop ${l.run} now: it ends where it is (asks what is meant by it; can't be undone)`)}"`) : ''], stopped: [pa, feed, arch],
     waiting: [feed, arch], away: [feed, arch], land: [pr, feed, arch], parked: [inbox('Open Inbox'), feed], archived: [feed, btn('lane-undo', l, 'Unarchive', 'ghost')] }[l.st.group] ?? [feed, arch];
@@ -188,7 +188,7 @@ function story(l, ctx) {
   const decided = d === undefined ? `<span class="mute">not loaded</span> ${detailBtn(l)}` : d === null ? '<span class="mute">loading ...</span>' : d.error ? `${chip('bad', 'not loaded')} <span class="small">${esc(d.error)}</span>`
     : ruled.map(a => `<span class="ls-item">${idChip(a.id, px, { title: `${a.answer.by}, ${fmtTime(a.answer.at, now)}` })} ${proseLine(a.title, px)} <span class="mute">→ ${proseLine(answer(a), px)}</span></span>`).join(' ') || '<span class="mute">nothing ruled</span>';
   const asks = det ? det.asks.filter(a => a.open).length : saidOf(l, 'ask').length, pick = det?.plan?.open ?? 0;
-  const open = [l.ask ? `${idChip(l.ask, px)} open question` : '', asks ? `<button class="lnk" data-tab="inbox" title="questions on this lane waiting for your answer, in the Inbox">${plural(asks, 'open ruling')}</button>` : '',
+  const open = [l.ask ? `${idChip(l.ask, px)} open question` : '', asks ? `<button class="lnk" data-act="cw-panel" title="questions on this lane waiting for your answer, in the controller window's inbox">${plural(asks, 'open ruling')}</button>` : '',
     pick ? plural(pick, 'stage') + ' to pick' : ''].filter(Boolean).join(' · ') || '<span class="mute">nothing open</span>';
   const line = (k, v) => `<div class="ls-${k.toLowerCase()}"><dt>${k}</dt><dd>${v}</dd></div>`;
   return `<dl class="lstory" aria-label="${esc(`The story of ${l.name}`)}">${line('Asked', asked)}${line('Ran', ran)}${line('Cost', laneUsd(l) || '<span class="mute">no Claude spend</span>')}${line('Landed', landed)}${line('Decided', decided)}${line('Open', open)}</dl>`;

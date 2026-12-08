@@ -29,7 +29,7 @@
 <header>
   <span class="brand" aria-hidden="true"></span><h1><img class="art h1-norn" data-asset="wordmark" alt="Norn" style="width:calc(160 * var(--d1));height:calc(40 * var(--d1))"><span class="h1-classic">Meta controller</span></h1>
   <fieldset class="wkbox" id="workers"></fieldset>
-  <button class="ghost" id="needs-btn" hidden title="What needs you, in the thread"></button>
+  <button class="ghost" id="needs-btn" data-act="cw-panel" hidden title="What needs you, in the controller window's inbox"></button>
   <button class="ghost" id="orc" hidden title="SloppaChoppa: call him up" aria-label="SloppaChoppa"></button>
   <fieldset class="ckbox" id="ckbox"><legend id="ck-legend">Check-ins</legend><span class="mute small" id="status">loading ...</span>
     <button id="pause" aria-expanded="false" aria-controls="pause-pop">Pause &#9662;</button><button id="tick">Run tick now</button></fieldset>
@@ -84,8 +84,8 @@ import { runsViewOf, runsViewQs } from '/pages/runs.mjs';
 import { acts as laneActs, laneEsc, placeOf, placeQs, placeEl, laneAt, planHz } from '/pages/lanes-acts.mjs';
 import { acts as runActs, runsClose } from '/pages/runs-acts.mjs';
 import { acts as contextActs } from '/pages/context-acts.mjs';
-import { acts as inboxActs, answerPaint, recLand, liveTick, pickClick, pickKey, pickKeep, pickFocus, proseFit, proseLinks, proseKeys, mailGo } from '/pages/inbox-acts.mjs';
-import { acts as ledgerActs } from '/pages/ledger-acts.mjs';
+import { acts as inboxActs, answerPaint, recLand, liveTick, pickClick, pickKey, pickKeep, pickFocus, proseFit, proseLinks, proseKeys } from '/pages/inbox-acts.mjs';
+import { acts as ledgerActs, mailGo } from '/pages/ledger-acts.mjs';
 import { acts as spendActs } from '/pages/spend-acts.mjs';
 import { acts as slopActs } from '/pages/slop-acts.mjs';
 import { acts as dwarfActs, dwarfOpen } from '/pages/dwarves-acts.mjs';
@@ -184,7 +184,7 @@ async function header(g = get, keep = false) {
   document.title = pageTitle(S.needs, S.project, look());
   statusLine(ov); paintWorkers(); setHomeNames(ov.home_names ?? {}); setModelAliases(ov.model_aliases ?? {});
   $('#tick').disabled = $('#tick').disabled || !!ov.pause?.checkins || ov.checkin_locked;
-  $('#needs-btn').hidden = !S.needs || S.project === 'all'; $('#needs-btn').textContent = `${S.needs} need you`;   // META-CONTROLLER C2: phone header
+  $('#needs-btn').hidden = !S.needs; $('#needs-btn').textContent = `${S.needs} need you`;   // META-CONTROLLER C2: phone header
   return ov;
 }
 function statusLine(ov) { $('#status').innerHTML = checkinStatus({ ...ov, now: new Date(S.at).toISOString() }, { live: S.live, remote: REMOTE?.name }); $('#status').title = $('#status').textContent; }
@@ -458,7 +458,8 @@ const chatView = createChatView({ get, ctx: () => ({ prose: proseKeys(C), saniti
 const cwin = createWindow({ chat: chatView.root, last: () => chatView.last, top: () => ($('header')?.offsetHeight || 0) + ($('#tabs')?.offsetHeight || 0),
   view: chatView, home: p => get(`/api/home?project=${encodeURIComponent(p)}`), menu: slashMenu, fail: e => err('The controller window could not read its feed: ' + e.message), headDrawn: () => pickDirty(),
   stop: () => post('/api/chat/interrupt', { project: chatView.project }).then(() => err('')).catch(e => err('Not stopped: ' + e.message)),
-  inbox: async v => { const q = `project=${encodeURIComponent(S.project)}`, d = v === 'now' || v === 'orders' ? (await get(`/api/home?${q}`)).side ?? {} : await get(`/api/inbox?${q}`);
+  // X2d: under all projects Needs you and Resolved are every project's (the Inbox's route reads all); Now and Orders are one project's (inboxPanel says so)
+  inbox: async v => { const q = `project=${encodeURIComponent(S.project)}`, one = v === 'now' || v === 'orders', d = one ? S.project === 'all' ? {} : (await get(`/api/home?${q}`)).side ?? {} : await get(`/api/inbox?${q}`);
     return inboxPanel(v, d, { project: S.project, now: Date.now(), sanitize, prose: proseKeys(C), look: look(), art: assetImg }); },
   drawn: () => { answerPaint(false); proseLinks(C); } });
 // I1: a link with a question id (#q=Q-n) opens the window on that question, at the start and on a hash change; the hash is then dropped
@@ -466,10 +467,11 @@ const cwin = createWindow({ chat: chatView.root, last: () => chatView.last, top:
 function qLink() { const id = questionOf(location.hash); if (!id) return; cwin.question(id); history.replaceState(null, '', location.pathname + location.search); }
 addEventListener('hashchange', qLink); qLink();
 const chatBox = () => cwin.box;
-// the conversation and the window follow the header's project: its tail is read again only when the project changes
+// the conversation and the window follow the header's project: its tail is read again only when the project changes; under all projects
+// there is no one conversation, the window shows its inbox panel only (X2d)
 function chatFollow() {
   if (S.project && S.project !== 'all' && chatView.project !== S.project) chatView.open(S.project).catch(e => err('Chat failed: ' + e.message));
-  cwin.project(S.project === 'all' ? null : S.project);
+  cwin.project(S.project);
 }
 // META-CHAT-CONTROLS R1: the "/" menu under the box (Norn's commands, then the session's own), the picker's two buttons
 // X2b: the picker in the window's "..." head, judged against the window's own feed's status
@@ -634,8 +636,8 @@ function openStream() {
   es.addEventListener('hello', m => { S.live = true; sched.poke('all'); cwin.feedPoke(); let d = {}; try { d = JSON.parse(m.data); } catch {} if (d.boot && d.boot !== bootSeen) newerSeen(d.boot); });   // S4: a new start mark
   // dash-speed S11d: a pulse refetches the strip at most once a minute (S.at: the last strip answer, whatever asked for it); a record
   // appended also pokes the reason 'rec' (no page key: it refetches nothing more) so its render paints (home.mjs mayKeep)
-  for (const k of ['rec', 'pulse', 'derived', 'reset']) es.addEventListener(k, m => { let d = {}; try { d = JSON.parse(m.data); } catch {} if (k !== 'pulse' || Date.now() - (S.at ?? 0) >= 60000) for (const x of keysOf(k, d)) sched.poke(x); if (k === 'rec') sched.poke('rec'); if (keysOf(k, d).some(feedKey)) cwin.feedPoke(); if (k === 'rec' && S.tab === 'inbox') recLand(d.records, C); if (k === 'rec') cwin.inboxPoke();   // dash-speed S14: an Inbox reply lands in its thread at once (pages/inbox-acts.mjs recLand), the poke's read follows
-    if (k === 'pulse' && S.tab === 'inbox' && $('#main .qlive')) sched.poke('runs'); });   // inbox-live S2: a run beat while a reply is on its way = the Inbox reads the answerer's heartbeat again (the stream's pulse, at most one per 15 s; no loop of its own)
+  for (const k of ['rec', 'pulse', 'derived', 'reset']) es.addEventListener(k, m => { let d = {}; try { d = JSON.parse(m.data); } catch {} if (k !== 'pulse' || Date.now() - (S.at ?? 0) >= 60000) for (const x of keysOf(k, d)) sched.poke(x); if (k === 'rec') sched.poke('rec'); if (keysOf(k, d).some(feedKey)) cwin.feedPoke(); if (k === 'rec') { recLand(d.records, C); cwin.inboxPoke(); }   // dash-speed S14, X2d: a reply lands in its thread at once wherever its card is shown, the Inbox page's or the panel's (pages/inbox-acts.mjs recLand), the panel's read follows
+    if (k === 'pulse' && document.querySelector('#main .qlive, #cwin .cw-inbox:not([hidden]) .qlive')) { sched.poke('runs'); cwin.inboxPoke(); } });   // inbox-live S2: a run beat while a reply is on its way = the answerer's heartbeat read again (the stream's pulse, at most one per 15 s; no loop of its own)
   // the Map's live events: a record appended = an event at its ts; a heartbeat = the running beads breathe
   // controller-window L2/L3: the controller chat rides this stream - its lines and live events (pieces, tools) go to the conversation view,
   // which draws them where they land (no read, no render; it keeps its rows when the page is another tab)
@@ -701,7 +703,7 @@ const tcActs = { 'tests-case': b => tcGo('case', b.dataset.id), 'tests-case-clos
 document.addEventListener('change', e => { if (e.target.matches?.('#tests-q')) tcList('testsQ', e.target.value.trim()); else if (e.target.matches?.('#code-folder')) tcList('codeFolder', e.target.value || null); });
 document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches?.('#main tr[data-act=tests-case], #main tr[data-act=code-file]')) { e.preventDefault(); ACTS[e.target.dataset.act](e.target, C); }
   if (e.key === 'Escape' && !e.defaultPrevented) { if (S.tab === 'tests' && S.case) tcGo('case', null); else if (S.tab === 'code' && S.codeFile) tcGo('codeFile', null); } });
-const ACTS = { ...laneActs, ...runActs, ...contextActs, ...spendActs, ...slopActs, ...inboxActs, ...ledgerActs, ...dwarfActs, ...tcActs, 'reload-keep': reloadKeep, 'reach-check': () => reachCheck(), 'remote-pair': remotePair, 'remote-on': b => remoteTurn(true, b.dataset), 'remote-off': () => remoteTurn(false) };
+const ACTS = { ...laneActs, ...runActs, ...contextActs, ...spendActs, ...slopActs, ...inboxActs, ...ledgerActs, ...dwarfActs, ...tcActs, 'reload-keep': reloadKeep, 'cw-panel': b => cwin.question(b.dataset.id), 'reach-check': () => reachCheck(), 'remote-pair': remotePair, 'remote-on': b => remoteTurn(true, b.dataset), 'remote-off': () => remoteTurn(false) };
 const C = { S, render: () => render(), get, post, $, go: g => goTo(g), act, err, step, draftDrop, tabUrl, lanesRepaint, runsRepaint, feedGo: (p, r) => feedGo(p, r), openStream: () => openStream(), openSrc: (f, l) => openSrc(f, l), sanitize };
 // ---- roadmap edit drawer (META-ROADMAP S3): a row's / theme's "..." or + Add opens it; each action = one POST /api/roadmap/<op>
 // (the page token, one record by dashboard). The reply's tree repaints the tab and the drawer at once; every other tab gets the
@@ -830,28 +832,30 @@ document.addEventListener('click', e => { const dv = e.target.closest?.('[data-d
 document.addEventListener('keydown', e => { if (e.key !== 'Escape') return; if (laneEsc(e, C)) return; const h = document.activeElement?.closest?.('.lhov') ?? document.querySelector('.lhov:hover');
   if (h) { h.classList.add('shut'); document.activeElement?.blur?.(); h.addEventListener('mouseleave', () => h.classList.remove('shut'), { once: true }); } });
 document.addEventListener('focusin', e => e.target.closest?.('.lhov')?.classList.remove('shut'));
-// NORN-UI-NAV: one run URL - every Feed link (Lanes, Inbox, the controller window) goes to ?tab=runs&run=RUN-n, the run's document on Runs (a run of
+// NORN-UI-NAV: one run URL - every Feed link (Lanes, the controller window and its inbox panel) goes to ?tab=runs&run=RUN-n, the run's document on Runs (a run of
 // another project switches to it; the all-projects view stays)
 /** a record id (a Docs chip, the go-to box, a lane row's item) -> the page it lives on; L:name opens Lanes, every group shown, filtered to name, its row open.
  *  ui-pass S3: the found id is the page's place (&lane= / &rec= / &q=), so a reload or a copied link lands on it again. lanes-planned S2: a jump
  *  is a new history entry (Back returns to the page it left); under All projects an item of a known project is #rm-<project>.<id>, its root opened and scrolled to */
 function ridGo(id, project = null) { const k = id.split(/[-:]/)[0];
+  if (k === 'Q') { cwin.question(id); return; }   // X2d: a question opens in the controller window's inbox panel (under all projects it lists every project's)
   if (k === 'RM') { S.tab = 'roadmap'; S.rm = { item: id, view: S.rm.view, ...(S.project === 'all' && project ? { proj: project } : {}) }; S.rmJump = true; history.pushState(null, '', rmUrl()); render(); return; }   // META-ROADMAP S2
   if (project && S.project === 'all') { S.project = project; openStream(); }   // readable-text S2: a chip's record opens in its project (Records, Lanes and Runs show one project's ids)
-  S.tab = { DEC: 'records', DIR: 'records', Q: 'inbox', RUN: 'runs', L: 'lanes' }[k] ?? 'records'; S.sub = null;
+  S.tab = { DEC: 'records', DIR: 'records', RUN: 'runs', L: 'lanes' }[k] ?? 'records'; S.sub = null;
   if (S.tab === 'lanes') { S.find = id.slice(2); S.laneShow = new Set(LANE_SHOW.map(c => c[0])); S.laneType = null; }
   placeSet(S.tab === 'runs' ? null : { tab: S.tab, id: S.tab === 'lanes' ? id.slice(2) : id }); if (S.tab === 'runs') S.jump = 'node-' + id;
   history.pushState(null, '', tabUrl()); render(); }
 /** ui-pass S3: the page's place (lanes-acts.mjs placeOf); a new one is applied once after the next paint (S.placeGo); a record is also the filter */
 function placeSet(at) { S.place = at; S.placeGo = !!at; if (at?.tab === 'records') S.find = at.id; }
 // ui-pass S2: the go-to box (shell.mjs) - Enter parses the text (goto.mjs) and sends it through the jumps above: a run to its feed, a DLV
-// to its drawer, a file to Code, a MAIL to the Inbox with Mail on (the MAIL chip's mailGo, readable-text S8b), every other name through the id chip's ridGo. A name no page shows stays in the box as "not found: <text>"
+// to its drawer, a file to Code, a Q-n to the controller window's inbox panel, a MAIL to Records with Mail on (the MAIL chip's mailGo, X2d), every other name through the id chip's ridGo. A name no page shows stays in the box as "not found: <text>"
 function gotoOpen(text) {
   const g = parseGoto(text); S.gotoMiss = g || !String(text).trim() ? null : String(text).trim(); if (!g) { paintNav(); return; }
   if (S.moreOpen) moreShow(false, false); for (const i of document.querySelectorAll('[data-goto] input')) i.value = '';
   if (g.run) { feedGo(S.project, g.run); return; }
   if (g.dlv) { paintNav(); openDlv(null, g.dlv); return; }
   if (g.file) { S.tab = 'code'; S.codeFile = g.file; S.sub = null; history.pushState(null, '', tabUrl()); render(); return; }
+  if (g.panel) { cwin.question(g.panel); return; }
   if (g.mail) { mailGo(C, g.mail, null); return; }
   ridGo(g.rm ?? (g.tab === 'lanes' ? 'L:' + g.find : g.find));
 }
@@ -892,7 +896,6 @@ document.addEventListener('click', e => {
   if (d.act === 'more') { moreShow(!S.moreOpen); return; }
   if (b.id === 'orc' || d.act === 'orc-call') { callUp(); return; }
   if (d.go) { goTo({ tab: d.go, sub: d.gosub, ins: d.goins, line: d.goline, doc: d.godoc, jump: d.gojump, finding: d.gofinding }); return; }
-  if (b.id === 'needs-btn') { S.tab = 'inbox'; history.pushState(null, '', `?project=${encodeURIComponent(S.project)}&tab=inbox`); render(); return; }
   if (d.act === 'docs-show') { S.docShow = docShowQs(d.show); history.replaceState(null, '', tabUrl()); render(); return; }   // doc-findings-view H3: a Rules filter chip
   if (d.act === 'sub') { S.sub = d.sub; S.subLimit = null; S.batch = null; S.fixall = null; history.pushState(null, '', tabUrl()); render(); return; }   // META-UX-BUILD S2
   // META-UX-BUILD S6: the Fix all sheet - open / close, a picked way (one per batch; a second tap un-picks), Send the fixer (one POST)

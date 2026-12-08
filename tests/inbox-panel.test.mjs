@@ -62,3 +62,18 @@ test('I1 Choose posts the option key and his typed words unchanged', async () =>
   await withDoc('x', async () => { const posts = []; acts.answer({ dataset: { act: 'answer', id: 'Q-4', project: 'p' } }, ctl(posts)); await flush(); assert.deepEqual(posts, []); });
 });
 const flush = () => new Promise(r => setTimeout(r, 5));
+
+// controller-window X2d (X2-PLAN 3, RM-a-104): under all projects the window shows the panel only - GET /api/inbox?project=all, every
+// project's questions in the same card, each tagged with its project. Now and Orders are one project's (GET /api/home): they say so.
+test('X2d under all projects the panel lists every project\'s questions', async () => {
+  const { fixture } = await import('./helpers/dash-fixture.mjs');
+  const f = await fixture();
+  try {
+    const d = (await f.get('/api/inbox?project=all')).data, h = inboxPanel('needs', d, { ...ctx, project: 'all' });
+    const qs = d.items.filter(i => i.type === 'question'), ps = [...new Set(qs.map(q => q.project))].sort();
+    assert.deepEqual(ps, ['kestrel', 'other'], 'both projects have open questions in the fixture');
+    for (const q of qs) assert.match(h, new RegExp(`<article class="q openq" id="q-${q.id}">[^]*?<span class="id">${q.project}</span>`), `${q.project} ${q.id}: its card, its project named`);
+    assert.match(h, /other project question/);
+  } finally { await f.done(); }
+  for (const v of ['now', 'orders']) assert.match(inboxPanel(v, {}, { ...ctx, project: 'all' }), /<p class="cw-none small mute">[^<]*one project's[^<]*choose a project/i, `${v}: one project's`);
+});
