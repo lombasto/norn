@@ -125,6 +125,32 @@ test('W1 the window follows the header\'s project; its sheet uses Norn\'s colour
   assert.match(html, /<link rel="stylesheet" href="\/css\/cwindow\.css">[^]*<link rel="stylesheet" href="\/norn\/norn\.css">/, 'linked before the Norn look');
 });
 
+// controller-window W3 (PLAN 3.3, 6 W3): writing while it works - the box is never locked; Esc stops the turn, once
+test('W3 Esc while busy posts one interrupt', () => {
+  const h = mk(); h.cw.page('lanes'); btn(h.cw, 'floating').fire('click');
+  h.cw.status({ busy: true, doing: 'writing', since: 0 });
+  h.cw.box.fire('keydown', { key: 'Escape' }); h.cw.box.fire('keydown', { key: 'Escape' }); h.cw.box.fire('keydown', { key: 'Escape' });   // a held key repeats
+  assert.equal(h.stops.length, 1, 'one interrupt for the running turn'); assert.equal(h.cw.el.dataset.mode, 'floating', 'a second Esc does not minimize the window under him');
+  assert.equal(h.cw.interrupt(), false, 'the page\'s own box (the Controller page) shares the guard: nothing posted again');
+  h.cw.status({ busy: true, doing: 'running Read', since: 0 }); h.cw.box.fire('keydown', { key: 'Escape' });
+  assert.equal(h.stops.length, 1, 'still the same turn');
+  h.cw.status({ busy: false }); h.cw.status({ busy: true, doing: 'thinking', since: 5 });
+  assert.equal(h.cw.interrupt(), true, 'the next turn: the page\'s box stops it'); assert.equal(h.stops.length, 2);
+  h.cw.status({ busy: false }); assert.equal(h.cw.interrupt(), false, 'nothing running: nothing posted'); assert.equal(h.stops.length, 2);
+});
+
+test('W3 a turn never disables Send', () => {
+  const h = mk(); h.cw.page('lanes'); btn(h.cw, 'floating').fire('click');
+  const send = h.cw.el.find(c => c.dataset.act === 'chat-send'), off = () => [send.disabled, h.cw.box.disabled, h.cw.box.readOnly].some(Boolean);
+  for (const st of [{ busy: true, doing: 'thinking', since: 0 }, { busy: true, doing: 'writing', since: 0 }, { busy: true, doing: 'running Bash', since: 0 }, { busy: false }]) {
+    h.cw.status(st); assert.equal(off(), false, `${st.doing ?? 'idle'}: the box and Send are open`); }
+  h.cw.status({ busy: true, doing: 'writing', since: 0 }); h.cw.box.fire('keydown', { key: 'Escape' });
+  assert.equal(off(), false, 'stopping: still open (a message written now waits for the next turn)');
+  const html = fs.readFileSync(path.join(DASH, 'index.html'), 'utf8');
+  assert.match(html, /btn\.disabled = chatOut\.pending\('chat'\)/, 'the page disables Send only while its own POST is on the way, never for a turn');
+  assert.ok(!/\.disabled\s*=[^;\n]*\bbusy\b/.test(html + fs.readFileSync(path.join(DASH, 'cwindow.mjs'), 'utf8') + fs.readFileSync(path.join(DASH, 'chatview.mjs'), 'utf8')), 'nothing disables a control on the busy state');
+});
+
 // controller-window W2 (PLAN 3.5's Phone column, 6 W2): 700 px and less the window is the bar above the bottom tabs, and open a sheet above
 // them with two tabs, Chat and Inbox; floating, docked and maximized are not offered. The on-screen keyboard is the visual viewport's
 // (a phone browser shrinks it, not the layout viewport the fixed sheet sits in), read only in its own events: never in a page paint.
