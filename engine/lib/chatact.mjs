@@ -119,7 +119,7 @@ const REC_ACT = ['add question', 'add decision', 'add lane', 'apply', 'supersede
 const DLV_ACT = ['park', 'unpark', 'supersede', 'ask', 'resolve', 'refuse'];   // tier 1; accept is tier 2 (cliPlan)
 // META-CONTROLLER C4 (SPEC sec. 2): a controller's act on a lane holds it this long (a Settings row in C5)
 export const HOLD_MIN = 30;   // the default; Settings chat_hold_min (C5) is read by the MCP server on every act
-export const CLI_ALLOWED = ['usage', 'guard', 'guard sources', 'size', 'instructions suggest', 'instructions confirm', 'instructions apply', 'lane new', 'lane claim', 'lane release', 'mergeq', 'deliverables', 'mail send', 'notify', 'run --queue', 'requeue', 'collide', ...[...REC_READ, ...REC_ACT].map(s => `rec ${s}`)];
+export const CLI_ALLOWED = ['usage', 'guard', 'guard sources', 'size', 'instructions suggest', 'instructions confirm', 'instructions apply', 'lane new', 'lane claim', 'lane release', 'mergeq', 'deploy', 'deliverables', 'mail send', 'notify', 'run --queue', 'requeue', 'collide', ...[...REC_READ, ...REC_ACT].map(s => `rec ${s}`)];
 /**
  * args: the `meta` argument list (no shell) -> { sub, tier, argv (as run: + the injected role where the verb takes no env role),
  * verbatim? (owner words this call records) }; a subcommand not on the list, or an injected flag, throws ActError.
@@ -142,6 +142,11 @@ export function cliPlan(args, o = {}) {
     return { sub: `instructions ${s}`, tier: t, argv: args };
   }
   if (c === 'mergeq') return { sub: 'mergeq', tier: has(args, '--run') || has(args, '--batching') ? 2 : has(args, '--update') ? 1 : 0, argv: args };
+  // controller-window H2: the deploy step's records are a reading; --run deploys main's tip - the owner's tap. --exec is Norn's own (the started deploy)
+  if (c === 'deploy') {
+    if (has(args, '--exec') || (s && !s.startsWith('-') && s !== 'status')) throw refuse(`deploy ${has(args, '--exec') ? '--exec' : s}`);
+    return has(args, '--run') ? { sub: 'deploy --run', tier: 2, argv: args } : { sub: 'deploy', tier: 0, argv: args };
+  }
   if (c === 'deliverables') {
     const sub = s && !s.startsWith('-') ? s : null;
     if (sub && sub !== 'backfill' && sub !== 'accept' && !DLV_ACT.includes(sub)) throw refuse(`deliverables ${sub}`);

@@ -26,6 +26,7 @@ import { slopDir } from '../../lib/slop/host.mjs';
 import { authFile } from '../../lib/authguard.mjs';
 import { cacheFile as vendorCacheFile } from '../../lib/vendorstatus.mjs';
 import { needsYou } from '../terms.mjs';
+import { deployFactA } from '../../lib/deploy.mjs';
 
 // model-limits S2e: the reading's model readings ({ family, label, pct }: STATUS's `- model reading` lines; a fresh live weekly replaces only the weekly)
 const readingsOf = r => (r?.models ?? []).filter(x => Number.isFinite(x.reading)).map(x => ({ family: x.family, label: x.label, pct: x.reading }));
@@ -151,7 +152,7 @@ export default cx => {
           h.projects.push(p.name); h.runs.push(...copies.filter(r => r.home === id).map(r => ({ ...r, project: p.name })));
         }
       }
-      return { name: p.name, runs: rs, executors: w.executors, beats, share: { reserve: sh.reserve, ceiling: Number.isInteger(budget[SHARE_KEY]?.[p.name]?.[CEILING]) ? sh.ceiling : null }, pause: pz ? parsePause(pz[1], pz[0]).mode : null, synced };
+      return { name: p.name, runs: rs, executors: w.executors, beats, share: { reserve: sh.reserve, ceiling: Number.isInteger(budget[SHARE_KEY]?.[p.name]?.[CEILING]) ? sh.ceiling : null }, pause: pz ? parsePause(pz[1], pz[0]).mode : null, synced, deploy: await deployFactA(p, p.state) };
     }));
     return countHeads({ now: Date.now(), staleMs: STALE_MS, budget, projects: rows.sort((a, b) => a.name.localeCompare(b.name)), homes: [...away.values()].sort((a, b) => a.home.localeCompare(b.home)),
       sync: cfg ? await js(path.join(cfg.dir, 'sync-fetch.json')) : null, sessions: cx.use('runs').agentsState(), me: self });

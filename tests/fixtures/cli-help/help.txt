@@ -48,6 +48,7 @@ Plan and land work:
   norn code                         the code history (per tracked file lines, growth, churn, fan-in) and import-graph map: the Code page's data
   norn deliverables                follow finished work to main and to an install
   norn mergeq                      the merge queue of finished branches
+  norn deploy                      the project's deploy step: its last deploys, --run deploys main now
   norn cv                          per-executor / model track record
 
 Machine:

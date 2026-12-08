@@ -40,6 +40,7 @@ import { ciProbe } from './ciwatch.mjs';
 import { projectOverlap, laneConflicts } from './overlap.mjs';
 import { gatherIntents, casesOf, actionsOf, rulingsOf, openCase, caseAction, itemStages, collideFile, readCollide, roleOf, mainRef, firstParentBefore, ownWork } from './intents.mjs';
 import { landOutcome } from './landing.mjs';
+import { tickDeploy } from './deploy.mjs';
 import { runsTotal } from './cost.mjs';
 import { refusals } from './scope.mjs';
 import { collisions, collidePolicy, staleCaveats, caveatSuffix, laneAlive, ahead, wholeRepo, closeCause, realOf, demotedClasses, otherOf, absorbedOf } from './collide.mjs';
@@ -636,6 +637,10 @@ function tickPass(o, g = {}) {
     // stale questions and the digest read the deliverables (never fails the tick; the first tick after a deploy re-judges them all)
     if (!o.dry) try { for (const c of latchMerged(state, { project: p, gh: o.gh || makeGh() })) tickLog(state, `${tag}: ${c.dlv} ${c.ev} - ${c.why}`); } catch (e) { tickLog(state, `${tag}: merge latch: ${e.message}`); }
     ph.lap('latch');
+    // controller-window H2: a landing on a project with deploy.when = landing starts its deploy step - main's tip as last fetched, once per
+    // commit, a detached `norn deploy --exec` (deploy.mjs; a dry tick only with o.spawnDeploy; never fails the tick)
+    if (o.deploy !== false && (!o.dry || o.spawnDeploy)) try { const m = tickDeploy(p, state, { metaCmd: META_CMD, spawnFn: o.spawnDeploy }); if (m) tickLog(state, `${tag}: ${m}`); } catch (e) { tickLog(state, `${tag}: deploy: ${e.message}`); }
+    ph.lap('deploy');
     // a merge / batch / park question whose deliverable landed meanwhile is stale: withdrawn before the digest (never fails the tick)
     if (!o.dry) try { for (const c of closeLandedQuestions(state, { project: p })) tickLog(state, `${tag}: question ${c.q} withdrawn - ${c.why}`); } catch (e) { tickLog(state, `${tag}: stale questions: ${e.message}`); }
     ph.lap('questions');
