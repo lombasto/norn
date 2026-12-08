@@ -103,7 +103,7 @@ export function recordOrder(state, plan, run) {
   return { run, ...keep };
 }
 
-const picturesIn = d => { let names; try { names = fs.readdirSync(d); } catch { return []; } return names.filter(n => IMAGE.test(n)).sort().map(n => fwd(fs.realpathSync.native(path.join(d, n)))); };
+const picturesIn = d => { let names; try { names = fs.readdirSync(d); } catch { return []; /* no folder: the run made no pictures for that option, so it gets none (orderResult refuses when none got any) */ } return names.filter(n => IMAGE.test(n)).sort().map(n => fwd(fs.realpathSync.native(path.join(d, n)))); };
 function pairOf(o) {
   const f = `${path.posix.dirname(o.notes)}/pair.json`;
   let j; try { j = JSON.parse(fs.readFileSync(f, 'utf8')); } catch (e) { throw new ActError(`${o.run}: no readable ${f} (${e.code ?? e.message}) - the run's NOTES say why`); }
