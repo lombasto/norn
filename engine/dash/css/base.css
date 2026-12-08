@@ -118,13 +118,16 @@ a{color:inherit}
 .sheet h3{margin:8px 14px 2px;font-size:13px;font-weight:600;font-variant:small-caps;letter-spacing:0;color:var(--mute)}
 .sheet a{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:40px;padding:0 14px;color:var(--ink);text-decoration:none}.sheet a .bl{flex:1}
 /* ui-pass S2: the go-to box - at the end of the bar from 900 px up, in the More sheet below (the desktop dropdown from 701 to 899 px,
-   the phone's bottom sheet at 700 and under); a miss on its own line under the input. Below 900 px (Norn look) the five tabs and a
+   the phone's bottom sheet at 700 and under); a miss on its own line under the input. Below 900 px of page (Norn look) the tabs and a
    208 px box do not fit, and the box must never cut a tab label, so it moves rather than shrinks. The input selector carries
    [type=search]: the page-wide input[type=search]{width:260px} below has the same weight as a bare `.goto input` and comes later,
-   so it won and the input stuck out 52 px past its form (the bar scrolled sideways). In the sheet the box takes the links' 14 px inset */
+   so it won and the input stuck out 52 px past its form (the bar scrolled sideways). In the sheet the box takes the links' 14 px inset.
+   X2c: the controller window docks (cwindow.css, from 1,100 px) and the page is 460 px narrower than the viewport the media query reads,
+   so docked the 900 px of page is a 1,360 px viewport (the box ran 89 px under the window at 1,100) */
 .goto{position:relative;margin-left:auto;align-self:center;flex:0 0 208px;padding:0 0 0 8px}.goto input[type=search]{width:100%;min-width:0;box-sizing:border-box}
 .goto-miss{position:absolute;right:0;top:100%;z-index:5;padding:2px 8px;font-size:13px;color:var(--bad);background:var(--panel);white-space:nowrap}.sheet .goto{display:none}
 @media (max-width:899px){.pagebar .goto{display:none}.sheet .goto{display:block;margin:0;padding:6px 14px 8px}.sheet .goto-miss{position:static;padding:4px 0 0;white-space:normal;overflow-wrap:anywhere}}
+@media (max-width:1359px){.cw-docked .pagebar .goto{display:none}.cw-docked .sheet .goto{display:block;margin:0;padding:6px 14px 8px}.cw-docked .sheet .goto-miss{position:static;padding:4px 0 0;white-space:normal;overflow-wrap:anywhere}}
 .sheet a:hover,.sheet a:focus-visible{background:var(--soft)}.sheet a[aria-current=page]{font-weight:600;box-shadow:inset 3px 0 0 var(--ink)}
 .sstrip{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 18px;padding:6px 20px;font-size:13px;color:var(--mute);border-bottom:1px solid var(--line)}
 .sstrip a{color:inherit;text-decoration:none}.sstrip a:hover{color:var(--ink);text-decoration:underline}.sstrip b{color:var(--ink);font-weight:600}

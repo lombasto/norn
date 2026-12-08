@@ -13,6 +13,7 @@ import { TABS } from '../engine/dash/ui.mjs';
 import { BAR, MORE, COG, routeTab, renderBar, renderMore, renderStatus, renderCog, checkinStatus, PAGE_KEYS, keysOf, refetchFor } from '../engine/dash/shell.mjs';
 import { fmtTime, fmtDate } from '../engine/dash/cells.mjs';
 import { workersBox } from '../engine/dash/widgets.mjs';
+import { DOCK_W } from '../engine/dash/cwindow.mjs';
 import { agentOf, agentSessions } from '../engine/lib/agentprocs.mjs';
 import { reachOf } from '../engine/lib/reach.mjs';
 import { fixture, ENGINE } from './helpers/dash-fixture.mjs';
@@ -316,9 +317,10 @@ test('the browser: the phone-access icon and the cog share the first header row 
   } finally { await f.done(); }
 });
 
-// ui-pass S2 round 4: the box has its own breakpoint - the bar from 900 px up (208 px), the More sheet below (the desktop dropdown from
-// 701 to 899 px, the phone sheet at 390), so it never cuts a tab label; checked in both looks
-test('the browser: the go-to box - from 900 px up at the end of the bar (208 px), below 900 px in the More sheet; no tab label cut, no sideways scroll; both looks', { skip: skipWhy, timeout: 400000 }, async () => {
+// ui-pass S2 round 4: the box has its own breakpoint - the bar from 900 px of page up (208 px), the More sheet below (the desktop dropdown
+// from 701 to 899 px, the phone sheet at 390), so it never cuts a tab label; checked in both looks. X2c: from 1,100 px a desktop's first
+// open docks the controller window and the page is 460 px narrower, so 1,100 and 1,440 are 640 and 980 px of page (base.css)
+test('the browser: the go-to box - from 900 px of page up at the end of the bar (208 px), below 900 px of page in the More sheet (the docked window takes its column); no tab label cut, no sideways scroll; both looks', { skip: skipWhy, timeout: 400000 }, async () => {
   const f = await fixture();
   try {
     for (const w of [1440, 1100, 900, 899, 820, 701, 390]) {
@@ -332,7 +334,8 @@ test('the browser: the go-to box - from 900 px up at the end of the bar (208 px)
           const cut = JSON.parse(await pg.ev(`JSON.stringify([...document.querySelectorAll('.pagebar .bl')].filter(b => b.offsetParent && b.scrollWidth > b.clientWidth).map(b => b.textContent + ' ' + b.scrollWidth + '/' + b.clientWidth))`));
           assert.deepEqual(cut, [], `${look} ${w}: no tab label is cut`);
           const box = JSON.parse(await pg.ev(`(() => { const i = document.querySelector('#goto'), r = i.getBoundingClientRect(), t = document.querySelector('#tabs').getBoundingClientRect(); return JSON.stringify({ shown: !!i.offsetParent && r.width > 0, left: r.left, right: r.right, form: i.form.getBoundingClientRect().width, end: t.right - parseFloat(getComputedStyle(document.querySelector('#tabs')).paddingRight) }); })()`));
-          if (w >= 900) {
+          const page = w - (await pg.ev(`document.documentElement.classList.contains('cw-docked')`) ? DOCK_W : 0);
+          if (page >= 900) {
             assert.ok(box.shown, `${look} ${w}: the box shows in the bar`);
             assert.equal(Math.round(box.form), 208, `${look} ${w}: its form is 208 px`);
             assert.ok(box.right <= w && box.left >= 0, `${look} ${w}: #goto lies wholly inside the page (right ${box.right})`);
