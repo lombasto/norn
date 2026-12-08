@@ -3,7 +3,7 @@
 // projects as the drawing: hemline paused with its queue, prism at work, coreengine at its max; home b stale), then twelve; no page, no server.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { workersBox, workersList, listKey, listOpts, homesOf, syncedArea, ageShort } from '../engine/dash/widgets.mjs';
+import { workersBox, workersList, listKey, listOpts, homesOf, syncedArea, ageShort, homePanel, allPanel, panelKey } from '../engine/dash/widgets.mjs';
 import { dashCss } from './helpers/dash-css.mjs';
 
 const AT = '2026-12-01T12:00:00.000Z', NOW = Date.parse(AT), ago = m => new Date(Date.parse(AT) - m * 60e3).toISOString();
@@ -211,8 +211,8 @@ const lane = (lane, stage, state = 'running') => ({ lane, stage, state, at: ago(
 const pj = (project, workers, max, runs = [], x = {}) => ({ project, running: { ...ZERO, workers }, queued: runs.filter(r => r.state === 'queued').length, max, runs, ...x });
 const away = (home, name, by_project, x = {}) => ({ home, name, running: { ...ZERO, workers: by_project.reduce((a, p) => a + p.running.workers, 0) }, queued: by_project.reduce((a, p) => a + p.queued, 0),
   by_project, polled_at: ago(4), fetched_at: null, fetch_error: null, stale: false, caps: { claude: 4, merge: 1, codex: null, at: ago(60) }, ...x });
-const syncedOf = html => html.match(/<div class="wsync[\s\S]*?(?=<\/fieldset>|<div class="wklist|$)/)?.[0] ?? null;
-const lines = html => [...syncedOf(html).matchAll(/<div class="wsh[^"]*" data-home="(\w+)"[\s\S]*?<\/div>/g)].map(m => [m[1], text(m[0])]);
+const syncedOf = html => html.match(/<div class="wsync[\s\S]*?(?=<\/fieldset>|<div class="wklist|<div class="wkpanel|$)/)?.[0] ?? null;
+const lines = html => [...syncedOf(html).matchAll(/<button type="button" class="wsh[^"]*" data-home="(\w+)"[\s\S]*?<\/button>/g)].map(m => [m[1], text(m[0])]);
 const B1 = away('b', 'laptop', [pj('kestrel', 0, 4), pj('norn', 1, 2, [lane('b/code-use', 'S7'), lane('b/ui-pass', 'S2', 'queued')])]);
 
 test('S8 one other home: the sign, its line - n/max of its busiest project, the project and its lane, the age; the left row is this home\'s name', () => {
@@ -245,12 +245,12 @@ test('S8 two and three other homes: the busiest first, then stale, then idle; th
   assert.deepEqual(lines(two).map(([h]) => h), ['b', 'c']); assert.match(two, /^<div class="wsync"/); assert.doesNotMatch(two, /more</);
   const three = syncedArea(hc(THREE, { homes: [idle, busy, one] }), { now: NOW });
   assert.deepEqual(lines(three).map(([h]) => h), ['d', 'b']);
-  assert.match(three, /<span class="wsmore" title="mini: 0 running, 0 queued; norn 0\/4; as of 4m ago">\+1 more<\/span>/);
+  assert.match(three, /<button type="button" class="wsmore" data-all="1" aria-haspopup="dialog" aria-expanded="false" title="mini: 0 running, 0 queued; norn 0\/4; as of 4m ago - click to see every synced session">\+1 more<\/button>/);
   assert.match(text(three.match(/<div class="wsign">[\s\S]*?<\/div>/)[0]), /^⇄ Synced sessions 3 \+1 more$/);
   const hidStale = syncedArea(hc(THREE, { homes: [idle, busy, one, late] }), { now: NOW });
   assert.deepEqual(lines(hidStale).map(([h]) => h), ['d', 'b']);
-  assert.match(hidStale, /<span class="wsmore wold" title="[^"]*">\+2 more · 1 stale<\/span>/, 'a hidden home is stale: amber, said');
-  assert.match(hidStale, /<b class="mono wsc late">4<\/b>/, 'the fold\'s count: amber when a home is stale'); assert.match(two, /<b class="mono wsc">2<\/b>/);
+  assert.match(hidStale, /<button type="button" class="wsmore wold" data-all="1"[^>]*>\+2 more · 1 stale<\/button>/, 'a hidden home is stale: amber, said');
+  assert.match(hidStale, /<button type="button" class="mono wsc late" data-all="1"[^>]*>4<\/button>/, 'the fold\'s count: amber when a home is stale'); assert.match(two, /<button type="button" class="mono wsc" data-all="1"[^>]*>2<\/button>/);
   assert.match(three, /title="Synced sessions\ntower: 3 running/, 'the area\'s tooltip names every home (the fold shows only the count)');
   const shownStale = syncedArea(hc(THREE, { homes: [late, idle] }), { now: NOW });
   assert.deepEqual(lines(shownStale), [['e', 'old 0/4 norn idle 50m stale'], ['c', 'mini 0/4 norn idle 4m']], 'stale before idle; the stale line says so');
@@ -280,4 +280,75 @@ test('S8 CSS: below 1280 px the area folds to the sync mark and the count on the
   assert.doesNotMatch(css, /\.whb\{/, 'the old home chip\'s rule is gone');
   const mine = css.match(/\.wsync\{[^}]*\}|\.wsyncl\{[^}]*\}/g).join('');
   assert.match(mine, /white-space:nowrap/); assert.doesNotMatch(mine, /#[0-9a-f]{3,6}\b|rgba?\(/i, 'palette variables only');
+});
+
+// header-agents S9 (RM-a-100, DIR-a-105: "S9 = mock C's panel on click"): a synced home's line, "+n more" and the folded count are buttons; a
+// home opens its own panel (a row per synced project, each run under it), "+n more" and the fold open every synced session (a row per home,
+// each opening that home's panel). One panel at a time, never with the list; Esc closes it and gives the focus back (panelKey, a pure step).
+const roled = (l, role) => ({ ...lane(l, 'S7'), role });
+const B2 = away('b', 'laptop', [pj('kestrel', 0, 4), pj('norn', 1, 2, [roled('b/code-use', 'worker'), { ...lane('b/ui-pass', 'S2', 'queued'), role: 'worker', at: ago(3) }])]);
+const panelOf = html => html.match(/<div class="wkpanel[\s\S]*$/)?.[0] ?? null;
+
+test('S9 a synced home\'s line carries a button that names its home and says it opens its panel', () => {
+  const h = hc(THREE, { homes: [B2] }), html = workersBox(h, { now: NOW, project: 'prism', order: ORDER });
+  assert.match(syncedOf(html), /<button type="button" class="wsh" data-home="b" aria-haspopup="dialog" aria-expanded="false" title="laptop: 1 running, 1 queued; [^"]* - click to open laptop&#39;s panel">/);
+  assert.equal(panelOf(html), null, 'closed: no panel');
+  const open = workersBox(h, { now: NOW, project: 'prism', order: ORDER, panel: 'b' });
+  assert.match(syncedOf(open), /data-home="b" aria-haspopup="dialog" aria-expanded="true"/, 'its button says the panel is open');
+  assert.ok(panelOf(open).startsWith('<div class="wkpanel" id="wk-panel" role="dialog" aria-label="laptop&#39;s synced session" tabindex="-1">'));
+  assert.equal(panelOf(workersBox(h, { now: NOW, project: 'prism', order: ORDER, panel: 'zz' })), null, 'a home no longer in the count: no panel');
+});
+
+test('S9 homePanel: a row per synced project (n/max), each run under it with lane, stage, state and age, queued ones too; a stale home says why; an idle project reads idle', () => {
+  const h = hc(THREE, { homes: [B2] }), p = homePanel(h, 'b', { now: NOW });
+  assert.equal(text(p), '⇄ laptop 1 running, 1 queued as of 4m ago × kestrel 0/4 idle norn 1/2 code-use S7 worker 41m ui-pass S2 worker queued 3m');
+  assert.match(p, /<button type="button" class="wpx" data-close="1" aria-label="Close">×<\/button>/);
+  assert.equal((p.match(/<i(?: class="use [a-z]+")?><\/i>/g) || []).length, 6, 'each project\'s slots: 4 + 2');
+  const roles = homePanel(hc(THREE, { homes: [away('b', 'laptop', [pj('norn', 2, 4, [roled('b/x', 'helper'), { ...lane('b/y', 'MERGE'), role: 'merge' }])])] }), 'b', { now: NOW });
+  assert.match(text(roles), /norn 2\/4 x S7 helper 41m y MERGE merge 41m$/, 'its role beside lane and stage');
+  const late = away('e', 'old', [pj('norn', 0, 4)], { stale: true, polled_at: ago(50) }), s = homePanel(hc(THREE, { homes: [late] }), 'e', { now: NOW });
+  assert.match(s, /<div class="wnote"><span class="wold">Old has not published for 50 min: the last known numbers\.<\/span><\/div>/);
+  assert.match(text(s), /^⇄ old 0 running, 0 queued as of 50m ago stale × /);
+  assert.match(text(homePanel(hc(THREE, { homes: [away('c', null, [])] }), 'c', { now: NOW })), /× no synced project$/);
+  assert.equal(homePanel(hc(THREE, { homes: [B2] }), 'zz', { now: NOW }), '', 'an unknown home: nothing');
+});
+
+test('S9 +n more is a button; allPanel lists every other home in homesOf\'s rank, a row each that opens that home\'s panel', () => {
+  const busy = away('d', 'tower', [pj('norn', 3, 4, [lane('d/a', 'S1')]), pj('kestrel', 0, 4, [lane('d/k', 'S2', 'queued')])]), idle = away('c', 'mini', [pj('norn', 0, 4)]);
+  const late = away('e', 'old', [pj('norn', 0, 4)], { stale: true, polled_at: ago(50) }), h = hc(THREE, { homes: [idle, B2, late, busy] });
+  assert.match(syncedArea(h, { now: NOW }), /<button type="button" class="wsmore wold" data-all="1" aria-haspopup="dialog" aria-expanded="false" title="[^"]*">\+2 more · 1 stale<\/button>/);
+  assert.match(syncedArea(h, { now: NOW, panel: 'all' }), /class="wsmore wold" data-all="1" aria-haspopup="dialog" aria-expanded="true"/);
+  const a = allPanel(h, { now: NOW });
+  assert.ok(a.startsWith('<div class="wkpanel all" id="wk-panel" role="dialog" aria-label="Synced sessions, 4 other homes" tabindex="-1">'));
+  const rows = [...a.matchAll(/<button type="button" class="wpa[^"]*" data-home="(\w+)"[^>]*>([\s\S]*?)<\/button>/g)].map(m => [m[1], text(m[2])]);
+  assert.deepEqual(rows, [['d', 'tower 3/4 norn, kestrel · a S1 4m'], ['b', 'laptop 1/4 norn · code-use S7 4m'], ['e', 'old 0/4 idle 50m stale'], ['c', 'mini 0/4 idle 4m']],
+    'homesOf\'s rank; n/max = its running of its machine cap; the projects it works on (the busiest first), its lane, the age');
+  assert.match(a, /data-home="d" title="tower: 3 running, 1 queued; [^"]* - click to open tower&#39;s panel"/);
+  assert.equal(panelOf(workersBox(h, { now: NOW, project: 'prism', order: ORDER, panel: 'all' })), a, 'the box draws it when open');
+});
+
+test('S9 the folded count below 1280 px opens allPanel', () => {
+  const s = syncedArea(hc(THREE, { homes: [B2] }), { now: NOW });
+  assert.match(s, /<button type="button" class="mono wsc" data-all="1" aria-haspopup="dialog" aria-expanded="false" aria-label="1 synced session - open every synced session" title="[^"]*">1<\/button>/);
+  const css = dashCss(), fold = css.slice(css.indexOf('@media (max-width:1279px){.wsync{position:absolute;'));
+  assert.match(fold, /\.wsync\.one \.wsc\{display:inline\}/, 'the fold shows the count, even with one home');
+});
+
+test('S9 Esc closes the open panel and gives the focus back to the button that opened it (a pure key step, as listKey)', () => {
+  const s = { panel: 'b', from: 'home:b' };
+  assert.deepEqual(panelKey(s, { key: 'Escape' }), { panel: null, from: 'home:b', focus: true });
+  assert.deepEqual(panelKey(s, { key: 'Tab', last: true }), { panel: null, from: 'home:b', focus: false }, 'Tab past its last button leaves it: closed, the focus moves on');
+  assert.deepEqual(panelKey(s, { key: 'Tab', shift: true, first: true }), { panel: null, from: 'home:b', focus: false });
+  assert.equal(panelKey(s, { key: 'Tab' }), s, 'Tab inside it: unchanged'); assert.equal(panelKey(s, { key: 'a' }), s);
+  const shut = { panel: null, from: null }; assert.equal(panelKey(shut, { key: 'Escape' }), shut, 'nothing open: unchanged');
+});
+
+test('S9 at 390 px a home row in the list sheet opens the same panel as a sheet, with no sideways scroll', () => {
+  const list = workersList(hc(THREE, { homes: [B2] }), { now: NOW, order: ORDER });
+  assert.match(list, /<button type="button" class="lr fix info wsh" data-home="b" aria-haspopup="dialog" title="laptop: [^"]* - click to open laptop&#39;s panel">/);
+  const css = dashCss(), phone = css.slice(css.indexOf('header-agents S5: the Workers box takes a header row of its own'));
+  assert.match(phone, /\.wkpanel\{position:fixed;left:0;right:0;top:auto;bottom:58px;[^}]*width:auto;[^}]*max-width:100vw/, 'a sheet above the page bar, never wider than the screen');
+  const base = css.match(/\.wkpanel\{[^}]*\}/)[0];
+  assert.match(base, /position:absolute/); assert.match(base, /white-space:normal/); assert.doesNotMatch(base, /#[0-9a-f]{3,6}\b|rgba?\(/i, 'palette variables only');
+  assert.match(css, /\.wpr\{[^}]*overflow-wrap:anywhere/, 'a long lane name wraps, never pushes the sheet wider');
 });

@@ -159,3 +159,12 @@ test('S8: me = this home (its id and name) when the caller knows it, else null',
   assert.deepEqual(headcount({ ...base, me: { home: 'a' } }).me, { home: 'a', name: null });
   assert.equal(headcount(base).me, null);
 });
+
+test('S9 an other home\'s run carries its role (worker, helper, merge) beside lane and stage', () => {
+  const row = { home: 'b', name: 'laptop', polled_at: ago(MIN), heartbeat_min: 15, projects: ['norn'], runs: [
+    { ...run('w1', 'running', { lane: 'code-use', stage: 'S7' }, ago(3 * MIN)), project: 'norn' },
+    { ...run('h1', 'running', { lane: 'helper', role: 'helper', parent: 'w1' }, ago(2 * MIN)), project: 'norn' },
+    { ...run('m1', 'running', { lane: 'code-use', stage: 'MERGE' }, ago(MIN)), project: 'norn' }] };
+  const [h] = headcount(deepFreeze({ ...base, homes: [row] })).homes;
+  assert.deepEqual(h.by_project[0].runs.map(r => [r.lane, r.stage, r.role]), [['code-use', 'S7', 'worker'], ['helper', null, 'helper'], ['code-use', 'MERGE', 'merge']], 'a helper by its data.role; a landing stage is merge; else a worker');
+});
