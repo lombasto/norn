@@ -12,9 +12,12 @@
 //   load       workersDuring = the worker runs running at once (this one included) over a window, from the run records; cpuDuring = the
 //              CPU samples runs.mjs keeps (<norn>/local/cpu.jsonl: the fill gate's and the dash's, no sampler of its own).
 //   report     speedReport: one row per worker run that ended in the last N hours, then the hours grouped by workers running, and the
-//              verdict: the lock that holds >= VERDICT_PCT % of wall at the most workers. `norn speed` keeps it as the speed reading STATUS shows.
+//              verdict: the lock that holds >= VERDICT_PCT % of wall at the most workers. `norn speed` keeps it as the speed reading STATUS shows;
+//              tool-wait S2: the tick refreshes it once a day (tickSpeed, a detached `norn speed --hours 168`) and STATUS calls one past
+//              READING_H.stale `stale` without its verdict, so a cap is never set on old evidence.
 import fs from 'node:fs';
 import path from 'node:path';
+import { spawn } from 'node:child_process';
 import { tail, tailA, endedAt } from './agents.mjs';
 import { findTranscriptA } from './harness/claude.mjs';
 import { runTranscript } from './standing.mjs';
@@ -22,6 +25,7 @@ import { workInit, onWork } from './progress.mjs';
 import { isTest } from './testcmd.mjs';
 import { median } from './plan.mjs';
 import { fromUsage } from './cost.mjs';
+import { spawnOutside } from './jobguard.mjs';
 
 const HOUR = 3600000, ROLL_MS = 10 * 60000;
 const ms = iso => Date.parse(iso ?? '');
@@ -255,10 +259,32 @@ export function writeSpeedReading(stateRoot, rep) {
   try { fs.mkdirSync(stateRoot, { recursive: true }); fs.writeFileSync(tmp, JSON.stringify(reading) + '\n'); fs.renameSync(tmp, f); return f; }
   catch { try { fs.unlinkSync(tmp); } catch { /* never written */ } return null; }
 }
-const agoWords = m => (m < 60 ? `${Math.max(0, Math.round(m))} min` : m < 48 * 60 ? `${Math.round(m / 60)} h` : `${Math.round(m / 1440)} d`);
+// the reading's ages (h): due = the tick starts a new one; stale = STATUS shows it without its verdict (a missed day or two is no gap yet)
+export const READING_H = { due: 24, stale: 48 };
+const agoWords = m => (m < 60 ? `${Math.max(0, Math.round(m))} min` : m < READING_H.stale * 60 ? `${Math.round(m / 60)} h` : `${Math.round(m / 1440)} d`);
 /** the STATUS line of the state root's speed reading at now (ms) | null (no reading, or torn mid-write) */
 export function speedReadingLine(stateRoot, now = Date.now()) {
   let r; try { r = JSON.parse(fs.readFileSync(speedReadingFile(stateRoot), 'utf8')); } catch { return null; }   // no `norn speed` run yet, or torn mid-write: STATUS shows no line until the next one
   if (r?.v !== 1 || !Number.isFinite(Date.parse(r.at))) return null;
-  return `- worker speed (norn speed, ${agoWords((now - Date.parse(r.at)) / 60000)} ago, ${r.hours} h): ${r.verdict ? verdictWords(r.verdict) : `no lock over ${VERDICT_PCT} %`}`;
+  const min = (now - Date.parse(r.at)) / 60000;
+  if (min > READING_H.stale * 60) return `- worker speed (norn speed, ${agoWords(min)} ago, stale: the tick refreshes it daily)`;
+  return `- worker speed (norn speed, ${agoWords(min)} ago, ${r.hours} h): ${r.verdict ? verdictWords(r.verdict) : `no lock over ${VERDICT_PCT} %`}`;
+}
+/**
+ * the tick's daily hook: a detached `norn speed --hours 168` when the state root's reading is missing, torn or over READING_H.due old.
+ * The reading is per state root (every project's workers load the machine), so the start mark sits there too and one child serves all
+ * of the root's projects. The mark holds a second start off for 2 h: long enough for a week of transcripts to be read, short enough that
+ * a failed child is tried again the same day. No --project: speedCmd then loads every project in machine.json.
+ */
+export function tickSpeed(state, { metaCmd, spawnFn, now = Date.now() } = {}) {
+  const root = path.dirname(path.resolve(state)), mark = path.join(root, 'speed-reading.started');
+  let at = NaN; try { at = Date.parse(JSON.parse(fs.readFileSync(speedReadingFile(root), 'utf8')).at); } catch { /* no reading yet, or torn: due */ }
+  if (now - at < READING_H.due * HOUR) return null;
+  try { if (now - Number(fs.readFileSync(mark, 'utf8')) < 2 * HOUR) return null; } catch { /* never started: start it now */ }
+  fs.writeFileSync(mark, String(now));
+  const args = [metaCmd, 'speed', '--hours', '168'];
+  // from inside a reaped run's job (the tick at a run's exit) it breaks away, or the job's end would kill it mid-read
+  let r = spawnFn ? spawnFn(process.execPath, args) : process.env.META_JOB ? spawnOutside(process.execPath, args, { cwd: root }) : null;
+  if (!spawnFn && !r?.pid) { const c = spawn(process.execPath, args, { cwd: root, detached: true, stdio: 'ignore', windowsHide: true }); c.unref(); r = { pid: c.pid }; }
+  return `speed reading: started pid ${r?.pid ?? '?'}`;
 }
