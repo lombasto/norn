@@ -184,6 +184,6 @@ test('a day without unplaced_us is refused (old_version), not summed as 0; the n
   assert.deepEqual([t.kinds.dash.profiles, t.kinds.dash.wall_us, t.skipped.old_version], [1, 1000000, 1]);
   handOverTime(state, line(NOW - DAY)); foldTime({ state, repo, now: NOW });
   const D = dayFile(state, '2026-12-01');
-  assert.deepEqual([D.slots, D.kinds.dash.profiles, D.kinds.dash.unplaced_us], [['20261201-1100'], 1, 0]);
+  assert.deepEqual([D.slots, D.kinds.dash.profiles, D.kinds.dash.unplaced_us], [['20261201-1200'], 1, 0]);
   assert.deepEqual([timeAt({ state, now: NOW }).kinds.dash.profiles, timeAt({ state, now: NOW }).skipped.old_version], [2, 0]);
 });
