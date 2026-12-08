@@ -3,6 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -176,6 +177,25 @@ test('a test file whose process exits while a grandchild keeps its stdout open e
   assert.equal(r.status, 1, r.stdout + r.stderr);
   assert.match(r.stdout, /LEAK RED: tests\/fixtures\/ci-suite-held\/held\.test\.mjs :: .*stdio still held/);
   assert.match(r.stdout, /ci-suite: 0 listed red\(s\), 0 new, 1 leak\(s\), 0 hang\(s\)/);
+});
+
+// inbox-hang S1 (CI 48181076613: every row of inbox-live passed, then the file sat to the cap with nothing named): under the runner's
+// default process isolation the same grandchild holds the runner's pipe to the file's subprocess, so the runner hangs to the cap. The
+// hang stays red, and its line names what was alive under the file before the kill, and that the file's test subprocess had ended.
+test('a grandchild that holds the runner\'s pipe under the default isolation hangs the file to the cap, and the HANG line names it', { timeout: 120000 }, t => {
+  const held = path.join(mkTmp('meta-ci-held-'), 'pid'), env = { ...suiteEnv(process.env), CI_SUITE_HELD_PID: held };
+  t.after(() => { try { process.kill(Number(fs.readFileSync(held, 'utf8'))); } catch (e) { if (!['ENOENT', 'ESRCH'].includes(e.code)) throw e; } });
+  const r = spawnSync(process.execPath, [CI, '--file-cap', '15', 'tests/fixtures/ci-suite-held/runner-held.test.mjs'], { cwd: REPO, encoding: 'utf8', env, timeout: 90000, windowsHide: true });
+  assert.equal(r.error, undefined, 'the suite itself ended');
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  const pid = fs.readFileSync(held, 'utf8').trim(), line = r.stdout.split(/\r?\n/).find(l => l.startsWith('HANG RED: tests/fixtures/ci-suite-held/runner-held.test.mjs :: '));
+  assert.ok(line, `a HANG line for the file\n${r.stdout}`);
+  assert.match(line, /:: no exit within the 15 s per-file cap \(killed\); at the cap its test subprocess had ended, alive under it: /);
+  assert.match(line, new RegExp(`pid ${pid} node(\\.exe)? \\d+ s old "[^"]*node(\\.exe)? -e setTimeout\\(\\(\\) => \\{\\}, 120e3\\)" \\[parent gone\\]`), line);
+  assert.match(line, /pid \d+ node(\.exe)? \d+ s old "[^"]*--test[^"]*" \[runner\]/, line);
+  const home = os.homedir().split('\\').join('/').toLowerCase();
+  assert.ok(!line.split('\\').join('/').toLowerCase().includes(home), `no home path in the line: ${line}`);
+  assert.match(r.stdout, /ci-suite: 0 listed red\(s\), 0 new, \d+ leak\(s\), 1 hang\(s\)/);
 });
 
 // CI-47761405625: from one moment on a Windows shard could start no process (every `node --test` exit 0xC0000142 in ~25 ms); the suite
