@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { refreshAccountUsage, readAccountUsage, accountUsage, ACCOUNT_SOURCES, costRollup } from '../engine/lib/cost.mjs';
+import { refreshAccountUsage, readAccountUsage, accountUsage, accountSessions, ACCOUNT_SOURCES, costRollup } from '../engine/lib/cost.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
 const tmp = () => mkTmp('meta-acct-');
@@ -78,4 +78,24 @@ test('costRollup: headline = account % since the reset, lanes stay runs, outside
   assert.deepEqual([neg.account.outside.pct, r6(neg.account.outside.raw_pct), neg.account.outside.clamped], [0, -0.5, true]);
   const na = costRollup([runAt('RUN-1', 30e6)], o);
   assert.deepEqual([na.headline.source, r6(na.headline.pct), na.account], ['runs', 3, null], 'no account source: account n/a, the runs headline');
+});
+
+test('account sessions: each entry carries its model family; the window\'s entries grouped by session (a subagent file is its parent\'s)', () => {
+  const s = setup();
+  try {
+    fs.writeFileSync(s.f('C--a/sid.jsonl'), line('a', '1', 100, '2026-11-08T10:00:00Z') + line('b', '2', 40, '2026-11-08T10:05:00Z', 'claude-fable-5-2')
+      + line('o', '0', 9, '2026-11-01T10:00:00Z'));
+    fs.writeFileSync(s.f('C--a/sid/subagents/agent-x.jsonl'), line('c', '3', 7, '2026-11-08T10:02:00Z', 'claude-haiku-5-5'));
+    fs.writeFileSync(s.f('C--b/other.jsonl'), line('d', '4', 5, '2026-11-08T11:00:00Z'));
+    refreshAccountUsage({ projectsDir: s.pd, cacheFile: s.cacheFile, now: NOW });
+    assert.equal(JSON.parse(fs.readFileSync(s.cacheFile, 'utf8')).files[s.f('C--a/sid.jsonl')].e[0][7], 'opus', 'the tuple ends in the family');
+    const g = accountSessions({ cacheFile: s.cacheFile, since: SINCE, now: NOW });
+    assert.equal(g.total.cache_read, 152, 'the headline: the sum of every session (the entry before the window out)');
+    assert.equal(g.total.usd, readAccountUsage({ cacheFile: s.cacheFile, since: SINCE, now: NOW }).usd, 'one sum: the same $ as the account headline');
+    const a = g.sessions.find(x => x.id === 'sid'), b = g.sessions.find(x => x.id === 'other');
+    assert.deepEqual([g.sessions.length, a.folder, a.messages, a.cache_read, a.by_family], [2, 'C--a', 3, 147, { opus: 100, fable: 40, haiku: 7 }]);
+    assert.deepEqual([a.first, a.last], ['2026-11-08T10:00:00.000Z', '2026-11-08T10:05:00.000Z']);
+    assert.deepEqual([b.folder, b.cache_read], ['C--b', 5]);
+    assert.equal(accountSessions({ cacheFile: path.join(s.d, 'none.json'), since: SINCE, now: NOW }), null, 'no cache: null');
+  } finally { fs.rmSync(s.d, { recursive: true, force: true }); }
 });
