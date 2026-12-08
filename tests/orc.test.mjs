@@ -146,3 +146,9 @@ test('the yell strip times come from one table and the art has that many frames;
   const cleared = []; const stop = playStrip(YELL, 1, () => {}, () => ended++, { set: () => 7, clear: id => cleared.push(id) }); stop();
   assert.deepEqual([cleared, ended], [[7], 1], 'stop() clears the pending frame and never ends');
 });
+test('a burst stopped from its own frame (motion went away mid-burst) sets no next frame', () => {
+  const q = []; let stop = null, n = 0;
+  stop = playStrip(YELL, BURST_LOOPS, i => { n++; if (i === 2) stop(); }, () => assert.fail('a stopped burst never ends'), { set: f => { q.push(f); return q.length; }, clear: () => {} });
+  while (q.length) q.shift()();
+  assert.equal(n, 3, 'frames 0, 1, 2, then nothing');
+});
