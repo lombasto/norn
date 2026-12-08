@@ -196,6 +196,7 @@ export function transcriptEvents(text) {
  * session { session_id, model, permission_mode, mcp [{ name, status }] } | text { text } | tool { name, id, input } |
  * result { id, is_error, text, permission? { decision, source } } | usage { ctx } | turn { ok, subtype, session_id, cost_usd, denials, error? }.
  * rate { event } (the raw rate_limit_event: model-limits S3a, liveusage.mjs reads the weekly window). Hooks and progress lines are no events.
+ * taken { text } (W3: the CLI's echo of a message it took, --replay-user-messages; chat.mjs counts the owed turns by it).
  * controller-window L1: the --include-partial-messages lines (stream_event) -> the LIVE events of common.mjs: piece, thinking on (its block
  * starts; off = its whole block, which the CLI writes before the block's stop), tool_start. A subagent's partial lines are none.
  */
@@ -214,6 +215,9 @@ export function chatEvents(line) {
     if (m.usage && usageCtx(m.usage) > 0) out.push({ kind: 'usage', ctx: usageCtx(m.usage) });
     return out;
   }
+  // W3: --replay-user-messages - the CLI echoes a message from stdin when it takes it (a turn's start, a mid-turn one at the next step;
+  // a local slash command is not echoed, MEASURED): the echo carries the line's words as written
+  if (j.type === 'user' && j.isReplay) { const c = m?.content; return [{ kind: 'taken', text: typeof c === 'string' ? c : Array.isArray(c) ? c.map(b => b?.type === 'text' ? b.text ?? '' : '').join('') : '' }]; }
   if (j.type === 'user' && Array.isArray(m?.content)) {
     const decided = new Map((j.tool_result_meta || []).filter(x => x?.permission_decision).map(x => [x.id, x.permission_decision]));
     return m.content.filter(b => b?.type === 'tool_result').map(b => {
@@ -257,8 +261,9 @@ function chatCommand(o) {
   const mcp = o.mcp ? ['--mcp-config', JSON.stringify({ mcpServers: { [o.mcp.name]: { command: o.mcp.command, args: o.mcp.args } } }), '--allowedTools', `mcp__${o.mcp.name}`,
     '--permission-prompt-tool', `mcp__${o.mcp.name}__norn_approve`] : [];
   const chatOwn = [...(o.rawShell && o.rawShell !== 'off' ? [] : ['--disallowedTools', CLAUDE_RO_NOPE.join(',')]), ...mcp, '--strict-mcp-config'], chatExtra = mergeArgs(chatOwn, profileArgs(o.profile));   // the chat is always strict
-  // L1: --include-partial-messages streams each text piece as it is written, and the turn's result line then comes on time (PLAN 2.2)
-  return { exe: o.exe, cwd: o.cwd, stdin: 'stream', args: ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--include-partial-messages',
+  // L1: --include-partial-messages streams each text piece as it is written, and the turn's result line then comes on time (PLAN 2.2);
+  // W3: --replay-user-messages echoes each message as the CLI takes it (chatEvents' taken: the moment a message written mid-turn goes in)
+  return { exe: o.exe, cwd: o.cwd, stdin: 'stream', args: ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--replay-user-messages',
     '--model', o.model, '--effort', o.effort, ...(o.resume ? ['--resume', o.session_id] : ['--session-id', o.session_id]),
     ...chatOwn, ...(o.system ? ['--append-system-prompt', o.system] : []),
     ...(o.addDirs || []).flatMap(d => ['--add-dir', d]), ...chatExtra, ...chatSettings(o.profile)],

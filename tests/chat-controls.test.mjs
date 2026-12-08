@@ -68,12 +68,13 @@ test('R1 /model and /effort: a pick line, the next turn runs with it (same sessi
 
 test('a message folded into a running turn (one result for two sends) does not stall the chat: a Settings change still restarts it and the next message is answered', async () => {
   let shell = 'off';
-  const p = proj(), chat = await fakeChat(p, { config: () => ({ rawShell: shell }), settleMs: 300 });
+  const p = proj(), chat = await fakeChat(p, { config: () => ({ rawShell: shell }) });
   try {
-    let t = turnEnd(chat); chat.send('!slow 400'); chat.send('!fold');
+    const tool = next(chat, l => l.kind === 'tool'); let t = turnEnd(chat); chat.send('!slowtool 300'); await tool; chat.send('steer');   // W3: taken at the tool step
     assert.equal(chat.status().busy, true); assert.ok(Number.isFinite(chat.status().since), 'the state line has its clock');
+    shell = 'on';   // the owner turns on raw shell mid-turn: it applies once the turn (and the folded message) is done
     await t;
-    shell = 'on';   // the owner turns on raw shell while Norn still counts the folded message as owed
+    assert.equal(chat.status().busy, false, 'the folded message is owed nothing at the result');
     const r = chat.send('go on');
     assert.equal(r.queued, true, 'held in Norn until the restart'); assert.equal(chat.status().queued, 1);
     const end = await next(chat, l => l.kind === 'turn');

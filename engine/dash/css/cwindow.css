@@ -1,4 +1,4 @@
-/* controller-window W1 (PLAN 3.5): the controller window (cwindow.mjs), mounted on the body outside the page area. Its mode is
+/* controller-window W1 + W2 (PLAN 3.5): the controller window (cwindow.mjs), mounted on the body outside the page area. Its mode is
    data-mode (the one it shows: a docked choice under 1,100 px is floating); a floating window's place and size are its inline style.
    Docked, the page body gets narrower by the column (--cw-dock, set by the window), so it covers nothing. Colours are the dashboard's
    variables only (norn-look's palette lock); no fades. The Norn look's chrome for it is in norn/norn.css. */
@@ -25,4 +25,21 @@ body{margin-right:var(--cw-dock,0px)}
 .cw-body{display:flex;flex-direction:column;flex:1;min-height:0}
 .cw-body .chatview{flex:1;min-height:0;overflow-y:auto}
 .cw-box{flex:none}
-/* a phone (700 px or less, cwindow.mjs PHONE) shows no window: W2 makes its own form */
+/* W2, a phone (700 px or less, cwindow.mjs PHONE): open = the sheet, the full width from the top down to the bottom tabs (58 px, base.css
+   .pagebar); the keyboard up, the window sets its top and bottom inline (the visual viewport's place). Its tabs: Chat and Inbox */
+.cw[data-mode=sheet]{top:0;left:0;right:0;bottom:58px;border-width:0 0 1px;border-radius:0;box-shadow:none}
+.cw-tabs{display:flex;flex:none;border-bottom:1px solid var(--line)}
+.cw-tabs button{flex:1;border:0;border-bottom:2px solid transparent;border-radius:0}.cw-tabs button[aria-selected=true]{background:var(--ink);color:var(--bg);font-weight:600}
+.cw-inbox{flex:1;min-height:0;overflow-y:auto;padding:16px 14px;color:var(--mute)}
+.cw[data-mode=sheet] .cw-box{position:static}
+@media (max-width:700px){
+ /* the bar: the phone's width, 8 px clear above the bottom tabs, a 44 px touch target */
+ .cw[data-mode=minimized]{left:8px;right:8px;bottom:66px;width:auto}
+ .cw-bar{min-height:44px;box-sizing:border-box}
+ /* the page scrolls its last row out from under the bar: the tabs, the gap, the bar and its frame (the Norn look's 9-slice: 16 * --px) */
+ .cw-barred body{padding-bottom:calc(112px + 16 * var(--px, 0px))}
+ .cw-state{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
+}
+/* W3: his line written while a turn runs, until the CLI takes it - a dashed bubble and a chip under it (wraps: never wider than the thread at 390 px) */
+.ev-waiting .bubble{border-style:dashed}
+.cw-wait{display:block;width:max-content;max-width:100%;margin:4px 0 0 auto;background:var(--soft);color:var(--mute);font-weight:500;white-space:normal}

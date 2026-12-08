@@ -143,3 +143,39 @@ test('W1 last is the newest words: the answer being written, else the newest row
   view.event({ project: 'p', i: 5, line: { ts: T(10), kind: 'text', text: 'written' } }); assert.equal(view.last, 'written');
   view.event({ project: 'p', i: 6, line: { ts: T(11), kind: 'tool', id: 't1', name: 'Bash', input: { command: 'ls' } } }); assert.equal(view.last, 'written', 'a tool row has no words');
 });
+
+test('W3 a message sent while busy shows waiting until its echo', async () => {
+  const h = mk(), { view } = h, waiting = () => h.ol.children.filter(c => c.classList.contains('ev-waiting'));
+  await view.open('p');
+  view.event({ project: 'p', i: 4, line: { ts: T(9), kind: 'owner', text: 'first' } });
+  view.event({ project: 'p', live: { kind: 'taken', text: 'first' } });
+  assert.equal(waiting().length, 0, 'sent while idle: no waiting chip (the turn starts on it)');
+  view.event({ project: 'p', live: { kind: 'piece', text: 'Work' } });
+  view.event({ project: 'p', i: 5, line: { ts: T(10), kind: 'owner', text: 'also this' } });
+  assert.equal(waiting().length, 1, 'sent while the turn runs: waiting');
+  assert.match(waiting()[0].innerHTML, /waiting/); assert.match(waiting()[0].innerHTML, /also this/, 'his words are in the row');
+  view.event({ project: 'p', live: { kind: 'taken', text: 'someone else' } });
+  assert.equal(waiting().length, 1, 'an echo of other words leaves it waiting');
+  view.event({ project: 'p', i: 6, line: { ts: T(11), kind: 'turn', ok: true } });
+  assert.equal(waiting().length, 1, 'a turn that ended without taking it: still waiting'); assert.equal(h.view.root.children.length > 0, true);
+  view.event({ project: 'p', live: { kind: 'taken', text: 'also this' } });
+  assert.equal(waiting().length, 0, 'the echo: his plain line');
+  assert.ok(rows(h.ol).some(r => r.dataset.key && /also this/.test(r.innerHTML)), 'the row stays, as his line');
+});
+
+test('W3 busy clears at the result when a message was folded into the turn (the page)', async () => {
+  const states = [], h = mk(), { view } = h;
+  await view.open('p');
+  view.event({ project: 'p', i: 4, line: { ts: T(9), kind: 'owner', text: 'go' } });
+  view.event({ project: 'p', live: { kind: 'taken', text: 'go' } });
+  view.event({ project: 'p', i: 5, line: { ts: T(10), kind: 'owner', text: 'steer' } });
+  view.event({ project: 'p', live: { kind: 'taken', text: 'steer' } });
+  view.event({ project: 'p', i: 6, line: { ts: T(11), kind: 'turn', ok: true } });
+  states.push(h.ol.children.some(c => c.id === 'chat-live-row'));
+  assert.deepEqual(states, [false], 'both taken, one result: the live row is gone at once');
+  view.event({ project: 'p', i: 7, line: { ts: T(12), kind: 'owner', text: 'late' } });
+  view.event({ project: 'p', live: { kind: 'piece', text: 'x' } });
+  view.event({ project: 'p', i: 8, line: { ts: T(13), kind: 'owner', text: 'later' } });
+  view.event({ project: 'p', i: 9, line: { ts: T(14), kind: 'turn', ok: true } });
+  assert.ok(h.ol.children.some(c => c.id === 'chat-live-row'), 'a message still waiting at the result: the chat is still busy (it goes in next)');
+});

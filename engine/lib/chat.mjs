@@ -17,6 +17,10 @@
 // attached (idleMs after the last detach), and while attached a Settings change or a hand-off's new segment is warmed again at once.
 // controller-window L1: beside the thread, an in-memory LIVE channel (subscribeLive): the adapter's live events (harness/common.mjs LIVE:
 // text pieces, thinking, tool starts; tool_done is made here) and a joining subscriber's snapshot of what is open. Never a thread line.
+// controller-window W3: writing while it works - a message goes to the CLI at once, even mid-turn. The CLI echoes each line it takes
+// (the adapter's taken event); a line is in me.waiting from its write to its echo, the echo puts it in the running turn and goes out live (taken { text }:
+// the page's "waiting" chip turns into his line), and a result ends the turn of every line taken in it - a message folded into a running
+// turn is owed nothing more, one not taken yet still owes its own turn. busy = a line waiting, a passed-through command unanswered, or a turn.
 // Harness-agnostic: the executor's adapter supplies chatCommand + chatEvents (caps.chat); nothing here knows a CLI's flags.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -278,7 +282,6 @@ const killTree = child => {
 
 // ---------- META-CONTROLLER C5 (SPEC sec. 4): the hand-off, so the conversation never dies of a full context ----------
 export const CONTEXT_DEFAULT = { ...POLICY_DEFAULTS.context.controller };   // the controller row of POLICY_DEFAULTS.context: no new step / hand-off / hard max, in k tokens (owner Q-b-35 set the defaults)
-const SETTLE_MS = 15000;   // quiet time after a turn's result before a still-owed message count is dropped (it was folded into that turn)
 const HANDOFF_MS = 10 * 60000;   // a hand-off turn that has not ended by then is cut: the forced hand-off takes over
 const TURNS_CARRIED = 10, TURN_CLIP = 2000;
 /** the "- x" lines under "## Open threads" ("- none" is none) */
@@ -428,11 +431,10 @@ export async function createChat(o) {
     // L4: outside any request snapshot - a warm start can come from a GET whose snapshot holds the Settings files primed; the process's
     // events and the outbox timer would keep that old text, and a Settings roll would warm again with the old settings
     const child = snap.exit(() => spawnFn(cmd.exe, cmd.args, { cwd: cmd.cwd, env: { ...chatEnv(o.env ?? process.env), ...(cmd.env || {}) }, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] }));
-    const me = { child, adapter, cfg, resume, used: false, feed: Promise.resolve(), pending: 0, inited: false, why: null, idle: null, kill: null, settle: null, since: null, doing: null, buf: '', err: '', done: false, handoff: null };
+    const me = { child, adapter, cfg, resume, used: false, feed: Promise.resolve(), pending: 0, waiting: [], raws: 0, taken: 0, inited: false, why: null, idle: null, kill: null, since: null, doing: null, buf: '', err: '', done: false, handoff: null };
     proc = me;
     clearInterval(outbox); outbox = snap.exit(() => setInterval(tick, o.outboxMs ?? 500)); outbox.unref?.();
     child.stdout.on('data', b => {
-      clearTimeout(me.settle);   // any output (thinking and progress lines too): the CLI is still working on a message
       me.buf += b.toString('utf8');
       let i;
       while ((i = me.buf.indexOf('\n')) >= 0) { const row = me.buf.slice(0, i); me.buf = me.buf.slice(i + 1); if (row.trim()) line(me, row); }
@@ -453,26 +455,36 @@ export async function createChat(o) {
         continue;
       }
       const { kind, ...data } = ev;
+      if (kind === 'taken') { took(me, data.text); continue; }
       if (kind === 'rate') { saveLive(data.event); continue; }   // no thread line: the reading is the dashboard's, not the owner's
       if (LIVE_KINDS.has(kind)) { if (!me.handoff) liveEvent(me, kind, data); continue; }   // the hand-off turn's text goes to its file: none of it live
       if (kind === 'usage' && Number.isFinite(data.ctx)) segCtx = data.ctx;
       if (kind === 'text' && me.handoff) { me.handoff.text.push(data.text); continue; }   // the hand-off goes to its file, not the thread
       if (kind === 'result' && data.text.length > RESULT_MAX) data.text = data.text.slice(0, RESULT_MAX) + ` ... [${data.text.length - RESULT_MAX} more characters]`;
       if (kind === 'turn') {   // L1: busy clears BEFORE the result line goes out - a subscriber of that line reads busy false
-        me.pending = Math.max(0, me.pending - 1);
-        if (!me.pending) me.since = null;
+        // W3: the result answers every line taken in the turn; one with no echo answered a passed-through command (the CLI echoes none),
+        // else the oldest line (a result always answers one: nothing stays owed forever)
+        if (me.taken) me.taken = 0; else if (me.raws) me.raws--; else me.waiting.shift();
+        owe(me);
       }
       append(kind, data);
       if (kind === 'tool') me.doing = `running ${String(data.name).replace(/^mcp__norn__/, '')}`;
       else if (kind === 'text') me.doing = 'writing';
       if (kind === 'turn') {
         if (me.handoff && !me.handoff.file) handoffTurnDone(me, data);
-        // a message written while a turn ran is often folded INTO that turn (one result for two sends): a count still owed after the
-        // CLI has gone quiet for SETTLE_MS is no turn at all - without this the next Settings roll (rollAfter) waited for it forever
-        else if (me.pending) { clearTimeout(me.settle); me.settle = setTimeout(() => { if (proc === me && !me.done && me.pending) { me.pending = 0; me.since = null; turnEnded(me); } }, o.settleMs ?? SETTLE_MS); me.settle.unref?.(); }
-        else turnEnded(me);
+        else if (!me.pending) turnEnded(me);   // a line still waiting: the CLI takes it next (its echo, then its turn)
       }
     }
+  }
+  const owe = me => { me.pending = me.waiting.length + me.raws + (me.taken ? 1 : 0); if (!me.pending) me.since = null; };
+  // W3: the CLI's echo of a line it took - matched by its words to the line written (a NEWS block or a carry-over rides in front of the
+  // owner's text); an echo of no line waited on is a passed-through command's (a custom command's prompt). An owner's line goes out live
+  function took(me, text) {
+    const i = me.waiting.findIndex(w => w.line === text), w = i >= 0 ? me.waiting.splice(i, 1)[0] : null;
+    if (!w && me.raws) me.raws--;
+    if (!me.pending) me.since = Date.now();
+    me.taken++; me.doing ??= 'thinking'; owe(me);
+    if (w?.owner != null && !me.handoff) emitLive({ kind: 'taken', text: w.owner });
   }
   // model-limits S3a: Claude Code's own weekly percentage -> the live file the dashboard's usage() trusts over the estimate
   function saveLive(event) {
@@ -498,9 +510,9 @@ export async function createChat(o) {
     clearTimeout(me.idle);
     if (ctxLevel(ctx, c) === 'hard_max') { writeHandoff(me, null, `the context (${kTok(ctx)}) is past the hard max (${c.hard_max_k}k)`); stop('handoff'); return; }
     append('handoff', { phase: 'turn', n, ctx });
-    me.pending++;
-    feed(me, () => me.child.stdin.write(JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'text',
-      text: HANDOFF_PROMPT.replace('{ctx}', kTok(ctx)).replace('{limit}', `${c.handoff_k}k`) }] } }) + '\n'));
+    const text = HANDOFF_PROMPT.replace('{ctx}', kTok(ctx)).replace('{limit}', `${c.handoff_k}k`);
+    me.waiting.push({ owner: null, line: text }); owe(me);
+    feed(me, () => me.child.stdin.write(JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'text', text }] } }) + '\n'));
     me.handoff.timer = setTimeout(() => { if (!me.done && !me.handoff.file) { writeHandoff(me, null, 'the hand-off turn did not end in time'); stop('handoff'); } }, o.handoffMs ?? HANDOFF_MS);
     me.handoff.timer.unref?.();
   }
@@ -559,7 +571,7 @@ export async function createChat(o) {
   function finish(me, why, code, err) {
     if (me.done) return;
     me.done = true;
-    clearTimeout(me.idle); clearTimeout(me.kill); clearTimeout(me.settle);
+    clearTimeout(me.idle); clearTimeout(me.kill);
     if (proc === me) { proc = null; clearInterval(outbox); drain().catch(drainFailed); }   // the outbox's last events (a pass of its own: after the stop line)
     append('stop', { why, code, ...(err ? { err } : {}) });
     if (me.warm && !me.used && (why === 'spawn' || why === 'exit')) warmBroke = true;
@@ -610,20 +622,22 @@ export async function createChat(o) {
     if (fresh) append('start', { resume, pid: me.child.pid ?? null, model: cfg.model, effort: cfg.effort });
     clearTimeout(me.idle);
     if (!me.pending) { me.since = Date.now(); me.doing = 'thinking'; }
-    me.pending++;
+    // W3: an owner line waits for its echo (its words are set as it is written); a passed-through command is echoed by no CLI: its result answers it
+    const w = raw ? null : { owner: text, line: null };
+    if (w) me.waiting.push(w); else me.raws++;
+    owe(me);
     // C5: the first message of a segment born of a hand-off carries it over (L4: the process's first message - a warm one got none yet)
     const carrySeg = !me.used && !me.resume && seg.handoff ? seg : null;
     me.used = true; warmBroke = false;
-    const userLine = t => me.child.stdin.write(JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'text', text: t }] } }) + '\n');
-    if (raw && carrySeg) me.pending++;
+    const userLine = (t, x) => { if (x) x.line = t; me.child.stdin.write(JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'text', text: t }] } }) + '\n'); };
     feed(me, async () => {
       // C4: the NEWS block rides in front of the owner's text to the model only - the owner line (the verbatim guard's source) stays the owner's
       let news = '';
       try { news = await newsBlock(p.state); } catch { /* the records unreadable: the message goes without news */ }
       const carry = carrySeg ? await carryOver(carrySeg) : '';
       // R1: a passed-through command goes verbatim (the CLI dispatches only a message that IS the command); a carry-over goes first, on its own
-      if (raw) { if (carry) userLine(carry); userLine(text); return; }
-      userLine(carry || news ? `${[carry, news].filter(Boolean).join('\n\n')}\n\nThe owner's message:\n${text}` : text);
+      if (raw) { if (carry) { const cw = { owner: null, line: null }; me.waiting.push(cw); owe(me); userLine(carry, cw); } userLine(text); return; }
+      userLine(carry || news ? `${[carry, news].filter(Boolean).join('\n\n')}\n\nThe owner's message:\n${text}` : text, w);
     });
     return { ok: true, seg: seg.n, session_id: seg.session_id, ...(raw ? { sent: true } : {}) };
   }

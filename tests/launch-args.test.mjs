@@ -318,8 +318,8 @@ const GOLD_O = { exe: 'claude', promptText: 'x', model: 'claude-opus-5-5', effor
 const GOLD_SETTINGS = '{"hooks":{"PostToolUse":[{"matcher":"^(?!(?:Read|Grep|Glob)$)","hooks":[{"type":"command","command":"norn-hook mail"}]}]},"attribution":{"commit":"","pr":""}}';
 const GOLD_RUN = ['-p', 'x', '--model', 'claude-opus-5-5', '--effort', 'medium', '--session-id', 's', '--permission-mode', 'bypassPermissions', '--output-format', 'json', '--add-dir', 'W', '--settings', GOLD_SETTINGS];
 const GOLD_LEAN = ['--strict-mcp-config', '--setting-sources', 'project,local', '--exclude-dynamic-system-prompt-sections', '--disallowedTools', 'Artifact,Workflow,ScheduleWakeup,ReportFindings'];
-// the chat row carries --include-partial-messages since controller-window L1 (the live channel); the run rows stay as of 4a47ccf5
-const GOLD_CHAT = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--model', 'm', '--effort', 'e', '--session-id', 's', '--disallowedTools'];
+// the chat row carries --include-partial-messages since controller-window L1 (the live channel) and --replay-user-messages since W3; the run rows stay as of 4a47ccf5
+const GOLD_CHAT = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--replay-user-messages', '--model', 'm', '--effort', 'e', '--session-id', 's', '--disallowedTools'];
 const GOLD = {
   full: { work: GOLD_RUN, 'merge-work': GOLD_RUN, checkin: GOLD_RUN, chat: [...GOLD_CHAT, 'Bash,PowerShell,Edit,Write,NotebookEdit,Agent', '--strict-mcp-config'] },
   lean: { work: [...GOLD_RUN, ...GOLD_LEAN], 'merge-work': [...GOLD_RUN, ...GOLD_LEAN], checkin: [...GOLD_RUN, ...GOLD_LEAN],

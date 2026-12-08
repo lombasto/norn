@@ -4,12 +4,16 @@
 // assistant text + usage, result. Each session's messages live in <cwd>/fake-sessions/<id>.json, so a new process with --resume
 // keeps the conversation; --session-id of an existing session is refused (as claude: "already in use").
 // The reply: "heard <text> (turn <n>; first: <the session's first message>)". Messages starting "!": scripted behaviour -
-// "!crash" exits 3 mid-turn, "!slow <ms>" answers after ms, "!fold" gets no turn (a message folded into the one running); C5: "!ctx <n>" sets the context size, "!no-handoff" kills the hand-off turn. stdin end = exit 0 (C0 finding 3).
+// "!crash" exits 3 mid-turn, "!slow <ms>" answers after ms; C5: "!ctx <n>" sets the context size, "!no-handoff" kills the hand-off turn. stdin end = exit 0 (C0 finding 3).
 // controller-window L1: with --include-partial-messages it writes claude's stream_event lines (as tests/fixtures/chat/claude-partial.jsonl):
 // a thinking block, then the reply in 4 text pieces, each block's whole assistant line before its stop. "!slowtool <ms>": a Read first,
 // its result ms later, then the pieces ms apart (a subscriber can join mid-tool and mid-block).
 // controller-window L2: an interrupt control request is answered at once (control_response), not queued behind the turn; the running turn
 // stops at its next wait and ends with an error result (no whole text line for the cut block); the process stays for the next message.
+// controller-window W3: --replay-user-messages echoes a message when it is taken (a slash command is not echoed: claude's own, MEASURED).
+// As claude, a message written while a turn runs is taken at that turn's next step (after "!slowtool"'s tool result: echoed, folded into
+// the turn, one result for all) or, with no step left, starts the next turn.
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
@@ -18,7 +22,7 @@ const argv = process.argv.slice(2), flag = n => { const i = argv.indexOf(n); ret
 const sid = flag('--resume') || flag('--session-id'), model = flag('--model') || 'fake';
 const store = path.join(process.cwd(), 'fake-sessions'), file = path.join(store, `${sid}.json`);
 const out = o => process.stdout.write(JSON.stringify(o) + '\n');
-const partial = argv.includes('--include-partial-messages');
+const partial = argv.includes('--include-partial-messages'), replay = argv.includes('--replay-user-messages');
 const ev = event => { if (partial) out({ type: 'stream_event', event, session_id: sid, parent_tool_use_id: null }); };
 // one block: its start, its pieces (gap ms apart), the whole assistant line, its stop - in claude's order
 async function block(msg, b, pieces = [], gap = 0) {
@@ -39,24 +43,37 @@ if (!load()) fs.writeFileSync(file, JSON.stringify({ messages: [] }));
 // R1: as claude's init, the commands this session can dispatch (a sample of the real 2.1.314 list + one custom command)
 const SLASH = ['clear', 'compact', 'context', 'model', 'effort', 'usage', 'norn-ping'];
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-let chain = Promise.resolve();
+const queue = [];   // the lines not yet taken, in order
+let running = false, closed = false;
 let cut = false;   // an interrupt came for the running turn
 const CUT = Symbol('interrupted');
 const wait = async ms => { await sleep(ms); if (cut) throw CUT; };
 readline.createInterface({ input: process.stdin }).on('line', line => {
   let j = null; try { j = JSON.parse(line); } catch { /* not JSON: turn() skips it */ }
   if (j?.type === 'control_request' && j.request?.subtype === 'interrupt') { cut = true; out({ type: 'control_response', response: { subtype: 'success', request_id: j.request_id } }); return; }
-  chain = chain.then(() => { cut = false; return turn(line); }).catch(e => { if (e !== CUT) throw e;
-    out({ type: 'result', subtype: 'error_during_execution', is_error: true, session_id: sid, total_cost_usd: spent, permission_denials: [], usage: { input_tokens: 10, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, output_tokens: 1 } }); });
+  queue.push(line); pump();
 })
-  .on('close', () => { chain.then(() => process.exit(0)); });
+  .on('close', () => { closed = true; if (!running) process.exit(0); });
+async function pump() {
+  if (running) return;
+  running = true;
+  while (queue.length) {
+    const line = queue.shift(); cut = false;
+    try { await turn(line); } catch (e) { if (e !== CUT) throw e;
+      out({ type: 'result', subtype: 'error_during_execution', is_error: true, session_id: sid, total_cost_usd: spent, permission_denials: [], usage: { input_tokens: 10, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, output_tokens: 1 } }); }
+  }
+  running = false;
+  if (closed) process.exit(0);
+}
+const words = line => { try { return JSON.parse(line).message.content.map(c => c.text ?? '').join(''); } catch { return null; } };   // not a user line (bad JSON, no content): null, and turn() skips it as claude ignores it
+const echo = text => { if (replay && !text.startsWith('/')) out({ type: 'user', message: { role: 'user', content: [{ type: 'text', text }] }, session_id: sid, parent_tool_use_id: null, uuid: randomUUID(), isReplay: true }); };
 
 let spent = 0;
 async function turn(line) {
-  let text;
-  try { text = JSON.parse(line).message.content.map(c => c.text ?? '').join(''); } catch { return; }
-  if (text === '!fold') return;   // as claude does with a message written mid-turn: folded into the running turn - no turn of its own, no output
+  const text = words(line);
+  if (text === null) return;
   out({ type: 'system', subtype: 'init', session_id: sid, model, permissionMode: 'default', mcp_servers: [], slash_commands: SLASH });
+  echo(text);
   if (text === '!crash') process.exit(3);
   const slow = text.match(/^!slow (\d+)$/);
   if (slow) await sleep(Number(slow[1]));
@@ -83,6 +100,9 @@ async function turn(line) {
     ev({ type: 'message_delta', delta: { stop_reason: 'tool_use' } }); ev({ type: 'message_stop' });
     await wait(gap);
     out({ type: 'user', session_id: sid, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: '1\tfake file' }] } });
+    // the messages written meanwhile go in at this step, in order (a slash command waits for its own turn)
+    for (let i = 0; i < queue.length;) { const t = words(queue[i]); if (t === null || t.startsWith('/')) { i++; continue; } queue.splice(i, 1); echo(t); s.messages.push(t); }
+    fs.writeFileSync(file, JSON.stringify(s));
     await wait(gap);
     ev({ type: 'message_start', message: { id: `msg-${n}b`, model } });
   }

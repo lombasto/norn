@@ -6,6 +6,8 @@
 // needs the owner) come from the page's own read and are put among the rows by their time (side). Nothing here knows the tab: W1's window
 // mounts the same root. Each turn records the ms from Enter to the owner's line, the first and last painted character and the end of
 // "working" (turns: the liveness number of L3's kill). Pure DOM through `doc` (a node test's fake has the few calls used).
+// controller-window W3 (PLAN 3.3): his line written while a turn runs shows "waiting" until the CLI takes it (the live `taken` event, its
+// echo: at the turn's next step or as the next turn), then as his plain line; while one waits the chat stays busy (it goes in next).
 import { chatFold, threadRow, renderThread, emptyRow, liveRow, filterCat } from './home.mjs';
 
 const TAIL = 80, WORDS = new Set(['you', 'controller', 'norn']);
@@ -20,6 +22,7 @@ export function createChatView({ doc = globalThis.document, get, frame = fn => g
   const rows = new Map(), liveTools = new Map(), turns = [];   // key -> { e, li }; a tool id -> its row's key (a live start before its line)
   let stream = null, turn = null, ticker = null;   // stream: the answer being written { li, node, buf, queued }; turn: the open turn record
   const held = [];   // written rows a tool start closed before their whole text line came: each line takes the oldest one's place
+  const waits = new Set();   // W3: the keys of his rows written while busy and not yet taken by the CLI
   const cx = () => ({ ...ctx(), project, filter, now: now() });
   const fromHtml = h => { const t = doc.createElement('template'); t.innerHTML = h; return t.content.firstElementChild; };
   const keyed = li => !!li?.dataset?.key;
@@ -30,7 +33,12 @@ export function createChatView({ doc = globalThis.document, get, frame = fn => g
   function put(e, before) {
     const html = threadRow(e, cx()), li = fromHtml(html); rows.set(e.key, { e, li, html }); ol.insertBefore(li, before); added(li, e); return li;
   }
-  function redraw(e) { const r = rows.get(e.key); if (!r) return; const html = threadRow(e, cx()), li = fromHtml(html); r.li.replaceWith(li); Object.assign(r, { li, e, html }); }
+  function redraw(e) { const r = rows.get(e.key); if (!r) return; const html = threadRow(e, cx()), li = fromHtml(html); r.li.replaceWith(li); Object.assign(r, { li, e, html }); if (waits.has(e.key)) chip(li); }
+  // W3: the waiting chip on his row (a redraw puts it back); taken() takes it off - the row stays, as his line
+  function chip(li) { li.classList.add('ev-waiting'); if ([...li.children].some(c => c.classList?.contains('cw-wait'))) return;
+    const c = doc.createElement('span'); c.className = 'chip cw-wait'; c.innerHTML = 'waiting · goes in at the next step'; li.appendChild(c); }
+  function unwait(k) { waits.delete(k); const li = rows.get(k)?.li; if (!li) return; li.classList.remove('ev-waiting'); for (const c of [...li.children]) if (c.classList?.contains('cw-wait')) c.remove(); }
+  function taken(text) { const k = [...waits].find(x => rows.get(x)?.e?.text === text); if (k) unwait(k); }
   const sideAt = e => kids().find(li => keyed(li) && at(li.dataset.ts) > at(e.ts)) ?? tail();   // a side event among the rows by its time
   function empty() {
     for (const li of kids()) if (li.classList.contains('thread-empty')) li.remove();
@@ -69,7 +77,9 @@ export function createChatView({ doc = globalThis.document, get, frame = fn => g
   // ---- a thread line (i: its number in the thread file)
   function line(l, i) {
     if (i < next) return; next = i + 1;
-    const r = fold.line(l, i); draw(l, r); mark(l, r);
+    const was = !!st.busy, r = fold.line(l, i); draw(l, r);
+    if (l.kind === 'owner' && was && r.add) { waits.add(r.add.key); const li = rows.get(r.add.key)?.li; if (li) chip(li); }   // W3: written while a turn runs
+    mark(l, r);
   }
   function draw(l, r) {   // the line's row: a tool's live row renamed, the written row replaced, else a row added; the rows it changed redrawn
     if (r.add?.kind === 'tool' && r.add.id && liveTools.has(r.add.id)) {   // its live row was drawn at the start: the line names it
@@ -85,7 +95,11 @@ export function createChatView({ doc = globalThis.document, get, frame = fn => g
     if (l.kind === 'owner') { if (turn && turn.own === undefined) turn.own = now() - turn.enter; busy(st.doing ?? 'thinking'); }
     else if (l.kind === 'tool') busy(`running ${r.add?.name ?? l.name}`);
     else if (l.kind === 'turn' || l.kind === 'stop' || l.kind === 'interrupt' || l.kind === 'norn') {   // the turn's real end (L1: busy is false at its line)
-      streamEnd(); setState({ ...st, busy: false, since: null, doing: null });
+      streamEnd();
+      if (l.kind === 'stop') for (const k of [...waits]) unwait(k);   // the process went: what it never took shows as written (no chip that never clears)
+      // W3: a line still waiting goes in next (an interrupt keeps it too): the chat stays busy until it is taken and answered
+      if (waits.size) { if (l.kind !== 'interrupt') setState({ ...st, busy: true, since: now(), doing: 'thinking' }); return; }   // the stopped turn's own end, then a new start: the next turn (cwindow's one Esc per turn)
+      setState({ ...st, busy: false, since: null, doing: null });
       if (turn && turn.idle === undefined && turn.own !== undefined) { turn.idle = now() - turn.enter; turned(turn); turn = null; }
     }
   }
@@ -93,6 +107,7 @@ export function createChatView({ doc = globalThis.document, get, frame = fn => g
   function live(v) {
     if (v.kind === 'join') { if (v.text) piece(v.text); for (const t of v.tools || []) toolStart(t.id, t.name, t.since); if (v.text || v.tools?.length || v.thinking) busy(v.thinking ? 'thinking' : 'writing'); return; }
     if (v.kind === 'piece') { piece(v.text ?? ''); busy('writing'); return; }
+    if (v.kind === 'taken') { taken(v.text); busy(st.busy ? st.doing ?? 'thinking' : 'thinking'); return; }   // W3: the CLI took a line: a turn runs on it
     if (v.kind === 'thinking') { if (v.on) busy('thinking'); return; }
     if (v.kind === 'tool_start') { toolStart(v.id, v.name, now()); busy(`running ${String(v.name).replace(/^mcp__norn__/, '')}`); return; }
     if (v.kind === 'tool_done') { const k = liveTools.get(v.id) ?? [...rows.values()].find(r => r.e.kind === 'tool' && r.e.id === v.id)?.e.key, r = rows.get(k);
@@ -118,7 +133,7 @@ export function createChatView({ doc = globalThis.document, get, frame = fn => g
   async function open(p) {
     const my = ++seq; project = p; loading = get(`/api/chat/tail?project=${encodeURIComponent(p)}&n=${TAIL}`);
     const d = await loading; if (my !== seq) return; loading = null;
-    fold = chatFold(); rows.clear(); liveTools.clear(); stream = null; cursor = d.cursor; next = d.cursor;
+    fold = chatFold(); rows.clear(); liveTools.clear(); waits.clear(); stream = null; cursor = d.cursor; next = d.cursor;
     const evs = []; d.lines.forEach((l, j) => { const r = fold.line(l, d.cursor + j); if (r.add) evs.push(r.add); }); next = d.cursor + d.lines.length;
     const fresh = fromHtml(renderThread(evs, { ...cx(), status: null })); ol.replaceWith(fresh); ol = fresh;
     const by = new Map(evs.map(e => [e.key, e])); for (const li of kids()) if (keyed(li)) rows.set(li.dataset.key, { e: by.get(li.dataset.key), li, html: null });
