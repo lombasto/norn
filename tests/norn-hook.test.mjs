@@ -122,6 +122,18 @@ test('scope: the calls scope.mjs surely allows pass without Node; every other ca
   assert.equal(hook('scope', w.state, { input: judged[0], node: NO_NODE }).status, 1, 'the other checks stay');
 });
 
+// no-shim S3d (RM-38, DEC-b-490): the scope file is per run, written at launch with every field; one without tests_free is no scope
+// file norn-hook can read: every call goes to Node (each test command checked), and the hook says which field is missing
+test('scope: a scope file without tests_free is not read as false - every call goes to Node and the hook names the missing field', () => {
+  const w = world(), f = scopeFile(w.state, 'RUN-1'), { tests_free, ...old } = JSON.parse(fs.readFileSync(f, 'utf8')), st = pay('Bash', { command: 'git status' }, w.wt);
+  silent(hook('scope', w.state, { input: st, node: NO_NODE }), 'with the field: no Node');
+  fs.writeFileSync(f, JSON.stringify(old));
+  const r = hook('scope', w.state, { input: st, node: NO_NODE });
+  assert.equal(r.status, 1, 'Node judges');
+  assert.match(r.stderr, /scope\.json has no tests_free/);
+  silent(hook('scope', w.state, { input: st }), "Node's answer: allowed");
+});
+
 // doc-findings-view H4a: the needles of the project's hook rules (scope.mjs writeScopeFile): a call holding one goes to Node, which
 // refuses with the rule; a call holding none never starts Node; a rule file that did not load at launch sends every call to Node
 test('scope: a call with no needle of the project\'s hook rules starts no Node; one with a needle (any case) gets Node\'s answer, the rule\'s refusal', () => {
