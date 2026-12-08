@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { homeEvents, renderThread, imagePaths, fileUrl, HOME_FILTERS, chatHead } from '../engine/dash/home.mjs';
-import { TABS, renderTab, loadTab } from '../engine/dash/ui.mjs';
+import { TABS } from '../engine/dash/ui.mjs';
 import { BAR, renderBar } from '../engine/dash/shell.mjs';
 import { record } from '../engine/lib/records.mjs';
 import { threadFile } from '../engine/lib/chatact.mjs';
