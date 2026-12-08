@@ -23,7 +23,7 @@ const LOST_MS = 10 * 60e3;   // a queued deploy whose child never started is no 
 /** the project's deploy step, or null (no key: nothing is ever deployed) */
 export const deployOf = p => (p?.deploy?.cmd ? p.deploy : null);
 
-const textOf = state => { try { return fs.readFileSync(deployFile(state), 'utf8'); } catch { return ''; } };
+const textOf = state => { try { return fs.readFileSync(deployFile(state), 'utf8'); } catch { return ''; /* no deploy.jsonl yet (no deploy, not armed): no records, the next tick arms */ } };
 const lines = t => t.split('\n').filter(Boolean).flatMap(l => { try { return [JSON.parse(l)]; } catch { return []; } });   // a torn last line (a crash mid-append) is skipped
 const append = (state, e) => { fs.mkdirSync(state, { recursive: true }); const x = { ts: new Date().toISOString(), ...e }; fs.appendFileSync(deployFile(state), JSON.stringify(x) + '\n'); return x; };
 /** every deploy, oldest first: { id, commit, by, log, queued_at, pid?, started_at?, result?, code?, ended_at?, mail? } (the arming line is no deploy) */
@@ -112,7 +112,7 @@ export const deployFact = (p, state) => (deployOf(p) ? factOf(readDeploys(state)
 /** deployFact on fs.promises: the strip's GET (routes/shell.mjs headcountOf) never reads sync */
 export async function deployFactA(p, state) {
   if (!deployOf(p)) return null;
-  let t; try { t = await fs.promises.readFile(deployFile(state), 'utf8'); } catch { return null; }
+  let t; try { t = await fs.promises.readFile(deployFile(state), 'utf8'); } catch { return null; /* no deploy.jsonl yet: no deploy to tell, the strip says nothing until the first one ends */ }
   return factOf(fold(t));
 }
 const factOf = ds => { const d = ds.filter(x => x.result).at(-1); return d ? { commit: d.commit, result: d.result, at: d.ended_at } : null; };
