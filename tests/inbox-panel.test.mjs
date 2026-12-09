@@ -207,3 +207,21 @@ test('B3 the card\'s other buttons: "Open Context" with go, "the other 1" with r
   assert.match(hold, new RegExp(`<button class="primary" data-tab="settings" title="policy.caps"><svg[^>]*>.*?${GO}.*?</svg>Open Settings</button>`));
   assert.match(CSS('inbox.css'), /:root \.qanswer \[data-act=answer\]:disabled\{background:transparent;border:1px dashed var\(--mute\);color:var\(--mute\)/, 'off: the muted ink, a dashed edge');
 });
+
+// cw-looks B5 (controller notes N1, N2): a row with more than one button reads chip, words, then its buttons under the words (the
+// hold card keeps B3's top row); an open question's chip takes the needs colour of its band, never the mint of "done"
+test('B5 N1 the "changed outside Norn" row: chip, then the words, then its three buttons under them', () => {
+  const ed = { type: 'handedit', id: 'HE-1', project: 'p', title: 'AGENTS.md changed', file: 'AGENTS.md', diff: true, created: '2026-12-07T10:00:00Z' };
+  const row = inboxPanel('needs', { items: [ed] }, ctx).match(/<div class="item" id="HE-1">[\s\S]*?<\/div><\/div>(?=<\/section>)/)?.[0] ?? '';
+  const at = s => row.indexOf(s);
+  assert.ok(at('changed outside Norn') > -1 && at('changed outside Norn') < at('<b>AGENTS.md changed</b>') && at('<b>AGENTS.md changed</b>') < at('<div class="iacts">'), row);
+  for (const w of ['View diff', 'Let Norn take it back', 'Keep my version']) assert.ok(at(`>${w}</button>`) > at('<div class="iacts">'), `${w} under the words`);
+  assert.match(CSS('inbox.css'), /#inbox-machine>\.item>\.iacts\{order:3;flex-basis:100%;[^}]*\}/, 'the buttons\' own row after the words');
+  const hold = inboxPanel('needs', { items: [{ ...HOLD, setting: 'policy.caps' }] }, ctx);
+  assert.doesNotMatch(hold.match(/<div class="item" id="hold-p">[\s\S]*?<\/section>/)[0], /class="iacts"/, 'the hold card as B3 made it');
+});
+
+test('B5 N2 an open question\'s chip is in the needs colour of its band, not mint', () => {
+  assert.match(card(inbox({ items: [Q] }, ctx), 'Q-4'), /<span class="chip open qopen">Q-4 open<\/span>/);
+  assert.match(CSS('inbox.css'), /\.chip\.qopen\{background:var\(--bad-bg\);color:var\(--bad\)\}/);
+});

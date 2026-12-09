@@ -6,7 +6,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { homeEvents, renderThread, imagePaths, fileUrl, HOME_FILTERS, chatHead, sendingRow, slashMenu } from '../engine/dash/home.mjs';
+import { homeEvents, renderThread, imagePaths, fileUrl, HOME_FILTERS, chatHead, sendingRow, slashMenu, qOpts, answerBtn } from '../engine/dash/home.mjs';
+import { fmtTime } from '../engine/dash/cells.mjs';
 import { icon } from '../engine/dash/icons.mjs';
 import { TABS } from '../engine/dash/ui.mjs';
 import { BAR, renderBar } from '../engine/dash/shell.mjs';
@@ -298,4 +299,51 @@ test('B4 the refused row\'s Retry, the "/" list, the head\'s note and the picker
   assert.equal(head.split('class="primary"').length, 2, 'Use from the next turn is the head\'s one primary');
   const base = fs.readFileSync(path.join(import.meta.dirname, '..', 'engine', 'dash', 'css', 'base.css'), 'utf8');
   assert.match(base, /\.hnote\{[^}]*border:0/, 'no box round the note'); assert.match(base, /\.hfoot\{[^}]*white-space:normal/, 'the last sentence wraps, never cut');
+});
+
+// cw-looks B5 (RM-b-99, LOOK F9 F10 F26, owner choice 9): the thread's rows. A run or merge row is ONE quiet line - its icon, the run's
+// id, the worker and lane, the time at the right end - in "everything" and under "runs" alike (no second look); a question draws the
+// inbox card's option rows (one function) and its one Answer; only a row that needs the owner keeps a band
+const rowOf = (html, key) => html.match(new RegExp(`<li class="ev [^"]*"[^>]*data-key="${key}">[\\s\\S]*?</li>`))?.[0] ?? '';
+const dashSrc = f => fs.readFileSync(path.join(import.meta.dirname, '..', 'engine', 'dash', f), 'utf8');
+test('B5 a run or merge row is ONE line: its icon, the id, the worker and lane, the time at the right end; no pixel tag, the same under "runs"', () => {
+  const ev = [...FIX.filter(e => e.cat === 'run' || e.cat === 'merge'), { key: 'r3', ts: T(7.2), cat: 'run', kind: 'run-end', run: 'RUN-413', lane: 'meta-ledger', outcome: 'done', why: null, images: [] },
+    { key: 'm0', ts: T(7.5), cat: 'merge', kind: 'run-start', run: 'RUN-421', lane: 'mq', stage: 'MERGE', dwarf: 'D1' }];
+  const at = k => fmtTime(ev.find(e => e.key === k).ts), cx = f => ({ project: 'kestrel', filter: f, dwarves: { D1: { id: 'D1', name: 'Vondrak Torchgrip' } } });
+  const all = renderThread(ev, cx('all'));
+  for (const [k, ic] of [['r1', 'play'], ['r2', 'stop'], ['r3', 'done'], ['m1', 'merge'], ['m0', 'merge']]) {
+    const row = rowOf(all, k);
+    assert.equal(row.split('class="runline"').length, 2, `${k}: one line ${row}`);
+    assert.ok(row.includes(`<div class="runline">${icon(ic, 12)}`), `${k}: the ${ic} icon first`);
+    assert.match(row, new RegExp(`<span class="rtime">${at(k)}</span></div>`), `${k}: the time at the right end of the line`);
+    assert.doesNotMatch(row, /class="tag|<div class="txt|ev-card/, `${k}: no pixel tag, no second line, no card`);
+    const cat = ev.find(e => e.key === k).cat;
+    assert.equal(row, rowOf(renderThread(ev, cx(cat)), k), `${k}: the "${cat}s" filter shows the same line`);
+  }
+  assert.match(rowOf(all, 'r1'), /data-rid="RUN-413"[\s\S]*<b>meta-ledger<\/b>/); assert.match(rowOf(all, 'm0'), /Vondrak Torchgrip/, 'the worker');
+  assert.match(rowOf(all, 'r2'), /<span class="rnote"><span class="rout bad">stopped<\/span> [^]*stalled 40 min/, 'an end says its outcome and why on the line');
+  const css = dashSrc('css/base.css');
+  assert.match(css, /\.ev-runline\{[^}]*\}/); assert.match(css, /\.runline\{[^}]*white-space:nowrap/); assert.match(css, /\.runline \.rnote\{[^}]*text-overflow:ellipsis/);
+  assert.doesNotMatch(css, /data-cat=run\]|data-cat=merge\]|\.chatview \.tag-run|\.chatview \.tag-merge/, 'no card look of a run row is kept');
+  assert.match(css, /\.ev-card\[data-cat=needs\]\{border-left-color:var\(--bad\)\}/, 'what needs the owner keeps its band');
+});
+
+test('B5 a question in the thread draws the panel card\'s option rows (one function) and ONE Answer; "answer in your words" with the pencil, "open" with go', () => {
+  const html = renderThread(homeEvents({ needs: [QQ] }), PCX), panel = inbox({ items: [QQ], prose: { p: KEYS } }, { ...PCX, now: Date.parse(T(60)), projects: [] });
+  const px = { ...KEYS, project: 'p', sanitize: PCX.sanitize }, opts = qOpts(QQ, px, true);
+  assert.match(opts, /role="radiogroup"[^]*role="radio"[^]*<b class="okey">a<\/b>[^]*recommended/); assert.ok(opts.includes(icon('star', 12)), 'the star');
+  assert.ok(html.includes(opts), 'the thread draws the option rows'); assert.ok(panel.includes(opts), 'the panel draws the same');
+  assert.ok(html.includes(answerBtn(QQ)) && panel.includes(answerBtn(QQ)), 'one Answer, the same act in both places');
+  assert.equal(html.split('data-act="answer"').length, 2, 'ONE Answer'); assert.doesNotMatch(html, /data-choice=/, 'no word buttons');
+  assert.match(html, /<div class="q tq">[^]*role="radiogroup"[^]*<div class="qanswer">/, 'the page\'s pick finds the options and the Answer in one .q');
+  assert.ok(html.includes(`<button class="ghost" data-act="cw-panel" data-id="Q-b-46">${icon('pencil', 14)}answer in your words</button>`));
+  const other = renderThread([{ key: 'h', ts: T(1), cat: 'needs', kind: 'hold', title: 'held' }, { ...FIX.find(e => e.key === 'q1'), key: 'q2', resolved: true, closing: { who: 'controller', text: 'ok', seq: 3 } }], { project: 'kestrel' });
+  assert.equal(other.split(`${icon('go', 14)}open</button>`).length, 3, '"open" with go');
+  assert.doesNotMatch(dashSrc('pages/inbox.mjs'), /function optCard|const optPics|class="primary" data-act="answer"/, 'the panel keeps no copy');
+});
+
+test('B5 a path chip\'s copy button holds the copy icon, 24 x 24 at least, "Copy the path" as its title and label', () => {
+  const html = renderThread([{ key: 'c', ts: T(1), cat: 'chat', kind: 'controller', text: 'see engine/dash/home.mjs', images: [] }], PCX);
+  assert.ok(html.includes(`title="Copy the path" aria-label="Copy the path">${icon('copy')}</button>`), html);
+  assert.match(dashSrc('css/base.css'), /\.pcopy\{[^}]*min-width:24px;min-height:24px/);
 });
