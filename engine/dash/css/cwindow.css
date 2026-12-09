@@ -63,9 +63,10 @@ body{margin-right:var(--cw-dock,0px)}
 .cw-body .chatview{flex:1;min-height:0;overflow-y:auto}
 .cw-box{flex:none}
 /* cw-looks B4 (F4, choice 3): Send in the dashboard's primary colour with its plane; while a turn runs a Stop left of it, a red outline
-   (--bad: 5.07:1 dark, 6.03:1 light), never filled - red is the stop, the primary the send. .cw first: over the Norn look's button frame */
-.cw .cw-box button{display:inline-flex;align-items:center;gap:6px;flex:none;box-sizing:border-box;height:40px;padding:0 14px}
-.cw .cw-box button.stop{background:transparent;border-color:var(--bad);color:var(--bad);font-weight:600;padding:0 12px}.cw .cw-box button[hidden]{display:none}
+   (--bad: 5.07:1 dark, 6.03:1 light), never filled - red is the stop, the primary the send. .cw first: over the Norn look's button frame;
+   the row's own buttons only (the "/" menu hangs in the same form) */
+.cw .cw-box>button{display:inline-flex;align-items:center;gap:6px;flex:none;box-sizing:border-box;height:40px;padding:0 14px}
+.cw .cw-box>button.stop{background:transparent;border-color:var(--bad);color:var(--bad);font-weight:600;padding:0 12px}.cw .cw-box>button[hidden]{display:none}
 /* F14: one resize grip, the window's: the box grows with its words by itself (up to 40 % of the screen) */
 .cw-box textarea{resize:none;field-sizing:content;max-height:40vh}
 /* F15: maximized, the thread and its box are one centred column of 860 px at most (else a question and its answer are a head-turn apart) */

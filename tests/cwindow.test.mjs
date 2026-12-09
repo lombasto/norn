@@ -212,7 +212,7 @@ test('B4 while a turn runs the box row has a Stop left of Send; a click stops th
   h.cw.status({ busy: false }); assert.equal(stop.hidden, true, 'the turn over: no Stop');
   h.cw.status({ busy: true, doing: 'thinking', since: 5 }); stop.fire('click'); assert.equal(h.stops.length, 2, 'the next turn: its own stop');
   const css = fs.readFileSync(path.join(DASH, 'css', 'cwindow.css'), 'utf8'), norn = fs.readFileSync(path.join(DASH, 'norn', 'norn.css'), 'utf8');
-  assert.match(css, /\.cw-box button\.stop\{[^}]*background:transparent[^}]*border-color:var\(--bad\)[^}]*color:var\(--bad\)/, 'a red outline, never filled');
+  assert.match(css, /\.cw-box>button\.stop\{[^}]*background:transparent[^}]*border-color:var\(--bad\)[^}]*color:var\(--bad\)/, 'a red outline, never filled');
   assert.doesNotMatch(norn, /\.send[^{]*\{[^}]*--gold/, 'choice 3: Send in the dashboard\'s primary colour, no gold rule');
 });
 
