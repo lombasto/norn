@@ -28,6 +28,7 @@ import { lookInputs, rowLookHold } from './look.mjs';
 import { landPass, laneHolds, heldWhy } from './landing.mjs';
 import { mergeConfig } from './mergecfg.mjs';
 import { noteMqWhy } from './mqwhy.mjs';
+import { sizeOnly } from './gitfacts.mjs';
 import { readJunit } from './junit.mjs';
 import { appendCases, cacheDirOf } from './testcache.mjs';
 
@@ -182,17 +183,27 @@ export function autoUpdate(row, { cfg, locksDir, git = makeGit(), acquire = acqu
     const at = refsOf(wt, [`refs/remotes/${R}/${B}`, ...(shared ? mainNames : [])], git);
     const remoteTip = at.get(`refs/remotes/${R}/${B}`) || '';
     if (!remoteTip) return res('skip', `${R}/${B} does not exist (not pushed)`);
+    const mainSha = shared ? first(at, mainNames) : mainShaOf(row.repo, { ...cfg, git });
     if (where) {
       // one status for the changes (porcelain v2 entry lines, untracked off) and HEAD (its `# branch.oid` header)
       const st = (gw(['status', '--porcelain=v2', '--branch', '--untracked-files=no']) || '').split(/\r?\n/).filter(Boolean);
-      if (st.some(l => !l.startsWith('# '))) return res('skip', `worktree ${wt} has uncommitted changes`);
-      const head = (st.find(l => l.startsWith('# branch.oid ')) || '').slice(13).trim();
+      const ent = st.filter(l => !l.startsWith('# ')), head = (st.find(l => l.startsWith('# branch.oid ')) || '').slice(13).trim();
+      const so = sizeOnly(ent, args => gw(args, { allowFail: true }), { v2: true });   // no entry line: no git call
+      if (so.size < ent.length) return res('skip', `worktree ${wt} has uncommitted changes`);
+      // stat-dirty S3: every entry is size-only (its stored size stale, its content the index's): nothing to lose, but git's merge refuses
+      // ("would be overwritten") when the other side changes such a file, and a refused merge below reads as a conflict. So go on only when
+      // neither merge (the pushed tip's fast-forward, main's) changes one; a list that cannot be read keeps the skip. No index write here
+      for (const [who, range] of so.size ? [...(head !== remoteTip ? [[`${R}/${B}`, ['HEAD', remoteTip]]] : []), [cfg.main, [`${remoteTip}...${mainSha}`]]] : []) {
+        const out = gw(['diff', '--name-only', ...range], { allowFail: true });
+        if (out == null) return res('skip', `worktree ${wt} has uncommitted changes`);
+        const hit = out.split(/\r?\n/).find(p => so.has(p));
+        if (hit) return res('skip', `worktree ${wt} holds ${hit} with a stale stored size and ${who} changes it: git add it there`);
+      }
       if (head !== remoteTip) {
         if (gw(['merge-base', '--is-ancestor', head, remoteTip], { allowFail: true }) === null) return res('skip', `worktree ${wt} has commits not on ${R}/${B}`);
         gw(['merge', '--ff-only', '--quiet', remoteTip]);
       }
     } else gw(['checkout', '--quiet', '--detach', remoteTip]);
-    const mainSha = shared ? first(at, mainNames) : mainShaOf(row.repo, { ...cfg, git });
     const m = gw(['merge', '--no-ff', '--no-edit', '-m', `merge: ${cfg.main} into ${B} (mergeq update ${row.id})`, mainSha], { status: true });
     if (m.code !== 0) {
       gw(['merge', '--abort'], { allowFail: true });
