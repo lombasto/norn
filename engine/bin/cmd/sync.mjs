@@ -10,18 +10,19 @@ import { publishHome, syncPass, syncStatus, homeIdOf, ringHome, loopOf, LOOP, do
 import { reconcile } from '../../lib/reconcile.mjs';
 import { ClaimsError, fedOf } from '../../lib/claimsref.mjs';
 import { syncCut, cutLines } from '../../lib/synccut.mjs';
-import { localClaims, listClaims, allowPair, releaseWork, takeWork, observeClaims, readSync, updateSync, writeSync } from '../../lib/claims.mjs';
+import { localClaims, listClaims, allowPair, releaseWork, dropAllows, takeWork, observeClaims, readSync, updateSync, writeSync } from '../../lib/claims.mjs';
 import { fail } from '../../lib/clierr.mjs';
 import { where } from './shared.mjs';
 
 // ---------- RM-46 S2a / S2b: norn claim list | allow | release | take (the claims branch of the ledger remote) ----------
-export const CLAIM_USAGE = "norn claim list [--project P] | allow <home>/<lane> <home>/<lane> --project P [--why W] | release <lane> --project P | take <home>/<lane> --project P  [--machine F]    (work claims on the ledger remote's claims branch: list every entry, let two homes' claims overlap (owner), CAS-delete this home's own claim with its allow files, take over another home's STALE claim (owner; stale = its n unchanged for lease_s + policy.sync.stale_grace_s on this home's clock); the home id is the project's home.json)";
+export const CLAIM_USAGE = "norn claim list [--project P] | allow <home>/<lane> <home>/<lane> --project P [--why W] | release <lane> [--with-allow] --project P | take <home>/<lane> --project P  [--machine F]    (work claims on the ledger remote's claims branch: list every entry, let two homes' claims overlap (owner), CAS-delete this home's own claim (its allow files stay until the lane is done or archived; --with-allow deletes them too), take over another home's STALE claim (owner; stale = its n unchanged for lease_s + policy.sync.stale_grace_s on this home's clock); the home id is the project's home.json)";
 
 export function claimCmd(argv, env, out, err) {
   const [sub, ...rest] = argv, f = {}, pos = [];
   const usage = msg => fail(err, msg, CLAIM_USAGE);
   if (!['list', 'allow', 'release', 'take'].includes(sub)) return usage(sub ? `unknown claim subcommand ${sub}` : 'missing subcommand');
   for (let i = 0; i < rest.length; i++) {
+    if (rest[i] === '--with-allow') { if (sub !== 'release') return usage('--with-allow is for claim release'); f.withAllow = true; continue; }
     const k = { '--project': 'project', '--why': 'why', '--machine': 'machine' }[rest[i]];
     if (!k) { if (rest[i].startsWith('--')) return usage(`unexpected ${rest[i]}`); pos.push(rest[i]); continue; }
     if (rest[i + 1] === undefined) return usage(`${rest[i]} needs a value`);
@@ -61,9 +62,13 @@ export function claimCmd(argv, env, out, err) {
       return 0;
     }
     const r = releaseWork(fe, { project: f.project, home, lane: pos[0] });
-    if (r.gone) { out(`no claim ${r.key}`); return 0; }
     if (r.busy) { err('error: ' + r.why); return 1; }
-    out(`released: ${r.removed.join(' ')}`);
+    out(r.gone ? `no claim ${r.key}` : `released: ${r.key}`);
+    if (!f.withAllow) { for (const k of r.kept || []) out(`kept allow: ${k} (--with-allow deletes it)`); return 0; }
+    // RM-b-87 S1: the owner takes the pass back now rather than at the lane's end (the tick's sweep)
+    const d = dropAllows(fe, { project: f.project, home, lanes: [pos[0]], why: 'norn claim release --with-allow' });
+    if (d.busy) { err('error: ' + d.why); return 1; }
+    for (const k of Object.keys(d.removed)) out(`deleted allow: ${k}`);
     return 0;
   } catch (e) { if (e instanceof ClaimsError) { err('error: ' + e.message); return 2; } throw e; }
 }
