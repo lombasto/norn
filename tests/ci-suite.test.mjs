@@ -198,6 +198,23 @@ test('a grandchild that holds the runner\'s pipe under the default isolation han
   assert.match(r.stdout, /ci-suite: 0 listed red\(s\), 0 new, \d+ leak\(s\), 1 hang\(s\)/);
 });
 
+// inbox-hang S2 (CI 48208355532: inbox-live's own test process sat to the cap after its rows, no child alive): the hold is inside the
+// process, so the process says it (tests/helpers/hangprobe.mjs, to the file ci-suite names in NORN_HANG_PROBE) and the HANG line carries
+// it - a ref'd handle while the loop is held (a server left listening), and a Worker node's exit joins once the loop has ended
+test('a test file\'s own process held by a listening server, or by a worker its exit joins, hangs to the cap, and the HANG line says what the process said', { timeout: 120000 }, () => {
+  const r = spawnSync(process.execPath, [CI, '--file-cap', '15', 'tests/fixtures/ci-suite-held/server-held.test.mjs', 'tests/fixtures/ci-suite-held/worker-held.test.mjs'],
+    { cwd: REPO, encoding: 'utf8', env: suiteEnv(process.env), timeout: 90000, windowsHide: true });
+  assert.equal(r.error, undefined, 'the suite itself ended');
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  const line = f => r.stdout.split(/\r?\n/).find(l => l.startsWith(`HANG RED: tests/fixtures/ci-suite-held/${f} :: `)), server = line('server-held.test.mjs'), worker = line('worker-held.test.mjs');
+  assert.ok(server && worker, `a HANG line for each file\n${r.stdout}`);
+  assert.match(server, /its test subprocess was alive \(pid \d+\).*; the process said: .*still held.*a listening server on 127\.0\.0\.1:\d+/, server);
+  assert.match(worker, /its test subprocess was alive \(pid \d+\).*; the process said: .*at the exit.*worker ci-suite-held\/read-worker\.mjs made at .*ci-suite-held\/worker-held\.test\.mjs:\d+/, worker);
+  const home = os.homedir().split('\\').join('/').toLowerCase();
+  for (const l of [server, worker]) assert.ok(!l.split('\\').join('/').toLowerCase().includes(home) && !l.includes(os.userInfo().username), `no home path or user name in the line: ${l}`);
+  assert.match(r.stdout, /ci-suite: 0 listed red\(s\), 0 new, \d+ leak\(s\), 2 hang\(s\)/);
+});
+
 // CI-47761405625: from one moment on a Windows shard could start no process (every `node --test` exit 0xC0000142 in ~25 ms); the suite
 // still started its 70 files left, each "done" at once, then exited 2 with no report, and the join named 115 files "ran in no shard".
 // A preload ends each `node --test` before its reporter writes (no result): the suite stops at the first, names it once, still reports.
