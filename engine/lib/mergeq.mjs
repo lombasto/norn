@@ -84,9 +84,10 @@ export function mergeQueue({ stateDir, project = {}, now = Date.now(), git = mak
     if (vh) { held.push({ id: r.id, branch: r.branch, tip: r.tip, kind: vh.kind, why: vh.why }); continue; }
     const dw = dropped(r);
     if (dw) { held.push({ id: r.id, branch: r.branch, tip: r.tip, kind: 'dropped', why: dw }); continue; }
-    // META-CATCH S2: the entry check of a look item's row - a proven DONE (an image newer than its start) and a pass verdict newer than the head.
-    // look-pr S1: held ONLY by it (the holds above came first), the row still lands to its PR (mergeqPass: landPass), auto-merge held (openPrs)
-    const lh = rowLookHold({ ...r, tip: r.tip || r.done_tip }, { ...look, git, repo: cfg.repo });
+    // META-CATCH S2: the entry check of a look item's row - a proven DONE (an image newer than its start) and a pass verdict newer than its work
+    // commit (look-pr S3: past this queue's update merges of main that bring none of the lane's files). look-pr S1: held ONLY by it (the holds
+    // above came first), the row still lands to its PR (mergeqPass: landPass), auto-merge held (openPrs)
+    const lh = rowLookHold({ ...r, tip: r.tip || r.done_tip }, { ...look, git, repo: cfg.repo, main: `refs/remotes/${cfg.remote}/${cfg.main}` });
     const since = Date.parse(dlvs.find(d => d.id === r.id)?.created || r.done_utc);
     const dlv_hours = Math.max(0, (now - Date.parse(r.done_utc)) / H);
     const retries = retriesOf(runs, stateDir, r, since), waiters = (r.lane && waitOn[r.lane]) || 0;
