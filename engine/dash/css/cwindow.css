@@ -66,6 +66,13 @@ body{margin-right:var(--cw-dock,0px)}
 .cw-body{display:flex;flex-direction:column;flex:1;min-height:0}
 .cw-body .chatview{flex:1;min-height:0;overflow-y:auto}
 .cw-box{flex:none}
+/* cw-scroll B10 (RM-b-99): the chat's "newest" button (chatview.mjs), there while the reader is up from the end. It lies over the thread's
+   foot and moves no row: its holder is a sticky line of 0 px at the scroller's bottom, always in the thread, the button hangs above it,
+   centred. The scroller ends above the box and the sheet's tabs, so it covers neither. The panel's ground, the ink, the line: both grounds */
+.chat-newest-at{position:sticky;bottom:0;z-index:1;height:0}
+.chat-newest{position:absolute;left:0;right:0;bottom:10px;display:inline-flex;align-items:center;gap:6px;box-sizing:border-box;width:max-content;height:30px;margin:0 auto;padding:0 12px;border:1px solid var(--line);border-radius:15px;background:var(--panel);color:var(--ink);font-size:13px;font-weight:600;box-shadow:0 4px 14px var(--shadow)}
+.chat-newest[hidden]{display:none}.chat-newest svg{flex:none}
+.cw[data-mode=sheet] .chat-newest{height:44px;padding:0 16px;border-radius:22px}
 /* B6 (the controller's look at B4): a disabled button stays readable (the house fades it to 70 %, the Norn look to --dim): the muted ink */
 .cw button:disabled{opacity:1;color:var(--mute)}
 /* cw-looks B4 (F4, choice 3): Send in the dashboard's primary colour with its plane; while a turn runs a Stop left of it, a red outline
