@@ -474,6 +474,21 @@ function restatus(state, m, env, out) {
   fillOutside(state, 'rate', out);
 }
 
+function showRate(state, r, rateWords, now, out) {
+  const l = liftOn(readLift(state), now.getTime());
+  out(`rate: ${rateWords} -> ${!r.over ? 'within cap' : l ? 'over cap, lifted' : 'OVER CAP: no new Claude dispatch'}`);
+  out(l ? `lift: by ${l.by} since ${hm(l.at)} until ${hm(l.until)} (rate then ${l.rate ?? 'n/a'} %/h vs cap ${l.cap ?? 'none'}; ${l.why}) - ends by itself; end it now: norn rate lift --end` : 'lift: none (norn rate lift --why W lifts the hold for 120 min)');
+}
+// --end: the lift in force ends now, a decision says who ended whose lift -> true when there was one (its STATUS rewrite is the caller's)
+function endRate(state, { by, run, why, now }, out) {
+  const l = endLift(state, { by, run, now: now.getTime() });
+  if (!l) { out('no rate hold lift in force: nothing to end'); return false; }
+  const d = record(state, { kind: 'decision', ev: 'create', by, data: { lane: 'rate-lift', question: 'end the usage rate hold lift?', choice: `ended the lift of ${l.by} (until ${hm(l.until)}) at ${hm(now.toISOString())}`,
+    why: why || `ended by ${by} (norn rate lift --end)`, rate_lift: { by: l.by, at: l.at, until: l.until, rate: l.rate, cap: l.cap, why: l.why, ended: now.toISOString(), ended_by: by } } });
+  out(`ENDED: the rate hold lift of ${l.by} (until ${hm(l.until)}) - the cap holds again (${d.id})`);
+  return true;
+}
+
 export function rateCmd(argv, env, out, err) {
   try {
     const lift = argv[0] === 'lift', f = h1Flags(lift ? argv.slice(1) : argv, ['min', 'why', 'end!', 'as', 'project', 'state', 'budget', 'machine']);
@@ -483,21 +498,8 @@ export function rateCmd(argv, env, out, err) {
     const r = trailingRate({ ...spendSources(m, env), cacheFile: path.join(state, 'usage-cache.json') }, m.budget, now), cap = Number.isFinite(r.cap) ? r.cap : null;
     if (r.api) { out('API billing: there is no rate hold to lift (no weekly limit, no rate cap; its only hold is the daily $ cap: norn billing)'); return 0; }
     const rateWords = r.measured ? `trailing 2 h ${(Math.round(r.rate * 100) / 100).toFixed(2)} %/h vs cap ${cap ?? 'none'}` : 'not measured (no usage calibration yet: norn calib)';
-    if (!lift) {
-      const l = liftOn(readLift(state), now.getTime());
-      out(`rate: ${rateWords} -> ${!r.over ? 'within cap' : l ? 'over cap, lifted' : 'OVER CAP: no new Claude dispatch'}`);
-      out(l ? `lift: by ${l.by} since ${hm(l.at)} until ${hm(l.until)} (rate then ${l.rate ?? 'n/a'} %/h vs cap ${l.cap ?? 'none'}; ${l.why}) - ends by itself; end it now: norn rate lift --end` : 'lift: none (norn rate lift --why W lifts the hold for 120 min)');
-      return 0;
-    }
-    if (f.end) {
-      const l = endLift(state, { by, run, now: now.getTime() });
-      if (!l) { out('no rate hold lift in force: nothing to end'); return 0; }
-      const d = record(state, { kind: 'decision', ev: 'create', by, data: { lane: 'rate-lift', question: 'end the usage rate hold lift?', choice: `ended the lift of ${l.by} (until ${hm(l.until)}) at ${hm(now.toISOString())}`,
-        why: f.why || `ended by ${by} (norn rate lift --end)`, rate_lift: { by: l.by, at: l.at, until: l.until, rate: l.rate, cap: l.cap, why: l.why, ended: now.toISOString(), ended_by: by } } });
-      out(`ENDED: the rate hold lift of ${l.by} (until ${hm(l.until)}) - the cap holds again (${d.id})`);
-      restatus(state, m, env, out);
-      return 0;
-    }
+    if (!lift) { showRate(state, r, rateWords, now, out); return 0; }
+    if (f.end) { if (endRate(state, { by, run, why: f.why, now }, out)) restatus(state, m, env, out); return 0; }
     const l = setLift(state, { by, why: f.why, min: f.min, run, rate: r.rate, cap, now });
     const d = record(state, { kind: 'decision', ev: 'create', by, data: { lane: 'rate-lift', question: 'lift the usage rate hold?',
       choice: `lifted until ${hm(l.until).slice(11)} (${(Date.parse(l.until) - now.getTime()) / 60000} min) at ${rateWords}`, why: l.why, rate_lift: { by, at: l.at, until: l.until, rate: l.rate, cap: l.cap, why: l.why } } });

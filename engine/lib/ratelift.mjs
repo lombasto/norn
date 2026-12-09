@@ -7,11 +7,11 @@
 // A leaf: status.mjs, tick.mjs and the verb (cmd/ops.mjs `norn rate`) read it; the decision record is the verb's.
 import fs from 'node:fs';
 import path from 'node:path';
+import { fwd } from './config.mjs';
 
 export const LIFT_MIN = { min: 15, max: 240, default: 120 };
 export const LIFTERS = ['owner', 'dashboard', 'controller'];
 export class LiftError extends Error { constructor(msg, code = 2) { super(msg); this.code = code; } }
-const fwd = p => String(p).replace(/\\/g, '/');
 /** the lift file of a state dir: the machine level, beside every project's state dir (one cap, one lift) */
 export const liftFile = state => path.join(path.dirname(path.resolve(state)), 'RATE-LIFT');
 // a file with no until time (made by hand) is no lift: the hold stays, fail closed
