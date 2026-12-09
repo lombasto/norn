@@ -3,6 +3,7 @@
 // anything else to null; routes/files.mjs serves exactly the table's files (its handlers called in process, no server); and the table
 // names the same browser code as codemapgraph.mjs browserOf over Norn's own code graph (one truth, checked both ways).
 // reads: engine/lib/dashserved.mjs, engine/dash/routes/files.mjs, engine/dash/index.html, engine/dash/ui.mjs, engine/dash/shell.mjs, engine/dash/pages/*.mjs, engine/dash/norn/*.mjs, engine/lib/codemapgraph.mjs
+// lists: engine/dash/css/*, engine/dash/vendor/*
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
