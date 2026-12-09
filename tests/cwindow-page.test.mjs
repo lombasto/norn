@@ -6,6 +6,8 @@
 // reads: engine/dash/index.html, engine/dash/cwindow.mjs, engine/dash/css/cwindow.css, engine/dash/norn/norn.css
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import { fixture } from './helpers/dash-fixture.mjs';
 import { openPage, skipWhy } from './helpers/cdp.mjs';
 
@@ -205,3 +207,40 @@ test('the browser: at 390 px the minimized bar shows no count beside the nav\'s 
     assert.ok(b.l >= 0 && b.r <= 390, `the bar inside 390 px: ${JSON.stringify(b)}`);
   } finally { await pg.close(); await f.done(); }
 });
+
+// cw-scroll B9 (RM-b-99, the owner 9 Dec: the controller chat "always starts scrolled to the very beginning"). A chat of many screens
+// (the thread file written before the page loads: 26 turns, inside the first read's 80 lines); a line that arrives is Norn's own answer
+// to /help (an owner line and Norn's, on the stream: no model). The thread's newest row against the scroller's content box, and its place
+const longChat = f => { const d = path.join(f.pa.state, 'chat'), t0 = Date.now() - 3 * 3600e3, at = k => new Date(t0 + k * 60e3).toISOString(), L = [{ ts: at(0), seg: 1, kind: 'segment', n: 1, why: 'first' }];
+  for (let k = 1; k <= 26; k++) L.push({ ts: at(k), seg: 1, kind: 'owner', text: `Turn ${k}: where does the seabed lane stand, and what is left before B${k} can land?` },
+    { ts: at(k), seg: 1, kind: 'text', text: `Turn ${k}. The seabed lane ran B${k - 1} to the end: its rows are green and its notes are written.\n\nBefore B${k} lands: the tile cache's cap, one review and the merge. Nothing needs you yet.` }, { ts: at(k), seg: 1, kind: 'turn', ok: true });
+  fs.mkdirSync(d, { recursive: true }); fs.writeFileSync(path.join(d, 'thread.jsonl'), L.map(x => JSON.stringify(x)).join('\n') + '\n'); };
+const endOf = `(() => { const s = document.getElementById('thread'), li = [...s.querySelectorAll('ol.thread > li')].filter(e => e.getClientRects().length).at(-1), b = s.getBoundingClientRect(), pb = parseFloat(getComputedStyle(s).paddingBottom) || 0;
+  return JSON.stringify({ rows: s.querySelectorAll('ol.thread > li[data-key]').length, top: Math.round(s.scrollTop), screens: Math.round(s.scrollHeight / s.clientHeight * 10) / 10, last: li ? Math.round(li.getBoundingClientRect().bottom) : null, box: Math.round(b.bottom - pb), boxTop: Math.round(b.top) }); })()`;
+const frames = `new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))`;
+async function followRow([w, h], phone) {
+  const f = await fixture(), pg = await openPage([w, h]); longChat(f);
+  try {
+    if (phone) await pg.send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 2, mobile: true });
+    await pg.go(`${f.url}/?project=kestrel&tab=lanes`);
+    assert.ok(await pg.until(`document.body.dataset.ready === 'lanes' && document.querySelectorAll('#cwin #thread ol.thread > li[data-key]').length >= 52`, 90000), 'Lanes painted with the window and its tail');
+    if (phone) { await pg.ev(`document.querySelector('#cwin .cw-bar').click(), true`); assert.ok(await pg.until(`document.getElementById('cwin').dataset.mode === 'sheet'`, 10000), 'the bar opens the sheet: the tail came while it was minimized'); }
+    await pg.ev(frames);
+    const a = JSON.parse(await pg.ev(endOf));
+    assert.ok(a.screens >= 3, `a chat of three screens at least: ${JSON.stringify(a)}`);
+    assert.ok(a.last <= a.box + 1 && a.last >= a.box - 4, `the first paint shows the newest row at the scroller's bottom edge: ${JSON.stringify(a)}`);
+    const say = async () => { const n = JSON.parse(await pg.ev(endOf)).rows; assert.equal((await f.post('/api/chat/send', { project: 'kestrel', text: '/help' })).status, 200);
+      assert.ok(await pg.until(`document.querySelectorAll('#cwin #thread ol.thread > li[data-key]').length > ${n}`, 20000), 'the line arrived'); await pg.ev(frames); return JSON.parse(await pg.ev(endOf)); };
+    const b = await say();
+    assert.ok(b.last <= b.box + 1 && b.last >= b.box - 4, `at the end, a new line keeps the end in view: ${JSON.stringify(b)}`);
+    const x = Math.round(w > 700 ? w - 230 : w / 2), y = b.boxTop + 120;
+    await pg.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x, y, deltaX: 0, deltaY: -600 });
+    let up = null; for (let i = 0; i < 20; i++) { await new Promise(r => setTimeout(r, 150)); const t = JSON.parse(await pg.ev(endOf)).top; if (up !== null && t === up) break; up = t; }
+    assert.ok(up <= b.top - 500, `the wheel scrolled up about 600 px: ${b.top} -> ${up}`);
+    const c = await say();
+    assert.ok(Math.abs(c.top - up) <= 1, `scrolled up, a new line does not move the place: ${up} -> ${JSON.stringify(c)}`);
+    assert.equal(await pg.ev(`document.documentElement.scrollWidth <= innerWidth + 1`), true, 'no sideways scroll');
+  } finally { await pg.close(); await f.done(); }
+}
+test('the browser: at 1440 x 900 the docked window\'s first paint shows the newest message at the bottom; a new line follows at the end, not after a scroll up', { skip: skipWhy, timeout: 180000 }, () => followRow([1440, 900], false));
+test('the browser: at 390 x 844 the sheet opened from the bar shows the newest message at the bottom; a new line follows at the end, not after a scroll up', { skip: skipWhy, timeout: 180000 }, () => followRow([390, 844], true));

@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createWindow, layout, barParts, questionOf, DOCK_W, DOCK_MIN, KEY, PANEL_W, FEED_KEYS } from '../engine/dash/cwindow.mjs';
 import { chatHead, slashMenu } from '../engine/dash/home.mjs';
+import { createChatView } from '../engine/dash/chatview.mjs';
 import { icon } from '../engine/dash/icons.mjs';
 
 const DASH = path.join(import.meta.dirname, '..', 'engine', 'dash');
@@ -25,17 +26,25 @@ class El {
   closest(sel) { for (let n = this; n; n = n.parentNode) if (sel.split(',').some(t => n.tagName === t.trim().toUpperCase())) return n; return null; }
   get offsetWidth() { return parseFloat(this.style.width) || 0; } get offsetHeight() { return parseFloat(this.style.height) || 0; }
   find(fn) { for (const c of this.children) { if (fn(c)) return c; const x = c.find(fn); if (x) return x; } return null; }
+  // B9: the few calls of the conversation view (chatview.mjs) that hosts the window's chat; a template's content is its first tag, empty
+  insertBefore(c, ref) { this.appendChild(c); const i = ref ? this.children.indexOf(ref) : -1; if (i >= 0) this.children.splice(i, 0, this.children.pop()); return c; }
+  replaceWith(n) { const p = this.parentNode; if (p) { p.insertBefore(n, this); this.remove(); } }
+  get firstChild() { return this.children[0] ?? null; }
+  get content() { const m = /<([a-z]+)([^>]*)>/.exec(this.innerHTML ?? ''), e = m && new El(m[1]); if (e) { e.className = /class="([^"]*)"/.exec(m[2])?.[1] ?? ''; e.id = /id="([^"]*)"/.exec(m[2])?.[1] ?? ''; } return { firstElementChild: e }; }
 }
 const fakeDoc = () => { const doc = { createElement: t => new El(t), documentElement: new El('html'), body: new El('body'), activeElement: null }; doc.documentElement.appendChild(doc.body); return doc; };
 const fakeWin = (w = 1440, h = 900) => ({ innerWidth: w, innerHeight: h, on: {}, addEventListener(k, fn) { (this.on[k] ??= []).push(fn); },
   visualViewport: { height: h, offsetTop: 0, scale: 1, on: {}, addEventListener(k, fn) { (this.on[k] ??= []).push(fn); } }, resize(w2, h2) { this.innerWidth = w2; this.innerHeight = h2 ?? this.innerHeight; for (const fn of this.on.resize ?? []) fn(); } });
 const memStore = () => { const m = new Map(); return { m, getItem: k => m.get(k) ?? null, setItem: (k, v) => { m.set(k, String(v)); } }; };
-function mk({ w = 1440, h = 900, store = memStore(), last = () => '', clock = { t: 0 }, inbox, home, view, menu, open, top = () => 100 } = {}) {
-  const doc = fakeDoc(), win = fakeWin(w, h), chat = doc.createElement('div'), stops = [];
-  chat.className = 'hscroll chatview'; chat.id = 'thread'; chat.scrollHeight = 2000; chat.clientHeight = 500;
-  const cw = createWindow({ doc, win, store, chat, last, stop: () => stops.push(1), now: () => clock.t, every: () => 0, clear: () => {}, top: () => top(doc), inbox, home, view, menu, open, later: fn => fn() });
+// B9: the window's chat is a conversation view's root (index.html's hand-over), and the view owns the scroll place the window asks it for;
+// tail: the thread the view reads when the window opens its project (then the window's open re-points the view, as index.html's does)
+function mk({ w = 1440, h = 900, store = memStore(), last = () => '', clock = { t: 0 }, inbox, home, view, menu, open, top = () => 100, tail = [] } = {}) {
+  const doc = fakeDoc(), win = fakeWin(w, h), stops = [];
+  const cv = createChatView({ doc, get: async () => ({ project: 'norn', cursor: 0, count: tail.length, lines: tail }), frame: () => {}, now: () => clock.t, every: () => 0, clear: () => {}, watch: () => ({ observe() {}, unobserve() {} }) }), chat = cv.root;
+  chat.scrollHeight = 2000; chat.clientHeight = 500;
+  const cw = createWindow({ doc, win, store, chat, last, stop: () => stops.push(1), now: () => clock.t, every: () => 0, clear: () => {}, top: () => top(doc), inbox, home, view: view ?? cv, menu, open: open ?? (tail.length ? p => cv.open(p) : undefined), later: fn => fn() });
   cw.project('norn');
-  return { doc, win, store, chat, cw, stops, clock, dock: () => doc.documentElement.style.getPropertyValue('--cw-dock') };
+  return { doc, win, store, chat, cw, cv, stops, clock, dock: () => doc.documentElement.style.getPropertyValue('--cw-dock') };
 }
 const btn = (cw, m) => cw.el.find(c => c.dataset.cw === m);
 
@@ -438,7 +447,7 @@ const FEED = { events: [
   { key: 'l3', ts: '2026-12-07T10:02:00.000Z', cat: 'checkin', kind: 'checkin', line: null },
   { key: 'rRUN-b-2', ts: '2026-12-07T10:03:00.000Z', cat: 'merge', kind: 'run-start', run: 'RUN-b-2', stage: 'MERGE' }],
   status: { busy: false, norn_commands: { status: 'what runs now' }, commands: [] }, needs_you: 2, approvals: 1 };
-const spyView = () => { const v = { sides: [], statuses: [], filters: [] }; return Object.assign(v, { side: e => v.sides.push(e), status: s => v.statuses.push(s), filter: f => v.filters.push(f) }); };
+const spyView = () => { const v = { sides: [], statuses: [], filters: [], backs: 0 }; return Object.assign(v, { side: e => v.sides.push(e), status: s => v.statuses.push(s), filter: f => v.filters.push(f), back: () => { v.backs++; } }); };
 const filterBtn = (cw, f) => cw.el.find(c => c.dataset.cwf === f);
 const menuOf = cw => cw.el.find(c => c.classList.contains('slashmenu'));
 
@@ -804,4 +813,19 @@ test('B2 the edges: one row of filters, the docked frame on the left only, hard 
   assert.ok(shadows.some(m => /floating/.test(m[1])) && shadows.some(m => /minimized/.test(m[1])), `a shadow under the floating window and the bar: ${shadows.map(m => m[1]).join(' | ')}`);
   for (const [, sel, v] of shadows) assert.match(v.trim(), /^(calc\(-?\d+ \* var\(--px\)\)|0) (calc\(-?\d+ \* var\(--px\)\)|0) 0 var\(--[a-z-]+\)$/, `${sel}: hard (no blur), a palette variable`);
   assert.match(norn, /:root\.norn \.cw\[data-mode=docked\] \.cw-inbox \{[^}]*border-image:/, 'F7: docked, the panel has the frame\'s left edge');
+});
+
+// cw-scroll B9 (RM-b-99, the owner 9 Dec: the controller chat "always starts scrolled to the very beginning"): a desktop's window is open
+// (docked) when the page loads, and its tail comes after - nobody opened it from the bar, so the window's own put-back never ran. The view
+// owns the place (chatview.mjs): the first fill ends at the newest, and the window asks the view for the place when the chat shows again
+test('B9 a window that is open when the tail arrives ends at the newest; minimized and opened again it is still there, a place he chose is kept', async () => {
+  const tail = Array.from({ length: 30 }, (_, k) => ({ ts: new Date(Date.UTC(2026, 11, 9, 10, k)).toISOString(), kind: k % 2 ? 'text' : 'owner', text: `line ${k}` }));
+  const h = mk({ tail }), gap = () => h.chat.scrollHeight - h.chat.scrollTop - h.chat.clientHeight;
+  h.cw.page('lanes'); assert.equal(h.cw.el.dataset.mode, 'docked', 'a desktop\'s window is open at the page\'s load');
+  await flush();
+  assert.equal(h.cv.project, 'norn', 'the tail came'); assert.ok(gap() <= 0, `the thread at its newest (scrollTop ${h.chat.scrollTop}, scrollHeight ${h.chat.scrollHeight})`);
+  h.cw.set('minimized'); h.chat.scrollTop = 0; h.cw.set('docked');   // a node hidden (display: none) loses its offset
+  assert.ok(gap() <= 0, 'opened from the bar: at the newest again');
+  h.chat.scrollTop = 700; h.chat.fire('scroll'); h.cw.set('minimized'); h.chat.scrollTop = 0; h.cw.set('floating');
+  assert.equal(h.chat.scrollTop, 700, 'a place the reader chose is kept over minimize');
 });
