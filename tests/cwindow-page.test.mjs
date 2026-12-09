@@ -346,3 +346,45 @@ test('the browser: minimized at 1440 x 900 (classic and Norn) and at 390 x 844, 
     }
   } finally { await f.done(); }
 });
+
+// cw-scroll B13 (RM-b-99, the controller's look at B12): in the sheet a path's copy control was a framed 44 px box in the sentence, its line
+// pushed apart. A thread line with two paths in brackets and a done card whose title ends in a path, in both looks: for each path the rules
+// as numbers - the control's border at rest (1), the line pitch of its paragraph and its title's height against a title with no path (2), its
+// in-flow width (3), its box and every control or link it reaches over, hit at its own middle (4), the icon against the path's last line (5)
+const pathLines = f => { const d = path.join(f.pa.state, 'chat'), at = k => new Date(Date.now() - (10 - k) * 60e3).toISOString();
+  fs.mkdirSync(d, { recursive: true }); fs.writeFileSync(path.join(d, 'thread.jsonl'), [{ ts: at(0), seg: 1, kind: 'segment', n: 1, why: 'first' },
+    { ts: at(1), seg: 1, kind: 'text', text: 'The retry helper is the one the lanes share (engine/lib/retry.mjs), and its test (tests/retry.test.mjs) holds the backoff.' },
+    { ts: at(2), seg: 1, kind: 'done', title: 'Revoked the order on tiles/index.mjs', lines: ['the order is revoked'] }, { ts: at(3), seg: 1, kind: 'done', title: 'Stopped the seabed lane', lines: ['nothing left running'] }].map(x => JSON.stringify(x)).join('\n') + '\n'); };
+const copyAt = which => `(() => { const s = ${which === 'bracket' ? `[...document.querySelectorAll('#cwin #thread .txt .pnb .ppath')].find(e => e.textContent.includes('retry.mjs'))` : `[...document.querySelectorAll('#cwin #thread .ttl .ppath')].find(e => e.textContent.includes('tiles/index.mjs'))`};
+  s.scrollIntoView({ block: 'center' }); const b = s.querySelector('.pcopy'), cs = getComputedStyle(b), r = b.getBoundingClientRect(), ic = b.querySelector('svg').getBoundingClientRect(), pp = s.querySelector('.pp'), mid = q => q.top + q.height / 2;
+  const last = [...([...pp.querySelectorAll('.ps')].at(-1) ?? pp).getClientRects()].at(-1), para = s.closest('.txt, .ttl'), tops = [], w = document.createTreeWalker(para, NodeFilter.SHOW_TEXT);
+  for (let n; (n = w.nextNode());) { if (n.parentElement.closest('.ppath')) continue; for (let i = 0; i < n.length; i++) { if (!n.data[i].trim()) continue; const g = document.createRange(); g.setStart(n, i); g.setEnd(n, i + 1); const t = g.getClientRects()[0]?.top; if (t != null && !tops.some(x => Math.abs(x - t) < 4)) tops.push(t); } }
+  tops.sort((a, c) => a - c); const pitch = tops.slice(1).map((t, i) => t - tops[i]), bare = [...document.querySelectorAll('#cwin #thread .ttl')].find(e => e.textContent.includes('Stopped the seabed lane'));
+  const taken = [...document.querySelectorAll('#cwin a, #cwin button')].filter(e => e !== b && !e.contains(b) && e.getClientRects().length).map(e => [e, e.getBoundingClientRect()]).filter(([, q]) => q.right > r.left && q.left < r.right && q.bottom > r.top && q.top < r.bottom)
+    .filter(([e, q]) => { const h = document.elementFromPoint(q.left + q.width / 2, mid(q)); return !(h && (h === e || e.contains(h))); }).map(([e]) => e.className || e.tagName);
+  return JSON.stringify({ border: cs.borderTopWidth, w: r.width, h: r.height, flow: r.width + parseFloat(cs.marginLeft) + parseFloat(cs.marginRight), pitch, ttl: para.matches('.ttl') ? para.getBoundingClientRect().height : null, bare: bare.getBoundingClientRect().height,
+    self: (h => h === b || b.contains(h))(document.elementFromPoint(r.left + r.width / 2, mid(r))), taken, off: mid(ic) - mid(last), doc: document.documentElement.scrollWidth, vw: innerWidth }); })()`;
+test('the browser: at 390 x 844 (Norn dark, classic light) a path\'s copy control in the sheet has no frame, adds no line height, takes 24 px of the flow, keeps 44 x 44 and its icon on the path\'s line', { skip: skipWhy, timeout: 300000 }, async () => {
+  const f = await fixture(); pathLines(f);
+  try {
+    for (const [look, theme] of [['norn', 'dark'], ['classic', 'light']]) {
+      const pg = await openPage([500, 844]), U = `${f.url}/?project=kestrel&tab=lanes&look=${look}&theme=${theme}`;
+      try {
+        await pg.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+        await pg.go(U); assert.ok(await pg.until(`document.body.dataset.ready === 'lanes'`, 90000), 'Lanes painted');
+        await pg.ev(`localStorage.setItem('meta-cw', JSON.stringify({ mode: 'docked', open: 'docked' })), true`);   // a phone shows a stored open mode as the sheet
+        await pg.go(U); assert.ok(await pg.until(`document.getElementById('cwin')?.dataset.mode === 'sheet' && !!document.querySelector('#cwin #thread .txt .pnb .pcopy') && !!document.querySelector('#cwin #thread .ttl .pcopy')`, 90000), 'the sheet with both paths');
+        await pg.ev(`new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))`);
+        for (const which of ['bracket', 'card']) {
+          const m = JSON.parse(await pg.ev(copyAt(which))), at = `${look} ${theme} ${which}: ${JSON.stringify(m)}`;
+          assert.equal(m.border, '0px', `1: no frame at rest: ${at}`);
+          if (which === 'bracket') assert.ok(m.pitch.length >= 2 && Math.max(...m.pitch) - Math.min(...m.pitch) <= 1, `2: the lines with a path as far apart as the line without: ${at}`);
+          else assert.ok(Math.abs(m.ttl - m.bare) <= 1, `2: the title with a path as high as the title without: ${at}`);
+          assert.ok(m.flow <= 24, `3: at most 24 px of the flow: ${at}`);
+          assert.ok(m.w >= 44 && m.h >= 44 && m.self, `4: its own box 44 x 44, hit at its middle: ${at}`); assert.deepEqual(m.taken, [], `4: no neighbour's tap taken: ${at}`);
+          assert.ok(Math.abs(m.off) <= 2, `5: its icon on the path's last line: ${at}`); assert.ok(m.doc <= m.vw + 1, `nothing scrolls sideways: ${at}`);
+        }
+      } finally { await pg.close(); }
+    }
+  } finally { await f.done(); }
+});

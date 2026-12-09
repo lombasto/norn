@@ -104,11 +104,19 @@ body{margin-right:var(--cw-dock,0px)}
 .cw[data-mode=sheet] .cw-name{display:none}
 .cw[data-mode=sheet] .cw-head{padding:6px 10px}.cw[data-mode=sheet] .cw-head button,.cw[data-mode=sheet] .cw-switch{height:44px;min-width:44px}
 .cw[data-mode=sheet] .cw-filters,.cw[data-mode=sheet] .cw-views{padding:6px 10px}
-/* a path's copy button in the thread: 44 px under a thumb (24 on a desktop, B5) */
-.cw[data-mode=sheet] .pcopy{min-width:44px;min-height:44px}
-/* B12: after a bracket (.pnb) the box stands on the line's bottom (base.css: the path's last line, where it may wrap), so 44 px reached up
-   half a box over the text - its icon goes to the box's foot: the middle of the path's last line (B12-before: 13 px higher; after: 0) */
-.cw[data-mode=sheet] .pnb .pcopy{align-items:flex-end}
+/* a path's copy button in the thread: 44 px under a thumb (24 on a desktop, B5). B13: the box is the thumb's, not the line's - no frame or
+   fill (norn.css's button frame (0,2,1) loses here), -10 px each side leaves the desktop's 24 px in the flow, -22 px above and below leaves a
+   margin box 0 tall, so the line keeps its height and the icon stands on its middle (vertical-align middle, base.css). After a bracket (.pnb)
+   base.css stands it on the line's bottom (the path's last line, where it may wrap): there it reaches 22 px plus half a line (lh, the text's
+   line-height inherited) up and the rest down, so the icon is half a line above that bottom */
+.cw[data-mode=sheet] .pcopy{min-width:44px;min-height:44px;margin:-22px -10px;border:0;background:none}
+.cw[data-mode=sheet] .pnb .pcopy{line-height:inherit;margin-top:calc(-22px - .5lh);margin-bottom:calc(.5lh - 22px)}
+/* B13: the browser's focus ring, as the sheet's other controls show it, drawn round the 24 px it takes in the line - at the box's edge it cut
+   through the words of the line above */
+.cw[data-mode=sheet] .pcopy:focus-visible{outline-offset:-10px}
+/* B13: the box reaches over the lines above and below. The path's own stacking (base.css, for the desktop's hover icon) is off, so the box
+   paints with the text, and the prose's links and path buttons are lifted (positioned, no z-index) to paint and take the tap above it */
+.cw[data-mode=sheet] .ppath{position:static}.cw[data-mode=sheet] :is(.txt,.ttl,.prose):has(.ppath) :is(a,button:not(.pcopy)){position:relative}
 /* B12: the thread's and the panel's act buttons (older messages, Approve once, Deny, Undo, Got it, Retry, Reload) are 44 px under a thumb */
 .cw[data-mode=sheet] :is(.chat-older,.ev .acts button,[data-act=got-it],[data-act$=-retry],[data-act=reload-keep]:not(.lnk)){min-height:44px}
 .cw[data-mode=sheet] .cw-box{padding:8px 10px}.cw[data-mode=sheet] .cw-box>button{height:44px}.cw[data-mode=sheet] .cw-box textarea{min-height:44px}
