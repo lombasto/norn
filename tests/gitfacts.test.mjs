@@ -92,7 +92,7 @@ function sizeRepo() {
   commit(repo, 'f.txt', 'a\r\nb\r\n', 'crlf'); fs.writeFileSync(path.join(repo, 'f.txt'), 'a\nb\n');
   return repo;
 }
-const status = (repo, ...a) => execFileSync('git', ['-C', repo, 'status', ...a], { encoding: 'utf8', env: GENV, stdio: ['ignore', 'pipe', 'pipe'] }).split('\n').filter(Boolean);
+const status = (repo, ...a) => execFileSync('git', ['-C', repo, 'status', ...a], { encoding: 'utf8', env: GENV, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }).split('\n').filter(Boolean);
 const runOf = repo => { const run = args => { run.calls.push(args); return gitOut(repo, args); }; run.calls = []; return run; };
 
 test('stat-dirty: a size-only file - `git status --porcelain` names it and sizeOnly gives it back, for v1 lines and for v2 lines', () => {
