@@ -106,6 +106,7 @@ jobs:
   # prShards: over 60 test files -> 3 shards, else one). A hub change picks 300+ files, ~12 min in one job; in 3 shards ~4 min each.
   # Every shard picks again from the same base sha and head, so all of them plan the same files; the join (`tests`) checks it.
   # pr-windows S1: its Windows-sensitive share too (wfiles=, wshards= by ciShards winShards: 0 = no windows job, 1, or 2 over 15 files).
+  # ci-node26 S2: and its Node-26-only share (nfiles=, nshards= by ciShards node26Shards: 0 = no node26 job, else 1).
   plan:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -115,6 +116,8 @@ jobs:
       matrix: ${{ steps.plan.outputs.matrix }}
       wshards: ${{ steps.plan.outputs.wshards }}
       wmatrix: ${{ steps.plan.outputs.wmatrix }}
+      nshards: ${{ steps.plan.outputs.nshards }}
+      nmatrix: ${{ steps.plan.outputs.nmatrix }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -128,7 +131,7 @@ jobs:
         run: |
           base=$(git rev-parse "origin/${{ github.base_ref }}")
           echo "base=$base" >> "$GITHUB_OUTPUT"
-          node engine/bin/ci-suite.mjs --changed "$base" --max all --plan | tee /dev/stderr | grep -E '^w?(files|shards|matrix)=' >> "$GITHUB_OUTPUT"
+          node engine/bin/ci-suite.mjs --changed "$base" --max all --plan | tee /dev/stderr | grep -E '^[wn]?(files|shards|matrix)=' >> "$GITHUB_OUTPUT"
   # timeout: a hub diff (engine/lib/records.mjs: 172 of 294 test files) runs nearly the whole suite; ci.yml's full ubuntu suite took
   # 7.2-8.1 min at concurrency 3 (runs 46486805611, 46482145428; job 8.0-8.9 min), so 20 min holds a shard (a third of that) with room.
   shard:
@@ -234,12 +237,60 @@ jobs:
         with:
           name: windows-${{ matrix.shard }}
           path: ${{ runner.temp }}/shard.json
+  # ci-node26 S2 (DEC-b-534 item 3, DEC-b-553): the picked files whose rows run only on Node 26 (lib/ciShards.mjs NODE26_TESTS), run on
+  # Node 26 before the merge: every other job here and in ci.yml runs Node 24, where those rows skip, so 687a692e passed every check and
+  # turned nightly.yml's node26 job red three days later. Only when the pick holds one (nshards 0 skips the job; `tests` still joins). The
+  # steps are the shard job's; no browser starts in the set, so no SUID step. timeout: the set is one file (codetime: 1.1 s on Node 24
+  # with its timed rows skipped, tests/ci-times/linux.json); 15 min leaves room for the Rust build on a cache miss.
+  node26:
+    needs: plan
+    if: needs.plan.outputs.nshards != '0'
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.plan.outputs.nmatrix) }}
+    name: tests node26 ${{ matrix.shard }}/${{ needs.plan.outputs.nshards }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+      - uses: actions/cache@v4
+        with:
+          path: .git/norn/rust/bin
+          key: rust-hook-code-jobguard-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('engine/hook-rs/**', '!engine/hook-rs/target/**', 'engine/code-rs/**', '!engine/code-rs/target/**', 'engine/jobguard-rs/**', '!engine/jobguard-rs/target/**') }}
+      - name: Norn's Rust parts (norn-hook, norn-code, norn-jobguard) - ensurePart, built only on a cache miss
+        env:
+          PARTS: hook code jobguard
+        shell: bash
+        run: |
+          cargo --version
+          node --input-type=module -e '
+            import { ensurePart, binOf } from "./engine/lib/rustbin.mjs";
+            for (const p of process.env.PARTS.split(" ")) {
+              const t0 = Date.now(), r = ensurePart(p, { err: s => console.error(s), start: () => console.log("building " + p) });
+              if (!r.ok) { console.error(r.why); process.exit(1); }
+              console.log(p + ": " + binOf(p) + (r.built ? " built" : " cached") + " in " + ((Date.now() - t0) / 1000).toFixed(1) + " s");
+            }'
+      - name: the Node-26-only tests of the changed files, this shard's share (fails only on a red not in tests/KNOWN-REDS.txt)
+        shell: bash
+        run: node engine/bin/ci-suite.mjs --changed "${{ needs.plan.outputs.base }}" --max all --node26 --shard "${{ matrix.shard }}/${{ needs.plan.outputs.nshards }}" --json "$RUNNER_TEMP/shard.json"
+      - name: upload the shard's report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: node26-${{ matrix.shard }}
+          path: ${{ runner.temp }}/shard.json
   # ci-shards S1: the tests verdict (the check to require). It fails when a shard is missing (no report) or a picked test file ran in no
   # shard or in two, lists every shard's listed / NEW / LEAK / HANG reds in one place and names the slowest shard. A failed plan leaves
   # no shard count, and the join refuses that. pr-windows S1: the windows shards are joined apart (their own pick and count); with wshards 0
-  # there are none to join.
+  # there are none to join. ci-node26 S2: the node26 shards the same, by nshards.
   tests:
-    needs: [plan, shard, windows]
+    needs: [plan, shard, windows, node26]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -248,16 +299,19 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      # every report, one folder per artifact: shard-<k>/shard.json (ubuntu), windows-<k>/shard.json
+      # every report, one folder per artifact: shard-<k>/shard.json (ubuntu), windows-<k>/shard.json, node26-<k>/shard.json
       - uses: actions/download-artifact@v4
         with:
           path: ${{ runner.temp }}/shards
-      - name: join the shards (ubuntu, and windows when the pick holds a Windows-sensitive file)
+      - name: join the shards (ubuntu, windows when the pick holds a Windows-sensitive file, node26 when it holds a Node-26-only one)
         shell: bash
         run: |
           ok=0
           node engine/bin/ci-suite.mjs --join "$RUNNER_TEMP/shards/shard-*/shard.json" --shards "${{ needs.plan.outputs.shards }}" || ok=1
           if [ "${{ needs.plan.outputs.wshards }}" != "0" ]; then
             node engine/bin/ci-suite.mjs --join "$RUNNER_TEMP/shards/windows-*/shard.json" --shards "${{ needs.plan.outputs.wshards }}" || ok=1
+          fi
+          if [ "${{ needs.plan.outputs.nshards }}" != "0" ]; then
+            node engine/bin/ci-suite.mjs --join "$RUNNER_TEMP/shards/node26-*/shard.json" --shards "${{ needs.plan.outputs.nshards }}" || ok=1
           fi
           exit $ok
