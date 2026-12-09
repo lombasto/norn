@@ -424,8 +424,8 @@ export function savingsCmd(argv, env, out, err) {
     if (['lane', 'run', 'weeks', 'all'].filter(f => flags[f]).length > 1) throw new RunError('--lane, --run, --weeks and --all exclude each other');
     if (flags.all && (flags.project || flags.state)) throw new RunError('--all or --project / --state, not both');
     if (flags.weeks) {   // the stored rows only: a past week's transcripts may be gone, and the replay takes seconds
-      let rows = [];
-      try { rows = fs.readFileSync(weeksFile(where(flags, env).state), 'utf8').split('\n').flatMap(l => { try { return l.trim() ? [JSON.parse(l)] : []; } catch { return []; /* a torn last line */ } }).reverse(); } catch { /* no week stored yet */ }
+      const { state } = where(flags, env); let rows = [];
+      try { rows = fs.readFileSync(weeksFile(state), 'utf8').split('\n').flatMap(l => { try { return l.trim() ? [JSON.parse(l)] : []; } catch { return []; /* a torn last line */ } }).reverse(); } catch { /* no week stored yet */ }
       out(flags.json ? JSON.stringify(rows, null, 1) : rows.length ? rows.map(weekLine).join('\n') : 'no closed week stored yet');
       return 0;
     }
