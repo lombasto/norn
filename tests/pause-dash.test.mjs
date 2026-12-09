@@ -6,6 +6,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fixture } from './helpers/dash-fixture.mjs';
+import { fillers } from './helpers/fillers.mjs';
+import { waitFor } from './helpers/wait.mjs';
 import { record } from '../engine/lib/records.mjs';
 import { pauseMenu, renderTab } from '../engine/dash/ui.mjs';
 import { pauseAct, fmtTime } from '../engine/dash/cells.mjs';
@@ -165,10 +167,10 @@ test('POST /api/rate: only { lift, why } or { end: true }; the child runs as the
   // the dashboard runs outside any run (a worker's env carries META_RUN_ID) and starts no check-in; its fill reads a fixed machine sample (as ratelift.test's cli)
   const env = { ...process.env, META_NO_TICK: '1', META_FILL_SAMPLE: '{"free_gb":64,"cpu_pct":0}' };
   for (const k of ['META_RUN_ID', 'META_ROLE', 'META_STATE', 'META_PROJECT', 'META_RUN_STATE']) delete env[k];
-  const f = await fixture({ dash: { env } }), fills = [];
-  // each lift / end asks a detached norn fill with the state dir as its cwd: wait for it, or the fixture's rmSync meets EPERM on Windows
-  const fillGone = async pid => { for (let i = 0; i < 300; i++) { try { process.kill(pid, 0); } catch { return; /* ESRCH: the fill has exited - the folder is free */ } await new Promise(r => setTimeout(r, 100)); } };
-  const rate = async b => { const r = await f.post('/api/rate', { project: 'kestrel', ...b }), pid = Number(/norn fill pid (\d+)/.exec(r.data?.out ?? '')?.[1]); if (pid) fills.push(pid); return r; };
+  const f = await fixture({ dash: { env } }), fills = fillers();
+  // each lift / end asks a detached norn fill with the state dir as its cwd: wait for it, or the fixture's rmSync meets EPERM on Windows.
+  // Each is kept as a process (helpers/fillers.mjs: pid + start time), so a pid reused by another process is not waited on.
+  const rate = async b => { const r = await f.post('/api/rate', { project: 'kestrel', ...b }); fills.keep(r.data?.out); return r; };
   try {
     const file = path.join(path.dirname(path.resolve(f.pa.state)), 'RATE-LIFT');
     for (const b of [{}, { lift: 120 }, { lift: 120, why: ' ' }, { lift: '120', why: 'w' }, { lift: 2.5, why: 'w' }, { why: 'w' }, { end: 'yes' }, { end: false }, { end: true, lift: 120, why: 'w' },
@@ -184,7 +186,7 @@ test('POST /api/rate: only { lift, why } or { end: true }; the child runs as the
     const e = await rate({ end: true });
     assert.equal(e.status, 200, JSON.stringify(e.data)); assert.match(e.data.out, /ENDED: the rate hold lift of dashboard/);
     assert.equal(fs.existsSync(file), false, 'End now deletes the lift');
-  } finally { await Promise.all(fills.map(fillGone)); await f.done(); }
+  } finally { await waitFor(() => !fills.left().length, { what: 'the requested fills done (the state folder free)' }); await f.done(); }
 });
 
 // in a real browser: the header's Pause and tick name the picked project, a pick in the Workers box renames them, Total turns them off

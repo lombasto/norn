@@ -15,8 +15,7 @@ import { readingFile, readingStamp } from '../engine/lib/liveusage.mjs';
 import { fileURLToPath } from 'node:url';
 import { mkTmp } from './helpers/tmp.mjs';
 import { waitFor, runEnded, stateBusy } from './helpers/wait.mjs';
-import { alive } from './helpers/settled.mjs';
-import { procStart } from '../engine/lib/procs.mjs';
+import { fillers } from './helpers/fillers.mjs';
 
 const META = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'engine', 'bin', 'norn.mjs');
 const meta = (args, env = {}) => {
@@ -44,14 +43,12 @@ function sandbox() {
   // progress-based (DEC-84 B): fails when the run's supervisor is gone unsettled, never on a clock
   d.ended = id => runEnded(d.state, id);
   // CI 47990541586 LEAK RED: `norn run --after` asks for a detached `norn fill --for run:<pid>` ("fill requested: norn fill pid N") and
-  // returns; nothing waited for it, so it outlived the file. d.meta keeps each filler as a PROCESS: its pid and its start time, read
-  // when the pid is (a filler already gone then has ended: it never counts as left). fillsDone waits them out, fillsLeft names the pids still alive.
-  // A pid alone is not a process: CI 48405479608 read 10944 dead (fillsDone), then alive one wait later - Windows had given the freed
-  // number to another process of the busy shard. alive(pid, started) tells the two apart.
-  d.fillers = [];
-  d.meta = (args, env) => { const r = meta(args, env), m = r.out.match(/norn fill pid (\d+)/), pid = m && Number(m[1]), started = m && procStart(pid);
-    if (m) d.fillers.push({ pid, started }); return r; };
-  d.fillsLeft = () => d.fillers.filter(f => f.started != null && alive(f.pid, f.started)).map(f => f.pid);
+  // returns; nothing waited for it, so it outlived the file. d.meta keeps each filler as a PROCESS through the keeper (helpers/fillers.mjs:
+  // pid + start time - CI 48405479608 read 10944 dead, then alive one wait later: Windows had given the freed number to another process).
+  // fillsDone waits them out, fillsLeft names the pids still that process.
+  d.fillers = fillers();
+  d.meta = (args, env) => { const r = meta(args, env); d.fillers.keep(r.out); return r; };
+  d.fillsLeft = () => d.fillers.left();
   d.fillsDone = () => waitFor(() => !d.fillsLeft().length, { what: 'the requested fills done' });
   return d;
 }
@@ -149,7 +146,7 @@ test('norn run --priority Pn: the queued run carries it; a priority outside P0-P
   assert.equal(q.code, 0, q.err);
   assert.equal(d.item(q.out.match(/QUEUED (RUN-\d+)/)[1]).data.priority, 'P0');
   assert.equal(run('w3', 3, '--priority', 'high').code, 2, 'bad priority');
-  assert.equal(d.fillers.length, 1, 'the --after run asked for a fill');
+  assert.equal(d.fillers.n, 1, 'the --after run asked for a fill');
   await d.fillsDone();   // the after is unmet: it starts nothing, but it still runs past the CLI's return
   assert.deepEqual(d.fillsLeft(), [], 'no requested fill outlives its case');
 });
@@ -276,7 +273,7 @@ test('resource gate: norn run --queue with a free slot queues when resources are
   // first: before it starts a run, no run is busy and the wait below ends at once with the filler still alive (CI 47990541586).
   await d.fillsDone();
   await waitFor(() => !stateBusy(d.state)(), { what: 'every run the CLI fill started settled' });
-  assert.equal(d.fillers.length, 1, 'the --after run asked for a fill');
+  assert.equal(d.fillers.n, 1, 'the --after run asked for a fill');
   assert.deepEqual(d.fillsLeft(), [], 'no requested fill outlives its case');
 });
 

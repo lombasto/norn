@@ -14,6 +14,7 @@ import { parseAfter } from '../engine/lib/after.mjs';
 import { record, loadState } from '../engine/lib/records.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 import { runEnded, waitFor } from './helpers/wait.mjs';
+import { fillers } from './helpers/fillers.mjs';
 
 const META = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'engine', 'bin', 'norn.mjs');
 
@@ -25,10 +26,10 @@ function sandbox() {
   fs.writeFileSync(d.project, JSON.stringify({ schema: 1, name: 'p', title: 'P', root: t.replace(/\\/g, '/'), executors: { fake: {} }, policy: {} }));
   const env = { ...process.env, META_ROOT: t, META_ROLE: '', META_PROJECT: '', META_STATE: '', META_RUN_ID: '', META_NO_TICK: '1' };
   // norn run --after / requeue each spawn a detached `norn fill` (outside-kills S1, 011989ac); one still mid-pass holds queue.lock, so
-  // the test's own fillQueue only flags queue.refill and returns [] (CI-47255526541, Windows). Their pids are kept: fillersGone waits them out.
-  const fillers = [];
-  d.norn = args => { const r = spawnSync(process.execPath, [META, ...args, '--project', d.project, '--state', d.state], { encoding: 'utf8', windowsHide: true, env }); const out = r.stdout.trim() + r.stderr.trim(); for (const m of out.matchAll(/norn fill pid (\d+)/g)) fillers.push(Number(m[1])); return { code: r.status, out }; };
-  d.fillersGone = () => waitFor(() => fillers.every(pid => { try { process.kill(pid, 0); return false; } catch { return true; /* ESRCH: that filler is gone */ } }), { what: 'the detached norn fills exited' });
+  // the test's own fillQueue only flags queue.refill and returns [] (CI-47255526541, Windows). They are kept as processes (helpers/fillers.mjs: pid + start time): fillersGone waits them out.
+  const fills = fillers();
+  d.norn = args => { const r = spawnSync(process.execPath, [META, ...args, '--project', d.project, '--state', d.state], { encoding: 'utf8', windowsHide: true, env }); const out = r.stdout.trim() + r.stderr.trim(); fills.keep(out); return { code: r.status, out }; };
+  d.fillersGone = () => waitFor(() => !fills.left().length, { what: 'the detached norn fills exited' });
   d.queue = args => d.norn(['run', '--executor', 'fake', '--brief', d.brief, '--worktree', d.wt, '--no-tick', '--after', `run:${d.gate}:done`, ...args]);
   d.rec = (ev, data, id) => record(d.state, { kind: 'run', ev, id, by: 'launcher', data }, { views: false });
   // an earlier run of a stage that started and ended (no process)

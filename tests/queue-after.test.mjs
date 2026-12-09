@@ -12,6 +12,7 @@ import { record, loadState } from '../engine/lib/records.mjs';
 import { parseAfter } from '../engine/lib/after.mjs';
 import { digest } from '../engine/lib/digest.mjs';
 import { settled } from './helpers/settled.mjs';
+import { fillers } from './helpers/fillers.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -120,10 +121,12 @@ test('CLI: norn run --after/--inputs queues (met now -> started at once); park o
   // every process that can still fill is gone: a holder mid-pass on queue.lock makes s's filler only flag queue.refill and exit, and the
   // holder starts sid on its re-check (fillQueue F2). The holder is r's filler (CI 47220488580: waiting on s's filler alone read sid too
   // early) or the supervisor of a run r's filler started - the answer meets r too, and its run's end fills (CI 47576141675, Windows:
-  // sid RUN-3, so r's filler had started RUN-2). So the fillers gone AND every started run settled (ended, its supervisor gone).
-  const fillers = [r.out, s.out].map(o => Number(o.match(/norn fill pid (\d+)/)[1]));
+  // sid RUN-3, so r's filler had started RUN-2). So the fillers gone AND every started run settled (ended, its supervisor gone). The fillers are kept as processes
+  // (helpers/fillers.mjs: pid + start time), so a pid reused by another process is not read as a filler alive.
+  const fills = fillers(); fills.keep(r.out); fills.keep(s.out);
+  assert.equal(fills.n, 2, 'r and s each asked for a fill');
   const quiet = () => Object.values(loadState(d.state).items).every(it => it.kind !== 'run' || it.state === 'queued' || settled(it));
-  await waitFor(() => fillers.every(pid => { try { process.kill(pid, 0); return false; } catch { return true; /* ESRCH: that filler is gone */ } }) && quiet());
+  await waitFor(() => !fills.left().length && quiet());
   assert.ok(d.item(sid).fill, `${sid} started by the fill`);
 });
 

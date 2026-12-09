@@ -8,7 +8,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
-import { alive } from './helpers/settled.mjs';
+import { fillers } from './helpers/fillers.mjs';
 import { waitFor } from './helpers/wait.mjs';
 import { record, loadState } from '../engine/lib/records.mjs';
 import { launchParts, profileOf, resolveAtFill, needsOf, syncedPlugins, launchSig } from '../engine/lib/launchpolicy.mjs';
@@ -21,10 +21,10 @@ import { BUILT_IN } from '../engine/lib/models.mjs';
 
 // CI 47668235636 (ENOTEMPTY in cleanTmp, Windows): a queued `norn run` returns at once and leaves a detached `norn fill` (cmd/shared.mjs
 // fillOutside) that writes META-QUEUE.md, mq/fill.json and views/ into the sandbox ~0.6 s later. Every CLI result passes through
-// `kept`, which keeps its filler pid; the cleanup waits for every filler to be gone, so nothing writes into the folder it removes.
-const fillers = [];
-const kept = r => { const m = /norn fill pid (\d+)/.exec(r.stdout || ''); if (m) fillers.push(Number(m[1])); return r; };
-after(async () => { await waitFor(() => fillers.every(pid => !alive(pid)), { what: 'the requested fills done' }); cleanTmp(); });
+// `kept`, which keeps its filler as a process (helpers/fillers.mjs: pid + start time, so a pid reused in the file's 28 s is not read alive); the cleanup waits for every filler to be gone, so nothing writes into the folder it removes.
+const fills = fillers();
+const kept = r => { fills.keep(r.stdout); return r; };
+after(async () => { await waitFor(() => !fills.left().length, { what: 'the requested fills done' }); cleanTmp(); });
 const NORN = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'engine', 'bin', 'norn.mjs');
 
 function sandbox(policy) {

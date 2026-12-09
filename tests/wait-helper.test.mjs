@@ -10,6 +10,7 @@ import { waitFor, waitForSync, runEnded, stateBusy } from './helpers/wait.mjs';
 import { record } from '../engine/lib/records.mjs';
 import { alive, settled } from './helpers/settled.mjs';
 import { procStart } from '../engine/lib/procs.mjs';
+import { fillers } from './helpers/fillers.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
 const NORN = path.join(import.meta.dirname, '..', 'engine', 'bin', 'norn.mjs');
@@ -47,7 +48,6 @@ test('alive(pid, started): a live pid whose OS start time is not the recorded on
 
 // filler-pid S1: the nine rigs that wait out a `norn fill` the CLI asked for keep it through one keeper, as a process (CI 48405479608)
 test('fillers: a kept filler is a process - one whose number now belongs to another process, or that was gone when its pid was read, is not left', async () => {
-  const { fillers } = await import('./helpers/fillers.mjs');
   const said = pid => `fill requested: norn fill pid ${pid} (its starts: fill.log)`;
   const c = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], { stdio: 'ignore', windowsHide: true });
   await new Promise(r => c.once('spawn', r));
