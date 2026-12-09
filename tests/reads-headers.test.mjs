@@ -24,8 +24,8 @@ const tests = tracked.filter(f => /^tests\/.*\.test\.mjs$/.test(f));
 const HUBS = ['engine/bin/norn.mjs', 'engine/dash/server.mjs', 'engine/lib/runs.mjs', 'engine/lib/records.mjs', 'engine/lib/policy.mjs', 'engine/lib/paths.mjs',
   'engine/lib/tick.mjs'];
 const hubGlob = g => g === 'engine/lib/**' || g.startsWith('tests/helpers/') || HUBS.some(h => globToRe(g).test(h));
-// the two whole-tree checks (every tracked file is what they read: a literal-path lint, the clone layout) are picked by every change by design
-const WHOLE_TREE = new Set(['tests/lint.test.mjs', 'tests/layout.test.mjs']);
+// the whole-tree checks (every tracked file is what they read: a literal-path lint, the clone layout, the content greps) are picked by every change by design
+const WHOLE_TREE = new Set(['tests/lint.test.mjs', 'tests/layout.test.mjs', 'tests/repo-greps.test.mjs']);
 // a glob of a file the test asserts stays absent: it matches nothing on purpose, and picks the test the day the file is added
 const ABSENT = new Set(['tests/slop-pr.test.mjs: .github/workflows/slop.yml']);
 const ENTRIES = ['engine/bin/norn.mjs', 'engine/dash/server.mjs'];
@@ -208,22 +208,17 @@ function listedDirs(text) {
   }
   return [...out].filter(d => !d.startsWith('tests/fixtures') && !d.startsWith('..')).sort();
 }
-// the tests that list a repo folder with no header that covers it, each with why. The content greps (TRIAGE-P5 "Owner choice") scan the
-// files' text: any edit can turn them red, so a listing header is not their fix; the owner decides how they are picked.
+// the tests that list a repo folder with no header that covers it, each with why. A content grep scans the files' text: any edit can
+// turn it red, so a listing header is not its fix; one measured under 2 s moves to tests/repo-greps.test.mjs, which every pick takes.
 const LISTS_UNDECLARED = new Map([
-  ['tests/dash-shell-1123.test.mjs', 'content grep: owner choice, TRIAGE-P5'],
-  ['tests/norn-var.test.mjs', 'content grep: owner choice, TRIAGE-P5'],
-  ['tests/rustbin.test.mjs', 'content grep: owner choice, TRIAGE-P5'],
-  ['tests/slop-measure.test.mjs', 'content grep: owner choice, TRIAGE-P5'],
-  ['tests/dash-bench.test.mjs', 'content grep: owner choice, TRIAGE-P5'],
   ['tests/slop-gate.test.mjs', 'content grep: owner choice, TRIAGE-P5'],
-  ['tests/lane-state-guard.test.mjs', 'content grep of engine/lib, bin, dash (found by this check): owner choice, TRIAGE-P5'],
-  ['tests/liveusage.test.mjs', 'content grep of engine/** for readLive importers (found by this check): owner choice, TRIAGE-P5'],
-  ['tests/status.test.mjs', 'content grep of engine/** for fed-cache.json (found by this check): owner choice, TRIAGE-P5'],
-  ['tests/tree-kill.test.mjs', 'content grep of engine/** and tests/helpers for taskkill /T (found by this check): owner choice, TRIAGE-P5'],
-  ['tests/tmpdir-guard.test.mjs', 'content grep of tests/** for os.tmpdir state dirs (found by this check): owner choice, TRIAGE-P5'],
-  ['tests/lanes-page.test.mjs', 'content grep of engine/dash for a three.js import (found by this check): owner choice, TRIAGE-P5'],
-  ['tests/dash-colours.test.mjs', 'content of every engine/dash/css sheet and page module (found by this check): owner choice, TRIAGE-P5'],
+  ['tests/lane-state-guard.test.mjs', 'content grep of engine/lib, bin, dash (found by this check): moves to tests/repo-greps.test.mjs once measured under 2 s (pick-lists S3)'],
+  ['tests/liveusage.test.mjs', 'content grep of engine/** for readLive importers (found by this check): moves to tests/repo-greps.test.mjs once measured under 2 s (pick-lists S3)'],
+  ['tests/status.test.mjs', 'content grep of engine/** for fed-cache.json (found by this check): moves to tests/repo-greps.test.mjs once measured under 2 s (pick-lists S3)'],
+  ['tests/tree-kill.test.mjs', 'content grep of engine/** and tests/helpers for taskkill /T (found by this check): moves to tests/repo-greps.test.mjs once measured under 2 s (pick-lists S3)'],
+  ['tests/tmpdir-guard.test.mjs', 'content grep of tests/** for os.tmpdir state dirs (found by this check): moves to tests/repo-greps.test.mjs once measured under 2 s (pick-lists S3)'],
+  ['tests/lanes-page.test.mjs', 'content grep of engine/dash for a three.js import (found by this check): moves to tests/repo-greps.test.mjs once measured under 2 s (pick-lists S3)'],
+  ['tests/dash-colours.test.mjs', 'content of every engine/dash/css sheet and page module (found by this check): moves to tests/repo-greps.test.mjs once measured under 2 s (pick-lists S3)'],
   ['tests/models.test.mjs', 'reads every engine/presets/profiles file (found by this check): its header is outside pick-lists S1 scope, a follow-up'],
   ['tests/testpolicy.test.mjs', 'asserts named picks only: a new tests/ file cannot turn it red'],
   ['tests/reads-headers.test.mjs', 'its listedDirs rows are made-up test code; its tracked listing is the whole repo, read by its // reads: tests/*.test.mjs'],
