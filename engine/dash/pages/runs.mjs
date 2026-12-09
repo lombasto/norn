@@ -263,7 +263,7 @@ const spamTables = d => !d ? '' : `<div class="rd-break">${tab('by tool', (d.cla
   ${tab('files read', (d.files || []).map(x => [td(esc(x.file), 'mono'), td(esc(`${plural(x.reads, 'read')} (${x.whole} whole)`)), td(`~${mTok(x.tokens)}`), td(pctOf(x.share))]))}
   ${tab('largest results', (d.largest || []).map(x => [td(esc(x.what ? `${x.tool}: ${x.what}` : x.tool), 'mono'), td(`call ${esc(x.at)}`), td(`~${mTok(x.tokens)}`)]))}</div>`;
 const LOOK_TONE = { runaway: 'bad', stalled: 'bad', 'lost work': 'bad', 'work off main': 'bad' };
-// the moves name the run itself (an alarm's mail move says run:<id>)
+// the moves name the run itself (an alarm's mail move says --to <id>)
 function lookCard(a, now, id, px) {
   const kv = (k, v) => v ? `<span class="mute">${k}</span><span>${v}</span>` : '', at = Date.parse(a.at ?? '');
   return `<div class="rd-alarm" role="alert">${chip(a.ruled ? 'idle' : LOOK_TONE[a.cls] ?? 'warn', a.cls)} <b>${esc(a.words)}</b>
