@@ -23,6 +23,8 @@ The rules come from Kaner, Falk and Nguyen, *Testing Computer Software* (2nd ed.
 
 The book's "nothing to lose except computer time" (p. 142) does not hold on a shared machine; that is why T1 overrides it.
 
+A row that reads a figure "of this week" places its data in the week itself: a fixed `now`, or a budget reset written around its data (tests/helpers/dash-fixture.mjs `fixture({ budget: { reset: localReset(t) } })`). The dashboard fixture's own week turns on the runner's Wednesday 08:00 local time, so data at "now minus an hour" falls out of it once a week (CI 48256110815).
+
 No test installs a tool from the network: the runner sets NORN_NO_TOOL_INSTALL; a fixture keeps slop's tools off with tests/helpers/slop.mjs; one test owns each real install: tests/slop-secrets.test.mjs the scanner's (gitleaks), tests/code-graph-grade.test.mjs the grader's (the `grade` set).
 
 ## Tiers
