@@ -303,6 +303,18 @@ for (const [name, wl] of [['withLock', (lk, o) => withLock(lk, () => 7, o)], ['w
       assert.equal(await wl(lk, { staleMs: 60000, timeoutMs: 5000 }), 7);
     }
   });
+  // tick-limit S1 (RM-a-124): a waiting CLI call names the lock, its holder and since when
+  test(`${name}: a busy lock's error names pid and since when`, async () => {
+    const lk = path.join(tmp(), 'home.lock'), ts = new Date(Date.now() - 5000).toISOString(); lockAt(lk, { pid: process.pid, host: os.hostname(), ts });
+    await assert.rejects(async () => wl(lk, { staleMs: 60000, timeoutMs: 300 }), e => {
+      assert.match(e.message, new RegExp(`^lock busy: .*home\\.lock \\(held > 300 ms; holder pid ${process.pid} since ${ts} \\(\\d+ s ago\\)\\)$`)); return true; });
+    lockAt(lk, { pid: 4242, host: 'elsewhere', ts });
+    await assert.rejects(async () => wl(lk, { staleMs: 60000, timeoutMs: 300 }), /holder pid 4242 on elsewhere since /, 'another host is named');
+  });
+  test(`${name}: a lock file with no record says so`, async () => {
+    const lk = path.join(tmp(), 'home.lock'); fs.writeFileSync(lk, 'held');
+    await assert.rejects(async () => wl(lk, { staleMs: 60000, timeoutMs: 300 }), e => { assert.match(e.message, /^lock busy: .*home\.lock \(held > 300 ms; no holder record\)$/); return true; });
+  });
 }
 // CI-48026662442: the dash fixture's server runs in the test's process. withLockAsync's writeFile(wx) opened records.lock (threadpool),
 // then the test's sync record() blocked the loop before the write callback: an empty lock no rule breaks, held > 60 s. The lock must

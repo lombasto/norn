@@ -115,3 +115,72 @@ test('a tick writes savings.json at most once an hour, timed as its own phase', 
     for (const t0 = performance.now(); !settled(loadState(state).items[r.id]) && performance.now() - t0 < 20000;) await sleep(50);
   }
 });
+
+// tick-limit S1 (RM-a-124): a tick that meets the lock names who holds it; past policy.tick.limit_min the phases that can wait one tick
+// are skipped at the next phase border (one tick.log line names them, the phases line ends `late`), every other phase still runs
+const limitBase = (prefix, policy) => {
+  const t = mkTmp(prefix), state = path.join(t, 'state', 'demo'), root = path.join(t, 'root');
+  for (const d of [state, root]) fs.mkdirSync(d, { recursive: true });
+  const fixture = JSON.parse(fs.readFileSync(path.join(HERE, 'fixtures', 'status', 'BUDGET.json'), 'utf8').replace(/^\uFEFF/, ''));
+  return { state, base: { project: { name: 'demo', root, state, ledger: path.join(t, 'progress.md'), briefs_dir: t, checkin: { cwd: root }, ...(policy ? { policy } : {}) },
+    machine: { claude: { exe: 'x', projects_dir: path.join(t, 'none') } }, budget: { ...fixture, max_claude_workers: 1, calib_time_utc: new Date().toISOString() },
+    budgetFile: path.join(t, 'budget.json'), dry: true, hbMs: 150, staleMs: 3000, fakeMs: 200 } };
+};
+const logOf = state => fs.readFileSync(path.join(state, 'tick.log'), 'utf8').split('\n').filter(Boolean);
+const settle = async state => {   // the fake check-in a full pass started
+  for (const r of Object.values(loadState(state).items).filter(i => i.kind === 'run')) {
+    for (const t0 = performance.now(); !settled(loadState(state).items[r.id]) && performance.now() - t0 < 20000;) await sleep(50);
+  }
+};
+const CAN_WAIT_ORDER = 'derelicts prs fix slop models tests speed code bench branches overlap deploy prq automerge paths plans lanes collide fold savings';
+
+test("takeLock's held line names the holder's pid, reason and since when", () => {
+  const { state, base } = limitBase('meta-ticklockwho-'), ts = new Date(Date.now() - 3 * 60000 - 5000).toISOString();
+  fs.writeFileSync(path.join(state, 'tick.lock'), JSON.stringify({ pid: process.pid, host: os.hostname(), ts, start: 0, reason: 'schedule' }));
+  const want = `lock held (0 min) - exit; holder pid ${process.pid} (schedule) since ${ts} (3 min ago)`;
+  assert.equal(tick({ ...base, reason: 'exit' }).msg, `tick demo (exit): ${want}`);
+  assert.ok(logOf(state).some(l => l.endsWith(`tick demo (exit): ${want}`)), 'the tick.log line names the holder too');
+  fs.writeFileSync(path.join(state, 'tick.lock'), 'held');
+  assert.match(tick({ ...base, reason: 'exit' }).msg, /: lock held \(0 min\) - exit; no holder record$/);
+});
+
+test('past the limit the phases on the table are skipped and one line names them', async () => {
+  const { state, base } = limitBase('meta-ticklimit-', { tick: { limit_min: 1e-9 } }), calls = [];
+  assert.equal(tick({ ...base, reason: 'schedule', spawnSpeed: (exe, args) => { calls.push(args); return { pid: 7 }; } }).code, 0);
+  const over = logOf(state).filter(l => / over the limit /.test(l));
+  assert.equal(over.length, 1, 'ONE line');
+  assert.match(over[0], new RegExp(`tick demo \\(schedule\\): over the limit \\(0 min\\) after orphans: skipped ${CAN_WAIT_ORDER}$`));
+  assert.equal(calls.length, 0, 'the speed reading waits a tick');
+  assert.match(logOf(state).filter(l => / phases /.test(l)).at(-1), / late$/, 'the phases line ends late');
+  await settle(state);
+});
+
+test('a phase that is never skipped runs past the limit', async () => {
+  const { state, base } = limitBase('meta-ticklimitrun-', { tick: { limit_min: 1e-9 } });
+  assert.equal(tick({ ...base, reason: 'schedule', boot: bootText }).code, 0);
+  assert.ok(fs.existsSync(path.join(state, 'STATUS.md')), 'the status is written');
+  assert.ok(fs.existsSync(path.join(state, 'CONTROLLER.rendered.md')), 'the controller step ran');
+  const line = logOf(state).filter(l => / phases /.test(l)).at(-1);
+  assert.match(line, / status=\d+/); assert.match(line, / late$/);
+  assert.doesNotMatch(line, / (lanes|paths|speed)=/);
+  assert.ok(!fs.existsSync(path.join(state, 'tick.lock')), 'the lock is let go');
+  await settle(state);
+});
+
+test('limit 0: nothing is skipped', async () => {
+  const { state, base } = limitBase('meta-ticklimit0-', { tick: { limit_min: 0 } }), calls = [];
+  assert.equal(tick({ ...base, reason: 'schedule', spawnSpeed: (exe, args) => { calls.push(args); return { pid: 7 }; } }).code, 0);
+  assert.equal(calls.length, 1, 'the speed reading ran');
+  assert.ok(!logOf(state).some(l => / over the limit /.test(l)));
+  assert.doesNotMatch(logOf(state).filter(l => / phases /.test(l)).at(-1), / late$/);
+  await settle(state);
+});
+
+test('a tick inside the limit writes no such line', async () => {
+  const { state, base } = limitBase('meta-ticklimitin-'), calls = [];
+  assert.equal(tick({ ...base, reason: 'schedule', spawnSpeed: (exe, args) => { calls.push(args); return { pid: 7 }; } }).code, 0);
+  assert.equal(calls.length, 1, 'the default limit (15 min) skips nothing in a short tick');
+  assert.ok(!logOf(state).some(l => / over the limit /.test(l)));
+  assert.doesNotMatch(logOf(state).filter(l => / phases /.test(l)).at(-1), / late$/);
+  await settle(state);
+});
