@@ -5,7 +5,7 @@
 //              run's index in the fill order), role: work | landing | review | helper | none,
 //              items: [RM-n], linked: [RM-n] (the open items that name its lane: intents.mjs itemLanes; absent = unknown), part_of, scope: [globs] | [] (Scope: none) | null (not readable), exclusive: [globs], touched: [paths],
 //              commits, branch, tip, dlv, wont_land (dlvmerge.mjs wontLand of an unlanded dlv), stacked_on: [{ lane, n }], names: { runs, dlvs, lanes, declared (from its Builds on: line) }, tests, done, brief }
-// Kinds built here: item, territory (grades exclusive > conflict > same-files > covers > scopes, the commons dropped; conflict from the tick's merge-tree), order (stacked, planned, named), stale
+// Kinds built here: item, territory (grades exclusive > conflict > same-files > covers > scopes, the commons dropped; conflict from the tick's merge-tree), order (stacked, named), stale
 // (a caveat that names a dead run as running; dead = the proof of death of SPEC 4A.1, of a run and of a lane). First come: a hold only
 // from an intent ahead. S1c: the land-first wait (a hold that ends by itself), the caveat suffix. S2a: the remedy menu and who may apply
 // it (APPLY_BY, policy.collide.apply_by), the judge reads a recorded wait and part, narrowScope for norn collide narrow.
@@ -126,15 +126,12 @@ function territory(me, o, P, tracked, conflicts) {
   return { grade: 'scopes', files: shared, why: `Scope ${few(me.scope, 4)} and lane ${o.lane}'s Scope ${few(o.scope, 4)} share ${says(shared.length, 'tracked file')}${shared.length === A.length || shared.length === B.size ? ' (one lies inside the other)' : ''}` };
 }
 
-/** the order grades of me against o: [{ grade, why, after }] */
-function order(me, o, items) {
+/** the order grades of me against o: [{ grade, why, after }]. collide-part S3: no grade from an item's stored stages - they list an
+ *  item's parts (lanes run side by side on purpose), not an order; one lane after another says so in its Builds on: line (named) */
+function order(me, o) {
   if (exempt.order(me)) return [];
   const out = [], st = (me.stacked_on || []).find(s => s.lane === o.lane);
   if (st && o.state !== 'new') out.push({ grade: 'stacked', after: condOf(o), why: `branch ${me.branch ?? '(this lane)'} contains ${says(st.n, 'commit')} of lane ${o.lane}'s unmerged branch ${o.branch ?? ''}`.trim() });
-  for (const id of (me.items || []).filter(i => (o.items || []).includes(i))) {
-    const s = items?.[id]?.stages || [], i = s.indexOf(me.stage), j = s.indexOf(o.stage);
-    if (i > 0 && j >= 0 && j < i) out.push({ grade: 'planned', after: condOf(o), why: `${id} plans stage ${me.stage} after ${o.stage}; lane ${o.lane}'s ${o.stage} has not merged (${held(o)})` });
-  }
   const n = me.names || {}, named = [o.run && n.runs?.includes(o.run) && o.run, o.dlv && n.dlvs?.includes(o.dlv) && o.dlv, n.lanes?.includes(o.lane) && `lane ${o.lane}`].filter(Boolean);
   if (named.length && !out.length) out.push({ grade: 'named', after: condOf(o), why: namedWhy(n, named, o) });
   return out;
@@ -185,7 +182,7 @@ export const landsBefore = (o, mine) => !mine || o.since < mine.since || (o.sinc
 /** work-order W6: a start or queued run whose territory meets work that fixes a red main waits for it, whatever policy.collide.kinds says */
 const mainFirst = (me, o) => !!o.fixes_main && !me.fixes_main && ['new', 'queued'].includes(me.state);
 /**
- * collisions(me, others, ctx = { policy, tracked: [paths] | null, items: { RM-n: { stages } }, rulings, rings, conflicts, now }) -> [{ kind, grade, other,
+ * collisions(me, others, ctx = { policy, tracked: [paths] | null, rulings, rings, conflicts, now }) -> [{ kind, grade, other,
  * verdict, why, files, after, land, pick: recommend() }] - the hits for intent `me`; a pair of one lane never collides (one writer per lane is runs.mjs's).
  */
 export function collisions(me, others, ctx = {}) {
@@ -203,7 +200,7 @@ export function collisions(me, others, ctx = {}) {
     const t = territory(me, o, P, ctx.tracked, ctx.conflicts);
     if (t) { const h = { kind: 'territory', ...t, verdict: loud(t.grade === 'exclusive' ? 'exclusive' : 'territory', o) }, land = landWait(h, me, o, P, ctx.now ?? Date.now(), others);
       add(mainFirst(me, o) ? { ...h, verdict: 'hold', main: o.run ?? o.dlv ?? `lane ${o.lane}` } : land ? { ...h, verdict: 'hold', land } : h); }
-    for (const r of order(me, o, ctx.items)) add({ kind: 'order', ...r, verdict: loud(r.grade === 'named' ? 'order_named' : 'order', o) });
+    for (const r of order(me, o)) add({ kind: 'order', ...r, verdict: loud(r.grade === 'named' ? 'order_named' : 'order', o) });
   }
   return out;
 }

@@ -43,7 +43,7 @@ import { resultDir, readResult, NO_RESULT } from './result.mjs';
 import { readPause, holdsStarts, pauseTerm, heldPriority } from './pausemode.mjs';
 import { claimWork, claimHold, renewWork, workKey, readSync, updateSync, leaderWhy } from './claims.mjs';
 import { ClaimsError, readClaims, fedOf } from './claimsref.mjs';
-import { touchedOf, workOf, gatherIntents, briefIntent, casesOf, rulingsOf, ringReleases, openCase, caseAction, itemStages, foldLines, queuedSince, familyOf } from './intents.mjs';
+import { touchedOf, workOf, gatherIntents, briefIntent, casesOf, rulingsOf, ringReleases, openCase, caseAction, foldLines, queuedSince, familyOf } from './intents.mjs';
 import { collisions, collidePolicy, holdsOf, holdTerm, workerLine, hitLines, caseKey, otherOf, ringsOf, ringWhy } from './collide.mjs';
 import { prompt as basePrompt } from './harness/common.mjs';
 export { touchedOf };   // the tick renews claims with it; intents.mjs gathers every git fact of open work
@@ -894,7 +894,7 @@ function claimTerm(o, cache) {
 }
 // ---------- lane-collide S1b (SPEC 3.4, 4A.1): the collision door ----------
 // Every dispatch passes startRun, so collideDoor stands at claimDoor's position: it judges the run's intent against the home's open work
-// (intents.mjs gathers, collide.mjs judges) and applies the automatic reactions. territory / exclusive and order (stacked, planned) hold
+// (intents.mjs gathers, collide.mjs judges) and applies the automatic reactions. territory / exclusive and order (stacked) hold
 // the run queued - a direct start is queued, a fill's stays queued - and the walk's collideTerm re-judges it on every pass (level-
 // triggered: nothing stored decides). Every other hit warns: one `collide:` line each, the hits on the start record, the worker's prompt
 // line (5.4). Each hit that holds or warns opens its case (COL-n), so a prevented collision is counted. Only a lane run of a project
@@ -924,7 +924,7 @@ export function judgeLaunch(o, { queued = null, now = o.now ?? Date.now(), ttlMs
     worktree: o.worktree ?? null, part_of: o.part_of ?? null, ttlMs, ...(queued ? { state: 'queued', run: queued } : {}) }, g, { repo });
   const cases = casesOf(o.state);   // never cached: a walk's hold opens cases the next row must see
   const conflicts = readJson(path.join(o.state, 'overlap.json'))?.lane_merges || {}, live = ringReleases(cases).live;
-  const hits = collisions(me, g.intents, { policy: pj.policy?.collide, tracked: g.tracked, items: itemStages(g.itemEvents), rulings: rulingsOf(cases), conflicts,
+  const hits = collisions(me, g.intents, { policy: pj.policy?.collide, tracked: g.tracked, rulings: rulingsOf(cases), conflicts,
     rings: Object.fromEntries([...new Set([...Object.keys(live), ...Object.keys(rings)])].map(r => [r, { ...rings[r], ...live[r] }])) });
   const held = holdsOf(hits, pj.policy?.collide);
   return { me, hits, held, warns: hits.filter(h => !held.includes(h)), g, P, cases };
