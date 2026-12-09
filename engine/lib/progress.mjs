@@ -400,7 +400,7 @@ export function runProgress(run, { runs = {}, brief = null, notes = null, notes_
   const moving = !!testing || (!!moved && Date.parse(moved) >= now - stall_min * 60000) || (deleg && subQuiet !== null && subQuiet < stall_min);
   const alarms = guard.map(g => ({ id: g.id, state: g.state, ...alarmWords(g, { test_share: ts, ctx, moving, stall_min }) }));
   const look = live ? paceLook(pace, slow, { stall_min, moving }) : null;
-  return { run: run.id, line, items, done, total: n, skipped, unstated, now: doing && !deleg ? { verb: doing.verb, item: which?.n ?? null } : null, pace, slow, look, alarms, done_when: plan.done,
+  return { run: run.id, line, items, done, total: n, skipped, unstated, now: doing && !deleg ? { verb: doing.verb, item: which?.n ?? null } : null, pace, slow, look, alarms,
     subagents: { live: subLive.length, waiting: waiting.length, last: subLast } };
 }
 
