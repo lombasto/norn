@@ -290,6 +290,17 @@ test('a pass verdict newer than the head: the next pass arms it', () => {
   assert.deepEqual(L.tick().map(x => [x.dlv, x.auto]), [[L.dlv, 'on']]);
   assert.deepEqual(L.arms(), [['pr', 'merge', L.url, '--auto', '--merge', '--match-head-commit', L.f.tip]]);
 });
+// look-pr S6 (PR #819: its last round changed one CSS rule and ended done without --look; the earlier round's picture stood): a later
+// DONE of the lane that names no picture keeps the row's proof - the pass verdict after it arms the PR
+test('look-pr S6: a second DONE run without a picture, then a pass verdict: the tick arms the PR', () => {
+  const L = lookBox();
+  const r2 = record(L.state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'fake', lane: 'a' } });
+  record(L.state, { kind: 'run', ev: 'end', id: r2.id, by: 'launcher', data: { exit: 0, outcome: 'done', branch: 'feat/a', head: L.f.tip } });
+  record(L.state, { kind: 'deliverable', ev: 'done', id: L.dlv, by: 'launcher', data: { run: r2.id, tip: L.f.tip, done_utc: new Date().toISOString() } }, { views: false });
+  L.cache({}); L.pass();
+  const t = L.tick();
+  assert.deepEqual(t.map(x => [x.dlv, x.auto]), [[L.dlv, 'on']], t[0]?.why);
+});
 test('a new head after the verdict: an arm Norn set is taken back', () => {
   const L = lookBox();
   L.cache({}); L.pass(); L.tick();
