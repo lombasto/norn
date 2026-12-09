@@ -167,7 +167,7 @@ test('POST /api/rate: only { lift, why } or { end: true }; the child runs as the
   for (const k of ['META_RUN_ID', 'META_ROLE', 'META_STATE', 'META_PROJECT', 'META_RUN_STATE']) delete env[k];
   const f = await fixture({ dash: { env } }), fills = [];
   // each lift / end asks a detached norn fill with the state dir as its cwd: wait for it, or the fixture's rmSync meets EPERM on Windows
-  const fillGone = async pid => { for (let i = 0; i < 300; i++) { try { process.kill(pid, 0); } catch { return; } await new Promise(r => setTimeout(r, 100)); } };
+  const fillGone = async pid => { for (let i = 0; i < 300; i++) { try { process.kill(pid, 0); } catch { return; /* ESRCH: the fill has exited - the folder is free */ } await new Promise(r => setTimeout(r, 100)); } };
   const rate = async b => { const r = await f.post('/api/rate', { project: 'kestrel', ...b }), pid = Number(/norn fill pid (\d+)/.exec(r.data?.out ?? '')?.[1]); if (pid) fills.push(pid); return r; };
   try {
     const file = path.join(path.dirname(path.resolve(f.pa.state)), 'RATE-LIFT');
