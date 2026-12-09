@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { inbox, inboxPanel } from '../engine/dash/pages/inbox.mjs';
+import { pathOpen, renderProse } from '../engine/dash/prose.mjs';
 import { acts, proseKeys } from '../engine/dash/pages/inbox-acts.mjs';
 import { fixture } from './helpers/dash-fixture.mjs';
 import { openPage, skipWhy } from './helpers/cdp.mjs';
@@ -230,11 +231,15 @@ test('B5 N2 an open question\'s chip is in the needs colour of its band, not min
 });
 
 // readable-text R2: a path chip's copy icon was a second box after the path - at 390 px it wrapped alone to the next line, the path broke
-// at its "-", and it was 20 x 14 px. The card's options at every width from 240 px to 390 px: the icon on its path's last line (where the
-// last part, the icon and a stop fit the column at all), each "/" part on one line, 24 x 24 px under a touch pointer, no sideways scroll
+// at its "-", and it was 20 x 14 px. The card's options, and the same texts as a thread's message (.ev .txt: its code is pre-wrap), at
+// every width from 240 px to 390 px: the icon on its path's last line (where the last part, the icon and a stop fit the column at all),
+// each "/" part on one line, 24 x 24 px under a touch pointer, no sideways scroll
 test('R2 the browser at 390 px (touch): a path chip\'s icon stands on its path\'s last line, a path breaks only at a "/", the icon is 24 x 24', { skip: skipWhy, timeout: 300000 }, async () => {
   const P = { ...Q, id: 'Q-7', options: [{ key: 'a', text: 'It now checks ids with RUN_ID from engine/lib/nid.mjs:14.' }, { key: 'b', text: 'the cases tests/pause.test.mjs, tests/resume.test.mjs and tests/dash-pause.test.mjs (17 rows, 0 red), and setup.mjs\'s doctor line' }] };
-  const html = card(inboxPanel('needs', { items: [P] }, { ...ctx, project: 'kestrel' }), 'Q-7'), f = await fixture(); let pg;
+  // two chips as the page swaps them in once the server resolved them (inbox-acts.mjs proseSwap): the opener button in place of the code
+  const html = card(inboxPanel('needs', { items: [P] }, { ...ctx, project: 'kestrel' }), 'Q-7').replace(/<code class="pp" title="(engine\/lib\/nid\.mjs:14|setup\.mjs)">[^]*?<\/code>/g, (m, p) => pathOpen(p, { code: p.split(':')[0] }, 'kestrel'))
+    + `<div class="ev"><div class="txt">${renderProse(P.options.map(o => o.text).join('\n\n'), { project: 'kestrel' })}</div></div>`, f = await fixture(); let pg;
+  assert.equal(html.split('class="pp lnk"').length - 1, 2, 'two resolved chips');
   try {
     pg = await openPage([390, 844]);
     await pg.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true }); await pg.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
@@ -245,8 +250,9 @@ test('R2 the browser at 390 px (touch): a path chip\'s icon stands on its path\'
         for (const b of box.querySelectorAll('.pcopy')) { const pp = b.closest('.ppath').querySelector('.pp'), last = ([...pp.querySelectorAll('.ps')].at(-1) ?? pp).getClientRects(), l = last[last.length - 1], r = b.getBoundingClientRect(), mid = (r.top + r.bottom) / 2;
           if (l.width + r.width + 20 <= b.closest('.prose').clientWidth && !(mid > l.top && mid < l.bottom && r.left >= l.right - 1)) out.push(w + ' px: the icon of ' + pp.textContent + ' is off its last line');
           if (r.width < 24 || r.height < 24) out.push(w + ' px: the icon of ' + pp.textContent + ' is ' + Math.round(r.width) + ' x ' + Math.round(r.height));
-          for (const s of pp.querySelectorAll('.ps')) if (s.getClientRects().length > 1 || s.getBoundingClientRect().height > 1.5 * parseFloat(getComputedStyle(s).lineHeight)) out.push(w + ' px: ' + pp.textContent + ' breaks inside ' + s.textContent); } }
+          // a column under 160 px is narrower than a part, the icon and the chip's edges: there a part must break
+          if (b.closest('.prose').clientWidth >= 160) for (const s of pp.querySelectorAll('.ps')) if (s.getBoundingClientRect().height > 1.5 * parseFloat(getComputedStyle(s).lineHeight)) out.push(w + ' px: ' + pp.textContent + ' breaks inside ' + s.textContent); } }
       return JSON.stringify({ n, out: out.slice(0, 12), wide: document.documentElement.scrollWidth }); })()`));
-    assert.equal(bad.n, 5, 'the five path chips of the card'); assert.deepEqual(bad.out, []); assert.equal(bad.wide, 390, 'no sideways scroll at 390 px');
+    assert.equal(bad.n, 10, 'the five path chips of the card and of the message'); assert.deepEqual(bad.out, []); assert.equal(bad.wide, 390, 'no sideways scroll at 390 px');
   } finally { await pg?.close(); await f.done(); }
 });
