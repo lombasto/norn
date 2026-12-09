@@ -17,6 +17,16 @@ const next = (chat, pred, ms = 15000) => new Promise((res, rej) => {
   const off = chat.subscribe(l => { if (pred(l)) { clearTimeout(t); off(); res(l); } });
 });
 const lines = p => readThread(p.state).items;
+const turn = l => l.kind === 'turn';
+
+test('two turn ends handed out in one go are both seen by a wait for two', async () => {
+  // the chat's subscribe contract: a Set of listeners, every listener called per line in one synchronous loop (chat.mjs append), and two
+  // lines of one stdout chunk go out with no microtask between them - a second wait made after the first resolves never hears the second
+  const subs = new Set(), stand = { subscribe: fn => { subs.add(fn); return () => subs.delete(fn); } };
+  const both = () => { for (const l of [{ kind: 'turn' }, { kind: 'turn' }]) for (const fn of subs) fn(l); };
+  const w = (async () => { await next(stand, turn, 200); return next(stand, turn, 200); })(); both();
+  await w;
+});
 
 test('W3 busy clears at the result when a message was folded into the turn', async () => {
   const p = proj(), chat = await fakeChat(p), taken = [], ends = [];
