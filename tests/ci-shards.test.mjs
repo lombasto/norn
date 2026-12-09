@@ -206,7 +206,7 @@ test('ci.yml / pr.yml: the shard counts the join expects are the matrix sizes; t
   // pr-windows S1: the windows job runs only with a Windows-sensitive pick, shards by wshards, and `tests` waits for it and joins its reports
   assert.ok(pr.includes("if: needs.plan.outputs.wshards != '0'") && pr.includes('shard: ${{ fromJSON(needs.plan.outputs.wmatrix) }}') && pr.includes('runs-on: windows-latest'));
   assert.ok(pr.includes('--windows --shard "${{ matrix.shard }}/${{ needs.plan.outputs.wshards }}"') && pr.includes('name: windows-${{ matrix.shard }}'));
-  assert.ok(pr.includes('needs: [plan, shard, windows]') && pr.includes('--join "$RUNNER_TEMP/shards/windows-*/shard.json" --shards "${{ needs.plan.outputs.wshards }}"'));
+  assert.ok(pr.includes('--join "$RUNNER_TEMP/shards/windows-*/shard.json" --shards "${{ needs.plan.outputs.wshards }}"'));
   assert.ok(pr.includes("grep -E '^[wn]?(files|shards|matrix)='"));
   // ci-node26 S2: the node26 job runs only with a Node-26-only pick, on Node 26, shards by nshards, and `tests` waits for it and joins its reports
   const lf = pr.split('\r\n').join('\n'), nj = lf.slice(lf.indexOf('\n  node26:\n'), lf.indexOf('\n  tests:\n'));

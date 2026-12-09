@@ -81,6 +81,18 @@ export const WIN_SHARD_FILES = 15, WIN_SHARDS = 2;
 /** the Windows shard count of a pull request's pick of `files` Windows-sensitive files: 0 = no Windows job */
 export const winShards = files => !files ? 0 : files > WIN_SHARD_FILES ? WIN_SHARDS : 1;
 
+// ci-node26 S2 (DEC-b-534 item 3, DEC-b-553): every PR and main check runs Node 24, the homes and nightly.yml's node26 job Node 26, so a
+// row that runs only on Node 26 ran in no check before the nightly: 687a692e passed them all and turned the nightly red three days later.
+// A PR whose pick holds one of these files also runs those files (and only those) on Node 26 (pr.yml's node26 job). Each entry names the
+// guard that skips its rows below 26; add a file here when it gains such a guard. tests/ci-shards.test.mjs checks every entry exists.
+export const NODE26_TESTS = new Set([
+  'codetime', // :120 TIMED skips 12 rows unless v8.startCpuProfile takes a sampling interval (Node 26)
+].map(n => `tests/${n}.test.mjs`));
+/** the Node-26-only files of a pick, in its order */
+export const node26Tests = files => files.filter(f => NODE26_TESTS.has(f));
+/** the node26 job's shard count: 0 = no job; the set is one file, so one shard holds any pick of it */
+export const node26Shards = files => files ? 1 : 0;
+
 /** "K/N" -> { k, n } (1 <= k <= n), else null */
 export function parseShard(s) {
   const m = /^(\d+)\/(\d+)$/.exec(String(s ?? '')), k = m && Number(m[1]), n = m && Number(m[2]);
