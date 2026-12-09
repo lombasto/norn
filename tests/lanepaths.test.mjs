@@ -219,3 +219,38 @@ test('the next call starts after the last lane reached', () => {
   assert.equal(pathsOf(r).cursor, 'a');
   assert.deepEqual(Object.keys(pathsOf(r).paths).sort(), ['a', 'b', 'c'], 'every row kept');
 });
+
+// ---------- tick-limit S3 (RM-a-124): the walk reads a lane's branch tip from the ref files, not from one `git rev-parse` per run ----------
+// M1 counted 129 `rev-parse --verify -q refs/heads/<branch>` a tick (about 55 s): at() asked one per gated run. tipAsks(git): those calls
+const tipAsks = git => git.calls.filter(a => a[0] === 'rev-parse' && a.some(x => String(x).startsWith('refs/heads/')));
+
+test('a walk over three lanes with ended runs asks git no `rev-parse --verify -q refs/heads/...`; the rows hold the same tips', () => {
+  const r = rig(), ls = ['a', 'b', 'c'].map(n => r.lane(n, 1)), git = counted();
+  assert.deepEqual(tickPaths(r.state, { project: r.project, now: T0 + 2 * H, git }).map(x => [x.id, x.act]), [['L:a', 'pushed'], ['L:b', 'pushed'], ['L:c', 'pushed']]);
+  assert.deepEqual(tipAsks(git), [], 'the tips come from the ref files');
+  assert.deepEqual(Object.values(pathsOf(r).paths).map(x => x.tip), ls.map(l => l.head));
+});
+
+test('a branch whose tip the walk pushed is read again: the row\'s tip is the new one', () => {
+  const r = rig(), a = r.lane('a', 1);
+  // lane b's run ended on a's branch: two lanes, one branch, one ref read unless the walk moved it
+  rec(r.state, { kind: 'lane', ev: 'create', id: 'L:b', by: 'owner', data: { name: 'b' } }, T0);
+  const rb = rec(r.state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane: 'b', stage: 'S1', worktree: a.wt, base: a.head } }, T0).id;
+  rec(r.state, { kind: 'run', ev: 'end', id: rb, by: 'launcher', data: { exit: 0, outcome: 'done', branch: a.branch, head: a.head } }, T0 + H);
+  // the push moves the local branch too (a git that commits after it): the next lane on that branch must see the new tip
+  let moved = null; const real = counted(), git = (cwd, args, o) => { const out = real(cwd, args, o);
+    if (args[0] === 'push' && !moved) { fs.writeFileSync(path.join(a.wt, 'after.txt'), 'x'); g(a.wt, 'add', '.'); g(a.wt, 'commit', '-q', '-m', 'after'); moved = g(a.wt, 'rev-parse', 'HEAD'); }
+    return out; }; git.calls = real.calls;
+  tickPaths(r.state, { project: r.project, now: T0 + 2 * H, git });
+  const p = pathsOf(r).paths;
+  assert.equal(p.a.tip, a.head, 'a: the tip before its push');
+  assert.ok(moved); assert.equal(p.b.tip, moved, 'b: the branch read again after the push');
+});
+
+test('a lane with no branch ref falls back to the run\'s end head', () => {
+  const r = rig(), n = r.lane('n', 1);
+  g(n.wt, 'checkout', '-q', '--detach'); g(r.repo, 'branch', '-q', '-D', n.branch);
+  const git = counted(); tickPaths(r.state, { project: r.project, now: T0 + 2 * H, git });
+  assert.equal(pathsOf(r).paths.n.tip, n.head, 'the run\'s recorded end head');
+  assert.deepEqual(tipAsks(git), [], 'no ref and a readable repo: git is not asked');
+});
