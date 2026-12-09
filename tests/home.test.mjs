@@ -113,15 +113,27 @@ test('readable-text S5: home.mjs keeps no linker of its own - no inline, no RIDS
   assert.doesNotMatch(src, /\bconst inline\b|\bRIDS\b/); assert.match(src, /import \{[^}]*\brenderProse\b[^}]*\} from '\.\/prose\.mjs'/);
 });
 
-test('readable-text S5: the question card\'s body equals the Inbox\'s rendering of it (list, code span, values); the option buttons stay plain text', () => {
+test('readable-text S5: the question card\'s body equals the Inbox\'s rendering of it (list, code span, values); the option buttons hold no link', () => {
   const want = renderProse(Q46, { ...KEYS, project: 'p', sanitize: PCX.sanitize, clamp: true, key: 'p:Q-b-46' });
   assert.match(want, /<ul>[\s\S]*<code>norn mail check --inject<\/code>[\s\S]*class="pv"[\s\S]*data-rid="RUN-b-315"/);
   assert.ok(inbox({ items: [QQ], prose: { p: KEYS } }, { ...PCX, now: Date.parse(T(60)), projects: [] }).includes(want), 'the Inbox draws the body so');
   const html = renderThread(homeEvents({ needs: [QQ] }), PCX);
   assert.ok(html.includes(want), 'the Controller card draws the same body');
   const btns = html.match(/<button[^>]*data-act="answer"[\s\S]*?<\/button>/g);
-  assert.equal(btns.length, 2); assert.match(btns[0], /RUN-b-315, engine\/lib\/mail\.mjs/);
-  for (const b of btns) assert.doesNotMatch(b, /<a\b|class="rid|ppath|prose/, 'a button holds no link');
+  assert.equal(btns.length, 2); assert.match(btns[0], /RUN-b-315, <span class="ppath"><code class="pp" title="engine\/lib\/mail\.mjs">/);
+  for (const b of btns) assert.doesNotMatch(b.slice(1), /<a\b|<button|data-(?:rid|path|grd|act)=|href=/, 'a button holds no link, no button, no chip the page would swap into one');
+});
+
+// readable-text R1: an option's text is drawn through the renderer as the Inbox's (pages/inbox.mjs optCard), its marks without links
+test('readable-text R1: a question option with a code span renders <code> in its button, no backtick; data-text stays the plain text', () => {
+  const t = 'park it with the owner\'s reason: `norn deliverables park DLV-b-27 --why "<reason>"`; it comes back after 7 d';
+  const q = { ...QQ, id: 'Q-b-48', options: [{ key: 'c', text: t }, { key: 'd', text: 'open MAIL-b-3 in Records' }], recommend: { key: 'c', why: 'w' } };
+  const html = renderThread(homeEvents({ needs: [q] }), PCX), btns = html.match(/<button[^>]*data-act="answer"[\s\S]*?<\/button>/g);
+  assert.equal(btns.length, 2);
+  assert.match(btns[0], /<code>norn deliverables park DLV-b-27 --why &quot;&lt;reason&gt;&quot;<\/code>/); assert.match(btns[0], /<span class="pv">7 d<\/span>/);
+  assert.doesNotMatch(btns[0].replace(/data-text="[^"]*"/, ''), /`/, 'the button holds no backtick');
+  assert.ok(btns[0].includes(`data-text="(c) park it with the owner&#39;s reason: \`norn deliverables park DLV-b-27 --why &quot;&lt;reason&gt;&quot;\`; it comes back after 7 d"`), 'data-text = the plain text');
+  assert.match(btns[1], /MAIL-b-3/); for (const b of btns) assert.doesNotMatch(b.slice(1), /<a\b|<button|data-(?:rid|dlv|mail|act)=/, 'the marks inside a button carry no link');
 });
 
 // no-shim S3c (RM-38): the controller card's answer buttons read an option's key and text only, as the Inbox does
