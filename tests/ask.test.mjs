@@ -27,17 +27,19 @@ function sandbox() {
   for (const k of ['state', 'locks', 'wt']) fs.mkdirSync(d[k], { recursive: true });
   d.item = id => loadState(d.state).items[id];
   d.ended = id => waitFor(() => { const it = d.item(id); return settled(it) && it; });
+  // no row here measures heartbeat staleness, so the lost sweep keeps the engine's STALE_MS: a 3 s limit timed the helper's
+  // supervisor start (the launcher's .hb aged while node booted), not the row's claim (CI-RED-18A9C0A, #847)
   // an ENDED fake lane run with NOTES: the run to ask
   d.asked = async (mode = 'done') => {
     const b = path.join(t, `b-${Math.random().toString(16).slice(2)}.md`);
     fs.writeFileSync(b, `mode: ${mode}\n`);
     fs.writeFileSync(d.notes, '# NOTES\nbuilt the X table in engine/lib/x.mjs:12\n');
-    const run = startRun({ state: d.state, locksDir: d.locks, executor: 'fake', lane: 'demo', worktree: d.wt, notes: d.notes, brief: b, hbMs: 150, staleMs: 3000,
+    const run = startRun({ state: d.state, locksDir: d.locks, executor: 'fake', lane: 'demo', worktree: d.wt, notes: d.notes, brief: b, hbMs: 150,
       policy: { auto_resume_max: 0 }, budget: {}, tick: null }).run;
     await d.ended(run);
     return run;
   };
-  d.opts = (o = {}) => ({ state: d.state, locksDir: d.locks, env: {}, executor: 'fake', q: 'why the X table? cite file:line', hbMs: 150, staleMs: 3000, ...o });
+  d.opts = (o = {}) => ({ state: d.state, locksDir: d.locks, env: {}, executor: 'fake', q: 'why the X table? cite file:line', hbMs: 150, ...o });
   return d;
 }
 const WT = mkTmp('meta-ask-wt-');
@@ -85,7 +87,7 @@ test('ask (cold, fake): a helper RUN under the ENDED run (via ask, read-only, no
   assert.equal(r.data.role, 'helper'); assert.equal(r.data.parent, asked); assert.equal(r.data.via, 'ask'); assert.equal(r.data.class, 'chores');
   assert.ok(fs.readFileSync(a.brief, 'utf8').includes('built the X table in engine/lib/x.mjs:12'));
   stopOrphans(d.state);   // a helper of an ended run is NOT an orphan
-  const w = askWait({ state: d.state, run: a.run, dir: a.dir, maxS: 20, staleMs: 3000 });
+  const w = askWait({ state: d.state, run: a.run, dir: a.dir, maxS: 20 });
   assert.equal(w.code, 0, w.lines.join('\n'));
   const txt = w.lines.join('\n');
   assert.match(txt, new RegExp(`${a.run} exited done`)); assert.match(txt, /work: done/); assert.ok(txt.includes(a.out.replace(/\\/g, '/')));
@@ -101,8 +103,8 @@ test('ask refusals: unknown run / no question (2); a running run (2)', async () 
   assert.throws(() => askStart(d.opts({ run: asked, q: ' ' })), e => e instanceof RunError && e.code === 2);
   const a = askStart(d.opts({ run: asked, q: 'mode: sleep\nms: 3000' }));   // the running ask itself cannot be asked
   assert.throws(() => askStart(d.opts({ run: a.run })), e => e instanceof RunError && e.code === 2 && /running/.test(e.message));
-  assert.equal(askWait({ state: d.state, run: a.run, dir: a.dir, maxS: 0.2, staleMs: 3000 }).code, 5);
-  assert.equal(askWait({ state: d.state, run: a.run, dir: a.dir, maxS: 20, staleMs: 3000 }).code, 0);
+  assert.equal(askWait({ state: d.state, run: a.run, dir: a.dir, maxS: 0.2 }).code, 5);
+  assert.equal(askWait({ state: d.state, run: a.run, dir: a.dir, maxS: 20 }).code, 0);
 });
 
 test('kill criterion: a fork that changed the asked transcript records its executor in nofork.json; later asks of it go cold', () => {
@@ -150,5 +152,5 @@ test('policy ask.max_per_day: default 10 (a Settings row); spent = exit 4 "read 
   const project = { name: 'demo', policy: { ask: { max_per_day: 1 } } };
   const a = askStart(d.opts({ run: asked, project }));
   assert.throws(() => askStart(d.opts({ run: asked, project })), e => e instanceof RunRefused && e.code === 4 && /max_per_day=1/.test(e.message));
-  assert.equal(askWait({ state: d.state, run: a.run, dir: a.dir, maxS: 20, staleMs: 3000 }).code, 0);
+  assert.equal(askWait({ state: d.state, run: a.run, dir: a.dir, maxS: 20 }).code, 0);
 });
