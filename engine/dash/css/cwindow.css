@@ -40,7 +40,9 @@ body{margin-right:var(--cw-dock,0px)}
 .cw-switch{flex:0 1 auto;min-width:96px;max-width:12em;height:28px;padding:1px 4px;text-overflow:ellipsis;font-size:13px;font-weight:600}
 .cw[data-mode=floating] .cw-head{cursor:move;touch-action:none}
 .cw-head button{display:inline-flex;align-items:center;justify-content:center;gap:5px;flex:none;height:28px;min-width:28px;padding:0 6px}
-.cw-seg{display:inline-flex;flex:none}.cw-seg .cw-ib{width:28px;padding:0}.cw-seg button+button{margin-left:-1px}.cw-seg button[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
+/* B6 (N3): one pressed look for the window's toggles - the ink fill of the filters, the views, Inbox and the sheet's tabs; the accent is
+   Send's alone (choice 3: the one primary), so a pressed place no longer reads as a second primary beside it */
+.cw-seg{display:inline-flex;flex:none}.cw-seg .cw-ib{width:28px;padding:0}.cw-seg button+button{margin-left:-1px}.cw-seg button[aria-pressed=true]{background:var(--ink);border-color:var(--ink);color:var(--bg)}
 .cw-wd{display:none}.cw[data-wide=true] .cw-wd{display:inline}
 .cw-n{min-width:18px;padding:0 5px;border-radius:9px;background:var(--accent);color:var(--on-accent);font-size:11px;font-weight:700;line-height:16px;text-align:center}[aria-pressed=true] .cw-n{background:var(--bg);color:var(--ink)}
 /* X2a: the six filters under the head (home.mjs HOME_FILTERS). B2 (LOOK F2 F19 F20): six icon buttons of 28 px in ONE row, the pressed one
@@ -51,6 +53,8 @@ body{margin-right:var(--cw-dock,0px)}
 .fb[aria-pressed=true],.vb[aria-pressed=true]{flex:0 1 auto;min-width:0;padding:0 9px;background:var(--ink);color:var(--bg)}
 .fb>svg,.vb>svg{flex:none}.fb>span,.vb>span{min-width:0;overflow:hidden;text-overflow:ellipsis}
 .cw[data-mode=sheet] .fb{height:44px;min-width:44px}
+/* B6 (N1): on the sheet the pressed filter's word is whole - it may take a second line inside its 44 px, never an ellipsis */
+.cw[data-mode=sheet] .fb[aria-pressed=true]{min-width:auto}.cw[data-mode=sheet] .fb>span{overflow:visible;white-space:normal;line-height:1.1;text-align:left}
 /* X2b: the chat's head (home.mjs chatHead: picker, context bar, raw-shell note, cost line, foot line) - the window's
    under its "...". It wraps (never wider than the window at 390 px); the cost and foot lines take their own rows; the
    picker pops inside the head's width, under it */
@@ -62,6 +66,8 @@ body{margin-right:var(--cw-dock,0px)}
 .cw-body{display:flex;flex-direction:column;flex:1;min-height:0}
 .cw-body .chatview{flex:1;min-height:0;overflow-y:auto}
 .cw-box{flex:none}
+/* B6 (the controller's look at B4): a disabled button stays readable (the house fades it to 70 %, the Norn look to --dim): the muted ink */
+.cw button:disabled{opacity:1;color:var(--mute)}
 /* cw-looks B4 (F4, choice 3): Send in the dashboard's primary colour with its plane; while a turn runs a Stop left of it, a red outline
    (--bad: 5.07:1 dark, 6.03:1 light), never filled - red is the stop, the primary the send. .cw first: over the Norn look's button frame;
    the row's own buttons only (the "/" menu hangs in the same form) */
@@ -73,18 +79,27 @@ body{margin-right:var(--cw-dock,0px)}
 .cw[data-mode=maximized] .cw-body .chatview,.cw[data-mode=maximized] .cw-box{padding-left:max(14px,calc((100% - 860px) / 2));padding-right:max(14px,calc((100% - 860px) / 2))}
 /* X2d: under all projects the conversation's place says to choose a project (cwindow.mjs pick) */
 .cw-pick{flex:1;margin:0;padding:16px 14px}
-/* W2, a phone (700 px or less, cwindow.mjs PHONE): open = the sheet, the full width from the top down to the bottom tabs (58 px, base.css
-   .pagebar); the keyboard up, the window sets its top and bottom inline (the visual viewport's place). Its tabs: Chat and Inbox */
-.cw[data-mode=sheet]{top:0;left:0;right:0;bottom:58px;border-width:0 0 1px;border-radius:0;box-shadow:none}
-.cw-tabs{display:flex;flex:none;border-bottom:1px solid var(--line)}
-.cw-tabs button{flex:1;border:0;border-bottom:2px solid transparent;border-radius:0}.cw-tabs button[aria-selected=true]{background:var(--ink);color:var(--bg);font-weight:600}
-.cw[data-mode=sheet] .cw-box{position:static}
+/* W2, a phone (700 px or less, cwindow.mjs PHONE): open = the sheet; the keyboard up, the window sets its top and bottom inline (the visual
+   viewport's place). B6 (choice 6, LOOK F6): the whole screen, over the page's bottom tabs (base.css .pagebar, z-index 4), no frame; its
+   own tab row - Chat, Inbox, Close - at its foot in their place, 54 px, the pressed tab filled. Every control 44 x 44 (F20); the head is
+   the mark, the project, the state and "..." (the name and the places are gone: cwindow.mjs) */
+.cw[data-mode=sheet]{top:0;left:0;right:0;bottom:0;z-index:5;border-width:0;border-radius:0;box-shadow:none}
+.cw-tabs{display:flex;flex:none;border-top:1px solid var(--line);background:var(--soft)}.cw-tablist{display:flex;flex:1;min-width:0}
+.cw-tabs button{display:inline-flex;align-items:center;justify-content:center;gap:6px;flex:1;min-width:0;border:0;border-radius:0}.cw-tabs button[aria-selected=true]{background:var(--ink);color:var(--bg);font-weight:600}
+.cw-tabs .cw-tclose{flex:0 0 96px;border-left:1px solid var(--line)}
+.cw[data-mode=sheet] .cw-tabs button{height:54px}
+.cw[data-mode=sheet] .cw-name{display:none}
+.cw[data-mode=sheet] .cw-head{padding:6px 10px}.cw[data-mode=sheet] .cw-head button,.cw[data-mode=sheet] .cw-switch{height:44px;min-width:44px}
+.cw[data-mode=sheet] .cw-filters,.cw[data-mode=sheet] .cw-views{padding:6px 10px}
+/* a path's copy button in the thread: 44 px under a thumb (24 on a desktop, B5) */
+.cw[data-mode=sheet] .pcopy{min-width:44px;min-height:44px}
+.cw[data-mode=sheet] .cw-box{padding:8px 10px}.cw[data-mode=sheet] .cw-box>button{height:44px}.cw[data-mode=sheet] .cw-box textarea{min-height:44px}
 @media (max-width:700px){
- /* the bar: the phone's width, 8 px clear above the bottom tabs, a 44 px touch target */
- .cw[data-mode=minimized]{left:8px;right:8px;bottom:66px;width:auto}
+ /* the bar (B6, F8): one strip the phone's width on the bottom tabs' top edge - no gap, no frame touching the card above; 44 px tall */
+ .cw[data-mode=minimized]{left:0;right:0;bottom:58px;width:auto;max-width:none;border-width:1px 0 0;border-radius:0;box-shadow:none}
  .cw-bar{min-height:44px;box-sizing:border-box}
- /* the page scrolls its last row out from under the bar: the tabs, the gap, the bar and its frame (the Norn look's 9-slice: 16 * --px) */
- .cw-barred body{padding-bottom:calc(112px + 16 * var(--px, 0px))}
+ /* the page scrolls its last row out from under the bar: the tabs (58), the bar (44) and its top edge (the Norn look's: 2 * --px) */
+ .cw-barred body{padding-bottom:calc(102px + 2 * var(--px, 1px))}
 }
 /* I1 (PLAN 3.6): the inbox panel - its four views on one line, then the list of the one shown (the Inbox page's own cards, one column of
    options, wrapped words: never wider than the panel at 390 px). A floating or maximized window with it open is a grid: the panel left
@@ -94,7 +109,9 @@ body{margin-right:var(--cw-dock,0px)}
 .cw-inbox{display:flex;flex-direction:column;flex:1;min-height:0;min-width:0}
 .cw-views{display:flex;flex:none;flex-wrap:nowrap;align-items:center;gap:4px;min-width:0;padding:5px 10px;border-bottom:1px solid var(--line);background:var(--soft)}
 .cw-pclose{display:inline-flex;align-items:center;justify-content:center;flex:none;width:28px;height:28px;padding:0}
-.cw[data-mode=sheet] .vb{flex:1 1 auto;min-width:0;height:44px;padding:0 4px}
+/* B6 (N2): on the sheet the views are four equal cells, the icon (and the bell's count) over the whole word: never cut */
+.cw[data-mode=sheet] .vb{flex:1 1 0;min-width:0;flex-wrap:wrap;align-content:center;gap:1px 4px;height:44px;padding:0 2px}
+.cw[data-mode=sheet] .cw-views>.spacer{display:none}.cw[data-mode=sheet] .vb>span{order:2;flex:0 0 100%;overflow:visible;font-size:12px;line-height:1.1;text-align:center}
 .cw-ibtn[aria-pressed=true]{background:var(--ink);color:var(--bg)}
 .cw-inlist{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;padding:10px 12px}
 /* B3 CHOICE 7 (LOOK F9): inside the window a card has a plain 2 px edge, no ornamented frame (the Inbox page keeps its frames); a card that
