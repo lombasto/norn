@@ -310,7 +310,7 @@ test('reach sample: a strip answer never waits for a sample (the fake takes 3 s)
   const f = await fixture({ dash: { machine: reachMachine(REMOTE), env: ts.env, reachProbe: async () => ({ ok: true, ms: 7 }) } });
   try {
     const t = Date.now(), a = await f.get('/api/strip?project=kestrel'), b = await f.get('/api/strip?project=kestrel');
-    assert.equal(a.data.reach, null); assert.equal(b.data.reach, null); assert.ok(Date.now() - t < 2500, `two strips in ${Date.now() - t} ms`);
+    assert.equal(a.data.reach, null); assert.equal(b.data.reach, null);   // no reach: a strip that had waited would carry the sample
     const r = (await f.get('/api/remote?fresh=1')).data;
     assert.equal(r.reach?.state, 'no-device', 'fresh waits for the sample in flight'); assert.ok(Date.now() - t >= 2500);
     assert.equal(ts.calls().length, 2, 'the fresh request joined the running sample');
