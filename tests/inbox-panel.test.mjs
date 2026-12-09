@@ -23,7 +23,8 @@ test('I1 the Inbox page and the panel draw the card from one component', () => {
   for (const x of ['role="radiogroup"', 'data-act="answer"', 'id="ans-Q-4"', 'recommended', 'cheaper later', 'cost']) assert.ok(card(panel, 'Q-4').includes(x), x);
   // no second copy: the card's markup is written once, in pages/inbox.mjs; the window builds no card of its own
   const src = fs.readFileSync(path.join(DASH, 'pages', 'inbox.mjs'), 'utf8'), cw = fs.readFileSync(path.join(DASH, 'cwindow.mjs'), 'utf8');
-  assert.equal(src.split('class="q openq"').length - 1, 1, 'one open-question article in the page module'); assert.equal(src.split('class="opt$').length - 1, 1, 'one option card');
+  assert.equal(src.split('class="q openq"').length - 1, 1, 'one open-question article in the page module'); const home = fs.readFileSync(path.join(DASH, 'home.mjs'), 'utf8');   // cw-looks B5: the option rows are home.mjs's, the thread's question draws them too
+  assert.equal(src.split('class="opt$').length - 1, 0, 'no option card of its own'); assert.equal(home.split('class="opt$').length - 1, 1, 'one option card');
   for (const x of ['openq', 'class="opt', 'data-act="answer"', 'radiogroup']) assert.ok(!cw.includes(x), `cwindow.mjs draws no ${x}`);
 });
 

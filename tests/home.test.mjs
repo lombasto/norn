@@ -75,13 +75,13 @@ test('C2 renderThread on a fixture thread: every card kind, escaped text, shots 
   assert.ok(!html.includes('<script>x'), 'owner text escaped'); assert.match(html, /&lt;script&gt;x/);
   assert.ok(html.includes(`src="${fileUrl('kestrel', SHOT).replace(/&/g, '&amp;')}"`), 'the shot inline through /api/file');
   assert.match(html, /plan-desktop-dark\.png/);
-  assert.match(html, /data-act="answer"[^>]*data-id="Q-17"[^>]*data-choice="a"/, 'a question card answers through the existing answer verb');
-  assert.match(html, /class="[^"]*primary[^"]*"[^>]*data-choice="a"/, 'the recommended option stands out');
+  assert.match(html, /<div class="opt rec" data-key="a" role="radio"[^>]*data-id="Q-17"/, 'a question card\'s options are the panel\'s radio rows, the recommended one marked');
+  assert.match(html, /data-act="answer" data-project="kestrel" data-id="Q-17"/, 'its one Answer is the existing answer verb');
   const appr = html.slice(html.indexOf('ev-approval'), html.indexOf('ev-done'));
   assert.match(appr, /Approve once<\/button>/); assert.match(appr, /Deny<\/button>/);
   for (const b of appr.match(/<button[^>]*>/g)) assert.match(b, /disabled/, 'approval verbs come in C3');
   assert.match(html.slice(html.indexOf('ev-done')), /<button[^>]*disabled[^>]*>Undo/);
-  assert.match(html, /RUN-413/); assert.match(html, /opus/); assert.match(html, /STOPPED/); assert.match(html, /MERGE/);
+  assert.match(html, /RUN-413/); assert.match(html, /opus/); assert.match(html, /class="rout bad">stopped</); assert.ok(html.includes(icon('merge', 12)), 'a merge by its icon');
   // filters: the items of other categories carry hidden
   const only = (f, cat) => { const h = renderThread(FIX, { project: 'kestrel', filter: f }); const lis = [...h.matchAll(/<li class="ev [^"]*" data-cat="(\w+)"( hidden)?/g)];
     assert.equal(lis.length, FIX.length); for (const [, c, hid] of lis) assert.equal(!hid, f === 'all' || c === cat, `${f}: ${c}`); };
@@ -115,24 +115,23 @@ test('readable-text S5: home.mjs keeps no linker of its own - no inline, no RIDS
   assert.doesNotMatch(src, /\bconst inline\b|\bRIDS\b/); assert.match(src, /import \{[^}]*\brenderProse\b[^}]*\} from '\.\/prose\.mjs'/);
 });
 
-test('readable-text S5: the question card\'s body equals the Inbox\'s rendering of it (list, code span, values); the option buttons stay plain text', () => {
+test('readable-text S5: the question card\'s body equals the Inbox\'s rendering of it (list, code span, values); its options too', () => {
   const want = renderProse(Q46, { ...KEYS, project: 'p', sanitize: PCX.sanitize, clamp: true, key: 'p:Q-b-46' });
   assert.match(want, /<ul>[\s\S]*<code>norn mail check --inject<\/code>[\s\S]*class="pv"[\s\S]*data-rid="RUN-b-315"/);
   assert.ok(inbox({ items: [QQ], prose: { p: KEYS } }, { ...PCX, now: Date.parse(T(60)), projects: [] }).includes(want), 'the Inbox draws the body so');
   const html = renderThread(homeEvents({ needs: [QQ] }), PCX);
   assert.ok(html.includes(want), 'the Controller card draws the same body');
-  const btns = html.match(/<button[^>]*data-act="answer"[\s\S]*?<\/button>/g);
-  assert.equal(btns.length, 2); assert.match(btns[0], /RUN-b-315, engine\/lib\/mail\.mjs/);
-  for (const b of btns) assert.doesNotMatch(b, /<a\b|class="rid|ppath|prose/, 'a button holds no link');
+  const titles = html.match(/<div class="otitle">[\s\S]*?<\/div>/g);
+  assert.equal(titles.length, 2); assert.match(titles[0], /RUN-b-315/, 'an option\'s words as the panel draws them (cw-looks B5: one component)');
 });
 
-// no-shim S3c (RM-38): the controller card's answer buttons read an option's key and text only, as the Inbox does
+// no-shim S3c (RM-38): the controller card's options read an option's key and text only, as the Inbox does (B5: they are its rows)
 test('an option { k, t } renders no key on the controller card; { key, text } renders as today', () => {
   const q = { key: 'q9', ts: T(8), cat: 'needs', kind: 'question', id: 'Q-9', project: 'kestrel', title: 't', lane: 'l', options: [{ k: 'x', t: 'short door' }], recommend: { k: 'x', why: 'w' } };
-  const old = renderThread([q], { project: 'kestrel' }).match(/<button[^>]*data-act="answer"[\s\S]*?<\/button>/g);
-  assert.equal(old.length, 1); for (const x of ['data-choice="x"', '<b>x</b>', 'short door', 'recommended', 'primary']) assert.ok(!old[0].includes(x), `the short spelling draws no ${x}`);
-  const now = renderThread([FIX.find(e => e.key === 'q1')], { project: 'kestrel' }).match(/<button[^>]*data-act="answer"[\s\S]*?<\/button>/g);
-  assert.match(now[0], /class="primary rec"[^>]*data-choice="a" data-text="\(a\) top strip"><b>a<\/b> top strip <small>recommended<\/small>/); assert.match(now[1], /data-choice="b"[^>]*><b>b<\/b> own card</);
+  const old = renderThread([q], { project: 'kestrel' }).match(/<div class="opts"[\s\S]*<div class="qanswer">/)[0];
+  for (const x of ['data-key="x"', '<b class="okey">x</b>', 'short door', 'recommended', 'opt rec']) assert.ok(!old.includes(x), `the short spelling draws no ${x}`);
+  const now = renderThread([FIX.find(e => e.key === 'q1')], { project: 'kestrel' });
+  assert.match(now, /<div class="opt rec" data-key="a" role="radio"[^>]*data-text="\(a\) top strip"><div class="ohead"><b class="okey">a<\/b>[\s\S]*top strip[\s\S]*recommended/); assert.match(now, /data-key="b"[\s\S]*<b class="okey">b<\/b>[\s\S]*own card/);
 });
 
 test('readable-text S5: a controller message draws its list, table and fenced code; the owner\'s message keeps its line breaks; a run\'s why carries the marks inline', () => {
@@ -144,7 +143,7 @@ test('readable-text S5: a controller message draws its list, table and fenced co
   const c = li('controller');
   assert.match(c, /<div class="msg txt"><div class="prose">/); assert.match(c, /<ul>\s*<li>/); assert.match(c, /<table>[\s\S]*<td>[\s\S]*ci-fix/); assert.match(c, /<pre class="code"><code[^>]*>norn tests run/);
   assert.match(c, /data-rid="RUN-b-705"[^>]*>RUN-b-705<\/a> <span class="chip done">DONE<\/span>/); assert.match(c, /class="pba"/);
-  const w = li('run-end').match(/<div class="txt">([\s\S]*?)<\/div>/)[1];
+  const w = li('run-end').match(/<span class="rnote"><span class="rout bad">stopped<\/span> ([\s\S]*)<\/span><span class="rtime">/)[1];   // cw-looks B5: on the run's one line
   assert.match(w, /^<span class="prose pinline">/); assert.match(w, /data-line="82"/); assert.match(w, /title="lane ci-fix of home b"/); assert.match(w, /<span class="pop pmono">!==<\/span>/);
 });
 
@@ -321,7 +320,7 @@ test('B5 a run or merge row is ONE line: its icon, the id, the worker and lane, 
     assert.equal(row, rowOf(renderThread(ev, cx(cat)), k), `${k}: the "${cat}s" filter shows the same line`);
   }
   assert.match(rowOf(all, 'r1'), /data-rid="RUN-413"[\s\S]*<b>meta-ledger<\/b>/); assert.match(rowOf(all, 'm0'), /Vondrak Torchgrip/, 'the worker');
-  assert.match(rowOf(all, 'r2'), /<span class="rnote"><span class="rout bad">stopped<\/span> [^]*stalled 40 min/, 'an end says its outcome and why on the line');
+  assert.match(rowOf(all, 'r2'), /<span class="rnote"><span class="rout bad">stopped<\/span> [^]*stalled [^]*40.min/, 'an end says its outcome and why on the line');
   const css = dashSrc('css/base.css');
   assert.match(css, /\.ev-runline\{[^}]*\}/); assert.match(css, /\.runline\{[^}]*white-space:nowrap/); assert.match(css, /\.runline \.rnote\{[^}]*text-overflow:ellipsis/);
   assert.doesNotMatch(css, /data-cat=run\]|data-cat=merge\]|\.chatview \.tag-run|\.chatview \.tag-merge/, 'no card look of a run row is kept');
