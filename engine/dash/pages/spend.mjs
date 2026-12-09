@@ -227,12 +227,13 @@ function replayCard(r) {
    <table id="spend-replay-side"><thead><tr><th>tick</th><th>class</th><th>recorded</th>${r.arms.map(a => `<th>${esc(short(a))}</th>`).join('')}</tr></thead><tbody>${side}</tbody></table></div>`;
 }
 // the usage forecast (/api/plan forecast = engine/lib/plan.mjs forecastOf; folded in from the retired pages/plan.mjs): the rate now
-// against the hourly cap, the week and each model reading (model-limits S2e: the strip's, from STATUS) against the stop, the reset and when the stop is reached at this rate; '' when the project has none
+// against the hourly cap, the week and each model reading (model-limits S2e: the strip's, from STATUS) against the stop, the reset and when the stop is reached at this rate; '' when the project has none.
+// rate-override S3: the owner's lift in force (f.lift) is said beside the measured rate; the meter stays hot while the rate is over the cap
 export function forecastCard(f, now = Date.now(), models = []) {
   if (!f) return '';
   const fc = f.api ? `<div class="spend-fc" id="spend-fc-api"><p><b>${esc(f.line)}</b><br><span class="small mute">API billing: no weekly limit to run out of.</span></p></div>`
     : !fin(f.weekly) ? '<p class="spend-fc-empty mute">Usage not measured yet.</p>' : `<div class="spend-fc"><div class="kv">
-    <span class="small mute">rate now</span><span>${meter(f.rate, Math.max(f.cap ?? 0, f.rate ?? 0) || 1, f.cap, f.over ? 'hot' : '')} <span class="small">${pct(f.rate, 2)}/h of the ${pct(f.cap, 1)}/h cap</span></span>
+    <span class="small mute">rate now</span><span>${meter(f.rate, Math.max(f.cap ?? 0, f.rate ?? 0) || 1, f.cap, f.over ? 'hot' : '')} <span class="small">${pct(f.rate, 2)}/h of the ${pct(f.cap, 1)}/h cap${f.lift ? ` · hold lifted by ${esc(f.lift.by ?? '-')} until ${esc(fmtTime(f.lift.until, now))}` : ''}</span></span>
     <span class="small mute">this week</span><span>${meter(f.weekly, 100, f.stop, fin(f.stop) && f.weekly >= f.stop ? 'hot' : '')} <span class="small">~${pct(f.weekly)}${fin(f.stop) ? ` of the ${pct(f.stop, 0)} stop` : ''}</span></span>
     ${models.map(x => `<span class="small mute">${esc(x.label)}</span><span>${meter(x.pct, 100, f.stop, fin(f.stop) && x.pct >= f.stop ? 'hot' : '')} <span class="small">~${pct(x.pct)}${fin(f.stop) ? ` of the ${pct(f.stop, 0)} stop` : ''}${staleChip(x)}</span></span>`).join('')}
     <span class="small mute">reset</span><span class="small">${f.reset ? esc(fmtTime(f.reset, now)) : '-'}</span></div>

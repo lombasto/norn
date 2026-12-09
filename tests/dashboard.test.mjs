@@ -16,6 +16,7 @@ import { GROK } from './helpers/command-matrix.mjs';
 import { loadTab, renderTab } from '../engine/dash/ui.mjs';
 import { renderStatus } from '../engine/dash/shell.mjs';
 import { forecastCard } from '../engine/dash/pages/spend.mjs';
+import { fmtTime } from '../engine/dash/cells.mjs';
 
 
 test('reset uses the file value and local calendar time', () => {
@@ -143,6 +144,21 @@ test('model readings: the strip and the Spend guard row show each model beside t
   const fc = forecastCard(f, Date.now(), m.u.models);
   assert.equal((fc.match(/class="bar /g) || []).length, 3, 'the rate, the week, Fable'); assert.match(txt(fc), /Fable ~83\.0 % of the 95 % stop/);
   assert.equal((forecastCard(f, Date.now(), []).match(/class="bar /g) || []).length, 2);
+});
+
+// rate-override S3 (DEC-b-200): the owner's lift in force reaches the strip from the account reading (reading.lift, status.mjs usageSection):
+// the strip keeps the measured rate and adds "hold lifted until <t>" in both looks; no lift = no such words
+test('rate lift: /api/strip usage carries the reading\'s lift; the strip shows "hold lifted until" beside the true rate', async () => {
+  const txt = h => h.replace(/<[^>]+>/g, ''), until = new Date(Date.now() + 90 * 60000).toISOString(), now = Date.now();
+  const stripOf = async reading => { const f = await fixture({ reading }); try { return (await f.get('/api/strip?project=kestrel')).data; } finally { await f.done(); } };
+  const s = await stripOf({ rate: 0.9, cap: 0.43, rateOK: true, lift: { by: 'owner', until } });
+  assert.deepEqual(s.usage.lift, { by: 'owner', until }); assert.equal(s.usage.rateOK, true); assert.equal(s.usage.rate, 0.9);
+  for (const look of ['classic', 'norn']) {
+    const t = txt(renderStatus(s, { look, project: 'kestrel', now }));
+    assert.match(t, new RegExp(`0\\.90 %/h of 0\\.43 · hold lifted until ${fmtTime(until, now)}`), look);
+  }
+  const n = await stripOf({ rate: 0.1, cap: 0.43, rateOK: true });
+  assert.equal(n.usage.lift, null); assert.doesNotMatch(txt(renderStatus(n, { look: 'classic', project: 'kestrel', now })), /lifted/);
 });
 
 test('project switcher: two projects, ?project= scopes every tab, all sums the strip', async () => {

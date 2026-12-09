@@ -8,7 +8,8 @@ import path from 'node:path';
 import { fixture } from './helpers/dash-fixture.mjs';
 import { record } from '../engine/lib/records.mjs';
 import { pauseMenu, renderTab } from '../engine/dash/ui.mjs';
-import { pauseAct } from '../engine/dash/cells.mjs';
+import { pauseAct, fmtTime } from '../engine/dash/cells.mjs';
+import { holdItem } from '../engine/lib/holds.mjs';
 import { checkinStatus } from '../engine/dash/shell.mjs';
 import { holdRow } from '../engine/dash/cards.mjs';
 import { PAUSE_MODES } from '../engine/lib/pausemode.mjs';
@@ -139,6 +140,51 @@ test('the pause menu and the hold row name the project they act on; the status l
   assert.match(checkinStatus({ now: '2026-11-20T22:34:00Z', pause: null }, { project: 'other' }), /check-ins <b>on<\/b> ·/);
   assert.doesNotMatch(checkinStatus({ now: '2026-11-20T22:34:00Z', pause: null }, { project: 'other' }), /other/);
   assert.match(holdRow({ project: 'other', title: 't', minutes: 5, runs: [], fix: 'f', resume: true }, { project: 'kestrel' }), /data-act="hold-resume" data-project="other">Resume other<\/button>/);
+});
+
+// rate-override S3 (DEC-b-200): the Pause menu's rate row - "Lift for 2 h" only while the rate cap holds (rateOK false), "End now" only
+// while a lift holds (who, until); neither otherwise. The hold card's lift button only on the rate term (waitwords extra.lift)
+test('the Pause menu offers the rate lift only while the cap holds and End now only while a lift holds; the hold card only for the rate term', () => {
+  const base = { pause: null, modes: [], waiting: { held: 0, asked: [], handoffs: [] } }, until = '2026-12-08T16:35:00Z', now = Date.parse('2026-12-08T15:00:00Z');
+  const menu = usage => pauseMenu({ ...base, usage }, { project: 'kestrel', now });
+  const held = menu({ rate: 0.9, cap: 0.43, rateOK: false, lift: null });
+  assert.match(held, /<button[^>]*data-act="rate-lift"[^>]*>Lift for 2 h<\/button>/); assert.doesNotMatch(held, /data-act="rate-end"/);
+  assert.match(held, /0\.90 %\/h over the 0\.43 %\/h cap/);
+  const lifted = menu({ rate: 0.9, cap: 0.43, rateOK: true, lift: { by: 'owner', until } });
+  assert.match(lifted, /<button[^>]*data-act="rate-end"[^>]*>End now<\/button>/); assert.doesNotMatch(lifted, /data-act="rate-lift"/);
+  assert.match(lifted, new RegExp(`Rate hold lifted by owner until ${fmtTime(until, now)}`));
+  for (const u of [{ rate: 0.1, cap: 0.43, rateOK: true, lift: null }, { rateOK: null, lift: null }, null]) assert.doesNotMatch(menu(u), /data-act="rate-(lift|end)"|Rate hold/, JSON.stringify(u));
+  const rec = term => ({ term, since: '2026-12-08T12:00:00Z', runs: ['RUN-4'] }), card = term => holdRow(holdItem(rec(term), { now, min: 0, project: 'kestrel' }), { project: 'kestrel' });
+  assert.match(card('usage: RATE_OK=0'), /<button[^>]*data-act="rate-lift" data-project="kestrel"[^>]*>Lift for 2 h<\/button>/);
+  for (const t of ['usage: weekly 96 % >= guard 95 %', 'usage: RATE_OK unknown']) assert.doesNotMatch(card(t), /data-act="rate-lift"/, t);
+});
+
+// POST /api/rate takes exactly { lift: minutes, why } or { end: true } and runs `norn rate lift ... --as dashboard` as a child: the lift's
+// record names the dashboard; anything else is a 400 and runs nothing
+test('POST /api/rate: only { lift, why } or { end: true }; the child runs as the dashboard', async () => {
+  // the dashboard runs outside any run (a worker's env carries META_RUN_ID) and starts no check-in; its fill reads a fixed machine sample (as ratelift.test's cli)
+  const env = { ...process.env, META_NO_TICK: '1', META_FILL_SAMPLE: '{"free_gb":64,"cpu_pct":0}' };
+  for (const k of ['META_RUN_ID', 'META_ROLE', 'META_STATE', 'META_PROJECT', 'META_RUN_STATE']) delete env[k];
+  const f = await fixture({ dash: { env } }), fills = [];
+  // each lift / end asks a detached norn fill with the state dir as its cwd: wait for it, or the fixture's rmSync meets EPERM on Windows
+  const fillGone = async pid => { for (let i = 0; i < 300; i++) { try { process.kill(pid, 0); } catch { return; /* ESRCH: the fill has exited - the folder is free */ } await new Promise(r => setTimeout(r, 100)); } };
+  const rate = async b => { const r = await f.post('/api/rate', { project: 'kestrel', ...b }), pid = Number(/norn fill pid (\d+)/.exec(r.data?.out ?? '')?.[1]); if (pid) fills.push(pid); return r; };
+  try {
+    const file = path.join(path.dirname(path.resolve(f.pa.state)), 'RATE-LIFT');
+    for (const b of [{}, { lift: 120 }, { lift: 120, why: ' ' }, { lift: '120', why: 'w' }, { lift: 2.5, why: 'w' }, { why: 'w' }, { end: 'yes' }, { end: false }, { end: true, lift: 120, why: 'w' },
+      { end: true, why: 'w' }, { lift: 120, why: 'w', mode: 'queue' }, { lift: 120, why: 'w', as: 'owner' }]) {
+      const r = await rate(b);
+      assert.equal(r.status, 400, `${JSON.stringify(b)} -> ${r.status} ${JSON.stringify(r.data)}`);
+    }
+    assert.equal(fs.existsSync(file), false, 'a refused body lifts nothing');
+    const l = await rate({ lift: 30, why: 'owner: run the queue' });
+    assert.equal(l.status, 200, JSON.stringify(l.data)); assert.match(l.data.out, /LIFTED: .* by dashboard/);
+    const rec = JSON.parse(fs.readFileSync(file, 'utf8'));
+    assert.equal(rec.by, 'dashboard'); assert.equal(rec.why, 'owner: run the queue'); assert.equal(Date.parse(rec.until) - Date.parse(rec.at), 30 * 60000);
+    const e = await rate({ end: true });
+    assert.equal(e.status, 200, JSON.stringify(e.data)); assert.match(e.data.out, /ENDED: the rate hold lift of dashboard/);
+    assert.equal(fs.existsSync(file), false, 'End now deletes the lift');
+  } finally { await Promise.all(fills.map(fillGone)); await f.done(); }
 });
 
 // in a real browser: the header's Pause and tick name the picked project, a pick in the Workers box renames them, Total turns them off

@@ -125,8 +125,8 @@ test('the census counts every GET of the Inbox and Records pages (the hand-edit 
   for (const k of [...INBOX_KEYS, ...RECORDS_KEYS].filter(x => x.startsWith('GET ') && x !== 'GET /api/handedit/diff')) assert.ok(census.includes(`'${k.slice(4)}`), `the census does not ask ${k}`);
 });
 
-// W9D5: the shell (the strip, the project list; dash-speed S16 removed the Overview's route) and the Spend page (usage, the account refresh worker, the advice tap)
-const SHELL_KEYS = ['GET /api/projects', 'GET /api/strip'], SPEND_KEYS = ['GET /api/usage', 'POST /api/advice'];
+// W9D5: the shell (the strip, the project list, the timed rate lift (S3); dash-speed S16 removed the Overview's route) and the Spend page (usage, the account refresh worker, the advice tap)
+const SHELL_KEYS = ['GET /api/projects', 'GET /api/strip', 'POST /api/rate'], SPEND_KEYS = ['GET /api/usage', 'POST /api/advice'];
 test('the shell and the Spend page are routes/shell.mjs and routes/spend.mjs: their keys there, their literals and stretches gone from server.mjs', () => {
   const stub = { o: {}, projects: [], firstP: () => null, metaRootDir: mkTmp('dash-routes-spend-'), use: () => ({}) };
   for (const [name, keys, firsts] of [['shell', SHELL_KEYS, ['spendDayOf']], ['spend', SPEND_KEYS, ['apiOn', 'accountRefresh']]]) {   // regions.mjs MARKS of their stretches
