@@ -205,19 +205,23 @@ test('a grandchild that holds the runner\'s pipe under the default isolation han
 
 // inbox-hang S2 (CI 48208355532: inbox-live's own test process sat to the cap after its rows, no child alive): the hold is inside the
 // process, so the process says it (tests/helpers/hangprobe.mjs, to the file ci-suite names in NORN_HANG_PROBE) and the HANG line carries
-// it - a ref'd handle while the loop is held (a server left listening), and a Worker node's exit joins once the loop has ended
-test('a test file\'s own process held by a listening server, or by a worker its exit joins, hangs to the cap, and the HANG line says what the process said', { timeout: 120000 }, () => {
-  const r = spawnSync(process.execPath, [CI, '--file-cap', '15', 'tests/fixtures/ci-suite-held/server-held.test.mjs', 'tests/fixtures/ci-suite-held/worker-held.test.mjs'],
+// it - a ref'd handle while the loop is held (a server left listening), and a Worker node's exit joins once the loop has ended. S3 (CI
+// 48248904562: the probe listed three PipeWraps, no handle, no exit): a loop a `beforeExit` handler starts again each time it drains looks
+// empty at any one moment, so the line counts the drains and carries libuv's own `loop` row (one suite call for the three: ~20 s each)
+test('a test file\'s own process held by a listening server, by a worker its exit joins, or by a loop revived from beforeExit, hangs to the cap, and the HANG line says what the process said', { timeout: 120000 }, () => {
+  const r = spawnSync(process.execPath, [CI, '--file-cap', '15', 'tests/fixtures/ci-suite-held/server-held.test.mjs', 'tests/fixtures/ci-suite-held/worker-held.test.mjs', 'tests/fixtures/ci-suite-held/revived.test.mjs'],
     { cwd: REPO, encoding: 'utf8', env: suiteEnv(process.env), timeout: 90000, windowsHide: true });
   assert.equal(r.error, undefined, 'the suite itself ended');
   assert.equal(r.status, 1, r.stdout + r.stderr);
-  const line = f => r.stdout.split(/\r?\n/).find(l => l.startsWith(`HANG RED: tests/fixtures/ci-suite-held/${f} :: `)), server = line('server-held.test.mjs'), worker = line('worker-held.test.mjs');
-  assert.ok(server && worker, `a HANG line for each file\n${r.stdout}`);
+  const line = f => r.stdout.split(/\r?\n/).find(l => l.startsWith(`HANG RED: tests/fixtures/ci-suite-held/${f} :: `)), server = line('server-held.test.mjs'), worker = line('worker-held.test.mjs'), revived = line('revived.test.mjs');
+  assert.ok(server && worker && revived, `a HANG line for each file\n${r.stdout}`);
   assert.match(server, /its test subprocess was alive \(pid \d+\).*; the process said: .*still held.*a listening server on 127\.0\.0\.1:\d+/, server);
   assert.match(worker, /its test subprocess was alive \(pid \d+\).*; the process said: .*at the exit.*worker ci-suite-held\/read-worker\.mjs made at .*ci-suite-held\/worker-held\.test\.mjs:\d+/, worker);
+  const drains = revived.match(/; the process said: .*still held: .*; beforeExit (\d+); loop since the rows: idle \d+ ms, active \d+ ms \/ [\d.]+ s report: loop is_active (?:true|false); /);
+  assert.ok(drains && Number(drains[1]) >= 2, `the revived loop's drains counted (at least 2) and libuv's loop row: ${revived}`);
   const home = os.homedir().split('\\').join('/').toLowerCase();
-  for (const l of [server, worker]) assert.ok(!l.split('\\').join('/').toLowerCase().includes(home) && !l.includes(os.userInfo().username), `no home path or user name in the line: ${l}`);
-  assert.match(r.stdout, /ci-suite: 0 listed red\(s\), 0 new, \d+ leak\(s\), 2 hang\(s\)/);
+  for (const l of [server, worker, revived]) assert.ok(!l.split('\\').join('/').toLowerCase().includes(home) && !l.includes(os.userInfo().username), `no home path or user name in the line: ${l}`);
+  assert.match(r.stdout, /ci-suite: 0 listed red\(s\), 0 new, \d+ leak\(s\), 3 hang\(s\)/);
 });
 
 // CI-47761405625: from one moment on a Windows shard could start no process (every `node --test` exit 0xC0000142 in ~25 ms); the suite
