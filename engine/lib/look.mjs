@@ -86,7 +86,7 @@ export function lookHold(row, { item, run, headMs, stat = fs.statSync }) {
 // that PR with auto-merge held; the tick's auto-merge step never arms it and takes an arm back. The checks run while the controller looks.
 /** the inputs of rowLookHold, read once per pass: { looks (the roadmap's look items), runs (the run records; read only when there is a look item) } */
 export function lookInputs(stateDir) {
-  const looks = Object.values((() => { try { return loadRoadmap(stateDir).items; } catch { return {}; } })()).filter(n => n.proof === 'look');
+  const looks = Object.values((() => { try { return loadRoadmap(stateDir).items; } catch { return {}; /* no roadmap to read: no look item, so nothing is held by one */ } })()).filter(n => n.proof === 'look');
   return { looks, runs: looks.length ? Object.values(fold(readEvents(recordsFile(stateDir, 'run'))).items) : [] };
 }
 /** a deliverable record as rowLookHold's row at a tip (its DONE run: the last done event's, else its create's) */
