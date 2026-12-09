@@ -125,6 +125,18 @@ test('readable-text S5: the question card\'s body equals the Inbox\'s rendering 
   assert.equal(titles.length, 2); assert.match(titles[0], /RUN-b-315/, 'an option\'s words as the panel draws them (cw-looks B5: one component)');
 });
 
+// readable-text R1 (LOOK: option (c) showed its backticks): an option's text is drawn through the renderer, its code a <code>; the
+// option is a row with no answer button of its own (B5), so no <button> holds a link; data-text stays the plain text
+test('readable-text R1: a question option with a code span renders <code>, no backtick; data-text stays the plain text', () => {
+  const t = 'park it with the owner\'s reason: `norn deliverables park DLV-b-27 --why "<reason>"`; it comes back after 7 d';
+  const q = { ...QQ, id: 'Q-b-48', options: [{ key: 'c', text: t }, { key: 'd', text: 'keep it' }], recommend: { key: 'c', why: 'w' } };
+  const html = renderThread(homeEvents({ needs: [q] }), PCX), opt = html.match(/<div class="opt[^"]*" data-key="c"[\s\S]*?<div class="otitle">[\s\S]*?<\/div>/)[0];
+  assert.match(opt, /<code>norn deliverables park DLV-b-27 --why &quot;&lt;reason&gt;&quot;<\/code>/); assert.match(opt, /<span class="pv">7.d<\/span>/);
+  assert.doesNotMatch(opt.replace(/data-text="[^"]*"/, ''), /`/, 'the option holds no backtick');
+  assert.ok(opt.includes(`data-text="(c) park it with the owner&#39;s reason: \`norn deliverables park DLV-b-27 --why &quot;&lt;reason&gt;&quot;\`; it comes back after 7 d"`), 'data-text = the plain text');
+  for (const b of html.match(/<button\b[^>]*>[\s\S]*?<\/button>/g)) assert.doesNotMatch(b.slice(b.indexOf('>') + 1), /<a\b|<button/, 'no button holds a link or a button');
+});
+
 // no-shim S3c (RM-38): the controller card's options read an option's key and text only, as the Inbox does (B5: they are its rows)
 test('an option { k, t } renders no key on the controller card; { key, text } renders as today', () => {
   const q = { key: 'q9', ts: T(8), cat: 'needs', kind: 'question', id: 'Q-9', project: 'kestrel', title: 't', lane: 'l', options: [{ k: 'x', t: 'short door' }], recommend: { k: 'x', why: 'w' } };
