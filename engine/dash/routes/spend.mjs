@@ -175,7 +175,7 @@ export default cx => {
     kept.set(k, c); return c.run;
   }
   // savings.json (savings.mjs storeSavings) -> this project's row with the reading's window and method, or null: none yet (the page says not measured yet, never a zero)
-  const savingsPart = (txt, name) => { let s = null; try { s = txt === null ? null : JSON.parse(txt); } catch { return null; /* hand-edited: as none until the tick writes it again */ }
+  const savingsPart = (txt, name) => { let s; try { s = txt === null ? null : JSON.parse(txt); } catch { return null; /* hand-edited: as none until the tick writes it again */ }
     const x = s?.projects?.find(q => q.project === name); return x ? { ...x, at: s.now, since: s.since, days: s.days, method: s.method } : null; };
   async function usageView(ps, url) {
     const t0 = process.hrtime.bigint(), days = Math.min(30, Math.max(1, Math.round(Number(url.searchParams.get('days')) || DEF_DAYS)));
