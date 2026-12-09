@@ -1,9 +1,15 @@
 // roadmap-stages S1 (DEC-a-790): an item whose linked branches are all on main but which declares a stage no run has carried is not
 // shipped / merged - a branch on main proves what was built, not that the declared stages are finished. It reads building (row 10),
-// its why the stage count, the branches on main and the next stage. Pure over a synthetic world.
+// its why the stage count, the branches on main and the next stage. Pure over a synthetic world; the --stages rows of norn road on a temp state.
+// reads: engine/bin/cmd/planning.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { derive, worldOf, renderItem } from '../engine/lib/roadmap.mjs';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { derive, worldOf, renderItem, loadRoadmap } from '../engine/lib/roadmap.mjs';
+import { record } from '../engine/lib/records.mjs';
+import { mkTmp } from './helpers/tmp.mjs';
 
 const NOW = Date.parse('2030-01-10T12:00:00Z'), DAY = 864e5;
 const iso = ms => new Date(ms).toISOString().replace(/\.\d{3}Z$/, 'Z');
@@ -144,4 +150,62 @@ test('an earlier run of the stage built, its last run made no commit and ended s
   const d = derive(node(['run:RUN-1', 'run:RUN-2', 'run:RUN-3'], ['S1 plan', 'S2 build']), Wl({ items: [S1, r1, r2], shas: { [HEAD]: true } }));
   const s2 = d.stages.find(s => s.key === 'S2');
   assert.deepEqual([s2.state, s2.run, s2.landed?.after], ['done', 'RUN-3', 'stopped']);
+});
+
+// road-match S1 (RM-b-87 S1): a declared row may name the lane that builds it, <lane>/<stage> <words>. Words alone cannot tell lane
+// bg-wait's own S1 from the item's S1: a row with a lane is carried only by that lane's run of that stage; a row with no lane as before
+const by = (id, lane, stage, o = {}) => run(id, lane, { stage, ...o });
+const left = d => d.stages.filter(s => s.state === 'planned').map(s => [s.lane, s.key]);
+
+test('a declared row x/S1 words stays planned while only lane y has run S1, and reads done when lane x\'s S1 landed', () => {
+  const n = node(['lane:x', 'lane:y'], ['x/S1 claim allow lasts']);
+  let d = derive(n, W({ items: [by('RUN-1', 'y', 'S1')] }));
+  assert.deepEqual(left(d), [['x', 'S1 claim allow lasts']], 'lane y\'s S1 is not the item\'s S1');
+  assert.deepEqual([d.row, d.status], [10, 'building']);
+  d = derive(n, W({ items: [by('RUN-1', 'y', 'S1'), by('RUN-2', 'x', 's1', { start: 1, end: 0.5 })] }));
+  assert.deepEqual(left(d), [], 'lane x ran its S1 (any case): the row is carried');
+  assert.equal(d.stages.find(s => s.lane === 'x').state, 'done');
+  const Wh = worldOf({ now: NOW, home: 'b', items: { 'RUN-2': by('RUN-2', 'x', 'S1') } });
+  assert.deepEqual(left(derive(node(['lane:x'], ['b/x/S1 words']), Wh)), [], 'b/x names this home\'s lane x: the lane compare W.lane');
+  assert.deepEqual(left(derive(node(['lane:x'], ['c/x/S1 words']), Wh)), [['c/x', 'S1 words']], 'home c\'s lane x is another lane');
+});
+
+test('a declared row with no lane is hidden by any lane\'s S1 (as before)', () => {
+  assert.deepEqual(left(derive(node(['lane:x', 'lane:y'], ['S1 claim allow', 'S2 more']), W({ items: [by('RUN-1', 'y', 'S1')] }))), [[null, 'S2 more']]);
+});
+
+test('four rows a/BUILD .. d/BUILD: one lane\'s BUILD run hides its own row only', () => {
+  const d = derive(node(['lane:a', 'lane:b', 'lane:c', 'lane:d'], ['a/BUILD', 'b/BUILD', 'c/BUILD', 'd/BUILD']), W({ items: [by('RUN-1', 'b', 'BUILD')] }));
+  assert.deepEqual(left(d), [['a', 'BUILD'], ['c', 'BUILD'], ['d', 'BUILD']]);
+  assert.equal(d.why, '1/4 stages DONE; next: BUILD');
+});
+
+const META = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'engine', 'bin', 'norn.mjs');
+const norn = (...a) => { const r = spawnSync(process.execPath, [META, ...a], { encoding: 'utf8', windowsHide: true, env: { ...process.env, META_ROLE: '', META_PROJECT: '', META_STATE: '', META_NO_TICK: '1' } });
+  return { code: r.status, out: r.stdout.trim(), err: r.stderr.trim() }; };
+const roadState = () => { const s = mkTmp('meta-road-match-'), put = (data, id) => record(s, { kind: 'item', ev: id ? 'edit' : 'create', id, by: 'controller', data }, { views: false });
+  put({ title: 'Theme', kind: 'theme' }); put({ title: 'Item', kind: 'item', parent: 'RM-1' }); return s; };
+
+test('road edit --stages "BUILD a;BUILD b" is refused and names the form; "a/BUILD;b/BUILD" is taken', () => {
+  const s = roadState(), edit = v => norn('road', 'edit', 'RM-2', '--stages', v, '--state', s, '--as', 'controller');
+  for (const v of ['BUILD a;BUILD b', 'a/BUILD x;a/build y']) {
+    const o = edit(v);
+    assert.equal(o.code, 2, v); assert.match(o.err, /name each row's lane, <lane>\/<stage> <words>/);
+  }
+  assert.equal(norn('road', 'add', '--title', 'x', '--theme', 'RM-1', '--stages', 'S1 a;s1 b', '--state', s, '--as', 'controller').code, 2, 'add refuses as edit');
+  assert.deepEqual(loadRoadmap(s).items['RM-2'].stages, [], 'nothing written');
+  const o = edit('a/BUILD;b/BUILD;S1 plan');
+  assert.equal(o.code, 0, o.err);
+  assert.deepEqual(loadRoadmap(s).items['RM-2'].stages, ['a/BUILD', 'b/BUILD', 'S1 plan']);
+});
+
+test('road show prints the lane of a declared row', () => {
+  const s = roadState();
+  assert.equal(norn('road', 'edit', 'RM-2', '--stages', 'claim-allow/S1 claim allow lasts;S2 more', '--state', s, '--as', 'controller').code, 0);
+  const o = norn('road', 'show', 'RM-2', '--state', s);
+  assert.equal(o.code, 0, o.err);
+  assert.match(o.out, /- S1 claim allow lasts \(claim-allow\): planned/);
+  assert.match(o.out, /- S2 more: planned/);
+  const n = node([], ['x/S1 words']);
+  assert.ok(show(n, derive(n, W())).some(l => /- S1 words \(x\): planned$/.test(l)), 'renderItem: as a ran row');
 });
