@@ -129,6 +129,9 @@ export function checkProject(raw, label = 'project.json') {
 }
 
 export function loadProject(file, { home = homeDir(), meta = metaRoot() } = {}) {
+  // wt-project S1: a bare value (no slash, no .json) that is no file was a name pickProject did not find: say where it was looked up,
+  // here where the old "not found" was thrown, so every verb keeps its catch and exit code
+  if (!/[\\/]|\.json$/i.test(file) && !isFileAt(file)) throw new ConfigError(unknownProject(file, { META_ROOT: meta }));
   const { label, obj: raw } = readJson(file);
   const obj = checkProject(raw, label);
   const vars = { ...obj.vars, home: fwd(home), norn: fwd(meta), name: obj.name, root: obj.root, state: '${norn}/state/${name}', project_dir: fwd(path.dirname(path.resolve(file))) };
@@ -157,10 +160,11 @@ export const registeredProjects = env => {
   try { return fs.existsSync(mf) ? loadMachine(mf, { meta: root }).projects : []; } catch { return []; }   // a broken machine.json: paths only
 };
 
+const isFileAt = v => { try { return fs.statSync(v).isFile(); } catch { return false; } };   // stat failed (missing path): no file there
+
 export function pickProject(flags, env) {
   // OOTB-R2 N-3: a file (a project.json) is a path; else a registered name wins over a same-named folder in the cwd
-  const isFile = v => { try { return fs.statSync(v).isFile(); } catch { return false; } };   // stat failed (missing path): treat v as a registered project name instead of a file path
-  const named = v => (isFile(v) ? v : registeredProjects(env).find(p => p.name === v)?.config ?? v);
+  const named = v => (isFileAt(v) ? v : registeredProjects(env).find(p => p.name === v)?.config ?? v);
   if (flags.project) return named(flags.project);
   if (flags.state) return null;
   if (env.META_PROJECT) return named(env.META_PROJECT);
@@ -169,7 +173,19 @@ export function pickProject(flags, env) {
   return reg.length === 1 ? reg[0].config : null;
 }
 
-export const noProjectHint = env => { const n = registeredProjects(env).map(p => p.name); return n.length ? ` (registered: ${n.join(', ')})` : ' (none registered: norn project new --root <repo>)'; };
+// wt-project S1: local/ is git-ignored, so a linked worktree's own engine (its .git a file) has no machine file and knows no name; the
+// registry stays the install's (unmerged engine code must not find live state by name), so the refusal points at the installed norn
+const LANE_COPY = "this engine is a lane worktree's copy with no machine file: use the norn on PATH, or pass --project <path to project.json>";
+const laneCopy = root => isFileAt(path.join(root, '.git')) && !fs.existsSync(path.join(root, 'local', 'machine.json'));
+export const noProjectHint = env => {
+  if (laneCopy(metaRoot(env))) return ` (${LANE_COPY})`;
+  const n = registeredProjects(env).map(p => p.name); return n.length ? ` (registered: ${n.join(', ')})` : ' (none registered: norn project new --root <repo>)';
+};
+/** the one-line refusal of a project value that is neither a file nor a registered name: the machine file read and what it registers */
+const unknownProject = (v, env) => {
+  const root = metaRoot(env), n = registeredProjects(env).map(p => p.name);
+  return `project ${v} is no project.json path and no registered name (looked up in ${fwd(path.join(root, 'local', 'machine.json'))}: ${n.length ? `registered ${n.join(', ')}` : 'none registered'}${laneCopy(root) ? `; ${LANE_COPY}` : ''})`;
+};
 
 // issue #104: THE write path of local/machine.json, a read-modify-write. edit(raw) gets the stored file (unexpanded, BOM stripped; {} when
 // there is none) and returns the top-level keys its writer owns; a key returned as undefined is dropped on purpose; every other key (ledger

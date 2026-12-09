@@ -198,14 +198,31 @@ test('F-7: one registered project = the default of status / runs / rec / run / t
   await waitFor(() => loadState(sb.state('demo')).items['RUN-1']?.state === 'exited' && settled(loadState(sb.state('demo')).items['RUN-1']));
 });
 
-test('F-7: two registered projects and no --project = an error naming both; an unknown name is an error', () => {
-  const sb = registered(['alpha', 'beta']);
+test('F-7: two registered projects and no --project = an error naming both; an unknown name: the error names the value, the machine file and the registered names', () => {
+  const sb = registered(['alpha', 'beta']), mf = path.join(sb.root, 'local', 'machine.json').replace(/\\/g, '/');
   let r = sb.run('status');
   assert.equal(r.code, 2); assert.match(r.err, /registered: alpha, beta/);
   r = sb.run('status', '--project', 'beta');
   assert.equal(r.code, 0, r.err); assert.ok(fs.existsSync(path.join(sb.state('beta'), 'STATUS.md')));
   r = sb.run('status', '--project', 'gamma');
-  assert.equal(r.code, 2); assert.match(r.err, /gamma/);
+  assert.equal(r.code, 2); assert.match(r.err, /project gamma is no project\.json path and no registered name/);
+  assert.ok(r.err.includes(`looked up in ${mf}: registered alpha, beta`), r.err);
+  assert.equal(r.err.trim().split('\n').filter(l => /gamma/.test(l)).length, 1, 'one line');
+});
+
+test('F-7: a path that does not exist (./missing/project.json) is not found, as before', () => {
+  const sb = registered(['alpha']), r = sb.run('status', '--project', './missing/project.json');
+  assert.equal(r.code, 2); assert.match(r.err, /not found: \.\/missing\/project\.json/); assert.doesNotMatch(r.err, /registered name/);
+});
+
+test('F-7: a META_ROOT whose .git is a file and with no machine file (a lane worktree\'s engine) says so, with --project x and with no flag', () => {
+  const sb = sandbox(); fs.writeFileSync(path.join(sb.root, '.git'), 'gitdir: ../repo/.git/worktrees/x\n');
+  for (const args of [['status', '--project', 'x'], ['status']]) {
+    const r = sb.run(...args);
+    assert.equal(r.code, 2, args.join(' ')); assert.match(r.err, /this engine is a lane worktree's copy with no machine file: use the norn on PATH, or pass --project <path to project\.json>/);
+    assert.doesNotMatch(r.err, /norn project new/);
+  }
+  assert.match(sb.run('status', '--project', 'x').err, /project x is no project\.json path and no registered name \(looked up in .*\/local\/machine\.json: none registered;/);
 });
 
 // a fake `claude` on the sandbox PATH: `claude auth status --json` answers per FAKE_AUTH (in | out | broken); anything else = a version
