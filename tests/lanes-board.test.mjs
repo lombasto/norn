@@ -344,7 +344,7 @@ test('readable-text S4: the row line, the rulings and the status line inline; Fi
   const d = laneDetail({ findings: { text: findings }, outputs: [], dir: 'notes/a', status_line: 'RM-b-9 contract: K16 31->0, tests green; pushed bc77b18' }, { project: 'p', prose: { p: { repo: 'o/r' } } });
   const find = d.match(/<div class="lane-find">([^]*?)<\/div><\/div>\s*<div class="lane-det-sec" id="lane-outputs">/)?.[1] ?? '';
   assert.match(find, /^<div class="prose"><p class="ph"><b>Summary<\/b><\/p>/, 'Findings: the renderer, a heading as a bold line');
-  assert.match(find, /<li><strong>D-06 fixed\.<\/strong> <code>Pause<\/code> refused home-prefixed run ids \(<a class="rid r-run" href="#" data-rid="RUN-b-12" data-project="p">RUN-b-12<\/a>\)/);
+  assert.match(find, /<li><strong>D-06 fixed\.<\/strong> <code>Pause<\/code> refused home-prefixed run ids <span class="pnb">\(<a class="rid r-run" href="#" data-rid="RUN-b-12" data-project="p">RUN-b-12<\/a><\/span>\)/);
   assert.match(find, /data-path="engine\/dash\/routes\/runs\.mjs" data-project="p" data-line="263"/, 'a path with its line');
   assert.doesNotMatch(d, /class="md lane-find"/, 'not the Docs markdown');
   assert.match(d, /<div class="lane-status small mute" title="the run's own last summary line"><span class="prose pinline"><a class="rid r-rm"[^]*<span class="pba"[^]*pushed <a class="rid r-sha"/, 'the status line inline');
