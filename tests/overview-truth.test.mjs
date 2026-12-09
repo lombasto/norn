@@ -23,6 +23,9 @@ const lane = (name, o = {}) => ({ id: `L:${name}`, kind: 'lane', state: 'active'
 const items = (...xs) => Object.fromEntries(xs.map(x => [x.id, x]));
 const row = (o = {}) => ({ id: 'DLV-21', project: 'solve-shack', record_state: 'open', state: 'done', target: 'install', at_target: false, repo: 'C:/r', branch: 'norn/a',
   lane: 'a', delivers: 'the thing', done_utc: T(-10), days: 0.4, behind: 2, ahead: 3, native: false, pr: null, ...o });
+// the merge queue's look skip of norn/a (look.mjs rowLookHold's entry in mq/why.json) at a tip
+const LOOK = 'RM-2 look: no look verdict newer than its head';
+const lookMq = tip => ({ 'norn/a': { tip, kind: 'look', why: LOOK, by: 'mergeq', at: T(-1) } });
 
 // ---------- (2) why a DONE deliverable is not merged ----------
 test('why not merged: each reason from a fixture, in words with its link, rendered as the why-not line and on the drawer', () => {
@@ -33,6 +36,12 @@ test('why not merged: each reason from a fixture, in words with its link, render
     // pr-ask S4 (DEC-a-706): auto-merge on - GitHub merges it when its checks pass; refused - the owner merges it
     ['pr', row({ pr: { url: 'https://github.com/o/r/pull/16', number: 16, auto: true } }), {}, 'PR #16 open: merges when its checks pass'],
     ['pr', row({ pr: { url: 'https://github.com/o/r/pull/17', number: 17, refused: 'not allowed' } }), {}, 'PR #17 open: auto-merge refused (not allowed) - merge it on GitHub'],
+    // look-pr S2: a look item's PR waits for the controller's look verdict (the merge queue's look skip at its tip), not for the owner -
+    // also once Norn took its auto-merge arm back (refused); a skip written for another tip does not count
+    ['pr', row({ tip: 'abc1234', pr: { url: 'https://github.com/o/r/pull/18', number: 18 } }), { mq: lookMq('abc1234') }, `PR #18 open: waits for the look verdict (${LOOK})`],
+    ['pr', row({ tip: 'abc1234', pr: { url: 'https://github.com/o/r/pull/18', number: 18, refused: `RM-2 look: ${LOOK}` } }), { mq: lookMq('abc1234') }, `PR #18 open: waits for the look verdict (${LOOK})`],
+    ['pr', row({ tip: 'def5678', pr: { url: 'https://github.com/o/r/pull/18', number: 18 } }), { mq: lookMq('abc1234') }, 'PR #18 open, awaiting approval'],
+    ['pr', row({ tip: 'abc1234', pr: { url: 'https://github.com/o/r/pull/18', number: 18, draft: true } }), { mq: lookMq('abc1234') }, `PR #18 open (draft): waits for the look verdict (${LOOK})`],
     ['queued', row(), { items: items(lane('a'), run(9, { stage: 'MERGE', state: 'queued', h: -1 })), queue: [{ id: 'RUN-9', position: 2 }] }, 'merge queued as RUN-9 (#2)'],
     // merge-slot: the fill's own words for why the queued merge has not started (mqwhy.mjs loadFillWhy)
     ['queued', row(), { items: items(lane('a'), run(9, { stage: 'MERGE', state: 'queued', h: -1 })), queue: [{ id: 'RUN-9', position: 1 }], fill: { 'RUN-9': { why: 'cap: 4 claude workers running, budget max_claude_workers=3 + merge_workers=1 (1 merging)' } } },
@@ -51,6 +60,7 @@ test('why not merged: each reason from a fixture, in words with its link, render
     assert.ok(html.includes(text.replace(/&/g, '&amp;')), `${kind} renders its words`);
     if (w.run) assert.match(html, new RegExp(`data-feed="${w.run}"`), `${kind} links its run to the live feed`);
     assert.equal(/class="small dlvwhy"[^>]*><span class="chip warn/.test(html), w.warn, `${kind}: warn chip only for a stop / nothing queued / outside`);
+    if (kind === 'pr') { assert.equal(w.url, r.pr.url, text); assert.ok(html.includes(`href="${r.pr.url}"`), `${text}: links its PR`); assert.equal(w.skip, /look verdict/.test(text) ? 'look' : undefined, text); }
   }
   assert.match(renderDeliverable({ ...row(), why_not: cases[0][3] && whyNotMerged(cases[0][1]) }), /not merged[\s\S]*PR #15 open, awaiting approval[\s\S]*href="https:\/\/github.com\/o\/r\/pull\/15"/);
   // an older stopped merge before the latest DONE is no reason; a merged / parked / superseded row has none
