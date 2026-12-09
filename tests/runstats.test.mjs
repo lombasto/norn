@@ -19,13 +19,13 @@ const stat = k => STATS.find(s => s.key === k);
 
 test('rows: one per ended worker run with its facts; a check-in, a MERGE, a helper, a live run and one before --since are left out', () => {
   const r = run({ id: 'RUN-b-1', start: 10, data: { dwarf: 'D-1', dwarf_name: 'Brokk Ironhand', resume_of: 'RUN-b-0', resumes: 1 },
-    end: { usage: { input_tokens: 10, cache_creation_input_tokens: 20, cache_read_input_tokens: 300, output_tokens: 70 }, cost_usd: 1.5, diff: { files: 2, added: 30, removed: 5 },
+    end: { usage: { input_tokens: 10, cache_creation_input_tokens: 20, cache_read_input_tokens: 300, output_tokens: 70 }, cost_usd: 1.5, own_diff: { files: 2, added: 30, removed: 5 },
       slop: { block: 0, warn: 1, info: 2 }, ctx: { peak: 150000 } } });
   const skipped = [run({ data: { kind: 'checkin' } }), run({ data: { stage: 'MERGE' } }), run({ data: { role: 'helper' } }), run({ state: 'running' }), run({ start: -100 })];
   const rows = runRows({ runs: [r, ...skipped], merged: [{ project: 'p', run: 'RUN-b-1' }] }, { since: T0 });
   assert.equal(rows.length, 1);
   assert.deepEqual(rows[0], { id: 'RUN-b-1', project: 'p', lane: 'L', stage: 'S1', dwarf: 'Brokk Ironhand', dwarf_id: 'D-1', at: at(10), role: 'implementer', agent_role: null, config: 'opus/high', model: 'opus', effort: 'high',
-    class: 'implementation', brief_stats: BS, attempt: 'resume', outcome: 'done', landed: true, tokens: 400, usd: 1.5, diff: { files: 2, added: 30, removed: 5 },
+    class: 'implementation', brief_stats: BS, attempt: 'resume', outcome: 'done', landed: true, tokens: 400, usd: 1.5, own_diff: { files: 2, added: 30, removed: 5 },
     slop: { block: 0, warn: 1, info: 2 }, refusals: null, reds: 0, redo_of: null, redo_by: [], questions: null, minutes: 30, ctx_peak: 150000 });
   assert.equal(runRows({ runs: [run({ state: 'killed' })] })[0].outcome, 'killed', 'a killed or lost run is ended, its state its outcome');
   assert.equal(runRows({ runs: [run({ data: { agent: 'norn-planner' } })] })[0].role, 'planner', 'a start with no agent_role: the role is derived (ctxRole)');
@@ -58,15 +58,15 @@ test('rows: redo_by, reds, scope refusals (not watch ones) and ask.run questions
 
 test('not recorded: an old run (no brief_stats, before the first refusal / ask.run line) reads null, never 0, and a stat leaves it out', () => {
   const old = run({ id: 'RUN-b-1', start: 1, data: { brief_stats: undefined }, end: { usage: undefined } });
-  const neu = run({ id: 'RUN-b-2', start: 100, end: { diff: { files: 1, added: 10, removed: 0 }, slop: { block: 1, warn: 0, info: 0 } } });
+  const neu = run({ id: 'RUN-b-2', start: 100, end: { own_diff: { files: 1, added: 10, removed: 0 }, slop: { block: 1, warn: 0, info: 0 } } });
   const rows = runRows({ runs: [old, neu], refusals: [{ project: 'p', run: 'RUN-b-2', at: at(50) }], questions: [{ project: 'p', created: at(50), data: { ask: { run: 'RUN-b-2' } } }] });
   const o = rows.find(r => r.id === 'RUN-b-1');
-  for (const f of ['brief_stats', 'reds', 'refusals', 'questions', 'diff', 'slop', 'tokens']) assert.equal(o[f], null, f);
+  for (const f of ['brief_stats', 'reds', 'refusals', 'questions', 'own_diff', 'slop', 'tokens']) assert.equal(o[f], null, f);
   assert.equal(o.redo_of, null);
   const m = missingOf(rows);
-  assert.equal(m.brief_stats, 1); assert.equal(m.reds, 1); assert.equal(m.refusals, 1); assert.equal(m.diff, 1); assert.equal(m.usd, 2);
+  assert.equal(m.brief_stats, 1); assert.equal(m.reds, 1); assert.equal(m.refusals, 1); assert.equal(m.own_diff, 1); assert.equal(m.usd, 2);
   const g = groupStats(rows, 'lane').groups[0];
-  assert.equal(g.stats.err.runs, 1); assert.equal(g.stats.err.missing, 1, 'ERR+ counts the one run with slop and diff');
+  assert.equal(g.stats.err.runs, 1); assert.equal(g.stats.err.missing, 1, 'ERR+ counts the one run with slop and own_diff');
   assert.equal(g.stats.scope.runs, 1); assert.equal(g.stats.red.runs, 1); assert.equal(g.stats.done.runs, 2);
 });
 
@@ -106,7 +106,7 @@ test('the index and its range, hand-computed: leave-one-out E, a = 5 runs at the
 test('gates: a number shows from 10 runs ("too few" below), per-line stats from 2,000 changed lines', () => {
   const rows = runRows({ runs: pair().slice(1) }), A = groupStats(rows, 'dwarf').groups.find(g => g.group === 'A');
   assert.equal(A.stats.done.shown, false); assert.deepEqual(A.stats.done.too_few, [9, RS.runs]); assert.equal(A.stats.done.verdict, null);
-  const lined = runRows({ runs: pair().map(r => ({ ...r, end: { ...r.end, diff: { files: 1, added: 150, removed: 0 }, slop: { block: 0, warn: 1, info: 0 } } })) });
+  const lined = runRows({ runs: pair().map(r => ({ ...r, end: { ...r.end, own_diff: { files: 1, added: 150, removed: 0 }, slop: { block: 0, warn: 1, info: 0 } } })) });
   const e = groupStats(lined, 'dwarf').groups.find(g => g.group === 'A').stats.err;
   assert.deepEqual(e.too_few, [1500, RS.lines], '10 runs of 150 lines: under 2,000');
 });
@@ -133,7 +133,7 @@ test('the stratum fallback: under 8 crew runs the last key (attempt) goes; --by 
 test('runStats: the rows, the not-recorded counts and the groups in one view', () => {
   const v = runStats({ runs: pair() }, { by: 'lane' });
   assert.equal(v.rows.length, 20); assert.equal(v.by, 'lane'); assert.equal(v.groups.length, 1); assert.equal(v.groups[0].group, 'p/L');
-  assert.equal(v.missing.diff, 20);
+  assert.equal(v.missing.own_diff, 20);
   assert.equal(v.groups[0].stats.done.index, null, 'one group: no crew to compare with');
   assert.throws(() => groupStats([], 'model'), /--by must be lane \| config \| dwarf/);
 });

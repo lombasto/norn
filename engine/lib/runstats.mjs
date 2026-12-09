@@ -30,7 +30,7 @@ const key = (project, id) => `${project ?? ''}|${id}`;
 /**
  * The rows. src: { runs (folded run items, each with .project), refusals ([{ run, project, watch? }]), questions (folded question
  * items with .project), merged ([{ project, run }]: the runs whose deliverable merged) }; since: ms (runs started before it are left out)
- * -> [{ id, project, lane, stage, dwarf (its name), dwarf_id, at (the start), role, agent_role, config, model, effort, class, brief_stats, attempt, outcome, landed, tokens, usd, diff,
+ * -> [{ id, project, lane, stage, dwarf (its name), dwarf_id, at (the start), role, agent_role, config, model, effort, class, brief_stats, attempt, outcome, landed, tokens, usd, own_diff,
  *    slop, refusals, reds, redo_of, redo_by, questions, minutes, ctx_peak }] (null = not recorded)
  */
 export function runRows({ runs, refusals = [], questions = [], merged = [] }, { since = 0 } = {}) {
@@ -48,14 +48,14 @@ export function runRows({ runs, refusals = [], questions = [], merged = [] }, { 
     return { id: r.id, project: r.project ?? null, lane: d.lane ?? null, stage: d.stage ?? null, dwarf: d.dwarf_name ?? d.dwarf ?? null, dwarf_id: d.dwarf ?? null, at: r.created ?? null, role: d.agent_role ?? ctxRole(d), agent_role: d.agent_role ?? null,
       config: configOf(d), model: d.model ?? null, effort: d.effort ?? null, class: d.class ?? null, brief_stats: d.brief_stats ?? null,
       attempt: d.resume_of || d.resumes ? 'resume' : 'first', outcome: r.state === 'exited' ? e.outcome ?? null : r.state, landed: !!r.landed || landed.has(k),
-      tokens: tokensOf(e), usd: usdOf(e), diff: e.diff ?? null, slop: e.slop ?? null,
+      tokens: tokensOf(e), usd: usdOf(e), own_diff: e.own_diff ?? null, slop: e.slop ?? null,
       refusals: since_(refFrom, r) ? ref.get(k) || 0 : null, reds: s2 ? (r.history || []).filter(h => h.ev === 'red').length : null, redo_of: s2 ? d.redo_of ?? null : null,
       redo_by: redoBy.get(k) || [], questions: since_(askFrom, r) ? asked.get(k) || 0 : null, minutes: minutesOf(r), ctx_peak: e.ctx?.peak ?? null };
   });
 }
 
 /** the fields a row may lack -> { field: runs that lack it } */
-export const MISSING = ['dwarf', 'agent_role', 'brief_stats', 'diff', 'slop', 'refusals', 'reds', 'questions', 'tokens', 'usd', 'minutes', 'ctx_peak'];
+export const MISSING = ['dwarf', 'agent_role', 'brief_stats', 'own_diff', 'slop', 'refusals', 'reds', 'questions', 'tokens', 'usd', 'minutes', 'ctx_peak'];
 export const missingOf = rows => Object.fromEntries(MISSING.map(f => [f, rows.filter(r => r[f] === null).length]));
 
 // the stratum keys, most general first: a fallback drops them from the end
@@ -70,11 +70,11 @@ export function prefixTable(rows, keys = STRATUM) {
 }
 
 // the + stats (2.4): good counts score O over E, bad ones E over O; exp = a run's exposure (changed lines for a per-line stat)
-const lines = r => n0(r.diff?.added) + n0(r.diff?.removed);
+const lines = r => n0(r.own_diff?.added) + n0(r.own_diff?.removed);
 export const STATS = [
   { key: 'done', label: 'DONE+', good: true, val: r => (r.outcome === null ? null : +(r.outcome === 'done')) },
   { key: 'handoff', label: 'HO+', val: r => (r.outcome === null ? null : +(r.outcome === 'handoff')) },
-  { key: 'err', label: 'ERR+', val: r => (r.slop && r.diff ? n0(r.slop.block) + n0(r.slop.warn) : null), exp: lines, gate: 'lines' },
+  { key: 'err', label: 'ERR+', val: r => (r.slop && r.own_diff ? n0(r.slop.block) + n0(r.slop.warn) : null), exp: lines, gate: 'lines' },
   { key: 'scope', label: 'SCOPE+', val: r => r.refusals },
   { key: 'red', label: 'RED+', val: r => r.reds, gate: 'landed' },
   { key: 'tokens', label: 'TOK+', val: r => r.tokens, median: true },
@@ -154,7 +154,7 @@ export const kTok = n => (n === null ? '?' : n >= 1e6 ? `${(n / 1e6).toFixed(1)}
 const briefWords = b => (!b ? 'brief ?' : `brief ${(b.bytes / 1024).toFixed(1)}kB ${b.items} item(s) ${b.scope_globs} glob(s) ${q(b.scope_files)} file(s)${b.tests ? ' tests' : ''}`);
 const rowLine = r => [r.id, r.project ?? '-', `${r.lane ?? '-'}${r.stage ? '/' + r.stage : ''}`, r.dwarf ?? '?', r.role, r.config, r.class ?? '?', r.attempt,
   r.outcome ?? '?', r.landed ? 'landed' : '-', `tok ${kTok(r.tokens)}`, `$${r.usd === null ? '?' : r.usd.toFixed(2)}`,
-  `diff ${r.diff ? `${r.diff.files}f +${r.diff.added}/-${r.diff.removed}` : '?'}`, `slop ${r.slop ? `${r.slop.block}/${r.slop.warn}/${r.slop.info}` : '?'}`,
+  `own diff ${r.own_diff ? `${r.own_diff.files}f +${r.own_diff.added}/-${r.own_diff.removed}` : '?'}`, `slop ${r.slop ? `${r.slop.block}/${r.slop.warn}/${r.slop.info}` : '?'}`,
   `refused ${q(r.refusals)}`, `reds ${q(r.reds)}`, `redo_by ${r.redo_by.join(',') || '-'}`, `q ${q(r.questions)}`, `${q(r.minutes)}m`,
   `ctx ${kTok(r.ctx_peak)}`, briefWords(r.brief_stats)].join('  ');
 /** one + stat in words (the CLI's cell, the Dwarves page's): not recorded, no crew runs, too few (n of 10), else index (range) and a verdict */
