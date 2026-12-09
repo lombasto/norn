@@ -4,9 +4,12 @@
 // JSON text; it reads nothing. drawMap reads its inputs (the graph, the index, useAt's answer, the test files and the browser files) and
 // hands the answer to codemapgraph.mjs drawGraphMap (it lives here, not there, so the two modules import one way only). The layering is
 // layoutMap's own. A step: -2 a test file (left out on purpose); a file a source reported: its FileUse.step; a JavaScript / TypeScript file
-// no run named while the store has the source `node`: 0 (never ran); browser code the server never ran, and everything else: -1 (not
-// measured). Browser code the server ran keeps the server's step and flag 2 ("also runs in the browser, not counted there"); a data-only
-// file is stepped by its loads (useAt did that) and carries flag 1. A store row for a path the graph does not have is not drawn.
+// no run named while the store has the source `node`: 0 (never ran); everything else: -1 (not measured). Browser code (RM-a-95 S3): with
+// the source `browser` in the window (the page's own counts) a browser file takes the browser's step, or 0 when the page never called it
+// (JavaScript / TypeScript only), and carries flag 4 and, 8th in its use, the counts of the other source that ran it ([called_in,
+// loaded_in, source]) for the drawer's second line. With no `browser` source, browser code the server never ran is -1, browser code the
+// server ran keeps the server's step and flag 2 ("also runs in the browser, not counted there"). A data-only file is stepped by its
+// loads (useAt did that) and carries flag 1. A store row for a path the graph does not have is not drawn.
 import path from 'node:path';
 import { USE_STORE, useAt, homesText } from './codeusestore.mjs';
 import { areaOf, areaTableAt, layoutMap, cmp, drawGraphMap, browserOf } from './codemapgraph.mjs';
@@ -15,7 +18,7 @@ import { readJsonS } from './fsnap.mjs';
 import { classOf } from './slop/classes.mjs';
 
 export const MAP_DATA = { v: 2, fns: 5, cmds: 3 };
-const SERVER_LANGS = new Set(['javascript', 'typescript']);   // what the source `node` counts
+const JS_LANGS = new Set(['javascript', 'typescript']);   // what the sources `node` and `browser` count
 
 /** a layout's layers and bands, each area as its index (ix: area id -> index) -> View */
 const viewOf = (m, ix) => ({ rows: m.rows.map(r => r.map(a => ix.get(a))), bands: m.bands.map(b => ({ from: ix.get(b.from), to: ix.get(b.to), n: b.n })) });
@@ -25,17 +28,31 @@ const viewOf = (m, ix) => ({ rows: m.rows.map(r => r.map(a => ix.get(a))), bands
 export function mapData({ graph: g, table, index, use, tests, browser, now = null }) {
   const pre = g.prefix || '', shown = layoutMap(g, table), files = shown.files, rows = new Map((index?.files || []).map(r => [r.file, r]));
   const u = use?.ok ? use : null, homes = u?.homes ?? {}, sources = u ? Object.keys(u.sources).sort(cmp).map(name => ({ name, runs: u.sources[name].runs })) : [];
-  const srcIx = new Map(sources.map((s, i) => [s.name, i])), hasNode = !!u?.sources.node;
+  const srcIx = new Map(sources.map((s, i) => [s.name, i])), hasNode = !!u?.sources.node, hasBrowser = !!u?.sources.browser;
   const ids = shown.areas.map(a => a.id), aix = new Map(ids.map((a, i) => [a, i]));
   const step = [], useOf = [], fns = [], never = [], cmds = [];
+  const lay = (s, x, flags = 0, also) => {   // a file's step and, from its entry x (null: none), its use, functions and commands
+    step.push(s);
+    useOf.push(x ? [x.called_in, x.loaded_in, x.calls, x.last, x.seen, srcIx.get(x.source), (x.data_only ? 1 : 0) | flags, ...(also === undefined ? [] : [also])] : null);
+    fns.push(x?.fns ? x.fns.slice(0, MAP_DATA.fns).map(([name, , calls]) => [name, calls]) : null);
+    never.push(x?.fns && x.fns_total !== null ? [x.fns_never, x.fns_total] : null);
+    cmds.push(x?.cmds ? x.cmds.slice(0, MAP_DATA.cmds) : null);
+  };
   for (const f of files) {
-    const x = tests.has(f) ? null : u?.files.get(pre + f) ?? null, inBrowser = browser.has(f), ran = x && x.step > 0;
-    const live = x && (!inBrowser || ran);   // browser code the server never ran is not measured: its numbers are not shown
-    step.push(tests.has(f) ? -2 : live ? x.step : !inBrowser && hasNode && SERVER_LANGS.has(g.files.get(pre + f)?.lang) ? 0 : -1);
-    useOf.push(live ? [x.called_in, x.loaded_in, x.calls, x.last, x.seen, srcIx.get(x.source), (x.data_only ? 1 : 0) | (inBrowser ? 2 : 0)] : null);
-    fns.push(live ? x.fns.slice(0, MAP_DATA.fns).map(([name, , calls]) => [name, calls]) : null);
-    never.push(live && x.fns_total !== null ? [x.fns_never, x.fns_total] : null);
-    cmds.push(live ? x.cmds.slice(0, MAP_DATA.cmds) : null);
+    const x = tests.has(f) ? null : u?.files.get(pre + f) ?? null, inBrowser = browser.has(f), js = JS_LANGS.has(g.files.get(pre + f)?.lang);
+    if (tests.has(f)) { lay(-2, null); continue; }
+    if (inBrowser && hasBrowser) {
+      // the page's own counts step it; a row of another source (the pick, or each's other first) rides along for the drawer
+      const b = x?.source === 'browser' ? x : x?.each?.browser ?? null, s = x?.source !== 'browser' ? x : Object.values(x.each ?? {}).find(e => e.source !== 'browser') ?? null;
+      const also = s ? [s.called_in, s.loaded_in, srcIx.get(s.source)] : null;
+      if (b) lay(b.step, b, 4, also);
+      else if (js) lay(0, { called_in: 0, loaded_in: null, calls: 0, last: null, seen: null, source: 'browser', data_only: false, fns: null, cmds: null }, 4, also);
+      else lay(-1, null);
+      continue;
+    }
+    const live = x && (!inBrowser || x.step > 0);   // browser code the server never ran is not measured: its numbers are not shown
+    if (live) lay(x.step, x, inBrowser ? 2 : 0);
+    else lay(!inBrowser && hasNode && js ? 0 : -1, null);
   }
   const lines = files.map(f => rows.get(f)?.lines ?? 0), tokens = files.map(f => rows.get(f)?.tokens ?? null);
   const areas = shown.areas.map(a => ({ id: a.id, tests: a.files.every(i => tests.has(files[i])), files: [...a.files].sort((p, q) => p - q), lines: a.files.reduce((n, i) => n + lines[i], 0) }));
