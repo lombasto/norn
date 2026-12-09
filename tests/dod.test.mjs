@@ -10,6 +10,7 @@ import { readyGate, testCounts, doneCheck, dodPrompt, DOCS_ONLY } from '../engin
 import { onRunDone, deliverablesView, afterHold, liveAfters } from '../engine/lib/deliverables.mjs';
 import { doneCmd } from '../engine/bin/cmd/run.mjs';
 import { parseReady, inScope } from '../engine/lib/ready.mjs';
+import { scopeRule } from '../engine/lib/scope.mjs';
 import { SETTINGS, sectionOf, withDefaults } from '../engine/lib/policy.mjs';
 import { loadState, record } from '../engine/lib/records.mjs';
 import { agentsTree } from '../engine/lib/agents.mjs';
@@ -210,6 +211,15 @@ test('doneCheck: a brief inside the run\'s NOTES folder, widened: the added entr
   assert.deepEqual(d.out_of_scope, ['lib/b.mjs']);
   assert.deepEqual(d.scope_added, ['lib/b.mjs']);
   assert.match(d.scope_added_why, /inside the run's own writable folders/);
+});
+test('doneCheck: a brief inside the run\'s own folders: the check gives the answer of scope.mjs scopeRule, the one rule the hook reads too', async () => {
+  const t = mkTmp('meta-dod-rule-'), g = grownLane(t), brief = path.join(t, 'notes', 'brief.md');
+  fs.mkdirSync(path.dirname(brief)); fs.writeFileSync(brief, g.queued + 'Scope+: lib/b.mjs\n');
+  const r = scopeRule(g.dod.ready.scope, brief, g.dirs);
+  const d = await doneCheck({ worktree: g.wt, dod: g.dod, brief, dirs: g.dirs, logDir: path.join(t, 'logs'), run: 'RUN-10' });
+  assert.deepEqual(r.scope, ['src/**']);
+  assert.deepEqual([d.scope_added, d.scope_added_why], [r.added, r.why]);
+  assert.deepEqual(d.out_of_scope, ['lib/b.mjs'].filter(p => !inScope(p, r.scope)));
 });
 test('doneCheck: a brief not changed: scope_added is empty and the result is as before', async () => {
   const t = mkTmp('meta-dod-same-'), g = grownLane(t), brief = path.join(t, 'brief.md');
