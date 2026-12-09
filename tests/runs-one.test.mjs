@@ -56,10 +56,10 @@ test('GET /api/run answers one ended run whole, of any age; no such run: 404; no
     assert.equal(n.dwarf, 'harvald-marblekeg', 'the dwarf by id'); assert.deepEqual(Object.keys(d.dwarves), ['harvald-marblekeg'], 'named once');
     assert.equal(d.dwarves['harvald-marblekeg'].id, 'harvald-marblekeg');
     assert.deepEqual(n.children.map(k => k.id), [r4], 'its helper, whole, under it');
-    // the keys of its node in GET /api/agents (no part), and no other node in the answer
+    // every key of its row in GET /api/agents (no part; the ended row is cut, runs-size S2b) is in the answer, and no other node is
     const a = (await f.get('/api/agents?project=kestrel')).data, row = a.tree.find(m => m.id === r3);
-    assert.deepEqual(Object.keys(n).sort(), Object.keys(row).sort(), 'the keys of its row');
-    assert.deepEqual(Object.keys(n.children[0]).sort(), Object.keys(row.children[0]).sort(), 'its helper\'s keys');
+    assert.deepEqual(Object.keys(row).filter(k => !(k in n)), [], 'the keys of its row');
+    assert.deepEqual(Object.keys(row.children[0]).filter(k => !(k in n.children[0])), [], 'its helper\'s keys');
     for (const id of ['RUN-1', 'RUN-2', r5]) assert.ok(!JSON.stringify(d).includes(`"id":"${id}"`), `${id} is not in the answer`);
     t.diagnostic(`one /api/run answer on the fixture: ${Buffer.byteLength(JSON.stringify(d))} B`);
     // a run that ended before the window (the 2 h default): answered; the window's answer does not hold it

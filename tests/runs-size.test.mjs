@@ -62,7 +62,7 @@ const before = ({ dwarves, ...d }) => ({ ...d, tree: d.tree.map(n => { const g =
   return { ...n, dwarf: n.dwarf ? dwarves[n.dwarf] : n.dwarf, ...(g ? { progress: g } : {}), ...(n.lane_card ? { lane_card: { ...n.lane_card, progress: g ?? null } } : {}) }; }) });
 const nodes = ns => ns.flatMap(n => [n, ...nodes(n.children || [])]);   // every node of a tree at any depth
 // runs-size S2b (PLAN-S2 2): an ended row's keys - what the closed row paints, its Lane cell's hover card included; the drawer's are GET /api/run's
-const ROW = 'id,project,dwarf,kind_word,agent,priority,kind,executor,lane,stage,model,effort,state,outcome,stop,dod,dod_ready,started,ended,acts,handoff,guard,pause,lane_card,lane_acts,look,look_more,home,readonly,children,progress,closure'.split(',');
+const ROW = 'id,project,dwarf,kind_word,agent,priority,kind,executor,lane,stage,model,effort,state,outcome,stop,dod,dod_ready,started,ended,acts,handoff,guard,pause,lane_card,lane_acts,look,look_more,home,readonly,role,children,progress,closure'.split(',');
 const PROG = ['line', 'done', 'total', 'items', 'alarms', 'pace', 'slow'], PACE = ['budget_min', 'handoffs', 'words'], CLOSURE = ['state', 'mark', 'words', 'reviewed', 'followed', 'branch'], BRANCH = ['exists', 'ahead', 'behind'], CHILD = ['id', 'kind', 'state'];
 /** the keys of an ended row outside those lists, each with its path ('progress.pace.state') */
 const extra = n => { const out = (x, ks, at) => Object.keys(x ?? {}).filter(k => !ks.includes(k)).map(k => at + k);
@@ -133,7 +133,7 @@ test('GET /api/agents: another home\'s ended helper run keeps role; the page dra
   const f = await fixture({ synced: true });
   try {
     const B = path.join(f.root, 'home-b', 'kestrel'), R = e => record(B, e, { views: false });
-    const id = R({ kind: 'run', ev: 'start', by: 'launcher', data: { executor: 'claude', lane: 'slop', role: 'helper' } }).id;
+    const id = R({ kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane: 'slop', role: 'helper' } }).id;
     R({ kind: 'run', ev: 'end', id, by: 'launcher', data: { exit: 0, outcome: 'done' } });
     fs.copyFileSync(path.join(B, 'runs.jsonl'), path.join(f.pa.state, 'homes', 'b', 'copy', 'runs.jsonl'));
     const h = (await f.get('/api/agents?project=kestrel&part=history')).data, n = h.tree.find(x => x.id === id);

@@ -185,7 +185,7 @@ export default cx => {
   // speed, saved, the Facts keys, a subagent's words - from GET /api/run. Lists of the keys that stay: a key added to a node later stays
   // off the rows until it is named here. A running or queued row is whole (the live part repaints its drawer); agents() keeps every node whole
   const ROW = ['id', 'project', 'dwarf', 'kind_word', 'agent', 'priority', 'kind', 'executor', 'lane', 'stage', 'model', 'effort', 'state', 'outcome', 'stop', 'dod', 'dod_ready',
-    'started', 'ended', 'acts', 'handoff', 'guard', 'pause', 'lane_card', 'lane_acts', 'look', 'look_more', 'home', 'readonly'];
+    'started', 'ended', 'acts', 'handoff', 'guard', 'pause', 'lane_card', 'lane_acts', 'look', 'look_more', 'home', 'readonly', 'role'];   // role: another home's helper (runKindOf)
   const PROG = ['line', 'done', 'total', 'items', 'alarms'], PACE = ['budget_min', 'handoffs', 'words'], CLOSURE = ['state', 'mark', 'words', 'reviewed', 'followed'], BRANCH = ['exists', 'ahead', 'behind'], CHILD = ['id', 'kind', 'state'];
   const keep = (x, ks) => Object.fromEntries(ks.filter(k => k in x).map(k => [k, x[k]]));
   const liveRow = n => ['running', 'queued', 'alive'].includes(n.state);   // alive: a talk session that runs
