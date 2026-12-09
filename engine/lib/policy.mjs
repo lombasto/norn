@@ -400,6 +400,7 @@ export const SECTION_RULES=[
   [/^policy\.launch\./,'advanced/harness'],
   [/^policy\.cadence\./,'checkins/schedule'],
   [/^policy\.checkin\./,'checkins/schedule'],
+  [/^policy\.tick\./,'checkins/schedule'],   // tick-limit S1: the tick's time limit sits beside the interval that schedules it
   [/^(checkin_gate|checkin_max_quiet_min|checkin_quiet_max_min)$/,'checkins/schedule'],
   [/^(checkin_model|checkin_effort|checkin_minor_model|checkin_minor_effort)$/,'checkins/model'],
   [/^(checkin_executor|checkin_executor_trial)$/,'advanced/harness'],
