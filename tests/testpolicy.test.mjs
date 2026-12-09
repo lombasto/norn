@@ -4,10 +4,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { mkTmp } from './helpers/tmp.mjs';
 import { classify } from '../engine/lib/testcmd.mjs';
 import { pickTests } from '../engine/lib/cisuite.mjs';
-import { testsPolicy, testsFree, policyWords, fullSuiteDeny, testsCheck, testMsOf, testRunOf, readTestRun, pickRun } from '../engine/lib/testpolicy.mjs';
+import { testsPolicy, testsFree, policyWords, fullSuiteDeny, testsCheck, testMsOf, testRunOf, readTestRun, pickRun, pickInRepo, listedIn } from '../engine/lib/testpolicy.mjs';
 import { cacheDirOf, logFile } from '../engine/lib/testcache.mjs';
 
 const DEF = { mode: 'light', run_budget_min: 3, browser: 'ci', full_suite: 'deny' };
@@ -221,4 +222,39 @@ test('pickRun: light and changed pick the recorded readers of a changed doc (onl
     assert.deepEqual(pickRun({ mode, changed: ['engine/prompts/CHECKIN.md'], tests, read, impact }), { run: ['tests/a.test.mjs', 'tests/lint.test.mjs'], none: [], left: [] }, mode);
     assert.deepEqual(pickRun({ mode, changed: ['engine/prompts/CHECKIN.md'], tests, read }), { run: ['tests/lint.test.mjs'], none: [], left: [] }, `${mode}: impact null`);
   }
+});
+
+// pick-lists S1 (RM-b-73): a test whose `// lists:` header matches an added, removed or renamed path runs in both modes; an edit does not pick it
+test('pickRun: a // lists: test runs for a listed (added, removed, renamed) path in light and changed mode, not for an edit of the same path', () => {
+  const src = { 'tests/rows.test.mjs': "// lists: engine/lib/**\nimport test from 'node:test';", 'tests/other.test.mjs': "import test from 'node:test';" };
+  const tests = Object.keys(src), read = f => src[f] ?? null;
+  for (const mode of ['light', 'changed']) {
+    assert.deepEqual(pickRun({ mode, changed: ['engine/lib/new.mjs'], listed: ['engine/lib/new.mjs'], tests, read }).run, ['tests/rows.test.mjs'], mode);
+    assert.deepEqual(pickRun({ mode, changed: ['engine/lib/new.mjs'], tests, read }).run, [], `${mode}: an edit`);
+  }
+});
+
+// controller note (9 Dec): a run that adds a file under engine/lib or engine/dash and runs `norn tests run --changed` is given
+// tests/codemapgraph.test.mjs (every engine/lib and engine/dash file in one code-areas.json row) - the miss of PRs #748 and #756
+test('pickRun over the repo\'s own tests: an added engine/lib or engine/dash module picks tests/codemapgraph.test.mjs; an edit of one does not', () => {
+  const REPO = path.join(import.meta.dirname, '..'), read = f => { try { return fs.readFileSync(path.join(REPO, f), 'utf8'); } catch { return null; } };
+  const tests = fs.readdirSync(path.join(REPO, 'tests')).filter(f => f.endsWith('.test.mjs')).map(f => `tests/${f}`);
+  for (const f of ['engine/lib/zz-new.mjs', 'engine/dash/zz-new.mjs']) for (const mode of ['light', 'changed']) assert.ok(pickRun({ mode, changed: [f], listed: [f], tests, read }).run.includes('tests/codemapgraph.test.mjs'), `${mode} ${f}`);
+  assert.ok(!pickRun({ mode: 'light', changed: ['engine/lib/savings.mjs'], tests, read }).run.includes('tests/codemapgraph.test.mjs'), 'an edit');
+});
+
+test('listedIn / pickInRepo: against a base, the committed add, the delete, the untracked file and both sides of a rename; no base, what HEAD does not hold or the tree lost', () => {
+  const t = mkTmp('meta-tp-listed-'), g = (...a) => { const r = spawnSync('git', ['-C', t, ...a], { encoding: 'utf8', windowsHide: true }); assert.equal(r.status, 0, r.stderr); return r.stdout; };
+  const w = (f, x) => { fs.mkdirSync(path.dirname(path.join(t, f)), { recursive: true }); fs.writeFileSync(path.join(t, f), x); };
+  w('engine/lib/a.mjs', ''); w('engine/lib/b.mjs', ''); w('engine/lib/c.mjs', ''); w('tests/rows.test.mjs', "// lists: engine/lib/*.mjs\nimport test from 'node:test';\n");
+  g('init', '-q', '-b', 'main'); g('add', '-A'); g('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'base');
+  g('switch', '-q', '-c', 'lane'); w('engine/lib/a.mjs', 'x'); w('engine/lib/new.mjs', ''); g('add', '-A'); g('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'add');
+  assert.deepEqual(listedIn(t, ['engine/lib/a.mjs', 'engine/lib/new.mjs'], 'main'), ['engine/lib/new.mjs'], 'the committed add, not the edit');
+  assert.deepEqual(pickInRepo(t, null, 'light', ['engine/lib/a.mjs', 'engine/lib/new.mjs'], 'main').run, ['tests/rows.test.mjs']);
+  assert.deepEqual(listedIn(t, ['engine/lib/a.mjs', 'engine/lib/new.mjs']), [], 'no base: a committed add is in HEAD, so not seen');
+  g('mv', 'engine/lib/b.mjs', 'engine/lib/b2.mjs'); fs.rmSync(path.join(t, 'engine/lib/c.mjs')); w('engine/lib/u.mjs', '');
+  assert.deepEqual(listedIn(t, [], 'main').sort(), ['engine/lib/b.mjs', 'engine/lib/b2.mjs', 'engine/lib/c.mjs', 'engine/lib/new.mjs', 'engine/lib/u.mjs']);
+  assert.deepEqual(listedIn(t, ['engine/lib/a.mjs', 'engine/lib/b2.mjs', 'engine/lib/c.mjs', 'engine/lib/u.mjs']).sort(), ['engine/lib/b2.mjs', 'engine/lib/c.mjs', 'engine/lib/u.mjs'], 'staged, removed, untracked');
+  assert.deepEqual(pickInRepo(t, null, 'light', ['engine/lib/a.mjs']).run, [], 'an edit only');
+  assert.deepEqual(listedIn(mkTmp('meta-tp-nogit-'), ['x/gone.mjs'], 'main'), ['x/gone.mjs'], 'no git: the removed paths');
 });

@@ -6,7 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { pickTests } from '../engine/lib/cisuite.mjs';
+import { pickTests, nameStatusOf } from '../engine/lib/cisuite.mjs';
 
 const REPO = path.join(import.meta.dirname, '..');
 const G = { graph: true };
@@ -50,4 +50,31 @@ test('repo: a change of slop/host.mjs picks long-prompt.test.mjs through the gra
   const tests = fs.readdirSync(path.join(REPO, 'tests')).filter(f => f.endsWith('.test.mjs')).map(f => `tests/${f}`);
   assert.ok(pickTests(['engine/lib/slop/host.mjs'], tests, read, Infinity, null, G).run.includes('tests/long-prompt.test.mjs'));
   for (const opt of [undefined, G]) assert.ok(pickTests(['engine/lib/slop/check.mjs'], tests, read, 0, null, opt).run.includes('tests/done-slop.test.mjs'), String(opt));
+});
+
+// pick-lists S1 (RM-b-73): PRs #748 and #756 each added an engine/lib file and went green; main went red on tests/codemapgraph.test.mjs,
+// which checks the folder's LISTING (every engine/lib file in one code-areas.json row) and which no pick saw
+test('// lists: engine/lib/*.mjs picks its test when the change adds, removes or renames a file the glob matches, not when it only edits one', () => {
+  const src = { 'tests/rows.test.mjs': "// every module in one row\n// lists: engine/lib/*.mjs\nimport test from 'node:test';", 'tests/late.test.mjs': "import test from 'node:test';\n// lists: engine/lib/*.mjs" };
+  const tests = Object.keys(src), read = f => src[f] ?? null, by = ns => { const d = nameStatusOf(ns); return pickTests(d.changed, tests, read, 20, null, { listed: d.listed }).run; };
+  for (const ns of ['A\tengine/lib/new.mjs', 'D\tengine/lib/old.mjs', 'R087\tengine/lib/old.mjs\tengine/lib/new.mjs', 'R100\tengine/lib/old.mjs\tdocs/old.mjs', 'R100\tdocs/x.mjs\tengine/lib/x.mjs'])
+    assert.deepEqual(by(ns), ['tests/rows.test.mjs'], ns);
+  for (const ns of ['M\tengine/lib/x.mjs', 'A\tengine/lib/sub/x.mjs', 'A\tengine/dash/x.mjs', '']) assert.deepEqual(by(ns), [], ns || 'no change');
+  assert.deepEqual(pickTests(['engine/lib/new.mjs'], tests, read).run, [], 'no listed paths given: an edit, the header picks nothing');
+});
+
+test('nameStatusOf: changed is what --name-only gives (a rename\'s new side); listed holds the adds, deletes, a copy\'s new side and both sides of a rename', () => {
+  assert.deepEqual(nameStatusOf('M\ta.mjs\nA\tb\\c.mjs\nD\td.mjs\nR075\te.mjs\tf.mjs\nC100\tg.mjs\th.mjs\nT\ti.mjs\n\n'),
+    { changed: ['a.mjs', 'b/c.mjs', 'd.mjs', 'f.mjs', 'h.mjs', 'i.mjs'], listed: ['b/c.mjs', 'd.mjs', 'e.mjs', 'f.mjs', 'h.mjs'] });
+  assert.deepEqual(nameStatusOf(''), { changed: [], listed: [] });
+});
+
+test('repo replay of PR #756 (added engine/lib/ratelift.mjs): its name-status puts tests/codemapgraph.test.mjs into the PR pick; an edit-only change does not', () => {
+  const read = f => { try { return fs.readFileSync(path.join(REPO, f), 'utf8'); } catch { return null; } };
+  const tests = fs.readdirSync(path.join(REPO, 'tests')).filter(f => f.endsWith('.test.mjs')).map(f => `tests/${f}`);
+  const d = nameStatusOf(['M\tengine/bin/cmd/ops.mjs', 'A\tengine/lib/ratelift.mjs', 'M\tengine/lib/status.mjs', 'M\tengine/lib/tick.mjs', 'M\ttests/fixtures/cli-help/help-all.txt',
+    'M\ttests/fixtures/cli-help/help.txt', 'M\ttests/fixtures/cli-help/usages.json', 'A\ttests/ratelift.test.mjs', 'M\ttests/status.test.mjs'].join('\n'));
+  assert.ok(pickTests(d.changed, tests, read, Infinity, null, { ...G, listed: d.listed }).run.includes('tests/codemapgraph.test.mjs'));
+  assert.ok(!pickTests(['engine/lib/savings.mjs'], tests, read, 20, null, { listed: [] }).run.includes('tests/codemapgraph.test.mjs'), 'an edit of an engine/lib module');
+  assert.ok(pickTests(['engine/dash/pages/new-acts.mjs'], tests, read, 0, null, { listed: ['engine/dash/pages/new-acts.mjs'] }).run.includes('tests/docs-views.test.mjs'));
 });
