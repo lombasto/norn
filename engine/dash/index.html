@@ -87,7 +87,7 @@ import { matchText, syncLines, setHead } from '/pages/settings.mjs';
 import { LANE_SHOW, LANE_SHOW_DEFAULT } from '/pages/lanes.mjs';
 import { runsViewOf, runsViewQs } from '/pages/runs.mjs';
 import { acts as laneActs, laneEsc, placeOf, placeQs, placeEl, laneAt, planHz } from '/pages/lanes-acts.mjs';
-import { acts as runActs, runsClose } from '/pages/runs-acts.mjs';
+import { acts as runActs, runsClose, runLoad } from '/pages/runs-acts.mjs';
 import { acts as contextActs } from '/pages/context-acts.mjs';
 import { acts as inboxActs, answerPaint, recLand, liveTick, pickClick, pickKey, pickInput, pickKeep, pickFocus, proseFit, proseLinks, proseKeys } from '/pages/inbox-acts.mjs';
 import { acts as ledgerActs, mailGo } from '/pages/ledger-acts.mjs';
@@ -431,7 +431,7 @@ function paintMain(d) {
   if (S.tab === 'docs') S.docPop = Number($('#main details.dmark[open]')?.dataset.pop) || null;   // doc-findings-view S3: an open marker popover is drawn open again (the DOM, not 'toggle': a repaint can beat it)
   const host = S.tab === 'settings' ? $('#setview-body') : $('#main'), had = paintedOn === `${S.project}|${S.tab}` ? rowKeys(host) : null; paintedOn = `${S.project}|${S.tab}`;   // S14: rows new since the last paint of this page fade in (another page: the swap)
   useCount.count(...pageFn(S.tab));   // RM-a-95 S2: a paint is a call of the page module's render function
-  const html = renderTab(S.tab, d, { find: S.tab === 'docs' ? S.docFind : null, docShow: S.docShow, pop: S.docPop, theme: S.theme, run: S.run, strip: S.ov ?? null, project: S.project, setCat: S.setCat, setLevel: S.setLevel, syncOut: S.syncOut, sanitize, prose: proseKeys(C), look: look(), art: assetImg, rm: S.rm, adoptAsk: S.adoptAsk, edits: S.adoptEdits, laneShow: S.laneShow, laneOpen: S.laneOpen, laneType: S.laneType, runsView: S.runsView, testsRt: S.testsRt, archiving: S.archiving, laneRefused: S.laneRefused, laneUndo: S.laneUndo, laneDetail: S.laneDetail, laneDet: S.laneDet, laneFile: S.laneFile, br: S.br, brUndo: S.brUndo });
+  const html = renderTab(S.tab, d, { find: S.tab === 'docs' ? S.docFind : null, docShow: S.docShow, pop: S.docPop, theme: S.theme, run: S.run, strip: S.ov ?? null, project: S.project, setCat: S.setCat, setLevel: S.setLevel, syncOut: S.syncOut, sanitize, prose: proseKeys(C), look: look(), art: assetImg, rm: S.rm, adoptAsk: S.adoptAsk, edits: S.adoptEdits, laneShow: S.laneShow, laneOpen: S.laneOpen, laneType: S.laneType, runsView: S.runsView, testsRt: S.testsRt, archiving: S.archiving, laneRefused: S.laneRefused, laneUndo: S.laneUndo, laneDetail: S.laneDetail, laneDet: S.laneDet, laneFile: S.laneFile, runDet: S.runDet, br: S.br, brUndo: S.brUndo });
   if (!(html === S.painted && host.querySelector('#code-map-frame, #docs-split'))) host.innerHTML = html;   // ... and an unchanged Docs file is not drawn again (S3: its lit lines, its open popover stay)
   S.painted = html;
   if (S.tab === 'docs') { document.documentElement.style.setProperty('--hdr-h', ($('header')?.offsetHeight || 0) + 'px'); if (S.docHover) lightFind(host, S.docHover.id, S.docHover.lit); }   // the pinned bar sticks under the header; a hover outlives a repaint that drew the file anew
@@ -439,6 +439,7 @@ function paintMain(d) {
   draftsRestore(keep); answerPaint(false); dirPaint(false); pickFocus(pk);   // inbox-live S1: an answer in flight (or refused) shows on the new page too; S3: so does the selected option card, with the focus it had
   proseLinks(C);   // readable-text S2: a path or GRD chip no key opened is asked about once a session; an answer makes it open its file / doc / run
   mountFeed(); for (const [k, run, top] of rs) { const el = $(k); if (el && (el.dataset.run ?? '') === run) el.scrollTop = top; } if (rrow) document.getElementById(rrow)?.focus({ preventScroll: true });   // the run document's live feed: its slot, else it stops
+  const need = $('#run-doc[data-need]'); if (need) queueMicrotask(() => runLoad(S, need.dataset.project, need.dataset.run, C));   // runs-size S2a: an ended run's drawer loads its run whole (GET /api/run); one place asks, as every way the drawer opens paints here
   cwin.page(S.tab);   // W1 + X2c: the window hosts the conversation on every page
   chatFollow();
   if (lcard) document.getElementById(lcard)?.querySelector('.lhov > :first-child')?.focus();
