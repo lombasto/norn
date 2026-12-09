@@ -7,7 +7,6 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
 import { treeOf, killsFile, readKills } from '../engine/lib/kills.mjs';
 import { killTree, killTreeAsync } from '../engine/lib/killtree.mjs';
 import { procList } from '../engine/lib/jobguard.mjs';
@@ -15,7 +14,6 @@ import { sweepLost, relaunchLost, endLost, hbPath, bootPath } from '../engine/li
 import { record, loadState } from '../engine/lib/records.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
-const REPO = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const alive = pid => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
 async function gone(pid, ms = 5000) { const t0 = performance.now(); while (alive(pid) && performance.now() - t0 < ms) await sleep(50); return !alive(pid); }
@@ -76,14 +74,6 @@ test('a real tree: the target and the grandchild it started die through the walk
   killTree(p.pid, { state, killer: 'tree-kill test', reason: 'real tree' });
   assert.equal(await gone(p.pid), true); assert.equal(await gone(kid), true);
   assert.ok(readKills(killsFile(state)).some(k => k.pid === kid), 'the grandchild has its receipt');
-});
-
-test('no tree kill in engine/ or the tests helper spawns taskkill with /T: every one goes through the one walk (killtree.mjs)', () => {
-  const files = [];
-  const walk = d => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const f = path.join(d, e.name); if (e.isDirectory()) { if (e.name !== 'node_modules') walk(f); } else if (/\.(mjs|js|cjs)$/.test(e.name)) files.push(f); } };
-  walk(path.join(REPO, 'engine')); walk(path.join(REPO, 'tests', 'helpers'));
-  const hit = files.filter(f => /taskkill(\.exe)?['"]\s*,\s*\[[^\]]*['"][/-]T['"]/i.test(fs.readFileSync(f, 'utf8'))).map(f => path.relative(REPO, f));
-  assert.deepEqual(hit, []);
 });
 
 // ---------- the end: a run killed from outside says so and is resumed ----------

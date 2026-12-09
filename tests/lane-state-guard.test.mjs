@@ -32,6 +32,9 @@
 // (its rows from the deliverables child's view) is dead, and so is a delivery fact stamped with the time the rows were rebuilt
 // (dlv_rows.at) and the second "not read" phrase. The Lanes row's landing chip said a merge was queued or running beside the state line
 // that says it: laneKind, laneType's `now` and the css class lane-kind are dead (no alias: the type chip stays the type).
+// Every row reads the text of every engine/lib, bin and dash file (FILES, built once), so an edit anywhere can turn one red: every
+// pick takes this file (RM-b-73, beside tests/repo-greps.test.mjs).
+// reads: **
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

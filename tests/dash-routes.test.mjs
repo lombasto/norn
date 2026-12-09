@@ -223,7 +223,7 @@ test('the census counts every GET of the controller and Add a project (the chat\
 });
 
 // W9D9: Settings (the page, the save with its schedule step, the review, Undo, the models refresh, the notify test, Settings > Sync's
-// POSTs under /api/sync/) and the Ledger page (its Homes and Claims blocks, which Settings > Sync reads through cx.use('ledger'))
+// POSTs under /api/sync/) and the Ledger page (its Homes and Claims blocks; Settings > Sync builds its own Homes rows)
 const SETTINGS_KEYS = ['GET /api/settings', 'POST /api/models/refresh', 'POST /api/notify-test', 'POST /api/settings', 'POST /api/settings/capacity-undo', 'POST /api/settings/review', 'POST /api/sync/*'];
 const LEDGER_KEYS = ['GET /api/ledger'];
 test('Settings and the Ledger page are routes/settings.mjs and routes/ledger.mjs: their keys there, their literals and stretches gone from server.mjs', () => {
@@ -238,7 +238,7 @@ test('Settings and the Ledger page are routes/settings.mjs and routes/ledger.mjs
   }
   for (const k of SETTINGS_KEYS.filter(x => x.startsWith('POST '))) assert.equal(built.settings.routes[k].free === true, k === 'POST /api/notify-test', `${k} ${k === 'POST /api/notify-test' ? 'runs outside' : 'waits in'} the serial queue, as it did`);
   for (const n of ['saveSettings', 'catalogueOf', 'capsRec', 'profileFor', 'profileNow', 'decNum']) assert.equal(typeof built.settings.share?.[n], 'function', `Settings shares ${n} (cx.use('settings'))`);
-  assert.equal(typeof built.ledger.share?.syncBlocks, 'function', 'Settings > Sync reads the Homes rows through cx.use(\'ledger\').syncBlocks');
+  assert.equal(built.ledger.share, undefined, 'the ledger module shares nothing: Settings > Sync builds its own Homes rows (settings-speed S1)');
   for (const n of ['syncWork', 'schedule', 'catalogueOf', 'capsRec', 'profileFor', 'profileNow', 'decNum']) assert.ok(!new RegExp(`\\b${n}\\b`).test(SERVER), `server.mjs still names ${n}`);
 });
 

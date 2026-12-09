@@ -14,6 +14,7 @@ import { record, readEvents } from '../engine/lib/records.mjs';
 import { BUDGETS } from '../engine/dash/speedwatch.mjs';
 import { renderTab } from '../engine/dash/ui.mjs';
 import { recView, recordsLoad, REC_KINDS, REC_STATES, REC_AGES } from '../engine/dash/pages/ledger.mjs';
+import { recordsBuilds } from '../engine/dash/routes/records.mjs';
 
 const U = '/api/records?project=kestrel', B = BUDGETS.routes['/api/records'], DAY = 864e5, NOW = Date.now(), iso = ms => new Date(ms).toISOString().replace(/\.\d{3}Z$/, 'Z');
 const WORDS = 'the step waits for its review before it lands and the lane keeps its own branch while the queue holds the next one back'.split(' ');
@@ -47,25 +48,32 @@ async function allOf(f, view) {
   return { directive: d.directives, decision: d.decisions, d };
 }
 
-test('GET /api/records on the live shape: one page inside its KB, no process start, no sync log read, warm well inside its time', { timeout: 300000 }, async () => {
+test('GET /api/records on the live shape: one page inside its KB, no process start, no sync log read, a warm read builds nothing, warm well inside its time', { timeout: 300000 }, async () => {
   const f = await fx();
   try {
-    const first = await fetch(f.url + U), body = await first.text();
+    const n0 = recordsBuilds.n, first = await fetch(f.url + U), body = await first.text();
     assert.equal(first.status, 200, body.slice(0, 300));
-    const d = JSON.parse(body), ms = [];
+    const d = JSON.parse(body), ms = [], built = recordsBuilds.n;
+    assert.equal(built - n0, 1, 'the cold GET weighs the rows once');
     assert.ok(Buffer.byteLength(body) <= B.kb * 1024, `${Math.round(Buffer.byteLength(body) / 1024)} KB > the budget's ${B.kb} KB`);
     assert.deepEqual([d.directives.length, d.decisions.length], [d.size, d.size], 'the newest page of each table');
     assert.ok(d.counts.shown.decision > 1000 && d.counts.shown.directive > 100, JSON.stringify(d.counts.shown));
     const h = renderTab('records', d, { now: NOW, project: 'kestrel', recView });
     assert.equal((h.match(/data-act="sub-more"/g) ?? []).length, 2, 'a "Show older" under each table');
-    for (let i = 0; i < 7; i++) { const t = performance.now(); await (await fetch(f.url + U)).arrayBuffer(); ms.push(performance.now() - t); }
+    // records-speed S2: each warm read in the order read, with its answer's Server-Timing (app: the handler, prime: the store poll) and the
+    // rebuilds it made - a slow read with 0 builds waited for the loop (a load red), a rebuild names the key that moved (CI 48221242785)
+    for (let i = 0; i < 7; i++) { const t = performance.now(), n = recordsBuilds.n, r = await fetch(f.url + U); await r.arrayBuffer();
+      const st = Object.fromEntries((r.headers.get('server-timing') ?? '').split(',').map(x => x.trim().match(/^(\w+);dur=([\d.]+)/)).filter(Boolean).map(m => [m[1], m[2]]));
+      ms.push({ ms: performance.now() - t, app: st.app ?? '-', prime: st.prime ?? '-', builds: recordsBuilds.n - n }); }
+    const warm = recordsBuilds.n - built, reads = ms.map(x => `${Math.round(x.ms)} ms (app ${x.app}, prime ${x.prime}, ${x.builds} builds)`).join('; ');
+    assert.equal(warm, 0, `7 warm reads rebuilt ${warm} times, moved: ${recordsBuilds.why.slice(-warm).map(k => k.join('+')).join(', ')} (${reads})`);
     const sp = (await f.get('/api/speed')).data, c = sp.census?.['/api/records'] ?? {};   // a route with nothing to name has no census row
     assert.ok(sp.census, 'the speed watch counts the answers');
     assert.deepEqual(c.starts ?? [], [], 'no process start in the request');
     assert.deepEqual((c.log_reads ?? []).filter(x => /^sync /.test(x.path ?? x)), [], 'no sync log read in the request');
     assert.deepEqual(c.sync_reads ?? [], [], 'no sync file read in the request');
-    ms.sort((a, b) => a - b);
-    assert.ok(ms[3] <= B.p95_ms * 2, `warm median ${ms[3].toFixed(0)} ms (all: ${ms.map(Math.round).join(' ')})`);
+    const med = ms.map(x => x.ms).sort((a, b) => a - b)[3];
+    assert.ok(med <= B.p95_ms * 2, `warm median ${med.toFixed(0)} ms (in read order: ${reads})`);
   } finally { await f.done(); }
 });
 
