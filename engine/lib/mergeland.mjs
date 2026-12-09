@@ -14,7 +14,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { boundedSync } from './bounded.mjs';
 import { makeGit } from './dlvgit.mjs';
-import { ownRevs } from './gitfacts.mjs';
+import { ownRevs, dirtyLines } from './gitfacts.mjs';
 import { mergeConfig } from './mergecfg.mjs';
 import { readPrs } from './prcache.mjs';
 import { loadDeliverables, readAutoTries, noteAutoTry, handDeliverable, verdictHold, verdictRow, deliversOf, droppedIn } from './deliverables.mjs';
@@ -175,7 +175,9 @@ export function openPrs(o) {
   const { repo, wt, branches, main = 'main', remote = 'origin', stateDir = null, run = null, git = makeGit(), gh = makeGh(), door = null, riskDir = wt, auto = true, waitMin = checkWaitMin(), review = 'none', briefsDir } = o;
   const all = why => branches.map(branch => ({ branch, status: 'refused', why }));
   if (!branches?.length) return [{ branch: '', status: 'refused', why: 'no lane branch named (--branch)' }];
-  if ((git(wt, ['status', '--porcelain', '--untracked-files=no'], { allowFail: true }) ?? 'x').trim()) return all(`the merge worktree ${fwd(wt)} has uncommitted changes (or is no git worktree): commit the merge first`);
+  // stat-dirty S3: a size-only line (its stored size stale, its content the index's) has nothing to commit; the status is split untrimmed (its first ` M`)
+  const st = git(wt, ['status', '--porcelain', '--untracked-files=no'], { allowFail: true });
+  if (st == null || dirtyLines(st.split(/\r?\n/).filter(s => s.trim()), args => git(wt, args, { allowFail: true })).length) return all(`the merge worktree ${fwd(wt)} has uncommitted changes (or is no git worktree): commit the merge first`);
   if (git(wt, ['rev-parse', '-q', '--verify', 'MERGE_HEAD'], { allowFail: true })) return all(`a merge is in progress in ${fwd(wt)}: commit or abort it first`);
   const slug = ghSlug(git(repo, ['remote', 'get-url', remote], { allowFail: true }));
   if (!slug) return all(`the ${remote} remote of ${fwd(repo)} is no GitHub repo: no PR can be opened`);
