@@ -901,4 +901,5 @@ test('B14 the copy act with no clipboard (plain http) or a refused one says why 
 test('B14 index.html\'s one click listener hands the click to the act (its point picks the copy control)', () => {
   const html = fs.readFileSync(path.join(DASH, 'index.html'), 'utf8');
   assert.match(html, /const ab = e\.target\.closest\('\[data-act\]'\), af = ab && ACTS\[ab\.dataset\.act\]; if \(af\) \{ af\(ab, C, e\); return; \}/);
+  assert.match(html, /ACTS\[k\] = \(b, c, e\) => \{ useCount\.count\(u, k\); return f\(b, c, e\); \}/, 'the counting wrapper every act runs through hands it on too');
 });
