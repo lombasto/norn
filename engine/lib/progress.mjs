@@ -265,7 +265,8 @@ function share(calls, from, to) {
 
 // ---------- alarms ----------
 const M = x => !Number.isFinite(x) ? '-' : x >= 1e6 ? (x / 1e6).toFixed(1) + 'M' : Math.round(x / 1e3) + 'k';
-const ACT = { 'let-run': 'nothing needed - let it run', mail: 'mail it (norn mail send --to run:<id>)', stop: 'stop it (the Stop button)', feed: 'open its Feed: the last calls show what it is on',
+// mail: the address is the bare run id and S / B are MAIL_USAGE's placeholders, so the command is accepted once the owner fills them in
+const ACT = { 'let-run': 'nothing needed - let it run', mail: 'mail it (norn mail send --to <id> --subject S --body B)', stop: 'stop it (the Stop button)', feed: 'open its Feed: the last calls show what it is on',
   pause: 'pause it (Pause: it stops at a clean point and hands off)' };
 // runs-look S1 (DIR-a-112): every reason a run needs a look has one shape - words, numbers (what was measured), against (the line it
 // crossed and what it is compared with; null when the alarm kept no detail: nothing is made up), fine (why it may be fine), fixes (the

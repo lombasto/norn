@@ -187,7 +187,8 @@ test('runs-look S1: the drawer explains each look reason - a tool-spam alarm wit
   assert.match(t, /<caption>files read<\/caption>[^]*<td class="mono">engine\/lib\/guard\.mjs<\/td><td>3 reads \(2 whole\)<\/td><td>~9k<\/td><td>5 %<\/td>/);
   assert.match(t, /<caption>largest results<\/caption>[^]*<td class="mono">test runner: node --test tests\/a\.test\.mjs<\/td><td>call 12<\/td><td>~41k<\/td>/);
   assert.match(t, /measured when raised, 30 min ago/);
-  assert.match(t, /You can: mail it \(norn mail send --to run:RUN-2\)/, 'the move names the run');
+  assert.match(t, /You can: mail it \(norn mail send --to RUN-2 --subject S --body B\)/, 'the move names the run by its mail address, with what mail send needs');
+  assert.doesNotMatch(t, /--to run:/, 'run:RUN-n is no mail address: mail send refuses it');
   const ended = docOf(renderTab('runs', d, { now: NOW, projects: [], runsView: runsViewOf(new URLSearchParams()), run: 'RUN-1' }));
   const c = ended.match(/<div class="rd-alarm[^"]*" role="alert">[^]*?<!--\/look-->/)?.[0] ?? '';
   assert.match(c, /chip warn">dirty work<[^]*may be fine<\/span><span>[^<]+[^]*You can: /);
