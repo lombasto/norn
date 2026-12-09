@@ -1,6 +1,6 @@
 // The Spend page (was Usage; ui-spend-slop, owner 2026-11-20): ONE screen - the last 24 h, the window's total, the runs, the guard,
 // the top 5 spenders and the check-ins in one line - and the details drawer (the dashboard's .drawer, its view in the URL as &sub=,
-// so Back closes it) with every breakdown: by lane, lane and stage, agent CLI, day, kind of work, check-ins, tokens, the forecast
+// so Back closes it) with every breakdown: by lane, lane and stage, agent CLI, day, kind of work, check-ins, saved by hand-offs, tokens, the forecast
 // (/api/plan) and the advice cards. "Where the tokens went", "what each kind of work costs" and "API spend" are views of it, not pages
 // of their own. The advice icon at the top counts the open cards and opens them; Clear all keeps every setting (one decision each).
 // Data: /api/usage (engine/lib/cost.mjs per project) + the status strip (ctx.strip.usage: billing and the guard, machine-wide).
@@ -10,7 +10,7 @@ import { closeBtn } from '../norn/assets.mjs';
 
 /** the drawer's views [id, label]: one breakdown at a time (&sub=<id>); no sub = the drawer is closed */
 export const SPEND_VIEWS = [['lane', 'By lane'], ['stage', 'Lane and stage'], ['cli', 'Agent CLI'], ['day', 'By day'], ['work', 'Kind of work'],
-  ['checkins', 'Check-ins'], ['tokens', 'Tokens'], ['forecast', 'Forecast'], ['advice', 'Advice']];
+  ['checkins', 'Check-ins'], ['saved', 'Saved'], ['tokens', 'Tokens'], ['forecast', 'Forecast'], ['advice', 'Advice']];
 export const spendView = sub => (SPEND_VIEWS.some(([k]) => k === sub) ? sub : null);
 
 // META-TEND P4: one model-advice card - what, why (the measured numbers), the vendor source and the day it was read (stale = past the
@@ -255,6 +255,39 @@ function keysTable(w) {
   return `<div class="tablecard" id="spend-keys"><h3>By model version <span class="mute small">each agent CLI's model, context window and effort, ${w.window === 'week' ? 'since the weekly reset' : 'last 7 days'} · every column: norn usage --week --by model</span></h3>
    <table><thead><tr><th>model</th><th>window</th><th>effort</th><th>runs</th><th>turns</th><th>context per turn</th><th>$ at list price</th><th>~% of week</th><th>$ per done task</th><th>how the runs ended</th></tr></thead><tbody>${body}</tbody></table></div>`;
 }
+// savings S2 (RM-b-23, SAVINGS.md 7.2 / 7.3): what the hand-offs saved against one plain session per task, from the reading the tick
+// stored (/api/usage part.savings; none yet = not measured, never a zero). Always "about", always the range, the check-in cost and the
+// net beside the saving; a negative net as it is, in the warning colour (Q-b-14). The words are norn savings' (lib/savings.mjs formatSavings).
+const whole = v => `${v < 0 ? '-' : ''}$${Math.abs(Math.round(v))}`, signed = v => (Math.round(v) > 0 ? '+' : '') + whole(v), range = (x, f = whole) => `${f(x.low)} to ${f(x.high)}`;
+function savedLine(s) {
+  if (!s) return 'Hand-offs: not measured yet (the tick writes it)';
+  if (!s.runs) return `Hand-offs, last ${s.days} days: no ended work run with a transcript${s.unmeasured ? ` · not measured (${s.unmeasured})` : ''}`;
+  return `Hand-offs, last ${s.days} days: saved about <b>${whole(s.saved.central)}</b> (${range(s.saved)}) · check-ins cost ${$usd(s.checkins.usd)} · net about <b${s.net.central < 0 ? ' class="spend-neg"' : ''}>${signed(s.net.central)}</b> (${range(s.net, signed)}) <button type="button" class="lnk small" data-act="sub" data-sub="saved">details</button>`;
+}
+function counted(c) {
+  const kv = o => Object.entries(o).map(([w, n]) => `${n} ${w}`).join(', '), ruled = kv(c.alarms.ruled);
+  return `Counted, not priced: ${c.auto_resumes} auto-resumes after a hand-off · resumes refused ${kv(c.refused) || '0'} · ${c.slop_resumes} sent back by the slop check · orders ${c.orders.no_new_step} no-new-step / ${c.orders.handoff} hand-off · ${plural(c.alarms.raised, 'usage alarm')}${ruled ? ` (rulings: ${ruled})` : ''} · ${plural(c.pieces, 'piece')} of work, ${c.chained} continued by hand-off`;
+}
+// the Saved view: the sentence, four figures (the base .subsum grid: 2 x 2 on a phone), the what-if as ONE labelled sentence (no saving Norn
+// made: NOTES-S1 Open), the lane and stage table largest saving first (stacked rows on a phone), the counts, how this is estimated
+function savedView(s, ctx) {
+  const h = `<h2>Saved by hand-offs <span class="mute small">${s ? `ended runs, last ${s.days} days since ${esc(fmtTime(s.since, ctx.now))} · read ${esc(fmtTime(s.at, ctx.now))}` : ''}</span></h2>`;
+  if (!s) return `<section class="card" id="spend-saved-view">${h}<p class="small mute">Not measured yet (the tick writes it).</p></section>`;
+  const nm = s.unmeasured ? ` · not measured (${s.unmeasured}): no transcript` : '';
+  if (!s.runs) return `<section class="card" id="spend-saved-view">${h}<p class="small mute">No ended work run with a transcript in this window${nm}.</p></section>`;
+  const multi = s.units.filter(u => u.sessions > 1).sort((a, b) => b.saved_usd - a.saved_usd), one = s.units.length - multi.length, a = s.what_if.a, ratio = fin(s.priced_ratio) ? s.priced_ratio.toFixed(3) : dash;
+  const fig = (n, label, cls = '') => `<div class="subnum ${cls}"><b class="mono">${n}</b><span class="small mute">${label}</span></div>`;
+  const row = u => `<tr class="spend-unit"><td><b>${esc(u.lane ?? u.key)}</b> ${esc(u.stage ?? '')}</td><td data-label="sessions" class="mono">${u.sessions}</td><td data-label="actual" class="mono">${$usd(u.actual_usd)}</td>
+    <td data-label="one plain session" class="mono">${$usd(u.plain_usd)} <span class="mute">(${$usd(u.plain_low)} to ${$usd(u.plain_high)})</span></td><td data-label="saved" class="mono">${$usd(u.saved_usd)}</td><td data-label="peak context Norn / plain" class="mono">${mTok(u.peak)} / ${mTok(u.plain_peak)}</td></tr>`;
+  return `<section class="card" id="spend-saved-view">${h}
+   <p>The work cost <b>${$usd(s.actual_usd)}</b> in ${plural(s.runs, 'run')}. Run as one plain session per task, with no hand-off, the same model calls would have cost about <b>${whole(s.plain.central)}</b> (${range(s.plain)}).</p>
+   <div class="subsum">${fig(whole(s.saved.central), `saved about · ${range(s.saved)}`)}${fig($usd(s.checkins.usd), `check-ins cost · ${plural(s.checkins.ticks, 'check-in')}`)}${fig(signed(s.net.central), `net about · ${range(s.net, signed)}`, s.net.central < 0 ? 'warn' : '')}${fig(ratio, `priced / CLI cost · the CLI's own figure ${$usd(s.cli_usd)}`)}</div>
+   <p class="small">What if (not a saving Norn made): one plain session per lane would have cost ${range(s.what_if.lane)} more; one for the whole project ${range(s.what_if.all)} more (compacting at ${mTok(a[0])} to ${mTok(a.at(-1))}).</p>
+   ${multi.length ? `<table id="spend-saved-units"><thead><tr><th>lane and stage</th><th>sessions</th><th>actual</th><th>one plain session (range)</th><th>saved</th><th>peak context Norn / plain</th></tr></thead><tbody>${multi.map(row).join('')}</tbody></table>` : ''}
+   ${one ? `<p class="small mute">${plural(one, 'unit')} of one session: none: no hand-off</p>` : ''}
+   <p class="small">${counted(s.counts)}</p><p class="small mute">The price table is an estimate: priced / the CLI's cost ${ratio}${nm}</p>
+   <details class="spend-method"><summary>How this is estimated</summary><p class="small">${esc(s.method)}</p></details></section>`;
+}
 // the drawer's one view per project (maxPct: the lane table's bar scale, the window's biggest lane)
 const maxPct = rows => Math.max(0.01, ...spendGroup(rows, ['lane']).map(g => g.pct ?? 0));
 const VIEW = {
@@ -264,6 +297,7 @@ const VIEW = {
   day: p => spendTable('spend-day', 'By day', 'the day the run started', spendGroup(p.rows || [], ['day']).sort((a, b) => String(b.day).localeCompare(String(a.day))), ['day'], maxPct(p.rows || [])),
   work: p => classCard(p.classes, p.advice),
   checkins: p => checkinsView(p) + replayCard(p.replay),
+  saved: (p, ctx) => savedView(p.savings, ctx),
   tokens: (p, ctx) => tokensView(p, ctx, ctx.strip?.usage),
   forecast: (p, ctx, d) => forecastCard((d.forecasts || {})[p.project], ctx.now, ctx.strip?.usage?.models) || '<p class="small mute" id="spend-noforecast">No forecast for this project.</p>',
   advice: (p, ctx) => adviceStrip(p.advice, ctx),
@@ -276,7 +310,7 @@ function drawer(parts, open, d, ctx) {
    ${chips}<div class="spend-dbody" id="spend-view-${esc(open)}">${parts.map(p => (multi ? `<h3>${esc(p.project)}</h3>` : '') + VIEW[open](p, ctx, d)).join('') || '<p class="mute">No project.</p>'}</div></aside>`;
 }
 const BULB = '<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M8 1.5a4.5 4.5 0 0 0-2.6 8.2c.4.3.6.7.6 1.2v.6h4v-.6c0-.5.2-.9.6-1.2A4.5 4.5 0 0 0 8 1.5zM6 13.6h4M6.6 15h2.8" stroke="currentColor" stroke-width="1.4" fill="none" stroke-linecap="round"/></svg>';
-/** the page: the title line (Spend, the advice icon, Details), per project the tiles, the top 5 and the check-ins line; the drawer when d.sub is a view */
+/** the page: the title line (Spend, the advice icon, Details), the hand-off savings line, per project the tiles, the top 5 and the check-ins line; the drawer when d.sub is a view */
 export function spend(d, ctx) {
   const parts = d.parts || [], open = spendView(d.sub), u = ctx.strip?.usage ?? null, c = { ...ctx, refresh: d.account_refresh }, multi = ctx.project === 'all';
   const cards = parts.flatMap(p => p.advice?.cards || []), hot = cards.some(x => x.severity && x.severity !== 'low');
@@ -285,5 +319,6 @@ export function spend(d, ctx) {
   const part = p => `<section class="spend-part" id="spend-p-${esc(p.project)}">${multi ? `<h3>${esc(p.project)}</h3>` : ''}<div class="subsum spend-sum">${tiles(p, u)}</div>
    <div class="grid2 spend-grid"><section class="card" id="spend-topcard"><h2>Top 5 spenders <span class="mute small">${esc(p.week?.window === 'week' ? 'since the weekly reset' : 'last 7 days')}</span></h2>${topList(p.week, p.project)}</section>
    <section class="card" id="spend-checkins"><h2>Check-ins <button type="button" class="lnk small" data-act="sub" data-sub="checkins">details</button></h2><div class="small">${ckLine(p.checkins)}</div></section></div></section>`;
-  return head + (parts.map(part).join('') || '<p class="mute">No project.</p>') + (open ? drawer(parts, open, d, c) : '');
+  const saved = `<p class="small" id="spend-saved">${parts.map(p => (multi ? `<b>${esc(p.project)}</b>: ` : '') + savedLine(p.savings)).join('<br>')}</p>`;   // savings S2: one line under the title
+  return head + (parts.length ? saved : '') + (parts.map(part).join('') || '<p class="mute">No project.</p>') + (open ? drawer(parts, open, d, c) : '');
 }
