@@ -205,7 +205,7 @@ test('R2: a path chip draws each "/" part as one box; the copy icon stays on its
   assert.match(h, /<code class="pp" title="setup.mjs"><span class="ps">setup.mjs<\/span><\/code><button type="button" class="pcopy"[^]*?<\/button><\/span>&#39;s doctor line/, 'one part: one box');
   assert.equal(text(h).trim(), 'checks ids from tests/dash-pause.test.mjs and setup.mjs&#39;s doctor line', 'the text reads as written');
   assert.equal(pathOpen('engine/lib/nid.mjs:14', { code: 'engine/lib/nid.mjs' }, null).replace(/^<button[^>]*>|<\/button>$/g, ''), '<span class="pw"><span class="ps">…/</span><span class="ps">lib/</span></span><span class="ps">nid.mjs:14</span>', 'the opener draws the same parts');
-  assert.match(css, /\.ppath\{[^}]*white-space:nowrap/, 'no break between the path and its icon'); assert.doesNotMatch(css, /\.ppath \.pp\{[^}]*white-space/, 'the chip keeps nowrap'); assert.match(css, /\.ppath \.pw,\.ppath \.ps\{white-space:normal\}/, 'the parts wrap');
+  assert.match(css, /\.ppath\{[^}]*white-space:nowrap/, 'no break between the path and its icon'); assert.match(css, /\.ppath \.pp\{[^}]*white-space:nowrap/, 'the chip is nowrap itself (a thread\'s .ev code is pre-wrap)'); assert.match(css, /\.ppath \.pw,\.ppath \.ps\{white-space:normal\}/, 'the parts wrap');
   assert.match(css, /\.ppath \.ps\{[^}]*display:inline-block/, 'a part breaks inside only when it is wider than the line');
   assert.match(css, /@media \(hover:hover\) and \(pointer:fine\) and \(min-width:721px\)\{[^}]*\.pcopy\{opacity:0/, 'with a mouse the icon waits for hover or focus');
 });
