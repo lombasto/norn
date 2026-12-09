@@ -71,6 +71,22 @@ test('item near-misses: a declared part, a MERGE stage, a review, a helper; the 
   assert.deepEqual(collisions(I('brook', { state: 'new', items: ['RM-7'], scope: ['game/brook/**'] }), [brook]), []);
 });
 
+// collide-part S1 (COL-b-811): an item that names both lanes (links each lane or a run of it) runs them on purpose - no item case; a lane
+// that holds the item only through its brief's title warns, and the why names that lane and the link that ends it
+test('item: both intents carry it in linked -> no hit; one side does not -> item, warn, its why names that lane and norn road link; neither has linked -> as today', () => {
+  const brook = I('brook', { run: 'RUN-11', items: ['RM-7'], linked: ['RM-7'], touched: ['game/brook/flow.py'] });
+  const me = I('brook-shape', { state: 'new', items: ['RM-7'], scope: ['game/banks/**'] });
+  assert.deepEqual(collisions({ ...me, linked: ['RM-7'] }, [brook]), []);
+  const [h] = collisions({ ...me, linked: [] }, [brook]);
+  assert.deepEqual(kinds([h]), ['item:warn:part']);
+  assert.match(h.why, /^RM-7: lane brook holds it \(RUN-11 running\); RM-7 does not link lane brook-shape: norn road link RM-7 lane:brook-shape, or the part remedy$/);
+  assert.doesNotMatch(h.why, /declared part/);
+  assert.match(collisions(me, [{ ...brook, linked: [] }])[0].why, /does not link lane brook-shape or lane brook: norn road link RM-7 lane:brook-shape, norn road link RM-7 lane:brook, or the part remedy$/);
+  const today = collisions(me, [{ ...brook, linked: undefined }]);
+  assert.deepEqual(kinds(today), ['item:warn:part']);
+  assert.equal(today[0].items[0], 'RM-7');
+});
+
 test('incident 2/3 (a restructure): Exclusive: of a running lane meets my Scope -> territory/exclusive, hold; pick wait; two running lanes only warn', () => {
   const nav = I('web-nav', { run: 'RUN-20', scope: ['web/**'], exclusive: ['web/app.mjs', 'web/pages/**'], touched: ['web/app.mjs'] });
   const me = I('web-cap', { state: 'new', scope: ['web/pages/board.mjs', 'web/css/board.css'] });
