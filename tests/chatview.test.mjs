@@ -26,6 +26,7 @@ class El {
   appendChild(c) { return this.insertBefore(c, null); }
   insertBefore(c, ref) { c.parentNode?.children.splice(c.parentNode.children.indexOf(c), 1); const i = ref ? this.children.indexOf(ref) : -1; if (i < 0) this.children.push(c); else this.children.splice(i, 0, c); c.parentNode = this; return c; }
   remove() { if (this.parentNode) { this.parentNode.children.splice(this.parentNode.children.indexOf(this), 1); this.parentNode = null; } }
+  getBoundingClientRect() { return this.w.rect?.(this) ?? { top: 0, bottom: 0, height: 0 }; }   // B9: laid() gives the rows and the scroller a box
 }
 // the top-level elements of h: <tag attrs>inside</tag>, nested same tags counted
 function parse(h, w) {
@@ -43,9 +44,9 @@ const fakeDoc = () => { const w = { n: 0, texts: 0 }; return { w, createElement:
 const T = s => new Date(Date.parse('2026-12-07T10:00:00.000Z') + s * 1000).toISOString();
 const LINES = [{ ts: T(0), kind: 'segment', n: 1, why: 'first' }, { ts: T(1), kind: 'owner', text: 'hello' }, { ts: T(2), kind: 'text', text: 'hi there' }, { ts: T(3), kind: 'turn', ok: true }];
 // a view over a fake page: get answers the tail from `lines`; frames run only when the test says (frame()); now() is the test's clock
-function mk(lines = LINES) {
+function mk(lines = LINES, { get = () => ({ project: 'p', cursor: 0, count: lines.length, lines }) } = {}) {
   const doc = fakeDoc(), gets = [], frames = []; let clock = 1000;
-  const view = createChatView({ doc, get: async u => { gets.push(u); return { project: 'p', cursor: 0, count: lines.length, lines }; }, frame: fn => frames.push(fn), now: () => clock, every: () => 0 });
+  const view = createChatView({ doc, get: async u => { gets.push(u); return get(u); }, frame: fn => frames.push(fn), now: () => clock, every: () => 0, watch: () => ({ observe() {}, unobserve() {} }) });
   return { view, doc, gets, get ol() { return view.root.children.find(c => c.tagName === 'OL'); }, frame: () => { const f = frames.splice(0); for (const fn of f) fn(); return f.length; }, at: t => { clock = t; } };
 }
 const rows = ol => ol.children.filter(c => c.dataset?.key);
@@ -193,7 +194,7 @@ const SAY = { seq: 7, ts: T(5), who: 'owner', ev: 'say', text: 'why not sqlite?'
 // redrawn row goes to added too (again: no fade, no pin), and the page paints its marks on it (index.html: answerPaint)
 test('B6 a row the view redraws is handed to added again, and the page paints the pick on it', async () => {
   const doc = fakeDoc(), seen = [], lines = [];
-  const view = createChatView({ doc, get: async () => ({ project: 'p', cursor: 0, count: 0, lines }), frame: fn => fn(), now: () => 0, every: () => 0, added: (li, e, again) => seen.push([e.key, !!again, li]) });
+  const view = createChatView({ doc, get: async () => ({ project: 'p', cursor: 0, count: 0, lines }), frame: fn => fn(), now: () => 0, every: () => 0, watch: () => ({ observe() {}, unobserve() {} }), added: (li, e, again) => seen.push([e.key, !!again, li]) });
   await view.open('p'); view.side([QEV([])]); view.side([QEV([], { title: 'which store, now?' })]);
   const q = seen.filter(x => x[0] === 'nQ-1');
   assert.deepEqual(q.map(x => x.slice(0, 2)), [['nQ-1', false], ['nQ-1', true]], 'drawn, then redrawn: both handed to added'); assert.notEqual(q[0][2], q[1][2], 'the new row');
@@ -217,4 +218,55 @@ test('I2 his message in Q-n shows in the conversation tagged Q-n, the reply too'
   assert.equal(rows(h.ol).filter(r => /why not sqlite/.test(r.innerHTML)).length, 1, 'and the next read does not draw them again');
   h.view.side([QEV([SAY, REPLY], { resolved: true, closing: { who: 'checkin', text: REPLY.text, seq: 8 } })]);
   assert.ok(!rows(h.ol).some(r => r.dataset.key === 'q:Q-1:8'), 'a closed question\'s thread is not among the open threads');
+});
+
+// cw-scroll B9 (RM-b-99, the owner 9 Dec: "controller chat always starts scrolled to the very beginning"): the view owns the scroll place.
+// laid(h) lays the fake out as a browser would: each shown row of the thread ROW px tall, the scroller H px, scrollTop clamped to its
+// range, a row's box from its place (the scroller's top at y 0); scroll(y) is the reader's own scroll (its scroll event)
+const ROW = 100, BOX = 500;
+function laid(h) {
+  const r = h.view.root, shown = () => h.ol.children.filter(c => !c.hidden); let top = 0;
+  Object.defineProperties(r, { clientHeight: { value: BOX, configurable: true }, scrollHeight: { get: () => Math.max(BOX, shown().length * ROW), configurable: true },
+    scrollTop: { get: () => top, set: v => { top = Math.max(0, Math.min(Number(v), r.scrollHeight - BOX)); }, configurable: true } });
+  r.getBoundingClientRect = () => ({ top: 0, bottom: BOX, height: BOX });
+  h.doc.w.rect = el => { const i = shown().indexOf(el); return { top: i * ROW - top, bottom: (i + 1) * ROW - top, height: ROW }; };
+  return { r, scroll: y => { r.scrollTop = y; r.on.scroll?.(); }, gap: () => r.scrollHeight - r.scrollTop - r.clientHeight };
+}
+// a tail of n turns (his line, the answer, the turn's end): 2 rows each, n = 20 is 8 screens of the fake scroller
+const turnsOf = (n, from = 0) => Array.from({ length: n }, (_, k) => [{ ts: T(10 * (from + k)), kind: 'owner', text: `question ${from + k}` }, { ts: T(10 * (from + k) + 1), kind: 'text', text: `answer ${from + k}` }, { ts: T(10 * (from + k) + 2), kind: 'turn', ok: true }]).flat();
+const flush = () => new Promise(r => setImmediate(r));
+
+test('B9 the first fill shows the newest message: after open() the scroller is at its end', async () => {
+  const h = mk(turnsOf(20)), L = laid(h);
+  await h.view.open('p');
+  assert.ok(L.r.scrollHeight > 3 * BOX, `a tail taller than three screens (${L.r.scrollHeight} px)`);
+  assert.equal(L.gap(), 0, `the thread's end at the scroller's bottom edge (scrollTop ${L.r.scrollTop} of ${L.r.scrollHeight - BOX})`);
+  L.scroll(300); await h.view.open('p');
+  assert.equal(L.gap(), 0, 'a project switch or a rebuild fills at the end again, wherever the reader stood');
+});
+
+test('B9 at the end a new line, the words being written and a side event keep the end; scrolled up, nothing moves; a send goes to the end', async () => {
+  const h = mk(turnsOf(20)), L = laid(h); await h.view.open('p');
+  let i = 60; const line = l => h.view.event({ project: 'p', i: i++, line: { ts: T(900 + i), ...l } });
+  line({ kind: 'owner', text: 'one more' }); assert.equal(L.gap(), 0, 'a line at the end: still at the end');
+  h.view.event({ project: 'p', live: { kind: 'piece', text: 'writing' } }); h.frame(); assert.equal(L.gap(), 0, 'the answer being written: still at the end');
+  line({ kind: 'text', text: 'written' }); line({ kind: 'turn', ok: true }); assert.equal(L.gap(), 0, 'its whole line: still at the end');
+  h.view.side([{ key: 'r:RUN-9', ts: T(2000), cat: 'run', kind: 'run-start', run: 'RUN-9', lane: 'x' }]); assert.equal(L.gap(), 0, 'a side event: still at the end');
+  L.scroll(L.r.scrollTop - 600); const y = L.r.scrollTop;
+  line({ kind: 'owner', text: 'while he reads' }); assert.equal(L.r.scrollTop, y, 'scrolled up: a new line does not pull him down');
+  h.view.event({ project: 'p', live: { kind: 'piece', text: 'more words' } }); h.frame(); assert.equal(L.r.scrollTop, y, 'nor the words being written');
+  h.view.side([]); assert.equal(L.r.scrollTop, y, 'nor a side event');
+  h.view.sent(); assert.equal(L.gap(), 0, 'his own send: he asked to see his line, the end');
+  line({ kind: 'owner', text: 'his line' }); assert.equal(L.gap(), 0, 'and it follows from there');
+});
+
+test('B9 older() keeps the row the reader looked at at the same place on the screen', async () => {
+  const all = turnsOf(40), h = mk(all, { get: u => { const b = /before=(\d+)/.exec(u)?.[1], end = b ? Number(b) : all.length, from = Math.max(0, end - 60); return { project: 'p', cursor: from, count: all.length, lines: all.slice(from, end) }; } });
+  const L = laid(h); await h.view.open('p');
+  L.r.scrollTop = 30; const look = rows(h.ol).find(li => li.getBoundingClientRect().bottom > 0), y0 = look.getBoundingClientRect().top;
+  L.scroll(30); await flush(); await flush();
+  assert.equal(h.gets.length, 2, 'the scroll near the top read the older lines'); assert.match(h.gets[1], /before=60$/);
+  const now = rows(h.ol).find(li => li.dataset.key === look.dataset.key);
+  assert.ok(rows(h.ol).indexOf(now) > 30, 'the older rows are above it'); assert.ok(Math.abs(now.getBoundingClientRect().top - y0) <= 2, `the same row at the same y: ${y0} -> ${now.getBoundingClientRect().top}`);
+  assert.ok(L.gap() > 0 && L.r.scrollTop > 0, 'neither the end nor the top of the new rows');
 });
