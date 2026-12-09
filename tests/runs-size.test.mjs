@@ -56,14 +56,14 @@ test('GET /api/agents on home b\'s live shape: each part inside its KB, a lane c
     const ours = d => d.tree.filter(n => /^RUN-[12]\d\d$/.test(n.id) && Number(n.id.slice(4)) >= 100 && Number(n.id.slice(4)) < 100 + RUNS);
     t.diagnostic(`${said(h2, '2 h')}; ${said(h24, '24 h')} - before S1: ${said(before(h2), '2 h')}; ${said(before(h24), '24 h')}; a row of the 24 h answer: ${(1024 * kb(h24) / h24.tree.length).toFixed(0)} B`);
     assert.deepEqual([ours(h2).length, ours(h24).length], [RECENT, RUNS], 'the shape\'s runs in each window');
+    const one = ours(h2)[0], perKey = Object.entries(one).map(([k, v]) => [k, Buffer.byteLength(JSON.stringify(v ?? null)) + k.length + 4]).sort((a, b) => b[1] - a[1]);
+    t.diagnostic(`${one.id}: ${Buffer.byteLength(JSON.stringify(one))} B - ${perKey.map(([k, b]) => `${k} ${b}`).join(', ')}`);   // stage S2's table: the bytes per key of one row
     // the history part of the default window answers at most the route's KB; the 24 h one at most its share (the same KB a row)
     assert.ok(kb(h2) <= KB, `${said(h2, 'the 2 h history part')} (budget ${KB} KB)`);
     const share = KB * h24.tree.length / h2.tree.length;
     assert.ok(kb(h24) <= share, `${said(h24, 'the 24 h history part')} (its share ${share.toFixed(0)} KB: the same KB a row); ${said(h2, '2 h')}`);
     // no row's lane card has a progress key; the page's card of a row still prints the checklist and the Pace line (the row's own progress)
     for (const d of [h2, h24, live]) for (const n of nodes(d.tree)) assert.ok(!n.lane_card || !('progress' in n.lane_card), `${n.id}: its lane card carries no progress`);
-    const one = ours(h2)[0], perKey = Object.entries(one).map(([k, v]) => [k, Buffer.byteLength(JSON.stringify(v ?? null)) + k.length + 4]).sort((a, b) => b[1] - a[1]);
-    t.diagnostic(`${one.id}: ${Buffer.byteLength(JSON.stringify(one))} B - ${perKey.map(([k, b]) => `${k} ${b}`).join(', ')}`);   // stage S2's table: the bytes per key of one row
     assert.ok(one.lane_card && one.progress?.items.length === 6, `${one.id}: a card and its own six-item progress`);
     const page = await loadTab('runs', 'kestrel', get), d = { ...page, ...(await loadParts('runs', 'kestrel', page, get)), parts_loading: false }, now = Date.now();
     const html = renderTab('runs', d, { project: 'kestrel', now }), row = html.split('id="node-').find(x => x.startsWith(`${one.id}"`)) ?? '', card = row.match(/<div class="lcard"[^]*?<\/div><\/span>/)?.[0] ?? '';
