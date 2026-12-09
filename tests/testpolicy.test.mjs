@@ -237,7 +237,7 @@ test('pickRun: a // lists: test runs for a listed (added, removed, renamed) path
 // controller note (9 Dec): a run that adds a file under engine/lib or engine/dash and runs `norn tests run --changed` is given
 // tests/codemapgraph.test.mjs (every engine/lib and engine/dash file in one code-areas.json row) - the miss of PRs #748 and #756
 test('pickRun over the repo\'s own tests: an added engine/lib or engine/dash module picks tests/codemapgraph.test.mjs; an edit of one does not', () => {
-  const REPO = path.join(import.meta.dirname, '..'), read = f => { try { return fs.readFileSync(path.join(REPO, f), 'utf8'); } catch { return null; } };
+  const REPO = path.join(import.meta.dirname, '..'), read = f => { try { return fs.readFileSync(path.join(REPO, f), 'utf8'); } catch { return null; /* a module the pick names that is not on disk: read as one with no imports */ } };
   const tests = fs.readdirSync(path.join(REPO, 'tests')).filter(f => f.endsWith('.test.mjs')).map(f => `tests/${f}`);
   for (const f of ['engine/lib/zz-new.mjs', 'engine/dash/zz-new.mjs']) for (const mode of ['light', 'changed']) assert.ok(pickRun({ mode, changed: [f], listed: [f], tests, read }).run.includes('tests/codemapgraph.test.mjs'), `${mode} ${f}`);
   assert.ok(!pickRun({ mode: 'light', changed: ['engine/lib/savings.mjs'], tests, read }).run.includes('tests/codemapgraph.test.mjs'), 'an edit');

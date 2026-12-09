@@ -70,7 +70,7 @@ test('nameStatusOf: changed is what --name-only gives (a rename\'s new side); li
 });
 
 test('repo replay of PR #756 (added engine/lib/ratelift.mjs): its name-status puts tests/codemapgraph.test.mjs into the PR pick; an edit-only change does not', () => {
-  const read = f => { try { return fs.readFileSync(path.join(REPO, f), 'utf8'); } catch { return null; } };
+  const read = f => { try { return fs.readFileSync(path.join(REPO, f), 'utf8'); } catch { return null; /* a module the pick names that is not on disk: read as one with no imports */ } };
   const tests = fs.readdirSync(path.join(REPO, 'tests')).filter(f => f.endsWith('.test.mjs')).map(f => `tests/${f}`);
   const d = nameStatusOf(['M\tengine/bin/cmd/ops.mjs', 'A\tengine/lib/ratelift.mjs', 'M\tengine/lib/status.mjs', 'M\tengine/lib/tick.mjs', 'M\ttests/fixtures/cli-help/help-all.txt',
     'M\ttests/fixtures/cli-help/help.txt', 'M\ttests/fixtures/cli-help/usages.json', 'A\ttests/ratelift.test.mjs', 'M\ttests/status.test.mjs'].join('\n'));
