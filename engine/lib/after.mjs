@@ -90,19 +90,24 @@ function backIndex(runs) {
   return ix;
 }
 const backOf = (runs, r) => { if (!BACK_IX.has(runs)) BACK_IX.set(runs, backIndex(runs)); return BACK_IX.get(runs).get(r.id) ?? null; };
-export function follow(runs, r, seen = new Set()) {
-  if (!r || seen.has(r.id)) return r;
-  seen.add(r.id);
-  if (LIVE.includes(r.state) || (r.state === 'exited' && r.end?.outcome === 'done')) return r;
-  let n = null;
-  if (r.state === 'filled' && r.fill?.next) {
-    n = runs[r.fill.next];   // META-GTP-FED: filled by a node's done claim = its run ended there with the claim's outcome + head
-    if (!n && r.fill.node) return { ...r, id: r.fill.next, state: 'exited', end: { outcome: r.fill.outcome ?? 'crash', head: r.fill.head }, node: r.fill.node };
-  } else if (r.state === 'withdrawn' && r.withdraw?.next) n = runs[r.withdraw.next];
-  else if (r.resume?.next) n = runs[r.resume.next];
-  n ??= backOf(runs, r);
-  return n && !seen.has(n.id) ? follow(runs, n, seen) : r;
+// road-match S2: the walk as a list - r and each run after it, in order (the road fold reads every run of the chain as the item's work)
+/** chain(runs { RUN-n: run }, r, seen) -> [r, ..., the run r became]; [] when r is none or seen */
+export function chain(runs, r, seen = new Set()) {
+  const out = [];
+  while (r && !seen.has(r.id)) {
+    seen.add(r.id); out.push(r);
+    if (LIVE.includes(r.state) || (r.state === 'exited' && r.end?.outcome === 'done')) break;
+    let n = null;
+    if (r.state === 'filled' && r.fill?.next) {
+      n = runs[r.fill.next];   // META-GTP-FED: filled by a node's done claim = its run ended there with the claim's outcome + head
+      if (!n && r.fill.node) { out.push({ ...r, id: r.fill.next, state: 'exited', end: { outcome: r.fill.outcome ?? 'crash', head: r.fill.head }, node: r.fill.node }); break; }
+    } else if (r.state === 'withdrawn' && r.withdraw?.next) n = runs[r.withdraw.next];
+    else if (r.resume?.next) n = runs[r.resume.next];
+    r = n ?? backOf(runs, r);
+  }
+  return out;
 }
+export function follow(runs, r, seen) { return chain(runs, r, seen).at(-1) ?? r; }
 // look-pr S5 (RM-b-99 / PR #825: norn run --queue --item linked run:RUN-b-2801, its fill started RUN-b-2806 and no reader matched the DONE
 // run to the link, so a look item's PR merged unheld): the run a run: link stands for, by the one walk above - the id itself when it has no record
 /** linkTip(runs { RUN-n: run }, id) -> the id of the run the linked run became (follow) */

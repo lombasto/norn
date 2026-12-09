@@ -11,9 +11,9 @@ import { scanRepo, makeGit } from './dlvgit.mjs';
 import { landedOf, lastEv, revertOf } from './dlvmerge.mjs';
 import { gitDirs, refSha, memo } from './gitfacts.mjs';
 import { writeGuarded, writeGuardedAsync } from './views.mjs';
-import { stuckOf, stuckPolicy, mergesOf, stuckWords, madeCommit, reviewsOf, reviewWords, costOf, costLine } from './stuck.mjs';
+import { stuckOf, stuckPolicy, mergesOf, stuckWords, madeCommit, reviewsOf, reviewWords, costOf, costLine, stageKey } from './stuck.mjs';
 import { POLICY_DEFAULTS } from './policy.mjs';
-import { linkTip } from './after.mjs';
+import { linkTip, chain } from './after.mjs';
 
 // the `road show` line of a look item, or null (here, not in look.mjs: look reads roadmap links, so roadmap may not import look - K10)
 const lookWords = n => (n.proof ? `proof: ${n.proof}; views ${(n.views || []).join(', ') || '-'}; verdict: ${n.verdict ? `${n.verdict.verdict} by ${n.verdict.by} ${n.verdict.ts} ${n.verdict.image}` : 'none'}` : null);
@@ -127,8 +127,14 @@ const landedRun = (r, built, branches, W) => {
 };
 // the landed stages of an item's runs: each stage's (lane / stage) last started run -> landedRun; it built when any run of the stage made a commit
 const landedStages = (runs, branches, W) => { const last = new Map();
-  for (const r of runs.filter(r => !QUEUED.includes(r.state)).sort((a, b) => runTs(a) - runTs(b))) { const k = `${r.data?.lane || ''}/${r.data?.stage || '(run)'}`; last.set(k, { r, built: last.get(k)?.built || madeCommit(r) }); }
+  for (const r of runs.filter(r => !QUEUED.includes(r.state)).sort((a, b) => runTs(a) - runTs(b))) { const k = `${r.data?.lane || ''}/${stageOf(r)}`; last.set(k, { r, built: last.get(k)?.built || madeCommit(r) }); }
   return new Map([...last.values()].map(({ r, built }) => [r.id, landedRun(r, built, branches, W)]).filter(x => x[1])); };
+// road-match S2 (RM-b-104 read building 7/9 with all its work on main): a further round (S2b-r2, S2b-r3) is a run of its stage, not a
+// stage of its own - the row is S2b, so the declared row S2b is carried; the round mark is stuck.mjs stageKey's, the one rule of both folds
+const stageOf = r => stageKey(r) ?? '(run)';
+// road-match S2 (RM-b-104: S2c queued as RUN-b-2780 ran DONE as RUN-b-2784): a run: link names the queue entry, the work goes on under the
+// run that filled it, re-queued it or resumed it - each linked id brings its whole chain (after.mjs, the one walk); nothing stored is rewritten
+const linkedRuns = (ids, items) => new Set(ids.flatMap(id => [id, ...chain(items, items[id]).map(r => r.id)]));
 const firstWord = s => String(s).trim().split(/\s+/)[0].toUpperCase();
 // road-match S1 (RM-b-87 S1): a declared row may name the lane that builds it, <lane>/<stage> <words> (lane = the first word up to its
 // last /, so b/x/S1 is home b's lane x). Words alone cannot: lane bg-wait's own S1 hid RM-b-87's declared S1, so the item read shipped
@@ -165,8 +171,8 @@ const supOf = d => !!d.superseded || d.record_state === 'superseded', onMainOf =
 export function reach(node, W) {
   const L = linksOf(node.links);
   // look-pr S5 (RM-b-99: B10 queued with --item as RUN-b-2801, filled into RUN-b-2806 - the filled id is dropped below, so the stage had no
-  // row): a run: link reaches the run it became too (linkTip); its stage row, its lane's merges after its end count
-  const runIds = new Set(L.run.flatMap(id => [id, linkTip(W.items, id)]));
+  // row): a run: link reaches every run of its chain (linkedRuns); their stage rows, their lane's merges after a done end count
+  const runIds = linkedRuns(L.run, W.items);
   const runs = W.runs.filter(r => (L.lane.includes(r.data?.lane) || runIds.has(r.id)) && !['withdrawn', 'filled'].includes(r.state));
   const dlvs = new Set(L.dlv.map(id => W.dlvById[id]).filter(Boolean));
   for (const b of L.branch) for (const d of W.dlvByBranch[b] || []) dlvs.add(d);
@@ -211,7 +217,7 @@ export function derive(node, W) {
   const last = started.reduce((m, r) => Math.max(m, runTs(r)), 0) || null;
   const sm = new Map();
   for (const r of [...started].sort((a, b) => runTs(a) - runTs(b))) {
-    const key = r.data?.stage || '(run)', k = `${r.data?.lane || ''}/${key}`;
+    const key = stageOf(r), k = `${r.data?.lane || ''}/${key}`;
     const s = sm.get(k) || { key, lane: r.data?.lane ?? null, runs: 0 };
     s.runs++; s.state = runWord(r); s.run = r.id; s.ts = new Date(runTs(r)).toISOString(); sm.set(k, s);
   }
@@ -314,7 +320,7 @@ export function detect(node, d, W) {
 /** D3: live / recent (3 d) lanes, DONE-not-merged DLVs and active directives that no item (open or dropped) links */
 export function unplacedOf(nodes, W) {
   const L = linksOf(nodes.flatMap(n => n.links || []));
-  const runIds = new Set(L.run);
+  const runIds = linkedRuns(L.run, W.items);
   const lanes = new Set(L.lane);
   for (const r of W.runs) if (runIds.has(r.id) && r.data?.lane) lanes.add(r.data.lane);
   const dlvs = new Set(L.dlv), brs = new Set(L.branch);
