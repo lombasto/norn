@@ -27,11 +27,14 @@ export const madeCommit = r => headMoved(r) === true;
 // a round of the alarm: a started work run, not a merge run, a helper or an approach review (#161: its stop counted its model as stuck)
 const isRound = r => !isMergeRun(r.data) && r.data?.role !== 'helper' && String(r.data?.stage ?? '').toUpperCase() !== REVIEW_STAGE
   && !['queued', 'claimed', 'withdrawn', 'filled'].includes(r.state);
+// DEC-b-534 item 1 (S5): the stopped row counts the stops of ONE problem. A lane that takes a different red each round (ci-fix: a stage
+// per CI run) stops on three problems, not one. The key is the stage, its round mark aside (CI-1-r2 / S1r2 / S1 r2 = CI-1 / S1); no stage = null.
+const stageKey = r => { const s = r.data?.stage; return s == null || s === '' ? null : String(s).replace(/(?<=.)[- ]?r\d+$/, ''); };
 
 /**
  * runs: the item's reached runs (fold items); merges: [ms] (a merged / installed deliverable's round end, a MERGE run ended done).
  * -> { fires [{ ts, threshold, value }] (every crossing, all episodes - the replay), episode { runs, first, row, reasons, fired } }.
- * A round = a started work run (not a merge run, not a helper, not an approach review). done breaks the stopped row; handoff / lost / killed neither
+ * A round = a started work run (not a merge run, not a helper, not an approach review). done breaks the stopped row; a stop on another stage key (stageKey) starts a new row of 1; handoff / lost / killed neither
  * count nor break. Each threshold fires once per episode (an episode ends at a merge) and stays fired until that merge.
  * DEC-a-808: time alone never makes an item stuck - days_without_merge fires at t only while the episode is alive (a round of it
  * started less than d days before t); one old round and nothing since is idle (roadmap D4), not stuck.
@@ -46,7 +49,7 @@ export function stuckTimeline(runs, merges, pol, now = Date.now()) {
     .filter(e => e.t).sort((a, b) => a.t - b.t || a.k - b.k);
   const fires = [];
   let ep = null, lastMerge = null;
-  const fresh = () => ({ runs: 0, first: null, last: null, row: 0, reasons: [], rounds: [], started: [], fired: {} });
+  const fresh = () => ({ runs: 0, first: null, last: null, row: 0, key: null, reasons: [], rounds: [], started: [], fired: {} });
   const fire = (t, threshold, value) => { if (ep.fired[threshold]) return; ep.fired[threshold] = t; fires.push({ ts: iso(t), threshold, value }); };
   // alive on [last, last + d): first + d reached with a later round already started, or a round started after first + d (at its start)
   const days = t => { const d = Number(pol.days_without_merge); if (d > 0 && ep?.first && ep.last > ep.first && ep.first + d * DAY <= t) fire(Math.max(ep.first + d * DAY, ep.last), 'days_without_merge', d); };
@@ -62,7 +65,8 @@ export function stuckTimeline(runs, merges, pol, now = Date.now()) {
     const out = e.r.end?.outcome;
     if (out === 'done') ep.row = 0;
     if (out !== 'stopped') continue;
-    ep.row++; ep.reasons.push({ run: e.r.id, ts: iso(e.t), why: e.r.end?.why || '' }); ep.rounds.push({ executor: e.r.data?.executor ?? null, model: e.r.data?.model ?? null });
+    if (ep.row && stageKey(e.r) !== ep.key) { ep.row = 0; ep.reasons = []; ep.rounds = []; }
+    ep.row++; ep.key = stageKey(e.r); ep.reasons.push({ run: e.r.id, ts: iso(e.t), why: e.r.end?.why || '' }); ep.rounds.push({ executor: e.r.data?.executor ?? null, model: e.r.data?.model ?? null });
     if (Number(pol.stopped_rounds) > 0 && ep.row === Number(pol.stopped_rounds)) fire(e.t, 'stopped_rounds', ep.row);
   }
   days(now);

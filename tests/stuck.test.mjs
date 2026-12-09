@@ -36,6 +36,34 @@ test('fold: the third stopped round in a row fires stopped_rounds at its end; a 
   assert.deepEqual(s.reasons.map(x => x.why), ['check failed at h0', 'check failed at h4', 'check failed at h6'], 'the last three stop reasons');
 });
 
+// S5 (DEC-b-534 item 1): the row counts the stops of one problem - one stage key, its round mark aside
+const at = (h, stage) => run(h, 'stopped', { data: { stage } });
+test('S5: three stops on three different stages do not fire stopped_rounds; the row is 1', () => {
+  const rs = [at(0, 'CI-48088941909'), at(2, 'CI-48103586870'), at(4, 'CI-48120570043')];
+  assert.deepEqual(stuckTimeline(rs, [], POL, T0 + 10 * H).fires, []);
+  const s = stuckOf(rs, [], POL, T0 + 10 * H);
+  assert.equal(s.stopped_row, 1); assert.equal(s.flag, null);
+  assert.deepEqual(s.reasons.map(x => x.run), [rs[2].id], 'the reasons are the current row\'s'); assert.equal(s.rounds.length, 1);
+});
+
+test('S5: stops on CI-1, CI-1-r2 and CI-1 fire at the third (one key); S1r2 / S1 r2 are S1', () => {
+  const rs = [at(0, 'CI-1'), at(2, 'CI-1-r2'), at(4, 'CI-1')];
+  assert.deepEqual(stuckTimeline(rs, [], POL, T0 + 10 * H).fires, [{ ts: iso(T0 + 5 * H), threshold: 'stopped_rounds', value: 3 }]);
+  assert.equal(stuckOf([at(0, 'S1'), at(2, 'S1r2'), at(4, 'S1 r3')], [], POL, T0 + 10 * H).stopped_row, 3);
+});
+
+test('S5: a stop on another stage between two stops of one stage starts a new row (A, B, A = row 1, no flag)', () => {
+  const rs = [at(0, 'A'), at(2, 'B'), at(4, 'A')];
+  assert.deepEqual(stuckTimeline(rs, [], POL, T0 + 10 * H).fires, []);
+  assert.equal(stuckOf(rs, [], POL, T0 + 10 * H).stopped_row, 1);
+});
+
+test('S5: runs with no stage share one row, as before', () => {
+  const rs = [at(0, null), at(2, undefined), at(4, null)];
+  assert.deepEqual(stuckTimeline(rs, [], POL, T0 + 10 * H).fires, [{ ts: iso(T0 + 5 * H), threshold: 'stopped_rounds', value: 3 }]);
+  assert.equal(stuckOf(rs, [], POL, T0 + 10 * H).stopped_row, 3);
+});
+
 test('#161: an approach-review run is never a round of the flag it reviews: its stop neither counts nor joins the rounds', () => {
   const rs = [run(0, 'stopped'), run(2, 'stopped'), run(4, 'stopped')], review = run(8, 'stopped', { data: { stage: 'approach-review', executor: 'codex', model: 'm-b' } });
   const s = stuckOf([...rs, review], [], POL, T0 + 10 * H);
