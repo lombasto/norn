@@ -119,7 +119,7 @@ export function createWindow({ doc = globalThis.document, win = globalThis.windo
   const more = mk('button', 'ghost cw-more'); more.type = 'button'; more.dataset.cwp = 'more'; more.title = "Model, effort, context and today's cost"; more.setAttribute('aria-label', more.title); more.addEventListener('click', () => { hOn = !hOn; place(); });
   const cHead = mk('div', 'cw-chead');
   for (const x of [hMark, hName, hProj, sw, hState, mk('span', 'spacer'), more, ibtn, tools]) head.appendChild(x);
-  // X2a: the six filters (home.mjs HOME_FILTERS) under the head; the choice goes to the conversation and is kept per device. B2: icons, drawn by fPaint
+  // X2a: the six filters (home.mjs HOME_FILTERS) under the head; the choice goes to the conversation and is kept per device. B2: icons, drawn by paint()
   const filters = mk('div', 'cw-filters'); filters.setAttribute('role', 'group'); filters.setAttribute('aria-label', 'Show');
   const fBtns = new Map(HOME_FILTERS.map(([f]) => { const b = mk('button', 'ghost fb'); b.type = 'button'; b.dataset.cwf = f; b.addEventListener('click', () => { s.filter = f; save(); conv?.filter(f); place(); }); filters.appendChild(b); return [f, b]; }));
   const btns = new Map(MODES.map(m => { const b = mk('button', 'ghost cw-ib'); b.innerHTML = icon(LABEL[m][0]); b.type = 'button'; b.dataset.cw = m; b.title = LABEL[m][1]; b.setAttribute('aria-label', LABEL[m][1]); b.addEventListener('click', () => set(m)); tools.appendChild(b); return [m, b]; }));
