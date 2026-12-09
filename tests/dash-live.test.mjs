@@ -144,6 +144,20 @@ test('dashRestart: its own child ends on a taken port while the record names ano
   } finally { srv?.close(); }
 });
 
+// CI 48312508245: `norn dash --background` read its own new dashboard as another restart's. The child records itself in its listen
+// callback; a record landing between two reads of one poll failed the "mine" test and passed freshDash. The reads are ordered here by
+// the handed-in reader: null for the top of dashRestart and the poll's first read, then the child's fresh record
+test('dashRestart: the record comes to name the call\'s own child between two reads of one poll: that child, not by other', async () => {
+  const root = mkTmp('meta-dlive-own-'), port = await freePort();
+  const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], { windowsHide: true, stdio: 'ignore' });
+  let srv = null, reads = 0;
+  const read = () => ++reads <= 2 ? null : { pid: child.pid, port, bind: '127.0.0.1', root, started: new Date().toISOString() };
+  try {
+    const r = await dashRestart({ root, port, procs: me, holder: () => null, read, start: async () => { srv = await okServer(port); return child; } });
+    assert.deepEqual(r, { pid: child.pid, url: `http://127.0.0.1:${port}/`, stopped: null });
+  } finally { srv?.close(); kill(child.pid); }
+});
+
 test('dashRestart: the port is taken before the spawn and the record comes to name the holder as started after the call: by other, nothing started', async () => {
   const root = mkTmp('meta-dlive-held-'), port = await freePort(), srv = await okServer(port);
   let starts = 0;
