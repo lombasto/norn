@@ -33,11 +33,13 @@ function sandbox({ stale = STALE } = {}) {
   d.log = id => { try { return fs.readFileSync(JSON.parse(fs.readFileSync(path.join(d.state, 'runs', id + '.spec.json'), 'utf8')).log, 'utf8'); } catch { return ''; /* no spec or log yet: the wait polls again */ } };
   return d;
 }
+// a red names its window by itself: each swept run's lost record as the sweep wrote it (cause no-start: before the first beat; stale: a gap)
+const sweptWhy = (d, ids) => ids.map(id => { const l = d.item(id)?.history.findLast(h => h.ev === 'lost')?.data; return `${id} lost, cause ${l?.cause}: ${l?.why}`; }).join('; ');
 
 test('a hand-off whose end steps outlast the stale limit: swept all along, the run reads ended / handoff, never lost', async () => {
   const d = sandbox(), id = d.run(), swept = [];
   const it = await waitFor(() => { swept.push(...sweepLost(d.state, { staleMs: STALE, load: () => 0 })); const x = d.item(id); return settled(x) && x; });
-  assert.deepEqual(swept, [], 'never swept lost during its end steps');
+  assert.deepEqual(swept, [], `never swept lost during its end steps - ${sweptWhy(d, swept)}`);
   assert.equal(it.history.some(h => h.ev === 'lost'), false, it.history.map(h => h.ev).join(' '));
   assert.equal(it.state, 'exited'); assert.equal(it.end.outcome, 'handoff'); assert.equal(it.end.swept, undefined, 'its own end');
   assert.match(d.log(id), /exit=0/);
@@ -53,19 +55,26 @@ test('an end-beat thread slow to start: the main beat runs on until its first be
   process.env.NODE_OPTIONS = `${was ? was + ' ' : ''}--require ${JSON.stringify(pre)}`;
   let id; try { id = d.run(); } finally { if (was === undefined) delete process.env.NODE_OPTIONS; else process.env.NODE_OPTIONS = was; }
   const swept = [], it = await waitFor(() => { swept.push(...sweepLost(d.state, { staleMs: STALE, load: () => 0 })); const x = d.item(id); return settled(x) && x; });
-  assert.deepEqual(swept, []);
+  assert.deepEqual(swept, [], sweptWhy(d, swept));
   assert.equal(it.state, 'exited'); assert.equal(it.end.outcome, 'handoff'); assert.equal(it.end.swept, undefined, 'its own end');
 });
 
 // CI-47921379100: a beat writes the .hb, then refreshes the run's locks. On Windows a rename onto a file any process holds open fails
 // (a scanner, a reader, the other beat thread of the hand-over), and the lock refresh retried it 40 x 25 ms on the beat's thread: each
 // beat held the next .hb back ~1.3 s, near the stale limit, and past it on a loaded runner. A reader holds the run's lock open from the
-// start (on POSIX the rename goes through: the run passes there either way); the limit is 1 s, so a beat may not spend most of it on a lock
+// start (on POSIX the rename goes through: the run passes there either way); the limit is 1 s, so a beat may not spend most of it on a lock.
+// CI-48246423449 (ubuntu): swept while the supervisor still booted (~40 engine modules before its first beat). A planted preload holds the
+// supervisor's main thread 1.3 limits before its first line, so the row never depends on the runner's boot time
 test('a lock held open by a reader: every beat still comes on time - the run ends by its supervisor, never swept', async () => {
-  const S = 1000, d = sandbox({ stale: S }), id = d.run(), [lf] = JSON.parse(fs.readFileSync(path.join(d.state, 'runs', id + '.spec.json'), 'utf8')).lockFiles;
+  const S = 1000, d = sandbox({ stale: S }), pre = path.join(d.t, 'slow-boot.cjs');
+  fs.writeFileSync(pre, `if (require('node:worker_threads').isMainThread && /supervisor\\.mjs$/.test(process.argv[1] || '')) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ${S * 1.3});\n`);
+  const was = process.env.NODE_OPTIONS;
+  process.env.NODE_OPTIONS = `${was ? was + ' ' : ''}--require ${JSON.stringify(pre)}`;
+  let id; try { id = d.run(); } finally { if (was === undefined) delete process.env.NODE_OPTIONS; else process.env.NODE_OPTIONS = was; }
+  const [lf] = JSON.parse(fs.readFileSync(path.join(d.state, 'runs', id + '.spec.json'), 'utf8')).lockFiles;
   const fd = fs.openSync(lf, 'r'), swept = [];
   let it; try { it = await waitFor(() => { swept.push(...sweepLost(d.state, { staleMs: S, load: () => 0 })); const x = d.item(id); return settled(x) && x; }); } finally { fs.closeSync(fd); }
-  assert.deepEqual(swept, []);
+  assert.deepEqual(swept, [], sweptWhy(d, swept));
   assert.equal(it.state, 'exited'); assert.equal(it.end.outcome, 'handoff'); assert.equal(it.end.swept, undefined, 'its own end');
 });
 
