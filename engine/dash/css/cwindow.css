@@ -98,6 +98,8 @@ body{margin-right:var(--cw-dock,0px)}
  /* the bar (B6, F8): one strip the phone's width on the bottom tabs' top edge - no gap, no frame touching the card above; 44 px tall */
  .cw[data-mode=minimized]{left:0;right:0;bottom:58px;width:auto;max-width:none;border-width:1px 0 0;border-radius:0;box-shadow:none}
  .cw-bar{min-height:44px;box-sizing:border-box}
+ /* B7: the bar's bell + count sat 44 px above the nav's INBOX badge, the one S.needs twice. Keyed on the badge, so a nav with none keeps it */
+ :root:has(#tab-inbox .count) .cw[data-mode=minimized] .cw-count{display:none}
  /* the page scrolls its last row out from under the bar: the tabs (58), the bar (44) and its top edge (the Norn look's: 2 * --px) */
  .cw-barred body{padding-bottom:calc(102px + 2 * var(--px, 1px))}
 }
