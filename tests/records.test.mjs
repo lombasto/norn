@@ -283,7 +283,7 @@ for (const [name, wl] of [['withLock', (lk, o) => withLock(lk, () => 7, o)], ['w
   test(`${name}: a fresh lock left by a pid that is not running on this host is broken at once`, async () => {
     const lk = path.join(tmp(), 'home.lock'); lockAt(lk, { pid: deadPid(), host: os.hostname() });
     const t0 = Date.now();
-    assert.equal(await wl(lk, { staleMs: 60000, timeoutMs: 5000 }), 7);
+    assert.equal(await wl(lk, { staleMs: 60000, timeoutMs: 0 }), 7);   // timeout 0: no wait is allowed, so a 7 proves the break came at the first look
     assert.ok(Date.now() - t0 < 2000, `took ${Date.now() - t0} ms`);
     assert.equal(fs.existsSync(lk), false);
   });
