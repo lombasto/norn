@@ -185,6 +185,20 @@ test('the page: an open row\'s story counts the open rulings from its ask facts 
   assert.match(rowHtml(h, 'b'), /no run here: it runs at home b/); assert.match(rowHtml(h, 'b'), /At home b: no run of it known here/, 'the facts line says st.reason');
 });
 
+// savings S3b (SAVINGS.md 7.2): the lane's savings line (GET /api/lane saved, worded by the route) inside the story's Cost line, under the $ figure
+const DET = { project: 'p', lane: 'a', dir: 'notes/a', outputs: [], written: [], asks: [], prs: [], output: null };
+test('savings S3b: an open row whose details carry saved prints the line in the story\'s Cost line; the story\'s labels stay six', () => {
+  const r = ROW('a', { group: 'today', state: 'finished', run: 'RUN-1' }, { usd: { total: 3.5, live: 0, runs: 2 } }), line = 'a: 3 sessions, $1.20. As one plain session per stage about $0.80 <b>';
+  const h = rowHtml(lanes({ lanes: [r] }, ctx({ laneOpen: new Set(['p:a']), laneDetail: 'p:a', laneDet: { ...DET, saved: { line, at: '2026-11-20T09:00:00.000Z' } } })), 'a');
+  const cost = h.match(/<div class="ls-cost"><dt>Cost<\/dt><dd>([^]*?)<\/dd><\/div>/)?.[1] ?? '';
+  assert.match(cost, /\$3\.50 to date, all runs<\/span><div class="ls-saved small mute" title="[^"]*read 3 h 00 ago[^"]*">a: 3 sessions, \$1\.20\. As one plain session per stage about \$0\.80 &lt;b&gt;<\/div>$/, 'a second block under the $ figure, escaped, the reading\'s age in its title');
+  assert.deepEqual([...h.matchAll(/<dt>([^<]+)<\/dt>/g)].map(m => m[1]), ['Asked', 'Ran', 'Cost', 'Landed', 'Decided', 'Open']);
+});
+test('savings S3b: saved null, and details not loaded: no savings text in the row', () => {
+  const r = ROW('a', { group: 'today', state: 'finished', run: 'RUN-1' });
+  for (const c of [{ laneDetail: 'p:a', laneDet: { ...DET, saved: null } }, {}, { laneDetail: 'p:a', laneDet: null }]) assert.doesNotMatch(rowHtml(lanes({ lanes: [r] }, ctx({ laneOpen: new Set(['p:a']), ...c })), 'a'), /ls-saved|sessions?,/);
+});
+
 // lanes-planned S2 (G6): every row's head - the closed row too - links the lane's roadmap item: the dashboard's id chip of the driver's first
 // roadmap source, titled with the item's title, "+n" for the others; no roadmap source (a brief only, or no driver) = no chip. lanes-size S1:
 // the row names them by id (rm), the answer titles them once (rm_titles)

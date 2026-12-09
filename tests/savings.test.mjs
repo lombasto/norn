@@ -210,6 +210,15 @@ test('runLine of a run with no transcript reads not measured', () => {
   assert.equal(runLine(p, 'RUN-99'), 'RUN-99: not in this reading (no ended work run with a transcript)');
 });
 
+// savings S3b (SAVINGS.md 7.3): the dashboard passes the run's end time; the stored reading (its `at`) is up to an hour old
+test('runLine: a run in no unit that ended after the reading reads not read yet; one that ended before it, not in this reading; an unmeasured run, not measured whatever its end time', () => {
+  const dir = mkTmp('savings-runat-'), at = new Date(NOW).toISOString(), after = new Date(NOW + 60e3).toISOString(), before = new Date(NOW - 60e3).toISOString();
+  const p = { ...savingsOf([{ project: 'p', items: [...chain(dir), run('RUN-4', { from: 300, to: 350, lane: 'other' })], state: dir }], { now: NOW, projectsDir: path.join(dir, 'none') }).projects[0], at };
+  assert.equal(runLine(p, 'RUN-99', after), 'RUN-99: not read yet (the tick reads the savings hourly)');
+  assert.equal(runLine(p, 'RUN-99', before), 'RUN-99: not in this reading (no ended work run with a transcript)');
+  for (const t of [after, before, undefined]) assert.equal(runLine(p, 'RUN-4', t), 'RUN-4: not measured (no transcript)');
+});
+
 const WEEK = { week_to: '2026-11-23T00:00:00.000Z', since: '2026-11-16T00:30:00.000Z', now: '2026-11-23T00:30:00.000Z',
   projects: [{ project: 'p', runs: 97, actual_usd: 130.1, saved: { low: 3, central: 17, high: 29 }, checkins: { ticks: 86, usd: 21.84 }, net: { low: -19, central: -5, high: 7 }, unmeasured: 0 }] };
 test('weekLine prints runs, check-ins, saved and net with their ranges', () => {

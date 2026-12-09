@@ -275,6 +275,24 @@ test('W2 the bar sits above the bottom tabs', () => {
   assert.match(phone, /\.cw-barred body\{padding-bottom:/, 'and the page scrolls its last row out from under it');
 });
 
+// cw-looks B7 (RM-b-99): the bar's bell + 5 sat 44 px above the nav's INBOX 5, the same S.needs twice. CSS keyed on the nav's badge: a page
+// whose nav has no badge keeps the bar's count, and every wider window keeps it
+test('B7 a phone\'s bar shows no count beside the nav\'s badge', () => {
+  const css = fs.readFileSync(path.join(DASH, 'css', 'cwindow.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, ''), at = css.indexOf('@media (max-width:700px)'), phone = css.slice(at, css.indexOf('\n}', at));
+  assert.match(phone, /:root:has\(#tab-inbox \.count\) \.cw\[data-mode=minimized\] \.cw-count\{display:none\}/, 'the phone block hides the bar\'s count while the nav shows its badge');
+  assert.doesNotMatch(css.replace(phone, ''), /\.cw-count\{[^}]*display:none/, 'no rule outside the phone block hides it');
+});
+
+// cw-looks B7: the started run's dot was --run, in the Norn look's dark the --mute grey, a grey square beside the grey stop icon. It is the
+// head's busy mark (the accent with its ring), without the pulse: a start row is history, the run may have ended
+test('B7 the started run\'s dot is the head\'s busy mark', () => {
+  const base = fs.readFileSync(path.join(DASH, 'css', 'base.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, ''), css = fs.readFileSync(path.join(DASH, 'css', 'cwindow.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  const rdot = /\.runline \.rdot\{([^}]*)\}/.exec(base)?.[1] ?? '', busy = /\.cw-dot\.busy\{([^}]*)\}/.exec(css)?.[1] ?? '';
+  for (const d of ['background:var(--accent)', 'box-shadow:0 0 0 2px var(--accent-bg)']) { assert.ok(busy.includes(d), `the head's busy dot: ${d}`); assert.ok(rdot.includes(d), `the run's dot: ${d} (${rdot})`); }
+  assert.doesNotMatch(rdot + busy, /animation/, 'no motion in either rule'); assert.match(rdot, /margin:0 2px/, 'its ring has room inside .runline\'s overflow:hidden');
+  assert.match(fs.readFileSync(path.join(DASH, 'norn', 'norn.css'), 'utf8'), /:root\.norn \.runline \.rdot \{ border-radius: 0; \}/, 'the Norn look still squares it');
+});
+
 test('W2 a held tab still paints at once with the bar shown: a page paint reads no layout and writes the root only on a change (dash-speed S11e)', () => {
   let tops = 0, writes = 0, vvReads = 0; const doc = fakeDoc(), win = fakeWin(390, 844), chat = doc.createElement('div'), set = doc.documentElement.style.setProperty, vv = win.visualViewport;
   doc.documentElement.style.setProperty = (k, v) => { writes++; set(k, v); }; const cls = doc.documentElement.classList; let toggles = 0;

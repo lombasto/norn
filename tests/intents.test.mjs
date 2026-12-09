@@ -6,8 +6,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { workOf, gatherIntents, briefIntent } from '../engine/lib/intents.mjs';
-import { record } from '../engine/lib/records.mjs';
-import { overlapOf, wholeRepo, scopeOf, whyOf } from '../engine/lib/collide.mjs';
+import { record, loadShared } from '../engine/lib/records.mjs';
+import { relayPass } from '../engine/lib/sync.mjs';
+import { overlapOf, wholeRepo, scopeOf, whyOf, collisions } from '../engine/lib/collide.mjs';
 import { claimHold, workKey } from '../engine/lib/claims.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
@@ -84,4 +85,96 @@ test('gatherIntents: a lane the item links, a lane with a linked run, a lane lin
   assert.deepEqual(briefIntent({ lane: 'b', brief: brief('b2', 'task b'), home: 'h' }, g).linked, [rm], 'a new run of a lane whose run the item links');
   record(state, { kind: 'item', ev: 'drop', id: rm, by: 'owner', data: { why: 'not wanted', ref: 'DEC-1' } });
   assert.deepEqual(gatherIntents({ state, repo: null, home: 'h' }).intents.find(x => x.lane === 'a').linked, [], 'a dropped item names no lane');
+});
+
+// collide-part S2 (RM-a-50): in a synced dir the judge reads the shared fold of the item log, so an item of the other home (created in its
+// log, of which this home's file holds only its own link events) names the lanes of this home its links name. Home b is this home (bare
+// home a); "the fetch" copies a home's shared logs verbatim under the other's homes/<h>/, and relayPass at a commits b's link there with
+// from_home (foldhomes.test's way). A link b wrote that a has not relayed yet is pending in b's fold and counts too; another home's does not.
+const SHARED = ['records.jsonl', 'roadmap.jsonl', 'relay.jsonl'];
+const copyHome = (from, h, to) => { for (const f of SHARED) if (fs.existsSync(path.join(from, f))) { fs.mkdirSync(path.join(to, 'homes', h), { recursive: true }); fs.copyFileSync(path.join(from, f), path.join(to, 'homes', h, f)); } };
+/** homes a and b of one project; bare: home a's item is created before its cut (an unprefixed id RM-n). -> { A, B, I (the item of a), RA, RB, run, brief, relay, gather } */
+function twoHomes(name, { bare = false, links = [] } = {}) {
+  const root = path.join(t, `homes-${name}`), A = path.join(root, 'a'), B = path.join(root, 'b'), t0 = Date.parse('2026-12-09T08:00:00Z');
+  let n = 0; const now = () => new Date(t0 + 1000 * n++), RA = e => record(A, e, { now, views: false }), RB = e => record(B, e, { now, views: false });
+  for (const d of [A, B]) fs.mkdirSync(d, { recursive: true });
+  const cut = h => fs.writeFileSync(path.join(h === 'a' ? A : B, 'home.json'), JSON.stringify({ id: h, bare_home: 'a', cut_at: '2026-12-01T00:00:00Z' }) + '\n');
+  if (!bare) cut('a');
+  const th = RA({ kind: 'item', ev: 'create', by: 'owner', data: { kind: 'theme', title: 'T' } }).id;
+  const I = RA({ kind: 'item', ev: 'create', by: 'owner', data: { kind: 'item', title: 'home a item', parent: th, links } }).id;
+  if (bare) cut('a');
+  cut('b'); copyHome(A, 'a', B);
+  const brief = (lane, title) => { const f = path.join(root, `brief-${lane}.md`); fs.writeFileSync(f, `# ${title}\nScope: x/${lane}.mjs\nTests: none\nDone: d\n`); return f; };
+  const run = (lane, title = `task ${lane}`) => RB({ kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'fake', lane, stage: 'S1', brief: brief(lane, title) } }).id;
+  const relay = () => { copyHome(B, 'b', A); relayPass(A, { now, views: false }); copyHome(A, 'a', B); };
+  const gather = () => { const g = gatherIntents({ state: B, repo: null, home: 'b' }); return { g, of: lane => g.intents.find(x => x.lane === lane) }; };
+  return { A, B, I, RA, RB, run, brief, relay, gather };
+}
+const itemHits = (me, o) => collisions(me, [o]).filter(h => h.kind === 'item');
+
+test('an item of the other home: a lane of this home it links (lane:b/x, relayed) holds it and carries it in linked; a lane whose run this home linked a minute ago (pending) does too; no item hit between them', () => {
+  const { B, I, RB, run, relay, gather } = twoHomes('linked');
+  run('x'); const y = run('y');
+  RB({ kind: 'item', ev: 'link', id: I, by: 'controller', data: { links: ['lane:b/x'] } }); relay();
+  RB({ kind: 'item', ev: 'link', id: I, by: 'controller', data: { links: [`run:${y}`] } });
+  assert.deepEqual(loadShared(B, 'item').pending[I].map(e => [e.home, e.ev]), [['b', 'link']], 'the run link is pending: home a has not relayed it');
+  const { of } = gather();
+  for (const l of ['x', 'y']) assert.deepEqual([of(l).items, of(l).linked], [[I], [I]], l);
+  assert.deepEqual(itemHits(of('x'), of('y')), []);
+});
+
+test('on the other home\'s item a bare lane:x is that home\'s lane: this home\'s lane x neither holds it nor is named by it', () => {
+  const { I, RB, run, relay, gather } = twoHomes('theirs', { links: ['lane:x'] });
+  run('x'); run('y');
+  RB({ kind: 'item', ev: 'link', id: I, by: 'controller', data: { links: ['lane:b/y'] } }); relay();
+  const { g, of } = gather();
+  assert.deepEqual([of('x').items, of('x').linked], [[], []], 'lane:x on an item of home a is a/x');
+  assert.deepEqual([of('y').items, of('y').linked], [[I], [I]]);
+  assert.deepEqual([...g.itemLanes[I]], ['y']);
+});
+
+test('an unprefixed item id belongs to the bare home: read from the copy, the same two results', () => {
+  const { I, RB, run, relay, gather } = twoHomes('bare', { bare: true, links: ['lane:x'] });
+  assert.equal(I, 'RM-2');
+  run('x'); const w = run('w'); run('y');
+  RB({ kind: 'item', ev: 'link', id: I, by: 'controller', data: { links: ['lane:b/y'] } }); relay();
+  RB({ kind: 'item', ev: 'link', id: I, by: 'controller', data: { links: [`run:${w}`] } });
+  const { of } = gather();
+  assert.deepEqual([of('x').items, of('x').linked], [[], []]);
+  for (const l of ['y', 'w']) assert.deepEqual([of(l).items, of(l).linked], [[I], [I]], l);
+  assert.deepEqual(itemHits(of('y'), of('w')), []);
+});
+
+test('this home\'s pending unlink after its relayed link: the lane is no longer named, and a title-only pair warns as today', () => {
+  const { I, RB, run, relay, gather } = twoHomes('unlink');
+  run('x', `task x (${I})`); run('z', `task z (${I})`);
+  RB({ kind: 'item', ev: 'link', id: I, by: 'controller', data: { links: ['lane:b/x'] } }); relay();
+  assert.deepEqual(gather().of('x').linked, [I], 'the relayed link names x');
+  RB({ kind: 'item', ev: 'unlink', id: I, by: 'controller', data: { links: ['lane:b/x'] } });
+  const { of } = gather();
+  assert.deepEqual([of('x').items, of('x').linked], [[I], []]);
+  const [h] = itemHits(of('x'), of('z'));
+  assert.equal(h?.verdict, 'warn');
+  assert.match(h.why, new RegExp(`${I} does not link lane x or lane z`));
+});
+
+test('another home\'s pending link on this home\'s item is not read', () => {
+  const { A, B, RA, RB, run, gather } = twoHomes('foreign');
+  const th = RB({ kind: 'item', ev: 'create', by: 'owner', data: { kind: 'theme', title: 'B' } }).id;
+  const mine = RB({ kind: 'item', ev: 'create', by: 'owner', data: { kind: 'item', title: 'home b item', parent: th } }).id;
+  run('x');
+  copyHome(B, 'b', A);
+  RA({ kind: 'item', ev: 'link', id: mine, by: 'controller', data: { links: ['lane:x'] } });
+  copyHome(A, 'a', B);
+  assert.deepEqual(loadShared(B, 'item').pending[mine].map(e => e.home), ['a']);
+  const { of } = gather();
+  assert.deepEqual([of('x').items, of('x').linked], [[], []]);
+});
+
+test('workOf in the synced fixture: the claim\'s items are what they were (the other home\'s item is not in them)', () => {
+  const { B, I, RB, relay, brief } = twoHomes('claim');
+  const th = RB({ kind: 'item', ev: 'create', by: 'owner', data: { kind: 'theme', title: 'B' } }).id;
+  const mine = RB({ kind: 'item', ev: 'create', by: 'owner', data: { kind: 'item', title: 'home b item', parent: th, links: ['lane:x'] } }).id;
+  RB({ kind: 'item', ev: 'link', id: I, by: 'controller', data: { links: ['lane:b/x'] } }); relay();
+  assert.deepEqual(workOf({ lane: 'x', brief: brief('x', 'task x'), state: B, worktree: null }, 'b', 'demo').items, [mine]);
 });

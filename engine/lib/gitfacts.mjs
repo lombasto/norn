@@ -6,6 +6,8 @@
 //   - every git child runs through bounded.mjs boundedSync: its timeout kills the whole tree, and the child is born inside a job, so a
 //     parent killed while it starts never leaves a suspended git.exe (the leak doctor found: raw spawnSync, no timeout).
 // A repo whose refs cannot be read from files (reftable) falls through to git for the same answer.
+// stat-dirty S1: `git status` calls a file whose size differs from the index's modified without reading it (a CRLF commit under eol=lf
+// turned back to LF: ` M` beside an empty `git diff`); sizeOnly asks `git diff`, which compares after the clean filter.
 import fs from 'node:fs';
 import path from 'node:path';
 import { boundedSync } from './bounded.mjs';
@@ -29,6 +31,20 @@ export const lines = s => String(s ?? '').split('\n').map(x => x.trim()).filter(
 export function gitOut(cwd, args, { timeout = GIT_MS, input } = {}) {
   const r = boundedSync('git', ['-C', cwd, ...args], { timeout, input, maxBuffer: 64 << 20 });
   return r.status === 0 ? String(r.stdout ?? '').trim() : null;
+}
+
+/**
+ * The paths of `git status --porcelain` lines (st) whose only state is an unstaged change git's content does not show (a size-only entry):
+ * the counts of dirty files leave them out. lines: v1 (` M <path>`) or, with v2, porcelain v2 (`1 .M N... <modes> <shas> <path>`); every
+ * other entry (staged, deleted, renamed, unmerged, untracked, a quoted path) is never asked about. run(args) -> stdout | null: the caller's
+ * own git in the worktree, called once (`git diff --name-only`) only when such a line is there. A failed call drops nothing -> Set
+ */
+export function sizeOnly(st, run, { v2 = false } = {}) {
+  const asked = st.map(l => (v2 ? /^1 \.M N\.\.\. (?:\S+ ){5}(.+)$/ : /^ M (.+)$/).exec(l)?.[1]).filter(p => p && !p.startsWith('"'));
+  const out = asked.length ? run(['diff', '--name-only', '--', ...asked.map(p => `:(top,literal)${p}`)]) : null;
+  if (out == null) return new Set();
+  const changed = new Set(lines(out));
+  return new Set(asked.filter(p => !changed.has(p)));
 }
 
 // ---------- refs from files ----------

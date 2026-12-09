@@ -34,8 +34,9 @@ function rig() {
   fs.mkdirSync(state, { recursive: true }); fs.mkdirSync(origin); g(origin, 'init', '-q', '--bare', '-b', 'main');
   fs.mkdirSync(repo); g(repo, 'init', '-q', '-b', 'main'); g(repo, 'config', 'commit.gpgsign', 'false'); g(repo, 'remote', 'add', 'origin', origin);
   fs.writeFileSync(path.join(repo, 'a'), 'a'); g(repo, 'add', 'a'); g(repo, 'commit', '-q', '-m', 'init'); g(repo, 'push', '-q', 'origin', 'main'); g(repo, 'fetch', '-q', 'origin');
-  const lane = (name, n = 1, { push = false } = {}) => {
+  const lane = (name, n = 1, { push = false, pre = null } = {}) => {
     const wt = path.join(t, `wt-${name}`), branch = `lane/${name}`; g(repo, 'worktree', 'add', '-q', '-b', branch, wt);
+    pre?.(wt);   // files the lane's first commit also takes
     for (let i = 0; i < n; i++) { fs.writeFileSync(path.join(wt, `${name}-${i}.txt`), String(i)); g(wt, 'add', '.'); g(wt, 'commit', '-q', '-m', `${name} ${i}`); }
     if (push) { g(wt, 'push', '-q', 'origin', branch); g(wt, 'fetch', '-q', 'origin'); }
     const head = g(wt, 'rev-parse', 'HEAD');
@@ -90,6 +91,19 @@ test('a dirty worktree or a held lane: the end pushes nothing, starts no PR step
   assert.equal(r.onOrigin(d.branch), null); assert.equal(r.onOrigin(h.branch), null); assert.equal(mq.calls.length, 0);
   // the tick reads the same rows: it says nothing again (a lane that stays so with the same why is said once)
   assert.deepEqual(tickPaths(r.state, { project: r.project, now: T0 + 3 * H }), []);
+});
+
+// stat-dirty S1 (RUN-b-2687): the lane's commit took a CRLF file under eol=lf (git stores LF), then the worker turned it back to LF:
+// `git status` says ` M` (the index holds the CRLF size) beside an empty `git diff`. Nothing is uncommitted, so the end pushes
+test('a worktree whose only status line is a size-only file: landLane pushes the branch and the lane is not at_risk', () => {
+  const r = rig(), s = r.lane('s', 1, { pre: wt => { fs.writeFileSync(path.join(wt, '.gitattributes'), '* text=auto eol=lf\n'); fs.writeFileSync(path.join(wt, 'f.txt'), 'a\r\nb\r\n'); } }), mq = spawns();
+  fs.writeFileSync(path.join(s.wt, 'f.txt'), 'a\nb\n');
+  assert.equal(execFileSync('git', ['-C', s.wt, 'status', '--porcelain'], { encoding: 'utf8', env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }), ' M f.txt\n', 'git status calls it modified');
+  assert.equal(g(s.wt, 'diff', '--name-only'), '', 'its content is the commit\'s');
+  const lines = landLane(r.project, r.state, { lane: 's', now: T0 + 2 * H, spawnMergeq: mq });
+  assert.equal(lines[0], `path to main L:s: pushed - pushed lane/s ${s.head.slice(0, 7)} (1 commit(s) of ${s.run})`);
+  assert.equal(r.onOrigin(s.branch), s.head);
+  assert.notEqual(JSON.parse(fs.readFileSync(lanePathsFile(r.state), 'utf8')).paths.s.state, 'at_risk');
 });
 
 // work-order W5r2: a fix run on a lane whose PR is open (RUN-b-1835 on #521, RUN-b-1837 on #522) ended DONE and its commit stayed local.

@@ -34,6 +34,7 @@ import { runCounts, countsLine } from '../../lib/runcount.mjs';
 import { GUARD_WORDS } from '../../lib/checkinguards.mjs';
 import { withRefusals } from '../../lib/scope.mjs';
 import { pickHalf, nearEndMin, pauseState } from '../../lib/pause.mjs';
+import { runLine, wordable } from '../../lib/savings.mjs';
 export default cx => {
   // the factory runs before the core's stores and timers exist: it sets up its own state only; the services declared further down in
   // the core are calls on cx, the project list a getter, and another page (lanes) is asked through cx.use at the call
@@ -108,7 +109,8 @@ export default cx => {
   // What agents() puts on the same nodes (the closure context with its branchesView keys, the lane rows and cards, progress, speed,
   // guard chips) the Home never shows: it was most of the Home's first call (1.08 s live) and ~20 ms of each warm one
   const nowOf = async p => new Map((await treeOf(p, undefined, 'live')).tree.map(n => [n.id, { ran_min: n.ran_min, ctx: n.ctx, handoff: n.handoff }]));
-  async function agents(p, win, { homes = false, part = null, cl = null } = {}) {   // homes: + the other homes' runs (the Runs page; the map keeps its own); part: RUN_PARTS
+  // sv: the project's stored savings reading (spend's savedOf, read once per request), or null: no saved line
+  async function agents(p, win, { homes = false, part = null, cl = null, sv = null } = {}) {   // homes: + the other homes' runs (the Runs page; the map keeps its own); part: RUN_PARTS
     const { progressOf, primeBriefs, withDriver, rowsOf, worldOf, stopSaid, cardOf } = lanes();   // Lanes' views
     const gc = guardChips(p.state);   // META-GUARD R1: the open / ruled usage alarms of a run = chips on its node
     const { runs, tree } = await treeOf(p, win, part), byId = new Map(runs.map(r => [r.id, r]));
@@ -131,9 +133,11 @@ export default cx => {
     // finished run row offers Archive lane: an act, never advice
     const cx = cl ?? await closureCtx(p), acts = new Map(lanesState(worldOf(p)).map(x => [x.lane, x.acts])), closureOf = n => { const r = byId.get(n.id), c = isWorker(r) ? runClosure(r, cx) : null;
       return c ? { closure: c, ...(acts.get(r.data?.lane)?.length ? { lane_acts: acts.get(r.data.lane) } : {}) } : {}; };
+    // savings S3b (SAVINGS.md 7.3 / 7.4): an ended worker run's line - a running one is left out until it ends; a check-in or a merge is no work run
+    const ok = wordable(sv), savedLine = n => (ok && n.ended && isWorker(byId.get(n.id)) ? { saved: runLine(sv, n.id, n.ended) } : {});
     return [...tree.map(n => { const rf = refused(n.id), g = pg.get(n.id), pz = pauseState(byId.get(n.id)), l = n.lane && n.kind !== 'checkin' ? rows.get(n.lane) : null, v = speedOf(n.id);
       return { ...n, ...(stopSaid(byId.get(n.id)) ? { stop: stopSaid(byId.get(n.id)) } : {}), project: p.name, ...(gc.has(n.id) ? { guard: gc.get(n.id) } : {}), ...(rf.length ? { refused: rf } : {}), ...(g ? { progress: g } : {}), ...(pz ? { pause: pz } : {}), ...(v ? { speed: v } : {}),
-        ...(l ? { lane_card: cardOf({ ...l, stage: n.stage }, g) } : {}), ...closureOf(n), ...said(byId.get(n.id)) }; }), ...away];
+        ...(l ? { lane_card: cardOf({ ...l, stage: n.stage }, g) } : {}), ...closureOf(n), ...said(byId.get(n.id)), ...savedLine(n) }; }), ...away];
   }
   // run-closure S4: the closure context (closure.mjs) of a project - the records, branches.json (one read), its branchesView rows, the
   // deliverables, the live runs, the acted-on run ids. No git, no file read per row.
@@ -254,7 +258,8 @@ export default cx => {
         // usage-context S1b: a run's $ is the runs table's (its session in the home's account cache), so this line and the Spend page agree
         const usd = inWin.length ? await cx.use('spend').usdOfRuns(ps) : () => 0;
         const rc = runCounts(inWin, usd), counts = { ...rc, text: countsLine(rc), scope: `${ps.length > 1 ? 'all projects' : ps[0]?.name ?? 'this project'}, runs active or updated ${w === 'today' ? 'today' : `in the last ${w.replace('h', ' h')}`}` };
-        const cls = await Promise.all(ps.map(closureCtx)), win0 = (await Promise.all(ps.map((p, i) => agents(p, win, { homes: true, part, cl: cls[i] })))).flat();
+        const [cls, svs] = await Promise.all([Promise.all(ps.map(closureCtx)), part === 'live' ? [] : Promise.all(ps.map(cx.use('spend').savedOf))]);   // the live part has no ended run: no read
+        const win0 = (await Promise.all(ps.map((p, i) => agents(p, win, { homes: true, part, cl: cls[i], sv: svs[i] ?? null })))).flat();
         const looks = part === 'live' ? [] : ps.flatMap((p, i) => lookRuns(p, cls[i], new Set(win0.filter(n => n.project === p.name).map(n => n.id)))).sort((a, b) => String(a.ended).localeCompare(String(b.ended)));
         const listed = looks.slice(0, LOOK_MAX); if (looks.length > LOOK_MAX) listed[LOOK_MAX - 1] = { ...listed[LOOK_MAX - 1], look_more: looks.length - LOOK_MAX };
         const tree = [...win0, ...listed];
