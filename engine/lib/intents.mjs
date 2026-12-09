@@ -153,7 +153,10 @@ export function stackPairs(repo, intents, ref) {
 
 const LIVE = { running: 'running', queued: 'queued', claimed: 'queued' };
 const tsOf = r => Date.parse(r.history?.[0]?.ts ?? r.created ?? 0) || 0;
-const endOf = r => Date.parse(r.history?.at(-1)?.ts ?? 0) || 0;
+// a run's end is its end event (end / lost / kill), never the next check-in's `review` minutes after it: RUN-b-2408 ended 22:32:18, its
+// DLV merged 22:33:50, the review came 22:42:35, so the merge read as older than the "end" and lane dash-speed was a side for three days.
+// agents.mjs endedAt is this reading; it is not imported because agents.mjs reaches intents.mjs through its imports (a cycle)
+const endOf = r => Date.parse(r.history?.findLast(h => ['end', 'lost', 'kill'].includes(h.ev))?.ts ?? 0) || 0;
 /** work-order W1: a run's family - the runs it replaced (norn requeue: data.replaces), oldest first, then the run itself. runs: { id: item } */
 export function familyOf(runs, r) {
   const out = [r.id], seen = new Set(out);
@@ -207,7 +210,9 @@ export function gatherIntents({ state, repo, main = 'main', remote = 'origin', n
   for (const [lane, r] of last) {
     if (laneHas(lane) || LIVE[r.state] || now - endOf(r) > recent_days * 864e5 || !ref || (mergedAt.get(lane) ?? -1) >= endOf(r)) continue;
     const g = treeFacts(r.data.worktree, ref, ttlMs, true);   // the count first: a lane 0 commits ahead is dropped, so it is not diffed
-    if (g?.commits) out.push({ ...intentOf(r, 'unlanded'), ...g, since: endOf(r) });
+    // commits ahead that change no file against main (merges of main, a commit main holds under another id, a commit and its revert):
+    // nothing of the branch can land, so it is no paused work (lane dash-speed)
+    if (g?.commits && g.touched.length) out.push({ ...intentOf(r, 'unlanded'), ...g, since: endOf(r) });
   }
   if (ref) stackPairs(repo, out, ref);
   const red = mainRed(state);   // work-order W6: the fix lane's work while main is red is ahead of every intent (collide.mjs ahead)
