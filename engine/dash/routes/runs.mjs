@@ -100,8 +100,13 @@ export default cx => {
   const said = r => (r?.end?.summary && r.state !== 'running' ? { summary: r.end.summary } : {});
   // home-speed S2: the tree's nodes as agentsTree builds them (the transcripts found and tailed on fs.promises first). The Runs page puts
   // its rows on them (agents); the Home's Now column reads them alone (nowOf)
-  async function treeOf(p, win, part) {
-    const all = runsOf(st(p)); await txFind(all.filter(r => r.state === 'running' || (part !== 'live' && Date.now() - Date.parse(r.updated) <= (win || 7200000)))); const runs = all.map(txRun);
+  const runsFor = (all, id) => { const by = new Map(all.map(r => [r.id, r])), keep = new Set([id]);
+    for (let r = by.get(id); by.has(r?.resume?.next) && !keep.has(r.resume.next); r = by.get(r.resume.next)) keep.add(r.resume.next);
+    return all.filter(r => keep.has(r.id) || (r.data?.role === 'helper' && r.data.parent === id) || r.data?.critique?.of === id); };
+  // runs-size S2a: only = one run's id (GET /api/run) - its records cut to the run, its helpers and the runs its node reads (its plan
+  // review: the critique chip; the runs its hand-off went on to: its next step) before any transcript is found or tailed
+  async function treeOf(p, win, part, only = null) {
+    const all = only ? runsFor(runsOf(st(p)), only) : runsOf(st(p)); await txFind(all.filter(r => r.state === 'running' || (part !== 'live' && Date.now() - Date.parse(r.updated) <= (win || 7200000)))); const runs = all.map(txRun);
     await primeAgents(runs, { projectsDir, codexDir, cache, window: win, part });   // META-DASH-ASYNC R1: the tree's files on fs.promises first
     return { runs, tree: agentsTree(runs, { projectsDir, codexDir, cache, window: win, part, policy: policyOf(p).policy, wrote: wroteHandoff(p) }) };
   }
@@ -110,10 +115,11 @@ export default cx => {
   // guard chips) the Home never shows: it was most of the Home's first call (1.08 s live) and ~20 ms of each warm one
   const nowOf = async p => new Map((await treeOf(p, undefined, 'live')).tree.map(n => [n.id, { ran_min: n.ran_min, ctx: n.ctx, handoff: n.handoff }]));
   // sv: the project's stored savings reading (spend's savedOf, read once per request), or null: no saved line
-  async function agents(p, win, { homes = false, part = null, cl = null, sv = null } = {}) {   // homes: + the other homes' runs (the Runs page; the map keeps its own); part: RUN_PARTS
+  // only: one run's id (GET /api/run) - the tree built from its cut records, and its node alone gets the progress, closure, speed and savings
+  async function agents(p, win, { homes = false, part = null, cl = null, sv = null, only = null } = {}) {   // homes: + the other homes' runs (the Runs page; the map keeps its own); part: RUN_PARTS
     const { progressOf, primeBriefs, withDriver, rowsOf, worldOf, stopSaid, cardOf } = lanes();   // Lanes' views
     const gc = guardChips(p.state);   // META-GUARD R1: the open / ruled usage alarms of a run = chips on its node
-    const { runs, tree } = await treeOf(p, win, part), byId = new Map(runs.map(r => [r.id, r]));
+    const { runs, tree: t0 } = await treeOf(p, win, part, only), tree = only ? t0.filter(n => n.id === only) : t0, byId = new Map(runs.map(r => [r.id, r]));
     // META-CHECKIN-GUARDS R1: the moves a guard refused this run (its run `refuse` events) - a plain row each on the tab
     const refused = id => (byId.get(id)?.history || []).filter(h => h.ev === 'refuse').map(h => ({ ts: h.ts, guard: h.data.guard, words: GUARD_WORDS[h.data.guard] ?? h.data.guard, why: h.data.why, lane: h.data.lane ?? null, stage: h.data.stage ?? null, answers: h.data.answers ?? null }));
     // RM-39: a worker run's progress line + the lane overview card on its Lane cell (the lane's row data, this run's progress)
@@ -273,6 +279,19 @@ export default cx => {
         const queue = part === 'history' ? null : (await Promise.all(ps.map(async p => queueOf(runsOf(st(p)), await lanePinsAsync(p.state), fixFacts(p.state)).map(q => ({ ...q, agent: st(p).items[q.id]?.data.agent ?? null, priority: q.priority ?? null, project: p.name }))))).flat();
         const { tree, queue: q, dwarves } = dwarvesOnce([...win0, ...listed], queue);
         return { window: w, at: iso(), ...(part ? { part } : {}), counts, tree, ...(q ? { queue: q } : {}), dwarves };
+      },
+      // runs-size S2a (PLAN-S2 3.1): one run's whole node for the Runs drawer - every key of its /api/agents row, its helpers whole, its
+      // dwarf by id and said once - as lanes-size's GET /api/lane is a lane's details for its opened row. Any age (no window), built for
+      // that run alone (treeOf's only): never the window's tree with the run picked out. Its own route, so the speed watch judges the
+      // history part's size on that part's bodies, not on a 5 KB one-run answer after it
+      'GET /api/run': async ({ url }) => {
+        const p = one(url), id = url.searchParams.get('run') ?? ''; if (!RUN_ID_RE.test(id)) throw fail(400, 'run must be a run id (RUN-n)');
+        const r = st(p).items[id]; if (r?.kind !== 'run') throw fail(404, `No run ${id}`);
+        await warmed([p]);
+        const [cl, sv] = await Promise.all([closureCtx(p), cx.use('spend').savedOf(p)]), [n] = await agents(p, Infinity, { cl, sv, only: id });
+        if (!n) throw fail(409, `${id} is ${r.state}: it has not run yet`);   // a queue entry has no node (the page lists it apart)
+        const { tree: [run], dwarves } = dwarvesOnce([n], null);
+        return { project: p.name, run, dwarves };
       },
       'GET /api/feed': ({ req, res, url }) => openFeed(req, res, url),
       'POST /api/pause': async ({ data }) => { const p = cx.projectOf(data);
