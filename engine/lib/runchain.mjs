@@ -2,12 +2,14 @@
 // mailbox (records.mjs) and the estimates' families (plan.mjs) each kept their own list and read different fields (the mailbox only the
 // first it found, no replaces, no parent): MAIL-b-348's decision went to a queued resume whose filling run named it as from_queue beside
 // resume_of, the mailbox took resume_of, and three sessions never saw it. A leaf: it imports nothing of engine/lib (records.mjs imports it).
+// LIVE, the live states of a run, is read by the mail guard too (records.mjs mailGuard: a mail to an ended run is taken only while a run
+// in one of them, or lost, continues it).
 // The writer of each field is runs.mjs runTail; its launch options (runs.mjs CONTINUES, the duplicate check) are fromQueue, resumeOf, ...
 //   from_queue  the queue entry a started run fills (fill pass)        resume_of    the run a resume continues (handoff, lost, nudge)
 //   requeue_of  the run a limit / crash re-queue carries on            fallback_of  the run a model fallback carries on
 //   replaces    the queue entry a norn requeue replaces                parent       a hand resume's run - or the run that started a helper
 export const CONTINUES = ['from_queue', 'resume_of', 'requeue_of', 'fallback_of', 'replaces', 'parent'];
-const LIVE = ['queued', 'running', 'claimed'];
+export const LIVE = ['queued', 'running', 'claimed'];
 // parent has two meanings: a helper / check-in names the run that started it (its work, not a continuation); a run beside a parent that
 // is still live is its child (it may mail it, records.mjs mailGuard), not its resume
 const helperish = r => r?.data?.role === 'helper' || r?.data?.kind === 'checkin';
