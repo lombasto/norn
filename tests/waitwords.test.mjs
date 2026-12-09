@@ -106,7 +106,7 @@ const LITERAL = {
   'collide: exclusive - waits for lane other (a wait, ruled DEC-3)': ['collide', /^waits for lane other: their work collides \(exclusive\)$/],
   'collide: territory (soft) land-first: waits up to 30 min for DLV-5 of lane other (src/**)': ['collide', /^waits up to 30 min for lane other to land DLV-5 first/],
   'collide: territory (covers) main first: waits for the main fix RUN-7 of lane ci-fix (COL-3)': ['collide', /^waits for lane ci-fix's fix of main \(RUN-7\) first: it changes the same files$/],
-  'after (auto): dlv:DLV-5:merged - RUN-9 plans stage S2 after S1; lane other\'s S1 has not merged (queued)': ['order', /^waits for DLV-5 to merge first \(an automatic lane order: RUN-9 plans stage S2/],
+  'after (auto): dlv:DLV-5:merged - branch norn/b/x contains 2 commits of lane other\'s unmerged branch norn/b/other': ['order', /^waits for DLV-5 to merge first \(an automatic lane order: branch norn\/b\/x contains 2 commits of lane other's unmerged branch norn\/b\/other\)$/],
   'after (auto): run:RUN-4:merged - the brief names engine/x.mjs (running)': ['order', /^waits for RUN-4 to merge first/],
   'ceiling: demo runs 2 Claude worker(s), max_claude_workers_project 2': ['ceiling', /^waits: demo already runs its most Claude workers \(2 of 2\)$/],
   'reserved: the free Claude slot is kept for other (reserve_claude_workers, 1 owed)': ['reserved', /^waits: the free Claude slot is kept for another project's reserve \(other, 1 owed\)$/],
