@@ -137,6 +137,8 @@ rounds); the scope hook enforces it at each test command and the run-end Done ch
   - It passes alone: it is a load red. Report it as such (test id, machine load if known) and move on.
   - It fails alone: it is a real red. Fix it or report it.
 - Never loop a test, never a third run of the same red in one run, never a longer timeout to get it green.
+- A row with a wall-clock bound that was red under load moves to the suite's serial phase (`SERIAL` in engine/bin/ci-suite.mjs, with
+  the red run's id; DEC-78, DEC-b-582) before a quarantine is asked for.
 
 ## Flaky tests and quarantine (ruling Q-29)
 
