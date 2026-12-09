@@ -163,7 +163,7 @@ test('the browser: a refused send in the window raises no page banner; its Retry
 // no menu (it hung above the sheet, off the screen) and "...", Min and the box were under 44 px. The sheet over the page's nav, the thread's
 // first line, the "/" menu, the controls of the head, the filter row, the view row and the tab row, the document's width
 const sheet = `(() => { const r = e => { const b = e.getBoundingClientRect(); return { l: Math.round(b.left), r: Math.round(b.right), t: Math.round(b.top), b: Math.round(b.bottom), w: Math.round(b.width), h: Math.round(b.height) }; }, q = s => document.querySelector(s), on = e => !!e && e.getClientRects().length > 0;
-  const first = [...document.querySelectorAll('#cwin #thread > li')].find(on), ctl = [...document.querySelectorAll('#cwin .cw-head button, #cwin .cw-head select, #cwin .cw-filters button, #cwin .cw-views button, #cwin .cw-tabs button')].filter(on);
+  const first = [...document.querySelectorAll('#cwin #thread ol.thread > li')].find(on), ctl = [...document.querySelectorAll('#cwin .cw-head button, #cwin .cw-head select, #cwin .cw-filters button, #cwin .cw-views button, #cwin .cw-tabs button')].filter(on);
   return JSON.stringify({ mode: q('#cwin').dataset.mode, win: r(q('#cwin')), nav: r(q('#tabs')), first: first ? r(first) : null, box: on(q('#cw-text')) ? r(q('#cw-text')) : null, menu: on(q('#cw-slash')) ? r(q('#cw-slash')) : null, opts: document.querySelectorAll('#cw-slash [role=option]').length,
     small: ctl.map(e => [e.dataset.cwf || e.dataset.cwv || e.dataset.cwt || e.dataset.cwp || e.className, r(e)]).filter(([, b]) => b.w < 44 || b.h < 44), n: ctl.length, doc: document.documentElement.scrollWidth, vw: innerWidth }); })()`;
 
@@ -174,7 +174,7 @@ test('the browser: at 390 px the sheet covers the page\'s nav, the thread starts
     await pg.go(`${f.url}/?project=kestrel&tab=lanes`);
     assert.ok(await pg.until(`document.body.dataset.ready === 'lanes' && !!document.getElementById('cwin') && !document.getElementById('cwin').hidden`, 90000), 'Lanes painted with the window');
     await pg.ev(`document.querySelector('#cwin .cw-bar').click(), true`);
-    assert.ok(await pg.until(`document.getElementById('cwin').dataset.mode === 'sheet' && !!document.querySelector('#cwin #thread > li')`, 20000), 'the sheet with its thread');
+    assert.ok(await pg.until(`document.getElementById('cwin').dataset.mode === 'sheet' && !!document.querySelector('#cwin #thread ol.thread > li')`, 20000), 'the sheet with its thread');
     const s = JSON.parse(await pg.ev(sheet));
     assert.ok(s.win.t === 0 && s.win.b >= s.nav.b && s.win.l === 0, `the whole screen, over the page's nav: ${JSON.stringify(s)}`);
     assert.ok(s.first && s.first.t <= 130, `the thread's first line by 130 px: ${JSON.stringify(s)}`);
