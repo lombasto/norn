@@ -164,9 +164,8 @@ test('order/stacked: my branch contains commits of an unmerged lane -> hold with
   assert.equal(h.after, 'dlv:DLV-9:merged');
   assert.match(h.why, /contains 4 commits of lane base-lane's unmerged branch norn\/base-lane/);
   assert.match(hitLines(h, me).join('\n'), /waits for dlv:DLV-9:merged/);
-  const items = { 'RM-3': { stages: ['S1', 'S2'] } };
   const s1 = I('s1', { run: 'RUN-41', stage: 'S1', items: ['RM-3'], part_of: null }), s2 = I('s2', { state: 'new', stage: 'S2', items: ['RM-3'], part_of: 's1' });
-  assert.deepEqual(collisions(s2, [s1], { items }), [], "an item's stored rows order nothing between two lanes");
+  assert.deepEqual(collisions(s2, [s1]), [], "an item's stored rows order nothing between two lanes");
   assert.deepEqual(kinds(collisions(I('n', { state: 'new', names: { runs: ['RUN-41'] } }), [s1])), ['order/named:warn:wait']);
 });
 
