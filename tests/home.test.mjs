@@ -296,6 +296,7 @@ test('B4 the refused row\'s Retry, the "/" list, the head\'s note and the picker
   for (const [act, ic, w] of [['chat-pick', 'tick', 'Use from the next turn'], ['chat-default', 'pin', 'Make this the default'], ['open-setting" data-setting="chat_raw_shell', 'gear', 'open that setting']])
     assert.ok(head.includes(`data-act="${act}">${icon(ic)}${w}</button>`), `${w}: the ${ic} icon`);
   assert.equal(head.split('class="primary"').length, 2, 'Use from the next turn is the head\'s one primary');
+  assert.match(head, /<div class="small hshell">[^<]*<\/div><div class="acts"><button type="button" class="ghost" data-act="open-setting"/, 'B6: "open that setting" on its own row under the paragraph, not hung at its end');
   const base = fs.readFileSync(path.join(import.meta.dirname, '..', 'engine', 'dash', 'css', 'base.css'), 'utf8');
   assert.match(base, /\.hnote\{[^}]*border:0/, 'no box round the note'); assert.match(base, /\.hfoot\{[^}]*white-space:normal/, 'the last sentence wraps, never cut');
 });
@@ -310,19 +311,25 @@ test('B5 a run or merge row is ONE line: its icon, the id, the worker and lane, 
     { key: 'm0', ts: T(7.5), cat: 'merge', kind: 'run-start', run: 'RUN-421', lane: 'mq', stage: 'MERGE', dwarf: 'D1' }];
   const at = k => fmtTime(ev.find(e => e.key === k).ts), cx = f => ({ project: 'kestrel', filter: f, dwarves: { D1: { id: 'D1', name: 'Vondrak Torchgrip' } } });
   const all = renderThread(ev, cx('all'));
-  for (const [k, ic] of [['r1', 'play'], ['r2', 'stop'], ['r3', 'done'], ['m1', 'merge'], ['m0', 'merge']]) {
-    const row = rowOf(all, k);
+  // B6 (controller's look at B5): a started run's mark is the filled dot of the head's state in the running colour (play read as a disclosure arrow)
+  for (const [k, ic] of [['r1', 'dot'], ['r2', 'stop'], ['r3', 'done'], ['m1', 'merge'], ['m0', 'merge']]) {
+    const row = rowOf(all, k), lead = /<div class="runline" title="([^"]+)">/.exec(row), first = ic === 'dot' ? '<i class="rdot" aria-hidden="true"></i>' : icon(ic, 12);
     assert.equal(row.split('class="runline"').length, 2, `${k}: one line ${row}`);
-    assert.ok(row.includes(`<div class="runline">${icon(ic, 12)}`), `${k}: the ${ic} icon first`);
+    assert.ok(lead && row.slice(lead.index + lead[0].length).startsWith(first), `${k}: the ${ic} mark first ${row}`);
     assert.match(row, new RegExp(`<span class="rtime">${at(k)}</span></div>`), `${k}: the time at the right end of the line`);
     assert.doesNotMatch(row, /class="tag|<div class="txt|ev-card/, `${k}: no pixel tag, no second line, no card`);
     const cat = ev.find(e => e.key === k).cat;
     assert.equal(row, rowOf(renderThread(ev, cx(cat)), k), `${k}: the "${cat}s" filter shows the same line`);
   }
-  assert.match(rowOf(all, 'r1'), /data-rid="RUN-413"[\s\S]*<b>meta-ledger<\/b>/); assert.match(rowOf(all, 'm0'), /Vondrak Torchgrip/, 'the worker');
+  assert.match(rowOf(all, 'r1'), /data-rid="RUN-413"[\s\S]*<b>meta-ledger<\/b>/); assert.doesNotMatch(rowOf(all, 'r1'), /<svg/, 'no play triangle before a row that opens nothing');
+  // B6: a cut line keeps its whole words in its title (hover); on a phone the note wraps instead of being cut
+  assert.match(rowOf(all, 'r1'), /class="runline" title="RUN-413 · meta-ledger · R2 · claude · opus · high · [^"]+"/, 'the started run\'s whole words');
+  assert.match(rowOf(all, 'r2'), /class="runline" title="[^"]*stopped [^"]*stalled[^"]*"/, 'the end\'s outcome and why, whole'); assert.match(rowOf(all, 'm0'), /Vondrak Torchgrip/, 'the worker');
   assert.match(rowOf(all, 'r2'), /<span class="rnote"><span class="rout bad">stopped<\/span> [^]*stalled [^]*40.min/, 'an end says its outcome and why on the line');
   const css = dashSrc('css/base.css');
   assert.match(css, /\.ev-runline\{[^}]*\}/); assert.match(css, /\.runline\{[^}]*white-space:nowrap/); assert.match(css, /\.runline \.rnote\{[^}]*text-overflow:ellipsis/);
+  assert.match(css, /\.runline \.rdot\{[^}]*background:var\(--run\)/, 'the dot in the running colour');
+  assert.match(css.slice(css.lastIndexOf('@media (max-width:700px)')), /\.runline \.rnote\{[^}]*white-space:normal/, 'a phone wraps the note');
   assert.doesNotMatch(css, /data-cat=run\]|data-cat=merge\]|\.chatview \.tag-run|\.chatview \.tag-merge/, 'no card look of a run row is kept');
   assert.match(css, /\.ev-card\[data-cat=needs\]\{border-left-color:var\(--bad\)\}/, 'what needs the owner keeps its band');
 });
