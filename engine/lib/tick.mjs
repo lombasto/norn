@@ -62,6 +62,7 @@ import { tickProposals, plansProbe } from './proposals.mjs';
 import { lateNotice, cleanMin } from './pause.mjs';
 import { pauseFiles, readPause, stopsTick, stopsCheckins } from './pausemode.mjs';
 import { dropEnded } from './ratelift.mjs';
+import { tickSavings } from './savings.mjs';
 import { fedOf } from './claimsref.mjs';
 import { fireDue } from './chatevents.mjs';
 import { listClaims, localClaims, renewWork, releaseWork, observeClaims, isStale, readSync, writeSync, updateSync, claimLeader, leaderKey } from './claims.mjs';
@@ -240,6 +241,11 @@ export function tick(o) {
     const g = { ph };
     r = tickPass(o, g);
     ph.lap('rest');   // the pass after its last lap: the gate and the check-in start
+    // savings S2 (RM-b-23): the Spend page's savings reading (savings.mjs tickSavings, at most once an hour) - a replay of the week's
+    // transcripts (seconds), so after the pass let the lock go: the next tick's fill never waits for it (a dry tick only with o.savings)
+    if (g.upkeep && o.savings !== false && (!o.dry || o.savings)) try { const s = tickSavings(o.project, o.project.state, { now: o.now ? o.now().getTime() : Date.now(), projectsDir: o.machine?.claude?.projects_dir, resetAt: o.budget?.reset }); if (s) tickLog(o.project.state, `tick ${o.project.name}: ${s}`); }
+    catch (e) { tickLog(o.project.state, `tick ${o.project.name}: savings: ${e.message}`); }
+    ph.lap('savings');
     if (g.raised?.length) r = { ...r, guard: g.raised, guard_push: g.push };
     if (g.lost) r = { ...r, lost_notice: g.lost };
     if (g.stuck) r = { ...r, stuck_notices: g.stuck };   // META-CATCH S1: one notice per new stuck flag (the caller sends them, class alert)   // META-CATCH S1: one notice per sweep that handled dead runs (the caller sends it, class alert)   // META-GUARD R1: the caller sends them (class usage)
@@ -594,6 +600,7 @@ function tickPass(o, g = {}) {
   const held = takeLock(lockF, lockRecord({ reason: o.reason || '-' }), m => tickLog(state, `${tag}: ${m}`));
   ph.lap('lock');
   if (held) return { code: 0, msg: `${tag}: ${held}` };
+  g.upkeep = true;   // a pass that held the lock (not paused, not locked out): tick() runs its upkeep after the lock is let go
   try {
     // META-CATCH S1: dead runs by code, no model - recorded lost at once (machine boot after the start / supervisor gone / never
     // started), then the HANDOFF auto-resume policy relaunches them (runs.mjs relaunchLost); before the orphan stop, so their helpers go too
