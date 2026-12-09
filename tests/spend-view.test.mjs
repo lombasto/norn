@@ -199,7 +199,9 @@ test('Spend: the forecast card\'s rate row says the hold is lifted, by whom and 
 // usage-context S1c (DEC-b-510): the outside figure split as norn usage splits it - hand sessions (a project's folders, on no run), Norn chat
 // (the thread's segment sessions) and elsewhere (no project's folder) - from the same account cache and window
 test('Spend: the outside line shows hand sessions, Norn chat and elsewhere, summing to the outside figure', async () => {
-  const f = await fixture({ budget: { reset: localReset(Date.now() - 5 * 60e3) } });
+  // usage-week S1 (CI 48256110815): the week begins 2 h ago, before the sessions (1 h ago): budget0's Wednesday 08:00 reset left them out
+  // from the runner's Wednesday 08:00 to 09:00
+  const f = await fixture({ budget: { reset: localReset(Date.now() - 2 * 3600e3) } });
   try {
     const pd = path.join(f.root, 'claude-projects'), folder = p => path.resolve(p).split(path.sep).join('/').replace(/[^A-Za-z0-9]/g, '-'), at = new Date(Date.now() - 3600e3).toISOString();
     const put = (dir, sid, cr) => { fs.mkdirSync(path.join(pd, dir), { recursive: true }); fs.writeFileSync(path.join(pd, dir, sid + '.jsonl'), JSON.stringify({ type: 'assistant', timestamp: at,
