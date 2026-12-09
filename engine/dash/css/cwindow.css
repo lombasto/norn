@@ -12,10 +12,11 @@ body{margin-right:var(--cw-dock,0px)}
 .cw[data-mode=docked]{top:0;right:0;bottom:0;width:460px;border-width:0 0 0 1px;border-radius:0;box-shadow:none}
 .cw[data-mode=maximized]{top:var(--cw-top,0px);left:0;right:0;bottom:0;border-width:1px 0 0;border-radius:0;box-shadow:none}
 /* the bar (cw-looks B1, LOOK F8): the chat mark, the project, the state, its last line (cut), the bell and count, an open chevron. As wide
-   as its words up to 440 px; the project is cut at 12em while there is a last line, and takes the room one does not use */
+   as its words up to 440 px; the last line gives way first (its shrink weighted 1000), then the state's words; the project is cut at
+   12em while there is a last line, and takes the room one does not use */
 .cw-bar{display:flex;align-items:center;gap:8px;min-width:0;min-height:36px;box-sizing:border-box;padding:8px 12px;cursor:pointer}
-.cw-bar .cw-proj{flex:0 1 auto;min-width:0}.cw-bar:has(.cw-last[hidden]) .cw-proj{max-width:none}
-.cw-bar .cw-last{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--mute);font-size:13px}
+.cw-bar .cw-proj{flex:none}.cw-bar:has(.cw-last[hidden]) .cw-proj{flex:0 1 auto;min-width:0;max-width:none}
+.cw-bar .cw-last{flex:1 1000 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--mute);font-size:13px}
 .cw-proj{max-width:12em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .cw-mark{display:inline-flex;flex:none;color:var(--gold,var(--warn))}.cw-open{display:inline-flex;flex:none;color:var(--mute)}
 .cw-count{display:inline-flex;align-items:center;gap:3px;flex:none;height:20px;padding:0 6px 0 4px;border-radius:10px;background:var(--accent);color:var(--on-accent);font-size:12px;font-weight:700}
