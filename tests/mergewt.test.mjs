@@ -196,9 +196,11 @@ function runBox() {
     fs.writeFileSync(b, renderMergeBrief(d.P, { lane, branch: `feat/${lane}`, worktree: fwd(path.join(t, 'wt-' + lane)), notes: fwd(path.join(t, `${lane}-NOTES.md`)), sha }) + `mode: ${mode}\nuntil: ${fwd(until)}\n`);
     return b;
   };
-  // --worktree names the lane worktree as the check-in's run line does (lane_defaults): the brief's merge worktree wins
+  // --worktree names the lane worktree as the check-in's run line does (lane_defaults): the brief's merge worktree wins;
+  // no row here measures heartbeat staleness, so the lost sweep keeps the engine's STALE_MS: a 3 s limit judged a held run from the
+  // launcher's beat, before its supervisor had started (t3-rows S7, S8)
   d.opts = (lane, brief, o = {}) => ({ state: d.state, locksDir: d.locks, executor: 'fake', lane, worktree: path.join(t, 'wt-' + lane), brief, stage: 'MERGE', notes: path.join(t, `${lane}-NOTES.md`),
-    tick: null, hbMs: 150, staleMs: 3000, policy: { auto_resume_max: 0 }, budget: {}, ...o });
+    tick: null, hbMs: 150, policy: { auto_resume_max: 0 }, budget: {}, ...o });
   d.item = id => loadState(d.state).items[id];
   d.filled = qid => Object.values(loadState(d.state).items).find(x => x.kind === 'run' && x.data.from_queue === qid) || null;
   d.ends = id => waitForSync(() => settled(d.item(id)), { producer: supervisorAlive(d.state, () => d.item(id)), what: `${id} ends` });
@@ -269,7 +271,7 @@ test('MERGE runs: two start at once (policy.merge.parallel 2) in their own merge
   d.ends(a.run); d.ends(c.id);
   assert.equal(fs.existsSync(wtA), false, 'a DONE merge removes its worktree');
   assert.equal(fs.existsSync(mergeWtPath(d.state, 'c', shaC)), false);
-  assert.equal(slotsFull(mergeSpec(d.opts('c', cb)), 3000), null, 'every slot is free again');
+  assert.equal(slotsFull(mergeSpec(d.opts('c', cb))), null, 'every slot is free again');
   assert.equal(g(d.f.repo, 'worktree', 'list').split('\n').length, 1, 'git knows no merge worktree any more');
 });
 
