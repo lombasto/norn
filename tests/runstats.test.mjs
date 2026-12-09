@@ -70,6 +70,18 @@ test('not recorded: an old run (no brief_stats, before the first refusal / ask.r
   assert.equal(g.stats.scope.runs, 1); assert.equal(g.stats.red.runs, 1); assert.equal(g.stats.done.runs, 2);
 });
 
+test('run-own-commits S3: a run row carries `own_diff`; an end record that holds only the old `diff` reads not recorded and ERR+ leaves the run out', () => {
+  const old = run({ id: 'RUN-b-1', end: { diff: { files: 1211, added: 147570, removed: 100216 }, slop: { block: 1, warn: 0, info: 0 } } });
+  const neu = run({ id: 'RUN-b-2', end: { own_diff: { files: 9, added: 431, removed: 17 }, slop: { block: 0, warn: 2, info: 0 } } });
+  const rows = runRows({ runs: [old, neu] }), o = rows.find(r => r.id === 'RUN-b-1'), w = rows.find(r => r.id === 'RUN-b-2');
+  assert.deepEqual(w.own_diff, { files: 9, added: 431, removed: 17 });
+  assert.equal(o.own_diff, null, 'the old field is not read');
+  assert.ok(!('diff' in w), 'no row field of the old name');
+  assert.equal(missingOf(rows).own_diff, 1);
+  const e = groupStats(rows, 'lane').groups[0].stats.err;
+  assert.equal(e.runs, 1); assert.equal(e.missing, 1, 'ERR+ counts the one run with slop and own_diff');
+});
+
 // the hand example: dwarf A 10 runs, 8 done / 2 handoff; dwarf B 10 runs, 5 done / 5 handoff; one stratum
 const pair = () => { n = 0; return [...Array.from({ length: 10 }, (_, i) => run({ data: { dwarf_name: 'A' }, end: { outcome: i < 8 ? 'done' : 'handoff' } })),
   ...Array.from({ length: 10 }, (_, i) => run({ data: { dwarf_name: 'B' }, end: { outcome: i < 5 ? 'done' : 'handoff' } }))]; };

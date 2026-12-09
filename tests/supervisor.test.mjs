@@ -66,6 +66,8 @@ test('S5 end evidence: exit 143 with no kill event = external_term; a dirty git 
   assert.equal(e.branch, 'feat/x'); assert.equal(e.head, head);
   const ok = (await d.end(d.run('mode: done\n'))).data;
   assert.equal(ok.external_term, undefined, 'a clean exit is no external kill');
+  // run-own-commits S3: the stored diff is the run's own commits' lines (no origin main ref here, no commit in the run: none)
+  assert.deepEqual(ok.own_diff, { files: 0, added: 0, removed: 0 }); assert.equal(ok.diff, undefined);
 });
 
 // RM-a-90 (MAIL-a-470): a tree kill from outside (a worker's Git Bash kill, taskkill /T on a reused parent pid) ended runs 143 that then
