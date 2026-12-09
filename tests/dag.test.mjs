@@ -16,6 +16,7 @@ import { fileURLToPath } from 'node:url';
 import { mkTmp } from './helpers/tmp.mjs';
 import { waitFor, runEnded, stateBusy } from './helpers/wait.mjs';
 import { alive } from './helpers/settled.mjs';
+import { procStart } from '../engine/lib/procs.mjs';
 
 const META = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'engine', 'bin', 'norn.mjs');
 const meta = (args, env = {}) => {
@@ -43,11 +44,14 @@ function sandbox() {
   // progress-based (DEC-84 B): fails when the run's supervisor is gone unsettled, never on a clock
   d.ended = id => runEnded(d.state, id);
   // CI 47990541586 LEAK RED: `norn run --after` asks for a detached `norn fill --for run:<pid>` ("fill requested: norn fill pid N") and
-  // returns; nothing waited for it, so it outlived the file. d.meta keeps each filler's pid; fillsDone waits them out (their starts
-  // recorded), fillsLeft names the ones still alive.
+  // returns; nothing waited for it, so it outlived the file. d.meta keeps each filler as a PROCESS: its pid and its start time, read
+  // when the pid is (a filler already gone then has ended: it never counts as left). fillsDone waits them out, fillsLeft names the pids still alive.
+  // A pid alone is not a process: CI 48405479608 read 10944 dead (fillsDone), then alive one wait later - Windows had given the freed
+  // number to another process of the busy shard. alive(pid, started) tells the two apart.
   d.fillers = [];
-  d.meta = (args, env) => { const r = meta(args, env), m = r.out.match(/norn fill pid (\d+)/); if (m) d.fillers.push(Number(m[1])); return r; };
-  d.fillsLeft = () => d.fillers.filter(pid => alive(pid));
+  d.meta = (args, env) => { const r = meta(args, env), m = r.out.match(/norn fill pid (\d+)/), pid = m && Number(m[1]), started = m && procStart(pid);
+    if (m) d.fillers.push({ pid, started }); return r; };
+  d.fillsLeft = () => d.fillers.filter(f => f.started != null && alive(f.pid, f.started)).map(f => f.pid);
   d.fillsDone = () => waitFor(() => !d.fillsLeft().length, { what: 'the requested fills done' });
   return d;
 }
