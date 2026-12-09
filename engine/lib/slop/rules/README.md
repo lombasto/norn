@@ -193,7 +193,8 @@ check line); over it each model rule is the WARN "could not run: daily cap n rea
 questions, the rule hits and the brief's Scope lines. A docs-only branch is not read; a test-only branch asks only the rules `on`
 `tests`. Every finding must quote an added line of its file verbatim, or the engine drops it; its fingerprint is rule + file +
 quote, so new-only and waivers work as for every rule. At most 10 findings. With no route (the doors, `norn slop check`) each
-model rule is a WARN finding "could not run": the voice is advisory and holds nothing.
+model rule is a WARN finding "could not run": the voice is advisory and holds nothing. The voice reads in the run's own check at
+`norn done` (`endCheck`, stored with `voice_routed`); a hand `norn slop check` at the same head never stands in for it.
 
 **A key never reaches the voice** (`secretLines`, `withhold`, `engine/lib/slop/voice.mjs`). A key sent to the reader's provider has
 left the machine and is burnt, whatever the merge does. So the check runs every other rule, LS included, before the model rules, and
