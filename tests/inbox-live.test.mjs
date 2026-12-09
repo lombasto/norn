@@ -88,14 +88,14 @@ test('the browser: the controller window box shows the sent words in the thread 
     await pg.ev(`window.__mode['/api/chat/send'] = 'refuse'; true`);
     await pg.ev(typeInto('#cw-text', 'are you there')); await enter(pg);
     assert.match(await pg.until(`${q('#thread .ev-failed')}?.textContent`), /not sent: the home is away[\s\S]*are you there[\s\S]*Retry/, 'the failed row, its reason and a Retry');
-    assert.equal(await pg.ev(`${q('#cw-text')}.value`), 'are you there', 'a refused send\'s words are back in the box');
+    assert.equal(await pg.ev(`${q('#cw-text')}.value`), '', 'a refused send\'s words stay in the thread, not back in the box (cw-looks B4, F12: its Retry is the one act)');
     assert.equal(await pg.ev(`!!${q('#thread .ev-sending')}`), false);
-    // a fake 200 held open, sent by the Retry: the words are in the thread at once (and out of the box again), a second Enter sends nothing
+    // a fake 200 held open, sent by the Retry: the words are in the thread at once, a second Enter sends nothing
     await pg.ev(`window.__mode['/api/chat/send'] = 'fake'; const f1 = window.fetch; window.fetch = (u, o) => String(u).startsWith('/api/chat/send') ? new Promise(r => window.__held.push(() => r(f1(u, o)))) : f1(u, o); true`);
     await pg.ev(`${q('#thread .ev-failed [data-act=chat-retry]')}.click(); true`);
     assert.match(await pg.until(`${q('#thread .ev-sending')}?.textContent`), /sending[\s\S]*are you there/, 'the sent words show in the thread, marked as being sent');
     assert.equal(await pg.ev(`!!${q('#thread .ev-failed')}`), false, 'the retry takes the failed row\'s place');
-    assert.equal(await pg.ev(`${q('#cw-text')}.value`), '', 'the words left the box again');
+    assert.equal(await pg.ev(`${q('#cw-text')}.value`), '', 'the box stays empty');
     assert.equal(await pg.ev(`${q('[data-act=chat-send]')}.disabled`), true);
     await enter(pg);
     await pg.ev('window.__release()');

@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createWindow, layout, barParts, questionOf, DOCK_W, DOCK_MIN, KEY, PANEL_W, FEED_KEYS } from '../engine/dash/cwindow.mjs';
-import { chatHead } from '../engine/dash/home.mjs';
+import { chatHead, slashMenu } from '../engine/dash/home.mjs';
 import { icon } from '../engine/dash/icons.mjs';
 
 const DASH = path.join(import.meta.dirname, '..', 'engine', 'dash');
@@ -16,7 +16,7 @@ class El {
   get classList() { const el = this, has = () => el.className.split(/\s+/).filter(Boolean); return { contains: c => has().includes(c), add: c => { if (!has().includes(c)) el.className = [...has(), c].join(' '); }, remove: c => { el.className = has().filter(x => x !== c).join(' '); }, toggle: (c, on) => ((on ?? !has().includes(c)) ? el.classList.add(c) : el.classList.remove(c)) }; }
   set textContent(t) { for (const c of this.children) c.parentNode = null; this.children = []; this._text = String(t); }
   get textContent() { return this._text + this.children.map(c => (c.hidden ? '' : c.textContent)).join(' '); }
-  setAttribute(k, v) { this.attrs[k] = String(v); } getAttribute(k) { return this.attrs[k] ?? null; }
+  setAttribute(k, v) { this.attrs[k] = String(v); } removeAttribute(k) { delete this.attrs[k]; } getAttribute(k) { return this.attrs[k] ?? null; }
   addEventListener(k, fn) { (this.on[k] ??= []).push(fn); }
   fire(k, e = {}) { const ev = { target: this, preventDefault() { this.prevented = true; }, stopPropagation() {}, ...e }; for (let n = this; n; n = n.parentNode) for (const fn of n.on[k] ?? []) { ev.currentTarget = n; fn.call(n, ev); } return ev; }
   appendChild(c) { c.parentNode?.children.splice(c.parentNode.children.indexOf(c), 1); this.children.push(c); c.parentNode = this; return c; }
@@ -195,6 +195,25 @@ test('W3 a turn never disables Send', () => {
   const html = fs.readFileSync(path.join(DASH, 'index.html'), 'utf8');
   assert.match(html, /btn\.disabled = chatOut\.pending\('chat'\)/, 'the page disables Send only while its own POST is on the way, never for a turn');
   assert.ok(!/\.disabled\s*=[^;\n]*\bbusy\b/.test(html + fs.readFileSync(path.join(DASH, 'cwindow.mjs'), 'utf8') + fs.readFileSync(path.join(DASH, 'chatview.mjs'), 'utf8')), 'nothing disables a control on the busy state');
+});
+
+// cw-looks B4 (LOOK F4): the box row says how to stop a turn - while one runs a Stop (the stop icon and its word, red outline) stands left
+// of Send, a click is the Esc of the box (one interrupt per turn); idle it is not in the row. Send carries its paper plane
+test('B4 while a turn runs the box row has a Stop left of Send; a click stops the turn once; idle it is gone', () => {
+  const h = mk(); h.cw.page('lanes'); btn(h.cw, 'floating').fire('click');
+  const form = h.cw.box.parentNode, send = form.find(c => c.dataset.act === 'chat-send'), stop = form.find(c => c.classList.contains('stop'));
+  assert.ok(send.innerHTML.includes(icon('send')) && /Send$/.test(send.innerHTML), `Send holds the send icon and its word: ${send.innerHTML}`); assert.equal(send.title, 'Send (Enter)');
+  assert.ok(stop, 'a Stop in the box row'); assert.equal(stop.hidden, true, 'idle: no Stop');
+  h.cw.status({ busy: true, doing: 'writing', since: 0 });
+  assert.equal(stop.hidden, false, 'a turn runs: Stop shows'); assert.equal(form.children.indexOf(stop), form.children.indexOf(send) - 1, 'left of Send');
+  assert.ok(stop.innerHTML.includes(icon('stop')) && /Stop$/.test(stop.innerHTML), `the stop icon and its word: ${stop.innerHTML}`); assert.equal(stop.title, 'Stop the running turn (Esc)'); assert.equal(stop.type, 'button');
+  stop.fire('click'); stop.fire('click'); h.cw.box.fire('keydown', { key: 'Escape' });
+  assert.equal(h.stops.length, 1, 'one interrupt for the turn, by click or by Esc'); assert.equal(send.disabled ?? false, false, 'Send stays open (W3)');
+  h.cw.status({ busy: false }); assert.equal(stop.hidden, true, 'the turn over: no Stop');
+  h.cw.status({ busy: true, doing: 'thinking', since: 5 }); stop.fire('click'); assert.equal(h.stops.length, 2, 'the next turn: its own stop');
+  const css = fs.readFileSync(path.join(DASH, 'css', 'cwindow.css'), 'utf8'), norn = fs.readFileSync(path.join(DASH, 'norn', 'norn.css'), 'utf8');
+  assert.match(css, /\.cw-box button\.stop\{[^}]*background:transparent[^}]*border-color:var\(--bad\)[^}]*color:var\(--bad\)/, 'a red outline, never filled');
+  assert.doesNotMatch(norn, /\.send[^{]*\{[^}]*--gold/, 'choice 3: Send in the dashboard\'s primary colour, no gold rule');
 });
 
 // controller-window W2 (PLAN 3.5's Phone column, 6 W2): 700 px and less the window is the bar above the bottom tabs, and open a sheet above
@@ -386,6 +405,26 @@ test('X2a the "/" menu opens under the window\'s box', async () => {
   h.cw.box.value = 'hello'; h.doc.activeElement = h.cw.box; h.cw.box.fire('input'); assert.equal(m.hidden, true, 'no "/": no menu');
   const html = fs.readFileSync(path.join(DASH, 'index.html'), 'utf8');
   assert.match(html, /menu: slashMenu/, 'the page\'s one menu function'); assert.match(html, /d\.act === 'slash'\) \{ const t = chatBox\(\)/, 'a pick goes into the box shown');
+});
+
+// cw-looks B4 (controller note, CI PR #758): "/" typed before the first feed passed a null state to the menu, which threw - the menu draws
+// what it has, and the feed's arrival draws it again with the session's commands. F18: the arrows move the active row, Tab takes it
+test('B4 "/" typed before the first state opens the menu, filled in when the state arrives; the arrows move its active row', async () => {
+  let go; const view = spyView(), h = mk({ view, home: () => new Promise(r => { go = r; }), menu: slashMenu });
+  h.cw.page('lanes'); h.cw.set('floating'); await flush();
+  const m = menuOf(h.cw); h.cw.box.value = '/'; h.doc.activeElement = h.cw.box;
+  assert.doesNotThrow(() => h.cw.box.fire('input'), 'no state yet: no TypeError');
+  assert.equal(m.hidden, false, 'the menu opens with what it has'); assert.doesNotMatch(m.innerHTML, /data-slash="\/status"/);
+  go(FEED); await flush();
+  assert.match(m.innerHTML, /data-slash="\/status"/, 'the state arrived: the session\'s commands are in the open menu');
+  const FEED2 = { ...FEED.status, commands: ['compact', 'context'] };
+  const h2 = mk({ view: spyView(), home: async () => ({ ...FEED, status: FEED2 }), menu: slashMenu }); h2.cw.page('lanes'); h2.cw.set('floating'); await flush();
+  const m2 = menuOf(h2.cw); h2.cw.box.value = '/'; h2.doc.activeElement = h2.cw.box; h2.cw.box.fire('input');
+  const on = () => /id="(slash-o\d+)"[^>]*aria-selected="true"/.exec(m2.innerHTML)?.[1];
+  assert.equal(on(), 'slash-o0', 'the first row is active');
+  assert.ok(h2.cw.box.fire('keydown', { key: 'ArrowDown' }).prevented, 'the arrow moves the row, not the caret'); assert.equal(on(), 'slash-o1');
+  h2.cw.box.fire('keydown', { key: 'ArrowUp' }); h2.cw.box.fire('keydown', { key: 'ArrowUp' }); assert.equal(on(), 'slash-o2', 'up from the first: the last');
+  h2.cw.box.fire('input'); assert.equal(on(), 'slash-o0', 'typing starts at the first again');
 });
 
 test('X2a a page paint off the window reads no layout (the S11e rule stays with the feed)', async () => {

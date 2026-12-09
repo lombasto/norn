@@ -6,7 +6,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { homeEvents, renderThread, imagePaths, fileUrl, HOME_FILTERS, chatHead } from '../engine/dash/home.mjs';
+import { homeEvents, renderThread, imagePaths, fileUrl, HOME_FILTERS, chatHead, sendingRow, slashMenu } from '../engine/dash/home.mjs';
+import { icon } from '../engine/dash/icons.mjs';
 import { TABS } from '../engine/dash/ui.mjs';
 import { BAR, renderBar } from '../engine/dash/shell.mjs';
 import { record } from '../engine/lib/records.mjs';
@@ -275,4 +276,26 @@ test('X2b one picker markup: the window\'s head is chatHead', () => {
   assert.equal(src('home.mjs').split('<details class="hpick"').length, 2, 'home.mjs writes the picker once (in chatHead)'); assert.match(src('home.mjs'), /export function chatHead\(st = \{\}, ctx = \{\}\)/);
   assert.match(src('cwindow.mjs'), /import \{[^}]*\bchatHead\b[^}]*\} from '\.\/home\.mjs'/, 'the window imports it');
   for (const bit of ['<details', 'class="hctx', 'class="hcost', 'class="hfoot', 'class="hnote', '<select']) assert.ok(!src('cwindow.mjs').includes(bit), `no ${bit} markup of the window's own`);
+});
+
+// cw-looks B4 (LOOK F12, F18, F25): the refused send's one act is a Retry with its icon; the "/" menu is one plain list (a listbox: a
+// command, its description on a second line, the first row active, the active one by number); the chat head's raw-shell note is a link
+// with the shield, and the picker's three buttons carry their icons
+test('B4 the refused row\'s Retry, the "/" list, the head\'s note and the picker\'s buttons', () => {
+  const row = sendingRow('queue it', { msg: 'no chat harness', stale: false });
+  assert.ok(row.includes(`<button class="ghost retry" data-act="chat-retry">${icon('retry')}Retry</button>`), `Retry: the retry icon and its word: ${row}`);
+  const st = { norn_commands: { model: 'the chat model', help: 'what each command does' }, commands: ['context'] }, menu = slashMenu('/', st);
+  assert.equal(menu.split('role="listbox"').length, 2, 'one list'); assert.doesNotMatch(menu, /<li>/, 'a row is no box of its own: each li is presentation');
+  const opts = [...menu.matchAll(/<li role="none"><button type="button" role="option" id="(slash-o\d)" aria-selected="(true|false)" data-act="slash" data-slash="([^"]+)"><b>[^<]+<\/b><span class="sdesc">([^<]*)<\/span><\/button><\/li>/g)].map(m => [m[1], m[2], m[3], m[4]]);
+  assert.deepEqual(opts, [['slash-o0', 'true', '/model', 'the chat model'], ['slash-o1', 'false', '/help', 'what each command does'], ['slash-o2', 'false', '/context', 'this session · passed to the CLI']], menu);
+  assert.match(slashMenu('/', st, 2), /id="slash-o2" aria-selected="true"/, 'the active row by number'); assert.match(slashMenu('/', st, -1), /id="slash-o2" aria-selected="true"/, 'up from the first: the last');
+  let none; assert.doesNotThrow(() => { none = slashMenu('/', null); }, 'no state yet (the window before its first feed): no TypeError');
+  assert.doesNotMatch(none, /role="option"/); assert.match(none, /listed once the chat has started/, 'it says what it cannot list yet');
+  const head = chatHead({ executor: 'claude', model: 'claude-opus-5-5', effort: 'medium', choices: { models: ['claude-opus-5-5'], efforts: ['medium'] }, pick: { model: 'claude-opus-5-5', effort: 'medium' }, defaults: {} });
+  assert.match(head, /<button type="button" class="hnote link" data-act="open-setting" data-setting="chat_raw_shell" title="[^"]*">/, 'the note: a link'); assert.ok(head.includes(`${icon('shield', 14)}Norn tools only`), 'with the shield');
+  for (const [act, ic, w] of [['chat-pick', 'tick', 'Use from the next turn'], ['chat-default', 'pin', 'Make this the default'], ['open-setting" data-setting="chat_raw_shell', 'gear', 'open that setting']])
+    assert.ok(head.includes(`data-act="${act}">${icon(ic)}${w}</button>`), `${w}: the ${ic} icon`);
+  assert.equal(head.split('class="primary"').length, 2, 'Use from the next turn is the head\'s one primary');
+  const base = fs.readFileSync(path.join(import.meta.dirname, '..', 'engine', 'dash', 'css', 'base.css'), 'utf8');
+  assert.match(base, /\.hnote\{[^}]*border:0/, 'no box round the note'); assert.match(base, /\.hfoot\{[^}]*white-space:normal/, 'the last sentence wraps, never cut');
 });
