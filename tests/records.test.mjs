@@ -282,9 +282,7 @@ const lockAt = (lk, o) => fs.writeFileSync(lk, JSON.stringify({ ts: new Date().t
 for (const [name, wl] of [['withLock', (lk, o) => withLock(lk, () => 7, o)], ['withLockAsync', (lk, o) => withLockAsync(lk, async () => 7, o)]]) {
   test(`${name}: a fresh lock left by a pid that is not running on this host is broken at once`, async () => {
     const lk = path.join(tmp(), 'home.lock'); lockAt(lk, { pid: deadPid(), host: os.hostname() });
-    const t0 = Date.now();
-    assert.equal(await wl(lk, { staleMs: 60000, timeoutMs: 5000 }), 7);
-    assert.ok(Date.now() - t0 < 2000, `took ${Date.now() - t0} ms`);
+    assert.equal(await wl(lk, { staleMs: 60000, timeoutMs: 0 }), 7);   // timeout 0: no wait is allowed, so a 7 proves the break came at the first look
     assert.equal(fs.existsSync(lk), false);
   });
   test(`${name}: a lock held by a live pid on this host is not broken before staleMs`, async () => {
