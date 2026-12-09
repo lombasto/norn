@@ -67,6 +67,22 @@ test('every group from rows: its heading and count in page order; Old and Archiv
   for (const r of h.split('<div class="rowacts">').slice(1, -1)) assert.ok((r.split('</div>')[0].match(/<(button|a) /g) ?? []).length <= 3, 'at most 3 actions');
 });
 
+// lane-pr-wait (owner, 8 Dec: "says open inbox but no message in inbox"): the Needs you row's first button goes where the owner's
+// part is - the lane's question (Answer), else its Inbox row (row.inbox: lanes.mjs laneRows, the world's needs), else the PR that waits
+// for approval (Open PR). A lane with neither a row nor a PR draws no Open Inbox: the Inbox would hold nothing of it
+test('lane-pr-wait: Needs you draws Open Inbox only on a lane the Inbox holds a row of, on that row; a PR to approve opens the PR', () => {
+  const acts = l => { const h = renderTab('lanes', { lanes: [l], planned: [] }, { project: 'k', now: Date.now(), laneShow: ['needs'] }); return h.match(/<div class="rowacts">([^]*?)<\/div>/)[1]; };
+  const appr = { line: 'Waits for you: approve PR #12 (RUN-1, S1)', said: [dlvFact('pr', 12, 'blue', 'PR #12 open, awaits your approval')], st: { state: 'waits-you', reason: 'Waits for you: approve PR #12 (RUN-1, S1)', who: 'you' } };
+  const bare = acts(lane('bare', 'needs', { st: { state: 'waits-you' } }));
+  assert.doesNotMatch(bare, /Open Inbox|cw-panel/, 'no question, no Inbox row: no Open Inbox');
+  assert.match(acts(lane('held', 'needs', { inbox: 'DLV-b-9' })), /^<button class="primary" data-act="cw-panel" data-id="DLV-b-9">Open Inbox<\/button>/, 'an Inbox row: Open Inbox first, on that row of the window\'s panel');
+  assert.match(acts(lane('ask', 'needs', { ask: 'Q-7', inbox: 'Q-7' })), /^<button class="primary" data-act="cw-panel" data-id="Q-7">Answer<\/button>/, 'a question: Answer, on it');
+  const pr = acts(lane('appr', 'needs', appr));
+  assert.match(pr, /^<a class="btn primary" href="https:\/\/example\.invalid\/pr\/12" target="_blank" rel="noopener">Open PR<\/a>/, 'a PR waiting for approval: Open PR first');
+  assert.doesNotMatch(pr, /Open Inbox|cw-panel/, 'and no Open Inbox: the Inbox has no row of it');
+  assert.match(acts(lane('apin', 'needs', { ...appr, inbox: 'Q-3' })), /^<button class="primary" data-act="cw-panel" data-id="Q-3">Open Inbox<\/button>/, 'the same PR with an Inbox row of the lane: Open Inbox on that row');
+});
+
 test('Needs you = the lanes the Inbox\'s isNeed rows name; its count is never above the badge', { timeout: 120000 }, async () => {
   const f = await fixture();
   try {
