@@ -109,8 +109,10 @@ test('a git over its time limit: 504 with the reason, and the server answers ano
   try {
     gitRepo(f.pa.root); Object.assign(GITRUN, { cmd: process.execPath, pre: [sleeper] }); GITFILE.timeout_ms = 3000;
     const t0 = Date.now(), slow = f.get('/api/source/blame?project=kestrel&file=lib/b.mjs');
+    let slowDone = false; slow.then(() => { slowDone = true; }, () => { slowDone = true; });   // the slow request settles only at the 3 s limit: open while other answers
     const other = await f.get('/api/source?project=kestrel&file=lib/b.mjs'); const tOther = Date.now() - t0;
-    assert.equal(other.status, 200); assert.ok(tOther < 2500, `another request answered in ${tOther} ms, while git runs`);
+    assert.equal(other.status, 200); assert.equal(slowDone, false, 'another request answered while the slow git was still open');
+    assert.ok(tOther < 2500, `another request answered in ${tOther} ms, while git runs`);
     const r = await slow; assert.equal(r.status, 504); assert.match(r.data.error, /time limit/);
   } finally { Object.assign(GITRUN, was); GITFILE.timeout_ms = t; await f.done(); }
 });
