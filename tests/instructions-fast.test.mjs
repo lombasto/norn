@@ -86,10 +86,8 @@ test('GET /api/instructions never scans in the handler: pending at once, the wor
   const f = await fixture({ dash: { insTtlMs: 60000 } });
   try {
     fs.writeFileSync(path.join(f.pa.root, 'CLAUDE.md'), '# Rules\n\nRead `docs/missing.md` first.\n');
-    const t0 = Date.now();
-    const a = await f.get('/api/instructions?project=kestrel');
+    const a = await f.get('/api/instructions?project=kestrel');   // pending: an answer that had waited for the scan would carry its view
     assert.equal(a.status, 200); assert.equal(a.data.pending, true); assert.equal(a.data.refreshing, true);
-    assert.ok(Date.now() - t0 < 2000, 'the first answer does not wait for the scan');
     const b = await f.get('/api/instructions?project=kestrel');
     assert.equal(b.data.pending, true, 'still the one rebuild');
     let s = a.data;

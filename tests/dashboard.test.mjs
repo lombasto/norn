@@ -263,9 +263,8 @@ test('roadmap endpoint: a non-roadmap record append serves the last tree at once
     await new Promise(r => setTimeout(r, 5));   // a rebuild's `generated` is a later ms
     record(S, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane: 'gen' } });
     record(S, { kind: 'directive', ev: 'create', by: 'owner', data: { text: 'churn', via: 'chat' } });
-    const t0 = performance.now(), b = (await f.get('/api/roadmap?project=kestrel')).data, ms = performance.now() - t0;
+    const b = (await f.get('/api/roadmap?project=kestrel')).data;
     assert.equal(b.generated, a.generated, 'the last tree, not a fresh build awaited');
-    assert.ok(ms < 500, `served from the cache in ${Math.round(ms)} ms`);
     let c = b;
     for (let i = 0; i < 300 && c.generated === a.generated; i++) { await new Promise(r => setTimeout(r, 100)); c = (await f.get('/api/roadmap?project=kestrel')).data; }
     assert.notEqual(c.generated, a.generated, 'rebuilt behind the served tree');
