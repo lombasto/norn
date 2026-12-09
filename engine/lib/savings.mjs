@@ -254,6 +254,8 @@ function unitWords(us) {
   return { sessions: t.sessions, actual: usd2(t.actual), plain: usd2(t.plain), range: rng(t, usd2), saved: usd2(t.plain - t.actual),
     saved_range: rng({ low: t.low - t.actual, high: t.high - t.actual }, usd2), peak: k(t.peak), plain_peak: k(t.plain_peak) };
 }
+/** a stored reading the words can read: S3's per_run on every unit and unmeasured_runs (a file the tick wrote before S3 has neither: no line until it writes again) */
+export const wordable = p => Array.isArray(p?.units) && p.units.every(u => Array.isArray(u.per_run)) && Array.isArray(p.unmeasured_runs);
 /** a project's reading + a lane -> SAVINGS.md 7.2's lane line: its units (one per stage) summed */
 export function laneLine(p, lane) {
   const us = p.units.filter(u => u.lane === lane);
@@ -262,10 +264,15 @@ export function laneLine(p, lane) {
   if (us.every(u => u.sessions === 1)) return `${head} · ${NONE}`;
   return `${head}. As one plain session per stage about ${w.plain} (${w.range}); hand-offs saved about ${w.saved} (${w.saved_range}). Context peaked at ${w.peak}; one session would have reached ${w.plain_peak}.`;
 }
-/** a project's reading + a run id -> SAVINGS.md 7.4's run line: its own calls, plain minus actual; a first session carries nothing, so it saves none */
-export function runLine(p, id) {
+/**
+ * a project's reading + a run id -> SAVINGS.md 7.4's run line: its own calls, plain minus actual; a first session carries nothing, so it saves none.
+ * ended: the run's end time, given by the dashboard, whose reading (p.at, the tick's, hourly) can be older than the run: a run in no unit that
+ * ended after it is not read yet, never "not in this reading" (SAVINGS.md 7.3). The CLI reads afresh and passes none.
+ */
+export function runLine(p, id, ended) {
   const u = p.units.find(x => x.per_run.some(r => r.id === id));
-  if (!u) return p.unmeasured_runs.includes(id) ? `${id}: not measured (no transcript)` : `${id}: not in this reading (no ended work run with a transcript)`;
+  if (!u) return p.unmeasured_runs.includes(id) ? `${id}: not measured (no transcript)` : Date.parse(ended) > Date.parse(p.at) ? `${id}: not read yet (the tick reads the savings hourly)`
+    : `${id}: not in this reading (no ended work run with a transcript)`;
   const i = u.per_run.findIndex(r => r.id === id), r = u.per_run[i], head = `${id} (${u.key.split('|').join(' | ')}, session ${i + 1} of ${u.sessions}): cost ${usd2(r.actual_usd)}`;
   if (i === 0) return `${head} · ${NONE}`;
   const lo = r.plain_low - r.actual_usd, hi = r.plain_high - r.actual_usd;
