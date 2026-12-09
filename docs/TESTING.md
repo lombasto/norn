@@ -144,6 +144,11 @@ rounds); the scope hook enforces it at each test command and the run-end Done ch
   ends a wait goes on `LIMIT`, with the limit it proves.
 - A `BROWSER RED` (the suite's browser warm-up failed twice, so no browser test file started) is a runner fault: rerun the job once.
   Two in 7 days is T5's question.
+- A `HANG RED` is a test file whose process did not exit within the 600 s per-file cap (ci-suite killed it). Its line names what was
+  alive under the file and, for a file that loads the probe (every browser test file, through tests/helpers/cdp.mjs), what the process
+  said 5, 60 and 300 s after its rows. `idle 0 ms` with an `fs_event <folder> active unref` row is a folder watcher on a deleted folder
+  (engine/lib/watchdir.mjs); a ref'd handle is named as what it is; "the process said nothing" means the file does not load
+  tests/helpers/hangprobe.mjs. Read the line before a rerun: a rerun that passes keeps no trace of it.
 
 ## Flaky tests and quarantine (ruling Q-29)
 
