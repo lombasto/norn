@@ -319,11 +319,12 @@ norn-chart{display:block;min-width:0;max-width:100%}.tchart{min-width:0}.tchead{
    its own spot (absolute, no offsets: right after the chip, so the mouse goes from chip to icon in one hover), over the text that follows
    on the chip's ground, and nothing moves when it shows. .ppath holds it: a scroller between the two would otherwise leave it behind;
    z-index: the next chip (positioned too) would paint over it and take the mouse. Hidden, it lets the mouse through to the word or
-   chip under it (pointer-events) */
+   chip under it (pointer-events). R2c: hidden by clip-path, not opacity - it draws no pixel and stays in the Tab order (visibility and
+   display would take it out), and a hidden icon is no fade for the Norn look to redraw solid */
 .ppath{display:inline;white-space:nowrap;position:relative}.ppath .pp{font:12.5px ui-monospace,Consolas,monospace;background:var(--soft);padding:0 5px;border-radius:4px;white-space:nowrap;overflow-wrap:anywhere}.ppath .pw,.ppath .ps{white-space:normal}.ppath .ps{display:inline-block;max-width:calc(100% - 3em)}
 .ppath button.pp{border:1px solid var(--line);color:var(--run);cursor:pointer;min-height:0;line-height:inherit;text-align:left;max-width:calc(100% - 3em)}.ppath button.pp .ps{max-width:none}   /* a button is a box: its parts take the line's room from it, not a share of its own width */
 .pcopy{display:inline-flex;align-items:center;justify-content:center;vertical-align:middle;box-sizing:border-box;min-width:24px;min-height:24px;border:0;background:none;padding:0;color:var(--mute);cursor:pointer;line-height:1}
-@media (hover:hover) and (pointer:fine) and (min-width:721px){.ppath .pcopy{opacity:0;pointer-events:none;position:absolute;z-index:1;background:var(--soft)}.ppath:hover .pcopy,.ppath:focus-within .pcopy{opacity:1;pointer-events:auto}}
+@media (hover:hover) and (pointer:fine) and (min-width:721px){.ppath .pcopy{clip-path:inset(50%);pointer-events:none;position:absolute;z-index:1;background:var(--soft)}.ppath:hover .pcopy,.ppath:focus-within .pcopy{clip-path:none;pointer-events:auto}}
 .pv{font-variant-numeric:tabular-nums;font-weight:650;white-space:nowrap}.phead{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 .pba{display:inline-block;white-space:nowrap;padding:0 5px;border-radius:5px;background:var(--soft)}
 .parr{color:var(--mute);font-weight:700;padding:0 4px}.pop{font-weight:650;padding:0 1px}.pmath{font-style:italic}

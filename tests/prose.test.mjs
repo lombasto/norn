@@ -207,7 +207,9 @@ test('R2: a path chip draws each "/" part as one box; the copy icon stays on its
   assert.equal(pathOpen('engine/lib/nid.mjs:14', { code: 'engine/lib/nid.mjs' }, null).replace(/^<button[^>]*>|<\/button>$/g, ''), '<span class="pw"><span class="ps">…/</span><span class="ps">lib/</span></span><span class="ps">nid.mjs:14</span>', 'the opener draws the same parts');
   assert.match(css, /\.ppath\{[^}]*white-space:nowrap/, 'no break between the path and its icon'); assert.match(css, /\.ppath \.pp\{[^}]*white-space:nowrap/, 'the chip is nowrap itself (a thread\'s .ev code is pre-wrap)'); assert.match(css, /\.ppath \.pw,\.ppath \.ps\{white-space:normal\}/, 'the parts wrap');
   assert.match(css, /\.ppath \.ps\{[^}]*display:inline-block/, 'a part breaks inside only when it is wider than the line');
-  assert.match(css, /@media \(hover:hover\) and \(pointer:fine\) and \(min-width:721px\)\{[^}]*\.pcopy\{opacity:0/, 'with a mouse the icon waits for hover or focus');
+  assert.match(css, /@media \(hover:hover\) and \(pointer:fine\) and \(min-width:721px\)\{[^}]*\.pcopy\{clip-path:inset\(50%\);pointer-events:none/, 'with a mouse the icon waits for hover or focus');
+  // R2c: hidden by clip-path (no pixel, still in the Tab order), not opacity - a hidden icon is no fade for the Norn look to redraw solid
+  assert.match(css, /\.ppath:hover \.pcopy,\.ppath:focus-within \.pcopy\{clip-path:none;pointer-events:auto\}/, 'hover or focus shows it'); assert.doesNotMatch(css, /\.pcopy\{[^}]*(opacity|visibility|display:none)/, 'not a fade, not out of the Tab order');
   // R2b: the hidden icon kept its box, a hole before the comma; placed out of the line at its own spot, it takes no room and lies over the text
   assert.match(css, /\.ppath\{[^}]*position:relative/, 'the chip holds its icon (a scroller between them would leave it behind)');
   assert.match(css, /@media \(hover:hover\) and \(pointer:fine\) and \(min-width:721px\)\{[^}]*\.pcopy\{[^}]*position:absolute[^}]*background:var\(--soft\)/, 'with a mouse the icon takes no room, opaque over the text');
