@@ -411,24 +411,29 @@ export const SAVINGS_USAGE = 'usage: norn savings [--project <name | project.jso
   + 'of the last N days (default 7): their cost against the same model calls as one plain session per task with no hand-off - saved, check-ins, net, each with its range - '
   + 'per lane + stage, the counts priced nowhere, the priced / CLI cost ratio and how it is estimated; --all = every project of machine.json; --lane / --run = that lane\'s or run\'s '
   + 'one line (--json: its unit rows); --weeks = the closed weeks the tick stored, newest first, nothing replayed)';
+function savingsFlags(argv) {
+  const flags = {};
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (['--all', '--json', '--weeks'].includes(a)) { flags[a.slice(2)] = true; continue; }
+    if (!['--project', '--state', '--machine', '--days', '--now', '--lane', '--run'].includes(a)) throw new RunError(`unexpected ${a}`);
+    if (i + 1 >= argv.length) throw new RunError(`${a} needs a value`);
+    flags[a.slice(2)] = argv[++i];
+  }
+  if (['lane', 'run', 'weeks', 'all'].filter(f => flags[f]).length > 1) throw new RunError('--lane, --run, --weeks and --all exclude each other');
+  if (flags.all && (flags.project || flags.state)) throw new RunError('--all or --project / --state, not both');
+  return flags;
+}
+// --weeks: the stored rows only, newest first - a past week's transcripts may be gone, and the replay takes seconds
+function storedWeeks(flags, env) {
+  const { state } = where(flags, env); let rows = [];
+  try { rows = fs.readFileSync(weeksFile(state), 'utf8').split('\n').flatMap(l => { try { return l.trim() ? [JSON.parse(l)] : []; } catch { return []; /* a torn last line */ } }).reverse(); } catch { /* no week stored yet */ }
+  return flags.json ? JSON.stringify(rows, null, 1) : rows.length ? rows.map(weekLine).join('\n') : 'no closed week stored yet';
+}
 export function savingsCmd(argv, env, out, err) {
   try {
-    const flags = {};
-    for (let i = 0; i < argv.length; i++) {
-      const a = argv[i];
-      if (['--all', '--json', '--weeks'].includes(a)) { flags[a.slice(2)] = true; continue; }
-      if (!['--project', '--state', '--machine', '--days', '--now', '--lane', '--run'].includes(a)) throw new RunError(`unexpected ${a}`);
-      if (i + 1 >= argv.length) throw new RunError(`${a} needs a value`);
-      flags[a.slice(2)] = argv[++i];
-    }
-    if (['lane', 'run', 'weeks', 'all'].filter(f => flags[f]).length > 1) throw new RunError('--lane, --run, --weeks and --all exclude each other');
-    if (flags.all && (flags.project || flags.state)) throw new RunError('--all or --project / --state, not both');
-    if (flags.weeks) {   // the stored rows only: a past week's transcripts may be gone, and the replay takes seconds
-      const { state } = where(flags, env); let rows = [];
-      try { rows = fs.readFileSync(weeksFile(state), 'utf8').split('\n').flatMap(l => { try { return l.trim() ? [JSON.parse(l)] : []; } catch { return []; /* a torn last line */ } }).reverse(); } catch { /* no week stored yet */ }
-      out(flags.json ? JSON.stringify(rows, null, 1) : rows.length ? rows.map(weekLine).join('\n') : 'no closed week stored yet');
-      return 0;
-    }
+    const flags = savingsFlags(argv);
+    if (flags.weeks) { out(storedWeeks(flags, env)); return 0; }
     const now = flags.now ? Date.parse(flags.now) : Date.now(), days = flags.days === undefined ? 7 : Number(flags.days);   // the caller's clock (tests pin it)
     if (!Number.isFinite(now)) throw new RunError(`--now ${flags.now} is not a date`);
     if (!(days > 0)) throw new RunError(`--days must be a number above 0 (got ${flags.days})`);
