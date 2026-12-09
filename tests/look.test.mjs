@@ -156,7 +156,7 @@ test('look-pr S6: the merge queue holds a view row with no deliverable record by
   const q = lane => mergeQueue({ stateDir: S, project: { name: 'p', root: '/r', policy: { slop: { enabled: false } } }, view: { rows: [{ ...view.rows[0], lane }] }, now: T0 + 60e3, git: () => null });
   const { rows, held } = q('gen');
   assert.deepEqual([rows.length, held.map(h => [h.id, h.kind, h.tip])], [0, [['DLV-1', 'look', tip]]]);
-  assert.match(held[0].why, /^RM-2 look: no look verdict/);
+  assert.match(held[0].why, /^RM-2 look: unproven done: no DONE run recorded for it/, 'no runs of its own: nothing proves its picture');
   assert.deepEqual([q('other').rows.map(r => r.id), q('other').held], [['DLV-1'], []], 'no look item reaches it: it queues');
 });
 test('look-pr S6: the proof is the newest DONE run of the row that named a picture; a later round without one changes nothing', () => {
