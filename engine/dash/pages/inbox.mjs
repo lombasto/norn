@@ -95,7 +95,7 @@ function qThread(q, now, px, stale) {
 // B3 (LOOK F10: two Sends, a white box, a picking button off at 3.44:1): the answer row is the theme's field (the pencil inside) and ONE primary,
 // "Answer" - it sends the picked card ("Answer (c)", pickPaint writes the key in) or the words in the field; off with neither, saying why
 const ANS_OFF = 'Pick an option or write your answer';
-const answerRow = q => `<div class="qanswer"><label class="qfield">${icon('pencil', 14)}<textarea id="ans-${esc(q.id)}" rows="1" placeholder="or answer in your words ... Enter sends, Shift+Enter for a new line" aria-label="Answer ${esc(q.id)} in your words"></textarea></label><button class="primary" data-act="answer" data-project="${esc(q.project)}" data-id="${esc(q.id)}" disabled title="${ANS_OFF}">${icon('tick')}Answer</button></div>`;
+const answerRow = q => `<div class="qanswer"><label class="qfield">${icon('pencil', 14)}<textarea id="ans-${esc(q.id)}" rows="1" placeholder="or answer in your words" title="Enter sends, Shift+Enter for a new line" aria-label="Answer ${esc(q.id)} in your words"></textarea></label><button class="primary" data-act="answer" data-project="${esc(q.project)}" data-id="${esc(q.id)}" disabled title="${ANS_OFF}">${icon('tick')}Answer</button></div>`;
 function question(q, d, ctx) {
   if (q.resolved) return closedQ(q, ctx);
   const { key: rk = null } = q.recommend ?? {}, opts = q.options || [], px = proseCx(ctx, q.project);

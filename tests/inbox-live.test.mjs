@@ -38,7 +38,7 @@ test('the browser: Enter sends an Inbox answer once (Shift+Enter = a line); a se
     pg = await openPage();
     assert.equal(await pg.go(`${f.url}/?project=kestrel&tab=inbox`), 'inbox');
     await pg.until(`!!${q(BOX)}`); await pg.ev(HOOK);
-    assert.match(await pg.ev(`${q(BOX)}.placeholder`), /Enter sends, Shift\+Enter for a new line/);
+    assert.match(await pg.ev(`${q(BOX)}.title`), /Enter sends, Shift\+Enter for a new line/, 'B3: the keys are said in the field\'s title (its placeholder is short: a phone showed it on 3 lines)');
     // Shift+Enter: a new line, no post
     await pg.ev(`window.__mode['/api/answer'] = 'hold'; true`);
     await pg.ev(typeInto(BOX, 'take the cheap model')); await enter(pg, true);
