@@ -244,7 +244,7 @@ const unit = (key, sessions, actual, plain, saved, peak, pp) => ({ key, lane: ke
   plain_low: plain - 1, plain_high: plain + 2, saved_usd: saved, peak, plain_peak: pp });
 const reading = (project, net) => ({ now: new Date().toISOString(), since: new Date(Date.now() - 7 * 86400000).toISOString(), days: 7, window: 'rolling', method: SAVINGS_METHOD,
   projects: [{ project, runs: 97, actual_usd: 130.1, cli_usd: 131, priced_ratio: 0.993, plain: { low: 133, central: 147, high: 159 }, saved: { low: 3, central: 17, high: 29 },
-    checkins: { ticks: 86, usd: 21.84 }, net, what_if: { lane: { low: 741, high: 1472 }, all: { low: 900, high: 2100 } },
+    checkins: { ticks: 86, usd: 21.84 }, net, what_if: { lane: { low: 741, high: 1472 }, all: { low: 900, high: 2100 }, a: [570000, 967000] },
     units: [unit('seabed | S1', 3, 4, 5.5, 1.5, 90000, 200000), unit('render | S2', 4, 10.12, 19.98, 9.86, 160000, 537000), unit('reef | S1', 1, 2, 2, 0, 50000, 50000)],
     counts: { pieces: 5, chained: 2, auto_resumes: 28, refused: { cap: 1 }, slop_resumes: 2, orders: { no_new_step: 1, handoff: 3 }, alarms: { raised: 1, ruled: {} } }, unmeasured: 2 }] });
 const text = h => h.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();

@@ -186,13 +186,13 @@ function projectOf(p, { now, since, ro, memo }) {
   }).sort((a, b) => b.saved_usd - a.saved_usd);
   return { project: p.project, runs: work.length, actual_usd: actual, cli_usd: cliUsd, priced_ratio: cliUsd > 0 ? runsUsd(cli) / cliUsd : null,
     plain, saved, checkins, net: { low: saved.low - checkins.usd, central: saved.central - checkins.usd, high: saved.high - checkins.usd },
-    what_if: { lane: whatIf('lane'), all: whatIf('all') }, units, counts: countsOf(p, inWin, since, now), unmeasured: ended.length - ok.length };
+    what_if: { lane: whatIf('lane'), all: whatIf('all'), a: WHAT_IF_A }, units, counts: countsOf(p, inWin, since, now), unmeasured: ended.length - ok.length };
 }
 
 /**
  * parts: [{ project, items (fold items), state (its state dir: ctx/ orders, guard.jsonl) }] (as usageWeek); o: { now, since | days (7), projectsDir,
  * cache (transcript tails), memo (ended units) } -> { now, since, days, window, projects: [{ project, runs, actual_usd, cli_usd, priced_ratio,
- * plain, saved, net: { low, central, high }, checkins: { ticks, usd }, what_if: { lane, all: { low, high } }, units, counts, unmeasured }], method }
+ * plain, saved, net: { low, central, high }, checkins: { ticks, usd }, what_if: { lane, all: { low, high }, a (the compaction points it spans) }, units, counts, unmeasured }], method }
  */
 export function savingsOf(parts, o = {}) {
   const now = o.now ?? Date.now(), since = o.since ?? now - (o.days ?? 7) * DAY, ro = { projectsDir: o.projectsDir, cache: o.cache || new Map() }, memo = o.memo || new Map();
@@ -244,7 +244,7 @@ export function formatSavings(s) {
     if (!p.runs) { out.push(`  no ended work run with a transcript${p.unmeasured ? `; not measured (${p.unmeasured})` : ''}`, ''); continue; }
     out.push(`  The work cost ${usd2(p.actual_usd)} in ${p.runs} runs. Run as one plain session per task, with no hand-off, the same model calls would have cost about ${usd0(p.plain.central)} (${rng(p.plain)}).`,
       `  saved about ${usd0(p.saved.central)} (${rng(p.saved)}) · check-ins cost ${usd2(p.checkins.usd)} (${p.checkins.ticks}) · net about ${sgn(p.net.central)} (${rng(p.net, sgn)})`,
-      `  what if one plain session per lane: saved ${rng(p.what_if.lane)}; one for the whole project: ${rng(p.what_if.all)} (A 570k to 967k)`,
+      `  what if one plain session per lane: saved ${rng(p.what_if.lane)}; one for the whole project: ${rng(p.what_if.all)} (A ${k(p.what_if.a[0])} to ${k(p.what_if.a.at(-1))})`,
       `  priced / CLI cost: ${p.priced_ratio === null ? '-' : p.priced_ratio.toFixed(3)} (the price table is an estimate; the CLI's own figure ${usd2(p.cli_usd)})${p.unmeasured ? ` · not measured (${p.unmeasured}): no transcript` : ''}`);
     const multi = p.units.filter(u => u.sessions > 1), one = p.units.length - multi.length;
     if (multi.length) {
