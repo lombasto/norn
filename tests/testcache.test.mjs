@@ -61,6 +61,7 @@ test('an edited import is a new key and runs again; a fail is never reused; a lo
   const r1 = await w.go('RUN-1');
   assert.deepEqual([r1.how, r1.ok, r1.key], ['ran', false, k2]);
   assert.match(r1.tail, /strictly equal/, 'a red carries its output tail');
+  assert.deepEqual(r1.red, ['slow'], 'a red names its red rows');
   assert.equal(freshPass(w.dir, k2), null);
   const r2 = await w.go('RUN-2');
   assert.deepEqual([r2.how, r2.ok, w.starts()], ['ran', false, 2], 'the fail ran again');
@@ -91,6 +92,32 @@ test('casecheck: busy 30 ms', () => { const t = Date.now(); while (Date.now() - 
   assert.deepEqual(rows.map(r => [r.run, r.state, r.file, r.id, r.ok]), [['RUN-1', 'kestrel', 'tests/a.test.mjs', 'tests/a.test.mjs::casecheck: fast', true], ['RUN-1', 'kestrel', 'tests/a.test.mjs', 'tests/a.test.mjs::casecheck: busy 30 ms', true]]);
   assert.equal((await w.go('RUN-2')).how, 'reused');
   assert.equal(caseLog(w.dir).length, 2, 'a reused file did not run: no row');
+});
+
+// test-rerun-log S2: a red names its rows where the file ends (a worker piping `norn tests run` through `tail` lost them in the 8 KB tail)
+test('a red names its leaf rows: a parent that is red by its subtest is left out; a pass carries no `red`', async () => {
+  const w = world(), file = path.join(w.root, 'tests', 'a.test.mjs');
+  fs.writeFileSync(file, `import test from 'node:test';
+import assert from 'node:assert/strict';
+test('outer', async t => { await t.test('inner a', () => {}); await t.test('inner b', () => { assert.equal(1, 2); }); });
+test('flat', () => { assert.equal(1, 2); });
+`);
+  const r1 = await w.go('RUN-1');
+  assert.deepEqual([r1.ok, r1.red], [false, ['outer::inner b', 'flat']]);
+  fs.writeFileSync(file, `import test from 'node:test';
+test('outer', async t => { await t.test('inner a', () => {}); });
+`);
+  const r2 = await w.go('RUN-2');
+  assert.equal(r2.ok, true);
+  assert.equal('red' in r2, false, 'a pass carries no red');
+});
+
+test('`redLines`: one line per red row in the KNOWN-REDS form, `+n more` past the cap, a red file with no row named, none for a pass', async () => {
+  const { redLines } = await import('../engine/lib/testcache.mjs');
+  assert.deepEqual(redLines([{ file: 'tests/a.test.mjs', ok: false, red: ['x', 'y::z'] }, { file: 'tests/b.test.mjs', ok: true }, { file: 'tests/c.test.mjs', ok: false, red: [] }]), [
+    'red: tests/a.test.mjs :: x', 'red: tests/a.test.mjs :: y::z', 'red: tests/c.test.mjs :: no row named (it ended before a row did: read its output above)']);
+  const many = Array.from({ length: 12 }, (_, i) => `r${i}`), ls = redLines([{ file: 'tests/m.test.mjs', ok: false, red: many }], 10);
+  assert.deepEqual(ls, [...many.slice(0, 10).map(n => `red: tests/m.test.mjs :: ${n}`), 'red: tests/m.test.mjs :: +2 more']);
 });
 
 test('caseIds: subtests end before their parent; each gets its title path', () => {
