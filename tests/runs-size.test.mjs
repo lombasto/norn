@@ -84,9 +84,9 @@ test('GET /api/agents on home b\'s live shape: each part inside its KB, a lane c
     assert.match(card, /<ol class="prog-items small"><li class="prog-done">/, `${one.id}: the card's checklist`); assert.match(card, /<b>Pace<\/b>/, `${one.id}: the card's Pace line`);
     const drawer = renderTab('runs', d, { project: 'kestrel', now, run: one.id }), head = drawer.slice(drawer.indexOf('id="run-doc"'));
     assert.match(head, /<div class="small rd-sub">[^]*?<ol class="prog-items small">[^]*?<b>Pace<\/b>/, `${one.id}: the drawer's card too`);
-    // a node's dwarf is an id, each answer names each of its dwarves once with its look; the page draws the row's dwarf tile
+    // a node's dwarf is an id (a subagent node carries no dwarf key: skipped), each answer names each of its dwarves once with its look; the page draws the row's dwarf tile
     for (const [w, x] of [['2 h', h2], ['24 h', h24], ['live', live]]) {
-      for (const n of [...nodes(x.tree), ...(x.queue || [])]) assert.ok(n.dwarf === null || typeof n.dwarf === 'string', `${w} ${n.id}: its dwarf by id (${JSON.stringify(n.dwarf)})`);
+      for (const n of [...nodes(x.tree), ...(x.queue || [])].filter(n => 'dwarf' in n)) assert.ok(n.dwarf === null || typeof n.dwarf === 'string', `${w} ${n.id}: its dwarf by id (${JSON.stringify(n.dwarf)})`);
       for (const n of nodes(x.tree).filter(n => n.dwarf)) assert.ok(x.dwarves?.[n.dwarf], `${w} ${n.id}: its dwarf ${n.dwarf} is in the answer's dwarves`);
     }
     for (const x of [h2, h24]) assert.deepEqual(Object.keys(x.dwarves ?? {}).filter(id => DW.includes(id)).sort(), DW, 'each of the 5 once');
