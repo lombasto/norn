@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { headOf, shaOf, mergeBase, saveMemos, worktreeFacts, isAncestorOf, sizeOnly, dirtyLines, dirtyLinesAsync, gitOut } from '../engine/lib/gitfacts.mjs';
+import * as gf from '../engine/lib/gitfacts.mjs';
 import { pathKey } from '../engine/lib/config.mjs';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
 
@@ -156,4 +157,49 @@ test('stat-dirty S2: gitOut with trim: false keeps the first status line\'s lead
   assert.equal(raw, ' M f.txt\n'); assert.equal(cut, 'M f.txt');
   assert.deepEqual(dirtyLines(raw.split('\n').filter(Boolean), runOf(repo)), [], 'untrimmed: the size-only file is clean');
   const run = runOf(repo); assert.deepEqual(dirtyLines([cut], run), ['M f.txt'], 'trimmed: a staged change to git\'s letters'); assert.equal(run.calls.length, 0);
+});
+
+// run-own-commits S3: a run's stored diff is the lines its own commits changed (ownRevs), each commit's numstat summed - never what a
+// merge of main brought in. The runner is the caller's git (args -> stdout | null), here gitOut in the worktree.
+const ownOf = wt => args => gitOut(wt, args), OM = 'refs/remotes/origin/main';
+const mainMoves = (s, file, text) => { g(s.repo, 'checkout', '-q', 'main'); const m = commit(s.repo, file, text, file); g(s.repo, 'update-ref', OM, m); return m; };
+
+test('ownDiff: a run that merged main and then committed counts its own commit\'s lines, not main\'s', () => {
+  const s = setup(), base = headOf(s.wt).sha;
+  mainMoves(s, 'm.txt', '1\n2\n3\n');
+  g(s.wt, 'merge', '-q', '--no-edit', OM);
+  commit(s.wt, 'y.txt', 'y\nz\n', 'y');
+  assert.deepEqual(gf.ownDiff(ownOf(s.wt), 'HEAD', base, shaOf(s.wt, OM)), { files: 1, added: 2, removed: 0 });
+  assert.match(g(s.wt, 'diff', '--shortstat', `${base}..HEAD`), /^2 files changed/, 'what is stored today: main\'s file too');
+});
+
+test('ownDiff: a run that only took main, by a merge commit or by a fast-forward, has no line of its own', () => {
+  const s = setup(), base = headOf(s.wt).sha;
+  const wt2 = path.join(mkTmp('meta-gf-wt-'), 'y');
+  g(s.repo, 'worktree', 'add', '-q', '-b', 'feat/y', wt2, 'main');
+  const base2 = headOf(wt2).sha;
+  mainMoves(s, 'm.txt', '1\n2\n3\n');
+  g(s.wt, 'merge', '-q', '--no-edit', OM);
+  assert.equal(g(s.wt, 'rev-list', '--count', '--merges', `${base}..HEAD`), '1', 'a merge commit');
+  assert.deepEqual(gf.ownDiff(ownOf(s.wt), 'HEAD', base, shaOf(s.wt, OM)), { files: 0, added: 0, removed: 0 });
+  g(wt2, 'merge', '-q', '--ff-only', OM);
+  assert.equal(headOf(wt2).sha, shaOf(wt2, OM), 'a fast-forward');
+  assert.deepEqual(gf.ownDiff(ownOf(wt2), 'HEAD', base2, shaOf(wt2, OM)), { files: 0, added: 0, removed: 0 });
+});
+
+test('ownDiff: two commits on one file count each commit\'s lines and the file once; a binary file is a file with 0 lines', () => {
+  const s = setup(), base = headOf(s.wt).sha;
+  commit(s.wt, 'f.txt', 'a\nb\n', 'f1');
+  commit(s.wt, 'f.txt', 'a\nc\nd\n', 'f2');
+  fs.writeFileSync(path.join(s.wt, 'bin.dat'), Buffer.from([0, 1, 2, 0, 255, 0]));
+  g(s.wt, 'add', 'bin.dat'); g(s.wt, 'commit', '-q', '-m', 'bin');
+  assert.deepEqual(gf.ownDiff(ownOf(s.wt), 'HEAD', base, shaOf(s.wt, OM)), { files: 2, added: 4, removed: 1 }, 'f.txt +2, then +2 -1; bin.dat 0 lines');
+});
+
+test('ownDiff: no origin main ref: the commits past the base alone; a base git does not know: null', () => {
+  const s = setup();
+  g(s.repo, 'update-ref', '-d', OM);
+  assert.equal(shaOf(s.wt, OM), null);
+  assert.deepEqual(gf.ownDiff(ownOf(s.wt), 'HEAD', s.m, shaOf(s.wt, OM)), { files: 1, added: 1, removed: 0 }, 'x.txt, the one commit past main\'s');
+  assert.equal(gf.ownDiff(ownOf(s.wt), 'HEAD', 'f'.repeat(40), null), null);
 });

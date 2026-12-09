@@ -160,6 +160,19 @@ export function diffNames(wt, common, a, b) {
  * counting it would give a run that only merged main a commit of its own. Every count of a run's or a lane's commits reads this.
  */
 export const ownRevs = (tip, ...not) => ['--no-merges', tip, '--not', ...not.filter(Boolean)];
+/**
+ * run-own-commits S3: the lines a run's own commits (ownRevs) changed, as its end record stores them -> { files, added, removed } | null (git
+ * failed). run = the caller's git (args -> stdout | null), one `log --numstat` call. Each commit's numstat summed, files = the distinct paths
+ * named, a binary file (`-`) a file of 0 lines: once main is merged between a run's commits there is no net diff of its commits alone.
+ */
+export function ownDiff(run, tip, ...not) {
+  const o = run(['log', '--numstat', '--format=', ...ownRevs(tip, ...not)]);
+  if (o == null) return null;
+  const paths = new Set();
+  let added = 0, removed = 0;
+  for (const l of lines(o)) { const x = /^(\d+|-)\t(\d+|-)\t(.+)$/.exec(l); if (x) { paths.add(x[3]); added += Number(x[1]) || 0; removed += Number(x[2]) || 0; } }
+  return { files: paths.size, added, removed };
+}
 /** the own commits of `tip` past `main` (two commit ids, memoized; ownRevs) -> n */
 export function countOf(wt, common, main, tip) {
   return memo(common, `own ${main} ${tip}`, () => { const o = gitOut(wt, ['rev-list', '--count', ...ownRevs(tip, main)]); return o === null ? undefined : Number(o) || 0; }) ?? 0;

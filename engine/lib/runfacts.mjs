@@ -2,7 +2,7 @@
 // `norn doctor`'s stray list and the derelict sweep spare. Out of strays.mjs (the process listing behind killtree.mjs) and runs.mjs
 // (tests/helpers/tmp.mjs reaches derelict.mjs), so neither drags records.mjs / runs.mjs into a small graph (tests/killtree.test.mjs).
 // DWARVES S2 (2.2 R3-R5, R9): the facts a run's start and end record for the box score - pure functions over a brief's text, a file
-// list, git's --shortstat output, slop findings and folded runs; the start (runs.mjs) and the end (supervisor.mjs) read git themselves.
+// list, slop findings and folded runs; the start (runs.mjs) and the end (supervisor.mjs) read git themselves.
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -50,11 +50,6 @@ export function briefStats(text) {
 }
 /** how many of files (repo-relative) the Scope globs hold */
 export const scopeFiles = (globs, files) => files.filter(f => inScope(f, globs)).length;
-/** `git diff --shortstat` output -> { files, added, removed } (an empty diff prints nothing: all 0) */
-export function shortstat(out) {
-  const n = re => Number(String(out ?? '').match(re)?.[1] ?? 0);
-  return { files: n(/(\d+) files? changed/), added: n(/(\d+) insertions?\(\+\)/), removed: n(/(\d+) deletions?\(-\)/) };
-}
 /** the slop findings a run added: { block, warn, info } over the findings whose fp the branch's previous check did not have; a rule
  * that could not run (unrun) is no finding of the run's */
 export function slopCounts(findings, prevFps = []) {

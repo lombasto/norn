@@ -30,7 +30,7 @@ import { syncStep } from './sync.mjs';
 import { endCheck, couldNotCheck, slopPrompt, slopList, projectSlop } from './slop/runend.mjs';
 import { autofixCommit } from './slop/fix.mjs';
 import { gitRun } from './slop/check.mjs';
-import { sizeOnly } from './gitfacts.mjs';
+import { sizeOnly, ownDiff, shaOf } from './gitfacts.mjs';
 import { makeTool } from './slop/tools.mjs';
 import { procStartAsync, running } from './procs.mjs';
 import { testOwner, ownerGoneWhy, OWNER_PROBE_MS } from './derelict.mjs';
@@ -39,7 +39,7 @@ import { ownDirs } from './scope.mjs';
 import { cacheDirOf } from './testcache.mjs';
 import { critiqueOn, findingsCount } from './critique.mjs';
 import { hostWrite, fixOff, revertedAt, slopChecks } from './slop/host.mjs';
-import { shortstat, slopCounts } from './runfacts.mjs';
+import { slopCounts } from './runfacts.mjs';
 import { removeMergeWorktree } from './mergewt.mjs';
 import { pauseOf } from './pause.mjs';
 import { readPause, holdsStarts } from './pausemode.mjs';
@@ -333,7 +333,7 @@ function buildEndData(code, signal, error, cls) {
   if (cutoff && outcome === NO_RESULT) data.why = 'stopped waiting on a background subagent (the headless 10 min ceiling)';
   if ((code === 143 || signal === 'SIGTERM') && !killedByMeta()) data.external_term = true;
   if (spec.worktree && spec.role !== 'helper') Object.assign(data, gitEvidence(spec.worktree));
-  if (spec.worktree && takesDwarf(spec)) data.diff = runDiff(spec.worktree);
+  if (spec.worktree && takesDwarf(spec)) data.own_diff = runDiff(spec.worktree);
   const reapRc = { state, killer: `${run} supervisor ${process.pid}`, reason: `reap: ${run} ended` };
   const reap = job ? reapJob(job, process.pid, reapRc) : guard && process.platform !== 'win32' && childPid ? reapGroup(childPid, reapRc) : null;
   if (reap?.error) data.reap_error = reap.error;
@@ -488,12 +488,13 @@ function sweptEnd() {
   try { const it = loadState(state).items[run]; return it?.state === 'exited' && it.end?.swept ? it.end : null; } catch { return null; /* a state that does not read: not known as swept - this exit cleans up and exits as before */ }
 }
 
+// the run's own git in its worktree, 5 s: args -> stdout | null (a non-zero exit, a timeout, no git); gitEvidence's and runDiff's
+const gitOf = wt => args => { const r = spawnSync(spec.git || 'git', args, { cwd: wt, encoding: 'utf8', timeout: 5000, windowsHide: true }); return r.status !== 0 || r.error ? null : r.stdout; };
 // one `git status --porcelain=v2 --branch` (5 s): { dirty: {files, untracked}, branch, head }; any failure = no fields. stat-dirty S1: a
 // size-only `1 .M` file (line ends turned back after the commit) is not counted - one `git diff` more only when such a line is there
 function gitEvidence(wt) {
   try {
-    const g = args => { const r = spawnSync(spec.git || 'git', args, { cwd: wt, encoding: 'utf8', timeout: 5000, windowsHide: true }); return r.status !== 0 || r.error ? null : r.stdout; };
-    const st = g(['status', '--porcelain=v2', '--branch']);
+    const g = gitOf(wt), st = g(['status', '--porcelain=v2', '--branch']);
     if (st == null) return {};
     const lines = st.split(/\r?\n/).filter(Boolean), hdr = k => lines.find(l => l.startsWith(`# branch.${k} `))?.slice(`# branch.${k} `.length);
     const files = lines.filter(l => /^[12u] /.test(l));
@@ -507,12 +508,12 @@ function gitEvidence(wt) {
 
 // DWARVES S2: this run's start record (its base, its start time); a record that does not read = none
 const startRec = () => { try { return loadState(state).items[run] ?? null; } catch { return null; /* runs.jsonl unread: the end goes on without diff / slop */ } };
-// R4: the run's own diff, `git diff --shortstat <base>..HEAD` (5 s) -> { files, added, removed }; no base, or git failed = null
+// R4 / run-own-commits S3: the lines the run's own commits changed (gitfacts ownDiff: HEAD past its start's base and origin's main ref, a
+// merge of main left out - `<base>..HEAD` held every line main changed since the lane last took it) -> { files, added, removed }; no
+// base, or git failed = null. Origin's ref only: it moves by a fetch, never by the run (branches.mjs scanRuns)
 function runDiff(wt) {
   const base = startRec()?.data.base;
-  if (!base) return null;
-  const r = spawnSync(spec.git || 'git', ['diff', '--shortstat', `${base}..HEAD`], { cwd: wt, encoding: 'utf8', timeout: 5000, windowsHide: true });
-  return r.status === 0 && !r.error ? shortstat(r.stdout) : null;
+  return base ? ownDiff(gitOf(wt), 'HEAD', base, shaOf(wt, 'refs/remotes/origin/main')) : null;
 }
 // R5: the slop the run itself added - the end check's findings less those of the branch's last check written before this run started
 function runSlop(c) {
