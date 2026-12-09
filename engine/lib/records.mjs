@@ -12,7 +12,7 @@ import { ownerOnlyRefusal, OWNER_ONLY_EXIT } from './checkinguards.mjs';
 import { checkinBelow } from './floor.mjs';
 import { running } from './procs.mjs';
 import { NID } from './nid.mjs';   // the one id rule (its own module: the browser loads it too)
-import { before } from './runchain.mjs';   // the one list of what a run continues (the mailbox reads it)
+import { before, LIVE } from './runchain.mjs';   // the one list of what a run continues (the mailbox reads it) and of the live states (the mail guard)
 import { unanswered, seenFresh, closingOf } from './qthread.mjs';   // unanswered: + held-reply S1, the owner's words that wait on a held lane
 
 // worker (META-GTP-MAIL): a supervised run speaking for itself (META_RUN_ID) - only mail events allow it; tick (lifecycle.mjs): the
@@ -1132,6 +1132,12 @@ function mailGuard(stateDir, e, run, st) {
   };
   if (e.ev === 'create') {
     if (ownRun(d.to, home) && !runs[d.to]) fail(`to ${d.to} does not exist`);
+    // mail-ended S1: mail reaches only a running run whose mailbox holds the address, and a resume reads its parent's (mailboxOf), so a
+    // mail to an ended run has a reader only while a run that continues it is live; on 9 Dec 38 such mails read queued for good, unread
+    // and their senders never told. Lost stays open: a lost run comes back (alive) or gets a resume
+    const open = [...LIVE, 'lost'], to = ownRun(d.to, home) ? runs[d.to] : null;
+    if (to && !open.includes(to.state) && !Object.values(runs).some(r => open.includes(r.state) && before(runs, r.id).includes(d.to)))
+      fail(`to ${d.to} ended (${to.end?.outcome || to.state}) and no run continues it: no run will read this mail${to.data.lane ? ` - the next run of its lane reads ${laneAddrIn(to.data.lane, home?.id)}` : ''}`);
     if (e.by !== 'worker') return;
     const me = needRun();
     if (d.from !== run) fail(`from must be ${run} (a run sends as itself)`);
