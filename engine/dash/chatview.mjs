@@ -14,6 +14,7 @@
 // qsay chat line, E1) are drawn once: the chat's own line.
 import { chatFold, threadRow, renderThread, emptyRow, liveRow, filterCat } from './home.mjs';
 import { esc } from './cells.mjs';
+import { icon } from './icons.mjs';   // cw-looks B4 (F13): the waiting chip's clock
 
 const TAIL = 80, WORDS = new Set(['you', 'controller', 'norn']);
 const qRows = e => (e.kind !== 'question' || e.resolved ? [] : (e.thread || []).filter(x => x.ev === 'say' || x.ev === 'reply')
@@ -45,9 +46,9 @@ export function createChatView({ doc = globalThis.document, get, frame = fn => g
     const html = rowHtml(e), li = fromHtml(html); rows.set(e.key, { e, li, html }); ol.insertBefore(li, before); added(li, e); return li;
   }
   function redraw(e) { const r = rows.get(e.key); if (!r) return; const html = rowHtml(e), li = fromHtml(html); r.li.replaceWith(li); Object.assign(r, { li, e, html }); if (waits.has(e.key)) chip(li); }
-  // W3: the waiting chip on his row (a redraw puts it back); taken() takes it off - the row stays, as his line
+  // W3: the waiting chip on his row (a redraw puts it back); taken() takes it off - the row stays, as his line. B4: a clock on it, the bubble dimmed (CSS): waiting is not sent
   function chip(li) { li.classList.add('ev-waiting'); if ([...li.children].some(c => c.classList?.contains('cw-wait'))) return;
-    const c = doc.createElement('span'); c.className = 'chip cw-wait'; c.innerHTML = 'waiting · goes in at the next step'; li.appendChild(c); }
+    const c = doc.createElement('span'); c.className = 'chip cw-wait'; c.innerHTML = icon('clock', 12) + 'waiting · goes in at the next step'; li.appendChild(c); }
   function unwait(k) { waits.delete(k); const li = rows.get(k)?.li; if (!li) return; li.classList.remove('ev-waiting'); for (const c of [...li.children]) if (c.classList?.contains('cw-wait')) c.remove(); }
   function taken(text) { const k = [...waits].find(x => rows.get(x)?.e?.text === text); if (k) unwait(k); }
   const sideAt = e => kids().find(li => keyed(li) && at(li.dataset.ts) > at(e.ts)) ?? tail();   // a side event among the rows by its time

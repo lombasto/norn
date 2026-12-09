@@ -65,7 +65,7 @@ import { dropEnded } from './ratelift.mjs';
 import { tickSavings } from './savings.mjs';
 import { fedOf } from './claimsref.mjs';
 import { fireDue } from './chatevents.mjs';
-import { listClaims, localClaims, renewWork, releaseWork, observeClaims, isStale, readSync, writeSync, updateSync, claimLeader, leaderKey } from './claims.mjs';
+import { listClaims, localClaims, renewWork, releaseWork, dropAllows, observeClaims, isStale, readSync, writeSync, updateSync, claimLeader, leaderKey } from './claims.mjs';
 
 const ENGINE = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const CHECKIN_PROMPT = path.join(ENGINE, 'prompts', 'CHECKIN.md');
@@ -322,12 +322,12 @@ export function claimFree(st) {
   const f = ['idle', 'finished'].includes(st.state) ? st.facts.find(x => ['work', 'delivery'].includes(x.key) && x.run && x.where === 'landed') : null;
   return f ? `${f.run}${f.stage ? ` (${f.stage})` : ''} ${f.words}` : null;
 }
-/** claimsPass(state, { ledger, policy, now, kill, mergeq }) -> null (not synced) | { renewed, fenced, taken, released, stale, offline?,
- *  leader: { leader, holder, why, took?, fenced } } (mergeq: the project runs the merge queue, so it may claim the leader) */
+/** claimsPass(state, { ledger, policy, now, kill, mergeq }) -> null (not synced) | { renewed, fenced, taken, released, allows, stale, offline?,
+ *  leader: { leader, holder, why, took?, fenced } } (allows: the allow keys this pass ended; mergeq: the project runs the merge queue, so it may claim the leader) */
 export function claimsPass(state, { ledger, policy, now = Date.now(), kill = killTree, mergeq = false } = {}) {
   const home = homeOf(state)?.id, f = home ? fedOf(ledger) : null;
   if (!f) return null;
-  const pol = syncPolicy(policy), items = loadState(state).items, out = { renewed: 0, fenced: [], taken: [], released: [], stale: [] };
+  const pol = syncPolicy(policy), items = loadState(state).items, out = { renewed: 0, fenced: [], taken: [], released: [], allows: [], stale: [] };
   const own = readSync(state, 'own'), events = (readSync(state, 'rows').events || []).filter(r => now - r.ms < EVENT_MS);
   const event = (kind, id, why) => events.push({ kind, id, why, ms: now, at: new Date(now).toISOString() });
   const runOf = lane => Object.values(items).find(i => i.kind === 'run' && i.state === 'running' && i.data.lane === lane && i.data.kind !== 'checkin' && i.data.role !== 'helper');
@@ -360,6 +360,18 @@ export function claimsPass(state, { ledger, policy, now = Date.now(), kill = kil
     let r = null;
     try { r = releaseWork(f, c); } catch { /* offline: the next pass */ }
     if (r?.ok || r?.gone) { left[k] = c.nonce; delete own[k]; out.released.push(k); if (why) event('released', k, `${c.home}/${c.lane}: released - ${why}`); }
+  }
+  // RM-b-87 S1: a release keeps the owner's allow, so a lane's next stage passes the other home's claim again; it ends when its lane of
+  // THIS home is done or archived with no live run (another home's lane is that home's to sweep). One commit; a failed CAS: the next pass
+  const pre = `allow/${project}/`, ended = new Map();
+  for (const k of out.offline ? [] : Object.keys(claims).filter(x => x.startsWith(pre) && claims[x]?.kind === 'allow')) for (const ref of k.slice(pre.length, -'.json'.length).split('+')) {
+    const [h, lane] = ref.split('~'), st = h === home ? items[laneId(lane, state)]?.state : null;
+    if (['done', 'archived'].includes(st) && !runOf(lane)) ended.set(lane, st);
+  }
+  if (ended.size) {
+    let r = null;
+    try { r = dropAllows(f, { project, home, lanes: [...ended.keys()], why: 'its lane ended' }); } catch { /* offline: the next pass */ }
+    for (const [k, lane] of Object.entries(r?.removed ?? {})) { out.allows.push(k); event('released', k, `allow ended: lane ${home}/${lane} is ${ended.get(lane)}`); }
   }
   if ([...Object.values(own), ...(led ? [led] : [])].some(c => !(now - c.confirmed_ms < pol.renew_s * 1000))) {
     const rn = renewWork(f, { ...Object.fromEntries(Object.entries(own).map(([k, c]) => { const r = runOf(c.lane); return [k, { nonce: c.nonce, run: r?.id, touched: r ? touchedOf(r.data.worktree) : undefined }]; })), ...(led ? { [lk]: { nonce: led.nonce } } : {}) }, { now });
@@ -625,7 +637,7 @@ function tickPass(o, g = {}) {
     let leader = null;   // S6a: a synced home's merge leader state (null = not synced: the merge queue runs as on one home)
     try {
       const c = claimsPass(state, { ledger: o.ledger, policy: p.policy, mergeq: mergeqOn(p), ...(o.now ? { now: o.now().getTime() } : {}) });
-      if (c && (c.fenced.length || c.taken.length || c.released.length)) tickLog(state, `${tag}: claims: fenced ${c.fenced.join(' ') || '-'}; taken over ${c.taken.join(' ') || '-'}; released ${c.released.join(' ') || '-'}`);
+      if (c && (c.fenced.length || c.taken.length || c.released.length || c.allows.length)) tickLog(state, `${tag}: claims: fenced ${c.fenced.join(' ') || '-'}; taken over ${c.taken.join(' ') || '-'}; released ${c.released.join(' ') || '-'}; allows ended ${c.allows.join(' ') || '-'}`);
       if (c?.leader) { leader = c.leader; if (c.leader.took || c.leader.fenced.length) tickLog(state, `${tag}: merge leader: ${c.leader.took ? `took over from stale ${c.leader.took}` : ''}${c.leader.fenced.length ? ` MERGE ${c.leader.fenced.join(' ')} stopped` : ''}`); }
     } catch (e) { tickLog(state, `${tag}: claims: ${e.message}`); leader = homeOf(state) ? { leader: false, why: `claims: ${e.message}` } : null; }
     ph.lap('claims');
