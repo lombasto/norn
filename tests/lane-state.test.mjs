@@ -77,6 +77,10 @@ const dec3 = b => {
 const parked7 = b => { b.policy({ pr: { auto_merge: false } }); b.lane('x'); const r1 = b.run('x', 'done'); const d = b.dlv('x', r1); b.pr(d, 12); b.prRow(d, { auto: false }); b.park('x', 'wait for the design'); return d; };
 const done1 = b => { b.lane('x'); return b.run('x', 'done'); };
 // lane-pr-wait: a DONE run's PR #12 open, GitHub auto-merge not on, not approved, with GitHub's answer (said: prRow's) under the project's pr policy
+// the owner's answer on q, then the check-in's apply citing the decision it wrote -> the decision's id (the 5 Dec acts on Q-b-135 / 136)
+const rule = (b, q, choice, h) => { b.answer(q, choice, h); const at = { views: false, now: () => new Date(NOW + (h + 0.01) * H) };
+  const dec = record(b.state, { kind: 'decision', ev: 'create', by: 'checkin', data: { lane: 'x', question: q, choice, why: `the owner chose ${choice}` } }, at).id;
+  record(b.state, { kind: 'question', ev: 'apply', id: q, by: 'checkin', data: { refs: [dec] } }, at); return dec; };
 const prWait = (b, said, pr = null) => { if (pr) b.policy({ pr }); const r1 = done1(b); const d = b.dlv('x', r1); b.pr(d, 12); b.prRow(d, said); return d; };
 // Norn's auto-merge ask GitHub refused, as merge-land stores it (deliverables.mjs AUTO_FILE, noteAutoTry)
 const refuseAuto = (b, n) => noteAutoTry(b.state, `https://github.com/o/r/pull/${n}`, { head: null, on: false, why: 'Pull request is in clean status', merge_state: null, at: iso(-0.2) });
@@ -408,6 +412,17 @@ export const SCENARIOS = [
     row('parked', 'Parked by the check-in, indefinitely: r2 brief ready; its work is on main', 'Norn', 'RUN-1', 'S1', 'parked', [['delivery', 'RUN-1', 'landed as PR #29']])],
   ['62b the same parked by the controller', b => { const r1 = done1(b); const d = b.dlv('x', r1); b.pr(d, 29); b.merged(d, 29, -1); b.park('x', 'r2 brief ready', { h: -0.5 }); b.stages('x', []); },
     row('parked', 'Parked by the controller, indefinitely: r2 brief ready; its work is on main', 'Norn', 'RUN-1', 'S1', 'parked', [['delivery', 'RUN-1', 'landed as PR #29']])],
+  // ---- S2 (lane-pr-wait): a park that names its questions only in its why (no data.q; ctx-1m on 9 Dec, "waits on the owner's Q-b-135
+  // ... and Q-b-136", both ruled on 5 Dec) says they are ruled, with the records that ruled them - the parker un-parks or archives it, the
+  // owner waits on nothing. One still open keeps today's words; an id no question of the lane has changes nothing
+  ['63a parked by the check-in on two questions its why names, both ruled since', b => { b.lane('x', { h: -30 }); const q1 = b.question('x', 'close RM-1?', -29), q2 = b.question('x', 'interim runs?', -29);
+    b.park('x', `waits on the owner's ${q1} and ${q2}`, { h: -28, by: 'checkin' }); rule(b, q1, 'a', -5); rule(b, q2, 'b', -5); b.stages('x', ['S2'], 'RM-1'); },
+    row('parked', 'Parked by the check-in, indefinitely: waits on the owner\'s Q-1 and Q-2; Q-1 and Q-2 are ruled (DEC-1, DEC-2)', 'the check-in', null, null, 'parked')],
+  ['63b the same, its why naming one open question', b => { b.lane('x', { h: -30 }); const q = b.question('x', 'which of the two layouts?', -29); b.park('x', `waits for ${q}`, { h: -28, by: 'checkin' }); b.stages('x', ['S2'], 'RM-1'); },
+    row('parked', 'Parked by the check-in, indefinitely: waits for Q-1', 'the check-in', null, null, 'parked', [['ask', null, 'the lane asks the controller Q-1 "which of the two layouts?"']], ['answer'])],
+  ['63c the same, one question answered on the dashboard and an id the lane has no question of', b => { b.lane('x', { h: -30 }); const q = b.question('x', 'which of the two layouts?', -29);
+    b.park('x', `waits for ${q} and Q-99`, { h: -28, by: 'checkin' }); b.answer(q, 'b', -5); b.stages('x', ['S2'], 'RM-1'); },
+    row('parked', 'Parked by the check-in, indefinitely: waits for Q-1 and Q-99; Q-1 is ruled', 'the check-in', null, null, 'parked')],
 ];
 
 // the plan's "never" column, as far as the reason, the facts and the acts can show it (the page's row joins in S2b)
@@ -422,7 +437,8 @@ const NEVER = { 1: [/stopped at/, /3 of 3/, /^(?!.*RUN-1).*(merged|PR #414)/], 2
   43: [/no run of it known here/, /At another home/], 44: [/Finished/, /archive/], '45a': [/Idle: no run/, /park it/, /Awaiting queue assignment/], '45b': [/Idle: no run/, /park it/, /Awaiting queue assignment/],
   '50a': STOP_NEVER, '50b': [...STOP_NEVER, /waits for/], '50c': [...STOP_NEVER, /open a pull request/, /open-pr/], '51a': [...STOP_NEVER, /the controller decides/], '51b': STOP_NEVER, '52a': STOP_NEVER, '52b': STOP_NEVER, '53a': [/killed/, /paused|blocked|superseded|withdrawn|discarded/],
   '53b': [/for good/], 54: STOP_NEVER, '55a': [...STOP_NEVER, /review/, /uncommitted/], '55b': [...STOP_NEVER, /review/, /dirty/],
-  57: [/Norn resumes/, /not read/], 58: [/No run yet/, /Awaiting/], 59: [/landed/], '59b': [/landed/], '62a': [/Norn resumes/, /moves it/], '62b': [/Norn resumes/, /moves it/], '60a': [/crash/, /^(?!.*heartbeat 201).*lost/], '60b': [/crash/], 61: [/Finished/, /landed as PR #5;/] };
+  57: [/Norn resumes/, /not read/], 58: [/No run yet/, /Awaiting/], 59: [/landed/], '59b': [/landed/], '62a': [/Norn resumes/, /moves it/], '62b': [/Norn resumes/, /moves it/], '60a': [/crash/, /^(?!.*heartbeat 201).*lost/], '60b': [/crash/], 61: [/Finished/, /landed as PR #5;/],
+  '63a': [/waits for you/i, /until Q-/], '63c': [/Q-99 is ruled|Q-1 and Q-99 are ruled/] };
 function checkRow(st, want, name) {
   assert.deepEqual({ ...Object.fromEntries(Object.keys(want).map(k => [k, st[k]])), facts: st.facts.map(({ key, run, words }) => ({ key, run, words })) }, want);
   for (const f of st.facts) {
@@ -632,7 +648,9 @@ const ASKS = ['5 off-main, the controller: unreviewed run', '6a stopped, the con
   '48a stopped, the controller: unreviewed run', '48d parked, the controller: parked lane + unreviewed run', '49 stopped, the controller: unreviewed run',
   // S4b: a stop that waits on a run (51a, 55) or is closed with nothing lost (50b) asks nothing; one whose condition came about, whose commits are off main or that has no intent does
   '51b stopped, the controller: unreviewed run', '52a blocked, the controller: unreviewed run', '52b stopped, the controller: unreviewed run', '53a failed, the controller: unreviewed run',
-  '54 stopped, the controller: unreviewed run', '57a landing, the controller: unreviewed run', '60a failed, the controller: unreviewed run', '60b failed, the controller: unreviewed run', '61 stopped, the controller: unreviewed run'];
+  '54 stopped, the controller: unreviewed run', '57a landing, the controller: unreviewed run', '60a failed, the controller: unreviewed run', '60b failed, the controller: unreviewed run', '61 stopped, the controller: unreviewed run',
+  // lane-pr-wait S2: a park on questions its why names, ruled or not, is its parker's to lift
+  '63a parked, the check-in: parked lane', '63b parked, the check-in: parked lane', '63c parked, the check-in: parked lane'];
 test('lane to-do: the controller\'s to-do names a lane\'s parked record and unreviewed runs exactly when its state says the controller or the check-in moves it next, an idle lane never (check 4)', () => {
   const MINE = ['the controller', 'the check-in'], seen = { asks: 0, quiet: 0, idle: 0 }, asked = [];
   for (const [name, build, , lane = 'x'] of SCENARIOS) {
