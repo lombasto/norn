@@ -6,8 +6,10 @@
 //   the live Workers, the `beforeExit` count, the loop's idle / active ms since the rows; then from a node report libuv's own `loop` row
 //   and every libuv handle active or referenced, grouped with both flags (node's unref'd async / check / prepare are the baseline; a
 //   closing handle holds the loop, is in no node list and shows here inactive, ref'd), and each Worker's JS stack (a report waits on them);
-// - the loop drains and a `beforeExit` handler starts it again (S3: CI 48248904562 showed empty lists and no exit): any one sample can
-//   look empty, so every `beforeExit` is counted and the first three and each hundredth are written with their time;
+// - the loop never idles though nothing ref'd is left: read as `idle 0 ms` with `beforeExit 0` and the holder in the libuv list as
+//   `active unref` (CI 48390129123: `fs_event state/kestrel active unref`, a folder watcher on a deleted folder: engine/lib/watchdir.mjs);
+// - the loop drains and a `beforeExit` handler starts it again (S3): any one sample can look empty, so every `beforeExit` is counted and
+//   the first three and each hundredth are written with their time;
 // - the loop ended and the exit joins a thread (a Worker blocked in a sync read; measured on node 26: one in Atomics.wait or a busy
 //   loop is terminated, it holds nothing): the 'exit' handler appends the live Workers, synchronously.
 // It changes nothing it reports on: it never reads process.stdin / stdout / stderr (node makes each stream, a PipeWrap, on its first

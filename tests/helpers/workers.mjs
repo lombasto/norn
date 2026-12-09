@@ -1,5 +1,5 @@
-// CI-48145329133 (third inbox-live hang, its pin row green): a Worker shows in neither process._getActiveHandles() nor
-// getActiveResourcesInfo(), and one still alive holds the process past its last row - ref'd, it keeps the loop; unref'd, node's exit
+// CI-48145329133 (third inbox-live hang, its pin row green; no Worker was alive in it: engine/lib/watchdir.mjs): a Worker shows in
+// neither process._getActiveHandles() nor getActiveResourcesInfo(), and one still alive holds the process past its last row - ref'd, it keeps the loop; unref'd, node's exit
 // still joins its thread, so one blocked in a native call (a spawnSync, a sync read) holds the exit until that call ends (measured:
 // an unref'd worker in an 8 s execFileSync kept a 1 s file alive 9.5 s). Imported FIRST by a test file: every Worker made in the
 // process after it (the engine's `import { Worker }` bindings included: syncBuiltinESMExports) is listed until its 'exit'.
