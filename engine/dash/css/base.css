@@ -582,11 +582,13 @@ details.ck .ck-full{text-align:left;margin:6px 0 2px;padding:8px 10px;border:1px
  button,select,input:not([type=checkbox]):not([type=radio]):not([type=range]),.hf{min-height:44px}
  body:not(.more) header>#ckbox,body:not(.more) header>#pause-pop{display:none}
  .ckbox{flex-wrap:wrap;max-width:100%}.cog{width:44px;height:44px}.nver{display:none}
- /* remote-header S1: the icon and the cog stay on the first row beside a three-digit needs count (measured: brand, wordmark, 123 need you,
-    the orc and the pair were 372 px of the 370): the header's gap 12 -> 6 px, the pair 4 px apart, and the title takes what is left - it
-    may give up its tail (… in the classic look; the wordmark's 80 px fit), the buttons never wrap off the row */
+ /* remote-header S1: the icon and the cog stay on the first row (the header's gap 12 -> 6 px, the pair 4 px apart) and the title takes
+    what is left - it may give up its tail (… in the classic look), the buttons never wrap off the row. cw-looks B8: the needs button here
+    is the bar's mark, the bell + the count (cwindow.mjs needsMark; the words are its aria-label): "123 need you" (106 px) beside the orc's
+    577 cut the 80 px wordmark by 27 px (it read NORI). Measured at 390 px with 123 and 577: the button 63 px, the orc 79, the wordmark
+    ends at 112 px in a title box to 128 - 16 px to spare, about 2 digits more */
  header{gap:6px}header h1{flex:1 1 0;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.reach{width:44px;height:44px;margin-right:-2px}
- #needs-btn:not([hidden]){display:inline-block;margin-left:auto}
+ #needs-btn:not([hidden]){display:inline-flex;align-items:center;gap:4px;margin-left:auto}
  /* header-agents S5: the Workers box takes a header row of its own, full width; merge and Codex leave its closed lines (the list has
     them), so do the synced sessions (S8: the sheet ends with them); the list opens as a sheet from the bottom with 44 px rows (the More
     sheet is the precedent) */

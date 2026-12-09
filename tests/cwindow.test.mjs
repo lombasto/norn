@@ -293,6 +293,32 @@ test('B7 the started run\'s dot is the head\'s busy mark', () => {
   assert.match(fs.readFileSync(path.join(DASH, 'norn', 'norn.css'), 'utf8'), /:root\.norn \.runline \.rdot \{ border-radius: 0; \}/, 'the Norn look still squares it');
 });
 
+// cw-looks B8 (RM-b-99): on a phone the header's "123 need you" and the orc's 577 cut the wordmark to "NORI". The header button draws the
+// number as the bar does, the bell + the count, from ONE function; its words move to its accessible name
+test('B8 the header\'s needs button is the bar\'s mark', async () => {
+  const { needsMark } = await import('../engine/dash/cwindow.mjs');
+  assert.equal(typeof needsMark, 'function', 'cwindow.mjs exports the mark'); assert.equal(needsMark(5), `${icon('bell', 14)}5`, 'the bell + the number');
+  const h = mk(); h.cw.set('minimized'); h.cw.count(5);
+  assert.equal(h.cw.bar.find(c => c.classList.contains('cw-count')).innerHTML, needsMark(5), 'the bar paints its count with it');
+  const src = fs.readFileSync(path.join(DASH, 'cwindow.mjs'), 'utf8'), html = fs.readFileSync(path.join(DASH, 'index.html'), 'utf8');
+  assert.equal(src.split("icon('bell', 14)").length - 1, 1, 'one place draws the mark'); assert.doesNotMatch(html, /icon\('bell'/, 'index.html draws no copy');
+  assert.match(html, /import \{[^}]*\bneedsMark\b[^}]*\} from '\/cwindow\.mjs'/, 'index.html takes it from cwindow.mjs');
+  assert.match(html, /\$\('#needs-btn'\)\.innerHTML = needsMark\(S\.needs\)/, 'the header button is painted with it');
+  assert.match(html, /\$\('#needs-btn'\)\.setAttribute\('aria-label', `\$\{S\.needs\} need you`\)/, 'its accessible name keeps the words');
+  assert.doesNotMatch(html, /\$\('#needs-btn'\)\.textContent/, 'no text paint of the words');
+  assert.match(html, /<button class="ghost" id="needs-btn" data-act="cw-panel" hidden title="What needs you, in the controller window's inbox"><\/button>/, 'its act, hidden and title stay');
+});
+
+test('B8 the phone header lays the mark out', () => {
+  const css = fs.readFileSync(path.join(DASH, 'css', 'base.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, ''), at = css.indexOf('@media (max-width:700px){\n', css.indexOf('#needs-btn{display:none}')), phone = css.slice(at, css.indexOf('\n}', at));
+  assert.ok(at > 0, 'the phone block after #needs-btn{display:none}');
+  const btn = /#needs-btn:not\(\[hidden\]\)\{([^}]*)\}/.exec(phone)?.[1] ?? '';
+  for (const d of [/display:inline-flex/, /align-items:center/, /gap:\d+px/, /margin-left:auto/]) assert.match(btn, d, `the phone's needs button: ${d} (${btn})`);
+  assert.match(css.replace(phone, ''), /#needs-btn\{display:none\}/, 'above 700 px the button stays hidden');
+  const h1 = /header h1\{([^}]*)\}/.exec(phone)?.[1] ?? '';
+  assert.match(h1, /flex:1 1 0/, 'the title still gives way (remote-header S1)'); assert.match(h1, /min-width:0/); assert.doesNotMatch(h1, /flex:none/);
+});
+
 test('W2 a held tab still paints at once with the bar shown: a page paint reads no layout and writes the root only on a change (dash-speed S11e)', () => {
   let tops = 0, writes = 0, vvReads = 0; const doc = fakeDoc(), win = fakeWin(390, 844), chat = doc.createElement('div'), set = doc.documentElement.style.setProperty, vv = win.visualViewport;
   doc.documentElement.style.setProperty = (k, v) => { writes++; set(k, v); }; const cls = doc.documentElement.classList; let toggles = 0;
