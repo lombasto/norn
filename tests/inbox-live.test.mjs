@@ -5,6 +5,7 @@
 // dash-speed S14: the words leave the box for the thread at once; refused, they stay there marked failed with the reason and a Retry,
 // and go back to the box.
 import { liveWorkers } from './helpers/workers.mjs';   // first: it lists every Worker made after it (the last row)
+import './helpers/hangprobe.mjs';   // inbox-hang S2: under ci-suite, what still holds this process after its rows goes into the HANG line
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fixture } from './helpers/dash-fixture.mjs';

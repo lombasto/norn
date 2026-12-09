@@ -50,6 +50,6 @@ export default cx => {
         if (!(await streams.join(ps.map(p => p.name).join('|'), ps.map(p => streamSource(p, ps.length === 1)), res, from))) throw fail(429, `Too many dashboard tabs open (max ${STREAM_MAX})`); },
     },
     share: { streams },
-    close: () => { streams.close(); },
+    close: () => streams.close(),   // app.close awaits it: a hub poll mid-read under the state dir has ended
   };
 };

@@ -287,6 +287,27 @@ test('stream: a poll whose client was ended during its awaits (the dashboard clo
   } finally { req?.destroy(); await new Promise(r => server.close(r)); }
 });
 
+// inbox-hang S2 (PR #757, CI 48201374648, Windows, dash-lanes: the fixture's rmSync of state/kestrel failed EPERM after its feed hub
+// and app.close() had both ended): close() ended the tabs and stopped the hubs but left a poll already in its awaits running, and app.close
+// awaited nothing of it - a records read (readLines' open file), a flags or sig read under the state dir outlived the close. Deterministic:
+// the poll is held inside urgent() while the stream closes.
+test('stream: close() settles only once a poll in flight has ended (its reads under the state dir done)', async () => {
+  const { createStreams } = await import('../engine/dash/stream.mjs');
+  const dir = mkTmp('norn-closewait-'), s = createStreams({ pollMs: 10, pulseMs: 60000, lingerMs: 50 });
+  const res = { destroyed: false, writeHead() {}, on() {}, end() {}, write() { return true; } };
+  let gate = null, held = null;
+  const src = [{ project: 'p', files: {}, flags: () => ({}), hbDir: path.join(dir, 'hb'), urgent: async () => { if (gate) { const g = gate; gate = null; held(); await g; } return {}; } }];
+  assert.equal(await s.join('k', src, res), true);
+  let release; const g = new Promise(r => { release = r; }), inPoll = new Promise(r => { held = r; });
+  gate = g;
+  await inPoll;   // a poll is inside urgent()
+  let closed = false; const c = Promise.resolve(s.close()).then(() => { closed = true; });
+  await settle(50);
+  assert.equal(closed, false, 'close() waits for the poll still reading');
+  release(); await c;
+  assert.equal(closed, true, 'and settles once it ended');
+});
+
 // a failed flags read (the PAUSED / QUIET files) is no news: the tabs keep the last flags, never a state that drops paused
 test('stream: a flags read that fails sends no state; the paused flag holds until a read succeeds', async () => {
   const { createStreams } = await import('../engine/dash/stream.mjs');
