@@ -155,8 +155,9 @@ test('S2: a thread of 5,000 lines is read once; a repeat GET reads none of it; a
 
 // the Runs page's answer is the one before S2 (taken on main): every part's fields, per node, as the page shows them
 const NODE = 'acts,agent,budget_min,burn30,cacheR,children,critique,ctx,ctx_hard,ctx_limit,ctx_peak,ctx_role,dod,dod_ready,dwarf,effort,ended,executor,handoff,id,kind,kind_word,lane,lane_card,model,outcome,priority,project,ran_min,stage,started,state,stop,tokens,tokens_src';
-const plus = k => [...NODE.split(','), k].sort().join(','), RUN1 = plus('closure'), RUN2 = plus('pause');
-// runs-size S1: + dwarves in each part (its nodes name their dwarves by id)
+// runs-size S1: + dwarves in each part (its nodes name their dwarves by id). S2b: an ended row (RUN-1, in the history part and the no-part
+// answer) carries what the closed row paints, the drawer's keys are GET /api/run's; a running row (RUN-2) keeps its fields
+const RUN1 = 'acts,agent,children,closure,dod,dod_ready,dwarf,effort,ended,executor,handoff,id,kind,kind_word,lane,lane_card,model,outcome,priority,project,stage,started,state,stop', RUN2 = [...NODE.split(','), 'pause'].sort().join(',');
 const RUNS_PAGE = { live: { top: 'at,counts,dwarves,part,queue,tree,window', nodes: { 'RUN-2': RUN2 } }, history: { top: 'at,counts,dwarves,part,tree,window', nodes: { 'RUN-1': RUN1 } },
   all: { top: 'at,counts,dwarves,queue,tree,window', nodes: { 'RUN-1': RUN1, 'RUN-2': RUN2 } } };
 test('S2: GET /api/agents answers every part with the fields it had (the Home\'s light reader took nothing from the Runs page)', async () => {
