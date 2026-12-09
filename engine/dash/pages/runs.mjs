@@ -292,6 +292,7 @@ function runDoc(n, d, ctx) {
   const result = !live ? `<section class="rd-sec" id="run-result"><h3>Result</h3>${said ? `<div class="rd-said small">${said}</div>` : ''}<div class="kv small">
     <span class="mute">outcome</span><span>${stateChip(n)}${n.outcome ? ` <span class="mono">${esc(n.outcome)}</span>` : ''}</span>
     <span class="mute">ran</span><span>${rtime(n, now)}${fin(runTimes(n, now).ended_min) ? ` · ended ${fmtMin(runTimes(n, now).ended_min)} ago` : ''}</span>
+    ${n.saved ? `<span class="mute">saved</span><span class="rd-saved">${esc(n.saved)}</span>` : ''}
     ${g?.total ? `<span class="mute">items</span><span>${count(n)}</span>` : ''}${n.dod_ready || n.dod ? `<span class="mute">tests</span><span>${dodChips(n.dod_ready, n.dod)}</span>` : ''}
     ${n.handoff ? `<span class="mute">next</span><span>${hoChip(n.handoff, n.id)}</span>` : ''}${n.closure ? closureKv(n) : ''}</div></section>` : '';
   const list = (g?.items || []).length ? `<section class="rd-sec"><h3>Checklist <span class="small mute">${esc(`${g.done ?? 0} of ${g.total ?? g.items.length}`)}</span></h3>

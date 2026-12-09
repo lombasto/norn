@@ -191,7 +191,7 @@ test('savings S3b: an open row whose details carry saved prints the line in the 
   const r = ROW('a', { group: 'today', state: 'finished', run: 'RUN-1' }, { usd: { total: 3.5, live: 0, runs: 2 } }), line = 'a: 3 sessions, $1.20. As one plain session per stage about $0.80 <b>';
   const h = rowHtml(lanes({ lanes: [r] }, ctx({ laneOpen: new Set(['p:a']), laneDetail: 'p:a', laneDet: { ...DET, saved: { line, at: '2026-11-20T09:00:00.000Z' } } })), 'a');
   const cost = h.match(/<div class="ls-cost"><dt>Cost<\/dt><dd>([^]*?)<\/dd><\/div>/)?.[1] ?? '';
-  assert.match(cost, /\$3\.50 to date, all runs<\/span><div class="ls-saved small mute" title="[^"]*read 3 h ago[^"]*">a: 3 sessions, \$1\.20\. As one plain session per stage about \$0\.80 &lt;b&gt;<\/div>$/, 'a second block under the $ figure, escaped, the reading\'s age in its title');
+  assert.match(cost, /\$3\.50 to date, all runs<\/span><div class="ls-saved small mute" title="[^"]*read 3 h 00 ago[^"]*">a: 3 sessions, \$1\.20\. As one plain session per stage about \$0\.80 &lt;b&gt;<\/div>$/, 'a second block under the $ figure, escaped, the reading\'s age in its title');
   assert.deepEqual([...h.matchAll(/<dt>([^<]+)<\/dt>/g)].map(m => m[1]), ['Asked', 'Ran', 'Cost', 'Landed', 'Decided', 'Open']);
 });
 test('savings S3b: saved null, and details not loaded: no savings text in the row', () => {
