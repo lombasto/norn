@@ -68,9 +68,9 @@ body{margin-right:var(--cw-dock,0px)}
 .cw-box{flex:none}
 /* cw-scroll B10 (RM-b-99): the chat's "newest" button (chatview.mjs), there while the reader is up from the end. It lies over the thread's
    foot and moves no row: its holder is a sticky line of 0 px at the scroller's bottom, always in the thread, the button hangs above it,
-   centred. The scroller ends above the box and the sheet's tabs, so it covers neither. The panel's ground, the ink, the line: both grounds */
+   centred. The scroller ends above the box and the sheet's tabs, so it covers neither. The soft ground and the field's line (a field's edge): off the thread's panel in both looks and grounds */
 .chat-newest-at{position:sticky;bottom:0;z-index:1;height:0}
-.chat-newest{position:absolute;left:0;right:0;bottom:10px;display:inline-flex;align-items:center;gap:6px;box-sizing:border-box;width:max-content;height:30px;margin:0 auto;padding:0 12px;border:1px solid var(--line);border-radius:15px;background:var(--panel);color:var(--ink);font-size:13px;font-weight:600;box-shadow:0 4px 14px var(--shadow)}
+.chat-newest{position:absolute;left:0;right:0;bottom:10px;display:inline-flex;align-items:center;gap:6px;box-sizing:border-box;width:max-content;height:30px;margin:0 auto;padding:0 12px;border:1px solid var(--field-line);border-radius:15px;background:var(--soft);color:var(--ink);font-size:13px;font-weight:600;box-shadow:0 4px 14px var(--shadow)}
 .chat-newest[hidden]{display:none}.chat-newest svg{flex:none}
 .cw[data-mode=sheet] .chat-newest{height:44px;padding:0 16px;border-radius:22px}
 /* B6 (the controller's look at B4): a disabled button stays readable (the house fades it to 70 %, the Norn look to --dim): the muted ink */
