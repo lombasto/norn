@@ -45,6 +45,35 @@ test('alive(pid, started): a live pid whose OS start time is not the recorded on
   assert.equal(alive(c.pid, 1), false, 'exited');
 });
 
+// filler-pid S1: the nine rigs that wait out a `norn fill` the CLI asked for keep it through one keeper, as a process (CI 48405479608)
+test('fillers: a kept filler is a process - one whose number now belongs to another process, or that was gone when its pid was read, is not left', async () => {
+  const { fillers } = await import('./helpers/fillers.mjs');
+  const said = pid => `fill requested: norn fill pid ${pid} (its starts: fill.log)`;
+  const c = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], { stdio: 'ignore', windowsHide: true });
+  await new Promise(r => c.once('spawn', r));
+  try {
+    const k = fillers();
+    k.keep(`queued\n${said(c.pid)}`); k.keep('queued (no fill asked)');
+    assert.equal(k.n, 1, 'one requested fill kept');
+    assert.deepEqual(k.left(), [c.pid], 'the live child is left');
+    const other = fillers(pid => procStart(pid) - 60000);
+    other.keep(said(c.pid));
+    assert.equal(other.n, 1);
+    assert.doesNotThrow(() => process.kill(c.pid, 0), 'the number still answers');
+    assert.deepEqual(other.left(), [], 'the number now belongs to another process (another start time): not left');
+    const goneThen = fillers(() => null);
+    goneThen.keep(said(c.pid));
+    assert.equal(goneThen.n, 1, 'a fill gone when its pid was read still counts as requested');
+    assert.deepEqual(goneThen.left(), [], 'gone when its pid was read: never left');
+    const two = fillers(() => null);
+    two.keep(`${said(c.pid)}\n${said(c.pid + 1)}`);
+    assert.equal(two.n, 2, 'two sentences keep two');
+    c.kill();
+    await new Promise(r => c.once('exit', r));
+    assert.deepEqual(k.left(), [], 'exited: not left');
+  } finally { c.kill(); }
+});
+
 test('a supervisor records its own OS start time beside its pid (hb + end); settled() holds it to that identity', async () => {
   const t = mkTmp('meta-wait-ident-'), wt = path.join(t, 'wt'), state = path.join(t, 'state', 'k'), pf = path.join(t, 'project.json');
   fs.mkdirSync(wt, { recursive: true });

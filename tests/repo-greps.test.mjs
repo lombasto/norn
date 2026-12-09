@@ -123,3 +123,13 @@ test('stat-dirty: every `status --porcelain` under engine/lib passes its lines t
   const onRule = new Set(grep('-E', '\\b(sizeOnly|dirtyLines|dirtyLinesAsync)\\('));
   assert.deepEqual(grep('-F', "'status', '--porcelain").filter(f => !onRule.has(f)), Object.keys(NAMED));
 });
+
+// filler-pid S1 (TRIAGE-P13 7b): CI 48405479608 read a requested filler dead, then alive one wait later - Windows had given its freed
+// pid to another process. A filler is kept as a process (pid + start time) by the one keeper, so no rig reads the bare pid itself.
+test('no test keeps a requested filler by its pid alone: only tests/helpers/fillers.mjs reads the pid out of \'norn fill pid N\'', () => {
+  const needle = 'norn fill pid ' + '(\\d+)', files = [];
+  const walk = d => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const f = path.join(d, e.name); if (e.isDirectory()) { if (e.name !== 'node_modules') walk(f); } else if (e.name.endsWith('.mjs')) files.push(f); } };
+  walk(path.join(REPO, 'tests'));
+  const hit = files.filter(f => fs.readFileSync(f, 'utf8').includes(needle)).map(f => path.relative(REPO, f).split(path.sep).join('/'));
+  assert.deepEqual(hit, ['tests/helpers/fillers.mjs']);
+});
