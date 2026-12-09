@@ -10,6 +10,7 @@ import fs from 'node:fs';
 import { POLICY_DEFAULTS } from './policy.mjs';
 import { fold, readEvents, recordsFile } from './records.mjs';
 import { linksOf, loadRoadmap } from './roadmap.mjs';
+import { linkTip } from './after.mjs';
 
 const fwd = p => String(p ?? '').replace(/\\/g, '/');
 const ms = s => Date.parse(s ?? '') || null;
@@ -44,11 +45,12 @@ export function lookBriefRefusal({ items, text, brief, stage, round, policy }) {
     + 'add Look: <the before / after sheet path> - the picture at the item\'s views the round is judged by';
 }
 
-/** the look items whose links reach a deliverable row (its DLV, branch, lane or DONE run) */
-export function rowLookItems(nodes, row) {
+/** the look items whose links reach a deliverable row (its DLV, branch, lane or DONE run); runs = the run fold { RUN-n: run }: a run: link
+ *  reaches the run it became (linkTip: a queued id the fill started under another, look-pr S5 RM-b-99 / PR #825) */
+export function rowLookItems(nodes, row, runs = {}) {
   return nodes.filter(n => n.state === 'open' && n.proof === 'look').filter(n => {
     const L = linksOf(n.links);
-    return L.dlv.includes(row.id) || (row.branch && L.branch.includes(row.branch)) || (row.lane && L.lane.includes(row.lane)) || (row.run && L.run.includes(row.run));
+    return L.dlv.includes(row.id) || (row.branch && L.branch.includes(row.branch)) || (row.lane && L.lane.includes(row.lane)) || (row.run && L.run.some(id => id === row.run || linkTip(runs, id) === row.run));
   });
 }
 
@@ -87,10 +89,10 @@ export function lookHold(row, { item, run, headMs, work = null, stat = fs.statSy
 // so the controller opened #757 and #765 by hand after its verdict): the look hold of a row in one place for every step that reads it.
 // The merge queue keeps the row out of its update and batch (mergeq.mjs, kind look in mq/why.json) yet lands it to its PR; openPrs opens
 // that PR with auto-merge held; the tick's auto-merge step never arms it and takes an arm back. The checks run while the controller looks.
-/** the inputs of rowLookHold, read once per pass: { looks (the roadmap's look items), runs (the run records; read only when there is a look item) } */
+/** the inputs of rowLookHold, read once per pass: { looks (the roadmap's look items), runs (the run fold { RUN-n: run }; read only when there is a look item) } */
 export function lookInputs(stateDir) {
   const looks = Object.values((() => { try { return loadRoadmap(stateDir).items; } catch { return {}; /* no roadmap to read: no look item, so nothing is held by one */ } })()).filter(n => n.proof === 'look');
-  return { looks, runs: looks.length ? Object.values(fold(readEvents(recordsFile(stateDir, 'run'))).items) : [] };
+  return { looks, runs: looks.length ? fold(readEvents(recordsFile(stateDir, 'run'))).items : {} };
 }
 /** a deliverable record as rowLookHold's row at a tip (its DONE run: the last done event's, else its create's) */
 export const dlvLookRow = (d, tip) => ({ id: d.id, branch: d.data.branch, lane: d.data.lane ?? null, run: d.done?.run ?? d.data.run ?? null, repo: d.data.repo, tip });
@@ -115,9 +117,9 @@ export function workCommit(repo, tip, { git, main = null }) {
 }
 /** row: { id (DLV), branch, lane, run, tip, repo? } -> { kind: 'look', tip, why } | null; dated by the tip's work commit (workCommit; main = the main ref) */
 export function rowLookHold(row, { looks, runs, git, repo, main = null }) {
-  const lk = looks.length ? rowLookItems(looks, row) : [];
+  const lk = looks.length ? rowLookItems(looks, row, runs) : [];
   if (!lk.length) return null;
   const w = row.tip ? workCommit(row.repo || repo, row.tip, { git, main }) : { ct: NaN, merges: 0 };
-  const why = lk.map(n => lookHold(row, { item: n, run: runs.find(x => x.id === row.run) || null, headMs: w.ct > 0 ? w.ct * 1000 : null, work: w })).filter(Boolean);
+  const why = lk.map(n => lookHold(row, { item: n, run: runs[row.run] ?? null, headMs: w.ct > 0 ? w.ct * 1000 : null, work: w })).filter(Boolean);
   return why.length ? { kind: 'look', tip: row.tip ?? null, why: why.join('; ') } : null;
 }

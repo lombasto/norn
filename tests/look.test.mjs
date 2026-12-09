@@ -104,7 +104,7 @@ test('the look hold of a row has kind look and the row\'s tip', () => {
   const d = mkTmp('meta-look-kind-'), shot = image(d, 'after.png', T0 + 600e3), sheet = image(d, 'sheet.png', T0 + 700e3), head = T0 + 3600e3, tip = 'c'.repeat(40);
   const git = (repo, args) => (args[0] === 'show' && args.includes(tip) ? `${head / 1000}\n` : null);
   const row = { id: 'DLV-1', lane: 'gen', branch: 'feat/look', run: 'RUN-5', tip };
-  const at = (R, r = row) => rowLookHold(r, { looks: Object.values(R.items).filter(n => n.proof === 'look'), runs: [doneRun(shot)], git, repo: '/r' });
+  const at = (R, r = row) => rowLookHold(r, { looks: Object.values(R.items).filter(n => n.proof === 'look'), runs: { 'RUN-5': doneRun(shot) }, git, repo: '/r' });
   const h = at(lookRoad());
   assert.deepEqual([h.kind, h.tip], ['look', tip]);
   assert.match(h.why, /^RM-2 look: no look verdict/);
@@ -112,7 +112,7 @@ test('the look hold of a row has kind look and the row\'s tip', () => {
   assert.equal(at(passed), null, 'a pass verdict newer than the head lifts it');
   assert.match(at(passed, { ...row, tip: 'd'.repeat(40) }).why, /the head of DLV-1 has no commit time/, 'a tip git cannot date stays held');
   assert.equal(at(lookRoad(), { ...row, lane: 'other' }), null, 'no look item reaches the row');
-  assert.deepEqual(lookInputs(path.join(d, 'no-state')), { looks: [], runs: [] }, 'no roadmap: no look item, no run read');
+  assert.deepEqual(lookInputs(path.join(d, 'no-state')), { looks: [], runs: {} }, 'no roadmap: no look item, no run read');
   assert.equal(dlvLookRow({ id: 'DLV-1', data: { branch: 'b', lane: 'gen', run: 'RUN-1', repo: '/r' }, done: { run: 'RUN-9' } }, tip).run, 'RUN-9', 'the DLV\'s last DONE run');
 });
 
@@ -160,7 +160,7 @@ test('look-pr S3: an update merge of main that brings none of the lane\'s files 
   const verdictAt = s => lookRoad([ev(5, 'verdict', 'RM-2', { verdict: 'pass', image: sheet }, iso(s * 1000))]);
   const at = (o = {}, R = verdictAt(lt + 60), r = row) => {
     const tg = tableGit({ C, files: { ...own, ...brought }, ...o });
-    const h = rowLookHold(r, { looks: Object.values(R.items).filter(n => n.proof === 'look'), runs: [doneRun(shot)], git: tg.git, repo: '/r', main: 'main' in o ? o.main : MAIN });
+    const h = rowLookHold(r, { looks: Object.values(R.items).filter(n => n.proof === 'look'), runs: { 'RUN-5': doneRun(shot) }, git: tg.git, repo: '/r', main: 'main' in o ? o.main : MAIN });
     return { h, calls: tg.calls.length };
   };
   const one = at();
@@ -185,7 +185,7 @@ test('look-pr S3: on a real repo, main merged in with none of the lane\'s files 
   run(['checkout', '-q', 'main']); put('other.txt', now - 500);
   run(['checkout', '-q', 'feat/look']); run(['merge', '-q', '--no-ff', '--no-edit', 'main'], now - 300);
   const R = lookRoad([ev(5, 'verdict', 'RM-2', { verdict: 'pass', image: sheet }, iso((now - 450) * 1000))]);
-  const at = () => rowLookHold({ id: 'DLV-1', lane: 'gen', branch: 'feat/look', run: 'RUN-5', tip: run(['rev-parse', 'HEAD']) }, { looks: Object.values(R.items).filter(n => n.proof === 'look'), runs: [doneRun(shot)], git: makeGit(), repo: t, main: 'main' });
+  const at = () => rowLookHold({ id: 'DLV-1', lane: 'gen', branch: 'feat/look', run: 'RUN-5', tip: run(['rev-parse', 'HEAD']) }, { looks: Object.values(R.items).filter(n => n.proof === 'look'), runs: { 'RUN-5': doneRun(shot) }, git: makeGit(), repo: t, main: 'main' });
   assert.equal(at(), null, 'main brought other.txt only: the verdict between the lane commit and the merge stands');
   run(['checkout', '-q', 'main']); put('lane.txt', now - 200);
   run(['checkout', '-q', 'feat/look']); run(['merge', '-q', '--no-ff', '--no-edit', '-X', 'theirs', 'main'], now - 100);
