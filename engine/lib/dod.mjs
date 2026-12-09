@@ -116,6 +116,21 @@ export function gateProgress(text) {
   return m || none ? { files: m ? Number(m[1]) : 0, done: (s.match(/^ci-suite: done /gm) || []).length } : { files: null, done: null };
 }
 
+// RM-a-117 (RUN-a-2740): the scope hook reads the brief at every call, so a brief widened after the queue (a fix brief, a controller
+// note) let the worker write a file the Done check, reading the queued copy, then failed the run for. The check reads the brief again;
+// the queued copy (dod.ready.scope) is the base the growth is measured from. A worker cannot widen its own Scope: a brief inside the
+// run's own writable folders keeps the base. A brief that cannot be read leaves the Scope unknown - one problem, never the old copy.
+const under = (p, d) => { const r = path.relative(path.resolve(d), path.resolve(p)); return !!r && !r.startsWith('..') && !path.isAbsolute(r); };
+/** the Done check's Scope -> { scope: [entry] | null (unknown, problem says why), added: [entry], why: text (added ones not counted) } */
+function scopeNow(base, brief, dirs) {
+  if (!brief || brief === '-') return { scope: base, added: [] };
+  let text;
+  try { text = fs.readFileSync(brief, 'utf8'); } catch (e) { return { scope: null, added: [], problem: `brief ${fwd(brief)} cannot be read (${e.code ?? e.message}): its Scope is unknown` }; }
+  const now = parseReady(text).scope, added = now.filter(x => !base.includes(x)), mine = dirs.find(d => under(brief, d));
+  if (!now.length) return { scope: null, added: [], problem: `brief ${fwd(brief)} has no Scope: line now: its Scope is unknown` };
+  return mine ? { scope: base, added, why: `the brief lies inside the run's own writable folders (${fwd(mine)}): a worker cannot widen its own Scope, so the added entries do not count` } : { scope: now, added };
+}
+
 /**
  * Norn's Done check on the worktree's branch. dod = the spec's dod part ({ ready, gate, test_cmd, timeout_min, notes }); logDir
  * gets one log per command (<run>-dod-<name>.log). -> { ok, why, at, branch, base, head, dirty: [path], changed: [path],
@@ -131,8 +146,10 @@ export function gateProgress(text) {
  * NORN-RUST-FRESH: before any test, the Rust parts of the worktree's own engine (a checkout of Norn: its tests import that engine) are
  * built when missing (ensure: rustbin.mjs ensureParts); out.rust_built names what was built. One that cannot be had is the check's
  * ONE problem (out.rust names it) and no test runs: a test that needs the part would only read red or skipped on its absence.
+ * RM-a-117: brief = the run's brief, read again here (scopeNow); dirs = the run's writable folders (scope.mjs ownDirs). out.scope_added
+ * names the Scope entries added since the queue (with a brief only), out.scope_added_why why they do not count.
  */
-export async function doneCheck({ worktree, dod, logDir, run, locksDir, state = null, cache = cacheDir(), since = null, ensure = wt => ensureParts(partsOf({ parts: [], worktree: wt })) }) {
+export async function doneCheck({ worktree, dod, logDir, run, locksDir, brief = null, dirs = [], state = null, cache = cacheDir(), since = null, ensure = wt => ensureParts(partsOf({ parts: [], worktree: wt })) }) {
   const ready = dod.ready, tp = testsPolicy({ tests: dod.tests }), out = { ok: false, why: null, at: new Date().toISOString(), dirty: [], changed: [], out_of_scope: [], tests: [], problems: [], tests_policy: policyWords(tp) };
   const st = gitRun(worktree, ['status', '--porcelain', '-z', '--untracked-files=all']).split('\0').filter(Boolean);
   out.dirty = st.filter(l => /^.. /.test(l)).map(l => l.slice(3));
@@ -143,12 +160,15 @@ export async function doneCheck({ worktree, dod, logDir, run, locksDir, state = 
   if (from && from !== bb?.base) out.since = from;
   // NORN-DOD-NOCOMMIT: a `Tests: none` run with no lane branch and a clean tree has nothing to diff - its intended outcome, not a problem
   const none = /^\s*none\b/i.test(String(ready.tests ?? ''));
+  const sc = scopeNow(ready.scope, brief, dirs);
+  if (brief && brief !== '-') Object.assign(out, { scope_added: sc.added }, sc.why ? { scope_added_why: sc.why } : {});
+  if (sc.problem) out.problems.push(sc.problem);
   if (from) {
     out.changed = gitRun(worktree, ['diff', '--name-only', '--no-renames', '-z', from, 'HEAD']).split('\0').filter(Boolean);
     // the NOTES file and the shots beside it (images in its folder) belong to the run whatever Scope says
     const nd = dod.notes ? fwd(path.relative(worktree, path.dirname(path.resolve(dod.notes)))) : null, nf = dod.notes ? fwd(path.relative(worktree, path.resolve(dod.notes))) : null;
     const own = p => p === nf || (nd !== null && !nd.startsWith('..') && path.posix.dirname(p) === (nd || '.') && /\.(png|jpe?g|webp|gif)$/i.test(p));
-    out.out_of_scope = out.changed.filter(p => !inScope(p, ready.scope) && !own(p));
+    out.out_of_scope = sc.scope ? out.changed.filter(p => !inScope(p, sc.scope) && !own(p)) : [];
   } else if (!none) out.problems.push('no lane branch to diff against main');
   // NORN-DOD-TESTS-NONE: a design run's `Tests: none - ...` is green only on a branch that changed nothing (no commit, no edit of a
   // tracked or untracked file); with any change it is red, so a writing run cannot dodge its tests by writing "none"
@@ -246,8 +266,9 @@ const suiteLine = x => `gate: ${x.suite.mode}${x.suite.files == null ? '' : `, $
 export function dodPrompt(d, brief) {
   return [`Norn's Done check failed on your branch (${d.why}). Your DONE does not count until Norn's own check is green:`,
     ...d.dirty.map(p => `- uncommitted / untracked: ${p}`), ...d.out_of_scope.map(p => `- changed outside the brief's Scope: ${p}`),
+    ...(d.scope_added_why ? [`- Scope entries added since the queue that do not count: ${d.scope_added.join(' ')} (${d.scope_added_why})`] : []),
     ...d.tests.map(x => `- ${x.ok ? 'green' : 'RED'}: \`${x.cmd}\` ${testLine(x)} (log ${x.log})`), ...d.problems.map(p => `- ${p}`),
     'Fix each one in this worktree (commit your work; revert what the brief\'s Scope does not allow; make the tests green - never loosen one), then end with `norn done` as before.',
-    'If the Scope or the Tests line itself is wrong, say so and end with `norn done --outcome stopped --why "Done check: <why>"`.',
+    'If the Scope or the Tests line itself is wrong, say so and end with `norn done --outcome stopped --why "Done check: <why>"`: the brief\'s owner widens the Scope with a `Scope+:` line, which the check reads when it runs.',
     ...(brief ? [`Your brief: ${brief}`] : [])].join('\n');
 }

@@ -108,6 +108,8 @@ export function testsHook(p, policy, worktree, { run = null, state = null } = {}
 }
 /** the working directories a guarded run gets beyond its worktree and addDirs: the NOTES folder (its shots sit there too) */
 export const notesDir = spec => (spec.notes ? path.dirname(path.resolve(spec.notes)) : null);
+/** the folders a run may write: its worktree, addDirs and NOTES folder (RM-a-117: a brief inside one cannot widen the Done check's Scope) */
+export const ownDirs = spec => [spec.worktree, ...(spec.addDirs || []), ...(notesDir(spec) ? [notesDir(spec)] : [])];
 
 /** what one run may touch: { worktree, roots (normalised: worktree, addDirs, NOTES folder), scope (the brief's Scope: or []), pushMain }.
  *  A brief that cannot be read throws: its Scope is unknown, never "no Scope" (scopeCheck refuses with the reason) */
@@ -116,7 +118,7 @@ export function scopeOf(spec) {
   const free = [...(spec.addDirs || []), ...(notesDir(spec) ? [notesDir(spec)] : [])].map(norm);
   // a monorepo project's run (spec.subdir) whose brief names no Scope: stays inside the project's folder
   const scope = parseReady(text).scope, own = scope.length ? scope : spec.subdir ? [spec.subdir] : [];
-  return { worktree: norm(spec.worktree), free, scope: own, pushMain: mayPushMain(spec), shown: [spec.worktree, ...(spec.addDirs || []), ...(notesDir(spec) ? [notesDir(spec)] : [])].map(fwd) };
+  return { worktree: norm(spec.worktree), free, scope: own, pushMain: mayPushMain(spec), shown: ownDirs(spec).map(fwd) };
 }
 
 // hook-fast S1: what norn-hook needs to pass a call without Node (<state>/runs/<run>.scope.json, written at launch beside the spec):
@@ -160,7 +162,7 @@ function checkFile(file, cwd, c) {
   if (c.free.some(r => under(p, r))) return null;
   if (!under(p, c.worktree)) return no('H-outside-worktree', `${fwd(file)} is outside this run's working directories (${c.shown.join(', ')}): write inside the worktree, or put the need in your NOTES`);
   const rel = fwd(abs).slice(c.worktree.length + 1);   // as written (the message); the match folds both sides
-  if (c.scope.length && !inScope(fold(rel), c.scope.map(fold))) return no('H-outside-scope', `${rel} is outside the brief's Scope (${c.scope.join(', ')}): stay inside Scope, or say in your NOTES why the file must change`);
+  if (c.scope.length && !inScope(fold(rel), c.scope.map(fold))) return no('H-outside-scope', `${rel} is outside the brief's Scope (${c.scope.join(', ')}): stay inside Scope, or say in your NOTES why the file must change (only the brief's owner widens it, with a \`Scope+:\` line)`);
   return null;
 }
 

@@ -48,6 +48,22 @@ test('parseReady: the three plain lines (bullets allowed), Scope split into path
   assert.deepEqual(parseReady(null).missing, ['Scope:', 'Tests:', 'Done:']);
 });
 
+// RM-a-117 (DEC-b-562): a note appended to a brief widens its Scope with a `Scope+:` line, which the hook, the Done check and the
+// collision judge all read through parseReady
+test('parseReady: `Scope+:` lines add to the first `Scope:`', () => {
+  const r = parseReady('Scope: a/**\nTests: x\nDone: y\n\n## Controller note\nScope+: b.mjs, `c/**`\n- Scope+: d.md\n');
+  assert.deepEqual(r.scope, ['a/**', 'b.mjs', 'c/**', 'd.md']);
+  assert.deepEqual(r.missing, []);
+});
+test('parseReady: a second plain `Scope:` line is still ignored', () => {
+  assert.deepEqual(parseReady('Scope: a/**\nTests: x\nDone: y\nScope: b.mjs\n').scope, ['a/**']);
+});
+test('parseReady: `Scope+:` with no `Scope:` line: Scope is still missing', () => {
+  const r = parseReady('Scope+: b.mjs\nTests: x\nDone: y\n');
+  assert.deepEqual(r.scope, []);
+  assert.deepEqual(r.missing, ['Scope:']);
+});
+
 test('inScope: ** / * globs, a bare name = that file or folder, nothing else', () => {
   const s = ['engine/lib/**', 'engine/bin/norn.mjs', 'tests/*.test.mjs', 'docs'];
   for (const p of ['engine/lib/dod.mjs', 'engine/lib/slop/x.mjs', 'engine/bin/norn.mjs', 'tests/dod.test.mjs', 'docs', 'docs/a/b.md']) assert.ok(inScope(p, s), p);
@@ -159,6 +175,50 @@ test('doneCheck: the NOTES file and its shots are allowed beside Scope', async (
   git(wt, 'add', '-A'); git(wt, 'commit', '-q', '-m', 'n');
   const d = await doneCheck({ worktree: wt, dod: { ready: parseReady(READY), notes: path.join(wt, 'notes', 'N.md') }, logDir: path.join(t, 'logs'), run: 'RUN-4' });
   assert.deepEqual(d.out_of_scope, ['notes/other.mjs']);
+});
+
+// RM-a-117 (RUN-a-2740): the hook reads the brief at every call, so the Done check reads it again too - the queued copy (dod.ready) is
+// only the base the result measures the growth from. A lane that changed src/a.mjs and lib/b.mjs; the brief was queued with src/** only.
+function grownLane(t) {
+  const { wt } = laneRepo(t);
+  fs.mkdirSync(path.join(wt, 'lib')); fs.writeFileSync(path.join(wt, 'lib', 'b.mjs'), 'b\n'); git(wt, 'add', '-A'); git(wt, 'commit', '-q', '-m', 'b');
+  const queued = 'Scope: src/**\nTests: tests/a.test.mjs\nDone: x\n';   // policy.tests off: no test runs, the Scope alone decides
+  return { wt, queued, dod: { ready: parseReady(queued), tests: { mode: 'off' } }, dirs: [wt, path.join(t, 'notes')] };
+}
+test('doneCheck: a brief widened after the queue: the file is in Scope, the result lists it under scope_added', async () => {
+  const t = mkTmp('meta-dod-grown-'), g = grownLane(t), brief = path.join(t, 'brief.md');
+  fs.writeFileSync(brief, g.queued + '\n## Fix note\nScope+: lib/b.mjs\n');
+  const d = await doneCheck({ worktree: g.wt, dod: g.dod, brief, dirs: g.dirs, logDir: path.join(t, 'logs'), run: 'RUN-5' });
+  assert.equal(d.ok, true, d.why);
+  assert.deepEqual(d.out_of_scope, []);
+  assert.deepEqual(d.scope_added, ['lib/b.mjs']);
+  assert.equal(d.scope_added_why, undefined);
+});
+test('doneCheck: a brief that is gone at check time: one problem naming it, not green', async () => {
+  const t = mkTmp('meta-dod-gone-'), g = grownLane(t), brief = path.join(t, 'gone.md');
+  const d = await doneCheck({ worktree: g.wt, dod: g.dod, brief, dirs: g.dirs, logDir: path.join(t, 'logs'), run: 'RUN-6' });
+  assert.equal(d.ok, false);
+  assert.equal(d.problems.length, 1);
+  assert.match(d.problems[0], /gone\.md/); assert.match(d.problems[0], /its Scope is unknown/);
+  assert.deepEqual(d.out_of_scope, [], 'never measured against the old copy');
+});
+test('doneCheck: a brief inside the run\'s NOTES folder, widened: the added entry does not count and the result says so', async () => {
+  const t = mkTmp('meta-dod-self-'), g = grownLane(t), brief = path.join(t, 'notes', 'brief.md');
+  fs.mkdirSync(path.dirname(brief)); fs.writeFileSync(brief, g.queued + 'Scope+: lib/b.mjs\n');
+  const d = await doneCheck({ worktree: g.wt, dod: g.dod, brief, dirs: g.dirs, logDir: path.join(t, 'logs'), run: 'RUN-7' });
+  assert.equal(d.ok, false);
+  assert.deepEqual(d.out_of_scope, ['lib/b.mjs']);
+  assert.deepEqual(d.scope_added, ['lib/b.mjs']);
+  assert.match(d.scope_added_why, /inside the run's own writable folders/);
+});
+test('doneCheck: a brief not changed: scope_added is empty and the result is as before', async () => {
+  const t = mkTmp('meta-dod-same-'), g = grownLane(t), brief = path.join(t, 'brief.md');
+  fs.writeFileSync(brief, g.queued);
+  const was = await doneCheck({ worktree: g.wt, dod: g.dod, logDir: path.join(t, 'l1'), run: 'RUN-8' });
+  const d = await doneCheck({ worktree: g.wt, dod: g.dod, brief, dirs: g.dirs, logDir: path.join(t, 'l2'), run: 'RUN-9' });
+  assert.deepEqual(d.scope_added, []);
+  assert.deepEqual([d.ok, d.why, d.out_of_scope, d.problems], [was.ok, was.why, was.out_of_scope, was.problems]);
+  assert.deepEqual(d.out_of_scope, ['lib/b.mjs']);
 });
 
 // test-diet S1: the Done check follows policy.tests. A lane that changed src/a.mjs (tests/a.test.mjs covers it) and src/b.mjs (no test).
