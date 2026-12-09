@@ -20,8 +20,8 @@ const have = p => !!p && fs.existsSync(p);
 /** the files a worktree changes against its merge-base with origin/main (SPEC 3.6 touched; [] without a worktree or origin/main).
  * ttlMs: a list read within ttlMs for the same HEAD and merge-base is reused (gitfacts worktreeFacts) */
 export const touchedOf = (worktree, { ttlMs = 0 } = {}) => worktreeFacts(worktree, { ttlMs, commits: false })?.touched ?? [];
-// the open roadmap items linking one of `links`, from the item events (roadmap.mjs imports runs.mjs: its fold here would close a cycle)
-export function laneItems(events, links) {
+// the links of each open roadmap item, from the item events (roadmap.mjs imports runs.mjs: its fold here would close a cycle) -> { RM-n: Set }
+function openLinks(events) {
   const L = {}, open = {};
   for (const e of [...events].sort((a, b) => a.seq - b.seq)) {
     if (e.kind !== 'item') continue;
@@ -32,8 +32,20 @@ export function laneItems(events, links) {
     if (e.ev === 'unlink') for (const x of d.links || []) L[e.id].delete(x);
     if (e.ev === 'drop' || e.ev === 'reopen') open[e.id] = e.ev === 'reopen';
   }
-  return Object.keys(L).filter(id => open[id] && links.some(l => L[id].has(l)));
+  return Object.fromEntries(Object.keys(L).filter(id => open[id]).map(id => [id, L[id]]));
 }
+/** the open roadmap items linking one of `links` */
+export const laneItems = (events, links) => Object.entries(openLinks(events)).filter(([, L]) => links.some(l => L.has(l))).map(([id]) => id);
+/** collide-part S1 (COL-b-811): the lanes each open item names -> { RM-n: Set(lanes) }: a lane: link (this home's lane:<home>/<lane>; another
+ *  home's is not this lane) and the lane of each linked run. The judge drops an item both sides' lanes are named by: the controller ran
+ *  them on one item on purpose (66 of 126 item cases in a week opened on such pairs). runs: the run fold { RUN-n: item } */
+export function itemLanes(events, runs, home = null) {
+  const lane = l => { if (l.startsWith('run:')) return runs[l.slice(4)]?.data?.lane; if (!l.startsWith('lane:')) return null;
+    const [h, x] = l.slice(5).split('/'); return x === undefined ? h : h === home ? x : null; };
+  return Object.fromEntries(Object.entries(openLinks(events)).map(([id, L]) => [id, new Set([...L].map(lane).filter(Boolean))]));
+}
+/** the items of `lanes` (itemLanes) that name lane L, and `item` (the --item a run starts with) */
+const linkedOf = (lanes, L, item = null) => [...new Set([...Object.keys(lanes).filter(id => lanes[id].has(L)), ...(item ? [item] : [])])];
 const itemEvents = state => readEvents(recordsFile(state, 'item'));
 /** the work claim of a launch: branch + touched from its worktree (merge-base with origin/main), scope = the path tokens of its brief's
  *  Scope: line (readScope paths; no line = the whole repo; `Scope: none`, or words with no path token = none: true, no path), items = the open roadmap items linking its lane (this home's roadmap until S1d merges the others).
@@ -131,7 +143,7 @@ export function familyOf(runs, r) {
 export const queuedSince = (runs, r) => (r ? tsOf(runs[familyOf(runs, r)[0]] ?? r) : 0);
 
 /**
- * gatherIntents({ state, repo, main, remote, now, recent_days, home, ttlMs, tracked, order }) -> { intents, runs, dlvs, ref, tracked, itemEvents, places }
+ * gatherIntents({ state, repo, main, remote, now, recent_days, home, ttlMs, tracked, order }) -> { intents, runs, dlvs, ref, tracked, itemEvents, itemLanes, places, red }
  * - the open work of one home (work-order W1): one intent per queued run and per running run, and a lane's DONE work not merged (its open
  * deliverable, with its changed files) beside them - unless a running run of the lane works on that branch (its worktree shows them).
  * A queued run's since is its family's first queue time; its place is its index in `order` (the fill order the caller passes: runs.mjs
@@ -139,13 +151,13 @@ export const queuedSince = (runs, r) => (r ? tsOf(runs[familyOf(runs, r)[0]] ?? 
  * HEAD (the fill walk's); tracked: false = no `git ls-files` (only the scopes grade reads it, and it never holds)
  */
 export function gatherIntents({ state, repo, main = 'main', remote = 'origin', now = Date.now(), recent_days = 3, home = null, ttlMs = 0, tracked = true, order = [] }) {
-  const runs = fold(readEvents(recordsFile(state, 'run'))).items, dlvs = fold(readEvents(recordsFile(state, 'deliverable'))).items, ev = itemEvents(state);
+  const runs = fold(readEvents(recordsFile(state, 'run'))).items, dlvs = fold(readEvents(recordsFile(state, 'deliverable'))).items, ev = itemEvents(state), lanes = itemLanes(ev, runs, home);
   const ref = have(repo) ? mainRef(repo, { main, remote }) : null, out = [], places = new Map(order.map((id, i) => [id, i]));
   const laneHas = lane => out.some(x => x.lane === lane);
   const itemsOf = (lane, run, extra = []) => [...new Set([...laneItems(ev, [`lane:${lane}`, ...(home ? [`lane:${home}/${lane}`] : []), ...(run ? [`run:${run}`] : [])]), ...extra])];
   const intentOf = (r, state0) => {
     const d = r.data || {}, b = briefFacts(d.brief), g = state0 === 'running' && ref ? treeFacts(d.worktree, ref, ttlMs) : null, q = state0 === 'queued';
-    return { lane: d.lane, run: r.id, stage: d.stage ?? null, state: state0, since: q ? queuedSince(runs, r) : tsOf(r), family: familyOf(runs, r), ...(q && places.has(r.id) ? { place: places.get(r.id) } : {}), role: roleOf(d), items: itemsOf(d.lane, r.id, b.items), part_of: d.part_of ?? null,
+    return { lane: d.lane, run: r.id, stage: d.stage ?? null, state: state0, since: q ? queuedSince(runs, r) : tsOf(r), family: familyOf(runs, r), ...(q && places.has(r.id) ? { place: places.get(r.id) } : {}), role: roleOf(d), items: itemsOf(d.lane, r.id, b.items), linked: linkedOf(lanes, d.lane), part_of: d.part_of ?? null,
       scope: b.scope, scope_why: b.why, exclusive: b.exclusive, touched: g?.touched || [], commits: g?.commits || 0, branch: g?.branch ?? null, tip: g?.tip ?? null,
       dlv: null, stacked_on: [], names: b.names, tests: b.tests, done: b.done, brief: d.brief ?? null, worktree: d.worktree ?? null };
   };
@@ -162,7 +174,7 @@ export function gatherIntents({ state, repo, main = 'main', remote = 'origin', n
     if (live) { live.dlv ??= x.id; continue; }
     // COL-b-804: later stages append `done` to the lane's one deliverable; the work is the newest stage's (its run, stage and Scope), not
     // the run that created the record - B1's Scope held a lane on shell.mjs while B2's branch did not touch it
-    const r = runs[x.history?.findLast(e => ['done', 'create'].includes(e.ev) && e.data?.run)?.data.run], base = r ? intentOf(r, 'unlanded') : { lane: d.lane, run: null, stage: null, since: 0, family: [], role: 'work', items: itemsOf(d.lane, null), part_of: null, scope: null, exclusive: [], stacked_on: [], names: {} };
+    const r = runs[x.history?.findLast(e => ['done', 'create'].includes(e.ev) && e.data?.run)?.data.run], base = r ? intentOf(r, 'unlanded') : { lane: d.lane, run: null, stage: null, since: 0, family: [], role: 'work', items: itemsOf(d.lane, null), linked: linkedOf(lanes, d.lane), part_of: null, scope: null, exclusive: [], stacked_on: [], names: {} };
     out.push({ ...base, state: 'unlanded', since: Date.parse(d.done_utc ?? '') || base.since, dlv: x.id, wont_land: wontLand(x), branch: d.branch ?? null, tip, ...(ref ? tipFacts(repo, tip, ref) : { touched: [], commits: 0 }) });
   }
   // a lane branch ahead of main whose last run ended within recent_days (paused work with commits)
@@ -179,7 +191,7 @@ export function gatherIntents({ state, repo, main = 'main', remote = 'origin', n
   if (ref) stackPairs(repo, out, ref);
   const red = mainRed(state);   // work-order W6: the fix lane's work while main is red is ahead of every intent (collide.mjs ahead)
   for (const x of out) if (fixesMain(x, { main: red })) x.fixes_main = true;
-  return { intents: out, runs, dlvs, ref, tracked: ref && tracked ? lines(gitOut(repo, ['ls-files'])) : null, itemEvents: ev, places, red };
+  return { intents: out, runs, dlvs, ref, tracked: ref && tracked ? lines(gitOut(repo, ['ls-files'])) : null, itemEvents: ev, itemLanes: lanes, places, red };
 }
 
 /** the intent of a run that would start now: lane L, brief F (its worktree = the one given, else the lane's newest run's, when it is still
@@ -191,7 +203,7 @@ export function briefIntent({ lane, brief, item = null, stage = null, role = nul
   const t = g.ref ? treeFacts(worktree ?? prev?.data.worktree, g.ref, ttlMs) : null, d = { kind, role, stage, critique };
   const q = state === 'queued' && g.runs[run];
   const me = { lane, run, stage, state, since: q ? queuedSince(g.runs, q) : since, family: q ? familyOf(g.runs, q) : run ? [run] : [], ...(q && g.places?.has(run) ? { place: g.places.get(run) } : {}), role: roleOf(d), items: [...new Set([...laneItems(g.itemEvents, [`lane:${lane}`, ...(home ? [`lane:${home}/${lane}`] : [])]), ...b.items, ...(item ? [item] : [])])],
-    part_of, scope: b.scope, scope_why: b.why, exclusive: b.exclusive, touched: t?.touched || [], commits: t?.commits || 0, branch: t?.branch ?? null, tip: t?.tip ?? null,
+    linked: linkedOf(g.itemLanes, lane, item), part_of, scope: b.scope, scope_why: b.why, exclusive: b.exclusive, touched: t?.touched || [], commits: t?.commits || 0, branch: t?.branch ?? null, tip: t?.tip ?? null,
     dlv: null, stacked_on: [], names: b.names, tests: b.tests, done: b.done, brief: brief ? path.resolve(brief) : null };
   if (fixesMain({ lane, kind, role: me.role, critique }, { main: g.red })) me.fixes_main = true;
   if (g.ref && me.tip) stackPairs(repo, [me, ...g.intents.filter(x => x.lane !== lane).map(x => ({ ...x, stacked_on: [] }))], g.ref);   // copies: only me's facts change
