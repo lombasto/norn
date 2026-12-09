@@ -156,7 +156,7 @@ test('territory near-misses: tests/** only, Scope: none, a prose Scope, a helper
     '26 shared files of 30 and 35, neither inside: past narrow_files, too wide to mean anything');
 });
 
-test('order/stacked: my branch contains commits of an unmerged lane -> hold with the derived condition; planned and named', () => {
+test('order/stacked: my branch contains commits of an unmerged lane -> hold with the derived condition; named; an item\'s stages order nothing', () => {
   const base = I('base-lane', { state: 'unlanded', dlv: 'DLV-9', run: 'RUN-40', branch: 'norn/base-lane' });
   const me = I('top', { state: 'new', stacked_on: [{ lane: 'base-lane', n: 4 }] });
   const [h] = collisions(me, [base]);
@@ -166,8 +166,7 @@ test('order/stacked: my branch contains commits of an unmerged lane -> hold with
   assert.match(hitLines(h, me).join('\n'), /waits for dlv:DLV-9:merged/);
   const items = { 'RM-3': { stages: ['S1', 'S2'] } };
   const s1 = I('s1', { run: 'RUN-41', stage: 'S1', items: ['RM-3'], part_of: null }), s2 = I('s2', { state: 'new', stage: 'S2', items: ['RM-3'], part_of: 's1' });
-  assert.deepEqual(kinds(collisions(s2, [s1], { items })), ['order/planned:hold:wait']);
-  assert.deepEqual(collisions({ ...s2, stage: 'S1' }, [{ ...s1, stage: 'S2' }], { items }), [], 'the earlier stage waits for nothing');
+  assert.deepEqual(collisions(s2, [s1], { items }), [], "an item's stored rows order nothing between two lanes");
   assert.deepEqual(kinds(collisions(I('n', { state: 'new', names: { runs: ['RUN-41'] } }), [s1])), ['order/named:warn:wait']);
 });
 
