@@ -211,8 +211,7 @@ const tail2 = p => p.split(/[\\/]+/).filter(Boolean).slice(-2).join('/');
 const cmdHead = cmd => { const s = String(cmd || '').replace(/"((?:[A-Za-z]:)?[\\/][^"]*)"|(?<![\w.\\/])((?:[A-Za-z]:)?[\\/][^\s"]*)/g, (m, q, u) => tail2(q ?? u)).replace(/"/g, '').replace(/\s+/g, ' ').trim(); return s.length > 120 ? `${s.slice(0, 120)}...` : s; };
 // fixci-pr767 (CI 48216033130, user `runner`): the last two parts of a home path still name the user (Users/<user>), and a process's
 // words can carry either - so the whole HANG line has the home dir cut to ~ and the user name to <user>, any case, either slash.
-// os.userInfo throws for a uid with no passwd entry (a container): then there is no user name to cut
-const userName = (() => { try { return os.userInfo().username; } catch { return ''; } })();
+const userName = (() => { try { return os.userInfo().username; } catch { return ''; /* a uid with no passwd entry (a container): no user name to cut, the home dir still is */ } })();
 const reOf = s => new RegExp(s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/(\\\\|\/)+/g, '[\\\\/]+'), 'gi');
 const scrub = s => [[os.homedir(), '~'], [userName, '<user>']].reduce((t, [v, to]) => v ? t.replace(reOf(v), to) : t, s);
 const heldAt = (pid, f, t0, ps, others) => {
