@@ -78,14 +78,16 @@ function diffLead(repo, base, head, rules) {
 }
 
 /** SloppaChoppa 2 S2: a run's branch check, once per (branch, head, rule set) - `norn done` runs it in the worker's session, the run end
- * reads the check stored at that head instead of running it again. -> null (no lane branch, or no commits past main) |
+ * reads the check stored at that head instead of running it again. With a voice routed only a line endCheck stored with one (voice_routed)
+ * stands in: a hand `norn slop check` at the same head has no voice (makeTool throws for the model rules), so taking it would skip the
+ * run's one read (slop-here S1: 106 of 592 run ends); with none routed any check at this head, branch and rule set is the run's. -> null (no lane branch, or no commits past main) |
  * { branch, check (the stored line), open (its BLOCKs no waiver covers), result (slopCheck's; null = read from the store), risk (the
  * one-line risk rank, coderisk.mjs), gate (voiceGate's answer, a diff with a lead read first; null = no voice) }. The voice reads only when the gate says read: a
  * skipped diff's model rules are the WARN "could not run: skipped by the risk rank: ..." with the gate's words. Throws as checkBranch. */
 export function endCheck({ repo, state, projectDir = null, voice = null, brief = null, lane = null, run = null, now = Date.now() }) {
   const bb = branchBase(repo), head = bb && gitRun(repo, ['rev-parse', 'HEAD']).trim();
   if (!bb || bb.base === head) return null;
-  const rules = projectSlop({ projectDir }).rules, hash = rulesHash(rules), had = slopChecks(state).findLast(c => c.branch === bb.branch && c.head === head && c.hash === hash);
+  const rules = projectSlop({ projectDir }).rules, hash = rulesHash(rules), had = slopChecks(state).findLast(c => c.branch === bb.branch && c.head === head && c.hash === hash && (!voice || c.voice_routed));
   let rk;
   try { rk = codeRisk({ dir: repo, state, base: bb.base, head }); } catch (e) { const w = String(e.stderr || e.message).trim().split('\n')[0]; rk = { pct: null, na: w, line: `risk rank n/a: ${w}` }; }
   const risk = rk.line;
@@ -94,7 +96,7 @@ export function endCheck({ repo, state, projectDir = null, voice = null, brief =
   const t = makeTool({ voice, used }), tool = gate && !gate.read ? Object.assign((rule, ...a) => { if (rule.kind === 'model') throw new Error(gate.why); return t(rule, ...a); }, { reads: 0 }) : t;   // the voice's daily cap: today's reads so far
   const c = checkBranch({ repo, state, base: bb.base, rules, projectDir, tool, brief });
   // dated by now, the clock voiceReadsToday counted on: a read spent here is in the next run end's day, so its gate says the reads left before its own
-  return { branch: c.branch, ...hostWrite(state, { type: 'check', branch: c.branch, lane, run, base: c.base, head: c.result.head, hash: c.result.hash, blocks: c.result.blocks, findings: c.result.findings, voice_reads: tool.reads, at: new Date(now).toISOString() }), result: c.result, risk, gate };
+  return { branch: c.branch, ...hostWrite(state, { type: 'check', branch: c.branch, lane, run, base: c.base, head: c.result.head, hash: c.result.hash, blocks: c.result.blocks, findings: c.result.findings, voice_reads: tool.reads, ...(voice ? { voice_routed: true } : {}), at: new Date(now).toISOString() }), result: c.result, risk, gate };
 }
 
 /** SPEC 1.3 F7: the hold of a run-end check that threw - one BLOCK "could not check" on the branch, stored under a hash no rule set has
