@@ -255,6 +255,16 @@ test('a case whose two sides both merged through merge commits records clean or 
   assert.equal(o('conflict').port_commits, 1, "git's own \"Merge remote-tracking branch 'origin/main' into\" is a port");
 });
 
+test('a branch whose only commits ahead are merges of main is no side: nothing of it can land (collide-scope S2, lane dash-speed)', () => {
+  const r = repo(['ui/board.mjs', 'map/paint.mjs']), a = r.lane('board');
+  const A = r.run('board', 'S1', { worktree: fwd(a) }); r.end(A);
+  const lanes = () => gatherIntents({ state: r.state, repo: r.home, home: 'a', now: Date.now() + 60e3 }).intents.map(x => x.lane).sort();
+  r.edit(r.home, soon(10), 'map/paint.mjs', s => `${s}main moved\n`, 'main: paint'); git(r.home, soon(10), 'push', '-q', 'origin', 'main'); git(r.home, soon(10), 'fetch', '-q', 'origin');
+  git(a, soon(20), 'merge', '-q', '--no-ff', '--no-edit', '-m', 'merge: main into norn/board', 'origin/main');
+  assert.equal(git(a, soon(20), 'rev-list', '--count', 'origin/main..HEAD'), '1', 'one merge commit ahead of main');
+  assert.deepEqual(lanes(), [], 'a merge of main changes no file against main: no paused work');
+});
+
 test('a merged lane with commits left ahead, another home\'s run and a live lane whose name was archived before are no settled or live side', () => {
   const r = repo(['ui/board.mjs']), a = r.lane('board');
   const A = r.run('board', 'S1', { worktree: fwd(a) }), tip = r.edit(a, soon(10), 'ui/board.mjs', s => `${s}x\n`, 'board: x'); r.end(A);
@@ -268,6 +278,10 @@ test('a merged lane with commits left ahead, another home\'s run and a live lane
   const f = recordsFile(r.state, 'run'), ev = JSON.parse(fs.readFileSync(f, 'utf8').trim().split('\n').at(0));
   fs.appendFileSync(f, JSON.stringify({ ...ev, seq: 999, id: 'RUN-b-7', data: { ...ev.data, lane: 'paint', worktree: null } }) + '\n');
   assert.deepEqual(lanes(), [], 'RUN-b-7 is not this home\'s');
+  // collide-scope S2: the next check-in's review lands on run A after the merged mark; the run's end is its end event, not that review
+  // (RUN-b-2408: end 22:32:18, merged 22:33:50, review 22:42:35 made lane dash-speed a side for three days)
+  record(r.state, { kind: 'run', ev: 'review', id: A, by: 'checkin', data: { refs: [] } }, { now: () => new Date(soon(50)) });
+  assert.deepEqual(lanes(), [], 'a check-in\'s review after the merge does not make the lane a side again');
   // A start reopens its lane; the case stays open while the run lives, then a later archive closes it.
   record(r.state, { kind: 'lane', ev: 'create', by: 'controller', data: { name: 'ci' } }); record(r.state, { kind: 'lane', ev: 'archive', id: 'L:ci', by: 'owner', data: {} });
   const C = r.run('ci', 'CI-1'), D = r.run('doc', 'S1');
