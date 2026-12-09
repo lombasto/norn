@@ -270,3 +270,34 @@ test('B9 older() keeps the row the reader looked at at the same place on the scr
   assert.ok(rows(h.ol).indexOf(now) > 30, 'the older rows are above it'); assert.ok(Math.abs(now.getBoundingClientRect().top - y0) <= 2, `the same row at the same y: ${y0} -> ${now.getBoundingClientRect().top}`);
   assert.ok(L.gap() > 0 && L.r.scrollTop > 0, 'neither the end nor the top of the new rows');
 });
+
+// cw-scroll B10 (RM-b-99): scrolled up, nothing pulls the reader down (B9), so a "newest" button says that lines came and takes him back.
+// The view makes it (it owns the place): shown only while the place is not at the end, a count of the owner's, the controller's and Norn's
+// rows added since he left it (not a redraw, a tool, nor the words being written), a press = toEnd()
+const deep = (el, c) => el.classList?.contains(c) ? el : (el.children ?? []).reduce((f, x) => f ?? deep(x, c), null);
+test('B10 scrolled up a "newest" button counts the new lines without moving the place; a press goes to the end and it goes', async () => {
+  const h = mk(turnsOf(20)), L = laid(h); await h.view.open('p');
+  const b = deep(h.view.root, 'chat-newest'); assert.ok(b && b.tagName === 'BUTTON', 'the view makes the button');
+  assert.equal(b.hidden, true, 'at the end: not there');
+  let i = 60; const line = l => h.view.event({ project: 'p', i: i++, line: { ts: T(900 + i), ...l } });
+  line({ kind: 'owner', text: 'at the end' }); assert.equal(b.hidden, true, 'a line at the end: still not there');
+  L.scroll(L.r.scrollTop - 600); const y = L.r.scrollTop;
+  assert.equal(b.hidden, false, 'scrolled up: there'); assert.match(b.innerHTML, /newest/); assert.doesNotMatch(b.innerHTML, /·/, 'no count before a line came');
+  assert.equal(b.getAttribute('aria-label'), 'go to the newest message');
+  line({ kind: 'owner', text: 'while he reads' });
+  h.view.event({ project: 'p', live: { kind: 'piece', text: 'words being written' } }); h.frame();
+  assert.match(b.innerHTML, /newest · 1/, 'the words being written do not count');
+  line({ kind: 'text', text: 'the whole answer' }); line({ kind: 'turn', ok: true });
+  assert.match(b.innerHTML, /newest · 2/, 'his line and the answer: 2'); assert.equal(L.r.scrollTop, y, 'the place did not move');
+  assert.equal(b.getAttribute('aria-label'), '2 new messages, go to the newest');
+  h.view.event({ project: 'p', live: { kind: 'tool_start', id: 'tu1', name: 'Read' } }); h.view.event({ project: 'p', live: { kind: 'tool_done', id: 'tu1', ms: 40 } });
+  const run = { key: 'r:RUN-9', ts: T(2000), cat: 'run', kind: 'run-start', run: 'RUN-9', lane: 'x' }; h.view.side([run]); h.view.side([{ ...run, lane: 'y' }]);
+  assert.match(b.innerHTML, /newest · 2/, 'a tool, its tick, a side event and its redraw do not count'); assert.equal(L.r.scrollTop, y, 'nor move the place');
+  b.on.click();
+  assert.equal(L.gap(), 0, 'a press: at the end'); assert.equal(b.hidden, true, 'and the button goes');
+  L.scroll(L.r.scrollTop - 600); assert.doesNotMatch(b.innerHTML, /·/, 'the count is 0 again after the end');
+  line({ kind: 'norn', text: 'help text' }); assert.match(b.innerHTML, /newest · 1/, 'Norn\'s row counts'); assert.equal(b.getAttribute('aria-label'), '1 new message, go to the newest');
+  L.scroll(L.r.scrollHeight); assert.equal(b.hidden, true, 'his own scroll to the end: it goes');
+  L.scroll(L.r.scrollTop - 600); assert.doesNotMatch(b.innerHTML, /·/, 'and the count with it');
+  await h.view.open('p'); assert.equal(L.gap(), 0, 'a project switch: at the end'); assert.equal(b.hidden, true, 'and no button');
+});
