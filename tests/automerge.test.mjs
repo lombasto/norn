@@ -299,7 +299,7 @@ test('look-pr S6: a second DONE run without a picture, then a pass verdict: the 
   record(L.state, { kind: 'deliverable', ev: 'done', id: L.dlv, by: 'launcher', data: { run: r2.id, tip: L.f.tip, done_utc: new Date().toISOString() } }, { views: false });
   L.cache({}); L.pass();
   const t = L.tick();
-  assert.deepEqual(t.map(x => [x.dlv, x.auto]), [[L.dlv, 'on']], t[0]?.why);
+  assert.deepEqual(t.map(x => [x.dlv, x.auto]), [[L.dlv, 'on']], JSON.stringify(t));
 });
 test('a new head after the verdict: an arm Norn set is taken back', () => {
   const L = lookBox();
