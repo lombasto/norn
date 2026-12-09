@@ -15,11 +15,12 @@ test('inbox: a question with no options says so (with its source link when it ha
   const [c1, c2, c3] = ['Q-1', 'Q-2', 'Q-3'].map(id => card(html, id));
   assert.ok(c1 && c2 && c3, 'all three cards render');
   assert.match(c1, new RegExp(`<div class="small mute qsrc" id="qsrc-Q-1">${NONE}</div>`));
-  assert.doesNotMatch(c1, /data-ins=|class="opts"|data-act="answer"[^>]*>Choose/);
+  assert.doesNotMatch(c1, /data-ins=|class="opts"/);
+  assert.match(c1, /data-act="answer" data-project="kestrel" data-id="Q-1" disabled title="Pick an option or write your answer">/, 'B3: no options, the same one Answer (it sends the words)');
   assert.match(c2, new RegExp(`<div class="small mute qsrc" id="qsrc-Q-2">${NONE} · from <button class="lnk" data-ins="path:docs/PLAN.md" data-line="12" title="docs/PLAN.md">PLAN.md#3.2</button></div>`));
   assert.doesNotMatch(c2, /class="opts"/);
   assert.doesNotMatch(c3, /No options were given/);
   assert.match(c3, /<div class="small mute qsrc" id="qsrc-Q-3">2 options · from <button class="lnk"[^>]*>PLAN\.md#3\.2<\/button><\/div><div class="opts" role="radiogroup" aria-label="Options of Q-3" data-id="Q-3"><div class="opt" data-key="a" role="radio"/);
-  assert.match(c3, /data-act="answer" data-project="kestrel" data-id="Q-3" disabled>Choose<\/button>/);
+  assert.match(c3, /data-act="answer" data-project="kestrel" data-id="Q-3" disabled title="Pick an option or write your answer"><svg[^]*?<\/svg>Answer<\/button>/);
   for (const c of [c1, c2, c3]) assert.match(c, /<textarea id="ans-Q-\d"/, 'the answer box stays on every card');
 });

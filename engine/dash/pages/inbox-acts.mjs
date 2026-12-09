@@ -1,7 +1,7 @@
 // The Inbox page's handlers: data-act -> fn(el, c), dispatched by index.html's one registry (see pages/lanes-acts.mjs for c).
 // A chip shows or hides its group (Questions, Cards, Resolved); the view stays in pages/inbox.mjs through stream repaints. X2d: the agents'
 // mail is a kind on the Records page (pages/ledger-acts.mjs open-mail).
-// inbox-live S1 (owner DIR-a-89: "i hit send, then nothing"): the buttons that answer a question (an option, Send, "already answered in",
+// inbox-live S1 (owner DIR-a-89: "i hit send, then nothing"): the buttons that answer a question (Answer, "already answered in",
 // "Yes, rule it", "Got it" - on the Inbox, the controller window's inbox panel and the Tests page) show at once that the tap was taken: the pressed
 // button reads "sending" and every answer button of that question is disabled until the repaint, typed words stand in the question's
 // thread marked as being sent, a second tap or Enter in flight sends nothing. A refusal keeps the words and says why beside the control.
@@ -10,11 +10,13 @@
 // readable-text S2: also the prose renderer's acts for every page's text (open a file, a doc, an alarm's run; copy a path; more / less).
 import { inboxView, sendingMsg, failNote, liveMsg } from './inbox.mjs';
 // inbox-live S3 (owner: "it should just be click to select the card itself (highlighting the card) and then the choose button is for
-// choosing your selected card"): an option card is a radio of its question's group. A click, Space or an arrow key selects it; the
-// question's one Choose button answers with the selected card and is disabled before. The selection is kept here, so a repaint keeps it.
+// choosing your selected card"): an option card is a radio of its question's group. A click, Space or an arrow key selects it. The
+// selection is kept here, so a repaint keeps it. B3 (LOOK F10): the question's ONE button is Answer - the selected card, else the words
+// in its field; off (with why in its title) while it has neither.
 import { replyParts, chatParts, createOutbox } from '../home.mjs';
 import { play } from '../norn/motion.mjs';
 import { pathOpen, alarmOpen } from '../prose.mjs';
+import { icon } from '../icons.mjs';
 
 // question id -> the send in flight or the last refused one { act, choice, project, body, text, typed, draft, state, msg } (home.mjs
 // createOutbox): kept here, so a stream repaint (it rebuilds #main) shows them again (index.html paintMain calls answerPaint)
@@ -22,24 +24,31 @@ const out = createOutbox();
 // controller-window I1: the cards live in two homes, the page (#main) and the controller window's inbox panel (#cwin, cwindow.mjs); the
 // panel never draws a card the page shows (on the Inbox page it says so), so a question's ids stay one per document
 const inHomes = sel => ['#main', '#cwin'].flatMap(h => sel.split(',').map(x => `${h} ${x.trim()}`)).join(', ');
-const ANS = '[data-act="answer"],[data-act="answer-text"],[data-act="answer-from"],[data-act="rule"],[data-act="got-it"]';
+const ANS = '[data-act="answer"],[data-act="answer-from"],[data-act="rule"],[data-act="got-it"]';
 const btns = id => [...document.querySelectorAll(ANS)].filter(b => b.dataset.id === id);
 const pressed = (id, x) => btns(id).filter(b => b.dataset.act === x.act && (b.dataset.choice ?? '') === (x.choice ?? ''));
 // question id -> the key of its selected option card (S3). The page is drawn with nothing selected; pickPaint marks the selected card
-// (aria-checked, the group's one Tab stop) and writes its key and answer text into the question's Choose button. A key the options
-// no longer have (the controller revised them) is no selection.
+// (aria-checked, the group's one Tab stop) and writes its key and answer text into the question's Answer button, which is on once
+// a card is selected or its field holds words. A key the options no longer have (the controller revised them) is no selection.
 const picked = new Map();
-const RADIO = '.opt[role="radio"]', CHOOSE = '.qanswer [data-act="answer"]';
+const RADIO = '.opt[role="radio"]', ANSWER = '.qanswer [data-act="answer"]', ANS_OFF = 'Pick an option or write your answer';
 function pickPaint() {
   for (const g of document.querySelectorAll(inHomes('.opts[role="radiogroup"]'))) {
-    const id = g.dataset.id, cards = [...g.querySelectorAll(RADIO)], on = cards.find(c => c.dataset.key === picked.get(id)), b = g.closest('.q')?.querySelector(CHOOSE);
+    const id = g.dataset.id, cards = [...g.querySelectorAll(RADIO)], on = cards.find(c => c.dataset.key === picked.get(id));
     if (!on) picked.delete(id);
     cards.forEach((c, i) => { c.setAttribute('aria-checked', String(c === on)); c.tabIndex = (on ? c === on : !i) ? 0 : -1; });
-    if (!b) continue;
-    b.disabled = !on; b.textContent = on ? `Choose (${on.dataset.key})` : 'Choose';
+  }
+  for (const b of document.querySelectorAll(inHomes(ANSWER))) {
+    if (b.dataset.sending !== undefined) continue;   // an answer on its way: "sending ..." and off until answerPaint puts it back
+    const id = b.dataset.id, on = [...(b.closest('.q')?.querySelectorAll(RADIO) ?? [])].find(c => c.dataset.key === picked.get(id)), words = !!document.getElementById('ans-' + id)?.value.trim();
+    const html = icon('tick') + (on ? `Answer (${on.dataset.key})` : 'Answer');
+    if (b.innerHTML !== html) b.innerHTML = html;   // a keystroke repaints: an unchanged button keeps its nodes
+    b.disabled = !on && !words; if (b.disabled) b.setAttribute('title', ANS_OFF); else b.removeAttribute('title');
     if (on) { b.dataset.choice = on.dataset.key; b.dataset.text = on.dataset.text; } else { delete b.dataset.choice; delete b.dataset.text; }
   }
 }
+// index.html wires it: words typed into (or cleared from) a question's field turn its Answer on or off
+export function pickInput(e) { if (e.target?.id?.startsWith('ans-')) pickPaint(); }
 function pick(card) { const id = card.dataset.id; if (out.pending(id)) return; picked.set(id, card.dataset.key); pickPaint(); }   // an answer on its way: its card stays
 /** the key an arrow key or Space selects from `cur` in the group's keys (arrows wrap); null = not a key of the group */
 export function pickStep(keys, cur, key) {
@@ -54,11 +63,11 @@ export function pickKey(e) {
   const cards = [...card.parentElement.querySelectorAll(RADIO)], k = pickStep(cards.map(c => c.dataset.key), card.dataset.key, e.key); if (k === null) return;
   e.preventDefault(); const to = cards.find(c => c.dataset.key === k); pick(to); to.focus();
 }
-// a repaint rebuilds the cards: the focused card (or Choose button) of a question -> its place on the new page (index.html paintMain)
-export function pickKeep() { const a = document.activeElement; return a?.matches?.(`#main ${RADIO}, #main ${CHOOSE}`) ? { id: a.dataset.id, key: a.matches(RADIO) ? a.dataset.key : null } : null; }
+// a repaint rebuilds the cards: the focused card (or Answer button) of a question -> its place on the new page (index.html paintMain)
+export function pickKeep() { const a = document.activeElement; return a?.matches?.(`#main ${RADIO}, #main ${ANSWER}`) ? { id: a.dataset.id, key: a.matches(RADIO) ? a.dataset.key : null } : null; }
 export function pickFocus(k) {
   if (!k) return; const art = document.getElementById('q-' + k.id);
-  (k.key === null ? art?.querySelector(CHOOSE) : [...(art?.querySelectorAll(RADIO) ?? [])].find(c => c.dataset.key === k.key))?.focus({ preventScroll: true });
+  (k.key === null ? art?.querySelector(ANSWER) : [...(art?.querySelectorAll(RADIO) ?? [])].find(c => c.dataset.key === k.key))?.focus({ preventScroll: true });
 }
 // a question's thread; one nobody wrote in yet has none: a mark or a landed message opens one
 function threadOf(card, id) {
@@ -72,7 +81,7 @@ export function answerPaint(fade = true) {
   const had = new Set([...document.querySelectorAll(MARKS)].map(e => e.id));
   for (const el of document.querySelectorAll(inHomes('.qsending, .qfailed, .qfail'))) el.remove();
   for (const b of document.querySelectorAll(inHomes('[data-sending]'))) { b.innerHTML = b.dataset.sending; delete b.dataset.sending; b.disabled = false; }
-  pickPaint();   // before the sends: the Choose button of an answer on its way has its key again, then reads "sending"
+  pickPaint();   // before the sends: the Answer button of an answer on its way has its key again, then reads "sending"
   for (const [id, x] of out.entries()) {
     const failed = x.state === 'failed';
     if (!failed) { for (const b of btns(id)) { b.dataset.sending = b.innerHTML; b.disabled = true; } for (const b of pressed(id, x)) b.textContent = 'sending ...'; }   // its own markup, put back as it was
@@ -187,13 +196,14 @@ export function proseLinks(c) {
 }
 export const acts = {
   'inbox-show': (b, c) => { const s = inboxView.show, k = b.dataset.show; if (s.has(k)) s.delete(k); else s.add(k); c.render(); },
-  // the Inbox's Choose carries a choice only once a card is selected. I1 (PLAN 3.6): words in the question's box go with it exactly as he
-  // typed them (no trim, no rewrite: the dashboard records them itself); an empty box = the card's own "(b) text"
-  answer: (b, c) => { const d = b.dataset; if (!d.choice) return; const w = document.getElementById('ans-' + d.id)?.value ?? '', typed = !!w.trim(), text = typed ? w : d.text;
-    send(b, c, { choice: d.choice, text }, { text, typed }); },
+  // a question's one Answer (B3; also the thread's option buttons, home.mjs, and the Tests page's, which carry their choice). With a
+  // card selected it answers with it - I1 (PLAN 3.6): words in the question's box go with it exactly as he typed them (no trim, no
+  // rewrite: the dashboard records them itself); an empty box = the card's own "(b) text". With none, INBOX-REPLIES: the words are a
+  // message in the question's thread (a bare key picks); with neither it sends nothing
+  answer: (b, c) => { const d = b.dataset, w = document.getElementById('ans-' + d.id)?.value ?? '', typed = !!w.trim();
+    if (d.choice) { const text = typed ? w : d.text; send(b, c, { choice: d.choice, text }, { text, typed }); }
+    else if (typed) send(b, c, { text: w.trim() }, { text: w.trim(), typed: true }); },
   'answer-from': (b, c) => send(b, c, { from: b.dataset.from }),
-  // INBOX-REPLIES: a bare key picks; other words = a message in the Q's thread; a sent answer drops its draft
-  'answer-text': (b, c) => { const text = document.getElementById('ans-' + b.dataset.id)?.value.trim(); if (text) send(b, c, { text }, { text, typed: true }); },
   // S14: a refused send's Retry: the same body again (its words leave the box again if they went back there)
   'answer-retry': (b, c) => { const x = out.get(b.dataset.id); if (x?.state === 'failed') go(c, b.dataset.id, x); },
   rule: (b, c) => send(b, c, { ruling: Number(b.dataset.ruling) }, { draft: false }),   // INBOX-REPLIES: one tap confirms the ruling the controller proposed

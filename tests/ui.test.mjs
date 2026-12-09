@@ -44,7 +44,7 @@ test('every tab renders with fixture state: ids from records / runs / transcript
       clean(out[tab], tab); if (tab === 'runs') { out.runDoc = renderTab(tab, d, { project: 'kestrel', run: 'RUN-1' }); clean(out.runDoc, 'run doc'); out.runDoc2 = renderTab(tab, d, { project: 'kestrel', run: 'RUN-2' }); }   // Runs: the live part, then its history part
       assert.ok(out[tab].includes(`id="panel-${tab}"`), tab); }
     const has = (tab, ...ids) => { for (const id of ids) assert.ok(out[tab].includes(id), `${tab} shows ${id}`); };
-    has('inbox', 'id="q-Q-1"', 'data-key="a" role="radio" aria-checked="false"', 'data-key="b" role="radio" aria-checked="false"', 'data-id="Q-1" disabled>Choose</button>');   // inbox-live S3: the cards are the radios, one Choose button
+    has('inbox', 'id="q-Q-1"', 'data-key="a" role="radio" aria-checked="false"', 'data-key="b" role="radio" aria-checked="false"', 'data-id="Q-1" disabled title="Pick an option or write your answer">');   // inbox-live S3: the cards are the radios; B3: one Answer button
     has('lanes', 'id="lane-gen"', 'id="lane-render"', 'id="lane-seabed"', 'Parked by the controller until Q-1 is ruled', 'RUN-1 stopped: red test', 'RUN-2 running (codex-sol)');   // each row's now line is its state line (lanestate.mjs)
     has('runs', 'id="node-RUN-1"', 'id="node-RUN-2"', 'gpt-5.4'); has('runDoc2', '60,559');   // the tokens: in the run drawer's facts
     has('runDoc', 'id="run-doc" data-run="RUN-1"', 'kestrel-implementer', '65k');   // stage RUNS: an ended run's subagents and context are in its document

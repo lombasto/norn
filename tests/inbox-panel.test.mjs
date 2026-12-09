@@ -1,5 +1,5 @@
 // controller-window I1 (PLAN 3.6, 6 I1): the inbox panel of the controller window draws the Inbox page's own question card (one
-// component, no second copy) in four views - Needs you, Now, Orders, Resolved (pages/inbox.mjs inboxPanel) - and Choose records the
+// component, no second copy) in four views - Needs you, Now, Orders, Resolved (pages/inbox.mjs inboxPanel) - and Answer records the
 // answer itself: the selected card's key and his words in the answer box exactly as typed (pages/inbox-acts.mjs), no model between.
 // reads: engine/dash/pages/inbox.mjs, engine/dash/pages/inbox-acts.mjs, engine/dash/cwindow.mjs
 import test from 'node:test';
@@ -20,7 +20,7 @@ const card = (html, id) => html.match(new RegExp(`<article class="q openq" id="q
 test('I1 the Inbox page and the panel draw the card from one component', () => {
   const d = { items: [Q, R] }, page = inbox(d, ctx), panel = inboxPanel('needs', d, ctx);
   assert.ok(card(page, 'Q-4'), 'the page draws the card'); assert.equal(card(panel, 'Q-4'), card(page, 'Q-4'), 'the panel draws the same card, byte for byte');
-  for (const x of ['role="radiogroup"', 'data-act="answer"', 'id="ans-Q-4"', 'data-act="answer-text"', 'recommended', 'cheaper later', 'cost']) assert.ok(card(panel, 'Q-4').includes(x), x);
+  for (const x of ['role="radiogroup"', 'data-act="answer"', 'id="ans-Q-4"', 'recommended', 'cheaper later', 'cost']) assert.ok(card(panel, 'Q-4').includes(x), x);
   // no second copy: the card's markup is written once, in pages/inbox.mjs; the window builds no card of its own
   const src = fs.readFileSync(path.join(DASH, 'pages', 'inbox.mjs'), 'utf8'), cw = fs.readFileSync(path.join(DASH, 'cwindow.mjs'), 'utf8');
   assert.equal(src.split('class="q openq"').length - 1, 1, 'one open-question article in the page module'); assert.equal(src.split('class="opt$').length - 1, 1, 'one option card');
@@ -57,18 +57,16 @@ function withDoc(value, fn) {
   return Promise.resolve(fn(box)).finally(() => { globalThis.document = was; });
 }
 const ctl = posts => ({ S: { project: 'p' }, post: async (url, body) => { posts.push([url, body]); return { ok: true }; }, render: async () => {}, err() {}, step() {}, draftDrop() {} });
-const choose = { dataset: { act: 'answer', id: 'Q-4', project: 'p', choice: 'b', text: '(b) two doors' } };
+const picked = { dataset: { act: 'answer', id: 'Q-4', project: 'p', choice: 'b', text: '(b) two doors' } };
 
-test('I1 Choose posts the option key and his typed words unchanged', async () => {
+test('I1 Answer on a picked card posts the option key and his typed words unchanged', async () => {
   const typed = '  b, but  keep the old door\nfor a week ';
-  await withDoc(typed, async box => { const posts = []; acts.answer(choose, ctl(posts)); await flush();
+  await withDoc(typed, async box => { const posts = []; acts.answer(picked, ctl(posts)); await flush();
     assert.deepEqual(posts, [['/api/answer', { project: 'p', id: 'Q-4', choice: 'b', text: typed }]], 'the key and his words as typed, not trimmed or rewritten');
     assert.equal(box.value, '', 'the words left the box for the thread'); });
   // nothing typed (or only spaces): the card's own words stand as the answer
-  for (const v of ['', '   ']) await withDoc(v, async () => { const posts = []; acts.answer({ dataset: { ...choose.dataset, id: 'Q-4' } }, ctl(posts)); await flush();
+  for (const v of ['', '   ']) await withDoc(v, async () => { const posts = []; acts.answer({ dataset: { ...picked.dataset, id: 'Q-4' } }, ctl(posts)); await flush();
     assert.deepEqual(posts[0]?.[1], { project: 'p', id: 'Q-4', choice: 'b', text: '(b) two doors' }, JSON.stringify(v)); });
-  // no card selected: Choose sends nothing
-  await withDoc('x', async () => { const posts = []; acts.answer({ dataset: { act: 'answer', id: 'Q-4', project: 'p' } }, ctl(posts)); await flush(); assert.deepEqual(posts, []); });
 });
 const flush = () => new Promise(r => setTimeout(r, 5));
 
@@ -136,14 +134,14 @@ test('B3 Answer sends the picked option, or the words alone, or nothing', async 
 });
 
 // a small document for the pick: one question's answer row and its option cards
-function pickDoc(value) {
-  const btn = { dataset: { act: 'answer', id: 'Q-4', project: 'p' }, disabled: true, innerHTML: '', title: 'Pick an option or write your answer', attrs: {},
+function pickDoc(value, id = 'Q-4') {   // the page keeps a pick by question id: each case its own
+  const btn = { dataset: { act: 'answer', id, project: 'p' }, disabled: true, innerHTML: '', title: 'Pick an option or write your answer', attrs: {},
     setAttribute(k, v) { this.attrs[k] = v; if (k === 'title') this.title = v; }, removeAttribute(k) { delete this.attrs[k]; if (k === 'title') this.title = ''; } };
-  const mk = k => ({ dataset: { id: 'Q-4', key: k, text: `(${k}) door ${k}` }, attrs: {}, tabIndex: -1, setAttribute(a, v) { this.attrs[a] = v; }, matches: () => true, closest: s => (s.includes('radio') ? cards.find(c => c.dataset.key === k) : null) });
+  const mk = k => ({ dataset: { id, key: k, text: `(${k}) door ${k}` }, attrs: {}, tabIndex: -1, setAttribute(a, v) { this.attrs[a] = v; }, matches: () => true, closest: s => (s.includes('radio') ? cards.find(c => c.dataset.key === k) : null) });
   const cards = ['a', 'b', 'c'].map(mk), q = { querySelectorAll: () => cards, querySelector: () => btn };
   btn.closest = () => q; for (const c of cards) c.parentElement = { querySelectorAll: () => cards };
-  const group = { dataset: { id: 'Q-4' }, querySelectorAll: () => cards, closest: () => q }, box = { id: 'ans-Q-4', value };
-  globalThis.document = { getElementById: id => (id === 'ans-Q-4' ? box : null), querySelectorAll: s => (s.includes('radiogroup') ? [group] : s.includes('data-act="answer"]') && !s.includes('answer-from') ? [btn] : []), activeElement: null };
+  const group = { dataset: { id }, querySelectorAll: () => cards, closest: () => q }, box = { id: `ans-${id}`, value };
+  globalThis.document = { getElementById: x => (x === box.id ? box : null), querySelectorAll: s => (s.includes('radiogroup') ? [group] : s.includes('data-act="answer"]') && !s.includes('answer-from') ? [btn] : []), activeElement: null };
   return { btn, cards, box };
 }
 test('B3 a picked card makes the button "Answer (c)"; words alone turn it on as "Answer"; neither leaves it off', async () => {
@@ -153,7 +151,7 @@ test('B3 a picked card makes the button "Answer (c)"; words alone turn it on as 
     pickClick({ target: { closest: s => (s.includes('radio') ? cards[2] : null) } });
     assert.equal(btn.disabled, false); assert.ok(btn.innerHTML.includes(TICK) && btn.innerHTML.endsWith('Answer (c)'), btn.innerHTML);
     assert.equal(btn.dataset.choice, 'c'); assert.equal(btn.dataset.text, '(c) door c'); assert.equal(btn.title, '', 'on: no "why off" title');
-    const w = pickDoc(''); w.box.value = 'neither door'; pickInput({ target: w.box });
+    const w = pickDoc('', 'Q-6'); w.box.value = 'neither door'; pickInput({ target: w.box });
     assert.equal(w.btn.disabled, false, 'words in the field: on'); assert.ok(w.btn.innerHTML.endsWith('Answer')); assert.equal(w.btn.dataset.choice, undefined);
     w.box.value = '   '; pickInput({ target: w.box });
     assert.equal(w.btn.disabled, true, 'blank again: off'); assert.equal(w.btn.title, 'Pick an option or write your answer');
@@ -177,13 +175,14 @@ test('B3 an option is one row - radio, key, title, the star "recommended" (no ne
 
 test('B3 an answered card prints its key once (F22)', () => {
   const html = inboxPanel('resolved', { items: [R] }, ctx);
-  assert.match(html, /<p class="small qans"><b>\(a\)<\/b> x<\/p>/);
+  assert.match(html, /<p class="small qans"><b>\(a\)<\/b> <span class="prose pinline">x<\/span><\/p>/); assert.equal(html.split('(a)').length - 1, 1, 'the key once');
   const other = inboxPanel('resolved', { items: [{ ...R, answer: { choice: 'b', text: 'my own words' } }] }, ctx);
-  assert.match(other, /<b>\(b\)<\/b> my own words/, 'words that do not start with the key keep it in front');
+  assert.match(other, /<b>\(b\)<\/b> <span class="prose pinline">my own words/, 'words that do not start with the key keep it in front');
 });
 
 test('B3 the hold card: its chip and its buttons on their own row, the title full width (F5)', () => {
-  assert.match(CSS('inbox.css'), /#inbox-machine>\.item\{flex-wrap:wrap\}#inbox-machine>\.item>div:first-of-type\{order:1;flex:1 1 100%\}/);
+  // the row's text div has an inline flex:1 (basis 0): a full-width, zero-high item after the chip and the buttons breaks the line
+  assert.match(CSS('inbox.css'), /#inbox-machine>\.item\{flex-wrap:wrap;row-gap:3px\}#inbox-machine>\.item::after\{content:"";order:1;flex-basis:100%\}#inbox-machine>\.item>div:first-of-type\{order:2\}/);
 });
 
 test('B3 an Orders row: the order\'s words first, the "Owner <date> ... verbatim:" preamble last (F23)', () => {
