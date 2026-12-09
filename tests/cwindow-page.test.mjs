@@ -190,3 +190,18 @@ test('the browser: at 390 px the sheet covers the page\'s nav, the thread starts
     assert.deepEqual(i.small, [], `the view row's cells 44 x 44 at least: ${JSON.stringify(i)}`); assert.ok(i.doc <= i.vw + 1, `nothing scrolls sideways: ${JSON.stringify(i)}`);
   } finally { await pg.close(); await f.done(); }
 });
+
+// cw-looks B7 (RM-b-99): the minimized bar's bell + 5 sat 44 px above the nav's INBOX 5, the one count twice. The bar's count is hidden while
+// the nav shows its badge (cwindow.css, keyed on the badge); the badge stays. Selectors proved by the picture tool (notes/cw-looks tools/B7-run.log)
+test('the browser: at 390 px the minimized bar shows no count beside the nav\'s INBOX badge, which keeps its own', { skip: skipWhy, timeout: 180000 }, async () => {
+  const f = await fixture(), pg = await openPage([390, 844]);
+  try {
+    await pg.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+    await pg.go(`${f.url}/?project=kestrel&tab=lanes`);
+    assert.ok(await pg.until(`document.body.dataset.ready === 'lanes' && document.getElementById('cwin')?.dataset.mode === 'minimized' && !!document.querySelector('#tab-inbox .count')`, 90000), 'Lanes painted with the bar and an open question');
+    const b = JSON.parse(await pg.ev(`(() => { const r = document.querySelector('#cwin .cw-bar').getBoundingClientRect(); return JSON.stringify({ count: getComputedStyle(document.querySelector('#cwin .cw-count')).display,
+      badge: document.querySelector('#tab-inbox .count').getBoundingClientRect().height, l: r.left, r: r.right, vw: innerWidth }); })()`));
+    assert.equal(b.count, 'none', `the bar's count hidden: ${JSON.stringify(b)}`); assert.ok(b.badge > 0, `the nav's badge shows: ${JSON.stringify(b)}`);
+    assert.ok(b.l >= 0 && b.r <= 390, `the bar inside 390 px: ${JSON.stringify(b)}`);
+  } finally { await pg.close(); await f.done(); }
+});
