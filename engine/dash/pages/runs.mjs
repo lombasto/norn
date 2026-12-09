@@ -186,7 +186,7 @@ function row(n, d, ctx, sel) {
   return `<tr class="rrow ${band}${sel ? ' sel' : ''}" id="node-${esc(n.id)}"${at}${sel ? ' aria-current="true"' : ''}>
     <td class="rstate" data-label="state">${stateChip(n)}${lookChip(n)}</td>
     <td class="rwho" data-label="run">${projTag(ctx, n.project)}<span class="id">${esc(n.id)}</span>${feedCue(n)} ${homeChip(n)}${guardChips(n, d, false)}${kids(n) ? `<div>${kids(n)}</div>` : ''}</td>
-    ${agentCell(n)}${prioCell(n, d)}<td class="rlane" data-label="lane">${laneCard(n.lane_card, runLane(n))}</td>${aheadTd(n)}${workTd(n)}
+    ${agentCell(n)}${prioCell(n, d)}<td class="rlane" data-label="lane">${laneCard(n.lane_card, runLane(n), n.progress)}</td>${aheadTd(n)}${workTd(n)}
     <td class="rmodel small" data-label="model">${exChip(n.executor, n.model, n.effort)}</td>
     ${ageCell(n, ctx)}${actCell(n, 'tools')}${actCell(n, 'words')}${actCell(n, 'commits')}${paceCell(n, d, pageProse(ctx, n.project))}</tr><!--/row-->`;
 }
@@ -277,7 +277,7 @@ function runDoc(n, d, ctx) {
     !live && n.pause ? pauseAct(n.pause, n.project, n.id) : '', follow,
     `<button class="ghost" data-act="run-link" data-run="${esc(n.id)}">Copy link</button>`].filter(Boolean).join('');
   const head = `<header class="rd-head"><div class="rd-title"><h2>${projTag(ctx, n.project)}${who(n)}</h2>${stateChip(n)}${live ? paceChip(n) : ''}${homeChip(n)}${n.dod_ready || n.dod ? dodChips(n.dod_ready, n.dod) : ''}${critiqueChip(n.critique)}${guardChips(n, d)}<span class="spacer"></span>${CLOSE}</div>
-    ${viewBar(v.view)}<div class="small rd-sub">${laneCard(n.lane_card, runLane(n))} · ${exChip(n.executor, n.model, n.effort)}${n.agent ? ` · <span class="mono">${esc(n.agent)}</span>` : ''}</div><div class="rd-acts">${acts}</div></header>`;
+    ${viewBar(v.view)}<div class="small rd-sub">${laneCard(n.lane_card, runLane(n), n.progress)} ·${exChip(n.executor, n.model, n.effort)}${n.agent ? ` · <span class="mono">${esc(n.agent)}</span>` : ''}</div><div class="rd-acts">${acts}</div></header>`;
   const alarms = [live ? g?.look : null, ...(g?.alarms || []), closureLook(n)].filter(Boolean).map(a => lookCard(a, now, n.id, px)).join('');
   // C's session beads: one per session of the stage, the hand-offs between them; the last one is this session
   const beads = fin(p?.sessions) && p.sessions > 0 ? `<span class="beads" role="img" aria-label="${esc(`session ${p.sessions}${p.handoffs ? `, ${p.handoffs} hand-off${p.handoffs === 1 ? '' : 's'}` : ''}`)}">${Array.from({ length: Math.min(8, p.sessions) }, (_, i) => `<i${i === Math.min(8, p.sessions) - 1 ? ' class="now"' : ''}></i>`).join('')}</span><span class="small mute">session ${p.sessions}</span>` : '';
@@ -318,9 +318,12 @@ const missingDoc = (id, d, ctx, win) => `<article class="rdoc drawer" id="run-do
 
 export function runs(d, ctx) {
   const v = ctx.runsView ?? runsViewOf(new URLSearchParams());
+  // runs-size S1: each part names a node's dwarf by id and its dwarves once (the live part's dwarves, the history part's ended_dwarves);
+  // the dwarves are put back in place once, before anything is drawn (as Lanes' rowOf)
+  const placed = m => { const on = n => ({ ...n, dwarf: n.dwarf ? m?.[n.dwarf] ?? null : null, ...(n.children ? { children: n.children.map(on) } : {}) }); return on; };
   // the live part (running + queue) and the history part (the ended runs in the window) may both name a run: history wins
-  const seen = new Map(); for (const n of [...(d.tree || []), ...(d.ended || [])]) seen.set(`${n.project}|${n.id}`, n);
-  const all = [...seen.values(), ...(d.queue || []).map(queueNode)], win = (RUNS_WINDOWS.find(w => w[0] === (d.window ?? v.window)) ?? RUNS_WINDOWS[0])[1];
+  const seen = new Map(); for (const n of [...(d.tree || []).map(placed(d.dwarves)), ...(d.ended || []).map(placed(d.ended_dwarves))]) seen.set(`${n.project}|${n.id}`, n);
+  const all = [...seen.values(), ...(d.queue || []).map(placed(d.dwarves)).map(queueNode)], win = (RUNS_WINDOWS.find(w => w[0] === (d.window ?? v.window)) ?? RUNS_WINDOWS[0])[1];
   const shown = runsOrder(runsFilter(all, v)), loading = !!d.parts_loading, pick = ctx.run ?? null, picked = pick ? all.find(n => n.id === pick) : null;
   const cks = shown.filter(n => runKindOf(n) === 'checkin' && !['running', 'queued'].includes(runStateOf(n))), fold = cks.length > 1 && !v.ck;
   // the age column's one shared axis: 0 .. the widest track (2x the largest budget shown); every bar is drawn on its scale

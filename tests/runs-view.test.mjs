@@ -219,12 +219,13 @@ const pace = (state, extra = {}) => ({ line: '2 of 4 items done, editing item 3'
 const listFixture = () => ({
   tree: [
     { id: 'RUN-1', name: 'amber-fox', kind: 'worker', executor: 'claude', lane: 'seabed', stage: 'S2', state: 'exited', outcome: 'stopped', stop: { ev: 'end', by: 'launcher', why: 'red test' }, started: ago(120), ended: ago(30), project: 'kestrel', progress: pace('slow'), children: [] },
-    { id: 'RUN-2', name: 'quiet-heron', dwarf: { id: 'quiet-heron', name: 'quiet-heron' }, kind: 'worker', executor: 'claude', model: 'claude-opus-5-5', effort: 'medium', lane: 'render', stage: 'R1', state: 'running', started: ago(100), project: 'kestrel', progress: pace('slow'), acts: { tools: 41, words: 1200, commits: 3 }, children: [] },
+    { id: 'RUN-2', name: 'quiet-heron', dwarf: 'quiet-heron', kind: 'worker', executor: 'claude', model: 'claude-opus-5-5', effort: 'medium', lane: 'render', stage: 'R1', state: 'running', started: ago(100), project: 'kestrel', progress: pace('slow'), acts: { tools: 41, words: 1200, commits: 3 }, children: [] },
     { id: 'RUN-3', name: 'still-moth', kind: 'worker', executor: 'claude', lane: 'gen', state: 'running', started: ago(40), project: 'kestrel', progress: pace('stalled'), children: [] },
     { id: 'RUN-4', name: 'swift-wren', kind: 'worker', executor: 'claude', lane: 'gen', state: 'running', started: ago(10), project: 'kestrel', progress: pace('on track'), children: [] },
     ...[50, 20, 9].map((m, i) => ({ id: `RUN-${10 + i}`, name: `check-${i}`, kind: 'checkin', executor: 'claude', state: 'exited', outcome: 'done', started: ago(m + 3), ended: ago(m), project: 'kestrel', children: [] })),
   ],
   queue: [{ id: 'RUN-9', name: 'next-owl', kind: 'worker', lane: 'gen', stage: 'G2', queued: ago(25), project: 'kestrel' }],
+  dwarves: { 'quiet-heron': { id: 'quiet-heron', name: 'Quiet Heron' } },   // runs-size S1: a row names its dwarf by id, the answer each dwarf once
   plan: { parts: [{ project: 'kestrel', priorities: ['P0', 'P1', 'P2'], upnext: [{ id: 'RUN-9', position: 1, label: 'gen G2', status: 'waiting', priority: 'P1',
     estimate: { word: '~40 min', basis: 'history', n: 3 }, start: { at: null, word: 'after RUN-3 is done' }, holds: ['after RUN-3 is done'] }] }] },
 });
@@ -237,7 +238,7 @@ test('the Runs table: one row per run by attention (live, queued, ended), the st
   assert.deepEqual(d.tree.map(runShowsOf), [['failed'], ['running', 'look'], ['running', 'look'], ['running'], ['finished'], ['finished'], ['finished']], 'a stalled or slow live run is running and needs a look');
   assert.match(html, /<span class="fchips" role="group" aria-label="state"><button class="hf" data-act="runs-show" data-group="state" data-show="running" aria-pressed="true">running <b>3<\/b><\/button><button class="hf" data-act="runs-show" data-group="state" data-show="look" aria-pressed="true">need a look <b>2<\/b>/, 'the state chips are filterChips with counts');
   const live = rowOf(html, 'RUN-2');
-  assert.match(live, /RUN-2/); assert.match(live, /quiet-heron/, 'name and id always in the row');
+  assert.match(live, /RUN-2/); assert.match(live, /data-dwarf="quiet-heron">Quiet Heron<\/a>/, 'name and id always in the row: the dwarf from the answer\'s dwarves');
   assert.match(live, /chip warn">slow</, 'a live row: its pace');
   assert.match(live, /40 % of the last hour in test runs/, 'why slow, in words');
   assert.match(live, /2 of 4/, 'items as n of m');

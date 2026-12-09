@@ -40,11 +40,12 @@ import { laneLine, wordable } from '../../lib/savings.mjs';
 // them of every lane it builds.
 const factOf = (l, ...keys) => (l.said || []).find(f => keys.includes(f.key))?.words ?? null;
 /** RM-39 item 5: the lane overview card's data (one shape on Lanes and on the Runs page's Lane cell): why it exists, its type and
- *  output (RM-34), what it is doing (state = the lane's state id, line = its one line as its row says it), the current stage and its
- *  run's progress, pace, why slow and alarms (pg), and the stage before and what comes next as the state has them: its `before` fact,
- *  and the run queued beside the subject's or Norn's rule (l = a laneRows row). No second reading of the lane's runs */
+ *  output (RM-34), what it is doing (state = the lane's state id, line = its one line as its row says it), the current stage of its
+ *  run (pg = that run's progress), and the stage before and what comes next as the state has them: its `before` fact, and the run
+ *  queued beside the subject's or Norn's rule (l = a laneRows row). No second reading of the lane's runs. runs-size S1: the progress
+ *  itself is not on the card - it is its row's, and the page hands the card the row's (cells.mjs laneCard) */
 export const cardOf = (l, pg) => ({ lane: l.name, objective: l.driver?.objective ?? null, source: l.driver?.sources?.[0] ?? null, finding: l.driver?.finding ?? null,
-  type: l.lane_type?.type ?? null, output: l.output?.text ?? null, state: l.st.state, line: l.line, stage: pg ? [l.stage ?? null, pg.run].filter(Boolean).join(' · ') : null, progress: pg ?? null,
+  type: l.lane_type?.type ?? null, output: l.output?.text ?? null, state: l.st.state, line: l.line, stage: pg ? [l.stage ?? null, pg.run].filter(Boolean).join(' · ') : null,
   last: factOf(l, 'before'), next: factOf(l, 'queued', 'rule') });
 /** the strip's lane counts (sts = lanesState rows): the lanes that run and the lanes that are parked, as the Lanes page groups them -
  *  a lane whose record says parked while a run runs on it, or whose work landed since, is not parked there and not counted here */
