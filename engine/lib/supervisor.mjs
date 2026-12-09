@@ -116,8 +116,10 @@ const refresh = lf => {
   catch (e) { why = `refresh failed (${e.code ?? e.message})`; }
   if (!why) lockLost.delete(lf); else if (!lockLost.has(lf)) { lockLost.add(lf); logLine(`lock ${lf} ${why}`); }
 };
+// by: the launcher writes this .hb too (before the spawn and after it) - only the supervisor's beats say so, so a reader can tell
+// its first beat (the end of its boot) from the launcher's writes (CI-48246423449)
 const beat = () => {
-  writeHb({ run, pid: childPid, supervisor_pid: process.pid, ...(supStarted !== null ? { supervisor_started: supStarted } : {}), ts: iso() });
+  writeHb({ run, by: 'supervisor', pid: childPid, supervisor_pid: process.pid, ...(supStarted !== null ? { supervisor_started: supStarted } : {}), ts: iso() });
   for (const lf of lockFiles) refresh(lf);
   siblingSweep();
 };
@@ -149,7 +151,7 @@ function endBeat() {
     const settle = why => { if (done) return; done = true; if (why) none(why); resolve(stop); };
     try {
       w = new Worker(END_BEAT, { eval: true, workerData: { flag, hb: hbPath(state, run), lockFiles, hbMs: spec.hbMs, runs: new URL('./runs.mjs', import.meta.url).href,
-        beat: { run, pid: childPid, supervisor_pid: process.pid, supervisor_started: supStarted } } });
+        beat: { run, by: 'supervisor', pid: childPid, supervisor_pid: process.pid, supervisor_started: supStarted } } });
     } catch (e) { return settle(e.message); }
     w.once('message', () => settle()).once('error', e => settle(e.message)).once('exit', c => settle(`exited ${c} before its first beat`)).unref();
   });
