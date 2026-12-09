@@ -109,7 +109,7 @@ body{margin-right:var(--cw-dock,0px)}
 .cw-pclose{display:inline-flex;align-items:center;justify-content:center;flex:none;width:28px;height:28px;padding:0}
 /* B6 (N2): on the sheet the views are four equal cells, the icon (and the bell's count) over the whole word: never cut */
 .cw[data-mode=sheet] .vb{flex:1 1 0;min-width:0;flex-wrap:wrap;align-content:center;gap:1px 4px;height:44px;padding:0 2px}
-.cw[data-mode=sheet] .vb>span{order:2;flex:0 0 100%;overflow:visible;font-size:12px;line-height:1.1;text-align:center}
+.cw[data-mode=sheet] .cw-views>.spacer{display:none}.cw[data-mode=sheet] .vb>span{order:2;flex:0 0 100%;overflow:visible;font-size:12px;line-height:1.1;text-align:center}
 .cw-ibtn[aria-pressed=true]{background:var(--ink);color:var(--bg)}
 .cw-inlist{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;padding:10px 12px}
 /* B3 CHOICE 7 (LOOK F9): inside the window a card has a plain 2 px edge, no ornamented frame (the Inbox page keeps its frames); a card that
