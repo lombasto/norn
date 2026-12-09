@@ -6,7 +6,8 @@
 // check. Norn checks existence and order only, never the picture: who looks is a role. Rules as data: policy.look over the defaults.
 import fs from 'node:fs';
 import { POLICY_DEFAULTS } from './policy.mjs';
-import { linksOf } from './roadmap.mjs';
+import { fold, readEvents, recordsFile } from './records.mjs';
+import { linksOf, loadRoadmap } from './roadmap.mjs';
 
 const fwd = p => String(p ?? '').replace(/\\/g, '/');
 const ms = s => Date.parse(s ?? '') || null;
@@ -77,4 +78,24 @@ export function lookHold(row, { item, run, headMs, stat = fs.statSync }) {
   if (v.verdict !== 'pass') return `${pre}the latest verdict is ${v.verdict} (${v.by} ${v.ts})`;
   if (mtimeOf(v.image, stat) === null) return `${pre}the verdict image ${fwd(v.image)} does not exist`;
   return null;
+}
+
+// look-pr S1 (RM-b-99: its stages ended DONE and pushed, and Norn opened no PR - the queue kept the row out and only a landing opens one,
+// so the controller opened #757 and #765 by hand after its verdict): the look hold of a row in one place for every step that reads it.
+// The merge queue keeps the row out of its update and batch (mergeq.mjs, kind look in mq/why.json) yet lands it to its PR; openPrs opens
+// that PR with auto-merge held; the tick's auto-merge step never arms it and takes an arm back. The checks run while the controller looks.
+/** the inputs of rowLookHold, read once per pass: { looks (the roadmap's look items), runs (the run records; read only when there is a look item) } */
+export function lookInputs(stateDir) {
+  const looks = Object.values((() => { try { return loadRoadmap(stateDir).items; } catch { return {}; /* no roadmap to read: no look item, so nothing is held by one */ } })()).filter(n => n.proof === 'look');
+  return { looks, runs: looks.length ? Object.values(fold(readEvents(recordsFile(stateDir, 'run'))).items) : [] };
+}
+/** a deliverable record as rowLookHold's row at a tip (its DONE run: the last done event's, else its create's) */
+export const dlvLookRow = (d, tip) => ({ id: d.id, branch: d.data.branch, lane: d.data.lane ?? null, run: d.done?.run ?? d.data.run ?? null, repo: d.data.repo, tip });
+/** row: { id (DLV), branch, lane, run, tip, repo? } -> { kind: 'look', tip, why } | null; the head time is the tip's commit time (git show %ct) */
+export function rowLookHold(row, { looks, runs, git, repo }) {
+  const lk = looks.length ? rowLookItems(looks, row) : [];
+  if (!lk.length) return null;
+  const ct = row.tip ? Number((git(row.repo || repo, ['show', '-s', '--format=%ct', row.tip], { allowFail: true }) || '').trim()) : NaN;
+  const why = lk.map(n => lookHold(row, { item: n, run: runs.find(x => x.id === row.run) || null, headMs: ct > 0 ? ct * 1000 : null })).filter(Boolean);
+  return why.length ? { kind: 'look', tip: row.tip ?? null, why: why.join('; ') } : null;
 }

@@ -129,6 +129,11 @@ const landedStages = (runs, branches, W) => { const last = new Map();
   for (const r of runs.filter(r => !QUEUED.includes(r.state)).sort((a, b) => runTs(a) - runTs(b))) { const k = `${r.data?.lane || ''}/${r.data?.stage || '(run)'}`; last.set(k, { r, built: last.get(k)?.built || madeCommit(r) }); }
   return new Map([...last.values()].map(({ r, built }) => [r.id, landedRun(r, built, branches, W)]).filter(x => x[1])); };
 const firstWord = s => String(s).trim().split(/\s+/)[0].toUpperCase();
+// road-match S1 (RM-b-87 S1): a declared row may name the lane that builds it, <lane>/<stage> <words> (lane = the first word up to its
+// last /, so b/x/S1 is home b's lane x). Words alone cannot: lane bg-wait's own S1 hid RM-b-87's declared S1, so the item read shipped
+// while that stage was never built. -> { lane (null: any lane carries it), key (the row without its lane), word (the stage word, upper) }
+export const declaredStage = row => { const t = String(row).trim(), w = t.split(/\s+/)[0], i = w.lastIndexOf('/');
+  return i > 0 && i < w.length - 1 ? { lane: w.slice(0, i), key: t.slice(i + 1), word: w.slice(i + 1).toUpperCase() } : { lane: null, key: t, word: w.toUpperCase() }; };
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : w.endsWith('h') ? 'es' : 's'}`;
 
 /**
@@ -200,7 +205,9 @@ export function derive(node, W) {
   const ran = [...sm.values()];
   for (const s of ran) { const l = landed.get(s.run); if (l) { s.state = 'done'; s.landed = l; } }
   const word = r => (landed.has(r.id) ? 'done' : runWord(r));
-  const planned = (node.stages || []).filter(n => !ran.some(s => firstWord(s.key) === firstWord(n))).map(key => ({ key, lane: null, runs: 0, state: 'planned' }));
+  // a declared row is carried by a ran stage of its first word - of its own lane when it names one (W.lane: b/x = this home's x)
+  const carries = (d, s) => firstWord(s.key) === d.word && (!d.lane || (!!s.lane && W.lane(s.lane) === W.lane(d.lane)));
+  const planned = (node.stages || []).map(declaredStage).filter(d => !ran.some(s => carries(d, s))).map(({ key, lane }) => ({ key, lane, runs: 0, state: 'planned' }));
   const stages = [...ran, ...planned];
   const B = branches.filter(b => b.state !== 'gone'), onMain = B.length > 0 && B.every(b => b.on_main);
   const qOpen = L.q.filter(id => W.items[id]?.state === 'open');

@@ -24,8 +24,7 @@ import { rulesHash } from './slop/check.mjs';
 import { projectSlop } from './slop/runend.mjs';
 import { slopOn } from './policy.mjs';
 import { inDir, gateText, subdirOf } from './monorepo.mjs';
-import { loadRoadmap } from './roadmap.mjs';
-import { rowLookItems, lookHold } from './look.mjs';
+import { lookInputs, rowLookHold } from './look.mjs';
 import { landPass, laneHolds, heldWhy } from './landing.mjs';
 import { mergeConfig } from './mergecfg.mjs';
 import { noteMqWhy } from './mqwhy.mjs';
@@ -63,8 +62,8 @@ function waitersOf(stateDir, runs) {
  * a row the controller refused at its done tip, and (policy.merge.review = controller) one it has not accepted there (deliverables.mjs verdictHold).
  * controller-window H1 (D8): so is a row whose tip still holds a dropped deliverable's done tip on its branch (droppedIn).
  * Returns { rows: [{ ...view row, score, dlv_hours, retries, gate, word (rehearsal) }], cfg,
- *   held: [{ id, branch, why, kind?, tip? }] (META-CATCH S2: a look item's row without its picture proof or a newer pass verdict stays out;
- *   kind refused | review: the verdict's, dropped: droppedIn's; mqwhy.mjs) }
+ *   held: [{ id, branch, why, kind?, tip?, row? }] (META-CATCH S2: a look item's row without its picture proof or a newer pass verdict stays out;
+ *   kind refused | review: the verdict's, dropped: droppedIn's, look: rowLookHold's - with its queue row, the one held row landPass opens a PR for; mqwhy.mjs) }
  */
 export function mergeQueue({ stateDir, project = {}, now = Date.now(), git = makeGit(), view = null } = {}) {
   const cfg = mergeConfig(project), slop = slopOn(project.policy), hash = slop ? rulesHash(projectSlop({ projectDir: project.project_dir }).rules) : null;
@@ -74,7 +73,7 @@ export function mergeQueue({ stateDir, project = {}, now = Date.now(), git = mak
   const red = loadMq(stateDir).red || {};   // piece 3: a bisect culprit stays out (no update, no batch) until its tip changes
   const waitOn = waitersOf(stateDir, runs);
   const dropped = droppedIn(dlvs, cfg, git);
-  const looks = Object.values((() => { try { return loadRoadmap(stateDir).items; } catch { return {}; } })()).filter(n => n.proof === 'look');
+  const look = lookInputs(stateDir);
   const rows = [], held = [];
   for (const r of v.rows) {
     if (r.state !== 'done' || r.record_state !== 'open' || r.superseded || r.dropped || r.branch_exists === false) continue;
@@ -85,20 +84,17 @@ export function mergeQueue({ stateDir, project = {}, now = Date.now(), git = mak
     if (vh) { held.push({ id: r.id, branch: r.branch, tip: r.tip, kind: vh.kind, why: vh.why }); continue; }
     const dw = dropped(r);
     if (dw) { held.push({ id: r.id, branch: r.branch, tip: r.tip, kind: 'dropped', why: dw }); continue; }
-    // META-CATCH S2: the entry check of a look item's row - a proven DONE (an image newer than its start) and a pass verdict newer than the head
-    const lk = looks.length ? rowLookItems(looks, r) : [];
-    if (lk.length) {
-      const tip = r.tip || r.done_tip, ct = tip ? Number((git(r.repo || cfg.repo, ['show', '-s', '--format=%ct', tip], { allowFail: true }) || '').trim()) : NaN;
-      const why = lk.map(n => lookHold(r, { item: n, run: runs.find(x => x.id === r.run) || null, headMs: Number.isFinite(ct) && ct > 0 ? ct * 1000 : null })).filter(Boolean);
-      if (why.length) { held.push({ id: r.id, branch: r.branch, why: why.join('; ') }); continue; }
-    }
+    // META-CATCH S2: the entry check of a look item's row - a proven DONE (an image newer than its start) and a pass verdict newer than the head.
+    // look-pr S1: held ONLY by it (the holds above came first), the row still lands to its PR (mergeqPass: landPass), auto-merge held (openPrs)
+    const lh = rowLookHold({ ...r, tip: r.tip || r.done_tip }, { ...look, git, repo: cfg.repo });
     const since = Date.parse(dlvs.find(d => d.id === r.id)?.created || r.done_utc);
     const dlv_hours = Math.max(0, (now - Date.parse(r.done_utc)) / H);
     const retries = retriesOf(runs, stateDir, r, since), waiters = (r.lane && waitOn[r.lane]) || 0;
-    rows.push({ ...r, score: mrScore({ retries, dlvHours: dlv_hours, waiters }),
+    const row = { ...r, score: mrScore({ retries, dlvHours: dlv_hours, waiters }),
       dlv_hours: +dlv_hours.toFixed(1), retries, waiters, gate: gateKind(r, cfg), word: rehearsalWord(r) || '?',
       red: red[r.id] && (red[r.id] === r.tip || red[r.id] === r.done_tip) ? red[r.id] : null,
-      slop: slop ? storedSlop(stateDir, r, hash) : 0 });   // RM-44 D1: the stored check of its tip (null = unchecked; the pick checks it) - not while off (META-BETA-PREP)
+      slop: slop ? storedSlop(stateDir, r, hash) : 0 };   // RM-44 D1: the stored check of its tip (null = unchecked; the pick checks it) - not while off (META-BETA-PREP)
+    if (lh) held.push({ id: r.id, branch: r.branch, ...lh, row }); else rows.push(row);
   }
   rows.sort((a, b) => b.score - a.score || Number(a.id.slice(4)) - Number(b.id.slice(4)));
   return { rows, cfg, held };
@@ -495,7 +491,8 @@ async function mergeqPass({ stateDir, project = {}, locksDir, git = makeGit(), n
   const cfg = mergeConfig(project);
   if (!cfg.gate?.fast) {   // MERGE-FIRST (3): no batch - each stage-gated row lands by code (landing.mjs); a failure queues its MERGE
     const q = mergeQueue({ stateDir, project, now, git });
-    const land = await landPass({ stateDir, project, locksDir, rows: q.rows, cfg, git, gateRunner, cli, gh, now, hbMs });
+    // look-pr S1: a row held only by its look hold lands too - its PR's checks run while the controller looks; openPrs holds its auto-merge
+    const land = await landPass({ stateDir, project, locksDir, rows: [...q.rows, ...q.held.filter(h => h.kind === 'look').map(h => h.row)], cfg, git, gateRunner, cli, gh, now, hbMs });
     noteMqWhy(stateDir, queueSkips(q, { updates: out.updates, land: land.skips }), { now });
     return { ...out, land, why: `no fast merge gate declared (merge.gate.fast): no batch; land: ${land.why}` };
   }

@@ -2,12 +2,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { inScope } from '../../lib/ready.mjs';
-import { record, loadState, RecordError, homeOf, idNum } from '../../lib/records.mjs';
+import { record, loadState, RecordError, homeOf, idNum, laneIdIn } from '../../lib/records.mjs';
 import { NID } from '../../lib/nid.mjs';
 import { sha } from '../../lib/views.mjs';
 import { ConfigError, fwd } from '../../lib/config.mjs';
 import { hbPath, STALE_MS, RunRefused, RunError, fillOrder } from '../../lib/runs.mjs';
-import { loadRoadmap, hereLinks, setCaveat, setLink, buildTree, renderTree, renderItem, renderAudit, auditOf, itemsOf, findNode, checkLinks, linkForm, planEvents, refTerm, writeRoadmapView, roadmapViewPath, RoadmapError, world, reach } from '../../lib/roadmap.mjs';
+import { loadRoadmap, hereLinks, setCaveat, setLink, buildTree, renderTree, renderItem, renderAudit, auditOf, itemsOf, findNode, checkLinks, linkForm, planEvents, refTerm, writeRoadmapView, roadmapViewPath, RoadmapError, world, reach, declaredStage } from '../../lib/roadmap.mjs';
 import { readStuck, reviewBrief, replayLines } from '../../lib/stuck.mjs';
 import { COL_ID_RE, collisions, staleCaveats, hitLines, ahead, otherOf, UNREADABLE, applyRefusal, applyNeed, needsDecision, menuOf, REMEDIES, partRefusal, narrowScope, takenBy, namesDropped, collidePolicy, pairKey, foldRefusal, replayPairs, replayLine, collideReport, reportLines } from '../../lib/collide.mjs';
 import { gatherIntents, briefIntent, casesOf, actionsOf, caseAction, caseView, historySides } from '../../lib/intents.mjs';
@@ -461,7 +461,7 @@ export function proposalCmd(argv, env, out, err) {
 }
 
 export const ROAD_USAGE = 'norn road show [RM-n] [--json] | list [--json] | next [--json] (the planned work in start order, the first startable marked) | audit [--json] (exit 1 while Unplaced is not empty) | add --title T (--theme RM-n | --kind theme) [--from DIR-n] [--after RM-n | --first] '
-  + '[--horizon now|next|later] [--note N] [--links kind:id,..] [--stages "S1 a;S2 b"] | edit RM-n [--title T] [--note N] [--horizon now|next|later|none] [--stages "a;b"] [--caveat C|none] [--proof look|none] [--views "a,b"] '
+  + '[--horizon now|next|later] [--note N] [--links kind:id,..] [--stages "S1 a;<lane>/S2 b"] | edit RM-n [--title T] [--note N] [--horizon now|next|later|none] [--stages "a;<lane>/b"] [--caveat C|none] [--proof look|none] [--views "a,b"] '
   + '| verdict RM-n pass|fail --image <sheet> (a look item: the picture verdict the merge queue waits for) | move RM-n [--theme RM-n] [--after RM-n | --first] [--ref DEC-n|DIR-n] | link RM-n kind:id.. | unlink RM-n kind:id.. | drop RM-n --why W --ref DEC-n|DIR-n | reopen RM-n --why W '
   + '| apply plan.json | import --legacy FILE [--sections 1,2,..|title,..] [--out plan.json] [--json] (a dry run: the plan of a hand-kept catalogue for review; exit 1 = no row placed)    [--project F | --state D] [--as role]    (links: dir: dec: q: lane: run: dlv: ep: branch: sha: doc:)';
 
@@ -538,7 +538,12 @@ export function roadCmd(argv, env, out, err) {
     const by = flags.as || env.META_ROLE;
     if (!by) throw new RunError('no role: pass --as <role> or set META_ROLE');
     const list = v => (v ? v.split(',').map(x => x.trim()).filter(Boolean) : []);
-    const stages = v => v.split(';').map(x => x.trim()).filter(Boolean);
+    // road-match S1: two rows of one lane (or of none) with one stage word could not tell which run carries which: name each row's lane
+    const stages = v => { const xs = v.split(';').map(x => x.trim()).filter(Boolean), seen = new Set(), h = homeOf(state)?.id;
+      for (const d of xs.map(declaredStage)) { const k = `${d.lane ? laneIdIn(d.lane, h) : ''} ${d.word}`;
+        if (seen.has(k)) throw new RunError(`--stages: two rows ${d.lane ? `of lane ${d.lane} ` : 'with no lane '}start ${d.word}: name each row's lane, <lane>/<stage> <words>`);
+        seen.add(k); }
+      return xs; };
     const none = v => (v === 'none' ? null : v);
     const put = (ev, rid, data) => record(state, { kind: 'item', ev, id: rid, by, data }, { views: false });
     if (sub === 'apply') {

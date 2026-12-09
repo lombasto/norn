@@ -9,8 +9,8 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { record, loadState } from '../engine/lib/records.mjs';
 import { loadRoadmap, foldRoadmap } from '../engine/lib/roadmap.mjs';
-import { lookLine, lookItemsFor, lookBriefRefusal, doneProof, lookHold, rowLookItems, lookPolicy } from '../engine/lib/look.mjs';
-import { makeResult, writeResult, readResult } from '../engine/lib/result.mjs';
+import { lookLine, lookItemsFor, lookBriefRefusal, doneProof, lookHold, rowLookItems, lookPolicy, rowLookHold, lookInputs, dlvLookRow } from '../engine/lib/look.mjs';
+import { makeResult, writeResult, readResult, resultDir } from '../engine/lib/result.mjs';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
 
 test.after(cleanTmp);
@@ -95,6 +95,35 @@ test('the merge-queue hold: unproven done, missing / stale / failed verdict hold
   assert.match(hold(v('pass', head + 60e3, path.join(d, 'gone.png')), doneRun(shot)), /verdict image .*gone\.png does not exist/);
   assert.match(lookHold(row, { item: v('pass', head + 60e3).items['RM-2'], run: doneRun(shot), headMs: null }), /head of DLV-1 has no commit time/);
   assert.equal(hold(v('pass', head + 60e3), doneRun(shot)), null, 'the pass path');
+});
+
+// look-pr S1: the queue's held entry of a look item's row says kind look and carries the row's tip (mq/why.json, the Lanes row); the
+// same hold is what openPrs and the tick's auto-merge step read (tests/leader.test.mjs, tests/automerge.test.mjs)
+test('the look hold of a row has kind look and the row\'s tip', () => {
+  const d = mkTmp('meta-look-kind-'), shot = image(d, 'after.png', T0 + 600e3), sheet = image(d, 'sheet.png', T0 + 700e3), head = T0 + 3600e3, tip = 'c'.repeat(40);
+  const git = (repo, args) => (args[0] === 'show' && args.includes(tip) ? `${head / 1000}\n` : null);
+  const row = { id: 'DLV-1', lane: 'gen', branch: 'feat/look', run: 'RUN-5', tip };
+  const at = (R, r = row) => rowLookHold(r, { looks: Object.values(R.items).filter(n => n.proof === 'look'), runs: [doneRun(shot)], git, repo: '/r' });
+  const h = at(lookRoad());
+  assert.deepEqual([h.kind, h.tip], ['look', tip]);
+  assert.match(h.why, /^RM-2 look: no look verdict/);
+  const passed = lookRoad([ev(5, 'verdict', 'RM-2', { verdict: 'pass', image: sheet }, iso(head + 60e3))]);
+  assert.equal(at(passed), null, 'a pass verdict newer than the head lifts it');
+  assert.match(at(passed, { ...row, tip: 'd'.repeat(40) }).why, /the head of DLV-1 has no commit time/, 'a tip git cannot date stays held');
+  assert.equal(at(lookRoad(), { ...row, lane: 'other' }), null, 'no look item reaches the row');
+  assert.deepEqual(lookInputs(path.join(d, 'no-state')), { looks: [], runs: [] }, 'no roadmap: no look item, no run read');
+  assert.equal(dlvLookRow({ id: 'DLV-1', data: { branch: 'b', lane: 'gen', run: 'RUN-1', repo: '/r' }, done: { run: 'RUN-9' } }, tip).run, 'RUN-9', 'the DLV\'s last DONE run');
+});
+
+// look-pr S1 (RUN-b-2652 named a sheet path from inside its worktree that was only in the main checkout): a dead image is never recorded
+test('norn done --look with a path that does not exist exits non-zero, names the resolved path and writes no result', () => {
+  const t = mkTmp('meta-look-dead-'), S = path.join(t, 'state'), cwd = path.join(t, 'wt');
+  fs.mkdirSync(path.join(S, 'runs'), { recursive: true }); fs.mkdirSync(cwd);
+  fs.writeFileSync(path.join(S, 'runs', 'RUN-1.spec.json'), '{}');
+  const r = spawnSync(process.execPath, [NORN, 'done', '--look', 'shots/sheet.png', '--run', 'RUN-1', '--state', S], { cwd, encoding: 'utf8', windowsHide: true, env: { ...process.env, META_ROLE: '', META_PROJECT: '', META_STATE: '', META_RUN_ID: '', META_RESULT_DIR: '', META_NO_TICK: '1' } });
+  assert.notEqual(r.status, 0, r.stdout);
+  assert.match(r.stderr, /--look shots\/sheet\.png: \S*\/wt\/shots\/sheet\.png does not exist \(resolved from \S*\/wt\)/, 'the path resolved from the cwd');
+  assert.equal(fs.existsSync(path.join(resultDir(S, 'RUN-1'), 'result.json')), false, 'no result written');
 });
 
 test('norn done --look stores the image (absolute) in result.json; readResult hands it on', () => {
