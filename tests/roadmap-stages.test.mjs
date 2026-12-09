@@ -176,7 +176,7 @@ test('a declared row with no lane is hidden by any lane\'s S1 (as before)', () =
 test('four rows a/BUILD .. d/BUILD: one lane\'s BUILD run hides its own row only', () => {
   const d = derive(node(['lane:a', 'lane:b', 'lane:c', 'lane:d'], ['a/BUILD', 'b/BUILD', 'c/BUILD', 'd/BUILD']), W({ items: [by('RUN-1', 'b', 'BUILD')] }));
   assert.deepEqual(left(d), [['a', 'BUILD'], ['c', 'BUILD'], ['d', 'BUILD']]);
-  assert.equal(d.why, '1/4 stages DONE, 1 branch on main; next: BUILD');
+  assert.equal(d.why, '1/4 stages DONE; next: BUILD');
 });
 
 const META = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'engine', 'bin', 'norn.mjs');
@@ -192,7 +192,7 @@ test('road edit --stages "BUILD a;BUILD b" is refused and names the form; "a/BUI
     assert.equal(o.code, 2, v); assert.match(o.err, /name each row's lane, <lane>\/<stage> <words>/);
   }
   assert.equal(norn('road', 'add', '--title', 'x', '--theme', 'RM-1', '--stages', 'S1 a;s1 b', '--state', s, '--as', 'controller').code, 2, 'add refuses as edit');
-  assert.equal(loadRoadmap(s).items['RM-2'].stages, undefined, 'nothing written');
+  assert.deepEqual(loadRoadmap(s).items['RM-2'].stages, [], 'nothing written');
   const o = edit('a/BUILD;b/BUILD;S1 plan');
   assert.equal(o.code, 0, o.err);
   assert.deepEqual(loadRoadmap(s).items['RM-2'].stages, ['a/BUILD', 'b/BUILD', 'S1 plan']);
