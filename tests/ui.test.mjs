@@ -41,7 +41,7 @@ test('every tab renders with fixture state: ids from records / runs / transcript
   try {
     const get = getter(f), out = {};
     for (const [tab] of TABS) { const d0 = await loadTab(tab, 'kestrel', get), d = tab === 'runs' ? { ...d0, ...await loadParts(tab, 'kestrel', d0, get), parts_loading: false } : d0; out[tab] = renderTab(tab, d, { project: 'kestrel' });
-      clean(out[tab], tab); if (tab === 'runs') { out.runDoc = renderTab(tab, d, { project: 'kestrel', run: 'RUN-1' }); clean(out.runDoc, 'run doc'); out.runDoc2 = renderTab(tab, d, { project: 'kestrel', run: 'RUN-2' }); }   // Runs: the live part, then its history part
+      clean(out[tab], tab); if (tab === 'runs') { out.runDoc = renderTab(tab, d, { project: 'kestrel', run: 'RUN-1', runDet: { key: 'kestrel|RUN-1', v: await get('/api/run?project=kestrel&run=RUN-1') } }); clean(out.runDoc, 'run doc'); out.runDoc2 = renderTab(tab, d, { project: 'kestrel', run: 'RUN-2' }); }   // Runs: the live part, then its history part; ended RUN-1's drawer loaded (runs-size S2b: its row is cut, GET /api/run the rest)
       assert.ok(out[tab].includes(`id="panel-${tab}"`), tab); }
     const has = (tab, ...ids) => { for (const id of ids) assert.ok(out[tab].includes(id), `${tab} shows ${id}`); };
     has('inbox', 'id="q-Q-1"', 'data-key="a" role="radio" aria-checked="false"', 'data-key="b" role="radio" aria-checked="false"', 'data-id="Q-1" disabled title="Pick an option or write your answer">');   // inbox-live S3: the cards are the radios; B3: one Answer button
