@@ -198,6 +198,20 @@ test('a worker run applies no remedy: every verb is refused', () => {
   assert.deepEqual(f.acts(col), []);
 });
 
+// collide-part S1 (COL-b-811): the item names both lanes - web-nav by a linked run, web-runs by the --item it starts with - so no item case
+test('norn run --item RM-n --why W on a lane the item does not link yet, beside a lane whose run the item links: no item case is opened at the door', () => {
+  const f = fixture(); f.nav();
+  const navRun = Object.values(loadState(f.state).items).find(x => x.kind === 'run' && x.data.lane === 'web-nav').id;
+  const th = record(f.state, { kind: 'item', ev: 'create', by: 'owner', data: { kind: 'theme', title: 'Web' } }).id;
+  const it = record(f.state, { kind: 'item', ev: 'create', by: 'owner', data: { kind: 'item', title: 'the nav', parent: th, links: [`run:${navRun}`] } }).id;
+  const wt = f.lane('web-runs'), brief = f.brief('runs', `# web-runs RUNS ${it}\nScope: web/pages/**\nTests: t\nDone: d\nmode: done\n`);
+  const r = spawnSync(process.execPath, [NORN, 'run', '--executor', 'fake', '--lane', 'web-runs', '--brief', brief, '--worktree', wt, '--no-tick', '--project', f.pf, '--state', f.state, '--locks', f.locks, '--item', it, '--why', 'its second lane'],
+    { encoding: 'utf8', windowsHide: true, env: { ...ENV, META_ROOT: f.t, HOME: f.t, USERPROFILE: f.t, META_NO_TICK: '1', META_RUN_ID: '', META_ROLE: '' } });
+  assert.equal(r.status, 0, r.stderr + r.stdout);
+  assert.doesNotMatch(r.stdout + r.stderr, /collide: item/);
+  assert.deepEqual(Object.values(casesOf(f.state)).filter(c => c.data.kind === 'item'), [], 'no item case');
+});
+
 test('norn run --part-of: the run is a declared part of the lead\'s item - recorded on the run, no item collision', () => {
   const f = fixture();
   f.nav();
