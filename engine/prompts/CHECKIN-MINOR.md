@@ -17,6 +17,7 @@ count. Everything else (ends, questions, directives, stalls, rulings, dispatch) 
 - Digest 2 rows: start nothing - the queue fill starts queued runs itself (caps, weekly guard, RATE_OK) and withdraws a row
   whose trigger is gone.
 - The band / RATE_OK: dispatch nothing; name the band in the ledger line.
+- A `- rate hold lifted: ...` line in STATUS is the owner's word: RATE_OK=1 then, the queue fill starts Claude work as within the cap, so do not hold or escalate it as "near the cap"; a check-in never runs `norn rate lift`.
 - ESCALATE when the minor facts themselves need the full controller (a run that vanished with no end, a queued stage the guard
   band now holds that must be re-planned, a deliverable row that needs a ruling): end your line with `MAJOR NEEDED: <what, ids>`;
   the gate then wakes the full check-in next. Items the last full check-in already saw are not a reason to escalate.

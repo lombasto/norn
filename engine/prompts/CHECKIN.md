@@ -225,6 +225,7 @@ Controller hand-off: start no new step past ~270k; hand off at ~300k; never past
   Every Codex dispatch requires total exec runs < max_codex AND runs of that model
   < max_astra or max_sol. A zero cap disables that executor. Include runs launched earlier in THIS pass in all counts.
   If no permitted slot exists, dispatch nothing for that lane and say why in the ledger line.
+- A `- rate hold lifted: ...` line in STATUS is the owner's word: RATE_OK=1 then, so dispatch Claude as within the cap and do not hold work as "near the cap"; a check-in never runs `norn rate lift` (it is refused).
 - Defaults from BUDGET: claude_model / claude_effort, codex_astra_effort, codex_sol_effort; `lanes[<lane>].effort` overrides.
   checkin_model / checkin_effort select the next check-in itself; they are not worker settings.
 - Write the next stage's brief to {{briefs_dir}}/task-<LANE>-<STAGE>-brief.md (lean, line-ranged reading, cites the rules,

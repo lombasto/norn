@@ -11,6 +11,7 @@ scheduled check-in reviews what finished and starts what is next, and you answer
 - **Lanes.** A lane is one line of work with its own git worktree and branch (`norn/<lane>`). One agent at a time writes in it,
   so parallel agents never share a tree and your main checkout is not touched.
 - **A queue inside your limits.** Before a run starts, Norn checks the worker cap, an hourly usage-rate cap and a weekly stop.
+  Over the rate cap you can lift its hold for a while (`norn rate lift --why W`, 2 h by default); the lift is recorded and ends by itself.
   A run can be queued behind other runs, a question, a directive or a merge (`norn run --queue`, `--after`). `norn guard` compares live runs
   with their peers and raises an alarm on one that spends far more.
 - **Hand-offs.** Each agent role has three context marks (for an implementer 90k, 110k and 150k tokens by default): start no new
