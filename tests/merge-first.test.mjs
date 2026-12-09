@@ -16,7 +16,7 @@ import { digest } from '../engine/lib/digest.mjs';
 import { renderDigest } from '../engine/lib/views.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 import { runEnded, waitForSync } from './helpers/wait.mjs';
-import { alive } from './helpers/settled.mjs';
+import { fillers } from './helpers/fillers.mjs';
 
 const META = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'engine', 'bin', 'norn.mjs');
 const meta = args => {
@@ -40,12 +40,12 @@ function sandbox() {
     return queueRun({ state: d.state, locksDir: d.locks, executor: 'fake', lane: 'demo', worktree: d.wt(nb), notes: d.notes, hbMs: 150, staleMs: 3000,
       policy: { auto_resume_max: 0 }, tick: null, brief: d.brief(`b${nb}.md`), ...o, budget, budget_file }).run;
   };
-  // a CLI requeue asks for a detached `norn fill` ("fill requested: norn fill pid N") and returns: d.meta keeps each filler's pid,
-  // fillsLeft names the ones still alive, fillsDone waits them out: their starts are then part of the row's known state
+  // a CLI requeue asks for a detached `norn fill` ("fill requested: norn fill pid N") and returns: d.meta keeps each filler as a process
+  // (helpers/fillers.mjs: pid + start time, so a reused pid is not read alive), fillsLeft names the ones still that process, fillsDone waits them out: their starts are then part of the row's known state
   // (CI 48190373740, the form of dag.test)
-  d.fillers = [];
-  d.meta = args => { const r = meta(args), m = r.out.match(/norn fill pid (\d+)/); if (m) d.fillers.push(Number(m[1])); return r; };
-  d.fillsLeft = () => d.fillers.filter(pid => alive(pid));
+  d.fillers = fillers();
+  d.meta = args => { const r = meta(args); d.fillers.keep(r.out); return r; };
+  d.fillsLeft = () => d.fillers.left();
   d.fillsDone = () => waitForSync(() => !d.fillsLeft().length, { what: 'the requested fills done' });
   return d;
 }
