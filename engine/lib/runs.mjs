@@ -1174,8 +1174,9 @@ function* queueSteps(o) {
     try { checkRefs(o.state, o.after, o.inputs); } catch (e) { if (e instanceof AfterError) throw new RunError(e.message); throw e; }
   }
   const { queue: _q, notBefore, run: _r, log: _l, final: _f, session_id: _s, lockFile: _k, lockFiles: _ks, fromQueue: _fq, now: _n, budget: _b, ...spec } = o;
-  const ev = yield ['record', o.state, { kind: 'run', ev: 'queue', by: 'launcher', data: drop({ ...startFields(o, info), ...runTail(spec), not_before: notBefore, warnings: [...floorNotice(o), ...offerNotice(o), ...fableNotice(o)].length ? [...floorNotice(o), ...offerNotice(o), ...fableNotice(o)] : undefined }) }];
-  yield ['write', queueSpecPath(o.state, ev.id), JSON.stringify(spec, null, 1)];
+  // the spec is on disk before the queue event (record's beside): a fill walking the row never finds it without one (CI 48312508245)
+  const ev = yield ['record', o.state, { kind: 'run', ev: 'queue', by: 'launcher', data: drop({ ...startFields(o, info), ...runTail(spec), not_before: notBefore, warnings: [...floorNotice(o), ...offerNotice(o), ...fableNotice(o)].length ? [...floorNotice(o), ...offerNotice(o), ...fableNotice(o)] : undefined }) },
+    { beside: { path: id => queueSpecPath(o.state, id), text: JSON.stringify(spec, null, 1) } }];
   return { run: ev.id, position: queueOf(runsOf(o.state), {}, fixFacts(o.state)).find(x => x.id === ev.id)?.position ?? null };
 }
 // META-GTP-DAG piece 4: the fill order is priority (P0 first), then FIFO. A run with no priority ranks as P2 - the beads default
@@ -1587,9 +1588,9 @@ export function classifyLimit(text, pats, now = new Date()) {
 
 // ---------- stop ----------
 // write: a queue spec (its dir made); holds: collide-holds.json through fn (dash-speed S7: the re-queue's effects)
-const SYNC_IO = { record: (s, ev) => record(s, ev), kill: killTree, unlink: f => { try { fs.unlinkSync(f); } catch { /* already gone: the stop goes on to the lock */ } }, release: releaseLock,
+const SYNC_IO = { record: (s, ev, o) => record(s, ev, o), kill: killTree, unlink: f => { try { fs.unlinkSync(f); } catch { /* already gone: the stop goes on to the lock */ } }, release: releaseLock,
   write: (f, text) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, text); }, holds: writeHolds };
-const ASYNC_IO = { record: (s, ev) => recordAsync(s, ev), kill: killTreeAsync, unlink: async f => { try { await fs.promises.unlink(f); } catch { /* already gone: the stop goes on to the lock */ } }, release: releaseLockAsync,
+const ASYNC_IO = { record: (s, ev, o) => recordAsync(s, ev, o), kill: killTreeAsync, unlink: async f => { try { await fs.promises.unlink(f); } catch { /* already gone: the stop goes on to the lock */ } }, release: releaseLockAsync,
   write: async (f, text) => { await fs.promises.mkdir(path.dirname(f), { recursive: true }); await fs.promises.writeFile(f, text); }, holds: writeHoldsAsync };
 
 // lane-state S4b (RM-a-134, the owner reading the runs list: "stopped ... doesnt tell us what the intent is with the lane - a permanent
