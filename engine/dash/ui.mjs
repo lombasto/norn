@@ -61,7 +61,7 @@ const runsWin = w => (w && w !== '2h' ? `&window=${w}` : '');
 export const partsKey = (tab, project, d) => (tab === 'runs' ? `${project}|${d.window}|${d.at}` : tab === 'context' ? `${project}|${d.at}|${d.sub}` : tab === 'docs' ? `${project}|${d.sig}|${d.file}` : `${project}|${d.sig}|${d.sub}|${d.limit}|${d.batch ?? ''}|${d.finding ?? ''}`);
 export async function loadParts(tab, project, d, get) {
   const q = `project=${encodeURIComponent(project)}`, lim = tab === 'docs' ? `&file=${encodeURIComponent(d.file)}` : d.limit && tab !== 'context' ? `&limit=${d.limit}${d.batch ? `&batch=${encodeURIComponent(d.batch)}` : ''}${d.finding ? `&finding=${encodeURIComponent(d.finding)}` : ''}` : '';
-  if (tab === 'runs') { const h = await get(`/api/agents?${q}&part=history${runsWin(d.window)}`); return { ended: h.tree, ended_dwarves: h.dwarves }; }   // the Ended band and the dwarves it names by id (their own keys: `tree` and `dwarves` are the live part's)
+  if (tab === 'runs') { const h = await get(`/api/agents?${q}&part=history${runsWin(d.window)}`); return { ended: h.tree, ended_dwarves: h.dwarves, ended_lane_cards: h.lane_cards }; }   // the Ended band, the dwarves it names by id and its lanes' cards (their own keys: `tree`, `dwarves` and `lane_cards` are the live part's)
   const xs = await Promise.all(PART_NAMES[tab](d).map(k => get(`/api/${PART_API[tab] ?? tab}?${q}&part=${k}${lim}`)));
   return Object.assign({}, ...xs);
 }
@@ -89,7 +89,7 @@ export async function loadTab(tab, project, get, ctx = {}) {
   if (tab === 'runs') {   // stage RUNS: the live part + the queue's plan (up next: holds, estimate, priority); the last history part stands in, marked, until the new one lands
     const [a, plan, guard] = await Promise.all([get(`/api/agents?${q}&part=live${runsWin(ctx.runsWindow)}`), Promise.resolve().then(() => get(`/api/plan?${q}`)).catch(() => null), guardGet(get, q, all)]);
     const old = ctx.parts?.runs, keep = old && old.key.startsWith(`${project}|${a.window}|`);
-    return { ...a, plan, guard, ended: keep ? old.data.ended : undefined, ended_dwarves: keep ? old.data.ended_dwarves : undefined, parts_loading: true }; }
+    return { ...a, plan, guard, ended: keep ? old.data.ended : undefined, ended_dwarves: keep ? old.data.ended_dwarves : undefined, ended_lane_cards: keep ? old.data.ended_lane_cards : undefined, parts_loading: true }; }
   if (tab === 'records') return recordsLoad(q, get, { limit: ctx.limit, open: ctx.place?.tab === 'records' ? ctx.place.id : null });   // X2d: an opened mail is read by id
   if (tab === 'roadmap') {
     const d = await get(`/api/roadmap?${q}`);
