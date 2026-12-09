@@ -116,6 +116,26 @@ test('the look hold of a row has kind look and the row\'s tip', () => {
   assert.equal(dlvLookRow({ id: 'DLV-1', data: { branch: 'b', lane: 'gen', run: 'RUN-1', repo: '/r' }, done: { run: 'RUN-9' } }, tip).run, 'RUN-9', 'the DLV\'s last DONE run');
 });
 
+// look-pr S5 (RM-b-99 / PR #825: norn run --queue --item linked run:RUN-b-2801, the fill started it as RUN-b-2806, the DLV named
+// RUN-b-2806 and no link matched it: the PR merged with a stale pass verdict, then a fail): a run: link reaches the run it became
+test('look-pr S5: an item linking a queued run that was filled holds the DONE run\'s row (stale or failed verdict); a chain reaches its end', () => {
+  const d = mkTmp('meta-look-fill-'), shot = image(d, 'after.png', T0 + 600e3), sheet = image(d, 'sheet.png', T0 + 700e3), head = T0 + 3600e3, tip = 'c'.repeat(40);
+  const git = (repo, args) => (args[0] === 'show' && args.includes(tip) ? `${head / 1000}\n` : null);
+  const q = (id, next, o = {}) => ({ id, kind: 'run', state: 'filled', created: iso(T0 - 9000), data: { lane: 'scroll' }, history: [{ ev: 'queue', ts: iso(T0 - 9000) }], fill: { next }, ...o });
+  const runs = { 'RUN-4': q('RUN-4', 'RUN-5'), 'RUN-5': doneRun(shot) };
+  const road = (extra = []) => lookRoad([ev(5, 'link', 'RM-2', { links: ['run:RUN-4'] }), ...extra]);
+  const row = { id: 'DLV-1', lane: 'scroll', branch: 'feat/scroll', run: 'RUN-5', tip };
+  const at = (R, rs = runs, r = row) => rowLookHold(r, { looks: Object.values(R.items).filter(n => n.proof === 'look'), runs: rs, git, repo: '/r' });
+  assert.deepEqual(rowLookItems(Object.values(road().items), row, runs).map(n => n.id), ['RM-2'], 'the link to RUN-4 reaches RUN-5, the run its fill started');
+  assert.match(at(road([ev(6, 'verdict', 'RM-2', { verdict: 'pass', image: sheet }, iso(head - 60e3))]))?.why ?? '', /^RM-2 look: the verdict .* is older than the head of DLV-1 .*: look again$/, 'a pass older than the work commit: held');
+  assert.match(at(road([ev(6, 'verdict', 'RM-2', { verdict: 'fail', image: sheet }, iso(head + 60e3))]))?.why ?? '', /^RM-2 look: the latest verdict is fail/, 'a fail newer than the head: held');
+  assert.equal(at(road([ev(6, 'verdict', 'RM-2', { verdict: 'pass', image: sheet }, iso(head + 60e3))])), null, 'a pass newer than the head lets it in');
+  // RUN-4 filled into RUN-6, lost and relaunched (resume.next) as RUN-5: the link reaches RUN-5
+  const chain = { 'RUN-4': q('RUN-4', 'RUN-6'), 'RUN-6': { id: 'RUN-6', kind: 'run', state: 'lost', created: iso(T0 - 5000), data: { lane: 'scroll' }, history: [{ ev: 'start', ts: iso(T0 - 5000) }], resume: { next: 'RUN-5' } }, 'RUN-5': doneRun(shot) };
+  assert.match(at(road(), chain)?.why ?? '', /^RM-2 look: no look verdict/, 'through a lost run\'s relaunch');
+  assert.equal(at(road(), { 'RUN-4': q('RUN-4', 'RUN-7'), 'RUN-7': { ...doneRun(shot), id: 'RUN-7' } }), null, 'filled into another run: not this row\'s');
+});
+
 // look-pr S3 (DLV-b-271: the queue's update merged 38 files of main into the lane a minute after the verdict, none of the lane's 12,
 // and the hold took the arm back): a row is dated by its work commit - the head, or under merges of main that bring none of the lane's
 // own files, the first parent below them. A fake git over a table of commits: show (%ct %P), merge-base (--is-ancestor / the base), diff
