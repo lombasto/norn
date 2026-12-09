@@ -5,12 +5,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import http from 'node:http';
 import net from 'node:net';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { which } from '../engine/lib/paths.mjs';
-import { dashFile, readDash, dashRows, isDashCmd } from '../engine/lib/dashlive.mjs';
+import { dashFile, readDash, writeDash, dashRows, isDashCmd, dashRestart, restartLine, DashError } from '../engine/lib/dashlive.mjs';
 import { renderMergeBrief, renderBatchBrief } from '../engine/lib/mergebrief.mjs';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
 import { rustReady } from './helpers/rust.mjs';
@@ -123,6 +124,57 @@ test('norn dash restart on a port taken by something else = an error naming the 
     assert.match(r.err, new RegExp(`port ${sb.port}.*taken by pid ${process.pid}\\b`));
     assert.equal(readDash(sb.root), null, 'nothing started elsewhere');
   } finally { s.close(); }
+});
+
+// dash-restart S1: the live dashboard restarts itself after a pull (dashstale.mjs) while an update script may run `norn dash restart`
+// too; the restart that loses the port reports the install's fresh dashboard, not a failure. The race is staged through the handed-in
+// start, port holder and record (this test process plays the other restart's dashboard) - two real restarts at once are never raced
+const freshRec = (root, port, ago = 0) => writeDash(root, { pid: process.pid, port, bind: '127.0.0.1', root, started: new Date(Date.now() - ago).toISOString() });
+const okServer = port => new Promise(r => { const s = http.createServer((q, res) => res.end('ok')); s.listen(port, '127.0.0.1', () => r(s)); });
+const me = () => [{ pid: process.pid, name: 'node.exe', cmd: 'node --test' }];   // the test process is never a `norn dash`: never stopped
+
+test('dashRestart: its own child ends on a taken port while the record names another live pid started after the call, and that one answers: that pid, by other', async () => {
+  const root = mkTmp('meta-dlive-oth-'), port = await freePort();
+  const child = spawn(process.execPath, ['-e', ''], { windowsHide: true, stdio: 'ignore' });
+  await new Promise(r => child.once('exit', r));
+  let srv = null;
+  try {
+    const r = await dashRestart({ root, port, procs: me, holder: () => null, start: async () => { srv = await okServer(port); freshRec(root, port); return child; } });
+    assert.deepEqual(r, { pid: process.pid, url: `http://127.0.0.1:${port}/`, stopped: null, by: 'other' });
+  } finally { srv?.close(); }
+});
+
+test('dashRestart: the port is taken before the spawn and the record comes to name the holder as started after the call: by other, nothing started', async () => {
+  const root = mkTmp('meta-dlive-held-'), port = await freePort(), srv = await okServer(port);
+  let starts = 0;
+  const later = setTimeout(() => freshRec(root, port), 300);
+  try {
+    const r = await dashRestart({ root, port, procs: me, holder: () => ({ pid: process.pid, name: 'node.exe', cmd: '' }), start: () => { starts++; } });
+    assert.deepEqual(r, { pid: process.pid, url: `http://127.0.0.1:${port}/`, stopped: null, by: 'other' });
+    assert.equal(starts, 0);
+  } finally { clearTimeout(later); srv.close(); }
+});
+
+test('dashRestart: the port taken by a holder the record never names, or by a recorded dashboard older than the call = the error of today; nothing started', async () => {
+  for (const older of [false, true]) {
+    const root = mkTmp('meta-dlive-stale-'), port = await freePort(), srv = await okServer(port);
+    if (older) freshRec(root, port, 60000);
+    let starts = 0;
+    try {
+      await assert.rejects(dashRestart({ root, port, procs: me, holder: () => ({ pid: process.pid, name: 'node.exe', cmd: '' }), start: () => { starts++; }, settleMs: 500 }),
+        e => e instanceof DashError && new RegExp(`^port ${port} \\(127\\.0\\.0\\.1\\) is taken by pid ${process.pid} node\\.exe - not this install's recorded dashboard`).test(e.message));
+      assert.equal(starts, 0, `older ${older}`);
+    } finally { srv.close(); }
+  }
+});
+
+test('the restart line: restarted / started in the background / already running / restarted by another restart', () => {
+  const url = 'http://127.0.0.1:8737/';
+  assert.equal(restartLine({ pid: 7, url, stopped: 5 }), `dash restarted: pid 7 on ${url} (stopped pid 5)`);
+  assert.equal(restartLine({ pid: 7, url, stopped: null }), `dash restarted: pid 7 on ${url} (no recorded dashboard was running)`);
+  assert.equal(restartLine({ pid: 7, url, stopped: null }, { keep: true }), `dash started in the background: pid 7 on ${url}`);
+  assert.equal(restartLine({ pid: 7, url, stopped: null, running: true }, { keep: true }), `dash running: pid 7 on ${url} (already up; norn dash restart restarts it)`);
+  for (const keep of [false, true]) assert.equal(restartLine({ pid: 9, url, stopped: 5, by: 'other' }, { keep }), `dash restarted by another restart: pid 9 on ${url}`);
 });
 
 test('doctor dashboard rows: running on the configured port / not running / running on another port; stray dashes named with the stop command', () => {
