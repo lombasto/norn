@@ -181,6 +181,11 @@ function firstTask(f) {
    <p class="small" style="margin:10px 0 0">Or let Norn look at the repo and draft a roadmap, rules and a first task <button data-tab="adopt">Look at the repo</button></p>
    <div class="small mute" style="margin-top:8px">Caps in force: <b>${esc(capShown(c.max_claude_workers))}</b> Claude worker(s) · <b>${esc(capShown(c.max_codex))}</b> Codex${c.max_agy != null ? ` · <b>${esc(capShown(c.max_agy))}</b> Antigravity` : ''} · weekly stop <b>${esc(unit(c.weekly_stop_pct, '%'))}</b> · rate cap <b>${esc(unit(c.usage_rate_cap_pct_per_h, '%/h'))}</b> (Settings, Workers &amp; budget)</div></section>`;
 }
+// rate-override S3 (DEC-b-200): the Pause menu's rate row (u = the strip's usage) - while the rate cap holds (rateOK false) the measured
+// rate and "Lift for 2 h"; while a lift holds who lifted it, until when, and "End now"; nothing otherwise. The lift binds every project
+// (one machine-level RATE-LIFT), so its buttons name none; the decision lands in the project the menu is on (index.html posts S.project)
+const rateRow = (u, ctx) => u?.lift ? `<div id="pause-rate"><b class="small">Rate hold lifted by ${esc(u.lift.by ?? '-')} until ${esc(fmtTime(u.lift.until, ctx.now))}</b><div class="small">New Claude work starts past the hourly cap; it ends by itself. <button data-act="rate-end" title="The rate cap holds again at once">End now</button></div></div>`
+  : u?.rateOK === false ? `<div id="pause-rate"><b class="small">Rate hold</b><div class="small">${fin(u.rate) ? `${u.rate.toFixed(2)} %/h over the ${fin(u.cap) ? u.cap.toFixed(2) : '-'} %/h cap` : 'over the hourly cap'}: no new Claude work starts. <button data-act="rate-lift" title="New Claude work starts past the cap for 2 h, every project; the rate stays shown and the lift ends by itself">Lift for 2 h</button></div></div>` : '';
 // RM-37: the header's pause menu (index.html #pause-pop) from the overview: the mode in force (who, when, why), one button per mode with
 // its one-line effect, what waits on the pause (queued runs held, runs asked to pause, paused hand-offs with a Resume each), Pause half
 // (ctx.half = its pick: the confirm line + Confirm) and Resume all; each button names ctx.project, the one project it acts on
@@ -191,7 +196,7 @@ export function pauseMenu(o, ctx = {}) {
   const wait = [w.held ? `<div class="small">${plural(w.held, 'queued run')} held until release</div>` : '', w.asked.length ? `<div class="small">Asked to pause: ${w.asked.map(run).join(', ')}</div>` : '',
     ...w.handoffs.map(r => `<div class="small">Paused hand-off ${run(r)} ${pauseAct('handoff', r.project, r.run)}</div>`)].join('');
   const pick = half ? `<div class="small" id="pause-half">${esc(half.line)}${half.pick.length ? ` <button data-act="pause-half-go" data-runs="${esc(half.pick.map(r => r.id).join(','))}">Confirm</button>` : ''}</div>` : '';
-  return `${now}${modes}${wait ? `<div><b class="small">Waiting on the pause</b>${wait}</div>` : ''}
+  return `${now}${modes}${wait ? `<div><b class="small">Waiting on the pause</b>${wait}</div>` : ''}${rateRow(o.usage, ctx)}
     <div class="acts"><button class="ghost" data-act="pause-half" title="Ask the newer half of the running runs to stop at a clean point and hand off">Pause half${of}</button><button data-act="pause-resume-all"${pz || w.handoffs.length ? '' : ' disabled'}>Resume all${of}</button></div>${pick}`;
 }
 

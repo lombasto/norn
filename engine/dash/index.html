@@ -1000,6 +1000,11 @@ document.addEventListener('click', e => {
   if (d.act === 'pause-half') { post('/api/pause/half', { project: S.project }).then(h => { S.half = h; pausePaint(); }, e => err(e.message)); return; }
   if (d.act === 'pause-half-go') act(async () => { await post('/api/pause', { project: S.project, runs: d.runs.split(','), why: 'pause half' }); S.half = null; });
   if (d.act === 'pause-resume-all') act(() => post('/api/pause', { project: S.project, resume: 'all' }));
+  // rate-override S3 (DEC-b-200): the Pause menu's rate row and the rate hold card - one POST /api/rate (norn rate lift --as dashboard); the
+  // lift asks the owner's words (the decision's why, required), End now asks a confirm
+  if (d.act === 'rate-lift') { const t = prompt('Lift the rate hold for 2 h: new Claude work starts past the hourly cap in every project; the rate stays shown and the lift ends by itself. Why? (your words go in the decision)');
+    if (t?.trim()) act(() => post('/api/rate', { project: p || S.project, lift: 120, why: t })); return; }
+  if (d.act === 'rate-end' && confirmAct({ does: 'End the rate hold lift now: the hourly cap holds again at once, in every project.', undo: 'Lift for 2 h again, in this menu' })) act(() => post('/api/rate', { project: S.project, end: true }));
   if (d.act === 'run-pause' && confirmAct({ does: `Pause ${d.run}: it finishes the step in progress, saves its work, hands off and waits.`, undo: 'Resume on its row' })) act(() => post('/api/pause', { project: p, runs: [d.run] }));
   if (d.act === 'run-resume') act(() => post('/api/pause', { project: p, resume: d.run }));
   if (d.act === 'advice-apply') act(() => post('/api/advice', { project: p, key: d.key, verdict: 'apply' }));   // META-TEND P4: the one tap (writes Settings + a decision)
