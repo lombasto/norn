@@ -91,6 +91,8 @@ body{margin-right:var(--cw-dock,0px)}
 .cw[data-mode=sheet] .cw-name{display:none}
 .cw[data-mode=sheet] .cw-head{padding:6px 10px}.cw[data-mode=sheet] .cw-head button,.cw[data-mode=sheet] .cw-switch{height:44px;min-width:44px}
 .cw[data-mode=sheet] .cw-filters,.cw[data-mode=sheet] .cw-views{padding:6px 10px}
+/* a path's copy button in the thread: 44 px under a thumb (24 on a desktop, B5) */
+.cw[data-mode=sheet] .pcopy{min-width:44px;min-height:44px}
 .cw[data-mode=sheet] .cw-box{padding:8px 10px}.cw[data-mode=sheet] .cw-box>button{height:44px}.cw[data-mode=sheet] .cw-box textarea{min-height:44px}
 @media (max-width:700px){
  /* the bar (B6, F8): one strip the phone's width on the bottom tabs' top edge - no gap, no frame touching the card above; 44 px tall */
