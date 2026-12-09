@@ -17,6 +17,7 @@ Every day:
   norn stop                        stop a run (a queued run is withdrawn)
   norn pause                       pause check-ins / hold the queue / pause everything; pause a run safely (it hands off)
   norn resume                      resume a paused hand-off (at the front), or --all: release the pause
+  norn rate                        the usage rate and its cap; lift the rate hold for a time (norn rate lift --why W)
   norn requeue                     re-queue a queued run with new conditions or priority (its dependants follow)
   norn rec                         questions, decisions, directives, lanes: the records
   norn digest                      what needs attention now (read-only)
