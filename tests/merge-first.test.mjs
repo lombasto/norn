@@ -15,7 +15,7 @@ import { parseAfter } from '../engine/lib/after.mjs';
 import { digest } from '../engine/lib/digest.mjs';
 import { renderDigest } from '../engine/lib/views.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
-import { runEnded } from './helpers/wait.mjs';
+import { runEnded, waitForSync } from './helpers/wait.mjs';
 import { alive } from './helpers/settled.mjs';
 
 const META = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'engine', 'bin', 'norn.mjs');
@@ -41,10 +41,12 @@ function sandbox() {
       policy: { auto_resume_max: 0 }, tick: null, brief: d.brief(`b${nb}.md`), ...o, budget, budget_file }).run;
   };
   // a CLI requeue asks for a detached `norn fill` ("fill requested: norn fill pid N") and returns: d.meta keeps each filler's pid,
-  // fillsLeft names the ones still alive (CI 48190373740, the form of dag.test)
+  // fillsLeft names the ones still alive, fillsDone waits them out: their starts are then part of the row's known state
+  // (CI 48190373740, the form of dag.test)
   d.fillers = [];
   d.meta = args => { const r = meta(args), m = r.out.match(/norn fill pid (\d+)/); if (m) d.fillers.push(Number(m[1])); return r; };
   d.fillsLeft = () => d.fillers.filter(pid => alive(pid));
+  d.fillsDone = () => waitForSync(() => !d.fillsLeft().length, { what: 'the requested fills done' });
   return d;
 }
 
@@ -118,6 +120,7 @@ test('norn requeue --priority keeps the after: conditions (and the dashboard rol
   const d = sandbox();
   // the upstream never starts (a full worker cap): the CLI requeue fills the queue, and on an idle host it started 'up'; its fake run
   // ended done at once, met the MERGE's after: and the exit fill started that MERGE before its requeue (exit 3, CI 44655770879 ubuntu)
+  // the filler of the row's own requeue is waited for: a slow runner's filler took the MERGE out of queued first (CI 48190373740)
   const up = d.q({ lane: 'up', stage: 'BUILD', budget: { max_claude_workers: 0 } });
   const after = parseAfter(`run:${up}:done`);
   const w = d.q({ lane: 'w', stage: 'BUILD', after });
@@ -131,13 +134,16 @@ test('norn requeue --priority keeps the after: conditions (and the dashboard rol
   const cli = d.meta(['requeue', r.next, '--priority', 'P2', '--why', 'back to normal', '--as', 'owner', '--state', d.state, '--locks', d.locks]);
   assert.equal(cli.code, 0, cli.err);
   assert.match(cli.out, /REQUEUED .* \(its after: kept; priority P2\)/);
+  d.fillsDone();
   assert.deepEqual(d.fillsLeft(), [], "the row's next step runs beside its own filler");
   const next = cli.out.match(/-> (RUN-\d+)/)[1];
   assert.deepEqual(d.item(next).data.after, d.item(w).data.after);
-  assert.equal(meta(['requeue', next, '--why', 'nothing', '--as', 'owner', '--state', d.state]).code, 2, 'nothing to change: refused');
+  assert.equal(d.meta(['requeue', next, '--why', 'nothing', '--as', 'owner', '--state', d.state]).code, 2, 'nothing to change: refused');
+  d.fillsDone();
   assert.equal(d.item(up).state, 'queued', 'the upstream is held: every after: stays unmet');
   const m = d.q({ lane: 'land', stage: 'MERGE', after });
-  const cm = meta(['requeue', m, '--priority', 'P3', '--why', 'x', '--as', 'owner', '--state', d.state, '--locks', d.locks]);
+  const cm = d.meta(['requeue', m, '--priority', 'P3', '--why', 'x', '--as', 'owner', '--state', d.state, '--locks', d.locks]);
+  d.fillsDone();
   assert.equal(cm.code, 0, cm.err);
   assert.equal(d.item(cm.out.match(/-> (RUN-\d+)/)[1]).data.priority, 'P1', 'a merge never below P1');
   assert.ok(record);
