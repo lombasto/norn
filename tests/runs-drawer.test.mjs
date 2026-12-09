@@ -251,6 +251,49 @@ test('readable-text S4: the closure line, the alarm cards\' measured / compared 
   assert.match(facts, /refused: out of scope<\/span> <span class="mute">[^<]* - <span class="prose pinline"><span class="ppath" data-path="engine\/dash\/server\.mjs"[^]*<a class="rid r-l" href="#" data-rid="L:wo-routes" data-project="kestrel">wo-routes<\/a>(?:'|&#39;)[^]*data-rid="DEC-b-231"/, 'a refusal\'s why: path, lane and record chips');
 });
 
+// runs-size S2d: the outcome line says its outcome once (the chip); a word the chip does not carry stays (a paused run's end outcome)
+test('runs-size S2d: the Result\'s outcome line holds the outcome word once, for a done and a stopped run; a paused run keeps its end outcome', () => {
+  const line = n => { const d = data(); d.tree[1] = { ...d.tree[1], ...n };
+    return docOf(renderTab('runs', d, { now: NOW, projects: [], runsView: runsViewOf(new URLSearchParams()), run: 'RUN-1' })).match(/<span class="mute">outcome<\/span><span>([^]*?)<\/span>\s*<span class="mute">ran/)?.[1] ?? ''; };
+  const words = h => h.replace(/<[^>]*>/g, ' ').trim().split(/\s+/);
+  assert.deepEqual(words(line({ outcome: 'done' })), ['done'], 'done: the chip alone');
+  assert.deepEqual(words(line({ outcome: 'stopped', stop: { ev: 'end', by: 'launcher', why: 'red' } })), ['stopped'], 'stopped: the chip alone');
+  assert.deepEqual(words(line({ outcome: 'handoff', stop: { ev: 'pause', by: 'owner' } })), ['paused', 'handoff'], 'paused: the chip, then the end outcome it does not say');
+});
+
+// runs-size S2d, the browser: the Result's values hold still when the details load (one label column for every state), and at 390 the
+// close box stays clear of the tabs with a title of one line and of two
+test('runs-size S2d, the browser at 1440 and 390 px: the outcome value\'s x is the same loading and loaded; at 390 the close box is 8 px clear of every tab', { skip: skipWhy, timeout: 240000 }, async () => {
+  const f = await fixture(), S = f.pa.state;
+  const run = dwarf => { const id = record(S, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane: 'gen', ...(dwarf ? { dwarf } : {}) } }).id;
+    record(S, { kind: 'run', ev: 'end', id, by: 'launcher', data: { exit: 0, outcome: 'done' } }); return id; };
+  const one = run(null), two = run('thorgrimmund-ironbellows-deepforge');
+  const X = `(() => { const o = [...document.querySelectorAll('#run-result .kv > span.mute')].find(e => e.textContent === 'outcome'); return o?.nextElementSibling.getBoundingClientRect().left ?? null; })()`;
+  // the smallest gap between the close box and a tab: the larger of the x and the y gap of the two boxes
+  const GAP = `(() => { const x = document.querySelector('#run-doc .rd-title .xclose').getBoundingClientRect(); return { w: x.width, h: x.height, lines: document.querySelector('#run-doc .rd-title').getBoundingClientRect().height,
+    gap: Math.min(...[...document.querySelectorAll('#run-doc .rd-views button')].map(e => e.getBoundingClientRect()).map(b => Math.max(b.left - x.right, x.left - b.right, b.top - x.bottom, x.top - b.bottom))) }; })()`;
+  try { for (const [w, h] of [[1440, 900], [390, 844]]) {
+    const pg = await openPage([w, h]);
+    try {
+      await pg.send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 1, mobile: w < 700 });
+      const open = async (id, wait) => { await pg.go(`${f.url}/?project=kestrel&tab=runs&window=12h&run=${id}`, 60000); assert.ok(await pg.until(wait, 60000), `${id} at ${w}: ${wait}`);
+        await pg.ev(`(document.querySelector('#run-doc [data-act="run-view"][data-view="summary"]').click(), true)`); };
+      await pg.send('Fetch.enable', { patterns: [{ urlPattern: '*/api/run?*' }] });   // GET /api/run held: the drawer stays loading
+      await open(one, `!!document.querySelector('#run-doc #run-result .rd-loading')`);
+      const before = await pg.ev(X);
+      await pg.send('Fetch.disable');
+      await open(one, `!!document.querySelector('#run-doc #run-result') && !document.querySelector('#run-doc[data-need], #run-doc .rd-loading') && /own commits/.test(document.querySelector('#run-result').textContent)`);
+      const after = await pg.ev(X);
+      assert.ok(Number.isFinite(before) && Math.abs(after - before) <= 1, `${w}: the outcome value at x ${before} loading, ${after} loaded`);
+      if (w === 390) for (const [id, lines] of [[one, 'one line'], [two, 'two lines']]) {
+        await open(id, `document.querySelector('#run-doc')?.dataset.run === ${JSON.stringify(id)} && !document.querySelector('#run-doc[data-need], #run-doc .rd-loading')`);
+        const g = await pg.ev(GAP);
+        assert.ok(g.gap >= 8, `390, a title of ${lines} (${g.lines} px): the close box ${g.gap} px from the nearest tab`); assert.deepEqual([g.w, g.h], [44, 44], 'the close box stays a 44 px touch target');
+      }
+    } finally { await pg.close(); }
+  } } finally { await f.done(); }
+});
+
 test('readable-text S4, the browser at 390 px: the drawer\'s Summary with a 565-character why and its summary scrolls nothing sideways', { skip: skipWhy, timeout: 180000 }, async () => {
   const f = await fixture(), pg = await openPage([390, 844]);
   try {
