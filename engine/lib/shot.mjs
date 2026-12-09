@@ -57,8 +57,11 @@ export const kindOf = exe => /msedge|microsoft[ -]edge/i.test(path.basename(exe)
 // Edge's own sign-in features (names from msedge.dll 157): msImplicitSignin signs a new profile in with the Windows account
 export const EDGE_SIGNIN_FEATURES = ['msImplicitSignin', 'msSeamlessWebToBrowserSignIn', 'msEnableWebToBrowserSignIn', 'msEnableAADWebToBrowserSignIn', 'msQuickAuthToBrowserSignIn'];
 
-/** the browser command line (golden-tested per OS row). hosts: the hostnames that may resolve besides 127.0.0.1 */
-export function browserArgs({ kind, profile, size = [1440, 900], hosts = [] }) {
+/** the browser command line (golden-tested per OS row). hosts: the hostnames that may resolve besides 127.0.0.1. mouse: the page says
+ * it has a fine hovering pointer - a headless browser on a CI box without one matches (hover:none), so a test of a hover-only rule asks
+ * for it (Blink's HoverType hover = 2, PointerType fine = 4); off for norn shot and every other test */
+export const MOUSE_FLAG = '--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4';
+export function browserArgs({ kind, profile, size = [1440, 900], hosts = [], mouse = false }) {
   const resolve = ['MAP * ~NOTFOUND', 'EXCLUDE 127.0.0.1', ...hosts.filter(h => h && h !== '127.0.0.1').map(h => `EXCLUDE ${h}`)].join(', ');
   return [
     '--headless=new', `--user-data-dir=${profile}`, '--remote-debugging-address=127.0.0.1', '--remote-debugging-port=0',
@@ -66,7 +69,7 @@ export function browserArgs({ kind, profile, size = [1440, 900], hosts = [] }) {
     '--no-first-run', '--no-default-browser-check', '--disable-sync', '--disable-extensions', '--disable-background-networking',
     '--disable-component-update', '--disable-default-apps', '--metrics-recording-only', '--no-pings',
     ...(kind === 'edge' ? [`--disable-features=${EDGE_SIGNIN_FEATURES.join(',')}`] : []),
-    `--host-resolver-rules=${resolve}`, `--window-size=${size[0]},${size[1]}`, 'about:blank',
+    `--host-resolver-rules=${resolve}`, `--window-size=${size[0]},${size[1]}`, ...(mouse ? [MOUSE_FLAG] : []), 'about:blank',
   ];
 }
 
@@ -83,10 +86,10 @@ export function browserEnv({ profile, env = process.env, platform = process.plat
 /** the browser's stderr, kept in its temp profile: a browser that never brings DevTools up says why there (CI-RED-702D70D) */
 export const STDERR_LOG = 'browser-stderr.log';
 /** start the browser on the temp profile: the ONE launch path (norn shot and the dashboard browser tests) */
-export function launchBrowser({ browser, profile, size, hosts = [], platform = process.platform, env = process.env }) {
+export function launchBrowser({ browser, profile, size, hosts = [], mouse = false, platform = process.platform, env = process.env }) {
   const err = fs.openSync(path.join(profile, STDERR_LOG), 'a');
   try {
-    return spawn(browser.exe, [...(browser.prefix || []), ...browserArgs({ kind: browser.kind, profile, size, hosts })],
+    return spawn(browser.exe, [...(browser.prefix || []), ...browserArgs({ kind: browser.kind, profile, size, hosts, mouse })],
       { stdio: ['ignore', 'ignore', err], detached: platform !== 'win32', windowsHide: true, env: browserEnv({ profile, env, platform }) });
   } finally { fs.closeSync(err); }
 }
