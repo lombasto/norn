@@ -121,3 +121,17 @@ test('claims: this home\'s claim of a dead lane is released; a dirty worktree an
   assert.deepEqual(collidePass(g.a.state, g.a.p, { now, ledger: g.a.ledger }).released, [], 'nothing is released twice');
   assert.equal(readSync(g.b.state, 'own')[theirs.key]?.lane, 'far', 'b\'s own record is untouched');
 });
+
+// stat-dirty S2: f.txt committed with CRLF under `eol=lf`, then turned back to LF, is ` M` to `git status` (the first line of its output,
+// read untrimmed) beside an empty `git diff`: the stale test calls that worktree clean and releases the claim; a content change keeps it
+test('claims: a worktree whose only change is a size-only file (line ends turned back) is clean to the stale test; a content change is not', () => {
+  const g = homes(), now = Date.now() + 5 * 864e5;
+  const eol = g.lane(g.a, 'eol'), edited = g.lane(g.a, 'edited');
+  for (const [l, text] of [[eol, 'a\nb\n'], [edited, 'a\nc\n']]) {
+    fs.writeFileSync(path.join(l.wt, '.gitattributes'), '* text=auto eol=lf\n'); fs.writeFileSync(path.join(l.wt, 'f.txt'), 'a\r\nb\r\n');
+    git(l.wt, 'add', '-A'); git(l.wt, 'commit', '-qm', 'crlf'); fs.writeFileSync(path.join(l.wt, 'f.txt'), text);
+  }
+  assert.equal(git(eol.wt, 'status', '--porcelain'), 'M f.txt', 'git calls it modified'); assert.equal(git(eol.wt, 'diff', '--name-only'), '', 'its content is the index blob');
+  assert.deepEqual(collidePass(g.a.state, g.a.p, { now, ledger: g.a.ledger }).released, [eol.key]);
+  assert.deepEqual(Object.keys(readSync(g.a.state, 'own')), [edited.key], 'the lane with a content change keeps its claim');
+});
