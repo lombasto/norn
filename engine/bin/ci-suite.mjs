@@ -4,7 +4,8 @@
 //   [--changed BASE [--max N|all] [--plan]] [--windows | --node26] [--shard K/N [--times F]] [--json F [--census]] [glob ...]
 //   (default: tests/KNOWN-REDS.txt, 3, FILE_CAP_S, PULSE_S, GATE_WAIT_MIN, "tests/*.test.mjs", --max 20, tests/ci-times/<platform>.json).
 //        node engine/bin/ci-suite.mjs --join GLOB --shards N [--known F] [--json F]
-//   --pulse S prints a pulse line every S seconds while files run (lib/cisuite.mjs pulseLine: the running files, memory, the processes).
+//   --pulse S prints a pulse line every S seconds while files run (lib/cisuite.mjs pulseLine: the running files, memory, the processes)
+//   and, on Windows, a `ci-suite: tcp` line (lib/tcpcount.mjs tcpLine: the machine's TCP sockets by state, the pid and the TIME_WAIT port with the most).
 //   --changed BASE runs only the matched files the change BASE...HEAD touches (lib/cisuite.mjs pickTests: the
 //   fast PR job; the full suite runs after the merge and nightly); --max N caps the files picked only for importing a changed file, the
 //   rest named as left to the full suite; --max all = no cap (pr.yml, DEC-a-713: a green PR must mean a green main).
@@ -26,13 +27,14 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawn, execFileSync } from 'node:child_process';
+import { spawn, execFile, execFileSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseKnown, judge, suiteEnv, pickTests, nameStatusOf, isBrowserTest, timeRow, pulseLine, CENSUS_PRELOAD, censusEnv, censusCount } from '../lib/cisuite.mjs';
 import { procsNaming, leakAfter } from '../lib/testprocs.mjs';
 import { killTree } from '../lib/killtree.mjs';
 import { treeOf } from '../lib/kills.mjs';
 import { listProcsAsync } from '../lib/strays.mjs';
+import { tcpCount, holder, tcpLine } from '../lib/tcpcount.mjs';
 import { acquireGate, GATE_WAIT_MIN } from '../lib/gatelock.mjs';
 import { holdJob, procList } from '../lib/jobguard.mjs';
 import { parseShard, planShards, timesOf, joinShards, exitName, noBrowserLine, prShards, WINDOWS_TESTS, windowsTests, winShards, node26Tests, node26Shards } from '../lib/ciShards.mjs';
@@ -337,12 +339,19 @@ if (browserFiles.length) {
   if (nobrowser) { const out = new Set(browserFiles), keep = f => !out.has(f); files = files.filter(keep); parFiles = parFiles.filter(keep); serFiles = serFiles.filter(keep); }
 }
 // the pulse prints on time with the last finished process listing (a Windows listing can take longer than a pulse on a starved runner)
-// and starts the next one; an empty listing while files run is a failed one (each running file's command line names the suite's temp dir)
-const t0 = Date.now();
-let procsN = null, listing = false;
+// and starts the next one; an empty listing while files run is a failed one (each running file's command line names the suite's temp dir).
+// CI 48411212189 (ERR_NO_BUFFER_SPACE: a Windows machine out of ports) left no socket count: on Windows each tick also starts one netstat
+// (never a second while one runs) and prints its tcp line when it returns, its pids named from the last finished listing
+const t0 = Date.now(), NETSTAT = path.join(process.env.SystemRoot || 'C:/Windows', 'System32', 'NETSTAT.EXE');
+let procsN = null, procs = [], listing = false, counting = false;
 const pulse = setInterval(() => {
   console.log(pulseLine({ t0, now: Date.now(), running: [...running], done: doneN, total: files.length, freeMem: os.freemem(), totalMem: os.totalmem(), procs: procsN }));
-  if (!listing) { listing = true; listProcsAsync().then(ps => { procsN = ps.length ? procsNaming([tmp], ps).length : null; listing = false; }); }
+  if (!listing) { listing = true; listProcsAsync().then(ps => { procs = ps; procsN = ps.length ? procsNaming([tmp], ps).length : null; listing = false; }); }
+  if (process.platform === 'win32' && !counting) {
+    counting = true;
+    const done = out => { let line; try { line = tcpLine({ t0, now: Date.now(), count: out == null ? null : tcpCount(out), who: pid => holder(pid, procs, [...runners]) }); } catch { line = tcpLine({ t0, now: Date.now(), count: null }); } console.log(line); counting = false; };
+    try { execFile(NETSTAT, ['-anoq', '-p', 'tcp'], { encoding: 'utf8', windowsHide: true, timeout: 30000, maxBuffer: 64 << 20 }, (e, out) => done(e ? null : out)); } catch { done(null); }
+  }
 }, pulseS * 1000);
 const runs = [];
 if (parFiles.length) runs.push(await phase('parallel', conc, parFiles));
