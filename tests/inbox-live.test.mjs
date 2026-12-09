@@ -140,7 +140,7 @@ test('the send rule of both boxes: Enter sends; Shift+Enter, an open composition
 });
 test('the answer box says the rule; a message on its way and a refusal are escaped rows', () => {
   const html = inbox({ items: [{ type: 'question', id: 'Q-1', project: 'p', title: 't', options: [], created: '2026-11-30T10:00:00Z' }] }, { now: Date.parse('2026-11-30T11:00:00Z'), sanitize: x => x, projects: [] });
-  assert.match(html, /<textarea id="ans-Q-1"[^>]*placeholder="[^"]*Enter sends, Shift\+Enter for a new line"/);
+  assert.match(html, /<textarea id="ans-Q-1"[^>]*placeholder="or answer in your words"[^>]*title="Enter sends, Shift\+Enter for a new line"/);
   assert.equal(sendingMsg('Q-1', 'a <b> & c'), '<li class="qmsg own qsending" id="qsend-Q-1"><span class="small mute">you · sending ...</span><div>a &lt;b&gt; &amp; c</div></li>');
   assert.equal(failNote('the <home> is away'), '<span class="small qfail" role="alert">Not sent: the &lt;home&gt; is away</span>');
   assert.match(sendingRow('hi <i>'), /^<li class="ev ev-you ev-sending"[^>]*><div class="who">you · sending \.\.\.<\/div><div class="bubble txt">hi &lt;i&gt;<\/div><\/li>$/);
