@@ -12,6 +12,7 @@ import { loadRoadmap, foldRoadmap } from '../engine/lib/roadmap.mjs';
 import { lookLine, lookItemsFor, lookBriefRefusal, doneProof, lookHold, rowLookItems, lookPolicy, rowLookHold, lookInputs, dlvLookRow } from '../engine/lib/look.mjs';
 import { makeResult, writeResult, readResult, resultDir } from '../engine/lib/result.mjs';
 import { makeGit } from '../engine/lib/dlvgit.mjs';
+import { mergeQueue } from '../engine/lib/mergeq.mjs';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
 
 test.after(cleanTmp);
@@ -144,6 +145,19 @@ test('look-pr S6: a row\'s runs: the create\'s and each done\'s run after the la
   assert.deepEqual(dlvLookRow(dlv([h('create', 'RUN-1'), h('merged'), h('done', 'RUN-2'), h('done', 'RUN-3')]), tip), { id: 'DLV-1', branch: 'b', lane: 'gen', runs: ['RUN-2', 'RUN-3'], repo: '/r', tip });
   assert.deepEqual(dlvLookRow(dlv([h('create', 'RUN-1'), h('done', 'RUN-2'), h('done', 'RUN-3')]), tip).runs, ['RUN-1', 'RUN-2', 'RUN-3'], 'no merge: all of them');
   assert.deepEqual(dlvLookRow(dlv([h('create', 'RUN-1'), h('done', 'RUN-2'), h('merged')]), tip).runs, [], 'merged after its last done: none');
+});
+
+// PR #831 (tests/slop-off.test.mjs): a view row with no deliverable record has no runs of its own; its lane still reaches a look item
+test('look-pr S6: the merge queue holds a view row with no deliverable record by its lane, with no runs', () => {
+  const S = path.join(mkTmp('meta-look-norec-'), 'state'), tip = 'c'.repeat(40);
+  const put = (e, data, id) => record(S, { kind: 'item', ev: e, id, by: 'controller', data }, { views: false });
+  put('create', { title: 'Theme', kind: 'theme' }); put('create', { title: 'Water look', kind: 'item', parent: 'RM-1', links: ['lane:gen'] }); put('edit', { proof: 'look', views: ['front'] }, 'RM-2');
+  const view = { rows: [{ id: 'DLV-1', state: 'done', record_state: 'open', branch: 'feat/look', lane: 'gen', done_utc: iso(T0), tip }] };
+  const q = lane => mergeQueue({ stateDir: S, project: { name: 'p', root: '/r', policy: { slop: { enabled: false } } }, view: { rows: [{ ...view.rows[0], lane }] }, now: T0 + 60e3, git: () => null });
+  const { rows, held } = q('gen');
+  assert.deepEqual([rows.length, held.map(h => [h.id, h.kind, h.tip])], [0, [['DLV-1', 'look', tip]]]);
+  assert.match(held[0].why, /^RM-2 look: no look verdict/);
+  assert.deepEqual([q('other').rows.map(r => r.id), q('other').held], [['DLV-1'], []], 'no look item reaches it: it queues');
 });
 test('look-pr S6: the proof is the newest DONE run of the row that named a picture; a later round without one changes nothing', () => {
   const d = mkTmp('meta-look-s6-'), fresh = image(d, 'after.png', T0 + 600e3), old = image(d, 'old.png', T0 - 600e3), later = T0 + 7200e3;
