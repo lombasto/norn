@@ -484,7 +484,7 @@ export function mergeqCmd(argv, env, out, err) {
     }
     const q = mergeQueue({ stateDir: state, project });
     const s = mqSummary(state);
-    if (flags.json) { out(JSON.stringify({ rows: q.rows, held: q.held, gate: q.cfg.gate, batch_max: q.cfg.batch_max, mq: s.mq, batch: s.batch }, null, 1)); return 0; }
+    if (flags.json) { out(JSON.stringify({ rows: q.rows, held: q.held.map(({ row, ...h }) => h), gate: q.cfg.gate, batch_max: q.cfg.batch_max, mq: s.mq, batch: s.batch }, null, 1)); return 0; }
     if (q.cfg.gate?.fast) for (const l of s.lines) out(l);
     for (const r of q.rows) out(formatMq(r));
     if (!q.rows.length) out('merge queue empty');
