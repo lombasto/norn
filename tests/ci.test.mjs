@@ -147,9 +147,9 @@ test('ci.yml: the Rust gate passes a macOS leg GitHub gave no runner with a warn
 });
 
 // ci-shards S1: the tests check is plan (the pick, sized), shard (1 or 3, each its share) and tests (the join): slop and smoke wait for nothing.
-// pr-windows S1: windows runs the pick's Windows-sensitive share on windows-latest when it has one; tests joins it too.
+// pr-windows S1: windows runs the pick's Windows share (listed or changed here, win-pick S1) on windows-latest when it has one; tests joins it too.
 // ci-node26 S2: node26 runs the pick's Node-26-only share on Node 26 when it has one (every other job stays on 24); tests joins it too.
-test('pr.yml: pull_request only; slop of the diff, norn smoke and ci-suite --changed --max all (planned, sharded, joined) side by side on Linux, the Windows-sensitive share on Windows, the Node-26-only share on Node 26; no full suite', () => {
+test('pr.yml: pull_request only; slop of the diff, norn smoke and ci-suite --changed --max all (planned, sharded, joined) side by side on Linux, the Windows share on Windows, the Node-26-only share on Node 26; no full suite', () => {
   const t = WF('pr.yml');
   assert.ok(!t.includes('\t'), 'tabs in YAML');
   assert.deepEqual(block(t, 'on').map(l => l.trim()), ['pull_request:']);
