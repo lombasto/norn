@@ -103,6 +103,10 @@ export function follow(runs, r, seen = new Set()) {
   n ??= backOf(runs, r);
   return n && !seen.has(n.id) ? follow(runs, n, seen) : r;
 }
+// look-pr S5 (RM-b-99 / PR #825: norn run --queue --item linked run:RUN-b-2801, its fill started RUN-b-2806 and no reader matched the DONE
+// run to the link, so a look item's PR merged unheld): the run a run: link stands for, by the one walk above - the id itself when it has no record
+/** linkTip(runs { RUN-n: run }, id) -> the id of the run the linked run became (follow) */
+export const linkTip = (runs, id) => (runs?.[id] ? follow(runs, runs[id]).id : id);
 
 /**
  * makeEval(stateDir, { git }) -> cond => { met: bool, gone: why | null }. gone = the condition can no longer be met (Q withdrawn /

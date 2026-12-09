@@ -16,7 +16,25 @@ const next = (chat, pred, ms = 15000) => new Promise((res, rej) => {
   const t = setTimeout(() => { off(); rej(new Error('timeout waiting for a chat event')); }, ms);
   const off = chat.subscribe(l => { if (pred(l)) { clearTimeout(t); off(); res(l); } });
 });
+// n lines of one kind: ONE listener made before the sends - the chat hands out every line of a stdout chunk in one synchronous loop, so a
+// second next() made after the first resolves can miss a line of the same chunk
+const nextN = (chat, pred, n, ms = 15000) => new Promise((res, rej) => {
+  const got = [], t = setTimeout(() => { off(); rej(new Error(`timeout waiting for ${n} chat events (${got.length} seen)`)); }, ms);
+  const off = chat.subscribe(l => { if (pred(l) && got.push(l) === n) { clearTimeout(t); off(); res(got); } });
+});
 const lines = p => readThread(p.state).items;
+const turn = l => l.kind === 'turn';
+
+test('two turn ends handed out in one go are both seen by a wait for two', async () => {
+  // the chat's subscribe contract: a Set of listeners, every listener called per line in one synchronous loop (chat.mjs append), and two
+  // lines of one stdout chunk go out with no microtask between them - a second wait made after the first resolves never hears the second
+  const subs = new Set(), stand = { subscribe: fn => { subs.add(fn); return () => subs.delete(fn); } };
+  const both = () => { for (const l of [{ kind: 'turn' }, { kind: 'turn' }]) for (const fn of subs) fn(l); };
+  const w = (async () => { await next(stand, turn, 200); return next(stand, turn, 200); })(); both();
+  await assert.rejects(w, /timeout waiting for a chat event/, 'two next() in a row: the second listens too late');
+  const two = nextN(stand, turn, 2, 200); both();
+  assert.equal((await two).length, 2, 'one listener made first counts both');
+});
 
 test('W3 busy clears at the result when a message was folded into the turn', async () => {
   const p = proj(), chat = await fakeChat(p), taken = [], ends = [];
@@ -46,9 +64,10 @@ test('W3 a message the running turn did not take stays owed: busy holds through 
   const offT = chat.subscribe(l => { if (l.kind === 'turn') ends.push(chat.status().busy); });
   try {
     const writing = next(chat, l => l.kind === 'owner');
+    const two = nextN(chat, turn, 2);   // before the sends: both results can come in one stdout chunk
     chat.send('!slow 300'); await writing;
     chat.send('after it');   // no tool step left in that turn: the CLI takes it as the next turn
-    await next(chat, l => l.kind === 'turn'); await next(chat, l => l.kind === 'turn');
+    await two;
     assert.deepEqual(ends, [true, false], 'still owed at the first result, done at the second');
     assert.match(lines(p).filter(l => l.kind === 'text').at(-1).text, /^heard after it/);
   } finally { offT(); await chat.close(); }
