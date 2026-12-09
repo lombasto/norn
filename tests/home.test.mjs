@@ -328,7 +328,7 @@ test('B5 a run or merge row is ONE line: its icon, the id, the worker and lane, 
   assert.match(rowOf(all, 'r2'), /<span class="rnote"><span class="rout bad">stopped<\/span> [^]*stalled [^]*40.min/, 'an end says its outcome and why on the line');
   const css = dashSrc('css/base.css');
   assert.match(css, /\.ev-runline\{[^}]*\}/); assert.match(css, /\.runline\{[^}]*white-space:nowrap/); assert.match(css, /\.runline \.rnote\{[^}]*text-overflow:ellipsis/);
-  assert.match(css, /\.runline \.rdot\{[^}]*background:var\(--run\)/, 'the dot in the running colour');
+  assert.match(css, /\.runline \.rdot\{[^}]*background:var\(--accent\);box-shadow:0 0 0 2px var\(--accent-bg\)/, 'B7: the dot is the window head\'s busy mark');
   assert.match(css.slice(css.lastIndexOf('@media (max-width:700px)')), /\.runline \.rnote\{[^}]*white-space:normal/, 'a phone wraps the note');
   assert.doesNotMatch(css, /data-cat=run\]|data-cat=merge\]|\.chatview \.tag-run|\.chatview \.tag-merge/, 'no card look of a run row is kept');
   assert.match(css, /\.ev-card\[data-cat=needs\]\{border-left-color:var\(--bad\)\}/, 'what needs the owner keeps its band');
