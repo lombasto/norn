@@ -73,7 +73,11 @@ test('a lock held open by a reader: every beat still comes on time - the run end
   let id; try { id = d.run(); } finally { if (was === undefined) delete process.env.NODE_OPTIONS; else process.env.NODE_OPTIONS = was; }
   const [lf] = JSON.parse(fs.readFileSync(path.join(d.state, 'runs', id + '.spec.json'), 'utf8')).lockFiles;
   const fd = fs.openSync(lf, 'r'), swept = [];
-  let it; try { it = await waitFor(() => { swept.push(...sweepLost(d.state, { staleMs: S, load: () => 0 })); const x = d.item(id); return settled(x) && x; }); } finally { fs.closeSync(fd); }
+  // the launcher writes the .hb itself before the supervisor boots: the sweeps start at the supervisor's own first beat (by: 'supervisor'),
+  // so the row measures the beats on time with the lock held, not the runner's boot time
+  let it; try {
+    await waitFor(() => { try { return JSON.parse(fs.readFileSync(hbPath(d.state, id), 'utf8')).by === 'supervisor'; } catch { return false; /* not written or mid-rename: poll again */ } }, 20000);
+    it = await waitFor(() => { swept.push(...sweepLost(d.state, { staleMs: S, load: () => 0 })); const x = d.item(id); return settled(x) && x; }); } finally { fs.closeSync(fd); }
   assert.deepEqual(swept, [], sweptWhy(d, swept));
   assert.equal(it.state, 'exited'); assert.equal(it.end.outcome, 'handoff'); assert.equal(it.end.swept, undefined, 'its own end');
 });
