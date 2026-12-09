@@ -13,7 +13,7 @@ import { spawn, execFileSync } from 'node:child_process';
 import { advisory, crossings, placeOf, placeText } from './advisory.mjs';
 import { subdirOf, inDir, projectHome } from './monorepo.mjs';
 import { suiteKind, testsFor, classify, pythonOf, IMPACT_FILE } from './testtimes.mjs';
-import { repoIndex, runCached, cacheDir, cacheDirOf, cacheLog, caseLog, casesFile, prune, recordedReads } from './testcache.mjs';
+import { repoIndex, runCached, cacheDir, cacheDirOf, cacheLog, caseLog, casesFile, prune, recordedReads, redLines } from './testcache.mjs';
 import { buildIndex, writeIndex, median, CASES_FILE } from './testindex.mjs';
 import { graphIndex, testGroups, groupLine, pickGraph, IMPACT_LIMITS, PYTEST_FILE, RUNNERS } from './testimpact.mjs';
 import { graphAt } from './codegraph.mjs';
@@ -278,6 +278,7 @@ async function testsRun(f, { repo, state, project, rest, out, err, env, print })
       : `pass ${x} - ${r.how === 'waited' ? 'waited for' : 'reused'} the pass of ${r.by ?? 'a hand run'} at ${r.at.slice(11, 16)}Z on the same content (${sec(r.saved_ms)} saved)`);
     if (!r.ok && r.tail) out(r.tail.trimEnd());
   }
+  if (!f.json) for (const l of redLines(rows)) out(l);   // the red rows by name just above the closing line: a `| tail` keeps them
   const bad = rows.filter(r => !r.ok), n = h => rows.filter(r => r.how === h).length, saved = rows.reduce((a, r) => a + r.saved_ms, 0);
   print({ policy: t, picked, files: rows.map(({ tail: _t, ...r }) => r) }, [`tests run: ${rows.length} file(s): ${n('ran')} ran, ${n('reused') + n('waited')} reused (${sec(saved)} saved), ${bad.length} red${skip ? ' - browser tests skipped (CI runs them)' : ''} · ${policyWords(t)}`]);
   return bad.length ? 1 : 0;
