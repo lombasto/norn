@@ -1,0 +1,24 @@
+// run-chain S1: THE list of fields by which a run continues another, and the backward walk over it. The queue's walk (after.mjs), the
+// mailbox (records.mjs) and the estimates' families (plan.mjs) each kept their own list and read different fields (the mailbox only the
+// first it found, no replaces, no parent): MAIL-b-348's decision went to a queued resume whose filling run named it as from_queue beside
+// resume_of, the mailbox took resume_of, and three sessions never saw it. A leaf: it imports nothing of engine/lib (records.mjs imports it).
+// The writer of each field is runs.mjs runTail; its launch options (runs.mjs CONTINUES, the duplicate check) are fromQueue, resumeOf, ...
+//   from_queue  the queue entry a started run fills (fill pass)        resume_of    the run a resume continues (handoff, lost, nudge)
+//   requeue_of  the run a limit / crash re-queue carries on            fallback_of  the run a model fallback carries on
+//   replaces    the queue entry a norn requeue replaces                parent       a hand resume's run - or the run that started a helper
+export const CONTINUES = ['from_queue', 'resume_of', 'requeue_of', 'fallback_of', 'replaces', 'parent'];
+const LIVE = ['queued', 'running', 'claimed'];
+// parent has two meanings: a helper / check-in names the run that started it (its work, not a continuation); a run beside a parent that
+// is still live is its child (it may mail it, records.mjs mailGuard), not its resume
+const helperish = r => r?.data?.role === 'helper' || r?.data?.kind === 'checkin';
+/** namedBy(r, live(id) -> bool) -> the ids r continues by its record, each once, never itself: parent not from a helper / check-in, nor while live(parent) */
+export function namedBy(r, live = () => false) {
+  const d = r?.data || {};
+  return [...new Set(CONTINUES.filter(k => k !== 'parent' || !(helperish(r) || live(d.parent))).map(k => d[k]).filter(p => p && p !== r.id))];
+}
+/** before(runs { RUN-n: run }, id) -> [id, every run it continues through every field, to the end] - each once, records only; [] for no record */
+export function before(runs, id) {
+  const out = [], seen = new Set(), todo = [id], live = p => LIVE.includes(runs[p]?.state);
+  while (todo.length) { const x = todo.shift(); if (seen.has(x) || !runs[x]) continue; seen.add(x); out.push(x); todo.push(...namedBy(runs[x], live)); }
+  return out;
+}

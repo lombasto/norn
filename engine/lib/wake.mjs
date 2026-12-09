@@ -21,6 +21,7 @@ import { notify as realNotify } from './notify.mjs';
 import { ledgerConfig } from './ledger.mjs';
 import { loadMachine, metaRoot } from './config.mjs';
 import { withDefaults } from './policy.mjs';
+import { watchDir } from './watchdir.mjs';
 import { readJsonS as readJson } from './fsnap.mjs';   // a missing or half-written file = null: the next look reads it again
 
 export const WAKE_KINDS = ['runs', 'prs', 'main', 'questions', 'owner', 'mail'];
@@ -160,7 +161,7 @@ export function wake(state, { kinds = WAKE_KINDS, by = 'controller', timeoutMin 
     const check = () => { if (done || ended()) return; const lines = look(); if (lines.length) finish({ why: 'events', lines }); };
     const soon = () => { if (!done && !settle) settle = setTimeout(() => { settle = null; check(); }, SETTLE_MS); };
     for (const d of [state, wakeDir(state), ...(want.has('questions') || want.has('owner') || want.has('mail') ? homeDirs(state) : [])]) {
-      try { const w = fs.watch(d, soon); w.on('error', () => {}); ws.push(w); } catch { /* the stat pass covers it */ }
+      try { ws.push(watchDir(d, {}, soon)); } catch { /* the stat pass covers it (and once the folder goes: watchDir closes itself) */ }
     }
     timers.push(setInterval(check, statMs));
     timers.push(setInterval(async () => { if (done || ended()) return; if (fetch && want.has('mail')) await fetch(); check(); }, checkMs));

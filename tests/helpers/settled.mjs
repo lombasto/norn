@@ -12,7 +12,9 @@ import { procStart } from '../../engine/lib/procs.mjs';
 // A pid alone is not a process: Windows hands a freed pid to a new process (CI-HANG-6E54DAB R2 toy: reused after 33 s / ~800
 // spawns, and kill(pid, 0) said alive), so a recorded `started` (the supervisor's own procStart) must equal the pid's OS start
 // time (psutil create_time practice). The probe is a PowerShell call on Windows (~0.3 s): one per pid per PROBE_MS, so a reuse is
-// seen at most PROBE_MS late. No start time recorded (the launcher's birth hb, before the supervisor's first beat) = the pid decides.
+// seen at most PROBE_MS late - unless the pid was seen gone in between: a gone pid drops its cached answer, so a "same" read while
+// it ran never answers for the next process to take the number (CI 48405479608: dead, then alive one short wait later).
+// No start time recorded (the launcher's birth hb, before the supervisor's first beat) = the pid decides.
 const PROBE_MS = 1000, probed = new Map();
 const sameStart = (pid, started) => {
   const p = probed.get(pid), now = performance.now();
@@ -21,9 +23,10 @@ const sameStart = (pid, started) => {
   probed.set(pid, { started, at: now, same });
   return same;
 };
+const gone = pid => { probed.delete(pid); return false; };
 export const alive = (pid, started) => {
-  try { process.kill(pid, 0); } catch (e) { if (e.code !== 'EPERM') return false; }
-  try { if (/^\d+ \(.*\) Z/.test(fs.readFileSync(`/proc/${pid}/stat`, 'utf8'))) return false; } catch { /* no /proc: kill(0) decides */ }
+  try { process.kill(pid, 0); } catch (e) { if (e.code !== 'EPERM') return gone(pid); }
+  try { if (/^\d+ \(.*\) Z/.test(fs.readFileSync(`/proc/${pid}/stat`, 'utf8'))) return gone(pid); } catch { /* no /proc: kill(0) decides */ }
   return started == null || sameStart(pid, started);
 };
 // a run swept lost by a stall names its still-living supervisor in the lost record (CIRED-7b3d67d): it still frees + fills on its exit

@@ -87,26 +87,36 @@ test('auth classes: the 11-13 edge 403 is vendor, the 11-12 OAuth expiry is logi
 });
 
 // ---------- the vendor status: a fake endpoint, short timeout, cached, no credentials ----------
-test('vendor status: the open incident from a fake Statuspage endpoint; resolved ones skipped; no credentials; cached; a hang times out', async () => {
+const PAGE = { incidents: [{ name: 'Old', status: 'resolved', started_at: '2026-11-12T08:52:35Z', resolved_at: '2026-11-12T09:25:12Z' }, ...INCIDENT_PAGE.incidents] };
+// CI 48390129123: this row read the page through a real request (a node child, 5 s) and went null on a loaded runner. The pick and the
+// cache are facts about an answer, so they get the answer through vendorIncident's fetch option: no process, no clock.
+test('vendor status: the open incident of a Statuspage answer; resolved ones skipped; cached for the window; cacheOnly never fetches', () => {
   const d = sandbox();
-  const page = { incidents: [{ name: 'Old', status: 'resolved', started_at: '2026-11-12T08:52:35Z', resolved_at: '2026-11-12T09:25:12Z' }, ...INCIDENT_PAGE.incidents] };
-  const srv = await fakeStatus(d.t, { body: page });
+  assert.deepEqual(openIncident(PAGE), { name: 'Elevated errors on claude.ai, Claude Code, and platform.claude.com', since: '2026-11-13T09:58:58.049Z' });
+  assert.equal(openIncident({ incidents: [PAGE.incidents[0]] }), null);
+  assert.equal(openIncident(null), null);
+  const src = { vendor: 'Anthropic', url: 'http://127.0.0.1:9/api/v2/incidents/unresolved.json' }, calls = [];
+  const o = { source: src, fetch: u => { calls.push(u); return PAGE; } };
+  const now = Date.parse('2026-11-13T10:10:00Z');
+  const i1 = vendorIncident(d.state, 'claude', { ...o, now });
+  assert.equal(i1.name, PAGE.incidents[1].name);
+  assert.deepEqual(calls, [src.url]);
+  assert.deepEqual(vendorIncident(d.state, 'claude', { ...o, now: now + 60000 }), i1, 'cached');
+  assert.equal(calls.length, 1, 'no second fetch within the cache window');
+  assert.deepEqual(vendorIncident(d.state, 'claude', { ...o, now: now + 3600000, cacheOnly: true }), i1, 'cacheOnly: the last answer, never a fetch');
+  assert.equal(calls.length, 1);
+  assert.deepEqual(vendorIncident(d.state, 'claude', { ...o, now: now + 3600000 }), i1, 'past the window: asked again');
+  assert.equal(calls.length, 2);
+});
+
+// the one real request: a load-sensitive row (a node child within timeoutMs), so the file runs in ci-suite's SERIAL phase
+test('vendor status: a real request to a fake Statuspage endpoint sends no credentials and returns its answer; a hang times out', async () => {
+  const d = sandbox();
+  const srv = await fakeStatus(d.t, { body: PAGE });
   try {
-    const j = fetchStatusJson(srv.url, { timeoutMs: 5000 });
-    assert.deepEqual(openIncident(j), { name: 'Elevated errors on claude.ai, Claude Code, and platform.claude.com', since: '2026-11-13T09:58:58.049Z' });
-    assert.equal(openIncident({ incidents: [page.incidents[0]] }), null);
-    assert.equal(openIncident(null), null);
+    assert.deepEqual(fetchStatusJson(srv.url, { timeoutMs: 5000 }), PAGE);
     const h = srv.hits()[0];
     for (const k of ['authorization', 'cookie', 'x-api-key', 'anthropic-api-key']) assert.equal(h[k], undefined, k);
-    const src = { vendor: 'Anthropic', url: srv.url };
-    const now = Date.parse('2026-11-13T10:10:00Z');
-    const i1 = vendorIncident(d.state, 'claude', { now, source: src });
-    assert.equal(i1.name, page.incidents[1].name);
-    const n = srv.hits().length;
-    assert.deepEqual(vendorIncident(d.state, 'claude', { now: now + 60000, source: src }), i1, 'cached');
-    assert.equal(srv.hits().length, n, 'no second fetch within the cache window');
-    assert.deepEqual(vendorIncident(d.state, 'claude', { now: now + 3600000, cacheOnly: true, source: src }), i1, 'cacheOnly: the last answer, never a fetch');
-    assert.equal(srv.hits().length, n);
   } finally { srv.stop(); }
   const hang = await fakeStatus(mkTmp('meta-authv-hang-'), { hang: true });
   try {

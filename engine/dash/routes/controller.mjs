@@ -45,10 +45,13 @@ export default cx => {
       choices: { models: coordinatorModels(cat), efforts: EFFORTS, alias: Object.fromEntries(Object.entries(cat.aliases.claude).filter(([, id]) => isCoordinatorModel(cat, id))) }, perPct: b.usd_per_pct || null };
   }
   // a GET or a chat tap makes the chat (createChat takes its lease on fs.promises: a sync one blocked the loop). Two first asks share
-  // one making: the second would meet the first's lease, a 409
+  // one making: the second would meet the first's lease, a 409. inbox-hang S5: none starts once the dashboard is closing (close
+  // awaits the makings already started, then closes every chat): one made after the close hook kept its fs.watch on the state folder,
+  // which spins the loop on Windows once the folder is deleted
   const making = new Map();
   function chatOf(p) {
     if (chats.has(p.name)) return Promise.resolve(chats.get(p.name));
+    if (cx.closing && !making.has(p.name)) return Promise.reject(fail(503, 'The dashboard is closing'));
     if (!making.has(p.name)) making.set(p.name, (async () => {
       chatConfig(p);   // a bad Settings value is a 400 before any chat exists
       // M1: /to reaches another project's controller through that project's own chat here (chatOf: made on demand, its own lease)
@@ -233,7 +236,7 @@ export default cx => {
         try { return await platform.tick(p); } finally { const t = setTimeout(() => { checkinStarting = false; }, 5000); t.unref(); }
       }),
     },
-    close: () => Promise.all([...chats.values()].map(c => c.close())),
+    close: async () => { await Promise.allSettled([...making.values()]); await Promise.all([...chats.values()].map(c => c.close())); },   // a chat still making is closed too
     share: { IMAGE, chatFeed, get checkinStarting() { return checkinStarting; }, set checkinStarting(v) { checkinStarting = v; } },   // Docs' image check; the state stream's chat feed; replyNow (inbox)
   };
 };

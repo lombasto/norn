@@ -47,6 +47,7 @@ import { killTree as killPidTree } from './killtree.mjs';
 import { readingOf, writeLive, liveFile } from './liveusage.mjs';
 import { metaRoot } from './config.mjs';
 import { usageUsd } from './livecost.mjs';
+import { watchDir } from './watchdir.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const CHAT_PROMPT = path.join(HERE, '..', 'prompts', 'CHAT.md');
@@ -865,8 +866,8 @@ export async function createChat(o) {
     });
   }
   const wpoll = snap.exit(() => setInterval(look, o.wakeMs ?? WAKE_MS)); wpoll.unref?.();
-  try { wwatch = snap.exit(() => fs.watch(p.state, { persistent: false }, (ev, name) => { if (!name || logNames.has(String(name))) look(); })); wwatch.on('error', () => wwatch.close()); }
-  catch { /* not watchable here: the poll alone */ }
+  try { wwatch = snap.exit(() => watchDir(p.state, { persistent: false }, (ev, name) => { if (!name || logNames.has(String(name))) look(); })); }
+  catch { /* not watchable here: the poll alone (and the poll alone once the folder goes: watchDir closes itself) */ }
   look();
   // L4: windows already open warm the new chat - on the next turn of the loop, after its maker has subscribed the tabs waiting for it
   // (routes/controller.mjs chatOf), so they see the segment and start lines; a send in that same turn starts the process itself
