@@ -273,7 +273,9 @@ test('R2b the browser at 1440 (mouse): a hidden copy icon takes no room; hover a
       edge = e => [...e.getClientRects()].at(-1).right, gap = e => Math.round((after(e.nextSibling).left - edge(e.matches('.ppath') ? e.querySelector('.pp') : e)) * 10) / 10;`;
     const at = JSON.parse(await pg.ev(`(() => { ${lib} const out = [];
       for (const t of ['#r2b-msg', '#r2b-res']) { const lane = gap(document.querySelector(t + ' a.r-l'));
-        for (const p of document.querySelectorAll(t + ' .ppath')) { const g = gap(p); if (g > lane + 2) out.push(t + ' ' + p.querySelector('.pp').textContent + ': ' + g + ' px to the next character, ' + lane + ' after the lane chip'); } }
+        for (const p of document.querySelectorAll(t + ' .ppath')) { const g = gap(p), b = R(p.querySelector('.pcopy')); if (g > lane + 2) out.push(t + ' ' + p.querySelector('.pp').textContent + ': ' + g + ' px to the next character, ' + lane + ' after the lane chip');
+          // a hidden icon lies over the next word or chip: the mouse there finds the text, not the icon
+          if (document.elementFromPoint(b.right - 2, b.top + b.height / 2)?.closest('.pcopy')) out.push(t + ' ' + p.querySelector('.pp').textContent + ': the hidden icon takes the mouse'); } }
       return JSON.stringify({ out, n: document.querySelectorAll('#r2b .ppath').length }); })()`));
     assert.equal(at.n, 6, 'three path chips in each text'); assert.deepEqual(at.out, [], 'a hidden icon takes no room');
     for (const t of ['#r2b-msg', '#r2b-res']) {
