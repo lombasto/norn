@@ -257,6 +257,22 @@ test('R2 the browser at 390 px (touch): a path chip\'s icon stands on its path\'
   } finally { await pg?.close(); await f.done(); }
 });
 
+// readable-text R3: with the controller window minimized the Inbox's column is 1321 px wide at 1440, and a question's body drew lines of
+// 151 characters (a lane's findings 189): too long to track back to the next line. A block of prose stops at 100ch; its column stays wide
+test('R3 the browser at 1440 (window minimized): the Inbox body\'s div.prose is at most 100ch wide', { skip: skipWhy, timeout: 120000 }, async () => {
+  const B = { ...Q, id: 'Q-8', body: Array(6).fill('RUN-b-705 measured the hooks of 6 Dec over every lane of the week, the cost of each one in seconds, and what it found is in its notes.').join(' ') };
+  const html = card(inbox({ items: [B] }, { ...ctx, project: 'kestrel' }), 'Q-8'), f = await fixture(); let pg;
+  try {
+    pg = await openPage([1440, 900]);
+    await pg.go(`${f.url}/?project=kestrel&tab=inbox`); await pg.until(`!!document.body.dataset.ready && !!document.querySelector('#cwin [data-cw=minimized]')`, 90000);
+    await pg.ev(`document.querySelector('#cwin [data-cw=minimized]').click(), true`); assert.ok(await pg.until(`document.getElementById('cwin').dataset.mode === 'minimized'`, 10000), 'the window is minimized');
+    const m = JSON.parse(await pg.ev(`(() => { const box = document.createElement('div'); box.innerHTML = ${JSON.stringify(html)}; const at = document.querySelector('#view article.q'); at ? at.before(box) : document.querySelector('#view, main, body').prepend(box);
+      const p = document.querySelector('#q-Q-8 .qbody div.prose'), ch = document.createElement('span'); ch.style.cssText = 'display:inline-block;width:100ch'; p.append(ch); const w100 = ch.getBoundingClientRect().width; ch.remove();
+      return JSON.stringify({ prose: p.getBoundingClientRect().width, col: p.parentElement.getBoundingClientRect().width, w100, doc: document.documentElement.scrollWidth }); })()`));
+    assert.ok(m.col > m.w100 + 100, `the column is wider than 100ch (${JSON.stringify(m)})`); assert.ok(m.prose <= m.w100 + 0.5, `the body is at most 100ch wide (${JSON.stringify(m)})`); assert.equal(m.doc, 1440, 'no sideways scroll');
+  } finally { await pg?.close(); await f.done(); }
+});
+
 // readable-text R2b: with a mouse on a wide page R2 hid the icon (opacity:0) but it kept its 24 px box, so a hole stood between a path
 // and its comma (R2c: hidden by clip-path now, a hidden icon is no fade). The browser is told it has a mouse: CI's headless Linux has none. At 1440: a hidden icon takes no room (the text after a path sits as close as after a lane chip); a real mouse move over
 // the chip, or focus on the button, shows it over what follows without moving a word, touching the chip. A message and a resolved chip
