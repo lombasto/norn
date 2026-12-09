@@ -296,7 +296,7 @@ test('the Context flags are ONE Inbox information row per project (the worst in 
     assert.equal(ib.needs_you, before.needs_you, 'the row asks nothing: the badge does not move'); assert.equal(needsYou(rows), 0);
     assert.ok(Buffer.byteLength(JSON.stringify(rows)) < 1024, 'under 1 KB');
     const html = inbox({ items: rows }, { now: Date.now(), inboxShow: new Set(['questions', 'cards', 'resolved']) });
-    assert.match(html, /id="inbox-context-kestrel"/); assert.match(html, /data-go="context">Open Context<\/button>/); assert.match(html, /<summary>the other 2<\/summary>/);
+    assert.match(html, /id="inbox-context-kestrel"/); assert.match(html, /data-go="context">(<svg[^>]*>.*?<\/svg>)?Open Context<\/button>/); assert.match(html, /<summary class="omore">(<svg[^>]*>.*?<\/svg>)*the other 2<\/summary>/);
   } finally { await f.done(); }
 });
 
