@@ -331,6 +331,12 @@ function missingDoc(id, ctx) {
   <p class="mute">${said}</p>
   ${pj ? `<section id="run-feed-slot" data-project="${esc(pj)}" data-run="${esc(id)}" data-kind="${esc(viewOf(id).kind)}" data-seed="${viewOf(id).seq}"></section>` : ''}</article>`;
 }
+// the drawer's run: its row merged with its loaded details (an ended run), or the details alone (a run the window does not hold); placed
+// puts the answer's dwarf back as runs() does the rows'
+function drawerRun(pick, all, ctx, placed) {
+  const row = all.find(n => n.id === pick), dv = detOf(ctx, row?.project ?? ctx.project, pick), full = dv?.run ? placed(dv.dwarves)(dv.run) : null;
+  return row && full && asksDet(row) ? withDet(row, full) : row ?? full;
+}
 
 export function runs(d, ctx) {
   const v = ctx.runsView ?? runsViewOf(new URLSearchParams());
@@ -340,9 +346,7 @@ export function runs(d, ctx) {
   // the live part (running + queue) and the history part (the ended runs in the window) may both name a run: history wins
   const seen = new Map(); for (const n of [...(d.tree || []).map(placed(d.dwarves)), ...(d.ended || []).map(placed(d.ended_dwarves))]) seen.set(`${n.project}|${n.id}`, n);
   const all = [...seen.values(), ...(d.queue || []).map(placed(d.dwarves)).map(queueNode)], win = (RUNS_WINDOWS.find(w => w[0] === (d.window ?? v.window)) ?? RUNS_WINDOWS[0])[1];
-  // the drawer's run: its row merged with its loaded details (an ended run), or the details alone (a run the window does not hold)
-  const shown = runsOrder(runsFilter(all, v)), loading = !!d.parts_loading, pick = ctx.run ?? null, row0 = pick ? all.find(n => n.id === pick) : null;
-  const dv = pick ? detOf(ctx, row0?.project ?? ctx.project, pick) : undefined, full = dv?.run ? placed(dv.dwarves)(dv.run) : null, picked = row0 && full && asksDet(row0) ? withDet(row0, full) : row0 ?? full;
+  const shown = runsOrder(runsFilter(all, v)), loading = !!d.parts_loading, pick = ctx.run ?? null, picked = pick ? drawerRun(pick, all, ctx, placed) : null;
   const cks = shown.filter(n => runKindOf(n) === 'checkin' && !['running', 'queued'].includes(runStateOf(n))), fold = cks.length > 1 && !v.ck;
   // the age column's one shared axis: 0 .. the widest track (2x the largest budget shown); every bar is drawn on its scale
   const ageTop = Math.max(0, ...shown.map(n => 2 * (budgetOf(n) ?? 0))) || null, rctx = { ...ctx, ageTop };
