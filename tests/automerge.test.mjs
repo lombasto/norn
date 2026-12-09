@@ -263,7 +263,7 @@ function lookBox() {
   const cache = (o, at = new Date().toISOString()) => fs.writeFileSync(path.join(st, 'deliverables-pr.json'), JSON.stringify({ [url]: { at, state: 'OPEN', draft: false, auto: false, head: b.f.tip, ...o } }));
   // the verdict 5 s on: newer than the head's commit second however fast the box was built
   const pass = () => item({ verdict: 'pass', image: fwd(sheet) }, 'verdict', look, { now: () => new Date(Date.now() + 5000) });
-  const fg = fakeGh({ head: b.f.tip }), tick = () => autoMergeOpen(st, { project: b.P, gh: fg.gh, git: b.git });
+  const fg = fakeGh({ head: b.f.tip }), tick = () => autoMergeOpen(st, { project: b.P, gh: fg.gh });
   return { ...b, url, look, cache, pass, fg, tick, arms: () => fg.merges().filter(c => c.includes('--auto')), disarms: () => fg.merges().filter(c => c.includes('--disable-auto')) };
 }
 test('the tick\'s auto-merge step leaves a look-held PR unarmed', () => {

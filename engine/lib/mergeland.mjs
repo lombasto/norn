@@ -263,14 +263,14 @@ export function openProjectPrs(p, { wt, branches, run, git, gh, door: d } = {}) 
  */
 const AUTO_RETRY_MS = 60 * 60e3;   // the repository's auto-merge setting may have changed: one `gh pr merge` per refused PR per hour at most
 const askAgain = (t, c, now) => !t || t.held || t.head !== c.head || !!t.wait || (!t.on && ((MERGEABLE_NOW.includes(c.merge_state) && c.merge_state !== t.merge_state) || now - Date.parse(t.at) > AUTO_RETRY_MS));
-export function autoMergeOpen(stateDir, { project = {}, gh = makeGh(), git = makeGit(), dry = false } = {}) {
+export function autoMergeOpen(stateDir, { project = {}, gh = makeGh(), dry = false } = {}) {
   if (dry) return [];
   const on = autoMergeOn(project.policy), review = mergeConfig(project).review, cache = readPrs(stateDir), tries = readAutoTries(stateDir), waitMin = checkWaitMin(project.policy), out = [];
-  let look = null;   // the look inputs, read on the first open PR
+  const look = lookInputs(stateDir), git = makeGit();   // look-pr S1: the look hold dates a PR's head in the deliverable's repo
   for (const it of Object.values(loadDeliverables(stateDir))) {
     const url = it.state === 'open' ? lastPrUrl(it) : null, c = url ? cache[url] : null, t = tries[url];
     if (!c || c.state !== 'OPEN') continue;
-    const vh = prHold(it, c.head, { review, look: (look ??= lookInputs(stateDir)), git });
+    const vh = prHold(it, c.head, { review, look, git });
     if (vh) { if (c.auto && !(t?.held && Date.parse(t.at) >= Date.parse(c.at))) out.push(holdAutoMerge(stateDir, { dlv: it.id, url, gh, why: vh.why, head: c.head })); continue; }
     if (!on || typeof c.draft !== 'boolean' || c.draft) continue;
     // land-waits round 2: GitHub says auto-merge is on in an answer not older than Norn's own ask (ownArm): that ask armed it - taken back
