@@ -186,7 +186,8 @@ test('cli: norn claim list | allow | release on the ledger remote; release takes
   assert.equal(r.code, 0, r.err);
   assert.equal(r.out, 'released: work/demo/a/x.json\nkept allow: allow/demo/a~x+b~y.json (--with-allow deletes it)', 'release prints the kept allow');
   assert.deepEqual(g.files().sort(), ['allow/demo/a~x+b~y.json', 'work/demo/b/y.json']);
-  claimWork(g.ep('a'), me('a', 'x'));
+  // a's own ledger repo last fetched before the CLI's (cli.git) release: its pre-check would answer won from that view and write nothing
+  assert.equal(claimWork(g.ep('a'), me('a', 'x'), { precheck: false }).won, true);
   const w = run(['claim', 'release', 'x', '--with-allow', '--project', 'demo', '--machine', mf]);
   assert.equal(w.code, 0, w.err);
   assert.equal(w.out, 'released: work/demo/a/x.json\ndeleted allow: allow/demo/a~x+b~y.json', '--with-allow deletes it');

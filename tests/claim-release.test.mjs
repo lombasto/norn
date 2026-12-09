@@ -74,7 +74,8 @@ test('RM-b-87: the lane archived: the next pass deletes the allow that names it 
   assert.equal(theirs(g).won, true);
   assert.deepEqual(pass(g, T0 + 120 * S).released, []);
   assert.ok(g.show(allow), 'an open lane keeps its allow');
-  rec(g.a.state, { kind: 'lane', ev: 'archive', id: 'L:a/x', by: 'tick', data: {} }, T0 + 130 * S);
+  // the run's branch is not checked against git here (no scan): the archive guard holds it, so the owner archives over it
+  rec(g.a.state, { kind: 'lane', ev: 'archive', id: 'L:a/x', by: 'owner', data: { override: 'synthetic: the work is dropped' } }, T0 + 130 * S);
   const r = pass(g, T0 + 140 * S);
   assert.deepEqual([r.released, r.allows], [[key], [allow]]);
   assert.equal(g.show(allow), null, 'the allow is gone');
