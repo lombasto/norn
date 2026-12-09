@@ -283,14 +283,6 @@ export function foldLines(state, lane, { cases = casesOf(state), runs = fold(rea
   const done = f => Object.values(runs).some(r => r.kind === 'run' && r.data?.lane === lane && idNum(r.id) > (f.since_run ?? 0) && r.state === 'exited' && (r.end?.outcome ?? 'done') === 'done');
   return foldsOf(cases).filter(f => f.into === lane && !f.pending && !f.undone && !done(f)).map(f => foldLine({ lane: f.lane, col: f.col, branch: f.branch, commits: f.commits_n }));
 }
-/** the planned stages per roadmap item from the item events (create / edit `stages`) in the order given (itemEvents: two homes' seqs
- *  interleave): { RM-n: { stages } } - the judge's order / planned input (the door cannot import roadmap.mjs: it imports runs.mjs) */
-export function itemStages(events) {
-  const out = {};
-  for (const e of events) if (e.kind === 'item' && (e.ev === 'create' || e.ev === 'edit') && Array.isArray(e.data?.stages)) out[e.id] = { stages: [...e.data.stages] };
-  return out;
-}
-
 // ---------- S1c: <state>/collide.json, the tick's cache (tick.mjs collidePass writes it; the digest and the pages only read it) ----------
 /** { at, rows: [open collision rows, each with its COL id and SloppaChoppa's pick], handled: [Norn's automatic actions of the last day],
  *  wide: [other homes' claims of the whole repo] } */
