@@ -48,7 +48,7 @@ export function judge(found, speed, limit) {
 const SPEED = new Map([
   ['agents-speed.test.mjs', 2], ['strip-speed.test.mjs', 1], ['ledger-speed.test.mjs', 3], ['records-speed.test.mjs', 1], ['dwarves-speed.test.mjs', 1],
   ['home-speed.test.mjs', 1], ['roadmap-speed.test.mjs', 1], ['settings-speed.test.mjs', 1], ['adopt-speed.test.mjs', 2], ['usage-speed.test.mjs', 2],
-  ['dashboard.test.mjs', 1], ['norn-stream.test.mjs', 2], ['runs-view.test.mjs', 1], ['dash-latency.test.mjs', 1], ['inbox-pics.test.mjs', 1],
+  ['dashboard.test.mjs', 1], ['runs-view.test.mjs', 1], ['dash-latency.test.mjs', 1], ['inbox-pics.test.mjs', 1],
   ['instructions-fast.test.mjs', 1], ['records.test.mjs', 1], ['remote.test.mjs', 1], ['views-guard.test.mjs', 1], ['slop-hp1.test.mjs', 1],
   ['srcview-history.test.mjs', 1], ['post-exit-lost.test.mjs', 2], ['delegate.test.mjs', 1], ['chat-warm.test.mjs', 1],
   ['smoke.test.mjs', 1],   // DEC-78: the 60 s smoke budget stays
@@ -65,7 +65,7 @@ const LIMIT = new Map([
   ['supervisor.test.mjs', 2],         // boundedSync, boundedAsync kill the tree at kidTimeout (>= 1.5 s), before KID_LIFE_MS 120 s
   ['ledger-speed.test.mjs', 1],       // :108 its until helper's own 20 s wait, written as an assert
 ]);
-const SPEED_MAX = 32;
+const SPEED_MAX = 30;
 
 const files = fs.readdirSync(TESTS).filter(f => f.endsWith('.test.mjs') && f !== SELF);
 const found = files.flatMap(f => timeRows(fs.readFileSync(path.join(TESTS, f), 'utf8')).map(r => ({ file: f, ...r })));
@@ -75,7 +75,7 @@ test('no new time row: every file with a time row is on a list, at no more than 
   assert.deepEqual(bad, [], `${bad.length} time row(s) over the lists:\n${bad.join('\n')}\nAssert the work instead (counts, calls, bytes: docs/TESTING.md T3), or, for a real speed check, ask for a heavy row; never add to SPEED. A row that proves a time limit goes on LIMIT with the limit it proves.`);
 });
 
-test('the lists only shrink: no entry names a gone file or more rows than the file holds, and SPEED holds at most 32 rows', () => {
+test('the lists only shrink: no entry names a gone file or more rows than the file holds, and SPEED holds at most 30 rows', () => {
   const n = f => found.filter(r => r.file === f).length;
   for (const f of new Set([...SPEED.keys(), ...LIMIT.keys()])) {
     assert.ok(files.includes(f), `${f} is gone: drop it from the lists`);
