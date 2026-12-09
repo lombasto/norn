@@ -69,7 +69,10 @@ function usageWords(t, { billing, reading }) {
   if (t === 'usage: RATE_OK unknown') return W('usage', 'held: hourly usage not measured yet', { reason: 'the hourly usage rate is not measured yet (no account usage reading under this budget yet: a tick of any project counts it)', setting: 'billing',
     fix: 'run norn status (every tick writes the account reading; the tick log says why it did not); on API billing set Billing (Settings) to api', extra: { command: 'norn status' } });
   if (t === 'usage: RATE_OK=0') return W('usage', 'held: usage over the hourly cap', { reason: 'Claude usage over the last 2 h is above the hourly rate cap', setting: 'usage_rate_cap_pct_per_h',
-    clears: 'by itself as the trailing 2 h rate falls under the cap', fix: 'wait, or raise the usage rate cap (Settings)' });
+    clears: 'by itself as the trailing 2 h rate falls under the cap',
+    // rate-override S2 (DEC-b-200): the owner's timed lift (ratelift.mjs) - the owner, the dashboard, or a controller quoting the owner
+    fix: 'wait, raise the usage rate cap (Settings), or lift the hold for a while (2 h by default, it ends by itself): norn rate lift --why W, the owner\'s word (a controller quotes it; a check-in never lifts)',
+    extra: { command: 'norn rate lift', lift: true } });
   // model-limits S3c (usageguard.guardRefusal): " (live)" = the number is Claude Code's own reading; without it, Norn's estimate
   if ((m = t.match(/^usage: weekly ([\d.]+) %( \(live\))? >= guard ([\d.]+) %$/))) {
     return W('usage', `held: weekly usage at the stop (${m[1]} % of ${m[3]} %)`, { reason: `the week's usage (${m[1]} %, ${m[2] ? "Claude Code's live reading" : "Norn's estimate"}) reached the weekly stop (${m[3]} %)`, setting: 'weekly_stop_pct',
