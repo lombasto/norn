@@ -22,11 +22,14 @@ test('pulseLine: elapsed, the running files longest first with their minutes, do
     'ci-suite: pulse 0.0 min: 0 running, 0 of 3 done, memory free 1.0 of 2.0 GB, processes not listed');
 });
 
-test('ci-suite --pulse S: a pulse line names the hung file while it runs; --pulse 0 or no number is a usage error', { timeout: 120000 }, () => {
+test('ci-suite --pulse S: a pulse line names the hung file while it runs, and on Windows a tcp line; --pulse 0 or no number is a usage error', { timeout: 120000 }, () => {
   const r = spawnSync(process.execPath, [CI, '--file-cap', '4', '--pulse', '1', 'tests/fixtures/ci-suite-hang/*.test.mjs'],
     { cwd: REPO, encoding: 'utf8', env: suiteEnv(process.env), timeout: 90000, windowsHide: true });
   assert.equal(r.error, undefined, 'the suite itself ended');
   assert.match(r.stdout, /ci-suite: pulse \d+\.\d min: 1 running \(tests\/fixtures\/ci-suite-hang\/hang\.test\.mjs \d+\.\d min\), 1 of 2 done, memory free \d+\.\d of \d+\.\d GB, (\d+ process\(es\) under the suite|processes not listed)/, r.stdout);
+  // CI 48411212189: on Windows each tick also counts the machine's TCP sockets (engine/lib/tcpcount.mjs); elsewhere no line
+  if (process.platform === 'win32') assert.match(r.stdout, /^ci-suite: tcp \d+\.\d min: \d+ \((?:[A-Z0-9_]+ \d+(?:, )?)+\)/m, r.stdout);
+  else assert.doesNotMatch(r.stdout, /ci-suite: tcp/);
   for (const v of ['0', 'x']) {
     const bad = spawnSync(process.execPath, [CI, '--pulse', v, 'tests/fixtures/ci-suite-hang/ok.test.mjs'], { cwd: REPO, encoding: 'utf8', windowsHide: true });
     assert.equal(bad.status, 2); assert.match(bad.stderr, /--pulse needs a number of seconds > 0/);
