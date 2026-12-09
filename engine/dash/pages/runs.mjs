@@ -306,7 +306,7 @@ function runDoc(n, d, ctx) {
   const text = (k, t) => t ? `<div class="rd-text"><span class="mute">${k}</span>${renderProse(t, { ...px, clamp: true, key: `${n.project}:${n.id}:${k}` })}</div><!--/text-->` : '';
   const said = text('summary', n.summary) + text('why', n.stop && stopWords(n.stop));
   const result = !live ? `<section class="rd-sec" id="run-result"><h3>Result</h3>${said ? `<div class="rd-said small">${said}</div>` : ''}<div class="kv small">
-    <span class="mute">outcome</span><span>${stateChip(n)}${n.outcome ? ` <span class="mono">${esc(n.outcome)}</span>` : ''}</span>
+    <span class="mute">outcome</span><span>${stateChip(n)}${n.outcome && outcomeOf(n)[1] !== (OUTCOME[n.outcome]?.[1] ?? n.outcome) ? ` <span class="mono">${esc(n.outcome)}</span>` : ''}</span>
     <span class="mute">ran</span><span>${rtime(n, now)}${fin(runTimes(n, now).ended_min) ? ` · ended ${fmtMin(runTimes(n, now).ended_min)} ago` : ''}</span>
     ${n.saved ? `<span class="mute">saved</span><span class="rd-saved">${esc(n.saved)}</span>` : ''}
     ${g?.total ? `<span class="mute">items</span><span>${count(n)}</span>` : ''}${n.dod_ready || n.dod ? `<span class="mute">tests</span><span>${dodChips(n.dod_ready, n.dod)}</span>` : ''}
