@@ -497,7 +497,8 @@ mark.dv-w{color:var(--on-accent);border-radius:2px}.dv-del mark.dv-w{background:
 .hctx{display:inline-flex;align-items:center;gap:6px;color:var(--mute)}.hctx .hbar{width:90px;margin:0}
 .hctx.amber{color:var(--warn)}.hctx.amber .hbar i{background:var(--warn)}
 .hcost{padding:2px 14px 0;background:var(--panel);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.hnote{border:1px solid var(--line);padding:2px 8px;color:var(--mute);overflow:hidden;text-overflow:ellipsis;min-width:0}
+/* cw-looks B4 (F25): the raw-shell note is a link with its shield, no box (the head's one primary is the picker's "Use from the next turn") */
+.hnote{display:inline-flex;align-items:center;gap:5px;border:0;padding:0;color:var(--mute);min-width:0;text-align:left}.hnote:hover{color:var(--ink);text-decoration:underline}.hnote svg{flex:none}
 .hpick>summary{list-style:none;cursor:pointer}.hpick>summary::-webkit-details-marker{display:none}.hpick>summary::after{content:'\25BE';margin-left:2px}
 .hpop{position:absolute;left:14px;top:38px;z-index:5;width:min(460px,calc(100vw - 28px));white-space:normal;background:var(--panel);border:1px solid var(--line);padding:10px 12px;display:flex;flex-direction:column;gap:8px;box-shadow:0 6px 18px var(--shadow)}
 /* RM-37: the header's pause menu (ui.mjs pauseMenu): one row per mode (its button, its effect), what waits, Pause half, Resume all */
@@ -506,8 +507,10 @@ mark.dv-w{color:var(--on-accent);border-radius:2px}.dv-del mark.dv-w{background:
 .hpick-row{display:flex;gap:12px;flex-wrap:wrap}.hpick-row select{margin-left:4px;font:inherit}.hpop .acts{display:flex;gap:8px;flex-wrap:wrap}
 button.hnote{cursor:pointer;background:none;font:inherit;font-size:12px}
 .slashmenu{position:absolute;left:14px;right:14px;bottom:100%;z-index:4}
-.slash{list-style:none;margin:0 0 4px;padding:4px;max-height:280px;overflow:auto;background:var(--panel);border:1px solid var(--line);box-shadow:0 -4px 14px var(--shadow)}
-.slash button{display:block;width:100%;text-align:left;border:0;background:none;padding:4px 8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.slash button:hover,.slash button:focus{background:var(--run-bg)}
+/* cw-looks B4 (F18): one plain list - no box per row, the description on its own line (wraps, never cut), the active row filled */
+.slash{list-style:none;margin:0 0 4px;padding:4px 0;max-height:280px;overflow:auto;background:var(--panel);border:1px solid var(--line);box-shadow:0 -4px 14px var(--shadow)}
+.slash [role=option]{display:block;width:100%;text-align:left;border:0;border-radius:0;background:none;color:var(--ink);padding:5px 12px;white-space:normal}.slash [role=option]:hover{background:var(--soft)}
+.slash [role=option][aria-selected=true]{background:var(--run-bg)}.slash .sdesc{display:block;font-size:12px;color:var(--mute);overflow-wrap:anywhere}.slash li.small{padding:5px 12px}
 .txt.pre{white-space:pre-wrap}.ev-norn .who{color:var(--accent)}
 .hf{font-size:12.5px;padding:3px 10px;background:var(--panel)}.hf[aria-pressed=true]{border-color:var(--run);color:var(--ink);background:var(--run-bg)}   /* a filter chip (Runs feed and views, cells.mjs filterChips) */
 .hscroll{flex:1;min-height:0;overflow-y:auto;padding:14px 18px 8px}
@@ -547,7 +550,7 @@ details.ck .ck-full{text-align:left;margin:6px 0 2px;padding:8px 10px;border:1px
 .composer{position:relative;display:flex;gap:8px;align-items:flex-end;padding:10px 14px;border-top:1px solid var(--line);background:var(--panel)}
 .composer textarea{flex:1;min-width:0;resize:vertical;font:inherit;color:inherit;background:var(--bg);border:1px solid var(--line);padding:9px 12px;min-height:40px;max-height:40vh}
 .composer .send{font-weight:700;padding:9px 18px}
-.hfoot{padding:0 14px 8px;background:var(--panel);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hfoot{padding:0 14px 8px;background:var(--panel);white-space:normal}
 #needs-btn{display:none}
 @media (max-width:700px){
  .hpop{left:10px;width:calc(100vw - 20px)}.ppop{right:10px}.pm-mode{flex-direction:column;gap:2px}.slashmenu{left:10px;right:10px}

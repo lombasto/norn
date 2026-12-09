@@ -457,7 +457,7 @@ test('X2b the window\'s head shows model, effort, the context bar and today\'s c
   assert.match(hd.innerHTML, /Claude Code · sonnet/, 'the model'); assert.match(hd.innerHTML, /<span class="heff"> · low<\/span>/, 'the effort');
   assert.match(hd.innerHTML, /class="hctx"[\s\S]*62k[\s\S]*\/ 110k/, 'the context bar vs the hand-off point');
   assert.match(hd.innerHTML, /chat today[^<]*130\.0k tokens[^<]*~0\.12 % of the week[^<]*3 turns/, 'today\'s cost');
-  assert.match(hd.innerHTML, /data-act="open-setting" data-setting="chat_raw_shell"[^>]*>[^<]*no shell, no file edits/, 'the raw-shell note');
+  assert.match(hd.innerHTML, /data-act="open-setting" data-setting="chat_raw_shell"[^>]*><svg[^]*?<\/svg>[^<]*no shell, no file edits/, 'the raw-shell note');
   assert.match(hd.innerHTML, /<select id="pick-model"[\s\S]*<select id="pick-effort"/, 'the picker');
   assert.match(hd.innerHTML, /data-act="chat-pick"[\s\S]*data-act="chat-default"/, 'its two buttons');
   assert.match(hd.innerHTML, /DIRECTIVE in your words/, 'the foot line');
@@ -479,7 +479,7 @@ test('X2b the window\'s head shows model, effort, the context bar and today\'s c
 test('X2b Use from the next turn posts /api/chat/pick from the window', async () => {
   const view = spyView(), h = mk({ view, home: async () => ({ ...FEED, status: PST }) }); h.cw.page('lanes'); h.cw.set('floating'); await flush(); moreBtn(h.cw).fire('click');
   const hd = headOf(h.cw);
-  assert.match(hd.innerHTML, /<button type="button" class="primary" data-act="chat-pick">Use from the next turn<\/button>/, 'the page\'s button, handled by the page\'s one click handler (data-act)');
+  assert.match(hd.innerHTML, /<button type="button" class="primary" data-act="chat-pick"><svg[^]*?<\/svg>Use from the next turn<\/button>/, 'the page\'s button, handled by the page\'s one click handler (data-act)');
   assert.equal(h.cw.fed?.model, 'claude-sonnet-5-5', 'the window\'s status (its feed) is what pickDirty compares against');
   const html = fs.readFileSync(path.join(DASH, 'index.html'), 'utf8');
   assert.match(html, /const pickOf = k => \$\(`#pick-\$\{k\}`\)/, 'pickDirty / pickNow read the window\'s picker');

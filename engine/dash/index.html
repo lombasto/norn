@@ -519,7 +519,8 @@ async function ckLoad(ts) {
 }
 // inbox-live S1: a message on its way stands in the thread at once (marked "sending") until the thread's own line replaces it; a second
 // Enter in flight sends nothing. dash-speed S14: the words leave the box for that row; a send the server refused stays in the thread
-// marked failed, with the reason and a Retry, and its words go back to the box (home.mjs createOutbox; both survive a repaint: chatPaint)
+// marked failed, with the reason and a Retry, its one act (cw-looks B4: the words stay there, the box is for the next line; home.mjs
+// createOutbox; both survive a repaint: chatPaint)
 const chatOut = createOutbox();
 function chatPaint() {
   const ol = $('#thread ol.thread'), had = !!$('#thread .ev-sending, #thread .ev-failed');
@@ -527,19 +528,18 @@ function chatPaint() {
   const x = chatOut.get('chat');
   if (x && !x.landed && ol) { const html = sendingRow(x.text, x.state === 'failed' ? x : null), at = $('#chat-live-row'); if (at) at.insertAdjacentHTML('beforebegin', html); else ol.insertAdjacentHTML('beforeend', html);
     if (!had) play([$('#thread .ev-sending, #thread .ev-failed')], 'enter'); }
-  const t = chatBox(); if (t) { const back = chatOut.back('chat'); if (back !== null && !t.value.trim()) { t.value = back; draftNote(t); } }   // a refused send's words back in the box, once
   for (const btn of document.querySelectorAll('[data-act="chat-send"]')) btn.disabled = chatOut.pending('chat');   // the page's and the window's
 }
 // text: the box's words (Enter, Send) or a refused send's (its Retry)
 async function chatSend(text = chatBox().value.trim()) {
-  if (!text || !chatOut.send('chat', { text, typed: true })) return;
+  if (!text || !chatOut.send('chat', { text })) return;
   const t = chatBox(); if (t.value.trim() === text) { t.value = ''; cwin.slash(); }   // the words move from the box to the thread
   chatView.sent(); chatPaint(); step('pending:chat'); chatView.root.scrollTop = chatView.root.scrollHeight;   // the owner's own words: in view
-  try { const r = await post('/api/chat/send', { project: cwin.shows, text }); err('');
+  try { const r = await post('/api/chat/send', { project: cwin.shows, text });
     chatOut.ok('chat'); if (!r?.command) cwin.sent();
     cwin.feedPoke();   // a taken send changes the status (a message waits; a command's answer, /model ..., sets it): the window reads its feed once, and its state words say the send (X2c, home.mjs sentState). The thread's own lines come on the stream (chatView)
   }
-  catch (e) { chatOut.fail('chat', e.message, { stale: e.stale }); err('Not sent: ' + e.message); }
+  catch (e) { chatOut.fail('chat', e.message, { stale: e.stale }); }   // cw-looks B4 (F12): said once, in the thread (its failed row and Retry), no page banner
   finally { chatPaint(); }
 }
 // the one send rule (home.mjs sendKey) for the chat box and an Inbox answer box (inbox-live S1, B3: Enter in #ans-<Q> = its Answer button)
