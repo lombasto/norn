@@ -2,7 +2,7 @@
 // bottom tabs and open the window is a sheet above them with two tabs, Chat and Inbox; neither makes the page scroll sideways. The shared
 // dash fixture and a private headless browser (CI: policy.tests.browser); the state rules are cwindow.test.mjs's node rows.
 // I1 (PLAN 3.6): a link with a question id (#q=Q-n) opens the sheet's Inbox tab on that question; its option cards are two columns.
-// reads: engine/dash/index.html, engine/dash/cwindow.mjs, engine/dash/css/cwindow.css
+// reads: engine/dash/index.html, engine/dash/cwindow.mjs, engine/dash/css/cwindow.css, engine/dash/norn/norn.css
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fixture } from './helpers/dash-fixture.mjs';
@@ -113,6 +113,29 @@ test('the browser: at 452 px, floating and docked, every place button ends insid
       await pg.ev(`document.querySelector('#cwin .cw-head [data-cw="maximized"]').focus(), true`);
       const after = JSON.parse(await pg.ev(tools));
       assert.equal(after.scroll, 0, `${mode}: a focus on Max scrolls nothing: ${JSON.stringify(after)}`); assert.equal(after.headScroll, 0, `${mode}: nor the head: ${JSON.stringify(after)}`); assert.ok(after.doc <= after.vw + 1, `${mode}: no sideways scroll: ${JSON.stringify(after)}`);
+    }
+  } finally { await pg.close(); await f.done(); }
+});
+
+// cw-looks B2 (RM-b-99, LOOK F2 F27): at 452 px the six filters were two rows ("merges" alone); docked, a 5 px stub of the ornamented frame
+// stood at the window's right edge (the frame's image 16 px on all four sides, the border on the left only). The filters' tops and the
+// docked window's computed right border and border-image width
+const edges = `(() => { const w = document.getElementById('cwin'), cs = getComputedStyle(w), fb = [...w.querySelectorAll('.cw-filters [data-cwf]')].filter(b => b.getClientRects().length);
+  return JSON.stringify({ mode: w.dataset.mode, w: Math.round(w.getBoundingClientRect().width), tops: [...new Set(fb.map(b => Math.round(b.getBoundingClientRect().top)))], n: fb.length,
+    right: cs.borderRightWidth, img: cs.borderImageWidth, doc: document.documentElement.scrollWidth, vw: innerWidth }); })()`;
+
+test('the browser: at 452 px the six filters are one row; docked, the window paints no frame edge on its right', { skip: skipWhy, timeout: 180000 }, async () => {
+  const f = await fixture(), pg = await openPage([1440, 900]);
+  try {
+    await pg.go(`${f.url}/?project=kestrel&tab=lanes`);
+    for (const mode of ['floating', 'docked']) {
+      await pg.ev(`localStorage.setItem('meta-cw', JSON.stringify({ mode: '${mode}', open: '${mode}' })), true`);
+      await pg.go(`${f.url}/?project=kestrel&tab=lanes`);
+      assert.ok(await pg.until(`document.body.dataset.ready === 'lanes' && document.getElementById('cwin')?.dataset.mode === '${mode}'`, 90000), `Lanes painted with the window ${mode}`);
+      const r = JSON.parse(await pg.ev(edges));
+      assert.equal(r.n, 6, `${mode}: six filters: ${JSON.stringify(r)}`); assert.equal(r.tops.length, 1, `${mode}: one row: ${JSON.stringify(r)}`); assert.ok(r.doc <= r.vw + 1, JSON.stringify(r));
+      // the Norn look's image widths are top right bottom left; the classic look draws no image (one plain number)
+      if (mode === 'docked') { const iw = r.img.split(/\s+/); assert.equal(r.right, '0px', `no border on the right: ${JSON.stringify(r)}`); if (iw.length > 1) assert.equal(iw[1], '0px', `the frame's image on the left only: ${JSON.stringify(r)}`); }
     }
   } finally { await pg.close(); await f.done(); }
 });
