@@ -5,6 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import http from 'node:http';
 import { spawnSync, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { mkTmp } from './helpers/tmp.mjs';
@@ -66,13 +67,33 @@ async function dash(sb, projects = []) {
     codexDir: path.join(sb.t, 'cx'), artDir: path.join(sb.t, 'art') });
   await new Promise(r => app.server.listen(0, '127.0.0.1', r));
   const url = `http://127.0.0.1:${app.server.address().port}`;
-  const get = async r => { const x = await fetch(url + r); const data = await x.json(); if (!x.ok) throw new Error(`${x.status} ${data.error}`); return data; };
-  const raw = async r => { const x = await fetch(url + r); return { status: x.status, data: x.headers.get('content-type')?.includes('json') ? await x.json() : await x.text() }; };
-  const post = async (r, b, h = {}) => { const x = await fetch(url + r, { method: 'POST', headers: { 'content-type': 'application/json', 'x-dash-token': app.token, ...h }, body: JSON.stringify(b) }); return { status: x.status, data: await x.json() }; };
+  // CI-48319175398: one connection per request (agent: false), never a pooled one - this server shares the test's event loop, so a step
+  // that held it past the server's keep-alive timeout (5 s) left fetch's idle socket due for the server's close: the next request was reset
+  const req = (r, o = {}) => new Promise((res, rej) => { const q = http.request(url + r, { agent: false, method: o.method ?? 'GET', headers: o.headers }, x => {
+    let t = ''; x.setEncoding('utf8'); x.on('data', c => { t += c; });
+    x.on('end', () => { try { res({ status: x.statusCode, data: x.headers['content-type']?.includes('json') ? JSON.parse(t) : t }); } catch (e) { rej(e); } }); x.on('error', rej); });
+    q.on('error', rej); q.end(o.body); });
+  const get = async r => { const x = await req(r); if (x.status < 200 || x.status > 299) throw new Error(`${x.status} ${x.data.error}`); return x.data; };
+  const raw = r => req(r);
+  const post = (r, b, h = {}) => req(r, { method: 'POST', headers: { 'content-type': 'application/json', 'x-dash-token': app.token, ...h }, body: JSON.stringify(b) });
   return { app, url, get, raw, post, close: () => app.close() };
 }
 const projectFile = (sb, name = 'tide') => path.join(sb.home, '.norn', 'projects', name, 'project.json');
 const stateOf = (sb, name = 'tide') => path.join(sb.root, 'state', name);
+
+// CI-48319175398: the dashboard shares this process's event loop; the row's sync git calls and scan held it past the server's keep-alive
+// timeout (5 s) on a slow Windows runner, so fetch's pooled socket was due for the server's close and the next request was reset
+// (ECONNRESET). Two stalled rounds: the race hits the round whose socket was reused.
+test("the file's dashboard helper: requests after the loop stalled past the server's keep-alive timeout still reach the server", async () => {
+  const d = await dash(sandbox()), stall = () => { const t = Date.now(); while (Date.now() - t < d.app.server.keepAliveTimeout + 1000) { /* a stalled loop */ } };
+  try {
+    for (let i = 0; i < 2; i++) {
+      assert.deepEqual((await d.get('/api/projects')).projects, []);
+      stall();
+      assert.equal((await d.post('/api/no-such-route', {})).status, 404);
+    }
+  } finally { await d.close(); }
+});
 
 // ---------- the routes ----------
 test('zero projects: the dashboard starts, serves the page and lists none; scan writes nothing; Add a project registers and the list re-reads', async () => {
