@@ -496,7 +496,10 @@ export function collidePass(state, p, { now = Date.now(), ledger = null, mergeTr
     // SPEC 4A.1 the worker is told: one mail to the later of two running runs when same-files or conflict first appears
     if (!P.auto.tell_worker || !['same-files', 'conflict'].includes(h.grade) || x.state !== 'running' || o.state !== 'running' || !x.run) continue;
     if (cases[h.col] && actionsOf(cases[h.col]).some(a => a.action === 'told' && a.args?.mail)) continue;
-    const m = sendMail(state, { by: 'tick', to: x.run, subject: `collision ${h.col}: ${h.grade} with lane ${o.lane}`.slice(0, 120), body: tellBody(h, o) });
+    // a refused send = the run ended between the lane read and the send (mail-ended S1: no run would read it): no told, the next row
+    let m;
+    try { m = sendMail(state, { by: 'tick', to: x.run, subject: `collision ${h.col}: ${h.grade} with lane ${o.lane}`.slice(0, 120), body: tellBody(h, o) }); }
+    catch (e) { if (!(e instanceof RecordError)) throw e; continue; }
     caseAction(state, h.col, 'told', { by: 'tick', auto: true, args: { run: x.run, grade: h.grade, mail: m.id } });
     out.told.push(h.col);
   }

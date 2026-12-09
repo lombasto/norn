@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { record, RecordError } from '../engine/lib/records.mjs';
+import { record, RecordError, readEvents, recordsFile } from '../engine/lib/records.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
 const tmp = () => mkTmp('meta-runchain-');
@@ -64,6 +64,37 @@ test('a run that resumes a run which ended DONE still reads its mail; a loop of 
   assert.equal(y, `RUN-${n + 2}`);
   const m2 = send(s, x);
   deliver(s, m2, y); ack(s, m2, y);
+});
+
+// mail-ended S1: a mail to a run that ended and that no run continues has no reader - refused at the send, naming the lane's address
+test('a mail to a run that ended and that no run continues is refused, and the refusal names its lane', () => {
+  const s = tmp(), a = startRun(s);
+  end(s, a, 'done');
+  refused(() => send(s, a), new RegExp(`to ${a} ended \\(done\\) and no run continues it: no run will read this mail - the next run of its lane reads lane:demo$`));
+  const q = queueRun(s);
+  rec(s, { kind: 'run', ev: 'withdraw', id: q, by: 'launcher', data: { why: 'not needed' } });
+  refused(() => send(s, q), new RegExp(`to ${q} ended \\(withdrawn\\) and no run continues it: .*lane:demo$`));
+  assert.equal(readEvents(recordsFile(s, 'mail')).length, 0, 'no mail record written');
+});
+
+test('a mail to an ended run is accepted while a queued or running run continues it, and refused once that run has ended too', () => {
+  const s = tmp(), r0 = startRun(s);
+  end(s, r0, 'handoff');
+  const q = queueRun(s, { resume_of: r0 }), m = send(s, r0);
+  const r = startRun(s, { from_queue: q, resume_of: r0 });
+  rec(s, { kind: 'run', ev: 'fill', id: q, by: 'launcher', data: { next: r } });
+  deliver(s, m, r);
+  send(s, q);
+  end(s, r, 'done');
+  refused(() => send(s, r0), /ended \(handoff\) and no run continues it/);
+  refused(() => send(s, q), /ended \(filled\) and no run continues it/);
+  refused(() => send(s, r), /ended \(done\) and no run continues it/);
+});
+
+test('a lost run still takes mail (it may come back)', () => {
+  const s = tmp(), a = startRun(s);
+  rec(s, { kind: 'run', ev: 'lost', id: a, by: 'status', data: { why: 'heartbeat 300 s old', cause: 'stale' } });
+  assert.match(send(s, a), /^MAIL-/);
 });
 
 test('before gives the run and every run it continues, each once; CONTINUES holds the six fields runTail writes', async () => {

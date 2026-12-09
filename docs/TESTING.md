@@ -149,6 +149,9 @@ rounds); the scope hook enforces it at each test command and the run-end Done ch
   said 5, 60 and 300 s after its rows. `idle 0 ms` with an `fs_event <folder> active unref` row is a folder watcher on a deleted folder
   (engine/lib/watchdir.mjs); a ref'd handle is named as what it is; "the process said nothing" means the file does not load
   tests/helpers/hangprobe.mjs. Read the line before a rerun: a rerun that passes keeps no trace of it.
+- A red naming `ERR_NO_BUFFER_SPACE`, `ENOBUFS` or `EADDRINUSE` on a connect is a Windows machine out of ports (16,384) or socket
+  buffers: read that shard's `ci-suite: tcp` lines before the test. The process after `most:` and the listener of the `TIME_WAIT`
+  port are the suspects. A lost machine keeps no log, so the lines are read on jobs that ended.
 
 ## Flaky tests and quarantine (ruling Q-29)
 
