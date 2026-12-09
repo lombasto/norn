@@ -230,8 +230,8 @@ test('B5 N2 an open question\'s chip is in the needs colour of its band, not min
 });
 
 // readable-text R2: a path chip's copy icon was a second box after the path - at 390 px it wrapped alone to the next line, the path broke
-// at its "-", and it was 20 x 14 px. The card's options at every width from 240 px to 370 px: the icon on its path's last line, each "/"
-// part on one line, 24 x 24 px under a touch screen's pointer, and the page never wider than the phone
+// at its "-", and it was 20 x 14 px. The card's options at every width from 240 px to 390 px: the icon on its path's last line (where the
+// last part, the icon and a stop fit the column at all), each "/" part on one line, 24 x 24 px under a touch pointer, no sideways scroll
 test('R2 the browser at 390 px (touch): a path chip\'s icon stands on its path\'s last line, a path breaks only at a "/", the icon is 24 x 24', { skip: skipWhy, timeout: 300000 }, async () => {
   const P = { ...Q, id: 'Q-7', options: [{ key: 'a', text: 'It now checks ids with RUN_ID from engine/lib/nid.mjs:14.' }, { key: 'b', text: 'the cases tests/pause.test.mjs, tests/resume.test.mjs and tests/dash-pause.test.mjs (17 rows, 0 red), and setup.mjs\'s doctor line' }] };
   const html = card(inboxPanel('needs', { items: [P] }, { ...ctx, project: 'kestrel' }), 'Q-7'), f = await fixture(); let pg;
@@ -241,9 +241,9 @@ test('R2 the browser at 390 px (touch): a path chip\'s icon stands on its path\'
     await pg.go(`${f.url}/?project=kestrel&tab=inbox`); await pg.until('!!document.body.dataset.ready', 90000);
     assert.equal(await pg.ev(`matchMedia('(pointer:coarse)').matches`), true, 'the page is under a touch pointer');
     const bad = JSON.parse(await pg.ev(`(() => { const box = document.createElement('div'); box.innerHTML = ${JSON.stringify(html)}; document.querySelector('main, #main, body').prepend(box); const out = [], n = box.querySelectorAll('.pcopy').length;
-      for (let w = 240; w <= 370; w += 2) { box.style.width = w + 'px';
+      for (let w = 240; w <= 390; w++) { box.style.width = w + 'px';
         for (const b of box.querySelectorAll('.pcopy')) { const pp = b.closest('.ppath').querySelector('.pp'), last = ([...pp.querySelectorAll('.ps')].at(-1) ?? pp).getClientRects(), l = last[last.length - 1], r = b.getBoundingClientRect(), mid = (r.top + r.bottom) / 2;
-          if (!(mid > l.top && mid < l.bottom && r.left >= l.right - 1)) out.push(w + ' px: the icon of ' + pp.textContent + ' is off its last line');
+          if (l.width + r.width + 20 <= b.closest('.prose').clientWidth && !(mid > l.top && mid < l.bottom && r.left >= l.right - 1)) out.push(w + ' px: the icon of ' + pp.textContent + ' is off its last line');
           if (r.width < 24 || r.height < 24) out.push(w + ' px: the icon of ' + pp.textContent + ' is ' + Math.round(r.width) + ' x ' + Math.round(r.height));
           for (const s of pp.querySelectorAll('.ps')) if (s.getClientRects().length > 1 || s.getBoundingClientRect().height > 1.5 * parseFloat(getComputedStyle(s).lineHeight)) out.push(w + ' px: ' + pp.textContent + ' breaks inside ' + s.textContent); } }
       return JSON.stringify({ n, out: out.slice(0, 12), wide: document.documentElement.scrollWidth }); })()`));

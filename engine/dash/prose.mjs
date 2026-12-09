@@ -128,17 +128,21 @@ export function shortPath(p) {
   const parts = String(p).split(/[\\/]+/).filter(Boolean);
   return parts.length <= 2 ? String(p) : `…/${parts.slice(-2).join('/')}`;
 }
+// readable-text R2: a path broke at its "-" and its copy icon wrapped alone; each "/" part is one box (base.css .ps), so it breaks only
+// after a "/" (inside a part only when that part is wider than the line). Chrome takes a break's white-space from the element that ends
+// before it: the parts before the last wrap (.pw), the chip (.pp nowrap) ends on the last part, so nothing breaks between it and the icon
+const pathParts = s => { const a = s.split(/(?<=\/)/).map(x => `<span class="ps">${esc(x)}</span>`); return (a.length > 1 ? `<span class="pw">${a.slice(0, -1).join('')}</span>` : '') + a.at(-1); };
 /** a path chip's opener once the server resolved it (POST /api/prose/resolve): { code: repo-relative path } opens Code at
  *  its line, { doc: Docs key } the Docs reader -> the button that stands where the plain path was (the page swaps it in: inbox-acts.mjs) */
 export function pathOpen(p, hit, project) {
   const [file, line] = splitLine(p), short = shortPath(file) + (line ? `:${line}` : ''), at = `${line ? ` data-line="${line}"` : ''}${project ? ` data-project="${esc(project)}"` : ''}`;
   const [act, where] = hit.code ? [`open-file" data-file="${esc(hit.code)}`, 'Code'] : [`open-doc" data-doc="${esc(hit.doc)}`, 'Docs'];
-  return `<button type="button" class="pp lnk" data-act="${act}"${at} title="${esc(`${p} - open in ${where}`)}">${esc(short)}</button>`;
+  return `<button type="button" class="pp lnk" data-act="${act}"${at} title="${esc(`${p} - open in ${where}`)}">${pathParts(short)}</button>`;
 }
 // a path names itself and its project (data-path): the page asks the server about it once a session and swaps the opener in
 function pathChip(p, ctx) {
   const [file, line] = splitLine(p), short = shortPath(file) + (line ? `:${line}` : '');
-  return `<span class="ppath" data-path="${esc(file)}"${pj(ctx)}${line ? ` data-line="${line}"` : ''}><code class="pp" title="${esc(p)}">${esc(short)}</code><button type="button" class="pcopy" data-act="copy-path" data-copy="${esc(p)}" title="Copy the path" aria-label="Copy the path">${icon('copy')}</button></span>`;
+  return `<span class="ppath" data-path="${esc(file)}"${pj(ctx)}${line ? ` data-line="${line}"` : ''}><code class="pp" title="${esc(p)}">${pathParts(short)}</code><button type="button" class="pcopy" data-act="copy-path" data-copy="${esc(p)}" title="Copy the path" aria-label="Copy the path">${icon('copy')}</button></span>`;
 }
 /** a GRD chip whose alarm the server found (POST /api/prose/resolve): a button that opens the run it was raised on, on its Summary */
 export const alarmOpen = (id, run, project, label = id) => `<button type="button" class="rid r-grd" data-act="open-alarm" data-run="${esc(run)}"${project ? ` data-project="${esc(project)}"` : ''} title="${esc(`${id}: open ${run}, where its alarm card is`)}">${esc(label)}</button>`;
