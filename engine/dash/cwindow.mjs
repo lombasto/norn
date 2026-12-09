@@ -37,7 +37,14 @@
 // pick, else the header's. o.open(p) re-points the conversation when it changes (index.html: chatView.open and the window's own stream).
 // The pick is kept per device with the header's project it was made under, and dropped when the header changes project (all projects too:
 // there the window shows the panel only) or the picked project is no longer registered. One project registered: nothing to switch to.
+// cw-looks B1 (RM-b-99, LOOK F1 F2 F3 F8 F13): the head and the bar drawn with icons.mjs. The head never leaves the window: the four places are
+// one group of icon buttons, "..." the sliders, Inbox the tray and the count; the words beside them show only where there is room, judged
+// from the width the window places (data-narrow under 560 px, data-wide from 700: never read from layout). The state is a dot and words
+// (under 560 px the dot and the clock while it works, the words in its title); the bar is the chat mark, the project, the state, the last
+// line, the bell and count, an open chevron.
 import { HOME_FILTERS, chatHead, sentState } from './home.mjs';
+import { icon } from './icons.mjs';
+import { esc } from './cells.mjs';
 export const DOCK_W = 460, DOCK_MIN = 1100, FLOAT_W = 452, FLOAT_H = 640, PHONE = 700, KEY = 'meta-cw', PANEL_W = 508;
 /** the state stream's keys the feed (GET /api/home: the thread's run, check-in and merge rows, the chat's status) may change on */
 export const FEED_KEYS = ['records', 'runs', 'state'];
@@ -45,7 +52,8 @@ const VIEWS = [['needs', 'Needs you'], ['now', 'Now'], ['orders', 'Orders'], ['r
 /** a link's hash -> the question id it opens the window on (#q=Q-n, a home's Q-b-n too), else null */
 export const questionOf = h => /^#q=(Q-(?:[a-z][a-z0-9]{0,15}-)?\d+)$/.exec(h ?? '')?.[1] ?? null;
 const MODES = ['minimized', 'floating', 'docked', 'maximized'], MARGIN = 8, MIN_W = 320, MIN_H = 240;
-const LABEL = { minimized: ['Min', 'Minimize to the bar'], floating: ['Float', 'Float over the page'], docked: ['Dock', 'Dock on the right (the page gets narrower)'], maximized: ['Max', 'Take the page area'] };
+const LABEL = { minimized: ['min', 'Minimize to the bar'], floating: ['float', 'Float over the page'], docked: ['dock', 'Dock on the right (the page gets narrower)'], maximized: ['max', 'Take the page area'] };   // [icon, its title and aria-label]
+const NARROW = 560, WIDE = 700;   // the head's words: the name and the state's words from NARROW px of window, the model's and "Inbox" from WIDE
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const num = v => (Number.isFinite(v) ? v : null);
 
@@ -91,20 +99,24 @@ export function createWindow({ doc = globalThis.document, win = globalThis.windo
   const mk = (tag, cls, text) => { const x = doc.createElement(tag); if (cls) x.className = cls; if (text) x.textContent = text; return x; };
   const el = mk('div', 'cw'); el.id = 'cwin'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', 'Controller'); el.hidden = true;
   const bar = mk('div', 'cw-bar'); bar.setAttribute('role', 'button'); bar.setAttribute('tabindex', '0'); bar.title = 'Open the controller';
-  const bProj = mk('b', 'cw-proj'), bState = mk('span', 'cw-state'), bLast = mk('span', 'cw-last'), bCount = mk('span', 'cw-count');
-  for (const x of [bProj, bState, bLast, bCount]) bar.appendChild(x);
-  const head = mk('div', 'cw-head'), hName = mk('b', 'cw-name', 'Controller'), hProj = mk('span', 'cw-proj'), hState = mk('span', 'cw-state'), tools = mk('span', 'cw-tools');
+  const ico = (cls, name, size) => { const x = mk('span', cls); x.innerHTML = icon(name, size); return x; };
+  // the state: a dot and the words (the words in its title too: a narrow head shows the dot and data-clock only, CSS)
+  const stateEl = () => { const x = mk('span', 'cw-state'); x.appendChild(mk('i', 'cw-dot')); x.appendChild(mk('span', 'cw-words')); x.dataset.clock = ''; return x; };
+  const bProj = mk('b', 'cw-proj'), bState = stateEl(), bLast = mk('span', 'cw-last'), bCount = mk('span', 'cw-count');
+  for (const x of [ico('cw-mark', 'chat', 18), bProj, bState, bLast, bCount, ico('cw-open', 'up')]) bar.appendChild(x);
+  const head = mk('div', 'cw-head'), hMark = ico('cw-mark', 'chat', 18), hName = mk('b', 'cw-name', 'Controller'), hProj = mk('span', 'cw-proj'), hState = stateEl(), tools = mk('span', 'cw-seg');
+  hMark.title = 'Controller'; tools.setAttribute('role', 'group'); tools.setAttribute('aria-label', 'Window place');
   // M1b: the switcher - the select names the window's project (hProj then hidden: one name)
   const sw = mk('select', 'cw-switch'); sw.setAttribute('aria-label', 'Project of this window'); sw.title = "Talk to another project's controller here (the page stays)"; sw.hidden = true; sw.addEventListener('change', () => pickTo(sw.value));
-  const ibtn = mk('button', 'ghost cw-ibtn', 'Inbox'); ibtn.type = 'button'; ibtn.dataset.cwp = 'inbox'; ibtn.title = 'The inbox beside the conversation'; ibtn.addEventListener('click', () => { s.panel = !s.panel; save(); place(); });
+  const ibtn = mk('button', 'ghost cw-ibtn'); ibtn.type = 'button'; ibtn.dataset.cwp = 'inbox'; ibtn.title = 'The inbox beside the conversation'; ibtn.addEventListener('click', () => { s.panel = !s.panel; save(); place(); });
   // X2b: the "..." opens the chat's head (home.mjs chatHead) under the head row
-  const more = mk('button', 'ghost cw-more', '…'); more.type = 'button'; more.dataset.cwp = 'more'; more.title = "Model, effort, context and today's cost"; more.setAttribute('aria-label', more.title); more.addEventListener('click', () => { hOn = !hOn; place(); });
+  const more = mk('button', 'ghost cw-more'); more.type = 'button'; more.dataset.cwp = 'more'; more.title = "Model, effort, context and today's cost"; more.setAttribute('aria-label', more.title); more.addEventListener('click', () => { hOn = !hOn; place(); });
   const cHead = mk('div', 'cw-chead');
-  for (const x of [hName, hProj, sw, hState, mk('span', 'spacer'), more, ibtn, tools]) head.appendChild(x);
+  for (const x of [hMark, hName, hProj, sw, hState, mk('span', 'spacer'), more, ibtn, tools]) head.appendChild(x);
   // X2a: the six filters (home.mjs HOME_FILTERS) under the head; the choice goes to the conversation and is kept per device
   const filters = mk('div', 'cw-filters'); filters.setAttribute('role', 'group'); filters.setAttribute('aria-label', 'Show');
   const fBtns = new Map(HOME_FILTERS.map(([f, name]) => { const b = mk('button', 'ghost', name); b.type = 'button'; b.dataset.cwf = f; b.addEventListener('click', () => { s.filter = f; save(); conv?.filter(f); place(); }); filters.appendChild(b); return [f, b]; }));
-  const btns = new Map(MODES.map(m => { const b = mk('button', 'ghost', LABEL[m][0]); b.type = 'button'; b.dataset.cw = m; b.title = LABEL[m][1]; b.setAttribute('aria-label', LABEL[m][1]); b.addEventListener('click', () => set(m)); tools.appendChild(b); return [m, b]; }));
+  const btns = new Map(MODES.map(m => { const b = mk('button', 'ghost cw-ib'); b.innerHTML = icon(LABEL[m][0]); b.type = 'button'; b.dataset.cw = m; b.title = LABEL[m][1]; b.setAttribute('aria-label', LABEL[m][1]); b.addEventListener('click', () => set(m)); tools.appendChild(b); return [m, b]; }));
   // the phone sheet's two tabs: Chat (the conversation and its box) and Inbox (the inbox panel: its four views and the list of the one shown)
   const tabs = mk('div', 'cw-tabs'), inbox = mk('div', 'cw-inbox'), views = mk('div', 'cw-views'), list = mk('div', 'cw-inlist');
   tabs.setAttribute('role', 'tablist'); inbox.setAttribute('role', 'tabpanel'); inbox.setAttribute('aria-label', 'Inbox'); views.setAttribute('role', 'group'); views.setAttribute('aria-label', 'Inbox views');
@@ -128,11 +140,17 @@ export function createWindow({ doc = globalThis.document, win = globalThis.windo
   function paint() {
     const P = barParts({ st, last: last(), count: n, now: now(), sent });
     const all = proj === 'all', name = all ? 'all projects' : proj, state = all ? '' : P.state, line = all ? '' : P.last;   // all projects: no one chat to say
-    bProj.textContent = name; hProj.textContent = name; bState.textContent = state; hState.textContent = state; bLast.textContent = line; bLast.title = line;
-    bCount.textContent = P.count; bCount.hidden = !P.count; bCount.title = P.count ? `${P.count} need you` : ''; ibtn.textContent = P.count ? `Inbox ${P.count}` : 'Inbox';
+    bProj.textContent = name; hProj.textContent = name; bLast.textContent = line; bLast.title = line; bLast.hidden = !line;   // none: the project takes its room (CSS)
+    const clock = st.busy ? / · (\d+:\d\d)\b/.exec(state)?.[1] ?? '' : '';   // home.mjs chatState: "doing · m:ss"
+    for (const x of [bState, hState]) { x.children[1].textContent = state; x.title = state; x.dataset.clock = clock; x.classList.toggle('busy', !!st.busy); x.children[0].classList.toggle('busy', !!st.busy); }
+    html1(bCount, P.count ? icon('bell', 14) + P.count : ''); bCount.hidden = !P.count; bCount.title = P.count ? `${P.count} need you` : '';
+    html1(ibtn, icon('inbox') + '<span class="cw-wd">Inbox</span>' + (P.count ? `<b class="cw-n">${P.count}</b>` : '')); ibtn.setAttribute('aria-label', P.count ? `Inbox, ${P.count} need you` : 'Inbox');
+    const mw = fed?.model ? [String(fed.model).replace(/^claude-/, '').replace(/-\d.*$/, ''), fed.effort].filter(Boolean).join(' · ') : '';   // the model's words as the picker's chip says them
+    html1(more, icon('sliders') + (mw ? `<span class="cw-wd">${esc(mw)}</span>` : ''));
     const nb = fBtns.get('needs'), nt = `needs you${n > 0 ? ' ' + n : ''}${approvals > 0 ? ` + ${approvals} to approve` : ''}`; if (nb && nb.textContent !== nt) nb.textContent = nt;
-    bState.classList.toggle('busy', !!st.busy); hState.classList.toggle('busy', !!st.busy);
   }
+  // a node's markup set only when it changes: paint runs every second while a turn works, and a focused button keeps its node
+  function html1(x, h) { if (x.innerHTML !== h) x.innerHTML = h; }
   // the panel's part of place(): shown (the sheet's Inbox tab, or the desktop's Inbox button), panel left and conversation right (docked:
   // the panel is beside the dock, CSS), the buttons' pressed state -> the floating box's left and width, widened to the left by the panel
   // so the conversation stays where it was. Just shown, it reads its view (a hidden panel reads nothing)
@@ -147,6 +165,8 @@ export function createWindow({ doc = globalThis.document, win = globalThis.windo
     const L = shown(), f = L.mode === 'floating', min = L.mode === 'minimized', sh = L.mode === 'sheet', k = sh && kb.bottom > 0, b = L.box, root = doc.documentElement, off = !proj, all = proj === 'all';   // no project yet: nothing to show; all projects: the panel only (X2d)
     const P = panelPlace(L, off, b, all), away = min || (sh && pane === 'inbox');
     el.hidden = off; el.dataset.mode = L.mode;
+    const w = min ? 0 : f ? P.w : L.mode === 'docked' ? DOCK_W : win.innerWidth, nw = String(w < NARROW), ww = String(w >= WIDE);   // the placed width, not a layout read (the window paints inside every page paint)
+    if (el.dataset.narrow !== nw) el.dataset.narrow = nw; if (el.dataset.wide !== ww) el.dataset.wide = ww;
     bar.hidden = !min; head.hidden = min; tabs.hidden = !sh; body.hidden = form.hidden = filters.hidden = away || all; pick.hidden = away || !all; more.hidden = all; cHead.hidden = !hOn || body.hidden; more.setAttribute('aria-expanded', String(hOn));
     for (const [f, x] of fBtns) x.setAttribute('aria-pressed', String(f === s.filter));
     const swOn = !off && !all && names?.length > 1 && names.includes(proj); sw.hidden = !swOn; hProj.hidden = swOn; if (swOn && sw.value !== proj) sw.value = proj;   // M1b

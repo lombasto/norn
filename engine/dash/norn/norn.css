@@ -280,7 +280,10 @@
 :root.norn .cw[data-mode=docked] { border-width: 0 0 0 calc(8 * var(--px)); }
 :root.norn .cw-head { border-bottom: calc(2 * var(--px)) solid var(--line); }
 :root.norn .cw-name { font-family: var(--pix); font-weight: 400; font-size: calc(8 * var(--px)); letter-spacing: 0; -webkit-font-smoothing: none; text-transform: uppercase; }
-:root.norn .cw-tools button, :root.norn .cw-count { border-radius: 0; }
+:root.norn .cw-head button, :root.norn .cw-count, :root.norn .cw-n, :root.norn .cw-dot { border-radius: 0; }
+/* cw-looks B1: the working dot pulses its ring (the one motion of the window), only under motion */
+:root.norn.motion .cw-dot.busy { animation: cw-pulse 1.2s steps(1, end) infinite; }
+@keyframes cw-pulse { 50% { box-shadow: none; } }
 :root.norn .dv-row.dv-cur { outline: calc(2 * var(--px)) solid var(--gold); }
 /* the drawers' close button (norn/assets.mjs closeBtn): one per look - the Norn art, else the classic SVG X (this sheet loads in
    both looks); a 44 px touch target */

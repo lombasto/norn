@@ -345,7 +345,7 @@ test('ci-suite --changed BASE: runs only the picked files of BASE...HEAD; nothin
   g('add', '-A'); g('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'pr');
   const r = run('--changed', 'main');
   assert.equal(r.status, 0, r.stdout + r.stderr);
-  assert.match(r.stdout, /3 file\(s\) changed since main: 2 test file\(s\) picked/);
+  assert.match(r.stdout, /3 file\(s\) changed since main \(1 added, removed or renamed\): 2 test file\(s\) picked/);
   assert.deepEqual([...r.stdout.matchAll(/ci-suite: start (\S+)/g)].map(m => m[1]).sort(), ['tests/a.test.mjs', 'tests/y.test.mjs']);
   const capped = run('--changed', 'main', '--max', '0');
   assert.deepEqual([...capped.stdout.matchAll(/ci-suite: start (\S+)/g)].map(m => m[1]), ['tests/y.test.mjs']);
@@ -416,4 +416,21 @@ test('ci-suite --changed BASE --max all: a change of a file only a folder-loaded
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.match(r.stdout, /1 file\(s\) changed since main: 1 test file\(s\) picked \(whole import graph\)/);
   assert.match(r.stdout, /^files=1$/m);
+});
+
+// pick-lists S1 (RM-b-73): the PR pick reads `git diff --name-status` of the same range, so a `// lists:` test runs when the change adds,
+// removes or renames a file in the folder it lists (both sides of a rename), and not for an edit
+test('ci-suite --changed BASE --max all: a // lists: test is picked for an added, a removed and a renamed file, not for an edited one', () => {
+  const t = mkTmp('meta-ci-lists-'), g = (...a) => spawnSync('git', ['-C', t, ...a], { encoding: 'utf8', windowsHide: true });
+  const w = (f, s) => { fs.mkdirSync(path.dirname(path.join(t, f)), { recursive: true }); fs.writeFileSync(path.join(t, f), s); };
+  w('engine/lib/a.mjs', 'export const a = 1;\n'); w('engine/lib/b.mjs', 'export const b = 1;\n'); w('known.txt', '');
+  w('tests/rows.test.mjs', "// every module in one row\n// lists: engine/lib/*.mjs\nimport test from 'node:test';\ntest('rows', () => {});\n");
+  g('init', '-q', '-b', 'main'); g('add', '-A'); g('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'base');
+  const plan = (name, change) => { g('switch', '-q', '-C', name, 'main'); change(); g('add', '-A'); g('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', name);
+    const r = spawnSync(process.execPath, [CI, '--known', 'known.txt', '--changed', 'main', '--max', 'all', '--plan'], { cwd: t, encoding: 'utf8', windowsHide: true });
+    assert.equal(r.status, 0, r.stdout + r.stderr); return r.stdout; };
+  assert.match(plan('edit', () => w('engine/lib/a.mjs', 'export const a = 2;\n')), /1 file\(s\) changed since main: 0 test file\(s\) picked/);
+  assert.match(plan('add', () => w('engine/lib/c.mjs', 'export const c = 1;\n')), /1 file\(s\) changed since main \(1 added, removed or renamed\): 1 test file\(s\) picked/);
+  assert.match(plan('remove', () => fs.rmSync(path.join(t, 'engine/lib/b.mjs'))), /1 file\(s\) changed since main \(1 added, removed or renamed\): 1 test file\(s\) picked/);
+  assert.match(plan('rename', () => { fs.mkdirSync(path.join(t, 'docs')); fs.renameSync(path.join(t, 'engine/lib/b.mjs'), path.join(t, 'docs/b.mjs')); }), /1 file\(s\) changed since main \(2 added, removed or renamed\): 1 test file\(s\) picked/);
 });

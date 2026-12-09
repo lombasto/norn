@@ -25,7 +25,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn, execFileSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { parseKnown, judge, suiteEnv, pickTests, isBrowserTest, timeRow, pulseLine, CENSUS_PRELOAD, censusEnv, censusCount } from '../lib/cisuite.mjs';
+import { parseKnown, judge, suiteEnv, pickTests, nameStatusOf, isBrowserTest, timeRow, pulseLine, CENSUS_PRELOAD, censusEnv, censusCount } from '../lib/cisuite.mjs';
 import { procsNaming, leakAfter } from '../lib/testprocs.mjs';
 import { killTree } from '../lib/killtree.mjs';
 import { treeOf } from '../lib/kills.mjs';
@@ -122,15 +122,16 @@ const report = ({ picked, rows = [], fails = [], leaks = [], hangs = [], quiet =
 };
 if (changed) {
   let diff;
-  try { diff = execFileSync('git', ['diff', '--name-only', '--relative', `${changed}...HEAD`], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }); }
+  try { diff = execFileSync('git', ['diff', '--name-status', '--relative', `${changed}...HEAD`], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }); }
   catch (e) { console.error(`ci-suite: git diff ${changed}...HEAD failed: ${String(e.stderr || e.message).trim()}`); process.exit(2); }
-  const paths = diff.split('\n').map(fwd).filter(Boolean);
+  // pick-lists S1: --name-status, so the pick also knows the paths a folder listing sees change (added, removed, both sides of a rename)
+  const { changed: paths, listed } = nameStatusOf(diff);
   const read = f => { try { return fs.readFileSync(f, 'utf8'); } catch { return null; } };
   // pr-pick S1 (DEC-a-794): --max all is the pull request pick, the whole import graph; a number (or the default 20) is the worker's one level
   // the tracked files a `// loads:` header matches (W9A: a folder load is an import of its loader); listed only when a module has one
   const listing = () => execFileSync('git', ['ls-files'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, maxBuffer: 64 * 2 ** 20 }).split('\n').map(fwd).filter(Boolean);
-  const graph = max === Infinity, p = pickTests(paths, files, read, max ?? 20, null, { graph, files: listing });
-  console.log(`ci-suite: ${paths.length} file(s) changed since ${changed}: ${p.run.length} test file(s) picked${graph ? ' (whole import graph)' : ''}`);
+  const graph = max === Infinity, p = pickTests(paths, files, read, max ?? 20, null, { graph, files: listing, listed });
+  console.log(`ci-suite: ${paths.length} file(s) changed since ${changed}${listed.length ? ` (${listed.length} added, removed or renamed)` : ''}: ${p.run.length} test file(s) picked${graph ? ' (whole import graph)' : ''}`);
   if (p.left.length) console.log(`ci-suite: ${p.left.length} more import a changed file, left to the full suite after the merge: ${p.left.join(' ')}`);
   if (!p.run.length) { console.log('ci-suite: no test file to run'); if (plan) planLines([]); report({ picked: [] }); process.exit(0); }
   files = p.run;

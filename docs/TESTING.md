@@ -106,6 +106,14 @@ rounds); the scope hook enforces it at each test command and the run-end Done ch
   `// reads: .github/workflows/*.yml, docs/TESTING.md` (repo-relative globs split on commas: `**` any directories, `*` within
   one segment, `?` one character; several lines add up). The matched files join the key, `--changed` and the PR pick run the
   test when one changes, and `norn tests for <file>` names it. A test that starts the CLI, the dashboard server or another process does not import the code it tests: it declares that code with `// reads:` (tests/done-slop.test.mjs: `// reads: engine/lib/slop/**`), or no pick sees a change to it (PR #332, DEC-a-794).
+- **A test that checks a folder's listing declares it.** A test that asserts on what a repo folder holds (every engine/lib file in
+  one code-areas.json row, every `pages/*-acts.mjs` module) turns red when a file there is added, removed or renamed, never when
+  one is edited; `// reads: engine/lib/**` would pick it for every edit (a hub, refused). It says `// lists: engine/lib/**` in the
+  same leading comment, with the same globs: the PR pick (`git diff --name-status` of its range) and `--changed` (against the merge
+  base, plus the untracked files) run it when a listed path, an added, removed or either side of a renamed one, matches. The Done
+  check, which knows no status, counts a changed path HEAD does not hold or the tree lost. tests/reads-headers.test.mjs finds the
+  tests whose code lists a repo folder (`readdirSync`, `git ls-files`) and asks for a header that covers it, or a reason on its
+  list (PRs #748 and #756 each added an engine/lib file and turned main red on tests/codemapgraph.test.mjs).
 - **A module that loads a folder declares it.** A module imported by a computed path (engine/lib/folder.mjs `loadFolder`: a
   command or route module registers by being in its folder) is in no import line, so no pick and no key would see it. The
   module that loads the folder says so in its leading comment, beside where a test says `// reads:`, and with the same globs:

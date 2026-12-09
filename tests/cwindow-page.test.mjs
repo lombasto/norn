@@ -87,3 +87,32 @@ test('the browser: a fresh load on Lanes shows the project\'s run, check-in and 
     assert.equal(await pg.ev(`document.documentElement.scrollWidth <= innerWidth + 1`), true, 'no sideways scroll');
   } finally { await pg.close(); await f.done(); }
 });
+
+// cw-looks B1 (RM-b-99, LOOK F1): at 452 px the head was wider than the window - Float cut in half, Dock and Max out of reach, a Tab onto
+// Max scrolled the whole window sideways. With the longest content the head meets (a turn running, a 29-letter project: written into the
+// head's own nodes, as a paint would), every place button ends inside the window, and a focus on the last one scrolls nothing
+const tools = `(() => { const w = document.getElementById('cwin'), wr = w.getBoundingClientRect();
+  return JSON.stringify({ mode: w.dataset.mode, narrow: w.dataset.narrow, win: Math.round(wr.right), w: Math.round(wr.width), scroll: w.scrollLeft, headScroll: w.querySelector('.cw-head').scrollLeft, doc: document.documentElement.scrollWidth, vw: innerWidth,
+    btns: [...w.querySelectorAll('.cw-head [data-cw]')].filter(b => b.getClientRects().length).map(b => [b.dataset.cw, Math.round(b.getBoundingClientRect().right)]) }); })()`;
+const longest = `(() => { const h = document.querySelector('#cwin .cw-head'), name = 'northwind-fulfilment-pilot-xy'; for (const p of h.querySelectorAll('.cw-proj')) p.textContent = name;
+  const o = h.querySelector('.cw-switch option:checked'); if (o) o.textContent = name;
+  const s = h.querySelector('.cw-state'); s.querySelector('.cw-words').textContent = 'running Bash · 0:02'; s.title = 'running Bash · 0:02'; s.dataset.clock = '0:02'; s.querySelector('.cw-dot').classList.add('busy'); s.classList.add('busy'); return name.length; })()`;
+
+test('the browser: at 452 px, floating and docked, every place button ends inside the window and a focus on the last scrolls nothing', { skip: skipWhy, timeout: 180000 }, async () => {
+  const f = await fixture(), pg = await openPage([1440, 900]);
+  try {
+    await pg.go(`${f.url}/?project=kestrel&tab=lanes`);   // the page's origin first: its localStorage holds the place
+    for (const mode of ['floating', 'docked']) {
+      await pg.ev(`localStorage.setItem('meta-cw', JSON.stringify({ mode: '${mode}', open: '${mode}' })), true`);
+      await pg.go(`${f.url}/?project=kestrel&tab=lanes`);
+      assert.ok(await pg.until(`document.body.dataset.ready === 'lanes' && document.getElementById('cwin')?.dataset.mode === '${mode}'`, 90000), `Lanes painted with the window ${mode}`);
+      assert.equal(await pg.ev(longest), 29, 'a 29-letter project');
+      const r = JSON.parse(await pg.ev(tools));
+      assert.ok(r.w <= 460 && r.narrow === 'true', `${mode}: a narrow window: ${JSON.stringify(r)}`); assert.equal(r.btns.length, 4, `${mode}: the four places: ${JSON.stringify(r)}`);
+      for (const [m, right] of r.btns) assert.ok(right <= r.win, `${mode}: ${m} ends inside the window: ${JSON.stringify(r)}`);
+      await pg.ev(`document.querySelector('#cwin .cw-head [data-cw="maximized"]').focus(), true`);
+      const after = JSON.parse(await pg.ev(tools));
+      assert.equal(after.scroll, 0, `${mode}: a focus on Max scrolls nothing: ${JSON.stringify(after)}`); assert.equal(after.headScroll, 0, `${mode}: nor the head: ${JSON.stringify(after)}`); assert.ok(after.doc <= after.vw + 1, `${mode}: no sideways scroll: ${JSON.stringify(after)}`);
+    }
+  } finally { await pg.close(); await f.done(); }
+});
