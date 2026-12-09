@@ -1,5 +1,5 @@
 // slop-here S1: a hand `norn slop check` stored at the run's head does not stand in for the run's own check when a voice is routed (the
-// run end's voice read was skipped on 106 of 592 run ends); `norn slop check` inside a run reads the run's state and project (runWhere);
+// run end's voice read was skipped on 106 of 592 run ends); `norn slop check` inside a run reads the run's state and project (shared.mjs `where`);
 // a rule that could not run and holds nothing gets one row per reason before the summary. Temp repos and states, the fake voice only.
 // reads: engine/lib/slop/runend.mjs, engine/lib/slop/cli.mjs, engine/bin/cmd/libs.mjs, engine/lib/slop/host.mjs
 import test from 'node:test';
