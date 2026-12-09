@@ -74,6 +74,20 @@ async function dash(sb, projects = []) {
 const projectFile = (sb, name = 'tide') => path.join(sb.home, '.norn', 'projects', name, 'project.json');
 const stateOf = (sb, name = 'tide') => path.join(sb.root, 'state', name);
 
+// CI-48319175398: the dashboard shares this process's event loop; the row's sync git calls and scan held it past the server's keep-alive
+// timeout (5 s) on a slow Windows runner, so fetch's pooled socket was due for the server's close and the next request was reset
+// (ECONNRESET). Two stalled rounds: the race hits the round whose socket was reused.
+test("the file's dashboard helper: requests after the loop stalled past the server's keep-alive timeout still reach the server", async () => {
+  const d = await dash(sandbox()), stall = () => { const t = Date.now(); while (Date.now() - t < d.app.server.keepAliveTimeout + 1000) { /* a stalled loop */ } };
+  try {
+    for (let i = 0; i < 2; i++) {
+      assert.deepEqual((await d.get('/api/projects')).projects, []);
+      stall();
+      assert.equal((await d.post('/api/no-such-route', {})).status, 404);
+    }
+  } finally { await d.close(); }
+});
+
 // ---------- the routes ----------
 test('zero projects: the dashboard starts, serves the page and lists none; scan writes nothing; Add a project registers and the list re-reads', async () => {
   const sb = sandbox(), tide = repo(sb), other = repo(sb, 'other', { 'README.md': '# other\n' });
