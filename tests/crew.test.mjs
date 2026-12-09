@@ -241,15 +241,19 @@ test('one run per dwarf under two concurrent launches (two processes, one crew l
 test('a pinned lane: its queued row names the dwarf; a busy pin waits (queued, with the term), the walk says so', async () => {
   const d = sandbox();
   d.lane('a');
-  const first = startRun(d.sleep({ lane: 'b' }));   // hires the first dwarf
+  const pre = path.join(d.t, 'slow-boot.cjs');
+  fs.writeFileSync(pre, `if (require('node:worker_threads').isMainThread) { const a = process.argv[1] || ''; const ms = /supervisor\\.mjs$/.test(a) ? 14000 : /norn\\.mjs$/.test(a) ? 9500 : 0; if (ms) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); }\n`);
+  const was = process.env.NODE_OPTIONS, held = `${was ? was + ' ' : ''}--require ${JSON.stringify(pre)}`;
+  process.env.NODE_OPTIONS = held;
+  let first; try { first = startRun(d.sleep({ lane: 'b' })); } finally { if (was === undefined) delete process.env.NODE_OPTIONS; else process.env.NODE_OPTIONS = was; }   // hires the first dwarf
   try {
     const { id, name } = Object.values(d.dwarves())[0];
-    const pin = norn(['crew', 'pin', id, '--lane', 'demo/a', '--state', d.state, '--as', 'owner', '--why', 'knows lane a']);
+    const pin = norn(['crew', 'pin', id, '--lane', 'demo/a', '--state', d.state, '--as', 'owner', '--why', 'knows lane a'], { NODE_OPTIONS: held });
     assert.equal(pin.code, 0, pin.err);
     assert.equal(pin.out, `DEC-1: pin ${name} to demo/a`);
     assert.deepEqual(lanePins(d.state), { a: { id, name } });
     const q = startRun(d.sleep({ lane: 'a', stage: 'S1', queue: true }));
-    assert.equal(q.queued, true);
+    assert.equal(q.queued, true, `${first.run}: ${JSON.stringify(d.item(first.run).history.findLast(h => h.ev === 'lost')?.data ?? null)}`);
     assert.equal(q.why, `dwarf: ${name} is busy on ${first.run}`);
     const row = queueOf(Object.values(loadState(d.state).items).filter(i => i.kind === 'run'), lanePins(d.state)).find(r => r.id === q.run);
     assert.deepEqual(row.dwarf, { id, name });
@@ -258,7 +262,7 @@ test('a pinned lane: its queued row names the dwarf; a busy pin waits (queued, w
     const other = startRun(d.opts({ lane: 'c' }));
     await runEnded(d.state, other.run);
     assert.notEqual(d.item(other.run).data.dwarf, id, 'a pinned dwarf takes no other lane\'s run');
-  } finally { d.stopAll(); }
+  } finally { d.stopAll(); const { killTree } = await import('../engine/lib/killtree.mjs'); killTree(first?.pid); }
 });
 
 test('norn crew: list shows the full name; retire drops the pins in the same decision, recall brings the dwarf back; each act is a DEC', () => {
