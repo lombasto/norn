@@ -23,6 +23,7 @@ class El {
   get firstChild() { return this.children[0] ?? null; }
   setAttribute(k, v) { this.attrs[k] = String(v); } getAttribute(k) { return this.attrs[k] ?? null; }
   addEventListener(k, fn) { this.on[k] = fn; }
+  focus(o) { this.w.active = this; this.w.focusOpts = o; }   // B10b: the document's active element (fakeDoc)
   appendChild(c) { return this.insertBefore(c, null); }
   insertBefore(c, ref) { c.parentNode?.children.splice(c.parentNode.children.indexOf(c), 1); const i = ref ? this.children.indexOf(ref) : -1; if (i < 0) this.children.push(c); else this.children.splice(i, 0, c); c.parentNode = this; return c; }
   remove() { if (this.parentNode) { this.parentNode.children.splice(this.parentNode.children.indexOf(this), 1); this.parentNode = null; } }
@@ -39,7 +40,7 @@ function parse(h, w) {
       if (k === 'class') el.className = val; else if (k === 'id') el.id = val; else if (k === 'hidden') el.hidden = true; else if (k.startsWith('data-')) el.dataset[k.slice(5).replace(/-(\w)/g,(_, x) => x.toUpperCase())] = val; else el.attrs[k] = val; }
     el.innerHTML = h.slice(m.lastIndex, end); out.push(el); i = c ? re.lastIndex : h.length; }
 }
-const fakeDoc = () => { const w = { n: 0, texts: 0 }; return { w, createElement: t => new El(t, w), createTextNode: d => { w.texts++; return new Text(d, w); } }; };
+const fakeDoc = () => { const w = { n: 0, texts: 0 }; return { w, get activeElement() { return w.active ?? null; }, createElement: t => new El(t, w), createTextNode: d => { w.texts++; return new Text(d, w); } }; };
 
 const T = s => new Date(Date.parse('2026-12-07T10:00:00.000Z') + s * 1000).toISOString();
 const LINES = [{ ts: T(0), kind: 'segment', n: 1, why: 'first' }, { ts: T(1), kind: 'owner', text: 'hello' }, { ts: T(2), kind: 'text', text: 'hi there' }, { ts: T(3), kind: 'turn', ok: true }];
@@ -300,4 +301,16 @@ test('B10 scrolled up a "newest" button counts the new lines without moving the 
   L.scroll(L.r.scrollHeight); assert.equal(b.hidden, true, 'his own scroll to the end: it goes');
   L.scroll(L.r.scrollTop - 600); assert.doesNotMatch(b.innerHTML, /·/, 'and the count with it');
   await h.view.open('p'); assert.equal(L.gap(), 0, 'a project switch: at the end'); assert.equal(b.hidden, true, 'and no button');
+});
+
+// cw-scroll B10b (RM-b-99): a press hides the focused button, so the focus fell to the page body (the next Tab began at the page's top). It
+// goes to the thread's scroller (tabindex -1, not scrolled by the focus): the arrow keys and Page Up scroll the thread, Tab goes on to the box.
+// Not to the box: on a phone that opens the keyboard over the lines he asked for. Mouse, touch and keys give the one click: one rule
+test('B10b a press on "newest" puts the focus on the thread\'s scroller, not the page body nor the box', async () => {
+  const h = mk(turnsOf(20)), L = laid(h); await h.view.open('p');
+  const b = deep(h.view.root, 'chat-newest'); L.scroll(L.r.scrollTop - 600); assert.equal(b.hidden, false, 'scrolled up: there');
+  b.focus(); b.on.click();
+  assert.equal(b.hidden, true, 'the press hides it'); assert.equal(h.doc.activeElement, h.view.root, 'the focus is on the scroller');
+  assert.equal(String(h.view.root.tabIndex), '-1', 'focusable by script, not a Tab stop of its own'); assert.equal(h.doc.w.focusOpts?.preventScroll, true, 'the focus scrolls nothing');
+  assert.equal(L.gap(), 0, 'and the place is the end');
 });

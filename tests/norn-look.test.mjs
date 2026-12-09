@@ -229,3 +229,19 @@ test('the phone page bar: its cells share 390 px, a label wraps inside its cell,
   assert.ok(longest * 0.75 * px <= 390 / cells, `${longest} letters at ${px}px (${longest * 0.75 * px}px) fit a ${390 / cells}px cell`);
   assert.ok(!/white-space\s*:\s*nowrap/.test(nbl), 'the Norn label does not undo the wrap');
 });
+
+// cw-scroll B10b (RM-b-99): the chat's "newest" button (cwindow.css) took the classic pill in the sheet under the Norn look - the sheet's rule
+// `.cw[data-mode=sheet] .chat-newest` (0,3,0) beat the look's `:root.norn button` (0,2,1). The look squares it in every mode by a selector that
+// out-weighs the sheet's (not file order, not !important) and floats it on the floating window's hard shadow (its offset and variables, no blur)
+test('the newest button under the Norn look: square by specificity over the sheet rule, the floating window\'s hard shadow on each ground', () => {
+  const spec = sel => (sel.match(/[.[]|:(?!:)/g) ?? []).length;   // classes, attributes and pseudo-classes: (0,n,0), the column that decides here
+  const nr = rules(css.replace(/@media[^{]*\{/g, '')), sheet = rules(fs.readFileSync(path.join(DASH, 'css', 'cwindow.css'), 'utf8')).find(r => r.sel === '.cw[data-mode=sheet] .chat-newest');
+  assert.ok(sheet && /border-radius\s*:\s*22px/.test(sheet.body), 'the classic sheet pill stays');
+  const of = re => nr.filter(r => /\.chat-newest\b/.test(r.sel) && re.test(r.body)).flatMap(r => r.sel.split(',').map(s => ({ sel: s.trim(), body: r.body })));
+  const sq = of(/border-radius\s*:\s*0\b/); assert.ok(sq.length, 'a Norn rule squares the newest button');
+  for (const r of sq) { assert.ok(spec(r.sel) > spec(sheet.sel), `${r.sel} out-weighs ${sheet.sel}`); assert.ok(!/!important/.test(r.body), 'not by !important'); }
+  const fl = g => nr.find(r => r.sel.includes(`:root.norn[data-ground=${g}] .cw[data-mode=floating]`) && /box-shadow/.test(r.body)).body.match(/box-shadow\s*:\s*([^;]+)/)[1].trim();
+  for (const g of ['dark', 'light']) { const sh = of(/box-shadow/).filter(r => r.sel.startsWith(`:root.norn[data-ground=${g}]`));
+    assert.ok(sh.length, `${g}: a Norn shadow on the newest button`);
+    for (const r of sh) { assert.equal(r.body.match(/box-shadow\s*:\s*([^;]+)/)[1].trim(), fl(g), `${g}: the floating window's shadow`); assert.ok(spec(r.sel) > spec(sheet.sel), r.sel); } }
+});
