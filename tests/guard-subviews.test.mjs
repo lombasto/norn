@@ -124,6 +124,20 @@ test('RM-42 S2 row 5: Slop > By age carries the structure series as one chart be
   assert.match(renderTab('slop', { ...s, limit: SUB_CAP, sub: 'age', age: { trend: g.trend, structure: { error: 'Unexpected token' } }, parts_loading: false }, {}), /could not be read: Unexpected token/);
 });
 
+// CI-48418615902: the state the 390 px row read across. A summary whose sig moved after the By age paint (the instruction scan landing
+// flips `pending`) keys a new part: the stream render paints the loading mark, #slop-structure and its now line both gone, until it lands
+test('RM-42 S2 row 5: a summary that changes after the By age paint repaints the loading mark, the structure chart and its now line gone together', async () => {
+  const g = { ...bigGuard(), structure: structureOf(structDays()) }, s0 = guardSummary({ ...g, pending: true }), s1 = guardSummary(g);
+  assert.notEqual(s0.sig, s1.sig, 'the scan landing moves the sig');
+  const d0 = await loadTab('slop', 'kestrel', async () => s0, { sub: 'age' }), part = guardPart(g, 'age');
+  const parts = { slop: { key: partsKey('slop', 'kestrel', d0), data: part } };
+  assert.match(renderTab('slop', await loadTab('slop', 'kestrel', async () => s0, { sub: 'age', parts }), {}), /id="slop-structure"[^]*id="slop-structure-now"/, 'the first paint: both');
+  const d1 = await loadTab('slop', 'kestrel', async () => s1, { sub: 'age', parts }), html = renderTab('slop', d1, {});
+  assert.equal(d1.parts_loading, true);
+  assert.match(html, /id="slop-sub-loading"/);
+  assert.doesNotMatch(html, /id="slop-structure/);
+});
+
 test('RM-42 S2 row 5: at 390 px Slop > By age shows the structure chart and nothing scrolls sideways', { skip: skipWhy, timeout: 180000 }, async () => {
   const f = await fixture(); let pg;
   try {
@@ -132,9 +146,11 @@ test('RM-42 S2 row 5: at 390 px Slop > By age shows the structure chart and noth
     pg = await openPage([390, 844]);
     await pg.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
     await pg.go(`${f.url}/?project=kestrel&tab=slop&sub=age`);
-    assert.ok(await pg.until(`!!document.querySelector('#slop-structure') && !document.querySelector('#slop-sub-loading')`, 60000), 'the structure chart painted in By age');
-    assert.match(await pg.ev(`document.querySelector('#slop-structure-now').textContent`), /488 of 16,974 functions over a cap/);
-    assert.equal(await pg.ev('document.documentElement.scrollWidth'), 390, 'no sideways scroll on a phone');
+    // one evaluation reads the chart, its now line and the width on the same paint: a stream render after the first paint (the
+    // instruction scan landing moves the summary's sig, the row above) repaints the loading mark between two reads (CI-48418615902)
+    const seen = JSON.parse(await pg.until(`document.querySelector('#slop-structure') && document.querySelector('#slop-structure-now') && JSON.stringify({ now: document.querySelector('#slop-structure-now').textContent, w: document.documentElement.scrollWidth })`, 60000));
+    assert.match(seen.now, /488 of 16,974 functions over a cap/);
+    assert.equal(seen.w, 390, 'no sideways scroll on a phone');
   } finally { await pg?.close(); await f.done(); }
 });
 
