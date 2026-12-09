@@ -12,6 +12,7 @@ import { fixture, SID } from './helpers/dash-fixture.mjs';
 import { record, loadState } from '../engine/lib/records.mjs';
 import { usageWeek } from '../engine/lib/usageweek.mjs';
 import { weekStart } from '../engine/lib/cost.mjs';
+import { fmtTime } from '../engine/dash/cells.mjs';
 
 const getter = f => async r => { const x = await f.get(r); if (x.status !== 200) throw new Error(`${r} -> ${x.status} ${x.data.error}`); return x.data; };
 // usage-context S1b: an ended Claude run is priced from its session in the account cache only, and the fixture's transcript predates its
@@ -177,6 +178,17 @@ test('Spend: the guard row shows stale beside a model calibrated in an older wee
   assert.match(txt(s.fc), /Fable ~3\.0 % of the 95 % stop stale/); assert.equal((s.fc.match(/class="chip warn">stale</g) || []).length, 1);
   const ok = await shows([m('ok', 83)]);
   assert.doesNotMatch(ok.guard + ok.fc, /stale/);
+});
+
+// rate-override S3 (DEC-b-200): the Forecast card's rate row keeps the measured rate over the cap and says who lifted the hold until when
+// (forecastOf's lift); no lift = no such words
+test('Spend: the forecast card\'s rate row says the hold is lifted, by whom and until when, beside the true rate', () => {
+  const txt = h => h.replace(/<[^>]+>/g, ''), now = Date.parse('2026-12-08T15:00:00Z'), until = '2026-12-08T16:35:00Z';
+  const f = { weekly: 40, stop: 95, rate: 0.9, cap: 0.43, over: true, rateOk: true, lift: { by: 'dashboard', until }, reset: null, line: 'x' };
+  const fc = forecastCard(f, now);
+  assert.match(txt(fc), new RegExp(`0\\.90 %/h of the [\\d.]+ %/h cap · hold lifted by dashboard until ${fmtTime(until, now)}`));
+  assert.match(fc, /class="bar hot"/, 'the measured rate is still over the cap');
+  assert.doesNotMatch(txt(forecastCard({ ...f, lift: null, rateOk: false }, now)), /lifted/);
 });
 
 // usage-context S1c (DEC-b-510): the outside figure split as norn usage splits it - hand sessions (a project's folders, on no run), Norn chat
