@@ -127,6 +127,10 @@ test('literal samples: every term kind has its code and words, never the raw ter
   const lim = waitWords(Object.keys(LITERAL).find(t => t.startsWith('limit:')));
   assert.match(lim.fix, /route the work/); assert.equal(lim.clears, 'by itself at the reset');
   assert.equal(waitWords('usage: RATE_OK=0').setting, 'usage_rate_cap_pct_per_h');
+  // rate-override S2 (DEC-b-200): the rate hold's fix names the owner's timed lift and carries its command; a check-in never lifts
+  const rl = waitWords('usage: RATE_OK=0');
+  assert.equal(rl.command, 'norn rate lift'); assert.equal(rl.lift, true);
+  assert.match(rl.fix, /norn rate lift --why W/); assert.match(rl.fix, /a check-in never lifts/);
   // usage-onereading S2: the words read the account reading (liveusage.usageReading): its next reset; a model rated: false = as calibrated
   const fab = waitWords('usage: Fable 96.0 % >= guard 95 %', { reading: { next: '2026-12-02T14:00:00.000Z', models: [{ family: 'fable', rated: true, calib_at: '2026-11-30T09:00:00Z' }] } });
   assert.equal(fab.setting, 'weekly_stop_pct');

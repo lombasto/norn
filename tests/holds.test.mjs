@@ -68,6 +68,10 @@ test('trackHold / holdItem / holdNoticeDue: one episode, its since kept, one not
   assert.equal(trackHold(state, [row('RUN-1', ['usage: RATE_OK=0'])], { now: T + 130 * 60000 }).since, '2026-11-17T02:10:00.000Z', 'a new term = a new episode');
   assert.equal(readHold(state).notified, null);
   assert.equal(trackHold(state, [row('RUN-1', [])], { now: T + 140 * 60000 }), null);
+  // rate-override S2: the rate hold's card carries the lift's command and flag (waitwords extra), so the Inbox can offer the lift
+  trackHold(state, [row('RUN-1', ['usage: RATE_OK=0'])], { now: T });
+  const rl = holdItem(readHold(state), { now: T + 61 * 60000 });
+  assert.equal(rl.command, 'norn rate lift'); assert.equal(rl.lift, true); assert.match(rl.fix, /norn rate lift --why W/);
   assert.equal(fs.existsSync(path.join(state, 'hold.json')), false, 'level-triggered: the file is gone with the hold');
 });
 

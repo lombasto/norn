@@ -9,6 +9,7 @@ import { mkTmp } from './helpers/tmp.mjs';
 import { frozenContext, isActionCall, baselineActions, parseActions, scoreTick, tickContext, sampleTicks, evalPrompt,
   replayTick, findBudget, summarize, ANSWER_FORM } from '../engine/lib/eval/checkin.mjs';
 import { HEADLESS_CORE } from '../engine/lib/harness/common.mjs';
+import { checkinText, CHECKIN_MINOR_PROMPT } from '../engine/lib/tick.mjs';
 
 const J = o => JSON.stringify(o);
 const tu = (id, name, input) => J({ type: 'assistant', message: { content: [{ type: 'tool_use', id, name, input }] } });
@@ -260,4 +261,13 @@ test('the writers\' rule: CHECKIN.md, CONTROLLER.md and HEADLESS_CORE carry one 
     all += words(m[0].replace(/^\s*-\s/, ''));   // a list marker is no word of the rule
   }
   assert.ok(all <= 60, `the rule costs ${all} words in all`);
+});
+
+// rate-override S2 (DEC-b-200): both rendered check-in prompts say a lift line in STATUS is the owner's word, and a check-in never lifts
+test('the rendered check-in prompts (full and minor) hold the rate lift sentence', () => {
+  const state = mkTmp('meta-ck-lift-'), p = { name: 'p', root: state, state };
+  for (const template of [undefined, CHECKIN_MINOR_PROMPT]) {
+    const txt = checkinText(p, template ? { template } : {});
+    assert.match(txt, /`- rate hold lifted: \.\.\.` line in STATUS is the owner's word[^\n]*RATE_OK=1[^\n]*near the cap[^\n]*a check-in never runs `norn rate lift`/, template ?? 'CHECKIN.md');
+  }
 });

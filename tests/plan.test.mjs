@@ -179,6 +179,13 @@ test('forecast arithmetic: rate vs cap, weekly vs the stop, "lasts to the reset"
   assert.equal(forecastOf({ reading: null, budget: {}, now: NOW }).line, 'usage not measured yet', 'no reading (none yet, or counted under another budget): unknown');
 });
 
+test('forecastOf: the owner\'s rate lift from the reading (lift { until, by }), null with none; the measured rate and over stay', () => {
+  const until = '2026-11-12T12:00:00.000Z', f = forecastOf({ reading: { ...READING(2.5), rateOK: true, lift: { by: 'owner', until } }, budget: { weekly_stop_pct: 95 }, now: NOW });
+  assert.deepEqual(f.lift, { until, by: 'owner' }); assert.equal(f.over, true); assert.equal(f.rateOk, true); assert.equal(f.rate, 2.5);
+  assert.equal(forecastOf({ reading: READING(0.62), budget: { weekly_stop_pct: 95 }, now: NOW }).lift, null);
+  assert.equal(forecastOf({ reading: null, budget: {}, now: NOW }).lift, null);
+});
+
 test('norn plan: the text and --json from a state dir (read-only), usage errors exit 2', async () => {
   const { spawnSync } = await import('node:child_process');
   const fs = await import('node:fs'), path = await import('node:path'), { mkTmp } = await import('./helpers/tmp.mjs');
