@@ -236,6 +236,15 @@ export function caseIds(file, rows) {
   }
   return out.map(x => ({ id: `${file}::${x.path.join('::')}`, name: x.path.join('::'), line: x.line ?? null, ms: x.ms ?? null, ok: x.ok === true }));
 }
+/** a red's leaf rows: its cases with ok false, less a parent red only because a subtest under it is (its name starts another red's) */
+const redOf = cases => { const bad = cases.filter(c => !c.ok).map(c => c.name); return bad.filter(n => !bad.some(m => m.startsWith(`${n}::`))); };
+/** rows (runCached results) -> the lines naming each red row, `red: <file> :: <name>` (KNOWN-REDS form), at most max per file. Why: a red's rows were
+ *  printed once, in its 8 KB output tail, and a worker capping the output with `| tail` lost them (RUN-b-955; the run-own-commits S2, run-chain S1
+ *  and cw-scroll B14 notes ran the same red command twice to read them): `norn tests run` prints these just above its closing line */
+export function redLines(rows, max = 10) {
+  return rows.filter(r => r.ok === false).flatMap(({ file, red = [] }) => !red.length ? [`red: ${file} :: no row named (it ended before a row did: read its output above)`]
+    : [...red.slice(0, max).map(n => `red: ${file} :: ${n}`), ...(red.length > max ? [`red: ${file} :: +${red.length - max} more`] : [])]);
+}
 /** drop results past RESULT_TTL_MS, log rows past LOG_DAYS (once the log passes 256 KB) and case rows past LOG_DAYS (once they pass 4 MB) */
 export function prune(dir, now = Date.now()) {
   let names = []; try { names = fs.readdirSync(dir); } catch { return; /* no cache folder yet: nothing to prune, the first run makes it */ }
@@ -260,10 +269,10 @@ function runNode(file, { cwd, env, nodeArgs, capMs, caseOut }) {
   });
 }
 /**
- * One test file through the cache -> { file, key, how: 'ran' | 'reused' | 'waited', ok, ms, saved_ms, by, counts, at, tail (a red: the last 8 KB of
- * its output; report failures only, TESTING.md T8) }. o: { ix (repoIndex), dir, run (the asking run id | null), env (the caller's env: the
- * child gets suiteEnv of it + an empty META_ROOT + childEnv), childEnv, extra (key part: browser mode), nodeArgs, say (a line), pollMs,
- * capMs, alive, start (tests) }
+ * One test file through the cache -> { file, key, how: 'ran' | 'reused' | 'waited', ok, ms, saved_ms, by, counts, at, tail and red (a red: the last 8 KB
+ * of its output, report failures only, TESTING.md T8; the names of its leaf red cases, [] when none ended red: a crash at import, the cap) }.
+ * o: { ix (repoIndex), dir, run (the asking run id | null), env (the caller's env: the child gets suiteEnv of it + an empty META_ROOT +
+ * childEnv), childEnv, extra (key part: browser mode), nodeArgs, say (a line), pollMs, capMs, alive, start (tests) }
  */
 export async function runCached(file, o) {
   const { ix, dir, run = null, env = process.env, childEnv = {}, extra = '', nodeArgs = [], say = () => {}, pollMs = WAIT_POLL_MS, capMs = FILE_CAP_MS } = o;
@@ -290,7 +299,7 @@ export async function runCached(file, o) {
         writeResult(dir, key, res);
         const state = env.META_RUN_STATE ? path.basename(path.resolve(env.META_RUN_STATE)) : null;
         appendCases(dir, cases.map(c => ({ file: f, id: c.id, ms: c.ms, ok: c.ok })), { at: res.at, run, state });
-        return done({ how: 'ran', ok: res.ok, ms: r.ms, saved_ms: 0, by: run, counts: res.counts, at: res.at, ...(r.timedOut ? { timed_out: true } : {}), ...(res.ok ? {} : { tail: r.text.slice(-8000) }) });
+        return done({ how: 'ran', ok: res.ok, ms: r.ms, saved_ms: 0, by: run, counts: res.counts, at: res.at, ...(r.timedOut ? { timed_out: true } : {}), ...(res.ok ? {} : { tail: r.text.slice(-8000), red: redOf(cases) }) });
       } finally { l.release(); fs.rmSync(root, { recursive: true, force: true, maxRetries: 3 }); }
     }
     if (!waited && l.holder) say(`${f}: already running in ${l.holder.run ?? `pid ${l.holder.pid}`} on the same content since ${l.holder.at} - waiting for its result instead of a second copy`);
