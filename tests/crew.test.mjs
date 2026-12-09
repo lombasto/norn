@@ -36,10 +36,12 @@ function sandbox() {
   let n = 0;
   d.wt = () => { const w = path.join(t, 'wt' + ++n); fs.mkdirSync(w, { recursive: true }); return w; };
   d.brief = body => { const f = path.join(t, `brief-${++n}.md`); fs.writeFileSync(f, body); return f; };
+  // no row here measures heartbeat staleness, so the lost sweep keeps the engine's STALE_MS: a 3 s limit judged a held run from the
+  // launcher's beat, before its supervisor had started (t3-rows S7, S8)
   d.opts = (o = {}) => {
     const budget_file = path.join(t, `budget-${++n}.json`);
     fs.writeFileSync(budget_file, JSON.stringify({ max_claude_workers: 8 }));
-    return { state: d.state, locksDir: d.locks, executor: 'fake', lane: 'demo', worktree: d.wt(), notes: d.notes, hbMs: 150, staleMs: 3000,
+    return { state: d.state, locksDir: d.locks, executor: 'fake', lane: 'demo', worktree: d.wt(), notes: d.notes, hbMs: 150,
       policy: { auto_resume_max: 0 }, tick: null, brief: d.brief('mode: done\n'), budget: { max_claude_workers: 8 }, budget_file, ...o };
   };
   d.sleep = (o = {}) => d.opts({ brief: d.brief('mode: sleep\n'), ...o });

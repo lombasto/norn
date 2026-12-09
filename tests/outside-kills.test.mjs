@@ -30,7 +30,9 @@ function sandbox() {
   d.brief = (body, name = 'brief.md') => { const f = path.join(t, name); fs.writeFileSync(f, body); return f; };
   d.item = id => loadState(d.state).items[id];
   d.runs = () => Object.values(loadState(d.state).items).filter(i => i.kind === 'run');
-  d.opts = (o = {}) => ({ state: d.state, locksDir: d.locks, executor: 'fake', lane: 'demo', worktree: d.wt(1), notes: d.notes, hbMs: 150, staleMs: 3000,
+  // no row here measures heartbeat staleness, so the lost sweep keeps the engine's STALE_MS: a 3 s limit judged a held run from the
+  // launcher's beat, before its supervisor had started (t3-rows S7, S8)
+  d.opts = (o = {}) => ({ state: d.state, locksDir: d.locks, executor: 'fake', lane: 'demo', worktree: d.wt(1), notes: d.notes, hbMs: 150,
     policy: { auto_resume_max: 0 }, budget: { max_claude_workers: 4 }, tick: null, ...o });
   d.q = () => record(d.state, { kind: 'question', ev: 'create', by: 'checkin', data: { title: 'go?', lane: 'demo', options: [{ key: 'a', text: 'A' }], blocks: [] } }, { views: false }).id;
   d.answer = q => record(d.state, { kind: 'question', ev: 'answer', id: q, by: 'owner', data: { choice: 'a', text: 'a', via: 'chat' } }, { views: false });
