@@ -21,7 +21,7 @@ test('the Q-4 body: run + lane chips, the long path shortened (full path in the 
   const h = renderProse(Q4, CTX);
   assert.match(h, /<a class="rid r-run" href="#" data-rid="RUN-146" data-project="solve-shack">RUN-146<\/a>/);
   assert.match(h, /data-rid="L:perf-audit"[^>]*>perf-audit<\/a>/, 'a known lane named bare is a lane chip');
-  assert.match(h, /<code class="pp" title="D:\/work\/norn-public\/state\/solve-shack\/notes\/perf-audit\/"><span class="pw"><span class="ps">…\/<\/span><span class="ps">notes\/<\/span><\/span><span class="ps">perf-audit<\/span><\/code>/);
+  assert.match(h, /<code class="pp" title="D:\/work\/norn-public\/state\/solve-shack\/notes\/perf-audit\/"><span class="pw"><span class="ps">…\/notes\/<\/span><\/span><span class="ps">perf-audit<\/span><\/code>/);
   assert.match(h, /data-act="copy-path" data-copy="D:\/work\/[^"]*perf-audit\/"/);
   for (const f of ['brief-worker-gil.md', 'brief-inspect-fast.md', 'brief-long-run-ui.md', 'brief-residual-rust.md']) assert.match(h, new RegExp(`class="pp" title="${f}"><span class="ps">${f}</span></code>`), f);
   assert.match(h, /<span class="pba" title="before → after"><span class="pv">2.4\u00a0s<\/span><span class="parr">→<\/span><span class="pv">≈0.5\u00a0s<\/span><\/span>/);
@@ -79,7 +79,7 @@ test('adversarial: HTML injection, a path containing ->, a lane that is an ordin
   assert.doesNotMatch(inj, /<script|<img|<b>|href="javascript/i);
   assert.match(inj, /&lt;script&gt;/);
   const arrow = renderProse('moved /tmp/a->b/c.txt then queued -> running', CTX);
-  assert.match(arrow, /title="\/tmp\/a-&gt;b\/c.txt"><span class="pw"><span class="ps">…\/<\/span><span class="ps">a-&gt;b\/<\/span><\/span><span class="ps">c.txt<\/span><\/code>/, 'the arrow inside a path stays the path');
+  assert.match(arrow, /title="\/tmp\/a-&gt;b\/c.txt"><span class="pw"><span class="ps">…\/a-&gt;b\/<\/span><\/span><span class="ps">c.txt<\/span><\/code>/, 'the arrow inside a path stays the path');
   assert.match(arrow, /queued <span class="parr">→<\/span> running/, 'a word arrow outside it is drawn');
   const word = renderProse('the main thing is the main lane; then lane main', { ...CTX, lanes: ['main'] });
   assert.equal((word.match(/data-rid="L:main"/g) || []).length, 1, 'only "lane main" is a chip');
@@ -88,7 +88,7 @@ test('adversarial: HTML injection, a path containing ->, a lane that is an ordin
   assert.match(code, /<pre class="code"><code class="hljs">RUN-146 -&gt; 2.4 s C:\\x\\y.md<\/code><\/pre>/, 'nothing inside a fenced block is touched');
   assert.equal((code.match(/data-rid="Q-4"/g) || []).length, 1);
   const win = renderProse('see D:\\cfg\\x\\.claude\\settings.json.', CTX);
-  assert.match(win, /title="D:\\cfg\\x\\.claude\\settings.json"><span class="pw"><span class="ps">…\/<\/span><span class="ps">.claude\/<\/span><\/span><span class="ps">settings.json<\/span><\/code>/, 'markdown never eats a backslash in a path; the full stop stays outside');
+  assert.match(win, /title="D:\\cfg\\x\\.claude\\settings.json"><span class="pw"><span class="ps">…\/.claude\/<\/span><\/span><span class="ps">settings.json<\/span><\/code>/, 'markdown never eats a backslash in a path; the full stop stays outside');
   assert.match(win, /<\/span>\.<\/p>/);
   const ph = renderProse('a \uE000\uE100\uE001 b', CTX);
   assert.doesNotMatch(ph, /[\uE000-\uF8FF]/, 'a placeholder smuggled into the text is dropped');
@@ -145,7 +145,7 @@ test('S1 G2: a path keeps its line inside the chip as data-line; pathsIn gives t
   const h = renderProse('windows shard 2/4: tests/dash-latency.test.mjs:82 failed; see ui.mjs:40-44 and `engine/dash/prose.mjs:12`.', B);
   assert.match(h, /<span class="ppath" data-path="tests\/dash-latency.test.mjs" data-project="norn" data-line="82"><code class="pp" title="tests\/dash-latency.test.mjs:82"><span class="pw"><span class="ps">tests\/<\/span><\/span><span class="ps">dash-latency.test.mjs:82<\/span><\/code><button[^>]*data-copy="tests\/dash-latency.test.mjs:82"/);
   assert.match(h, /<span class="ppath" data-path="ui.mjs" data-project="norn" data-line="40-44"><code class="pp" title="ui.mjs:40-44"><span class="ps">ui.mjs:40-44<\/span><\/code>/);
-  assert.match(h, /<span class="ppath" data-path="engine\/dash\/prose.mjs" data-project="norn" data-line="12"><code class="pp" title="engine\/dash\/prose.mjs:12"><span class="pw"><span class="ps">…\/<\/span><span class="ps">dash\/<\/span><\/span><span class="ps">prose.mjs:12<\/span><\/code>/);
+  assert.match(h, /<span class="ppath" data-path="engine\/dash\/prose.mjs" data-project="norn" data-line="12"><code class="pp" title="engine\/dash\/prose.mjs:12"><span class="pw"><span class="ps">…\/dash\/<\/span><\/span><span class="ps">prose.mjs:12<\/span><\/code>/);
   assert.deepEqual(pathsIn('tests/dash-latency.test.mjs:82 and ui.mjs:40-44 and `engine/dash/prose.mjs:12`'), ['tests/dash-latency.test.mjs', 'ui.mjs', 'engine/dash/prose.mjs']);
 });
 
@@ -186,7 +186,7 @@ test('S2: an unresolved path or GRD chip names what the page asks about and its 
   assert.match(h, /<span class="ppath" data-path="PLAN.md" data-project="norn"><code class="pp"/);
   assert.match(h, /<span class="rid r-grd" data-grd="GRD-b-239" data-project="norn" title="norn rec show GRD-b-239">GRD-b-239<\/span>/);
   assert.equal(pathOpen('tests/x.test.mjs:82', { code: 'tests/x.test.mjs' }, 'norn'), '<button type="button" class="pp lnk" data-act="open-file" data-file="tests/x.test.mjs" data-line="82" data-project="norn" title="tests/x.test.mjs:82 - open in Code"><span class="pw"><span class="ps">tests/</span></span><span class="ps">x.test.mjs:82</span></button>');
-  assert.equal(pathOpen('D:/w/repo/engine/dash/ui.mjs', { code: 'engine/dash/ui.mjs' }, 'norn'), '<button type="button" class="pp lnk" data-act="open-file" data-file="engine/dash/ui.mjs" data-project="norn" title="D:/w/repo/engine/dash/ui.mjs - open in Code"><span class="pw"><span class="ps">…/</span><span class="ps">dash/</span></span><span class="ps">ui.mjs</span></button>');
+  assert.equal(pathOpen('D:/w/repo/engine/dash/ui.mjs', { code: 'engine/dash/ui.mjs' }, 'norn'), '<button type="button" class="pp lnk" data-act="open-file" data-file="engine/dash/ui.mjs" data-project="norn" title="D:/w/repo/engine/dash/ui.mjs - open in Code"><span class="pw"><span class="ps">…/dash/</span></span><span class="ps">ui.mjs</span></button>');
   assert.equal(pathOpen('PLAN.md:3', { doc: 'doc-0' }, 'norn'), '<button type="button" class="pp lnk" data-act="open-doc" data-doc="doc-0" data-line="3" data-project="norn" title="PLAN.md:3 - open in Docs"><span class="ps">PLAN.md:3</span></button>');
   assert.equal(pathOpen('x.md', { doc: 'doc-1' }, null), '<button type="button" class="pp lnk" data-act="open-doc" data-doc="doc-1" title="x.md - open in Docs"><span class="ps">x.md</span></button>', 'no project: no data-project');
   // S7b: the resolve route is the one way a path opens - a docs field (no answer sends one since S7) draws no opener; the chip names
@@ -204,7 +204,7 @@ test('R2: a path chip draws each "/" part as one box; the copy icon stays on its
   assert.match(h, /<code class="pp" title="tests\/dash-pause.test.mjs"><span class="pw"><span class="ps">tests\/<\/span><\/span><span class="ps">dash-pause.test.mjs<\/span><\/code><button type="button" class="pcopy"/, 'the last part and the icon meet with nothing between');
   assert.match(h, /<code class="pp" title="setup.mjs"><span class="ps">setup.mjs<\/span><\/code><button type="button" class="pcopy"[^]*?<\/button><\/span>&#39;s doctor line/, 'one part: one box');
   assert.equal(text(h).trim(), 'checks ids from tests/dash-pause.test.mjs and setup.mjs&#39;s doctor line', 'the text reads as written');
-  assert.equal(pathOpen('engine/lib/nid.mjs:14', { code: 'engine/lib/nid.mjs' }, null).replace(/^<button[^>]*>|<\/button>$/g, ''), '<span class="pw"><span class="ps">…/</span><span class="ps">lib/</span></span><span class="ps">nid.mjs:14</span>', 'the opener draws the same parts');
+  assert.equal(pathOpen('engine/lib/nid.mjs:14', { code: 'engine/lib/nid.mjs' }, null).replace(/^<button[^>]*>|<\/button>$/g, ''), '<span class="pw"><span class="ps">…/lib/</span></span><span class="ps">nid.mjs:14</span>', 'the opener draws the same parts');
   assert.match(css, /\.ppath\{[^}]*white-space:nowrap/, 'no break between the path and its icon'); assert.match(css, /\.ppath \.pp\{[^}]*white-space:nowrap/, 'the chip is nowrap itself (a thread\'s .ev code is pre-wrap)'); assert.match(css, /\.ppath \.pw,\.ppath \.ps\{white-space:normal\}/, 'the parts wrap');
   assert.match(css, /\.ppath \.ps\{[^}]*display:inline-block/, 'a part breaks inside only when it is wider than the line');
   assert.match(css, /@media \(hover:hover\) and \(pointer:fine\) and \(min-width:721px\)\{[^}]*\.pcopy\{clip-path:inset\(50%\);pointer-events:none/, 'with a mouse the icon waits for hover or focus');
@@ -213,6 +213,24 @@ test('R2: a path chip draws each "/" part as one box; the copy icon stays on its
   // R2b: the hidden icon kept its box, a hole before the comma; placed out of the line at its own spot, it takes no room and lies over the text
   assert.match(css, /\.ppath\{[^}]*position:relative/, 'the chip holds its icon (a scroller between them would leave it behind)');
   assert.match(css, /@media \(hover:hover\) and \(pointer:fine\) and \(min-width:721px\)\{[^}]*\.pcopy\{[^}]*position:absolute[^}]*background:var\(--soft\)/, 'with a mouse the icon takes no room, opaque over the text');
+});
+
+// readable-text R3b: a block of 90ch ends its lines in more places - a path that fits broke after its "…/", a "(" stood alone at a line's
+// end before its chip. A part of 3 characters or fewer rides with its neighbour; an opening bracket and its chip are one (.pnb nowrap)
+test('R3b: a path\'s stub part rides with the next; an opening bracket and the chip after it do not part; a path chip moves whole', () => {
+  const h = renderProse('L:ci-fix waits on the same file (Q-b-45), and [RUN-b-7] read "L:ci-fix" and (state/norn/notes/x/OVERHEAD.md); f(Q-b-46)', B);
+  assert.match(h, /file <span class="pnb">\(<a class="rid r-q"[^>]*data-rid="Q-b-45"[^>]*>Q-b-45<\/a><\/span>\), and/, 'the bracket and its id chip');
+  assert.match(h, / <span class="pnb">\[<a class="rid r-run"[^>]*>RUN-b-7<\/a><\/span>\] read <span class="pnb">&quot;<a class="rid r-l"[^>]*>L:ci-fix<\/a><\/span>&quot;/, 'a [ and an opening quote');
+  assert.match(h, /and <span class="pnb">\(<span class="ppath" data-path="state\/norn\/notes\/x\/OVERHEAD.md"[^]*?<\/button><\/span><\/span>\);/, 'a bracket and its path chip');
+  assert.match(h, /f\(<a class="rid r-q"[^>]*>Q-b-46<\/a>\)/, 'a bracket inside a word is no opening one');
+  assert.equal(text(h).replace(/\s+/g, ' ').trim(), 'L:ci-fix waits on the same file (Q-b-45), and [RUN-b-7] read &quot;L:ci-fix&quot; and (…/x/OVERHEAD.md); f(Q-b-46)', 'the text reads as written');
+  assert.equal(pathOpen('a/b/x.c', { code: 'a/b/x.c' }, null).replace(/^<button[^>]*>|<\/button>$/g, ''), '<span class="ps">…/b/x.c</span>', 'every part a stub: one box');
+  assert.equal(pathOpen('state/notes/overhead-audit/OVERHEAD.md', { doc: 'd' }, null).replace(/^<button[^>]*>|<\/button>$/g, ''), '<span class="pw"><span class="ps">…/overhead-audit/</span></span><span class="ps">OVERHEAD.md</span>', '"…/" rides with the next part');
+  assert.equal(pathOpen('lib/abc/x.md', { doc: 'd' }, null).replace(/^<button[^>]*>|<\/button>$/g, ''), '<span class="pw"><span class="ps">…/abc/</span></span><span class="ps">x.md</span>');
+  const css = fs.readFileSync(path.join(import.meta.dirname, '..', 'engine', 'dash', 'css', 'base.css'), 'utf8');
+  assert.match(css, /\.ppath \.pp\{[^}]*display:inline-block[^}]*max-width:calc\(100% - 3em\)/, 'a chip narrower than the line moves whole; a wider one breaks after a "/"');
+  assert.match(css, /\.pnb\{white-space:nowrap\}/, 'no break between the bracket and its chip');
+  assert.match(css, /\.qmsg\{[^}]*max-width:min\(100%,calc\(90ch \+ 23px\)\)/, 'a reply\'s box ends with its text\'s measure');
 });
 
 // readable-text S6: one idChip draws every id chip a page draws beside a text; pageProse / proseLine give a page's free texts the renderer
@@ -407,11 +425,11 @@ test('the Inbox: a Q-4-like body shows chips, a shortened path, a before→after
     assert.match(q, /<div class="qbody"><div class="prose pclamp" data-key="kestrel:Q-2">/);
     assert.match(q, /data-rid="RUN-146"/);
     assert.match(q, /data-rid="L:perf-audit"/);
-    assert.match(q, /><span class="pw"><span class="ps">…\/<\/span><span class="ps">perf-audit\/<\/span><\/span><span class="ps">a-very-long-folder-name-that-would-push-a-phone-sideways-if-it-did-not-wrap<\/span><\/code>/);
+    assert.match(q, /><span class="pw"><span class="ps">…\/perf-audit\/<\/span><\/span><span class="ps">a-very-long-folder-name-that-would-push-a-phone-sideways-if-it-did-not-wrap<\/span><\/code>/);
     assert.match(q, /<span class="pba" title="before → after">/);
     assert.match(q, /<div class="opt rec" data-key="A" role="radio" aria-checked="false"[^>]*><div class="ohead"><b class="okey">A<\/b><div class="obody"><div class="otitle"><div class="prose">[^]*?<span class="orec"><svg[^]*?<\/svg>recommended<\/span><\/div>/);
     assert.match(q, /<div class="ocost"><span class="olab">cost<\/span><div class="prose"><p>two Claude runs<\/p>/);
-    assert.match(q, /<div class="owhy"><span class="olab">why<\/span><div class="prose"><p>the first two are measured on the real PF2 files \(<a class="rid r-run"/);
+    assert.match(q, /<div class="owhy"><span class="olab">why<\/span><div class="prose"><p>the first two are measured on the real PF2 files <span class="pnb">\(<a class="rid r-run"/);
     assert.equal((q.match(/class="owhy"/g) || []).length, 1, 'only the recommended card carries the why');
     assert.match(q, /<div class="opt" data-key="B" role="radio" aria-checked="false"[^>]*>/);
     if (skipWhy) { t.diagnostic(`browser part skipped: ${skipWhy}`); return; }

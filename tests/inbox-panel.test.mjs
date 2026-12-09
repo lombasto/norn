@@ -257,6 +257,67 @@ test('R2 the browser at 390 px (touch): a path chip\'s icon stands on its path\'
   } finally { await pg?.close(); await f.done(); }
 });
 
+// readable-text R3: with the controller window minimized the Inbox's column is 1321 px wide at 1440, and a question's body drew lines of
+// 151 characters (a lane's findings 189): too long to track back to the next line. A block of prose stops at 100ch; its column stays wide
+test('R3 the browser at 1440 (window minimized): the Inbox body\'s div.prose is at most 100ch wide', { skip: skipWhy, timeout: 120000 }, async () => {
+  const B = { ...Q, id: 'Q-8', body: Array(6).fill('RUN-b-705 measured the hooks of 6 Dec over every lane of the week, the cost of each one in seconds, and what it found is in its notes.').join(' ') };
+  const html = card(inbox({ items: [B] }, { ...ctx, project: 'kestrel' }), 'Q-8'), f = await fixture(); let pg;
+  try {
+    pg = await openPage([1440, 900]);
+    await pg.go(`${f.url}/?project=kestrel&tab=inbox`); await pg.until(`!!document.body.dataset.ready && !!document.querySelector('#cwin [data-cw=minimized]')`, 90000);
+    await pg.ev(`document.querySelector('#cwin [data-cw=minimized]').click(), true`); assert.ok(await pg.until(`document.getElementById('cwin').dataset.mode === 'minimized'`, 10000), 'the window is minimized');
+    const m = JSON.parse(await pg.ev(`(() => { const box = document.createElement('div'); box.innerHTML = ${JSON.stringify(html)}; const at = document.querySelector('#view article.q'); at ? at.before(box) : document.querySelector('#view, main, body').prepend(box);
+      const p = document.querySelector('#q-Q-8 .qbody div.prose'), ch = document.createElement('span'); ch.style.cssText = 'display:inline-block;width:100ch'; p.append(ch); const w100 = ch.getBoundingClientRect().width; ch.remove();
+      return JSON.stringify({ prose: p.getBoundingClientRect().width, col: p.parentElement.getBoundingClientRect().width, w100, doc: document.documentElement.scrollWidth - document.documentElement.clientWidth }); })()`));   // a tall page brings a scrollbar: the window's 1440 is not the document's width
+    assert.ok(m.col > m.w100 + 100, `the column is wider than 100ch (${JSON.stringify(m)})`); assert.ok(m.prose <= m.w100 + 0.5, `the body is at most 100ch wide (${JSON.stringify(m)})`); assert.equal(m.doc, 0, 'no sideways scroll');
+  } finally { await pg?.close(); await f.done(); }
+});
+
+// readable-text R3b: the 90ch block ended its lines in more places - "Source: …/" ended a line and "overhead-audit/OVERHEAD.md" opened
+// the next, "tests/" stood apart from "resume.test.mjs", a "(" stood alone before its chip, and a reply's box ran to the card's edge with
+// its text at half of it. At 1440 (window minimized), over every width the card may take: a chip narrower than its block on one line, a
+// "(" on its chip's line, a reply's box the measure wide; at 390 (touch) a path wider than the line breaks, but no line of it is a stub
+const R3B = { ...Q, id: 'Q-9', body: [Array(6).fill('RUN-b-705 measured the hooks of 6 Dec over every lane of the week, the cost of each one in seconds, and what it found is in its notes.').join(' '),
+  'RUN-b-705 (overhead-audit) measured the hooks of 6 Dec. Source: state/norn/notes/overhead-audit/OVERHEAD.md',
+  'D-05: the cases tests/pause.test.mjs, tests/resume.test.mjs and tests/dash-pause.test.mjs (17 rows, 0 red) pass; the notes (state/norn/notes/readable-text-overhead-audit-r3b/NOTES.md) say so.',
+  'It touches policy.mjs:61, engine/lib/hooks.mjs:140-152 and its test. L:ci-fix waits on the same file (Q-b-45), and home b reads the hook\'s output in b/slop.'].join('\n\n'),
+  thread: [{ seq: 3, ts: '2026-12-07T10:30:00Z', who: 'owner', ev: 'say', text: 'does (b) still inject a mail that arrives while a long Bash call runs?' }, { seq: 4, ts: '2026-12-07T10:31:00Z', who: 'checkin', ev: 'reply', text: 'RUN-b-705 finished the cut; only the K10 slop block holds it, and a check-in cannot write a waiver without your answer. The cycle after records -> views was already on main (fed.mjs was its 4th member); the branch adds no edge to it.' }, { seq: 5, ts: '2026-12-07T10:32:00Z', who: 'checkin', ev: 'reply', text: 'ok' }] };
+// in the page: bad(root) -> what breaks the rule in the card's prose; reply(root) -> each reply box wider than its measure
+const R3B_LIB = `const top = r => Math.round((r.top + r.bottom) / 2), OPEN = /(^|\\s)[(\\["]$/, ch1 = (n, i) => { const r = document.createRange(); r.setStart(n, i); r.setEnd(n, i + 1); return r.getBoundingClientRect(); },
+    first = e => ch1(document.createTreeWalker(e, NodeFilter.SHOW_TEXT).nextNode(), 0);   // a chip's first character: a box wider than the line stands on two
+  const bad = (root, w, out) => { for (const c of root.querySelectorAll('.prose .ppath, .prose .rid')) { const blk = c.closest('.prose').getBoundingClientRect().width, prev = c.previousSibling;
+      if (c.matches('.ppath')) { const ps = [...c.querySelectorAll('.ps')], wide = ps.reduce((s, x) => s + x.getBoundingClientRect().width, 0) + c.querySelector('.pcopy').offsetWidth + 12;
+        if (wide < blk && new Set(ps.flatMap(x => [...x.getClientRects()].map(top))).size > 1) out.push(w + ' px: ' + c.textContent + ' (' + Math.round(wide) + ' of ' + Math.round(blk) + ' px) splits'); }
+      if (prev?.nodeType === 3 && OPEN.test(prev.data)) {
+        if (Math.abs(top(ch1(prev, prev.data.length - 1)) - top(first(c))) > 6) out.push(w + ' px: "' + prev.data.slice(-1) + '" ends a line before ' + c.textContent); } } };
+  const stubs = (root, w, out) => { for (const pp of root.querySelectorAll('.prose .ppath .pp')) { const lines = new Map(), tw = document.createTreeWalker(pp, NodeFilter.SHOW_TEXT);
+      for (let n; (n = tw.nextNode());) for (let i = 0; i < n.data.length; i++) { const t = top(ch1(n, i)); lines.set(t, (lines.get(t) || '') + n.data[i]); }
+      if (lines.size > 1) for (const l of lines.values()) if (l.trim().length <= 3) out.push(w + ' px: ' + pp.textContent + ' has the stub line "' + l + '"'); } };
+  const reply = (root, out) => { for (const m of root.querySelectorAll('.qmsg')) { const s = getComputedStyle(m), p = m.querySelector('div.prose') ?? m, ch = document.createElement('span'); ch.style.cssText = 'display:inline-block;width:90ch'; p.append(ch);
+      const most = ch.getBoundingClientRect().width + parseFloat(s.paddingLeft) + parseFloat(s.paddingRight) + parseFloat(s.borderLeftWidth) + parseFloat(s.borderRightWidth); ch.remove();
+      if (m.getBoundingClientRect().width > most + 0.5) out.push(m.id + ': ' + Math.round(m.getBoundingClientRect().width) + ' px wide, its measure ' + Math.round(most)); } };`;
+test('R3b the browser at 1440 (window minimized) and 390: a path chip that fits moves whole, a "(" stays with its chip, a reply box ends with its text', { skip: skipWhy, timeout: 300000 }, async () => {
+  const html = card(inbox({ items: [R3B] }, { ...ctx, project: 'kestrel' }), 'Q-9').replace('prose pclamp', 'prose'), f = await fixture(); let pg;   // the body open, as after "more"
+  assert.equal((html.match(/class="ppath"/g) || []).length, 8, 'seven path chips in the body, one in a reply'); assert.equal((html.match(/class="qmsg /g) || []).length, 3, 'three messages under the card');
+  try {
+    pg = await openPage([1440, 900]);
+    await pg.go(`${f.url}/?project=kestrel&tab=inbox`); await pg.until(`!!document.body.dataset.ready && !!document.querySelector('#cwin [data-cw=minimized]')`, 90000);
+    await pg.ev(`document.querySelector('#cwin [data-cw=minimized]').click(), true`); assert.ok(await pg.until(`document.getElementById('cwin').dataset.mode === 'minimized'`, 10000), 'the window is minimized');
+    const m = JSON.parse(await pg.ev(`(() => { ${R3B_LIB} const box = document.createElement('div'); box.innerHTML = ${JSON.stringify(html)}; const at = document.querySelector('#view article.q'); at ? at.before(box) : document.querySelector('#view, main, body').prepend(box);
+      const out = [], col = box.getBoundingClientRect().width; bad(box, Math.round(col), out); reply(box, out); const doc = document.documentElement.scrollWidth - document.documentElement.clientWidth;   // a tall card brings a scrollbar
+      for (let w = 480; w < col; w += 3) { box.style.width = w + 'px'; bad(box, w, out); }
+      return JSON.stringify({ col, out: [...new Set(out)].slice(0, 12), doc }); })()`));
+    assert.ok(m.col > 1000, `the card is wide (${m.col} px)`); assert.deepEqual(m.out, []); assert.equal(m.doc, 0, 'no sideways scroll at 1440');
+    await pg.close(); pg = await openPage([390, 844]);
+    await pg.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true }); await pg.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+    await pg.go(`${f.url}/?project=kestrel&tab=inbox`); await pg.until('!!document.body.dataset.ready', 90000);
+    const p = JSON.parse(await pg.ev(`(() => { ${R3B_LIB} const box = document.createElement('div'); box.innerHTML = ${JSON.stringify(html)}; document.querySelector('main, #main, body').prepend(box); const out = [];
+      for (let w = 330; w <= 390; w++) { box.style.width = w + 'px'; stubs(box, w, out); bad(box, w, out); } box.style.width = '';
+      const long = box.querySelector('.ppath[data-path$="r3b/NOTES.md"] .pp'); return JSON.stringify({ out: [...new Set(out)].slice(0, 12), broke: new Set([...long.querySelectorAll('.ps')].flatMap(x => [...x.getClientRects()].map(top))).size, wide: document.documentElement.scrollWidth }); })()`));
+    assert.deepEqual(p.out, []); assert.ok(p.broke > 1, 'the long path is wider than a phone line and breaks after a "/"'); assert.equal(p.wide, 390, 'no sideways scroll at 390 px');
+  } finally { await pg?.close(); await f.done(); }
+});
+
 // readable-text R2b: with a mouse on a wide page R2 hid the icon (opacity:0) but it kept its 24 px box, so a hole stood between a path
 // and its comma (R2c: hidden by clip-path now, a hidden icon is no fade). The browser is told it has a mouse: CI's headless Linux has none. At 1440: a hidden icon takes no room (the text after a path sits as close as after a lane chip); a real mouse move over
 // the chip, or focus on the button, shows it over what follows without moving a word, touching the chip. A message and a resolved chip
