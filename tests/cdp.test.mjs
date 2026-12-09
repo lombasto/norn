@@ -24,7 +24,9 @@ const HERE = path.dirname(fileURLToPath(import.meta.url)), FAKE = path.join(HERE
 // outside its try (`const f = await fixture(), pg = await openPage()`): the launch error skipped the finally, the dashboard server
 // stayed listening and held the file's event loop. The installed browser is faked through findBrowser's own env (Windows: the
 // ProgramFiles(x86) row; Linux: the first name on PATH); macOS rows are absolute /Applications paths, nothing to fake there.
-test('branches.test.mjs: the browser does not start - its browser test fails in seconds and the file exits, the dashboard closed', { skip: !['win32', 'linux'].includes(process.platform) && 'the browser rows are absolute app paths on macOS' }, async t => {
+// The rig: one test file's rows matching pattern run in a child with that fake, once per file and pattern (two rows read one run)
+const noBrowserSkip = !['win32', 'linux'].includes(process.platform) && 'the browser rows are absolute app paths on macOS', runs = new Map();
+const noBrowser = (t, file, pattern) => runs.get(file + pattern) ?? runs.set(file + pattern, (async () => {
   const tmp = mkTmp('meta-cdp-'), row = BROWSERS.find(b => b.os === process.platform), env = { ...process.env };
   dropTmp(t, tmp);
   delete env.META_TEST_BROWSER; delete env.NODE_TEST_CONTEXT;   // its own run, its report in plain text
@@ -33,13 +35,48 @@ test('branches.test.mjs: the browser does not start - its browser test fails in 
   else { const key = Object.keys(env).find(k => k.toLowerCase() === 'path') || 'PATH'; env[key] = tmp + path.delimiter + env[key]; exe = path.join(tmp, row.path); }
   fs.mkdirSync(path.dirname(exe), { recursive: true });
   try { fs.linkSync(process.execPath, exe); } catch { fs.copyFileSync(process.execPath, exe); fs.chmodSync(exe, 0o755); }   // another volume: a copy
-  const child = spawn(process.execPath, ['--test-name-pattern=^the browser: Branches', path.join(HERE, 'branches.test.mjs')], { cwd: path.join(HERE, '..'), env, windowsHide: true });
-  let out = ''; child.stdout.on('data', d => { out += d; }); child.stderr.on('data', d => { out += d; });
+  const child = spawn(process.execPath, [`--test-name-pattern=${pattern}`, path.join(HERE, file)], { cwd: path.join(HERE, '..'), env, windowsHide: true });
+  let out = '', err = ''; child.stdout.on('data', d => { out += d; }); child.stderr.on('data', d => { out += d; err += d; });
   const code = await timed(new Promise(r => child.once('exit', c => r(c))), 60000, 'HUNG');
-  if (code === 'HUNG') killTree(child.pid, { killer: `cdp.test pid ${process.pid}`, reason: 'branches.test.mjs did not exit in 60 s' });   // its browser too
-  assert.notEqual(code, 'HUNG', `the file did not exit within 60 s of its browser failing to start:\n${out.slice(-3000)}`);
+  if (code === 'HUNG') killTree(child.pid, { killer: `cdp.test pid ${process.pid}`, reason: `${file} did not exit in 60 s` });   // its browser too
+  return { code, out, err };
+})()).get(file + pattern);
+const exitsFast = ({ code, out }, file) => {
+  assert.notEqual(code, 'HUNG', `${file} did not exit within 60 s of its browser failing to start:\n${out.slice(-3000)}`);
   assert.equal(code, 1, out.slice(-3000));
   assert.match(out, /no DevTools port from .*\(exit \d+\)/, 'the test failed on the launch, naming the exit');
+};
+test('branches.test.mjs: the browser does not start - its browser test fails in seconds and the file exits, the dashboard closed', { skip: noBrowserSkip }, async t => {
+  exitsFast(await noBrowser(t, 'branches.test.mjs', '^the browser: Branches'), 'branches.test.mjs');
+});
+// browser-failfast S3 (CI 48333516819): codemappage's 390 px row opens its page outside its try, as branches' did - one red row, then the
+// file sat to the 600 s cap. dash-fixture closes a fixture its row left open in one root `after` and says so; its rows stay as written
+const CODEMAP = ['codemappage.test.mjs', '^the browser: at 390 px nothing'];
+test('codemappage.test.mjs: the browser does not start - its browser row fails in seconds and the file exits, the dashboard closed', { skip: noBrowserSkip }, async t => {
+  exitsFast(await noBrowser(t, ...CODEMAP), CODEMAP[0]);
+});
+test('the child\'s stderr says once that a fixture left open was closed, naming codemappage.test.mjs', { skip: noBrowserSkip }, async t => {
+  const { err, out } = await noBrowser(t, ...CODEMAP), said = err.match(/^dash-fixture: closed a fixture its row left open .*$/gm) ?? [];
+  assert.equal(said.length, 1, `the line once on stderr:\n${out.slice(-3000)}`);
+  assert.match(said[0], /^dash-fixture: closed a fixture its row left open \(made at tests\/codemappage\.test\.mjs:\d+\)$/);
+});
+// browser-failfast S3: that HANG line ended "the process said nothing" - codemappage did not import the hang probe. cdp.mjs imports it,
+// so every browser test file says what holds it: a child that imports cdp.mjs, passes one row and leaves a server listening writes the
+// probe's "still held" line 5 s after its rows
+test('a browser test file imports the hang probe through cdp.mjs', async t => {
+  const tmp = mkTmp('meta-cdp-'), file = path.join(tmp, 'held.test.mjs'), probe = path.join(tmp, 'probe.txt'), env = { ...process.env, NORN_HANG_PROBE: probe };
+  dropTmp(t, tmp);
+  delete env.NODE_TEST_CONTEXT;
+  fs.writeFileSync(file, `import { test } from 'node:test'; import net from 'node:net'; import ${JSON.stringify(pathToFileURL(path.join(HERE, 'helpers', 'cdp.mjs')).href)};
+test('passes', () => { net.createServer().listen(0, '127.0.0.1'); });
+`);
+  const child = spawn(process.execPath, [file], { env, windowsHide: true });
+  const exited = new Promise(r => child.once('exit', r));
+  try {
+    let said = '';
+    for (const t0 = Date.now(); Date.now() - t0 < 10000 && !/after the rows the loop was still held/.test(said); await new Promise(r => setTimeout(r, 200))) said = fs.existsSync(probe) ? fs.readFileSync(probe, 'utf8') : '';
+    assert.match(said, /after the rows the loop was still held: .*a listening server on 127\.0\.0\.1:\d+/, `the probe within 10 s: ${said || 'nothing written'}`);
+  } finally { killTree(child.pid, { killer: `cdp.test pid ${process.pid}`, reason: 'the held child is done' }); await timed(exited, 10000, null); }
 });
 
 // a browser that dies once its page is up closes the DevTools socket: a call still out was never answered and a later one went
