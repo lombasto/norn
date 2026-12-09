@@ -160,7 +160,9 @@ export function gatherIntents({ state, repo, main = 'main', remote = 'origin', n
     if (h?.ev === 'merged' || (ref && onMain(repo, tip, ref))) continue;
     const live = out.find(y => y.lane === d.lane && y.state === 'running' && (!d.branch || !y.branch || y.branch === d.branch));
     if (live) { live.dlv ??= x.id; continue; }
-    const r = runs[d.run], base = r ? intentOf(r, 'unlanded') : { lane: d.lane, run: null, stage: null, since: 0, family: [], role: 'work', items: itemsOf(d.lane, null), part_of: null, scope: null, exclusive: [], stacked_on: [], names: {} };
+    // COL-b-804: later stages append `done` to the lane's one deliverable; the work is the newest stage's (its run, stage and Scope), not
+    // the run that created the record - B1's Scope held a lane on shell.mjs while B2's branch did not touch it
+    const r = runs[x.history?.findLast(e => ['done', 'create'].includes(e.ev) && e.data?.run)?.data.run], base = r ? intentOf(r, 'unlanded') : { lane: d.lane, run: null, stage: null, since: 0, family: [], role: 'work', items: itemsOf(d.lane, null), part_of: null, scope: null, exclusive: [], stacked_on: [], names: {} };
     out.push({ ...base, state: 'unlanded', since: Date.parse(d.done_utc ?? '') || base.since, dlv: x.id, wont_land: wontLand(x), branch: d.branch ?? null, tip, ...(ref ? tipFacts(repo, tip, ref) : { touched: [], commits: 0 }) });
   }
   // a lane branch ahead of main whose last run ended within recent_days (paused work with commits)

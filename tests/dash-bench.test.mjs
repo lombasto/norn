@@ -87,12 +87,10 @@ test('row 4: the tick starts the bench at most once a day after 02:00 local, nev
   assert.equal(starts.length, 2);
 });
 
-test('row 5: budgets.json decay has a reader in engine code: its pct and days judge the bench', () => {
+test('row 5: budgets.json decay\'s pct and days judge the bench (its reader in engine code: tests/repo-greps.test.mjs)', () => {
   const rows = history(7, 100, 130), loose = { ...BUDGETS, decay: { ...BUDGETS.decay, pct: 50 } };
   assert.deepEqual(decayOf(rows).map(d => d.route), ['/api/lanes']);
   assert.deepEqual(decayOf(rows, { budgets: loose }), [], 'pct 50: +30 % is no decay');
   assert.deepEqual(decayOf(rows, { budgets: { ...BUDGETS, decay: { ...BUDGETS.decay, min_days: 8 } } }), [], 'min_days 8: 7 days are too few');
   assert.deepEqual(decayOf(rows, { time: false }), [], 'counts and KB only (GitHub\'s nightly): no time rule');
-  const engine = fs.readdirSync(path.join(REPO, 'engine'), { recursive: true }).filter(f => f.endsWith('.mjs')).filter(f => /\bdecay\.(pct|days|min_days)\b/.test(fs.readFileSync(path.join(REPO, 'engine', f), 'utf8')));
-  assert.ok(engine.length >= 1, 'an engine module reads budgets.json decay');
 });

@@ -90,3 +90,28 @@ test('the tick rewrites the controller file when the digest changed', async () =
   assert.equal(w.written, true); assert.ok(w.tokens > 0 && w.tokens <= BOOT_TOKENS, `${w.tokens} tokens`);
   assert.match(fs.readFileSync(f, 'utf8'), /Questions \(1\)\n- Q-\S+ open .*which way/);
 });
+
+// savings S2 (RM-b-23): the tick stores the savings reading the Spend page reads - its own phase, at most once an hour (a dry tick only with o.savings)
+test('a tick writes savings.json at most once an hour, timed as its own phase', async () => {
+  const t = mkTmp('meta-ticksavings-'), state = path.join(t, 'state', 'demo'), root = path.join(t, 'root');
+  for (const d of [state, root]) fs.mkdirSync(d, { recursive: true });
+  const fixture = JSON.parse(fs.readFileSync(path.join(HERE, 'fixtures', 'status', 'BUDGET.json'), 'utf8').replace(/^\uFEFF/, ''));
+  const base = { project: { name: 'demo', root, state, ledger: path.join(t, 'progress.md'), briefs_dir: t, checkin: { cwd: root } },
+    machine: { claude: { exe: 'x', projects_dir: path.join(t, 'none') } }, budget: { ...fixture, max_claude_workers: 1, calib_time_utc: new Date().toISOString() },
+    budgetFile: path.join(t, 'budget.json'), dry: true, hbMs: 150, staleMs: 3000, fakeMs: 200 };
+  const f = path.join(state, 'savings.json'), T = Date.now(), at = ms => () => new Date(T + ms), stored = () => JSON.parse(fs.readFileSync(f, 'utf8'));
+  assert.equal(tick({ ...base, reason: 'schedule' }).code, 0);
+  assert.ok(!fs.existsSync(f), 'a dry tick: no replay unless o.savings');
+  assert.equal(tick({ ...base, reason: 'schedule', savings: true, now: at(0) }).code, 0);
+  assert.deepEqual([stored().now, stored().projects.map(p => p.project)], [new Date(T).toISOString(), ['demo']], 'the tick\'s project, read at the tick\'s clock');
+  const log = () => fs.readFileSync(path.join(state, 'tick.log'), 'utf8').split('\n');
+  assert.match(log().filter(l => / phases /.test(l)).at(-1), / savings=\d+/, 'its own phase in the tick\'s phase line');
+  assert.equal(tick({ ...base, reason: 'schedule', savings: true, now: at(59 * 60e3) }).code, 0);
+  assert.equal(stored().now, new Date(T).toISOString(), 'under an hour old: not read again');
+  assert.equal(tick({ ...base, reason: 'schedule', savings: true, now: at(61 * 60e3) }).code, 0);
+  assert.equal(stored().now, new Date(T + 61 * 60e3).toISOString(), 'an hour old: read again');
+  assert.equal(log().filter(l => /: savings: /.test(l)).length, 2, 'one tick.log line per reading');
+  for (const r of Object.values(loadState(state).items).filter(i => i.kind === 'run')) {   // the fake check-ins the passes started
+    for (const t0 = performance.now(); !settled(loadState(state).items[r.id]) && performance.now() - t0 < 20000;) await sleep(50);
+  }
+});

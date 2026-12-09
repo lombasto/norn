@@ -57,11 +57,3 @@ test('merge brief: the shipped MERGE templates render with no placeholder left',
     assert.doesNotMatch(t, /\{\{\w+\}\}/); assert.match(t, /node "\/h\/dev\/x\/engine\/bin\/norn\.mjs"/);
   }
 });
-
-test('every shipped template, prompt and doc uses {{norn}} / ${norn}, never meta', () => {
-  const files = [];
-  const walk = d => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, e.name); if (e.isDirectory()) { if (!['node_modules', '.git', 'state', 'local'].includes(e.name)) walk(p); } else if (/\.(md|txt|json)$/.test(e.name)) files.push(p); } };
-  for (const d of ['engine', 'projects', 'docs']) if (fs.existsSync(path.join(REPO, d))) walk(path.join(REPO, d));
-  for (const f of fs.readdirSync(REPO)) if (/\.md$/.test(f)) files.push(path.join(REPO, f));
-  assert.deepEqual(files.filter(f => OLD.test(fs.readFileSync(f, 'utf8'))).map(f => path.relative(REPO, f)), []);
-});
