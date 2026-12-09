@@ -1,5 +1,8 @@
 // A real headless browser page for dashboard tests (norn shot's launcher, engine/lib/shot.mjs; the Chrome DevTools protocol over
 // the built-in WebSocket): open(size) -> { go(url) (waits for body data-ready), ev(expr, ms), until(expr), close() } - a timeout throws with the page's state. browser null = skip.
+// browser-failfast S3 (CI 48333516819): codemappage sat to the 600 s cap after its rows and its HANG line ended "the process said
+// nothing" - it did not load the probe. Every browser test file loads it here; it writes only under ci-suite (NORN_HANG_PROBE)
+import './hangprobe.mjs';
 import path from 'node:path';
 import { mkTmp } from './tmp.mjs';
 import { timed } from './race.mjs';

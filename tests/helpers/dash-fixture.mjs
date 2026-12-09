@@ -1,8 +1,10 @@
 // Shared dashboard fixture (S6 tests + S7 UI tests): two projects on temp-dir state, trimmed transcripts, fake platform.
+import { AsyncResource } from 'node:async_hooks';
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
+import { after } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { createDashboard } from '../../engine/dash/server.mjs';
 import { loadProject } from '../../engine/lib/config.mjs';
@@ -65,8 +67,24 @@ export function homeShipped(f) {
   return { dlv: d };
 }
 
+// browser-failfast S3 (CI 48333516819): a browser row that makes its fixture and then opens its page (one const) before its try skips
+// f.done() when openPage throws (49 rows in 22 files): the dashboard's server held the file's loop to the 600 s cap after its rows. The
+// fixtures made and not yet closed are kept; ONE root `after`, registered at the first fixture() (a file that never makes one waits on
+// nothing), closes each still open with its own done() and its bounds, and says so on stderr. The row is already red by its own error:
+// the hook adds no red (a close that fails is said on the same line). The AsyncResource is made at import, outside every test: `after`
+// called in a row's context would attach to that row, not to the root
+const open = new Set(), outside = new AsyncResource('dash-fixture');
+let hooked = false;
+const cut2 = s => String(s).replace(/(?:file:\/+)?(?:[A-Za-z]:)?[\\/][^\s'"()]*/g, p => p.replace(/^file:\/+/, '').split(/[\\/]+/).filter(Boolean).slice(-2).join('/'));
+// the caller's file:line, cut to its last two parts (no home path in a CI log): the first frame outside this helper
+const madeAt = () => { const l = new Error().stack.split('\n').slice(1).find(x => !x.includes('dash-fixture.mjs'))?.match(/\(?((?:file:\/+)?[^\s()]+):(\d+):\d+\)?$/); return l ? `${cut2(l[1])}:${l[2]}` : '?'; };
+const closeLeft = async () => { for (const x of [...open]) { let why = '';
+  try { await x.done(); } catch (e) { why = `; its close failed: ${cut2(String(e?.message ?? e).split('\n')[0])}`; }
+  process.stderr.write(`dash-fixture: closed a fixture its row left open (made at ${x.at})${why}\n`); } };
+
 export async function fixture(extra = {}) {
-  const root = mkTmp('meta-dash-');
+  const at = madeAt(), root = mkTmp('meta-dash-');
+  if (!hooked) { hooked = true; outside.runInAsyncScope(() => after(closeLeft)); }
   const pa = loadProject(projectFile(root, 'kestrel', extra.project || {}), { home: root, meta: root });
   const pb = loadProject(projectFile(root, 'other'), { home: root, meta: root });
   fs.writeFileSync(path.join(pa.root, 'progress.md'), Array.from({ length: 30 }, (_, i) => `p${i + 1}`).join('\n') + '\n');
@@ -136,11 +154,14 @@ export async function fixture(extra = {}) {
     q.on('error', rej); q.end(o.body); });
   const get = r => req(r);
   const post = (r, b, headers = {}) => req(r, { method: 'POST', headers: { 'content-type': 'application/json', 'x-dash-token': app.token, ...headers }, body: JSON.stringify(b) });
-  return { get app() { return app; }, restart, root, pa, pb, url, ledgerDir, get, post, counts, budgetFile, target, rules, done: async () => {
+  let closing = null;
+  const done = () => closing ??= (async () => { open.delete(left);
     // CI-46277363497: the feed hub's close settles once no tick / join is mid-read under state/ (app.close does not wait for it yet).
     // One that does not settle fails done() after the server is closed (its listener would hold the file to the cap); the read it
     // still holds would fail the rmSync on Windows (EPERM), so the dir is left (a file's after(cleanTmp) removes it). inbox-hang S2 (CI
     // 48201374648, the rmSync EPERM on state/kestrel after both had ended): the stream hub's poll mid-read was not awaited; app.close now awaits it (stream.mjs close)
     const e = await feedsClosed('done').then(() => null, x => x); await app.close(); if (e) throw e;
-    fs.rmSync(root, { recursive: true, force: true }); } };
+    fs.rmSync(root, { recursive: true, force: true }); })();
+  const left = { at, done }; open.add(left);
+  return { get app() { return app; }, restart, root, pa, pb, url, ledgerDir, get, post, counts, budgetFile, target, rules, done };
 }
