@@ -153,6 +153,25 @@ test('joinShards: the reds of every shard judged in one place - listed ones pass
   assert.deepEqual(bad.errors, ['shard 1/2 exited 1', 'shard 2/2 exited 1', 'tests/c.test.mjs (parallel phase) (shard 2/2) exited non-zero with no red reported']);
 });
 
+// browser-failfast S2: a shard whose browser warm-up failed twice started no browser file (its report's nobrowser): one cause, one line
+const NB = { exe: '/usr/bin/microsoft-edge', files: [P[1], P[2]] };
+test('ci-suite --join: a shard whose report carries nobrowser joins as ONE BROWSER RED line for that shard; its files are not "ran in no shard"; exit 1', () => {
+  const j = joinShards([rep(1, 2, [P[0]], P, { exit: 1, nobrowser: NB }), rep(2, 2, [], P)], 2, []);
+  assert.equal(j.ok, false); assert.deepEqual(j.errors, []); assert.deepEqual(j.browser, [{ shard: 1, ...NB }]);
+  const d = mkTmp('meta-ci-join-nobrowser-');
+  fs.writeFileSync(path.join(d, 'shard-1.json'), JSON.stringify(rep(1, 2, [P[0]], P, { exit: 1, nobrowser: NB })));
+  fs.writeFileSync(path.join(d, 'shard-2.json'), JSON.stringify(rep(2, 2, [], P)));
+  const r = ci('--join', `${d.split('\\').join('/')}/shard-*.json`, '--shards', '2');
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.deepEqual(r.stdout.match(/^BROWSER RED: .*$/gm), ['BROWSER RED: no browser on this runner: /usr/bin/microsoft-edge did not open its DevTools port in two starts (30 s each); 2 browser test file(s) not started (shard 1)']);
+  assert.doesNotMatch(r.stdout, /ran in no shard|JOIN RED/, r.stdout);
+});
+
+test('joinShards: a file in a shard\'s nobrowser that another shard ran is still an error', () => {
+  const j = joinShards([rep(1, 2, [P[0]], P, { exit: 1, nobrowser: NB }), rep(2, 2, [P[2]], P)], 2, []);
+  assert.equal(j.ok, false); assert.deepEqual(j.errors, ['tests/c.test.mjs ran in shard 2 but shard 1 lists it as not started (no browser)']);
+});
+
 test('ci-suite --shard K/N and --join GLOB --shards N: two shards run the two files once between them; the join passes, its --json merges the rows; a third shard expected -> missing', () => {
   const t = mkTmp('meta-ci-shards-'), times = path.join(t, 'times.json'), dir = path.join(t, 'reports'), reports = path.join(dir, '*', 'ci-times.json');
   fs.writeFileSync(times, JSON.stringify({ files: [{ file: FX, wall_ms: 900 }, { file: OK, wall_ms: 100 }] }));
