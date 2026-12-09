@@ -133,7 +133,8 @@ export async function fixture(extra = {}) {
   return { get app() { return app; }, restart, root, pa, pb, url, ledgerDir, get, post, counts, budgetFile, target, rules, done: async () => {
     // CI-46277363497: the feed hub's close settles once no tick / join is mid-read under state/ (app.close does not wait for it yet).
     // One that does not settle fails done() after the server is closed (its listener would hold the file to the cap); the read it
-    // still holds would fail the rmSync on Windows (EPERM), so the dir is left (a file's after(cleanTmp) removes it)
+    // still holds would fail the rmSync on Windows (EPERM), so the dir is left (a file's after(cleanTmp) removes it). inbox-hang S2 (CI
+    // 48201374648, the rmSync EPERM on state/kestrel after both had ended): the stream hub's poll mid-read was not awaited; app.close now awaits it (stream.mjs close)
     const e = await feedsClosed('done').then(() => null, x => x); await app.close(); if (e) throw e;
     fs.rmSync(root, { recursive: true, force: true }); } };
 }
