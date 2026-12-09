@@ -3,7 +3,7 @@
 // no clock but the `now` a caller passes. intents.mjs gathers the intents; `norn collide plan` prints what this returns.
 //   intent = { lane, run, stage, state: new | queued | running | unlanded, since (ms), family: [run ids, oldest first], place (a queued
 //              run's index in the fill order), role: work | landing | review | helper | none,
-//              items: [RM-n], part_of, scope: [globs] | [] (Scope: none) | null (not readable), exclusive: [globs], touched: [paths],
+//              items: [RM-n], linked: [RM-n] (the open items that name its lane: intents.mjs itemLanes; absent = unknown), part_of, scope: [globs] | [] (Scope: none) | null (not readable), exclusive: [globs], touched: [paths],
 //              commits, branch, tip, dlv, wont_land (dlvmerge.mjs wontLand of an unlanded dlv), stacked_on: [{ lane, n }], names: { runs, dlvs, lanes, declared (from its Builds on: line) }, tests, done, brief }
 // Kinds built here: item, territory (grades exclusive > conflict > same-files > covers > scopes, the commons dropped; conflict from the tick's merge-tree), order (stacked, planned, named), stale
 // (a caveat that names a dead run as running; dead = the proof of death of SPEC 4A.1, of a run and of a lane). First come: a hold only
@@ -155,6 +155,11 @@ export const waitedBy = (rulings, me, o, k) => { const r = rulings?.[pairKey(me.
 /** work-order W2: the ring release that frees me (its run or an older run of its family) from its holds on lane o -> the case's COL id | null.
  *  rings = { RUN-n: { lane: COL-n } } (intents.mjs ringReleases: the `ring` actions not undone) */
 export const ringOf = (rings, me, o) => [me.run, ...(me.family || [])].map(id => id && rings?.[id]?.[o]).find(Boolean) ?? null;
+/** collide-part S1: item i names intent x's lane (x.linked; a hand-made intent without linked is named by none: judged as before) */
+const names = (x, i) => !!x.linked?.includes(i);
+/** the item hit's how-to-end: the first shared item one side's lane is not named by, those lanes and the links that end it */
+const unlinked = (items, me, o) => { const i = items.find(j => !names(me, j) || !names(o, j)), ls = [me, o].filter(x => !names(x, i)).map(x => x.lane);
+  return `${i} does not link ${ls.map(l => `lane ${l}`).join(' or ')}: ${ls.map(l => `norn road link ${i} lane:${l}`).join(', ')}, or the part remedy`; };
 /** S2a: one lane of the pair is a declared part of the other's item (norn collide part: the part_of field of lane B) */
 export const partBy = (rulings, a, b) => { const p = rulings?.[pairKey(a, b)]?.part; return !!p && ((p.lane === a && p.of === b) || (p.lane === b && p.of === a)); };
 
@@ -192,8 +197,9 @@ export function collisions(me, others, ctx = {}) {
     const add = h => { if (h.verdict === 'off' || allowedBy(ctx.rulings, me.lane, o.lane, h.kind)) return; const w = waitedBy(ctx.rulings, me, o.lane, h.kind);
       const x = w ? { ...h, verdict: 'hold', ruled: w } : h, ring = x.verdict === 'hold' ? ringOf(ctx.rings, me, o.lane) : null, { land: _l, ruled: _r, main: _m, ...free } = x;   // a ring release: the hold is a warn
       out.push({ ...(ring ? { ...free, verdict: 'warn', ring } : x), why: bound(h.why), other: o.lane, other_run: o.run ?? null, other_stage: o.stage ?? null, other_key: intentKey(o), pick: recommend(h, me, o, ctx.policy) }); };
-    const items = exempt.item(me) || exempt.item(o) || me.part_of === o.lane || o.part_of === me.lane || partBy(ctx.rulings, me.lane, o.lane) ? [] : (me.items || []).filter(i => (o.items || []).includes(i));
-    if (items.length) add({ kind: 'item', grade: null, verdict: loud('item', o), items, why: `${few(items)}: lane ${o.lane} holds it (${held(o)}); this run is not a declared part` });
+    // collide-part S1 (COL-b-811): an item that names both lanes runs them on purpose - no case; one held by a brief's title alone warns
+    const items = exempt.item(me) || exempt.item(o) || me.part_of === o.lane || o.part_of === me.lane || partBy(ctx.rulings, me.lane, o.lane) ? [] : (me.items || []).filter(i => (o.items || []).includes(i) && !(names(me, i) && names(o, i)));
+    if (items.length) add({ kind: 'item', grade: null, verdict: loud('item', o), items, why: `${few(items)}: lane ${o.lane} holds it (${held(o)}); ${unlinked(items, me, o)}` });
     const t = territory(me, o, P, ctx.tracked, ctx.conflicts);
     if (t) { const h = { kind: 'territory', ...t, verdict: loud(t.grade === 'exclusive' ? 'exclusive' : 'territory', o) }, land = landWait(h, me, o, P, ctx.now ?? Date.now(), others);
       add(mainFirst(me, o) ? { ...h, verdict: 'hold', main: o.run ?? o.dlv ?? `lane ${o.lane}` } : land ? { ...h, verdict: 'hold', land } : h); }

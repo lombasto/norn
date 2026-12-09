@@ -13,7 +13,9 @@ export const loadMqWhy = state => { try { return JSON.parse(fs.readFileSync(mqWh
 /** note what one pass found: edits { branch: { tip, kind, why } | null (judged, nothing holds it) }; branches not named keep their entry.
  *  kind: unpushed | slop | conflict | red | gate | busy | door | held | target | failed | no-check (no check for the repo) | not-done (no DONE run's commits)
  *  | refused (the controller refused its done tip) | review (policy.merge.review = controller: no accept at its done tip yet)
- *  | dropped (its tip still holds a dropped deliverable's done tip on its branch: deliverables.mjs droppedIn) (the words are `why`) */
+ *  | dropped (its tip still holds a dropped deliverable's done tip on its branch: deliverables.mjs droppedIn)
+ *  | look (a look item's row without a pass verdict newer than its head: look.mjs rowLookHold; its open PR waits for the verdict)
+ *  | after (it lands after DONE work its tip conflicts with: deliverables.mjs afterHold) (the words are `why`) */
 export function noteMqWhy(state, edits, { by = 'mergeq', now = Date.now() } = {}) {
   const keys = Object.keys(edits || {});
   if (!state || !keys.length) return;
