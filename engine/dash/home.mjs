@@ -8,6 +8,7 @@
 import { dodChips, hoChip } from './widgets.mjs';   // META-DOD 1: a run's Ready / Done chips; the live hand-off chip
 import { dwarfName, runWho, fmtTime } from './cells.mjs';   // DWARVES 3.3: who ran a run
 import { renderProse } from './prose.mjs';   // readable-text S5: the one renderer of a text (the Inbox's), no linker of its own
+import { icon } from './icons.mjs';   // cw-looks B4: the window's icons on its Retry, its "..." head's buttons
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fin = v => typeof v === 'number' && Number.isFinite(v);
 const kTok = n => (fin(n) ? `${Math.round(n / 1000)}k` : '-');
@@ -211,8 +212,9 @@ export function createOutbox() {
 // a refused send's one button: it sends the same words again (a reload instead, beside it, when the page is too old to send)
 export const retryBtn = (act, data = {}) => `<button class="ghost" data-act="${esc(act)}"${Object.entries(data).map(([k, v]) => ` data-${k}="${esc(v)}"`).join('')}>Retry</button>`;
 // the owner's words in the thread from the tap on, until the server's own line replaces them; S14: refused, they stay, marked failed
-// with the reason and a Retry (f: the outbox entry)
-export const sendingRow = (text, f = null) => (f ? `<li class="ev ev-you ev-failed" data-cat="chat" role="alert"><div class="who">you · not sent: ${esc(f.msg)}</div><div class="bubble txt">${esc(text)}</div><div class="small qretry">${retryBtn('chat-retry')}${f.stale ? ` ${reloadBtn}` : ''}</div></li>`
+// with the reason and a Retry (f: the outbox entry). cw-looks B4 (F12): said here only (no page banner, the words not back in the box), so
+// its Retry is the one act: the retry icon and its word, 28 px (cwindow.css)
+export const sendingRow = (text, f = null) => (f ? `<li class="ev ev-you ev-failed" data-cat="chat" role="alert"><div class="who">you · not sent: ${esc(f.msg)}</div><div class="bubble txt">${esc(text)}</div><div class="small qretry"><button class="ghost retry" data-act="chat-retry">${icon('retry')}Retry</button>${f.stale ? ` ${reloadBtn}` : ''}</div></li>`
   : `<li class="ev ev-you ev-sending" data-cat="chat"><div class="who">you · sending ...</div><div class="bubble txt">${esc(text)}</div></li>`);
 // S14: a directive on its way stands first in the Records page's directive table, in a record row's six cells (pages/ledger.mjs row):
 // "sending", then the server's row at the next paint - or "not sent", the reason and a Retry (it opens the box again with the words)
@@ -374,18 +376,22 @@ export function shellLine(v) {
   if (v === 'ask') return { short: 'shell / file edits: your tap each time', long: `This chat acts through Norn's own tools (records, runs, lanes, approval cards) and reads files; it runs a shell command or edits a file only after you approve each one on a card. ${SHELL_WHY} Settings › Chat raw shell sets it (off / ask / on).` };
   return { short: 'Norn tools only · no shell, no file edits', long: `This chat acts through Norn's own tools (records, runs, lanes, approval cards) and reads files; it cannot run shell commands or edit files. ${SHELL_WHY} Settings › Chat raw shell sets it (off / ask / on).` };
 }
-/** R1: the "/" menu under the chat box for what is typed so far ("/" + letters, no space): Norn's commands first, then the session's own. */
-export function slashMenu(text, st = {}) {
+/** R1: the "/" menu under the chat box for what is typed so far ("/" + letters, no space): Norn's commands first, then the session's own.
+ *  st: the feed's status, null before the window's first feed (then only the line that they come). cw-looks B4 (F18): one plain list,
+ *  each row a command and its description on a second line; active: the active row's number (the window's arrows), wrapped */
+export function slashMenu(text, st, active = 0) {
   const m = String(text ?? '').match(/^\/([\w:.-]*)$/);
   if (!m) return '';
-  const q = m[1].toLowerCase(), mine = st.norn_commands || {};
-  const item = (n, w) => `<li><button type="button" data-act="slash" data-slash="/${esc(n)}"><b>/${esc(n)}</b>${w ? ` <span class="mute">${esc(w)}</span>` : ''}</button></li>`;
-  const a = Object.entries(mine).filter(([k]) => k.startsWith(q)).map(([k, w]) => item(k, w));
-  const own = (st.commands || []).filter(c => !mine[c] && c.toLowerCase().includes(q)), b = own.slice(0, 40).map(c => item(c, 'this session · passed to the CLI'));
+  const q = m[1].toLowerCase(), mine = st?.norn_commands || {}, cmds = st?.commands;
+  const rows = Object.entries(mine).filter(([k]) => k.startsWith(q));
+  const own = (cmds || []).filter(c => !mine[c] && c.toLowerCase().includes(q));
+  for (const c of own.slice(0, 40)) rows.push([c, 'this session · passed to the CLI']);
+  const on = rows.length ? ((active % rows.length) + rows.length) % rows.length : -1;
+  const item = ([n, w], i) => `<li role="none"><button type="button" role="option" id="slash-o${i}" aria-selected="${i === on}" data-act="slash" data-slash="/${esc(n)}"><b>/${esc(n)}</b><span class="sdesc">${esc(w)}</span></button></li>`;
   const more = own.length > 40 ? [`<li class="mute small">+${own.length - 40} more - type to narrow</li>`] : [];
-  const tail = st.commands ? [] : ['<li class="mute small">This session\'s own commands are listed once the chat has started.</li>'];
-  const none = !a.length && !b.length && st.commands ? [`<li class="mute small">no command matches /${esc(q)} - it would not be sent</li>`] : [];
-  return `<ul class="slash" role="listbox" aria-label="Commands">${[...a, ...b, ...more, ...none, ...tail].join('')}</ul>`;
+  const tail = cmds ? [] : ['<li class="mute small">This session\'s own commands are listed once the chat has started.</li>'];
+  const none = !rows.length && cmds ? [`<li class="mute small">no command matches /${esc(q)} - it would not be sent</li>`] : [];
+  return `<ul class="slash" role="listbox" aria-label="Commands">${[...rows.map(item), ...more, ...none, ...tail].join('')}</ul>`;
 }
 /** The chat's state line in the thread header: while a turn runs, what it is doing (its last tool), for how long, and the messages
  * waiting in Norn; the page ticks the clock each second (the thread-only repaint refreshes the rest). */
@@ -486,10 +492,10 @@ function chatPicker(st, sl, open) {
   return `<details class="hpick"${open ? ' open' : ''}><summary class="hchip" title="model and effort of this chat - tap to change"><i></i>${harness}</summary><div class="hpop">
     <div class="small"><b>In use:</b> ${esc(SHORT(st.model))} · ${esc(st.effort ?? '')} <span class="mute">(${inUse})</span></div>
     ${ch ? `<div class="hpick-row"><label class="small">model <select id="pick-model">${opt(ch.models || [], st.model, SHORT)}</select></label><label class="small">effort <select id="pick-effort">${opt(ch.efforts || [], st.effort, x => x)}</select></label></div>
-    <div class="acts"><button type="button" class="primary" data-act="chat-pick">Use from the next turn</button><button type="button" data-act="chat-default"${pk ? '' : ' disabled title="this is the Settings default already"'}>Make this the default</button></div>`
+    <div class="acts"><button type="button" class="primary" data-act="chat-pick">${icon('tick')}Use from the next turn</button><button type="button" data-act="chat-default"${pk ? '' : ' disabled title="this is the Settings default already"'}>${icon('pin')}Make this the default</button></div>`
     : '<div class="small mute">no chat harness is set up: see Settings › Chat harness</div>'}
     <div class="small mute">The conversation goes on under the new model. In the box: /model, /effort - and / for every command.</div>
-    <div class="small hshell">${esc(sl.long)} <button type="button" class="ghost" data-act="open-setting" data-setting="chat_raw_shell">open that setting</button></div></div></details>`;
+    <div class="small hshell">${esc(sl.long)} <button type="button" class="ghost" data-act="open-setting" data-setting="chat_raw_shell">${icon('gear')}open that setting</button></div></div></details>`;
 }
 // C5 cost line: tokens are counted (per turn), the weekly % is an estimate (~); API-equivalent $ only in the hover (not money on a plan)
 function costLine(c) {
@@ -504,5 +510,5 @@ export function chatHead(st = {}, ctx = {}) {
   const amber = fin(st.ctx) && fin(st.no_new_step_k) && st.ctx >= st.no_new_step_k * 1000;
   const ctxBar = fin(st.ctx) ? `<span class="hctx${amber ? ' amber' : ''}" title="context of this session vs the hand-off point${amber ? ' - past the no-new-step mark: a hand-off comes soon' : ''}"><span class="hbar"><i style="width:${lim ? Math.min(100, st.ctx / lim * 100) : 0}%"></i></span>${kTok(st.ctx)}${lim ? `<span class="hlim"> / ${kTok(lim)}</span>` : ''}</span>` : '';
   const sl = shellLine(st.raw_shell);
-  return `<div class="chead">${chatPicker(st, sl, ctx.pickOpen)}${ctxBar}<button type="button" class="hnote" data-act="open-setting" data-setting="chat_raw_shell" title="${esc(sl.long)}">${esc(sl.short)}</button>${costLine(st.cost)}<div class="hfoot small mute">An instruction becomes a DIRECTIVE in your words. Buttons write records directly - no model in between.</div></div>`;
+  return `<div class="chead">${chatPicker(st, sl, ctx.pickOpen)}${ctxBar}<button type="button" class="hnote link" data-act="open-setting" data-setting="chat_raw_shell" title="${esc(sl.long)}">${icon('shield', 14)}${esc(sl.short)}</button>${costLine(st.cost)}<div class="hfoot small mute">An instruction becomes a DIRECTIVE in your words. Buttons write records directly - no model in between.</div></div>`;
 }

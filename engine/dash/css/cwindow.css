@@ -62,6 +62,11 @@ body{margin-right:var(--cw-dock,0px)}
 .cw-body{display:flex;flex-direction:column;flex:1;min-height:0}
 .cw-body .chatview{flex:1;min-height:0;overflow-y:auto}
 .cw-box{flex:none}
+/* cw-looks B4 (F4, choice 3): Send in the dashboard's primary colour with its plane; while a turn runs a Stop left of it, a red outline
+   (--bad: 5.07:1 dark, 6.03:1 light), never filled - red is the stop, the primary the send. .cw first: over the Norn look's button frame;
+   the row's own buttons only (the "/" menu hangs in the same form) */
+.cw .cw-box>button{display:inline-flex;align-items:center;gap:6px;flex:none;box-sizing:border-box;height:40px;padding:0 14px}
+.cw .cw-box>button.stop{background:transparent;border-color:var(--bad);color:var(--bad);font-weight:600;padding:0 12px}.cw .cw-box>button[hidden]{display:none}
 /* F14: one resize grip, the window's: the box grows with its words by itself (up to 40 % of the screen) */
 .cw-box textarea{resize:none;field-sizing:content;max-height:40vh}
 /* F15: maximized, the thread and its box are one centred column of 860 px at most (else a question and its answer are a head-turn apart) */
@@ -109,5 +114,10 @@ body{margin-right:var(--cw-dock,0px)}
 .cw-paneled .cw-box{grid-column:2;grid-row:5}
 .cw[data-mode=docked] .cw-inbox{position:fixed;top:0;bottom:auto;max-height:100vh;box-sizing:border-box;right:460px;width:508px;max-width:calc(100vw - 460px);background:var(--panel);border-left:1px solid var(--line);box-shadow:0 8px 28px var(--shadow)}
 /* W3: his line written while a turn runs, until the CLI takes it - a dashed bubble and a chip under it (wraps: never wider than the thread at 390 px) */
-.ev-waiting .bubble{border-style:dashed}
-.cw-wait{display:block;width:max-content;max-width:100%;margin:4px 0 0 auto;background:var(--soft);color:var(--mute);font-weight:500;white-space:normal}
+/* B4 (F13): waiting is not sent - the bubble dimmed (the muted ink on the panel) and a clock on the chip */
+.ev-waiting .bubble{border-style:dashed;color:var(--mute);background:var(--panel)}
+.cw-wait{display:flex;align-items:center;gap:5px;width:max-content;max-width:100%;box-sizing:border-box;margin:4px 0 0 auto;background:var(--soft);color:var(--ink);font-weight:500;white-space:normal}.cw-wait svg{flex:none}
+/* B4 (F12): a refused send's one act, its Retry: the icon and its word, 28 px, the refusal's red edge */
+.cw .ev-failed button.retry{display:inline-flex;align-items:center;gap:6px;box-sizing:border-box;height:28px;padding:0 10px;border-color:var(--bad)}
+/* B4 (F25): the "..." head's buttons carry their icons */
+.chead .hpop button{display:inline-flex;align-items:center;gap:6px}

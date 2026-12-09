@@ -141,3 +141,19 @@ test('the browser: at 452 px the six filters are one row; docked, the window pai
     }
   } finally { await pg.close(); await f.done(); }
 });
+
+// cw-looks B4 (LOOK F12): a refused send is said once, in the thread - no banner across the page, the words not put back in the box;
+// its Retry (the retry icon and its word) is the one act, 28 px tall
+test('the browser: a refused send in the window raises no page banner; its Retry is 28 px tall and the box stays empty', { skip: skipWhy, timeout: 180000 }, async () => {
+  const f = await fixture(), pg = await openPage([1440, 900]);
+  try {
+    await pg.go(`${f.url}/?project=kestrel&tab=lanes`);
+    assert.ok(await pg.until(`document.body.dataset.ready === 'lanes' && !!document.querySelector('#cw-text')`, 90000), 'Lanes painted with the window');
+    await pg.ev(`(() => { const f0 = window.fetch; window.fetch = (u, o) => String(u).startsWith('/api/chat/send') ? Promise.resolve(new Response(JSON.stringify({ error: 'the home is away' }), { status: 409, headers: { 'content-type': 'application/json' } })) : f0(u, o);
+      const t = document.querySelector('#cw-text'); t.focus(); t.value = 'are you there'; t.dispatchEvent(new Event('input', { bubbles: true })); document.querySelector('#cwin [data-act=chat-send]').click(); return true; })()`);
+    assert.match(await pg.until(`document.querySelector('#thread .ev-failed')?.textContent`, 20000), /not sent: the home is away[\s\S]*are you there[\s\S]*Retry/, 'said in the thread');
+    const r = JSON.parse(await pg.ev(`JSON.stringify({ banner: document.querySelector('#error')?.textContent ?? '', box: document.querySelector('#cw-text').value, h: Math.round(document.querySelector('#thread .ev-failed [data-act=chat-retry]').getBoundingClientRect().height), svg: !!document.querySelector('#thread .ev-failed [data-act=chat-retry] svg') })`));
+    assert.equal(r.banner, '', `no page banner: ${JSON.stringify(r)}`); assert.equal(r.box, '', `the words stay in the thread, not back in the box: ${JSON.stringify(r)}`);
+    assert.equal(r.h, 28, `Retry is 28 px tall: ${JSON.stringify(r)}`); assert.ok(r.svg, 'with its icon');
+  } finally { await pg.close(); await f.done(); }
+});

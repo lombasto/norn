@@ -4,7 +4,8 @@
 // count of what needs the owner), floating (452 x 640, moved by its head, resizable), docked (a 460 px column on the right: the page
 // gets narrower by it and nothing is covered; under 1,100 px it floats) and maximized (the page area). X2c (DEC-a-903): it is the
 // controller's one home - no page shows the conversation, so it hosts it from its first paint on every page, and the first open on a
-// desktop is docked (DEC-a-905, Q-a-150; a phone starts at the bar). Esc stops a running turn when the box has the focus, else minimizes;
+// desktop is docked (DEC-a-905, Q-a-150; a phone starts at the bar). Esc stops a running turn when the box has the focus, else minimizes
+// (cw-looks B4: while a turn runs a Stop beside Send does the same for the mouse and the phone);
 // W3: once per turn (a held Esc repeats; interrupt() keeps the guard), and the box and Send stay open while it works - a message written
 // then waits for the next step (chatview's chip). The mode and place are kept per device (localStorage, each use in try/catch: without
 // it the window works and keeps nothing). A phone (700 px or less, W2) gets the bar above the bottom tabs, and open a sheet above them
@@ -99,7 +100,7 @@ function load(store) {
 export function createWindow({ doc = globalThis.document, win = globalThis.window, store = globalThis.localStorage, chat, last = () => '', stop = () => {}, now = () => Date.now(), every = (fn, ms) => globalThis.setInterval(fn, ms), clear = h => globalThis.clearInterval(h), top = () => 0, inbox: read = null, drawn = () => {},
   home = null, view: conv = null, menu = null, later = (fn, ms) => globalThis.setTimeout(fn, ms), fail = () => {}, headDrawn = () => {}, open = () => {} } = {}) {
   const s = { mode: win.innerWidth > PHONE ? 'docked' : 'minimized', open: 'docked', x: null, y: null, w: FLOAT_W, h: FLOAT_H, panel: false, filter: 'all', pick: null, ...load(store) };
-  let hosting = false, fSeq = 0, fOut = false, fAgain = false, fed = null, approvals = 0, hOn = false, hHtml = null;   // hOn: the "..." head shown; hHtml its last markup   // X2a: the window hosts the conversation (its feed read on the change), the feed's read number / one out / a poke meanwhile, its last status, its approvals
+  let hosting = false, fSeq = 0, fOut = false, fAgain = false, fed = null, approvals = 0, hOn = false, hHtml = null, act = 0;   // hOn: the "..." head shown; hHtml its last markup; act: the "/" menu's active row   // X2a: the window hosts the conversation (its feed read on the change), the feed's read number / one out / a poke meanwhile, its last status, its approvals
   let tab = '', view = 'needs', qOn = null, qGo = false, pOn = false, seq = 0, html = null;   // the page shown, the panel's view, the question a link opened it on (qGo: not yet brought into view), the panel shown, its read's number, its last HTML
   let sent = null, proj = '', st = {}, n = 0, ticker = null, keep = { top: 0, end: true }, drag = null, resizing = false, placed = null, rootDock = null, rootTop = null, rootBar = null, pane = 'chat', kb = { top: 0, bottom: 0 }, stopped = false, hp = '', names = null, swKey = null;   // hp: the header's project, names: the registered ones (M1b); sent: a taken send its turn has not shown yet (X2c); pane: the sheet's tab; kb: keyboard()
   const mk = (tag, cls, text) => { const x = doc.createElement(tag); if (cls) x.className = cls; if (text) x.textContent = text; return x; };
@@ -133,10 +134,12 @@ export function createWindow({ doc = globalThis.document, win = globalThis.windo
   const tabBtns = new Map(['Chat', 'Inbox'].map(name => { const b = mk('button', 'ghost', name), p = name.toLowerCase(); b.type = 'button'; b.setAttribute('role', 'tab'); b.addEventListener('click', () => show(p)); tabs.appendChild(b); return [p, b]; }));
   // X2d: under all projects the conversation's place says why there is none
   const pick = mk('p', 'cw-pick small mute', 'All projects: choose a project in the header to talk to its controller. The inbox lists every project\'s questions.');
-  const body = mk('div', 'cw-body'), form = mk('form', 'composer cw-box'), box = mk('textarea'), send = mk('button', 'primary send', 'Send'), slashEl = mk('div', 'slashmenu');
+  const body = mk('div', 'cw-body'), form = mk('form', 'composer cw-box'), box = mk('textarea'), send = mk('button', 'primary send'), stopB = mk('button', 'stop'), slashEl = mk('div', 'slashmenu');
   box.id = 'cw-text'; box.rows = 1; box.maxLength = 8000; box.placeholder = 'Message, or / for commands'; box.setAttribute('aria-label', 'Message to the controller'); slashEl.id = 'cw-slash'; slashEl.hidden = true;
-  send.type = 'button'; send.dataset.act = 'chat-send';   // index.html chatSend
-  form.appendChild(box); form.appendChild(send); form.appendChild(slashEl); form.addEventListener('submit', e => e.preventDefault());   // the menu hangs above the box (base.css .slashmenu)
+  send.type = 'button'; send.dataset.act = 'chat-send'; send.title = 'Send (Enter)'; send.innerHTML = icon('send') + 'Send';   // index.html chatSend
+  // B4 (LOOK F4): the turn's Stop beside Send while one runs - the mouse's and the phone's Esc (one interrupt per turn); Send stays, a line written meanwhile waits
+  stopB.type = 'button'; stopB.title = 'Stop the running turn (Esc)'; stopB.innerHTML = icon('stop') + 'Stop'; stopB.hidden = true; stopB.addEventListener('click', () => interrupt());
+  form.appendChild(box); form.appendChild(stopB); form.appendChild(send); form.appendChild(slashEl); form.addEventListener('submit', e => e.preventDefault());   // the menu hangs above the box (base.css .slashmenu)
   for (const x of [bar, head, tabs, inbox, cHead, filters, pick, body, form]) el.appendChild(x);   // the panel before the conversation (F21: the Tab order reaches it first); the box last: on a phone the sheet's foot, above the keyboard
   body.appendChild(chat); doc.body.appendChild(el);   // X2c: the conversation's one home, from the first paint
 
@@ -178,7 +181,7 @@ export function createWindow({ doc = globalThis.document, win = globalThis.windo
     el.hidden = off; el.dataset.mode = L.mode;
     const w = min ? 0 : f ? P.w : L.mode === 'docked' ? DOCK_W : win.innerWidth, nw = String(w < NARROW), ww = String(w >= WIDE);   // the placed width, not a layout read (the window paints inside every page paint)
     if (el.dataset.narrow !== nw) el.dataset.narrow = nw; if (el.dataset.wide !== ww) el.dataset.wide = ww;
-    bar.hidden = !min; head.hidden = min; tabs.hidden = !sh; body.hidden = form.hidden = filters.hidden = away || all; pick.hidden = away || !all; more.hidden = all; cHead.hidden = !hOn || body.hidden; more.setAttribute('aria-expanded', String(hOn));
+    bar.hidden = !min; head.hidden = min; stopB.hidden = !st.busy; tabs.hidden = !sh; body.hidden = form.hidden = filters.hidden = away || all; pick.hidden = away || !all; more.hidden = all; cHead.hidden = !hOn || body.hidden; more.setAttribute('aria-expanded', String(hOn));
     for (const [f, x] of fBtns) x.setAttribute('aria-pressed', String(f === s.filter));
     const swOn = !off && !all && names?.length > 1 && names.includes(proj); sw.hidden = !swOn; hProj.hidden = swOn; if (swOn && sw.value !== proj) sw.value = proj;   // M1b
     placed = f ? { w: P.w, h: b.h, panel: P.w - b.w } : null;
@@ -203,7 +206,7 @@ export function createWindow({ doc = globalThis.document, win = globalThis.windo
     const my = ++fSeq, p = proj; fOut = true; let d = null;
     try { d = await home(p); } catch (e) { if (my === fSeq) fail(e); }
     if (my !== fSeq) return; fOut = false;
-    if (d && p === proj && hosting) { fed = d.status ?? null; approvals = Number(d.approvals) || 0; conv.side(d.events ?? []); conv.status(d.status); paint(); headPaint(); }
+    if (d && p === proj && hosting) { fed = d.status ?? null; approvals = Number(d.approvals) || 0; conv.side(d.events ?? []); conv.status(d.status); paint(); headPaint(); slash(); }   // a "/" typed before the first feed: the menu gets the session's commands
     if (fAgain) { fAgain = false; feed(); }
   }
   // X2b: the chat's head from the feed's status, drawn while shown and only when its markup changes; the picker open, its choice is kept
@@ -213,9 +216,12 @@ export function createWindow({ doc = globalThis.document, win = globalThis.windo
     for (const [id, v] of kept) { const x = cHead.querySelector?.('#' + id); if (x) x.value = v; }
     if (kept.length) headDrawn();
   }
-  // X2a: the "/" menu under the box - the commands that start with what follows the "/" (o.menu), while the box has the focus
-  function slash() { const h = menu && doc.activeElement === box ? menu(box.value, fed) : ''; slashEl.innerHTML = h; slashEl.hidden = !h; }
-  box.addEventListener('input', slash); box.addEventListener('focus', slash);
+  // X2a: the "/" menu under the box - the commands that start with what follows the "/" (o.menu, from the feed's status: none before the
+  // first one), while the box has the focus. B4 (F18): its active row (act, wrapped by the menu) is the box's aria-activedescendant
+  function slash() { const h = menu && doc.activeElement === box ? menu(box.value, fed, act) : ''; slashEl.innerHTML = h; slashEl.hidden = !h;
+    const on = h ? slashEl.querySelector?.('[aria-selected=true]') : null; if (on) { box.setAttribute('aria-activedescendant', on.id); on.scrollIntoView?.({ block: 'nearest' }); } else box.removeAttribute('aria-activedescendant'); }
+  const slashNew = () => { act = 0; slash(); };   // new words: the first row again
+  box.addEventListener('input', slashNew); box.addEventListener('focus', slashNew);
   box.addEventListener('blur', () => later(() => { if (!slashEl.contains(doc.activeElement)) slashEl.hidden = true; }, 150));   // a tap on an item takes the focus first
   // the panel's view, read and drawn. A view the Inbox page shows is not drawn twice; a later read wins over an earlier one still on its way
   async function fill() {
@@ -261,8 +267,9 @@ export function createWindow({ doc = globalThis.document, win = globalThis.windo
   bar.addEventListener('click', () => set(s.open));
   bar.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); set(s.open); } });
   el.addEventListener('keydown', e => {
-    if (e.target === box && !slashEl.hidden && (e.key === 'Tab' || e.key === 'Escape')) { e.preventDefault(); e.stopPropagation();   // the menu open: Tab takes its first command, Esc closes it (not the window)
-      const first = slashEl.querySelector?.('[data-slash]'); if (e.key === 'Tab' && first) box.value = first.dataset.slash + ' '; slashEl.hidden = true; return; }
+    if (e.target === box && !slashEl.hidden && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) { e.preventDefault(); act += e.key === 'ArrowDown' ? 1 : -1; slash(); return; }   // the menu open: the arrows move its active row
+    if (e.target === box && !slashEl.hidden && (e.key === 'Tab' || e.key === 'Escape')) { e.preventDefault(); e.stopPropagation();   // Tab takes the active command, Esc closes the menu (not the window)
+      const on = slashEl.querySelector?.('[aria-selected=true]'); if (e.key === 'Tab' && on) box.value = on.dataset.slash + ' '; slashEl.hidden = true; box.removeAttribute('aria-activedescendant'); return; }
     if (e.key !== 'Escape' || shown().mode === 'minimized') return; e.preventDefault(); e.stopPropagation();
     if (e.target === box && st.busy) interrupt(); else set('minimized'); });
   // W3: the running turn's one interrupt - a turn is the same while busy holds with the same start (since); a new one can be stopped again

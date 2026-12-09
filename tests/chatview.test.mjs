@@ -6,6 +6,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createChatView } from '../engine/dash/chatview.mjs';
+import { icon } from '../engine/dash/icons.mjs';
 
 class Text { constructor(d, w) { this._d = String(d); this.w = w; this.parentNode = null; } get data() { return this._d; } set data(v) { this._d = String(v); this.w.n++; } appendData(s) { this._d += s; this.w.n++; } get textContent() { return this._d; } }
 class El {
@@ -154,6 +155,7 @@ test('W3 a message sent while busy shows waiting until its echo', async () => {
   view.event({ project: 'p', i: 5, line: { ts: T(10), kind: 'owner', text: 'also this' } });
   assert.equal(waiting().length, 1, 'sent while the turn runs: waiting');
   assert.match(waiting()[0].innerHTML, /waiting/); assert.match(waiting()[0].innerHTML, /also this/, 'his words are in the row');
+  assert.ok(waiting()[0].innerHTML.includes(icon('clock', 12) + 'waiting · goes in at the next step'), 'B4 (F13): the chip holds the clock icon before its words');
   view.event({ project: 'p', live: { kind: 'taken', text: 'someone else' } });
   assert.equal(waiting().length, 1, 'an echo of other words leaves it waiting');
   view.event({ project: 'p', i: 6, line: { ts: T(11), kind: 'turn', ok: true } });

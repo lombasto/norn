@@ -185,7 +185,7 @@ test('R1 the picker on the chat bar: what is in use vs the Settings default, mod
   assert.match(html, /data-act="chat-pick"/); assert.match(html, /data-act="chat-default"(?![^>]*disabled)/, 'a pick can become the default');
   assert.match(html, /picked for this chat[\s\S]*Settings default: opus · medium/);
   assert.doesNotMatch(html, /acts through Norn verbs/, 'the old jargon line is gone');
-  assert.match(html, /data-act="open-setting" data-setting="chat_raw_shell"[^>]*>[^<]*no shell, no file edits/);
+  assert.match(html, /data-act="open-setting" data-setting="chat_raw_shell"[^>]*><svg[^]*?<\/svg>[^<]*no shell, no file edits/);
   assert.match(html, /hpick[\s\S]*cannot run shell commands or edit files[\s\S]*paired phone/, 'the picker area says it in full');
   const def = chatHead({ ...STATUS, pick: null, model: 'claude-opus-5-5', effort: 'medium' });
   assert.match(def, /data-act="chat-default"[^>]*disabled/); assert.match(def, /the Settings default/);
