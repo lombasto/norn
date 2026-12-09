@@ -210,8 +210,8 @@ export const answerBtn = q => `<button class="primary" data-act="answer" data-pr
 const SHORT = m => String(m ?? '').replace(/^claude-/, '').replace(/-\d.*$/, '');
 // cw-looks B5 (LOOK F9, F26, owner choice 9): a run or merge row is ONE quiet line - its icon (play started; done, stop, or retry for a
 // hand-off, at its end; merge for a merge), the id, the worker and lane, a note cut to the line, the time always at its right end. No
-// pixel tag: the eye goes to the one loud row, what needs the owner. B6 (the controller's look at B5): a started run's mark is the head's
-// filled dot in the running colour (the 12 px play read as a disclosure arrow before a row that opens nothing); the line's whole words
+// pixel tag: the eye goes to the one loud row, what needs the owner. B6 (the controller's look at B5) + B7: a started run's mark is the
+// head's busy mark, the accent dot with its ring (the 12 px play read as a disclosure arrow before a row that opens nothing); the line's whole words
 // (full: the note's plain words) are its title, so a cut line is read on hover (a phone wraps it: base.css)
 const END = { done: ['done', 'ok'], stopped: ['stop', 'bad'], killed: ['stop', 'bad'], lost: ['stop', 'bad'], handoff: ['retry', 'run'] };
 const runLine = (e, ctx, ic, note, full) => `<div class="runline" title="${esc([e.run, ctx.dwarves?.[e.dwarf]?.name, e.lane, e.stage !== 'MERGE' && e.stage, full, fmtTime(e.ts)].filter(Boolean).join(' · '))}">${e.stage === 'MERGE' || e.cat === 'merge' ? icon('merge', 12) : ic === 'dot' ? '<i class="rdot" aria-hidden="true"></i>' : icon(ic, 12)}${rid(e.run)}${dwarfName(ctx.dwarves?.[e.dwarf] ?? null)}${e.lane ? ` <b>${esc(e.lane)}</b>` : ''}${e.stage && e.stage !== 'MERGE' ? ` · ${esc(e.stage)}` : ''}${note ? `<span class="rnote">${note}</span>` : ''}<span class="rtime">${fmtTime(e.ts)}</span></div>`;
