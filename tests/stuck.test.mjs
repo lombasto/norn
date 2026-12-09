@@ -52,6 +52,14 @@ test('S5: stops on CI-1, CI-1-r2 and CI-1 fire at the third (one key); S1r2 / S1
   assert.equal(stuckOf([at(0, 'S1'), at(2, 'S1r2'), at(4, 'S1 r3')], [], POL, T0 + 10 * H).stopped_row, 3);
 });
 
+// road-match S2: the r823 of fixci-pr823 is the PR, not a round mark - 24 fix keys of different PRs read as one key fixci-p
+test('S5: stops on fixci-pr789, fixci-pr823 and fixci-pr824 are three problems: the row stays at 1; fixci-pr789 and fixci-pr789-r2 are one', () => {
+  const rs = [at(0, 'fixci-pr789'), at(2, 'fixci-pr823'), at(4, 'fixci-pr824')];
+  assert.deepEqual(stuckTimeline(rs, [], POL, T0 + 10 * H).fires, []);
+  assert.equal(stuckOf(rs, [], POL, T0 + 10 * H).stopped_row, 1);
+  assert.equal(stuckOf([at(0, 'fixci-pr789'), at(2, 'fixci-pr789-r2')], [], POL, T0 + 10 * H).stopped_row, 2);
+});
+
 test('S5: a stop on another stage between two stops of one stage starts a new row (A, B, A = row 1, no flag)', () => {
   const rs = [at(0, 'A'), at(2, 'B'), at(4, 'A')];
   assert.deepEqual(stuckTimeline(rs, [], POL, T0 + 10 * H).fires, []);

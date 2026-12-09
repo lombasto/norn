@@ -119,7 +119,7 @@ export function runSpec(flags, env, { project, state, locks, prev }) {
     after: afterOf(flags.after), inputs: afterOf(flags.inputs, parseInputs), priority: flags.priority,
     caller: flags.as || env.META_ROLE,   // META-CONTROLLER C4: a check-in's run on a held lane is refused (runs.heldRefusal)
     part_of: flags['part-of'],   // lane-collide SPEC 4.4: this run is a declared part of that lane's item (no item collision with it)
-    item: flags.item,   // collide-part S1: the door's judge reads the item as naming this lane (it is linked to the run once it starts)
+    item: flags.item,   // collide-part S1: the door's judge reads the item as naming this lane; the item links the id this call returns (a queued run: the queue entry - the road follows it to the run that fills it, road-match S2)
     plan_stage: flags['plan-stage'],   // b86 gap 4A: the plan stage this run builds (proposals.mjs reads it launched, a copied brief too)
     ...resumeLink(flags, state),
     parent: flags.parent, via: flags.via, stage: flags.stage, round: flags.round === undefined ? undefined : Number(flags.round), budgetMin: flags['budget-min'] === undefined ? undefined : Number(flags['budget-min']),
