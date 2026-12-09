@@ -1,9 +1,9 @@
 // DWARVES S2 (DWARVES.md 2.2 R3-R5, R9): the box-score facts a worker run's start and end record - a brief's size, the files its Scope
-// holds, git's --shortstat, the slop the run itself added, the done run a new one redoes. Pure: no git, no files.
+// holds, the slop the run itself added, the done run a new one redoes. Pure: no git, no files.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
-import { briefStats, scopeFiles, shortstat, slopCounts, redoOf } from '../engine/lib/runfacts.mjs';
+import { briefStats, scopeFiles, slopCounts, redoOf } from '../engine/lib/runfacts.mjs';
 
 const BRIEF = ['# lane / S2: a stage', '', 'Read first: NOTES.md', '', '## Build', '1. **engine/lib/a.mjs** (new): pure functions',
   '   - `f(x)` -> y', '   1. a nested step is the item\'s own detail', '2. **Start**: record it', '3) **End**: record that', '', '## Rules',
@@ -24,14 +24,6 @@ test('scopeFiles: the files inside the globs (a glob, a bare file, a bare folder
   assert.equal(scopeFiles(['engine/lib/b'], files), 2, 'a bare folder holds every path under it');
   assert.equal(scopeFiles(['engine/lib/*.mjs'], files), 2);
   assert.equal(scopeFiles([], files), 0);
-});
-
-test('shortstat: one file, many files, insertions only, deletions only, an empty diff', () => {
-  assert.deepEqual(shortstat(' 1 file changed, 1 insertion(+), 1 deletion(-)\n'), { files: 1, added: 1, removed: 1 });
-  assert.deepEqual(shortstat(' 12 files changed, 340 insertions(+), 27 deletions(-)\n'), { files: 12, added: 340, removed: 27 });
-  assert.deepEqual(shortstat(' 2 files changed, 9 insertions(+)\n'), { files: 2, added: 9, removed: 0 });
-  assert.deepEqual(shortstat(' 1 file changed, 4 deletions(-)\n'), { files: 1, added: 0, removed: 4 });
-  assert.deepEqual(shortstat(''), { files: 0, added: 0, removed: 0 });
 });
 
 test('slopCounts: per level over the findings the previous check did not have; a rule that could not run is no finding', () => {
