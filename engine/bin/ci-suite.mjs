@@ -121,6 +121,7 @@ const SERIAL = new Set([
   'records-speed.test.mjs', // 47906944386 48221242785
   'strip-speed.test.mjs', // 48168018564
   'agents-speed.test.mjs', // 47927055539
+  'norn-stream.test.mjs', // 48316482342
 ]);
 let files = [...new Set(globs.flatMap(g => fs.globSync(fwd(g))).map(fwd))].sort();
 // win-pick S1: the paths the diff BASE...HEAD changed (--changed only); a picked test file among them joins the Windows share (ciShards windowsTests)
