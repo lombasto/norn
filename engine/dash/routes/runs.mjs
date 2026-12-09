@@ -180,12 +180,20 @@ export default cx => {
     const one = x => ('dwarf' in x ? { ...x, dwarf: who(x.dwarf) } : x), node = n => ({ ...one(n), ...(n.children ? { children: n.children.map(node) } : {}) });   // a subagent node has no dwarf key: none added
     return { tree: tree.map(node), queue: queue && queue.map(one), dwarves };
   }
+  // runs-size S2c (PLAN-S2 3.3): a lane's card is the same on each of its rows but for `stage`, which the page makes from the row (cardOf:
+  // its stage and run id when it has progress) - 20 cards were 10 lanes live. A part says each card once, by project (two projects may
+  // name a lane alike) and lane; its nodes carry none. Only the answer: agents() keeps the card on its nodes (GET /api/run, the boot build)
+  function cardsOnce(tree) {
+    const lane_cards = {};
+    const out = tree.map(({ lane_card: c, ...n }) => { if (c) { const { stage, ...card } = c; (lane_cards[n.project] ??= {})[n.lane] = card; } return n; });
+    return { tree: out, lane_cards };
+  }
   // runs-size S2b (PLAN-S2 2, 3.2): an ended row of /api/agents carries what the closed row paints, its Lane cell's hover card included
   // (the checklist, Pace, Why and alarms: owner Q1 a). The drawer loads the rest - the closure's own commits, worktree and check time,
   // speed, saved, the Facts keys, a subagent's words - from GET /api/run. Lists of the keys that stay: a key added to a node later stays
   // off the rows until it is named here. A running or queued row is whole (the live part repaints its drawer); agents() keeps every node whole
   const ROW = ['id', 'project', 'dwarf', 'kind_word', 'agent', 'priority', 'kind', 'executor', 'lane', 'stage', 'model', 'effort', 'state', 'outcome', 'stop', 'dod', 'dod_ready',
-    'started', 'ended', 'acts', 'handoff', 'guard', 'pause', 'lane_card', 'lane_acts', 'look', 'look_more', 'home', 'readonly', 'role'];   // role: another home's helper (runKindOf)
+    'started', 'ended', 'acts', 'handoff', 'guard', 'pause', 'lane_acts', 'look', 'look_more', 'home', 'readonly', 'role'];   // role: another home's helper (runKindOf)
   const PROG = ['line', 'done', 'total', 'items', 'alarms'], PACE = ['budget_min', 'handoffs', 'words'], CLOSURE = ['state', 'mark', 'words', 'reviewed', 'followed'], BRANCH = ['exists', 'ahead', 'behind'], CHILD = ['id', 'kind', 'state'];
   const keep = (x, ks) => Object.fromEntries(ks.filter(k => k in x).map(k => [k, x[k]]));
   const liveRow = n => ['running', 'queued', 'alive'].includes(n.state);   // alive: a talk session that runs
@@ -294,8 +302,8 @@ export default cx => {
         const looks = part === 'live' ? [] : ps.flatMap((p, i) => lookRuns(p, cls[i], new Set(win0.filter(n => n.project === p.name).map(n => n.id)))).sort((a, b) => String(a.ended).localeCompare(String(b.ended)));
         const listed = looks.slice(0, LOOK_MAX); if (looks.length > LOOK_MAX) listed[LOOK_MAX - 1] = { ...listed[LOOK_MAX - 1], look_more: looks.length - LOOK_MAX };
         const queue = part === 'history' ? null : (await Promise.all(ps.map(async p => queueOf(runsOf(st(p)), await lanePinsAsync(p.state), fixFacts(p.state)).map(q => ({ ...q, agent: st(p).items[q.id]?.data.agent ?? null, priority: q.priority ?? null, project: p.name }))))).flat();
-        const { tree, queue: q, dwarves } = dwarvesOnce([...win0, ...listed].map(n => (liveRow(n) ? n : endedRow(n))), queue);
-        return { window: w, at: iso(), ...(part ? { part } : {}), counts, tree, ...(q ? { queue: q } : {}), dwarves };
+        const { tree: carded, lane_cards } = cardsOnce([...win0, ...listed]), { tree, queue: q, dwarves } = dwarvesOnce(carded.map(n => (liveRow(n) ? n : endedRow(n))), queue);
+        return { window: w, at: iso(), ...(part ? { part } : {}), counts, tree, ...(q ? { queue: q } : {}), dwarves, lane_cards };
       },
       // runs-size S2a (PLAN-S2 3.1): one run's whole node for the Runs drawer - every key of its /api/agents row, its helpers whole, its
       // dwarf by id and said once - as lanes-size's GET /api/lane is a lane's details for its opened row. Any age (no window), built for

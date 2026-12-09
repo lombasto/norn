@@ -744,9 +744,11 @@ test('lane routes: over a real server /api/lanes, /api/lane, the Runs lane cell 
       assert.deepEqual([lane.st.state, flat(lane.st.reason), flat(lane.line)], one, `${p}: /api/lane`);
       const nodes = agents.tree.filter(n => n.lane === 'x'), on = nodes.filter(n => n.state === 'running'), listed = live.tree.filter(n => n.lane === 'x' && n.state === 'running');
       assert.equal(nodes.length, p === 'parked' ? 0 : 1, `${p}: the lane's run is on the Runs page`);
-      for (const n of nodes) assert.deepEqual([n.lane_card.state, flat(n.lane_card.line)], [one[0], one[2]], `${p}: the Runs page's lane cell of ${n.id}`);
+      const card = a => a.lane_cards?.[p]?.x;   // runs-size S2c: each part says the lane's card once, its nodes none
+      assert.ok(nodes.every(n => !('lane_card' in n)) && listed.every(n => !('lane_card' in n)), `${p}: no node carries a card`);
+      for (const n of nodes) assert.deepEqual([card(agents).state, flat(card(agents).line)], [one[0], one[2]], `${p}: the Runs page's lane cell of ${n.id}`);
       assert.equal(listed.length, on.length, `${p}: the Runs page's live part lists the lane's live run`);   // dash-speed S16: it holds the running runs the gone /api/overview listed
-      for (const l of listed) assert.deepEqual([l.lane_card.state, flat(l.lane_card.line)], [one[0], one[2]], `${p}: the live part's lane cell of ${l.id}`);
+      for (const l of listed) assert.deepEqual([card(live).state, flat(card(live).line)], [one[0], one[2]], `${p}: the live part's lane cell of ${l.id}`);
       assert.deepEqual({ running: strip.strip.running, parked: strip.strip.parked }, counts, `${p}: /api/strip counts the lane as the Lanes page groups it (${row.st.group})`);
     }
   } finally { await d.close(); }
