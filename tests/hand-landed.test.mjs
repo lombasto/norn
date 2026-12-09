@@ -118,3 +118,39 @@ test('a second stage\'s PR on a reused lane is titled with its own brief\'s head
   assert.equal(create.length, 1);
   assert.equal(create[0][create[0].indexOf('--title') + 1], 'w S2: the second stage');
 });
+
+// pr-title S1: lane ci-fix's PRs were titled by DLV-b-1 (superseded 25 Nov), the first of its branch, never by DLV-b-129, the live one: merge-land
+// reads the branch's live deliverable (deliverables.mjs findDlv live), as the launcher and the create guard do; a superseded one ended like a dropped one
+const supersede = (b, id) => record(b.state, { kind: 'deliverable', ev: 'supersede', id, by: 'controller', data: { by: b.f.tip, why: 'landed as PR #8' } }, { views: false });
+test('a branch whose first deliverable is superseded and whose later one is live: the PR is titled by the live one\'s newest done, its body names the live one, and the `pr` event is on it', () => {
+  const b = box();
+  const old = record(b.state, { kind: 'deliverable', ev: 'create', by: 'launcher', data: { repo: fwd(b.f.repo), branch: BR, tip: b.f.tip, lane: 'w', run: 'RUN-3', delivers: 'w / old: the first stage', done_utc: '2026-11-18T00:00:00.000Z', source: 'run' } }, { views: false }).id;
+  supersede(b, old);
+  const live = record(b.state, { kind: 'deliverable', ev: 'create', by: 'launcher', data: { repo: fwd(b.f.repo), branch: BR, tip: b.f.tip, lane: 'w', run: 'RUN-5', delivers: 'w S1: new work', done_utc: '2026-12-01T00:00:00.000Z', source: 'run' } }, { views: false }).id;
+  record(b.state, { kind: 'deliverable', ev: 'done', id: live, by: 'launcher', data: { run: 'RUN-6', tip: b.f.tip, done_utc: '2026-12-02T00:00:00.000Z', delivers: 'w S2: the stage that lands' } }, { views: false });
+  const fg = fakeGh();
+  let body = null;
+  const r = land(b, args => { if (args[0] === 'pr' && args[1] === 'create') body = fs.readFileSync(args[args.indexOf('--body-file') + 1], 'utf8'); return fg.gh(args); });
+  assert.equal(r.status, 'opened', r.why);
+  const create = fg.calls.find(a => a[0] === 'pr' && a[1] === 'create');
+  assert.equal(create[create.indexOf('--title') + 1], 'w S2: the stage that lands');
+  assert.ok(body.includes(live) && !body.includes(old), body);
+  assert.equal(r.dlv, live);
+  const all = loadDeliverables(b.state);
+  assert.equal(all[live].history.at(-1).ev, 'pr');
+  assert.ok(!all[old].history.some(h => h.ev === 'pr'), 'nothing recorded on the superseded one');
+  assert.equal(all[old].state, 'superseded');
+});
+
+test('a branch whose only deliverable is superseded: the hand case makes a new one, as after a drop', () => {
+  const b = box();
+  const old = record(b.state, { kind: 'deliverable', ev: 'create', by: 'launcher', data: { repo: fwd(b.f.repo), branch: BR, tip: b.f.tip, lane: 'w', run: 'RUN-3', delivers: 'old', source: 'run' } }, { views: false }).id;
+  supersede(b, old);
+  const r = land(b, fakeGh().gh);
+  const all = dlvs(b), fresh = all.find(d => d.id !== old);
+  assert.equal(all.find(d => d.id === old).state, 'superseded', 'the superseded one stays ended');
+  assert.ok(fresh, 'a new deliverable');
+  assert.equal(r.dlv, fresh.id);
+  assert.equal(fresh.data.source, 'hand');
+  assert.deepEqual(fresh.history.map(h => h.ev), ['create', 'pr']);
+});
