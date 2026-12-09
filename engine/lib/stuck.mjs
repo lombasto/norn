@@ -29,7 +29,9 @@ const isRound = r => !isMergeRun(r.data) && r.data?.role !== 'helper' && String(
   && !['queued', 'claimed', 'withdrawn', 'filled'].includes(r.state);
 // DEC-b-534 item 1 (S5): the stopped row counts the stops of ONE problem. A lane that takes a different red each round (ci-fix: a stage
 // per CI run) stops on three problems, not one. The key is the stage, its round mark aside (CI-1-r2 / S1r2 / S1 r2 = CI-1 / S1); no stage = null.
-const stageKey = r => { const s = r.data?.stage; return s == null || s === '' ? null : String(s).replace(/(?<=.)[- ]?r\d+$/, ''); };
+// road-match S2: a mark is -r<n> / ' r<n>' at the end, or r<n> straight after a digit - the r823 of the fix key fixci-pr823 names its PR
+// (read as a mark, 24 fix keys of different PRs were one key fixci-p); fixci-pr789-r2 = fixci-pr789. The road fold reads it too (one rule)
+export const stageKey = r => { const s = r.data?.stage; return s == null || s === '' ? null : String(s).replace(/(?:(?<=.)[- ]|(?<=\d))r\d+$/, ''); };
 
 /**
  * runs: the item's reached runs (fold items); merges: [ms] (a merged / installed deliverable's round end, a MERGE run ended done).
