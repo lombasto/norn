@@ -8,8 +8,8 @@
 // (cw-looks B4: while a turn runs a Stop beside Send does the same for the mouse and the phone);
 // W3: once per turn (a held Esc repeats; interrupt() keeps the guard), and the box and Send stay open while it works - a message written
 // then waits for the next step (chatview's chip). The mode and place are kept per device (localStorage, each use in try/catch: without
-// it the window works and keeps nothing). A phone (700 px or less, W2) gets the bar above the bottom tabs, and open a sheet above them
-// with two tabs, Chat and Inbox (floating, docked and maximized are not offered; the desktop choice is kept for a desktop). The on-screen
+// it the window works and keeps nothing). A phone (700 px or less, W2) gets the bar above the bottom tabs, and open a sheet over them
+// (B6) with two tabs, Chat and Inbox (floating, docked and maximized are not offered; the desktop choice is kept for a desktop). The on-screen
 // keyboard shrinks the visual viewport, not the layout viewport the fixed sheet sits in, so the sheet takes the visual viewport's place
 // while it is up: its box, the last row, stays above the keys. The window runs inside every page paint (the index's paintMain), so it
 // never reads layout there (the visual viewport only in its own events) and writes the root only on a change: a held paint (dash-speed
@@ -47,6 +47,11 @@
 // one row (the pressed one with its word, the bell with the count, each named "Show: <name>" in its title and aria-label), the panel's views
 // its head (icon + word, Needs you with the count) ending in a close X. The panel comes before the conversation in the element order (the
 // Tab order reaches it first). Under 1,100 px a window with the panel takes the maximized place (it would cover the page's tab row).
+// cw-looks B6 (RM-b-99, LOOK F6 F8 F18 F20, owner choice 6): the phone sheet takes the whole screen, over the page's nav (two things were
+// called Inbox on one screen), with no ornamented frame; its tab row - Chat, Inbox with the count, Close - is its last row, in the nav's
+// place under the thumb; the keys up it goes and the box is the last row. Its head keeps the mark, the project, the state and "..." only
+// (no place button: Close is the way to the bar). The box is the "/" menu's containing block, and the menu takes the thread's height, read
+// in the box's own events. A Stop clicked reads "Stopping" and stays off until the status says the turn ended.
 import { HOME_FILTERS, chatHead, sentState } from './home.mjs';
 import { icon } from './icons.mjs';
 import { esc } from './cells.mjs';
@@ -125,13 +130,16 @@ export function createWindow({ doc = globalThis.document, win = globalThis.windo
   const fBtns = new Map(HOME_FILTERS.map(([f]) => { const b = mk('button', 'ghost fb'); b.type = 'button'; b.dataset.cwf = f; b.addEventListener('click', () => { s.filter = f; save(); conv?.filter(f); place(); }); filters.appendChild(b); return [f, b]; }));
   const btns = new Map(MODES.map(m => { const b = mk('button', 'ghost cw-ib'); b.innerHTML = icon(LABEL[m][0]); b.type = 'button'; b.dataset.cw = m; b.title = LABEL[m][1]; b.setAttribute('aria-label', LABEL[m][1]); b.addEventListener('click', () => set(m)); tools.appendChild(b); return [m, b]; }));
   // the phone sheet's two tabs: Chat (the conversation and its box) and Inbox (the inbox panel: its four views and the list of the one shown)
-  const tabs = mk('div', 'cw-tabs'), inbox = mk('div', 'cw-inbox'), views = mk('div', 'cw-views'), list = mk('div', 'cw-inlist');
-  tabs.setAttribute('role', 'tablist'); inbox.setAttribute('role', 'tabpanel'); inbox.setAttribute('aria-label', 'Inbox'); views.setAttribute('role', 'group'); views.setAttribute('aria-label', 'Inbox views');
+  const tabs = mk('div', 'cw-tabs'), tlist = mk('div', 'cw-tablist'), inbox = mk('div', 'cw-inbox'), views = mk('div', 'cw-views'), list = mk('div', 'cw-inlist');
+  tlist.setAttribute('role', 'tablist'); tabs.appendChild(tlist); inbox.setAttribute('role', 'tabpanel'); inbox.setAttribute('aria-label', 'Inbox'); views.setAttribute('role', 'group'); views.setAttribute('aria-label', 'Inbox views');
   const viewBtns = new Map(VIEWS.map(([v]) => { const b = mk('button', 'ghost vb'); b.type = 'button'; b.dataset.cwv = v; b.addEventListener('click', () => { view = v; qOn = null; qGo = false; delete inbox.dataset.q; place(); fill(); }); views.appendChild(b); return [v, b]; }));
   const pClose = mk('button', 'ghost cw-ib cw-pclose'); pClose.type = 'button'; pClose.dataset.cwp = 'close'; pClose.title = 'Close the inbox panel'; pClose.setAttribute('aria-label', pClose.title); pClose.innerHTML = icon('close');
   pClose.addEventListener('click', () => { s.panel = false; save(); place(); });
   views.appendChild(mk('span', 'spacer')); views.appendChild(pClose); inbox.appendChild(views); inbox.appendChild(list);
-  const tabBtns = new Map(['Chat', 'Inbox'].map(name => { const b = mk('button', 'ghost', name), p = name.toLowerCase(); b.type = 'button'; b.setAttribute('role', 'tab'); b.addEventListener('click', () => show(p)); tabs.appendChild(b); return [p, b]; }));
+  const tabBtns = new Map([['chat', 'Chat'], ['inbox', 'Inbox']].map(([p, name]) => { const b = mk('button', 'ghost'); b.type = 'button'; b.dataset.cwt = p; b.setAttribute('role', 'tab'); b.innerHTML = icon(p) + `<span>${name}</span>`; b.addEventListener('click', () => show(p)); tlist.appendChild(b); return [p, b]; }));
+  // B6: the sheet's way to the bar, beside the tabs (no tab itself: it opens no pane)
+  const tClose = mk('button', 'ghost cw-tclose'); tClose.type = 'button'; tClose.dataset.cwt = 'close'; tClose.title = 'Close the sheet'; tClose.setAttribute('aria-label', 'Close the controller'); tClose.innerHTML = icon('down') + '<span>Close</span>';
+  tClose.addEventListener('click', () => set('minimized')); tabs.appendChild(tClose);
   // X2d: under all projects the conversation's place says why there is none
   const pick = mk('p', 'cw-pick small mute', 'All projects: choose a project in the header to talk to its controller. The inbox lists every project\'s questions.');
   const body = mk('div', 'cw-body'), form = mk('form', 'composer cw-box'), box = mk('textarea'), send = mk('button', 'primary send'), stopB = mk('button', 'stop'), slashEl = mk('div', 'slashmenu');
@@ -140,7 +148,7 @@ export function createWindow({ doc = globalThis.document, win = globalThis.windo
   // B4 (LOOK F4): the turn's Stop beside Send while one runs - the mouse's and the phone's Esc (one interrupt per turn); Send stays, a line written meanwhile waits
   stopB.type = 'button'; stopB.title = 'Stop the running turn (Esc)'; stopB.innerHTML = icon('stop') + 'Stop'; stopB.hidden = true; stopB.addEventListener('click', () => interrupt());
   form.appendChild(box); form.appendChild(stopB); form.appendChild(send); form.appendChild(slashEl); form.addEventListener('submit', e => e.preventDefault());   // the menu hangs above the box (base.css .slashmenu)
-  for (const x of [bar, head, tabs, inbox, cHead, filters, pick, body, form]) el.appendChild(x);   // the panel before the conversation (F21: the Tab order reaches it first); the box last: on a phone the sheet's foot, above the keyboard
+  for (const x of [bar, head, inbox, cHead, filters, pick, body, form, tabs]) el.appendChild(x);   // the panel before the conversation (F21: the Tab order reaches it first); the box, then the phone's tab row (B6: the nav's place; the keys up, it goes and the box is the foot)
   body.appendChild(chat); doc.body.appendChild(el);   // X2c: the conversation's one home, from the first paint
 
   const save = () => { try { store.setItem(KEY, JSON.stringify({ pick: s.pick, mode: s.mode, open: s.open, x: s.x, y: s.y, w: s.w, h: s.h, panel: s.panel, filter: s.filter })); } catch { /* private mode, a full quota: kept for this page only */ } };
@@ -162,6 +170,7 @@ export function createWindow({ doc = globalThis.document, win = globalThis.windo
     for (const [f, name] of HOME_FILTERS) { const b = fBtns.get(f), on = f === s.filter, nd = f === 'needs', t = `Show: ${name}${nd && n > 0 ? ', ' + n : ''}${nd && approvals > 0 ? ` + ${approvals} to approve` : ''}`;
       html1(b, icon(FICON[f]) + (on ? `<span>${name}</span>` : '') + (nd ? cnt : '')); if (b.title !== t) { b.title = t; b.setAttribute('aria-label', t); } }
     for (const [v, name, ic] of VIEWS) html1(viewBtns.get(v), icon(ic) + `<span>${name}</span>` + (v === 'needs' ? cnt : ''));
+    html1(tabBtns.get('inbox'), icon('inbox') + '<span>Inbox</span>' + (P.count ? `<b class="cw-n">${P.count}</b>` : ''));
   }
   // a node's markup set only when it changes: paint runs every second while a turn works, and a focused button keeps its node
   function html1(x, h) { if (x.innerHTML !== h) x.innerHTML = h; }
@@ -179,9 +188,9 @@ export function createWindow({ doc = globalThis.document, win = globalThis.windo
     const L = shown(), f = L.mode === 'floating', min = L.mode === 'minimized', sh = L.mode === 'sheet', k = sh && kb.bottom > 0, b = L.box, root = doc.documentElement, off = !proj, all = proj === 'all';   // no project yet: nothing to show; all projects: the panel only (X2d)
     const P = panelPlace(L, off, b, all), away = min || (sh && pane === 'inbox');
     el.hidden = off; el.dataset.mode = L.mode;
-    const w = min ? 0 : f ? P.w : L.mode === 'docked' ? DOCK_W : win.innerWidth, nw = String(w < NARROW), ww = String(w >= WIDE);   // the placed width, not a layout read (the window paints inside every page paint)
+    const w = min ? 0 : f ? P.w : L.mode === 'docked' ? DOCK_W : win.innerWidth, nw = String(!sh && w < NARROW), ww = String(w >= WIDE);   // the placed width, not a layout read (the window paints inside every page paint); the sheet's head has room for the state's words (its name and tools are gone, B6)
     if (el.dataset.narrow !== nw) el.dataset.narrow = nw; if (el.dataset.wide !== ww) el.dataset.wide = ww;
-    bar.hidden = !min; head.hidden = min; stopB.hidden = !st.busy; tabs.hidden = !sh; body.hidden = form.hidden = filters.hidden = away || all; pick.hidden = away || !all; more.hidden = all; cHead.hidden = !hOn || body.hidden; more.setAttribute('aria-expanded', String(hOn));
+    bar.hidden = !min; head.hidden = min; stopB.hidden = !st.busy; tabs.hidden = !sh || k; tools.hidden = sh; body.hidden = form.hidden = filters.hidden = away || all; pick.hidden = away || !all; more.hidden = all; cHead.hidden = !hOn || body.hidden; more.setAttribute('aria-expanded', String(hOn));
     for (const [f, x] of fBtns) x.setAttribute('aria-pressed', String(f === s.filter));
     const swOn = !off && !all && names?.length > 1 && names.includes(proj); sw.hidden = !swOn; hProj.hidden = swOn; if (swOn && sw.value !== proj) sw.value = proj;   // M1b
     placed = f ? { w: P.w, h: b.h, panel: P.w - b.w } : null;
@@ -192,7 +201,8 @@ export function createWindow({ doc = globalThis.document, win = globalThis.windo
     const t = !off && L.mode === 'maximized' ? top() : rootTop ?? 0;
     if (t !== rootTop) { rootTop = t; root.style.setProperty('--cw-top', t + 'px'); }
     const barred = !off && min; if (barred !== rootBar) { rootBar = barred; root.classList.toggle('cw-barred', barred); }   // a phone's page keeps room for the bar (CSS)
-    for (const [m, x] of btns) { x.setAttribute('aria-pressed', String(m === L.mode)); x.hidden = sh && m !== 'minimized'; }
+    for (const [m, x] of btns) x.setAttribute('aria-pressed', String(m === L.mode));
+    html1(stopB, icon('stop') + (stopped ? 'Stopping' : 'Stop')); stopB.disabled = stopped;   // B6: a click shows at once; off until the status says the turn ended
     for (const [p, x] of tabBtns) x.setAttribute('aria-selected', String(p === pane));
     if (st.busy && !off && !all && ticker === null) ticker = every(paint, 1000); else if ((!st.busy || off || all) && ticker !== null) { clear(ticker); ticker = null; }
     paint(); headPaint();
@@ -218,7 +228,8 @@ export function createWindow({ doc = globalThis.document, win = globalThis.windo
   }
   // X2a: the "/" menu under the box - the commands that start with what follows the "/" (o.menu, from the feed's status: none before the
   // first one), while the box has the focus. B4 (F18): its active row (act, wrapped by the menu) is the box's aria-activedescendant
-  function slash() { const h = menu && doc.activeElement === box ? menu(box.value, fed, act) : ''; slashEl.innerHTML = h; slashEl.hidden = !h;
+  // B6: open, it takes the thread's height (its rows, not a fixed 280 px): a layout read in the box's own events, never in a page paint
+  function slash() { const h = menu && doc.activeElement === box ? menu(box.value, fed, act) : ''; slashEl.innerHTML = h; slashEl.hidden = !h; const th = h ? body.clientHeight : 0; slashEl.style.maxHeight = th > 0 ? th + 'px' : '';
     const on = h ? slashEl.querySelector?.('[aria-selected=true]') : null; if (on) { box.setAttribute('aria-activedescendant', on.id); on.scrollIntoView?.({ block: 'nearest' }); } else box.removeAttribute('aria-activedescendant'); }
   const slashNew = () => { act = 0; slash(); };   // new words: the first row again
   box.addEventListener('input', slashNew); box.addEventListener('focus', slashNew);
@@ -273,7 +284,7 @@ export function createWindow({ doc = globalThis.document, win = globalThis.windo
     if (e.key !== 'Escape' || shown().mode === 'minimized') return; e.preventDefault(); e.stopPropagation();
     if (e.target === box && st.busy) interrupt(); else set('minimized'); });
   // W3: the running turn's one interrupt - a turn is the same while busy holds with the same start (since); a new one can be stopped again
-  function interrupt() { if (!st.busy || stopped) return false; stopped = true; stop(); return true; }
+  function interrupt() { if (!st.busy || stopped) return false; stopped = true; stop(); place(); return true; }
   // moved by its head, resized by its corner (CSS resize): the size is read when the hand lets go
   head.addEventListener('pointerdown', e => { const L = shown(); if (L.mode !== 'floating' || e.target.closest?.('button, select')) return; drag = { dx: e.clientX - L.box.x, dy: e.clientY - L.box.y }; head.setPointerCapture?.(e.pointerId); });
   head.addEventListener('pointermove', e => { if (drag) move(e.clientX - drag.dx, e.clientY - drag.dy); });

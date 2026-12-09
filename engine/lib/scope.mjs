@@ -16,6 +16,9 @@
 // these as hook guarantors, rules.mjs reads it) or of a project's own hook rule, <project folder>/rules/hooks/PH-<name>.json (hookRules:
 // data, checked with its fixture at every load; the last link of scopeCheck). A PH- rule in mode watch records what it would have
 // refused (watch: true) and lets the call pass. Its needles go into the scope file, so norn-hook starts Node only for a call holding one.
+// RM-a-117: which Scope binds a run lives in ONE rule here, scopeRule: the hook (scopeOf, every call) and the Done check (dod.mjs
+// doneCheck) both read it. The Rust hook (norn-hook) reads none of it: it passes a file call only while the brief keeps the mtime its
+// scope file was written under (brief_same), so after any edit of the brief every file call comes here.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -111,14 +114,44 @@ export const notesDir = spec => (spec.notes ? path.dirname(path.resolve(spec.not
 /** the folders a run may write: its worktree, addDirs and NOTES folder (RM-a-117: a brief inside one cannot widen the Done check's Scope) */
 export const ownDirs = spec => [spec.worktree, ...(spec.addDirs || []), ...(notesDir(spec) ? [notesDir(spec)] : [])];
 
-/** what one run may touch: { worktree, roots (normalised: worktree, addDirs, NOTES folder), scope (the brief's Scope: or []), pushMain }.
- *  A brief that cannot be read throws: its Scope is unknown, never "no Scope" (scopeCheck refuses with the reason) */
+// RM-a-117 (RUN-a-2740): the hook reads the brief at every call and the Done check reads it again when it runs, so a brief widened
+// after the queue (a fix brief, a controller note's `Scope+:`) lets the worker write a file and the check counts it. Both read THIS
+// rule, so the hook never lets through a file the check then fails the run for. The base is the Scope the run was given: the queued
+// copy (dod.ready.scope), or for a spec without a dod part the Scope at launch (spec.launch_scope). A worker cannot widen its own
+// Scope: a brief inside the run's own writable folders keeps the base and the added entries are named as not counted. A brief that
+// cannot be read, or that lost its Scope: line, leaves the Scope unknown - never the old copy, never "no Scope". No base: the brief now.
+/** the Scope that binds a run now. base = [entry] | null; dirs = ownDirs. -> { scope: [entry] | null (unknown: problem says why, code
+ *  in short), added: [entry] (since the base), why: text (only when the added ones do not count) } */
+export function scopeRule(base, brief, dirs) {
+  if (!brief || brief === '-') return { scope: base ?? [], added: [] };
+  let text;
+  try { text = fs.readFileSync(brief, 'utf8'); } catch (e) { return { scope: null, added: [], code: e.code ?? e.message, problem: `brief ${fwd(brief)} cannot be read (${e.code ?? e.message}): its Scope is unknown` }; }
+  const now = parseReady(text).scope;
+  if (!base?.length) return { scope: now, added: [] };
+  if (!now.length) return { scope: null, added: [], code: 'no Scope: line now', problem: `brief ${fwd(brief)} has no Scope: line now: its Scope is unknown` };
+  const added = now.filter(x => !base.includes(x)), mine = dirs.find(d => under(norm(brief), norm(d)));
+  return mine ? { scope: base, added, why: `the brief lies inside the run's own writable folders (${fwd(mine)}): a worker cannot widen its own Scope, so the added entries do not count` } : { scope: now, added };
+}
+/** the base a spec without a dod part keeps (launched: runs.mjs writes it into the spec): the brief's Scope as written at its first
+ *  launch - a resume carries its spec's copy; undefined with a dod part (dod.ready.scope is the base) or no Scope to keep */
+export function launchScope(o) {
+  if (o.launch_scope || o.dod || !o.brief || o.brief === '-') return o.launch_scope;
+  let text;
+  try { text = fs.readFileSync(o.brief, 'utf8'); } catch { return undefined; /* the hook refuses every call naming the brief */ }
+  const s = parseReady(text).scope;
+  return s.length ? s : undefined;
+}
+
+/** what one run may touch: { worktree, free (normalised: addDirs, NOTES folder), scope (scopeRule's, else the subdir, else []),
+ *  added + why (entries added to the brief that do not count), pushMain, shown }. A brief that cannot be read or lost its Scope: line
+ *  throws: its Scope is unknown, never "no Scope" (scopeCheck refuses with the reason) */
 export function scopeOf(spec) {
-  const text = spec.brief && spec.brief !== '-' ? fs.readFileSync(spec.brief, 'utf8') : null;
+  const r = scopeRule(spec.dod?.ready?.scope ?? spec.launch_scope ?? null, spec.brief, ownDirs(spec));
+  if (r.problem) throw Object.assign(new Error(r.problem), { path: spec.brief, code: r.code });
   const free = [...(spec.addDirs || []), ...(notesDir(spec) ? [notesDir(spec)] : [])].map(norm);
   // a monorepo project's run (spec.subdir) whose brief names no Scope: stays inside the project's folder
-  const scope = parseReady(text).scope, own = scope.length ? scope : spec.subdir ? [spec.subdir] : [];
-  return { worktree: norm(spec.worktree), free, scope: own, pushMain: mayPushMain(spec), shown: ownDirs(spec).map(fwd) };
+  const own = r.scope.length ? r.scope : spec.subdir ? [spec.subdir] : [];
+  return { worktree: norm(spec.worktree), free, scope: own, added: r.why ? r.added : [], why: r.why ?? null, pushMain: mayPushMain(spec), shown: ownDirs(spec).map(fwd) };
 }
 
 // hook-fast S1: what norn-hook needs to pass a call without Node (<state>/runs/<run>.scope.json, written at launch beside the spec):
@@ -162,7 +195,7 @@ function checkFile(file, cwd, c) {
   if (c.free.some(r => under(p, r))) return null;
   if (!under(p, c.worktree)) return no('H-outside-worktree', `${fwd(file)} is outside this run's working directories (${c.shown.join(', ')}): write inside the worktree, or put the need in your NOTES`);
   const rel = fwd(abs).slice(c.worktree.length + 1);   // as written (the message); the match folds both sides
-  if (c.scope.length && !inScope(fold(rel), c.scope.map(fold))) return no('H-outside-scope', `${rel} is outside the brief's Scope (${c.scope.join(', ')}): stay inside Scope, or say in your NOTES why the file must change (only the brief's owner widens it, with a \`Scope+:\` line)`);
+  if (c.scope.length && !inScope(fold(rel), c.scope.map(fold))) return no('H-outside-scope', `${rel} is outside the brief's Scope (${c.scope.join(', ')}): stay inside Scope, or say in your NOTES why the file must change (only the brief's owner widens it, with a \`Scope+:\` line)${c.added?.length ? `; the Scope added since the run began (${c.added.join(', ')}) does not count: ${c.why}` : ''}`);
   return null;
 }
 

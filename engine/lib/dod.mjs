@@ -22,6 +22,7 @@ import { ensureParts, partsOf } from './rustbin.mjs';
 import { makeGit } from './dlvgit.mjs';
 import { DEFAULTS, aheadOf, landCheck } from './deliverables.mjs';
 import { resultDir } from './result.mjs';
+import { scopeRule } from './scope.mjs';
 
 // The paths CI's ci.yml ignores (its push paths-ignore; tests/dod.test.mjs pins the lists equal): a change only here is docs.
 export const DOCS_ONLY = ['**/*.md', 'docs/**', '**/docs/**', '**/*.png', '**/*.html'];
@@ -116,21 +117,6 @@ export function gateProgress(text) {
   return m || none ? { files: m ? Number(m[1]) : 0, done: (s.match(/^ci-suite: done /gm) || []).length } : { files: null, done: null };
 }
 
-// RM-a-117 (RUN-a-2740): the scope hook reads the brief at every call, so a brief widened after the queue (a fix brief, a controller
-// note) let the worker write a file the Done check, reading the queued copy, then failed the run for. The check reads the brief again;
-// the queued copy (dod.ready.scope) is the base the growth is measured from. A worker cannot widen its own Scope: a brief inside the
-// run's own writable folders keeps the base. A brief that cannot be read leaves the Scope unknown - one problem, never the old copy.
-const under = (p, d) => { const r = path.relative(path.resolve(d), path.resolve(p)); return !!r && !r.startsWith('..') && !path.isAbsolute(r); };
-/** the Done check's Scope -> { scope: [entry] | null (unknown, problem says why), added: [entry], why: text (added ones not counted) } */
-function scopeNow(base, brief, dirs) {
-  if (!brief || brief === '-') return { scope: base, added: [] };
-  let text;
-  try { text = fs.readFileSync(brief, 'utf8'); } catch (e) { return { scope: null, added: [], problem: `brief ${fwd(brief)} cannot be read (${e.code ?? e.message}): its Scope is unknown` }; }
-  const now = parseReady(text).scope, added = now.filter(x => !base.includes(x)), mine = dirs.find(d => under(brief, d));
-  if (!now.length) return { scope: null, added: [], problem: `brief ${fwd(brief)} has no Scope: line now: its Scope is unknown` };
-  return mine ? { scope: base, added, why: `the brief lies inside the run's own writable folders (${fwd(mine)}): a worker cannot widen its own Scope, so the added entries do not count` } : { scope: now, added };
-}
-
 /**
  * Norn's Done check on the worktree's branch. dod = the spec's dod part ({ ready, gate, test_cmd, timeout_min, notes }); logDir
  * gets one log per command (<run>-dod-<name>.log). -> { ok, why, at, branch, base, head, dirty: [path], changed: [path],
@@ -146,8 +132,9 @@ function scopeNow(base, brief, dirs) {
  * NORN-RUST-FRESH: before any test, the Rust parts of the worktree's own engine (a checkout of Norn: its tests import that engine) are
  * built when missing (ensure: rustbin.mjs ensureParts); out.rust_built names what was built. One that cannot be had is the check's
  * ONE problem (out.rust names it) and no test runs: a test that needs the part would only read red or skipped on its absence.
- * RM-a-117: brief = the run's brief, read again here (scopeNow); dirs = the run's writable folders (scope.mjs ownDirs). out.scope_added
- * names the Scope entries added since the queue (with a brief only), out.scope_added_why why they do not count.
+ * RM-a-117: brief = the run's brief, read again here through the one Scope rule the scope hook reads too (scope.mjs scopeRule, its
+ * why there); dirs = the run's writable folders (scope.mjs ownDirs). out.scope_added names the Scope entries added since the queue
+ * (with a brief only), out.scope_added_why why they do not count.
  */
 export async function doneCheck({ worktree, dod, logDir, run, locksDir, brief = null, dirs = [], state = null, cache = cacheDir(), since = null, ensure = wt => ensureParts(partsOf({ parts: [], worktree: wt })) }) {
   const ready = dod.ready, tp = testsPolicy({ tests: dod.tests }), out = { ok: false, why: null, at: new Date().toISOString(), dirty: [], changed: [], out_of_scope: [], tests: [], problems: [], tests_policy: policyWords(tp) };
@@ -160,7 +147,7 @@ export async function doneCheck({ worktree, dod, logDir, run, locksDir, brief = 
   if (from && from !== bb?.base) out.since = from;
   // NORN-DOD-NOCOMMIT: a `Tests: none` run with no lane branch and a clean tree has nothing to diff - its intended outcome, not a problem
   const none = /^\s*none\b/i.test(String(ready.tests ?? ''));
-  const sc = scopeNow(ready.scope, brief, dirs);
+  const sc = scopeRule(ready.scope, brief, dirs);
   if (brief && brief !== '-') Object.assign(out, { scope_added: sc.added }, sc.why ? { scope_added_why: sc.why } : {});
   if (sc.problem) out.problems.push(sc.problem);
   if (from) {
