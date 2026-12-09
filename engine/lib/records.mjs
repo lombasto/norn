@@ -1219,13 +1219,17 @@ function noteReopenFailure(stateDir, out, error) {
         target: laneId(e.data.lane, stateDir), why: `lane reopen deferred to tick: ${error.message}` }) + '\n');
   } catch (e) { console.error(`lane reopen refusal could not be logged: ${e.message}`); }
 }
-export function record(stateDir, evIn, opts = {}) {
+// opts.beside { path: id => file, text }: a file named by the new item's id, written under the lock BEFORE the event is appended - a
+// reader that sees the event always finds the file (CI 48312508245: a fill walked a queued row between its event and its queue spec, and
+// withdrew it as "queue spec missing"). One event only; the lane reopens after it never carry it.
+export function record(stateDir, evIn, { beside, ...opts } = {}) {
   const c = recordCtx(stateDir, evIn, opts);
   fs.mkdirSync(stateDir, { recursive: true });
   c.setIds(stateDir);
   try {
     const out = withLock(c.lock, () => {
       const r = c.plan();
+      if (beside && r.out) { const f = beside.path(r.out.id); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, beside.text); }
       const fd = fs.openSync(c.file, 'a');
       try { fs.writeSync(fd, r.text); fs.fsyncSync(fd); } finally { fs.closeSync(fd); wrote(c.file); }
       if (r.views) { const v = writeViews(stateDir, r.st, opts.views || {}); if (opts.onViews) opts.onViews(v); }
@@ -1239,7 +1243,7 @@ export function record(stateDir, evIn, opts = {}) {
 /** META-DASH-ASYNC R1 (option a): record() for the dash server's POST paths - the same lock file, checks and envelope, but the lock,
  * the reads (primed into a fresh snapshot under the lock), the append + fsync and the views on fs.promises: a slow syscall delays
  * only this write, never the event loop. The CLI keeps record(). */
-export async function recordAsync(stateDir, evIn, opts = {}) {
+export async function recordAsync(stateDir, evIn, { beside, ...opts } = {}) {
   const c = recordCtx(stateDir, evIn, opts), fp = fs.promises;
   await fp.mkdir(stateDir, { recursive: true });
   try {
@@ -1247,6 +1251,7 @@ export async function recordAsync(stateDir, evIn, opts = {}) {
       await prime({ files: [c.file, recordsFile(stateDir, 'lane'), path.join(stateDir, 'home.json')] });
       c.setIds(stateDir);
       const r = c.plan();
+      if (beside && r.out) { const f = beside.path(r.out.id); await fp.mkdir(path.dirname(f), { recursive: true }); await fp.writeFile(f, beside.text); }
       const fh = await fp.open(c.file, 'a');
       try { await fh.write(r.text); await fh.sync(); } finally { await fh.close(); wrote(c.file); }
       if (r.views) { const v = await writeViewsAsync(stateDir, r.st, opts.views || {}, { role: 'dashboard' }); if (opts.onViews) opts.onViews(v); }
