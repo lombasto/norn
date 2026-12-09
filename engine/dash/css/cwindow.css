@@ -5,8 +5,10 @@
 body{margin-right:var(--cw-dock,0px)}
 /* docked, the page is 460 px narrower than the viewport its media queries read: the header wraps instead of laying its boxes over each other */
 .cw-docked header{flex-wrap:wrap}
-.cw{position:fixed;z-index:4;display:flex;flex-direction:column;box-sizing:border-box;min-width:0;background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:8px;box-shadow:0 8px 28px var(--shadow)}
+.cw{position:fixed;z-index:4;display:flex;flex-direction:column;box-sizing:border-box;min-width:0;background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:8px;box-shadow:0 8px 28px var(--shadow);scrollbar-color:var(--line) var(--panel)}
 .cw[hidden],.cw [hidden]{display:none}
+/* cw-looks B2 (LOOK F11): thin scrollbars in the theme's colours (the colour above is inherited, the width is not) - no white stripes in a dark window */
+.cw,.cw *{scrollbar-width:thin}
 .cw[data-mode=minimized]{right:16px;bottom:16px;width:auto;max-width:min(440px,calc(100vw - 32px));border-radius:22px}
 .cw[data-mode=floating]{min-width:320px;min-height:240px;max-width:calc(100vw - 8px);max-height:calc(100vh - 8px);resize:both;overflow:hidden}
 .cw[data-mode=docked]{top:0;right:0;bottom:0;width:460px;border-width:0 0 0 1px;border-radius:0;box-shadow:none}
@@ -32,16 +34,23 @@ body{margin-right:var(--cw-dock,0px)}
 .cw-head .cw-proj{flex:0 1 auto;min-width:0;color:var(--mute)}
 .cw[data-narrow=true] .cw-name,.cw[data-narrow=true] .cw-head .cw-words{display:none}
 .cw[data-narrow=true] .cw-head .cw-state::after{content:attr(data-clock)}
+/* N1: narrow, the state is the dot and the clock - as wide as they are, so the head's gap stands on both sides (shrunk, the clock ran into "...") */
+.cw[data-narrow=true] .cw-head .cw-state{flex:none}
 /* M1b: the project switcher names the window's project; 96 px at least, so the name is read (LOOK F3) */
 .cw-switch{flex:0 1 auto;min-width:96px;max-width:12em;height:28px;padding:1px 4px;text-overflow:ellipsis;font-size:13px;font-weight:600}
 .cw[data-mode=floating] .cw-head{cursor:move;touch-action:none}
 .cw-head button{display:inline-flex;align-items:center;justify-content:center;gap:5px;flex:none;height:28px;min-width:28px;padding:0 6px}
-.cw-seg{display:inline-flex;flex:none}.cw-seg .cw-ib{width:28px;padding:0}.cw-seg button+button{margin-left:-1px}.cw-seg button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.cw-seg{display:inline-flex;flex:none}.cw-seg .cw-ib{width:28px;padding:0}.cw-seg button+button{margin-left:-1px}.cw-seg button[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
 .cw-wd{display:none}.cw[data-wide=true] .cw-wd{display:inline}
 .cw-n{min-width:18px;padding:0 5px;border-radius:9px;background:var(--accent);color:var(--on-accent);font-size:11px;font-weight:700;line-height:16px;text-align:center}[aria-pressed=true] .cw-n{background:var(--bg);color:var(--ink)}
-/* X2a: the six filters under the head (home.mjs HOME_FILTERS), wrapped: never wider than the window at 390 px */
-.cw-filters{display:flex;flex:none;flex-wrap:wrap;gap:2px;padding:4px 10px;border-bottom:1px solid var(--line)}
-.cw-filters button{padding:1px 8px;font-size:13px}.cw-filters button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+/* X2a: the six filters under the head (home.mjs HOME_FILTERS). B2 (LOOK F2 F19 F20): six icon buttons of 28 px in ONE row, the pressed one
+   with its word (cut first when the row is short: never wider than the window at 390 px), the count beside the bell. The panel's view row
+   (below) has the same buttons: one segmented style for both rows */
+.cw-filters{display:flex;flex:none;flex-wrap:nowrap;align-items:center;gap:4px;min-width:0;overflow:hidden;padding:5px 10px;border-bottom:1px solid var(--line)}
+.fb,.vb{display:inline-flex;align-items:center;justify-content:center;gap:5px;flex:none;height:28px;min-width:28px;padding:0 6px;font-size:13px;white-space:nowrap}
+.fb[aria-pressed=true],.vb[aria-pressed=true]{flex:0 1 auto;min-width:0;padding:0 9px;background:var(--ink);color:var(--bg)}
+.fb>svg,.vb>svg{flex:none}.fb>span,.vb>span{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.cw[data-mode=sheet] .fb{height:44px;min-width:44px}
 /* X2b: the chat's head (home.mjs chatHead: picker, context bar, raw-shell note, cost line, foot line) - the window's
    under its "...". It wraps (never wider than the window at 390 px); the cost and foot lines take their own rows; the
    picker pops inside the head's width, under it */
@@ -53,6 +62,10 @@ body{margin-right:var(--cw-dock,0px)}
 .cw-body{display:flex;flex-direction:column;flex:1;min-height:0}
 .cw-body .chatview{flex:1;min-height:0;overflow-y:auto}
 .cw-box{flex:none}
+/* F14: one resize grip, the window's: the box grows with its words by itself (up to 40 % of the screen) */
+.cw-box textarea{resize:none;field-sizing:content;max-height:40vh}
+/* F15: maximized, the thread and its box are one centred column of 860 px at most (else a question and its answer are a head-turn apart) */
+.cw[data-mode=maximized] .cw-body .chatview,.cw[data-mode=maximized] .cw-box{padding-left:max(14px,calc((100% - 860px) / 2));padding-right:max(14px,calc((100% - 860px) / 2))}
 /* X2d: under all projects the conversation's place says to choose a project (cwindow.mjs pick) */
 .cw-pick{flex:1;margin:0;padding:16px 14px}
 /* W2, a phone (700 px or less, cwindow.mjs PHONE): open = the sheet, the full width from the top down to the bottom tabs (58 px, base.css
@@ -70,10 +83,13 @@ body{margin-right:var(--cw-dock,0px)}
 }
 /* I1 (PLAN 3.6): the inbox panel - its four views on one line, then the list of the one shown (the Inbox page's own cards, 2 columns of
    option cards, wrapped words: never wider than the panel at 390 px). A floating or maximized window with it open is a grid: the panel left
-   (508 px, cwindow.mjs PANEL_W), the conversation and its box right. Docked, the panel opens over the page beside the dock */
+   (508 px, cwindow.mjs PANEL_W), the conversation and its box right. Docked, the panel opens over the page beside the dock, as tall as its
+   content when that is short (B2, LOOK F7: no 850 px of nothing). B2 (F19): the view row is the panel's head, on the head's ground, ending
+   in the close X; on a phone the views share the row (44 px) and the sheet's tabs close it */
 .cw-inbox{display:flex;flex-direction:column;flex:1;min-height:0;min-width:0}
-.cw-views{display:flex;flex:none;flex-wrap:wrap;gap:2px;padding:6px 10px;border-bottom:1px solid var(--line)}
-.cw-views button{padding:2px 8px}.cw-views button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.cw-views{display:flex;flex:none;flex-wrap:nowrap;align-items:center;gap:4px;min-width:0;padding:5px 10px;border-bottom:1px solid var(--line);background:var(--soft)}
+.cw-pclose{display:inline-flex;align-items:center;justify-content:center;flex:none;width:28px;height:28px;padding:0}
+.cw[data-mode=sheet] .vb{flex:1 1 auto;min-width:0;height:44px;padding:0 4px}
 .cw-ibtn[aria-pressed=true]{background:var(--ink);color:var(--bg)}
 .cw-inlist{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;padding:10px 12px}
 .cw-inlist .q{min-width:0;overflow-wrap:anywhere}
@@ -89,7 +105,7 @@ body{margin-right:var(--cw-dock,0px)}
 .cw-paneled .cw-body{grid-column:2;grid-row:4}
 .cw-paneled .cw-pick{grid-column:2;grid-row:4}
 .cw-paneled .cw-box{grid-column:2;grid-row:5}
-.cw[data-mode=docked] .cw-inbox{position:fixed;top:0;bottom:0;right:460px;width:508px;max-width:calc(100vw - 460px);background:var(--panel);border-left:1px solid var(--line);box-shadow:0 8px 28px var(--shadow)}
+.cw[data-mode=docked] .cw-inbox{position:fixed;top:0;bottom:auto;max-height:100vh;box-sizing:border-box;right:460px;width:508px;max-width:calc(100vw - 460px);background:var(--panel);border-left:1px solid var(--line);box-shadow:0 8px 28px var(--shadow)}
 /* W3: his line written while a turn runs, until the CLI takes it - a dashed bubble and a chip under it (wraps: never wider than the thread at 390 px) */
 .ev-waiting .bubble{border-style:dashed}
 .cw-wait{display:block;width:max-content;max-width:100%;margin:4px 0 0 auto;background:var(--soft);color:var(--mute);font-weight:500;white-space:normal}

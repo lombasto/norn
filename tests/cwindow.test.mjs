@@ -30,10 +30,10 @@ const fakeDoc = () => { const doc = { createElement: t => new El(t), documentEle
 const fakeWin = (w = 1440, h = 900) => ({ innerWidth: w, innerHeight: h, on: {}, addEventListener(k, fn) { (this.on[k] ??= []).push(fn); },
   visualViewport: { height: h, offsetTop: 0, scale: 1, on: {}, addEventListener(k, fn) { (this.on[k] ??= []).push(fn); } }, resize(w2, h2) { this.innerWidth = w2; this.innerHeight = h2 ?? this.innerHeight; for (const fn of this.on.resize ?? []) fn(); } });
 const memStore = () => { const m = new Map(); return { m, getItem: k => m.get(k) ?? null, setItem: (k, v) => { m.set(k, String(v)); } }; };
-function mk({ w = 1440, h = 900, store = memStore(), last = () => '', clock = { t: 0 }, inbox, home, view, menu, open } = {}) {
+function mk({ w = 1440, h = 900, store = memStore(), last = () => '', clock = { t: 0 }, inbox, home, view, menu, open, top = () => 100 } = {}) {
   const doc = fakeDoc(), win = fakeWin(w, h), chat = doc.createElement('div'), stops = [];
   chat.className = 'hscroll chatview'; chat.id = 'thread'; chat.scrollHeight = 2000; chat.clientHeight = 500;
-  const cw = createWindow({ doc, win, store, chat, last, stop: () => stops.push(1), now: () => clock.t, every: () => 0, clear: () => {}, top: () => 100, inbox, home, view, menu, open, later: fn => fn() });
+  const cw = createWindow({ doc, win, store, chat, last, stop: () => stops.push(1), now: () => clock.t, every: () => 0, clear: () => {}, top: () => top(doc), inbox, home, view, menu, open, later: fn => fn() });
   cw.project('norn');
   return { doc, win, store, chat, cw, stops, clock, dock: () => doc.documentElement.style.getPropertyValue('--cw-dock') };
 }
@@ -221,7 +221,7 @@ test('W2 at 390 px the open window is a sheet and the document is 390 px wide', 
   assert.equal(chatTab.getAttribute('aria-selected'), 'true'); assert.equal(body.hidden, false); assert.equal(pane(h.cw).hidden, true);
   h.chat.scrollTop = 300; h.chat.fire('scroll'); inboxTab.fire('click');
   assert.equal(inboxTab.getAttribute('aria-selected'), 'true'); assert.equal(body.hidden, true); assert.equal(h.cw.box.parentNode.hidden, true, 'no box under the inbox');
-  assert.equal(pane(h.cw).hidden, false); assert.match(pane(h.cw).textContent, /Needs you/, 'the panel and its views');
+  assert.equal(pane(h.cw).hidden, false); assert.match(pane(h.cw).find(c => c.dataset.cwv === 'needs')?.innerHTML ?? '', /Needs you/, 'the panel and its views');
   h.chat.scrollTop = 0; chatTab.fire('click'); assert.equal(body.hidden, false); assert.equal(h.chat.scrollTop, 300, 'back on Chat at its place');
   // the desktop again: W1's window, as it was
   h.win.resize(1440); assert.equal(h.cw.el.dataset.mode, 'maximized', 'the last choice'); assert.equal(chatTab.parentNode.hidden, true, 'no tabs on a desktop'); assert.equal(pane(h.cw).hidden, true);
@@ -277,7 +277,7 @@ test('W2 a held tab still paints at once with the bar shown: a page paint reads 
 // left, conversation right (docked: the panel over the page beside the dock); phone: the sheet's Inbox tab. A link with a question id
 // (#q=Q-n) opens the window on that question.
 const flush = () => new Promise(r => setImmediate(r));
-const viewBtn = (cw, name) => cw.el.find(c => c.dataset.cwv && c.textContent === name);
+const VIEW_OF = { 'Needs you': 'needs', Now: 'now', Orders: 'orders', Resolved: 'resolved' }, viewBtn = (cw, name) => cw.el.find(c => c.dataset.cwv === VIEW_OF[name]);
 const panelOf = cw => cw.el.find(c => c.classList.contains('cw-inbox'));
 const toggle = cw => cw.el.find(c => c.dataset.cwp === 'inbox');
 
@@ -308,7 +308,7 @@ test('I1 the panel: four views; on a desktop beside the conversation (960 px), d
   assert.equal(PANEL_W + 452, 960, 'the window widens to 960 px'); assert.equal(h.cw.el.style.width, '960px');
   assert.equal(h.cw.el.style.left, (900 + 452 - 960) + 'px', 'it grows to the left: the conversation stays where it was');
   assert.ok(h.cw.el.classList.contains('cw-paneled'), 'panel left, conversation right (CSS grid)');
-  assert.deepEqual(h.cw.el.find(c => c.classList.contains('cw-views')).children.map(c => c.textContent), ['Needs you', 'Now', 'Orders', 'Resolved'], 'four views, the house limit');
+  assert.deepEqual(h.cw.el.find(c => c.classList.contains('cw-views')).children.filter(c => c.dataset.cwv).map(c => c.dataset.cwv), ['needs', 'now', 'orders', 'resolved'], 'four views, the house limit');
   assert.deepEqual(loads, ['needs']);
   for (const [name, v] of [['Now', 'now'], ['Orders', 'orders'], ['Resolved', 'resolved']]) { viewBtn(h.cw, name).fire('click'); await flush(); assert.equal(loads.at(-1), v); assert.equal(viewBtn(h.cw, name).getAttribute('aria-pressed'), 'true'); }
   // a fresh read (index.html: a records line on the state stream) repaints the view shown, only while the panel is shown
@@ -370,7 +370,7 @@ test('X2a the window\'s filter `runs` hides the chat rows and is kept over a rel
   assert.equal(JSON.parse(store.m.get(KEY)).filter, 'run', 'kept per device with the mode');
   const v2 = spyView(), again = mk({ store, view: v2 }); again.cw.page('lanes');
   assert.equal(again.cw.el.dataset.mode, 'floating'); assert.equal(v2.filters.at(-1), 'run', 'a reload keeps it'); assert.equal(filterBtn(again.cw, 'run').getAttribute('aria-pressed'), 'true');
-  h.cw.count(2); assert.match(filterBtn(h.cw, 'needs').textContent, /needs you\s*2/, 'the needs filter carries the count');
+  h.cw.count(2); assert.equal(filterBtn(h.cw, 'needs').getAttribute('aria-label'), 'Show: needs you, 2', 'the needs filter carries the count');
   h.cw.set('minimized'); assert.equal(h.cw.el.find(c => c.classList.contains('cw-filters')).hidden, true, 'minimized: the bar only');
   for (const bad of ['{"mode":"floating","filter":"x"}', 'not json']) { const s = memStore(); s.setItem(KEY, bad); const v = spyView(), b = mk({ store: s, view: v }); b.cw.page('lanes'); assert.equal(v.filters.at(-1), 'all', bad); }
 });
@@ -432,7 +432,7 @@ test('X2b the window\'s head shows model, effort, the context bar and today\'s c
   assert.equal(p.cw.el.dataset.mode, 'sheet'); assert.equal(moreBtn(p.cw).hidden, false, 'the "..." on the sheet'); moreBtn(p.cw).fire('click');
   assert.equal(headOf(p.cw).hidden, false, 'shown under the Chat tab'); tabOf(p.cw, 'Inbox').fire('click'); assert.equal(headOf(p.cw).hidden, true, 'not under the Inbox tab');
   tabOf(p.cw, 'Chat').fire('click'); assert.equal(headOf(p.cw).hidden, false);
-  const kids = p.cw.el.children; assert.ok(kids.indexOf(headOf(p.cw)) === kids.indexOf(tabOf(p.cw, 'Chat').parentNode) + 1, 'right under the tabs');
+  const kids = p.cw.el.children; assert.equal(kids.slice(kids.indexOf(tabOf(p.cw, 'Chat').parentNode) + 1).find(c => !c.hidden), headOf(p.cw), 'right under the tabs (the hidden panel between them)');
   const css = fs.readFileSync(path.join(DASH, 'css', 'cwindow.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
   assert.match(css, /\.chead\{[^}]*flex-wrap:wrap/, 'the head wraps: never wider than the window at 390 px'); assert.match(css, /\.chead \.hpop\{[^}]*left:\d+px;right:\d+px[^}]*width:auto/, 'its picker pops inside the head\'s width');
 });
@@ -597,4 +597,84 @@ test('M1b at 390 px the head does not overflow', () => {
   const css = fs.readFileSync(path.join(DASH, 'css', 'cwindow.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
   assert.match(css, /\.cw-switch\{[^}]*flex:0 1 auto[^}]*min-width:96px[^}]*max-width:12em/, 'it shrinks, to 96 px at least (the name readable: cw-looks F3), never wider than the bar\'s name');
   assert.match(css, /\.cw-head\{[^}]*min-width:0[^}]*overflow:hidden/, 'the head itself shrinks to the sheet and never scrolls');
+});
+
+// ---- cw-looks B2 (RM-b-99, LOOK F2 F7 F11 F14 F15 F16 F17 F19 F21 F24 F27): the two rows under the head drawn with icons.mjs (the filters, the
+// panel's views), the panel's close, the edges, and three bugs the look found (Max from Dock with a stale top, a click that widened a
+// floating window by the panel again, the panel after the thread in the Tab order)
+test('B2 the filter row: six icons with "Show: <name>", the pressed one with its word, the bell with the count', () => {
+  const h = mk(); h.cw.set('floating'); h.cw.count(5);
+  const FI = [['all', 'everything', 'layers'], ['talk', 'you + controller', 'chat'], ['needs', 'needs you', 'bell'], ['checkin', 'check-ins', 'clock'], ['run', 'runs', 'play'], ['merge', 'merges', 'merge']];
+  for (const [f, name, ic] of FI) {
+    const b = filterBtn(h.cw, f), on = f === 'all';
+    assert.ok(b.innerHTML.startsWith(icon(ic)), `${f}: the ${ic} icon`); assert.equal(b.textContent, '', `${f}: no bare text`);
+    assert.equal(b.title, f === 'needs' ? 'Show: needs you, 5' : `Show: ${name}`, `${f}: its plain name in the title`); assert.equal(b.getAttribute('aria-label'), b.title, `${f}: the same aria-label`);
+    assert.equal(b.innerHTML.includes(`<span>${name}</span>`), on, `${f}: its word only when pressed`);
+  }
+  assert.match(filterBtn(h.cw, 'needs').innerHTML, /<b class="cw-n">5<\/b>$/, 'the count beside the bell');
+  filterBtn(h.cw, 'run').fire('click');
+  assert.match(filterBtn(h.cw, 'run').innerHTML, /<span>runs<\/span>/, 'pressed: its word'); assert.doesNotMatch(filterBtn(h.cw, 'all').innerHTML, /<span>/, 'no longer pressed: the icon');
+  h.cw.count(0); assert.doesNotMatch(filterBtn(h.cw, 'needs').innerHTML, /cw-n/, 'no count at 0'); assert.equal(filterBtn(h.cw, 'needs').title, 'Show: needs you');
+});
+
+test('B2 the view row is the panel\'s head: icon + word, Needs you with the count, and a close X that sets the panel off and keeps it', async () => {
+  const store = memStore(), h = mk({ store, inbox: async v => `<p>${v}</p>` }); h.cw.set('floating'); h.cw.count(5); toggle(h.cw).fire('click'); await flush();
+  for (const [name, ic] of [['Needs you', 'bell'], ['Now', 'play'], ['Orders', 'orders'], ['Resolved', 'done']]) {
+    const b = viewBtn(h.cw, name); assert.ok(b.innerHTML.startsWith(icon(ic)), `${name}: the ${ic} icon`); assert.ok(b.innerHTML.includes(`<span>${name}</span>`), `${name}: and its word`);
+  }
+  assert.match(viewBtn(h.cw, 'Needs you').innerHTML, /<b class="cw-n">5<\/b>$/, 'the count where one switches'); assert.doesNotMatch(viewBtn(h.cw, 'Now').innerHTML, /cw-n/);
+  const x = h.cw.el.find(c => c.dataset.cwp === 'close');
+  assert.ok(x, 'a close button'); assert.equal(x.parentNode.classList.contains('cw-views'), true, 'at the end of the view row'); assert.equal(x.parentNode.children.at(-1), x);
+  assert.equal(x.title, 'Close the inbox panel'); assert.equal(x.getAttribute('aria-label'), 'Close the inbox panel'); assert.equal(x.innerHTML, icon('close'));
+  x.fire('click');
+  assert.equal(panelOf(h.cw).hidden, true, 'closed'); assert.equal(JSON.parse(store.m.get(KEY)).panel, false, 'and kept'); assert.equal(toggle(h.cw).getAttribute('aria-pressed'), 'false');
+  assert.equal(h.cw.el.style.width, '452px', 'the window back to its own width');
+});
+
+test('B2 N1 the head\'s state dot carries the full state line in its title and aria-label', () => {
+  const clock = { t: 2_000 }, h = mk({ clock }); h.cw.set('floating');
+  h.cw.status({ busy: true, doing: 'running Bash', since: 0 });
+  const dot = h.cw.el.find(c => c.classList.contains('cw-head')).find(c => c.classList.contains('cw-dot'));
+  assert.equal(dot.title, 'running Bash · 0:02'); assert.equal(dot.getAttribute('aria-label'), 'running Bash · 0:02'); assert.equal(dot.getAttribute('role'), 'img', 'a labelled image, read by a screen reader');
+});
+
+test('B2 F17 a press and release inside a floating window with the panel open keeps its width', async () => {
+  const store = memStore(), h = mk({ store, inbox: async v => `<p>${v}</p>` }); h.cw.set('floating'); toggle(h.cw).fire('click'); await flush();
+  assert.equal(h.cw.el.style.width, '960px');
+  panelOf(h.cw).fire('pointerdown'); for (const fn of h.win.on.pointerup) fn();
+  assert.equal(h.cw.el.style.width, '960px', 'the placed width stays'); assert.equal(JSON.parse(store.m.get(KEY)).w, 452, 'and the kept width (without the panel)');
+  // a real resize with the panel open keeps the width without the panel's
+  panelOf(h.cw).fire('pointerdown'); h.cw.el.style.width = '1060px'; for (const fn of h.win.on.pointerup) fn();
+  assert.equal(JSON.parse(store.m.get(KEY)).w, 552, 'the panel\'s 508 px are not kept'); assert.equal(h.cw.el.style.width, '1060px');
+});
+
+test('B2 F16 docked -> maximized reads top() after the page lost the dock\'s class', () => {
+  const h = mk({ top: doc => (doc.documentElement.classList.contains('cw-docked') ? 180 : 100) }); h.cw.set('docked');
+  h.cw.set('maximized'); assert.equal(h.doc.documentElement.style.getPropertyValue('--cw-top'), '100px', 'the header unwrapped, not the docked one');
+});
+
+test('B2 F21 the panel stands before the conversation in the window\'s element order (the Tab order)', () => {
+  const h = mk(), kids = h.cw.el.children, at = cls => kids.findIndex(c => c.classList.contains(cls));
+  assert.ok(at('cw-inbox') >= 0 && at('cw-inbox') < at('cw-body'), `inbox ${at('cw-inbox')} before the conversation ${at('cw-body')}`);
+  assert.ok(at('cw-inbox') < at('cw-filters'), 'and before the filters');
+});
+
+test('B2 F24 under 1,100 px a window with the panel takes the maximized place', async () => {
+  const h = mk({ w: 1000, inbox: async v => `<p>${v}</p>` }); h.cw.set('floating');
+  assert.equal(h.cw.el.dataset.mode, 'floating', 'no panel: it floats');
+  toggle(h.cw).fire('click'); await flush(); assert.equal(h.cw.el.dataset.mode, 'maximized', 'with the panel: under the tabs, not over them'); assert.equal(h.cw.mode, 'floating', 'the choice stays');
+  assert.equal(h.cw.el.style.width, '', 'no floating box');
+  h.win.resize(1440); assert.equal(h.cw.el.dataset.mode, 'floating', 'wide again, it floats with its panel'); assert.equal(h.cw.el.style.width, '960px');
+});
+
+test('B2 the edges: one row of filters, the docked frame on the left only, hard shadows, thin themed scrollbars, one grip, a centred max column', () => {
+  const css = fs.readFileSync(path.join(DASH, 'css', 'cwindow.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, ''), norn = fs.readFileSync(path.join(DASH, 'norn', 'norn.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  assert.match(css, /\.cw-filters\{[^}]*flex-wrap:nowrap/, 'the filters one row'); assert.match(css, /\.cw-views\{[^}]*flex-wrap:nowrap/, 'the views one row');
+  assert.match(css, /\.cw\{[^}]*scrollbar-color:var\(--[a-z-]+\) var\(--[a-z-]+\)/, 'scrollbars in the theme\'s colours'); assert.match(css, /scrollbar-width:thin/, 'thin');
+  assert.match(css, /\.cw-box textarea\{[^}]*resize:none/, 'one grip: the window\'s'); assert.match(css, /\.cw\[data-mode=maximized\][^{]*\{[^}]*860px/, 'maximized: a column of 860 px at most');
+  assert.match(norn, /:root\.norn \.cw\[data-mode=docked\] \{[^}]*border-image-width: 0 0 0 calc\(8 \* var\(--px\)\)/, 'F27: docked, the frame\'s image on the left only');
+  const shadows = [...norn.matchAll(/(:root\.norn[^{}]*\.cw[^{}]*)\{[^}]*box-shadow:\s*([^;}]+)/g)].filter(m => m[2].trim() !== 'none');
+  assert.ok(shadows.some(m => /floating/.test(m[1])) && shadows.some(m => /minimized/.test(m[1])), `a shadow under the floating window and the bar: ${shadows.map(m => m[1]).join(' | ')}`);
+  for (const [, sel, v] of shadows) assert.match(v.trim(), /^(calc\(-?\d+ \* var\(--px\)\)|0) (calc\(-?\d+ \* var\(--px\)\)|0) 0 var\(--[a-z-]+\)$/, `${sel}: hard (no blur), a palette variable`);
+  assert.match(norn, /:root\.norn \.cw\[data-mode=docked\] \.cw-inbox \{[^}]*border-image:/, 'F7: docked, the panel has the frame\'s left edge');
 });
