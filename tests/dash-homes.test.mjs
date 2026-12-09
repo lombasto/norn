@@ -116,7 +116,7 @@ test('an answer on a foreign Q is a pending event in the own log ("answered on a
     assert.deepEqual(q?.pending?.map(p => [p.ev, p.home]), [['answer', 'a']], JSON.stringify(q));
     const html = renderTab('inbox', inbox, { now: Date.now() });
     has(html, /answered on a, pending b/, 'the card says where the answer waits');
-    assert.doesNotMatch(html.match(/<article class="q openq" id="q-Q-b-1">[\s\S]*?<\/article>/)[0], /data-act="answer"/, 'no second Choose button on a pending question');
+    assert.doesNotMatch(html.match(/<article class="q openq" id="q-Q-b-1">[\s\S]*?<\/article>/)[0], /data-act="answer"/, 'no Answer button on a pending question');
     const again = await f.post('/api/answer', { project: 'kestrel', id: 'Q-b-1', choice: 'b', text: '(b) two doors' });
     assert.equal(again.status, 409, 'a second answer is refused (SPEC 3.8)');
   } finally { await f.done(); }

@@ -89,7 +89,7 @@ import { runsViewOf, runsViewQs } from '/pages/runs.mjs';
 import { acts as laneActs, laneEsc, placeOf, placeQs, placeEl, laneAt, planHz } from '/pages/lanes-acts.mjs';
 import { acts as runActs, runsClose } from '/pages/runs-acts.mjs';
 import { acts as contextActs } from '/pages/context-acts.mjs';
-import { acts as inboxActs, answerPaint, recLand, liveTick, pickClick, pickKey, pickKeep, pickFocus, proseFit, proseLinks, proseKeys } from '/pages/inbox-acts.mjs';
+import { acts as inboxActs, answerPaint, recLand, liveTick, pickClick, pickKey, pickInput, pickKeep, pickFocus, proseFit, proseLinks, proseKeys } from '/pages/inbox-acts.mjs';
 import { acts as ledgerActs, mailGo } from '/pages/ledger-acts.mjs';
 import { acts as spendActs } from '/pages/spend-acts.mjs';
 import { acts as slopActs } from '/pages/slop-acts.mjs';
@@ -542,12 +542,13 @@ async function chatSend(text = chatBox().value.trim()) {
   catch (e) { chatOut.fail('chat', e.message, { stale: e.stale }); err('Not sent: ' + e.message); }
   finally { chatPaint(); }
 }
-// the one send rule (home.mjs sendKey) for the chat box and an Inbox answer box (inbox-live S1: Enter in #ans-<Q> = its Send button)
-document.addEventListener('keydown', e => { const t = e.target, ans = t.id?.startsWith('ans-') ? t.parentElement?.querySelector('[data-act="answer-text"]') : null;
+// the one send rule (home.mjs sendKey) for the chat box and an Inbox answer box (inbox-live S1, B3: Enter in #ans-<Q> = its Answer button)
+document.addEventListener('keydown', e => { const t = e.target, ans = t.id?.startsWith('ans-') ? t.closest('.qanswer')?.querySelector('[data-act="answer"]') : null;
   if ((t.id !== 'cw-text' && !ans) || !sendKey(e, matchMedia('(pointer:coarse)').matches)) return;
-  e.preventDefault(); if (ans) ACTS['answer-text'](ans, C); else chatSend(); });
-// inbox-live S3: an option card is selected by a click on it, by Space or by the arrow keys of its group (pages/inbox-acts.mjs)
-document.addEventListener('click', pickClick); document.addEventListener('keydown', pickKey);
+  e.preventDefault(); if (ans) ACTS.answer(ans, C); else chatSend(); });
+// inbox-live S3: an option card is selected by a click on it, by Space or by the arrow keys of its group (pages/inbox-acts.mjs); B3: words
+// in a question's field turn its Answer on
+document.addEventListener('click', pickClick); document.addEventListener('keydown', pickKey); document.addEventListener('input', pickInput);
 // ---- the Roadmap tab (META-ROADMAP S2): the scope switch + filters re-paint from the last data (no refetch); the scope and a deep
 // link (#rm-RM-n) live in the URL hash; the filter box keeps its focus and caret across re-paints (draftsRestore) ----
 const rmUrl = () => `?project=${encodeURIComponent(S.project)}&tab=roadmap${rmUrlHash(S.rm)}`;

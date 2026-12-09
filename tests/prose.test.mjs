@@ -391,7 +391,7 @@ test('the Inbox: a Q-4-like body shows chips, a shortened path, a before→after
     assert.match(q, /data-rid="L:perf-audit"/);
     assert.match(q, />…\/a-very-long-folder-name-that-would-push-a-phone-sideways-if-it-did-not-wrap\/? ?<|>…\/perf-audit\/a-very-long-folder-name-that-would-push-a-phone-sideways-if-it-did-not-wrap</);
     assert.match(q, /<span class="pba" title="before → after">/);
-    assert.match(q, /<div class="opt rec" data-key="A" role="radio" aria-checked="false"[^>]*><div class="ohead"><b class="okey">A<\/b> <span class="chip needs">recommended<\/span><\/div>/);
+    assert.match(q, /<div class="opt rec" data-key="A" role="radio" aria-checked="false"[^>]*><div class="ohead"><b class="okey">A<\/b><div class="obody"><div class="otitle"><div class="prose">[^]*?<span class="orec"><svg[^]*?<\/svg>recommended<\/span><\/div>/);
     assert.match(q, /<div class="ocost"><span class="olab">cost<\/span><div class="prose"><p>two Claude runs<\/p>/);
     assert.match(q, /<div class="owhy"><span class="olab">why<\/span><div class="prose"><p>the first two are measured on the real PF2 files \(<a class="rid r-run"/);
     assert.equal((q.match(/class="owhy"/g) || []).length, 1, 'only the recommended card carries the why');
