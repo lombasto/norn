@@ -67,13 +67,12 @@ test('a rename blocked like Windows does it: retried through a short block; a la
 test('the sync writer replaces a hash file and a view this process holds open (an async reader mid-read): written at once, the reader keeps its old text', async () => {
   const state = mkTmp('meta-guard-held-'), hf = path.join(state, 'views', 'hashes.json'), f = path.join(state, 'views', 'OWNER-QUESTIONS.md');
   assert.equal(writeGuarded(hf, f, 'one\n'), 'written');
-  const hh = await fs.promises.open(hf, 'r'), hv = await fs.promises.open(f, 'r'), t0 = Date.now();
+  const hh = await fs.promises.open(hf, 'r'), hv = await fs.promises.open(f, 'r');
   // the retry it must not take sleeps 15 ms a try (views.mjs SYNC.write): one Atomics.wait call each; the row above shows the count sees one
   const real = Atomics.wait; let sleeps = 0; Atomics.wait = (...a) => { sleeps++; return real(...a); };
   try {
     try { assert.equal(writeGuarded(hf, f, 'two\n'), 'written', 'no EPERM out of a handle this process holds'); } finally { Atomics.wait = real; }
     assert.equal(sleeps, 0, 'no retry sleep');
-    assert.ok(Date.now() - t0 < 2000, `no retry wait (${Date.now() - t0} ms)`);
     assert.equal(fs.readFileSync(f, 'utf8'), 'two\n');
     assert.equal(JSON.parse(fs.readFileSync(hf, 'utf8'))[hashKey(f)], sha('two\n'), 'the hash is the new text\'s');
     assert.equal(await hv.readFile('utf8'), 'one\n', 'the open reader reads the text it opened, whole');

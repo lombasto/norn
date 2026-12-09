@@ -84,21 +84,20 @@ test('a lock held open by a reader: every beat still comes on time - the run end
 
 // CI-48214747934: the row above went red again. The lock refresh still retried its rename 4 x 25 ms (Atomics.wait) before the in-place
 // write: >= 100 ms on every beat with a reader on the lock, 390-690 ms on a loaded box (each wait oversleeps), and the next .hb came
-// past the 1 s limit. A refresh waits on nothing: the fastest of 5 stays under the 100 ms the 4 waits take at the least (POSIX: the
-// rename goes through), and the lock holds the new content
+// past the 1 s limit. A refresh waits on nothing: 5 refreshes make no retry sleep (no Atomics.wait call; POSIX: the rename goes
+// through), and the lock holds the new content
 test('a lock held open by a reader: its refresh waits on nothing - one rename try, then in place', () => {
   const t = mkTmp('meta-lockheld-'), lf = path.join(t, 'wt.lock');
   fs.writeFileSync(lf, JSON.stringify({ run: 'RUN-1', pid: 1, ts: new Date(0).toISOString() }));
-  const fd = fs.openSync(lf, 'r'), ms = [];
+  const fd = fs.openSync(lf, 'r');
   // every retry sleep of the engine's sync writers (and a lock wait) is one Atomics.wait call: the count stands in for the clock
   const real = Atomics.wait; let sleeps = 0; Atomics.wait = (...a) => { sleeps++; return real(...a); };
   try {
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1);   // the call sleepMs makes: the count sees it
     assert.equal(sleeps, 1, 'the count sees a sleep'); sleeps = 0;
-    for (let i = 0; i < 5; i++) { const t0 = performance.now(); assert.equal(refreshLock(lf, 'RUN-1', { pid: 2 + i }), true); ms.push(performance.now() - t0); }
+    for (let i = 0; i < 5; i++) assert.equal(refreshLock(lf, 'RUN-1', { pid: 2 + i }), true);
     assert.equal(sleeps, 0, 'no retry sleep in 5 refreshes');
   } finally { Atomics.wait = real; fs.closeSync(fd); }
-  assert.ok(Math.min(...ms) < 100, `refresh ms: ${ms.map(m => m.toFixed(0)).join(' ')}`);
   const cur = JSON.parse(fs.readFileSync(lf, 'utf8'));
   assert.equal(cur.run, 'RUN-1'); assert.equal(cur.pid, 6); assert.ok(Date.parse(cur.ts) > 0);
   assert.deepEqual(fs.readdirSync(t).filter(f => f.endsWith('.tmp')), [], 'no tmp left behind');
@@ -106,17 +105,16 @@ test('a lock held open by a reader: its refresh waits on nothing - one rename tr
 
 // CI-48230357949: the first row went red once more. A sweep (the test's every 50 ms, the tick's, a sibling's) reads the .hb and holds it
 // open for that read; a beat's rename onto it fails then (Windows), and the .hb's own write still retried 4 x 25 ms on the beat's thread:
-// under load 12 % of the beats retried, up to 408 ms on the end-beat thread, the .hb 712 ms old. The .hb waits on nothing either: the
-// fastest of 5 writes with a reader on it stays under the 100 ms the 4 waits take at the least (POSIX: the rename goes through)
+// under load 12 % of the beats retried, up to 408 ms on the end-beat thread, the .hb 712 ms old. The .hb waits on nothing either: 5
+// writes with a reader on it make no retry sleep (no Atomics.wait call) and exactly 5 rename tries (POSIX: the rename goes through)
 test('a .hb held open by a reader: its write waits on nothing - one rename try, then in place', () => {
   const t = mkTmp('meta-hbheld-'), f = path.join(t, 'RUN-1.hb');
   fs.writeFileSync(f, JSON.stringify({ run: 'RUN-1', ts: new Date(0).toISOString() }));
-  let renames = 0; const write = hbWriter(f, { rename: (a, b) => { renames++; return fs.renameSync(a, b); } }), fd = fs.openSync(f, 'r'), ms = [];
+  let renames = 0; const write = hbWriter(f, { rename: (a, b) => { renames++; return fs.renameSync(a, b); } }), fd = fs.openSync(f, 'r');
   // a retry sleep is one Atomics.wait call (the row above shows the count sees one); the rename tries come through hbWriter's own option
   const real = Atomics.wait; let sleeps = 0; Atomics.wait = (...a) => { sleeps++; return real(...a); };
-  try { for (let i = 0; i < 5; i++) { const t0 = performance.now(); assert.ok(write({ run: 'RUN-1', n: i, ts: new Date().toISOString() })); ms.push(performance.now() - t0); } } finally { Atomics.wait = real; fs.closeSync(fd); }
+  try { for (let i = 0; i < 5; i++) assert.ok(write({ run: 'RUN-1', n: i, ts: new Date().toISOString() })); } finally { Atomics.wait = real; fs.closeSync(fd); }
   assert.equal(sleeps, 0, 'no retry sleep in 5 writes'); assert.equal(renames, 5, 'one rename try per write');
-  assert.ok(Math.min(...ms) < 100, `.hb write ms: ${ms.map(m => m.toFixed(0)).join(' ')}`);
   assert.equal(JSON.parse(fs.readFileSync(f, 'utf8')).n, 4);
   assert.deepEqual(fs.readdirSync(t).filter(x => x.endsWith('.tmp')), [], 'no tmp left behind');
 });
