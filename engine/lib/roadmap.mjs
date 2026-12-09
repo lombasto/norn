@@ -198,10 +198,11 @@ export function reach(node, W) {
   }
   const branches = [...br.values()], landed = landedStages(runs, branches, W);
   // S6 (TRIAGE-P9 N2): `norn run --item` links the RUN, not its lane, so that lane's deliverable is in no list above and its merge never
-  // ended the episode. A done run that made a commit: the first merge after its end of a deliverable of its lane not reached already (a
-  // lane link brings them) is a merge of the item - a time only, no branch row; an earlier merge is an earlier stage's (landedRun's rule)
+  // ended the episode. A done run not proven to have built nothing: the first merge after its end of a deliverable of its lane not reached
+  // already (a lane link brings them) is a merge of the item - a time only, no branch row; an earlier merge is an earlier stage's (landedRun's
+  // rule). S7 (RM-43): a record of before 1 Dec has no base, madeCommit null - it counts as a round (stuck.mjs rounds), so its merge counts too
   const seen = new Set(branches.map(b => b.dlv)), byRun = new Set();
-  for (const r of runs.filter(r => r.state === 'exited' && r.end?.outcome === 'done' && madeCommit(r, W.own(r.id)))) {
+  for (const r of runs.filter(r => r.state === 'exited' && r.end?.outcome === 'done' && madeCommit(r, W.own(r.id)) !== false)) {
     const end = runTs(r), t = (W.dlvByLane[r.data?.lane] || []).filter(d => !seen.has(d.id) && !d.dropped && d.record_state !== 'dropped')
       .flatMap(d => d.merges.length ? d.merges.map(Date.parse) : onMainOf(d) ? [mainTsOf(d)] : []).filter(x => x > end).sort((a, b) => a - b)[0];
     if (t) byRun.add(t);
