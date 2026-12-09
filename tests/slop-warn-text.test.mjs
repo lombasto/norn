@@ -40,14 +40,15 @@ test('text: at most 20 new-warning rows, then one line naming the rest', () => {
   const o = check(23).stdout;
   assert.equal(o.match(/^WARN K26 /gm).length, 20);
   assert.match(o, /^WARN K26 `CLAUDE\.md:23` /m); assert.doesNotMatch(o, /`CLAUDE\.md:24`/);
-  assert.match(o, /^WARN K26 `CLAUDE\.md:23` .*\n\+3 more new warnings \(--json lists all\)\nslop check: 0 BLOCK /m);
+  assert.match(o, /^WARN K26 `CLAUDE\.md:23` .*\n\+3 more new warnings \(--json lists all\)\nM1 M2 M3 M4 M5 M6: read at the run end, not here\nslop check: 0 BLOCK /m);
   assert.match(o, /; warnings: 23 new \(20 listed above\), 1 old/);
 });
 
-test('--json: unchanged - the same keys, every finding (new and old) in findings, no text rows', () => {
+test('--json: the keys through ran, then unasked (the six model ids: a hand check routes no voice), files, size; every finding (new and old) in findings, no text rows', () => {
   const r = check(2, '--json'), j = JSON.parse(r.stdout);
   assert.equal(r.status, 0, r.stdout + r.stderr);
-  assert.deepEqual(Object.keys(j), ['branch', 'base', 'head', 'hash', 'at', 'findings', 'blocks', 'ran', 'files', 'size']);
+  assert.deepEqual(Object.keys(j), ['branch', 'base', 'head', 'hash', 'at', 'findings', 'blocks', 'ran', 'unasked', 'files', 'size']);
+  assert.deepEqual(j.unasked, ['M1', 'M2', 'M3', 'M4', 'M5', 'M6'], 'a hand check routes no voice: every model rule is unasked, none a finding');
   assert.deepEqual(j.findings.filter(f => f.rule === 'K26').map(f => [f.line, f.new, f.level]), [[3, false, 'WARN'], [4, true, 'WARN'], [5, true, 'WARN']]);
   assert.doesNotMatch(r.stdout, /^WARN /m);
 });
