@@ -174,6 +174,22 @@ test('S3a F4 (DEC-b-354): a round that ended DONE with no commit is no round of 
   assert.deepEqual(stuckTimeline([round(-10, 'stopped'), ...plans()], [T0 - 5 * H], POL, now).fires, [], 'a stopped round before the merge is another episode\'s');
 });
 
+// run-own-commits S2 (RM-b-89): a plan that merged origin/main first and committed nothing ends on a head other than its base; the
+// branches scan's own count (runs[RUN-n].own, gitfacts ownRevs) says it has none of its own - no round, as base = head is
+test('S2 (RM-b-89): three plans that ended done on a moved head with no commit of their own are no rounds: no flag, runs 0; with one stopped round in the episode they count again; with no line in the scan they count as today', () => {
+  const plans = () => [0, 48, 96].map(h => round(h, 'done', { base: 'b0', head: 'm1' }));
+  const now = T0 + 4 * D + 2 * H, days = { ts: iso(T0 + 72 * H), threshold: 'days_without_merge', value: 3 }, none = id => (/^RUN-/.test(id) ? 0 : null);
+  assert.deepEqual(stuckTimeline(plans(), [], POL, now, { own: none }).fires, [], 'three plans that took main: no flag');
+  assert.equal(stuckOf(plans(), [], POL, now, { own: none }).runs, 0);
+  const rs = plans(), d = derive(item7, worldAt(rs, now, { own: Object.fromEntries(rs.map(r => [r.id, 0])) }));
+  assert.deepEqual([d.stuck.runs, d.stuck.flag], [0, null], 'road show counts 0 runs for them (the counts given to worldOf as a map)');
+  const st = round(24, 'stopped'), own = id => (id === st.id ? null : 0);
+  assert.deepEqual(stuckTimeline([...plans(), st], [], POL, now, { own }).fires, [days], 'one stopped round among them: counted as today');
+  assert.equal(stuckOf([...plans(), st], [], POL, now, { own }).runs, 4);
+  assert.deepEqual(stuckTimeline(plans(), [], POL, now, { own: () => null }).fires, [days], 'no line in the scan: counted as today');
+  assert.deepEqual(stuckTimeline(plans(), [], POL, now, { own: () => 1 }).fires, [days], 'one commit of its own: counted as today');
+});
+
 test('S3a F5: the Settings text of policy.stuck.days_without_merge says the rule as built', () => {
   const s = SETTINGS.find(x => x.key === 'policy.stuck.days_without_merge');
   assert.match(s.help, /and a round of it started in the last that many days/);

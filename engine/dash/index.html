@@ -736,7 +736,7 @@ const ACTS = { ...laneActs, ...runActs, ...contextActs, ...spendActs, ...slopAct
 // RM-a-95 S2: every action counts as a call of its acts module's handler (by its key): the module whose handler the table holds, the
 // page's own acts this file's ('/')
 const ACT_MODS = [['/pages/lanes-acts.mjs', laneActs], ['/pages/runs-acts.mjs', runActs], ['/pages/context-acts.mjs', contextActs], ['/pages/spend-acts.mjs', spendActs], ['/pages/slop-acts.mjs', slopActs], ['/pages/inbox-acts.mjs', inboxActs], ['/pages/ledger-acts.mjs', ledgerActs], ['/pages/dwarves-acts.mjs', dwarfActs]];
-for (const [k, f] of Object.entries(ACTS)) { const u = ACT_MODS.find(([, a]) => a[k] === f)?.[0] || '/'; ACTS[k] = (b, c) => { useCount.count(u, k); return f(b, c); }; }
+for (const [k, f] of Object.entries(ACTS)) { const u = ACT_MODS.find(([, a]) => a[k] === f)?.[0] || '/'; ACTS[k] = (b, c, e) => { useCount.count(u, k); return f(b, c, e); }; }
 const C = { S, render: () => render(), get, post, $, go: g => goTo(g), act, err, step, draftDrop, tabUrl, lanesRepaint, runsRepaint, feedGo: (p, r) => feedGo(p, r), openStream: () => openStream(), openSrc: (f, l) => openSrc(f, l), sanitize };
 // ---- roadmap edit drawer (META-ROADMAP S3): a row's / theme's "..." or + Add opens it; each action = one POST /api/roadmap/<op>
 // (the page token, one record by dashboard). The reply's tree repaints the tab and the drawer at once; every other tab gets the
@@ -900,7 +900,7 @@ document.addEventListener('keydown', e => {
 document.addEventListener('click', e => {
   // DWARVES S4: a dwarf's name (cells.mjs dwarfName, a link) opens its dossier in the page; a modified click opens the link as links do
   const dw = e.target.closest('a[data-dwarf]'); if (dw && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.button === 0) { e.preventDefault(); dwarfOpen(C, dw.dataset.dwarf); return; }
-  const ab = e.target.closest('[data-act]'), af = ab && ACTS[ab.dataset.act]; if (af) { af(ab, C); return; }
+  const ab = e.target.closest('[data-act]'), af = ab && ACTS[ab.dataset.act]; if (af) { af(ab, C, e); return; }
   const fd = e.target.closest('[data-feed]');
   if (fd && !e.target.closest('button,a,input,.lcard')) { feedGo(fd.dataset.project, fd.dataset.feed); return; }
   // lanes-planned S2: a lane row's item chip first makes that lane the page's place (&lane=, written over the current entry), so Back from

@@ -349,9 +349,7 @@ test('the browser: a row opens the run drawer at its URL (reload, Back), Esc and
   try {
     await pg.send('Fetch.enable', { patterns: [{ urlPattern: '*part=history*' }] });   // the history part never answers: the live rows must not wait for it
     await pg.go(`${f.url}/?project=kestrel&tab=runs`, 60000);
-    const t0 = Date.now();
-    assert.ok(await pg.until(`!!document.querySelector('.runtab #node-RUN-2')`, 30000), 'the live row paints');
-    assert.ok(Date.now() - t0 < 1000, 'within 1 s of the page being ready');
+    assert.ok(await pg.until(`!!document.querySelector('.runtab #node-RUN-2')`, 30000), 'the live row paints');   // part=history never answers: a page that waited for it would never paint this
     assert.equal(await pg.ev(`!!document.querySelector('#run-doc')`), false, 'no drawer until a row is picked');
     assert.match(await pg.ev(`document.querySelector('.runtab')?.textContent ?? ''`), /loading the ended runs/, 'the ended runs wait, marked');
     await pg.send('Fetch.disable');

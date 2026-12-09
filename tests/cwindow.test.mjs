@@ -858,3 +858,48 @@ test('B13 the sheet\'s copy control: no frame, no fill, 24 px in the flow, no li
   assert.doesNotMatch(css, /\.pcopy\{[^}]*align-items:flex-end/, 'B12\'s icon-at-the-foot rule is gone');
   assert.match(css, /\.cw\[data-mode=sheet\] \.ppath\{position:static\}/, 'the box paints with the text, under the prose\'s links');
 });
+
+// cw-scroll B14 (RM-b-99): the copy act (pages/inbox-acts.mjs copy-path) wrote the character "⧉" back after its tick, over the copy icon a
+// path's control holds since cw-looks B5; and in the sheet B13's 44 px boxes overlap a line apart, so of two icons stacked within 22 px the
+// later control took a tap at the earlier one's middle (B13's open case). The click names the control the browser hit; the act copies the
+// control whose box holds the click's point and whose middle is nearest to it (copyPick), and puts back the markup it showed before the tap
+const copyBox = (left, top) => ({ left, top, width: 44, height: 44 });
+test('B14 copyPick: of the copy boxes holding the point, the one whose middle is nearest; one box or no point: the named one', async () => {
+  const { copyPick } = await import('../engine/dash/pages/inbox-acts.mjs'), up = copyBox(122, 660), lo = copyBox(136, 681), both = [['up', up], ['lo', lo]];
+  assert.equal(copyPick('lo', both, { x: 144, y: 682 }), 'up', 'at the upper middle: the upper, though the lower was hit (paints later)');
+  assert.equal(copyPick('up', both, { x: 158, y: 703 }), 'lo', 'at the lower middle: the lower');
+  assert.equal(copyPick('lo', both, { x: 124, y: 662 }), 'up', 'in the upper box only: the upper');
+  assert.equal(copyPick('up', both, { x: 178, y: 722 }), 'lo', 'in the lower box only: the lower');
+  assert.equal(copyPick('lo', both, null), 'lo', 'no point (Enter or Space): the named one');
+  assert.equal(copyPick('lo', both, { x: 5, y: 5 }), 'lo', 'a point in no box: the named one');
+});
+
+const NAV = Object.getOwnPropertyDescriptor(globalThis, 'navigator');   // node's own, put back after each row
+const copyEnv = (t, clipboard) => { Object.defineProperty(globalThis, 'navigator', { value: { clipboard }, configurable: true });
+  t.after(() => (NAV ? Object.defineProperty(globalThis, 'navigator', NAV) : delete globalThis.navigator)); };
+test('B14 the copy act: copies the control\'s text, shows the tick icon, and after 1.2 s exactly the markup it had; a second tap inside never keeps the tick', async t => {
+  const { acts } = await import('../engine/dash/pages/inbox-acts.mjs'), got = [], errs = [], c = { err: m => errs.push(m) };
+  copyEnv(t, { writeText: x => { got.push(x); return Promise.resolve(); } }); t.mock.timers.enable({ apis: ['setTimeout'] });
+  const first = icon('copy'), b = { dataset: { copy: 'engine/lib/look.mjs' }, innerHTML: first };
+  acts['copy-path'](b, c, { detail: 0 }); await flush();
+  assert.deepEqual(got, ['engine/lib/look.mjs']); assert.equal(b.innerHTML, icon('tick'), 'the tick icon');
+  t.mock.timers.tick(600); acts['copy-path'](b, c, { detail: 0 }); await flush(); assert.equal(b.innerHTML, icon('tick'), 'tapped again: the tick');
+  t.mock.timers.tick(1199); assert.equal(b.innerHTML, icon('tick'), 'the tick for 1.2 s after the last tap');
+  t.mock.timers.tick(1); assert.equal(b.innerHTML, first, 'then exactly the markup before the first tap'); assert.ok(!b.innerHTML.includes('⧉'));
+  const s = { dataset: { copy: 'brief' }, innerHTML: '⧉' }; acts['copy-path'](s, c); await flush(); t.mock.timers.tick(1200);
+  assert.equal(s.innerHTML, '⧉', 'the Slop page\'s "Copy as brief" keeps its character'); assert.deepEqual(errs, []);
+});
+
+test('B14 the copy act with no clipboard (plain http) or a refused one says why on the page', async t => {
+  const { acts } = await import('../engine/dash/pages/inbox-acts.mjs'), errs = [], c = { err: m => errs.push(m) }, b = { dataset: { copy: 'x.mjs' }, innerHTML: icon('copy') };
+  copyEnv(t, undefined); acts['copy-path'](b, c); await flush();
+  assert.equal(errs.length, 1, 'no clipboard: one error line'); assert.match(errs[0], /^Copy failed: /); assert.equal(b.innerHTML, icon('copy'));
+  copyEnv(t, { writeText: () => Promise.reject(new Error('NotAllowed')) }); acts['copy-path'](b, c); await flush();
+  assert.deepEqual(errs, [errs[0], errs[0]], 'a refusal: the same line'); assert.equal(b.innerHTML, icon('copy'));
+});
+
+test('B14 index.html\'s one click listener hands the click to the act (its point picks the copy control)', () => {
+  const html = fs.readFileSync(path.join(DASH, 'index.html'), 'utf8');
+  assert.match(html, /const ab = e\.target\.closest\('\[data-act\]'\), af = ab && ACTS\[ab\.dataset\.act\]; if \(af\) \{ af\(ab, C, e\); return; \}/);
+  assert.match(html, /ACTS\[k\] = \(b, c, e\) => \{ useCount\.count\(u, k\); return f\(b, c, e\); \}/, 'the counting wrapper every act runs through hands it on too');
+});
