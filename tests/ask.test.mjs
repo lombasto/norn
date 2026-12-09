@@ -79,19 +79,25 @@ test('ask (cold, fake): a helper RUN under the ENDED run (via ask, read-only, no
   const d = sandbox();
   const asked = await d.asked();
   const before = JSON.stringify(d.item(asked));
-  const a = askStart(d.opts({ run: asked }));
+  const pre = path.join(d.t, 'slow-boot.cjs');
+  fs.writeFileSync(pre, `if (require('node:worker_threads').isMainThread && /supervisor\\.mjs$/.test(process.argv[1] || '')) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 12000);\n`);
+  const was = process.env.NODE_OPTIONS;
+  process.env.NODE_OPTIONS = `${was ? was + ' ' : ''}--require ${JSON.stringify(pre)}`;
+  let a; try { a = askStart(d.opts({ run: asked })); } finally { if (was === undefined) delete process.env.NODE_OPTIONS; else process.env.NODE_OPTIONS = was; }
   assert.equal(a.mode, 'cold'); assert.equal(a.asked, asked);
   const r = d.item(a.run);
   assert.equal(r.data.role, 'helper'); assert.equal(r.data.parent, asked); assert.equal(r.data.via, 'ask'); assert.equal(r.data.class, 'chores');
   assert.ok(fs.readFileSync(a.brief, 'utf8').includes('built the X table in engine/lib/x.mjs:12'));
   stopOrphans(d.state);   // a helper of an ended run is NOT an orphan
   const w = askWait({ state: d.state, run: a.run, dir: a.dir, maxS: 20, staleMs: 3000 });
-  assert.equal(w.code, 0, w.lines.join('\n'));
-  const txt = w.lines.join('\n');
-  assert.match(txt, new RegExp(`${a.run} exited done`)); assert.match(txt, /work: done/); assert.ok(txt.includes(a.out.replace(/\\/g, '/')));
-  assert.ok(w.lines.length <= 60);
-  assert.equal(JSON.stringify(d.item(asked)), before);
-  assert.equal(JSON.parse(fs.readFileSync(path.join(a.dir, 'ask.json'), 'utf8')).asked, asked);
+  try {
+    assert.equal(w.code, 0, w.lines.join('\n'));
+    const txt = w.lines.join('\n');
+    assert.match(txt, new RegExp(`${a.run} exited done`)); assert.match(txt, /work: done/); assert.ok(txt.includes(a.out.replace(/\\/g, '/')));
+    assert.ok(w.lines.length <= 60);
+    assert.equal(JSON.stringify(d.item(asked)), before);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(a.dir, 'ask.json'), 'utf8')).asked, asked);
+  } finally { await waitFor(() => settled(d.item(a.run)), 40000); }
 });
 
 test('ask refusals: unknown run / no question (2); a running run (2)', async () => {
