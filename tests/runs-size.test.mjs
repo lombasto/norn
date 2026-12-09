@@ -3,8 +3,8 @@
 // nothing - each row's lane card carried the row's own progress a second time, each row its dwarf's whole look, each progress the brief's
 // Done line (a key read by no one). A card now borrows the row's progress on the page, a dwarf is named by id and each look said once
 // per answer (dwarves), the Done line is gone. The fixture is home b's live shape, SYNTHETIC: 12 lanes with a roadmap item each, 5 dwarves with
-// a look, 200 worker runs ended done or stopped (40 in the last 2 h, the rest in the last 24 h), each with a six-item brief and its notes; one in six
-// still states its items, as live ended rows mostly show none.
+// a look, 200 runs ended (40 in the last 2 h, the rest in the last 24 h): live's mix of check-ins (a brief with no checklist, no lane card) and
+// worker runs on a lane, done or stopped, each with a six-item brief and its notes; one in six still states its items, as live ended rows mostly show none.
 // reads: engine/dash/routes/runs.mjs, engine/dash/routes/lanes.mjs, engine/dash/pages/runs.mjs, engine/dash/cells.mjs, engine/dash/ui.mjs, engine/lib/progress.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -18,7 +18,11 @@ import { loadTab, loadParts, renderTab } from '../engine/dash/ui.mjs';
 const LANES = 12, DWARVES = 5, RUNS = 200, RECENT = 40, KB = BUDGETS.routes['/api/agents'].kb;
 const iso = t => new Date(t).toISOString().replace(/\.\d{3}Z$/, 'Z'), long = (w, n) => `${w}: ${Array.from({ length: n }, (_, i) => `word${i}`).join(' ')}`;
 const LOOK = { skin: 'fair', face: 'broad', eyes: 'grey', hair: 'blond', hairstyle: 'long', beard: 'full', moustache: 'walrus', headwear: 'horned', extra: 'earring', clothing: 'purple', armour: 'none', belt: 'red', boots: 'brown', tool: 'none' };
-const STATED = n => n % 6 === 0;   // live 9 Dec: items 114 B a row against about 750 B for a full list - about one ended run in six shows them
+// live 9 Dec 10:58Z (GET part=history, 2 h): 34 rows, 127.8 KB - 20 lane runs (each with a lane card), 8 check-ins (none), 0 merges, 0 runs
+// with no lane, and 6 lane runs ended before the window whose work needs a look (no card; the fixture has none: no branches). 8 in 34 are
+// check-ins: 9 of the 40 runs, 47 of the 200
+const CHECKIN = n => Math.floor((n + 1) * 8 / 34) > Math.floor(n * 8 / 34);
+const STATED = n => n % 6 === 0 && !CHECKIN(n);   // live 9 Dec: items 114 B a row against about 750 B for a full list - about one ended run in six shows them
 const DONE = `${'x'.repeat(294)} done`, DW = Array.from({ length: DWARVES }, (_, i) => `dwarf-${i}-son-of-somebody`);
 /** home b's live shape on the fixture's kestrel: the crew with looks, lanes with a roadmap item each, ended runs with a brief and notes */
 function shape(f) {
@@ -32,9 +36,15 @@ function shape(f) {
   }
   const dir = path.join(S, 'briefs'), nd = path.join(S, 'notes', 'shape'); fs.mkdirSync(dir, { recursive: true }); fs.mkdirSync(nd, { recursive: true });
   const runsF = path.join(S, 'runs.jsonl'), seq0 = Math.max(...fs.readFileSync(runsF, 'utf8').trim().split('\n').map(x => JSON.parse(x).seq)), evs = [];
+  const fw = p => path.join(p).split('\\').join('/'), ckBrief = fw(path.join(S, 'CHECKIN.rendered.md'));   // a check-in's brief: sections, no checklist, no budget, no Done line
+  fs.writeFileSync(ckBrief, `# Check-in\n${[1, 2, 3, 4, 5, 6].map(i => `## ${i}. ${long('step', 12)}\n${long('read', 40)}`).join('\n')}\n`);
   for (let n = 0; n < RUNS; n++) {
-    const id = `RUN-${100 + n}`, lane = `lane-${n % LANES}`, done = n % 4 !== 0, fw = p => path.join(p).split('\\').join('/');
+    const id = `RUN-${100 + n}`, lane = `lane-${n % LANES}`, done = n % 4 !== 0;
     const end = n < RECENT ? now - (n + 1) * 150000 : now - 2.2 * 3600e3 - (n - RECENT) * 450000, brief = fw(path.join(dir, `task-${lane}-S${n}-brief.md`)), notes = fw(path.join(nd, `NOTES-S${n}.md`));
+    if (CHECKIN(n)) {   // live's check-ins: lane `checkin`, no dwarf, no stage, no notes; all ended done
+      evs.push({ ts: iso(end - 300000), id, kind: 'run', ev: 'start', to: 'running', by: 'launcher', run: null, data: { kind: 'checkin', executor: 'claude', lane: 'checkin', agent_role: 'checkin', model: 'claude-opus-5-5', effort: 'medium', brief: ckBrief } });
+      evs.push({ ts: iso(end), id, kind: 'run', ev: 'end', to: 'exited', by: 'launcher', run: null, data: { exit: 0, outcome: 'done' } }); continue;
+    }
     fs.writeFileSync(brief, `# ${long(`${lane} S${n}`, 8)}\n## Checklist\n${[1, 2, 3, 4, 5, 6].map(i => `${i}. **Item ${i} of S${n}**: ${long('do', 10)}`).join('\n')}\nTime budget 60 min\nDone: ${DONE}\n`);
     // live's share: one ended run in six still shows its items (its notes agree with its record); the rest have notes that no longer do
     fs.writeFileSync(notes, STATED(n) ? `# ${lane} S${n}\n## Checklist\n${[1, 2, 3, 4, 5, 6].map(i => (done || i <= 4 ? `${i}. done - ${long('commit', 6)}` : i === 5 ? `${i}. not done - left for the next stage` : '')).filter(Boolean).join('\n')}\n` : `# ${lane} S${n}\n${long('built', 30)}\n`);
@@ -46,8 +56,9 @@ function shape(f) {
 }
 const kb = d => Buffer.byteLength(JSON.stringify(d)) / 1024, said = (d, w) => `${w}: ${kb(d).toFixed(1)} KB for ${d.tree.length} rows`;
 // the same answer as main gave it before S1 (the notes' before): the three parts said again - the dwarf whole on its node, the brief's
-// Done line in the progress under a key of the old one's length (9 characters), that progress again on the card; no dwarves map. Byte-exact
-const before = ({ dwarves, ...d }) => ({ ...d, tree: d.tree.map(n => { const g = n.progress && { ...n.progress, done_line: DONE };
+// Done line in the progress under a key of the old one's length (9 characters; a check-in's brief has none: null), that progress again on the
+// card; no dwarves map. Byte-exact
+const before = ({ dwarves, ...d }) => ({ ...d, tree: d.tree.map(n => { const g = n.progress && { ...n.progress, done_line: n.kind === 'checkin' ? null : DONE };
   return { ...n, dwarf: n.dwarf ? dwarves[n.dwarf] : n.dwarf, ...(g ? { progress: g } : {}), ...(n.lane_card ? { lane_card: { ...n.lane_card, progress: g ?? null } } : {}) }; }) });
 const nodes = ns => ns.flatMap(n => [n, ...nodes(n.children || [])]);   // every node of a tree at any depth
 
