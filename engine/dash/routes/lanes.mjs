@@ -31,6 +31,7 @@ import { snap, readText, statS, prime, readJsonS } from '../../lib/fsnap.mjs';
 import { guardChips } from '../../lib/guard.mjs';
 import { pauseState } from '../../lib/pause.mjs';
 import { sha } from '../../lib/views.mjs';
+import { laneLine, wordable } from '../../lib/savings.mjs';
 
 // lane-state S5 (PLAN section 4, check 5): what the dashboard's other surfaces say of a lane - the Runs page's lane cell and the strip's
 // counts - each from the lane's row (lanes.mjs laneRows: st = lanestate.mjs's one answer, line = its one
@@ -237,19 +238,21 @@ export default cx => {
    * by its path - pathDoc / GET /api/file, the one path guard), the plan's decision and where each stage is now, the owner questions
    * on the lane with their answers, every PR it produced, its state (`st`: lanestate.mjs laneState, `line`: its one line, as on its
    * row), of its subject run, once ended, its own last summary line and the background work its CLI cut off, and the open row's
-   * driver (why the lane exists, every source) and output (where its work goes) - lanes-size S1: no longer on every /api/lanes row
+   * driver (why the lane exists, every source) and output (where its work goes) - lanes-size S1: no longer on every /api/lanes row -
+   * and its savings line (savings S3b, SAVINGS.md 7.2: saved { line, at } from the tick's reading; null with none, an old one, or a lane
+   * at another home, whose runs are not in this home's reading)
    */
   async function laneDetail(p, lane) {
     const items = st(p).items;
     if (!items[laneId(lane, p.state)]) throw fail(404, `No lane ${lane}`);
     const s = lanesState(worldOf(p), { all: true }).find(x => x.lane === lane), dir = notesDirOf(p.state, lane, items), runs = laneRuns(lane, items), r = items[s.run] ?? null, o = outcomeOf(r);
     const notesFile = [path.join(dir, 'NOTES.md'), r?.data.notes].filter(Boolean);
-    await Promise.all([primeProposals(items), prime({ files: notesFile }), primeBriefs(p, [lane])]);
+    const [sv] = await Promise.all([s.group === 'away' ? null : cx.use('spend').savedOf(p), primeProposals(items), prime({ files: notesFile }), primeBriefs(p, [lane])]);
     const R = loadRoadmap(p.state), files = await walkOutputs(dir), dl = deliverablesOf(p).rows || [], pu = purposeOf(p, drvOf(p), lane, dl, purposeIn(p)), prop = proposalsOf(items, R, { all: true }).find(x => x.lane === lane) ?? null;
     const notes = notesFile.map(readText).find(t => t !== null) ?? null;
     const written = ['no-result', 'crash', 'lost', 'killed'].includes(o) ? files.filter(f => Date.parse(f.mtime) >= Date.parse(r.created) - 60e3) : [];
     return { project: p.name, lane, dir: dir.split(path.sep).join('/'), findings: ownerSummary(notes), outputs: groupOutputs(files, runs), plan: lanePlan(prop, { items, R, rows: dl }),
-      asks: laneAsks(items, lane), prs: lanePrs(dl, lane), st: s, line: stateLine(s), status_line: o ? r.end?.summary ?? summaryLine(notes) : null, cutoff: r?.end?.cutoff ?? null, written: written.map(f => f.rel), driver: pu.driver, output: pu.output,
+      asks: laneAsks(items, lane), prs: lanePrs(dl, lane), st: s, line: stateLine(s), status_line: o ? r.end?.summary ?? summaryLine(notes) : null, cutoff: r?.end?.cutoff ?? null, written: written.map(f => f.rel), driver: pu.driver, output: pu.output, saved: wordable(sv) ? { line: laneLine(sv, lane), at: sv.at } : null,
       runs: runs.sort((a, b) => b.id.localeCompare(a.id, 'en', { numeric: true })).map(x => ({ id: x.id, stage: x.data.stage ?? null, state: x.state, outcome: outcomeOf(x), cutoff: x.end?.cutoff ?? null })) };
   }
   // o: laneRows' { all, pick } - which lanes get rows (dash-speed S13: the archived ones, or every other); their briefs primed first
