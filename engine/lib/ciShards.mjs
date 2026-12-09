@@ -23,6 +23,7 @@ export const WINDOWS_TESTS = new Set([
   // the dashboard server's handlers, streams and workers (a stalled event loop, a slow worker start, an SSE timing)
   'adopt-dash', // 47296009694 47308536839 47314029243 47325401813
   'chat-controls', // 47333684887
+  'chat-wake', // 48239602886
   'context-tab', // 47339998759
   'dash-async-census', // 46607474419 46914123503
   'dash-budgets', // 47302569548 47397158051 47466891083

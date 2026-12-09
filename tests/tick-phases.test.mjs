@@ -184,3 +184,25 @@ test('a tick inside the limit writes no such line', async () => {
   assert.doesNotMatch(logOf(state).filter(l => / phases /.test(l)).at(-1), / late$/);
   await settle(state);
 });
+
+// tick-limit S2 (RM-a-124): the limit inside the walks over every lane - past(name) is the stop tickPaths / tickLanes check at the top
+// of each lane, (lanes reached, lanes in the walk); a stop records no skip, the over line names where the walk stopped
+test('past the limit inside lanes: the over line says `lanes: stopped after n of m`', () => {
+  let t = 0; const ph = phaseClock(() => t, 15 * 60e3);
+  t += 10 * 60e3; ph.lap('paths');
+  const stop = ph.past('lanes');
+  assert.equal(stop(0, 40), false, 'inside the limit: the walk goes on'); t += 6 * 60e3;
+  assert.equal(stop(12, 40), true, 'past it: the walk stops before its 13th lane');
+  ph.lap('lanes');
+  assert.equal(ph.skip('collide'), true, 'the next phase that can wait is skipped');
+  assert.equal(ph.over(), 'over the limit (16 min) after lanes: skipped collide; lanes: stopped after 12 of 40');
+  assert.match(ph.line(), / late$/);
+});
+
+test('limit 0: the walks are whole', () => {
+  let t = 0; const ph = phaseClock(() => t, 0);
+  t += 600 * 60e3;
+  const stop = ph.past('paths');
+  assert.equal(stop(5, 9), false); assert.equal(ph.skip('lanes'), false);
+  assert.equal(ph.over(), null);
+});

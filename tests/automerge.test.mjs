@@ -248,7 +248,8 @@ test('merge-land never arms auto-merge on a refused tip and takes an armed one b
 
 // look-pr S1: a look item's PR opens at the DONE with auto-merge held; the tick's auto-merge step reads the same hold (look.mjs
 // rowLookHold): it never arms the PR while the look verdict is missing or older than the head, arms it the pass after a newer pass verdict,
-// and takes Norn's arm back when a new head comes after the verdict (main merged in, a fix run). box() + a DONE run with its picture
+// and takes Norn's arm back when the lane's own work moves after the verdict (a fix run, or main merged in with a change to one of the
+// lane's own files); look-pr S3: main merged in with none of the lane's files keeps the verdict. box() + a DONE run with its picture
 function lookBox() {
   const b = box(), st = b.state, url = 'https://github.com/o/r/pull/60', soon = (Date.now() + 60e3) / 1000;
   const r = record(st, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'fake', lane: 'a' } });
@@ -285,14 +286,28 @@ test('a new head after the verdict: an arm Norn set is taken back', () => {
   const L = lookBox();
   L.cache({}); L.pass(); L.tick();
   assert.equal(L.arms().length, 1, 'armed by Norn after the verdict');
-  // main merged into the branch a minute after the verdict: a new head, judged at GitHub with auto-merge still on
+  // a fix commit two minutes after the verdict: a new head, judged at GitHub with auto-merge still on
   g(L.f.repo, 'checkout', '-q', 'feat/a');
   const later = new Date(Date.now() + 120e3).toISOString();
   fs.writeFileSync(path.join(L.f.repo, 'b.txt'), 'b\n'); g(L.f.repo, 'add', 'b.txt');
-  execFileSync('git', ['-C', L.f.repo, 'commit', '-q', '-m', 'merge: main'], { env: { ...GENV, GIT_COMMITTER_DATE: later, GIT_AUTHOR_DATE: later }, stdio: 'ignore', windowsHide: true });
+  execFileSync('git', ['-C', L.f.repo, 'commit', '-q', '-m', 'fix(a): the b file'], { env: { ...GENV, GIT_COMMITTER_DATE: later, GIT_AUTHOR_DATE: later }, stdio: 'ignore', windowsHide: true });
   const head = g(L.f.repo, 'rev-parse', 'HEAD');
   L.cache({ auto: true, head }, new Date(Date.now() + 1000).toISOString()); L.fg.o.head = head;
   const t = L.tick();
   assert.deepEqual(t.map(x => [x.dlv, x.auto]), [[L.dlv, 'held']]); assert.match(t[0].why, /the verdict .* is older than the head/);
   assert.deepEqual(L.disarms(), [['pr', 'merge', L.url, '--disable-auto']]); assert.equal(L.arms().length, 1, 'not armed again');
+});
+test('main merged in with none of the lane\'s files after the verdict: Norn\'s arm stays', () => {
+  const L = lookBox(), before = new Date(Date.now() - 60e3).toISOString();
+  L.cache({}); L.pass(); L.tick();
+  assert.equal(L.arms().length, 1, 'armed by Norn after the verdict');
+  // main moves (c.txt) and the queue's update merges it into feat/a two minutes after the verdict: a real --no-ff merge, a new head
+  commit(L.f.repo, 'c.txt', 'c\n', 'feat(c): the c file'); g(L.f.repo, 'push', '-q', 'origin', 'main'); g(L.f.repo, 'checkout', '-q', 'feat/a');
+  const later = new Date(Date.now() + 120e3).toISOString();
+  execFileSync('git', ['-C', L.f.repo, 'merge', '-q', '--no-ff', '--no-edit', 'main'], { env: { ...GENV, GIT_COMMITTER_DATE: later, GIT_AUTHOR_DATE: later }, stdio: 'ignore', windowsHide: true });
+  const head = g(L.f.repo, 'rev-parse', 'HEAD');
+  // GitHub's answer at the new head with auto-merge on, from before Norn's ask (land-waits round 2 leaves such an arm alone): only a look hold would take it back
+  L.cache({ auto: true, head }, before); L.fg.o.head = head;
+  assert.deepEqual(L.tick(), []);
+  assert.deepEqual(L.disarms(), [], 'no --disable-auto'); assert.equal(L.arms().length, 1);
 });
