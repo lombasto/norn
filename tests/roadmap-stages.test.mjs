@@ -1,6 +1,7 @@
 // roadmap-stages S1 (DEC-a-790): an item whose linked branches are all on main but which declares a stage no run has carried is not
 // shipped / merged - a branch on main proves what was built, not that the declared stages are finished. It reads building (row 10),
 // its why the stage count, the branches on main and the next stage. Pure over a synthetic world; the --stages rows of norn road on a temp state.
+// reads: engine/bin/cmd/planning.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
