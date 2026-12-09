@@ -565,7 +565,7 @@ export const deadHolder = text => {
 // since when (the time and the age); a lock with no record (an old empty one, text being written) says so. One rule for every lock message
 const agoWords = ms => ms < 60e3 ? `${Math.round(ms / 1000)} s` : ms < 120 * 60e3 ? `${Math.floor(ms / 60e3)} min` : `${(ms / 3600e3).toFixed(1)} h`;
 export const holderWords = (text, now = Date.now()) => {
-  let r; try { r = JSON.parse(text); } catch { r = null; }
+  let r; try { r = JSON.parse(text); } catch { r = null; /* not a record (empty, being written): the words say "no holder record" */ }
   const ts = Date.parse(r?.ts), w = [Number.isInteger(r?.pid) && `pid ${r.pid}`, r?.host && r.host !== lockHost() && `on ${r.host}`, r?.reason && r.reason !== '-' && `(${r.reason})`,
     Number.isFinite(ts) && `since ${r.ts} (${agoWords(Math.max(0, now - ts))} ago)`].filter(Boolean);
   return w.length ? `holder ${w.join(' ')}` : 'no holder record';
