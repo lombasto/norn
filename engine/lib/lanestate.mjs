@@ -481,6 +481,15 @@ function queued(c) {
 // the lane's park as the state (PLAN 2.4 row 11): on its question still open, on your answer the next check-in applies, else Parked with
 // who and why - one rule for a lane with an ended run and for one with none (C1 round 2 F17, speed-inbox: parked with no run read "Idle")
 const parkQ = c => (c.park?.data?.q ? c.s.questions.find(q => q.id === c.park.data.q) ?? null : null);
+// lane-pr-wait S2 (ctx-1m, 9 Dec: "waits on the owner's Q-b-135 ... and Q-b-136", both ruled on 5 Dec): a park with no data.q may name
+// its questions in its why only. The lane's questions it names (an id the lane has none of changes nothing), when every one is answered
+// or applied: "Q-1 and Q-2 are ruled (DEC-1, DEC-2)" - each one's ruling the record its apply cites, else the one its answer came from
+const ruledOf = c => {
+  const ids = [...new Set(String(c.park.data?.why ?? '').match(/\bQ-(?:[a-z]-)?\d+\b/g) ?? [])], qs = ids.map(id => c.s.questions.find(q => q.id === id)).filter(Boolean);
+  if (!qs.length || !qs.every(q => ['answered', 'applied'].includes(q.state))) return null;
+  const by = qs.map(q => lastEv(q, ['apply'])?.data?.refs?.find(x => RULING.test(x)) ?? lastEv(q, ['answer'])?.data?.from).filter(Boolean);
+  return `${qs.length > 1 ? `${qs.slice(0, -1).map(q => q.id).join(', ')} and ${qs.at(-1).id} are` : `${qs[0].id} is`} ruled${by.length ? ` (${by.join(', ')})` : ''}`;
+};
 function byPark(c) {
   const { park } = c, who = byWho(park.by), pq = parkQ(c);
   c.parkSaid = true;
@@ -491,7 +500,9 @@ function byPark(c) {
   // LANE-TRUTH (the owner, 20 November; Q-b-122 b, DEC-b-328): a lane its check-in or the controller parked whose work fact reads landed
   // asks nothing - Norn has it, so no to-do lists its park (mcp.mjs controllerTodo asks only of the controller's and the check-in's)
   const landed = ['the check-in', 'the controller'].includes(who) && c.facts.some(f => f.where === 'landed');
-  return c.out('parked', LANE_WORDS.set('Parked', who, null, whyOf(park.data?.why), landed ? 'its work is on main' : null), landed ? 'Norn' : mover(who), park.ts);
+  // its questions ruled, the park waits on nothing of yours: its parker un-parks or archives it (lane-pr-wait S2)
+  const then = [park.data?.q ? null : ruledOf(c), landed ? 'its work is on main' : null].filter(Boolean).join('; ') || null;
+  return c.out('parked', LANE_WORDS.set('Parked', who, null, whyOf(park.data?.why), then), landed ? 'Norn' : mover(who), park.ts);
 }
 
 // the subject ended: where its work is decides, the records' rulings first (2.5). A park outranks landing, waits-you, stopped and
