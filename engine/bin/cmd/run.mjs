@@ -318,6 +318,9 @@ export async function doneCmd(argv, env, out, err) {
     const specFile = path.join(state, 'runs', `${run}.spec.json`);
     if (!fs.existsSync(specFile)) throw new RunError(`${run} is not a run of ${fwd(state)} (no runs/${run}.spec.json)`);
     refuseLandingHandoff(run, specFile, flags.outcome);
+    // look-pr S1 (RUN-b-2652 named a sheet path from inside its worktree that only exists in the main checkout; the queue then held the lane
+    // on "unproven done" with nothing to lift it): the image must exist where it resolves, or nothing is recorded
+    if (flags.look !== undefined && !fs.existsSync(path.resolve(flags.look))) throw new RunError(`--look ${flags.look}: ${fwd(path.resolve(flags.look))} does not exist (resolved from ${fwd(process.cwd())}): name the image by an absolute path, or one from here`);
     if (flags.handoff !== undefined && flags['handoff-file'] !== undefined) throw new RunError('--handoff and --handoff-file: give one');
     let handoff = flags.handoff;
     if (flags['handoff-file'] !== undefined) { try { handoff = fs.readFileSync(flags['handoff-file'], 'utf8'); } catch (e) { throw new RunError(`--handoff-file ${flags['handoff-file']}: ${e.code || e.message}`); } }
