@@ -138,6 +138,35 @@ test('a stage whose runs made no commit (base = head) keeps its last run word, i
   }
 });
 
+// run-own-commits S2 (RM-b-89, RUN-b-2555): a run that merged origin/main first and committed nothing ends on a head other than its base,
+// that head a commit of main. The branches scan's own count (runs[RUN-n].own) says it built nothing: its stage keeps its word.
+const MAINC = 'c0ffee0c0ffee0c0ffee0c0ffee0c0ffee0c0ffe';
+const took = (out, own) => { const n = node(['run:RUN-1', 'run:RUN-2'], ['S1 plan', 'S2 build']);
+  return derive(n, worldOf({ now: NOW, items: Object.fromEntries([S1, ended('RUN-2', 'S2', out, { head: MAINC })].map(x => [x.id, x])), shas: { [MAINC]: true }, own })); };
+test('S2 (RM-b-89): a stopped stage whose run took main (base other than head, the head on main) and has no commit of its own keeps its word stopped: no landed words, and the item\'s stuck row is not cleared by it', () => {
+  for (const out of ['stopped', 'handoff']) {
+    const d = took(out, { 'RUN-2': 0 }), s2 = d.stages.find(s => s.key === 'S2');
+    assert.deepEqual([s2.state, s2.landed], [out, undefined], out);
+    assert.deepEqual([d.row, d.status], [10, 'building'], out); assert.deepEqual(d.progress, { done: 1, total: 2 }, out);
+    assert.equal(d.stuck.stopped_row, out === 'stopped' ? 1 : 0, `${out}: no landed time ends the episode`);
+    assert.equal(d.stuck.runs, 2, out);
+    assert.equal(took(out, id => (id === 'RUN-2' ? 0 : null)).stages.find(s => s.key === 'S2').state, out, `${out}: the counts as a function`);
+  }
+});
+test('S2 (RM-b-89): the same run with one commit of its own reads done (landed after a stopped run), as today', () => {
+  for (const out of ['stopped', 'handoff']) {
+    const d = took(out, { 'RUN-2': 1 }), s2 = d.stages.find(s => s.key === 'S2');
+    assert.deepEqual([s2.state, s2.landed?.after, s2.landed?.how], ['done', out, 'c0ffee0c on main'], out);
+    assert.deepEqual([d.row, d.status], [11, 'shipped'], out); assert.equal(d.stuck.stopped_row, 0, out);
+  }
+});
+test('S2 (RM-b-89): the same run with no line in the scan reads as today (landed)', () => {
+  for (const own of [{}, () => null, undefined]) {
+    const d = took('stopped', own), s2 = d.stages.find(s => s.key === 'S2');
+    assert.deepEqual([s2.state, s2.landed?.how], ['done', 'c0ffee0c on main']); assert.deepEqual([d.row, d.status], [11, 'shipped']);
+  }
+});
+
 test('commit facts unknown (no base, or no head) prove nothing: the stage keeps its word', () => {
   for (const r of [ended('RUN-2', 'S2', 'stopped', { head: HEAD, base: null }), ended('RUN-2', 'S2', 'stopped')]) {
     const d = derive(node(['lane:a'], ['S1 plan', 'S2 build']), Wl({ items: [S1, r], shas: { [HEAD]: true }, dlv: [dlvRow('DLV-1', [0.5])] }));
