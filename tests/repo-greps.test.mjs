@@ -115,8 +115,6 @@ test('D-28: every var() a classic sheet reads without a fallback is set somewher
 // here with why it judges no worktree dirty on that line
 test('stat-dirty: every `status --porcelain` under engine/lib passes its lines through gitfacts\' size-only rule, or is named here with its reason', () => {
   const NAMED = {
-    'engine/lib/mergeland.mjs': 'refuses a merge worktree with changes before its git merge: what that merge does with a size-only file is measured first (stat-dirty S3)',
-    'engine/lib/mergeq.mjs': 'skips a worktree with changes before its git merge: what that merge does with a size-only file is measured first (stat-dirty S3)',
     'engine/lib/relocate.mjs': 'reads only that git status runs in the moved worktree (its exit code), never whether it is dirty',
     'engine/lib/slop/sweep.mjs': 'a list only (nothing deleted): a worktree with changes is listed at risk, never as dead - the safe side, and `git add` clears it',
     'engine/lib/synccut.mjs': 'refuses to rename the branch of a worktree that is not clean: the safe side, and `git add` clears it',
