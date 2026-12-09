@@ -244,3 +244,48 @@ async function followRow([w, h], phone) {
 }
 test('the browser: at 1440 x 900 the docked window\'s first paint shows the newest message at the bottom; a new line follows at the end, not after a scroll up', { skip: skipWhy, timeout: 180000 }, () => followRow([1440, 900], false));
 test('the browser: at 390 x 844 the sheet opened from the bar shows the newest message at the bottom; a new line follows at the end, not after a scroll up', { skip: skipWhy, timeout: 180000 }, () => followRow([390, 844], true));
+
+// cw-scroll B10 (RM-b-99): scrolled up, the chat's "newest" button (chatview.mjs) lies over the thread's foot: it covers neither the box, Send
+// nor (390) the sheet's tab row, and moves no row (the thread's height and its first shown row's y are the same with it hidden by hand); two
+// lines that arrive (/help: his line and Norn's) are its count; a real click puts the newest row at the scroller's bottom and it goes
+const newest = `(() => { const r = e => { if (!e || !e.getClientRects().length) return null; const b = e.getBoundingClientRect(); return { l: Math.round(b.left), r: Math.round(b.right), t: Math.round(b.top), b: Math.round(b.bottom), h: Math.round(b.height) }; };
+  const s = document.getElementById('thread'), btn = document.querySelector('#cwin .chat-newest'), y = s.getBoundingClientRect().top;
+  const look = () => { const li = [...s.querySelectorAll('ol.thread > li')].find(e => e.getClientRects().length && e.getBoundingClientRect().bottom > y); return { sh: s.scrollHeight, y: li ? Math.round(li.getBoundingClientRect().top) : null }; };
+  const with_ = look(), shown = r(btn), was = btn.hidden; btn.hidden = true; const without = look(); btn.hidden = was;
+  return JSON.stringify({ btn: shown, text: btn.textContent.trim(), label: btn.getAttribute('aria-label'), box: r(document.getElementById('cw-text')), send: r(document.querySelector('#cwin .cw-box > button.send')), tabs: r(document.querySelector('#cwin .cw-tabs')), with_, without }); })()`;
+const apart = (a, b) => !a || !b || a.b <= b.t || a.t >= b.b || a.r <= b.l || a.l >= b.r;
+async function newestRow([w, h], phone) {
+  const f = await fixture(), pg = await openPage([w, h]); longChat(f);
+  try {
+    if (phone) await pg.send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 2, mobile: true });
+    await pg.go(`${f.url}/?project=kestrel&tab=lanes`);
+    assert.ok(await pg.until(`document.body.dataset.ready === 'lanes' && document.querySelectorAll('#cwin #thread ol.thread > li[data-key]').length >= 52`, 90000), 'Lanes painted with the window and its tail');
+    if (phone) { await pg.ev(`document.querySelector('#cwin .cw-bar').click(), true`); assert.ok(await pg.until(`document.getElementById('cwin').dataset.mode === 'sheet'`, 10000), 'the sheet'); }
+    await pg.ev(frames);
+    assert.equal(JSON.parse(await pg.ev(newest)).btn, null, 'at the end: no button');
+    const a = JSON.parse(await pg.ev(endOf)), x = Math.round(w > 700 ? w - 230 : w / 2);
+    await pg.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x, y: a.boxTop + 120, deltaX: 0, deltaY: -600 });
+    let up = null; for (let i = 0; i < 20; i++) { await new Promise(r => setTimeout(r, 150)); const t = JSON.parse(await pg.ev(endOf)).top; if (up !== null && t === up) break; up = t; }
+    assert.ok(up <= a.top - 500, `the wheel scrolled up about 600 px: ${a.top} -> ${up}`);
+    await pg.ev(frames);
+    const n = JSON.parse(await pg.ev(newest));
+    assert.ok(n.btn, `scrolled up: the button shows: ${JSON.stringify(n)}`); assert.equal(n.text, 'newest', JSON.stringify(n));
+    assert.ok(apart(n.btn, n.box) && apart(n.btn, n.send) && apart(n.btn, n.tabs), `it covers neither the box, Send nor the tab row: ${JSON.stringify(n)}`);
+    assert.deepEqual(n.with_, n.without, `it moves no row: the thread's height and the first shown row's y are the same without it: ${JSON.stringify(n)}`);
+    if (phone) assert.ok(n.btn.h >= 44, `44 px under a thumb: ${JSON.stringify(n)}`);
+    const k = JSON.parse(await pg.ev(endOf)).rows; assert.equal((await f.post('/api/chat/send', { project: 'kestrel', text: '/help' })).status, 200);
+    assert.ok(await pg.until(`document.querySelectorAll('#cwin #thread ol.thread > li[data-key]').length >= ${k + 2}`, 20000), 'his line and Norn\'s arrived');
+    await pg.ev(frames);
+    const c = JSON.parse(await pg.ev(newest)), cx = Math.round((c.btn.l + c.btn.r) / 2), cy = Math.round((c.btn.t + c.btn.b) / 2);
+    assert.match(c.text, /^newest · 2$/, JSON.stringify(c)); assert.equal(c.label, '2 new messages, go to the newest');
+    assert.ok(Math.abs(JSON.parse(await pg.ev(endOf)).top - up) <= 1, 'the place did not move');
+    for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await pg.send('Input.dispatchMouseEvent', { type, x: cx, y: cy, button: 'left', clickCount: 1 });
+    await pg.ev(frames); await pg.ev(frames);
+    const e = JSON.parse(await pg.ev(endOf));
+    assert.ok(e.last <= e.box + 1 && e.last >= e.box - 4, `a click puts the newest row at the scroller's bottom: ${JSON.stringify(e)}`);
+    assert.equal(JSON.parse(await pg.ev(newest)).btn, null, 'and the button is gone');
+    assert.equal(await pg.ev(`document.documentElement.scrollWidth <= innerWidth + 1`), true, 'no sideways scroll');
+  } finally { await pg.close(); await f.done(); }
+}
+test('the browser: at 1440 x 900, scrolled up in the docked window, a "newest" button over the thread counts the new lines and a click goes to the end', { skip: skipWhy, timeout: 180000 }, () => newestRow([1440, 900], false));
+test('the browser: at 390 x 844, scrolled up in the sheet, a "newest" button of 44 px over the thread counts the new lines and a click goes to the end', { skip: skipWhy, timeout: 180000 }, () => newestRow([390, 844], true));

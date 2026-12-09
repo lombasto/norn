@@ -37,6 +37,19 @@ export function createChatView({ doc = globalThis.document, get, frame = fn => g
   let pin = { top: 0, end: true };
   const toEnd = () => { root.scrollTop = root.scrollHeight; }, follow = () => { if (pin.end) toEnd(); };
   const sized = watch(follow); sized.observe(root); sized.observe(ol);   // the scroller resized (a mode, the keyboard), a row grew late
+  // B10 (RM-b-99): scrolled up, nothing pulls him down - so a "newest" button says lines came (fresh: his, the controller's and Norn's rows
+  // added since he left the end; not a redraw, a tool, the words being written) and a press is toEnd(). Its holder is a line of 0 px kept at
+  // the thread's foot (cwindow.css: sticky), always there, so showing the button changes no height and moves no row
+  const foot = doc.createElement('div'), nb = doc.createElement('button'); foot.className = 'chat-newest-at'; nb.className = 'chat-newest'; nb.type = 'button'; nb.hidden = true;
+  foot.appendChild(nb); root.appendChild(foot);
+  let fresh = 0, drawn = '';
+  function badge() {
+    if (pin.end) fresh = 0; const k = `${pin.end}:${fresh}`; if (k === drawn) return; drawn = k; nb.hidden = pin.end;
+    nb.innerHTML = icon('down', 14) + `<span>newest${fresh ? ` · ${fresh}` : ''}</span>`;
+    nb.setAttribute('aria-label', fresh ? `${fresh} new message${fresh === 1 ? '' : 's'}, go to the newest` : 'go to the newest message');
+  }
+  const arrived = e => { if (!pin.end && WORDS.has(e?.kind)) { fresh++; badge(); } };
+  nb.addEventListener('click', () => { pin = { top: root.scrollTop, end: true }; toEnd(); badge(); });
   let project = null, fold = chatFold(), cursor = 0, next = 0, loading = null, early = [], st = {}, filter = 'all', side = [], seq = 0;
   const rows = new Map(), liveTools = new Map(), turns = [];   // key -> { e, li }; a tool id -> its row's key (a live start before its line)
   let stream = null, turn = null, ticker = null;   // stream: the answer being written { li, node, buf, queued }; turn: the open turn record
@@ -108,8 +121,8 @@ export function createChatView({ doc = globalThis.document, get, frame = fn => g
       const k = liveTools.get(r.add.id), old = rows.get(k); liveTools.delete(r.add.id);
       Object.assign(r.add, { since: old.e.since, ms: old.e.ms, done: old.e.done, error: old.e.error }); rows.delete(k); rows.set(r.add.key, { e: r.add, li: old.li }); redraw(r.add); }
     else if (l.kind === 'text') { if (stream?.buf) flush(stream); const old = held.shift() ?? stream?.li ?? null; if (old && old === stream?.li) stream = null;   // the whole block takes the written row's place
-      put(r.add, old ?? tail()); old?.remove(); empty(); }
-    else if (r.add) { put(r.add, tail()); empty(); }
+      put(r.add, old ?? tail()); old?.remove(); empty(); arrived(r.add); }
+    else if (r.add) { put(r.add, tail()); empty(); arrived(r.add); }
     if (r.add?.kind === 'qsay') for (const [k, x] of rows) if (x.side && x.e.kind === 'qsay' && x.e.q === r.add.q && x.e.text === r.add.text) { x.li.remove(); rows.delete(k); }   // I2: his words once
     for (const e of r.update) redraw(e);
     if (r.add?.kind === 'tool' && !r.add.done) clock();
@@ -148,7 +161,7 @@ export function createChatView({ doc = globalThis.document, get, frame = fn => g
     const want = new Set(side.map(e => e.key));
     for (const [k, r] of rows) if (r.side && !want.has(k)) { r.li.remove(); rows.delete(k); }
     for (const e of side) { const r = rows.get(e.key);
-      if (!r) { put(e, sideAt(e)); rows.get(e.key).side = true; }
+      if (!r) { put(e, sideAt(e)); rows.get(e.key).side = true; arrived(e); }   // B10: a reply in a question's thread is the controller's line too
       else if (rowHtml(e) !== r.html) { redraw(e); r.side = true; } }   // a row that reads the same is left alone (an open check-in stays open)
     empty(); follow();
   }
@@ -160,7 +173,7 @@ export function createChatView({ doc = globalThis.document, get, frame = fn => g
     const evs = []; d.lines.forEach((l, j) => { const r = fold.line(l, d.cursor + j); if (r.add) evs.push(r.add); }); next = d.cursor + d.lines.length;
     const fresh = fromHtml(renderThread(evs, { ...cx(), status: null })); ol.replaceWith(fresh); sized.unobserve(ol); sized.observe(fresh); ol = fresh;
     const by = new Map(evs.map(e => [e.key, e])); for (const li of kids()) if (keyed(li)) rows.set(li.dataset.key, { e: by.get(li.dataset.key), li, html: null });
-    pin = { top: 0, end: true };   // B9: the first fill (a page load, a project switch) shows the newest, wherever the old thread stood
+    pin = { top: 0, end: true }; badge();   // B9: the first fill (a page load, a project switch) shows the newest, wherever the old thread stood
     more.hidden = cursor === 0; setSide(side); setState(st);
     if (evs.some(e => e.kind === 'tool' && !e.done)) clock();
     const wait = early; early = []; for (const x of wait) event(x);
@@ -179,7 +192,7 @@ export function createChatView({ doc = globalThis.document, get, frame = fn => g
   }
   more.addEventListener('click', () => older());
   // B9: his scroll sets the place; a hidden root (display: none, minimized or the sheet's other tab) reads 0 and is not his scroll
-  root.addEventListener('scroll', () => { if (!root.clientHeight) return; pin = { top: root.scrollTop, end: root.scrollHeight - root.scrollTop - root.clientHeight < END }; if (root.scrollTop < 40) older(); });
+  root.addEventListener('scroll', () => { if (!root.clientHeight) return; pin = { top: root.scrollTop, end: root.scrollHeight - root.scrollTop - root.clientHeight < END }; badge(); if (root.scrollTop < 40) older(); });
   /** a state stream `chat` event: { project, i, line } | { project, live } */
   function event(d) {
     if (!d || d.project !== project) return;
@@ -199,6 +212,6 @@ export function createChatView({ doc = globalThis.document, get, frame = fn => g
     /** a filter of the page's (HOME_FILTERS): the rows of other categories hide */
     filter(f) { filter = f; const show = filterCat(f); for (const { e, li } of rows.values()) li.hidden = !!show && e.cat !== show; if (stream) stream.li.hidden = !!show && show !== 'chat'; empty(); setState(st); follow(); },
     /** the owner pressed Enter: a new turn record (its own line, first and last character, "working" cleared: ms after this); B9: he asked to see his line, the end */
-    sent() { turn = { enter: now() }; turns.push(turn); pin = { top: root.scrollTop, end: true }; toEnd(); },
+    sent() { turn = { enter: now() }; turns.push(turn); pin = { top: root.scrollTop, end: true }; toEnd(); badge(); },
   };
 }
