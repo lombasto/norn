@@ -76,8 +76,9 @@ async function started(t, L) {
   } catch (e) { c.off(); await f.done(); throw e; }
 }
 
-// the Runs page's fields (taken on main before S1 with this shape): the answer's, a running worker run's, an ended one's
-const TOP = 'at,counts,queue,tree,window';
+// the Runs page's fields (taken on main before S1 with this shape): the answer's, a running worker run's, an ended one's; runs-size S1:
+// + dwarves (a node names its dwarf by id, the answer each dwarf once)
+const TOP = 'at,counts,dwarves,queue,tree,window';
 const NODE = 'acts,agent,budget_min,burn30,cacheR,children,critique,ctx,ctx_hard,ctx_limit,ctx_peak,ctx_role,dod,dod_ready,dwarf,effort,ended,executor,handoff,id,kind,kind_word,lane,lane_card,model,outcome,priority,progress,project,ran_min,speed,stage,started,state,stop,tokens,tokens_src';
 const ENDED = [...NODE.split(','), 'closure'].sort().join(','), LIVE = [...NODE.split(','), 'pause'].sort().join(',');
 const keys = x => Object.keys(x).sort().join(',');

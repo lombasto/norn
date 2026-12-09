@@ -1,0 +1,78 @@
+// runs-size S1 (RM-b-81, TRIAGE-P9 item 1): GET /api/agents, the Runs page's answer, under its budgets.json row (100 KB) on the default
+// window. Live on 9 Dec the page's history part of the 2 h window was 105 KB for 34 nodes, 756 KB on 24 h: 29 % of it said twice or read by
+// nothing - each row's lane card carried the row's own progress a second time, each row its dwarf's whole look, each progress the brief's
+// Done line (done_when, read by no one). A card now borrows the row's progress on the page, a dwarf is named by id and each look said once
+// per answer (dwarves), done_when is gone. The fixture is home b's live shape, SYNTHETIC: 12 lanes with a roadmap item each, 5 dwarves with
+// a look, 200 worker runs ended done or stopped (40 in the last 2 h, the rest in the last 24 h), each with a six-item brief and its notes.
+// reads: engine/dash/routes/runs.mjs, engine/dash/routes/lanes.mjs, engine/dash/pages/runs.mjs, engine/dash/cells.mjs, engine/dash/ui.mjs, engine/lib/progress.mjs
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fixture } from './helpers/dash-fixture.mjs';
+import { record } from '../engine/lib/records.mjs';
+import { BUDGETS } from '../engine/dash/speedwatch.mjs';
+import { loadTab, loadParts, renderTab } from '../engine/dash/ui.mjs';
+
+const LANES = 12, DWARVES = 5, RUNS = 200, RECENT = 40, KB = BUDGETS.routes['/api/agents'].kb;
+const iso = t => new Date(t).toISOString().replace(/\.\d{3}Z$/, 'Z'), long = (w, n) => `${w}: ${Array.from({ length: n }, (_, i) => `word${i}`).join(' ')}`;
+const LOOK = { skin: 'fair', face: 'broad', eyes: 'grey', hair: 'blond', hairstyle: 'long', beard: 'full', moustache: 'walrus', headwear: 'horned', extra: 'earring', clothing: 'purple', armour: 'none', belt: 'red', boots: 'brown', tool: 'none' };
+const DW = Array.from({ length: DWARVES }, (_, i) => `dwarf-${i}-son-of-somebody`);
+/** home b's live shape on the fixture's kestrel: the crew with looks, lanes with a roadmap item each, ended runs with a brief and notes */
+function shape(f) {
+  const S = f.pa.state, R = e => record(S, e, { views: false }), crew = path.join(path.dirname(S), 'crew', 'crew.jsonl'), now = Date.now();
+  fs.appendFileSync(crew, DW.flatMap((id, i) => [{ id, ev: 'hire', data: { name: `Dwarf ${i} son of Somebody` } }, { id, ev: 'look', data: { roll: i, config: LOOK } }])
+    .map((e, k) => JSON.stringify({ v: 1, seq: 100 + k, at: '2026-11-01T00:00:00Z', kind: 'dwarf', by: 'launcher', ...e }) + '\n').join(''));
+  const th = R({ kind: 'item', ev: 'create', by: 'owner', data: { title: 'Dashboard', kind: 'theme' } }).id;
+  for (let l = 0; l < LANES; l++) {
+    R({ kind: 'lane', ev: 'create', by: 'controller', data: { name: `lane-${l}`, branch: `norn/b/lane-${l}` } });
+    R({ kind: 'item', ev: 'create', by: 'owner', data: { kind: 'item', parent: th, title: long(`item ${l}`, 14), links: [`lane:lane-${l}`] } });
+  }
+  const dir = path.join(S, 'briefs'), nd = path.join(S, 'notes', 'shape'); fs.mkdirSync(dir, { recursive: true }); fs.mkdirSync(nd, { recursive: true });
+  const runsF = path.join(S, 'runs.jsonl'), seq0 = Math.max(...fs.readFileSync(runsF, 'utf8').trim().split('\n').map(x => JSON.parse(x).seq)), evs = [];
+  for (let n = 0; n < RUNS; n++) {
+    const id = `RUN-${100 + n}`, lane = `lane-${n % LANES}`, done = n % 4 !== 0, fw = p => path.join(p).split('\\').join('/');
+    const end = n < RECENT ? now - (n + 1) * 150000 : now - 2.2 * 3600e3 - (n - RECENT) * 450000, brief = fw(path.join(dir, `task-${lane}-S${n}-brief.md`)), notes = fw(path.join(nd, `NOTES-S${n}.md`));
+    fs.writeFileSync(brief, `# ${long(`${lane} S${n}`, 8)}\n## Checklist\n${[1, 2, 3, 4, 5, 6].map(i => `${i}. **Item ${i} of S${n}**: ${long('do', 10)}`).join('\n')}\nTime budget 60 min\nDone: ${'x'.repeat(294)} done\n`);
+    fs.writeFileSync(notes, `# ${lane} S${n}\n## Checklist\n${[1, 2, 3, 4, 5, 6].map(i => (done || i <= 4 ? `${i}. done - ${long('commit', 6)}` : i === 5 ? `${i}. not done - left for the next stage` : '')).filter(Boolean).join('\n')}\n`);
+    evs.push({ ts: iso(end - 1500000), id, kind: 'run', ev: 'start', to: 'running', by: 'launcher', run: null, data: { kind: 'worker', executor: 'claude', lane, stage: `S${n}`, model: 'claude-opus-5-5', effort: 'high', brief, notes, dwarf: DW[n % DWARVES] } });
+    evs.push({ ts: iso(end), id, kind: 'run', ev: 'end', to: 'exited', by: 'launcher', run: null, data: { exit: 0, outcome: done ? 'done' : 'stopped', why: long('ended', 6),
+      checklist: done ? { done: 6, total: 6, not_done: 0, not_stated: 0 } : { done: 4, total: 6, not_done: 1, not_stated: 1 } } });
+  }
+  fs.appendFileSync(runsF, evs.map((e, i) => JSON.stringify({ v: 1, seq: seq0 + 1 + i, ...e }) + '\n').join(''));
+}
+const kb = d => Buffer.byteLength(JSON.stringify(d)) / 1024, said = (d, w) => `${w}: ${kb(d).toFixed(1)} KB for ${d.tree.length} rows`;
+const nodes = ns => ns.flatMap(n => [n, ...nodes(n.children || [])]);   // every node of a tree at any depth
+
+test('GET /api/agents on home b\'s live shape: each part inside its KB, a lane card without the row\'s progress, a dwarf by id, no done_when; the page draws the same', { timeout: 240000 }, async t => {
+  const f = await fixture();
+  try {
+    shape(f);
+    const get = async p => (await f.get(p)).data, h2 = await get('/api/agents?project=kestrel&part=history'), h24 = await get('/api/agents?project=kestrel&part=history&window=24h'), live = await get('/api/agents?project=kestrel&part=live');
+    const ours = d => d.tree.filter(n => /^RUN-[12]\d\d$/.test(n.id) && Number(n.id.slice(4)) >= 100 && Number(n.id.slice(4)) < 100 + RUNS);
+    t.diagnostic(`${said(h2, '2 h')}; ${said(h24, '24 h')}`);
+    assert.deepEqual([ours(h2).length, ours(h24).length], [RECENT, RUNS], 'the shape\'s runs in each window');
+    // the history part of the default window answers at most the route's KB; the 24 h one at most its share (the same KB a row)
+    assert.ok(kb(h2) <= KB, `${said(h2, 'the 2 h history part')} (budget ${KB} KB)`);
+    const share = KB * h24.tree.length / h2.tree.length;
+    assert.ok(kb(h24) <= share, `${said(h24, 'the 24 h history part')} (its share ${share.toFixed(0)} KB: the same KB a row); ${said(h2, '2 h')}`);
+    // no row's lane card has a progress key; the page's card of a row still prints the checklist and the Pace line (the row's own progress)
+    for (const d of [h2, h24, live]) for (const n of nodes(d.tree)) assert.ok(!n.lane_card || !('progress' in n.lane_card), `${n.id}: its lane card carries no progress`);
+    const one = ours(h2)[0]; assert.ok(one.lane_card && one.progress?.items.length === 6, `${one.id}: a card and its own six-item progress`);
+    const page = await loadTab('runs', 'kestrel', get), d = { ...page, ...(await loadParts('runs', 'kestrel', page, get)), parts_loading: false }, now = Date.now();
+    const html = renderTab('runs', d, { project: 'kestrel', now }), row = html.split('id="node-').find(x => x.startsWith(`${one.id}"`)) ?? '', card = row.match(/<div class="lcard"[^]*?<\/div><\/span>/)?.[0] ?? '';
+    assert.match(card, /<ol class="prog-items small"><li class="prog-done">/, `${one.id}: the card's checklist`); assert.match(card, /<b>Pace<\/b>/, `${one.id}: the card's Pace line`);
+    const drawer = renderTab('runs', d, { project: 'kestrel', now, run: one.id }), head = drawer.slice(drawer.indexOf('id="run-doc"'));
+    assert.match(head, /<div class="small rd-sub">[^]*?<ol class="prog-items small">[^]*?<b>Pace<\/b>/, `${one.id}: the drawer's card too`);
+    // a node's dwarf is an id, each answer names each of its dwarves once with its look; the page draws the row's dwarf tile
+    for (const [w, x] of [['2 h', h2], ['24 h', h24], ['live', live]]) {
+      for (const n of [...nodes(x.tree), ...(x.queue || [])]) assert.ok(n.dwarf === null || typeof n.dwarf === 'string', `${w} ${n.id}: its dwarf by id (${JSON.stringify(n.dwarf)})`);
+      for (const n of nodes(x.tree).filter(n => n.dwarf)) assert.ok(x.dwarves?.[n.dwarf], `${w} ${n.id}: its dwarf ${n.dwarf} is in the answer's dwarves`);
+    }
+    for (const x of [h2, h24]) assert.deepEqual(Object.keys(x.dwarves ?? {}).filter(id => DW.includes(id)).sort(), DW, 'each of the 5 once');
+    for (const id of DW) assert.deepEqual(h24.dwarves[id], { id, name: `Dwarf ${DW.indexOf(id)} son of Somebody`, look: LOOK }, `${id}: its name and its look`);
+    assert.ok(row.includes(`data-dwarf="${one.dwarf}"><span class="dwarf-tile"`), `${one.id}: its dwarf with the tile of its look`);
+    // done_when: read by no one, written by no one
+    for (const [w, x] of [['2 h', h2], ['24 h', h24], ['live', live]]) assert.ok(!JSON.stringify(x).includes('"done_when"'), `${w}: no done_when in the answer`);
+  } finally { await f.done(); }
+});
