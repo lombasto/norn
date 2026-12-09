@@ -211,6 +211,7 @@ function listedDirs(text) {
 // the tests that list a repo folder with no header that covers it, each with why. A content grep scans the files' text: any edit can
 // turn it red, so a listing header is not its fix; one measured under 2 s moves to tests/repo-greps.test.mjs, which every pick takes.
 const LISTS_UNDECLARED = new Map([
+  ['tests/dash-shell-1123.test.mjs', 'content grep of engine/dash for a text Close button: moves to tests/repo-greps.test.mjs once measured under 2 s (pick-lists S3)'],
   ['tests/slop-gate.test.mjs', 'content grep: owner choice, TRIAGE-P5'],
   ['tests/lane-state-guard.test.mjs', 'content grep of engine/lib, bin, dash (found by this check): moves to tests/repo-greps.test.mjs once measured under 2 s (pick-lists S3)'],
   ['tests/liveusage.test.mjs', 'content grep of engine/** for readLive importers (found by this check): moves to tests/repo-greps.test.mjs once measured under 2 s (pick-lists S3)'],

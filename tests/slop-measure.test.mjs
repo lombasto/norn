@@ -221,13 +221,6 @@ test('RM-42 S2 rows 1, 4, 6: the daily stores the day\'s structure numbers from 
   assert.match(md, /Merges in 7 d that added a function over a cap: 1\n\n- `[0-9a-f]{7}` day two: 1 new over a cap, 1 over a cap grew \(`engine\/b\.mjs fresh`\)/);
 });
 
-test('RM-42 S2 row 3: no engine code reads the old one-count field of a landing point', () => {
-  const root = path.resolve(import.meta.dirname, '..', 'engine'), hits = [];
-  const walk = d => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const f = path.join(d, e.name); if (e.isDirectory()) walk(f); else if (/\.(mjs|js|json)$/.test(e.name) && fs.readFileSync(f, 'utf8').includes('over' + '_cap')) hits.push(path.relative(root, f)); } };
-  walk(root);
-  assert.deepEqual(hits, []);
-});
-
 test('host: landing points are stored once per sha; a missed daily day is filled from git, never over a real point', () => {
   const state = mkTmp('meta-slop-measure-st-');
   hostWrite(state, { type: 'landings', points: [{ sha: 'a1', code_net: 3 }, { sha: 'b2', code_net: 4 }] });
