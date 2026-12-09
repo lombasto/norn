@@ -450,3 +450,5 @@ test('a timed process killed before its exit leaves a spool in which every line 
   assert.equal(rows.length, 2);
   for (const row of rows) assert.doesNotThrow(() => JSON.parse(row));
 });
+
+// proof push for ci-node26 S2: a touched Node-26-only file must start the PR node26 job (this branch is never merged)
