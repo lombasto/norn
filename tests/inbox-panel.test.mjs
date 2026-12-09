@@ -268,8 +268,8 @@ test('R3 the browser at 1440 (window minimized): the Inbox body\'s div.prose is 
     await pg.ev(`document.querySelector('#cwin [data-cw=minimized]').click(), true`); assert.ok(await pg.until(`document.getElementById('cwin').dataset.mode === 'minimized'`, 10000), 'the window is minimized');
     const m = JSON.parse(await pg.ev(`(() => { const box = document.createElement('div'); box.innerHTML = ${JSON.stringify(html)}; const at = document.querySelector('#view article.q'); at ? at.before(box) : document.querySelector('#view, main, body').prepend(box);
       const p = document.querySelector('#q-Q-8 .qbody div.prose'), ch = document.createElement('span'); ch.style.cssText = 'display:inline-block;width:100ch'; p.append(ch); const w100 = ch.getBoundingClientRect().width; ch.remove();
-      return JSON.stringify({ prose: p.getBoundingClientRect().width, col: p.parentElement.getBoundingClientRect().width, w100, doc: document.documentElement.scrollWidth }); })()`));
-    assert.ok(m.col > m.w100 + 100, `the column is wider than 100ch (${JSON.stringify(m)})`); assert.ok(m.prose <= m.w100 + 0.5, `the body is at most 100ch wide (${JSON.stringify(m)})`); assert.equal(m.doc, 1440, 'no sideways scroll');
+      return JSON.stringify({ prose: p.getBoundingClientRect().width, col: p.parentElement.getBoundingClientRect().width, w100, doc: document.documentElement.scrollWidth - document.documentElement.clientWidth }); })()`));   // a tall page brings a scrollbar: the window's 1440 is not the document's width
+    assert.ok(m.col > m.w100 + 100, `the column is wider than 100ch (${JSON.stringify(m)})`); assert.ok(m.prose <= m.w100 + 0.5, `the body is at most 100ch wide (${JSON.stringify(m)})`); assert.equal(m.doc, 0, 'no sideways scroll');
   } finally { await pg?.close(); await f.done(); }
 });
 
