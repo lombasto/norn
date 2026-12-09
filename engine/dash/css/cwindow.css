@@ -7,23 +7,37 @@ body{margin-right:var(--cw-dock,0px)}
 .cw-docked header{flex-wrap:wrap}
 .cw{position:fixed;z-index:4;display:flex;flex-direction:column;box-sizing:border-box;min-width:0;background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:8px;box-shadow:0 8px 28px var(--shadow)}
 .cw[hidden],.cw [hidden]{display:none}
-.cw[data-mode=minimized]{right:16px;bottom:16px;width:min(440px,calc(100vw - 32px));border-radius:22px}
+.cw[data-mode=minimized]{right:16px;bottom:16px;width:auto;max-width:min(440px,calc(100vw - 32px));border-radius:22px}
 .cw[data-mode=floating]{min-width:320px;min-height:240px;max-width:calc(100vw - 8px);max-height:calc(100vh - 8px);resize:both;overflow:hidden}
 .cw[data-mode=docked]{top:0;right:0;bottom:0;width:460px;border-width:0 0 0 1px;border-radius:0;box-shadow:none}
 .cw[data-mode=maximized]{top:var(--cw-top,0px);left:0;right:0;bottom:0;border-width:1px 0 0;border-radius:0;box-shadow:none}
-/* the bar: project, what it does now with a clock, its last line (cut, never wider than the bar), the count of what needs him */
-.cw-bar{display:flex;align-items:center;gap:8px;min-width:0;padding:8px 14px;cursor:pointer}
-.cw-bar .cw-last{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--mute);font-size:13px}
+/* the bar (cw-looks B1, LOOK F8): the chat mark, the project, the state, its last line (cut), the bell and count, an open chevron. As wide
+   as its words up to 440 px; the project is cut at 12em while there is a last line, and takes the room one does not use */
+.cw-bar{display:flex;align-items:center;gap:8px;min-width:0;min-height:36px;box-sizing:border-box;padding:8px 12px;cursor:pointer}
+.cw-bar .cw-proj{flex:0 1 auto;min-width:0}.cw-bar:has(.cw-last[hidden]) .cw-proj{max-width:none}
+.cw-bar .cw-last{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--mute);font-size:13px}
 .cw-proj{max-width:12em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.cw-state{flex:none;white-space:nowrap;color:var(--mute);font-size:13px}.cw-state.busy{color:var(--accent)}
-.cw-count{flex:none;min-width:18px;padding:0 6px;border-radius:9px;background:var(--accent);color:var(--on-accent);font-size:11px;font-weight:700;text-align:center}
-/* the head: name, project, state; the four states as buttons. Floating, it is the handle the window is moved by */
-.cw-head{display:flex;align-items:center;gap:8px;min-width:0;padding:6px 10px;border-bottom:1px solid var(--line);background:var(--soft);user-select:none}
-.cw-head .cw-proj{color:var(--mute)}
-/* M1b: the project switcher names the window's project; it shrinks (its name cut) before the head overflows at 390 px */
-.cw-switch{flex:0 1 auto;min-width:0;max-width:12em;padding:1px 4px;text-overflow:ellipsis;font-size:13px}
+.cw-mark{display:inline-flex;flex:none;color:var(--gold,var(--warn))}.cw-open{display:inline-flex;flex:none;color:var(--mute)}
+.cw-count{display:inline-flex;align-items:center;gap:3px;flex:none;height:20px;padding:0 6px 0 4px;border-radius:10px;background:var(--accent);color:var(--on-accent);font-size:12px;font-weight:700}
+/* the state: a dot (busy: the accent with a ring; the pulse is the Norn look's, under motion) and the words, which shrink first */
+.cw-state{display:inline-flex;align-items:center;gap:6px;flex:0 1 auto;min-width:0;white-space:nowrap;color:var(--mute);font-size:13px}.cw-state.busy{color:var(--accent)}
+.cw-words{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.cw-dot{flex:none;width:8px;height:8px;border-radius:50%;background:var(--dim,var(--mute))}.cw-dot.busy{background:var(--accent);box-shadow:0 0 0 2px var(--accent-bg)}
+/* the head (LOOK F1 F2 F3): the mark, the name, the project, the state; "...", Inbox and the four places as icon buttons of 28 px. It never
+   scrolls and never cuts a tool: the switcher (96 px at least) and the state's words give way. Floating, it is the handle the window is
+   moved by. Under 560 px of window (data-narrow, cwindow.mjs) the mark stands for the name and the state is the dot and the clock while it
+   works; from 700 px (data-wide) the model's words and "Inbox" stand beside their icons */
+.cw-head{display:flex;align-items:center;gap:8px;min-width:0;overflow:hidden;padding:5px 10px;border-bottom:1px solid var(--line);background:var(--soft);user-select:none}
+.cw-head .cw-proj{flex:0 1 auto;min-width:0;color:var(--mute)}
+.cw[data-narrow=true] .cw-name,.cw[data-narrow=true] .cw-head .cw-words{display:none}
+.cw[data-narrow=true] .cw-head .cw-state::after{content:attr(data-clock)}
+/* M1b: the project switcher names the window's project; 96 px at least, so the name is read (LOOK F3) */
+.cw-switch{flex:0 1 auto;min-width:96px;max-width:12em;height:28px;padding:1px 4px;text-overflow:ellipsis;font-size:13px;font-weight:600}
 .cw[data-mode=floating] .cw-head{cursor:move;touch-action:none}
-.cw-tools{display:flex;flex:none;gap:2px;cursor:default}.cw-tools button{padding:2px 8px}.cw-tools button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.cw-head button{display:inline-flex;align-items:center;justify-content:center;gap:5px;flex:none;height:28px;min-width:28px;padding:0 6px}
+.cw-seg{display:inline-flex;flex:none}.cw-seg .cw-ib{width:28px;padding:0}.cw-seg button+button{margin-left:-1px}.cw-seg button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.cw-wd{display:none}.cw[data-wide=true] .cw-wd{display:inline}
+.cw-n{min-width:18px;padding:0 5px;border-radius:9px;background:var(--accent);color:var(--on-accent);font-size:11px;font-weight:700;line-height:16px;text-align:center}[aria-pressed=true] .cw-n{background:var(--bg);color:var(--ink)}
 /* X2a: the six filters under the head (home.mjs HOME_FILTERS), wrapped: never wider than the window at 390 px */
 .cw-filters{display:flex;flex:none;flex-wrap:wrap;gap:2px;padding:4px 10px;border-bottom:1px solid var(--line)}
 .cw-filters button{padding:1px 8px;font-size:13px}.cw-filters button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
@@ -33,7 +47,7 @@ body{margin-right:var(--cw-dock,0px)}
 .chead{position:relative;display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;min-width:0;padding:6px 14px;border-bottom:1px solid var(--line);background:var(--panel);font-size:12.5px}
 .chead .hcost,.chead .hfoot{flex:1 1 100%;min-width:0;padding:0}
 .chead .hpop{left:8px;right:8px;top:100%;width:auto}
-.cw-more{flex:none;padding:2px 8px}.cw-more[aria-expanded=true]{background:var(--ink);color:var(--bg)}
+.cw-more[aria-expanded=true]{background:var(--ink);color:var(--bg)}
 .cw-chead{flex:none;min-width:0}.cw-chead .chead{padding:6px 10px}
 .cw-body{display:flex;flex-direction:column;flex:1;min-height:0}
 .cw-body .chatview{flex:1;min-height:0;overflow-y:auto}
@@ -52,7 +66,6 @@ body{margin-right:var(--cw-dock,0px)}
  .cw-bar{min-height:44px;box-sizing:border-box}
  /* the page scrolls its last row out from under the bar: the tabs, the gap, the bar and its frame (the Norn look's 9-slice: 16 * --px) */
  .cw-barred body{padding-bottom:calc(112px + 16 * var(--px, 0px))}
- .cw-state{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
 }
 /* I1 (PLAN 3.6): the inbox panel - its four views on one line, then the list of the one shown (the Inbox page's own cards, 2 columns of
    option cards, wrapped words: never wider than the panel at 390 px). A floating or maximized window with it open is a grid: the panel left
@@ -60,7 +73,7 @@ body{margin-right:var(--cw-dock,0px)}
 .cw-inbox{display:flex;flex-direction:column;flex:1;min-height:0;min-width:0}
 .cw-views{display:flex;flex:none;flex-wrap:wrap;gap:2px;padding:6px 10px;border-bottom:1px solid var(--line)}
 .cw-views button{padding:2px 8px}.cw-views button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
-.cw-ibtn{flex:none;padding:2px 8px}.cw-ibtn[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.cw-ibtn[aria-pressed=true]{background:var(--ink);color:var(--bg)}
 .cw-inlist{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;padding:10px 12px}
 .cw-inlist .q{min-width:0;overflow-wrap:anywhere}
 .cw-inlist .opts{grid-template-columns:repeat(2,minmax(0,1fr))}

@@ -32,5 +32,5 @@ test('the page bar\'s glyphs live here: shell.mjs imports svg and G and keeps no
   assert.equal(typeof svg, 'function'); assert.match(svg('<path d="M1 1"/>'), /^<svg viewBox="0 0 16 16" [^>]*aria-hidden="true"[^>]*><path d="M1 1"\/><\/svg>$/);
   for (const [page, name] of [['inbox', 'inbox'], ['runs', 'play'], ['tests', 'done'], ['settings', 'gear']]) assert.equal(G[page], icon(name), `G.${page} is icon('${name}')`);
   const src = fs.readFileSync(path.join(DASH, 'icons.mjs'), 'utf8');
-  for (const name of ['inbox', 'play', 'done', 'gear']) assert.equal(src.split(ICONS[name]).length - 1, 1, `${name}: its markup once in the module`);
+  for (const name of ['inbox', 'play', 'done', 'gear']) { const d = /\bd="([^"]+)"/.exec(ICONS[name])[1]; assert.equal(src.split(d).length - 1, 1, `${name}: its path once in the module`); }
 });

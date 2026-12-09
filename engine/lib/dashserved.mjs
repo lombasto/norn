@@ -10,6 +10,7 @@ export const TYPES = { js: 'text/javascript; charset=utf-8', mjs: 'text/javascri
 export const typeOf = f => TYPES[f.split('.').pop()];
 export const SERVED = {
   root: ['ui.mjs', 'docs.mjs', 'prose.mjs', 'ledger.mjs', 'adopt.mjs', 'home.mjs', 'shell.mjs', 'cells.mjs', 'cards.mjs', 'widgets.mjs', 'insparts.mjs', 'subviews.mjs', 'guardparts.mjs', 'docparts.mjs', 'activity.mjs', 'testparts.mjs', 'srchistory.mjs', 'diffview.mjs', 'goto.mjs', 'confirm.mjs', 'chatview.mjs', 'cwindow.mjs',
+    'icons.mjs',   // cw-looks B1: the one icon set (shell.mjs's page bar, cwindow.mjs's window)
     'usecount.mjs'],   // RM-a-95 S2: the page's own use counter
   // activity.mjs's one lib import (TEST-GOVERNANCE S1: the test-command classifier); the id rule docs / home / prose build their id patterns from (cli-faults S4)
   lib: ['testcmd.mjs', 'nid.mjs'],
