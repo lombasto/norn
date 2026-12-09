@@ -124,6 +124,37 @@ test('N-16 inside a Norn-launched agent: META_RUN_ID / META_ROLE stamp only the 
   assert.deepEqual(qs(B.state).at(-1).run, null);
 });
 
+// wt-project S2: with two projects registered "none named = the only one" is gone, so a worker that names none reads its run's own
+// state and project (the spec's ctx_from), as norn done / tests / slop did before; a flag naming another project still wins
+test('N-16 inside a run of alpha, two projects registered: a command that names no project reads alpha\'s; --project beta reads beta\'s', { timeout: 180000 }, async () => {
+  const { loadState } = await import('../engine/lib/records.mjs');
+  const sb = sandbox(), a = young(sb, 'alpha'), b = young(sb, 'beta');
+  sb.ok(['setup', '--non-interactive', '--no-scheduler']);
+  for (const r of [a, b]) sb.ok(['project', 'new', '--root', r, '--non-interactive']);
+  const A = sb.project('alpha'), B = sb.project('beta');
+  fs.mkdirSync(path.join(A.state, 'runs'), { recursive: true }); fs.writeFileSync(path.join(A.state, 'runs', 'RUN-7.spec.json'), JSON.stringify({ ctx_from: A.file }));
+  const worker = { META_RUN_ID: 'RUN-7', META_RUN_STATE: A.state, META_ROLE: 'controller' };
+  sb.ok(['rec', 'add', 'question', '--lane', 'x', '--title', 'in alpha', '--project', 'alpha'], { env: worker });
+  sb.ok(['rec', 'add', 'question', '--lane', 'x', '--title', 'in beta', '--project', 'beta', '--as', 'controller'], { env: worker });
+  const list = sb.ok(['rec', 'list'], { env: worker });
+  assert.match(list.out, /in alpha/); assert.doesNotMatch(list.out, /in beta/);
+  const road = sb.ok(['road', 'list', '--json'], { env: worker });
+  assert.doesNotThrow(() => JSON.parse(road.out), road.all);
+  const plain = sb.ok(['rec', 'add', 'question', '--lane', 'x', '--title', 'no flag'], { env: worker });
+  const qs = st => Object.values(loadState(st).items).filter(i => i.kind === 'question');
+  assert.deepEqual(qs(A.state).find(q => q.id === plain.out.trim())?.run, 'RUN-7', 'no flag: alpha, stamped with the run');
+  // the same worker naming beta reads beta's, and what it adds there carries no run id (N-16)
+  const other = sb.ok(['rec', 'list', '--project', 'beta'], { env: worker });
+  assert.match(other.out, /in beta/); assert.doesNotMatch(other.out, /in alpha/);
+  const there = sb.ok(['rec', 'add', 'question', '--lane', 'x', '--title', 'beta again', '--project', 'beta', '--as', 'controller'], { env: worker });
+  assert.equal(qs(B.state).find(q => q.id === there.out.trim())?.run, null);
+  // outside a run (no META_RUN_STATE), none named: the refusal, naming both
+  for (const args of [['rec', 'list'], ['road', 'list', '--json']]) {
+    const r = sb.run(args, { env: { META_ROLE: 'controller' } });
+    assert.notEqual(r.code, 0, r.all); assert.match(r.err, /no state dir/); assert.match(r.err, /alpha/); assert.match(r.err, /beta/);
+  }
+});
+
 test('N-16 the supervisor names the run state dir for the agent (META_RUN_STATE)', { timeout: 120000 }, () => {
   const sb = sandbox(), repo = young(sb);
   sb.ok(['setup', '--non-interactive', '--no-scheduler']);

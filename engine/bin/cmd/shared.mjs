@@ -46,22 +46,26 @@ export const readJsonFile = f => JSON.parse(fs.readFileSync(f, 'utf8'));
 // unlike where() none named is no project (never the only registered one: --state alone stays an error there)
 export const namedProject = (flags, env) => (flags.project || env.META_PROJECT ? pickProject({ project: flags.project || env.META_PROJECT }, env) : null);
 
-// test-diet S1: `norn tests run` inside a run with no --project / --state: the run's own state and project (its spec's ctx_from, whose
-// policy.tests applies) - a worker on a machine with several projects registered names neither, and must not need to
-export function runWhere(flags, env) {
-  if (flags.project || flags.state || !env.META_RUN_STATE || !env.META_RUN_ID) return null;
+// inside a run (META_RUN_STATE + META_RUN_ID) the run's own state and project (its spec's ctx_from; null = spec unreadable): a worker
+// on a machine with several projects registered names neither, and must not need to
+function runOwn(env) {
+  if (!env.META_RUN_STATE || !env.META_RUN_ID) return null;
   let spec;
-  try { spec = JSON.parse(fs.readFileSync(path.join(env.META_RUN_STATE, 'runs', `${env.META_RUN_ID}.spec.json`), 'utf8')); } catch { return null; }   // spec file missing or unreadable: caller resolves project via where()
-  const project = spec?.ctx_from && fs.existsSync(spec.ctx_from) ? loadProject(spec.ctx_from) : null, state = env.META_RUN_STATE;
-  return { project, state, locks: path.join(path.dirname(path.resolve(state)), 'locks') };
+  try { spec = JSON.parse(fs.readFileSync(path.join(env.META_RUN_STATE, 'runs', `${env.META_RUN_ID}.spec.json`), 'utf8')); } catch { return null; }   // spec missing or unreadable: not a run's state, where() goes on
+  return { project: spec?.ctx_from && fs.existsSync(spec.ctx_from) ? loadProject(spec.ctx_from) : null, state: env.META_RUN_STATE };
 }
 
+// wt-project S2: THE order a command finds its project and state: --project / --state; META_PROJECT / META_STATE (a check-in's, from
+// the tick); inside a run the run's own (runOwn); the only registered project; else the refusal. norn tests and norn slop each had
+// the run step wired by hand in its own order, norn rec its own copy of the rest, and every other command refused a worker once a
+// second project was registered. A name given still wins, and norn.mjs scopedEnv then drops the run id and role there (OOTB-R2 N-16)
 export function where(flags, env) {
-  const pf = pickProject(flags, env);
-  const project = pf ? loadProject(pf) : null;
+  const named = flags.project || flags.state || env.META_PROJECT || env.META_STATE, run = !named && runOwn(env);
+  const pf = run ? null : pickProject(flags, env);
+  const project = run ? run.project : pf ? loadProject(pf) : null;
   // --project + --state: --state wins (the project still gives executors / policy), as `norn deliverables` - whose resolve
   // dispatches `norn run --project P --state S`; it was silently dropped before (META-GTP-CI-LINUX FINDING 2)
-  const state = flags.state || (project ? project.state : env.META_STATE);
+  const state = run ? run.state : flags.state || (project ? project.state : env.META_STATE);
   if (!state) throw new RunError(`no state dir: pass --project <name | project.json>${noProjectHint(env)} or --state <dir>`);
   return { project, state, locks: flags.locks || path.join(path.dirname(path.resolve(state)), 'locks') };
 }
