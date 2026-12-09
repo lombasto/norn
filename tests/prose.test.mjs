@@ -208,6 +208,9 @@ test('R2: a path chip draws each "/" part as one box; the copy icon stays on its
   assert.match(css, /\.ppath\{[^}]*white-space:nowrap/, 'no break between the path and its icon'); assert.match(css, /\.ppath \.pp\{[^}]*white-space:nowrap/, 'the chip is nowrap itself (a thread\'s .ev code is pre-wrap)'); assert.match(css, /\.ppath \.pw,\.ppath \.ps\{white-space:normal\}/, 'the parts wrap');
   assert.match(css, /\.ppath \.ps\{[^}]*display:inline-block/, 'a part breaks inside only when it is wider than the line');
   assert.match(css, /@media \(hover:hover\) and \(pointer:fine\) and \(min-width:721px\)\{[^}]*\.pcopy\{opacity:0/, 'with a mouse the icon waits for hover or focus');
+  // R2b: the hidden icon kept its box, a hole before the comma; placed out of the line at its own spot, it takes no room and lies over the text
+  assert.match(css, /\.ppath\{[^}]*position:relative/, 'the chip holds its icon (a scroller between them would leave it behind)');
+  assert.match(css, /@media \(hover:hover\) and \(pointer:fine\) and \(min-width:721px\)\{[^}]*\.pcopy\{[^}]*position:absolute[^}]*background:var\(--soft\)/, 'with a mouse the icon takes no room, opaque over the text');
 });
 
 // readable-text S6: one idChip draws every id chip a page draws beside a text; pageProse / proseLine give a page's free texts the renderer
