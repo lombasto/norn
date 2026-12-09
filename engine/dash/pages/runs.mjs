@@ -348,8 +348,13 @@ export function runs(d, ctx) {
   // runs-size S1: each part names a node's dwarf by id and its dwarves once (the live part's dwarves, the history part's ended_dwarves);
   // the dwarves are put back in place once, before anything is drawn (as Lanes' rowOf)
   const placed = m => { const on = n => ({ ...n, dwarf: n.dwarf ? m?.[n.dwarf] ?? null : null, ...(n.children ? { children: n.children.map(on) } : {}) }); return on; };
+  // runs-size S2c: each part says a lane's card once (lane_cards by project and lane; the history part's as ended_lane_cards). A row on a
+  // lane gets it back with its own stage, as cardOf made it: the rows the server carded (not a check-in, a look row or another home's)
+  // A row's own lane_card is no answer's shape: dropped. No key on a row without one, so an opened look row keeps GET /api/run's (withDet)
+  const carded = cs => ({ lane_card: _, ...n }) => { const c = n.lane && n.kind !== 'checkin' && !n.look && !n.readonly ? cs?.[n.project]?.[n.lane] : null;
+    return c ? { ...n, lane_card: { ...c, stage: n.progress ? [n.stage, n.id].filter(Boolean).join(' · ') : null } } : n; };
   // the live part (running + queue) and the history part (the ended runs in the window) may both name a run: history wins
-  const seen = new Map(); for (const n of [...(d.tree || []).map(placed(d.dwarves)), ...(d.ended || []).map(placed(d.ended_dwarves))]) seen.set(`${n.project}|${n.id}`, n);
+  const seen = new Map(); for (const n of [...(d.tree || []).map(placed(d.dwarves)).map(carded(d.lane_cards)), ...(d.ended || []).map(placed(d.ended_dwarves)).map(carded(d.ended_lane_cards))]) seen.set(`${n.project}|${n.id}`, n);
   const all = [...seen.values(), ...(d.queue || []).map(placed(d.dwarves)).map(queueNode)], win = (RUNS_WINDOWS.find(w => w[0] === (d.window ?? v.window)) ?? RUNS_WINDOWS[0])[1];
   const shown = runsOrder(runsFilter(all, v)), loading = !!d.parts_loading, pick = ctx.run ?? null, picked = pick ? drawerRun(pick, all, ctx, placed) : null;
   const cks = shown.filter(n => runKindOf(n) === 'checkin' && !['running', 'queued'].includes(runStateOf(n))), fold = cks.length > 1 && !v.ck;

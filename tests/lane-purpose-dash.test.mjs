@@ -108,6 +108,14 @@ test('the Runs page: a row\'s lane - a worker (lane · stage, linked to its row)
   assert.match(renderTab('runs', { tree, dwarves }, { project: 'kestrel', now: Date.now(), run: 'RUN-7' }), /id="run-doc" data-run="RUN-7"[^]*?<span class="mute">helpers<\/span><span>1, 1,200 tok<\/span>/, 'the helpers in the run document');
   assert.match(node('RUN-8'), /<span class="chip done">done<\/span>[^]*?<td class="rlane" data-label="lane"><a [^>]*>gen<\/a> · MERGE<\/td>/);
   assert.match(node('RUN-9'), /<td class="rlane" data-label="lane">check-in<\/td>/);
+  // runs-size S2c: a row's lane card is the answer's lane_cards (by project and lane), put back with the row's stage; a check-in has none,
+  // and a card on the row itself is no answer's shape: not read
+  const gen = { lane: 'gen', objective: 'relief maps', type: 'build', last: null, next: null }, cardHtml = renderTab('runs', { tree, dwarves, lane_cards: { kestrel: { gen } } }, { project: 'kestrel', now: Date.now() });
+  const cnode = id => cardHtml.split('id="node-').find(x => x.startsWith(`${id}"`));
+  assert.match(cnode('RUN-7'), /<td class="rlane" data-label="lane"><span class="lhov"><a class="lanelink"[^>]*>gen<\/a> · S1<div class="lcard" role="dialog" aria-label="Lane gen">/, 'the lane\'s card on its row');
+  assert.match(cnode('RUN-9'), /<td class="rlane" data-label="lane">check-in<\/td>/, 'a check-in: no card');
+  const own = renderTab('runs', { tree: [{ ...tree[0], lane_card: gen }], dwarves }, { project: 'kestrel', now: Date.now() });
+  assert.ok(!own.includes('class="lcard"'), 'a card on the row itself is not read');
 });
 
 test('the browser at 390 px: Lanes (objective + links, type + output, the type filter) and Runs (the lane on a row\'s second line) never scroll sideways', { skip: skipWhy, timeout: 180000 }, async () => {
