@@ -31,6 +31,7 @@ The testing rules (tiers, the run budget, load reds, quarantine, waiting on a te
 
 - JavaScript's `String.replace` treats `$$` and `$&` in the replacement specially, so a scripted edit can silently lose `$` signs. Use the Edit tool, or `split(a).join(b)`.
 - Bash heredocs and inline `node -e` mangle backslashes in regexes. Write the script to a file, or use the Edit tool.
+- On Windows, Python's text mode writes CRLF (`open(p, 'w', newline='')` keeps LF). Changing a file's line ends after its commit leaves `git status` saying ` M` beside an empty `git diff`: `git add` it again.
 - Follow the code around you: dense one-line JavaScript, comments that say why, a header comment per module.
 
 ## Dashboard
