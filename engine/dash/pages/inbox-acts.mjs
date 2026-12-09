@@ -196,7 +196,7 @@ export function proseLinks(c) {
 }
 export const acts = {
   'inbox-show': (b, c) => { const s = inboxView.show, k = b.dataset.show; if (s.has(k)) s.delete(k); else s.add(k); c.render(); },
-  // a question's one Answer (B3; also the thread's option buttons, home.mjs, and the Tests page's, which carry their choice). With a
+  // a question's one Answer (B3; the thread's question draws the same card and Answer since cw-looks B5, home.mjs qOpts / answerBtn; the Tests page's buttons carry their choice). With a
   // card selected it answers with it - I1 (PLAN 3.6): words in the question's box go with it exactly as he typed them (no trim, no
   // rewrite: the dashboard records them itself); an empty box = the card's own "(b) text". With none, INBOX-REPLIES: the words are a
   // message in the question's thread (a bare key picks); with neither it sends nothing
