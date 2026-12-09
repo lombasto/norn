@@ -3,7 +3,7 @@
 process.env.TZ = 'UTC';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildPlan, estimator, dayClock, makeLabeler, formatPlan } from '../engine/lib/plan.mjs';
+import { buildPlan, estimator, families, dayClock, makeLabeler, formatPlan } from '../engine/lib/plan.mjs';
 
 const NOW = Date.parse('2026-11-12T22:00:00Z');   // a Thursday
 const T = min => new Date(NOW + min * 60000).toISOString();
@@ -102,6 +102,19 @@ test('R2 estimates: a run\'s duration is its whole family (fill successors, resu
     ready: [unmet('RUN-2', ['RUN-1', 'done'])], now: NOW });
   assert.equal(q.chains[0].finish.at, null);
   assert.match(q.chains[0].finish.word, /^no estimate: A X has no time history or budget/);
+});
+
+test('run-chain S1: a family joins every run a member names by runchain.mjs CONTINUES and its three forward links', () => {
+  const d = { lane: 'rc', stage: 'S1', executor: 'claude' };
+  const crash = run(60, 'exited', d, { created: T(-100), endTs: T(-80), end: { outcome: 'crash' } }), fb = done(61, { ...d, fallback_of: 'RUN-60' }, -70, -60);
+  const e = estimator([crash, fb])(d);
+  assert.equal(e.min, 30, 'a run that crashed after 20 min and its fallback (fallback_of, done after 10 min): one 30 min sample'); assert.equal(e.n, 1);
+  const w = run(70, 'withdrawn', d, { why: 'norn requeue' }), q = run(71, 'filled', { ...d, replaces: 'RUN-70' }, { next: 'RUN-72' }), r = done(72, { ...d, from_queue: 'RUN-71' }, -50, -40);
+  const w2 = run(73, 'withdrawn', d, { why: 'moved' }), q2 = run(74, 'queued', d), r0 = done(75, d, -90, -80), two = done(76, { ...d, from_queue: 'RUN-74', resume_of: 'RUN-75' }, -30, -20);
+  w2.withdraw.next = 'RUN-74';
+  const fam = id => families([w, q, r, w2, q2, r0, two]).find(f => f.members.some(m => m.id === id)).members.map(m => m.id);
+  assert.deepEqual(fam('RUN-72'), ['RUN-70', 'RUN-71', 'RUN-72'], 'a withdrawn entry, the entry that replaces it and the run that filled that one');
+  assert.deepEqual(fam('RUN-76'), ['RUN-73', 'RUN-74', 'RUN-75', 'RUN-76'], 'withdraw.next; a member naming two runs joins both');
 });
 
 test('R2 times: one day-aware format ("today 21:41", "Fri 02:13"), the zone named once; the CLI the same', () => {

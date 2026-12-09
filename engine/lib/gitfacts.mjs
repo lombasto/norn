@@ -6,6 +6,9 @@
 //   - every git child runs through bounded.mjs boundedSync: its timeout kills the whole tree, and the child is born inside a job, so a
 //     parent killed while it starts never leaves a suspended git.exe (the leak doctor found: raw spawnSync, no timeout).
 // A repo whose refs cannot be read from files (reftable) falls through to git for the same answer.
+// stat-dirty S1: `git status` calls a file whose size differs from the index's modified without reading it (a CRLF commit under eol=lf
+// turned back to LF: ` M` beside an empty `git diff`); sizeOnly asks `git diff`, which compares after the clean filter. S2: dirtyLines
+// (and its async twin) give the status lines less those, for the readers that only judge whether a worktree is dirty.
 import fs from 'node:fs';
 import path from 'node:path';
 import { boundedSync } from './bounded.mjs';
@@ -25,10 +28,31 @@ export function repoFacts(root, sub = '') {
 /** the non-empty trimmed lines of a git output */
 export const lines = s => String(s ?? '').split('\n').map(x => x.trim()).filter(Boolean);
 
-/** git in cwd, bounded: stdout (trimmed) | null (a non-zero exit, a timeout, no git) */
-export function gitOut(cwd, args, { timeout = GIT_MS, input } = {}) {
+/** git in cwd, bounded: stdout (trimmed; trim: false keeps a status's leading ` M`) | null (a non-zero exit, a timeout, no git) */
+export function gitOut(cwd, args, { timeout = GIT_MS, input, trim = true } = {}) {
   const r = boundedSync('git', ['-C', cwd, ...args], { timeout, input, maxBuffer: 64 << 20 });
-  return r.status === 0 ? String(r.stdout ?? '').trim() : null;
+  return r.status === 0 ? (s => (trim ? s.trim() : s))(String(r.stdout ?? '')) : null;
+}
+
+// the path a status line asks about (v1 ` M <path>`, v2 `1 .M N... <modes> <shas> <path>`, unquoted) | undefined; the diff that asks
+// (its pathspecs literal, from the top); the asked paths the diff does not name (a failed or no call: none)
+const askOf = (l, v2) => { const p = (v2 ? /^1 \.M N\.\.\. (?:\S+ ){5}(.+)$/ : /^ M (.+)$/).exec(l)?.[1]; return p && !p.startsWith('"') ? p : undefined; };
+const diffArgs = asked => ['diff', '--name-only', '--', ...asked.map(p => `:(top,literal)${p}`)];
+const unchanged = (asked, out) => (out == null ? new Set() : (c => new Set(asked.filter(p => !c.has(p))))(new Set(lines(out))));
+/**
+ * The paths of `git status --porcelain` lines (st) whose only state is an unstaged change git's content does not show (a size-only entry):
+ * the counts of dirty files leave them out. lines: v1 (` M <path>`, also `-z` entries: NUL-split, unquoted) or, with v2, porcelain v2
+ * (`1 .M N... <modes> <shas> <path>`); every other entry (staged, deleted, renamed, unmerged, untracked, a quoted path) is never asked about.
+ * run(args) -> stdout | null: the caller's own git in the worktree, called once (`git diff --name-only`) only when such a line is there. A
+ * failed call drops nothing -> Set
+ */
+export function sizeOnly(st, run, { v2 = false } = {}) { const asked = st.map(l => askOf(l, v2)).filter(Boolean); return unchanged(asked, asked.length ? run(diffArgs(asked)) : null); }
+/** st less its size-only lines: what a reader that only judges "is this worktree dirty" counts and names */
+export const dirtyLines = (st, run, { v2 = false } = {}) => (so => st.filter(l => !so.has(askOf(l, v2))))(sizeOnly(st, run, { v2 }));
+/** dirtyLines through an async run(args) -> Promise<stdout | null> (the branch scan's git) */
+export async function dirtyLinesAsync(st, run, { v2 = false } = {}) {
+  const asked = st.map(l => askOf(l, v2)).filter(Boolean), so = unchanged(asked, asked.length ? await run(diffArgs(asked)) : null);
+  return st.filter(l => !so.has(askOf(l, v2)));
 }
 
 // ---------- refs from files ----------

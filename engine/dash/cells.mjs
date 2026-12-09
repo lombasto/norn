@@ -102,11 +102,12 @@ export const progLine = g => !g ? '' : `<div class="prog small" title="${esc(g.s
  * (keyboard, phone) opens it over the row under the name, never over the row's buttons; Esc closes it (index.html); on a phone it is
  * a bottom sheet (CSS). `label` = what opens it (the lane name, or the Lane cell's link). line is the lane's one line - what it is
  * doing, why, who moves it next - and last and next are facts of its state, all as its row on Lanes says them (server.mjs cardOf:
- * lanestate.mjs's answer, the run before, and what is queued beside it or Norn's rule), never a second reading.
+ * lanestate.mjs's answer, the run before, and what is queued beside it or Norn's rule), never a second reading. g = the row's own
+ * progress (runs-size S1: the answer says it once, on the row, not again on its card).
  */
-export function laneCard(c, label) {
+export function laneCard(c, label, g) {
   if (!c) return label;
-  const g = c.progress, src = c.source ? `<span class="mute"> (${esc(c.source.id)})</span>` : '';
+  const src = c.source ? `<span class="mute"> (${esc(c.source.id)})</span>` : '';
   return `<span class="lhov">${label}<div class="lcard" role="dialog" aria-label="${esc(`Lane ${c.lane}`)}">
     <div><b>${esc(c.lane)}</b> ${c.type ? chip('idle', c.type) : ''}</div>${c.line ? `<div class="small lc-line">${esc(c.line)}</div>` : ''}
     <div class="small">${c.objective ? `${esc(c.objective)}${src}` : chip('warn', c.finding ?? 'no recorded driver')}</div>${c.output ? `<div class="small mute">${esc(c.output)}</div>` : ''}

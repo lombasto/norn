@@ -138,6 +138,35 @@ test('a stage whose runs made no commit (base = head) keeps its last run word, i
   }
 });
 
+// run-own-commits S2 (RM-b-89, RUN-b-2555): a run that merged origin/main first and committed nothing ends on a head other than its base,
+// that head a commit of main. The branches scan's own count (runs[RUN-n].own) says it built nothing: its stage keeps its word.
+const MAINC = 'c0ffee0c0ffee0c0ffee0c0ffee0c0ffee0c0ffe';
+const took = (out, own) => { const n = node(['run:RUN-1', 'run:RUN-2'], ['S1 plan', 'S2 build']);
+  return derive(n, worldOf({ now: NOW, items: Object.fromEntries([S1, ended('RUN-2', 'S2', out, { head: MAINC })].map(x => [x.id, x])), shas: { [MAINC]: true }, own })); };
+test('S2 (RM-b-89): a stopped stage whose run took main (base other than head, the head on main) and has no commit of its own keeps its word stopped: no landed words, and the item\'s stuck row is not cleared by it', () => {
+  for (const out of ['stopped', 'handoff']) {
+    const d = took(out, { 'RUN-2': 0 }), s2 = d.stages.find(s => s.key === 'S2');
+    assert.deepEqual([s2.state, s2.landed], [out, undefined], out);
+    assert.deepEqual([d.row, d.status], [10, 'building'], out); assert.deepEqual(d.progress, { done: 1, total: 2 }, out);
+    assert.equal(d.stuck.stopped_row, out === 'stopped' ? 1 : 0, `${out}: no landed time ends the episode`);
+    assert.equal(d.stuck.runs, 2, out);
+    assert.equal(took(out, id => (id === 'RUN-2' ? 0 : null)).stages.find(s => s.key === 'S2').state, out, `${out}: the counts as a function`);
+  }
+});
+test('S2 (RM-b-89): the same run with one commit of its own reads done (landed after a stopped run), as today', () => {
+  for (const out of ['stopped', 'handoff']) {
+    const d = took(out, { 'RUN-2': 1 }), s2 = d.stages.find(s => s.key === 'S2');
+    assert.deepEqual([s2.state, s2.landed?.after, s2.landed?.how], ['done', out, 'c0ffee0c on main'], out);
+    assert.deepEqual([d.row, d.status], [11, 'shipped'], out); assert.equal(d.stuck.stopped_row, 0, out);
+  }
+});
+test('S2 (RM-b-89): the same run with no line in the scan reads as today (landed)', () => {
+  for (const own of [{}, () => null, undefined]) {
+    const d = took('stopped', own), s2 = d.stages.find(s => s.key === 'S2');
+    assert.deepEqual([s2.state, s2.landed?.how], ['done', 'c0ffee0c on main']); assert.deepEqual([d.row, d.status], [11, 'shipped']);
+  }
+});
+
 test('commit facts unknown (no base, or no head) prove nothing: the stage keeps its word', () => {
   for (const r of [ended('RUN-2', 'S2', 'stopped', { head: HEAD, base: null }), ended('RUN-2', 'S2', 'stopped')]) {
     const d = derive(node(['lane:a'], ['S1 plan', 'S2 build']), Wl({ items: [S1, r], shas: { [HEAD]: true }, dlv: [dlvRow('DLV-1', [0.5])] }));
@@ -208,4 +237,61 @@ test('road show prints the lane of a declared row', () => {
   assert.match(o.out, /- S2 more: planned/);
   const n = node([], ['x/S1 words']);
   assert.ok(show(n, derive(n, W())).some(l => /- S1 words \(x\): planned$/.test(l)), 'renderItem: as a ran row');
+});
+
+// look-pr S5 (RM-b-99: B10 was queued with --item as RUN-b-2801 and filled into RUN-b-2806; reach dropped the filled run and never
+// followed it, so norn road show RM-b-99 had no B10 row): a run: link reaches the run it became - its fill, on through a lost relaunch
+test('a run: link to a queued run that was filled reaches the run the fill started: its stage row names that run; a chain reaches its end', () => {
+  const q = (id, next, stage) => ({ id, kind: 'run', state: 'filled', created: iso(NOW - 3 * DAY), data: { lane: 'cw', stage, kind: 'worker' }, history: [{ ev: 'queue', ts: iso(NOW - 3 * DAY), data: {} }], fill: { next } });
+  const B9 = run('RUN-9', 'cw', { stage: 'B9', start: 3, end: 2.5 }), B10 = run('RUN-11', 'cw', { stage: 'B10', start: 2, end: 1 });
+  const d = derive(node(['lane:looks', 'run:RUN-9', 'run:RUN-10']), W({ items: [B9, q('RUN-10', 'RUN-11', 'B10'), B10] }));
+  assert.deepEqual(d.stages.map(s => [s.key, s.run, s.state]), [['B9', 'RUN-9', 'done'], ['B10', 'RUN-11', 'done']]);
+  const lost = { ...run('RUN-12', 'cw', { state: 'lost', stage: 'B10', start: 2.5 }), resume: { next: 'RUN-11' } };
+  const c = derive(node(['run:RUN-10']), W({ items: [q('RUN-10', 'RUN-12', 'B10'), lost, B10] }));
+  assert.deepEqual(c.stages.map(s => [s.key, s.run, s.state]), [['B10', 'RUN-11', 'done']], 'filled into a run that was lost and relaunched: the relaunch');
+});
+
+// road-match S2 (RM-b-104 read "building 7/9" with all its work on main): a run: link names the queue entry the run was queued under;
+// the work goes on under the run that filled it, a resume, a re-queue - the link brings the whole chain. A further round (S2b-r2) is a
+// run of its stage, not a stage of its own: the row is S2b, its state the last round's
+const entry = (id, next, lane, stage, how = 'fill') => ({ id, kind: 'run', state: how === 'fill' ? 'filled' : 'withdrawn', created: iso(NOW - 4 * DAY), data: { lane, stage, kind: 'worker' },
+  history: [{ ev: 'queue', ts: iso(NOW - 4 * DAY), data: {} }], ...(how === 'fill' ? { fill: { next } } : { withdraw: next ? { next } : {} }) });
+const wd = (r, o) => ({ ...r, data: { ...r.data, ...o } });
+const rows = d => d.stages.map(s => [s.key, s.runs, s.state]);
+
+test('an item that links a queue entry reaches the run that filled it: the declared row S2c reads done, and the entry is no row', () => {
+  const d = derive(node(['run:RUN-20'], ['x/S2c words']), W({ items: [entry('RUN-20', 'RUN-21', 'x', 'S2c'), wd(run('RUN-21', 'x', { stage: 'S2c' }), { from_queue: 'RUN-20' })] }));
+  assert.deepEqual(d.stages.map(s => [s.key, s.run, s.state]), [['S2c', 'RUN-21', 'done']]);
+});
+
+test('a linked run that ended handoff brings its resume: the stage reads done by the resume\'s end', () => {
+  const h = { ...wd(run('RUN-31', 'x', { stage: 'S1', outcome: 'handoff', start: 3, end: 2.5 }), { from_queue: 'RUN-30' }), resume: { next: 'RUN-32' } };
+  const items = [entry('RUN-30', 'RUN-31', 'x', 'S1'), h, wd(run('RUN-32', 'x', { stage: 'S1', start: 2, end: 1 }), { resume_of: 'RUN-31' })];
+  const d = derive(node(['run:RUN-30'], ['x/S1 words']), W({ items }));
+  assert.deepEqual(d.stages.map(s => [s.key, s.runs, s.run, s.state]), [['S1', 2, 'RUN-32', 'done']], 'the queue entry, its handoff run and the resume: 2 runs, done by the resume');
+});
+
+test('runs S2b (stopped), S2b-r2 (done) and S2b-r3 (done) are one stage row S2b: 3 runs, done by the last, and the declared row x/S2b words is carried', () => {
+  const items = [run('RUN-40', 'x', { stage: 'S2b', outcome: 'stopped', start: 4, end: 3.5 }), run('RUN-41', 'x', { stage: 'S2b-r2', start: 3, end: 2.5 }), run('RUN-42', 'x', { stage: 'S2b-r3', start: 2, end: 1 })];
+  const d = derive(node(['run:RUN-40', 'run:RUN-41', 'run:RUN-42'], ['x/S2b words']), W({ items }));
+  assert.deepEqual(d.stages.map(s => [s.key, s.lane, s.runs, s.run, s.state]), [['S2b', 'x', 3, 'RUN-42', 'done']]);
+});
+
+test('RM-b-104\'s shape: rows S1, P2, S2a, S2b, S2c; links to the queue entries of S2b and S2c and to S2b-r2 and S2b-r3: nothing planned, six rows with S2d, all done', () => {
+  const r = (id, stage, start, o = {}) => wd(run(id, 'rs', { stage, start, end: start - 0.2, ...o }), o.data || {});
+  const items = [r('RUN-1', 'S1', 8), r('RUN-2', 'P2', 7), r('RUN-3', 'S2a', 6), entry('RUN-4', 'RUN-5', 'rs', 'S2b'), r('RUN-5', 'S2b', 5, { outcome: 'stopped', data: { from_queue: 'RUN-4' } }),
+    r('RUN-6', 'S2b-r2', 4.5, { outcome: 'stopped' }), r('RUN-7', 'S2b-r3', 4), entry('RUN-8', 'RUN-9', 'rs', 'S2c'), r('RUN-9', 'S2c', 3, { data: { from_queue: 'RUN-8' } }), r('RUN-10', 'S2d', 2)];
+  const d = derive(node(['run:RUN-1', 'run:RUN-2', 'run:RUN-3', 'run:RUN-4', 'run:RUN-6', 'run:RUN-7', 'run:RUN-8', 'run:RUN-10'], ['rs/S1 a', 'rs/P2 b', 'rs/S2a c', 'rs/S2b d', 'rs/S2c e']), W({ items }));
+  assert.deepEqual(rows(d), [['S1', 1, 'done'], ['P2', 1, 'done'], ['S2a', 1, 'done'], ['S2b', 3, 'done'], ['S2c', 1, 'done'], ['S2d', 1, 'done']]);
+});
+
+test('a fix key fixci-pr823 is its own row and carries no declared row', () => {
+  const items = [run('RUN-50', 'x', { stage: 'fixci-pr823', start: 3, end: 2.5 }), run('RUN-51', 'x', { stage: 'fixci-pr789', start: 2.4, end: 2.2 }), run('RUN-52', 'x', { stage: 'fixci-pr789-r2', start: 2, end: 1 })];
+  const d = derive(node(['lane:x'], ['x/fixci-p words']), W({ items }));
+  assert.deepEqual(rows(d), [['fixci-pr823', 1, 'done'], ['fixci-pr789', 2, 'done'], ['fixci-p words', 0, 'planned']], 'no round mark in pr823: the key stays whole');
+});
+
+test('a withdrawn entry with no next run brings nothing', () => {
+  const d = derive(node(['run:RUN-60'], ['x/S1 words']), W({ items: [entry('RUN-60', null, 'x', 'S1', 'withdraw')] }));
+  assert.deepEqual(rows(d), [['S1 words', 0, 'planned']]);
 });

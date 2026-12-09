@@ -43,7 +43,7 @@ import { resultDir, readResult, NO_RESULT } from './result.mjs';
 import { readPause, holdsStarts, pauseTerm, heldPriority } from './pausemode.mjs';
 import { claimWork, claimHold, renewWork, workKey, readSync, updateSync, leaderWhy } from './claims.mjs';
 import { ClaimsError, readClaims, fedOf } from './claimsref.mjs';
-import { touchedOf, workOf, gatherIntents, briefIntent, casesOf, rulingsOf, ringReleases, openCase, caseAction, itemStages, foldLines, queuedSince, familyOf } from './intents.mjs';
+import { touchedOf, workOf, gatherIntents, briefIntent, casesOf, rulingsOf, ringReleases, openCase, caseAction, foldLines, queuedSince, familyOf } from './intents.mjs';
 import { collisions, collidePolicy, holdsOf, holdTerm, workerLine, hitLines, caseKey, otherOf, ringsOf, ringWhy } from './collide.mjs';
 import { prompt as basePrompt } from './harness/common.mjs';
 export { touchedOf };   // the tick renews claims with it; intents.mjs gathers every git fact of open work
@@ -894,7 +894,7 @@ function claimTerm(o, cache) {
 }
 // ---------- lane-collide S1b (SPEC 3.4, 4A.1): the collision door ----------
 // Every dispatch passes startRun, so collideDoor stands at claimDoor's position: it judges the run's intent against the home's open work
-// (intents.mjs gathers, collide.mjs judges) and applies the automatic reactions. territory / exclusive and order (stacked, planned) hold
+// (intents.mjs gathers, collide.mjs judges) and applies the automatic reactions. territory / exclusive and order (stacked) hold
 // the run queued - a direct start is queued, a fill's stays queued - and the walk's collideTerm re-judges it on every pass (level-
 // triggered: nothing stored decides). Every other hit warns: one `collide:` line each, the hits on the start record, the worker's prompt
 // line (5.4). Each hit that holds or warns opens its case (COL-n), so a prevented collision is counted. Only a lane run of a project
@@ -924,7 +924,7 @@ export function judgeLaunch(o, { queued = null, now = o.now ?? Date.now(), ttlMs
     worktree: o.worktree ?? null, part_of: o.part_of ?? null, ttlMs, ...(queued ? { state: 'queued', run: queued } : {}) }, g, { repo });
   const cases = casesOf(o.state);   // never cached: a walk's hold opens cases the next row must see
   const conflicts = readJson(path.join(o.state, 'overlap.json'))?.lane_merges || {}, live = ringReleases(cases).live;
-  const hits = collisions(me, g.intents, { policy: pj.policy?.collide, tracked: g.tracked, items: itemStages(g.itemEvents), rulings: rulingsOf(cases), conflicts,
+  const hits = collisions(me, g.intents, { policy: pj.policy?.collide, tracked: g.tracked, rulings: rulingsOf(cases), conflicts,
     rings: Object.fromEntries([...new Set([...Object.keys(live), ...Object.keys(rings)])].map(r => [r, { ...rings[r], ...live[r] }])) });
   const held = holdsOf(hits, pj.policy?.collide);
   return { me, hits, held, warns: hits.filter(h => !held.includes(h)), g, P, cases };
@@ -1174,8 +1174,9 @@ function* queueSteps(o) {
     try { checkRefs(o.state, o.after, o.inputs); } catch (e) { if (e instanceof AfterError) throw new RunError(e.message); throw e; }
   }
   const { queue: _q, notBefore, run: _r, log: _l, final: _f, session_id: _s, lockFile: _k, lockFiles: _ks, fromQueue: _fq, now: _n, budget: _b, ...spec } = o;
-  const ev = yield ['record', o.state, { kind: 'run', ev: 'queue', by: 'launcher', data: drop({ ...startFields(o, info), ...runTail(spec), not_before: notBefore, warnings: [...floorNotice(o), ...offerNotice(o), ...fableNotice(o)].length ? [...floorNotice(o), ...offerNotice(o), ...fableNotice(o)] : undefined }) }];
-  yield ['write', queueSpecPath(o.state, ev.id), JSON.stringify(spec, null, 1)];
+  // the spec is on disk before the queue event (record's beside): a fill walking the row never finds it without one (CI 48312508245)
+  const ev = yield ['record', o.state, { kind: 'run', ev: 'queue', by: 'launcher', data: drop({ ...startFields(o, info), ...runTail(spec), not_before: notBefore, warnings: [...floorNotice(o), ...offerNotice(o), ...fableNotice(o)].length ? [...floorNotice(o), ...offerNotice(o), ...fableNotice(o)] : undefined }) },
+    { beside: { path: id => queueSpecPath(o.state, id), text: JSON.stringify(spec, null, 1) } }];
   return { run: ev.id, position: queueOf(runsOf(o.state), {}, fixFacts(o.state)).find(x => x.id === ev.id)?.position ?? null };
 }
 // META-GTP-DAG piece 4: the fill order is priority (P0 first), then FIFO. A run with no priority ranks as P2 - the beads default
@@ -1587,9 +1588,9 @@ export function classifyLimit(text, pats, now = new Date()) {
 
 // ---------- stop ----------
 // write: a queue spec (its dir made); holds: collide-holds.json through fn (dash-speed S7: the re-queue's effects)
-const SYNC_IO = { record: (s, ev) => record(s, ev), kill: killTree, unlink: f => { try { fs.unlinkSync(f); } catch { /* already gone: the stop goes on to the lock */ } }, release: releaseLock,
+const SYNC_IO = { record: (s, ev, o) => record(s, ev, o), kill: killTree, unlink: f => { try { fs.unlinkSync(f); } catch { /* already gone: the stop goes on to the lock */ } }, release: releaseLock,
   write: (f, text) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, text); }, holds: writeHolds };
-const ASYNC_IO = { record: (s, ev) => recordAsync(s, ev), kill: killTreeAsync, unlink: async f => { try { await fs.promises.unlink(f); } catch { /* already gone: the stop goes on to the lock */ } }, release: releaseLockAsync,
+const ASYNC_IO = { record: (s, ev, o) => recordAsync(s, ev, o), kill: killTreeAsync, unlink: async f => { try { await fs.promises.unlink(f); } catch { /* already gone: the stop goes on to the lock */ } }, release: releaseLockAsync,
   write: async (f, text) => { await fs.promises.mkdir(path.dirname(f), { recursive: true }); await fs.promises.writeFile(f, text); }, holds: writeHoldsAsync };
 
 // lane-state S4b (RM-a-134, the owner reading the runs list: "stopped ... doesnt tell us what the intent is with the lane - a permanent

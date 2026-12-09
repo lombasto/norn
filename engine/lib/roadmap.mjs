@@ -11,8 +11,10 @@ import { scanRepo, makeGit } from './dlvgit.mjs';
 import { landedOf, lastEv, revertOf } from './dlvmerge.mjs';
 import { gitDirs, refSha, memo } from './gitfacts.mjs';
 import { writeGuarded, writeGuardedAsync } from './views.mjs';
-import { stuckOf, stuckPolicy, mergesOf, stuckWords, madeCommit, reviewsOf, reviewWords, costOf, costLine } from './stuck.mjs';
+import { stuckOf, stuckPolicy, mergesOf, stuckWords, madeCommit, reviewsOf, reviewWords, costOf, costLine, stageKey } from './stuck.mjs';
 import { POLICY_DEFAULTS } from './policy.mjs';
+import { linkTip, chain } from './after.mjs';
+import { readBranches } from './branches.mjs';
 
 // the `road show` line of a look item, or null (here, not in look.mjs: look reads roadmap links, so roadmap may not import look - K10)
 const lookWords = n => (n.proof ? `proof: ${n.proof}; views ${(n.views || []).join(', ') || '-'}; verdict: ${n.verdict ? `${n.verdict.verdict} by ${n.verdict.by} ${n.verdict.ts} ${n.verdict.image}` : 'none'}` : null);
@@ -112,8 +114,10 @@ const spanOf = r => { const h = r.history || [], s = h.find(x => x.ev === 'start
 // (its end record's head) is on main (W.sha; world() asks every such head in its first sha batch), else a deliverable of its lane
 // merged after it ended (a lane carries stages one after another: an EARLIER merge says nothing of a later stage). ts = the merge
 // (the head's: just after the end, its time unknown) for the stuck fold. Round 2: only a stage that BUILT something may land (built:
-// one of its runs ended on a head other than the base it started on). A run with no commit ends where it started - on main when its
-// worktree sat there - so without that a stopped plan, a limit or a no-result would read done. Unknown base / head = not proven (stuck.mjs madeCommit). -> { after, how, ts } | null
+// one of its runs made a commit, stuck.mjs madeCommit). A run with no commit of its own ends on main when its worktree sat there, or on
+// main's commit when it merged origin/main first (RUN-b-2555: base other than head, its head on main) - so the end head alone would read
+// a stopped plan, a limit or a no-result done. Head other than base AND the branches scan not saying 0 own commits (W.own); no line in the
+// scan = the record alone; unknown base / head = not proven. -> { after, how, ts } | null
 const landedRun = (r, built, branches, W) => {
   if (!built || r.state !== 'exited' || r.end?.outcome === 'done') return null;
   const end = runTs(r), after = runWord(r);
@@ -126,8 +130,14 @@ const landedRun = (r, built, branches, W) => {
 };
 // the landed stages of an item's runs: each stage's (lane / stage) last started run -> landedRun; it built when any run of the stage made a commit
 const landedStages = (runs, branches, W) => { const last = new Map();
-  for (const r of runs.filter(r => !QUEUED.includes(r.state)).sort((a, b) => runTs(a) - runTs(b))) { const k = `${r.data?.lane || ''}/${r.data?.stage || '(run)'}`; last.set(k, { r, built: last.get(k)?.built || madeCommit(r) }); }
+  for (const r of runs.filter(r => !QUEUED.includes(r.state)).sort((a, b) => runTs(a) - runTs(b))) { const k = `${r.data?.lane || ''}/${stageOf(r)}`; last.set(k, { r, built: last.get(k)?.built || madeCommit(r, W.own(r.id)) }); }
   return new Map([...last.values()].map(({ r, built }) => [r.id, landedRun(r, built, branches, W)]).filter(x => x[1])); };
+// road-match S2 (RM-b-104 read building 7/9 with all its work on main): a further round (S2b-r2, S2b-r3) is a run of its stage, not a
+// stage of its own - the row is S2b, so the declared row S2b is carried; the round mark is stuck.mjs stageKey's, the one rule of both folds
+const stageOf = r => stageKey(r) ?? '(run)';
+// road-match S2 (RM-b-104: S2c queued as RUN-b-2780 ran DONE as RUN-b-2784): a run: link names the queue entry, the work goes on under the
+// run that filled it, re-queued it or resumed it - each linked id brings its whole chain (after.mjs, the one walk); nothing stored is rewritten
+const linkedRuns = (ids, items) => new Set(ids.flatMap(id => [id, ...chain(items, items[id]).map(r => r.id)]));
 const firstWord = s => String(s).trim().split(/\s+/)[0].toUpperCase();
 // road-match S1 (RM-b-87 S1): a declared row may name the lane that builds it, <lane>/<stage> <words> (lane = the first word up to its
 // last /, so b/x/S1 is home b's lane x). Words alone cannot: lane bg-wait's own S1 hid RM-b-87's declared S1, so the item read shipped
@@ -140,29 +150,33 @@ const plural = (n, w) => `${n} ${w}${n === 1 ? '' : w.endsWith('h') ? 'es' : 's'
  * The world derive() reads, from plain parts (pure; world() fills it from the state dir, deliverables and git).
  * parts: { now (ms), items (loadState items: questions, decisions, directives, lanes, runs), dlv (deliverablesView rows),
  *   branches: { name: { exists, merged, installed, ref_date } } | fn(name) -> that | null, shas: { sha: onMain } | fn(sha) -> bool | null (unknown),
+ *   own: { RUN-n: count } | fn(RUN-n) -> the branches scan's count of the run's own commits | null (not scanned: stuck.mjs madeCommit reads the record alone),
  *   docs: [paths] | fn(path) -> bool, hasInstall (the target is an install: deliverables receipts set),
  *   idle: { days (default 7), now (default 3) } (world() fills it from policy.roadmap) }
  */
 // home = the state dir's home id (RM-46 S1a): a lane link x names L:<home>/x there
-export function worldOf({ now = Date.now(), items = {}, dlv = [], branches = {}, shas = {}, docs = [], hasInstall = false, idle = {}, policy = {}, home = null } = {}) {
+export function worldOf({ now = Date.now(), items = {}, dlv = [], branches = {}, shas = {}, own = {}, docs = [], hasInstall = false, idle = {}, policy = {}, home = null } = {}) {
   const fnOf = (v, miss) => typeof v === 'function' ? v : Array.isArray(v) ? (k => v.includes(k)) : (k => (k in v ? v[k] : miss));
   // OOTB-R2 N-4: a fake-executor run is a rehearsal - never evidence for the derived status (as deliverables' NOT_DELIVERING)
   const runs = Object.values(items).filter(i => i.kind === 'run' && i.data?.kind !== 'checkin' && i.data?.executor !== 'fake');
   const group = key => { const m = {}; for (const d of dlv) if (d[key]) (m[d[key]] ||= []).push(d); return m; };
   return { now, home, lane: n => laneIdIn(n, home), items, runs, dlv, dlvById: Object.fromEntries(dlv.map(d => [d.id, d])), dlvByBranch: group('branch'), dlvByLane: group('lane'),
-    branch: fnOf(branches, null), sha: fnOf(shas, null), doc: fnOf(docs, false), hasInstall, idle: { days: 7, now: 3, ...idle }, stuck: stuckPolicy(policy),   // META-CATCH S1: policy.stuck
+    branch: fnOf(branches, null), sha: fnOf(shas, null), own: fnOf(own, null), doc: fnOf(docs, false), hasInstall, idle: { days: 7, now: 3, ...idle }, stuck: stuckPolicy(policy),   // META-CATCH S1: policy.stuck
     reviews: reviewsOf(items) };   // S3b: every item's approach reviews, one pass over the decisions
 }
 
 // DEC-a-808: when main got a deliverable, for the stuck fold's merge of a branch on main with no time of its own (no git call: the
 // row's merge, its merged PR's, else the supersede)
 const mainTsOf = d => Date.parse(d.merged_at || (d.prs || []).find(p => p.merged_at)?.merged_at || d.superseded?.at || '') || null;
+const supOf = d => !!d.superseded || d.record_state === 'superseded', onMainOf = d => supOf(d) || d.state === 'merged' || d.state === 'installed';
 
 /** the runs, DLVs and branches an item's links reach (a lane brings its runs + DLVs), its landed stages (last run id -> landedRun) and its merges:
- * mergesOf + every landed stage (a merge of the episode, as a branch on main: DEC-a-808). S3a F2: one list, read by derive and norn stuck --replay */
+ * mergesOf + every landed stage (a merge of the episode, as a branch on main: DEC-a-808) + a done run's next merge of its lane (S6). S3a F2: one list, read by derive and norn stuck --replay */
 export function reach(node, W) {
   const L = linksOf(node.links);
-  const runIds = new Set(L.run);
+  // look-pr S5 (RM-b-99: B10 queued with --item as RUN-b-2801, filled into RUN-b-2806 - the filled id is dropped below, so the stage had no
+  // row): a run: link reaches every run of its chain (linkedRuns); their stage rows, their lane's merges after a done end count
+  const runIds = linkedRuns(L.run, W.items);
   const runs = W.runs.filter(r => (L.lane.includes(r.data?.lane) || runIds.has(r.id)) && !['withdrawn', 'filled'].includes(r.state));
   const dlvs = new Set(L.dlv.map(id => W.dlvById[id]).filter(Boolean));
   for (const b of L.branch) for (const d of W.dlvByBranch[b] || []) dlvs.add(d);
@@ -171,7 +185,7 @@ export function reach(node, W) {
   for (const d of dlvs) {
     // RM-b-69: dropped = ended, NOT on main: the item reads as if that deliverable were not there (not shipped, not 'waits for its merge')
     if (d.dropped || d.record_state === 'dropped') continue;
-    const sup = !!d.superseded || d.record_state === 'superseded', onMain = sup || d.state === 'merged' || d.state === 'installed';   // unknown = cannot tell: not on main
+    const sup = supOf(d), onMain = onMainOf(d);   // unknown = cannot tell: not on main
     const tgtInstall = W.hasInstall && d.target !== 'main';
     br.set(d.branch, { name: d.branch, dlv: d.id, state: sup ? 'superseded' : d.state, on_main: onMain, at_target: sup || (tgtInstall ? d.state === 'installed' : onMain),
       days: d.days ?? null, ts: Date.parse(d.done_utc || '') || null, merges: d.merges.map(Date.parse), reverted: d.reverted ?? null, on_main_ts: onMain ? mainTsOf(d) : null });
@@ -183,7 +197,16 @@ export function reach(node, W) {
     br.set(b, { name: b, dlv: null, state, on_main: onMain, at_target: W.hasInstall ? state === 'installed' : onMain, days: null, ts: g?.ref_date ?? null, merges: [] });
   }
   const branches = [...br.values()], landed = landedStages(runs, branches, W);
-  return { L, runs, branches, landed, merges: [...mergesOf(runs, branches), ...[...landed.values()].map(l => l.ts)] };
+  // S6 (TRIAGE-P9 N2): `norn run --item` links the RUN, not its lane, so that lane's deliverable is in no list above and its merge never
+  // ended the episode. A done run that made a commit: the first merge after its end of a deliverable of its lane not reached already (a
+  // lane link brings them) is a merge of the item - a time only, no branch row; an earlier merge is an earlier stage's (landedRun's rule)
+  const seen = new Set(branches.map(b => b.dlv)), byRun = new Set();
+  for (const r of runs.filter(r => r.state === 'exited' && r.end?.outcome === 'done' && madeCommit(r, W.own(r.id)))) {
+    const end = runTs(r), t = (W.dlvByLane[r.data?.lane] || []).filter(d => !seen.has(d.id) && !d.dropped && d.record_state !== 'dropped')
+      .flatMap(d => d.merges.length ? d.merges.map(Date.parse) : onMainOf(d) ? [mainTsOf(d)] : []).filter(x => x > end).sort((a, b) => a - b)[0];
+    if (t) byRun.add(t);
+  }
+  return { L, runs, branches, landed, merges: [...mergesOf(runs, branches), ...[...landed.values()].map(l => l.ts), ...byRun] };
 }
 
 /**
@@ -198,7 +221,7 @@ export function derive(node, W) {
   const last = started.reduce((m, r) => Math.max(m, runTs(r)), 0) || null;
   const sm = new Map();
   for (const r of [...started].sort((a, b) => runTs(a) - runTs(b))) {
-    const key = r.data?.stage || '(run)', k = `${r.data?.lane || ''}/${key}`;
+    const key = stageOf(r), k = `${r.data?.lane || ''}/${key}`;
     const s = sm.get(k) || { key, lane: r.data?.lane ?? null, runs: 0 };
     s.runs++; s.state = runWord(r); s.run = r.id; s.ts = new Date(runTs(r)).toISOString(); sm.set(k, s);
   }
@@ -254,7 +277,7 @@ export function derive(node, W) {
   const lastEvidence = Math.max(last || 0, ...B.map(b => b.ts || 0)) || null;
   const spans = started.map(spanOf).sort((a, b) => Date.parse(a.from) - Date.parse(b.from));
   // META-CATCH S1: the stuck fold (runs / days / stopped in a row since the last merge; stuck.mjs) over reach's merges; a past item never flags
-  const stuck = stuckOf(runs, merges, W.stuck || stuckPolicy(), now, { past: PHASE[status] === 'past' });
+  const stuck = stuckOf(runs, merges, W.stuck || stuckPolicy(), now, { past: PHASE[status] === 'past', own: W.own });
   return { row, status, phase: PHASE[status], why, evidence, live: live.map(r => r.id), queued: queued.map(r => r.id), stages, branches, spans, first: spans[0]?.from ?? null,
     progress: { done: stages.filter(s => s.state === 'done').length + B.filter(b => b.at_target).length, total: stages.length + B.length },
     last: last ? new Date(last).toISOString() : null, last_evidence: lastEvidence ? new Date(lastEvidence).toISOString() : null, stuck, reviews: W.reviews[node.id] || [],
@@ -301,7 +324,7 @@ export function detect(node, d, W) {
 /** D3: live / recent (3 d) lanes, DONE-not-merged DLVs and active directives that no item (open or dropped) links */
 export function unplacedOf(nodes, W) {
   const L = linksOf(nodes.flatMap(n => n.links || []));
-  const runIds = new Set(L.run);
+  const runIds = linkedRuns(L.run, W.items);
   const lanes = new Set(L.lane);
   for (const r of W.runs) if (runIds.has(r.id) && r.data?.lane) lanes.add(r.data.lane);
   const dlvs = new Set(L.dlv), brs = new Set(L.branch);
@@ -400,7 +423,10 @@ export function world({ stateDir, project = {}, now = Date.now(), git = makeGit(
   };
   const docs = p => fs.existsSync(path.isAbsolute(p) ? p : path.join(project.root || path.dirname(path.resolve(stateDir)), p));
   rows = [...rows, ...copyItems(stateDir, 'deliverable').map(dlvCopyRow)];
-  const W = worldOf({ now, items: { ...st.items, ...Object.fromEntries(away.map(r => [r.id, r])) }, dlv: rows, branches, shas, docs, hasInstall, idle: idleOf(project.policy), policy: project.policy, home: homeOf(stateDir)?.id });
+  // run-own-commits S2: a run's own commits, the branches scan's count (branches.json, 760 kB here) - read once, on the first ask
+  let ownRuns;
+  const own = id => (ownRuns ??= readBranches(stateDir)?.runs || {})[id]?.own ?? null;
+  const W = worldOf({ now, items: { ...st.items, ...Object.fromEntries(away.map(r => [r.id, r])) }, dlv: rows, branches, shas, own, docs, hasInstall, idle: idleOf(project.policy), policy: project.policy, home: homeOf(stateDir)?.id });
   W.repo = cfg.repo || null;
   return W;
 }
@@ -580,7 +606,8 @@ export const writeRoadmapView = (stateDir, tree, file = roadmapViewPath(stateDir
 const RUNSIG_FILE = 'roadmap-runs.json';
 export function refreshRoadView(stateDir, project = {}) {
   const ids = new Set(Object.values(loadRoadmap(stateDir).items).flatMap(it => it.links.filter(l => l.startsWith('run:')).map(l => l.slice(4))));
-  const runs = loadState(stateDir).items, sig = [...ids].sort().map(id => `${id}=${runs[id]?.state ?? 'gone'}`).join(' ');
+  // look-pr S5: a filled run's state never changes again - the run it became (linkTip) signs for it
+  const runs = loadState(stateDir).items, sig = [...ids].sort().map(id => { const t = linkTip(runs, id); return `${id}=${runs[id]?.state ?? 'gone'}${t !== id ? `>${t}=${runs[t]?.state ?? 'gone'}` : ''}`; }).join(' ');
   const f = path.join(stateDir, 'views', RUNSIG_FILE);
   let last = ''; try { last = JSON.parse(fs.readFileSync(f, 'utf8')).sig ?? ''; } catch { /* never rendered here */ }
   if (sig === last) return 'fresh';

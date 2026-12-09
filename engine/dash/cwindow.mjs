@@ -1,6 +1,6 @@
 // controller-window W1 + W2 (PLAN 3.5, 6 W1 W2): the controller window on a desktop and on a phone. Mounted ONCE on the body, outside the page area (#main),
 // so a page change never rebuilds it: the conversation (chatview.mjs's root), the draft in its box and its scroll place live through
-// every page. Four states: minimized (a bar at the bottom right: project, what the controller does now with a clock, its last line, the
+// every page (cw-scroll B9: the place is the view's - when the chat shows again the window asks the view to put it back, view.back()). Four states: minimized (a bar at the bottom right: project, what the controller does now with a clock, its last line, the
 // count of what needs the owner), floating (452 x 640, moved by its head, resizable), docked (a 460 px column on the right: the page
 // gets narrower by it and nothing is covered; under 1,100 px it floats) and maximized (the page area). X2c (DEC-a-903): it is the
 // controller's one home - no page shows the conversation, so it hosts it from its first paint on every page, and the first open on a
@@ -82,6 +82,9 @@ export function barParts({ st = {}, last = '', count = 0, now = Date.now(), sent
   const since = typeof st.since === 'number' ? st.since : Date.parse(st.since ?? ''), line = String(last ?? '').split('\n').map(x => x.replace(/\s+/g, ' ').trim()).filter(Boolean).at(-1) ?? '';
   return { state: sentState({ ...st, since: Number.isFinite(since) ? since : null }, sent, now).text, last: line.length > 160 ? line.slice(0, 159) + '…' : line, count: count > 0 ? String(count) : '' };
 }
+/** cw-looks B8: the mark of what needs the owner, the bell + the count - the bar's and the phone header's (index.html #needs-btn), one look
+ *  for one number. n is a count of ours (markup, not text) */
+export const needsMark = n => icon('bell', 14) + n;
 /** the on-screen keyboard from the visual viewport: { top, bottom } px of the layout viewport it leaves out (0, 0 = none). Under 80 px is a
  *  browser's toolbar, not keys; a pinch zoom shrinks the visual viewport too and is not a keyboard */
 export function keyboard(vv, vh) {
@@ -99,7 +102,7 @@ function load(store) {
 /** o: { doc, win, store (localStorage), chat (the conversation's root node), last () -> its newest words, stop () the running turn,
  *  now, every / clear (setInterval / clearInterval: the bar's clock), top () -> px above the page area (the header and the page bar),
  *  inbox (view) -> Promise<HTML> the panel's view, drawn (el) after each panel paint (index.html: the answer marks, the prose chips),
- *  home (project) -> Promise<GET /api/home> the feed, view { side, status, filter } the conversation's, menu (text, status) -> HTML the "/" menu,
+ *  home (project) -> Promise<GET /api/home> the feed, view { side, status, filter, back } the conversation's, menu (text, status) -> HTML the "/" menu,
  *  open (p) the window's project changed to one with a conversation (M1b: re-point the chat), later (fn, ms) setTimeout, fail (error) a feed read that failed, headDrawn () the head redrawn with a choice kept in its selects }
  *  -> { el, bar, box, mode, fed, shows, set, page, project, projects, status, count, paint, move, size, place, question, sent, inboxPoke, feedPoke, slash } */
 export function createWindow({ doc = globalThis.document, win = globalThis.window, store = globalThis.localStorage, chat, last = () => '', stop = () => {}, now = () => Date.now(), every = (fn, ms) => globalThis.setInterval(fn, ms), clear = h => globalThis.clearInterval(h), top = () => 0, inbox: read = null, drawn = () => {},
@@ -107,7 +110,7 @@ export function createWindow({ doc = globalThis.document, win = globalThis.windo
   const s = { mode: win.innerWidth > PHONE ? 'docked' : 'minimized', open: 'docked', x: null, y: null, w: FLOAT_W, h: FLOAT_H, panel: false, filter: 'all', pick: null, ...load(store) };
   let hosting = false, fSeq = 0, fOut = false, fAgain = false, fed = null, approvals = 0, hOn = false, hHtml = null, act = 0;   // hOn: the "..." head shown; hHtml its last markup; act: the "/" menu's active row   // X2a: the window hosts the conversation (its feed read on the change), the feed's read number / one out / a poke meanwhile, its last status, its approvals
   let tab = '', view = 'needs', qOn = null, qGo = false, pOn = false, seq = 0, html = null;   // the page shown, the panel's view, the question a link opened it on (qGo: not yet brought into view), the panel shown, its read's number, its last HTML
-  let sent = null, proj = '', st = {}, n = 0, ticker = null, keep = { top: 0, end: true }, drag = null, resizing = false, placed = null, rootDock = null, rootTop = null, rootBar = null, pane = 'chat', kb = { top: 0, bottom: 0 }, stopped = false, hp = '', names = null, swKey = null;   // hp: the header's project, names: the registered ones (M1b); sent: a taken send its turn has not shown yet (X2c); pane: the sheet's tab; kb: keyboard()
+  let sent = null, proj = '', st = {}, n = 0, ticker = null, drag = null, resizing = false, placed = null, rootDock = null, rootTop = null, rootBar = null, pane = 'chat', kb = { top: 0, bottom: 0 }, stopped = false, hp = '', names = null, swKey = null;   // hp: the header's project, names: the registered ones (M1b); sent: a taken send its turn has not shown yet (X2c); pane: the sheet's tab; kb: keyboard()
   const mk = (tag, cls, text) => { const x = doc.createElement(tag); if (cls) x.className = cls; if (text) x.textContent = text; return x; };
   const el = mk('div', 'cw'); el.id = 'cwin'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', 'Controller'); el.hidden = true;
   const bar = mk('div', 'cw-bar'); bar.setAttribute('role', 'button'); bar.setAttribute('tabindex', '0'); bar.title = 'Open the controller';
@@ -153,16 +156,14 @@ export function createWindow({ doc = globalThis.document, win = globalThis.windo
 
   const save = () => { try { store.setItem(KEY, JSON.stringify({ pick: s.pick, mode: s.mode, open: s.open, x: s.x, y: s.y, w: s.w, h: s.h, panel: s.panel, filter: s.filter })); } catch { /* private mode, a full quota: kept for this page only */ } };
   const shown = () => layout(s, win.innerWidth, win.innerHeight);
-  const atEnd = () => chat.scrollHeight - chat.scrollTop - chat.clientHeight < 60;
-  const back = () => { chat.scrollTop = keep.end ? chat.scrollHeight : keep.top; };   // a moved or re-shown node lost its scroll offset: put it back (pinned to the newest if it was)
-  chat.addEventListener('scroll', () => { if (shown().mode !== 'minimized') keep = { top: chat.scrollTop, end: atEnd() }; });
+  const back = () => conv?.back();   // a moved or re-shown node lost its scroll offset: the view puts its place back (B9: the place is the view's)
   function paint() {
     const P = barParts({ st, last: last(), count: n, now: now(), sent });
     const all = proj === 'all', name = all ? 'all projects' : proj, state = all ? '' : P.state, line = all ? '' : P.last;   // all projects: no one chat to say
     bProj.textContent = name; hProj.textContent = name; bLast.textContent = line; bLast.title = line; bLast.hidden = !line;   // none: the project takes its room (CSS)
     const clock = st.busy ? / · (\d+:\d\d)\b/.exec(state)?.[1] ?? '' : '';   // home.mjs chatState: "doing · m:ss"
     for (const x of [bState, hState]) { const d = x.children[0]; x.children[1].textContent = state; x.title = d.title = state; d.setAttribute('aria-label', state); x.dataset.clock = clock; x.classList.toggle('busy', !!st.busy); d.classList.toggle('busy', !!st.busy); }
-    html1(bCount, P.count ? icon('bell', 14) + P.count : ''); bCount.hidden = !P.count; bCount.title = P.count ? `${P.count} need you` : '';
+    html1(bCount, P.count ? needsMark(P.count) : ''); bCount.hidden = !P.count; bCount.title = P.count ? `${P.count} need you` : '';
     html1(ibtn, icon('inbox') + '<span class="cw-wd">Inbox</span>' + (P.count ? `<b class="cw-n">${P.count}</b>` : '')); ibtn.setAttribute('aria-label', P.count ? `Inbox, ${P.count} need you` : 'Inbox');
     const mw = fed?.model ? [String(fed.model).replace(/^claude-/, '').replace(/-\d.*$/, ''), fed.effort].filter(Boolean).join(' · ') : '';   // the model's words as the picker's chip says them
     html1(more, icon('sliders') + (mw ? `<span class="cw-wd">${esc(mw)}</span>` : ''));
@@ -200,7 +201,7 @@ export function createWindow({ doc = globalThis.document, win = globalThis.windo
     const dock = off ? 0 : L.dock; if (dock !== rootDock) { rootDock = dock; root.style.setProperty('--cw-dock', dock + 'px'); root.classList.toggle('cw-docked', !!dock); }
     const t = !off && L.mode === 'maximized' ? top() : rootTop ?? 0;
     if (t !== rootTop) { rootTop = t; root.style.setProperty('--cw-top', t + 'px'); }
-    const barred = !off && min; if (barred !== rootBar) { rootBar = barred; root.classList.toggle('cw-barred', barred); }   // a phone's page keeps room for the bar (CSS)
+    const barred = !off && min; if (barred !== rootBar) { rootBar = barred; root.classList.toggle('cw-barred', barred); }   // while the bar shows, the page at every width keeps a foot under its last row for it (CSS, B11)
     for (const [m, x] of btns) x.setAttribute('aria-pressed', String(m === L.mode));
     html1(stopB, icon('stop') + (stopped ? 'Stopping' : 'Stop')); stopB.disabled = stopped;   // B6: a click shows at once; off until the status says the turn ended
     for (const [p, x] of tabBtns) x.setAttribute('aria-selected', String(p === pane));

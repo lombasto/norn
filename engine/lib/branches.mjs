@@ -14,7 +14,7 @@ import { spawn } from 'node:child_process';
 import { boundedAsync } from './bounded.mjs';
 import { fileURLToPath } from 'node:url';
 import { makeGit, workOnMain } from './dlvgit.mjs';
-import { ownRevs } from './gitfacts.mjs';
+import { ownRevs, dirtyLinesAsync } from './gitfacts.mjs';
 import { loadState, record, idNum, laneNameIn, homeOf } from './records.mjs';
 import { liveRuns } from './runs.mjs';
 import { deliverableConfig, loadDeliverables, deliverablesView } from './deliverables.mjs';
@@ -166,8 +166,10 @@ export async function scanBranches(repo, { main = 'main', remote = 'origin', git
   await pool(worktrees, async w => {
     w.missing = w.prunable || !(await fs.promises.access(w.path).then(() => true, () => false));
     const st = w.missing ? null : await G(['status', '--porcelain'], w.path);
-    w.dirty = st === null ? null : lines(st).length;
-    if (w.dirty) w.files = dirtyNames(lines(st));
+    // stat-dirty S2: a size-only ` M` (line ends turned back after the commit) is no uncommitted file: not counted, not named
+    const d = st === null ? null : await dirtyLinesAsync(lines(st), args => G(args, w.path));
+    w.dirty = d === null ? null : d.length;
+    if (w.dirty) w.files = dirtyNames(d);
   });
   return { at: new Date(now).toISOString(), repo: fwd(repo), main, remote, main_sha: mainSha, refs,
     worktrees: worktrees.map(w => ({ path: w.path, branch: w.branch, head: w.head, dirty: w.dirty, ...(w.files ? { files: w.files } : {}), missing: w.missing, primary: pathKey(w.path) === pathKey(primary) })),

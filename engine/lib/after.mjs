@@ -3,6 +3,7 @@
 // records of the SAME state dir (ids are per state). Level-triggered: a condition is evaluated from the records every time.
 import { loadState, fold, readEvents, recordsFile, idNum } from './records.mjs';
 import { NID } from './nid.mjs';
+import { CONTINUES } from './runchain.mjs';
 import fs from 'node:fs';
 import { makeGit, workOnMain } from './dlvgit.mjs';
 import { dlvMerged, lastEv } from './dlvmerge.mjs';
@@ -77,32 +78,40 @@ export function checkRefs(stateDir, after = [], inputs = []) {
 // after-chain S1 (MAIL-a-684: 17 Sappers runs queued for days behind a run whose work went on under another id): THE successor walk of a
 // run, every reader's (makeEval, plan.mjs). A live run or one that ended DONE is the end; else its forward link - its fill (fill.next),
 // its re-queue (withdraw.next, norn requeue), its resume (resume.next: a HANDOFF's auto-resume, a lost run's relaunch, a nudge) - else the
-// newest run that names it as the run it continues (BACK: runs.mjs CONTINUES as recorded - a hand resume with --parent after a refused
+// newest run that names it as the run it continues (runchain.mjs CONTINUES, the one list of those fields - a hand resume with --parent after a refused
 // auto-resume, a limit re-queue, a fallback, a resume whose forward event was never written), followed to the end.
-const BACK = ['from_queue', 'resume_of', 'requeue_of', 'fallback_of', 'replaces', 'parent'];
 const LIVE = ['queued', 'running', 'claimed'];   // claimed: a node runs it (META-GTP-FED)
 // RUN-n -> the newest run naming it, built once per records map (a fold is a new object on every change; buildPlan follows every run of a
 // group): a helper / check-in naming it as parent is its work, not its continuation
 const BACK_IX = new WeakMap();
 function backIndex(runs) {
   const ix = new Map(), put = (p, x) => { if (!ix.has(p) || idNum(x.id) > idNum(ix.get(p).id)) ix.set(p, x); };
-  for (const x of Object.values(runs).filter(x => x.kind === 'run' && x.data?.role !== 'helper' && x.data?.kind !== 'checkin')) new Set(BACK.map(k => x.data?.[k]).filter(p => p && p !== x.id)).forEach(p => put(p, x));
+  for (const x of Object.values(runs).filter(x => x.kind === 'run' && x.data?.role !== 'helper' && x.data?.kind !== 'checkin')) new Set(CONTINUES.map(k => x.data?.[k]).filter(p => p && p !== x.id)).forEach(p => put(p, x));
   return ix;
 }
 const backOf = (runs, r) => { if (!BACK_IX.has(runs)) BACK_IX.set(runs, backIndex(runs)); return BACK_IX.get(runs).get(r.id) ?? null; };
-export function follow(runs, r, seen = new Set()) {
-  if (!r || seen.has(r.id)) return r;
-  seen.add(r.id);
-  if (LIVE.includes(r.state) || (r.state === 'exited' && r.end?.outcome === 'done')) return r;
-  let n = null;
-  if (r.state === 'filled' && r.fill?.next) {
-    n = runs[r.fill.next];   // META-GTP-FED: filled by a node's done claim = its run ended there with the claim's outcome + head
-    if (!n && r.fill.node) return { ...r, id: r.fill.next, state: 'exited', end: { outcome: r.fill.outcome ?? 'crash', head: r.fill.head }, node: r.fill.node };
-  } else if (r.state === 'withdrawn' && r.withdraw?.next) n = runs[r.withdraw.next];
-  else if (r.resume?.next) n = runs[r.resume.next];
-  n ??= backOf(runs, r);
-  return n && !seen.has(n.id) ? follow(runs, n, seen) : r;
+// road-match S2: the walk as a list - r and each run after it, in order (the road fold reads every run of the chain as the item's work)
+/** chain(runs { RUN-n: run }, r, seen) -> [r, ..., the run r became]; [] when r is none or seen */
+export function chain(runs, r, seen = new Set()) {
+  const out = [];
+  while (r && !seen.has(r.id)) {
+    seen.add(r.id); out.push(r);
+    if (LIVE.includes(r.state) || (r.state === 'exited' && r.end?.outcome === 'done')) break;
+    let n = null;
+    if (r.state === 'filled' && r.fill?.next) {
+      n = runs[r.fill.next];   // META-GTP-FED: filled by a node's done claim = its run ended there with the claim's outcome + head
+      if (!n && r.fill.node) { out.push({ ...r, id: r.fill.next, state: 'exited', end: { outcome: r.fill.outcome ?? 'crash', head: r.fill.head }, node: r.fill.node }); break; }
+    } else if (r.state === 'withdrawn' && r.withdraw?.next) n = runs[r.withdraw.next];
+    else if (r.resume?.next) n = runs[r.resume.next];
+    r = n ?? backOf(runs, r);
+  }
+  return out;
 }
+export function follow(runs, r, seen) { return chain(runs, r, seen).at(-1) ?? r; }
+// look-pr S5 (RM-b-99 / PR #825: norn run --queue --item linked run:RUN-b-2801, its fill started RUN-b-2806 and no reader matched the DONE
+// run to the link, so a look item's PR merged unheld): the run a run: link stands for, by the one walk above - the id itself when it has no record
+/** linkTip(runs { RUN-n: run }, id) -> the id of the run the linked run became (follow) */
+export const linkTip = (runs, id) => (runs?.[id] ? follow(runs, runs[id]).id : id);
 
 /**
  * makeEval(stateDir, { git }) -> cond => { met: bool, gone: why | null }. gone = the condition can no longer be met (Q withdrawn /

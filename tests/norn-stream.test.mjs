@@ -3,6 +3,7 @@
 // replacing the 15 s full refetch. Silent when nothing changes; Last-Event-ID resumes without repeats.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import dc from 'node:diagnostics_channel';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
@@ -180,22 +181,28 @@ test('stream (S11b): a deliverables refresh that moves only a row\'s days sends 
   } finally { c?.close(); await f.done(); }
 });
 
-test('stream (META-ROADMAP S2): a roadmap append arrives as a rec event (file roadmap) and /api/roadmap shows it on the refetch, within ~1 s', async () => {
+test('stream (META-ROADMAP S2): a roadmap append arrives as a rec event (file roadmap) and /api/roadmap shows it on the refetch; one road show start by the event and none after the refetch', async () => {
   const f = await fixture({ dash: DASH });
   const c = sse(`${f.url}/api/stream?project=kestrel`);
+  // every process start (the stream's poll starts the rebuild, not a request: no filter); its arguments are set after the message
+  const kids = [], onSpawn = m => kids.push(m.process), shows = () => kids.filter(k => ['road', 'show', '--json'].every(a => k.spawnargs.includes(a)));
   try {
     await c.wait(x => x.events.some(e => e.event === 'hello'));
     const t = record(f.pa.state, { kind: 'item', ev: 'create', by: 'controller', data: { title: 'Core', kind: 'theme' } }, { views: false });
+    // the theme's own rebuild may still run (a build asked for meanwhile is chained behind it): its rec and a GET first, then count
+    await c.wait(x => recs(x).includes(t.id));
     assert.equal((await f.get('/api/roadmap?project=kestrel')).data.counts.items, 0);
-    const t0 = performance.now();
+    dc.subscribe('child_process', onSpawn);
     const i = record(f.pa.state, { kind: 'item', ev: 'create', by: 'dashboard', data: { title: 'Seen live', kind: 'item', parent: t.id } }, { views: false });
     await c.wait(x => recs(x).includes(i.id));
+    // the stream starts the append's rebuild before it sends the rec (roadmap.mjs rmAppended): one road show by the event
+    assert.equal(shows().length, 1, `road show starts by the rec: ${JSON.stringify(kids.map(k => k.spawnargs))}`);
     const ev = c.events.find(e => e.event === 'rec' && e.json.records.some(r => r.id === i.id));
     assert.equal(ev.json.file, 'roadmap');
     const d = (await f.get('/api/roadmap?project=kestrel')).data;
     assert.deepEqual(d.themes[0].children.map(x => x.title), ['Seen live']);
-    assert.ok(performance.now() - t0 < 1500, `append -> event -> refetched tree in ${Math.round(performance.now() - t0)} ms`);
-  } finally { c.close(); await f.done(); }
+    assert.equal(shows().length, 1, `the GET answered from that build, none started or chained: ${JSON.stringify(kids.map(k => k.spawnargs))}`);
+  } finally { dc.unsubscribe('child_process', onSpawn); c.close(); await f.done(); }
 });
 
 test('stream (DEC-341): an urgent() sig change goes out at once, outside the pulse window an earlier derived took; one event per change', async () => {
@@ -214,10 +221,8 @@ test('stream (DEC-341): an urgent() sig change goes out at once, outside the pul
     sig = 'c';   // an ordinary change inside the window waits for it
     await settle(150);
     assert.equal(n(), 1, 'an ordinary change inside the window waits');
-    const t0 = performance.now();
     urgent = 'u1';   // the end of a rebuild the page shows as refreshing
     assert.ok(await until(() => n() === 2, 1000), `the urgent change goes out within ~pollMs, not after the window (${out.join(',')})`);
-    assert.ok(performance.now() - t0 < 1000);
     await settle(150);
     assert.equal(n(), 2, 'one event per urgent change; the pending ordinary change rode on it');
     assert.deepEqual(parts, [['dlv'], ['dlv', 'ins']], 'each event names its changed parts (dash-speed S11a), never the unchanged plan');

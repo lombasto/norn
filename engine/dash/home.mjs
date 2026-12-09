@@ -210,8 +210,8 @@ export const answerBtn = q => `<button class="primary" data-act="answer" data-pr
 const SHORT = m => String(m ?? '').replace(/^claude-/, '').replace(/-\d.*$/, '');
 // cw-looks B5 (LOOK F9, F26, owner choice 9): a run or merge row is ONE quiet line - its icon (play started; done, stop, or retry for a
 // hand-off, at its end; merge for a merge), the id, the worker and lane, a note cut to the line, the time always at its right end. No
-// pixel tag: the eye goes to the one loud row, what needs the owner. B6 (the controller's look at B5): a started run's mark is the head's
-// filled dot in the running colour (the 12 px play read as a disclosure arrow before a row that opens nothing); the line's whole words
+// pixel tag: the eye goes to the one loud row, what needs the owner. B6 (the controller's look at B5) + B7: a started run's mark is the
+// head's busy mark, the accent dot with its ring (the 12 px play read as a disclosure arrow before a row that opens nothing); the line's whole words
 // (full: the note's plain words) are its title, so a cut line is read on hover (a phone wraps it: base.css)
 const END = { done: ['done', 'ok'], stopped: ['stop', 'bad'], killed: ['stop', 'bad'], lost: ['stop', 'bad'], handoff: ['retry', 'run'] };
 const runLine = (e, ctx, ic, note, full) => `<div class="runline" title="${esc([e.run, ctx.dwarves?.[e.dwarf]?.name, e.lane, e.stage !== 'MERGE' && e.stage, full, fmtTime(e.ts)].filter(Boolean).join(' · '))}">${e.stage === 'MERGE' || e.cat === 'merge' ? icon('merge', 12) : ic === 'dot' ? '<i class="rdot" aria-hidden="true"></i>' : icon(ic, 12)}${rid(e.run)}${dwarfName(ctx.dwarves?.[e.dwarf] ?? null)}${e.lane ? ` <b>${esc(e.lane)}</b>` : ''}${e.stage && e.stage !== 'MERGE' ? ` · ${esc(e.stage)}` : ''}${note ? `<span class="rnote">${note}</span>` : ''}<span class="rtime">${fmtTime(e.ts)}</span></div>`;
@@ -242,8 +242,9 @@ export function createOutbox() {
     entries: () => [...m],
   };
 }
-// a refused send's one button: it sends the same words again (a reload instead, beside it, when the page is too old to send)
-export const retryBtn = (act, data = {}) => `<button class="ghost" data-act="${esc(act)}"${Object.entries(data).map(([k, v]) => ` data-${k}="${esc(v)}"`).join('')}>Retry</button>`;
+// a refused send's one button: it sends the same words again (a reload instead, beside it, when the page is too old to send). B12: each its
+// icon - retry (the words again) and reload (the page again), two acts side by side, so two drawings
+export const retryBtn = (act, data = {}) => `<button class="ghost" data-act="${esc(act)}"${Object.entries(data).map(([k, v]) => ` data-${k}="${esc(v)}"`).join('')}>${icon('retry')}Retry</button>`;
 // the owner's words in the thread from the tap on, until the server's own line replaces them; S14: refused, they stay, marked failed
 // with the reason and a Retry (f: the outbox entry). cw-looks B4 (F12): said here only (no page banner, the words not back in the box), so
 // its Retry is the one act: the retry icon and its word, 28 px (cwindow.css)
@@ -308,7 +309,7 @@ export const guardDue = (why = []) => !why.length || why.includes('all') || why.
 const HOLD = { sending: 'your send is answered', overlay: 'the open panel is closed', unsaved: 'no box holds unsaved text', typing: 'you stop typing' };
 export const reloadHold = ({ sending = 0, overlay = false, unsaved = false, typing = false } = {}) => (sending ? HOLD.sending : overlay ? HOLD.overlay : unsaved ? HOLD.unsaved : typing ? HOLD.typing : null);
 export const newerLine = hold => `This page is older than the running dashboard · ${!hold ? 'reloading ...' : `it reloads by itself once ${esc(hold)} · <button class="lnk" data-act="reload-keep" title="Reload this page now: ${hold === HOLD.typing ? 'what you typed is kept' : 'your drafts are kept, what is no draft is not'}">reload now</button>`}`;
-export const reloadBtn = '<button class="ghost" data-act="reload-keep">Reload (your text is kept)</button>';   // beside a send refused for good
+export const reloadBtn = `<button class="ghost" data-act="reload-keep">${icon('reload')}Reload (your text is kept)</button>`;   // beside a send refused for good
 function card(e, ctx) {
   const at = fmtTime(e.ts);
   if (e.kind === 'you') return `<div class="who">you · ${at}</div><div class="bubble txt">${block(e.text, ctx)}</div>`;
@@ -333,7 +334,7 @@ function card(e, ctx) {
   // inbox-thread S7: a question closed with a reply the owner has not read (the Inbox keeps it, resolved): the reply and Got it, no answer buttons
   if (e.kind === 'question' && e.resolved) return `<div class="head">${tag('ok', 'RESOLVED')}${rid(e.id)} <b class="ttl">${line(e.title, ctx)}</b><span class="spacer"></span><span class="mute small">${esc(e.lane ?? '')} · ${at}</span></div>
     <div class="txt"><span class="mute">${esc(e.closing.who === 'checkin' ? 'controller (check-in)' : e.closing.who)}:</span> ${line(e.closing.text, ctx)}</div>
-    <div class="acts"><button class="primary" data-act="got-it" data-project="${esc(e.project ?? ctx.project)}" data-id="${esc(e.id)}" data-seen="${esc(e.closing.seq)}">Got it</button><button class="ghost" data-act="cw-panel" data-id="${esc(e.id)}">${icon('go', 14)}open</button></div>`;
+    <div class="acts"><button class="primary" data-act="got-it" data-project="${esc(e.project ?? ctx.project)}" data-id="${esc(e.id)}" data-seen="${esc(e.closing.seq)}">${icon('tick')}Got it</button><button class="ghost" data-act="cw-panel" data-id="${esc(e.id)}">${icon('go', 14)}open</button></div>`;
   // B5: the card's option rows and its one Answer in a .q (the page's pick finds both there); the words go in the panel, opened on it
   if (e.kind === 'question') { const pj = e.project ?? ctx.project, q = { ...e, project: pj };   // the body as the Inbox draws it (pages/inbox.mjs proseCx)
     return `<div class="head">${tag('needs', 'NEEDS YOU')}${rid(e.id)} <b class="ttl">${line(e.title, ctx)}</b><span class="spacer"></span><span class="mute small">${esc(e.lane ?? '')} · ${at}</span></div>
@@ -341,13 +342,13 @@ function card(e, ctx) {
       <div class="qanswer">${answerBtn(q)}<button class="ghost" data-act="cw-panel" data-id="${esc(e.id)}">${icon('pencil', 14)}answer in your words</button></div></div>`; }
   if (e.kind === 'approval') { const live = e.state === 'pending' && e.id, pj = esc(e.project ?? ctx.project);
     const acts = e.state && e.state !== 'pending' ? `<span class="tag tag-${e.state === 'approved' ? 'ok' : 'bad'}">${esc(APPROVAL_SAID[e.state] ?? e.state)}</span>`
-      : live ? `<button class="approve" data-act="approve" data-id="${esc(e.id)}" data-verdict="approve" data-project="${pj}">Approve once</button><button class="deny" data-act="approve" data-id="${esc(e.id)}" data-verdict="deny" data-project="${pj}">Deny</button>`
-      : '<button class="approve" disabled title="no approval id: nothing to decide">Approve once</button><button class="deny" disabled title="no approval id: nothing to decide">Deny</button>';
+      : live ? `<button class="approve" data-act="approve" data-id="${esc(e.id)}" data-verdict="approve" data-project="${pj}">${icon('tick')}Approve once</button><button class="deny" data-act="approve" data-id="${esc(e.id)}" data-verdict="deny" data-project="${pj}">${icon('close')}Deny</button>`
+      : `<button class="approve" disabled title="no approval id: nothing to decide">${icon('tick')}Approve once</button><button class="deny" disabled title="no approval id: nothing to decide">${icon('close')}Deny</button>`;
     return `<div class="head">${tag('ok', 'YOUR OK')}<b class="ttl">${line(e.title, ctx)}</b>${e.id ? `<span class="spacer"></span><span class="mute small">${esc(e.id)} · ${at}</span>` : ''}</div><div class="txt">${line(e.text, ctx)}${e.command ? ` <code>${esc(e.command)}</code>` : ''}</div>
     <div class="acts">${acts}${live && fin(e.timeout_min) ? `<span class="mute">waits ${e.timeout_min} min, then denies + pings you</span>` : ''}</div>`; }
   if (e.kind === 'done') { const undo = e.undone ? '<span class="mute">undone</span>'
-      : e.undo && Number.isInteger(e.line) ? `<button data-act="undo" data-line="${e.line}" data-project="${esc(e.project ?? ctx.project)}" title="${esc(UNDO_SAID[e.undo.verb] ?? 'undo')}">Undo</button>`
-      : '<button disabled title="this act has no undo verb">Undo</button>';
+      : e.undo && Number.isInteger(e.line) ? `<button data-act="undo" data-line="${e.line}" data-project="${esc(e.project ?? ctx.project)}" title="${esc(UNDO_SAID[e.undo.verb] ?? 'undo')}">${icon('undo')}Undo</button>`
+      : `<button disabled title="this act has no undo verb">${icon('undo')}Undo</button>`;
     return `<div class="head">${tag('ok', 'DONE')}<b class="ttl">${line(e.title, ctx)}</b></div>${(e.lines || []).map(l => `<div class="txt">${line(l, ctx)}</div>`).join('')}
     <div class="acts">${e.hold ? `<span class="hold">lane ${esc(e.hold)} held by this chat${e.until ? ` until ${fmtTime(e.until)}` : ''}</span>` : ''}${undo}</div>`; }
   if (e.kind === 'show') return `<div class="who">shown · ${at}</div><div class="txt">${e.caption ? `${line(e.caption, ctx)} ` : ''}<code>${esc(e.path)}</code></div>${shots(e.images, ctx.project)}${e.excerpt ? `<pre class="excerpt">${esc(e.excerpt)}</pre>` : ''}`;

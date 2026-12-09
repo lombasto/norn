@@ -17,8 +17,14 @@
 .rfold{display:block;width:100%;text-align:left;padding:4px 2px;border:0;border-radius:0;background:none;color:var(--mute);font:inherit;font-size:12px}.rfold:hover{background:var(--soft)}.rfoldrow td{padding:2px 10px}
 .rd-head{display:flex;flex-direction:column;gap:6px;padding-bottom:10px;border-bottom:1px solid var(--line)}
 .rdoc.drawer{display:block;overflow:auto;overscroll-behavior:contain;min-width:0}.rd-title .spacer{flex:1}
+/* runs-size S2d: the Result's label column is a fixed 8em, which no label can widen, so no value drawn while the details load moves when
+   they arrive. A max-content floor did not hold: Linux's font draws "own commits" (a loaded label) 6.7em wide, past a 6.5em floor; 8em
+   leaves a wide font room, and a label longer still wraps inside its cell */
+#run-result>.kv{grid-template-columns:8em minmax(0,1fr)}#run-result>.kv>span.mute{min-width:0;overflow-wrap:anywhere}
+/* the phone's close box (44 px) hangs 8 px above the title, its foot 36 px into it: a title of 40 px or more puts the tabs, 6 px under
+   the title, 10 px below the box; the title's line stays at its top */
 @media (max-width:700px){.runs-filters input[type=search]{flex:1 1 7em}
-  .rdoc.drawer{width:100vw;border-left:0;padding:10px 12px}.rd-title{position:relative;padding-right:44px}.rd-title .xclose{position:absolute;top:-8px;right:-8px}
+  .rdoc.drawer{width:100vw;border-left:0;padding:10px 12px}.rd-title{position:relative;padding-right:44px;min-height:40px;align-content:flex-start}.rd-title .xclose{position:absolute;top:-8px;right:-8px}
   .rfeed{min-height:32px;min-width:32px}
   .runtab thead{display:none}.runtab tr{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1fr);gap:4px 10px;padding:8px 10px;border-bottom:1px solid var(--line)}
   .runtab td{border:0;padding:0;min-width:0;overflow-wrap:anywhere;white-space:normal}.runtab td[data-label]::before{content:attr(data-label);display:block;font-size:11px;color:var(--mute)}
@@ -46,6 +52,7 @@
 .rd-sec p{margin:4px 0}.rd-sec p.warn{color:var(--warn)}.rd-sec p.bad{color:var(--bad)}
 /* readable-text S4: the run's summary and why, each a block across the drawer above the facts grid (a long why in a grid cell was a column) */
 .rd-said{display:flex;flex-direction:column;gap:6px;margin:0 0 8px;min-width:0}.rd-text{min-width:0;overflow-wrap:anywhere}.rd-text>.mute{display:block}
+.rd-saved{min-width:0;overflow-wrap:anywhere}
 .rd-alarm{padding:8px 10px;border:1px solid var(--warn);border-radius:8px;background:var(--warn-bg);margin-bottom:6px}
 .rd-tline{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center}
 .rd-beads{display:flex;gap:8px;align-items:center;margin-top:4px}.beads{display:inline-flex;gap:4px}.beads i{width:10px;height:10px;border-radius:50%;border:2px solid var(--run)}.beads i.now{background:var(--run)}

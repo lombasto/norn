@@ -95,19 +95,27 @@ test('the Lanes rows: a type chip naming its signal and the output in words; the
 
 test('the Runs page: a row\'s lane - a worker (lane · stage, linked to its row), a MERGE, a check-in; the agent cell holds the dwarf (else the kind word)', () => {
   const tree = [
-    { id: 'RUN-7', dwarf: { id: 'oin', name: 'Óin' }, kind_word: null, kind: 'worker', state: 'running', executor: 'claude', lane: 'gen', stage: 'S1', project: 'kestrel', started: new Date().toISOString(), children: [], helpers: { n: 1, running: 0, tokens: 1200 } },
+    { id: 'RUN-7', dwarf: 'oin', kind_word: null, kind: 'worker', state: 'running', executor: 'claude', lane: 'gen', stage: 'S1', project: 'kestrel', started: new Date().toISOString(), children: [], helpers: { n: 1, running: 0, tokens: 1200 } },
     { id: 'RUN-8', dwarf: null, kind_word: 'merge', kind: 'worker', state: 'exited', outcome: 'done', executor: 'claude', lane: 'gen', stage: 'MERGE', project: 'kestrel', started: new Date().toISOString(), children: [] },
     { id: 'RUN-9', dwarf: null, kind_word: 'check-in', kind: 'checkin', state: 'exited', outcome: 'done', executor: 'claude', lane: 'checkin', project: 'kestrel', started: new Date().toISOString(), children: [] },
   ];
-  const html = renderTab('runs', { tree }, { project: 'kestrel', now: Date.now() }), node = id => html.split('id="node-').find(x => x.startsWith(`${id}"`));
+  const dwarves = { oin: { id: 'oin', name: 'Óin' } }, html = renderTab('runs', { tree, dwarves }, { project: 'kestrel', now: Date.now() }), node = id => html.split('id="node-').find(x => x.startsWith(`${id}"`));
   // a8b060ac: Runs is one table again (a row's cells are <td>), and the run document is the drawer of the picked row (ctx.run)
   assert.match(node('RUN-7'), /<td class="rlane" data-label="lane"><a class="lanelink" data-act="rid" data-rid="L:gen" href="\?project=kestrel&tab=lanes&show=needs,running,stopped,waiting,planned,land,away,parked,today,old,archived">gen<\/a> · S1<\/td>/);
   // ff1f96e9 (R1): the run cell holds the id (ui-pass S5: and its Feed cue), the agent cell the dwarf
   assert.match(node('RUN-7'), /<td class="rwho" data-label="run"><span class="id">RUN-7<\/span> <button class="lnk rcue" data-act="run-feed"[^>]*>Feed ›<\/button> <\/td>\s*<td class="ragent" data-label="agent"> <a class="aname" href="\?tab=dwarves&amp;dwarf=oin" data-dwarf="oin">Óin<\/a><\/td>/);
   assert.match(node('RUN-8'), /<td class="rwho" data-label="run"><span class="id">RUN-8<\/span> <button class="lnk rcue" data-act="run-feed"[^>]*>Feed ›<\/button> <\/td>\s*<td class="ragent" data-label="agent"> <span class="mute">merge<\/span><\/td>/, 'no dwarf: the kind word');
-  assert.match(renderTab('runs', { tree }, { project: 'kestrel', now: Date.now(), run: 'RUN-7' }), /id="run-doc" data-run="RUN-7"[^]*?<span class="mute">helpers<\/span><span>1, 1,200 tok<\/span>/, 'the helpers in the run document');
+  assert.match(renderTab('runs', { tree, dwarves }, { project: 'kestrel', now: Date.now(), run: 'RUN-7' }), /id="run-doc" data-run="RUN-7"[^]*?<span class="mute">helpers<\/span><span>1, 1,200 tok<\/span>/, 'the helpers in the run document');
   assert.match(node('RUN-8'), /<span class="chip done">done<\/span>[^]*?<td class="rlane" data-label="lane"><a [^>]*>gen<\/a> · MERGE<\/td>/);
   assert.match(node('RUN-9'), /<td class="rlane" data-label="lane">check-in<\/td>/);
+  // runs-size S2c: a row's lane card is the answer's lane_cards (by project and lane), put back with the row's stage; a check-in has none,
+  // and a card on the row itself is no answer's shape: not read
+  const gen = { lane: 'gen', objective: 'relief maps', type: 'build', last: null, next: null }, cardHtml = renderTab('runs', { tree, dwarves, lane_cards: { kestrel: { gen } } }, { project: 'kestrel', now: Date.now() });
+  const cnode = id => cardHtml.split('id="node-').find(x => x.startsWith(`${id}"`));
+  assert.match(cnode('RUN-7'), /<td class="rlane" data-label="lane"><span class="lhov"><a class="lanelink"[^>]*>gen<\/a> · S1<div class="lcard" role="dialog" aria-label="Lane gen">/, 'the lane\'s card on its row');
+  assert.match(cnode('RUN-9'), /<td class="rlane" data-label="lane">check-in<\/td>/, 'a check-in: no card');
+  const own = renderTab('runs', { tree: [{ ...tree[0], lane_card: gen }], dwarves }, { project: 'kestrel', now: Date.now() });
+  assert.ok(!own.includes('class="lcard"'), 'a card on the row itself is not read');
 });
 
 test('the browser at 390 px: Lanes (objective + links, type + output, the type filter) and Runs (the lane on a row\'s second line) never scroll sideways', { skip: skipWhy, timeout: 180000 }, async () => {

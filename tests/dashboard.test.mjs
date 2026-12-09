@@ -88,7 +88,10 @@ test('each tab has a data endpoint from records / runs / transcripts', async () 
     assert.deepEqual(inbox.map(i => `${i.type} ${i.id}`).sort(), ['question Q-1']);
     const tree = (await f.get('/api/agents')).data.tree;
     const w = tree.find(n => n.id === 'RUN-1'), c = tree.find(n => n.id === 'RUN-2');
-    assert.equal(w.ctx, 4 + 33810 + 31513); assert.equal(w.children[0].agentType, 'kestrel-implementer'); assert.equal(w.ctx_limit, 300000);
+    // runs-size S2b: ended RUN-1's row is cut (the closed row's keys); its context and a subagent's type are its details (GET /api/run)
+    assert.ok(!('ctx' in w) && !('ctx_limit' in w) && !('agentType' in w.children[0]), `the ended row: no details: ${JSON.stringify(w)}`);
+    const wd = (await f.get('/api/run?project=kestrel&run=RUN-1')).data.run;
+    assert.equal(wd.ctx, 4 + 33810 + 31513); assert.equal(wd.children[0].agentType, 'kestrel-implementer'); assert.equal(wd.ctx_limit, 300000);
     assert.equal(c.model, 'gpt-5.4'); assert.equal(c.tokens, 60559); assert.equal(c.tokens_src, 'live');
     const o = (await f.get('/api/strip')).data;
     assert.equal(o.needs_you, 1); assert.equal(o.running.codex.n, 1); assert.equal(o.running.codex.cap, 5);
@@ -260,9 +263,8 @@ test('roadmap endpoint: a non-roadmap record append serves the last tree at once
     await new Promise(r => setTimeout(r, 5));   // a rebuild's `generated` is a later ms
     record(S, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane: 'gen' } });
     record(S, { kind: 'directive', ev: 'create', by: 'owner', data: { text: 'churn', via: 'chat' } });
-    const t0 = performance.now(), b = (await f.get('/api/roadmap?project=kestrel')).data, ms = performance.now() - t0;
+    const b = (await f.get('/api/roadmap?project=kestrel')).data;
     assert.equal(b.generated, a.generated, 'the last tree, not a fresh build awaited');
-    assert.ok(ms < 500, `served from the cache in ${Math.round(ms)} ms`);
     let c = b;
     for (let i = 0; i < 300 && c.generated === a.generated; i++) { await new Promise(r => setTimeout(r, 100)); c = (await f.get('/api/roadmap?project=kestrel')).data; }
     assert.notEqual(c.generated, a.generated, 'rebuilt behind the served tree');

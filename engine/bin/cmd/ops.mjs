@@ -24,7 +24,7 @@ import { tick } from '../../lib/tick.mjs';
 import { beat } from '../../lib/beat.mjs';
 import { applySettings, floorChanges, merged, split, writeBudget, capsMissing } from '../../lib/policy.mjs';
 import { adapterFor, schedState, liveName, schedApply, schedJobs } from '../../lib/sched/index.mjs';
-import { writeDash, clearDash, dashRestart, DashError } from '../../lib/dashlive.mjs';
+import { writeDash, clearDash, dashRestart, restartLine, DashError } from '../../lib/dashlive.mjs';
 import { remoteSetup, remoteOff } from '../../lib/remote.mjs';
 import { liveFile, liveNow } from '../../lib/liveusage.mjs';
 import { deliverableConfig, loadDeliverables } from '../../lib/deliverables.mjs';
@@ -363,7 +363,8 @@ export function remoteCmd(argv, env, out, err) {
   return sub === 'setup' ? remoteSetup({ machineFile: mf, machine, ...o, env, out }) : remoteOff({ machineFile: mf, machine, apply: o.apply, env, out });
 }
 
-// keep = `norn dash --background`: the recorded dashboard answering stays; else it starts as restart starts it (detached, hidden)
+// keep = `norn dash --background`: the recorded dashboard answering stays; else it starts as restart starts it (detached, hidden).
+// Losing the port to another restart of this install (the dashboard restarts itself after a pull) is a success: exit 0
 function dashRestartCmd(argv, env, out, err, { keep = false } = {}) {
   if (argv.length) return fail(err, 'unexpected ' + argv[0], DASH_USAGE);
   const root = metaRoot(env), mf = path.join(root, 'local', 'machine.json');
@@ -372,8 +373,7 @@ function dashRestartCmd(argv, env, out, err, { keep = false } = {}) {
   try { machine = loadMachine(mf, { meta: root }); } catch (e) { if (!(e instanceof ConfigError)) throw e; err('error: ' + e.message); return 2; }
   const port = machine.dash?.port ?? 8737, bind = machine.dash?.bind || '127.0.0.1';
   dashRestart({ root, port, bind, env, keep }).then(r => {
-    out(r.running ? `dash running: pid ${r.pid} on ${r.url} (already up; norn dash restart restarts it)`
-      : `dash ${keep ? 'started in the background' : 'restarted'}: pid ${r.pid} on ${r.url}${r.stopped ? ` (stopped pid ${r.stopped})` : keep ? '' : ' (no recorded dashboard was running)'}`);
+    out(restartLine(r, { keep }));
     process.exitCode = 0;
   }, e => { err('error: ' + (e instanceof DashError ? e.message : e.stack)); process.exitCode = 1; });
   return undefined;

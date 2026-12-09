@@ -299,22 +299,39 @@ norn-chart{display:block;min-width:0;max-width:100%}.tchart{min-width:0}.tchead{
 /* RM-30 S1: a question's options = small cards (key, text, cost; the recommended one marked, with its why) */
 .opts{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,240px),1fr));gap:8px;margin-top:8px}
 .opt{border:1px solid var(--line);border-radius:8px;padding:8px 10px;background:var(--soft);font-size:13px;min-width:0}
-/* INBOX-REPLIES: a question's thread (owner messages, controller replies, revisions, the ruling to confirm) */
-.qsrc{margin-top:8px}.qthread{list-style:none;margin:8px 0;padding:0;display:flex;flex-direction:column;gap:6px}.qmsg{border-left:3px solid var(--line);padding:4px 10px;overflow-wrap:anywhere;max-width:100%}.qmsg.ctl{border-left-color:var(--accent);background:var(--soft)}.qrev,.qprop{margin-top:4px}.qconfirm{margin:8px 0;padding:8px 10px;display:flex;flex-wrap:wrap;gap:8px;align-items:center;overflow-wrap:anywhere}#inbox-resolved summary{cursor:pointer;padding:4px 0}#inbox-resolved .q{margin-top:10px}
+/* INBOX-REPLIES: a question's thread (owner messages, controller replies, revisions, the ruling to confirm). R3b: a reply's shaded box
+   ran to the card's edge with its text at the 90ch measure (div.prose); it ends with it - 90ch plus its padding and rule (20 + 3 px) */
+.qsrc{margin-top:8px}.qthread{list-style:none;margin:8px 0;padding:0;display:flex;flex-direction:column;gap:6px}.qmsg{border-left:3px solid var(--line);padding:4px 10px;overflow-wrap:anywhere;max-width:min(100%,calc(90ch + 23px))}.qmsg.ctl{border-left-color:var(--accent);background:var(--soft)}.qrev,.qprop{margin-top:4px}.qconfirm{margin:8px 0;padding:8px 10px;display:flex;flex-wrap:wrap;gap:8px;align-items:center;overflow-wrap:anywhere}#inbox-resolved summary{cursor:pointer;padding:4px 0}#inbox-resolved .q{margin-top:10px}
 .opt.rec{border-color:var(--accent);background:var(--accent-bg)}
 .ohead{display:flex;gap:6px;align-items:center;margin-bottom:4px}.okey{min-width:22px;text-align:center;border-radius:5px;background:var(--panel);border:1px solid var(--line);font:700 12px ui-monospace,Consolas,monospace;padding:0 5px}
 .ocost,.owhy{display:flex;gap:6px;align-items:baseline;margin-top:5px;font-size:12.5px}.ocost .prose,.owhy .prose{flex:1}
 .olab{flex:none;font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:var(--mute)}
 .qbody{margin:8px 0}.enf-why{margin:4px 0}.enf-asked{margin-top:4px}
 /* RM-30 S1: Norn prose (prose.mjs): chips, path chips, values; long tokens wrap, so a 390 px page never scrolls sideways */
-.prose{line-height:1.5;overflow-wrap:anywhere;min-width:0}.prose p,.prose ul,.prose ol,.prose table,.prose pre{margin:0 0 .5em}.prose>:last-child{margin-bottom:0}
+/* readable-text R3: a block of prose has a measure - at 1440 with the controller window minimized its column is 1300 px and a line ran to
+   150-190 characters, too long to find the next line's start. The line form (.pinline) runs in its sentence; an option's text and a
+   thread's message keep their own box's width */
+.prose{line-height:1.5;overflow-wrap:anywhere;min-width:0}div.prose{max-width:90ch}.opt div.prose,.ev div.prose{max-width:none}.prose p,.prose ul,.prose ol,.prose table,.prose pre{margin:0 0 .5em}.prose>:last-child{margin-bottom:0}
 .prose ul,.prose ol{padding-left:20px}.prose li+li{margin-top:2px}.prose .ph{margin:.4em 0 .2em}.prose a:not(.rid){color:var(--run)}
 .prose code{font-family:ui-monospace,Consolas,monospace;font-size:12.5px;background:var(--soft);padding:0 4px;border-radius:4px}
 .prose pre.code{background:var(--soft);border:1px solid var(--line);border-radius:8px;padding:8px 10px;overflow-x:auto;max-width:100%}.prose pre.code code{background:none;padding:0}
 .prose table{border-collapse:collapse;display:block;overflow-x:auto;max-width:100%}.prose th,.prose td{border:1px solid var(--line);padding:3px 8px;font-size:13px}
-.ppath{display:inline;white-space:normal}.ppath .pp{font:12.5px ui-monospace,Consolas,monospace;background:var(--soft);padding:0 5px;border-radius:4px;overflow-wrap:anywhere}
-.ppath button.pp{border:1px solid var(--line);color:var(--run);cursor:pointer;min-height:0;line-height:inherit;text-align:left}
+/* readable-text R2: no break between a path and its copy icon (.ppath and .pp nowrap, .pp's own: a thread's .ev code is pre-wrap; the
+   icon wrapped alone to a line); the path wraps between its "/" parts (.pw, .ps: prose.mjs pathParts), inside one only when it is wider
+   than the line less the icon. A mouse on a wide page shows the icon on hover or focus, so it does not stand in the sentence; touch and
+   the phone width always show it. R2b: hidden, it still held its 24 px, a hole before the comma - there it is placed out of the line at
+   its own spot (absolute, no offsets: right after the chip, so the mouse goes from chip to icon in one hover), over the text that follows
+   on the chip's ground, and nothing moves when it shows. .ppath holds it: a scroller between the two would otherwise leave it behind;
+   z-index: the next chip (positioned too) would paint over it and take the mouse. Hidden, it lets the mouse through to the word or
+   chip under it (pointer-events). R2c: hidden by clip-path, not opacity - it draws no pixel and stays in the Tab order (visibility and
+   display would take it out), and a hidden icon is no fade for the Norn look to redraw solid. R3b: in a 90ch block a chip that fit broke
+   between its parts ("…/" ending a line); the chip is one box (inline-block, as the resolved button already was), so it goes to the next
+   line whole and breaks after a "/" only when it is wider than the line. .pnb (prose.mjs inline): an opening bracket and its chip; a box
+   wider than the line stands on its last line, so the "(" took that line - in .pnb it stands on its first, its icon still on the last */
+.ppath{display:inline;white-space:nowrap;position:relative}.ppath .pp{display:inline-block;max-width:calc(100% - 3em);font:12.5px ui-monospace,Consolas,monospace;background:var(--soft);padding:0 5px;border-radius:4px;white-space:nowrap;overflow-wrap:anywhere}.ppath .pw,.ppath .ps{white-space:normal}.ppath .ps{display:inline-block}
+.ppath button.pp{border:1px solid var(--line);color:var(--run);cursor:pointer;min-height:0;line-height:inherit;text-align:left}.pnb{white-space:nowrap}.pnb .pp,.pnb .ps{baseline-source:first}.pnb .pcopy{vertical-align:bottom}
 .pcopy{display:inline-flex;align-items:center;justify-content:center;vertical-align:middle;box-sizing:border-box;min-width:24px;min-height:24px;border:0;background:none;padding:0;color:var(--mute);cursor:pointer;line-height:1}
+@media (hover:hover) and (pointer:fine) and (min-width:721px){.ppath .pcopy{clip-path:inset(50%);pointer-events:none;position:absolute;z-index:1;background:var(--soft)}.ppath:hover .pcopy,.ppath:focus-within .pcopy{clip-path:none;pointer-events:auto}}
 .pv{font-variant-numeric:tabular-nums;font-weight:650;white-space:nowrap}.phead{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 .pba{display:inline-block;white-space:nowrap;padding:0 5px;border-radius:5px;background:var(--soft)}
 .parr{color:var(--mute);font-weight:700;padding:0 4px}.pop{font-weight:650;padding:0 1px}.pmath{font-style:italic}
@@ -526,7 +543,7 @@ button.hnote{cursor:pointer;background:none;font:inherit;font-size:12px}
 .ev-tool{margin:-6px 0 0 14px;display:flex;align-items:baseline;gap:6px;min-width:0;font-size:11.5px;color:var(--mute)}.ev-tool code{border-style:dashed;flex:none}
 .ev-tool .targ{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ev-tool .tdur,.ev-tool .tclock{flex:none;font-variant-numeric:tabular-nums}
 .ev-tool .tmark{flex:none;color:var(--ok)}.ev-tool.running .tmark,.ev-tool.running .tclock{color:var(--accent)}.ev-tool:has(.tmark[aria-label=failed]) .tmark{color:var(--bad)}
-.ev-stream .msg{white-space:pre-wrap;overflow-wrap:anywhere}.ev-stream .msg::after{content:'▍';color:var(--accent);margin-left:1px}.chat-older{align-self:center;margin:0 auto 10px;display:block}
+.ev-stream .msg{white-space:pre-wrap;overflow-wrap:anywhere}.ev-stream .msg::after{content:'▍';color:var(--accent);margin-left:1px}.chat-older{align-self:center;margin:0 auto 10px;display:flex;width:max-content;align-items:center;gap:5px}
 .ev-controller .msg{border-left:2px solid var(--run);padding:2px 0 2px 12px}
 .ev-line{align-self:stretch;justify-content:center;color:var(--mute);font-size:12px;display:flex;align-items:center;gap:8px;text-align:center}
 .ev-line::before,.ev-line::after{content:'';flex:0 1 40px;min-width:12px;height:1px;background:var(--line)}.ev-line .line{min-width:0;overflow-wrap:anywhere}
@@ -538,13 +555,18 @@ details.ck .ck-full{text-align:left;margin:6px 0 2px;padding:8px 10px;border:1px
 .ev-card{border:1px solid var(--line);border-left:3px solid var(--line);background:var(--panel);padding:10px 12px;margin-left:14px}
 .ev-card[data-cat=needs]{border-left-color:var(--bad)}
 /* cw-looks B5 (LOOK F9, F26, owner choice 9): a run or merge row is one quiet line - no card, no band, nothing wider than the thread:
-   the note gives way first (cut), the icon, the id and the time never; the time at the right end */
+   the note gives way first (cut), the icon, the id and the time never; the time at the right end. B7: a started run's dot is the window
+   head's busy mark (cwindow.css .cw-dot.busy: the accent with its ring; --run is the Norn dark's --mute grey, beside the grey stop icon),
+   with no pulse (a start row is history) and 2 px each side so .runline's overflow:hidden does not cut the ring */
 .ev-runline{margin-left:14px;min-width:0}
 .runline{display:flex;align-items:center;gap:6px;min-width:0;overflow:hidden;white-space:nowrap;font-size:12.5px;color:var(--mute)}.runline b{color:var(--ink);font-weight:600}
 .runline>*{min-width:0;overflow:hidden;text-overflow:ellipsis}.runline>svg,.runline>.id,.runline>.rtime{flex:none}.runline .rnote{flex:1 1 0;text-overflow:ellipsis}.runline .rnote .prose{display:inline}
-.runline .rtime{margin-left:auto;font-variant-numeric:tabular-nums}.runline .rdot{flex:none;width:8px;height:8px;border-radius:50%;background:var(--run)}.rout.bad{color:var(--bad)}.rout.ok{color:var(--ok)}.rout.run{color:var(--run)}
+.runline .rtime{margin-left:auto;font-variant-numeric:tabular-nums}.runline .rdot{flex:none;width:8px;height:8px;margin:0 2px;border-radius:50%;background:var(--accent);box-shadow:0 0 0 2px var(--accent-bg)}.rout.bad{color:var(--bad)}.rout.ok{color:var(--ok)}.rout.run{color:var(--run)}
 /* B5 (LOOK F10): the thread's question is the panel card's option rows and Answer inside a .q (the page's pick reads it) with no frame of its own */
 .chatview .ev .q.tq{margin:8px 0 0;padding:0;border:0;border-image:none;background:none;box-shadow:none}.ev .qanswer button,.ev .head button,.ev .acts button{display:inline-flex;align-items:center;gap:5px}
+/* cw-scroll B12: the buttons that were words only (Got it, a refused send's Retry and Reload; older messages and the thread's Approve once,
+   Deny, Undo: .chat-older and .ev .acts above) - the icon and the words on one line, 5 px apart, the icon never squeezed */
+.qretry button,.qfail button,.qanswer [data-act=got-it],.rec-failed button{display:inline-flex;align-items:center;gap:5px}:is(.chat-older,.qretry button,.qfail button,.qanswer [data-act=got-it],.rec-failed button,.ev .acts button)>svg{flex:none}
 .ev-card.ev-done{border-left-color:var(--ok)}.ev-card.ev-approval{border-left-color:var(--run);background:var(--accent-bg)}
 .ev .head{display:flex;flex-wrap:wrap;gap:6px 8px;align-items:center;min-width:0}
 /* the thread's event tags (home.mjs tag): scoped to Home, so the other pages' plain .tag keeps its own look */
@@ -580,11 +602,13 @@ details.ck .ck-full{text-align:left;margin:6px 0 2px;padding:8px 10px;border:1px
  button,select,input:not([type=checkbox]):not([type=radio]):not([type=range]),.hf{min-height:44px}
  body:not(.more) header>#ckbox,body:not(.more) header>#pause-pop{display:none}
  .ckbox{flex-wrap:wrap;max-width:100%}.cog{width:44px;height:44px}.nver{display:none}
- /* remote-header S1: the icon and the cog stay on the first row beside a three-digit needs count (measured: brand, wordmark, 123 need you,
-    the orc and the pair were 372 px of the 370): the header's gap 12 -> 6 px, the pair 4 px apart, and the title takes what is left - it
-    may give up its tail (… in the classic look; the wordmark's 80 px fit), the buttons never wrap off the row */
+ /* remote-header S1: the icon and the cog stay on the first row (the header's gap 12 -> 6 px, the pair 4 px apart) and the title takes
+    what is left - it may give up its tail (… in the classic look), the buttons never wrap off the row. cw-looks B8: the needs button here
+    is the bar's mark, the bell + the count (cwindow.mjs needsMark; the words are its aria-label): "123 need you" (106 px) beside the orc's
+    577 cut the 80 px wordmark by 27 px (it read NORI). Measured at 390 px with 123 and 577: the button 63 px, the orc 79, the wordmark
+    ends at 112 px in a title box to 128 - 16 px to spare, about 2 digits more */
  header{gap:6px}header h1{flex:1 1 0;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.reach{width:44px;height:44px;margin-right:-2px}
- #needs-btn:not([hidden]){display:inline-block;margin-left:auto}
+ #needs-btn:not([hidden]){display:inline-flex;align-items:center;gap:4px;margin-left:auto}
  /* header-agents S5: the Workers box takes a header row of its own, full width; merge and Codex leave its closed lines (the list has
     them), so do the synced sessions (S8: the sheet ends with them); the list opens as a sheet from the bottom with 44 px rows (the More
     sheet is the precedent) */

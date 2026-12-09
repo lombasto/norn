@@ -10,6 +10,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { execFileSync } from 'node:child_process';
 
 const REPO = path.join(path.dirname(fileURLToPath(import.meta.url)), '..'), ENGINE = path.join(REPO, 'engine');
 
@@ -107,4 +108,18 @@ test('D-28: every var() a classic sheet reads without a fallback is set somewher
   assert.deepEqual([...new Set([...classic.matchAll(/var\((--[\w-]+)\)/g)].map(m => m[1]))].filter(v => !set.has(v)), [], 'undefined custom properties');
   assert.equal([...all.matchAll(/(?:^|[}\n])\s*\.tag\s*\{/g)].length, 1, 'a second bare .tag re-styles every tag'); assert.match(all, /\.chatview \.tag\s*\{/, 'the thread tag is scoped (X2c: the thread lives in the window, chatview.mjs)');
   assert.doesNotMatch(all, /\.docsrc tr td:last-child\{grid-column/, 'set in base.css only to be reset in context.css');
+});
+
+// stat-dirty S2 (TRIAGE-P8 1): a size-only ` M` (line ends turned back after a commit: RUN-b-2687) is no uncommitted work, so a new
+// reader of `git status --porcelain` cannot forget gitfacts' rule (sizeOnly, dirtyLines, dirtyLinesAsync): it calls it, or it is named
+// here with why it judges no worktree dirty on that line
+test('stat-dirty: every `status --porcelain` under engine/lib passes its lines through gitfacts\' size-only rule, or is named here with its reason', () => {
+  const NAMED = {
+    'engine/lib/relocate.mjs': 'reads only that git status runs in the moved worktree (its exit code), never whether it is dirty',
+    'engine/lib/slop/sweep.mjs': 'a list only (nothing deleted): a worktree with changes is listed at risk, never as dead - the safe side, and `git add` clears it',
+    'engine/lib/synccut.mjs': 'refuses to rename the branch of a worktree that is not clean: the safe side, and `git add` clears it',
+  };
+  const grep = (...a) => execFileSync('git', ['-C', REPO, 'grep', '-l', ...a, '--', 'engine/lib'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }).split('\n').filter(Boolean);
+  const onRule = new Set(grep('-E', '\\b(sizeOnly|dirtyLines|dirtyLinesAsync)\\('));
+  assert.deepEqual(grep('-F', "'status', '--porcelain").filter(f => !onRule.has(f)), Object.keys(NAMED));
 });

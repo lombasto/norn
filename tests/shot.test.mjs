@@ -43,6 +43,10 @@ test('shot: every OS row is found by its own path, and the edge / chrome command
     [...COMMON, '--inprivate', ...TAIL, EDGE_OFF, '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1', '--window-size=1440,900', 'about:blank']);
   assert.deepEqual(browserArgs({ kind: 'chrome', profile: '/tmp/p', size: [390, 844], hosts: ['dash.lan'] }),
     [...COMMON, '--incognito', ...TAIL, '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE dash.lan', '--window-size=390,844', 'about:blank']);
+  // readable-text R2b: a test of a (hover:hover) rule asks for a mouse (CI's headless Linux has none); without it the line is as above
+  const MOUSE = '--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4';
+  assert.deepEqual(browserArgs({ kind: 'chrome', profile: '/tmp/p', size: [1440, 900], mouse: true }).slice(-2), [MOUSE, 'about:blank'], 'mouse: the flag');
+  assert.ok(!browserArgs({ kind: 'chrome', profile: '/tmp/p', size: [1440, 900] }).some(a => a.startsWith('--blink-settings')), 'no mouse: no flag');
 });
 
 test('shot: on Windows the browser gets its own USERPROFILE with AppData/Local + Roaming under the temp profile (a sandbox USERPROFILE without them: Edge "Unable to get local app data path", no DevTools port)', () => {

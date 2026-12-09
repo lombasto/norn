@@ -14,6 +14,7 @@ import path from 'node:path';
 import { readText, readTextA, readdirS, readdirA } from './fsnap.mjs';
 import { laneId, laneIdIn, heldLanes } from './records.mjs';
 import { NID } from './nid.mjs';
+import { linkTip } from './after.mjs';
 
 export const PICKS = ['queue', 'later', 'drop'];
 const BRIEF_RE = /^brief-(S\d+)\.md$/i;
@@ -41,10 +42,11 @@ export function briefTitle(text) {
   return (m ? m[1] : t).trim();
 }
 
-/** the open roadmap item a planner run belongs to: one linking run:<id>, else one linking lane:<its lane>; null = none */
-export function itemOf(R, run) {
+/** the open roadmap item a planner run belongs to: one linking run:<id> or a run it was filled / resumed from (linkTip over runs, look-pr S5:
+ *  a queued planner run starts under a new id), else one linking lane:<its lane>; null = none */
+export function itemOf(R, run, runs = {}) {
   const open = Object.values(R?.items ?? {}).filter(n => n.kind === 'item' && n.state === 'open');
-  return (open.find(n => n.links.includes('run:' + run.id)) ?? open.find(n => n.links.includes('lane:' + run.data?.lane)))?.id ?? null;
+  return (open.find(n => n.links.some(l => l === 'run:' + run.id || (l.startsWith('run:') && linkTip(runs, l.slice(4)) === run.id))) ?? open.find(n => n.links.includes('lane:' + run.data?.lane)))?.id ?? null;
 }
 
 /** the picks recorded on a proposal (on any planner run of its notes folder: ids): Map stage -> the decision (the newest in force) */
@@ -77,7 +79,7 @@ export function proposalsOf(items, R, { read = readText, list = listOr, all = fa
     const open = stages.filter(s => s.state === 'open').length;
     if (!open && !all) continue;
     out.push({ run: r.id, lane: r.data.lane ?? null, executor: r.data.executor ?? null, worktree: r.data.worktree ?? null, notes: fwd(r.data.notes), dir: fwd(dir),
-      item: itemOf(R, r), summary: summaryOf(notes), plans, ended: endOf(r) ?? r.updated, stages, open });
+      item: itemOf(R, r, items), summary: summaryOf(notes), plans, ended: endOf(r) ?? r.updated, stages, open });
   }
   return out.sort((a, b) => String(b.ended).localeCompare(String(a.ended)));
 }

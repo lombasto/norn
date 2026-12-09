@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createWindow, layout, barParts, questionOf, DOCK_W, DOCK_MIN, KEY, PANEL_W, FEED_KEYS } from '../engine/dash/cwindow.mjs';
 import { chatHead, slashMenu } from '../engine/dash/home.mjs';
+import { createChatView } from '../engine/dash/chatview.mjs';
 import { icon } from '../engine/dash/icons.mjs';
 
 const DASH = path.join(import.meta.dirname, '..', 'engine', 'dash');
@@ -25,17 +26,25 @@ class El {
   closest(sel) { for (let n = this; n; n = n.parentNode) if (sel.split(',').some(t => n.tagName === t.trim().toUpperCase())) return n; return null; }
   get offsetWidth() { return parseFloat(this.style.width) || 0; } get offsetHeight() { return parseFloat(this.style.height) || 0; }
   find(fn) { for (const c of this.children) { if (fn(c)) return c; const x = c.find(fn); if (x) return x; } return null; }
+  // B9: the few calls of the conversation view (chatview.mjs) that hosts the window's chat; a template's content is its first tag, empty
+  insertBefore(c, ref) { this.appendChild(c); const i = ref ? this.children.indexOf(ref) : -1; if (i >= 0) this.children.splice(i, 0, this.children.pop()); return c; }
+  replaceWith(n) { const p = this.parentNode; if (p) { p.insertBefore(n, this); this.remove(); } }
+  get firstChild() { return this.children[0] ?? null; }
+  get content() { const m = /<([a-z]+)([^>]*)>/.exec(this.innerHTML ?? ''), e = m && new El(m[1]); if (e) { e.className = /class="([^"]*)"/.exec(m[2])?.[1] ?? ''; e.id = /id="([^"]*)"/.exec(m[2])?.[1] ?? ''; } return { firstElementChild: e }; }
 }
 const fakeDoc = () => { const doc = { createElement: t => new El(t), documentElement: new El('html'), body: new El('body'), activeElement: null }; doc.documentElement.appendChild(doc.body); return doc; };
 const fakeWin = (w = 1440, h = 900) => ({ innerWidth: w, innerHeight: h, on: {}, addEventListener(k, fn) { (this.on[k] ??= []).push(fn); },
   visualViewport: { height: h, offsetTop: 0, scale: 1, on: {}, addEventListener(k, fn) { (this.on[k] ??= []).push(fn); } }, resize(w2, h2) { this.innerWidth = w2; this.innerHeight = h2 ?? this.innerHeight; for (const fn of this.on.resize ?? []) fn(); } });
 const memStore = () => { const m = new Map(); return { m, getItem: k => m.get(k) ?? null, setItem: (k, v) => { m.set(k, String(v)); } }; };
-function mk({ w = 1440, h = 900, store = memStore(), last = () => '', clock = { t: 0 }, inbox, home, view, menu, open, top = () => 100 } = {}) {
-  const doc = fakeDoc(), win = fakeWin(w, h), chat = doc.createElement('div'), stops = [];
-  chat.className = 'hscroll chatview'; chat.id = 'thread'; chat.scrollHeight = 2000; chat.clientHeight = 500;
-  const cw = createWindow({ doc, win, store, chat, last, stop: () => stops.push(1), now: () => clock.t, every: () => 0, clear: () => {}, top: () => top(doc), inbox, home, view, menu, open, later: fn => fn() });
+// B9: the window's chat is a conversation view's root (index.html's hand-over), and the view owns the scroll place the window asks it for;
+// tail: the thread the view reads when the window opens its project (then the window's open re-points the view, as index.html's does)
+function mk({ w = 1440, h = 900, store = memStore(), last = () => '', clock = { t: 0 }, inbox, home, view, menu, open, top = () => 100, tail = [] } = {}) {
+  const doc = fakeDoc(), win = fakeWin(w, h), stops = [];
+  const cv = createChatView({ doc, get: async () => ({ project: 'norn', cursor: 0, count: tail.length, lines: tail }), frame: () => {}, now: () => clock.t, every: () => 0, clear: () => {}, watch: () => ({ observe() {}, unobserve() {} }) }), chat = cv.root;
+  chat.scrollHeight = 2000; chat.clientHeight = 500;
+  const cw = createWindow({ doc, win, store, chat, last, stop: () => stops.push(1), now: () => clock.t, every: () => 0, clear: () => {}, top: () => top(doc), inbox, home, view: view ?? cv, menu, open: open ?? (tail.length ? p => cv.open(p) : undefined), later: fn => fn() });
   cw.project('norn');
-  return { doc, win, store, chat, cw, stops, clock, dock: () => doc.documentElement.style.getPropertyValue('--cw-dock') };
+  return { doc, win, store, chat, cw, cv, stops, clock, dock: () => doc.documentElement.style.getPropertyValue('--cw-dock') };
 }
 const btn = (cw, m) => cw.el.find(c => c.dataset.cw === m);
 
@@ -275,6 +284,63 @@ test('W2 the bar sits above the bottom tabs', () => {
   assert.match(phone, /\.cw-barred body\{padding-bottom:/, 'and the page scrolls its last row out from under it');
 });
 
+// cw-scroll B11 (RM-b-99, LOOK F8): minimized on a desktop the bar (right:16px;bottom:16px) lay over the page's last 36 to 66 px - a finding's
+// last line, the Inbox card's answer row - and no scroll took them out. The class is on while the bar shows at every width, off in every
+// other mode; the foot is a CSS rule outside the phone block (in --px, the Norn look's frame), and the phone's own stays the later one
+test('B11 minimized on a desktop the page keeps a foot under the bar', () => {
+  const h = mk({ w: 1440, h: 900 }), on = () => h.doc.documentElement.classList.contains('cw-barred'); h.cw.page('lanes');
+  h.cw.set('minimized'); assert.ok(on(), 'the bar shows: the page keeps a foot');
+  h.cw.set('docked'); assert.ok(!on(), 'docked: no foot'); h.cw.set('minimized'); h.cw.set('floating'); assert.ok(!on(), 'floating: no foot');
+  const css = fs.readFileSync(path.join(DASH, 'css', 'cwindow.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, ''), at = css.indexOf('@media (max-width:700px)'), to = css.indexOf('\n}', at), phone = css.slice(at, to), wide = css.slice(0, at) + css.slice(to);
+  assert.match(wide, /\.cw-barred body\{padding-bottom:calc\([^}]*var\(--cw-edge, *1px\)/, 'outside the phone block: a foot as high as the bar and its edges');
+  assert.match(wide, /:root\.norn\{--cw-edge:calc\(8 \* var\(--px\)\)\}/, 'the Norn look\'s edge is its frame, in --px (pixel.mjs sets --px in both looks)');
+  assert.match(phone, /\.cw-barred body\{padding-bottom:/, 'the phone keeps its own (B6)'); assert.ok(wide.indexOf('.cw-barred body{') < at, 'and its rule is the later one');
+});
+
+// cw-looks B7 (RM-b-99): the bar's bell + 5 sat 44 px above the nav's INBOX 5, the same S.needs twice. CSS keyed on the nav's badge: a page
+// whose nav has no badge keeps the bar's count, and every wider window keeps it
+test('B7 a phone\'s bar shows no count beside the nav\'s badge', () => {
+  const css = fs.readFileSync(path.join(DASH, 'css', 'cwindow.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, ''), at = css.indexOf('@media (max-width:700px)'), phone = css.slice(at, css.indexOf('\n}', at));
+  assert.match(phone, /:root:has\(#tab-inbox \.count\) \.cw\[data-mode=minimized\] \.cw-count\{display:none\}/, 'the phone block hides the bar\'s count while the nav shows its badge');
+  assert.doesNotMatch(css.replace(phone, ''), /\.cw-count\{[^}]*display:none/, 'no rule outside the phone block hides it');
+});
+
+// cw-looks B7: the started run's dot was --run, in the Norn look's dark the --mute grey, a grey square beside the grey stop icon. It is the
+// head's busy mark (the accent with its ring), without the pulse: a start row is history, the run may have ended
+test('B7 the started run\'s dot is the head\'s busy mark', () => {
+  const base = fs.readFileSync(path.join(DASH, 'css', 'base.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, ''), css = fs.readFileSync(path.join(DASH, 'css', 'cwindow.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  const rdot = /\.runline \.rdot\{([^}]*)\}/.exec(base)?.[1] ?? '', busy = /\.cw-dot\.busy\{([^}]*)\}/.exec(css)?.[1] ?? '';
+  for (const d of ['background:var(--accent)', 'box-shadow:0 0 0 2px var(--accent-bg)']) { assert.ok(busy.includes(d), `the head's busy dot: ${d}`); assert.ok(rdot.includes(d), `the run's dot: ${d} (${rdot})`); }
+  assert.doesNotMatch(rdot + busy, /animation/, 'no motion in either rule'); assert.match(rdot, /margin:0 2px/, 'its ring has room inside .runline\'s overflow:hidden');
+  assert.match(fs.readFileSync(path.join(DASH, 'norn', 'norn.css'), 'utf8'), /:root\.norn \.runline \.rdot \{ border-radius: 0; \}/, 'the Norn look still squares it');
+});
+
+// cw-looks B8 (RM-b-99): on a phone the header's "123 need you" and the orc's 577 cut the wordmark to "NORI". The header button draws the
+// number as the bar does, the bell + the count, from ONE function; its words move to its accessible name
+test('B8 the header\'s needs button is the bar\'s mark', async () => {
+  const { needsMark } = await import('../engine/dash/cwindow.mjs');
+  assert.equal(typeof needsMark, 'function', 'cwindow.mjs exports the mark'); assert.equal(needsMark(5), `${icon('bell', 14)}5`, 'the bell + the number');
+  const h = mk(); h.cw.set('minimized'); h.cw.count(5);
+  assert.equal(h.cw.bar.find(c => c.classList.contains('cw-count')).innerHTML, needsMark(5), 'the bar paints its count with it');
+  const src = fs.readFileSync(path.join(DASH, 'cwindow.mjs'), 'utf8'), html = fs.readFileSync(path.join(DASH, 'index.html'), 'utf8');
+  assert.equal(src.split("icon('bell', 14)").length - 1, 1, 'one place draws the mark'); assert.doesNotMatch(html, /icon\('bell'/, 'index.html draws no copy');
+  assert.match(html, /import \{[^}]*\bneedsMark\b[^}]*\} from '\/cwindow\.mjs'/, 'index.html takes it from cwindow.mjs');
+  assert.match(html, /\$\('#needs-btn'\)\.innerHTML = needsMark\(S\.needs\)/, 'the header button is painted with it');
+  assert.match(html, /\$\('#needs-btn'\)\.setAttribute\('aria-label', `\$\{S\.needs\} need you`\)/, 'its accessible name keeps the words');
+  assert.doesNotMatch(html, /\$\('#needs-btn'\)\.textContent/, 'no text paint of the words');
+  assert.match(html, /<button class="ghost" id="needs-btn" data-act="cw-panel" hidden title="What needs you, in the controller window's inbox"><\/button>/, 'its act, hidden and title stay');
+});
+
+test('B8 the phone header lays the mark out', () => {
+  const css = fs.readFileSync(path.join(DASH, 'css', 'base.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, ''), at = css.indexOf('@media (max-width:700px){\n', css.indexOf('#needs-btn{display:none}')), phone = css.slice(at, css.indexOf('\n}', at));
+  assert.ok(at > 0, 'the phone block after #needs-btn{display:none}');
+  const btn = /#needs-btn:not\(\[hidden\]\)\{([^}]*)\}/.exec(phone)?.[1] ?? '';
+  for (const d of [/display:inline-flex/, /align-items:center/, /gap:\d+px/, /margin-left:auto/]) assert.match(btn, d, `the phone's needs button: ${d} (${btn})`);
+  assert.match(css.replace(phone, ''), /#needs-btn\{display:none\}/, 'above 700 px the button stays hidden');
+  const h1 = /header h1\{([^}]*)\}/.exec(phone)?.[1] ?? '';
+  assert.match(h1, /flex:1 1 0/, 'the title still gives way (remote-header S1)'); assert.match(h1, /min-width:0/); assert.doesNotMatch(h1, /flex:none/);
+});
+
 test('W2 a held tab still paints at once with the bar shown: a page paint reads no layout and writes the root only on a change (dash-speed S11e)', () => {
   let tops = 0, writes = 0, vvReads = 0; const doc = fakeDoc(), win = fakeWin(390, 844), chat = doc.createElement('div'), set = doc.documentElement.style.setProperty, vv = win.visualViewport;
   doc.documentElement.style.setProperty = (k, v) => { writes++; set(k, v); }; const cls = doc.documentElement.classList; let toggles = 0;
@@ -394,7 +460,7 @@ const FEED = { events: [
   { key: 'l3', ts: '2026-12-07T10:02:00.000Z', cat: 'checkin', kind: 'checkin', line: null },
   { key: 'rRUN-b-2', ts: '2026-12-07T10:03:00.000Z', cat: 'merge', kind: 'run-start', run: 'RUN-b-2', stage: 'MERGE' }],
   status: { busy: false, norn_commands: { status: 'what runs now' }, commands: [] }, needs_you: 2, approvals: 1 };
-const spyView = () => { const v = { sides: [], statuses: [], filters: [] }; return Object.assign(v, { side: e => v.sides.push(e), status: s => v.statuses.push(s), filter: f => v.filters.push(f) }); };
+const spyView = () => { const v = { sides: [], statuses: [], filters: [], backs: 0 }; return Object.assign(v, { side: e => v.sides.push(e), status: s => v.statuses.push(s), filter: f => v.filters.push(f), back: () => { v.backs++; } }); };
 const filterBtn = (cw, f) => cw.el.find(c => c.dataset.cwf === f);
 const menuOf = cw => cw.el.find(c => c.classList.contains('slashmenu'));
 
@@ -760,4 +826,80 @@ test('B2 the edges: one row of filters, the docked frame on the left only, hard 
   assert.ok(shadows.some(m => /floating/.test(m[1])) && shadows.some(m => /minimized/.test(m[1])), `a shadow under the floating window and the bar: ${shadows.map(m => m[1]).join(' | ')}`);
   for (const [, sel, v] of shadows) assert.match(v.trim(), /^(calc\(-?\d+ \* var\(--px\)\)|0) (calc\(-?\d+ \* var\(--px\)\)|0) 0 var\(--[a-z-]+\)$/, `${sel}: hard (no blur), a palette variable`);
   assert.match(norn, /:root\.norn \.cw\[data-mode=docked\] \.cw-inbox \{[^}]*border-image:/, 'F7: docked, the panel has the frame\'s left edge');
+});
+
+// cw-scroll B9 (RM-b-99, the owner 9 Dec: the controller chat "always starts scrolled to the very beginning"): a desktop's window is open
+// (docked) when the page loads, and its tail comes after - nobody opened it from the bar, so the window's own put-back never ran. The view
+// owns the place (chatview.mjs): the first fill ends at the newest, and the window asks the view for the place when the chat shows again
+test('B9 a window that is open when the tail arrives ends at the newest; minimized and opened again it is still there, a place he chose is kept', async () => {
+  const tail = Array.from({ length: 30 }, (_, k) => ({ ts: new Date(Date.UTC(2026, 11, 9, 10, k)).toISOString(), kind: k % 2 ? 'text' : 'owner', text: `line ${k}` }));
+  const h = mk({ tail }), gap = () => h.chat.scrollHeight - h.chat.scrollTop - h.chat.clientHeight;
+  h.cw.page('lanes'); assert.equal(h.cw.el.dataset.mode, 'docked', 'a desktop\'s window is open at the page\'s load');
+  await flush();
+  assert.equal(h.cv.project, 'norn', 'the tail came'); assert.ok(gap() <= 0, `the thread at its newest (scrollTop ${h.chat.scrollTop}, scrollHeight ${h.chat.scrollHeight})`);
+  h.cw.set('minimized'); h.chat.scrollTop = 0; h.cw.set('docked');   // a node hidden (display: none) loses its offset
+  assert.ok(gap() <= 0, 'opened from the bar: at the newest again');
+  h.chat.scrollTop = 700; h.chat.fire('scroll'); h.cw.set('minimized'); h.chat.scrollTop = 0; h.cw.set('floating');
+  assert.equal(h.chat.scrollTop, 700, 'a place the reader chose is kept over minimize');
+});
+
+// cw-scroll B13 (RM-b-99, the controller's look at B12): in the phone sheet a path's copy control was a framed 44 x 44 box inside the sentence -
+// norn.css's button frame (0,2,1) under the sheet's rule, the line pushed apart, 44 px between the path and the next word. The sheet's rule
+// draws no frame and no fill, keeps its 44 px box (the thumb's) but takes 24 px of the flow (-10 px each side) and no height (its margin box
+// is 0 tall); B12's icon-at-the-foot rule is gone; the path's own stacking is off in the sheet, so the prose's links paint (and are hit) above
+// the box that reaches over them (cwindow-page.test.mjs measures it)
+test('B13 the sheet\'s copy control: no frame, no fill, 24 px in the flow, no line height; B12\'s foot rule gone', () => {
+  const css = fs.readFileSync(path.join(DASH, 'css', 'cwindow.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  const rule = css.match(/\.cw\[data-mode=sheet\] \.pcopy\{([^}]*)\}/)?.[1] ?? '';
+  assert.match(rule, /min-width:44px/); assert.match(rule, /min-height:44px/);
+  assert.match(rule, /(^|;)border:(0|none)(;|$)/, `no frame (norn.css's button rule loses to the sheet's): ${rule}`);
+  assert.match(rule, /(^|;)background:(none|transparent)(;|$)/, `no fill: ${rule}`);
+  assert.match(rule, /(^|;)margin:-22px -10px(;|$)/, `24 px of the flow (44 - 2 x 10) and a margin box 0 tall: ${rule}`);
+  assert.doesNotMatch(css, /\.pcopy\{[^}]*align-items:flex-end/, 'B12\'s icon-at-the-foot rule is gone');
+  assert.match(css, /\.cw\[data-mode=sheet\] \.ppath\{position:static\}/, 'the box paints with the text, under the prose\'s links');
+});
+
+// cw-scroll B14 (RM-b-99): the copy act (pages/inbox-acts.mjs copy-path) wrote the character "⧉" back after its tick, over the copy icon a
+// path's control holds since cw-looks B5; and in the sheet B13's 44 px boxes overlap a line apart, so of two icons stacked within 22 px the
+// later control took a tap at the earlier one's middle (B13's open case). The click names the control the browser hit; the act copies the
+// control whose box holds the click's point and whose middle is nearest to it (copyPick), and puts back the markup it showed before the tap
+const copyBox = (left, top) => ({ left, top, width: 44, height: 44 });
+test('B14 copyPick: of the copy boxes holding the point, the one whose middle is nearest; one box or no point: the named one', async () => {
+  const { copyPick } = await import('../engine/dash/pages/inbox-acts.mjs'), up = copyBox(122, 660), lo = copyBox(136, 681), both = [['up', up], ['lo', lo]];
+  assert.equal(copyPick('lo', both, { x: 144, y: 682 }), 'up', 'at the upper middle: the upper, though the lower was hit (paints later)');
+  assert.equal(copyPick('up', both, { x: 158, y: 703 }), 'lo', 'at the lower middle: the lower');
+  assert.equal(copyPick('lo', both, { x: 124, y: 662 }), 'up', 'in the upper box only: the upper');
+  assert.equal(copyPick('up', both, { x: 178, y: 722 }), 'lo', 'in the lower box only: the lower');
+  assert.equal(copyPick('lo', both, null), 'lo', 'no point (Enter or Space): the named one');
+  assert.equal(copyPick('lo', both, { x: 5, y: 5 }), 'lo', 'a point in no box: the named one');
+});
+
+const NAV = Object.getOwnPropertyDescriptor(globalThis, 'navigator');   // node's own, put back after each row
+const copyEnv = (t, clipboard) => { Object.defineProperty(globalThis, 'navigator', { value: { clipboard }, configurable: true });
+  t.after(() => (NAV ? Object.defineProperty(globalThis, 'navigator', NAV) : delete globalThis.navigator)); };
+test('B14 the copy act: copies the control\'s text, shows the tick icon, and after 1.2 s exactly the markup it had; a second tap inside never keeps the tick', async t => {
+  const { acts } = await import('../engine/dash/pages/inbox-acts.mjs'), got = [], errs = [], c = { err: m => errs.push(m) };
+  copyEnv(t, { writeText: x => { got.push(x); return Promise.resolve(); } }); t.mock.timers.enable({ apis: ['setTimeout'] });
+  const first = icon('copy'), b = { dataset: { copy: 'engine/lib/look.mjs' }, innerHTML: first };
+  acts['copy-path'](b, c, { detail: 0 }); await flush();
+  assert.deepEqual(got, ['engine/lib/look.mjs']); assert.equal(b.innerHTML, icon('tick'), 'the tick icon');
+  t.mock.timers.tick(600); acts['copy-path'](b, c, { detail: 0 }); await flush(); assert.equal(b.innerHTML, icon('tick'), 'tapped again: the tick');
+  t.mock.timers.tick(1199); assert.equal(b.innerHTML, icon('tick'), 'the tick for 1.2 s after the last tap');
+  t.mock.timers.tick(1); assert.equal(b.innerHTML, first, 'then exactly the markup before the first tap'); assert.ok(!b.innerHTML.includes('⧉'));
+  const s = { dataset: { copy: 'brief' }, innerHTML: '⧉' }; acts['copy-path'](s, c); await flush(); t.mock.timers.tick(1200);
+  assert.equal(s.innerHTML, '⧉', 'the Slop page\'s "Copy as brief" keeps its character'); assert.deepEqual(errs, []);
+});
+
+test('B14 the copy act with no clipboard (plain http) or a refused one says why on the page', async t => {
+  const { acts } = await import('../engine/dash/pages/inbox-acts.mjs'), errs = [], c = { err: m => errs.push(m) }, b = { dataset: { copy: 'x.mjs' }, innerHTML: icon('copy') };
+  copyEnv(t, undefined); acts['copy-path'](b, c); await flush();
+  assert.equal(errs.length, 1, 'no clipboard: one error line'); assert.match(errs[0], /^Copy failed: /); assert.equal(b.innerHTML, icon('copy'));
+  copyEnv(t, { writeText: () => Promise.reject(new Error('NotAllowed')) }); acts['copy-path'](b, c); await flush();
+  assert.deepEqual(errs, [errs[0], errs[0]], 'a refusal: the same line'); assert.equal(b.innerHTML, icon('copy'));
+});
+
+test('B14 index.html\'s one click listener hands the click to the act (its point picks the copy control)', () => {
+  const html = fs.readFileSync(path.join(DASH, 'index.html'), 'utf8');
+  assert.match(html, /const ab = e\.target\.closest\('\[data-act\]'\), af = ab && ACTS\[ab\.dataset\.act\]; if \(af\) \{ af\(ab, C, e\); return; \}/);
+  assert.match(html, /ACTS\[k\] = \(b, c, e\) => \{ useCount\.count\(u, k\); return f\(b, c, e\); \}/, 'the counting wrapper every act runs through hands it on too');
 });

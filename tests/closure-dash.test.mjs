@@ -1,4 +1,4 @@
-// run-closure S4: the closure on the dashboard - /api/agents carries it, the Runs row's ahead / behind and work columns
+// run-closure S4: the closure on the dashboard - /api/agents carries the closed row's part of it (runs-size S2b; GET /api/run the whole), the Runs row's ahead / behind and work columns
 // (look C, Q-a-117), its closure line, "need a look" past the window, the Lanes row's state, line and work facts (lanestate.mjs) and Archive first on a finished lane, the four
 // marks by shape. The dash fixture (temp dirs) and a synthetic branches.json; no browser, no git.
 import test from 'node:test';
@@ -53,6 +53,12 @@ test('the payloads, the Runs row and the need-a-look rows past the window, the L
     assert.equal(node(r6).closure.state, 'dirty');
     assert.ok(node(r5), 'the off-main run is in the payload although it ended 3 days ago (window 2 h)'); assert.equal(node(r5).closure.state, 'off-main');
     assert.ok(!a.tree.some(n => n.look_more), "fewer than 50 look rows: no n more");
+    // runs-size S2b: an ended row's closure is what the closed row paints (its mark, words, review, follower, ahead / behind); its own
+    // commits, worktree, check time and the branch's name are GET /api/run's, the drawer's load
+    for (const id of [r3, r5, r6]) assert.deepEqual(Object.keys(node(id).closure).sort(), ['branch', 'followed', 'mark', 'reviewed', 'state', 'words'], `${id}: the closed row's closure`);
+    assert.deepEqual(node(r6).closure.branch, { exists: true, ahead: 0, behind: 2 });
+    const det = (await f.get(`/api/run?project=kestrel&run=${r6}`)).data.run.closure;
+    assert.deepEqual([det.state, det.own?.n, det.worktree?.dirty, det.branch?.name, !!det.checked_at], ['dirty', 0, 6, 'norn/seabed', true], `${r6}: /api/run's closure whole`);
     const html = renderTab('runs', a, { now: Date.now(), projects: [], runsView: runsViewOf(new URLSearchParams()) });
     // a stopped, reviewed run with no commit: the check, "made no commit", the review ref and its follower (a button that opens it)
     const r = rowOf(html, r3), work = cell(r, 'work');

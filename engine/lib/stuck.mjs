@@ -21,15 +21,20 @@ const ms = s => Date.parse(s ?? '') || null;
 const startOf = r => ms((r.history || []).find(x => x.ev === 'start')?.ts) ?? ms(r.created);
 const endOf = r => (r.state === 'exited' ? ms([...(r.history || [])].reverse().find(x => x.ev === 'end')?.ts) : null);
 const iso = t => new Date(t).toISOString();
-// stage-landed round 2: did a run commit? Its end head against the base it started on; null = either unknown (not proven either way)
-const headMoved = r => { const b = r.data?.base, h = r.end?.head; return b && h ? !(b.startsWith(h) || h.startsWith(b)) : null; };
-export const madeCommit = r => headMoved(r) === true;
+// stage-landed round 2: did a run commit? Its end head against the base it started on; null = either unknown (not proven either way).
+// run-own-commits S2 (RM-b-89): a run that merged origin/main first and committed nothing ends on a head other than its base (RUN-b-2555
+// stopped on a design question, its head a commit of main: its stage read landed). own = the branches scan's count of the run's own
+// commits (branches.json runs[RUN-n].own, gitfacts ownRevs); 0 = none of its own. No line in the scan (null / undefined): the record alone.
+// -> true | false | null; the one rule of the road (landed stages, S6 merge times) and of DEC-b-354's rounds below
+export const madeCommit = (r, own) => { const b = r.data?.base, h = r.end?.head; return b && h ? !(b.startsWith(h) || h.startsWith(b)) && own !== 0 : null; };
 // a round of the alarm: a started work run, not a merge run, a helper or an approach review (#161: its stop counted its model as stuck)
 const isRound = r => !isMergeRun(r.data) && r.data?.role !== 'helper' && String(r.data?.stage ?? '').toUpperCase() !== REVIEW_STAGE
   && !['queued', 'claimed', 'withdrawn', 'filled'].includes(r.state);
 // DEC-b-534 item 1 (S5): the stopped row counts the stops of ONE problem. A lane that takes a different red each round (ci-fix: a stage
 // per CI run) stops on three problems, not one. The key is the stage, its round mark aside (CI-1-r2 / S1r2 / S1 r2 = CI-1 / S1); no stage = null.
-const stageKey = r => { const s = r.data?.stage; return s == null || s === '' ? null : String(s).replace(/(?<=.)[- ]?r\d+$/, ''); };
+// road-match S2: a mark is -r<n> / ' r<n>' at the end, or r<n> straight after a digit - the r823 of the fix key fixci-pr823 names its PR
+// (read as a mark, 24 fix keys of different PRs were one key fixci-p); fixci-pr789-r2 = fixci-pr789. The road fold reads it too (one rule)
+export const stageKey = r => { const s = r.data?.stage; return s == null || s === '' ? null : String(s).replace(/(?:(?<=.)[- ]|(?<=\d))r\d+$/, ''); };
 
 /**
  * runs: the item's reached runs (fold items); merges: [ms] (a merged / installed deliverable's round end, a MERGE run ended done).
@@ -40,11 +45,12 @@ const stageKey = r => { const s = r.data?.stage; return s == null || s === '' ? 
  * started less than d days before t); one old round and nothing since is idle (roadmap D4), not stuck.
  * DEC-b-354 (S3a F4): a round that ended done with no commit (a plan, a review of a plan: it can never merge) is no round of an episode
  * that has no stopped, lost or killed round; with one, every round counts as before. Read over the episode's known rounds, as the replay is.
+ * own: RUN-n -> the branches scan's count of its own commits | null (madeCommit; roadmap worldOf's W.own); none given = the records alone.
  */
-export function stuckTimeline(runs, merges, pol, now = Date.now()) {
+export function stuckTimeline(runs, merges, pol, now = Date.now(), { own = () => null } = {}) {
   const all = runs.filter(isRound), ms0 = merges.filter(Boolean), epOf = r => ms0.filter(t => t <= startOf(r)).length;
   const rough = new Set(all.filter(r => r.end?.outcome === 'stopped' || ['lost', 'killed'].includes(r.state)).map(epOf));
-  const rounds = all.filter(r => !(r.state === 'exited' && r.end?.outcome === 'done' && headMoved(r) === false) || rough.has(epOf(r)));
+  const rounds = all.filter(r => !(r.state === 'exited' && r.end?.outcome === 'done' && madeCommit(r, own(r.id)) === false) || rough.has(epOf(r)));
   const evs = [...merges.filter(Boolean).map(t => ({ t, k: 0 })), ...rounds.flatMap(r => [{ t: startOf(r), k: 1, r }, ...(endOf(r) ? [{ t: endOf(r), k: 2, r }] : [])])]
     .filter(e => e.t).sort((a, b) => a.t - b.t || a.k - b.k);
   const fires = [];
@@ -73,9 +79,9 @@ export function stuckTimeline(runs, merges, pol, now = Date.now()) {
   return { fires, episode: ep, lastMerge };
 }
 
-/** the item's stuck fold at now: { runs, days, stopped_row, first, last_merge, reasons (last 3 stops), rounds, cost (costOf the episode's rounds), flag { ts, why } | null } */
-export function stuckOf(runs, merges, pol, now, { past = false } = {}) {
-  const { episode: ep, lastMerge } = stuckTimeline(runs, merges, pol, now);
+/** the item's stuck fold at now (own: as stuckTimeline): { runs, days, stopped_row, first, last_merge, reasons (last 3 stops), rounds, cost (costOf the episode's rounds), flag { ts, why } | null } */
+export function stuckOf(runs, merges, pol, now, { past = false, own } = {}) {
+  const { episode: ep, lastMerge } = stuckTimeline(runs, merges, pol, now, { own });
   const fired = Object.entries(ep?.fired || {}).sort((a, b) => a[1] - b[1]);
   const words = { stopped_rounds: `${ep?.row} stopped in a row`, runs_without_merge: `${ep?.runs} runs without a merge`, days_without_merge: `${pol.days_without_merge} days without a merge` };
   return { runs: ep?.runs ?? 0, days: ep?.first ? Math.floor((now - ep.first) / DAY) : 0, stopped_row: ep?.row ?? 0, first: ep?.first ? iso(ep.first) : null,
@@ -201,7 +207,7 @@ export function replayLines(nodes, W, pol, reachOf) {
   const out = [];
   for (const n of nodes) {
     const { runs, merges } = reachOf(n, W);
-    const { fires } = stuckTimeline(runs, merges, pol, W.now);
+    const { fires } = stuckTimeline(runs, merges, pol, W.now, { own: W.own });
     if (!fires.length) { out.push(`${n.id}: no threshold crossed (${runs.length} runs)`); continue; }
     for (const f of fires) out.push(`${n.id}: ${f.ts.slice(0, 16)}Z ${f.threshold} = ${f.value}`);
   }

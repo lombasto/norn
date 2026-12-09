@@ -41,7 +41,7 @@ const extra = async mods => { const d = mkTmp('dash-routes-'); for (const [n, sr
 const until = async (fn, ms, what) => { const end = Date.now() + ms; for (;;) { const v = await fn(); if (v) return v; if (Date.now() > end) throw new Error(`not within ${ms} ms: ${what}`); await new Promise(r => setTimeout(r, 250)); } };
 const fwdp = p => p.replace(/\\/g, '/');
 // W9D2: the Runs page's keys
-const RUNS_KEYS = ['GET /api/agents', 'GET /api/feed', 'POST /api/pause', 'POST /api/pause/half', 'POST /api/requeue', 'POST /api/stop'];
+const RUNS_KEYS = ['GET /api/agents', 'GET /api/feed', 'GET /api/run', 'POST /api/pause', 'POST /api/pause/half', 'POST /api/requeue', 'POST /api/stop'];
 
 test('server.mjs loads routes/ and names no roadmap route; roadmap.mjs carries both keys', () => {
   assert.deepEqual(loadsOf(SERVER), ['engine/dash/routes/*.mjs'], 'the pick sees a change of a route module (PLAN-W9 3.2)');

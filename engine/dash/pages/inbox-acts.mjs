@@ -143,11 +143,26 @@ export function liveTick() { livePaint(); setTimeout(liveTick, 1000); }
 // its run; a chip of another project switches to it first. Each open is a new history entry, so Back returns.
 const projTo = (c, p) => { if (p && c.S.project !== p) { c.S.project = p; c.openStream(); } };
 const lineOf = d => Number(String(d.line ?? '').split('-')[0]) || null;
+// cw-scroll B14: in the phone sheet a copy control's box is 44 px around an icon on a 21 px line (cwindow.css, B13), so two paths that end at
+// the same place on adjacent lines have overlapping boxes, and the later one paints over the earlier one's middle and is the one the browser
+// names (B13's open case: CSS cannot order them per control). The click's point decides: of the copy boxes ([x, { left, top, width, height }])
+// that hold it, the one whose middle is nearest. No point (Enter or Space) or none holding it: the control the click named
+export const copyPick = (named, boxes, pt) => { const d = ([, r]) => (r.left + r.width / 2 - pt.x) ** 2 + (r.top + r.height / 2 - pt.y) ** 2;
+  const on = pt ? boxes.filter(([, r]) => pt.x >= r.left && pt.x <= r.left + r.width && pt.y >= r.top && pt.y <= r.top + r.height) : [];
+  return on.length ? on.reduce((a, b) => (d(b) < d(a) ? b : a))[0] : named; };
+// a copied control -> { html: its markup before the tap, timer }: the tick stands 1.2 s, then that markup again (a path's copy icon, the Slop
+// page's "⧉"); a second tap inside the 1.2 s keeps the first markup, never the tick
+const copied = new WeakMap();
+const COPY_FAIL = 'Copy failed: the browser has no clipboard here or refused it';
 const proseActs = {
   'open-doc': (b, c) => { const d = b.dataset, S = c.S; projTo(c, d.project); S.tab = 'docs'; S.sub = null; S.doc = d.doc; S.docLine = lineOf(d); S.docScroll = !!S.docLine; S.docFind = null; history.pushState(null, '', c.tabUrl()); c.render(); },
   'open-file': (b, c) => { const d = b.dataset, S = c.S; projTo(c, d.project); S.tab = 'code'; S.sub = null; S.codeFile = d.file; history.pushState(null, '', c.tabUrl()); c.render(); c.openSrc(d.file, lineOf(d)); },
   'open-alarm': (b, c) => c.feedGo(b.dataset.project, b.dataset.run),   // the run's document opens on Summary, where its alarm cards are
-  'copy-path': (b, c) => { navigator.clipboard?.writeText(b.dataset.copy).then(() => { b.textContent = '✓'; setTimeout(() => { b.textContent = '⧉'; }, 1200); }, () => c.err('Copy failed: the browser refused the clipboard')); },
+  // the click (index.html hands it on): its point picks among the copy controls under it, elementsFromPoint gives only those that take a tap
+  'copy-path': (b, c, e) => { const t = e?.detail ? copyPick(b, [...new Set([b, ...document.elementsFromPoint(e.clientX, e.clientY).map(x => x.closest?.('[data-act="copy-path"]')).filter(Boolean)])].map(x => [x, x.getBoundingClientRect()]), { x: e.clientX, y: e.clientY }) : b;
+    const cb = navigator.clipboard; if (!cb?.writeText) { c.err(COPY_FAIL); return; }
+    cb.writeText(t.dataset.copy).then(() => { const w = copied.get(t) ?? { html: t.innerHTML }; clearTimeout(w.timer); t.innerHTML = icon('tick');
+      w.timer = setTimeout(() => { t.innerHTML = w.html; copied.delete(t); }, 1200); copied.set(t, w); }, () => c.err(COPY_FAIL)); },
   'prose-more': (b, c) => { const t = b.previousElementSibling, open = !t.classList.contains('open'); t.classList.toggle('open', open); b.setAttribute('aria-expanded', String(open)); b.textContent = open ? 'less' : 'more';
     if (t.dataset.key) { if (open) c.S.proseOpen.add(t.dataset.key); else c.S.proseOpen.delete(t.dataset.key); } },
 };

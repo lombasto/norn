@@ -10,6 +10,12 @@ body{margin-right:var(--cw-dock,0px)}
 /* cw-looks B2 (LOOK F11): thin scrollbars in the theme's colours (the colour above is inherited, the width is not) - no white stripes in a dark window */
 .cw,.cw *{scrollbar-width:thin}
 .cw[data-mode=minimized]{right:16px;bottom:16px;width:auto;max-width:min(440px,calc(100vw - 32px));border-radius:22px}
+/* cw-scroll B11 (LOOK F8): the bar lay over the last 36-66 px of a page scrolled to its end. The page ends with a foot so its last row ends at
+   or above the bar: its 16 px from the bottom + its height (36 + two edges) - main's own 18 px bottom padding; the air is the page's last card's
+   (12-14 px). --cw-edge is the bar's edge: 1 px, the Norn look's frame 8 * --px (norn.css; pixel.mjs sets --px in both looks, so --px alone
+   cannot tell them). The phone's rule (below, the bar on the bottom tabs) is the later one */
+:root.norn{--cw-edge:calc(8 * var(--px))}
+.cw-barred body{padding-bottom:calc(34px + 2 * var(--cw-edge, 1px))}
 .cw[data-mode=floating]{min-width:320px;min-height:240px;max-width:calc(100vw - 8px);max-height:calc(100vh - 8px);resize:both;overflow:hidden}
 .cw[data-mode=docked]{top:0;right:0;bottom:0;width:460px;border-width:0 0 0 1px;border-radius:0;box-shadow:none}
 .cw[data-mode=maximized]{top:var(--cw-top,0px);left:0;right:0;bottom:0;border-width:1px 0 0;border-radius:0;box-shadow:none}
@@ -66,6 +72,13 @@ body{margin-right:var(--cw-dock,0px)}
 .cw-body{display:flex;flex-direction:column;flex:1;min-height:0}
 .cw-body .chatview{flex:1;min-height:0;overflow-y:auto}
 .cw-box{flex:none}
+/* cw-scroll B10 (RM-b-99): the chat's "newest" button (chatview.mjs), there while the reader is up from the end. It lies over the thread's
+   foot and moves no row: its holder is a sticky line of 0 px at the scroller's bottom, always in the thread, the button hangs above it,
+   centred. The scroller ends above the box and the sheet's tabs, so it covers neither. The soft ground and the field's line (a field's edge): off the thread's panel in both looks and grounds */
+.chat-newest-at{position:sticky;bottom:0;z-index:1;height:0}
+.chat-newest{position:absolute;left:0;right:0;bottom:10px;display:inline-flex;align-items:center;gap:6px;box-sizing:border-box;width:max-content;height:30px;margin:0 auto;padding:0 12px;border:1px solid var(--field-line);border-radius:15px;background:var(--soft);color:var(--ink);font-size:13px;font-weight:600;box-shadow:0 4px 14px var(--shadow)}
+.chat-newest[hidden]{display:none}.chat-newest svg{flex:none}
+.cw[data-mode=sheet] .chat-newest{height:44px;padding:0 16px;border-radius:22px}
 /* B6 (the controller's look at B4): a disabled button stays readable (the house fades it to 70 %, the Norn look to --dim): the muted ink */
 .cw button:disabled{opacity:1;color:var(--mute)}
 /* cw-looks B4 (F4, choice 3): Send in the dashboard's primary colour with its plane; while a turn runs a Stop left of it, a red outline
@@ -91,13 +104,28 @@ body{margin-right:var(--cw-dock,0px)}
 .cw[data-mode=sheet] .cw-name{display:none}
 .cw[data-mode=sheet] .cw-head{padding:6px 10px}.cw[data-mode=sheet] .cw-head button,.cw[data-mode=sheet] .cw-switch{height:44px;min-width:44px}
 .cw[data-mode=sheet] .cw-filters,.cw[data-mode=sheet] .cw-views{padding:6px 10px}
-/* a path's copy button in the thread: 44 px under a thumb (24 on a desktop, B5) */
-.cw[data-mode=sheet] .pcopy{min-width:44px;min-height:44px}
+/* a path's copy button in the thread: 44 px under a thumb (24 on a desktop, B5). B13: the box is the thumb's, not the line's - no frame or
+   fill (norn.css's button frame (0,2,1) loses here), -10 px each side leaves the desktop's 24 px in the flow, -22 px above and below leaves a
+   margin box 0 tall, so the line keeps its height and the icon stands on its middle (vertical-align middle, base.css). After a bracket (.pnb)
+   base.css stands it on the line's bottom (the path's last line, where it may wrap): there it reaches 22 px plus half a line (lh, the text's
+   line-height inherited) up and the rest down, so the icon is half a line above that bottom */
+.cw[data-mode=sheet] .pcopy{min-width:44px;min-height:44px;margin:-22px -10px;border:0;background:none}
+.cw[data-mode=sheet] .pnb .pcopy{line-height:inherit;margin-top:calc(-22px - .5lh);margin-bottom:calc(.5lh - 22px)}
+/* B13: the browser's focus ring, as the sheet's other controls show it, drawn round the 24 px it takes in the line - at the box's edge it cut
+   through the words of the line above */
+.cw[data-mode=sheet] .pcopy:focus-visible{outline-offset:-10px}
+/* B13: the box reaches over the lines above and below. The path's own stacking (base.css, for the desktop's hover icon) is off, so the box
+   paints with the text, and the prose's links and path buttons are lifted (positioned, no z-index) to paint and take the tap above it */
+.cw[data-mode=sheet] .ppath{position:static}.cw[data-mode=sheet] :is(.txt,.ttl,.prose):has(.ppath) :is(a,button:not(.pcopy)){position:relative}
+/* B12: the thread's and the panel's act buttons (older messages, Approve once, Deny, Undo, Got it, Retry, Reload) are 44 px under a thumb */
+.cw[data-mode=sheet] :is(.chat-older,.ev .acts button,[data-act=got-it],[data-act$=-retry],[data-act=reload-keep]:not(.lnk)){min-height:44px}
 .cw[data-mode=sheet] .cw-box{padding:8px 10px}.cw[data-mode=sheet] .cw-box>button{height:44px}.cw[data-mode=sheet] .cw-box textarea{min-height:44px}
 @media (max-width:700px){
  /* the bar (B6, F8): one strip the phone's width on the bottom tabs' top edge - no gap, no frame touching the card above; 44 px tall */
  .cw[data-mode=minimized]{left:0;right:0;bottom:58px;width:auto;max-width:none;border-width:1px 0 0;border-radius:0;box-shadow:none}
  .cw-bar{min-height:44px;box-sizing:border-box}
+ /* B7: the bar's bell + count sat 44 px above the nav's INBOX badge, the one S.needs twice. Keyed on the badge, so a nav with none keeps it */
+ :root:has(#tab-inbox .count) .cw[data-mode=minimized] .cw-count{display:none}
  /* the page scrolls its last row out from under the bar: the tabs (58), the bar (44) and its top edge (the Norn look's: 2 * --px) */
  .cw-barred body{padding-bottom:calc(102px + 2 * var(--px, 1px))}
 }

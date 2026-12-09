@@ -51,11 +51,15 @@ test('the API: a Lanes row and a Runs node carry the run\'s progress, the Runs n
     assert.match(row, /<b>Pace<\/b> (on track|slow|stalled)/);
     const runs = await f.get('/api/agents?project=kestrel'), node = runs.data.tree.find(n => n.id === id);
     assert.match(node.progress.line, /^0 of 3 items done/);
-    assert.equal(node.lane_card.lane, 'gen');
-    assert.equal(node.lane_card.stage, `S1 · ${id}`);
-    assert.equal(node.lane_card.progress.run, id);
-    assert.deepEqual([node.lane_card.last, node.lane_card.next], [null, null]);
-    const rhtml = renderTab('runs', { tree: runs.data.tree }, { project: 'kestrel', now: Date.now() }), rnode = rhtml.split('id="node-').find(x => x.startsWith(`${id}"`));
+    // runs-size S2c: the answer says the lane's card once (lane_cards), the node none; the page makes its stage from the row
+    const lc = runs.data.lane_cards?.kestrel?.gen;
+    assert.ok(!('lane_card' in node), 'runs-size S2c: the node carries no card');
+    assert.equal(lc?.lane, 'gen');
+    assert.ok(!('stage' in lc) && !('progress' in lc), 'runs-size S1 / S2c: the card carries no stage and no progress: the page hands it the row\'s own');
+    assert.deepEqual([lc.last, lc.next], [null, null]);
+    const rhtml = renderTab('runs', { tree: runs.data.tree, lane_cards: runs.data.lane_cards }, { project: 'kestrel', now: Date.now() }), rnode = rhtml.split('id="node-').find(x => x.startsWith(`${id}"`));
+    assert.match(rnode, new RegExp(`<b>S1 · ${id}</b>: 0 of 3 items done`), 'the card\'s stage: the row\'s stage and its run');
+    assert.match(rnode, /<div class="lcard"[^]*?<ol class="prog-items small"><li class="prog-doing">[^]*?Relief shading[^]*?<b>Pace<\/b>/, 'the card\'s checklist and pace: the row\'s own progress');
     assert.match(rnode, /<td class="rlane" data-label="lane"><span class="lhov"><a class="lanelink" data-act="rid" data-rid="L:gen"[^>]*>gen<\/a> · S1<div class="lcard" role="dialog"/);
     assert.match(rnode, /<div class="rline small">0 of 3 items done/, 'the live row: the brief line');
     // worker-speed: a worker run with model requests shows its tok/s line; a live one its last 10 min
@@ -84,7 +88,7 @@ test('a runaway alarm on the card in words: the ratio, its numbers and the owner
     alarms: [{ cls: 'runaway', words: 'uses 4.2x the tokens of similar runs - most of it re-reading a long context while waiting on tests', numbers: '310M cache reads vs a median 74M of 9 ended runs',
       act: ['mail it', 'stop it', 'nothing needed - let it run'], ruled: null }] };
   const html = renderTab('runs', { tree: [{ id: 'RUN-5', name: 'x', kind: 'worker', state: 'running', executor: 'claude', lane: 'gen', stage: 'S1', project: 'kestrel', started: new Date().toISOString(), children: [],
-    progress: g, lane_card: { lane: 'gen', objective: 'relief maps', type: 'build', stage: 'S1 · RUN-5', progress: g, last: null, next: 'MERGE queued (RUN-6)' } }] }, { project: 'kestrel', now: Date.now(), run: 'RUN-5' });
+    progress: g }], lane_cards: { kestrel: { gen: { lane: 'gen', objective: 'relief maps', type: 'build', last: null, next: 'MERGE queued (RUN-6)' } } } }, { project: 'kestrel', now: Date.now(), run: 'RUN-5' });
   assert.match(html, /<td class="rpace" data-label="pace"><div class="rtimes small"><span class="chip warn">slow<\/span>/, 'the pace chip on the live row');
   assert.match(html, /<b>S1 · RUN-5<\/b>: 2 of 5 items done, testing item 3/);
   assert.match(html, /<div class="rline small warn">slow: 70 % of the last hour in test runs; the machine is at 98 % CPU; the same file re-run 6 times \(a\.test\.mjs\)<\/div>/);

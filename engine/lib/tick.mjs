@@ -41,14 +41,14 @@ import { tickBranches } from './branches.mjs';
 import { checkinCv } from './cv.mjs';
 import { ciProbe } from './ciwatch.mjs';
 import { projectOverlap, laneConflicts } from './overlap.mjs';
-import { gatherIntents, casesOf, actionsOf, rulingsOf, openCase, caseAction, itemStages, collideFile, readCollide, roleOf, mainRef, firstParentBefore, ownWork } from './intents.mjs';
+import { gatherIntents, casesOf, actionsOf, rulingsOf, openCase, caseAction, collideFile, readCollide, roleOf, mainRef, firstParentBefore, ownWork } from './intents.mjs';
 import { landOutcome } from './landing.mjs';
 import { tickDeploy } from './deploy.mjs';
 import { runsTotal, homeSessions } from './cost.mjs';
 import { refusals } from './scope.mjs';
 import { collisions, collidePolicy, staleCaveats, caveatSuffix, laneAlive, ahead, wholeRepo, closeCause, realOf, demotedClasses, otherOf, absorbedOf } from './collide.mjs';
 import { sendMail } from './mail.mjs';
-import { gitOut } from './gitfacts.mjs';
+import { gitOut, dirtyLines } from './gitfacts.mjs';
 import { guardWatch, guardProbe, guardPolicy } from './guard.mjs';
 import { floorOf, floorText } from './floor.mjs';
 import { isApi, usdCap } from './billing.mjs';
@@ -56,7 +56,7 @@ import { loadRoadmap, buildTree, itemsOf, setCaveat } from './roadmap.mjs';
 import { stuckSweep, stuckProbe, stuckWake } from './stuck.mjs';
 import { tickDerelicts } from './derelict.mjs';
 import { tickLanes, lanesProbe, foldPass, lanePolicy } from './lifecycle.mjs';
-import { laneWorld, lanesState } from './lanestate.mjs';
+import { laneWorld, lanesState, roadmapLeft } from './lanestate.mjs';
 import { tickPaths } from './lanepaths.mjs';
 import { tickProposals, plansProbe } from './proposals.mjs';
 import { lateNotice, cleanMin } from './pause.mjs';
@@ -92,17 +92,21 @@ export const CAN_WAIT = new Set([
 // tick-speed S1: the tick's phase clock - lap(name) adds the wall ms since the last lap to name; tick() writes ONE tick.log line per tick
 // (`phases total=ms fill=ms ...`, a 0 ms phase left out) so the next slow phase is visible without a profiler. tick-limit S1: skip(name)
 // is the phase border's limit check - past limitMs (0 = none) a CAN_WAIT phase is skipped, and every later one; over() is the one
-// tick.log line naming them, the phases line then ends `late`
+// tick.log line naming them, the phases line then ends `late`. tick-limit S2: past(name) is the same limit inside a walk over every lane
+// (tickPaths, tickLanes): the stop (lanes reached, lanes in the walk) they check at the top of each lane - it skips no phase, and the
+// over line names where the walk stopped (`lanes: stopped after 12 of 40`)
 export function phaseClock(now = () => performance.now(), limitMs = 0) {
-  const t0 = now(), ms = {}, skipped = []; let t = t0, last = null, after = null, overMin = 0;
+  const t0 = now(), ms = {}, skipped = [], stopped = []; let t = t0, last = null, after = null, overMin = null;
+  const late = () => { const e = now() - t0; if (!(limitMs > 0) || e <= limitMs) return false; overMin ??= Math.floor(e / 60e3); return true; };
   return { ms, lap(name) { const n = now(); ms[name] = (ms[name] || 0) + Math.round(n - t); t = n; last = name; },
     skip(name) {
       if (!CAN_WAIT.has(name) || !(limitMs > 0)) return false;
-      if (!skipped.length) { const e = now() - t0; if (e <= limitMs) return false; overMin = Math.floor(e / 60e3); after = last; }
+      if (!skipped.length) { if (!late()) return false; after = last; }
       skipped.push(name); return true;
     },
-    over: () => skipped.length ? `over the limit (${overMin} min) after ${after}: skipped ${skipped.join(' ')}` : null,
-    line: () => `phases total=${Math.round(now() - t0)} ${Object.entries(ms).filter(([, v]) => v > 0).map(([k, v]) => `${k}=${v}`).join(' ')}${skipped.length ? ' late' : ''}`.trimEnd() };
+    past: name => (i, n) => { if (!late()) return false; stopped.push(`${name}: stopped after ${i} of ${n}`); return true; },
+    over: () => { const parts = [...(skipped.length ? [`after ${after}: skipped ${skipped.join(' ')}`] : []), ...stopped]; return parts.length ? `over the limit (${overMin} min) ${parts.join('; ')}` : null; },
+    line: () => `phases total=${Math.round(now() - t0)} ${Object.entries(ms).filter(([, v]) => v > 0).map(([k, v]) => `${k}=${v}`).join(' ')}${skipped.length || stopped.length ? ' late' : ''}`.trimEnd() };
 }
 /**
  * settings-models S4: the live model lists of this state home at most once a day - a detached `norn models refresh` when the last
@@ -474,7 +478,7 @@ export function collidePass(state, p, { now = Date.now(), ledger = null, mergeTr
   const cases = casesOf(state), X = g.intents, pairs = [];
   for (let i = 0; i < X.length; i++) for (let j = i + 1; j < X.length; j++) if (X[i].tip && X[j].tip && X[i].tip !== X[j].tip && X[i].touched.some(f => X[j].touched.includes(f))) pairs.push([X[i].tip, X[j].tip]);
   const conflicts = pairs.length && repo ? laneConflicts(state, repo, pairs, { now, ...(mergeTree ? { mergeTree } : {}) }) : {};
-  const ctx = { policy: p.policy?.collide, tracked: g.tracked, items: itemStages(g.itemEvents), rulings: rulingsOf(cases), conflicts, now };
+  const ctx = { policy: p.policy?.collide, tracked: g.tracked, rulings: rulingsOf(cases), conflicts, now };
   // S3 demotion (SPEC 4A.6): an automatic class with too many undone among its last actions is back to a card; the day it was first seen is kept
   const was0 = new Map((readCollide(state).demoted || []).map(x => [x.cls, x.since]));
   out.demoted = demotedClasses(Object.values(cases).flatMap(c => actionsOf(c).map(a => ({ ...a, kind: c.data.kind }))), p.policy).map(x => ({ ...x, since: was0.get(x.cls) ?? out.at }));
@@ -521,7 +525,9 @@ export function collidePass(state, p, { now = Date.now(), ledger = null, mergeTr
       const rs = runsOf(c.lane), wt = rs[0]?.data?.worktree, there = !!wt && fs.existsSync(wt);
       if (!rs.length) continue;   // a claim before its first run record: not judged
       const tipAt = Math.max(there ? Number(gitOut(wt, ['log', '-1', '--format=%ct'])) * 1000 || 0 : 0, Date.parse(rs[0].history?.at(-1)?.ts ?? '') || 0) || null;
-      const dirty = there ? (gitOut(wt, ['status', '--porcelain']) ?? 'unreadable').trim() !== '' : null;
+      // stat-dirty S2: a size-only ` M` (line ends turned back after the commit) is no work at risk; untrimmed, so a first ` M` keeps its blank
+      const st = there ? gitOut(wt, ['status', '--porcelain'], { trim: false }) : null;
+      const dirty = there ? st == null || dirtyLines(st.split('\n').filter(s => s.trim()), args => gitOut(wt, args)).length > 0 : null;
       if (laneAlive({ live: rs.some(r => ['running', 'queued'].includes(r.state)), open: open.has(c.lane), dirty, tipAt }, now, p.policy?.collide)) continue;
       let r = null;
       try { r = releaseWork(f, c); } catch { /* offline: the next pass */ }
@@ -727,15 +733,21 @@ function tickPass(o, g = {}) {
     ph.lap('asks');
     // item 9 (MAIL-20, lanepaths.mjs tickPaths): finished work reaches a PR by code - unpushed commits pushed, the MERGE stage queued (P1;
     // P0 while a collision holds a queued run on the lane: lane-collide S1b, waitedMergeCli)
-    if (!ph.skip('paths') && (!o.dry || o.lanes)) try { for (const x of tickPaths(state, { project: p, dry: !!o.dry, cli: waitedMergeCli(state, o.cli || metaCli(META_CMD)), ...(o.now ? { now: o.now().getTime() } : {}) })) tickLog(state, `${tag}: path to main ${x.id}: ${x.act} - ${x.note}`); } catch (e) { tickLog(state, `${tag}: path to main: ${e.message}`); }
+    if (!ph.skip('paths') && (!o.dry || o.lanes)) try { for (const x of tickPaths(state, { project: p, dry: !!o.dry, stop: ph.past('paths'), cli: waitedMergeCli(state, o.cli || metaCli(META_CMD)), ...(o.now ? { now: o.now().getTime() } : {}) })) tickLog(state, `${tag}: path to main ${x.id}: ${x.act} - ${x.note}`); } catch (e) { tickLog(state, `${tag}: path to main: ${e.message}`); }
     ph.lap('paths');
     // UI redesign 2026-11-20 (proposals.mjs tickProposals): a finished plan goes ahead inside its lane - the next open stage of an active,
     // idle lane queued by code, no owner card (a parked lane waits); never fails the tick
     if (!ph.skip('plans') && !o.dry) try { const st = loadState(state); for (const x of tickProposals(state, st.items, loadRoadmap(state), { cli: o.cli || metaCli(META_CMD), loc: [...(p.file ? ['--project', p.file] : []), '--state', state, '--as', 'launcher'] })) tickLog(state, `${tag}: plan of ${x.run} ${x.stage} on ${x.lane}: ${x.act} - ${x.note}`); } catch (e) { tickLog(state, `${tag}: plan stages: ${e.message}`); }
     ph.lap('plans');
+    // tick-limit S2: the roadmap tree once per tick (buildTree asks git): the lanes walk's stages left and the stuck sweep's items. null = no
+    // roadmap item; an Error = it did not build (the stuck sweep logs it)
+    let tree;
+    const treeOf = () => { if (tree === undefined) try { tree = Object.keys(loadRoadmap(state).items).length ? buildTree({ stateDir: state, project: p }) : null; } catch (e) { tree = e; } return tree; };
     // lane norn-lifecycle item 5 (lifecycle.mjs): no lane sits - the orphan / stopped-and-landed / done-merged-and-old lanes archived by code
-    // before the digest (which then lists the idle and stopped ones for the check-in); never fails the tick
-    if (!ph.skip('lanes') && (!o.dry || o.lanes)) try { for (const x of tickLanes(state, { project: p, ...(o.now ? { now: o.now().getTime() } : {}) })) tickLog(state, x.act === 'unarchive' ? `${tag}: reopened ${x.id} - ${x.why}` : x.refused ? `${tag}: ${x.id} (${x.rule}) not archived: ${x.refused}` : `${tag}: archived ${x.id} (${x.rule}; worktree ${x.worktree}${x.at_risk ? ', at risk: ' + x.at_risk : ''}) - ${x.why}`); } catch (e) { tickLog(state, `${tag}: lanes: ${e.message}`); }
+    // before the digest (which then lists the idle and stopped ones for the check-in); never fails the tick. tick-limit S2: the roadmap's
+    // stages left go in (a tree that did not build: null, the probe of every quiet lane), so its probe skips a lane whose archive day is ahead
+    // - with none due tickLanes once left the roadmap unread and probed every quiet landed lane (M1: 129 lanes, not 5)
+    if (!ph.skip('lanes') && (!o.dry || o.lanes)) try { const tr = treeOf(); for (const x of tickLanes(state, { project: p, stop: ph.past('lanes'), roadmap: tr instanceof Error ? null : roadmapLeft(tr ? itemsOf(tr) : [], homeOf(state)?.id ?? null), ...(o.now ? { now: o.now().getTime() } : {}) })) tickLog(state, x.act === 'unarchive' ? `${tag}: reopened ${x.id} - ${x.why}` : x.refused ? `${tag}: ${x.id} (${x.rule}) not archived: ${x.refused}` : `${tag}: archived ${x.id} (${x.rule}; worktree ${x.worktree}${x.at_risk ? ', at risk: ' + x.at_risk : ''}) - ${x.why}`); } catch (e) { tickLog(state, `${tag}: lanes: ${e.message}`); }
     ph.lap('lanes');
     // lane-collide S1c: this home's collisions into collide.json (the digest reads it), the told mails, the stale corrections - after the
     // merge latch and the lane archive (a merged or archived lane is no open work), before the digest; never fails the tick
@@ -753,7 +765,7 @@ function tickPass(o, g = {}) {
     ph.lap('refill');
     // META-CATCH S1: the stuck sweep (stuck.mjs) - the flags into stuck.json (the gate fact, the run refusal); one notice per new flag
     let road = null;   // lane-words S1: the derived items, also STATUS's lane lines (null when the tree did not build: no lane reads finished)
-    try { const tr = Object.keys(loadRoadmap(state).items).length ? buildTree({ stateDir: state, project: p }) : null; road = tr ? itemsOf(tr) : []; const sw = stuckSweep(state, road, { project: p.name }); if (sw.notices.length) g.stuck = sw.notices; }
+    try { const tr = treeOf(); if (tr instanceof Error) throw tr; road = tr ? itemsOf(tr) : []; const sw = stuckSweep(state, road, { project: p.name }); if (sw.notices.length) g.stuck = sw.notices; }
     catch (e) { tickLog(state, `${tag}: stuck sweep failed: ${e.message}`); }
     ph.lap('stuck');
     const start = new Date().toISOString(), resume = tryDigest(state, p);

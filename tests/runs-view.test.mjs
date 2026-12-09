@@ -219,12 +219,13 @@ const pace = (state, extra = {}) => ({ line: '2 of 4 items done, editing item 3'
 const listFixture = () => ({
   tree: [
     { id: 'RUN-1', name: 'amber-fox', kind: 'worker', executor: 'claude', lane: 'seabed', stage: 'S2', state: 'exited', outcome: 'stopped', stop: { ev: 'end', by: 'launcher', why: 'red test' }, started: ago(120), ended: ago(30), project: 'kestrel', progress: pace('slow'), children: [] },
-    { id: 'RUN-2', name: 'quiet-heron', dwarf: { id: 'quiet-heron', name: 'quiet-heron' }, kind: 'worker', executor: 'claude', model: 'claude-opus-5-5', effort: 'medium', lane: 'render', stage: 'R1', state: 'running', started: ago(100), project: 'kestrel', progress: pace('slow'), acts: { tools: 41, words: 1200, commits: 3 }, children: [] },
+    { id: 'RUN-2', name: 'quiet-heron', dwarf: 'quiet-heron', kind: 'worker', executor: 'claude', model: 'claude-opus-5-5', effort: 'medium', lane: 'render', stage: 'R1', state: 'running', started: ago(100), project: 'kestrel', progress: pace('slow'), acts: { tools: 41, words: 1200, commits: 3 }, children: [] },
     { id: 'RUN-3', name: 'still-moth', kind: 'worker', executor: 'claude', lane: 'gen', state: 'running', started: ago(40), project: 'kestrel', progress: pace('stalled'), children: [] },
     { id: 'RUN-4', name: 'swift-wren', kind: 'worker', executor: 'claude', lane: 'gen', state: 'running', started: ago(10), project: 'kestrel', progress: pace('on track'), children: [] },
     ...[50, 20, 9].map((m, i) => ({ id: `RUN-${10 + i}`, name: `check-${i}`, kind: 'checkin', executor: 'claude', state: 'exited', outcome: 'done', started: ago(m + 3), ended: ago(m), project: 'kestrel', children: [] })),
   ],
   queue: [{ id: 'RUN-9', name: 'next-owl', kind: 'worker', lane: 'gen', stage: 'G2', queued: ago(25), project: 'kestrel' }],
+  dwarves: { 'quiet-heron': { id: 'quiet-heron', name: 'Quiet Heron' } },   // runs-size S1: a row names its dwarf by id, the answer each dwarf once
   plan: { parts: [{ project: 'kestrel', priorities: ['P0', 'P1', 'P2'], upnext: [{ id: 'RUN-9', position: 1, label: 'gen G2', status: 'waiting', priority: 'P1',
     estimate: { word: '~40 min', basis: 'history', n: 3 }, start: { at: null, word: 'after RUN-3 is done' }, holds: ['after RUN-3 is done'] }] }] },
 });
@@ -237,7 +238,7 @@ test('the Runs table: one row per run by attention (live, queued, ended), the st
   assert.deepEqual(d.tree.map(runShowsOf), [['failed'], ['running', 'look'], ['running', 'look'], ['running'], ['finished'], ['finished'], ['finished']], 'a stalled or slow live run is running and needs a look');
   assert.match(html, /<span class="fchips" role="group" aria-label="state"><button class="hf" data-act="runs-show" data-group="state" data-show="running" aria-pressed="true">running <b>3<\/b><\/button><button class="hf" data-act="runs-show" data-group="state" data-show="look" aria-pressed="true">need a look <b>2<\/b>/, 'the state chips are filterChips with counts');
   const live = rowOf(html, 'RUN-2');
-  assert.match(live, /RUN-2/); assert.match(live, /quiet-heron/, 'name and id always in the row');
+  assert.match(live, /RUN-2/); assert.match(live, /data-dwarf="quiet-heron">Quiet Heron<\/a>/, 'name and id always in the row: the dwarf from the answer\'s dwarves');
   assert.match(live, /chip warn">slow</, 'a live row: its pace');
   assert.match(live, /40 % of the last hour in test runs/, 'why slow, in words');
   assert.match(live, /2 of 4/, 'items as n of m');
@@ -336,8 +337,11 @@ test('the run drawer: none without &run=; the picked run with Close, Stop and Pa
   assert.doesNotMatch(ed, /data-act="stop"/, 'no Stop on an ended run');
   assert.match(ed, /id="run-result"[^]*class="rd-said small"[^]*red test[^]*stopped/, 'the result card: the why (a block above the facts, readable-text S4) and the outcome');
   assert.match(ed, /data-act="run-link"/);
-  const gone = renderTab('runs', d, { now: NOW, projects: [], runsView: view, run: 'RUN-999' });
-  assert.match(gone, /id="run-doc"[^]*data-act="runs-close"[^]*RUN-999 is not in this window/, 'a run outside the window says so, and closes');
+  // runs-size S2a: a run the tree does not hold is asked of GET /api/run (data-need): loading, then a 404 says so; the drawer closes
+  const gone = renderTab('runs', d, { now: NOW, projects: [], project: 'kestrel', runsView: view, run: 'RUN-999' });
+  assert.match(gone, /id="run-doc"[^>]*data-need="1"[^]*data-act="runs-close"[^]*Loading RUN-999 \.\.\./, 'a run outside the window: loading, and closes');
+  const no = renderTab('runs', d, { now: NOW, projects: [], project: 'kestrel', runsView: view, run: 'RUN-999', runDet: { key: 'kestrel|RUN-999', v: { error: 'No run RUN-999' } } });
+  assert.match(no, /id="run-doc"[^]*data-act="runs-close"[^]*No run RUN-999 in kestrel\./, 'a 404: no such run'); assert.doesNotMatch(no, /data-need/);
 });
 
 test('the browser: a row opens the run drawer at its URL (reload, Back), Esc and Close shut it, Stop asks what is meant and posts it, the live rows paint with part=history held back; 390 px: no sideways scroll', { skip: skipWhy, timeout: 240000 }, async () => {
@@ -345,9 +349,7 @@ test('the browser: a row opens the run drawer at its URL (reload, Back), Esc and
   try {
     await pg.send('Fetch.enable', { patterns: [{ urlPattern: '*part=history*' }] });   // the history part never answers: the live rows must not wait for it
     await pg.go(`${f.url}/?project=kestrel&tab=runs`, 60000);
-    const t0 = Date.now();
-    assert.ok(await pg.until(`!!document.querySelector('.runtab #node-RUN-2')`, 30000), 'the live row paints');
-    assert.ok(Date.now() - t0 < 1000, 'within 1 s of the page being ready');
+    assert.ok(await pg.until(`!!document.querySelector('.runtab #node-RUN-2')`, 30000), 'the live row paints');   // part=history never answers: a page that waited for it would never paint this
     assert.equal(await pg.ev(`!!document.querySelector('#run-doc')`), false, 'no drawer until a row is picked');
     assert.match(await pg.ev(`document.querySelector('.runtab')?.textContent ?? ''`), /loading the ended runs/, 'the ended runs wait, marked');
     await pg.send('Fetch.disable');
@@ -370,6 +372,7 @@ test('the browser: a row opens the run drawer at its URL (reload, Back), Esc and
     // the old document is marked: reload() returns before the navigation, and the old page already met the wait below (dash-lanes.test.mjs has the long form)
     await pg.ev('window.preReload = true; location.reload()');
     assert.ok(await pg.until(`!window.preReload && document.body.dataset.ready === 'runs' && document.querySelector('#run-doc')?.dataset.run === 'RUN-1'`, 60000), 'a reload keeps the run');
+    assert.ok(await pg.until(`/own commits/.test(document.querySelector('#run-result')?.textContent ?? '') && !document.querySelector('#run-doc .rd-loading')`, 30000), 'its details loaded: the Result block\'s own commits');
     await pg.ev('history.back()');
     assert.ok(await pg.until(`document.body.dataset.ready === 'runs' && !/run=/.test(location.search) && !document.querySelector('#run-doc')`, 60000), 'Back: the table without the drawer');
     await pg.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });

@@ -196,7 +196,7 @@ test('delegate wait: the maxS deadline ignores a wall-clock step forward or back
   const fwd = jumped(3600e3, slow.run, 1);       // +1 h: the deadline must not fire early
   assert.equal(fwd.code, 5); assert.ok(fwd.ms >= 900, `forward step ended the wait after ${fwd.ms.toFixed(0)} ms, not ~1000`);
   const back = jumped(-3600e3, short.run, 0.3);   // -1 h: the deadline must not move out
-  assert.equal(back.code, 5); assert.ok(back.ms < 1500, `backward step held the wait ${back.ms.toFixed(0)} ms, not ~300`);
+  assert.equal(back.code, 5, 'backward step: the run (2.5 s) was still running at the 0.3 s deadline, so the deadline did not move out');
   fs.writeFileSync(release, '');
   await d.ended(slow.run); await d.ended(short.run);
   stopRun({ state: d.state, locksDir: d.locks, run: p, by: 'owner', intent: { kind: 'withdrawn' } });

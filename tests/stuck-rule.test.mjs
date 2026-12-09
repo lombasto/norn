@@ -4,6 +4,7 @@
 // S3a (RM-37): the replay and the brief read the tree's history (home links, landed stages), the brief's first diagnosis is the
 // episode's, and a round that ended DONE with no commit is no round of a stuck episode (DEC-b-354); F1 drives the CLI on two state dirs.
 // S3b (DEC-b-394 'carry'): the item carries its approach reviews - the tree, road show, the brief in full, the notice and the wake.
+// S6 (TRIAGE-P9 N2): a done run linked by its run: link alone is ended by the next merge of its lane's deliverable.
 // reads: engine/bin/cmd/planning.mjs
 // reads: engine/lib/stuck.mjs
 // reads: engine/lib/roadmap.mjs
@@ -115,6 +116,42 @@ test('S3a F2: reach gives an item\'s merges to derive and to the replay; a lande
   assert.deepEqual(replayLines([item7], W, W.stuck, reach), ['RM-7: no threshold crossed (4 runs)'], 'the replay reads the same merges');
 });
 
+// S6 (TRIAGE-P9 N2): `norn run --item` links the RUN to the item, not its lane; the lane's deliverable is linked nowhere
+/** a run of lane `lane` (default sea) that ended o.outcome (default done) on a commit of its own (base b0, head h1) */
+const laneRun = (h, o = {}) => { const r = round(h, o.outcome || 'done', { stage: 'S1', base: 'b0', head: 'h1', ...o }); r.data.lane = o.lane || 'sea'; return r; };
+const seaDlv = at => ({ id: 'DLV-9', branch: 'norn/sea', lane: 'sea', state: 'merged', merges: [iso(at)] });
+const byRun = (rs, links = []) => ({ id: 'RM-8', kind: 'item', title: 'sea', state: 'open', links: [...links, ...rs.map(r => `run:${r.id}`)], stages: [] });
+
+test('S6: a done run linked by run: alone whose lane\'s deliverable merged after it: reach(item, W).merges holds that merge and derive shows no runs_without_merge flag after it', () => {
+  const rs = [laneRun(0), ...[3, 5, 7, 9, 11, 13, 15].map(h => laneRun(h, { outcome: 'handoff', lane: 'shore' }))], now = T0 + 20 * H, it = byRun(rs);
+  assert.ok(derive(it, worldAt(rs, now)).stuck.flag, 'the control: 8 runs and no merge reached is a flag');
+  const W = worldAt(rs, now, { dlv: [seaDlv(T0 + 2 * H)] });
+  assert.deepEqual(reach(it, W).merges, [T0 + 2 * H], 'the first merge of its lane\'s deliverable after the run ended');
+  const s = derive(it, W).stuck;
+  assert.equal(s.flag, null); assert.equal(s.last_merge, iso(T0 + 2 * H)); assert.equal(s.runs, 7);
+});
+
+test('S6: the same deliverable merged BEFORE the run ended: no merge for the item; nor for a done run with no commit of its own', () => {
+  const r = laneRun(0);
+  assert.deepEqual(reach(byRun([r]), worldAt([r], T0 + 5 * H, { dlv: [seaDlv(T0 + H / 2)] })).merges, [], 'a lane carries stages one after another: an earlier merge is an earlier stage\'s');
+  const p = laneRun(0, { head: 'b0' });
+  assert.deepEqual(reach(byRun([p]), worldAt([p], T0 + 5 * H, { dlv: [seaDlv(T0 + 2 * H)] })).merges, [], 'a plan that ended where it started built nothing that merged');
+});
+
+test('S6: the item\'s branches and status are the same with and without that deliverable (the rule adds a merge time only)', () => {
+  const rs = [laneRun(0)], it = byRun(rs), a = worldAt(rs, T0 + 5 * H), b = worldAt(rs, T0 + 5 * H, { dlv: [seaDlv(T0 + 2 * H)] });
+  assert.deepEqual(reach(it, b).branches, reach(it, a).branches);
+  const [da, db] = [derive(it, a), derive(it, b)];
+  assert.equal(db.status, da.status); assert.deepEqual(db.branches, da.branches); assert.deepEqual(db.stages, da.stages);
+  assert.equal(db.stuck.last_merge, iso(T0 + 2 * H));
+});
+
+test('S6: a lane-linked item counts each merge once (a lane: and a run: link reach the deliverable; two runs of the lane before one merge)', () => {
+  const rs = [laneRun(0), laneRun(0.5)], W = worldAt(rs, T0 + 5 * H, { dlv: [seaDlv(T0 + 2 * H)] });
+  assert.deepEqual(reach(byRun(rs, ['lane:sea']), W).merges, [T0 + 2 * H]);
+  assert.deepEqual(reach(byRun(rs), W).merges, [T0 + 2 * H]);
+});
+
 test('S3a F3: the brief\'s first diagnosis is the first ended round since the last merge, not of the item\'s whole history', () => {
   const rs = [round(0, 'stopped', { why: 'the old episode' }), round(4, 'stopped', { why: 'the new episode' }), round(6, 'stopped'), round(8, 'stopped')];
   const s = stuckOf(rs, [T0 + 3 * H], POL, T0 + 10 * H);
@@ -135,6 +172,22 @@ test('S3a F4 (DEC-b-354): a round that ended DONE with no commit is no round of 
   assert.deepEqual(stuckTimeline([0, 48, 96].map(h => round(h, 'done')), [], POL, now).fires, [days], 'base and head unknown: counted as today');
   assert.deepEqual(stuckTimeline([0, 48, 96].map(h => round(h, 'done', { base: 'b0', head: 'c1' })), [], POL, now).fires, [days], 'a done round with a commit: as today');
   assert.deepEqual(stuckTimeline([round(-10, 'stopped'), ...plans()], [T0 - 5 * H], POL, now).fires, [], 'a stopped round before the merge is another episode\'s');
+});
+
+// run-own-commits S2 (RM-b-89): a plan that merged origin/main first and committed nothing ends on a head other than its base; the
+// branches scan's own count (runs[RUN-n].own, gitfacts ownRevs) says it has none of its own - no round, as base = head is
+test('S2 (RM-b-89): three plans that ended done on a moved head with no commit of their own are no rounds: no flag, runs 0; with one stopped round in the episode they count again; with no line in the scan they count as today', () => {
+  const plans = () => [0, 48, 96].map(h => round(h, 'done', { base: 'b0', head: 'm1' }));
+  const now = T0 + 4 * D + 2 * H, days = { ts: iso(T0 + 72 * H), threshold: 'days_without_merge', value: 3 }, none = id => (/^RUN-/.test(id) ? 0 : null);
+  assert.deepEqual(stuckTimeline(plans(), [], POL, now, { own: none }).fires, [], 'three plans that took main: no flag');
+  assert.equal(stuckOf(plans(), [], POL, now, { own: none }).runs, 0);
+  const rs = plans(), d = derive(item7, worldAt(rs, now, { own: Object.fromEntries(rs.map(r => [r.id, 0])) }));
+  assert.deepEqual([d.stuck.runs, d.stuck.flag], [0, null], 'road show counts 0 runs for them (the counts given to worldOf as a map)');
+  const st = round(24, 'stopped'), own = id => (id === st.id ? null : 0);
+  assert.deepEqual(stuckTimeline([...plans(), st], [], POL, now, { own }).fires, [days], 'one stopped round among them: counted as today');
+  assert.equal(stuckOf([...plans(), st], [], POL, now, { own }).runs, 4);
+  assert.deepEqual(stuckTimeline(plans(), [], POL, now, { own: () => null }).fires, [days], 'no line in the scan: counted as today');
+  assert.deepEqual(stuckTimeline(plans(), [], POL, now, { own: () => 1 }).fires, [days], 'one commit of its own: counted as today');
 });
 
 test('S3a F5: the Settings text of policy.stuck.days_without_merge says the rule as built', () => {

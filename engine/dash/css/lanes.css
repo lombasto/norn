@@ -46,6 +46,7 @@
 .lexp{grid-column:1/-1;padding:4px 0 6px 46px;min-width:0}.lexp[hidden]{display:none}
 .lstory{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:4px 12px;margin:4px 0 8px;font-size:13px;align-items:start}.lstory>div{display:contents}
 .lstory dt{font-weight:600;color:var(--mute);line-height:20px}.lstory dd{margin:0;min-width:0;overflow-wrap:anywhere;line-height:20px}.lstory a[data-rid]{white-space:nowrap}.lstory .ls-item{display:inline-block;margin-right:10px}.lstory button.lnk{font:inherit}
+.lstory .ls-saved{overflow-wrap:anywhere;line-height:18px;margin-top:2px}
 .lrow:has(>.lopen[aria-expanded=true])>.ltrack{visibility:hidden}
 /* ui-pass S5: the latest run's live feed inside the open row (runs-feed.mjs's one section; runs.css draws it): it never widens the row at
    390 px and its event list stays shorter than in the drawer */

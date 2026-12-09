@@ -63,6 +63,9 @@ function fakeGh({ refuse = null, head } = {}) {
 const REFUSED = 'GraphQL: Pull request Auto merge is not allowed for this repository (enablePullRequestAutoMerge)';
 const URL41 = 'https://github.com/o/r/pull/41';
 const tries = state => JSON.parse(fs.readFileSync(path.join(state, AUTO_FILE), 'utf8'));
+// look-pr S4: a held try is a hold, not a refusal - the row's pr.held carries its why, pr.refused stays null, the listing says "held"
+const heldRow = (state, project, dlv, re) => { const r = deliverablesView({ stateDir: state, project }).rows.find(x => x.id === dlv), line = formatDeliverable(r);
+  assert.match(r.pr.held ?? '', re); assert.equal(r.pr.refused, null); assert.match(line, /PR #\d+ auto-merge held \(/); assert.doesNotMatch(line, /refused/); };
 const land = (b, gh, o = {}) => openPrs({ repo: b.f.repo, wt: b.wt, branches: ['feat/a'], stateDir: b.state, git: b.git, gh, ...o })[0];
 
 test('merge-land turns auto-merge on after it opened the PR and after it found it: exactly `pr merge <url> --auto --merge --match-head-commit <head>`, never --admin', () => {
@@ -242,13 +245,18 @@ test('merge-land never arms auto-merge on a refused tip and takes an armed one b
   const b2 = box(), fg2 = fakeGh(), P = { ...b2.P, policy: { merge: { review: 'controller' } } };
   const h = openProjectPrs(P, { wt: b2.wt, branches: ['feat/a'], git: b2.git, gh: fg2.gh, door: null })[0];
   assert.equal(h.auto, 'held'); assert.match(h.auto_why, /waits for the controller's verdict at [0-9a-f]{7} \(merge\.review = controller\)/);
+  // armed on GitHub meanwhile: taken back, the try noted held - the row says what it waits for, never "refused"
+  fg2.prs.set('feat/a', { url: URL41, number: 41, isDraft: false, autoMergeRequest: { enabledAt: '2026-11-30T10:00:00Z' } });
+  assert.equal(openProjectPrs(P, { wt: b2.wt, branches: ['feat/a'], git: b2.git, gh: fg2.gh, door: null })[0].auto, 'held');
+  heldRow(b2.state, P, b2.dlv, /waits for the controller's verdict at [0-9a-f]{7}/);
   record(b2.state, { kind: 'deliverable', ev: 'accept', id: b2.dlv, by: 'controller', data: { tip: b2.f.tip } }, { views: false });
   assert.equal(openProjectPrs(P, { wt: b2.wt, branches: ['feat/a'], git: b2.git, gh: fg2.gh, door: null })[0].auto, 'on');
 });
 
 // look-pr S1: a look item's PR opens at the DONE with auto-merge held; the tick's auto-merge step reads the same hold (look.mjs
 // rowLookHold): it never arms the PR while the look verdict is missing or older than the head, arms it the pass after a newer pass verdict,
-// and takes Norn's arm back when a new head comes after the verdict (main merged in, a fix run). box() + a DONE run with its picture
+// and takes Norn's arm back when the lane's own work moves after the verdict (a fix run, or main merged in with a change to one of the
+// lane's own files); look-pr S3: main merged in with none of the lane's files keeps the verdict. box() + a DONE run with its picture
 function lookBox() {
   const b = box(), st = b.state, url = 'https://github.com/o/r/pull/60', soon = (Date.now() + 60e3) / 1000;
   const r = record(st, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'fake', lane: 'a' } });
@@ -274,6 +282,7 @@ test('the tick\'s auto-merge step leaves a look-held PR unarmed', () => {
   const t = L.tick();
   assert.deepEqual(t.map(x => [x.dlv, x.auto]), [[L.dlv, 'held']]); assert.match(t[0].why, new RegExp(`^${L.look} look: no look verdict`));
   assert.equal(L.arms().length, 0);
+  heldRow(L.state, L.P, L.dlv, /look: no look verdict/);
 });
 test('a pass verdict newer than the head: the next pass arms it', () => {
   const L = lookBox();
@@ -281,18 +290,43 @@ test('a pass verdict newer than the head: the next pass arms it', () => {
   assert.deepEqual(L.tick().map(x => [x.dlv, x.auto]), [[L.dlv, 'on']]);
   assert.deepEqual(L.arms(), [['pr', 'merge', L.url, '--auto', '--merge', '--match-head-commit', L.f.tip]]);
 });
+// look-pr S6 (PR #819: its last round changed one CSS rule and ended done without --look; the earlier round's picture stood): a later
+// DONE of the lane that names no picture keeps the row's proof - the pass verdict after it arms the PR
+test('look-pr S6: a second DONE run without a picture, then a pass verdict: the tick arms the PR', () => {
+  const L = lookBox();
+  const r2 = record(L.state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'fake', lane: 'a' } });
+  record(L.state, { kind: 'run', ev: 'end', id: r2.id, by: 'launcher', data: { exit: 0, outcome: 'done', branch: 'feat/a', head: L.f.tip } });
+  record(L.state, { kind: 'deliverable', ev: 'done', id: L.dlv, by: 'launcher', data: { run: r2.id, tip: L.f.tip, done_utc: new Date().toISOString() } }, { views: false });
+  L.cache({}); L.pass();
+  const t = L.tick();
+  assert.deepEqual(t.map(x => [x.dlv, x.auto]), [[L.dlv, 'on']], JSON.stringify(t));
+});
 test('a new head after the verdict: an arm Norn set is taken back', () => {
   const L = lookBox();
   L.cache({}); L.pass(); L.tick();
   assert.equal(L.arms().length, 1, 'armed by Norn after the verdict');
-  // main merged into the branch a minute after the verdict: a new head, judged at GitHub with auto-merge still on
+  // a fix commit two minutes after the verdict: a new head, judged at GitHub with auto-merge still on
   g(L.f.repo, 'checkout', '-q', 'feat/a');
   const later = new Date(Date.now() + 120e3).toISOString();
   fs.writeFileSync(path.join(L.f.repo, 'b.txt'), 'b\n'); g(L.f.repo, 'add', 'b.txt');
-  execFileSync('git', ['-C', L.f.repo, 'commit', '-q', '-m', 'merge: main'], { env: { ...GENV, GIT_COMMITTER_DATE: later, GIT_AUTHOR_DATE: later }, stdio: 'ignore', windowsHide: true });
+  execFileSync('git', ['-C', L.f.repo, 'commit', '-q', '-m', 'fix(a): the b file'], { env: { ...GENV, GIT_COMMITTER_DATE: later, GIT_AUTHOR_DATE: later }, stdio: 'ignore', windowsHide: true });
   const head = g(L.f.repo, 'rev-parse', 'HEAD');
   L.cache({ auto: true, head }, new Date(Date.now() + 1000).toISOString()); L.fg.o.head = head;
   const t = L.tick();
   assert.deepEqual(t.map(x => [x.dlv, x.auto]), [[L.dlv, 'held']]); assert.match(t[0].why, /the verdict .* is older than the head/);
   assert.deepEqual(L.disarms(), [['pr', 'merge', L.url, '--disable-auto']]); assert.equal(L.arms().length, 1, 'not armed again');
+});
+test('main merged in with none of the lane\'s files after the verdict: Norn\'s arm stays', () => {
+  const L = lookBox(), before = new Date(Date.now() - 60e3).toISOString();
+  L.cache({}); L.pass(); L.tick();
+  assert.equal(L.arms().length, 1, 'armed by Norn after the verdict');
+  // main moves (c.txt) and the queue's update merges it into feat/a two minutes after the verdict: a real --no-ff merge, a new head
+  commit(L.f.repo, 'c.txt', 'c\n', 'feat(c): the c file'); g(L.f.repo, 'push', '-q', 'origin', 'main'); g(L.f.repo, 'checkout', '-q', 'feat/a');
+  const later = new Date(Date.now() + 120e3).toISOString();
+  execFileSync('git', ['-C', L.f.repo, 'merge', '-q', '--no-ff', '--no-edit', 'main'], { env: { ...GENV, GIT_COMMITTER_DATE: later, GIT_AUTHOR_DATE: later }, stdio: 'ignore', windowsHide: true });
+  const head = g(L.f.repo, 'rev-parse', 'HEAD');
+  // GitHub's answer at the new head with auto-merge on, from before Norn's ask (land-waits round 2 leaves such an arm alone): only a look hold would take it back
+  L.cache({ auto: true, head }, before); L.fg.o.head = head;
+  assert.deepEqual(L.tick(), []);
+  assert.deepEqual(L.disarms(), [], 'no --disable-auto'); assert.equal(L.arms().length, 1);
 });

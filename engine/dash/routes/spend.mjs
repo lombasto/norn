@@ -177,13 +177,16 @@ export default cx => {
   // savings.json (savings.mjs storeSavings) -> this project's row with the reading's window and method, or null: none yet (the page says not measured yet, never a zero)
   const savingsPart = (txt, name) => { let s; try { s = txt === null ? null : JSON.parse(txt); } catch { return null; /* hand-edited: as none until the tick writes it again */ }
     const x = s?.projects?.find(q => q.project === name); return x ? { ...x, at: s.now, since: s.since, days: s.days, method: s.method } : null; };
+  // savings S3b: the one reader of savings.json - Spend's line, the lane's (GET /api/lane) and the runs' (GET /api/agents), each once per request
+  // (savings S2: the tick's reading, read on fs.promises; a replay of the transcripts never runs in a request, RM-b-82)
+  const savedOf = async p => savingsPart(await readA(savingsFile(p.state), null), p.name);
   async function usageView(ps, url) {
     const t0 = process.hrtime.bigint(), days = Math.min(30, Math.max(1, Math.round(Number(url.searchParams.get('days')) || DEF_DAYS)));
     accountKick(); const refresh = { running: !!acct.running, last: acct.last };   // as the ask found it: a refresh that lands while the figures are summed shows at the next
     const got = await Promise.all(ps.map(p => usagePart(p, days))), replays = await Promise.all(ps.map(p => readA(replayReportFile(p.state), null)));
-    const stored = await Promise.all(ps.map(p => readA(savingsFile(p.state), null)));   // savings S2: the tick's reading, read (a replay of the transcripts never runs in a request, RM-b-82)
+    const stored = await Promise.all(ps.map(savedOf));
     const parts = got.map(({ v }, i) => { let replay = null; try { replay = replays[i] === null ? null : JSON.parse(replays[i]); } catch { /* a report that is not JSON (half written, or hand-edited): the page shows no replay line until the next one */ }
-      return { ...v, replay, savings: savingsPart(stored[i], ps[i].name) }; });
+      return { ...v, replay, savings: stored[i] }; });
     if (apiOn(ps)) await Promise.all(ps.map(async (p, i) => { try { parts[i].spend = pick(await spendOf(p), ['project', 'chats', 'lanes']); parts[i].spend.lanes = parts[i].spend.lanes.map(g => pick(g, ['lane', 'today', 'week', 'live'])); } catch (e) { parts[i].spend = err(e); } }));   // gap #9
     return { parts, ms: Number(process.hrtime.bigint() - t0) / 1e6, cached: got.every(x => x.cached), account_refresh: refresh };
   }
@@ -208,6 +211,6 @@ export default cx => {
     // request reads it (stAsync: into the refresher's snapshot; loadState there read home.json and the logs sync, inside a page's GET), and
     // after the figures: the settings apiOn reads are primed
     close: () => Promise.all([acct.worker?.terminate().catch(() => {}), pool.close()]),   // its state-dir cache file: a caller that removes the state after close never races it
-    share: { apiOn, spendOf, spendCached, refreshSpend, accountRefresh, accountKick, adviceOf, classesFor, primeCost, usdOfRuns },
+    share: { apiOn, spendOf, spendCached, refreshSpend, accountRefresh, accountKick, adviceOf, classesFor, primeCost, usdOfRuns, savedOf },
   };
 };

@@ -19,11 +19,12 @@ const DASH = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'engi
 const NOW = Date.parse('2026-11-23T12:00:00Z'), ago = x => new Date(NOW - x * 60000).toISOString();
 const items = n => Array.from({ length: n }, (_, i) => ({ n: i + 1, title: `item ${i + 1}`, state: i < 2 ? 'done' : i === 2 ? 'doing' : 'open' }));
 const data = () => ({
-  tree: [{ id: 'RUN-2', dwarf: { id: 'brokk', name: 'Brokk' }, agent: 'kestrel-implementer', priority: 'P1', kind: 'worker', executor: 'claude', model: 'claude-opus-5-5', effort: 'medium',
+  tree: [{ id: 'RUN-2', dwarf: 'brokk', agent: 'kestrel-implementer', priority: 'P1', kind: 'worker', executor: 'claude', model: 'claude-opus-5-5', effort: 'medium',
     lane: 'gen-water', stage: 'S3', state: 'running', started: ago(41), project: 'kestrel', acts: { tools: 212, words: 3100, commits: 4 }, children: [],
     progress: { line: 'wiring the reporter', items: items(7), done: 2, total: 7, pace: { state: 'on track', label: 'on track', elapsed_min: 41, budget_min: 90, sessions: 2, handoffs: 1 }, alarms: [] } },
   { id: 'RUN-1', kind_word: 'check-in', kind: 'worker', executor: 'claude', lane: 'old', state: 'exited', outcome: 'done', started: ago(90), ended: ago(60), project: 'kestrel', children: [] }],
-  queue: [{ id: 'RUN-9', dwarf: { id: 'eitri', name: 'Eitri' }, kind: 'worker', lane: 'gen', stage: 'G2', queued: ago(25), project: 'kestrel' }],
+  dwarves: { brokk: { id: 'brokk', name: 'Brokk' }, eitri: { id: 'eitri', name: 'Eitri' } },
+  queue: [{ id: 'RUN-9', dwarf: 'eitri', kind: 'worker', lane: 'gen', stage: 'G2', queued: ago(25), project: 'kestrel' }],
   plan: { parts: [{ project: 'kestrel', priorities: ['P0', 'P1', 'P2'], upnext: [{ id: 'RUN-9', position: 1, status: 'waiting', priority: 'P1', estimate: { word: '~40 min' } }] }] },
 });
 const page = (run = null) => renderTab('runs', data(), { now: NOW, projects: [], runsView: runsViewOf(new URLSearchParams()), run });
@@ -118,13 +119,16 @@ test('run-closure S2: an ended row leads with its Done check, never "no checklis
   assert.match(doc, /<li class="it-skipped"><span class="small mute">not done<\/span> item 5 <span class="small">- moved to S3<\/span><\/li>/);
 });
 
+// runs-size S2b: the row is cut (the closed row's closure keys); own commits, branch, worktree and the check time come with the details (runDet)
 test('run-closure S4: the Result block says reviewed, followed, own commits, branch, worktree, and how old the git facts are past 20 min', () => {
   const d = data(), c = { state: 'carried', mark: { shape: 'arrow-ring', tone: 'blue' }, words: '3 commits not on main, carried by RUN-9 (queued)',
     reviewed: { kind: 'acted', by: 'RUN-8', refs: ['DEC-737'] }, followed: { kind: 'later', id: 'RUN-9', words: 'followed by RUN-9 (queued)' },
     own: { n: 3, on_main: 'no', how: null, took: null }, branch: { name: 'norn/old', exists: true, ahead: 7, behind: 0, pr: { number: 12, state: 'open' } },
     worktree: { path: 'C:/wt/old', exists: true, dirty: 0, live: null }, checked_at: { at: ago(35), age_ms: 35 * 60000, stale: true } };
-  d.tree[1] = { ...d.tree[1], stop: { ev: 'end', by: 'launcher', why: 'the Scope it read is stale' }, closure: c };
-  const doc = docOf(renderTab('runs', d, { now: NOW, projects: [], runsView: runsViewOf(new URLSearchParams()), run: 'RUN-1' }));
+  const cut = { state: c.state, mark: c.mark, words: c.words, reviewed: c.reviewed, followed: c.followed, branch: { exists: true, ahead: 7, behind: 0 } };
+  d.tree[1] = { ...d.tree[1], stop: { ev: 'end', by: 'launcher', why: 'the Scope it read is stale' }, closure: cut };
+  const det = cl => ({ key: 'kestrel|RUN-1', v: { run: { ...d.tree[1], closure: cl }, dwarves: {} } });
+  const doc = docOf(renderTab('runs', d, { now: NOW, projects: [], runsView: runsViewOf(new URLSearchParams()), run: 'RUN-1', runDet: det(c) }));
   const res = doc.match(/<section class="rd-sec" id="run-result">[^]*?<\/section>/)[0];
   assert.match(res, /work<\/span><span><span class="closure c-carried"><svg[^]*carried by RUN-9/);
   assert.match(res, /reviewed<\/span><span>reviewed DEC-737/);
@@ -133,8 +137,21 @@ test('run-closure S4: the Result block says reviewed, followed, own commits, bra
   assert.match(res, /branch<\/span><span><span class="mono">norn\/old · \+7 \/ -0 · PR #12 \(open\)/);
   assert.match(res, /worktree<\/span><span><span class="mono">C:\/wt\/old · clean/);
   assert.match(res, /checked 35 min ago/);
-  const fresh = docOf(renderTab('runs', { ...d, tree: [d.tree[0], { ...d.tree[1], closure: { ...c, checked_at: { ...c.checked_at, stale: false } } }] }, { now: NOW, projects: [], runsView: runsViewOf(new URLSearchParams()), run: 'RUN-1' }));
+  const fresh = docOf(renderTab('runs', d, { now: NOW, projects: [], runsView: runsViewOf(new URLSearchParams()), run: 'RUN-1', runDet: det({ ...c, checked_at: { ...c.checked_at, stale: false } }) }));
   assert.doesNotMatch(fresh, /checked \d/, 'fresh facts: no age line');
+  // while the details load: the row's work / reviewed / followed and the loading line, nothing drawn from a key the row does not carry
+  const wait = docOf(renderTab('runs', d, { now: NOW, projects: [], runsView: runsViewOf(new URLSearchParams()), run: 'RUN-1' })).match(/<section class="rd-sec" id="run-result">[^]*?<\/section>/)[0];
+  assert.match(wait, /reviewed<\/span><span>reviewed DEC-737[^]*followed<\/span><span>followed by[^]*rd-loading/);
+  assert.deepEqual(['undefined', 'own commits', 'worktree', '>branch<', 'checked'].filter(x => wait.includes(x)), [], 'loading: none of the loaded facts');
+});
+
+// runs-size S2b round 2: the row's children are cut to { id, kind, state }; a loaded drawer's Facts list each subagent's words from the details
+test('runs-size S2b: a loaded drawer lists each subagent\'s type, description and last line from the details', () => {
+  const d = data(), kid = { id: 'a1', kind: 'subagent', state: 'done' };
+  d.tree[1] = { ...d.tree[1], children: [kid] };
+  const runDet = { key: 'kestrel|RUN-1', v: { run: { ...d.tree[1], children: [{ ...kid, agentType: 'Explore', description: 'find the readers', last: ago(65) }] }, dwarves: {} } };
+  const facts = docOf(renderTab('runs', d, { now: NOW, projects: [], runsView: runsViewOf(new URLSearchParams()), run: 'RUN-1', runDet })).match(/<div class="kv small rd-facts">[^]*?<\/section>/)?.[0] ?? '';
+  assert.match(facts, /<ul class="rd-kids"><li><b>Explore<\/b> <span class="mute">find the readers<\/span>/);
 });
 
 // runs-look S1 (DIR-a-112): the owner could not tell from "69 % of its cache reads are tool output (Bash 64 %)" whether that was the
@@ -232,6 +249,49 @@ test('readable-text S4: the closure line, the alarm cards\' measured / compared 
   assert.match(card, /<ul class="rd-fixes"><li><span class="prose pinline">log node --test <span class="ppath" data-path="tests\/a\.test\.mjs"/);
   const facts = docOf(renderTab('runs', d, { ...S4_CTX, run: 'RUN-1' })).match(/<div class="kv small rd-facts">[^]*?<\/section>/)?.[0] ?? '';
   assert.match(facts, /refused: out of scope<\/span> <span class="mute">[^<]* - <span class="prose pinline"><span class="ppath" data-path="engine\/dash\/server\.mjs"[^]*<a class="rid r-l" href="#" data-rid="L:wo-routes" data-project="kestrel">wo-routes<\/a>(?:'|&#39;)[^]*data-rid="DEC-b-231"/, 'a refusal\'s why: path, lane and record chips');
+});
+
+// runs-size S2d: the outcome line says its outcome once (the chip); a word the chip does not carry stays (a paused run's end outcome)
+test('runs-size S2d: the Result\'s outcome line holds the outcome word once, for a done and a stopped run; a paused run keeps its end outcome', () => {
+  const line = n => { const d = data(); d.tree[1] = { ...d.tree[1], ...n };
+    return docOf(renderTab('runs', d, { now: NOW, projects: [], runsView: runsViewOf(new URLSearchParams()), run: 'RUN-1' })).match(/<span class="mute">outcome<\/span><span>([^]*?)<\/span>\s*<span class="mute">ran/)?.[1] ?? ''; };
+  const words = h => h.replace(/<[^>]*>/g, ' ').trim().split(/\s+/);
+  assert.deepEqual(words(line({ outcome: 'done' })), ['done'], 'done: the chip alone');
+  assert.deepEqual(words(line({ outcome: 'stopped', stop: { ev: 'end', by: 'launcher', why: 'red' } })), ['stopped'], 'stopped: the chip alone');
+  assert.deepEqual(words(line({ outcome: 'handoff', stop: { ev: 'pause', by: 'owner' } })), ['paused', 'handoff'], 'paused: the chip, then the end outcome it does not say');
+});
+
+// runs-size S2d, the browser: the Result's values hold still when the details load (one label column for every state), and at 390 the
+// close box stays clear of the tabs with a title of one line and of two
+test('runs-size S2d, the browser at 1440 and 390 px: the outcome value\'s x is the same loading and loaded; at 390 the close box is 8 px clear of every tab', { skip: skipWhy, timeout: 240000 }, async () => {
+  const f = await fixture(), S = f.pa.state;
+  const run = dwarf => { const id = record(S, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane: 'gen', ...(dwarf ? { dwarf } : {}) } }).id;
+    record(S, { kind: 'run', ev: 'end', id, by: 'launcher', data: { exit: 0, outcome: 'done' } }); return id; };
+  const one = run(null), two = run('thorgrimmund-ironbellows-deepforge');
+  const X = `(() => { const o = [...document.querySelectorAll('#run-result .kv > span.mute')].find(e => e.textContent === 'outcome'); return o?.nextElementSibling.getBoundingClientRect().left ?? null; })()`;
+  // the smallest gap between the close box and a tab: the larger of the x and the y gap of the two boxes
+  const GAP = `(() => { const x = document.querySelector('#run-doc .rd-title .xclose').getBoundingClientRect(); return { w: x.width, h: x.height, lines: document.querySelector('#run-doc .rd-title').getBoundingClientRect().height,
+    gap: Math.min(...[...document.querySelectorAll('#run-doc .rd-views button')].map(e => e.getBoundingClientRect()).map(b => Math.max(b.left - x.right, x.left - b.right, b.top - x.bottom, x.top - b.bottom))) }; })()`;
+  try { for (const [w, h] of [[1440, 900], [390, 844]]) {
+    const pg = await openPage([w, h]);
+    try {
+      await pg.send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 1, mobile: w < 700 });
+      const open = async (id, wait) => { await pg.go(`${f.url}/?project=kestrel&tab=runs&window=12h&run=${id}`, 60000); assert.ok(await pg.until(wait, 60000), `${id} at ${w}: ${wait}`);
+        await pg.ev(`(document.querySelector('#run-doc [data-act="run-view"][data-view="summary"]').click(), true)`); };
+      await pg.send('Fetch.enable', { patterns: [{ urlPattern: '*/api/run?*' }] });   // GET /api/run held: the drawer stays loading
+      await open(one, `!!document.querySelector('#run-doc #run-result .rd-loading')`);
+      const before = await pg.ev(X);
+      await pg.send('Fetch.disable');
+      await open(one, `!!document.querySelector('#run-doc #run-result') && !document.querySelector('#run-doc[data-need], #run-doc .rd-loading') && /own commits/.test(document.querySelector('#run-result').textContent)`);
+      const after = await pg.ev(X);
+      assert.ok(Number.isFinite(before) && Math.abs(after - before) <= 1, `${w}: the outcome value at x ${before} loading, ${after} loaded`);
+      if (w === 390) for (const [id, lines] of [[one, 'one line'], [two, 'two lines']]) {
+        await open(id, `document.querySelector('#run-doc')?.dataset.run === ${JSON.stringify(id)} && !document.querySelector('#run-doc[data-need], #run-doc .rd-loading')`);
+        const g = await pg.ev(GAP);
+        assert.ok(g.gap >= 8, `390, a title of ${lines} (${g.lines} px): the close box ${g.gap} px from the nearest tab`); assert.deepEqual([g.w, g.h], [44, 44], 'the close box stays a 44 px touch target');
+      }
+    } finally { await pg.close(); }
+  } } finally { await f.done(); }
 });
 
 test('readable-text S4, the browser at 390 px: the drawer\'s Summary with a 565-character why and its summary scrolls nothing sideways', { skip: skipWhy, timeout: 180000 }, async () => {

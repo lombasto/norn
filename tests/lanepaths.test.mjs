@@ -34,8 +34,9 @@ function rig() {
   fs.mkdirSync(state, { recursive: true }); fs.mkdirSync(origin); g(origin, 'init', '-q', '--bare', '-b', 'main');
   fs.mkdirSync(repo); g(repo, 'init', '-q', '-b', 'main'); g(repo, 'config', 'commit.gpgsign', 'false'); g(repo, 'remote', 'add', 'origin', origin);
   fs.writeFileSync(path.join(repo, 'a'), 'a'); g(repo, 'add', 'a'); g(repo, 'commit', '-q', '-m', 'init'); g(repo, 'push', '-q', 'origin', 'main'); g(repo, 'fetch', '-q', 'origin');
-  const lane = (name, n = 1, { push = false } = {}) => {
+  const lane = (name, n = 1, { push = false, pre = null } = {}) => {
     const wt = path.join(t, `wt-${name}`), branch = `lane/${name}`; g(repo, 'worktree', 'add', '-q', '-b', branch, wt);
+    pre?.(wt);   // files the lane's first commit also takes
     for (let i = 0; i < n; i++) { fs.writeFileSync(path.join(wt, `${name}-${i}.txt`), String(i)); g(wt, 'add', '.'); g(wt, 'commit', '-q', '-m', `${name} ${i}`); }
     if (push) { g(wt, 'push', '-q', 'origin', branch); g(wt, 'fetch', '-q', 'origin'); }
     const head = g(wt, 'rev-parse', 'HEAD');
@@ -90,6 +91,19 @@ test('a dirty worktree or a held lane: the end pushes nothing, starts no PR step
   assert.equal(r.onOrigin(d.branch), null); assert.equal(r.onOrigin(h.branch), null); assert.equal(mq.calls.length, 0);
   // the tick reads the same rows: it says nothing again (a lane that stays so with the same why is said once)
   assert.deepEqual(tickPaths(r.state, { project: r.project, now: T0 + 3 * H }), []);
+});
+
+// stat-dirty S1 (RUN-b-2687): the lane's commit took a CRLF file under eol=lf (git stores LF), then the worker turned it back to LF:
+// `git status` says ` M` (the index holds the CRLF size) beside an empty `git diff`. Nothing is uncommitted, so the end pushes
+test('a worktree whose only status line is a size-only file: landLane pushes the branch and the lane is not at_risk', () => {
+  const r = rig(), s = r.lane('s', 1, { pre: wt => { fs.writeFileSync(path.join(wt, '.gitattributes'), '* text=auto eol=lf\n'); fs.writeFileSync(path.join(wt, 'f.txt'), 'a\r\nb\r\n'); } }), mq = spawns();
+  fs.writeFileSync(path.join(s.wt, 'f.txt'), 'a\nb\n');
+  assert.equal(execFileSync('git', ['-C', s.wt, 'status', '--porcelain'], { encoding: 'utf8', env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }), ' M f.txt\n', 'git status calls it modified');
+  assert.equal(g(s.wt, 'diff', '--name-only'), '', 'its content is the commit\'s');
+  const lines = landLane(r.project, r.state, { lane: 's', now: T0 + 2 * H, spawnMergeq: mq });
+  assert.equal(lines[0], `path to main L:s: pushed - pushed lane/s ${s.head.slice(0, 7)} (1 commit(s) of ${s.run})`);
+  assert.equal(r.onOrigin(s.branch), s.head);
+  assert.notEqual(JSON.parse(fs.readFileSync(lanePathsFile(r.state), 'utf8')).paths.s.state, 'at_risk');
 });
 
 // work-order W5r2: a fix run on a lane whose PR is open (RUN-b-1835 on #521, RUN-b-1837 on #522) ended DONE and its commit stayed local.
@@ -154,4 +168,89 @@ test('a follower opens no PR for a refused done tip nor for a tip that holds dro
   const why = loadMqWhy(r.state);
   assert.equal(why[a.branch].kind, 'refused'); assert.equal(why[b.branch].kind, 'dropped');
   assert.match(why[b.branch].why, new RegExp(`^holds ${db}'s dropped work at ${b.head.slice(0, 7)} \\(dropped by ruling\\)`));
+});
+
+// ---------- tick-limit S2 (RM-a-124): the paths walk asks only what can change its answer, and ends at the tick's limit ----------
+// git as the tick asks it (real), every call counted; asked(git, branch): a call named that lane's branch
+const counted = () => { const calls = [], real = makeGit(); const git = (cwd, args, o) => { calls.push(args); return real(cwd, args, o); }; git.calls = calls; return git; };
+const asked = (git, branch) => git.calls.some(args => args.some(a => String(a).includes(branch)));
+// stop as the tick hands it in (tick.mjs phaseClock past): (lanes reached, lanes in the walk) -> past the limit; calls kept
+const stopAfter = k => { const calls = []; const stop = (i, n) => { calls.push([i, n]); return i >= k; }; stop.calls = calls; return stop; };
+const pathsOf = r => JSON.parse(fs.readFileSync(lanePathsFile(r.state), 'utf8'));
+
+test('a lane with no commit past main is asked once, then carried by its row', () => {
+  const r = rig(); r.lane('z', 0);
+  const first = counted(); tickPaths(r.state, { project: r.project, now: T0 + 2 * H, git: first });
+  assert.ok(first.calls.some(a => a[0] === 'rev-list'), 'the first walk counts its commits past main');
+  assert.equal(pathsOf(r).paths.z?.state, 'on-main', 'its row says the tip is on main');
+  const next = counted(); assert.deepEqual(tickPaths(r.state, { project: r.project, now: T0 + 3 * H, git: next }), []);
+  assert.ok(!next.calls.some(a => a[0] === 'rev-list'), 'the next walk carries the row: no count again');
+});
+
+test('stop after the first lane: the rows of the lanes not reached are the last file\'s', () => {
+  const r = rig(); r.lane('a', 1, { push: true }); r.lane('b', 1, { push: true });
+  tickPaths(r.state, { project: r.project, now: T0 + 2 * H });
+  const was = pathsOf(r).paths;
+  assert.deepEqual([was.a.state, was.b.state], ['pr', 'pr']);
+  rec(r.state, { kind: 'lane', ev: 'claim', id: 'L:b', by: 'controller', data: { until: new Date(T0 + 5 * H).toISOString().replace(/\.\d{3}Z$/, 'Z') } });   // b's answer would change: held
+  const git = counted(), stop = stopAfter(1);
+  assert.deepEqual(tickPaths(r.state, { project: r.project, now: T0 + 3 * H, git, stop }), []);
+  assert.deepEqual(stop.calls, [[0, 2], [1, 2]], 'checked at the top of each lane: stopped after 1 of 2');
+  assert.equal(asked(git, 'lane/b'), false, 'b is not reached');
+  assert.deepEqual(pathsOf(r).paths, was, 'a judged again, b\'s row carried over: the end write still happens');
+});
+
+test('a stopped walk logs no held / stuck / at_risk note again for a lane it did not reach', () => {
+  const r = rig(); r.lane('a', 1, { push: true }); const b = r.lane('b', 1);
+  fs.writeFileSync(path.join(b.wt, 'wip.txt'), 'half');
+  assert.deepEqual(tickPaths(r.state, { project: r.project, now: T0 + 2 * H }).map(x => [x.id, x.act]), [['L:b', 'at_risk']], 'said once');
+  const stop = stopAfter(1);
+  assert.deepEqual(tickPaths(r.state, { project: r.project, now: T0 + 3 * H, stop }), [], 'stopped before b');
+  assert.deepEqual(stop.calls, [[0, 2], [1, 2]]);
+  assert.equal(pathsOf(r).paths.b.state, 'at_risk', 'b\'s row kept');
+  assert.deepEqual(tickPaths(r.state, { project: r.project, now: T0 + 4 * H }), [], 'the next whole walk: b stays at risk with the same why, said nothing again');
+});
+
+test('the next call starts after the last lane reached', () => {
+  const r = rig(); for (const n of ['a', 'b', 'c']) r.lane(n, 1, { push: true });
+  const reached = [];
+  for (let i = 0; i < 4; i++) { const git = counted(); tickPaths(r.state, { project: r.project, now: T0 + (2 + i) * H, git, stop: stopAfter(1) }); reached.push(['a', 'b', 'c'].filter(n => asked(git, `lane/${n}`)).join()); }
+  assert.deepEqual(reached, ['a', 'b', 'c', 'a'], 'one lane a call, each after the last: the walk rotates');
+  assert.equal(pathsOf(r).cursor, 'a');
+  assert.deepEqual(Object.keys(pathsOf(r).paths).sort(), ['a', 'b', 'c'], 'every row kept');
+});
+
+// ---------- tick-limit S3 (RM-a-124): the walk reads a lane's branch tip from the ref files, not from one `git rev-parse` per run ----------
+// M1 counted 129 `rev-parse --verify -q refs/heads/<branch>` a tick (about 55 s): at() asked one per gated run. tipAsks(git): those calls
+const tipAsks = git => git.calls.filter(a => a[0] === 'rev-parse' && a.some(x => String(x).startsWith('refs/heads/')));
+
+test('a walk over three lanes with ended runs asks git no `rev-parse --verify -q refs/heads/...`; the rows hold the same tips', () => {
+  const r = rig(), ls = ['a', 'b', 'c'].map(n => r.lane(n, 1)), git = counted();
+  assert.deepEqual(tickPaths(r.state, { project: r.project, now: T0 + 2 * H, git }).map(x => [x.id, x.act]), [['L:a', 'pushed'], ['L:b', 'pushed'], ['L:c', 'pushed']]);
+  assert.deepEqual(tipAsks(git), [], 'the tips come from the ref files');
+  assert.deepEqual(Object.values(pathsOf(r).paths).map(x => x.tip), ls.map(l => l.head));
+});
+
+test('a branch whose tip the walk pushed is read again: the row\'s tip is the new one', () => {
+  const r = rig(), a = r.lane('a', 1);
+  // lane b's run ended on a's branch: two lanes, one branch, one ref read unless the walk moved it
+  rec(r.state, { kind: 'lane', ev: 'create', id: 'L:b', by: 'owner', data: { name: 'b' } }, T0);
+  const rb = rec(r.state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane: 'b', stage: 'S1', worktree: a.wt, base: a.head } }, T0).id;
+  rec(r.state, { kind: 'run', ev: 'end', id: rb, by: 'launcher', data: { exit: 0, outcome: 'done', branch: a.branch, head: a.head } }, T0 + H);
+  // the push moves the local branch too (a git that commits after it): the next lane on that branch must see the new tip
+  let moved = null; const real = counted(), git = (cwd, args, o) => { const out = real(cwd, args, o);
+    if (args[0] === 'push' && !moved) { fs.writeFileSync(path.join(a.wt, 'after.txt'), 'x'); g(a.wt, 'add', '.'); g(a.wt, 'commit', '-q', '-m', 'after'); moved = g(a.wt, 'rev-parse', 'HEAD'); }
+    return out; }; git.calls = real.calls;
+  tickPaths(r.state, { project: r.project, now: T0 + 2 * H, git });
+  const p = pathsOf(r).paths;
+  assert.equal(p.a.tip, a.head, 'a: the tip before its push');
+  assert.ok(moved); assert.equal(p.b.tip, moved, 'b: the branch read again after the push');
+});
+
+test('a lane with no branch ref falls back to the run\'s end head', () => {
+  const r = rig(), n = r.lane('n', 1);
+  g(n.wt, 'checkout', '-q', '--detach'); g(r.repo, 'branch', '-q', '-D', n.branch);
+  const git = counted(); tickPaths(r.state, { project: r.project, now: T0 + 2 * H, git });
+  assert.equal(pathsOf(r).paths.n.tip, n.head, 'the run\'s recorded end head');
+  assert.deepEqual(tipAsks(git), [], 'no ref and a readable repo: git is not asked');
 });

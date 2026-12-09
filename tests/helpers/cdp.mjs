@@ -1,5 +1,8 @@
 // A real headless browser page for dashboard tests (norn shot's launcher, engine/lib/shot.mjs; the Chrome DevTools protocol over
 // the built-in WebSocket): open(size) -> { go(url) (waits for body data-ready), ev(expr, ms), until(expr), close() } - a timeout throws with the page's state. browser null = skip.
+// browser-failfast S3 (CI 48333516819): codemappage sat to the 600 s cap after its rows and its HANG line ended "the process said
+// nothing" - it did not load the probe. Every browser test file loads it here; it writes only under ci-suite (NORN_HANG_PROBE)
+import './hangprobe.mjs';
 import path from 'node:path';
 import { mkTmp } from './tmp.mjs';
 import { timed } from './race.mjs';
@@ -12,9 +15,10 @@ const installed = browser;
 export const skipWhy = process.env.META_TEST_BROWSER === 'skip' ? 'browser tests run in CI, not in a lane run (policy.tests.browser = ci)'
   : !shotLib ? 'engine/lib/shot.mjs (norn shot) is not on this branch' : !browser ? 'no Edge / Chrome / Chromium installed' : false;
 
-/** o.browser: another { kind, exe, prefix? } than the installed one (a test of the launch failure path) */
-export async function openPage(size = [1440, 900], { browser = installed } = {}) {
-  const profile = mkTmp('meta-shot-'), child = shotLib.launchBrowser({ browser, profile, size });
+/** o.browser: another { kind, exe, prefix? } than the installed one (a test of the launch failure path); o.mouse: the page has a fine
+ * hovering pointer even on a CI box without one (a test of a (hover:hover) rule) */
+export async function openPage(size = [1440, 900], { browser = installed, mouse = false } = {}) {
+  const profile = mkTmp('meta-shot-'), child = shotLib.launchBrowser({ browser, profile, size, mouse });
   // CI 43999056272: a browser that never came up was left running - its handle held the test file open to the 600 s cap (HANG).
   // A launch that fails ends the browser before the error (with its stderr) goes to the test.
   let ws;

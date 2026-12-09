@@ -76,10 +76,13 @@ async function started(t, L) {
   } catch (e) { c.off(); await f.done(); throw e; }
 }
 
-// the Runs page's fields (taken on main before S1 with this shape): the answer's, a running worker run's, an ended one's
-const TOP = 'at,counts,queue,tree,window';
-const NODE = 'acts,agent,budget_min,burn30,cacheR,children,critique,ctx,ctx_hard,ctx_limit,ctx_peak,ctx_role,dod,dod_ready,dwarf,effort,ended,executor,handoff,id,kind,kind_word,lane,lane_card,model,outcome,priority,progress,project,ran_min,speed,stage,started,state,stop,tokens,tokens_src';
-const ENDED = [...NODE.split(','), 'closure'].sort().join(','), LIVE = [...NODE.split(','), 'pause'].sort().join(',');
+// the Runs page's fields (taken on main before S1 with this shape): the answer's, a running worker run's, an ended one's; runs-size S1:
+// + dwarves (a node names its dwarf by id, the answer each dwarf once); runs-size S2b: an ended row carries what the closed row paints
+// (ENDED) - its Facts keys, speed and the rest are GET /api/run's; a running row stays whole; runs-size S2c: + lane_cards (each lane's card
+// once), no node carries lane_card
+const TOP = 'at,counts,dwarves,lane_cards,queue,tree,window';
+const NODE = 'acts,agent,budget_min,burn30,cacheR,children,critique,ctx,ctx_hard,ctx_limit,ctx_peak,ctx_role,dod,dod_ready,dwarf,effort,ended,executor,handoff,id,kind,kind_word,lane,model,outcome,priority,progress,project,ran_min,speed,stage,started,state,stop,tokens,tokens_src';
+const ENDED = 'acts,agent,children,closure,dod,dod_ready,dwarf,effort,ended,executor,handoff,id,kind,kind_word,lane,model,outcome,priority,progress,project,stage,started,state,stop', LIVE = [...NODE.split(','), 'pause'].sort().join(',');
 const keys = x => Object.keys(x).sort().join(',');
 
 test('the first GET /api/agents after a start: the boot built it - no transcript read, no closure context, no process start, no sync log read; inside the time and the KB', { timeout: 180000 }, async t => {
@@ -90,7 +93,8 @@ test('the first GET /api/agents after a start: the boot built it - no transcript
     assert.equal(c.keyed, 0, `the first call built the closure context (${c.keyed} worktree realpaths at viewKeysA)`);
     assert.deepEqual([...c.opened], [], 'the first call read a transcript the boot had tailed (none grew)');
     const d = JSON.parse(text), byId = new Map(d.tree.map(n => [n.id, n]));
-    assert.deepEqual(ex.wins.filter(id => byId.get(id)?.ctx !== ex.ctx[id]), [], 'every run of the window with its context from its transcript');
+    // a running row's context and an ended row's counts are its transcript's (an ended row's context is GET /api/run's: runs-size S2b)
+    assert.deepEqual(ex.wins.filter(id => { const n = byId.get(id); return n?.state === 'running' ? n.ctx !== ex.ctx[id] : n?.acts?.tools !== TURNS; }), [], 'every run of the window with its context or its counts from its transcript');
     const kb = Buffer.byteLength(text) / 1024;
     assert.ok(kb <= B.kb, `${kb.toFixed(0)} KB > the budget's ${B.kb} KB`);
     const cs = (await f.get('/api/speed')).data.census?.['/api/agents'] ?? {};   // a route with nothing to name has no census row
@@ -116,7 +120,7 @@ test('the Runs page\'s fields are the ones it had: the first answer after the bo
     assert.equal(live.state, 'running'); assert.equal(ended.state, 'exited');
     assert.deepEqual(ended.acts, { tools: TURNS, words: TURNS * 40, commits: 0 }, 'the counts from the whole transcript');
     // what each node shows from its records and its transcript (the minutes, the pace, the rolling speed and the ages move with the clock)
-    const shown = d => d.tree.map(n => ({ id: n.id, keys: keys(n), state: n.state, outcome: n.outcome, lane: n.lane, stage: n.stage, model: n.model, effort: n.effort, ctx: n.ctx, ctx_peak: n.ctx_peak, cacheR: n.cacheR, acts: n.acts, tokens: n.tokens, closure: n.closure?.state ?? null, card: !!n.lane_card }));
+    const shown = d => d.tree.map(n => ({ id: n.id, keys: keys(n), state: n.state, outcome: n.outcome, lane: n.lane, stage: n.stage, model: n.model, effort: n.effort, ctx: n.ctx, ctx_peak: n.ctx_peak, cacheR: n.cacheR, acts: n.acts, tokens: n.tokens, closure: n.closure?.state ?? null, card: !!d.lane_cards?.[n.project]?.[n.lane] }));
     assert.deepEqual(shown(a), shown(b), 'a second answer shows the same');
   } finally { c.off(); await f.done(); }
 });

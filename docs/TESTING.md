@@ -23,6 +23,8 @@ The rules come from Kaner, Falk and Nguyen, *Testing Computer Software* (2nd ed.
 
 The book's "nothing to lose except computer time" (p. 142) does not hold on a shared machine; that is why T1 overrides it.
 
+A row that reads a figure "of this week" places its data in the week itself: a fixed `now`, or a budget reset written around its data (tests/helpers/dash-fixture.mjs `fixture({ budget: { reset: localReset(t) } })`). The dashboard fixture's own week turns on the runner's Wednesday 08:00 local time, so data at "now minus an hour" falls out of it once a week (CI 48256110815).
+
 No test installs a tool from the network: the runner sets NORN_NO_TOOL_INSTALL; a fixture keeps slop's tools off with tests/helpers/slop.mjs; one test owns each real install: tests/slop-secrets.test.mjs the scanner's (gitleaks), tests/code-graph-grade.test.mjs the grader's (the `grade` set).
 
 ## Tiers
@@ -135,6 +137,13 @@ rounds); the scope hook enforces it at each test command and the run-end Done ch
   - It passes alone: it is a load red. Report it as such (test id, machine load if known) and move on.
   - It fails alone: it is a real red. Fix it or report it.
 - Never loop a test, never a third run of the same red in one run, never a longer timeout to get it green.
+- A row with a wall-clock bound that was red under load moves to the suite's serial phase (`SERIAL` in engine/bin/ci-suite.mjs, with
+  the red run's id; DEC-78, DEC-b-582) before a quarantine is asked for.
+- A new row with a time bound (an assert that an elapsed time is under a fixed number) is refused by tests/time-bounds.test.mjs. Its
+  `SPEED` list is today's rows and only shrinks: lower its line in the commit that takes a row out. A row that proves a time limit
+  ends a wait goes on `LIMIT`, with the limit it proves.
+- A `BROWSER RED` (the suite's browser warm-up failed twice, so no browser test file started) is a runner fault: rerun the job once.
+  Two in 7 days is T5's question.
 
 ## Flaky tests and quarantine (ruling Q-29)
 

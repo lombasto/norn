@@ -19,9 +19,10 @@
 //   shards a large pick, ciShards prShards; wshards=0 starts no Windows job, nshards=0 no Node 26 job) and runs nothing. --windows keeps only
 //   the Windows share (ciShards windowsTests: the files on WINDOWS_TESTS and, with --changed, the test files the change edited or added;
 //   pr.yml's windows job), --node26 only the Node-26-only ones (NODE26_TESTS: its node26 job).
-// The suite is one `node --test` per matched file, N at a time, plus a reporter that writes the reds; smoke.test.mjs
-// then runs alone (DEC-78). CI and the merge lanes call this script: it is the one home of the suite command.
-// exit 0 = no new red, 1 = a new red, a file that left a process alive or one past the wall cap (named on stdout), 2 = usage / the suite produced no result.
+// The suite is one `node --test` per matched file, N at a time, plus a reporter that writes the reds; the SERIAL
+// files (smoke and the speed files with a load-red wall-clock bound) then run alone (DEC-78, DEC-b-582). CI and the merge lanes call this script: it is the one home of the suite command.
+// exit 0 = no new red, 1 = a new red, a file that left a process alive or one past the wall cap, or a browser that did not start in the
+// warm-up's two tries (no browser file started: BROWSER RED; named on stdout), 2 = usage / the suite produced no result.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -34,7 +35,7 @@ import { treeOf } from '../lib/kills.mjs';
 import { listProcsAsync } from '../lib/strays.mjs';
 import { acquireGate, GATE_WAIT_MIN } from '../lib/gatelock.mjs';
 import { holdJob, procList } from '../lib/jobguard.mjs';
-import { parseShard, planShards, timesOf, joinShards, exitName, prShards, WINDOWS_TESTS, windowsTests, winShards, node26Tests, node26Shards } from '../lib/ciShards.mjs';
+import { parseShard, planShards, timesOf, joinShards, exitName, noBrowserLine, prShards, WINDOWS_TESTS, windowsTests, winShards, node26Tests, node26Shards } from '../lib/ciShards.mjs';
 
 const LIB = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'lib');
 const REPORTER = pathToFileURL(path.join(LIB, 'ci-reporter.mjs')).href;
@@ -102,6 +103,7 @@ if (joinGlob != null) {
   for (const f of j.fresh) console.log(`NEW RED: ${f.file} :: ${f.name} (shard ${f.shard})`);
   for (const f of j.leaks) console.log(`LEAK RED: ${f.file} :: ${f.name} (shard ${f.shard})`);
   for (const f of j.hangs) console.log(`HANG RED: ${f.file} :: ${f.name} (shard ${f.shard})`);
+  for (const b of j.browser) console.log(`BROWSER RED: ${noBrowserLine(b)} (shard ${b.shard})`);
   for (const e of j.errors) console.log(`JOIN RED: ${e}`);
   console.log(`ci-suite join: ${j.listed.length} listed red(s), ${j.fresh.length} new, ${j.leaks.length} leak(s), ${j.hangs.length} hang(s), ${j.errors.length} join error(s)`);
   if (json && rs.length) {
@@ -112,19 +114,29 @@ if (joinGlob != null) {
   }
   process.exit(j.ok ? 0 : 1);
 }
-// DEC-78: smoke.test.mjs has a < 60 s wall-clock budget that picked up contention from the parallel set, so it is left out of
-// the parallel run and runs alone (concurrency 1) after it. Both phases feed ONE red report and ONE exit code.
-const SERIAL = new Set(['smoke.test.mjs']);
+// DEC-78 / DEC-b-582: a file whose row has a wall-clock bound that was red under load goes here with the run's id (it runs alone,
+// concurrency 1, after the parallel set, so its bound measures the file, not the runner); a row that only counts (reads, process
+// starts) stays in the parallel set. Both phases feed ONE red report and ONE exit code.
+const SERIAL = new Set([
+  'smoke.test.mjs', // DEC-78: its < 60 s budget
+  'ledger-speed.test.mjs', // 48031761908 48036554342 48043210270 48269254329
+  'records-speed.test.mjs', // 47906944386 48221242785
+  'strip-speed.test.mjs', // 48168018564
+  'agents-speed.test.mjs', // 47927055539
+  'auth-vendor.test.mjs', // 48390129123: its real request (a node child, 5 s) read null 35 s into a loaded shard
+]);
 let files = [...new Set(globs.flatMap(g => fs.globSync(fwd(g))).map(fwd))].sort();
 // win-pick S1: the paths the diff BASE...HEAD changed (--changed only); a picked test file among them joins the Windows share (ciShards windowsTests)
 let touched = [];
 if (!files.length) { console.error(`ci-suite: no test file matches ${globs.join(' ')}`); process.exit(2); }
+// browser-failfast S2: { exe, files } once the browser warm-up failed twice (the browser files this run did not start), else null
+let nobrowser = null;
 // the --json report: the time rows, and for the join (ciShards joinShards) the shard, every file picked before the split, the reds, the exit
 const report = ({ picked, rows = [], fails = [], leaks = [], hangs = [], quiet = [], exit = 0, wallMs = 0, broken }) => {
   if (!json) return;
   fs.mkdirSync(path.dirname(path.resolve(json)), { recursive: true });
   fs.writeFileSync(json, JSON.stringify({ platform: process.platform, node: process.version, concurrency: Number(conc), census, ...(shard ? { shard } : {}),
-    wall_ms: Math.round(wallMs), exit, picked, fails, leaks, hangs, quiet, ...(broken ? { broken: broken.at, unrun: broken.unrun } : {}), files: [...rows].sort((a, b) => a.file.localeCompare(b.file)) }, null, 1) + '\n');
+    wall_ms: Math.round(wallMs), exit, picked, fails, leaks, hangs, quiet, ...(broken ? { broken: broken.at, unrun: broken.unrun } : {}), ...(nobrowser ? { nobrowser } : {}), files: [...rows].sort((a, b) => a.file.localeCompare(b.file)) }, null, 1) + '\n');
   console.log(`ci-suite: ${rows.length} time row(s) written to ${json}`);
 };
 if (changed) {
@@ -182,7 +194,7 @@ if (shard) {
 // NORN-DOD-GATE-FAST: the files to run and one `done` line per finished file (lib/dod.mjs gateProgress: a timed-out Done check names
 // how far it got, e.g. 209/227)
 console.log(`ci-suite: ${files.length} test file(s) to run`);
-const parFiles = files.filter(f => !SERIAL.has(path.basename(f))), serFiles = files.filter(f => SERIAL.has(path.basename(f)));
+let parFiles = files.filter(f => !SERIAL.has(path.basename(f))), serFiles = files.filter(f => SERIAL.has(path.basename(f)));
 // fair-slots 5a: one heavy gate per machine (gatelock.mjs) - a second full suite waits for the first, then runs (never fails on it)
 const gate = await acquireGate({ what: `ci-suite ${globs.join(' ')}`, waitMs: gateWait * 60e3, say: l => console.log(`ci-suite: ${l}`) });
 if (!gate.held) console.log(`ci-suite: no machine gate lock taken (${gate.why})`);
@@ -307,12 +319,21 @@ const phase = async (name, c, files) => {
 };
 // CI 44335427788: a fresh runner's first browser launch is slow (ubuntu: 25-36 s; two at once passed the 30 s DevTools wait). With a
 // browser test in the run, one launch to the DevTools port and down goes first: the one-time cost lands here, measured, not on a
-// test's clock. A failed warm-up is logged and the suite goes on: the browser tests then fail with their own message.
-if (files.some(f => isBrowserTest(fs.readFileSync(f, 'utf8')))) {
+// test's clock. browser-failfast S2: a failed warm-up is tried once more on a new profile, the same 30 s (about 13 of 15 failed ones then
+// came up). Twice failed, the runner has no browser: CI 48252200659 (main, branches.test red) and 48333516819 (PR #823, three reds in
+// files it did not touch, one to the 600 s cap) each cost a rerun by hand and a reader. So no browser file starts, every other file runs
+// and is judged, and ONE BROWSER RED line names the cause and fails the suite; the report's nobrowser lets the join count them as unrun.
+const browserFiles = files.filter(f => isBrowserTest(fs.readFileSync(f, 'utf8')));
+if (browserFiles.length) {
   const { findBrowser, warmBrowser } = await import('../lib/shot.mjs'), browser = findBrowser();
-  if (browser) { const w = await warmBrowser({ browser, tmp });
+  for (let n = 1; browser && n <= 2; n++) {
+    const w = await warmBrowser({ browser, tmp });
     console.log(`ci-suite: browser warm-up ${w.ms} ms (${browser.exe})${w.error ? `, failed: ${w.error}` : ''}`);
-    if (w.ms > 5000 && !w.error && w.stderr) console.log(`ci-suite: the slow warm-up's browser stderr ends:\n${w.stderr}`); }
+    if (w.ms > 5000 && !w.error && w.stderr) console.log(`ci-suite: the slow warm-up's browser stderr ends:\n${w.stderr}`);
+    if (!w.error) break;
+    if (n === 2) nobrowser = { exe: browser.exe, files: browserFiles };
+  }
+  if (nobrowser) { const out = new Set(browserFiles), keep = f => !out.has(f); files = files.filter(keep); parFiles = parFiles.filter(keep); serFiles = serFiles.filter(keep); }
 }
 // the pulse prints on time with the last finished process listing (a Windows listing can take longer than a pulse on a starved runner)
 // and starts the next one; an empty listing while files run is a failed one (each running file's command line names the suite's temp dir)
@@ -340,7 +361,7 @@ if (broke) {
 filesDone = true;   // every file ended and its leftovers were swept (runFile)
 clearInterval(pulse);
 const fails = runs.flatMap(r => r.fails), j = judge(fails, list), leaks = runs.flatMap(r => r.leaks), hangs = runs.flatMap(r => r.hangs);
-const quiet = runs.flatMap(r => r.quiet.map(f => `${f} (${r.name} phase)`)), exit = j.ok && !leaks.length && !hangs.length && !quiet.length ? 0 : 1;
+const quiet = runs.flatMap(r => r.quiet.map(f => `${f} (${r.name} phase)`)), exit = j.ok && !leaks.length && !hangs.length && !quiet.length && !nobrowser ? 0 : 1;
 report({ picked, rows: runs.flatMap(r => r.rows), fails, leaks, hangs, quiet, exit, wallMs: process.uptime() * 1000 });
 for (const f of j.listed) console.log(`listed red: ${f.file} :: ${f.name}`);
 // a shard ran only its share: a listed red in another shard's file did not "pass" here; the join judges them over the union
@@ -348,6 +369,7 @@ if (!shard) for (const k of j.fixed) console.log(`listed red now passes (remove 
 for (const f of j.fresh) console.log(`NEW RED: ${f.file} :: ${f.name}`);
 for (const f of leaks) console.log(`LEAK RED: ${f.file} :: ${f.name}`);
 for (const f of hangs) console.log(`HANG RED: ${f.file} :: ${f.name}`);
+if (nobrowser) console.log(`BROWSER RED: ${noBrowserLine(nobrowser)}`);
 console.log(`ci-suite: ${j.listed.length} listed red(s), ${j.fresh.length} new, ${leaks.length} leak(s), ${hangs.length} hang(s)`);
 for (const f of quiet) console.error(`ci-suite: ${f} exited non-zero with no red reported`);
 process.exit(exit);

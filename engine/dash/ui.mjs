@@ -61,7 +61,7 @@ const runsWin = w => (w && w !== '2h' ? `&window=${w}` : '');
 export const partsKey = (tab, project, d) => (tab === 'runs' ? `${project}|${d.window}|${d.at}` : tab === 'context' ? `${project}|${d.at}|${d.sub}` : tab === 'docs' ? `${project}|${d.sig}|${d.file}` : `${project}|${d.sig}|${d.sub}|${d.limit}|${d.batch ?? ''}|${d.finding ?? ''}`);
 export async function loadParts(tab, project, d, get) {
   const q = `project=${encodeURIComponent(project)}`, lim = tab === 'docs' ? `&file=${encodeURIComponent(d.file)}` : d.limit && tab !== 'context' ? `&limit=${d.limit}${d.batch ? `&batch=${encodeURIComponent(d.batch)}` : ''}${d.finding ? `&finding=${encodeURIComponent(d.finding)}` : ''}` : '';
-  if (tab === 'runs') return { ended: (await get(`/api/agents?${q}&part=history${runsWin(d.window)}`)).tree };   // the Ended band (its own key: `tree` is the live part's)
+  if (tab === 'runs') { const h = await get(`/api/agents?${q}&part=history${runsWin(d.window)}`); return { ended: h.tree, ended_dwarves: h.dwarves, ended_lane_cards: h.lane_cards }; }   // the Ended band, the dwarves it names by id and its lanes' cards (their own keys: `tree`, `dwarves` and `lane_cards` are the live part's)
   const xs = await Promise.all(PART_NAMES[tab](d).map(k => get(`/api/${PART_API[tab] ?? tab}?${q}&part=${k}${lim}`)));
   return Object.assign({}, ...xs);
 }
@@ -88,8 +88,8 @@ export async function loadTab(tab, project, get, ctx = {}) {
   }
   if (tab === 'runs') {   // stage RUNS: the live part + the queue's plan (up next: holds, estimate, priority); the last history part stands in, marked, until the new one lands
     const [a, plan, guard] = await Promise.all([get(`/api/agents?${q}&part=live${runsWin(ctx.runsWindow)}`), Promise.resolve().then(() => get(`/api/plan?${q}`)).catch(() => null), guardGet(get, q, all)]);
-    const old = ctx.parts?.runs, ended = old && old.key.startsWith(`${project}|${a.window}|`) ? old.data.ended : undefined;
-    return { ...a, plan, guard, ended, parts_loading: true }; }
+    const old = ctx.parts?.runs, keep = old && old.key.startsWith(`${project}|${a.window}|`);
+    return { ...a, plan, guard, ended: keep ? old.data.ended : undefined, ended_dwarves: keep ? old.data.ended_dwarves : undefined, ended_lane_cards: keep ? old.data.ended_lane_cards : undefined, parts_loading: true }; }
   if (tab === 'records') return recordsLoad(q, get, { limit: ctx.limit, open: ctx.place?.tab === 'records' ? ctx.place.id : null });   // X2d: an opened mail is read by id
   if (tab === 'roadmap') {
     const d = await get(`/api/roadmap?${q}`);
@@ -210,9 +210,10 @@ const whyLink = (w, r) => w.url ? ` <a href="${esc(w.url)}" target="_blank" rel=
   : w.run ? ` <span class="link" role="button" tabindex="0" data-feed="${esc(w.run)}" data-project="${esc(r.project)}" title="Open ${esc(w.run)} in the live feed">${esc(w.run)}</span>` : '';
 export const dlvWhyNot = r => (!r.why_not ? '' : `<div class="small dlvwhy" data-why="${esc(r.why_not.kind)}">${r.why_not.warn ? chip('warn', r.why_not.text) : `<span class="mute">${esc(r.why_not.text)}</span>`}${whyLink(r.why_not, r)}</div>`);
 // RM-b-69 S2: the row's PR in the words of the CLI listing (deliverables.mjs prWords); closed or stuck = the owner is asked (warn); pr-ask S4:
-// its GitHub auto-merge - on (merges when its checks pass), refused (warn: the owner merges it), or a draft
+// its GitHub auto-merge - on (merges when its checks pass), refused (warn: the owner merges it), or a draft; look-pr S4: held for the
+// controller's or the look verdict (no warn: it waits for the controller, nothing is wrong)
 const dlvPr = pr => { const n = `PR #${pr.number ?? '?'}`, w = (pr.state === 'closed' ? `${n} closed` : pr.stuck ? `${n} open (stuck)` : `${n} ${pr.state}`)
-    + (pr.state === 'closed' ? '' : pr.draft ? ' (draft)' : pr.auto ? ': merges when its checks pass' : pr.refused ? `: auto-merge refused (${pr.refused})` : '');
+    + (pr.state === 'closed' ? '' : pr.draft ? ' (draft)' : pr.auto ? ': merges when its checks pass' : pr.held ? `: auto-merge held (${pr.held})` : pr.refused ? `: auto-merge refused (${pr.refused})` : '');
   return `${pr.state === 'closed' || pr.stuck || (pr.refused && !pr.auto) ? chip('warn', w) : esc(w)} <a href="${esc(pr.url)}" target="_blank" rel="noopener">open</a>`; };
 export function renderDeliverable(r, ctx = {}) {
   if (!r) return '<div class="small mute">deliverable not found (refresh the page)</div>';

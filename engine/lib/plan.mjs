@@ -8,8 +8,9 @@
 import path from 'node:path';
 import { readEvents, fold, recordsFile, loadShared, laneNameIn, homeOf, idNum, PRIORITIES } from './records.mjs';
 import { NID } from './nid.mjs';
+import { namedBy } from './runchain.mjs';
 import { queueOf, readiness } from './runs.mjs';
-import { follow } from './after.mjs';
+import { follow, linkTip } from './after.mjs';
 import { isMergeStage } from './usageguard.mjs';
 import { mergeQueue } from './mergeq.mjs';
 import { deliverablesView, mergeBacklog, backlogMax } from './deliverables.mjs';
@@ -99,16 +100,15 @@ export const ESTIMATE_METHOD = 'Estimates: the median of this project\'s finishe
   + '(fill successors, resumes, re-queues: their running time added up, never a fragment alone); for Claude runs the cost as their list-price $ (each token type x the run\'s model) / the calibration (weekly %), '
   + 'else that executor + model\'s median %/h x the time ("rough"); with no such run, the run\'s own time budget; else "no estimate". A step waiting for a merge adds the '
   + 'median MERGE run. "~" = rough.';
-const parentOf = r => r.data?.from_queue ?? r.data?.resume_of ?? r.data?.requeue_of ?? r.data?.parent ?? null;
+// run-chain S1: a member joins every run it names by runchain.mjs CONTINUES (a helper / check-in's parent is its work, not its family) and
+// its three forward links (fill, resume, re-queue) - a union, so a member naming two runs joins both; the oldest run is the family's root
 /** families(runs) -> [{ root, members (by id), last (the newest member that ran), min (running time summed), usd (list-price $ summed: each
  *  ended member's end usage at its model, cost.mjs fromUsage - the one pricer, usage-priced S1) }] */
 export function families(runs) {
   const map = Object.fromEntries(runs.map(r => [r.id, r])), up = new Map();
-  for (const r of runs) {
-    const p = parentOf(r); if (p && map[p]) up.set(r.id, p);
-    for (const n of [r.fill?.next, r.resume?.next]) if (n && map[n] && !up.has(n)) up.set(n, r.id);
-  }
-  const rootOf = id => { const seen = new Set(); while (up.has(id) && !seen.has(id)) { seen.add(id); id = up.get(id); } return id; };
+  const rootOf = id => { while (up.has(id)) id = up.get(id); return id; };
+  const join = (a, b) => { if (!map[a] || !map[b]) return; [a, b] = [rootOf(a), rootOf(b)].sort((x, y) => idNum(x) - idNum(y)); if (a !== b) up.set(b, a); };
+  for (const r of runs) for (const p of [...namedBy(r), r.fill?.next, r.resume?.next, r.withdraw?.next]) join(r.id, p);
   const by = new Map();
   for (const r of runs) { const k = rootOf(r.id); if (!by.has(k)) by.set(k, []); by.get(k).push(r); }
   return [...by.entries()].map(([root, ms]) => {
@@ -377,7 +377,8 @@ export function buildPlan({ project = null, runs = [], ready = [], reading = nul
   };
   const rmOf = steps => {
     for (const s of [...steps].reverse()) {   // the chain's goal (its last step) first
-      const hit = roadmap.find(i => (i.links || []).some(l => (s.lane && l === `lane:${s.lane}`) || (s.epic && l === `ep:${s.epic}`) || l === `run:${s.id}`));
+      // look-pr S5: a step's rep is the run its queued run became (a filled run is never the rep): a run: link reaches it by linkTip
+      const hit = roadmap.find(i => (i.links || []).some(l => (s.lane && l === `lane:${s.lane}`) || (s.epic && l === `ep:${s.epic}`) || l === `run:${s.id}` || (l.startsWith('run:') && linkTip(map, l.slice(4)) === (s.now ?? s.id))));
       if (hit) return { id: hit.id, title: hit.title };
     }
     return null;

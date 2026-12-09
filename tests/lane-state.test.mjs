@@ -84,6 +84,9 @@ const rule = (b, q, choice, h) => { b.answer(q, choice, h); const at = { views: 
 const prWait = (b, said, pr = null) => { if (pr) b.policy({ pr }); const r1 = done1(b); const d = b.dlv('x', r1); b.pr(d, 12); b.prRow(d, said); return d; };
 // Norn's auto-merge ask GitHub refused, as merge-land stores it (deliverables.mjs AUTO_FILE, noteAutoTry)
 const refuseAuto = (b, n) => noteAutoTry(b.state, `https://github.com/o/r/pull/${n}`, { head: null, on: false, why: 'Pull request is in clean status', merge_state: null, at: iso(-0.2) });
+// look-pr S4b: Norn's auto-merge held for the look verdict, as mergeland.mjs holdAutoMerge stores it (held: true, the hold's why) - GitHub never asked
+const LOOK_HOLD = 'RM-2 look: no look verdict newer than its head', HELD12 = `PR #12 open: auto-merge held (${LOOK_HOLD})`;
+const holdAuto = (b, n) => noteAutoTry(b.state, `https://github.com/o/r/pull/${n}`, { head: null, on: false, held: true, why: LOOK_HOLD, at: iso(-0.2) });
 const RED12 = 'PR #12: checks red, the controller queues its fix run';
 // facts as [key, run, words]: the words are the fact's own (factWords adds another run's name)
 // a run that exited on auth (class login | vendor) and the launcher's re-queue of it -> the queued run
@@ -389,6 +392,9 @@ export const SCENARIOS = [
   ['57c the same, its checks green', b => prWait(b, { checks: 'green' }),
     row('landing', 'RUN-1 done (S1): PR #12: checks green, Norn merges it on its next tick', 'Norn', 'RUN-1', 'S1', 'land', [['delivery', 'RUN-1', 'PR #12: checks green, Norn merges it on its next tick']])],
   ['57d the same once GitHub refused Norn\'s auto-merge ask', b => { prWait(b, { checks: 'green' }); refuseAuto(b, 12); }, APPROVE12],
+  // look-pr S4: a hold is no refusal - the controller's or the look verdict moves it, not you, and Norn does not merge it on its next tick
+  ['57d2 the same once Norn held its auto-merge for the look verdict', b => { prWait(b, { checks: 'green' }); holdAuto(b, 12); },
+    row('landing', `RUN-1 done (S1): ${HELD12}`, 'Norn', 'RUN-1', 'S1', 'land', [['delivery', 'RUN-1', HELD12]])],
   ['57e a draft PR, its checks green', b => prWait(b, { checks: 'green', draft: true }), APPROVE12],
   ['58 no run for 5 h in a project whose lanes idle after 4', b => { b.policy({ idle_lanes: { hours: 4 } }); b.lane('x', { h: -5.5 }); },
     row('new', 'Idle: no run for 5 h - start it, park it or archive it', 'the controller', null, null, 'old')],
@@ -738,9 +744,11 @@ test('lane routes: over a real server /api/lanes, /api/lane, the Runs lane cell 
       assert.deepEqual([lane.st.state, flat(lane.st.reason), flat(lane.line)], one, `${p}: /api/lane`);
       const nodes = agents.tree.filter(n => n.lane === 'x'), on = nodes.filter(n => n.state === 'running'), listed = live.tree.filter(n => n.lane === 'x' && n.state === 'running');
       assert.equal(nodes.length, p === 'parked' ? 0 : 1, `${p}: the lane's run is on the Runs page`);
-      for (const n of nodes) assert.deepEqual([n.lane_card.state, flat(n.lane_card.line)], [one[0], one[2]], `${p}: the Runs page's lane cell of ${n.id}`);
+      const card = a => a.lane_cards?.[p]?.x;   // runs-size S2c: each part says the lane's card once, its nodes none
+      assert.ok(nodes.every(n => !('lane_card' in n)) && listed.every(n => !('lane_card' in n)), `${p}: no node carries a card`);
+      for (const n of nodes) assert.deepEqual([card(agents).state, flat(card(agents).line)], [one[0], one[2]], `${p}: the Runs page's lane cell of ${n.id}`);
       assert.equal(listed.length, on.length, `${p}: the Runs page's live part lists the lane's live run`);   // dash-speed S16: it holds the running runs the gone /api/overview listed
-      for (const l of listed) assert.deepEqual([l.lane_card.state, flat(l.lane_card.line)], [one[0], one[2]], `${p}: the live part's lane cell of ${l.id}`);
+      for (const l of listed) assert.deepEqual([card(live).state, flat(card(live).line)], [one[0], one[2]], `${p}: the live part's lane cell of ${l.id}`);
       assert.deepEqual({ running: strip.strip.running, parked: strip.strip.parked }, counts, `${p}: /api/strip counts the lane as the Lanes page groups it (${row.st.group})`);
     }
   } finally { await d.close(); }

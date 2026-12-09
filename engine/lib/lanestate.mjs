@@ -215,6 +215,8 @@ function whereOf(r, s) {
     // lane-pr-wait (code-heat's PR #749 read "Waits for you" while Norn waited on its rerun): with policy.pr.auto_merge on Norn merges
     // the PR itself once its checks pass (mergeland.mjs autoMergeOpen, the tick), so it is yours only where Norn will not - the policy
     // off, GitHub refused Norn's ask, a draft (Norn leaves drafts alone). The checks word is the tick's answer (prcache.mjs checksWord)
+    // look-pr S4: held by Norn for the controller's or the look verdict (deliverables.mjs autoOf): the controller moves it, not you
+    if (row.held) return gh(`PR #${n} open: auto-merge held (${row.held})`);
     if (!s.auto_merge || row.refused || row.draft) return gh(`PR #${n} open, awaits your approval`, 'approve');
     return row.checks === 'red' ? gh(`PR #${n}: checks red, the controller queues its fix run`, 'fix') : row.checks === 'pending' ? gh(`PR #${n}: checks running, merges when they pass`)
       : row.checks === 'green' ? gh(`PR #${n}: checks green, Norn merges it on its next tick`) : gh(`PR #${n} merges when its checks pass`);
