@@ -7,6 +7,7 @@ import { loadState, loadShared, readEvents, recordsFile, fold, idNum as runNum, 
 import { NID } from './nid.mjs';
 import { makeGit, workOnMain } from './dlvgit.mjs';
 import { readJsonS } from './fsnap.mjs';
+import { sizeOnly } from './gitfacts.mjs';
 import { stageArgs, isMergeRun, checkinPolicy } from './checkins.mjs';
 import { isWork } from './gate.mjs';
 import { LIVE, endTs } from './lifecycle.mjs';
@@ -102,7 +103,9 @@ export function tickPaths(state, { project: p = {}, now = Date.now(), git = make
     // pushed nor staged; a close-out started at them, or a ruling counting them done, makes them its work (landableRun)
     const landable = landableRun(work, decisions);
     if (landable.why) { set({ state: 'stuck', why: `not landable: ${landable.why}` }); found('stuck'); continue; }
-    const dirty = wt ? String(git(wt, ['status', '--porcelain'], { allowFail: true }) ?? '').split('\n').filter(s => s.trim()).length : 0;
+    // stat-dirty S1: a size-only ` M` (line ends turned back after the commit) is no uncommitted work: it held RUN-b-2687's push 36 min
+    const st = wt ? String(git(wt, ['status', '--porcelain'], { allowFail: true }) ?? '').split('\n').filter(s => s.trim()) : [];
+    const dirty = st.length - sizeOnly(st, args => git(wt, args, { allowFail: true })).size;
     const risk = dirty ? `${dirty} uncommitted file(s) in ${wt}` : null;
     // land-push: the push comes before the deliverable check - the run end records a deliverable for every DONE branch, so an open one
     // ended this step unpushed, and nothing else pushes a lane branch (ui-shell, dwarf-names, ui-runs-lanes sat on home b, no PR)
