@@ -26,6 +26,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { encodeCursor } from './feed.mjs';
+import { watchDir } from '../lib/watchdir.mjs';
 
 const MAX_CATCHUP = 1 << 20;   // a resume further back than 1 MB per file is a reset (the page refetches)
 const CHUNK = 200;             // records per rec event
@@ -126,9 +127,8 @@ export function createStreams({ pollMs = 1000, pulseMs = 15000, deriveMs = 60000
     for (const s of h.sources) for (const f of Object.values(s.files)) { const d = path.dirname(path.resolve(f)); (by.get(d) ?? by.set(d, new Set()).get(d)).add(path.basename(f)); }
     for (const [d, names] of by) {
       try {
-        const w = fs.watch(d, { persistent: false }, (ev, name) => { if (name && !names.has(String(name))) return; if (!h.soon && h.clients.size) h.soon = setTimeout(() => { h.soon = null; tick(h); }, WATCH_MS); });
-        w.on('error', () => w.close());   // the folder went away: the poll stays
-        h.watches.push(w);
+        const w = watchDir(d, { persistent: false }, (ev, name) => { if (name && !names.has(String(name))) return; if (!h.soon && h.clients.size) h.soon = setTimeout(() => { h.soon = null; tick(h); }, WATCH_MS); });
+        h.watches.push(w);   // the folder gone, watchDir closes it: the poll stays
       } catch { /* not watchable here (no folder yet, a share): the poll alone */ }
     }
   }
