@@ -11,6 +11,7 @@ import { record, loadState } from '../engine/lib/records.mjs';
 import { loadRoadmap, foldRoadmap } from '../engine/lib/roadmap.mjs';
 import { lookLine, lookItemsFor, lookBriefRefusal, doneProof, lookHold, rowLookItems, lookPolicy, rowLookHold, lookInputs, dlvLookRow } from '../engine/lib/look.mjs';
 import { makeResult, writeResult, readResult, resultDir } from '../engine/lib/result.mjs';
+import { makeGit } from '../engine/lib/dlvgit.mjs';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
 
 test.after(cleanTmp);
@@ -113,6 +114,62 @@ test('the look hold of a row has kind look and the row\'s tip', () => {
   assert.equal(at(lookRoad(), { ...row, lane: 'other' }), null, 'no look item reaches the row');
   assert.deepEqual(lookInputs(path.join(d, 'no-state')), { looks: [], runs: [] }, 'no roadmap: no look item, no run read');
   assert.equal(dlvLookRow({ id: 'DLV-1', data: { branch: 'b', lane: 'gen', run: 'RUN-1', repo: '/r' }, done: { run: 'RUN-9' } }, tip).run, 'RUN-9', 'the DLV\'s last DONE run');
+});
+
+// look-pr S3 (DLV-b-271: the queue's update merged 38 files of main into the lane a minute after the verdict, none of the lane's 12,
+// and the hold took the arm back): a row is dated by its work commit - the head, or under merges of main that bring none of the lane's
+// own files, the first parent below them. A fake git over a table of commits: show (%ct %P), merge-base (--is-ancestor / the base), diff
+const L = 'l'.repeat(40), X = 'x'.repeat(40), M = 'm'.repeat(40), X2 = 'y'.repeat(40), M2 = 'n'.repeat(40), Z = 'z'.repeat(40), MAIN = 'refs/remotes/origin/main';
+function tableGit({ C, onMain = [X, X2], base = { [`${L} ${X}`]: 'b0', [`${M} ${X2}`]: X }, files = {} }) {
+  const calls = [];
+  const git = (repo, args) => {
+    calls.push(args); const [c, ...r] = args;
+    if (c === 'show') return C[args.at(-1)] ? `${C[args.at(-1)].join(' ')}\n` : null;
+    if (c === 'merge-base' && r[0] === '--is-ancestor') return onMain.includes(r[1]) && r[2] === MAIN ? '' : null;
+    if (c === 'merge-base') return base[`${r[0]} ${r[1]}`] ? `${base[`${r[0]} ${r[1]}`]}\n` : null;
+    if (c === 'diff') { const f = files[`${args.at(-2)} ${args.at(-1)}`]; return f ? `${f.join('\n')}\n` : null; }
+    return null;
+  };
+  return { git, calls };
+}
+test('look-pr S3: an update merge of main that brings none of the lane\'s files does not age the verdict', () => {
+  const d = mkTmp('meta-look-work-'), shot = image(d, 'after.png', T0 + 600e3), sheet = image(d, 'sheet.png', T0 + 700e3), lt = (T0 + 3600e3) / 1000, mt = lt + 120;
+  const C = { [L]: [lt, 'p0'], [X]: [lt + 10, 'q0'], [M]: [mt, L, X], [X2]: [mt + 10, X], [M2]: [mt + 120, M, X2], [Z]: [mt, L, X, X2] };
+  const own = { [`b0 ${L}`]: ['engine/dash/a.mjs'], [`${X} ${M}`]: ['engine/dash/a.mjs'] }, brought = { [`${L} ${M}`]: ['engine/lib/x.mjs', 'docs/x.md'], [`${M} ${M2}`]: ['README.md'] };
+  const row = { id: 'DLV-1', lane: 'gen', branch: 'feat/look', run: 'RUN-5', tip: M };
+  const verdictAt = s => lookRoad([ev(5, 'verdict', 'RM-2', { verdict: 'pass', image: sheet }, iso(s * 1000))]);
+  const at = (o = {}, R = verdictAt(lt + 60), r = row) => {
+    const tg = tableGit({ C, files: { ...own, ...brought }, ...o });
+    const h = rowLookHold(r, { looks: Object.values(R.items).filter(n => n.proof === 'look'), runs: [doneRun(shot)], git: tg.git, repo: '/r', main: 'main' in o ? o.main : MAIN });
+    return { h, calls: tg.calls.length };
+  };
+  const one = at();
+  assert.equal(one.h, null, 'a verdict newer than its first parent and older than the merge lifts the hold');
+  assert.equal(one.calls, 6, 'one update merge: show, is-ancestor, merge-base, two diffs, show of the first parent');
+  assert.match(at({ files: { ...own, ...brought, [`${L} ${M}`]: ['engine/dash/a.mjs', 'docs/x.md'] } }).h.why, /older than the head of DLV-1/, 'the merge brings one of the lane\'s files: held');
+  assert.match(at({ onMain: [X2] }).h.why, /older than the head of DLV-1/, 'the second parent is not on main: held');
+  assert.equal(at({}, verdictAt(lt + 60), { ...row, tip: M2 }).h, null, 'two update merges in a row are both passed');
+  assert.match(at({}, verdictAt(lt + 60), { ...row, tip: Z }).h.why, /older than the head of DLV-1/, 'three parents: held');
+  assert.match(at({ files: own }).h.why, /older than the head of DLV-1/, 'a diff that fails: held');
+  assert.match(at({}, verdictAt(lt - 60), { ...row, tip: M2 }).h.why, new RegExp(`^RM-2 look: the verdict \\(.*\\) is older than lllllll \\(${iso(lt * 1000)}\\), the newest commit of DLV-1's own work under 2 merge\\(s\\) of main: look again$`), 'passed merges and a verdict older than the work commit');
+  const plain = at({}, verdictAt(lt + 60), { ...row, tip: L });
+  assert.deepEqual([plain.h, plain.calls], [null, 1], 'a plain head: one git call');
+  assert.match(at({ main: undefined }).h.why, /older than the head of DLV-1 \(/, 'no main given: as today');
+});
+test('look-pr S3: on a real repo, main merged in with none of the lane\'s files keeps the verdict; with one of them it is held', () => {
+  const t = mkTmp('meta-look-real-'), shot = image(t, 'after.png', T0 + 600e3), sheet = image(t, 'sheet.png', T0 + 700e3), now = Math.floor(Date.now() / 1000);
+  const run = (args, s) => spawnSync('git', ['-C', t, ...args], { encoding: 'utf8', windowsHide: true, env: { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t', GIT_CONFIG_NOSYSTEM: '1', ...(s ? { GIT_COMMITTER_DATE: `${s} +0000`, GIT_AUTHOR_DATE: `${s} +0000` } : {}) } }).stdout.trim();
+  const put = (file, s) => { fs.writeFileSync(path.join(t, file), `${file} ${s}\n`); run(['add', file]); run(['commit', '-q', '-m', `edit ${file}`], s); };
+  run(['init', '-q', '-b', 'main']); run(['config', 'commit.gpgsign', 'false']); put('base.txt', now - 900);
+  run(['checkout', '-q', '-b', 'feat/look']); put('lane.txt', now - 600);
+  run(['checkout', '-q', 'main']); put('other.txt', now - 500);
+  run(['checkout', '-q', 'feat/look']); run(['merge', '-q', '--no-ff', '--no-edit', 'main'], now - 300);
+  const R = lookRoad([ev(5, 'verdict', 'RM-2', { verdict: 'pass', image: sheet }, iso((now - 450) * 1000))]);
+  const at = () => rowLookHold({ id: 'DLV-1', lane: 'gen', branch: 'feat/look', run: 'RUN-5', tip: run(['rev-parse', 'HEAD']) }, { looks: Object.values(R.items).filter(n => n.proof === 'look'), runs: [doneRun(shot)], git: makeGit(), repo: t, main: 'main' });
+  assert.equal(at(), null, 'main brought other.txt only: the verdict between the lane commit and the merge stands');
+  run(['checkout', '-q', 'main']); put('lane.txt', now - 200);
+  run(['checkout', '-q', 'feat/look']); run(['merge', '-q', '--no-ff', '--no-edit', '-X', 'theirs', 'main'], now - 100);
+  assert.match(at()?.why ?? '', /older than the head of DLV-1/, 'main brought lane.txt: held');
 });
 
 // look-pr S1 (RUN-b-2652 named a sheet path from inside its worktree that was only in the main checkout): a dead image is never recorded
