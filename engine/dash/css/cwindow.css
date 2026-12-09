@@ -10,6 +10,10 @@ body{margin-right:var(--cw-dock,0px)}
 /* cw-looks B2 (LOOK F11): thin scrollbars in the theme's colours (the colour above is inherited, the width is not) - no white stripes in a dark window */
 .cw,.cw *{scrollbar-width:thin}
 .cw[data-mode=minimized]{right:16px;bottom:16px;width:auto;max-width:min(440px,calc(100vw - 32px));border-radius:22px}
+/* cw-scroll B11 (LOOK F8): the bar lay over the last 36-66 px of a page scrolled to its end. The page ends with a foot so its last row stops 12 px
+   above the bar: the bar's 16 px from the bottom + its height (38: 36 + its 1 px edges; the Norn look's 8 * --px frame makes it 30 more,
+   15 * --px) + 12 px of air - main's 18 px bottom padding. The phone's rule (below, the bar on the bottom tabs) is the later one */
+.cw-barred body{padding-bottom:calc(48px + 15 * var(--px, 0px))}
 .cw[data-mode=floating]{min-width:320px;min-height:240px;max-width:calc(100vw - 8px);max-height:calc(100vh - 8px);resize:both;overflow:hidden}
 .cw[data-mode=docked]{top:0;right:0;bottom:0;width:460px;border-width:0 0 0 1px;border-radius:0;box-shadow:none}
 .cw[data-mode=maximized]{top:var(--cw-top,0px);left:0;right:0;bottom:0;border-width:1px 0 0;border-radius:0;box-shadow:none}
