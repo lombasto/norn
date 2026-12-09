@@ -128,17 +128,25 @@ export function shortPath(p) {
   const parts = String(p).split(/[\\/]+/).filter(Boolean);
   return parts.length <= 2 ? String(p) : `…/${parts.slice(-2).join('/')}`;
 }
+// readable-text R2: a path broke at its "-" and its copy icon wrapped alone; each "/" part is one box (base.css .ps), so it breaks only
+// after a "/" (inside a part only when that part is wider than the line). Chrome takes a break's white-space from the element that ends
+// before it: the parts before the last wrap (.pw), the chip (.pp nowrap) ends on the last part, so nothing breaks between it and the icon.
+// R3b: a part of 3 characters or fewer ("…/", "a/", "x.c") rides with its neighbour - a stub alone ended a line ("Source: …/")
+const pathParts = s => {
+  const a = s.split(/(?<=\/)/).reduce((o, x, i, all) => (o.length && (o.at(-1).length <= 3 || x.length <= 3 && i === all.length - 1) ? o.push(o.pop() + x) : o.push(x), o), []).map(x => `<span class="ps">${esc(x)}</span>`);
+  return (a.length > 1 ? `<span class="pw">${a.slice(0, -1).join('')}</span>` : '') + a.at(-1);
+};
 /** a path chip's opener once the server resolved it (POST /api/prose/resolve): { code: repo-relative path } opens Code at
  *  its line, { doc: Docs key } the Docs reader -> the button that stands where the plain path was (the page swaps it in: inbox-acts.mjs) */
 export function pathOpen(p, hit, project) {
   const [file, line] = splitLine(p), short = shortPath(file) + (line ? `:${line}` : ''), at = `${line ? ` data-line="${line}"` : ''}${project ? ` data-project="${esc(project)}"` : ''}`;
   const [act, where] = hit.code ? [`open-file" data-file="${esc(hit.code)}`, 'Code'] : [`open-doc" data-doc="${esc(hit.doc)}`, 'Docs'];
-  return `<button type="button" class="pp lnk" data-act="${act}"${at} title="${esc(`${p} - open in ${where}`)}">${esc(short)}</button>`;
+  return `<button type="button" class="pp lnk" data-act="${act}"${at} title="${esc(`${p} - open in ${where}`)}">${pathParts(short)}</button>`;
 }
 // a path names itself and its project (data-path): the page asks the server about it once a session and swaps the opener in
 function pathChip(p, ctx) {
   const [file, line] = splitLine(p), short = shortPath(file) + (line ? `:${line}` : '');
-  return `<span class="ppath" data-path="${esc(file)}"${pj(ctx)}${line ? ` data-line="${line}"` : ''}><code class="pp" title="${esc(p)}">${esc(short)}</code><button type="button" class="pcopy" data-act="copy-path" data-copy="${esc(p)}" title="Copy the path" aria-label="Copy the path">${icon('copy')}</button></span>`;
+  return `<span class="ppath" data-path="${esc(file)}"${pj(ctx)}${line ? ` data-line="${line}"` : ''}><code class="pp" title="${esc(p)}">${pathParts(short)}</code><button type="button" class="pcopy" data-act="copy-path" data-copy="${esc(p)}" title="Copy the path" aria-label="Copy the path">${icon('copy')}</button></span>`;
 }
 /** a GRD chip whose alarm the server found (POST /api/prose/resolve): a button that opens the run it was raised on, on its Summary */
 export const alarmOpen = (id, run, project, label = id) => `<button type="button" class="rid r-grd" data-act="open-alarm" data-run="${esc(run)}"${project ? ` data-project="${esc(project)}"` : ''} title="${esc(`${id}: open ${run}, where its alarm card is`)}">${esc(label)}</button>`;
@@ -183,6 +191,7 @@ function inlineRe(ctx) {
 function buildRe(ctx) {
   const L = laneRes(ctx.lanes, ctx.homes);
   const alts = [
+    `(?<ph>${P0}[-]${P1})`,   // a chip cut out before markdown (a path, a sha, math): matched so an opening bracket can hold it (R3b)
     String.raw`(?<id>\b${IDS})(?:(?<isep>\.\.|\/)(?<idm>\d+(?:\/\d+)*)\b|\b(?:(?<osp> )(?<out>${OUTCOME})\b)?)`,   // Q-b-1..5, GRD-b-1/2; RUN-b-9 DONE
     String.raw`(?<ci>\bCI-(?<cin>\d{6,})\b)`,
     String.raw`(?<lane>\bL:(?:[a-z][a-z0-9]{0,15}\/)?[A-Za-z0-9][\w.-]*\w)`,
@@ -201,18 +210,22 @@ function buildRe(ctx) {
   ].filter(Boolean);
   return Object.assign(new RegExp(alts.join('|'), 'g'), { lanes: new Set(ctx.lanes || []) });
 }
+// R3b: Chrome breaks before an inline-block chip even right after a "(", which left the bracket alone at a line's end. An opening
+// bracket or quote at a word's start and the chip after it are one nowrap span (.pnb); "f(Q-1)" is no opening bracket
+const CHIPS = new Set(['ph', 'isep', 'id', 'ci', 'lane', 'pr', 'hl', 'bl', 'pl']);
 function inline(text, ctx, re) {
   let out = '', i = 0;
   for (const m of text.matchAll(re)) {
-    const g = m.groups, mark = MARKS.find(([k]) => g[k]);
-    out += esc(text.slice(i, m.index)); i = m.index + m[0].length;
-    out += mark ? mark[1](g, ctx, re) : esc(m[0]);
+    const g = m.groups, mark = MARKS.find(([k]) => g[k]), html = mark ? mark[1](g, ctx, re) : esc(m[0]);
+    const o = CHIPS.has(mark?.[0]) && m.index > i && '(["'.includes(text[m.index - 1]) && (m.index < 2 || /\s/.test(text[m.index - 2])) ? 1 : 0;
+    out += esc(text.slice(i, m.index - o)) + (o ? `<span class="pnb">${esc(text[m.index - 1])}${html}</span>` : html); i = m.index + m[0].length;
   }
   return out + esc(text.slice(i));
 }
 // the grammar's named group -> its mark, in order (a range sets id too: isep first). A table, not one long ternary: each mark reads alone
 const outcome = g => (!g.out ? '' : g.id.startsWith('RUN-') ? ` <span class="chip ${g.out.toLowerCase()}">${g.out}</span>` : esc(g.osp + g.out));
 const MARKS = [
+  ['ph', g => g.ph],   // back() puts the chip in
   ['isep', (g, ctx) => idRange(g, ctx)],
   ['id', (g, ctx) => idChip(g.id, ctx) + outcome(g)],
   ['ci', (g, ctx) => ciChip(g.cin, g.ci, ctx)],

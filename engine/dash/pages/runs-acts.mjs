@@ -9,9 +9,18 @@ const P = f => (b, c) => f(b.dataset, c);
 const inner = b => { const x = b.tagName === 'TR' && globalThis.event?.target?.closest?.('a,button,input,select,.lcard,details'); return !!x && x !== b && b.contains(x); };
 // Enter / Space on a focused row opens it (index.html's key path covers data-feed rows only)
 globalThis.document?.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.matches?.('tr.rrow[data-act="run-open"]')) { e.preventDefault(); e.target.click(); } });
-/** close the run drawer: drop the &run= (a URL step, so Back reopens it) and give the focus back to the run's row */
+/** close the run drawer: drop the &run= (a URL step, so Back reopens it) and give the focus back to the run's row; its details go with it */
 export async function runsClose({ S, render, tabUrl }) {
-  const run = S.run; S.run = null; runView.run = null; history.pushState(null, '', tabUrl()); await render(); document.getElementById(`node-${run}`)?.focus();
+  const run = S.run; S.run = null; S.runDet = null; runView.run = null; history.pushState(null, '', tabUrl()); await render(); document.getElementById(`node-${run}`)?.focus();
+}
+// runs-size S2a: the drawer's run whole (GET /api/run) into S.runDet = { key: project|run, v }, as Lanes' laneLoad: v null while it loads,
+// { error } when it failed, else the answer. index.html's paint asks for a drawer marked data-need; a run asked, loaded or failed is not
+// asked again while the drawer stays on it (Retry forgets it first). An answer for a run the drawer has left is dropped
+export function runLoad(S, project, run, { get, runsRepaint }) {
+  const key = `${project}|${run}`; if (S.runDet?.key === key) return;
+  S.runDet = { key, v: null }; runsRepaint();
+  const put = v => { if (S.runDet?.key === key) { S.runDet = { key, v }; runsRepaint(); } };
+  get(`/api/run?project=${encodeURIComponent(project)}&run=${encodeURIComponent(run)}`).then(put, e => put({ error: e.message }));
 }
 export const acts = {
   'runs-show': P((d, { S, runsRepaint }) => { const s = S.runsView[d.group]; if (s.has(d.show)) s.delete(d.show); else s.add(d.show); runsRepaint(); }),
@@ -20,6 +29,7 @@ export const acts = {
   'runs-close': (b, c) => runsClose(c),
   'run-open': (b, c) => { if (inner(b)) return; openRunView(b.dataset.run, 'summary'); c.feedGo(b.dataset.project, b.dataset.run); },
   'run-feed': P((d, c) => { openRunView(d.run, 'feed', d.kind); c.feedGo(d.project, d.run); }),
+  'run-detail': P((d, c) => { c.S.runDet = null; runLoad(c.S, d.project, d.run, c); }),   // Retry: the failed load forgotten, asked again
   'run-view': P((d, { S, runsRepaint }) => { if (runView.run !== S.run) Object.assign(runView, { run: S.run, kind: 'tools' }); runView.view = d.view; runsRepaint(); }),
   // lane-words S1: a run row whose lane's acts (lanestate.mjs) hold archive archives the lane (the one route Lanes' Archive posts); ui-pass S6: it asks
   // first (owner Q-b-82) and leaves the Undo bar Lanes' Archive leaves (S.laneUndo, shown on both pages)

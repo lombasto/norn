@@ -1,7 +1,7 @@
 // savings S3b (RM-b-23, SAVINGS.md 7.2 / 7.3 / 7.4): the lane's and the run's savings line on the dashboard, from the reading the tick
-// stored (<state>/savings.json): GET /api/lane carries saved { line, at } (savings.mjs laneLine), GET /api/agents an ended worker run's
-// saved (runLine); none, an old reading (no per_run) or a run that is not an ended worker run of this home: no line. The Runs drawer's
-// Result block prints it. The dash fixture (temp dirs), no browser.
+// stored (<state>/savings.json): GET /api/lane carries saved { line, at } (savings.mjs laneLine), GET /api/run an ended worker run's
+// saved (runLine; runs-size S2b: no /api/agents row carries it, the drawer loads it); none, an old reading (no per_run) or a run that is not
+// an ended worker run of this home: no line. The Runs drawer's Result block prints it. The dash fixture (temp dirs), no browser.
 // reads: engine/dash/routes/spend.mjs, engine/dash/routes/lanes.mjs, engine/dash/routes/runs.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -24,34 +24,36 @@ function scene(f) {
   return { live, ck, late };
 }
 const store = (f, s) => fs.writeFileSync(savingsFile(f.pa.state), JSON.stringify(s));
-const node = (a, id) => a.tree.find(n => n.id === id);
+const one =async (f, id) => (await f.get(`/api/run?project=kestrel&run=${id}`)).data;
 
-test('GET /api/lane carries saved { line, at } and GET /api/agents an ended worker run\'s saved; a running run and a check-in none; the drawer prints it', { timeout: 120000 }, async () => {
+test('GET /api/lane carries saved { line, at } and GET /api/run an ended worker run\'s saved, no /api/agents row; a running run and a check-in none; the drawer prints it', { timeout: 120000 }, async () => {
   const f = await fixture();
   try {
     const { live, ck, late } = scene(f), at = new Date(Date.now() - 3600e3).toISOString(), s = reading(at, [unit('seabed', ['RUN-9', 'RUN-1'])]), row = { ...s.projects[0], at };
     store(f, s);
     const lane = (await f.get('/api/lane?project=kestrel&lane=seabed')).data;
     assert.deepEqual(lane.saved, { line: laneLine(row, 'seabed'), at });
-    const a = (await f.get('/api/agents?project=kestrel&window=24h')).data;
-    assert.equal(node(a, 'RUN-1').saved, runLine(row, 'RUN-1', node(a, 'RUN-1').ended));
-    assert.match(node(a, 'RUN-1').saved, /^RUN-1 \(seabed \| S1, session 2 of 2\): cost \$2\.00; its calls in one plain session about \$3\.50/);
-    assert.equal(node(a, late).saved, `${late}: not read yet (the tick reads the savings hourly)`, 'ended after the reading');
-    for (const id of [live, ck, 'RUN-2']) assert.ok(!('saved' in node(a, id)), `${id}: no saved key`);
-    const ctx = { now: Date.now(), projects: [], runsView: runsViewOf(new URLSearchParams()) }, doc = id => { const h = renderTab('runs', a, { ...ctx, run: id }); return h.slice(h.lastIndexOf('<article', h.indexOf('id="run-doc"'))); };
+    const a = (await f.get('/api/agents?project=kestrel&window=24h')).data, r1 = await one(f, 'RUN-1');
+    assert.deepEqual(a.tree.filter(n => 'saved' in n).map(n => n.id), [], 'no /api/agents row carries saved');
+    assert.equal(r1.run.saved, runLine(row, 'RUN-1', r1.run.ended));
+    assert.match(r1.run.saved, /^RUN-1 \(seabed \| S1, session 2 of 2\): cost \$2\.00; its calls in one plain session about \$3\.50/);
+    assert.equal((await one(f, late)).run.saved, `${late}: not read yet (the tick reads the savings hourly)`, 'ended after the reading');
+    for (const id of [live, ck, 'RUN-2']) assert.ok(!('saved' in (await one(f, id)).run), `${id}: no saved key`);
+    // the drawer draws the row merged with its loaded run (runs-acts.mjs runLoad keeps it as runDet)
+    const ctx = { now: Date.now(), projects: [], project: 'kestrel', runsView: runsViewOf(new URLSearchParams()), runDet: { key: 'kestrel|RUN-1', v: r1 } }, doc = id => { const h = renderTab('runs', a, { ...ctx, run: id }); return h.slice(h.lastIndexOf('<article', h.indexOf('id="run-doc"'))); };
     const res = doc('RUN-1').match(/<section class="rd-sec" id="run-result">[^]*?<\/section>/)?.[0] ?? '';
     assert.match(res, /<span class="mute">ran<\/span>[^]*<span class="mute">saved<\/span><span class="rd-saved">RUN-1 \(seabed \| S1, session 2 of 2\): cost \$2\.00;/, 'one more kv line after ran');
     assert.doesNotMatch(doc(live), /id="run-result"|rd-saved/, 'a live run: no Result block, no line');
   } finally { await f.done(); }
 });
 
-test('no savings.json: saved is null on the lane and absent on every run row; a reading whose units have no per_run: both routes answer 200 with no line', { timeout: 120000 }, async () => {
+test('no savings.json: saved is null on the lane and absent on the run; a reading whose units have no per_run: both routes answer 200 with no line', { timeout: 120000 }, async () => {
   const f = await fixture();
   try {
     scene(f);
     const none = async () => {
-      const l = await f.get('/api/lane?project=kestrel&lane=seabed'), a = await f.get('/api/agents?project=kestrel&window=24h');
-      assert.deepEqual([l.status, a.status], [200, 200]); assert.equal(l.data.saved, null); assert.deepEqual(a.data.tree.filter(n => 'saved' in n).map(n => n.id), []);
+      const l = await f.get('/api/lane?project=kestrel&lane=seabed'), r = await f.get('/api/run?project=kestrel&run=RUN-1');
+      assert.deepEqual([l.status, r.status], [200, 200]); assert.equal(l.data.saved, null); assert.ok(!('saved' in r.data.run), 'RUN-1: no saved key');
     };
     await none();
     const s = reading(new Date(Date.now() - 3600e3).toISOString(), [unit('seabed', ['RUN-1'])]); delete s.projects[0].units[0].per_run; delete s.projects[0].unmeasured_runs;

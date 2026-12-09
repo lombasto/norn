@@ -6,6 +6,8 @@
 // reads: engine/dash/index.html, engine/dash/cwindow.mjs, engine/dash/css/cwindow.css, engine/dash/norn/norn.css
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import { fixture } from './helpers/dash-fixture.mjs';
 import { openPage, skipWhy } from './helpers/cdp.mjs';
 
@@ -204,4 +206,117 @@ test('the browser: at 390 px the minimized bar shows no count beside the nav\'s 
     assert.equal(b.count, 'none', `the bar's count hidden: ${JSON.stringify(b)}`); assert.ok(b.badge > 0, `the nav's badge shows: ${JSON.stringify(b)}`);
     assert.ok(b.l >= 0 && b.r <= 390, `the bar inside 390 px: ${JSON.stringify(b)}`);
   } finally { await pg.close(); await f.done(); }
+});
+
+// cw-scroll B9 (RM-b-99, the owner 9 Dec: the controller chat "always starts scrolled to the very beginning"). A chat of many screens
+// (the thread file written before the page loads: 26 turns, inside the first read's 80 lines); a line that arrives is Norn's own answer
+// to /help (an owner line and Norn's, on the stream: no model). The thread's newest row against the scroller's content box, and its place
+const longChat = f => { const d = path.join(f.pa.state, 'chat'), t0 = Date.now() - 3 * 3600e3, at = k => new Date(t0 + k * 60e3).toISOString(), L = [{ ts: at(0), seg: 1, kind: 'segment', n: 1, why: 'first' }];
+  for (let k = 1; k <= 26; k++) L.push({ ts: at(k), seg: 1, kind: 'owner', text: `Turn ${k}: where does the seabed lane stand, and what is left before B${k} can land?` },
+    { ts: at(k), seg: 1, kind: 'text', text: `Turn ${k}. The seabed lane ran B${k - 1} to the end: its rows are green and its notes are written.\n\nBefore B${k} lands: the tile cache's cap, one review and the merge. Nothing needs you yet.` }, { ts: at(k), seg: 1, kind: 'turn', ok: true });
+  fs.mkdirSync(d, { recursive: true }); fs.writeFileSync(path.join(d, 'thread.jsonl'), L.map(x => JSON.stringify(x)).join('\n') + '\n'); };
+const endOf = `(() => { const s = document.getElementById('thread'), li = [...s.querySelectorAll('ol.thread > li')].filter(e => e.getClientRects().length).at(-1), b = s.getBoundingClientRect(), pb = parseFloat(getComputedStyle(s).paddingBottom) || 0;
+  return JSON.stringify({ rows: s.querySelectorAll('ol.thread > li[data-key]').length, top: Math.round(s.scrollTop), screens: Math.round(s.scrollHeight / s.clientHeight * 10) / 10, last: li ? Math.round(li.getBoundingClientRect().bottom) : null, box: Math.round(b.bottom - pb), boxTop: Math.round(b.top) }); })()`;
+const frames = `new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))`;
+async function followRow([w, h], phone) {
+  const f = await fixture(), pg = await openPage([w, h]); longChat(f);
+  try {
+    if (phone) await pg.send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 2, mobile: true });
+    await pg.go(`${f.url}/?project=kestrel&tab=lanes`);
+    assert.ok(await pg.until(`document.body.dataset.ready === 'lanes' && document.querySelectorAll('#cwin #thread ol.thread > li[data-key]').length >= 52`, 90000), 'Lanes painted with the window and its tail');
+    if (phone) { await pg.ev(`document.querySelector('#cwin .cw-bar').click(), true`); assert.ok(await pg.until(`document.getElementById('cwin').dataset.mode === 'sheet'`, 10000), 'the bar opens the sheet: the tail came while it was minimized'); }
+    await pg.ev(frames);
+    const a = JSON.parse(await pg.ev(endOf));
+    assert.ok(a.screens >= 3, `a chat of three screens at least: ${JSON.stringify(a)}`);
+    assert.ok(a.last <= a.box + 1 && a.last >= a.box - 4, `the first paint shows the newest row at the scroller's bottom edge: ${JSON.stringify(a)}`);
+    const say = async () => { const n = JSON.parse(await pg.ev(endOf)).rows; assert.equal((await f.post('/api/chat/send', { project: 'kestrel', text: '/help' })).status, 200);
+      assert.ok(await pg.until(`document.querySelectorAll('#cwin #thread ol.thread > li[data-key]').length > ${n}`, 20000), 'the line arrived'); await pg.ev(frames); return JSON.parse(await pg.ev(endOf)); };
+    const b = await say();
+    assert.ok(b.last <= b.box + 1 && b.last >= b.box - 4, `at the end, a new line keeps the end in view: ${JSON.stringify(b)}`);
+    const x = Math.round(w > 700 ? w - 230 : w / 2), y = b.boxTop + 120;
+    await pg.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x, y, deltaX: 0, deltaY: -600 });
+    let up = null; for (let i = 0; i < 20; i++) { await new Promise(r => setTimeout(r, 150)); const t = JSON.parse(await pg.ev(endOf)).top; if (up !== null && t === up) break; up = t; }
+    assert.ok(up <= b.top - 500, `the wheel scrolled up about 600 px: ${b.top} -> ${up}`);
+    const c = await say();
+    assert.ok(Math.abs(c.top - up) <= 1, `scrolled up, a new line does not move the place: ${up} -> ${JSON.stringify(c)}`);
+    assert.equal(await pg.ev(`document.documentElement.scrollWidth <= innerWidth + 1`), true, 'no sideways scroll');
+  } finally { await pg.close(); await f.done(); }
+}
+test('the browser: at 1440 x 900 the docked window\'s first paint shows the newest message at the bottom; a new line follows at the end, not after a scroll up', { skip: skipWhy, timeout: 180000 }, () => followRow([1440, 900], false));
+test('the browser: at 390 x 844 the sheet opened from the bar shows the newest message at the bottom; a new line follows at the end, not after a scroll up', { skip: skipWhy, timeout: 180000 }, () => followRow([390, 844], true));
+
+// cw-scroll B10 (RM-b-99): scrolled up, the chat's "newest" button (chatview.mjs) lies over the thread's foot: it covers neither the box, Send
+// nor (390) the sheet's tab row, and moves no row (the thread's height and its first shown row's y are the same with it hidden by hand); two
+// lines that arrive (/help: his line and Norn's) are its count; a real click puts the newest row at the scroller's bottom and it goes
+const newest = `(() => { const r = e => { if (!e || !e.getClientRects().length) return null; const b = e.getBoundingClientRect(); return { l: Math.round(b.left), r: Math.round(b.right), t: Math.round(b.top), b: Math.round(b.bottom), h: Math.round(b.height) }; };
+  const s = document.getElementById('thread'), btn = document.querySelector('#cwin .chat-newest'), y = s.getBoundingClientRect().top;
+  const look = () => { const li = [...s.querySelectorAll('ol.thread > li')].find(e => e.getClientRects().length && e.getBoundingClientRect().bottom > y); return { sh: s.scrollHeight, y: li ? Math.round(li.getBoundingClientRect().top) : null }; };
+  const with_ = look(), shown = r(btn), was = btn.hidden; btn.hidden = true; const without = look(); btn.hidden = was;
+  return JSON.stringify({ btn: shown, text: btn.textContent.trim(), label: btn.getAttribute('aria-label'), box: r(document.getElementById('cw-text')), send: r(document.querySelector('#cwin .cw-box > button.send')), tabs: r(document.querySelector('#cwin .cw-tabs')), with_, without }); })()`;
+const apart = (a, b) => !a || !b || a.b <= b.t || a.t >= b.b || a.r <= b.l || a.l >= b.r;
+async function newestRow([w, h], phone) {
+  const f = await fixture(), pg = await openPage([w, h]); longChat(f);
+  try {
+    if (phone) await pg.send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 2, mobile: true });
+    await pg.go(`${f.url}/?project=kestrel&tab=lanes`);
+    assert.ok(await pg.until(`document.body.dataset.ready === 'lanes' && document.querySelectorAll('#cwin #thread ol.thread > li[data-key]').length >= 52`, 90000), 'Lanes painted with the window and its tail');
+    if (phone) { await pg.ev(`document.querySelector('#cwin .cw-bar').click(), true`); assert.ok(await pg.until(`document.getElementById('cwin').dataset.mode === 'sheet'`, 10000), 'the sheet'); }
+    await pg.ev(frames);
+    assert.equal(JSON.parse(await pg.ev(newest)).btn, null, 'at the end: no button');
+    const a = JSON.parse(await pg.ev(endOf)), x = Math.round(w > 700 ? w - 230 : w / 2);
+    await pg.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x, y: a.boxTop + 120, deltaX: 0, deltaY: -600 });
+    let up = null; for (let i = 0; i < 20; i++) { await new Promise(r => setTimeout(r, 150)); const t = JSON.parse(await pg.ev(endOf)).top; if (up !== null && t === up) break; up = t; }
+    assert.ok(up <= a.top - 500, `the wheel scrolled up about 600 px: ${a.top} -> ${up}`);
+    await pg.ev(frames);
+    const n = JSON.parse(await pg.ev(newest));
+    assert.ok(n.btn, `scrolled up: the button shows: ${JSON.stringify(n)}`); assert.equal(n.text, 'newest', JSON.stringify(n));
+    assert.ok(apart(n.btn, n.box) && apart(n.btn, n.send) && apart(n.btn, n.tabs), `it covers neither the box, Send nor the tab row: ${JSON.stringify(n)}`);
+    assert.deepEqual(n.with_, n.without, `it moves no row: the thread's height and the first shown row's y are the same without it: ${JSON.stringify(n)}`);
+    if (phone) assert.ok(n.btn.h >= 44, `44 px under a thumb: ${JSON.stringify(n)}`);
+    const k = JSON.parse(await pg.ev(endOf)).rows; assert.equal((await f.post('/api/chat/send', { project: 'kestrel', text: '/help' })).status, 200);
+    assert.ok(await pg.until(`document.querySelectorAll('#cwin #thread ol.thread > li[data-key]').length >= ${k + 2}`, 20000), 'his line and Norn\'s arrived');
+    await pg.ev(frames);
+    const c = JSON.parse(await pg.ev(newest)), cx = Math.round((c.btn.l + c.btn.r) / 2), cy = Math.round((c.btn.t + c.btn.b) / 2);
+    assert.match(c.text, /^newest · 2$/, JSON.stringify(c)); assert.equal(c.label, '2 new messages, go to the newest');
+    assert.ok(Math.abs(JSON.parse(await pg.ev(endOf)).top - up) <= 1, 'the place did not move');
+    for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await pg.send('Input.dispatchMouseEvent', { type, x: cx, y: cy, button: 'left', clickCount: 1 });
+    await pg.ev(frames); await pg.ev(frames);
+    const e = JSON.parse(await pg.ev(endOf));
+    assert.ok(e.last <= e.box + 1 && e.last >= e.box - 4, `a click puts the newest row at the scroller's bottom: ${JSON.stringify(e)}`);
+    assert.equal(JSON.parse(await pg.ev(newest)).btn, null, 'and the button is gone');
+    // B10b: the press leaves the focus on the scroller (not the page body): Page Up and End scroll the thread; at its end Tab goes on to the box
+    assert.equal(await pg.ev(`document.activeElement?.id`), 'thread', 'the focus on the thread\'s scroller');
+    const key = async d => { for (const type of ['keyDown', 'keyUp']) await pg.send('Input.dispatchKeyEvent', { type, ...d }); };
+    await key({ key: 'PageUp', code: 'PageUp', windowsVirtualKeyCode: 33 }); let pu = e.top; for (let i = 0; i < 20 && pu >= e.top - 100; i++) { await new Promise(r => setTimeout(r, 100)); pu = JSON.parse(await pg.ev(endOf)).top; }
+    assert.ok(pu < e.top - 100, `Page Up scrolls the thread: ${e.top} -> ${pu}`);
+    await key({ key: 'End', code: 'End', windowsVirtualKeyCode: 35 }); assert.ok(await pg.until(`(() => { const s = document.getElementById('thread'); return s.scrollHeight - s.scrollTop - s.clientHeight < 4 && document.querySelector('#cwin .chat-newest').hidden; })()`, 5000), 'End: back at the end, no button');
+    await key({ key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 }); assert.equal(await pg.ev(`document.activeElement?.id`), 'cw-text', 'Tab goes on to the box');
+    assert.equal(await pg.ev(`document.documentElement.scrollWidth <= innerWidth + 1`), true, 'no sideways scroll');
+  } finally { await pg.close(); await f.done(); }
+}
+test('the browser: at 1440 x 900, scrolled up in the docked window, a "newest" button over the thread counts the new lines and a click goes to the end', { skip: skipWhy, timeout: 180000 }, () => newestRow([1440, 900], false));
+test('the browser: at 390 x 844, scrolled up in the sheet, a "newest" button of 44 px over the thread counts the new lines and a click goes to the end', { skip: skipWhy, timeout: 180000 }, () => newestRow([390, 844], true));
+
+// cw-scroll B10b (RM-b-99, the controller's look of B10): the Norn look squares every button (norn.css), but in the sheet the newest button
+// was a 22 px pill - the sheet's rule (0,3,0) beat the look's button rule (0,2,1) - so one button had two shapes in one look. Under the
+// Norn look it is square in every mode with the look's hard shadow (no blur); the classic look keeps its pill. Its computed corner and shadow
+const shape = `(() => { const cs = getComputedStyle(document.querySelector('#cwin .chat-newest')); return JSON.stringify({ mode: document.getElementById('cwin').dataset.mode, rad: cs.borderTopLeftRadius, shadow: cs.boxShadow, h: cs.height }); })()`;
+test('the browser: the "newest" button is square with a hard shadow under the Norn look (1440 docked and floating, the 390 sheet), a pill under the classic look', { skip: skipWhy, timeout: 300000 }, async () => {
+  const f = await fixture();
+  try {
+    for (const [look, theme, [w, h], mode] of [['norn', 'dark', [1440, 900], 'docked'], ['norn', 'light', [1440, 900], 'floating'], ['norn', 'dark', [390, 844], 'sheet'], ['norn', 'light', [390, 844], 'sheet'], ['classic', 'light', [1440, 900], 'docked'], ['classic', 'light', [390, 844], 'sheet']]) {
+      const pg = await openPage([Math.max(w, 500), h]), U = `${f.url}/?project=kestrel&tab=lanes&look=${look}&theme=${theme}`;
+      try {
+        if (w < 700) await pg.send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 2, mobile: true });
+        await pg.go(U); assert.ok(await pg.until(`document.body.dataset.ready === 'lanes'`, 90000), 'Lanes painted');
+        await pg.ev(`localStorage.setItem('meta-cw', JSON.stringify({ mode: '${mode === 'sheet' ? 'docked' : mode}', open: '${mode === 'sheet' ? 'docked' : mode}' })), true`);   // a phone shows a stored open mode as the sheet
+        await pg.go(U); assert.ok(await pg.until(`document.getElementById('cwin')?.dataset.mode === '${mode}' && !!document.querySelector('#cwin .chat-newest')`, 90000), `the window ${mode} with its button`);
+        const s = JSON.parse(await pg.ev(shape)), at = `${look} ${theme} ${w} ${mode}: ${JSON.stringify(s)}`;
+        if (look === 'norn') { const px = (s.shadow.match(/-?[\d.]+px/g) ?? []).map(parseFloat);
+          assert.equal(s.rad, '0px', `square: ${at}`); assert.ok(px.length >= 3 && px[0] > 0 && px[1] > 0 && px[2] === 0, `a hard offset shadow, no blur: ${at}`); }
+        else assert.notEqual(s.rad, '0px', `the classic pill: ${at}`);
+        assert.equal(s.h, w < 700 ? '44px' : '30px', `its height unchanged: ${at}`);
+      } finally { await pg.close(); }
+    }
+  } finally { await f.done(); }
 });

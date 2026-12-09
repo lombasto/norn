@@ -154,11 +154,13 @@ test('S2: a thread of 5,000 lines is read once; a repeat GET reads none of it; a
 });
 
 // the Runs page's answer is the one before S2 (taken on main): every part's fields, per node, as the page shows them
-const NODE = 'acts,agent,budget_min,burn30,cacheR,children,critique,ctx,ctx_hard,ctx_limit,ctx_peak,ctx_role,dod,dod_ready,dwarf,effort,ended,executor,handoff,id,kind,kind_word,lane,lane_card,model,outcome,priority,project,ran_min,stage,started,state,stop,tokens,tokens_src';
-const plus = k => [...NODE.split(','), k].sort().join(','), RUN1 = plus('closure'), RUN2 = plus('pause');
-// runs-size S1: + dwarves in each part (its nodes name their dwarves by id)
-const RUNS_PAGE = { live: { top: 'at,counts,dwarves,part,queue,tree,window', nodes: { 'RUN-2': RUN2 } }, history: { top: 'at,counts,dwarves,part,tree,window', nodes: { 'RUN-1': RUN1 } },
-  all: { top: 'at,counts,dwarves,queue,tree,window', nodes: { 'RUN-1': RUN1, 'RUN-2': RUN2 } } };
+const NODE = 'acts,agent,budget_min,burn30,cacheR,children,critique,ctx,ctx_hard,ctx_limit,ctx_peak,ctx_role,dod,dod_ready,dwarf,effort,ended,executor,handoff,id,kind,kind_word,lane,model,outcome,priority,project,ran_min,stage,started,state,stop,tokens,tokens_src';
+// runs-size S1: + dwarves in each part (its nodes name their dwarves by id). S2b: an ended row (RUN-1, in the history part and the no-part
+// answer) carries what the closed row paints, the drawer's keys are GET /api/run's; a running row (RUN-2) keeps its fields. S2c: + lane_cards
+// in each part (each lane's card once), no node carries lane_card
+const RUN1 = 'acts,agent,children,closure,dod,dod_ready,dwarf,effort,ended,executor,handoff,id,kind,kind_word,lane,model,outcome,priority,project,stage,started,state,stop', RUN2 = [...NODE.split(','), 'pause'].sort().join(',');
+const RUNS_PAGE = { live: { top: 'at,counts,dwarves,lane_cards,part,queue,tree,window', nodes: { 'RUN-2': RUN2 } }, history: { top: 'at,counts,dwarves,lane_cards,part,tree,window', nodes: { 'RUN-1': RUN1 } },
+  all: { top: 'at,counts,dwarves,lane_cards,queue,tree,window', nodes: { 'RUN-1': RUN1, 'RUN-2': RUN2 } } };
 test('S2: GET /api/agents answers every part with the fields it had (the Home\'s light reader took nothing from the Runs page)', async () => {
   const f = await fixture();
   try {
@@ -166,7 +168,7 @@ test('S2: GET /api/agents answers every part with the fields it had (the Home\'s
       const d = (await f.get(`/api/agents${part === 'all' ? '' : `?part=${part}`}`)).data, keys = x => Object.keys(x).sort().join(',');
       assert.equal(keys(d), want.top, `${part}: the answer's fields`);
       assert.deepEqual(Object.fromEntries(d.tree.map(n => [n.id, keys(n)])), want.nodes, `${part}: each node's fields`);
-      if (part !== 'history') { const n = d.tree.find(x => x.id === 'RUN-2'); assert.ok(n.lane_card && n.ctx === 32522, `${part}: the running run's lane card and context`); }
+      if (part !== 'history') { const n = d.tree.find(x => x.id === 'RUN-2'); assert.ok(d.lane_cards.kestrel?.[n.lane] && n.ctx === 32522, `${part}: the running run's lane card (the part's lane_cards) and context`); }
     }
   } finally { await f.done(); }
 });

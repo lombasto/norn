@@ -87,7 +87,7 @@ import { matchText, syncLines, setHead } from '/pages/settings.mjs';
 import { LANE_SHOW, LANE_SHOW_DEFAULT } from '/pages/lanes.mjs';
 import { runsViewOf, runsViewQs } from '/pages/runs.mjs';
 import { acts as laneActs, laneEsc, placeOf, placeQs, placeEl, laneAt, planHz } from '/pages/lanes-acts.mjs';
-import { acts as runActs, runsClose } from '/pages/runs-acts.mjs';
+import { acts as runActs, runsClose, runLoad } from '/pages/runs-acts.mjs';
 import { acts as contextActs } from '/pages/context-acts.mjs';
 import { acts as inboxActs, answerPaint, recLand, liveTick, pickClick, pickKey, pickInput, pickKeep, pickFocus, proseFit, proseLinks, proseKeys } from '/pages/inbox-acts.mjs';
 import { acts as ledgerActs, mailGo } from '/pages/ledger-acts.mjs';
@@ -431,7 +431,7 @@ function paintMain(d) {
   if (S.tab === 'docs') S.docPop = Number($('#main details.dmark[open]')?.dataset.pop) || null;   // doc-findings-view S3: an open marker popover is drawn open again (the DOM, not 'toggle': a repaint can beat it)
   const host = S.tab === 'settings' ? $('#setview-body') : $('#main'), had = paintedOn === `${S.project}|${S.tab}` ? rowKeys(host) : null; paintedOn = `${S.project}|${S.tab}`;   // S14: rows new since the last paint of this page fade in (another page: the swap)
   useCount.count(...pageFn(S.tab));   // RM-a-95 S2: a paint is a call of the page module's render function
-  const html = renderTab(S.tab, d, { find: S.tab === 'docs' ? S.docFind : null, docShow: S.docShow, pop: S.docPop, theme: S.theme, run: S.run, strip: S.ov ?? null, project: S.project, setCat: S.setCat, setLevel: S.setLevel, syncOut: S.syncOut, sanitize, prose: proseKeys(C), look: look(), art: assetImg, rm: S.rm, adoptAsk: S.adoptAsk, edits: S.adoptEdits, laneShow: S.laneShow, laneOpen: S.laneOpen, laneType: S.laneType, runsView: S.runsView, testsRt: S.testsRt, archiving: S.archiving, laneRefused: S.laneRefused, laneUndo: S.laneUndo, laneDetail: S.laneDetail, laneDet: S.laneDet, laneFile: S.laneFile, br: S.br, brUndo: S.brUndo });
+  const html = renderTab(S.tab, d, { find: S.tab === 'docs' ? S.docFind : null, docShow: S.docShow, pop: S.docPop, theme: S.theme, run: S.run, strip: S.ov ?? null, project: S.project, setCat: S.setCat, setLevel: S.setLevel, syncOut: S.syncOut, sanitize, prose: proseKeys(C), look: look(), art: assetImg, rm: S.rm, adoptAsk: S.adoptAsk, edits: S.adoptEdits, laneShow: S.laneShow, laneOpen: S.laneOpen, laneType: S.laneType, runsView: S.runsView, testsRt: S.testsRt, archiving: S.archiving, laneRefused: S.laneRefused, laneUndo: S.laneUndo, laneDetail: S.laneDetail, laneDet: S.laneDet, laneFile: S.laneFile, runDet: S.runDet, br: S.br, brUndo: S.brUndo });
   if (!(html === S.painted && host.querySelector('#code-map-frame, #docs-split'))) host.innerHTML = html;   // ... and an unchanged Docs file is not drawn again (S3: its lit lines, its open popover stay)
   S.painted = html;
   if (S.tab === 'docs') { document.documentElement.style.setProperty('--hdr-h', ($('header')?.offsetHeight || 0) + 'px'); if (S.docHover) lightFind(host, S.docHover.id, S.docHover.lit); }   // the pinned bar sticks under the header; a hover outlives a repaint that drew the file anew
@@ -439,6 +439,7 @@ function paintMain(d) {
   draftsRestore(keep); answerPaint(false); dirPaint(false); pickFocus(pk);   // inbox-live S1: an answer in flight (or refused) shows on the new page too; S3: so does the selected option card, with the focus it had
   proseLinks(C);   // readable-text S2: a path or GRD chip no key opened is asked about once a session; an answer makes it open its file / doc / run
   mountFeed(); for (const [k, run, top] of rs) { const el = $(k); if (el && (el.dataset.run ?? '') === run) el.scrollTop = top; } if (rrow) document.getElementById(rrow)?.focus({ preventScroll: true });   // the run document's live feed: its slot, else it stops
+  const need = $('#run-doc[data-need]'); if (need) queueMicrotask(() => runLoad(S, need.dataset.project, need.dataset.run, C));   // runs-size S2a: an ended run's drawer loads its run whole (GET /api/run); one place asks, as every way the drawer opens paints here
   cwin.page(S.tab);   // W1 + X2c: the window hosts the conversation on every page
   chatFollow();
   if (lcard) document.getElementById(lcard)?.querySelector('.lhov > :first-child')?.focus();
@@ -461,11 +462,11 @@ function paintMain(d) {
 // ---- META-CONTROLLER C2: the thread. controller-window L3: the conversation view (chatview.mjs) draws the state stream's chat events
 // itself (openStream) - a chat line re-renders nothing; X2c: it lives in the controller window, which keeps its scroll place ----
 // controller-window L3: ONE conversation view for the page's life, in the controller window (X2c: its one home); it reads its tail again
-// only when the project changes. A row it adds fades in and keeps a thread pinned to its newest pinned; the owner's own line takes the "sending" mark's place; a closed turn's
+// only when the project changes. A row it adds fades in (cw-scroll B9: the view keeps its own scroll place, the end followed while he is at it); the owner's own line takes the "sending" mark's place; a closed turn's
 // liveness numbers go to the browser's user timing (performance mark `chat-turn`: the ms from Enter to his line, the first and last
 // painted character, and "working" cleared)
 const chatView = createChatView({ get, ctx: () => ({ prose: proseKeys(C), sanitize, open: S.homeOpen, full: S.homeFull.get(chatView.project), dwarves: S.last?.dwarves }),
-  added: (li, e, again) => { if (li.querySelector?.('.q')) answerPaint(false); if (again) return; const sc = chatView.root;   // cw-looks B6: a question row, new or redrawn, shows the pick the page holds if (sc.scrollHeight - sc.scrollTop - sc.clientHeight - li.offsetHeight < 60) sc.scrollTop = sc.scrollHeight; play([li], 'enter');
+  added: (li, e, again) => { if (li.querySelector?.('.q')) answerPaint(false); if (again) return; play([li], 'enter');   // cw-looks B6: a question row, new or redrawn, shows the pick the page holds
     const x = chatOut.get('chat'); if (e.kind === 'you' && x && !x.landed && x.text === e.text) { chatOut.landed('chat'); chatPaint(); } cwin.paint(); },
   state: st => cwin.status(st), turned: t => performance.mark('chat-turn', { detail: t }) });
 // controller-window W1: the controller window (cwindow.mjs), mounted once on the body outside #main, so a page change never rebuilds it:
@@ -534,7 +535,7 @@ function chatPaint() {
 async function chatSend(text = chatBox().value.trim()) {
   if (!text || !chatOut.send('chat', { text })) return;
   const t = chatBox(); if (t.value.trim() === text) { t.value = ''; cwin.slash(); }   // the words move from the box to the thread
-  chatView.sent(); chatPaint(); step('pending:chat'); chatView.root.scrollTop = chatView.root.scrollHeight;   // the owner's own words: in view
+  chatView.sent(); chatPaint(); step('pending:chat');   // the owner's own words: in view (the view goes to its end, B9)
   try { const r = await post('/api/chat/send', { project: cwin.shows, text });
     chatOut.ok('chat'); if (!r?.command) cwin.sent();
     cwin.feedPoke();   // a taken send changes the status (a message waits; a command's answer, /model ..., sets it): the window reads its feed once, and its state words say the send (X2c, home.mjs sentState). The thread's own lines come on the stream (chatView)
@@ -688,7 +689,7 @@ const textBox = el => el.matches('textarea, input:is(:not([type]),[type=text],[t
 const unsaved = () => [...document.querySelectorAll('textarea, input')].some(el => textBox(el) && el.value !== el.defaultValue && !el.closest('[hidden]') && !el.matches('[data-rmf]')
   && !(draftEl(el) && !el.matches(DRAFT_SKIP) && S.drafts.get(draftId(draftKey(el))) === el.value));
 function reloadKeep() {
-  try { sessionStorage.setItem(KEEP, JSON.stringify({ drafts: [...S.drafts], keep: draftsKeep(), y: scrollY, home: chatView.root.scrollTop })); } catch { /* private mode: the URL only */ }
+  try { sessionStorage.setItem(KEEP, JSON.stringify({ drafts: [...S.drafts], keep: draftsKeep(), y: scrollY })); } catch { /* private mode: the URL only */ }
   location.reload();
 }
 function newerCheck() {
@@ -700,9 +701,10 @@ function newerSeen(boot) {
   bootSeen = boot;
   P.renew().catch(() => { /* a refused send renews again, or says it could not */ }).finally(() => { older = true; newerSoon(0); });
 }
-// a self-reload's drafts before the first paint; its focus, caret and scroll after it
+// a self-reload's drafts before the first paint; its focus, caret and scroll after it (the chat's place is not kept: its tail comes after
+// this, and a load shows the newest - cw-scroll B9, the view's one place)
 function keptTake() { try { const k = JSON.parse(sessionStorage.getItem(KEEP)); sessionStorage.removeItem(KEEP); if (k) S.drafts = new Map(k.drafts); return k; } catch { return null; } }
-function keptPut(k) { draftsRestore(k.keep ?? {}); scrollTo(0, k.y ?? 0); if (k.home != null) chatView.root.scrollTop = k.home; }
+function keptPut(k) { draftsRestore(k.keep ?? {}); scrollTo(0, k.y ?? 0); }
 document.addEventListener('input', e => { if (e.target.matches('[data-filter],[data-filter-state]')) applyFilters();
   if (e.target.matches('[data-runs-lane]')) { S.runsView.lane = e.target.value; runsRepaint(); }
   if (e.target.matches('[data-set-search]')) { S.setQ = e.target.value; setFilter(); } if (e.target.matches(SETK)) dirty(); });

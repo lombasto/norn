@@ -7,7 +7,10 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { inbox, inboxPanel } from '../engine/dash/pages/inbox.mjs';
+import { pathOpen, renderProse } from '../engine/dash/prose.mjs';
 import { acts, proseKeys } from '../engine/dash/pages/inbox-acts.mjs';
+import { fixture } from './helpers/dash-fixture.mjs';
+import { openPage, skipWhy } from './helpers/cdp.mjs';
 
 const DASH = path.join(import.meta.dirname, '..', 'engine', 'dash');
 const NOW = Date.parse('2026-12-07T11:00:00Z'), ctx = { now: NOW, sanitize: x => x, projects: [], project: 'p' };
@@ -225,4 +228,128 @@ test('B5 N1 the "changed outside Norn" row: chip, then the words, then its three
 test('B5 N2 an open question\'s chip is in the needs colour of its band, not mint', () => {
   assert.match(card(inbox({ items: [Q] }, ctx), 'Q-4'), /<span class="chip open qopen">Q-4 open<\/span>/);
   assert.match(CSS('inbox.css'), /\.chip\.qopen\{background:var\(--bad-bg\);color:var\(--bad\)\}/);
+});
+
+// readable-text R2: a path chip's copy icon was a second box after the path - at 390 px it wrapped alone to the next line, the path broke
+// at its "-", and it was 20 x 14 px. The card's options, and the same texts as a thread's message (.ev .txt: its code is pre-wrap), at
+// every width from 240 px to 390 px: the icon on its path's last line (where the last part, the icon and a stop fit the column at all),
+// each "/" part on one line, 24 x 24 px under a touch pointer, no sideways scroll
+test('R2 the browser at 390 px (touch): a path chip\'s icon stands on its path\'s last line, a path breaks only at a "/", the icon is 24 x 24', { skip: skipWhy, timeout: 300000 }, async () => {
+  const P = { ...Q, id: 'Q-7', options: [{ key: 'a', text: 'It now checks ids with RUN_ID from engine/lib/nid.mjs:14.' }, { key: 'b', text: 'the cases tests/pause.test.mjs, tests/resume.test.mjs and tests/dash-pause.test.mjs (17 rows, 0 red), and setup.mjs\'s doctor line' }] };
+  // two chips as the page swaps them in once the server resolved them (inbox-acts.mjs proseSwap): the opener button in place of the code
+  const html = card(inboxPanel('needs', { items: [P] }, { ...ctx, project: 'kestrel' }), 'Q-7').replace(/<code class="pp" title="(engine\/lib\/nid\.mjs:14|setup\.mjs)">[^]*?<\/code>/g, (m, p) => pathOpen(p, { code: p.split(':')[0] }, 'kestrel'))
+    + `<div class="ev"><div class="txt">${renderProse(P.options.map(o => o.text).join('\n\n'), { project: 'kestrel' })}</div></div>`, f = await fixture(); let pg;
+  assert.equal(html.split('class="pp lnk"').length - 1, 2, 'two resolved chips');
+  try {
+    pg = await openPage([390, 844]);
+    await pg.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true }); await pg.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+    await pg.go(`${f.url}/?project=kestrel&tab=inbox`); await pg.until('!!document.body.dataset.ready', 90000);
+    assert.equal(await pg.ev(`matchMedia('(pointer:coarse)').matches`), true, 'the page is under a touch pointer');
+    const bad = JSON.parse(await pg.ev(`(() => { const box = document.createElement('div'); box.innerHTML = ${JSON.stringify(html)}; document.querySelector('main, #main, body').prepend(box); const out = [], n = box.querySelectorAll('.pcopy').length;
+      for (let w = 240; w <= 390; w++) { box.style.width = w + 'px';
+        for (const b of box.querySelectorAll('.pcopy')) { const pp = b.closest('.ppath').querySelector('.pp'), last = ([...pp.querySelectorAll('.ps')].at(-1) ?? pp).getClientRects(), l = last[last.length - 1], r = b.getBoundingClientRect(), mid = (r.top + r.bottom) / 2;
+          if (l.width + r.width + 20 <= b.closest('.prose').clientWidth && !(mid > l.top && mid < l.bottom && r.left >= l.right - 1)) out.push(w + ' px: the icon of ' + pp.textContent + ' is off its last line');
+          if (r.width < 24 || r.height < 24) out.push(w + ' px: the icon of ' + pp.textContent + ' is ' + Math.round(r.width) + ' x ' + Math.round(r.height));
+          // a column under 160 px is narrower than a part, the icon and the chip's edges: there a part must break
+          if (b.closest('.prose').clientWidth >= 160) for (const s of pp.querySelectorAll('.ps')) if (s.getBoundingClientRect().height > 1.5 * parseFloat(getComputedStyle(s).lineHeight)) out.push(w + ' px: ' + pp.textContent + ' breaks inside ' + s.textContent); } }
+      return JSON.stringify({ n, out: out.slice(0, 12), wide: document.documentElement.scrollWidth }); })()`));
+    assert.equal(bad.n, 10, 'the five path chips of the card and of the message'); assert.deepEqual(bad.out, []); assert.equal(bad.wide, 390, 'no sideways scroll at 390 px');
+  } finally { await pg?.close(); await f.done(); }
+});
+
+// readable-text R3: with the controller window minimized the Inbox's column is 1321 px wide at 1440, and a question's body drew lines of
+// 151 characters (a lane's findings 189): too long to track back to the next line. A block of prose stops at 100ch; its column stays wide
+test('R3 the browser at 1440 (window minimized): the Inbox body\'s div.prose is at most 100ch wide', { skip: skipWhy, timeout: 120000 }, async () => {
+  const B = { ...Q, id: 'Q-8', body: Array(6).fill('RUN-b-705 measured the hooks of 6 Dec over every lane of the week, the cost of each one in seconds, and what it found is in its notes.').join(' ') };
+  const html = card(inbox({ items: [B] }, { ...ctx, project: 'kestrel' }), 'Q-8'), f = await fixture(); let pg;
+  try {
+    pg = await openPage([1440, 900]);
+    await pg.go(`${f.url}/?project=kestrel&tab=inbox`); await pg.until(`!!document.body.dataset.ready && !!document.querySelector('#cwin [data-cw=minimized]')`, 90000);
+    await pg.ev(`document.querySelector('#cwin [data-cw=minimized]').click(), true`); assert.ok(await pg.until(`document.getElementById('cwin').dataset.mode === 'minimized'`, 10000), 'the window is minimized');
+    const m = JSON.parse(await pg.ev(`(() => { const box = document.createElement('div'); box.innerHTML = ${JSON.stringify(html)}; const at = document.querySelector('#view article.q'); at ? at.before(box) : document.querySelector('#view, main, body').prepend(box);
+      const p = document.querySelector('#q-Q-8 .qbody div.prose'), ch = document.createElement('span'); ch.style.cssText = 'display:inline-block;width:100ch'; p.append(ch); const w100 = ch.getBoundingClientRect().width; ch.remove();
+      return JSON.stringify({ prose: p.getBoundingClientRect().width, col: p.parentElement.getBoundingClientRect().width, w100, doc: document.documentElement.scrollWidth - document.documentElement.clientWidth }); })()`));   // a tall page brings a scrollbar: the window's 1440 is not the document's width
+    assert.ok(m.col > m.w100 + 100, `the column is wider than 100ch (${JSON.stringify(m)})`); assert.ok(m.prose <= m.w100 + 0.5, `the body is at most 100ch wide (${JSON.stringify(m)})`); assert.equal(m.doc, 0, 'no sideways scroll');
+  } finally { await pg?.close(); await f.done(); }
+});
+
+// readable-text R3b: the 90ch block ended its lines in more places - "Source: …/" ended a line and "overhead-audit/OVERHEAD.md" opened
+// the next, "tests/" stood apart from "resume.test.mjs", a "(" stood alone before its chip, and a reply's box ran to the card's edge with
+// its text at half of it. At 1440 (window minimized), over every width the card may take: a chip narrower than its block on one line, a
+// "(" on its chip's line, a reply's box the measure wide; at 390 (touch) a path wider than the line breaks, but no line of it is a stub
+const R3B = { ...Q, id: 'Q-9', body: [Array(6).fill('RUN-b-705 measured the hooks of 6 Dec over every lane of the week, the cost of each one in seconds, and what it found is in its notes.').join(' '),
+  'RUN-b-705 (overhead-audit) measured the hooks of 6 Dec. Source: state/norn/notes/overhead-audit/OVERHEAD.md',
+  'D-05: the cases tests/pause.test.mjs, tests/resume.test.mjs and tests/dash-pause.test.mjs (17 rows, 0 red) pass; the notes (state/norn/notes/readable-text-overhead-audit-r3b/NOTES.md) say so.',
+  'It touches policy.mjs:61, engine/lib/hooks.mjs:140-152 and its test. L:ci-fix waits on the same file (Q-b-45), and home b reads the hook\'s output in b/slop.'].join('\n\n'),
+  thread: [{ seq: 3, ts: '2026-12-07T10:30:00Z', who: 'owner', ev: 'say', text: 'does (b) still inject a mail that arrives while a long Bash call runs?' }, { seq: 4, ts: '2026-12-07T10:31:00Z', who: 'checkin', ev: 'reply', text: 'RUN-b-705 finished the cut; only the K10 slop block holds it, and a check-in cannot write a waiver without your answer. The cycle after records -> views was already on main (fed.mjs was its 4th member); the branch adds no edge to it.' }, { seq: 5, ts: '2026-12-07T10:32:00Z', who: 'checkin', ev: 'reply', text: 'ok' }] };
+// in the page: bad(root) -> what breaks the rule in the card's prose; reply(root) -> each reply box wider than its measure
+const R3B_LIB = `const top = r => Math.round((r.top + r.bottom) / 2), OPEN = /(^|\\s)[(\\["]$/, ch1 = (n, i) => { const r = document.createRange(); r.setStart(n, i); r.setEnd(n, i + 1); return r.getBoundingClientRect(); },
+    first = e => ch1(document.createTreeWalker(e, NodeFilter.SHOW_TEXT).nextNode(), 0);   // a chip's first character: a box wider than the line stands on two
+  const bad = (root, w, out) => { for (const c of root.querySelectorAll('.prose .ppath, .prose .rid')) { const blk = c.closest('.prose').getBoundingClientRect().width, prev = c.previousSibling;
+      if (c.matches('.ppath')) { const ps = [...c.querySelectorAll('.ps')], wide = ps.reduce((s, x) => s + x.getBoundingClientRect().width, 0) + c.querySelector('.pcopy').offsetWidth + 12;
+        if (wide < blk && new Set(ps.flatMap(x => [...x.getClientRects()].map(top))).size > 1) out.push(w + ' px: ' + c.textContent + ' (' + Math.round(wide) + ' of ' + Math.round(blk) + ' px) splits'); }
+      if (prev?.nodeType === 3 && OPEN.test(prev.data)) {
+        if (Math.abs(top(ch1(prev, prev.data.length - 1)) - top(first(c))) > 6) out.push(w + ' px: "' + prev.data.slice(-1) + '" ends a line before ' + c.textContent); } } };
+  const stubs = (root, w, out) => { for (const pp of root.querySelectorAll('.prose .ppath .pp')) { const lines = new Map(), tw = document.createTreeWalker(pp, NodeFilter.SHOW_TEXT);
+      for (let n; (n = tw.nextNode());) for (let i = 0; i < n.data.length; i++) { const t = top(ch1(n, i)); lines.set(t, (lines.get(t) || '') + n.data[i]); }
+      if (lines.size > 1) for (const l of lines.values()) if (l.trim().length <= 3) out.push(w + ' px: ' + pp.textContent + ' has the stub line "' + l + '"'); } };
+  const reply = (root, out) => { for (const m of root.querySelectorAll('.qmsg')) { const s = getComputedStyle(m), p = m.querySelector('div.prose') ?? m, ch = document.createElement('span'); ch.style.cssText = 'display:inline-block;width:90ch'; p.append(ch);
+      const most = ch.getBoundingClientRect().width + parseFloat(s.paddingLeft) + parseFloat(s.paddingRight) + parseFloat(s.borderLeftWidth) + parseFloat(s.borderRightWidth); ch.remove();
+      if (m.getBoundingClientRect().width > most + 0.5) out.push(m.id + ': ' + Math.round(m.getBoundingClientRect().width) + ' px wide, its measure ' + Math.round(most)); } };`;
+test('R3b the browser at 1440 (window minimized) and 390: a path chip that fits moves whole, a "(" stays with its chip, a reply box ends with its text', { skip: skipWhy, timeout: 300000 }, async () => {
+  const html = card(inbox({ items: [R3B] }, { ...ctx, project: 'kestrel' }), 'Q-9').replace('prose pclamp', 'prose'), f = await fixture(); let pg;   // the body open, as after "more"
+  assert.equal((html.match(/class="ppath"/g) || []).length, 8, 'seven path chips in the body, one in a reply'); assert.equal((html.match(/class="qmsg /g) || []).length, 3, 'three messages under the card');
+  try {
+    pg = await openPage([1440, 900]);
+    await pg.go(`${f.url}/?project=kestrel&tab=inbox`); await pg.until(`!!document.body.dataset.ready && !!document.querySelector('#cwin [data-cw=minimized]')`, 90000);
+    await pg.ev(`document.querySelector('#cwin [data-cw=minimized]').click(), true`); assert.ok(await pg.until(`document.getElementById('cwin').dataset.mode === 'minimized'`, 10000), 'the window is minimized');
+    const m = JSON.parse(await pg.ev(`(() => { ${R3B_LIB} const box = document.createElement('div'); box.innerHTML = ${JSON.stringify(html)}; const at = document.querySelector('#view article.q'); at ? at.before(box) : document.querySelector('#view, main, body').prepend(box);
+      const out = [], col = box.getBoundingClientRect().width; bad(box, Math.round(col), out); reply(box, out); const doc = document.documentElement.scrollWidth - document.documentElement.clientWidth;   // a tall card brings a scrollbar
+      for (let w = 480; w < col; w += 3) { box.style.width = w + 'px'; bad(box, w, out); }
+      return JSON.stringify({ col, out: [...new Set(out)].slice(0, 12), doc }); })()`));
+    assert.ok(m.col > 1000, `the card is wide (${m.col} px)`); assert.deepEqual(m.out, []); assert.equal(m.doc, 0, 'no sideways scroll at 1440');
+    await pg.close(); pg = await openPage([390, 844]);
+    await pg.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true }); await pg.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+    await pg.go(`${f.url}/?project=kestrel&tab=inbox`); await pg.until('!!document.body.dataset.ready', 90000);
+    const p = JSON.parse(await pg.ev(`(() => { ${R3B_LIB} const box = document.createElement('div'); box.innerHTML = ${JSON.stringify(html)}; document.querySelector('main, #main, body').prepend(box); const out = [];
+      for (let w = 330; w <= 390; w++) { box.style.width = w + 'px'; stubs(box, w, out); bad(box, w, out); } box.style.width = '';
+      const long = box.querySelector('.ppath[data-path$="r3b/NOTES.md"] .pp'); return JSON.stringify({ out: [...new Set(out)].slice(0, 12), broke: new Set([...long.querySelectorAll('.ps')].flatMap(x => [...x.getClientRects()].map(top))).size, wide: document.documentElement.scrollWidth }); })()`));
+    assert.deepEqual(p.out, []); assert.ok(p.broke > 1, 'the long path is wider than a phone line and breaks after a "/"'); assert.equal(p.wide, 390, 'no sideways scroll at 390 px');
+  } finally { await pg?.close(); await f.done(); }
+});
+
+// readable-text R2b: with a mouse on a wide page R2 hid the icon (opacity:0) but it kept its 24 px box, so a hole stood between a path
+// and its comma (R2c: hidden by clip-path now, a hidden icon is no fade). The browser is told it has a mouse: CI's headless Linux has none. At 1440: a hidden icon takes no room (the text after a path sits as close as after a lane chip); a real mouse move over
+// the chip, or focus on the button, shows it over what follows without moving a word, touching the chip. A message and a resolved chip
+test('R2b the browser at 1440 (mouse): a hidden copy icon takes no room; hover and focus show it over the text, nothing moves', { skip: skipWhy, timeout: 120000 }, async () => {
+  const T = 'It touches policy.mjs:61, engine/lib/hooks.mjs:140-152 and its test; lane gen-x, then setup.mjs\'s doctor line.', o = { project: 'kestrel', lanes: ['gen-x'] };
+  const html = `<div class="ev" id="r2b-msg"><div class="txt">${renderProse(T, o)}</div></div><div class="q" id="r2b-res">${renderProse(T, o).replace(/<code class="pp" title="(setup\.mjs|policy\.mjs:61)">[^]*?<\/code>/g, (m, p) => pathOpen(p, { code: p.split(':')[0] }, 'kestrel'))}</div>`, f = await fixture(); let pg;
+  try {
+    pg = await openPage([1440, 900], { mouse: true });
+    await pg.go(`${f.url}/?project=kestrel&tab=inbox`); await pg.until('!!document.body.dataset.ready', 90000);
+    assert.equal(await pg.ev(`matchMedia('(hover:hover) and (pointer:fine)').matches`), true, 'the page is under a mouse');
+    await pg.ev(`(() => { const box = document.createElement('div'); box.id = 'r2b'; box.style.width = '900px'; box.innerHTML = ${JSON.stringify(html)}; document.querySelector('main, #main, body').prepend(box); box.scrollIntoView(); return 1; })()`);
+    // the gap from a chip's right edge to the first character after it; R(sel) its box; probe() every chip in both texts
+    const lib = `const R = e => e.getBoundingClientRect(), after = n => { const r = document.createRange(); r.setStart(n, 0); r.setEnd(n, 1); return r.getBoundingClientRect(); },
+      edge = e => [...e.getClientRects()].at(-1).right, gap = e => Math.round((after(e.nextSibling).left - edge(e.matches('.ppath') ? e.querySelector('.pp') : e)) * 10) / 10;`;
+    const at = JSON.parse(await pg.ev(`(() => { ${lib} const out = [];
+      for (const t of ['#r2b-msg', '#r2b-res']) { const lane = gap(document.querySelector(t + ' a.r-l'));
+        for (const p of document.querySelectorAll(t + ' .ppath')) { const g = gap(p), b = R(p.querySelector('.pcopy')); if (g > lane + 2) out.push(t + ' ' + p.querySelector('.pp').textContent + ': ' + g + ' px to the next character, ' + lane + ' after the lane chip');
+          // a hidden icon lies over the next word or chip: the mouse there finds the text, not the icon
+          if (document.elementFromPoint(b.right - 2, b.top + b.height / 2)?.closest('.pcopy')) out.push(t + ' ' + p.querySelector('.pp').textContent + ': the hidden icon takes the mouse'); } }
+      return JSON.stringify({ out, n: document.querySelectorAll('#r2b .ppath').length }); })()`));
+    assert.equal(at.n, 6, 'three path chips in each text'); assert.deepEqual(at.out, [], 'a hidden icon takes no room');
+    for (const t of ['#r2b-msg', '#r2b-res']) {
+      const sel = `document.querySelector('${t} .ppath')`, before = await pg.ev(`(() => { ${lib} return after(${sel}.nextSibling).left; })()`);
+      const c = JSON.parse(await pg.ev(`(() => { const r = ${sel}.querySelector('.pp').getBoundingClientRect(); return JSON.stringify({ x: r.left + r.width / 2, y: r.top + r.height / 2 }); })()`));
+      await pg.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: c.x, y: c.y });
+      const h = JSON.parse(await pg.ev(`(() => { ${lib} const p = ${sel}, b = R(p.querySelector('.pcopy')), r = R(p.querySelector('.pp')); return JSON.stringify({ clip: getComputedStyle(p.querySelector('.pcopy')).clipPath, touch: b.left <= r.right + 0.5 && b.right >= r.right && b.top < r.bottom && b.bottom > r.top, x: after(p.nextSibling).left, bx: b.left + b.width / 2, by: b.top + b.height / 2 }); })()`));
+      assert.equal(h.clip, 'none', `${t}: hover shows the icon`); assert.ok(h.touch, `${t}: the icon touches the chip`); assert.equal(h.x, before, `${t}: the text after the chip does not move`);
+      await pg.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: h.bx, y: h.by });
+      assert.equal(await pg.ev(`getComputedStyle(${sel}.querySelector('.pcopy')).clipPath`), 'none', `${t}: the mouse reaches the icon without losing the hover`);
+      await pg.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 5, y: 895 });
+      assert.equal(await pg.ev(`getComputedStyle(${sel}.querySelector('.pcopy')).clipPath`), 'inset(50%)', `${t}: away from the chip the icon hides (clipped to nothing)`);
+      assert.equal(await pg.ev(`(() => { ${sel}.querySelector('.pcopy').focus(); const o = getComputedStyle(${sel}.querySelector('.pcopy')).clipPath; document.activeElement.blur(); return o; })()`), 'none', `${t}: focus shows the icon`);
+    }
+  } finally { await pg?.close(); await f.done(); }
 });

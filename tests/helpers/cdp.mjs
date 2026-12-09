@@ -12,9 +12,10 @@ const installed = browser;
 export const skipWhy = process.env.META_TEST_BROWSER === 'skip' ? 'browser tests run in CI, not in a lane run (policy.tests.browser = ci)'
   : !shotLib ? 'engine/lib/shot.mjs (norn shot) is not on this branch' : !browser ? 'no Edge / Chrome / Chromium installed' : false;
 
-/** o.browser: another { kind, exe, prefix? } than the installed one (a test of the launch failure path) */
-export async function openPage(size = [1440, 900], { browser = installed } = {}) {
-  const profile = mkTmp('meta-shot-'), child = shotLib.launchBrowser({ browser, profile, size });
+/** o.browser: another { kind, exe, prefix? } than the installed one (a test of the launch failure path); o.mouse: the page has a fine
+ * hovering pointer even on a CI box without one (a test of a (hover:hover) rule) */
+export async function openPage(size = [1440, 900], { browser = installed, mouse = false } = {}) {
+  const profile = mkTmp('meta-shot-'), child = shotLib.launchBrowser({ browser, profile, size, mouse });
   // CI 43999056272: a browser that never came up was left running - its handle held the test file open to the 600 s cap (HANG).
   // A launch that fails ends the browser before the error (with its stderr) goes to the test.
   let ws;
