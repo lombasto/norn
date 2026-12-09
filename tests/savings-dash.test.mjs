@@ -24,7 +24,7 @@ function scene(f) {
   return { live, ck, late };
 }
 const store = (f, s) => fs.writeFileSync(savingsFile(f.pa.state), JSON.stringify(s));
-const node = (a, id) => a.tree.find(n => n.id === id), one = async (f, id) => (await f.get(`/api/run?project=kestrel&run=${id}`)).data;
+const one =async (f, id) => (await f.get(`/api/run?project=kestrel&run=${id}`)).data;
 
 test('GET /api/lane carries saved { line, at } and GET /api/run an ended worker run\'s saved, no /api/agents row; a running run and a check-in none; the drawer prints it', { timeout: 120000 }, async () => {
   const f = await fixture();
