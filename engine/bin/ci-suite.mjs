@@ -209,6 +209,12 @@ const runners = new Map();
 const tail2 = p => p.split(/[\\/]+/).filter(Boolean).slice(-2).join('/');
 // a command line's head, every absolute path cut to its last two parts: no home path or user name in a CI log
 const cmdHead = cmd => { const s = String(cmd || '').replace(/"((?:[A-Za-z]:)?[\\/][^"]*)"|(?<![\w.\\/])((?:[A-Za-z]:)?[\\/][^\s"]*)/g, (m, q, u) => tail2(q ?? u)).replace(/"/g, '').replace(/\s+/g, ' ').trim(); return s.length > 120 ? `${s.slice(0, 120)}...` : s; };
+// fixci-pr767 (CI 48216033130, user `runner`): the last two parts of a home path still name the user (Users/<user>), and a process's
+// words can carry either - so the whole HANG line has the home dir cut to ~ and the user name to <user>, any case, either slash.
+// os.userInfo throws for a uid with no passwd entry (a container): then there is no user name to cut
+const userName = (() => { try { return os.userInfo().username; } catch { return ''; } })();
+const reOf = s => new RegExp(s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/(\\\\|\/)+/g, '[\\\\/]+'), 'gi');
+const scrub = s => [[os.homedir(), '~'], [userName, '<user>']].reduce((t, [v, to]) => v ? t.replace(reOf(v), to) : t, s);
 const heldAt = (pid, f, t0, ps, others) => {
   if (!ps.length) return 'the process listing at the cap failed';
   const now = Date.now(), byPid = new Map(ps.map(p => [p.pid, p])), tree = treeOf(pid, ps).filter(p => byPid.has(p.pid)), mine = new Set(tree.map(p => p.pid));
@@ -218,7 +224,7 @@ const heldAt = (pid, f, t0, ps, others) => {
   const orphans = ps.filter(p => !mine.has(p.pid) && !elsewhere.has(p.pid) && p.created != null && p.created >= t0 - 1000 && gone(p)).sort((a, b) => a.created - b.created)
     .flatMap(o => treeOf(o.pid, ps)).filter(p => !mine.has(p.pid) && !elsewhere.has(p.pid) && (mine.add(p.pid), true));
   const sub = tree.find(p => p.ppid === pid && fwd(p.cmd).toLowerCase().includes(path.basename(f).toLowerCase())), all = [...tree, ...orphans];
-  const one = p => `pid ${p.pid} ${p.name || '?'} ${p.created != null ? Math.round((now - p.created) / 1000) : '?'} s old "${cmdHead(p.cmd)}"${p.pid === pid ? ' [runner]' : p === sub ? ' [subprocess]' : orphans.includes(p) && gone(p) ? ' [parent gone]' : ''}`;
+  const one = p => `pid ${p.pid} ${p.name || '?'} ${p.created != null ? Math.round((now - p.created) / 1000) : '?'} s old "${cmdHead(p.cmd)}"${p.pid === pid ? ' [node --test]' : p === sub ? ' [subprocess]' : orphans.includes(p) && gone(p) ? ' [parent gone]' : ''}`;
   return `at the cap its test subprocess ${sub ? `was alive (pid ${sub.pid})` : 'had ended'}, alive under it: ${all.length ? all.slice(0, 12).map(one).join('; ') : 'nothing listed'}${all.length > 12 ? `; ${all.length - 12} more` : ''}`;
 };
 const runFile = (name, f, i) => new Promise(resolve => {
@@ -255,7 +261,7 @@ const runFile = (name, f, i) => new Promise(resolve => {
     const wall = Date.now() - t0;
     process.stdout.write(Buffer.concat(buf));
     console.log(`ci-suite: done ${f}`);
-    const hang = hung ? { file: f, name: `no exit within the ${capS} s per-file cap (killed); ${atCap}` } : null;
+    const hang = hung ? { file: f, name: `no exit within the ${capS} s per-file cap (killed); ${scrub(atCap)}` } : null;
     const lines = fs.existsSync(out) ? fs.readFileSync(out, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l)) : null;
     const row = { ...timeRow(f, wall, lines ?? []), phase: name, ...(census ? censusCount(cd) : {}) };
     const fails = lines ? lines.filter(x => x.top == null)
