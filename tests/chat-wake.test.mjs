@@ -10,7 +10,7 @@ import { spawn } from 'node:child_process';
 import { createChat, readThread, attached } from '../engine/lib/chat.mjs';
 import { eventsSince, fireDue } from '../engine/lib/chatevents.mjs';
 import { ownerSaid } from '../engine/lib/chatact.mjs';
-import { record, readEvents, recordsFile } from '../engine/lib/records.mjs';
+import { record, readEvents, recordsFile, lockRecord } from '../engine/lib/records.mjs';
 import { facts } from '../engine/lib/gate.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 import { fixture } from './helpers/dash-fixture.mjs';
@@ -146,6 +146,21 @@ test('E1 no check-in is woken for a message the chat marked seen (one answerer)'
     await until(() => turns(p) === 1, 15000, 'the wake turn');
     assert.deepEqual(wake(), [], 'the chat took it: no check-in is woken for it');
   } finally { await chat.close(); }
+});
+
+// CI-48239602886: the seen mark is recorded after the line went to the process (chat.mjs wakeTurn), under the question log's lock; the
+// turn line needs no lock. A fresh lock planted after his message holds the mark back, so the turn is counted first: the order a slow
+// Windows runner took. The planted lock is this process's, fresh: withLockAsync waits on it (the wake read takes it only on a torn line)
+test('E1 the turn can be counted before the seen mark: the mark comes once the question log\'s lock is free', async () => {
+  const p = proj(), chat = await fakeChat(p), lock = recordsFile(p.state, 'question').replace(/\.jsonl$/, '.lock');
+  try {
+    await sleep(300);
+    const m = say(p, 'three is too few');
+    const wake = () => [...facts(readEvents(recordsFile(p.state, 'question')), [], { at: Date.now() })].filter(x => x.startsWith('thread:'));
+    fs.writeFileSync(lock, lockRecord());
+    await until(() => turns(p) === 1, 8000, 'the wake turn (the question log locked)');
+    assert.deepEqual(wake(), [], `the chat took thread:Q-1:${m.seq}: no check-in is woken for it`);
+  } finally { fs.rmSync(lock, { force: true }); await chat.close(); }
 });
 
 test('E1 the classes: the chat\'s own writes and heartbeats are never news; no cursor = nothing is news', () => {
