@@ -13,6 +13,7 @@ import { gitDirs, refSha, memo } from './gitfacts.mjs';
 import { writeGuarded, writeGuardedAsync } from './views.mjs';
 import { stuckOf, stuckPolicy, mergesOf, stuckWords, madeCommit, reviewsOf, reviewWords, costOf, costLine } from './stuck.mjs';
 import { POLICY_DEFAULTS } from './policy.mjs';
+import { linkTip } from './after.mjs';
 
 // the `road show` line of a look item, or null (here, not in look.mjs: look reads roadmap links, so roadmap may not import look - K10)
 const lookWords = n => (n.proof ? `proof: ${n.proof}; views ${(n.views || []).join(', ') || '-'}; verdict: ${n.verdict ? `${n.verdict.verdict} by ${n.verdict.by} ${n.verdict.ts} ${n.verdict.image}` : 'none'}` : null);
@@ -163,7 +164,9 @@ const supOf = d => !!d.superseded || d.record_state === 'superseded', onMainOf =
  * mergesOf + every landed stage (a merge of the episode, as a branch on main: DEC-a-808) + a done run's next merge of its lane (S6). S3a F2: one list, read by derive and norn stuck --replay */
 export function reach(node, W) {
   const L = linksOf(node.links);
-  const runIds = new Set(L.run);
+  // look-pr S5 (RM-b-99: B10 queued with --item as RUN-b-2801, filled into RUN-b-2806 - the filled id is dropped below, so the stage had no
+  // row): a run: link reaches the run it became too (linkTip); its stage row, its lane's merges after its end count
+  const runIds = new Set(L.run.flatMap(id => [id, linkTip(W.items, id)]));
   const runs = W.runs.filter(r => (L.lane.includes(r.data?.lane) || runIds.has(r.id)) && !['withdrawn', 'filled'].includes(r.state));
   const dlvs = new Set(L.dlv.map(id => W.dlvById[id]).filter(Boolean));
   for (const b of L.branch) for (const d of W.dlvByBranch[b] || []) dlvs.add(d);
@@ -590,7 +593,8 @@ export const writeRoadmapView = (stateDir, tree, file = roadmapViewPath(stateDir
 const RUNSIG_FILE = 'roadmap-runs.json';
 export function refreshRoadView(stateDir, project = {}) {
   const ids = new Set(Object.values(loadRoadmap(stateDir).items).flatMap(it => it.links.filter(l => l.startsWith('run:')).map(l => l.slice(4))));
-  const runs = loadState(stateDir).items, sig = [...ids].sort().map(id => `${id}=${runs[id]?.state ?? 'gone'}`).join(' ');
+  // look-pr S5: a filled run's state never changes again - the run it became (linkTip) signs for it
+  const runs = loadState(stateDir).items, sig = [...ids].sort().map(id => { const t = linkTip(runs, id); return `${id}=${runs[id]?.state ?? 'gone'}${t !== id ? `>${t}=${runs[t]?.state ?? 'gone'}` : ''}`; }).join(' ');
   const f = path.join(stateDir, 'views', RUNSIG_FILE);
   let last = ''; try { last = JSON.parse(fs.readFileSync(f, 'utf8')).sig ?? ''; } catch { /* never rendered here */ }
   if (sig === last) return 'fresh';

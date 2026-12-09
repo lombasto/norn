@@ -209,3 +209,15 @@ test('road show prints the lane of a declared row', () => {
   const n = node([], ['x/S1 words']);
   assert.ok(show(n, derive(n, W())).some(l => /- S1 words \(x\): planned$/.test(l)), 'renderItem: as a ran row');
 });
+
+// look-pr S5 (RM-b-99: B10 was queued with --item as RUN-b-2801 and filled into RUN-b-2806; reach dropped the filled run and never
+// followed it, so norn road show RM-b-99 had no B10 row): a run: link reaches the run it became - its fill, on through a lost relaunch
+test('a run: link to a queued run that was filled reaches the run the fill started: its stage row names that run; a chain reaches its end', () => {
+  const q = (id, next, stage) => ({ id, kind: 'run', state: 'filled', created: iso(NOW - 3 * DAY), data: { lane: 'cw', stage, kind: 'worker' }, history: [{ ev: 'queue', ts: iso(NOW - 3 * DAY), data: {} }], fill: { next } });
+  const B9 = run('RUN-9', 'cw', { stage: 'B9', start: 3, end: 2.5 }), B10 = run('RUN-11', 'cw', { stage: 'B10', start: 2, end: 1 });
+  const d = derive(node(['lane:looks', 'run:RUN-9', 'run:RUN-10']), W({ items: [B9, q('RUN-10', 'RUN-11', 'B10'), B10] }));
+  assert.deepEqual(d.stages.map(s => [s.key, s.run, s.state]), [['B9', 'RUN-9', 'done'], ['B10', 'RUN-11', 'done']]);
+  const lost = { ...run('RUN-12', 'cw', { state: 'lost', stage: 'B10', start: 2.5 }), resume: { next: 'RUN-11' } };
+  const c = derive(node(['run:RUN-10']), W({ items: [q('RUN-10', 'RUN-12', 'B10'), lost, B10] }));
+  assert.deepEqual(c.stages.map(s => [s.key, s.run, s.state]), [['B10', 'RUN-11', 'done']], 'filled into a run that was lost and relaunched: the relaunch');
+});

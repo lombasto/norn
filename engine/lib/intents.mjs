@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { readEvents, recordsFile, fold, idNum, record, homeOfId, homeOf, loadShared, laneIdIn, laneNameIn } from './records.mjs';
 import { NID } from './nid.mjs';
+import { linkTip } from './after.mjs';
 import { boundedSync } from './bounded.mjs';
 import { parseReady } from './ready.mjs';
 import { readScope, ahead, caseKey, pairKey, foldLine } from './collide.mjs';
@@ -49,8 +50,9 @@ export function itemLanes(events, runs, home = null) {
   const lane = (l, id) => (l.startsWith('run:') ? runs[l.slice(4)]?.data?.lane : hereLane(l, id, home));
   return Object.fromEntries(Object.entries(openLinks(events)).map(([id, L]) => [id, new Set([...L].map(l => lane(l, id)).filter(Boolean))]));
 }
-/** the judge's items of lane L: the open items one of whose lane: links names it (hereLane), or that link run R */
-const itemsNaming = (events, home, L, R = null) => Object.entries(openLinks(events)).filter(([id, S]) => [...S].some(l => (R && l === `run:${R}`) || hereLane(l, id, home) === L)).map(([id]) => id);
+/** the judge's items of lane L: the open items one of whose lane: links names it (hereLane), or that link run R - or a run that became R
+ *  (linkTip over the run fold runs, look-pr S5: a run started by the fill runs under a new id, its --item link names the queued one) */
+const itemsNaming = (events, home, L, R = null, runs = {}) => Object.entries(openLinks(events)).filter(([id, S]) => [...S].some(l => (R && (l === `run:${R}` || (l.startsWith('run:') && linkTip(runs, l.slice(4)) === R))) || hereLane(l, id, home) === L)).map(([id]) => id);
 /** the items of `lanes` (itemLanes) that name lane L, and `item` (the --item a run starts with) */
 const linkedOf = (lanes, L, item = null) => [...new Set([...Object.keys(lanes).filter(id => lanes[id].has(L)), ...(item ? [item] : [])])];
 /** collide-part S2 (RM-a-50): the judge's item events. A synced dir: the shared fold of the homes' item logs (loadShared events, in fold
@@ -173,7 +175,7 @@ export function gatherIntents({ state, repo, main = 'main', remote = 'origin', n
   const runs = fold(readEvents(recordsFile(state, 'run'))).items, dlvs = fold(readEvents(recordsFile(state, 'deliverable'))).items, ev = itemEvents(state), bare = homeOf(state)?.bare_home ?? null, H = home ? { id: home, bare_home: bare } : null, lanes = itemLanes(ev, runs, H);
   const ref = have(repo) ? mainRef(repo, { main, remote }) : null, out = [], places = new Map(order.map((id, i) => [id, i]));
   const laneHas = lane => out.some(x => x.lane === lane);
-  const itemsOf = (lane, run, extra = []) => [...new Set([...itemsNaming(ev, H, lane, run), ...extra])];
+  const itemsOf = (lane, run, extra = []) => [...new Set([...itemsNaming(ev, H, lane, run, runs), ...extra])];
   const intentOf = (r, state0) => {
     const d = r.data || {}, b = briefFacts(d.brief), g = state0 === 'running' && ref ? treeFacts(d.worktree, ref, ttlMs) : null, q = state0 === 'queued';
     return { lane: d.lane, run: r.id, stage: d.stage ?? null, state: state0, since: q ? queuedSince(runs, r) : tsOf(r), family: familyOf(runs, r), ...(q && places.has(r.id) ? { place: places.get(r.id) } : {}), role: roleOf(d), items: itemsOf(d.lane, r.id, b.items), linked: linkedOf(lanes, d.lane), part_of: d.part_of ?? null,

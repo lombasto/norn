@@ -9,7 +9,7 @@ import path from 'node:path';
 import { readEvents, fold, recordsFile, loadShared, laneNameIn, homeOf, idNum, PRIORITIES } from './records.mjs';
 import { NID } from './nid.mjs';
 import { queueOf, readiness } from './runs.mjs';
-import { follow } from './after.mjs';
+import { follow, linkTip } from './after.mjs';
 import { isMergeStage } from './usageguard.mjs';
 import { mergeQueue } from './mergeq.mjs';
 import { deliverablesView, mergeBacklog, backlogMax } from './deliverables.mjs';
@@ -377,7 +377,8 @@ export function buildPlan({ project = null, runs = [], ready = [], reading = nul
   };
   const rmOf = steps => {
     for (const s of [...steps].reverse()) {   // the chain's goal (its last step) first
-      const hit = roadmap.find(i => (i.links || []).some(l => (s.lane && l === `lane:${s.lane}`) || (s.epic && l === `ep:${s.epic}`) || l === `run:${s.id}`));
+      // look-pr S5: a step's rep is the run its queued run became (a filled run is never the rep): a run: link reaches it by linkTip
+      const hit = roadmap.find(i => (i.links || []).some(l => (s.lane && l === `lane:${s.lane}`) || (s.epic && l === `ep:${s.epic}`) || l === `run:${s.id}` || (l.startsWith('run:') && linkTip(map, l.slice(4)) === (s.now ?? s.id))));
       if (hit) return { id: hit.id, title: hit.title };
     }
     return null;
