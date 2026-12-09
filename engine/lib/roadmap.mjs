@@ -157,9 +157,10 @@ export function worldOf({ now = Date.now(), items = {}, dlv = [], branches = {},
 // DEC-a-808: when main got a deliverable, for the stuck fold's merge of a branch on main with no time of its own (no git call: the
 // row's merge, its merged PR's, else the supersede)
 const mainTsOf = d => Date.parse(d.merged_at || (d.prs || []).find(p => p.merged_at)?.merged_at || d.superseded?.at || '') || null;
+const supOf = d => !!d.superseded || d.record_state === 'superseded', onMainOf = d => supOf(d) || d.state === 'merged' || d.state === 'installed';
 
 /** the runs, DLVs and branches an item's links reach (a lane brings its runs + DLVs), its landed stages (last run id -> landedRun) and its merges:
- * mergesOf + every landed stage (a merge of the episode, as a branch on main: DEC-a-808). S3a F2: one list, read by derive and norn stuck --replay */
+ * mergesOf + every landed stage (a merge of the episode, as a branch on main: DEC-a-808) + a done run's next merge of its lane (S6). S3a F2: one list, read by derive and norn stuck --replay */
 export function reach(node, W) {
   const L = linksOf(node.links);
   const runIds = new Set(L.run);
@@ -171,7 +172,7 @@ export function reach(node, W) {
   for (const d of dlvs) {
     // RM-b-69: dropped = ended, NOT on main: the item reads as if that deliverable were not there (not shipped, not 'waits for its merge')
     if (d.dropped || d.record_state === 'dropped') continue;
-    const sup = !!d.superseded || d.record_state === 'superseded', onMain = sup || d.state === 'merged' || d.state === 'installed';   // unknown = cannot tell: not on main
+    const sup = supOf(d), onMain = onMainOf(d);   // unknown = cannot tell: not on main
     const tgtInstall = W.hasInstall && d.target !== 'main';
     br.set(d.branch, { name: d.branch, dlv: d.id, state: sup ? 'superseded' : d.state, on_main: onMain, at_target: sup || (tgtInstall ? d.state === 'installed' : onMain),
       days: d.days ?? null, ts: Date.parse(d.done_utc || '') || null, merges: d.merges.map(Date.parse), reverted: d.reverted ?? null, on_main_ts: onMain ? mainTsOf(d) : null });
@@ -183,7 +184,16 @@ export function reach(node, W) {
     br.set(b, { name: b, dlv: null, state, on_main: onMain, at_target: W.hasInstall ? state === 'installed' : onMain, days: null, ts: g?.ref_date ?? null, merges: [] });
   }
   const branches = [...br.values()], landed = landedStages(runs, branches, W);
-  return { L, runs, branches, landed, merges: [...mergesOf(runs, branches), ...[...landed.values()].map(l => l.ts)] };
+  // S6 (TRIAGE-P9 N2): `norn run --item` links the RUN, not its lane, so that lane's deliverable is in no list above and its merge never
+  // ended the episode. A done run that made a commit: the first merge after its end of a deliverable of its lane not reached already (a
+  // lane link brings them) is a merge of the item - a time only, no branch row; an earlier merge is an earlier stage's (landedRun's rule)
+  const seen = new Set(branches.map(b => b.dlv)), byRun = new Set();
+  for (const r of runs.filter(r => r.state === 'exited' && r.end?.outcome === 'done' && madeCommit(r))) {
+    const end = runTs(r), t = (W.dlvByLane[r.data?.lane] || []).filter(d => !seen.has(d.id) && !d.dropped && d.record_state !== 'dropped')
+      .flatMap(d => d.merges.length ? d.merges.map(Date.parse) : onMainOf(d) ? [mainTsOf(d)] : []).filter(x => x > end).sort((a, b) => a - b)[0];
+    if (t) byRun.add(t);
+  }
+  return { L, runs, branches, landed, merges: [...mergesOf(runs, branches), ...[...landed.values()].map(l => l.ts), ...byRun] };
 }
 
 /**

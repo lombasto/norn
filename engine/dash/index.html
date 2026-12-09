@@ -116,7 +116,7 @@ import { createScheduler, play, rowKeys, enterNew } from '/norn/motion.mjs';
 import { routeTab, renderBar, renderMore, renderStatus, renderCog, renderVersion, renderReach, renderReachPop, checkinStatus, keysOf, refetchFor } from '/shell.mjs';
 import { workersBox, listOpts, listKey, panelKey } from '/widgets.mjs';
 import { createChatView } from '/chatview.mjs';
-import { createWindow, questionOf, FEED_KEYS } from '/cwindow.mjs';
+import { createWindow, questionOf, FEED_KEYS, needsMark } from '/cwindow.mjs';
 import { inboxPanel } from '/pages/inbox.mjs';
 import { checkinBody, pickProject, slashMenu, sendKey, sendingRow, createOutbox, pendingDirRow, createPost, createGet, samePaint, mayKeep, guardDue, reloadHold, newerLine } from '/home.mjs';
 // META-CI-WORKCLASS R2 (DEC-332): body.dataset.step = the last boot / render() step reached (a test timeout names where ready stalled)
@@ -190,7 +190,7 @@ async function header(g = get, keep = false) {
   document.title = pageTitle(S.needs, S.project, look());
   statusLine(ov); paintWorkers(); setHomeNames(ov.home_names ?? {}); setModelAliases(ov.model_aliases ?? {});
   $('#tick').disabled = $('#tick').disabled || !!ov.pause?.checkins || ov.checkin_locked;
-  $('#needs-btn').hidden = !S.needs; $('#needs-btn').textContent = `${S.needs} need you`;   // META-CONTROLLER C2: phone header
+  $('#needs-btn').hidden = !S.needs; $('#needs-btn').innerHTML = needsMark(S.needs); $('#needs-btn').setAttribute('aria-label', `${S.needs} need you`);   // META-CONTROLLER C2: phone header; cw-looks B8: the bar's bell + count (the words cut the wordmark), the words its name
   return ov;
 }
 function statusLine(ov) { $('#status').innerHTML = checkinStatus({ ...ov, now: new Date(S.at).toISOString() }, { live: S.live, remote: REMOTE?.name }); $('#status').title = $('#status').textContent; }
