@@ -80,7 +80,7 @@ test('C2 renderThread on a fixture thread: every card kind, escaped text, shots 
   const appr = html.slice(html.indexOf('ev-approval'), html.indexOf('ev-done'));
   assert.match(appr, /Approve once<\/button>/); assert.match(appr, /Deny<\/button>/);
   for (const b of appr.match(/<button[^>]*>/g)) assert.match(b, /disabled/, 'approval verbs come in C3');
-  assert.match(html.slice(html.indexOf('ev-done')), /<button[^>]*disabled[^>]*>Undo/);
+  assert.match(html.slice(html.indexOf('ev-done')), /<button[^>]*disabled[^>]*><svg[^>]*>.*?<\/svg>Undo/);
   assert.match(html, /RUN-413/); assert.match(html, /opus/); assert.match(html, /class="rout bad">stopped</); assert.ok(html.includes(icon('merge', 12)), 'a merge by its icon');
   // filters: the items of other categories carry hidden
   const only = (f, cat) => { const h = renderThread(FIX, { project: 'kestrel', filter: f }); const lis = [...h.matchAll(/<li class="ev [^"]*" data-cat="(\w+)"( hidden)?/g)];

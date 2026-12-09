@@ -44,7 +44,7 @@ test('the rows: pending = the list\'s own markup with a sending mark; failed = t
   const dp = pendingDirRow(3, { text: 'ship <it>', state: 'pending' }), df = pendingDirRow(3, { text: 'ship <it>', state: 'failed', msg: 'too long' });
   for (const r of [dp, df]) assert.equal((r.match(/<td/g) || []).length, 6, 'a record row\'s six cells (pages/ledger.mjs row)');
   assert.match(dp, /^<tr class="rec-pending" id="rec-pending-3" data-state="pending">/); assert.match(dp, /sending \.\.\.[\s\S]*ship &lt;it&gt;/); assert.doesNotMatch(dp, /Retry/);
-  assert.match(df, /^<tr class="rec-pending rec-failed" id="rec-pending-3" data-state="failed" role="alert">/); assert.match(df, /Not sent: too long/); assert.match(df, /data-act="directive-retry" data-k="3">Retry/);
+  assert.match(df, /^<tr class="rec-pending rec-failed" id="rec-pending-3" data-state="failed" role="alert">/); assert.match(df, /Not sent: too long/); assert.match(df, /data-act="directive-retry" data-k="3"><svg[^>]*>.*?<\/svg>Retry/);
 });
 
 test('a streamed reply lands as the Inbox draws it: the record\'s row is the row the page draws from the server\'s thread (same id, same markup)', () => {
