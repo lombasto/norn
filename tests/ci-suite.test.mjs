@@ -196,8 +196,8 @@ test('a test file whose process exits while a grandchild keeps its stdout open e
   assert.match(r.stdout, /ci-suite: 0 listed red\(s\), 0 new, 1 leak\(s\), 0 hang\(s\)/);
 });
 
-// inbox-hang S1 (CI 48181076613: every row of inbox-live passed, then the file sat to the cap with nothing named): under the runner's
-// default process isolation the same grandchild holds the runner's pipe to the file's subprocess, so the runner hangs to the cap. The
+// inbox-hang S1 (CI 48181076613, the hang this was built for, was a folder watcher on a deleted folder: engine/lib/watchdir.mjs): under the
+// runner's default process isolation the same grandchild holds the runner's pipe to the file's subprocess, so the runner hangs to the cap. The
 // hang stays red, and its line names what was alive under the file before the kill, and that the file's test subprocess had ended.
 test('a grandchild that holds the runner\'s pipe under the default isolation hangs the file to the cap, and the HANG line names it', { timeout: 120000 }, t => {
   const held = path.join(mkTmp('meta-ci-held-'), 'pid'), env = { ...suiteEnv(process.env), CI_SUITE_HELD_PID: held };
@@ -222,9 +222,10 @@ test('a grandchild that holds the runner\'s pipe under the default isolation han
 
 // inbox-hang S2 (CI 48208355532: inbox-live's own test process sat to the cap after its rows, no child alive): the hold is inside the
 // process, so the process says it (tests/helpers/hangprobe.mjs, to the file ci-suite names in NORN_HANG_PROBE) and the HANG line carries
-// it - a ref'd handle while the loop is held (a server left listening), and a Worker node's exit joins once the loop has ended. S3 (CI
-// 48248904562: the probe listed three PipeWraps, no handle, no exit): a loop a `beforeExit` handler starts again each time it drains looks
-// empty at any one moment, so the line counts the drains and carries libuv's own `loop` row (one suite call for the three: ~20 s each)
+// it - a ref'd handle while the loop is held (a server left listening), and a Worker node's exit joins once the loop has ended. S3: a loop a
+// `beforeExit` handler starts again each time it drains looks empty at any one moment, so the line counts the drains (CI 48248904562 was
+// not this: `beforeExit` stayed 0, and the S2 probe listed ref'd handles only) and carries libuv's own `loop` row (one suite call for the
+// three: ~20 s each)
 test('a test file\'s own process held by a listening server, by a worker its exit joins, or by a loop revived from beforeExit, hangs to the cap, and the HANG line says what the process said', { timeout: 120000 }, () => {
   const r = spawnSync(process.execPath, [CI, '--file-cap', '15', 'tests/fixtures/ci-suite-held/server-held.test.mjs', 'tests/fixtures/ci-suite-held/worker-held.test.mjs', 'tests/fixtures/ci-suite-held/revived.test.mjs'],
     { cwd: REPO, encoding: 'utf8', env: suiteEnv(process.env), timeout: 90000, windowsHide: true });
