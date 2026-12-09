@@ -139,6 +139,9 @@ rounds); the scope hook enforces it at each test command and the run-end Done ch
 - Never loop a test, never a third run of the same red in one run, never a longer timeout to get it green.
 - A row with a wall-clock bound that was red under load moves to the suite's serial phase (`SERIAL` in engine/bin/ci-suite.mjs, with
   the red run's id; DEC-78, DEC-b-582) before a quarantine is asked for.
+- A new row with a time bound (an assert that an elapsed time is under a fixed number) is refused by tests/time-bounds.test.mjs. Its
+  `SPEED` list is today's rows and only shrinks: lower its line in the commit that takes a row out. A row that proves a time limit
+  ends a wait goes on `LIMIT`, with the limit it proves.
 - A `BROWSER RED` (the suite's browser warm-up failed twice, so no browser test file started) is a runner fault: rerun the job once.
   Two in 7 days is T5's question.
 
