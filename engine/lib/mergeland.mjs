@@ -17,7 +17,7 @@ import { makeGit } from './dlvgit.mjs';
 import { ownRevs, dirtyLines } from './gitfacts.mjs';
 import { mergeConfig } from './mergecfg.mjs';
 import { readPrs } from './prcache.mjs';
-import { loadDeliverables, readAutoTries, noteAutoTry, handDeliverable, verdictHold, verdictRow, deliversOf, droppedIn } from './deliverables.mjs';
+import { loadDeliverables, readAutoTries, noteAutoTry, handDeliverable, verdictHold, verdictRow, deliversOf, droppedIn, findDlv } from './deliverables.mjs';
 import { sameRepo } from './dlvmerge.mjs';
 import { record, loadState, laneName, idNum as runNum } from './records.mjs';
 import { readSync, writeSync } from './claims.mjs';
@@ -200,7 +200,7 @@ export function openPrs(o) {
     const risk = () => { if (!stateDir) return ''; try { return `Risk rank: ${codeRisk({ dir: riskDir, state: stateDir, base: `refs/remotes/${remote}/${main}`, head: tip }).line}.`; } catch (e) { return `Risk rank: n/a (${String(e.stderr || e.message).trim().split(/\r?\n/)[0]}).`; } };
     if (door) { let why; try { const d = door(branch, tip); why = doorWhy(d); slop = [sizeLine(sizeOfNumstat(git(wt, ['diff', '--numstat', '-z', '-M', `refs/remotes/${remote}/${main}...${tip}`]))), risk(), doorWarns(d)].filter(Boolean).join('\n\n'); } catch (e) { why = `slop check could not run: ${e.message.split(/\r?\n/)[0]}`; } if (why) return res('refused', why); }
     const ahead = Number(git(wt, ['rev-list', '--count', `${head}..${tip}`], { allowFail: true }) || 0);   // merges of main only (the checks above)
-    let dlv = dlvs.find(d => d.state !== 'dropped' && sameRepo(d.data.repo, repo) && d.data.branch === branch) || null;   // RM-b-69: a dropped one ended: its branch's PR is new work's
+    let dlv = findDlv(dlvs, repo, branch, { live: true });   // RM-b-69, pr-title S1: a dropped or superseded one ended: its branch's PR is the live one's (else new work's)
     const list = gh(['pr', 'list', '--repo', slug, '--head', branch, '--base', main, '--state', 'open', '--json', 'url,number,isDraft,autoMergeRequest,title']);
     if (list.code !== 0) return res('refused', `gh pr list failed: ${list.err.trim() || 'exit ' + list.code}`);
     let pr = (() => { try { return JSON.parse(list.out || '[]')[0] || null; } catch { return null; } })(), status = 'open';
@@ -220,7 +220,7 @@ export function openPrs(o) {
       pr = { url, number: Number(url.split('/').pop()) };
       status = 'opened';
     }
-    if (dlv && stateDir && dlv.state !== 'superseded' && dlv.history.findLast?.(h => h.ev === 'pr')?.data?.url !== pr.url)
+    if (dlv && stateDir && dlv.history.findLast?.(h => h.ev === 'pr')?.data?.url !== pr.url)
       record(stateDir, { kind: 'deliverable', ev: 'pr', id: dlv.id, by: 'launcher', data: { url: pr.url, number: pr.number, repo: slug, head: branch, base: main, merge: head, ...(run ? { run } : {}) } }, { views: false });
     // pr-ask S4: merged once its required checks passed (autoMerge); a wait or a refusal never fails merge-land (the PR is open either way) and is kept for this head.
     // hand-landing H1b: never while the controller's verdict holds the deliverable (refused, or no accept under merge.review = controller); look-pr S1: nor its look hold
