@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { claimWork, registerHome, registerProject, allowPair, releaseWork, overlapOf, localClaims, readSync, writeSync, SYNC_FILES } from '../engine/lib/claims.mjs';
+import { claimWork, registerHome, registerProject, allowPair, releaseWork, takeWork, overlapOf, localClaims, readSync, writeSync, SYNC_FILES } from '../engine/lib/claims.mjs';
 import { ClaimsError } from '../engine/lib/claimsref.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 import { fromTemplate } from './helpers/git-template.mjs';
@@ -127,7 +127,7 @@ test('contention: three rejected rounds give queued (claims branch busy); every 
   assert.equal(g.at('work/demo/a/x.json'), null);
 });
 
-test('allow: an owner allow file skips the pair; release removes the claim and the allow files that name it', () => {
+test('allow: an owner allow file skips the pair; release removes the claim and keeps the allow file (RM-b-87: the tick sweeps it)', () => {
   const g = rig(), fa = g.ep('a'), fb = g.ep('b');
   claimWork(fa, me('a', 'x', { scope: ['src/**'] }));
   assert.equal(claimWork(fb, me('b', 'y', { scope: ['src/y/**'] })).queued, true);
@@ -137,8 +137,19 @@ test('allow: an owner allow file skips the pair; release removes the claim and t
   assert.equal(claimWork(fb, me('b', 'y', { scope: ['src/y/**'] })).won, true);
   const rel = releaseWork(fa, { project: 'demo', home: 'a', lane: 'x' });
   assert.equal(rel.ok, true);
-  assert.deepEqual(g.files().sort(), ['work/demo/b/y.json']);
+  assert.deepEqual(rel.kept, ['allow/demo/a~x+b~y.json'], 'the allow files it kept');
+  assert.deepEqual(g.files().sort(), ['allow/demo/a~x+b~y.json', 'work/demo/b/y.json']);
   assert.equal(releaseWork(fa, { project: 'demo', home: 'a', lane: 'x' }).gone, true);
+  assert.equal(claimWork(fa, me('a', 'x', { scope: ['src/**'] })).won, true, 'the lane\'s next claim still passes b\'s');
+});
+
+test('allow: a take over of a stale claim deletes the claim file only; the allow file stays', () => {
+  const g = rig(), fa = g.ep('a'), fb = g.ep('b'), pol = { lease_s: 60, stale_grace_s: 0 };
+  const c = claimWork(fa, me('a', 'x'), { lease_s: 60 });
+  assert.equal(allowPair(fb, { project: 'demo', a: 'a/x', b: 'b/y', now: 0 }).ok, true);
+  const tk = takeWork(fb, { project: 'demo', home: 'a', lane: 'x', seen: { [c.key]: { n: c.n, first_seen_ms: 0 } }, now: 60e3, pol });
+  assert.equal(tk.ok, true);
+  assert.deepEqual(g.files().sort(), ['allow/demo/a~x+b~y.json']);
 });
 
 test('offline: the pre-check holds on the last fetched claims without the network; a new claim with no ledger queues', () => {
@@ -173,7 +184,14 @@ test('cli: norn claim list | allow | release on the ledger remote; release takes
   assert.deepEqual(g.files().filter(k => k.startsWith('allow/')), ['allow/demo/a~x+b~y.json']);
   const r = run(['claim', 'release', 'x', '--project', 'demo', '--machine', mf]);
   assert.equal(r.code, 0, r.err);
+  assert.equal(r.out, 'released: work/demo/a/x.json\nkept allow: allow/demo/a~x+b~y.json (--with-allow deletes it)', 'release prints the kept allow');
+  assert.deepEqual(g.files().sort(), ['allow/demo/a~x+b~y.json', 'work/demo/b/y.json']);
+  claimWork(g.ep('a'), me('a', 'x'));
+  const w = run(['claim', 'release', 'x', '--with-allow', '--project', 'demo', '--machine', mf]);
+  assert.equal(w.code, 0, w.err);
+  assert.equal(w.out, 'released: work/demo/a/x.json\ndeleted allow: allow/demo/a~x+b~y.json', '--with-allow deletes it');
   assert.deepEqual(g.files().sort(), ['work/demo/b/y.json']);
+  assert.equal(run(['claim', 'list', '--with-allow', '--machine', mf]).code, 2, '--with-allow is release\'s alone');
   assert.equal(run(['claim', 'take', 'b/y', '--machine', mf]).code, 2, 'take is S2b');
 });
 
