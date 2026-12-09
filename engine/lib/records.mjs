@@ -1121,6 +1121,14 @@ export function mailboxOf(runs, id, home = null) {
 // a run of this state dir: solo RUN-n; a home its own RUN-<home>-n (the bare home also RUN-n). Another home's run is not in this
 // state (RM-46 S1a: its existence is not checked here)
 const ownRun = (id, home) => RUN_ID_RE.test(id || '') && (home ? [home.id, home.bare_home === home.id ? null : home.id].includes(idHome(id)) : /^RUN-\d+$/.test(id));
+// mail-ended S1: mail reaches only a running run whose mailbox holds the address, and a resume reads its parent's (mailboxOf), so a mail
+// to an ended run has a reader only while a run that continues it is live; on 9 Dec 38 such mails read queued for good, unread and their
+// senders never told. Lost stays open: a lost run comes back (alive) or gets a resume. The walk only from the live runs (a handful)
+const OPEN = [...LIVE, 'lost'];
+function noReader(runs, to, h) {
+  if (OPEN.includes(to.state) || Object.values(runs).some(r => OPEN.includes(r.state) && before(runs, r.id).includes(to.id))) return;
+  fail(`to ${to.id} ended (${to.end?.outcome || to.state}) and no run continues it: no run will read this mail${to.data.lane ? ` - the next run of its lane reads ${laneAddrIn(to.data.lane, h)}` : ''}`);
+}
 function mailGuard(stateDir, e, run, st) {
   if (e.by === 'migration') return;
   const d = e.data || {}, home = homeOf(stateDir), checkin = roleAddrIn('checkin', home?.id), controller = roleAddrIn('controller', home?.id);
@@ -1132,12 +1140,7 @@ function mailGuard(stateDir, e, run, st) {
   };
   if (e.ev === 'create') {
     if (ownRun(d.to, home) && !runs[d.to]) fail(`to ${d.to} does not exist`);
-    // mail-ended S1: mail reaches only a running run whose mailbox holds the address, and a resume reads its parent's (mailboxOf), so a
-    // mail to an ended run has a reader only while a run that continues it is live; on 9 Dec 38 such mails read queued for good, unread
-    // and their senders never told. Lost stays open: a lost run comes back (alive) or gets a resume
-    const open = [...LIVE, 'lost'], to = ownRun(d.to, home) ? runs[d.to] : null;
-    if (to && !open.includes(to.state) && !Object.values(runs).some(r => open.includes(r.state) && before(runs, r.id).includes(d.to)))
-      fail(`to ${d.to} ended (${to.end?.outcome || to.state}) and no run continues it: no run will read this mail${to.data.lane ? ` - the next run of its lane reads ${laneAddrIn(to.data.lane, home?.id)}` : ''}`);
+    if (ownRun(d.to, home)) noReader(runs, runs[d.to], home?.id);
     if (e.by !== 'worker') return;
     const me = needRun();
     if (d.from !== run) fail(`from must be ${run} (a run sends as itself)`);
