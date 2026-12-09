@@ -14,7 +14,7 @@ import { after } from 'node:test';
 const out = process.env.NORN_HANG_PROBE, PROBE_MS = 5000;
 const cut = s => String(s).replace(/(?<![\w.\\/:])(?:file:\/\/\/?)?(?:[A-Za-z]:)?[\\/][^\s"'()]*/g, p => p.replace(/^file:\/+/, '').split(/[\\/]+/).filter(Boolean).slice(-2).join('/'));
 const say = s => { try { fs.appendFileSync(out, cut(s) + '\n'); } catch {} };   // a probe that cannot write must not fail the file
-const ep = e => e ? `${e.host ?? e.ip4 ?? e.ip6 ?? '?'}:${e.port}` : '?';
+const ep = e => e ? `${e.ip4 ?? e.ip6 ?? e.host ?? '?'}:${e.port}` : '?';   // the address, not a resolved host name (that may name the machine)
 // one handle from process._getActiveHandles(), said as what it is (the file's own stdio is not a holder)
 const handle = h => h.spawnargs ? `a child pid ${h.pid}: ${h.spawnargs.join(' ').slice(0, 160)}` : h.listening != null && h.address?.() ? `a listening server on ${typeof h.address() === 'string' ? h.address() : `${h.address().address}:${h.address().port}`}`
   : h.remotePort ? `a socket ${h.localAddress}:${h.localPort} -> ${h.remoteAddress}:${h.remotePort}` : h._idleTimeout != null ? `a timer of ${h._idleTimeout} ms` : `a ${h.constructor?.name ?? typeof h}`;
@@ -26,5 +26,5 @@ const loopHeld = () => {
 };
 if (out) {
   after(() => { setTimeout(loopHeld, PROBE_MS).unref(); });
-  process.on('exit', () => { const w = liveWorkers(); say(`at the exit (the loop had ended): ${w.length ? `${w.length} worker(s) alive, node joins each: ${w.join('; ')}` : 'no worker alive'}`); });
+  process.on('exit', () => { const w = liveWorkers(); say(`at the exit: ${w.length ? `${w.length} worker(s) alive, node joins each: ${w.join('; ')}` : 'no worker alive'}`); });
 }

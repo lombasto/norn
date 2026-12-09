@@ -226,20 +226,25 @@ const runFile = (name, f, i) => new Promise(resolve => {
   fs.mkdirSync(ft);
   // the census dir sits beside the file's temp dir, never in it: a test that lists or cleans its TEMP sees nothing of the census
   const cd = path.join(tmp, `${name}-${i}.census`);
+  // inbox-hang S2: what the file's own process says holds it (tests/helpers/hangprobe.mjs), read at the cap; beside the temp dir, as the census
+  const probe = path.join(tmp, `${name}-${i}.probe`);
   if (census) fs.mkdirSync(path.join(cd, 'trace2'), { recursive: true });
   const t0 = Date.now();
   running.set(f, t0);
   console.log(`ci-suite: start ${f}`);
   const child = spawn(process.execPath, ['--test', '--test-reporter=spec', '--test-reporter-destination=stdout',
-    `--test-reporter=${REPORTER}`, `--test-reporter-destination=${out}`, f], { env: { ...childEnv, TEMP: ft, TMP: ft, TMPDIR: ft, ...(census ? censusEnv(childEnv.NODE_OPTIONS, fwd(preload), cd) : {}) }, windowsHide: true });
+    `--test-reporter=${REPORTER}`, `--test-reporter-destination=${out}`, f], { env: { ...childEnv, TEMP: ft, TMP: ft, TMPDIR: ft, NORN_HANG_PROBE: probe, ...(census ? censusEnv(childEnv.NODE_OPTIONS, fwd(preload), cd) : {}) }, windowsHide: true });
   const buf = [];
   child.stdout.on('data', d => buf.push(d)); child.stderr.on('data', d => buf.push(d));
   let hung = false, ended = false, held = false;
   // DEC-1088: its kills are receipted (kills.mjs: the calling run's state, else <tmp>/norn-kills.jsonl)
   runners.set(f, child.pid);
   let atCap = '';
-  // inbox-hang S1: the listing is taken BEFORE the kill (heldAt names what was alive), and the kill walks that same listing
+  // inbox-hang S1: the listing is taken BEFORE the kill (heldAt names what was alive), and the kill walks that same listing. S2: then what
+  // the process itself said (CI 48208355532: no child alive, the hold was inside it), its lines joined with " / ", capped: one line in the log
   const cap = setTimeout(() => { hung = true; const ps = procList(); atCap = heldAt(child.pid, f, t0, ps, [...runners].filter(([g]) => g !== f).map(([, p]) => p));
+    const said = (fs.existsSync(probe) ? fs.readFileSync(probe, 'utf8') : '').trim().replace(/\s*\n\s*/g, ' / ').replace(/\s+/g, ' ');
+    atCap += said ? `; the process said: ${said.length > 600 ? `${said.slice(0, 600)}...` : said}` : '; the process said nothing';
     killTree(child.pid, { killer: `ci-suite pid ${process.pid}`, reason: `${f}: no exit within the ${capS} s per-file cap` }, ps.length ? { list: () => ps } : {}); }, capS * 1000);
   // close-exit: 'close' waits for every holder of the file's stdout/stderr, so a grandchild that keeps them ended a file never (the
   // cap then killed a dead pid and no 'exit' came again: the shard sat to the job's 60 min timeout). Every exit arms a 5 s bound; past
