@@ -83,6 +83,17 @@ test('lane-pr-wait: Needs you draws Open Inbox only on a lane the Inbox holds a 
   assert.match(acts(lane('apin', 'needs', { ...appr, inbox: 'Q-3' })), /^<button class="primary" data-act="cw-panel" data-id="Q-3">Open Inbox<\/button>/, 'the same PR with an Inbox row of the lane: Open Inbox on that row');
 });
 
+// lane-pr-wait S2: a Parked row leads by the same rule (one helper for both groups): on 9 Dec cache-warm and ctx-1m were parked with no
+// question and no Inbox row, and both still led with Open Inbox onto nothing. Such a row offers its Feed and Archive
+test('lane-pr-wait S2: a Parked row draws Open Inbox only onto its Inbox row, Answer on its question, else Feed and Archive', () => {
+  const acts = l => { const h = renderTab('lanes', { lanes: [l], planned: [] }, { project: 'k', now: Date.now(), laneShow: ['parked'] }); return h.match(/<div class="rowacts">([^]*?)<\/div>/)[1]; };
+  const P = { state: 'parked', st: { state: 'parked', who: 'the check-in' } }, bare = acts(lane('rest', 'parked', P));
+  assert.doesNotMatch(bare, /Open Inbox|cw-panel/, 'no question, no Inbox row: no Open Inbox');
+  assert.deepEqual([...bare.matchAll(/>([^<>]+)<\/(?:button|a)>/g)].map(m => m[1]), ['Feed', 'Archive'], 'its Feed and Archive instead');
+  assert.match(acts(lane('rest', 'parked', { ...P, ask: 'Q-7', inbox: 'Q-7' })), /^<button class="primary" data-act="cw-panel" data-id="Q-7">Answer<\/button>/, 'a question: Answer, on it');
+  assert.match(acts(lane('rest', 'parked', { ...P, inbox: 'DLV-b-9' })), /^<button class="primary" data-act="cw-panel" data-id="DLV-b-9">Open Inbox<\/button>/, 'an Inbox row only: Open Inbox on that row');
+});
+
 test('Needs you = the lanes the Inbox\'s isNeed rows name; its count is never above the badge', { timeout: 120000 }, async () => {
   const f = await fixture();
   try {
