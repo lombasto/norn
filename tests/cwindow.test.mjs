@@ -842,3 +842,19 @@ test('B9 a window that is open when the tail arrives ends at the newest; minimiz
   h.chat.scrollTop = 700; h.chat.fire('scroll'); h.cw.set('minimized'); h.chat.scrollTop = 0; h.cw.set('floating');
   assert.equal(h.chat.scrollTop, 700, 'a place the reader chose is kept over minimize');
 });
+
+// cw-scroll B13 (RM-b-99, the controller's look at B12): in the phone sheet a path's copy control was a framed 44 x 44 box inside the sentence -
+// norn.css's button frame (0,2,1) under the sheet's rule, the line pushed apart, 44 px between the path and the next word. The sheet's rule
+// draws no frame and no fill, keeps its 44 px box (the thumb's) but takes 24 px of the flow (-10 px each side) and no height (its margin box
+// is 0 tall); B12's icon-at-the-foot rule is gone; the path's own stacking is off in the sheet, so the prose's links paint (and are hit) above
+// the box that reaches over them (cwindow-page.test.mjs measures it)
+test('B13 the sheet\'s copy control: no frame, no fill, 24 px in the flow, no line height; B12\'s foot rule gone', () => {
+  const css = fs.readFileSync(path.join(DASH, 'css', 'cwindow.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  const rule = css.match(/\.cw\[data-mode=sheet\] \.pcopy\{([^}]*)\}/)?.[1] ?? '';
+  assert.match(rule, /min-width:44px/); assert.match(rule, /min-height:44px/);
+  assert.match(rule, /(^|;)border:(0|none)(;|$)/, `no frame (norn.css's button rule loses to the sheet's): ${rule}`);
+  assert.match(rule, /(^|;)background:(none|transparent)(;|$)/, `no fill: ${rule}`);
+  assert.match(rule, /(^|;)margin:-22px -10px(;|$)/, `24 px of the flow (44 - 2 x 10) and a margin box 0 tall: ${rule}`);
+  assert.doesNotMatch(css, /\.pcopy\{[^}]*align-items:flex-end/, 'B12\'s icon-at-the-foot rule is gone');
+  assert.match(css, /\.cw\[data-mode=sheet\] \.ppath\{position:static\}/, 'the box paints with the text, under the prose\'s links');
+});
