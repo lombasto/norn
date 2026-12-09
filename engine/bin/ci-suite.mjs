@@ -349,6 +349,8 @@ const pulse = setInterval(() => {
   if (!listing) { listing = true; listProcsAsync().then(ps => { procs = ps; procsN = ps.length ? procsNaming([tmp], ps).length : null; listing = false; }); }
   if (process.platform === 'win32' && !counting) {
     counting = true;
+    // a netstat that failed, timed out, could not start or gave text the parse threw on prints `not listed` (the error is the finding
+    // the line reports); the suite never fails on its count and the next tick tries again
     const done = out => { let line; try { line = tcpLine({ t0, now: Date.now(), count: out == null ? null : tcpCount(out), who: pid => holder(pid, procs, [...runners]) }); } catch { line = tcpLine({ t0, now: Date.now(), count: null }); } console.log(line); counting = false; };
     try { execFile(NETSTAT, ['-anoq', '-p', 'tcp'], { encoding: 'utf8', windowsHide: true, timeout: 30000, maxBuffer: 64 << 20 }, (e, out) => done(e ? null : out)); } catch { done(null); }
   }
