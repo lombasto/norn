@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { headOf, shaOf, mergeBase, saveMemos, worktreeFacts, isAncestorOf } from '../engine/lib/gitfacts.mjs';
+import { headOf, shaOf, mergeBase, saveMemos, worktreeFacts, isAncestorOf, sizeOnly, gitOut } from '../engine/lib/gitfacts.mjs';
 import { pathKey } from '../engine/lib/config.mjs';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
 
@@ -81,4 +81,48 @@ test('worktreeFacts ahead: a worktree 0 commits ahead of main starts no diff (to
   assert.deepEqual(worktreeFacts(s.wt).touched, ['a.txt'], 'without ahead (the other callers): diffed as today');
   const y = commit(s.wt, 'y.txt', 'y\n', 'y'), f = worktreeFacts(s.wt, { ahead: true });
   assert.deepEqual([f.tip, f.commits, f.touched], [y, 1, ['a.txt', 'y.txt']], 'ahead and 1 commit: the same diff');
+});
+
+// stat-dirty S1 (RUN-b-2687): a file committed with CRLF under `eol=lf`, then turned back to LF, is ` M` to `git status` (the index holds
+// the CRLF size) beside an empty `git diff`: sizeOnly names it, through the caller's git, so the path to main and the end record count it clean
+function sizeRepo() {
+  const repo = mkTmp('meta-gf-size-');
+  g(repo, 'init', '-q', '-b', 'main'); g(repo, 'config', 'commit.gpgsign', 'false');
+  commit(repo, '.gitattributes', '* text=auto eol=lf\n', 'attrs');
+  commit(repo, 'f.txt', 'a\r\nb\r\n', 'crlf'); fs.writeFileSync(path.join(repo, 'f.txt'), 'a\nb\n');
+  return repo;
+}
+const status = (repo, ...a) => execFileSync('git', ['-C', repo, 'status', ...a], { encoding: 'utf8', env: GENV, stdio: ['ignore', 'pipe', 'pipe'] }).split('\n').filter(Boolean);
+const runOf = repo => { const run = args => { run.calls.push(args); return gitOut(repo, args); }; run.calls = []; return run; };
+
+test('stat-dirty: a size-only file - `git status --porcelain` names it and sizeOnly gives it back, for v1 lines and for v2 lines', () => {
+  const repo = sizeRepo(), v1 = status(repo, '--porcelain'), v2 = status(repo, '--porcelain=v2', '--branch'), run = runOf(repo);
+  assert.deepEqual(v1, [' M f.txt'], 'git calls it modified'); assert.equal(g(repo, 'diff', '--name-only'), '', 'its content is the index blob');
+  assert.deepEqual([...sizeOnly(v1, run)], ['f.txt']);
+  assert.deepEqual([...sizeOnly(v2, run, { v2: true })], ['f.txt']);
+  assert.equal(run.calls.length, 2, 'one second call per read');
+});
+
+test('stat-dirty: a file whose content changed is not given back', () => {
+  const repo = sizeRepo(); fs.writeFileSync(path.join(repo, 'f.txt'), 'a\nc\n');
+  assert.deepEqual([...sizeOnly(status(repo, '--porcelain'), runOf(repo))], []);
+  assert.deepEqual([...sizeOnly(status(repo, '--porcelain=v2'), runOf(repo), { v2: true })], []);
+});
+
+test('stat-dirty: a staged change, a deleted file and an untracked file never reach the second call; no ` M` entry, no second call', () => {
+  const s = setup();
+  fs.writeFileSync(path.join(s.repo, 'a.txt'), 'a2\n'); g(s.repo, 'add', 'a.txt'); fs.rmSync(path.join(s.repo, 'b.txt')); fs.writeFileSync(path.join(s.repo, 'u.txt'), 'u');
+  for (const [lines, v2] of [[status(s.repo, '--porcelain'), false], [status(s.repo, '--porcelain=v2', '--branch'), true]]) {
+    assert.equal(lines.filter(l => !l.startsWith('#')).length, 3, lines.join('|'));
+    const run = runOf(s.repo); assert.deepEqual([...sizeOnly(lines, run, { v2 })], []); assert.equal(run.calls.length, 0, lines.join('|'));
+  }
+  const run = runOf(s.wt);
+  assert.deepEqual([...sizeOnly(status(s.wt, '--porcelain'), run)], [], 'a clean worktree'); assert.deepEqual([...sizeOnly(['MM f.txt'], run)], [], 'staged and changed');
+  assert.equal(run.calls.length, 0);
+});
+
+test('stat-dirty: the second call fails (a non-zero exit, a timeout, no answer) - an empty Set: never clean on a failed read', () => {
+  const repo = sizeRepo();
+  assert.deepEqual([...sizeOnly(status(repo, '--porcelain'), () => null)], []);
+  assert.deepEqual([...sizeOnly(status(repo, '--porcelain=v2'), () => null, { v2: true })], []);
 });
