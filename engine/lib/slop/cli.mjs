@@ -41,13 +41,15 @@ const waiversAt = (repo, base, state) => [...(state ? activeWaivers(state) : [])
 // slop-warn-text: a new warning is read in the text too (a WARN rule's trial once read as a miss): a row like a BLOCK row, its rule
 // explained once (told: the rules already explained), at most 20; old ones are only a count (main has hundreds). slop-here S1: a rule
 // that could not run and has no BLOCK row (a WARN, a shadow) is one row per reason, its ids then why - the summary's list alone gave a
-// worker seven ids and no reason to copy; that list still names every id. -> { lines, sum: the summary line's tail }
-function warnRows(findings, told, projectDir) {
+// worker seven ids and no reason to copy; that list still names every id. slop-unrun S1: the model rules a check with no voice did not
+// ask (unasked) are one row of their own - not a failure, so never on that list. -> { lines, sum: the summary line's tail }
+function warnRows(findings, told, projectDir, unasked = []) {
   const held = x => x.new && x.level === 'BLOCK' && !x.shadow, soft = findings.filter(x => !x.unrun && !held(x)), warns = soft.filter(x => x.new), shown = warns.slice(0, 20), old = soft.length - warns.length, lines = [], why = new Map();
   for (const x of shown) { lines.push(`${x.shadow ? 'shadow ' : ''}${x.level} ${findingLine(x)}`); if (!told.has(x.rule)) { told.add(x.rule); lines.push(...explainLines(x, { projectDir })); } }
   if (warns.length > shown.length) lines.push(`+${warns.length - shown.length} more new warnings (--json lists all)`);
   for (const x of findings.filter(x => x.unrun && !held(x))) { const w = x.msg.replace(/^could not run: /, ''); why.set(w, [...(why.get(w) || []), x.rule]); }
   for (const [w, ids] of why) lines.push(`could not run ${ids.join(' ')}: ${w}`);
+  if (unasked.length) lines.push(`${unasked.join(' ')}: read at the run end, not here`);
   const listed = warns.length ? ` (${shown.length < warns.length ? `${shown.length} ` : ''}listed above)` : '';
   return { lines, sum: warns.length || old ? `; warnings: ${warns.length} new${listed}, ${old} old${old ? ' (--json lists them)' : ''}` : '' };
 }
@@ -155,7 +157,7 @@ export function slopCmd(argv, { env = process.env, out = console.log, err = cons
       // RM-27: each open finding says what / why / what to do - once per rule (the first of its findings), so ten K2s are not ten copies
       const told = new Set();
       for (const b of blocks) { out((b.waived ? `waived (${b.waived}) ` : 'BLOCK ') + findingLine(b)); if (!b.waived && !b.unrun && !told.has(b.rule)) { told.add(b.rule); for (const l of explainLines(b, { projectDir: project?.project_dir })) out(l); } }
-      const unrun = c.result.findings.filter(x => x.unrun).map(x => x.rule), w = warnRows(c.result.findings, told, project?.project_dir);
+      const unrun = c.result.findings.filter(x => x.unrun).map(x => x.rule), w = warnRows(c.result.findings, told, project?.project_dir, c.result.unasked);
       for (const l of w.lines) out(l);
       out(`slop check: ${open.length} BLOCK${blocks.length > open.length ? ` (+${blocks.length - open.length} waived)` : ''} on ${c.branch ?? head} ${at}, ${c.result.files.length} file(s); ran: ${c.result.ran.join(' ')}${unrun.length ? `; could not run: ${unrun.join(' ')}` : ''}${w.sum}`);
       out(sizeLine(size));
