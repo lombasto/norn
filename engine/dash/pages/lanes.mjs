@@ -138,9 +138,11 @@ const btn = (act, l, word, cls = '', extra = '') => `<button${cls ? ` class="${c
 function actions(l) {
   const feed = l.run ? `<button data-act="lane-feed" data-project="${esc(l.project)}" data-lane="${esc(l.name)}" data-run="${esc(l.run)}" title="Open ${esc(l.run)}'s live feed in this row">Feed</button>` : '';   // S5: opens this row, the feed inside
   const pa = pauseAct(l.pause, l.project, l.run).replace('data-act="run-resume"', 'class="primary" data-act="run-resume"');   // RM-37: Pause / pausing / Resume
-  const arch = btn('archive', l, 'Archive', 'ghost'), inbox = word => `<button class="primary" data-act="cw-panel"${l.ask ? ` data-id="${esc(l.ask)}"` : ''}>${word}</button>`;   // X2d: the controller window's inbox panel, on the lane's question
+  const arch = btn('archive', l, 'Archive', 'ghost'), inbox = (word, id = l.ask) => `<button class="primary" data-act="cw-panel"${id ? ` data-id="${esc(id)}"` : ''}>${word}</button>`;   // X2d: the controller window's inbox panel, on the lane's question
   const url = trackOf(l)?.url, pr = url ? `<a class="btn primary" href="${esc(url)}" target="_blank" rel="noopener">Open PR</a>` : '';
-  const a = { needs: [inbox(l.ask ? 'Answer' : 'Open Inbox'), feed], running: [pa, feed, l.run ? btn('stop', l, 'Stop', '', ` title="${esc(`Stop ${l.run} now: it ends where it is (asks what is meant by it; can't be undone)`)}"`) : ''], stopped: [pa, feed, arch],
+  // lane-pr-wait (owner, 8 Dec: "says open inbox but no message in inbox"): Needs you leads where the owner's part is - the lane's
+  // question, else its Inbox row (lanes.mjs laneRows inbox), else the PR that waits for approval; no Open Inbox onto nothing of it
+  const a = { needs: [l.ask ? inbox('Answer') : l.inbox ? inbox('Open Inbox', l.inbox) : pr, feed], running: [pa, feed, l.run ? btn('stop', l, 'Stop', '', ` title="${esc(`Stop ${l.run} now: it ends where it is (asks what is meant by it; can't be undone)`)}"`) : ''], stopped: [pa, feed, arch],
     waiting: [feed, arch], away: [feed, arch], land: [pr, feed, arch], parked: [inbox('Open Inbox'), feed], archived: [feed, btn('lane-undo', l, 'Unarchive', 'ghost')] }[l.st.group] ?? [feed, arch];
   // only a lane whose acts (lanestate.mjs) hold archive leads with Archive, the primary act - an act, never advice
   const ready = l.st.acts.includes('archive') ? [btn('archive', l, 'Archive', 'primary')] : [];

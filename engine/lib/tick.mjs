@@ -61,6 +61,7 @@ import { tickPaths } from './lanepaths.mjs';
 import { tickProposals, plansProbe } from './proposals.mjs';
 import { lateNotice, cleanMin } from './pause.mjs';
 import { pauseFiles, readPause, stopsTick, stopsCheckins } from './pausemode.mjs';
+import { dropEnded } from './ratelift.mjs';
 import { fedOf } from './claimsref.mjs';
 import { fireDue } from './chatevents.mjs';
 import { listClaims, localClaims, renewWork, releaseWork, observeClaims, isStale, readSync, writeSync, updateSync, claimLeader, leaderKey } from './claims.mjs';
@@ -581,6 +582,8 @@ function tickPass(o, g = {}) {
   { const pz = readPause(paused); if (stopsTick(pz)) { notePaused(state); holdStep(state, tag); return { code: 0, msg: `${tag}: PAUSED (${pz.label}) - exit before status or check-in` }; } }
   fs.mkdirSync(state, { recursive: true });
   ph.lap('pause');
+  // rate-override S1: an ended rate hold lift (STATUS already ignores it) leaves the machine's folder; before the fill, as the pause exit
+  try { const l = dropEnded(state, o.now ? o.now().getTime() : Date.now()); if (l) tickLog(state, `${tag}: rate hold lift${l.by ? ` by ${l.by} until ${l.until}` : ' (no until)'} ended - ${l.file} deleted`); } catch (e) { tickLog(state, `${tag}: rate lift: ${e.message}`); }
   fillStep(state, tag);   // tick-speed S1: before the tick lock (a due not_before or a freed slot, META-GT12)
   ph.lap('fill');
   // controller-window H4: a due reminder of the chat gets its one fire event (chatevents.mjs fireDue) - the chat's wake reads it from the

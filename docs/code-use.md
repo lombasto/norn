@@ -65,6 +65,14 @@ the slots it holds), `meta.json` (since, as of, each path's last call and first 
   MapData's `window.homes` is useAt's `homes` and `window.where` its words (`homesText`), so the legend reads "real use on this computer" or
   "real use on 2 computers (here and home b to <day>)", the drawer adds "counted on 2 computers (...)" when a copy was joined, and the
   Code page's map line (`map.json` `use.where`) says the same.
+- **The map's browser files** (codemapgraph.mjs `browserOf`, RM-a-95 S3): with the source `browser` in the window, a browser file takes
+  the browser's step (its pick, or `each.browser`). One the page never named, JavaScript or TypeScript, is step 0, "loaded, not called in
+  the browser", never "not measured". Its use carries flag 4 and, as its 8th entry, the other source's counts `[called_in, loaded_in,
+  source]`: the drawer's line is the browser's ("in the browser: ran in 30 of 40 runs, 75 %"), its second line the server's ("node: ran
+  in 3 of 2,140 runs, under 1 %"), and a step 0 adds that the page counts only its renders and its actions (see "The browser"). The
+  legend's "never ran" then names browser code the page never called, and "not measured" no longer lists browser code. With no `browser`
+  source in the window the map reads as before: browser code the server never ran is "not measured", browser code the server ran keeps
+  the server's step and flag 2 ("also runs in the browser, not counted there").
 
 ## The readers (never fold, never write)
 
@@ -85,7 +93,8 @@ Use       { ok: true, v: 1, window: { days: 7, from, to } (UTC days, 'YYYY-MM-DD
 FileUse   { source, runs (its source's runs in the window), called_in, loaded_in (number | null: no graph at the fold), calls,
             step (0..4, by called_in; by loaded_in when data_only), last (ms | null: its last call, kept beyond the window),
             seen (ms: the first fold that saw this path), cmds: [[cmd, runs]] (most first), fns: [[name, line, calls]] (most first, at most 20),
-            fns_total (number | null), fns_never (number | null), data_only (bool | null: no function at all), gone (bool: the path is no longer in the repo) }
+            fns_total (number | null), fns_never (number | null), data_only (bool | null: no function at all), gone (bool: the path is no longer in the repo),
+            each?: { [source]: FileUse } (only on a path both `browser` and another source counted: every source's own entry, in the pick's order) }
 FileLines { measured: false, why } | { measured: true, source, runs, called_in, calls, since (ISO: this content's counts start), stale (bool: the file on
             disk is not the counted content: no line is given), max, lines: [[from, to, count]], fns: [[name, line, end_line, calls]] }
             lines: 1-based, inclusive, sorted, not overlapping; count 0 = code in a function or a block that never ran; a line in no entry = it runs
@@ -95,7 +104,8 @@ FileLines { measured: false, why } | { measured: true, source, runs, called_in, 
 - The window is today and the 6 UTC days before it. `runs` and every share are per source, never across sources.
 - A path absent from `files` was counted by no source in the store. A path seen before the window and not in it has `called_in` 0 and
   its `last`.
-- A file's source is the one it was called in most runs of (then loaded).
+- A file's source is the one it was called in most runs of (then loaded). A path counted by `browser` and another source also carries
+  `each`, every source's own entry, since the map and the rank read a browser file by `browser` whichever source the pick is.
 - Both computers (RM-a-93 S2): the window holds this computer's day files plus each other home's copy of its closed days
   (`<state>/homes/<h>/code/use/days/`, see "Shared with the other homes"), every day file read once and summed with the rest. A copy
   ends a day back: today's file never rides, so `homes.<h>.to` is the last day that home has in the window (at best yesterday); a home with

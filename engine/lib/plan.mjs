@@ -220,7 +220,7 @@ export function buildPlan({ project = null, runs = [], ready = [], reading = nul
     return 'waiting';
   };
   // fair-slots item 2: a lane's finished work on its way to main, in the Lanes row's words (lanestate.mjs laneState): its merge queued
-  // (landing), or its PR waiting for your approval (waits-you on its delivery); null = the lane is not on its way to main
+  // (landing: also its open PR that Norn merges once its checks pass), or its PR waiting for your approval (waits-you on its delivery); null = the lane is not on its way to main
   const stOf = new Map(states.map(st => [st.lane, st]));
   const landWords = lane => { const st = lane ? stOf.get(lane) : null;
     return st && (st.state === 'landing' || (st.state === 'waits-you' && st.facts.some(f => f.key === 'delivery'))) ? st.reason : null; };
@@ -427,7 +427,7 @@ export function buildPlan({ project = null, runs = [], ready = [], reading = nul
     if (d.lane && live.some(r => r.data.lane === d.lane)) continue;
     const q = d.lane ? qm.find(x => x.lane === d.lane && !used.has(x.id)) : null;
     if (q) used.add(q.id);
-    const pr = !q && d.pr ? d.pr : null;   // fair-slots item 2: merge-land opened its PR - the owner's approval is what it waits for, not CI
+    const pr = !q && d.pr ? d.pr : null;   // fair-slots item 2: merge-land opened its PR - the lane's words say what it waits for (its checks, Norn, your approval: lanestate.mjs whereOf), not main's CI
     const word = pr ? landWords(d.lane) ?? `PR #${pr.number ?? '?'} open` : ciRed ? 'blocked: CI red on main' : d.red ? 'blocked: its last merge test was red' : q ? mergeRunWord(q.id)
       : String(d.word || '').startsWith('conflict') ? 'needs a conflict fix first' : d.word === 'clean' ? 'ready to merge' : 'not checked against main yet';
     landing.push({ kind: 'work', id: d.id, run: q?.id ?? null, label: d.lane ? label({ lane: d.lane }) : String(d.branch ?? d.id).replace(SHA, ''), branch: d.branch ?? null, what: d.delivers ?? null, word,

@@ -152,7 +152,7 @@ export function laneSnap(world, lane, ix = indexOf(world)) {
     git: world.git ? { at: world.git.at, runs: pick(world.git.runs, ids), worktrees: wts, branches } : null,
     queue: world.queue ? { at: world.queue.at, rows: pick(world.queue.rows, ids) } : null,
     dlv_rows: world.dlv_rows ? { rows: pick(world.dlv_rows.rows, dlvs.map(d => d.id)) } : null,
-    live: pick(world.live, ids), pause: world.pause ?? null, needs: world.needs?.[lane] ?? [], away, archive_days: world.policy?.archiveDays ?? ARCHIVE_DAYS, idle_h: world.policy?.idleH ?? IDLE_H,
+    live: pick(world.live, ids), pause: world.pause ?? null, needs: world.needs?.[lane] ?? [], away, archive_days: world.policy?.archiveDays ?? ARCHIVE_DAYS, idle_h: world.policy?.idleH ?? IDLE_H, auto_merge: world.policy?.autoMerge ?? true,
     roadmap: world.roadmap ? world.roadmap[lane] ?? [] : null, notes: world.notes ?? {}, briefs: world.briefs ?? {} };
 }
 
@@ -207,10 +207,17 @@ function whereOf(r, s) {
     const parked = d.state === 'parked';
     if (n == null) return dlv('dlv', 'awaits its merge', end, { tone: 'blue', parked, ...track('done') });
     // the fact's time is when GitHub gave the answer (the tick's ask), never when a reader rebuilt its rows: an answer read 5 min after
-    // the PR merged is as old as it is (C3 3.1, PR #501). need: approve = yours; read = no answer, so no one is named to move it
+    // the PR merged is as old as it is (C3 3.1, PR #501). need: approve = yours; fix = the controller's (it queues the fix run, which
+    // goes first: usageguard.mjs isPrFix); read = no answer, so no one is named to move it
     const gh = (what, need = null) => ({ where: 'pr', pr: n, what, need, key: 'delivery', src: 'github', at: row?.at ?? null, since: end, tone: 'blue', parked, ...track('pr') });
     if (!row?.state) return gh(`PR #${n}: state not read from GitHub yet`, 'read');
-    return row.auto || row.approved ? gh(`PR #${n} merges when its checks pass`) : gh(`PR #${n} open, awaits your approval`, 'approve');
+    if (row.auto || row.approved) return gh(`PR #${n} merges when its checks pass`);
+    // lane-pr-wait (code-heat's PR #749 read "Waits for you" while Norn waited on its rerun): with policy.pr.auto_merge on Norn merges
+    // the PR itself once its checks pass (mergeland.mjs autoMergeOpen, the tick), so it is yours only where Norn will not - the policy
+    // off, GitHub refused Norn's ask, a draft (Norn leaves drafts alone). The checks word is the tick's answer (prcache.mjs checksWord)
+    if (!s.auto_merge || row.refused || row.draft) return gh(`PR #${n} open, awaits your approval`, 'approve');
+    return row.checks === 'red' ? gh(`PR #${n}: checks red, the controller queues its fix run`, 'fix') : row.checks === 'pending' ? gh(`PR #${n}: checks running, merges when they pass`)
+      : row.checks === 'green' ? gh(`PR #${n}: checks green, Norn merges it on its next tick`) : gh(`PR #${n} merges when its checks pass`);
   }
   // git answers only for the run it scanned, after that run ended (g is null before that)
   const git = (where, what, o = {}) => ({ where, what, key: 'work', src: 'git', at, since: end, ...o });
@@ -525,7 +532,7 @@ function ended(c) {
   if (o === 'auth') return r.end.auth_class === 'vendor' ? c.out('failed', `${r.id} failed: a vendor outage, no login needed`, 'Norn', at) : c.out('failed', `${r.id} failed: login needed - run \`${loginCommand(r.data?.executor)}\``, 'you', at);
   if (!closes && (red || !['done', 'stopped', 'handoff'].includes(o))) return c.out('failed', `${r.id} failed: ${red ? short(r.end.why ?? 'its Done check is red') : `ended without a result (${o ?? 'no outcome'})`}`, 'the controller', at);
   // a PR GitHub has not answered for may wait for you or merge by itself: who moves it is unknown, and the line names no one (C3 3)
-  if (done && w.where === 'pr') return w.need === 'approve' ? c.out('waits-you', `Waits for you: approve PR #${w.pr} (${wr.id}${wr.data?.stage ? `, ${wr.data.stage}` : ''})`, 'you', at) : c.out('landing', `${head}: ${w.what}`, w.need === 'read' ? 'unknown' : 'Norn', at);
+  if (done && w.where === 'pr') return w.need === 'approve' ? c.out('waits-you', `Waits for you: approve PR #${w.pr} (${wr.id}${wr.data?.stage ? `, ${wr.data.stage}` : ''})`, 'you', at) : c.out('landing', `${head}: ${w.what}`, { read: 'unknown', fix: 'the controller' }[w.need] ?? 'Norn', at);
   // a lane held (norn lane claim) for a check: its holder moves it next (MAIL-b-388, solve-shack view3d-wgpu-plan S4)
   const hold = holdOf(l, now);
   if (done && w.where === 'dlv' && hold) {
@@ -622,7 +629,7 @@ export function archiveHeld(s, onMain = []) {
 // and no time rule due returns the kept rows - 0 laneState calls; a time rule due recomputes its lane only. live joins by what the
 // words read (late or not, talked, stale or not), never by its ages: a heartbeat ticking recomputes nothing
 const MEMO = new WeakMap();
-const sigOf = w => [w.dlvs, w.git, w.dlv_rows, w.roadmap, w.notes, w.briefs, w.away, w.queue?.at ?? null, w.paths?.at ?? null, w.probe?.at ?? null, w.home?.id ?? null, w.policy?.archiveDays ?? null, w.policy?.idleH ?? null,
+const sigOf = w => [w.dlvs, w.git, w.dlv_rows, w.roadmap, w.notes, w.briefs, w.away, w.queue?.at ?? null, w.paths?.at ?? null, w.probe?.at ?? null, w.home?.id ?? null, w.policy?.archiveDays ?? null, w.policy?.idleH ?? null, w.policy?.autoMerge ?? null,
   JSON.stringify([w.pause ?? null, w.needs ?? null, Object.entries(w.live || {}).map(([id, v]) => [id, !!v.late, v.talked ?? null, (v.hb_age_ms ?? 0) > STALE_MS])])];
 /** world -> one laneState per lane record, in the records' order (an archived lane only with all: its state is one line, asked for
  *  with the Archived group); the same array back while nothing changed. A lane name only runs carry is no lane and gets no row (C1 F1:

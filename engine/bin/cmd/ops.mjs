@@ -1,4 +1,4 @@
-// `norn status|boot|fill|tick|beat|runs|sched|digest|overlap|branches|dash|remote|smoke|billing|calib|notify|shot` command handlers.
+// `norn status|boot|fill|tick|beat|runs|sched|digest|overlap|branches|dash|remote|smoke|billing|calib|rate|notify|shot` command handlers.
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
@@ -10,7 +10,9 @@ import { migrateBudgetPriced, CACHE_READ_CALIB } from '../../lib/migrate.mjs';
 import { ConfigError, loadProject, loadMachine, metaRoot, updateMachine, pickProject } from '../../lib/config.mjs';
 import { fillAll, fillWords, fillLogFile, queueOf, RunError } from '../../lib/runs.mjs';
 import { providersOf } from '../../lib/executors.mjs';
-import { writeStatus, roadItems } from '../../lib/status.mjs';
+import { writeStatus, roadItems, trailingRate } from '../../lib/status.mjs';
+import { setLift, endLift, readLift, liftOn, LiftError, LIFT_MIN } from '../../lib/ratelift.mjs';
+import { projectStates } from '../../lib/runfacts.mjs';
 import { calibChanges, CalibError } from '../../lib/calib.mjs';
 import { digest, tryDigest } from '../../lib/digest.mjs';
 import { projectOverlap, overlapOn, overlapText } from '../../lib/overlap.mjs';
@@ -455,6 +457,62 @@ export function calibCmd(argv, env, out, err) {
   }
 }
 
+// ---------- rate-override S1 (RM-a-106, DEC-b-200): norn rate - the rate hold and the owner's timed lift of it (ratelift.mjs) ----------
+export const RATE_USAGE = `usage: norn rate [lift [--min N (${LIFT_MIN.min}-${LIFT_MIN.max}, default ${LIFT_MIN.default})] --why W | lift --end [--why W]] [--as owner|dashboard|controller] [--project <name | project.json> | --state D] [--budget F] [--machine F]    (no argument: the trailing 2 h rate, the cap, the verdict and the lift in force. lift: Claude dispatch goes on past the rate cap until now + N min - the measured rate stays shown, the lift ends by itself, binds every project of the state root and is a decision on lane rate-lift; a controller chat quotes the owner in --why; a check-in or a call inside a run is refused, exit 3. --end: the cap holds again at once. Both rewrite every project's STATUS.md and fill the queues)`;
+
+const hm = iso => iso.slice(0, 16) + 'Z';
+// a lift moves the verdict every project reads: each project's STATUS.md and the account reading now, then one detached fill (fillAll
+// walks every project of the state root) - no tick between the owner's act and the start (the fill reads the reading, not the file)
+function restatus(state, m, env, out) {
+  const known = new Map();   // the machine's projects by state dir: their name, policy, executors and CI line, as norn status writes them
+  for (const e of m.machine?.projects ?? []) { try { const p = loadProject(e.config, { meta: m.root }); known.set(path.resolve(p.state), p); } catch { /* a config that does not load: its state still gets a STATUS, by its folder name */ } }
+  for (const s of projectStates(state)) {
+    const p = known.get(path.resolve(s)) ?? null;
+    out(writeStatus({ state: s, project: p?.name ?? path.basename(s), policy: p?.policy, providers: providersOf(p), budget: m.budget, projectsDir: projectsDirOf(m.machine, env), usageJson: m.machine?.usage || {}, ci: p?.ci,
+      cacheFile: path.join(s, 'usage-cache.json'), digest: tryDigest(s, p || {}), roadmap: roadItems(s, p || {}) }).line);
+  }
+  fillOutside(state, 'rate', out);
+}
+
+function showRate(state, r, rateWords, now, out) {
+  const l = liftOn(readLift(state), now.getTime());
+  out(`rate: ${rateWords} -> ${!r.over ? 'within cap' : l ? 'over cap, lifted' : 'OVER CAP: no new Claude dispatch'}`);
+  out(l ? `lift: by ${l.by} since ${hm(l.at)} until ${hm(l.until)} (rate then ${l.rate ?? 'n/a'} %/h vs cap ${l.cap ?? 'none'}; ${l.why}) - ends by itself; end it now: norn rate lift --end` : 'lift: none (norn rate lift --why W lifts the hold for 120 min)');
+}
+// --end: the lift in force ends now, a decision says who ended whose lift -> true when there was one (its STATUS rewrite is the caller's)
+function endRate(state, { by, run, why, now }, out) {
+  const l = endLift(state, { by, run, now: now.getTime() });
+  if (!l) { out('no rate hold lift in force: nothing to end'); return false; }
+  const d = record(state, { kind: 'decision', ev: 'create', by, data: { lane: 'rate-lift', question: 'end the usage rate hold lift?', choice: `ended the lift of ${l.by} (until ${hm(l.until)}) at ${hm(now.toISOString())}`,
+    why: why || `ended by ${by} (norn rate lift --end)`, rate_lift: { by: l.by, at: l.at, until: l.until, rate: l.rate, cap: l.cap, why: l.why, ended: now.toISOString(), ended_by: by } } });
+  out(`ENDED: the rate hold lift of ${l.by} (until ${hm(l.until)}) - the cap holds again (${d.id})`);
+  return true;
+}
+
+export function rateCmd(argv, env, out, err) {
+  try {
+    const lift = argv[0] === 'lift', f = h1Flags(lift ? argv.slice(1) : argv, ['min', 'why', 'end!', 'as', 'project', 'state', 'budget', 'machine']);
+    if (!lift && (f.min !== undefined || f.why !== undefined || f.end || f.as !== undefined)) throw new Usage('--min, --why, --end and --as go with norn rate lift', null);
+    if (f.end && f.min !== undefined) throw new Usage('--end takes no --min', null);
+    const { state } = where(f, env), m = machineOf(f, env), now = new Date(), by = f.as || env.META_ROLE || 'owner', run = env.META_RUN_ID || null;
+    const r = trailingRate({ ...spendSources(m, env), cacheFile: path.join(state, 'usage-cache.json') }, m.budget, now), cap = Number.isFinite(r.cap) ? r.cap : null;
+    if (r.api) { out('API billing: there is no rate hold to lift (no weekly limit, no rate cap; its only hold is the daily $ cap: norn billing)'); return 0; }
+    const rateWords = r.measured ? `trailing 2 h ${(Math.round(r.rate * 100) / 100).toFixed(2)} %/h vs cap ${cap ?? 'none'}` : 'not measured (no usage calibration yet: norn calib)';
+    if (!lift) { showRate(state, r, rateWords, now, out); return 0; }
+    if (f.end) { if (endRate(state, { by, run, why: f.why, now }, out)) restatus(state, m, env, out); return 0; }
+    const l = setLift(state, { by, why: f.why, min: f.min, run, rate: r.rate, cap, now });
+    const d = record(state, { kind: 'decision', ev: 'create', by, data: { lane: 'rate-lift', question: 'lift the usage rate hold?',
+      choice: `lifted until ${hm(l.until).slice(11)} (${(Date.parse(l.until) - now.getTime()) / 60000} min) at ${rateWords}`, why: l.why, rate_lift: { by, at: l.at, until: l.until, rate: l.rate, cap: l.cap, why: l.why } } });
+    out(`LIFTED: the rate hold until ${hm(l.until)} by ${by} - Claude dispatch goes on past the cap; the rate stays shown (${rateWords}); ends by itself (${d.id})`);
+    restatus(state, m, env, out);
+    return 0;
+  } catch (e) {
+    if (e instanceof LiftError) return fail(err, e.message, e.code === 2 && RATE_USAGE, e.code);
+    if (e instanceof Usage || e instanceof ConfigError || e instanceof RunError || e instanceof RecordError) return fail(err, e.message, RATE_USAGE);
+    throw e;
+  }
+}
+
 // ---------- H4: norn notify (owner alert; backend = machine.json notify, default none) ----------
 export const NOTIFY_USAGE = 'usage: norn notify --title T --body B [--priority low|default|high|urgent] [--class ask|merge|alert|fyi] [--file F.png] [--project project.json | --state D] [--machine F]\n       norn notify --flush [--project project.json | --state D] [--machine F]    (fyi = batched into one notice per policy notify.batch_h, default 3 h; --flush sends the batch now)';
 
@@ -512,6 +570,7 @@ export const COMMANDS = {
   smoke: { run: smokeCmd, usage: 'norn smoke [--keep] [--update-goldens]', help: [['Start here', 50, 'norn smoke                       end-to-end self-test in a temp clone (nothing real starts)']] },
   billing: { run: billingCmd, usage: BILLING_USAGE, help: [['Plumbing', 60, 'norn billing                     how the Claude account is paid for: a plan (weekly limit) or API billing']] },
   calib: { run: calibCmd, usage: CALIB_USAGE, help: [['Plumbing', 70, 'norn calib                       record a weekly usage reading']] },
+  rate: { run: rateCmd, usage: RATE_USAGE, help: [['Every day', 75, 'norn rate                        the usage rate and its cap; lift the rate hold for a time (norn rate lift --why W)']] },
   notify: { run: notifyCmd, usage: NOTIFY_USAGE, help: [['Every day', 120, 'norn notify                      send the owner a notice']] },
   shot: { run: (a, _e, o, r) => shotCmd(a, o, r), usage: SHOT_USAGE, help: [['Start here', 70, 'norn shot <url> --out <png>      a screenshot / dashboard walk in a private, signed-out headless browser']] },
 };

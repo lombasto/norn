@@ -232,8 +232,10 @@ function merge(days) {
   }
   return { sources, nograph, paths, skipped };
 }
-/** a path's source: the one it was called in most runs of, then loaded, then the store's first */
-const pick = (bySrc, fallback) => (bySrc ? [...bySrc.entries()].sort((a, b) => b[1].called - a[1].called || b[1].loaded - a[1].loaded)[0] : null) ?? (fallback ? [fallback, null] : null);
+/** a path's sources, the one it was called in most runs of first, then loaded */
+const ordered = bySrc => [...bySrc.entries()].sort((a, b) => b[1].called - a[1].called || b[1].loaded - a[1].loaded);
+/** a path's source: ordered's first, then the store's first */
+const pick = (bySrc, fallback) => (bySrc ? ordered(bySrc)[0] : null) ?? (fallback ? [fallback, null] : null);
 const EMPTY = { called: 0, loaded: 0, calls: 0, cmds: {}, fns: {}, c: {} };
 /** the counted function starts (lines) of a content inside a definition */
 const ranIn = (starts, [, line, end]) => starts.some(l => l >= line && l <= end);
@@ -247,16 +249,22 @@ export function useAt({ state, now = Date.now() }) {
   const m = merge(w.days), files = new Map();
   m.skipped.old_version += w.old;
   for (const p of new Set([...Object.keys(meta.paths), ...m.paths.keys()])) {
-    const mp = meta.paths[p] || {}, [src, e0] = pick(m.paths.get(p), mp.src) || [];
+    const mp = meta.paths[p] || {}, bySrc = m.paths.get(p), [src, e0] = pick(bySrc, mp.src) || [];
     if (!src) continue;
-    const e = e0 || EMPTY, runs = m.sources[src]?.runs || 0, defs = mp.sha ? mp.contents?.[mp.sha]?.defs ?? null : null;
-    const starts = Object.keys(e.c[mp.sha]?.f || {}).map(Number), data_only = defs ? defs.length === 0 : null;
-    const loaded_in = m.nograph[src] ? null : e.loaded;
-    files.set(p, { source: src, runs, called_in: e.called, loaded_in, calls: e.calls,
-      step: data_only ? stepOf(loaded_in ?? 0, runs) : stepOf(e.called, runs), last: mp.last ?? null, seen: mp.seen ?? null,
-      cmds: Object.entries(e.cmds).sort((a, b) => b[1] - a[1]),
-      fns: Object.entries(e.fns).map(([name, [n, line]]) => [name, line, n]).sort((a, b) => b[2] - a[2]).slice(0, 20),
-      fns_total: defs ? defs.length : null, fns_never: defs ? defs.filter(d => !ranIn(starts, d)).length : null, data_only, gone: !!mp.gone });
+    const defs = mp.sha ? mp.contents?.[mp.sha]?.defs ?? null : null, data_only = defs ? defs.length === 0 : null;
+    const entryOf = (src, e) => {
+      const runs = m.sources[src]?.runs || 0, starts = Object.keys(e.c[mp.sha]?.f || {}).map(Number), loaded_in = m.nograph[src] ? null : e.loaded;
+      return { source: src, runs, called_in: e.called, loaded_in, calls: e.calls,
+        step: data_only ? stepOf(loaded_in ?? 0, runs) : stepOf(e.called, runs), last: mp.last ?? null, seen: mp.seen ?? null,
+        cmds: Object.entries(e.cmds).sort((a, b) => b[1] - a[1]),
+        fns: Object.entries(e.fns).map(([name, [n, line]]) => [name, line, n]).sort((a, b) => b[2] - a[2]).slice(0, 20),
+        fns_total: defs ? defs.length : null, fns_never: defs ? defs.filter(d => !ranIn(starts, d)).length : null, data_only, gone: !!mp.gone };
+    };
+    const x = entryOf(src, e0 || EMPTY);
+    // RM-a-95 S3: the map steps a browser file by the page's own counts and shows the server's beside them, so a path both counted
+    // carries every source's entry, in the pick's order; every other path keeps the one pick
+    if (bySrc?.has('browser') && bySrc.size > 1) x.each = Object.fromEntries(ordered(bySrc).map(([k, e]) => [k, entryOf(k, e)]));
+    files.set(p, x);
   }
   const sources = Object.fromEntries(Object.entries(m.sources).map(([k, S]) => [k, { runs: S.runs, kinds: S.kinds, every: S.every }]));
   return { ok: true, v: USE_STORE.v, window: { days: USE_STORE.window_days, from: wd[0], to: wd.at(-1) }, homes: hw.homes, since: meta.since, as_of: meta.as_of, sources, files, skipped: m.skipped };

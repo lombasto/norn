@@ -91,3 +91,40 @@ test('mapData: views.hidden has no test area and no band to or from one; views.s
 test('mapData: the same input gives the same JSON text twice', () => {
   assert.equal(JSON.stringify(mapData(input())), JSON.stringify(mapData(input())));
 });
+
+// RM-a-95 S3: the page's own counts (the source browser, S2) step the browser files; with no such source the map reads as before
+const withBrowser = (set = []) => { const u = use(); u.sources.browser = { runs: 40, kinds: { page: 40 }, every: { page: 1 } }; for (const [f, x] of set) if (x) u.files.set(f, x); else u.files.delete(f); return u; };
+const both = () => ({ ...fu('node', 1000, 600, 4), each: { node: fu('node', 1000, 600, 4), browser: fu('browser', 40, 2, 2, { calls: 2, cmds: [['page', 2]], fns: [['lanesPage', 3, 2]], fns_total: 4, fns_never: 3 }) } });
+
+test('mapData: a browser file the page called takes the browser step', () => {
+  const d = mapData(input({ use: withBrowser([['dash/ui.mjs', fu('browser', 40, 30, 4, { calls: 90 })]]) })), i = at(d, 'dash/ui.mjs'), B = d.sources.findIndex(s => s.name === 'browser');
+  assert.equal(d.step[i], 4, '30 of 40 posts');
+  assert.deepEqual(d.use[i], [30, 40, 90, NOW - 3600e3, NOW - 5 * 86400e3, B, 4, null], 'flag 4: stepped by the browser; no other source counted it');
+  assert.deepEqual(d.fns[i].length, 5); assert.deepEqual(d.cmds[i], [['help', 9], ['run', 5], ['code', 2]]);
+});
+
+test('mapData: a browser file the page never named reads never ran in the browser while the store has the source browser', () => {
+  const d = mapData(input({ use: withBrowser([['dash/ui.mjs', null]]) })), i = at(d, 'dash/ui.mjs'), B = d.sources.findIndex(s => s.name === 'browser');
+  assert.equal(d.step[i], 0, 'not "not measured": the page counts, and never named it');
+  assert.deepEqual(d.use[i], [0, null, 0, null, null, B, 4, null]);
+  assert.equal(d.fns[i], null); assert.equal(d.never[i], null); assert.equal(d.cmds[i], null);
+  const s = mapData(input({ use: withBrowser([['dash/ui.mjs', fu('node', 1000, 0, 0)]]) }));
+  assert.equal(s.step[i], 0, 'a node row of called 0 does not change it');
+  assert.deepEqual(s.use[i][7], [0, 1000, s.sources.findIndex(x => x.name === 'node')], 'the server\'s counts ride along');
+});
+
+test('mapData: a file both ran - the browser\'s step on the square, both sources in its use', () => {
+  const d = mapData(input({ use: withBrowser([['dash/both.mjs', both()]]) })), i = at(d, 'dash/both.mjs'), ix = n => d.sources.findIndex(s => s.name === n);
+  assert.equal(d.step[i], 2, 'the browser\'s step, not the server\'s 4');
+  assert.deepEqual(d.use[i], [2, 40, 2, NOW - 3600e3, NOW - 5 * 86400e3, ix('browser'), 4, [600, 1000, ix('node')]]);
+  assert.deepEqual(d.fns[i], [['lanesPage', 2]]); assert.deepEqual(d.never[i], [3, 4]); assert.deepEqual(d.cmds[i], [['page', 2]]);
+  const p = mapData(input({ use: withBrowser([['dash/both.mjs', { ...both().each.browser, each: both().each }]]) }));
+  assert.deepEqual([p.step[i], p.use[i][7]], [2, [600, 1000, ix('node')]], 'picked as browser: the same answer');
+});
+
+test('mapData: with no browser source the map is as before', () => {
+  const d = mapData(input({ use: (() => { const u = use(); u.files.set('dash/both.mjs', both()); return u; })() }));
+  assert.equal(d.step[at(d, 'dash/ui.mjs')], -1, 'browser code the server never ran: not measured'); assert.equal(d.use[at(d, 'dash/ui.mjs')], null, 'not live: browser code the server never ran');
+  assert.equal(d.step[at(d, 'dash/both.mjs')], 4); assert.equal(d.use[at(d, 'dash/both.mjs')].length, 7); assert.equal(d.use[at(d, 'dash/both.mjs')][6], 2);
+  assert.equal(JSON.stringify(mapData(input())), JSON.stringify(mapData(input({ use: use() }))));
+});
