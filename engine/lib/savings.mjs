@@ -11,7 +11,9 @@
 // RANGE: unit (resume links | lane + stage, classcost.mjs unitKey) x A (200k, 570k, 967k) x drop (calls a plain session would not make:
 // the hand-off writing, and reads of the brief / hand-off / notes / rules / a file an earlier session of the unit read) or keep.
 // Central = lane + stage, 967k, drop. lane and all are the what-if (one session per lane, one for the whole project). Check-ins are
-// priced apart (`checkins`): net = saved - check-in cost, shown as it is when negative (Q-b-14). Reads only; Node built-ins only.
+// priced apart (`checkins`): net = saved - check-in cost, shown as it is when negative (Q-b-14). Node built-ins only.
+// savings S2: the tick (tickSavings, at most once an hour) stores the reading in <state>/savings.json for the Spend page, which reads it and
+// never replays a transcript inside a request (RM-b-82), and one line per closed week in savings-weeks.jsonl (storeSavings).
 import path from 'node:path';
 import fs from 'node:fs';
 import { transcriptTrace, runTranscript } from './standing.mjs';
@@ -19,7 +21,9 @@ import { subFiles } from './agents.mjs';
 import { usageUsd } from './livecost.mjs';
 import { unitKey } from './classcost.mjs';
 import { runCounts, outcomeOf, BOOKKEEPING } from './runcount.mjs';
-import { readEvents } from './records.mjs';
+import { readEvents, loadState } from './records.mjs';
+import { weekStart, parseReset } from './cost.mjs';
+import { atomicWrite } from './policy.mjs';
 
 // SAVINGS.md 3.2, the 47 compactions recorded on this machine: before = 203k minimum, 570k median, 967k a full window (no idle gap)
 export const A_POINTS = [200000, 570000, 967000];
@@ -182,18 +186,50 @@ function projectOf(p, { now, since, ro, memo }) {
   }).sort((a, b) => b.saved_usd - a.saved_usd);
   return { project: p.project, runs: work.length, actual_usd: actual, cli_usd: cliUsd, priced_ratio: cliUsd > 0 ? runsUsd(cli) / cliUsd : null,
     plain, saved, checkins, net: { low: saved.low - checkins.usd, central: saved.central - checkins.usd, high: saved.high - checkins.usd },
-    what_if: { lane: whatIf('lane'), all: whatIf('all') }, units, counts: countsOf(p, inWin, since, now), unmeasured: ended.length - ok.length };
+    what_if: { lane: whatIf('lane'), all: whatIf('all'), a: WHAT_IF_A }, units, counts: countsOf(p, inWin, since, now), unmeasured: ended.length - ok.length };
 }
 
 /**
  * parts: [{ project, items (fold items), state (its state dir: ctx/ orders, guard.jsonl) }] (as usageWeek); o: { now, since | days (7), projectsDir,
  * cache (transcript tails), memo (ended units) } -> { now, since, days, window, projects: [{ project, runs, actual_usd, cli_usd, priced_ratio,
- * plain, saved, net: { low, central, high }, checkins: { ticks, usd }, what_if: { lane, all: { low, high } }, units, counts, unmeasured }], method }
+ * plain, saved, net: { low, central, high }, checkins: { ticks, usd }, what_if: { lane, all: { low, high }, a (the compaction points it spans) }, units, counts, unmeasured }], method }
  */
 export function savingsOf(parts, o = {}) {
   const now = o.now ?? Date.now(), since = o.since ?? now - (o.days ?? 7) * DAY, ro = { projectsDir: o.projectsDir, cache: o.cache || new Map() }, memo = o.memo || new Map();
   return { now: new Date(now).toISOString(), since: new Date(since).toISOString(), days: Math.round((now - since) / DAY * 10) / 10, window: 'rolling',
     projects: parts.map(p => projectOf(p, { now, since, ro, memo })), method: SAVINGS_METHOD };
+}
+
+// ---------- savings S2: the stored reading and the closed weeks (SAVINGS.md 7.4) ----------
+export const savingsFile = state => path.join(state, 'savings.json');
+export const weeksFile = state => path.join(state, 'savings-weeks.jsonl');
+const HOUR = 3600000, MONDAY = Date.parse('1970-01-05T00:00:00Z');   // no plan reset: a week ends Monday 00:00Z
+/**
+ * a savingsOf reading -> savings.json (whole, atomic: the dashboard reads it at any moment), and the week that closed last (at the plan
+ * reset, o.resetAt, else Monday 00:00Z) its one line in savings-weeks.jsonl when this reading is its first in the day after it closed:
+ * the line names the window the reading covers (a rolling 7 days, not the week's exact bounds - no second replay); a later reading skips it
+ */
+export function storeSavings(state, s, o = {}) {
+  fs.mkdirSync(state, { recursive: true }); atomicWrite(savingsFile(state), JSON.stringify(s));
+  const now = Date.parse(s.now), r = Date.parse(parseReset(o.resetAt) ?? o.resetAt ?? ''), end = weekStart(Number.isFinite(r) ? r : MONDAY, now), to = new Date(end).toISOString();
+  if (now - end > DAY) return;
+  let lines = ''; try { lines = fs.readFileSync(weeksFile(state), 'utf8'); } catch { /* no week written yet */ }
+  if (lines.split('\n').some(l => { try { return JSON.parse(l).week_to === to; } catch { return false; /* a torn last line: not this week's */ } })) return;
+  fs.appendFileSync(weeksFile(state), JSON.stringify({ week_to: to, since: s.since, now: s.now, projects: s.projects.map(p => ({ project: p.project, runs: p.runs,
+    actual_usd: p.actual_usd, saved: p.saved, checkins: p.checkins, net: p.net, unmeasured: p.unmeasured })) }) + '\n');
+}
+/**
+ * the tick's phase: the tick's project read again and stored when its reading is an hour old (the replay reads every ended run's
+ * transcript: seconds). The start mark keeps a second tick (or a replay that failed) from starting another inside the hour.
+ * p: the project; o: { now, projectsDir (machine.json's claude.projects_dir, as the guard watch), resetAt } -> a tick.log line, or null (not due)
+ */
+export function tickSavings(p, state, o = {}) {
+  const now = o.now ?? Date.now(), mark = path.join(state, 'savings.started'), age = f => { try { return now - f(); } catch { return Infinity; /* none yet: due */ } };
+  if (age(() => Date.parse(JSON.parse(fs.readFileSync(savingsFile(state), 'utf8')).now)) < HOUR || age(() => Number(fs.readFileSync(mark, 'utf8'))) < HOUR) return null;
+  fs.writeFileSync(mark, String(now));
+  const s = savingsOf([{ project: p.name, items: Object.values(loadState(state).items), state }], { now, projectsDir: o.projectsDir });
+  storeSavings(state, s, { resetAt: o.resetAt }); const x = s.projects[0];
+  return `savings: stored (${x.runs} runs${x.runs ? `, saved about ${usd0(x.saved.central)}, net about ${sgn(x.net.central)}` : ''})`;
 }
 
 // ---------- the words (SAVINGS.md 7.2 / 7.3: always "about", always the range, the check-ins and the net beside the saving) ----------
@@ -208,7 +244,7 @@ export function formatSavings(s) {
     if (!p.runs) { out.push(`  no ended work run with a transcript${p.unmeasured ? `; not measured (${p.unmeasured})` : ''}`, ''); continue; }
     out.push(`  The work cost ${usd2(p.actual_usd)} in ${p.runs} runs. Run as one plain session per task, with no hand-off, the same model calls would have cost about ${usd0(p.plain.central)} (${rng(p.plain)}).`,
       `  saved about ${usd0(p.saved.central)} (${rng(p.saved)}) · check-ins cost ${usd2(p.checkins.usd)} (${p.checkins.ticks}) · net about ${sgn(p.net.central)} (${rng(p.net, sgn)})`,
-      `  what if one plain session per lane: saved ${rng(p.what_if.lane)}; one for the whole project: ${rng(p.what_if.all)} (A 570k to 967k)`,
+      `  what if one plain session per lane: saved ${rng(p.what_if.lane)}; one for the whole project: ${rng(p.what_if.all)} (A ${k(p.what_if.a[0])} to ${k(p.what_if.a.at(-1))})`,
       `  priced / CLI cost: ${p.priced_ratio === null ? '-' : p.priced_ratio.toFixed(3)} (the price table is an estimate; the CLI's own figure ${usd2(p.cli_usd)})${p.unmeasured ? ` · not measured (${p.unmeasured}): no transcript` : ''}`);
     const multi = p.units.filter(u => u.sessions > 1), one = p.units.length - multi.length;
     if (multi.length) {

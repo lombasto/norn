@@ -205,16 +205,13 @@ test('every process the cov variant\'s build and its checks start has LLVM_PROFI
   for (const x of seen) assert.ok(under(x.env?.LLVM_PROFILE_FILE), `${x.c === 'cargo' ? `cargo ${x.a0}` : 'version'}: LLVM_PROFILE_FILE ${x.env?.LLVM_PROFILE_FILE ?? 'unset'}`);
 });
 
-test('setup and run start never build the cov variant: partsOf / ensureParts name release binaries only; only `norn code use rust build` asks for cov', async () => {
+test('setup and run start never build the cov variant: partsOf / ensureParts name release binaries only (who asks for cov: tests/repo-greps.test.mjs)', async () => {
   const t = mkTmp('rb-nocov-'), wt = path.join(t, 'wt'); checkout(wt, { dirs: ['hook-rs', 'code-rs', 'jobguard-rs'] });
   const list = partsOf({ parts: [], worktree: wt }), seen = [];
   assert.ok(list.every(x => !/-cov(\.exe)?$/.test(x.exe)));
   const r = await ensureParts(list, { run: version, cc: () => null, cargo: async (a, ms, env) => { seen.push({ a, env }); return cargoSync(path.basename(srcArg(a)) === 'code-rs' ? 'norn-code' : path.basename(srcArg(a)) === 'hook-rs' ? 'norn-hook' : 'norn-jobguard')(a); } });
   assert.equal(r.ok, true, r.why);
   assert.ok(seen.length >= 3 && seen.every(x => !/instrument-coverage/.test(x.env?.RUSTFLAGS ?? '') && !/-cov$/.test(x.a[x.a.indexOf('--target-dir') + 1])));
-  const engine = path.join(import.meta.dirname, '..', 'engine'), mjs = d => fs.readdirSync(d, { withFileTypes: true }).flatMap(e => e.isDirectory() ? mjs(path.join(d, e.name)) : e.name.endsWith('.mjs') ? [path.join(d, e.name)] : []);
-  const askers = mjs(engine).filter(f => /\bcov: true\b/.test(fs.readFileSync(f, 'utf8'))).map(f => path.relative(engine, f).split(path.sep).join('/'));
-  assert.deepEqual(askers, ['lib/codeusecli.mjs'], 'setup, smoke, the supervisor and the Done check never pass cov');
 });
 
 test('no llvm-tools is one reason naming the rustup command; found, both tools are the toolchain\'s own', () => {
