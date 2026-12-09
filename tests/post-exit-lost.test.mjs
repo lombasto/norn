@@ -37,7 +37,11 @@ function sandbox({ stale = STALE } = {}) {
 const sweptWhy = (d, ids) => ids.map(id => { const l = d.item(id)?.history.findLast(h => h.ev === 'lost')?.data; return `${id} lost, cause ${l?.cause}: ${l?.why}`; }).join('; ');
 
 test('a hand-off whose end steps outlast the stale limit: swept all along, the run reads ended / handoff, never lost', async () => {
-  const d = sandbox(), id = d.run(), swept = [];
+  const d = sandbox(), pre = path.join(d.t, 'slow-boot.cjs'), swept = [];
+  fs.writeFileSync(pre, `if (require('node:worker_threads').isMainThread && /supervisor\\.mjs$/.test(process.argv[1] || '')) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ${STALE * 1.3});\n`);
+  const was = process.env.NODE_OPTIONS;
+  process.env.NODE_OPTIONS = `${was ? was + ' ' : ''}--require ${JSON.stringify(pre)}`;
+  let id; try { id = d.run(); } finally { if (was === undefined) delete process.env.NODE_OPTIONS; else process.env.NODE_OPTIONS = was; }
   const it = await waitFor(() => { swept.push(...sweepLost(d.state, { staleMs: STALE, load: () => 0 })); const x = d.item(id); return settled(x) && x; });
   assert.deepEqual(swept, [], `never swept lost during its end steps - ${sweptWhy(d, swept)}`);
   assert.equal(it.history.some(h => h.ev === 'lost'), false, it.history.map(h => h.ev).join(' '));
