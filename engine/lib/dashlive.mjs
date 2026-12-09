@@ -73,9 +73,9 @@ function spawnDash({ root, env, log }) {
   return c;
 }
 
-/** this install's fresh dashboard: the record's pid alive on the configured port, started at or after `since` (ms), answering url | null */
-async function freshDash(root, port, url, since) {
-  const r = readDash(root);
+/** this install's fresh dashboard: the record r (read once by the caller) names a pid alive on the configured port, started at or after
+ * `since` (ms), and url answers | null */
+async function freshDash(r, port, url, since) {
   return r && pidAlive(r.pid) && r.port === port && Date.parse(r.started) >= since && await answers(url) ? r : null;
 }
 
@@ -92,16 +92,16 @@ async function stopRecorded(root, pid, procs) {
 }
 
 /**
- * o: { root, port, bind, env, procs (listProcs), holder (portHolder), start (spawnDash: ({ root, env, log }) -> { pid }), timeoutMs,
+ * o: { root, port, bind, env, procs (listProcs), holder (portHolder), read (readDash: root -> record | null), start (spawnDash: ({ root, env, log }) -> { pid }), timeoutMs,
  * settleMs, keep }. Resolves { pid, url, stopped (old pid | null), running (keep: the recorded dashboard answered, nothing started),
  * by: 'other' (another restart of this install won the port: pid is its fresh dashboard) }; throws DashError (the port taken by a
  * process that is not the install's fresh dashboard, the new dashboard not answering). settleMs bounds the wait for the winner's
  * record (the port taken before the spawn; our child gone). keep = `norn dash --background` (proc-hygiene 7): a dashboard started
  * from a shell opens no console window.
  */
-export async function dashRestart({ root, port, bind = '127.0.0.1', env = process.env, procs = listProcs, holder = portHolder, start = spawnDash, timeoutMs = 30000, settleMs = 5000, keep = false }) {
+export async function dashRestart({ root, port, bind = '127.0.0.1', env = process.env, procs = listProcs, holder = portHolder, read = readDash, start = spawnDash, timeoutMs = 30000, settleMs = 5000, keep = false }) {
   const t0 = Date.now(), url = `http://${bind}:${port}/`;
-  const rec = readDash(root);
+  const rec = read(root);
   if (keep && rec && pidAlive(rec.pid) && rec.port === port && await answers(url)) return { pid: rec.pid, url, stopped: null, running: true };
   const stopped = rec && pidAlive(rec.pid) ? await stopRecorded(root, rec.pid, procs) : null;
   if (rec) clearDash(root, rec.pid);
@@ -109,7 +109,7 @@ export async function dashRestart({ root, port, bind = '127.0.0.1', env = proces
   if (!await until(() => portFree(port, bind), stopped ? 5000 : 0)) {
     // another restart of this install may have won the port: its child records itself in its listen callback, so settleMs is plenty
     let other = null;
-    await until(async () => !!(other = await freshDash(root, port, url, t0)), settleMs);
+    await until(async () => !!(other = await freshDash(read(root), port, url, t0)), settleMs);
     const h = holder(port);
     if (other && h?.pid === other.pid) return { pid: other.pid, url, stopped, by: 'other' };
     throw new DashError(`port ${port} (${bind}) is taken by ${h ? `pid ${h.pid} ${h.name}${h.cmd ? ` (${h.cmd.trim()})` : ''}` : 'an unknown process'}`
@@ -118,11 +118,13 @@ export async function dashRestart({ root, port, bind = '127.0.0.1', env = proces
   const log = path.join(root, 'local', 'dash.log');
   const c = await start({ root, env, log }), spawned = Date.now();
   // up = our child recorded and answering, or another restart's fresh dashboard (ours then ends on EADDRINUSE). Once our child is
-  // gone the winner's record gets settleMs: it is written the moment the winner listens, which is before our child could fail
+  // gone the winner's record gets settleMs: it is written the moment the winner listens, which is before our child could fail. One read
+  // per poll decides both: a second read could catch our own child's record landing in between and call it another's (CI 48312508245)
   let mine = false, other = null, gone = 0;
   await until(async () => {
-    if (readDash(root)?.pid === c.pid) return (mine = await answers(url));
-    if ((other = await freshDash(root, port, url, t0))) return true;
+    const r = read(root);
+    if (r?.pid === c.pid) return (mine = await answers(url));
+    if ((other = await freshDash(r, port, url, t0))) return true;
     gone ||= pidAlive(c.pid) ? 0 : Date.now();
     return gone > 0 && Date.now() - gone > settleMs;
   }, timeoutMs);
