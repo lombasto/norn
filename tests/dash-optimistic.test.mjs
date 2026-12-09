@@ -6,6 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createOutbox, sendingRow, pendingDirRow, chatFold, threadRow, homeEvents, renderThread } from '../engine/dash/home.mjs';
 import { inbox, sendingMsg, failNote, liveMsg } from '../engine/dash/pages/inbox.mjs';
+import { icon } from '../engine/dash/icons.mjs';
 import { fx, freshOf, play, enterNew, ENTER_MS, SWAP_MS } from '../engine/dash/norn/motion.mjs';
 
 test('the outbox: a send is pending at once, a second one under its key sends nothing; the server confirms it (gone) or refuses it (failed, its reason)', () => {
@@ -37,9 +38,9 @@ test('the rows: pending = the list\'s own markup with a sending mark; failed = t
   assert.doesNotMatch(sendingRow('x', { msg: 'm' }), /reload-keep/);
   const ans = sendingMsg('Q-1', 'a <b>', { msg: 'refused', project: 'p' });
   assert.match(ans, /^<li class="qmsg own qfailed" id="qsend-Q-1" role="alert"><span class="small qfail">you · not sent: refused<\/span><div>a &lt;b&gt;<\/div>/);
-  assert.match(ans, /<button class="ghost" data-act="answer-retry" data-id="Q-1" data-project="p">Retry<\/button>/);
+  assert.match(ans, /<button class="ghost" data-act="answer-retry" data-id="Q-1" data-project="p"><svg[^>]*>.*?<\/svg>Retry<\/button>/);
   assert.equal(sendingMsg('Q-1', 'x', null), sendingMsg('Q-1', 'x'), 'pending: the S1 mark');
-  assert.equal(failNote('no', false, { id: 'Q-2', project: 'p' }), '<span class="small qfail" role="alert">Not sent: no <button class="ghost" data-act="answer-retry" data-id="Q-2" data-project="p">Retry</button></span>', 'a tap with no words: the reason and a Retry beside its button');
+  assert.equal(failNote('no', false, { id: 'Q-2', project: 'p' }), `<span class="small qfail" role="alert">Not sent: no <button class="ghost" data-act="answer-retry" data-id="Q-2" data-project="p">${icon('retry')}Retry</button></span>`, 'a tap with no words: the reason and a Retry beside its button');
   const dp = pendingDirRow(3, { text: 'ship <it>', state: 'pending' }), df = pendingDirRow(3, { text: 'ship <it>', state: 'failed', msg: 'too long' });
   for (const r of [dp, df]) assert.equal((r.match(/<td/g) || []).length, 6, 'a record row\'s six cells (pages/ledger.mjs row)');
   assert.match(dp, /^<tr class="rec-pending" id="rec-pending-3" data-state="pending">/); assert.match(dp, /sending \.\.\.[\s\S]*ship &lt;it&gt;/); assert.doesNotMatch(dp, /Retry/);

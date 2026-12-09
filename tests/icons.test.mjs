@@ -12,7 +12,7 @@ const DASH = path.join(import.meta.dirname, '..', 'engine', 'dash');
 
 test('every icon is one <svg viewBox="0 0 16 16"> hidden from the reader, coloured by currentColor only; an unknown name throws', () => {
   const names = Object.keys(ICONS);
-  for (const n of ['min', 'float', 'dock', 'max', 'sliders', 'inbox', 'chat', 'bell', 'up', 'down', 'play', 'done', 'gear']) assert.ok(names.includes(n), `${n} in the set`);
+  for (const n of ['min', 'float', 'dock', 'max', 'sliders', 'inbox', 'chat', 'bell', 'up', 'down', 'play', 'done', 'gear', 'undo', 'reload']) assert.ok(names.includes(n), `${n} in the set`);   // cw-scroll B12: Undo's and Reload's
   for (const n of names) {
     const s = icon(n);
     assert.equal((s.match(/<svg /g) || []).length, 1, `${n}: one svg`); assert.match(s, /^<svg viewBox="0 0 16 16" /, n); assert.match(s, /<\/svg>$/, n);

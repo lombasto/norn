@@ -8,6 +8,7 @@ import http from 'node:http';
 import { fixture } from './helpers/dash-fixture.mjs';
 import { createPost, reloadHold, newerLine } from '../engine/dash/home.mjs';
 import { failNote } from '../engine/dash/pages/inbox.mjs';
+import { icon } from '../engine/dash/icons.mjs';
 
 // one connection per request (the fixture's rule: a pooled socket does not outlive the restart)
 const raw = (url, { route = '/', method = 'GET', headers = {}, body } = {}) => new Promise((res, rej) => {
@@ -120,5 +121,5 @@ test('the self-reload waits while anything would be lost - a send in flight, an 
 test('the two lines: the quiet "older page" line with its reload button, and a refusal\'s reload button beside the control', () => {
   assert.equal(newerLine('you stop typing'), 'This page is older than the running dashboard · it reloads by itself once you stop typing · <button class="lnk" data-act="reload-keep" title="Reload this page now: what you typed is kept">reload now</button>');
   assert.match(newerLine(null), /^This page is older than the running dashboard · reloading \.\.\.$/);
-  assert.equal(failNote('this page <old>', true), '<span class="small qfail" role="alert">Not sent: this page &lt;old&gt; <button class="ghost" data-act="reload-keep">Reload (your text is kept)</button></span>');
+  assert.equal(failNote('this page <old>', true), `<span class="small qfail" role="alert">Not sent: this page &lt;old&gt; <button class="ghost" data-act="reload-keep">${icon('reload')}Reload (your text is kept)</button></span>`);
 });

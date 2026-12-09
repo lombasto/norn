@@ -60,7 +60,7 @@ test('the Inbox and Home draw a held closed thread as resolved, with its closing
   assert.match(html, /<article class="q[^"]*" id="q-Q-1">[\s\S]*Q-1 resolved/);
   assert.match(html, /class="small qans"><b>\(any\)<\/b>/, 'the answer line');
   assert.match(html, /<li class="qmsg ctl qclosing" id="qm-Q-1-5">[\s\S]*Ruled in your words, any number\./, 'the closing reply, marked');
-  assert.match(html, /<button class="primary" data-act="got-it" data-project="p" data-id="Q-1" data-seen="5">Got it<\/button>/);
+  assert.match(html, /<button class="primary" data-act="got-it" data-project="p" data-id="Q-1" data-seen="5"><svg[^>]*>.*?<\/svg>Got it<\/button>/, 'B12: the tick and the words');
   assert.doesNotMatch(html, /role="radio|data-act="answer|<textarea|id="inbox-resolved"/);
   assert.equal(needsYou([HELD]), 1, 'an unread closing reply needs you: one count everywhere');
   const home = renderThread(homeEvents({ needs: [HELD] }), { project: 'p' });
