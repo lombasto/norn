@@ -221,6 +221,17 @@ const cmdHead = cmd => { const s = String(cmd || '').replace(/"((?:[A-Za-z]:)?[\
 const userName = (() => { try { return os.userInfo().username; } catch { return ''; /* a uid with no passwd entry (a container): no user name to cut, the home dir still is */ } })();
 const reOf = s => new RegExp(s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/(\\\\|\/)+/g, '[\\\\/]+'), 'gi');
 const scrub = s => [[os.homedir(), '~'], [userName, '<user>']].reduce((t, [v, to]) => v ? t.replace(reOf(v), to) : t, s);
+// inbox-hang S3: the probe's lines joined with " / ", one line in the log. Over SAID_CUT it keeps the first line and the end (whole lines
+// from the end that fit: the last sample is the one to read), not the start only; S2's 600 cut a 3-sample text at its first sample
+const SAID_CUT = 1500;
+const saidCut = text => {
+  const ls = text.split(/\s*\n\s*/).map(l => l.replace(/\s+/g, ' ')).filter(Boolean), all = ls.join(' / ');
+  if (all.length <= SAID_CUT) return all;
+  const first = ls[0].length > SAID_CUT / 2 ? `${ls[0].slice(0, SAID_CUT / 2)}...` : ls[0];
+  let i = ls.length; while (i > 1 && first.length + ls.slice(i - 1).join(' / ').length + 9 <= SAID_CUT) i--;
+  const end = ls.slice(Math.max(i, 1)).join(' / ');
+  return `${first} / ... / ${end || `...${all.slice(-(SAID_CUT - first.length - 12))}`}`;
+};
 const heldAt = (pid, f, t0, ps, others) => {
   if (!ps.length) return 'the process listing at the cap failed';
   const now = Date.now(), byPid = new Map(ps.map(p => [p.pid, p])), tree = treeOf(pid, ps).filter(p => byPid.has(p.pid)), mine = new Set(tree.map(p => p.pid));
@@ -255,8 +266,8 @@ const runFile = (name, f, i) => new Promise(resolve => {
   // inbox-hang S1: the listing is taken BEFORE the kill (heldAt names what was alive), and the kill walks that same listing. S2: then what
   // the process itself said (CI 48208355532: no child alive, the hold was inside it), its lines joined with " / ", capped: one line in the log
   const cap = setTimeout(() => { hung = true; const ps = procList(); atCap = heldAt(child.pid, f, t0, ps, [...runners].filter(([g]) => g !== f).map(([, p]) => p));
-    const said = (fs.existsSync(probe) ? fs.readFileSync(probe, 'utf8') : '').trim().replace(/\s*\n\s*/g, ' / ').replace(/\s+/g, ' ');
-    atCap += said ? `; the process said: ${said.length > 600 ? `${said.slice(0, 600)}...` : said}` : '; the process said nothing';
+    const said = saidCut((fs.existsSync(probe) ? fs.readFileSync(probe, 'utf8') : '').trim());
+    atCap += said ? `; the process said: ${said}` : '; the process said nothing';
     killTree(child.pid, { killer: `ci-suite pid ${process.pid}`, reason: `${f}: no exit within the ${capS} s per-file cap` }, ps.length ? { list: () => ps } : {}); }, capS * 1000);
   // close-exit: 'close' waits for every holder of the file's stdout/stderr, so a grandchild that keeps them ended a file never (the
   // cap then killed a dead pid and no 'exit' came again: the shard sat to the job's 60 min timeout). Every exit arms a 5 s bound; past
