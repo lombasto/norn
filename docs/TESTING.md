@@ -119,7 +119,8 @@ rounds); the scope hook enforces it at each test command and the run-end Done ch
 - **A content grep over the tree runs in every pick.** A row that reads the text of every engine/ or docs/ file (a retired name is
   gone, a key has a reader) turns red on an edit anywhere, which no import or listing pick sees. The ones under 2 s live in
   tests/repo-greps.test.mjs, which says `// reads: **` and so is picked by every change, beside tests/lint.test.mjs and
-  tests/layout.test.mjs (the whole-tree checks of tests/reads-headers.test.mjs).
+  tests/layout.test.mjs (the whole-tree checks of tests/reads-headers.test.mjs). A file whose every row reads one shared walk
+  stays whole and says `// reads: **` itself: tests/lane-state-guard.test.mjs and tests/tmpdir-guard.test.mjs.
 - **A module that loads a folder declares it.** A module imported by a computed path (engine/lib/folder.mjs `loadFolder`: a
   command or route module registers by being in its folder) is in no import line, so no pick and no key would see it. The
   module that loads the folder says so in its leading comment, beside where a test says `// reads:`, and with the same globs:
