@@ -49,7 +49,13 @@ export function createChatView({ doc = globalThis.document, get, frame = fn => g
     nb.setAttribute('aria-label', fresh ? `${fresh} new message${fresh === 1 ? '' : 's'}, go to the newest` : 'go to the newest message');
   }
   const arrived = e => { if (!pin.end && WORDS.has(e?.kind)) { fresh++; badge(); } };
-  nb.addEventListener('click', () => { pin = { top: root.scrollTop, end: true }; toEnd(); badge(); });
+  // B10b: the press hides the focused button, which dropped the focus to the page body; it goes to the scroller (a script-only stop: the
+  // arrow keys and Page Up scroll the thread, Tab goes on to the box), not to the box - on a phone that opens the keyboard over the lines
+  // A Tab from the scroller itself would enter its first control (older messages, at the top: the thread jumps up), so it starts from the
+  // foot, its last child, and the browser's own Tab goes on past the thread
+  root.tabIndex = -1; foot.tabIndex = -1;
+  root.addEventListener('keydown', e => { if (e.key === 'Tab' && !e.shiftKey && e.target === root) foot.focus({ preventScroll: true }); });
+  nb.addEventListener('click', () => { pin = { top: root.scrollTop, end: true }; toEnd(); badge(); root.focus({ preventScroll: true }); });
   let project = null, fold = chatFold(), cursor = 0, next = 0, loading = null, early = [], st = {}, filter = 'all', side = [], seq = 0;
   const rows = new Map(), liveTools = new Map(), turns = [];   // key -> { e, li }; a tool id -> its row's key (a live start before its line)
   let stream = null, turn = null, ticker = null;   // stream: the answer being written { li, node, buf, queued }; turn: the open turn record

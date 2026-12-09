@@ -284,8 +284,39 @@ async function newestRow([w, h], phone) {
     const e = JSON.parse(await pg.ev(endOf));
     assert.ok(e.last <= e.box + 1 && e.last >= e.box - 4, `a click puts the newest row at the scroller's bottom: ${JSON.stringify(e)}`);
     assert.equal(JSON.parse(await pg.ev(newest)).btn, null, 'and the button is gone');
+    // B10b: the press leaves the focus on the scroller (not the page body): Page Up and End scroll the thread; at its end Tab goes on to the box
+    assert.equal(await pg.ev(`document.activeElement?.id`), 'thread', 'the focus on the thread\'s scroller');
+    const key = async d => { for (const type of ['keyDown', 'keyUp']) await pg.send('Input.dispatchKeyEvent', { type, ...d }); };
+    await key({ key: 'PageUp', code: 'PageUp', windowsVirtualKeyCode: 33 }); let pu = e.top; for (let i = 0; i < 20 && pu >= e.top - 100; i++) { await new Promise(r => setTimeout(r, 100)); pu = JSON.parse(await pg.ev(endOf)).top; }
+    assert.ok(pu < e.top - 100, `Page Up scrolls the thread: ${e.top} -> ${pu}`);
+    await key({ key: 'End', code: 'End', windowsVirtualKeyCode: 35 }); assert.ok(await pg.until(`(() => { const s = document.getElementById('thread'); return s.scrollHeight - s.scrollTop - s.clientHeight < 4 && document.querySelector('#cwin .chat-newest').hidden; })()`, 5000), 'End: back at the end, no button');
+    await key({ key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 }); assert.equal(await pg.ev(`document.activeElement?.id`), 'cw-text', 'Tab goes on to the box');
     assert.equal(await pg.ev(`document.documentElement.scrollWidth <= innerWidth + 1`), true, 'no sideways scroll');
   } finally { await pg.close(); await f.done(); }
 }
 test('the browser: at 1440 x 900, scrolled up in the docked window, a "newest" button over the thread counts the new lines and a click goes to the end', { skip: skipWhy, timeout: 180000 }, () => newestRow([1440, 900], false));
 test('the browser: at 390 x 844, scrolled up in the sheet, a "newest" button of 44 px over the thread counts the new lines and a click goes to the end', { skip: skipWhy, timeout: 180000 }, () => newestRow([390, 844], true));
+
+// cw-scroll B10b (RM-b-99, the controller's look of B10): the Norn look squares every button (norn.css), but in the sheet the newest button
+// was a 22 px pill - the sheet's rule (0,3,0) beat the look's button rule (0,2,1) - so one button had two shapes in one look. Under the
+// Norn look it is square in every mode with the look's hard shadow (no blur); the classic look keeps its pill. Its computed corner and shadow
+const shape = `(() => { const cs = getComputedStyle(document.querySelector('#cwin .chat-newest')); return JSON.stringify({ mode: document.getElementById('cwin').dataset.mode, rad: cs.borderTopLeftRadius, shadow: cs.boxShadow, h: cs.height }); })()`;
+test('the browser: the "newest" button is square with a hard shadow under the Norn look (1440 docked and floating, the 390 sheet), a pill under the classic look', { skip: skipWhy, timeout: 300000 }, async () => {
+  const f = await fixture();
+  try {
+    for (const [look, theme, [w, h], mode] of [['norn', 'dark', [1440, 900], 'docked'], ['norn', 'light', [1440, 900], 'floating'], ['norn', 'dark', [390, 844], 'sheet'], ['norn', 'light', [390, 844], 'sheet'], ['classic', 'light', [1440, 900], 'docked'], ['classic', 'light', [390, 844], 'sheet']]) {
+      const pg = await openPage([Math.max(w, 500), h]), U = `${f.url}/?project=kestrel&tab=lanes&look=${look}&theme=${theme}`;
+      try {
+        if (w < 700) await pg.send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 2, mobile: true });
+        await pg.go(U); assert.ok(await pg.until(`document.body.dataset.ready === 'lanes'`, 90000), 'Lanes painted');
+        await pg.ev(`localStorage.setItem('meta-cw', JSON.stringify({ mode: '${mode === 'sheet' ? 'docked' : mode}', open: '${mode === 'sheet' ? 'docked' : mode}' })), true`);   // a phone shows a stored open mode as the sheet
+        await pg.go(U); assert.ok(await pg.until(`document.getElementById('cwin')?.dataset.mode === '${mode}' && !!document.querySelector('#cwin .chat-newest')`, 90000), `the window ${mode} with its button`);
+        const s = JSON.parse(await pg.ev(shape)), at = `${look} ${theme} ${w} ${mode}: ${JSON.stringify(s)}`;
+        if (look === 'norn') { const px = (s.shadow.match(/-?[\d.]+px/g) ?? []).map(parseFloat);
+          assert.equal(s.rad, '0px', `square: ${at}`); assert.ok(px.length >= 3 && px[0] > 0 && px[1] > 0 && px[2] === 0, `a hard offset shadow, no blur: ${at}`); }
+        else assert.notEqual(s.rad, '0px', `the classic pill: ${at}`);
+        assert.equal(s.h, w < 700 ? '44px' : '30px', `its height unchanged: ${at}`);
+      } finally { await pg.close(); }
+    }
+  } finally { await f.done(); }
+});

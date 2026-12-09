@@ -282,6 +282,11 @@
    to its left (no blur, no translucency: the lock). Dark's --shadow is the page's own ground, so dark draws it in the line colour */
 :root.norn[data-ground=dark] .cw[data-mode=floating], :root.norn[data-ground=dark] .cw[data-mode=minimized] { box-shadow: calc(3 * var(--px)) calc(3 * var(--px)) 0 var(--line); }
 :root.norn[data-ground=light] .cw[data-mode=floating], :root.norn[data-ground=light] .cw[data-mode=minimized] { box-shadow: calc(3 * var(--px)) calc(3 * var(--px)) 0 var(--shadow); }
+/* cw-scroll B10b: the chat's "newest" button floats over the thread, so it stands on the floating window's hard shadow; square in every mode.
+   The sheet's pill rule (cwindow.css `.cw[data-mode=sheet] .chat-newest`, 0,3,0) beat the look's button rule (0,2,1): these are 0,4,0 / 0,5,0 */
+:root.norn .cw .chat-newest { border-radius: 0; }
+:root.norn[data-ground=dark] .cw .chat-newest { box-shadow: calc(3 * var(--px)) calc(3 * var(--px)) 0 var(--line); }
+:root.norn[data-ground=light] .cw .chat-newest { box-shadow: calc(3 * var(--px)) calc(3 * var(--px)) 0 var(--shadow); }
 /* F7: docked, the panel beside the dock has the frame's left edge, as the dock has: a second column of the window */
 :root.norn .cw[data-mode=docked] .cw-inbox { border: 0 solid transparent; border-left-width: calc(8 * var(--px)); border-image: var(--pn) 8 fill / 0 0 0 calc(8 * var(--px)) repeat; }
 :root.norn[data-ground=dark] .cw[data-mode=docked] .cw-inbox { box-shadow: calc(-3 * var(--px)) 0 0 var(--line); }
