@@ -19,8 +19,8 @@
 //   shards a large pick, ciShards prShards; wshards=0 starts no Windows job, nshards=0 no Node 26 job) and runs nothing. --windows keeps only
 //   the Windows share (ciShards windowsTests: the files on WINDOWS_TESTS and, with --changed, the test files the change edited or added;
 //   pr.yml's windows job), --node26 only the Node-26-only ones (NODE26_TESTS: its node26 job).
-// The suite is one `node --test` per matched file, N at a time, plus a reporter that writes the reds; smoke.test.mjs
-// then runs alone (DEC-78). CI and the merge lanes call this script: it is the one home of the suite command.
+// The suite is one `node --test` per matched file, N at a time, plus a reporter that writes the reds; the SERIAL
+// files (smoke and the speed files with a load-red wall-clock bound) then run alone (DEC-78, DEC-b-582). CI and the merge lanes call this script: it is the one home of the suite command.
 // exit 0 = no new red, 1 = a new red, a file that left a process alive or one past the wall cap (named on stdout), 2 = usage / the suite produced no result.
 import fs from 'node:fs';
 import os from 'node:os';
@@ -112,9 +112,16 @@ if (joinGlob != null) {
   }
   process.exit(j.ok ? 0 : 1);
 }
-// DEC-78: smoke.test.mjs has a < 60 s wall-clock budget that picked up contention from the parallel set, so it is left out of
-// the parallel run and runs alone (concurrency 1) after it. Both phases feed ONE red report and ONE exit code.
-const SERIAL = new Set(['smoke.test.mjs']);
+// DEC-78 / DEC-b-582: a file whose row has a wall-clock bound that was red under load goes here with the run's id (it runs alone,
+// concurrency 1, after the parallel set, so its bound measures the file, not the runner); a row that only counts (reads, process
+// starts) stays in the parallel set. Both phases feed ONE red report and ONE exit code.
+const SERIAL = new Set([
+  'smoke.test.mjs', // DEC-78: its < 60 s budget
+  'ledger-speed.test.mjs', // 48031761908 48036554342 48043210270 48269254329
+  'records-speed.test.mjs', // 47906944386 48221242785
+  'strip-speed.test.mjs', // 48168018564
+  'agents-speed.test.mjs', // 47927055539
+]);
 let files = [...new Set(globs.flatMap(g => fs.globSync(fwd(g))).map(fwd))].sort();
 // win-pick S1: the paths the diff BASE...HEAD changed (--changed only); a picked test file among them joins the Windows share (ciShards windowsTests)
 let touched = [];
