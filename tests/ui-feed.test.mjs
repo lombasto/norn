@@ -56,8 +56,9 @@ test('shell: the feed is one section the module owns, mounted into the run docum
 });
 
 // readable-text S4 (PLAN section 5, RM-b-30): the worker's own words in the feed are the kind of text a run summary is - chips, path chips
-// and values through the one renderer, inline; a tool line is a command and stays as written; a whole-run replay stays fast
-test('readable-text S4: a words event and the worker\'s latest words go through the inline renderer; a tool line is unchanged; 2,000 words events in under 1 s', () => {
+// and values through the one renderer, inline; a tool line is a command and stays as written; a whole-run replay costs each event its own line,
+// counted in bytes, not timed (docs/TESTING.md T3: a literal 1 s bound here went red under load, CI 9 Dec, 1068 ms)
+test('readable-text S4: a words event and the worker\'s latest words go through the inline renderer; a tool line is unchanged; 2,000 words events each render their own chips, in bytes linear in the event', () => {
   const said = 'RUN-b-705 finished the cut; fed.mjs was its 4th member, meter 26.0 -> 26.3 s';
   for (const kind of ['text', 'step']) {
     const w = renderFeedEvent({ ts: null, kind, summary: said });
@@ -71,6 +72,7 @@ test('readable-text S4: a words event and the worker\'s latest words go through 
   const a = renderActivity(v, {}), words = a.match(/<div class="fa-words small" title="[^"]*">([^]*?)<\/div><\/section>/)?.[1] ?? '';
   assert.match(words, /^<span class="prose pinline">[^]*data-rid="RUN-b-705"[^]*data-path="fed\.mjs"/, 'the latest words: chips and a path chip');
   const evs = Array.from({ length: 2000 }, (_, i) => ({ ts: null, kind: 'text', summary: `${said} (${i}); next tests/x.test.mjs:${i} K16 ${i}->0` }));
-  const t0 = performance.now(); for (const e of evs) renderFeedEvent(e); const ms = performance.now() - t0;
-  assert.ok(ms < 1000, `2,000 words events in ${Math.round(ms)} ms (under 1 s)`);
+  const outs = evs.map(e => renderFeedEvent(e)), len0 = outs[0].length;   // the event number shows 6 times (text, data-line, title, chip, data-copy, value): each extra digit 6 bytes, nothing carried from earlier events
+  const off = outs.flatMap((h, i) => h.includes('data-rid="RUN-b-705"') && h.includes('data-path="fed.mjs"') && h.includes(`data-path="tests/x.test.mjs" data-line="${i}"`) && h.length === len0 + 6 * (String(i).length - 1) ? [] : [i]);
+  assert.deepEqual(off, [], 'every one of the 2,000 renders its run chip and both path chips, at the first one\'s size plus its own digits');
 });
