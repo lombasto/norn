@@ -41,7 +41,7 @@ import { tickBranches } from './branches.mjs';
 import { checkinCv } from './cv.mjs';
 import { ciProbe } from './ciwatch.mjs';
 import { projectOverlap, laneConflicts } from './overlap.mjs';
-import { gatherIntents, casesOf, actionsOf, rulingsOf, openCase, caseAction, itemStages, collideFile, readCollide, roleOf, mainRef, firstParentBefore, ownWork } from './intents.mjs';
+import { gatherIntents, casesOf, actionsOf, rulingsOf, openCase, caseAction, collideFile, readCollide, roleOf, mainRef, firstParentBefore, ownWork } from './intents.mjs';
 import { landOutcome } from './landing.mjs';
 import { tickDeploy } from './deploy.mjs';
 import { runsTotal, homeSessions } from './cost.mjs';
@@ -478,7 +478,7 @@ export function collidePass(state, p, { now = Date.now(), ledger = null, mergeTr
   const cases = casesOf(state), X = g.intents, pairs = [];
   for (let i = 0; i < X.length; i++) for (let j = i + 1; j < X.length; j++) if (X[i].tip && X[j].tip && X[i].tip !== X[j].tip && X[i].touched.some(f => X[j].touched.includes(f))) pairs.push([X[i].tip, X[j].tip]);
   const conflicts = pairs.length && repo ? laneConflicts(state, repo, pairs, { now, ...(mergeTree ? { mergeTree } : {}) }) : {};
-  const ctx = { policy: p.policy?.collide, tracked: g.tracked, items: itemStages(g.itemEvents), rulings: rulingsOf(cases), conflicts, now };
+  const ctx = { policy: p.policy?.collide, tracked: g.tracked, rulings: rulingsOf(cases), conflicts, now };
   // S3 demotion (SPEC 4A.6): an automatic class with too many undone among its last actions is back to a card; the day it was first seen is kept
   const was0 = new Map((readCollide(state).demoted || []).map(x => [x.cls, x.since]));
   out.demoted = demotedClasses(Object.values(cases).flatMap(c => actionsOf(c).map(a => ({ ...a, kind: c.data.kind }))), p.policy).map(x => ({ ...x, since: was0.get(x.cls) ?? out.at }));
