@@ -20,11 +20,12 @@ const g = (cwd, ...a) => execFileSync('git', ['-C', cwd, ...a], { encoding: 'utf
 
 // a repo with main, a worktree on branch lane/<n> per lane; each lane parked after a stopped run was reviewed, then its deliverable merged
 // as PR #n (shipped by the records: Finished, the tick's rule "archives at the next tick"), and the scan read after the run's end found
-// its worktree clean. -> { ids: lane -> its run }
-function world(lanes) {
+// its worktree clean. eol: main also holds `.gitattributes` (eol=lf) and f.txt, as stat-dirty's fixture. -> { ids: lane -> its run }
+function world(lanes, { eol = false } = {}) {
   const t = mkTmp('lane-arch-why-'), repo = path.join(t, 'repo'), state = path.join(t, 'state', 'p');
   fs.mkdirSync(repo, { recursive: true }); fs.mkdirSync(state, { recursive: true });
   g(repo, 'init', '-q', '-b', 'main'); g(repo, 'config', 'commit.gpgsign', 'false'); fs.writeFileSync(path.join(repo, 'a'), 'a'); g(repo, 'add', 'a'); g(repo, 'commit', '-q', '-m', 'init');
+  if (eol) { fs.writeFileSync(path.join(repo, '.gitattributes'), '* text=auto eol=lf\n'); fs.writeFileSync(path.join(repo, 'f.txt'), 'a\r\nb\r\n'); g(repo, 'add', '-A'); g(repo, 'commit', '-q', '-m', 'eol'); }
   const wts = {}, ids = {}, tip = g(repo, 'rev-parse', 'HEAD');
   lanes.forEach((n, i) => {
     const wt = wts[n] = path.join(t, `wt-${n}`); g(repo, 'worktree', 'add', '-q', '-b', `lane/${n}`, wt);
@@ -58,6 +59,18 @@ test('the tick: a parked lane shipped by the records but holding work main lacks
   // a dry tick reports the same refusals, writing nothing
   const dry = tickLanes(state, { now: T0 + 3 * H, project: { root: repo }, dry: true });
   assert.deepEqual(dry.filter(x => x.refused).map(x => x.id).sort(), ['L:ahead', 'L:dirty']);
+});
+
+// stat-dirty S2: f.txt written with CRLF, added (the index keeps that size), then turned back to LF is ` M` to `git status` beside an empty
+// `git diff` - no uncommitted change: that lane archives (`git worktree remove` itself still refuses such a worktree: NOTES-S2); a lane
+// whose f.txt content changed is held as before
+test('the tick: a worktree whose only change is a size-only file (line ends turned back) is not "uncommitted changes"; a content change is', () => {
+  const { repo, state, wts } = world(['eol', 'edited'], { eol: true });
+  for (const n of ['eol', 'edited']) { fs.writeFileSync(path.join(wts[n], 'f.txt'), 'a\r\nb\r\n'); g(wts[n], 'add', 'f.txt'); fs.writeFileSync(path.join(wts[n], 'f.txt'), n === 'eol' ? 'a\nb\n' : 'a\nc\n'); }
+  assert.equal(g(wts.eol, 'status', '--porcelain'), 'M f.txt', 'git calls it modified'); assert.equal(g(wts.eol, 'diff', '--name-only'), '', 'its content is the index blob');
+  const out = tickLanes(state, { now: T0 + 2 * H, project: { root: repo } }), by = Object.fromEntries(out.map(x => [x.id, x]));
+  assert.ok(by['L:eol'] && !by['L:eol'].refused, JSON.stringify(out)); assert.equal(loadState(state).items['L:eol'].state, 'archived');
+  assert.match(by['L:edited']?.refused ?? '', /: uncommitted changes\)/, JSON.stringify(out)); assert.equal(loadState(state).items['L:edited'].state, 'parked');
 });
 
 test('norn rec archive: a parked lane with a live run is refused naming the run and what lets it through', () => {

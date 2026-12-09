@@ -39,12 +39,15 @@ const toplevel = dir => gitRun(dir, ['rev-parse', '--show-toplevel']).trim();
 const waiversAt = (repo, base, state) => [...(state ? activeWaivers(state) : []), ...fileWaivers(gitRun(repo, ['show', `${base}:${WAIVER_FILE}`], { ok: [0, 128] }) || null)];
 
 // slop-warn-text: a new warning is read in the text too (a WARN rule's trial once read as a miss): a row like a BLOCK row, its rule
-// explained once (told: the rules already explained), at most 20; old ones are only a count (main has hundreds); a rule that could not
-// run is on the summary's could-not-run list, not a row. -> { lines, sum: the summary line's tail }
+// explained once (told: the rules already explained), at most 20; old ones are only a count (main has hundreds). slop-here S1: a rule
+// that could not run and has no BLOCK row (a WARN, a shadow) is one row per reason, its ids then why - the summary's list alone gave a
+// worker seven ids and no reason to copy; that list still names every id. -> { lines, sum: the summary line's tail }
 function warnRows(findings, told, projectDir) {
-  const soft = findings.filter(x => !x.unrun && !(x.new && x.level === 'BLOCK' && !x.shadow)), warns = soft.filter(x => x.new), shown = warns.slice(0, 20), old = soft.length - warns.length, lines = [];
+  const held = x => x.new && x.level === 'BLOCK' && !x.shadow, soft = findings.filter(x => !x.unrun && !held(x)), warns = soft.filter(x => x.new), shown = warns.slice(0, 20), old = soft.length - warns.length, lines = [], why = new Map();
   for (const x of shown) { lines.push(`${x.shadow ? 'shadow ' : ''}${x.level} ${findingLine(x)}`); if (!told.has(x.rule)) { told.add(x.rule); lines.push(...explainLines(x, { projectDir })); } }
   if (warns.length > shown.length) lines.push(`+${warns.length - shown.length} more new warnings (--json lists all)`);
+  for (const x of findings.filter(x => x.unrun && !held(x))) { const w = x.msg.replace(/^could not run: /, ''); why.set(w, [...(why.get(w) || []), x.rule]); }
+  for (const [w, ids] of why) lines.push(`could not run ${ids.join(' ')}: ${w}`);
   const listed = warns.length ? ` (${shown.length < warns.length ? `${shown.length} ` : ''}listed above)` : '';
   return { lines, sum: warns.length || old ? `; warnings: ${warns.length} new${listed}, ${old} old${old ? ' (--json lists them)' : ''}` : '' };
 }

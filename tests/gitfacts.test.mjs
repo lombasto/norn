@@ -6,13 +6,13 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { headOf, shaOf, mergeBase, saveMemos, worktreeFacts, isAncestorOf, sizeOnly, gitOut } from '../engine/lib/gitfacts.mjs';
+import { headOf, shaOf, mergeBase, saveMemos, worktreeFacts, isAncestorOf, sizeOnly, dirtyLines, dirtyLinesAsync, gitOut } from '../engine/lib/gitfacts.mjs';
 import { pathKey } from '../engine/lib/config.mjs';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
 
 test.after(cleanTmp);
 const GENV = { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t', GIT_CONFIG_NOSYSTEM: '1' };
-const g = (repo, ...a) => execFileSync('git', ['-C', repo, ...a], { encoding: 'utf8', env: GENV, stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+const g = (repo, ...a) => execFileSync('git', ['-C', repo, ...a], { encoding: 'utf8', env: GENV, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }).trim();
 const commit = (repo, file, text, msg) => { fs.writeFileSync(path.join(repo, file), text); g(repo, 'add', file); g(repo, 'commit', '-q', '-m', msg); return g(repo, 'rev-parse', 'HEAD'); };
 
 // main (2 commits, "pushed" as origin/main) + a linked worktree on feat/x with one commit of its own
@@ -88,7 +88,7 @@ test('worktreeFacts ahead: a worktree 0 commits ahead of main starts no diff (to
 function sizeRepo() {
   const repo = mkTmp('meta-gf-size-');
   g(repo, 'init', '-q', '-b', 'main'); g(repo, 'config', 'commit.gpgsign', 'false');
-  commit(repo, '.gitattributes', '* text=auto eol=lf\n', 'attrs');
+  commit(repo, '.gitattributes', '* text=auto eol=lf\n', 'attrs'); commit(repo, 'g.txt', 'g\n', 'g');
   commit(repo, 'f.txt', 'a\r\nb\r\n', 'crlf'); fs.writeFileSync(path.join(repo, 'f.txt'), 'a\nb\n');
   return repo;
 }
@@ -125,4 +125,35 @@ test('stat-dirty: the second call fails (a non-zero exit, a timeout, no answer) 
   const repo = sizeRepo();
   assert.deepEqual([...sizeOnly(status(repo, '--porcelain'), () => null)], []);
   assert.deepEqual([...sizeOnly(status(repo, '--porcelain=v2'), () => null, { v2: true })], []);
+});
+
+// stat-dirty S2: the readers that only judge "is this worktree dirty" (the archive's verdict, the stale test, the branch scan, the Done
+// check) take the status lines less the size-only ones; a file whose content changed and an untracked file stay
+test('stat-dirty S2: dirtyLines drops the size-only line and keeps a content change and an untracked file - v1, v2 and `-z` lines', () => {
+  const repo = sizeRepo(), run = runOf(repo); fs.writeFileSync(path.join(repo, 'g.txt'), 'changed\n'); fs.writeFileSync(path.join(repo, 'u.txt'), 'u');
+  assert.deepEqual(dirtyLines(status(repo, '--porcelain'), run), [' M g.txt', '?? u.txt']);
+  assert.deepEqual(dirtyLines(status(repo, '--porcelain=v2'), run, { v2: true }).map(l => l.split(' ').pop()), ['g.txt', 'u.txt']);
+  const z = status(repo, '--porcelain', '-z', '--untracked-files=all').join('\n').split('\0').filter(Boolean);
+  assert.deepEqual(z, [' M f.txt', ' M g.txt', '?? u.txt'], 'the Done check\'s `-z` entries: v1 lines, NUL-split');
+  assert.deepEqual(dirtyLines(z, run), [' M g.txt', '?? u.txt']);
+  assert.equal(run.calls.length, 3, 'one second call per read');
+  assert.deepEqual(dirtyLines(z, () => null), z, 'a failed second call drops nothing');
+  const none = runOf(repo); assert.deepEqual(dirtyLines(['?? u.txt', 'A  n.txt'], none), ['?? u.txt', 'A  n.txt']); assert.equal(none.calls.length, 0, 'no ` M` line, no second call');
+});
+
+test('stat-dirty S2: dirtyLinesAsync is the same rule through an async git (the branch scan\'s)', async () => {
+  const repo = sizeRepo(); fs.writeFileSync(path.join(repo, 'g.txt'), 'changed\n');
+  const calls = [], run = async args => { calls.push(args); return gitOut(repo, args); };
+  assert.deepEqual(await dirtyLinesAsync(status(repo, '--porcelain'), run), [' M g.txt']);
+  assert.deepEqual(await dirtyLinesAsync(status(repo, '--porcelain=v2'), run, { v2: true }).then(ls => ls.map(l => l.split(' ').pop())), ['g.txt']);
+  assert.equal(calls.length, 2);
+  assert.deepEqual(await dirtyLinesAsync(status(repo, '--porcelain'), async () => null), [' M f.txt', ' M g.txt'], 'a failed second call drops nothing');
+  assert.deepEqual(await dirtyLinesAsync(['?? u.txt'], run), ['?? u.txt']); assert.equal(calls.length, 2, 'no ` M` line, no second call');
+});
+
+test('stat-dirty S2: gitOut with trim: false keeps the first status line\'s leading space - trimmed, ` M f.txt` reads `M f.txt` and is never asked', () => {
+  const repo = sizeRepo(), raw = gitOut(repo, ['status', '--porcelain'], { trim: false }), cut = gitOut(repo, ['status', '--porcelain']);
+  assert.equal(raw, ' M f.txt\n'); assert.equal(cut, 'M f.txt');
+  assert.deepEqual(dirtyLines(raw.split('\n').filter(Boolean), runOf(repo)), [], 'untrimmed: the size-only file is clean');
+  const run = runOf(repo); assert.deepEqual(dirtyLines([cut], run), ['M f.txt'], 'trimmed: a staged change to git\'s letters'); assert.equal(run.calls.length, 0);
 });

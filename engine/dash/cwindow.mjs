@@ -82,6 +82,9 @@ export function barParts({ st = {}, last = '', count = 0, now = Date.now(), sent
   const since = typeof st.since === 'number' ? st.since : Date.parse(st.since ?? ''), line = String(last ?? '').split('\n').map(x => x.replace(/\s+/g, ' ').trim()).filter(Boolean).at(-1) ?? '';
   return { state: sentState({ ...st, since: Number.isFinite(since) ? since : null }, sent, now).text, last: line.length > 160 ? line.slice(0, 159) + '…' : line, count: count > 0 ? String(count) : '' };
 }
+/** cw-looks B8: the mark of what needs the owner, the bell + the count - the bar's and the phone header's (index.html #needs-btn), one look
+ *  for one number. n is a count of ours (markup, not text) */
+export const needsMark = n => icon('bell', 14) + n;
 /** the on-screen keyboard from the visual viewport: { top, bottom } px of the layout viewport it leaves out (0, 0 = none). Under 80 px is a
  *  browser's toolbar, not keys; a pinch zoom shrinks the visual viewport too and is not a keyboard */
 export function keyboard(vv, vh) {
@@ -162,7 +165,7 @@ export function createWindow({ doc = globalThis.document, win = globalThis.windo
     bProj.textContent = name; hProj.textContent = name; bLast.textContent = line; bLast.title = line; bLast.hidden = !line;   // none: the project takes its room (CSS)
     const clock = st.busy ? / · (\d+:\d\d)\b/.exec(state)?.[1] ?? '' : '';   // home.mjs chatState: "doing · m:ss"
     for (const x of [bState, hState]) { const d = x.children[0]; x.children[1].textContent = state; x.title = d.title = state; d.setAttribute('aria-label', state); x.dataset.clock = clock; x.classList.toggle('busy', !!st.busy); d.classList.toggle('busy', !!st.busy); }
-    html1(bCount, P.count ? icon('bell', 14) + P.count : ''); bCount.hidden = !P.count; bCount.title = P.count ? `${P.count} need you` : '';
+    html1(bCount, P.count ? needsMark(P.count) : ''); bCount.hidden = !P.count; bCount.title = P.count ? `${P.count} need you` : '';
     html1(ibtn, icon('inbox') + '<span class="cw-wd">Inbox</span>' + (P.count ? `<b class="cw-n">${P.count}</b>` : '')); ibtn.setAttribute('aria-label', P.count ? `Inbox, ${P.count} need you` : 'Inbox');
     const mw = fed?.model ? [String(fed.model).replace(/^claude-/, '').replace(/-\d.*$/, ''), fed.effort].filter(Boolean).join(' · ') : '';   // the model's words as the picker's chip says them
     html1(more, icon('sliders') + (mw ? `<span class="cw-wd">${esc(mw)}</span>` : ''));
