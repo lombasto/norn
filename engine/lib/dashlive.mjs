@@ -79,6 +79,18 @@ async function freshDash(root, port, url, since) {
   return r && pidAlive(r.pid) && r.port === port && Date.parse(r.started) >= since && await answers(url) ? r : null;
 }
 
+/** stops the recorded live pid; resolves it, or null when it is no longer a `norn dash` (pid reuse); throws when it does not stop */
+async function stopRecorded(root, pid, procs) {
+  const list = procs();
+  const p = list.find(x => x.pid === pid);
+  // pid reuse guard: the recorded pid is stopped only while it still is a `norn dash` (a failed listing trusts the record)
+  if (list.length && !(p && isDashCmd(p.cmd))) return null;
+  try { writeReceipts([p || { pid }], { killer: `norn dash restart pid ${process.pid}`, reason: `restart: the recorded dashboard of ${root}` }); } catch { /* the restart goes on */ }   // DEC-1088
+  try { process.kill(pid); } catch { /* gone meanwhile */ }
+  if (!await until(() => !pidAlive(pid), 10000)) throw new DashError(`the recorded dashboard pid ${pid} did not stop`);
+  return pid;
+}
+
 /**
  * o: { root, port, bind, env, procs (listProcs), holder (portHolder), start (spawnDash: ({ root, env, log }) -> { pid }), timeoutMs,
  * settleMs, keep }. Resolves { pid, url, stopped (old pid | null), running (keep: the recorded dashboard answered, nothing started),
@@ -91,18 +103,7 @@ export async function dashRestart({ root, port, bind = '127.0.0.1', env = proces
   const t0 = Date.now(), url = `http://${bind}:${port}/`;
   const rec = readDash(root);
   if (keep && rec && pidAlive(rec.pid) && rec.port === port && await answers(url)) return { pid: rec.pid, url, stopped: null, running: true };
-  let stopped = null;
-  if (rec && pidAlive(rec.pid)) {
-    const list = procs();
-    const p = list.find(x => x.pid === rec.pid);
-    // pid reuse guard: the recorded pid is stopped only while it still is a `norn dash` (a failed listing trusts the record)
-    if (!list.length || (p && isDashCmd(p.cmd))) {
-      try { writeReceipts([p || { pid: rec.pid }], { killer: `norn dash restart pid ${process.pid}`, reason: `restart: the recorded dashboard of ${root}` }); } catch { /* the restart goes on */ }   // DEC-1088
-      try { process.kill(rec.pid); } catch { /* gone meanwhile */ }
-      if (!await until(() => !pidAlive(rec.pid), 10000)) throw new DashError(`the recorded dashboard pid ${rec.pid} did not stop`);
-      stopped = rec.pid;
-    }
-  }
+  const stopped = rec && pidAlive(rec.pid) ? await stopRecorded(root, rec.pid, procs) : null;
   if (rec) clearDash(root, rec.pid);
   // the port frees a moment after the process is gone (Windows)
   if (!await until(() => portFree(port, bind), stopped ? 5000 : 0)) {
