@@ -106,9 +106,11 @@ function prsOf(it, merged, prs, tries) {
   return out;
 }
 // pr-ask S4 (DEC-a-706): GitHub auto-merge of a PR - draft (GitHub's answer), auto (on: GitHub's answer, or Norn's later ask that GitHub
-// took), refused (Norn's last ask, in GitHub's words, unless GitHub says it is on). c = the cached answer, t = Norn's last ask (AUTO_FILE)
-const autoOf = (c, t) => { const fresh = !!t && !(Date.parse(c?.at) >= Date.parse(t.at)), auto = fresh ? !!t.on : !!c?.auto;
-  return { draft: !!c?.draft, auto, refused: !auto && t && !t.on ? t.why : null }; };
+// took), refused (Norn's last ask, in GitHub's words, unless GitHub says it is on). c = the cached answer, t = Norn's last ask (AUTO_FILE).
+// look-pr S4: held (a try Norn wrote held: the controller's or the look verdict holds it, mergeland.mjs holdAutoMerge) is no refusal -
+// GitHub was never asked: held = the hold's why, refused null
+const autoOf = (c, t) => { const fresh = !!t && !(Date.parse(c?.at) >= Date.parse(t.at)), auto = fresh ? !!t.on : !!c?.auto, off = !auto && !!t && !t.on;
+  return { draft: !!c?.draft, auto, held: off && t.held ? t.why : null, refused: off && !t.held ? t.why : null }; };
 // a PR that ended before t: GitHub's merged / closed answer (deliverables-pr.json), or the `merged` event the tick latched for it
 const prEnded = (it, url, prs, t) => { const c = prs[url], end = c?.state === 'MERGED' ? c.merged_at : c?.state === 'CLOSED' ? c.closed_at : null;
   return Date.parse(end) < t || it.history.some(h => h.ev === 'merged' && h.data?.url === url && Date.parse(h.data.merged_at || h.ts) < t); };
@@ -124,11 +126,11 @@ function lastPr(it, prs, tries) {
 }
 /** lane-state S6: GitHub's answer for each deliverable's PR from the state dir's files alone (deliverables-pr.json, the auto-merge asks;
  *  no git, no gh) - what every lane reader hands laneState, the dashboard's worldOf as much as STATUS.md -> { <dlv id>: { number,
- *  state open | approved | merged | closed, auto, approved, draft, refused (autoOf), checks (prcache.mjs checksWord), at: when GitHub gave that answer } }. A PR GitHub has not answered for has
+ *  state open | approved | merged | closed, auto, approved, draft, held, refused (autoOf), checks (prcache.mjs checksWord), at: when GitHub gave that answer } }. A PR GitHub has not answered for has
  *  no row: the lane line says "not read", never the rows' 'open' guess. One rule with deliverablesView's pr (lastPr) */
 export function prRows(stateDir, items = loadDeliverables(stateDir)) {
   const prs = readPrs(stateDir), tries = readAutoTries(stateDir), out = {};
-  for (const it of Object.values(items)) { const l = lastPr(it, prs, tries); if (l?.c) out[it.id] = { number: l.pr.number, state: l.pr.state, auto: l.pr.auto, approved: l.pr.state === 'approved', draft: l.pr.draft, refused: l.pr.refused, checks: l.c.checks ?? null, at: l.c.at ?? null }; }
+  for (const it of Object.values(items)) { const l = lastPr(it, prs, tries); if (l?.c) out[it.id] = { number: l.pr.number, state: l.pr.state, auto: l.pr.auto, approved: l.pr.state === 'approved', draft: l.pr.draft, held: l.pr.held, refused: l.pr.refused, checks: l.c.checks ?? null, at: l.c.at ?? null }; }
   return out;
 }
 
@@ -509,8 +511,9 @@ export function mergeBacklog(rows = [], { now = Date.now(), max = POLICY_DEFAULT
 export const backlogMax = policy => policy?.merge?.backlog_max ?? POLICY_DEFAULTS.merge.backlog_max;
 export const rehearsalWord = r => !r.rehearsal ? '' : r.rehearsal.clean ? 'clean'
   : `conflict: ${r.rehearsal.files.slice(0, 3).join(', ')}${r.rehearsal.files.length > 3 ? ` +${r.rehearsal.files.length - 3}` : ''}`;
-/** RM-b-69 S2: a row's PR in words: PR #n | PR #n closed | PR #n open (stuck); pr-ask S4: + draft | auto-merge on | auto-merge refused (<words>) */
-export const prWords = pr => `PR #${pr.number ?? '?'}${pr.state === 'closed' ? ' closed' : `${pr.stuck ? ' open (stuck)' : ''}${pr.draft ? ' draft' : pr.auto ? ' auto-merge on' : pr.refused ? ` auto-merge refused (${pr.refused})` : ''}`}`;
+/** RM-b-69 S2: a row's PR in words: PR #n | PR #n closed | PR #n open (stuck); pr-ask S4: + draft | auto-merge on | auto-merge refused (<words>);
+ *  look-pr S4: + auto-merge held (<the hold's why>) */
+export const prWords = pr => `PR #${pr.number ?? '?'}${pr.state === 'closed' ? ' closed' : `${pr.stuck ? ' open (stuck)' : ''}${pr.draft ? ' draft' : pr.auto ? ' auto-merge on' : pr.held ? ` auto-merge held (${pr.held})` : pr.refused ? ` auto-merge refused (${pr.refused})` : ''}`}`;
 // one listing line: id, state, age, behind main, native, branch, its PR, how it merged / why Norn cannot tell, why it is not merged (not when
 // that why is its open PR: the PR column already says so),
 // park / question, merge rehearsal, what it delivers
