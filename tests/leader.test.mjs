@@ -17,6 +17,7 @@ import { makeGit } from '../engine/lib/dlvgit.mjs';
 import { record, loadState } from '../engine/lib/records.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 import { checksAnswer } from './helpers/gh-checks.mjs';
+import { loadMqWhy } from '../engine/lib/mqwhy.mjs';
 
 const S = 1000, POL = { lease_s: 3600, renew_s: 600, fence_s: 3000, stale_grace_s: 300 }, T0 = Date.UTC(2026, 10, 20), KEY = 'leader/demo/merge.json';
 function rig() {
@@ -172,6 +173,44 @@ test('followerPrs opens the PR of a DONE run whose start reopened its archived l
   const calls2 = [], gits = [], spy = makeGit((cwd, args) => { gits.push(args); return git(cwd, ...args) + '\n'; });
   assert.deepEqual(followerPrs({ ...p, state: g2.b.state, deliverables: { repo: rp2.repo, main: 'main' } }, g2.b.state, { git: spy, gh: a => { calls2.push(a); return { code: 0, out: '[]', err: '' }; }, door: null }), []);
   assert.deepEqual([calls2.length, gits.length], [0, 0], 'no gh and no git call');
+});
+
+// look-pr S1 (RM-b-99: Norn opened no PR for a look item's DONE, the controller opened #757 / #765 after its verdict): a look item's lane
+// gets its PR at the DONE with auto-merge held (the checks run while the controller looks); any other hold still opens none.
+// lane x in a plain state: DONE with an existing picture, pushed, its deliverable linked from a look item that has no verdict; gh fake (no network)
+function lookLane(t) {
+  const rp = laneRepo(t), w = rp.lane('x', 'x.txt'), st = path.join(t, 'state'), tip = git(w.wt, 'rev-parse', 'HEAD');
+  fs.mkdirSync(st, { recursive: true });
+  record(st, { kind: 'lane', ev: 'create', by: 'controller', data: { name: 'x' } }, { views: false });
+  const r = record(st, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'fake', lane: 'x', worktree: w.wt } });
+  const shot = path.join(t, 'sheet.png'), soon = (Date.now() + 60e3) / 1000;
+  fs.writeFileSync(shot, 'png'); fs.utimesSync(shot, soon, soon);
+  record(st, { kind: 'run', ev: 'end', id: r.id, by: 'launcher', data: { exit: 0, outcome: 'done', branch: w.branch, head: tip, look: shot.replace(/\\/g, '/') } });
+  const dlv = record(st, { kind: 'deliverable', ev: 'create', by: 'launcher', data: { repo: rp.repo.replace(/\\/g, '/'), branch: w.branch, lane: 'x', run: r.id, delivers: 'x', tip } }, { views: false }).id;
+  const item = (data, ev = 'create', id) => record(st, { kind: 'item', ev, id, by: 'controller', data }, { views: false }).id;
+  const theme = item({ title: 'Theme', kind: 'theme' }), look = item({ title: 'Picture', kind: 'item', parent: theme, links: [`dlv:${dlv}`] });
+  item({ proof: 'look', views: ['front'] }, 'edit', look);
+  const calls = [], gh = args => { calls.push(args); const k = checksAnswer(args); if (k) return k; if (args[1] === 'list') return { code: 0, out: '[]', err: '' }; if (args[1] === 'merge') return { code: 0, out: '', err: '' }; return { code: 0, out: 'https://github.com/o/r/pull/1\n', err: '' }; };
+  const p = { name: 'demo', file: path.join(t, 'project.json'), state: st, deliverables: { repo: rp.repo, main: 'main' } };
+  return { p, st, w, tip, dlv, look, gh, calls, creates: () => calls.filter(a => a[1] === 'create'), arms: () => calls.filter(a => a[1] === 'merge' && a.includes('--auto')) };
+}
+test('a DONE pushed lane of a look item with no verdict: its PR is opened, auto is held, the why names the item', () => {
+  const L = lookLane(mkTmp('meta-leader-look-'));
+  const [x] = followerPrs(L.p, L.st, { git: ghGit(), gh: L.gh, door: null });
+  assert.equal(x?.status, 'opened', JSON.stringify(x)); assert.equal(x.auto, 'held');
+  assert.match(x.auto_why, new RegExp(`^${L.look} look: no look verdict`));
+  assert.equal(L.creates().length, 1); assert.deepEqual(L.arms(), [], 'auto-merge never asked while the look hold stands');
+  const why = loadMqWhy(L.st)[L.w.branch];
+  assert.deepEqual([why?.kind, why?.tip], ['look', L.tip], JSON.stringify(why));
+  assert.match(why.why, new RegExp(`${L.look} look: no look verdict`));
+});
+test('the same lane held by a refused controller verdict: no PR (as today)', () => {
+  const L = lookLane(mkTmp('meta-leader-look-ref-'));
+  record(L.st, { kind: 'deliverable', ev: 'refuse', id: L.dlv, by: 'controller', data: { tip: L.tip, why: 'not this' } }, { views: false });
+  const [x] = followerPrs(L.p, L.st, { git: ghGit(), gh: L.gh, door: null });
+  assert.equal(x?.status, 'refused', JSON.stringify(x)); assert.match(x.why, /refused by the controller at [0-9a-f]{7}: not this/);
+  assert.deepEqual(L.creates(), [], 'no PR');
+  assert.equal(loadMqWhy(L.st)[L.w.branch]?.kind, 'refused');
 });
 
 // merge-slot (11-21: RUN-b-580 / RUN-b-581 sat queued on home b "held by the cap / the CPU" while every start was refused): a home that
