@@ -307,7 +307,10 @@ norn-chart{display:block;min-width:0;max-width:100%}.tchart{min-width:0}.tchead{
 .olab{flex:none;font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:var(--mute)}
 .qbody{margin:8px 0}.enf-why{margin:4px 0}.enf-asked{margin-top:4px}
 /* RM-30 S1: Norn prose (prose.mjs): chips, path chips, values; long tokens wrap, so a 390 px page never scrolls sideways */
-.prose{line-height:1.5;overflow-wrap:anywhere;min-width:0}.prose p,.prose ul,.prose ol,.prose table,.prose pre{margin:0 0 .5em}.prose>:last-child{margin-bottom:0}
+/* readable-text R3: a block of prose has a measure - at 1440 with the controller window minimized its column is 1300 px and a line ran to
+   150-190 characters, too long to find the next line's start. The line form (.pinline) runs in its sentence; an option's text and a
+   thread's message keep their own box's width */
+.prose{line-height:1.5;overflow-wrap:anywhere;min-width:0}div.prose{max-width:90ch}.opt div.prose,.ev div.prose{max-width:none}.prose p,.prose ul,.prose ol,.prose table,.prose pre{margin:0 0 .5em}.prose>:last-child{margin-bottom:0}
 .prose ul,.prose ol{padding-left:20px}.prose li+li{margin-top:2px}.prose .ph{margin:.4em 0 .2em}.prose a:not(.rid){color:var(--run)}
 .prose code{font-family:ui-monospace,Consolas,monospace;font-size:12.5px;background:var(--soft);padding:0 4px;border-radius:4px}
 .prose pre.code{background:var(--soft);border:1px solid var(--line);border-radius:8px;padding:8px 10px;overflow-x:auto;max-width:100%}.prose pre.code code{background:none;padding:0}
