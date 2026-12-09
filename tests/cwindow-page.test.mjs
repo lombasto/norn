@@ -134,8 +134,9 @@ test('the browser: at 452 px the six filters are one row; docked, the window pai
       assert.ok(await pg.until(`document.body.dataset.ready === 'lanes' && document.getElementById('cwin')?.dataset.mode === '${mode}'`, 90000), `Lanes painted with the window ${mode}`);
       const r = JSON.parse(await pg.ev(edges));
       assert.equal(r.n, 6, `${mode}: six filters: ${JSON.stringify(r)}`); assert.equal(r.tops.length, 1, `${mode}: one row: ${JSON.stringify(r)}`); assert.ok(r.doc <= r.vw + 1, JSON.stringify(r));
-      // the Norn look's image widths are top right bottom left; the classic look draws no image (one plain number)
-      if (mode === 'docked') { const iw = r.img.split(/\s+/); assert.equal(r.right, '0px', `no border on the right: ${JSON.stringify(r)}`); if (iw.length > 1) assert.equal(iw[1], '0px', `the frame's image on the left only: ${JSON.stringify(r)}`); }
+      // the Norn look's image widths are top right bottom left; the classic look draws no image (one plain number). The browser writes a
+      // zero image width as `0`, not `0px` (a border width is always px), so the widths compare as numbers
+      if (mode === 'docked') { const iw = r.img.split(/\s+/); assert.equal(r.right, '0px', `no border on the right: ${JSON.stringify(r)}`); if (iw.length > 1) { assert.equal(parseFloat(iw[1]), 0, `the frame's image on the left only: ${JSON.stringify(r)}`); assert.ok(parseFloat(iw[3]) > 0, `the frame's image still on the left: ${JSON.stringify(r)}`); } }
     }
   } finally { await pg.close(); await f.done(); }
 });
