@@ -21,6 +21,7 @@ import { ciMain } from './ciwatch.mjs';
 import { limitLines } from './limitgate.mjs';
 import { isApi, billingLine } from './billing.mjs';
 import { readPause, PAUSE_MODES, pauseFiles } from './pausemode.mjs';
+import { readLift, liftOn } from './ratelift.mjs';
 import { speedReadingLine } from './speed.mjs';
 import { usageWeek } from './usageweek.mjs';
 
@@ -255,31 +256,42 @@ function topKeysLine(o, B, now, items) {
   const top = u.models.filter(m => m.usd > 0).sort((a, b) => b.usd - a.usd).slice(0, 3).map(m => `${m.key.label ?? '-'}${m.key.effort ? ' ' + m.key.effort : ''} ${usd(m.usd)}`);
   return `- top keys ${u.window === 'week' ? 'this week' : 'last 7 days'}: ${top.join(', ') || 'none priced'} (norn usage ${u.window === 'week' ? '--week ' : ''}--by model for the rest)`;
 }
-function usageSection(o, B, now, items) {
-  const L = ['## Usage'];
+/** the trailing 2 h rate against the cap (o: the spend sources accountSpend reads) -> { winStart, winUsd, hours, rate (null: not measured),
+ *  cap, measured, api, over }. over is the measured verdict: a rate lift (ratelift.mjs) never changes it, only what it holds */
+export function trailingRate(o, B, now) {
   const per = Number(B.usd_per_pct), measured = per > 0 && Number.isFinite(per);
-  const est = weeklyEstimate(o, now, { transcripts: measured }), { all } = est, cal = est.calib;
   const winStart = new Date(now.getTime() - 2 * 3600000);
   const win = measured ? accountSpend(o, winStart.getTime()) : null, winUsd = win ? usdTotal(win) : 0;
   const hours = Math.max(0.1, (now - winStart) / 3600000);
-  const rate = measured ? winUsd / per / hours : null, cap = Number(B.usage_rate_cap_pct_per_h);
-  const api = isApi(B), over = !api && measured && rate > cap, weekly = measured && !api ? est.weekly : null;
+  const rate = measured ? winUsd / per / hours : null, cap = Number(B.usage_rate_cap_pct_per_h), api = isApi(B);
+  return { winStart, winUsd, hours, rate, cap, measured, api, over: !api && measured && rate > cap };
+}
+// rate-override S1 (DEC-b-200): the owner's lift in force -> its one line: who, since, until, the rate and cap it lifted, the why
+const liftLine = l => `- rate hold lifted: by ${l.by} since ${utcMin(new Date(l.at))} until ${utcMin(new Date(l.until))} (rate then ${l.rate === null ? 'n/a' : N(l.rate, 2) + ' %/h'} vs cap ${cs(l.cap)}; ${l.why}); ends by itself; the weekly stop still holds`;
+function usageSection(o, B, now, items) {
+  const L = ['## Usage'];
+  const per = Number(B.usd_per_pct), { winStart, winUsd, hours, rate, cap, measured, api, over } = trailingRate(o, B, now);
+  const est = weeklyEstimate(o, now, { transcripts: measured }), { all } = est, cal = est.calib;
+  const weekly = measured && !api ? est.weekly : null;
+  // rate-override S1: a lift in force (the machine's RATE-LIFT) lifts the hold, never the number: `over` stays the measured verdict
+  const lift = api ? null : liftOn(readLift(o.state), now.getTime()), held = over && !lift;
   const calWord = cal.src === 'live' ? `live reading ${ps(cal.at)}` : `calibration ${ps(cal.at)}`, calBase = cal.src === 'live' ? `live ${N(cal.pct, 1)} %` : `calib ${ps(B.calib_pct)} %`;
   L.push(`- ${billingLine(B, o.state, { now: now.getTime(), stateRoot: o.stateRoot, projectsDir: o.projectsDir })}`);
   if (!api && !measured) L.push(`- usage not estimated: no usage calibration yet (Settings > Usage calibration, or norn calib --pct N once the week shows >= 10 %); rate cap ${cs(B.usage_rate_cap_pct_per_h)}`);
   else if (!api) {
-    L.push(`- trailing 2 h since ${utcMin(winStart)}: ${usd(winUsd)} list price over ${N(hours, 1)} h = ${N(rate, 2)} %/h vs cap ${cs(B.usage_rate_cap_pct_per_h)} -> ${over ? 'OVER CAP -> no new Claude dispatch' : 'within cap'}`);
+    L.push(`- trailing 2 h since ${utcMin(winStart)}: ${usd(winUsd)} list price over ${N(hours, 1)} h = ${N(rate, 2)} %/h vs cap ${cs(B.usage_rate_cap_pct_per_h)} -> ${!over ? 'within cap' : lift ? `over cap, lifted until ${utcMin(new Date(lift.until)).slice(11)} by ${lift.by} -> Claude dispatch goes on` : 'OVER CAP -> no new Claude dispatch'}`);
+    if (lift) L.push(liftLine(lift));
     L.push(`- since ${est.inWeek ? calWord : `week start ${utcMin(est.anchor)} (${calWord} predates it)`}: transcripts ${usd(all.tr)} (+ check-ins ${usd(all.ck)}) = ${N(est.pct, 2)} % at ${usd(per)} per 1 %${byModel(all.usdByFamily)}`);
     L.push(`- estimated weekly now ~${N(weekly, 1)} % (${est.inWeek ? calBase : 'new week: base 0 %'}); reset ${est.next ? utcMin(new Date(est.next)) : ps(B.reset)}${est.resetSrc === 'live' ? " (Claude Code's)" : ''}`);
   }
   const mr = api ? null : modelReadings(o, now);   // kept: the account reading below carries the same model readings
   if (mr) L.push(...modelLines(mr, B));   // model-limits S2a: after the weekly line, so its parsers never meet them
-  L.push(topKeysLine(o, B, now, items), `- dashboard chat spend included: ${usd(all.chat)}`, `RATE_OK=${over ? 0 : 1}`);
+  L.push(topKeysLine(o, B, now, items), `- dashboard chat spend included: ${usd(all.chat)}`, `RATE_OK=${held ? 0 : 1}`);
   // usage-onereading S1: the same numbers as the account's one reading (usageReading), stamped with the budget they were counted under
-  const reading = { v: 1, at: now.toISOString(), stamp: readingStamp(B), weekly, rate, cap: Number.isFinite(cap) ? cap : null, rateOK: !over,
+  const reading = { v: 1, at: now.toISOString(), stamp: readingStamp(B), weekly, rate, cap: Number.isFinite(cap) ? cap : null, rateOK: !held,
     models: (mr?.models ?? []).map(x => ({ family: x.family, label: x.label, state: x.state, reading: x.reading ?? x.asCalibrated, rated: x.reading !== null, ...(x.state === 'stale' ? { stale: true } : {}), calib_pct: x.pct, calib_at: x.at })),
     uncalibrated: mr?.uncalibrated ?? [], next: est.next ?? null };
-  return { lines: L, rate, rateOk: over ? 0 : 1, weekly, reading };
+  return { lines: L, rate, rateOk: held ? 0 : 1, weekly, reading };
 }
 
 export function buildStatus(o) {

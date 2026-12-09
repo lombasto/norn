@@ -364,6 +364,36 @@ test('usage week (c): the rate window is the trailing 2 h even right after a cal
   assert.equal(s.rateOk, 1);
 });
 
+// rate-override S1 (RM-a-106, DEC-b-200): the owner's timed lift (ratelift.mjs, the RATE-LIFT file beside the machine-level PAUSED) lifts
+// the verdict only - the measured rate stays the same number; the rows 1 and 5 to 9 are tests/ratelift.test.mjs
+const putLift = (fx, x) => fs.writeFileSync(path.join(path.dirname(fx.state), 'RATE-LIFT'), JSON.stringify({ by: 'owner', why: 'owner: go on', rate: 2.5, cap: 0.43, ...x }));
+const liftLines = s => s.text.split(/\r?\n/).filter(l => l.startsWith('- rate hold lifted:'));
+const rateLine = s => grab(s.text, /^- trailing 2 h since .*$/m)[0];
+test('rate lift (2): after its until the lift is ignored: RATE_OK=0, the rate line over cap, no lift line', () => {
+  const calib = R + 2 * 24 * H, now = calib + H, fx = weekFixture([[now - 30 * 60000, 50e6, 'claude-opus-5-5']]);
+  putLift(fx, { at: new Date(now - 3 * H).toISOString(), until: new Date(now - 60000).toISOString() });
+  const s = wkStatus(fx, wkBudget(calib), now);
+  assert.equal(s.rateOk, 0); assert.match(s.text, /^RATE_OK=0\r?$/m); assert.equal(s.reading.rateOK, false);
+  assert.match(rateLine(s), /-> OVER CAP -> no new Claude dispatch$/); assert.deepEqual(liftLines(s), []);
+});
+test('rate lift (3): within the cap with a lift: the rate line unchanged, the lift line shows', () => {
+  const calib = R + 2 * 24 * H, now = calib + H, fx = weekFixture([[now - 30 * 60000, 1e6, 'claude-opus-5-5']]), B = wkBudget(calib);
+  const bare = rateLine(wkStatus(fx, B, now));
+  putLift(fx, { at: new Date(now - 10 * 60000).toISOString(), until: new Date(now + H).toISOString() });
+  const s = wkStatus(fx, B, now);
+  assert.equal(rateLine(s), bare); assert.match(bare, /-> within cap$/); assert.equal(s.rateOk, 1);
+  assert.equal(liftLines(s).length, 1); assert.match(liftLines(s)[0], /^- rate hold lifted: by owner since .* until .* \(rate then 2\.50 %\/h vs cap 0\.43; owner: go on\); ends by itself/);
+});
+test('rate lift (4): the reported rate is the same number with and without a lift', () => {
+  const calib = R + 2 * 24 * H, now = calib + H, fx = weekFixture([[now - 30 * 60000, 50e6, 'claude-opus-5-5']]), B = wkBudget(calib);
+  const off = wkStatus(fx, B, now);
+  putLift(fx, { at: new Date(now - 10 * 60000).toISOString(), until: new Date(now + H).toISOString() });
+  const on = wkStatus(fx, B, now);
+  assert.deepEqual([on.rate, on.reading.rate, on.reading.cap], [off.rate, off.reading.rate, off.reading.cap]); assert.equal(on.rate, 2.5);
+  assert.deepEqual([off.rateOk, on.rateOk], [0, 1], 'only the verdict moves');
+  assert.equal(grab(rateLine(on), /= ([\d.]+) %\/h/)[1], grab(rateLine(off), /= ([\d.]+) %\/h/)[1]);
+});
+
 // usage-priced S1 (DEC-a-879): STATUS's weekly and 2 h rate are priced spend per model and token type, not cache reads
 test('usage priced: a Fable-heavy and an Opus-only window with the same list $ read the same weekly and rate; the same cache reads on Sonnet read less', () => {
   const calib = R + 2 * 24 * H, now = calib + H, at = now - 30 * 60000, st = recs => wkStatus(weekFixture(recs), wkBudget(calib), now);
