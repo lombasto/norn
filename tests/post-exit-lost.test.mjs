@@ -35,13 +35,24 @@ function sandbox({ stale = STALE } = {}) {
 }
 // a red names its window by itself: each swept run's lost record as the sweep wrote it (cause no-start: before the first beat; stale: a gap)
 const sweptWhy = (d, ids) => ids.map(id => { const l = d.item(id)?.history.findLast(h => h.ev === 'lost')?.data; return `${id} lost, cause ${l?.cause}: ${l?.why}`; }).join('; ');
-
-test('a hand-off whose end steps outlast the stale limit: swept all along, the run reads ended / handoff, never lost', async () => {
-  const d = sandbox(), pre = path.join(d.t, 'slow-boot.cjs'), swept = [];
-  fs.writeFileSync(pre, `if (require('node:worker_threads').isMainThread && /supervisor\\.mjs$/.test(process.argv[1] || '')) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ${STALE * 1.3});\n`);
+// the launcher writes the .hb itself before the supervisor boots (~40 engine modules before its first beat): a planted preload holds the
+// supervisor's main thread `ms` before its first line, and the row's sweeps start at the supervisor's own first beat (by: 'supervisor'),
+// so a row measures its own claim, never the runner's boot time. started(id) runs before that wait (the reader row opens its lock there)
+async function bootedRun(d, ms, started = () => {}) {
+  const pre = path.join(d.t, 'slow-boot.cjs');
+  fs.writeFileSync(pre, `if (require('node:worker_threads').isMainThread && /supervisor\\.mjs$/.test(process.argv[1] || '')) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ${ms});\n`);
   const was = process.env.NODE_OPTIONS;
   process.env.NODE_OPTIONS = `${was ? was + ' ' : ''}--require ${JSON.stringify(pre)}`;
   let id; try { id = d.run(); } finally { if (was === undefined) delete process.env.NODE_OPTIONS; else process.env.NODE_OPTIONS = was; }
+  started(id);
+  await waitFor(() => { try { return JSON.parse(fs.readFileSync(hbPath(d.state, id), 'utf8')).by === 'supervisor'; } catch { return false; /* not written or mid-rename: poll again */ } }, 20000);
+  return id;
+}
+
+// CI-48395766120 (windows, three files starting together on a cold runner): swept stale (the launcher's .hb 2 s old) while the supervisor
+// still booted, before its end steps ran. The row's claim is the end steps: they are swept from the supervisor's first beat to its end
+test('a hand-off whose end steps outlast the stale limit: swept from the first beat to the end, the run reads ended / handoff, never lost', async () => {
+  const d = sandbox(), id = await bootedRun(d, STALE * 1.3), swept = [];
   const it = await waitFor(() => { swept.push(...sweepLost(d.state, { staleMs: STALE, load: () => 0 })); const x = d.item(id); return settled(x) && x; });
   assert.deepEqual(swept, [], `never swept lost during its end steps - ${sweptWhy(d, swept)}`);
   assert.equal(it.history.some(h => h.ev === 'lost'), false, it.history.map(h => h.ev).join(' '));
@@ -67,21 +78,13 @@ test('an end-beat thread slow to start: the main beat runs on until its first be
 // (a scanner, a reader, the other beat thread of the hand-over), and the lock refresh retried it 40 x 25 ms on the beat's thread: each
 // beat held the next .hb back ~1.3 s, near the stale limit, and past it on a loaded runner. A reader holds the run's lock open from the
 // start (on POSIX the rename goes through: the run passes there either way); the limit is 1 s, so a beat may not spend most of it on a lock.
-// CI-48246423449 (ubuntu): swept while the supervisor still booted (~40 engine modules before its first beat). A planted preload holds the
-// supervisor's main thread 1.3 limits before its first line, so the row never depends on the runner's boot time
+// CI-48246423449 (ubuntu): swept while the supervisor still booted; bootedRun holds its boot 1.3 limits and sweeps from its first beat
 test('a lock held open by a reader: every beat still comes on time - the run ends by its supervisor, never swept', async () => {
-  const S = 1000, d = sandbox({ stale: S }), pre = path.join(d.t, 'slow-boot.cjs');
-  fs.writeFileSync(pre, `if (require('node:worker_threads').isMainThread && /supervisor\\.mjs$/.test(process.argv[1] || '')) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ${S * 1.3});\n`);
-  const was = process.env.NODE_OPTIONS;
-  process.env.NODE_OPTIONS = `${was ? was + ' ' : ''}--require ${JSON.stringify(pre)}`;
-  let id; try { id = d.run(); } finally { if (was === undefined) delete process.env.NODE_OPTIONS; else process.env.NODE_OPTIONS = was; }
-  const [lf] = JSON.parse(fs.readFileSync(path.join(d.state, 'runs', id + '.spec.json'), 'utf8')).lockFiles;
-  const fd = fs.openSync(lf, 'r'), swept = [];
-  // the launcher writes the .hb itself before the supervisor boots: the sweeps start at the supervisor's own first beat (by: 'supervisor'),
-  // so the row measures the beats on time with the lock held, not the runner's boot time
-  let it; try {
-    await waitFor(() => { try { return JSON.parse(fs.readFileSync(hbPath(d.state, id), 'utf8')).by === 'supervisor'; } catch { return false; /* not written or mid-rename: poll again */ } }, 20000);
-    it = await waitFor(() => { swept.push(...sweepLost(d.state, { staleMs: S, load: () => 0 })); const x = d.item(id); return settled(x) && x; }); } finally { fs.closeSync(fd); }
+  const S = 1000, d = sandbox({ stale: S }), swept = [];
+  // the reader holds the run's lock from the start, before the first beat: the row measures the beats on time with the lock held
+  let fd, it; try {
+    const id = await bootedRun(d, S * 1.3, id => { const [lf] = JSON.parse(fs.readFileSync(path.join(d.state, 'runs', id + '.spec.json'), 'utf8')).lockFiles; fd = fs.openSync(lf, 'r'); });
+    it = await waitFor(() => { swept.push(...sweepLost(d.state, { staleMs: S, load: () => 0 })); const x = d.item(id); return settled(x) && x; }); } finally { if (fd !== undefined) fs.closeSync(fd); }
   assert.deepEqual(swept, [], sweptWhy(d, swept));
   assert.equal(it.state, 'exited'); assert.equal(it.end.outcome, 'handoff'); assert.equal(it.end.swept, undefined, 'its own end');
 });
