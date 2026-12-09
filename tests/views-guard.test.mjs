@@ -45,13 +45,16 @@ test('a rename blocked like Windows does it: retried through a short block; a la
   assert.equal(writeGuarded(hf, f, 'one\n'), 'written');
   const real = fs.renameSync; let left = 0;
   fs.renameSync = (a, b) => { if (a.endsWith('.tmp') && path.resolve(b) === path.resolve(f) && left-- > 0) throw Object.assign(new Error('EPERM: operation not permitted, rename'), { code: 'EPERM' }); return real(a, b); };
+  // the retry's sleep is one Atomics.wait call: the count the "written at once" row below reads as 0 sees it here
+  const wait = Atomics.wait; let sleeps = 0; Atomics.wait = (...a) => { sleeps++; return wait(...a); };
   try {
     left = 3;
     assert.equal(writeGuarded(hf, f, 'two\n'), 'written', 'a short block is waited out');
+    assert.ok(sleeps >= 1, `the count sees the retry sleep (${sleeps})`);
     assert.equal(fs.readFileSync(f, 'utf8'), 'two\n');
     left = 1e9;
     assert.throws(() => writeGuarded(hf, f, 'three\n'), { code: 'EPERM' }, 'a lasting block is a write failure, said as one');
-  } finally { fs.renameSync = real; }
+  } finally { fs.renameSync = real; Atomics.wait = wait; }
   assert.equal(fs.readFileSync(f, 'utf8'), 'two\n');
   assert.equal(JSON.parse(fs.readFileSync(hf, 'utf8'))[hashKey(f)], sha('two\n'), 'the hash is the text on disk, not the one that never landed');
   assert.deepEqual(fs.readdirSync(path.dirname(f)).filter(x => x.endsWith('.tmp') || x.endsWith('.lock')), [], 'no tmp or lock left');
@@ -65,8 +68,11 @@ test('the sync writer replaces a hash file and a view this process holds open (a
   const state = mkTmp('meta-guard-held-'), hf = path.join(state, 'views', 'hashes.json'), f = path.join(state, 'views', 'OWNER-QUESTIONS.md');
   assert.equal(writeGuarded(hf, f, 'one\n'), 'written');
   const hh = await fs.promises.open(hf, 'r'), hv = await fs.promises.open(f, 'r'), t0 = Date.now();
+  // the retry it must not take sleeps 15 ms a try (views.mjs SYNC.write): one Atomics.wait call each; the row above shows the count sees one
+  const real = Atomics.wait; let sleeps = 0; Atomics.wait = (...a) => { sleeps++; return real(...a); };
   try {
-    assert.equal(writeGuarded(hf, f, 'two\n'), 'written', 'no EPERM out of a handle this process holds');
+    try { assert.equal(writeGuarded(hf, f, 'two\n'), 'written', 'no EPERM out of a handle this process holds'); } finally { Atomics.wait = real; }
+    assert.equal(sleeps, 0, 'no retry sleep');
     assert.ok(Date.now() - t0 < 2000, `no retry wait (${Date.now() - t0} ms)`);
     assert.equal(fs.readFileSync(f, 'utf8'), 'two\n');
     assert.equal(JSON.parse(fs.readFileSync(hf, 'utf8'))[hashKey(f)], sha('two\n'), 'the hash is the new text\'s');
