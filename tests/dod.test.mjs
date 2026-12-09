@@ -21,7 +21,7 @@ import { mkTmp } from './helpers/tmp.mjs';
 
 const NORN = path.join(import.meta.dirname, '..', 'engine', 'bin', 'norn.mjs');
 const fwd = p => p.split(path.sep).join('/');
-const git = (cwd, ...a) => { const r = spawnSync('git', a, { cwd, encoding: 'utf8' }); if (r.status !== 0) throw new Error(`git ${a.join(' ')}: ${r.stderr}`); return r.stdout.trim(); };
+const git = (cwd, ...a) => { const r = spawnSync('git', a, { cwd, encoding: 'utf8', windowsHide: true }); if (r.status !== 0) throw new Error(`git ${a.join(' ')}: ${r.stderr}`); return r.stdout.trim(); };
 // policy.tests.mode = changed: the brief's Tests line and the gate as written (light, the default, has its own tests below)
 const CHANGED = { mode: 'changed' };
 const READY = 'Scope: src/**, README.md\nTests: `node -e "console.log(\'# pass 3\'); console.log(\'# fail 0\')"`\nDone: ## DONE\n';
@@ -167,6 +167,21 @@ test('doneCheck: an untracked file, a path outside Scope and a red test each fai
   assert.match(dodPrompt(d, 'B.md'), /stray\.txt[\s\S]*lib\/b\.mjs[\s\S]*exit 3[\s\S]*B\.md/);
   const none = await doneCheck({ worktree: wt, dod: { ready: parseReady('Scope: **\nTests: the suite\nDone: x\n'), tests: CHANGED }, logDir: path.join(t, 'l2'), run: 'RUN-3' });
   assert.match(none.why, /Tests: nothing runnable/);
+});
+
+// stat-dirty S2: f.txt written with CRLF under `eol=lf`, added, then turned back to LF is ` M` to `git status` beside an empty `git diff`
+// (RUN-b-2687): no uncommitted file, the check is not red for it; a content change beside it is named as before
+test('doneCheck: a size-only file (line ends turned back) is not uncommitted; a content change is', async () => {
+  const t = mkTmp('meta-dod-eol-'), { wt } = laneRepo(t);
+  fs.writeFileSync(path.join(wt, '.gitattributes'), '* text=auto eol=lf\n'); fs.writeFileSync(path.join(wt, 'src', 'f.txt'), 'a\r\nb\r\n');
+  git(wt, 'add', '-A'); git(wt, 'commit', '-q', '-m', 'crlf'); fs.writeFileSync(path.join(wt, 'src', 'f.txt'), 'a\nb\n');
+  assert.equal(git(wt, 'status', '--porcelain'), 'M src/f.txt', 'git calls it modified'); assert.equal(git(wt, 'diff', '--name-only'), '', 'its content is the index blob');
+  const ready = parseReady('Scope: src/**, .gitattributes\nTests: `node -e "console.log(\'# pass 1\')"`\nDone: ## DONE\n');
+  const d = await doneCheck({ worktree: wt, dod: { ready, tests: CHANGED }, logDir: path.join(t, 'logs'), run: 'RUN-1' });
+  assert.deepEqual(d.dirty, [], JSON.stringify(d)); assert.equal(d.ok, true, d.why); assert.doesNotMatch(String(d.why), /uncommitted/);
+  fs.writeFileSync(path.join(wt, 'src', 'a.mjs'), 'export const a = 2;\n');
+  const e = await doneCheck({ worktree: wt, dod: { ready, tests: CHANGED }, logDir: path.join(t, 'l2'), run: 'RUN-2' });
+  assert.deepEqual(e.dirty, ['src/a.mjs']); assert.match(e.why, /^1 uncommitted \/ untracked file\(s\)/);
 });
 
 test('doneCheck: the NOTES file and its shots are allowed beside Scope', async () => {

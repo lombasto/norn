@@ -20,6 +20,7 @@ import { IMPACT_FILE, pythonOf } from './testtimes.mjs';
 import { readJsonS } from './fsnap.mjs';
 import { ensureParts, partsOf } from './rustbin.mjs';
 import { makeGit } from './dlvgit.mjs';
+import { dirtyLines } from './gitfacts.mjs';
 import { DEFAULTS, aheadOf, landCheck } from './deliverables.mjs';
 import { resultDir } from './result.mjs';
 import { scopeRule } from './scope.mjs';
@@ -139,7 +140,8 @@ export function gateProgress(text) {
 export async function doneCheck({ worktree, dod, logDir, run, locksDir, brief = null, dirs = [], state = null, cache = cacheDir(), since = null, ensure = wt => ensureParts(partsOf({ parts: [], worktree: wt })) }) {
   const ready = dod.ready, tp = testsPolicy({ tests: dod.tests }), out = { ok: false, why: null, at: new Date().toISOString(), dirty: [], changed: [], out_of_scope: [], tests: [], problems: [], tests_policy: policyWords(tp) };
   const st = gitRun(worktree, ['status', '--porcelain', '-z', '--untracked-files=all']).split('\0').filter(Boolean);
-  out.dirty = st.filter(l => /^.. /.test(l)).map(l => l.slice(3));
+  // stat-dirty S2: a size-only ` M` (line ends turned back after the commit) is no uncommitted file: it turned RUN-b-2687's check red
+  out.dirty = dirtyLines(st, args => { try { return gitRun(worktree, args); } catch { return null; /* the diff failed: null drops nothing, every entry stays dirty */ } }).filter(l => /^.. /.test(l)).map(l => l.slice(3));
   const bb = branchBase(worktree);
   out.head = gitRun(worktree, ['rev-parse', 'HEAD']).trim();
   const from = sinceOf(worktree, since, bb?.base) ?? bb?.base;

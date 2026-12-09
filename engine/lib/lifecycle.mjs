@@ -25,7 +25,7 @@ import { foldedText, foldedSources } from './collide.mjs';
 import { notesDirOf } from './laneout.mjs';
 import { briefObjective } from './purpose.mjs';
 import { loadRoadmap, setLink, buildTree, itemsOf } from './roadmap.mjs';
-import { gitOut, lines, gitDirs, refSha } from './gitfacts.mjs';
+import { gitOut, lines, gitDirs, refSha, dirtyLines } from './gitfacts.mjs';
 import { readJsonS } from './fsnap.mjs';
 import { sha } from './views.mjs';
 import { runsOf } from './delegate.mjs';
@@ -160,10 +160,12 @@ function laneWorkHeld(lane, name, runs, dlvs, { project, home, git, verdict, dro
 // one whose HEAD is a dropped deliverable's tip is kept (with `kept`: why) and blocks nothing - the owner dropped that work, the tick never deletes it
 function worktreeVerdict(wt, { git, dropTips = new Map(), onMain }) {
   if (!wt || !fs.existsSync(wt)) return { worktree: 'none' };
-  const dirty = git(wt, ['status', '--porcelain'], { allowFail: true });
+  // stat-dirty S2: a size-only ` M` (line ends turned back after the commit) is no uncommitted change: it kept a lane from its archive
+  const st = git(wt, ['status', '--porcelain'], { allowFail: true });
+  const dirty = st == null ? null : dirtyLines(String(st).split('\n').filter(s => s.trim()), args => git(wt, args, { allowFail: true })).length;
   const head = git(wt, ['rev-parse', 'HEAD'], { allowFail: true })?.trim();
-  if (dirty?.trim() === '' && dropTips.has(head)) return { worktree: 'kept', kept: `${wt}: holds the work of ${dropTips.get(head)} dropped - never deleted by the tick` };
-  const why = dirty === null || dirty === undefined ? 'not a git worktree' : dirty.trim() ? 'uncommitted changes' : !head || !onMain(wt, head) ? 'commits not on main' : null;
+  if (dirty === 0 && dropTips.has(head)) return { worktree: 'kept', kept: `${wt}: holds the work of ${dropTips.get(head)} dropped - never deleted by the tick` };
+  const why = dirty === null ? 'not a git worktree' : dirty ? 'uncommitted changes' : !head || !onMain(wt, head) ? 'commits not on main' : null;
   return why ? { worktree: 'kept', at_risk: `${wt}: ${why}` } : { worktree: 'removed' };
 }
 const removeWorktree = (wt, { root, git }) => git(root && fs.existsSync(root) ? root : path.dirname(wt), ['worktree', 'remove', wt], { allowFail: true }) !== null && !fs.existsSync(wt);

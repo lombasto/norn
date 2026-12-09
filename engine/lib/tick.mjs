@@ -48,7 +48,7 @@ import { runsTotal, homeSessions } from './cost.mjs';
 import { refusals } from './scope.mjs';
 import { collisions, collidePolicy, staleCaveats, caveatSuffix, laneAlive, ahead, wholeRepo, closeCause, realOf, demotedClasses, otherOf, absorbedOf } from './collide.mjs';
 import { sendMail } from './mail.mjs';
-import { gitOut } from './gitfacts.mjs';
+import { gitOut, dirtyLines } from './gitfacts.mjs';
 import { guardWatch, guardProbe, guardPolicy } from './guard.mjs';
 import { floorOf, floorText } from './floor.mjs';
 import { isApi, usdCap } from './billing.mjs';
@@ -525,7 +525,9 @@ export function collidePass(state, p, { now = Date.now(), ledger = null, mergeTr
       const rs = runsOf(c.lane), wt = rs[0]?.data?.worktree, there = !!wt && fs.existsSync(wt);
       if (!rs.length) continue;   // a claim before its first run record: not judged
       const tipAt = Math.max(there ? Number(gitOut(wt, ['log', '-1', '--format=%ct'])) * 1000 || 0 : 0, Date.parse(rs[0].history?.at(-1)?.ts ?? '') || 0) || null;
-      const dirty = there ? (gitOut(wt, ['status', '--porcelain']) ?? 'unreadable').trim() !== '' : null;
+      // stat-dirty S2: a size-only ` M` (line ends turned back after the commit) is no work at risk; untrimmed, so a first ` M` keeps its blank
+      const st = there ? gitOut(wt, ['status', '--porcelain'], { trim: false }) : null;
+      const dirty = there ? st == null || dirtyLines(st.split('\n').filter(s => s.trim()), args => gitOut(wt, args)).length > 0 : null;
       if (laneAlive({ live: rs.some(r => ['running', 'queued'].includes(r.state)), open: open.has(c.lane), dirty, tipAt }, now, p.policy?.collide)) continue;
       let r = null;
       try { r = releaseWork(f, c); } catch { /* offline: the next pass */ }
