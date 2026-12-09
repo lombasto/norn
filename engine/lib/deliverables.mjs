@@ -282,8 +282,8 @@ function worktrees(repo, git) {
   };
 }
 // live: not ended without a later round (RM-b-69: a later DONE on a dropped - S3: or superseded - branch is new work, a fresh deliverable;
-// those two refuse a `done`, and the supervisor's "deliverable not recorded" lost the work)
-const findDlv = (items, repo, branch, { live = false } = {}) => Object.values(items).find(i => !(live && ['dropped', 'superseded'].includes(i.state)) && sameRepo(i.data.repo, repo) && i.data.branch === branch) || null;
+// those two refuse a `done`, and the supervisor's "deliverable not recorded" lost the work). pr-title S1: merge-land (openPrs) reads the live one too
+export const findDlv = (items, repo, branch, { live = false } = {}) => Object.values(items).find(i => !(live && ['dropped', 'superseded'].includes(i.state)) && sameRepo(i.data.repo, repo) && i.data.branch === branch) || null;
 
 /** Dry run: { rows [{ repo, branch, tip, evidence RUN-n | null (a DONE run; a lane's NOTES are never evidence: gap #3), run, lane, delivers, done_utc, days, behind, ahead, native, action }], scanned, merged, install, git } */
 export function backfillPlan({ stateDir, project = {}, now = Date.now(), git = makeGit() } = {}) {
