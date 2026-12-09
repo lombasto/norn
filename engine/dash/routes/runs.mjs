@@ -114,7 +114,7 @@ export default cx => {
   // What agents() puts on the same nodes (the closure context with its branchesView keys, the lane rows and cards, progress, speed,
   // guard chips) the Home never shows: it was most of the Home's first call (1.08 s live) and ~20 ms of each warm one
   const nowOf = async p => new Map((await treeOf(p, undefined, 'live')).tree.map(n => [n.id, { ran_min: n.ran_min, ctx: n.ctx, handoff: n.handoff }]));
-  // sv: the project's stored savings reading (spend's savedOf, read once per request), or null: no saved line
+  // sv: the project's stored savings reading (spend's savedOf, read once per request; GET /api/run's), or null: no saved line
   // only: one run's id (GET /api/run) - the tree built from its cut records, and its node alone gets the progress, closure, speed and savings
   async function agents(p, win, { homes = false, part = null, cl = null, sv = null, only = null } = {}) {   // homes: + the other homes' runs (the Runs page; the map keeps its own); part: RUN_PARTS
     const { progressOf, primeBriefs, withDriver, rowsOf, worldOf, stopSaid, cardOf } = lanes();   // Lanes' views
@@ -132,14 +132,16 @@ export default cx => {
         lane: r.data.lane ?? null, stage: r.data.stage ?? null, state: r.state, outcome: r.state === 'exited' ? r.history.findLast(h => h.ev === 'end')?.data?.outcome ?? null : null,
         ...(stopSaid(r) ? { stop: stopSaid(r) } : {}), started: r.created, ended: r.state === 'running' || r.state === 'queued' ? null : r.updated, project: p.name, home: r.home, readonly: true, children: [], ...said(r) }));
     // worker-speed: a worker run's tok/s and wall split (a live one: its last 10 min) - the same transcript tail, its own cache key;
-    // subfeed SUB1: its subagents' requests and tool time counted in (subagents.mjs teamSpeedA), so a delegating run is not 100 % idle
-    const sp = new Map(await Promise.all(tree.filter(n => isWorker(byId.get(n.id))).map(async n => [n.id, await teamSpeedA(byId.get(n.id), { projectsDir, cache, now })])));
+    // subfeed SUB1: its subagents' requests and tool time counted in (subagents.mjs teamSpeedA), so a delegating run is not 100 % idle.
+    // runs-size S2b: a part's ended rows carry no speed (endedRow; GET /api/run says it): a part folds its running runs only
+    const sp = new Map(await Promise.all(tree.filter(n => isWorker(byId.get(n.id)) && (!part || n.state === 'running')).map(async n => [n.id, await teamSpeedA(byId.get(n.id), { projectsDir, cache, now })])));
     const speedOf = id => { const s = sp.get(id), w = s?.last10 ?? s; return s?.requests ? { line: speedWords(w), rolling: !!s.last10, tok_s: w.tok_s, pct: w.pct } : null; };
     // lane_acts: what can be done to the run's lane (lanestate.mjs `acts`; an archived lane has no row here and no act) - its
     // finished run row offers Archive lane: an act, never advice
     const cx = cl ?? await closureCtx(p), acts = new Map(lanesState(worldOf(p)).map(x => [x.lane, x.acts])), closureOf = n => { const r = byId.get(n.id), c = isWorker(r) ? runClosure(r, cx) : null;
       return c ? { closure: c, ...(acts.get(r.data?.lane)?.length ? { lane_acts: acts.get(r.data.lane) } : {}) } : {}; };
-    // savings S3b (SAVINGS.md 7.3 / 7.4): an ended worker run's line - a running one is left out until it ends; a check-in or a merge is no work run
+    // savings S3b (SAVINGS.md 7.3 / 7.4): an ended worker run's line - a running one is left out until it ends; a check-in or a merge is no work run.
+    // runs-size S2b: only GET /api/run hands in sv (DEC-b-575: the drawer's answer says it; no /api/agents row carries it)
     const ok = wordable(sv), savedLine = n => (ok && n.ended && isWorker(byId.get(n.id)) ? { saved: runLine(sv, n.id, n.ended) } : {});
     return [...tree.map(n => { const rf = refused(n.id), g = pg.get(n.id), pz = pauseState(byId.get(n.id)), l = n.lane && n.kind !== 'checkin' ? rows.get(n.lane) : null, v = speedOf(n.id);
       return { ...n, ...(stopSaid(byId.get(n.id)) ? { stop: stopSaid(byId.get(n.id)) } : {}), project: p.name, ...(gc.has(n.id) ? { guard: gc.get(n.id) } : {}), ...(rf.length ? { refused: rf } : {}), ...(g ? { progress: g } : {}), ...(pz ? { pause: pz } : {}), ...(v ? { speed: v } : {}),
@@ -177,6 +179,21 @@ export default cx => {
     const dwarves = {}, who = d => { if (!d) return null; dwarves[d.id] = { ...d, ...dwarves[d.id] }; return d.id; };
     const one = x => ('dwarf' in x ? { ...x, dwarf: who(x.dwarf) } : x), node = n => ({ ...one(n), ...(n.children ? { children: n.children.map(node) } : {}) });   // a subagent node has no dwarf key: none added
     return { tree: tree.map(node), queue: queue && queue.map(one), dwarves };
+  }
+  // runs-size S2b (PLAN-S2 2, 3.2): an ended row of /api/agents carries what the closed row paints, its Lane cell's hover card included
+  // (the checklist, Pace, Why and alarms: owner Q1 a). The drawer loads the rest - the closure's own commits, worktree and check time,
+  // speed, saved, the Facts keys, a subagent's words - from GET /api/run. Lists of the keys that stay: a key added to a node later stays
+  // off the rows until it is named here. A running or queued row is whole (the live part repaints its drawer); agents() keeps every node whole
+  const ROW = ['id', 'project', 'dwarf', 'kind_word', 'agent', 'priority', 'kind', 'executor', 'lane', 'stage', 'model', 'effort', 'state', 'outcome', 'stop', 'dod', 'dod_ready',
+    'started', 'ended', 'acts', 'handoff', 'guard', 'pause', 'lane_card', 'lane_acts', 'look', 'look_more', 'home', 'readonly'];
+  const PROG = ['line', 'done', 'total', 'items', 'alarms'], PACE = ['budget_min', 'handoffs', 'words'], CLOSURE = ['state', 'mark', 'words', 'reviewed', 'followed'], BRANCH = ['exists', 'ahead', 'behind'], CHILD = ['id', 'kind', 'state'];
+  const keep = (x, ks) => Object.fromEntries(ks.filter(k => k in x).map(k => [k, x[k]]));
+  const liveRow = n => ['running', 'queued', 'alive'].includes(n.state);   // alive: a talk session that runs
+  function endedRow(n) {
+    const g = n.progress, c = n.closure;
+    return { ...keep(n, ROW), ...(n.children ? { children: n.children.map(k => keep(k, CHILD)) } : {}),   // a helper child of an ended root ended too
+      ...(g ? { progress: { ...keep(g, PROG), ...(g.pace ? { pace: keep(g.pace, PACE) } : {}), ...(g.slow?.line ? { slow: { line: g.slow.line } } : {}) } } : {}),
+      ...(c ? { closure: { ...keep(c, CLOSURE), branch: c.branch ? keep(c.branch, BRANCH) : null } } : {}) };
   }
   // agents-speed S1 (RM-b-82): the Runs answer's cold work - every transcript of the default window tailed into the cache, the closure
   // context with its branchesView keys, the lanes' rows and briefs - done once per project at boot by the refresher (its step, in a
@@ -272,12 +289,12 @@ export default cx => {
         // usage-context S1b: a run's $ is the runs table's (its session in the home's account cache), so this line and the Spend page agree
         const usd = inWin.length ? await cx.use('spend').usdOfRuns(ps) : () => 0;
         const rc = runCounts(inWin, usd), counts = { ...rc, text: countsLine(rc), scope: `${ps.length > 1 ? 'all projects' : ps[0]?.name ?? 'this project'}, runs active or updated ${w === 'today' ? 'today' : `in the last ${w.replace('h', ' h')}`}` };
-        const [cls, svs] = await Promise.all([Promise.all(ps.map(closureCtx)), part === 'live' ? [] : Promise.all(ps.map(cx.use('spend').savedOf))]);   // the live part has no ended run: no read
-        const win0 = (await Promise.all(ps.map((p, i) => agents(p, win, { homes: true, part, cl: cls[i], sv: svs[i] ?? null })))).flat();
+        // runs-size S2b: no savings reading - an ended row carries no saved line (endedRow), GET /api/run says it
+        const cls = await Promise.all(ps.map(closureCtx)), win0 = (await Promise.all(ps.map((p, i) => agents(p, win, { homes: true, part, cl: cls[i] })))).flat();
         const looks = part === 'live' ? [] : ps.flatMap((p, i) => lookRuns(p, cls[i], new Set(win0.filter(n => n.project === p.name).map(n => n.id)))).sort((a, b) => String(a.ended).localeCompare(String(b.ended)));
         const listed = looks.slice(0, LOOK_MAX); if (looks.length > LOOK_MAX) listed[LOOK_MAX - 1] = { ...listed[LOOK_MAX - 1], look_more: looks.length - LOOK_MAX };
         const queue = part === 'history' ? null : (await Promise.all(ps.map(async p => queueOf(runsOf(st(p)), await lanePinsAsync(p.state), fixFacts(p.state)).map(q => ({ ...q, agent: st(p).items[q.id]?.data.agent ?? null, priority: q.priority ?? null, project: p.name }))))).flat();
-        const { tree, queue: q, dwarves } = dwarvesOnce([...win0, ...listed], queue);
+        const { tree, queue: q, dwarves } = dwarvesOnce([...win0, ...listed].map(n => (liveRow(n) ? n : endedRow(n))), queue);
         return { window: w, at: iso(), ...(part ? { part } : {}), counts, tree, ...(q ? { queue: q } : {}), dwarves };
       },
       // runs-size S2a (PLAN-S2 3.1): one run's whole node for the Runs drawer - every key of its /api/agents row, its helpers whole, its
