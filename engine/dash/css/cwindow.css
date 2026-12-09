@@ -106,6 +106,11 @@ body{margin-right:var(--cw-dock,0px)}
 .cw[data-mode=sheet] .cw-filters,.cw[data-mode=sheet] .cw-views{padding:6px 10px}
 /* a path's copy button in the thread: 44 px under a thumb (24 on a desktop, B5) */
 .cw[data-mode=sheet] .pcopy{min-width:44px;min-height:44px}
+/* B12: after a bracket (.pnb) the box stands on the line's bottom (base.css: the path's last line, where it may wrap), so 44 px reached up
+   half a box over the text - its icon goes to the box's foot: the middle of the path's last line (B12-before: 13 px higher; after: 0) */
+.cw[data-mode=sheet] .pnb .pcopy{align-items:flex-end}
+/* B12: the thread's and the panel's act buttons (older messages, Approve once, Deny, Undo, Got it, Retry, Reload) are 44 px under a thumb */
+.cw[data-mode=sheet] :is(.chat-older,.ev .acts button,[data-act=got-it],[data-act$=-retry],[data-act=reload-keep]:not(.lnk)){min-height:44px}
 .cw[data-mode=sheet] .cw-box{padding:8px 10px}.cw[data-mode=sheet] .cw-box>button{height:44px}.cw[data-mode=sheet] .cw-box textarea{min-height:44px}
 @media (max-width:700px){
  /* the bar (B6, F8): one strip the phone's width on the bottom tabs' top edge - no gap, no frame touching the card above; 44 px tall */

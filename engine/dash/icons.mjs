@@ -22,6 +22,9 @@ export const ICONS = {
   send: '<path d="M14 2L2 7.2l4.8 1.9L8.8 14zM14 2L6.8 9.1"/>',
   stop: `<rect x="3.5" y="3.5" width="9" height="9" rx="1" ${F}/>`,
   retry: '<path d="M13 8a5 5 0 1 1-1.5-3.5M11.8 1.6v3.2H8.6"/>',
+  undo: '<path d="M3 6.5h6.7a3.3 3.3 0 0 1 0 6.6H6.5M5.8 3.7L3 6.5l2.8 2.8"/>',   // cw-scroll B12: an act taken back, the arrow turning to the left
+  // B12: the page loaded again - its outline, the turning arrow of retry inside (retry stands beside it: a send again, not a page again)
+  reload: PAGE + '<path d="M11.2 8a3.2 3.2 0 1 1-1-2.3M10.5 4.1v1.9H8.6"/>',
   tick: '<path d="M3 8.6l3.1 3.1L13 4.6"/>',
   done: '<circle cx="8" cy="8" r="6.3"/><path d="M5 8.3l2.1 2.1 4-4.3"/>',   // the house tick in a ring: G.tests
   play: `<path d="M4.5 2.5l9 5.5-9 5.5z" ${F}/>`,   // the house play: G.runs

@@ -6,7 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { homeEvents, renderThread, imagePaths, fileUrl, HOME_FILTERS, chatHead, sendingRow, slashMenu, qOpts, answerBtn } from '../engine/dash/home.mjs';
+import { homeEvents, renderThread, imagePaths, fileUrl, HOME_FILTERS, chatHead, sendingRow, slashMenu, qOpts, answerBtn, retryBtn, reloadBtn } from '../engine/dash/home.mjs';
 import { fmtTime } from '../engine/dash/cells.mjs';
 import { icon } from '../engine/dash/icons.mjs';
 import { TABS } from '../engine/dash/ui.mjs';
@@ -80,7 +80,7 @@ test('C2 renderThread on a fixture thread: every card kind, escaped text, shots 
   const appr = html.slice(html.indexOf('ev-approval'), html.indexOf('ev-done'));
   assert.match(appr, /Approve once<\/button>/); assert.match(appr, /Deny<\/button>/);
   for (const b of appr.match(/<button[^>]*>/g)) assert.match(b, /disabled/, 'approval verbs come in C3');
-  assert.match(html.slice(html.indexOf('ev-done')), /<button[^>]*disabled[^>]*>Undo/);
+  assert.match(html.slice(html.indexOf('ev-done')), /<button[^>]*disabled[^>]*><svg[^>]*>.*?<\/svg>Undo/);
   assert.match(html, /RUN-413/); assert.match(html, /opus/); assert.match(html, /class="rout bad">stopped</); assert.ok(html.includes(icon('merge', 12)), 'a merge by its icon');
   // filters: the items of other categories carry hidden
   const only = (f, cat) => { const h = renderThread(FIX, { project: 'kestrel', filter: f }); const lis = [...h.matchAll(/<li class="ev [^"]*" data-cat="(\w+)"( hidden)?/g)];
@@ -88,6 +88,20 @@ test('C2 renderThread on a fixture thread: every card kind, escaped text, shots 
   only('all'); only('talk', 'chat'); only('needs', 'needs'); only('checkin', 'checkin'); only('run', 'run'); only('merge', 'merge');
   assert.deepEqual(HOME_FILTERS.map(f => f[1]), ['everything', 'you + controller', 'needs you', 'check-ins', 'runs', 'merges']);
   assert.match(renderThread([], { project: 'kestrel' }), /class="thread-empty/);
+});
+
+// cw-scroll B12 (RM-b-99): the thread's and the panel's buttons that were words only carry one icon before their words, live and disabled
+test('B12 the act buttons each lead with an <svg: Approve once and Deny (live, disabled), Undo (live, disabled), Got it, retryBtn, reloadBtn', () => {
+  const svgThen = (h, w) => assert.match(h, new RegExp(`<button[^>]*><svg[^>]*>(?:(?!</svg>).)*</svg>${w.replace(/[()]/g, '\\$&')}</button>`), w);
+  const live = renderThread([{ key: 'a2', ts: T(1), cat: 'needs', kind: 'approval', id: 'A-1', state: 'pending', title: 't', text: 'x' }, { key: 'd2', ts: T(2), cat: 'chat', kind: 'done', title: 'd', lines: [], undo: { verb: 'revoke' }, line: 4 },
+    { key: 'q2', ts: T(3), cat: 'needs', kind: 'question', resolved: true, id: 'Q-2', project: 'p', title: 'q', closing: { seq: 5, who: 'controller', text: 'r' } }], { project: 'p' });
+  const off = renderThread([{ key: 'a3', ts: T(1), cat: 'needs', kind: 'approval', title: 't', text: 'x' }, { key: 'd3', ts: T(2), cat: 'chat', kind: 'done', title: 'd', lines: [] }], { project: 'p' });
+  for (const h of [live, off]) { for (const w of ['Approve once', 'Deny', 'Undo']) svgThen(h, w); }
+  assert.match(live, /data-act="approve"[^>]*><svg/, 'live'); assert.match(off, /<button class="approve" disabled[^>]*><svg/, 'disabled: the same icon');
+  assert.match(live, /data-act="undo"[^>]*><svg/); assert.match(off, /<button disabled[^>]*><svg/);
+  svgThen(live, 'Got it'); assert.match(live, /data-act="got-it" data-project="p" data-id="Q-2" data-seen="5"><svg/, 'its data kept');
+  for (const [b, w] of [[retryBtn('x'), 'Retry'], [reloadBtn, 'Reload (your text is kept)']]) { assert.equal((b.match(/<svg /g) || []).length, 1, w); svgThen(b, w); }
+  assert.notEqual(reloadBtn.match(/<svg[^]*<\/svg>/)[0], retryBtn('x').match(/<svg[^]*<\/svg>/)[0], 'Reload is not the Retry icon');
 });
 
 // controller-window E1b: a wake's lines in the thread - his words it carried (qsay, on that question) and one thin "Norn told the controller" row

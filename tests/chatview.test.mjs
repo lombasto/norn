@@ -276,6 +276,11 @@ test('B9 older() keeps the row the reader looked at at the same place on the scr
 // The view makes it (it owns the place): shown only while the place is not at the end, a count of the owner's, the controller's and Norn's
 // rows added since he left it (not a redraw, a tool, nor the words being written), a press = toEnd()
 const deep = (el, c) => el.classList?.contains(c) ? el : (el.children ?? []).reduce((f, x) => f ?? deep(x, c), null);
+// cw-scroll B12 (RM-b-99): the thread's last button that was words only carries its icon, as "newest" does (the up arrow: the rows above)
+test('B12 the "older messages" button is the up icon and its words', () => {
+  const b = deep(mk().view.root, 'chat-older'); assert.ok(b && b.tagName === 'BUTTON', 'the view makes the button');
+  assert.equal(b.innerHTML, icon('up', 14) + '<span>older messages</span>', 'an <svg first, the words last');
+});
 test('B10 scrolled up a "newest" button counts the new lines without moving the place; a press goes to the end and it goes', async () => {
   const h = mk(turnsOf(20)), L = laid(h); await h.view.open('p');
   const b = deep(h.view.root, 'chat-newest'); assert.ok(b && b.tagName === 'BUTTON', 'the view makes the button');

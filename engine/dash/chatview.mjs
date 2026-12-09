@@ -31,7 +31,7 @@ const QWHO = '<div class="who">controller · ', qTag = q => `<div class="who">co
  *  watch (fn) -> a ResizeObserver calling fn (B9: a size change of the thread or the scroller) } -> { root, open, event, side, status, filter, sent, older, back, turns, project, last } */
 export function createChatView({ doc = globalThis.document, get, frame = fn => globalThis.requestAnimationFrame(fn), now = () => Date.now(), every = (fn, ms) => globalThis.setInterval(fn, ms), clear = h => globalThis.clearInterval(h), ctx = () => ({}), added = () => {}, state = () => {}, turned = () => {}, watch = fn => new globalThis.ResizeObserver(fn) } = {}) {
   const root = doc.createElement('div'); root.className = 'hscroll chatview'; root.id = 'thread';
-  const more = doc.createElement('button'); more.className = 'ghost small chat-older'; more.type = 'button'; more.dataset.act = 'chat-older'; more.hidden = true; more.innerHTML = 'older messages';
+  const more = doc.createElement('button'); more.className = 'ghost small chat-older'; more.type = 'button'; more.dataset.act = 'chat-older'; more.hidden = true; more.innerHTML = icon('up', 14) + '<span>older messages</span>';   // B12: the rows above, as "newest" points down
   let ol = doc.createElement('ol'); ol.className = 'thread'; root.appendChild(more); root.appendChild(ol);
   // B9: the scroll place - his last place (top), or at the end (end: follow the newest)
   let pin = { top: 0, end: true };

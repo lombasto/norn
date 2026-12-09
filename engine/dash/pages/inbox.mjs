@@ -100,7 +100,7 @@ function closedQ(q, ctx) {
   const px = proseCx(ctx, q.project);
   return `<article class="q openq qheld" id="q-${esc(q.id)}"><div class="qhead">${chip(q.state, `${q.id} resolved`)}${homeChip(q)}${pendingChips(q)}<b class="qtitle">${line(q.title, px)}</b><span class="spacer"></span><span class="small mute">${projTag(ctx, q.project)}${esc(q.lane ?? '-')} · ${fmtTime(q.updated, ctx.now)}</span></div>
     ${q.origin || q.options.length ? optsHead(q) : ''}${ansLine(q, px)}${qThread({ ...q, waiting: 0, proposal: null }, ctx.now ?? Date.now(), px)}
-    <div class="qanswer"><span class="small mute">Closed with a reply to you.</span> <button class="primary" data-act="got-it" data-project="${esc(q.project)}" data-id="${esc(q.id)}" data-seen="${esc(q.closing.seq)}">Got it</button></div></article>`;
+    <div class="qanswer"><span class="small mute">Closed with a reply to you.</span> <button class="primary" data-act="got-it" data-project="${esc(q.project)}" data-id="${esc(q.id)}" data-seen="${esc(q.closing.seq)}">${icon('tick')}Got it</button></div></article>`;
 }
 // a resolved (answered / applied) question, newest first, its thread kept
 function resolved(r, ctx) {
