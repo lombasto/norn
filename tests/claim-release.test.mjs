@@ -2,7 +2,8 @@
 // had no run for longer than the claim lease - only with no live and no queued run on the lane. Landed is the lane's one answer
 // (lanestate.mjs, RM-a-87 S3b): its state idle or finished on a landing of its newest run - here its commits on main by a scan read
 // after its end, or a `norn runs landed` ruling.
-// The release drops the allow files that name the claim; the digest's claims rows name the reason. Two synthetic homes a and b of project
+// The release keeps the allow files that name the claim (RM-b-87 S1): the same pass deletes an allow of this home's lane once that lane is
+// done or archived with no live run, in one commit with a released row. The digest's claims rows name the reason. Two synthetic homes a and b of project
 // demo share one temp bare remote; clocks are injected, no test sleeps.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -29,7 +30,8 @@ function rig() {
     const ledger = { dir: path.join(t, id, 'ledger.git'), remote, branch: `machine/host-${id}` };
     return { state, ledger, f: fedOf(ledger) };
   };
-  return { show, a: home('a'), b: home('b') };
+  const tip = () => spawnSync('git', ['rev-parse', '-q', '--verify', 'refs/heads/claims'], { env: { ...process.env, GIT_DIR: remote }, encoding: 'utf8', windowsHide: true }).stdout.trim();
+  return { show, tip, a: home('a'), b: home('b') };
 }
 const rec = (state, ev, ms) => record(state, ev, { views: false, now: at(ms) });
 const me = (lane, o = {}) => ({ project: 'demo', home: 'a', lane, branch: `norn/a/${lane}`, items: [], scope: ['**'], touched: [], ...o });
@@ -45,21 +47,62 @@ function held(g, lane = 'x', { live = false } = {}) {
 // branches.json as the scan writes it (branches.mjs scanRuns), read at ms: the run's commits are on main
 const merged = (g, run, ms) => fs.writeFileSync(path.join(g.a.state, 'branches.json'), JSON.stringify({ at: new Date(ms).toISOString(), runs: { [run]: { own: 1, on_main: 'yes', how: 'on main', took: null, reachable: true } }, refs: [], worktrees: [] }));
 const pass = (g, now) => claimsPass(g.a.state, { ledger: g.a.ledger, policy: { sync: POL }, now });
+const theirs = (g, lane = 'y') => claimWork(g.b.f, { ...me(lane), home: 'b', branch: `norn/b/${lane}` });   // b's claim on the same files
 const row = (g, key) => tryDigest(g.a.state, {}).sections.claims?.find(r => r.id === key && r.kind === 'released');
 
-test('issue #123: an open lane whose work merged on main, no run live or queued: the pass releases its claim and the allow file naming it', () => {
+test('issue #123: an open lane whose work merged on main, no run live or queued: the pass releases its claim and the allow stays', () => {
   const g = rig(), { key, run } = held(g);
   const allow = allowKey('demo', 'a/x', 'b/y');
   assert.equal(allowPair(g.b.f, { project: 'demo', a: 'a/x', b: 'b/y', why: 'by hand' }).ok, true);
+  assert.equal(theirs(g).won, true, 'the allow lets b\'s claim beside a\'s');
   assert.deepEqual(pass(g, T0 + 120 * S).released, [], 'not landed, not idle past the lease: kept');
   merged(g, run, T0 + 30 * S);
   assert.deepEqual(pass(g, T0 + 150 * S).released, [], 'a scan from before the run\'s end says nothing of it: kept');
   merged(g, run, T0 + 160 * S);
   assert.deepEqual(pass(g, T0 + 180 * S).released, [key]);
   assert.equal(g.show(key), null, 'the claim file is gone');
-  assert.equal(g.show(allow), null, 'its allow file went with it');
+  assert.ok(g.show(allow), 'the allow file stays: the lane is open');
   assert.deepEqual(readSync(g.a.state, 'own'), {});
   assert.equal(row(g, key).why, `a/x: released - ${run} landed on main`);
+  assert.equal(row(g, allow), undefined);
+  assert.equal(claimWork(g.a.f, me('x'), { now: T0 + 200 * S }).won, true, 'the lane\'s next run is not held by b\'s claim');
+});
+
+test('RM-b-87: the lane archived: the next pass deletes the allow that names it and writes the event row', () => {
+  const g = rig(), { key } = held(g), allow = allowKey('demo', 'a/x', 'b/y');
+  assert.equal(allowPair(g.b.f, { project: 'demo', a: 'a/x', b: 'b/y' }).ok, true);
+  assert.equal(theirs(g).won, true);
+  assert.deepEqual(pass(g, T0 + 120 * S).released, []);
+  assert.ok(g.show(allow), 'an open lane keeps its allow');
+  // the run's branch is not checked against git here (no scan): the archive guard holds it, so the owner archives over it
+  rec(g.a.state, { kind: 'lane', ev: 'archive', id: 'L:a/x', by: 'owner', data: { override: 'synthetic: the work is dropped' } }, T0 + 130 * S);
+  const r = pass(g, T0 + 140 * S);
+  assert.deepEqual([r.released, r.allows], [[key], [allow]]);
+  assert.equal(g.show(allow), null, 'the allow is gone');
+  assert.ok(g.show('work/demo/b/y.json'), 'b\'s claim stays');
+  assert.equal(row(g, allow).why, 'allow ended: lane a/x is archived');
+  const tip = g.tip();
+  assert.deepEqual(pass(g, T0 + 150 * S).allows, [], 'swept once');
+  assert.equal(g.tip(), tip);
+});
+
+test('RM-b-87: an allow that names only lanes of the other homes is never touched, even when a lane of this home has the same name', () => {
+  const g = rig();
+  rec(g.a.state, { kind: 'lane', ev: 'create', by: 'controller', data: { name: 'y' } }, T0);
+  rec(g.a.state, { kind: 'lane', ev: 'archive', id: 'L:a/y', by: 'tick', data: {} }, T0);
+  const allow = allowPair(g.b.f, { project: 'demo', a: 'b/y', b: 'c/y' }).key;
+  assert.deepEqual(pass(g, T0 + 60 * S).allows, []);
+  assert.ok(g.show(allow));
+});
+
+test('RM-b-87: a pass with nothing to sweep makes no commit', () => {
+  const g = rig();
+  for (const l of ['x', 'z']) rec(g.a.state, { kind: 'lane', ev: 'create', by: 'controller', data: { name: l } }, T0);
+  rec(g.a.state, { kind: 'lane', ev: 'archive', id: 'L:a/z', by: 'tick', data: {} }, T0);
+  const allow = allowPair(g.b.f, { project: 'demo', a: 'a/x', b: 'b/y' }).key, tip = g.tip();
+  assert.deepEqual(pass(g, T0 + 60 * S).allows, [], 'lane x is open, archived z has no allow');
+  assert.equal(g.tip(), tip, 'no commit');
+  assert.ok(g.show(allow));
 });
 
 test('a `norn runs landed` ruling releases the claim the same way', () => {
