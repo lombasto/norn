@@ -14,7 +14,8 @@ export const stoppedLine = text => String(text ?? '').split(/\r?\n/).map(l => l.
  *   pr       PR #n open, awaiting approval (a PR merge-land opened; the tick latches it merged); RM-b-69 S2: PR #n closed without a merge
  *            (warn; + its question once the tick asked the owner: reopen, park or drop); pr-ask S4 (DEC-a-706): with GitHub auto-merge on,
  *            PR #n open: merges when its checks pass (nothing waits on the owner); refused: its words and "merge it on GitHub" (warn); a draft says so;
- *            look-pr S2: the merge queue's look skip at this tip (auto-merge off) - PR #n open: waits for the look verdict (<its why>), skip 'look'
+ *            look-pr S2: the merge queue's look skip at this tip (auto-merge off) - PR #n open: waits for the look verdict (<its why>), skip 'look';
+ *            look-pr S4: held by Norn with no look skip (merge.review = controller) - PR #n open: waits for <the hold's why> (else auto-merge held (<its why>))
  *   merging  merging now as RUN-n (a landing run of the lane is running)
  *   queued   merge queued as RUN-n (#k) (k = its place in the fill order), and the merge queue's skip that queued it
  *   mq       the merge queue's (or a follower's PR step's) skip at this tip, in words: not pushed, slop BLOCK, a conflict or red
@@ -27,9 +28,12 @@ export const stoppedLine = text => String(text ?? '').split(/\r?\n/).map(l => l.
  */
 // pr-ask S4 (DEC-a-706): an open PR by its GitHub auto-merge - on: GitHub merges it when its checks pass; refused: the owner merges it (warn).
 // look-pr S2: a look item's PR waits for the controller's look verdict, not the owner - its look skip (m) wins over refused (the tick took
-// the arm back because of that hold) and over "awaiting approval"
+// the arm back because of that hold) and over "awaiting approval". look-pr S4: a hold with no look skip (merge.review = controller) says
+// what it waits for, in the hold's own words ("waits for the controller's verdict at <tip>"; a hold that waits for no verdict, a refused
+// tip's, reads as the held auto-merge it is): nothing for the owner to do
 const openPr = (p, m) => { const n = `PR #${p.number ?? '?'}`, d = p.draft ? ' (draft)' : '';
   if (!p.auto && m?.kind === 'look') return { kind: 'pr', skip: 'look', text: `${n} open${d}: waits for the look verdict (${m.why})`, warn: false, url: p.url };
+  if (!p.auto && p.held) return { kind: 'pr', text: `${n} open${d}: ${/^waits for /.test(p.held) ? p.held : `auto-merge held (${p.held})`}`, warn: false, url: p.url };
   return { kind: 'pr', text: p.auto ? `${n} open: merges when its checks pass` : p.refused ? `${n} open: auto-merge refused (${p.refused}) - merge it on GitHub` : `${n} open${d}, awaiting approval`, warn: !p.auto && !!p.refused, url: p.url }; };
 export function whyNotMerged(row, { items = {}, queue = [], readNotes = () => null, mq = {}, fill = {} } = {}) {
   if (!row || row.state !== 'done' || row.superseded || row.dropped || row.record_state === 'parked') return null;

@@ -63,6 +63,9 @@ function fakeGh({ refuse = null, head } = {}) {
 const REFUSED = 'GraphQL: Pull request Auto merge is not allowed for this repository (enablePullRequestAutoMerge)';
 const URL41 = 'https://github.com/o/r/pull/41';
 const tries = state => JSON.parse(fs.readFileSync(path.join(state, AUTO_FILE), 'utf8'));
+// look-pr S4: a held try is a hold, not a refusal - the row's pr.held carries its why, pr.refused stays null, the listing says "held"
+const heldRow = (state, project, dlv, re) => { const r = deliverablesView({ stateDir: state, project }).rows.find(x => x.id === dlv), line = formatDeliverable(r);
+  assert.match(r.pr.held ?? '', re); assert.equal(r.pr.refused, null); assert.match(line, /PR #\d+ auto-merge held \(/); assert.doesNotMatch(line, /refused/); };
 const land = (b, gh, o = {}) => openPrs({ repo: b.f.repo, wt: b.wt, branches: ['feat/a'], stateDir: b.state, git: b.git, gh, ...o })[0];
 
 test('merge-land turns auto-merge on after it opened the PR and after it found it: exactly `pr merge <url> --auto --merge --match-head-commit <head>`, never --admin', () => {
@@ -242,6 +245,10 @@ test('merge-land never arms auto-merge on a refused tip and takes an armed one b
   const b2 = box(), fg2 = fakeGh(), P = { ...b2.P, policy: { merge: { review: 'controller' } } };
   const h = openProjectPrs(P, { wt: b2.wt, branches: ['feat/a'], git: b2.git, gh: fg2.gh, door: null })[0];
   assert.equal(h.auto, 'held'); assert.match(h.auto_why, /waits for the controller's verdict at [0-9a-f]{7} \(merge\.review = controller\)/);
+  // armed on GitHub meanwhile: taken back, the try noted held - the row says what it waits for, never "refused"
+  fg2.prs.set('feat/a', { url: URL41, number: 41, isDraft: false, autoMergeRequest: { enabledAt: '2026-11-30T10:00:00Z' } });
+  assert.equal(openProjectPrs(P, { wt: b2.wt, branches: ['feat/a'], git: b2.git, gh: fg2.gh, door: null })[0].auto, 'held');
+  heldRow(b2.state, P, b2.dlv, /waits for the controller's verdict at [0-9a-f]{7}/);
   record(b2.state, { kind: 'deliverable', ev: 'accept', id: b2.dlv, by: 'controller', data: { tip: b2.f.tip } }, { views: false });
   assert.equal(openProjectPrs(P, { wt: b2.wt, branches: ['feat/a'], git: b2.git, gh: fg2.gh, door: null })[0].auto, 'on');
 });
@@ -275,6 +282,7 @@ test('the tick\'s auto-merge step leaves a look-held PR unarmed', () => {
   const t = L.tick();
   assert.deepEqual(t.map(x => [x.dlv, x.auto]), [[L.dlv, 'held']]); assert.match(t[0].why, new RegExp(`^${L.look} look: no look verdict`));
   assert.equal(L.arms().length, 0);
+  heldRow(L.state, L.P, L.dlv, /look: no look verdict/);
 });
 test('a pass verdict newer than the head: the next pass arms it', () => {
   const L = lookBox();

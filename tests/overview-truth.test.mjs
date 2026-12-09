@@ -37,9 +37,11 @@ test('why not merged: each reason from a fixture, in words with its link, render
     ['pr', row({ pr: { url: 'https://github.com/o/r/pull/16', number: 16, auto: true } }), {}, 'PR #16 open: merges when its checks pass'],
     ['pr', row({ pr: { url: 'https://github.com/o/r/pull/17', number: 17, refused: 'not allowed' } }), {}, 'PR #17 open: auto-merge refused (not allowed) - merge it on GitHub'],
     // look-pr S2: a look item's PR waits for the controller's look verdict (the merge queue's look skip at its tip), not for the owner -
-    // also once Norn took its auto-merge arm back (refused); a skip written for another tip does not count
+    // also once Norn took its auto-merge arm back (held); a skip written for another tip does not count
     ['pr', row({ tip: 'abc1234', pr: { url: 'https://github.com/o/r/pull/18', number: 18 } }), { mq: lookMq('abc1234') }, `PR #18 open: waits for the look verdict (${LOOK})`],
-    ['pr', row({ tip: 'abc1234', pr: { url: 'https://github.com/o/r/pull/18', number: 18, refused: `RM-2 look: ${LOOK}` } }), { mq: lookMq('abc1234') }, `PR #18 open: waits for the look verdict (${LOOK})`],
+    ['pr', row({ tip: 'abc1234', pr: { url: 'https://github.com/o/r/pull/18', number: 18, held: `RM-2 look: ${LOOK}` } }), { mq: lookMq('abc1234') }, `PR #18 open: waits for the look verdict (${LOOK})`],
+    // look-pr S4: held for the controller's verdict (merge.review = controller, no look skip): what it waits for, no warn
+    ['pr', row({ pr: { url: 'https://github.com/o/r/pull/18', number: 18, held: 'waits for the controller\'s verdict at abc1234' } }), {}, 'PR #18 open: waits for the controller\'s verdict at abc1234'],
     ['pr', row({ tip: 'def5678', pr: { url: 'https://github.com/o/r/pull/18', number: 18 } }), { mq: lookMq('abc1234') }, 'PR #18 open, awaiting approval'],
     ['pr', row({ tip: 'abc1234', pr: { url: 'https://github.com/o/r/pull/18', number: 18, draft: true } }), { mq: lookMq('abc1234') }, `PR #18 open (draft): waits for the look verdict (${LOOK})`],
     ['queued', row(), { items: items(lane('a'), run(9, { stage: 'MERGE', state: 'queued', h: -1 })), queue: [{ id: 'RUN-9', position: 2 }] }, 'merge queued as RUN-9 (#2)'],
@@ -57,12 +59,17 @@ test('why not merged: each reason from a fixture, in words with its link, render
     assert.equal(w.kind, kind); assert.equal(w.text, text, kind);
     const html = dlvWhyNot({ ...r, why_not: w });
     assert.ok(html.includes(`data-why="${kind}"`), kind);
-    assert.ok(html.includes(text.replace(/&/g, '&amp;')), `${kind} renders its words`);
+    assert.ok(html.includes(text.replace(/&/g, '&amp;').replace(/'/g, '&#39;')), `${kind} renders its words`);
     if (w.run) assert.match(html, new RegExp(`data-feed="${w.run}"`), `${kind} links its run to the live feed`);
     assert.equal(/class="small dlvwhy"[^>]*><span class="chip warn/.test(html), w.warn, `${kind}: warn chip only for a stop / nothing queued / outside`);
     if (kind === 'pr') { assert.equal(w.url, r.pr.url, text); assert.ok(html.includes(`href="${r.pr.url}"`), `${text}: links its PR`); assert.equal(w.skip, /look verdict/.test(text) ? 'look' : undefined, text); }
   }
   assert.match(renderDeliverable({ ...row(), why_not: cases[0][3] && whyNotMerged(cases[0][1]) }), /not merged[\s\S]*PR #15 open, awaiting approval[\s\S]*href="https:\/\/github.com\/o\/r\/pull\/15"/);
+  // look-pr S4: the drawer's "pull request" line - a held PR says what it waits for, no warn chip; a refused one keeps its warn chip
+  const prCell = pr => renderDeliverable(row({ pr: { url: 'https://github.com/o/r/pull/19', number: 19, state: 'open', auto: false, ...pr } })).split('pull request</span><div>')[1].split('</div>')[0];
+  const held = prCell({ held: 'RM-2 look: no look verdict' });
+  assert.ok(held.includes('PR #19 open: auto-merge held (RM-2 look: no look verdict)'), held); assert.ok(!held.includes('chip warn'), held);
+  assert.ok(prCell({ refused: 'not allowed' }).includes('chip warn'));
   // an older stopped merge before the latest DONE is no reason; a merged / parked / superseded row has none
   assert.equal(whyNotMerged(row(), { items: items(lane('a'), run(3, { stage: 'MERGE', outcome: 'stopped', h: -20 })) }).kind, 'none');
   for (const r of [row({ state: 'merged' }), row({ record_state: 'parked' }), row({ superseded: { by: 'DLV-3' } })]) assert.equal(whyNotMerged(r, {}), null);
