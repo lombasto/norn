@@ -29,7 +29,7 @@ import { limitRefusal, openLimits, limitFallback, limitModelOf } from './limitga
 import { briefMarker } from './mergebrief.mjs';
 import { slotKey, ensureMergeWorktree, sweepMergeWorktrees, mergeWorktrees } from './mergewt.mjs';
 import { mailHook, raiseFlag } from './mail.mjs';
-import { scopeHookOf, guardSettings, writeScopeFile } from './scope.mjs';
+import { scopeHookOf, guardSettings, writeScopeFile, launchScope } from './scope.mjs';
 import { specPolicy, ctxLimits, ctxRole } from './ctxlimit.mjs';
 import { workClass, isFable } from './workclass.mjs';
 import { resolveAtFill, launchSig } from './launchpolicy.mjs';
@@ -920,7 +920,7 @@ export function judgeLaunch(o, { queued = null, now = o.now ?? Date.now(), ttlMs
   const cfg = pj.deliverables || {}, repo = cfg.repo || pj.root || o.worktree, home = homeOf(o.state)?.id ?? null, key = `${o.state}|${repo}`;
   const g = cache?.[key] ?? gatherIntents({ state: o.state, repo, main: cfg.main, remote: cfg.remote, now, recent_days: P.recent_days, home, ttlMs, tracked, order: order ?? fillOrder(o.state) });
   if (cache) cache[key] = g;
-  const me = briefIntent({ lane: o.lane, brief: o.brief, stage: o.stage ?? null, role: o.role ?? null, kind: o.kind ?? 'worker', critique: o.critique ?? null, now, home,
+  const me = briefIntent({ lane: o.lane, brief: o.brief, item: o.item ?? null, stage: o.stage ?? null, role: o.role ?? null, kind: o.kind ?? 'worker', critique: o.critique ?? null, now, home,
     worktree: o.worktree ?? null, part_of: o.part_of ?? null, ttlMs, ...(queued ? { state: 'queued', run: queued } : {}) }, g, { repo });
   const cases = casesOf(o.state);   // never cached: a walk's hold opens cases the next row must see
   const conflicts = readJson(path.join(o.state, 'overlap.json'))?.lane_merges || {}, live = ringReleases(cases).live;
@@ -1045,8 +1045,8 @@ function spawnTrackedRun(o, info, claim, col, hbMs, staleMs) {
     fs.mkdirSync(path.join(o.state, 'hb'), { recursive: true });
     fs.mkdirSync(path.join(o.state, 'logs'), { recursive: true });
     writeAtomic(hbPath(o.state, run), { run, pid: null, supervisor_pid: null, ts: new Date().toISOString() });
-    const { atFill: _af, ...ro } = o;
-    const spec = { ...ro, run, log, final, session_id, resumes, hbMs, staleMs, lockFile: lock.file, lockFiles: lock.files, mail_hook: o.mail_hook ?? mailHookOf(o), scope: scopeOfLaunch(o), ctx_from: policySource(o) };
+    const { atFill: _af, item: _it, ...ro } = o;   // item: the door's alone (run.mjs links it to the run's record)
+    const spec = { ...ro, run, log, final, session_id, resumes, hbMs, staleMs, lockFile: lock.file, lockFiles: lock.files, mail_hook: o.mail_hook ?? mailHookOf(o), scope: scopeOfLaunch(o), launch_scope: launchScope(o), ctx_from: policySource(o) };   // launch_scope: the Scope rule's base without a dod part (scope.mjs scopeRule)
     const specFile = path.join(o.state, 'runs', run + '.spec.json');
     fs.mkdirSync(path.dirname(specFile), { recursive: true });
     fs.writeFileSync(specFile, JSON.stringify(spec, null, 1));

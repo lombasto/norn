@@ -14,8 +14,9 @@ import { withLock, KINDS } from './records.mjs';
 
 export const BIG_BYTES = 5 * 1024 * 1024;   // anything larger stays out (named in the commit message)
 // the whitelist of a state/<project>/ dir: top-level text records + generated views; runs/*.json; views/** (GT-PARITY-PLAN 2.2). The record
-// logs come from KINDS (RM-46 S1c, F4: a hand list had missed roadmap / mail / waivers / adopt / instructions / guard), so a new kind is backed up
-const STATE_TOP = [...[...new Set(Object.values(KINDS).map(k => k.file))].map(f => new RegExp(`^${f}.*\\.jsonl$`)), /^notify.*\.jsonl$/, /\.md$/i, /^checkin-gate\.json$/];
+// logs come from KINDS (RM-46 S1c, F4: a hand list had missed roadmap / mail / waivers / adopt / instructions / guard), so a new kind is backed up.
+// savings-weeks.jsonl (savings S3): a closed week cannot be replayed once its transcripts are gone; savings.json stays out - the next tick rewrites it
+const STATE_TOP = [...[...new Set(Object.values(KINDS).map(k => k.file))].map(f => new RegExp(`^${f}.*\\.jsonl$`)), /^notify.*\.jsonl$/, /\.md$/i, /^checkin-gate\.json$/, /^savings-weeks\.jsonl$/];
 const SKIP_DIRS = new Set(['logs', 'hb', '.git', 'local', 'node_modules']);
 const SKIP_FILE = [/\.lock$/, /-cache\.json$/];
 const SCRATCH = /^scratch/i;   // the kill-criterion re-plan (LEDGER-NOTES DECIDED): scratch copies were 1700 of 5277 files on 11-09
