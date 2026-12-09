@@ -201,7 +201,7 @@ export function createWindow({ doc = globalThis.document, win = globalThis.windo
     const dock = off ? 0 : L.dock; if (dock !== rootDock) { rootDock = dock; root.style.setProperty('--cw-dock', dock + 'px'); root.classList.toggle('cw-docked', !!dock); }
     const t = !off && L.mode === 'maximized' ? top() : rootTop ?? 0;
     if (t !== rootTop) { rootTop = t; root.style.setProperty('--cw-top', t + 'px'); }
-    const barred = !off && min; if (barred !== rootBar) { rootBar = barred; root.classList.toggle('cw-barred', barred); }   // a phone's page keeps room for the bar (CSS)
+    const barred = !off && min; if (barred !== rootBar) { rootBar = barred; root.classList.toggle('cw-barred', barred); }   // while the bar shows, the page at every width keeps a foot under its last row for it (CSS, B11)
     for (const [m, x] of btns) x.setAttribute('aria-pressed', String(m === L.mode));
     html1(stopB, icon('stop') + (stopped ? 'Stopping' : 'Stop')); stopB.disabled = stopped;   // B6: a click shows at once; off until the status says the turn ended
     for (const [p, x] of tabBtns) x.setAttribute('aria-selected', String(p === pane));
