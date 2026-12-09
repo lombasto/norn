@@ -22,7 +22,9 @@ function scene(f) {
   const run = data => record(S, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'claude', base: B, ...data } }).id;
   const end = (id, data) => record(S, { kind: 'run', ev: 'end', id, by: 'launcher', data: { exit: 0, head: B, ...data } });
   record(S, { kind: 'lane', ev: 'create', by: 'controller', data: { name: 'ready' } });
-  const r3 = run({ lane: 'ready', stage: 'S1', worktree: wt('ready'), dwarf: 'harvald-marblekeg' });
+  const brief = path.join(S, 'briefs', 'task-ready-S1-brief.md').split(path.sep).join('/');   // a run has progress against its brief (Lanes' progressOf)
+  fs.mkdirSync(path.dirname(brief), { recursive: true }); fs.writeFileSync(brief, '# ready S1\n## Checklist\n1. one\n2. two\n');
+  const r3 = run({ lane: 'ready', stage: 'S1', worktree: wt('ready'), dwarf: 'harvald-marblekeg', brief });
   const r4 = run({ lane: 'helper', role: 'helper', parent: r3 }); end(r4, { outcome: 'done' });
   end(r3, { outcome: 'done', branch: 'norn/ready' });
   const r5 = run({ lane: 'gen', stage: 'S0', worktree: wt('gen') }); end(r5, { outcome: 'done', branch: 'norn/gen' });
@@ -50,7 +52,7 @@ test('GET /api/run answers one ended run whole, of any age; no such run: 404; no
     assert.equal(n.id, r3);
     assert.ok(c && c.own && c.worktree && c.checked_at, `its closure with own / worktree / checked_at: ${JSON.stringify(c)}`);
     assert.equal(c.worktree.path, path.join(f.root, 'wt', 'ready').split(path.sep).join('/'));
-    assert.ok(n.progress, 'its progress'); assert.equal(n.lane_card?.stage, 'S1', 'its lane card with its stage');
+    assert.ok(n.progress, 'its progress'); assert.equal(n.lane_card?.stage, `S1 · ${r3}`, 'its lane card with its stage (cardOf: the stage and its run)');
     assert.equal(n.dwarf, 'harvald-marblekeg', 'the dwarf by id'); assert.deepEqual(Object.keys(d.dwarves), ['harvald-marblekeg'], 'named once');
     assert.equal(d.dwarves['harvald-marblekeg'].id, 'harvald-marblekeg');
     assert.deepEqual(n.children.map(k => k.id), [r4], 'its helper, whole, under it');
