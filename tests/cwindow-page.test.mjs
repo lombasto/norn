@@ -320,3 +320,28 @@ test('the browser: the "newest" button is square with a hard shadow under the No
     }
   } finally { await f.done(); }
 });
+
+// cw-scroll B11 (RM-b-99, LOOK F8): minimized on a desktop the bar (right:16px;bottom:16px) lay over the last 36 to 66 px of a page scrolled
+// to its end. The Lanes page (taller than the viewport) scrolled to its end: its last shown row ends at or above the window's top edge in
+// both looks, no sideways scroll; docked there is no foot. At 390 the bar above the bottom tabs keeps B6's foot
+const foot = `(() => { const kids = [...document.getElementById('main').children].filter(e => e.getClientRects().length), last = Math.max(...kids.map(e => e.getBoundingClientRect().bottom)), w = document.getElementById('cwin');
+  return JSON.stringify({ mode: w.dataset.mode, last: Math.round(last), win: Math.round(w.getBoundingClientRect().top), bar: Math.round(document.querySelector('#cwin .cw-bar').getBoundingClientRect().top), sh: document.documentElement.scrollHeight, vh: innerHeight, doc: document.documentElement.scrollWidth, vw: innerWidth, pb: getComputedStyle(document.body).paddingBottom }); })()`;
+test('the browser: minimized at 1440 x 900 (classic and Norn) and at 390 x 844, a page scrolled to its end shows its last row above the bar; docked, no foot', { skip: skipWhy, timeout: 300000 }, async () => {
+  const f = await fixture();
+  try {
+    for (const [look, [w, h], mode] of [['classic', [1440, 900], 'minimized'], ['norn', [1440, 900], 'minimized'], ['norn', [1440, 900], 'docked'], ['norn', [390, 844], 'minimized']]) {
+      const pg = await openPage([Math.max(w, 500), h]), U = `${f.url}/?project=kestrel&tab=lanes&look=${look}&theme=dark`;
+      try {
+        if (w < 700) await pg.send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 2, mobile: true });
+        await pg.go(U); assert.ok(await pg.until(`document.body.dataset.ready === 'lanes'`, 90000), 'Lanes painted');
+        await pg.ev(`localStorage.setItem('meta-cw', JSON.stringify({ mode: '${mode}', open: 'docked' })), true`);
+        await pg.go(U); assert.ok(await pg.until(`document.body.dataset.ready === 'lanes' && document.getElementById('cwin')?.dataset.mode === '${mode}'`, 90000), `the window ${mode}`);
+        await pg.ev(`scrollTo(0, document.documentElement.scrollHeight), true`); await pg.ev(`new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))`);
+        const e = JSON.parse(await pg.ev(foot)), at = `${look} ${w} ${mode}: ${JSON.stringify(e)}`;
+        assert.ok(e.doc <= e.vw, `no sideways scroll: ${at}`);
+        if (mode === 'docked') { assert.equal(e.pb, '0px', `docked: no foot: ${at}`); continue; }
+        assert.ok(e.sh > e.vh, `a page taller than the viewport: ${at}`); assert.ok(e.last <= (w < 700 ? e.bar : e.win), `its last row ends at or above the bar: ${at}`);
+      } finally { await pg.close(); }
+    }
+  } finally { await f.done(); }
+});

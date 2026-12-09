@@ -284,6 +284,18 @@ test('W2 the bar sits above the bottom tabs', () => {
   assert.match(phone, /\.cw-barred body\{padding-bottom:/, 'and the page scrolls its last row out from under it');
 });
 
+// cw-scroll B11 (RM-b-99, LOOK F8): minimized on a desktop the bar (right:16px;bottom:16px) lay over the page's last 36 to 66 px - a finding's
+// last line, the Inbox card's answer row - and no scroll took them out. The class is on while the bar shows at every width, off in every
+// other mode; the foot is a CSS rule outside the phone block (in --px, the Norn look's frame), and the phone's own stays the later one
+test('B11 minimized on a desktop the page keeps a foot under the bar', () => {
+  const h = mk({ w: 1440, h: 900 }), on = () => h.doc.documentElement.classList.contains('cw-barred'); h.cw.page('lanes');
+  h.cw.set('minimized'); assert.ok(on(), 'the bar shows: the page keeps a foot');
+  h.cw.set('docked'); assert.ok(!on(), 'docked: no foot'); h.cw.set('minimized'); h.cw.set('floating'); assert.ok(!on(), 'floating: no foot');
+  const css = fs.readFileSync(path.join(DASH, 'css', 'cwindow.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, ''), at = css.indexOf('@media (max-width:700px)'), to = css.indexOf('\n}', at), phone = css.slice(at, to), wide = css.slice(0, at) + css.slice(to);
+  assert.match(wide, /\.cw-barred body\{padding-bottom:calc\([^}]*var\(--px, *[\d.]+px\)/, 'outside the phone block: a foot as high as the bar, the Norn look\'s frame in --px');
+  assert.match(phone, /\.cw-barred body\{padding-bottom:/, 'the phone keeps its own (B6)'); assert.ok(wide.indexOf('.cw-barred body{') < at, 'and its rule is the later one');
+});
+
 // cw-looks B7 (RM-b-99): the bar's bell + 5 sat 44 px above the nav's INBOX 5, the same S.needs twice. CSS keyed on the nav's badge: a page
 // whose nav has no badge keeps the bar's count, and every wider window keeps it
 test('B7 a phone\'s bar shows no count beside the nav\'s badge', () => {
