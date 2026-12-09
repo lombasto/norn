@@ -393,6 +393,15 @@ test('rate lift (4): the reported rate is the same number with and without a lif
   assert.deepEqual([off.rateOk, on.rateOk], [0, 1], 'only the verdict moves');
   assert.equal(grab(rateLine(on), /= ([\d.]+) %\/h/)[1], grab(rateLine(off), /= ([\d.]+) %\/h/)[1]);
 });
+test('rate lift (S2): the reading carries the lift in force as { by, until }, null with none or an ended one', () => {
+  const calib = R + 2 * 24 * H, now = calib + H, fx = weekFixture([[now - 30 * 60000, 50e6, 'claude-opus-5-5']]), B = wkBudget(calib);
+  assert.equal(wkStatus(fx, B, now).reading.lift, null);
+  const until = new Date(now + H).toISOString();
+  putLift(fx, { at: new Date(now - 10 * 60000).toISOString(), until });
+  assert.deepEqual(wkStatus(fx, B, now).reading.lift, { by: 'owner', until });
+  putLift(fx, { at: new Date(now - 3 * H).toISOString(), until: new Date(now - 60000).toISOString() });
+  assert.equal(wkStatus(fx, B, now).reading.lift, null);
+});
 
 // usage-priced S1 (DEC-a-879): STATUS's weekly and 2 h rate are priced spend per model and token type, not cache reads
 test('usage priced: a Fable-heavy and an Opus-only window with the same list $ read the same weekly and rate; the same cache reads on Sonnet read less', () => {

@@ -10,7 +10,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { buildStatus } from '../engine/lib/status.mjs';
-import { setLift, liftFile } from '../engine/lib/ratelift.mjs';
+import { setLift, liftFile, dropEnded } from '../engine/lib/ratelift.mjs';
 import { queueRun, fillQueue } from '../engine/lib/runs.mjs';
 import { loadState } from '../engine/lib/records.mjs';
 import { settled } from './helpers/settled.mjs';
@@ -123,4 +123,15 @@ test('(9) API billing: the verb says there is no rate hold to lift and writes no
   assert.equal(r.code, 0, r.err); assert.match(r.out, /API billing: there is no rate hold to lift/);
   assert.equal(fs.existsSync(liftFile(fx.state)), false); assert.deepEqual(decisions(fx.state), []);
   assert.equal(fs.existsSync(path.join(fx.state, 'STATUS.md')), false);
+});
+
+test('the tick\'s dropEnded: a live lift file is kept, an ended one and a file that is no lift are deleted, none = null', () => {
+  const fx = fixture(), f = liftFile(fx.state);
+  assert.equal(dropEnded(fx.state, fx.now), null, 'no file: nothing to do');
+  setLift(fx.state, { by: 'owner', why: 'owner: go', now: new Date(fx.now - 10 * 60000) });
+  assert.equal(dropEnded(fx.state, fx.now), null); assert.equal(fs.existsSync(f), true, 'in force: kept');
+  const ended = dropEnded(fx.state, fx.now + 111 * 60000);
+  assert.equal(ended.by, 'owner'); assert.equal(fs.existsSync(f), false, 'past until: deleted');
+  fs.writeFileSync(f, 'not a lift');
+  assert.deepEqual(Object.keys(dropEnded(fx.state, fx.now)), ['file']); assert.equal(fs.existsSync(f), false, 'no until (by hand): deleted');
 });
