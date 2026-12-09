@@ -314,7 +314,7 @@ norn-chart{display:block;min-width:0;max-width:100%}.tchart{min-width:0}.tchead{
 .prose table{border-collapse:collapse;display:block;overflow-x:auto;max-width:100%}.prose th,.prose td{border:1px solid var(--line);padding:3px 8px;font-size:13px}
 .ppath{display:inline;white-space:normal}.ppath .pp{font:12.5px ui-monospace,Consolas,monospace;background:var(--soft);padding:0 5px;border-radius:4px;overflow-wrap:anywhere}
 .ppath button.pp{border:1px solid var(--line);color:var(--run);cursor:pointer;min-height:0;line-height:inherit;text-align:left}
-.pcopy{border:0;background:none;padding:0 3px;font-size:12px;color:var(--mute);cursor:pointer;min-height:0;line-height:1}
+.pcopy{display:inline-flex;align-items:center;justify-content:center;vertical-align:middle;box-sizing:border-box;min-width:24px;min-height:24px;border:0;background:none;padding:0;color:var(--mute);cursor:pointer;line-height:1}
 .pv{font-variant-numeric:tabular-nums;font-weight:650;white-space:nowrap}.phead{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 .pba{display:inline-block;white-space:nowrap;padding:0 5px;border-radius:5px;background:var(--soft)}
 .parr{color:var(--mute);font-weight:700;padding:0 4px}.pop{font-weight:650;padding:0 1px}.pmath{font-style:italic}
@@ -531,17 +531,26 @@ button.hnote{cursor:pointer;background:none;font:inherit;font-size:12px}
 .ev-line::before,.ev-line::after{content:'';flex:0 1 40px;min-width:12px;height:1px;background:var(--line)}.ev-line .line{min-width:0;overflow-wrap:anywhere}
 /* META-HOME-POLISH R1: a check-in is one line; a tap / click expands its full ledger text */
 .ev-line details.ck{min-width:0;max-width:100%}details.ck>summary{list-style:none}details.ck>summary::-webkit-details-marker{display:none}
-details.ck>summary::after{content:' ▸';color:var(--mute)}details.ck[open]>summary::after{content:' ▾'}
+/* cw-looks B5 (LOOK icon list): the row is the button, the right / down chevron says shut / open */
+details.ck>summary{cursor:pointer}details.ck>summary .ckmark{display:inline-flex;vertical-align:middle;margin-left:4px;color:var(--mute)}details.ck>summary .ckmark svg:last-child{display:none}details.ck[open]>summary .ckmark svg:first-child{display:none}details.ck[open]>summary .ckmark svg:last-child{display:inline}
 details.ck .ck-full{text-align:left;margin:6px 0 2px;padding:8px 10px;border:1px solid var(--line);background:var(--panel);color:var(--ink);display:flex;flex-direction:column;gap:3px}
 .ev-card{border:1px solid var(--line);border-left:3px solid var(--line);background:var(--panel);padding:10px 12px;margin-left:14px}
-.ev-card[data-cat=run]{border-left-color:var(--run)}.ev-card[data-cat=merge]{border-left-color:var(--codex)}.ev-card[data-cat=needs]{border-left-color:var(--bad)}
+.ev-card[data-cat=needs]{border-left-color:var(--bad)}
+/* cw-looks B5 (LOOK F9, F26, owner choice 9): a run or merge row is one quiet line - no card, no band, nothing wider than the thread:
+   the note gives way first (cut), the icon, the id and the time never; the time at the right end */
+.ev-runline{margin-left:14px;min-width:0}
+.runline{display:flex;align-items:center;gap:6px;min-width:0;overflow:hidden;white-space:nowrap;font-size:12.5px;color:var(--mute)}.runline b{color:var(--ink);font-weight:600}
+.runline>*{min-width:0;overflow:hidden;text-overflow:ellipsis}.runline>svg,.runline>.id,.runline>.rtime{flex:none}.runline .rnote{flex:1 1 0;text-overflow:ellipsis}.runline .rnote .prose{display:inline}
+.runline .rtime{margin-left:auto;font-variant-numeric:tabular-nums}.rout.bad{color:var(--bad)}.rout.ok{color:var(--ok)}.rout.run{color:var(--run)}
+/* B5 (LOOK F10): the thread's question is the panel card's option rows and Answer inside a .q (the page's pick reads it) with no frame of its own */
+.chatview .ev .q.tq{margin:8px 0 0;padding:0;border:0;border-image:none;background:none;box-shadow:none}.ev .qanswer button,.ev .head button,.ev .acts button{display:inline-flex;align-items:center;gap:5px}
 .ev-card.ev-done{border-left-color:var(--ok)}.ev-card.ev-approval{border-left-color:var(--run);background:var(--accent-bg)}
 .ev .head{display:flex;flex-wrap:wrap;gap:6px 8px;align-items:center;min-width:0}
 /* the thread's event tags (home.mjs tag): scoped to Home, so the other pages' plain .tag keeps its own look */
 .chatview .tag{font-size:10.5px;letter-spacing:.14em;padding:2px 6px;font-weight:700;background:var(--soft);color:var(--mute)}
-.chatview .tag-ok{background:var(--ok-bg);color:var(--ok)}.chatview .tag-bad,.chatview .tag-needs{background:var(--bad-bg);color:var(--bad)}.chatview .tag-run{background:var(--run-bg);color:var(--run)}.chatview .tag-merge{background:var(--codex-bg);color:var(--codex)}
+.chatview .tag-ok{background:var(--ok-bg);color:var(--ok)}.chatview .tag-bad,.chatview .tag-needs{background:var(--bad-bg);color:var(--bad)}
 .ev .acts{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px;align-items:center}.ev .acts button{min-width:0;white-space:normal;text-align:left;padding:6px 10px}
-.ev .acts .rec small{font-size:11px}.ev .hold{border:1px solid var(--run);color:var(--run);padding:2px 8px;overflow-wrap:anywhere}
+.ev .hold{border:1px solid var(--run);color:var(--run);padding:2px 8px;overflow-wrap:anywhere}
 .ev .approve{background:var(--ok-bg);border-color:var(--ok);color:var(--ok)}.ev .deny{background:var(--bad-bg);border-color:var(--bad);color:var(--bad)}
 .ev .excerpt{margin:6px 0 0;padding:8px;max-height:240px;overflow:auto;background:var(--bg);border:1px solid var(--line);font-size:12px;white-space:pre-wrap;overflow-wrap:anywhere}
 .shots{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}.shot{margin:0;border:1px solid var(--line);background:var(--bg);min-width:0;max-width:100%}

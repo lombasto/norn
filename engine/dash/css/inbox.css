@@ -35,6 +35,10 @@
 /* B3 (LOOK F5): a card row's chip and buttons share the top row and its words take the full width under them (squeezed between the two,
    the hold's title stood one word a line); the row's text div keeps its inline flex:1, so a zero-high line-break item parts the rows */
 #inbox-machine>.item{flex-wrap:wrap;row-gap:3px}#inbox-machine>.item::after{content:"";order:1;flex-basis:100%}#inbox-machine>.item>div:first-of-type{order:2}
+/* cw-looks B5 (N1): a row of two or more buttons (iacts) puts them on their own row under the words: chip, words, then the acts */
+#inbox-machine>.item>.iacts{order:3;flex-basis:100%;display:flex;gap:6px;flex-wrap:wrap}
+/* B5 (N2, LOOK F9): an open question waits for the owner - its chip in the needs colour of its band, not the mint that reads as done */
+.chip.qopen{background:var(--bad-bg);color:var(--bad)}
 /* "the other N": the chevron says shut (right) or open (down) */
 .omore{display:inline-flex;align-items:center;gap:3px;list-style:none;cursor:pointer}.omore::-webkit-details-marker{display:none}
 details>.omore>svg:nth-of-type(2),details[open]>.omore>svg:first-of-type{display:none}details[open]>.omore>svg:nth-of-type(2){display:block}

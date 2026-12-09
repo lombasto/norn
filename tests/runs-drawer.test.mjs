@@ -158,7 +158,7 @@ test('runs-look S1: the drawer explains each look reason - a tool-spam alarm wit
   const cards = [...sec.matchAll(/<div class="rd-alarm[^"]*" role="alert">[^]*?<!--\/look-->/g)].map(m => m[0]);
   assert.equal(cards.length, 2, 'the pace and the alarm, one card each');
   // readable-text S4: measured / compared with / fixes go through the renderer - their words read as text here (txt), the marks in the S4 rows
-  const txt = h => h.replace(/<button[^>]*class="pcopy"[^>]*>[^<]*<\/button>/g, '').replace(/<[^>]+>/g, '').replace(/\u00a0/g, ' ');
+  const txt = h => h.replace(/<button[^>]*class="pcopy"[^>]*>[\s\S]*?<\/button>/g, '').replace(/<[^>]+>/g, '').replace(/\u00a0/g, ' ');
   assert.match(txt(cards[0]), /stalled[^]*measuredno commit, edit or test change for 52 min[^]*compared withthe stall line[^]*may be finea long read[^]*You can: open its Feed \/ mail it/);
   const t = cards[1];
   assert.match(txt(t), /measured69 % of its cache reads are tool output \(test runner 60 %\)/);

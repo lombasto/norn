@@ -123,7 +123,7 @@ test('S1 faults: a strict (in)equality stays as written, a pair leaves its comma
   assert.match(f2, /<span class="pv">31<\/span><span class="parr">→<\/span><span class="pv">0<\/span><\/span>, next/, 'the comma is outside the pair');
   assert.match(f2, /<span class="pv">1,234<\/span><span class="parr">→<\/span><span class="pv">12,379<\/span>/, 'a thousands comma stays in the number');
   const f3 = renderProse('1 BLOCK K10, rule K21.js.0 and K21.js', B);
-  assert.doesNotMatch(f3, /title="K21.js"[^>]*>K21.js<\/code><[^>]*>⧉<\/button><\/span>\.0/, 'K21.js.0 is no path chip');
+  assert.doesNotMatch(f3, /title="K21.js"[^>]*>K21.js<\/code><[^>]*><svg[^]*?<\/button><\/span>\.0/, 'K21.js.0 is no path chip');
   assert.match(text(f3), /rule K21\.js\.0 and/);
   assert.deepEqual(pathsIn('rule K21.js.0'), []);
 });

@@ -241,13 +241,11 @@
 :root.norn .hbar i { background: var(--nu); } :root.norn .hbar b { background: var(--gold); }
 :root.norn .ev-controller .msg { border-left-color: var(--gold); }
 :root.norn .ev-card { border-radius: 0; }
-:root.norn .ev-card[data-cat=run] { border-left-color: var(--nu); } :root.norn .ev-card.ev-done { border-left-color: var(--ok); }
+:root.norn .ev-card.ev-done { border-left-color: var(--ok); }
 :root.norn .ev-card.ev-approval { border-left-color: var(--gold); }
-:root.norn .tag-run { background: var(--warn-bg); color: var(--nu); }
 :root.norn .ev .hold { border-color: var(--gold); color: var(--gold); }
 /* cw-looks B4: the field frame of every button stays off the "/" menu's rows and the head's link (a plain list, a link) */
 :root.norn .slash button, :root.norn button.hnote { border: 0; }
-:root.norn .ev .acts .rec { background: var(--bg); border-color: var(--gold); color: var(--ink); } :root.norn .ev .acts .rec small { color: var(--gold); }
 
 /* META-TEND P1-VISUAL: the stack widget and the file map square on the pixel grid (the series --k1..--k9 sit in the ground blocks above) */
 :root.norn .insbar, :root.norn .insdot, :root.norn .stkdot, :root.norn .fmblk { border-radius: 0; }

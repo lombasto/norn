@@ -33,7 +33,8 @@
 import { Marked } from './vendor/marked.esm.js';
 import { safeRenderer, esc } from './docs.mjs';
 import { splitClauses, splitPoints } from './ledger.mjs';   // the one splitter of a record's text (the Ledger and Records split with it too)
-import { NID } from '../lib/nid.mjs';   // the browser gets it at /lib/nid.mjs (server.mjs)
+import { NID } from '../lib/nid.mjs';
+import { icon } from './icons.mjs';   // cw-looks B5 (LOOK icon list): the path chip's copy button   // the browser gets it at /lib/nid.mjs (server.mjs)
 
 const MAX_PROSE = 200000;      // text above this many characters is shown as plain escaped text
 const CLAMP_CHARS = 280, CLAMP_LINES = 3;
@@ -137,7 +138,7 @@ export function pathOpen(p, hit, project) {
 // a path names itself and its project (data-path): the page asks the server about it once a session and swaps the opener in
 function pathChip(p, ctx) {
   const [file, line] = splitLine(p), short = shortPath(file) + (line ? `:${line}` : '');
-  return `<span class="ppath" data-path="${esc(file)}"${pj(ctx)}${line ? ` data-line="${line}"` : ''}><code class="pp" title="${esc(p)}">${esc(short)}</code><button type="button" class="pcopy" data-act="copy-path" data-copy="${esc(p)}" title="Copy the full path" aria-label="Copy the full path ${esc(p)}">⧉</button></span>`;
+  return `<span class="ppath" data-path="${esc(file)}"${pj(ctx)}${line ? ` data-line="${line}"` : ''}><code class="pp" title="${esc(p)}">${esc(short)}</code><button type="button" class="pcopy" data-act="copy-path" data-copy="${esc(p)}" title="Copy the path" aria-label="Copy the path">${icon('copy')}</button></span>`;
 }
 /** a GRD chip whose alarm the server found (POST /api/prose/resolve): a button that opens the run it was raised on, on its Summary */
 export const alarmOpen = (id, run, project, label = id) => `<button type="button" class="rid r-grd" data-act="open-alarm" data-run="${esc(run)}"${project ? ` data-project="${esc(project)}"` : ''} title="${esc(`${id}: open ${run}, where its alarm card is`)}">${esc(label)}</button>`;

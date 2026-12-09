@@ -11,7 +11,7 @@ import { esc, int, fmtMin, plural, chip, projTag, homeChip, pendingChips, fmtTim
 import { holdRow, loginRow, editRow, setupRow, auditCard, enforceCard } from '../cards.mjs';
 import { fxSection } from './slop.mjs';
 import { icon } from '../icons.mjs';
-import { replyLine, reloadBtn, retryBtn, nowRows, ruledRows, orderRows, sideBox, quotaBox, fileUrl } from '../home.mjs';   // inbox-live S2: the phase line of a reply on its way (who answers, what it does, the clock); S4: the reload that keeps the drafts
+import { replyLine, reloadBtn, retryBtn, nowRows, ruledRows, orderRows, sideBox, quotaBox, qOpts, answerBtn, recFrom } from '../home.mjs';   // inbox-live S2: the phase line of a reply on its way (who answers, what it does, the clock); S4: the reload that keeps the drafts
 
 // the groups the chip row shows; the view lives in this module (one per page: the acts flip it, a stream repaint keeps it)
 export const INBOX_SHOW = [['questions', 'Questions'], ['cards', 'Cards'], ['resolved', 'Resolved']];
@@ -35,28 +35,8 @@ export const inboxView = { show: new Set(['questions', 'cards']) };
 // (ctx.prose, GET /api/prose), as every page - /api/inbox carries none
 const proseCx = (ctx, project, key) => ({ ...pageProse(ctx, project), ...(key ? { clamp: true, key } : {}) });
 const line = (t, px) => renderProse(t ?? '', { ...px, inline: true });
-// an option = one row: its radio mark, its key, then its title (the recommended one marked by the star and the word: B3, LOOK F10 - the
-// needs token said "open" too), its pictures, its cost and why in the muted ink.
-// inbox-live S3 (owner: "click to select the card itself"): pick = the question can still be answered here, so the card is a radio of
-// its question's group - never drawn selected (the recommended one neither); the page holds the selection (pages/inbox-acts.mjs
-// pickPaint) and the first card takes the Tab until one is selected. data-text = the answer text the card's Answer sends.
-// controller-window I2 (PLAN 3.6): an option's pictures - the real paths GET /api/inbox judged inside the allowed roots, each loaded through
-// GET /api/file (never a raw path in the page) as the thread's shots are, with no link of its own (the card is a radio: a tap selects it);
-// the ones it withheld are said, not drawn
-const base = p => String(p).split(/[\\/]/).pop();
-const optPics = (o, q) => (o.images?.length ? `<div class="shots opics">${o.images.map(p => { const u = fileUrl(q.project, p);
-  return `<figure class="shot"><img src="${esc(u)}" alt="${esc(`(${o.key}) ${base(p)}`)}" loading="lazy"></figure>`; }).join('')}</div>` : '')
-  + (o.images_out ? `<div class="small mute opicsout">${plural(o.images_out, 'picture')} not shown: outside the folders the dashboard may show, missing, or not an image</div>` : '');
-function optCard(o, rk, q, px, pick, i) {
-  const k = o.key, rec = k === rk, cost = o.cost;
-  const radio = pick ? ` role="radio" aria-checked="false" tabindex="${i ? -1 : 0}" data-id="${esc(q.id)}" data-text="${esc(`(${k}) ${o.text ?? ''}`)}"` : '';
-  return `<div class="opt${rec ? ' rec' : ''}" data-key="${esc(k)}"${radio}><div class="ohead"><b class="okey">${esc(k)}</b><div class="obody"><div class="otitle">${renderProse(o.text, px)}${rec ? `<span class="orec">${icon('star', 12)}recommended${recFrom(q.recommend) ? ` · ${esc(recFrom(q.recommend))}` : ''}</span>` : ''}${o.added_by ? `<span class="small mute qadded">added by ${esc(o.added_by)}</span>` : ''}</div>${optPics(o, q)}
-    ${cost ? `<div class="ocost"><span class="olab">cost</span>${renderProse(cost, px)}</div>` : ''}${rec && q.recommend.why ? `<div class="owhy"><span class="olab">why</span>${renderProse(q.recommend.why, px)}</div>` : ''}</div></div></div>`;
-}
-
 // INBOX-REPLIES: a question's thread - the owner's messages, the controller's replies (each options revision shown), the ruling it
 // proposed from the owner's words (one tap confirms it). (6b) where the options came from and whose recommendation it is.
-const recFrom = r => (!r?.from ? '' : r.from === 'source' ? 'plan default' : r.from === 'checkin' || r.from === 'controller' ? "the controller's own" : `${r.from}'s own`);
 const optsHead = (q, lead = plural((q.options || []).length, 'option')) => `<div class="small mute qsrc" id="qsrc-${esc(q.id)}">${lead}${q.origin ? ` · from <button class="lnk" data-ins="${esc(`path:${q.origin.file}`)}"${q.origin.line ? ` data-line="${esc(q.origin.line)}"` : ''} title="${esc(q.origin.file)}">${esc(`${String(q.origin.file).split(/[\\/]/).pop()}#${q.origin.section}`)}</button>` : ''}</div>`;
 // inbox-thread S7: the reply that closed a held thread (q.closing) is marked, by its class and in words
 const tmsg = (x, q, now, px) => {
@@ -94,15 +74,15 @@ function qThread(q, now, px, stale) {
 // place (with its source), so "no choices were given" is not read as "the choices failed to load".
 // B3 (LOOK F10: two Sends, a white box, a picking button off at 3.44:1): the answer row is the theme's field (the pencil inside) and ONE primary,
 // "Answer" - it sends the picked card ("Answer (c)", pickPaint writes the key in) or the words in the field; off with neither, saying why
-const ANS_OFF = 'Pick an option or write your answer';
-const answerRow = q => `<div class="qanswer"><label class="qfield">${icon('pencil', 14)}<textarea id="ans-${esc(q.id)}" rows="1" placeholder="or answer in your words" title="Enter sends, Shift+Enter for a new line" aria-label="Answer ${esc(q.id)} in your words"></textarea></label><button class="primary" data-act="answer" data-project="${esc(q.project)}" data-id="${esc(q.id)}" disabled title="${ANS_OFF}">${icon('tick')}Answer</button></div>`;
+// cw-looks B5: the option rows and the Answer are home.mjs's (qOpts, answerBtn): the thread's question draws the same ones
+const answerRow = q => `<div class="qanswer"><label class="qfield">${icon('pencil', 14)}<textarea id="ans-${esc(q.id)}" rows="1" placeholder="or answer in your words" title="Enter sends, Shift+Enter for a new line" aria-label="Answer ${esc(q.id)} in your words"></textarea></label>${answerBtn(q)}</div>`;
 function question(q, d, ctx) {
   if (q.resolved) return closedQ(q, ctx);
   const { key: rk = null } = q.recommend ?? {}, opts = q.options || [], px = proseCx(ctx, q.project);
   const answered = (q.pending || []).some(e => e.ev === 'answer');   // RM-46 S3: answered here, its home relays it - no second answer (SPEC 3.8)
-  return `<article class="q openq" id="q-${esc(q.id)}"><div class="qhead">${chip('open', q.id + ' open')}${homeChip(q)}${pendingChips(q)}<b class="qtitle">${line(q.title, px)}</b><span class="spacer"></span><span class="small mute">${projTag(ctx, q.project)}${esc(q.lane ?? '-')} · ${fmtMin(minsSince(q.created, ctx.now))} ago${q.class ? ` · class ${esc(q.class)}` : ''}</span></div>
+  return `<article class="q openq" id="q-${esc(q.id)}"><div class="qhead">${chip('open qopen', q.id + ' open')}${homeChip(q)}${pendingChips(q)}<b class="qtitle">${line(q.title, px)}</b><span class="spacer"></span><span class="small mute">${projTag(ctx, q.project)}${esc(q.lane ?? '-')} · ${fmtMin(minsSince(q.created, ctx.now))} ago${q.class ? ` · class ${esc(q.class)}` : ''}</span></div>
     ${q.body ? `<div class="qbody">${renderProse(q.body, proseCx(ctx, q.project, `${q.project}:${q.id}`))}</div>` : ''}
-    ${opts.length ? `${optsHead(q)}<div class="opts"${answered ? '' : ` role="radiogroup" aria-label="Options of ${esc(q.id)}" data-id="${esc(q.id)}"`}>${opts.map((o, i) => optCard(o, rk, q, px, !answered, i)).join('')}</div>` : optsHead(q, 'No options were given: write your answer below.')}
+    ${opts.length ? `${optsHead(q)}${qOpts(q, px, !answered)}` : optsHead(q, 'No options were given: write your answer below.')}
     ${rk && !opts.some(o => o.key === rk) ? `<div class="small owhy"><b>Recommendation (${esc(rk)}${recFrom(q.recommend) ? `, ${esc(recFrom(q.recommend))}` : ''}):</b> ${line(q.recommend.why, px)}</div>` : ''}
     ${qThread(q, ctx.now ?? Date.now(), px, d.stale_ms)}
     ${q.answered_by ? `<div class="card needs qmaybe"><span class="small">Possibly answered in <b class="mono">${esc(q.answered_by.id)}</b>${q.answered_by.words ? `: <q>${line(q.answered_by.words, px)}</q>` : ` (${line(q.answered_by.why, px)})`}</span>

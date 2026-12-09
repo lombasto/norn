@@ -9,6 +9,7 @@ import path from 'node:path';
 import { homeEvents, renderThread, checkinFacts, checkinLine, checkinFull, pickProject } from '../engine/dash/home.mjs';
 import { parseLedgerLine } from '../engine/dash/ledger.mjs';
 import { fmtTime } from '../engine/dash/cells.mjs';
+import { icon } from '../engine/dash/icons.mjs';
 import { record } from '../engine/lib/records.mjs';
 import { ENGINE, fixture } from './helpers/dash-fixture.mjs';
 import { dashCss } from './helpers/dash-css.mjs';
@@ -91,6 +92,17 @@ test('renderThread: the check-in is ONE line (never the ledger prose) that expan
   for (const m of css.matchAll(/@media \(max-width[^{]*\{/g)) { let i = m.index + m[0].length, depth = 1; while (depth && i < css.length) { if (css[i] === '{') depth++; else if (css[i] === '}') depth--; i++; }
     const blk = css.slice(m.index, i);
     assert.ok(!/details\.ck|ck-full/.test(blk), 'the phone uses the same check-in markup and rules'); }
+});
+
+// cw-looks B5 (LOOK icon list): the check-in row's disclosure is the right / down chevron of the window's icons, not a text triangle;
+// the row is the button, its title says what a tap does
+test('B5 a check-in row opens by the right / down chevron, the row titled "Show the check-in"', () => {
+  const html = renderThread([{ key: 'k', ts: T(2), cat: 'checkin', kind: 'checkin', ckrun: 'RUN-40', line: 'nothing to rule' }], { project: 'tidewatch' });
+  assert.ok(html.includes(`<summary class="line" title="Show the check-in">`), html);
+  assert.ok(html.includes(`<span class="ckmark">${icon('right', 12)}${icon('down', 12)}</span></summary>`), 'both chevrons, the open state picks one');
+  const css = dashCss();
+  assert.doesNotMatch(css, /details\.ck>summary::after|content:' ▸'/, 'no text triangle');
+  assert.match(css, /details\.ck\[open\]>summary \.ckmark svg:first-child\{display:none\}/);
 });
 
 test('readable-text S5: a check-in\'s line, headline and clauses carry the marks of S1 (id ranges, GRD, a home\'s lane, a sha after main) through the one renderer', () => {
