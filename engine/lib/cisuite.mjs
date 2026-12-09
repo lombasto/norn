@@ -25,6 +25,24 @@ const headerOf = (re, text) => {
 export const readsOf = text => headerOf(/^\s*\/\/\s*reads:(.*)$/, text);
 /** the globs of a module's `// loads:` lines, read as readsOf reads its lines */
 export const loadsOf = text => headerOf(/^\s*\/\/\s*loads:(.*)$/, text);
+// pick-lists S1 (RM-b-73): a test that checks a LISTING of a repo folder (every engine/lib file in one code-areas.json row) turns red
+// when a file is added, removed or renamed there, never on an edit. PRs #748 and #756 each added an engine/lib file, went green and
+// turned main red: no pick saw tests/codemapgraph.test.mjs, and `// reads: engine/lib/**` would pick it for every edit (a hub). Such a
+// test declares `// lists: engine/lib/**`, read as readsOf reads its lines; pickTests matches it against the listed paths only.
+/** the globs of a test file's `// lists:` lines, read as readsOf reads its lines */
+export const listsOf = text => headerOf(/^\s*\/\/\s*lists:(.*)$/, text);
+/** `git diff --name-status` output -> { changed: the paths --name-only gives (a rename's new side), listed: the paths a folder listing
+ *  sees change: added, deleted, copied (new side) and renamed (both sides) } */
+export const nameStatusOf = text => {
+  const changed = [], listed = [];
+  for (const l of String(text ?? '').split(/\r?\n/)) {
+    const [st, ...ps] = l.split('\t'), p = ps.map(fwd).filter(Boolean);
+    if (!st || !p.length) continue;
+    changed.push(p.at(-1));
+    if (/^[ADR]/.test(st)) listed.push(...p); else if (st.startsWith('C')) listed.push(p.at(-1));
+  }
+  return { changed: [...new Set(changed)], listed: [...new Set(listed)] };
+};
 /** does a repo-relative file match one of the globs (readsOf) */
 export const readsMatch = (globs, file) => globs.some(g => globToRe(g).test(fwd(file)));
 
@@ -77,7 +95,8 @@ export const suiteEnv = env => {
 
 // META-PR-FAST (RM-29) + pr-pick S1 (DEC-a-794): the test files a change touches. A test file is picked when (1) it changed, (2) its
 // name starts with the stem of a changed module (engine/lib/mergeq.mjs -> mergeq.test.mjs, mergeq-batch.test.mjs), (3) it names a
-// changed fixture's folder (`fixtures/<dir>`), (4) its `// reads:` header matches a changed file, or (5) it imports a changed file.
+// changed fixture's folder (`fixtures/<dir>`), (4) its `// reads:` header matches a changed file, or its `// lists:` header a listed
+// one (added, removed or renamed: an edit leaves a folder's listing as it was), or (5) it imports a changed file.
 // (1)-(4) are the close picks and always run. A test that starts the CLI, the dashboard server or another process does not import the
 // code it tests: it declares that code with `// reads:` (e.g. `// reads: engine/lib/slop/**`), or no pick can see it.
 // (5) differs by caller. A worker (testpolicy pickRun, dod; no option) takes ONE import level, most-changed-imports first, capped
@@ -113,16 +132,17 @@ const fixtureOf = f => { const p = f.split('/'); return p[0] === 'tests' && p[1]
  *  under the cap; graph: an importer is any test whose relative imports reach a changed file at any depth (rank: the changed files it
  *  reaches), else a direct importer only (directOf: with the modules its imports load). files() -> the repo's files, which `// loads:`
  *  globs match: the changed files are always among them (a deleted loaded module is in the diff, not in the listing), and they are all
- *  one level needs; the graph needs the listing (an unchanged loaded module that imports a changed one).
+ *  one level needs; the graph needs the listing (an unchanged loaded module that imports a changed one). listed: the added, removed and
+ *  renamed paths (nameStatusOf), which `// lists:` globs match.
  *  -> { run: the test files to run, sorted; left: the importers past the cap, sorted } */
-export function pickTests(changed, tests, read, max = Infinity, impact = null, { graph = false, files = () => [] } = {}) {
-  const ch = new Set(changed.map(fwd)), stems = [...ch].map(stemOf).filter(Boolean), fx = [...ch].map(fixtureOf).filter(Boolean);
+export function pickTests(changed, tests, read, max = Infinity, impact = null, { graph = false, files = () => [], listed = [] } = {}) {
+  const ch = new Set(changed.map(fwd)), ls = listed.map(fwd), stems = [...ch].map(stemOf).filter(Boolean), fx = [...ch].map(fixtureOf).filter(Boolean);
   const close = [], importers = [], mods = new Map(), texts = new Map();
   let all = null;
-  const listed = () => (all ??= [...new Set([...files().map(fwd), ...ch])]), src = f => { if (!texts.has(f)) texts.set(f, read(f)); return texts.get(f); };
+  const repoFiles = () => (all ??= [...new Set([...files().map(fwd), ...ch])]), src = f => { if (!texts.has(f)) texts.set(f, read(f)); return texts.get(f); };
   // each module read and parsed once; a file that cannot be read has no imports
-  const imps = f => { if (!mods.has(f)) { const x = src(f); mods.set(f, x == null ? [] : importsOf(f, x, listed)); } return mods.get(f); };
-  const reach = (t, text) => { const seen = new Set(), todo = importsOf(t, text, listed); while (todo.length) { const f = todo.pop(); if (!seen.has(f)) { seen.add(f); todo.push(...imps(f)); } } return [...seen]; };
+  const imps = f => { if (!mods.has(f)) { const x = src(f); mods.set(f, x == null ? [] : importsOf(f, x, repoFiles)); } return mods.get(f); };
+  const reach = (t, text) => { const seen = new Set(), todo = importsOf(t, text, repoFiles); while (todo.length) { const f = todo.pop(); if (!seen.has(f)) { seen.add(f); todo.push(...imps(f)); } } return [...seen]; };
   for (const t of tests.map(fwd)) {
     const name = base(t);
     if (ch.has(t) || stems.some(s => name === `${s}.test.mjs` || name.startsWith(`${s}-`))) { close.push(t); continue; }
@@ -131,7 +151,9 @@ export function pickTests(changed, tests, read, max = Infinity, impact = null, {
     if (fx.some(k => text.includes(k))) { close.push(t); continue; }
     const rd = readsOf(text);
     if (rd.length && [...ch].some(f => readsMatch(rd, f))) { close.push(t); continue; }
-    const n = (graph ? reach(t, text) : directOf(t, text, src, listed)).filter(f => ch.has(f)).length + [...ch].filter(f => impact?.recorded?.[f]?.[t]).length;
+    const li = ls.length ? listsOf(text) : [];
+    if (li.length && ls.some(f => readsMatch(li, f))) { close.push(t); continue; }
+    const n = (graph ? reach(t, text) : directOf(t, text, src, repoFiles)).filter(f => ch.has(f)).length + [...ch].filter(f => impact?.recorded?.[f]?.[t]).length;
     if (n) importers.push({ t, n });
   }
   importers.sort((a, b) => b.n - a.n || a.t.localeCompare(b.t));
