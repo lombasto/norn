@@ -13,6 +13,7 @@ import { startRun, queueRun } from '../engine/lib/runs.mjs';
 import { record, loadState } from '../engine/lib/records.mjs';
 import { parseAfter } from '../engine/lib/after.mjs';
 import { settled, alive } from './helpers/settled.mjs';
+import { fillers } from './helpers/fillers.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
 const META = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'engine', 'bin', 'norn.mjs');
@@ -33,12 +34,12 @@ function sandbox() {
   d.budget = path.join(t, 'budget.json'); fs.writeFileSync(d.budget, JSON.stringify({ max_claude_workers: 1 }));
   d.opts = (o = {}) => ({ state: d.state, locksDir: d.locks, executor: 'fake', worktree: d.wt(1), notes: d.notes, hbMs: 150, staleMs: 3000,
     policy: { auto_resume_max: 0, slop: { enabled: false } }, budget: { max_claude_workers: 1 }, budget_file: d.budget, tick: null, brief: d.brief('mode: done\n', 'done.md'), ...o });
-  // the command's own fill is a detached norn fill: the test keeps its pid and waits for it to be gone (nothing outlives the test)
-  d.fillers = [];
+  // the command's own fill is a detached norn fill: the test keeps it as a process (helpers/fillers.mjs: pid + start time) and waits for it to be gone (nothing outlives the test)
+  d.fillers = fillers();
   const env = { ...process.env, META_HB_MS: '150', META_NO_TICK: '1', META_RUN_ID: '', META_ROLE: '', META_FILL_SAMPLE: '{"free_gb":64,"cpu_pct":0}' };
-  d.cli = (...a) => { const x = spawnSync(process.execPath, [META, ...a, '--state', d.state], { env, encoding: 'utf8', windowsHide: true }), m = x.stdout.match(/norn fill pid (\d+)/);
-    if (m) d.fillers.push(Number(m[1])); return { code: x.status, out: x.stdout, err: x.stderr }; };
-  d.quiet = () => waitFor(() => d.fillers.every(pid => !alive(pid)));
+  d.cli = (...a) => { const x = spawnSync(process.execPath, [META, ...a, '--state', d.state], { env, encoding: 'utf8', windowsHide: true });
+    d.fillers.keep(x.stdout); return { code: x.status, out: x.stdout, err: x.stderr }; };
+  d.quiet = () => waitFor(() => !d.fillers.left().length);
   d.started = id => waitFor(() => d.item(id).fill?.next);
   d.ended = id => waitFor(() => { const it = d.item(id); return settled(it) && it; });
   return d;

@@ -10,7 +10,8 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { mkTmp } from './helpers/tmp.mjs';
 import { settled } from './helpers/settled.mjs';
 import { record, loadState } from '../engine/lib/records.mjs';
-import { startRun, fillQueue, readiness, readCollideHolds, requeueRun, pidGone } from '../engine/lib/runs.mjs';
+import { startRun, fillQueue, readiness, readCollideHolds, requeueRun } from '../engine/lib/runs.mjs';
+import { fillers } from './helpers/fillers.mjs';
 import { casesOf, actionsOf, openCase, caseAction } from '../engine/lib/intents.mjs';
 import { mergeQueue } from '../engine/lib/mergeq.mjs';
 import { loadProject } from '../engine/lib/config.mjs';
@@ -224,10 +225,11 @@ test('W2: a ring through a ruled wait - the first run in fill order is released 
   assert.match(u.stdout, new RegExp(`the ring release of ${a.run} is undone`));
   // CI-47636836545: the undo asks for a detached `norn fill` (fillIfQueued) and returns; on a loaded runner that filler's pass came after
   // the answer below - it started beta's run itself, or held queue.lock so this fill returned [] (a loser leaves the flag to the holder).
-  // The fills below are this test's own: the requested one is gone first, so each one is the only filler of its moment
-  const filler = Number(u.stdout.match(/fill requested: norn fill pid (\d+)/)?.[1]);
-  assert.ok(filler, u.stdout);
-  await waitFor(() => pidGone(filler));
+  // The fills below are this test's own: the requested one is gone first (kept as a process: helpers/fillers.mjs), so each one is the
+  // only filler of its moment
+  assert.match(u.stdout, /fill requested: norn fill pid \d+/);
+  const fills = fillers(); fills.keep(u.stdout);
+  await waitFor(() => !fills.left().length);
   assert.deepEqual(fillQueue(f.state), []);
   assert.match(terms(a.run).join(), /waits for lane beta \(a wait, COL-\d+\)/);
   assert.equal(acts().filter(x => x.action === 'ring').length, 1, 'never released twice');

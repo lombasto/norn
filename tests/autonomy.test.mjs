@@ -15,7 +15,7 @@ import { digest } from '../engine/lib/digest.mjs';
 import { controllerTodo } from '../engine/lib/mcp.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 import { procsNaming, leakText } from '../engine/lib/testprocs.mjs';
-import { alive } from './helpers/settled.mjs';
+import { fillers } from './helpers/fillers.mjs';
 import { waitFor, runEnded } from './helpers/wait.mjs';
 
 // CI 47276940316 (LEAK RED): a CLI requeue fills in a detached norn fill (outside-kills S1) that started RUN-3's supervisor after this
@@ -51,11 +51,12 @@ function sandbox() {
     return id;
   };
   // requeue / run --after ask for a detached norn fill ("fill requested: norn fill pid N") and return: the test keeps each filler
-  d.fillers = [];
-  d.cli = (args, env) => { const r = meta([...args, '--state', d.state], env), m = r.out.match(/norn fill pid (\d+)/); if (m) d.fillers.push(Number(m[1])); return r; };
+  // as a process (helpers/fillers.mjs: pid + start time - a filler of the first step whose pid was reused is not read alive at the last)
+  d.fillers = fillers();
+  d.cli = (args, env) => { const r = meta([...args, '--state', d.state], env); d.fillers.keep(r.out); return r; };
   // every filler gone (its starts recorded), then every run a fill started settled (its supervisor gone): nothing outlives the test
   d.quiet = async () => {
-    await waitFor(() => d.fillers.every(pid => !alive(pid)), { what: 'the requested fills done' });
+    await waitFor(() => !d.fillers.left().length, { what: 'the requested fills done' });
     for (const id of Object.values(loadState(d.state).items).map(i => i.fill?.next).filter(Boolean)) await runEnded(d.state, id);
   };
   return d;
