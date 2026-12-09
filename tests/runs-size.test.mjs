@@ -109,5 +109,38 @@ test('GET /api/agents on home b\'s live shape: each part inside its KB, a lane c
     assert.deepEqual(['own', 'worktree', 'checked_at', 'why', 'carried_by'].filter(k => !(k in (full.closure ?? {}))), [], `${one.id}: /api/run's closure whole`);
     assert.deepEqual(['ctx', 'ctx_peak', 'ctx_limit', 'ctx_hard', 'tokens', 'tokens_src', 'cacheR', 'burn30', 'critique', 'ran_min', 'budget_min'].filter(k => !(k in full)), [], `${one.id}: /api/run's Facts keys`);
     assert.ok(!('speed' in full) || typeof full.speed.line === 'string', `${one.id}: speed or none`); assert.ok(!('saved' in full) || typeof full.saved === 'string', `${one.id}: saved or none`);
+    // S2b round 2: the drawer of the CUT row in its three states. Loading (no details) and not loaded (an error): the closure's work /
+    // reviewed / followed from the row and S2a's line where the rest goes - no own commits, branch or worktree that is only not loaded yet.
+    // Loaded: those from the details
+    const key = `kestrel|${one.id}`, result = h => h.slice(h.indexOf('id="run-doc"')).match(/<section class="rd-sec" id="run-result">[^]*?<\/section>/)?.[0] ?? '';
+    const open = runDet => renderTab('runs', d, { project: 'kestrel', now, run: one.id, runDet });
+    for (const [w, runDet, line] of [['loading', undefined, /rd-loading/], ['not loaded', { key, v: { error: 'the server is gone' } }, /not loaded<\/span>[^]*?Retry/]]) {
+      const h = open(runDet), res = result(h);
+      for (const k of ['work', 'reviewed', 'followed']) assert.match(res, new RegExp(`<span class="mute">${k}</span>`), `${w}: the closure's ${k}`);
+      assert.match(res, line, `${w}: S2a's line`);
+      assert.deepEqual(['undefined', 'own commits', 'worktree', '>branch<', '>checked<'].filter(x => res.includes(x)), [], `${w}: nothing that is only not loaded yet`);
+      assert.ok(!h.slice(h.indexOf('id="run-doc"')).includes('undefined'), `${w}: no undefined in the drawer`);
+    }
+    const res = result(open({ key, v: await get(`/api/run?project=kestrel&run=${one.id}`) })), fb = full.closure.branch;
+    assert.match(res, /<span class="mute">own commits<\/span><span>[^<]+<\/span>/, 'loaded: own commits from the details');
+    assert.match(res, fb ? new RegExp(`<span class="mute">branch</span><span><span class="mono">${fb.name}`) : /<span class="mute">branch<\/span><span>none/, 'loaded: the branch with its name');
+    assert.match(res, /<span class="mute">worktree<\/span>/, 'loaded: the worktree'); assert.ok(!res.includes('undefined') && !res.includes('rd-loading'), 'loaded: no undefined, no loading line');
+  } finally { await f.done(); }
+});
+
+// S2b round 2: another home's ended helper run keeps `role` on its cut row - runKindOf reads it - so the page draws it as a helper
+test('GET /api/agents: another home\'s ended helper run keeps role; the page draws it as a helper (the agent cell, the kind chip\'s count)', { timeout: 120000 }, async () => {
+  const f = await fixture({ synced: true });
+  try {
+    const B = path.join(f.root, 'home-b', 'kestrel'), R = e => record(B, e, { views: false });
+    const id = R({ kind: 'run', ev: 'start', by: 'launcher', data: { executor: 'claude', lane: 'slop', role: 'helper' } }).id;
+    R({ kind: 'run', ev: 'end', id, by: 'launcher', data: { exit: 0, outcome: 'done' } });
+    fs.copyFileSync(path.join(B, 'runs.jsonl'), path.join(f.pa.state, 'homes', 'b', 'copy', 'runs.jsonl'));
+    const h = (await f.get('/api/agents?project=kestrel&part=history')).data, n = h.tree.find(x => x.id === id);
+    assert.deepEqual([n?.home, !!n?.ended, n?.role], ['b', true, 'helper'], `${id}: b's ended helper run with its role (${JSON.stringify(n)})`);
+    const html = renderTab('runs', h, { project: 'kestrel', now: Date.now() }), row = html.match(new RegExp(`<tr class="rrow[^"]*" id="node-${id}"[^]*?<!--/row-->`))?.[0] ?? '';
+    assert.match(row, /<td class="ragent" data-label="agent"><span class="small mute">helper<\/span>/, `${id}: its agent cell says helper`);
+    const helpers = h.tree.filter(x => x.kind === 'helper' || x.id === id).length;   // the fixture's own helpers and b's
+    assert.match(html, new RegExp(`data-show="helper" aria-pressed="[a-z]+">helper <b>${helpers}</b>`), `the helper chip counts ${id}`);
   } finally { await f.done(); }
 });
