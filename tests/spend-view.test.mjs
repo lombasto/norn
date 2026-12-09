@@ -1,6 +1,6 @@
 // META-OPS-R1 #7: the Spend page - /api/usage over fixture state (Claude transcript fallback for a run with no final json, Codex
 // live rollout total), cached one UI tick (15 s), the window clamp, All projects; the renderer and its group-by. Temp dirs only.
-// reads: engine/dash/routes/shell.mjs, engine/dash/routes/spend.mjs
+// reads: engine/dash/routes/shell.mjs, engine/dash/routes/spend.mjs, engine/dash/css/spend.css
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -13,6 +13,11 @@ import { record, loadState } from '../engine/lib/records.mjs';
 import { usageWeek } from '../engine/lib/usageweek.mjs';
 import { weekStart } from '../engine/lib/cost.mjs';
 import { fmtTime } from '../engine/dash/cells.mjs';
+import { SAVINGS_METHOD } from '../engine/lib/savings.mjs';
+import { openPage, skipWhy } from './helpers/cdp.mjs';
+import { fileURLToPath } from 'node:url';
+
+const HERE_CSS = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'engine', 'dash', 'css');
 
 const getter = f => async r => { const x = await f.get(r); if (x.status !== 200) throw new Error(`${r} -> ${x.status} ${x.data.error}`); return x.data; };
 // usage-context S1b: an ended Claude run is priced from its session in the account cache only, and the fixture's transcript predates its
@@ -231,4 +236,83 @@ test('Spend: a window that reaches past the account cache names the price window
     assert.equal(near.parts[0].priced, null, 'a window inside the cache: no note');
     assert.doesNotMatch(renderTab('spend', { ...near, sub: 'tokens' }, { project: 'kestrel' }), /priced from/);
   } finally { await f.done(); }
+});
+
+// savings S2 (RM-b-23, SAVINGS.md 7.2-7.5): the hand-off savings the tick stored (<state>/savings.json, savings.mjs storeSavings) - a read,
+// never a replay in the request. Q-b-14: the net shown as it is, the check-in cost beside it, even when negative.
+const unit = (key, sessions, actual, plain, saved, peak, pp) => ({ key, lane: key.split(' | ')[0], stage: key.split(' | ')[1], sessions, runs: [], actual_usd: actual, plain_usd: plain,
+  plain_low: plain - 1, plain_high: plain + 2, saved_usd: saved, peak, plain_peak: pp });
+const reading = (project, net) => ({ now: new Date().toISOString(), since: new Date(Date.now() - 7 * 86400000).toISOString(), days: 7, window: 'rolling', method: SAVINGS_METHOD,
+  projects: [{ project, runs: 97, actual_usd: 130.1, cli_usd: 131, priced_ratio: 0.993, plain: { low: 133, central: 147, high: 159 }, saved: { low: 3, central: 17, high: 29 },
+    checkins: { ticks: 86, usd: 21.84 }, net, what_if: { lane: { low: 741, high: 1472 }, all: { low: 900, high: 2100 } },
+    units: [unit('seabed | S1', 3, 4, 5.5, 1.5, 90000, 200000), unit('render | S2', 4, 10.12, 19.98, 9.86, 160000, 537000), unit('reef | S1', 1, 2, 2, 0, 50000, 50000)],
+    counts: { pieces: 5, chained: 2, auto_resumes: 28, refused: { cap: 1 }, slop_resumes: 2, orders: { no_new_step: 1, handoff: 3 }, alarms: { raised: 1, ruled: {} } }, unmeasured: 2 }] });
+const text = h => h.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+
+test('Spend: the page\'s head carries one line - hand-offs, last 7 days: saved about $X ($a to $b) · check-ins cost $c · net about $n, the net in the warning colour when negative', async () => {
+  const f = await fixture();
+  try {
+    const get = getter(f);
+    fs.writeFileSync(path.join(f.pa.state, 'savings.json'), JSON.stringify(reading('kestrel', { low: -19, central: -5, high: 7 })));
+    const d = await loadTab('spend', 'kestrel', get);
+    assert.equal(d.parts[0].savings.saved.central, 17, '/api/usage carries the stored reading');
+    const page = renderTab('spend', d, { project: 'kestrel' }), line = page.match(/<p [^>]*id="spend-saved"[^]*?<\/p>/)?.[0];
+    assert.ok(line, 'the line under the title');
+    assert.ok(page.indexOf('id="spend-head"') < page.indexOf('id="spend-saved"') && page.indexOf('id="spend-saved"') < page.indexOf('id="spend-p-kestrel"'), 'between the title line and the tiles');
+    assert.match(text(line), /^Hand-offs, last 7 days: saved about \$17 \(\$3 to \$29\) · check-ins cost \$21\.84 · net about -\$5 \(-\$19 to \+\$7\)/);
+    assert.match(line, /<b class="spend-neg">-\$5<\/b>/, 'a negative net in the warning colour, never hidden');
+    assert.match(line, /data-act="sub" data-sub="saved"/, 'the line opens the Saved view');
+    assert.match(fs.readFileSync(path.join(HERE_CSS, 'spend.css'), 'utf8'), /\.spend-neg\{color:var\(--warn\)/);
+    fs.writeFileSync(path.join(f.pa.state, 'savings.json'), JSON.stringify(reading('kestrel', { low: 1, central: 12, high: 25 })));
+    const pos = renderTab('spend', { ...d, parts: [{ ...d.parts[0], savings: (await loadTab('spend', 'kestrel', get)).parts[0].savings }] }, { project: 'kestrel' });
+    assert.match(text(pos), /net about \+\$12 \(\+\$1 to \+\$25\)/); assert.doesNotMatch(pos, /spend-neg/);
+  } finally { await f.done(); }
+});
+
+test('Spend: the Saved chip opens the table per lane and stage, largest saving first, the what-if as one labelled sentence, counted, not priced, and the method fold-out', async () => {
+  const f = await fixture();
+  try {
+    fs.writeFileSync(path.join(f.pa.state, 'savings.json'), JSON.stringify(reading('kestrel', { low: -19, central: -5, high: 7 })));
+    const d = await loadTab('spend', 'kestrel', getter(f)), v = renderTab('spend', { ...d, sub: 'saved' }, { project: 'kestrel' });
+    assert.match(v, /data-sub="saved" aria-pressed="true"/, 'a drawer chip, on');
+    assert.ok(v.includes('id="spend-saved-view"'));
+    const rows = [...v.matchAll(/<tr class="spend-unit"[^]*?<\/tr>/g)].map(m => text(m[0]));
+    assert.deepEqual(rows.map(r => r.split(' ')[0]), ['render', 'seabed'], 'units of 2+ sessions, the largest saving first');
+    assert.match(rows[0], /^render S2 4 \$10\.12 \$19\.98 \(\$18\.98 to \$21\.98\) \$9\.86 160k \/ 537k$/);
+    assert.match(text(v), /1 unit of one session: none: no hand-off/);
+    assert.match(text(v), /The work cost \$130\.10 in 97 runs\. Run as one plain session per task, with no hand-off, the same model calls would have cost about \$147 \(\$133 to \$159\)\./);
+    const wi = text(v).match(/What if[^.]*\./g) || [];
+    assert.equal(wi.length, 1, 'the what-if is one sentence');
+    assert.match(wi[0], /^What if \(not a saving Norn made\): one plain session per lane would have cost \$741 to \$1472 more; one for the whole project \$900 to \$2100 more \(compacting at 570k to 967k\)\.$/);
+    assert.match(text(v), /Counted, not priced: 28 auto-resumes after a hand-off · resumes refused 1 cap · 2 sent back by the slop check/);
+    assert.match(text(v), /not measured \(2\): no transcript/);
+    assert.match(v, /<details class="spend-method"><summary>How this is estimated<\/summary><p class="small">saved = the cost of the same work/);
+    for (const s of ['about', ' to ']) assert.ok(text(v).includes(s), s);
+  } finally { await f.done(); }
+});
+
+test('Spend: no savings.json = not measured yet (the tick writes it), never a zero', async () => {
+  const f = await fixture();
+  try {
+    const d = await loadTab('spend', 'kestrel', getter(f));
+    assert.equal(d.parts[0].savings, null);
+    const page = renderTab('spend', d, { project: 'kestrel' }), v = renderTab('spend', { ...d, sub: 'saved' }, { project: 'kestrel' });
+    assert.match(text(page.match(/<p [^>]*id="spend-saved"[^]*?<\/p>/)[0]), /^Hand-offs: not measured yet \(the tick writes it\)$/);
+    assert.match(text(v), /Not measured yet \(the tick writes it\)\./);
+    assert.doesNotMatch(text(page) + text(v), /saved about \$0|\$0\.00/);
+  } finally { await f.done(); }
+});
+
+// SAVINGS.md 7.5: the head line wraps, the figures make a 2 x 2 grid, the lane table stacks; nothing scrolls sideways (a page test: CI runs it)
+test('Spend at 390 px: the savings line and the Saved view scroll nothing sideways', { skip: skipWhy, timeout: 300000 }, async () => {
+  const f = await fixture(), pg = await openPage([390, 844]);
+  try {
+    fs.writeFileSync(path.join(f.pa.state, 'savings.json'), JSON.stringify(reading('kestrel', { low: -19, central: -5, high: 7 })));
+    await pg.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+    for (const sub of ['', '&sub=saved']) {
+      await pg.go(`${f.url}/?project=kestrel&tab=spend${sub}`, 60000);
+      assert.ok(await pg.until(`!!document.querySelector('#spend-saved')${sub ? ` && !!document.querySelector('#spend-saved-view')` : ''}`, 60000), `painted: ${sub || 'page'}`);
+      assert.equal(Number(await pg.ev('document.documentElement.scrollWidth')), 390, `no sideways scroll: ${sub || 'page'}`);
+    }
+  } finally { await pg.close(); await f.done(); }
 });
