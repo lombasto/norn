@@ -67,8 +67,8 @@ export function homeShipped(f) {
   return { dlv: d };
 }
 
-// browser-failfast S3 (CI 48333516819): a browser row written `const f = await fixture(), pg = await openPage(...)` before its try skips
-// f.done() when openPage throws (50 rows in 23 files): the dashboard's server held the file's loop to the 600 s cap after its rows. The
+// browser-failfast S3 (CI 48333516819): a browser row that makes its fixture and then opens its page (one const) before its try skips
+// f.done() when openPage throws (49 rows in 22 files): the dashboard's server held the file's loop to the 600 s cap after its rows. The
 // fixtures made and not yet closed are kept; ONE root `after`, registered at the first fixture() (a file that never makes one waits on
 // nothing), closes each still open with its own done() and its bounds, and says so on stderr. The row is already red by its own error:
 // the hook adds no red (a close that fails is said on the same line). The AsyncResource is made at import, outside every test: `after`
