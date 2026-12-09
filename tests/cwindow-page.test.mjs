@@ -284,6 +284,13 @@ async function newestRow([w, h], phone) {
     const e = JSON.parse(await pg.ev(endOf));
     assert.ok(e.last <= e.box + 1 && e.last >= e.box - 4, `a click puts the newest row at the scroller's bottom: ${JSON.stringify(e)}`);
     assert.equal(JSON.parse(await pg.ev(newest)).btn, null, 'and the button is gone');
+    // B10b: the press leaves the focus on the scroller (not the page body): Page Up and End scroll the thread; at its end Tab goes on to the box
+    assert.equal(await pg.ev(`document.activeElement?.id`), 'thread', 'the focus on the thread\'s scroller');
+    const key = async d => { for (const type of ['keyDown', 'keyUp']) await pg.send('Input.dispatchKeyEvent', { type, ...d }); };
+    await key({ key: 'PageUp', code: 'PageUp', windowsVirtualKeyCode: 33 }); let pu = e.top; for (let i = 0; i < 20 && pu >= e.top - 100; i++) { await new Promise(r => setTimeout(r, 100)); pu = JSON.parse(await pg.ev(endOf)).top; }
+    assert.ok(pu < e.top - 100, `Page Up scrolls the thread: ${e.top} -> ${pu}`);
+    await key({ key: 'End', code: 'End', windowsVirtualKeyCode: 35 }); assert.ok(await pg.until(`(() => { const s = document.getElementById('thread'); return s.scrollHeight - s.scrollTop - s.clientHeight < 4 && document.querySelector('#cwin .chat-newest').hidden; })()`, 5000), 'End: back at the end, no button');
+    await key({ key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 }); assert.equal(await pg.ev(`document.activeElement?.id`), 'cw-text', 'Tab goes on to the box');
     assert.equal(await pg.ev(`document.documentElement.scrollWidth <= innerWidth + 1`), true, 'no sideways scroll');
   } finally { await pg.close(); await f.done(); }
 }

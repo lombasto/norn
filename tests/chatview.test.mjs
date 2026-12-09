@@ -313,4 +313,7 @@ test('B10b a press on "newest" puts the focus on the thread\'s scroller, not the
   assert.equal(b.hidden, true, 'the press hides it'); assert.equal(h.doc.activeElement, h.view.root, 'the focus is on the scroller');
   assert.equal(String(h.view.root.tabIndex), '-1', 'focusable by script, not a Tab stop of its own'); assert.equal(h.doc.w.focusOpts?.preventScroll, true, 'the focus scrolls nothing');
   assert.equal(L.gap(), 0, 'and the place is the end');
+  // a Tab from the scroller itself would enter its first control (older messages, at the top); it starts from the foot, past the thread's rows
+  h.view.root.on.keydown({ key: 'Tab', shiftKey: false, target: h.view.root }); assert.equal(h.doc.activeElement, b.parentNode, 'Tab starts from the thread\'s foot');
+  assert.equal(String(b.parentNode.tabIndex), '-1'); assert.equal(h.doc.w.focusOpts?.preventScroll, true, 'scrolling nothing');
 });
