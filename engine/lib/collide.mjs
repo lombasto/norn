@@ -113,11 +113,14 @@ function territory(me, o, P, tracked, conflicts) {
   if (m?.conflict) return { grade: 'conflict', files: m.files, why: `merging lane ${o.lane}'s branch${o.branch ? ` ${o.branch}` : ''} with this one conflicts (git merge-tree): ${few(m.files)}` };
   const mineT = new Set(files(me.touched, P)), same = files(o.touched, P).filter(f => mineT.has(f));
   if (same.length) return { grade: 'same-files', files: same, why: `both change ${says(same.length, 'file')} (lane ${o.lane}: ${held(o)}): ${few(same)}` };
-  const cov = (x, y) => (x.scope?.length ? files(y.touched, P).filter(f => inScope(f, x.scope)) : []);
+  // COL-b-804: an unlanded side is ended work - no run is left that could write in its Scope, so it holds by its changed files only
+  // (the grades above); a queued or running side's Scope holds, and my Scope over the unlanded branch's changed files still does
+  const sc = x => (x.state === 'unlanded' ? null : x.scope);
+  const cov = (x, y) => (sc(x)?.length ? files(y.touched, P).filter(f => inScope(f, x.scope)) : []);
   const mine = cov(me, o), theirs = cov(o, me);
   if (mine.length) return { grade: 'covers', files: mine, why: `Scope ${few(me.scope, 4)} covers ${says(mine.length, 'file')} lane ${o.lane} changes (${held(o)}): ${few(mine)}` };
   if (theirs.length) return { grade: 'covers', files: theirs, why: `lane ${o.lane}'s Scope ${few(o.scope, 4)} covers ${says(theirs.length, 'file')} this lane changes: ${few(theirs)}` };
-  if (!me.scope?.length || !o.scope?.length || !tracked) return null;
+  if (!sc(me)?.length || !sc(o)?.length || !tracked) return null;
   const A = files(tracked, P).filter(f => inScope(f, me.scope)), B = new Set(files(tracked, P).filter(f => inScope(f, o.scope))), shared = A.filter(f => B.has(f));
   if (!shared.length || !(shared.length <= P.narrow_files || shared.length === A.length || shared.length === B.size)) return null;
   return { grade: 'scopes', files: shared, why: `Scope ${few(me.scope, 4)} and lane ${o.lane}'s Scope ${few(o.scope, 4)} share ${says(shared.length, 'tracked file')}${shared.length === A.length || shared.length === B.size ? ' (one lies inside the other)' : ''}` };
