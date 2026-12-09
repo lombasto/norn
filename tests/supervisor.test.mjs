@@ -52,6 +52,10 @@ function repo(dir) {
 test('S5 end evidence: exit 143 with no kill event = external_term; a dirty git worktree = counts + branch + head at the end', async () => {
   const d = sandbox();
   repo(d.wt);
+  // stat-dirty S1: a size-only file (committed CRLF under eol=lf, then turned back to LF: ` M` with an empty `git diff`) is not counted
+  fs.writeFileSync(path.join(d.wt, '.gitattributes'), '* text=auto eol=lf\n'); fs.writeFileSync(path.join(d.wt, 's.txt'), 'a\r\nb\r\n');
+  git(d.wt, 'add', '.gitattributes', 's.txt'); git(d.wt, 'commit', '-q', '-m', 'crlf'); fs.writeFileSync(path.join(d.wt, 's.txt'), 'a\nb\n');
+  assert.equal(spawnSync('git', ['status', '--porcelain'], { cwd: d.wt, encoding: 'utf8', windowsHide: true }).stdout, ' M s.txt\n', 'git status calls it modified');
   fs.writeFileSync(path.join(d.wt, 'a.txt'), 'changed\n');
   fs.writeFileSync(path.join(d.wt, 'new1.txt'), 'n'); fs.writeFileSync(path.join(d.wt, 'new2.txt'), 'n');
   const head = git(d.wt, 'rev-parse', 'HEAD');

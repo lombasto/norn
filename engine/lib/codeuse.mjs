@@ -19,13 +19,15 @@ import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { ENGINE, metaRoot, pathKey, fwd, loadMachine, loadProject } from './config.mjs';
 import { renameRetry } from './policy.mjs';
+import { servedFile } from './dashserved.mjs';
 
 // every: one run in N is counted (its line has w: N); blocks: per-block counts beside the function counts. Set from S1's gate
 // (NOTES-S1, 40 interleaved runs per cell, counting on against off within max(5 %, 10 ms)): cli, hook and tick over it with blocks, so
 // blocks off and the smallest N whose mean is inside; the supervisor and the server inside at every run with blocks. hook's budget
 // is shared with timing (DEC-a-927): counted one in 8 and timed one in 4, the two together within the gate (codetime.mjs's header).
 export const USE = { v: 1, slot_min: 15, grace_ms: 60000, dash_interval_ms: 900000,
-  kinds: { cli: { every: 4, blocks: false }, hook: { every: 8, blocks: false }, tick: { every: 8, blocks: false }, supervisor: { every: 1, blocks: true }, dash: { every: 1, blocks: true } } };
+  kinds: { cli: { every: 4, blocks: false }, hook: { every: 8, blocks: false }, tick: { every: 8, blocks: false }, supervisor: { every: 1, blocks: true }, dash: { every: 1, blocks: true },
+    page: { every: 1, blocks: false } } };   // RM-a-95 S2: the dashboard page's posts (countBrowser): every post, no blocks (the page has none)
 export const useDir = state => path.join(state, 'code', 'use');
 export const kindOf = argv => (['hook', 'scope'].includes(argv[0]) ? 'hook' : argv[0] === 'tick' ? 'tick' : argv[0] === 'dash' ? 'dash' : 'cli');
 // the command's first word only: a second word can be free text (norn ask "<text>")
@@ -131,6 +133,60 @@ export function handOver(state, line) {
   try { const f = slotFile(state, line.at); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.appendFileSync(f, JSON.stringify(line) + '\n'); return f; } catch { return null; }
 }
 
+// RM-a-95 S2: the dashboard page's own use (engine/dash/usecount.mjs, POST /api/code/use). The browser gives no offsets, so its line is
+// unit line: each name goes on the line of the code graph's definition of it in that file, an act handler (a property of a page's acts
+// object: no definition of its own) on its property's line inside a definition the graph has. A name placed neither way is left out and
+// counted in the line's skipped. The defs are the graph's at HEAD: a page served from uncommitted work may place a name a few lines off.
+const POSTED = { files: 200, names: 400, calls: 1e6 }, FN_KINDS = ['function', 'method'];
+const refused = why => Object.assign(new Error('code use post refused: ' + why), { status: 400 });
+const isObj = o => !!o && typeof o === 'object' && !Array.isArray(o);
+/** a post's body -> [[project path, [[name, calls]]]]; throws 400 on any URL the dashboard does not serve, a bad name or count, too many */
+export function postedFiles(data) {
+  if (!isObj(data?.files)) throw refused('no files');
+  const es = Object.entries(data.files);
+  if (es.length > POSTED.files) throw refused(`over ${POSTED.files} files`);
+  return es.map(([u, names]) => {
+    const p = servedFile(u);
+    if (!p) throw refused(`${u} is not a file the dashboard serves`);
+    if (!isObj(names) || Object.keys(names).length > POSTED.names) throw refused(`${u}: no names, or over ${POSTED.names}`);
+    const ns = Object.entries(names);
+    for (const [n, c] of ns) if (!/^[\w$-]{1,80}$/.test(n) || !Number.isInteger(c) || c < 1 || c > POSTED.calls) throw refused(`${u}: ${n.slice(0, 80)}`);
+    return [p, ns];
+  });
+}
+/** posted files, defsOf(path) -> Def[] | null (the graph's), textOf(path) -> source | null -> { files: { path: { f: [[name, line, calls]] } }, skipped (names) } */
+export function placeNames(posted, defsOf, textOf) {
+  const files = {}; let skipped = 0;
+  for (const [p, ns] of posted) {
+    const defs = defsOf(p) ?? [], f = []; let lines = null;
+    for (const [n, c] of ns) {
+      let at = defs.find(d => d.name === n && FN_KINDS.includes(d.kind))?.line;
+      if (at == null && defs.length) {
+        lines ??= (textOf(p) ?? '').split('\n');
+        const re = new RegExp(`^\\s*(['"]?)${n.split('$').join('\\$')}\\1\\s*:`), i = lines.findIndex((l, j) => re.test(l) && defs.some(d => d.line <= j + 1 && j + 1 <= d.end_line));
+        if (i >= 0) at = i + 1;
+      }
+      if (at == null) skipped++; else f.push([n, at, c]);
+    }
+    if (f.length) files[p] = { f };
+  }
+  return { files, skipped };
+}
+/** one post of the page -> { ok, counted, why, files?, skipped? }: refused (throws 400) before the rule; under the rule (policy.code.use,
+ *  useHome: never a test, a fixture state or a lane's dashboard) one line in the home state's spool. defsOf(paths) -> symbols' answer
+ *  (a test's stub; else the graph's of the home repo at HEAD, on an async norn-code run); no graph: nothing written */
+export async function countBrowser(data, { env = process.env, rand = Math.random, rule, defsOf, now = Date.now } = {}) {
+  const posted = postedFiles(data), d = decide('page', env, [], rand, rule);
+  if (!d.counting) return { ok: true, counted: false, why: d.why };
+  const { root, state } = d.home, rel = p => fwd(path.relative(root, path.join(ENGINE, '..', p))), files = posted.map(([p, ns]) => [rel(p), ns]);
+  const r = await (defsOf ?? (async ps => (await import('./codegraph.mjs')).symbolsA({ repo: root, files: ps })))(files.map(([p]) => p));
+  if (!r || r.ok === false) return { ok: true, counted: false, why: 'no code graph: ' + (r?.why ?? 'no answer') };
+  const text = p => { try { return fs.readFileSync(path.join(root, p), 'utf8'); } catch { return null; /* gone: only the graph's own names place */ } };
+  const placed = placeNames(files, p => r.files?.[p]?.defs ?? null, text);
+  const line = { v: USE.v, src: 'browser', kind: 'page', cmd: 'page', entry: 'engine/dash/index.html', at: now(), w: d.every, unit: 'line', ...placed };
+  return { ok: true, counted: !!handOver(state, line), why: d.why, files: Object.keys(placed.files).length, skipped: placed.skipped };
+}
+
 // the session: started now; take() -> the line's files since the last take (a take resets V8's counters), or null when discard
 function counter({ blocks, root, state }) {
   const { Session } = require('node:inspector'), s = new Session(), born = performance.timeOrigin, known = new Map(), rootUrl = pathToFileURL(root).href + '/', cache = srcCache(state);
@@ -169,12 +225,47 @@ export function openCount({ kind, cmd, entry, state, root, w = 1 }) {
   return { take };
 }
 
-// the draw first (an uncounted run reads no file), then the rule -> { counting, why, home, every }
-function decide(kind, env, argv, rand) {
-  const every = USE.kinds[kind]?.every ?? 1;
+// the draw first (an uncounted run reads no file), then the rule (rule: homeWhy's tmp / engine, a test's layout) -> { counting, why, home, every }
+const decide = (kind, env, argv, rand, rule) => drawn(USE.kinds[kind]?.every ?? 1, env, argv, rand, rule);
+function drawn(every, env, argv, rand, rule) {
   if (every > 1 && !(rand() < 1 / every)) return { counting: false, why: `not drawn (one run in ${every})` };
-  const { home, why } = homeWhy(env, argv);
+  const { home, why } = homeWhy(env, argv, rule);
   return { counting: !!home, why, home, every };
+}
+
+// RM-a-95 S5: Norn's Rust parts counted in real use. A counted process of a part runs its cov variant (rustbin.mjs binOf cov, built only
+// by `norn code use rust build`), with LLVM_PROFILE_FILE in the home state's rust/<part> folder; `norn code use rust export` (the tick:
+// codecli.mjs tickRust) hands the profiles over as the source rust. every: one process in N per part (NOTES-S5): a cov process runs
+// 1.5-2x slower and leaves one profile (norn-code: 6.2 MB) until the next export, which costs about 1 s per profile. hook is drawn per
+// claude run (its command is fixed in the run's settings), so a counted run's every tool call leaves one; code per norn-code spawn.
+// jobguard is not drawn: its profile path would have to reach the helper's env through bounded.mjs, a leaf that takes a path only
+export const RUST_USE = { hook: { every: 20 }, code: { every: 10 } };
+/** <state>/code/use/rust/<part>: where a part's cov variant writes its profiles; `unbuilt` there holds the one reason a drawn process ran the release binary */
+export const rustDir = (state, p) => path.join(useDir(state), 'rust', p);
+/** the LLVM_PROFILE_FILE of a cov variant (sha: the source hash in its name; export reads a profile only against the binary that wrote
+ *  it): one file per process (%p) and module (%m: a reused pid merges into its file, never overwrites it) */
+export const rustProfile = (state, p, sha) => path.join(rustDir(state, p), `${sha}-%p-%m.profraw`);
+/** a profile's file name -> its sha (group 1); no match: a file no cov variant named */
+export const RUST_PROFILE_NAME = /^([0-9a-f]{12})-[^\\/]*\.profraw$/;
+/** which binary a process of Rust part `p` runs: the release one, or when drawn (RUST_USE) and the rule passes (useHome: never a test,
+ *  a fixture state or a lane worktree's engine) its cov variant with the env that names its profile. A cov variant not built is never
+ *  built here: the release binary, and the reason kept in rust/<part>/unbuilt (one line, rewritten only when it changes).
+ *  o: { release, cov (the two paths), env, argv (the rule's: a run's ['--state', S]), rand, rule } -> { exe, env (to add) | null, counting, why } */
+export function rustUse(p, { release, cov, env = process.env, argv = process.argv.slice(2), rand = Math.random, rule } = {}) {
+  const plain = why => ({ exe: release, env: null, counting: false, why });
+  if (!RUST_USE[p]) return plain(`the ${p} part is not counted`);
+  try {
+    const d = drawn(RUST_USE[p].every, env, argv, rand, rule);
+    if (!d.counting) return plain(d.why);
+    const sha = /-([0-9a-f]{12})-cov(?:\.exe)?$/.exec(cov)?.[1], dir = rustDir(d.home.state, p);
+    if (!sha || !fs.existsSync(cov)) {
+      const why = `the ${p} part's cov variant is not built for its source (${fwd(cov)}): norn code use rust build ${p}`, f = path.join(dir, 'unbuilt');
+      try { if (fs.readFileSync(f, 'utf8') !== why + '\n') throw new Error('changed'); } catch { try { fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(f, why + '\n'); } catch { /* the reason is not kept: the run still starts */ } }
+      return plain(why);
+    }
+    fs.mkdirSync(dir, { recursive: true }); fs.rmSync(path.join(dir, 'unbuilt'), { force: true });
+    return { exe: cov, env: { LLVM_PROFILE_FILE: fwd(rustProfile(d.home.state, p, sha)) }, counting: true, why: d.why };
+  } catch (e) { return plain('not counted: ' + e.message); }
 }
 
 /** at an entry, after its static imports: count this process when drawn and the rule passes -> { counting, why } */

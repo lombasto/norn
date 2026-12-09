@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Run the node suite and fail only on a red NOT listed in tests/KNOWN-REDS.txt.
 // usage: node engine/bin/ci-suite.mjs [--known F] [--concurrency N] [--file-cap S] [--pulse S] [--gate-wait MIN]
-//   [--changed BASE [--max N|all] [--plan]] [--windows] [--shard K/N [--times F]] [--json F [--census]] [glob ...]
+//   [--changed BASE [--max N|all] [--plan]] [--windows | --node26] [--shard K/N [--times F]] [--json F [--census]] [glob ...]
 //   (default: tests/KNOWN-REDS.txt, 3, FILE_CAP_S, PULSE_S, GATE_WAIT_MIN, "tests/*.test.mjs", --max 20, tests/ci-times/<platform>.json).
 //        node engine/bin/ci-suite.mjs --join GLOB --shards N [--known F] [--json F]
 //   --pulse S prints a pulse line every S seconds while files run (lib/cisuite.mjs pulseLine: the running files, memory, the processes).
@@ -14,24 +14,27 @@
 //   --shard K/N runs only shard K's time-balanced share of the files picked (lib/ciShards.mjs planShards over --times, a main run's
 //   ci-times artifact); its --json report adds the shard, the files picked and its reds. --join GLOB reads every shard report GLOB matches and fails
 //   when a shard is missing or a picked file ran in no shard or in two, then judges all their reds at once (ciShards joinShards); its
-//   --json writes the shards' time rows as one file (the ci-times-<os> artifact). --plan prints the pick's files=, shards=, matrix= lines
-//   and its Windows-sensitive share's wfiles=, wshards=, wmatrix= (GITHUB_OUTPUT: pr.yml shards a large pick, ciShards prShards; wshards=0
-//   starts no Windows job) and runs nothing. --windows keeps only the Windows-sensitive files (ciShards WINDOWS_TESTS: pr.yml's windows job).
-// The suite is one `node --test` per matched file, N at a time, plus a reporter that writes the reds; smoke.test.mjs
-// then runs alone (DEC-78). CI and the merge lanes call this script: it is the one home of the suite command.
+//   --json writes the shards' time rows as one file (the ci-times-<os> artifact). --plan prints the pick's files=, shards=, matrix= lines,
+//   its Windows share's wfiles=, wshards=, wmatrix= and its Node-26-only share's nfiles=, nshards=, nmatrix= (GITHUB_OUTPUT: pr.yml
+//   shards a large pick, ciShards prShards; wshards=0 starts no Windows job, nshards=0 no Node 26 job) and runs nothing. --windows keeps only
+//   the Windows share (ciShards windowsTests: the files on WINDOWS_TESTS and, with --changed, the test files the change edited or added;
+//   pr.yml's windows job), --node26 only the Node-26-only ones (NODE26_TESTS: its node26 job).
+// The suite is one `node --test` per matched file, N at a time, plus a reporter that writes the reds; the SERIAL
+// files (smoke and the speed files with a load-red wall-clock bound) then run alone (DEC-78, DEC-b-582). CI and the merge lanes call this script: it is the one home of the suite command.
 // exit 0 = no new red, 1 = a new red, a file that left a process alive or one past the wall cap (named on stdout), 2 = usage / the suite produced no result.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn, execFileSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { parseKnown, judge, suiteEnv, pickTests, isBrowserTest, timeRow, pulseLine, CENSUS_PRELOAD, censusEnv, censusCount } from '../lib/cisuite.mjs';
+import { parseKnown, judge, suiteEnv, pickTests, nameStatusOf, isBrowserTest, timeRow, pulseLine, CENSUS_PRELOAD, censusEnv, censusCount } from '../lib/cisuite.mjs';
 import { procsNaming, leakAfter } from '../lib/testprocs.mjs';
 import { killTree } from '../lib/killtree.mjs';
+import { treeOf } from '../lib/kills.mjs';
 import { listProcsAsync } from '../lib/strays.mjs';
 import { acquireGate, GATE_WAIT_MIN } from '../lib/gatelock.mjs';
-import { holdJob } from '../lib/jobguard.mjs';
-import { parseShard, planShards, timesOf, joinShards, exitName, prShards, windowsTests, winShards } from '../lib/ciShards.mjs';
+import { holdJob, procList } from '../lib/jobguard.mjs';
+import { parseShard, planShards, timesOf, joinShards, exitName, prShards, WINDOWS_TESTS, windowsTests, winShards, node26Tests, node26Shards } from '../lib/ciShards.mjs';
 
 const LIB = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'lib');
 const REPORTER = pathToFileURL(path.join(LIB, 'ci-reporter.mjs')).href;
@@ -43,7 +46,7 @@ const FILE_CAP_S = 600;
 // CI 47077236880: a runner lost mid-suite keeps no log but what streamed live: a pulse a minute names what ran when it went
 const PULSE_S = 60;
 let known = 'tests/KNOWN-REDS.txt', conc = '3', capS = FILE_CAP_S, pulseS = PULSE_S, gateWait = GATE_WAIT_MIN, changed = null, max = null, json = null, census = false;
-let shardArg = null, times = `tests/ci-times/${process.platform}.json`, plan = false, joinGlob = null, shardsN = null, windows = false;
+let shardArg = null, times = `tests/ci-times/${process.platform}.json`, plan = false, joinGlob = null, shardsN = null, windows = false, node26 = false;
 for (let i = 0; i < argv.length; i++) {
   if (argv[i] === '--known') known = argv[++i];
   else if (argv[i] === '--gate-wait') gateWait = Number(argv[++i]);
@@ -56,6 +59,7 @@ for (let i = 0; i < argv.length; i++) {
   else if (argv[i] === '--times') times = argv[++i];
   else if (argv[i] === '--plan') plan = true;
   else if (argv[i] === '--windows') windows = true;
+  else if (argv[i] === '--node26') node26 = true;
   else if (argv[i] === '--join') joinGlob = argv[++i];
   else if (argv[i] === '--shards') shardsN = Number(argv[++i]);
   else if (argv[i] === '--file-cap') capS = Number(argv[++i]);
@@ -77,6 +81,8 @@ if (shardArg != null && !shard) { console.error(`ci-suite: --shard needs K/N wit
 if (plan && !changed) { console.error('ci-suite: --plan needs --changed BASE'); process.exit(2); }
 if (plan && shard) { console.error('ci-suite: --plan plans the shards, --shard runs one: not both'); process.exit(2); }
 if (plan && windows) { console.error('ci-suite: --plan prints the Windows share itself (wfiles=): not with --windows'); process.exit(2); }
+if (plan && node26) { console.error('ci-suite: --plan prints the Node 26 share itself (nfiles=): not with --node26'); process.exit(2); }
+if (windows && node26) { console.error('ci-suite: --windows and --node26 are two jobs\' shares: not both'); process.exit(2); }
 if (!times || times.startsWith('--')) { console.error('ci-suite: --times needs a file'); process.exit(2); }
 if ((joinGlob == null) !== (shardsN == null)) { console.error('ci-suite: --join GLOB and --shards N go together'); process.exit(2); }
 if (joinGlob != null && (!joinGlob || joinGlob.startsWith('--') || !(Number.isInteger(shardsN) && shardsN >= 1))) { console.error('ci-suite: --join needs a glob of the shard reports and --shards a number >= 1'); process.exit(2); }
@@ -106,10 +112,19 @@ if (joinGlob != null) {
   }
   process.exit(j.ok ? 0 : 1);
 }
-// DEC-78: smoke.test.mjs has a < 60 s wall-clock budget that picked up contention from the parallel set, so it is left out of
-// the parallel run and runs alone (concurrency 1) after it. Both phases feed ONE red report and ONE exit code.
-const SERIAL = new Set(['smoke.test.mjs']);
+// DEC-78 / DEC-b-582: a file whose row has a wall-clock bound that was red under load goes here with the run's id (it runs alone,
+// concurrency 1, after the parallel set, so its bound measures the file, not the runner); a row that only counts (reads, process
+// starts) stays in the parallel set. Both phases feed ONE red report and ONE exit code.
+const SERIAL = new Set([
+  'smoke.test.mjs', // DEC-78: its < 60 s budget
+  'ledger-speed.test.mjs', // 48031761908 48036554342 48043210270 48269254329
+  'records-speed.test.mjs', // 47906944386 48221242785
+  'strip-speed.test.mjs', // 48168018564
+  'agents-speed.test.mjs', // 47927055539
+]);
 let files = [...new Set(globs.flatMap(g => fs.globSync(fwd(g))).map(fwd))].sort();
+// win-pick S1: the paths the diff BASE...HEAD changed (--changed only); a picked test file among them joins the Windows share (ciShards windowsTests)
+let touched = [];
 if (!files.length) { console.error(`ci-suite: no test file matches ${globs.join(' ')}`); process.exit(2); }
 // the --json report: the time rows, and for the join (ciShards joinShards) the shard, every file picked before the split, the reds, the exit
 const report = ({ picked, rows = [], fails = [], leaks = [], hangs = [], quiet = [], exit = 0, wallMs = 0, broken }) => {
@@ -121,31 +136,44 @@ const report = ({ picked, rows = [], fails = [], leaks = [], hangs = [], quiet =
 };
 if (changed) {
   let diff;
-  try { diff = execFileSync('git', ['diff', '--name-only', '--relative', `${changed}...HEAD`], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }); }
+  try { diff = execFileSync('git', ['diff', '--name-status', '--relative', `${changed}...HEAD`], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }); }
   catch (e) { console.error(`ci-suite: git diff ${changed}...HEAD failed: ${String(e.stderr || e.message).trim()}`); process.exit(2); }
-  const paths = diff.split('\n').map(fwd).filter(Boolean);
+  // pick-lists S1: --name-status, so the pick also knows the paths a folder listing sees change (added, removed, both sides of a rename)
+  const { changed: paths, listed } = nameStatusOf(diff);
+  touched = paths;
   const read = f => { try { return fs.readFileSync(f, 'utf8'); } catch { return null; } };
   // pr-pick S1 (DEC-a-794): --max all is the pull request pick, the whole import graph; a number (or the default 20) is the worker's one level
   // the tracked files a `// loads:` header matches (W9A: a folder load is an import of its loader); listed only when a module has one
   const listing = () => execFileSync('git', ['ls-files'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, maxBuffer: 64 * 2 ** 20 }).split('\n').map(fwd).filter(Boolean);
-  const graph = max === Infinity, p = pickTests(paths, files, read, max ?? 20, null, { graph, files: listing });
-  console.log(`ci-suite: ${paths.length} file(s) changed since ${changed}: ${p.run.length} test file(s) picked${graph ? ' (whole import graph)' : ''}`);
+  const graph = max === Infinity, p = pickTests(paths, files, read, max ?? 20, null, { graph, files: listing, listed });
+  console.log(`ci-suite: ${paths.length} file(s) changed since ${changed}${listed.length ? ` (${listed.length} added, removed or renamed)` : ''}: ${p.run.length} test file(s) picked${graph ? ' (whole import graph)' : ''}`);
   if (p.left.length) console.log(`ci-suite: ${p.left.length} more import a changed file, left to the full suite after the merge: ${p.left.join(' ')}`);
   if (!p.run.length) { console.log('ci-suite: no test file to run'); if (plan) planLines([]); report({ picked: [] }); process.exit(0); }
   files = p.run;
 }
-// ci-shards S1 / pr-windows S1: pr.yml's plan job reads these lines into its outputs; the shards it starts pick the same files from the
-// same base sha. An empty pick still runs one ubuntu shard (its report says so); a pick with no Windows-sensitive file starts no windows job.
+// ci-shards S1 / pr-windows S1 / ci-node26 S2: pr.yml's plan job reads these lines into its outputs; the shards it starts pick the same files
+// from the same base sha. An empty pick still runs one ubuntu shard (its report says so); a pick with no Windows file (none on the list,
+// none changed here) starts no windows job, one with no Node-26-only file no node26 job.
+// win-pick S1: the Windows share's two reasons, counted apart (a listed file the PR also changed counts as on the list)
+const winWhy = w => { const on = w.filter(f => WINDOWS_TESTS.has(f)).length; return `(${on} on the list, ${w.length - on} changed here)`; };
 function planLines(files) {
-  const n = prShards(files.length), w = windowsTests(files), wn = winShards(w.length), ks = k => `[${Array.from({ length: k }, (_, i) => i + 1)}]`;
-  if (w.length) console.log(`ci-suite: ${w.length} Windows-sensitive file(s) picked: ${w.join(' ')}`);
-  console.log(`files=${files.length}\nshards=${n}\nmatrix=${ks(n)}\nwfiles=${w.length}\nwshards=${wn}\nwmatrix=${ks(wn)}`);
+  const n = prShards(files.length), w = windowsTests(files, touched), wn = winShards(w.length), v = node26Tests(files), vn = node26Shards(v.length), ks = k => `[${Array.from({ length: k }, (_, i) => i + 1)}]`;
+  if (w.length) console.log(`ci-suite: ${w.length} Windows file(s) picked ${winWhy(w)}: ${w.join(' ')}`);
+  if (v.length) console.log(`ci-suite: ${v.length} Node-26-only file(s) picked: ${v.join(' ')}`);
+  console.log(`files=${files.length}\nshards=${n}\nmatrix=${ks(n)}\nwfiles=${w.length}\nwshards=${wn}\nwmatrix=${ks(wn)}\nnfiles=${v.length}\nnshards=${vn}\nnmatrix=${ks(vn)}`);
 }
 if (plan) { planLines(files); process.exit(0); }
-// pr-windows S1: the windows job's share, the picked files main's Windows shards have turned red on alone (ciShards WINDOWS_TESTS)
+// pr-windows S1 / win-pick S1: the windows job's share, the picked files main's Windows shards have turned red on alone (ciShards
+// WINDOWS_TESTS) and the picked ones this change edited or added
 if (windows) {
-  files = windowsTests(files);
-  console.log(`ci-suite: ${files.length} Windows-sensitive test file(s) of the pick`);
+  files = windowsTests(files, touched);
+  console.log(`ci-suite: ${files.length} Windows test file(s) of the pick ${winWhy(files)}`);
+  if (!files.length) { report({ picked: [] }); process.exit(0); }
+}
+// ci-node26 S2: the node26 job's share, the picked files whose rows run only on Node 26 (ciShards NODE26_TESTS)
+if (node26) {
+  files = node26Tests(files);
+  console.log(`ci-suite: ${files.length} Node-26-only test file(s) of the pick`);
   if (!files.length) { report({ picked: [] }); process.exit(0); }
 }
 const picked = files;
@@ -185,32 +213,79 @@ if (process.platform === 'win32') { const j = await holdJob(process.pid, { name:
 // the pids (never a listed red: KNOWN-REDS cannot hold it), and the suite kills them. 11-13: 22 supervisor + fake-executor pairs.
 const running = new Map();
 let doneN = 0;
+// inbox-hang S1 (CI 48181076613): inbox-live passed every row, then sat to the cap with one process under the suite and nothing named.
+// Under the runner's default isolation a grandchild that inherits the file subprocess's stdout holds the runner's pipe after that
+// subprocess ended, and names no temp dir (fixture ci-suite-held/runner-held.test.mjs). So the cap names, from the listing its kill then
+// walks: the runner's tree, and every process born since the file started whose parent is gone (Windows keeps an orphan's dead parent
+// pid, POSIX hands it to init) with its tree, less another running file's tree - an orphan's own file cannot be told; and whether the
+// file's test subprocess had ended. A hang stays red: this only says what held it.
+const runners = new Map();
+const tail2 = p => p.split(/[\\/]+/).filter(Boolean).slice(-2).join('/');
+// a command line's head, every absolute path cut to its last two parts: no home path or user name in a CI log
+const cmdHead = cmd => { const s = String(cmd || '').replace(/"((?:[A-Za-z]:)?[\\/][^"]*)"|(?<![\w.\\/])((?:[A-Za-z]:)?[\\/][^\s"]*)/g, (m, q, u) => tail2(q ?? u)).replace(/"/g, '').replace(/\s+/g, ' ').trim(); return s.length > 120 ? `${s.slice(0, 120)}...` : s; };
+// fixci-pr767 (CI 48216033130, user `runner`): the last two parts of a home path still name the user (Users/<user>), and a process's
+// words can carry either - so the whole HANG line has the home dir cut to ~ and the user name to <user>, any case, either slash.
+const userName = (() => { try { return os.userInfo().username; } catch { return ''; /* a uid with no passwd entry (a container): no user name to cut, the home dir still is */ } })();
+const reOf = s => new RegExp(s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/(\\\\|\/)+/g, '[\\\\/]+'), 'gi');
+const scrub = s => [[os.homedir(), '~'], [userName, '<user>']].reduce((t, [v, to]) => v ? t.replace(reOf(v), to) : t, s);
+// inbox-hang S3: the probe's lines joined with " / ", one line in the log. Over SAID_CUT it keeps the first line and the end (whole lines
+// from the end that fit: the last sample is the one to read), not the start only; S2's 600 cut a 3-sample text at its first sample
+const SAID_CUT = 1500;
+const saidCut = text => {
+  const ls = text.split(/\s*\n\s*/).map(l => l.replace(/\s+/g, ' ')).filter(Boolean), all = ls.join(' / ');
+  if (all.length <= SAID_CUT) return all;
+  const first = ls[0].length > SAID_CUT / 2 ? `${ls[0].slice(0, SAID_CUT / 2)}...` : ls[0];
+  let i = ls.length; while (i > 1 && first.length + ls.slice(i - 1).join(' / ').length + 9 <= SAID_CUT) i--;
+  const end = ls.slice(Math.max(i, 1)).join(' / ');
+  return `${first} / ... / ${end || `...${all.slice(-(SAID_CUT - first.length - 12))}`}`;
+};
+const heldAt = (pid, f, t0, ps, others) => {
+  if (!ps.length) return 'the process listing at the cap failed';
+  const now = Date.now(), byPid = new Map(ps.map(p => [p.pid, p])), tree = treeOf(pid, ps).filter(p => byPid.has(p.pid)), mine = new Set(tree.map(p => p.pid));
+  const elsewhere = new Set(others.flatMap(o => treeOf(o, ps).map(p => p.pid)));
+  const gone = p => { const par = byPid.get(p.ppid); return !par || (process.platform !== 'win32' && p.ppid === 1) || (par.created != null && p.created != null && par.created > p.created); };
+  // POSIX lists a start time in whole seconds: a second of slack before the file's start
+  const orphans = ps.filter(p => !mine.has(p.pid) && !elsewhere.has(p.pid) && p.created != null && p.created >= t0 - 1000 && gone(p)).sort((a, b) => a.created - b.created)
+    .flatMap(o => treeOf(o.pid, ps)).filter(p => !mine.has(p.pid) && !elsewhere.has(p.pid) && (mine.add(p.pid), true));
+  const sub = tree.find(p => p.ppid === pid && fwd(p.cmd).toLowerCase().includes(path.basename(f).toLowerCase())), all = [...tree, ...orphans];
+  const one = p => `pid ${p.pid} ${p.name || '?'} ${p.created != null ? Math.round((now - p.created) / 1000) : '?'} s old "${cmdHead(p.cmd)}"${p.pid === pid ? ' [node --test]' : p === sub ? ' [subprocess]' : orphans.includes(p) && gone(p) ? ' [parent gone]' : ''}`;
+  return `at the cap its test subprocess ${sub ? `was alive (pid ${sub.pid})` : 'had ended'}, alive under it: ${all.length ? all.slice(0, 12).map(one).join('; ') : 'nothing listed'}${all.length > 12 ? `; ${all.length - 12} more` : ''}`;
+};
 const runFile = (name, f, i) => new Promise(resolve => {
   const ft = path.join(tmp, `${name}-${i}`), out = path.join(tmp, `${name}-${i}.jsonl`);
   fs.mkdirSync(ft);
   // the census dir sits beside the file's temp dir, never in it: a test that lists or cleans its TEMP sees nothing of the census
   const cd = path.join(tmp, `${name}-${i}.census`);
+  // inbox-hang S2: what the file's own process says holds it (tests/helpers/hangprobe.mjs), read at the cap; beside the temp dir, as the census
+  const probe = path.join(tmp, `${name}-${i}.probe`);
   if (census) fs.mkdirSync(path.join(cd, 'trace2'), { recursive: true });
   const t0 = Date.now();
   running.set(f, t0);
   console.log(`ci-suite: start ${f}`);
   const child = spawn(process.execPath, ['--test', '--test-reporter=spec', '--test-reporter-destination=stdout',
-    `--test-reporter=${REPORTER}`, `--test-reporter-destination=${out}`, f], { env: { ...childEnv, TEMP: ft, TMP: ft, TMPDIR: ft, ...(census ? censusEnv(childEnv.NODE_OPTIONS, fwd(preload), cd) : {}) }, windowsHide: true });
+    `--test-reporter=${REPORTER}`, `--test-reporter-destination=${out}`, f], { env: { ...childEnv, TEMP: ft, TMP: ft, TMPDIR: ft, NORN_HANG_PROBE: probe, ...(census ? censusEnv(childEnv.NODE_OPTIONS, fwd(preload), cd) : {}) }, windowsHide: true });
   const buf = [];
   child.stdout.on('data', d => buf.push(d)); child.stderr.on('data', d => buf.push(d));
   let hung = false, ended = false, held = false;
   // DEC-1088: its kills are receipted (kills.mjs: the calling run's state, else <tmp>/norn-kills.jsonl)
-  const cap = setTimeout(() => { hung = true; killTree(child.pid, { killer: `ci-suite pid ${process.pid}`, reason: `${f}: no exit within the ${capS} s per-file cap` }); }, capS * 1000);
+  runners.set(f, child.pid);
+  let atCap = '';
+  // inbox-hang S1: the listing is taken BEFORE the kill (heldAt names what was alive), and the kill walks that same listing. S2: then what
+  // the process itself said (CI 48208355532: no child alive, the hold was inside it), its lines joined with " / ", capped: one line in the log
+  const cap = setTimeout(() => { hung = true; const ps = procList(); atCap = heldAt(child.pid, f, t0, ps, [...runners].filter(([g]) => g !== f).map(([, p]) => p));
+    const said = saidCut((fs.existsSync(probe) ? fs.readFileSync(probe, 'utf8') : '').trim());
+    atCap += said ? `; the process said: ${said}` : '; the process said nothing';
+    killTree(child.pid, { killer: `ci-suite pid ${process.pid}`, reason: `${f}: no exit within the ${capS} s per-file cap` }, ps.length ? { list: () => ps } : {}); }, capS * 1000);
   // close-exit: 'close' waits for every holder of the file's stdout/stderr, so a grandchild that keeps them ended a file never (the
   // cap then killed a dead pid and no 'exit' came again: the shard sat to the job's 60 min timeout). Every exit arms a 5 s bound; past
   // it the file ends with its exit code, a LEAK names the held stdio, and our ends of the pipes are dropped. The cap is for no exit only.
   child.on('exit', (code, sig) => { clearTimeout(cap); setTimeout(() => { held = !ended; end(code, sig); child.stdout.destroy(); child.stderr.destroy(); }, 5000).unref(); });
   const end = (status, signal) => {
-    if (ended) return; ended = true; clearTimeout(cap); running.delete(f); doneN++;
+    if (ended) return; ended = true; clearTimeout(cap); running.delete(f); runners.delete(f); doneN++;
     const wall = Date.now() - t0;
     process.stdout.write(Buffer.concat(buf));
     console.log(`ci-suite: done ${f}`);
-    const hang = hung ? { file: f, name: `no exit within the ${capS} s per-file cap (killed)` } : null;
+    const hang = hung ? { file: f, name: `no exit within the ${capS} s per-file cap (killed); ${scrub(atCap)}` } : null;
     const lines = fs.existsSync(out) ? fs.readFileSync(out, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l)) : null;
     const row = { ...timeRow(f, wall, lines ?? []), phase: name, ...(census ? censusCount(cd) : {}) };
     const fails = lines ? lines.filter(x => x.top == null)

@@ -17,6 +17,7 @@ Every day:
   norn stop                        stop a run (a queued run is withdrawn)
   norn pause                       pause check-ins / hold the queue / pause everything; pause a run safely (it hands off)
   norn resume                      resume a paused hand-off (at the front), or --all: release the pause
+  norn rate                        the usage rate and its cap; lift the rate hold for a time (norn rate lift --why W)
   norn requeue                     re-queue a queued run with new conditions or priority (its dependants follow)
   norn rec                         questions, decisions, directives, lanes: the records
   norn digest                      what needs attention now (read-only)
@@ -26,7 +27,7 @@ Every day:
 
 Plan and land work:
   norn lane                        a new lane: its worktree / branch (--task: an owner directive + its first brief)
-  norn crew                        the dwarves who take the worker runs: list, pin to a lane, retire, recall, their look, fork, memory
+  norn crew                        the dwarves who take the worker runs: list, pin to a lane, retire, recall, their look, config, fork, memory
   norn road                        the roadmap: themes, items, derived status, audit
   norn stuck                       stuck roadmap items: the flags, the approach-review brief, --replay
   norn collide                     lane collisions: what a run would meet now, and SloppaChoppa's pick (plan)
@@ -39,6 +40,7 @@ Plan and land work:
                                    (suggest: ranked tightening candidates; confirm <file>#<anchor>: "still true"; apply <S-id>: the owner's tap)
   norn usage                        where the week's tokens went: per lane + stage, top 5 spenders (--sources: what fills the contexts, the files read most)
                                    (--idle: what idle gaps cost a session's prompt cache, the replay of a capped keep-warm ping)
+  norn savings                      what the hand-offs saved against one plain session per task: saved, check-ins, net, with ranges
   norn runstats                     the box score: per ended worker run its facts, per lane / config / dwarf an index against the crew
   norn tokens check                 the token counter's error per model against the runs' own counts; whether its weights hold
   norn guard                        the usage guard: live runs vs their peers, open alarms (watch / rule / sources)

@@ -71,6 +71,22 @@ test('item near-misses: a declared part, a MERGE stage, a review, a helper; the 
   assert.deepEqual(collisions(I('brook', { state: 'new', items: ['RM-7'], scope: ['game/brook/**'] }), [brook]), []);
 });
 
+// collide-part S1 (COL-b-811): an item that names both lanes (links each lane or a run of it) runs them on purpose - no item case; a lane
+// that holds the item only through its brief's title warns, and the why names that lane and the link that ends it
+test('item: both intents carry it in linked -> no hit; one side does not -> item, warn, its why names that lane and norn road link; neither has linked -> as today', () => {
+  const brook = I('brook', { run: 'RUN-11', items: ['RM-7'], linked: ['RM-7'], touched: ['game/brook/flow.py'] });
+  const me = I('brook-shape', { state: 'new', items: ['RM-7'], scope: ['game/banks/**'] });
+  assert.deepEqual(collisions({ ...me, linked: ['RM-7'] }, [brook]), []);
+  const [h] = collisions({ ...me, linked: [] }, [brook]);
+  assert.deepEqual(kinds([h]), ['item:warn:part']);
+  assert.match(h.why, /^RM-7: lane brook holds it \(RUN-11 running\); RM-7 does not link lane brook-shape: norn road link RM-7 lane:brook-shape, or the part remedy$/);
+  assert.doesNotMatch(h.why, /declared part/);
+  assert.match(collisions(me, [{ ...brook, linked: [] }])[0].why, /does not link lane brook-shape or lane brook: norn road link RM-7 lane:brook-shape, norn road link RM-7 lane:brook, or the part remedy$/);
+  const today = collisions(me, [{ ...brook, linked: undefined }]);
+  assert.deepEqual(kinds(today), ['item:warn:part']);
+  assert.equal(today[0].items[0], 'RM-7');
+});
+
 test('incident 2/3 (a restructure): Exclusive: of a running lane meets my Scope -> territory/exclusive, hold; pick wait; two running lanes only warn', () => {
   const nav = I('web-nav', { run: 'RUN-20', scope: ['web/**'], exclusive: ['web/app.mjs', 'web/pages/**'], touched: ['web/app.mjs'] });
   const me = I('web-cap', { state: 'new', scope: ['web/pages/board.mjs', 'web/css/board.css'] });
@@ -89,6 +105,20 @@ test('covers: my Scope covers files an unlanded branch changes -> warn; pick wai
   assert.deepEqual(kinds([h]), ['territory/covers:warn:wait']);
   assert.deepEqual(h.files, ['web/app.mjs', 'web/widgets.mjs'], 'tests/** is commons');
   assert.equal(h.pick.args.after, 'dlv:DLV-4:merged');
+});
+
+// collide-scope S1 (COL-b-804): an unlanded side is ended work; no run is left that could write in its Scope, so it holds by its changed
+// files only. A queued or running side's Scope holds as before; my Scope over the unlanded branch's changed files holds as before.
+test('an unlanded side holds by its changed files only: its Scope covers nothing and shares no Scope (COL-b-804)', () => {
+  const looks = I('cw-looks', { state: 'unlanded', dlv: 'DLV-8', scope: ['web/icons.mjs', 'web/shell.mjs', 'web/cwindow.mjs'], touched: ['web/cwindow.mjs'] });
+  const me = I('rate', { state: 'new', scope: ['web/rate.mjs'], touched: ['web/shell.mjs'] });
+  assert.deepEqual(collisions(me, [looks]), [], 'its Scope covers a file I change, its changed files do not: no hold');
+  for (const state of ['queued', 'running']) assert.deepEqual(kinds(collisions(me, [{ ...looks, state }])).map(k => k.split(':')[0]), ['territory/covers'], `a ${state} side's Scope still covers`);
+  assert.deepEqual(kinds(collisions({ ...me, scope: ['web/cwindow.mjs'], touched: [] }, [looks])), ['territory/covers:warn:wait'], 'my Scope covers a file the unlanded branch changes: the hold stays');
+  const tracked = ['web/icons.mjs', 'web/shell.mjs', 'web/cwindow.mjs', 'web/rate.mjs'], wide = { ...me, scope: ['web/**'], touched: [] }, bare = { ...looks, touched: [] };
+  assert.deepEqual(collisions(wide, [bare], { tracked }), [], 'two Scopes that share tracked files, one side unlanded: no scopes grade');
+  assert.deepEqual(collisions({ ...bare, state: 'unlanded' }, [{ ...wide, state: 'queued' }], { tracked }), [], 'the unlanded side judged as me: its Scope shares nothing either');
+  assert.deepEqual(kinds(collisions(wide, [{ ...bare, state: 'running' }], { tracked })).map(k => k.split(':')[0]), ['territory/scopes'], 'a running side: the scopes grade stays');
 });
 
 test('incident 4 (two lanes on one area): readable Scopes that share tracked files -> territory/scopes, warn; pick narrow, or wait when the task is the other\'s files', () => {
@@ -126,7 +156,7 @@ test('territory near-misses: tests/** only, Scope: none, a prose Scope, a helper
     '26 shared files of 30 and 35, neither inside: past narrow_files, too wide to mean anything');
 });
 
-test('order/stacked: my branch contains commits of an unmerged lane -> hold with the derived condition; planned and named', () => {
+test('order/stacked: my branch contains commits of an unmerged lane -> hold with the derived condition; named; an item\'s stages order nothing', () => {
   const base = I('base-lane', { state: 'unlanded', dlv: 'DLV-9', run: 'RUN-40', branch: 'norn/base-lane' });
   const me = I('top', { state: 'new', stacked_on: [{ lane: 'base-lane', n: 4 }] });
   const [h] = collisions(me, [base]);
@@ -134,10 +164,8 @@ test('order/stacked: my branch contains commits of an unmerged lane -> hold with
   assert.equal(h.after, 'dlv:DLV-9:merged');
   assert.match(h.why, /contains 4 commits of lane base-lane's unmerged branch norn\/base-lane/);
   assert.match(hitLines(h, me).join('\n'), /waits for dlv:DLV-9:merged/);
-  const items = { 'RM-3': { stages: ['S1', 'S2'] } };
   const s1 = I('s1', { run: 'RUN-41', stage: 'S1', items: ['RM-3'], part_of: null }), s2 = I('s2', { state: 'new', stage: 'S2', items: ['RM-3'], part_of: 's1' });
-  assert.deepEqual(kinds(collisions(s2, [s1], { items })), ['order/planned:hold:wait']);
-  assert.deepEqual(collisions({ ...s2, stage: 'S1' }, [{ ...s1, stage: 'S2' }], { items }), [], 'the earlier stage waits for nothing');
+  assert.deepEqual(collisions(s2, [s1]), [], "an item's stored rows order nothing between two lanes");
   assert.deepEqual(kinds(collisions(I('n', { state: 'new', names: { runs: ['RUN-41'] } }), [s1])), ['order/named:warn:wait']);
 });
 

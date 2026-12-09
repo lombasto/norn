@@ -222,18 +222,20 @@ function sumOf(o, meta, wd, { texts, homes }) {
 }
 
 /** one file's time as the drawer reads it (a request path: fs.promises only) -> { measured: false, why } | { measured: true, kinds (the
- *  kinds whose profiles hold the file), self_us, total_us, stale (the file on disk is no content measured: totals only), fns: [[name,
- *  line, end_line (null: no graph is read here), self_us, total_us]] (most self first), lines: [[line, self_us]] (most first) } */
+ *  us kinds whose profiles hold the file), self_us, total_us, samples ({ kind: the file's self samples } of the kinds in samples, kept
+ *  out of every time field: a count is no microseconds), stale (the file on disk is no content measured: totals only), fns: [[name, line,
+ *  end_line (null: no graph is read here), self_us, total_us]] (most self first), lines: [[line, self_us]] (most first) } */
 export async function timeFile({ state, repo, file, now = Date.now() }) {
   const o = dirs(state), read = f => fs.promises.readFile(f, 'utf8').catch(() => null);
   let meta = null; try { meta = JSON.parse(await read(o.meta)); } catch { /* none or torn: no store */ }
   if (!meta || meta.v !== TIME_STORE.v) return { measured: false, why: noStore(o) };
-  const w = windowOf((await homeWindowA(state, daysOf, windowDays(now))).texts), kinds = [], mine = { self_us: 0, total_us: 0 }, fns = {}, lines = {};
+  const w = windowOf((await homeWindowA(state, daysOf, windowDays(now))).texts), kinds = [], samples = {}, mine = { self_us: 0, total_us: 0 }, fns = {}, lines = {};
   const text = repo ? await read(path.join(repo, file)) : null, sha = text == null ? null : contentOf(text).sha;
   let seen = false;
   for (const D of w.days) for (const [kind, F] of Object.entries(D.files)) {
     const E = F[file];
     if (!E) continue;
+    if (D.kinds[kind]?.unit === 'samples') { samples[kind] = (samples[kind] || 0) + E.self_us; continue; }   // as sumOf's files: samples are no time
     if (!kinds.includes(kind)) kinds.push(kind);
     mine.self_us += E.self_us; mine.total_us += E.total_us;
     const C = sha && E.c[sha];
@@ -242,9 +244,9 @@ export async function timeFile({ state, repo, file, now = Date.now() }) {
     for (const [at, [names, self, total]] of Object.entries(C.f)) addFn(fns, at, names, self, total);
     for (const [at, us] of Object.entries(C.l)) lines[at] = (lines[at] || 0) + us;
   }
-  if (!kinds.length) return { measured: false, why: `no profile of the last ${TIME_STORE.window_days} days holds ${file}` };
-  if (!seen) return { measured: true, kinds, ...mine, stale: true, fns: [], lines: [] };
-  return { measured: true, kinds, ...mine, stale: false,
+  if (!kinds.length && !Object.keys(samples).length) return { measured: false, why: `no profile of the last ${TIME_STORE.window_days} days holds ${file}` };
+  if (!seen && kinds.length) return { measured: true, kinds, ...mine, samples, stale: true, fns: [], lines: [] };
+  return { measured: true, kinds, ...mine, samples, stale: false,
     fns: Object.entries(fns).map(([at, [name, self, total]]) => [name, Number(at), null, self, total]).sort((a, b) => b[3] - a[3] || a[1] - b[1]),
     lines: Object.entries(lines).map(([at, us]) => [Number(at), us]).sort((a, b) => b[1] - a[1] || a[0] - b[0]) };
 }

@@ -1,12 +1,13 @@
 // Path to main (lane norn-lifecycle item 9, MAIL-20): the tick's step that takes a lane's finished work to a PR - its own module, as it
 // stages a MERGE through checkins.mjs, and lifecycle.mjs (read by lanes.mjs) must not import checkins (a K10 cycle through standing / agents).
 // The rule: lifecycle.mjs ("path to main"); what a page says of such a lane is its state (lanestate.mjs), and so is what the archive guard asks
-// (records.mjs); lane-paths.json is this step's own memory (merged stays merged, a finding is said once) and the claim release's (tick.mjs).
+// (records.mjs); lane-paths.json is this step's own memory (merged stays merged, a finding is said once).
 import fs from 'node:fs';
 import { loadState, loadShared, readEvents, recordsFile, fold, idNum as runNum, laneName, holdOf, holdWho, hhmm } from './records.mjs';
 import { NID } from './nid.mjs';
 import { makeGit, workOnMain } from './dlvgit.mjs';
 import { readJsonS } from './fsnap.mjs';
+import { sizeOnly, gitDirs, refSha } from './gitfacts.mjs';
 import { stageArgs, isMergeRun, checkinPolicy } from './checkins.mjs';
 import { isWork } from './gate.mjs';
 import { LIVE, endTs } from './lifecycle.mjs';
@@ -49,34 +50,50 @@ export function pathGate(l, work, decisions, at) {
 /**
  * The tick's step, and the run's end's for its own lane (work-order W5: norn lane land, lanes.mjs landLane). o: { project (file, root,
  * briefs_dir, policy, deliverables.main, merge.gate.fast), now (ms), git, cli (args) -> { code, out } (the meta CLI; none = nothing can be
- * queued), dry, lane (one lane name: only its row is judged and rewritten, the others kept as they were) }. Writes lane-paths.json (a lane
- * of dropped work: state dropped, silent);
+ * queued), dry, lane (one lane name: only its row is judged and rewritten, the others kept as they were), stop ((lanes reached, lanes in
+ * the walk) -> true: past the tick's limit, tick.mjs phaseClock past) }. Writes lane-paths.json (a lane of dropped work: state dropped,
+ * silent; a tip with no commit past main: on-main, carried while the tip stays). tick-limit S2: the walk goes by lane name from the one
+ * after the last it reached (the file's cursor) and stops only between two lanes: the row of a lane not reached is the last file's;
  * -> [{ id, act: pushed | staged | held | at_risk | stuck, note }]
  * (held / at_risk / stuck only when new: a lane that stays so with the same why says nothing again).
  */
-export function tickPaths(state, { project: p = {}, now = Date.now(), git = makeGit(), cli = null, dry = false, lane = null } = {}) {
+export function tickPaths(state, { project: p = {}, now = Date.now(), git = makeGit(), cli = null, dry = false, lane = null, stop = () => false } = {}) {
   const st = loadState(state), main = p.deliverables?.main || 'main', cp = checkinPolicy(p.policy);
-  const before = readJsonS(lanePathsFile(state))?.paths || {};
+  const was = readJsonS(lanePathsFile(state)), before = was?.paths || {};
   const readDlvs = () => Object.values(fold(readEvents(recordsFile(state, 'deliverable'))).items).filter(d => d.kind === 'deliverable');
   let dlvs = readDlvs();
   const byLane = {}, holds = (() => { try { return loadShared(state, 'lane').items; } catch { return {}; } })();
   for (const r of Object.values(st.items)) if (r.kind === 'run' && r.data?.lane && isWork(r.data)) (byLane[r.data.lane] ??= []).push(r);
   const paths = lane ? Object.fromEntries(Object.entries(before).filter(([k]) => k !== lane)) : {}, out = [], decisions = Object.values(st.items).filter(i => i.kind === 'decision');
-  for (const l of Object.values(st.items)) {
-    if (l.kind !== 'lane' || (lane && laneName(l.id, state) !== lane)) continue;
-    const name = laneName(l.id, state), runs = (byLane[name] || []).sort((a, b) => runNum(a.id) - runNum(b.id));
+  // by name from the one after the last lane reached, so a walk the limit stops does not spend every tick on the same first lanes
+  const byName = Object.values(st.items).filter(l => l.kind === 'lane' && (!lane || laneName(l.id, state) === lane)).map(l => [laneName(l.id, state), l]).sort(([a], [b]) => a.localeCompare(b));
+  const k = was?.cursor == null || lane ? -1 : byName.findIndex(([n]) => n.localeCompare(was.cursor) > 0), walk = k > 0 ? [...byName.slice(k), ...byName.slice(0, k)] : byName;
+  // tick-limit S3: a branch tip from the ref files (gitfacts.mjs refSha), once per branch a walk - M1 counted 129 `rev-parse` a tick in at()
+  // (about 55 s under the tick lock). A repo the files cannot tell (reftable, no checkout) asks git; no such ref is null
+  const tips = new Map(), tipKey = (dir, branch) => `${gitDirs(dir)?.common ?? dir}\0${branch}`;
+  const tipOf = (dir, branch) => { const k = tipKey(dir, branch); if (!tips.has(k)) { const d = gitDirs(dir), s = d ? refSha(d.common, `refs/heads/${branch}`) : undefined;
+    tips.set(k, s === undefined ? git(dir, ['rev-parse', '--verify', '-q', `refs/heads/${branch}`], { allowFail: true })?.trim() || null : s); } return tips.get(k); };
+  let reached = 0;
+  for (const [name, l] of walk) {
+    // past the limit: only between two lanes (one lane's push, fetch, deliverable and MERGE stage stay whole); the lanes not reached keep
+    // their rows - a dropped row reads as new next walk and says its held / stuck / at_risk note again
+    if (stop(reached, walk.length)) { for (const [n] of walk.slice(reached)) if (before[n]) paths[n] = before[n]; break; }
+    reached++;
+    const runs = (byLane[name] || []).sort((a, b) => runNum(a.id) - runNum(b.id));
     const work = runs.filter(x => !isMergeRun(x.data));
     const at = x => { const branch = x.end?.branch || x.data.branch, wt = x.data.worktree && fs.existsSync(x.data.worktree) ? x.data.worktree : null, dir = wt || p.root;
-      return { branch, wt, dir, tip: branch && branch !== main && dir ? git(dir, ['rev-parse', '--verify', '-q', `refs/heads/${branch}`], { allowFail: true })?.trim() || x.end?.head : null }; };
+      return { branch, wt, dir, tip: branch && branch !== main && dir ? tipOf(dir, branch) || x.end?.head : null }; };
     const gate = pathGate(l, work, decisions, at);
     if (!gate?.tip) continue;
     const { run: r, branch, wt, dir, tip, ruling } = gate, ruled = ruling ? `, ruled done by ${ruling}` : '';
-    if (before[name]?.state === 'merged' && before[name].tip === tip) { paths[name] = before[name]; continue; }   // merged stays merged: no git per tick
+    if (['merged', 'on-main'].includes(before[name]?.state) && before[name].tip === tip) { paths[name] = before[name]; continue; }   // merged stays merged: no git per tick
     const merges = runs.filter(x => isMergeRun(x.data) && runNum(x.id) > runNum(r.id));
     const set = v => (paths[name] = { lane: name, run: r.id, branch, tip, since: endTs(r), ...(ruling ? { ruling } : {}), ...v });
     const found = a => { const was = before[name], now_ = paths[name]; if (was?.state !== now_.state || was?.why !== now_.why) out.push({ id: l.id, act: a, note: now_.why }); };
-    const ahead = Number(git(dir, ['rev-list', '--count', `${main}..${tip}`], { allowFail: true })?.trim() || 0);
-    if (!ahead || workOnMain(dir, tip, main, { git })) { if (ahead || merges.some(m => m.end?.outcome === 'done')) set({ state: 'merged', sha: tip.slice(0, 7) }); continue; }
+    const count = git(dir, ['rev-list', '--count', `${main}..${tip}`], { allowFail: true }), ahead = Number(count?.trim() || 0);
+    // tick-limit M1: a tip with no commit past main had no row, so every tick counted it again (82 lanes, 55 s): on-main carries it at that
+    // tip. Only on git's answer - a count that failed is no fact
+    if (!ahead || workOnMain(dir, tip, main, { git })) { if (ahead || merges.some(m => m.end?.outcome === 'done')) set({ state: 'merged', sha: tip.slice(0, 7) }); else if (count != null) set({ state: 'on-main', sha: tip.slice(0, 7) }); continue; }
     // RM-b-69 S3: work the owner dropped is never pushed, staged, stuck or at risk - by the one landing rule (lanestate.mjs workByRecords:
     // a drop ruling on the run, or its deliverable dropped; superseded work is carried elsewhere, not dropped). A commit made after the
     // run's end is new work: the tip is no longer its end commit, and the lane takes the normal path
@@ -91,7 +108,9 @@ export function tickPaths(state, { project: p = {}, now = Date.now(), git = make
     // pushed nor staged; a close-out started at them, or a ruling counting them done, makes them its work (landableRun)
     const landable = landableRun(work, decisions);
     if (landable.why) { set({ state: 'stuck', why: `not landable: ${landable.why}` }); found('stuck'); continue; }
-    const dirty = wt ? String(git(wt, ['status', '--porcelain'], { allowFail: true }) ?? '').split('\n').filter(s => s.trim()).length : 0;
+    // stat-dirty S1: a size-only ` M` (line ends turned back after the commit) is no uncommitted work: it held RUN-b-2687's push 36 min
+    const st = wt ? String(git(wt, ['status', '--porcelain'], { allowFail: true }) ?? '').split('\n').filter(s => s.trim()) : [];
+    const dirty = st.length - sizeOnly(st, args => git(wt, args, { allowFail: true })).size;
     const risk = dirty ? `${dirty} uncommitted file(s) in ${wt}` : null;
     // land-push: the push comes before the deliverable check - the run end records a deliverable for every DONE branch, so an open one
     // ended this step unpushed, and nothing else pushes a lane branch (ui-shell, dwarf-names, ui-runs-lanes sat on home b, no PR)
@@ -100,6 +119,7 @@ export function tickPaths(state, { project: p = {}, now = Date.now(), git = make
       const ok = !dry && !dirty && git(dir, ['push', 'origin', `${tip}:refs/heads/${branch}`], { allowFail: true }) !== null;
       if (!ok) { set({ state: 'at_risk', why: `${ahead} commit(s) on ${branch} not pushed${dirty || dry ? '' : ' (the push was refused)'}${risk ? ': ' + risk : ''}` }); found('at_risk'); continue; }
       git(dir, ['fetch', '-q', 'origin', branch], { allowFail: true });
+      tips.delete(tipKey(dir, branch));   // the walk's one write of this branch: another lane on it reads the ref again
       out.push({ id: l.id, act: 'pushed', note: `pushed ${branch} ${tip.slice(0, 7)} (${ahead} commit(s) of ${r.id}${ruled})` });
     }
     // ruling-lands S1: no DONE end wrote the ruled tip's deliverable `done`, so the tick does, before it reads the open deliverable
@@ -118,6 +138,7 @@ export function tickPaths(state, { project: p = {}, now = Date.now(), git = make
     set({ state: 'staged', merge: m[0], risk });
     out.push({ id: l.id, act: 'staged', note: `${ahead} commit(s) of ${r.id} on ${branch} not on main -> MERGE ${m[0]} (P1)` });
   }
-  if (!dry) try { fs.writeFileSync(lanePathsFile(state), JSON.stringify({ at: new Date(now).toISOString(), paths }) + '\n'); } catch { /* the next tick writes it */ }
+  const cursor = lane || !reached ? was?.cursor ?? null : walk[reached - 1][0];   // one lane's land (lane) leaves the tick's walk where it was
+  if (!dry) try { fs.writeFileSync(lanePathsFile(state), JSON.stringify({ at: new Date(now).toISOString(), paths, cursor }) + '\n'); } catch { /* the next tick writes it */ }
   return out;
 }

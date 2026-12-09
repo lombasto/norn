@@ -76,6 +76,11 @@
 import { loadTab, loadParts, partsKey, renderTab, healthStates, pageTitle, needsCount, guardHeadUrl } from '/ui.mjs';
 import { rmScopeNext, rmUrlHash, parseRmHash, renderRmEditor, rmEditBody, rmFind } from '/pages/roadmap.mjs';
 import { esc, setHomeNames, setModelAliases } from '/cells.mjs';
+import { useCounter, pageFn } from '/usecount.mjs';
+// RM-a-95 S2: the page's own use (the page it rendered, the action it ran) leaves at most every 15 minutes and at pagehide. A keepalive
+// fetch, not sendBeacon: the post must carry the token header, and keepalive lets the last one outlive the page. Its own poster renews a stale token
+const useP = createPost({ fetch: (u, o) => fetch(u, { ...o, keepalive: true }), token: TOKEN }), useCount = useCounter({ send: files => useP.post('/api/code/use', { files }).catch(() => {}) });
+addEventListener('pagehide', useCount.hide);
 import DOMPurify from '/vendor/purify.es.mjs';
 import { renderDeliverable, dupRefusal, pauseMenu, stripCards, paintWaitsStrip } from '/ui.mjs';
 import { matchText, syncLines, setHead } from '/pages/settings.mjs';
@@ -84,7 +89,7 @@ import { runsViewOf, runsViewQs } from '/pages/runs.mjs';
 import { acts as laneActs, laneEsc, placeOf, placeQs, placeEl, laneAt, planHz } from '/pages/lanes-acts.mjs';
 import { acts as runActs, runsClose } from '/pages/runs-acts.mjs';
 import { acts as contextActs } from '/pages/context-acts.mjs';
-import { acts as inboxActs, answerPaint, recLand, liveTick, pickClick, pickKey, pickKeep, pickFocus, proseFit, proseLinks, proseKeys } from '/pages/inbox-acts.mjs';
+import { acts as inboxActs, answerPaint, recLand, liveTick, pickClick, pickKey, pickInput, pickKeep, pickFocus, proseFit, proseLinks, proseKeys } from '/pages/inbox-acts.mjs';
 import { acts as ledgerActs, mailGo } from '/pages/ledger-acts.mjs';
 import { acts as spendActs } from '/pages/spend-acts.mjs';
 import { acts as slopActs } from '/pages/slop-acts.mjs';
@@ -111,7 +116,7 @@ import { createScheduler, play, rowKeys, enterNew } from '/norn/motion.mjs';
 import { routeTab, renderBar, renderMore, renderStatus, renderCog, renderVersion, renderReach, renderReachPop, checkinStatus, keysOf, refetchFor } from '/shell.mjs';
 import { workersBox, listOpts, listKey, panelKey } from '/widgets.mjs';
 import { createChatView } from '/chatview.mjs';
-import { createWindow, questionOf, FEED_KEYS } from '/cwindow.mjs';
+import { createWindow, questionOf, FEED_KEYS, needsMark } from '/cwindow.mjs';
 import { inboxPanel } from '/pages/inbox.mjs';
 import { checkinBody, pickProject, slashMenu, sendKey, sendingRow, createOutbox, pendingDirRow, createPost, createGet, samePaint, mayKeep, guardDue, reloadHold, newerLine } from '/home.mjs';
 // META-CI-WORKCLASS R2 (DEC-332): body.dataset.step = the last boot / render() step reached (a test timeout names where ready stalled)
@@ -185,7 +190,7 @@ async function header(g = get, keep = false) {
   document.title = pageTitle(S.needs, S.project, look());
   statusLine(ov); paintWorkers(); setHomeNames(ov.home_names ?? {}); setModelAliases(ov.model_aliases ?? {});
   $('#tick').disabled = $('#tick').disabled || !!ov.pause?.checkins || ov.checkin_locked;
-  $('#needs-btn').hidden = !S.needs; $('#needs-btn').textContent = `${S.needs} need you`;   // META-CONTROLLER C2: phone header
+  $('#needs-btn').hidden = !S.needs; $('#needs-btn').innerHTML = needsMark(S.needs); $('#needs-btn').setAttribute('aria-label', `${S.needs} need you`);   // META-CONTROLLER C2: phone header; cw-looks B8: the bar's bell + count (the words cut the wordmark), the words its name
   return ov;
 }
 function statusLine(ov) { $('#status').innerHTML = checkinStatus({ ...ov, now: new Date(S.at).toISOString() }, { live: S.live, remote: REMOTE?.name }); $('#status').title = $('#status').textContent; }
@@ -425,6 +430,7 @@ function paintMain(d) {
   // request from it dropped), and a stream's derived event repaints Code with nothing new for the map
   if (S.tab === 'docs') S.docPop = Number($('#main details.dmark[open]')?.dataset.pop) || null;   // doc-findings-view S3: an open marker popover is drawn open again (the DOM, not 'toggle': a repaint can beat it)
   const host = S.tab === 'settings' ? $('#setview-body') : $('#main'), had = paintedOn === `${S.project}|${S.tab}` ? rowKeys(host) : null; paintedOn = `${S.project}|${S.tab}`;   // S14: rows new since the last paint of this page fade in (another page: the swap)
+  useCount.count(...pageFn(S.tab));   // RM-a-95 S2: a paint is a call of the page module's render function
   const html = renderTab(S.tab, d, { find: S.tab === 'docs' ? S.docFind : null, docShow: S.docShow, pop: S.docPop, theme: S.theme, run: S.run, strip: S.ov ?? null, project: S.project, setCat: S.setCat, setLevel: S.setLevel, syncOut: S.syncOut, sanitize, prose: proseKeys(C), look: look(), art: assetImg, rm: S.rm, adoptAsk: S.adoptAsk, edits: S.adoptEdits, laneShow: S.laneShow, laneOpen: S.laneOpen, laneType: S.laneType, runsView: S.runsView, testsRt: S.testsRt, archiving: S.archiving, laneRefused: S.laneRefused, laneUndo: S.laneUndo, laneDetail: S.laneDetail, laneDet: S.laneDet, laneFile: S.laneFile, br: S.br, brUndo: S.brUndo });
   if (!(html === S.painted && host.querySelector('#code-map-frame, #docs-split'))) host.innerHTML = html;   // ... and an unchanged Docs file is not drawn again (S3: its lit lines, its open popover stay)
   S.painted = html;
@@ -459,7 +465,7 @@ function paintMain(d) {
 // liveness numbers go to the browser's user timing (performance mark `chat-turn`: the ms from Enter to his line, the first and last
 // painted character, and "working" cleared)
 const chatView = createChatView({ get, ctx: () => ({ prose: proseKeys(C), sanitize, open: S.homeOpen, full: S.homeFull.get(chatView.project), dwarves: S.last?.dwarves }),
-  added: (li, e) => { const sc = chatView.root; if (sc.scrollHeight - sc.scrollTop - sc.clientHeight - li.offsetHeight < 60) sc.scrollTop = sc.scrollHeight; play([li], 'enter');
+  added: (li, e, again) => { if (li.querySelector?.('.q')) answerPaint(false); if (again) return; const sc = chatView.root;   // cw-looks B6: a question row, new or redrawn, shows the pick the page holds if (sc.scrollHeight - sc.scrollTop - sc.clientHeight - li.offsetHeight < 60) sc.scrollTop = sc.scrollHeight; play([li], 'enter');
     const x = chatOut.get('chat'); if (e.kind === 'you' && x && !x.landed && x.text === e.text) { chatOut.landed('chat'); chatPaint(); } cwin.paint(); },
   state: st => cwin.status(st), turned: t => performance.mark('chat-turn', { detail: t }) });
 // controller-window W1: the controller window (cwindow.mjs), mounted once on the body outside #main, so a page change never rebuilds it:
@@ -513,7 +519,8 @@ async function ckLoad(ts) {
 }
 // inbox-live S1: a message on its way stands in the thread at once (marked "sending") until the thread's own line replaces it; a second
 // Enter in flight sends nothing. dash-speed S14: the words leave the box for that row; a send the server refused stays in the thread
-// marked failed, with the reason and a Retry, and its words go back to the box (home.mjs createOutbox; both survive a repaint: chatPaint)
+// marked failed, with the reason and a Retry, its one act (cw-looks B4: the words stay there, the box is for the next line; home.mjs
+// createOutbox; both survive a repaint: chatPaint)
 const chatOut = createOutbox();
 function chatPaint() {
   const ol = $('#thread ol.thread'), had = !!$('#thread .ev-sending, #thread .ev-failed');
@@ -521,27 +528,27 @@ function chatPaint() {
   const x = chatOut.get('chat');
   if (x && !x.landed && ol) { const html = sendingRow(x.text, x.state === 'failed' ? x : null), at = $('#chat-live-row'); if (at) at.insertAdjacentHTML('beforebegin', html); else ol.insertAdjacentHTML('beforeend', html);
     if (!had) play([$('#thread .ev-sending, #thread .ev-failed')], 'enter'); }
-  const t = chatBox(); if (t) { const back = chatOut.back('chat'); if (back !== null && !t.value.trim()) { t.value = back; draftNote(t); } }   // a refused send's words back in the box, once
   for (const btn of document.querySelectorAll('[data-act="chat-send"]')) btn.disabled = chatOut.pending('chat');   // the page's and the window's
 }
 // text: the box's words (Enter, Send) or a refused send's (its Retry)
 async function chatSend(text = chatBox().value.trim()) {
-  if (!text || !chatOut.send('chat', { text, typed: true })) return;
+  if (!text || !chatOut.send('chat', { text })) return;
   const t = chatBox(); if (t.value.trim() === text) { t.value = ''; cwin.slash(); }   // the words move from the box to the thread
   chatView.sent(); chatPaint(); step('pending:chat'); chatView.root.scrollTop = chatView.root.scrollHeight;   // the owner's own words: in view
-  try { const r = await post('/api/chat/send', { project: cwin.shows, text }); err('');
+  try { const r = await post('/api/chat/send', { project: cwin.shows, text });
     chatOut.ok('chat'); if (!r?.command) cwin.sent();
     cwin.feedPoke();   // a taken send changes the status (a message waits; a command's answer, /model ..., sets it): the window reads its feed once, and its state words say the send (X2c, home.mjs sentState). The thread's own lines come on the stream (chatView)
   }
-  catch (e) { chatOut.fail('chat', e.message, { stale: e.stale }); err('Not sent: ' + e.message); }
+  catch (e) { chatOut.fail('chat', e.message, { stale: e.stale }); }   // cw-looks B4 (F12): said once, in the thread (its failed row and Retry), no page banner
   finally { chatPaint(); }
 }
-// the one send rule (home.mjs sendKey) for the chat box and an Inbox answer box (inbox-live S1: Enter in #ans-<Q> = its Send button)
-document.addEventListener('keydown', e => { const t = e.target, ans = t.id?.startsWith('ans-') ? t.parentElement?.querySelector('[data-act="answer-text"]') : null;
+// the one send rule (home.mjs sendKey) for the chat box and an Inbox answer box (inbox-live S1, B3: Enter in #ans-<Q> = its Answer button)
+document.addEventListener('keydown', e => { const t = e.target, ans = t.id?.startsWith('ans-') ? t.closest('.qanswer')?.querySelector('[data-act="answer"]') : null;
   if ((t.id !== 'cw-text' && !ans) || !sendKey(e, matchMedia('(pointer:coarse)').matches)) return;
-  e.preventDefault(); if (ans) ACTS['answer-text'](ans, C); else chatSend(); });
-// inbox-live S3: an option card is selected by a click on it, by Space or by the arrow keys of its group (pages/inbox-acts.mjs)
-document.addEventListener('click', pickClick); document.addEventListener('keydown', pickKey);
+  e.preventDefault(); if (ans) ACTS.answer(ans, C); else chatSend(); });
+// inbox-live S3: an option card is selected by a click on it, by Space or by the arrow keys of its group (pages/inbox-acts.mjs); B3: words
+// in a question's field turn its Answer on
+document.addEventListener('click', pickClick); document.addEventListener('keydown', pickKey); document.addEventListener('input', pickInput);
 // ---- the Roadmap tab (META-ROADMAP S2): the scope switch + filters re-paint from the last data (no refetch); the scope and a deep
 // link (#rm-RM-n) live in the URL hash; the filter box keeps its focus and caret across re-paints (draftsRestore) ----
 const rmUrl = () => `?project=${encodeURIComponent(S.project)}&tab=roadmap${rmUrlHash(S.rm)}`;
@@ -724,6 +731,10 @@ document.addEventListener('change', e => { if (e.target.matches?.('#tests-q')) t
 document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches?.('#main tr[data-act=tests-case], #main tr[data-act=code-file]')) { e.preventDefault(); ACTS[e.target.dataset.act](e.target, C); }
   if (e.key === 'Escape' && !e.defaultPrevented) { if (S.tab === 'tests' && S.case) tcGo('case', null); else if (S.tab === 'code' && S.codeFile) tcGo('codeFile', null); } });
 const ACTS = { ...laneActs, ...runActs, ...contextActs, ...spendActs, ...slopActs, ...inboxActs, ...ledgerActs, ...dwarfActs, ...tcActs, 'reload-keep': reloadKeep, 'cw-panel': b => cwin.question(b.dataset.id), 'reach-check': () => reachCheck(), 'remote-pair': remotePair, 'remote-on': b => remoteTurn(true, b.dataset), 'remote-off': () => remoteTurn(false) };
+// RM-a-95 S2: every action counts as a call of its acts module's handler (by its key): the module whose handler the table holds, the
+// page's own acts this file's ('/')
+const ACT_MODS = [['/pages/lanes-acts.mjs', laneActs], ['/pages/runs-acts.mjs', runActs], ['/pages/context-acts.mjs', contextActs], ['/pages/spend-acts.mjs', spendActs], ['/pages/slop-acts.mjs', slopActs], ['/pages/inbox-acts.mjs', inboxActs], ['/pages/ledger-acts.mjs', ledgerActs], ['/pages/dwarves-acts.mjs', dwarfActs]];
+for (const [k, f] of Object.entries(ACTS)) { const u = ACT_MODS.find(([, a]) => a[k] === f)?.[0] || '/'; ACTS[k] = (b, c) => { useCount.count(u, k); return f(b, c); }; }
 const C = { S, render: () => render(), get, post, $, go: g => goTo(g), act, err, step, draftDrop, tabUrl, lanesRepaint, runsRepaint, feedGo: (p, r) => feedGo(p, r), openStream: () => openStream(), openSrc: (f, l) => openSrc(f, l), sanitize };
 // ---- roadmap edit drawer (META-ROADMAP S3): a row's / theme's "..." or + Add opens it; each action = one POST /api/roadmap/<op>
 // (the page token, one record by dashboard). The reply's tree repaints the tab and the drawer at once; every other tab gets the
@@ -990,6 +1001,11 @@ document.addEventListener('click', e => {
   if (d.act === 'pause-half') { post('/api/pause/half', { project: S.project }).then(h => { S.half = h; pausePaint(); }, e => err(e.message)); return; }
   if (d.act === 'pause-half-go') act(async () => { await post('/api/pause', { project: S.project, runs: d.runs.split(','), why: 'pause half' }); S.half = null; });
   if (d.act === 'pause-resume-all') act(() => post('/api/pause', { project: S.project, resume: 'all' }));
+  // rate-override S3 (DEC-b-200): the Pause menu's rate row and the rate hold card - one POST /api/rate (norn rate lift --as dashboard); the
+  // lift asks the owner's words (the decision's why, required), End now asks a confirm
+  if (d.act === 'rate-lift') { const t = prompt('Lift the rate hold for 2 h: new Claude work starts past the hourly cap in every project; the rate stays shown and the lift ends by itself. Why? (your words go in the decision)');
+    if (t?.trim()) act(() => post('/api/rate', { project: p || S.project, lift: 120, why: t })); return; }
+  if (d.act === 'rate-end' && confirmAct({ does: 'End the rate hold lift now: the hourly cap holds again at once, in every project.', undo: 'Lift for 2 h again, in this menu' })) act(() => post('/api/rate', { project: S.project, end: true }));
   if (d.act === 'run-pause' && confirmAct({ does: `Pause ${d.run}: it finishes the step in progress, saves its work, hands off and waits.`, undo: 'Resume on its row' })) act(() => post('/api/pause', { project: p, runs: [d.run] }));
   if (d.act === 'run-resume') act(() => post('/api/pause', { project: p, resume: d.run }));
   if (d.act === 'advice-apply') act(() => post('/api/advice', { project: p, key: d.key, verdict: 'apply' }));   // META-TEND P4: the one tap (writes Settings + a decision)

@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { startRun, sweepLost, endLost, hbPath } from '../engine/lib/runs.mjs';
+import { startRun, sweepLost, endLost, hbPath, hbWriter, refreshLock } from '../engine/lib/runs.mjs';
 import { record, loadState } from '../engine/lib/records.mjs';
 import { resultDir, writeResult } from '../engine/lib/result.mjs';
 import { settled } from './helpers/settled.mjs';
@@ -33,11 +33,13 @@ function sandbox({ stale = STALE } = {}) {
   d.log = id => { try { return fs.readFileSync(JSON.parse(fs.readFileSync(path.join(d.state, 'runs', id + '.spec.json'), 'utf8')).log, 'utf8'); } catch { return ''; /* no spec or log yet: the wait polls again */ } };
   return d;
 }
+// a red names its window by itself: each swept run's lost record as the sweep wrote it (cause no-start: before the first beat; stale: a gap)
+const sweptWhy = (d, ids) => ids.map(id => { const l = d.item(id)?.history.findLast(h => h.ev === 'lost')?.data; return `${id} lost, cause ${l?.cause}: ${l?.why}`; }).join('; ');
 
 test('a hand-off whose end steps outlast the stale limit: swept all along, the run reads ended / handoff, never lost', async () => {
   const d = sandbox(), id = d.run(), swept = [];
   const it = await waitFor(() => { swept.push(...sweepLost(d.state, { staleMs: STALE, load: () => 0 })); const x = d.item(id); return settled(x) && x; });
-  assert.deepEqual(swept, [], 'never swept lost during its end steps');
+  assert.deepEqual(swept, [], `never swept lost during its end steps - ${sweptWhy(d, swept)}`);
   assert.equal(it.history.some(h => h.ev === 'lost'), false, it.history.map(h => h.ev).join(' '));
   assert.equal(it.state, 'exited'); assert.equal(it.end.outcome, 'handoff'); assert.equal(it.end.swept, undefined, 'its own end');
   assert.match(d.log(id), /exit=0/);
@@ -53,20 +55,60 @@ test('an end-beat thread slow to start: the main beat runs on until its first be
   process.env.NODE_OPTIONS = `${was ? was + ' ' : ''}--require ${JSON.stringify(pre)}`;
   let id; try { id = d.run(); } finally { if (was === undefined) delete process.env.NODE_OPTIONS; else process.env.NODE_OPTIONS = was; }
   const swept = [], it = await waitFor(() => { swept.push(...sweepLost(d.state, { staleMs: STALE, load: () => 0 })); const x = d.item(id); return settled(x) && x; });
-  assert.deepEqual(swept, []);
+  assert.deepEqual(swept, [], sweptWhy(d, swept));
   assert.equal(it.state, 'exited'); assert.equal(it.end.outcome, 'handoff'); assert.equal(it.end.swept, undefined, 'its own end');
 });
 
 // CI-47921379100: a beat writes the .hb, then refreshes the run's locks. On Windows a rename onto a file any process holds open fails
 // (a scanner, a reader, the other beat thread of the hand-over), and the lock refresh retried it 40 x 25 ms on the beat's thread: each
 // beat held the next .hb back ~1.3 s, near the stale limit, and past it on a loaded runner. A reader holds the run's lock open from the
-// start (on POSIX the rename goes through: the run passes there either way); the limit is 1 s, so a beat may not spend most of it on a lock
+// start (on POSIX the rename goes through: the run passes there either way); the limit is 1 s, so a beat may not spend most of it on a lock.
+// CI-48246423449 (ubuntu): swept while the supervisor still booted (~40 engine modules before its first beat). A planted preload holds the
+// supervisor's main thread 1.3 limits before its first line, so the row never depends on the runner's boot time
 test('a lock held open by a reader: every beat still comes on time - the run ends by its supervisor, never swept', async () => {
-  const S = 1000, d = sandbox({ stale: S }), id = d.run(), [lf] = JSON.parse(fs.readFileSync(path.join(d.state, 'runs', id + '.spec.json'), 'utf8')).lockFiles;
+  const S = 1000, d = sandbox({ stale: S }), pre = path.join(d.t, 'slow-boot.cjs');
+  fs.writeFileSync(pre, `if (require('node:worker_threads').isMainThread && /supervisor\\.mjs$/.test(process.argv[1] || '')) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ${S * 1.3});\n`);
+  const was = process.env.NODE_OPTIONS;
+  process.env.NODE_OPTIONS = `${was ? was + ' ' : ''}--require ${JSON.stringify(pre)}`;
+  let id; try { id = d.run(); } finally { if (was === undefined) delete process.env.NODE_OPTIONS; else process.env.NODE_OPTIONS = was; }
+  const [lf] = JSON.parse(fs.readFileSync(path.join(d.state, 'runs', id + '.spec.json'), 'utf8')).lockFiles;
   const fd = fs.openSync(lf, 'r'), swept = [];
-  let it; try { it = await waitFor(() => { swept.push(...sweepLost(d.state, { staleMs: S, load: () => 0 })); const x = d.item(id); return settled(x) && x; }); } finally { fs.closeSync(fd); }
-  assert.deepEqual(swept, []);
+  // the launcher writes the .hb itself before the supervisor boots: the sweeps start at the supervisor's own first beat (by: 'supervisor'),
+  // so the row measures the beats on time with the lock held, not the runner's boot time
+  let it; try {
+    await waitFor(() => { try { return JSON.parse(fs.readFileSync(hbPath(d.state, id), 'utf8')).by === 'supervisor'; } catch { return false; /* not written or mid-rename: poll again */ } }, 20000);
+    it = await waitFor(() => { swept.push(...sweepLost(d.state, { staleMs: S, load: () => 0 })); const x = d.item(id); return settled(x) && x; }); } finally { fs.closeSync(fd); }
+  assert.deepEqual(swept, [], sweptWhy(d, swept));
   assert.equal(it.state, 'exited'); assert.equal(it.end.outcome, 'handoff'); assert.equal(it.end.swept, undefined, 'its own end');
+});
+
+// CI-48214747934: the row above went red again. The lock refresh still retried its rename 4 x 25 ms (Atomics.wait) before the in-place
+// write: >= 100 ms on every beat with a reader on the lock, 390-690 ms on a loaded box (each wait oversleeps), and the next .hb came
+// past the 1 s limit. A refresh waits on nothing: the fastest of 5 stays under the 100 ms the 4 waits take at the least (POSIX: the
+// rename goes through), and the lock holds the new content
+test('a lock held open by a reader: its refresh waits on nothing - one rename try, then in place', () => {
+  const t = mkTmp('meta-lockheld-'), lf = path.join(t, 'wt.lock');
+  fs.writeFileSync(lf, JSON.stringify({ run: 'RUN-1', pid: 1, ts: new Date(0).toISOString() }));
+  const fd = fs.openSync(lf, 'r'), ms = [];
+  try { for (let i = 0; i < 5; i++) { const t0 = performance.now(); assert.equal(refreshLock(lf, 'RUN-1', { pid: 2 + i }), true); ms.push(performance.now() - t0); } } finally { fs.closeSync(fd); }
+  assert.ok(Math.min(...ms) < 100, `refresh ms: ${ms.map(m => m.toFixed(0)).join(' ')}`);
+  const cur = JSON.parse(fs.readFileSync(lf, 'utf8'));
+  assert.equal(cur.run, 'RUN-1'); assert.equal(cur.pid, 6); assert.ok(Date.parse(cur.ts) > 0);
+  assert.deepEqual(fs.readdirSync(t).filter(f => f.endsWith('.tmp')), [], 'no tmp left behind');
+});
+
+// CI-48230357949: the first row went red once more. A sweep (the test's every 50 ms, the tick's, a sibling's) reads the .hb and holds it
+// open for that read; a beat's rename onto it fails then (Windows), and the .hb's own write still retried 4 x 25 ms on the beat's thread:
+// under load 12 % of the beats retried, up to 408 ms on the end-beat thread, the .hb 712 ms old. The .hb waits on nothing either: the
+// fastest of 5 writes with a reader on it stays under the 100 ms the 4 waits take at the least (POSIX: the rename goes through)
+test('a .hb held open by a reader: its write waits on nothing - one rename try, then in place', () => {
+  const t = mkTmp('meta-hbheld-'), f = path.join(t, 'RUN-1.hb');
+  fs.writeFileSync(f, JSON.stringify({ run: 'RUN-1', ts: new Date(0).toISOString() }));
+  const write = hbWriter(f), fd = fs.openSync(f, 'r'), ms = [];
+  try { for (let i = 0; i < 5; i++) { const t0 = performance.now(); assert.ok(write({ run: 'RUN-1', n: i, ts: new Date().toISOString() })); ms.push(performance.now() - t0); } } finally { fs.closeSync(fd); }
+  assert.ok(Math.min(...ms) < 100, `.hb write ms: ${ms.map(m => m.toFixed(0)).join(' ')}`);
+  assert.equal(JSON.parse(fs.readFileSync(f, 'utf8')).n, 4);
+  assert.deepEqual(fs.readdirSync(t).filter(x => x.endsWith('.tmp')), [], 'no tmp left behind');
 });
 
 // the sweep cannot tell a frozen supervisor from a dead one; once the run's own result holds an outcome, that is the run's end

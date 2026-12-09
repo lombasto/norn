@@ -23,6 +23,8 @@ The rules come from Kaner, Falk and Nguyen, *Testing Computer Software* (2nd ed.
 
 The book's "nothing to lose except computer time" (p. 142) does not hold on a shared machine; that is why T1 overrides it.
 
+A row that reads a figure "of this week" places its data in the week itself: a fixed `now`, or a budget reset written around its data (tests/helpers/dash-fixture.mjs `fixture({ budget: { reset: localReset(t) } })`). The dashboard fixture's own week turns on the runner's Wednesday 08:00 local time, so data at "now minus an hour" falls out of it once a week (CI 48256110815).
+
 No test installs a tool from the network: the runner sets NORN_NO_TOOL_INSTALL; a fixture keeps slop's tools off with tests/helpers/slop.mjs; one test owns each real install: tests/slop-secrets.test.mjs the scanner's (gitleaks), tests/code-graph-grade.test.mjs the grader's (the `grade` set).
 
 ## Tiers
@@ -31,7 +33,7 @@ No test installs a tool from the network: the runner sets NORN_NO_TOOL_INSTALL; 
 |---|---|---|---|
 | **W: worker** | The light set (policy.tests): the test files that directly cover what you changed, through `norn tests run`; no browser tests | your run, local | while building |
 | **L: landing** | The quick check: syntax plus the changed test files. A MERGE run: the changed and conflicted files' tests plus smoke (ruling Q-26) | the tick (code) or the MERGE run | each deliverable |
-| **P: PR check** | slop, smoke, `node engine/bin/ci-suite.mjs --changed --max all` (.github/workflows/pr.yml): the changed files' tests, every test file whose `// reads:` header matches a changed file, and every test file that reaches a changed file through the whole import graph (any depth, through engine modules and tests/helpers), no cap (DEC-a-713, DEC-a-794: a green PR must mean a green main; a change to a hub such as runs.mjs runs nearly the whole suite) | GitHub runner | each PR |
+| **P: PR check** | slop, smoke, `node engine/bin/ci-suite.mjs --changed --max all` (.github/workflows/pr.yml): the changed files' tests, every test file whose `// reads:` header matches a changed file, and every test file that reaches a changed file through the whole import graph (any depth, through engine modules and tests/helpers), no cap (DEC-a-713, DEC-a-794: a green PR must mean a green main; a change to a hub such as runs.mjs runs nearly the whole suite). The PR check runs Node 24; a picked file whose rows run only on Node 26 (engine/lib/ciShards.mjs `NODE26_TESTS`: codetime's `TIMED` rows) also runs on its `node26` leg, on Node 26 (DEC-b-553) | GitHub runner | each PR |
 | **B: batch / main** | The full suite in shards (.github/workflows/ci.yml) | GitHub runner, never local for norn | on main and nightly |
 | **H: heavy** | Timing and speed checks (tests/heavy/*.test.mjs, outside the main suite's `tests/*.test.mjs`: dash-loop-delay, the S7 event-loop ceiling), 390 px browser walks, load tests (.github/workflows/nightly.yml); its `node26` job runs the whole suite on Node 26 with the read recorder's `--import` in NODE_OPTIONS, as `norn tests run` does on a machine, so a Node-version red shows in CI first (RM-a-91) | alone on the runner | nightly |
 
@@ -54,17 +56,23 @@ ci.yml, `tests` in pr.yml) is the check to require. To run one shard by hand: `n
 `ci-times-ubuntu-latest` to linux.json). A stale table only skews the balance; it never changes which files run.
 
 Windows on a PR (pr-windows S1): pr.yml runs on ubuntu, so a red seen only on Windows used to surface after the merge, in ci.yml's
-Windows shards. A PR whose pick holds a Windows-sensitive test file also runs those files, and only those, on windows-latest (the
-`windows` job, 1 shard, 2 over 15 files; `ci-suite --windows`), and `tests` joins its reports too; a pick with none starts no Windows
-job. Windows-sensitive = a file in lib/ciShards.mjs `WINDOWS_TESTS`: every test file main's Windows shards turned red on while that
-run's ubuntu jobs passed (the run ids are beside each entry), plus a few named files that drive locks, child processes, process
-liveness or the dashboard's async writes, and every file that starts a browser and removes its profile itself (a held profile is an
-EPERM on Windows only). When main's Windows shards go red on a file alone, add it there.
+Windows shards. A PR's Windows share also runs, and only it, on windows-latest (the `windows` job, 1 shard, 2 over 15 files;
+`ci-suite --windows`), and `tests` joins its reports too; a pick with none starts no Windows job. The share has two ways in
+(lib/ciShards.mjs `windowsTests`): a test file the PR itself changes (added or edited) always runs on Windows, so a fix to a
+Windows-only red is proved on its own PR (win-pick S1); and a picked file on the list `WINDOWS_TESTS`: every test file main's
+Windows shards turned red on while that run's ubuntu jobs passed (the run ids are beside each entry), plus a few named files that drive
+locks, child processes, process liveness or the dashboard's async writes, and every file that starts a browser and removes its profile
+itself (a held profile is an EPERM on Windows only). When main's Windows shards go red on a file alone, add it there: it then runs on
+every PR that picks it, not only on one that changes it.
 
 ci.yml's `rust` job builds norn-hook, norn-code and norn-jobguard once per OS (RM-26 S2), through rustbin `ensurePart` as pr.yml does,
 with the store's bin/ cached by the parts' sources, and runs norn-code's cargo test, fmt and clippy in that build's target dir. Each
 shard restores the same cache, so its ensurePart and the suite's `test.before(rustReady)` find the binaries and build nothing (on a
 cache miss they build them).
+A macOS `rust` leg that GitHub never gave a runner (cancelled after 15 min with no step; `needs.rust.result` reads `abandoned`) is not
+run, not red: `suite` passes it with a `::warning::` that names the gap (ciwatch `legVerdicts`). GitHub's run page still calls that
+run `failure`; the CI watch reads the run's jobs once and calls it green with the gap, clearing an older red, and STATUS says
+`CI main: green <sha> <age> (macOS not checked on <sha7>: GitHub gave no runner)` (RM-5). Any other macOS end that is not success fails `suite`.
 
 ## The run budget: policy.tests (ruling Q-28, test-diet S1)
 
@@ -102,6 +110,19 @@ rounds); the scope hook enforces it at each test command and the run-end Done ch
   `// reads: .github/workflows/*.yml, docs/TESTING.md` (repo-relative globs split on commas: `**` any directories, `*` within
   one segment, `?` one character; several lines add up). The matched files join the key, `--changed` and the PR pick run the
   test when one changes, and `norn tests for <file>` names it. A test that starts the CLI, the dashboard server or another process does not import the code it tests: it declares that code with `// reads:` (tests/done-slop.test.mjs: `// reads: engine/lib/slop/**`), or no pick sees a change to it (PR #332, DEC-a-794).
+- **A test that checks a folder's listing declares it.** A test that asserts on what a repo folder holds (every engine/lib file in
+  one code-areas.json row, every `pages/*-acts.mjs` module) turns red when a file there is added, removed or renamed, never when
+  one is edited; `// reads: engine/lib/**` would pick it for every edit (a hub, refused). It says `// lists: engine/lib/**` in the
+  same leading comment, with the same globs: the PR pick (`git diff --name-status` of its range) and `--changed` (against the merge
+  base, plus the untracked files) run it when a listed path, an added, removed or either side of a renamed one, matches. The Done
+  check, which knows no status, counts a changed path HEAD does not hold or the tree lost. tests/reads-headers.test.mjs finds the
+  tests whose code lists a repo folder (`readdirSync`, `git ls-files`) and asks for a header that covers it, or a reason on its
+  list (PRs #748 and #756 each added an engine/lib file and turned main red on tests/codemapgraph.test.mjs).
+- **A content grep over the tree runs in every pick.** A row that reads the text of every engine/ or docs/ file (a retired name is
+  gone, a key has a reader) turns red on an edit anywhere, which no import or listing pick sees. The ones under 2 s live in
+  tests/repo-greps.test.mjs, which says `// reads: **` and so is picked by every change, beside tests/lint.test.mjs and
+  tests/layout.test.mjs (the whole-tree checks of tests/reads-headers.test.mjs). A file whose every row reads one shared walk
+  stays whole and says `// reads: **` itself: tests/lane-state-guard.test.mjs and tests/tmpdir-guard.test.mjs.
 - **A module that loads a folder declares it.** A module imported by a computed path (engine/lib/folder.mjs `loadFolder`: a
   command or route module registers by being in its folder) is in no import line, so no pick and no key would see it. The
   module that loads the folder says so in its leading comment, beside where a test says `// reads:`, and with the same globs:
@@ -116,6 +137,8 @@ rounds); the scope hook enforces it at each test command and the run-end Done ch
   - It passes alone: it is a load red. Report it as such (test id, machine load if known) and move on.
   - It fails alone: it is a real red. Fix it or report it.
 - Never loop a test, never a third run of the same red in one run, never a longer timeout to get it green.
+- A row with a wall-clock bound that was red under load moves to the suite's serial phase (`SERIAL` in engine/bin/ci-suite.mjs, with
+  the red run's id; DEC-78, DEC-b-582) before a quarantine is asked for.
 
 ## Flaky tests and quarantine (ruling Q-29)
 

@@ -9,7 +9,7 @@
 // readable-text S4 (RM-b-30): a lane's texts - the row's line, the story's rulings, the run's status line, its Findings - go through the one
 // renderer (prose.mjs) with the lane's project's keys (pageProse); the story's id chips are its idChip.
 import { closeBtn } from '../norn/assets.mjs';
-import { esc, fin, dash, chip, exClass, exChip, projTag, homeChip, pendingChips, pauseAct, progDetail, backlogLine, runWho, int, plural, fmtTime, filterChips, factCell } from '../cells.mjs';
+import { esc, fin, dash, chip, exClass, exChip, projTag, homeChip, pendingChips, pauseAct, progDetail, backlogLine, runWho, int, plural, fmtTime, fmtMin, filterChips, factCell } from '../cells.mjs';
 import { renderMarkdown } from '../docs.mjs';
 import { renderProse, idChip, pageProse, proseLine } from '../prose.mjs';
 import { SUB_CAP, subviewPage, subMore } from '../subviews.mjs';
@@ -138,10 +138,14 @@ const btn = (act, l, word, cls = '', extra = '') => `<button${cls ? ` class="${c
 function actions(l) {
   const feed = l.run ? `<button data-act="lane-feed" data-project="${esc(l.project)}" data-lane="${esc(l.name)}" data-run="${esc(l.run)}" title="Open ${esc(l.run)}'s live feed in this row">Feed</button>` : '';   // S5: opens this row, the feed inside
   const pa = pauseAct(l.pause, l.project, l.run).replace('data-act="run-resume"', 'class="primary" data-act="run-resume"');   // RM-37: Pause / pausing / Resume
-  const arch = btn('archive', l, 'Archive', 'ghost'), inbox = word => `<button class="primary" data-act="cw-panel"${l.ask ? ` data-id="${esc(l.ask)}"` : ''}>${word}</button>`;   // X2d: the controller window's inbox panel, on the lane's question
+  const arch = btn('archive', l, 'Archive', 'ghost'), inbox = (word, id = l.ask) => `<button class="primary" data-act="cw-panel"${id ? ` data-id="${esc(id)}"` : ''}>${word}</button>`;   // X2d: the controller window's inbox panel, on the lane's question
   const url = trackOf(l)?.url, pr = url ? `<a class="btn primary" href="${esc(url)}" target="_blank" rel="noopener">Open PR</a>` : '';
-  const a = { needs: [inbox(l.ask ? 'Answer' : 'Open Inbox'), feed], running: [pa, feed, l.run ? btn('stop', l, 'Stop', '', ` title="${esc(`Stop ${l.run} now: it ends where it is (asks what is meant by it; can't be undone)`)}"`) : ''], stopped: [pa, feed, arch],
-    waiting: [feed, arch], away: [feed, arch], land: [pr, feed, arch], parked: [inbox('Open Inbox'), feed], archived: [feed, btn('lane-undo', l, 'Unarchive', 'ghost')] }[l.st.group] ?? [feed, arch];
+  // lane-pr-wait (owner, 8 Dec: "says open inbox but no message in inbox"): Needs you and Parked lead where the owner's part is - the
+  // lane's question, else its Inbox row (lanes.mjs laneRows inbox), else the PR that waits for approval; no Open Inbox onto nothing of
+  // it. One act for both groups, so they cannot drift apart again (S2: parked rows still led with Open Inbox onto nothing)
+  const owner = l.ask ? inbox('Answer') : l.inbox ? inbox('Open Inbox', l.inbox) : pr;
+  const a = { needs: [owner, feed], running: [pa, feed, l.run ? btn('stop', l, 'Stop', '', ` title="${esc(`Stop ${l.run} now: it ends where it is (asks what is meant by it; can't be undone)`)}"`) : ''], stopped: [pa, feed, arch],
+    waiting: [feed, arch], away: [feed, arch], land: [pr, feed, arch], parked: [owner, feed, arch], archived: [feed, btn('lane-undo', l, 'Unarchive', 'ghost')] }[l.st.group] ?? [feed, arch];
   // only a lane whose acts (lanestate.mjs) hold archive leads with Archive, the primary act - an act, never advice
   const ready = l.st.acts.includes('archive') ? [btn('archive', l, 'Archive', 'primary')] : [];
   return [...ready, ...a.filter(x => x && !(ready.length && x === arch))].slice(0, 3);
@@ -181,6 +185,9 @@ const detailBtn = l => `<button class="ghost" data-act="lane-detail" data-projec
 const prLink = p => (/^https:\/\//.test(p.url || '') ? `<a href="${esc(p.url)}" target="_blank" rel="noopener">#${esc(p.number ?? '?')}</a>` : `#${esc(p.number ?? '?')}`);
 // fair-slots item 2: the figure sums every run of the lane, and says so
 const laneUsd = l => (l.usd?.runs ? `<span class="mono lane-usd" title="every run of the lane; ~ = one is still running (an estimate)">${l.usd.live ? '~' : ''}$${l.usd.total.toFixed(2)} to date, all runs</span>` : '');
+// savings S3b (SAVINGS.md 7.2): the lane's savings line under the $ figure - GET /api/lane's saved, worded by the route (savings.mjs laneLine);
+// none (no reading, an old one, a lane at another home) and before the details load: nothing
+const laneSaved = (s, now) => (s ? `<div class="ls-saved small mute" title="${esc(`the hand-off savings, from the tick's hourly reading: read ${fmtMin((now - Date.parse(s.at)) / 60e3)} ago`)}">${esc(s.line)}</div>` : '');
 // Landed = the track of the state's delivery fact (lanestate.mjs: read from the records, so it needs no child's answer), else where the
 // lane's output goes; then the lane's other PRs (GET /api/lane: a list, not state). A lane with no run says so; "committed by hand"
 // only once its PRs are loaded and there is one. With none of these the line says what the loaded list says, "no pull request", and
@@ -202,7 +209,7 @@ function story(l, ctx) {
   const open = [l.ask ? `${idChip(l.ask, px)} open question` : '', asks ? `<button class="lnk" data-act="cw-panel" title="questions on this lane waiting for your answer, in the controller window's inbox">${plural(asks, 'open ruling')}</button>` : '',
     pick ? plural(pick, 'stage') + ' to pick' : ''].filter(Boolean).join(' · ') || '<span class="mute">nothing open</span>';
   const line = (k, v) => `<div class="ls-${k.toLowerCase()}"><dt>${k}</dt><dd>${v}</dd></div>`;
-  return `<dl class="lstory" aria-label="${esc(`The story of ${l.name}`)}">${line('Asked', asked)}${line('Ran', ran)}${line('Cost', laneUsd(l) || '<span class="mute">no Claude spend</span>')}${line('Landed', landed)}${line('Decided', decided)}${line('Open', open)}</dl>`;
+  return `<dl class="lstory" aria-label="${esc(`The story of ${l.name}`)}">${line('Asked', asked)}${line('Ran', ran)}${line('Cost', (laneUsd(l) || '<span class="mute">no Claude spend</span>') + laneSaved(det?.saved, now ?? Date.now()))}${line('Landed', landed)}${line('Decided', decided)}${line('Open', open)}</dl>`;
 }
 // ui-pass S5 (owner, RM-b-38): the open row whose story is loaded (S.laneDetail: the last opened) holds its latest run's live feed - the
 // slot pages/runs-feed.mjs mountFeed moves its one detached section into (the Runs drawer's slot too: one #main, so one slot, one stream).

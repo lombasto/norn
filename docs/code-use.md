@@ -27,6 +27,7 @@ One JSON object on one line, UTF-8, ended by `\n`, appended in one write to
   blocks are off for that kind; a count of 0 is a block that did not run. A file listed with an empty `f` was loaded and not called.
 - `unit: "offset"`: positions are character offsets. `unit: "line"`: positions are 1-based lines, `len` and `sha` are absent (a
   hit-count file: `src` is the source's name, `kind` `"file"`, `cmd` `"add"`, `entry` null); `b` is `[line, line, count]` per measured line.
+  The dashboard page's line is also `unit: "line"` (see "The browser").
 - `cmd`: the command's first word when it matches `^[a-z][a-z-]*$`, else `?`. Never an argument: the line holds paths, function names,
   offsets and counts only.
 - `w`: one run in N is counted (`USE.kinds` in codeuse.mjs, per kind); the line stands for N runs and its counts are multiplied by N.
@@ -64,6 +65,14 @@ the slots it holds), `meta.json` (since, as of, each path's last call and first 
   MapData's `window.homes` is useAt's `homes` and `window.where` its words (`homesText`), so the legend reads "real use on this computer" or
   "real use on 2 computers (here and home b to <day>)", the drawer adds "counted on 2 computers (...)" when a copy was joined, and the
   Code page's map line (`map.json` `use.where`) says the same.
+- **The map's browser files** (codemapgraph.mjs `browserOf`, RM-a-95 S3): with the source `browser` in the window, a browser file takes
+  the browser's step (its pick, or `each.browser`). One the page never named, JavaScript or TypeScript, is step 0, "loaded, not called in
+  the browser", never "not measured". Its use carries flag 4 and, as its 8th entry, the other source's counts `[called_in, loaded_in,
+  source]`: the drawer's line is the browser's ("in the browser: ran in 30 of 40 runs, 75 %"), its second line the server's ("node: ran
+  in 3 of 2,140 runs, under 1 %"), and a step 0 adds that the page counts only its renders and its actions (see "The browser"). The
+  legend's "never ran" then names browser code the page never called, and "not measured" no longer lists browser code. With no `browser`
+  source in the window the map reads as before: browser code the server never ran is "not measured", browser code the server ran keeps
+  the server's step and flag 2 ("also runs in the browser, not counted there").
 
 ## The readers (never fold, never write)
 
@@ -84,7 +93,8 @@ Use       { ok: true, v: 1, window: { days: 7, from, to } (UTC days, 'YYYY-MM-DD
 FileUse   { source, runs (its source's runs in the window), called_in, loaded_in (number | null: no graph at the fold), calls,
             step (0..4, by called_in; by loaded_in when data_only), last (ms | null: its last call, kept beyond the window),
             seen (ms: the first fold that saw this path), cmds: [[cmd, runs]] (most first), fns: [[name, line, calls]] (most first, at most 20),
-            fns_total (number | null), fns_never (number | null), data_only (bool | null: no function at all), gone (bool: the path is no longer in the repo) }
+            fns_total (number | null), fns_never (number | null), data_only (bool | null: no function at all), gone (bool: the path is no longer in the repo),
+            each?: { [source]: FileUse } (only on a path both `browser` and another source counted: every source's own entry, in the pick's order) }
 FileLines { measured: false, why } | { measured: true, source, runs, called_in, calls, since (ISO: this content's counts start), stale (bool: the file on
             disk is not the counted content: no line is given), max, lines: [[from, to, count]], fns: [[name, line, end_line, calls]] }
             lines: 1-based, inclusive, sorted, not overlapping; count 0 = code in a function or a block that never ran; a line in no entry = it runs
@@ -94,7 +104,8 @@ FileLines { measured: false, why } | { measured: true, source, runs, called_in, 
 - The window is today and the 6 UTC days before it. `runs` and every share are per source, never across sources.
 - A path absent from `files` was counted by no source in the store. A path seen before the window and not in it has `called_in` 0 and
   its `last`.
-- A file's source is the one it was called in most runs of (then loaded).
+- A file's source is the one it was called in most runs of (then loaded). A path counted by `browser` and another source also carries
+  `each`, every source's own entry, since the map and the rank read a browser file by `browser` whichever source the pick is.
 - Both computers (RM-a-93 S2): the window holds this computer's day files plus each other home's copy of its closed days
   (`<state>/homes/<h>/code/use/days/`, see "Shared with the other homes"), every day file read once and summed with the rest. A copy
   ends a day back: today's file never rides, so `homes.<h>.to` is the last day that home has in the window (at best yesterday); a home with
@@ -143,6 +154,42 @@ npx c8 --reporter=lcov --report-dir cov node game.js
 norn code use add cov/lcov.info --source "play session" --project hero
 ```
 
+## The browser
+
+The dashboard page counts its own use in the owner's browser (RM-a-95 S2): real use, never a test number. It cannot run V8's counter on
+itself, so it counts what it knows without instrumenting a module (`engine/dash/usecount.mjs`):
+
+- **A paint** is one call of the page module's render function (`pageFn`: `lanesPage` in `/pages/lanes.mjs`, `runs` in
+  `/pages/runs.mjs`, as `engine/dash/ui.mjs` `renderTab` renders the page), a stream's repaint included.
+- **An action** (a `data-act` click, its Enter key) is one call of its acts module's handler, by its key (`lane-open` in
+  `/pages/lanes-acts.mjs`); the page's own actions are `engine/dash/index.html`'s.
+- **Not counted**: everything those functions call. A shared part (`engine/dash/cells.mjs`, `engine/dash/widgets.mjs`, a view's builder) reads as loaded (the line's
+  `entry` is `engine/dash/index.html`, so the fold marks every module it imports as loaded), never as called. A paint the page keeps
+  (the same HTML) still counts its render.
+
+The page holds the counts in memory and posts them as `{ files: { "<served URL>": { "<name>": <calls> } } }` to
+`POST /api/code/use` at most once per 15 minutes (on the count that comes due) and at `pagehide`, as a keepalive fetch: the post needs
+the dashboard token header, which `sendBeacon` cannot carry. The server's POST checks (the token, the origin) refuse any other sender;
+`engine/lib/codeuse.mjs` `countBrowser` refuses (400) a URL `servedFile` does not map to a file, a name not `^[\w$-]{1,80}$`, a count not a positive
+integer, over 200 files or 400 names in a file. Then the counting rule decides, as for the server's own count: `useHome`
+(never a test process, a state or `META_ROOT` under the temp folder, a lane worktree's dashboard) and `policy.code.use`; `USE.kinds.page`
+takes every post (`w: 1`).
+
+A counted post is one hand-over line in the home state's spool, appended like the others:
+
+```
+{ "v": 1, "src": "browser", "kind": "page", "cmd": "page", "entry": "engine/dash/index.html", "at": <ms>, "w": 1, "unit": "line",
+  "files": { "<path>": { "f": [["<name>", <line>, <calls>], ...] } }, "skipped": <names left out> }
+```
+
+- Each name goes on the line of the code graph's definition of it in that file (`symbols` at the home repo's HEAD, one norn-code run per
+  post), a function or a method. An action's handler has no definition of its own (a property of the module's `acts` object): it goes
+  on its property's line when that line is inside a definition the graph has. A name placed neither way is left out and counted in
+  `skipped`; a file with no name placed is not listed. No graph: nothing is written (`counted: false`, the reason).
+- The page's own actions sit in `engine/dash/index.html`, which the graph gives no definitions: they are always `skipped`.
+- The defs are HEAD's: a page served from uncommitted work may place a name a few lines off.
+- Each post is one run of the source `browser`: its shares are per post, never mixed with `node`'s runs.
+
 ## Norn's Rust parts
 
 Norn's own Rust parts (rustbin.mjs `RUST_PARTS`: hook, code, jobguard) are counted the same way, from a coverage build run in real
@@ -161,8 +208,8 @@ drift from it. So:
   and the cargo registry. These are not use counts; export never reads them.
 - Built on ask only: `norn setup`, a run start and the Done check build release binaries alone (a cold norn-code takes minutes).
 - The variant writes its counts at every exit to `LLVM_PROFILE_FILE`. The command prints the value to run it with:
-  `<state>/code/use/rust/<part>/<sha12>-%p.profraw`, one profile per process, named by the variant that wrote it (llvm-cov reads a
-  profile only against that binary). Running it in real use is a later stage (S5).
+  `<state>/code/use/rust/<part>/<sha12>-%p-%m.profraw`, one profile per process, named by the variant that wrote it (llvm-cov reads a
+  profile only against that binary); `%m` makes a reused pid merge into its file instead of overwriting it.
 
 `norn code use rust export <part> [--json] [--project P | --state D] [--repo DIR]`
 
@@ -177,6 +224,31 @@ drift from it. So:
   so a later export takes them. A profile with no sha in its name, or whose variant is gone from the store, is left and named. No
   profile to take: exit 3.
 - Function names are kept as llvm-cov writes them (mangled, `_RNv...`); the lines carry the counts.
+
+In real use (RM-a-95 S5) one choice decides which binary a process of a part runs (codeuse.mjs `rustUse`), under the same switch and
+rule as the Node counter (`policy.code.use`, `useHome`: never a test, a fixture or temporary state, or a lane worktree's engine).
+When a process is drawn and the rule passes, it runs the cov variant with `LLVM_PROFILE_FILE` set to the home state's
+`<state>/code/use/rust/<part>/<sha12>-%p-%m.profraw`. Otherwise it runs the release binary.
+
+| part | drawn | where it is chosen | cost per counted one (NOTES-S4, 20-core Windows) |
+| --- | --- | --- | --- |
+| hook (norn-hook) | one claude run in 20 | at the launch, per hook entry (rustbin.mjs `hookEntry`): its command is fixed in the run's settings, so a counted run's every tool call runs the cov hook and leaves one profile | the cov variant runs 1.5-2x slower; a profile per call until the next export |
+| code (norn-code) | one spawn in 10 | per spawn (codegraph.mjs `codeExe`: the CLI, the tick's index, the dashboard's reads) | a cold `index` 21.4 s against 11.1 s, a warm one 2.8 s against 1.9 s; 6.2 MB of profile |
+| jobguard (norn-jobguard) | never | - | - |
+
+- Claude Code gives a hook the session's env, not an entry's own (measured on 2.1.340). So a counted hook entry carries the env, and the
+  claude harness moves it to the settings' `env` (harness/claude.mjs). Every process of that session sees `LLVM_PROFILE_FILE`. Release
+  binaries ignore it, and a counted norn-code sets its own.
+- jobguard is not counted: its profile path would have to reach the helper's env, and bounded.mjs (a leaf the git modules import)
+  takes only the helper's path.
+- A cov variant that is not built is never built here. The process runs the release binary, and the one reason is kept in
+  `<state>/code/use/rust/<part>/unbuilt`: `norn code use` prints it as `rust <part>: not counted: ... norn code use rust build <part>`.
+  It is removed once a counted process runs the variant, or `norn code use rust build` builds it.
+- The tick runs `norn code use rust export <part>` detached when profiles wait under the part's folder (a profile named by a variant
+  the store holds: an orphan would only be named again), at most once every 15 minutes, a fold's gap (codecli.mjs `tickRust`).
+  The export costs about 1 s per 6 MB profile. The next fold takes its line, and the map's Rust files step by the source `rust`.
+- On the map, a Rust file not in the store says why. With the source `rust`, it is in no export yet: its part ran no counted process,
+  or it has no function. Without the source, it is counted only by its part's coverage build (`norn code use rust build <part>`).
 
 ## Three limits
 

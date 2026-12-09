@@ -12,7 +12,8 @@ import { codeIndex, lineCount } from '../engine/lib/codeindex.mjs';
 import { tokensOf, readTokens, TOKENS_V } from '../engine/lib/tokens.mjs';
 import { graphAt } from '../engine/lib/codegraph.mjs';
 import { rustReady } from './helpers/rust.mjs';
-import { codeCmd, codeAt, tickCode } from '../engine/lib/codecli.mjs';
+import { codeCmd, codeAt, tickCode, tickRust } from '../engine/lib/codecli.mjs';
+import { binOf } from '../engine/lib/rustbin.mjs';
 
 test.after(cleanTmp);
 test.before(rustReady);   // fan_in is the code graph's: norn-code built
@@ -168,4 +169,22 @@ test('S2 tokens: per file tokens (tokensOf of the blob) and test_tokens (a test 
   assert.equal(f['src/m.rs'].test_tokens, tokensOf('#[cfg(test)]\nmod t;\n'));
   for (const k of ['src/m/t.rs', 'crates/core/tests/large.rs', 'crates/core/src/tests.rs', 'tests/a.test.mjs']) assert.equal(f[k].test_tokens, f[k].tokens, `${k}: all tests`);
   assert.equal(f['engine/a.mjs'].test_tokens, 0);
+});
+
+// RM-a-95 S5: the tick hands a Rust part's waiting profiles over (`norn code use rust export <part>`, detached) at most once a fold; a profile
+// whose variant the store does not hold is what the export would only name again: it starts nothing. A store under mkTmp, empty files
+test('tickRust: the tick exports waiting profiles once per fold, per part; none waiting or only orphans: nothing', () => {
+  const state = mkTmp('meta-tickrust-'), st = mkTmp('meta-tickrust-store-'), sha = 'abcdef012345', calls = [], spawnFn = (exe, args) => { calls.push(args); return { pid: 9 }; };
+  const p = { file: path.join(state, 'norn.json'), root: state }, tick = now => tickRust(p, state, { metaCmd: 'norn.mjs', spawnFn, now, rust: { store: st } });
+  const hook = path.join(state, 'code', 'use', 'rust', 'hook'), cov = binOf('hook', { store: st, cov: true, source: sha });
+  assert.equal(tick(NOW), null, 'no folder');
+  fs.mkdirSync(hook, { recursive: true }); fs.writeFileSync(path.join(hook, `${sha}-4242-123.profraw`), '');
+  assert.equal(tick(NOW), null, 'its variant is not in the store: an orphan');
+  fs.mkdirSync(path.dirname(cov), { recursive: true }); fs.writeFileSync(cov, '');
+  assert.equal(tick(NOW), 'code use rust export hook: started pid 9');
+  assert.deepEqual(calls, [['norn.mjs', 'code', 'use', 'rust', 'export', 'hook', '--project', p.file, '--state', state]]);
+  assert.equal(tick(NOW + 5 * 60e3), null, 'one started 5 min ago: not again within the fold');
+  assert.equal(tick(NOW + 16 * 60e3), 'code use rust export hook: started pid 9', 'the next fold');
+  fs.rmSync(path.join(hook, `${sha}-4242-123.profraw`));
+  assert.equal(tick(NOW + 40 * 60e3), null, 'taken: nothing waits');
 });

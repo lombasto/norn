@@ -168,7 +168,9 @@ export function forecastOf({ reading = null, api = null, budget = {}, now = Date
   const nx = Date.parse(reading?.next ?? ''), reset = Number.isFinite(nx) ? new Date(nx).toISOString() : null, resetMs = reset ? nx : null;
   const headroom = weekly !== null && stop !== null ? stop - weekly : null;
   // line = pre + the clock of lineAt + post: the dash re-draws the time in the viewer's zone
-  const f = { rate, cap, over: rate !== null && cap !== null ? rate > cap : null, rateOk: typeof reading?.rateOK === 'boolean' ? reading.rateOK : null, weekly, stop, headroom, reset, stopAt: null, line: '', costLine: null,
+  // rate-override S2: the owner's lift in force, from the reading (status.mjs usageSection): over stays the measured verdict, rateOk the lifted one
+  const lift = reading?.lift?.until ? { until: reading.lift.until, by: reading.lift.by ?? null } : null;
+  const f = { rate, cap, over: rate !== null && cap !== null ? rate > cap : null, rateOk: typeof reading?.rateOK === 'boolean' ? reading.rateOK : null, lift, weekly, stop, headroom, reset, stopAt: null, line: '', costLine: null,
     lineAt: null, linePre: '', linePost: '' };
   const at = (pre, ms, post = '') => { f.lineAt = new Date(ms).toISOString(); f.linePre = pre; f.linePost = post; f.line = `${pre}${dayClock(ms, now)}${post}`; };
   // API billing: the last 24 h of spend (the total the daily cap counts) against that cap; no weekly limit to forecast
@@ -220,7 +222,7 @@ export function buildPlan({ project = null, runs = [], ready = [], reading = nul
     return 'waiting';
   };
   // fair-slots item 2: a lane's finished work on its way to main, in the Lanes row's words (lanestate.mjs laneState): its merge queued
-  // (landing), or its PR waiting for your approval (waits-you on its delivery); null = the lane is not on its way to main
+  // (landing: also its open PR that Norn merges once its checks pass), or its PR waiting for your approval (waits-you on its delivery); null = the lane is not on its way to main
   const stOf = new Map(states.map(st => [st.lane, st]));
   const landWords = lane => { const st = lane ? stOf.get(lane) : null;
     return st && (st.state === 'landing' || (st.state === 'waits-you' && st.facts.some(f => f.key === 'delivery'))) ? st.reason : null; };
@@ -427,7 +429,7 @@ export function buildPlan({ project = null, runs = [], ready = [], reading = nul
     if (d.lane && live.some(r => r.data.lane === d.lane)) continue;
     const q = d.lane ? qm.find(x => x.lane === d.lane && !used.has(x.id)) : null;
     if (q) used.add(q.id);
-    const pr = !q && d.pr ? d.pr : null;   // fair-slots item 2: merge-land opened its PR - the owner's approval is what it waits for, not CI
+    const pr = !q && d.pr ? d.pr : null;   // fair-slots item 2: merge-land opened its PR - the lane's words say what it waits for (its checks, Norn, your approval: lanestate.mjs whereOf), not main's CI
     const word = pr ? landWords(d.lane) ?? `PR #${pr.number ?? '?'} open` : ciRed ? 'blocked: CI red on main' : d.red ? 'blocked: its last merge test was red' : q ? mergeRunWord(q.id)
       : String(d.word || '').startsWith('conflict') ? 'needs a conflict fix first' : d.word === 'clean' ? 'ready to merge' : 'not checked against main yet';
     landing.push({ kind: 'work', id: d.id, run: q?.id ?? null, label: d.lane ? label({ lane: d.lane }) : String(d.branch ?? d.id).replace(SHA, ''), branch: d.branch ?? null, what: d.delivers ?? null, word,

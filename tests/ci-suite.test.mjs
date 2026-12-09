@@ -3,6 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -95,6 +96,23 @@ test('ci-suite: an explicit glob without smoke runs only the parallel phase; one
   assert.doesNotMatch(s.stdout, /parallel phase/);
 });
 
+// DEC-b-582 (CI 48269254329): a speed file's wall-clock bound was red at concurrency 3, so it joins smoke in the serial phase
+test('ci-suite: ledger-speed.test.mjs runs in the serial phase, once, alone, after the plain file; one time row each', () => {
+  const dir = mkTmp('meta-ci-speed-'), log = path.join(dir, 'log'), json = path.join(dir, 'times.json'), d = dir.split('\\').join('/');
+  const fx = n => `import test from 'node:test';\nimport fs from 'node:fs';\nconst log = w => fs.appendFileSync(process.env.CI_SUITE_LOG, \`${n} \${w} \${Date.now()}\\n\`);\ntest('${n} fixture', async () => { log('start'); await new Promise(r => setTimeout(r, 300)); log('end'); });\n`;
+  fs.writeFileSync(path.join(dir, 'ledger-speed.test.mjs'), fx('speed')); fs.writeFileSync(path.join(dir, 'plain.test.mjs'), fx('plain')); fs.writeFileSync(log, '');
+  const r = spawnSync(process.execPath, [CI, '--known', `${SER}/known.txt`, '--json', json, `${d}/*.test.mjs`], { cwd: REPO, encoding: 'utf8', env: { ...process.env, CI_SUITE_LOG: log }, windowsHide: true });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /ci-suite: parallel phase: 1 file\(s\), concurrency 3/);
+  assert.match(r.stdout, /ci-suite: serial phase: \S*\/ledger-speed\.test\.mjs, concurrency 1/);
+  const ev = fs.readFileSync(log, 'utf8').split('\n').filter(Boolean).map(l => l.split(' ')).map(([f, w, t]) => ({ f, w, t: +t }));
+  assert.deepEqual(ev.filter(e => e.w === 'start').map(e => e.f).sort(), ['plain', 'speed'], 'each file runs exactly once');
+  assert.ok(ev.find(e => e.f === 'plain' && e.w === 'end').t <= ev.find(e => e.f === 'speed' && e.w === 'start').t, 'the speed file starts after the plain one ended');
+  const rows = JSON.parse(fs.readFileSync(json, 'utf8')).files;
+  assert.deepEqual(rows.map(x => [path.basename(x.file), x.phase]), [['ledger-speed.test.mjs', 'serial'], ['plain.test.mjs', 'parallel']]);
+  for (const x of rows) assert.deepEqual(Object.keys(x).sort(), Object.keys(rows[0]).sort(), 'a serial row has the fields a parallel one has');
+});
+
 // CI 44335427788: a fresh ubuntu runner's first browser launch passed the 30 s DevTools wait of the first browser tests
 test('ci-suite: with a browser test in the run, one browser launch (warm-up, timed) goes before the files; without one, none', { skip: skipWhy, timeout: 120000 }, () => {
   const dir = mkTmp('meta-cisuite-warm-'), f = path.join(dir, 'b.test.mjs');
@@ -176,6 +194,51 @@ test('a test file whose process exits while a grandchild keeps its stdout open e
   assert.equal(r.status, 1, r.stdout + r.stderr);
   assert.match(r.stdout, /LEAK RED: tests\/fixtures\/ci-suite-held\/held\.test\.mjs :: .*stdio still held/);
   assert.match(r.stdout, /ci-suite: 0 listed red\(s\), 0 new, 1 leak\(s\), 0 hang\(s\)/);
+});
+
+// inbox-hang S1 (CI 48181076613: every row of inbox-live passed, then the file sat to the cap with nothing named): under the runner's
+// default process isolation the same grandchild holds the runner's pipe to the file's subprocess, so the runner hangs to the cap. The
+// hang stays red, and its line names what was alive under the file before the kill, and that the file's test subprocess had ended.
+test('a grandchild that holds the runner\'s pipe under the default isolation hangs the file to the cap, and the HANG line names it', { timeout: 120000 }, t => {
+  const held = path.join(mkTmp('meta-ci-held-'), 'pid'), env = { ...suiteEnv(process.env), CI_SUITE_HELD_PID: held };
+  t.after(() => { try { process.kill(Number(fs.readFileSync(held, 'utf8'))); } catch (e) { if (!['ENOENT', 'ESRCH'].includes(e.code)) throw e; } });
+  const r = spawnSync(process.execPath, [CI, '--file-cap', '15', 'tests/fixtures/ci-suite-held/runner-held.test.mjs'], { cwd: REPO, encoding: 'utf8', env, timeout: 90000, windowsHide: true });
+  assert.equal(r.error, undefined, 'the suite itself ended');
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  const pid = fs.readFileSync(held, 'utf8').trim(), line = r.stdout.split(/\r?\n/).find(l => l.startsWith('HANG RED: tests/fixtures/ci-suite-held/runner-held.test.mjs :: '));
+  assert.ok(line, `a HANG line for the file\n${r.stdout}`);
+  assert.match(line, /:: no exit within the 15 s per-file cap \(killed\); at the cap its test subprocess had ended, alive under it: /);
+  const g = line.match(new RegExp(`pid ${pid} node(?:\\.exe)? \\d+ s old "([^"]*node(?:\\.exe)? -e setTimeout\\(\\(\\) => \\{\\}, 120e3\\) [^"]*)" \\[parent gone\\]`)), r0 = line.match(/pid \d+ node(?:\.exe)? \d+ s old "([^"]*--test[^"]*)" \[node --test\]/);
+  assert.ok(g && r0, line);
+  // fixci-pr767 r2 (CI 48222156312, Linux user `runner`, a word of this fixture's own file name at the line's head): only the processes'
+  // commands can leak, so only they are checked - a check over the whole line fails for any user named as a word of it (node, tests, cap)
+  const user = os.userInfo().username, home = os.homedir(), ci = s => new RegExp(s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+  for (const c of [g[1], r0[1]]) assert.ok(!ci(home.split('\\').join('/')).test(c.split('\\').join('/')) && !ci(user).test(c), `no home path or user name in the command: ${c}`);
+  // and the fixture's two arguments (home dir, user name) are there in their scrubbed forms: the home's last two parts, its user cut
+  const homeTail = home.split(/[\\/]+/).filter(Boolean).slice(-2).join('/').replace(new RegExp(ci(user).source, 'gi'), '<user>');
+  assert.ok(g[1].endsWith(` ${homeTail} <user>`), `the scrubbed arguments "${homeTail} <user>" end the command: ${g[1]}`);
+  assert.match(r.stdout, /ci-suite: 0 listed red\(s\), 0 new, \d+ leak\(s\), 1 hang\(s\)/);
+});
+
+// inbox-hang S2 (CI 48208355532: inbox-live's own test process sat to the cap after its rows, no child alive): the hold is inside the
+// process, so the process says it (tests/helpers/hangprobe.mjs, to the file ci-suite names in NORN_HANG_PROBE) and the HANG line carries
+// it - a ref'd handle while the loop is held (a server left listening), and a Worker node's exit joins once the loop has ended. S3 (CI
+// 48248904562: the probe listed three PipeWraps, no handle, no exit): a loop a `beforeExit` handler starts again each time it drains looks
+// empty at any one moment, so the line counts the drains and carries libuv's own `loop` row (one suite call for the three: ~20 s each)
+test('a test file\'s own process held by a listening server, by a worker its exit joins, or by a loop revived from beforeExit, hangs to the cap, and the HANG line says what the process said', { timeout: 120000 }, () => {
+  const r = spawnSync(process.execPath, [CI, '--file-cap', '15', 'tests/fixtures/ci-suite-held/server-held.test.mjs', 'tests/fixtures/ci-suite-held/worker-held.test.mjs', 'tests/fixtures/ci-suite-held/revived.test.mjs'],
+    { cwd: REPO, encoding: 'utf8', env: suiteEnv(process.env), timeout: 90000, windowsHide: true });
+  assert.equal(r.error, undefined, 'the suite itself ended');
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  const line = f => r.stdout.split(/\r?\n/).find(l => l.startsWith(`HANG RED: tests/fixtures/ci-suite-held/${f} :: `)), server = line('server-held.test.mjs'), worker = line('worker-held.test.mjs'), revived = line('revived.test.mjs');
+  assert.ok(server && worker && revived, `a HANG line for each file\n${r.stdout}`);
+  assert.match(server, /its test subprocess was alive \(pid \d+\).*; the process said: .*still held.*a listening server on 127\.0\.0\.1:\d+/, server);
+  assert.match(worker, /its test subprocess was alive \(pid \d+\).*; the process said: .*at the exit.*worker ci-suite-held\/read-worker\.mjs made at .*ci-suite-held\/worker-held\.test\.mjs:\d+/, worker);
+  const drains = revived.match(/; the process said: .*still held: .*; beforeExit (\d+); loop since the rows: idle \d+ ms, active \d+ ms \/ [\d.]+ s report: loop is_active (?:true|false); /);
+  assert.ok(drains && Number(drains[1]) >= 2, `the revived loop's drains counted (at least 2) and libuv's loop row: ${revived}`);
+  const home = os.homedir().split('\\').join('/').toLowerCase();
+  for (const l of [server, worker, revived]) assert.ok(!l.split('\\').join('/').toLowerCase().includes(home) && !l.includes(os.userInfo().username), `no home path or user name in the line: ${l}`);
+  assert.match(r.stdout, /ci-suite: 0 listed red\(s\), 0 new, \d+ leak\(s\), 3 hang\(s\)/);
 });
 
 // CI-47761405625: from one moment on a Windows shard could start no process (every `node --test` exit 0xC0000142 in ~25 ms); the suite
@@ -325,7 +388,7 @@ test('ci-suite --changed BASE: runs only the picked files of BASE...HEAD; nothin
   g('add', '-A'); g('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'pr');
   const r = run('--changed', 'main');
   assert.equal(r.status, 0, r.stdout + r.stderr);
-  assert.match(r.stdout, /3 file\(s\) changed since main: 2 test file\(s\) picked/);
+  assert.match(r.stdout, /3 file\(s\) changed since main \(1 added, removed or renamed\): 2 test file\(s\) picked/);
   assert.deepEqual([...r.stdout.matchAll(/ci-suite: start (\S+)/g)].map(m => m[1]).sort(), ['tests/a.test.mjs', 'tests/y.test.mjs']);
   const capped = run('--changed', 'main', '--max', '0');
   assert.deepEqual([...capped.stdout.matchAll(/ci-suite: start (\S+)/g)].map(m => m[1]), ['tests/y.test.mjs']);
@@ -396,4 +459,21 @@ test('ci-suite --changed BASE --max all: a change of a file only a folder-loaded
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.match(r.stdout, /1 file\(s\) changed since main: 1 test file\(s\) picked \(whole import graph\)/);
   assert.match(r.stdout, /^files=1$/m);
+});
+
+// pick-lists S1 (RM-b-73): the PR pick reads `git diff --name-status` of the same range, so a `// lists:` test runs when the change adds,
+// removes or renames a file in the folder it lists (both sides of a rename), and not for an edit
+test('ci-suite --changed BASE --max all: a // lists: test is picked for an added, a removed and a renamed file, not for an edited one', () => {
+  const t = mkTmp('meta-ci-lists-'), g = (...a) => spawnSync('git', ['-C', t, ...a], { encoding: 'utf8', windowsHide: true });
+  const w = (f, s) => { fs.mkdirSync(path.dirname(path.join(t, f)), { recursive: true }); fs.writeFileSync(path.join(t, f), s); };
+  w('engine/lib/a.mjs', 'export const a = 1;\n'); w('engine/lib/b.mjs', 'export const b = 1;\n'); w('known.txt', '');
+  w('tests/rows.test.mjs', "// every module in one row\n// lists: engine/lib/*.mjs\nimport test from 'node:test';\ntest('rows', () => {});\n");
+  g('init', '-q', '-b', 'main'); g('add', '-A'); g('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'base');
+  const plan = (name, change) => { g('switch', '-q', '-C', name, 'main'); change(); g('add', '-A'); g('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', name);
+    const r = spawnSync(process.execPath, [CI, '--known', 'known.txt', '--changed', 'main', '--max', 'all', '--plan'], { cwd: t, encoding: 'utf8', windowsHide: true });
+    assert.equal(r.status, 0, r.stdout + r.stderr); return r.stdout; };
+  assert.match(plan('edit', () => w('engine/lib/a.mjs', 'export const a = 2;\n')), /1 file\(s\) changed since main: 0 test file\(s\) picked/);
+  assert.match(plan('add', () => w('engine/lib/c.mjs', 'export const c = 1;\n')), /1 file\(s\) changed since main \(1 added, removed or renamed\): 1 test file\(s\) picked/);
+  assert.match(plan('remove', () => fs.rmSync(path.join(t, 'engine/lib/b.mjs'))), /1 file\(s\) changed since main \(1 added, removed or renamed\): 1 test file\(s\) picked/);
+  assert.match(plan('rename', () => { fs.mkdirSync(path.join(t, 'docs')); fs.renameSync(path.join(t, 'engine/lib/b.mjs'), path.join(t, 'docs/b.mjs')); }), /1 file\(s\) changed since main \(2 added, removed or renamed\): 1 test file\(s\) picked/);
 });

@@ -16,7 +16,7 @@ import { tokensOf } from './tokens.mjs';
 import { providersOf, executorInfo } from './executors.mjs';
 import { authRefusal, authNoticeDue, loginHolds } from './authguard.mjs';
 import { limitRefusal } from './limitgate.mjs';
-import { readEvents, recordsFile, fold, loadState, record, RecordError, homeOf, laneId, idNum, lockRecord, deadHolder } from './records.mjs';
+import { readEvents, recordsFile, fold, loadState, record, RecordError, homeOf, laneId, idNum, lockRecord, deadHolder, holderWords } from './records.mjs';
 import { checkinGate, noteCheckin, noteSkip, notePaused, noteDebounce, readGate, rateBand, idleProbe, STALL_IDLE_MIN } from './gate.mjs';
 import { handleRoutineEnds, checkinPolicy, laneLevel, debounceOf, metaCli, isMergeRun } from './checkins.mjs';
 import { watchProbe } from './watch.mjs';
@@ -41,14 +41,14 @@ import { tickBranches } from './branches.mjs';
 import { checkinCv } from './cv.mjs';
 import { ciProbe } from './ciwatch.mjs';
 import { projectOverlap, laneConflicts } from './overlap.mjs';
-import { gatherIntents, casesOf, actionsOf, rulingsOf, openCase, caseAction, itemStages, collideFile, readCollide, roleOf, mainRef, firstParentBefore, ownWork } from './intents.mjs';
+import { gatherIntents, casesOf, actionsOf, rulingsOf, openCase, caseAction, collideFile, readCollide, roleOf, mainRef, firstParentBefore, ownWork } from './intents.mjs';
 import { landOutcome } from './landing.mjs';
 import { tickDeploy } from './deploy.mjs';
 import { runsTotal, homeSessions } from './cost.mjs';
 import { refusals } from './scope.mjs';
 import { collisions, collidePolicy, staleCaveats, caveatSuffix, laneAlive, ahead, wholeRepo, closeCause, realOf, demotedClasses, otherOf, absorbedOf } from './collide.mjs';
 import { sendMail } from './mail.mjs';
-import { gitOut } from './gitfacts.mjs';
+import { gitOut, dirtyLines } from './gitfacts.mjs';
 import { guardWatch, guardProbe, guardPolicy } from './guard.mjs';
 import { floorOf, floorText } from './floor.mjs';
 import { isApi, usdCap } from './billing.mjs';
@@ -56,14 +56,16 @@ import { loadRoadmap, buildTree, itemsOf, setCaveat } from './roadmap.mjs';
 import { stuckSweep, stuckProbe, stuckWake } from './stuck.mjs';
 import { tickDerelicts } from './derelict.mjs';
 import { tickLanes, lanesProbe, foldPass, lanePolicy } from './lifecycle.mjs';
-import { laneWorld, lanesState } from './lanestate.mjs';
+import { laneWorld, lanesState, roadmapLeft } from './lanestate.mjs';
 import { tickPaths } from './lanepaths.mjs';
 import { tickProposals, plansProbe } from './proposals.mjs';
 import { lateNotice, cleanMin } from './pause.mjs';
 import { pauseFiles, readPause, stopsTick, stopsCheckins } from './pausemode.mjs';
+import { dropEnded } from './ratelift.mjs';
+import { tickSavings } from './savings.mjs';
 import { fedOf } from './claimsref.mjs';
 import { fireDue } from './chatevents.mjs';
-import { listClaims, localClaims, renewWork, releaseWork, observeClaims, isStale, readSync, writeSync, updateSync, claimLeader, leaderKey } from './claims.mjs';
+import { listClaims, localClaims, renewWork, releaseWork, dropAllows, observeClaims, isStale, readSync, writeSync, updateSync, claimLeader, leaderKey } from './claims.mjs';
 
 const ENGINE = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const CHECKIN_PROMPT = path.join(ENGINE, 'prompts', 'CHECKIN.md');
@@ -74,12 +76,37 @@ export const LOCK_STALE_MIN = 50;   // checkin.ps1: a lock older than 50 min is 
 const META_CMD = path.join(ENGINE, 'bin', 'norn.mjs');
 const fwd = p => String(p).replace(/\\/g, '/');
 export const tickLog = (state, msg) => { try { fs.appendFileSync(path.join(state, 'tick.log'), `${new Date().toISOString()} ${msg}\n`); } catch { /* log only */ } };
+// tick-limit S1 (RM-a-124): the phases a tick past policy.tick.limit_min skips at the next phase border - each can wait one tick, as
+// the next tick does the same work from the same state. Every phase off this table runs past the limit (the dead-run sweep, the orphan
+// stop, the guard, the claims, the merge queue start, the merge latch, the questions, the owner asks, the refill, the status, the
+// controller step, the notices, the ledger, the sync, the lock release); so do the routine ends (one left over wakes a model check-in)
+// and the stuck sweep (STATUS's lane lines read its tree)
+export const CAN_WAIT = new Set([
+  // timed readings and refreshes behind their own marks (once a window, a day, an hour, 10 min): the next tick finds them still due
+  'derelicts', 'slop', 'models', 'tests', 'speed', 'code', 'bench', 'branches', 'overlap', 'savings',
+  // starts by code the next tick derives again: a follower's PR, the fixer, a deploy, a PR question, an auto-merge - a tick later
+  'prs', 'fix', 'deploy', 'prq', 'automerge',
+  // the walks over every lane (lanes 9 min, paths 3 min at p95): a pushed branch, a plan stage, an archive, a collision row a tick later;
+  // stage S2 puts the limit inside the paths and lanes loops
+  'paths', 'plans', 'lanes', 'collide', 'fold']);
 // tick-speed S1: the tick's phase clock - lap(name) adds the wall ms since the last lap to name; tick() writes ONE tick.log line per tick
-// (`phases total=ms fill=ms ...`, a 0 ms phase left out) so the next slow phase is visible without a profiler
-export function phaseClock(now = () => performance.now()) {
-  const t0 = now(), ms = {}; let t = t0;
-  return { ms, lap(name) { const n = now(); ms[name] = (ms[name] || 0) + Math.round(n - t); t = n; },
-    line: () => `phases total=${Math.round(now() - t0)} ${Object.entries(ms).filter(([, v]) => v > 0).map(([k, v]) => `${k}=${v}`).join(' ')}`.trimEnd() };
+// (`phases total=ms fill=ms ...`, a 0 ms phase left out) so the next slow phase is visible without a profiler. tick-limit S1: skip(name)
+// is the phase border's limit check - past limitMs (0 = none) a CAN_WAIT phase is skipped, and every later one; over() is the one
+// tick.log line naming them, the phases line then ends `late`. tick-limit S2: past(name) is the same limit inside a walk over every lane
+// (tickPaths, tickLanes): the stop (lanes reached, lanes in the walk) they check at the top of each lane - it skips no phase, and the
+// over line names where the walk stopped (`lanes: stopped after 12 of 40`)
+export function phaseClock(now = () => performance.now(), limitMs = 0) {
+  const t0 = now(), ms = {}, skipped = [], stopped = []; let t = t0, last = null, after = null, overMin = null;
+  const late = () => { const e = now() - t0; if (!(limitMs > 0) || e <= limitMs) return false; overMin ??= Math.floor(e / 60e3); return true; };
+  return { ms, lap(name) { const n = now(); ms[name] = (ms[name] || 0) + Math.round(n - t); t = n; last = name; },
+    skip(name) {
+      if (!CAN_WAIT.has(name) || !(limitMs > 0)) return false;
+      if (!skipped.length) { if (!late()) return false; after = last; }
+      skipped.push(name); return true;
+    },
+    past: name => (i, n) => { if (!late()) return false; stopped.push(`${name}: stopped after ${i} of ${n}`); return true; },
+    over: () => { const parts = [...(skipped.length ? [`after ${after}: skipped ${skipped.join(' ')}`] : []), ...stopped]; return parts.length ? `over the limit (${overMin} min) ${parts.join('; ')}` : null; },
+    line: () => `phases total=${Math.round(now() - t0)} ${Object.entries(ms).filter(([, v]) => v > 0).map(([k, v]) => `${k}=${v}`).join(' ')}${skipped.length || stopped.length ? ' late' : ''}`.trimEnd() };
 }
 /**
  * settings-models S4: the live model lists of this state home at most once a day - a detached `norn models refresh` when the last
@@ -201,15 +228,15 @@ export const tickLockRule = (text, mtimeMs, now = Date.now()) => {
   const pid = deadHolder(text), min = Math.max(0, now - mtimeMs) / 60000;   // max: an mtime a hair after now read "-1 min"
   return pid !== null ? { dead: pid } : min < LOCK_STALE_MIN ? { held: min } : { stale: min };
 };
-/** the tick lock file's rule (null = no lock) */
+/** the tick lock file's rule and its text (null = no lock) */
 function tickLockOf(file, now = Date.now()) {
   let text, st; try { st = fs.statSync(file); text = fs.readFileSync(file, 'utf8'); } catch { return null; }
-  return tickLockRule(text, st.mtimeMs, now);
+  return { ...tickLockRule(text, st.mtimeMs, now), text };
 }
 function takeLock(file, note, log) {
   try { fs.writeFileSync(file, note, { flag: 'wx' }); return null; } catch (e) { if (e.code !== 'EEXIST') throw e; }
   const l = tickLockOf(file);
-  if (l && 'held' in l) { const w = `lock held (${Math.floor(l.held)} min) - exit`; log(w); return w; }
+  if (l && 'held' in l) { const w = `lock held (${Math.floor(l.held)} min) - exit; ${holderWords(l.text)}`; log(w); return w; }   // tick-limit S1: who holds it, since when
   fs.writeFileSync(file, note);   // dead holder / stale (checkin.ps1) / gone meanwhile: take it
   if (l) log(`tick lock ${'dead' in l ? `of pid ${l.dead} (dead)` : `(stale ${Math.floor(l.stale)} min)`} taken over`);
   return null;
@@ -234,11 +261,16 @@ export function waitedMergeCli(state, cli) {
  */
 export function tick(o) {
   let r;
-  const ph = phaseClock();
+  const ph = phaseClock(undefined, withDefaults({ policy: o.project.policy || {} }).policy.tick.limit_min * 60e3);   // tick-limit S1
   try {
     const g = { ph };
     r = tickPass(o, g);
     ph.lap('rest');   // the pass after its last lap: the gate and the check-in start
+    // savings S2 (RM-b-23): the Spend page's savings reading (savings.mjs tickSavings, at most once an hour) - a replay of the week's
+    // transcripts (seconds), so after the pass let the lock go: the next tick's fill never waits for it (a dry tick only with o.savings)
+    if (g.upkeep && !ph.skip('savings') && o.savings !== false && (!o.dry || o.savings)) try { const s = tickSavings(o.project, o.project.state, { now: o.now ? o.now().getTime() : Date.now(), projectsDir: o.machine?.claude?.projects_dir, resetAt: o.budget?.reset }); if (s) tickLog(o.project.state, `tick ${o.project.name}: ${s}`); }
+    catch (e) { tickLog(o.project.state, `tick ${o.project.name}: savings: ${e.message}`); }
+    ph.lap('savings');
     if (g.raised?.length) r = { ...r, guard: g.raised, guard_push: g.push };
     if (g.lost) r = { ...r, lost_notice: g.lost };
     if (g.stuck) r = { ...r, stuck_notices: g.stuck };   // META-CATCH S1: one notice per new stuck flag (the caller sends them, class alert)   // META-CATCH S1: one notice per sweep that handled dead runs (the caller sends it, class alert)   // META-GUARD R1: the caller sends them (class usage)
@@ -283,6 +315,7 @@ export function tick(o) {
       if (sn && /failed|refused|stopped|offline/.test(sn)) tickLog(o.project.state, sn);
       ph.lap('sync');
     }
+    const ov = ph.over(); if (ov) tickLog(o.project.state, `tick ${o.project.name}${o.reason ? ' (' + o.reason + ')' : ''}: ${ov}`);   // tick-limit S1: one line names what waits a tick
     tickLog(o.project.state, `tick ${o.project.name}${o.reason ? ' (' + o.reason + ')' : ''}: ${ph.line()}`);   // tick-speed S1: one line per tick
   }
 }
@@ -315,12 +348,12 @@ export function claimFree(st) {
   const f = ['idle', 'finished'].includes(st.state) ? st.facts.find(x => ['work', 'delivery'].includes(x.key) && x.run && x.where === 'landed') : null;
   return f ? `${f.run}${f.stage ? ` (${f.stage})` : ''} ${f.words}` : null;
 }
-/** claimsPass(state, { ledger, policy, now, kill, mergeq }) -> null (not synced) | { renewed, fenced, taken, released, stale, offline?,
- *  leader: { leader, holder, why, took?, fenced } } (mergeq: the project runs the merge queue, so it may claim the leader) */
+/** claimsPass(state, { ledger, policy, now, kill, mergeq }) -> null (not synced) | { renewed, fenced, taken, released, allows, stale, offline?,
+ *  leader: { leader, holder, why, took?, fenced } } (allows: the allow keys this pass ended; mergeq: the project runs the merge queue, so it may claim the leader) */
 export function claimsPass(state, { ledger, policy, now = Date.now(), kill = killTree, mergeq = false } = {}) {
   const home = homeOf(state)?.id, f = home ? fedOf(ledger) : null;
   if (!f) return null;
-  const pol = syncPolicy(policy), items = loadState(state).items, out = { renewed: 0, fenced: [], taken: [], released: [], stale: [] };
+  const pol = syncPolicy(policy), items = loadState(state).items, out = { renewed: 0, fenced: [], taken: [], released: [], allows: [], stale: [] };
   const own = readSync(state, 'own'), events = (readSync(state, 'rows').events || []).filter(r => now - r.ms < EVENT_MS);
   const event = (kind, id, why) => events.push({ kind, id, why, ms: now, at: new Date(now).toISOString() });
   const runOf = lane => Object.values(items).find(i => i.kind === 'run' && i.state === 'running' && i.data.lane === lane && i.data.kind !== 'checkin' && i.data.role !== 'helper');
@@ -353,6 +386,18 @@ export function claimsPass(state, { ledger, policy, now = Date.now(), kill = kil
     let r = null;
     try { r = releaseWork(f, c); } catch { /* offline: the next pass */ }
     if (r?.ok || r?.gone) { left[k] = c.nonce; delete own[k]; out.released.push(k); if (why) event('released', k, `${c.home}/${c.lane}: released - ${why}`); }
+  }
+  // RM-b-87 S1: a release keeps the owner's allow, so a lane's next stage passes the other home's claim again; it ends when its lane of
+  // THIS home is done or archived with no live run (another home's lane is that home's to sweep). One commit; a failed CAS: the next pass
+  const pre = `allow/${project}/`, ended = new Map();
+  for (const k of out.offline ? [] : Object.keys(claims).filter(x => x.startsWith(pre) && claims[x]?.kind === 'allow')) for (const ref of k.slice(pre.length, -'.json'.length).split('+')) {
+    const [h, lane] = ref.split('~'), st = h === home ? items[laneId(lane, state)]?.state : null;
+    if (['done', 'archived'].includes(st) && !runOf(lane)) ended.set(lane, st);
+  }
+  if (ended.size) {
+    let r = null;
+    try { r = dropAllows(f, { project, home, lanes: [...ended.keys()], why: 'its lane ended' }); } catch { /* offline: the next pass */ }
+    for (const [k, lane] of Object.entries(r?.removed ?? {})) { out.allows.push(k); event('released', k, `allow ended: lane ${home}/${lane} is ${ended.get(lane)}`); }
   }
   if ([...Object.values(own), ...(led ? [led] : [])].some(c => !(now - c.confirmed_ms < pol.renew_s * 1000))) {
     const rn = renewWork(f, { ...Object.fromEntries(Object.entries(own).map(([k, c]) => { const r = runOf(c.lane); return [k, { nonce: c.nonce, run: r?.id, touched: r ? touchedOf(r.data.worktree) : undefined }]; })), ...(led ? { [lk]: { nonce: led.nonce } } : {}) }, { now });
@@ -433,7 +478,7 @@ export function collidePass(state, p, { now = Date.now(), ledger = null, mergeTr
   const cases = casesOf(state), X = g.intents, pairs = [];
   for (let i = 0; i < X.length; i++) for (let j = i + 1; j < X.length; j++) if (X[i].tip && X[j].tip && X[i].tip !== X[j].tip && X[i].touched.some(f => X[j].touched.includes(f))) pairs.push([X[i].tip, X[j].tip]);
   const conflicts = pairs.length && repo ? laneConflicts(state, repo, pairs, { now, ...(mergeTree ? { mergeTree } : {}) }) : {};
-  const ctx = { policy: p.policy?.collide, tracked: g.tracked, items: itemStages(g.itemEvents), rulings: rulingsOf(cases), conflicts, now };
+  const ctx = { policy: p.policy?.collide, tracked: g.tracked, rulings: rulingsOf(cases), conflicts, now };
   // S3 demotion (SPEC 4A.6): an automatic class with too many undone among its last actions is back to a card; the day it was first seen is kept
   const was0 = new Map((readCollide(state).demoted || []).map(x => [x.cls, x.since]));
   out.demoted = demotedClasses(Object.values(cases).flatMap(c => actionsOf(c).map(a => ({ ...a, kind: c.data.kind }))), p.policy).map(x => ({ ...x, since: was0.get(x.cls) ?? out.at }));
@@ -480,7 +525,9 @@ export function collidePass(state, p, { now = Date.now(), ledger = null, mergeTr
       const rs = runsOf(c.lane), wt = rs[0]?.data?.worktree, there = !!wt && fs.existsSync(wt);
       if (!rs.length) continue;   // a claim before its first run record: not judged
       const tipAt = Math.max(there ? Number(gitOut(wt, ['log', '-1', '--format=%ct'])) * 1000 || 0 : 0, Date.parse(rs[0].history?.at(-1)?.ts ?? '') || 0) || null;
-      const dirty = there ? (gitOut(wt, ['status', '--porcelain']) ?? 'unreadable').trim() !== '' : null;
+      // stat-dirty S2: a size-only ` M` (line ends turned back after the commit) is no work at risk; untrimmed, so a first ` M` keeps its blank
+      const st = there ? gitOut(wt, ['status', '--porcelain'], { trim: false }) : null;
+      const dirty = there ? st == null || dirtyLines(st.split('\n').filter(s => s.trim()), args => gitOut(wt, args)).length > 0 : null;
       if (laneAlive({ live: rs.some(r => ['running', 'queued'].includes(r.state)), open: open.has(c.lane), dirty, tipAt }, now, p.policy?.collide)) continue;
       let r = null;
       try { r = releaseWork(f, c); } catch { /* offline: the next pass */ }
@@ -581,6 +628,8 @@ function tickPass(o, g = {}) {
   { const pz = readPause(paused); if (stopsTick(pz)) { notePaused(state); holdStep(state, tag); return { code: 0, msg: `${tag}: PAUSED (${pz.label}) - exit before status or check-in` }; } }
   fs.mkdirSync(state, { recursive: true });
   ph.lap('pause');
+  // rate-override S1: an ended rate hold lift (STATUS already ignores it) leaves the machine's folder; before the fill, as the pause exit
+  try { const l = dropEnded(state, o.now ? o.now().getTime() : Date.now()); if (l) tickLog(state, `${tag}: rate hold lift${l.by ? ` by ${l.by} until ${l.until}` : ' (no until)'} ended - ${l.file} deleted`); } catch (e) { tickLog(state, `${tag}: rate lift: ${e.message}`); }
   fillStep(state, tag);   // tick-speed S1: before the tick lock (a due not_before or a freed slot, META-GT12)
   ph.lap('fill');
   // controller-window H4: a due reminder of the chat gets its one fire event (chatevents.mjs fireDue) - the chat's wake reads it from the
@@ -591,6 +640,7 @@ function tickPass(o, g = {}) {
   const held = takeLock(lockF, lockRecord({ reason: o.reason || '-' }), m => tickLog(state, `${tag}: ${m}`));
   ph.lap('lock');
   if (held) return { code: 0, msg: `${tag}: ${held}` };
+  g.upkeep = true;   // a pass that held the lock (not paused, not locked out): tick() runs its upkeep after the lock is let go
   try {
     // META-CATCH S1: dead runs by code, no model - recorded lost at once (machine boot after the start / supervisor gone / never
     // started), then the HANDOFF auto-resume policy relaunches them (runs.mjs relaunchLost); before the orphan stop, so their helpers go too
@@ -606,7 +656,7 @@ function tickPass(o, g = {}) {
     ph.lap('orphans');
     // fair-slots 5c: derelict test processes (derelict.mjs; once per window machine-wide) - a dry tick only with o.listProcs; orphan-loops S1:
     // with policy.wake.stop_loops the same pass stops orphaned norn-calling shell loops (at most 5)
-    if (o.derelicts !== false && (!o.dry || o.listProcs)) { try { for (const l of tickDerelicts(state, { list: o.listProcs, loops: withDefaults({ policy: p.policy || {} }).policy.wake.stop_loops, ...(o.killProc ? { kill: o.killProc } : {}), ...(o.now ? { now: o.now().getTime() } : {}) })) tickLog(state, `${tag}: ${l}`); } catch (e) { tickLog(state, `${tag}: derelict sweep: ${e.message}`); } }
+    if (!ph.skip('derelicts') && o.derelicts !== false && (!o.dry || o.listProcs)) { try { for (const l of tickDerelicts(state, { list: o.listProcs, loops: withDefaults({ policy: p.policy || {} }).policy.wake.stop_loops, ...(o.killProc ? { kill: o.killProc } : {}), ...(o.now ? { now: o.now().getTime() } : {}) })) tickLog(state, `${tag}: ${l}`); } catch (e) { tickLog(state, `${tag}: derelict sweep: ${e.message}`); } }
     ph.lap('derelicts');
     // META-GUARD R1: the usage watch before the status - a new GRD alarm is in this tick's digest and wakes the check-in (gate probe); never fails the tick
     try { const w = guardWatch(state, p, { projectsDir: o.machine?.claude?.projects_dir }); g.raised = w.raised; g.push = guardPolicy(p.policy).push; } catch (e) { tickLog(state, `${tag}: guard: ${e.message}`); }
@@ -615,7 +665,7 @@ function tickPass(o, g = {}) {
     let leader = null;   // S6a: a synced home's merge leader state (null = not synced: the merge queue runs as on one home)
     try {
       const c = claimsPass(state, { ledger: o.ledger, policy: p.policy, mergeq: mergeqOn(p), ...(o.now ? { now: o.now().getTime() } : {}) });
-      if (c && (c.fenced.length || c.taken.length || c.released.length)) tickLog(state, `${tag}: claims: fenced ${c.fenced.join(' ') || '-'}; taken over ${c.taken.join(' ') || '-'}; released ${c.released.join(' ') || '-'}`);
+      if (c && (c.fenced.length || c.taken.length || c.released.length || c.allows.length)) tickLog(state, `${tag}: claims: fenced ${c.fenced.join(' ') || '-'}; taken over ${c.taken.join(' ') || '-'}; released ${c.released.join(' ') || '-'}; allows ended ${c.allows.join(' ') || '-'}`);
       if (c?.leader) { leader = c.leader; if (c.leader.took || c.leader.fenced.length) tickLog(state, `${tag}: merge leader: ${c.leader.took ? `took over from stale ${c.leader.took}` : ''}${c.leader.fenced.length ? ` MERGE ${c.leader.fenced.join(' ')} stopped` : ''}`); }
     } catch (e) { tickLog(state, `${tag}: claims: ${e.message}`); leader = homeOf(state) ? { leader: false, why: `claims: ${e.message}` } : null; }
     ph.lap('claims');
@@ -623,30 +673,30 @@ function tickPass(o, g = {}) {
     if (o.mergeq !== false && (!o.dry || o.spawnMergeq)) { const m = tickMergeq(p, state, { metaCmd: META_CMD, spawnFn: o.spawnMergeq, leader }); if (m) tickLog(state, `${tag}: ${m}`); }
     // RM-46 S6a: a home that is not the merge leader only opens PRs - its DONE pushed lane branches through openPrs (the slop door applies)
     ph.lap('mergeq');
-    if (leader && !leader.leader && !o.dry && mergeqOn(p)) try { for (const x of followerPrs(p, state, { gh: o.gh })) tickLog(state, `${tag}: ${x.lane}: ${x.status === 'refused' ? `NOT OPENED ${x.branch}: ${x.why}` : `PR ${x.url} (${x.status})`}`); } catch (e) { tickLog(state, `${tag}: PRs: ${e.message}`); }
+    if (!ph.skip('prs') && leader && !leader.leader && !o.dry && mergeqOn(p)) try { for (const x of followerPrs(p, state, { gh: o.gh })) tickLog(state, `${tag}: ${x.lane}: ${x.status === 'refused' ? `NOT OPENED ${x.branch}: ${x.why}` : `PR ${x.url} (${x.status})`}`); } catch (e) { tickLog(state, `${tag}: PRs: ${e.message}`); }
     ph.lap('prs');
     // META-UX-BUILD S7: the fixer of an active Fix all directive starts by code - a detached `norn fix start DIR-n --queue` (a dry tick only with o.spawnFix)
-    if (o.fix !== false && (!o.dry || o.spawnFix)) { try { for (const m of tickFix(p, state, { metaCmd: META_CMD, items: loadState(state).items, spawnFn: o.spawnFix ?? ((exe, args) => spawnDetached(exe, args, p.root)) })) tickLog(state, `${tag}: ${m}`); } catch (e) { tickLog(state, `${tag}: fix: ${e.message}`); } }
+    if (!ph.skip('fix') && o.fix !== false && (!o.dry || o.spawnFix)) { try { for (const m of tickFix(p, state, { metaCmd: META_CMD, items: loadState(state).items, spawnFn: o.spawnFix ?? ((exe, args) => spawnDetached(exe, args, p.root)) })) tickLog(state, `${tag}: ${m}`); } catch (e) { tickLog(state, `${tag}: fix: ${e.message}`); } }
     ph.lap('fix');
     // META-SLOP-A: the daily slop report on the same schedule - a detached `norn slop daily` once a day (a dry tick only with o.spawnSlop)
-    if (o.slop !== false && (!o.dry || o.spawnSlop)) { try { const s = tickSlop(p, state, { metaCmd: META_CMD, spawnFn: o.spawnSlop }); if (s) tickLog(state, `${tag}: ${s}`); } catch (e) { tickLog(state, `${tag}: slop daily: ${e.message}`); } }
+    if (!ph.skip('slop') && o.slop !== false && (!o.dry || o.spawnSlop)) { try { const s = tickSlop(p, state, { metaCmd: META_CMD, spawnFn: o.spawnSlop }); if (s) tickLog(state, `${tag}: ${s}`); } catch (e) { tickLog(state, `${tag}: slop daily: ${e.message}`); } }
     ph.lap('slop');
     // settings-models S4: the live model lists - a detached `norn models refresh` once a day per state home (a dry tick only with o.spawnModels)
-    if (o.models !== false && (!o.dry || o.spawnModels)) { try { const s = tickModels(p, state, { spawnFn: o.spawnModels }); if (s) tickLog(state, `${tag}: ${s}`); } catch (e) { tickLog(state, `${tag}: models refresh: ${e.message}`); } }
+    if (!ph.skip('models') && o.models !== false && (!o.dry || o.spawnModels)) { try { const s = tickModels(p, state, { spawnFn: o.spawnModels }); if (s) tickLog(state, `${tag}: ${s}`); } catch (e) { tickLog(state, `${tag}: models refresh: ${e.message}`); } }
     ph.lap('models');
     // the Tests tab's charts: a detached `norn tests history` (git only) once a day (a dry tick only with o.spawnTests)
-    if (o.tests !== false && (!o.dry || o.spawnTests)) { try { const t = tickTests(p, state, { metaCmd: META_CMD, spawnFn: o.spawnTests }); if (t) tickLog(state, `${tag}: ${t}`); } catch (e) { tickLog(state, `${tag}: tests history: ${e.message}`); } }
+    if (!ph.skip('tests') && o.tests !== false && (!o.dry || o.spawnTests)) { try { const t = tickTests(p, state, { metaCmd: META_CMD, spawnFn: o.spawnTests }); if (t) tickLog(state, `${tag}: ${t}`); } catch (e) { tickLog(state, `${tag}: tests history: ${e.message}`); } }
     ph.lap('tests');
     // tool-wait S2: the worker speed reading STATUS shows - a detached `norn speed --hours 168` once a day per state root (a dry tick only with o.spawnSpeed)
-    if (o.speed !== false && (!o.dry || o.spawnSpeed)) { try { const s = tickSpeed(state, { metaCmd: META_CMD, spawnFn: o.spawnSpeed }); if (s) tickLog(state, `${tag}: ${s}`); } catch (e) { tickLog(state, `${tag}: speed reading: ${e.message}`); } }
+    if (!ph.skip('speed') && o.speed !== false && (!o.dry || o.spawnSpeed)) { try { const s = tickSpeed(state, { metaCmd: META_CMD, spawnFn: o.spawnSpeed }); if (s) tickLog(state, `${tag}: ${s}`); } catch (e) { tickLog(state, `${tag}: speed reading: ${e.message}`); } }
     ph.lap('speed');
-    if (o.code !== false && (!o.dry || o.spawnCode)) { try { const t = tickCode(p, state, { metaCmd: META_CMD, spawnFn: o.spawnCode }); if (t) tickLog(state, `${tag}: ${t}`); } catch (e) { tickLog(state, `${tag}: code history: ${e.message}`); } }
+    if (!ph.skip('code') && o.code !== false && (!o.dry || o.spawnCode)) { try { const t = tickCode(p, state, { metaCmd: META_CMD, spawnFn: o.spawnCode }); if (t) tickLog(state, `${tag}: ${t}`); } catch (e) { tickLog(state, `${tag}: code history: ${e.message}`); } }
     ph.lap('code');
     // perf-decay D3: the dashboard's daily bench - a detached low-priority `dash-bench.mjs --copy` once a local day after 02:00 (a dry tick only with o.spawnBench)
-    if (o.bench !== false && (!o.dry || o.spawnBench)) { try { const b = tickBench(p, state, { spawnFn: o.spawnBench }); if (b) tickLog(state, `${tag}: ${b}`); } catch (e) { tickLog(state, `${tag}: dash bench: ${e.message}`); } }
+    if (!ph.skip('bench') && o.bench !== false && (!o.dry || o.spawnBench)) { try { const b = tickBench(p, state, { spawnFn: o.spawnBench }); if (b) tickLog(state, `${tag}: ${b}`); } catch (e) { tickLog(state, `${tag}: dash bench: ${e.message}`); } }
     ph.lap('bench');
     // the Branches view: a detached `norn branches --refresh` (git for-each-ref + cherry, cached) at most every 10 min (a dry tick only with o.spawnBranches)
-    if (o.branches !== false && (!o.dry || o.spawnBranches)) { try { const b = tickBranches(p, state, { spawnFn: o.spawnBranches }); if (b) tickLog(state, `${tag}: ${b}`); } catch (e) { tickLog(state, `${tag}: branches: ${e.message}`); } }
+    if (!ph.skip('branches') && o.branches !== false && (!o.dry || o.spawnBranches)) { try { const b = tickBranches(p, state, { spawnFn: o.spawnBranches }); if (b) tickLog(state, `${tag}: ${b}`); } catch (e) { tickLog(state, `${tag}: branches: ${e.message}`); } }
     ph.lap('branches');
     const running = liveRuns(state, { staleMs }).find(r => r.state_dir === path.resolve(state) && r.data.kind === 'checkin');
     if (running) return { code: 0, msg: `${tag}: check-in ${running.id} running - exit` };
@@ -656,7 +706,7 @@ function tickPass(o, g = {}) {
     catch (e) { tickLog(state, `${tag}: routine ends failed: ${e.message}`); }
     ph.lap('routine');
     // GAP-12: the overlap check of the running lanes (fetch origin / gh at most every 10 min; overlap.mjs) before the digest reads it
-    if (o.overlap !== false && !o.dry) projectOverlap(p);
+    if (!ph.skip('overlap') && o.overlap !== false && !o.dry) projectOverlap(p);
     ph.lap('overlap');
     // DLV-MERGED-TRUTH: each recorded PR asked on GitHub, every merge latched, the 'cannot tell' rulings asked / applied - before the
     // stale questions and the digest read the deliverables (never fails the tick; the first tick after a deploy re-judges them all)
@@ -664,18 +714,18 @@ function tickPass(o, g = {}) {
     ph.lap('latch');
     // controller-window H2: a landing on a project with deploy.when = landing starts its deploy step - main's tip as last fetched, once per
     // commit, a detached `norn deploy --exec` (deploy.mjs; a dry tick only with o.spawnDeploy; never fails the tick)
-    if (o.deploy !== false && (!o.dry || o.spawnDeploy)) try { const m = tickDeploy(p, state, { metaCmd: META_CMD, spawnFn: o.spawnDeploy }); if (m) tickLog(state, `${tag}: ${m}`); } catch (e) { tickLog(state, `${tag}: deploy: ${e.message}`); }
+    if (!ph.skip('deploy') && o.deploy !== false && (!o.dry || o.spawnDeploy)) try { const m = tickDeploy(p, state, { metaCmd: META_CMD, spawnFn: o.spawnDeploy }); if (m) tickLog(state, `${tag}: ${m}`); } catch (e) { tickLog(state, `${tag}: deploy: ${e.message}`); }
     ph.lap('deploy');
     // a merge / batch / park question whose deliverable landed meanwhile is stale: withdrawn before the digest (never fails the tick)
     if (!o.dry) try { for (const c of closeLandedQuestions(state, { project: p })) tickLog(state, `${tag}: question ${c.q} withdrawn - ${c.why}`); } catch (e) { tickLog(state, `${tag}: stale questions: ${e.message}`); }
     ph.lap('questions');
     // RM-b-69 S2: a deliverable's PR closed without a merge, or open past policy.pr.stuck_h, asks the owner ONCE: reopen, park or drop (never fails the tick)
-    if (!o.dry) try { for (const x of askPrQuestions(state, { project: p })) tickLog(state, `${tag}: ${x.dlv} ${x.q ? `asked ${x.q}` : 'not asked'} - ${x.why}`); } catch (e) { tickLog(state, `${tag}: PR questions: ${e.message}`); }
+    if (!ph.skip('prq') && !o.dry) try { for (const x of askPrQuestions(state, { project: p })) tickLog(state, `${tag}: ${x.dlv} ${x.q ? `asked ${x.q}` : 'not asked'} - ${x.why}`); } catch (e) { tickLog(state, `${tag}: PR questions: ${e.message}`); }
     ph.lap('prq');
     // pr-ask S4 (DEC-a-706): an open, ready PR of an open deliverable with no GitHub auto-merge yet gets it (a draft marked ready, PRs opened
     // before this stage); a refusal is kept and asked again on a new head, once the PR can merge now, or an hour later (mergeland.mjs autoMergeOpen; never fails the tick);
     // hand-landing H1b: the controller's verdict (a refused tip; no accept under merge.review = controller) takes it back and keeps it off
-    if (!o.dry) try { for (const x of autoMergeOpen(state, { project: p, gh: o.gh || makeGh() })) tickLog(state, `${tag}: ${x.dlv} ${x.url}: auto-merge ${x.auto === 'on' ? 'on' : x.auto === 'held' ? `taken back - ${x.why}` : `refused - ${x.why}`}`); } catch (e) { tickLog(state, `${tag}: auto-merge: ${e.message}`); }
+    if (!ph.skip('automerge') && !o.dry) try { for (const x of autoMergeOpen(state, { project: p, gh: o.gh || makeGh() })) tickLog(state, `${tag}: ${x.dlv} ${x.url}: auto-merge ${x.auto === 'on' ? 'on' : x.auto === 'held' ? `taken back - ${x.why}` : `refused - ${x.why}`}`); } catch (e) { tickLog(state, `${tag}: auto-merge: ${e.message}`); }
     ph.lap('automerge');
     // lane-outputs items 7, 9, 10a: the asks of a run no supervisor ended (lost, killed) reach the Inbox; an answered ruling is written
     // into the stage brief that needs it (runasks.mjs; never fails the tick)
@@ -683,24 +733,30 @@ function tickPass(o, g = {}) {
     ph.lap('asks');
     // item 9 (MAIL-20, lanepaths.mjs tickPaths): finished work reaches a PR by code - unpushed commits pushed, the MERGE stage queued (P1;
     // P0 while a collision holds a queued run on the lane: lane-collide S1b, waitedMergeCli)
-    if (!o.dry || o.lanes) try { for (const x of tickPaths(state, { project: p, dry: !!o.dry, cli: waitedMergeCli(state, o.cli || metaCli(META_CMD)), ...(o.now ? { now: o.now().getTime() } : {}) })) tickLog(state, `${tag}: path to main ${x.id}: ${x.act} - ${x.note}`); } catch (e) { tickLog(state, `${tag}: path to main: ${e.message}`); }
+    if (!ph.skip('paths') && (!o.dry || o.lanes)) try { for (const x of tickPaths(state, { project: p, dry: !!o.dry, stop: ph.past('paths'), cli: waitedMergeCli(state, o.cli || metaCli(META_CMD)), ...(o.now ? { now: o.now().getTime() } : {}) })) tickLog(state, `${tag}: path to main ${x.id}: ${x.act} - ${x.note}`); } catch (e) { tickLog(state, `${tag}: path to main: ${e.message}`); }
     ph.lap('paths');
     // UI redesign 2026-11-20 (proposals.mjs tickProposals): a finished plan goes ahead inside its lane - the next open stage of an active,
     // idle lane queued by code, no owner card (a parked lane waits); never fails the tick
-    if (!o.dry) try { const st = loadState(state); for (const x of tickProposals(state, st.items, loadRoadmap(state), { cli: o.cli || metaCli(META_CMD), loc: [...(p.file ? ['--project', p.file] : []), '--state', state, '--as', 'launcher'] })) tickLog(state, `${tag}: plan of ${x.run} ${x.stage} on ${x.lane}: ${x.act} - ${x.note}`); } catch (e) { tickLog(state, `${tag}: plan stages: ${e.message}`); }
+    if (!ph.skip('plans') && !o.dry) try { const st = loadState(state); for (const x of tickProposals(state, st.items, loadRoadmap(state), { cli: o.cli || metaCli(META_CMD), loc: [...(p.file ? ['--project', p.file] : []), '--state', state, '--as', 'launcher'] })) tickLog(state, `${tag}: plan of ${x.run} ${x.stage} on ${x.lane}: ${x.act} - ${x.note}`); } catch (e) { tickLog(state, `${tag}: plan stages: ${e.message}`); }
     ph.lap('plans');
+    // tick-limit S2: the roadmap tree once per tick (buildTree asks git): the lanes walk's stages left and the stuck sweep's items. null = no
+    // roadmap item; an Error = it did not build (the stuck sweep logs it)
+    let tree;
+    const treeOf = () => { if (tree === undefined) try { tree = Object.keys(loadRoadmap(state).items).length ? buildTree({ stateDir: state, project: p }) : null; } catch (e) { tree = e; } return tree; };
     // lane norn-lifecycle item 5 (lifecycle.mjs): no lane sits - the orphan / stopped-and-landed / done-merged-and-old lanes archived by code
-    // before the digest (which then lists the idle and stopped ones for the check-in); never fails the tick
-    if (!o.dry || o.lanes) try { for (const x of tickLanes(state, { project: p, ...(o.now ? { now: o.now().getTime() } : {}) })) tickLog(state, x.act === 'unarchive' ? `${tag}: reopened ${x.id} - ${x.why}` : x.refused ? `${tag}: ${x.id} (${x.rule}) not archived: ${x.refused}` : `${tag}: archived ${x.id} (${x.rule}; worktree ${x.worktree}${x.at_risk ? ', at risk: ' + x.at_risk : ''}) - ${x.why}`); } catch (e) { tickLog(state, `${tag}: lanes: ${e.message}`); }
+    // before the digest (which then lists the idle and stopped ones for the check-in); never fails the tick. tick-limit S2: the roadmap's
+    // stages left go in (a tree that did not build: null, the probe of every quiet lane), so its probe skips a lane whose archive day is ahead
+    // - with none due tickLanes once left the roadmap unread and probed every quiet landed lane (M1: 129 lanes, not 5)
+    if (!ph.skip('lanes') && (!o.dry || o.lanes)) try { const tr = treeOf(); for (const x of tickLanes(state, { project: p, stop: ph.past('lanes'), roadmap: tr instanceof Error ? null : roadmapLeft(tr ? itemsOf(tr) : [], homeOf(state)?.id ?? null), ...(o.now ? { now: o.now().getTime() } : {}) })) tickLog(state, x.act === 'unarchive' ? `${tag}: reopened ${x.id} - ${x.why}` : x.refused ? `${tag}: ${x.id} (${x.rule}) not archived: ${x.refused}` : `${tag}: archived ${x.id} (${x.rule}; worktree ${x.worktree}${x.at_risk ? ', at risk: ' + x.at_risk : ''}) - ${x.why}`); } catch (e) { tickLog(state, `${tag}: lanes: ${e.message}`); }
     ph.lap('lanes');
     // lane-collide S1c: this home's collisions into collide.json (the digest reads it), the told mails, the stale corrections - after the
     // merge latch and the lane archive (a merged or archived lane is no open work), before the digest; never fails the tick
-    if (o.collide !== false && (!o.dry || o.collide)) try { const c = collidePass(state, p, { ledger: o.ledger, ...(o.now ? { now: o.now().getTime() } : {}) });
+    if (!ph.skip('collide') && o.collide !== false && (!o.dry || o.collide)) try { const c = collidePass(state, p, { ledger: o.ledger, ...(o.now ? { now: o.now().getTime() } : {}) });
       for (const l of [...c.told.map(id => `${id}: the later run told`), ...c.caveats.map(id => `${id}: a stale caveat gained the fact`), ...c.released.map(k => `claim ${k} released (no open work)`), ...c.closed.map(id => `${id}: closed with its outcome`)]) tickLog(state, `${tag}: collide ${l}`); }
     catch (e) { tickLog(state, `${tag}: collide: ${e.message}`); }
     ph.lap('collide');
     // lane-collide S2b: a fold that waited for a live run is applied once that run ended; never fails the tick
-    if (!o.dry) try { for (const x of foldPass(state, { project: p })) tickLog(state, x.refused ? `${tag}: collide ${x.col}: the pending fold is refused: ${x.refused}` : `${tag}: collide ${x.col}: lane ${x.lane} folded into lane ${x.into}`); }
+    if (!ph.skip('fold') && !o.dry) try { for (const x of foldPass(state, { project: p })) tickLog(state, x.refused ? `${tag}: collide ${x.col}: the pending fold is refused: ${x.refused}` : `${tag}: collide ${x.col}: lane ${x.lane} folded into lane ${x.into}`); }
     catch (e) { tickLog(state, `${tag}: collide fold: ${e.message}`); }
     ph.lap('fold');
     // tick-speed S1: the fill again after the upkeep that frees or queues work (lost runs swept, claims released, merges latched, MERGE and
@@ -709,7 +765,7 @@ function tickPass(o, g = {}) {
     ph.lap('refill');
     // META-CATCH S1: the stuck sweep (stuck.mjs) - the flags into stuck.json (the gate fact, the run refusal); one notice per new flag
     let road = null;   // lane-words S1: the derived items, also STATUS's lane lines (null when the tree did not build: no lane reads finished)
-    try { const tr = Object.keys(loadRoadmap(state).items).length ? buildTree({ stateDir: state, project: p }) : null; road = tr ? itemsOf(tr) : []; const sw = stuckSweep(state, road, { project: p.name }); if (sw.notices.length) g.stuck = sw.notices; }
+    try { const tr = treeOf(); if (tr instanceof Error) throw tr; road = tr ? itemsOf(tr) : []; const sw = stuckSweep(state, road, { project: p.name }); if (sw.notices.length) g.stuck = sw.notices; }
     catch (e) { tickLog(state, `${tag}: stuck sweep failed: ${e.message}`); }
     ph.lap('stuck');
     const start = new Date().toISOString(), resume = tryDigest(state, p);

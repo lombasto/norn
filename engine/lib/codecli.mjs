@@ -46,7 +46,8 @@ import { fail } from './clierr.mjs';
 import { foldable } from './codeusestore.mjs';
 import { timeCmd, timeFoldable, timeTop, timeFile, sessionsAt, TIME_USAGE } from './codetimestore.mjs';
 import { rankCmd, readRank, RANK_USAGE, RANK_FILE } from './coderank.mjs';
-import { useDir } from './codeuse.mjs';
+import { useDir, rustDir, RUST_PROFILE_NAME } from './codeuse.mjs';
+import { RUST_PARTS, covOf } from './rustbin.mjs';
 import { timeDir } from './codetime.mjs';
 import { meaningCmd, meaningOf, MEANING_USAGE } from './codemeaning.mjs';
 import { summaryCmd, SUMMARY_USAGE, readAreas, nextArea, inputsFile, summaryFile, triedFile } from './codesummary.mjs';
@@ -322,7 +323,7 @@ export function tickCode(p, state, { metaCmd, spawnFn, now = Date.now() } = {}) 
   if (!p?.file || !p.root) return null;
   let head;
   try { head = execFileSync('git', ['-C', projectHome(p), 'rev-parse', '--short=12', 'HEAD'], { encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch { return null; /* no git repo: nothing to index */ }
-  const said = [tickHistory(p, state, { metaCmd, spawnFn, now, head }), tickLinks(p, state, { metaCmd, spawnFn, now }), tickUse(p, state, { metaCmd, spawnFn, now }), tickTime(p, state, { metaCmd, spawnFn, now }), tickRank(p, state, { metaCmd, spawnFn, now }), tickSummary(p, state, { metaCmd, spawnFn, now, head })].filter(Boolean);
+  const said = [tickHistory(p, state, { metaCmd, spawnFn, now, head }), tickLinks(p, state, { metaCmd, spawnFn, now }), tickUse(p, state, { metaCmd, spawnFn, now }), tickRust(p, state, { metaCmd, spawnFn, now }), tickTime(p, state, { metaCmd, spawnFn, now }), tickRank(p, state, { metaCmd, spawnFn, now }), tickSummary(p, state, { metaCmd, spawnFn, now, head })].filter(Boolean);
   return said.length ? said.join('; ') : null;
 }
 function tickHistory(p, state, { metaCmd, spawnFn, now, head }) {
@@ -343,6 +344,13 @@ function tickHistory(p, state, { metaCmd, spawnFn, now, head }) {
 export const tickUse = (p, state, o = {}) => tickFold('use', foldable, p, state, o);
 export const tickTime = (p, state, o = {}) => tickFold('time', timeFoldable, p, state, o);
 function tickFold(store, can, p, state, o) { return can(state, o.now ?? Date.now()) ? startGapped(store, ['fold'], p, state, o) : null; }
+/** RM-a-95 S5: `norn code use rust export <part>` detached per Rust part whose profiles wait (codeuse.mjs rustUse writes them): one named
+ *  by a cov variant the store holds (what the export takes; an orphan it would only name again), not while one started in the last 15
+ *  minutes (the mark <state>/code/rust-<part>.started), so at most once a fold -> the tick-log words | null */
+export function tickRust(p, state, o = {}) {
+  const waits = part => { try { return fs.readdirSync(rustDir(state, part)).some(n => { const sha = RUST_PROFILE_NAME.exec(n)?.[1]; return sha && fs.existsSync(covOf(part, { source: sha, ...o.rust })); }); } catch { return false; /* no folder: no counted process of the part yet */ } };
+  return Object.keys(RUST_PARTS).filter(waits).map(part => startGapped('use', ['rust', 'export', part], p, state, { ...o, mark: `rust-${part}`, words: `code use rust export ${part}` })).filter(Boolean).join('; ') || null;
+}
 /** code-heat S6: `norn code rank --write` detached when rank.json is older than index.json, the use store's meta.json or the time store's
  *  (a missing store counts as never written; no index: nothing to rank), not while one started in the last 15 minutes -> the tick-log words | null */
 export function tickRank(p, state, o = {}) {

@@ -17,7 +17,7 @@ const DELEG = { line: '2 of 5 items done, delegating (2 subagents)', now: null, 
   pace: { state: 'delegating', label: 'delegating (2 subagents)', subagents: 2, elapsed_min: 30, budget_min: 90, words: 'waits on 2 subagents' } };
 const KIDS = [{ id: 'a1', kind: 'subagent', agentType: 'Explore', description: 'Find the feed route in the server', foreground: true, state: 'running', first: ago(9), last: ago(1), model: 'claude-opus-5-5' },
   { id: 'a2', kind: 'subagent', agentType: 'general-purpose', description: 'Write the lanes test', foreground: true, state: 'finished', first: ago(8), last: ago(4), model: 'claude-opus-5-5' }];
-const runs = () => ({ tree: [{ id: 'RUN-3', dwarf: { id: 'brokk', name: 'Brokk' }, kind: 'worker', executor: 'claude', model: 'claude-opus-5-5', lane: 'gen', stage: 'S1', state: 'running',
+const runs = () => ({ dwarves: { brokk: { id: 'brokk', name: 'Brokk' } }, tree: [{ id: 'RUN-3', dwarf: 'brokk', kind: 'worker', executor: 'claude', model: 'claude-opus-5-5', lane: 'gen', stage: 'S1', state: 'running',
   started: ago(30), project: 'kestrel', acts: { tools: 40, words: 900, commits: 1 }, children: KIDS, progress: DELEG }], queue: [], plan: { parts: [] } });
 const page = (run = null) => renderTab('runs', runs(), { now: NOW, projects: [], runsView: runsViewOf(new URLSearchParams()), run });
 const rowOf = (html, id) => html.match(new RegExp(`<tr class="rrow[^"]*" id="node-${id}"[^]*?<!--/row-->`))?.[0] ?? '';

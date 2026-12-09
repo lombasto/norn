@@ -1,6 +1,6 @@
 // Stage LANES (SPEC 4.2, Tests): the attention board as the page draws it - every group with its count (Old / Archived as links,
 // Parked / Done today off until asked), "Needs you" = the lanes the Inbox's isNeed rows name, the run strip (no legend footer: titles and the ? popover), the PR
-// track per step, no timer in the page module, nothing under engine/dash imports three.js, and in a private headless browser: 390 px
+// track per step, no timer in the page module, and in a private headless browser: 390 px
 // with no sideways scroll and 44 px actions in both looks on both grounds. Synthetic rows and the shared dash fixture only.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -65,6 +65,33 @@ test('every group from rows: its heading and count in page order; Old and Archiv
   assert.match(h, /id="lane-far"[^]*?class="lnow small" title="At home a: no run of it known here"><span class="prose pinline">At home a: no run of it known here</, 'another home\'s lane says where it runs');
   assert.match(h, /id="lane-halt"[^]*?class="lnow small" title="Stopped: red test - you move it next"><span class="prose pinline">Stopped: red test - you move it next</, 'the now line in plain words');
   for (const r of h.split('<div class="rowacts">').slice(1, -1)) assert.ok((r.split('</div>')[0].match(/<(button|a) /g) ?? []).length <= 3, 'at most 3 actions');
+});
+
+// lane-pr-wait (owner, 8 Dec: "says open inbox but no message in inbox"): the Needs you row's first button goes where the owner's
+// part is - the lane's question (Answer), else its Inbox row (row.inbox: lanes.mjs laneRows, the world's needs), else the PR that waits
+// for approval (Open PR). A lane with neither a row nor a PR draws no Open Inbox: the Inbox would hold nothing of it
+test('lane-pr-wait: Needs you draws Open Inbox only on a lane the Inbox holds a row of, on that row; a PR to approve opens the PR', () => {
+  const acts = l => { const h = renderTab('lanes', { lanes: [l], planned: [] }, { project: 'k', now: Date.now(), laneShow: ['needs'] }); return h.match(/<div class="rowacts">([^]*?)<\/div>/)[1]; };
+  const appr = { line: 'Waits for you: approve PR #12 (RUN-1, S1)', said: [dlvFact('pr', 12, 'blue', 'PR #12 open, awaits your approval')], st: { state: 'waits-you', reason: 'Waits for you: approve PR #12 (RUN-1, S1)', who: 'you' } };
+  const bare = acts(lane('bare', 'needs', { st: { state: 'waits-you' } }));
+  assert.doesNotMatch(bare, /Open Inbox|cw-panel/, 'no question, no Inbox row: no Open Inbox');
+  assert.match(acts(lane('held', 'needs', { inbox: 'DLV-b-9' })), /^<button class="primary" data-act="cw-panel" data-id="DLV-b-9">Open Inbox<\/button>/, 'an Inbox row: Open Inbox first, on that row of the window\'s panel');
+  assert.match(acts(lane('ask', 'needs', { ask: 'Q-7', inbox: 'Q-7' })), /^<button class="primary" data-act="cw-panel" data-id="Q-7">Answer<\/button>/, 'a question: Answer, on it');
+  const pr = acts(lane('appr', 'needs', appr));
+  assert.match(pr, /^<a class="btn primary" href="https:\/\/example\.invalid\/pr\/12" target="_blank" rel="noopener">Open PR<\/a>/, 'a PR waiting for approval: Open PR first');
+  assert.doesNotMatch(pr, /Open Inbox|cw-panel/, 'and no Open Inbox: the Inbox has no row of it');
+  assert.match(acts(lane('apin', 'needs', { ...appr, inbox: 'Q-3' })), /^<button class="primary" data-act="cw-panel" data-id="Q-3">Open Inbox<\/button>/, 'the same PR with an Inbox row of the lane: Open Inbox on that row');
+});
+
+// lane-pr-wait S2: a Parked row leads by the same rule (one helper for both groups): on 9 Dec cache-warm and ctx-1m were parked with no
+// question and no Inbox row, and both still led with Open Inbox onto nothing. Such a row offers its Feed and Archive
+test('lane-pr-wait S2: a Parked row draws Open Inbox only onto its Inbox row, Answer on its question, else Feed and Archive', () => {
+  const acts = l => { const h = renderTab('lanes', { lanes: [l], planned: [] }, { project: 'k', now: Date.now(), laneShow: ['parked'] }); return h.match(/<div class="rowacts">([^]*?)<\/div>/)[1]; };
+  const P = { state: 'parked', st: { state: 'parked', who: 'the check-in' } }, bare = acts(lane('rest', 'parked', P));
+  assert.doesNotMatch(bare, /Open Inbox|cw-panel/, 'no question, no Inbox row: no Open Inbox');
+  assert.deepEqual([...bare.matchAll(/>([^<>]+)<\/(?:button|a)>/g)].map(m => m[1]), ['Feed', 'Archive'], 'its Feed and Archive instead');
+  assert.match(acts(lane('rest', 'parked', { ...P, ask: 'Q-7', inbox: 'Q-7' })), /^<button class="primary" data-act="cw-panel" data-id="Q-7">Answer<\/button>/, 'a question: Answer, on it');
+  assert.match(acts(lane('rest', 'parked', { ...P, inbox: 'DLV-b-9' })), /^<button class="primary" data-act="cw-panel" data-id="DLV-b-9">Open Inbox<\/button>/, 'an Inbox row only: Open Inbox on that row');
 });
 
 test('Needs you = the lanes the Inbox\'s isNeed rows name; its count is never above the badge', { timeout: 120000 }, async () => {
@@ -156,13 +183,9 @@ test('the lane drawers close with closeBtn (no text Close)', () => {
   for (const a of ['lane-file-close']) assert.match(src, new RegExp(`closeBtn\\('data-act="${a}"'\\)`), a);
 });
 
-test('no timer in the Lanes page module (the elapsed bar is a CSS animation); nothing under engine/dash imports three.js', () => {
+test('no timer in the Lanes page module (the elapsed bar is a CSS animation; the three.js grep of engine/dash is in tests/repo-greps.test.mjs)', () => {
   for (const f of ['lanes.mjs', 'lanes-acts.mjs']) assert.ok(!/setInterval|setTimeout|requestAnimationFrame/.test(fs.readFileSync(path.join(DASH, 'pages', f), 'utf8')), f);
   assert.match(page(), /<span class="ebar" role="img" aria-label="\d+ of 60 min"><i style="--from:[\d.]+%;--dur:\d+s"><\/i><\/span>/, 'the bar carries its start and its duration');
-  const walk = d => fs.readdirSync(d, { withFileTypes: true }).flatMap(e => e.isDirectory() ? walk(path.join(d, e.name)) : [path.join(d, e.name)]);
-  const src = walk(DASH).filter(f => /\.(mjs|js|html)$/.test(f));
-  for (const f of src) assert.ok(!/from\s+['"][^'"]*three[^'"]*['"]|import\(['"][^'"]*three/.test(fs.readFileSync(f, 'utf8')), `${path.relative(DASH, f)} imports three.js`);
-  assert.ok(!walk(path.join(DASH, 'vendor')).some(f => /three/i.test(path.basename(f))), 'no three.js file is vendored');
 });
 
 test('the browser at 390 px: no sideways scroll and every row action at least 44 px tall, in both looks on both grounds', { skip: skipWhy, timeout: 240000 }, async () => {

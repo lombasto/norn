@@ -21,7 +21,8 @@ export const sortLanes = rows => rows.sort((a, b) => String(b.at ?? '').localeCo
 /**
  * The Lanes rows: one per lane record of the world (lanestate.mjs laneWorld, or the dashboard's worldOf; an archived lane only with
  * all), in sortLanes order. A row is the lane's identity { name, id, state (the record's), data, created }, its subject run (run =
- * st.run: who runs it, run_state, started, budget_min), its run strip (runs, runs_total, ask), priority and position (queueOf: its
+ * st.run: who runs it, run_state, started, budget_min), its run strip (runs, runs_total, ask), its first Inbox row (inbox: the world's
+ * needs - the Needs you row's Open Inbox opens it; none = no Open Inbox), priority and position (queueOf: its
  * place in the fill order while it is queued; fixes: prcache.mjs fixFacts, the fill's order) and `st` = its laneState - the
  * state, reason, who, group, facts and acts every reader prints. line (stateLine) and said are joined here, because the browser
  * imports no engine/lib module. said = st.facts as the row prints them, one entry per fact in their order: { key, tone, words
@@ -41,7 +42,7 @@ export function laneRows(world, { all = false, pick = null, fixes = null } = {})
     return { name: st.lane, id: l.id, state: l.state, data: l.data, created: l.created, run: st.run, ...(r ? doerOf(r) : { dwarf: null, kind_word: null }), executor: r?.data.executor ?? null, agent: r?.data.agent ?? null,
       model: r ? r.end?.model ?? r.data.model ?? null : null, effort: r ? r.end?.effort ?? r.data.effort ?? null : null, run_state: r?.state ?? null, started: r?.created ?? null, budget_min: r?.data.budget_min ?? null,
       at: r && LIVE.includes(r.state) ? r.created : st.since ?? l.updated, runs: (strips[st.lane] ?? []).slice(-STRIP), runs_total: strips[st.lane]?.length ?? 0,
-      ask: pq && world.items[pq]?.state === 'open' ? pq : asks[st.lane] ?? null, priority: priorityOf(r), position: pos[st.run] ?? null,
+      ask: pq && world.items[pq]?.state === 'open' ? pq : asks[st.lane] ?? null, inbox: world.needs?.[st.lane]?.[0] ?? null, priority: priorityOf(r), position: pos[st.run] ?? null,
       st, line: stateLine(st), said: st.facts.map(f => ({ key: f.key, tone: f.tone, words: factWords(f, st), ...(st.reason.includes(f.words) ? { in_line: true } : {}), ...(f.track ? { track: f.track } : {}) })) };
   }));
 }

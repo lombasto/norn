@@ -24,11 +24,19 @@ test('rows: one per ended worker run with its facts; a check-in, a MERGE, a help
   const skipped = [run({ data: { kind: 'checkin' } }), run({ data: { stage: 'MERGE' } }), run({ data: { role: 'helper' } }), run({ state: 'running' }), run({ start: -100 })];
   const rows = runRows({ runs: [r, ...skipped], merged: [{ project: 'p', run: 'RUN-b-1' }] }, { since: T0 });
   assert.equal(rows.length, 1);
-  assert.deepEqual(rows[0], { id: 'RUN-b-1', project: 'p', lane: 'L', stage: 'S1', dwarf: 'Brokk Ironhand', dwarf_id: 'D-1', at: at(10), role: 'implementer', config: 'opus/high', model: 'opus', effort: 'high',
+  assert.deepEqual(rows[0], { id: 'RUN-b-1', project: 'p', lane: 'L', stage: 'S1', dwarf: 'Brokk Ironhand', dwarf_id: 'D-1', at: at(10), role: 'implementer', agent_role: null, config: 'opus/high', model: 'opus', effort: 'high',
     class: 'implementation', brief_stats: BS, attempt: 'resume', outcome: 'done', landed: true, tokens: 400, usd: 1.5, diff: { files: 2, added: 30, removed: 5 },
     slop: { block: 0, warn: 1, info: 2 }, refusals: null, reds: 0, redo_of: null, redo_by: [], questions: null, minutes: 30, ctx_peak: 150000 });
   assert.equal(runRows({ runs: [run({ state: 'killed' })] })[0].outcome, 'killed', 'a killed or lost run is ended, its state its outcome');
-  assert.equal(runRows({ runs: [run({ data: { agent: 'norn-planner' } })] })[0].role, 'planner', 'the role is the resolved agent role (ctxRole)');
+  assert.equal(runRows({ runs: [run({ data: { agent: 'norn-planner' } })] })[0].role, 'planner', 'a start with no agent_role: the role is derived (ctxRole)');
+});
+
+test('rows: the role is the start\'s agent_role when it holds one; a start without it derives the role and counts as "not recorded"', () => {
+  const rec = run({ data: { agent_role: 'runner', agent: 'norn-planner' } }), old = run({ data: { agent: 'norn-planner' } });
+  const [a, b] = runRows({ runs: [rec, old] });
+  assert.equal(a.role, 'runner', 'the recorded field wins over the agent name'); assert.equal(a.agent_role, 'runner');
+  assert.equal(b.role, 'planner'); assert.equal(b.agent_role, null);
+  assert.equal(missingOf([a, b]).agent_role, 1);
 });
 
 test('rows: redo_by, reds, scope refusals (not watch ones) and ask.run questions are counted per run, per project', () => {

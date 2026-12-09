@@ -129,6 +129,11 @@ const landedStages = (runs, branches, W) => { const last = new Map();
   for (const r of runs.filter(r => !QUEUED.includes(r.state)).sort((a, b) => runTs(a) - runTs(b))) { const k = `${r.data?.lane || ''}/${r.data?.stage || '(run)'}`; last.set(k, { r, built: last.get(k)?.built || madeCommit(r) }); }
   return new Map([...last.values()].map(({ r, built }) => [r.id, landedRun(r, built, branches, W)]).filter(x => x[1])); };
 const firstWord = s => String(s).trim().split(/\s+/)[0].toUpperCase();
+// road-match S1 (RM-b-87 S1): a declared row may name the lane that builds it, <lane>/<stage> <words> (lane = the first word up to its
+// last /, so b/x/S1 is home b's lane x). Words alone cannot: lane bg-wait's own S1 hid RM-b-87's declared S1, so the item read shipped
+// while that stage was never built. -> { lane (null: any lane carries it), key (the row without its lane), word (the stage word, upper) }
+export const declaredStage = row => { const t = String(row).trim(), w = t.split(/\s+/)[0], i = w.lastIndexOf('/');
+  return i > 0 && i < w.length - 1 ? { lane: w.slice(0, i), key: t.slice(i + 1), word: w.slice(i + 1).toUpperCase() } : { lane: null, key: t, word: w.toUpperCase() }; };
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : w.endsWith('h') ? 'es' : 's'}`;
 
 /**
@@ -152,9 +157,10 @@ export function worldOf({ now = Date.now(), items = {}, dlv = [], branches = {},
 // DEC-a-808: when main got a deliverable, for the stuck fold's merge of a branch on main with no time of its own (no git call: the
 // row's merge, its merged PR's, else the supersede)
 const mainTsOf = d => Date.parse(d.merged_at || (d.prs || []).find(p => p.merged_at)?.merged_at || d.superseded?.at || '') || null;
+const supOf = d => !!d.superseded || d.record_state === 'superseded', onMainOf = d => supOf(d) || d.state === 'merged' || d.state === 'installed';
 
 /** the runs, DLVs and branches an item's links reach (a lane brings its runs + DLVs), its landed stages (last run id -> landedRun) and its merges:
- * mergesOf + every landed stage (a merge of the episode, as a branch on main: DEC-a-808). S3a F2: one list, read by derive and norn stuck --replay */
+ * mergesOf + every landed stage (a merge of the episode, as a branch on main: DEC-a-808) + a done run's next merge of its lane (S6). S3a F2: one list, read by derive and norn stuck --replay */
 export function reach(node, W) {
   const L = linksOf(node.links);
   const runIds = new Set(L.run);
@@ -166,7 +172,7 @@ export function reach(node, W) {
   for (const d of dlvs) {
     // RM-b-69: dropped = ended, NOT on main: the item reads as if that deliverable were not there (not shipped, not 'waits for its merge')
     if (d.dropped || d.record_state === 'dropped') continue;
-    const sup = !!d.superseded || d.record_state === 'superseded', onMain = sup || d.state === 'merged' || d.state === 'installed';   // unknown = cannot tell: not on main
+    const sup = supOf(d), onMain = onMainOf(d);   // unknown = cannot tell: not on main
     const tgtInstall = W.hasInstall && d.target !== 'main';
     br.set(d.branch, { name: d.branch, dlv: d.id, state: sup ? 'superseded' : d.state, on_main: onMain, at_target: sup || (tgtInstall ? d.state === 'installed' : onMain),
       days: d.days ?? null, ts: Date.parse(d.done_utc || '') || null, merges: d.merges.map(Date.parse), reverted: d.reverted ?? null, on_main_ts: onMain ? mainTsOf(d) : null });
@@ -178,7 +184,16 @@ export function reach(node, W) {
     br.set(b, { name: b, dlv: null, state, on_main: onMain, at_target: W.hasInstall ? state === 'installed' : onMain, days: null, ts: g?.ref_date ?? null, merges: [] });
   }
   const branches = [...br.values()], landed = landedStages(runs, branches, W);
-  return { L, runs, branches, landed, merges: [...mergesOf(runs, branches), ...[...landed.values()].map(l => l.ts)] };
+  // S6 (TRIAGE-P9 N2): `norn run --item` links the RUN, not its lane, so that lane's deliverable is in no list above and its merge never
+  // ended the episode. A done run that made a commit: the first merge after its end of a deliverable of its lane not reached already (a
+  // lane link brings them) is a merge of the item - a time only, no branch row; an earlier merge is an earlier stage's (landedRun's rule)
+  const seen = new Set(branches.map(b => b.dlv)), byRun = new Set();
+  for (const r of runs.filter(r => r.state === 'exited' && r.end?.outcome === 'done' && madeCommit(r))) {
+    const end = runTs(r), t = (W.dlvByLane[r.data?.lane] || []).filter(d => !seen.has(d.id) && !d.dropped && d.record_state !== 'dropped')
+      .flatMap(d => d.merges.length ? d.merges.map(Date.parse) : onMainOf(d) ? [mainTsOf(d)] : []).filter(x => x > end).sort((a, b) => a - b)[0];
+    if (t) byRun.add(t);
+  }
+  return { L, runs, branches, landed, merges: [...mergesOf(runs, branches), ...[...landed.values()].map(l => l.ts), ...byRun] };
 }
 
 /**
@@ -200,7 +215,9 @@ export function derive(node, W) {
   const ran = [...sm.values()];
   for (const s of ran) { const l = landed.get(s.run); if (l) { s.state = 'done'; s.landed = l; } }
   const word = r => (landed.has(r.id) ? 'done' : runWord(r));
-  const planned = (node.stages || []).filter(n => !ran.some(s => firstWord(s.key) === firstWord(n))).map(key => ({ key, lane: null, runs: 0, state: 'planned' }));
+  // a declared row is carried by a ran stage of its first word - of its own lane when it names one (W.lane: b/x = this home's x)
+  const carries = (d, s) => firstWord(s.key) === d.word && (!d.lane || (!!s.lane && W.lane(s.lane) === W.lane(d.lane)));
+  const planned = (node.stages || []).map(declaredStage).filter(d => !ran.some(s => carries(d, s))).map(({ key, lane }) => ({ key, lane, runs: 0, state: 'planned' }));
   const stages = [...ran, ...planned];
   const B = branches.filter(b => b.state !== 'gone'), onMain = B.length > 0 && B.every(b => b.on_main);
   const qOpen = L.q.filter(id => W.items[id]?.state === 'open');

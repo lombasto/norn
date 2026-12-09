@@ -19,11 +19,12 @@ const DASH = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'engi
 const NOW = Date.parse('2026-11-23T12:00:00Z'), ago = x => new Date(NOW - x * 60000).toISOString();
 const items = n => Array.from({ length: n }, (_, i) => ({ n: i + 1, title: `item ${i + 1}`, state: i < 2 ? 'done' : i === 2 ? 'doing' : 'open' }));
 const data = () => ({
-  tree: [{ id: 'RUN-2', dwarf: { id: 'brokk', name: 'Brokk' }, agent: 'kestrel-implementer', priority: 'P1', kind: 'worker', executor: 'claude', model: 'claude-opus-5-5', effort: 'medium',
+  tree: [{ id: 'RUN-2', dwarf: 'brokk', agent: 'kestrel-implementer', priority: 'P1', kind: 'worker', executor: 'claude', model: 'claude-opus-5-5', effort: 'medium',
     lane: 'gen-water', stage: 'S3', state: 'running', started: ago(41), project: 'kestrel', acts: { tools: 212, words: 3100, commits: 4 }, children: [],
     progress: { line: 'wiring the reporter', items: items(7), done: 2, total: 7, pace: { state: 'on track', label: 'on track', elapsed_min: 41, budget_min: 90, sessions: 2, handoffs: 1 }, alarms: [] } },
   { id: 'RUN-1', kind_word: 'check-in', kind: 'worker', executor: 'claude', lane: 'old', state: 'exited', outcome: 'done', started: ago(90), ended: ago(60), project: 'kestrel', children: [] }],
-  queue: [{ id: 'RUN-9', dwarf: { id: 'eitri', name: 'Eitri' }, kind: 'worker', lane: 'gen', stage: 'G2', queued: ago(25), project: 'kestrel' }],
+  dwarves: { brokk: { id: 'brokk', name: 'Brokk' }, eitri: { id: 'eitri', name: 'Eitri' } },
+  queue: [{ id: 'RUN-9', dwarf: 'eitri', kind: 'worker', lane: 'gen', stage: 'G2', queued: ago(25), project: 'kestrel' }],
   plan: { parts: [{ project: 'kestrel', priorities: ['P0', 'P1', 'P2'], upnext: [{ id: 'RUN-9', position: 1, status: 'waiting', priority: 'P1', estimate: { word: '~40 min' } }] }] },
 });
 const page = (run = null) => renderTab('runs', data(), { now: NOW, projects: [], runsView: runsViewOf(new URLSearchParams()), run });
@@ -158,7 +159,7 @@ test('runs-look S1: the drawer explains each look reason - a tool-spam alarm wit
   const cards = [...sec.matchAll(/<div class="rd-alarm[^"]*" role="alert">[^]*?<!--\/look-->/g)].map(m => m[0]);
   assert.equal(cards.length, 2, 'the pace and the alarm, one card each');
   // readable-text S4: measured / compared with / fixes go through the renderer - their words read as text here (txt), the marks in the S4 rows
-  const txt = h => h.replace(/<button[^>]*class="pcopy"[^>]*>[^<]*<\/button>/g, '').replace(/<[^>]+>/g, '').replace(/\u00a0/g, ' ');
+  const txt = h => h.replace(/<button[^>]*class="pcopy"[^>]*>[\s\S]*?<\/button>/g, '').replace(/<[^>]+>/g, '').replace(/\u00a0/g, ' ');
   assert.match(txt(cards[0]), /stalled[^]*measuredno commit, edit or test change for 52 min[^]*compared withthe stall line[^]*may be finea long read[^]*You can: open its Feed \/ mail it/);
   const t = cards[1];
   assert.match(txt(t), /measured69 % of its cache reads are tool output \(test runner 60 %\)/);

@@ -6,12 +6,13 @@
 // one at a time - the conversation view (chatview.mjs, controller-window L3) is the component built on them; chatHead its head (the picker and the session's numbers, X2b); sideBox and the rows the inbox panel's Now and Orders views. C3: approval cards (Approve once / Deny -> POST /api/chat/approve)
 // and done cards (Undo -> POST /api/chat/undo) come from the chat profile's outbox lines; a card without a verb keeps its button disabled.
 import { dodChips, hoChip } from './widgets.mjs';   // META-DOD 1: a run's Ready / Done chips; the live hand-off chip
-import { dwarfName, runWho, fmtTime } from './cells.mjs';   // DWARVES 3.3: who ran a run
+import { dwarfName, runWho, fmtTime, plural } from './cells.mjs';   // DWARVES 3.3: who ran a run
 import { renderProse } from './prose.mjs';   // readable-text S5: the one renderer of a text (the Inbox's), no linker of its own
+import { icon } from './icons.mjs';   // cw-looks B4: the window's icons on its Retry, its "..." head's buttons; B5: the run rows', the options' star
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fin = v => typeof v === 'number' && Number.isFinite(v);
 const kTok = n => (fin(n) ? `${Math.round(n / 1000)}k` : '-');
-const base = p => String(p).split('/').pop();
+const base = p => String(p).split(/[\\/]/).pop();
 
 // [filter id, label]; a filter shows one category (everything = all). Categories: chat (you + controller), needs, checkin, run, merge
 export const HOME_FILTERS = [['all', 'everything'], ['talk', 'you + controller'], ['needs', 'needs you'], ['checkin', 'check-ins'], ['run', 'runs'], ['merge', 'merges']];
@@ -178,13 +179,42 @@ const rid = id => `<a href="#" class="id" data-rid="${esc(id)}">${esc(id)}</a>`;
 // the Inbox's question body reads the same here: a message or a body as a block (lists, tables, code), a line inside a card inline
 const pcx = (ctx, p = ctx.project) => ({ ...(ctx.prose?.[p] || {}), project: p, sanitize: ctx.sanitize });
 const block = (t, ctx) => renderProse(t, pcx(ctx)), line = (t, ctx) => renderProse(t, { ...pcx(ctx), inline: true });
-// readable-text R1: an answer button's text reads as the Inbox's option (code, values, chips) but a <button> may hold no <a> and no
-// <button>: its marks drawn without links - a path's copy button dropped, a chip's anchor / button unwrapped to its label, and no data-*
-// left for the page to act on (inbox-acts.mjs swaps a .ppath[data-path] into a button) - so a tap anywhere on it answers
-const flat = h => h.replace(/<button\b[^>]*class="pcopy"[^>]*>[\s\S]*?<\/button>/g, '').replace(/<\/?(?:a|button)\b[^>]*>/g, '').replace(/ (?:data-[\w-]+|href|target|rel)="[^"]*"/g, '');
 const tag = (cls, word) => `<span class="tag tag-${cls}">${esc(word)}</span>`;
+// cw-looks B5 (LOOK F10: "the same question is word buttons in the thread and radio cards in the panel"): ONE question component - the
+// option rows and the one Answer - drawn by the inbox panel's card (pages/inbox.mjs) and the thread's question row alike; the page's
+// pick (pages/inbox-acts.mjs pickPaint) marks both, and both Answers are the one act
+// an option = one row: its radio mark, its key, then its title (the recommended one marked by the star and the word: B3, LOOK F10 - the
+// needs token said "open" too), its pictures, its cost and why in the muted ink.
+// inbox-live S3 (owner: "click to select the card itself"): pick = the question can still be answered here, so the card is a radio of
+// its question's group - never drawn selected (the recommended one neither); the page holds the selection (pages/inbox-acts.mjs
+// pickPaint) and the first card takes the Tab until one is selected. data-text = the answer text the card's Answer sends.
+// controller-window I2 (PLAN 3.6): an option's pictures - the real paths GET /api/inbox judged inside the allowed roots, each loaded through
+// GET /api/file (never a raw path in the page) as the thread's shots are, with no link of its own (the card is a radio: a tap selects it);
+// the ones it withheld are said, not drawn
+const optPics = (o, q) => (o.images?.length ? `<div class="shots opics">${o.images.map(p => { const u = fileUrl(q.project, p);
+  return `<figure class="shot"><img src="${esc(u)}" alt="${esc(`(${o.key}) ${base(p)}`)}" loading="lazy"></figure>`; }).join('')}</div>` : '')
+  + (o.images_out ? `<div class="small mute opicsout">${plural(o.images_out, 'picture')} not shown: outside the folders the dashboard may show, missing, or not an image</div>` : '');
+function optCard(o, rk, q, px, pick, i) {
+  const k = o.key, rec = k === rk, cost = o.cost;
+  const radio = pick ? ` role="radio" aria-checked="false" tabindex="${i ? -1 : 0}" data-id="${esc(q.id)}" data-text="${esc(`(${k}) ${o.text ?? ''}`)}"` : '';
+  return `<div class="opt${rec ? ' rec' : ''}" data-key="${esc(k)}"${radio}><div class="ohead"><b class="okey">${esc(k)}</b><div class="obody"><div class="otitle">${renderProse(o.text, px)}${rec ? `<span class="orec">${icon('star', 12)}recommended${recFrom(q.recommend) ? ` · ${esc(recFrom(q.recommend))}` : ''}</span>` : ''}${o.added_by ? `<span class="small mute qadded">added by ${esc(o.added_by)}</span>` : ''}</div>${optPics(o, q)}
+    ${cost ? `<div class="ocost"><span class="olab">cost</span>${renderProse(cost, px)}</div>` : ''}${rec && q.recommend.why ? `<div class="owhy"><span class="olab">why</span>${renderProse(q.recommend.why, px)}</div>` : ''}</div></div></div>`;
+}
+export const recFrom = r => (!r?.from ? '' : r.from === 'source' ? 'plan default' : r.from === 'checkin' || r.from === 'controller' ? "the controller's own" : `${r.from}'s own`);
+/** a question's option rows: a radio group while it can be answered here (pick), else the plain rows */
+export const qOpts = (q, px, pick) => { const { key: rk = null } = q.recommend ?? {};
+  return `<div class="opts"${pick ? ` role="radiogroup" aria-label="Options of ${esc(q.id)}" data-id="${esc(q.id)}"` : ''}>${(q.options || []).map((o, i) => optCard(o, rk, q, px, pick, i)).join('')}</div>`; };
+// B3 (LOOK F10): the question's ONE primary - it sends the picked option ("Answer (c)", pickPaint writes the key in) or the words; off with neither, saying why
+const ANS_OFF = 'Pick an option or write your answer';
+export const answerBtn = q => `<button class="primary" data-act="answer" data-project="${esc(q.project)}" data-id="${esc(q.id)}" disabled title="${ANS_OFF}">${icon('tick')}Answer</button>`;
 const SHORT = m => String(m ?? '').replace(/^claude-/, '').replace(/-\d.*$/, '');
-const OUT = { done: ['ok', 'DONE'], stopped: ['bad', 'STOPPED'], handoff: ['run', 'HANDOFF'], killed: ['bad', 'KILLED'], lost: ['bad', 'LOST'] };
+// cw-looks B5 (LOOK F9, F26, owner choice 9): a run or merge row is ONE quiet line - its icon (play started; done, stop, or retry for a
+// hand-off, at its end; merge for a merge), the id, the worker and lane, a note cut to the line, the time always at its right end. No
+// pixel tag: the eye goes to the one loud row, what needs the owner. B6 (the controller's look at B5) + B7: a started run's mark is the
+// head's busy mark, the accent dot with its ring (the 12 px play read as a disclosure arrow before a row that opens nothing); the line's whole words
+// (full: the note's plain words) are its title, so a cut line is read on hover (a phone wraps it: base.css)
+const END = { done: ['done', 'ok'], stopped: ['stop', 'bad'], killed: ['stop', 'bad'], lost: ['stop', 'bad'], handoff: ['retry', 'run'] };
+const runLine = (e, ctx, ic, note, full) => `<div class="runline" title="${esc([e.run, ctx.dwarves?.[e.dwarf]?.name, e.lane, e.stage !== 'MERGE' && e.stage, full, fmtTime(e.ts)].filter(Boolean).join(' · '))}">${e.stage === 'MERGE' || e.cat === 'merge' ? icon('merge', 12) : ic === 'dot' ? '<i class="rdot" aria-hidden="true"></i>' : icon(ic, 12)}${rid(e.run)}${dwarfName(ctx.dwarves?.[e.dwarf] ?? null)}${e.lane ? ` <b>${esc(e.lane)}</b>` : ''}${e.stage && e.stage !== 'MERGE' ? ` · ${esc(e.stage)}` : ''}${note ? `<span class="rnote">${note}</span>` : ''}<span class="rtime">${fmtTime(e.ts)}</span></div>`;
 
 const APPROVAL_SAID = { approved: 'approved once', denied: 'denied', timeout: 'no tap in time - denied' };
 const UNDO_SAID = { revoke: 'revoke the directive', stop: 'withdraw the queued run', requeue: 'put the run back on its old conditions' };
@@ -215,8 +245,9 @@ export function createOutbox() {
 // a refused send's one button: it sends the same words again (a reload instead, beside it, when the page is too old to send)
 export const retryBtn = (act, data = {}) => `<button class="ghost" data-act="${esc(act)}"${Object.entries(data).map(([k, v]) => ` data-${k}="${esc(v)}"`).join('')}>Retry</button>`;
 // the owner's words in the thread from the tap on, until the server's own line replaces them; S14: refused, they stay, marked failed
-// with the reason and a Retry (f: the outbox entry)
-export const sendingRow = (text, f = null) => (f ? `<li class="ev ev-you ev-failed" data-cat="chat" role="alert"><div class="who">you · not sent: ${esc(f.msg)}</div><div class="bubble txt">${esc(text)}</div><div class="small qretry">${retryBtn('chat-retry')}${f.stale ? ` ${reloadBtn}` : ''}</div></li>`
+// with the reason and a Retry (f: the outbox entry). cw-looks B4 (F12): said here only (no page banner, the words not back in the box), so
+// its Retry is the one act: the retry icon and its word, 28 px (cwindow.css)
+export const sendingRow = (text, f = null) => (f ? `<li class="ev ev-you ev-failed" data-cat="chat" role="alert"><div class="who">you · not sent: ${esc(f.msg)}</div><div class="bubble txt">${esc(text)}</div><div class="small qretry"><button class="ghost retry" data-act="chat-retry">${icon('retry')}Retry</button>${f.stale ? ` ${reloadBtn}` : ''}</div></li>`
   : `<li class="ev ev-you ev-sending" data-cat="chat"><div class="who">you · sending ...</div><div class="bubble txt">${esc(text)}</div></li>`);
 // S14: a directive on its way stands first in the Records page's directive table, in a record row's six cells (pages/ledger.mjs row):
 // "sending", then the server's row at the next paint - or "not sent", the reason and a Retry (it opens the box again with the words)
@@ -294,22 +325,20 @@ function card(e, ctx) {
     return `<span class="line">new session${e.forced ? ` (forced at ${kTok(e.ctx_from)})` : ''} · carried over ${carried} · context ${kTok(e.ctx_from)} → ${fin(e.ctx_to) ? kTok(e.ctx_to) : '…'}${e.file ? ` · <a href="${esc(fileUrl(ctx.project, e.file))}" target="_blank" rel="noopener" title="the hand-off file">hand-off ${esc(e.n)}</a>` : ''} · ${at}</span>`; }
   if (e.kind === 'interrupt') return `<span class="line">stopped by you · ${at}</span>`;
   if (e.kind === 'stop') return `<span class="line">chat ${e.why === 'idle' ? 'idle - stopped; the next message resumes it' : `stopped (${esc(e.why ?? '?')}${fin(e.code) ? ` ${e.code}` : ''})`} · ${at}</span>`;
-  if (e.kind === 'checkin') return `<details class="ck" data-ck="${esc(e.ts)}"${ctx.open?.has?.(e.key) ? ' open' : ''}><summary class="line">check-in${e.ckrun ? ` ${rid(e.ckrun)}` : ''} · ${at} · ${e.line ? line(e.line, ctx) : 'no run record'}</summary>`
+  if (e.kind === 'checkin') return `<details class="ck" data-ck="${esc(e.ts)}"${ctx.open?.has?.(e.key) ? ' open' : ''}><summary class="line" title="Show the check-in">check-in${e.ckrun ? ` ${rid(e.ckrun)}` : ''} · ${at} · ${e.line ? line(e.line, ctx) : 'no run record'}<span class="ckmark">${icon('right', 12)}${icon('down', 12)}</span></summary>`
     + `<div class="ck-full">${checkinBody(ctx.full?.get?.(e.ts), ctx)}</div></details>`;
-  const who = `${e.stage === 'MERGE' || e.cat === 'merge' ? tag('merge', 'MERGE') : ''}${rid(e.run)}${dwarfName(ctx.dwarves?.[e.dwarf] ?? null)}${e.lane ? ` <b>${esc(e.lane)}</b>` : ''}${e.stage && e.stage !== 'MERGE' ? ` · ${esc(e.stage)}` : ''}`;
-  if (e.kind === 'run-start') return `<div class="head">${tag('run', 'STARTED')}${who}<span class="spacer"></span><span class="mute small">${at}</span></div>
-    <div class="txt small mute">${[e.executor, SHORT(e.model), e.effort].filter(Boolean).map(esc).join(' · ') || '-'}</div>`;
-  if (e.kind === 'run-end') { const [c, w] = OUT[e.outcome] ?? ['idle', String(e.outcome ?? 'ended').toUpperCase()];
-    return `<div class="head">${tag(c, w)}${who}<span class="spacer"></span><span class="mute small">${at}</span></div>${e.why ? `<div class="txt">${line(e.why, ctx)}</div>` : ''}${e.dod_ready || e.dod ? `<div class="txt">${dodChips(e.dod_ready, e.dod, { evidence: true })}</div>` : ''}${shots(e.images, ctx.project)}`; }
+  if (e.kind === 'run-start') { const w = [e.executor, SHORT(e.model), e.effort].filter(Boolean).join(' · '); return runLine(e, ctx, 'dot', esc(w), w); }
+  if (e.kind === 'run-end') { const [ic, c] = END[e.outcome] ?? ['stop', 'idle'];
+    return runLine(e, ctx, ic, `<span class="rout ${c}">${esc(e.outcome ?? 'ended')}</span>${e.why ? ` ${line(e.why, ctx)}` : ''}${e.dod_ready || e.dod ? ` ${dodChips(e.dod_ready, e.dod, { evidence: true })}` : ''}`, [e.outcome ?? 'ended', e.why].filter(Boolean).join(' ')) + shots(e.images, ctx.project); }
   // inbox-thread S7: a question closed with a reply the owner has not read (the Inbox keeps it, resolved): the reply and Got it, no answer buttons
   if (e.kind === 'question' && e.resolved) return `<div class="head">${tag('ok', 'RESOLVED')}${rid(e.id)} <b class="ttl">${line(e.title, ctx)}</b><span class="spacer"></span><span class="mute small">${esc(e.lane ?? '')} · ${at}</span></div>
     <div class="txt"><span class="mute">${esc(e.closing.who === 'checkin' ? 'controller (check-in)' : e.closing.who)}:</span> ${line(e.closing.text, ctx)}</div>
-    <div class="acts"><button class="primary" data-act="got-it" data-project="${esc(e.project ?? ctx.project)}" data-id="${esc(e.id)}" data-seen="${esc(e.closing.seq)}">Got it</button><button class="ghost" data-act="cw-panel" data-id="${esc(e.id)}">open</button></div>`;
-  if (e.kind === 'question') { const { key: rk = null } = e.recommend ?? {}, pj = e.project ?? ctx.project;   // the body as the Inbox draws it (pages/inbox.mjs proseCx)
+    <div class="acts"><button class="primary" data-act="got-it" data-project="${esc(e.project ?? ctx.project)}" data-id="${esc(e.id)}" data-seen="${esc(e.closing.seq)}">Got it</button><button class="ghost" data-act="cw-panel" data-id="${esc(e.id)}">${icon('go', 14)}open</button></div>`;
+  // B5: the card's option rows and its one Answer in a .q (the page's pick finds both there); the words go in the panel, opened on it
+  if (e.kind === 'question') { const pj = e.project ?? ctx.project, q = { ...e, project: pj };   // the body as the Inbox draws it (pages/inbox.mjs proseCx)
     return `<div class="head">${tag('needs', 'NEEDS YOU')}${rid(e.id)} <b class="ttl">${line(e.title, ctx)}</b><span class="spacer"></span><span class="mute small">${esc(e.lane ?? '')} · ${at}</span></div>
-    ${e.body ? `<div class="txt">${renderProse(e.body, { ...pcx(ctx, pj), clamp: true, key: `${pj}:${e.id}` })}</div>` : ''}<div class="acts">${(e.options || []).map(o => { const k = o.key, t = o.text ?? '';
-      return `<button class="${k === rk ? 'primary rec' : ''}" data-act="answer" data-project="${esc(pj)}" data-id="${esc(e.id)}" data-choice="${esc(k)}" data-text="${esc(`(${k}) ${t}`)}"><b>${esc(k)}</b> ${flat(line(t, { ...ctx, project: pj }))}${k === rk ? ' <small>recommended</small>' : ''}</button>`; }).join('')}
-      <button class="ghost" data-act="cw-panel" data-id="${esc(e.id)}">answer in your words</button></div>`; }
+    ${e.body ? `<div class="txt">${renderProse(e.body, { ...pcx(ctx, pj), clamp: true, key: `${pj}:${e.id}` })}</div>` : ''}<div class="q tq">${(e.options || []).length ? qOpts(q, pcx(ctx, pj), true) : ''}
+      <div class="qanswer">${answerBtn(q)}<button class="ghost" data-act="cw-panel" data-id="${esc(e.id)}">${icon('pencil', 14)}answer in your words</button></div></div>`; }
   if (e.kind === 'approval') { const live = e.state === 'pending' && e.id, pj = esc(e.project ?? ctx.project);
     const acts = e.state && e.state !== 'pending' ? `<span class="tag tag-${e.state === 'approved' ? 'ok' : 'bad'}">${esc(APPROVAL_SAID[e.state] ?? e.state)}</span>`
       : live ? `<button class="approve" data-act="approve" data-id="${esc(e.id)}" data-verdict="approve" data-project="${pj}">Approve once</button><button class="deny" data-act="approve" data-id="${esc(e.id)}" data-verdict="deny" data-project="${pj}">Deny</button>`
@@ -324,12 +353,12 @@ function card(e, ctx) {
   if (e.kind === 'show') return `<div class="who">shown · ${at}</div><div class="txt">${e.caption ? `${line(e.caption, ctx)} ` : ''}<code>${esc(e.path)}</code></div>${shots(e.images, ctx.project)}${e.excerpt ? `<pre class="excerpt">${esc(e.excerpt)}</pre>` : ''}`;
   // the other needs-you rows of the inbox: a login to redo, a drafted setup, a hold, an owner card. X2d: each "open" (and a question's
   // "answer in your words" above) opens the window's inbox panel (index.html's act cw-panel), on the question when it is one
-  return `<div class="head">${tag('needs', 'NEEDS YOU')}<span class="txt">${esc(e.title ?? e.id)}</span><span class="spacer"></span><button class="ghost" data-act="cw-panel">open</button></div>`;
+  return `<div class="head">${tag('needs', 'NEEDS YOU')}<span class="txt">${esc(e.title ?? e.id)}</span><span class="spacer"></span><button class="ghost" data-act="cw-panel">${icon('go', 14)}open</button></div>`;
 }
 /** a check-in's expand: its entries (checkinFull) once loaded, the reason it could not load (a string), else a wait line the page fills on its first open */
 export const checkinBody = (full, ctx) => (Array.isArray(full) ? full.map(x => [line(x.headline, ctx), ...(x.subs || []).map(s => `${s.label ? `<b>${esc(s.label)}</b> ` : ''}${line(s.text, ctx)}`)].map(t => `<div class="txt">${t}</div>`).join('') + shots(x.images, ctx.project)).join('')
   : `<div class="txt mute small">${typeof full === 'string' ? `could not load the check-in's text: ${esc(full)}` : 'loading ...'}</div>`);
-const LINE = new Set(['segment', 'stop', 'interrupt', 'checkin', 'handoff', 'norn-event']), PLAIN = new Set(['you', 'qsay', 'controller', 'tool', 'show', 'norn']);
+const LINE = new Set(['segment', 'stop', 'interrupt', 'checkin', 'handoff', 'norn-event']), PLAIN = new Set(['you', 'qsay', 'controller', 'tool', 'show', 'norn']), RUN = new Set(['run-start', 'run-end']);
 // META-CHAT-CONTROLS R1 (owner DIR-58): a filter with nothing in it says what it shows and why it is empty - never a blank screen
 const TALK_EMPTY = p => `This is Norn's own controller chat${p ? ` for ${esc(p)}` : ''}: a conversation of its own, separate from any Claude Code session in VS Code or a terminal (those are not shown here). It has no messages yet - type below to start; / shows the commands.`;
 const EMPTY = { needs: 'Nothing needs you right now.', checkin: 'No check-ins in the thread yet.', run: 'No runs in the thread yet.', merge: 'No merges in the thread yet.' };
@@ -338,7 +367,7 @@ const EMPTY = { needs: 'Nothing needs you right now.', checkin: 'No check-ins in
 /** one event's row of the thread (renderThread; L3: each row the conversation view adds or redraws, chatview.mjs) */
 export function threadRow(e, ctx = {}) {
   const show = FILTER_CAT[ctx.filter] ?? null;
-  return `<li class="ev ev-${esc(e.kind)}${LINE.has(e.kind) ? ' ev-line' : PLAIN.has(e.kind) ? '' : ' ev-card'}${e.kind === 'tool' && !e.done ? ' running' : ''}" data-cat="${esc(e.cat)}"${show && e.cat !== show ? ' hidden' : ''} data-ts="${esc(e.ts ?? '')}" data-key="${esc(e.key)}">${card(e, ctx)}</li>`;
+  return `<li class="ev ev-${esc(e.kind)}${LINE.has(e.kind) ? ' ev-line' : PLAIN.has(e.kind) ? '' : RUN.has(e.kind) ? ' ev-runline' : ' ev-card'}${e.kind === 'tool' && !e.done ? ' running' : ''}" data-cat="${esc(e.cat)}"${show && e.cat !== show ? ' hidden' : ''} data-ts="${esc(e.ts ?? '')}" data-key="${esc(e.key)}">${card(e, ctx)}</li>`;
 }
 /** the list's empty line for a filter, '' when a row shows (L3: the conversation view redraws it as rows come and the filter changes) */
 export function emptyRow(events, ctx = {}) {
@@ -378,18 +407,22 @@ export function shellLine(v) {
   if (v === 'ask') return { short: 'shell / file edits: your tap each time', long: `This chat acts through Norn's own tools (records, runs, lanes, approval cards) and reads files; it runs a shell command or edits a file only after you approve each one on a card. ${SHELL_WHY} Settings › Chat raw shell sets it (off / ask / on).` };
   return { short: 'Norn tools only · no shell, no file edits', long: `This chat acts through Norn's own tools (records, runs, lanes, approval cards) and reads files; it cannot run shell commands or edit files. ${SHELL_WHY} Settings › Chat raw shell sets it (off / ask / on).` };
 }
-/** R1: the "/" menu under the chat box for what is typed so far ("/" + letters, no space): Norn's commands first, then the session's own. */
-export function slashMenu(text, st = {}) {
+/** R1: the "/" menu under the chat box for what is typed so far ("/" + letters, no space): Norn's commands first, then the session's own.
+ *  st: the feed's status, null before the window's first feed (then only the line that they come). cw-looks B4 (F18): one plain list,
+ *  each row a command and its description on a second line; active: the active row's number (the window's arrows), wrapped */
+export function slashMenu(text, st, active = 0) {
   const m = String(text ?? '').match(/^\/([\w:.-]*)$/);
   if (!m) return '';
-  const q = m[1].toLowerCase(), mine = st.norn_commands || {};
-  const item = (n, w) => `<li><button type="button" data-act="slash" data-slash="/${esc(n)}"><b>/${esc(n)}</b>${w ? ` <span class="mute">${esc(w)}</span>` : ''}</button></li>`;
-  const a = Object.entries(mine).filter(([k]) => k.startsWith(q)).map(([k, w]) => item(k, w));
-  const own = (st.commands || []).filter(c => !mine[c] && c.toLowerCase().includes(q)), b = own.slice(0, 40).map(c => item(c, 'this session · passed to the CLI'));
+  const q = m[1].toLowerCase(), mine = st?.norn_commands || {}, cmds = st?.commands;
+  const rows = Object.entries(mine).filter(([k]) => k.startsWith(q));
+  const own = (cmds || []).filter(c => !mine[c] && c.toLowerCase().includes(q));
+  for (const c of own.slice(0, 40)) rows.push([c, 'this session · passed to the CLI']);
+  const on = rows.length ? ((active % rows.length) + rows.length) % rows.length : -1;
+  const item = ([n, w], i) => `<li role="none"><button type="button" role="option" id="slash-o${i}" aria-selected="${i === on}" data-act="slash" data-slash="/${esc(n)}"><b>/${esc(n)}</b><span class="sdesc">${esc(w)}</span></button></li>`;
   const more = own.length > 40 ? [`<li class="mute small">+${own.length - 40} more - type to narrow</li>`] : [];
-  const tail = st.commands ? [] : ['<li class="mute small">This session\'s own commands are listed once the chat has started.</li>'];
-  const none = !a.length && !b.length && st.commands ? [`<li class="mute small">no command matches /${esc(q)} - it would not be sent</li>`] : [];
-  return `<ul class="slash" role="listbox" aria-label="Commands">${[...a, ...b, ...more, ...none, ...tail].join('')}</ul>`;
+  const tail = cmds ? [] : ['<li class="mute small">This session\'s own commands are listed once the chat has started.</li>'];
+  const none = !rows.length && cmds ? [`<li class="mute small">no command matches /${esc(q)} - it would not be sent</li>`] : [];
+  return `<ul class="slash" role="listbox" aria-label="Commands">${[...rows.map(item), ...more, ...none, ...tail].join('')}</ul>`;
 }
 /** The chat's state line in the thread header: while a turn runs, what it is doing (its last tool), for how long, and the messages
  * waiting in Norn; the page ticks the clock each second (the thread-only repaint refreshes the rest). */
@@ -490,10 +523,10 @@ function chatPicker(st, sl, open) {
   return `<details class="hpick"${open ? ' open' : ''}><summary class="hchip" title="model and effort of this chat - tap to change"><i></i>${harness}</summary><div class="hpop">
     <div class="small"><b>In use:</b> ${esc(SHORT(st.model))} · ${esc(st.effort ?? '')} <span class="mute">(${inUse})</span></div>
     ${ch ? `<div class="hpick-row"><label class="small">model <select id="pick-model">${opt(ch.models || [], st.model, SHORT)}</select></label><label class="small">effort <select id="pick-effort">${opt(ch.efforts || [], st.effort, x => x)}</select></label></div>
-    <div class="acts"><button type="button" class="primary" data-act="chat-pick">Use from the next turn</button><button type="button" data-act="chat-default"${pk ? '' : ' disabled title="this is the Settings default already"'}>Make this the default</button></div>`
+    <div class="acts"><button type="button" class="primary" data-act="chat-pick">${icon('tick')}Use from the next turn</button><button type="button" data-act="chat-default"${pk ? '' : ' disabled title="this is the Settings default already"'}>${icon('pin')}Make this the default</button></div>`
     : '<div class="small mute">no chat harness is set up: see Settings › Chat harness</div>'}
     <div class="small mute">The conversation goes on under the new model. In the box: /model, /effort - and / for every command.</div>
-    <div class="small hshell">${esc(sl.long)} <button type="button" class="ghost" data-act="open-setting" data-setting="chat_raw_shell">open that setting</button></div></div></details>`;
+    <div class="small hshell">${esc(sl.long)}</div><div class="acts"><button type="button" class="ghost" data-act="open-setting" data-setting="chat_raw_shell">${icon('gear')}open that setting</button></div></div></details>`;   // B6: its own row under the paragraph (it hung at the end and wrapped with its last words)
 }
 // C5 cost line: tokens are counted (per turn), the weekly % is an estimate (~); API-equivalent $ only in the hover (not money on a plan)
 function costLine(c) {
@@ -508,5 +541,5 @@ export function chatHead(st = {}, ctx = {}) {
   const amber = fin(st.ctx) && fin(st.no_new_step_k) && st.ctx >= st.no_new_step_k * 1000;
   const ctxBar = fin(st.ctx) ? `<span class="hctx${amber ? ' amber' : ''}" title="context of this session vs the hand-off point${amber ? ' - past the no-new-step mark: a hand-off comes soon' : ''}"><span class="hbar"><i style="width:${lim ? Math.min(100, st.ctx / lim * 100) : 0}%"></i></span>${kTok(st.ctx)}${lim ? `<span class="hlim"> / ${kTok(lim)}</span>` : ''}</span>` : '';
   const sl = shellLine(st.raw_shell);
-  return `<div class="chead">${chatPicker(st, sl, ctx.pickOpen)}${ctxBar}<button type="button" class="hnote" data-act="open-setting" data-setting="chat_raw_shell" title="${esc(sl.long)}">${esc(sl.short)}</button>${costLine(st.cost)}<div class="hfoot small mute">An instruction becomes a DIRECTIVE in your words. Buttons write records directly - no model in between.</div></div>`;
+  return `<div class="chead">${chatPicker(st, sl, ctx.pickOpen)}${ctxBar}<button type="button" class="hnote link" data-act="open-setting" data-setting="chat_raw_shell" title="${esc(sl.long)}">${icon('shield', 14)}${esc(sl.short)}</button>${costLine(st.cost)}<div class="hfoot small mute">An instruction becomes a DIRECTIVE in your words. Buttons write records directly - no model in between.</div></div>`;
 }

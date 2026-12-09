@@ -137,6 +137,16 @@ test('time: the split counts self time when the time store has the file; time nu
   assert.equal(of(n, f).time, null);
 });
 
+test('time (code-heat S13): a file with a us kind and a samples kind orders its hot functions by the us kind only, the 80 % cut over us', () => {
+  const f = 'engine/lib/big.mjs', fns = [['a', 10, 500], ['b', 90, 400], ['c', 200, 100]];
+  const use = useOf({ [f]: fu({ called_in: 300, calls: 1000, step: 4, last: NOW, fns, fns_total: 20, fns_never: 15 }) });
+  const time = { ok: true, since: day(NOW - 3 * DAY), kinds: { dash: { busy_us: 1e6, unit: 'us' }, 'file:py-spy:samples': { busy_us: 1000, unit: 'samples' } }, files: new Map([[f, { self_us: 100000, total_us: 200000 }]]),
+    fns: [{ kind: 'file:py-spy:samples', file: f, name: 'b', line: 90, self_us: 900000, total_us: 900000 }, { kind: 'dash', file: f, name: 'c', line: 200, self_us: 90000, total_us: 1 }, { kind: 'dash', file: f, name: 'a', line: 10, self_us: 10000, total_us: 1 }] };
+  const x = of(rank(input({ index: { sha: SHA, files: [row(ENTRY, 100), row(f, 600)] }, graph: graphOf([ENTRY, f], [[ENTRY, f]]), use, time })), f);
+  assert.deepEqual(x.hot_fns, [['c', 200, 100, 90000]], '900000 samples are no 900 ms');
+  assert.deepEqual(x.time, { self_us: 100000, total_us: 200000, share: 0.1, kind: 'dash' });
+});
+
 test('(7) the same input gives the same JSON text, whatever the order of the input', () => {
   const f = 'engine/lib/a.mjs', g = 'engine/lib/b.mjs', h = 'x/c.rs';
   const mk = rev => input({ index: { sha: SHA, files: (rev ? [row(h, 500), row(g, 300), row(f, 300), row(ENTRY, 100)] : [row(ENTRY, 100), row(f, 300), row(g, 300), row(h, 500)]) },
@@ -176,4 +186,18 @@ test('the head line names both computers and the day the copy ends; with no copy
   assert.deepEqual(r.measured.use.homes, { b: { to: '2026-12-02' } });
   assert.match(rankHead(r), /; use since \S+ \(30 days; runs node 500; 2 computers \(here and home b to 2026-12-02\)\);/);
   assert.doesNotMatch(rankHead(r), /this computer/);
+});
+
+// RM-a-95 S3: the page's own counts (the source browser) measure browser code; with no such source it stays "browser code"
+test('the rank reads a browser file as measured when the browser source has it', () => {
+  const W = 'engine/dash/pages/lanes.mjs', Q = 'engine/dash/cells.mjs', index = { sha: SHA, files: [row(ENTRY, 100), row(W, 400), row(Q, 400)] };
+  const bu = fu({ source: 'browser', runs: 40, called_in: 30, loaded_in: 40, calls: 30, step: 4 }), u = useOf({ [W]: bu, [Q]: { ...fu({ called_in: 400, step: 4 }), each: { node: fu({ called_in: 400, step: 4 }), browser: fu({ source: 'browser', runs: 40, loaded_in: 40 }) } } });
+  u.sources.browser = { runs: 40, kinds: { page: 40 }, every: {} };
+  const r = rank(input({ index, use: u, graph: graphOf([ENTRY, W, Q]), browser: new Set([W, Q]) }));
+  assert.deepEqual([of(r, W).use.source, of(r, W).use.step, of(r, W).use.called_in, of(r, W).use.browser], ['browser', 4, 30, true], 'measured by the page'); assert.doesNotMatch(of(r, W).why, /browser/);
+  assert.deepEqual([of(r, Q).use.source, of(r, Q).use.step, of(r, Q).use.runs, of(r, Q).use.listed], ['browser', 0, 40, true], 'the browser\'s entry, not the server\'s pick');
+  assert.match(of(r, Q).why, /; browser code: the page counts its pages' renders and its actions, not what they call$/);
+  assert.ok(!of(r, Q).readings.includes('delete'), 'never ran in the browser is no delete: the page does not count every call');
+  const none = useOf({ [W]: fu({ called_in: 0 }) }), r0 = rank(input({ index, use: none, graph: graphOf([ENTRY, W, Q]), browser: new Set([W, Q]) }));
+  assert.deepEqual([of(r0, W).use, of(r0, W).why.split('; ')[0], of(r0, Q).why.split('; ')[0]], [null, 'browser code', 'browser code'], 'no browser source: as before');
 });

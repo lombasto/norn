@@ -119,6 +119,7 @@ export function runSpec(flags, env, { project, state, locks, prev }) {
     after: afterOf(flags.after), inputs: afterOf(flags.inputs, parseInputs), priority: flags.priority,
     caller: flags.as || env.META_ROLE,   // META-CONTROLLER C4: a check-in's run on a held lane is refused (runs.heldRefusal)
     part_of: flags['part-of'],   // lane-collide SPEC 4.4: this run is a declared part of that lane's item (no item collision with it)
+    item: flags.item,   // collide-part S1: the door's judge reads the item as naming this lane (it is linked to the run once it starts)
     plan_stage: flags['plan-stage'],   // b86 gap 4A: the plan stage this run builds (proposals.mjs reads it launched, a copied brief too)
     ...resumeLink(flags, state),
     parent: flags.parent, via: flags.via, stage: flags.stage, round: flags.round === undefined ? undefined : Number(flags.round), budgetMin: flags['budget-min'] === undefined ? undefined : Number(flags['budget-min']),
@@ -318,6 +319,9 @@ export async function doneCmd(argv, env, out, err) {
     const specFile = path.join(state, 'runs', `${run}.spec.json`);
     if (!fs.existsSync(specFile)) throw new RunError(`${run} is not a run of ${fwd(state)} (no runs/${run}.spec.json)`);
     refuseLandingHandoff(run, specFile, flags.outcome);
+    // look-pr S1 (RUN-b-2652 named a sheet path from inside its worktree that only exists in the main checkout; the queue then held the lane
+    // on "unproven done" with nothing to lift it): the image must exist where it resolves, or nothing is recorded
+    if (flags.look !== undefined && !fs.existsSync(path.resolve(flags.look))) throw new RunError(`--look ${flags.look}: ${fwd(path.resolve(flags.look))} does not exist (resolved from ${fwd(process.cwd())}): name the image by an absolute path, or one from here`);
     if (flags.handoff !== undefined && flags['handoff-file'] !== undefined) throw new RunError('--handoff and --handoff-file: give one');
     let handoff = flags.handoff;
     if (flags['handoff-file'] !== undefined) { try { handoff = fs.readFileSync(flags['handoff-file'], 'utf8'); } catch (e) { throw new RunError(`--handoff-file ${flags['handoff-file']}: ${e.code || e.message}`); } }

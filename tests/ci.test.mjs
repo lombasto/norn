@@ -103,27 +103,76 @@ test('ci.yml: each Rust part is built once per job through ensurePart, and norn-
   assert.ok(!s.some(l => /cargo build/.test(l)), 'no second way to build');
 });
 
+// RM-5 macos-not-run: a macOS leg GitHub never gave a runner made `suite` red with no test red (8 Dec, 8 ci runs). The gate keeps its
+// line and, when the Rust result is not success, reads this attempt's jobs (ciwatch legVerdicts): a not-run macOS leg passes with a
+// ::warning:: naming the gap; a red leg, a not-run Windows/ubuntu leg or an unreadable list stays red. The script runs here against a
+// local stand-in for the API, fed the 8 Dec job record (tests/fixtures/ci/macos-not-acquired.json).
+test('ci.yml: the Rust gate passes a macOS leg GitHub gave no runner with a warning; every other bad end stays red', async () => {
+  const t = WF('ci.yml'), lines = t.split(/\r?\n/);
+  const sj = lines.indexOf('  suite:'), perm = lines.indexOf('    permissions:', sj);
+  assert.deepEqual(lines.slice(perm + 1, perm + 4).map(l => l.trim()), ['contents: read', 'actions: read', 'checks: read'], 'suite reads the job list and annotations with the run token');
+  const echo = lines.findIndex(l => l.trim() === 'echo "rust gate (windows, ubuntu, macos): ${{ needs.rust.result }}"');
+  assert.ok(echo > sj && lines[echo + 1].trim() === '[ "${{ needs.rust.result }}" = success ] || node --input-type=module -e \'', 'the gate line stays; the job list is read only when the Rust result is not success');
+  const end = lines.findIndex((l, k) => k > echo && l.trim() === "process.exit(red);' || ok=1"), js = lines.slice(echo + 2, end).join('\n') + '\nprocess.exit(red);';
+  const os = block(t, 'jobs').map(l => l.trim()).find(l => l.startsWith('os: [')).slice(5, -1).split(', ');
+  assert.ok(js.includes(`legVerdicts(jobs, "rust (*)", [${os.map(o => `"${o}"`).join(', ')}])`), 'the gate names every leg of the rust matrix');
+  assert.ok(lines.slice(sj, echo).some(l => l.trim() === 'GH_TOKEN: ${{ github.token }}'), 'the run token');
+  const [mac] = JSON.parse(fs.readFileSync(path.join(path.dirname(F), '..', '..', 'tests', 'fixtures', 'ci', 'macos-not-acquired.json'), 'utf8')).jobs;
+  const ran = (o, conclusion = 'success') => ({ id: o.length, name: `rust (${o})`, status: 'completed', conclusion, steps: [{ name: 'Set up job', conclusion: 'success' }], runner_name: 'GitHub Actions 1' });
+  const { default: http } = await import('node:http'), { spawn } = await import('node:child_process');
+  let jobs = null;
+  const srv = http.createServer((q, r) => {
+    const body = q.url.startsWith('/repos/o/r/actions/runs/7/attempts/2/jobs') && jobs ? { total_count: jobs.length, jobs }
+      : q.url === `/repos/o/r/check-runs/${mac.id}/annotations` ? [{ annotation_level: 'notice', message: 'capacity' }, { annotation_level: 'failure', message: 'The job was not acquired by Runner of type hosted even after multiple attempts' }] : null;
+    r.writeHead(body ? 200 : 500, { 'content-type': 'application/json' }).end(JSON.stringify(body || { message: 'down' }));
+  });
+  await new Promise(ok => srv.listen(0, '127.0.0.1', ok));
+  const gate = () => new Promise(ok => { const p = spawn(process.execPath, ['--input-type=module', '-e', js], { cwd: path.join(path.dirname(F), '..', '..'), windowsHide: true,
+    env: { ...process.env, GITHUB_API_URL: `http://127.0.0.1:${srv.address().port}`, GITHUB_REPOSITORY: 'o/r', GITHUB_RUN_ID: '7', GITHUB_RUN_ATTEMPT: '2', GH_TOKEN: 'x' } });
+    let out = ''; p.stdout.on('data', d => { out += d; }); p.stderr.on('data', d => { out += d; }); p.on('close', code => ok({ code, out })); });
+  try {
+    jobs = [ran('windows-latest'), ran('ubuntu-latest'), mac, { id: 9, name: 'suite', status: 'in_progress', conclusion: null, steps: [], runner_name: '' }];
+    let g = await gate();
+    assert.equal(g.code, 0, g.out);
+    assert.equal(g.out.trim(), '::warning::rust (macos-latest): not run - GitHub gave no runner (The job was not acquired by Runner of type hosted even after multiple attempts)');
+    jobs = [ran('windows-latest'), ran('ubuntu-latest'), ran('macos-latest', 'failure')];
+    g = await gate(); assert.deepEqual([g.code, g.out.trim()], [1, 'rust (macos-latest): failure'], 'a macOS leg that ran and failed is red');
+    jobs = [ran('windows-latest'), { ...mac, name: 'rust (ubuntu-latest)' }, ran('macos-latest')];
+    g = await gate(); assert.deepEqual([g.code, g.out.trim()], [1, 'rust (ubuntu-latest): cancelled - no runner, and only macOS may go unchecked']);
+    jobs = [ran('windows-latest'), mac];
+    g = await gate(); assert.deepEqual([g.code, g.out.split('\n')[0]], [1, 'rust (ubuntu-latest): no job record']);
+    jobs = null;
+    g = await gate(); assert.deepEqual([g.code, g.out.trim()], [1, 'rust gate: the job list cannot be read (actions/runs/7/attempts/2/jobs?per_page=100: HTTP 500)']);
+  } finally { srv.close(); }
+});
+
 // ci-shards S1: the tests check is plan (the pick, sized), shard (1 or 3, each its share) and tests (the join): slop and smoke wait for nothing.
-// pr-windows S1: windows runs the pick's Windows-sensitive share on windows-latest when it has one; tests joins it too.
-test('pr.yml: pull_request only; slop of the diff, norn smoke and ci-suite --changed --max all (planned, sharded, joined) side by side on Linux, the Windows-sensitive share on Windows; no full suite', () => {
+// pr-windows S1: windows runs the pick's Windows share (listed or changed here, win-pick S1) on windows-latest when it has one; tests joins it too.
+// ci-node26 S2: node26 runs the pick's Node-26-only share on Node 26 when it has one (every other job stays on 24); tests joins it too.
+test('pr.yml: pull_request only; slop of the diff, norn smoke and ci-suite --changed --max all (planned, sharded, joined) side by side on Linux, the Windows share on Windows, the Node-26-only share on Node 26; no full suite', () => {
   const t = WF('pr.yml');
   assert.ok(!t.includes('\t'), 'tabs in YAML');
   assert.deepEqual(block(t, 'on').map(l => l.trim()), ['pull_request:']);
   assert.deepEqual(block(t, 'permissions').map(l => l.trim()), ['contents: read']);
   assert.deepEqual(block(t, 'concurrency').map(l => l.trim()), ['group: pr-${{ github.ref }}', 'cancel-in-progress: true']);
   const jobs = block(t, 'jobs'), names = jobs.filter(l => /^ {2}\S/.test(l)).map(l => l.trim());
-  assert.deepEqual(names, ['slop:', 'smoke:', 'plan:', 'shard:', 'windows:', 'tests:']);
-  assert.deepEqual(jobs.map(l => l.trim()).filter(l => l.startsWith('needs:')), ['needs: plan', 'needs: plan', 'needs: [plan, shard, windows]'], 'slop and smoke start at once; the shards wait for the plan, the join for them');
-  assert.equal(jobs.filter(l => l.trim() === 'runs-on: ubuntu-latest').length, 5); assert.equal(jobs.filter(l => l.trim() === 'runs-on: windows-latest').length, 1);
+  assert.deepEqual(names, ['slop:', 'smoke:', 'plan:', 'shard:', 'windows:', 'node26:', 'tests:']);
+  assert.deepEqual(jobs.map(l => l.trim()).filter(l => l.startsWith('needs:')), ['needs: plan', 'needs: plan', 'needs: plan', 'needs: [plan, shard, windows, node26]'], 'slop and smoke start at once; the shards wait for the plan, the join for them');
+  assert.equal(jobs.filter(l => l.trim() === 'runs-on: ubuntu-latest').length, 6); assert.equal(jobs.filter(l => l.trim() === 'runs-on: windows-latest').length, 1);
   const runs = jobs.map(l => l.trim()).filter(l => l.startsWith('run: '));
   assert.deepEqual(runs.filter(l => /norn\.mjs|ci-suite/.test(l)), ['run: node engine/bin/norn.mjs smoke',
     'run: node engine/bin/ci-suite.mjs --changed "${{ needs.plan.outputs.base }}" --max all --concurrency 4 --shard "${{ matrix.shard }}/${{ needs.plan.outputs.shards }}" --json "$RUNNER_TEMP/shard.json"',
-    'run: node engine/bin/ci-suite.mjs --changed "${{ needs.plan.outputs.base }}" --max all --windows --shard "${{ matrix.shard }}/${{ needs.plan.outputs.wshards }}" --json "$RUNNER_TEMP/shard.json"'],
+    'run: node engine/bin/ci-suite.mjs --changed "${{ needs.plan.outputs.base }}" --max all --windows --shard "${{ matrix.shard }}/${{ needs.plan.outputs.wshards }}" --json "$RUNNER_TEMP/shard.json"',
+    'run: node engine/bin/ci-suite.mjs --changed "${{ needs.plan.outputs.base }}" --max all --node26 --shard "${{ matrix.shard }}/${{ needs.plan.outputs.nshards }}" --json "$RUNNER_TEMP/shard.json"'],
     'DEC-a-713: every importer of a changed file runs (no cap of 20)');
-  // the join: the ubuntu shards always, the windows shards when the plan started them; either red fails the check
+  // the node26 job alone runs Node 26; the rest stay on 24 (ci.yml's runners and the homes' 26 meet only through this leg and the nightly)
+  const nv = jobs.map((l, i) => [l.trim(), i]).filter(([l]) => l.startsWith('node-version:')), at26 = jobs.findIndex(l => l === '  node26:'), atT = jobs.findIndex(l => l === '  tests:');
+  assert.deepEqual(nv.filter(([l]) => l !== 'node-version: 24').map(([l, i]) => [l, i > at26 && i < atT]), [['node-version: 26', true]]); assert.equal(nv.length, 7);
+  // the join: the ubuntu shards always, the windows and node26 shards when the plan started them; any red fails the check
   assert.ok(jobs.some(l => l.trim() === 'node engine/bin/ci-suite.mjs --join "$RUNNER_TEMP/shards/shard-*/shard.json" --shards "${{ needs.plan.outputs.shards }}" || ok=1'));
   assert.ok(jobs.some(l => l.trim() === 'node engine/bin/ci-suite.mjs --join "$RUNNER_TEMP/shards/windows-*/shard.json" --shards "${{ needs.plan.outputs.wshards }}" || ok=1'));
-  assert.ok(jobs.some(l => l.trim() === `node engine/bin/ci-suite.mjs --changed "$base" --max all --plan | tee /dev/stderr | grep -E '^w?(files|shards|matrix)=' >> "$GITHUB_OUTPUT"`), 'the plan: the same pick, sized');
+  assert.ok(jobs.some(l => l.trim() === 'node engine/bin/ci-suite.mjs --join "$RUNNER_TEMP/shards/node26-*/shard.json" --shards "${{ needs.plan.outputs.nshards }}" || ok=1'));
+  assert.ok(jobs.some(l => l.trim() === `node engine/bin/ci-suite.mjs --changed "$base" --max all --plan | tee /dev/stderr | grep -E '^[wn]?(files|shards|matrix)=' >> "$GITHUB_OUTPUT"`), 'the plan: the same pick, sized');
   const tj = jobs.slice(jobs.findIndex(l => l.trim() === 'shard:')).map(l => l.trim());
   assert.equal(tj.find(l => l.startsWith('timeout-minutes:')), 'timeout-minutes: 20', 'shard: room for a hub diff (nearly the whole suite)');
   // slop (d3afd1fe): a `run: |` block - the PR head's diff from its merge base with the target, --ci (no machine-only rules)
@@ -131,7 +180,7 @@ test('pr.yml: pull_request only; slop of the diff, norn smoke and ci-suite --cha
   assert.deepEqual(s.slice(at + 1, at + 7), ['env:', 'META_ROOT: ${{ runner.temp }}/norn', 'shell: bash', 'run: |', 'base=$(git merge-base "origin/${{ github.base_ref }}" HEAD)',
     'node engine/bin/norn.mjs slop check --ci --diff "$base..HEAD"']);
   assert.ok(jobs.some(l => l.trim() === 'ref: ${{ github.event.pull_request.head.sha }}'), 'slop checks out the PR head');
-  assert.equal(jobs.filter(l => l.trim() === 'fetch-depth: 0').length, 4, 'slop, plan, shard and windows diff against the base: full history');
+  assert.equal(jobs.filter(l => l.trim() === 'fetch-depth: 0').length, 5, 'slop, plan, shard, windows and node26 diff against the base: full history');
   const code = t.split(/\r?\n/).filter(l => !l.trim().startsWith('#')).join('\n');
   assert.doesNotMatch(code, /retry|retries|continue-on-error/i, 'never retries');
 });
@@ -142,11 +191,12 @@ test('pr.yml: pull_request only; slop of the diff, norn smoke and ci-suite --cha
 // parts' sources (target/ left out), so a PR that does not touch Rust builds nothing.
 test('pr.yml: slop, smoke and the test shards build their Rust parts through ensurePart before their check, cached by the parts\' sources', () => {
   const lines = WF('pr.yml').split(/\r?\n/).filter(l => l.trim() && !l.trim().startsWith('#')).map(l => l.trim());
-  const job = n => { const i = lines.indexOf(`${n}:`), j = lines.findIndex((l, k) => k > i && /^(slop|smoke|plan|shard|windows|tests):$/.test(l)); return lines.slice(i + 1, j < 0 ? undefined : j); };
+  const job = n => { const i = lines.indexOf(`${n}:`), j = lines.findIndex((l, k) => k > i && /^(slop|smoke|plan|shard|windows|node26|tests):$/.test(l)); return lines.slice(i + 1, j < 0 ? undefined : j); };
   const key = parts => `key: rust-${parts.join('-')}-\${{ runner.os }}-\${{ runner.arch }}-\${{ hashFiles(${parts.map(p => `'engine/${p}-rs/**', '!engine/${p}-rs/target/**'`).join(', ')}) }}`;
   for (const [n, parts, check] of [['slop', ['code'], "- name: slop check of the PR's diff from its merge base"], ['smoke', ['hook', 'code', 'jobguard'], '- name: norn smoke'],
     ['shard', ['hook', 'code', 'jobguard'], "- name: the tests of the changed files, this shard's share (fails only on a red not in tests/KNOWN-REDS.txt)"],
-    ['windows', ['hook', 'code', 'jobguard'], "- name: the Windows-sensitive tests of the changed files, this shard's share (fails only on a red not in tests/KNOWN-REDS.txt)"]]) {
+    ['windows', ['hook', 'code', 'jobguard'], "- name: the Windows-sensitive tests of the changed files, this shard's share (fails only on a red not in tests/KNOWN-REDS.txt)"],
+    ['node26', ['hook', 'code', 'jobguard'], "- name: the Node-26-only tests of the changed files, this shard's share (fails only on a red not in tests/KNOWN-REDS.txt)"]]) {
     const s = job(n), c = s.indexOf('path: .git/norn/rust/bin'), b = s.findIndex(l => l.startsWith("- name: Norn's Rust parts")), at = s.indexOf(check);
     assert.ok(c > 0 && s[c - 2] === '- uses: actions/cache@v4' && s[c + 1] === key(parts), `${n}: the store's bin/ cached by the parts' sources`);
     assert.ok(b > c && b < at, `${n}: the build step runs after the cache restore, before the check`);

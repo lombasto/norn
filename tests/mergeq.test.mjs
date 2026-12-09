@@ -25,7 +25,7 @@ const tmp = p => mkTmp('meta-mq-' + p + '-');
 test.after(cleanTmp);
 const fwd = p => String(p).replace(/\\/g, '/');
 const GENV = { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t', GIT_CONFIG_NOSYSTEM: '1' };
-const g = (repo, ...a) => execFileSync('git', ['-C', repo, ...a], { encoding: 'utf8', env: GENV, stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+const g = (repo, ...a) => execFileSync('git', ['-C', repo, ...a], { encoding: 'utf8', env: GENV, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }).trim();
 const commit = (repo, file, text, msg) => {
   fs.mkdirSync(path.dirname(path.join(repo, file)), { recursive: true });
   fs.writeFileSync(path.join(repo, file), text);
@@ -310,13 +310,15 @@ test('norn mergeq [--json] lists the queue in score order with the rehearsal wor
 
 // ---------- piece 2: auto-update ----------
 // a bare origin + the main checkout (a clone) + lane worktrees: feat/a idle, feat/b live-locked, feat/c checked out nowhere,
-// feat/d dirty, feat/e conflicting with main, feat/f current; main moved after the branches
+// feat/d dirty, feat/e conflicting with main, feat/f current; main moved after the branches. stat-dirty S3: feat/g and feat/h hold one
+// size-only file each (stored size CRLF, content LF under eol=lf: ` M` beside an empty diff): g's docs/g.md, which main leaves alone; h's
+// README.md, which main changes
 const remoteFixture = () => fromTemplate('mq-remote', buildRemote, tmp('remote'));
 function buildRemote(root) {
   const origin = path.join(root, 'origin');
-  execFileSync('git', ['init', '-q', '--bare', '-b', 'main', origin], { env: GENV });
+  execFileSync('git', ['init', '-q', '--bare', '-b', 'main', origin], { env: GENV, windowsHide: true });
   const repo = path.join(root, 'co', 'sdd-codex');
-  execFileSync('git', ['clone', '-q', origin, repo], { env: GENV, stdio: 'ignore' });
+  execFileSync('git', ['clone', '-q', origin, repo], { env: GENV, stdio: 'ignore', windowsHide: true });
   g(repo, 'config', 'user.name', 't'); g(repo, 'config', 'user.email', 't@t'); g(repo, 'config', 'commit.gpgsign', 'false');
   g(repo, 'checkout', '-q', '-b', 'main');
   commit(repo, 'README.md', 'r\n', 'init');
@@ -329,6 +331,16 @@ function buildRemote(root) {
     g(wt, 'push', '-q', '-u', 'origin', b);
     wts[b] = wt;
   }
+  for (const [b, file, text] of [['feat/g', 'docs/g.md', 'g\r\n'], ['feat/h', 'docs/h.md', 'h\n']]) {
+    const wt = path.join(path.dirname(repo), 'wt-' + b.slice(5));
+    g(repo, 'worktree', 'add', '-q', '-b', b, wt, 'main');
+    fs.writeFileSync(path.join(wt, '.gitattributes'), '* text=auto eol=lf\n'); g(wt, 'add', '.gitattributes');
+    tips[b] = commit(wt, file, text, `${b} work`);
+    g(wt, 'push', '-q', '-u', 'origin', b);
+    wts[b] = wt;
+  }
+  fs.writeFileSync(path.join(wts['feat/g'], 'docs/g.md'), 'g\n');
+  fs.writeFileSync(path.join(wts['feat/h'], 'README.md'), 'r\r\n'); g(wts['feat/h'], 'add', 'README.md'); fs.writeFileSync(path.join(wts['feat/h'], 'README.md'), 'r\n');
   commit(repo, 'README.md', 'm\n', 'main moves README');
   g(repo, 'push', '-q', 'origin', 'main');
   g(wts['feat/f'], 'merge', '-q', '--no-edit', 'main'); g(wts['feat/f'], 'push', '-q', 'origin', 'feat/f');
@@ -343,9 +355,9 @@ function remoteState(f, branches) {
   return state;
 }
 
-test('auto-update: merges main into an idle branch and pushes (a fast-forward, never a force); skips live / dirty / conflicting / current', () => {
+test('auto-update: merges main into an idle branch and pushes (a fast-forward, never a force); skips live / dirty / conflicting / current; a size-only file goes on unless main changes it', () => {
   const f = remoteFixture();
-  const B = ['feat/a', 'feat/b', 'feat/c', 'feat/d', 'feat/e', 'feat/f'];
+  const B = ['feat/a', 'feat/b', 'feat/c', 'feat/d', 'feat/e', 'feat/f', 'feat/g', 'feat/h'];
   const state = remoteState(f, B), locks = path.join(path.dirname(state), 'locks');
   liveRun(state, locks, { lane: 'b', worktree: f.wts['feat/b'] });
   const project = { name: 't', root: fwd(f.repo), deliverables: { receipts: [] } };
@@ -360,6 +372,10 @@ test('auto-update: merges main into an idle branch and pushes (a fast-forward, n
   assert.match(word('feat/d'), /^skip: .*uncommitted changes/);
   assert.match(word('feat/e'), /^skip: conflict: README\.md: the resolve path/);
   assert.match(word('feat/f'), /^skip: current with main/);
+  // stat-dirty S3: git's merge goes on beside a size-only file the merge does not touch, and refuses ("would be overwritten") one it does
+  assert.match(word('feat/g'), /^updated: merged main [0-9a-f]{7}, pushed [0-9a-f]{7}$/);
+  assert.match(word('feat/h'), /^skip: worktree .* holds README\.md with a stale stored size and main changes it: git add it there$/);
+  assert.equal(g(f.wts['feat/h'], 'rev-parse', 'HEAD'), f.tips['feat/h'], 'feat/h: its worktree HEAD has not moved');
   const mainSha = g(f.repo, 'rev-parse', 'main');
   for (const b of ['feat/a', 'feat/c']) {
     const now = g(f.origin, 'rev-parse', b);
@@ -368,7 +384,7 @@ test('auto-update: merges main into an idle branch and pushes (a fast-forward, n
     assert.equal(g(f.origin, 'rev-parse', `${b}^2`), mainSha);
   }
   assert.equal(g(f.wts['feat/a'], 'rev-parse', 'HEAD'), res['feat/a'].sha, 'the lane worktree sits at the pushed merge');
-  for (const b of ['feat/b', 'feat/d', 'feat/e', 'feat/f']) assert.equal(g(f.origin, 'rev-parse', b), f.tips[b], `${b} untouched`);
+  for (const b of ['feat/b', 'feat/d', 'feat/e', 'feat/f', 'feat/h']) assert.equal(g(f.origin, 'rev-parse', b), f.tips[b], `${b} untouched`);
   assert.equal(fs.readFileSync(path.join(f.wts['feat/d'], 'docs/d.md'), 'utf8'), 'half-done edit\n');
   assert.ok(!fs.existsSync(lockPath(locks, f.wts['feat/a'])), 'the update released its lock');
   // the merge commit after the update: behind 0 now, the next pass leaves it alone

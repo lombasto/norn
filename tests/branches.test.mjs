@@ -48,7 +48,7 @@ test('branchSlug: a deliverable tracked on feat/<a>-<b> is the work of norn/<a>/
 
 // ---------- a synthetic repo ----------
 const GENV = { ...process.env, GIT_AUTHOR_NAME: 'ann', GIT_AUTHOR_EMAIL: 'a@t', GIT_COMMITTER_NAME: 'ann', GIT_COMMITTER_EMAIL: 'a@t', GIT_CONFIG_NOSYSTEM: '1' };
-const g = (repo, ...a) => execFileSync('git', ['-C', repo, ...a], { encoding: 'utf8', env: GENV, stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+const g = (repo, ...a) => execFileSync('git', ['-C', repo, ...a], { encoding: 'utf8', env: GENV, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }).trim();
 const commit = (repo, file, text, msg) => { fs.writeFileSync(path.join(repo, file), text); g(repo, 'add', file); g(repo, 'commit', '-q', '-m', msg); return g(repo, 'rev-parse', 'HEAD'); };
 // main + norn/done-lane (ancestor of main), norn/rebased (its patch cherry-picked onto main: not an ancestor), norn/open (unmerged, a lane
 // worktree), hand/backup (unmerged, no lane), feat/old-name (the deliverable's branch, gone), norn/new-name (where the work is), a detached worktree
@@ -125,6 +125,21 @@ test('scan + view: ancestor and rebased branches read merged, a deliverable on a
   fs.writeFileSync(path.join(f.open, 'd.txt'), 'changed\n'); for (const n of ['w1.txt', 'w2.txt', 'w3.txt']) fs.writeFileSync(path.join(f.open, n), 'x');
   const dirty = (await scanBranches(f.repo, { gh: null, memo: readBranches(f.state).memo })).worktrees.filter(w => w.dirty);
   assert.deepEqual(dirty.map(w => [w.dirty, w.files]), [[4, ['d.txt', 'w1.txt', 'w2.txt']]], 'the lane worktree alone: 4 files, the first 3 named');
+});
+
+// stat-dirty S2: a file written with CRLF under `eol=lf`, added, then turned back to LF is ` M` to `git status` beside an empty `git diff`:
+// the scan counts it clean. The primary checkout holds only such a file; the lane worktree holds one and a content change
+test('scan: a size-only file (line ends turned back) is not dirty - dirty 0 and no files; a content change beside it is counted and named', async () => {
+  const root = mkTmp('brv-eol-'), repo = path.join(root, 'repo'), wt = path.join(root, 'wt');
+  fs.mkdirSync(repo); g(repo, 'init', '-q', '-b', 'main'); g(repo, 'config', 'commit.gpgsign', 'false');
+  commit(repo, '.gitattributes', '* text=auto eol=lf\n', 'attrs'); commit(repo, 'g.txt', 'g\n', 'g'); commit(repo, 'f.txt', 'a\r\nb\r\n', 'crlf');
+  g(repo, 'worktree', 'add', '-q', '-b', 'norn/eol', wt);
+  fs.writeFileSync(path.join(repo, 'f.txt'), 'a\nb\n');
+  fs.writeFileSync(path.join(wt, 'f.txt'), 'a\r\nb\r\n'); g(wt, 'add', 'f.txt'); fs.writeFileSync(path.join(wt, 'f.txt'), 'a\nb\n'); fs.writeFileSync(path.join(wt, 'g.txt'), 'changed\n');
+  assert.equal(g(repo, 'status', '--porcelain'), 'M f.txt', 'git calls it modified'); assert.equal(g(repo, 'diff', '--name-only'), '', 'its content is the index blob');
+  const by = Object.fromEntries((await scanBranches(repo, { gh: null, memo: {} })).worktrees.map(w => [path.basename(w.path), w]));
+  assert.equal(by.repo.dirty, 0); assert.ok(!('files' in by.repo), JSON.stringify(by.repo));
+  assert.deepEqual([by.wt.dirty, by.wt.files], [1, ['g.txt']], JSON.stringify(by.wt));
 });
 
 // lane-state S4b (CHECK-C2.md section 3, item 5): "dirty" names what is uncommitted and branches.json stays small - a line per dirty worktree

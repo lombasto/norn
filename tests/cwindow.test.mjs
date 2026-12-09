@@ -6,7 +6,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createWindow, layout, barParts, questionOf, DOCK_W, DOCK_MIN, KEY, PANEL_W, FEED_KEYS } from '../engine/dash/cwindow.mjs';
-import { chatHead } from '../engine/dash/home.mjs';
+import { chatHead, slashMenu } from '../engine/dash/home.mjs';
+import { icon } from '../engine/dash/icons.mjs';
 
 const DASH = path.join(import.meta.dirname, '..', 'engine', 'dash');
 class El {
@@ -15,7 +16,7 @@ class El {
   get classList() { const el = this, has = () => el.className.split(/\s+/).filter(Boolean); return { contains: c => has().includes(c), add: c => { if (!has().includes(c)) el.className = [...has(), c].join(' '); }, remove: c => { el.className = has().filter(x => x !== c).join(' '); }, toggle: (c, on) => ((on ?? !has().includes(c)) ? el.classList.add(c) : el.classList.remove(c)) }; }
   set textContent(t) { for (const c of this.children) c.parentNode = null; this.children = []; this._text = String(t); }
   get textContent() { return this._text + this.children.map(c => (c.hidden ? '' : c.textContent)).join(' '); }
-  setAttribute(k, v) { this.attrs[k] = String(v); } getAttribute(k) { return this.attrs[k] ?? null; }
+  setAttribute(k, v) { this.attrs[k] = String(v); } removeAttribute(k) { delete this.attrs[k]; } getAttribute(k) { return this.attrs[k] ?? null; }
   addEventListener(k, fn) { (this.on[k] ??= []).push(fn); }
   fire(k, e = {}) { const ev = { target: this, preventDefault() { this.prevented = true; }, stopPropagation() {}, ...e }; for (let n = this; n; n = n.parentNode) for (const fn of n.on[k] ?? []) { ev.currentTarget = n; fn.call(n, ev); } return ev; }
   appendChild(c) { c.parentNode?.children.splice(c.parentNode.children.indexOf(c), 1); this.children.push(c); c.parentNode = this; return c; }
@@ -29,10 +30,10 @@ const fakeDoc = () => { const doc = { createElement: t => new El(t), documentEle
 const fakeWin = (w = 1440, h = 900) => ({ innerWidth: w, innerHeight: h, on: {}, addEventListener(k, fn) { (this.on[k] ??= []).push(fn); },
   visualViewport: { height: h, offsetTop: 0, scale: 1, on: {}, addEventListener(k, fn) { (this.on[k] ??= []).push(fn); } }, resize(w2, h2) { this.innerWidth = w2; this.innerHeight = h2 ?? this.innerHeight; for (const fn of this.on.resize ?? []) fn(); } });
 const memStore = () => { const m = new Map(); return { m, getItem: k => m.get(k) ?? null, setItem: (k, v) => { m.set(k, String(v)); } }; };
-function mk({ w = 1440, h = 900, store = memStore(), last = () => '', clock = { t: 0 }, inbox, home, view, menu, open } = {}) {
+function mk({ w = 1440, h = 900, store = memStore(), last = () => '', clock = { t: 0 }, inbox, home, view, menu, open, top = () => 100 } = {}) {
   const doc = fakeDoc(), win = fakeWin(w, h), chat = doc.createElement('div'), stops = [];
   chat.className = 'hscroll chatview'; chat.id = 'thread'; chat.scrollHeight = 2000; chat.clientHeight = 500;
-  const cw = createWindow({ doc, win, store, chat, last, stop: () => stops.push(1), now: () => clock.t, every: () => 0, clear: () => {}, top: () => 100, inbox, home, view, menu, open, later: fn => fn() });
+  const cw = createWindow({ doc, win, store, chat, last, stop: () => stops.push(1), now: () => clock.t, every: () => 0, clear: () => {}, top: () => top(doc), inbox, home, view, menu, open, later: fn => fn() });
   cw.project('norn');
   return { doc, win, store, chat, cw, stops, clock, dock: () => doc.documentElement.style.getPropertyValue('--cw-dock') };
 }
@@ -74,11 +75,62 @@ test('W1 the minimized bar shows the state, the last line and the count', () => 
   assert.equal(bar.hidden, false); assert.equal(h.cw.el.find(c => c.classList.contains('cw-head')).hidden, true, 'minimized: the bar only');
   assert.match(bar.textContent, /norn/); assert.match(bar.textContent, /writing · 0:12/, 'what it does now, with a clock');
   assert.match(bar.textContent, /the last line of the answer/); assert.doesNotMatch(bar.textContent, /first line/, 'its last line only');
-  assert.equal(bar.find(c => c.classList.contains('cw-count')).textContent, '3', 'what needs him');
+  assert.match(bar.find(c => c.classList.contains('cw-count')).innerHTML, />3$/, 'what needs him');
   h.cw.status({ busy: false }); h.cw.count(0);
   assert.match(bar.textContent, /idle/); assert.equal(bar.find(c => c.classList.contains('cw-count')).hidden, true, 'no count at 0');
   assert.deepEqual(barParts({ st: { busy: true, doing: 'running Bash', since: 0 }, last: 'x', count: 2, now: 75_000 }), { state: 'running Bash · 1:15', last: 'x', count: '2' });
   bar.fire('click'); assert.equal(h.cw.el.dataset.mode, 'docked', 'the bar opens the window as it was last open');
+});
+
+// cw-looks B1 (RM-b-99, LOOK F1 F2 F3 F8 F13 F20): the head and the bar drawn with icons.mjs. The four places and "..." are icons alone
+// with a title and an aria-label (the picture script and the tests find them by data-cw / data-cwp); the head never leaves the window:
+// under 560 px of placed width (data-narrow, from the box the window places, never read from layout) the words give way
+test('B1 the four places and "..." are icons with their names; the Inbox button is the tray and the count', () => {
+  const h = mk(); h.cw.set('floating'); h.cw.count(5);
+  for (const [m, name] of [['minimized', 'min'], ['floating', 'float'], ['docked', 'dock'], ['maximized', 'max']]) {
+    const b = btn(h.cw, m);
+    assert.equal(b.innerHTML, icon(name), `${m}: the ${name} icon`); assert.equal(b.textContent, '', `${m}: no text`);
+    assert.ok(b.title && b.getAttribute('aria-label') === b.title, `${m}: a title and the same aria-label`);
+  }
+  assert.equal(btn(h.cw, 'floating').getAttribute('aria-pressed'), 'true', 'the place it is in is pressed');
+  const more = h.cw.el.find(c => c.dataset.cwp === 'more');
+  assert.ok(more.innerHTML.startsWith(icon('sliders')), '"..." is the sliders'); assert.equal(more.textContent, ''); assert.equal(more.getAttribute('aria-label'), more.title);
+  const ib = h.cw.el.find(c => c.dataset.cwp === 'inbox');
+  assert.ok(ib.innerHTML.startsWith(icon('inbox')), 'the tray'); assert.match(ib.innerHTML, />5<\/b>$/, 'and the count'); assert.equal(ib.textContent, '');
+  assert.equal(ib.getAttribute('aria-label'), 'Inbox, 5 need you'); assert.ok(ib.title);
+  h.cw.count(0); assert.equal(ib.getAttribute('aria-label'), 'Inbox', 'no count'); assert.doesNotMatch(ib.innerHTML, /<b/);
+  const head = h.cw.el.find(c => c.classList.contains('cw-head'));
+  assert.equal(head.children[0].innerHTML, icon('chat', 18), 'the head starts with the chat mark'); assert.ok(head.find(c => c.classList.contains('cw-seg')), 'the places one group');
+  assert.equal(head.find(c => c.classList.contains('cw-seg')).getAttribute('role'), 'group');
+});
+
+test('B1 the bar: the chat mark first, the bell and number, the open chevron last; the state a dot whose class says busy', () => {
+  const clock = { t: 2_000 }, h = mk({ clock, last: () => 'the last line' }); h.cw.set('minimized'); h.cw.count(5);
+  const kids = h.cw.bar.children;
+  assert.equal(kids[0].innerHTML, icon('chat', 18), 'the chat mark first'); assert.equal(kids.at(-1).innerHTML, icon('up'), 'the open chevron last');
+  const need = h.cw.bar.find(c => c.classList.contains('cw-count'));
+  assert.equal(need.innerHTML, `${icon('bell', 14)}5`, 'the bell + the number'); assert.equal(need.title, '5 need you'); assert.equal(need.hidden, false);
+  const dotOf = x => x.find(c => c.classList.contains('cw-dot')), hs = () => h.cw.el.find(c => c.classList.contains('cw-head')).find(c => c.classList.contains('cw-state'));
+  assert.ok(dotOf(h.cw.bar), 'the bar\'s state has a dot'); assert.equal(dotOf(h.cw.bar).classList.contains('busy'), false);
+  h.cw.status({ busy: true, doing: 'running Bash', since: 0 });
+  assert.equal(dotOf(h.cw.bar).classList.contains('busy'), true, 'busy: the dot says so'); assert.equal(dotOf(hs()).classList.contains('busy'), true, 'the head\'s too');
+  assert.equal(hs().title, 'running Bash · 0:02', 'the words in the title'); assert.equal(hs().dataset.clock, '0:02', 'the clock for a narrow head');
+  h.cw.status({ busy: false }); assert.equal(hs().dataset.clock, '', 'no clock while idle');
+});
+
+test('B1 data-narrow from the placed width (under 560 px), never read from layout', () => {
+  const h = mk(); let reads = 0;
+  for (const k of ['offsetWidth', 'clientWidth', 'getBoundingClientRect']) Object.defineProperty(h.cw.el, k, { get() { reads++; return 0; } });
+  const at = m => { h.cw.set(m); return [h.cw.el.dataset.narrow, h.cw.el.dataset.wide]; };
+  assert.deepEqual(at('floating'), ['true', 'false'], 'floating 452 px'); assert.deepEqual(at('docked'), ['true', 'false'], 'docked 460 px');
+  assert.deepEqual(at('maximized'), ['false', 'true'], 'maximized 1440 px');
+  h.cw.set('floating'); h.cw.el.find(c => c.dataset.cwp === 'inbox').fire('click'); assert.deepEqual([h.cw.el.dataset.narrow, h.cw.el.dataset.wide], ['false', 'true'], 'floating with the panel: 960 px');
+  h.cw.el.find(c => c.dataset.cwp === 'inbox').fire('click'); h.cw.size(620, 640); assert.deepEqual([h.cw.el.dataset.narrow, h.cw.el.dataset.wide], ['false', 'false'], 'floating 620 px');
+  assert.equal(reads, 0, 'no layout read');
+  const css = fs.readFileSync(path.join(DASH, 'css', 'cwindow.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  assert.match(css, /\.cw\[data-narrow=true\] \.cw-name/, 'the name only from 560 px'); assert.match(css, /\.cw\[data-wide=true\]/, 'the words beside "..." and Inbox from 700 px');
+  const norn = fs.readFileSync(path.join(DASH, 'norn', 'norn.css'), 'utf8');
+  assert.match(norn, /:root\.norn\.motion \.cw-dot\.busy\s*\{[^}]*animation/, 'the dot pulses only under motion'); assert.doesNotMatch(css, /animation/, 'no animation in the window\'s sheet');
 });
 
 test('W1 a reload restores mode and place', () => {
@@ -145,11 +197,32 @@ test('W3 a turn never disables Send', () => {
   assert.ok(!/\.disabled\s*=[^;\n]*\bbusy\b/.test(html + fs.readFileSync(path.join(DASH, 'cwindow.mjs'), 'utf8') + fs.readFileSync(path.join(DASH, 'chatview.mjs'), 'utf8')), 'nothing disables a control on the busy state');
 });
 
+// cw-looks B4 (LOOK F4): the box row says how to stop a turn - while one runs a Stop (the stop icon and its word, red outline) stands left
+// of Send, a click is the Esc of the box (one interrupt per turn); idle it is not in the row. Send carries its paper plane
+test('B4 while a turn runs the box row has a Stop left of Send; a click stops the turn once; idle it is gone', () => {
+  const h = mk(); h.cw.page('lanes'); btn(h.cw, 'floating').fire('click');
+  const form = h.cw.box.parentNode, send = form.find(c => c.dataset.act === 'chat-send'), stop = form.find(c => c.classList.contains('stop'));
+  assert.ok(send.innerHTML.includes(icon('send')) && /Send$/.test(send.innerHTML), `Send holds the send icon and its word: ${send.innerHTML}`); assert.equal(send.title, 'Send (Enter)');
+  assert.ok(stop, 'a Stop in the box row'); assert.equal(stop.hidden, true, 'idle: no Stop');
+  h.cw.status({ busy: true, doing: 'writing', since: 0 });
+  assert.equal(stop.hidden, false, 'a turn runs: Stop shows'); assert.equal(form.children.indexOf(stop), form.children.indexOf(send) - 1, 'left of Send');
+  assert.ok(stop.innerHTML.includes(icon('stop')) && /Stop$/.test(stop.innerHTML), `the stop icon and its word: ${stop.innerHTML}`); assert.equal(stop.title, 'Stop the running turn (Esc)'); assert.equal(stop.type, 'button');
+  stop.fire('click'); stop.fire('click'); h.cw.box.fire('keydown', { key: 'Escape' });
+  assert.equal(h.stops.length, 1, 'one interrupt for the turn, by click or by Esc'); assert.equal(send.disabled ?? false, false, 'Send stays open (W3)');
+  assert.ok(/Stopping$/.test(stop.innerHTML) && stop.disabled === true, `B6: clicked, it reads Stopping and is off until the turn ends: ${stop.innerHTML}`);
+  h.cw.status({ busy: true, doing: 'writing', since: 0 }); assert.equal(stop.disabled, true, 'the same turn still running: still Stopping');
+  h.cw.status({ busy: false }); assert.equal(stop.hidden, true, 'the turn over: no Stop');
+  h.cw.status({ busy: true, doing: 'thinking', since: 5 }); assert.ok(/Stop$/.test(stop.innerHTML) && !stop.disabled, 'the next turn: Stop again'); stop.fire('click'); assert.equal(h.stops.length, 2, 'the next turn: its own stop');
+  const css = fs.readFileSync(path.join(DASH, 'css', 'cwindow.css'), 'utf8'), norn = fs.readFileSync(path.join(DASH, 'norn', 'norn.css'), 'utf8');
+  assert.match(css, /\.cw-box>button\.stop\{[^}]*background:transparent[^}]*border-color:var\(--bad\)[^}]*color:var\(--bad\)/, 'a red outline, never filled');
+  assert.doesNotMatch(norn, /\.send[^{]*\{[^}]*--gold/, 'choice 3: Send in the dashboard\'s primary colour, no gold rule');
+});
+
 // controller-window W2 (PLAN 3.5's Phone column, 6 W2): 700 px and less the window is the bar above the bottom tabs, and open a sheet above
 // them with two tabs, Chat and Inbox; floating, docked and maximized are not offered. The on-screen keyboard is the visual viewport's
 // (a phone browser shrinks it, not the layout viewport the fixed sheet sits in), read only in its own events: never in a page paint.
 const vvOf = (win, height, offsetTop = 0) => { const vv = win.visualViewport; vv.height = height; vv.offsetTop = offsetTop; for (const fn of vv.on.resize ?? []) fn(); for (const fn of vv.on.scroll ?? []) fn(); };
-const tabOf = (cw, name) => cw.el.find(c => c.getAttribute('role') === 'tab' && c.textContent === name);
+const tabOf = (cw, name) => cw.el.find(c => c.getAttribute('role') === 'tab' && c.dataset.cwt === name.toLowerCase());
 const pane = cw => cw.el.find(c => c.classList.contains('cw-inbox'));
 
 test('W2 at 390 px the open window is a sheet and the document is 390 px wide', () => {
@@ -159,32 +232,32 @@ test('W2 at 390 px the open window is a sheet and the document is 390 px wide', 
   assert.equal(h.cw.el.dataset.mode, 'sheet', 'open on a phone = the sheet'); assert.equal(h.cw.mode, 'docked', 'the desktop choice stays (docked: the first open, X2c)');
   for (const k of ['left', 'top', 'width', 'height']) assert.equal(h.cw.el.style[k], '', `no floating ${k}: the sheet is the viewport's width (CSS)`);
   assert.equal(h.dock(), '0px', 'nothing narrows the page');
-  for (const m of ['floating', 'docked', 'maximized']) { assert.equal(btn(h.cw, m).hidden, true, `${m} not offered on a phone`); h.cw.set(m); assert.equal(h.cw.el.dataset.mode, 'sheet'); }
-  assert.equal(btn(h.cw, 'minimized').hidden, false, 'Min goes back to the bar');
+  for (const m of ['floating', 'docked', 'maximized']) { assert.equal(btn(h.cw, m).parentNode.hidden, true, `${m} not offered on a phone`); h.cw.set(m); assert.equal(h.cw.el.dataset.mode, 'sheet'); }
+  assert.equal(btn(h.cw, 'minimized').parentNode.hidden, true, 'B6: no place button in a phone\'s head, Min neither: the tab row\'s Close goes back to the bar');
   for (const m of ['floating', 'docked', 'maximized']) assert.equal(layout({ mode: m, w: 452, h: 640 }, 700, 844).mode, 'sheet');
   assert.equal(layout({ mode: 'minimized', w: 452, h: 640 }, 390, 844).mode, 'minimized'); assert.equal(layout({ mode: 'docked', w: 452, h: 640 }, 701, 844).mode, 'floating');
   // two tabs, Chat and Inbox: Chat is the conversation and its box; Inbox is the inbox panel (I1: its rows are cwindow's I1 test's)
   const chatTab = tabOf(h.cw, 'Chat'), inboxTab = tabOf(h.cw, 'Inbox'), body = h.cw.el.find(c => c.classList.contains('cw-body'));
-  assert.ok(chatTab && inboxTab, 'the Chat and Inbox tabs'); assert.equal(chatTab.parentNode.hidden, false);
+  assert.ok(chatTab && inboxTab, 'the Chat and Inbox tabs'); assert.equal(chatTab.parentNode.parentNode.hidden, false);
   assert.equal(chatTab.getAttribute('aria-selected'), 'true'); assert.equal(body.hidden, false); assert.equal(pane(h.cw).hidden, true);
   h.chat.scrollTop = 300; h.chat.fire('scroll'); inboxTab.fire('click');
   assert.equal(inboxTab.getAttribute('aria-selected'), 'true'); assert.equal(body.hidden, true); assert.equal(h.cw.box.parentNode.hidden, true, 'no box under the inbox');
-  assert.equal(pane(h.cw).hidden, false); assert.match(pane(h.cw).textContent, /Needs you/, 'the panel and its views');
+  assert.equal(pane(h.cw).hidden, false); assert.match(pane(h.cw).find(c => c.dataset.cwv === 'needs')?.innerHTML ?? '', /Needs you/, 'the panel and its views');
   h.chat.scrollTop = 0; chatTab.fire('click'); assert.equal(body.hidden, false); assert.equal(h.chat.scrollTop, 300, 'back on Chat at its place');
   // the desktop again: W1's window, as it was
-  h.win.resize(1440); assert.equal(h.cw.el.dataset.mode, 'maximized', 'the last choice'); assert.equal(chatTab.parentNode.hidden, true, 'no tabs on a desktop'); assert.equal(pane(h.cw).hidden, true);
-  for (const m of ['floating', 'docked', 'maximized', 'minimized']) assert.equal(btn(h.cw, m).hidden, false);
+  h.win.resize(1440); assert.equal(h.cw.el.dataset.mode, 'maximized', 'the last choice'); assert.equal(chatTab.parentNode.parentNode.hidden, true, 'no tabs on a desktop'); assert.equal(pane(h.cw).hidden, true);
+  for (const m of ['floating', 'docked', 'maximized', 'minimized']) assert.equal(btn(h.cw, m).hidden || btn(h.cw, m).parentNode.hidden, false);
   const css = fs.readFileSync(path.join(DASH, 'css', 'cwindow.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
-  assert.match(css, /\.cw\[data-mode=sheet\]\{[^}]*left:0;right:0/, 'the sheet spans the viewport, never wider'); assert.match(css, /\.cw\[data-mode=sheet\]\{[^}]*bottom:58px/, 'above the bottom tabs (58 px, base.css .pagebar)');
+  assert.match(css, /\.cw\[data-mode=sheet\]\{[^}]*left:0;right:0/, 'the sheet spans the viewport, never wider'); assert.match(css, /\.cw\[data-mode=sheet\]\{[^}]*top:0;left:0;right:0;bottom:0/, 'B6 choice 6: the whole screen, over the page\'s nav (its own tab row in the nav\'s place)');
 });
 
 test('W2 the box stays above the on-screen keyboard (visualViewport)', () => {
   const h = mk({ w: 390, h: 844 }); h.cw.page('lanes'); h.cw.bar.fire('click');
-  assert.equal(h.cw.el.style.bottom, '', 'no keyboard: the CSS place above the bottom tabs');
+  assert.equal(h.cw.el.style.bottom, '', 'no keyboard: the CSS place, the whole screen');
   vvOf(h.win, 500); assert.equal(h.cw.el.style.bottom, '344px', 'the keyboard up: the sheet ends where it starts, so the box at the sheet\'s foot is above it'); assert.equal(h.cw.el.style.top, '0px');
   vvOf(h.win, 500, 120); assert.equal(h.cw.el.style.top, '120px', 'the browser scrolled the visual viewport: the sheet follows it'); assert.equal(h.cw.el.style.bottom, '224px');
-  assert.equal(h.cw.box.parentNode.parentNode, h.cw.el); assert.equal(h.cw.el.children.at(-1), h.cw.box.parentNode, 'the box is the sheet\'s last row');
-  vvOf(h.win, 844); assert.equal(h.cw.el.style.bottom, ''); assert.equal(h.cw.el.style.top, '', 'the keyboard down: back above the bottom tabs');
+  assert.equal(h.cw.box.parentNode.parentNode, h.cw.el); assert.equal(h.cw.el.children.filter(c => !c.hidden).at(-1), h.cw.box.parentNode, 'the box is the sheet\'s last row: B6, the tab row hidden while the keys are up');
+  vvOf(h.win, 844); assert.equal(h.cw.el.style.bottom, ''); assert.equal(h.cw.el.style.top, '', 'the keyboard down: the whole screen again');
   vvOf(h.win, 500); h.cw.set('minimized'); assert.equal(h.cw.el.style.bottom, '', 'the bar keeps its place (its CSS one)');
   h.cw.bar.fire('click'); assert.equal(h.cw.el.style.bottom, '344px'); h.win.resize(1440, 844); assert.equal(h.cw.el.style.bottom, '', 'a desktop window is never moved by it');
   vvOf(h.win, 422); assert.equal(h.cw.el.style.bottom, '');
@@ -198,8 +271,52 @@ test('W2 the bar sits above the bottom tabs', () => {
   h.cw.set('minimized'); h.cw.project(null); assert.ok(!h.doc.documentElement.classList.contains('cw-barred'), 'no project (all projects): no bar');
   const css = fs.readFileSync(path.join(DASH, 'css', 'cwindow.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, ''), phone = css.slice(css.indexOf('@media (max-width:700px)'));
   assert.ok(phone.length < css.length, 'a phone block');
-  assert.match(phone, /\.cw\[data-mode=minimized\]\{left:8px;right:8px;bottom:66px;width:auto/, 'the bar spans the phone above the 58 px bottom tabs, 8 px clear');
+  assert.match(phone, /\.cw\[data-mode=minimized\]\{left:0;right:0;bottom:58px;width:auto/, 'B6 (F8): the bar joins the 58 px bottom tabs\' top edge, one strip the phone\'s width');
   assert.match(phone, /\.cw-barred body\{padding-bottom:/, 'and the page scrolls its last row out from under it');
+});
+
+// cw-looks B7 (RM-b-99): the bar's bell + 5 sat 44 px above the nav's INBOX 5, the same S.needs twice. CSS keyed on the nav's badge: a page
+// whose nav has no badge keeps the bar's count, and every wider window keeps it
+test('B7 a phone\'s bar shows no count beside the nav\'s badge', () => {
+  const css = fs.readFileSync(path.join(DASH, 'css', 'cwindow.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, ''), at = css.indexOf('@media (max-width:700px)'), phone = css.slice(at, css.indexOf('\n}', at));
+  assert.match(phone, /:root:has\(#tab-inbox \.count\) \.cw\[data-mode=minimized\] \.cw-count\{display:none\}/, 'the phone block hides the bar\'s count while the nav shows its badge');
+  assert.doesNotMatch(css.replace(phone, ''), /\.cw-count\{[^}]*display:none/, 'no rule outside the phone block hides it');
+});
+
+// cw-looks B7: the started run's dot was --run, in the Norn look's dark the --mute grey, a grey square beside the grey stop icon. It is the
+// head's busy mark (the accent with its ring), without the pulse: a start row is history, the run may have ended
+test('B7 the started run\'s dot is the head\'s busy mark', () => {
+  const base = fs.readFileSync(path.join(DASH, 'css', 'base.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, ''), css = fs.readFileSync(path.join(DASH, 'css', 'cwindow.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  const rdot = /\.runline \.rdot\{([^}]*)\}/.exec(base)?.[1] ?? '', busy = /\.cw-dot\.busy\{([^}]*)\}/.exec(css)?.[1] ?? '';
+  for (const d of ['background:var(--accent)', 'box-shadow:0 0 0 2px var(--accent-bg)']) { assert.ok(busy.includes(d), `the head's busy dot: ${d}`); assert.ok(rdot.includes(d), `the run's dot: ${d} (${rdot})`); }
+  assert.doesNotMatch(rdot + busy, /animation/, 'no motion in either rule'); assert.match(rdot, /margin:0 2px/, 'its ring has room inside .runline\'s overflow:hidden');
+  assert.match(fs.readFileSync(path.join(DASH, 'norn', 'norn.css'), 'utf8'), /:root\.norn \.runline \.rdot \{ border-radius: 0; \}/, 'the Norn look still squares it');
+});
+
+// cw-looks B8 (RM-b-99): on a phone the header's "123 need you" and the orc's 577 cut the wordmark to "NORI". The header button draws the
+// number as the bar does, the bell + the count, from ONE function; its words move to its accessible name
+test('B8 the header\'s needs button is the bar\'s mark', async () => {
+  const { needsMark } = await import('../engine/dash/cwindow.mjs');
+  assert.equal(typeof needsMark, 'function', 'cwindow.mjs exports the mark'); assert.equal(needsMark(5), `${icon('bell', 14)}5`, 'the bell + the number');
+  const h = mk(); h.cw.set('minimized'); h.cw.count(5);
+  assert.equal(h.cw.bar.find(c => c.classList.contains('cw-count')).innerHTML, needsMark(5), 'the bar paints its count with it');
+  const src = fs.readFileSync(path.join(DASH, 'cwindow.mjs'), 'utf8'), html = fs.readFileSync(path.join(DASH, 'index.html'), 'utf8');
+  assert.equal(src.split("icon('bell', 14)").length - 1, 1, 'one place draws the mark'); assert.doesNotMatch(html, /icon\('bell'/, 'index.html draws no copy');
+  assert.match(html, /import \{[^}]*\bneedsMark\b[^}]*\} from '\/cwindow\.mjs'/, 'index.html takes it from cwindow.mjs');
+  assert.match(html, /\$\('#needs-btn'\)\.innerHTML = needsMark\(S\.needs\)/, 'the header button is painted with it');
+  assert.match(html, /\$\('#needs-btn'\)\.setAttribute\('aria-label', `\$\{S\.needs\} need you`\)/, 'its accessible name keeps the words');
+  assert.doesNotMatch(html, /\$\('#needs-btn'\)\.textContent/, 'no text paint of the words');
+  assert.match(html, /<button class="ghost" id="needs-btn" data-act="cw-panel" hidden title="What needs you, in the controller window's inbox"><\/button>/, 'its act, hidden and title stay');
+});
+
+test('B8 the phone header lays the mark out', () => {
+  const css = fs.readFileSync(path.join(DASH, 'css', 'base.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, ''), at = css.indexOf('@media (max-width:700px){\n', css.indexOf('#needs-btn{display:none}')), phone = css.slice(at, css.indexOf('\n}', at));
+  assert.ok(at > 0, 'the phone block after #needs-btn{display:none}');
+  const btn = /#needs-btn:not\(\[hidden\]\)\{([^}]*)\}/.exec(phone)?.[1] ?? '';
+  for (const d of [/display:inline-flex/, /align-items:center/, /gap:\d+px/, /margin-left:auto/]) assert.match(btn, d, `the phone's needs button: ${d} (${btn})`);
+  assert.match(css.replace(phone, ''), /#needs-btn\{display:none\}/, 'above 700 px the button stays hidden');
+  const h1 = /header h1\{([^}]*)\}/.exec(phone)?.[1] ?? '';
+  assert.match(h1, /flex:1 1 0/, 'the title still gives way (remote-header S1)'); assert.match(h1, /min-width:0/); assert.doesNotMatch(h1, /flex:none/);
 });
 
 test('W2 a held tab still paints at once with the bar shown: a page paint reads no layout and writes the root only on a change (dash-speed S11e)', () => {
@@ -220,12 +337,50 @@ test('W2 a held tab still paints at once with the bar shown: a page paint reads 
   cw.set('maximized'); assert.equal(tops, 1); assert.equal(doc.documentElement.style.getPropertyValue('--cw-top'), '100px');
 });
 
+// cw-looks B6 (RM-b-99, LOOK F6 F8 F18 F20, owner choice 6): the phone sheet takes the whole screen, over the page's nav, without the
+// ornamented frame; its tab row - Chat, Inbox with the count, Close - stands at its foot in the nav's place (54 px), the pressed tab
+// filled; the head keeps the mark, the project, the state and "..." only (no place button, no hidden Min); the keys up, the tab row goes
+// and the box is the last row. One filter row of 44 px, the view row four equal cells; the box is the "/" menu's containing block
+const shownIn = (cw, n) => { for (let x = n; x && x !== cw.el; x = x.parentNode) if (x.hidden) return false; return true; };
+test('B6 the phone sheet: Chat, Inbox and Close at its foot; the head keeps the mark, the project, the state and "..." only', () => {
+  const h = mk({ w: 390, h: 844 }); h.cw.page('lanes'); h.cw.count(5); h.cw.bar.fire('click');
+  const tabs = h.cw.el.find(c => c.classList.contains('cw-tabs')), chat = tabOf(h.cw, 'Chat'), inb = tabOf(h.cw, 'Inbox'), close = tabs.find(c => c.dataset.cwt === 'close');
+  assert.equal(tabs.hidden, false); assert.equal(h.cw.el.children.at(-1), tabs, 'the tab row is the sheet\'s foot: the nav\'s place, under the thumb (and last in the Tab order)');
+  assert.ok(chat.innerHTML.includes(icon('chat')) && chat.innerHTML.includes('<span>Chat</span>'), `Chat: the chat icon and its word: ${chat.innerHTML}`);
+  assert.ok(inb.innerHTML.includes(icon('inbox')) && inb.innerHTML.includes('<span>Inbox</span><b class="cw-n">5</b>'), `Inbox: the tray, its word and the count: ${inb.innerHTML}`);
+  assert.ok(close, 'a Close in the tab row'); assert.equal(close.getAttribute('role'), null, 'Close is no tab'); assert.equal(close.type, 'button');
+  assert.ok(close.innerHTML.includes(icon('down')) && close.innerHTML.includes('<span>Close</span>'), `Close: the down chevron and its word: ${close.innerHTML}`);
+  assert.equal(close.getAttribute('aria-label'), 'Close the controller'); assert.equal(close.title, 'Close the sheet');
+  const head = h.cw.el.find(c => c.classList.contains('cw-head'));
+  for (const m of ['minimized', 'floating', 'docked', 'maximized']) assert.equal(shownIn(h.cw, btn(h.cw, m)), false, `${m}: no place button in a phone's head`);
+  assert.equal(shownIn(h.cw, head.find(c => c.dataset.cwp === 'more')), true, '"..." stays'); assert.equal(shownIn(h.cw, head.find(c => c.dataset.cwp === 'inbox')), false, 'no Inbox button: the tab is it');
+  assert.equal(shownIn(h.cw, head.find(c => c.classList.contains('cw-mark'))), true, 'the mark stays');
+  close.fire('click'); assert.equal(h.cw.el.dataset.mode, 'minimized', 'Close minimizes to the bar'); assert.equal(h.cw.mode, 'minimized');
+  h.cw.bar.fire('click'); assert.equal(h.cw.el.dataset.mode, 'sheet'); inb.fire('click'); assert.equal(tabs.hidden, false, 'the tab row under the Inbox tab too');
+  chat.fire('click'); vvOf(h.win, 500); assert.equal(tabs.hidden, true, 'the keys up: no tab row');
+  assert.equal(h.cw.el.children.filter(c => !c.hidden).at(-1), h.cw.box.parentNode, 'the box is the sheet\'s last row, above the keys');
+  vvOf(h.win, 844); assert.equal(tabs.hidden, false, 'the keys down: the tab row again');
+  h.win.resize(1440); assert.equal(tabs.hidden, true, 'no tab row on a desktop'); for (const m of ['minimized', 'floating', 'docked', 'maximized']) assert.equal(shownIn(h.cw, btn(h.cw, m)), true, `${m} on a desktop`);
+  const css = fs.readFileSync(path.join(DASH, 'css', 'cwindow.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, ''), norn = fs.readFileSync(path.join(DASH, 'norn', 'norn.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  assert.match(css, /\.cw\[data-mode=sheet\]\{[^}]*z-index:5/, 'over the page\'s nav (base.css .pagebar: z-index 4)');
+  assert.match(css, /\.cw\[data-mode=sheet\] \.cw-tabs button\{[^}]*height:54px/, 'the tab row 54 px, the nav\'s place');
+  assert.match(css, /\.cw-tabs button\[aria-selected=true\]\{[^}]*background:var\(--ink\)/, 'the pressed tab filled');
+  assert.doesNotMatch(css, /\.cw-box\{position:static\}/, 'the "/" menu\'s containing block is the box (F6: static put the menu above the sheet, off the screen)');
+  assert.match(css, /\.cw\[data-mode=sheet\] \.fb\{[^}]*height:44px;min-width:44px/, 'one filter row of 44 px buttons');
+  assert.match(css, /\.cw\[data-mode=sheet\] \.vb\{[^}]*flex:1 1 0/, 'the view row: four equal cells');
+  assert.doesNotMatch(css, /\.cw\[data-mode=sheet\] \.(fb|vb)[^{]*\{[^}]*text-overflow:ellipsis/, 'N1 N2: a word is whole or gone, never cut');
+  assert.match(css, /\.cw-seg button\[aria-pressed=true\]\{background:var\(--ink\)/, 'N3: one pressed look for the window\'s toggles (the ink fill of the filters, views and tabs)');
+  assert.match(norn, /:root\.norn \.cw\[data-mode=sheet\]\s*\{[^}]*border:\s*0[^}]*border-image:\s*none/, 'choice 6: no ornamented frame on the sheet');
+  assert.match(norn, /\.cw\[data-mode=minimized\]\s*\{[^}]*border-image:\s*none/, 'F8: the phone\'s bar has no frame touching the card above');
+  assert.match(css, /\.cw button:disabled\{[^}]*opacity:1;color:var\(--mute\)/, 'a disabled button stays readable (the controller\'s look at B4: "Make this the default")'); assert.match(norn, /:root\.norn \.cw button:disabled\s*\{[^}]*color:\s*var\(--mute\)/, 'in the Norn look too (its --dim was too faint)');
+});
+
 // ---- controller-window I1 (PLAN 3.6, 6 I1): the inbox panel. Four views (Needs you, Now, Orders, Resolved), drawn by the page's
 // code (inbox(view) -> its HTML: pages/inbox.mjs inboxPanel, the Inbox page's own card); desktop: the window widens to 960 px, panel
 // left, conversation right (docked: the panel over the page beside the dock); phone: the sheet's Inbox tab. A link with a question id
 // (#q=Q-n) opens the window on that question.
 const flush = () => new Promise(r => setImmediate(r));
-const viewBtn = (cw, name) => cw.el.find(c => c.dataset.cwv && c.textContent === name);
+const VIEW_OF = { 'Needs you': 'needs', Now: 'now', Orders: 'orders', Resolved: 'resolved' }, viewBtn = (cw, name) => cw.el.find(c => c.dataset.cwv === VIEW_OF[name]);
 const panelOf = cw => cw.el.find(c => c.classList.contains('cw-inbox'));
 const toggle = cw => cw.el.find(c => c.dataset.cwp === 'inbox');
 
@@ -256,7 +411,7 @@ test('I1 the panel: four views; on a desktop beside the conversation (960 px), d
   assert.equal(PANEL_W + 452, 960, 'the window widens to 960 px'); assert.equal(h.cw.el.style.width, '960px');
   assert.equal(h.cw.el.style.left, (900 + 452 - 960) + 'px', 'it grows to the left: the conversation stays where it was');
   assert.ok(h.cw.el.classList.contains('cw-paneled'), 'panel left, conversation right (CSS grid)');
-  assert.deepEqual(h.cw.el.find(c => c.classList.contains('cw-views')).children.map(c => c.textContent), ['Needs you', 'Now', 'Orders', 'Resolved'], 'four views, the house limit');
+  assert.deepEqual(h.cw.el.find(c => c.classList.contains('cw-views')).children.filter(c => c.dataset.cwv).map(c => c.dataset.cwv), ['needs', 'now', 'orders', 'resolved'], 'four views, the house limit');
   assert.deepEqual(loads, ['needs']);
   for (const [name, v] of [['Now', 'now'], ['Orders', 'orders'], ['Resolved', 'resolved']]) { viewBtn(h.cw, name).fire('click'); await flush(); assert.equal(loads.at(-1), v); assert.equal(viewBtn(h.cw, name).getAttribute('aria-pressed'), 'true'); }
   // a fresh read (index.html: a records line on the state stream) repaints the view shown, only while the panel is shown
@@ -318,7 +473,7 @@ test('X2a the window\'s filter `runs` hides the chat rows and is kept over a rel
   assert.equal(JSON.parse(store.m.get(KEY)).filter, 'run', 'kept per device with the mode');
   const v2 = spyView(), again = mk({ store, view: v2 }); again.cw.page('lanes');
   assert.equal(again.cw.el.dataset.mode, 'floating'); assert.equal(v2.filters.at(-1), 'run', 'a reload keeps it'); assert.equal(filterBtn(again.cw, 'run').getAttribute('aria-pressed'), 'true');
-  h.cw.count(2); assert.match(filterBtn(h.cw, 'needs').textContent, /needs you\s*2/, 'the needs filter carries the count');
+  h.cw.count(2); assert.equal(filterBtn(h.cw, 'needs').getAttribute('aria-label'), 'Show: needs you, 2', 'the needs filter carries the count');
   h.cw.set('minimized'); assert.equal(h.cw.el.find(c => c.classList.contains('cw-filters')).hidden, true, 'minimized: the bar only');
   for (const bad of ['{"mode":"floating","filter":"x"}', 'not json']) { const s = memStore(); s.setItem(KEY, bad); const v = spyView(), b = mk({ store: s, view: v }); b.cw.page('lanes'); assert.equal(v.filters.at(-1), 'all', bad); }
 });
@@ -334,6 +489,30 @@ test('X2a the "/" menu opens under the window\'s box', async () => {
   h.cw.box.value = 'hello'; h.doc.activeElement = h.cw.box; h.cw.box.fire('input'); assert.equal(m.hidden, true, 'no "/": no menu');
   const html = fs.readFileSync(path.join(DASH, 'index.html'), 'utf8');
   assert.match(html, /menu: slashMenu/, 'the page\'s one menu function'); assert.match(html, /d\.act === 'slash'\) \{ const t = chatBox\(\)/, 'a pick goes into the box shown');
+});
+
+// cw-looks B4 (controller note, CI PR #758): "/" typed before the first feed passed a null state to the menu, which threw - the menu draws
+// what it has, and the feed's arrival draws it again with the session's commands. F18: the arrows move the active row, Tab takes it
+test('B4 "/" typed before the first state opens the menu, filled in when the state arrives; the arrows move its active row', async () => {
+  let go; const view = spyView(), h = mk({ view, home: () => new Promise(r => { go = r; }), menu: slashMenu });
+  h.cw.page('lanes'); h.cw.set('floating'); await flush();
+  const m = menuOf(h.cw); h.cw.box.value = '/'; h.doc.activeElement = h.cw.box;
+  assert.doesNotThrow(() => h.cw.box.fire('input'), 'no state yet: no TypeError');
+  assert.equal(m.hidden, false, 'the menu opens with what it has'); assert.doesNotMatch(m.innerHTML, /data-slash="\/status"/);
+  go(FEED); await flush();
+  assert.match(m.innerHTML, /data-slash="\/status"/, 'the state arrived: the session\'s commands are in the open menu');
+  const FEED2 = { ...FEED.status, commands: ['compact', 'context'] };
+  const h2 = mk({ view: spyView(), home: async () => ({ ...FEED, status: FEED2 }), menu: slashMenu }); h2.cw.page('lanes'); h2.cw.set('floating'); await flush();
+  const m2 = menuOf(h2.cw); h2.cw.box.value = '/'; h2.doc.activeElement = h2.cw.box; h2.cw.box.fire('input');
+  const on = () => /id="(slash-o\d+)"[^>]*aria-selected="true"/.exec(m2.innerHTML)?.[1];
+  assert.equal(on(), 'slash-o0', 'the first row is active');
+  assert.ok(h2.cw.box.fire('keydown', { key: 'ArrowDown' }).prevented, 'the arrow moves the row, not the caret'); assert.equal(on(), 'slash-o1');
+  h2.cw.box.fire('keydown', { key: 'ArrowUp' }); h2.cw.box.fire('keydown', { key: 'ArrowUp' }); assert.equal(on(), 'slash-o2', 'up from the first: the last');
+  h2.cw.box.fire('input'); assert.equal(on(), 'slash-o0', 'typing starts at the first again');
+  // B6 (controller's look at B4): the menu takes the thread's height, read in the box's own event (never a page paint), not a fixed 280 px
+  h2.cw.el.find(c => c.classList.contains('cw-body')).clientHeight = 512; h2.cw.box.fire('input'); assert.equal(m2.style.maxHeight, '512px', 'the thread\'s height');
+  const base = fs.readFileSync(path.join(DASH, 'css', 'base.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  assert.doesNotMatch(base, /\.slash\{[^}]*max-height:280px/, 'no fixed 280 px'); assert.match(base, /\.slash \[role=option\]\{[^}]*flex-wrap:wrap/, 'the description on the command\'s own line when it fits, else on its own (wrapped, never cut)');
 });
 
 test('X2a a page paint off the window reads no layout (the S11e rule stays with the feed)', async () => {
@@ -366,7 +545,7 @@ test('X2b the window\'s head shows model, effort, the context bar and today\'s c
   assert.match(hd.innerHTML, /Claude Code · sonnet/, 'the model'); assert.match(hd.innerHTML, /<span class="heff"> · low<\/span>/, 'the effort');
   assert.match(hd.innerHTML, /class="hctx"[\s\S]*62k[\s\S]*\/ 110k/, 'the context bar vs the hand-off point');
   assert.match(hd.innerHTML, /chat today[^<]*130\.0k tokens[^<]*~0\.12 % of the week[^<]*3 turns/, 'today\'s cost');
-  assert.match(hd.innerHTML, /data-act="open-setting" data-setting="chat_raw_shell"[^>]*>[^<]*no shell, no file edits/, 'the raw-shell note');
+  assert.match(hd.innerHTML, /data-act="open-setting" data-setting="chat_raw_shell"[^>]*><svg[^]*?<\/svg>[^<]*no shell, no file edits/, 'the raw-shell note');
   assert.match(hd.innerHTML, /<select id="pick-model"[\s\S]*<select id="pick-effort"/, 'the picker');
   assert.match(hd.innerHTML, /data-act="chat-pick"[\s\S]*data-act="chat-default"/, 'its two buttons');
   assert.match(hd.innerHTML, /DIRECTIVE in your words/, 'the foot line');
@@ -380,7 +559,7 @@ test('X2b the window\'s head shows model, effort, the context bar and today\'s c
   assert.equal(p.cw.el.dataset.mode, 'sheet'); assert.equal(moreBtn(p.cw).hidden, false, 'the "..." on the sheet'); moreBtn(p.cw).fire('click');
   assert.equal(headOf(p.cw).hidden, false, 'shown under the Chat tab'); tabOf(p.cw, 'Inbox').fire('click'); assert.equal(headOf(p.cw).hidden, true, 'not under the Inbox tab');
   tabOf(p.cw, 'Chat').fire('click'); assert.equal(headOf(p.cw).hidden, false);
-  const kids = p.cw.el.children; assert.ok(kids.indexOf(headOf(p.cw)) === kids.indexOf(tabOf(p.cw, 'Chat').parentNode) + 1, 'right under the tabs');
+  const kids = p.cw.el.children; assert.equal(kids.slice(kids.indexOf(p.cw.el.find(c => c.classList.contains('cw-head'))) + 1).find(c => !c.hidden), headOf(p.cw), 'right under the head (the hidden panel between them; B6: the tabs are at the foot)');
   const css = fs.readFileSync(path.join(DASH, 'css', 'cwindow.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
   assert.match(css, /\.chead\{[^}]*flex-wrap:wrap/, 'the head wraps: never wider than the window at 390 px'); assert.match(css, /\.chead \.hpop\{[^}]*left:\d+px;right:\d+px[^}]*width:auto/, 'its picker pops inside the head\'s width');
 });
@@ -388,7 +567,7 @@ test('X2b the window\'s head shows model, effort, the context bar and today\'s c
 test('X2b Use from the next turn posts /api/chat/pick from the window', async () => {
   const view = spyView(), h = mk({ view, home: async () => ({ ...FEED, status: PST }) }); h.cw.page('lanes'); h.cw.set('floating'); await flush(); moreBtn(h.cw).fire('click');
   const hd = headOf(h.cw);
-  assert.match(hd.innerHTML, /<button type="button" class="primary" data-act="chat-pick">Use from the next turn<\/button>/, 'the page\'s button, handled by the page\'s one click handler (data-act)');
+  assert.match(hd.innerHTML, /<button type="button" class="primary" data-act="chat-pick"><svg[^]*?<\/svg>Use from the next turn<\/button>/, 'the page\'s button, handled by the page\'s one click handler (data-act)');
   assert.equal(h.cw.fed?.model, 'claude-sonnet-5-5', 'the window\'s status (its feed) is what pickDirty compares against');
   const html = fs.readFileSync(path.join(DASH, 'index.html'), 'utf8');
   assert.match(html, /const pickOf = k => \$\(`#pick-\$\{k\}`\)/, 'pickDirty / pickNow read the window\'s picker');
@@ -408,7 +587,7 @@ test('X2b Use from the next turn posts /api/chat/pick from the window', async ()
 // ---- X2c (X2-PLAN 3, RM-a-104, DEC-a-903): the Controller tab is gone and the window is the controller's one home. It hosts the
 // conversation from its first paint on any page (no page stands it aside), the first open on a desktop is docked (DEC-a-905, Q-a-150),
 // and the state line's rule of a taken send (inbox-live S3: never "idle" between the send and the turn) is the window's head's
-const stateOf = cw => cw.el.find(c => c.classList.contains('cw-head')).find(c => c.classList.contains('cw-state')).textContent;
+const stateOf = cw => cw.el.find(c => c.classList.contains('cw-head')).find(c => c.classList.contains('cw-state')).textContent.trim();   // the fake joins the dot's empty text with a space
 test('X2c a boot on any page paints the window with the conversation; the first open on a desktop is docked', async () => {
   const reads = [], view = spyView(), h = mk({ view, home: async p => { reads.push(p); return FEED; } });
   assert.ok(h.cw.el.contains(h.chat), 'the conversation is in the window before any page paints'); assert.equal(h.cw.el.hidden, false, 'shown once a project is set');
@@ -543,6 +722,86 @@ test('M1b at 390 px the head does not overflow', () => {
   const h = mk({ w: 390, h: 844 }); h.cw.projects(['norn', 'a-project-with-a-very-long-name-indeed']); h.cw.bar.fire('click');
   assert.equal(h.cw.el.dataset.mode, 'sheet'); assert.equal(switchOf(h.cw).hidden, false, 'the sheet\'s head has the switcher');
   const css = fs.readFileSync(path.join(DASH, 'css', 'cwindow.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
-  assert.match(css, /\.cw-switch\{[^}]*flex:0 1 auto[^}]*min-width:0[^}]*max-width:12em/, 'it shrinks before the head overflows, never wider than the bar\'s name');
-  assert.match(css, /\.cw-head\{[^}]*min-width:0/, 'the head itself shrinks to the sheet');
+  assert.match(css, /\.cw-switch\{[^}]*flex:0 1 auto[^}]*min-width:96px[^}]*max-width:12em/, 'it shrinks, to 96 px at least (the name readable: cw-looks F3), never wider than the bar\'s name');
+  assert.match(css, /\.cw-head\{[^}]*min-width:0[^}]*overflow:hidden/, 'the head itself shrinks to the sheet and never scrolls');
+});
+
+// ---- cw-looks B2 (RM-b-99, LOOK F2 F7 F11 F14 F15 F16 F17 F19 F21 F24 F27): the two rows under the head drawn with icons.mjs (the filters, the
+// panel's views), the panel's close, the edges, and three bugs the look found (Max from Dock with a stale top, a click that widened a
+// floating window by the panel again, the panel after the thread in the Tab order)
+test('B2 the filter row: six icons with "Show: <name>", the pressed one with its word, the bell with the count', () => {
+  const h = mk(); h.cw.set('floating'); h.cw.count(5);
+  const FI = [['all', 'everything', 'layers'], ['talk', 'you + controller', 'chat'], ['needs', 'needs you', 'bell'], ['checkin', 'check-ins', 'clock'], ['run', 'runs', 'play'], ['merge', 'merges', 'merge']];
+  for (const [f, name, ic] of FI) {
+    const b = filterBtn(h.cw, f), on = f === 'all';
+    assert.ok(b.innerHTML.startsWith(icon(ic)), `${f}: the ${ic} icon`); assert.equal(b.textContent, '', `${f}: no bare text`);
+    assert.equal(b.title, f === 'needs' ? 'Show: needs you, 5' : `Show: ${name}`, `${f}: its plain name in the title`); assert.equal(b.getAttribute('aria-label'), b.title, `${f}: the same aria-label`);
+    assert.equal(b.innerHTML.includes(`<span>${name}</span>`), on, `${f}: its word only when pressed`);
+  }
+  assert.match(filterBtn(h.cw, 'needs').innerHTML, /<b class="cw-n">5<\/b>$/, 'the count beside the bell');
+  filterBtn(h.cw, 'run').fire('click');
+  assert.match(filterBtn(h.cw, 'run').innerHTML, /<span>runs<\/span>/, 'pressed: its word'); assert.doesNotMatch(filterBtn(h.cw, 'all').innerHTML, /<span>/, 'no longer pressed: the icon');
+  h.cw.count(0); assert.doesNotMatch(filterBtn(h.cw, 'needs').innerHTML, /cw-n/, 'no count at 0'); assert.equal(filterBtn(h.cw, 'needs').title, 'Show: needs you');
+});
+
+test('B2 the view row is the panel\'s head: icon + word, Needs you with the count, and a close X that sets the panel off and keeps it', async () => {
+  const store = memStore(), h = mk({ store, inbox: async v => `<p>${v}</p>` }); h.cw.set('floating'); h.cw.count(5); toggle(h.cw).fire('click'); await flush();
+  for (const [name, ic] of [['Needs you', 'bell'], ['Now', 'play'], ['Orders', 'orders'], ['Resolved', 'done']]) {
+    const b = viewBtn(h.cw, name); assert.ok(b.innerHTML.startsWith(icon(ic)), `${name}: the ${ic} icon`); assert.ok(b.innerHTML.includes(`<span>${name}</span>`), `${name}: and its word`);
+  }
+  assert.match(viewBtn(h.cw, 'Needs you').innerHTML, /<b class="cw-n">5<\/b>$/, 'the count where one switches'); assert.doesNotMatch(viewBtn(h.cw, 'Now').innerHTML, /cw-n/);
+  const x = h.cw.el.find(c => c.dataset.cwp === 'close');
+  assert.ok(x, 'a close button'); assert.equal(x.parentNode.classList.contains('cw-views'), true, 'at the end of the view row'); assert.equal(x.parentNode.children.at(-1), x);
+  assert.equal(x.title, 'Close the inbox panel'); assert.equal(x.getAttribute('aria-label'), 'Close the inbox panel'); assert.equal(x.innerHTML, icon('close'));
+  x.fire('click');
+  assert.equal(panelOf(h.cw).hidden, true, 'closed'); assert.equal(JSON.parse(store.m.get(KEY)).panel, false, 'and kept'); assert.equal(toggle(h.cw).getAttribute('aria-pressed'), 'false');
+  assert.equal(h.cw.el.style.width, '452px', 'the window back to its own width');
+});
+
+test('B2 N1 the head\'s state dot carries the full state line in its title and aria-label', () => {
+  const clock = { t: 2_000 }, h = mk({ clock }); h.cw.set('floating');
+  h.cw.status({ busy: true, doing: 'running Bash', since: 0 });
+  const dot = h.cw.el.find(c => c.classList.contains('cw-head')).find(c => c.classList.contains('cw-dot'));
+  assert.equal(dot.title, 'running Bash · 0:02'); assert.equal(dot.getAttribute('aria-label'), 'running Bash · 0:02'); assert.equal(dot.getAttribute('role'), 'img', 'a labelled image, read by a screen reader');
+});
+
+test('B2 F17 a press and release inside a floating window with the panel open keeps its width', async () => {
+  const store = memStore(), h = mk({ store, inbox: async v => `<p>${v}</p>` }); h.cw.set('floating'); toggle(h.cw).fire('click'); await flush();
+  assert.equal(h.cw.el.style.width, '960px');
+  panelOf(h.cw).fire('pointerdown'); for (const fn of h.win.on.pointerup) fn();
+  assert.equal(h.cw.el.style.width, '960px', 'the placed width stays'); assert.equal(JSON.parse(store.m.get(KEY)).w, 452, 'and the kept width (without the panel)');
+  // a real resize with the panel open keeps the width without the panel's
+  panelOf(h.cw).fire('pointerdown'); h.cw.el.style.width = '1060px'; for (const fn of h.win.on.pointerup) fn();
+  assert.equal(JSON.parse(store.m.get(KEY)).w, 552, 'the panel\'s 508 px are not kept'); assert.equal(h.cw.el.style.width, '1060px');
+});
+
+test('B2 F16 docked -> maximized reads top() after the page lost the dock\'s class', () => {
+  const h = mk({ top: doc => (doc.documentElement.classList.contains('cw-docked') ? 180 : 100) }); h.cw.set('docked');
+  h.cw.set('maximized'); assert.equal(h.doc.documentElement.style.getPropertyValue('--cw-top'), '100px', 'the header unwrapped, not the docked one');
+});
+
+test('B2 F21 the panel stands before the conversation in the window\'s element order (the Tab order)', () => {
+  const h = mk(), kids = h.cw.el.children, at = cls => kids.findIndex(c => c.classList.contains(cls));
+  assert.ok(at('cw-inbox') >= 0 && at('cw-inbox') < at('cw-body'), `inbox ${at('cw-inbox')} before the conversation ${at('cw-body')}`);
+  assert.ok(at('cw-inbox') < at('cw-filters'), 'and before the filters');
+});
+
+test('B2 F24 under 1,100 px a window with the panel takes the maximized place', async () => {
+  const h = mk({ w: 1000, inbox: async v => `<p>${v}</p>` }); h.cw.set('floating');
+  assert.equal(h.cw.el.dataset.mode, 'floating', 'no panel: it floats');
+  toggle(h.cw).fire('click'); await flush(); assert.equal(h.cw.el.dataset.mode, 'maximized', 'with the panel: under the tabs, not over them'); assert.equal(h.cw.mode, 'floating', 'the choice stays');
+  assert.equal(h.cw.el.style.width, '', 'no floating box');
+  h.win.resize(1440); assert.equal(h.cw.el.dataset.mode, 'floating', 'wide again, it floats with its panel'); assert.equal(h.cw.el.style.width, '960px');
+});
+
+test('B2 the edges: one row of filters, the docked frame on the left only, hard shadows, thin themed scrollbars, one grip, a centred max column', () => {
+  const css = fs.readFileSync(path.join(DASH, 'css', 'cwindow.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, ''), norn = fs.readFileSync(path.join(DASH, 'norn', 'norn.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  assert.match(css, /\.cw-filters\{[^}]*flex-wrap:nowrap/, 'the filters one row'); assert.match(css, /\.cw-views\{[^}]*flex-wrap:nowrap/, 'the views one row');
+  assert.match(css, /\.cw\{[^}]*scrollbar-color:var\(--[a-z-]+\) var\(--[a-z-]+\)/, 'scrollbars in the theme\'s colours'); assert.match(css, /scrollbar-width:thin/, 'thin');
+  assert.match(css, /\.cw-box textarea\{[^}]*resize:none/, 'one grip: the window\'s'); assert.match(css, /\.cw\[data-mode=maximized\][^{]*\{[^}]*860px/, 'maximized: a column of 860 px at most');
+  assert.match(norn, /:root\.norn \.cw\[data-mode=docked\] \{[^}]*border-image-width: 0 0 0 calc\(8 \* var\(--px\)\)/, 'F27: docked, the frame\'s image on the left only');
+  const shadows = [...norn.matchAll(/(:root\.norn[^{}]*\.cw[^{}]*)\{[^}]*box-shadow:\s*([^;}]+)/g)].filter(m => m[2].trim() !== 'none');
+  assert.ok(shadows.some(m => /floating/.test(m[1])) && shadows.some(m => /minimized/.test(m[1])), `a shadow under the floating window and the bar: ${shadows.map(m => m[1]).join(' | ')}`);
+  for (const [, sel, v] of shadows) assert.match(v.trim(), /^(calc\(-?\d+ \* var\(--px\)\)|0) (calc\(-?\d+ \* var\(--px\)\)|0) 0 var\(--[a-z-]+\)$/, `${sel}: hard (no blur), a palette variable`);
+  assert.match(norn, /:root\.norn \.cw\[data-mode=docked\] \.cw-inbox \{[^}]*border-image:/, 'F7: docked, the panel has the frame\'s left edge');
 });

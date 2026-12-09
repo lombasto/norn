@@ -26,9 +26,12 @@ A file's `use` is an object only when one of these holds:
   from one of `RANK.entries` over `RANK.reach_kinds`. Such a file the store never listed was never loaded and never called: it is
   measured, and zero (`use.listed` false).
 
-The same exclusions as the map hold for (a): a test is never measured, and browser code the server never ran is "browser code" (its runs
-in the browser are not counted). Browser code the server ran keeps its use (`use.browser` true) but gets neither `delete` nor `split`:
-both rest on "never ran", and the browser's runs are not counted.
+The same exclusions as the map hold for (a): a test is never measured. Browser code follows the map's rule (docs/code-use.md "The
+map's browser files"): with the source `browser` in the window, a JavaScript or TypeScript browser file is measured by the browser's
+entry (`use.source` "browser", useAt's pick or `each.browser`), or measured and zero (`use.listed` false) when the page never named it; at
+0 calls its `why` says the page counts only its pages' renders and its actions. With no `browser` source, browser code the server never
+ran is "browser code" (its runs in the browser are not counted), and browser code the server ran keeps the server's use. Either way
+browser code (`use.browser` true) gets neither `delete` nor `split`: both rest on "never ran", and the page does not count every call.
 
 Every other file has `use: null` and its reason in `why`, the first that holds: "no use store", "a test", "browser code", "Rust: no
 hit-count file fed", "Python: no hit-count file fed", "<language>: not counted" (markdown, json, css...), "the use store has no node

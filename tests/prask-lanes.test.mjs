@@ -98,7 +98,10 @@ test('S3 (b): a dropped deliverable beside newer open work (same branch, another
   assert.notEqual(a.id, b.id, 'the new work on the dropped branch is a deliverable of its own');
   for (const br of ['lane/s', 'lane/o2']) g(f.repo, 'merge', '-q', '--no-ff', '-m', `merge ${br}`, br);
   assert.deepEqual(f.tick(1), []);
-  assert.deepEqual([f.paths().s, f.paths().o], [undefined, undefined], 'on main by a merge of its own: no path left to walk');
+  // on main by a merge of its own: no path left to walk - an on-main row at the open work's tip (tick-limit M1: carried, so the next tick asks
+  // git nothing of it), never the dropped work's; its readers (lanes.mjs mergeq line: state pr; lanestate: the file's at) see it as no row
+  const q = f.paths();
+  assert.deepEqual([q.s?.state, q.s?.tip, q.o?.state, q.o?.branch, q.o?.tip], ['on-main', b.tip, 'on-main', 'lane/o2', d.tip], 'on main by a merge of its own: no path left to walk');
   // the tick latches the merges git sees (deliverables.mjs latchMerged) and the scan reads the lanes after their runs' end: each lane is
   // Finished on its open work's landing - the dropped deliverable before it is closed, as if it were not there - and archives at its day
   latchMerged(f.state, { project: f.project, now: () => at(1) });

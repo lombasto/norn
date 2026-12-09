@@ -1,8 +1,9 @@
 // controller-window W2 (PLAN 3.5's Phone column, 6 W2): the controller window on a phone, in the page. At 390 px the bar sits above the
-// bottom tabs and open the window is a sheet above them with two tabs, Chat and Inbox; neither makes the page scroll sideways. The shared
+// bottom tabs and open the window is a sheet with two tabs, Chat and Inbox; neither makes the page scroll sideways. cw-looks B6 (choice 6):
+// the sheet covers the bottom tabs, its own tab row (Chat, Inbox, Close) in their place. The shared
 // dash fixture and a private headless browser (CI: policy.tests.browser); the state rules are cwindow.test.mjs's node rows.
-// I1 (PLAN 3.6): a link with a question id (#q=Q-n) opens the sheet's Inbox tab on that question; its option cards are two columns.
-// reads: engine/dash/index.html, engine/dash/cwindow.mjs, engine/dash/css/cwindow.css
+// I1 (PLAN 3.6): a link with a question id (#q=Q-n) opens the sheet's Inbox tab on that question; its option cards are one column there (B3: one under 560 px of card).
+// reads: engine/dash/index.html, engine/dash/cwindow.mjs, engine/dash/css/cwindow.css, engine/dash/norn/norn.css
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fixture } from './helpers/dash-fixture.mjs';
@@ -12,9 +13,9 @@ import { openPage, skipWhy } from './helpers/cdp.mjs';
 const read = `(() => { const r = s => { const e = document.querySelector(s); if (!e || !e.getClientRects().length) return null; const b = e.getBoundingClientRect(); return { l: Math.round(b.left), r: Math.round(b.right), t: Math.round(b.top), b: Math.round(b.bottom) }; };
   const w = document.getElementById('cwin');
   return JSON.stringify({ mode: w?.dataset.mode ?? null, hidden: w?.hidden ?? null, win: r('#cwin'), bar: r('#cwin .cw-bar'), tabs: r('#tabs'), box: r('#cw-text'), doc: document.documentElement.scrollWidth, vw: innerWidth,
-    sheetTabs: [...document.querySelectorAll('#cwin [role=tab]')].filter(x => x.getClientRects().length).map(x => x.textContent), inbox: r('#cwin .cw-inbox') && document.querySelector('#cwin .cw-inbox').textContent }); })()`;
+    sheetTabs: [...document.querySelectorAll('#cwin [role=tab]')].filter(x => x.getClientRects().length).map(x => x.dataset.cwt), stabs: r('#cwin .cw-tabs'), inbox: r('#cwin .cw-inbox') && document.querySelector('#cwin .cw-inbox').textContent }); })()`;
 
-test('the browser: at 390 px the bar sits above the bottom tabs; open, the window is a sheet above them and the document is 390 px wide', { skip: skipWhy, timeout: 180000 }, async () => {
+test('the browser: at 390 px the bar sits above the bottom tabs; open, the window is a sheet over them and the document is 390 px wide', { skip: skipWhy, timeout: 180000 }, async () => {
   const f = await fixture(), pg = await openPage([390, 844]);
   try {
     // a headless window is never narrower than about 500 px (CI: innerWidth 492): the phone's viewport is emulated, as every 390 px row does
@@ -30,9 +31,9 @@ test('the browser: at 390 px the bar sits above the bottom tabs; open, the windo
     const open = JSON.parse(await pg.ev(read));
     // full width = the bottom tabs' width (fixed boxes end where a classic scrollbar starts, when the browser draws one)
     assert.deepEqual({ l: open.win.l, r: open.win.r, t: open.win.t }, { l: 0, r: open.tabs.r, t: 0 }, `a full sheet: ${JSON.stringify(open)}`); assert.ok(open.win.r <= open.vw, JSON.stringify(open));
-    assert.ok(open.win.b <= open.tabs.t, `above the bottom tabs: ${JSON.stringify(open)}`); assert.ok(open.box && open.box.b <= open.tabs.t, `its box too: ${JSON.stringify(open)}`);
-    assert.deepEqual(open.sheetTabs, ['Chat', 'Inbox']); assert.ok(open.doc <= open.vw + 1, `the document is 390 px wide: ${JSON.stringify(open)}`);
-    await pg.ev(`[...document.querySelectorAll('#cwin [role=tab]')].find(x => x.textContent === 'Inbox').click(), true`);
+    assert.ok(open.win.b >= open.tabs.b, `B6: over the bottom tabs: ${JSON.stringify(open)}`); assert.ok(open.box && open.stabs && open.box.b <= open.stabs.t, `its box above its own tab row: ${JSON.stringify(open)}`);
+    assert.deepEqual(open.sheetTabs, ['chat', 'inbox']); assert.ok(open.doc <= open.vw + 1, `the document is 390 px wide: ${JSON.stringify(open)}`);
+    await pg.ev(`document.querySelector('#cwin [role=tab][data-cwt=inbox]').click(), true`);
     const inbox = JSON.parse(await pg.ev(read));
     assert.match(inbox.inbox ?? '', /Needs you/, JSON.stringify(inbox)); assert.equal(inbox.box, null, 'no box under the inbox'); assert.ok(inbox.doc <= inbox.vw + 1, JSON.stringify(inbox));
   } finally { await pg.close(); await f.done(); }
@@ -42,7 +43,7 @@ test('the browser: at 390 px the bar sits above the bottom tabs; open, the windo
 const cards = id => `(() => { const r = e => { const b = e.getBoundingClientRect(); return { l: Math.round(b.left), r: Math.round(b.right), t: Math.round(b.top) }; }, q = document.querySelector('#cwin #q-' + ${JSON.stringify(id)});
   return JSON.stringify({ mode: document.getElementById('cwin').dataset.mode, found: !!q, opts: q ? [...q.querySelectorAll('.opt')].map(r) : [], panel: r(document.querySelector('#cwin .cw-inbox')), doc: document.documentElement.scrollWidth, vw: innerWidth }); })()`;
 
-test('the browser: a link with a question id opens the panel on it; at 390 px the option cards are two columns with no sideways scroll', { skip: skipWhy, timeout: 180000 }, async () => {
+test('the browser: a link with a question id opens the panel on it; at 390 px the option cards are one column with no sideways scroll', { skip: skipWhy, timeout: 180000 }, async () => {
   const f = await fixture(), pg = await openPage([390, 844]);
   try {
     await pg.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
@@ -54,7 +55,8 @@ test('the browser: a link with a question id opens the panel on it; at 390 px th
     assert.ok(await pg.until(`!!document.querySelector('#cwin #q-' + ${JSON.stringify(id)} + ' .opt')`, 20000), 'the panel draws the question');
     const c = JSON.parse(await pg.ev(cards(id)));
     assert.equal(c.mode, 'sheet', JSON.stringify(c)); assert.ok(c.found && c.opts.length >= 2, JSON.stringify(c));
-    assert.equal(c.opts[0].t, c.opts[1].t, `the first two cards side by side: ${JSON.stringify(c)}`); assert.ok(c.opts[1].l > c.opts[0].r - 1, JSON.stringify(c));
+    // B3 (LOOK.md): under 560 px of card the options are one column - the first two stacked, the same left and right, the second lower
+    assert.equal(c.opts[0].l, c.opts[1].l, `the first two cards stacked: ${JSON.stringify(c)}`); assert.equal(c.opts[0].r, c.opts[1].r, JSON.stringify(c)); assert.ok(c.opts[1].t > c.opts[0].t, JSON.stringify(c));
     for (const o of c.opts) assert.ok(o.l >= c.panel.l && o.r <= c.panel.r, `inside the panel: ${JSON.stringify(c)}`);
     assert.ok(c.doc <= c.vw + 1, `no sideways scroll: ${JSON.stringify(c)}`);
   } finally { await pg.close(); await f.done(); }
@@ -85,5 +87,121 @@ test('the browser: a fresh load on Lanes shows the project\'s run, check-in and 
     await pg.go(`${f.url}/?project=kestrel&tab=lanes`);
     assert.ok(await pg.until(`document.body.dataset.ready === 'lanes' && document.querySelector('#cwin [data-cwf="run"]')?.getAttribute('aria-pressed') === 'true'`, 90000), 'kept over a reload');
     assert.equal(await pg.ev(`document.documentElement.scrollWidth <= innerWidth + 1`), true, 'no sideways scroll');
+  } finally { await pg.close(); await f.done(); }
+});
+
+// cw-looks B1 (RM-b-99, LOOK F1): at 452 px the head was wider than the window - Float cut in half, Dock and Max out of reach, a Tab onto
+// Max scrolled the whole window sideways. With the longest content the head meets (a turn running, a 29-letter project: written into the
+// head's own nodes, as a paint would), every place button ends inside the window, and a focus on the last one scrolls nothing
+const tools = `(() => { const w = document.getElementById('cwin'), wr = w.getBoundingClientRect();
+  return JSON.stringify({ mode: w.dataset.mode, narrow: w.dataset.narrow, win: Math.round(wr.right), w: Math.round(wr.width), scroll: w.scrollLeft, headScroll: w.querySelector('.cw-head').scrollLeft, doc: document.documentElement.scrollWidth, vw: innerWidth,
+    btns: [...w.querySelectorAll('.cw-head [data-cw]')].filter(b => b.getClientRects().length).map(b => [b.dataset.cw, Math.round(b.getBoundingClientRect().right)]) }); })()`;
+const longest = `(() => { const h = document.querySelector('#cwin .cw-head'), name = 'northwind-fulfilment-pilot-xy'; for (const p of h.querySelectorAll('.cw-proj')) p.textContent = name;
+  const o = h.querySelector('.cw-switch option:checked'); if (o) o.textContent = name;
+  const s = h.querySelector('.cw-state'); s.querySelector('.cw-words').textContent = 'running Bash · 0:02'; s.title = 'running Bash · 0:02'; s.dataset.clock = '0:02'; s.querySelector('.cw-dot').classList.add('busy'); s.classList.add('busy'); return name.length; })()`;
+
+test('the browser: at 452 px, floating and docked, every place button ends inside the window and a focus on the last scrolls nothing', { skip: skipWhy, timeout: 180000 }, async () => {
+  const f = await fixture(), pg = await openPage([1440, 900]);
+  try {
+    await pg.go(`${f.url}/?project=kestrel&tab=lanes`);   // the page's origin first: its localStorage holds the place
+    for (const mode of ['floating', 'docked']) {
+      await pg.ev(`localStorage.setItem('meta-cw', JSON.stringify({ mode: '${mode}', open: '${mode}' })), true`);
+      await pg.go(`${f.url}/?project=kestrel&tab=lanes`);
+      assert.ok(await pg.until(`document.body.dataset.ready === 'lanes' && document.getElementById('cwin')?.dataset.mode === '${mode}'`, 90000), `Lanes painted with the window ${mode}`);
+      assert.equal(await pg.ev(longest), 29, 'a 29-letter project');
+      const r = JSON.parse(await pg.ev(tools));
+      assert.ok(r.w <= 460 && r.narrow === 'true', `${mode}: a narrow window: ${JSON.stringify(r)}`); assert.equal(r.btns.length, 4, `${mode}: the four places: ${JSON.stringify(r)}`);
+      for (const [m, right] of r.btns) assert.ok(right <= r.win, `${mode}: ${m} ends inside the window: ${JSON.stringify(r)}`);
+      await pg.ev(`document.querySelector('#cwin .cw-head [data-cw="maximized"]').focus(), true`);
+      const after = JSON.parse(await pg.ev(tools));
+      assert.equal(after.scroll, 0, `${mode}: a focus on Max scrolls nothing: ${JSON.stringify(after)}`); assert.equal(after.headScroll, 0, `${mode}: nor the head: ${JSON.stringify(after)}`); assert.ok(after.doc <= after.vw + 1, `${mode}: no sideways scroll: ${JSON.stringify(after)}`);
+    }
+  } finally { await pg.close(); await f.done(); }
+});
+
+// cw-looks B2 (RM-b-99, LOOK F2 F27): at 452 px the six filters were two rows ("merges" alone); docked, a 5 px stub of the ornamented frame
+// stood at the window's right edge (the frame's image 16 px on all four sides, the border on the left only). The filters' tops and the
+// docked window's computed right border and border-image width
+const edges = `(() => { const w = document.getElementById('cwin'), cs = getComputedStyle(w), fb = [...w.querySelectorAll('.cw-filters [data-cwf]')].filter(b => b.getClientRects().length);
+  return JSON.stringify({ mode: w.dataset.mode, w: Math.round(w.getBoundingClientRect().width), tops: [...new Set(fb.map(b => Math.round(b.getBoundingClientRect().top)))], n: fb.length,
+    right: cs.borderRightWidth, img: cs.borderImageWidth, doc: document.documentElement.scrollWidth, vw: innerWidth }); })()`;
+
+test('the browser: at 452 px the six filters are one row; docked, the window paints no frame edge on its right', { skip: skipWhy, timeout: 180000 }, async () => {
+  const f = await fixture(), pg = await openPage([1440, 900]);
+  try {
+    await pg.go(`${f.url}/?project=kestrel&tab=lanes`);
+    for (const mode of ['floating', 'docked']) {
+      await pg.ev(`localStorage.setItem('meta-cw', JSON.stringify({ mode: '${mode}', open: '${mode}' })), true`);
+      await pg.go(`${f.url}/?project=kestrel&tab=lanes`);
+      assert.ok(await pg.until(`document.body.dataset.ready === 'lanes' && document.getElementById('cwin')?.dataset.mode === '${mode}'`, 90000), `Lanes painted with the window ${mode}`);
+      const r = JSON.parse(await pg.ev(edges));
+      assert.equal(r.n, 6, `${mode}: six filters: ${JSON.stringify(r)}`); assert.equal(r.tops.length, 1, `${mode}: one row: ${JSON.stringify(r)}`); assert.ok(r.doc <= r.vw + 1, JSON.stringify(r));
+      // the Norn look's image widths are top right bottom left; the classic look draws no image (one plain number). The browser writes a
+      // zero image width as `0`, not `0px` (a border width is always px), so the widths compare as numbers
+      if (mode === 'docked') { const iw = r.img.split(/\s+/); assert.equal(r.right, '0px', `no border on the right: ${JSON.stringify(r)}`); if (iw.length > 1) { assert.equal(parseFloat(iw[1]), 0, `the frame's image on the left only: ${JSON.stringify(r)}`); assert.ok(parseFloat(iw[3]) > 0, `the frame's image still on the left: ${JSON.stringify(r)}`); } }
+    }
+  } finally { await pg.close(); await f.done(); }
+});
+
+// cw-looks B4 (LOOK F12): a refused send is said once, in the thread - no banner across the page, the words not put back in the box;
+// its Retry (the retry icon and its word) is the one act, 28 px tall
+test('the browser: a refused send in the window raises no page banner; its Retry is 28 px tall and the box stays empty', { skip: skipWhy, timeout: 180000 }, async () => {
+  const f = await fixture(), pg = await openPage([1440, 900]);
+  try {
+    await pg.go(`${f.url}/?project=kestrel&tab=lanes`);
+    assert.ok(await pg.until(`document.body.dataset.ready === 'lanes' && !!document.querySelector('#cw-text')`, 90000), 'Lanes painted with the window');
+    await pg.ev(`(() => { const f0 = window.fetch; window.fetch = (u, o) => String(u).startsWith('/api/chat/send') ? Promise.resolve(new Response(JSON.stringify({ error: 'the home is away' }), { status: 409, headers: { 'content-type': 'application/json' } })) : f0(u, o);
+      const t = document.querySelector('#cw-text'); t.focus(); t.value = 'are you there'; t.dispatchEvent(new Event('input', { bubbles: true })); document.querySelector('#cwin [data-act=chat-send]').click(); return true; })()`);
+    assert.match(await pg.until(`document.querySelector('#thread .ev-failed')?.textContent`, 20000), /not sent: the home is away[\s\S]*are you there[\s\S]*Retry/, 'said in the thread');
+    const r = JSON.parse(await pg.ev(`JSON.stringify({ banner: document.querySelector('#error')?.textContent ?? '', box: document.querySelector('#cw-text').value, h: Math.round(document.querySelector('#thread .ev-failed [data-act=chat-retry]').getBoundingClientRect().height), svg: !!document.querySelector('#thread .ev-failed [data-act=chat-retry] svg') })`));
+    assert.equal(r.banner, '', `no page banner: ${JSON.stringify(r)}`); assert.equal(r.box, '', `the words stay in the thread, not back in the box: ${JSON.stringify(r)}`);
+    assert.equal(r.h, 28, `Retry is 28 px tall: ${JSON.stringify(r)}`); assert.ok(r.svg, 'with its icon');
+  } finally { await pg.close(); await f.done(); }
+});
+
+// cw-looks B6 (RM-b-99, LOOK F6 F18 F20, owner choice 6): on the phone a quarter of the screen was chrome before the first line, "/" showed
+// no menu (it hung above the sheet, off the screen) and "...", Min and the box were under 44 px. The sheet over the page's nav, the thread's
+// first line, the "/" menu, the controls of the head, the filter row, the view row and the tab row, the document's width
+const sheet = `(() => { const r = e => { const b = e.getBoundingClientRect(); return { l: Math.round(b.left), r: Math.round(b.right), t: Math.round(b.top), b: Math.round(b.bottom), w: Math.round(b.width), h: Math.round(b.height) }; }, q = s => document.querySelector(s), on = e => !!e && e.getClientRects().length > 0;
+  const first = [...document.querySelectorAll('#cwin #thread ol.thread > li')].find(on), ctl = [...document.querySelectorAll('#cwin .cw-head button, #cwin .cw-head select, #cwin .cw-filters button, #cwin .cw-views button, #cwin .cw-tabs button')].filter(on);
+  return JSON.stringify({ mode: q('#cwin').dataset.mode, win: r(q('#cwin')), nav: r(q('#tabs')), first: first ? r(first) : null, box: on(q('#cw-text')) ? r(q('#cw-text')) : null, menu: on(q('#cw-slash')) ? r(q('#cw-slash')) : null, opts: document.querySelectorAll('#cw-slash [role=option]').length,
+    small: ctl.map(e => [e.dataset.cwf || e.dataset.cwv || e.dataset.cwt || e.dataset.cwp || e.className, r(e)]).filter(([, b]) => b.w < 44 || b.h < 44), n: ctl.length, doc: document.documentElement.scrollWidth, vw: innerWidth }); })()`;
+
+test('the browser: at 390 px the sheet covers the page\'s nav, the thread starts by 130 px, "/" shows its menu above the box, every control is 44 x 44', { skip: skipWhy, timeout: 180000 }, async () => {
+  const f = await fixture(), pg = await openPage([390, 844]);
+  try {
+    await pg.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+    await pg.go(`${f.url}/?project=kestrel&tab=lanes`);
+    assert.ok(await pg.until(`document.body.dataset.ready === 'lanes' && !!document.getElementById('cwin') && !document.getElementById('cwin').hidden`, 90000), 'Lanes painted with the window');
+    await pg.ev(`document.querySelector('#cwin .cw-bar').click(), true`);
+    assert.ok(await pg.until(`document.getElementById('cwin').dataset.mode === 'sheet' && !!document.querySelector('#cwin #thread ol.thread > li')`, 20000), 'the sheet with its thread');
+    const s = JSON.parse(await pg.ev(sheet));
+    assert.ok(s.win.t === 0 && s.win.b >= s.nav.b && s.win.l === 0, `the whole screen, over the page's nav: ${JSON.stringify(s)}`);
+    assert.ok(s.first && s.first.t <= 130, `the thread's first line by 130 px: ${JSON.stringify(s)}`);
+    assert.deepEqual(s.small, [], `every control of the head, the filter row and the tab row 44 x 44 at least: ${JSON.stringify(s)}`); assert.ok(s.n >= 10, JSON.stringify(s));
+    assert.ok(s.doc <= s.vw + 1, `nothing scrolls sideways: ${JSON.stringify(s)}`);
+    await pg.ev(`(() => { const t = document.getElementById('cw-text'); t.focus(); t.value = '/'; t.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`);
+    assert.ok(await pg.until(`!document.getElementById('cw-slash').hidden`, 10000), 'a typed "/" opens the menu');
+    const m = JSON.parse(await pg.ev(sheet));
+    assert.ok(m.menu && m.menu.t >= m.win.t && m.menu.b <= m.box.t + 1 && m.menu.h > 40, `the menu inside the sheet, above the box: ${JSON.stringify(m)}`);
+    await pg.ev(`document.querySelector('#cwin [role=tab][data-cwt=inbox]').click(), true`);
+    assert.ok(await pg.until(`!!document.querySelector('#cwin .cw-views [data-cwv]') && document.querySelector('#cwin .cw-views').getClientRects().length > 0`, 10000), 'the Inbox tab');
+    const i = JSON.parse(await pg.ev(sheet));
+    assert.deepEqual(i.small, [], `the view row's cells 44 x 44 at least: ${JSON.stringify(i)}`); assert.ok(i.doc <= i.vw + 1, `nothing scrolls sideways: ${JSON.stringify(i)}`);
+  } finally { await pg.close(); await f.done(); }
+});
+
+// cw-looks B7 (RM-b-99): the minimized bar's bell + 5 sat 44 px above the nav's INBOX 5, the one count twice. The bar's count is hidden while
+// the nav shows its badge (cwindow.css, keyed on the badge); the badge stays. Selectors proved by the picture tool (notes/cw-looks tools/B7-run.log)
+test('the browser: at 390 px the minimized bar shows no count beside the nav\'s INBOX badge, which keeps its own', { skip: skipWhy, timeout: 180000 }, async () => {
+  const f = await fixture(), pg = await openPage([390, 844]);
+  try {
+    await pg.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+    await pg.go(`${f.url}/?project=kestrel&tab=lanes`);
+    assert.ok(await pg.until(`document.body.dataset.ready === 'lanes' && document.getElementById('cwin')?.dataset.mode === 'minimized' && !!document.querySelector('#tab-inbox .count')`, 90000), 'Lanes painted with the bar and an open question');
+    const b = JSON.parse(await pg.ev(`(() => { const r = document.querySelector('#cwin .cw-bar').getBoundingClientRect(); return JSON.stringify({ count: getComputedStyle(document.querySelector('#cwin .cw-count')).display,
+      badge: document.querySelector('#tab-inbox .count').getBoundingClientRect().height, l: r.left, r: r.right, vw: innerWidth }); })()`));
+    assert.equal(b.count, 'none', `the bar's count hidden: ${JSON.stringify(b)}`); assert.ok(b.badge > 0, `the nav's badge shows: ${JSON.stringify(b)}`);
+    assert.ok(b.l >= 0 && b.r <= 390, `the bar inside 390 px: ${JSON.stringify(b)}`);
   } finally { await pg.close(); await f.done(); }
 });

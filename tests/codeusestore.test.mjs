@@ -260,3 +260,16 @@ test('with no copy the answer is as before (this computer): homes {}; a copy hol
   const u1 = useAt({ state: here.state, now: NOW });
   assert.deepEqual([u1.homes, u1.sources, u1.files], [{}, u0.sources, u0.files]);
 });
+
+// RM-a-95 S3: the map steps a browser file by the source browser, so a path both browser and another source counted carries each's entry
+test('useAt: a path counted by browser and node carries each source\'s entry (the pick stays the file\'s); one source: no each', () => {
+  const { repo, state } = setup({ 'lib/b.mjs': B, 'lib/c.mjs': B });
+  spool(state, [line({ w: 5, files: { 'lib/b.mjs': bCalled(), 'lib/c.mjs': bCalled() } }), line({ src: 'browser', kind: 'page', cmd: 'page', unit: 'line', files: { 'lib/b.mjs': { f: [['hot', 2, 4]] } } })]);
+  foldUse({ state, repo, now: NOW });
+  const u = useAt({ state, now: NOW }), b = u.files.get('lib/b.mjs');
+  assert.deepEqual([b.source, b.called_in, b.step], ['node', 5, 4], 'the pick: called in more runs');
+  assert.deepEqual(Object.keys(b.each), ['node', 'browser'], 'in the pick\'s order');
+  assert.deepEqual([b.each.browser.source, b.each.browser.runs, b.each.browser.called_in, b.each.browser.calls, b.each.browser.step], ['browser', 1, 1, 4, 4]);
+  assert.equal(b.each.node.called_in, 5); assert.equal(b.each.browser.each, undefined);
+  assert.equal(u.files.get('lib/c.mjs').each, undefined, 'one source: the one pick');
+});

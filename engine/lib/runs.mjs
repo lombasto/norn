@@ -29,21 +29,21 @@ import { limitRefusal, openLimits, limitFallback, limitModelOf } from './limitga
 import { briefMarker } from './mergebrief.mjs';
 import { slotKey, ensureMergeWorktree, sweepMergeWorktrees, mergeWorktrees } from './mergewt.mjs';
 import { mailHook, raiseFlag } from './mail.mjs';
-import { scopeHookOf, guardSettings, writeScopeFile } from './scope.mjs';
+import { scopeHookOf, guardSettings, writeScopeFile, launchScope } from './scope.mjs';
 import { specPolicy, ctxLimits, ctxRole } from './ctxlimit.mjs';
 import { workClass, isFable } from './workclass.mjs';
 import { resolveAtFill, launchSig } from './launchpolicy.mjs';
 import { floorOf, raiseToFloor, floorBinds } from './floor.mjs';
 import { pathKey, metaRoot, loadProject } from './config.mjs';
 import { headOf } from './gitfacts.mjs';
-import { withCrew, pickDwarf, readCrew, crewState, projectOf, CrewError } from './crew.mjs';
+import { withCrew, pickDwarf, dwarfOverride, readCrew, crewState, projectOf, CrewError } from './crew.mjs';
 import { memoryBlock, memoryLessons, landedLessons, withMemory } from './lessons.mjs';
 import { shareOf, slotVerdict } from './share.mjs';
 import { resultDir, readResult, NO_RESULT } from './result.mjs';
 import { readPause, holdsStarts, pauseTerm, heldPriority } from './pausemode.mjs';
 import { claimWork, claimHold, renewWork, workKey, readSync, updateSync, leaderWhy } from './claims.mjs';
 import { ClaimsError, readClaims, fedOf } from './claimsref.mjs';
-import { touchedOf, workOf, gatherIntents, briefIntent, casesOf, rulingsOf, ringReleases, openCase, caseAction, itemStages, foldLines, queuedSince, familyOf } from './intents.mjs';
+import { touchedOf, workOf, gatherIntents, briefIntent, casesOf, rulingsOf, ringReleases, openCase, caseAction, foldLines, queuedSince, familyOf } from './intents.mjs';
 import { collisions, collidePolicy, holdsOf, holdTerm, workerLine, hitLines, caseKey, otherOf, ringsOf, ringWhy } from './collide.mjs';
 import { prompt as basePrompt } from './harness/common.mjs';
 export { touchedOf };   // the tick renews claims with it; intents.mjs gathers every git fact of open work
@@ -120,7 +120,9 @@ async function writeAtomicAsync(f, obj) { const t = `${f}.${process.pid}.tmp`; a
 
 // refresh only while the lock still names this run (a stop / stale break must not be undone). CI-47921379100: a beat refreshes the
 // locks after its .hb, on the beat's thread; writeAtomic's rename retry (40 x 25 ms) onto a lock file held open held each next .hb back
-// ~1.3 s, past the stale limit on a loaded runner: the lock goes through the .hb's own write (a few retries, then in place)
+// ~1.3 s, past the stale limit on a loaded runner. CI-48214747934: its 4 x 25 ms retry still did - 390-690 ms on a loaded box (every
+// wait oversleeps): the lock is a beatWrite (one rename try, then in place). A torn read meanwhile is safe: acquireLock refuses a lock
+// that does not parse, refreshLock skips that one refresh
 export function refreshLock(file, run, extra = {}) {
   if (!file) return false;
   const cur = readJson(file);
@@ -248,18 +250,19 @@ function prepareMergeWt(o) {
 export const hbPath = (state, run) => path.join(state, 'hb', run + '.hb');
 // Owner report 2026-11-19 (RUN-257 read lost while alive): on Windows the rename onto the .hb failed for about 3 min while another
 // process held it open without FILE_SHARE_DELETE (antivirus, an indexer, a PowerShell reader), and the beat swallowed the error. A beat
-// retries the transient codes, then writes the .hb in place, then (a holder that refuses writes too) touches its mtime: the age every
-// reader goes by. The first failure of a streak and the recovery are logged. No reader can be made harmless: MoveFileEx's replace fails
-// on ANY open handle of the target, FILE_SHARE_DELETE included (Node's own readers open with it; tests/heartbeat.test.mjs), so the
-// writer must get past a holder. beatWrite: one such write (the .hb, a run's lock refresh) -> { how: 'rename' | 'in place' | 'mtime' |
-// null (not written), code }; the tmp names the thread: a supervisor's end-beat thread hands over while its main thread still beats.
-// hbWriter(file) -> beat(obj) -> how, with the streak logged.
-function beatWrite(file, body, { rename = fs.renameSync, write = fs.writeFileSync, touch = (f, t) => fs.utimesSync(f, t, t), tries = 4, waitMs = 25 } = {}) {
+// tries one rename, then writes the .hb in place, then (a holder that refuses writes too) touches its mtime: the age every reader goes
+// by. The first failure of a streak and the recovery are logged. No reader can be made harmless: MoveFileEx's replace fails on ANY open
+// handle of the target, FILE_SHARE_DELETE included (Node's own readers open with it; tests/heartbeat.test.mjs), so the writer must get
+// past a holder - and without a wait: CI-48230357949, a sweep's read of the .hb failed the rename and its 4 x 25 ms retry (Atomics.wait,
+// oversleeping on a loaded box) held the beat's thread up to 408 ms, the .hb 712 ms old against a 1 s limit. beatWrite: one such write
+// (the .hb, a run's lock refresh) -> { how: 'rename' | 'in place' | 'mtime' | null (not written), code }; the tmp names the thread: a
+// supervisor's end-beat thread hands over while its main thread still beats. hbWriter(file) -> beat(obj) -> how, with the streak logged.
+function beatWrite(file, body, { rename = fs.renameSync, write = fs.writeFileSync, touch = (f, t) => fs.utimesSync(f, t, t) } = {}) {
   const tmp = `${file}.${process.pid}-${threadId}.tmp`;
   let how = null, code = null;
   try {
     write(tmp, body);
-    for (let i = 0; ; i++) { try { rename(tmp, file); how = 'rename'; break; } catch (e) { if (!TRANSIENT.includes(e.code) || i >= tries) throw e; sleepMs(waitMs); } }
+    rename(tmp, file); how = 'rename';
   } catch (e) { code = e.code ?? e.message; try { fs.unlinkSync(tmp); } catch { /* not written */ } }
   if (!how) { try { write(file, body); how = 'in place'; } catch { try { touch(file, new Date()); how = 'mtime'; } catch { /* not written */ } } }
   return { how, code };
@@ -530,20 +533,36 @@ export function dwarfWait(o, staleMs = STALE_MS) {
 // then the block of its loaded lessons that match this run (mem.block, '' for none) -> the caller puts it in the spec (lessons.mjs withMemory).
 // S5b: only while the project's CURRENT policy.crew.memory is on (default off); a land still happens when off - the review goes on, only
 // the load is held. The start says which (dwarf_memory: { on, lessons, chars }): the Context page's dwarf memory part reads it (standing.mjs).
+// S4b (1.3 Config): the pick sees the run's role, harness and whether its model is fixed (the role limit, the override rule); the picked
+// dwarf's override is applied to the spec BEFORE write stamps it (model, effort, the class it decides), raised to the worker floor like any
+// model, so the start record, the spec and the class all name the model that runs - one stamp. Its prompt additions join mem.block, after
+// the memory. write(dw, spec) -> its value; mem.o: the spec that runs.
 function withDwarf(o, info, staleMs, write, mem = {}) {
-  if (!takesDwarf({ ...o, kind: o.kind || info.kind })) return write({});
+  mem.o = o;
+  if (!takesDwarf({ ...o, kind: o.kind || info.kind })) return write({}, o);
   try {
     return withCrew(o.state, c => {
       const { busy, past } = crewLoad(o.state, staleMs), pol = specPolicy({ ctx_from: policySource(o) });
-      const p = pickDwarf(c.state, { project: projectOf(o.state), lane: o.lane }, busy, past, { help: reservedHelpOn(pol) });
+      const run = { project: projectOf(o.state), lane: o.lane, role: ctxRole(o).replace(/_1m$/, ''), harness: info.harness === 'fake' ? 'claude' : info.harness, fixed: modelFixed(o) };   // the fake stands in for claude
+      const p = pickDwarf(c.state, run, busy, past, { help: reservedHelpOn(pol) });
       if (p.wait) throw new RunRefused(p.wait, 3);
-      const id = p.dwarf ?? c.hire(), run = { project: projectOf(o.state), lane: o.lane };
+      const id = p.dwarf ?? c.hire();
       for (const n of landedLessons(c.state.dwarves[id], o.worktree)) c.act('lesson', id, 'launcher', { act: 'land', n, prev: 'promoted' });
-      const on = crewMemoryOn(pol), d = c.state.dwarves[id];
-      mem.block = on ? memoryBlock(d, run) : '';
-      return write({ dwarf: id, dwarf_name: d.name, dwarf_memory: on ? { on, lessons: memoryLessons(d, run).length, chars: mem.block.length } : { on } });
+      const on = crewMemoryOn(pol), d = c.state.dwarves[id], block = on ? memoryBlock(d, run) : '', over = dwarfOverride(d, run), add = d.config.prompt;
+      mem.block = [block, add && `The owner's standing instructions for ${d.name}:\n${add}`].filter(Boolean).join('\n\n');
+      if (over) mem.o = withFloor({ ...o, ...over });
+      return write({ dwarf: id, dwarf_name: d.name, dwarf_memory: on ? { on, lessons: memoryLessons(d, run).length, chars: block.length } : { on },
+        dwarf_config: over || add ? { ...over, ...(add ? { prompt: add.length } : {}) } : undefined }, mem.o);
     });
   } catch (e) { if (e instanceof CrewError) throw new RunRefused(e.message, 3); throw e; }
+}
+// 1.3: the brief or a flag fixed the run's model / effort: norn run's --model / --effort (refill.explicit; the controller passes a brief's
+// model there), or a usage-limit fallback's model. A part norn run took from the stage's earlier run (modelFrom) is no flag - a dwarf's
+// override that ran that stage would else lock itself out of the stage's next run. A spec with no refill named no flag.
+function modelFixed(o) {
+  if (o.fallbackOf || o.limitFallback) return true;
+  const x = o.refill?.explicit ?? {}, prev = o.modelFrom ? runsOf(o.state).find(r => r.id === o.modelFrom)?.data : null;
+  return ['model', 'effort'].some(k => x[k] !== undefined && x[k] !== prev?.[k]);
 }
 const onClaudeCap = data => data.kind !== 'checkin' && capsOfRun(data).includes('max_claude_workers');
 /**
@@ -710,9 +729,11 @@ const launcherOf = () => {
   const [script, verb, ...rest] = process.argv.slice(1), own = path.basename(script || '', '.mjs'), f = rest.indexOf('--for');
   return drop({ pid: process.pid, verb: own === 'norn' ? verb : own, parent_run: process.env.META_RUN_ID, for: own === 'norn' && verb === 'fill' && f >= 0 ? rest[f + 1] : undefined });
 };
+// agent_role (DWARVES S2b, R2): the resolved agent role (ctxRole) on every start, so a reader reads one field and never re-derives it;
+// `role` stays the helper mark only (claims, collide, caps and the pages read role === 'helper')
 const startFields = (o, info) => ({
   kind: o.kind || info.kind, executor: o.executor, project: o.project, lane: o.lane, stage: o.stage, round: o.round,
-  agent: o.agent, model: o.model, effort: o.effort, worktree: o.worktree, brief: o.brief, notes: o.notes });
+  agent: o.agent, agent_role: ctxRole({ ...o, kind: o.kind || info.kind }), model: o.model, effort: o.effort, worktree: o.worktree, brief: o.brief, notes: o.notes });
 const runTail = o => ({ budget_min: o.budgetMin, resumes: o.resumes || 0, resume_of: o.resumeOf, parent: o.parent, via: o.via, role: o.role, ...classStamp(o), q: o.q, tick_class: o.tickClass, trial: o.trial, fallback_of: o.fallbackOf, fallback: o.limitFallback,
   model_from: o.modelFrom,   // RM-b-87 S10: the earlier run of the stage the model / effort / agent came from (stageChoice)
   from_queue: o.fromQueue, requeue_of: o.requeueOf, after: o.after?.length ? o.after : undefined, inputs: o.inputs?.length ? o.inputs : undefined,
@@ -873,7 +894,7 @@ function claimTerm(o, cache) {
 }
 // ---------- lane-collide S1b (SPEC 3.4, 4A.1): the collision door ----------
 // Every dispatch passes startRun, so collideDoor stands at claimDoor's position: it judges the run's intent against the home's open work
-// (intents.mjs gathers, collide.mjs judges) and applies the automatic reactions. territory / exclusive and order (stacked, planned) hold
+// (intents.mjs gathers, collide.mjs judges) and applies the automatic reactions. territory / exclusive and order (stacked) hold
 // the run queued - a direct start is queued, a fill's stays queued - and the walk's collideTerm re-judges it on every pass (level-
 // triggered: nothing stored decides). Every other hit warns: one `collide:` line each, the hits on the start record, the worker's prompt
 // line (5.4). Each hit that holds or warns opens its case (COL-n), so a prevented collision is counted. Only a lane run of a project
@@ -899,11 +920,11 @@ export function judgeLaunch(o, { queued = null, now = o.now ?? Date.now(), ttlMs
   const cfg = pj.deliverables || {}, repo = cfg.repo || pj.root || o.worktree, home = homeOf(o.state)?.id ?? null, key = `${o.state}|${repo}`;
   const g = cache?.[key] ?? gatherIntents({ state: o.state, repo, main: cfg.main, remote: cfg.remote, now, recent_days: P.recent_days, home, ttlMs, tracked, order: order ?? fillOrder(o.state) });
   if (cache) cache[key] = g;
-  const me = briefIntent({ lane: o.lane, brief: o.brief, stage: o.stage ?? null, role: o.role ?? null, kind: o.kind ?? 'worker', critique: o.critique ?? null, now, home,
+  const me = briefIntent({ lane: o.lane, brief: o.brief, item: o.item ?? null, stage: o.stage ?? null, role: o.role ?? null, kind: o.kind ?? 'worker', critique: o.critique ?? null, now, home,
     worktree: o.worktree ?? null, part_of: o.part_of ?? null, ttlMs, ...(queued ? { state: 'queued', run: queued } : {}) }, g, { repo });
   const cases = casesOf(o.state);   // never cached: a walk's hold opens cases the next row must see
   const conflicts = readJson(path.join(o.state, 'overlap.json'))?.lane_merges || {}, live = ringReleases(cases).live;
-  const hits = collisions(me, g.intents, { policy: pj.policy?.collide, tracked: g.tracked, items: itemStages(g.itemEvents), rulings: rulingsOf(cases), conflicts,
+  const hits = collisions(me, g.intents, { policy: pj.policy?.collide, tracked: g.tracked, rulings: rulingsOf(cases), conflicts,
     rings: Object.fromEntries([...new Set([...Object.keys(live), ...Object.keys(rings)])].map(r => [r, { ...rings[r], ...live[r] }])) });
   const held = holdsOf(hits, pj.policy?.collide);
   return { me, hits, held, warns: hits.filter(h => !held.includes(h)), g, P, cases };
@@ -1015,17 +1036,17 @@ function spawnTrackedRun(o, info, claim, col, hbMs, staleMs) {
     const session_id = o.resumeSid || (ad.needsSessionId ? crypto.randomUUID() : null);
     const resumes = o.resumes || 0;
     const warnings = [...notesWarnings(o), ...floorNotice(o), ...offerNotice(o), ...limitNotice(o), ...fableNotice(o), ...(o.dod?.mode === 'warn' && !o.dod.ok && !o.resumeOf ? [o.dod.why] : [])];
-    const ctx_marks = ad.hasCtxMarks ? { ...ctxLimits(specPolicy({ ctx_from: policySource(o) }), ctxRole(o)), src: 'role' } : undefined;
+    const ctxMarks = x => (ad.hasCtxMarks ? { ...ctxLimits(specPolicy({ ctx_from: policySource(x) }), ctxRole(x)), src: 'role' } : undefined);   // of the spec that runs: a dwarf's model can change the tier
     const facts = boxFacts(o, info);
-    const mem = {}, ev = withDwarf(o, info, staleMs, dw => record(o.state, { kind: 'run', ev: 'start', by: 'launcher', data: drop({ ...startFields(o, info), base: startBase(o), ...facts, ...dw, launcher: launcherOf(), log, final, session_id, ...runTail(o), ctx_marks, warnings: warnings.length ? warnings : undefined, claim: claim ?? undefined, collide: col?.stamp?.length ? col.stamp : undefined }) }), mem);
+    const mem = {}, ev = withDwarf(o, info, staleMs, (dw, s) => record(o.state, { kind: 'run', ev: 'start', by: 'launcher', data: drop({ ...startFields(s, info), base: startBase(s), ...facts, ...dw, launcher: launcherOf(), log, final, session_id, ...runTail(s), ctx_marks: ctxMarks(s), warnings: warnings.length ? warnings : undefined, claim: claim ?? undefined, collide: col?.stamp?.length ? col.stamp : undefined }) }), mem);
     const run = ev.id;
-    o = withMemory(o, mem.block, !!ad.appendsSystem, () => o.promptText ?? runPrompt(o));   // the dwarf's memory: the headless line, else the prompt's head
+    o = withMemory(mem.o, mem.block, !!ad.appendsSystem, () => mem.o.promptText ?? runPrompt(mem.o));   // the dwarf's memory and prompt additions: the headless line, else the prompt's head
     lock.refresh({ run });
     fs.mkdirSync(path.join(o.state, 'hb'), { recursive: true });
     fs.mkdirSync(path.join(o.state, 'logs'), { recursive: true });
     writeAtomic(hbPath(o.state, run), { run, pid: null, supervisor_pid: null, ts: new Date().toISOString() });
-    const { atFill: _af, ...ro } = o;
-    const spec = { ...ro, run, log, final, session_id, resumes, hbMs, staleMs, lockFile: lock.file, lockFiles: lock.files, mail_hook: o.mail_hook ?? mailHookOf(o), scope: scopeOfLaunch(o), ctx_from: policySource(o) };
+    const { atFill: _af, item: _it, ...ro } = o;   // item: the door's alone (run.mjs links it to the run's record)
+    const spec = { ...ro, run, log, final, session_id, resumes, hbMs, staleMs, lockFile: lock.file, lockFiles: lock.files, mail_hook: o.mail_hook ?? mailHookOf(o), scope: scopeOfLaunch(o), launch_scope: launchScope(o), ctx_from: policySource(o) };   // launch_scope: the Scope rule's base without a dod part (scope.mjs scopeRule)
     const specFile = path.join(o.state, 'runs', run + '.spec.json');
     fs.mkdirSync(path.dirname(specFile), { recursive: true });
     fs.writeFileSync(specFile, JSON.stringify(spec, null, 1));

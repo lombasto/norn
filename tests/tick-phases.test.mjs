@@ -90,3 +90,119 @@ test('the tick rewrites the controller file when the digest changed', async () =
   assert.equal(w.written, true); assert.ok(w.tokens > 0 && w.tokens <= BOOT_TOKENS, `${w.tokens} tokens`);
   assert.match(fs.readFileSync(f, 'utf8'), /Questions \(1\)\n- Q-\S+ open .*which way/);
 });
+
+// savings S2 (RM-b-23): the tick stores the savings reading the Spend page reads - its own phase, at most once an hour (a dry tick only with o.savings)
+test('a tick writes savings.json at most once an hour, timed as its own phase', async () => {
+  const t = mkTmp('meta-ticksavings-'), state = path.join(t, 'state', 'demo'), root = path.join(t, 'root');
+  for (const d of [state, root]) fs.mkdirSync(d, { recursive: true });
+  const fixture = JSON.parse(fs.readFileSync(path.join(HERE, 'fixtures', 'status', 'BUDGET.json'), 'utf8').replace(/^\uFEFF/, ''));
+  const base = { project: { name: 'demo', root, state, ledger: path.join(t, 'progress.md'), briefs_dir: t, checkin: { cwd: root } },
+    machine: { claude: { exe: 'x', projects_dir: path.join(t, 'none') } }, budget: { ...fixture, max_claude_workers: 1, calib_time_utc: new Date().toISOString() },
+    budgetFile: path.join(t, 'budget.json'), dry: true, hbMs: 150, staleMs: 3000, fakeMs: 200 };
+  const f = path.join(state, 'savings.json'), T = Date.now(), at = ms => () => new Date(T + ms), stored = () => JSON.parse(fs.readFileSync(f, 'utf8'));
+  assert.equal(tick({ ...base, reason: 'schedule' }).code, 0);
+  assert.ok(!fs.existsSync(f), 'a dry tick: no replay unless o.savings');
+  assert.equal(tick({ ...base, reason: 'schedule', savings: true, now: at(0) }).code, 0);
+  assert.deepEqual([stored().now, stored().projects.map(p => p.project)], [new Date(T).toISOString(), ['demo']], 'the tick\'s project, read at the tick\'s clock');
+  const log = () => fs.readFileSync(path.join(state, 'tick.log'), 'utf8').split('\n');
+  assert.match(log().filter(l => / phases /.test(l)).at(-1), / savings=\d+/, 'its own phase in the tick\'s phase line');
+  assert.equal(tick({ ...base, reason: 'schedule', savings: true, now: at(59 * 60e3) }).code, 0);
+  assert.equal(stored().now, new Date(T).toISOString(), 'under an hour old: not read again');
+  assert.equal(tick({ ...base, reason: 'schedule', savings: true, now: at(61 * 60e3) }).code, 0);
+  assert.equal(stored().now, new Date(T + 61 * 60e3).toISOString(), 'an hour old: read again');
+  assert.equal(log().filter(l => /: savings: /.test(l)).length, 2, 'one tick.log line per reading');
+  for (const r of Object.values(loadState(state).items).filter(i => i.kind === 'run')) {   // the fake check-ins the passes started
+    for (const t0 = performance.now(); !settled(loadState(state).items[r.id]) && performance.now() - t0 < 20000;) await sleep(50);
+  }
+});
+
+// tick-limit S1 (RM-a-124): a tick that meets the lock names who holds it; past policy.tick.limit_min the phases that can wait one tick
+// are skipped at the next phase border (one tick.log line names them, the phases line ends `late`), every other phase still runs
+const limitBase = (prefix, policy) => {
+  const t = mkTmp(prefix), state = path.join(t, 'state', 'demo'), root = path.join(t, 'root');
+  for (const d of [state, root]) fs.mkdirSync(d, { recursive: true });
+  const fixture = JSON.parse(fs.readFileSync(path.join(HERE, 'fixtures', 'status', 'BUDGET.json'), 'utf8').replace(/^\uFEFF/, ''));
+  return { state, base: { project: { name: 'demo', root, state, ledger: path.join(t, 'progress.md'), briefs_dir: t, checkin: { cwd: root }, ...(policy ? { policy } : {}) },
+    machine: { claude: { exe: 'x', projects_dir: path.join(t, 'none') } }, budget: { ...fixture, max_claude_workers: 1, calib_time_utc: new Date().toISOString() },
+    budgetFile: path.join(t, 'budget.json'), dry: true, hbMs: 150, staleMs: 3000, fakeMs: 200 } };
+};
+const logOf = state => fs.readFileSync(path.join(state, 'tick.log'), 'utf8').split('\n').filter(Boolean);
+const settle = async state => {   // the fake check-in a full pass started
+  for (const r of Object.values(loadState(state).items).filter(i => i.kind === 'run')) {
+    for (const t0 = performance.now(); !settled(loadState(state).items[r.id]) && performance.now() - t0 < 20000;) await sleep(50);
+  }
+};
+const CAN_WAIT_ORDER = 'derelicts prs fix slop models tests speed code bench branches overlap deploy prq automerge paths plans lanes collide fold savings';
+
+test("takeLock's held line names the holder's pid, reason and since when", () => {
+  const { state, base } = limitBase('meta-ticklockwho-'), ts = new Date(Date.now() - 3 * 60000 - 5000).toISOString();
+  fs.writeFileSync(path.join(state, 'tick.lock'), JSON.stringify({ pid: process.pid, host: os.hostname(), ts, start: 0, reason: 'schedule' }));
+  const want = `lock held (0 min) - exit; holder pid ${process.pid} (schedule) since ${ts} (3 min ago)`;
+  assert.equal(tick({ ...base, reason: 'exit' }).msg, `tick demo (exit): ${want}`);
+  assert.ok(logOf(state).some(l => l.endsWith(`tick demo (exit): ${want}`)), 'the tick.log line names the holder too');
+  fs.writeFileSync(path.join(state, 'tick.lock'), 'held');
+  assert.match(tick({ ...base, reason: 'exit' }).msg, /: lock held \(0 min\) - exit; no holder record$/);
+});
+
+test('past the limit the phases on the table are skipped and one line names them', async () => {
+  const { state, base } = limitBase('meta-ticklimit-', { tick: { limit_min: 1e-9 } }), calls = [];
+  assert.equal(tick({ ...base, reason: 'schedule', spawnSpeed: (exe, args) => { calls.push(args); return { pid: 7 }; } }).code, 0);
+  const over = logOf(state).filter(l => / over the limit /.test(l));
+  assert.equal(over.length, 1, 'ONE line');
+  assert.match(over[0], new RegExp(`tick demo \\(schedule\\): over the limit \\(0 min\\) after orphans: skipped ${CAN_WAIT_ORDER}$`));
+  assert.equal(calls.length, 0, 'the speed reading waits a tick');
+  assert.match(logOf(state).filter(l => / phases /.test(l)).at(-1), / late$/, 'the phases line ends late');
+  await settle(state);
+});
+
+test('a phase that is never skipped runs past the limit', async () => {
+  const { state, base } = limitBase('meta-ticklimitrun-', { tick: { limit_min: 1e-9 } });
+  assert.equal(tick({ ...base, reason: 'schedule', boot: bootText }).code, 0);
+  assert.ok(fs.existsSync(path.join(state, 'STATUS.md')), 'the status is written');
+  assert.ok(fs.existsSync(path.join(state, 'CONTROLLER.rendered.md')), 'the controller step ran');
+  const line = logOf(state).filter(l => / phases /.test(l)).at(-1);
+  assert.match(line, / status=\d+/); assert.match(line, / late$/);
+  assert.doesNotMatch(line, / (lanes|paths|speed)=/);
+  assert.ok(!fs.existsSync(path.join(state, 'tick.lock')), 'the lock is let go');
+  await settle(state);
+});
+
+test('limit 0: nothing is skipped', async () => {
+  const { state, base } = limitBase('meta-ticklimit0-', { tick: { limit_min: 0 } }), calls = [];
+  assert.equal(tick({ ...base, reason: 'schedule', spawnSpeed: (exe, args) => { calls.push(args); return { pid: 7 }; } }).code, 0);
+  assert.equal(calls.length, 1, 'the speed reading ran');
+  assert.ok(!logOf(state).some(l => / over the limit /.test(l)));
+  assert.doesNotMatch(logOf(state).filter(l => / phases /.test(l)).at(-1), / late$/);
+  await settle(state);
+});
+
+test('a tick inside the limit writes no such line', async () => {
+  const { state, base } = limitBase('meta-ticklimitin-'), calls = [];
+  assert.equal(tick({ ...base, reason: 'schedule', spawnSpeed: (exe, args) => { calls.push(args); return { pid: 7 }; } }).code, 0);
+  assert.equal(calls.length, 1, 'the default limit (15 min) skips nothing in a short tick');
+  assert.ok(!logOf(state).some(l => / over the limit /.test(l)));
+  assert.doesNotMatch(logOf(state).filter(l => / phases /.test(l)).at(-1), / late$/);
+  await settle(state);
+});
+
+// tick-limit S2 (RM-a-124): the limit inside the walks over every lane - past(name) is the stop tickPaths / tickLanes check at the top
+// of each lane, (lanes reached, lanes in the walk); a stop records no skip, the over line names where the walk stopped
+test('past the limit inside lanes: the over line says `lanes: stopped after n of m`', () => {
+  let t = 0; const ph = phaseClock(() => t, 15 * 60e3);
+  t += 10 * 60e3; ph.lap('paths');
+  const stop = ph.past('lanes');
+  assert.equal(stop(0, 40), false, 'inside the limit: the walk goes on'); t += 6 * 60e3;
+  assert.equal(stop(12, 40), true, 'past it: the walk stops before its 13th lane');
+  ph.lap('lanes');
+  assert.equal(ph.skip('collide'), true, 'the next phase that can wait is skipped');
+  assert.equal(ph.over(), 'over the limit (16 min) after lanes: skipped collide; lanes: stopped after 12 of 40');
+  assert.match(ph.line(), / late$/);
+});
+
+test('limit 0: the walks are whole', () => {
+  let t = 0; const ph = phaseClock(() => t, 0);
+  t += 600 * 60e3;
+  const stop = ph.past('paths');
+  assert.equal(stop(5, 9), false); assert.equal(ph.skip('lanes'), false);
+  assert.equal(ph.over(), null);
+});

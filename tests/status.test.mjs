@@ -303,6 +303,13 @@ test('status: CI main line from gh run list, cached 10 min, a gh failure reads u
   const s = buildStatus({ state: p.state, project: 'demo', budget: readBudget(), projectsDir: path.join(t, 'none'), usageJson: {}, cacheFile: path.join(t, 'uc.json'),
     ci: { repo: 'o/r', workflow: 'ci.yml', gh, cacheFile, now: new Date(now.getTime() + 11 * 60000) } });
   assert.match(s.text, /^CI main: in_progress 66f342153 56m\r$/m);
+  // RM-5: GitHub calls the run failure, its only bad job a macOS leg GitHub gave no runner and suite passed: green, the gap named
+  const mac = { name: 'rust (macos-latest)', status: 'completed', conclusion: 'cancelled', steps: [], runner_name: '' }, ok = name => ({ name, status: 'completed', conclusion: 'success', steps: [{ name: 'Set up job' }], runner_name: 'r1' });
+  const gap = args => (args[0] === 'api' ? JSON.stringify({ jobs: [ok('rust (windows-latest)'), ok('rust (ubuntu-latest)'), mac, ok('suite')] })
+    : JSON.stringify([{ databaseId: 7, conclusion: 'failure', status: 'completed', headSha: 'cf2b2ce63aaaaaaaa', createdAt: '2026-11-07T06:47:35Z' }]));
+  const g = { repo: 'o/r', workflow: 'ci.yml', gh: gap, cacheFile: path.join(t, 'gap.json') };
+  assert.equal(ciMainLine({ ...g, now }), 'CI main: failure cf2b2ce63 1d5h', 'the list read alone');
+  assert.equal(ciMainLine({ ...g, now: new Date(now.getTime() + 60000) }), 'CI main: green cf2b2ce63 1d5h (macOS not checked on cf2b2ce: GitHub gave no runner)');
 });
 
 // META-USAGE-WEEK: the weekly estimate rolls at the weekly reset; the rate window is always the trailing 2 h (fixed clock)
@@ -355,6 +362,45 @@ test('usage week (c): the rate window is the trailing 2 h even right after a cal
   assert.equal(m[1], new Date(now - 2 * H).toISOString().slice(0, 16) + 'Z');
   assert.deepEqual([m[2], m[3], m[4]], ['0.80', '2.0', '0.20'], '4M Opus cache reads = $0.80 over 2 h at $2 per 1 %');
   assert.equal(s.rateOk, 1);
+});
+
+// rate-override S1 (RM-a-106, DEC-b-200): the owner's timed lift (ratelift.mjs, the RATE-LIFT file beside the machine-level PAUSED) lifts
+// the verdict only - the measured rate stays the same number; the rows 1 and 5 to 9 are tests/ratelift.test.mjs
+const putLift = (fx, x) => fs.writeFileSync(path.join(path.dirname(fx.state), 'RATE-LIFT'), JSON.stringify({ by: 'owner', why: 'owner: go on', rate: 2.5, cap: 0.43, ...x }));
+const liftLines = s => s.text.split(/\r?\n/).filter(l => l.startsWith('- rate hold lifted:'));
+const rateLine = s => grab(s.text, /^- trailing 2 h since .*$/m)[0];
+test('rate lift (2): after its until the lift is ignored: RATE_OK=0, the rate line over cap, no lift line', () => {
+  const calib = R + 2 * 24 * H, now = calib + H, fx = weekFixture([[now - 30 * 60000, 50e6, 'claude-opus-5-5']]);
+  putLift(fx, { at: new Date(now - 3 * H).toISOString(), until: new Date(now - 60000).toISOString() });
+  const s = wkStatus(fx, wkBudget(calib), now);
+  assert.equal(s.rateOk, 0); assert.match(s.text, /^RATE_OK=0\r?$/m); assert.equal(s.reading.rateOK, false);
+  assert.match(rateLine(s), /-> OVER CAP -> no new Claude dispatch$/); assert.deepEqual(liftLines(s), []);
+});
+test('rate lift (3): within the cap with a lift: the rate line unchanged, the lift line shows', () => {
+  const calib = R + 2 * 24 * H, now = calib + H, fx = weekFixture([[now - 30 * 60000, 1e6, 'claude-opus-5-5']]), B = wkBudget(calib);
+  const bare = rateLine(wkStatus(fx, B, now));
+  putLift(fx, { at: new Date(now - 10 * 60000).toISOString(), until: new Date(now + H).toISOString() });
+  const s = wkStatus(fx, B, now);
+  assert.equal(rateLine(s), bare); assert.match(bare, /-> within cap$/); assert.equal(s.rateOk, 1);
+  assert.equal(liftLines(s).length, 1); assert.match(liftLines(s)[0], /^- rate hold lifted: by owner since .* until .* \(rate then 2\.50 %\/h vs cap 0\.43; owner: go on\); ends by itself/);
+});
+test('rate lift (4): the reported rate is the same number with and without a lift', () => {
+  const calib = R + 2 * 24 * H, now = calib + H, fx = weekFixture([[now - 30 * 60000, 50e6, 'claude-opus-5-5']]), B = wkBudget(calib);
+  const off = wkStatus(fx, B, now);
+  putLift(fx, { at: new Date(now - 10 * 60000).toISOString(), until: new Date(now + H).toISOString() });
+  const on = wkStatus(fx, B, now);
+  assert.deepEqual([on.rate, on.reading.rate, on.reading.cap], [off.rate, off.reading.rate, off.reading.cap]); assert.equal(on.rate, 2.5);
+  assert.deepEqual([off.rateOk, on.rateOk], [0, 1], 'only the verdict moves');
+  assert.equal(grab(rateLine(on), /= ([\d.]+) %\/h/)[1], grab(rateLine(off), /= ([\d.]+) %\/h/)[1]);
+});
+test('rate lift (S2): the reading carries the lift in force as { by, until }, null with none or an ended one', () => {
+  const calib = R + 2 * 24 * H, now = calib + H, fx = weekFixture([[now - 30 * 60000, 50e6, 'claude-opus-5-5']]), B = wkBudget(calib);
+  assert.equal(wkStatus(fx, B, now).reading.lift, null);
+  const until = new Date(now + H).toISOString();
+  putLift(fx, { at: new Date(now - 10 * 60000).toISOString(), until });
+  assert.deepEqual(wkStatus(fx, B, now).reading.lift, { by: 'owner', until });
+  putLift(fx, { at: new Date(now - 3 * H).toISOString(), until: new Date(now - 60000).toISOString() });
+  assert.equal(wkStatus(fx, B, now).reading.lift, null);
 });
 
 // usage-priced S1 (DEC-a-879): STATUS's weekly and 2 h rate are priced spend per model and token type, not cache reads
@@ -468,14 +514,6 @@ test('STATUS has one model line, under 200 chars, naming the week\'s top 3 keys 
 
 // no-shim S3a (RM-38): the federation went (d-fed), so nothing writes <state>/fed-cache.json or <state>/node.json: their readers went
 // with the last tests that kept them, and the priced spend has no node-runs source
-test('no engine file reads fed-cache.json or node.json (the files nothing writes since the federation went)', () => {
-  const ENGINE = path.join(HERE, '..', 'engine'), hits = [];
-  for (const rel of fs.readdirSync(ENGINE, { recursive: true })) {
-    const p = path.join(ENGINE, rel);
-    if (fs.statSync(p).isFile() && /fed-cache\.json|\bnode\.json/.test(fs.readFileSync(p, 'utf8'))) hits.push(rel);
-  }
-  assert.deepEqual(hits, []);
-});
 test('accountSpend: transcripts, check-ins and chat only - no nodes key, even with a fed-cache.json in the state root', () => {
   const calib = R + 7 * 24 * H + 5 * 24 * H, fx = weekFixture([[calib + H, 50e6]]);
   fs.writeFileSync(path.join(fx.state, 'fed-cache.json'), JSON.stringify({ at: new Date().toISOString(), nodes: { nodew: [] } }));

@@ -31,6 +31,7 @@ import { snap, readText, statS, prime, readJsonS } from '../../lib/fsnap.mjs';
 import { guardChips } from '../../lib/guard.mjs';
 import { pauseState } from '../../lib/pause.mjs';
 import { sha } from '../../lib/views.mjs';
+import { laneLine, wordable } from '../../lib/savings.mjs';
 
 // lane-state S5 (PLAN section 4, check 5): what the dashboard's other surfaces say of a lane - the Runs page's lane cell and the strip's
 // counts - each from the lane's row (lanes.mjs laneRows: st = lanestate.mjs's one answer, line = its one
@@ -39,11 +40,12 @@ import { sha } from '../../lib/views.mjs';
 // them of every lane it builds.
 const factOf = (l, ...keys) => (l.said || []).find(f => keys.includes(f.key))?.words ?? null;
 /** RM-39 item 5: the lane overview card's data (one shape on Lanes and on the Runs page's Lane cell): why it exists, its type and
- *  output (RM-34), what it is doing (state = the lane's state id, line = its one line as its row says it), the current stage and its
- *  run's progress, pace, why slow and alarms (pg), and the stage before and what comes next as the state has them: its `before` fact,
- *  and the run queued beside the subject's or Norn's rule (l = a laneRows row). No second reading of the lane's runs */
+ *  output (RM-34), what it is doing (state = the lane's state id, line = its one line as its row says it), the current stage of its
+ *  run (pg = that run's progress), and the stage before and what comes next as the state has them: its `before` fact, and the run
+ *  queued beside the subject's or Norn's rule (l = a laneRows row). No second reading of the lane's runs. runs-size S1: the progress
+ *  itself is not on the card - it is its row's, and the page hands the card the row's (cells.mjs laneCard) */
 export const cardOf = (l, pg) => ({ lane: l.name, objective: l.driver?.objective ?? null, source: l.driver?.sources?.[0] ?? null, finding: l.driver?.finding ?? null,
-  type: l.lane_type?.type ?? null, output: l.output?.text ?? null, state: l.st.state, line: l.line, stage: pg ? [l.stage ?? null, pg.run].filter(Boolean).join(' · ') : null, progress: pg ?? null,
+  type: l.lane_type?.type ?? null, output: l.output?.text ?? null, state: l.st.state, line: l.line, stage: pg ? [l.stage ?? null, pg.run].filter(Boolean).join(' · ') : null,
   last: factOf(l, 'before'), next: factOf(l, 'queued', 'rule') });
 /** the strip's lane counts (sts = lanesState rows): the lanes that run and the lanes that are parked, as the Lanes page groups them -
  *  a lane whose record says parked while a run runs on it, or whose work landed since, is not parked there and not counted here */
@@ -237,19 +239,21 @@ export default cx => {
    * by its path - pathDoc / GET /api/file, the one path guard), the plan's decision and where each stage is now, the owner questions
    * on the lane with their answers, every PR it produced, its state (`st`: lanestate.mjs laneState, `line`: its one line, as on its
    * row), of its subject run, once ended, its own last summary line and the background work its CLI cut off, and the open row's
-   * driver (why the lane exists, every source) and output (where its work goes) - lanes-size S1: no longer on every /api/lanes row
+   * driver (why the lane exists, every source) and output (where its work goes) - lanes-size S1: no longer on every /api/lanes row -
+   * and its savings line (savings S3b, SAVINGS.md 7.2: saved { line, at } from the tick's reading; null with none, an old one, or a lane
+   * at another home, whose runs are not in this home's reading)
    */
   async function laneDetail(p, lane) {
     const items = st(p).items;
     if (!items[laneId(lane, p.state)]) throw fail(404, `No lane ${lane}`);
     const s = lanesState(worldOf(p), { all: true }).find(x => x.lane === lane), dir = notesDirOf(p.state, lane, items), runs = laneRuns(lane, items), r = items[s.run] ?? null, o = outcomeOf(r);
     const notesFile = [path.join(dir, 'NOTES.md'), r?.data.notes].filter(Boolean);
-    await Promise.all([primeProposals(items), prime({ files: notesFile }), primeBriefs(p, [lane])]);
+    const [sv] = await Promise.all([s.group === 'away' ? null : cx.use('spend').savedOf(p), primeProposals(items), prime({ files: notesFile }), primeBriefs(p, [lane])]);
     const R = loadRoadmap(p.state), files = await walkOutputs(dir), dl = deliverablesOf(p).rows || [], pu = purposeOf(p, drvOf(p), lane, dl, purposeIn(p)), prop = proposalsOf(items, R, { all: true }).find(x => x.lane === lane) ?? null;
     const notes = notesFile.map(readText).find(t => t !== null) ?? null;
     const written = ['no-result', 'crash', 'lost', 'killed'].includes(o) ? files.filter(f => Date.parse(f.mtime) >= Date.parse(r.created) - 60e3) : [];
     return { project: p.name, lane, dir: dir.split(path.sep).join('/'), findings: ownerSummary(notes), outputs: groupOutputs(files, runs), plan: lanePlan(prop, { items, R, rows: dl }),
-      asks: laneAsks(items, lane), prs: lanePrs(dl, lane), st: s, line: stateLine(s), status_line: o ? r.end?.summary ?? summaryLine(notes) : null, cutoff: r?.end?.cutoff ?? null, written: written.map(f => f.rel), driver: pu.driver, output: pu.output,
+      asks: laneAsks(items, lane), prs: lanePrs(dl, lane), st: s, line: stateLine(s), status_line: o ? r.end?.summary ?? summaryLine(notes) : null, cutoff: r?.end?.cutoff ?? null, written: written.map(f => f.rel), driver: pu.driver, output: pu.output, saved: wordable(sv) ? { line: laneLine(sv, lane), at: sv.at } : null,
       runs: runs.sort((a, b) => b.id.localeCompare(a.id, 'en', { numeric: true })).map(x => ({ id: x.id, stage: x.data.stage ?? null, state: x.state, outcome: outcomeOf(x), cutoff: x.end?.cutoff ?? null })) };
   }
   // o: laneRows' { all, pick } - which lanes get rows (dash-speed S13: the archived ones, or every other); their briefs primed first

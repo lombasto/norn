@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { parseShard, planShards, timesOf, joinShards, prShards, PR_SHARD_FILES, WINDOWS_TESTS, windowsTests, winShards, WIN_SHARD_FILES } from '../engine/lib/ciShards.mjs';
+import { parseShard, planShards, timesOf, joinShards, prShards, PR_SHARD_FILES, WINDOWS_TESTS, windowsTests, winShards, WIN_SHARD_FILES, NODE26_TESTS, node26Tests } from '../engine/lib/ciShards.mjs';
 import { parseKnown } from '../engine/lib/cisuite.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
@@ -55,11 +55,21 @@ test('prShards: a pull request pick over PR_SHARD_FILES runs in 3 shards; a smal
   assert.equal(prShards(0), 1); assert.equal(prShards(PR_SHARD_FILES), 1); assert.equal(prShards(PR_SHARD_FILES + 1), 3); assert.equal(prShards(380), 3);
 });
 
-test('windowsTests / winShards: the Windows-sensitive share of a pick, in its order; none -> no Windows job, over WIN_SHARD_FILES -> 2', () => {
+test('windowsTests / winShards: the listed share of a pick, in its order; none -> no Windows job, over WIN_SHARD_FILES -> 2', () => {
   const pick = ['tests/a.test.mjs', 'tests/feed-sse.test.mjs', 'tests/b.test.mjs', 'tests/dash-write-async.test.mjs'];
   assert.deepEqual(windowsTests(pick), ['tests/feed-sse.test.mjs', 'tests/dash-write-async.test.mjs']);
   assert.deepEqual(windowsTests(['tests/a.test.mjs']), []);
   assert.equal(winShards(0), 0); assert.equal(winShards(1), 1); assert.equal(winShards(WIN_SHARD_FILES), 1); assert.equal(winShards(WIN_SHARD_FILES + 1), 2);
+});
+
+// win-pick S1: #778 fixed a Windows-only red in post-exit-lost.test.mjs, a file not on the list, and its Windows jobs ran 44 files without it
+test('windowsTests(pick, changed): a picked file the PR changed is in the Windows share beside the listed ones, in the pick\'s order; a changed path not in the pick adds nothing; no changed set: the list alone', () => {
+  const pick = ['tests/a.test.mjs', 'tests/feed-sse.test.mjs', 'tests/b.test.mjs'];
+  assert.deepEqual(windowsTests(pick, ['tests/b.test.mjs']), ['tests/feed-sse.test.mjs', 'tests/b.test.mjs']);
+  assert.deepEqual(windowsTests(pick, ['tests/b.test.mjs', 'tests/a.test.mjs']), pick);
+  assert.deepEqual(windowsTests(pick, ['engine/lib/x.mjs', 'tests/gone.test.mjs']), ['tests/feed-sse.test.mjs']);
+  assert.deepEqual(windowsTests(pick), ['tests/feed-sse.test.mjs']);
+  for (const f of ['post-exit-lost', 'records-speed', 'merge-first']) assert.ok(WINDOWS_TESTS.has(`tests/${f}.test.mjs`), f);
 });
 
 // pr-windows S2: #545 fixed a Windows-only EPERM in cdp.test.mjs's teardown, but its PR picked no Windows job (cdp was not in the set)
@@ -72,11 +82,41 @@ test('ci-suite --plan: a PR touching only tests/cdp.test.mjs picks a Windows job
   g('switch', '-q', '-c', 'pr'); fs.appendFileSync(path.join(t, 'tests', 'cdp.test.mjs'), '// x\n'); g('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-am', 'pr');
   const r = spawnSync(process.execPath, [CI, '--known', 'known.txt', '--changed', 'main', '--max', 'all', '--plan'], { cwd: t, encoding: 'utf8', windowsHide: true });
   assert.equal(r.status, 0, r.stdout + r.stderr); assert.match(r.stdout, /^files=1\nshards=1\nmatrix=\[1\]\nwfiles=1\nwshards=1\nwmatrix=\[1\]$/m);
-  assert.match(r.stdout, /1 Windows-sensitive file\(s\) picked: tests\/cdp\.test\.mjs/);
+  assert.match(r.stdout, /1 Windows file\(s\) picked \(1 on the list, 0 changed here\): tests\/cdp\.test\.mjs/);
 });
 
 test('WINDOWS_TESTS: every entry is a test file that exists (a rename or delete must update the list)', () => {
   for (const f of WINDOWS_TESTS) assert.ok(/^tests\/[\w-]+\.test\.mjs$/.test(f) && fs.existsSync(path.join(REPO, f)), f);
+});
+
+// ci-node26 S2 (DEC-b-534 item 3): 687a692e passed every PR and main check on Node 24 and turned the nightly's Node 26 job red, its rows
+// skipped below 26. A pick holding a file whose rows run only on Node 26 starts the PR's node26 leg, and --node26 runs those files alone.
+test('NODE26_TESTS: every entry is a test file that exists; node26Tests keeps the pick\'s Node-26-only files in its order', () => {
+  for (const f of NODE26_TESTS) assert.ok(/^tests\/[\w-]+\.test\.mjs$/.test(f) && fs.existsSync(path.join(REPO, f)), f);
+  assert.ok(NODE26_TESTS.has('tests/codetime.test.mjs'), 'codetime: its TIMED rows skip below Node 26');
+  assert.deepEqual(node26Tests(['tests/a.test.mjs', 'tests/codetime.test.mjs', 'tests/b.test.mjs']), ['tests/codetime.test.mjs']);
+  assert.deepEqual(node26Tests(['tests/a.test.mjs']), []);
+});
+
+test('ci-suite --plan: a pick holding tests/codetime.test.mjs prints nfiles=1 nshards=1 nmatrix=[1], one without it nfiles=0 nshards=0 nmatrix=[]; --node26 runs only the Node-26 files', () => {
+  const t = mkTmp('meta-ci-plan-'), g = (...a) => spawnSync('git', ['-C', t, ...a], { encoding: 'utf8', windowsHide: true }), body = "import test from 'node:test';\ntest('a', () => {});\n";
+  const commit = m => { g('add', '-A'); g('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', m); };
+  const run = (...a) => spawnSync(process.execPath, [CI, '--known', 'known.txt', '--changed', 'main', '--max', 'all', ...a], { cwd: t, encoding: 'utf8', windowsHide: true });
+  fs.mkdirSync(path.join(t, 'tests')); fs.writeFileSync(path.join(t, 'known.txt'), '');
+  for (const n of ['a', 'codetime']) fs.writeFileSync(path.join(t, 'tests', `${n}.test.mjs`), body);
+  g('init', '-q', '-b', 'main'); commit('base');
+  g('switch', '-q', '-c', 'pr'); fs.appendFileSync(path.join(t, 'tests', 'a.test.mjs'), '// x\n'); commit('a');
+  const r = run('--plan');
+  assert.equal(r.status, 0, r.stdout + r.stderr); assert.match(r.stdout, /^files=1\nshards=1\nmatrix=\[1\]\nwfiles=1\nwshards=1\nwmatrix=\[1\]\nnfiles=0\nnshards=0\nnmatrix=\[\]$/m);
+  fs.appendFileSync(path.join(t, 'tests', 'codetime.test.mjs'), '// x\n'); commit('codetime');
+  const n = run('--plan');
+  assert.equal(n.status, 0, n.stdout + n.stderr); assert.match(n.stdout, /^files=2\nshards=1\nmatrix=\[1\]\nwfiles=2\nwshards=1\nwmatrix=\[1\]\nnfiles=1\nnshards=1\nnmatrix=\[1\]$/m);
+  assert.match(n.stdout, /1 Node-26-only file\(s\) picked: tests\/codetime\.test\.mjs/);
+  const rj = path.join(t, 'n.json'), ns = run('--node26', '--shard', '1/1', '--json', rj);
+  assert.equal(ns.status, 0, ns.stdout + ns.stderr);
+  assert.deepEqual([...ns.stdout.matchAll(/ci-suite: start (\S+)/g)].map(m => m[1]), ['tests/codetime.test.mjs']);
+  assert.deepEqual(JSON.parse(fs.readFileSync(rj, 'utf8')).picked, ['tests/codetime.test.mjs']);
+  const both = run('--plan', '--node26'); assert.equal(both.status, 2); assert.match(both.stderr, /--plan prints the Node 26 share itself/);
 });
 
 const rep = (k, n, files, picked, x = {}) => ({ shard: { k, n }, picked, files: files.map(file => ({ file, wall_ms: 1 })), exit: 0, wall_ms: k * 1000, fails: [], leaks: [], hangs: [], quiet: [], ...x });
@@ -149,19 +189,32 @@ test('ci-suite --changed BASE --plan: prints files=, shards=, matrix= for GITHUB
   assert.match(run().stdout, /^files=0\nshards=1\nmatrix=\[1\]$/m);
   g('switch', '-q', '-c', 'pr'); fs.appendFileSync(path.join(t, 'tests', 'a.test.mjs'), '// x\n'); g('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-am', 'pr');
   const r = run();
-  assert.equal(r.status, 0, r.stdout + r.stderr); assert.match(r.stdout, /^files=1\nshards=1\nmatrix=\[1\]\nwfiles=0\nwshards=0\nwmatrix=\[\]$/m); assert.doesNotMatch(r.stdout, /phase/);
-  // pr-windows S1: a Windows-sensitive file in the pick -> one windows shard, and --windows runs that file alone
+  // win-pick S1: a PR that edits only tests/a.test.mjs runs it on Windows too, though it is not on the list
+  assert.equal(r.status, 0, r.stdout + r.stderr); assert.match(r.stdout, /^files=1\nshards=1\nmatrix=\[1\]\nwfiles=1\nwshards=1\nwmatrix=\[1\]$/m); assert.doesNotMatch(r.stdout, /phase/);
+  // pr-windows S1 / win-pick S1: a listed file in the pick joins the changed one in one windows shard, and --windows runs those two alone
   fs.writeFileSync(path.join(t, 'tests', 'feed-sse.test.mjs'), "import test from 'node:test';\ntest('w', () => {});\n");
   g('add', '-A'); g('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'w');
   const w = run();
-  assert.equal(w.status, 0, w.stdout + w.stderr); assert.match(w.stdout, /^files=2\nshards=1\nmatrix=\[1\]\nwfiles=1\nwshards=1\nwmatrix=\[1\]$/m);
-  assert.match(w.stdout, /1 Windows-sensitive file\(s\) picked: tests\/feed-sse\.test\.mjs/);
+  assert.equal(w.status, 0, w.stdout + w.stderr); assert.match(w.stdout, /^files=2\nshards=1\nmatrix=\[1\]\nwfiles=2\nwshards=1\nwmatrix=\[1\]$/m);
+  assert.match(w.stdout, /2 Windows file\(s\) picked \(1 on the list, 1 changed here\): /);
   const rj = path.join(t, 'w.json'), ws = spawnSync(process.execPath, [CI, '--known', 'known.txt', '--changed', 'main', '--max', 'all', '--windows', '--shard', '1/1', '--json', rj], { cwd: t, encoding: 'utf8', windowsHide: true });
-  assert.equal(ws.status, 0, ws.stdout + ws.stderr);
-  assert.deepEqual([...ws.stdout.matchAll(/ci-suite: start (\S+)/g)].map(m => m[1]), ['tests/feed-sse.test.mjs']);
-  assert.deepEqual(JSON.parse(fs.readFileSync(rj, 'utf8')).picked, ['tests/feed-sse.test.mjs']);
+  assert.equal(ws.status, 0, ws.stdout + ws.stderr); assert.match(ws.stdout, /2 Windows test file\(s\) of the pick \(1 on the list, 1 changed here\)/);
+  assert.deepEqual([...ws.stdout.matchAll(/ci-suite: start (\S+)/g)].map(m => m[1]).sort(), ['tests/a.test.mjs', 'tests/feed-sse.test.mjs'], 'runs the changed test file though it is not on the list');
+  assert.deepEqual(JSON.parse(fs.readFileSync(rj, 'utf8')).picked.sort(), ['tests/a.test.mjs', 'tests/feed-sse.test.mjs']);
   const both = spawnSync(process.execPath, [CI, '--known', 'known.txt', '--changed', 'main', '--plan', '--windows'], { cwd: t, encoding: 'utf8', windowsHide: true });
   assert.equal(both.status, 2); assert.match(both.stderr, /--plan prints the Windows share itself/);
+});
+
+test('ci-suite --plan: a PR that edits only an engine file picks its importer tests/a.test.mjs for ubuntu, not for Windows (wfiles=0)', () => {
+  const t = mkTmp('meta-ci-plan-'), g = (...a) => spawnSync('git', ['-C', t, ...a], { encoding: 'utf8', windowsHide: true });
+  const commit = m => { g('add', '-A'); g('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', m); };
+  for (const d of ['tests', 'engine']) fs.mkdirSync(path.join(t, d)); fs.writeFileSync(path.join(t, 'known.txt'), '');
+  fs.writeFileSync(path.join(t, 'engine', 'm.mjs'), 'export const m = 1;\n');
+  fs.writeFileSync(path.join(t, 'tests', 'a.test.mjs'), "import test from 'node:test';\nimport { m } from '../engine/m.mjs';\ntest('a', () => {});\n");
+  g('init', '-q', '-b', 'main'); commit('base');
+  g('switch', '-q', '-c', 'pr'); fs.appendFileSync(path.join(t, 'engine', 'm.mjs'), '// x\n'); commit('m');
+  const r = spawnSync(process.execPath, [CI, '--known', 'known.txt', '--changed', 'main', '--max', 'all', '--plan'], { cwd: t, encoding: 'utf8', windowsHide: true });
+  assert.equal(r.status, 0, r.stdout + r.stderr); assert.match(r.stdout, /^files=1\nshards=1\nmatrix=\[1\]\nwfiles=0\nwshards=0\nwmatrix=\[\]$/m); assert.doesNotMatch(r.stdout, /Windows file/);
 });
 
 test('ci.yml / pr.yml: the shard counts the join expects are the matrix sizes; the join is the job that gates', () => {
@@ -173,9 +226,14 @@ test('ci.yml / pr.yml: the shard counts the join expects are the matrix sizes; t
   }
   assert.ok(pr.includes('--shard "${{ matrix.shard }}/${{ needs.plan.outputs.shards }}"') && pr.includes('shard: ${{ fromJSON(needs.plan.outputs.matrix) }}'));
   assert.ok(pr.includes('--join "$RUNNER_TEMP/shards/shard-*/shard.json" --shards "${{ needs.plan.outputs.shards }}"'));
-  // pr-windows S1: the windows job runs only with a Windows-sensitive pick, shards by wshards, and `tests` waits for it and joins its reports
+  // pr-windows S1: the windows job runs only with a Windows share (listed or changed files), shards by wshards, and `tests` waits for it and joins its reports
   assert.ok(pr.includes("if: needs.plan.outputs.wshards != '0'") && pr.includes('shard: ${{ fromJSON(needs.plan.outputs.wmatrix) }}') && pr.includes('runs-on: windows-latest'));
   assert.ok(pr.includes('--windows --shard "${{ matrix.shard }}/${{ needs.plan.outputs.wshards }}"') && pr.includes('name: windows-${{ matrix.shard }}'));
-  assert.ok(pr.includes('needs: [plan, shard, windows]') && pr.includes('--join "$RUNNER_TEMP/shards/windows-*/shard.json" --shards "${{ needs.plan.outputs.wshards }}"'));
-  assert.ok(pr.includes("grep -E '^w?(files|shards|matrix)='"));
+  assert.ok(pr.includes('--join "$RUNNER_TEMP/shards/windows-*/shard.json" --shards "${{ needs.plan.outputs.wshards }}"'));
+  assert.ok(pr.includes("grep -E '^[wn]?(files|shards|matrix)='"));
+  // ci-node26 S2: the node26 job runs only with a Node-26-only pick, on Node 26, shards by nshards, and `tests` waits for it and joins its reports
+  const lf = pr.split('\r\n').join('\n'), nj = lf.slice(lf.indexOf('\n  node26:\n'), lf.indexOf('\n  tests:\n'));
+  assert.ok(nj.includes("if: needs.plan.outputs.nshards != '0'") && nj.includes('shard: ${{ fromJSON(needs.plan.outputs.nmatrix) }}') && nj.includes('runs-on: ubuntu-latest') && nj.includes('node-version: 26'));
+  assert.ok(nj.includes('--node26 --shard "${{ matrix.shard }}/${{ needs.plan.outputs.nshards }}"') && nj.includes('name: node26-${{ matrix.shard }}'));
+  assert.ok(pr.includes('needs: [plan, shard, windows, node26]') && pr.includes('--join "$RUNNER_TEMP/shards/node26-*/shard.json" --shards "${{ needs.plan.outputs.nshards }}"'));
 });

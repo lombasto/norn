@@ -5,67 +5,123 @@
 body{margin-right:var(--cw-dock,0px)}
 /* docked, the page is 460 px narrower than the viewport its media queries read: the header wraps instead of laying its boxes over each other */
 .cw-docked header{flex-wrap:wrap}
-.cw{position:fixed;z-index:4;display:flex;flex-direction:column;box-sizing:border-box;min-width:0;background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:8px;box-shadow:0 8px 28px var(--shadow)}
+.cw{position:fixed;z-index:4;display:flex;flex-direction:column;box-sizing:border-box;min-width:0;background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:8px;box-shadow:0 8px 28px var(--shadow);scrollbar-color:var(--line) var(--panel)}
 .cw[hidden],.cw [hidden]{display:none}
-.cw[data-mode=minimized]{right:16px;bottom:16px;width:min(440px,calc(100vw - 32px));border-radius:22px}
+/* cw-looks B2 (LOOK F11): thin scrollbars in the theme's colours (the colour above is inherited, the width is not) - no white stripes in a dark window */
+.cw,.cw *{scrollbar-width:thin}
+.cw[data-mode=minimized]{right:16px;bottom:16px;width:auto;max-width:min(440px,calc(100vw - 32px));border-radius:22px}
 .cw[data-mode=floating]{min-width:320px;min-height:240px;max-width:calc(100vw - 8px);max-height:calc(100vh - 8px);resize:both;overflow:hidden}
 .cw[data-mode=docked]{top:0;right:0;bottom:0;width:460px;border-width:0 0 0 1px;border-radius:0;box-shadow:none}
 .cw[data-mode=maximized]{top:var(--cw-top,0px);left:0;right:0;bottom:0;border-width:1px 0 0;border-radius:0;box-shadow:none}
-/* the bar: project, what it does now with a clock, its last line (cut, never wider than the bar), the count of what needs him */
-.cw-bar{display:flex;align-items:center;gap:8px;min-width:0;padding:8px 14px;cursor:pointer}
-.cw-bar .cw-last{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--mute);font-size:13px}
+/* the bar (cw-looks B1, LOOK F8): the chat mark, the project, the state, its last line (cut), the bell and count, an open chevron. As wide
+   as its words up to 440 px; the last line gives way first (its shrink weighted 1000), then the state's words; the project is cut at
+   12em while there is a last line, and takes the room one does not use */
+.cw-bar{display:flex;align-items:center;gap:8px;min-width:0;min-height:36px;box-sizing:border-box;padding:8px 12px;cursor:pointer}
+.cw-bar .cw-proj{flex:none}.cw-bar:has(.cw-last[hidden]) .cw-proj{flex:0 1 auto;min-width:0;max-width:none}
+.cw-bar .cw-last{flex:1 1000 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--mute);font-size:13px}
 .cw-proj{max-width:12em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.cw-state{flex:none;white-space:nowrap;color:var(--mute);font-size:13px}.cw-state.busy{color:var(--accent)}
-.cw-count{flex:none;min-width:18px;padding:0 6px;border-radius:9px;background:var(--accent);color:var(--on-accent);font-size:11px;font-weight:700;text-align:center}
-/* the head: name, project, state; the four states as buttons. Floating, it is the handle the window is moved by */
-.cw-head{display:flex;align-items:center;gap:8px;min-width:0;padding:6px 10px;border-bottom:1px solid var(--line);background:var(--soft);user-select:none}
-.cw-head .cw-proj{color:var(--mute)}
-/* M1b: the project switcher names the window's project; it shrinks (its name cut) before the head overflows at 390 px */
-.cw-switch{flex:0 1 auto;min-width:0;max-width:12em;padding:1px 4px;text-overflow:ellipsis;font-size:13px}
+.cw-mark{display:inline-flex;flex:none;color:var(--gold,var(--warn))}.cw-open{display:inline-flex;flex:none;color:var(--mute)}
+.cw-count{display:inline-flex;align-items:center;gap:3px;flex:none;height:20px;padding:0 6px 0 4px;border-radius:10px;background:var(--accent);color:var(--on-accent);font-size:12px;font-weight:700}
+/* the state: a dot (busy: the accent with a ring; the pulse is the Norn look's, under motion) and the words, which shrink first */
+.cw-state{display:inline-flex;align-items:center;gap:6px;flex:0 1 auto;min-width:0;white-space:nowrap;color:var(--mute);font-size:13px}.cw-state.busy{color:var(--accent)}
+.cw-words{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.cw-dot{flex:none;width:8px;height:8px;border-radius:50%;background:var(--dim,var(--mute))}.cw-dot.busy{background:var(--accent);box-shadow:0 0 0 2px var(--accent-bg)}
+/* the head (LOOK F1 F2 F3): the mark, the name, the project, the state; "...", Inbox and the four places as icon buttons of 28 px. It never
+   scrolls and never cuts a tool: the switcher (96 px at least) and the state's words give way. Floating, it is the handle the window is
+   moved by. Under 560 px of window (data-narrow, cwindow.mjs) the mark stands for the name and the state is the dot and the clock while it
+   works; from 700 px (data-wide) the model's words and "Inbox" stand beside their icons */
+.cw-head{display:flex;align-items:center;gap:8px;min-width:0;overflow:hidden;padding:5px 10px;border-bottom:1px solid var(--line);background:var(--soft);user-select:none}
+.cw-head .cw-proj{flex:0 1 auto;min-width:0;color:var(--mute)}
+.cw[data-narrow=true] .cw-name,.cw[data-narrow=true] .cw-head .cw-words{display:none}
+.cw[data-narrow=true] .cw-head .cw-state::after{content:attr(data-clock)}
+/* N1: narrow, the state is the dot and the clock - as wide as they are, so the head's gap stands on both sides (shrunk, the clock ran into "...") */
+.cw[data-narrow=true] .cw-head .cw-state{flex:none}
+/* M1b: the project switcher names the window's project; 96 px at least, so the name is read (LOOK F3) */
+.cw-switch{flex:0 1 auto;min-width:96px;max-width:12em;height:28px;padding:1px 4px;text-overflow:ellipsis;font-size:13px;font-weight:600}
 .cw[data-mode=floating] .cw-head{cursor:move;touch-action:none}
-.cw-tools{display:flex;flex:none;gap:2px;cursor:default}.cw-tools button{padding:2px 8px}.cw-tools button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
-/* X2a: the six filters under the head (home.mjs HOME_FILTERS), wrapped: never wider than the window at 390 px */
-.cw-filters{display:flex;flex:none;flex-wrap:wrap;gap:2px;padding:4px 10px;border-bottom:1px solid var(--line)}
-.cw-filters button{padding:1px 8px;font-size:13px}.cw-filters button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.cw-head button{display:inline-flex;align-items:center;justify-content:center;gap:5px;flex:none;height:28px;min-width:28px;padding:0 6px}
+/* B6 (N3): one pressed look for the window's toggles - the ink fill of the filters, the views, Inbox and the sheet's tabs; the accent is
+   Send's alone (choice 3: the one primary), so a pressed place no longer reads as a second primary beside it */
+.cw-seg{display:inline-flex;flex:none}.cw-seg .cw-ib{width:28px;padding:0}.cw-seg button+button{margin-left:-1px}.cw-seg button[aria-pressed=true]{background:var(--ink);border-color:var(--ink);color:var(--bg)}
+.cw-wd{display:none}.cw[data-wide=true] .cw-wd{display:inline}
+.cw-n{min-width:18px;padding:0 5px;border-radius:9px;background:var(--accent);color:var(--on-accent);font-size:11px;font-weight:700;line-height:16px;text-align:center}[aria-pressed=true] .cw-n{background:var(--bg);color:var(--ink)}
+/* X2a: the six filters under the head (home.mjs HOME_FILTERS). B2 (LOOK F2 F19 F20): six icon buttons of 28 px in ONE row, the pressed one
+   with its word (cut first when the row is short: never wider than the window at 390 px), the count beside the bell. The panel's view row
+   (below) has the same buttons: one segmented style for both rows */
+.cw-filters{display:flex;flex:none;flex-wrap:nowrap;align-items:center;gap:4px;min-width:0;overflow:hidden;padding:5px 10px;border-bottom:1px solid var(--line)}
+.fb,.vb{display:inline-flex;align-items:center;justify-content:center;gap:5px;flex:none;height:28px;min-width:28px;padding:0 6px;font-size:13px;white-space:nowrap}
+.fb[aria-pressed=true],.vb[aria-pressed=true]{flex:0 1 auto;min-width:0;padding:0 9px;background:var(--ink);color:var(--bg)}
+.fb>svg,.vb>svg{flex:none}.fb>span,.vb>span{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.cw[data-mode=sheet] .fb{height:44px;min-width:44px}
+/* B6 (N1): on the sheet the pressed filter's word is whole - it may take a second line inside its 44 px, never an ellipsis */
+.cw[data-mode=sheet] .fb[aria-pressed=true]{min-width:auto}.cw[data-mode=sheet] .fb>span{overflow:visible;white-space:normal;line-height:1.1;text-align:left}
 /* X2b: the chat's head (home.mjs chatHead: picker, context bar, raw-shell note, cost line, foot line) - the window's
    under its "...". It wraps (never wider than the window at 390 px); the cost and foot lines take their own rows; the
    picker pops inside the head's width, under it */
 .chead{position:relative;display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;min-width:0;padding:6px 14px;border-bottom:1px solid var(--line);background:var(--panel);font-size:12.5px}
 .chead .hcost,.chead .hfoot{flex:1 1 100%;min-width:0;padding:0}
 .chead .hpop{left:8px;right:8px;top:100%;width:auto}
-.cw-more{flex:none;padding:2px 8px}.cw-more[aria-expanded=true]{background:var(--ink);color:var(--bg)}
+.cw-more[aria-expanded=true]{background:var(--ink);color:var(--bg)}
 .cw-chead{flex:none;min-width:0}.cw-chead .chead{padding:6px 10px}
 .cw-body{display:flex;flex-direction:column;flex:1;min-height:0}
 .cw-body .chatview{flex:1;min-height:0;overflow-y:auto}
 .cw-box{flex:none}
+/* B6 (the controller's look at B4): a disabled button stays readable (the house fades it to 70 %, the Norn look to --dim): the muted ink */
+.cw button:disabled{opacity:1;color:var(--mute)}
+/* cw-looks B4 (F4, choice 3): Send in the dashboard's primary colour with its plane; while a turn runs a Stop left of it, a red outline
+   (--bad: 5.07:1 dark, 6.03:1 light), never filled - red is the stop, the primary the send. .cw first: over the Norn look's button frame;
+   the row's own buttons only (the "/" menu hangs in the same form) */
+.cw .cw-box>button{display:inline-flex;align-items:center;gap:6px;flex:none;box-sizing:border-box;height:40px;padding:0 14px}
+.cw .cw-box>button.stop{background:transparent;border-color:var(--bad);color:var(--bad);font-weight:600;padding:0 12px}.cw .cw-box>button[hidden]{display:none}
+/* F14: one resize grip, the window's: the box grows with its words by itself (up to 40 % of the screen) */
+.cw-box textarea{resize:none;field-sizing:content;max-height:40vh}
+/* F15: maximized, the thread and its box are one centred column of 860 px at most (else a question and its answer are a head-turn apart) */
+.cw[data-mode=maximized] .cw-body .chatview,.cw[data-mode=maximized] .cw-box{padding-left:max(14px,calc((100% - 860px) / 2));padding-right:max(14px,calc((100% - 860px) / 2))}
 /* X2d: under all projects the conversation's place says to choose a project (cwindow.mjs pick) */
 .cw-pick{flex:1;margin:0;padding:16px 14px}
-/* W2, a phone (700 px or less, cwindow.mjs PHONE): open = the sheet, the full width from the top down to the bottom tabs (58 px, base.css
-   .pagebar); the keyboard up, the window sets its top and bottom inline (the visual viewport's place). Its tabs: Chat and Inbox */
-.cw[data-mode=sheet]{top:0;left:0;right:0;bottom:58px;border-width:0 0 1px;border-radius:0;box-shadow:none}
-.cw-tabs{display:flex;flex:none;border-bottom:1px solid var(--line)}
-.cw-tabs button{flex:1;border:0;border-bottom:2px solid transparent;border-radius:0}.cw-tabs button[aria-selected=true]{background:var(--ink);color:var(--bg);font-weight:600}
-.cw[data-mode=sheet] .cw-box{position:static}
+/* W2, a phone (700 px or less, cwindow.mjs PHONE): open = the sheet; the keyboard up, the window sets its top and bottom inline (the visual
+   viewport's place). B6 (choice 6, LOOK F6): the whole screen, over the page's bottom tabs (base.css .pagebar, z-index 4), no frame; its
+   own tab row - Chat, Inbox, Close - at its foot in their place, 54 px, the pressed tab filled. Every control 44 x 44 (F20); the head is
+   the mark, the project, the state and "..." (the name and the places are gone: cwindow.mjs) */
+.cw[data-mode=sheet]{top:0;left:0;right:0;bottom:0;z-index:5;border-width:0;border-radius:0;box-shadow:none}
+.cw-tabs{display:flex;flex:none;border-top:1px solid var(--line);background:var(--soft)}.cw-tablist{display:flex;flex:1;min-width:0}
+.cw-tabs button{display:inline-flex;align-items:center;justify-content:center;gap:6px;flex:1;min-width:0;border:0;border-radius:0}.cw-tabs button[aria-selected=true]{background:var(--ink);color:var(--bg);font-weight:600}
+.cw-tabs .cw-tclose{flex:0 0 96px;border-left:1px solid var(--line)}
+.cw[data-mode=sheet] .cw-tabs button{height:54px}
+.cw[data-mode=sheet] .cw-name{display:none}
+.cw[data-mode=sheet] .cw-head{padding:6px 10px}.cw[data-mode=sheet] .cw-head button,.cw[data-mode=sheet] .cw-switch{height:44px;min-width:44px}
+.cw[data-mode=sheet] .cw-filters,.cw[data-mode=sheet] .cw-views{padding:6px 10px}
+/* a path's copy button in the thread: 44 px under a thumb (24 on a desktop, B5) */
+.cw[data-mode=sheet] .pcopy{min-width:44px;min-height:44px}
+.cw[data-mode=sheet] .cw-box{padding:8px 10px}.cw[data-mode=sheet] .cw-box>button{height:44px}.cw[data-mode=sheet] .cw-box textarea{min-height:44px}
 @media (max-width:700px){
- /* the bar: the phone's width, 8 px clear above the bottom tabs, a 44 px touch target */
- .cw[data-mode=minimized]{left:8px;right:8px;bottom:66px;width:auto}
+ /* the bar (B6, F8): one strip the phone's width on the bottom tabs' top edge - no gap, no frame touching the card above; 44 px tall */
+ .cw[data-mode=minimized]{left:0;right:0;bottom:58px;width:auto;max-width:none;border-width:1px 0 0;border-radius:0;box-shadow:none}
  .cw-bar{min-height:44px;box-sizing:border-box}
- /* the page scrolls its last row out from under the bar: the tabs, the gap, the bar and its frame (the Norn look's 9-slice: 16 * --px) */
- .cw-barred body{padding-bottom:calc(112px + 16 * var(--px, 0px))}
- .cw-state{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
+ /* B7: the bar's bell + count sat 44 px above the nav's INBOX badge, the one S.needs twice. Keyed on the badge, so a nav with none keeps it */
+ :root:has(#tab-inbox .count) .cw[data-mode=minimized] .cw-count{display:none}
+ /* the page scrolls its last row out from under the bar: the tabs (58), the bar (44) and its top edge (the Norn look's: 2 * --px) */
+ .cw-barred body{padding-bottom:calc(102px + 2 * var(--px, 1px))}
 }
-/* I1 (PLAN 3.6): the inbox panel - its four views on one line, then the list of the one shown (the Inbox page's own cards, 2 columns of
-   option cards, wrapped words: never wider than the panel at 390 px). A floating or maximized window with it open is a grid: the panel left
-   (508 px, cwindow.mjs PANEL_W), the conversation and its box right. Docked, the panel opens over the page beside the dock */
+/* I1 (PLAN 3.6): the inbox panel - its four views on one line, then the list of the one shown (the Inbox page's own cards, one column of
+   options, wrapped words: never wider than the panel at 390 px). A floating or maximized window with it open is a grid: the panel left
+   (508 px, cwindow.mjs PANEL_W), the conversation and its box right. Docked, the panel opens over the page beside the dock, as tall as its
+   content when that is short (B2, LOOK F7: no 850 px of nothing). B2 (F19): the view row is the panel's head, on the head's ground, ending
+   in the close X; on a phone the views share the row (44 px) and the sheet's tabs close it */
 .cw-inbox{display:flex;flex-direction:column;flex:1;min-height:0;min-width:0}
-.cw-views{display:flex;flex:none;flex-wrap:wrap;gap:2px;padding:6px 10px;border-bottom:1px solid var(--line)}
-.cw-views button{padding:2px 8px}.cw-views button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
-.cw-ibtn{flex:none;padding:2px 8px}.cw-ibtn[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.cw-views{display:flex;flex:none;flex-wrap:nowrap;align-items:center;gap:4px;min-width:0;padding:5px 10px;border-bottom:1px solid var(--line);background:var(--soft)}
+.cw-pclose{display:inline-flex;align-items:center;justify-content:center;flex:none;width:28px;height:28px;padding:0}
+/* B6 (N2): on the sheet the views are four equal cells, the icon (and the bell's count) over the whole word: never cut */
+.cw[data-mode=sheet] .vb{flex:1 1 0;min-width:0;flex-wrap:wrap;align-content:center;gap:1px 4px;height:44px;padding:0 2px}
+.cw[data-mode=sheet] .cw-views>.spacer{display:none}.cw[data-mode=sheet] .vb>span{order:2;flex:0 0 100%;overflow:visible;font-size:12px;line-height:1.1;text-align:center}
+.cw-ibtn[aria-pressed=true]{background:var(--ink);color:var(--bg)}
 .cw-inlist{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;padding:10px 12px}
-.cw-inlist .q{min-width:0;overflow-wrap:anywhere}
-.cw-inlist .opts{grid-template-columns:repeat(2,minmax(0,1fr))}
-.cw-inlist .ohead{flex-wrap:wrap}
-.cw-inlist .qanswer{flex-wrap:wrap}.cw-inlist .qanswer textarea{min-width:0;flex:1 1 100%}
+/* B3 CHOICE 7 (LOOK F9): inside the window a card has a plain 2 px edge, no ornamented frame (the Inbox page keeps its frames); a card that
+   waits for an answer has a 6 px band on its left in --bad; a note that asks nothing (.inote), a resolved card, an answer on its way none.
+   The owner cards' rows stand as cards of their own. The options' columns follow the card's width (inbox.css: one under 560 px) */
+#cwin .cw-inlist .q,#cwin .cw-inlist .card,#cwin .cw-inlist .tablecard{min-width:0;overflow-wrap:anywhere;margin:0 0 10px;padding:10px 12px;border:2px solid var(--line);border-radius:0;border-image:none;box-shadow:none;background:var(--panel)}
+#cwin .cw-inlist #inbox-machine{padding:0;border:0;background:none}#cwin .cw-inlist #inbox-machine>.item{margin:0 0 10px;padding:10px 12px;border:2px solid var(--line);background:var(--panel)}
+#cwin .cw-inlist .q.openq:not(.qheld):not(:has(.qpending)),#cwin .cw-inlist #inbox-machine>.item:not(.inote),#cwin .cw-inlist .tablecard{border-left:6px solid var(--bad)}
 .cw-none{padding:6px 0}
 .cw-paneled{display:grid;grid-template-columns:minmax(0,508px) minmax(280px,1fr);grid-template-rows:auto auto auto minmax(0,1fr) auto}
 .cw-paneled .cw-head{grid-column:1/-1}
@@ -75,7 +131,12 @@ body{margin-right:var(--cw-dock,0px)}
 .cw-paneled .cw-body{grid-column:2;grid-row:4}
 .cw-paneled .cw-pick{grid-column:2;grid-row:4}
 .cw-paneled .cw-box{grid-column:2;grid-row:5}
-.cw[data-mode=docked] .cw-inbox{position:fixed;top:0;bottom:0;right:460px;width:508px;max-width:calc(100vw - 460px);background:var(--panel);border-left:1px solid var(--line);box-shadow:0 8px 28px var(--shadow)}
+.cw[data-mode=docked] .cw-inbox{position:fixed;top:0;bottom:auto;max-height:100vh;box-sizing:border-box;right:460px;width:508px;max-width:calc(100vw - 460px);background:var(--panel);border-left:1px solid var(--line);box-shadow:0 8px 28px var(--shadow)}
 /* W3: his line written while a turn runs, until the CLI takes it - a dashed bubble and a chip under it (wraps: never wider than the thread at 390 px) */
-.ev-waiting .bubble{border-style:dashed}
-.cw-wait{display:block;width:max-content;max-width:100%;margin:4px 0 0 auto;background:var(--soft);color:var(--mute);font-weight:500;white-space:normal}
+/* B4 (F13): waiting is not sent - the bubble dimmed (the muted ink on the panel) and a clock on the chip */
+.ev-waiting .bubble{border-style:dashed;color:var(--mute);background:var(--panel)}
+.cw-wait{display:flex;align-items:center;gap:5px;width:max-content;max-width:100%;box-sizing:border-box;margin:4px 0 0 auto;background:var(--soft);color:var(--ink);font-weight:500;white-space:normal}.cw-wait svg{flex:none}
+/* B4 (F12): a refused send's one act, its Retry: the icon and its word, 28 px, the refusal's red edge */
+.cw .ev-failed button.retry{display:inline-flex;align-items:center;gap:6px;box-sizing:border-box;height:28px;padding:0 10px;border-color:var(--bad)}
+/* B4 (F25): the "..." head's buttons carry their icons */
+.chead .hpop button{display:inline-flex;align-items:center;gap:6px}

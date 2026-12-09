@@ -314,7 +314,7 @@ norn-chart{display:block;min-width:0;max-width:100%}.tchart{min-width:0}.tchead{
 .prose table{border-collapse:collapse;display:block;overflow-x:auto;max-width:100%}.prose th,.prose td{border:1px solid var(--line);padding:3px 8px;font-size:13px}
 .ppath{display:inline;white-space:normal}.ppath .pp{font:12.5px ui-monospace,Consolas,monospace;background:var(--soft);padding:0 5px;border-radius:4px;overflow-wrap:anywhere}
 .ppath button.pp{border:1px solid var(--line);color:var(--run);cursor:pointer;min-height:0;line-height:inherit;text-align:left}
-.pcopy{border:0;background:none;padding:0 3px;font-size:12px;color:var(--mute);cursor:pointer;min-height:0;line-height:1}
+.pcopy{display:inline-flex;align-items:center;justify-content:center;vertical-align:middle;box-sizing:border-box;min-width:24px;min-height:24px;border:0;background:none;padding:0;color:var(--mute);cursor:pointer;line-height:1}
 .pv{font-variant-numeric:tabular-nums;font-weight:650;white-space:nowrap}.phead{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 .pba{display:inline-block;white-space:nowrap;padding:0 5px;border-radius:5px;background:var(--soft)}
 .parr{color:var(--mute);font-weight:700;padding:0 4px}.pop{font-weight:650;padding:0 1px}.pmath{font-style:italic}
@@ -497,7 +497,8 @@ mark.dv-w{color:var(--on-accent);border-radius:2px}.dv-del mark.dv-w{background:
 .hctx{display:inline-flex;align-items:center;gap:6px;color:var(--mute)}.hctx .hbar{width:90px;margin:0}
 .hctx.amber{color:var(--warn)}.hctx.amber .hbar i{background:var(--warn)}
 .hcost{padding:2px 14px 0;background:var(--panel);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.hnote{border:1px solid var(--line);padding:2px 8px;color:var(--mute);overflow:hidden;text-overflow:ellipsis;min-width:0}
+/* cw-looks B4 (F25): the raw-shell note is a link with its shield, no box (the head's one primary is the picker's "Use from the next turn") */
+.hnote{display:inline-flex;align-items:center;gap:5px;border:0;padding:0;color:var(--mute);min-width:0;text-align:left}.hnote:hover{color:var(--ink);text-decoration:underline}.hnote svg{flex:none}
 .hpick>summary{list-style:none;cursor:pointer}.hpick>summary::-webkit-details-marker{display:none}.hpick>summary::after{content:'\25BE';margin-left:2px}
 .hpop{position:absolute;left:14px;top:38px;z-index:5;width:min(460px,calc(100vw - 28px));white-space:normal;background:var(--panel);border:1px solid var(--line);padding:10px 12px;display:flex;flex-direction:column;gap:8px;box-shadow:0 6px 18px var(--shadow)}
 /* RM-37: the header's pause menu (ui.mjs pauseMenu): one row per mode (its button, its effect), what waits, Pause half, Resume all */
@@ -506,8 +507,11 @@ mark.dv-w{color:var(--on-accent);border-radius:2px}.dv-del mark.dv-w{background:
 .hpick-row{display:flex;gap:12px;flex-wrap:wrap}.hpick-row select{margin-left:4px;font:inherit}.hpop .acts{display:flex;gap:8px;flex-wrap:wrap}
 button.hnote{cursor:pointer;background:none;font:inherit;font-size:12px}
 .slashmenu{position:absolute;left:14px;right:14px;bottom:100%;z-index:4}
-.slash{list-style:none;margin:0 0 4px;padding:4px;max-height:280px;overflow:auto;background:var(--panel);border:1px solid var(--line);box-shadow:0 -4px 14px var(--shadow)}
-.slash button{display:block;width:100%;text-align:left;border:0;background:none;padding:4px 8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.slash button:hover,.slash button:focus{background:var(--run-bg)}
+/* cw-looks B4 (F18): one plain list - no box per row, the description wraps (never cut), the active row filled. B6: as tall as the thread
+   (cwindow.mjs sets the menu's max-height, the list inherits it); the description on the command's line when it fits there, else its own */
+.slash{list-style:none;box-sizing:border-box;margin:0;padding:4px 0;max-height:inherit;overflow:auto;background:var(--panel);border:1px solid var(--line);box-shadow:0 -4px 14px var(--shadow)}
+.slash [role=option]{display:flex;flex-wrap:wrap;align-items:baseline;column-gap:10px;width:100%;text-align:left;border:0;border-radius:0;background:none;color:var(--ink);padding:5px 12px;white-space:normal}.slash [role=option]:hover{background:var(--soft)}
+.slash [role=option][aria-selected=true]{background:var(--run-bg)}.slash .sdesc{display:block;font-size:12px;color:var(--mute);overflow-wrap:anywhere}.slash li.small{padding:5px 12px}
 .txt.pre{white-space:pre-wrap}.ev-norn .who{color:var(--accent)}
 .hf{font-size:12.5px;padding:3px 10px;background:var(--panel)}.hf[aria-pressed=true]{border-color:var(--run);color:var(--ink);background:var(--run-bg)}   /* a filter chip (Runs feed and views, cells.mjs filterChips) */
 .hscroll{flex:1;min-height:0;overflow-y:auto;padding:14px 18px 8px}
@@ -528,17 +532,28 @@ button.hnote{cursor:pointer;background:none;font:inherit;font-size:12px}
 .ev-line::before,.ev-line::after{content:'';flex:0 1 40px;min-width:12px;height:1px;background:var(--line)}.ev-line .line{min-width:0;overflow-wrap:anywhere}
 /* META-HOME-POLISH R1: a check-in is one line; a tap / click expands its full ledger text */
 .ev-line details.ck{min-width:0;max-width:100%}details.ck>summary{list-style:none}details.ck>summary::-webkit-details-marker{display:none}
-details.ck>summary::after{content:' ▸';color:var(--mute)}details.ck[open]>summary::after{content:' ▾'}
+/* cw-looks B5 (LOOK icon list): the row is the button, the right / down chevron says shut / open */
+details.ck>summary{cursor:pointer}details.ck>summary .ckmark{display:inline-flex;vertical-align:middle;margin-left:4px;color:var(--mute)}details.ck>summary .ckmark svg:last-child{display:none}details.ck[open]>summary .ckmark svg:first-child{display:none}details.ck[open]>summary .ckmark svg:last-child{display:inline}
 details.ck .ck-full{text-align:left;margin:6px 0 2px;padding:8px 10px;border:1px solid var(--line);background:var(--panel);color:var(--ink);display:flex;flex-direction:column;gap:3px}
 .ev-card{border:1px solid var(--line);border-left:3px solid var(--line);background:var(--panel);padding:10px 12px;margin-left:14px}
-.ev-card[data-cat=run]{border-left-color:var(--run)}.ev-card[data-cat=merge]{border-left-color:var(--codex)}.ev-card[data-cat=needs]{border-left-color:var(--bad)}
+.ev-card[data-cat=needs]{border-left-color:var(--bad)}
+/* cw-looks B5 (LOOK F9, F26, owner choice 9): a run or merge row is one quiet line - no card, no band, nothing wider than the thread:
+   the note gives way first (cut), the icon, the id and the time never; the time at the right end. B7: a started run's dot is the window
+   head's busy mark (cwindow.css .cw-dot.busy: the accent with its ring; --run is the Norn dark's --mute grey, beside the grey stop icon),
+   with no pulse (a start row is history) and 2 px each side so .runline's overflow:hidden does not cut the ring */
+.ev-runline{margin-left:14px;min-width:0}
+.runline{display:flex;align-items:center;gap:6px;min-width:0;overflow:hidden;white-space:nowrap;font-size:12.5px;color:var(--mute)}.runline b{color:var(--ink);font-weight:600}
+.runline>*{min-width:0;overflow:hidden;text-overflow:ellipsis}.runline>svg,.runline>.id,.runline>.rtime{flex:none}.runline .rnote{flex:1 1 0;text-overflow:ellipsis}.runline .rnote .prose{display:inline}
+.runline .rtime{margin-left:auto;font-variant-numeric:tabular-nums}.runline .rdot{flex:none;width:8px;height:8px;margin:0 2px;border-radius:50%;background:var(--accent);box-shadow:0 0 0 2px var(--accent-bg)}.rout.bad{color:var(--bad)}.rout.ok{color:var(--ok)}.rout.run{color:var(--run)}
+/* B5 (LOOK F10): the thread's question is the panel card's option rows and Answer inside a .q (the page's pick reads it) with no frame of its own */
+.chatview .ev .q.tq{margin:8px 0 0;padding:0;border:0;border-image:none;background:none;box-shadow:none}.ev .qanswer button,.ev .head button,.ev .acts button{display:inline-flex;align-items:center;gap:5px}
 .ev-card.ev-done{border-left-color:var(--ok)}.ev-card.ev-approval{border-left-color:var(--run);background:var(--accent-bg)}
 .ev .head{display:flex;flex-wrap:wrap;gap:6px 8px;align-items:center;min-width:0}
 /* the thread's event tags (home.mjs tag): scoped to Home, so the other pages' plain .tag keeps its own look */
 .chatview .tag{font-size:10.5px;letter-spacing:.14em;padding:2px 6px;font-weight:700;background:var(--soft);color:var(--mute)}
-.chatview .tag-ok{background:var(--ok-bg);color:var(--ok)}.chatview .tag-bad,.chatview .tag-needs{background:var(--bad-bg);color:var(--bad)}.chatview .tag-run{background:var(--run-bg);color:var(--run)}.chatview .tag-merge{background:var(--codex-bg);color:var(--codex)}
+.chatview .tag-ok{background:var(--ok-bg);color:var(--ok)}.chatview .tag-bad,.chatview .tag-needs{background:var(--bad-bg);color:var(--bad)}
 .ev .acts{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px;align-items:center}.ev .acts button{min-width:0;white-space:normal;text-align:left;padding:6px 10px}
-.ev .acts .rec small{font-size:11px}.ev .hold{border:1px solid var(--run);color:var(--run);padding:2px 8px;overflow-wrap:anywhere}
+.ev .hold{border:1px solid var(--run);color:var(--run);padding:2px 8px;overflow-wrap:anywhere}
 .ev .approve{background:var(--ok-bg);border-color:var(--ok);color:var(--ok)}.ev .deny{background:var(--bad-bg);border-color:var(--bad);color:var(--bad)}
 .ev .excerpt{margin:6px 0 0;padding:8px;max-height:240px;overflow:auto;background:var(--bg);border:1px solid var(--line);font-size:12px;white-space:pre-wrap;overflow-wrap:anywhere}
 .shots{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}.shot{margin:0;border:1px solid var(--line);background:var(--bg);min-width:0;max-width:100%}
@@ -547,10 +562,12 @@ details.ck .ck-full{text-align:left;margin:6px 0 2px;padding:8px 10px;border:1px
 .composer{position:relative;display:flex;gap:8px;align-items:flex-end;padding:10px 14px;border-top:1px solid var(--line);background:var(--panel)}
 .composer textarea{flex:1;min-width:0;resize:vertical;font:inherit;color:inherit;background:var(--bg);border:1px solid var(--line);padding:9px 12px;min-height:40px;max-height:40vh}
 .composer .send{font-weight:700;padding:9px 18px}
-.hfoot{padding:0 14px 8px;background:var(--panel);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hfoot{padding:0 14px 8px;background:var(--panel);white-space:normal}
 #needs-btn{display:none}
 @media (max-width:700px){
  .hpop{left:10px;width:calc(100vw - 20px)}.ppop{right:10px}.pm-mode{flex-direction:column;gap:2px}.slashmenu{left:10px;right:10px}
+ /* B6: a run row's note wraps on a phone instead of being cut (its title holds the whole line for a mouse) */
+ .runline{flex-wrap:wrap}.runline .rnote{white-space:normal;text-overflow:clip;overflow-wrap:anywhere}
  .hnote,.heff,.hlim{display:none}.hctx .hbar{width:54px}
  .hscroll{overflow:visible;padding:10px 10px 4px}.ev-card{margin-left:0;padding:9px 10px}
  .shot img{width:150px;height:92px}
@@ -565,11 +582,13 @@ details.ck .ck-full{text-align:left;margin:6px 0 2px;padding:8px 10px;border:1px
  button,select,input:not([type=checkbox]):not([type=radio]):not([type=range]),.hf{min-height:44px}
  body:not(.more) header>#ckbox,body:not(.more) header>#pause-pop{display:none}
  .ckbox{flex-wrap:wrap;max-width:100%}.cog{width:44px;height:44px}.nver{display:none}
- /* remote-header S1: the icon and the cog stay on the first row beside a three-digit needs count (measured: brand, wordmark, 123 need you,
-    the orc and the pair were 372 px of the 370): the header's gap 12 -> 6 px, the pair 4 px apart, and the title takes what is left - it
-    may give up its tail (… in the classic look; the wordmark's 80 px fit), the buttons never wrap off the row */
+ /* remote-header S1: the icon and the cog stay on the first row (the header's gap 12 -> 6 px, the pair 4 px apart) and the title takes
+    what is left - it may give up its tail (… in the classic look), the buttons never wrap off the row. cw-looks B8: the needs button here
+    is the bar's mark, the bell + the count (cwindow.mjs needsMark; the words are its aria-label): "123 need you" (106 px) beside the orc's
+    577 cut the 80 px wordmark by 27 px (it read NORI). Measured at 390 px with 123 and 577: the button 63 px, the orc 79, the wordmark
+    ends at 112 px in a title box to 128 - 16 px to spare, about 2 digits more */
  header{gap:6px}header h1{flex:1 1 0;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.reach{width:44px;height:44px;margin-right:-2px}
- #needs-btn:not([hidden]){display:inline-block;margin-left:auto}
+ #needs-btn:not([hidden]){display:inline-flex;align-items:center;gap:4px;margin-left:auto}
  /* header-agents S5: the Workers box takes a header row of its own, full width; merge and Codex leave its closed lines (the list has
     them), so do the synced sessions (S8: the sheet ends with them); the list opens as a sheet from the bottom with 44 px rows (the More
     sheet is the precedent) */

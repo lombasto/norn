@@ -1,7 +1,7 @@
 // The shell's routes (PLAN-W9 3.4, stage D5): what every page shows around itself - the status strip (GET /api/strip: the run records,
 // never the run tree; the headcount, the reach, the usage, the pause, the first-run box) and the project list (GET /api/projects: the
 // switcher and the Home's pick order, each with its needs-you count). The usage reading the strip, the Home and the Inbox's hold row read
-// is written here (readingOf, usage). dash-speed S16: GET /api/overview is gone (12-21 s a call, and no page asked for it since the header
+// is written here (readingOf, usage), and the owner's timed lift of the rate hold is driven here (POST /api/rate). dash-speed S16: GET /api/overview is gone (12-21 s a call, and no page asked for it since the header
 // moved to /api/strip). server.mjs loads it with every module of the folder; the core and the other pages take its share through
 // cx.use('shell'). It imports neither server.mjs nor another route module.
 import path from 'node:path';
@@ -27,21 +27,23 @@ import { authFile } from '../../lib/authguard.mjs';
 import { cacheFile as vendorCacheFile } from '../../lib/vendorstatus.mjs';
 import { needsYou } from '../terms.mjs';
 import { deployFactA } from '../../lib/deploy.mjs';
+import { LIFT_MIN } from '../../lib/ratelift.mjs';
 
 // model-limits S2e: the reading's model readings ({ family, label, pct, stale (S7e: rated off an older week's calibration; true only) }: STATUS's
 // `- model reading` lines; a fresh live weekly replaces only the weekly)
 const readingsOf = r => (r?.models ?? []).filter(x => Number.isFinite(x.reading)).map(x => ({ family: x.family, label: x.label, pct: x.reading, ...(x.stale ? { stale: true } : {}) }));
 
 export default cx => {
-  const { o, iso, st, stAsync, runsOf, read, readA, policyOf, pausedFiles, pauseView, machine, machineFile, metaRootDir, projectsDir, FIRST_LANE } = cx;
+  const { o, iso, st, stAsync, runsOf, read, readA, policyOf, pausedFiles, pauseView, machine, machineFile, metaRootDir, projectsDir, FIRST_LANE, fail, line } = cx;
   // dash-speed S13: spend = the API-billing figures of the last 24 h (spendDayOf; null for any other billing)
   const spendDayOf = async (p, m) => billingOf(m)?.type === 'api' ? await cx.use('spend').spendCached('day|' + path.dirname(p.state), () => spendDay(path.dirname(p.state), Date.now(), { projectsDir })) : null;
   // usage-onereading S1 (RM-a-129): the account's ONE reading (status.mjs usageReading: <state root>/usage-reading.json, the newest tick of
   // any project), never this project's STATUS.md - so every project's pages show the same weekly and model readings; counted under
   // another calibration = unknown until a tick counts it again
   const readingOf = (p, m) => { const root = path.dirname(path.resolve(p.state)); return usageReading(root, m, read(readingFile(root))); };
+  // rate-override S3: lift = the owner's lift in force ({ by, until }, status.mjs usageSection) - rateOK is the lifted verdict, rate the measured one
   function usage(p, m, spend) {
-    const r = readingOf(p, m), parsed = { rate: r?.rate ?? null, cap: r?.cap ?? null, weekly: r?.weekly ?? null, rateOK: r ? r.rateOK : null, models: readingsOf(r), readingAt: r?.at ?? null };
+    const r = readingOf(p, m), parsed = { rate: r?.rate ?? null, cap: r?.cap ?? null, weekly: r?.weekly ?? null, rateOK: r ? r.rateOK : null, lift: r?.lift ?? null, models: readingsOf(r), readingAt: r?.at ?? null };
     // model-limits S3c: the account's own reading by liveusage's one freshness rule (liveOf), as STATUS, the guard and calib take it
     const live = o.liveUsage ? liveOf(read(o.liveUsage, 'null')) : null;
     const stop = m.weekly_stop_pct ?? null, used = live ? live.seven_day_pct : parsed.weekly;
@@ -162,6 +164,16 @@ export default cx => {
     routes: {
       'GET /api/projects': Object.assign(async () => { await cx.reloadProjectsA(); const needs = await Promise.all(cx.projects.map(async p => needsYou(await cx.use('inbox').inbox(p)))); return { projects: cx.projects.map((p, i) => ({ name: p.name, title: p.title ?? p.name, needs: needs[i] })) }; }, { every: true }),   // every: the core primes every project; needs: the Home's pick order
       'GET /api/strip': ({ url }) => statusStrip(cx.pick(url, { all: true })),
+      // rate-override S3 (DEC-b-200): the owner's timed lift of the rate hold is `norn rate lift` run as a child, as /api/pause runs norn
+      // pause, so the dashboard and the CLI lift the same way (the decision, every project's STATUS, the fill). Exactly { lift: minutes,
+      // why } or { end: true } beside project: anything else runs nothing. The child says --as dashboard: the who of its record
+      'POST /api/rate': async ({ data }) => { const p = cx.projectOf(data), keys = Object.keys(data).filter(k => k !== 'project').sort().join(',');
+        const lift = keys === 'lift,why' && Number.isInteger(data.lift) && data.lift >= LIFT_MIN.min && data.lift <= LIFT_MIN.max && typeof data.why === 'string' && line(data.why) !== '';
+        if (!lift && !(keys === 'end' && data.end === true)) throw fail(400, `give exactly { lift: whole minutes ${LIFT_MIN.min}-${LIFT_MIN.max}, why: the owner's words } or { end: true }`);
+        const r = await cx.metaCli(['rate', 'lift', ...(lift ? ['--min', String(data.lift), '--why', line(data.why)] : ['--end']), '--state', p.state, '--as', 'dashboard']);
+        if (r.code) throw cx.cliFail(r);
+        return { ok: true, out: r.out.trim() };
+      },
     },
     // the core's GET snapshot (primeFor) asks it: the account's usage reading (usage-onereading S1), the auth guard, the vendor status, live usage
     prime: p => prime({ files: [readingFile(path.dirname(path.resolve(p.state))), authFile(p.state), vendorCacheFile(p.state), ...(o.liveUsage ? [o.liveUsage] : [])] }),

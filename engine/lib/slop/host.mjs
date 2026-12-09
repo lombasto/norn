@@ -5,7 +5,7 @@
 //                ({ loc, structure?, filled: true }); structure (RM-42 S2): the functions over each cap, the summed excess, the files over the file cap
 //   landings.jsonl one point per landing on main { sha, day, branch, item, subject, code_net, tests_net, moves } (S4: which merge moved it; S2: moves by kind)
 //   checks.jsonl one line per check { branch, base, head, hash (the rule set), findings (the new ones, every level), voice_reads? (the
-//                second voice's calls: the daily cap counts them) } - the door reads it
+//                second voice's calls: the daily cap counts them), voice_routed? (endCheck's with a voice routed: the run end reads only such a line) } - the door reads it
 //   REPORT.md + report.json - the daily report, its one digest line and the main it read to; daily.started / daily.missed - a daily start, the ones that wrote nothing
 //   ratings.jsonl one line per thumb on a model finding { fp, rule, up, by, at } (RM-43: the second voice's precision; the last one counts)
 //   outcomes.jsonl one line per finding the run end acted on { at, branch, lane, run, head, fix, rule, fp, file, line, action } (S1c: autofix | reverted | resume)
@@ -104,7 +104,7 @@ function writeLandings(state, points, rebuild) {
 }
 /**
  * The one host write. payload.type:
- *  check  { branch, lane?, run?, base, head, hash (the rule set's), blocks, findings } -> one line in checks.jsonl
+ *  check  { branch, lane?, run?, base, head, hash (the rule set's), blocks, findings, voice_reads?, voice_routed? } -> one line in checks.jsonl
  *         (the new findings of every level) + the branch's hold set (blocks) or dropped (none); -> { open, check }
  *  daily  { day, report (markdown), line (the digest line), point ({ loc, sweep, meter?, structure? }), fill? ({ day: point } from git: a day with no point gets
  *         it, a day with no structure gets its structure), main (the sha the landed-unchecked list ran to) } -> the report files
@@ -118,7 +118,7 @@ export function hostWrite(state, payload) {
     if (!payload.hash) throw new Error('hostWrite check: no rule-set hash (a stored check is keyed on branch, head and rule set)');
     const holds = slopHolds(state), { branch } = payload, at = payload.at || new Date().toISOString();
     const check = { branch: branch ?? null, base: payload.base, head: payload.head, hash: payload.hash, lane: payload.lane ?? null, run: payload.run ?? null, at,
-      findings: payload.findings.filter(f => f.new !== false), ...(payload.voice_reads ? { voice_reads: payload.voice_reads } : {}) };
+      findings: payload.findings.filter(f => f.new !== false), ...(payload.voice_reads ? { voice_reads: payload.voice_reads } : {}), ...(payload.voice_routed ? { voice_routed: true } : {}) };
     fs.mkdirSync(slopDir(state), { recursive: true });
     fs.appendFileSync(checksFile(state), JSON.stringify(check) + '\n');
     if (!branch) return { open: unwaived(state, payload.blocks), check };

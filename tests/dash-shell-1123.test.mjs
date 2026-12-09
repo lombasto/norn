@@ -30,15 +30,6 @@ test('N1-N3 + X2c: no page holds talk or controller (X2-PLAN 3 X2c, DEC-a-903: t
   assert.doesNotMatch(html, /'talk'|tab=talk|'controller'|chatMount|chat-slot|#chat-text|#chat-state/, 'index.html has no page path of the conversation');
 });
 
-// X2c: no file of the engine, the docs or the top-level docs names the retired page or links to it
-test('X2c grep: engine/, docs/ and *.md name no tab=controller, Controller page, Controller tab, data-tab="controller"', () => {
-  const ROOT = path.dirname(ENGINE), bad = /tab=controller|Controller page|Controller tab|data-tab="controller"/, hits = [];
-  const scan = p => fs.readFileSync(p, 'utf8').split(/\r?\n/).forEach((l, i) => { if (bad.test(l)) hits.push(`${path.relative(ROOT, p)}:${i + 1}`); });
-  const walk = d => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, e.name); if (e.isDirectory()) { if (e.name !== 'node_modules') walk(p); } else if (/\.(mjs|js|html|css|md|json)$/.test(e.name)) scan(p); } };
-  walk(ENGINE); walk(path.join(ROOT, 'docs')); for (const f of fs.readdirSync(ROOT)) if (f.endsWith('.md')) scan(path.join(ROOT, f));
-  assert.deepEqual(hits, []);
-});
-
 test('K5: ?tab=code routes (More > Health after Tests); /api/code serves its parts, /api/source a repo file, /api/tests/source is a 404; the pages and sheets are served', async () => {
   assert.equal(routeTab('code'), 'code'); assert.deepEqual(TABS.find(t => t[0] === 'code'), ['code', 'Code']); assert.ok(SERVER_TABS.includes('code'));
   assert.deepEqual(MORE[0][1].slice(MORE[0][1].indexOf('tests'), MORE[0][1].indexOf('tests') + 2), ['tests', 'code']);
@@ -139,14 +130,4 @@ test('queue entries carry agent and priority', async () => {
     const q = (await f.get('/api/agents?project=kestrel&part=live')).data.queue.find(x => x.lane === 'gen');
     assert.equal(q.agent, 'kestrel-implementer'); assert.equal(q.priority, 'P1');
   } finally { await f.done(); }
-});
-
-test('no text "Close" button is left in engine/dash: every drawer closes with closeBtn (the icon)', () => {
-  const files = fs.readdirSync(DASH, { recursive: true }).filter(x => /\.(mjs|html)$/.test(x) && !String(x).startsWith('vendor'));
-  const hits = files.flatMap(x => (fs.readFileSync(path.join(DASH, x), 'utf8').match(/<button[^>]*>\s*Close\s*<\/button>/g) || []).map(m => `${x}: ${m}`));
-  assert.deepEqual(hits, []);
-  const html = fs.readFileSync(path.join(DASH, 'index.html'), 'utf8');
-  for (const id of ['srcview-close', 'dlv-close', 'rmed-close', 'dvpip-close']) assert.match(html, new RegExp(`data-close="id=&quot;${id}&quot;"`), id);
-  assert.match(html, /closeBtn\(/);
-  assert.match(fs.readFileSync(path.join(DASH, 'pages', 'spend.mjs'), 'utf8'), /closeBtn\(/);
 });

@@ -27,7 +27,7 @@ test.after(cleanTmp);
 const tmp = p => mkTmp('meta-mwt-' + p + '-');
 const fwd = p => String(p).replace(/\\/g, '/');
 const GENV = { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t', GIT_CONFIG_NOSYSTEM: '1' };
-const g = (repo, ...a) => execFileSync('git', ['-C', repo, ...a], { encoding: 'utf8', env: GENV, stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+const g = (repo, ...a) => execFileSync('git', ['-C', repo, ...a], { encoding: 'utf8', env: GENV, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }).trim();
 const commit = (repo, file, text, msg) => {
   fs.mkdirSync(path.dirname(path.join(repo, file)), { recursive: true });
   fs.writeFileSync(path.join(repo, file), text);
@@ -38,9 +38,9 @@ const commit = (repo, file, text, msg) => {
 // origin (bare) + co/repo (the owner's main checkout, on main): base.txt, feat/a (a.txt), feat/b (b.txt), feat/c (base.txt changed)
 function buildRepo(root) {
   const origin = path.join(root, 'origin');
-  execFileSync('git', ['init', '-q', '--bare', '-b', 'main', origin], { env: GENV });
+  execFileSync('git', ['init', '-q', '--bare', '-b', 'main', origin], { env: GENV, windowsHide: true });
   const repo = path.join(root, 'co', 'repo');
-  execFileSync('git', ['clone', '-q', origin, repo], { env: GENV, stdio: 'ignore' });
+  execFileSync('git', ['clone', '-q', origin, repo], { env: GENV, stdio: 'ignore', windowsHide: true });
   g(repo, 'config', 'user.name', 't'); g(repo, 'config', 'user.email', 't@t'); g(repo, 'config', 'commit.gpgsign', 'false');
   g(repo, 'config', 'core.autocrlf', 'false');   // the tests' git (no system config) and Norn's (the machine's) must see one tree
   g(repo, 'checkout', '-q', '-b', 'main');
@@ -123,6 +123,14 @@ test('merge-land refuses a branch it cannot stand behind: not pushed, not in the
   assert.match(run([])[0].why, /no lane branch named/);
   assert.match(run(['feat/a'], { git: makeGit() })[0].why, /the origin remote of .* is no GitHub repo/);
   assert.match(run(['feat/a'], { gh: fakeGh({ fail: true }).gh })[0].why, /gh pr create failed: GraphQL: no permission/);
+  // stat-dirty S3: a size-only f.txt (committed CRLF under eol=lf, its stored size CRLF, written back LF: ` M` beside an empty diff) has
+  // nothing to commit, so no refusal; base.txt changed beside it still refuses
+  g(f.repo, 'checkout', '-q', '-b', 'feat/e', 'main'); commit(f.repo, '.gitattributes', '* text=auto eol=lf\n', 'attrs'); commit(f.repo, 'f.txt', 'a\r\nb\r\n', 'crlf');
+  g(f.repo, 'push', '-q', 'origin', 'feat/e'); g(f.repo, 'checkout', '-q', 'main'); g(wt, 'merge', '-q', '--no-ff', '-m', 'merge: feat/e', 'origin/feat/e');
+  fs.writeFileSync(path.join(wt, 'f.txt'), 'a\r\nb\r\n'); g(wt, 'add', 'f.txt'); fs.writeFileSync(path.join(wt, 'f.txt'), 'a\nb\n');
+  assert.equal(g(wt, 'status', '--porcelain'), 'M f.txt', 'git calls it modified'); assert.equal(g(wt, 'diff', '--name-only'), '', 'its content is the index blob');
+  const so = run(['feat/a'], { gh: fakeGh().gh })[0];
+  assert.doesNotMatch(so.why, /has uncommitted changes/); assert.equal(so.status, 'opened', JSON.stringify(so));
   fs.writeFileSync(path.join(wt, 'base.txt'), 'dirty\n');
   assert.match(run(['feat/a'])[0].why, /has uncommitted changes/);
   assert.equal(fg.creates().length, 0, 'no refusal opened a PR');

@@ -9,6 +9,7 @@ import { execFileSync } from 'node:child_process';
 import { record, loadState, recordsFile } from '../engine/lib/records.mjs';
 import { tickLanes, lanesProbe, lanesToActOn, lanePolicy } from '../engine/lib/lifecycle.mjs';
 import { tickPaths } from '../engine/lib/lanepaths.mjs';
+import { makeGit } from '../engine/lib/dlvgit.mjs';
 import { laneRows } from '../engine/lib/lanes.mjs';
 import { laneWorld, lanesState, lanePathsFile, laneRulesFile } from '../engine/lib/lanestate.mjs';
 import { refreshBranches } from '../engine/lib/branches.mjs';
@@ -407,4 +408,90 @@ test('a STOPPED run\'s commits, then a no-commit DONE run on the lane: no push, 
   assert.match(out[0].note, new RegExp(`${stopped}'s, which ended stopped`));
   assert.throws(() => f.g(f.origin, 'rev-parse', '--verify', 'lane/p2'), 'not pushed');
   assert.deepEqual(calls, [], 'no MERGE staged');
+});
+
+// ---------- tick-limit S2 (RM-a-124): the lanes walk asks only what can change its answer, and ends at the tick's limit ----------
+// git as the tick asks it, every call counted (repo, args); answer: real git (makeGit) or a stand-in
+const counted = (answer = () => null) => { const calls = []; const git = (repo, args, o) => { calls.push([repo, args]); return answer(repo, args, o); }; git.calls = calls; return git; };
+const asked = (git, sha) => git.calls.some(([, args]) => args.some(a => String(a).includes(sha)));
+// a repo whose branches norn/<name> hold each lane's work (laneBranchNames): `on` names at a commit of main, `off` names one commit past it
+function branchRepo(t, { on = [], off = [] } = {}) {
+  const env = { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t', GIT_CONFIG_NOSYSTEM: '1' };
+  const g = (cwd, ...a) => execFileSync('git', ['-C', cwd, ...a], { encoding: 'utf8', env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }).trim();
+  const repo = path.join(t, 'repo'), state = path.join(t, 'state', 'p'), tips = {};
+  fs.mkdirSync(repo, { recursive: true }); fs.mkdirSync(state, { recursive: true });
+  g(repo, 'init', '-q', '-b', 'main'); g(repo, 'config', 'commit.gpgsign', 'false');
+  for (const n of on) { fs.writeFileSync(path.join(repo, n), n); g(repo, 'add', n); g(repo, 'commit', '-q', '-m', n); g(repo, 'branch', `norn/${n}`); tips[n] = g(repo, 'rev-parse', 'HEAD'); }
+  for (const n of off) { g(repo, 'checkout', '-q', '-b', `norn/${n}`); fs.writeFileSync(path.join(repo, n), n); g(repo, 'add', n); g(repo, 'commit', '-q', '-m', n); tips[n] = g(repo, 'rev-parse', 'HEAD'); g(repo, 'checkout', '-q', 'main'); }
+  return { repo, state, tips };
+}
+// per lane of branchRepo a worker run ended stopped, its work ruled landed and reviewed - Finished for the owner's Archive, no rule fact: probed every walk
+function probedLanes(t, { on = [], off = [] } = {}) {
+  const { repo, state, tips } = branchRepo(t, { on, off });
+  for (const n of [...on, ...off]) {
+    lane(state, n, T0); const id = start(state, n, T0 + H); end(state, id, T0 + 2 * H, 'stopped', 'x');
+    rec(state, { kind: 'run', ev: 'landed', id, by: 'checkin', data: { why: 'DEC-9' } }); rec(state, { kind: 'run', ev: 'review', id, by: 'checkin', data: { refs: [] } });
+  }
+  scan(state, T0 + 2 * H + 60e3);
+  return { state, repo, tips, project: { root: repo }, now: T0 + 3 * H, file: () => JSON.parse(fs.readFileSync(laneRulesFile(state), 'utf8')) };
+}
+// stop as the tick hands it in (tick.mjs phaseClock past): (lanes reached, lanes in the walk) -> past the limit; calls kept
+const stopAfter = k => { const calls = []; const stop = (i, n) => { calls.push([i, n]); return i >= k; }; stop.calls = calls; return stop; };
+
+test('no lane due, roadmap with items: a done lane whose archive day is ahead asks git nothing', () => {
+  const t = mkTmp('lc-ahead-'), { state, repo } = branchRepo(t, { on: ['base'] });
+  lane(state, 'merged', T0); const m = start(state, 'merged', T0); end(state, m, T0 + H, 'done');
+  const dm = rec(state, { kind: 'deliverable', ev: 'create', by: 'launcher', data: { repo, branch: 'norn/base', lane: 'merged', tip: 'abc1234', run: m, delivers: 'merged' } }, { now: at(T0 + H + 60e3) }).id;
+  rec(state, { kind: 'deliverable', ev: 'merged', id: dm, by: 'checkin', data: { how: 'pr', pr: 6, url: 'https://github.com/o/r/pull/6', merged_at: new Date(T0 + 2 * H).toISOString() } }, { now: at(T0 + 2 * H) });
+  scan(state, T0 + 2 * H);
+  rec(state, { kind: 'item', ev: 'create', by: 'controller', data: { title: 'a theme', kind: 'theme' } }, { now: at(T0) });   // laneWorld cannot derive what is left
+  const now = T0 + 5 * D, git = counted();
+  assert.deepEqual(tickLanes(state, { now, git }), [], 'its archive day is 3 days ahead: nothing is due');
+  assert.deepEqual(git.calls, [], 'the roadmap is built with no lane due: the rule fact says the day is ahead, so the probe skips the lane');
+  const fallback = counted();
+  tickLanes(state, { now, git: fallback, roadmap: null });   // a tree that did not build: the probe of every quiet lane, as before
+  assert.ok(fallback.calls.length > 0, 'with the roadmap unread the lane is probed');
+});
+
+test('stop after the first probed lane: lane-rules.json keeps the unlanded entry of a lane not reached', () => {
+  const r = probedLanes(mkTmp('lc-stop-'), { on: ['a', 'c'], off: ['b'] });
+  tickLanes(r.state, { now: r.now, project: r.project });
+  assert.deepEqual(r.file().unlanded, ['b'], 'the whole walk finds b\'s commit off main');
+  const git = counted(makeGit()), stop = stopAfter(1);
+  assert.deepEqual(tickLanes(r.state, { now: r.now, project: r.project, git, stop }), []);
+  assert.deepEqual(stop.calls, [[0, 3], [1, 3]], 'checked at the top of each lane: stopped after 1 of 3');
+  assert.equal(asked(git, r.tips.b), false, 'b is not reached');
+  assert.deepEqual(r.file().unlanded, ['b'], 'b\'s entry is the last file\'s: its claim is not released');
+});
+
+test('the next call starts after the last lane reached', () => {
+  const r = probedLanes(mkTmp('lc-rotate-'), { on: ['a', 'c'], off: ['b'] }), reached = [];
+  for (let i = 0; i < 4; i++) { tickLanes(r.state, { now: r.now, project: r.project, stop: stopAfter(1) }); reached.push(r.file().cursor); }
+  assert.deepEqual(reached, ['a', 'b', 'c', 'a'], 'one lane a call, each after the last: the walk rotates');
+  assert.deepEqual(r.file().unlanded, ['b'], 'b found once, kept while the walk does not reach it');
+});
+
+test('a due lane not reached is archived by the next call', () => {
+  const state = mkTmp('lc-due-stop-');
+  for (const n of ['m1', 'm2']) {
+    lane(state, n, T0); const id = start(state, n, T0); end(state, id, T0 + H, 'done');
+    const d = rec(state, { kind: 'deliverable', ev: 'create', by: 'launcher', data: { repo: path.join(state, 'no-repo'), branch: `norn/${n}`, lane: n, tip: 'abc1234', run: id, delivers: n } }, { now: at(T0 + H + 60e3) }).id;
+    rec(state, { kind: 'deliverable', ev: 'merged', id: d, by: 'checkin', data: { how: 'pr', pr: 6, url: 'https://github.com/o/r/pull/6', merged_at: new Date(T0 + 2 * H).toISOString() } }, { now: at(T0 + 2 * H) });
+  }
+  scan(state, T0 + 2 * H);
+  const now = T0 + 8 * D, first = tickLanes(state, { now, git: noGit, stop: stopAfter(1) });
+  assert.deepEqual(first.map(x => x.id), ['L:m1'], 'stopped after the first lane: one archive, whole');
+  assert.equal(loadState(state).items['L:m2'].state, 'active');
+  assert.deepEqual(tickLanes(state, { now, git: noGit }).map(x => x.id), ['L:m2'], 'the next call archives the lane not reached');
+});
+
+test('the unarchive loop runs although stop is true from the start', () => {
+  const state = mkTmp('lc-unarch-stop-'); lane(state, 'again', T0);
+  rec(state, { kind: 'lane', ev: 'archive', id: 'L:again', by: 'controller', data: {} });
+  // a run on disk under the archived lane (as lane-live-work B2: today's start act would reopen it itself)
+  fs.writeFileSync(recordsFile(state, 'run'), JSON.stringify({ v: 1, seq: 1, ts: new Date(T0).toISOString(), kind: 'run', ev: 'start', to: 'running',
+    id: 'RUN-1', by: 'launcher', run: null, data: { kind: 'worker', executor: 'claude', lane: 'again' } }) + '\n');
+  const stop = stopAfter(0), out = tickLanes(state, { now: T0 + 2 * H, git: noGit, stop });
+  assert.deepEqual(out.map(x => [x.id, x.act]), [['L:again', 'unarchive']]);
+  assert.equal(loadState(state).items['L:again'].state, 'active');
 });

@@ -30,10 +30,12 @@ import { syncStep } from './sync.mjs';
 import { endCheck, couldNotCheck, slopPrompt, slopList, projectSlop } from './slop/runend.mjs';
 import { autofixCommit } from './slop/fix.mjs';
 import { gitRun } from './slop/check.mjs';
+import { sizeOnly } from './gitfacts.mjs';
 import { makeTool } from './slop/tools.mjs';
 import { procStartAsync, running } from './procs.mjs';
 import { testOwner, ownerGoneWhy, OWNER_PROBE_MS } from './derelict.mjs';
 import { doneCheck, dodPrompt, testLine } from './dod.mjs';
+import { ownDirs } from './scope.mjs';
 import { cacheDirOf } from './testcache.mjs';
 import { critiqueOn, findingsCount } from './critique.mjs';
 import { hostWrite, fixOff, revertedAt, slopChecks } from './slop/host.mjs';
@@ -114,8 +116,10 @@ const refresh = lf => {
   catch (e) { why = `refresh failed (${e.code ?? e.message})`; }
   if (!why) lockLost.delete(lf); else if (!lockLost.has(lf)) { lockLost.add(lf); logLine(`lock ${lf} ${why}`); }
 };
+// by: the launcher writes this .hb too (before the spawn and after it) - only the supervisor's beats say so, so a reader can tell
+// its first beat (the end of its boot) from the launcher's writes (CI-48246423449)
 const beat = () => {
-  writeHb({ run, pid: childPid, supervisor_pid: process.pid, ...(supStarted !== null ? { supervisor_started: supStarted } : {}), ts: iso() });
+  writeHb({ run, by: 'supervisor', pid: childPid, supervisor_pid: process.pid, ...(supStarted !== null ? { supervisor_started: supStarted } : {}), ts: iso() });
   for (const lf of lockFiles) refresh(lf);
   siblingSweep();
 };
@@ -147,7 +151,7 @@ function endBeat() {
     const settle = why => { if (done) return; done = true; if (why) none(why); resolve(stop); };
     try {
       w = new Worker(END_BEAT, { eval: true, workerData: { flag, hb: hbPath(state, run), lockFiles, hbMs: spec.hbMs, runs: new URL('./runs.mjs', import.meta.url).href,
-        beat: { run, pid: childPid, supervisor_pid: process.pid, supervisor_started: supStarted } } });
+        beat: { run, by: 'supervisor', pid: childPid, supervisor_pid: process.pid, supervisor_started: supStarted } } });
     } catch (e) { return settle(e.message); }
     w.once('message', () => settle()).once('error', e => settle(e.message)).once('exit', c => settle(`exited ${c} before its first beat`)).unref();
   });
@@ -356,13 +360,15 @@ async function runEndChecks(data, outcome) {
   }
   if (outcome === 'done' && dodOn()) {
     const dodHere = async () => {
-      try { return await doneCheck({ worktree: spec.worktree, dod: spec.dod, logDir: path.dirname(spec.log), run, locksDir: path.join(path.dirname(path.resolve(state)), 'locks'), state, cache: cacheDirOf(state), since: spec.dod_since ?? null }); }
+      try { return await doneCheck({ worktree: spec.worktree, dod: spec.dod, brief: spec.brief ?? null, dirs: ownDirs(spec), logDir: path.dirname(spec.log), run, locksDir: path.join(path.dirname(path.resolve(state)), 'locks'), state, cache: cacheDirOf(state), since: spec.dod_since ?? null }); }
       catch (e) { return { ok: false, why: `Done check could not run: ${e.message.split(/\r?\n/)[0]}`, at: iso(), dirty: [], changed: [], out_of_scope: [], tests: [], problems: [] }; }
     };
     data.dod = await dodHere();
     const was = !data.dod.ok && slopFix ? await unfixEnd(dodHere) : null;
     if (was) { data.dod = was; slopOpen = slopFix.open; data.autofix.reverted = true; if (data.slop) data.slop = runSlop(slopFix); }   // the unfixed head's check counts again
     logLine(`dod: Done ${data.dod.ok ? 'green' : 'RED: ' + data.dod.why}${data.dod.tests.length ? ' (' + data.dod.tests.map(testLine).join('; ') + ')' : ''}`);
+    // RM-a-117: a Scope that grew since the queue is named, so a check-in sees it
+    if (data.dod.scope_added?.length) logLine(`dod: Scope added since the queue: ${data.dod.scope_added.join(' ')}${data.dod.scope_added_why ? ` - not counted: ${data.dod.scope_added_why}` : ''}`);
     if (!data.dod.ok) { outcome = 'stopped'; data.outcome = 'stopped'; data.why = `Done check failed: ${data.dod.why}`; }
   }
   if (spec.critique) data.critique = { ...spec.critique, file: String(spec.notes).replace(/\\/g, '/'), findings: findingsCount(read(spec.notes)) };
@@ -482,13 +488,16 @@ function sweptEnd() {
   try { const it = loadState(state).items[run]; return it?.state === 'exited' && it.end?.swept ? it.end : null; } catch { return null; /* a state that does not read: not known as swept - this exit cleans up and exits as before */ }
 }
 
-// one `git status --porcelain=v2 --branch` (5 s): { dirty: {files, untracked}, branch, head }; any failure = no fields
+// one `git status --porcelain=v2 --branch` (5 s): { dirty: {files, untracked}, branch, head }; any failure = no fields. stat-dirty S1: a
+// size-only `1 .M` file (line ends turned back after the commit) is not counted - one `git diff` more only when such a line is there
 function gitEvidence(wt) {
   try {
-    const r = spawnSync(spec.git || 'git', ['status', '--porcelain=v2', '--branch'], { cwd: wt, encoding: 'utf8', timeout: 5000, windowsHide: true });
-    if (r.status !== 0 || r.error) return {};
-    const lines = r.stdout.split(/\r?\n/).filter(Boolean), hdr = k => lines.find(l => l.startsWith(`# branch.${k} `))?.slice(`# branch.${k} `.length);
-    const out = { dirty: { files: lines.filter(l => /^[12u] /.test(l)).length, untracked: lines.filter(l => l.startsWith('? ')).length } };
+    const g = args => { const r = spawnSync(spec.git || 'git', args, { cwd: wt, encoding: 'utf8', timeout: 5000, windowsHide: true }); return r.status !== 0 || r.error ? null : r.stdout; };
+    const st = g(['status', '--porcelain=v2', '--branch']);
+    if (st == null) return {};
+    const lines = st.split(/\r?\n/).filter(Boolean), hdr = k => lines.find(l => l.startsWith(`# branch.${k} `))?.slice(`# branch.${k} `.length);
+    const files = lines.filter(l => /^[12u] /.test(l));
+    const out = { dirty: { files: files.length - sizeOnly(files, g, { v2: true }).size, untracked: lines.filter(l => l.startsWith('? ')).length } };
     const b = hdr('head'), h = hdr('oid');
     if (b && b !== '(detached)') out.branch = b;
     if (h && /^[0-9a-f]{7,}$/.test(h)) out.head = h;

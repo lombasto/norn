@@ -86,9 +86,10 @@ function hides(D) {
 
 /** MapData (codemapdata.mjs) -> { html, csp }: one self-contained page (no network; the CSP meta hashes its one style and its one script) */
 export function renderMap(D) {
-  const script = frameScript(), csp = `default-src 'none'; style-src ${h256(STYLE)}; script-src ${h256(script)}`;
+  // RM-a-95 S3: with the page's own counts (the source browser) browser code is measured: never called there is "never ran", not "no counter"
+  const web = D.sources.some(x => x.name === 'browser'), script = frameScript(), csp = `default-src 'none'; style-src ${h256(STYLE)}; script-src ${h256(script)}`;
   const legend = `<div id="legend" class="legend"><div class="lg"><b>Use</b><span class="mute">the share of the runs that called a file:</span>${[1, 2, 3, 4].map(s => item(s)).join('')}</div>
-<div class="lg">${item(0, `(no run in the last ${D.window.days} days called it)`)}</div><div class="lg">${item(-1, '(no counter for it: Rust, Python, browser code)')}</div>
+<div class="lg">${item(0, `(no run in the last ${D.window.days} days called it${web ? '; browser code: the page never called it' : ''})`)}</div><div class="lg">${item(-1, `(no counter for it: Rust, Python${web ? '' : ', browser code'})`)}</div>
 <div class="lg" id="lg-tests" hidden>${item(-2, '(left out of the counts)')}</div><div class="lg"><b>Bands</b><span id="bandkey"></span><span class="mute">imports between two areas · the importer is above</span></div>
 <div class="lg" id="lg-size" hidden><b>Size</b><span id="sizekey"></span><span class="mute">= lines of code</span></div>
 <div class="lg" id="lg-pick" hidden>${PICK_KEY}</div>

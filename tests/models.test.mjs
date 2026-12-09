@@ -1,5 +1,6 @@
 // settings-models S2: the model catalogue (engine/lib/models.mjs + engine/presets/models/built-in.json) - what a saved value names,
 // the words a row shows, the routing options and the ONE resolver of a blank model. No live call, no cache file.
+// lists: engine/presets/profiles/*
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

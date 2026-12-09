@@ -41,7 +41,8 @@ step 5's `doctor` prints `PROBLEM claude: not logged in`; the free rehearsal in 
 Then run setup. It finds every prerequisite and writes `local/machine.json` (your machine's discovered values, never typed by
 hand) and, when it has none yet, `local/budget.json` with the starter caps of the `try-it` profile: 1 Claude worker, no Codex,
 weekly stop 50 %, rate cap 0.3 %/h (change them in the dashboard Settings; an existing budget.json is changed only when you name
-`--profile` or `--cost`, and then a `.pre-profile` backup is kept). The weekly stop needs your weekly
+`--profile` or `--cost`, and then a `.pre-profile` backup is kept). Over the rate cap, `norn rate lift --why W` lifts its hold for
+2 h (`--min 15`-`240`) without changing the cap; the lift is recorded and ends by itself. The weekly stop needs your weekly
 usage: until Norn can estimate it (`norn calib --pct <N>` with the % from your claude.ai usage page, or Settings > Usage
 calibration) it holds back hand-off auto-resumes and queued runs on the Claude account (it fails closed); a run you start by
 hand still starts:

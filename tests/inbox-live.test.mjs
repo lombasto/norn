@@ -5,6 +5,7 @@
 // dash-speed S14: the words leave the box for the thread at once; refused, they stay there marked failed with the reason and a Retry,
 // and go back to the box.
 import { liveWorkers } from './helpers/workers.mjs';   // first: it lists every Worker made after it (the last row)
+import './helpers/hangprobe.mjs';   // inbox-hang S2: under ci-suite, what still holds this process after its rows goes into the HANG line
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fixture } from './helpers/dash-fixture.mjs';
@@ -30,15 +31,15 @@ async function enter(pg, shift = false) {
   await pg.send('Input.dispatchKeyEvent', { type: 'keyDown', text: '\r', unmodifiedText: '\r', ...k }); await pg.send('Input.dispatchKeyEvent', { type: 'keyUp', ...k });
 }
 const posts = (pg, path) => pg.ev(`JSON.stringify(window.__posts.filter(x => x.path === ${JSON.stringify(path)}))`).then(JSON.parse);
-const BOX = '#ans-Q-1', SEND = `[data-act=answer-text][data-id='Q-1']`, q = s => `document.querySelector(${JSON.stringify(s)})`;
+const BOX = '#ans-Q-1', SEND = `.qanswer [data-act=answer][data-id='Q-1']`, q = s => `document.querySelector(${JSON.stringify(s)})`;
 
-test('the browser: Enter sends an Inbox answer once (Shift+Enter = a line); a send shows at once it was taken; a refusal stays in the thread marked failed with why, the words back in the box; Choose on a selected card reads "sending"', { skip: skipWhy, timeout: 240000 }, async () => {
+test('the browser: Enter sends an Inbox answer once (Shift+Enter = a line); a send shows at once it was taken; a refusal stays in the thread marked failed with why, the words back in the box; Answer on a selected card reads "sending"', { skip: skipWhy, timeout: 240000 }, async () => {
   const f = await fixture(); let pg;
   try {
     pg = await openPage();
     assert.equal(await pg.go(`${f.url}/?project=kestrel&tab=inbox`), 'inbox');
     await pg.until(`!!${q(BOX)}`); await pg.ev(HOOK);
-    assert.match(await pg.ev(`${q(BOX)}.placeholder`), /Enter sends, Shift\+Enter for a new line/);
+    assert.match(await pg.ev(`${q(BOX)}.title`), /Enter sends, Shift\+Enter for a new line/, 'B3: the keys are said in the field\'s title (its placeholder is short: a phone showed it on 3 lines)');
     // Shift+Enter: a new line, no post
     await pg.ev(`window.__mode['/api/answer'] = 'hold'; true`);
     await pg.ev(typeInto(BOX, 'take the cheap model')); await enter(pg, true);
@@ -57,18 +58,18 @@ test('the browser: Enter sends an Inbox answer once (Shift+Enter = a line); a se
     await pg.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });   // mobile: the other page tests' phone viewport (overlay scrollbar; a classic one takes 15 px on Linux)
     assert.ok(await pg.ev(`!!${q('#qt-Q-1 .qsending')}`)); assert.equal(await pg.ev('document.documentElement.scrollWidth'), 390, 'no sideways scroll at 390 px');
     await pg.send('Emulation.clearDeviceMetricsOverride');
-    // the server took it: the mark goes, the box empties, the message is in the thread, Send is back
+    // the server took it: the mark goes, the box empties, the message is in the thread, Answer is back - off, as nothing is picked or typed (B3)
     await pg.ev('window.__release()');
-    assert.ok(await pg.until(`${q(BOX)}?.value === '' && !${q('.qsending')} && /take the cheap model/.test(${q('#qt-Q-1')}?.textContent ?? '') && ${q(SEND)}.textContent === 'Send' && !${q(SEND)}.disabled`, 30000), 'taken: no mark, an empty box, the message in the thread');
+    assert.ok(await pg.until(`${q(BOX)}?.value === '' && !${q('.qsending')} && /take the cheap model/.test(${q('#qt-Q-1')}?.textContent ?? '') && ${q(SEND)}.textContent === 'Answer' && ${q(SEND)}.disabled`, 30000), 'taken: no mark, an empty box, the message in the thread');
     // refused: the row stays in the thread, marked failed with the reason and a Retry; the words are back in the box
     await pg.ev(`window.__mode['/api/answer'] = 'refuse'; true`);
     await pg.ev(typeInto(BOX, 'second words')); await enter(pg);
     assert.match(await pg.until(`${q('#qt-Q-1 .qfailed')}?.textContent`), /not sent: the home is away[\s\S]*second words[\s\S]*Retry/, 'the failed row, its reason and a Retry');
     assert.equal(await pg.ev(`${q(BOX)}.value`), 'second words', 'a refused send\'s words are back in the box');
-    assert.equal(await pg.ev(`!${q('.qsending')} && !${q(SEND)}.disabled && ${q(SEND)}.textContent`), 'Send', 'no mark left, Send works again');
+    assert.equal(await pg.ev(`!${q('.qsending')} && !${q(SEND)}.disabled && ${q(SEND)}.textContent`), 'Answer', 'no mark left, Answer works again (the words are back)');
     assert.equal((await posts(pg, '/api/answer')).length, 2);
-    // Choose on the selected card (S3): "sending" and disabled until the repaint
-    const OPT = `#q-Q-1 .qanswer [data-act=answer]`;
+    // Answer on the selected card (S3): "sending" and disabled until the repaint
+    const OPT = SEND; await pg.ev(`${q(BOX)}.value = ''; ${q(BOX)}.dispatchEvent(new Event('input', { bubbles: true })); true`);
     await pg.ev(`window.__mode['/api/answer'] = 'hold'; ${q('#q-Q-1 .opt[data-key=b]')}.click(); ${q(OPT)}.click(); true`);
     assert.deepEqual(JSON.parse(await pg.ev(`(b => JSON.stringify([b.disabled, b.textContent]))(${q(OPT)})`)), [true, 'sending ...']);
     assert.equal((await posts(pg, '/api/answer')).at(-1).choice, 'b');
@@ -87,14 +88,14 @@ test('the browser: the controller window box shows the sent words in the thread 
     await pg.ev(`window.__mode['/api/chat/send'] = 'refuse'; true`);
     await pg.ev(typeInto('#cw-text', 'are you there')); await enter(pg);
     assert.match(await pg.until(`${q('#thread .ev-failed')}?.textContent`), /not sent: the home is away[\s\S]*are you there[\s\S]*Retry/, 'the failed row, its reason and a Retry');
-    assert.equal(await pg.ev(`${q('#cw-text')}.value`), 'are you there', 'a refused send\'s words are back in the box');
+    assert.equal(await pg.ev(`${q('#cw-text')}.value`), '', 'a refused send\'s words stay in the thread, not back in the box (cw-looks B4, F12: its Retry is the one act)');
     assert.equal(await pg.ev(`!!${q('#thread .ev-sending')}`), false);
-    // a fake 200 held open, sent by the Retry: the words are in the thread at once (and out of the box again), a second Enter sends nothing
+    // a fake 200 held open, sent by the Retry: the words are in the thread at once, a second Enter sends nothing
     await pg.ev(`window.__mode['/api/chat/send'] = 'fake'; const f1 = window.fetch; window.fetch = (u, o) => String(u).startsWith('/api/chat/send') ? new Promise(r => window.__held.push(() => r(f1(u, o)))) : f1(u, o); true`);
     await pg.ev(`${q('#thread .ev-failed [data-act=chat-retry]')}.click(); true`);
     assert.match(await pg.until(`${q('#thread .ev-sending')}?.textContent`), /sending[\s\S]*are you there/, 'the sent words show in the thread, marked as being sent');
     assert.equal(await pg.ev(`!!${q('#thread .ev-failed')}`), false, 'the retry takes the failed row\'s place');
-    assert.equal(await pg.ev(`${q('#cw-text')}.value`), '', 'the words left the box again');
+    assert.equal(await pg.ev(`${q('#cw-text')}.value`), '', 'the box stays empty');
     assert.equal(await pg.ev(`${q('[data-act=chat-send]')}.disabled`), true);
     await enter(pg);
     await pg.ev('window.__release()');
@@ -140,7 +141,7 @@ test('the send rule of both boxes: Enter sends; Shift+Enter, an open composition
 });
 test('the answer box says the rule; a message on its way and a refusal are escaped rows', () => {
   const html = inbox({ items: [{ type: 'question', id: 'Q-1', project: 'p', title: 't', options: [], created: '2026-11-30T10:00:00Z' }] }, { now: Date.parse('2026-11-30T11:00:00Z'), sanitize: x => x, projects: [] });
-  assert.match(html, /<textarea id="ans-Q-1"[^>]*placeholder="[^"]*Enter sends, Shift\+Enter for a new line"/);
+  assert.match(html, /<textarea id="ans-Q-1"[^>]*placeholder="or answer in your words"[^>]*title="Enter sends, Shift\+Enter for a new line"/);
   assert.equal(sendingMsg('Q-1', 'a <b> & c'), '<li class="qmsg own qsending" id="qsend-Q-1"><span class="small mute">you · sending ...</span><div>a &lt;b&gt; &amp; c</div></li>');
   assert.equal(failNote('the <home> is away'), '<span class="small qfail" role="alert">Not sent: the &lt;home&gt; is away</span>');
   assert.match(sendingRow('hi <i>'), /^<li class="ev ev-you ev-sending"[^>]*><div class="who">you · sending \.\.\.<\/div><div class="bubble txt">hi &lt;i&gt;<\/div><\/li>$/);
@@ -297,22 +298,22 @@ test('the browser: a waiting question shows the phase line with a clock that adv
 });
 
 // ---------- inbox-live S3 (owner DIR-a-89: "it should just be click to select the card itself (highlighting the card) and then the
-// choose button is for choosing your selected card"): an option card is a radio of one group; ONE Choose button confirms the selected
+// choose button is for choosing your selected card"): an option card is a radio of one group; ONE Answer button (B3) confirms the selected
 // card and is disabled before; the selection lives in the page (pages/inbox-acts.mjs), so a repaint keeps it ----------
 const Q3 = { type: 'question', id: 'Q-1', project: 'p', title: 't', created: '2026-11-30T10:00:00Z', options: [{ key: 'a', text: 'wait' }, { key: 'b', text: 'go <now>' }, { key: 'c', text: 'stop' }], recommend: { key: 'b', why: 'cheap', from: 'source' } };
 const page3 = x => inbox({ items: [x] }, { now: Date.parse('2026-11-30T11:00:00Z'), sanitize: y => y, projects: [] });
-test('an open question draws its options as one radio group, nothing selected, and ONE disabled Choose button; no per-option answer button', () => {
+test('an open question draws its options as one radio group, nothing selected, and ONE disabled Answer button; no per-option answer button', () => {
   const html = page3(Q3);
   assert.match(html, /<div class="opts" role="radiogroup" aria-label="Options of Q-1" data-id="Q-1">/);
   const cards = html.match(/<div class="opt[ "][^>]*>/g);
   assert.equal(cards.length, 3);
   for (const c of cards) { assert.match(c, /role="radio"/); assert.match(c, /aria-checked="false"/, 'nothing is selected when the question opens, the recommended card included'); assert.match(c, /data-id="Q-1"/); }
   assert.deepEqual(cards.map(c => /tabindex="(-?\d)"/.exec(c)[1]), ['0', '-1', '-1'], 'Tab reaches the group once');
-  assert.match(cards[1], /class="opt rec"[^>]*data-key="b"[^>]*data-text="\(b\) go &lt;now&gt;"/, 'the card carries the answer its Choose sends');
-  assert.match(html, /data-key="b"[^>]*>[\s\S]*?recommended/, 'the recommended card keeps its chip');
-  const btns = html.match(/<button[^>]*data-act="answer"[^>]*>[^<]*<\/button>/g);
-  assert.equal(btns.length, 1, 'one Choose button');
-  assert.equal(btns[0], '<button class="primary" data-act="answer" data-project="p" data-id="Q-1" disabled>Choose</button>', 'disabled, no choice in it');
+  assert.match(cards[1], /class="opt rec"[^>]*data-key="b"[^>]*data-text="\(b\) go &lt;now&gt;"/, 'the card carries the answer its Answer sends');
+  assert.match(html, /data-key="b"[^>]*>[\s\S]*?<span class="orec"><svg[\s\S]*?<\/svg>recommended/, 'the recommended card keeps its star and word');
+  const btns = html.match(/<button[^>]*data-act="answer"[^>]*>[\s\S]*?<\/button>/g);
+  assert.equal(btns.length, 1, 'one Answer button');
+  assert.match(btns[0], /^<button class="primary" data-act="answer" data-project="p" data-id="Q-1" disabled title="Pick an option or write your answer"><svg[\s\S]*<\/svg>Answer<\/button>$/, 'off, saying why; no choice in it');
   assert.doesNotMatch(html, /data-choice=/);
   // an answer already sent from here: plain cards, no group to pick in
   const sent = page3({ ...Q3, home: 'b', pending: [{ ev: 'answer' }] });
@@ -338,7 +339,7 @@ test('the controller window state line after a taken send: "sent / waiting for t
 });
 const press = async (pg, key, code, vk, text) => { const k = { key, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk };
   await pg.send('Input.dispatchKeyEvent', { type: 'keyDown', ...k, ...(text ? { text, unmodifiedText: text } : {}) }); await pg.send('Input.dispatchKeyEvent', { type: 'keyUp', ...k }); };
-test('the browser: a click on an option card selects it and answers nothing; Choose is disabled before, then answers with that card\'s key; arrows and Space select; the selection survives a repaint', { skip: skipWhy, timeout: 240000 }, async () => {
+test('the browser: a click on an option card selects it and answers nothing; Answer is off before, then answers with that card\'s key; arrows and Space select; the selection survives a repaint', { skip: skipWhy, timeout: 240000 }, async () => {
   const f = await fixture(); let pg;
   try {
     pg = await openPage();
@@ -348,19 +349,19 @@ test('the browser: a click on an option card selects it and answers nothing; Cho
     const look = () => pg.ev(`JSON.stringify({ on: [...document.querySelectorAll('#q-Q-1 .opt[aria-checked=true]')].map(c => c.dataset.key), tab: [...document.querySelectorAll('#q-Q-1 .opt[tabindex="0"]')].map(c => c.dataset.key), btn: ${q(CH)}.textContent, off: ${q(CH)}.disabled, focus: document.activeElement?.dataset?.key ?? null })`).then(JSON.parse);
     assert.equal(await pg.ev(`document.querySelectorAll('#q-Q-1 [data-act=answer]').length`), 1, 'no per-option answer button is left');
     assert.equal(await pg.ev(`${q('#q-Q-1 .opts')}.getAttribute('role') + '|' + ${q(card('a'))}.getAttribute('role')`), 'radiogroup|radio');
-    assert.deepEqual(await look(), { on: [], tab: ['a'], btn: 'Choose', off: true, focus: null }, 'nothing selected at first, the recommended card included; Choose is disabled');
+    assert.deepEqual(await look(), { on: [], tab: ['a'], btn: 'Answer', off: true, focus: null }, 'nothing selected at first, the recommended card included; Answer is off');
     await pg.ev(`${q(CH)}.click(); true`);
-    assert.equal((await posts(pg, '/api/answer')).length, 0, 'a stray click on Choose answers nothing');
+    assert.equal((await posts(pg, '/api/answer')).length, 0, 'a stray click on the off Answer answers nothing');
     // a click selects; it answers nothing
     await pg.ev(`${q(card('b'))}.click(); true`);
-    assert.deepEqual(await look(), { on: ['b'], tab: ['b'], btn: 'Choose (b)', off: false, focus: null });
+    assert.deepEqual(await look(), { on: ['b'], tab: ['b'], btn: 'Answer (b)', off: false, focus: null });
     assert.equal((await posts(pg, '/api/answer')).length, 0, 'selecting a card answers nothing');
     await pg.ev(`${q(card('a'))}.click(); true`);
-    assert.deepEqual(await look(), { on: ['a'], tab: ['a'], btn: 'Choose (a)', off: false, focus: null }, 'a click on another card moves the selection');
+    assert.deepEqual(await look(), { on: ['a'], tab: ['a'], btn: 'Answer (a)', off: false, focus: null }, 'a click on another card moves the selection');
     // the keyboard: arrows move the selection and the focus (and wrap)
     await pg.ev(`${q(card('a'))}.focus(); true`);
     await press(pg, 'ArrowRight', 'ArrowRight', 39);
-    assert.deepEqual(await look(), { on: ['b'], tab: ['b'], btn: 'Choose (b)', off: false, focus: 'b' }, 'an arrow key moves the selection and the focus');
+    assert.deepEqual(await look(), { on: ['b'], tab: ['b'], btn: 'Answer (b)', off: false, focus: 'b' }, 'an arrow key moves the selection and the focus');
     await press(pg, 'ArrowRight', 'ArrowRight', 39);
     assert.deepEqual((await look()).on, ['a'], 'the group wraps');
     await press(pg, 'ArrowUp', 'ArrowUp', 38);
@@ -369,17 +370,17 @@ test('the browser: a click on an option card selects it and answers nothing; Cho
     await pg.ev(`window.__old = ${q(card('b'))}; true`);
     await recordAsync(f.pa.state, { kind: 'directive', ev: 'create', by: 'owner', data: { text: 'a live change', via: 'cli' } });
     assert.ok(await pg.until(`(n => !!n && n !== window.__old)(${q(card('b'))})`, 30000), 'the page re-rendered live');
-    assert.deepEqual(await look(), { on: ['b'], tab: ['b'], btn: 'Choose (b)', off: false, focus: 'b' }, 'the selection survives the repaint');
+    assert.deepEqual(await look(), { on: ['b'], tab: ['b'], btn: 'Answer (b)', off: false, focus: 'b' }, 'the selection survives the repaint');
     // Space on a card that is not the selected one selects it
     await pg.ev(`${q(card('a'))}.focus(); true`); await press(pg, ' ', 'Space', 32, ' ');
-    assert.deepEqual(await look(), { on: ['a'], tab: ['a'], btn: 'Choose (a)', off: false, focus: 'a' }, 'Space selects');
+    assert.deepEqual(await look(), { on: ['a'], tab: ['a'], btn: 'Answer (a)', off: false, focus: 'a' }, 'Space selects');
     assert.equal((await posts(pg, '/api/answer')).length, 0);
     // a phone-wide page with a card selected does not scroll sideways, and the typed box keeps a usable width
     await pg.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
     assert.equal(await pg.ev('document.documentElement.scrollWidth'), 390, 'no sideways scroll at 390 px');
     assert.ok(await pg.ev(`${q(BOX)}.getBoundingClientRect().width`) >= 180, 'the answer box is not a sliver on a phone');
     await pg.send('Emulation.clearDeviceMetricsOverride');
-    // Enter on Choose answers with the selected card's key, once
+    // Enter on Answer answers with the selected card's key, once
     await pg.ev(`${q(CH)}.focus(); true`); await enter(pg);
     await pg.until(`window.__posts.length === 1`);
     assert.deepEqual(await posts(pg, '/api/answer'), [{ path: '/api/answer', project: 'kestrel', id: 'Q-1', choice: 'a', text: '(a) wait' }], 'what an answer stores is unchanged');

@@ -33,7 +33,7 @@ test('the rows: pending = the list\'s own markup with a sending mark; failed = t
   assert.equal(sendingRow('hi <i>'), '<li class="ev ev-you ev-sending" data-cat="chat"><div class="who">you · sending ...</div><div class="bubble txt">hi &lt;i&gt;</div></li>');
   const chat = sendingRow('hi <i>', { msg: 'the <home> is away', stale: true });
   assert.match(chat, /^<li class="ev ev-you ev-failed" data-cat="chat" role="alert"><div class="who">you · not sent: the &lt;home&gt; is away<\/div><div class="bubble txt">hi &lt;i&gt;<\/div>/);
-  assert.match(chat, /data-act="chat-retry">Retry<\/button> <button class="ghost" data-act="reload-keep">/);
+  assert.match(chat, /data-act="chat-retry"><svg[^]*<\/svg>Retry<\/button> <button class="ghost" data-act="reload-keep">/);
   assert.doesNotMatch(sendingRow('x', { msg: 'm' }), /reload-keep/);
   const ans = sendingMsg('Q-1', 'a <b>', { msg: 'refused', project: 'p' });
   assert.match(ans, /^<li class="qmsg own qfailed" id="qsend-Q-1" role="alert"><span class="small qfail">you · not sent: refused<\/span><div>a &lt;b&gt;<\/div>/);

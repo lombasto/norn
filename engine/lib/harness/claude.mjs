@@ -71,7 +71,14 @@ export function profileSettings(p) {
 export const NO_ATTRIBUTION = { commit: '', pr: '' };
 // context-breakdown S4: the profile's settings switches join the same JSON (one --settings per launch)
 const runSettings = o => { const m = o.mail_hook ? mailSettings(o.mail_hook) : { hooks: {} };
-  return { ...(o.scope ? { ...o.scope, hooks: { ...o.scope.hooks, ...m.hooks } } : m), attribution: NO_ATTRIBUTION, ...profileSettings(o.profile) }; };
+  return envUp({ ...(o.scope ? { ...o.scope, hooks: { ...o.scope.hooks, ...m.hooks } } : m), attribution: NO_ATTRIBUTION, ...profileSettings(o.profile) }); };
+// RM-a-95 S5: a counted run's cov norn-hook entry (rustbin.mjs hookEntry) carries the env that names its LLVM profile. Claude Code passes
+// a hook the session's env and not an entry's own (measured on 2.1.340), so it goes up to the settings' env; no entry with one: unchanged
+function envUp(s) {
+  let env = null;
+  const hooks = Object.fromEntries(Object.entries(s.hooks).map(([ev, gs]) => [ev, gs.map(g => (g.hooks ? { ...g, hooks: g.hooks.map(({ env: e, ...h }) => { if (e) env = { ...env, ...e }; return h; }) } : g))]));
+  return env ? { ...s, hooks, env } : s;
+}
 // hook-fast S1: not after Read / Grep / Glob - a worker's most frequent calls; their mail waits for its next other call. Claude Code
 // tests a matcher that is not a plain name list as a RegExp against the tool name (seen on 2.1.329: Read, Glob, Grep skipped, Bash hit)
 export const MAIL_MATCHER = '^(?!(?:Read|Grep|Glob)$)';

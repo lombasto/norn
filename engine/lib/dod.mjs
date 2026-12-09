@@ -20,8 +20,10 @@ import { IMPACT_FILE, pythonOf } from './testtimes.mjs';
 import { readJsonS } from './fsnap.mjs';
 import { ensureParts, partsOf } from './rustbin.mjs';
 import { makeGit } from './dlvgit.mjs';
+import { dirtyLines } from './gitfacts.mjs';
 import { DEFAULTS, aheadOf, landCheck } from './deliverables.mjs';
 import { resultDir } from './result.mjs';
+import { scopeRule } from './scope.mjs';
 
 // The paths CI's ci.yml ignores (its push paths-ignore; tests/dod.test.mjs pins the lists equal): a change only here is docs.
 export const DOCS_ONLY = ['**/*.md', 'docs/**', '**/docs/**', '**/*.png', '**/*.html'];
@@ -131,11 +133,15 @@ export function gateProgress(text) {
  * NORN-RUST-FRESH: before any test, the Rust parts of the worktree's own engine (a checkout of Norn: its tests import that engine) are
  * built when missing (ensure: rustbin.mjs ensureParts); out.rust_built names what was built. One that cannot be had is the check's
  * ONE problem (out.rust names it) and no test runs: a test that needs the part would only read red or skipped on its absence.
+ * RM-a-117: brief = the run's brief, read again here through the one Scope rule the scope hook reads too (scope.mjs scopeRule, its
+ * why there); dirs = the run's writable folders (scope.mjs ownDirs). out.scope_added names the Scope entries added since the queue
+ * (with a brief only), out.scope_added_why why they do not count.
  */
-export async function doneCheck({ worktree, dod, logDir, run, locksDir, state = null, cache = cacheDir(), since = null, ensure = wt => ensureParts(partsOf({ parts: [], worktree: wt })) }) {
+export async function doneCheck({ worktree, dod, logDir, run, locksDir, brief = null, dirs = [], state = null, cache = cacheDir(), since = null, ensure = wt => ensureParts(partsOf({ parts: [], worktree: wt })) }) {
   const ready = dod.ready, tp = testsPolicy({ tests: dod.tests }), out = { ok: false, why: null, at: new Date().toISOString(), dirty: [], changed: [], out_of_scope: [], tests: [], problems: [], tests_policy: policyWords(tp) };
   const st = gitRun(worktree, ['status', '--porcelain', '-z', '--untracked-files=all']).split('\0').filter(Boolean);
-  out.dirty = st.filter(l => /^.. /.test(l)).map(l => l.slice(3));
+  // stat-dirty S2: a size-only ` M` (line ends turned back after the commit) is no uncommitted file: it turned RUN-b-2687's check red
+  out.dirty = dirtyLines(st, args => { try { return gitRun(worktree, args); } catch { return null; /* the diff failed: null drops nothing, every entry stays dirty */ } }).filter(l => /^.. /.test(l)).map(l => l.slice(3));
   const bb = branchBase(worktree);
   out.head = gitRun(worktree, ['rev-parse', 'HEAD']).trim();
   const from = sinceOf(worktree, since, bb?.base) ?? bb?.base;
@@ -143,12 +149,15 @@ export async function doneCheck({ worktree, dod, logDir, run, locksDir, state = 
   if (from && from !== bb?.base) out.since = from;
   // NORN-DOD-NOCOMMIT: a `Tests: none` run with no lane branch and a clean tree has nothing to diff - its intended outcome, not a problem
   const none = /^\s*none\b/i.test(String(ready.tests ?? ''));
+  const sc = scopeRule(ready.scope, brief, dirs);
+  if (brief && brief !== '-') Object.assign(out, { scope_added: sc.added }, sc.why ? { scope_added_why: sc.why } : {});
+  if (sc.problem) out.problems.push(sc.problem);
   if (from) {
     out.changed = gitRun(worktree, ['diff', '--name-only', '--no-renames', '-z', from, 'HEAD']).split('\0').filter(Boolean);
     // the NOTES file and the shots beside it (images in its folder) belong to the run whatever Scope says
     const nd = dod.notes ? fwd(path.relative(worktree, path.dirname(path.resolve(dod.notes)))) : null, nf = dod.notes ? fwd(path.relative(worktree, path.resolve(dod.notes))) : null;
     const own = p => p === nf || (nd !== null && !nd.startsWith('..') && path.posix.dirname(p) === (nd || '.') && /\.(png|jpe?g|webp|gif)$/i.test(p));
-    out.out_of_scope = out.changed.filter(p => !inScope(p, ready.scope) && !own(p));
+    out.out_of_scope = sc.scope ? out.changed.filter(p => !inScope(p, sc.scope) && !own(p)) : [];
   } else if (!none) out.problems.push('no lane branch to diff against main');
   // NORN-DOD-TESTS-NONE: a design run's `Tests: none - ...` is green only on a branch that changed nothing (no commit, no edit of a
   // tracked or untracked file); with any change it is red, so a writing run cannot dodge its tests by writing "none"
@@ -246,8 +255,9 @@ const suiteLine = x => `gate: ${x.suite.mode}${x.suite.files == null ? '' : `, $
 export function dodPrompt(d, brief) {
   return [`Norn's Done check failed on your branch (${d.why}). Your DONE does not count until Norn's own check is green:`,
     ...d.dirty.map(p => `- uncommitted / untracked: ${p}`), ...d.out_of_scope.map(p => `- changed outside the brief's Scope: ${p}`),
+    ...(d.scope_added_why ? [`- Scope entries added since the queue that do not count: ${d.scope_added.join(' ')} (${d.scope_added_why})`] : []),
     ...d.tests.map(x => `- ${x.ok ? 'green' : 'RED'}: \`${x.cmd}\` ${testLine(x)} (log ${x.log})`), ...d.problems.map(p => `- ${p}`),
     'Fix each one in this worktree (commit your work; revert what the brief\'s Scope does not allow; make the tests green - never loosen one), then end with `norn done` as before.',
-    'If the Scope or the Tests line itself is wrong, say so and end with `norn done --outcome stopped --why "Done check: <why>"`.',
+    'If the Scope or the Tests line itself is wrong, say so and end with `norn done --outcome stopped --why "Done check: <why>"`: the brief\'s owner widens the Scope with a `Scope+:` line, which the check reads when it runs.',
     ...(brief ? [`Your brief: ${brief}`] : [])].join('\n');
 }

@@ -4,6 +4,10 @@
 // n/a graph stored as n/a (never a guess), and GET /code-map/ (Code > Map) served under mapCsp with an ETag;
 // `norn code map` and codeAt's map part; RM-a-92 S3: the page embeds codemapdata.mjs's MapData (v 2), browser code is what the tracked .html files'
 // module scripts reach; S4: the page itself (style, legend, the frame's script, its CSP) is codemappage.mjs's (tests/codemappage.test.mjs). Sandbox only (mkTmp).
+// pick-lists S1: one row checks that every engine/lib and engine/dash code file is in exactly one code-areas.json row; a file added there
+// turned main red twice (PRs #748, #756) because no pick saw this file
+// lists: engine/lib/**, engine/dash/**
+// reads: code-areas.json
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

@@ -152,7 +152,7 @@ export function laneSnap(world, lane, ix = indexOf(world)) {
     git: world.git ? { at: world.git.at, runs: pick(world.git.runs, ids), worktrees: wts, branches } : null,
     queue: world.queue ? { at: world.queue.at, rows: pick(world.queue.rows, ids) } : null,
     dlv_rows: world.dlv_rows ? { rows: pick(world.dlv_rows.rows, dlvs.map(d => d.id)) } : null,
-    live: pick(world.live, ids), pause: world.pause ?? null, needs: world.needs?.[lane] ?? [], away, archive_days: world.policy?.archiveDays ?? ARCHIVE_DAYS, idle_h: world.policy?.idleH ?? IDLE_H,
+    live: pick(world.live, ids), pause: world.pause ?? null, needs: world.needs?.[lane] ?? [], away, archive_days: world.policy?.archiveDays ?? ARCHIVE_DAYS, idle_h: world.policy?.idleH ?? IDLE_H, auto_merge: world.policy?.autoMerge ?? true,
     roadmap: world.roadmap ? world.roadmap[lane] ?? [] : null, notes: world.notes ?? {}, briefs: world.briefs ?? {} };
 }
 
@@ -207,10 +207,17 @@ function whereOf(r, s) {
     const parked = d.state === 'parked';
     if (n == null) return dlv('dlv', 'awaits its merge', end, { tone: 'blue', parked, ...track('done') });
     // the fact's time is when GitHub gave the answer (the tick's ask), never when a reader rebuilt its rows: an answer read 5 min after
-    // the PR merged is as old as it is (C3 3.1, PR #501). need: approve = yours; read = no answer, so no one is named to move it
+    // the PR merged is as old as it is (C3 3.1, PR #501). need: approve = yours; fix = the controller's (it queues the fix run, which
+    // goes first: usageguard.mjs isPrFix); read = no answer, so no one is named to move it
     const gh = (what, need = null) => ({ where: 'pr', pr: n, what, need, key: 'delivery', src: 'github', at: row?.at ?? null, since: end, tone: 'blue', parked, ...track('pr') });
     if (!row?.state) return gh(`PR #${n}: state not read from GitHub yet`, 'read');
-    return row.auto || row.approved ? gh(`PR #${n} merges when its checks pass`) : gh(`PR #${n} open, awaits your approval`, 'approve');
+    if (row.auto || row.approved) return gh(`PR #${n} merges when its checks pass`);
+    // lane-pr-wait (code-heat's PR #749 read "Waits for you" while Norn waited on its rerun): with policy.pr.auto_merge on Norn merges
+    // the PR itself once its checks pass (mergeland.mjs autoMergeOpen, the tick), so it is yours only where Norn will not - the policy
+    // off, GitHub refused Norn's ask, a draft (Norn leaves drafts alone). The checks word is the tick's answer (prcache.mjs checksWord)
+    if (!s.auto_merge || row.refused || row.draft) return gh(`PR #${n} open, awaits your approval`, 'approve');
+    return row.checks === 'red' ? gh(`PR #${n}: checks red, the controller queues its fix run`, 'fix') : row.checks === 'pending' ? gh(`PR #${n}: checks running, merges when they pass`)
+      : row.checks === 'green' ? gh(`PR #${n}: checks green, Norn merges it on its next tick`) : gh(`PR #${n} merges when its checks pass`);
   }
   // git answers only for the run it scanned, after that run ended (g is null before that)
   const git = (where, what, o = {}) => ({ where, what, key: 'work', src: 'git', at, since: end, ...o });
@@ -474,6 +481,15 @@ function queued(c) {
 // the lane's park as the state (PLAN 2.4 row 11): on its question still open, on your answer the next check-in applies, else Parked with
 // who and why - one rule for a lane with an ended run and for one with none (C1 round 2 F17, speed-inbox: parked with no run read "Idle")
 const parkQ = c => (c.park?.data?.q ? c.s.questions.find(q => q.id === c.park.data.q) ?? null : null);
+// lane-pr-wait S2 (ctx-1m, 9 Dec: "waits on the owner's Q-b-135 ... and Q-b-136", both ruled on 5 Dec): a park with no data.q may name
+// its questions in its why only. The lane's questions it names (an id the lane has none of changes nothing), when every one is answered
+// or applied: "Q-1 and Q-2 are ruled (DEC-1, DEC-2)" - each one's ruling the record its apply cites, else the one its answer came from
+const ruledOf = c => {
+  const ids = [...new Set(String(c.park.data?.why ?? '').match(/\bQ-(?:[a-z]-)?\d+\b/g) ?? [])], qs = ids.map(id => c.s.questions.find(q => q.id === id)).filter(Boolean);
+  if (!qs.length || !qs.every(q => ['answered', 'applied'].includes(q.state))) return null;
+  const by = qs.map(q => lastEv(q, ['apply'])?.data?.refs?.find(x => RULING.test(x)) ?? lastEv(q, ['answer'])?.data?.from).filter(Boolean);
+  return `${qs.length > 1 ? `${qs.slice(0, -1).map(q => q.id).join(', ')} and ${qs.at(-1).id} are` : `${qs[0].id} is`} ruled${by.length ? ` (${by.join(', ')})` : ''}`;
+};
 function byPark(c) {
   const { park } = c, who = byWho(park.by), pq = parkQ(c);
   c.parkSaid = true;
@@ -484,7 +500,9 @@ function byPark(c) {
   // LANE-TRUTH (the owner, 20 November; Q-b-122 b, DEC-b-328): a lane its check-in or the controller parked whose work fact reads landed
   // asks nothing - Norn has it, so no to-do lists its park (mcp.mjs controllerTodo asks only of the controller's and the check-in's)
   const landed = ['the check-in', 'the controller'].includes(who) && c.facts.some(f => f.where === 'landed');
-  return c.out('parked', LANE_WORDS.set('Parked', who, null, whyOf(park.data?.why), landed ? 'its work is on main' : null), landed ? 'Norn' : mover(who), park.ts);
+  // its questions ruled, the park waits on nothing of yours: its parker un-parks or archives it (lane-pr-wait S2)
+  const then = [park.data?.q ? null : ruledOf(c), landed ? 'its work is on main' : null].filter(Boolean).join('; ') || null;
+  return c.out('parked', LANE_WORDS.set('Parked', who, null, whyOf(park.data?.why), then), landed ? 'Norn' : mover(who), park.ts);
 }
 
 // the subject ended: where its work is decides, the records' rulings first (2.5). A park outranks landing, waits-you, stopped and
@@ -525,7 +543,7 @@ function ended(c) {
   if (o === 'auth') return r.end.auth_class === 'vendor' ? c.out('failed', `${r.id} failed: a vendor outage, no login needed`, 'Norn', at) : c.out('failed', `${r.id} failed: login needed - run \`${loginCommand(r.data?.executor)}\``, 'you', at);
   if (!closes && (red || !['done', 'stopped', 'handoff'].includes(o))) return c.out('failed', `${r.id} failed: ${red ? short(r.end.why ?? 'its Done check is red') : `ended without a result (${o ?? 'no outcome'})`}`, 'the controller', at);
   // a PR GitHub has not answered for may wait for you or merge by itself: who moves it is unknown, and the line names no one (C3 3)
-  if (done && w.where === 'pr') return w.need === 'approve' ? c.out('waits-you', `Waits for you: approve PR #${w.pr} (${wr.id}${wr.data?.stage ? `, ${wr.data.stage}` : ''})`, 'you', at) : c.out('landing', `${head}: ${w.what}`, w.need === 'read' ? 'unknown' : 'Norn', at);
+  if (done && w.where === 'pr') return w.need === 'approve' ? c.out('waits-you', `Waits for you: approve PR #${w.pr} (${wr.id}${wr.data?.stage ? `, ${wr.data.stage}` : ''})`, 'you', at) : c.out('landing', `${head}: ${w.what}`, { read: 'unknown', fix: 'the controller' }[w.need] ?? 'Norn', at);
   // a lane held (norn lane claim) for a check: its holder moves it next (MAIL-b-388, solve-shack view3d-wgpu-plan S4)
   const hold = holdOf(l, now);
   if (done && w.where === 'dlv' && hold) {
@@ -622,7 +640,7 @@ export function archiveHeld(s, onMain = []) {
 // and no time rule due returns the kept rows - 0 laneState calls; a time rule due recomputes its lane only. live joins by what the
 // words read (late or not, talked, stale or not), never by its ages: a heartbeat ticking recomputes nothing
 const MEMO = new WeakMap();
-const sigOf = w => [w.dlvs, w.git, w.dlv_rows, w.roadmap, w.notes, w.briefs, w.away, w.queue?.at ?? null, w.paths?.at ?? null, w.probe?.at ?? null, w.home?.id ?? null, w.policy?.archiveDays ?? null, w.policy?.idleH ?? null,
+const sigOf = w => [w.dlvs, w.git, w.dlv_rows, w.roadmap, w.notes, w.briefs, w.away, w.queue?.at ?? null, w.paths?.at ?? null, w.probe?.at ?? null, w.home?.id ?? null, w.policy?.archiveDays ?? null, w.policy?.idleH ?? null, w.policy?.autoMerge ?? null,
   JSON.stringify([w.pause ?? null, w.needs ?? null, Object.entries(w.live || {}).map(([id, v]) => [id, !!v.late, v.talked ?? null, (v.hb_age_ms ?? 0) > STALE_MS])])];
 /** world -> one laneState per lane record, in the records' order (an archived lane only with all: its state is one line, asked for
  *  with the Archived group); the same array back while nothing changed. A lane name only runs carry is no lane and gets no row (C1 F1:
