@@ -388,3 +388,34 @@ test('the browser: at 390 x 844 (Norn dark, classic light) a path\'s copy contro
     }
   } finally { await f.done(); }
 });
+
+// cw-scroll B14 (RM-b-99): two paths on adjacent lines that end at the same place - their 44 px copy boxes overlap (B13's open case) and the
+// later control painted over the earlier one's middle, so a tap on the upper icon copied the lower path; after a copy the control showed "⧉".
+// A real click with its point (an element's own .click() carries none) at each icon's middle copies that icon's path; the clipboard is replaced
+const stackLine = f => { const d = path.join(f.pa.state, 'chat'), at = k => new Date(Date.now() - (10 - k) * 60e3).toISOString();
+  fs.mkdirSync(d, { recursive: true }); fs.writeFileSync(path.join(d, 'thread.jsonl'), [{ ts: at(0), seg: 1, kind: 'segment', n: 1, why: 'first' },
+    { ts: at(1), seg: 1, kind: 'text', text: 'Changed:\nengine/lib/look.mjs\nengine/lib/mergeq.mjs' }].map(x => JSON.stringify(x)).join('\n') + '\n'); };
+const stackIcon = name => `(() => { const s = [...document.querySelectorAll('#cwin #thread .txt .ppath')].find(e => e.textContent.includes(${JSON.stringify(name)})); s.scrollIntoView({ block: 'center' });
+  const r = s.querySelector('.pcopy svg').getBoundingClientRect(); return JSON.stringify({ x: r.left + r.width / 2, y: r.top + r.height / 2 }); })()`;
+test('the browser: at 390 x 844 in the sheet, a tap at the middle of a copy icon copies that icon\'s path, not the path a line below or above; after it the control holds its icon again', { skip: skipWhy, timeout: 180000 }, async () => {
+  const f = await fixture(); stackLine(f);
+  const pg = await openPage([500, 844]), U = `${f.url}/?project=kestrel&tab=lanes&look=norn&theme=dark`;
+  try {
+    await pg.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+    await pg.go(U); assert.ok(await pg.until(`document.body.dataset.ready === 'lanes'`, 90000), 'Lanes painted');
+    await pg.ev(`localStorage.setItem('meta-cw', JSON.stringify({ mode: 'docked', open: 'docked' })), true`);
+    await pg.go(U); assert.ok(await pg.until(`document.getElementById('cwin')?.dataset.mode === 'sheet' && [...document.querySelectorAll('#cwin #thread .txt .ppath')].filter(e => /look\\.mjs|mergeq\\.mjs/.test(e.textContent) && e.querySelector('.pcopy svg')).length === 2`, 90000), 'the sheet with the two stacked paths');
+    await pg.ev(`(() => { if (!navigator.clipboard) Object.defineProperty(navigator, 'clipboard', { value: {}, configurable: true }); navigator.clipboard.writeText = t => { window.__copied = t; return Promise.resolve(); }; return true; })()`);
+    for (const name of ['look.mjs', 'mergeq.mjs']) {
+      await pg.ev(`window.__copied = null, new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))`);
+      const p = JSON.parse(await pg.ev(stackIcon(name)));
+      for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await pg.send('Input.dispatchMouseEvent', { type, x: p.x, y: p.y, button: 'left', clickCount: 1 });
+      assert.ok(await pg.until(`window.__copied != null`, 5000), `a copy at ${JSON.stringify(p)}`);
+      assert.equal(await pg.ev(`window.__copied`), `engine/lib/${name}`, `the tap at the middle of ${name}'s icon (${JSON.stringify(p)}) copies its path`);
+      await new Promise(r => setTimeout(r, 1500));
+      const m = JSON.parse(await pg.ev(`(() => { const b = [...document.querySelectorAll('#cwin #thread .txt .ppath')].find(e => e.textContent.includes(${JSON.stringify(name)})).querySelector('.pcopy'); return JSON.stringify({ svg: !!b.querySelector('svg'), html: b.innerHTML }); })()`));
+      assert.ok(m.svg && !m.html.includes('⧉'), `1.5 s after, ${name}'s control holds its icon: ${m.html}`);
+    }
+    assert.equal(await pg.ev(`document.documentElement.scrollWidth <= innerWidth + 1`), true, 'no sideways scroll');
+  } finally { await pg.close(); await f.done(); }
+});
