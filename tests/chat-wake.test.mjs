@@ -144,13 +144,17 @@ test('E1 no check-in is woken for a message the chat marked seen (one answerer)'
     const wake = () => [...facts(readEvents(recordsFile(p.state, 'question')), [], { at: Date.now() })].filter(x => x.startsWith('thread:'));
     assert.deepEqual(wake(), [`thread:Q-1:${m.seq}`], 'not taken yet: a check-in would be woken');
     await until(() => turns(p) === 1, 15000, 'the wake turn');
+    // the mark is recorded after the line went to the process, under the question log's lock (chat.mjs wakeTurn); the turn line takes
+    // no lock, so it can be counted first (CI 48239602886, the row below forces that order). A refused mark times out with its name
+    await until(() => !wake().length, 15000, 'the seen mark');
     assert.deepEqual(wake(), [], 'the chat took it: no check-in is woken for it');
   } finally { await chat.close(); }
 });
 
 // CI-48239602886: the seen mark is recorded after the line went to the process (chat.mjs wakeTurn), under the question log's lock; the
 // turn line needs no lock. A fresh lock planted after his message holds the mark back, so the turn is counted first: the order a slow
-// Windows runner took. The planted lock is this process's, fresh: withLockAsync waits on it (the wake read takes it only on a torn line)
+// Windows runner took. The planted lock is this process's, fresh: withLockAsync waits on it (the wake read takes it only on a torn line);
+// the turn's wait stays under its 10 s stale break, so the lock is still held when the fact is read
 test('E1 the turn can be counted before the seen mark: the mark comes once the question log\'s lock is free', async () => {
   const p = proj(), chat = await fakeChat(p), lock = recordsFile(p.state, 'question').replace(/\.jsonl$/, '.lock');
   try {
@@ -159,7 +163,9 @@ test('E1 the turn can be counted before the seen mark: the mark comes once the q
     const wake = () => [...facts(readEvents(recordsFile(p.state, 'question')), [], { at: Date.now() })].filter(x => x.startsWith('thread:'));
     fs.writeFileSync(lock, lockRecord());
     await until(() => turns(p) === 1, 8000, 'the wake turn (the question log locked)');
-    assert.deepEqual(wake(), [], `the chat took thread:Q-1:${m.seq}: no check-in is woken for it`);
+    assert.deepEqual(wake(), [`thread:Q-1:${m.seq}`], 'the turn is counted, the mark still waits on the lock');
+    fs.rmSync(lock, { force: true });
+    await until(() => !wake().length, 15000, 'the seen mark');
   } finally { fs.rmSync(lock, { force: true }); await chat.close(); }
 });
 
