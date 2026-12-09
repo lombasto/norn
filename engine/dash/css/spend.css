@@ -14,4 +14,8 @@
 /* the Forecast view (spend.mjs forecastCard) */
 .spend-fc-empty{padding:10px 14px;margin:0}.spend-fc{padding:10px 14px}.spend-fc .kv>span>.bar{display:inline-block;width:160px;vertical-align:middle;margin-right:6px}
 @media (max-width:700px){#spend-replay-side thead{display:none}#spend-replay-side tr{display:grid;grid-template-columns:auto 1fr;gap:4px 10px;padding:8px 10px;border-bottom:1px solid var(--line)}#spend-replay-side td{padding:0;border:0}#spend-replay-side td[data-label]{grid-column:1 / -1}#spend-replay-side td[data-label]::before{content:attr(data-label);display:block;font-size:11px;color:var(--mute)}}
+/* savings S2: the line under the title (a negative net in the warning colour, wraps on a phone) and the Saved view's lane table, stacked rows on a phone (SAVINGS.md 7.5) */
+#spend-saved{margin:0 0 10px;overflow-wrap:anywhere}.spend-neg{color:var(--warn)}
+.spend-method summary{cursor:pointer}.spend-method>p{margin:6px 0 0}
+@media (max-width:700px){#spend-saved-units thead{display:none}#spend-saved-units tr{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 10px;padding:8px 10px;border-bottom:1px solid var(--line)}#spend-saved-units td{padding:0;border:0}#spend-saved-units td:first-child{grid-column:1 / -1}#spend-saved-units td[data-label]::before{content:attr(data-label);display:block;font-size:11px;color:var(--mute)}}
 :root.norn .spend-adv .obadge{border-radius:0}

@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
-import { savingsOf, replay, callsOfRun, formatSavings, A_CENTRAL, W } from '../engine/lib/savings.mjs';
+import { savingsOf, replay, callsOfRun, formatSavings, storeSavings, savingsFile, weeksFile, A_CENTRAL, W } from '../engine/lib/savings.mjs';
 import { savingsCmd } from '../engine/bin/cmd/quality.mjs';
 
 after(cleanTmp);
@@ -129,4 +129,33 @@ test('norn savings --json prints low, central, high, check-ins, net and priced_r
   const p = JSON.parse(out).projects[0];
   for (const k of ['low', 'central', 'high']) { assert.equal(typeof p.saved[k], 'number'); assert.equal(typeof p.net[k], 'number'); }
   close(p.plain.central, 0.40124); assert.equal(typeof p.checkins.usd, 'number'); assert.equal(typeof p.priced_ratio, 'number');
+});
+
+// savings S2 (RM-b-23): the tick stores the reading (the dashboard never replays transcripts in a request, RM-b-82) and one line per closed week
+test('storeSavings(state, reading) writes <state>/savings.json atomically, keeps the rolling 7 days, and adds one line per closed week to savings-weeks.jsonl once', () => {
+  const dir = mkTmp('savings-store-'), items = chain(dir), H = 3600e3, D = 24 * H;
+  const at = t => savingsOf([{ project: 'p', items, state: dir }], { now: t, projectsDir: path.join(dir, 'none') });
+  const stored = () => JSON.parse(fs.readFileSync(savingsFile(dir), 'utf8')), weeks = () => (fs.existsSync(weeksFile(dir)) ? fs.readFileSync(weeksFile(dir), 'utf8').trim().split('\n').map(l => JSON.parse(l)) : []);
+  const MON = Date.parse('2026-11-23T00:00:00Z');   // a Monday 00:00Z: the week's end with no plan reset
+  const r1 = at(MON - H); storeSavings(dir, r1);
+  assert.deepEqual(stored(), r1, 'the whole reading, as savingsOf gave it');
+  assert.equal(Date.parse(stored().now) - Date.parse(stored().since), 7 * D, 'the rolling 7 days');
+  assert.deepEqual(fs.readdirSync(dir).filter(f => /\.tmp$/.test(f)), [], 'no temp file left: written to a temp name and renamed');
+  assert.deepEqual(weeks(), [], 'the week before has been closed for 6 days: this reading is not its week');
+  const r2 = at(MON + H / 2); storeSavings(dir, r2);
+  assert.deepEqual(stored(), r2, 'the newest reading replaces the last');
+  const w = weeks();
+  assert.equal(w.length, 1, 'the closed week: one line');
+  assert.deepEqual(Object.keys(w[0]), ['week_to', 'since', 'now', 'projects']);
+  assert.deepEqual([w[0].week_to, w[0].since, w[0].now], [new Date(MON).toISOString(), r2.since, r2.now], 'the week it closes, and the window the reading really covers');
+  const p = r2.projects[0];
+  assert.deepEqual(w[0].projects, [{ project: 'p', runs: p.runs, actual_usd: p.actual_usd, saved: p.saved, checkins: p.checkins, net: p.net, unmeasured: p.unmeasured }]);
+  storeSavings(dir, at(MON + 2 * H));
+  assert.equal(weeks().length, 1, 'the same week is written once');
+  storeSavings(dir, at(MON + 7 * D + H));
+  assert.deepEqual(weeks().map(x => x.week_to), [MON, MON + 7 * D].map(t => new Date(t).toISOString()), 'the next closed week: its own line');
+  // a plan reset sets the week's end (SAVINGS.md 7.4)
+  const d2 = mkTmp('savings-reset-'), R = Date.parse('2026-11-25T08:00:00Z');
+  storeSavings(d2, savingsOf([{ project: 'p', items: [], state: d2 }], { now: R + 14 * D + H }), { resetAt: new Date(R).toISOString() });
+  assert.equal(JSON.parse(fs.readFileSync(weeksFile(d2), 'utf8')).week_to, new Date(R + 14 * D).toISOString());
 });

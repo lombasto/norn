@@ -91,6 +91,20 @@ test('covers: my Scope covers files an unlanded branch changes -> warn; pick wai
   assert.equal(h.pick.args.after, 'dlv:DLV-4:merged');
 });
 
+// collide-scope S1 (COL-b-804): an unlanded side is ended work; no run is left that could write in its Scope, so it holds by its changed
+// files only. A queued or running side's Scope holds as before; my Scope over the unlanded branch's changed files holds as before.
+test('an unlanded side holds by its changed files only: its Scope covers nothing and shares no Scope (COL-b-804)', () => {
+  const looks = I('cw-looks', { state: 'unlanded', dlv: 'DLV-8', scope: ['web/icons.mjs', 'web/shell.mjs', 'web/cwindow.mjs'], touched: ['web/cwindow.mjs'] });
+  const me = I('rate', { state: 'new', scope: ['web/rate.mjs'], touched: ['web/shell.mjs'] });
+  assert.deepEqual(collisions(me, [looks]), [], 'its Scope covers a file I change, its changed files do not: no hold');
+  for (const state of ['queued', 'running']) assert.deepEqual(kinds(collisions(me, [{ ...looks, state }])).map(k => k.split(':')[0]), ['territory/covers'], `a ${state} side's Scope still covers`);
+  assert.deepEqual(kinds(collisions({ ...me, scope: ['web/cwindow.mjs'], touched: [] }, [looks])), ['territory/covers:warn:wait'], 'my Scope covers a file the unlanded branch changes: the hold stays');
+  const tracked = ['web/icons.mjs', 'web/shell.mjs', 'web/cwindow.mjs', 'web/rate.mjs'], wide = { ...me, scope: ['web/**'], touched: [] }, bare = { ...looks, touched: [] };
+  assert.deepEqual(collisions(wide, [bare], { tracked }), [], 'two Scopes that share tracked files, one side unlanded: no scopes grade');
+  assert.deepEqual(collisions({ ...bare, state: 'unlanded' }, [{ ...wide, state: 'queued' }], { tracked }), [], 'the unlanded side judged as me: its Scope shares nothing either');
+  assert.deepEqual(kinds(collisions(wide, [{ ...bare, state: 'running' }], { tracked })).map(k => k.split(':')[0]), ['territory/scopes'], 'a running side: the scopes grade stays');
+});
+
 test('incident 4 (two lanes on one area): readable Scopes that share tracked files -> territory/scopes, warn; pick narrow, or wait when the task is the other\'s files', () => {
   const tracked = ['web/app.mjs', 'web/nav.mjs', 'web/pages/runs.mjs', 'web/css/runs.css', 'tests/web.test.mjs'];
   const nav = I('web-nav', { run: 'RUN-30', scope: ['web/**'] });

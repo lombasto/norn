@@ -114,6 +114,10 @@ rounds); the scope hook enforces it at each test command and the run-end Done ch
   check, which knows no status, counts a changed path HEAD does not hold or the tree lost. tests/reads-headers.test.mjs finds the
   tests whose code lists a repo folder (`readdirSync`, `git ls-files`) and asks for a header that covers it, or a reason on its
   list (PRs #748 and #756 each added an engine/lib file and turned main red on tests/codemapgraph.test.mjs).
+- **A content grep over the tree runs in every pick.** A row that reads the text of every engine/ or docs/ file (a retired name is
+  gone, a key has a reader) turns red on an edit anywhere, which no import or listing pick sees. The ones under 2 s live in
+  tests/repo-greps.test.mjs, which says `// reads: **` and so is picked by every change, beside tests/lint.test.mjs and
+  tests/layout.test.mjs (the whole-tree checks of tests/reads-headers.test.mjs).
 - **A module that loads a folder declares it.** A module imported by a computed path (engine/lib/folder.mjs `loadFolder`: a
   command or route module registers by being in its folder) is in no import line, so no pick and no key would see it. The
   module that loads the folder says so in its leading comment, beside where a test says `// reads:`, and with the same globs:
