@@ -341,6 +341,7 @@ test('the browser: minimized at 1440 x 900 (classic and Norn) and at 390 x 844, 
         assert.ok(e.doc <= e.vw, `no sideways scroll: ${at}`);
         if (mode === 'docked') { assert.equal(e.pb, '0px', `docked: no foot: ${at}`); continue; }
         assert.ok(e.sh > e.vh, `a page taller than the viewport: ${at}`); assert.ok(e.last <= (w < 700 ? e.bar : e.win), `its last row ends at or above the bar: ${at}`);
+        if (w > 700) assert.ok(e.win - e.last <= 18, `the foot no higher than it must be: at most main's 18 px of air: ${at}`);
       } finally { await pg.close(); }
     }
   } finally { await f.done(); }

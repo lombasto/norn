@@ -292,7 +292,8 @@ test('B11 minimized on a desktop the page keeps a foot under the bar', () => {
   h.cw.set('minimized'); assert.ok(on(), 'the bar shows: the page keeps a foot');
   h.cw.set('docked'); assert.ok(!on(), 'docked: no foot'); h.cw.set('minimized'); h.cw.set('floating'); assert.ok(!on(), 'floating: no foot');
   const css = fs.readFileSync(path.join(DASH, 'css', 'cwindow.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, ''), at = css.indexOf('@media (max-width:700px)'), to = css.indexOf('\n}', at), phone = css.slice(at, to), wide = css.slice(0, at) + css.slice(to);
-  assert.match(wide, /\.cw-barred body\{padding-bottom:calc\([^}]*var\(--px, *[\d.]+px\)/, 'outside the phone block: a foot as high as the bar, the Norn look\'s frame in --px');
+  assert.match(wide, /\.cw-barred body\{padding-bottom:calc\([^}]*var\(--cw-edge, *1px\)/, 'outside the phone block: a foot as high as the bar and its edges');
+  assert.match(wide, /:root\.norn\{--cw-edge:calc\(8 \* var\(--px\)\)\}/, 'the Norn look\'s edge is its frame, in --px (pixel.mjs sets --px in both looks)');
   assert.match(phone, /\.cw-barred body\{padding-bottom:/, 'the phone keeps its own (B6)'); assert.ok(wide.indexOf('.cw-barred body{') < at, 'and its rule is the later one');
 });
 
