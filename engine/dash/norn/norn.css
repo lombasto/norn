@@ -277,10 +277,20 @@
 /* controller-window W1: the controller window (cwindow.mjs, css/cwindow.css) in the panel's 9-slice chrome, square, its name in the pixel
    font; docked it is a column, so only its left edge is drawn */
 :root.norn .cw { border: calc(8 * var(--px)) solid transparent; border-radius: 0; border-image: var(--pn) 8 fill / calc(8 * var(--px)) repeat; box-shadow: none; }
-:root.norn .cw[data-mode=docked] { border-width: 0 0 0 calc(8 * var(--px)); }
+:root.norn .cw[data-mode=docked] { border-width: 0 0 0 calc(8 * var(--px)); border-image-width: 0 0 0 calc(8 * var(--px)); }
+/* cw-looks B2 (LOOK F27): the frame's image is as wide as its border - with border-width alone it kept 16 px on all four sides, a stub of
+   frame at the dock's right edge. CHOICE 8: the floating window and the bar stand above the page by a hard shadow, the docked panel by one
+   to its left (no blur, no translucency: the lock). Dark's --shadow is the page's own ground, so dark draws it in the line colour */
+:root.norn[data-ground=dark] .cw[data-mode=floating], :root.norn[data-ground=dark] .cw[data-mode=minimized] { box-shadow: calc(3 * var(--px)) calc(3 * var(--px)) 0 var(--line); }
+:root.norn[data-ground=light] .cw[data-mode=floating], :root.norn[data-ground=light] .cw[data-mode=minimized] { box-shadow: calc(3 * var(--px)) calc(3 * var(--px)) 0 var(--shadow); }
+/* F7: docked, the panel beside the dock has the frame's left edge, as the dock has: a second column of the window */
+:root.norn .cw[data-mode=docked] .cw-inbox { border: 0 solid transparent; border-left-width: calc(8 * var(--px)); border-image: var(--pn) 8 fill / 0 0 0 calc(8 * var(--px)) repeat; }
+:root.norn[data-ground=dark] .cw[data-mode=docked] .cw-inbox { box-shadow: calc(-3 * var(--px)) 0 0 var(--line); }
+:root.norn[data-ground=light] .cw[data-mode=docked] .cw-inbox { box-shadow: calc(-3 * var(--px)) 0 0 var(--shadow); }
+:root.norn .cw-views { border-bottom: calc(2 * var(--px)) solid var(--line); }
 :root.norn .cw-head { border-bottom: calc(2 * var(--px)) solid var(--line); }
 :root.norn .cw-name { font-family: var(--pix); font-weight: 400; font-size: calc(8 * var(--px)); letter-spacing: 0; -webkit-font-smoothing: none; text-transform: uppercase; }
-:root.norn .cw-head button, :root.norn .cw-count, :root.norn .cw-n, :root.norn .cw-dot { border-radius: 0; }
+:root.norn .cw-head button, :root.norn .cw-filters button, :root.norn .cw-views button, :root.norn .cw-count, :root.norn .cw-n, :root.norn .cw-dot { border-radius: 0; }
 /* cw-looks B1: the working dot pulses its ring (the one motion of the window), only under motion */
 :root.norn.motion .cw-dot.busy { animation: cw-pulse 1.2s steps(1, end) infinite; }
 @keyframes cw-pulse { 50% { box-shadow: none; } }

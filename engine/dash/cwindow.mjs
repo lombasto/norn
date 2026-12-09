@@ -42,25 +42,31 @@
 // from the width the window places (data-narrow under 560 px, data-wide from 700: never read from layout). The state is a dot and words
 // (under 560 px the dot and the clock while it works, the words in its title); the bar is the chat mark, the project, the state, the last
 // line, the bell and count, an open chevron.
+// cw-looks B2 (RM-b-99, LOOK F2 F7 F16 F17 F19 F21 F24): the two rows under the head drawn with icons.mjs - the filters six icon buttons in
+// one row (the pressed one with its word, the bell with the count, each named "Show: <name>" in its title and aria-label), the panel's views
+// its head (icon + word, Needs you with the count) ending in a close X. The panel comes before the conversation in the element order (the
+// Tab order reaches it first). Under 1,100 px a window with the panel takes the maximized place (it would cover the page's tab row).
 import { HOME_FILTERS, chatHead, sentState } from './home.mjs';
 import { icon } from './icons.mjs';
 import { esc } from './cells.mjs';
 export const DOCK_W = 460, DOCK_MIN = 1100, FLOAT_W = 452, FLOAT_H = 640, PHONE = 700, KEY = 'meta-cw', PANEL_W = 508;
 /** the state stream's keys the feed (GET /api/home: the thread's run, check-in and merge rows, the chat's status) may change on */
 export const FEED_KEYS = ['records', 'runs', 'state'];
-const VIEWS = [['needs', 'Needs you'], ['now', 'Now'], ['orders', 'Orders'], ['resolved', 'Resolved']], PAGE_HAS = new Set(['needs', 'resolved']);
+const VIEWS = [['needs', 'Needs you', 'bell'], ['now', 'Now', 'play'], ['orders', 'Orders', 'orders'], ['resolved', 'Resolved', 'done']], PAGE_HAS = new Set(['needs', 'resolved']);
 /** a link's hash -> the question id it opens the window on (#q=Q-n, a home's Q-b-n too), else null */
 export const questionOf = h => /^#q=(Q-(?:[a-z][a-z0-9]{0,15}-)?\d+)$/.exec(h ?? '')?.[1] ?? null;
 const MODES = ['minimized', 'floating', 'docked', 'maximized'], MARGIN = 8, MIN_W = 320, MIN_H = 240;
 const LABEL = { minimized: ['min', 'Minimize to the bar'], floating: ['float', 'Float over the page'], docked: ['dock', 'Dock on the right (the page gets narrower)'], maximized: ['max', 'Take the page area'] };   // [icon, its title and aria-label]
+const FICON = { all: 'layers', talk: 'chat', needs: 'bell', checkin: 'clock', run: 'play', merge: 'merge' };   // the filter row's icons (home.mjs HOME_FILTERS' keys)
 const NARROW = 560, WIDE = 700;   // the head's words: the name and the state's words from NARROW px of window, the model's and "Inbox" from WIDE
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const num = v => (Number.isFinite(v) ? v : null);
 
-/** the mode the window shows at a viewport (a docked choice under 1,100 px floats; open on a phone it is the sheet), the
+/** the mode the window shows at a viewport (a docked choice under 1,100 px floats, with the panel it is maximized; open on a phone it is the sheet), the
  *  page's right inset (the dock), and the floating box kept on the screen. s: { mode, w, h, x, y } (x / y null = the bottom right) */
 export function layout(s, vw, vh) {
-  const mode = vw <= PHONE ? (s.mode === 'minimized' ? 'minimized' : 'sheet') : s.mode === 'docked' && vw < DOCK_MIN ? 'floating' : s.mode;
+  const m = vw <= PHONE ? (s.mode === 'minimized' ? 'minimized' : 'sheet') : s.mode === 'docked' && vw < DOCK_MIN ? 'floating' : s.mode;
+  const mode = m === 'floating' && s.panel && vw < DOCK_MIN ? 'maximized' : m;   // F24: 452 + 508 px would cover the page's tab row: under it instead
   const w = Math.max(Math.min(MIN_W, vw), Math.min(s.w, vw - 2 * MARGIN)), h = Math.max(Math.min(MIN_H, vh), Math.min(s.h, vh - 2 * MARGIN));
   return { mode, dock: mode === 'docked' ? DOCK_W : 0, box: { x: clamp(s.x ?? vw - w - MARGIN * 2, 0, vw - w), y: clamp(s.y ?? vh - h - MARGIN * 2, 0, vh - h), w, h } };
 }
@@ -95,13 +101,13 @@ export function createWindow({ doc = globalThis.document, win = globalThis.windo
   const s = { mode: win.innerWidth > PHONE ? 'docked' : 'minimized', open: 'docked', x: null, y: null, w: FLOAT_W, h: FLOAT_H, panel: false, filter: 'all', pick: null, ...load(store) };
   let hosting = false, fSeq = 0, fOut = false, fAgain = false, fed = null, approvals = 0, hOn = false, hHtml = null;   // hOn: the "..." head shown; hHtml its last markup   // X2a: the window hosts the conversation (its feed read on the change), the feed's read number / one out / a poke meanwhile, its last status, its approvals
   let tab = '', view = 'needs', qOn = null, qGo = false, pOn = false, seq = 0, html = null;   // the page shown, the panel's view, the question a link opened it on (qGo: not yet brought into view), the panel shown, its read's number, its last HTML
-  let sent = null, proj = '', st = {}, n = 0, ticker = null, keep = { top: 0, end: true }, drag = null, resizing = false, rootDock = null, rootTop = null, rootBar = null, pane = 'chat', kb = { top: 0, bottom: 0 }, stopped = false, hp = '', names = null, swKey = null;   // hp: the header's project, names: the registered ones (M1b); sent: a taken send its turn has not shown yet (X2c); pane: the sheet's tab; kb: keyboard()
+  let sent = null, proj = '', st = {}, n = 0, ticker = null, keep = { top: 0, end: true }, drag = null, resizing = false, placed = null, rootDock = null, rootTop = null, rootBar = null, pane = 'chat', kb = { top: 0, bottom: 0 }, stopped = false, hp = '', names = null, swKey = null;   // hp: the header's project, names: the registered ones (M1b); sent: a taken send its turn has not shown yet (X2c); pane: the sheet's tab; kb: keyboard()
   const mk = (tag, cls, text) => { const x = doc.createElement(tag); if (cls) x.className = cls; if (text) x.textContent = text; return x; };
   const el = mk('div', 'cw'); el.id = 'cwin'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', 'Controller'); el.hidden = true;
   const bar = mk('div', 'cw-bar'); bar.setAttribute('role', 'button'); bar.setAttribute('tabindex', '0'); bar.title = 'Open the controller';
   const ico = (cls, name, size) => { const x = mk('span', cls); x.innerHTML = icon(name, size); return x; };
-  // the state: a dot and the words (the words in its title too: a narrow head shows the dot and data-clock only, CSS)
-  const stateEl = () => { const x = mk('span', 'cw-state'); x.appendChild(mk('i', 'cw-dot')); x.appendChild(mk('span', 'cw-words')); x.dataset.clock = ''; return x; };
+  // the state: a dot and the words (the words in its title too: a narrow head shows the dot and data-clock only, CSS; the dot is labelled with them, N1)
+  const stateEl = () => { const x = mk('span', 'cw-state'), d = x.appendChild(mk('i', 'cw-dot')); d.setAttribute('role', 'img'); x.appendChild(mk('span', 'cw-words')); x.dataset.clock = ''; return x; };
   const bProj = mk('b', 'cw-proj'), bState = stateEl(), bLast = mk('span', 'cw-last'), bCount = mk('span', 'cw-count');
   for (const x of [ico('cw-mark', 'chat', 18), bProj, bState, bLast, bCount, ico('cw-open', 'up')]) bar.appendChild(x);
   const head = mk('div', 'cw-head'), hMark = ico('cw-mark', 'chat', 18), hName = mk('b', 'cw-name', 'Controller'), hProj = mk('span', 'cw-proj'), hState = stateEl(), tools = mk('span', 'cw-seg');
@@ -113,15 +119,17 @@ export function createWindow({ doc = globalThis.document, win = globalThis.windo
   const more = mk('button', 'ghost cw-more'); more.type = 'button'; more.dataset.cwp = 'more'; more.title = "Model, effort, context and today's cost"; more.setAttribute('aria-label', more.title); more.addEventListener('click', () => { hOn = !hOn; place(); });
   const cHead = mk('div', 'cw-chead');
   for (const x of [hMark, hName, hProj, sw, hState, mk('span', 'spacer'), more, ibtn, tools]) head.appendChild(x);
-  // X2a: the six filters (home.mjs HOME_FILTERS) under the head; the choice goes to the conversation and is kept per device
+  // X2a: the six filters (home.mjs HOME_FILTERS) under the head; the choice goes to the conversation and is kept per device. B2: icons, drawn by fPaint
   const filters = mk('div', 'cw-filters'); filters.setAttribute('role', 'group'); filters.setAttribute('aria-label', 'Show');
-  const fBtns = new Map(HOME_FILTERS.map(([f, name]) => { const b = mk('button', 'ghost', name); b.type = 'button'; b.dataset.cwf = f; b.addEventListener('click', () => { s.filter = f; save(); conv?.filter(f); place(); }); filters.appendChild(b); return [f, b]; }));
+  const fBtns = new Map(HOME_FILTERS.map(([f]) => { const b = mk('button', 'ghost fb'); b.type = 'button'; b.dataset.cwf = f; b.addEventListener('click', () => { s.filter = f; save(); conv?.filter(f); place(); }); filters.appendChild(b); return [f, b]; }));
   const btns = new Map(MODES.map(m => { const b = mk('button', 'ghost cw-ib'); b.innerHTML = icon(LABEL[m][0]); b.type = 'button'; b.dataset.cw = m; b.title = LABEL[m][1]; b.setAttribute('aria-label', LABEL[m][1]); b.addEventListener('click', () => set(m)); tools.appendChild(b); return [m, b]; }));
   // the phone sheet's two tabs: Chat (the conversation and its box) and Inbox (the inbox panel: its four views and the list of the one shown)
   const tabs = mk('div', 'cw-tabs'), inbox = mk('div', 'cw-inbox'), views = mk('div', 'cw-views'), list = mk('div', 'cw-inlist');
   tabs.setAttribute('role', 'tablist'); inbox.setAttribute('role', 'tabpanel'); inbox.setAttribute('aria-label', 'Inbox'); views.setAttribute('role', 'group'); views.setAttribute('aria-label', 'Inbox views');
-  const viewBtns = new Map(VIEWS.map(([v, name]) => { const b = mk('button', 'ghost', name); b.type = 'button'; b.dataset.cwv = v; b.addEventListener('click', () => { view = v; qOn = null; qGo = false; delete inbox.dataset.q; place(); fill(); }); views.appendChild(b); return [v, b]; }));
-  inbox.appendChild(views); inbox.appendChild(list);
+  const viewBtns = new Map(VIEWS.map(([v]) => { const b = mk('button', 'ghost vb'); b.type = 'button'; b.dataset.cwv = v; b.addEventListener('click', () => { view = v; qOn = null; qGo = false; delete inbox.dataset.q; place(); fill(); }); views.appendChild(b); return [v, b]; }));
+  const pClose = mk('button', 'ghost cw-ib cw-pclose'); pClose.type = 'button'; pClose.dataset.cwp = 'close'; pClose.title = 'Close the inbox panel'; pClose.setAttribute('aria-label', pClose.title); pClose.innerHTML = icon('close');
+  pClose.addEventListener('click', () => { s.panel = false; save(); place(); });
+  views.appendChild(mk('span', 'spacer')); views.appendChild(pClose); inbox.appendChild(views); inbox.appendChild(list);
   const tabBtns = new Map(['Chat', 'Inbox'].map(name => { const b = mk('button', 'ghost', name), p = name.toLowerCase(); b.type = 'button'; b.setAttribute('role', 'tab'); b.addEventListener('click', () => show(p)); tabs.appendChild(b); return [p, b]; }));
   // X2d: under all projects the conversation's place says why there is none
   const pick = mk('p', 'cw-pick small mute', 'All projects: choose a project in the header to talk to its controller. The inbox lists every project\'s questions.');
@@ -129,7 +137,7 @@ export function createWindow({ doc = globalThis.document, win = globalThis.windo
   box.id = 'cw-text'; box.rows = 1; box.maxLength = 8000; box.placeholder = 'Message, or / for commands'; box.setAttribute('aria-label', 'Message to the controller'); slashEl.id = 'cw-slash'; slashEl.hidden = true;
   send.type = 'button'; send.dataset.act = 'chat-send';   // index.html chatSend
   form.appendChild(box); form.appendChild(send); form.appendChild(slashEl); form.addEventListener('submit', e => e.preventDefault());   // the menu hangs above the box (base.css .slashmenu)
-  for (const x of [bar, head, tabs, cHead, filters, pick, body, inbox, form]) el.appendChild(x);   // the box last: on a phone the sheet's foot, above the keyboard
+  for (const x of [bar, head, tabs, inbox, cHead, filters, pick, body, form]) el.appendChild(x);   // the panel before the conversation (F21: the Tab order reaches it first); the box last: on a phone the sheet's foot, above the keyboard
   body.appendChild(chat); doc.body.appendChild(el);   // X2c: the conversation's one home, from the first paint
 
   const save = () => { try { store.setItem(KEY, JSON.stringify({ pick: s.pick, mode: s.mode, open: s.open, x: s.x, y: s.y, w: s.w, h: s.h, panel: s.panel, filter: s.filter })); } catch { /* private mode, a full quota: kept for this page only */ } };
@@ -142,12 +150,15 @@ export function createWindow({ doc = globalThis.document, win = globalThis.windo
     const all = proj === 'all', name = all ? 'all projects' : proj, state = all ? '' : P.state, line = all ? '' : P.last;   // all projects: no one chat to say
     bProj.textContent = name; hProj.textContent = name; bLast.textContent = line; bLast.title = line; bLast.hidden = !line;   // none: the project takes its room (CSS)
     const clock = st.busy ? / · (\d+:\d\d)\b/.exec(state)?.[1] ?? '' : '';   // home.mjs chatState: "doing · m:ss"
-    for (const x of [bState, hState]) { x.children[1].textContent = state; x.title = state; x.dataset.clock = clock; x.classList.toggle('busy', !!st.busy); x.children[0].classList.toggle('busy', !!st.busy); }
+    for (const x of [bState, hState]) { const d = x.children[0]; x.children[1].textContent = state; x.title = d.title = state; d.setAttribute('aria-label', state); x.dataset.clock = clock; x.classList.toggle('busy', !!st.busy); d.classList.toggle('busy', !!st.busy); }
     html1(bCount, P.count ? icon('bell', 14) + P.count : ''); bCount.hidden = !P.count; bCount.title = P.count ? `${P.count} need you` : '';
     html1(ibtn, icon('inbox') + '<span class="cw-wd">Inbox</span>' + (P.count ? `<b class="cw-n">${P.count}</b>` : '')); ibtn.setAttribute('aria-label', P.count ? `Inbox, ${P.count} need you` : 'Inbox');
     const mw = fed?.model ? [String(fed.model).replace(/^claude-/, '').replace(/-\d.*$/, ''), fed.effort].filter(Boolean).join(' · ') : '';   // the model's words as the picker's chip says them
     html1(more, icon('sliders') + (mw ? `<span class="cw-wd">${esc(mw)}</span>` : ''));
-    const nb = fBtns.get('needs'), nt = `needs you${n > 0 ? ' ' + n : ''}${approvals > 0 ? ` + ${approvals} to approve` : ''}`; if (nb && nb.textContent !== nt) nb.textContent = nt;
+    const cnt = n > 0 ? `<b class="cw-n">${n}</b>` : '';
+    for (const [f, name] of HOME_FILTERS) { const b = fBtns.get(f), on = f === s.filter, nd = f === 'needs', t = `Show: ${name}${nd && n > 0 ? ', ' + n : ''}${nd && approvals > 0 ? ` + ${approvals} to approve` : ''}`;
+      html1(b, icon(FICON[f]) + (on ? `<span>${name}</span>` : '') + (nd ? cnt : '')); if (b.title !== t) { b.title = t; b.setAttribute('aria-label', t); } }
+    for (const [v, name, ic] of VIEWS) html1(viewBtns.get(v), icon(ic) + `<span>${name}</span>` + (v === 'needs' ? cnt : ''));
   }
   // a node's markup set only when it changes: paint runs every second while a turn works, and a focused button keeps its node
   function html1(x, h) { if (x.innerHTML !== h) x.innerHTML = h; }
@@ -157,7 +168,7 @@ export function createWindow({ doc = globalThis.document, win = globalThis.windo
   function panelPlace(L, off, b, all) {
     const f = L.mode === 'floating', sh = L.mode === 'sheet', was = pOn; pOn = !off && L.mode !== 'minimized' && (sh ? pane === 'inbox' : s.panel || all);
     if (pOn && !was) fill();
-    el.classList.toggle('cw-paneled', pOn && (f || L.mode === 'maximized')); inbox.hidden = !pOn; ibtn.hidden = sh || all; ibtn.setAttribute('aria-pressed', String(!sh && s.panel));
+    el.classList.toggle('cw-paneled', pOn && (f || L.mode === 'maximized')); inbox.hidden = !pOn; ibtn.hidden = pClose.hidden = sh || all; ibtn.setAttribute('aria-pressed', String(!sh && s.panel));
     for (const [v, x] of viewBtns) x.setAttribute('aria-pressed', String(v === view));
     const w = f && pOn ? Math.min(b.w + PANEL_W, win.innerWidth) : b.w; return { w, x: f && pOn ? clamp(b.x + b.w - w, 0, win.innerWidth - w) : b.x };
   }
@@ -170,10 +181,12 @@ export function createWindow({ doc = globalThis.document, win = globalThis.windo
     bar.hidden = !min; head.hidden = min; tabs.hidden = !sh; body.hidden = form.hidden = filters.hidden = away || all; pick.hidden = away || !all; more.hidden = all; cHead.hidden = !hOn || body.hidden; more.setAttribute('aria-expanded', String(hOn));
     for (const [f, x] of fBtns) x.setAttribute('aria-pressed', String(f === s.filter));
     const swOn = !off && !all && names?.length > 1 && names.includes(proj); sw.hidden = !swOn; hProj.hidden = swOn; if (swOn && sw.value !== proj) sw.value = proj;   // M1b
+    placed = f ? { w: P.w, h: b.h, panel: P.w - b.w } : null;
     Object.assign(el.style, { left: f ? P.x + 'px' : '', top: f ? b.y + 'px' : k ? kb.top + 'px' : '', width: f ? P.w + 'px' : '', height: f ? b.h + 'px' : '', bottom: k ? kb.bottom + 'px' : '' });
     // a root custom property restyles the whole page, and top() reads layout: each only when it changes / when it is used (maximized)
-    const dock = off ? 0 : L.dock, t = !off && L.mode === 'maximized' ? top() : rootTop ?? 0;
-    if (dock !== rootDock) { rootDock = dock; root.style.setProperty('--cw-dock', dock + 'px'); root.classList.toggle('cw-docked', !!dock); }
+    // F16: the dock's class first - docked, the header wraps taller, so a top() read before it comes off is the docked header's height
+    const dock = off ? 0 : L.dock; if (dock !== rootDock) { rootDock = dock; root.style.setProperty('--cw-dock', dock + 'px'); root.classList.toggle('cw-docked', !!dock); }
+    const t = !off && L.mode === 'maximized' ? top() : rootTop ?? 0;
     if (t !== rootTop) { rootTop = t; root.style.setProperty('--cw-top', t + 'px'); }
     const barred = !off && min; if (barred !== rootBar) { rootBar = barred; root.classList.toggle('cw-barred', barred); }   // a phone's page keeps room for the bar (CSS)
     for (const [m, x] of btns) { x.setAttribute('aria-pressed', String(m === L.mode)); x.hidden = sh && m !== 'minimized'; }
@@ -259,7 +272,8 @@ export function createWindow({ doc = globalThis.document, win = globalThis.windo
   head.addEventListener('pointermove', e => { if (drag) move(e.clientX - drag.dx, e.clientY - drag.dy); });
   head.addEventListener('pointerup', () => { drag = null; });
   el.addEventListener('pointerdown', e => { resizing = shown().mode === 'floating' && !head.contains(e.target); });
-  win.addEventListener('pointerup', () => { if (!resizing) return; resizing = false; const b = shown().box; if (el.offsetWidth && (el.offsetWidth !== b.w || el.offsetHeight !== b.h)) size(el.offsetWidth, el.offsetHeight); });
+  // F17: the element's size against the PLACED one (with the panel's width), and the width kept without the panel's: else a click widened it by 508 px again
+  win.addEventListener('pointerup', () => { if (!resizing) return; resizing = false; const p = placed; if (p && el.offsetWidth && (el.offsetWidth !== p.w || el.offsetHeight !== p.h)) size(el.offsetWidth - p.panel, el.offsetHeight); });
   win.addEventListener('resize', () => place());
   place();
   return {
