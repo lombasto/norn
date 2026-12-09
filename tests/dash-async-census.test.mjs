@@ -54,7 +54,7 @@ const ROUTES = ['/', '/ui.mjs', '/norn/assets.json', '/api/projects', '/api/inbo
   '/api/usage', '/api/plan', '/api/docs?project=kestrel', '/api/instructions?project=kestrel', '/api/guard?project=kestrel&part=header',
   '/api/tests?project=kestrel', '/api/docs?project=kestrel&part=rules', '/api/ledger?project=kestrel', '/api/settings?project=kestrel',
   '/api/home?project=kestrel', '/api/adopt?project=kestrel', '/api/adopt/repos', '/api/timing',
-  '/api/dwarves?project=kestrel', '/api/dwarves?project=kestrel&dwarf=harvald-marblekeg'];
+  '/api/dwarves?project=kestrel', '/api/dwarves?project=kestrel&dwarf=harvald-marblekeg', '/api/run?project=kestrel&run=RUN-1'];
 
 test('no warmed GET route makes a sync fs call', async () => {
   const f = await fixture();
@@ -82,7 +82,7 @@ test('no warmed GET route makes a sync fs call', async () => {
 test('no warmed S6 GET route makes a sync fs call or starts a sync child process', async () => {
   const f = await fixture({ dash: { cpuMs: 20 } });
   const routes = [['/api/usage?days=7', '/api/usage?days=8'], ['/api/guard?project=kestrel&part=summary'], ['/api/guard?project=kestrel&part=sheet'],
-    ['/api/code?project=kestrel&part=file&file=lib%2Fx.mjs'], ['/api/lanes'], ['/api/agents'], ['/api/home?project=kestrel'], ['/api/strip']];
+    ['/api/code?project=kestrel&part=file&file=lib%2Fx.mjs'], ['/api/lanes'], ['/api/agents'], ['/api/run?project=kestrel&run=RUN-1'], ['/api/home?project=kestrel'], ['/api/strip']];
   const out = [];
   try {   // the setup too: a throw in it still closes the dashboard (left open, it held the file to its 600 s cap)
     record(f.pa.state, { kind: 'directive', ev: 'create', by: 'dashboard', data: { text: 'fix all', via: 'dashboard', fixall: 'DEC-1', findings: ['S-census'] } });

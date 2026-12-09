@@ -337,8 +337,11 @@ test('the run drawer: none without &run=; the picked run with Close, Stop and Pa
   assert.doesNotMatch(ed, /data-act="stop"/, 'no Stop on an ended run');
   assert.match(ed, /id="run-result"[^]*class="rd-said small"[^]*red test[^]*stopped/, 'the result card: the why (a block above the facts, readable-text S4) and the outcome');
   assert.match(ed, /data-act="run-link"/);
-  const gone = renderTab('runs', d, { now: NOW, projects: [], runsView: view, run: 'RUN-999' });
-  assert.match(gone, /id="run-doc"[^]*data-act="runs-close"[^]*RUN-999 is not in this window/, 'a run outside the window says so, and closes');
+  // runs-size S2a: a run the tree does not hold is asked of GET /api/run (data-need): loading, then a 404 says so; the drawer closes
+  const gone = renderTab('runs', d, { now: NOW, projects: [], project: 'kestrel', runsView: view, run: 'RUN-999' });
+  assert.match(gone, /id="run-doc"[^>]*data-need="1"[^]*data-act="runs-close"[^]*Loading RUN-999 \.\.\./, 'a run outside the window: loading, and closes');
+  const no = renderTab('runs', d, { now: NOW, projects: [], project: 'kestrel', runsView: view, run: 'RUN-999', runDet: { key: 'kestrel|RUN-999', v: { error: 'No run RUN-999' } } });
+  assert.match(no, /id="run-doc"[^]*data-act="runs-close"[^]*No run RUN-999 in kestrel\./, 'a 404: no such run'); assert.doesNotMatch(no, /data-need/);
 });
 
 test('the browser: a row opens the run drawer at its URL (reload, Back), Esc and Close shut it, Stop asks what is meant and posts it, the live rows paint with part=history held back; 390 px: no sideways scroll', { skip: skipWhy, timeout: 240000 }, async () => {
@@ -371,6 +374,7 @@ test('the browser: a row opens the run drawer at its URL (reload, Back), Esc and
     // the old document is marked: reload() returns before the navigation, and the old page already met the wait below (dash-lanes.test.mjs has the long form)
     await pg.ev('window.preReload = true; location.reload()');
     assert.ok(await pg.until(`!window.preReload && document.body.dataset.ready === 'runs' && document.querySelector('#run-doc')?.dataset.run === 'RUN-1'`, 60000), 'a reload keeps the run');
+    assert.ok(await pg.until(`/own commits/.test(document.querySelector('#run-result')?.textContent ?? '') && !document.querySelector('#run-doc .rd-loading')`, 30000), 'its details loaded: the Result block\'s own commits');
     await pg.ev('history.back()');
     assert.ok(await pg.until(`document.body.dataset.ready === 'runs' && !/run=/.test(location.search) && !document.querySelector('#run-doc')`, 60000), 'Back: the table without the drawer');
     await pg.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });

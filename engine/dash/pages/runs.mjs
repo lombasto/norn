@@ -269,8 +269,19 @@ function lookCard(a, now, id, px) {
     ${a.cls === 'tool-spam' ? spamTables(a.detail) : ''}${Number.isFinite(at) ? `<div class="small mute">measured when raised, ${esc(fmtMin(Math.max(0, now - at) / 60000))} ago</div>` : ''}
     <div class="small">${a.ruled ? `${esc(a.ruled)}. ` : ''}You can: ${esc((a.act || []).map(x => x.split('<id>').join(id)).join(' / '))}</div></div><!--/look-->`;
 }
+// runs-size S2a (PLAN-S2 3.1): an ended run's drawer loads the run whole (GET /api/run; pages/runs-acts.mjs runLoad keeps ctx.runDet =
+// { key: project|run, v }), as Lanes loads an opened row's details. v undefined = not asked: the drawer carries data-need and index.html's
+// paint asks, so a row tap, a &run= URL, a reload, Back / Forward and a feed link all load it through one place; null = loading; { error }
+// = failed, with Retry; else the answer. A running or queued run's row is whole (the live part repaints it): it asks nothing
+const detOf = (ctx, project, id) => (ctx.runDet?.key === `${project}|${id}` ? ctx.runDet.v : undefined);
+const asksDet = n => feedable(n) && !['running', 'queued'].includes(runStateOf(n));
+// the row's keys come fresh with each history part; the details fill the rest (the closure's own commits, worktree, check time ...)
+const withDet = (row, full) => ({ ...full, ...row, ...(full.closure || row.closure ? { closure: { ...full.closure, ...row.closure } } : {}) });
+const unreadLine = (n, dv) => (dv === undefined || dv === null ? '<p class="small mute rd-loading">loading its details ...</p>' : dv.error ? `<p class="small">${unreadWords(dv.error, n.id, n.project)}</p>` : '');
+const unreadWords = (e, id, project) => `${chip('bad', 'not loaded')} <span class="small">${esc(e)}</span> <button class="lnk" data-act="run-detail" data-run="${esc(id)}" data-project="${esc(project)}">Retry</button>`;
 function runDoc(n, d, ctx) {
   const v = viewOf(n.id), sec = v.view === 'activity' || v.view === 'feed' ? 'live' : v.view, now = ctx.now, s = runStateOf(n), live = s === 'running', g = n.progress, p = g?.pace, at = `data-project="${esc(n.project)}" data-run="${esc(n.id)}"`, px = pageProse(ctx, n.project);
+  const asks = asksDet(n), dv = asks ? detOf(ctx, n.project, n.id) : null, unread = asks ? unreadLine(n, dv) : '', need = asks && dv === undefined;
   const follow = n.handoff?.run && n.handoff.run !== n.id ? `<button data-act="run-open" data-run="${esc(n.handoff.run)}">Follow ${esc(n.handoff.run)}</button>` : '';
   const acts = [live ? (n.pause ? pauseAct(n.pause, n.project, n.id) : `<button class="ghost" data-act="run-pause" ${at} title="Ask ${esc(n.id)} to stop at a clean point and hand off">Pause</button>`) : '',
     live && RUN_ID.test(n.id) ? `<button class="danger" data-act="stop" ${at} title="Stop ${esc(n.id)} now (asks what is meant by it)">Stop</button>` : '',
@@ -294,7 +305,7 @@ function runDoc(n, d, ctx) {
     <span class="mute">ran</span><span>${rtime(n, now)}${fin(runTimes(n, now).ended_min) ? ` · ended ${fmtMin(runTimes(n, now).ended_min)} ago` : ''}</span>
     ${n.saved ? `<span class="mute">saved</span><span class="rd-saved">${esc(n.saved)}</span>` : ''}
     ${g?.total ? `<span class="mute">items</span><span>${count(n)}</span>` : ''}${n.dod_ready || n.dod ? `<span class="mute">tests</span><span>${dodChips(n.dod_ready, n.dod)}</span>` : ''}
-    ${n.handoff ? `<span class="mute">next</span><span>${hoChip(n.handoff, n.id)}</span>` : ''}${n.closure ? closureKv(n) : ''}</div></section>` : '';
+    ${n.handoff ? `<span class="mute">next</span><span>${hoChip(n.handoff, n.id)}</span>` : ''}${n.closure ? closureKv(n) : ''}</div>${unread}</section>` : '';
   const list = (g?.items || []).length ? `<section class="rd-sec"><h3>Checklist <span class="small mute">${esc(`${g.done ?? 0} of ${g.total ?? g.items.length}`)}</span></h3>
     ${live && g.line ? `<p class="small rd-now"><b>Now</b> ${esc(g.line)}</p>` : ''}<ol class="rd-items">${g.items.slice(0, FOLD).map(itemLi).join('')}</ol>
     ${g.items.length > FOLD ? `<details class="rd-more"><summary class="small">${g.items.length - FOLD} more</summary><ol class="rd-items rd-rest" start="${FOLD + 1}">${g.items.slice(FOLD).map(itemLi).join('')}</ol></details>` : ''}
@@ -307,14 +318,25 @@ function runDoc(n, d, ctx) {
     ['refused', (n.refused || []).length ? n.refused.map(x => `<div>${chip('refused', `refused: ${x.words}`)} <span class="mute">${esc(fmtTime(x.ts, now))} - ${proseLine(x.why ?? '', px)}</span></div>`).join('') : null]]
     .filter(([, v]) => v != null).map(([k, v]) => `<span class="mute">${k}</span><span>${v}</span>`).join('');
   const feed = feedable(n) ? `<section id="run-feed-slot" ${at} data-kind="${esc(v.kind)}" data-seed="${v.seq}"></section>` : '<p class="small mute">No live feed for this run.</p>';
-  return `<article class="rdoc drawer" id="run-doc" data-run="${esc(n.id)}" data-project="${esc(n.project ?? '')}" data-view="${v.view}" aria-label="${esc(n.id)}">${head}
+  return `<article class="rdoc drawer" id="run-doc" data-run="${esc(n.id)}" data-project="${esc(n.project ?? '')}" data-view="${v.view}" aria-label="${esc(n.id)}"${need ? ' data-need="1"' : ''}>${head}
     ${viewSec('summary', sec === 'summary', `${alarms ? `<section class="rd-sec rd-alarms"><h3>Needs a look</h3>${alarms}</section>` : ''}${paceBand}${result}${list}`)}
-    ${viewSec('live', sec === 'live', feed)}${viewSec('facts', sec === 'facts', `<section class="rd-sec"><h3>Facts</h3><div class="kv small rd-facts">${facts}</div></section>`)}</article>`;
+    ${viewSec('live', sec === 'live', feed)}${viewSec('facts', sec === 'facts', `<section class="rd-sec"><h3>Facts</h3>${unread}<div class="kv small rd-facts">${facts}</div></section>`)}</article>`;
 }
-// a run the URL names that the tree does not hold: it ended outside the window, or the ended runs are still loading
-const missingDoc = (id, d, ctx, win) => `<article class="rdoc drawer" id="run-doc" data-run="${esc(id)}" data-project="${esc(ctx.project ?? '')}" data-view="feed" aria-label="${esc(id)}"><header class="rd-head"><div class="rd-title"><h2><span class="id">${esc(id)}</span></h2><span class="spacer"></span>${CLOSE}</div></header>
-  <p class="mute">${d.parts_loading ? `Loading the ended runs to find ${esc(id)} ...` : `${esc(id)} is not in this window (${esc(win)}). A wider window may hold it.`}</p>
-  ${RUN_ID.test(id) && ctx.project && ctx.project !== 'all' ? `<section id="run-feed-slot" data-project="${esc(ctx.project)}" data-run="${esc(id)}" data-kind="${esc(viewOf(id).kind)}" data-seed="${viewOf(id).seq}"></section>` : ''}</article>`;
+// a run the URL names that the tree does not hold (it ended before the window, or the ended runs are still loading): asked of GET /api/run
+// in its project, and drawn from that answer alone once it lands (runs). The server's 404 words name no such run
+function missingDoc(id, ctx) {
+  const pj = ctx.project && ctx.project !== 'all' && RUN_ID.test(id) ? ctx.project : null, dv = pj ? detOf(ctx, pj, id) : undefined;
+  const said = !pj ? `Pick ${esc(id)}'s project to open it.` : dv === undefined || dv === null ? `Loading ${esc(id)} ...` : dv.error === `No run ${id}` ? `No run ${esc(id)} in ${esc(pj)}.` : unreadWords(dv.error, id, pj);
+  return `<article class="rdoc drawer" id="run-doc" data-run="${esc(id)}" data-project="${esc(ctx.project ?? '')}" data-view="feed" aria-label="${esc(id)}"${pj && dv === undefined ? ' data-need="1"' : ''}><header class="rd-head"><div class="rd-title"><h2><span class="id">${esc(id)}</span></h2><span class="spacer"></span>${CLOSE}</div></header>
+  <p class="mute">${said}</p>
+  ${pj ? `<section id="run-feed-slot" data-project="${esc(pj)}" data-run="${esc(id)}" data-kind="${esc(viewOf(id).kind)}" data-seed="${viewOf(id).seq}"></section>` : ''}</article>`;
+}
+// the drawer's run: its row merged with its loaded details (an ended run), or the details alone (a run the window does not hold); placed
+// puts the answer's dwarf back as runs() does the rows'
+function drawerRun(pick, all, ctx, placed) {
+  const row = all.find(n => n.id === pick), dv = detOf(ctx, row?.project ?? ctx.project, pick), full = dv?.run ? placed(dv.dwarves)(dv.run) : null;
+  return row && full && asksDet(row) ? withDet(row, full) : row ?? full;
+}
 
 export function runs(d, ctx) {
   const v = ctx.runsView ?? runsViewOf(new URLSearchParams());
@@ -324,7 +346,7 @@ export function runs(d, ctx) {
   // the live part (running + queue) and the history part (the ended runs in the window) may both name a run: history wins
   const seen = new Map(); for (const n of [...(d.tree || []).map(placed(d.dwarves)), ...(d.ended || []).map(placed(d.ended_dwarves))]) seen.set(`${n.project}|${n.id}`, n);
   const all = [...seen.values(), ...(d.queue || []).map(placed(d.dwarves)).map(queueNode)], win = (RUNS_WINDOWS.find(w => w[0] === (d.window ?? v.window)) ?? RUNS_WINDOWS[0])[1];
-  const shown = runsOrder(runsFilter(all, v)), loading = !!d.parts_loading, pick = ctx.run ?? null, picked = pick ? all.find(n => n.id === pick) : null;
+  const shown = runsOrder(runsFilter(all, v)), loading = !!d.parts_loading, pick = ctx.run ?? null, picked = pick ? drawerRun(pick, all, ctx, placed) : null;
   const cks = shown.filter(n => runKindOf(n) === 'checkin' && !['running', 'queued'].includes(runStateOf(n))), fold = cks.length > 1 && !v.ck;
   // the age column's one shared axis: 0 .. the widest track (2x the largest budget shown); every bar is drawn on its scale
   const ageTop = Math.max(0, ...shown.map(n => 2 * (budgetOf(n) ?? 0))) || null, rctx = { ...ctx, ageTop };
@@ -344,6 +366,6 @@ export function runs(d, ctx) {
   // the shared axis: a second head row, the axis under the age head (the head names stay plain text)
   const ai = COLS.indexOf('age'), axis = ageTop ? `<tr class="raxis"><td colspan="${ai}"></td><td><div class="rage-bar"><span class="atrack">${ageAxis(ageTop)}</span></div></td><td colspan="${COLS.length - ai - 1}"></td></tr>` : '';
   const table = `<div class="tablecard runs-table"><table class="runtab" data-rows="runs"><thead><tr>${COLS.map(c => `<th>${esc(c)}</th>`).join('')}</tr>${axis}</thead><tbody>${rows}${lookMore}${empty}${wait}</tbody></table></div>`;
-  const doc = picked ? runDoc(picked, d, ctx) : pick ? missingDoc(pick, d, ctx, win) : '';
+  const doc = picked ? runDoc(picked, d, ctx) : pick ? missingDoc(pick, ctx) : '';
   return `<div class="phead pagehead" id="runs-head"><h2 class="ptitle">Runs</h2></div>${laneUndoBar(ctx.laneUndo)}${bar}${table}${doc}`;
 }
