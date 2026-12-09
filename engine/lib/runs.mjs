@@ -120,12 +120,14 @@ async function writeAtomicAsync(f, obj) { const t = `${f}.${process.pid}.tmp`; a
 
 // refresh only while the lock still names this run (a stop / stale break must not be undone). CI-47921379100: a beat refreshes the
 // locks after its .hb, on the beat's thread; writeAtomic's rename retry (40 x 25 ms) onto a lock file held open held each next .hb back
-// ~1.3 s, past the stale limit on a loaded runner: the lock goes through the .hb's own write (a few retries, then in place)
+// ~1.3 s, past the stale limit on a loaded runner. CI-48214747934: the .hb's own write still retried 4 x 25 ms - >= 100 ms each beat,
+// 390-690 ms on a loaded box (every wait oversleeps) - and the next .hb came late again: the lock takes one rename try, then in place.
+// A torn read meanwhile is safe: acquireLock refuses a lock that does not parse, refreshLock skips that one refresh
 export function refreshLock(file, run, extra = {}) {
   if (!file) return false;
   const cur = readJson(file);
   if (!cur || cur.run !== run) return false;
-  beatWrite(file, JSON.stringify({ ...cur, run, ...extra, ts: new Date().toISOString() }));
+  beatWrite(file, JSON.stringify({ ...cur, run, ...extra, ts: new Date().toISOString() }), { tries: 0 });
   return true;
 }
 export function releaseLock(file, run) {

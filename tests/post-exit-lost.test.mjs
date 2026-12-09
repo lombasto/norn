@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { startRun, sweepLost, endLost, hbPath } from '../engine/lib/runs.mjs';
+import { startRun, sweepLost, endLost, hbPath, refreshLock } from '../engine/lib/runs.mjs';
 import { record, loadState } from '../engine/lib/records.mjs';
 import { resultDir, writeResult } from '../engine/lib/result.mjs';
 import { settled } from './helpers/settled.mjs';
@@ -67,6 +67,21 @@ test('a lock held open by a reader: every beat still comes on time - the run end
   let it; try { it = await waitFor(() => { swept.push(...sweepLost(d.state, { staleMs: S, load: () => 0 })); const x = d.item(id); return settled(x) && x; }); } finally { fs.closeSync(fd); }
   assert.deepEqual(swept, []);
   assert.equal(it.state, 'exited'); assert.equal(it.end.outcome, 'handoff'); assert.equal(it.end.swept, undefined, 'its own end');
+});
+
+// CI-48214747934: the row above went red again. The lock refresh still retried its rename 4 x 25 ms (Atomics.wait) before the in-place
+// write: >= 100 ms on every beat with a reader on the lock, 390-690 ms on a loaded box (each wait oversleeps), and the next .hb came
+// past the 1 s limit. A refresh waits on nothing: the fastest of 5 stays under the 100 ms the 4 waits take at the least (POSIX: the
+// rename goes through), and the lock holds the new content
+test('a lock held open by a reader: its refresh waits on nothing - one rename try, then in place', () => {
+  const t = mkTmp('meta-lockheld-'), lf = path.join(t, 'wt.lock');
+  fs.writeFileSync(lf, JSON.stringify({ run: 'RUN-1', pid: 1, ts: new Date(0).toISOString() }));
+  const fd = fs.openSync(lf, 'r'), ms = [];
+  try { for (let i = 0; i < 5; i++) { const t0 = performance.now(); assert.equal(refreshLock(lf, 'RUN-1', { pid: 2 + i }), true); ms.push(performance.now() - t0); } } finally { fs.closeSync(fd); }
+  assert.ok(Math.min(...ms) < 100, `refresh ms: ${ms.map(m => m.toFixed(0)).join(' ')}`);
+  const cur = JSON.parse(fs.readFileSync(lf, 'utf8'));
+  assert.equal(cur.run, 'RUN-1'); assert.equal(cur.pid, 6); assert.ok(Date.parse(cur.ts) > 0);
+  assert.deepEqual(fs.readdirSync(t).filter(f => f.endsWith('.tmp')), [], 'no tmp left behind');
 });
 
 // the sweep cannot tell a frozen supervisor from a dead one; once the run's own result holds an outcome, that is the run's end
