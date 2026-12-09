@@ -168,7 +168,9 @@ export function forecastOf({ reading = null, api = null, budget = {}, now = Date
   const nx = Date.parse(reading?.next ?? ''), reset = Number.isFinite(nx) ? new Date(nx).toISOString() : null, resetMs = reset ? nx : null;
   const headroom = weekly !== null && stop !== null ? stop - weekly : null;
   // line = pre + the clock of lineAt + post: the dash re-draws the time in the viewer's zone
-  const f = { rate, cap, over: rate !== null && cap !== null ? rate > cap : null, rateOk: typeof reading?.rateOK === 'boolean' ? reading.rateOK : null, weekly, stop, headroom, reset, stopAt: null, line: '', costLine: null,
+  // rate-override S2: the owner's lift in force, from the reading (status.mjs usageSection): over stays the measured verdict, rateOk the lifted one
+  const lift = reading?.lift?.until ? { until: reading.lift.until, by: reading.lift.by ?? null } : null;
+  const f = { rate, cap, over: rate !== null && cap !== null ? rate > cap : null, rateOk: typeof reading?.rateOK === 'boolean' ? reading.rateOK : null, lift, weekly, stop, headroom, reset, stopAt: null, line: '', costLine: null,
     lineAt: null, linePre: '', linePost: '' };
   const at = (pre, ms, post = '') => { f.lineAt = new Date(ms).toISOString(); f.linePre = pre; f.linePost = post; f.line = `${pre}${dayClock(ms, now)}${post}`; };
   // API billing: the last 24 h of spend (the total the daily cap counts) against that cap; no weekly limit to forecast
