@@ -191,10 +191,10 @@ test('a grandchild that holds the runner\'s pipe under the default isolation han
   const pid = fs.readFileSync(held, 'utf8').trim(), line = r.stdout.split(/\r?\n/).find(l => l.startsWith('HANG RED: tests/fixtures/ci-suite-held/runner-held.test.mjs :: '));
   assert.ok(line, `a HANG line for the file\n${r.stdout}`);
   assert.match(line, /:: no exit within the 15 s per-file cap \(killed\); at the cap its test subprocess had ended, alive under it: /);
-  assert.match(line, new RegExp(`pid ${pid} node(\\.exe)? \\d+ s old "[^"]*node(\\.exe)? -e setTimeout\\(\\(\\) => \\{\\}, 120e3\\)" \\[parent gone\\]`), line);
+  assert.match(line, new RegExp(`pid ${pid} node(\\.exe)? \\d+ s old "[^"]*node(\\.exe)? -e setTimeout\\(\\(\\) => \\{\\}, 120e3\\) [^"]*" \\[parent gone\\]`), line);
   assert.match(line, /pid \d+ node(\.exe)? \d+ s old "[^"]*--test[^"]*" \[runner\]/, line);
   const home = os.homedir().split('\\').join('/').toLowerCase();
-  assert.ok(!line.split('\\').join('/').toLowerCase().includes(home), `no home path in the line: ${line}`);
+  assert.ok(!line.split('\\').join('/').toLowerCase().includes(home) && !line.toLowerCase().includes(os.userInfo().username.toLowerCase()), `no home path or user name in the line: ${line}`);
   assert.match(r.stdout, /ci-suite: 0 listed red\(s\), 0 new, \d+ leak\(s\), 1 hang\(s\)/);
 });
 
