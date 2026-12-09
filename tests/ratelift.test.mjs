@@ -22,7 +22,7 @@ async function waitFor(fn, ms = 30000) {
   const t0 = performance.now();
   for (;;) { const v = fn(); if (v) return v; if (performance.now() - t0 > ms) throw new Error('timeout waiting'); await sleep(50); }
 }
-const hhmm = ms => new Date(ms).toISOString().slice(11, 16) + 'Z';
+const isoMin = ms => new Date(ms).toISOString().slice(0, 16) + 'Z', hhmm = ms => isoMin(ms).slice(11);
 // $2 per 1 %, cap 0.43 %/h; `usd` of Opus 5.5 cache reads ($0.2 / M) 30 min ago over the trailing 2 h: $10 = 2.5 %/h, over the cap
 const budgetOf = (now, extra = {}) => ({ reset: '2026-11-04T08:00 local', calib_time_utc: new Date(now - 3 * H).toISOString().slice(0, 16) + 'Z', calib_pct: 10,
   usd_per_pct: 2, usage_rate_cap_pct_per_h: 0.43, max_claude_workers: 2, ...extra });
@@ -54,7 +54,7 @@ test('(1) over the cap with a lift in force: RATE_OK=1, the rate line says lifte
   assert.match(s.text, new RegExp(`^- trailing 2 h since .* = 2\\.50 %/h vs cap 0\\.43 -> over cap, lifted until ${hhmm(fx.now + 110 * 60000)} by owner -> Claude dispatch goes on\\r?$`, 'm'));
   const lines = s.text.split(/\r?\n/).filter(x => x.startsWith('- rate hold lifted:'));
   assert.equal(lines.length, 1, s.text);
-  assert.match(lines[0], new RegExp(`^- rate hold lifted: by owner since ${hhmm(fx.now - 10 * 60000)} until ${hhmm(fx.now + 110 * 60000)} \\(rate then 2\\.50 %/h vs cap 0\\.43; owner: go on past the cap\\); ends by itself; the weekly stop still holds$`));
+  assert.match(lines[0], new RegExp(`^- rate hold lifted: by owner since ${isoMin(fx.now - 10 * 60000)} until ${isoMin(fx.now + 110 * 60000)} \\(rate then 2\\.50 %/h vs cap 0\\.43; owner: go on past the cap\\); ends by itself; the weekly stop still holds$`));
 });
 
 test('(5) norn rate lift starts a held Claude run with no tick between, in two projects of one state root', async () => {
