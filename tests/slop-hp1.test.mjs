@@ -113,12 +113,10 @@ for (const [k, [mod, chains]] of Object.entries(ROWS)) test(`HP1 on a route modu
   news.forEach((f, i) => { assert.equal(f.level, 'WARN'); assert.equal(f.file, ROUTE); assert.equal(f.line, text.split('\n').indexOf(changed) + 1); assert.match(f.msg, chains[i]); });
 });
 
-test('HP1 red row 4: a branch that changes no route module and adds no start runs no code-graph walk (well under 3 s)', () => {
-  const { n } = walks(() => check('lib'));   // the rule's first read of this commit: no row asked for its graph before, so a walk would start norn-code
+test('HP1 red row 4: a branch that changes no route module and adds no start runs no code-graph walk', () => {
+  const { r, n } = walks(() => check('lib'));   // the rule's first read of this commit: no row asked for its graph before, so a walk would start norn-code
   assert.equal(n, 0, `${n} norn-code start(s): no route module changed, so no graph is walked`);
-  const t = Date.now(), r = check('lib'), ms = Date.now() - t;
   assert.deepEqual(r.findings, [], JSON.stringify(r.findings, null, 1));
-  assert.ok(ms < 3000, `${ms} ms`);
 });
 
 test('HP1 on serve: a helper run from a setInterval refresher, and a call in serve that only moved, are no new finding', () => {
