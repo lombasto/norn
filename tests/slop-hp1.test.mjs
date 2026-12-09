@@ -5,7 +5,9 @@
 // reads: engine/lib/slop/rules/HP1.json, engine/lib/codegraph.mjs, engine/code-rs/**
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import path from 'node:path';
+import cp, { spawnSync } from 'node:child_process';
+import { syncBuiltinESMExports } from 'node:module';
 import { loadRules, slopCheck } from '../engine/lib/slop/check.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 import { rustPart } from './helpers/rust.mjs';
@@ -66,6 +68,13 @@ const HP1Serve = { base: { [SERVER]: SRV([], ['    if (req.method === \'GET\') {
     ['    if (req.method === \'GET\') {', '      res.setHeader(\'x-branch\', branch);', '      res.end(gitHead());', '      return;', '    }']) } };
 /** HP1 alone over case k's head against its base */
 const check = (k, base = k) => slopCheck({ repo: repoOf(), base: `${base}/base`, head: `${k}/head`, rules: [HP1] });
+/** RM-b-105: a code-graph walk is a start of norn-code (codegraph.mjs io.code, its one spawnSync): f's result and the norn-code starts it
+ *  made, by a spy on spawnSync the engine's named import sees (syncBuiltinESMExports), undone after. This file's own git starts pass uncounted */
+const walks = f => {
+  const orig = cp.spawnSync; let n = 0;
+  cp.spawnSync = function (...a) { if (path.basename(String(a[0])).startsWith('norn-code')) n++; return orig.apply(this, a); }; syncBuiltinESMExports();
+  try { const r = f(); return { r, n }; } finally { cp.spawnSync = orig; syncBuiltinESMExports(); }
+};
 const lineOf = (text, part) => text.split('\n').findIndex(l => l.includes(part)) + 1;
 
 test('HP1 data: WARN, kind hotpath, the six process starts, depth 6, serve and every route module\'s GET the handlers, the log reads at depth 1; explain names what it cannot see', () => {
@@ -81,7 +90,8 @@ test('HP1 data: WARN, kind hotpath, the six process starts, depth 6, serve and e
 });
 
 test('HP1 hit (red row 1): a GET of a route module that newly calls a helper running spawnSync is one new WARN at the route line, naming the chain', () => {
-  const fx = HP1.fixture.hit, r = check('hit'), news = r.findings.filter(f => f.new);
+  const fx = HP1.fixture.hit, { r, n } = walks(() => check('hit')), news = r.findings.filter(f => f.new);
+  assert.ok(n >= 1, `${n} norn-code start(s): the first check of a commit walks its graph, so the count sees a walk`);
   assert.deepEqual(r.ran, ['HP1'], JSON.stringify(r.findings));
   assert.equal(news.length, 1, JSON.stringify(r.findings, null, 1));
   const [f] = news;
@@ -104,7 +114,8 @@ for (const [k, [mod, chains]] of Object.entries(ROWS)) test(`HP1 on a route modu
 });
 
 test('HP1 red row 4: a branch that changes no route module and adds no start runs no code-graph walk (well under 3 s)', () => {
-  check('lib');   // the repo and the rule's first read
+  const { n } = walks(() => check('lib'));   // the rule's first read of this commit: no row asked for its graph before, so a walk would start norn-code
+  assert.equal(n, 0, `${n} norn-code start(s): no route module changed, so no graph is walked`);
   const t = Date.now(), r = check('lib'), ms = Date.now() - t;
   assert.deepEqual(r.findings, [], JSON.stringify(r.findings, null, 1));
   assert.ok(ms < 3000, `${ms} ms`);
