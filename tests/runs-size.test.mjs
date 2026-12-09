@@ -3,7 +3,8 @@
 // nothing - each row's lane card carried the row's own progress a second time, each row its dwarf's whole look, each progress the brief's
 // Done line (a key read by no one). A card now borrows the row's progress on the page, a dwarf is named by id and each look said once
 // per answer (dwarves), the Done line is gone. The fixture is home b's live shape, SYNTHETIC: 12 lanes with a roadmap item each, 5 dwarves with
-// a look, 200 worker runs ended done or stopped (40 in the last 2 h, the rest in the last 24 h), each with a six-item brief and its notes.
+// a look, 200 worker runs ended done or stopped (40 in the last 2 h, the rest in the last 24 h), each with a six-item brief and its notes; one in six
+// still states its items, as live ended rows mostly show none.
 // reads: engine/dash/routes/runs.mjs, engine/dash/routes/lanes.mjs, engine/dash/pages/runs.mjs, engine/dash/cells.mjs, engine/dash/ui.mjs, engine/lib/progress.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -17,6 +18,7 @@ import { loadTab, loadParts, renderTab } from '../engine/dash/ui.mjs';
 const LANES = 12, DWARVES = 5, RUNS = 200, RECENT = 40, KB = BUDGETS.routes['/api/agents'].kb;
 const iso = t => new Date(t).toISOString().replace(/\.\d{3}Z$/, 'Z'), long = (w, n) => `${w}: ${Array.from({ length: n }, (_, i) => `word${i}`).join(' ')}`;
 const LOOK = { skin: 'fair', face: 'broad', eyes: 'grey', hair: 'blond', hairstyle: 'long', beard: 'full', moustache: 'walrus', headwear: 'horned', extra: 'earring', clothing: 'purple', armour: 'none', belt: 'red', boots: 'brown', tool: 'none' };
+const STATED = n => n % 6 === 0;   // live 9 Dec: items 114 B a row against about 750 B for a full list - about one ended run in six shows them
 const DONE = `${'x'.repeat(294)} done`, DW = Array.from({ length: DWARVES }, (_, i) => `dwarf-${i}-son-of-somebody`);
 /** home b's live shape on the fixture's kestrel: the crew with looks, lanes with a roadmap item each, ended runs with a brief and notes */
 function shape(f) {
@@ -34,7 +36,8 @@ function shape(f) {
     const id = `RUN-${100 + n}`, lane = `lane-${n % LANES}`, done = n % 4 !== 0, fw = p => path.join(p).split('\\').join('/');
     const end = n < RECENT ? now - (n + 1) * 150000 : now - 2.2 * 3600e3 - (n - RECENT) * 450000, brief = fw(path.join(dir, `task-${lane}-S${n}-brief.md`)), notes = fw(path.join(nd, `NOTES-S${n}.md`));
     fs.writeFileSync(brief, `# ${long(`${lane} S${n}`, 8)}\n## Checklist\n${[1, 2, 3, 4, 5, 6].map(i => `${i}. **Item ${i} of S${n}**: ${long('do', 10)}`).join('\n')}\nTime budget 60 min\nDone: ${DONE}\n`);
-    fs.writeFileSync(notes, `# ${lane} S${n}\n## Checklist\n${[1, 2, 3, 4, 5, 6].map(i => (done || i <= 4 ? `${i}. done - ${long('commit', 6)}` : i === 5 ? `${i}. not done - left for the next stage` : '')).filter(Boolean).join('\n')}\n`);
+    // live's share: one ended run in six still shows its items (its notes agree with its record); the rest have notes that no longer do
+    fs.writeFileSync(notes, STATED(n) ? `# ${lane} S${n}\n## Checklist\n${[1, 2, 3, 4, 5, 6].map(i => (done || i <= 4 ? `${i}. done - ${long('commit', 6)}` : i === 5 ? `${i}. not done - left for the next stage` : '')).filter(Boolean).join('\n')}\n` : `# ${lane} S${n}\n${long('built', 30)}\n`);
     evs.push({ ts: iso(end - 1500000), id, kind: 'run', ev: 'start', to: 'running', by: 'launcher', run: null, data: { kind: 'worker', executor: 'claude', lane, stage: `S${n}`, model: 'claude-opus-5-5', effort: 'high', brief, notes, dwarf: DW[n % DWARVES] } });
     evs.push({ ts: iso(end), id, kind: 'run', ev: 'end', to: 'exited', by: 'launcher', run: null, data: { exit: 0, outcome: done ? 'done' : 'stopped', why: long('ended', 6),
       checklist: done ? { done: 6, total: 6, not_done: 0, not_stated: 0 } : { done: 4, total: 6, not_done: 1, not_stated: 1 } } });
@@ -56,7 +59,7 @@ test('GET /api/agents on home b\'s live shape: each part inside its KB, a lane c
     const ours = d => d.tree.filter(n => /^RUN-[12]\d\d$/.test(n.id) && Number(n.id.slice(4)) >= 100 && Number(n.id.slice(4)) < 100 + RUNS);
     t.diagnostic(`${said(h2, '2 h')}; ${said(h24, '24 h')} - before S1: ${said(before(h2), '2 h')}; ${said(before(h24), '24 h')}; a row of the 24 h answer: ${(1024 * kb(h24) / h24.tree.length).toFixed(0)} B`);
     assert.deepEqual([ours(h2).length, ours(h24).length], [RECENT, RUNS], 'the shape\'s runs in each window');
-    const one = ours(h2)[0], perKey = Object.entries(one).map(([k, v]) => [k, Buffer.byteLength(JSON.stringify(v ?? null)) + k.length + 4]).sort((a, b) => b[1] - a[1]);
+    const one = ours(h2).find(n => STATED(Number(n.id.slice(4)) - 100)), perKey = Object.entries(one).map(([k, v]) => [k, Buffer.byteLength(JSON.stringify(v ?? null)) + k.length + 4]).sort((a, b) => b[1] - a[1]);
     t.diagnostic(`${one.id}: ${Buffer.byteLength(JSON.stringify(one))} B - ${perKey.map(([k, b]) => `${k} ${b}`).join(', ')}`);   // stage S2's table: the bytes per key of one row
     // the history part of the default window answers at most the route's KB; the 24 h one at most its share (the same KB a row)
     assert.ok(kb(h2) <= KB, `${said(h2, 'the 2 h history part')} (budget ${KB} KB)`);
