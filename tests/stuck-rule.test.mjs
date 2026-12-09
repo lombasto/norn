@@ -5,6 +5,7 @@
 // episode's, and a round that ended DONE with no commit is no round of a stuck episode (DEC-b-354); F1 drives the CLI on two state dirs.
 // S3b (DEC-b-394 'carry'): the item carries its approach reviews - the tree, road show, the brief in full, the notice and the wake.
 // S6 (TRIAGE-P9 N2): a done run linked by its run: link alone is ended by the next merge of its lane's deliverable.
+// S7 (TRIAGE-P12 3): so is one whose record has no base (unknown counts on both sides of the alarm).
 // reads: engine/bin/cmd/planning.mjs
 // reads: engine/lib/stuck.mjs
 // reads: engine/lib/roadmap.mjs
@@ -150,6 +151,23 @@ test('S6: a lane-linked item counts each merge once (a lane: and a run: link rea
   const rs = [laneRun(0), laneRun(0.5)], W = worldAt(rs, T0 + 5 * H, { dlv: [seaDlv(T0 + 2 * H)] });
   assert.deepEqual(reach(byRun(rs, ['lane:sea']), W).merges, [T0 + 2 * H]);
   assert.deepEqual(reach(byRun(rs), W).merges, [T0 + 2 * H]);
+});
+
+// S7 (TRIAGE-P12 3, RM-43): a run record of before 1 Dec has no base, so madeCommit cannot tell (null). The round rule counts it as a
+// round; its lane's merge must count against the alarm alike - only a run PROVEN to have built nothing brings no merge
+test('S7: a done run with no base on its record, linked by run: alone, whose lane\'s deliverable merged after it: reach(item, W).merges holds that merge', () => {
+  const r = laneRun(0, { base: null });
+  assert.equal(r.data.base, undefined);
+  assert.deepEqual(reach(byRun([r]), worldAt([r], T0 + 5 * H, { dlv: [seaDlv(T0 + 2 * H)] })).merges, [T0 + 2 * H]);
+});
+
+test('S7: RM-43\'s shape - three rounds on day 0 (a hand-off, two stops), two done runs with no base on day 6 whose lanes\' deliverables merged after them, now day 20: no flag, last_merge the later merge', () => {
+  const shore = ['handoff', 'stopped', 'stopped'].map((outcome, i) => laneRun(2 * i, { outcome, lane: 'shore', base: null }));
+  const sea = laneRun(6 * 24, { base: null }), bay = laneRun(6 * 24 + 3, { base: null, lane: 'bay' }), rs = [...shore, sea, bay], it = byRun(rs), now = T0 + 20 * D;
+  const bayDlv = at => ({ id: 'DLV-10', branch: 'norn/bay', lane: 'bay', state: 'merged', merges: [iso(at)] });
+  assert.deepEqual(derive(it, worldAt(rs, now)).stuck.flag?.why, ['3 days without a merge'], 'the control: the flag of today');
+  const s = derive(it, worldAt(rs, now, { dlv: [seaDlv(T0 + (6 * 24 + 2) * H), bayDlv(T0 + (6 * 24 + 5) * H)] })).stuck;
+  assert.equal(s.flag, null); assert.equal(s.last_merge, iso(T0 + (6 * 24 + 5) * H));
 });
 
 test('S3a F3: the brief\'s first diagnosis is the first ended round since the last merge, not of the item\'s whole history', () => {
