@@ -231,11 +231,13 @@ const ownWords = (o, now) => o.n == null ? ON_MAIN[o.on_main] ?? o.on_main : o.n
   : `${plural(o.n, 'commit')}, ${ON_MAIN[o.on_main] ?? o.on_main}${o.took?.pr ? `, taken by PR #${o.took.pr}` : o.took?.sha ? `, taken by ${o.took.sha.slice(0, 8)}` : ''}${o.took?.at ? ` ${fmtTime(o.took.at, now)}` : ''}`;
 const branchWords = b => `${b.name} · ${b.exists ? `+${b.ahead ?? '?'} / -${b.behind ?? '?'}` : 'gone'}${b.pr ? ` · PR #${b.pr.number} (${b.pr.state})` : ''}`;
 const wtWords = w => `${w.path} · ${!w.exists ? 'gone' : w.dirty == null ? 'not checked' : w.dirty ? plural(w.dirty, 'uncommitted file') : 'clean'}${w.live ? ` · used by ${w.live}` : ''}`;
-function closureKv(n) {
+// runs-size S2b: the row's closure is cut to what the closed row paints (work, reviewed, followed); own commits, branch, worktree and the
+// check time come from the loaded details only (dc, runDoc) - while they load or failed to, S2a's line stands where they go
+function closureKv(n, dc) {
   const c = n.closure, kv = (k, v) => v ? `<span class="mute">${k}</span><span>${v}</span>` : '';
-  return kv('work', closureCell(c)) + kv('reviewed', esc(reviewWords(c) || 'not reviewed')) + kv('followed', followedHtml(c, n)) + kv('own commits', esc(ownWords(c.own)))
-    + kv('branch', c.branch ? `<span class="mono">${esc(branchWords(c.branch))}</span>` : 'none') + kv('worktree', c.worktree ? `<span class="mono">${esc(wtWords(c.worktree))}</span>` : 'none')
-    + kv('checked', c.checked_at?.stale ? esc(`checked ${fmtMin(c.checked_at.age_ms / 60000)} ago`) : '');
+  return kv('work', closureCell(c)) + kv('reviewed', esc(reviewWords(c) || 'not reviewed')) + kv('followed', followedHtml(c, n)) + (!dc ? '' : kv('own commits', esc(ownWords(dc.own)))
+    + kv('branch', dc.branch ? `<span class="mono">${esc(branchWords(dc.branch))}</span>` : 'none') + kv('worktree', dc.worktree ? `<span class="mono">${esc(wtWords(dc.worktree))}</span>` : 'none')
+    + kv('checked', dc.checked_at?.stale ? esc(`checked ${fmtMin(dc.checked_at.age_ms / 60000)} ago`) : ''));
 }
 // runs-look S1 (DIR-a-112): each reason a run needs a look is one card - what was measured, compared with what, why it may be fine, the
 // fixes and the owner's moves (progress.mjs alarmWords / paceLook; an ended run's closure here); a tool-spam card adds its breakdown, so
@@ -245,11 +247,12 @@ const CLOSURE_LOOK = {
     act: ['open the worktree and commit or drop the files', 'resume its lane: the next run commits them'] },
   lost: { against: 'its own commits against every branch', fine: 'a rebase or squash may have carried the work under new commits', act: ['find the commit (git reflog) and push a branch', 'drop it if it was a probe'] },
   'off-main': { against: 'main, and every PR, run and deliverable that could carry it', fine: 'the work may be dropped on purpose, or a probe', act: ['open a PR from its branch (norn merge-land)', 'archive the lane if the work is dropped'] } };
-function closureLook(n) {
+// the branch's name is a detail (dc): the card names the branch once the details are in
+function closureLook(n, dc) {
   const c = n.closure, w = CLOSURE_LOOK[c?.state];
   if (!w || runStateOf(n) === 'running') return null;
   return { cls: LOOK_WORD[c.state], words: c.state === 'dirty' ? 'it ended with uncommitted work' : c.state === 'lost' ? 'its commits are on no branch' : 'its work is not on main',
-    numbers: [c.words, c.branch ? `branch ${branchWords(c.branch)}` : null].filter(Boolean).join(' · '), against: w.against, fine: w.fine, fixes: [], act: w.act };
+    numbers: [c.words, dc?.branch ? `branch ${branchWords(dc.branch)}` : null].filter(Boolean).join(' · '), against: w.against, fine: w.fine, fixes: [], act: w.act };
 }
 const pctOf = x => (fin(x) ? `${Math.round(x * 100)} %` : dash);
 const tab = (cap, rows) => rows.length ? `<table class="rd-tab small"><caption>${cap}</caption>${rows.map(r => `<tr>${r.join('')}</tr>`).join('')}</table>` : '';
@@ -275,13 +278,15 @@ function lookCard(a, now, id, px) {
 // = failed, with Retry; else the answer. A running or queued run's row is whole (the live part repaints it): it asks nothing
 const detOf = (ctx, project, id) => (ctx.runDet?.key === `${project}|${id}` ? ctx.runDet.v : undefined);
 const asksDet = n => feedable(n) && !['running', 'queued'].includes(runStateOf(n));
-// the row's keys come fresh with each history part; the details fill the rest (the closure's own commits, worktree, check time ...)
-const withDet = (row, full) => ({ ...full, ...row, ...(full.closure || row.closure ? { closure: { ...full.closure, ...row.closure } } : {}) });
+// the row's keys come fresh with each history part; the details fill the rest (speed, saved, the Facts keys). The row's children are cut to
+// { id, kind, state }: the details' carry each subagent's type, description and last line (Facts). The closure's loaded facts: runDoc's dc
+const withDet = (row, full) => ({ ...full, ...row, children: full.children });
 const unreadLine = (n, dv) => (dv === undefined || dv === null ? '<p class="small mute rd-loading">loading its details ...</p>' : dv.error ? `<p class="small">${unreadWords(dv.error, n.id, n.project)}</p>` : '');
 const unreadWords = (e, id, project) => `${chip('bad', 'not loaded')} <span class="small">${esc(e)}</span> <button class="lnk" data-act="run-detail" data-run="${esc(id)}" data-project="${esc(project)}">Retry</button>`;
 function runDoc(n, d, ctx) {
   const v = viewOf(n.id), sec = v.view === 'activity' || v.view === 'feed' ? 'live' : v.view, now = ctx.now, s = runStateOf(n), live = s === 'running', g = n.progress, p = g?.pace, at = `data-project="${esc(n.project)}" data-run="${esc(n.id)}"`, px = pageProse(ctx, n.project);
   const asks = asksDet(n), dv = asks ? detOf(ctx, n.project, n.id) : null, unread = asks ? unreadLine(n, dv) : '', need = asks && dv === undefined;
+  const dc = asks ? dv?.run?.closure ?? null : n.closure;   // the closure's loaded facts: a run that asks nothing has its row whole
   const follow = n.handoff?.run && n.handoff.run !== n.id ? `<button data-act="run-open" data-run="${esc(n.handoff.run)}">Follow ${esc(n.handoff.run)}</button>` : '';
   const acts = [live ? (n.pause ? pauseAct(n.pause, n.project, n.id) : `<button class="ghost" data-act="run-pause" ${at} title="Ask ${esc(n.id)} to stop at a clean point and hand off">Pause</button>`) : '',
     live && RUN_ID.test(n.id) ? `<button class="danger" data-act="stop" ${at} title="Stop ${esc(n.id)} now (asks what is meant by it)">Stop</button>` : '',
@@ -289,7 +294,7 @@ function runDoc(n, d, ctx) {
     `<button class="ghost" data-act="run-link" data-run="${esc(n.id)}">Copy link</button>`].filter(Boolean).join('');
   const head = `<header class="rd-head"><div class="rd-title"><h2>${projTag(ctx, n.project)}${who(n)}</h2>${stateChip(n)}${live ? paceChip(n) : ''}${homeChip(n)}${n.dod_ready || n.dod ? dodChips(n.dod_ready, n.dod) : ''}${critiqueChip(n.critique)}${guardChips(n, d)}<span class="spacer"></span>${CLOSE}</div>
     ${viewBar(v.view)}<div class="small rd-sub">${laneCard(n.lane_card, runLane(n), n.progress)} ·${exChip(n.executor, n.model, n.effort)}${n.agent ? ` · <span class="mono">${esc(n.agent)}</span>` : ''}</div><div class="rd-acts">${acts}</div></header>`;
-  const alarms = [live ? g?.look : null, ...(g?.alarms || []), closureLook(n)].filter(Boolean).map(a => lookCard(a, now, n.id, px)).join('');
+  const alarms = [live ? g?.look : null, ...(g?.alarms || []), closureLook(n, dc)].filter(Boolean).map(a => lookCard(a, now, n.id, px)).join('');
   // C's session beads: one per session of the stage, the hand-offs between them; the last one is this session
   const beads = fin(p?.sessions) && p.sessions > 0 ? `<span class="beads" role="img" aria-label="${esc(`session ${p.sessions}${p.handoffs ? `, ${p.handoffs} hand-off${p.handoffs === 1 ? '' : 's'}` : ''}`)}">${Array.from({ length: Math.min(8, p.sessions) }, (_, i) => `<i${i === Math.min(8, p.sessions) - 1 ? ' class="now"' : ''}></i>`).join('')}</span><span class="small mute">session ${p.sessions}</span>` : '';
   // its subagents, counted, and the way into their feeds: the drawer's Feed view, whose subagent bar switches the stream (runs-feed.mjs)
@@ -305,7 +310,7 @@ function runDoc(n, d, ctx) {
     <span class="mute">ran</span><span>${rtime(n, now)}${fin(runTimes(n, now).ended_min) ? ` · ended ${fmtMin(runTimes(n, now).ended_min)} ago` : ''}</span>
     ${n.saved ? `<span class="mute">saved</span><span class="rd-saved">${esc(n.saved)}</span>` : ''}
     ${g?.total ? `<span class="mute">items</span><span>${count(n)}</span>` : ''}${n.dod_ready || n.dod ? `<span class="mute">tests</span><span>${dodChips(n.dod_ready, n.dod)}</span>` : ''}
-    ${n.handoff ? `<span class="mute">next</span><span>${hoChip(n.handoff, n.id)}</span>` : ''}${n.closure ? closureKv(n) : ''}</div>${unread}</section>` : '';
+    ${n.handoff ? `<span class="mute">next</span><span>${hoChip(n.handoff, n.id)}</span>` : ''}${n.closure ? closureKv(n, dc) : ''}</div>${unread}</section>` : '';
   const list = (g?.items || []).length ? `<section class="rd-sec"><h3>Checklist <span class="small mute">${esc(`${g.done ?? 0} of ${g.total ?? g.items.length}`)}</span></h3>
     ${live && g.line ? `<p class="small rd-now"><b>Now</b> ${esc(g.line)}</p>` : ''}<ol class="rd-items">${g.items.slice(0, FOLD).map(itemLi).join('')}</ol>
     ${g.items.length > FOLD ? `<details class="rd-more"><summary class="small">${g.items.length - FOLD} more</summary><ol class="rd-items rd-rest" start="${FOLD + 1}">${g.items.slice(FOLD).map(itemLi).join('')}</ol></details>` : ''}

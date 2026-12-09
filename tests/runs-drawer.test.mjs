@@ -119,13 +119,16 @@ test('run-closure S2: an ended row leads with its Done check, never "no checklis
   assert.match(doc, /<li class="it-skipped"><span class="small mute">not done<\/span> item 5 <span class="small">- moved to S3<\/span><\/li>/);
 });
 
+// runs-size S2b: the row is cut (the closed row's closure keys); own commits, branch, worktree and the check time come with the details (runDet)
 test('run-closure S4: the Result block says reviewed, followed, own commits, branch, worktree, and how old the git facts are past 20 min', () => {
   const d = data(), c = { state: 'carried', mark: { shape: 'arrow-ring', tone: 'blue' }, words: '3 commits not on main, carried by RUN-9 (queued)',
     reviewed: { kind: 'acted', by: 'RUN-8', refs: ['DEC-737'] }, followed: { kind: 'later', id: 'RUN-9', words: 'followed by RUN-9 (queued)' },
     own: { n: 3, on_main: 'no', how: null, took: null }, branch: { name: 'norn/old', exists: true, ahead: 7, behind: 0, pr: { number: 12, state: 'open' } },
     worktree: { path: 'C:/wt/old', exists: true, dirty: 0, live: null }, checked_at: { at: ago(35), age_ms: 35 * 60000, stale: true } };
-  d.tree[1] = { ...d.tree[1], stop: { ev: 'end', by: 'launcher', why: 'the Scope it read is stale' }, closure: c };
-  const doc = docOf(renderTab('runs', d, { now: NOW, projects: [], runsView: runsViewOf(new URLSearchParams()), run: 'RUN-1' }));
+  const cut = { state: c.state, mark: c.mark, words: c.words, reviewed: c.reviewed, followed: c.followed, branch: { exists: true, ahead: 7, behind: 0 } };
+  d.tree[1] = { ...d.tree[1], stop: { ev: 'end', by: 'launcher', why: 'the Scope it read is stale' }, closure: cut };
+  const det = cl => ({ key: 'kestrel|RUN-1', v: { run: { ...d.tree[1], closure: cl }, dwarves: {} } });
+  const doc = docOf(renderTab('runs', d, { now: NOW, projects: [], runsView: runsViewOf(new URLSearchParams()), run: 'RUN-1', runDet: det(c) }));
   const res = doc.match(/<section class="rd-sec" id="run-result">[^]*?<\/section>/)[0];
   assert.match(res, /work<\/span><span><span class="closure c-carried"><svg[^]*carried by RUN-9/);
   assert.match(res, /reviewed<\/span><span>reviewed DEC-737/);
@@ -134,8 +137,21 @@ test('run-closure S4: the Result block says reviewed, followed, own commits, bra
   assert.match(res, /branch<\/span><span><span class="mono">norn\/old · \+7 \/ -0 · PR #12 \(open\)/);
   assert.match(res, /worktree<\/span><span><span class="mono">C:\/wt\/old · clean/);
   assert.match(res, /checked 35 min ago/);
-  const fresh = docOf(renderTab('runs', { ...d, tree: [d.tree[0], { ...d.tree[1], closure: { ...c, checked_at: { ...c.checked_at, stale: false } } }] }, { now: NOW, projects: [], runsView: runsViewOf(new URLSearchParams()), run: 'RUN-1' }));
+  const fresh = docOf(renderTab('runs', d, { now: NOW, projects: [], runsView: runsViewOf(new URLSearchParams()), run: 'RUN-1', runDet: det({ ...c, checked_at: { ...c.checked_at, stale: false } }) }));
   assert.doesNotMatch(fresh, /checked \d/, 'fresh facts: no age line');
+  // while the details load: the row's work / reviewed / followed and the loading line, nothing drawn from a key the row does not carry
+  const wait = docOf(renderTab('runs', d, { now: NOW, projects: [], runsView: runsViewOf(new URLSearchParams()), run: 'RUN-1' })).match(/<section class="rd-sec" id="run-result">[^]*?<\/section>/)[0];
+  assert.match(wait, /reviewed<\/span><span>reviewed DEC-737[^]*followed<\/span><span>followed by[^]*rd-loading/);
+  assert.deepEqual(['undefined', 'own commits', 'worktree', '>branch<', 'checked'].filter(x => wait.includes(x)), [], 'loading: none of the loaded facts');
+});
+
+// runs-size S2b round 2: the row's children are cut to { id, kind, state }; a loaded drawer's Facts list each subagent's words from the details
+test('runs-size S2b: a loaded drawer lists each subagent\'s type, description and last line from the details', () => {
+  const d = data(), kid = { id: 'a1', kind: 'subagent', state: 'done' };
+  d.tree[1] = { ...d.tree[1], children: [kid] };
+  const runDet = { key: 'kestrel|RUN-1', v: { run: { ...d.tree[1], children: [{ ...kid, agentType: 'Explore', description: 'find the readers', last: ago(65) }] }, dwarves: {} } };
+  const facts = docOf(renderTab('runs', d, { now: NOW, projects: [], runsView: runsViewOf(new URLSearchParams()), run: 'RUN-1', runDet })).match(/<div class="kv small rd-facts">[^]*?<\/section>/)?.[0] ?? '';
+  assert.match(facts, /<ul class="rd-kids"><li><b>Explore<\/b> <span class="mute">find the readers<\/span>/);
 });
 
 // runs-look S1 (DIR-a-112): the owner could not tell from "69 % of its cache reads are tool output (Bash 64 %)" whether that was the

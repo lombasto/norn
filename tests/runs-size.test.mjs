@@ -61,6 +61,13 @@ const kb = d => Buffer.byteLength(JSON.stringify(d)) / 1024, said = (d, w) => `$
 const before = ({ dwarves, ...d }) => ({ ...d, tree: d.tree.map(n => { const g = n.progress && { ...n.progress, done_line: n.kind === 'checkin' ? null : DONE };
   return { ...n, dwarf: n.dwarf ? dwarves[n.dwarf] : n.dwarf, ...(g ? { progress: g } : {}), ...(n.lane_card ? { lane_card: { ...n.lane_card, progress: g ?? null } } : {}) }; }) });
 const nodes = ns => ns.flatMap(n => [n, ...nodes(n.children || [])]);   // every node of a tree at any depth
+// runs-size S2b (PLAN-S2 2): an ended row's keys - what the closed row paints, its Lane cell's hover card included; the drawer's are GET /api/run's
+const ROW = 'id,project,dwarf,kind_word,agent,priority,kind,executor,lane,stage,model,effort,state,outcome,stop,dod,dod_ready,started,ended,acts,handoff,guard,pause,lane_card,lane_acts,look,look_more,home,readonly,role,children,progress,closure'.split(',');
+const PROG = ['line', 'done', 'total', 'items', 'alarms', 'pace', 'slow'], PACE = ['budget_min', 'handoffs', 'words'], CLOSURE = ['state', 'mark', 'words', 'reviewed', 'followed', 'branch'], BRANCH = ['exists', 'ahead', 'behind'], CHILD = ['id', 'kind', 'state'];
+/** the keys of an ended row outside those lists, each with its path ('progress.pace.state') */
+const extra = n => { const out = (x, ks, at) => Object.keys(x ?? {}).filter(k => !ks.includes(k)).map(k => at + k);
+  return [...out(n, ROW, ''), ...out(n.progress, PROG, 'progress.'), ...out(n.progress?.pace, PACE, 'progress.pace.'), ...out(n.progress?.slow, ['line'], 'progress.slow.'),
+    ...out(n.closure, CLOSURE, 'closure.'), ...out(n.closure?.branch, BRANCH, 'closure.branch.'), ...(n.children || []).flatMap(k => out(k, CHILD, `child ${k.id}.`))]; };
 
 test('GET /api/agents on home b\'s live shape: each part inside its KB, a lane card without the row\'s progress, a dwarf by id, no Done line; the page draws the same', { timeout: 240000 }, async t => {
   const f = await fixture();
@@ -94,5 +101,46 @@ test('GET /api/agents on home b\'s live shape: each part inside its KB, a lane c
     assert.ok(row.includes(`data-dwarf="${one.dwarf}"><span class="dwarf-tile"`), `${one.id}: its dwarf with the tile of its look`);
     // the brief's Done line: read by no one, sent by no one
     for (const [w, x] of [['2 h', h2], ['24 h', h24], ['live', live]]) assert.ok(!JSON.stringify(x).includes(DONE), `${w}: no brief's Done line in the answer`);
+    // S2b: an ended row of either history part carries no key outside the closed row's lists (every root of a history part is ended)
+    t.diagnostic(`S2b: 2 h ${kb(h2).toFixed(1)} KB, 24 h ${kb(h24).toFixed(1)} KB - S1 measured 91.0 / 435.6 KB (NOTES-S1), PLAN-S2's model after S2b about 62 / 291 KB`);
+    for (const [w, x] of [['2 h', h2], ['24 h', h24]]) assert.deepEqual(x.tree.filter(n => extra(n).length).map(n => `${n.id}: ${extra(n).join(' ')}`).slice(0, 3), [], `${w}: an ended row's keys are the closed row's`);
+    // ... and the drawer's keys are in GET /api/run's answer for that run: the closure whole, speed and saved when it has them, the Facts keys
+    const full = (await get(`/api/run?project=kestrel&run=${one.id}`)).run;
+    assert.deepEqual(['own', 'worktree', 'checked_at', 'why', 'carried_by'].filter(k => !(k in (full.closure ?? {}))), [], `${one.id}: /api/run's closure whole`);
+    assert.deepEqual(['ctx', 'ctx_peak', 'ctx_limit', 'ctx_hard', 'tokens', 'tokens_src', 'cacheR', 'burn30', 'critique', 'ran_min', 'budget_min'].filter(k => !(k in full)), [], `${one.id}: /api/run's Facts keys`);
+    assert.ok(!('speed' in full) || typeof full.speed.line === 'string', `${one.id}: speed or none`); assert.ok(!('saved' in full) || typeof full.saved === 'string', `${one.id}: saved or none`);
+    // S2b round 2: the drawer of the CUT row in its three states. Loading (no details) and not loaded (an error): the closure's work /
+    // reviewed / followed from the row and S2a's line where the rest goes - no own commits, branch or worktree that is only not loaded yet.
+    // Loaded: those from the details
+    const key = `kestrel|${one.id}`, result = h => h.slice(h.indexOf('id="run-doc"')).match(/<section class="rd-sec" id="run-result">[^]*?<\/section>/)?.[0] ?? '';
+    const open = runDet => renderTab('runs', d, { project: 'kestrel', now, run: one.id, runDet });
+    for (const [w, runDet, line] of [['loading', undefined, /rd-loading/], ['not loaded', { key, v: { error: 'the server is gone' } }, /not loaded<\/span>[^]*?Retry/]]) {
+      const h = open(runDet), res = result(h);
+      for (const k of ['work', 'reviewed', 'followed']) assert.match(res, new RegExp(`<span class="mute">${k}</span>`), `${w}: the closure's ${k}`);
+      assert.match(res, line, `${w}: S2a's line`);
+      assert.deepEqual(['undefined', 'own commits', 'worktree', '>branch<', '>checked<'].filter(x => res.includes(x)), [], `${w}: nothing that is only not loaded yet`);
+      assert.ok(!h.slice(h.indexOf('id="run-doc"')).includes('undefined'), `${w}: no undefined in the drawer`);
+    }
+    const res = result(open({ key, v: await get(`/api/run?project=kestrel&run=${one.id}`) })), fb = full.closure.branch;
+    assert.match(res, /<span class="mute">own commits<\/span><span>[^<]+<\/span>/, 'loaded: own commits from the details');
+    assert.match(res, fb ? new RegExp(`<span class="mute">branch</span><span><span class="mono">${fb.name}`) : /<span class="mute">branch<\/span><span>none/, 'loaded: the branch with its name');
+    assert.match(res, /<span class="mute">worktree<\/span>/, 'loaded: the worktree'); assert.ok(!res.includes('undefined') && !res.includes('rd-loading'), 'loaded: no undefined, no loading line');
+  } finally { await f.done(); }
+});
+
+// S2b round 2: another home's ended helper run keeps `role` on its cut row - runKindOf reads it - so the page draws it as a helper
+test('GET /api/agents: another home\'s ended helper run keeps role; the page draws it as a helper (the agent cell, the kind chip\'s count)', { timeout: 120000 }, async () => {
+  const f = await fixture({ synced: true });
+  try {
+    const B = path.join(f.root, 'home-b', 'kestrel'), R = e => record(B, e, { views: false });
+    const id = R({ kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane: 'slop', role: 'helper' } }).id;
+    R({ kind: 'run', ev: 'end', id, by: 'launcher', data: { exit: 0, outcome: 'done' } });
+    fs.copyFileSync(path.join(B, 'runs.jsonl'), path.join(f.pa.state, 'homes', 'b', 'copy', 'runs.jsonl'));
+    const h = (await f.get('/api/agents?project=kestrel&part=history')).data, n = h.tree.find(x => x.id === id);
+    assert.deepEqual([n?.home, !!n?.ended, n?.role], ['b', true, 'helper'], `${id}: b's ended helper run with its role (${JSON.stringify(n)})`);
+    const html = renderTab('runs', h, { project: 'kestrel', now: Date.now() }), row = html.match(new RegExp(`<tr class="rrow[^"]*" id="node-${id}"[^]*?<!--/row-->`))?.[0] ?? '';
+    assert.match(row, /<td class="ragent" data-label="agent"><span class="small mute">helper<\/span>/, `${id}: its agent cell says helper`);
+    const helpers = h.tree.filter(x => x.kind === 'helper' || x.id === id).length;   // the fixture's own helpers and b's
+    assert.match(html, new RegExp(`data-show="helper" aria-pressed="[a-z]+">helper <b>${helpers}</b>`), `the helper chip counts ${id}`);
   } finally { await f.done(); }
 });

@@ -183,15 +183,19 @@ test('a crash is its exit (source exit), whatever result it wrote', async () => 
 });
 
 // readable-text S4 (PLAN section 5, RM-b-30): the run's own summary line (norn done --summary, kept on its end) reaches the run document: the
-// Runs page's answer carries it on an ended run's node (once only a lane's Details read it); a running run has none
-test('readable-text S4: /api/agents carries an ended run\'s own summary; a running run has none', { timeout: 120000 }, async () => {
+// run's details carry it (GET /api/run, the drawer's load; once only a lane's Details read it) - the ended row of the history part is cut
+// (runs-size S2b) and has no summary key; a running run has none
+test('readable-text S4: /api/run carries an ended run\'s own summary, its row none; a running run has none', { timeout: 120000 }, async () => {
   const f = await fixture();
   try {
     const S = f.pa.state, id = record(S, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane: 'gen' } }).id, sum = 'RM-b-9 contract: K16 31->0; pushed bc77b18';
     record(S, { kind: 'run', ev: 'end', id, by: 'launcher', data: { exit: 0, outcome: 'done', summary: sum } });
     const { status, data } = await f.get('/api/agents?project=kestrel&part=history');
     assert.equal(status, 200);
-    assert.equal(data.tree.find(n => n.id === id)?.summary, sum, 'the ended run: its summary');
+    const row = data.tree.find(n => n.id === id);
+    assert.ok(row && !('summary' in row), `the ended row: no summary key: ${JSON.stringify(row)}`);
+    const one = await f.get(`/api/run?project=kestrel&run=${id}`);
+    assert.equal(one.status, 200); assert.equal(one.data.run.summary, sum, 'the ended run\'s details: its summary');
     const live = (await f.get('/api/agents?project=kestrel&part=live')).data.tree.filter(n => n.state === 'running' && !n.readonly);
     assert.ok(live.length && live.every(n => !('summary' in n)), 'a running run: no summary key');
   } finally { await f.done(); }
