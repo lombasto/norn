@@ -5,7 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { workOf, gatherIntents } from '../engine/lib/intents.mjs';
+import { workOf, gatherIntents, briefIntent } from '../engine/lib/intents.mjs';
 import { record } from '../engine/lib/records.mjs';
 import { overlapOf, wholeRepo, scopeOf, whyOf } from '../engine/lib/collide.mjs';
 import { claimHold, workKey } from '../engine/lib/claims.mjs';
@@ -62,4 +62,26 @@ test('a deliverable created by stage A, merged, then done again by stage B: the 
   record(state, { kind: 'deliverable', ev: 'done', id: d, by: 'launcher', data: { run: b, tip: 'bbb', delivers: 'B2' } });
   const [x] = gatherIntents({ state, repo: null }).intents.filter(y => y.lane === 'looks');
   assert.deepEqual([x.state, x.dlv, x.run, x.stage, x.scope, x.tip], ['unlanded', d, b, 'B2', ['web/cwindow.mjs'], 'bbb']);
+});
+
+// collide-part S1 (COL-b-811): `linked` - the open items that name the lane (a lane: link, this home's lane:<home>/<lane>, or a run: link
+// to any run of the lane); a lane that only names the id in its brief's title holds it in `items`, not in `linked`
+test('gatherIntents: a lane the item links, a lane with a linked run, a lane linked as <home>/<lane> carry it in linked; a title-only lane has it in items only; briefIntent with item: in linked', () => {
+  const state = path.join(t, 'state-linked'); fs.mkdirSync(state, { recursive: true });
+  const brief = (n, title) => { const f = path.join(t, `linked-${n}.md`); fs.writeFileSync(f, `# ${title}\nScope: x/${n}.mjs\nTests: none\nDone: d\n`); return f; };
+  const run = (lane, ev = 'start') => record(state, { kind: 'run', ev, by: 'launcher', data: { kind: 'worker', executor: 'fake', lane, stage: 'S1', brief: brief(lane, `task ${lane}`) } }).id;
+  const old = run('b'); record(state, { kind: 'run', ev: 'end', id: old, by: 'launcher', data: { outcome: 'done', exit: 0 } });
+  const th = record(state, { kind: 'item', ev: 'create', by: 'owner', data: { kind: 'theme', title: 'T' } }).id;
+  const rm = record(state, { kind: 'item', ev: 'create', by: 'owner', data: { kind: 'item', title: 'one item', parent: th, links: ['lane:a', `run:${old}`, 'lane:h/d', 'lane:z/e'] } }).id;
+  run('a'); run('b', 'queue'); run('d'); run('e');
+  const c = record(state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'fake', lane: 'c', stage: 'S1', brief: brief('c', `task c (${rm})`) } }).id;
+  const g = gatherIntents({ state, repo: null, home: 'h' }), of = lane => g.intents.find(x => x.lane === lane);
+  for (const l of ['a', 'b', 'd']) assert.deepEqual(of(l).linked, [rm], l);
+  assert.deepEqual(of('e').linked, [], 'another home\'s lane name is not this lane');
+  assert.deepEqual([of('c').run, of('c').items, of('c').linked], [c, [rm], []]);
+  const me = briefIntent({ lane: 'f', brief: brief('f', 'task f'), item: rm, home: 'h' }, g);
+  assert.deepEqual([me.items, me.linked], [[rm], [rm]]);
+  assert.deepEqual(briefIntent({ lane: 'b', brief: brief('b2', 'task b'), home: 'h' }, g).linked, [rm], 'a new run of a lane whose run the item links');
+  record(state, { kind: 'item', ev: 'drop', id: rm, by: 'owner', data: { why: 'not wanted', ref: 'DEC-1' } });
+  assert.deepEqual(gatherIntents({ state, repo: null, home: 'h' }).intents.find(x => x.lane === 'a').linked, [], 'a dropped item names no lane');
 });

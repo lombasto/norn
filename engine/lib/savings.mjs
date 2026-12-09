@@ -14,6 +14,8 @@
 // priced apart (`checkins`): net = saved - check-in cost, shown as it is when negative (Q-b-14). Node built-ins only.
 // savings S2: the tick (tickSavings, at most once an hour) stores the reading in <state>/savings.json for the Spend page, which reads it and
 // never replays a transcript inside a request (RM-b-82), and one line per closed week in savings-weeks.jsonl (storeSavings).
+// savings S3 (SAVINGS.md 7.2 to 7.4): replay splits the plain cost by session (`per`), so a unit row carries a figure per run (`per_run`);
+// laneLine / runLine / weekLine are the words of `norn savings --lane | --run | --weeks` (the Lanes row and the Runs drawer: S3b).
 import path from 'node:path';
 import fs from 'node:fs';
 import { transcriptTrace, runTranscript } from './standing.mjs';
@@ -87,12 +89,13 @@ function readClass(t, r, seenBefore) {
 }
 
 // ---------- the replay ----------
-/** unit: [{ run, m }] in start order; v: { A, W, drop } -> { usd, compactions, peak, dropped } (the plain session's cost and context) */
+/** unit: [{ run, m }] in start order; v: { A, W, drop } -> { usd, per (what each session adds to usd), compactions, peak, dropped } (the plain session's cost and context) */
 export function replay(unit, v) {
   let usd = 0, compactions = 0, peak = 0, dropped = 0, E = null, C0 = null;
-  const seen = new Set();   // files read by earlier sessions of the unit
+  const seen = new Set(), at = [];   // files read by earlier sessions of the unit; usd at each session's start
   for (let s = 0; s < unit.length; s++) {
     const { run, m } = unit[s], calls = m.calls;
+    at.push(usd);
     usd += callsUsd(m.sub);   // subagents: the same in a plain session
     if (!calls.length) continue;
     C0 ??= calls[0].ctx;
@@ -119,7 +122,7 @@ export function replay(unit, v) {
     E = L.ctx + L.out + off;
     for (const x of here) seen.add(x);
   }
-  return { usd, compactions, peak, dropped };
+  return { usd, per: at.map((a, s) => (at[s + 1] ?? usd) - a), compactions, peak, dropped };
 }
 
 // ---------- units ----------
@@ -182,17 +185,21 @@ function projectOf(p, { now, since, ro, memo }) {
   const units = results.stage.map(({ u, x }) => {
     const ps = A_POINTS.flatMap(A => [true, false].map(drop => x.by[vkey(A, drop)].usd)), c = x.by[vkey(A_CENTRAL, true)], d = u.runs[0].data || {};
     return { key: u.key, lane: d.lane ?? null, stage: d.stage ?? null, sessions: u.runs.length, runs: u.runs.map(r => r.id), actual_usd: x.actual, plain_usd: c.usd,
-      plain_low: Math.min(...ps), plain_high: Math.max(...ps), saved_usd: c.usd - x.actual, peak: x.peak, plain_peak: c.peak };
+      plain_low: Math.min(...ps), plain_high: Math.max(...ps), saved_usd: c.usd - x.actual, peak: x.peak, plain_peak: c.peak,
+      per_run: u.runs.map((r, i) => { const xs = A_POINTS.flatMap(A => [true, false].map(drop => x.by[vkey(A, drop)].per[i]));
+        return { id: r.id, actual_usd: measured.get(r.id).usd, plain_usd: c.per[i], plain_low: Math.min(...xs), plain_high: Math.max(...xs) }; }) };
   }).sort((a, b) => b.saved_usd - a.saved_usd);
   return { project: p.project, runs: work.length, actual_usd: actual, cli_usd: cliUsd, priced_ratio: cliUsd > 0 ? runsUsd(cli) / cliUsd : null,
     plain, saved, checkins, net: { low: saved.low - checkins.usd, central: saved.central - checkins.usd, high: saved.high - checkins.usd },
-    what_if: { lane: whatIf('lane'), all: whatIf('all'), a: WHAT_IF_A }, units, counts: countsOf(p, inWin, since, now), unmeasured: ended.length - ok.length };
+    what_if: { lane: whatIf('lane'), all: whatIf('all'), a: WHAT_IF_A }, units, counts: countsOf(p, inWin, since, now), unmeasured: ended.length - ok.length,
+    unmeasured_runs: ended.filter(r => !measured.has(r.id)).map(r => r.id) };
 }
 
 /**
  * parts: [{ project, items (fold items), state (its state dir: ctx/ orders, guard.jsonl) }] (as usageWeek); o: { now, since | days (7), projectsDir,
  * cache (transcript tails), memo (ended units) } -> { now, since, days, window, projects: [{ project, runs, actual_usd, cli_usd, priced_ratio,
- * plain, saved, net: { low, central, high }, checkins: { ticks, usd }, what_if: { lane, all: { low, high }, a (the compaction points it spans) }, units, counts, unmeasured }], method }
+ * plain, saved, net: { low, central, high }, checkins: { ticks, usd }, what_if: { lane, all: { low, high }, a (the compaction points it spans) }, units (per lane + stage,
+ * each with per_run: [{ id, actual_usd, plain_usd, plain_low, plain_high }]), counts, unmeasured, unmeasured_runs (their ids) }], method }
  */
 export function savingsOf(parts, o = {}) {
   const now = o.now ?? Date.now(), since = o.since ?? now - (o.days ?? 7) * DAY, ro = { projectsDir: o.projectsDir, cache: o.cache || new Map() }, memo = o.memo || new Map();
@@ -207,35 +214,71 @@ const HOUR = 3600000, MONDAY = Date.parse('1970-01-05T00:00:00Z');   // no plan 
 /**
  * a savingsOf reading -> savings.json (whole, atomic: the dashboard reads it at any moment), and the week that closed last (at the plan
  * reset, o.resetAt, else Monday 00:00Z) its one line in savings-weeks.jsonl when this reading is its first in the day after it closed:
- * the line names the window the reading covers (a rolling 7 days, not the week's exact bounds - no second replay); a later reading skips it
+ * the line names the window the reading covers (a rolling 7 days, not the week's exact bounds - no second replay); a later reading skips it.
+ * -> the week row it wrote, or null (none due, or already written)
  */
 export function storeSavings(state, s, o = {}) {
   fs.mkdirSync(state, { recursive: true }); atomicWrite(savingsFile(state), JSON.stringify(s));
   const now = Date.parse(s.now), r = Date.parse(parseReset(o.resetAt) ?? o.resetAt ?? ''), end = weekStart(Number.isFinite(r) ? r : MONDAY, now), to = new Date(end).toISOString();
-  if (now - end > DAY) return;
+  if (now - end > DAY) return null;
   let lines = ''; try { lines = fs.readFileSync(weeksFile(state), 'utf8'); } catch { /* no week written yet */ }
-  if (lines.split('\n').some(l => { try { return JSON.parse(l).week_to === to; } catch { return false; /* a torn last line: not this week's */ } })) return;
-  fs.appendFileSync(weeksFile(state), JSON.stringify({ week_to: to, since: s.since, now: s.now, projects: s.projects.map(p => ({ project: p.project, runs: p.runs,
-    actual_usd: p.actual_usd, saved: p.saved, checkins: p.checkins, net: p.net, unmeasured: p.unmeasured })) }) + '\n');
+  if (lines.split('\n').some(l => { try { return JSON.parse(l).week_to === to; } catch { return false; /* a torn last line: not this week's */ } })) return null;
+  const row = { week_to: to, since: s.since, now: s.now, projects: s.projects.map(p => ({ project: p.project, runs: p.runs,
+    actual_usd: p.actual_usd, saved: p.saved, checkins: p.checkins, net: p.net, unmeasured: p.unmeasured })) };
+  fs.appendFileSync(weeksFile(state), JSON.stringify(row) + '\n');
+  return row;
 }
 /**
  * the tick's phase: the tick's project read again and stored when its reading is an hour old (the replay reads every ended run's
  * transcript: seconds). The start mark keeps a second tick (or a replay that failed) from starting another inside the hour.
- * p: the project; o: { now, projectsDir (machine.json's claude.projects_dir, as the guard watch), resetAt } -> a tick.log line, or null (not due)
+ * p: the project; o: { now, projectsDir (machine.json's claude.projects_dir, as the guard watch), resetAt } -> a tick.log line (with the week it closed), or null (not due)
  */
 export function tickSavings(p, state, o = {}) {
   const now = o.now ?? Date.now(), mark = path.join(state, 'savings.started'), age = f => { try { return now - f(); } catch { return Infinity; /* none yet: due */ } };
   if (age(() => Date.parse(JSON.parse(fs.readFileSync(savingsFile(state), 'utf8')).now)) < HOUR || age(() => Number(fs.readFileSync(mark, 'utf8'))) < HOUR) return null;
   fs.writeFileSync(mark, String(now));
   const s = savingsOf([{ project: p.name, items: Object.values(loadState(state).items), state }], { now, projectsDir: o.projectsDir });
-  storeSavings(state, s, { resetAt: o.resetAt }); const x = s.projects[0];
-  return `savings: stored (${x.runs} runs${x.runs ? `, saved about ${usd0(x.saved.central)}, net about ${sgn(x.net.central)}` : ''})`;
+  const w = storeSavings(state, s, { resetAt: o.resetAt }), x = s.projects[0];
+  return `savings: stored (${x.runs} runs${x.runs ? `, saved about ${usd0(x.saved.central)}, net about ${sgn(x.net.central)}` : ''})${w ? `; ${weekLine(w)}` : ''}`;
 }
 
 // ---------- the words (SAVINGS.md 7.2 / 7.3: always "about", always the range, the check-ins and the net beside the saving) ----------
-const usd2 = v => `$${v.toFixed(2)}`, usd0 = v => `${v < 0 ? '-' : ''}$${Math.abs(Math.round(v))}`, sgn = v => (Math.round(v) > 0 ? '+' : '') + usd0(v);
+const usd2 = v => `${v < 0 ? '-' : ''}$${Math.abs(v).toFixed(2)}`, usd0 = v => `${v < 0 ? '-' : ''}$${Math.abs(Math.round(v))}`, sgn = v => (Math.round(v) > 0 ? '+' : '') + usd0(v);
 const k = v => `${Math.round(v / 1000)}k`;
 const rng = (x, f = usd0) => `${f(x.low)} to ${f(x.high)}`;
+const NONE = 'none: no hand-off', plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+// units (one, or a lane's) summed and worded: the figures the lane line and the table rows of `norn savings` both print - one set of words
+function unitWords(us) {
+  const t = us.reduce((a, u) => ({ sessions: a.sessions + u.sessions, actual: a.actual + u.actual_usd, plain: a.plain + u.plain_usd, low: a.low + u.plain_low, high: a.high + u.plain_high,
+    peak: Math.max(a.peak, u.peak), plain_peak: Math.max(a.plain_peak, u.plain_peak) }), { sessions: 0, actual: 0, plain: 0, low: 0, high: 0, peak: 0, plain_peak: 0 });
+  return { sessions: t.sessions, actual: usd2(t.actual), plain: usd2(t.plain), range: rng(t, usd2), saved: usd2(t.plain - t.actual),
+    saved_range: rng({ low: t.low - t.actual, high: t.high - t.actual }, usd2), peak: k(t.peak), plain_peak: k(t.plain_peak) };
+}
+/** a project's reading + a lane -> SAVINGS.md 7.2's lane line: its units (one per stage) summed */
+export function laneLine(p, lane) {
+  const us = p.units.filter(u => u.lane === lane);
+  if (!us.length) return `${lane}: no ended work run with a transcript in this reading`;
+  const w = unitWords(us), head = `${lane}: ${plural(w.sessions, 'session')}, ${w.actual}`;
+  if (us.every(u => u.sessions === 1)) return `${head} · ${NONE}`;
+  return `${head}. As one plain session per stage about ${w.plain} (${w.range}); hand-offs saved about ${w.saved} (${w.saved_range}). Context peaked at ${w.peak}; one session would have reached ${w.plain_peak}.`;
+}
+/** a project's reading + a run id -> SAVINGS.md 7.4's run line: its own calls, plain minus actual; a first session carries nothing, so it saves none */
+export function runLine(p, id) {
+  const u = p.units.find(x => x.per_run.some(r => r.id === id));
+  if (!u) return p.unmeasured_runs.includes(id) ? `${id}: not measured (no transcript)` : `${id}: not in this reading (no ended work run with a transcript)`;
+  const i = u.per_run.findIndex(r => r.id === id), r = u.per_run[i], head = `${id} (${u.key.split('|').join(' | ')}, session ${i + 1} of ${u.sessions}): cost ${usd2(r.actual_usd)}`;
+  if (i === 0) return `${head} · ${NONE}`;
+  const lo = r.plain_low - r.actual_usd, hi = r.plain_high - r.actual_usd;
+  return `${head}; its calls in one plain session about ${usd2(r.plain_usd)} (${usd2(r.plain_low)} to ${usd2(r.plain_high)}): saved about ${usd2(r.plain_usd - r.actual_usd)} (${usd2(lo)} to ${usd2(hi)})`;
+}
+/** one savings-weeks.jsonl row -> SAVINGS.md 7.2's weekly sentence, its projects summed (the row keeps the priced figures, not the counts) */
+export function weekLine(w) {
+  const sum = f => w.projects.reduce((a, p) => a + f(p), 0), tri = f => ({ low: sum(p => f(p).low), central: sum(p => f(p).central), high: sum(p => f(p).high) });
+  const runs = sum(p => p.runs), ticks = sum(p => p.checkins.ticks), ck = usd2(sum(p => p.checkins.usd)), nm = sum(p => p.unmeasured), saved = tri(p => p.saved), net = tri(p => p.net);
+  const head = `Week to ${w.week_to.slice(0, 10)}: `, tail = nm ? ` Not measured (${nm}): no transcript.` : '';
+  if (!runs) return `${head}no ended work run with a transcript · check-ins ${ck} (${ticks}).${tail}`;
+  return `${head}${plural(runs, 'work run')} ${usd2(sum(p => p.actual_usd))}, ${plural(ticks, 'check-in')} ${ck}. Hand-offs saved about ${usd0(saved.central)} (${rng(saved)}) against one session per task; net about ${sgn(net.central)} (${rng(net, sgn)}).${tail}`;
+}
 /** savingsOf -> the text of `norn savings` */
 export function formatSavings(s) {
   const out = [];
@@ -249,9 +292,9 @@ export function formatSavings(s) {
     const multi = p.units.filter(u => u.sessions > 1), one = p.units.length - multi.length;
     if (multi.length) {
       out.push('  lane | stage                          sessions    actual  one plain session (range)        saved   peak context Norn / plain');
-      for (const u of multi) out.push(`  ${u.key.slice(0, 38).padEnd(38)} ${String(u.sessions).padStart(5)}  ${usd2(u.actual_usd).padStart(9)}  ${usd2(u.plain_usd).padStart(9)} (${usd2(u.plain_low)} to ${usd2(u.plain_high)})  ${usd2(u.saved_usd).padStart(8)}   ${k(u.peak)} / ${k(u.plain_peak)}`);
+      for (const u of multi) { const w = unitWords([u]); out.push(`  ${u.key.slice(0, 38).padEnd(38)} ${String(w.sessions).padStart(5)}  ${w.actual.padStart(9)}  ${w.plain.padStart(9)} (${w.range})  ${w.saved.padStart(8)}   ${w.peak} / ${w.plain_peak}`); }
     }
-    if (one) out.push(`  ${one} unit${one === 1 ? '' : 's'} of one session: none: no hand-off`);
+    if (one) out.push(`  ${plural(one, 'unit')} of one session: ${NONE}`);
     const c = p.counts, ref = Object.entries(c.refused).map(([w, n]) => `${n} ${w}`).join(', '), ru = Object.entries(c.alarms.ruled).map(([w, n]) => `${n} ${w}`).join(', ');
     out.push(`  counted, not priced: ${c.auto_resumes} auto-resumes after a hand-off · resumes refused ${ref || '0'} · ${c.slop_resumes} sent back by the slop check · orders ${c.orders.no_new_step} no-new-step / ${c.orders.handoff} hand-off · ${c.alarms.raised} usage alarms${ru ? ` (rulings: ${ru})` : ''} · ${c.pieces} pieces of work, ${c.chained} continued by hand-off`, '');
   }
