@@ -12,6 +12,7 @@ import { ownerOnlyRefusal, OWNER_ONLY_EXIT } from './checkinguards.mjs';
 import { checkinBelow } from './floor.mjs';
 import { running } from './procs.mjs';
 import { NID } from './nid.mjs';   // the one id rule (its own module: the browser loads it too)
+import { before } from './runchain.mjs';   // the one list of what a run continues (the mailbox reads it)
 import { unanswered, seenFresh, closingOf } from './qthread.mjs';   // unanswered: + held-reply S1, the owner's words that wait on a held lane
 
 // worker (META-GTP-MAIL): a supervised run speaking for itself (META_RUN_ID) - only mail events allow it; tick (lifecycle.mjs): the
@@ -1107,14 +1108,12 @@ function waiverGuard(stateDir, d) {
   if (!['answered', 'applied'].includes(q.state)) fail(`${d.q} is ${q.state}, not answered: a check-in waives only what the owner ruled`);
 }
 // the cross-file rules of mail (the runs log is read here, under the mail log's lock).
-// A run's mailbox = its id, the runs it continues (resume / queue fill / re-queue / fallback chain), lane:<its lane>, and
-// role:checkin for a check-in run; in home h (RM-46 S1a) lane:h/<lane> and role:checkin@h.
-const CHAIN = ['resume_of', 'from_queue', 'requeue_of', 'fallback_of'];
+// A run's mailbox = its id, every run it continues by every field it carries (runchain.mjs before: queue fill, resume, re-queue,
+// fallback, norn requeue, a hand resume's ended parent), lane:<its lane>, and role:checkin for a check-in run; in home h (RM-46 S1a)
+// lane:h/<lane> and role:checkin@h.
 export function mailboxOf(runs, id, home = null) {
-  const box = new Set();
-  const me = runs[id];
+  const me = runs[id], box = new Set(before(runs, id));
   if (!me) return box;
-  for (let r = me, n = 0; r && !box.has(r.id) && n < 1000; n++) { box.add(r.id); r = CHAIN.map(k => runs[r.data[k]]).find(Boolean); }
   if (me.data.lane) box.add(laneAddrIn(me.data.lane, home));
   if (me.data.kind === 'checkin') box.add(roleAddrIn('checkin', home));
   return box;
