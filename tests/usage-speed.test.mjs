@@ -11,7 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import cp from 'node:child_process';
 import { syncBuiltinESMExports } from 'node:module';
-import { fixture } from './helpers/dash-fixture.mjs';
+import { fixture, localReset } from './helpers/dash-fixture.mjs';
 import { recordsFile, record } from '../engine/lib/records.mjs';
 import { snap } from '../engine/lib/fsnap.mjs';
 import { BUDGETS } from '../engine/dash/speedwatch.mjs';
@@ -64,7 +64,7 @@ async function timedGet(f, r) { const t = performance.now(), x = await f.get(r);
 const until = async (ok, ms) => { const end = Date.now() + ms; while (!ok()) { if (Date.now() > end) return false; await new Promise(r => setTimeout(r, 50)); } return true; };
 
 test('the first /api/usage after a restart answers kept: under FIRST_MS, no start and no sync read in its request, under MAX_KB; a new run is never answered stale', async t => {
-  const f = await fixture();
+  const f = await fixture({ budget: { reset: localReset(Date.now() - 5 * 60e3) } });
   try {
     const starts = weekOfRuns(f);
     // the first dashboard's own boot ask lands first (once per project: it writes no advice cache after it), so the file the new one is
