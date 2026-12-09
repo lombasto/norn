@@ -315,11 +315,15 @@ norn-chart{display:block;min-width:0;max-width:100%}.tchart{min-width:0}.tchead{
 /* readable-text R2: no break between a path and its copy icon (.ppath and .pp nowrap, .pp's own: a thread's .ev code is pre-wrap; the
    icon wrapped alone to a line); the path wraps between its "/" parts (.pw, .ps: prose.mjs pathParts), inside one only when it is wider
    than the line less the icon. A mouse on a wide page shows the icon on hover or focus, so it does not stand in the sentence; touch and
-   the phone width always show it */
-.ppath{display:inline;white-space:nowrap}.ppath .pp{font:12.5px ui-monospace,Consolas,monospace;background:var(--soft);padding:0 5px;border-radius:4px;white-space:nowrap;overflow-wrap:anywhere}.ppath .pw,.ppath .ps{white-space:normal}.ppath .ps{display:inline-block;max-width:calc(100% - 3em)}
+   the phone width always show it. R2b: hidden, it still held its 24 px, a hole before the comma - there it is placed out of the line at
+   its own spot (absolute, no offsets: right after the chip, so the mouse goes from chip to icon in one hover), over the text that follows
+   on the chip's ground, and nothing moves when it shows. .ppath holds it: a scroller between the two would otherwise leave it behind;
+   z-index: the next chip (positioned too) would paint over it and take the mouse. Hidden, it lets the mouse through to the word or
+   chip under it (pointer-events) */
+.ppath{display:inline;white-space:nowrap;position:relative}.ppath .pp{font:12.5px ui-monospace,Consolas,monospace;background:var(--soft);padding:0 5px;border-radius:4px;white-space:nowrap;overflow-wrap:anywhere}.ppath .pw,.ppath .ps{white-space:normal}.ppath .ps{display:inline-block;max-width:calc(100% - 3em)}
 .ppath button.pp{border:1px solid var(--line);color:var(--run);cursor:pointer;min-height:0;line-height:inherit;text-align:left;max-width:calc(100% - 3em)}.ppath button.pp .ps{max-width:none}   /* a button is a box: its parts take the line's room from it, not a share of its own width */
 .pcopy{display:inline-flex;align-items:center;justify-content:center;vertical-align:middle;box-sizing:border-box;min-width:24px;min-height:24px;border:0;background:none;padding:0;color:var(--mute);cursor:pointer;line-height:1}
-@media (hover:hover) and (pointer:fine) and (min-width:721px){.ppath .pcopy{opacity:0}.ppath:hover .pcopy,.ppath:focus-within .pcopy{opacity:1}}
+@media (hover:hover) and (pointer:fine) and (min-width:721px){.ppath .pcopy{opacity:0;pointer-events:none;position:absolute;z-index:1;background:var(--soft)}.ppath:hover .pcopy,.ppath:focus-within .pcopy{opacity:1;pointer-events:auto}}
 .pv{font-variant-numeric:tabular-nums;font-weight:650;white-space:nowrap}.phead{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 .pba{display:inline-block;white-space:nowrap;padding:0 5px;border-radius:5px;background:var(--soft)}
 .parr{color:var(--mute);font-weight:700;padding:0 4px}.pop{font-weight:650;padding:0 1px}.pmath{font-style:italic}
