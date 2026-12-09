@@ -96,6 +96,23 @@ test('ci-suite: an explicit glob without smoke runs only the parallel phase; one
   assert.doesNotMatch(s.stdout, /parallel phase/);
 });
 
+// DEC-b-582 (CI 48269254329): a speed file's wall-clock bound was red at concurrency 3, so it joins smoke in the serial phase
+test('ci-suite: ledger-speed.test.mjs runs in the serial phase, once, alone, after the plain file; one time row each', () => {
+  const dir = mkTmp('meta-ci-speed-'), log = path.join(dir, 'log'), json = path.join(dir, 'times.json'), d = dir.split('\\').join('/');
+  const fx = n => `import test from 'node:test';\nimport fs from 'node:fs';\nconst log = w => fs.appendFileSync(process.env.CI_SUITE_LOG, \`${n} \${w} \${Date.now()}\\n\`);\ntest('${n} fixture', async () => { log('start'); await new Promise(r => setTimeout(r, 300)); log('end'); });\n`;
+  fs.writeFileSync(path.join(dir, 'ledger-speed.test.mjs'), fx('speed')); fs.writeFileSync(path.join(dir, 'plain.test.mjs'), fx('plain')); fs.writeFileSync(log, '');
+  const r = spawnSync(process.execPath, [CI, '--known', `${SER}/known.txt`, '--json', json, `${d}/*.test.mjs`], { cwd: REPO, encoding: 'utf8', env: { ...process.env, CI_SUITE_LOG: log } });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /ci-suite: parallel phase: 1 file\(s\), concurrency 3/);
+  assert.match(r.stdout, /ci-suite: serial phase: \S*\/ledger-speed\.test\.mjs, concurrency 1/);
+  const ev = fs.readFileSync(log, 'utf8').split('\n').filter(Boolean).map(l => l.split(' ')).map(([f, w, t]) => ({ f, w, t: +t }));
+  assert.deepEqual(ev.filter(e => e.w === 'start').map(e => e.f).sort(), ['plain', 'speed'], 'each file runs exactly once');
+  assert.ok(ev.find(e => e.f === 'plain' && e.w === 'end').t <= ev.find(e => e.f === 'speed' && e.w === 'start').t, 'the speed file starts after the plain one ended');
+  const rows = JSON.parse(fs.readFileSync(json, 'utf8')).files;
+  assert.deepEqual(rows.map(x => [path.basename(x.file), x.phase]), [['ledger-speed.test.mjs', 'serial'], ['plain.test.mjs', 'parallel']]);
+  for (const x of rows) assert.deepEqual(Object.keys(x).sort(), Object.keys(rows[0]).sort(), 'a serial row has the fields a parallel one has');
+});
+
 // CI 44335427788: a fresh ubuntu runner's first browser launch passed the 30 s DevTools wait of the first browser tests
 test('ci-suite: with a browser test in the run, one browser launch (warm-up, timed) goes before the files; without one, none', { skip: skipWhy, timeout: 120000 }, () => {
   const dir = mkTmp('meta-cisuite-warm-'), f = path.join(dir, 'b.test.mjs');
