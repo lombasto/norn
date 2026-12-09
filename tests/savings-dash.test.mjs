@@ -6,7 +6,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import path from 'node:path';
 import { record } from '../engine/lib/records.mjs';
 import { laneLine, runLine, savingsFile } from '../engine/lib/savings.mjs';
 import { renderTab } from '../engine/dash/ui.mjs';
@@ -43,7 +42,6 @@ test('GET /api/lane carries saved { line, at } and GET /api/agents an ended work
     const res = doc('RUN-1').match(/<section class="rd-sec" id="run-result">[^]*?<\/section>/)?.[0] ?? '';
     assert.match(res, /<span class="mute">ran<\/span>[^]*<span class="mute">saved<\/span><span class="rd-saved">RUN-1 \(seabed \| S1, session 2 of 2\): cost \$2\.00;/, 'one more kv line after ran');
     assert.doesNotMatch(doc(live), /id="run-result"|rd-saved/, 'a live run: no Result block, no line');
-    console.log(`lane line: ${lane.saved.line}\nrun line: ${node(a, 'RUN-1').saved}\nbytes: ${a.tree.filter(n => 'saved' in n).reduce((x, n) => x + JSON.stringify(n.saved).length + 9, 0)} over ${a.tree.filter(n => 'saved' in n).length} rows`);
   } finally { await f.done(); }
 });
 
