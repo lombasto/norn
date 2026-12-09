@@ -191,10 +191,15 @@ test('a grandchild that holds the runner\'s pipe under the default isolation han
   const pid = fs.readFileSync(held, 'utf8').trim(), line = r.stdout.split(/\r?\n/).find(l => l.startsWith('HANG RED: tests/fixtures/ci-suite-held/runner-held.test.mjs :: '));
   assert.ok(line, `a HANG line for the file\n${r.stdout}`);
   assert.match(line, /:: no exit within the 15 s per-file cap \(killed\); at the cap its test subprocess had ended, alive under it: /);
-  assert.match(line, new RegExp(`pid ${pid} node(\\.exe)? \\d+ s old "[^"]*node(\\.exe)? -e setTimeout\\(\\(\\) => \\{\\}, 120e3\\) [^"]*" \\[parent gone\\]`), line);
-  assert.match(line, /pid \d+ node(\.exe)? \d+ s old "[^"]*--test[^"]*" \[node --test\]/, line);
-  const home = os.homedir().split('\\').join('/').toLowerCase();
-  assert.ok(!line.split('\\').join('/').toLowerCase().includes(home) && !line.toLowerCase().includes(os.userInfo().username.toLowerCase()), `no home path or user name in the line: ${line}`);
+  const g = line.match(new RegExp(`pid ${pid} node(?:\\.exe)? \\d+ s old "([^"]*node(?:\\.exe)? -e setTimeout\\(\\(\\) => \\{\\}, 120e3\\) [^"]*)" \\[parent gone\\]`)), r0 = line.match(/pid \d+ node(?:\.exe)? \d+ s old "([^"]*--test[^"]*)" \[node --test\]/);
+  assert.ok(g && r0, line);
+  // fixci-pr767 r2 (CI 48222156312, Linux user `runner`, a word of this fixture's own file name at the line's head): only the processes'
+  // commands can leak, so only they are checked - a check over the whole line fails for any user named as a word of it (node, tests, cap)
+  const user = os.userInfo().username, home = os.homedir(), ci = s => new RegExp(s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+  for (const c of [g[1], r0[1]]) assert.ok(!ci(home.split('\\').join('/')).test(c.split('\\').join('/')) && !ci(user).test(c), `no home path or user name in the command: ${c}`);
+  // and the fixture's two arguments (home dir, user name) are there in their scrubbed forms: the home's last two parts, its user cut
+  const homeTail = home.split(/[\\/]+/).filter(Boolean).slice(-2).join('/').replace(new RegExp(ci(user).source, 'gi'), '<user>');
+  assert.ok(g[1].endsWith(` ${homeTail} <user>`), `the scrubbed arguments "${homeTail} <user>" end the command: ${g[1]}`);
   assert.match(r.stdout, /ci-suite: 0 listed red\(s\), 0 new, \d+ leak\(s\), 1 hang\(s\)/);
 });
 
