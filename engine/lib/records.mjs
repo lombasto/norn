@@ -561,6 +561,15 @@ export const deadHolder = text => {
   let r; try { r = JSON.parse(text); } catch { return null; }   // being written / removed / not a record
   return r?.host === lockHost() && Number.isInteger(r.pid) && r.pid > 0 && !running(r.pid) ? r.pid : null;
 };
+// tick-limit S1 (RM-a-124): who waits on a lock is told who holds it - the record's pid, its host when not ours, the tick's reason and
+// since when (the time and the age); a lock with no record (an old empty one, text being written) says so. One rule for every lock message
+const agoWords = ms => ms < 60e3 ? `${Math.round(ms / 1000)} s` : ms < 120 * 60e3 ? `${Math.floor(ms / 60e3)} min` : `${(ms / 3600e3).toFixed(1)} h`;
+export const holderWords = (text, now = Date.now()) => {
+  let r; try { r = JSON.parse(text); } catch { r = null; }
+  const ts = Date.parse(r?.ts), w = [Number.isInteger(r?.pid) && `pid ${r.pid}`, r?.host && r.host !== lockHost() && `on ${r.host}`, r?.reason && r.reason !== '-' && `(${r.reason})`,
+    Number.isFinite(ts) && `since ${r.ts} (${agoWords(Math.max(0, now - ts))} ago)`].filter(Boolean);
+  return w.length ? `holder ${w.join(' ')}` : 'no holder record';
+};
 const lockBreakable = (text, staleMs) => {
   if (deadHolder(text) !== null) return true;
   let r; try { r = JSON.parse(text); } catch { return false; }   // being written / removed
@@ -586,7 +595,7 @@ export function withLock(lockFile, fn, { retryMs = 25, staleMs = 10000, timeoutM
       let text = null;
       try { text = fs.readFileSync(lockFile, 'utf8'); } catch { /* being written / removed */ }
       if (text !== null && lockBreakable(text, staleMs)) { try { fs.unlinkSync(lockFile); } catch { /* someone else broke it */ } continue; }
-      if (Date.now() - t0 > timeoutMs) throw new RecordError(`lock busy: ${lockFile} (held > ${timeoutMs} ms)`, 1);
+      if (Date.now() - t0 > timeoutMs) throw new RecordError(`lock busy: ${lockFile} (held > ${timeoutMs} ms; ${holderWords(text)})`, 1);
       if (lockSleeps.dash) { lockSleeps.n++; const s = snap.getStore(); if (s) s.sleeps = (s.sleeps ?? 0) + 1; }
       sleepMs(retryMs);
     }
@@ -604,7 +613,7 @@ export async function withLockAsync(lockFile, fn, { retryMs = 25, staleMs = 1000
       let text = null;
       try { text = await fp.readFile(lockFile, 'utf8'); } catch { /* being written / removed */ }
       if (text !== null && lockBreakable(text, staleMs)) { try { await fp.unlink(lockFile); } catch { /* someone else broke it */ } continue; }
-      if (Date.now() - t0 > timeoutMs) throw new RecordError(`lock busy: ${lockFile} (held > ${timeoutMs} ms)`, 1);
+      if (Date.now() - t0 > timeoutMs) throw new RecordError(`lock busy: ${lockFile} (held > ${timeoutMs} ms; ${holderWords(text)})`, 1);
       await new Promise(r => setTimeout(r, retryMs));
     }
   }
