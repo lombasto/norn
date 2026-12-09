@@ -1,9 +1,8 @@
 // The Ledger page's routes (PLAN-W9 3.4, stage D9): the ledger's lines a page at a time, and a synced project's Homes and Claims blocks
 // (async git on the local ledger repo only, kept in memory on its refs, built at boot and rebuilt by the module's refresher step:
-// ledger-speed S1, S2),
-// which Settings > Sync reads too through cx.use('ledger').syncBlocks. server.mjs loads it
-// with every module of the folder. It imports neither server.mjs nor another route module. The prose renderer's keys are no part of the
-// answer: the page reads them as ctx.prose (GET /api/prose, readable-text S7).
+// ledger-speed S1, S2). The blocks are the Ledger page's only: Settings > Sync builds its own Homes rows (settings-speed S1), so the
+// module shares nothing. server.mjs loads it with every module of the folder. It imports neither server.mjs nor another route module.
+// The prose renderer's keys are no part of the answer: the page reads them as ctx.prose (GET /api/prose, readable-text S7).
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
@@ -123,6 +122,5 @@ export default cx => {
   return {
     routes: { 'GET /api/ledger': ({ url }) => ledgerPage(one(url), url) },
     refresh: p => refreshKept(p),   // the boot build, then a kept repo whose refs moved, rebuilt between two GETs
-    share: { syncBlocks },   // Settings > Sync's Homes rows
   };
 };

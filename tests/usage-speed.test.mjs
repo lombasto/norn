@@ -11,7 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import cp from 'node:child_process';
 import { syncBuiltinESMExports } from 'node:module';
-import { fixture } from './helpers/dash-fixture.mjs';
+import { fixture, localReset } from './helpers/dash-fixture.mjs';
 import { recordsFile, record } from '../engine/lib/records.mjs';
 import { snap } from '../engine/lib/fsnap.mjs';
 import { BUDGETS } from '../engine/dash/speedwatch.mjs';
@@ -64,7 +64,9 @@ async function timedGet(f, r) { const t = performance.now(), x = await f.get(r);
 const until = async (ok, ms) => { const end = Date.now() + ms; while (!ok()) { if (Date.now() > end) return false; await new Promise(r => setTimeout(r, 50)); } return true; };
 
 test('the first /api/usage after a restart answers kept: under FIRST_MS, no start and no sync read in its request, under MAX_KB; a new run is never answered stale', async t => {
-  const f = await fixture();
+  // usage-week S1 (CI 48256110815): the week begins an hour before the oldest run (weekOfRuns: now - 6 d on), so every run lies in it at
+  // any hour - budget0's Wednesday 08:00 reset left 1 run in it from the runner's Wednesday 08:00 to about Friday 08:00
+  const f = await fixture({ budget: { reset: localReset(Date.now() - 6 * DAY - 3600e3) } });
   try {
     const starts = weekOfRuns(f);
     // the first dashboard's own boot ask lands first (once per project: it writes no advice cache after it), so the file the new one is
@@ -84,7 +86,7 @@ test('the first /api/usage after a restart answers kept: under FIRST_MS, no star
     assert.ok(a.ms < FIRST_MS, `first ask after the restart: ${Math.round(a.ms)} ms (limit ${FIRST_MS})`);
     assert.deepEqual(c.seen, [], 'no process start and no sync fs call in the request');
     const inWeek = starts.filter(t => t >= Date.parse(p.since)).length, laneRuns = rows => rows.filter(x => x.lane.startsWith('lane-')).reduce((n, x) => n + x.runs, 0);
-    assert.ok(inWeek > RUNS / 3 && laneRuns(p.rows) === inWeek && laneRuns(p.week.rows) === inWeek, `every run since the weekly reset: ${inWeek}`);
+    assert.ok(inWeek === RUNS && laneRuns(p.rows) === inWeek && laneRuns(p.week.rows) === inWeek, `every run since the weekly reset: ${inWeek}`);
     assert.equal(p.week.top.length, 5);
     t.diagnostic(`first ask after the boot ask: ${Math.round(a.ms)} ms, ${Math.round(bytes / 1024)} KB, ${inWeek} runs in the week`);
     assert.ok(bytes < MAX_KB * 1024, `answer ${Math.round(bytes / 1024)} KB (limit ${MAX_KB})`);

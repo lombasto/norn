@@ -22,7 +22,7 @@ const run = (state, role, ...args) => {
 
 test('norn slop with a project that does not exist: exit 2 and one error line, no stack trace (cli-C11)', () => {
   const r = run(tmp(), 'owner', 'slop', 'check', '--project', 'nosuch');
-  assert.equal(r.code, 2, r.err); assert.match(r.err, /^error: nosuch: not found/); assert.doesNotMatch(r.err, /at main|ConfigError/);
+  assert.equal(r.code, 2, r.err); assert.match(r.err, /^error: project nosuch is no project\.json path and no registered name \(looked up in /); assert.doesNotMatch(r.err, /at main|ConfigError/);
 });
 
 test('norn size takes the run of a home (RUN-b-3) as a run id: an unknown one is "no run", not "unexpected" (L-02)', () => {

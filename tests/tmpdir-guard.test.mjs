@@ -1,5 +1,7 @@
 // META-GTP-CI TMPDIR-1 (DEC-60): no test keeps a state dir straight in os.tmpdir(). liveRuns lists every sibling state dir, so such a
 // test scans the runner's whole (never cleaned) temp dir and its result depends on what earlier runs left there.
+// The guard reads the text of every tests/ file, so a new test anywhere can turn it red: every pick takes it (RM-b-73).
+// reads: **
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

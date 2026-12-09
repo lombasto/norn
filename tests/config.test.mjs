@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { expandVars, expandLate, loadProject, loadMachine, validate, ConfigError, PROJECT_SCHEMA, MACHINE_SCHEMA } from '../engine/lib/config.mjs';
+import { expandVars, expandLate, loadProject, loadMachine, validate, ConfigError, noProjectHint, PROJECT_SCHEMA, MACHINE_SCHEMA } from '../engine/lib/config.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -94,4 +94,15 @@ test('META-ONBOARD S3: machine.json may carry projects_home (${home} expands)', 
     scheduler: { kind: 'cron', name: 'x', interval_min: 15 }, dash: { port: 1, bind: '127.0.0.1' }, projects: [], projects_home: '${home}/.norn/projects' };
   fs.writeFileSync(f, JSON.stringify(m));
   assert.equal(loadMachine(f, { home: H, meta: M }).projects_home, H + '/.norn/projects');
+});
+
+test('wt-project S1: a bare name that is no file and no registered name is refused naming the machine file; a lane worktree copy says so', () => {
+  const meta = tmp(), mf = path.join(meta, 'local', 'machine.json').replace(/\\/g, '/');
+  assert.throws(() => loadProject('gamma', { meta }), e => e instanceof ConfigError && e.message === `project gamma is no project.json path and no registered name (looked up in ${mf}: none registered)`);
+  assert.equal(noProjectHint({ META_ROOT: meta }), ' (none registered: norn project new --root <repo>)');
+  fs.writeFileSync(path.join(meta, '.git'), 'gitdir: x\n');
+  const lane = "this engine is a lane worktree's copy with no machine file: use the norn on PATH, or pass --project <path to project.json>";
+  assert.throws(() => loadProject('gamma', { meta }), e => e.message.endsWith(`none registered; ${lane})`));
+  assert.equal(noProjectHint({ META_ROOT: meta }), ` (${lane})`);
+  assert.throws(() => loadProject(path.join(meta, 'nope.json'), { meta }), /nope\.json: not found: /);
 });

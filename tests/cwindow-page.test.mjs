@@ -1,5 +1,6 @@
 // controller-window W2 (PLAN 3.5's Phone column, 6 W2): the controller window on a phone, in the page. At 390 px the bar sits above the
-// bottom tabs and open the window is a sheet above them with two tabs, Chat and Inbox; neither makes the page scroll sideways. The shared
+// bottom tabs and open the window is a sheet with two tabs, Chat and Inbox; neither makes the page scroll sideways. cw-looks B6 (choice 6):
+// the sheet covers the bottom tabs, its own tab row (Chat, Inbox, Close) in their place. The shared
 // dash fixture and a private headless browser (CI: policy.tests.browser); the state rules are cwindow.test.mjs's node rows.
 // I1 (PLAN 3.6): a link with a question id (#q=Q-n) opens the sheet's Inbox tab on that question; its option cards are one column there (B3: one under 560 px of card).
 // reads: engine/dash/index.html, engine/dash/cwindow.mjs, engine/dash/css/cwindow.css, engine/dash/norn/norn.css
@@ -12,9 +13,9 @@ import { openPage, skipWhy } from './helpers/cdp.mjs';
 const read = `(() => { const r = s => { const e = document.querySelector(s); if (!e || !e.getClientRects().length) return null; const b = e.getBoundingClientRect(); return { l: Math.round(b.left), r: Math.round(b.right), t: Math.round(b.top), b: Math.round(b.bottom) }; };
   const w = document.getElementById('cwin');
   return JSON.stringify({ mode: w?.dataset.mode ?? null, hidden: w?.hidden ?? null, win: r('#cwin'), bar: r('#cwin .cw-bar'), tabs: r('#tabs'), box: r('#cw-text'), doc: document.documentElement.scrollWidth, vw: innerWidth,
-    sheetTabs: [...document.querySelectorAll('#cwin [role=tab]')].filter(x => x.getClientRects().length).map(x => x.textContent), inbox: r('#cwin .cw-inbox') && document.querySelector('#cwin .cw-inbox').textContent }); })()`;
+    sheetTabs: [...document.querySelectorAll('#cwin [role=tab]')].filter(x => x.getClientRects().length).map(x => x.dataset.cwt), stabs: r('#cwin .cw-tabs'), inbox: r('#cwin .cw-inbox') && document.querySelector('#cwin .cw-inbox').textContent }); })()`;
 
-test('the browser: at 390 px the bar sits above the bottom tabs; open, the window is a sheet above them and the document is 390 px wide', { skip: skipWhy, timeout: 180000 }, async () => {
+test('the browser: at 390 px the bar sits above the bottom tabs; open, the window is a sheet over them and the document is 390 px wide', { skip: skipWhy, timeout: 180000 }, async () => {
   const f = await fixture(), pg = await openPage([390, 844]);
   try {
     // a headless window is never narrower than about 500 px (CI: innerWidth 492): the phone's viewport is emulated, as every 390 px row does
@@ -30,9 +31,9 @@ test('the browser: at 390 px the bar sits above the bottom tabs; open, the windo
     const open = JSON.parse(await pg.ev(read));
     // full width = the bottom tabs' width (fixed boxes end where a classic scrollbar starts, when the browser draws one)
     assert.deepEqual({ l: open.win.l, r: open.win.r, t: open.win.t }, { l: 0, r: open.tabs.r, t: 0 }, `a full sheet: ${JSON.stringify(open)}`); assert.ok(open.win.r <= open.vw, JSON.stringify(open));
-    assert.ok(open.win.b <= open.tabs.t, `above the bottom tabs: ${JSON.stringify(open)}`); assert.ok(open.box && open.box.b <= open.tabs.t, `its box too: ${JSON.stringify(open)}`);
-    assert.deepEqual(open.sheetTabs, ['Chat', 'Inbox']); assert.ok(open.doc <= open.vw + 1, `the document is 390 px wide: ${JSON.stringify(open)}`);
-    await pg.ev(`[...document.querySelectorAll('#cwin [role=tab]')].find(x => x.textContent === 'Inbox').click(), true`);
+    assert.ok(open.win.b >= open.tabs.b, `B6: over the bottom tabs: ${JSON.stringify(open)}`); assert.ok(open.box && open.stabs && open.box.b <= open.stabs.t, `its box above its own tab row: ${JSON.stringify(open)}`);
+    assert.deepEqual(open.sheetTabs, ['chat', 'inbox']); assert.ok(open.doc <= open.vw + 1, `the document is 390 px wide: ${JSON.stringify(open)}`);
+    await pg.ev(`document.querySelector('#cwin [role=tab][data-cwt=inbox]').click(), true`);
     const inbox = JSON.parse(await pg.ev(read));
     assert.match(inbox.inbox ?? '', /Needs you/, JSON.stringify(inbox)); assert.equal(inbox.box, null, 'no box under the inbox'); assert.ok(inbox.doc <= inbox.vw + 1, JSON.stringify(inbox));
   } finally { await pg.close(); await f.done(); }
@@ -155,5 +156,37 @@ test('the browser: a refused send in the window raises no page banner; its Retry
     const r = JSON.parse(await pg.ev(`JSON.stringify({ banner: document.querySelector('#error')?.textContent ?? '', box: document.querySelector('#cw-text').value, h: Math.round(document.querySelector('#thread .ev-failed [data-act=chat-retry]').getBoundingClientRect().height), svg: !!document.querySelector('#thread .ev-failed [data-act=chat-retry] svg') })`));
     assert.equal(r.banner, '', `no page banner: ${JSON.stringify(r)}`); assert.equal(r.box, '', `the words stay in the thread, not back in the box: ${JSON.stringify(r)}`);
     assert.equal(r.h, 28, `Retry is 28 px tall: ${JSON.stringify(r)}`); assert.ok(r.svg, 'with its icon');
+  } finally { await pg.close(); await f.done(); }
+});
+
+// cw-looks B6 (RM-b-99, LOOK F6 F18 F20, owner choice 6): on the phone a quarter of the screen was chrome before the first line, "/" showed
+// no menu (it hung above the sheet, off the screen) and "...", Min and the box were under 44 px. The sheet over the page's nav, the thread's
+// first line, the "/" menu, the controls of the head, the filter row, the view row and the tab row, the document's width
+const sheet = `(() => { const r = e => { const b = e.getBoundingClientRect(); return { l: Math.round(b.left), r: Math.round(b.right), t: Math.round(b.top), b: Math.round(b.bottom), w: Math.round(b.width), h: Math.round(b.height) }; }, q = s => document.querySelector(s), on = e => !!e && e.getClientRects().length > 0;
+  const first = [...document.querySelectorAll('#cwin #thread ol.thread > li')].find(on), ctl = [...document.querySelectorAll('#cwin .cw-head button, #cwin .cw-head select, #cwin .cw-filters button, #cwin .cw-views button, #cwin .cw-tabs button')].filter(on);
+  return JSON.stringify({ mode: q('#cwin').dataset.mode, win: r(q('#cwin')), nav: r(q('#tabs')), first: first ? r(first) : null, box: on(q('#cw-text')) ? r(q('#cw-text')) : null, menu: on(q('#cw-slash')) ? r(q('#cw-slash')) : null, opts: document.querySelectorAll('#cw-slash [role=option]').length,
+    small: ctl.map(e => [e.dataset.cwf || e.dataset.cwv || e.dataset.cwt || e.dataset.cwp || e.className, r(e)]).filter(([, b]) => b.w < 44 || b.h < 44), n: ctl.length, doc: document.documentElement.scrollWidth, vw: innerWidth }); })()`;
+
+test('the browser: at 390 px the sheet covers the page\'s nav, the thread starts by 130 px, "/" shows its menu above the box, every control is 44 x 44', { skip: skipWhy, timeout: 180000 }, async () => {
+  const f = await fixture(), pg = await openPage([390, 844]);
+  try {
+    await pg.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+    await pg.go(`${f.url}/?project=kestrel&tab=lanes`);
+    assert.ok(await pg.until(`document.body.dataset.ready === 'lanes' && !!document.getElementById('cwin') && !document.getElementById('cwin').hidden`, 90000), 'Lanes painted with the window');
+    await pg.ev(`document.querySelector('#cwin .cw-bar').click(), true`);
+    assert.ok(await pg.until(`document.getElementById('cwin').dataset.mode === 'sheet' && !!document.querySelector('#cwin #thread ol.thread > li')`, 20000), 'the sheet with its thread');
+    const s = JSON.parse(await pg.ev(sheet));
+    assert.ok(s.win.t === 0 && s.win.b >= s.nav.b && s.win.l === 0, `the whole screen, over the page's nav: ${JSON.stringify(s)}`);
+    assert.ok(s.first && s.first.t <= 130, `the thread's first line by 130 px: ${JSON.stringify(s)}`);
+    assert.deepEqual(s.small, [], `every control of the head, the filter row and the tab row 44 x 44 at least: ${JSON.stringify(s)}`); assert.ok(s.n >= 10, JSON.stringify(s));
+    assert.ok(s.doc <= s.vw + 1, `nothing scrolls sideways: ${JSON.stringify(s)}`);
+    await pg.ev(`(() => { const t = document.getElementById('cw-text'); t.focus(); t.value = '/'; t.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`);
+    assert.ok(await pg.until(`!document.getElementById('cw-slash').hidden`, 10000), 'a typed "/" opens the menu');
+    const m = JSON.parse(await pg.ev(sheet));
+    assert.ok(m.menu && m.menu.t >= m.win.t && m.menu.b <= m.box.t + 1 && m.menu.h > 40, `the menu inside the sheet, above the box: ${JSON.stringify(m)}`);
+    await pg.ev(`document.querySelector('#cwin [role=tab][data-cwt=inbox]').click(), true`);
+    assert.ok(await pg.until(`!!document.querySelector('#cwin .cw-views [data-cwv]') && document.querySelector('#cwin .cw-views').getClientRects().length > 0`, 10000), 'the Inbox tab');
+    const i = JSON.parse(await pg.ev(sheet));
+    assert.deepEqual(i.small, [], `the view row's cells 44 x 44 at least: ${JSON.stringify(i)}`); assert.ok(i.doc <= i.vw + 1, `nothing scrolls sideways: ${JSON.stringify(i)}`);
   } finally { await pg.close(); await f.done(); }
 });

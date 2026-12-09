@@ -7,6 +7,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createChatView } from '../engine/dash/chatview.mjs';
 import { icon } from '../engine/dash/icons.mjs';
+import fs from 'node:fs';
+import path from 'node:path';
 
 class Text { constructor(d, w) { this._d = String(d); this.w = w; this.parentNode = null; } get data() { return this._d; } set data(v) { this._d = String(v); this.w.n++; } appendData(s) { this._d += s; this.w.n++; } get textContent() { return this._d; } }
 class El {
@@ -187,6 +189,18 @@ test('W3 busy clears at the result when a message was folded into the turn (the 
 // chat line, E1) are drawn once
 const QEV = (thread, extra = {}) => ({ key: 'nQ-1', ts: T(4), cat: 'needs', kind: 'question', id: 'Q-1', title: 'which store?', options: [], thread, ...extra });
 const SAY = { seq: 7, ts: T(5), who: 'owner', ev: 'say', text: 'why not sqlite?' }, REPLY = { seq: 8, ts: T(6), who: 'checkin', ev: 'reply', text: 'it locks on the share' };
+// cw-looks B6 (controller's look at B5): a question row the view redraws was drawn unpicked while the page still held the pick - the
+// redrawn row goes to added too (again: no fade, no pin), and the page paints its marks on it (index.html: answerPaint)
+test('B6 a row the view redraws is handed to added again, and the page paints the pick on it', async () => {
+  const doc = fakeDoc(), seen = [], lines = [];
+  const view = createChatView({ doc, get: async () => ({ project: 'p', cursor: 0, count: 0, lines }), frame: fn => fn(), now: () => 0, every: () => 0, added: (li, e, again) => seen.push([e.key, !!again, li]) });
+  await view.open('p'); view.side([QEV([])]); view.side([QEV([], { title: 'which store, now?' })]);
+  const q = seen.filter(x => x[0] === 'nQ-1');
+  assert.deepEqual(q.map(x => x.slice(0, 2)), [['nQ-1', false], ['nQ-1', true]], 'drawn, then redrawn: both handed to added'); assert.notEqual(q[0][2], q[1][2], 'the new row');
+  const html = fs.readFileSync(path.join(import.meta.dirname, '..', 'engine', 'dash', 'index.html'), 'utf8');
+  assert.match(html, /added: \(li, e, again\) => \{ if \(li\.querySelector\?\.\('\.q'\)\) answerPaint\(false\); if \(again\) return;/, 'a question row, new or redrawn, gets the page\'s pick');
+});
+
 test('I2 his message in Q-n shows in the conversation tagged Q-n, the reply too', async () => {
   const h = mk(); await h.view.open('p');
   h.view.side([QEV([SAY, REPLY])]);

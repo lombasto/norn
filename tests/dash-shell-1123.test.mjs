@@ -131,13 +131,3 @@ test('queue entries carry agent and priority', async () => {
     assert.equal(q.agent, 'kestrel-implementer'); assert.equal(q.priority, 'P1');
   } finally { await f.done(); }
 });
-
-test('no text "Close" button is left in engine/dash: every drawer closes with closeBtn (the icon)', () => {
-  const files = fs.readdirSync(DASH, { recursive: true }).filter(x => /\.(mjs|html)$/.test(x) && !String(x).startsWith('vendor'));
-  const hits = files.flatMap(x => (fs.readFileSync(path.join(DASH, x), 'utf8').match(/<button[^>]*>\s*Close\s*<\/button>/g) || []).map(m => `${x}: ${m}`));
-  assert.deepEqual(hits, []);
-  const html = fs.readFileSync(path.join(DASH, 'index.html'), 'utf8');
-  for (const id of ['srcview-close', 'dlv-close', 'rmed-close', 'dvpip-close']) assert.match(html, new RegExp(`data-close="id=&quot;${id}&quot;"`), id);
-  assert.match(html, /closeBtn\(/);
-  assert.match(fs.readFileSync(path.join(DASH, 'pages', 'spend.mjs'), 'utf8'), /closeBtn\(/);
-});

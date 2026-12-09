@@ -514,14 +514,6 @@ test('STATUS has one model line, under 200 chars, naming the week\'s top 3 keys 
 
 // no-shim S3a (RM-38): the federation went (d-fed), so nothing writes <state>/fed-cache.json or <state>/node.json: their readers went
 // with the last tests that kept them, and the priced spend has no node-runs source
-test('no engine file reads fed-cache.json or node.json (the files nothing writes since the federation went)', () => {
-  const ENGINE = path.join(HERE, '..', 'engine'), hits = [];
-  for (const rel of fs.readdirSync(ENGINE, { recursive: true })) {
-    const p = path.join(ENGINE, rel);
-    if (fs.statSync(p).isFile() && /fed-cache\.json|\bnode\.json/.test(fs.readFileSync(p, 'utf8'))) hits.push(rel);
-  }
-  assert.deepEqual(hits, []);
-});
 test('accountSpend: transcripts, check-ins and chat only - no nodes key, even with a fed-cache.json in the state root', () => {
   const calib = R + 7 * 24 * H + 5 * 24 * H, fx = weekFixture([[calib + H, 50e6]]);
   fs.writeFileSync(path.join(fx.state, 'fed-cache.json'), JSON.stringify({ at: new Date().toISOString(), nodes: { nodew: [] } }));

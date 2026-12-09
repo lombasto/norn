@@ -29,7 +29,7 @@ import { limitRefusal, openLimits, limitFallback, limitModelOf } from './limitga
 import { briefMarker } from './mergebrief.mjs';
 import { slotKey, ensureMergeWorktree, sweepMergeWorktrees, mergeWorktrees } from './mergewt.mjs';
 import { mailHook, raiseFlag } from './mail.mjs';
-import { scopeHookOf, guardSettings, writeScopeFile } from './scope.mjs';
+import { scopeHookOf, guardSettings, writeScopeFile, launchScope } from './scope.mjs';
 import { specPolicy, ctxLimits, ctxRole } from './ctxlimit.mjs';
 import { workClass, isFable } from './workclass.mjs';
 import { resolveAtFill, launchSig } from './launchpolicy.mjs';
@@ -1046,7 +1046,7 @@ function spawnTrackedRun(o, info, claim, col, hbMs, staleMs) {
     fs.mkdirSync(path.join(o.state, 'logs'), { recursive: true });
     writeAtomic(hbPath(o.state, run), { run, pid: null, supervisor_pid: null, ts: new Date().toISOString() });
     const { atFill: _af, item: _it, ...ro } = o;   // item: the door's alone (run.mjs links it to the run's record)
-    const spec = { ...ro, run, log, final, session_id, resumes, hbMs, staleMs, lockFile: lock.file, lockFiles: lock.files, mail_hook: o.mail_hook ?? mailHookOf(o), scope: scopeOfLaunch(o), ctx_from: policySource(o) };
+    const spec = { ...ro, run, log, final, session_id, resumes, hbMs, staleMs, lockFile: lock.file, lockFiles: lock.files, mail_hook: o.mail_hook ?? mailHookOf(o), scope: scopeOfLaunch(o), launch_scope: launchScope(o), ctx_from: policySource(o) };   // launch_scope: the Scope rule's base without a dod part (scope.mjs scopeRule)
     const specFile = path.join(o.state, 'runs', run + '.spec.json');
     fs.mkdirSync(path.dirname(specFile), { recursive: true });
     fs.writeFileSync(specFile, JSON.stringify(spec, null, 1));

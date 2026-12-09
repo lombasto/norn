@@ -8,6 +8,9 @@ import { NID } from '../../lib/nid.mjs';
 import { statA } from '../../lib/fsnap.mjs';
 import { recordWeights, ageOf } from '../../lib/recordweight.mjs';
 
+/** the weighed rows' rebuilds and, for the last 20, which keys moved (records-speed.test: a warm GET rebuilds nothing; a red names the key) */
+export const recordsBuilds = { n: 0, why: [] };
+
 export default cx => {
   const { one, stAsync, runsOf, foreign, readA, tail, refusedOf, rec, str, fail } = cx;
   // the Records page: every directive and decision with its weight (recordweight.mjs: cited where, by whom, edits, conflicts, age,
@@ -51,7 +54,9 @@ export default cx => {
   const kept = new Map(), tokenCaches = new Map();
   async function weighed(p) {
     const S = await stAsync(p), [ledger, notes, refused] = await Promise.all([ledgerLines(p.ledger), noteTexts(runsOf(S)), refusedOf(p)]), c = kept.get(p.name);
-    if (c?.S === S && c.ledger === ledger && c.notes === notes.sig && c.refused === refused) return c;
+    const moved = c ? [['fold', c.S === S], ['ledger', c.ledger === ledger], ['notes', c.notes === notes.sig], ['refusals', c.refused === refused]].filter(([, same]) => !same).map(([k]) => k) : ['cold'];
+    if (!moved.length) return c;
+    recordsBuilds.n++; recordsBuilds.why = [...recordsBuilds.why, moved].slice(-20);
     if (!tokenCaches.has(p.name)) tokenCaches.set(p.name, new Map());
     const W = recordWeights(S.items, { ledger, notes: notes.list, refusals: refused, cache: tokenCaches.get(p.name) });
     const rows = Object.values(S.items).filter(i => KINDS.includes(i.kind)).reverse().sort((a, b) => (String(a.created) < String(b.created)) - (String(a.created) > String(b.created)))

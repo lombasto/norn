@@ -1,6 +1,6 @@
 // Stage LANES (SPEC 4.2, Tests): the attention board as the page draws it - every group with its count (Old / Archived as links,
 // Parked / Done today off until asked), "Needs you" = the lanes the Inbox's isNeed rows name, the run strip (no legend footer: titles and the ? popover), the PR
-// track per step, no timer in the page module, nothing under engine/dash imports three.js, and in a private headless browser: 390 px
+// track per step, no timer in the page module, and in a private headless browser: 390 px
 // with no sideways scroll and 44 px actions in both looks on both grounds. Synthetic rows and the shared dash fixture only.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -183,13 +183,9 @@ test('the lane drawers close with closeBtn (no text Close)', () => {
   for (const a of ['lane-file-close']) assert.match(src, new RegExp(`closeBtn\\('data-act="${a}"'\\)`), a);
 });
 
-test('no timer in the Lanes page module (the elapsed bar is a CSS animation); nothing under engine/dash imports three.js', () => {
+test('no timer in the Lanes page module (the elapsed bar is a CSS animation; the three.js grep of engine/dash is in tests/repo-greps.test.mjs)', () => {
   for (const f of ['lanes.mjs', 'lanes-acts.mjs']) assert.ok(!/setInterval|setTimeout|requestAnimationFrame/.test(fs.readFileSync(path.join(DASH, 'pages', f), 'utf8')), f);
   assert.match(page(), /<span class="ebar" role="img" aria-label="\d+ of 60 min"><i style="--from:[\d.]+%;--dur:\d+s"><\/i><\/span>/, 'the bar carries its start and its duration');
-  const walk = d => fs.readdirSync(d, { withFileTypes: true }).flatMap(e => e.isDirectory() ? walk(path.join(d, e.name)) : [path.join(d, e.name)]);
-  const src = walk(DASH).filter(f => /\.(mjs|js|html)$/.test(f));
-  for (const f of src) assert.ok(!/from\s+['"][^'"]*three[^'"]*['"]|import\(['"][^'"]*three/.test(fs.readFileSync(f, 'utf8')), `${path.relative(DASH, f)} imports three.js`);
-  assert.ok(!walk(path.join(DASH, 'vendor')).some(f => /three/i.test(path.basename(f))), 'no three.js file is vendored');
 });
 
 test('the browser at 390 px: no sideways scroll and every row action at least 44 px tall, in both looks on both grounds', { skip: skipWhy, timeout: 240000 }, async () => {
