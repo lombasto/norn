@@ -26,9 +26,9 @@ const eperm = () => Object.assign(new Error('EPERM: operation not permitted, ren
 test('hbWriter: a rename that keeps failing EPERM -> the beat is written in place; one log line for the streak, one for the recovery', () => {
   const d = sandbox(), f = hbPath(d.state, 'RUN-1'), logs = [];
   let blocked = true, calls = 0;
-  const beat = hbWriter(f, { log: s => logs.push(s), rename: (a, b) => { calls++; if (blocked) throw eperm(); fs.renameSync(a, b); }, waitMs: 1 });
+  const beat = hbWriter(f, { log: s => logs.push(s), rename: (a, b) => { calls++; if (blocked) throw eperm(); fs.renameSync(a, b); } });
   assert.equal(beat({ n: 1 }), 'in place');
-  assert.equal(calls, 5, 'the transient code is retried before the fallback');
+  assert.equal(calls, 1, 'one rename try, never a wait (CI-48230357949): then in place');
   assert.equal(JSON.parse(fs.readFileSync(f, 'utf8')).n, 1);
   assert.ok(!fs.existsSync(`${f}.${process.pid}.tmp`), 'no tmp left behind');
   assert.equal(beat({ n: 2 }), 'in place'); assert.equal(JSON.parse(fs.readFileSync(f, 'utf8')).n, 2);
@@ -43,10 +43,10 @@ test('hbWriter: rename and in-place write both refused -> its mtime is touched (
   const d = sandbox(), f = hbPath(d.state, 'RUN-1'), logs = [];
   d.hb('RUN-1', { n: 0 }); d.age(f, 300e3);
   const refuse = (a, b) => { if (a === f) throw Object.assign(new Error('EBUSY'), { code: 'EBUSY' }); fs.writeFileSync(a, b); };
-  assert.equal(hbWriter(f, { log: s => logs.push(s), rename: () => { throw eperm(); }, write: refuse, waitMs: 1 })({ n: 1 }), 'mtime');
+  assert.equal(hbWriter(f, { log: s => logs.push(s), rename: () => { throw eperm(); }, write: refuse })({ n: 1 }), 'mtime');
   assert.ok(Date.now() - fs.statSync(f).mtimeMs < 60e3, 'the beat is fresh');
   assert.match(logs[0], /wrote its mtime only/);
-  const none = hbWriter(f, { log: s => logs.push(s), rename: () => { throw eperm(); }, write: () => { throw eperm(); }, touch: () => { throw eperm(); }, waitMs: 1 });
+  const none = hbWriter(f, { log: s => logs.push(s), rename: () => { throw eperm(); }, write: () => { throw eperm(); }, touch: () => { throw eperm(); } });
   assert.equal(none({ n: 2 }), null); assert.match(logs.at(-1), /not written/);
 });
 
@@ -63,7 +63,7 @@ for (const [share, how] of [['ReadWrite', 'in place'], ['Read', 'mtime']]) {
     d.hb('RUN-1', { n: 0 }); d.age(f, 300e3);
     const p = await holder(f, share);
     try {
-      assert.equal(hbWriter(f, { log: s => logs.push(s), waitMs: 5 })({ n: 1 }), how);
+      assert.equal(hbWriter(f, { log: s => logs.push(s) })({ n: 1 }), how);
       assert.ok(Date.now() - fs.statSync(f).mtimeMs < 60e3, 'a fresh beat');
       if (how === 'in place') assert.equal(JSON.parse(fs.readFileSync(f, 'utf8')).n, 1);
       assert.equal(logs.length, 1);
@@ -77,7 +77,7 @@ test('a Node reader holding the .hb open: the beat still lands (in place on Wind
   const d = sandbox(), f = hbPath(d.state, 'RUN-1'), logs = [];
   d.hb('RUN-1', { n: 0 });
   const fd = fs.openSync(f, 'r');
-  try { assert.equal(hbWriter(f, { log: s => logs.push(s), waitMs: 5 })({ n: 1 }), process.platform === 'win32' ? 'in place' : 'rename'); } finally { fs.closeSync(fd); }
+  try { assert.equal(hbWriter(f, { log: s => logs.push(s) })({ n: 1 }), process.platform === 'win32' ? 'in place' : 'rename'); } finally { fs.closeSync(fd); }
   assert.equal(JSON.parse(fs.readFileSync(f, 'utf8')).n, 1);
   assert.equal(hbWriter(f, { log: s => logs.push(s) })({ n: 2 }), 'rename', 'the handle closed: the rename works again');
 });

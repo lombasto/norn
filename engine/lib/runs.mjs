@@ -120,14 +120,14 @@ async function writeAtomicAsync(f, obj) { const t = `${f}.${process.pid}.tmp`; a
 
 // refresh only while the lock still names this run (a stop / stale break must not be undone). CI-47921379100: a beat refreshes the
 // locks after its .hb, on the beat's thread; writeAtomic's rename retry (40 x 25 ms) onto a lock file held open held each next .hb back
-// ~1.3 s, past the stale limit on a loaded runner. CI-48214747934: the .hb's own write still retried 4 x 25 ms - >= 100 ms each beat,
-// 390-690 ms on a loaded box (every wait oversleeps) - and the next .hb came late again: the lock takes one rename try, then in place.
-// A torn read meanwhile is safe: acquireLock refuses a lock that does not parse, refreshLock skips that one refresh
+// ~1.3 s, past the stale limit on a loaded runner. CI-48214747934: its 4 x 25 ms retry still did - 390-690 ms on a loaded box (every
+// wait oversleeps): the lock is a beatWrite (one rename try, then in place). A torn read meanwhile is safe: acquireLock refuses a lock
+// that does not parse, refreshLock skips that one refresh
 export function refreshLock(file, run, extra = {}) {
   if (!file) return false;
   const cur = readJson(file);
   if (!cur || cur.run !== run) return false;
-  beatWrite(file, JSON.stringify({ ...cur, run, ...extra, ts: new Date().toISOString() }), { tries: 0 });
+  beatWrite(file, JSON.stringify({ ...cur, run, ...extra, ts: new Date().toISOString() }));
   return true;
 }
 export function releaseLock(file, run) {
@@ -250,18 +250,19 @@ function prepareMergeWt(o) {
 export const hbPath = (state, run) => path.join(state, 'hb', run + '.hb');
 // Owner report 2026-11-19 (RUN-257 read lost while alive): on Windows the rename onto the .hb failed for about 3 min while another
 // process held it open without FILE_SHARE_DELETE (antivirus, an indexer, a PowerShell reader), and the beat swallowed the error. A beat
-// retries the transient codes, then writes the .hb in place, then (a holder that refuses writes too) touches its mtime: the age every
-// reader goes by. The first failure of a streak and the recovery are logged. No reader can be made harmless: MoveFileEx's replace fails
-// on ANY open handle of the target, FILE_SHARE_DELETE included (Node's own readers open with it; tests/heartbeat.test.mjs), so the
-// writer must get past a holder. beatWrite: one such write (the .hb, a run's lock refresh) -> { how: 'rename' | 'in place' | 'mtime' |
-// null (not written), code }; the tmp names the thread: a supervisor's end-beat thread hands over while its main thread still beats.
-// hbWriter(file) -> beat(obj) -> how, with the streak logged.
-function beatWrite(file, body, { rename = fs.renameSync, write = fs.writeFileSync, touch = (f, t) => fs.utimesSync(f, t, t), tries = 4, waitMs = 25 } = {}) {
+// tries one rename, then writes the .hb in place, then (a holder that refuses writes too) touches its mtime: the age every reader goes
+// by. The first failure of a streak and the recovery are logged. No reader can be made harmless: MoveFileEx's replace fails on ANY open
+// handle of the target, FILE_SHARE_DELETE included (Node's own readers open with it; tests/heartbeat.test.mjs), so the writer must get
+// past a holder - and without a wait: CI-48230357949, a sweep's read of the .hb failed the rename and its 4 x 25 ms retry (Atomics.wait,
+// oversleeping on a loaded box) held the beat's thread up to 408 ms, the .hb 712 ms old against a 1 s limit. beatWrite: one such write
+// (the .hb, a run's lock refresh) -> { how: 'rename' | 'in place' | 'mtime' | null (not written), code }; the tmp names the thread: a
+// supervisor's end-beat thread hands over while its main thread still beats. hbWriter(file) -> beat(obj) -> how, with the streak logged.
+function beatWrite(file, body, { rename = fs.renameSync, write = fs.writeFileSync, touch = (f, t) => fs.utimesSync(f, t, t) } = {}) {
   const tmp = `${file}.${process.pid}-${threadId}.tmp`;
   let how = null, code = null;
   try {
     write(tmp, body);
-    for (let i = 0; ; i++) { try { rename(tmp, file); how = 'rename'; break; } catch (e) { if (!TRANSIENT.includes(e.code) || i >= tries) throw e; sleepMs(waitMs); } }
+    rename(tmp, file); how = 'rename';
   } catch (e) { code = e.code ?? e.message; try { fs.unlinkSync(tmp); } catch { /* not written */ } }
   if (!how) { try { write(file, body); how = 'in place'; } catch { try { touch(file, new Date()); how = 'mtime'; } catch { /* not written */ } } }
   return { how, code };
@@ -919,7 +920,7 @@ export function judgeLaunch(o, { queued = null, now = o.now ?? Date.now(), ttlMs
   const cfg = pj.deliverables || {}, repo = cfg.repo || pj.root || o.worktree, home = homeOf(o.state)?.id ?? null, key = `${o.state}|${repo}`;
   const g = cache?.[key] ?? gatherIntents({ state: o.state, repo, main: cfg.main, remote: cfg.remote, now, recent_days: P.recent_days, home, ttlMs, tracked, order: order ?? fillOrder(o.state) });
   if (cache) cache[key] = g;
-  const me = briefIntent({ lane: o.lane, brief: o.brief, stage: o.stage ?? null, role: o.role ?? null, kind: o.kind ?? 'worker', critique: o.critique ?? null, now, home,
+  const me = briefIntent({ lane: o.lane, brief: o.brief, item: o.item ?? null, stage: o.stage ?? null, role: o.role ?? null, kind: o.kind ?? 'worker', critique: o.critique ?? null, now, home,
     worktree: o.worktree ?? null, part_of: o.part_of ?? null, ttlMs, ...(queued ? { state: 'queued', run: queued } : {}) }, g, { repo });
   const cases = casesOf(o.state);   // never cached: a walk's hold opens cases the next row must see
   const conflicts = readJson(path.join(o.state, 'overlap.json'))?.lane_merges || {}, live = ringReleases(cases).live;
@@ -1044,7 +1045,7 @@ function spawnTrackedRun(o, info, claim, col, hbMs, staleMs) {
     fs.mkdirSync(path.join(o.state, 'hb'), { recursive: true });
     fs.mkdirSync(path.join(o.state, 'logs'), { recursive: true });
     writeAtomic(hbPath(o.state, run), { run, pid: null, supervisor_pid: null, ts: new Date().toISOString() });
-    const { atFill: _af, ...ro } = o;
+    const { atFill: _af, item: _it, ...ro } = o;   // item: the door's alone (run.mjs links it to the run's record)
     const spec = { ...ro, run, log, final, session_id, resumes, hbMs, staleMs, lockFile: lock.file, lockFiles: lock.files, mail_hook: o.mail_hook ?? mailHookOf(o), scope: scopeOfLaunch(o), ctx_from: policySource(o) };
     const specFile = path.join(o.state, 'runs', run + '.spec.json');
     fs.mkdirSync(path.dirname(specFile), { recursive: true });

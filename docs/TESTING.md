@@ -54,12 +54,14 @@ ci.yml, `tests` in pr.yml) is the check to require. To run one shard by hand: `n
 `ci-times-ubuntu-latest` to linux.json). A stale table only skews the balance; it never changes which files run.
 
 Windows on a PR (pr-windows S1): pr.yml runs on ubuntu, so a red seen only on Windows used to surface after the merge, in ci.yml's
-Windows shards. A PR whose pick holds a Windows-sensitive test file also runs those files, and only those, on windows-latest (the
-`windows` job, 1 shard, 2 over 15 files; `ci-suite --windows`), and `tests` joins its reports too; a pick with none starts no Windows
-job. Windows-sensitive = a file in lib/ciShards.mjs `WINDOWS_TESTS`: every test file main's Windows shards turned red on while that
-run's ubuntu jobs passed (the run ids are beside each entry), plus a few named files that drive locks, child processes, process
-liveness or the dashboard's async writes, and every file that starts a browser and removes its profile itself (a held profile is an
-EPERM on Windows only). When main's Windows shards go red on a file alone, add it there.
+Windows shards. A PR's Windows share also runs, and only it, on windows-latest (the `windows` job, 1 shard, 2 over 15 files;
+`ci-suite --windows`), and `tests` joins its reports too; a pick with none starts no Windows job. The share has two ways in
+(lib/ciShards.mjs `windowsTests`): a test file the PR itself changes (added or edited) always runs on Windows, so a fix to a
+Windows-only red is proved on its own PR (win-pick S1); and a picked file on the list `WINDOWS_TESTS`: every test file main's
+Windows shards turned red on while that run's ubuntu jobs passed (the run ids are beside each entry), plus a few named files that drive
+locks, child processes, process liveness or the dashboard's async writes, and every file that starts a browser and removes its profile
+itself (a held profile is an EPERM on Windows only). When main's Windows shards go red on a file alone, add it there: it then runs on
+every PR that picks it, not only on one that changes it.
 
 ci.yml's `rust` job builds norn-hook, norn-code and norn-jobguard once per OS (RM-26 S2), through rustbin `ensurePart` as pr.yml does,
 with the store's bin/ cached by the parts' sources, and runs norn-code's cargo test, fmt and clippy in that build's target dir. Each

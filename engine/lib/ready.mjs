@@ -7,14 +7,16 @@ const fwd = p => String(p).replace(/\\/g, '/');
 export const clean = w => w.replace(/^[`'"(]+|[`'")]+$/g, '').replace(/[.,;:]+$/, '').replace(/[`'")]+$/, '');
 
 /** the Ready lines of a brief text: { scope: [path | glob], exclusive: [path | glob], builds_on: null (no line) | [] (none) | [word],
- *  tests, done, missing: ['Tests:', ..] } (first line of each key wins; Exclusive: and Builds on: are never missing) */
+ *  tests, done, missing: ['Tests:', ..] } (first line of each key wins; Exclusive: and Builds on: are never missing). RM-a-117
+ *  (DEC-b-562): every `Scope+:` line after the first `Scope:` adds to scope - a note appended to a brief widens it, so the scope hook,
+ *  the Done check and the collision judge read one list; a Scope+ line with no Scope: before it adds nothing */
 export function parseReady(text) {
-  const got = {};
+  const got = {}, plus = [];
   for (const l of String(text ?? '').split(/\r?\n/)) {
-    const m = l.match(/^\s*(?:[-*]\s+)?(Scope|Tests|Done|Exclusive|Builds on):[ \t]*(.*?)\s*$/);
-    if (m && !(m[1] in got)) got[m[1]] = m[2];
+    const m = l.match(/^\s*(?:[-*]\s+)?(Scope\+|Scope|Tests|Done|Exclusive|Builds on):[ \t]*(.*?)\s*$/);
+    if (m?.[1] === 'Scope+') { if ('Scope' in got) plus.push(m[2]); } else if (m && !(m[1] in got)) got[m[1]] = m[2];
   }
-  const words = k => (got[k] ?? '').split(/[\s,]+/).map(clean).filter(Boolean), scope = words('Scope');
+  const split = v => (v ?? '').split(/[\s,]+/).map(clean).filter(Boolean), words = k => split(got[k]), scope = [...new Set([...words('Scope'), ...plus.flatMap(split)])];
   const missing = KEYS.filter(k => !(k === 'Scope' ? scope.length : (got[k] ?? '').trim())).map(k => k + ':');
   const on = 'Builds on' in got ? words('Builds on') : null, builds_on = on && /^none$/i.test(on[0] ?? '') ? [] : on;
   return { scope, exclusive: words('Exclusive'), builds_on, tests: got.Tests ?? null, done: got.Done ?? null, missing };

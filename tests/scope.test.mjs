@@ -7,7 +7,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { mkTmp } from './helpers/tmp.mjs';
-import { HOOK_RULES, checkTool, killCheck, scopeCheck, scopeOf, scopeSettings, scopeHookOf, refusals, refusalFeed, refusalsFile, withRefusals } from '../engine/lib/scope.mjs';
+import { HOOK_RULES, checkTool, killCheck, scopeCheck, scopeOf, scopeFile, writeScopeFile, scopeSettings, scopeHookOf, refusals, refusalFeed, refusalsFile, withRefusals } from '../engine/lib/scope.mjs';
 import { scopeOfLaunch, mailHookOf } from '../engine/lib/runs.mjs';
 import { SETTINGS, sectionOf, withDefaults } from '../engine/lib/policy.mjs';
 import { adapterFor } from '../engine/lib/harness/index.mjs';
@@ -48,6 +48,19 @@ test('file tools: inside the worktree (in Scope), its addDirs and the NOTES fold
   assert.equal(checkTool({ tool_name: 'Edit', tool_input: { file_path: path.join(w.wt, 'README.md') }, cwd: w.wt }, ctx(w)), null);
   // a relative path resolves against the call's cwd
   assert.equal(checkTool({ tool_name: 'Write', tool_input: { file_path: 'tests/b.test.mjs' }, cwd: w.wt }, ctx(w)), null);
+});
+
+// RM-a-117 (DEC-b-562): a note appended to the brief widens the Scope with `Scope+:`; the Rust hook reads the Scope Node writes to
+// <state>/runs/<run>.scope.json, so the entry must reach that file too
+test('the hook lets a file named only on a `Scope+:` line through', () => {
+  const w = world();
+  fs.appendFileSync(w.brief, '\n## Controller note\nScope+: README.md\n');
+  assert.equal(checkTool({ tool_name: 'Edit', tool_input: { file_path: path.join(w.wt, 'README.md') }, cwd: w.wt }, ctx(w)), null);
+  refusedBy(checkTool({ tool_name: 'Edit', tool_input: { file_path: path.join(w.wt, 'OTHER.md') }, cwd: w.wt }, ctx(w)), /Scope/);
+  fs.mkdirSync(path.join(w.state, 'runs'), { recursive: true });
+  writeScopeFile(w.state, 'RUN-1', w.spec);
+  const scope = JSON.parse(fs.readFileSync(scopeFile(w.state, 'RUN-1'), 'utf8')).scope;
+  assert.ok(scope.includes(process.platform === 'win32' ? 'readme.md' : 'README.md'), JSON.stringify(scope));
 });
 
 // solve-shack RUN-124: Scope listed solve-shack/README.md and an Edit of it was refused (the hook folded one side's case only)

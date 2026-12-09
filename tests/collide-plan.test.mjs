@@ -117,13 +117,18 @@ test('plan without a brief: each pair of open lanes once, from the later side; t
   const f = fixture();
   const rm = f.item('Brook reads as a brook', { links: ['lane:brook', 'lane:brook-two'] }), free = f.item('Fauna wiring');
   f.run('brook', { worktree: f.lane('brook', { 'game/brook/flow.py': 'x\n' }) });
-  f.run('brook-two', { queued: true, brief: f.brief('brook-two', '# task brook-two S1\nScope: game/brook/shape.py\nTests: t\nDone: d\n') });
+  f.run('brook-two', { queued: true, brief: f.brief('brook-two', `# task brook-two S1 (${rm})\nScope: game/brook/shape.py\nTests: t\nDone: d\n`) });
   const o = f.plan();
   assert.match(o, /^collide plan k: 2 open lanes \(1 running, 1 queued\)/m);
-  assert.match(o, new RegExp(`brook-two S1: collide: item, warn - lane brook S1\\. ${rm}: lane brook holds it`));
-  assert.equal(o.match(/collide: item/g).length, 1, 'the pair once');
+  // collide-part S1: the item links both lanes - two lanes on one item on purpose, no item case
+  assert.doesNotMatch(o, /collide: item/);
   assert.match(o, new RegExp(`Free: ${free} Fauna wiring`));
   assert.doesNotMatch(o, new RegExp(`Free:.*${rm}`));
+  // unlinked, brook-two holds the item through its brief's title alone: the line is back, once, naming the link that ends it
+  record(f.state, { kind: 'item', ev: 'unlink', id: rm, by: 'owner', data: { links: ['lane:brook-two'] } });
+  const u = f.plan();
+  assert.match(u, new RegExp(`brook-two S1: collide: item, warn - lane brook S1\\. ${rm}: lane brook holds it .*${rm} does not link lane brook-two: norn road link ${rm} lane:brook-two`));
+  assert.equal(u.match(/collide: item/g).length, 1, 'the pair once');
 });
 
 test('near-misses name no collision: tests/** only, the prose Scope of a NAV brief, Scope: none (a review), a helper', () => {

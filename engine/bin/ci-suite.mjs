@@ -15,9 +15,10 @@
 //   ci-times artifact); its --json report adds the shard, the files picked and its reds. --join GLOB reads every shard report GLOB matches and fails
 //   when a shard is missing or a picked file ran in no shard or in two, then judges all their reds at once (ciShards joinShards); its
 //   --json writes the shards' time rows as one file (the ci-times-<os> artifact). --plan prints the pick's files=, shards=, matrix= lines,
-//   its Windows-sensitive share's wfiles=, wshards=, wmatrix= and its Node-26-only share's nfiles=, nshards=, nmatrix= (GITHUB_OUTPUT: pr.yml
+//   its Windows share's wfiles=, wshards=, wmatrix= and its Node-26-only share's nfiles=, nshards=, nmatrix= (GITHUB_OUTPUT: pr.yml
 //   shards a large pick, ciShards prShards; wshards=0 starts no Windows job, nshards=0 no Node 26 job) and runs nothing. --windows keeps only
-//   the Windows-sensitive files (ciShards WINDOWS_TESTS: pr.yml's windows job), --node26 only the Node-26-only ones (NODE26_TESTS: its node26 job).
+//   the Windows share (ciShards windowsTests: the files on WINDOWS_TESTS and, with --changed, the test files the change edited or added;
+//   pr.yml's windows job), --node26 only the Node-26-only ones (NODE26_TESTS: its node26 job).
 // The suite is one `node --test` per matched file, N at a time, plus a reporter that writes the reds; smoke.test.mjs
 // then runs alone (DEC-78). CI and the merge lanes call this script: it is the one home of the suite command.
 // exit 0 = no new red, 1 = a new red, a file that left a process alive or one past the wall cap (named on stdout), 2 = usage / the suite produced no result.
@@ -33,7 +34,7 @@ import { treeOf } from '../lib/kills.mjs';
 import { listProcsAsync } from '../lib/strays.mjs';
 import { acquireGate, GATE_WAIT_MIN } from '../lib/gatelock.mjs';
 import { holdJob, procList } from '../lib/jobguard.mjs';
-import { parseShard, planShards, timesOf, joinShards, exitName, prShards, windowsTests, winShards, node26Tests, node26Shards } from '../lib/ciShards.mjs';
+import { parseShard, planShards, timesOf, joinShards, exitName, prShards, WINDOWS_TESTS, windowsTests, winShards, node26Tests, node26Shards } from '../lib/ciShards.mjs';
 
 const LIB = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'lib');
 const REPORTER = pathToFileURL(path.join(LIB, 'ci-reporter.mjs')).href;
@@ -115,6 +116,8 @@ if (joinGlob != null) {
 // the parallel run and runs alone (concurrency 1) after it. Both phases feed ONE red report and ONE exit code.
 const SERIAL = new Set(['smoke.test.mjs']);
 let files = [...new Set(globs.flatMap(g => fs.globSync(fwd(g))).map(fwd))].sort();
+// win-pick S1: the paths the diff BASE...HEAD changed (--changed only); a picked test file among them joins the Windows share (ciShards windowsTests)
+let touched = [];
 if (!files.length) { console.error(`ci-suite: no test file matches ${globs.join(' ')}`); process.exit(2); }
 // the --json report: the time rows, and for the join (ciShards joinShards) the shard, every file picked before the split, the reds, the exit
 const report = ({ picked, rows = [], fails = [], leaks = [], hangs = [], quiet = [], exit = 0, wallMs = 0, broken }) => {
@@ -130,6 +133,7 @@ if (changed) {
   catch (e) { console.error(`ci-suite: git diff ${changed}...HEAD failed: ${String(e.stderr || e.message).trim()}`); process.exit(2); }
   // pick-lists S1: --name-status, so the pick also knows the paths a folder listing sees change (added, removed, both sides of a rename)
   const { changed: paths, listed } = nameStatusOf(diff);
+  touched = paths;
   const read = f => { try { return fs.readFileSync(f, 'utf8'); } catch { return null; } };
   // pr-pick S1 (DEC-a-794): --max all is the pull request pick, the whole import graph; a number (or the default 20) is the worker's one level
   // the tracked files a `// loads:` header matches (W9A: a folder load is an import of its loader); listed only when a module has one
@@ -141,19 +145,22 @@ if (changed) {
   files = p.run;
 }
 // ci-shards S1 / pr-windows S1 / ci-node26 S2: pr.yml's plan job reads these lines into its outputs; the shards it starts pick the same files
-// from the same base sha. An empty pick still runs one ubuntu shard (its report says so); a pick with no Windows-sensitive file starts no
-// windows job, one with no Node-26-only file no node26 job.
+// from the same base sha. An empty pick still runs one ubuntu shard (its report says so); a pick with no Windows file (none on the list,
+// none changed here) starts no windows job, one with no Node-26-only file no node26 job.
+// win-pick S1: the Windows share's two reasons, counted apart (a listed file the PR also changed counts as on the list)
+const winWhy = w => { const on = w.filter(f => WINDOWS_TESTS.has(f)).length; return `(${on} on the list, ${w.length - on} changed here)`; };
 function planLines(files) {
-  const n = prShards(files.length), w = windowsTests(files), wn = winShards(w.length), v = node26Tests(files), vn = node26Shards(v.length), ks = k => `[${Array.from({ length: k }, (_, i) => i + 1)}]`;
-  if (w.length) console.log(`ci-suite: ${w.length} Windows-sensitive file(s) picked: ${w.join(' ')}`);
+  const n = prShards(files.length), w = windowsTests(files, touched), wn = winShards(w.length), v = node26Tests(files), vn = node26Shards(v.length), ks = k => `[${Array.from({ length: k }, (_, i) => i + 1)}]`;
+  if (w.length) console.log(`ci-suite: ${w.length} Windows file(s) picked ${winWhy(w)}: ${w.join(' ')}`);
   if (v.length) console.log(`ci-suite: ${v.length} Node-26-only file(s) picked: ${v.join(' ')}`);
   console.log(`files=${files.length}\nshards=${n}\nmatrix=${ks(n)}\nwfiles=${w.length}\nwshards=${wn}\nwmatrix=${ks(wn)}\nnfiles=${v.length}\nnshards=${vn}\nnmatrix=${ks(vn)}`);
 }
 if (plan) { planLines(files); process.exit(0); }
-// pr-windows S1: the windows job's share, the picked files main's Windows shards have turned red on alone (ciShards WINDOWS_TESTS)
+// pr-windows S1 / win-pick S1: the windows job's share, the picked files main's Windows shards have turned red on alone (ciShards
+// WINDOWS_TESTS) and the picked ones this change edited or added
 if (windows) {
-  files = windowsTests(files);
-  console.log(`ci-suite: ${files.length} Windows-sensitive test file(s) of the pick`);
+  files = windowsTests(files, touched);
+  console.log(`ci-suite: ${files.length} Windows test file(s) of the pick ${winWhy(files)}`);
   if (!files.length) { report({ picked: [] }); process.exit(0); }
 }
 // ci-node26 S2: the node26 job's share, the picked files whose rows run only on Node 26 (ciShards NODE26_TESTS)

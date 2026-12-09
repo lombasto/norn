@@ -23,7 +23,7 @@ export function ledgerTree() {
   for (const [f, s] of [['records.jsonl', '{"a":1}\n'], ['runs.jsonl', '{"r":1}\n'], ['runs-2026-10.jsonl', 'r\n'], ['deliverables.jsonl', 'd\n'], ['notify.jsonl', 'n\n'],
     ['notify-batch.jsonl', 'b\n'], ['STATUS.md', 's'], ['DIGEST.md', 'g'], ['checkin-gate.json', '{}'], ['runs/RUN-1.spec.json', '{}'], ['views/hashes.json', '{}'],
     ['views/OWNER-QUESTIONS.md', 'q'], ['logs/RUN-1.log', 'L'], ['hb/RUN-1.hb', ''], ['records.lock', ''], ['usage-cache.json', '{}'], ['deliverables-cache.json', '{}'],
-    ['tick.log', 't'], ['runs/RUN-1.log', 'x']]) w(path.join(st, f), s);
+    ['tick.log', 't'], ['runs/RUN-1.log', 'x'], ['savings-weeks.jsonl', 'w\n'], ['savings.json', '{}']]) w(path.join(st, f), s);
   w(path.join(meta, 'state', 'locks', 'abc.json'), '{}');
   w(path.join(rev, 'lane', 'NOTES.md'), 'notes\n'); w(path.join(rev, 'lane', 'shot.png'), Buffer.alloc(1024, 1));
   w(path.join(rev, 'lane', 'logs', 'x.txt'), 'l'); w(path.join(rev, 'clone', '.git', 'HEAD'), 'ref'); w(path.join(rev, 'clone', 'src.go'), 'go');
@@ -53,6 +53,12 @@ test('ledger whitelist: state text records / runs / views / generated .md / gate
   assert.ok(rel.includes('reviews/lane/NOTES.md') && rel.includes('reviews/lane/shot.png'));
   assert.ok(!rel.some(f => /\/(logs|hb)\/|\.lock$|-cache\.json$|tick\.log$|RUN-1\.log$|\/local\/|\/\.git\/|huge\.png|locks\/|scratch|clone\//.test(f)), rel.join('\n'));
   assert.deepEqual(big, ['reviews/lane/huge.png']);
+});
+
+test('savings-weeks.jsonl is backed up, savings.json is not', () => {
+  const rel = [...ledgerFiles(ledgerTree().cfg).files.keys()];
+  assert.ok(rel.includes('sdd-codex/state/p/savings-weeks.jsonl'), 'a past week cannot be replayed once its transcripts are gone');
+  assert.ok(!rel.includes('sdd-codex/state/p/savings.json'), 'the reading: the next tick writes it again');
 });
 
 test('ledger commit: first commit on machine/<host> names the skipped > 5 MB file; unchanged = no-op; change / delete = a new commit', () => {

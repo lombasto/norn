@@ -13,10 +13,12 @@ export const prShards = files => files > PR_SHARD_FILES ? PR_SHARDS : 1;
 // pr-windows S1: pr.yml runs on ubuntu, ci.yml's 4 Windows shards only after the merge, so a Windows-only red reached main through
 // auto-merge (#528: dash-write-async S7, a 221 ms loop stall from os.hostname() per lock retry). A PR whose pick holds one of these files
 // also runs those files (and only those) on windows-latest. The set, decided from data: every test file with a NEW / LEAK / HANG red in
-// a Windows shard of main's ci.yml while that run's ubuntu jobs passed, 21 Nov - 5 Dec 2026 (the run ids beside each; 32 runs, most of
+// a Windows shard of main's ci.yml while that run's ubuntu jobs passed, 21 Nov - 9 Dec 2026 (the run ids beside each; 37 runs, most of
 // them dashboard servers, workers and streams on a slow Windows runner), plus a short named list of files that drive locks, child
 // processes, process liveness or the dashboard's async writes with no such red yet. Add a file here when main's Windows shards turn red
-// on it alone; tests/ci-shards.test.mjs checks every entry is a test file that exists.
+// on it alone; tests/ci-shards.test.mjs checks every entry is a test file that exists. win-pick S1: the second way in is the PR's own diff
+// (windowsTests' changed): a picked test file the PR added or edited runs on Windows too, listed or not, so a fix to a Windows-only red in
+// an unlisted file is proved on its PR (#778 changed post-exit-lost.test.mjs and its Windows jobs ran 44 listed files without it).
 export const WINDOWS_TESTS = new Set([
   // the dashboard server's handlers, streams and workers (a stalled event loop, a slow worker start, an SSE timing)
   'adopt-dash', // 47296009694 47308536839 47314029243 47325401813
@@ -55,9 +57,12 @@ export const WINDOWS_TESTS = new Set([
   // child processes, kills, the merge queue, scans and builds that spawn
   'closure-scan', // 47035546662
   'dupdirs', // 47308536839
+  'merge-first', // 48190373740
   'mergeq-batch', // 46621013342
   'outside-kills', // 47333684887
+  'post-exit-lost', // 47921379100 48214747934 48230357949
   'queue-after', // 47220488580
+  'records-speed', // 48221242785
   'rustbin', // 47341763753
   'tree-kill', // 47162164054
   // named, no Windows-only red yet: locks (a held / stale lock file, a pid check), the Job Object, process trees, async dash I/O
@@ -73,12 +78,12 @@ export const WINDOWS_TESTS = new Set([
   'instructions', // launches its 390 px browser itself and kills its tree, then removeProfile, outside the shared helper
   'pair-page', // the same: its own launchBrowser, killProfileProcs, removeProfile, then an rmSync of the profile's parent
 ].map(n => `tests/${n}.test.mjs`));
-/** the Windows-sensitive files of a pick, in its order */
-export const windowsTests = files => files.filter(f => WINDOWS_TESTS.has(f));
+/** the Windows share of a pick, in its order: the listed files and the ones the PR's diff `changed` (none without --changed: the list alone) */
+export const windowsTests = (files, changed = []) => { const c = new Set(changed); return files.filter(f => WINDOWS_TESTS.has(f) || c.has(f)); };
 // the Windows job's shard count: the whole set is ~15 min of Windows time (tests/ci-times/win32.json, concurrency 3: ~5 min wall), so a
 // pick of more than WIN_SHARD_FILES of them runs in WIN_SHARDS jobs and the Windows leg ends with the ubuntu shards
 export const WIN_SHARD_FILES = 15, WIN_SHARDS = 2;
-/** the Windows shard count of a pull request's pick of `files` Windows-sensitive files: 0 = no Windows job */
+/** the Windows shard count of a pull request's Windows share of `files` files: 0 = no Windows job */
 export const winShards = files => !files ? 0 : files > WIN_SHARD_FILES ? WIN_SHARDS : 1;
 
 // ci-node26 S2 (DEC-b-534 item 3, DEC-b-553): every PR and main check runs Node 24, the homes and nightly.yml's node26 job Node 26, so a

@@ -107,7 +107,7 @@ async function runEnd(chk) {
   fs.mkdirSync(repo); init(repo); commit(repo, { 'a.txt': 'a\n' }, 'a');
   git(repo, 'worktree', 'add', '-q', '-b', 'feat/x', wt);
   const head = commit(wt, { 'b.txt': 'keep  \n', 'chk.cjs': chk }, 'b');
-  fs.writeFileSync(brief, 'mode: done\n');
+  fs.writeFileSync(brief, 'mode: done\nScope: **\nTests: `node chk.cjs`\nDone: the check is green\n');   // the Ready lines it is queued with: the Done check reads the brief again (RM-a-117)
   const id = startRun({ state, locksDir: path.join(root, 'locks'), executor: 'fake', lane: 'x', worktree: wt, notes, brief, hbMs: 150, staleMs: 3000,
     dod: { ready: { scope: ['**'], tests: '`node chk.cjs`' } }, policy: { auto_resume_max: 0, trigger_on_exit: false, slop: { project_dir: noToolRules(path.join(root, 'project')) } }, budget: {} }).run;   // slop on, its installed tools off (DEC-a-810)
   return { state, wt, notes, head, id };

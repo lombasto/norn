@@ -34,6 +34,7 @@ import { makeTool } from './slop/tools.mjs';
 import { procStartAsync, running } from './procs.mjs';
 import { testOwner, ownerGoneWhy, OWNER_PROBE_MS } from './derelict.mjs';
 import { doneCheck, dodPrompt, testLine } from './dod.mjs';
+import { ownDirs } from './scope.mjs';
 import { cacheDirOf } from './testcache.mjs';
 import { critiqueOn, findingsCount } from './critique.mjs';
 import { hostWrite, fixOff, revertedAt, slopChecks } from './slop/host.mjs';
@@ -356,13 +357,15 @@ async function runEndChecks(data, outcome) {
   }
   if (outcome === 'done' && dodOn()) {
     const dodHere = async () => {
-      try { return await doneCheck({ worktree: spec.worktree, dod: spec.dod, logDir: path.dirname(spec.log), run, locksDir: path.join(path.dirname(path.resolve(state)), 'locks'), state, cache: cacheDirOf(state), since: spec.dod_since ?? null }); }
+      try { return await doneCheck({ worktree: spec.worktree, dod: spec.dod, brief: spec.brief ?? null, dirs: ownDirs(spec), logDir: path.dirname(spec.log), run, locksDir: path.join(path.dirname(path.resolve(state)), 'locks'), state, cache: cacheDirOf(state), since: spec.dod_since ?? null }); }
       catch (e) { return { ok: false, why: `Done check could not run: ${e.message.split(/\r?\n/)[0]}`, at: iso(), dirty: [], changed: [], out_of_scope: [], tests: [], problems: [] }; }
     };
     data.dod = await dodHere();
     const was = !data.dod.ok && slopFix ? await unfixEnd(dodHere) : null;
     if (was) { data.dod = was; slopOpen = slopFix.open; data.autofix.reverted = true; if (data.slop) data.slop = runSlop(slopFix); }   // the unfixed head's check counts again
     logLine(`dod: Done ${data.dod.ok ? 'green' : 'RED: ' + data.dod.why}${data.dod.tests.length ? ' (' + data.dod.tests.map(testLine).join('; ') + ')' : ''}`);
+    // RM-a-117: a Scope that grew since the queue is named, so a check-in sees it
+    if (data.dod.scope_added?.length) logLine(`dod: Scope added since the queue: ${data.dod.scope_added.join(' ')}${data.dod.scope_added_why ? ` - not counted: ${data.dod.scope_added_why}` : ''}`);
     if (!data.dod.ok) { outcome = 'stopped'; data.outcome = 'stopped'; data.why = `Done check failed: ${data.dod.why}`; }
   }
   if (spec.critique) data.critique = { ...spec.critique, file: String(spec.notes).replace(/\\/g, '/'), findings: findingsCount(read(spec.notes)) };
