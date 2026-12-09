@@ -16,6 +16,7 @@ import { digest } from '../engine/lib/digest.mjs';
 import { renderDigest } from '../engine/lib/views.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 import { runEnded } from './helpers/wait.mjs';
+import { alive } from './helpers/settled.mjs';
 
 const META = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'engine', 'bin', 'norn.mjs');
 const meta = args => {
@@ -39,6 +40,11 @@ function sandbox() {
     return queueRun({ state: d.state, locksDir: d.locks, executor: 'fake', lane: 'demo', worktree: d.wt(nb), notes: d.notes, hbMs: 150, staleMs: 3000,
       policy: { auto_resume_max: 0 }, tick: null, brief: d.brief(`b${nb}.md`), ...o, budget, budget_file }).run;
   };
+  // a CLI requeue asks for a detached `norn fill` ("fill requested: norn fill pid N") and returns: d.meta keeps each filler's pid,
+  // fillsLeft names the ones still alive (CI 48190373740, the form of dag.test)
+  d.fillers = [];
+  d.meta = args => { const r = meta(args), m = r.out.match(/norn fill pid (\d+)/); if (m) d.fillers.push(Number(m[1])); return r; };
+  d.fillsLeft = () => d.fillers.filter(pid => alive(pid));
   return d;
 }
 
@@ -122,9 +128,10 @@ test('norn requeue --priority keeps the after: conditions (and the dashboard rol
   assert.equal(r.priority, 'P0');
   assert.throws(() => requeueRun({ state: d.state, run: r.next, by: 'owner', why: 'x', priority: 'P9' }), /--priority "P9": want P0 \| P1 \| P2 \| P3 \| P4/);
   // the CLI: --priority alone (no --after) keeps the conditions; a MERGE re-queued at P3 stays at P1
-  const cli = meta(['requeue', r.next, '--priority', 'P2', '--why', 'back to normal', '--as', 'owner', '--state', d.state, '--locks', d.locks]);
+  const cli = d.meta(['requeue', r.next, '--priority', 'P2', '--why', 'back to normal', '--as', 'owner', '--state', d.state, '--locks', d.locks]);
   assert.equal(cli.code, 0, cli.err);
   assert.match(cli.out, /REQUEUED .* \(its after: kept; priority P2\)/);
+  assert.deepEqual(d.fillsLeft(), [], "the row's next step runs beside its own filler");
   const next = cli.out.match(/-> (RUN-\d+)/)[1];
   assert.deepEqual(d.item(next).data.after, d.item(w).data.after);
   assert.equal(meta(['requeue', next, '--why', 'nothing', '--as', 'owner', '--state', d.state]).code, 2, 'nothing to change: refused');
