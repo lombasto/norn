@@ -101,7 +101,7 @@ test('ci-suite: ledger-speed.test.mjs runs in the serial phase, once, alone, aft
   const dir = mkTmp('meta-ci-speed-'), log = path.join(dir, 'log'), json = path.join(dir, 'times.json'), d = dir.split('\\').join('/');
   const fx = n => `import test from 'node:test';\nimport fs from 'node:fs';\nconst log = w => fs.appendFileSync(process.env.CI_SUITE_LOG, \`${n} \${w} \${Date.now()}\\n\`);\ntest('${n} fixture', async () => { log('start'); await new Promise(r => setTimeout(r, 300)); log('end'); });\n`;
   fs.writeFileSync(path.join(dir, 'ledger-speed.test.mjs'), fx('speed')); fs.writeFileSync(path.join(dir, 'plain.test.mjs'), fx('plain')); fs.writeFileSync(log, '');
-  const r = spawnSync(process.execPath, [CI, '--known', `${SER}/known.txt`, '--json', json, `${d}/*.test.mjs`], { cwd: REPO, encoding: 'utf8', env: { ...process.env, CI_SUITE_LOG: log } });
+  const r = spawnSync(process.execPath, [CI, '--known', `${SER}/known.txt`, '--json', json, `${d}/*.test.mjs`], { cwd: REPO, encoding: 'utf8', env: { ...process.env, CI_SUITE_LOG: log }, windowsHide: true });
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.match(r.stdout, /ci-suite: parallel phase: 1 file\(s\), concurrency 3/);
   assert.match(r.stdout, /ci-suite: serial phase: \S*\/ledger-speed\.test\.mjs, concurrency 1/);
