@@ -121,7 +121,7 @@ test('readable-text S5: the question card\'s body equals the Inbox\'s rendering 
   assert.ok(html.includes(want), 'the Controller card draws the same body');
   const btns = html.match(/<button[^>]*data-act="answer"[\s\S]*?<\/button>/g);
   assert.equal(btns.length, 2); assert.match(btns[0], /RUN-b-315, <span class="ppath"><code class="pp" title="engine\/lib\/mail\.mjs">/);
-  for (const b of btns) assert.doesNotMatch(b.slice(1), /<a\b|<button|data-(?:rid|path|grd|act)=|href=/, 'a button holds no link, no button, no chip the page would swap into one');
+  for (const b of btns) assert.doesNotMatch(b.slice(b.indexOf('>') + 1), /<a\b|<button|data-(?:rid|path|grd|act)=|href=/, 'a button holds no link, no button, no chip the page would swap into one');
 });
 
 // readable-text R1: an option's text is drawn through the renderer as the Inbox's (pages/inbox.mjs optCard), its marks without links
@@ -130,10 +130,10 @@ test('readable-text R1: a question option with a code span renders <code> in its
   const q = { ...QQ, id: 'Q-b-48', options: [{ key: 'c', text: t }, { key: 'd', text: 'open MAIL-b-3 in Records' }], recommend: { key: 'c', why: 'w' } };
   const html = renderThread(homeEvents({ needs: [q] }), PCX), btns = html.match(/<button[^>]*data-act="answer"[\s\S]*?<\/button>/g);
   assert.equal(btns.length, 2);
-  assert.match(btns[0], /<code>norn deliverables park DLV-b-27 --why &quot;&lt;reason&gt;&quot;<\/code>/); assert.match(btns[0], /<span class="pv">7 d<\/span>/);
+  assert.match(btns[0], /<code>norn deliverables park DLV-b-27 --why &quot;&lt;reason&gt;&quot;<\/code>/); assert.match(btns[0], /<span class="pv">7.d<\/span>/);
   assert.doesNotMatch(btns[0].replace(/data-text="[^"]*"/, ''), /`/, 'the button holds no backtick');
   assert.ok(btns[0].includes(`data-text="(c) park it with the owner&#39;s reason: \`norn deliverables park DLV-b-27 --why &quot;&lt;reason&gt;&quot;\`; it comes back after 7 d"`), 'data-text = the plain text');
-  assert.match(btns[1], /MAIL-b-3/); for (const b of btns) assert.doesNotMatch(b.slice(1), /<a\b|<button|data-(?:rid|dlv|mail|act)=/, 'the marks inside a button carry no link');
+  assert.match(btns[1], /MAIL-b-3/); for (const b of btns) assert.doesNotMatch(b.slice(b.indexOf('>') + 1), /<a\b|<button|data-(?:rid|dlv|mail|act)=/, 'the marks inside a button carry no link');
 });
 
 // no-shim S3c (RM-38): the controller card's answer buttons read an option's key and text only, as the Inbox does
@@ -142,7 +142,7 @@ test('an option { k, t } renders no key on the controller card; { key, text } re
   const old = renderThread([q], { project: 'kestrel' }).match(/<button[^>]*data-act="answer"[\s\S]*?<\/button>/g);
   assert.equal(old.length, 1); for (const x of ['data-choice="x"', '<b>x</b>', 'short door', 'recommended', 'primary']) assert.ok(!old[0].includes(x), `the short spelling draws no ${x}`);
   const now = renderThread([FIX.find(e => e.key === 'q1')], { project: 'kestrel' }).match(/<button[^>]*data-act="answer"[\s\S]*?<\/button>/g);
-  assert.match(now[0], /class="primary rec"[^>]*data-choice="a" data-text="\(a\) top strip"><b>a<\/b> top strip <small>recommended<\/small>/); assert.match(now[1], /data-choice="b"[^>]*><b>b<\/b> own card</);
+  assert.match(now[0], /class="primary rec"[^>]*data-choice="a" data-text="\(a\) top strip"><b>a<\/b> <span class="prose pinline">top strip<\/span> <small>recommended<\/small>/); assert.match(now[1], /data-choice="b"[^>]*><b>b<\/b> <span class="prose pinline">own card</);
 });
 
 test('readable-text S5: a controller message draws its list, table and fenced code; the owner\'s message keeps its line breaks; a run\'s why carries the marks inline', () => {

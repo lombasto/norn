@@ -178,6 +178,10 @@ const rid = id => `<a href="#" class="id" data-rid="${esc(id)}">${esc(id)}</a>`;
 // the Inbox's question body reads the same here: a message or a body as a block (lists, tables, code), a line inside a card inline
 const pcx = (ctx, p = ctx.project) => ({ ...(ctx.prose?.[p] || {}), project: p, sanitize: ctx.sanitize });
 const block = (t, ctx) => renderProse(t, pcx(ctx)), line = (t, ctx) => renderProse(t, { ...pcx(ctx), inline: true });
+// readable-text R1: an answer button's text reads as the Inbox's option (code, values, chips) but a <button> may hold no <a> and no
+// <button>: its marks drawn without links - a path's copy button dropped, a chip's anchor / button unwrapped to its label, and no data-*
+// left for the page to act on (inbox-acts.mjs swaps a .ppath[data-path] into a button) - so a tap anywhere on it answers
+const flat = h => h.replace(/<button\b[^>]*class="pcopy"[^>]*>[\s\S]*?<\/button>/g, '').replace(/<\/?(?:a|button)\b[^>]*>/g, '').replace(/ (?:data-[\w-]+|href|target|rel)="[^"]*"/g, '');
 const tag = (cls, word) => `<span class="tag tag-${cls}">${esc(word)}</span>`;
 const SHORT = m => String(m ?? '').replace(/^claude-/, '').replace(/-\d.*$/, '');
 const OUT = { done: ['ok', 'DONE'], stopped: ['bad', 'STOPPED'], handoff: ['run', 'HANDOFF'], killed: ['bad', 'KILLED'], lost: ['bad', 'LOST'] };
@@ -304,7 +308,7 @@ function card(e, ctx) {
   if (e.kind === 'question') { const { key: rk = null } = e.recommend ?? {}, pj = e.project ?? ctx.project;   // the body as the Inbox draws it (pages/inbox.mjs proseCx)
     return `<div class="head">${tag('needs', 'NEEDS YOU')}${rid(e.id)} <b class="ttl">${line(e.title, ctx)}</b><span class="spacer"></span><span class="mute small">${esc(e.lane ?? '')} · ${at}</span></div>
     ${e.body ? `<div class="txt">${renderProse(e.body, { ...pcx(ctx, pj), clamp: true, key: `${pj}:${e.id}` })}</div>` : ''}<div class="acts">${(e.options || []).map(o => { const k = o.key, t = o.text ?? '';
-      return `<button class="${k === rk ? 'primary rec' : ''}" data-act="answer" data-project="${esc(pj)}" data-id="${esc(e.id)}" data-choice="${esc(k)}" data-text="${esc(`(${k}) ${t}`)}"><b>${esc(k)}</b> ${esc(t)}${k === rk ? ' <small>recommended</small>' : ''}</button>`; }).join('')}
+      return `<button class="${k === rk ? 'primary rec' : ''}" data-act="answer" data-project="${esc(pj)}" data-id="${esc(e.id)}" data-choice="${esc(k)}" data-text="${esc(`(${k}) ${t}`)}"><b>${esc(k)}</b> ${flat(line(t, { ...ctx, project: pj }))}${k === rk ? ' <small>recommended</small>' : ''}</button>`; }).join('')}
       <button class="ghost" data-act="cw-panel" data-id="${esc(e.id)}">answer in your words</button></div>`; }
   if (e.kind === 'approval') { const live = e.state === 'pending' && e.id, pj = esc(e.project ?? ctx.project);
     const acts = e.state && e.state !== 'pending' ? `<span class="tag tag-${e.state === 'approved' ? 'ok' : 'bad'}">${esc(APPROVAL_SAID[e.state] ?? e.state)}</span>`
