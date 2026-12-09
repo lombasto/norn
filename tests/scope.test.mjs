@@ -7,7 +7,8 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { mkTmp } from './helpers/tmp.mjs';
-import { HOOK_RULES, checkTool, killCheck, scopeCheck, scopeOf, scopeFile, writeScopeFile, scopeSettings, scopeHookOf, refusals, refusalFeed, refusalsFile, withRefusals } from '../engine/lib/scope.mjs';
+import { HOOK_RULES, checkTool, killCheck, scopeCheck, scopeOf, scopeFile, writeScopeFile, scopeSettings, scopeHookOf, refusals, refusalFeed, refusalsFile, withRefusals, launchScope } from '../engine/lib/scope.mjs';
+import { parseReady } from '../engine/lib/ready.mjs';
 import { scopeOfLaunch, mailHookOf } from '../engine/lib/runs.mjs';
 import { SETTINGS, sectionOf, withDefaults } from '../engine/lib/policy.mjs';
 import { adapterFor } from '../engine/lib/harness/index.mjs';
@@ -61,6 +62,53 @@ test('the hook lets a file named only on a `Scope+:` line through', () => {
   writeScopeFile(w.state, 'RUN-1', w.spec);
   const scope = JSON.parse(fs.readFileSync(scopeFile(w.state, 'RUN-1'), 'utf8')).scope;
   assert.ok(scope.includes(process.platform === 'win32' ? 'readme.md' : 'README.md'), JSON.stringify(scope));
+});
+
+// RM-a-117 S2: the hook and the Done check read one Scope rule (scopeRule). A brief inside the run's own writable folders cannot widen
+// the Scope the hook lets through either; its base is the queued copy (dod.ready.scope), or for a spec without a dod part the Scope at launch
+const QUEUED = '# t\nScope: engine/lib/**, tests/**, docs\nTests: tests/a.test.mjs\nDone: ## DONE\n';
+const queuedSpec = (w, brief) => { fs.writeFileSync(brief, QUEUED); return { ...w.spec, brief, dod: { ready: parseReady(QUEUED) } }; };
+const editIn = (w, spec, rel) => checkTool({ tool_name: 'Edit', tool_input: { file_path: path.join(w.wt, rel) }, cwd: w.wt }, scopeOf(spec));
+test('a brief in the worktree gains an entry after the queue: the hook still refuses the file, and the refusal says the added entry does not count', () => {
+  const w = world(), spec = queuedSpec(w, path.join(w.wt, 'brief.md'));
+  fs.appendFileSync(spec.brief, 'Scope+: README.md\n');
+  const r = editIn(w, spec, 'README.md');
+  refusedBy(r, /README\.md is outside the brief's Scope/);
+  assert.match(r.why, /added since .*\(README\.md\) does not count/); assert.match(r.why, /inside the run's own writable folders/);
+  assert.equal(editIn(w, spec, 'engine/lib/x.mjs'), null);
+});
+test('a brief in the NOTES folder gains an entry after the queue: the hook still refuses the file, and says why', () => {
+  const w = world(), spec = queuedSpec(w, path.join(path.dirname(w.notes), 'brief.md'));
+  fs.appendFileSync(spec.brief, 'Scope+: README.md\n');
+  const r = editIn(w, spec, 'README.md');
+  refusedBy(r, /README\.md is outside the brief's Scope/); assert.match(r.why, /\(README\.md\) does not count/);
+});
+test('a brief outside the run\'s folders gains a `Scope+:` entry after the queue: the hook lets the file through', () => {
+  const w = world(), spec = queuedSpec(w, w.brief);
+  fs.appendFileSync(spec.brief, 'Scope+: README.md\n');
+  assert.equal(editIn(w, spec, 'README.md'), null);
+  refusedBy(editIn(w, spec, 'OTHER.md'), /Scope/);
+  assert.doesNotMatch(editIn(w, spec, 'OTHER.md').why, /does not count/);
+});
+test('a brief that lost its `Scope:` line: every call refused (the guard fails closed), never the whole worktree', () => {
+  const w = world(), spec = queuedSpec(w, w.brief);
+  fs.mkdirSync(path.join(w.state, 'runs'), { recursive: true });
+  fs.writeFileSync(path.join(w.state, 'runs', 'RUN-1.spec.json'), JSON.stringify(spec));
+  fs.writeFileSync(spec.brief, '# t\nTests: tests/a.test.mjs\nDone: ## DONE\n');
+  const r = scopeCheck({ state: w.state, run: 'RUN-1', payload: { tool_name: 'Edit', tool_input: { file_path: path.join(w.wt, 'engine', 'lib', 'x.mjs') }, cwd: w.wt } });
+  assert.match(r.deny ?? '', /cannot read this run's brief/); assert.match(r.deny, /no Scope: line/);
+  assert.equal(refusals(w.state).at(-1).rule, 'H-unreadable');
+});
+test('a spec without a dod part: the base is the Scope at launch (launchScope, kept as written), so an in-worktree brief cannot widen it', () => {
+  const w = world(), brief = path.join(w.wt, 'brief.md');
+  fs.writeFileSync(brief, '# t\nScope: Engine/lib/**, docs\nDone: ## DONE\n');
+  const spec = { ...w.spec, brief, launch_scope: launchScope({ ...w.spec, brief }) };
+  assert.deepEqual(spec.launch_scope, ['Engine/lib/**', 'docs']);
+  assert.equal(launchScope({ ...spec, launch_scope: ['x'] })[0], 'x', 'a resume keeps the first launch\'s base');
+  assert.equal(launchScope({ ...w.spec, brief, dod: { ready: parseReady(QUEUED) } }), undefined, 'a dod part is the base: no second copy');
+  fs.appendFileSync(brief, 'Scope+: README.md\n');
+  refusedBy(editIn(w, spec, 'README.md'), /\(README\.md\) does not count/);
+  assert.equal(editIn(w, spec, 'docs/a.md'), null);
 });
 
 // solve-shack RUN-124: Scope listed solve-shack/README.md and an Edit of it was refused (the hook folded one side's case only)

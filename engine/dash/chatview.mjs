@@ -22,8 +22,8 @@ const qRows = e => (e.kind !== 'question' || e.resolved ? [] : (e.thread || []).
 // a reply's row is the controller's row with the question's tag in its head (home.mjs draws the tag on his qsay row; this is its other half)
 const QWHO = '<div class="who">controller · ', qTag = q => `<div class="who">controller · in the thread of <a href="#" class="id" data-rid="${esc(q)}">${esc(q)}</a> · `;
 /** o: { doc, get (the page's GET -> JSON), frame (requestAnimationFrame), now (ms clock), every / clear (setInterval / clearInterval), ctx () -> the rows' ctx
- *  (prose keys, sanitize, open check-ins, loaded check-in text, dwarves), added (li, e) a row just drawn (the page fades it in, pins the
- *  scroll), state (st) the chat's state changed (the page's state line), turned (t) a turn's record closed } -> { root, open, event, side, status, filter, sent, older, turns, project, last } */
+ *  (prose keys, sanitize, open check-ins, loaded check-in text, dwarves), added (li, e, again) a row just drawn (the page fades it in, pins
+ *  the scroll) or redrawn (again: its marks only), state (st) the chat's state changed (the page's state line), turned (t) a turn's record closed } -> { root, open, event, side, status, filter, sent, older, turns, project, last } */
 export function createChatView({ doc = globalThis.document, get, frame = fn => globalThis.requestAnimationFrame(fn), now = () => Date.now(), every = (fn, ms) => globalThis.setInterval(fn, ms), clear = h => globalThis.clearInterval(h), ctx = () => ({}), added = () => {}, state = () => {}, turned = () => {} } = {}) {
   const root = doc.createElement('div'); root.className = 'hscroll chatview'; root.id = 'thread';
   const more = doc.createElement('button'); more.className = 'ghost small chat-older'; more.type = 'button'; more.dataset.act = 'chat-older'; more.hidden = true; more.innerHTML = 'older messages';
@@ -45,7 +45,8 @@ export function createChatView({ doc = globalThis.document, get, frame = fn => g
   function put(e, before) {
     const html = rowHtml(e), li = fromHtml(html); rows.set(e.key, { e, li, html }); ol.insertBefore(li, before); added(li, e); return li;
   }
-  function redraw(e) { const r = rows.get(e.key); if (!r) return; const html = rowHtml(e), li = fromHtml(html); r.li.replaceWith(li); Object.assign(r, { li, e, html }); if (waits.has(e.key)) chip(li); }
+  // cw-looks B6: a redrawn row goes to added too (again = true: the page paints its marks on the new node - a question's pick - without the fade)
+  function redraw(e) { const r = rows.get(e.key); if (!r) return; const html = rowHtml(e), li = fromHtml(html); r.li.replaceWith(li); Object.assign(r, { li, e, html }); if (waits.has(e.key)) chip(li); added(li, e, true); }
   // W3: the waiting chip on his row (a redraw puts it back); taken() takes it off - the row stays, as his line. B4: a clock on it, the bubble dimmed (CSS): waiting is not sent
   function chip(li) { li.classList.add('ev-waiting'); if ([...li.children].some(c => c.classList?.contains('cw-wait'))) return;
     const c = doc.createElement('span'); c.className = 'chip cw-wait'; c.innerHTML = icon('clock', 12) + 'waiting · goes in at the next step'; li.appendChild(c); }
