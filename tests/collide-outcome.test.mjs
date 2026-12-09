@@ -255,14 +255,18 @@ test('a case whose two sides both merged through merge commits records clean or 
   assert.equal(o('conflict').port_commits, 1, "git's own \"Merge remote-tracking branch 'origin/main' into\" is a port");
 });
 
-test('a branch whose only commits ahead are merges of main is no side: nothing of it can land (collide-scope S2, lane dash-speed)', () => {
+// lane dash-speed: merges of main and one commit main holds under another id (268d4532) - commits ahead, no file changed against main
+test('a branch whose commits ahead change no file against main (merges of main, a commit main holds) is no side: nothing of it can land', () => {
   const r = repo(['ui/board.mjs', 'map/paint.mjs']), a = r.lane('board');
-  const A = r.run('board', 'S1', { worktree: fwd(a) }); r.end(A);
+  const A = r.run('board', 'S1', { worktree: fwd(a) });
+  r.edit(a, soon(10), 'ui/board.mjs', s => `${s}x\n`, 'board: x'); r.end(A);
   const lanes = () => gatherIntents({ state: r.state, repo: r.home, home: 'a', now: Date.now() + 60e3 }).intents.map(x => x.lane).sort();
-  r.edit(r.home, soon(10), 'map/paint.mjs', s => `${s}main moved\n`, 'main: paint'); git(r.home, soon(10), 'push', '-q', 'origin', 'main'); git(r.home, soon(10), 'fetch', '-q', 'origin');
-  git(a, soon(20), 'merge', '-q', '--no-ff', '--no-edit', '-m', 'merge: main into norn/board', 'origin/main');
-  assert.equal(git(a, soon(20), 'rev-list', '--count', 'origin/main..HEAD'), '1', 'one merge commit ahead of main');
-  assert.deepEqual(lanes(), [], 'a merge of main changes no file against main: no paused work');
+  assert.deepEqual(lanes(), ['board'], 'a commit that changes a file, no merged mark: paused work');
+  // main takes the same change as its own commit (a squash), then the worker merges main in and changes nothing
+  r.edit(r.home, soon(20), 'ui/board.mjs', s => `${s}x\n`, 'board: x (squashed)'); git(r.home, soon(20), 'push', '-q', 'origin', 'main'); git(r.home, soon(20), 'fetch', '-q', 'origin');
+  git(a, soon(30), 'merge', '-q', '--no-ff', '--no-edit', '-m', 'merge: main into norn/board', 'origin/main');
+  assert.equal(git(a, soon(30), 'diff', '--name-only', 'origin/main'), '', 'the branch changes no file against main');
+  assert.deepEqual(lanes(), [], 'its commits ahead change nothing against main: no paused work');
 });
 
 test('a merged lane with commits left ahead, another home\'s run and a live lane whose name was archived before are no settled or live side', () => {
