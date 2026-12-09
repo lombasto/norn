@@ -2,14 +2,15 @@
 // RUN-599 and the stage came back as RUN-609 on claude-opus-5-5 medium): a stage queued again keeps the model / effort / agent it was
 // given (model_from on the record), norn requeue carries them, and a queue on the policy default says so in words. Temp state + the
 // fake executor (never a live state).
-// reads: engine/lib/after.mjs, engine/lib/launchpolicy.mjs, engine/lib/executors.mjs
+// reads: engine/lib/after.mjs, engine/lib/launchpolicy.mjs, engine/lib/executors.mjs, engine/lib/records.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { fillQueue, readiness, fillLogFile } from '../engine/lib/runs.mjs';
+import { fillQueue, readiness, fillLogFile, queueRun } from '../engine/lib/runs.mjs';
+import { parseAfter } from '../engine/lib/after.mjs';
 import { record, loadState } from '../engine/lib/records.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 import { runEnded, waitFor } from './helpers/wait.mjs';
@@ -107,4 +108,23 @@ test('item 3: a queue on the policy default says so in words; no model_from', ()
   assert.equal(q.code, 0, q.out);
   assert.match(q.out, /model: default fake - \(no --model given\)/);
   assert.equal(d.data(d.id(q.out)).model_from, undefined);
+});
+
+// CI 48312508245 (ubuntu, item 2 rows: []): `norn run --after`'s detached filler was mid-walk when `norn requeue` queued the new row - the
+// queue event was in runs.jsonl, its spec not yet written, and the walk withdrew the row as "queue spec missing". The same pass, run
+// in-process at the moment the spec is written, finds the row with its spec or not at all: it stays queued
+test('item 2 cause: a fill pass that runs while a queued row is written never sees the row without its spec (it stays queued)', () => {
+  const d = sandbox(), budget_file = path.join(d.t, 'budget.json');
+  fs.writeFileSync(budget_file, JSON.stringify({}));
+  const write = fs.writeFileSync, passes = [];
+  fs.writeFileSync = (f, ...a) => {
+    if (!passes.length && String(f).endsWith('.queue.json')) passes.push(fillQueue(d.state, { resources: () => ({ free_gb: 64, cpu_pct: 0 }) }));
+    return write(f, ...a);
+  };
+  let id;
+  try { id = queueRun({ state: d.state, executor: 'fake', lane: 'v3d', stage: 'S4', brief: d.brief, worktree: d.wt, after: parseAfter(`run:${d.gate}:done`), policy: {}, tick: null, budget: {}, budget_file, locksDir: path.join(d.t, 'locks') }).run; }
+  finally { fs.writeFileSync = write; }
+  assert.equal(passes.length, 1, 'the pass ran while the row was written');
+  const it = loadState(d.state).items[id];
+  assert.equal(it.state, 'queued', `the row a fill walked mid-write: ${JSON.stringify(it.history.at(-1))}`);
 });
