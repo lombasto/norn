@@ -1,6 +1,7 @@
 // RM-46 S2a (SPEC 3.6, 4.4, 5): multi-home work claims on the shared `claims` branch (CAS core: claimsref.mjs). One JSON file per entry:
 // homes/<id>.json (a home's registration; ids are unique), projects/<p>.json (its bare home), work/<p>/<home>/<lane>.json (a lane that
-// writes), allow/<p>/<h~lane>+<h~lane>.json (an owner's pass for one pair). claimWork is the core startRun calls (S2b: runs.mjs claimDoor);
+// writes), allow/<p>/<h~lane>+<h~lane>.json (an owner's pass for one pair; RM-b-87 S1: it outlives every release of either claim and ends
+// when one of its lanes is done or archived - that lane's home deletes it, dropAllows). claimWork is the core startRun calls (S2b: runs.mjs claimDoor);
 // S2b adds renew (renewWork), the observer's stale clock (observeClaims / isStale) and the owner's take over (takeWork); the home's own
 // bookkeeping (its claims, the n it saw per foreign claim, the runs a claim holds, the digest rows) lives in <state>/sync/*.json. Two claims of different homes overlap by item, branch or scope (collide.mjs overlapOf): item and
 // branch refuse, scope queues. Own claims never block own dispatch. Every CAS round re-reads and re-checks overlap: a rejected push is
@@ -145,19 +146,28 @@ export function allowPair(f, { project, a, b, by = 'owner', why = '', now = Date
   if (pair[0].split('/')[0] === pair[1].split('/')[0]) throw new ClaimsError(`allow ${a} ${b}: one home's claims never block each other`);
   return createOnce(f, key, { v: 1, kind: 'allow', pair, by, at: new Date(now).toISOString(), why }, `allow ${pair.join(' ')} by ${by}`, o);
 }
-// a work claim's removal = its file + the allow files that name it (one commit: release, take over)
-function dropEdits(claims, project, home, lane) {
-  const ref = `${home}~${lane}`, pre = `allow/${project}/`, edits = { [workKey(project, home, lane)]: null };
-  for (const k of Object.keys(claims)) if (k.startsWith(pre) && k.slice(pre.length, -'.json'.length).split('+').includes(ref)) edits[k] = null;
-  return edits;
+/** the allow keys of the project that name lane `home/lane` (either side of the pair) */
+export function allowsOf(claims, project, home, lane) {
+  const ref = `${home}~${lane}`, pre = `allow/${project}/`;
+  return Object.keys(claims).filter(k => k.startsWith(pre) && k.slice(pre.length, -'.json'.length).split('+').includes(ref)).sort();
 }
-/** CAS-delete a home's own work claim and the allow files that name it: { ok } | { gone } (no such claim) */
+/** CAS-delete a home's own work claim, the file only: the allow files that name it stay (RM-b-87 S1: a lane's next stage needs its pass
+ *  again) -> { ok, key, kept: [allow keys] } | { gone } (no such claim) */
 export function releaseWork(f, { project, home, lane }, o = {}) {
   const key = workKey(project, home, lane);
   return under(f, () => rounds(f, claims => {
     if (!claims[key]) return { gone: true, key };
-    const edits = dropEdits(claims, project, home, lane);
-    return { edits, msg: `release ${home}/${lane} (${project})`, ok: { ok: true, key, removed: Object.keys(edits) }, landed: c => !c[key] };
+    return { edits: { [key]: null }, msg: `release ${home}/${lane} (${project})`, ok: { ok: true, key, kept: allowsOf(claims, project, home, lane) }, landed: c => !c[key] };
+  }, o));
+}
+/** RM-b-87 S1: the end of the allow files that name `lanes` of `home` (the tick's sweep of its done / archived lanes, `norn claim release
+ *  --with-allow`), ONE CAS commit -> { ok, removed: { key: lane } } (nothing named = removed {}, no commit) */
+export function dropAllows(f, { project, home, lanes, why = 'lane ended' }, o = {}) {
+  return under(f, () => rounds(f, claims => {
+    const removed = Object.fromEntries(lanes.flatMap(l => allowsOf(claims, project, home, l).map(k => [k, l])));
+    if (!Object.keys(removed).length) return { ok: true, removed };
+    return { edits: Object.fromEntries(Object.keys(removed).map(k => [k, null])), msg: `allow ended: ${Object.keys(removed).join(' ')} (${why})`, ok: { ok: true, removed },
+      landed: c => Object.keys(removed).every(k => !c[k]) };
   }, o));
 }
 
@@ -197,7 +207,8 @@ export function observeClaims(claims, seen = {}, { home, now = Date.now() }) {
 const staleAfterS = (c, pol) => (c.lease_s ?? pol.lease_s) + pol.stale_grace_s;
 /** stale = its n unchanged for lease_s + stale_grace_s on THIS home's clock since it first saw that n (clock offset cancels out) */
 export const isStale = (seen, c, now, pol = syncPolicy()) => !!seen && !!c && seen.n === c.n && now - seen.first_seen_ms >= staleAfterS(c, pol) * 1000;
-/** the owner takes over another home's STALE work claim: { ok, key, claim } | { gone } | { notStale, why } (CAS delete + its allow files) */
+/** the owner takes over another home's STALE work claim: { ok, key, claim } | { gone } | { notStale, why } (CAS delete of the claim file;
+ *  its allow files stay, as at a release) */
 export function takeWork(f, { project, home, lane, seen = {}, now = Date.now(), pol = syncPolicy(), by = 'owner' }, o = {}) {
   const key = workKey(project, home, lane);
   return under(f, () => rounds(f, claims => {
@@ -207,7 +218,7 @@ export function takeWork(f, { project, home, lane, seen = {}, now = Date.now(), 
       const forS = seen[key]?.n === c.n ? Math.floor((now - seen[key].first_seen_ms) / 1000) : 0;
       return { notStale: true, key, why: `${home}/${lane} is not stale: n=${c.n} unchanged for ${forS} s on this home's clock (stale after ${staleAfterS(c, pol)} s)` };
     }
-    return { edits: dropEdits(claims, project, home, lane), msg: `take over ${home}/${lane} (${project}) by ${by}: stale at n=${c.n}`, ok: { ok: true, key, claim: c }, landed: x => !x[key] };
+    return { edits: { [key]: null }, msg: `take over ${home}/${lane} (${project}) by ${by}: stale at n=${c.n}`, ok: { ok: true, key, claim: c }, landed: x => !x[key] };
   }, o));
 }
 // ---------- S6a (SPEC 4.8): the merge leader - the same CAS, renew (renewWork), fence and stale clock as a work claim ----------
