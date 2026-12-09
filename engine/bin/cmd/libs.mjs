@@ -8,7 +8,7 @@ import { slopCmd, SLOP_USAGE } from '../../lib/slop/cli.mjs';
 import { testsCmd } from '../../lib/testscli.mjs';
 import { codeCmd } from '../../lib/codecli.mjs';
 import { RELOCATE_USAGE, relocateCmd } from '../../lib/relocate.mjs';
-import { runWhere, where } from './shared.mjs';
+import { where } from './shared.mjs';
 
 // slop, tests, and code call back into where(): a ConfigError (bad --project) is exit 2 and one error line, never a stack trace
 function delegateLib(run, err) {
@@ -24,8 +24,9 @@ function evalRun(a, e, o, r) {
 }
 
 export const COMMANDS = {
-  slop: { run: (a, e, o, r) => delegateLib(() => slopCmd(a, { env: e, out: o, err: r, where: f => (f.project || f.state || e.META_STATE || e.META_PROJECT ? where(f, e) : runWhere(f, e)) }), r), usage: SLOP_USAGE, help: [['Plan and land work', 165, 'norn slop                         SloppaChoppa: check a branch, fix, the rule list (rules), line counts, the meter, the daily report']] },
-  tests: { run: (a, e, o, r) => delegateLib(() => testsCmd(a, { out: o, err: r, env: e, where: f => runWhere(f, e) ?? where(f, e) }), r), help: [['Plan and land work', 160, 'norn tests                        lean tests, measured: per-test time + coverage, mutant kill sets, the merge check, the wave gate']] },
+  // slop's own: outside a run with nothing named it checks the bare repo (null), never the only registered project; else where()'s order
+  slop: { run: (a, e, o, r) => delegateLib(() => slopCmd(a, { env: e, out: o, err: r, where: f => (f.project || f.state || e.META_STATE || e.META_PROJECT || e.META_RUN_STATE ? where(f, e) : null) }), r), usage: SLOP_USAGE, help: [['Plan and land work', 165, 'norn slop                         SloppaChoppa: check a branch, fix, the rule list (rules), line counts, the meter, the daily report']] },
+  tests: { run: (a, e, o, r) => delegateLib(() => testsCmd(a, { out: o, err: r, env: e, where: f => where(f, e) }), r), help: [['Plan and land work', 160, 'norn tests                        lean tests, measured: per-test time + coverage, mutant kill sets, the merge check, the wave gate']] },
   code: { run: (a, e, o, r) => delegateLib(() => codeCmd(a, { out: o, err: r, where: f => where(f, e) }), r), help: [['Plan and land work', 170, 'norn code                         the code history (per tracked file lines, growth, churn, fan-in) and import-graph map: the Code page\'s data']] },
   eval: { run: evalRun, usage: EVAL_USAGE, help: [['Plumbing', 160, 'norn eval                        replay check-ins against a copy of a state dir']] },
   relocate: { run: (a, e, o, r) => relocateCmd(a, e, o, r), usage: RELOCATE_USAGE, help: [['Machine', 80, 'norn relocate                    move this install to a new folder (a dry run; --apply moves it, repairs every worktree, runs doctor)']] },

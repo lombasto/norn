@@ -7,8 +7,7 @@ import { record, loadState, loadShared, kindOfId, kindNamed, KINDS, RecordError,
 import { NID } from '../../lib/nid.mjs';
 import { unanswered } from '../../lib/qthread.mjs';
 import { writeViews, writeQueueView } from '../../lib/views.mjs';
-import { loadProject, pickProject, noProjectHint } from '../../lib/config.mjs';
-import { readiness } from '../../lib/runs.mjs';
+import { readiness, RunError } from '../../lib/runs.mjs';
 import { order, OWNER_WROTE, title } from '../../lib/mcp.mjs';
 import { projectHome } from '../../lib/monorepo.mjs';
 import { renderCv, writeCvView } from '../../lib/cv.mjs';
@@ -18,7 +17,7 @@ import { slopHolds, slopChecks } from '../../lib/slop/host.mjs';
 import { writeWaiverFile, WAIVER_FILE } from '../../lib/slop/waivers.mjs';
 import { dupOf, dupMessage } from '../../lib/dupdirs.mjs';
 import { sourceQuestion, SourceError, sourceOf, openFromSource } from '../../lib/qsource.mjs';
-import { Usage, shapeUsage, csv, repoCsv, drop, warnViews, openItem, linkItem, machineOf, cvOf, fillIfQueued } from './shared.mjs';
+import { Usage, shapeUsage, csv, repoCsv, drop, warnViews, openItem, linkItem, machineOf, cvOf, fillIfQueued, where } from './shared.mjs';
 
 const USAGE = {
   'add question': 'norn rec add question --lane L --title T [--body TEXT | --body-file F] [--from-source "<file>#<section>"] [--option "key|text|cost"]... [--recommend "key|why"] [--class i..v] [--blocks a,b] [--source S] [--owner-only] [--new]    (list every real alternative - 3-4 where they exist; never trim to two, never pad with a fake one. --from-source copies every alternative the section lists, verbatim, and records the file + section; an --option next to it is marked "added by <you>". exit 3 = the lane has an open question from the same file + section: supersede that one, or --new to post it anyway)',
@@ -197,14 +196,10 @@ export function recCmd(argv, env, out, err) {
     if (rest[0] === 'add') { cmd = 'add ' + (rest[1] || ''); rest = rest.slice(2); } else { cmd = rest[0]; rest = rest.slice(1); }
     if (!cmd || !FLAGS[cmd]) { const c = cmd; cmd = null; throw new Usage(c ? `unknown subcommand ${c}` : 'missing subcommand', null); }
     const { flags, pos } = parse(cmd, rest);
-    // --project / META_PROJECT (unless --state) = the project's state + its project.json views: one copy (S9)
-    const pf = pickProject(flags, env);   // a path or a registered name; none = the only registered project (OOTB F-7)
-    const project = pf ? loadProject(pf) : null;
-    // --project + --state: --state wins, as where() (run / stop / delegate / deliverables; META-GTP-CI-LINUX FINDING L3); the
-    // project.json views belong to the project's own state, so another state writes its own <state>/views
-    const state = flags.state || (project ? project.state : env.META_STATE);
-    const vpaths = project && path.resolve(state) === path.resolve(project.state) ? project.views || {} : {};
-    if (!state) throw new Usage(`no state dir: pass --state <dir> / --project <name | project.json>${noProjectHint(env)} or set META_STATE / META_PROJECT`, cmd);
+    // the project and state in where()'s one order (wt-project S2: inside a run, the run's own); its refusal is a usage error here.
+    // The project.json views belong to the project's own state (S9), so another state (--state) writes its own <state>/views
+    let w; try { w = where(flags, env); } catch (e) { if (e instanceof RunError) throw new Usage(e.message, cmd); throw e; }
+    const { project, state } = w, vpaths = project && path.resolve(state) === path.resolve(project.state) ? project.views || {} : {};
     const st = () => loadState(state);
 
     if (cmd === 'list') {
