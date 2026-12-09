@@ -12,12 +12,14 @@
 // testsCheck is the scope hook's test rule (scope.mjs scopeCheck); it supersedes TEST-GOVERNANCE S3's share budget (25 % / 50 % of the
 // run's wall time, a budgets.jsonl nothing wrote) with one number the owner sets in Settings. Node tests in a guarded run go through `norn tests run`
 // (testcache.mjs: one result per file and content, shared by every run on the machine), so a direct `node --test` is refused with that
-// command. Pure but for readTestRun (a transcript read) and the browser check (reads the named test files).
+// command. Pure but for readTestRun (a transcript read), the browser check (reads the named test files) and pickInRepo (the repo's tests,
+// and git for the paths a folder listing sees change).
 import fs from 'node:fs';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { classify } from './testcmd.mjs';
 import { POLICY_DEFAULTS } from './policy.mjs';
-import { isBrowserTest, directOf, pickTests, readsOf, readsMatch } from './cisuite.mjs';
+import { isBrowserTest, directOf, pickTests, readsOf, listsOf, readsMatch, nameStatusOf } from './cisuite.mjs';
 import { workInit, onWork } from './progress.mjs';
 import { TIMES_FILE, IMPACT_FILE } from './testtimes.mjs';
 import { fwd } from './config.mjs';
@@ -130,12 +132,13 @@ const stem = f => (/\.m?js$/.test(f) && !f.startsWith('tests/') ? f.split('/').p
  * module whose `// loads:` header matches it (cisuite directOf; the changed files are listing enough for one level) (when an impact
  * map from `norn tests index` exists, only those its coverage confirms); fastest first by `ms` (file -> its median ms, times.json). A
  * module none of them reaches is named in `none` (left to CI). Besides: every test whose `// reads:` header matches a changed file, and
- * every test impact.recorded names for a changed file. mode changed: ci-suite's pick (cisuite.mjs pickTests, importers and recorded
- * readers capped at 20). -> { run: [test files], none: [changed modules no test covers directly], left: [importers past the cap] }
+ * every test impact.recorded names for a changed file, and every test whose `// lists:` header matches a listed path (listed: the added,
+ * removed and renamed ones). mode changed: ci-suite's pick (cisuite.mjs pickTests, importers and recorded readers capped at 20).
+ * -> { run: [test files], none: [changed modules no test covers directly], left: [importers past the cap] }
  */
-export function pickRun({ mode, changed, tests, read, impact = null, ms = {}, per = 1 }) {
-  const ch = [...new Set(changed.map(fwd))], all = tests.map(fwd);
-  if (mode === 'changed') { const p = pickTests(ch, all, read, 20, impact); return { run: p.run, none: [], left: p.left }; }
+export function pickRun({ mode, changed, tests, read, impact = null, ms = {}, per = 1, listed = [] }) {
+  const ch = [...new Set(changed.map(fwd))], all = tests.map(fwd), ls = listed.map(fwd);
+  if (mode === 'changed') { const p = pickTests(ch, all, read, 20, impact, { listed: ls }); return { run: p.run, none: [], left: p.left }; }
   const run = new Set(all.filter(t => ch.includes(t))), none = [], text = new Map();
   const src = f => { if (!text.has(f)) text.set(f, read(f)); return text.get(f); };
   const fast = (a, b) => (ms[a] ?? Infinity) - (ms[b] ?? Infinity) || a.localeCompare(b);
@@ -150,16 +153,33 @@ export function pickRun({ mode, changed, tests, read, impact = null, ms = {}, pe
   }
   // DEC-a-648: a test that declares a changed file in its `// reads:` header asserts on its content - it runs, whatever the per pick
   for (const t of all) { const rd = readsOf(src(t)); if (rd.length && ch.some(f => readsMatch(rd, f))) run.add(t); }
+  // pick-lists S1: a test whose `// lists:` header matches an added, removed or renamed path checks that folder's listing - it runs
+  if (ls.length) for (const t of all) { const li = listsOf(src(t)); if (li.length && ls.some(f => readsMatch(li, f))) run.add(t); }
   // DEC-a-677: a test whose stored pass read a changed file (impact.json recorded, NORN-IMPACT-READS) runs too, if it still exists
   for (const f of ch) for (const t of Object.keys(impact?.recorded?.[f] ?? {})) if (all.includes(t)) run.add(t);
   return { run: [...run].sort(), none, left: [] };
 }
+const gitIn = (repo, args) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8', windowsHide: true, timeout: 60000, maxBuffer: 64 * 2 ** 20, stdio: ['ignore', 'pipe', 'pipe'] });
+/** the paths a folder listing sees change (pick-lists S1). base given (`norn tests run --changed`): `git diff --name-status` of the work
+ *  tree against the merge base with base (cisuite nameStatusOf: adds, deletes, both sides of a rename) plus the untracked files. No
+ *  base (the Done check knows the changed paths, not their status): a changed path HEAD does not hold (untracked or newly added) or
+ *  the work tree no longer has (removed). A git that fails leaves the removed ones only. */
+export function listedIn(repo, changed, base = null) {
+  const gone = changed.map(fwd).filter(f => !fs.existsSync(path.join(repo, f)));
+  try {
+    if (base) { const mb = gitIn(repo, ['merge-base', base, 'HEAD']).trim();
+      return [...new Set([...nameStatusOf(gitIn(repo, ['diff', '--name-status', '--relative', mb])).listed, ...gitIn(repo, ['ls-files', '--others', '--exclude-standard']).split('\n').map(fwd).filter(Boolean)])]; }
+    const head = new Set(gitIn(repo, ['ls-tree', '-r', '--name-only', 'HEAD']).split('\n').map(fwd));
+    return [...new Set([...changed.map(fwd).filter(f => !head.has(f)), ...gone])];
+  } catch { return gone; /* not a git repo, or no merge base: what the work tree shows */ }
+}
 /** pickRun over a repo's own tests/*.test.mjs (none when it has no tests/ folder: a project that is not node-tested), with the last
- * `norn tests index` of project state dir `state` (its times.json for fastest-first, impact.json) when there (state null: none) */
-export function pickInRepo(repo, state, mode, changed) {
+ * `norn tests index` of project state dir `state` (its times.json for fastest-first, impact.json) when there (state null: none);
+ * base: the ref the changed paths are against (listedIn) */
+export function pickInRepo(repo, state, mode, changed, base = null) {
   let tests = [];
   try { tests = fs.readdirSync(path.join(repo, 'tests')).filter(x => x.endsWith('.test.mjs')).map(x => `tests/${x}`); } catch { /* no tests folder */ }
   const m = f => { const t = state ? readOr(path.join(state, 'tests', f)) : null; try { return t === null ? null : JSON.parse(t); } catch { return null; } };
   const ms = Object.fromEntries((m(TIMES_FILE)?.files ?? []).map(x => [x.file, x.ms]));
-  return pickRun({ mode: mode === 'off' ? 'light' : mode, changed, tests, read: f => readOr(path.join(repo, f)), impact: m(IMPACT_FILE), ms });
+  return pickRun({ mode: mode === 'off' ? 'light' : mode, changed, tests, read: f => readOr(path.join(repo, f)), impact: m(IMPACT_FILE), ms, listed: listedIn(repo, changed, base) });
 }
