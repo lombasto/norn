@@ -4,6 +4,7 @@
 import { esc, int, fmtMin, chip, projTag, minsSince } from './cells.mjs';
 import { renderProse, idChip, proseLine } from './prose.mjs';
 import { diffBlock } from './diffview.mjs';
+import { icon } from './icons.mjs';
 
 export const SEV_CHIP = { high: 'bad', medium: 'warn', low: 'idle', count: 'idle' };
 export const baseName = p => String(p ?? '').split('/').pop();
@@ -15,9 +16,10 @@ export const loginRow = (i, ctx) => `<div class="item">${chip('needs', i.id)}<di
 // GAP-1 (lib/holds.mjs): ALL queued work held on one machine-level hold - what, since when, why in plain words and the fix (Settings /
 // the command / Resume); it leaves by itself when the hold clears. rate-override S3: the rate term's card (waitwords extra.lift) also lifts
 // the hold for 2 h (POST /api/rate, as the Pause menu does); no other term has the button
+// cw-looks B3 (LOOK icon list): an act that opens a page carries the go arrow beside its words
 export const holdRow = (i, ctx) => `<div class="item" id="hold-${esc(i.project)}">${chip('bad', 'all held')}<div style="flex:1;min-width:0"><b>${esc(i.title)}</b><div class="small mute">${projTag(ctx, i.project)}held ${fmtMin(i.minutes)} · ${esc((i.runs || []).join(', '))}</div>
   <div class="small">Fix: ${esc(i.fix)}${i.command ? ` <span class="mono">${esc(i.command)}</span>` : ''}${i.clears ? ` <span class="mute">- or it clears ${esc(i.clears)}</span>` : ''}</div></div>
-  <span class="spacer"></span><div style="display:flex;gap:6px;flex-wrap:wrap">${i.setting ? `<button class="primary" data-tab="settings" title="${esc(i.setting)}">Open Settings</button>` : ''}${i.lift ? `<button data-act="rate-lift" data-project="${esc(i.project)}" title="New Claude work starts past the cap for 2 h, every project; it ends by itself">Lift for 2 h</button>` : ''}${i.resume ? `<button class="primary" data-act="hold-resume" data-project="${esc(i.project)}">Resume ${esc(i.project)}</button>` : ''}</div></div>`;
+  <span class="spacer"></span><div style="display:flex;gap:6px;flex-wrap:wrap">${i.setting ? `<button class="primary" data-tab="settings" title="${esc(i.setting)}">${icon('go', 14)}Open Settings</button>` : ''}${i.lift ? `<button data-act="rate-lift" data-project="${esc(i.project)}" title="New Claude work starts past the cap for 2 h, every project; it ends by itself">Lift for 2 h</button>` : ''}${i.resume ? `<button class="primary" data-act="hold-resume" data-project="${esc(i.project)}">Resume ${esc(i.project)}</button>` : ''}</div></div>`;
 // GAP-8 (lib/handedits.mjs): a generated file edited by hand is no longer regenerated - take it back (a .bak keeps the hand text) or keep it
 // the words say what Norn saw and what each button does. RM-35: then what changed and who probably did it (handedits.mjs explain: the
 // write record's lines, plain text), "View diff" (last written by Norn vs now in the diff viewer) and, when the text is clearly Norn's

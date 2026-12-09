@@ -178,7 +178,7 @@ export function createStreams({ pollMs = 1000, pulseMs = 15000, deriveMs = 60000
     await exclusive(h, () => greet(h, c, sources, cursor));
     // controller-window L2: each tab its own subscription to a source's push (the chat), from its greeting on - each line once per tab
     if (h.clients.has(c)) c.offs = h.sources.map(s => s.feed?.((event, data) => write(res, event, data)));
-    if (!h.timer) { h.timer = setInterval(() => tick(h), pollMs); h.timer.unref?.(); }
+    if (!h.timer && !closed) { h.timer = setInterval(() => tick(h), pollMs); h.timer.unref?.(); }   // closed during the greeting: no poll after close
     return true;
   }
   // the new tab's first events: flags, then (a resume) the lines between its cursor and the hub's, then hello with the hub's cursor
@@ -207,6 +207,10 @@ export function createStreams({ pollMs = 1000, pulseMs = 15000, deriveMs = 60000
   }
   /** every tab watching project refetches everything (the server rebuilt its store: what the tabs folded may be wrong) */
   const reset = project => { for (const h of hubs.values()) if (h.sources.some(s => s.project === project)) for (const c of h.clients) write(c.res, 'reset', { project, file: '*' }); };
-  const close = () => { closed = true; for (const h of [...hubs.values()]) { for (const c of h.clients) { try { c.res.end(); } catch { /* the tab is gone: its res 'close' leaves the hub, the next one is ended */ } } stop(h); } };
+  // inbox-hang S2 (CI 48201374648: the fixture's rmSync of the state dir failed EPERM after app.close): a poll or greeting already in its
+  // awaits, and a hub still opening, read files under the state dir - close() settles once they have, and nothing starts after it
+  const close = async () => { closed = true; const busy = [...opening.values()];
+    for (const h of [...hubs.values()]) { if (h.busy) busy.push(h.busy); for (const c of h.clients) { try { c.res.end(); } catch { /* the tab is gone: its res 'close' leaves the hub, the next one is ended */ } } stop(h); }
+    await Promise.allSettled(busy); };
   return { join, reset, close, hubs: () => hubs.size, clients: () => clients };
 }

@@ -1,5 +1,5 @@
 // controller-window I1 (PLAN 3.6, 6 I1): the inbox panel of the controller window draws the Inbox page's own question card (one
-// component, no second copy) in four views - Needs you, Now, Orders, Resolved (pages/inbox.mjs inboxPanel) - and Choose records the
+// component, no second copy) in four views - Needs you, Now, Orders, Resolved (pages/inbox.mjs inboxPanel) - and Answer records the
 // answer itself: the selected card's key and his words in the answer box exactly as typed (pages/inbox-acts.mjs), no model between.
 // reads: engine/dash/pages/inbox.mjs, engine/dash/pages/inbox-acts.mjs, engine/dash/cwindow.mjs
 import test from 'node:test';
@@ -20,7 +20,7 @@ const card = (html, id) => html.match(new RegExp(`<article class="q openq" id="q
 test('I1 the Inbox page and the panel draw the card from one component', () => {
   const d = { items: [Q, R] }, page = inbox(d, ctx), panel = inboxPanel('needs', d, ctx);
   assert.ok(card(page, 'Q-4'), 'the page draws the card'); assert.equal(card(panel, 'Q-4'), card(page, 'Q-4'), 'the panel draws the same card, byte for byte');
-  for (const x of ['role="radiogroup"', 'data-act="answer"', 'id="ans-Q-4"', 'data-act="answer-text"', 'recommended', 'cheaper later', 'cost']) assert.ok(card(panel, 'Q-4').includes(x), x);
+  for (const x of ['role="radiogroup"', 'data-act="answer"', 'id="ans-Q-4"', 'recommended', 'cheaper later', 'cost']) assert.ok(card(panel, 'Q-4').includes(x), x);
   // no second copy: the card's markup is written once, in pages/inbox.mjs; the window builds no card of its own
   const src = fs.readFileSync(path.join(DASH, 'pages', 'inbox.mjs'), 'utf8'), cw = fs.readFileSync(path.join(DASH, 'cwindow.mjs'), 'utf8');
   assert.equal(src.split('class="q openq"').length - 1, 1, 'one open-question article in the page module'); assert.equal(src.split('class="opt$').length - 1, 1, 'one option card');
@@ -57,18 +57,16 @@ function withDoc(value, fn) {
   return Promise.resolve(fn(box)).finally(() => { globalThis.document = was; });
 }
 const ctl = posts => ({ S: { project: 'p' }, post: async (url, body) => { posts.push([url, body]); return { ok: true }; }, render: async () => {}, err() {}, step() {}, draftDrop() {} });
-const choose = { dataset: { act: 'answer', id: 'Q-4', project: 'p', choice: 'b', text: '(b) two doors' } };
+const picked = { dataset: { act: 'answer', id: 'Q-4', project: 'p', choice: 'b', text: '(b) two doors' } };
 
-test('I1 Choose posts the option key and his typed words unchanged', async () => {
+test('I1 Answer on a picked card posts the option key and his typed words unchanged', async () => {
   const typed = '  b, but  keep the old door\nfor a week ';
-  await withDoc(typed, async box => { const posts = []; acts.answer(choose, ctl(posts)); await flush();
+  await withDoc(typed, async box => { const posts = []; acts.answer(picked, ctl(posts)); await flush();
     assert.deepEqual(posts, [['/api/answer', { project: 'p', id: 'Q-4', choice: 'b', text: typed }]], 'the key and his words as typed, not trimmed or rewritten');
     assert.equal(box.value, '', 'the words left the box for the thread'); });
   // nothing typed (or only spaces): the card's own words stand as the answer
-  for (const v of ['', '   ']) await withDoc(v, async () => { const posts = []; acts.answer({ dataset: { ...choose.dataset, id: 'Q-4' } }, ctl(posts)); await flush();
+  for (const v of ['', '   ']) await withDoc(v, async () => { const posts = []; acts.answer({ dataset: { ...picked.dataset, id: 'Q-4' } }, ctl(posts)); await flush();
     assert.deepEqual(posts[0]?.[1], { project: 'p', id: 'Q-4', choice: 'b', text: '(b) two doors' }, JSON.stringify(v)); });
-  // no card selected: Choose sends nothing
-  await withDoc('x', async () => { const posts = []; acts.answer({ dataset: { act: 'answer', id: 'Q-4', project: 'p' } }, ctl(posts)); await flush(); assert.deepEqual(posts, []); });
 });
 const flush = () => new Promise(r => setTimeout(r, 5));
 
@@ -106,4 +104,106 @@ test('S7b under All proseKeys asks /api/prose once for each project of S.project
   for (const a of asked) a[1]({ lanes: [], homes: [], repo: null });
   await flush(); assert.equal(c.renders, 1, 'two answers landing together: one repaint');
   assert.deepEqual(Object.keys(proseKeys(c)).sort(), ['s7b-a', 's7b-b', 's7b-one']); assert.equal(asked.length, 2);
+});
+
+// ---------- cw-looks B3 (RM-b-99, LOOK F5 F10 F22 F23, owner choice 7): the cards of the inbox panel, which are the Inbox page's own ----------
+const CSS = f => fs.readFileSync(path.join(DASH, 'css', f), 'utf8');
+const TICK = 'M3 8.6l3.1 3.1L13 4.6', STAR = 'M8 1.8l1.9 3.9', PENCIL = 'M2.8 13.2l.7-3', GO = 'M3 8h10M9 4l4 4-4 4', RIGHT = 'M6 4l4 4-4 4', DOWN = 'M4 6l4 4 4-4';
+const answerRow = html => html.match(/<div class="qanswer">[\s\S]*?<\/div>(?=<\/article>)/)?.[0] ?? '';
+test('B3 the answer row: the theme\'s field with the pencil, then ONE primary "Answer" with the tick - off, with its title, until a pick or words', () => {
+  for (const q of [Q, { ...Q, id: 'Q-5', options: [] }]) {
+    const row = answerRow(card(inboxPanel('needs', { items: [q] }, ctx), q.id));
+    assert.ok(row, `${q.id}: the answer row`);
+    const btns = row.match(/<button[\s\S]*?<\/button>/g) ?? [];
+    assert.equal(btns.length, 1, `${q.id}: one button in the row`);
+    assert.match(btns[0], /^<button class="primary" data-act="answer" data-project="p" data-id="Q-\d" disabled title="Pick an option or write your answer"><svg/, `${q.id}: the primary, off, saying why`);
+    assert.ok(btns[0].includes(TICK) && />Answer<\/button>$/.test(btns[0]), `${q.id}: the tick icon and the word Answer`);
+    assert.match(row, new RegExp(`<label class="qfield"><svg[^>]*>.*?${PENCIL.replace(/[.]/g, '\\.')}[\\s\\S]*?<textarea id="ans-${q.id}"`), `${q.id}: the pencil inside the field, before the box`);
+  }
+  // no "Choose" and no second Send left: the card, the page's help line, the acts and the Enter key
+  const page = inbox({ items: [Q] }, ctx);
+  assert.doesNotMatch(page, /Choose|>Send<|answer-text/, 'the page');
+  for (const f of ['pages/inbox.mjs', 'pages/inbox-acts.mjs', 'index.html', 'css/inbox.css']) assert.doesNotMatch(fs.readFileSync(path.join(DASH, f), 'utf8'), /\bChoose\b|answer-text|CHOOSE/, f);
+  assert.equal(acts['answer-text'], undefined, 'one act answers: answer');
+});
+
+test('B3 Answer sends the picked option, or the words alone, or nothing', async () => {
+  await withDoc('  keep the old door ', async () => { const posts = []; acts.answer({ dataset: { act: 'answer', id: 'Q-4', project: 'p' } }, ctl(posts)); await flush();
+    assert.deepEqual(posts, [['/api/answer', { project: 'p', id: 'Q-4', text: 'keep the old door' }]], 'no pick: the words go to the controller'); });
+  await withDoc('  ', async () => { const posts = []; acts.answer({ dataset: { act: 'answer', id: 'Q-4', project: 'p' } }, ctl(posts)); await flush(); assert.deepEqual(posts, [], 'neither: nothing'); });
+});
+
+// a small document for the pick: one question's answer row and its option cards
+function pickDoc(value, id = 'Q-4') {   // the page keeps a pick by question id: each case its own
+  const btn = { dataset: { act: 'answer', id, project: 'p' }, disabled: true, innerHTML: '', title: 'Pick an option or write your answer', attrs: {},
+    setAttribute(k, v) { this.attrs[k] = v; if (k === 'title') this.title = v; }, removeAttribute(k) { delete this.attrs[k]; if (k === 'title') this.title = ''; } };
+  const mk = k => ({ dataset: { id, key: k, text: `(${k}) door ${k}` }, attrs: {}, tabIndex: -1, setAttribute(a, v) { this.attrs[a] = v; }, matches: () => true, closest: s => (s.includes('radio') ? cards.find(c => c.dataset.key === k) : null) });
+  const cards = ['a', 'b', 'c'].map(mk), q = { querySelectorAll: () => cards, querySelector: () => btn };
+  btn.closest = () => q; for (const c of cards) c.parentElement = { querySelectorAll: () => cards };
+  const group = { dataset: { id }, querySelectorAll: () => cards, closest: () => q }, box = { id: `ans-${id}`, value };
+  globalThis.document = { getElementById: x => (x === box.id ? box : null), querySelectorAll: s => (s.includes('radiogroup') ? [group] : s.includes('data-act="answer"]') && !s.includes('answer-from') ? [btn] : []), activeElement: null };
+  return { btn, cards, box };
+}
+test('B3 a picked card makes the button "Answer (c)"; words alone turn it on as "Answer"; neither leaves it off', async () => {
+  const { pickClick, pickInput } = await import('../engine/dash/pages/inbox-acts.mjs'), was = globalThis.document;
+  try {
+    const { btn, cards } = pickDoc('');
+    pickClick({ target: { closest: s => (s.includes('radio') ? cards[2] : null) } });
+    assert.equal(btn.disabled, false); assert.ok(btn.innerHTML.includes(TICK) && btn.innerHTML.endsWith('Answer (c)'), btn.innerHTML);
+    assert.equal(btn.dataset.choice, 'c'); assert.equal(btn.dataset.text, '(c) door c'); assert.equal(btn.title, '', 'on: no "why off" title');
+    const w = pickDoc('', 'Q-6'); w.box.value = 'neither door'; pickInput({ target: w.box });
+    assert.equal(w.btn.disabled, false, 'words in the field: on'); assert.ok(w.btn.innerHTML.endsWith('Answer')); assert.equal(w.btn.dataset.choice, undefined);
+    w.box.value = '   '; pickInput({ target: w.box });
+    assert.equal(w.btn.disabled, true, 'blank again: off'); assert.equal(w.btn.title, 'Pick an option or write your answer');
+  } finally { globalThis.document = was; }
+});
+
+test('B3 an option is one row - radio, key, title, the star "recommended" (no needs token), then cost and why', () => {
+  const c = card(inboxPanel('needs', { items: [Q] }, ctx), 'Q-4'), rec = c.match(/<div class="opt rec"[\s\S]*?(?=<div class="opt[ "]|<\/div><div class="small|$)/)?.[0] ?? '';
+  assert.ok(rec, 'the recommended card');
+  assert.match(rec, /<span class="orec"><svg[^>]*>[^]*?<\/svg>recommended · plan default<\/span>/, 'the star and the word');
+  assert.ok(rec.includes(STAR), 'the star icon');
+  assert.doesNotMatch(c, /chip needs/, 'no needs token on an option');
+  assert.match(rec, /<b class="okey">a<\/b><div class="obody"><div class="otitle">/, 'the key, then the title');
+  // one column under 560 px of card (the panel, the phone), two above: the card is the container, not the window
+  const css = CSS('inbox.css'), cw = CSS('cwindow.css');
+  assert.match(css, /\.q\{container-type:inline-size\}/); assert.match(css, /\.opts\{grid-template-columns:minmax\(0,1fr\)\}/);
+  assert.match(css, /@container \(min-width:560px\)\{\.opts\{grid-template-columns:repeat\(2,minmax\(0,1fr\)\)\}\}/);
+  assert.doesNotMatch(cw, /\.opts\{grid-template-columns/, 'the window forces no column count');
+  assert.match(css, /\.opt\[role=radio\] \.ohead::before\{[^}]*border-radius:50%/, 'the mark is round');
+});
+
+test('B3 an answered card prints its key once (F22)', () => {
+  const html = inboxPanel('resolved', { items: [R] }, ctx);
+  assert.match(html, /<p class="small qans"><b>\(a\)<\/b> <span class="prose pinline">x<\/span><\/p>/); assert.equal(html.split('(a)').length - 1, 1, 'the key once');
+  const other = inboxPanel('resolved', { items: [{ ...R, answer: { choice: 'b', text: 'my own words' } }] }, ctx);
+  assert.match(other, /<b>\(b\)<\/b> <span class="prose pinline">my own words/, 'words that do not start with the key keep it in front');
+});
+
+test('B3 the hold card: its chip and its buttons on their own row, the title full width (F5)', () => {
+  // the row's text div has an inline flex:1 (basis 0): a full-width, zero-high item after the chip and the buttons breaks the line
+  assert.match(CSS('inbox.css'), /#inbox-machine>\.item\{flex-wrap:wrap;row-gap:3px\}#inbox-machine>\.item::after\{content:"";order:1;flex-basis:100%\}#inbox-machine>\.item>div:first-of-type\{order:2\}/);
+});
+
+test('B3 an Orders row: the order\'s words first, the "Owner <date> ... verbatim:" preamble last (F23)', () => {
+  const o = inboxPanel('orders', { orders: [{ id: 'DIR-7', text: "Owner 12-02 ~7:35 PM CST, Norn chat, verbatim: 'land green lanes without asking'", created: '2026-12-02T10:00:00Z' }, { id: 'DIR-8', text: 'keep it short' }] }, ctx);
+  assert.match(o, /DIR-7[^]*?land green lanes without asking - Owner 12-02 ~7:35 PM CST, Norn chat, verbatim</);
+  assert.match(o, /DIR-8[^]*?keep it short</, 'an order with no preamble as written');
+});
+
+test('B3 CHOICE 7: in the window a card has a plain 2 px edge; one that waits for an answer a 6 px --bad band; a note none', () => {
+  const cw = CSS('cwindow.css');
+  assert.match(cw, /#cwin \.cw-inlist \.q,#cwin \.cw-inlist \.card,#cwin \.cw-inlist \.tablecard\{[^}]*border:2px solid var\(--line\);[^}]*border-image:none/);
+  assert.match(cw, /#cwin \.cw-inlist \.q\.openq:not\(\.qheld\):not\(:has\(\.qpending\)\),#cwin \.cw-inlist #inbox-machine>\.item:not\(\.inote\)[^{]*\{border-left:6px solid var\(--bad\)/);
+  const ctxCard = inboxPanel('needs', { items: [{ type: 'context', project: 'p', kind: 'unused', title: 'loads 6k', others: ['x'] }] }, ctx);
+  assert.match(ctxCard, /<div class="item inote" id="inbox-context-p">/, 'a note that asks nothing is marked');
+});
+
+test('B3 the card\'s other buttons: "Open Context" with go, "the other 1" with right / down', () => {
+  const c = inboxPanel('needs', { items: [{ type: 'context', project: 'p', kind: 'unused', title: 'loads 6k', others: ['x'] }] }, ctx);
+  assert.match(c, new RegExp(`<button class="lnk" data-go="context"><svg[^>]*>.*?${GO}.*?</svg>Open Context</button>`));
+  assert.match(c, new RegExp(`<summary class="omore"><svg[^>]*>.*?${RIGHT}.*?</svg><svg[^>]*>.*?${DOWN}.*?</svg>the other 1</summary>`));
+  const hold = inboxPanel('needs', { items: [{ ...HOLD, setting: 'policy.caps' }] }, ctx);
+  assert.match(hold, new RegExp(`<button class="primary" data-tab="settings" title="policy.caps"><svg[^>]*>.*?${GO}.*?</svg>Open Settings</button>`));
+  assert.match(CSS('inbox.css'), /:root \.qanswer \[data-act=answer\]:disabled\{background:transparent;border:1px dashed var\(--mute\);color:var\(--mute\)/, 'off: the muted ink, a dashed edge');
 });

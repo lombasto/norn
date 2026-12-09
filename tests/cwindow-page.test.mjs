@@ -1,7 +1,7 @@
 // controller-window W2 (PLAN 3.5's Phone column, 6 W2): the controller window on a phone, in the page. At 390 px the bar sits above the
 // bottom tabs and open the window is a sheet above them with two tabs, Chat and Inbox; neither makes the page scroll sideways. The shared
 // dash fixture and a private headless browser (CI: policy.tests.browser); the state rules are cwindow.test.mjs's node rows.
-// I1 (PLAN 3.6): a link with a question id (#q=Q-n) opens the sheet's Inbox tab on that question; its option cards are two columns.
+// I1 (PLAN 3.6): a link with a question id (#q=Q-n) opens the sheet's Inbox tab on that question; its option cards are one column there (B3: one under 560 px of card).
 // reads: engine/dash/index.html, engine/dash/cwindow.mjs, engine/dash/css/cwindow.css, engine/dash/norn/norn.css
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -42,7 +42,7 @@ test('the browser: at 390 px the bar sits above the bottom tabs; open, the windo
 const cards = id => `(() => { const r = e => { const b = e.getBoundingClientRect(); return { l: Math.round(b.left), r: Math.round(b.right), t: Math.round(b.top) }; }, q = document.querySelector('#cwin #q-' + ${JSON.stringify(id)});
   return JSON.stringify({ mode: document.getElementById('cwin').dataset.mode, found: !!q, opts: q ? [...q.querySelectorAll('.opt')].map(r) : [], panel: r(document.querySelector('#cwin .cw-inbox')), doc: document.documentElement.scrollWidth, vw: innerWidth }); })()`;
 
-test('the browser: a link with a question id opens the panel on it; at 390 px the option cards are two columns with no sideways scroll', { skip: skipWhy, timeout: 180000 }, async () => {
+test('the browser: a link with a question id opens the panel on it; at 390 px the option cards are one column with no sideways scroll', { skip: skipWhy, timeout: 180000 }, async () => {
   const f = await fixture(), pg = await openPage([390, 844]);
   try {
     await pg.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
@@ -54,7 +54,8 @@ test('the browser: a link with a question id opens the panel on it; at 390 px th
     assert.ok(await pg.until(`!!document.querySelector('#cwin #q-' + ${JSON.stringify(id)} + ' .opt')`, 20000), 'the panel draws the question');
     const c = JSON.parse(await pg.ev(cards(id)));
     assert.equal(c.mode, 'sheet', JSON.stringify(c)); assert.ok(c.found && c.opts.length >= 2, JSON.stringify(c));
-    assert.equal(c.opts[0].t, c.opts[1].t, `the first two cards side by side: ${JSON.stringify(c)}`); assert.ok(c.opts[1].l > c.opts[0].r - 1, JSON.stringify(c));
+    // B3 (LOOK.md): under 560 px of card the options are one column - the first two stacked, the same left and right, the second lower
+    assert.equal(c.opts[0].l, c.opts[1].l, `the first two cards stacked: ${JSON.stringify(c)}`); assert.equal(c.opts[0].r, c.opts[1].r, JSON.stringify(c)); assert.ok(c.opts[1].t > c.opts[0].t, JSON.stringify(c));
     for (const o of c.opts) assert.ok(o.l >= c.panel.l && o.r <= c.panel.r, `inside the panel: ${JSON.stringify(c)}`);
     assert.ok(c.doc <= c.vw + 1, `no sideways scroll: ${JSON.stringify(c)}`);
   } finally { await pg.close(); await f.done(); }
