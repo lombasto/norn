@@ -553,12 +553,12 @@ test('readable-text S7: POST /api/prose/resolve - a bare name one file of the Co
   } finally { await f.done(); }
 });
 
-// CI-48017132967 and CI-48088941909 (Windows shard 4/4): every row passed, then the file's process never ended (no summary; killed at the
-// 600 s cap) - something a row started still held its event loop, and the log could not say what. Kept LAST: it names every ref'd handle
-// (a child with its command line, a socket with its ports, a server), timer and fs request left once the rows are done, so a hang is a red
-// that says what it waits on. CI-48145329133 (the third, this row green): a Worker shows in neither list, and one alive past the rows -
-// ref'd, or unref'd but blocked in a native call node's exit joins - holds the exit; helpers/workers.mjs lists them. A request in
-// flight (a connect, a write, a lookup: *Wrap like the handles) is kept too
+// CI-48017132967, CI-48088941909 and CI-48145329133 (Windows shard 4/4): every row passed, then the file's process never ended (killed at
+// the 600 s cap) - a folder watcher on a deleted folder (engine/lib/watchdir.mjs), unref'd, so in neither list below and this row green.
+// Kept LAST for what it does catch: it names every ref'd handle (a child with its command line, a socket with its ports, a server), timer
+// and fs request left once the rows are done, so such a hang is a red that says what it waits on. A Worker shows in neither list, and one
+// alive past the rows - ref'd, or unref'd but blocked in a native call node's exit joins - holds the exit; helpers/workers.mjs lists them.
+// A request in flight (a connect, a write, a lookup: *Wrap like the handles) is kept too
 const holders = () => { const own = new Set([process.stdout, process.stderr]);
   const hs = process._getActiveHandles().filter(h => !own.has(h)).map(h => (h.spawnargs ? `child ${h.pid}: ${h.spawnargs.join(' ').slice(0, 300)}`
     : h.remotePort ? `socket ${h.localPort} -> ${h.remoteAddress}:${h.remotePort}` : h.address?.() ? `server ${JSON.stringify(h.address())}` : h.constructor?.name ?? typeof h));

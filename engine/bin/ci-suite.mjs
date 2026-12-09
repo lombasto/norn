@@ -218,9 +218,10 @@ if (process.platform === 'win32') { const j = await holdJob(process.pid, { name:
 // the pids (never a listed red: KNOWN-REDS cannot hold it), and the suite kills them. 11-13: 22 supervisor + fake-executor pairs.
 const running = new Map();
 let doneN = 0;
-// inbox-hang S1 (CI 48181076613): inbox-live passed every row, then sat to the cap with one process under the suite and nothing named.
-// Under the runner's default isolation a grandchild that inherits the file subprocess's stdout holds the runner's pipe after that
-// subprocess ended, and names no temp dir (fixture ci-suite-held/runner-held.test.mjs). So the cap names, from the listing its kill then
+// inbox-hang S1 (CI 48181076613: inbox-live sat to the cap after its rows with nothing named) is why this listing was built; that hang was
+// not this case but a folder watcher on the fixture's deleted state folder (engine/lib/watchdir.mjs). Under the runner's default isolation
+// a grandchild that inherits the file subprocess's stdout holds the runner's pipe after that subprocess ended, and names no temp dir
+// (fixture ci-suite-held/runner-held.test.mjs). So the cap names, from the listing its kill then
 // walks: the runner's tree, and every process born since the file started whose parent is gone (Windows keeps an orphan's dead parent
 // pid, POSIX hands it to init) with its tree, less another running file's tree - an orphan's own file cannot be told; and whether the
 // file's test subprocess had ended. A hang stays red: this only says what held it.

@@ -21,7 +21,7 @@ const DWARVES = Array.from({ length: 12 }, (_, i) => [`dw-${i}`, `Dwarf${i} Test
 const OUT = ['done', 'done', 'done', 'handoff', 'stopped'], RUNS = 1200;
 const crewOf = f => path.join(path.dirname(f.pa.state), 'crew', 'crew.jsonl');
 const hire = (f, seq, [id, name]) => fs.appendFileSync(crewOf(f), JSON.stringify({ v: 1, seq, at: '2026-10-30T00:00:00Z', id, kind: 'dwarf', ev: 'hire', by: 'launcher', data: { name } }) + '\n');
-/** a week of ended worker runs as raw event lines (as the fold reads them), each with its dwarf, config, brief, usage, $, diff and slop */
+/** a week of ended worker runs as raw event lines (as the fold reads them), each with its dwarf, config, brief, usage, $, own_diff and slop */
 function week(f) {
   const S = f.pa.state, file = path.join(S, 'runs.jsonl'), seq0 = Math.max(0, ...fs.readFileSync(file, 'utf8').trim().split('\n').filter(Boolean).map(l => JSON.parse(l).seq)), t0 = Date.now() - 7 * 86400e3, evs = [];
   DWARVES.forEach((d, i) => hire(f, 10 + i, d));
@@ -30,7 +30,7 @@ function week(f) {
     evs.push({ ts: iso(t), id, kind: 'run', ev: 'start', to: 'running', by: 'launcher', run: null, data: { kind: 'worker', executor: 'claude', lane, stage: `S${1 + (i % 3)}`, dwarf: DWARVES[(i * 7) % 12][0], model, effort,
       class: i % 5 ? 'code' : 'docs', brief_stats: { bytes: 1000 + (i % 9) * 600, items: 3, scope_globs: 2, scope_files: 1 + (i % 12), tests: true }, ...(i % 11 ? {} : { resume_of: `RUN-${4999 + i}` }) } });
     evs.push({ ts: iso(t + 400000), id, kind: 'run', ev: 'end', to: 'exited', by: 'launcher', run: null, data: { exit: 0, outcome: OUT[(i * 3) % 5], cost_usd: 0.4 + (i % 17) / 10,
-      usage: { input_tokens: 2000 + i, cache_creation_input_tokens: 40000, cache_read_input_tokens: 900000 + (i % 13) * 50000, output_tokens: 12000 + (i % 7) * 900 }, diff: { files: 1 + (i % 6), added: 40 + (i % 50) * 7, removed: i % 40 }, slop: { block: i % 9 ? 0 : 1, warn: i % 4, info: 1 } } });
+      usage: { input_tokens: 2000 + i, cache_creation_input_tokens: 40000, cache_read_input_tokens: 900000 + (i % 13) * 50000, output_tokens: 12000 + (i % 7) * 900 }, own_diff: { files: 1 + (i % 6), added: 40 + (i % 50) * 7, removed: i % 40 }, slop: { block: i % 9 ? 0 : 1, warn: i % 4, info: 1 } } });
   }
   fs.appendFileSync(file, evs.map((e, i) => JSON.stringify({ v: 1, seq: seq0 + 1 + i, ...e }) + '\n').join(''));
   // the refusals: one older line first (every run is counted, none predates the writer), then 3,000 over the week's runs
