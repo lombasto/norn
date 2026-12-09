@@ -18,6 +18,11 @@ export const CSID = '01a18ee7-ebab-72f0-8d34-66a0b62f4a01';
 export const budget0 = { max_claude_workers: 2, max_codex: 5, max_astra: 5, max_sol: 5, usage_rate_cap_pct_per_h: 0.43, claude_model: 'claude-opus-5-5',
   claude_effort: 'medium', checkin_model: 'claude-opus-5-5', checkin_effort: 'medium', codex_astra_effort: 'xhigh', codex_sol_effort: 'medium',
   calib_pct: 54, usd_per_pct: 8.18, weekly_stop_pct: 95, reset: '2026-11-04T08:00 local' };
+// usage-week S1 (CI 48256110815): budget0's week turns on the RUNNER's Wednesday 08:00 local; a row that reads a figure "of this week" from
+// data at now minus something places the week around its data: fixture({ budget: { reset: localReset(t) } }) starts the week at t (the
+// budget's 'YYYY-MM-DDTHH:MM local' form, parseReset's: a local wall time, the minute floored)
+const p2 = n => String(n).padStart(2, '0');
+export const localReset = t => { const d = new Date(t); return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}T${p2(d.getHours())}:${p2(d.getMinutes())} local`; };
 
 export function walkFiles(d, out = []) { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, e.name); if (e.isDirectory()) walkFiles(p, out); else out.push(p); } return out; }
 
@@ -68,7 +73,8 @@ export async function fixture(extra = {}) {
   fs.writeFileSync(path.join(pa.root, 'PLAN.md'), '# Plan\n- step one\n');
   const budgetFile = path.join(root, 'local', 'budget.json');
   fs.mkdirSync(path.dirname(budgetFile), { recursive: true });
-  fs.writeFileSync(budgetFile, JSON.stringify(budget0, null, 2) + '\n');
+  const B = { ...budget0, ...extra.budget };   // extra.budget: fields over budget0 (reset: localReset(t))
+  fs.writeFileSync(budgetFile, JSON.stringify(B, null, 2) + '\n');
   const projectsDir = path.join(root, 'claude-projects'), codexDir = path.join(root, 'codex-sessions', '2026', '10', '30');
   fs.cpSync(path.join(FIX, 'claude'), path.join(projectsDir, 'C--fx-wt'), { recursive: true });
   fs.mkdirSync(codexDir, { recursive: true });
@@ -92,7 +98,7 @@ export async function fixture(extra = {}) {
   record(S, { kind: 'run', ev: 'end', id: 'RUN-1', by: 'launcher', data: { exit: 0, outcome: 'stopped', why: 'red test' } });
   record(S, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'codex', executor: 'codex-sol', lane: 'render', dwarf: 'vondrak-torchgrip', log: clog, budget_min: 90 } });
   fs.mkdirSync(path.join(S, 'hb'), { recursive: true }); fs.writeFileSync(path.join(S, 'hb', 'RUN-2.hb'), '{}');
-  fs.writeFileSync(readingFile(path.dirname(S)), JSON.stringify({ v: 1, at: new Date().toISOString(), stamp: readingStamp(budget0), weekly: 60, rate: 0.1, cap: 0.43, rateOK: true, models: [], uncalibrated: [], next: null, ...extra.reading }) + '\n');   // extra.reading: fields of the account reading (models: STATUS's model readings)
+  fs.writeFileSync(readingFile(path.dirname(S)), JSON.stringify({ v: 1, at: new Date().toISOString(), stamp: readingStamp(B), weekly: 60, rate: 0.1, cap: 0.43, rateOK: true, models: [], uncalibrated: [], next: null, ...extra.reading }) + '\n');   // extra.reading: fields of the account reading (models: STATUS's model readings)
   record(pb.state, { kind: 'question', ev: 'create', by: 'controller', data: { title: 'other project question', lane: 'x' } });
   if (extra.synced) homeCopy(S, root);
   const liveUsage = path.join(root, 'live-usage.json');
