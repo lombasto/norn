@@ -258,7 +258,7 @@ async function testsRun(f, { repo, state, project, rest, out, err, env, print })
     const base = f.base || 'origin/main';
     let changed;
     try { changed = changedFiles(repo, base); } catch (e) { err(`error: tests run --changed: no diff against ${base} (${String(e.stderr || e.message).trim().split('\n')[0]})`); return 2; }
-    picked = pickInRepo(repo, state, t.mode, changed);
+    picked = pickInRepo(repo, state, t.mode, changed, base);
     if (!f.json) out(`tests run: ${changed.length} file(s) changed since ${base}: ${picked.run.length} test file(s) by policy.tests.mode = ${t.mode}${picked.none.length ? `; no test covers ${picked.none.join(' ')} directly (left to CI)` : ''}${picked.left.length ? `; ${picked.left.length} more importers left to CI` : ''}`);
     files = [...new Set([...files, ...picked.run])];
     const gp = pickGraph(readJson(path.join(state, 'tests', IMPACT_FILE)), changed, { per: t.mode === 'changed' ? Infinity : IMPACT_LIMITS.light_per, python: pythonOf(project).python });

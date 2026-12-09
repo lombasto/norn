@@ -3,7 +3,9 @@
 // The guard: (a) every header glob matches a tracked file, (b) no header names a hub (one hub would put every such test into every
 // worker pick), (c) every process-starting test has a header, reaches the entry it starts through its own imports, or is on UNDECIDED
 // with its reason, (d) UNDECIDED only shrinks: no entry names a file that now has a header or is gone, (e) every `// loads:` glob of a
-// module (a folder loader, PLAN-W9 3.2) matches a tracked file. Pure: reads the tracked files.
+// module (a folder loader, PLAN-W9 3.2) matches a tracked file, (f) every `// lists:` glob matches a tracked file, (g) a test whose code
+// lists a repo folder has a `// lists:` or `// reads:` header that covers it, or is on LISTS_UNDECLARED with its reason (pick-lists S1).
+// Pure: reads the tracked files.
 // reads: tests/*.test.mjs, tests/e2e/*.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -11,7 +13,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { readsOf, loadsOf, importsOf } from '../engine/lib/cisuite.mjs';
+import { readsOf, loadsOf, listsOf, importsOf } from '../engine/lib/cisuite.mjs';
 import { globToRe } from '../engine/lib/dlvgit.mjs';
 
 const REPO = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -163,4 +165,88 @@ test('UNDECIDED only shrinks: no entry names a file that has a header or is gone
     assert.deepEqual(readsOf(x), [], `${t} has a header now: drop it from UNDECIDED`);
     assert.ok(why.trim(), `${t}: a reason`);
   }
+});
+
+// pick-lists S1 (RM-b-73): a test that checks a listing of a repo folder turns red when a file is added there, and no import or `// reads:`
+// header of an unrelated file says so (PRs #748, #756: tests/codemapgraph.test.mjs). listedDirs finds such listings in a test's code, by
+// shape: a readdirSync( or `ls-files` call (or a call of a local walker that runs readdirSync) on a path built from import.meta or from a
+// const built from it, resolved through its string literals to a repo-relative folder ('' = the whole repo). A listing of tests/fixtures
+// is left out: the fixture rule picks its test (cisuite.mjs).
+const STR = /'([^'\\\n]*)'|"([^"\\\n]*)"|`([^`$\\\n]*)`/g, lits = s => [...s.matchAll(STR)].map(m => m[1] ?? m[2] ?? m[3]);
+const exprAt = (s, i, stop) => { let d = 0; for (let j = i; j < s.length; j++) { if ('([{'.includes(s[j])) d++; else if (')]}'.includes(s[j]) && --d < 0) return s.slice(i, j); else if (!d && stop && ',;'.includes(s[j])) return s.slice(i, j); } return s.slice(i); };
+const walkTo = (from, parts) => { const p = from ? from.split('/') : []; for (const x of parts.flatMap(s => s.split('/'))) { if (x === '..') p.pop(); else if (x && x !== '.') p.push(x); } return p.join('/'); };
+// the repo-path names a test takes from a helper (tests/helpers/dash-fixture.mjs ENGINE, codeuse-fixture.mjs REPO)
+const HELPER_ROOTS = { ENGINE: 'engine', REPO: '' };
+function listedDirs(text) {
+  const src = String(text), roots = new Map(), out = new Set(), walkers = new Set();
+  for (const m of src.matchAll(/^import\s*\{([^}]*)\}\s*from\s*'\.\/helpers\/[^']+'/gm)) for (const n of m[1].split(',').map(x => x.trim())) if (n in HELPER_ROOTS) roots.set(n, HELPER_ROOTS[n]);
+  const rootOf = e => {
+    if (!/^\s*(?:path\.(?:join|resolve|dirname)\(|new URL\(|fileURLToPath\(|import\.meta\.(?:dirname|url)\s*$|[A-Za-z_]\w*\s*$)/.test(e)) return null;
+    const id = [...e.matchAll(/import\.meta\.(?:dirname|url)|\b[A-Za-z_]\w*\b/g)].map(m => m[0]).find(x => x.startsWith('import.meta') || roots.has(x));
+    if (!id) return null;
+    const base = id.startsWith('import.meta') ? 'tests' : new RegExp(String.raw`path\.dirname\(\s*${id}\s*\)`).test(e) ? walkTo(roots.get(id), ['..']) : roots.get(id);
+    return walkTo(base, lits(e).filter(x => !/[\s:*]/.test(x)));
+  };
+  for (let k = 0; k < 3; k++) for (const m of src.matchAll(/\b(?:const|let)\s+|,\s*(?=[A-Za-z_]\w*\s*=[^=>])/g)) {
+    const rest = src.slice(m.index + m[0].length), d = /^([A-Za-z_]\w*)\s*=(?!=)/.exec(rest);
+    if (!d || roots.has(d[1]) || /^\s*(?:\([^)]*\)|\w+)\s*=>/.test(rest.slice(d[0].length))) continue;
+    const r = rootOf(exprAt(rest, d[0].length, true));
+    if (r != null) roots.set(d[1], r);
+  }
+  for (const m of src.matchAll(/readdirSync\s*\(/g)) {
+    const r = rootOf(exprAt(src, m.index + m[0].length).split(/,\s*\{/)[0]);
+    if (r != null) { out.add(r); continue; }
+    const w = /(?:function\s+|\b)([A-Za-z_]\w*)\s*(?:=\s*(?:\([^)]*\)|\w+)\s*=>|\()/.exec(src.slice(src.lastIndexOf('\n', m.index) + 1, m.index));
+    if (w && !['for', 'if', 'filter', 'map', 'flatMap', 'join', 'existsSync'].includes(w[1])) walkers.add(w[1]);
+  }
+  for (const w of walkers) for (const m of src.matchAll(new RegExp(String.raw`\b${w}\(`, 'g'))) { const r = rootOf(exprAt(src, m.index + m[0].length)); if (r != null) out.add(r); }
+  for (const m of src.matchAll(/['"]ls-files['"]/g)) {
+    const line = src.slice(src.lastIndexOf('\n', m.index) + 1, src.indexOf('\n', m.index) + 1 || src.length);
+    if (!/import\.meta/.test(line) && ![...roots.keys()].some(k => new RegExp(String.raw`\b${k}\b`).test(line))) continue;
+    const ds = lits(src.slice(m.index + m[0].length, src.indexOf(']', m.index))).filter(x => x && !x.startsWith('-'));
+    for (const d of ds.length ? ds : ['']) out.add(d);
+  }
+  return [...out].filter(d => !d.startsWith('tests/fixtures') && !d.startsWith('..')).sort();
+}
+// the tests that list a repo folder with no header that covers it, each with why. The content greps (TRIAGE-P5 "Owner choice") scan the
+// files' text: any edit can turn them red, so a listing header is not their fix; the owner decides how they are picked.
+const LISTS_UNDECLARED = new Map([
+  ['tests/dash-shell-1123.test.mjs', 'content grep: owner choice, TRIAGE-P5'],
+  ['tests/norn-var.test.mjs', 'content grep: owner choice, TRIAGE-P5'],
+  ['tests/rustbin.test.mjs', 'content grep: owner choice, TRIAGE-P5'],
+  ['tests/slop-measure.test.mjs', 'content grep: owner choice, TRIAGE-P5'],
+  ['tests/dash-bench.test.mjs', 'content grep: owner choice, TRIAGE-P5'],
+  ['tests/slop-gate.test.mjs', 'content grep: owner choice, TRIAGE-P5'],
+  ['tests/lane-state-guard.test.mjs', 'content grep of engine/lib, bin, dash (found by this check): owner choice, TRIAGE-P5'],
+  ['tests/liveusage.test.mjs', 'content grep of engine/** for readLive importers (found by this check): owner choice, TRIAGE-P5'],
+  ['tests/status.test.mjs', 'content grep of engine/** for fed-cache.json (found by this check): owner choice, TRIAGE-P5'],
+  ['tests/tree-kill.test.mjs', 'content grep of engine/** and tests/helpers for taskkill /T (found by this check): owner choice, TRIAGE-P5'],
+  ['tests/tmpdir-guard.test.mjs', 'content grep of tests/** for os.tmpdir state dirs (found by this check): owner choice, TRIAGE-P5'],
+  ['tests/lanes-page.test.mjs', 'content grep of engine/dash for a three.js import (found by this check): owner choice, TRIAGE-P5'],
+  ['tests/dash-colours.test.mjs', 'content of every engine/dash/css sheet and page module (found by this check): owner choice, TRIAGE-P5'],
+  ['tests/models.test.mjs', 'reads every engine/presets/profiles file (found by this check): its header is outside pick-lists S1 scope, a follow-up'],
+  ['tests/testpolicy.test.mjs', 'asserts named picks only: a new tests/ file cannot turn it red'],
+  ['tests/reads-headers.test.mjs', 'its listedDirs rows are made-up test code; its tracked listing is the whole repo, read by its // reads: tests/*.test.mjs'],
+  ['tests/pr-pick.test.mjs', 'asserts named picks only: a new tests/ file cannot turn it red'],
+  ['tests/cli-help.test.mjs', 'reached by stem / graph: the closure of what norn loads, through its own imports'],
+]);
+const covers = (globs, dir) => tracked.some(f => (!dir || f.startsWith(dir + '/')) && globs.some(g => globToRe(g).test(f)));
+
+test('listedDirs: the folder a readdirSync or ls-files call lists, through a const built from import.meta, a helper root and a local walker', () => {
+  const t = x => listedDirs(x);
+  assert.deepEqual(t("const ROOT = path.resolve(import.meta.dirname, '..');\nconst P = path.join(ROOT, 'engine', 'dash', 'pages'), x = fs.readdirSync(P).filter(f => f.endsWith('.mjs'));"), ['engine/dash/pages']);
+  assert.deepEqual(t("const repo = path.resolve(import.meta.dirname, '..');\nexecFileSync('git', ['-C', repo, 'ls-files', '-z', 'engine/lib', 'engine/dash']);"), ['engine/dash', 'engine/lib']);
+  assert.deepEqual(t("import { fixture, ENGINE } from './helpers/dash-fixture.mjs';\nconst walk = d => { for (const e of fs.readdirSync(d)) walk(e); };\nwalk(ENGINE);"), ['engine']);
+  assert.deepEqual(t("const P = new URL('../engine/presets/', import.meta.url);\nfs.readdirSync(new URL('profiles/', P));"), ['engine/presets/profiles'], 'a URL relative to a root');
+  for (const x of ["const d = mkTmp('x-');\nfs.readdirSync(d);", "const FIX = path.join(import.meta.dirname, 'fixtures', 'a');\nfs.readdirSync(FIX);", "execFileSync('git', ['-C', tmp, 'ls-files']);"]) assert.deepEqual(t(x), [], x);
+});
+
+test('every `// lists:` glob of a test file matches a tracked file (no dead glob)', () => {
+  assert.deepEqual(tests.flatMap(t => listsOf(read(t)).filter(g => !tracked.some(f => globToRe(g).test(f))).map(g => `${t}: ${g}`)), []);
+});
+
+test('a test whose code lists a repo folder has a // lists: or // reads: header that covers it, or is on LISTS_UNDECLARED with its reason', () => {
+  const bare = tests.filter(t => !WHOLE_TREE.has(t) && !LISTS_UNDECLARED.has(t)).flatMap(t => { const x = read(t), h = [...listsOf(x), ...readsOf(x)]; return listedDirs(x).filter(d => !covers(h, d)).map(d => `${t}: ${d || '(the repo)'}`); });
+  assert.deepEqual(bare, [], 'give each a `// lists:` header for the folder its listing reads (a file added there changes what it asserts), or list it with its reason');
+  for (const [t, why] of LISTS_UNDECLARED) { assert.ok(tests.includes(t), `${t} is gone: drop it from LISTS_UNDECLARED`); assert.ok(why.trim(), `${t}: a reason`); }
 });

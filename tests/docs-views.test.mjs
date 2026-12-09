@@ -4,6 +4,7 @@
 // fixture, the full count kept), and the Context ladder gone (no `ins-ladder` left in engine/dash). H6c: "Propose a guarantor" on a register
 // row with no guarantor (the act in the page's one acts table), the row's proposal in flight / checked / its card, the phone row (CI).
 // reads: engine/dash/routes/docs.mjs, engine/dash/pages/docs.mjs, engine/dash/pages/context-acts.mjs, engine/dash/docparts.mjs
+// lists: engine/dash/pages/*-acts.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
