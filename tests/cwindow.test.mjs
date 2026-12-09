@@ -232,21 +232,21 @@ test('W2 at 390 px the open window is a sheet and the document is 390 px wide', 
   assert.equal(h.cw.el.dataset.mode, 'sheet', 'open on a phone = the sheet'); assert.equal(h.cw.mode, 'docked', 'the desktop choice stays (docked: the first open, X2c)');
   for (const k of ['left', 'top', 'width', 'height']) assert.equal(h.cw.el.style[k], '', `no floating ${k}: the sheet is the viewport's width (CSS)`);
   assert.equal(h.dock(), '0px', 'nothing narrows the page');
-  for (const m of ['floating', 'docked', 'maximized']) { assert.equal(btn(h.cw, m).hidden, true, `${m} not offered on a phone`); h.cw.set(m); assert.equal(h.cw.el.dataset.mode, 'sheet'); }
+  for (const m of ['floating', 'docked', 'maximized']) { assert.equal(btn(h.cw, m).parentNode.hidden, true, `${m} not offered on a phone`); h.cw.set(m); assert.equal(h.cw.el.dataset.mode, 'sheet'); }
   assert.equal(btn(h.cw, 'minimized').parentNode.hidden, true, 'B6: no place button in a phone\'s head, Min neither: the tab row\'s Close goes back to the bar');
   for (const m of ['floating', 'docked', 'maximized']) assert.equal(layout({ mode: m, w: 452, h: 640 }, 700, 844).mode, 'sheet');
   assert.equal(layout({ mode: 'minimized', w: 452, h: 640 }, 390, 844).mode, 'minimized'); assert.equal(layout({ mode: 'docked', w: 452, h: 640 }, 701, 844).mode, 'floating');
   // two tabs, Chat and Inbox: Chat is the conversation and its box; Inbox is the inbox panel (I1: its rows are cwindow's I1 test's)
   const chatTab = tabOf(h.cw, 'Chat'), inboxTab = tabOf(h.cw, 'Inbox'), body = h.cw.el.find(c => c.classList.contains('cw-body'));
-  assert.ok(chatTab && inboxTab, 'the Chat and Inbox tabs'); assert.equal(chatTab.parentNode.hidden, false);
+  assert.ok(chatTab && inboxTab, 'the Chat and Inbox tabs'); assert.equal(chatTab.parentNode.parentNode.hidden, false);
   assert.equal(chatTab.getAttribute('aria-selected'), 'true'); assert.equal(body.hidden, false); assert.equal(pane(h.cw).hidden, true);
   h.chat.scrollTop = 300; h.chat.fire('scroll'); inboxTab.fire('click');
   assert.equal(inboxTab.getAttribute('aria-selected'), 'true'); assert.equal(body.hidden, true); assert.equal(h.cw.box.parentNode.hidden, true, 'no box under the inbox');
   assert.equal(pane(h.cw).hidden, false); assert.match(pane(h.cw).find(c => c.dataset.cwv === 'needs')?.innerHTML ?? '', /Needs you/, 'the panel and its views');
   h.chat.scrollTop = 0; chatTab.fire('click'); assert.equal(body.hidden, false); assert.equal(h.chat.scrollTop, 300, 'back on Chat at its place');
   // the desktop again: W1's window, as it was
-  h.win.resize(1440); assert.equal(h.cw.el.dataset.mode, 'maximized', 'the last choice'); assert.equal(chatTab.parentNode.hidden, true, 'no tabs on a desktop'); assert.equal(pane(h.cw).hidden, true);
-  for (const m of ['floating', 'docked', 'maximized', 'minimized']) assert.equal(btn(h.cw, m).hidden, false);
+  h.win.resize(1440); assert.equal(h.cw.el.dataset.mode, 'maximized', 'the last choice'); assert.equal(chatTab.parentNode.parentNode.hidden, true, 'no tabs on a desktop'); assert.equal(pane(h.cw).hidden, true);
+  for (const m of ['floating', 'docked', 'maximized', 'minimized']) assert.equal(btn(h.cw, m).hidden || btn(h.cw, m).parentNode.hidden, false);
   const css = fs.readFileSync(path.join(DASH, 'css', 'cwindow.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
   assert.match(css, /\.cw\[data-mode=sheet\]\{[^}]*left:0;right:0/, 'the sheet spans the viewport, never wider'); assert.match(css, /\.cw\[data-mode=sheet\]\{[^}]*top:0;left:0;right:0;bottom:0/, 'B6 choice 6: the whole screen, over the page\'s nav (its own tab row in the nav\'s place)');
 });
@@ -515,7 +515,7 @@ test('X2b the window\'s head shows model, effort, the context bar and today\'s c
   assert.equal(p.cw.el.dataset.mode, 'sheet'); assert.equal(moreBtn(p.cw).hidden, false, 'the "..." on the sheet'); moreBtn(p.cw).fire('click');
   assert.equal(headOf(p.cw).hidden, false, 'shown under the Chat tab'); tabOf(p.cw, 'Inbox').fire('click'); assert.equal(headOf(p.cw).hidden, true, 'not under the Inbox tab');
   tabOf(p.cw, 'Chat').fire('click'); assert.equal(headOf(p.cw).hidden, false);
-  const kids = p.cw.el.children; assert.equal(kids.slice(kids.indexOf(tabOf(p.cw, 'Chat').parentNode) + 1).find(c => !c.hidden), headOf(p.cw), 'right under the tabs (the hidden panel between them)');
+  const kids = p.cw.el.children; assert.equal(kids.slice(kids.indexOf(p.cw.el.find(c => c.classList.contains('cw-head'))) + 1).find(c => !c.hidden), headOf(p.cw), 'right under the head (the hidden panel between them; B6: the tabs are at the foot)');
   const css = fs.readFileSync(path.join(DASH, 'css', 'cwindow.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
   assert.match(css, /\.chead\{[^}]*flex-wrap:wrap/, 'the head wraps: never wider than the window at 390 px'); assert.match(css, /\.chead \.hpop\{[^}]*left:\d+px;right:\d+px[^}]*width:auto/, 'its picker pops inside the head\'s width');
 });
