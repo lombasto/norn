@@ -99,6 +99,13 @@ export function decayOf(rows, { budgets: B = BUDGETS, time = true } = {}) {
   }
   return out;
 }
+/** slow-now S2: the leading open breach (breaches() rows): over now first, then furthest over its limit; null with none. The one home of
+ *  that order: strip() names it only when over now, the Inbox's speed card (routes/inbox.mjs) leads with it either way. bs is not sorted
+ *  in place: the card lists the others in the order breaches() gave them */
+export function leadOf(bs) {
+  const ratio = b => (b.limit ? b.value / b.limit : b.value > 0 ? Infinity : 0);
+  return [...bs].sort((a, b) => b.over_now - a.over_now || ratio(b) - ratio(a))[0] ?? null;
+}
 /** the watcher. o: { file (the breach log, null = memory only), clock (ms, the test's), evalMs (0 = the caller evaluates),
  *  tickClock (the ticker's performance.now, the test's: it plants a stall of a known size where a loaded runner adds its own), cpuClock
  *  (the main thread's CPU ms, the test's: it plants whether a stall used CPU), memory (process.memoryUsage, the test's), stallMs, onStall(row), inFlight() (timing.recent: { url, t0, t1 }), rssMb() (the machine setting dash_memory_mb, read each minute; else budgets.json) } */
@@ -293,11 +300,10 @@ export function speedwatch(o = {}) {
    *  min_answers answers past their warm-up, a process budget its own over, an event breach while open); an open breach that is not over
    *  now keeps its row (breaches, GET /api/speed, the Inbox) and its clear clock, without the header word ("slow:" stood 6 days without a
    *  break: 24 h after any breach, with the value of the first cold answers after a restart). worst: of the breaches over now the one
-   *  furthest over its limit; with none, the open one furthest over, state 'ok': the Inbox's speed card (routes/inbox.mjs) leads with it */
+   *  furthest over its limit (leadOf); with none, null and state 'ok' */
   function strip() {
-    const bs = breaches(), ratio = b => (b.limit ? b.value / b.limit : b.value > 0 ? Infinity : 0);
-    const worst = bs.sort((a, b) => b.over_now - a.over_now || ratio(b) - ratio(a))[0];
-    return { state: worst?.over_now ? 'slow' : 'ok', worst: worst ? { budget: worst.budget, route: worst.route, value: worst.value, worst: worst.worst, limit: worst.limit, unit: worst.unit, since: worst.since } : null };
+    const worst = leadOf(breaches());
+    return { state: worst?.over_now ? 'slow' : 'ok', worst: worst?.over_now ? { budget: worst.budget, route: worst.route, value: worst.value, worst: worst.worst, limit: worst.limit, unit: worst.unit, since: worst.since } : null };
   }
   /** D2: what the open breaches can name as their cause: the census and this process's own stalls over the window */
   const causes = () => { const t = now(); return { census: census(t), stalls: ownStalls.filter(s => s.t > t - win) }; };
