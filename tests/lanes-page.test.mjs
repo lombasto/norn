@@ -211,10 +211,10 @@ test('S3 the place params: read for their own page only, written by tabUrl and t
   for (const [t, s] of [['runs', 'lane=go'], ['lanes', 'rec=DEC-7'], ['records', 'q=Q-3'], ['lanes', 'lane=']]) assert.equal(placeOf(t, q(s)), null, `${t} ${s}`);
   assert.equal(placeQs('lanes', { tab: 'lanes', id: 'a b' }), '&lane=a%20b');
   assert.equal(placeQs('records', { tab: 'records', id: 'DEC-7' }), '&rec=DEC-7');
-  assert.equal(placeQs('inbox', { tab: 'inbox', id: 'Q-3' }), '&q=Q-3');
-  assert.equal(placeQs('inbox', { tab: 'records', id: 'DEC-7' }), '', 'a place of another page is not written');
+  assert.equal(placeQs('inbox', { tab: 'inbox', id: 'Q-3' }), '', 'no page of questions: no q= written');
+  assert.equal(placeQs('lanes', { tab: 'records', id: 'DEC-7' }), '', 'a place of another page is not written');
   assert.equal(placeQs('lanes', null), '');
-  assert.deepEqual([placeEl({ tab: 'lanes', id: 'go' }), placeEl({ tab: 'records', id: 'DEC-7' }), placeEl({ tab: 'inbox', id: 'Q-3' }), placeEl(null)], ['lane-go', 'rec-DEC-7', 'q-Q-3', null]);
+  assert.deepEqual([placeEl({ tab: 'lanes', id: 'go' }), placeEl({ tab: 'records', id: 'DEC-7' }), placeEl(null)], ['lane-go', 'rec-DEC-7', null]);
   const html = fs.readFileSync(path.join(DASH, 'index.html'), 'utf8'), rid = html.slice(html.indexOf('function ridGo('), html.indexOf('\n// ui-pass S2: the go-to box'));
   assert.match(html, /const tabUrl = \(\) => `[^\n]*\$\{placeQs\(S\.tab, S\.place\)\}/, 'tabUrl writes the place');
   assert.match(rid, /history\.pushState\(null, '', tabUrl\(\)\)/, 'the jump writes its URL through tabUrl, the found id kept');
