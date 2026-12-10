@@ -186,15 +186,21 @@ test('memory over, then under: the open row and the Inbox line say the value now
   } finally { await f.done(); }
 });
 
-test('a restarted dashboard reads its open breach back from dash-speed.jsonl', async () => {
+// slow-now S1: the restart reads the breach back open (its Inbox row stays), but not over now: the header says "slow:" again only when
+// a judged window is over
+test('a restarted dashboard reads its open breach back from dash-speed.jsonl; it is not over now until a judged window says so', async () => {
   const f = await fixture({ dash: { speedEvalMs: 0 } });
   try {
     const at = new Date().toISOString();
     fs.writeFileSync(path.join(f.root, 'local', 'dash-speed.jsonl'), JSON.stringify({ ev: 'open', at, budget: '/api/lanes p95_ms', route: '/api/lanes', value: 2300, limit: 200, unit: 'ms', since: at }) + '\n');
     await f.restart();
     const sp = (await f.get('/api/strip?project=kestrel')).data.speed;
-    assert.deepEqual([sp.state, sp.worst.route, sp.worst.value, sp.worst.limit], ['slow', '/api/lanes', 2300, 200]);
+    assert.deepEqual([sp.state, sp.worst.route, sp.worst.value, sp.worst.limit], ['ok', '/api/lanes', 2300, 200]);
     assert.ok((await f.get('/api/inbox?project=kestrel')).data.items.some(i => i.type === 'speed' && i.title.startsWith('/api/lanes p95_ms 2300 ms (budget 200 ms)')));
+    const sw = f.app.speed; for (let i = 0; i <= BUDGETS.alert.min_answers; i++) sw.answer('/api/lanes', { ms: 900, bytes: 100, starts: 0, log_reads: 0 });
+    sw.evaluate({ count: 0, p99: 0, max: 0, over: 0 });
+    const s2 = (await f.get('/api/strip?project=kestrel')).data.speed;
+    assert.deepEqual([s2.state, s2.worst.budget, s2.worst.value, s2.worst.worst], ['slow', '/api/lanes p95_ms', 900, 2300], 'a judged window over: slow again');
   } finally { await f.done(); }
 });
 
@@ -210,7 +216,8 @@ test('event() opens a non-budget breach in dash-speed.jsonl; it clears after cle
     assert.deepEqual(rows().map(r => [r.ev, r.budget, r.project]), [['open', 'parity', 'kestrel']]);
     assert.deepEqual(sw.view().open.map(b => [b.budget, b.value, b.limit, b.since]), [['parity', 1, 0, new Date(t).toISOString()]]);
     const sw2 = speedwatch({ file, evalMs: 0, clock: () => t }); await sw2.ready;
-    assert.deepEqual(sw2.breaches().map(b => b.budget), ['parity'], 'a restart reads it back open'); await sw2.stop();
+    assert.deepEqual(sw2.breaches().map(b => b.budget), ['parity'], 'a restart reads it back open');
+    assert.equal(sw2.strip().state, 'slow', 'an event breach has no window: open is over now'); await sw2.stop();
     t += 20 * 60 * MIN; sw.event('parity', { value: 1, limit: 0, unit: 'n', project: 'kestrel' }); sw.evaluate();
     t += 20 * 60 * MIN; sw.evaluate(); await sw.flushed();
     assert.deepEqual(sw.breaches().map(b => b.budget), ['parity'], 'a new event keeps it open past 24 h from its open');
@@ -331,4 +338,102 @@ test('POST /api/speed/paint is free, writes no file per paint, and refuses a row
     for (const bad of [{ tab: 'Lanes!', ms: 5 }, { tab: 'x'.repeat(40), ms: 5 }, { tab: 'lanes', ms: -1 }, { tab: 'lanes', ms: 'slow' }, { tab: 'lanes' }]) assert.equal((await f.post('/api/speed/paint', bad)).status, 400, JSON.stringify(bad));
     assert.deepEqual((await f.get('/api/speed')).data.paint, [{ tab: 'lanes', n: 5, p95_ms: 1500 }]);
   } finally { await f.done(); }
+});
+
+// slow-now S1 (RM-b-22, TRIAGE-P9 2 (b) option 1): the header says "slow:" only for a breach over NOW on a judged window. The header word
+// was any open breach for 24 h with its value now, the value from the first cold answers after a restart ("slow: strip 623 ms" from 4
+// answers); a thin window counted as under, so 24 h of them cleared a breach over all along. A memory-only watcher on a planted clock:
+// '/api/strip' (p95 budget 50 ms, min_answers 20), its first answer the warm-up
+const W = 16 * MIN, QUIET = { count: 0, p99: 0, max: 0, over: 0 }, N = BUDGETS.alert.min_answers;
+const slowNow = (o = {}) => { const box = { t: Date.parse('2026-12-01T10:00:00Z') }, sw = speedwatch({ file: null, evalMs: 0, clock: () => box.t, ...o });
+  const ask = (n, ms, route = '/api/strip') => { for (let i = 0; i < n; i++) sw.answer(route, { ms, bytes: 100, starts: 0, log_reads: 0 }); };
+  const isOpen = b => sw.breaches().some(x => x.budget === b), word = () => { const s = sw.strip(); return s.state === 'slow' ? s.worst.budget : 'ok'; };
+  return { box, sw, ask, isOpen, word, next: () => { box.t += W; } };
+};
+const P95 = '/api/strip p95_ms';
+
+test('an open breach whose window now holds fewer than min_answers answers: strip() says ok, the breach is still open', async () => {
+  const { sw, ask, isOpen, word, next } = slowNow();
+  try {
+    ask(N + 1, 200); sw.evaluate(QUIET); assert.equal(word(), P95, 'opened on a judged window: slow');
+    next(); ask(4, 300); sw.evaluate(QUIET);
+    assert.equal(word(), 'ok', '4 answers judge nothing: no header word'); assert.ok(isOpen(P95), 'still open');
+    assert.equal(sw.breaches().find(b => b.budget === P95).value, 300, 'its row says the value now');
+  } finally { await sw.stop(); }
+});
+
+test('an open breach whose value now is under its limit: strip() says ok, the breach is still open and still listed', async () => {
+  const { sw, ask, isOpen, word, next } = slowNow();
+  try {
+    ask(N + 1, 200); sw.evaluate(QUIET); next(); ask(N, 10); sw.evaluate(QUIET);
+    assert.equal(word(), 'ok'); assert.ok(isOpen(P95));
+    assert.deepEqual(sw.view().open.map(b => [b.budget, b.value, b.worst]), [[P95, 10, 200]], 'GET /api/speed lists it');
+    assert.equal(sw.view().state, 'ok', "view() carries the strip's word; its open list is every open breach");
+  } finally { await sw.stop(); }
+});
+
+test('an open breach over now on a judged window: strip() says slow and names it', async () => {
+  const { sw, ask, word, next } = slowNow();
+  try {
+    ask(N + 1, 200); sw.evaluate(QUIET); assert.equal(word(), P95);
+    next(); ask(N, 10); sw.evaluate(QUIET); assert.equal(word(), 'ok');
+    next(); ask(N, 300); sw.evaluate(QUIET);
+    const s = sw.strip(); assert.deepEqual([s.state, s.worst.budget, s.worst.value, s.worst.limit], ['slow', P95, 300, 50]);
+  } finally { await sw.stop(); }
+});
+
+test('two open breaches, only one over now: the word names that one', async () => {
+  const { sw, ask, word, next } = slowNow();
+  try {
+    ask(N + 1, 100); ask(N + 1, 900, '/api/lanes'); sw.evaluate(QUIET);
+    assert.equal(word(), '/api/lanes p95_ms', 'both over: the one furthest over (4.5x against 2x; under max_ms)');
+    next(); ask(N, 100); ask(4, 900, '/api/lanes'); sw.evaluate(QUIET);
+    assert.equal(word(), P95, 'lanes is thin now: the word names the strip, over on a judged window');
+    assert.deepEqual(sw.breaches().map(b => b.budget).sort(), ['/api/lanes p95_ms', P95], 'both still open');
+  } finally { await sw.stop(); }
+});
+
+test("a path's first answer after a start does not count in the p95 (one slow warm answer, one slow and 19 fast ones: no breach)", async () => {
+  const { sw, ask, isOpen } = slowNow();
+  try {
+    ask(1, 5000); ask(1, 300); ask(N - 1, 10);
+    const v = sw.evaluate(QUIET).find(x => x.budget === P95);
+    assert.deepEqual([v.value, v.over], [10, false], JSON.stringify(v)); assert.ok(!isOpen(P95));
+    const b = slowNow(); b.ask(1, 5000); b.ask(3, 10);
+    assert.equal(b.sw.evaluate(QUIET).find(x => x.budget === P95).value, 10, "the shown value is the judged answers', not the cold one's"); await b.sw.stop();
+  } finally { await sw.stop(); }
+});
+
+test('24 h of thin windows whose value is over the limit do not clear the breach', async () => {
+  const { box, sw, ask, isOpen, word } = slowNow();
+  try {
+    ask(N + 1, 200); sw.evaluate(QUIET);
+    for (let h = 0; h < 26; h++) { box.t += 60 * MIN; ask(4, 200); sw.evaluate(QUIET); }
+    assert.ok(isOpen(P95), 'thin windows neither clear nor keep: still open'); assert.equal(word(), 'ok');
+    assert.equal(sw.breaches().find(b => b.budget === P95).under_since, null, 'no clear clock started');
+  } finally { await sw.stop(); }
+});
+
+test('judged-under windows for clear_h clear it, with thin windows between them', async () => {
+  const { box, sw, ask, isOpen } = slowNow();
+  try {
+    ask(N + 1, 200); sw.evaluate(QUIET);
+    box.t += W; const t0 = box.t; ask(N, 10); sw.evaluate(QUIET);   // the clear clock starts
+    for (let h = 1; h <= 25; h++) { box.t = t0 + h * 60 * MIN; ask(4, 200); sw.evaluate(QUIET); }
+    assert.ok(isOpen(P95), 'a thin window past clear_h does not clear it');
+    assert.equal(sw.breaches().find(b => b.budget === P95).under_since, new Date(t0).toISOString(), 'nor reset the clock');
+    box.t += W; ask(N, 10); sw.evaluate(QUIET);
+    assert.ok(!isOpen(P95), 'the next judged window under, past clear_h: cleared');
+  } finally { await sw.stop(); }
+});
+
+test('a process budget over now still says slow', async () => {
+  let rss = 500;
+  const { sw, isOpen, word } = slowNow({ memory: () => ({ rss: rss * 1048576, heapUsed: 0 }) });
+  try {
+    for (let i = 0; i < 3; i++) sw.evaluate(QUIET);
+    assert.equal(word(), 'rss_mb', 'over its own rss_samples now: slow');
+    rss = 160; sw.evaluate(QUIET); assert.equal(word(), 'ok', 'under now: no word'); assert.ok(isOpen('rss_mb'));
+    sw.evaluate({ count: 0, p99: 0, max: 300, over: 1 }); assert.equal(word(), 'loop_max_ms', "the loop's own block over now: slow");
+  } finally { await sw.stop(); }
 });
