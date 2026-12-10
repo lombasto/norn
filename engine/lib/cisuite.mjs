@@ -176,6 +176,23 @@ export function pulseLine({ t0, now, running, done, total, freeMem, totalMem, pr
   return `ci-suite: pulse ${min(now - t0)} min: ${rs.length} running${rs.length ? ` (${rs.map(([f, s]) => `${f} ${min(now - s)} min`).join(', ')})` : ''}, `
     + `${done} of ${total} done, memory free ${gb(freeMem)} of ${gb(totalMem)} GB, ${procs == null ? 'processes not listed' : `${procs} process(es) under the suite`}`;
 }
+// CI 48447160960 / 48367075740: shard 2/4 lost its runner twice (47, 48 min) and GitHub kept no step log, so the pulse lines went too.
+// A lost job keeps its check run's annotations (the server's own "lost communication" one is there): the runner sends a workflow
+// command's annotation as it reads it. So a pulse that sees trouble also prints a `::warning`, the pulse line in it: a file past the
+// slow mark (half the file cap; the slowest green Windows file runs 2.7 min), the pulse itself late (3 periods: the suite's loop was
+// starved) or free memory under 15%. key: the trouble without its numbers, so the caller prints a warning when it changes, not each tick.
+/** pulseLine's fields + { last (the previous pulse, ms), pulseMs, slowMs } -> null (calm) | { key, line } */
+export function pulseAlarm(o) {
+  const { now, last, pulseMs, slowMs, running, freeMem, totalMem } = o, min = ms => (ms / 60000).toFixed(1), gb = b => (b / 2 ** 30).toFixed(1);
+  const slow = [...running].sort((a, b) => a[1] - b[1]).filter(([, s]) => now - s > slowMs), late = now - last > 3 * pulseMs, low = freeMem < 0.15 * totalMem;
+  if (!slow.length && !late && !low) return null;
+  const why = [...slow.map(([f, s]) => `${f} running ${min(now - s)} min`), ...late ? [`the pulse came ${Math.round((now - last) / 1000)} s after the last (every ${Math.round(pulseMs / 1000)} s: the suite was starved)`] : [],
+    ...low ? [`memory free ${gb(freeMem)} of ${gb(totalMem)} GB`] : []];
+  const key = [...slow.length ? [`slow ${slow.map(([f]) => f).join(', ')}`] : [], ...late ? ['late'] : [], ...low ? ['memory'] : []].join('; ');
+  // a workflow command's message ends at a line end and reads % as an escape (actions/toolkit escapeData)
+  const esc = s => s.split('%').join('%25').split('\r').join('%0D').split('\n').join('%0A');
+  return { key, line: `::warning title=ci-suite pulse::${esc(`${why.join('; ')} - ${pulseLine(o)}`)}` };
+}
 // `ci-suite --census`: a `--require` preload (census-preload.cjs, written into the suite's temp dir) appends one line per node process
 // (main thread) to the file NORN_CENSUS_NODE names; git writes one trace2 event file per process into the GIT_TRACE2_EVENT directory
 // (git-config(1) trace2.eventTarget: a directory target). A CommonJS --require, not an --import: any --import makes node load the
