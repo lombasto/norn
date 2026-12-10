@@ -112,8 +112,7 @@ export function testsHook(p, policy, spec, { run = null, state = null, rule = ()
   const named = tr && spec ? testFilesOf(rule().tests, w => isFileIn(wt || '.', w)).files : [];
   return testsCheck(cmd, tp, { testMs: tr?.ms ?? null, failed: tr?.failed, reruns: tr?.reruns, ran: tr?.ran, named, cwd: p.cwd || wt || '.' });
 }
-// the hook must answer whatever the disk says: a path it may not stat counts as missing
-const isFileIn = (dir, w) => { try { return fs.statSync(path.resolve(dir, w)).isFile(); } catch { return false; } };
+const isFileIn = (dir, w) => { try { return fs.statSync(path.resolve(dir, w)).isFile(); } catch { return false; /* the hook must answer whatever the disk says: a word it cannot stat (missing, EACCES) is no file the Tests line names */ } };
 /** the working directories a guarded run gets beyond its worktree and addDirs: the NOTES folder (its shots sit there too) */
 export const notesDir = spec => (spec.notes ? path.dirname(path.resolve(spec.notes)) : null);
 /** the folders a run may write: its worktree, addDirs and NOTES folder (RM-a-117: a brief inside one cannot widen the Done check's Scope) */
