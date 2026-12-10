@@ -348,12 +348,15 @@ test('TEST-GOVERNANCE S1 + test-diet S1: a fake worker (a resumed run too) issui
   assert.ok(refusals(w.state).some(r => /full test suite/.test(r.why)), 'the deny is recorded for the run feed and the Slop list');
 });
 
-test('DEC-a-651 Q4 + DEC-a-683: past the budget the hook lets ONE rerun of a file that failed earlier in the run through (its test time from the transcript, its failed files and rerun from the run\'s test cache log rows, the output piped away); a second rerun and a file that did not fail are refused; under budget nothing changes', () => {
+test('DEC-a-651 Q4 + DEC-a-683 + RM-35: past the budget the hook lets the first run of each test file the brief\'s Tests line names and ONE rerun of a file that failed earlier in the run through (its test time from the transcript, its files, failed files and rerun from the run\'s test cache log rows, the output piped away); a second rerun, a file that passed and a file the Tests line does not name are refused; under budget nothing changes', () => {
   const w = world(), tr = path.join(w.root, 'transcript.jsonl'), t = s => `2026-11-20T10:${s}Z`, cache = cacheDirOf(w.state);
   fs.mkdirSync(cache, { recursive: true });
   const row = (at, file, ok, run = 'RUN-1') => fs.appendFileSync(logFile(cache), JSON.stringify({ at: t(at), run, file, key: 'k', how: 'ran', ok, ms: 1000 }) + '\n');
   fs.mkdirSync(path.join(w.state, 'runs'), { recursive: true });
   fs.writeFileSync(path.join(w.state, 'runs', 'RUN-1.spec.json'), JSON.stringify(w.spec));
+  fs.writeFileSync(w.brief, '# t\nScope: engine/lib/**, tests/**, docs\nTests: tests/a.test.mjs tests/d.test.mjs\nDone: ## DONE\n');
+  fs.mkdirSync(path.join(w.wt, 'tests'), { recursive: true });
+  for (const x of 'abcde') fs.writeFileSync(path.join(w.wt, 'tests', `${x}.test.mjs`), '');
   const use = (id, ts, command) => JSON.stringify({ type: 'assistant', timestamp: ts, message: { content: [{ type: 'tool_use', id, name: 'Bash', input: { command } }] } });
   const res = (id, ts, content) => JSON.stringify({ type: 'user', timestamp: ts, message: { content: [{ type: 'tool_result', tool_use_id: id, content, is_error: /FAIL/.test(content) }] } });
   const lines = [], add = (...l) => { lines.push(...l); fs.writeFileSync(tr, lines.join('\n') + '\n'); };
@@ -368,11 +371,21 @@ test('DEC-a-651 Q4 + DEC-a-683: past the budget the hook lets ONE rerun of a fil
   assert.equal(hook('norn tests run tests/b.test.mjs'), null, 'under budget: a file that passed runs as before');
   add(use('c', t('01:00'), 'norn tests run tests/c.test.mjs'), res('c', t('03:30'), 'pass tests/c.test.mjs 150.0 s'));
   row('03:25', 'tests/c.test.mjs', true);
-  assert.match(hook('norn tests run tests/b.test.mjs'), /past its budget.*only ONE rerun of files that failed earlier in this run passes: `norn tests run a\.test\.mjs`/, 'a file that did not fail');
-  assert.equal(hook('norn tests run tests/a.test.mjs'), null, 'the one rerun of the failed file');
+  assert.match(hook('norn tests run tests/b.test.mjs'), /past its budget.*ONE more command passes: `norn tests run tests\/a\.test\.mjs tests\/d\.test\.mjs`/, 'a file that did not fail');
+  assert.equal(hook('norn tests run tests/d.test.mjs'), null, 'named, never run');
+  add(use('d', t('03:30'), 'norn tests run tests/d.test.mjs'), res('d', t('03:50'), 'tests run: 1 file(s): 1 ran, 0 reused'));
+  row('03:45', 'tests/d.test.mjs', true);
+  assert.match(hook('norn tests run tests/b.test.mjs'), /past its budget.*`norn tests run tests\/a\.test\.mjs` \(the one rerun/, 'tests/b.test.mjs is still refused (it passed)');
+  assert.match(hook('norn tests run tests/d.test.mjs'), /past its budget/, 'a named file runs once');
+  assert.equal(hook('norn tests run tests/a.test.mjs'), null, 'after d\'s row the rerun of a.test.mjs still passes');
   add(use('r', t('04:00'), 'norn tests run tests/a.test.mjs | tail -1'), res('r', t('05:00'), 'tests run: 1 file(s): 1 ran, 0 reused'));
   row('04:50', 'tests/a.test.mjs', true);
   assert.match(hook('norn tests run tests/a.test.mjs'), /past its budget.*one rerun of a file that failed earlier in this run is spent/, 'a second rerun');
+  // a brief with no test file in its Tests line: as before (only the rerun, here spent)
+  fs.writeFileSync(w.brief, '# t\nScope: engine/lib/**, tests/**, docs\nTests: the budget, plainly\nDone: ## DONE\n');
+  const why = hook('norn tests run tests/e.test.mjs');
+  assert.match(why, /past its budget.*one rerun of a file that failed earlier in this run is spent\. GitHub CI/, 'a brief with no test file in its Tests line behaves as before');
+  assert.doesNotMatch(why, /ONE more command/);
 });
 
 test('TEST-GOVERNANCE S1 + test-diet S1 + RM-a-90: the launch installs the hook alone (shell tools) when the scope guard is off - with a free policy.tests too (the kill refusal); the Settings rows', () => {
