@@ -53,9 +53,13 @@ export function createChatView({ doc = globalThis.document, get, frame = fn => g
   // arrow keys and Page Up scroll the thread, Tab goes on to the box), not to the box - on a phone that opens the keyboard over the lines
   // A Tab from the scroller itself would enter its first control (older messages, at the top: the thread jumps up), so it starts from the
   // foot, its last child, and the browser's own Tab goes on past the thread
+  // B10c (CI-48437430531): End on the scroller or its foot is the button's act. The browser's End is a smooth scroll to the end as it stood at
+  // the press: a row that grew in its flight (not yet "at the end", so nothing followed) left the thread short of the end it asked for
   root.tabIndex = -1; foot.tabIndex = -1;
-  root.addEventListener('keydown', e => { if (e.key === 'Tab' && !e.shiftKey && e.target === root) foot.focus({ preventScroll: true }); });
-  nb.addEventListener('click', () => { pin = { top: root.scrollTop, end: true }; toEnd(); badge(); root.focus({ preventScroll: true }); });
+  const latest = () => { pin = { top: root.scrollTop, end: true }; toEnd(); badge(); };
+  root.addEventListener('keydown', e => { if (e.target !== root && e.target !== foot) return;   // End in a row's field moves its caret
+    if (e.key === 'Tab' && !e.shiftKey && e.target === root) foot.focus({ preventScroll: true }); else if (e.key === 'End' && !e.shiftKey && !e.altKey) { e.preventDefault(); latest(); } });
+  nb.addEventListener('click', () => { latest(); root.focus({ preventScroll: true }); });
   let project = null, fold = chatFold(), cursor = 0, next = 0, loading = null, early = [], st = {}, filter = 'all', side = [], seq = 0;
   const rows = new Map(), liveTools = new Map(), turns = [];   // key -> { e, li }; a tool id -> its row's key (a live start before its line)
   let stream = null, turn = null, ticker = null;   // stream: the answer being written { li, node, buf, queued }; turn: the open turn record
