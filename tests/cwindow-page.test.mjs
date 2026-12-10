@@ -289,7 +289,10 @@ async function newestRow([w, h], phone) {
     const key = async d => { for (const type of ['keyDown', 'keyUp']) await pg.send('Input.dispatchKeyEvent', { type, ...d }); };
     await key({ key: 'PageUp', code: 'PageUp', windowsVirtualKeyCode: 33 }); let pu = e.top; for (let i = 0; i < 20 && pu >= e.top - 100; i++) { await new Promise(r => setTimeout(r, 100)); pu = JSON.parse(await pg.ev(endOf)).top; }
     assert.ok(pu < e.top - 100, `Page Up scrolls the thread: ${e.top} -> ${pu}`);
-    await key({ key: 'End', code: 'End', windowsVirtualKeyCode: 35 }); assert.ok(await pg.until(`(() => { const s = document.getElementById('thread'); return s.scrollHeight - s.scrollTop - s.clientHeight < 4 && document.querySelector('#cwin .chat-newest').hidden; })()`, 5000), 'End: back at the end, no button');
+    await key({ key: 'End', code: 'End', windowsVirtualKeyCode: 35 }); const ended = await pg.until(`(() => { const s = document.getElementById('thread'); return s.scrollHeight - s.scrollTop - s.clientHeight < 4 && document.querySelector('#cwin .chat-newest').hidden; })()`, 5000);
+    // end-hold: a red says where the thread stopped (the first said only "last value false")
+    const stopped = ended ? '' : await pg.ev(`(() => { const s = document.getElementById('thread'); return JSON.stringify({ top: s.scrollTop, gap: s.scrollHeight - s.scrollTop - s.clientHeight, height: s.scrollHeight, button: document.querySelector('#cwin .chat-newest').hidden ? 'hidden' : 'shown', focus: document.activeElement?.id ?? null }); })()`);
+    assert.ok(ended, `End: back at the end, no button - the thread stopped at ${stopped}`);
     await key({ key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 }); assert.equal(await pg.ev(`document.activeElement?.id`), 'cw-text', 'Tab goes on to the box');
     assert.equal(await pg.ev(`document.documentElement.scrollWidth <= innerWidth + 1`), true, 'no sideways scroll');
   } finally { await pg.close(); await f.done(); }
