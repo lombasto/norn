@@ -1,6 +1,7 @@
 // slop-here S1: a hand `norn slop check` stored at the run's head does not stand in for the run's own check when a voice is routed (the
 // run end's voice read was skipped on 106 of 592 run ends); `norn slop check` inside a run reads the run's state and project (shared.mjs `where`);
-// a rule that could not run and holds nothing gets one row per reason before the summary. Temp repos and states, the fake voice only.
+// a rule that could not run and holds nothing gets one row per reason before the summary; slop-unrun S1: a model rule where no voice is
+// routed is not asked - one row names them, the could-not-run list does not. Temp repos and states, the fake voice only.
 // reads: engine/lib/slop/runend.mjs, engine/lib/slop/cli.mjs, engine/bin/cmd/libs.mjs, engine/lib/slop/host.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -70,11 +71,12 @@ test('`norn slop check` inside a run reads the run\'s state', () => {
   assert.ok(unrunOf(out).includes('K27'), out); assert.doesNotMatch(sumOf(out), /; ran: [^;]*\bK27\b/);
 });
 
-test('a rule that could not run and holds nothing says why', () => {
+test('a model rule is not asked where no voice is routed, and the check says so in one row', () => {
   const o = slopIn(true).stdout, lines = o.split('\n'), rows = lines.filter(l => l.startsWith('could not run '));
-  const m = rows.filter(l => /^could not run M\d/.test(l));
-  assert.deepEqual(m, ['could not run M1 M2 M3 M4 M5 M6: no second voice routed here: the model rules read at the run end'], o);
+  const m = lines.filter(l => l.startsWith('M1 '));
+  assert.deepEqual(m, ['M1 M2 M3 M4 M5 M6: read at the run end, not here'], o);
   assert.ok(lines.indexOf(m[0]) < lines.findIndex(l => l.startsWith('slop check: ')), 'the row comes before the summary');
-  for (const id of ['M1', 'M2', 'M3', 'M4', 'M5', 'M6']) assert.ok(unrunOf(o).includes(id), `${id} still on the summary's list`);
+  for (const id of ['M1', 'M2', 'M3', 'M4', 'M5', 'M6']) assert.ok(!unrunOf(o).includes(id), `${id} is not on the summary's could-not-run list`);
+  assert.doesNotMatch(o, /no second voice/, 'nothing failed: the by-design sentence is gone');
   assert.equal(new Set(rows.map(l => l.split(': ').slice(1).join(': '))).size, rows.length, 'one row per reason');
 });

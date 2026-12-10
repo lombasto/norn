@@ -504,10 +504,12 @@ const pathspecs = rule => [...(rule.files || ['**']).map(g => `:(glob)${g}`), ..
 /**
  * slopCheck({ repo, base, head = 'HEAD', rules, only: [rule ids], tool, resolve, brief, machine, state }) -> the ONE result:
  * { base, head, at, findings: [{ rule, level, file, line, msg, snippet, fp, new, places?, value?, base_value?, token?, shadow?, voice? }],
- *   blocks: [the new BLOCK findings of rules not in shadow], ran: [ids], files: [the paths the diff changes] }
+ *   blocks: [the new BLOCK findings of rules not in shadow], ran: [ids], unasked: [the model rules' ids not asked], files: [the paths the diff changes] }
  * base / head are any revisions (base = the merge base the caller chose). tool(rule, side, { dir, files }) -> raw output | null.
  * resolve(record id) -> its state | null: K22's cited ids (no resolver: an id only has to be named). brief: the run's brief text (the
- * model rules read its Scope and numbered items). The model rules run last: they read the other rules' new findings (their hits).
+ * model rules read its Scope and numbered items). The model rules run last: they read the other rules' new findings (their hits). A tool
+ * with no voice by design (tool.voice false: a door, a hand check, a landing, a replay) is not asked them: no finding, their ids in
+ * unasked - a thing never meant to run is no "could not run" (slop-unrun S1: 23 % of the stored checks were that sentence).
  * machine false: a rule flagged `machine` in its data (it reads this machine's state, K14) is not run - CI and a landing's after-check
  * have no such state to read. state: the project's state folder (K27 reads its code signals there; none = could not run). config: the lint config text both sides use (the replay's candidate; default the merge base's file).
  * A rule whose detector throws is a finding of its own (couldNotRun): no check passes by not checking.
@@ -519,7 +521,8 @@ export function slopCheck({ repo, base, head = 'HEAD', rules = loadRules(), only
   const one = (() => { try { return gitRun(repo, ['rev-parse', '--path-format=absolute', '--git-common-dir', base + '^{commit}', head + '^{commit}', '--']).split('\n'); } catch { return []; } })();
   const fine = one.length === 5 && /^[0-9a-f]{40,64}$/.test(one[1]) && /^[0-9a-f]{40,64}$/.test(one[2]) && one[3] === '--';
   const B = fine ? one[1] : sha(base), H = fine ? one[2] : sha(head);
-  const picked = rules.filter(r => !only || only.includes(r.id)), run = [...picked.filter(r => r.kind !== 'model'), ...picked.filter(r => r.kind === 'model')];
+  const picked = rules.filter(r => !only || only.includes(r.id)), models = picked.filter(r => r.kind === 'model'), asks = tool.voice !== false;
+  const run = [...picked.filter(r => r.kind !== 'model'), ...(asks ? models : [])], unasked = asks ? [] : models.map(r => r.id);
   const { entries, binary } = diffRead(repo, B, H, { numstat: run.some(r => r.kind === 'junk') });
   const rev = s => (s === 'head' ? H : B), cache = new Map(), trees = {};
   // the first read of texts takes every text blob of the diff, both sides, and the files the rules name (LJ's config, K21's list, the
@@ -583,7 +586,7 @@ export function slopCheck({ repo, base, head = 'HEAD', rules = loadRules(), only
     const inBase = token => grep('base', ['-l', '-F', '-w', '-e', token], pathspecs(rule)).length > 0;
     findings.push(...pairFindings(rule, got, { renamed, inBase }).filter(f => !(rule.key === 'match' && f.new && allowedToken(rule, f.token, ctx))));
   }
-  return { base: B, head: H, hash: rulesHash(rules), at: new Date(now).toISOString(), findings, blocks: findings.filter(f => f.new && f.level === 'BLOCK' && !f.shadow), ran, files: entries.map(e => e.path) };
+  return { base: B, head: H, hash: rulesHash(rules), at: new Date(now).toISOString(), findings, blocks: findings.filter(f => f.new && f.level === 'BLOCK' && !f.shadow), ran, unasked, files: entries.map(e => e.path) };
 }
 // SPEC 3.4: a rule that could not run is a finding of that rule, so holds, resumes, the doors and waivers treat it as any other: BLOCK,
 // except the model voice, which is advisory (WARN: "not read", never a hold), and a growth rule, which holds no more than it does (RM-42
@@ -608,7 +611,7 @@ export function replay({ repo, old, as, main = 'HEAD', last = 50, rules = loadRu
     const was = fresh.filter(f => f.rule === old), now = fresh.filter(f => as.includes(f.rule)), on = xs => new Set(xs.map(at));
     return { merge: sha.slice(0, 8), subject: s.join(' '), as, old: was.map(at), new: now.map(f => `${at(f)} ${f.rule}`),
       missed: was.filter(f => !on(now).has(at(f))).map(at), added: now.filter(f => !on(was).has(at(f))).map(f => `${at(f)} ${f.rule}: ${f.snippet.slice(0, 120)}`),
-      unrun: r.findings.filter(f => f.unrun).map(f => `${f.rule} ${f.msg}`),
+      unrun: [...r.findings.filter(f => f.unrun).map(f => `${f.rule} ${f.msg}`), ...r.unasked.map(id => `${id} not asked: a replay has no second voice`)],
       found: now.map(f => ({ rule: f.rule, file: f.file, line: f.line, lang: packOf(f.file)?.ID || 'other', fp: f.fp, snippet: f.snippet.slice(0, 120) })) };
   });
 }

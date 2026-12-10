@@ -219,14 +219,15 @@ export function astGrepOut(r, dir, src) {
  * Map(path -> that side's text), or the ONE ast-grep scan of a check: { tool: 'ast-grep', rules: [ast-grep rule data] } over texts;
  * a ruff / clippy rule goes to its language pack's run. A command rule runs once, at check time, in this process (its stdout is the machine's, not a side's: the
  * check keeps only the lines whose source the diff touches). A sarif rule with `scan` runs its pinned scanner (scanRun; o.download: the fetch). A model read (kind `model`: { id, prompt }) is one call on o.voice in
- * its mode, the route voiceRoute picked at the launch; with no route (a door, `norn slop check`) it throws: each model rule is a
- * WARN "could not run" (the voice holds nothing) and reads at the run end. o.used: the project's reads today; at the route's cap it
- * throws too (no call). tool.reads: the calls this tool made (the check record counts them). o.env.
+ * its mode, the route voiceRoute picked at the launch. With no route (a door, `norn slop check`, a landing's check, a replay) tool.voice
+ * is false and slopCheck does not ask the model rules: none is a finding, the result names them in `unasked` (they read at the run end).
+ * o.used: the project's reads today; at the route's cap it throws (no call): an asked rule's "could not run". tool.reads: the calls this
+ * tool made (the check record counts them). o.env.
  */
 export function makeTool({ env = process.env, voice = null, used = 0, download } = {}) {
   const tool = (rule, side, { dir, texts } = {}) => {
     if (rule.kind === 'model') {
-      if (!voice) throw new Error('no second voice routed here: the model rules read at the run end');
+      if (!voice) throw new Error('this tool has no second voice');   // a direct call only: slopCheck never asks a tool with voice false
       if (voice.cap != null && used + tool.reads >= voice.cap) throw new Error(`daily cap ${voice.cap} reached`);
       tool.reads++;   // a call made is a read of the quota, answered or not
       return askVoice(voice, rule.prompt, { env });
@@ -243,7 +244,7 @@ export function makeTool({ env = process.env, voice = null, used = 0, download }
     if (!t) throw new Error(`${rule.id}: unknown tool ${rule.tool}`);
     return rule.tool === 'ast-grep' ? astGrepRun(t, rule, texts, env) : eslintRun(t, rule, texts, env);
   };
-  tool.reads = 0;
+  tool.reads = 0; tool.voice = !!voice;
   return tool;
 }
 export const runTool = makeTool();

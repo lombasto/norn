@@ -8,13 +8,14 @@ import fs from 'node:fs';
 import crypto from 'node:crypto';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { loadRules, slopCheck, fingerprint, matchAny } from '../engine/lib/slop/check.mjs';
+import { loadRules, slopCheck, fingerprint, matchAny, replay } from '../engine/lib/slop/check.mjs';
+import { renderDaily, blindSpots } from '../engine/lib/slop/daily.mjs';
 import { makeTool } from '../engine/lib/slop/tools.mjs';
 import { VOICE, voicePrompt, parseHunks, voiceRoute, voiceCall, askVoice, branchClass, voiceGate, VOICE_GATE, leadLines } from '../engine/lib/slop/voice.mjs';
 import { codeIndex } from '../engine/lib/codeindex.mjs';
 import { codeSignals, writeSignals } from '../engine/lib/codesignals.mjs';
 import { SETTINGS, applySettings, sectionOf } from '../engine/lib/policy.mjs';
-import { hostWrite, hostRate, voiceFindings, voicePrecision, voiceReadsToday, RATING } from '../engine/lib/slop/host.mjs';
+import { hostWrite, hostRate, voiceFindings, voicePrecision, voiceReadsToday, RATING, slopChecks } from '../engine/lib/slop/host.mjs';
 import { endCheck } from '../engine/lib/slop/runend.mjs';
 import { guardRows } from '../engine/lib/guardview.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
@@ -116,7 +117,7 @@ test('M2\'s leads: a hunk with a two-key ?? on one object, words for an old form
   assert.deepEqual(r.findings, [], 'the lead orders the input; only the model makes a finding');
 });
 
-test('the run end calls the routed executor once, no tools (the fake executor); with no route each model rule is a WARN could-not-run, never invented', () => {
+test('the run end calls the routed executor once, no tools (the fake executor); with no route a model rule is not asked: no finding, named in unasked', () => {
   const repo = repoOf({ 'src/a.mjs': 'export const a = 1;\n' }, { 'src/a.mjs': 'export const a = 1;\nexport const t = () => new Promise(r => setTimeout(r, 45000));\n' });
   const ans = path.join(mkTmp('slop-voice-ans-'), 'answer.md');
   fs.writeFileSync(ans, 'Here it is:\n```json\n' + answer([{ rule: 'M6', file: 'src/a.mjs', quote: 'export const t = () => new Promise(r => setTimeout(r, 45000));', why: 'a timeout the owner tunes' }]) + '\n```\n');
@@ -126,10 +127,27 @@ test('the run end calls the routed executor once, no tools (the fake executor); 
   assert.ok(!r.findings.some(f => f.unrun), 'every model rule ran');
   assert.deepEqual(r.findings.map(f => [f.rule, f.line, f.shadow]), [['M6', 2, true]]);
   assert.match(r.findings[0].msg, /a timeout the owner tunes/);
+  assert.deepEqual(r.unasked, [], 'a voice is routed: every model rule was asked');
   const none = slopCheck({ repo, base: 'main', rules: MODEL, tool: makeTool() });
-  assert.deepEqual(none.findings.map(f => [f.rule, f.level, f.unrun, f.voice]), MODEL.map(m => [m.id, 'WARN', true, undefined]), 'no route: each model rule is a WARN "could not run", never an invented finding');
-  assert.match(none.findings[0].msg, /^could not run: no second voice routed here/);
-  assert.deepEqual(none.blocks, [], 'the voice is advisory: it holds nothing (SPEC 3.4)');
+  assert.deepEqual(none.findings.filter(isModel), [], 'no route by design: no model rule is asked, so none is a finding');
+  assert.deepEqual(none.unasked, MODEL.map(m => m.id), 'the result names them');
+  assert.deepEqual(none.blocks, []);
+});
+
+test('a run end with no route is a finding, and says so', () => {
+  const repo = repoOf({ 'src/a.mjs': 'export const a = 1;\n' }, { 'src/a.mjs': 'export const a = 2;\n' });
+  const state = mkTmp('slop-voice-noroute-'), pd = noToolRules(mkTmp('slop-voice-proj-'));
+  const c = endCheck({ repo, state, projectDir: pd, voice: null });
+  assert.deepEqual(c.result.findings.filter(isModel).map(f => [f.rule, f.level, f.msg, f.unrun]), MODEL.map(m => [m.id, 'WARN', 'could not run: no second voice is routed for this run', true]));
+  assert.deepEqual(c.result.unasked, [], 'a run end asks: its tool is the wrapper');
+});
+
+test('a replay of a model rule says it was not asked', () => {
+  const repo = repoOf({ 'src/a.mjs': 'export const a = 1;\n' }, { 'src/a.mjs': 'export const a = 2;\n' });
+  git(repo, 'checkout', '-q', 'main'); git(repo, 'merge', '-q', '--no-ff', '-m', 'merge feat/v', 'feat/v');
+  const rows = replay({ repo, old: 'M2', as: ['M2'], last: 5 });
+  assert.equal(rows.length, 1);
+  assert.deepEqual([rows[0].unrun, rows[0].old, rows[0].new], [['M2 not asked: a replay has no second voice'], [], []]);
 });
 
 test('with no reader set the route is the author family at another model of the policy table, no tools; never another family', () => {
@@ -390,4 +408,28 @@ test('LS could not run: no voice prompt is built and each model rule says why; L
   // git() trims; the check's ctx.diff keeps git's last newline, so today's prompt is built from the untrimmed diff
   const hunks = parseHunks(git(repo, 'diff', '-U3', '--no-color', '--src-prefix=a/', '--dst-prefix=b/', 'main', 'feat/v') + '\n');
   assert.equal(off.prompts[0], voicePrompt({ rules: MODEL, hunks, match: matchAny }).prompt, 'the prompt of today');
+});
+
+// the daily says what the gate could NOT see in the week's run-end checks: a voice that could not run (every reason, by kind, with its
+// count), Rust with no clippy log; door checks (no run) do not count (slop-unrun S1: moved here from slop-gate - it reads no gate rig)
+test('daily: the digest line and the report name the run ends the voice could not read by every reason, and the Rust heads with no clippy log, each only when k > 0', () => {
+  const state = mkTmp('meta-slop-blind-'), now = Date.parse('2026-11-09T06:00:00Z'), at = d => new Date(now - d * 864e5).toISOString();
+  const unrun = why => ({ rule: 'M1', level: 'WARN', file: '*', line: 0, msg: `could not run: ${why}`, snippet: 'could-not-run', fp: 'a'.repeat(16) });
+  const rust = { rule: 'LR/no-evidence', level: 'WARN', file: '*', line: 0, msg: 'no clippy evidence for this head', snippet: 'no-evidence', fp: 'b'.repeat(16) };
+  const rank = p => `skipped by the risk rank: riskier than ${p} % of the last 100 landings (x), under the bar 60 % (3 reads left, ~9 diffs expected today)`;
+  const put = (run, d, findings) => hostWrite(state, { type: 'check', branch: null, run, base: 'b', head: 'h', hash: 'x', blocks: [], findings, at: at(d) });
+  put('RUN-1', 1, [unrun(rank(25)), rust]); put('RUN-2', 2, [unrun(rank(38))]); put('RUN-3', 3, [unrun('daily cap 40 reached')]); put('RUN-4', 4, []);
+  put(null, 1, [unrun(rank(25)), rust]);   // a door check: no voice by design
+  put('RUN-0', 9, [unrun('old'), rust]);      // outside the 7 days
+  const b = blindSpots(slopChecks(state), now);
+  assert.deepEqual(b, { n: 4, voice: { k: 3, whys: [['skipped by the risk rank', 2], ['daily cap reached', 1]] }, rust: { k: 1 } });
+  const loc = { ref: 'main', head: 'abcdef0123', totals: { code: 1, tests: 0, docs: 0, config: 0 }, apart: { generated: 0, vendored: 0, fixtures: 0 }, areas: {}, series: [], landings: [] };
+  const sw = { real: [], empty: [], dead: [], at_risk: [], remote_merged: [], unrelated: [] };
+  const { markdown, line } = renderDaily(loc, sw, { day: '2026-11-09', blind: b });
+  assert.match(line, /; second voice: could not run 3 of 4 \(2 skipped by the risk rank, 1 daily cap reached\); Rust unchecked: 1 of 4 run ends touched \*\.rs with no clippy log$/);
+  assert.match(markdown, /^## What the gate could not see in 7 d\n\n- second voice: could not run 3 of 4 \(2 skipped by the risk rank, 1 daily cap reached\)\n- Rust unchecked: 1 of 4 run ends touched \*\.rs with no clippy log$/m);
+  const none = renderDaily(loc, sw, { day: '2026-11-09', blind: { n: 4, voice: { k: 0, whys: [] }, rust: { k: 0 } } });
+  assert.doesNotMatch(none.line, /second voice|Rust unchecked/); assert.doesNotMatch(none.markdown, /could not see/);
+  const voiceOnly = renderDaily(loc, sw, { day: '2026-11-09', blind: { ...b, rust: { k: 0 } } });
+  assert.match(voiceOnly.line, /second voice: could not run 3 of 4/); assert.doesNotMatch(voiceOnly.line, /Rust unchecked/);
 });

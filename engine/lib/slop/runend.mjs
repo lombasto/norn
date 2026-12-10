@@ -83,7 +83,9 @@ function diffLead(repo, base, head, rules) {
  * run's one read (slop-here S1: 106 of 592 run ends); with none routed any check at this head, branch and rule set is the run's. -> null (no lane branch, or no commits past main) |
  * { branch, check (the stored line), open (its BLOCKs no waiver covers), result (slopCheck's; null = read from the store), risk (the
  * one-line risk rank, coderisk.mjs), gate (voiceGate's answer, a diff with a lead read first; null = no voice) }. The voice reads only when the gate says read: a
- * skipped diff's model rules are the WARN "could not run: skipped by the risk rank: ..." with the gate's words. Throws as checkBranch. */
+ * skipped diff's model rules are the WARN "could not run: skipped by the risk rank: ..." with the gate's words. A run end with no route
+ * asks them too (the wrapper: a run end is where they read, so no voice there is a miss, not a design): each is the WARN "could not run:
+ * no second voice is routed for this run". Throws as checkBranch. */
 export function endCheck({ repo, state, projectDir = null, voice = null, brief = null, lane = null, run = null, now = Date.now() }) {
   const bb = branchBase(repo), head = bb && gitRun(repo, ['rev-parse', 'HEAD']).trim();
   if (!bb || bb.base === head) return null;
@@ -93,7 +95,8 @@ export function endCheck({ repo, state, projectDir = null, voice = null, brief =
   const risk = rk.line;
   if (had) return { branch: bb.branch, check: had, open: unwaived(state, had.findings.filter(f => f.new && f.level === 'BLOCK' && !f.shadow)), result: null, risk, gate: null };
   const used = voice ? voiceReadsToday(state, now) : 0, gate = voice ? voiceGate({ risk: rk, cap: voice.cap, used, checks: slopChecks(state), now, lead: diffLead(repo, bb.base, head, rules) }) : null;
-  const t = makeTool({ voice, used }), tool = gate && !gate.read ? Object.assign((rule, ...a) => { if (rule.kind === 'model') throw new Error(gate.why); return t(rule, ...a); }, { reads: 0 }) : t;   // the voice's daily cap: today's reads so far
+  const t = makeTool({ voice, used }), skip = !voice ? 'no second voice is routed for this run' : gate && !gate.read ? gate.why : null;   // the voice's daily cap: today's reads so far
+  const tool = skip ? Object.assign((rule, ...a) => { if (rule.kind === 'model') throw new Error(skip); return t(rule, ...a); }, { reads: 0 }) : t;
   const c = checkBranch({ repo, state, base: bb.base, rules, projectDir, tool, brief });
   // dated by now, the clock voiceReadsToday counted on: a read spent here is in the next run end's day, so its gate says the reads left before its own
   return { branch: c.branch, ...hostWrite(state, { type: 'check', branch: c.branch, lane, run, base: c.base, head: c.result.head, hash: c.result.hash, blocks: c.result.blocks, findings: c.result.findings, voice_reads: tool.reads, ...(voice ? { voice_routed: true } : {}), at: new Date(now).toISOString() }), result: c.result, risk, gate };

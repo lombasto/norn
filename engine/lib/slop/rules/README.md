@@ -178,7 +178,7 @@ Who reads is chosen, never derived from whatever executor the project has:
 - **The default** (`policy.slop.voice_reader` = `default`): the author's own harness family with no tools, at the first model of
   the policy table (the review class first, then the others) other than the author's - a Sonnet row reads an Opus branch and the
   reverse - else the same model. A read never goes to another vendor by default. An author family with no no-tools mode gets no
-  read (each model rule is the WARN "could not run").
+  route, so its run ends get no read: each model rule is the WARN "could not run: no second voice is routed for this run".
 - **The setting** (Settings, "Second voice: reader", beside the daily cap): `default`, or an executor name, optionally a space
   and a model (`codex-sol gpt-6.1-sol`; no model = its row of the policy table, else its entry's model). A named reader whose
   family has no no-tools mode reads read-only in the empty folder.
@@ -192,8 +192,11 @@ check line); over it each model rule is the WARN "could not run: daily cap n rea
 (`VOICE`, `engine/lib/slop/voice.mjs`): the hunks other rules hit or a rule's `leads` mark, then code, then tests, then the rest listed by name, plus the
 questions, the rule hits and the brief's Scope lines. A docs-only branch is not read; a test-only branch asks only the rules `on`
 `tests`. Every finding must quote an added line of its file verbatim, or the engine drops it; its fingerprint is rule + file +
-quote, so new-only and waivers work as for every rule. At most 10 findings. With no route (the doors, `norn slop check`) each
-model rule is a WARN finding "could not run": the voice is advisory and holds nothing. The voice reads in the run's own check at
+quote, so new-only and waivers work as for every rule. At most 10 findings. The voice is advisory and holds nothing. Where no
+voice is routed by design (the doors, `norn slop check` and its `--ci` form, a landing's check, a replay) the model rules are not
+asked: no finding, nothing stored; the check's result names them in `unasked`, the CLI prints one row `M1 M2 M3 M4 M5 M6: read at
+the run end, not here` and its "could not run" list names none of them, and a replay row says "<id> not asked: a replay has no
+second voice". The voice reads in the run's own check at
 `norn done` (`endCheck`, stored with `voice_routed`); a hand `norn slop check` at the same head never stands in for it.
 
 **A key never reaches the voice** (`secretLines`, `withhold`, `engine/lib/slop/voice.mjs`). A key sent to the reader's provider has
@@ -461,5 +464,7 @@ pr.yml has no path filter on purpose: a required status whose workflow a filter 
   the last report that has no stored check, with its findings ("Landed unchecked"); its digest line carries
   `LANDED UNCHECKED n`.
 - What the gate could not see: over the last 7 days of run-end checks (a stored check with `run`; door and `norn slop check` checks
-  have no voice by design) the daily report and its digest line say `second voice: could not run k of n (<the commonest why>)` and
+  have no voice by design) the daily report and its digest line say `second voice: could not run k of n (<count> <kind>, ...)` - every reason, most
+  first, a kind being the why up to its first ":" or "(" with its numbers out (`277 skipped by the risk rank, 128 daily cap
+  reached`) - and
   `Rust unchecked: k of n run ends touched *.rs with no clippy log` (LR/no-evidence), each only when its k > 0.
