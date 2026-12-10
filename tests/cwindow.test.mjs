@@ -498,7 +498,7 @@ test('X2a the window\'s filter `runs` hides the chat rows and is kept over a rel
   assert.equal(again.cw.el.dataset.mode, 'floating'); assert.equal(v2.filters.at(-1), 'run', 'a reload keeps it'); assert.equal(filterBtn(again.cw, 'run').getAttribute('aria-pressed'), 'true');
   h.cw.count(2); assert.equal(filterBtn(h.cw, 'needs').getAttribute('aria-label'), 'Show: needs you, 2', 'the needs filter carries the count');
   h.cw.set('minimized'); assert.equal(h.cw.el.find(c => c.classList.contains('cw-filters')).hidden, true, 'minimized: the bar only');
-  for (const bad of ['{"mode":"floating","filter":"x"}', 'not json']) { const s = memStore(); s.setItem(KEY, bad); const v = spyView(), b = mk({ store: s, view: v }); assert.equal(v.filters.at(-1), 'all', bad); }
+  for (const bad of ['{"mode":"floating","filter":"x"}', 'not json']) { const s = memStore(); s.setItem(KEY, bad); const v = spyView(); mk({ store: s, view: v }); assert.equal(v.filters.at(-1), 'all', bad); }
 });
 
 test('X2a the "/" menu opens under the window\'s box', async () => {
