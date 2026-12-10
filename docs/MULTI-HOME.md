@@ -129,7 +129,7 @@ A lane whose branch is predicted to conflict with another home's open branch car
   An allow lasts until one of its two lanes is done or archived: a release or a take over deletes the claim only, so the lane's next stage
   still passes. The home of the ended lane deletes the allow at its next tick (no run live on the lane) and the digest's claims rows say
   "allow ended". `norn claim release x --project demo` lists the allows it kept; `--with-allow` deletes them too.
-- **Combined views.** Roadmap, Records, Inbox, Lanes and Runs show the other homes' rows with a home chip ("on b"). Their runs and
+- **Combined views.** Roadmap, Records, the inbox panel, Lanes and Runs show the other homes' rows with a home chip ("on b"). Their runs and
   deliverables are read-only. Answering another home's question from here is allowed: it shows "answered on a, pending b" until home b
   takes it. The Ledger page has a Homes block (head, last fetch, lag) and a Claims block. `norn runs --homes` lists the other homes' runs.
 - **Roadmap lane links.** On home a, type this home's lane as `lane:x` or `lane:a/x`, and home b's as `lane:b/x`. The link is stored

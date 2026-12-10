@@ -116,9 +116,9 @@ button.ghost{background:transparent}
 button.strong{border-color:var(--ink);font-weight:600}
 a{color:inherit}
 .spacer{flex:1}.mute{color:var(--mute)}.small{font-size:12px}.mono{font-family:ui-monospace,Consolas,monospace;font-size:12.5px}
-/* NORN-UI-NAV: the bar (shell.mjs renderBar) - Lanes, Runs, Inbox, More on every page (X2c: the controller is the window's, cwindow.css), one row, a glyph beside each word; a
+/* NORN-UI-NAV: the bar (shell.mjs renderBar) - Lanes, Runs, More on every page (X2c, X2e: the controller and its inbox are the window's, cwindow.css), one row, a glyph beside each word; a
    phone pins it to the bottom (thumb reach). The More sheet: a popover under More on a desktop, a bottom sheet on a phone, a glyph before each word. The status
-   strip under the header (renderStatus): running / cap, usage, the next check-in, the needs count */
+   strip under the header (renderStatus): running / cap, usage, the next check-in, the needs count (the bar has no badge: the window's bar carries it) */
 .pagebar{display:flex;gap:2px;padding:0 20px;background:var(--panel);border-bottom:1px solid var(--line)}
 .pagebar>a,.pagebar>button{display:inline-flex;align-items:center;gap:7px;position:relative;padding:10px 14px;border:0;border-bottom:2px solid transparent;border-radius:0;background:none;color:var(--mute);font:inherit;font-size:15px;text-decoration:none;white-space:nowrap}
 .pagebar>a:hover,.pagebar>button:hover{color:var(--ink);background:var(--soft)}
@@ -186,7 +186,6 @@ a{color:inherit}
 .insseg.seg-rl-prose,.insdot.seg-rl-prose{background:var(--warn)}.insseg.seg-rl-repeated,.insdot.seg-rl-repeated{background:var(--accent)}
 .insseg.seg-rl-enforced,.insdot.seg-rl-enforced{background:var(--ok)}.insseg.seg-rl-retired,.insdot.seg-rl-retired{background:var(--bar)}
 @media (max-width:700px){#orc .o32{display:none}#orc .o16{display:block}#orc{min-width:44px;min-height:44px;justify-content:center}}
-.pagebar .count{display:inline-block;min-width:18px;padding:0 5px;border-radius:9px;background:var(--accent);color:var(--on-accent);font-size:11px;font-weight:700;text-align:center}
 main{padding:18px 20px;max-width:1500px;margin:0 auto}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px 16px}
 .card h2{margin:0 0 10px;font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--mute);display:flex;gap:8px;align-items:baseline}
@@ -500,7 +499,7 @@ mark.dv-w{color:var(--on-accent);border-radius:2px}.dv-del mark.dv-w{background:
  main{padding:10px 8px}.grid2{grid-template-columns:minmax(0,1fr)}.card,.tablecard{min-width:0;overflow-x:auto}
  .srow,.srow.inline{grid-template-columns:minmax(0,1fr)}.srow .sc{justify-content:flex-start}}
 /* the Home tab: the thread between the side columns, full bleed under the bar; the composer
-   under the thread. Phone: one column, the page scrolls, the composer sticks over the bottom bar (Home / Inbox / Runs / Plan / More) */
+   under the thread. Phone: one column, the page scrolls, the composer sticks over the bottom bar */
 .hs+.hs{margin-top:20px}.hs h4{margin:0 0 6px;font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:var(--mute);font-weight:600}
 .hrow{display:flex;gap:6px;align-items:baseline;padding:6px 0;border-bottom:1px solid var(--soft);min-width:0}
 .hrow .id{white-space:nowrap;flex:none}.hrow .ell{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.hrow>.small{white-space:nowrap;padding-left:4px}
@@ -596,7 +595,7 @@ details.ck .ck-full{text-align:left;margin:6px 0 2px;padding:8px 10px;border:1px
  .pagebar{position:fixed;left:0;right:0;bottom:0;z-index:4;height:58px;padding:0;gap:0;border-top:2px solid var(--line);border-bottom:0}
  .pagebar>a,.pagebar>button{flex:1;min-width:0;flex-direction:column;justify-content:center;gap:3px;padding:4px 0;font-size:12px;border-bottom:0}
  .pagebar .bl{max-width:100%;white-space:normal;overflow-wrap:anywhere;text-align:center;line-height:1.1}
- .pagebar>[aria-current=page]{box-shadow:inset 0 3px 0 var(--ink)}.pagebar .count{position:absolute;top:3px;left:55%;font-size:10px;padding:0 4px}.pagebar .dot{position:absolute;top:8px;left:58%}
+ .pagebar>[aria-current=page]{box-shadow:inset 0 3px 0 var(--ink)}.pagebar .dot{position:absolute;top:8px;left:58%}
  .sheet{top:auto;left:0;right:0;bottom:58px;width:auto;max-height:70vh;border-radius:10px 10px 0 0}.sheet a{min-height:44px}
  .sstrip{padding:6px 10px;gap:2px 12px}
  button,select,input:not([type=checkbox]):not([type=radio]):not([type=range]),.hf{min-height:44px}

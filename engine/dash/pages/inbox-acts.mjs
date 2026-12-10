@@ -1,14 +1,14 @@
-// The Inbox page's handlers: data-act -> fn(el, c), dispatched by index.html's one registry (see pages/lanes-acts.mjs for c).
-// A chip shows or hides its group (Questions, Cards, Resolved); the view stays in pages/inbox.mjs through stream repaints. X2d: the agents'
-// mail is a kind on the Records page (pages/ledger-acts.mjs open-mail).
+// The inbox's handlers (the cards of pages/inbox.mjs, drawn in the controller window's inbox panel): data-act -> fn(el, c), dispatched by
+// index.html's one registry (see pages/lanes-acts.mjs for c). X2d: the agents' mail is a kind on the Records page (pages/ledger-acts.mjs
+// open-mail); X2e: the panel is the cards' one place, on every page.
 // inbox-live S1 (owner DIR-a-89: "i hit send, then nothing"): the buttons that answer a question (Answer, "already answered in",
-// "Yes, rule it", "Got it" - on the Inbox, the controller window's inbox panel and the Tests page) show at once that the tap was taken: the pressed
+// "Yes, rule it", "Got it" - in the controller window's inbox panel and on the Tests page) show at once that the tap was taken: the pressed
 // button reads "sending" and every answer button of that question is disabled until the repaint, typed words stand in the question's
 // thread marked as being sent, a second tap or Enter in flight sends nothing. A refusal keeps the words and says why beside the control.
 // dash-speed S14: the typed words leave the box for the thread at once (pending); refused, that row stays marked failed with the reason
 // and a Retry, and the words go back to the box. A reply the state stream brings lands in its question's thread at once (recLand).
 // readable-text S2: also the prose renderer's acts for every page's text (open a file, a doc, an alarm's run; copy a path; more / less).
-import { inboxView, sendingMsg, failNote, liveMsg } from './inbox.mjs';
+import { sendingMsg, failNote, liveMsg } from './inbox.mjs';
 // inbox-live S3 (owner: "it should just be click to select the card itself (highlighting the card) and then the choose button is for
 // choosing your selected card"): an option card is a radio of its question's group. A click, Space or an arrow key selects it. The
 // selection is kept here, so a repaint keeps it. B3 (LOOK F10): the question's ONE button is Answer - the selected card, else the words
@@ -21,8 +21,8 @@ import { icon } from '../icons.mjs';
 // question id -> the send in flight or the last refused one { act, choice, project, body, text, typed, draft, state, msg } (home.mjs
 // createOutbox): kept here, so a stream repaint (it rebuilds #main) shows them again (index.html paintMain calls answerPaint)
 const out = createOutbox();
-// controller-window I1: the cards live in two homes, the page (#main) and the controller window's inbox panel (#cwin, cwindow.mjs); the
-// panel never draws a card the page shows (on the Inbox page it says so), so a question's ids stay one per document
+// X2e: a question card lives in the controller window's inbox panel (#cwin, cwindow.mjs); an answer button also on a page (#main: the
+// Tests page's alerts), so both are searched. Each card is drawn once, so a question's ids stay one per document
 const inHomes = sel => ['#main', '#cwin'].flatMap(h => sel.split(',').map(x => `${h} ${x.trim()}`)).join(', ');
 const ANS = '[data-act="answer"],[data-act="answer-from"],[data-act="rule"],[data-act="got-it"]';
 const btns = id => [...document.querySelectorAll(ANS)].filter(b => b.dataset.id === id);
@@ -62,12 +62,6 @@ export function pickKey(e) {
   const card = e.target.matches?.(RADIO) ? e.target : null; if (!card || e.ctrlKey || e.metaKey || e.altKey) return;
   const cards = [...card.parentElement.querySelectorAll(RADIO)], k = pickStep(cards.map(c => c.dataset.key), card.dataset.key, e.key); if (k === null) return;
   e.preventDefault(); const to = cards.find(c => c.dataset.key === k); pick(to); to.focus();
-}
-// a repaint rebuilds the cards: the focused card (or Answer button) of a question -> its place on the new page (index.html paintMain)
-export function pickKeep() { const a = document.activeElement; return a?.matches?.(`#main ${RADIO}, #main ${ANSWER}`) ? { id: a.dataset.id, key: a.matches(RADIO) ? a.dataset.key : null } : null; }
-export function pickFocus(k) {
-  if (!k) return; const art = document.getElementById('q-' + k.id);
-  (k.key === null ? art?.querySelector(ANSWER) : [...(art?.querySelectorAll(RADIO) ?? [])].find(c => c.dataset.key === k.key))?.focus({ preventScroll: true });
 }
 // a question's thread; one nobody wrote in yet has none: a mark or a landed message opens one
 function threadOf(card, id) {
@@ -210,7 +204,6 @@ export function proseLinks(c) {
   }
 }
 export const acts = {
-  'inbox-show': (b, c) => { const s = inboxView.show, k = b.dataset.show; if (s.has(k)) s.delete(k); else s.add(k); c.render(); },
   // a question's one Answer (B3; the thread's question draws the same card and Answer since cw-looks B5, home.mjs qOpts / answerBtn; the Tests page's buttons carry their choice). With a
   // card selected it answers with it - I1 (PLAN 3.6): words in the question's box go with it exactly as he typed them (no trim, no
   // rewrite: the dashboard records them itself); an empty box = the card's own "(b) text". With none, INBOX-REPLIES: the words are a

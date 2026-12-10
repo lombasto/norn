@@ -89,7 +89,7 @@ import { runsViewOf, runsViewQs } from '/pages/runs.mjs';
 import { acts as laneActs, laneEsc, placeOf, placeQs, placeEl, laneAt, planHz } from '/pages/lanes-acts.mjs';
 import { acts as runActs, runsClose, runLoad } from '/pages/runs-acts.mjs';
 import { acts as contextActs } from '/pages/context-acts.mjs';
-import { acts as inboxActs, answerPaint, recLand, liveTick, pickClick, pickKey, pickInput, pickKeep, pickFocus, proseFit, proseLinks, proseKeys } from '/pages/inbox-acts.mjs';
+import { acts as inboxActs, answerPaint, recLand, liveTick, pickClick, pickKey, pickInput, proseFit, proseLinks, proseKeys } from '/pages/inbox-acts.mjs';
 import { acts as ledgerActs, mailGo } from '/pages/ledger-acts.mjs';
 import { acts as spendActs } from '/pages/spend-acts.mjs';
 import { acts as slopActs } from '/pages/slop-acts.mjs';
@@ -135,7 +135,7 @@ const S = { tab: routeTab(qs.get('tab')), run: qs.get('run') || null, homeOpen: 
   rm: parseRmHash(location.hash), rmJump: /^#(w+-)?rm-/.test(location.hash) };   // META-ROADMAP S2: the Roadmap filters; the scope / a deep link live in the hash
 // META-ROADMAP S2b: the Roadmap view (tree / board) - the hash first, else this viewer's last choice, else the tree (also on a phone)
 S.rm.view = S.rm.view || (() => { try { return localStorage.getItem('meta-rmview'); } catch { return null; } })() || null;
-placeSet(placeOf(S.tab, qs));   // ui-pass S3: a link's open lane / found record / found question
+placeSet(placeOf(S.tab, qs));   // ui-pass S3: a link's open lane / found record
 // dash-speed S11d: every GET goes through home.mjs createGet - it sends the held ETag and a 304 hands back the held object (fetch looked
 // up at each call: a test wraps it)
 const get = createGet({ fetch: (u, o) => fetch(u, o) }).get;
@@ -372,7 +372,7 @@ async function render(force = false, why = []) {
   } catch (e) { err('Refresh failed: ' + e.message); document.body.dataset.ready = 'error'; }
 }
 // ---- typed drafts (owner bug 2026-11-19): every paint rebuilds #main, so what the owner typed into any keyed input or textarea of
-// #main (the Home composer, an Inbox answer, the Adopt answers / path / line ticks, a list filter ...) is kept in S.drafts at each
+// #main (the Adopt answers / path / line ticks, a list filter ...) is kept in S.drafts at each
 // keystroke and put back after the paint, with the focus and the caret. A draft outlives a tab switch; the action that sends it
 // drops it (draftDrop). A control whose value is already rendered from S keeps only its focus and caret: the roadmap filters
 // (S.rm), the settings search and rows (S.setQ, the Settings diff), action checkboxes (data-act / data-fx-key).
@@ -418,7 +418,7 @@ function staleMark(on) {
 document.addEventListener('click', e => { if (e.target.closest?.('#main[data-stale] [data-act]')) { e.preventDefault(); e.stopImmediatePropagation(); } }, true);
 let paintedOn = null;   // S14: the project and page the last paintMain drew
 function paintMain(d) {
-  const a = document.activeElement, keep = draftsKeep(), pk = pickKeep(), fxSel =['[data-rmf="q"]', '[data-runs-lane]'].find(k => a?.matches?.(k)), fx = fxSel ? [a.selectionStart, a.selectionEnd] : null;
+  const a = document.activeElement, keep = draftsKeep(), fxSel =['[data-rmf="q"]', '[data-runs-lane]'].find(k => a?.matches?.(k)), fx = fxSel ? [a.selectionStart, a.selectionEnd] : null;
   const lcard = a?.closest?.('#main .lhov') ? a.closest('#main [id]')?.id : null;   // RM-39: a stream repaint keeps an open lane card (focus) open
   const lchev = a?.matches?.('#main .lrow .lopen') ? a.closest('.lrow')?.id : null;   // a focused lane chevron (Esc gave it back) keeps the focus
   const lx = a?.closest?.('#main .lrow .lexp'), lxSel = lx ? (a.dataset.act ? `[data-act="${a.dataset.act}"]` : a.tagName.toLowerCase()) : null, lxKeep = lx ? [lx.id, [...lx.querySelectorAll(lxSel)].indexOf(a)] : null;   // CI-46564601718: ... and so does a control inside an open lane row (else Esc lands on body and the row stays open)
@@ -436,11 +436,10 @@ function paintMain(d) {
   S.painted = html;
   if (S.tab === 'docs') { document.documentElement.style.setProperty('--hdr-h', ($('header')?.offsetHeight || 0) + 'px'); if (S.docHover) lightFind(host, S.docHover.id, S.docHover.lit); }   // the pinned bar sticks under the header; a hover outlives a repaint that drew the file anew
   if (S.tab === 'settings') $('#setview-title').innerHTML = setHead(d);   // settings-models S1: the heading names the project
-  draftsRestore(keep); answerPaint(false); dirPaint(false); pickFocus(pk);   // inbox-live S1: an answer in flight (or refused) shows on the new page too; S3: so does the selected option card, with the focus it had
+  draftsRestore(keep); answerPaint(false); dirPaint(false);   // inbox-live S1: an answer in flight (or refused) shows on the new page too; S3: so does the selected option card
   proseLinks(C);   // readable-text S2: a path or GRD chip no key opened is asked about once a session; an answer makes it open its file / doc / run
   mountFeed(); for (const [k, run, top] of rs) { const el = $(k); if (el && (el.dataset.run ?? '') === run) el.scrollTop = top; } if (rrow) document.getElementById(rrow)?.focus({ preventScroll: true });   // the run document's live feed: its slot, else it stops
   const need = $('#run-doc[data-need]'); if (need) queueMicrotask(() => runLoad(S, need.dataset.project, need.dataset.run, C));   // runs-size S2a: an ended run's drawer loads its run whole (GET /api/run); one place asks, as every way the drawer opens paints here
-  cwin.page(S.tab);   // W1 + X2c: the window hosts the conversation on every page
   chatFollow();
   if (lcard) document.getElementById(lcard)?.querySelector('.lhov > :first-child')?.focus();
   if (lchev) document.getElementById(lchev)?.querySelector('.lopen')?.focus();
@@ -471,7 +470,7 @@ const chatView = createChatView({ get, ctx: () => ({ prose: proseKeys(C), saniti
   state: st => cwin.status(st), turned: t => performance.mark('chat-turn', { detail: t }) });
 // controller-window W1: the controller window (cwindow.mjs), mounted once on the body outside #main, so a page change never rebuilds it:
 // it hosts the conversation root with its box (its draft and the thread's scroll place live through every page; X2c: on every page, the
-// controller's one home). I1: its inbox panel draws the Inbox page's own cards (pages/inbox.mjs inboxPanel) from GET /api/inbox, and
+// controller's one home). I1: its inbox panel draws the owner's cards (pages/inbox.mjs inboxPanel; X2e: their one place) from GET /api/inbox, and
 // Now / Orders from GET /api/home's side rows; after each paint the answer marks and the prose chips, as on the page. X2a: it reads its
 // own feed (GET /api/home) and hands it to the same chatView (side / status / filter); its "/" menu is home.mjs slashMenu. X2b: its "..."
 // head is home.mjs chatHead (cwindow.mjs), its picker's buttons go through pickNow / pickDirty below. M1b: its head's switcher shows another
@@ -664,8 +663,8 @@ function openStream() {
   es.addEventListener('hello', m => { S.live = true; sched.poke('all'); cwin.feedPoke(); let d = {}; try { d = JSON.parse(m.data); } catch {} if (d.boot && d.boot !== bootSeen) newerSeen(d.boot); });   // S4: a new start mark
   // dash-speed S11d: a pulse refetches the strip at most once a minute (S.at: the last strip answer, whatever asked for it); a record
   // appended also pokes the reason 'rec' (no page key: it refetches nothing more) so its render paints (home.mjs mayKeep)
-  for (const k of ['rec', 'pulse', 'derived', 'reset']) es.addEventListener(k, m => { let d = {}; try { d = JSON.parse(m.data); } catch {} if (k !== 'pulse' || Date.now() - (S.at ?? 0) >= 60000) for (const x of keysOf(k, d)) sched.poke(x); if (k === 'rec') sched.poke('rec'); if (keysOf(k, d).some(feedKey)) cwin.feedPoke(); if (k === 'rec') { recLand(d.records, C); cwin.inboxPoke(); }   // dash-speed S14, X2d: a reply lands in its thread at once wherever its card is shown, the Inbox page's or the panel's (pages/inbox-acts.mjs recLand), the panel's read follows
-    if (k === 'pulse' && document.querySelector('#main .qlive, #cwin .cw-inbox:not([hidden]) .qlive')) { sched.poke('runs'); cwin.inboxPoke(); } });   // inbox-live S2: a run beat while a reply is on its way = the answerer's heartbeat read again (the stream's pulse, at most one per 15 s; no loop of its own)
+  for (const k of ['rec', 'pulse', 'derived', 'reset']) es.addEventListener(k, m => { let d = {}; try { d = JSON.parse(m.data); } catch {} if (k !== 'pulse' || Date.now() - (S.at ?? 0) >= 60000) for (const x of keysOf(k, d)) sched.poke(x); if (k === 'rec') sched.poke('rec'); if (keysOf(k, d).some(feedKey)) cwin.feedPoke(); if (k === 'rec') { recLand(d.records, C); cwin.inboxPoke(); }   // dash-speed S14, X2d: a reply lands in its thread at once in the panel (pages/inbox-acts.mjs recLand), the panel's read follows
+    if (k === 'pulse' && document.querySelector('#cwin .cw-inbox:not([hidden]) .qlive')) { sched.poke('runs'); cwin.inboxPoke(); } });   // inbox-live S2: a run beat while a reply is on its way = the answerer's heartbeat read again (the stream's pulse, at most one per 15 s; no loop of its own)
   // the Map's live events: a record appended = an event at its ts; a heartbeat = the running beads breathe
   // controller-window L2/L3: the controller chat rides this stream - its lines and live events (pieces, tools) go to the conversation view,
   // which draws them where they land (no read, no render; it keeps its rows when the page is another tab)

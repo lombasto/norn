@@ -28,7 +28,6 @@
 :root.norn .card h2 b { font-family: var(--pix); font-size: calc(8 * var(--px)); }
 :root.norn header { background: var(--panel); border-bottom: calc(2 * var(--px)) solid var(--line); }
 :root.norn .pagebar { border-bottom: calc(2 * var(--px)) solid var(--line); }
-:root.norn .pagebar .count { border-radius: 0; color: var(--on-accent); }
 /* NORN-UI-NAV (A-11): the pixel font only for the bar's 5 words, at 16 px, no tracking */
 :root.norn .pagebar .bl { font-family: var(--pix); font-weight: 400; font-size: 16px; letter-spacing: 0; -webkit-font-smoothing: none; text-transform: uppercase; }
 /* the phone bar (ui-pass S1): a fifth of 390 px holds "CONTROLLER" at 5 units (10 px), not at 8 (16 px, cut at the cell edge) */

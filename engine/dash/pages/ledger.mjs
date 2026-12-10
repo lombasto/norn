@@ -2,8 +2,7 @@
 // filter-chip row (Directives / Decisions) and filtered by state, age and lane; each row (GET /api/records: one page of the view, the
 // newest or most cited first, and every count the page shows; the title, the weight's counts) shows how much the record matters now (lib/recordweight.mjs: cited where, edits, conflicts, how long it stood, recorded
 // violations) and opens its drawer (GET /api/record: the record whole, the runs, lanes and records that cite it, its history,
-// Revoke / Overrule). X2d: a third kind chip, Mail (off by default) - the agents' mail, read-only, newest first (GET /api/mail; it was the
-// Inbox page's group, readable-text S8). Ledger: the project's ledger lines, newest first, a chip per kind, with the Homes / Claims blocks of a synced project. Every text goes through the one prose renderer (prose.mjs).
+// Revoke / Overrule). X2d: a third kind chip, Mail (off by default) - the agents' mail, read-only, newest first (GET /api/mail, readable-text S8). Ledger: the project's ledger lines, newest first, a chip per kind, with the Homes / Claims blocks of a synced project. Every text goes through the one prose renderer (prose.mjs).
 import { renderProse, idChip, proseLine, pageProse } from '../prose.mjs';
 import { parseLedger, recordMarkdown, LEDGER_KINDS } from '../ledger.mjs';
 import { esc, int, plural, chip, homeChip, pendingChips, fmtTime, filterChips } from '../cells.mjs';

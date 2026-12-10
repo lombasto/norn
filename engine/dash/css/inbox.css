@@ -1,7 +1,6 @@
-/* The Inbox page (pages/inbox.mjs): the title line with its filter chips and ? help, a question's head row, the answer row, the
-   "possibly answered" hint, a send on its way or refused (the Inbox's and the Controller thread's). The question card itself (.q, .opts,
+/* The inbox's cards (pages/inbox.mjs, drawn in the controller window's inbox panel; X2e: their one place): a question's head row, the
+   answer row, the "possibly answered" hint, a send on its way or refused (a question's thread and the conversation's). The question card itself (.q, .opts,
    .qthread) is base.css's; a directive on its way in the Records table (.rec-pending) too. */
-#inbox-needs .lhelp{margin-left:auto}
 .qhead{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.qtitle{font-size:15px;min-width:0;overflow-wrap:anywhere}
 /* B3 (LOOK F10): the answer row - the theme's field (the page's ground, the line's border, the ink, the system font, the pencil inside;
    it grows with its words: no white box, no grip) and the card's ONE primary, Answer; under the field where the row is too narrow */
@@ -43,14 +42,14 @@
 .omore{display:inline-flex;align-items:center;gap:3px;list-style:none;cursor:pointer}.omore::-webkit-details-marker{display:none}
 details>.omore>svg:nth-of-type(2),details[open]>.omore>svg:first-of-type{display:none}details[open]>.omore>svg:nth-of-type(2){display:block}
 .qmaybe{margin:8px 0;padding:8px 10px}.qmaybe .primary{margin-left:8px}.qans{margin:6px 0}
-#inbox-machine,#inbox-audit,#inbox-fixer,#inbox-enforce{margin-bottom:12px}#inbox-clear{margin-bottom:12px}
-/* inbox-live S1: a message on its way (an Inbox thread, the Controller thread) and the reason of a send that was not taken, beside its control.
+#inbox-machine,#inbox-audit,#inbox-fixer,#inbox-enforce{margin-bottom:12px}
+/* inbox-live S1: a message on its way (a question's thread, the conversation) and the reason of a send that was not taken, beside its control.
    dash-speed S14: a refused one stays in its thread, framed in the bad colour, its reason in its head and a Retry under it (solid: no fade) */
 .qsending,.ev-sending{opacity:.65}.qsending{border-left-style:dashed}
 .qfail{color:var(--bad);flex-basis:100%;overflow-wrap:anywhere;min-width:0}
 .qfailed{border-left-color:var(--bad);border-left-style:dashed}.ev-failed .bubble{border:1px dashed var(--bad)}.ev-failed .who{color:var(--bad);overflow-wrap:anywhere}
 .qretry{display:flex;gap:6px;flex-wrap:wrap;margin-top:4px}.ev-failed .qretry{justify-content:flex-end}
-/* inbox-live S2: the line of a reply on its way (an Inbox question's thread, the Controller thread): a play triangle that moves (.pulse:
+/* inbox-live S2: the line of a reply on its way (a question's thread, the conversation): a play triangle that moves (.pulse:
    norn.css animates it under the motion policy, so it is still under reduced motion and QUIET), who answers, what it does, a clock.
    A stall or an overdue answerer: a still pause mark in the warn colour. It wraps on a phone. */
 .qlive{display:flex;gap:8px;align-items:baseline;min-width:0;padding:6px 10px;border-left:3px solid var(--run);background:var(--run-bg);color:var(--ink);font-size:13px;font-weight:600}

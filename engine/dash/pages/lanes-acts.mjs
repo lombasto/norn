@@ -1,12 +1,12 @@
 // The Lanes page's handlers (stage NAV moved them from index.html): data-act -> fn(el, c); index.html dispatches every click on a
 // [data-act] through one registry (pages/*-acts.mjs `acts`), c = { S, render, get, post, $, go, act, err, tabUrl, lanesRepaint, runsRepaint, feedGo }.
 import { laneKey, planKey } from './lanes.mjs';
-// ui-pass S3: a link keeps the place - the open lane row (&lane=), a jumped-to record (&rec=) or question (&q=). S.place = { tab, id } is
+// ui-pass S3: a link keeps the place - the open lane row (&lane=) or a jumped-to record (&rec=); a question is the window's (#q=Q-n). S.place = { tab, id } is
 // the one place of the page it was found on: tabUrl writes it, the start and Back / Forward read it back (index.html placeSet)
-const PLACE = { lanes: 'lane', records: 'rec', inbox: 'q' }, PLACE_EL = { lanes: 'lane-', records: 'rec-', inbox: 'q-' };
+const PLACE = { lanes: 'lane', records: 'rec' }, PLACE_EL = { lanes: 'lane-', records: 'rec-' };
 export const placeOf = (tab, q) => { const id = PLACE[tab] && q.get(PLACE[tab]); return id ? { tab, id } : null; };
 export const placeQs = (tab, at) => (at?.tab === tab && PLACE[tab] ? `&${PLACE[tab]}=${encodeURIComponent(at.id)}` : '');
-/** the element a place points at: a lane's row, a record's row, a question's card */
+/** the element a place points at: a lane's row, a record's row */
 export const placeEl = at => (at ? PLACE_EL[at.tab] + at.id : null);
 /** a linked lane in the rows: its group shown, no type filter hiding it, its row open; true when the board must repaint */
 export function laneAt(S, lanes) {

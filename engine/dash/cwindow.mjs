@@ -16,10 +16,10 @@
 // S11e) stays at once.
 // I1 (PLAN 3.6): the inbox panel, beside the conversation - on a desktop the head's Inbox button widens a floating window to 960 px (the
 // panel left, the conversation right, grown to the left so the conversation stays put); docked, the panel opens over the page beside the
-// dock; on a phone it is the sheet's Inbox tab. Four views (Needs you, Now, Orders, Resolved: the house limit), each drawn by the page's
-// own code (o.inbox(view) -> HTML: pages/inbox.mjs inboxPanel, the Inbox page's question card), read when the panel shows, on a view
-// change and on inboxPoke() (index.html: a records line on the state stream). On the Inbox page the page shows the same cards, so the
-// panel draws no second copy of them (one id per card). question(id) opens the window on a question (a #q=Q-n link: questionOf).
+// dock; on a phone it is the sheet's Inbox tab. Four views (Needs you, Now, Orders, Resolved: the house limit), each drawn by the inbox's
+// own code (o.inbox(view) -> HTML: pages/inbox.mjs inboxPanel, the question card), read when the panel shows, on a view change and on
+// inboxPoke() (index.html: a records line on the state stream). X2e: no page draws the cards, so the panel draws every view on every
+// page (one id per card). question(id) opens the window on a question (a #q=Q-n link: questionOf).
 // X2a (X2-PLAN 3, RM-a-104): the window feeds itself. Shown with a project (or its project changed) it reads its project's feed
 // (o.home: GET /api/home) and on feedPoke() (index.html: a stream event with a key of FEED_KEYS), one read out at a time (pokes meanwhile
 // make one more), never in a page paint; it hands the events and status to the conversation (o.view: chatview's side / status / filter),
@@ -30,7 +30,7 @@
 // when its markup changes; open, a redraw keeps the picker open and the choice not yet applied (o.headDrawn then: index.html judges Make
 // default again). Its buttons (data-act: chat-pick, chat-default, open-setting) are handled by the index's one click handler.
 // X2c: the state words of the head and the bar keep a taken send said until its turn (sent(); home.mjs sentState, inbox-live S3).
-// X2d (X2-PLAN 3): every link that opened the Inbox page opens the panel (question(id): the index's one act cw-panel, id optional - a
+// X2d (X2-PLAN 3): every link to a question or an owner's card opens the panel (question(id): the index's one act cw-panel, id optional - a
 // question or a card's element id, marked). Under all projects (project 'all') the window shows the panel only: every project's
 // questions, read by the index from GET /api/inbox?project=all; there is no one conversation, so its place says "choose a project".
 // M1b (PLAN 3.5, 3.8, RM-a-104): a switcher in the head (a select of the registered projects: projects(names), the index's GET /api/projects)
@@ -58,7 +58,7 @@ import { esc } from './cells.mjs';
 export const DOCK_W = 460, DOCK_MIN = 1100, FLOAT_W = 452, FLOAT_H = 640, PHONE = 700, KEY = 'meta-cw', PANEL_W = 508;
 /** the state stream's keys the feed (GET /api/home: the thread's run, check-in and merge rows, the chat's status) may change on */
 export const FEED_KEYS = ['records', 'runs', 'state'];
-const VIEWS = [['needs', 'Needs you', 'bell'], ['now', 'Now', 'play'], ['orders', 'Orders', 'orders'], ['resolved', 'Resolved', 'done']], PAGE_HAS = new Set(['needs', 'resolved']);
+const VIEWS = [['needs', 'Needs you', 'bell'], ['now', 'Now', 'play'], ['orders', 'Orders', 'orders'], ['resolved', 'Resolved', 'done']];
 /** a link's hash -> the question id it opens the window on (#q=Q-n, a home's Q-b-n too), else null */
 export const questionOf = h => /^#q=(Q-(?:[a-z][a-z0-9]{0,15}-)?\d+)$/.exec(h ?? '')?.[1] ?? null;
 const MODES = ['minimized', 'floating', 'docked', 'maximized'], MARGIN = 8, MIN_W = 320, MIN_H = 240;
@@ -109,7 +109,7 @@ export function createWindow({ doc = globalThis.document, win = globalThis.windo
   home = null, view: conv = null, menu = null, later = (fn, ms) => globalThis.setTimeout(fn, ms), fail = () => {}, headDrawn = () => {}, open = () => {} } = {}) {
   const s = { mode: win.innerWidth > PHONE ? 'docked' : 'minimized', open: 'docked', x: null, y: null, w: FLOAT_W, h: FLOAT_H, panel: false, filter: 'all', pick: null, ...load(store) };
   let hosting = false, fSeq = 0, fOut = false, fAgain = false, fed = null, approvals = 0, hOn = false, hHtml = null, act = 0;   // hOn: the "..." head shown; hHtml its last markup; act: the "/" menu's active row   // X2a: the window hosts the conversation (its feed read on the change), the feed's read number / one out / a poke meanwhile, its last status, its approvals
-  let tab = '', view = 'needs', qOn = null, qGo = false, pOn = false, seq = 0, html = null;   // the page shown, the panel's view, the question a link opened it on (qGo: not yet brought into view), the panel shown, its read's number, its last HTML
+  let view = 'needs', qOn = null, qGo = false, pOn = false, seq = 0, html = null;   // the panel's view, the question a link opened it on (qGo: not yet brought into view), the panel shown, its read's number, its last HTML
   let sent = null, proj = '', st = {}, n = 0, ticker = null, drag = null, resizing = false, placed = null, rootDock = null, rootTop = null, rootBar = null, pane = 'chat', kb = { top: 0, bottom: 0 }, stopped = false, hp = '', names = null, swKey = null;   // hp: the header's project, names: the registered ones (M1b); sent: a taken send its turn has not shown yet (X2c); pane: the sheet's tab; kb: keyboard()
   const mk = (tag, cls, text) => { const x = doc.createElement(tag); if (cls) x.className = cls; if (text) x.textContent = text; return x; };
   const el = mk('div', 'cw'); el.id = 'cwin'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', 'Controller'); el.hidden = true;
@@ -235,10 +235,9 @@ export function createWindow({ doc = globalThis.document, win = globalThis.windo
   const slashNew = () => { act = 0; slash(); };   // new words: the first row again
   box.addEventListener('input', slashNew); box.addEventListener('focus', slashNew);
   box.addEventListener('blur', () => later(() => { if (!slashEl.contains(doc.activeElement)) slashEl.hidden = true; }, 150));   // a tap on an item takes the focus first
-  // the panel's view, read and drawn. A view the Inbox page shows is not drawn twice; a later read wins over an earlier one still on its way
+  // the panel's view, read and drawn; a later read wins over an earlier one still on its way
   async function fill() {
     if (!pOn || !read) return; const n0 = ++seq, v = view;
-    if (tab === 'inbox' && PAGE_HAS.has(v)) { put('<p class="cw-none small mute">The Inbox page shows these cards: answer them there.</p>'); return; }
     let h; try { h = await read(v); } catch (e) { if (n0 === seq) { html = null; list.textContent = `Could not read the inbox: ${e?.message ?? e}`; } return; }
     if (n0 !== seq || !pOn) return;
     put(h);
@@ -299,8 +298,6 @@ export function createWindow({ doc = globalThis.document, win = globalThis.windo
     el, bar, box, get mode() { return s.mode; }, /** X2b: the feed's last status (index.html pickDirty) */ get fed() { return fed; }, set, move, size, place, paint,
     /** M1b: the project the window shows (its chat, its sends, its picker): the pick, else the header's */
     get shows() { return proj; },
-    /** the page painted (index.html paintMain): nothing of the window moves - only to or from the Inbox page the panel draws the cards the page does not */
-    page(tabp) { const swap = (tab === 'inbox') !== (tabp === 'inbox'); tab = tabp; if (swap && pOn) fill(); },
     // another project's inbox: read again if it was shown (newly shown, place() reads it); a link's question is kept through the first project the page sets
     // X2a: another project's feed too - the read out for the old one is dropped; hosting already, read it now (newly hosting, place() reads it)
     // M1b: the header's project; another one (no project yet at the boot is none) drops the pick

@@ -1,5 +1,5 @@
-// NORN-UI-NAV (SPEC 4.1 item 2): the dashboard shell - one flat bar of 4 (Lanes, Runs, Inbox, More; X2c: the controller is the window's,
-// cwindow.mjs, its bar above this one on a phone) the same on desktop and phone, as link nav (`<nav>` + aria-current, not a tablist: the APG keeps tabs for panels on one page); the More sheet (the low-use
+// NORN-UI-NAV (SPEC 4.1 item 2): the dashboard shell - one flat bar of 3 (Lanes, Runs, More; X2c, X2e: the controller and its inbox panel are the
+// window's, cwindow.mjs, its bar above this one on a phone, its count the one needs-you count) the same on desktop and phone, as link nav (`<nav>` + aria-current, not a tablist: the APG keeps tabs for panels on one page); the More sheet (the low-use
 // pages under plain group headings, a popover on desktop and a bottom sheet on a phone); the status strip under the header (from
 // GET /api/strip, which never builds the run tree); the router (a page id opens itself, anything else opens Lanes - the router's
 // default rule, no alias table); and the keyed refetch contract: each page declares the state-stream keys it reads, so a pulse
@@ -13,8 +13,8 @@ import { esc, fin, int, pct, fmtTime, worstState, scopeWords } from './cells.mjs
 import { reachPanel } from './pages/settings.mjs';
 import { svg, G } from './icons.mjs';
 
-// the bar's 3 pages, in order: [id, label]; each drawn with its glyph (icons.mjs G) beside the word
-export const BAR = [['lanes', 'Lanes'], ['runs', 'Runs'], ['inbox', 'Inbox']];
+// the bar's 2 pages, in order: [id, label]; each drawn with its glyph (icons.mjs G) beside the word
+export const BAR = [['lanes', 'Lanes'], ['runs', 'Runs']];
 // the More sheet: [group heading, page ids]
 export const MORE = [['Health', ['spend', 'slop', 'tests', 'code', 'context']], ['History', ['records', 'ledger', 'docs', 'dwarves']], ['Plan', ['roadmap']]];
 /** the page the header's cog opens (over the page: index.html #setview) - the one page on neither the bar nor the More sheet */
@@ -26,15 +26,14 @@ const LABEL = Object.fromEntries(TABS);
 export const routeTab = id => (id === 'adopt' || TABS.some(t => t[0] === id) ? id : 'lanes');
 
 const href = (project, id) => esc(`?project=${encodeURIComponent(project ?? '')}&tab=${id}`);
-const badge = n => (n ? `<span class="count" aria-label="${n} need you">${n}</span>` : '');
 const dot = (st, words) => (st === 'warn' || st === 'bad' ? `<span class="dot tone-${st}" role="img" aria-label="${esc(words)}"></span>` : '');
 // ui-pass S2: the one go-to box (goto.mjs parses it, index.html gotoOpen opens it) - at the end of the bar from 900 px up, in the More sheet below
 // (base.css shows one of the two). o.goto: { text, miss } keeps the typed text across a repaint and shows a miss on the box's own line
 const goto = (id, g = {}) => `<form class="goto" role="search" data-goto><input id="${id}" type="search" name="q" aria-label="Go to" placeholder="go to" autocomplete="off" spellcheck="false" value="${esc(g.text ?? '')}">${g.miss ? `<div class="goto-miss" role="status">not found: ${esc(g.miss)}</div>` : ''}</form>`;
-/** the bar: 3 links + the More button + the go-to box. o: { project, needs, health: { spend|slop|tests|context: 'ok'|'warn'|'bad'|null }, goto } */
+/** the bar: 2 links + the More button + the go-to box. o: { project, health: { spend|slop|tests|context: 'ok'|'warn'|'bad'|null }, goto } */
 export function renderBar(tab, o = {}) {
   const inMore = MORE.some(([, ids]) => ids.includes(tab)), sick = worstState(o.health);
-  const links = BAR.map(([k, l]) => `<a href="${href(o.project, k)}" id="tab-${k}" data-tab="${k}"${k === tab ? ' aria-current="page"' : ''}>${G[k]}<span class="bl">${l}</span>${k === 'inbox' ? badge(o.needs) : ''}</a>`).join('');
+  const links = BAR.map(([k, l]) => `<a href="${href(o.project, k)}" id="tab-${k}" data-tab="${k}"${k === tab ? ' aria-current="page"' : ''}>${G[k]}<span class="bl">${l}</span></a>`).join('');
   return `<nav class="pagebar" id="tabs" aria-label="Pages">${links}<button type="button" id="tab-more" data-act="more" aria-haspopup="dialog" aria-expanded="${!!o.open}" aria-controls="more-sheet"${inMore ? ' aria-current="page"' : ''}>${G.more}<span class="bl">More</span>${dot(sick, 'a Health page needs a look')}</button>${goto('goto', o.goto)}</nav>`;
 }
 /** the header's cog: a link to Settings (a plain click opens the overlay, index.html), current while Settings is open */
@@ -114,7 +113,7 @@ export const PARTS = ['ledger', 'reading', 'live', 'branches', 'docs', 'dlv', 'p
 // a tab whose reads are not traced part by part lists every part
 export const PAGE_KEYS = {
   lanes: ['records', 'runs', 'deliverables', 'mail', 'collide', 'dlv', 'plan', 'branches', 'roadmap'],   // /api/lanes (worldOf: deliverables from git, the plan, the branch scan, the tree), /api/plan, /api/branches
-  runs: ['runs', 'records', 'mail', ...PARTS], inbox: ['records', 'runs', 'deliverables', 'state', ...PARTS],
+  runs: ['runs', 'records', 'mail', ...PARTS],
   spend: ['records', 'runs', ...PARTS], slop: PARTS, tests: ['runs', ...PARTS], code: PARTS, context: PARTS,
   records: ['records'], ledger: ['ledger'], docs: ['docs', 'ins'],   // /api/docs: the project's docs and the instruction scan's rows
   dwarves: ['runs', 'records', 'deliverables'], roadmap: ['records', 'runs', 'deliverables'], settings: ['state', ...PARTS], adopt: ['records', ...PARTS],

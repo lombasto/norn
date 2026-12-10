@@ -1,7 +1,7 @@
 // cw-looks B1 (RM-b-99, LOOK "The icon set" option 1): the dashboard's one icon set - inline SVG on one 16 x 16 grid, one stroke (1.4,
 // round ends), coloured by currentColor only, so a pressed button, both grounds and both looks colour an icon with no second drawing;
 // nothing is downloaded. ICONS are the controller window's (cwindow.mjs) by name, icon(name) draws one; G are the page bar's, the More
-// sheet's and the header's glyphs by page id (shell.mjs), drawn with svg(). The four house glyphs the window shares (inbox, play = runs,
+// sheet's and the header's glyphs by page id (shell.mjs), drawn with svg(). The three house glyphs the window shares (play = runs,
 // done = tests, gear = settings) are one ICONS entry each, so the window and the nav read as one hand. Every icon is aria-hidden: the
 // button it stands in carries the words (its own, or a title and an aria-label).
 
@@ -14,7 +14,7 @@ export const ICONS = {
   dock: PAGE + `<path d="M9.6 2.7h3.5a1.2 1.2 0 0 1 1.2 1.2v8.2a1.2 1.2 0 0 1-1.2 1.2H9.6z" ${F}/>`,
   max: PAGE + `<rect x="3.6" y="4.6" width="8.8" height="6.8" ${F}/>`,
   sliders: '<path d="M2 4.5h6.5M12 4.5h2M2 11.5h2M7.5 11.5H14"/><circle cx="10.2" cy="4.5" r="1.7"/><circle cx="5.8" cy="11.5" r="1.7"/>',
-  inbox: '<path d="M1.5 9.5h4l1 2h3l1-2h4v4h-13zM1.5 9.5l2-7h9l2 7"/>',   // the house tray: G.inbox, the page bar's Inbox
+  inbox: '<path d="M1.5 9.5h4l1 2h3l1-2h4v4h-13zM1.5 9.5l2-7h9l2 7"/>',   // the house tray: the window's Inbox (its head's button, the sheet's tab)
   chat: '<path d="M2.5 3h11v8H7.2l-2.7 2.6V11h-2z"/>',
   bell: '<path d="M4 11V7.3a4 4 0 0 1 8 0V11l1.3 1.5H2.7zM6.6 14.3h2.8"/>',
   up: '<path d="M4 10l4-4 4 4"/>', down: '<path d="M4 6l4 4 4-4"/>', right: '<path d="M6 4l4 4-4 4"/>',
@@ -50,12 +50,11 @@ export function icon(name, size = 16) {
 /** a 16 px glyph of inner markup that sets its own strokes and fills (the page bar's older glyphs, the header's phone) */
 export const svg = d => `<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false">${d}</svg>`;
 
-// the page bar's glyphs by page id: [id] -> its <svg>. They pass the blind-label test (a list of rows, play, a tray, ⋯ for More; a cog
+// the page bar's glyphs by page id: [id] -> its <svg>. They pass the blind-label test (a list of rows, play, ⋯ for More; a cog
 // for Settings in the header) and stand beside the page's word
 export const G = {
   lanes: svg('<circle cx="2.5" cy="4" r="1.2" fill="currentColor"/><circle cx="2.5" cy="8" r="1.2" fill="currentColor"/><circle cx="2.5" cy="12" r="1.2" fill="currentColor"/><path d="M6 4h8M6 8h8M6 12h8" stroke="currentColor" stroke-width="1.6" fill="none"/>'),
   runs: icon('play'),
-  inbox: icon('inbox'),
   settings: icon('gear'),
   more: svg('<circle cx="3" cy="8" r="1.5" fill="currentColor"/><circle cx="8" cy="8" r="1.5" fill="currentColor"/><circle cx="13" cy="8" r="1.5" fill="currentColor"/>'),
   // the More sheet's 9 by the same rule: Spend a bank card, Slop a bug, Tests a tick in a ring, Code the angle brackets, Context an
