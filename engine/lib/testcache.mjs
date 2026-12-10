@@ -13,7 +13,7 @@
 //            again - while every entry of its `reads` still has its hash: { files, dirs } (repo path -> hash), the repo files read and
 //            folders listed by the test process and its node children (readrec.mjs, loaded through the child env's NODE_OPTIONS), less
 //            what the key holds, a file git does not list and .git/, node_modules/, the top-level state/. A pass without `reads` (the
-//            recorder did not load) is not reused. A fail is never reused (a load red gets its one rerun, docs/TESTING.md).
+//            recorder did not load) is not reused. A fail is never reused (a load red gets its one rerun, docs/TESTING.md; past the run's test budget the scope hook lets one rerun of failed files through, testpolicy.mjs RERUNS).
 //   running  <dir>/<key>.lock { pid, started, run, file, at } while a run has it going: a second run on the same key waits for its
 //            result instead of starting a second copy (a dead or reused pid = stale, gatelock.mjs holderGone; waiting is bounded).
 //   log      <dir>/log.jsonl, one row per file a run asked for { at, run, file, key, how: ran | reused | waited, ok, ms (this run's
