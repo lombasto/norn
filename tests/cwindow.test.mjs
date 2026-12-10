@@ -992,3 +992,10 @@ test('X2e r4 a redraw of the panel keeps the focus of a focused option card or A
   h.doc.activeElement = null; rows += '<p>a third</p>'; h.cw.inboxPoke(); await flush();
   assert.equal(h.doc.activeElement, null, 'no focus in the list: none is taken');
 });
+
+// X2e r4 (inbox-live S3 at 390 px, "the answer box is not a sliver on a phone", >= 180 px): the sheet's list and its card's edges leave ~334 px,
+// and a 14em field beside "Answer (a)" left the textarea under 180 (the page's column was wider). On the sheet the field takes the row, Answer under it
+test('X2e r4 on the phone sheet a panel card\'s answer field takes the whole row (Answer under it), so the typed box keeps a usable width', () => {
+  const css = fs.readFileSync(path.join(DASH, 'css', 'cwindow.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  assert.match(css, /\.cw\[data-mode=sheet\] \.qfield\{flex-basis:100%\}/);
+});
