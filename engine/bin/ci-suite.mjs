@@ -29,7 +29,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn, execFile, execFileSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { parseKnown, judge, suiteEnv, pickTests, nameStatusOf, isBrowserTest, timeRow, pulseLine, CENSUS_PRELOAD, censusEnv, censusCount } from '../lib/cisuite.mjs';
+import { parseKnown, judge, suiteEnv, pickTests, nameStatusOf, isBrowserTest, timeRow, pulseLine, pulseAlarm, CENSUS_PRELOAD, censusEnv, censusCount } from '../lib/cisuite.mjs';
 import { procsNaming, leakAfter } from '../lib/testprocs.mjs';
 import { killTree } from '../lib/killtree.mjs';
 import { treeOf } from '../lib/kills.mjs';
@@ -343,9 +343,15 @@ if (browserFiles.length) {
 // CI 48411212189 (ERR_NO_BUFFER_SPACE: a Windows machine out of ports) left no socket count: on Windows each tick also starts one netstat
 // (never a second while one runs) and prints its tcp line when it returns, its pids named from the last finished listing
 const t0 = Date.now(), NETSTAT = path.join(process.env.SystemRoot || 'C:/Windows', 'System32', 'NETSTAT.EXE');
-let procsN = null, procs = [], listing = false, counting = false;
+// CI 48447160960: a lost runner keeps no log but its annotations - a pulse that sees trouble (lib/cisuite.mjs pulseAlarm) also prints a
+// ::warning when the trouble changes, at most 10 (GitHub shows 10 warnings a step), so the next lost shard names its file in the check run
+let procsN = null, procs = [], listing = false, counting = false, lastPulse = t0, alarmKey = null, alarms = 0;
 const pulse = setInterval(() => {
-  console.log(pulseLine({ t0, now: Date.now(), running: [...running], done: doneN, total: files.length, freeMem: os.freemem(), totalMem: os.totalmem(), procs: procsN }));
+  const tick = { t0, now: Date.now(), running: [...running], done: doneN, total: files.length, freeMem: os.freemem(), totalMem: os.totalmem(), procs: procsN };
+  console.log(pulseLine(tick));
+  const alarm = pulseAlarm({ ...tick, last: lastPulse, pulseMs: pulseS * 1000, slowMs: capS * 500 }); lastPulse = tick.now;
+  if (alarm && alarm.key !== alarmKey && alarms < 10) { console.log(alarm.line); alarms++; }
+  alarmKey = alarm?.key ?? null;
   if (!listing) { listing = true; listProcsAsync().then(ps => { procs = ps; procsN = ps.length ? procsNaming([tmp], ps).length : null; listing = false; }); }
   if (process.platform === 'win32' && !counting) {
     counting = true;

@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { pulseLine, suiteEnv } from '../engine/lib/cisuite.mjs';
+import { pulseLine, pulseAlarm, suiteEnv } from '../engine/lib/cisuite.mjs';
 import './helpers/tmp.mjs';   // the test owner: the ci-suite this file starts takes no machine gate lock and no calling run's identity
 
 const REPO = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -22,6 +22,26 @@ test('pulseLine: elapsed, the running files longest first with their minutes, do
     'ci-suite: pulse 0.0 min: 0 running, 0 of 3 done, memory free 1.0 of 2.0 GB, processes not listed');
 });
 
+// CI 48447160960 / 48367075740: shard 2/4 lost its runner twice and GitHub kept no step log at all (the live pulse lines went with it).
+// What a lost job keeps is its check run's annotations: the runner sends a `::warning` to the server as it prints it. So a pulse that
+// sees trouble (a file past the slow mark, the pulse itself late - the suite starved -, memory low) also prints one, naming the files.
+test('pulseAlarm: a file past the slow mark, a late pulse or low memory is a ::warning naming the running files; a calm pulse is none', () => {
+  const now = 1_000_000_000, base = { t0: now - 600_000, now, last: now - 60_000, pulseMs: 60_000, done: 40, total: 124, freeMem: 12 * GB, totalMem: 16 * GB, procs: 30, slowMs: 300_000 };
+  assert.equal(pulseAlarm({ ...base, running: [['tests/a.test.mjs', now - 100_000]] }), null, 'calm: no file past the mark, on time, memory fine');
+  const slow = pulseAlarm({ ...base, running: [['tests/a.test.mjs', now - 100_000], ['tests/b.test.mjs', now - 360_000]] });
+  assert.equal(slow.key, 'slow tests/b.test.mjs');
+  assert.equal(slow.line, '::warning title=ci-suite pulse::tests/b.test.mjs running 6.0 min - ci-suite: pulse 10.0 min: 2 running (tests/b.test.mjs 6.0 min, tests/a.test.mjs 1.7 min), 40 of 124 done, memory free 12.0 of 16.0 GB, 30 process(es) under the suite');
+  const late = pulseAlarm({ ...base, last: now - 200_000, running: [['tests/c.test.mjs', now - 30_000]] });
+  assert.equal(late.key, 'late');
+  assert.match(late.line, /^::warning title=ci-suite pulse::the pulse came 200 s after the last \(every 60 s: the suite was starved\) - ci-suite: pulse 10\.0 min: 1 running \(tests\/c\.test\.mjs 0\.5 min\)/);
+  const low = pulseAlarm({ ...base, freeMem: 1.2 * GB, running: [['tests/d.test.mjs', now - 30_000]] });
+  assert.equal(low.key, 'memory'); assert.match(low.line, /::memory free 1\.2 of 16\.0 GB - ci-suite: pulse/);
+  const all = pulseAlarm({ ...base, last: now - 200_000, freeMem: 1.2 * GB, running: [['tests/b.test.mjs', now - 360_000]] });
+  assert.equal(all.key, 'slow tests/b.test.mjs; late; memory');
+  // a workflow command ends at a line end and reads % as an escape: the message keeps neither raw
+  assert.match(pulseAlarm({ ...base, running: [['tests/100%\nx.test.mjs', now - 360_000]] }).line, /^::warning title=ci-suite pulse::tests\/100%25%0Ax\.test\.mjs running/);
+});
+
 test('ci-suite --pulse S: a pulse line names the hung file while it runs, and on Windows a tcp line; --pulse 0 or no number is a usage error', { timeout: 120000 }, () => {
   const r = spawnSync(process.execPath, [CI, '--file-cap', '4', '--pulse', '1', 'tests/fixtures/ci-suite-hang/*.test.mjs'],
     { cwd: REPO, encoding: 'utf8', env: suiteEnv(process.env), timeout: 90000, windowsHide: true });
@@ -30,6 +50,10 @@ test('ci-suite --pulse S: a pulse line names the hung file while it runs, and on
   // CI 48411212189: on Windows each tick also counts the machine's TCP sockets (engine/lib/tcpcount.mjs); elsewhere no line
   if (process.platform === 'win32') assert.match(r.stdout, /^ci-suite: tcp \d+\.\d min: \d+ \((?:[A-Z0-9_]+ \d+(?:, )?)+\)/m, r.stdout);
   else assert.doesNotMatch(r.stdout, /ci-suite: tcp/);
+  // the hang file runs past half its 4 s cap (the slow mark): one ::warning names it, not one a pulse
+  // (a loaded machine may add a late pulse, alone or with the slow file: only the slow file's own warning is counted)
+  const warns = r.stdout.split(/\r?\n/).filter(l => /^::warning title=ci-suite pulse::tests\/fixtures\/ci-suite-hang\/hang\.test\.mjs running \d+\.\d min - ci-suite: pulse /.test(l) && !l.includes('the pulse came'));
+  assert.equal(warns.length, 1, r.stdout);
   for (const v of ['0', 'x']) {
     const bad = spawnSync(process.execPath, [CI, '--pulse', v, 'tests/fixtures/ci-suite-hang/ok.test.mjs'], { cwd: REPO, encoding: 'utf8', windowsHide: true });
     assert.equal(bad.status, 2); assert.match(bad.stderr, /--pulse needs a number of seconds > 0/);
