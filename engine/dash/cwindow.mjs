@@ -257,14 +257,17 @@ export function createWindow({ doc = globalThis.document, win = globalThis.windo
     else if (qGo && v === 'needs' && /^Q-/.test(qOn) && list.querySelector) { view = 'resolved'; place(); fill(); }
   }
   // the same HTML is not drawn again (a selected card, a caret stay); a new one gets its boxes' words from typed (a re-read and a reload
-  // alike), the focused box its caret, the list its scroll place. A kept box of this view the new HTML does not draw is gone: its words go
+  // alike), the focused box its caret, a focused option card or Answer button its focus (X2e r4, inbox-live S3: found again by its question
+  // and its data-key / data-act; the page's pickKeep did it for #main), the list its scroll place. A kept box of this view the new HTML does not draw is gone: its words go
   function put(h, v) {
     if (h === html) return; html = h;
     const f = [...(list.querySelectorAll?.('textarea[id]') ?? [])].find(t => doc.activeElement === t), sel = f && [f.id, f.selectionStart, f.selectionEnd], y = list.scrollTop;
+    const a = doc.activeElement, ak = !f && list.contains?.(a) && a.dataset?.id ? (a.dataset.key != null ? ['key', a.dataset.key] : a.dataset.act ? ['act', a.dataset.act] : null) : null, aq = ak && `[data-id=${JSON.stringify(a.dataset.id)}][data-${ak[0]}=${JSON.stringify(ak[1])}]`;
     list.innerHTML = h;
     for (const t of list.querySelectorAll?.('textarea[id]') ?? []) { const x = typed.get(at(t.id)); if (x) t.value = x.v; }
     for (const [k, x] of typed) if (x.view === v && k === at(x.id) && list.querySelector && !list.querySelector('#' + x.id)) typed.delete(k);
     const t = sel && list.querySelector?.('#' + sel[0]); if (t) { t.focus(); t.setSelectionRange(sel[1], sel[2]); }
+    if (aq) list.querySelector?.(aq)?.focus({ preventScroll: true });
     list.scrollTop = y; drawn(list);
   }
   // X2e r3: a box of the window with an id: its words noted under the window's project (empty: nothing to keep)
