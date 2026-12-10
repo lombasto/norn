@@ -51,8 +51,9 @@ test('ci-suite --pulse S: a pulse line names the hung file while it runs, and on
   if (process.platform === 'win32') assert.match(r.stdout, /^ci-suite: tcp \d+\.\d min: \d+ \((?:[A-Z0-9_]+ \d+(?:, )?)+\)/m, r.stdout);
   else assert.doesNotMatch(r.stdout, /ci-suite: tcp/);
   // the hang file runs past half its 4 s cap (the slow mark): one ::warning names it, not one a pulse
-  const warns = r.stdout.split(/\r?\n/).filter(l => l.startsWith('::warning title=ci-suite pulse::'));
-  assert.equal(warns.length, 1, r.stdout); assert.match(warns[0], /::tests\/fixtures\/ci-suite-hang\/hang\.test\.mjs running \d+\.\d min - ci-suite: pulse /);
+  // (a loaded machine may add a late pulse, alone or with the slow file: only the slow file's own warning is counted)
+  const warns = r.stdout.split(/\r?\n/).filter(l => /^::warning title=ci-suite pulse::tests\/fixtures\/ci-suite-hang\/hang\.test\.mjs running \d+\.\d min - ci-suite: pulse /.test(l) && !l.includes('the pulse came'));
+  assert.equal(warns.length, 1, r.stdout);
   for (const v of ['0', 'x']) {
     const bad = spawnSync(process.execPath, [CI, '--pulse', v, 'tests/fixtures/ci-suite-hang/ok.test.mjs'], { cwd: REPO, encoding: 'utf8', windowsHide: true });
     assert.equal(bad.status, 2); assert.match(bad.stderr, /--pulse needs a number of seconds > 0/);
