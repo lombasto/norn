@@ -95,7 +95,7 @@ test('testsCheck (RM-35, owner Q-28): past the budget each test file the brief\'
   assert.match(whyOf('norn tests run tests/slop.test.mjs', DEF, spent), /past its budget.*one rerun of a file that failed earlier in this run is spent.*ONE more command passes: `norn tests run tests\/d\.test\.mjs` \(the first run/, 'a second rerun is refused');
   assert.equal(whyOf('norn tests run tests/d.test.mjs', DEF, spent), null, 'the first run of a named file spends no rerun');
   assert.match(whyOf('node --test tests/d.test.mjs', DEF, past), /past its budget/, 'only `norn tests run`');
-  assert.match(whyOf('norn tests run tests/x.test.mjs', DEF, { ...spent, named: ['tests/e.test.mjs'] }), /is spent\. GitHub CI/, 'nothing left: no command offered');
+  assert.match(whyOf('norn tests run tests/x.test.mjs', DEF, { ...spent, named: ['tests/e.test.mjs'], pages: ['tests/p.test.mjs'] }), /is spent\. GitHub CI/, 'nothing left: no command offered');
   assert.equal(whyOf('norn tests run tests/x.test.mjs', DEF, { ...past, testMs: 1000 }), null, 'under budget: as before');
   assert.equal(whyOf('norn tests run tests/x.test.mjs', { ...DEF, run_budget_min: 0 }, { ...past, testMs: 1e9 }), null, 'no budget: as before');
 });
