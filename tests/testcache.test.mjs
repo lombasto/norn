@@ -75,6 +75,18 @@ test('an edited import is a new key and runs again; a fail is never reused; a lo
   assert.deepEqual(cacheLog(w.dir).map(r => r.how), ['ran', 'ran', 'ran']);
 });
 
+// RM-35 page-row: `norn tests run --page` runs a page file with its browser rows on - its own key, so a pass with them skipped is never taken for it
+test('`runCached` with the page mark writes `page: true` in its log row; a pass under `browser:skip` is not reused for it', async () => {
+  const w = world(), skip = await w.go('RUN-1', { extra: 'browser:skip' });
+  assert.deepEqual([skip.how, skip.ok], ['ran', true]);
+  const pg = await w.go('RUN-2', { page: true });
+  assert.deepEqual([pg.how, pg.ok, w.starts()], ['ran', true, 2], 'the skipped pass is not reused: the file ran again');
+  assert.notEqual(pg.key, skip.key);
+  assert.deepEqual(cacheLog(w.dir).map(r => [r.run, r.page ?? null]), [['RUN-1', null], ['RUN-2', true]], 'only the page row carries the mark');
+  assert.equal((await w.go('RUN-3', { page: true })).how, 'reused', 'a page pass on the same content is reused for a page run');
+  assert.equal(cacheLog(w.dir).at(-1).page, true, 'a reused page row is a page row too');
+});
+
 // SPEC dash-owner-1123 s.1.1 / T3: per-case times ride a second reporter that runNode adds itself - the key is still keyOf(file, extra \0 node flags)
 test('runCached records per-case times: the result json and cases.jsonl get one row per case; a reuse adds none; the key is unchanged', async () => {
   const w = world();
