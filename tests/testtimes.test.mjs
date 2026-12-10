@@ -129,6 +129,32 @@ test('norn tests run FILE in a repo with no tests/*.test.mjs: a node:test file r
   assert.match(errs.join('\n'), /tools\/b\.mjs/);
 });
 
+// RM-35 page-row: in a run `norn tests run --page FILE` runs the ONE browser test file the branch changed with its browser rows on, once per
+// run; every other use is refused in one line. The fixture's page file only names helpers/cdp.mjs: no row starts a browser.
+test('norn tests run --page in a run: the changed page file runs once with the browser env unset; another file, two files, a second --page are refused', async () => {
+  const root = mkTmp('meta-tt-page-'), repo = path.join(root, 'repo'), st = path.join(root, 'state'), t = p => path.join(repo, 'tests', p);
+  const PAGE = "// a page test file: its rows open a browser through helpers/cdp.mjs\nimport test from 'node:test';\nimport assert from 'node:assert/strict';\ntest('browser on', () => { assert.equal(process.env.META_TEST_BROWSER, undefined); });\n";
+  fs.mkdirSync(path.join(repo, 'tests'), { recursive: true });
+  fs.writeFileSync(t('old.test.mjs'), PAGE);
+  const g = initRepo(repo);
+  g('checkout', '-q', '-b', 'lane');
+  fs.writeFileSync(t('page.test.mjs'), PAGE);
+  fs.writeFileSync(t('plain.test.mjs'), "import test from 'node:test';\ntest('a', () => {});\n");
+  g('add', '-A'); g('commit', '-q', '-m', 'lane');
+  const lines = [], errs = [], norn = (run, ...a) => { lines.length = 0; errs.length = 0;
+    return testsCmd(['run', ...a, '--base', 'main', '--repo', repo], { out: l => lines.push(l), err: l => errs.push(l), where: () => ({ state: st, project: null }), env: { META_RUN_STATE: st, META_RUN_ID: run } }); };
+  assert.equal(await norn('RUN-p1', 'tests/page.test.mjs'), 1, 'without --page the same file runs with the env set (its row is red)');
+  assert.match(lines.join('\n'), /'skip'[\s\S]*browser tests skipped/);
+  assert.equal(await norn('RUN-p1', '--page', 'tests/page.test.mjs'), 0, `--page on the changed file: the env is not set\n${lines.join('\n')}${errs.join('\n')}`);
+  assert.ok(lines.some(l => /^pass tests\/page\.test\.mjs /.test(l)), lines.join('\n'));
+  assert.doesNotMatch(lines.join('\n'), /browser tests skipped/);
+  const refused = async (run, re, ...a) => { assert.equal(await norn(run, ...a), 2, a.join(' ')); assert.equal(errs.length, 1, errs.join('\n')); assert.match(errs[0], re); assert.equal(lines.length, 0, lines.join('\n')); };
+  await refused('RUN-p1', /once per run/, '--page', 'tests/page.test.mjs');
+  await refused('RUN-p2', /did not change/, '--page', 'tests/old.test.mjs');
+  await refused('RUN-p3', /no browser test file/, '--page', 'tests/plain.test.mjs');
+  await refused('RUN-p4', /exactly one/, '--page', 'tests/page.test.mjs', 'tests/plain.test.mjs');
+});
+
 test('testsFor + norn tests for: a source file -> the test files that cover it (impact.json); a test file is itself; unknown says so', () => {
   const a = testsFor(IMPACT, ['engine\\z.mjs', 'tests/b.test.mjs', 'engine/none.mjs']);
   assert.deepEqual(a.rows, [{ file: 'engine/z.mjs', tests: ['tests/a.test.mjs'], known: true }, { file: 'tests/b.test.mjs', tests: ['tests/b.test.mjs'], known: true }, { file: 'engine/none.mjs', tests: [], known: false }]);

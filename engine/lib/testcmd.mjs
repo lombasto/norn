@@ -62,7 +62,7 @@ function one(ws, depth) {
   if (script !== undefined && ci.test(script)) return { kind: ws.includes('--changed') ? 'test' : 'full', files: [], runner: 'ci-suite' };
   // test-diet S1: `norn tests run` is the runner of a run's node tests (testcache.mjs: the machine's result cache, policy.tests)
   const nornAt = name === 'node' && /(^|[\\/])norn\.mjs$/.test(ws[1] ?? '') ? 2 : name === 'norn' ? 1 : -1;
-  if (nornAt > 0 && ws[nornAt] === 'tests' && ws[nornAt + 1] === 'run') { const pos = args(ws, nornAt + 2, /^--(base|project|state)$/); return { kind: 'test', files: pos.map(fileName).filter(Boolean), paths: pos.filter(fileName), runner: 'norn' }; }
+  if (nornAt > 0 && ws[nornAt] === 'tests' && ws[nornAt + 1] === 'run') { const pos = args(ws, nornAt + 2, /^--(base|project|state)$/); return { kind: 'test', files: pos.map(fileName).filter(Boolean), paths: pos.filter(fileName), runner: 'norn', ...(ws.includes('--page', nornAt + 2) ? { page: true } : {}) }; }
   if (name === 'node' && ws.includes('--test')) {
     const pos = args(ws, 1, NODE_VAL);
     return { kind: !pos.length || pos.some(wide) ? 'full' : 'test', files: pos.map(fileName).filter(Boolean), paths: pos.filter(fileName), runner: 'node' };
@@ -86,7 +86,7 @@ const RANK = { full: 3, test: 2, watch: 1 };
 const LOOP = /(^|[\s;&|({])(until|while)\b[\s\S]*?\b(sleep|start-sleep)\b/i;
 
 /** a shell command -> { kind: 'full' | 'test' | 'watch' | null, files: [test file names], paths: [the test files as written: node, norn tests
- *  run], runner } (the strongest segment wins) */
+ *  run], runner, page: true for `norn tests run --page` (its one page file with the browser on: testpolicy.mjs) } (the strongest segment wins) */
 export function classify(cmd, depth = 0) {
   const text = String(cmd ?? '');
   let best = { kind: null, files: [], paths: [], runner: null };

@@ -76,3 +76,12 @@ test('classify: the strongest segment wins (a full suite after a test file is fu
   assert.equal(isTest(undefined), false);
   assert.deepEqual(classify('META_ROOT=x node --test tests/a.test.mjs ./tests/b.test.mjs').paths, ['tests/a.test.mjs', './tests/b.test.mjs'], 'the paths as written (the hook reads them)');
 });
+
+test('classify: `norn tests run --page tests/a.test.mjs` is a test command of runner norn with `page` set and one file; `--page` is not taken as a file', () => {
+  for (const cmd of ['norn tests run --page tests/a.test.mjs', 'node engine/bin/norn.mjs tests run tests/a.test.mjs --page 2>&1 | tail -30']) {
+    const r = classify(cmd);
+    assert.deepEqual([r.kind, r.runner, r.page, r.files, r.paths], ['test', 'norn', true, ['a.test.mjs'], ['tests/a.test.mjs']], cmd);
+  }
+  assert.ok(!classify('norn tests run tests/a.test.mjs').page, 'no flag, no page');
+  assert.ok(!classify('node --test --page tests/a.test.mjs').page, 'only norn tests run has the flag');
+});

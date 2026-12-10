@@ -17,7 +17,8 @@
 //   running  <dir>/<key>.lock { pid, started, run, file, at } while a run has it going: a second run on the same key waits for its
 //            result instead of starting a second copy (a dead or reused pid = stale, gatelock.mjs holderGone; waiting is bounded).
 //   log      <dir>/log.jsonl, one row per file a run asked for { at, run, file, key, how: ran | reused | waited, ok, ms (this run's
-//            wall time on it), saved_ms (what a reuse or wait spared it), by (the run whose result it took) }: the Tests tab's Run time.
+//            wall time on it), saved_ms (what a reuse or wait spared it), by (the run whose result it took), page (true: a `norn tests run --page` row) }:
+//            the Tests tab's Run time.
 //   cases    <dir>/cases.jsonl, one row per test case of a file that ran { at, run, state (the run's state folder name | null), file,
 //            id (<file>::<title path>), ms, ok, ci }: the Tests tab's per-test times (SPEC dash-owner-1123 s.1.1). The child's second
 //            reporter (casereport.mjs) writes them; its arguments live in runNode, outside the key. A reused or waited file adds none.
@@ -272,13 +273,14 @@ function runNode(file, { cwd, env, nodeArgs, capMs, caseOut }) {
  * One test file through the cache -> { file, key, how: 'ran' | 'reused' | 'waited', ok, ms, saved_ms, by, counts, at, tail and red (a red: the last 8 KB
  * of its output, report failures only, TESTING.md T8; the names of its leaf red cases, [] when none ended red: a crash at import, the cap) }.
  * o: { ix (repoIndex), dir, run (the asking run id | null), env (the caller's env: the child gets suiteEnv of it + an empty META_ROOT +
- * childEnv), childEnv, extra (key part: browser mode), nodeArgs, say (a line), pollMs, capMs, alive, start (tests) }
+ * childEnv), childEnv, extra (key part: browser mode), page (a `norn tests run --page` file: a key part of its own, so a pass with the browser
+ * rows skipped is never taken for it, and `page: true` in its log row: testpolicy.mjs testRunOf), nodeArgs, say (a line), pollMs, capMs, alive, start (tests) }
  */
 export async function runCached(file, o) {
-  const { ix, dir, run = null, env = process.env, childEnv = {}, extra = '', nodeArgs = [], say = () => {}, pollMs = WAIT_POLL_MS, capMs = FILE_CAP_MS } = o;
+  const { ix, dir, run = null, env = process.env, childEnv = {}, extra = '', page = false, nodeArgs = [], say = () => {}, pollMs = WAIT_POLL_MS, capMs = FILE_CAP_MS } = o;
   fs.mkdirSync(dir, { recursive: true });
-  const f = fwd(file), { key } = keyOf(f, ix, `${extra}\0${nodeArgs.join(' ')}`), t0 = Date.now(), me = { pid: process.pid, started: Math.round(performance.timeOrigin), run, file: f, at: new Date().toISOString() };
-  const done = r => { logRow(dir, { at: new Date().toISOString(), run, file: f, key, how: r.how, ok: r.ok, ms: r.ms, saved_ms: r.saved_ms, by: r.by }); return { file: f, key, ...r }; };
+  const f = fwd(file), { key } = keyOf(f, ix, `${extra}\0${nodeArgs.join(' ')}${page ? '\0page' : ''}`), t0 = Date.now(), me = { pid: process.pid, started: Math.round(performance.timeOrigin), run, file: f, at: new Date().toISOString() };
+  const done = r => { logRow(dir, { at: new Date().toISOString(), run, file: f, key, how: r.how, ok: r.ok, ms: r.ms, saved_ms: r.saved_ms, by: r.by, ...(page ? { page: true } : {}) }); return { file: f, key, ...r }; };
   let waited = false, told = null;
   for (;;) {
     const hit = freshPass(dir, key), changed = hit && changedReads(hit, ix);

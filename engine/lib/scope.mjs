@@ -100,7 +100,7 @@ export function guardSettings(policy, spec, hook) {
   return scopeOnFor(policy, spec) ? scopeSettings(spec, hook) : { hooks: { PreToolUse: [{ matcher: 'Bash|PowerShell', hooks: [hook] }] } };
 }
 /** a shell call against policy.tests (testpolicy.mjs testsCheck) -> the refusal { rule, why }, else null. Only for a test command under a budget:
- *  the run's test time comes from its transcript (the payload's transcript_path), its files, failed files and rerun past the budget from
+ *  the run's test time comes from its transcript (the payload's transcript_path), its files, failed files, page rows and rerun past the budget from
  *  the run's rows (run: the hook's --run / META_RUN_ID) in the test cache log beside state (testpolicy.mjs readTestRun; DEC-a-683), and
  *  the test files its brief's Tests line names (RM-35: their first run passes past the budget) from the brief read the Scope rule makes
  *  (rule() -> ruleOf(spec)); a brief that cannot be read names none - the Scope rule refuses on its own. */
@@ -110,7 +110,7 @@ export function testsHook(p, policy, spec, { run = null, state = null, rule = ()
   const tp = testsPolicy(policy), wt = spec?.worktree;
   const tr = tp.run_budget_min > 0 && isTest(cmd) ? readTestRun(p.transcript_path, tp.run_budget_min * 60000, { run, state }) : null;
   const named = tr && spec ? testFilesOf(rule().tests, w => isFileIn(wt || '.', w)).files : [];
-  return testsCheck(cmd, tp, { testMs: tr?.ms ?? null, failed: tr?.failed, reruns: tr?.reruns, ran: tr?.ran, named, cwd: p.cwd || wt || '.' });
+  return testsCheck(cmd, tp, { testMs: tr?.ms ?? null, failed: tr?.failed, reruns: tr?.reruns, ran: tr?.ran, pages: tr?.pages, named, cwd: p.cwd || wt || '.' });
 }
 const isFileIn = (dir, w) => { try { return fs.statSync(path.resolve(dir, w)).isFile(); } catch { return false; /* the hook must answer whatever the disk says: a word it cannot stat (missing, EACCES) is no file the Tests line names */ } };
 /** the working directories a guarded run gets beyond its worktree and addDirs: the NOTES folder (its shots sit there too) */
