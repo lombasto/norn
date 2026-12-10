@@ -968,3 +968,27 @@ test('X2e r3 index.html: unsaved() passes a window box the window keeps, reloadK
   assert.match(acts, /c\.cwDrop\('ans-' \+ id\)/, 'an answer sent: its draft goes'); assert.doesNotMatch(acts, /draftDrop\(null, '#ans-'/, 'no #main draft for a box #main never draws');
   assert.match(html, /cwDrop: id => cwin\.drop\(id\)/);
 });
+
+// ---- X2e round 4: a redraw of the panel's list keeps the focus of a focused option card or Answer button (inbox-live S3 "the focus in the
+// group survives a live repaint"). On the page pickKeep / pickFocus did it for #main; the panel's put() kept only a textarea's caret.
+// the fake list: each tag of the markup with a data-id as a node (data-key / data-act read off it); querySelector finds one by its data attributes
+function cardsOn({ cw, doc }) {
+  const list = cw.el.find(c => c.classList.contains('cw-inlist')); let h = '', kids = [];
+  Object.defineProperty(list, 'innerHTML', { configurable: true, get: () => h, set: v => { h = v; kids = [...String(v).matchAll(/<([a-z]+)((?: [a-z-]+="[^"]*")*)>/g)].filter(m => /data-id=/.test(m[2])).map(m => {
+    const t = new El(m[1]); for (const [, k, x] of m[2].matchAll(/data-([a-z]+)="([^"]*)"/g)) t.dataset[k] = x; t.parentNode = list; t.focus = () => { doc.activeElement = t; }; return t; }); } });
+  list.querySelectorAll = () => []; list.querySelector = s => kids.find(t => [...s.matchAll(/\[data-([a-z]+)="([^"]*)"\]/g)].every(([, k, x]) => t.dataset[k] === x) && /\[data-/.test(s)) ?? null;
+  return () => kids;
+}
+test('X2e r4 a redraw of the panel keeps the focus of a focused option card or Answer button, found again by its question and data-key / data-act', async () => {
+  let rows = '<div class="opt" data-key="a" role="radio" data-id="Q-1"></div><div class="opt" data-key="b" role="radio" data-id="Q-1"></div><button data-act="answer" data-id="Q-1"></button>';
+  const h = mk({ inbox: async v => (v === 'needs' ? rows : `<p>${v}</p>`) }), kids = cardsOn(h);
+  toggle(h.cw).fire('click'); await flush();
+  const b = kids().find(t => t.dataset.key === 'b'); h.doc.activeElement = b;
+  rows += '<p>a new question</p>'; h.cw.inboxPoke(); await flush();
+  assert.notEqual(kids().find(t => t.dataset.key === 'b'), b, 'a new read drew new cards');
+  assert.equal(h.doc.activeElement, kids().find(t => t.dataset.key === 'b'), 'the focus is on card b of Q-1 again');
+  h.doc.activeElement = kids().find(t => t.dataset.act === 'answer'); rows += '<p>another</p>'; h.cw.inboxPoke(); await flush();
+  assert.equal(h.doc.activeElement?.dataset.act, 'answer', 'and on its Answer button'); assert.equal(h.doc.activeElement, kids().find(t => t.dataset.act === 'answer'));
+  h.doc.activeElement = null; rows += '<p>a third</p>'; h.cw.inboxPoke(); await flush();
+  assert.equal(h.doc.activeElement, null, 'no focus in the list: none is taken');
+});
