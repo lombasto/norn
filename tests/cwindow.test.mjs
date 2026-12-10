@@ -904,3 +904,66 @@ test('B14 index.html\'s one click listener hands the click to the act (its point
   assert.match(html, /const ab = e\.target\.closest\('\[data-act\]'\), af = ab && ACTS\[ab\.dataset\.act\]; if \(af\) \{ af\(ab, C, e\); return; \}/);
   assert.match(html, /ACTS\[k\] = \(b, c, e\) => \{ useCount\.count\(u, k\); return f\(b, c, e\); \}/, 'the counting wrapper every act runs through hands it on too');
 });
+
+// ---- X2e round 3 (Q-b-179): the window's typed words live through a reload. index.html keeps #main's drafts only, and the window hangs on
+// the body: a panel answer box or the chat box holding words held the self-reload for ever (unsaved), and the refused send's "Reload (your
+// text is kept)" emptied them. The window's own store keeps them now: noted on input, keyed by the window's project, handed over a reload
+// (kept / keep), put back in the chat box at once and in a panel box by the fill that draws it, dropped on a send or when the box is gone.
+// the panel's list on the fake: its markup's textareas as nodes (an id each, in the window for its events)
+function boxesOn(cw) {
+  const list = cw.el.find(c => c.classList.contains('cw-inlist')); let h = '', kids = [];
+  Object.defineProperty(list, 'innerHTML', { configurable: true, get: () => h, set: v => { h = v; kids = [...String(v).matchAll(/<textarea id="([^"]+)"/g)].map(m => { const t = new El('textarea'); t.id = m[1]; t.parentNode = list; return t; }); } });
+  list.querySelectorAll = () => kids; list.querySelector = s => kids.find(t => '#' + t.id === s) ?? null; return () => kids;
+}
+const viaJSON = x => JSON.parse(JSON.stringify(x));   // sessionStorage's road
+
+test('X2e r3 the chat box\'s typed words are kept by the window, keyed by its project: over a reload they are back at once; a send drops them', () => {
+  const h = mk(), b = h.cw.box;
+  assert.equal(h.cw.keeps(b), false, 'an empty box: nothing to keep');
+  b.value = 'hello there'; b.fire('input');
+  assert.equal(h.cw.keeps(b), true, 'typed words are kept (index.html unsaved: no hold on them)');
+  b.value = 'set by no hand'; assert.equal(h.cw.keeps(b), false, 'words the store does not hold are not kept'); b.value = 'hello there';
+  const k = viaJSON(h.cw.kept());
+  const h2 = mk({ store: h.store }); h2.cw.keep(k);
+  assert.equal(h2.cw.box.value, 'hello there', 'after the reload the chat box has its words'); assert.equal(h2.cw.keeps(h2.cw.box), true);
+  // the window's project, never the page: another project's chat box has its own words
+  h.cw.project('kestrel'); assert.equal(b.value, '', 'kestrel\'s controller has no draft'); b.value = 'to kestrel'; b.fire('input');
+  h.cw.project('norn'); assert.equal(b.value, 'hello there', 'norn\'s draft is back');
+  h.cw.drop('cw-text'); assert.equal(h.cw.keeps(b), false, 'sent: dropped');
+  const h3 = mk({ store: h.store }); h3.cw.keep(viaJSON(h.cw.kept())); assert.equal(h3.cw.box.value, '', 'a sent line is not put back by the next reload');
+  h3.cw.project('kestrel'); assert.equal(h3.cw.box.value, 'to kestrel');
+});
+
+test('X2e r3 a panel answer box\'s words: kept over a re-read and a reload (the panel open again on its view), dropped on a send or once its question is gone', async () => {
+  let rows = '<div id="q-Q-1"><textarea id="ans-Q-1"></textarea></div>';
+  const h = mk({ inbox: async v => (v === 'needs' ? rows : `<p>${v}</p>`) }), kids = boxesOn(h.cw);
+  toggle(h.cw).fire('click'); await flush();
+  const t = kids()[0]; t.value = 'second thought'; t.fire('input');
+  assert.equal(h.cw.keeps(t), true, 'a panel box with typed words is kept');
+  rows += '<p>a new card</p>'; h.cw.inboxPoke(); await flush();
+  assert.notEqual(kids()[0], t, 'a new read drew a new box'); assert.equal(kids()[0].value, 'second thought', 'with the words of the one place that holds them');
+  const k = viaJSON(h.cw.kept());
+  const h2 = mk({ store: h.store, inbox: async v => (v === 'needs' ? rows : `<p>${v}</p>`) }), kids2 = boxesOn(h2.cw); h2.cw.keep(k); await flush();
+  assert.equal(panelOf(h2.cw).hidden, false, 'the reload opens the panel again (kept per device)');
+  assert.equal(kids2()[0]?.value, 'second thought', 'its first fill puts the words back');
+  h2.cw.drop('ans-Q-1'); assert.equal(h2.cw.keeps(kids2()[0]), false, 'an answer sent: dropped');
+  // answered meanwhile: the needs view draws its box no more, so the kept words go (not kept for ever)
+  rows = '<p>all clear</p>'; h.cw.inboxPoke(); await flush();
+  assert.deepEqual(h.cw.kept().typed, [], 'a kept draft whose box never comes back is dropped');
+  // a phone: the sheet's Inbox tab and the view are handed over the reload too (they are not kept per device)
+  rows = '<div id="q-Q-1"><textarea id="ans-Q-1"></textarea></div>';
+  const p = mk({ w: 390, h: 844, inbox: async v => (v === 'needs' ? rows : `<p>${v}</p>`) }), pk = boxesOn(p.cw); p.cw.question('Q-1'); await flush();
+  pk()[0].value = 'on the phone'; pk()[0].fire('input');
+  const p2 = mk({ w: 390, h: 844, store: p.store, inbox: async v => (v === 'needs' ? rows : `<p>${v}</p>`) }), pk2 = boxesOn(p2.cw); p2.cw.keep(viaJSON(p.cw.kept())); await flush();
+  assert.equal(tabOf(p2.cw, 'Inbox').getAttribute('aria-selected'), 'true', 'the sheet is on its Inbox tab again'); assert.equal(pk2()[0]?.value, 'on the phone');
+});
+
+test('X2e r3 index.html: unsaved() passes a window box the window keeps, reloadKeep hands the window\'s words over, the boot gives them back first, a send drops them', () => {
+  const html = fs.readFileSync(path.join(DASH, 'index.html'), 'utf8'), acts = fs.readFileSync(path.join(DASH, 'pages', 'inbox-acts.mjs'), 'utf8');
+  assert.match(html, /const unsaved = [^\n]*\n[^\n]*cwin\.keeps\(el\)/, 'a window box whose words the window keeps does not hold the self-reload');
+  assert.match(html, /function reloadKeep\(\) \{[^\n]*\n[^\n]*cw: cwin\.kept\(\)/, 'the reload keeps them');
+  assert.match(html, /\(async \(\) => \{\s*const kept = keptTake\(\); if \(kept\?\.cw\) cwin\.keep\(kept\.cw\);/, 'handed back before the projects load (the window\'s first fill)');
+  assert.match(html, /t\.value = ''; cwin\.drop\(t\.id\);/, 'a chat line sent: its draft goes');
+  assert.match(acts, /c\.cwDrop\('ans-' \+ id\)/, 'an answer sent: its draft goes'); assert.doesNotMatch(acts, /draftDrop\(null, '#ans-'/, 'no #main draft for a box #main never draws');
+  assert.match(html, /cwDrop: id => cwin\.drop\(id\)/);
+});
