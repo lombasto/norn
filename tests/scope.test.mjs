@@ -381,6 +381,10 @@ test('DEC-a-651 Q4 + DEC-a-683 + RM-35: past the budget the hook lets the first 
   add(use('r', t('04:00'), 'norn tests run tests/a.test.mjs | tail -1'), res('r', t('05:00'), 'tests run: 1 file(s): 1 ran, 0 reused'));
   row('04:50', 'tests/a.test.mjs', true);
   assert.match(hook('norn tests run tests/a.test.mjs'), /past its budget.*one rerun of a file that failed earlier in this run is spent/, 'a second rerun');
+  // RM-35 page-row: the run's one `--page` command passes past the budget until the log holds a page row of the run (testsHook hands pages on)
+  assert.equal(hook('norn tests run --page tests/e.test.mjs'), null, 'the one --page command, rerun spent');
+  fs.appendFileSync(logFile(cache), JSON.stringify({ at: t('05:30'), run: 'RUN-1', file: 'tests/e.test.mjs', key: 'k', how: 'ran', ok: true, ms: 1000, page: true }) + '\n');
+  assert.match(hook('norn tests run --page tests/e.test.mjs'), /past its budget/, 'a second --page');
   // a brief with no test file in its Tests line: as before (only the rerun, here spent)
   fs.writeFileSync(w.brief, '# t\nScope: engine/lib/**, tests/**, docs\nTests: the budget, plainly\nDone: ## DONE\n');
   const why = hook('norn tests run tests/e.test.mjs');

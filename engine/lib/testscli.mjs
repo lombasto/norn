@@ -18,17 +18,18 @@ import { buildIndex, writeIndex, median, CASES_FILE } from './testindex.mjs';
 import { graphIndex, testGroups, groupLine, pickGraph, IMPACT_LIMITS, PYTEST_FILE, RUNNERS } from './testimpact.mjs';
 import { graphAt } from './codegraph.mjs';
 import { testsPolicy, pickInRepo, policyWords, BROWSER_SKIP_ENV } from './testpolicy.mjs';
+import { isBrowserTest } from './cisuite.mjs';
 import { outputReplay, replayLines } from './outreplay.mjs';
 import { defaultProjectsDir } from './billing.mjs';
 import { ciJunit, junitMemoFile, CI_TTL_MS, JUNIT_ARTIFACT } from './ciwatch.mjs';
 
-export const TESTS_USAGE = 'usage: norn tests history [--points N] | check --base REF | for FILE... | index | run [FILE...] [--changed [--base REF]] [-- node flags] | output-replay [--since YYYY-MM-DD] | ci-sync    '
+export const TESTS_USAGE = 'usage: norn tests history [--points N] | check --base REF | for FILE... | index | run [FILE...] [--changed [--base REF]] [--page FILE [--base REF]] [-- node flags] | output-replay [--since YYYY-MM-DD] | ci-sync    '
   + '[--project P | --state D] [--repo DIR] [--json]   (check = the merge-time copy-paste advisory of the changed test files (node:test or pytest), exit 0; for = the test files that cover each FILE, from impact.json; '
   + 'index = cases.json, impact.json and times.json: every test case, what each test file reaches, the median time per file; '
-  + 'run = node:test files (any FILE that imports node:test, in any repo) through the machine\'s result cache under policy.tests, --changed adds the files policy.tests.mode picks for the change; exit 1 = a red; '
+  + 'run = node:test files (any FILE that imports node:test, in any repo) through the machine\'s result cache under policy.tests, --changed adds the files policy.tests.mode picks for the change, --page runs a browser test file the branch changed with its browser rows on (in a run under policy.tests.browser = ci: one file, once per run); exit 1 = a red; '
   + 'output-replay = what trimming command logs would have saved on the project\'s recorded runs since a day (default 31 days back) and the S2 gate, into <state>/trim/replay.json; '
   + 'ci-sync = the junit of the project\'s completed CI runs (main and pull requests; the workflow\'s norn-junit artifact, docs/TESTING.md) into the machine\'s case log, 3 runs per call; exit 1 = gh failed)';
-const FLAGS = { history: ['points'], check: ['base'], for: [], index: [], run: ['changed!', 'base'], 'output-replay': ['since'], 'ci-sync': [] };
+const FLAGS = { history: ['points'], check: ['base'], for: [], index: [], run: ['changed!', 'page!', 'base'], 'output-replay': ['since'], 'ci-sync': [] };
 const POSITIONAL = new Set(['for', 'run']);   // for: the files to look up; run: the test files
 const fwd = s => s.split('\\').join('/');
 const TEST_GLOB = /^tests\/[^/]+\.test\.mjs$/;
@@ -222,7 +223,9 @@ export function testsCmd(argv, { out = console.log, err = console.error, where, 
 // test-diet S1: `norn tests run [FILE...] [--changed [--base REF]] [-- node flags]`. Each file runs through the machine's result cache (a pass
 // on the same content in the last day is reused, a copy running in another run is waited for); --changed adds the files policy.tests.mode
 // picks for the branch's change against the merge base (committed, uncommitted and untracked). Inside a run (META_RUN_ID) browser tests
-// skip while policy.tests.browser = ci. One line per file, a red's output tail (failures only); exit 1 = a red, 2 = nothing runnable.
+// skip while policy.tests.browser = ci, but for --page (RM-35 page-row, owner 10 Dec: a run's new page row otherwise first runs on the
+// PR): ONE browser test file the branch changed runs with them on, once per run (pageWhy); outside a run or under allow --page changes
+// nothing. One line per file, a red's output tail (failures only); exit 1 = a red, 2 = nothing runnable.
 const sec = ms => `${(ms / 1000).toFixed(ms < 10000 ? 1 : 0)} s`;
 /** the branch's changed files against the merge base with base (committed, uncommitted, untracked), repo-relative */
 export const changedFiles = (repo, base) => { const mb = git(repo, ['merge-base', base, 'HEAD']);
@@ -250,9 +253,23 @@ function graphChanged(f, { repo, state, project, err, print }) {
     ...[...p.groups.map(groupLine), ...pyLine(p.groups, py)].map(l => `  ${l}`)]);
   return 0;
 }
+/** why a run's `--page` may not run file x (the four conditions, in order; one line), else null. Each run gets ONE page file: the run's
+ *  rows in the test cache log (dir) say whether it had one; base: the ref the branch's change is against */
+function pageWhy(f, { repo, run, dir }) {
+  const x = path.posix.normalize(fwd(f._[0] ?? '')), base = f.base || 'origin/main';
+  if (f._.length !== 1 || f.changed) return 'takes exactly one test file and no --changed';
+  if (!fs.existsSync(path.join(repo, x))) return null;   // the missing-file check names it
+  if (!isBrowserTest(fs.readFileSync(path.join(repo, x), 'utf8'))) return `${x} is no browser test file (it reads neither helpers/cdp.mjs nor shot.mjs): run it without --page`;
+  let ch; try { ch = changedFiles(repo, base); } catch (e) { return `no diff against ${base} (${String(e.stderr || e.message).trim().split('\n')[0]})`; }
+  if (!ch.includes(x)) return `this branch did not change ${x} since its merge base with ${base}: --page runs only a page file the branch changed (CI runs the others)`;
+  if (cacheLog(dir).some(r => r.run === run && r.page)) return 'this run has already run its one --page file (once per run, red or green): commit, write your NOTES and finish; CI runs it on the PR';
+  return null;
+}
 async function testsRun(f, { repo, state, project, rest, out, err, env, print }) {
-  const t = testsPolicy(project?.policy), run = env.META_RUN_ID || null;
+  const t = testsPolicy(project?.policy), run = env.META_RUN_ID || null, ci = !!run && t.browser === 'ci', page = ci && !!f.page, cdir = cacheDir(env);
   if (run && t.mode === 'off') { err('error: tests run: policy.tests.mode = off - tests do not run in a run of this project; CI runs them on the PR'); return 2; }
+  const no = page && pageWhy(f, { repo, run, dir: cdir });
+  if (no) { err(`error: tests run --page: ${no}`); return 2; }
   let files = f._.map(fwd), picked = null;
   if (f.changed) {
     const base = f.base || 'origin/main';
@@ -267,10 +284,10 @@ async function testsRun(f, { repo, state, project, rest, out, err, env, print })
   if (!files.length) { print({ files: [], picked }, ['tests run: no test file to run']); return 0; }
   const gone = files.filter(x => !fs.existsSync(path.join(repo, x)));
   if (gone.length) { err(`error: tests run: no such test file in ${repo}: ${gone.join(' ')}`); return 2; }
-  const skip = !!run && t.browser === 'ci', cdir = cacheDir(env), ix = repoIndex(repo), rows = [];
+  const skip = ci && !page, ix = repoIndex(repo), rows = [];
   prune(cdir);
   for (const x of files) {
-    const r = await runCached(x, { ix, dir: cdir, run, env, childEnv: skip ? BROWSER_SKIP_ENV : {}, extra: skip ? 'browser:skip' : '', nodeArgs: rest, say: l => !f.json && out(`tests run: ${l}`) });
+    const r = await runCached(x, { ix, dir: cdir, run, env, childEnv: skip ? BROWSER_SKIP_ENV : {}, extra: skip ? 'browser:skip' : '', page, nodeArgs: rest, say: l => !f.json && out(`tests run: ${l}`) });
     rows.push(r);
     if (f.json) continue;
     const c = r.counts ? `${r.counts.pass} pass ${r.counts.fail} fail` : '';
@@ -280,7 +297,7 @@ async function testsRun(f, { repo, state, project, rest, out, err, env, print })
   }
   if (!f.json) for (const l of redLines(rows)) out(l);   // the red rows by name just above the closing line: a `| tail` keeps them
   const bad = rows.filter(r => !r.ok), n = h => rows.filter(r => r.how === h).length, saved = rows.reduce((a, r) => a + r.saved_ms, 0);
-  print({ policy: t, picked, files: rows.map(({ tail: _t, ...r }) => r) }, [`tests run: ${rows.length} file(s): ${n('ran')} ran, ${n('reused') + n('waited')} reused (${sec(saved)} saved), ${bad.length} red${skip ? ' - browser tests skipped (CI runs them)' : ''} · ${policyWords(t)}`]);
+  print({ policy: t, picked, files: rows.map(({ tail: _t, ...r }) => r) }, [`tests run: ${rows.length} file(s): ${n('ran')} ran, ${n('reused') + n('waited')} reused (${sec(saved)} saved), ${bad.length} red${skip ? ' - browser tests skipped (CI runs them)' : page ? ' - browser tests on (--page: this run\'s one page file)' : ''} · ${policyWords(t)}`]);
   return bad.length ? 1 : 0;
 }
 
