@@ -18,7 +18,7 @@ import { BUDGETS } from '../engine/dash/speedwatch.mjs';
 import { causeOf, scopeOf, foldSpeed, SPEED_FIX_LANE, AUTO_QUEUE } from '../engine/lib/speedfix.mjs';
 import { digest } from '../engine/lib/digest.mjs';
 import { needsYou } from '../engine/dash/terms.mjs';
-import { inbox } from '../engine/dash/pages/inbox.mjs';
+import { inboxPanel } from '../engine/dash/pages/inbox.mjs';
 import { laneCmd } from '../engine/bin/cmd/lanes.mjs';
 
 const MIN = 60000, D = 864e5;
@@ -199,11 +199,11 @@ test('the Inbox speed row with its two acts does not scroll sideways at 390 px',
 
 test('the Inbox page draws the speed row with its acts: queue when none was queued, waive always; with a lane queued, the lane', () => {
   const base = { type: 'speed', id: 'speed', project: 'kestrel', budget: '/api/lanes kb', title: '/api/lanes kb 300 KB (budget 200 KB) since 10:00', others: [], created: '2026-12-06T10:00:00Z' };
-  const show = { now: Date.now(), inboxShow: new Set(['questions', 'cards', 'resolved']) };
-  const a = inbox({ items: [{ ...base, ask: true, can_fix: true, cause: 'the answers of /api/lanes', fix: null }] }, show);
+  const show = { now: Date.now() };
+  const a = inboxPanel('needs', { items: [{ ...base, ask: true, can_fix: true, cause: 'the answers of /api/lanes', fix: null }] }, show);
   assert.match(a, /data-act="speed-fix"[^>]*data-project="kestrel"/); assert.match(a, /data-act="speed-waive"[^>]*data-budget="\/api\/lanes kb"/); assert.match(a, /Queue a fix lane/); assert.match(a, /Waive 7 days/);
-  const b = inbox({ items: [{ ...base, ask: false, can_fix: false, cause: 'the answers of /api/lanes', fix: { id: 'RUN-7', state: 'queued' } }] }, show);
+  const b = inboxPanel('needs', { items: [{ ...base, ask: false, can_fix: false, cause: 'the answers of /api/lanes', fix: { id: 'RUN-7', state: 'queued' } }] }, show);
   assert.doesNotMatch(b, /data-act="speed-fix"/); assert.match(b, /RUN-7/); assert.match(b, /data-act="speed-waive"/);
-  const c = inbox({ items: [{ ...base, budget: 'rss_mb', ask: true, can_fix: false, cause: null, why: 'rss_mb is the whole process\'s', fix: null }] }, show);
+  const c = inboxPanel('needs', { items: [{ ...base, budget: 'rss_mb', ask: true, can_fix: false, cause: null, why: 'rss_mb is the whole process\'s', fix: null }] }, show);
   assert.doesNotMatch(c, /data-act="speed-fix"/); assert.match(c, /the whole process/);
 });

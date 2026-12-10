@@ -10,7 +10,7 @@ import { wholeHold, trackHold, readHold, holdItem, holdNoticeDue, noticeMin, NOT
 import { waitWords } from '../engine/lib/waitwords.mjs';
 import { digest } from '../engine/lib/digest.mjs';
 import { renderDigest } from '../engine/lib/views.mjs';
-import { renderTab } from '../engine/dash/ui.mjs';
+import { inboxPanel } from '../engine/dash/pages/inbox.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 import { readingFile, readingStamp } from '../engine/lib/liveusage.mjs';
 import { fixture } from './helpers/dash-fixture.mjs';
@@ -107,7 +107,7 @@ test('dashboard: ONE needs-you Inbox item with the fix; it leaves when hold.json
     assert.equal(h.length, 1);
     assert.match(h[0].title, /All 2 queued runs \(1 merge\) held since/);
     assert.match(h[0].fix, /set Billing \(Settings\)/);
-    const html = renderTab('inbox', { items }, { project: 'kestrel', now: Date.now() });
+    const html = inboxPanel('needs', { items }, { project: 'kestrel', now: Date.now() });
     assert.match(html, /all held/); assert.match(html, /Open Settings/); assert.match(html, /norn calib --pct N/);
     const needs = async () => (await f.get('/api/strip?project=kestrel')).data.needs_you, n0 = await needs();
     fs.unlinkSync(path.join(f.pa.state, 'hold.json'));

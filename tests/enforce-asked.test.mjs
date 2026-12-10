@@ -8,7 +8,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { askedBy, enforceCards, openCards } from '../engine/lib/rules.mjs';
-import { renderTab, dupRefusal } from '../engine/dash/ui.mjs';
+import { dupRefusal } from '../engine/dash/ui.mjs';
+import { inboxPanel } from '../engine/dash/pages/inbox.mjs';
 import { needsYou } from '../engine/dash/terms.mjs';
 import { record, loadState } from '../engine/lib/records.mjs';
 import { fixture, ENGINE } from './helpers/dash-fixture.mjs';
@@ -42,7 +43,7 @@ test('the DIR-22 shape: card + its existing directive -> "Asked as DIR-n (active
     const ib = (await f.get('/api/inbox?project=kestrel')).data, enf = ib.items.filter(i => i.type === 'enforce');
     assert.deepEqual(enf.map(i => [i.id, i.asked?.id ?? null]), [[NEW_ID, d.id], ['A-0123456789', null]]);
     assert.equal(ib.needs_you, needsYou(ib.items.filter(i => i.id !== NEW_ID)), 'an asked card is for information');
-    const h = renderTab('inbox', ib, { project: 'kestrel', now: Date.now() });
+    const h = inboxPanel('needs', ib, { project: 'kestrel', now: Date.now() });
     const cardOf = id => { const a = h.indexOf(`id="enf-${id}"`), b = h.indexOf('<li class="insfind', a + 1); return h.slice(a, b < 0 ? h.indexOf('</section>', a) : b); }, li = cardOf(NEW_ID);
     assert.match(li, new RegExp(`Asked as <a class="rid r-dir" href="#" data-rid="${d.id}" data-project="kestrel">${d.id}</a> \\(active\\) - \\w{3} \\d{2}-\\d{2} \\d{2}:\\d{2}`), 'its date, local');
     assert.doesNotMatch(li, /adv-approve|Approve/, 'no Approve on an asked card');

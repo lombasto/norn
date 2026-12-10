@@ -129,7 +129,7 @@ test('the browser: the controller window box shows the sent words in the thread 
 
 // ---------- the pure parts (no browser): the one send rule, the box's placeholder, the rows a send paints ----------
 import { sendKey, sendingRow, answererOf, replyPhase, replyLine, liveRow, renderThread, sentState } from '../engine/dash/home.mjs';
-import { inbox, sendingMsg, failNote } from '../engine/dash/pages/inbox.mjs';
+import { inboxPanel, sendingMsg, failNote } from '../engine/dash/pages/inbox.mjs';
 import { pickStep } from '../engine/dash/pages/inbox-acts.mjs';
 test('the send rule of both boxes: Enter sends; Shift+Enter, an open composition and a coarse pointer do not', () => {
   const k = (o = {}) => ({ key: 'Enter', shiftKey: false, isComposing: false, ...o });
@@ -140,7 +140,7 @@ test('the send rule of both boxes: Enter sends; Shift+Enter, an open composition
   assert.equal(sendKey(k({ key: 'a' }), false), false);
 });
 test('the answer box says the rule; a message on its way and a refusal are escaped rows', () => {
-  const html = inbox({ items: [{ type: 'question', id: 'Q-1', project: 'p', title: 't', options: [], created: '2026-11-30T10:00:00Z' }] }, { now: Date.parse('2026-11-30T11:00:00Z'), sanitize: x => x, projects: [] });
+  const html = inboxPanel('needs', { items: [{ type: 'question', id: 'Q-1', project: 'p', title: 't', options: [], created: '2026-11-30T10:00:00Z' }] }, { now: Date.parse('2026-11-30T11:00:00Z'), sanitize: x => x, projects: [] });
   assert.match(html, /<textarea id="ans-Q-1"[^>]*placeholder="or answer in your words"[^>]*title="Enter sends, Shift\+Enter for a new line"/);
   assert.equal(sendingMsg('Q-1', 'a <b> & c'), '<li class="qmsg own qsending" id="qsend-Q-1"><span class="small mute">you · sending ...</span><div>a &lt;b&gt; &amp; c</div></li>');
   assert.equal(failNote('the <home> is away'), '<span class="small qfail" role="alert">Not sent: the &lt;home&gt; is away</span>');
@@ -225,10 +225,10 @@ test('the phase line: who, what, a clock that takes a now; unknown parts read "n
   assert.match(replyLine({ ...none, due: iso(T0) }, T0 + STALE + 1000, STALE), /No check-in is answering: the reason is not known yet · it was due \d\d:\d\d · waiting <b class="lclock">2:01/);
   // the Inbox page draws it under the waiting question's thread; a question nobody waits on has none
   const qq = { type: 'question', id: 'Q-1', project: 'p', title: 't', options: [], created: iso(T0), thread: [{ seq: 2, ts: iso(T0), who: 'owner', ev: 'say', text: 'hi' }], waiting: 1, reply: ck };
-  const html = inbox({ items: [qq], stale_ms: STALE }, { now: T0 + 70000, sanitize: x => x, projects: [] });
+  const html = inboxPanel('needs', { items: [qq], stale_ms: STALE }, { now: T0 + 70000, sanitize: x => x, projects: [] });
   assert.match(html, /id="qt-Q-1"[\s\S]*hi[\s\S]*<li class="small qwait qlive"[\s\S]*is answering · running Bash · <b class="lclock">1:05/);
-  assert.ok(!/qlive/.test(inbox({ items: [{ ...qq, waiting: 0, reply: null }] }, { now: T0, sanitize: x => x, projects: [] })));
-  assert.match(inbox({ items: [{ ...qq, reply: undefined }] }, { now: T0, sanitize: x => x, projects: [] }), /qlive[\s\S]*Who answers: not known yet/, 'a payload without the part says so');
+  assert.ok(!/qlive/.test(inboxPanel('needs', { items: [{ ...qq, waiting: 0, reply: null }] }, { now: T0, sanitize: x => x, projects: [] })));
+  assert.match(inboxPanel('needs', { items: [{ ...qq, reply: undefined }] }, { now: T0, sanitize: x => x, projects: [] }), /qlive[\s\S]*Who answers: not known yet/, 'a payload without the part says so');
 });
 
 test('the controller thread: while the chat works, its state stands where the reply will appear - the same mark, what it does, a clock that takes a now', () => {
@@ -301,7 +301,7 @@ test('the browser: a waiting question shows the phase line with a clock that adv
 // choose button is for choosing your selected card"): an option card is a radio of one group; ONE Answer button (B3) confirms the selected
 // card and is disabled before; the selection lives in the page (pages/inbox-acts.mjs), so a repaint keeps it ----------
 const Q3 = { type: 'question', id: 'Q-1', project: 'p', title: 't', created: '2026-11-30T10:00:00Z', options: [{ key: 'a', text: 'wait' }, { key: 'b', text: 'go <now>' }, { key: 'c', text: 'stop' }], recommend: { key: 'b', why: 'cheap', from: 'source' } };
-const page3 = x => inbox({ items: [x] }, { now: Date.parse('2026-11-30T11:00:00Z'), sanitize: y => y, projects: [] });
+const page3 = x => inboxPanel('needs', { items: [x] }, { now: Date.parse('2026-11-30T11:00:00Z'), sanitize: y => y, projects: [] });
 test('an open question draws its options as one radio group, nothing selected, and ONE disabled Answer button; no per-option answer button', () => {
   const html = page3(Q3);
   assert.match(html, /<div class="opts" role="radiogroup" aria-label="Options of Q-1" data-id="Q-1">/);
@@ -532,8 +532,8 @@ test('readable-text S7: /api/inbox and /api/records answer no prose key; no rout
 test('readable-text S7: the Inbox page reads the page\'s keys (ctx.prose), not a key of the answer', () => {
   const KEYS = { lanes: ['ci-fix'], homes: ['b'], repo: 'acme/norn' }, q = { type: 'question', id: 'Q-9', project: 'p', title: 'b/ci-fix asks', lane: 'ci-fix', body: 'PR #5 on b/ci-fix', created: new Date().toISOString(), options: [] };
   const marks = h => [/data-rid="L:b\/ci-fix"/.test(h), /href="https:\/\/github\.com\/acme\/norn\/pull\/5"/.test(h)];
-  assert.deepEqual(marks(inbox({ items: [q] }, { project: 'p', prose: { p: KEYS }, projects: [] })), [true, true], 'the other home\'s lane and the PR link, from ctx.prose');
-  assert.deepEqual(marks(inbox({ items: [q], prose: { p: KEYS } }, { project: 'p', projects: [] })), [false, false], 'an answer\'s prose key is not read');
+  assert.deepEqual(marks(inboxPanel('needs', { items: [q] }, { project: 'p', prose: { p: KEYS }, projects: [] })), [true, true], 'the other home\'s lane and the PR link, from ctx.prose');
+  assert.deepEqual(marks(inboxPanel('needs', { items: [q], prose: { p: KEYS } }, { project: 'p', projects: [] })), [false, false], 'an answer\'s prose key is not read');
 });
 
 test('readable-text S7: POST /api/prose/resolve - a bare name one file of the Code page\'s index carries is that file; a name two carry, or none, is nothing', async () => {

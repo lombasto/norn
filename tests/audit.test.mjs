@@ -9,6 +9,7 @@ import { parseAudit, auditsView, auditTriggers, stopRule, auditPrompt, auditScop
 import { startRun, writeTrees } from '../engine/lib/runs.mjs';
 import { record, loadState } from '../engine/lib/records.mjs';
 import { settled } from './helpers/settled.mjs';
+import { inboxPanel } from '../engine/dash/pages/inbox.mjs';
 
 after(cleanTmp);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -154,7 +155,7 @@ test('dash: the Inbox holds one card per open hunk; accept = a decision + the di
     record(st, { kind: 'run', ev: 'end', id: s.id, by: 'launcher', data: { exit: 0, outcome: 'done' } });
     const ib = await f.get('/api/inbox?project=kestrel'), cards = ib.data.items.filter(i => i.type === 'audit');
     assert.equal(cards.length, 2);
-    assert.match(renderTab('inbox', ib.data, { project: 'kestrel', now: Date.now() }), /id="inbox-audit"[\s\S]*CLAUDE\.md:2[\s\S]*data-act="audit-accept"[\s\S]*data-act="audit-decline"/);
+    assert.match(inboxPanel('needs', ib.data, { project: 'kestrel', now: Date.now() }), /id="inbox-audit"[\s\S]*CLAUDE\.md:2[\s\S]*data-act="audit-accept"[\s\S]*data-act="audit-decline"/);
     assert.equal((await f.post('/api/audit', { project: 'kestrel', id: cards[0].id, verdict: 'maybe' })).status, 400);
     const a = await f.post('/api/audit', { project: 'kestrel', id: cards[0].id, verdict: 'accept' });
     assert.equal(a.status, 200);

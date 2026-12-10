@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { renderProse, pathsIn, shortPath, pathOpen, alarmOpen, idChip, pageProse, proseLine } from '../engine/dash/prose.mjs';
 import { renderTab, renderDeliverable } from '../engine/dash/ui.mjs';
+import { inboxPanel } from '../engine/dash/pages/inbox.mjs';
 import { renderRmEditor } from '../engine/dash/pages/roadmap.mjs';
 import { record } from '../engine/lib/records.mjs';
 import { fixture } from './helpers/dash-fixture.mjs';
@@ -420,7 +421,7 @@ test('the Inbox: a Q-4-like body shows chips, a shortened path, a before→after
       recommend: { key: 'A', why: 'the first two are measured on the real PF2 files (RUN-146); the last two rest on synthetic sizes' } } });
     const ib = (await f.get('/api/inbox?project=kestrel')).data, keys = (await f.get('/api/prose?project=kestrel')).data;
     assert.ok(keys.lanes.includes('perf-audit'), 'the page\'s keys (GET /api/prose, readable-text S7) carry the project lanes');
-    const h = renderTab('inbox', ib, { project: 'kestrel', now: Date.now(), prose: { kestrel: keys } });
+    const h = inboxPanel('needs', ib, { project: 'kestrel', now: Date.now(), prose: { kestrel: keys } });
     const q = h.slice(h.indexOf('<article class="q openq" id="q-Q-2"'), h.indexOf('</article>', h.indexOf('id="q-Q-2"')));
     assert.match(q, /<div class="qbody"><div class="prose pclamp" data-key="kestrel:Q-2">/);
     assert.match(q, /data-rid="RUN-146"/);

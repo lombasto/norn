@@ -9,7 +9,7 @@ import { record, loadState } from '../engine/lib/records.mjs';
 import { writeViews, VIEW_FILES } from '../engine/lib/views.mjs';
 import { handEdits, takeBack, keepEdit, handEditDiff } from '../engine/lib/handedits.mjs';
 import crypto from 'node:crypto';
-import { renderTab } from '../engine/dash/ui.mjs';
+import { inboxPanel } from '../engine/dash/pages/inbox.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 import { fixture } from './helpers/dash-fixture.mjs';
 
@@ -51,7 +51,7 @@ test('dashboard: the hand edit is a needs-you item; POST /api/handedit keeps it 
     assert.equal(e.length, 1);
     assert.match(e[0].title, /^DIRECTIVES\.md changed outside Norn: Norn has stopped updating it/);
     assert.equal(e[0].generated, true, 'the hand line went under the GENERATED header');
-    const html = renderTab('inbox', { items: e }, { project: 'kestrel', now: Date.now() });
+    const html = inboxPanel('needs', { items: e }, { project: 'kestrel', now: Date.now() });
     assert.match(html, /Let Norn take it back/); assert.match(html, /Keep my version/); assert.match(html, /data-act="handedit"/);
     assert.match(html, /Norn never updates this file again/, 'the row says what Keep does'); assert.match(html, /most likely not edited by a person/);
     const needs = async () => (await f.get('/api/strip?project=kestrel')).data.needs_you, n0 = await needs();
@@ -101,7 +101,7 @@ const setup = () => {
   writeViews(state, loadState(state));
   return { state, f, v1, v2: fs.readFileSync(f, 'utf8') };
 };
-const notice = e => renderTab('inbox', { items: [{ type: 'handedit', id: 'edit-x', project: 'demo', file: e.file.split(path.sep).join('/'), created: e.edited, generated: e.generated, verdict: e.verdict, recommend: e.recommend, why: e.why, lines: e.lines, diff: e.diff, title: 'x changed outside Norn' }] }, { project: 'demo', now: Date.now() });
+const notice = e => inboxPanel('needs', { items: [{ type: 'handedit', id: 'edit-x', project: 'demo', file: e.file.split(path.sep).join('/'), created: e.edited, generated: e.generated, verdict: e.verdict, recommend: e.recommend, why: e.why, lines: e.lines, diff: e.diff, title: 'x changed outside Norn' }] }, { project: 'demo', now: Date.now() });
 
 test('a person\'s edit (the header removed): said as a person or a tool, no recommendation, the diff is last written vs now', async () => {
   const { state, f, v2 } = setup();

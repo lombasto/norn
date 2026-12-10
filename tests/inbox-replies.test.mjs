@@ -12,7 +12,7 @@ import { facts, wakeClass } from '../engine/lib/gate.mjs';
 import { readEvents, recordsFile } from '../engine/lib/records.mjs';
 import { main } from '../engine/bin/norn.mjs';
 import { createDashboard } from '../engine/dash/server.mjs';
-import { renderTab } from '../engine/dash/ui.mjs';
+import { inboxPanel } from '../engine/dash/pages/inbox.mjs';
 import { fmtTime } from '../engine/dash/cells.mjs';
 import { fixture } from './helpers/dash-fixture.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
@@ -131,11 +131,11 @@ test('dashboard: a typed clarification stays open and starts a reply; an explici
     assert.equal(it.state, 'open'); assert.equal(it.history.at(-1).ev, 'say'); assert.equal(it.history.at(-1).by, 'dashboard');
     let ib = (await f.get('/api/inbox?project=kestrel')).data, card = ib.items.find(i => i.id === 'Q-1' && i.type === 'question');
     assert.equal(card.waiting, 1); assert.equal(card.thread[0].text, 'what does this mean?');
-    assert.match(renderTab('inbox', ib, { project: 'kestrel', now: Date.now() }), /id="qt-Q-1"[\s\S]*what does this mean\?[\s\S]*<li class="small qwait qlive"[\s\S]*Waiting for a check-in to start · [\s\S]*<b class="lclock">0:0\d<\/b>/);   // inbox-live S2: the phase line (nobody answers yet: the fixture's tick starts no run)
+    assert.match(inboxPanel('needs', ib, { project: 'kestrel', now: Date.now() }), /id="qt-Q-1"[\s\S]*what does this mean\?[\s\S]*<li class="small qwait qlive"[\s\S]*Waiting for a check-in to start · [\s\S]*<b class="lclock">0:0\d<\/b>/);   // inbox-live S2: the phase line (nobody answers yet: the fixture's tick starts no run)
     // the controller replies with a revision and a ruling to confirm; the card shows both and the one-tap button
     const r = record(f.pa.state, { kind: 'question', ev: 'reply', id: 'Q-1', by: 'checkin', data: { text: 'a waits for the data, b starts now.', options: [{ key: 'a', text: 'wait for the data' }, { key: 'b', text: 'go now' }, { key: 'c', text: 'go on a small subset' }], propose: { key: 'c', text: 'a small subset first' } } });
     ib = (await f.get('/api/inbox?project=kestrel')).data;
-    const html = renderTab('inbox', ib, { project: 'kestrel', now: Date.now() });
+    const html = inboxPanel('needs', ib, { project: 'kestrel', now: Date.now() });
     assert.match(html, /revised the options[\s\S]*go on a small subset/);
     assert.match(html, new RegExp(`data-act="rule"[^>]*data-ruling="${r.seq}"`));
     assert.match(html, /3 options/);
@@ -158,7 +158,7 @@ test('dashboard: a typed clarification stays open and starts a reply; an explici
       const res = ib3.items.find(i => i.id === 'Q-1' && i.type === 'resolved');
       assert.deepEqual(res.thread.map(x => x.ev), ['say', 'reply', 'answer'], 'Resolved keeps the thread');
       // the Resolved chip on (pages/inbox.mjs: Resolved is off until the owner presses it)
-      assert.match(renderTab('inbox', ib3, { project: 'kestrel', now: Date.now(), inboxShow: new Set(['questions', 'cards', 'resolved']) }), /id="inbox-resolved"[\s\S]*id="qr-Q-1"[\s\S]*what does this mean\?/);
+      assert.match(inboxPanel('resolved', ib3, { project: 'kestrel', now: Date.now() }), /id="qr-Q-1"[\s\S]*what does this mean\?/);
     } finally { await app2.close(); }
   } finally { fs.rmSync(f.root, { recursive: true, force: true }); }
 });
@@ -183,7 +183,7 @@ test('held-reply S1 (DIR-b-39): words on a Q whose lane is held: the line names 
     record(f.pa.state, { kind: 'question', ev: 'say', id: 'Q-1', by: 'dashboard', data: { text: 'why a?', via: 'dashboard' } });
     const ib = (await f.get('/api/inbox?project=kestrel')).data, card = ib.items.find(i => i.id === 'Q-1' && i.type === 'question');
     assert.equal(card.reply.by, 'holder'); assert.equal(card.reply.who, 'the controller chat');
-    const now = Date.now(), html = renderTab('inbox', ib, { project: 'kestrel', now }), line = html.match(/qlive[\s\S]*?<span class="ltext">([\s\S]*?) · <b class="lclock">/)?.[1];
+    const now = Date.now(), html = inboxPanel('needs', ib, { project: 'kestrel', now }), line = html.match(/qlive[\s\S]*?<span class="ltext">([\s\S]*?) · <b class="lclock">/)?.[1];
     assert.equal(line, `the controller chat holds this lane until ${fmtTime(until, now)} (replanning): a check-in skips it, so the controller chat answers`);
     assert.match(fmtTime(until, now), /00:30$/, 'the hold\'s end in the owner\'s local time');
     assert.doesNotMatch(html, /Waiting for a check-in to start/);
@@ -198,7 +198,7 @@ test('(6b) the card names its source and opens it in the Docs reader', async () 
     const s = sourceQuestion(`${plan}#3.2 Storage`);
     record(f.pa.state, { kind: 'question', ev: 'create', by: 'checkin', data: { title: 'Which store?', lane: 'gen', options: s.options, recommend: s.recommend, origin: s.origin, blocks: [] } });
     const ib = (await f.get('/api/inbox?project=kestrel')).data;
-    const html = renderTab('inbox', ib, { project: 'kestrel', now: Date.now() });
+    const html = inboxPanel('needs', ib, { project: 'kestrel', now: Date.now() });
     assert.match(html, /4 options · from <button class="lnk" data-ins="path:[^"]*PLAN-src\.md" data-line="3"[^>]*>PLAN-src\.md#3\.2 Storage<\/button>/);
     assert.match(html, /recommended · plan default/);
     const doc = await f.get(`/api/docs?project=kestrel&part=file&file=${encodeURIComponent('path:' + s.origin.file)}`);

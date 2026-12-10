@@ -9,6 +9,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { readEvents, recordsFile, record } from '../engine/lib/records.mjs';
 import { renderTab } from '../engine/dash/ui.mjs';
+import { inboxPanel } from '../engine/dash/pages/inbox.mjs';
 import { fixture, homeShipped } from './helpers/dash-fixture.mjs';
 import { main } from '../engine/bin/norn.mjs';
 import { openPage, skipWhy } from './helpers/cdp.mjs';
@@ -50,7 +51,7 @@ test('rows, chips and pending: Inbox, Lanes, Runs, Records, Roadmap and Delivera
     const inbox = (await f.get('/api/inbox?project=kestrel')).data, q = inbox.items.find(i => i.id === 'Q-b-1');
     assert.equal(q?.home, 'b', 'the foreign question is in the inbox with its home');
     assert.equal(inbox.items.find(i => i.id === 'Q-1')?.home ?? null, null, 'an own (bare) question has no home chip');
-    has(renderTab('inbox', inbox, { now: Date.now() }), /id="q-Q-b-1"[\s\S]*?class="chip onhome"[^>]*>on b</, 'the inbox card shows "on b"');
+    has(inboxPanel('needs', inbox, { now: Date.now() }), /id="q-Q-b-1"[\s\S]*?class="chip onhome"[^>]*>on b</, 'the inbox card shows "on b"');
 
     const lanes = (await f.get('/api/lanes?project=kestrel')).data.lanes, l = lanes.find(x => x.id === 'L:b/slop');
     assert.equal(l?.home, 'b', JSON.stringify(lanes.map(x => [x.id, x.home])));
@@ -114,7 +115,7 @@ test('an answer on a foreign Q is a pending event in the own log ("answered on a
     assert.equal(readEvents(path.join(f.pa.state, 'homes', 'b', 'records.jsonl')).filter(e => e.ev === 'answer').length, 0, 'the copy is never edited');
     const inbox = (await f.get('/api/inbox?project=kestrel')).data, q = inbox.items.find(i => i.id === 'Q-b-1');
     assert.deepEqual(q?.pending?.map(p => [p.ev, p.home]), [['answer', 'a']], JSON.stringify(q));
-    const html = renderTab('inbox', inbox, { now: Date.now() });
+    const html = inboxPanel('needs', inbox, { now: Date.now() });
     has(html, /answered on a, pending b/, 'the card says where the answer waits');
     assert.doesNotMatch(html.match(/<article class="q openq" id="q-Q-b-1">[\s\S]*?<\/article>/)[0], /data-act="answer"/, 'no Answer button on a pending question');
     const again = await f.post('/api/answer', { project: 'kestrel', id: 'Q-b-1', choice: 'b', text: '(b) two doors' });

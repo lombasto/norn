@@ -5,7 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { record, loadState, RecordError } from '../engine/lib/records.mjs';
 import { closingOf, threadLines } from '../engine/lib/qthread.mjs';
-import { inbox } from '../engine/dash/pages/inbox.mjs';
+import { inboxPanel } from '../engine/dash/pages/inbox.mjs';
 import { homeEvents, renderThread } from '../engine/dash/home.mjs';
 import { needsYou } from '../engine/dash/terms.mjs';
 import { fixture } from './helpers/dash-fixture.mjs';
@@ -56,12 +56,12 @@ const HELD = { type: 'question', resolved: true, id: 'Q-1', project: 'p', lane: 
   closing: { seq: 5, ts: '2026-12-03T10:00:00Z', who: 'controller', run: null, text: 'Ruled in your words, any number.' }, waiting: 0, reply: null, proposal: null };
 
 test('the Inbox and Home draw a held closed thread as resolved, with its closing reply and Got it - no options to pick, no answer box', () => {
-  const html = inbox({ items: [HELD] }, { now: Date.parse('2026-12-03T11:00:00Z'), sanitize: y => y, projects: [] });
+  const html = inboxPanel('needs', { items: [HELD] }, { now: Date.parse('2026-12-03T11:00:00Z'), sanitize: y => y, projects: [] });
   assert.match(html, /<article class="q[^"]*" id="q-Q-1">[\s\S]*Q-1 resolved/);
   assert.match(html, /class="small qans"><b>\(any\)<\/b>/, 'the answer line');
   assert.match(html, /<li class="qmsg ctl qclosing" id="qm-Q-1-5">[\s\S]*Ruled in your words, any number\./, 'the closing reply, marked');
   assert.match(html, /<button class="primary" data-act="got-it" data-project="p" data-id="Q-1" data-seen="5"><svg[^>]*>.*?<\/svg>Got it<\/button>/, 'B12: the tick and the words');
-  assert.doesNotMatch(html, /role="radio|data-act="answer|<textarea|id="inbox-resolved"/);
+  assert.doesNotMatch(html, /role="radio|data-act="answer|<textarea|id="qr-/);
   assert.equal(needsYou([HELD]), 1, 'an unread closing reply needs you: one count everywhere');
   const home = renderThread(homeEvents({ needs: [HELD] }), { project: 'p' });
   assert.match(home, /RESOLVED[\s\S]*more than one main gun\?[\s\S]*Ruled in your words, any number\.[\s\S]*data-act="got-it"[^>]*data-seen="5"/);

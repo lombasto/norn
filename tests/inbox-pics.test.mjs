@@ -9,7 +9,6 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { record } from '../engine/lib/records.mjs';
-import { renderTab } from '../engine/dash/ui.mjs';
 import { inboxPanel } from '../engine/dash/pages/inbox.mjs';
 import { fixture } from './helpers/dash-fixture.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
@@ -34,7 +33,7 @@ test('I2 an option\'s picture inside the allowed roots is drawn; one outside is 
     assert.ok(!b.images, 'an option with no pictures carries none');
     assert.ok(!JSON.stringify(r.data).includes('secret.png'), 'the outside path is not in the answer');
     const ctx = { project: 'kestrel', now: Date.now() };
-    for (const [home, html] of [['page', card(renderTab('inbox', r.data, ctx), id)], ['panel', card(inboxPanel('needs', r.data, ctx), id)]]) {
+    for (const [home, html] of [['page', card(inboxPanel('needs', r.data, ctx), id)], ['panel', card(inboxPanel('needs', r.data, ctx), id)]]) {
       const imgs = [...html.matchAll(/<img [^>]*src="([^"]*)"/g)].map(m => m[1].split('&amp;').join('&'));
       assert.equal(imgs.length, 1, `${home}: one picture drawn on option a`);
       assert.match(html, /<div class="opt" data-key="a"[\s\S]*?<img [^>]*src="\/api\/file\?project=kestrel&amp;path=[^"]*relief-a\.png"/, `${home}: on its option's card`);

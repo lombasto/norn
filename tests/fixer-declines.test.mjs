@@ -9,6 +9,7 @@ import path from 'node:path';
 import { fixResult, fixCards, verdictIds, fixPlan, fixDeclines, markDeclines, findingSig, fixerSigs, sigsFile, DECLINE_LANE } from '../engine/lib/fixer.mjs';
 import { fixSheet, guardSummary } from '../engine/dash/guardparts.mjs';
 import { renderTab } from '../engine/dash/ui.mjs';
+import { inboxPanel } from '../engine/dash/pages/inbox.mjs';
 import { suggest, paragraphs } from '../engine/lib/instructions.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 import { record } from '../engine/lib/records.mjs';
@@ -49,7 +50,7 @@ test('a fixer run that skipped every finding with a reason is declined, not fail
   const w = world(), [c] = fixCards(w.items);
   assert.deepEqual([c.state, c.fail, c.n], ['declined', null, 0]);
   assert.deepEqual(verdictIds(c), { ids: IDS, open: [] }, 'closing a declined card resolves its findings: the plan never re-offers them');
-  const page = renderTab('inbox', { items: [{ type: 'fixresult', id: c.run, project: 'solve-shack', card: c }] }, { project: 'solve-shack' });
+  const page = inboxPanel('needs', { items: [{ type: 'fixresult', id: c.run, project: 'solve-shack', card: c }] }, { project: 'solve-shack' });
   assert.match(page, /<span class="chip[^"]*">declined<\/span> <b>Fixer result RUN-180/);
   assert.doesNotMatch(page, /failed: no parsable hunk/);
   assert.doesNotMatch(page, /data-choice="apply"/); assert.match(page, /data-choice="discard"[^>]*>Close</);

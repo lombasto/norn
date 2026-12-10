@@ -10,7 +10,7 @@ import { possibleAnswers } from '../engine/lib/qreconcile.mjs';
 import { digest } from '../engine/lib/digest.mjs';
 import { renderDigest } from '../engine/lib/views.mjs';
 import { handle } from '../engine/lib/mcp.mjs';
-import { renderTab } from '../engine/dash/ui.mjs';
+import { inboxPanel } from '../engine/dash/pages/inbox.mjs';
 import { fixture } from './helpers/dash-fixture.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
@@ -172,7 +172,7 @@ test('dashboard Inbox: the Q card shows the hint and a one-tap "already answered
     const item = (await f.get('/api/inbox')).data.items.find(i => i.id === q);
     assert.equal(item.answered_by?.id, dec);
     assert.equal(item.answered_by?.words, 'Agreed, C');
-    const html = renderTab('inbox', { items: [item] }, { project: f.pa.name });
+    const html = inboxPanel('needs', { items: [item] }, { project: f.pa.name });
     assert.match(html, new RegExp(`data-act="answer-from"[^>]*data-from="${dec}"`));
     assert.match(html, new RegExp(`already answered in ${dec}`));
     assert.match(html, /Agreed, C/);

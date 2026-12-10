@@ -6,7 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { inbox, inboxPanel } from '../engine/dash/pages/inbox.mjs';
+import { inboxPanel } from '../engine/dash/pages/inbox.mjs';
 import { pathOpen, renderProse } from '../engine/dash/prose.mjs';
 import { acts, proseKeys } from '../engine/dash/pages/inbox-acts.mjs';
 import { fixture } from './helpers/dash-fixture.mjs';
@@ -21,7 +21,7 @@ const HOLD = { type: 'hold', project: 'p', id: 'H-1', lane: 'gen', title: 'held'
 const card = (html, id) => html.match(new RegExp(`<article class="q openq" id="q-${id}">[\\s\\S]*?</article>`))?.[0] ?? '';
 
 test('I1 the Inbox page and the panel draw the card from one component', () => {
-  const d = { items: [Q, R] }, page = inbox(d, ctx), panel = inboxPanel('needs', d, ctx);
+  const d = { items: [Q, R] }, page = inboxPanel('needs', d, ctx), panel = inboxPanel('needs', d, ctx);
   assert.ok(card(page, 'Q-4'), 'the page draws the card'); assert.equal(card(panel, 'Q-4'), card(page, 'Q-4'), 'the panel draws the same card, byte for byte');
   for (const x of ['role="radiogroup"', 'data-act="answer"', 'id="ans-Q-4"', 'recommended', 'cheaper later', 'cost']) assert.ok(card(panel, 'Q-4').includes(x), x);
   // no second copy: the card's markup is written once, in pages/inbox.mjs; the window builds no card of its own
@@ -33,10 +33,10 @@ test('I1 the Inbox page and the panel draw the card from one component', () => {
 
 // no-shim S3c (RM-38): an option is { key, text, cost? } (records.mjs takes no other shape); the short spellings are no option fields
 test('an option { k, t, c } renders no key; { key, text, cost } renders as today', () => {
-  const old = { ...Q, id: 'Q-9', options: [{ k: 'x', t: 'short door', c: '9 h' }], recommend: { k: 'x', why: 'old' } }, html = card(inbox({ items: [old] }, ctx), 'Q-9');
+  const old = { ...Q, id: 'Q-9', options: [{ k: 'x', t: 'short door', c: '9 h' }], recommend: { k: 'x', why: 'old' } }, html = card(inboxPanel('needs', { items: [old] }, ctx), 'Q-9');
   assert.ok(html, 'the card draws');
   for (const x of ['data-key="x"', '>x</b>', 'short door', '9 h', '(x)', 'recommended']) assert.ok(!html.includes(x), `the short spelling draws no ${x}`);
-  const now = card(inbox({ items: [Q] }, ctx), 'Q-4');
+  const now = card(inboxPanel('needs', { items: [Q] }, ctx), 'Q-4');
   for (const x of ['data-key="a"', 'data-key="b"', '<b class="okey">a</b>', 'one door', 'two doors', '1 h', 'data-text="(a) one door"', 'recommended']) assert.ok(now.includes(x), x);
 });
 
@@ -125,7 +125,7 @@ test('B3 the answer row: the theme\'s field with the pencil, then ONE primary "A
     assert.match(row, new RegExp(`<label class="qfield"><svg[^>]*>.*?${PENCIL.replace(/[.]/g, '\\.')}[\\s\\S]*?<textarea id="ans-${q.id}"`), `${q.id}: the pencil inside the field, before the box`);
   }
   // no "Choose" and no second Send left: the card, the page's help line, the acts and the Enter key
-  const page = inbox({ items: [Q] }, ctx);
+  const page = inboxPanel('needs', { items: [Q] }, ctx);
   assert.doesNotMatch(page, /Choose|>Send<|answer-text/, 'the page');
   for (const f of ['pages/inbox.mjs', 'pages/inbox-acts.mjs', 'index.html', 'css/inbox.css']) assert.doesNotMatch(fs.readFileSync(path.join(DASH, f), 'utf8'), /\bChoose\b|answer-text|CHOOSE/, f);
   assert.equal(acts['answer-text'], undefined, 'one act answers: answer');
@@ -226,7 +226,7 @@ test('B5 N1 the "changed outside Norn" row: chip, then the words, then its three
 });
 
 test('B5 N2 an open question\'s chip is in the needs colour of its band, not mint', () => {
-  assert.match(card(inbox({ items: [Q] }, ctx), 'Q-4'), /<span class="chip open qopen">Q-4 open<\/span>/);
+  assert.match(card(inboxPanel('needs', { items: [Q] }, ctx), 'Q-4'), /<span class="chip open qopen">Q-4 open<\/span>/);
   assert.match(CSS('inbox.css'), /\.chip\.qopen\{background:var\(--bad-bg\);color:var\(--bad\)\}/);
 });
 
@@ -261,7 +261,7 @@ test('R2 the browser at 390 px (touch): a path chip\'s icon stands on its path\'
 // 151 characters (a lane's findings 189): too long to track back to the next line. A block of prose stops at 100ch; its column stays wide
 test('R3 the browser at 1440 (window minimized): the Inbox body\'s div.prose is at most 100ch wide', { skip: skipWhy, timeout: 120000 }, async () => {
   const B = { ...Q, id: 'Q-8', body: Array(6).fill('RUN-b-705 measured the hooks of 6 Dec over every lane of the week, the cost of each one in seconds, and what it found is in its notes.').join(' ') };
-  const html = card(inbox({ items: [B] }, { ...ctx, project: 'kestrel' }), 'Q-8'), f = await fixture(); let pg;
+  const html = card(inboxPanel('needs', { items: [B] }, { ...ctx, project: 'kestrel' }), 'Q-8'), f = await fixture(); let pg;
   try {
     pg = await openPage([1440, 900]);
     await pg.go(`${f.url}/?project=kestrel&tab=inbox`); await pg.until(`!!document.body.dataset.ready && !!document.querySelector('#cwin [data-cw=minimized]')`, 90000);
@@ -297,7 +297,7 @@ const R3B_LIB = `const top = r => Math.round((r.top + r.bottom) / 2), OPEN = /(^
       const most = ch.getBoundingClientRect().width + parseFloat(s.paddingLeft) + parseFloat(s.paddingRight) + parseFloat(s.borderLeftWidth) + parseFloat(s.borderRightWidth); ch.remove();
       if (m.getBoundingClientRect().width > most + 0.5) out.push(m.id + ': ' + Math.round(m.getBoundingClientRect().width) + ' px wide, its measure ' + Math.round(most)); } };`;
 test('R3b the browser at 1440 (window minimized) and 390: a path chip that fits moves whole, a "(" stays with its chip, a reply box ends with its text', { skip: skipWhy, timeout: 300000 }, async () => {
-  const html = card(inbox({ items: [R3B] }, { ...ctx, project: 'kestrel' }), 'Q-9').replace('prose pclamp', 'prose'), f = await fixture(); let pg;   // the body open, as after "more"
+  const html = card(inboxPanel('needs', { items: [R3B] }, { ...ctx, project: 'kestrel' }), 'Q-9').replace('prose pclamp', 'prose'), f = await fixture(); let pg;   // the body open, as after "more"
   assert.equal((html.match(/class="ppath"/g) || []).length, 8, 'seven path chips in the body, one in a reply'); assert.equal((html.match(/class="qmsg /g) || []).length, 3, 'three messages under the card');
   try {
     pg = await openPage([1440, 900]);

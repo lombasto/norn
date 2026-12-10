@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { renderTab } from '../engine/dash/ui.mjs';
+import { inboxPanel } from '../engine/dash/pages/inbox.mjs';
 import { guardSummary } from '../engine/dash/guardparts.mjs';
 import { record } from '../engine/lib/records.mjs';
 import { fixture } from './helpers/dash-fixture.mjs';
@@ -19,7 +20,7 @@ const card = (over = {}) => ({ run: 'RUN-7', directive: 'DIR-4', dec: 'DEC-9', c
   left: 50, more: 2, ...over });
 
 test('the result card: every file with Skip this file, every hunk as a diff, Apply all n, Discard, the rest tap', () => {
-  const page = renderTab('inbox', { items: [{ type: 'fixresult', id: 'RUN-7', project: 'kestrel', card: card(), created: '2026-11-17T07:00:00Z' }] }, { project: 'kestrel', now: Date.parse('2026-11-17T08:00:00Z') });
+  const page = inboxPanel('needs', { items: [{ type: 'fixresult', id: 'RUN-7', project: 'kestrel', card: card(), created: '2026-11-17T07:00:00Z' }] }, { project: 'kestrel', now: Date.parse('2026-11-17T08:00:00Z') });
   assert.equal((page.match(/class="fxcard/g) || []).length, 1, 'ONE card');
   for (const f of ['CLAUDE.md', 'AGENTS.md']) assert.match(page, new RegExp(`data-act="fx-skip"[^>]*data-file="${f}"`), `Skip this file for ${f}`);
   assert.equal((page.match(/Skip this file/g) || []).length, 2);
@@ -29,13 +30,13 @@ test('the result card: every file with Skip this file, every hunk as a diff, App
   assert.match(page, /data-act="fixresult"[^>]*data-choice="discard"/);
   assert.match(page, /3 drafted · 1 skipped/); assert.ok(page.includes('the owner file'), 'a skip says why');
   assert.match(page, /data-act="fixall-rest"[^>]*data-dir="DIR-4"[^>]*>50 left: send the fixer for the rest \(2 runs\)/);
-  const none = renderTab('inbox', { items: [{ type: 'fixresult', id: 'RUN-7', project: 'kestrel', card: card({ more: 0 }) }] }, { project: 'kestrel' });
+  const none = inboxPanel('needs', { items: [{ type: 'fixresult', id: 'RUN-7', project: 'kestrel', card: card({ more: 0 }) }] }, { project: 'kestrel' });
   assert.doesNotMatch(none, /fixall-rest/, 'no rest tap while approved runs remain or nothing is left');
 });
 
 test('a run with no parsable hunk: the card says failed, Discard only; the Slop page never says "with the fixer" for it', () => {
   const bad = card({ state: 'failed', files: [], n: 0, status: [{ id: 'I-1', state: 'missing' }], more: 0 });
-  const page = renderTab('inbox', { items: [{ type: 'fixresult', id: 'RUN-7', project: 'kestrel', card: bad }] }, { project: 'kestrel' });
+  const page = inboxPanel('needs', { items: [{ type: 'fixresult', id: 'RUN-7', project: 'kestrel', card: bad }] }, { project: 'kestrel' });
   assert.match(page, /failed: no parsable hunk/);
   assert.doesNotMatch(page, /data-choice="apply"/); assert.match(page, /data-choice="discard"/);
   const g = { project: 'kestrel', rows: [], total: 0, sent: [{ id: 'DEC-9', directive: 'DIR-4', n: 4, open: 4, fixer: { at: 'failed', run: 'RUN-7', left: 4, more: 0 } }], fixcards: [bad] };
