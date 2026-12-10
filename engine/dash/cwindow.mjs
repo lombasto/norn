@@ -52,6 +52,13 @@
 // place under the thumb; the keys up it goes and the box is the last row. Its head keeps the mark, the project, the state and "..." only
 // (no place button: Close is the way to the bar). The box is the "/" menu's containing block, and the menu takes the thread's height, read
 // in the box's own events. A Stop clicked reads "Stopping" and stays off until the status says the turn ended.
+// X2e r3 (Q-b-179): the words typed in the window's boxes - the chat box and every text box a card of the panel draws - live in ONE place,
+// the window's `typed` map, keyed by the window's project (shows; never the page: the window is the same on every page) and the box's id.
+// Noted on each input; put back by put() when a read draws the panel anew, and in the chat box when the project changes; handed over a
+// reload by the index (kept() into reloadKeep's sessionStorage, keep() at the boot, before the first fill), with the panel's view and the
+// sheet's tab, so the box's view is shown again. The index's unsaved() asks keeps(el): kept words never hold the self-reload. A send drops
+// its box's words (drop); a box a fill of its view no longer draws (the question answered meanwhile) drops them too. Not the index's
+// S.drafts: those are #main's, keyed by the page, rebuilt by every page paint; the window is never rebuilt and is no page's.
 import { HOME_FILTERS, chatHead, sentState } from './home.mjs';
 import { icon } from './icons.mjs';
 import { esc } from './cells.mjs';
@@ -104,13 +111,14 @@ function load(store) {
  *  inbox (view) -> Promise<HTML> the panel's view, drawn (el) after each panel paint (index.html: the answer marks, the prose chips),
  *  home (project) -> Promise<GET /api/home> the feed, view { side, status, filter, back } the conversation's, menu (text, status) -> HTML the "/" menu,
  *  open (p) the window's project changed to one with a conversation (M1b: re-point the chat), later (fn, ms) setTimeout, fail (error) a feed read that failed, headDrawn () the head redrawn with a choice kept in its selects }
- *  -> { el, bar, box, mode, fed, shows, set, page, project, projects, status, count, paint, move, size, place, question, sent, inboxPoke, feedPoke, slash } */
+ *  -> { el, bar, box, mode, fed, shows, set, project, projects, status, count, paint, move, size, place, question, sent, inboxPoke, feedPoke, slash, keeps, kept, keep, drop } */
 export function createWindow({ doc = globalThis.document, win = globalThis.window, store = globalThis.localStorage, chat, last = () => '', stop = () => {}, now = () => Date.now(), every = (fn, ms) => globalThis.setInterval(fn, ms), clear = h => globalThis.clearInterval(h), top = () => 0, inbox: read = null, drawn = () => {},
   home = null, view: conv = null, menu = null, later = (fn, ms) => globalThis.setTimeout(fn, ms), fail = () => {}, headDrawn = () => {}, open = () => {} } = {}) {
   const s = { mode: win.innerWidth > PHONE ? 'docked' : 'minimized', open: 'docked', x: null, y: null, w: FLOAT_W, h: FLOAT_H, panel: false, filter: 'all', pick: null, ...load(store) };
   let hosting = false, fSeq = 0, fOut = false, fAgain = false, fed = null, approvals = 0, hOn = false, hHtml = null, act = 0;   // hOn: the "..." head shown; hHtml its last markup; act: the "/" menu's active row   // X2a: the window hosts the conversation (its feed read on the change), the feed's read number / one out / a poke meanwhile, its last status, its approvals
   let view = 'needs', qOn = null, qGo = false, pOn = false, seq = 0, html = null;   // the panel's view, the question a link opened it on (qGo: not yet brought into view), the panel shown, its read's number, its last HTML
   let sent = null, proj = '', st = {}, n = 0, ticker = null, drag = null, resizing = false, placed = null, rootDock = null, rootTop = null, rootBar = null, pane = 'chat', kb = { top: 0, bottom: 0 }, stopped = false, hp = '', names = null, swKey = null;   // hp: the header's project, names: the registered ones (M1b); sent: a taken send its turn has not shown yet (X2c); pane: the sheet's tab; kb: keyboard()
+  const typed = new Map(), at = id => `${proj}|${id}`;   // X2e r3: `${project}|${box id}` -> { id, v: its words, view: the panel view that drew it (null: the chat box) }
   const mk = (tag, cls, text) => { const x = doc.createElement(tag); if (cls) x.className = cls; if (text) x.textContent = text; return x; };
   const el = mk('div', 'cw'); el.id = 'cwin'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', 'Controller'); el.hidden = true;
   const bar = mk('div', 'cw-bar'); bar.setAttribute('role', 'button'); bar.setAttribute('tabindex', '0'); bar.title = 'Open the controller';
@@ -153,6 +161,7 @@ export function createWindow({ doc = globalThis.document, win = globalThis.windo
   form.appendChild(box); form.appendChild(stopB); form.appendChild(send); form.appendChild(slashEl); form.addEventListener('submit', e => e.preventDefault());   // the menu hangs above the box (base.css .slashmenu)
   for (const x of [bar, head, inbox, cHead, filters, pick, body, form, tabs]) el.appendChild(x);   // the panel before the conversation (F21: the Tab order reaches it first); the box, then the phone's tab row (B6: the nav's place; the keys up, it goes and the box is the foot)
   body.appendChild(chat); doc.body.appendChild(el);   // X2c: the conversation's one home, from the first paint
+  el.addEventListener('input', e => note(e.target));   // X2e r3: the box's words into the one store
 
   const save = () => { try { store.setItem(KEY, JSON.stringify({ pick: s.pick, mode: s.mode, open: s.open, x: s.x, y: s.y, w: s.w, h: s.h, panel: s.panel, filter: s.filter })); } catch { /* private mode, a full quota: kept for this page only */ } };
   const shown = () => layout(s, win.innerWidth, win.innerHeight);
@@ -240,21 +249,27 @@ export function createWindow({ doc = globalThis.document, win = globalThis.windo
     if (!pOn || !read) return; const n0 = ++seq, v = view;
     let h; try { h = await read(v); } catch (e) { if (n0 === seq) { html = null; list.textContent = `Could not read the inbox: ${e?.message ?? e}`; } return; }
     if (n0 !== seq || !pOn) return;
-    put(h);
+    put(h, v);
     // the question a link opened it on: marked, and brought into view once (a later read does not scroll him back); answered since, it is under Resolved
     // X2d: an id that is no question is a card's own element id (the strip's slow word: inbox-speed)
     const q = qOn && (list.querySelector?.(`#q-${qOn}`) ?? list.querySelector?.(`#qr-${qOn}`) ?? list.querySelector?.(`#${qOn}`));
     if (q) { q.classList.add('hit'); q.setAttribute('aria-current', 'true'); if (qGo) { qGo = false; q.scrollIntoView?.({ block: 'start' }); } }
     else if (qGo && v === 'needs' && /^Q-/.test(qOn) && list.querySelector) { view = 'resolved'; place(); fill(); }
   }
-  // the same HTML is not drawn again (a selected card, a caret stay); a new one keeps the words in its answer boxes and its scroll place
-  function put(h) {
+  // the same HTML is not drawn again (a selected card, a caret stay); a new one gets its boxes' words from typed (a re-read and a reload
+  // alike), the focused box its caret, the list its scroll place. A kept box of this view the new HTML does not draw is gone: its words go
+  function put(h, v) {
     if (h === html) return; html = h;
-    const boxes = [...(list.querySelectorAll?.('textarea[id]') ?? [])].map(t => [t.id, t.value, doc.activeElement === t ? [t.selectionStart, t.selectionEnd] : null]), y = list.scrollTop;
+    const f = [...(list.querySelectorAll?.('textarea[id]') ?? [])].find(t => doc.activeElement === t), sel = f && [f.id, f.selectionStart, f.selectionEnd], y = list.scrollTop;
     list.innerHTML = h;
-    for (const [id, v, sel] of boxes) { const t = list.querySelector?.('#' + id); if (!t) continue; t.value = v; if (sel) { t.focus(); t.setSelectionRange(...sel); } }
+    for (const t of list.querySelectorAll?.('textarea[id]') ?? []) { const x = typed.get(at(t.id)); if (x) t.value = x.v; }
+    for (const [k, x] of typed) if (x.view === v && k === at(x.id) && list.querySelector && !list.querySelector('#' + x.id)) typed.delete(k);
+    const t = sel && list.querySelector?.('#' + sel[0]); if (t) { t.focus(); t.setSelectionRange(sel[1], sel[2]); }
     list.scrollTop = y; drawn(list);
   }
+  // X2e r3: a box of the window with an id: its words noted under the window's project (empty: nothing to keep)
+  function note(t) { if (!t?.id || t.tagName !== 'TEXTAREA' || !el.contains(t)) return; if (t.value) typed.set(at(t.id), { id: t.id, v: t.value, view: t === box ? null : view }); else typed.delete(at(t.id)); }
+  const boxPut = () => { const x = typed.get(at(box.id)); if (x) box.value = x.v; return !!x; };
   function set(m, focus = true) {
     if (!MODES.includes(m)) return;
     const was = shown().mode; s.mode = m; if (m !== 'minimized') s.open = m; save(); place();
@@ -265,7 +280,7 @@ export function createWindow({ doc = globalThis.document, win = globalThis.windo
   const picked = () => { const k = s.pick; return k && hp && hp !== 'all' && k.on === hp && (!names || names.includes(k.to)) ? k.to : hp; };
   function follow() {
     const was = proj, on = pOn, host = hosting; proj = picked(); const moved = proj !== was;
-    if (moved) { if (proj && proj !== 'all') open(proj); html = null; fSeq++; fOut = fAgain = false; fed = null; approvals = 0; if (was) { qOn = null; qGo = false; delete inbox.dataset.q; } }
+    if (moved) { if (proj && proj !== 'all') { open(proj); if (!boxPut() && was) box.value = ''; } html = null; fSeq++; fOut = fAgain = false; fed = null; approvals = 0; if (was) { qOn = null; qGo = false; delete inbox.dataset.q; } }
     place(); if (moved && proj && on) fill(); if (moved && host && hosting) feed();
   }
   function pickTo(p) { if (!names?.includes(p) || !hp || hp === 'all') { sw.value = proj; return; } s.pick = p === hp ? null : { on: hp, to: p }; save(); follow(); }   // a name not registered is no pick
@@ -321,5 +336,14 @@ export function createWindow({ doc = globalThis.document, win = globalThis.windo
     feedPoke() { if (hosting) feed(); },
     /** X2a: the "/" menu again (index.html: the box emptied by a send) */
     slash,
+    /** X2e r3: a box of the window whose words the window keeps (index.html unsaved: they live through a reload) */
+    keeps: t => !!t?.id && el.contains(t) && typed.get(at(t.id))?.v === t.value,
+    /** X2e r3: what a reload hands over (index.html reloadKeep): the typed words, the panel's view and the sheet's tab (not kept per device) */
+    kept: () => ({ typed: [...typed], view, pane }),
+    /** X2e r3: ... and takes back at the boot, before the first fill: the chat box at once, a panel box by the fill that draws it */
+    keep(k) { for (const [key, x] of k?.typed ?? []) if (x?.id && typeof x.v === 'string') typed.set(key, x);
+      if (VIEWS.some(w => w[0] === k?.view)) view = k.view; if (k?.pane === 'inbox' || k?.pane === 'chat') pane = k.pane; boxPut(); place(); },
+    /** X2e r3: a box's words sent (index.html chatSend, inbox-acts go): not put back by a re-read or the next reload */
+    drop(id) { typed.delete(at(id)); },
   };
 }

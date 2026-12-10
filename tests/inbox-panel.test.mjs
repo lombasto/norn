@@ -60,7 +60,7 @@ function withDoc(value, fn) {
   globalThis.document = { getElementById: id => (id === 'ans-Q-4' ? box : null), querySelectorAll: () => [], activeElement: null };
   return Promise.resolve(fn(box)).finally(() => { globalThis.document = was; });
 }
-const ctl = posts => ({ S: { project: 'p' }, post: async (url, body) => { posts.push([url, body]); return { ok: true }; }, render: async () => {}, err() {}, step() {}, draftDrop() {} });
+const ctl = posts => ({ S: { project: 'p' }, post: async (url, body) => { posts.push([url, body]); return { ok: true }; }, render: async () => {}, err() {}, step() {}, cwDrop() {} });
 const picked = { dataset: { act: 'answer', id: 'Q-4', project: 'p', choice: 'b', text: '(b) two doors' } };
 
 test('I1 Answer on a picked card posts the option key and his typed words unchanged', async () => {

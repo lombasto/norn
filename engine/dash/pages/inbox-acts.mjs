@@ -90,11 +90,11 @@ export function answerPaint(fade = true) {
 // one POST /api/answer for the outbox entry of question id; a refusal leaves it failed (its Retry sends it again)
 async function go(c, id, x) {
   if (!out.send(id, x)) return;
-  if (x.typed) { const box = document.getElementById('ans-' + id); if (box && box.value.trim() === x.text.trim()) box.value = ''; c.draftDrop(null, '#ans-' + id); }   // the words move from the box to the thread
+  if (x.typed) { const box = document.getElementById('ans-' + id); if (box && box.value.trim() === x.text.trim()) box.value = ''; c.cwDrop('ans-' + id); }   // the words move from the box to the thread (and out of the window's kept words)
   answerPaint(); c.step('pending:answer');
   try { await c.post('/api/answer', { project: x.project, id, ...x.body }); }
   catch (e) { out.fail(id, e.message, { stale: e.stale }); answerPaint(); c.err(e.message); return; }   // stale: home.mjs createPost
-  if (x.draft && !x.typed) c.draftDrop(null, '#ans-' + id);   // a picked answer closes the question: its box's draft goes too
+  if (x.draft && !x.typed) c.cwDrop('ans-' + id);   // a picked answer closes the question: its box's draft goes too
   out.ok(id); if (x.act === 'answer') picked.delete(id); c.err(''); await c.render(); answerPaint();   // the old page keeps its mark until the repaint; a failed refetch clears it here
 }
 // text: the typed words (typed) or a picked card's "(b) text" - either stands in the thread from the tap on

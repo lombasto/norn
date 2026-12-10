@@ -909,11 +909,12 @@ test('B14 index.html\'s one click listener hands the click to the act (its point
 // the body: a panel answer box or the chat box holding words held the self-reload for ever (unsaved), and the refused send's "Reload (your
 // text is kept)" emptied them. The window's own store keeps them now: noted on input, keyed by the window's project, handed over a reload
 // (kept / keep), put back in the chat box at once and in a panel box by the fill that draws it, dropped on a send or when the box is gone.
-// the panel's list on the fake: its markup's textareas as nodes (an id each, in the window for its events)
+// the panel's list on the fake: its markup's elements with an id as nodes (in the window for its events); querySelectorAll = its textareas
 function boxesOn(cw) {
   const list = cw.el.find(c => c.classList.contains('cw-inlist')); let h = '', kids = [];
-  Object.defineProperty(list, 'innerHTML', { configurable: true, get: () => h, set: v => { h = v; kids = [...String(v).matchAll(/<textarea id="([^"]+)"/g)].map(m => { const t = new El('textarea'); t.id = m[1]; t.parentNode = list; return t; }); } });
-  list.querySelectorAll = () => kids; list.querySelector = s => kids.find(t => '#' + t.id === s) ?? null; return () => kids;
+  Object.defineProperty(list, 'innerHTML', { configurable: true, get: () => h, set: v => { h = v; kids = [...String(v).matchAll(/<([a-z]+) id="([^"]+)"/g)].map(m => { const t = new El(m[1]); t.id = m[2]; t.parentNode = list; return t; }); } });
+  const boxes = () => kids.filter(t => t.tagName === 'TEXTAREA');
+  list.querySelectorAll = boxes; list.querySelector = s => kids.find(t => '#' + t.id === s) ?? null; return boxes;
 }
 const viaJSON = x => JSON.parse(JSON.stringify(x));   // sessionStorage's road
 

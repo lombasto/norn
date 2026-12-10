@@ -533,7 +533,7 @@ function chatPaint() {
 // text: the box's words (Enter, Send) or a refused send's (its Retry)
 async function chatSend(text = chatBox().value.trim()) {
   if (!text || !chatOut.send('chat', { text })) return;
-  const t = chatBox(); if (t.value.trim() === text) { t.value = ''; cwin.slash(); }   // the words move from the box to the thread
+  const t = chatBox(); if (t.value.trim() === text) { t.value = ''; cwin.drop(t.id); cwin.slash(); }   // the words move from the box to the thread
   chatView.sent(); chatPaint(); step('pending:chat');   // the owner's own words: in view (the view goes to its end, B9)
   try { const r = await post('/api/chat/send', { project: cwin.shows, text });
     chatOut.ok('chat'); if (!r?.command) cwin.sent();
@@ -677,7 +677,8 @@ function openStream() {
 // reloads the page by itself once nothing would be lost: no send in flight, no panel open, no box holding text that is no draft, no hand
 // typing (TYPED_MS). No timer loop: the check runs when a hold can end - a keystroke's rest, a click or key (a panel closes), a send
 // settling - and reads the page only, never the server. The reload keeps the drafts, the focus and the scroll (sessionStorage, taken
-// once at boot); the URL keeps the tab, the project and the open run. ----
+// once at boot); the URL keeps the tab, the project and the open run. X2e r3: a box of the controller window (on the body, outside #main)
+// is a draft the window keeps (cwindow.mjs typed: cwin.keeps / kept / keep), handed over the same reload and given back before its first fill. ----
 const KEEP = 'norn-reload-keep', TYPED_MS = 3000, OVERLAYS = 'body > aside, #more-sheet, #dupask, #pause-pop, #reach-pop';
 let bootSeen = BOOT, older = false, newerT = null;
 const newerSoon = (ms = 0) => { if (!older) return; clearTimeout(newerT); newerT = setTimeout(newerCheck, ms); };
@@ -686,9 +687,9 @@ for (const k of ['click', 'keydown']) document.addEventListener(k, () => newerSo
 const textBox = el => el.matches('textarea, input:is(:not([type]),[type=text],[type=search],[type=number],[type=url],[type=email],[type=tel])');
 // a box a reload would empty: shown, its words not the ones the page drew, not kept as a draft (the roadmap filters live in the URL)
 const unsaved = () => [...document.querySelectorAll('textarea, input')].some(el => textBox(el) && el.value !== el.defaultValue && !el.closest('[hidden]') && !el.matches('[data-rmf]')
-  && !(draftEl(el) && !el.matches(DRAFT_SKIP) && S.drafts.get(draftId(draftKey(el))) === el.value));
+  && !(draftEl(el) && !el.matches(DRAFT_SKIP) && S.drafts.get(draftId(draftKey(el))) === el.value) && !cwin.keeps(el));
 function reloadKeep() {
-  try { sessionStorage.setItem(KEEP, JSON.stringify({ drafts: [...S.drafts], keep: draftsKeep(), y: scrollY })); } catch { /* private mode: the URL only */ }
+  try { sessionStorage.setItem(KEEP, JSON.stringify({ drafts: [...S.drafts], cw: cwin.kept(), keep: draftsKeep(), y: scrollY })); } catch { /* private mode: the URL only */ }
   location.reload();
 }
 function newerCheck() {
@@ -736,7 +737,7 @@ const ACTS = { ...laneActs, ...runActs, ...contextActs, ...spendActs, ...slopAct
 // page's own acts this file's ('/')
 const ACT_MODS = [['/pages/lanes-acts.mjs', laneActs], ['/pages/runs-acts.mjs', runActs], ['/pages/context-acts.mjs', contextActs], ['/pages/spend-acts.mjs', spendActs], ['/pages/slop-acts.mjs', slopActs], ['/pages/inbox-acts.mjs', inboxActs], ['/pages/ledger-acts.mjs', ledgerActs], ['/pages/dwarves-acts.mjs', dwarfActs]];
 for (const [k, f] of Object.entries(ACTS)) { const u = ACT_MODS.find(([, a]) => a[k] === f)?.[0] || '/'; ACTS[k] = (b, c, e) => { useCount.count(u, k); return f(b, c, e); }; }
-const C = { S, render: () => render(), get, post, $, go: g => goTo(g), act, err, step, draftDrop, tabUrl, lanesRepaint, runsRepaint, feedGo: (p, r) => feedGo(p, r), openStream: () => openStream(), openSrc: (f, l) => openSrc(f, l), sanitize };
+const C = { S, render: () => render(), get, post, $, go: g => goTo(g), act, err, step, cwDrop: id => cwin.drop(id), tabUrl, lanesRepaint, runsRepaint, feedGo: (p, r) => feedGo(p, r), openStream: () => openStream(), openSrc: (f, l) => openSrc(f, l), sanitize };
 // ---- roadmap edit drawer (META-ROADMAP S3): a row's / theme's "..." or + Add opens it; each action = one POST /api/roadmap/<op>
 // (the page token, one record by dashboard). The reply's tree repaints the tab and the drawer at once; every other tab gets the
 // append through the state stream. A 409 (the item or the order moved on) says so and offers Reload: nothing was written.
@@ -1226,11 +1227,11 @@ document.addEventListener('click', e => {
   if (S.wk.open && !e.target.closest?.('#wk-list')) wkSet({ ...wkState(), open: false });
 });
 (async () => {
+  const kept = keptTake(); if (kept?.cw) cwin.keep(kept.cw);   // inbox-live S4: a self-reload's drafts, focus and scroll; the window's words before its first fill (the projects' load sets its project)
   try {
     step('projects'); await loadProjects();
   } catch (e) { err('Cannot load projects: ' + e.message); return; }
   step('stream'); if (S.project) openStream(); else S.tab = 'adopt';
-  const kept = keptTake();   // inbox-live S4: a self-reload's drafts, focus and scroll
   await render(); if (kept) keptPut(kept);
 })();
 </script>
