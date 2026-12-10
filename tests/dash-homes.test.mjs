@@ -157,13 +157,13 @@ test('norn runs --homes: b\'s run from its copy, "on b", lane in this home\'s fo
   } finally { await f.done(); }
 });
 
-test('the browser: Roadmap, Inbox, Runs and Ledger show "on b" and do not scroll sideways at 390 px; the Roadmap row\'s $ (S4a) too', { skip: skipWhy, timeout: 240000 }, async () => {
+test('the browser: Roadmap, Runs, Ledger, Lanes and the sheet\'s inbox panel show "on b" and do not scroll sideways at 390 px; the Roadmap row\'s $ (S4a) too', { skip: skipWhy, timeout: 240000 }, async () => {
   const f = await fx();
   homePriced(f); await f.restart();   // a fresh dashboard: its first tree has the priced run
   const pg = await openPage([390, 844]);
   try {
     await pg.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
-    for (const tab of ['roadmap', 'inbox', 'runs', 'ledger', 'lanes']) {
+    for (const tab of ['roadmap', 'runs', 'ledger', 'lanes']) {
       await pg.go(`${f.url}/?project=kestrel&tab=${tab}`);
       assert.ok(await pg.until(`document.body.dataset.ready === '${tab}' && [...document.querySelectorAll('.chip.onhome')].some(x => x.textContent === 'on b')`, 90000), `${tab} shows "on b"`);
       if (tab === 'roadmap') assert.ok(await pg.ev(`[...document.querySelectorAll('.rmi .mute span[title]')].some(x => x.textContent === '$12' && x.title.startsWith('$12 over 1 ended run'))`), 'b\'s item shows its $ (S4a)');
@@ -171,5 +171,10 @@ test('the browser: Roadmap, Inbox, Runs and Ledger show "on b" and do not scroll
       // the chip once shared the class "home" with the Home page grid, which made every chip (and its row) a screen tall
       assert.ok(await pg.ev(`Math.max(...[...document.querySelectorAll('.chip.onhome')].map(x => x.getBoundingClientRect().height))`) < 40, `the "on b" chip is one line high on ${tab}`);
     }
+    // X2e: b's question is a card of the controller window's inbox panel (no Inbox page): the phone header's needs button opens the sheet on it
+    await pg.ev(`document.querySelector('#needs-btn').click(), true`);
+    assert.ok(await pg.until(`[...document.querySelectorAll('#cwin .cw-inlist #q-Q-b-1 .chip.onhome')].some(x => x.textContent === 'on b')`, 30000), 'the sheet\'s inbox card of b shows "on b"');
+    assert.equal(await pg.ev('document.documentElement.scrollWidth'), 390, 'no sideways scroll with the sheet\'s inbox open at 390 px');
+    assert.ok(await pg.ev(`Math.max(...[...document.querySelectorAll('#cwin .cw-inlist .chip.onhome')].map(x => x.getBoundingClientRect().height))`) < 40, 'the "on b" chip is one line high in the sheet\'s inbox');
   } finally { await pg.close(); await f.done(); }
 });
