@@ -149,6 +149,8 @@ body{margin-right:var(--cw-dock,0px)}
 #cwin .cw-inlist #inbox-machine{padding:0;border:0;background:none}#cwin .cw-inlist #inbox-machine>.item{margin:0 0 10px;padding:10px 12px;border:2px solid var(--line);background:var(--panel)}
 #cwin .cw-inlist .q.openq:not(.qheld):not(:has(.qpending)),#cwin .cw-inlist #inbox-machine>.item:not(.inote),#cwin .cw-inlist .tablecard{border-left:6px solid var(--bad)}
 .cw-none{padding:6px 0}
+/* X2f: the all-clear's picture stands on its own line over the chip and the words, at its native size (assetImg's px; norn.css keeps it pixelated) */
+.cw-none>.art{display:block;margin:0 0 6px}
 .cw-paneled{display:grid;grid-template-columns:minmax(0,508px) minmax(280px,1fr);grid-template-rows:auto auto auto minmax(0,1fr) auto}
 .cw-paneled .cw-head{grid-column:1/-1}
 .cw-paneled .cw-inbox{grid-column:1;grid-row:2/6;border-right:1px solid var(--line)}
