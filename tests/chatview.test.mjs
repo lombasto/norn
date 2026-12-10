@@ -322,3 +322,16 @@ test('B10b a press on "newest" puts the focus on the thread\'s scroller, not the
   h.view.root.on.keydown({ key: 'Tab', shiftKey: false, target: h.view.root }); assert.equal(h.doc.activeElement, b.parentNode, 'Tab starts from the thread\'s foot');
   assert.equal(String(b.parentNode.tabIndex), '-1'); assert.equal(h.doc.w.focusOpts?.preventScroll, true, 'scrolling nothing');
 });
+// CI-48437430531: the browser's End is a smooth scroll whose target is the end as it stood at the press; a row that grew in its flight (the
+// place not yet "at the end", so nothing followed) left the thread short of its end, under END (no button, not at the end) or past it (a
+// "newest" button at what he asked to be the end). End on the scroller is the button's act: at the end at once, and kept there
+test('B10c End on the scroller (the focus a "newest" press leaves) goes to the end at once and keeps it for a line after; End in a row\'s field is the field\'s', async () => {
+  const h = mk(turnsOf(20)), L = laid(h); await h.view.open('p');
+  const b = deep(h.view.root, 'chat-newest'), r = h.view.root; L.scroll(L.r.scrollTop - 600); assert.equal(b.hidden, false, 'scrolled up: there');
+  let stopped = 0; const key = (target, o = {}) => r.on.keydown({ key: 'End', shiftKey: false, altKey: false, target, preventDefault: () => { stopped++; }, ...o });
+  key({ tagName: 'INPUT' }); assert.equal(stopped, 0, 'End in a field moves its caret: the browser\'s'); assert.ok(L.gap() > 0, 'and the place stays');
+  key(r);
+  assert.equal(stopped, 1, 'the browser\'s smooth End is not run'); assert.equal(L.gap(), 0, 'at the end at once'); assert.equal(b.hidden, true, 'and no button');
+  h.view.event({ project: 'p', i: 60, line: { ts: T(900), kind: 'owner', text: 'came after End' } }); assert.equal(L.gap(), 0, 'a line after End: still at the end'); assert.equal(b.hidden, true, 'no button');
+  L.scroll(L.r.scrollTop - 600); key(b.parentNode); assert.equal(L.gap(), 0, 'from the thread\'s foot (a Tab stop of the scroller) too');
+});
