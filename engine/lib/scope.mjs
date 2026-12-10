@@ -28,7 +28,7 @@ import { parseReady, inScope } from './ready.mjs';
 import { feedFiles, oneLine } from './harness/common.mjs';
 import { hookEntry } from './rustbin.mjs';
 import { isTest } from './testcmd.mjs';
-import { testsPolicy, testsFree, testsCheck, readTestRun } from './testpolicy.mjs';
+import { testsPolicy, testsFree, testsCheck, readTestRun, testFilesOf } from './testpolicy.mjs';
 import { specPolicy } from './ctxlimit.mjs';
 import { POLICY_DEFAULTS } from './policy.mjs';
 
@@ -100,15 +100,19 @@ export function guardSettings(policy, spec, hook) {
   return scopeOnFor(policy, spec) ? scopeSettings(spec, hook) : { hooks: { PreToolUse: [{ matcher: 'Bash|PowerShell', hooks: [hook] }] } };
 }
 /** a shell call against policy.tests (testpolicy.mjs testsCheck) -> the refusal { rule, why }, else null. Only for a test command under a budget:
- *  the run's test time comes from its transcript (the payload's transcript_path), its failed test files and its rerun past the budget from
- *  the run's rows (run: the hook's --run / META_RUN_ID) in the test cache log beside state (testpolicy.mjs readTestRun; DEC-a-683). */
-export function testsHook(p, policy, worktree, { run = null, state = null } = {}) {
+ *  the run's test time comes from its transcript (the payload's transcript_path), its files, failed files and rerun past the budget from
+ *  the run's rows (run: the hook's --run / META_RUN_ID) in the test cache log beside state (testpolicy.mjs readTestRun; DEC-a-683), and
+ *  the test files its brief's Tests line names (RM-35: their first run passes past the budget) from the brief read the Scope rule makes
+ *  (rule() -> ruleOf(spec)); a brief that cannot be read names none - the Scope rule refuses on its own. */
+export function testsHook(p, policy, spec, { run = null, state = null, rule = () => ruleOf(spec) } = {}) {
   const t = p?.tool_name, cmd = p?.tool_input?.command;
   if ((t !== 'Bash' && t !== 'PowerShell') || typeof cmd !== 'string') return null;
-  const tp = testsPolicy(policy);
+  const tp = testsPolicy(policy), wt = spec?.worktree;
   const tr = tp.run_budget_min > 0 && isTest(cmd) ? readTestRun(p.transcript_path, tp.run_budget_min * 60000, { run, state }) : null;
-  return testsCheck(cmd, tp, { testMs: tr?.ms ?? null, failed: tr?.failed, reruns: tr?.reruns, cwd: p.cwd || worktree || '.' });
+  const named = tr && spec ? testFilesOf(rule().tests, w => isFileIn(wt || '.', w)).files : [];
+  return testsCheck(cmd, tp, { testMs: tr?.ms ?? null, failed: tr?.failed, reruns: tr?.reruns, ran: tr?.ran, named, cwd: p.cwd || wt || '.' });
 }
+const isFileIn = (dir, w) => { try { return fs.statSync(path.resolve(dir, w)).isFile(); } catch { return false; /* the hook must answer whatever the disk says: a word it cannot stat (missing, EACCES) is no file the Tests line names */ } };
 /** the working directories a guarded run gets beyond its worktree and addDirs: the NOTES folder (its shots sit there too) */
 export const notesDir = spec => (spec.notes ? path.dirname(path.resolve(spec.notes)) : null);
 /** the folders a run may write: its worktree, addDirs and NOTES folder (RM-a-117: a brief inside one cannot widen the Done check's Scope) */
@@ -121,16 +125,17 @@ export const ownDirs = spec => [spec.worktree, ...(spec.addDirs || []), ...(note
 // Scope: a brief inside the run's own writable folders keeps the base and the added entries are named as not counted. A brief that
 // cannot be read, or that lost its Scope: line, leaves the Scope unknown - never the old copy, never "no Scope". No base: the brief now.
 /** the Scope that binds a run now. base = [entry] | null; dirs = ownDirs. -> { scope: [entry] | null (unknown: problem says why, code
- *  in short), added: [entry] (since the base), why: text (only when the added ones do not count) } */
+ *  in short), added: [entry] (since the base), why: text (only when the added ones do not count), tests: the brief's Tests line now
+ *  (from the same read; null with no line or no brief: testsHook's budget rule reads it) } */
 export function scopeRule(base, brief, dirs) {
-  if (!brief || brief === '-') return { scope: base ?? [], added: [] };
+  if (!brief || brief === '-') return { scope: base ?? [], added: [], tests: null };
   let text;
-  try { text = fs.readFileSync(brief, 'utf8'); } catch (e) { return { scope: null, added: [], code: e.code ?? e.message, problem: `brief ${fwd(brief)} cannot be read (${e.code ?? e.message}): its Scope is unknown` }; }
-  const now = parseReady(text).scope;
-  if (!base?.length) return { scope: now, added: [] };
-  if (!now.length) return { scope: null, added: [], code: 'no Scope: line now', problem: `brief ${fwd(brief)} has no Scope: line now: its Scope is unknown` };
+  try { text = fs.readFileSync(brief, 'utf8'); } catch (e) { return { scope: null, added: [], tests: null, code: e.code ?? e.message, problem: `brief ${fwd(brief)} cannot be read (${e.code ?? e.message}): its Scope is unknown` }; }
+  const rd = parseReady(text), now = rd.scope, tests = rd.tests;
+  if (!base?.length) return { scope: now, added: [], tests };
+  if (!now.length) return { scope: null, added: [], tests, code: 'no Scope: line now', problem: `brief ${fwd(brief)} has no Scope: line now: its Scope is unknown` };
   const added = now.filter(x => !base.includes(x)), mine = dirs.find(d => under(norm(brief), norm(d)));
-  return mine ? { scope: base, added, why: `the brief lies inside the run's own writable folders (${fwd(mine)}): a worker cannot widen its own Scope, so the added entries do not count` } : { scope: now, added };
+  return mine ? { scope: base, added, tests, why: `the brief lies inside the run's own writable folders (${fwd(mine)}): a worker cannot widen its own Scope, so the added entries do not count` } : { scope: now, added, tests };
 }
 /** the base a spec without a dod part keeps (launched: runs.mjs writes it into the spec): the brief's Scope as written at its first
  *  launch - a resume carries its spec's copy; undefined with a dod part (dod.ready.scope is the base) or no Scope to keep */
@@ -142,11 +147,12 @@ export function launchScope(o) {
   return s.length ? s : undefined;
 }
 
+/** scopeRule of a run's spec: its base (the queued copy, else the launch Scope), its brief, its own folders */
+const ruleOf = spec => scopeRule(spec.dod?.ready?.scope ?? spec.launch_scope ?? null, spec.brief, ownDirs(spec));
 /** what one run may touch: { worktree, free (normalised: addDirs, NOTES folder), scope (scopeRule's, else the subdir, else []),
- *  added + why (entries added to the brief that do not count), pushMain, shown }. A brief that cannot be read or lost its Scope: line
- *  throws: its Scope is unknown, never "no Scope" (scopeCheck refuses with the reason) */
-export function scopeOf(spec) {
-  const r = scopeRule(spec.dod?.ready?.scope ?? spec.launch_scope ?? null, spec.brief, ownDirs(spec));
+ *  added + why (entries added to the brief that do not count), pushMain, shown }; r: ruleOf(spec) when already read. A brief that
+ *  cannot be read or lost its Scope: line throws: its Scope is unknown, never "no Scope" (scopeCheck refuses with the reason) */
+export function scopeOf(spec, r = ruleOf(spec)) {
   if (r.problem) throw Object.assign(new Error(r.problem), { path: spec.brief, code: r.code });
   const free = [...(spec.addDirs || []), ...(notesDir(spec) ? [notesDir(spec)] : [])].map(norm);
   // a monorepo project's run (spec.subdir) whose brief names no Scope: stays inside the project's folder
@@ -453,7 +459,8 @@ export function scopeCheck({ state, run, payload, env = process.env }) {
   try {
     spec = readSpec(state, run);
     const pol = spec.ctx_from ? specPolicy(spec) : null;
-    r = killCheck(payload) ?? testsHook(payload, pol, spec.worktree, { run, state }) ?? (pol === null || scopeOnFor(pol, spec) ? checkTool(payload, scopeOf(spec), env) : null)
+    let read = null; const rule = () => (read ??= ruleOf(spec));   // ONE read of the brief per call: the test rule's Tests line and the Scope
+    r = killCheck(payload) ?? testsHook(payload, pol, spec, { run, state, rule }) ?? (pol === null || scopeOnFor(pol, spec) ? checkTool(payload, scopeOf(spec, rule()), env) : null)
       ?? ruleHook(payload, hookRules(projectDirOf(spec)), spec.worktree);
   }
   catch (e) { r = failClosed(e, spec, run); }

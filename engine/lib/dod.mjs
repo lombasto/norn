@@ -12,8 +12,7 @@ import { branchBase } from './slop/runend.mjs';
 import { runGate } from './mergeq.mjs';
 import { parseReady, inScope, clean } from './ready.mjs';
 import { suiteMode } from './mergebrief.mjs';
-import { classify } from './testcmd.mjs';
-import { testsPolicy, policyWords, pickInRepo, BROWSER_SKIP_ENV } from './testpolicy.mjs';
+import { testsPolicy, policyWords, pickInRepo, testFilesOf, BROWSER_SKIP_ENV } from './testpolicy.mjs';
 import { repoIndex, runCached, cacheDir } from './testcache.mjs';
 import { pickGraph } from './testimpact.mjs';
 import { IMPACT_FILE, pythonOf } from './testtimes.mjs';
@@ -74,20 +73,14 @@ function testCmds(tests, worktree, testCmd) {
 }
 
 // test-diet S1: policy.tests.mode = light - the Done check runs the light set, never the brief's whole Tests line: the node test files
-// the Tests line names (bare, or inside a node --test / norn tests run command) plus pickRun's light pick of the branch's changed files,
+// the Tests line names (bare, or inside a node --test / norn tests run command: testpolicy.mjs testFilesOf, the reader the hook's budget
+// rule shares) plus pickRun's light pick of the branch's changed files,
 // through the machine's test cache (a file the worker already passed on the same content is reused, not rerun); a Tests command that
 // is not a node test (pytest of a file, a `node -e` check) still runs as written. A node suite command (ci-suite --changed, norn tests
 // run --changed) adds nothing: the pick replaces it.
-const NODE_RUNNERS = new Set(['node', 'ci-suite', 'norn']), NODE_TEST = /\.test\.[cm]?js$/;
 function lightJobs(tests, worktree, testCmd, changed, state, gate) {
-  const files = new Set(), cmds = [], ticks = [...String(tests ?? '').matchAll(/`([^`]+)`/g)].map(m => m[1].trim()).filter(Boolean);
-  const exists = w => fs.statSync(path.join(worktree, w), { throwIfNoEntry: false })?.isFile();
-  if (ticks.length) for (const c of ticks) { const r = classify(c); if (NODE_RUNNERS.has(r.runner)) for (const p of r.paths || []) files.add(fwd(p)); else cmds.push(c); }
-  else {
-    const words = [...new Set(String(tests ?? '').split(/[\s,+]+/).map(clean).filter(w => /[\\/.]/.test(w) && exists(w)))].map(fwd), other = words.filter(w => !NODE_TEST.test(w));
-    for (const w of words.filter(w => NODE_TEST.test(w))) files.add(w);
-    if (other.length && testCmd) cmds.push(testCmd.includes('{files}') ? testCmd.replace('{files}', other.join(' ')) : `${testCmd} ${other.join(' ')}`);
-  }
+  const exists = w => fs.statSync(path.join(worktree, w), { throwIfNoEntry: false })?.isFile(), line = testFilesOf(tests, exists), files = new Set(line.files), cmds = line.cmds;
+  if (line.other.length && testCmd) cmds.push(testCmd.includes('{files}') ? testCmd.replace('{files}', line.other.join(' ')) : `${testCmd} ${line.other.join(' ')}`);
   const pick = pickInRepo(worktree, state, 'light', changed), gp = pickGraph(readJsonS(state ? path.join(state, 'tests', IMPACT_FILE) : null), changed, { python: projectPython(worktree, gate).python });
   for (const f of pick.run) files.add(f);
   for (const g of gp.groups) cmds.push({ cmd: g.cmd, dir: g.dir === '.' ? undefined : g.dir });   // RM-a-55: the nearest inferred pytest / cargo tests, by their runner

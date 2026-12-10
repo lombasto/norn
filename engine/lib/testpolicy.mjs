@@ -4,8 +4,9 @@
 //   mode            light (default: the test files that directly cover the changed files, picked by code: lightPick) | changed (every test
 //                   file touching the change: ci-suite's pickTests) | off (CI only)
 //   run_budget_min  the test wall time a run may spend (its transcript's test calls: testRunOf); past it the hook refuses the next test
-//                   command with "stop testing and finish", but for ONE rerun of files that failed earlier in the run (DEC-a-651 Q4,
-//                   until RM-26 S3). 0 = no budget. The Done check (dod.mjs) stays inside it too.
+//                   command with "stop testing and finish", but for `norn tests run` of the first run of each test file the brief's
+//                   Tests line names (RM-35, owner Q-28) and ONE rerun of files that failed earlier in the run (DEC-a-651 Q4). 0 = no
+//                   budget. The Done check (dod.mjs) keeps its own clock inside it.
 //   browser         ci (default: a lane run never starts a page test; `norn tests run` sets META_TEST_BROWSER=skip, tests/helpers/cdp.mjs
 //                   skips them) | allow
 //   full_suite      deny (TEST-GOVERNANCE S1, owner Q-28) | allow
@@ -24,6 +25,7 @@ import { workInit, onWork } from './progress.mjs';
 import { TIMES_FILE, IMPACT_FILE } from './testtimes.mjs';
 import { fwd } from './config.mjs';
 import { readText } from './fsnap.mjs';
+import { clean } from './ready.mjs';
 
 export const TEST_MODES = ['light', 'changed', 'off'], BROWSER_MODES = ['ci', 'allow'], FULL_SUITE = ['deny', 'allow'];
 /** the env a run's test process gets while policy.tests.browser = ci: tests/helpers/cdp.mjs skipWhy reads it */
@@ -49,13 +51,22 @@ export function fullSuiteDeny(r) {
     + `the full suite runs in CI on every PR and on main after a batch lands. Run only the tests relevant to your change: ${how}; docs/TESTING.md has the rules`;
 }
 const offDeny = () => `tests do not run in a run of this project (policy.tests.mode = off): ${CI}. Commit, write your NOTES and finish without running tests`;
-// DEC-a-651 Q4 (lean-suite SPEC section 10): past the budget, ONE test command per run whose files all FAILED earlier in the run still
-// runs, so a worker can rerun the file it is fixing. Until RM-26 S3 lands; the controller removes it then.
+// Past the budget a `norn tests run <files>` still runs when every file it names is the FIRST run of a test file the brief's Tests line
+// names (no row of this run yet: RM-35, owner Q-28 - a slow red-first file spent the budget and left the brief's other files unrun) or,
+// while the run's ONE rerun is unspent, a file that failed earlier in the run (DEC-a-651 Q4: the file the worker is fixing). A rerun is a
+// row written past the budget for a file the run already had a row of (testRunOf), so a first run spends none. Files compare by name.
 const RERUNS = 1;
 const pastBudget = (t, ms) => t.run_budget_min > 0 && Number.isFinite(ms) && ms >= t.run_budget_min * 60000;
-const rerunOk = (r, failed, reruns) => reruns < RERUNS && r.kind === 'test' && r.files.length > 0 && r.files.every(f => failed.includes(f));
-const budgetDeny = (ms, t, failed, reruns) => `this run has spent ${(ms / 60000).toFixed(1)} min in tests, past its budget (policy.tests.run_budget_min = ${t.run_budget_min}): stop testing and finish - commit, write your NOTES, \`norn done\`. `
-  + (reruns >= RERUNS ? 'Its one rerun of a file that failed earlier in this run is spent. ' : failed.length ? `Past it only ONE rerun of files that failed earlier in this run passes: \`norn tests run ${failed.join(' ')}\`. ` : '') + CI;
+const nameOf = f => fwd(String(f)).split('/').pop();
+/** the files that may still run past the budget: { rerun: the failed ones (rerun unspent), first: the named ones this run never ran } */
+const stillOk = ({ failed, reruns, named, ran }) => { const had = new Set(ran.map(nameOf)); return { rerun: reruns < RERUNS ? failed : [], first: named.filter(f => !had.has(nameOf(f))) }; };
+const budgetOk = (r, o) => { const s = stillOk(o), ok = new Set([...s.rerun, ...s.first].map(nameOf)); return r.runner === 'norn' && r.files.length > 0 && r.files.every(f => ok.has(f)); };
+function budgetDeny(ms, t, o) {
+  const s = stillOk(o), one = [...s.rerun, ...s.first];   // a failed file has a row, so it is never in first
+  const why = [s.rerun.length && 'the one rerun of the files that failed earlier in this run', s.first.length && "the first run of the files the brief's Tests line names"].filter(Boolean).join(', and ');
+  return `this run has spent ${(ms / 60000).toFixed(1)} min in tests, past its budget (policy.tests.run_budget_min = ${t.run_budget_min}): stop testing and finish - commit, write your NOTES, \`norn done\`. `
+    + (o.reruns >= RERUNS ? 'Its one rerun of a file that failed earlier in this run is spent. ' : '') + (one.length ? `Past it ONE more command passes: \`norn tests run ${one.join(' ')}\` (${why}). ` : '') + CI;
+}
 const browserDeny = files => `${files.join(' ')} hold${files.length === 1 ? 's' : ''} browser (page) tests, which never run in a lane run (policy.tests.browser = ci; ${CI}): \`norn tests run ${files.join(' ')}\` runs the other tests of the file with the browser ones skipped`;
 const viaNorn = (r, t) => r.runner === 'ci-suite'
   ? `in a run the changed-file tests go through Norn: \`norn tests run --changed\` (${t.mode === 'light' ? 'policy.tests.mode = light: the test files that directly cover the files you changed' : 'policy.tests.mode = changed: the pick of ci-suite --changed'}; a file another run already passed on the same content is reused, not rerun)`
@@ -63,15 +74,17 @@ const viaNorn = (r, t) => r.runner === 'ci-suite'
 
 /**
  * The test rule of the scope hook: shell command -> { rule, why } (rule: its scope.mjs HOOK_RULES id) | null. t = testsPolicy(...); o: { testMs: the run's test time so far
- * (null = unknown: no budget check), failed: the test file names that failed earlier in the run, reruns: the test commands that ran past
- * the budget so far (both testRunOf), cwd: where relative test paths resolve, read(abs) -> text | null (the browser check) }.
+ * (null = unknown: no budget check), failed: the test files that failed earlier in the run, reruns: the reruns past the budget so far,
+ * ran: the test files the run has run (these three testRunOf), named: the node test files of the brief's Tests line (testFilesOf), cwd:
+ * where relative test paths resolve, read(abs) -> text | null (the browser check) }.
  */
-export function testsCheck(cmd, t, { testMs = null, failed = [], reruns = 0, cwd = '.', read = readOr } = {}) {
+export function testsCheck(cmd, t, { testMs = null, failed = [], reruns = 0, ran = [], named = [], cwd = '.', read = readOr } = {}) {
   const r = classify(cmd);
   if (r.kind !== 'test' && r.kind !== 'full') return null;
   if (r.kind === 'full' && t.full_suite === 'deny') return { rule: 'H-full-suite', why: fullSuiteDeny(r) };
   if (t.mode === 'off') return { rule: 'H-tests-off', why: offDeny() };
-  if (pastBudget(t, testMs) && !rerunOk(r, failed, reruns)) return { rule: 'H-tests-budget', why: budgetDeny(testMs, t, failed, reruns) };
+  const past = { failed, reruns, ran, named };
+  if (pastBudget(t, testMs) && !budgetOk(r, past)) return { rule: 'H-tests-budget', why: budgetDeny(testMs, t, past) };
   if (testsFree(t) || (r.runner !== 'node' && r.runner !== 'ci-suite')) return null;
   if (t.browser === 'ci' && r.runner === 'node') {
     const br = (r.paths || []).filter(p => isBrowserTest(read(path.resolve(cwd, p))));
@@ -92,8 +105,9 @@ function unionMs(calls) {
 }
 /**
  * a transcript's test facts + its run's test cache log -> { ms: the wall time of the transcript's finished test calls, failed: the test
- * file names of the run's log rows with ok false, reruns: 1 when the run's log holds a row written after the test call that brought ms to
- * budgetMs ended (one command may write several rows: one rerun; a refused one writes none), else 0 }. log: { run: the run id (null: a
+ * files of the run's log rows with ok false, ran: the test files of all its rows, reruns: 1 when the run's log holds a row written after
+ * the test call that brought ms to budgetMs ended for a file an earlier row of the run already holds (one command may write several rows:
+ * one rerun; a first run past the budget is none, RM-35; a refused command writes none), else 0 }. log: { run: the run id (null: a
  * session that is no run reads no rows), rows: cacheLog rows }. DEC-a-683: the rows, not the output's result lines - a pipe
  * (`| tail -30`) cuts those, while `norn tests run` writes its rows whatever happens to its output.
  */
@@ -106,9 +120,9 @@ export function testRunOf(text, budgetMs = Infinity, { run = null, rows = [] } =
     onWork(c, j);
     if (spent === null && j.type === 'user' && unionMs(c.calls) >= budgetMs) spent = Date.parse(j.timestamp);
   }
-  const mine = run ? rows.filter(r => r?.run === run) : [];
-  const failed = new Set(mine.filter(r => r.ok === false).map(r => fwd(String(r.file)).split('/').pop()));
-  return { ms: unionMs(c.calls), failed: [...failed].sort(), reruns: spent !== null && mine.some(r => Date.parse(r.at) > spent) ? 1 : 0 };
+  const mine = run ? rows.filter(r => r?.run === run) : [], file = r => fwd(String(r.file)), set = rs => [...new Set(rs.map(file))].sort();
+  const rerun = spent !== null && mine.some((r, i) => Date.parse(r.at) > spent && mine.slice(0, i).some(p => file(p) === file(r)));   // the log is appended in order
+  return { ms: unionMs(c.calls), failed: set(mine.filter(r => r.ok === false)), ran: set(mine), reruns: rerun ? 1 : 0 };
 }
 /** the wall time of a transcript's finished test calls, ms */
 export const testMsOf = text => testRunOf(text).ms;
@@ -125,6 +139,17 @@ export function readTestRun(file, budgetMs, { run = null, state = null } = {}) {
 }
 
 // ---------- which test files a run runs (norn tests run --changed; the Done check) ----------
+const NODE_RUNNERS = new Set(['node', 'ci-suite', 'norn']), NODE_TEST = /\.test\.[cm]?js$/;
+/** a brief's Tests line -> { files: the node test files it names (inside backticked node --test / norn tests run commands, else the bare
+ *  paths), cmds: its backticked commands that are no node test run, other: its bare paths that are no node test file }; exists(path) ->
+ *  bool picks a bare word as a path. The Done check's light set (dod.mjs lightJobs) and the hook past the budget (scope.mjs testsHook)
+ *  read the line through this one reader. It lives here, not in dod.mjs: the hook imports this module, and dod.mjs imports scope.mjs. */
+export function testFilesOf(tests, exists) {
+  const files = new Set(), cmds = [], other = [], ticks = [...String(tests ?? '').matchAll(/`([^`]+)`/g)].map(m => m[1].trim()).filter(Boolean);
+  if (ticks.length) for (const c of ticks) { const r = classify(c); if (NODE_RUNNERS.has(r.runner)) for (const p of r.paths || []) files.add(fwd(p)); else cmds.push(c); }
+  else for (const w of new Set(String(tests ?? '').split(/[\s,+]+/).map(clean).map(fwd).filter(w => /[/.]/.test(w) && exists(w)))) if (NODE_TEST.test(w)) files.add(w); else other.push(w);
+  return { files: [...files], cmds, other };
+}
 const stem = f => (/\.m?js$/.test(f) && !f.startsWith('tests/') ? f.split('/').pop().replace(/\.m?js$/, '') : null);
 /**
  * mode light: the test files that DIRECTLY cover the changed files - every changed test file, then per changed source module `per` (1)
