@@ -31,13 +31,15 @@ async function enter(pg, shift = false) {
   await pg.send('Input.dispatchKeyEvent', { type: 'keyDown', text: '\r', unmodifiedText: '\r', ...k }); await pg.send('Input.dispatchKeyEvent', { type: 'keyUp', ...k });
 }
 const posts = (pg, path) => pg.ev(`JSON.stringify(window.__posts.filter(x => x.path === ${JSON.stringify(path)}))`).then(JSON.parse);
-const BOX = '#ans-Q-1', SEND = `.qanswer [data-act=answer][data-id='Q-1']`, q = s => `document.querySelector(${JSON.stringify(s)})`;
+// X2e: the questions are the controller window's panel, on every page: a #q= link opens it on Q-1 (cwindow.mjs questionOf); its cards keep their ids (the
+// chat's own card of Q-1 has an Answer too: the panel's is the one in #q-Q-1)
+const PANEL = f => `${f.url}/?project=kestrel&tab=lanes#q=Q-1`, BOX = '#ans-Q-1', SEND = `#q-Q-1 .qanswer [data-act=answer][data-id='Q-1']`, q = s => `document.querySelector(${JSON.stringify(s)})`;
 
 test('the browser: Enter sends an Inbox answer once (Shift+Enter = a line); a send shows at once it was taken; a refusal stays in the thread marked failed with why, the words back in the box; Answer on a selected card reads "sending"', { skip: skipWhy, timeout: 240000 }, async () => {
   const f = await fixture(); let pg;
   try {
     pg = await openPage();
-    assert.equal(await pg.go(`${f.url}/?project=kestrel&tab=inbox`), 'inbox');
+    assert.equal(await pg.go(PANEL(f)), 'lanes');
     await pg.until(`!!${q(BOX)}`); await pg.ev(HOOK);
     assert.match(await pg.ev(`${q(BOX)}.title`), /Enter sends, Shift\+Enter for a new line/, 'B3: the keys are said in the field\'s title (its placeholder is short: a phone showed it on 3 lines)');
     // Shift+Enter: a new line, no post
@@ -278,7 +280,7 @@ test('the browser: a waiting question shows the phase line with a clock that adv
   try {
     assert.equal((await f.post('/api/answer', { id: 'Q-1', text: 'what does this mean?' })).status, 200);
     pg = await openPage();
-    assert.equal(await pg.go(`${f.url}/?project=kestrel&tab=inbox`), 'inbox');
+    assert.equal(await pg.go(PANEL(f)), 'lanes');
     const L = '#qt-Q-1 .qlive';
     assert.match(await pg.until(`${q(L + ' .ltext')}?.textContent`), /Waiting for a check-in to start/);
     assert.equal(await pg.ev(`${q(L + ' .lmark')}.textContent + '|' + ${q(L + ' .lmark')}.classList.contains('pulse')`), '▶|true');
@@ -343,7 +345,7 @@ test('the browser: a click on an option card selects it and answers nothing; Ans
   const f = await fixture(); let pg;
   try {
     pg = await openPage();
-    assert.equal(await pg.go(`${f.url}/?project=kestrel&tab=inbox`), 'inbox');
+    assert.equal(await pg.go(PANEL(f)), 'lanes');
     await pg.until(`!!${q(BOX)}`); await pg.ev(HOOK); await pg.ev(`window.__mode['/api/answer'] = 'hold'; true`);
     const CH = '#q-Q-1 .qanswer [data-act=answer]', card = k => `#q-Q-1 .opt[data-key=${k}]`;
     const look = () => pg.ev(`JSON.stringify({ on: [...document.querySelectorAll('#q-Q-1 .opt[aria-checked=true]')].map(c => c.dataset.key), tab: [...document.querySelectorAll('#q-Q-1 .opt[tabindex="0"]')].map(c => c.dataset.key), btn: ${q(CH)}.textContent, off: ${q(CH)}.disabled, focus: document.activeElement?.dataset?.key ?? null })`).then(JSON.parse);
@@ -368,7 +370,7 @@ test('the browser: a click on an option card selects it and answers nothing; Ans
     assert.deepEqual((await look()).on, ['b']);
     // the selection (and the focus in the group) survives a live repaint
     await pg.ev(`window.__old = ${q(card('b'))}; true`);
-    await recordAsync(f.pa.state, { kind: 'directive', ev: 'create', by: 'owner', data: { text: 'a live change', via: 'cli' } });
+    await recordAsync(f.pa.state, { kind: 'question', ev: 'create', by: 'controller', data: { title: 'a live change', lane: 'gen' } });   // X2e: a record Needs you shows (the panel draws a changed view only)
     assert.ok(await pg.until(`(n => !!n && n !== window.__old)(${q(card('b'))})`, 30000), 'the page re-rendered live');
     assert.deepEqual(await look(), { on: ['b'], tab: ['b'], btn: 'Answer (b)', off: false, focus: 'b' }, 'the selection survives the repaint');
     // Space on a card that is not the selected one selects it
@@ -438,10 +440,10 @@ test('the browser: after a dashboard restart the open page says it is older and 
   const said = async () => ((await f.get('/api/inbox?project=kestrel')).data.items.find(i => i.id === 'Q-1' && i.type === 'question').thread ?? []).map(x => x.text);
   try {
     pg = await openPage();
-    assert.equal(await pg.go(`${f.url}/?project=kestrel&tab=inbox`), 'inbox');
+    assert.equal(await pg.go(PANEL(f)), 'lanes');
     await pg.until(`!!${q(BOX)}`); await pg.ev(HOOK); await pg.ev(`window.__mode['/api/answer'] = 'count'; window.__old = true`);
     assert.equal(await pg.ev(`${q('#newer')}.hidden`), true, 'a page as new as its server says nothing');
-    // a box nothing keeps (no draft: it is outside #main) holds text - the reload has to wait for it; the answer box holds a draft
+    // a box nothing keeps (not #main's, not the window's) holds text - the reload has to wait for it; the panel's answer box holds a draft the window keeps
     await pg.ev(`document.body.insertAdjacentHTML('beforeend', '<textarea id="loose"></textarea>'); true`);
     await pg.ev(typeInto('#loose', 'kept nowhere')); await pg.ev(typeInto(BOX, 'take the cheap model'));
     await f.restart();
@@ -457,9 +459,9 @@ test('the browser: after a dashboard restart the open page says it is older and 
     await pg.ev(typeInto(BOX, 'second thought')); await new Promise(r => setTimeout(r, 6000));
     assert.equal(await pg.ev('window.__old'), true, 'no reload while a box holds unsaved text');
     await pg.ev(typeInto('#loose', ''));
-    assert.ok(await pg.until(`!window.__old && document.body.dataset.ready === 'inbox' && ${q(BOX)}?.value === 'second thought'`, 30000), 'the box is empty: the page reloaded by itself, the draft is back');
+    assert.ok(await pg.until(`!window.__old && document.body.dataset.ready === 'lanes' && ${q(BOX)}?.value === 'second thought'`, 30000), 'the box is empty: the page reloaded by itself, the draft is back');
     assert.equal(await pg.ev(`${q('#newer')}.hidden`), true, 'the new page is as new as its server');
-    assert.match(await pg.ev('location.search'), /project=kestrel&tab=inbox/, 'the same project and page');
+    assert.match(await pg.ev('location.search'), /project=kestrel&tab=lanes/, 'the same project and page'); assert.equal(await pg.ev(`!!${q('#cwin .cw-inlist #q-Q-1')}`), true, 'the panel open again on the question');
     // the renewal fails (the token route is down) and the server refuses the old token: the words stay in the thread marked failed with the reason
     // and a reload button, and are back in the box
     await pg.ev(`(() => { const f0 = window.fetch; window.__old = true; window.fetch = (u, o) => { const p = String(u).split('?')[0];
@@ -470,7 +472,7 @@ test('the browser: after a dashboard restart the open page says it is older and 
     assert.match(await pg.until(`${q('#qt-Q-1 .qfailed')}?.textContent`), /not sent: this page is older than the running dashboard[\s\S]*Reload \(your text is kept\)/);
     assert.equal(await pg.ev(`${q(BOX)}.value`), 'second thought', 'a refused send\'s words are back in the box');
     await pg.ev(`${q('#qt-Q-1 .qfailed [data-act=reload-keep]')}.click(); true`);
-    assert.ok(await pg.until(`!window.__old && document.body.dataset.ready === 'inbox' && ${q(BOX)}?.value === 'second thought'`, 30000), 'its reload keeps the draft');
+    assert.ok(await pg.until(`!window.__old && document.body.dataset.ready === 'lanes' && ${q(BOX)}?.value === 'second thought'`, 30000), 'its reload keeps the draft');
     assert.deepEqual(await said(), ['take the cheap model'], 'the refused words were not sent');
   } finally { await pg?.close(); await f.done(); }
 });
