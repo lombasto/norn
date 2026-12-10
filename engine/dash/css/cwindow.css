@@ -120,6 +120,8 @@ body{margin-right:var(--cw-dock,0px)}
 /* B12: the thread's and the panel's act buttons (older messages, Approve once, Deny, Undo, Got it, Retry, Reload) are 44 px under a thumb */
 .cw[data-mode=sheet] :is(.chat-older,.ev .acts button,[data-act=got-it],[data-act$=-retry],[data-act=reload-keep]:not(.lnk)){min-height:44px}
 .cw[data-mode=sheet] .cw-box{padding:8px 10px}.cw[data-mode=sheet] .cw-box>button{height:44px}.cw[data-mode=sheet] .cw-box textarea{min-height:44px}
+/* X2e r4: a card's answer field takes the sheet's row and Answer wraps under it - beside "Answer (a)" in the ~334 px the list leaves, the box was a sliver */
+.cw[data-mode=sheet] .qfield{flex-basis:100%}
 @media (max-width:700px){
  /* the bar (B6, F8): one strip the phone's width on the bottom tabs' top edge - no gap, no frame touching the card above; 44 px tall */
  .cw[data-mode=minimized]{left:0;right:0;bottom:58px;width:auto;max-width:none;border-width:1px 0 0;border-radius:0;box-shadow:none}
