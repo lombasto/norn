@@ -51,7 +51,7 @@ const btn = (cw, m) => cw.el.find(c => c.dataset.cw === m);
 test('W1 docking narrows the page by 460 px; under 1,100 px it floats', () => {
   const h = mk();
   assert.equal(DOCK_W, 460); assert.equal(DOCK_MIN, 1100);
-  h.cw.page('lanes'); btn(h.cw, 'docked').fire('click');
+  btn(h.cw, 'docked').fire('click');
   assert.equal(h.cw.el.dataset.mode, 'docked'); assert.equal(h.dock(), '460px', 'the page gets narrower by the column'); assert.ok(h.doc.documentElement.classList.contains('cw-docked'), 'and its header wraps (its media queries read the viewport)');
   h.win.resize(1000);
   assert.equal(h.cw.el.dataset.mode, 'floating', 'under 1,100 px a docked window floats'); assert.equal(h.dock(), '0px', 'and the page has its width back'); assert.ok(!h.doc.documentElement.classList.contains('cw-docked'));
@@ -64,12 +64,11 @@ test('W1 docking narrows the page by 460 px; under 1,100 px it floats', () => {
 });
 
 test('W1 a page change keeps the window\'s element (same node)', () => {
-  const h = mk(); h.cw.page('lanes'); btn(h.cw, 'floating').fire('click');
+  const h = mk(); btn(h.cw, 'floating').fire('click');
   const el = h.cw.el, box = h.cw.box;
   assert.equal(el.parentNode, h.doc.body, 'mounted on the body, outside the page area');
   assert.ok(el.contains(h.chat), 'it hosts the conversation');
   box.value = 'a draft in the box'; h.chat.scrollTop = 420; h.chat.fire('scroll');
-  for (const tab of ['runs', 'roadmap', 'settings', 'lanes']) h.cw.page(tab);
   h.cw.project(null); assert.equal(el.hidden, true, 'no project (all projects): no chat, no window'); h.cw.project('norn'); assert.equal(el.hidden, false);
   assert.equal(h.cw.el, el); assert.equal(h.cw.box, box); assert.equal(h.doc.body.children.filter(c => c === el).length, 1, 'one window, never built again');
   assert.equal(box.value, 'a draft in the box', 'the draft stays'); assert.equal(h.chat.scrollTop, 420, 'and the scroll place');
@@ -77,7 +76,7 @@ test('W1 a page change keeps the window\'s element (same node)', () => {
 
 test('W1 the minimized bar shows the state, the last line and the count', () => {
   const clock = { t: 13_000 }, h = mk({ clock, last: () => 'first line\nthe last line of the answer\n' });
-  h.cw.page('lanes'); h.cw.project('norn');
+  h.cw.project('norn');
   assert.equal(h.cw.el.dataset.mode, 'docked', 'a first visit on a desktop starts docked (X2c, Q-a-150)'); h.cw.set('minimized');
   h.cw.status({ busy: true, doing: 'writing', since: 1_000 }); h.cw.count(3);
   const bar = h.cw.bar;
@@ -144,24 +143,24 @@ test('B1 data-narrow from the placed width (under 560 px), never read from layou
 
 test('W1 a reload restores mode and place', () => {
   const store = memStore(), a = mk({ store });
-  a.cw.page('lanes'); btn(a.cw, 'floating').fire('click'); a.cw.move(120, 80); a.cw.size(500, 600);
-  const b = mk({ store }); b.cw.page('lanes');
+  btn(a.cw, 'floating').fire('click'); a.cw.move(120, 80); a.cw.size(500, 600);
+  const b = mk({ store });
   assert.equal(b.cw.el.dataset.mode, 'floating'); assert.equal(b.cw.el.style.left, '120px'); assert.equal(b.cw.el.style.top, '80px');
   assert.equal(b.cw.el.style.width, '500px'); assert.equal(b.cw.el.style.height, '600px');
   btn(b.cw, 'docked').fire('click'); btn(b.cw, 'minimized').fire('click');
-  const c = mk({ store }); c.cw.page('lanes');
+  const c = mk({ store });
   assert.equal(c.cw.el.dataset.mode, 'minimized'); c.cw.bar.fire('click'); assert.equal(c.cw.el.dataset.mode, 'docked', 'and the mode it opens to');
   assert.deepEqual(JSON.parse(store.m.get(KEY)), { pick: null, mode: 'docked', open: 'docked', x: 120, y: 80, w: 500, h: 600, panel: false, filter: 'all' }, 'and whether the inbox panel is open (I1), its filter (X2a) and its project pick (M1b)');
   // the place is kept on the screen: a smaller window brings it back in
-  const d = mk({ store, w: 1200, h: 500 }); btn(d.cw, 'floating').fire('click'); d.cw.page('lanes');
+  const d = mk({ store, w: 1200, h: 500 }); btn(d.cw, 'floating').fire('click');
   assert.equal(d.cw.el.style.height, '484px'); assert.equal(d.cw.el.style.top, '16px');
   // no storage (private mode, a full quota): the window works, nothing kept
   const bad = { getItem() { throw new Error('denied'); }, setItem() { throw new Error('denied'); } }, e = mk({ store: bad });
-  e.cw.page('lanes'); btn(e.cw, 'docked').fire('click'); assert.equal(e.cw.el.dataset.mode, 'docked');
+  btn(e.cw, 'docked').fire('click'); assert.equal(e.cw.el.dataset.mode, 'docked');
 });
 
 test('W1 Esc stops a running turn when the box has the focus, else it minimizes', () => {
-  const h = mk(); h.cw.page('lanes'); btn(h.cw, 'floating').fire('click');
+  const h = mk(); btn(h.cw, 'floating').fire('click');
   h.cw.status({ busy: true, doing: 'writing', since: 0 });
   const ev = h.cw.box.fire('keydown', { key: 'Escape' });
   assert.equal(h.stops.length, 1, 'a running turn: Esc in the box stops it'); assert.equal(h.cw.el.dataset.mode, 'floating'); assert.ok(ev.prevented);
@@ -172,7 +171,7 @@ test('W1 Esc stops a running turn when the box has the focus, else it minimizes'
 });
 
 test('W1 the window follows the header\'s project; its sheet uses Norn\'s colour variables only', () => {
-  const h = mk(); h.cw.page('lanes'); h.cw.project('norn'); btn(h.cw, 'floating').fire('click');
+  const h = mk(); h.cw.project('norn'); btn(h.cw, 'floating').fire('click');
   assert.match(h.cw.el.find(c => c.classList.contains('cw-head')).textContent, /norn/);
   h.cw.project('sappers'); assert.match(h.cw.el.find(c => c.classList.contains('cw-head')).textContent, /sappers/); assert.match(h.cw.bar.textContent, /sappers/);
   const css = fs.readFileSync(path.join(DASH, 'css', 'cwindow.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
@@ -183,7 +182,7 @@ test('W1 the window follows the header\'s project; its sheet uses Norn\'s colour
 
 // controller-window W3 (PLAN 3.3, 6 W3): writing while it works - the box is never locked; Esc stops the turn, once
 test('W3 Esc while busy posts one interrupt', () => {
-  const h = mk(); h.cw.page('lanes'); btn(h.cw, 'floating').fire('click');
+  const h = mk(); btn(h.cw, 'floating').fire('click');
   h.cw.status({ busy: true, doing: 'writing', since: 0 });
   h.cw.box.fire('keydown', { key: 'Escape' }); h.cw.box.fire('keydown', { key: 'Escape' }); h.cw.box.fire('keydown', { key: 'Escape' });   // a held key repeats
   assert.equal(h.stops.length, 1, 'one interrupt for the running turn'); assert.equal(h.cw.el.dataset.mode, 'floating', 'a second Esc does not minimize the window under him');
@@ -195,7 +194,7 @@ test('W3 Esc while busy posts one interrupt', () => {
 });
 
 test('W3 a turn never disables Send', () => {
-  const h = mk(); h.cw.page('lanes'); btn(h.cw, 'floating').fire('click');
+  const h = mk(); btn(h.cw, 'floating').fire('click');
   const send = h.cw.el.find(c => c.dataset.act === 'chat-send'), off = () => [send.disabled, h.cw.box.disabled, h.cw.box.readOnly].some(Boolean);
   for (const st of [{ busy: true, doing: 'thinking', since: 0 }, { busy: true, doing: 'writing', since: 0 }, { busy: true, doing: 'running Bash', since: 0 }, { busy: false }]) {
     h.cw.status(st); assert.equal(off(), false, `${st.doing ?? 'idle'}: the box and Send are open`); }
@@ -209,7 +208,7 @@ test('W3 a turn never disables Send', () => {
 // cw-looks B4 (LOOK F4): the box row says how to stop a turn - while one runs a Stop (the stop icon and its word, red outline) stands left
 // of Send, a click is the Esc of the box (one interrupt per turn); idle it is not in the row. Send carries its paper plane
 test('B4 while a turn runs the box row has a Stop left of Send; a click stops the turn once; idle it is gone', () => {
-  const h = mk(); h.cw.page('lanes'); btn(h.cw, 'floating').fire('click');
+  const h = mk(); btn(h.cw, 'floating').fire('click');
   const form = h.cw.box.parentNode, send = form.find(c => c.dataset.act === 'chat-send'), stop = form.find(c => c.classList.contains('stop'));
   assert.ok(send.innerHTML.includes(icon('send')) && /Send$/.test(send.innerHTML), `Send holds the send icon and its word: ${send.innerHTML}`); assert.equal(send.title, 'Send (Enter)');
   assert.ok(stop, 'a Stop in the box row'); assert.equal(stop.hidden, true, 'idle: no Stop');
@@ -235,7 +234,7 @@ const tabOf = (cw, name) => cw.el.find(c => c.getAttribute('role') === 'tab' && 
 const pane = cw => cw.el.find(c => c.classList.contains('cw-inbox'));
 
 test('W2 at 390 px the open window is a sheet and the document is 390 px wide', () => {
-  const h = mk({ w: 390, h: 844 }); h.cw.page('lanes');
+  const h = mk({ w: 390, h: 844 });
   assert.equal(h.cw.el.hidden, false, 'a phone shows the window'); assert.equal(h.cw.el.dataset.mode, 'minimized');
   h.cw.bar.fire('click');
   assert.equal(h.cw.el.dataset.mode, 'sheet', 'open on a phone = the sheet'); assert.equal(h.cw.mode, 'docked', 'the desktop choice stays (docked: the first open, X2c)');
@@ -261,7 +260,7 @@ test('W2 at 390 px the open window is a sheet and the document is 390 px wide', 
 });
 
 test('W2 the box stays above the on-screen keyboard (visualViewport)', () => {
-  const h = mk({ w: 390, h: 844 }); h.cw.page('lanes'); h.cw.bar.fire('click');
+  const h = mk({ w: 390, h: 844 }); h.cw.bar.fire('click');
   assert.equal(h.cw.el.style.bottom, '', 'no keyboard: the CSS place, the whole screen');
   vvOf(h.win, 500); assert.equal(h.cw.el.style.bottom, '344px', 'the keyboard up: the sheet ends where it starts, so the box at the sheet\'s foot is above it'); assert.equal(h.cw.el.style.top, '0px');
   vvOf(h.win, 500, 120); assert.equal(h.cw.el.style.top, '120px', 'the browser scrolled the visual viewport: the sheet follows it'); assert.equal(h.cw.el.style.bottom, '224px');
@@ -274,7 +273,7 @@ test('W2 the box stays above the on-screen keyboard (visualViewport)', () => {
 });
 
 test('W2 the bar sits above the bottom tabs', () => {
-  const h = mk({ w: 390, h: 844 }); h.cw.page('lanes');
+  const h = mk({ w: 390, h: 844 });
   assert.equal(h.cw.bar.hidden, false); assert.ok(h.doc.documentElement.classList.contains('cw-barred'), 'the page keeps room below its last row for the bar');
   h.cw.bar.fire('click'); assert.ok(!h.doc.documentElement.classList.contains('cw-barred'), 'open, the sheet covers the page');
   h.cw.set('minimized'); h.cw.project(null); assert.ok(!h.doc.documentElement.classList.contains('cw-barred'), 'no project (all projects): no bar');
@@ -288,7 +287,7 @@ test('W2 the bar sits above the bottom tabs', () => {
 // last line, the Inbox card's answer row - and no scroll took them out. The class is on while the bar shows at every width, off in every
 // other mode; the foot is a CSS rule outside the phone block (in --px, the Norn look's frame), and the phone's own stays the later one
 test('B11 minimized on a desktop the page keeps a foot under the bar', () => {
-  const h = mk({ w: 1440, h: 900 }), on = () => h.doc.documentElement.classList.contains('cw-barred'); h.cw.page('lanes');
+  const h = mk({ w: 1440, h: 900 }), on = () => h.doc.documentElement.classList.contains('cw-barred');
   h.cw.set('minimized'); assert.ok(on(), 'the bar shows: the page keeps a foot');
   h.cw.set('docked'); assert.ok(!on(), 'docked: no foot'); h.cw.set('minimized'); h.cw.set('floating'); assert.ok(!on(), 'floating: no foot');
   const css = fs.readFileSync(path.join(DASH, 'css', 'cwindow.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, ''), at = css.indexOf('@media (max-width:700px)'), to = css.indexOf('\n}', at), phone = css.slice(at, to), wide = css.slice(0, at) + css.slice(to);
@@ -349,14 +348,14 @@ test('W2 a held tab still paints at once with the bar shown: a page paint reads 
   Object.defineProperty(doc.documentElement, 'classList', { get: () => ({ ...cls, toggle: (c, on) => { toggles++; cls.toggle(c, on); }, contains: c => cls.contains(c) }) });
   let hgt = 844; Object.defineProperty(vv, 'height', { get: () => { vvReads++; return hgt; }, set: v => { hgt = v; } });
   const cw = createWindow({ doc, win, store: memStore(), chat, every: () => 0, clear: () => {}, top: () => { tops++; return 100; } });
-  cw.project('norn'); cw.page('lanes'); const w0 = writes, t0 = toggles, r0 = vvReads;
+  cw.project('norn'); const w0 = writes, t0 = toggles, r0 = vvReads;
   assert.equal(cw.el.hidden, false); assert.equal(cw.bar.hidden, false, 'the bar shown');
-  for (const tab of ['inbox', 'lanes', 'runs', 'lanes']) { cw.page(tab); cw.project('norn'); }
+  for (let i = 0; i < 4; i++) cw.project('norn');   // X2e: a page paint tells the window its project only (index.html chatFollow)
   assert.equal(tops, 0, 'no top() (a layout read)'); assert.equal(vvReads, r0, 'no visual viewport read in a page paint'); assert.equal(writes, w0, 'no root property write'); assert.equal(toggles, t0, 'no root class write');
-  cw.set('floating'); for (const tab of ['inbox', 'lanes']) cw.page(tab);
+  cw.set('floating'); for (let i = 0; i < 2; i++) cw.project('norn');
   assert.equal(tops, 0, 'the sheet needs no top(): it is the whole page'); assert.equal(vvReads, r0);
   // W1's rule on a desktop, kept: top() only for a maximized window, the root written only on a change
-  win.resize(1440); const w1 = writes; for (const tab of ['inbox', 'lanes', 'runs']) cw.page(tab);
+  win.resize(1440); const w1 = writes; for (let i = 0; i < 3; i++) cw.project('norn');
   assert.equal(tops, 0); assert.equal(writes, w1, 'no root write while nothing changed: a root custom property restyles the page');
   cw.set('maximized'); assert.equal(tops, 1); assert.equal(doc.documentElement.style.getPropertyValue('--cw-top'), '100px');
 });
@@ -367,7 +366,7 @@ test('W2 a held tab still paints at once with the bar shown: a page paint reads 
 // and the box is the last row. One filter row of 44 px, the view row four equal cells; the box is the "/" menu's containing block
 const shownIn = (cw, n) => { for (let x = n; x && x !== cw.el; x = x.parentNode) if (x.hidden) return false; return true; };
 test('B6 the phone sheet: Chat, Inbox and Close at its foot; the head keeps the mark, the project, the state and "..." only', () => {
-  const h = mk({ w: 390, h: 844 }); h.cw.page('lanes'); h.cw.count(5); h.cw.bar.fire('click');
+  const h = mk({ w: 390, h: 844 }); h.cw.count(5); h.cw.bar.fire('click');
   const tabs = h.cw.el.find(c => c.classList.contains('cw-tabs')), chat = tabOf(h.cw, 'Chat'), inb = tabOf(h.cw, 'Inbox'), close = tabs.find(c => c.dataset.cwt === 'close');
   assert.equal(tabs.hidden, false); assert.equal(h.cw.el.children.at(-1), tabs, 'the tab row is the sheet\'s foot: the nav\'s place, under the thumb (and last in the Tab order)');
   assert.ok(chat.innerHTML.includes(icon('chat')) && chat.innerHTML.includes('<span>Chat</span>'), `Chat: the chat icon and its word: ${chat.innerHTML}`);
@@ -380,7 +379,7 @@ test('B6 the phone sheet: Chat, Inbox and Close at its foot; the head keeps the 
   assert.equal(shownIn(h.cw, head.find(c => c.dataset.cwp === 'more')), true, '"..." stays'); assert.equal(shownIn(h.cw, head.find(c => c.dataset.cwp === 'inbox')), false, 'no Inbox button: the tab is it');
   assert.equal(shownIn(h.cw, head.find(c => c.classList.contains('cw-mark'))), true, 'the mark stays');
   close.fire('click'); assert.equal(h.cw.el.dataset.mode, 'minimized', 'Close minimizes to the bar'); assert.equal(h.cw.mode, 'minimized');
-  h.cw.bar.fire('click'); assert.equal(h.cw.el.dataset.mode, 'sheet'); inb.fire('click'); assert.equal(tabs.hidden, false, 'the tab row under the Inbox tab too');
+  h.cw.bar.fire('click'); assert.equal(h.cw.el.dataset.mode, 'sheet'); inb.fire('click'); assert.equal(tabs.hidden, false, 'the tab row under the sheet\'s Inbox tab too');
   chat.fire('click'); vvOf(h.win, 500); assert.equal(tabs.hidden, true, 'the keys up: no tab row');
   assert.equal(h.cw.el.children.filter(c => !c.hidden).at(-1), h.cw.box.parentNode, 'the box is the sheet\'s last row, above the keys');
   vvOf(h.win, 844); assert.equal(tabs.hidden, false, 'the keys down: the tab row again');
@@ -400,7 +399,7 @@ test('B6 the phone sheet: Chat, Inbox and Close at its foot; the head keeps the 
 });
 
 // ---- controller-window I1 (PLAN 3.6, 6 I1): the inbox panel. Four views (Needs you, Now, Orders, Resolved), drawn by the page's
-// code (inbox(view) -> its HTML: pages/inbox.mjs inboxPanel, the Inbox page's own card); desktop: the window widens to 960 px, panel
+// code (inbox(view) -> its HTML: pages/inbox.mjs inboxPanel, the question card); desktop: the window widens to 960 px, panel
 // left, conversation right (docked: the panel over the page beside the dock); phone: the sheet's Inbox tab. A link with a question id
 // (#q=Q-n) opens the window on that question.
 const flush = () => new Promise(r => setImmediate(r));
@@ -411,23 +410,23 @@ const toggle = cw => cw.el.find(c => c.dataset.cwp === 'inbox');
 test('I1 a link with a question id opens the panel on it', async () => {
   assert.equal(questionOf('#q=Q-7'), 'Q-7'); assert.equal(questionOf('#q=Q-b-12'), 'Q-b-12', 'a home-tagged id');
   for (const x of ['', '#', '#q=', '#q=Q-', '#q=DEC-3', '#q=Q-7x', '#rec=Q-7', null, undefined]) assert.equal(questionOf(x), null, String(x));
-  const loads = [], h = mk({ inbox: async v => { loads.push(v); return `<p>${v}</p>`; } }); h.cw.page('lanes'); h.cw.set('floating'); h.cw.set('minimized');
+  const loads = [], h = mk({ inbox: async v => { loads.push(v); return `<p>${v}</p>`; } }); h.cw.set('floating'); h.cw.set('minimized');
   assert.equal(h.cw.el.dataset.mode, 'minimized'); assert.equal(panelOf(h.cw).hidden, true, 'closed, the panel is not shown'); assert.deepEqual(loads, [], 'and not read');
   h.cw.question('Q-7'); await flush();
   assert.equal(h.cw.el.dataset.mode, 'floating', 'the window opens (its last open mode)'); assert.equal(panelOf(h.cw).hidden, false, 'with the panel');
   assert.equal(viewBtn(h.cw, 'Needs you').getAttribute('aria-pressed'), 'true', 'on Needs you, where an open question is');
   assert.deepEqual(loads, ['needs']); assert.equal(panelOf(h.cw).dataset.q, 'Q-7', 'the question it was opened on');
-  // a phone: the sheet, on its Inbox tab
-  const p = mk({ w: 390, h: 844, inbox: async v => `<p>${v}</p>` }); p.cw.page('lanes'); p.cw.question('Q-b-3'); await flush();
+  // a phone: on the sheet's Inbox tab
+  const p = mk({ w: 390, h: 844, inbox: async v => `<p>${v}</p>` }); p.cw.question('Q-b-3'); await flush();
   assert.equal(p.cw.el.dataset.mode, 'sheet'); assert.equal(tabOf(p.cw, 'Inbox').getAttribute('aria-selected'), 'true'); assert.equal(panelOf(p.cw).hidden, false);
-  assert.equal(p.cw.box.parentNode.hidden, true, 'the Inbox tab: no chat box under it'); assert.equal(panelOf(p.cw).dataset.q, 'Q-b-3');
+  assert.equal(p.cw.box.parentNode.hidden, true, 'the sheet\'s Inbox tab: no chat box under it'); assert.equal(panelOf(p.cw).dataset.q, 'Q-b-3');
   // the index reads the link at its start and on each hash change, and hands the id to the window
   const html = fs.readFileSync(path.join(DASH, 'index.html'), 'utf8');
   assert.match(html, /questionOf\(location\.hash\)/, 'the index reads #q= from the address'); assert.match(html, /addEventListener\('hashchange'/, 'and on a hash change');
 });
 
 test('I1 the panel: four views; on a desktop beside the conversation (960 px), docked over the page beside the dock', async () => {
-  const loads = [], h = mk({ inbox: async v => { loads.push(v); return `<p>${v} rows</p>`; } }); h.cw.page('lanes'); h.cw.set('floating'); h.cw.move(900, 200);
+  const loads = [], h = mk({ inbox: async v => { loads.push(v); return `<p>${v} rows</p>`; } }); h.cw.set('floating'); h.cw.move(900, 200);
   assert.ok(toggle(h.cw), 'an Inbox button in the head'); assert.equal(panelOf(h.cw).hidden, true);
   assert.equal(h.cw.el.style.width, '452px');
   toggle(h.cw).fire('click'); await flush();
@@ -446,10 +445,10 @@ test('I1 the panel: four views; on a desktop beside the conversation (960 px), d
   const css = fs.readFileSync(path.join(DASH, 'css', 'cwindow.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
   assert.match(css, /\.cw\[data-mode=docked\] \.cw-inbox\{[^}]*position:fixed[^}]*right:460px/, 'docked: the panel over the page beside the dock');
   assert.match(css, /\.cw-paneled\{[^}]*display:grid/, 'panel left, conversation right');
-  // X2e: no page draws the cards (the Inbox page is gone): the panel draws every view on every page, and the window is told no page
+  // X2e: no page draws the cards (DEC-a-903): the panel draws every view on every page, and the window is told no page
   assert.equal(h.cw.page, undefined, 'no page() to stand aside for');
   for (const [b, v] of [['Needs you', 'needs'], ['Resolved', 'resolved'], ['Now', 'now']]) { viewBtn(h.cw, b).fire('click'); await flush(); assert.equal(loads.at(-1), v, `${b}: read and drawn`); }
-  assert.doesNotMatch(panelOf(h.cw).textContent + (panelOf(h.cw).find(c => c.classList.contains('cw-inlist'))?.innerHTML ?? ''), /Inbox page/);
+  assert.doesNotMatch(panelOf(h.cw).textContent + (panelOf(h.cw).find(c => c.classList.contains('cw-inlist'))?.innerHTML ?? ''), /answer them there/, 'no note that sends him to a page');
   toggle(h.cw).fire('click'); assert.equal(panelOf(h.cw).hidden, true, 'the button closes it'); h.cw.set('floating'); assert.equal(h.cw.el.style.width, '452px');
 });
 
@@ -468,11 +467,11 @@ const menuOf = cw => cw.el.find(c => c.classList.contains('slashmenu'));
 
 test('X2a a fresh load on Lanes shows the run, check-in and merge rows in the window', async () => {
   const reads = [], view = spyView(), h = mk({ view, home: async p => { reads.push(p); return FEED; } });
-  h.cw.page('lanes'); await flush();
+  await flush();
   assert.deepEqual(reads, ['norn'], 'shown on Lanes: it reads its project\'s feed once');
   assert.deepEqual(view.sides.at(-1)?.map(e => e.cat).filter(c => c !== 'chat'), ['run', 'checkin', 'merge'], 'the run, check-in and merge rows go to the conversation (chatview side)');
   assert.equal(view.statuses.at(-1), FEED.status, 'and its status');
-  for (const tab of ['lanes', 'runs', 'roadmap', 'lanes']) h.cw.page(tab); await flush();
+  for (let i = 0; i < 4; i++) h.cw.project('norn'); await flush();
   assert.equal(reads.length, 1, 'a page paint reads nothing');
   h.cw.feedPoke(); h.cw.feedPoke(); h.cw.feedPoke(); await flush(); await flush();
   assert.equal(reads.length, 3, 'a poke reads once; pokes while a read is out make one more read, not one each');
@@ -480,7 +479,7 @@ test('X2a a fresh load on Lanes shows the run, check-in and merge rows in the wi
   h.cw.project('norn'); await flush(); assert.equal(reads.length, 4, 'shown again: read once');
   // a project change: the new project read; an answer for the old one that comes late is dropped
   let slow; const r2 = [], v2 = spyView(), g = mk({ view: v2, home: p => { r2.push(p); return p === 'norn' ? new Promise(res => { slow = res; }) : Promise.resolve({ ...FEED, events: [] }); } });
-  g.cw.page('lanes'); g.cw.project('kestrel'); await flush(); slow(FEED); await flush();
+  g.cw.project('kestrel'); await flush(); slow(FEED); await flush();
   assert.deepEqual(r2, ['norn', 'kestrel']); assert.deepEqual(v2.sides, [[]], 'only kestrel\'s rows');
   // the index: the window reads GET /api/home for its project and hands it to the one chatView
   const html = fs.readFileSync(path.join(DASH, 'index.html'), 'utf8');
@@ -489,22 +488,22 @@ test('X2a a fresh load on Lanes shows the run, check-in and merge rows in the wi
 });
 
 test('X2a the window\'s filter `runs` hides the chat rows and is kept over a reload', () => {
-  const store = memStore(), view = spyView(), h = mk({ store, view }); h.cw.page('lanes'); h.cw.set('floating');
+  const store = memStore(), view = spyView(), h = mk({ store, view }); h.cw.set('floating');
   assert.deepEqual(['all', 'talk', 'needs', 'checkin', 'run', 'merge'].map(f => !!filterBtn(h.cw, f)), Array(6).fill(true), 'the six filters (home.mjs HOME_FILTERS)');
   assert.equal(filterBtn(h.cw, 'all').getAttribute('aria-pressed'), 'true'); assert.equal(view.filters.at(-1), 'all', 'the window gives the conversation its filter');
   filterBtn(h.cw, 'run').fire('click');
   assert.equal(view.filters.at(-1), 'run', 'runs: chatview hides the other categories (filterCat: the chat rows too)'); assert.equal(filterBtn(h.cw, 'run').getAttribute('aria-pressed'), 'true');
   assert.equal(JSON.parse(store.m.get(KEY)).filter, 'run', 'kept per device with the mode');
-  const v2 = spyView(), again = mk({ store, view: v2 }); again.cw.page('lanes');
+  const v2 = spyView(), again = mk({ store, view: v2 });
   assert.equal(again.cw.el.dataset.mode, 'floating'); assert.equal(v2.filters.at(-1), 'run', 'a reload keeps it'); assert.equal(filterBtn(again.cw, 'run').getAttribute('aria-pressed'), 'true');
   h.cw.count(2); assert.equal(filterBtn(h.cw, 'needs').getAttribute('aria-label'), 'Show: needs you, 2', 'the needs filter carries the count');
   h.cw.set('minimized'); assert.equal(h.cw.el.find(c => c.classList.contains('cw-filters')).hidden, true, 'minimized: the bar only');
-  for (const bad of ['{"mode":"floating","filter":"x"}', 'not json']) { const s = memStore(); s.setItem(KEY, bad); const v = spyView(), b = mk({ store: s, view: v }); b.cw.page('lanes'); assert.equal(v.filters.at(-1), 'all', bad); }
+  for (const bad of ['{"mode":"floating","filter":"x"}', 'not json']) { const s = memStore(); s.setItem(KEY, bad); const v = spyView(), b = mk({ store: s, view: v }); assert.equal(v.filters.at(-1), 'all', bad); }
 });
 
 test('X2a the "/" menu opens under the window\'s box', async () => {
   const view = spyView(), h = mk({ view, home: async () => FEED, menu: (t, st) => (t === '/' ? `<ul class="slash"><li>/status ${Object.keys(st?.norn_commands ?? {}).join(' ')}</li></ul>` : '') });
-  h.cw.page('lanes'); h.cw.set('floating'); await flush();
+  h.cw.set('floating'); await flush();
   const m = menuOf(h.cw); assert.ok(m, 'a menu in the window'); assert.equal(m.parentNode, h.cw.box.parentNode, 'under its box (the box\'s composer)'); assert.equal(m.hidden, true);
   h.cw.box.value = '/'; h.doc.activeElement = h.cw.box; h.cw.box.fire('input');
   assert.equal(m.hidden, false, 'a "/" opens it'); assert.match(m.innerHTML, /status/, 'with the session\'s commands from the window\'s own feed');
@@ -519,14 +518,14 @@ test('X2a the "/" menu opens under the window\'s box', async () => {
 // what it has, and the feed's arrival draws it again with the session's commands. F18: the arrows move the active row, Tab takes it
 test('B4 "/" typed before the first state opens the menu, filled in when the state arrives; the arrows move its active row', async () => {
   let go; const view = spyView(), h = mk({ view, home: () => new Promise(r => { go = r; }), menu: slashMenu });
-  h.cw.page('lanes'); h.cw.set('floating'); await flush();
+  h.cw.set('floating'); await flush();
   const m = menuOf(h.cw); h.cw.box.value = '/'; h.doc.activeElement = h.cw.box;
   assert.doesNotThrow(() => h.cw.box.fire('input'), 'no state yet: no TypeError');
   assert.equal(m.hidden, false, 'the menu opens with what it has'); assert.doesNotMatch(m.innerHTML, /data-slash="\/status"/);
   go(FEED); await flush();
   assert.match(m.innerHTML, /data-slash="\/status"/, 'the state arrived: the session\'s commands are in the open menu');
   const FEED2 = { ...FEED.status, commands: ['compact', 'context'] };
-  const h2 = mk({ view: spyView(), home: async () => ({ ...FEED, status: FEED2 }), menu: slashMenu }); h2.cw.page('lanes'); h2.cw.set('floating'); await flush();
+  const h2 = mk({ view: spyView(), home: async () => ({ ...FEED, status: FEED2 }), menu: slashMenu }); h2.cw.set('floating'); await flush();
   const m2 = menuOf(h2.cw); h2.cw.box.value = '/'; h2.doc.activeElement = h2.cw.box; h2.cw.box.fire('input');
   const on = () => /id="(slash-o\d+)"[^>]*aria-selected="true"/.exec(m2.innerHTML)?.[1];
   assert.equal(on(), 'slash-o0', 'the first row is active');
@@ -543,9 +542,9 @@ test('X2a a page paint off the window reads no layout (the S11e rule stays with 
   let tops = 0, writes = 0; const reads = [], view = spyView(), doc = fakeDoc(), win = fakeWin(1440, 900), chat = doc.createElement('div'), set = doc.documentElement.style.setProperty;
   doc.documentElement.style.setProperty = (k, v) => { writes++; set(k, v); };
   const cw = createWindow({ doc, win, store: memStore(), chat, every: () => 0, clear: () => {}, top: () => { tops++; return 100; }, view, home: async p => { reads.push(p); return FEED; }, later: fn => fn() });
-  cw.project('norn'); cw.page('lanes'); await flush(); const w0 = writes;
+  cw.project('norn'); await flush(); const w0 = writes;
   assert.equal(reads.length, 1); assert.equal(view.sides.length, 1, 'fed');
-  for (const tab of ['inbox', 'lanes', 'runs', 'lanes']) { cw.page(tab); cw.project('norn'); cw.count(2); }
+  for (let i = 0; i < 4; i++) { cw.project('norn'); cw.count(2); }
   cw.feedPoke(); await flush();
   assert.equal(tops, 0, 'no top() (a layout read)'); assert.equal(writes, w0, 'no root write'); assert.equal(reads.length, 2, 'the paints read nothing; the poke once');
 });
@@ -561,7 +560,7 @@ const headOf = cw => cw.el.find(c => c.classList.contains('cw-chead'));
 
 test('X2b the window\'s head shows model, effort, the context bar and today\'s cost from the status', async () => {
   let st = PST; const view = spyView(), h = mk({ view, home: async () => ({ ...FEED, status: st }) });
-  h.cw.page('lanes'); h.cw.set('floating'); await flush();
+  h.cw.set('floating'); await flush();
   const more = moreBtn(h.cw), hd = headOf(h.cw);
   assert.ok(more, 'a "..." in the head'); assert.equal(more.parentNode, h.cw.el.find(c => c.classList.contains('cw-head')), 'in the head row'); assert.equal(hd.hidden, true, 'closed at first');
   more.fire('click');
@@ -578,10 +577,10 @@ test('X2b the window\'s head shows model, effort, the context bar and today\'s c
   assert.match(hd.innerHTML, /class="hctx amber"[\s\S]*99k/, 'a new feed redraws it: past the no-new-step mark it is amber'); assert.match(hd.innerHTML, /4 turns/);
   more.fire('click'); assert.equal(hd.hidden, true, 'the "..." closes it'); assert.equal(more.getAttribute('aria-expanded'), 'false');
   more.fire('click'); h.cw.set('minimized'); assert.equal(hd.hidden, true, 'minimized: the bar only');
-  // the phone sheet: under the Chat tab, not the Inbox tab; at 390 px it wraps (no sideways scroll)
-  const p = mk({ w: 390, h: 844, view: spyView(), home: async () => ({ ...FEED, status: PST }) }); p.cw.page('lanes'); p.cw.bar.fire('click'); await flush();
+  // the phone sheet: under the Chat tab, not the sheet's Inbox tab; at 390 px it wraps (no sideways scroll)
+  const p = mk({ w: 390, h: 844, view: spyView(), home: async () => ({ ...FEED, status: PST }) }); p.cw.bar.fire('click'); await flush();
   assert.equal(p.cw.el.dataset.mode, 'sheet'); assert.equal(moreBtn(p.cw).hidden, false, 'the "..." on the sheet'); moreBtn(p.cw).fire('click');
-  assert.equal(headOf(p.cw).hidden, false, 'shown under the Chat tab'); tabOf(p.cw, 'Inbox').fire('click'); assert.equal(headOf(p.cw).hidden, true, 'not under the Inbox tab');
+  assert.equal(headOf(p.cw).hidden, false, 'shown under the Chat tab'); tabOf(p.cw, 'Inbox').fire('click'); assert.equal(headOf(p.cw).hidden, true, 'not under the sheet\'s Inbox tab');
   tabOf(p.cw, 'Chat').fire('click'); assert.equal(headOf(p.cw).hidden, false);
   const kids = p.cw.el.children; assert.equal(kids.slice(kids.indexOf(p.cw.el.find(c => c.classList.contains('cw-head'))) + 1).find(c => !c.hidden), headOf(p.cw), 'right under the head (the hidden panel between them; B6: the tabs are at the foot)');
   const css = fs.readFileSync(path.join(DASH, 'css', 'cwindow.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
@@ -589,7 +588,7 @@ test('X2b the window\'s head shows model, effort, the context bar and today\'s c
 });
 
 test('X2b Use from the next turn posts /api/chat/pick from the window', async () => {
-  const view = spyView(), h = mk({ view, home: async () => ({ ...FEED, status: PST }) }); h.cw.page('lanes'); h.cw.set('floating'); await flush(); moreBtn(h.cw).fire('click');
+  const view = spyView(), h = mk({ view, home: async () => ({ ...FEED, status: PST }) }); h.cw.set('floating'); await flush(); moreBtn(h.cw).fire('click');
   const hd = headOf(h.cw);
   assert.match(hd.innerHTML, /<button type="button" class="primary" data-act="chat-pick"><svg[^]*?<\/svg>Use from the next turn<\/button>/, 'the page\'s button, handled by the page\'s one click handler (data-act)');
   assert.equal(h.cw.fed?.model, 'claude-sonnet-5-5', 'the window\'s status (its feed) is what pickDirty compares against');
@@ -602,7 +601,7 @@ test('X2b Use from the next turn posts /api/chat/pick from the window', async ()
   // a feed redraw while the picker is open keeps what he chose in the selects (the page's homeKeep rule)
   const sel = { id: 'pick-model', value: 'claude-opus-5-5' }, dt = { open: true };
   const g = mk({ view: spyView(), home: async () => ({ ...FEED, status: PST }) });
-  g.cw.page('lanes'); g.cw.set('floating'); await flush(); moreBtn(g.cw).fire('click');
+  g.cw.set('floating'); await flush(); moreBtn(g.cw).fire('click');
   const gh = headOf(g.cw); gh.querySelector = q => (q === 'details.hpick' ? dt : q === '#pick-model' ? sel : null); gh.querySelectorAll = () => [sel];
   g.cw.feedPoke(); await flush();
   assert.equal(sel.value, 'claude-opus-5-5', 'the choice not yet applied stays'); assert.match(gh.innerHTML, /<details class="hpick" open>/, 'and the picker stays open');
@@ -617,7 +616,7 @@ test('X2c a boot on any page paints the window with the conversation; the first 
   assert.ok(h.cw.el.contains(h.chat), 'the conversation is in the window before any page paints'); assert.equal(h.cw.el.hidden, false, 'shown once a project is set');
   await flush(); assert.deepEqual(reads, ['norn'], 'its feed read once'); assert.equal(view.sides.length, 1);
   assert.equal(h.cw.el.dataset.mode, 'docked', 'a first visit on a desktop: docked (Q-a-150)'); assert.equal(h.dock(), '460px', 'the page narrower by the column');
-  for (const tab of ['lanes', 'inbox', 'runs']) { h.cw.page(tab); assert.equal(h.cw.el.hidden, false, `${tab}: shown`); assert.ok(h.cw.el.contains(h.chat), `${tab}: the conversation stays in the window`); }
+  for (let i = 0; i < 3; i++) { h.cw.project('norn'); assert.equal(h.cw.el.hidden, false, `paint ${i}: shown`); assert.ok(h.cw.el.contains(h.chat), `paint ${i}: the conversation stays in the window`); }
   await flush(); assert.equal(reads.length, 1, 'a page paint reads nothing');
   h.cw.set('minimized'); h.cw.bar.fire('click'); assert.equal(h.cw.el.dataset.mode, 'docked', 'the bar opens it docked: the first open mode');
   const n = mk({ w: 1000 }); assert.equal(n.cw.el.dataset.mode, 'floating', 'under 1,100 px the docked first open floats'); assert.equal(n.cw.mode, 'docked');
@@ -638,7 +637,7 @@ test('X2c a taken send stays said in the window\'s head until its turn (inbox-li
   h.cw.sent(); h.cw.status({ running: false, busy: false, queued: 0 }); assert.equal(stateOf(h.cw), 'sent / no turn is running', 'a send the status knows nothing of');
 });
 
-// ---- controller-window X2d (X2-PLAN 3, RM-a-104): the panel takes the Inbox page's other jobs and every link opens it. One act, cw-panel
+// ---- controller-window X2d (X2-PLAN 3, RM-a-104): the panel takes the old page's other jobs and every link opens it. One act, cw-panel
 // (optional id), opens it on Needs you; under all projects the window shows the panel only (GET /api/inbox?project=all: every project's
 // questions, each tagged with its project) and the conversation says "choose a project"; a reply record lands in its open thread in the
 // panel at once (pages/inbox-acts.mjs recLand finds the card wherever it is shown, the page's or the panel's).
@@ -673,16 +672,16 @@ test('X2d the act cw-panel opens the panel on Needs you, on a question or a card
   const html = fs.readFileSync(path.join(DASH, 'index.html'), 'utf8');
   assert.match(html, /'cw-panel': b => cwin\.question\(b\.dataset\.id\)/, 'one act, in the one acts table');
   assert.match(html, /<button class="ghost" id="needs-btn" data-act="cw-panel"/, 'the phone header\'s needs button opens the panel');
-  assert.doesNotMatch(html, /tab=inbox/, 'no link to the Inbox page');
+  assert.doesNotMatch(html, /tab=inbox/, 'no link to a page of questions: the panel is their one place');
 });
 
 test('X2d a reply record lands in its open thread in the panel at once; a run beat reads the answerer\'s heartbeat while a reply is on its way there', () => {
   const html = fs.readFileSync(path.join(DASH, 'index.html'), 'utf8'), on = html.slice(html.indexOf("for (const k of ['rec', 'pulse'"), html.indexOf("es.addEventListener('chat'"));
-  assert.match(on, /if \(k === 'rec'\) \{ recLand\(d\.records, C\); cwin\.inboxPoke\(\); \}/, 'every records line: lands in its thread wherever the card is shown (page or panel), then the panel reads again');
-  assert.doesNotMatch(on, /S\.tab === 'inbox'/, 'not only on the Inbox page');
-  assert.match(on, /k === 'pulse' && document\.querySelector\('#main \.qlive, #cwin \.cw-inbox:not\(\[hidden\]\) \.qlive'\)/, 'the heartbeat: a reply on its way on the page or in the shown panel');
+  assert.match(on, /if \(k === 'rec'\) \{ recLand\(d\.records, C\); cwin\.inboxPoke\(\); \}/, 'every records line: lands in its thread in the panel, then the panel reads again');
+  assert.doesNotMatch(on, /S\.tab === 'inbox'/, 'on every page');
+  assert.match(on, /k === 'pulse' && document\.querySelector\('#cwin \.cw-inbox:not\(\[hidden\]\) \.qlive'\)/, 'the heartbeat: a reply on its way in the shown panel (X2e: no page draws one)');
   const acts = fs.readFileSync(path.join(DASH, 'pages', 'inbox-acts.mjs'), 'utf8'), land = acts.slice(acts.indexOf('export function recLand'), acts.indexOf('export function livePaint'));
-  assert.match(land, /document\.getElementById\('q-' \+ r\.id\)/, 'the card by its one id: the panel draws the Inbox\'s card (one id per card)');
+  assert.match(land, /document\.getElementById\('q-' \+ r\.id\)/, 'the card by its one id: the panel draws each card once');
 });
 
 // ---- M1b (RM-a-104, PLAN 3.5 + 3.8): the window's project switcher. A select in its head lists the registered projects; a pick shows that
@@ -692,7 +691,7 @@ const switchOf = cw => cw.el.find(c => c.classList.contains('cw-switch'));
 const pickIn = (cw, p) => { const sw = switchOf(cw); sw.value = p; sw.fire('change'); };
 test('M1b picking another project in the window\'s head shows that project\'s conversation and keeps the page where it is', async () => {
   const opens = [], reads = [], view = spyView(), h = mk({ view, open: p => opens.push(p), home: async p => { reads.push(p); return { ...FEED, events: [] }; } });
-  h.cw.page('lanes'); h.cw.set('floating'); h.cw.projects(['norn', 'sappers', 'kestrel']); await flush();
+  h.cw.set('floating'); h.cw.projects(['norn', 'sappers', 'kestrel']); await flush();
   const sw = switchOf(h.cw); assert.ok(sw, 'a switcher in the head'); assert.equal(sw.parentNode.classList.contains('cw-head'), true); assert.equal(sw.hidden, false);
   assert.equal(sw.tagName, 'SELECT'); assert.equal(sw.getAttribute('aria-label'), 'Project of this window'); assert.equal(sw.value, 'norn', 'it shows the header\'s project');
   assert.equal(h.cw.shows, 'norn'); assert.deepEqual(opens, ['norn'], 'the first project re-points the chat once');
@@ -836,7 +835,7 @@ test('B2 the edges: one row of filters, the docked frame on the left only, hard 
 test('B9 a window that is open when the tail arrives ends at the newest; minimized and opened again it is still there, a place he chose is kept', async () => {
   const tail = Array.from({ length: 30 }, (_, k) => ({ ts: new Date(Date.UTC(2026, 11, 9, 10, k)).toISOString(), kind: k % 2 ? 'text' : 'owner', text: `line ${k}` }));
   const h = mk({ tail }), gap = () => h.chat.scrollHeight - h.chat.scrollTop - h.chat.clientHeight;
-  h.cw.page('lanes'); assert.equal(h.cw.el.dataset.mode, 'docked', 'a desktop\'s window is open at the page\'s load');
+  assert.equal(h.cw.el.dataset.mode, 'docked', 'a desktop\'s window is open at the page\'s load');
   await flush();
   assert.equal(h.cv.project, 'norn', 'the tail came'); assert.ok(gap() <= 0, `the thread at its newest (scrollTop ${h.chat.scrollTop}, scrollHeight ${h.chat.scrollHeight})`);
   h.cw.set('minimized'); h.chat.scrollTop = 0; h.cw.set('docked');   // a node hidden (display: none) loses its offset

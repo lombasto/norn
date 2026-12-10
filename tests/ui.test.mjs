@@ -12,6 +12,7 @@ import { RM_VIEWS, rmScopeNext, rmHash, rmUrlHash, parseRmHash, rmMatch } from '
 import { rmSlim } from '../engine/dash/routes/roadmap.mjs';
 import { worstState } from '../engine/dash/cells.mjs';
 import { MORE } from '../engine/dash/shell.mjs';
+import { inboxPanel } from '../engine/dash/pages/inbox.mjs';
 import { decorate } from '../engine/dash/docs.mjs';
 import { dashCss } from './helpers/dash-css.mjs';
 
@@ -43,6 +44,7 @@ test('every tab renders with fixture state: ids from records / runs / transcript
     for (const [tab] of TABS) { const d0 = await loadTab(tab, 'kestrel', get), d = tab === 'runs' ? { ...d0, ...await loadParts(tab, 'kestrel', d0, get), parts_loading: false } : d0; out[tab] = renderTab(tab, d, { project: 'kestrel' });
       clean(out[tab], tab); if (tab === 'runs') { out.runDoc = renderTab(tab, d, { project: 'kestrel', run: 'RUN-1', runDet: { key: 'kestrel|RUN-1', v: await get('/api/run?project=kestrel&run=RUN-1') } }); clean(out.runDoc, 'run doc'); out.runDoc2 = renderTab(tab, d, { project: 'kestrel', run: 'RUN-2' }); }   // Runs: the live part, then its history part; ended RUN-1's drawer loaded (runs-size S2b: its row is cut, GET /api/run the rest)
       assert.ok(out[tab].includes(`id="panel-${tab}"`), tab); }
+    out.inbox = inboxPanel('needs', await get('/api/inbox?project=kestrel'), { project: 'kestrel' }); clean(out.inbox, 'inbox panel');   // X2e: the cards are the window's inbox panel's
     const has = (tab, ...ids) => { for (const id of ids) assert.ok(out[tab].includes(id), `${tab} shows ${id}`); };
     has('inbox', 'id="q-Q-1"', 'data-key="a" role="radio" aria-checked="false"', 'data-key="b" role="radio" aria-checked="false"', 'data-id="Q-1" disabled title="Pick an option or write your answer">');   // inbox-live S3: the cards are the radios; B3: one Answer button
     has('lanes', 'id="lane-gen"', 'id="lane-render"', 'id="lane-seabed"', 'Parked by the controller until Q-1 is ruled', 'RUN-1 stopped: red test', 'RUN-2 running (codex-sol)');   // each row's now line is its state line (lanestate.mjs)
@@ -57,7 +59,7 @@ test('every tab renders with fixture state: ids from records / runs / transcript
     const rowOf = k => out.settings.slice(out.settings.indexOf(`id="set-${k}"`)).split('<div class="srow')[0];
     assert.match(rowOf('max_claude_workers'), /class="tag"[^>]*>machine · all projects</, 'machine key tagged machine, every project');
     assert.match(rowOf('policy.critical_lanes'), /class="tag"[^>]*>project kestrel</, 'policy key tagged with its project');
-    // one accent colour = "needs you": Inbox, and on Lanes only a row's first action (its way out of the group, SPEC 4.2 item 2)
+    // one accent colour = "needs you": the inbox panel, and on Lanes only a row's first action (its way out of the group, SPEC 4.2 item 2)
     for (const a of out.lanes.split('<div class="rowacts">').slice(1).map(x => x.split('</div>')[0])) assert.ok(!a.includes('class="primary"') || /^<(button|a) class="(btn )?primary"/.test(a), `lanes: the accent only on a row's first action: ${a}`);
     for (const t of ['runs', 'records', 'docs', 'ledger', 'settings']) assert.ok(!out[t].includes('class="primary"'), `${t}: no accent button`);
   } finally { await f.done(); }
@@ -68,9 +70,9 @@ test('All projects: inbox / lanes / runs sum both projects; one-project tabs say
   try {
     const get = getter(f);
     for (const [tab] of TABS) { const html = renderTab(tab, await loadTab(tab, 'all', get), { project: 'all' }); clean(html, 'all ' + tab); assert.ok(html.includes(`id="panel-${tab}"`)); }
-    const ib = renderTab('inbox', await loadTab('inbox', 'all', get), { project: 'all' });
+    const ib = inboxPanel('needs', await get('/api/inbox?project=all'), { project: 'all' });   // X2e: the window's inbox panel under all projects
     assert.ok(ib.includes('other project question'), 'other project in the all inbox');
-    assert.match(ib, /Questions <b>2<\/b>/);
+    assert.equal((ib.match(/ id="q-/g) || []).length, 2, 'both projects\' questions');
     assert.match(renderTab('records', await loadTab('records', 'all', get), { project: 'all' }), /Choose one project/);
   } finally { await f.done(); }
 });
