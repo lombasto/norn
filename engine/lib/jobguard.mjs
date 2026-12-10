@@ -34,13 +34,14 @@ export async function holdJob(pid, { exe, name = `meta-run-${pid}-${Date.now()}`
   if (exe === undefined) exe = await jobguardExeAsync();
   if (!exe) return Promise.resolve({ error: 'no jobguard helper (not Windows, or no .NET Framework csc.exe)' });
   return new Promise(resolve => {
-    let buf = '', done = false;
-    // a failed / timed-out hold is ended: left running it would still put the caller in a job nobody reaps, and outlive it
+    let buf = '', done = false, proc, t;
+    // a failed / timed-out hold is ended: left running it would still put the caller in a job nobody reaps, and outlive it. proc and t
+    // are declared before end: a spawn that throws at once calls end before either is set (RUN-b-2921: a `const t` below it threw a
+    // ReferenceError out of this executor, and the supervisor died instead of going on unguarded)
     const end = v => { if (!done) { done = true; clearTimeout(t); if (v.error) { try { proc?.kill(); } catch { /* gone */ } } resolve(v); } };
-    let proc;
     try { proc = spawn(exe, ['hold', String(pid), name], { detached: true, stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true }); }
     catch (e) { return end({ error: e.message }); }
-    const t = setTimeout(() => end({ error: 'jobguard hold timed out' }), timeoutMs);
+    t = setTimeout(() => end({ error: 'jobguard hold timed out' }), timeoutMs);
     proc.on('error', e => end({ error: e.message }));
     proc.stdout.on('data', d => {
       buf += d;
