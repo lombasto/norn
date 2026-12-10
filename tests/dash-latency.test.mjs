@@ -78,17 +78,17 @@ test('the browser: a tab render fetches the header (/api/strip) and the tab at o
     await pg.send('Page.addScriptToEvaluateOnNewDocument', { source: wrap('^$', 0) });
     await pg.go(`${f.url}/?project=kestrel&tab=lanes`);
     assert.ok(await pg.until(`document.body.dataset.ready === 'lanes'`, 90000), 'Lanes painted');
-    // the header's /api/strip is held 800 ms: the Inbox's own request must not wait behind it
-    assert.ok(await pg.ev(settled(`(${wrap('/api/strip\\?', 800)}, ${tap('inbox')})`)), 'the Lanes strip reads answered');
-    assert.ok(await pg.until(`document.body.dataset.ready === 'inbox'`, 30000), 'Inbox painted');
-    const r = await pg.ev('window.__req'), ov = r.find(x => x.u.startsWith('/api/strip?')), ib = r.find(x => x.u.startsWith('/api/inbox?'));
-    assert.ok(ov && ib, JSON.stringify(r));
-    assert.ok(ib.t0 - ov.t0 < 400, `the Inbox request went out ${Math.round(ib.t0 - ov.t0)} ms after the header's: a waterfall`);
-    // a page change's render asks for the strip once (a state-stream event may refresh it later) and never for the run tree's
-    // /api/overview (the strip reads the run records). The Inbox's held strip read answers first: a tap while it is out joins it (the
-    // join row below), so a page tapped in its 800 ms sent no strip read at all (PR #563 CI 47606793108)
-    assert.ok(await pg.ev(settled(`(${listen}, ${wrap('^$', 0)}, ${tap('runs')})`)), 'the held strip read answered');
+    // the header's /api/strip is held 800 ms: the Runs page's own request must not wait behind it (X2e: Runs, the bar's other page)
+    assert.ok(await pg.ev(settled(`(${wrap('/api/strip\\?', 800)}, ${tap('runs')})`)), 'the Lanes strip reads answered');
     assert.ok(await pg.until(`document.body.dataset.ready === 'runs'`, 30000), 'Runs painted');
+    const r = await pg.ev('window.__req'), ov = r.find(x => x.u.startsWith('/api/strip?')), ib = r.find(x => x.u.startsWith('/api/agents?'));
+    assert.ok(ov && ib, JSON.stringify(r));
+    assert.ok(ib.t0 - ov.t0 < 400, `the Runs request went out ${Math.round(ib.t0 - ov.t0)} ms after the header's: a waterfall`);
+    // a page change's render asks for the strip once (a state-stream event may refresh it later) and never for the run tree's
+    // /api/overview (the strip reads the run records). The Runs page's held strip read answers first: a tap while it is out joins it (the
+    // join row below), so a page tapped in its 800 ms sent no strip read at all (PR #563 CI 47606793108)
+    assert.ok(await pg.ev(settled(`(${listen}, ${wrap('^$', 0)}, ${tap('lanes')})`)), 'the held strip read answered');
+    assert.ok(await pg.until(`document.body.dataset.ready === 'lanes'`, 30000), 'Lanes painted');
     const o = await pg.ev('window.__req'), st = o.filter(x => x.u.startsWith('/api/strip?')), evs = await pg.ev('window.__ev');
     assert.ok(st.length >= 1, JSON.stringify(o)); assert.equal(st.filter(x => x.t0 - st[0].t0 < 50).length, 1, `one strip request per render: ${JSON.stringify(o)}
 stream events: ${JSON.stringify(evs)}`);
@@ -97,18 +97,18 @@ stream events: ${JSON.stringify(evs)}`);
 });
 
 // CI-47602361825: a stream-poked render still waiting on the header when a tab is tapped (on a slow Windows runner the first instruction
-// scan's derived event re-rendered the Inbox 41 ms before the tap) - the tap's render joins those reads, never a second strip / Guard
+// scan's derived event re-rendered the Inbox 41 ms before the tap; X2e: the poked page is Runs) - the tap's render joins those reads, never a second strip / Guard
 // (S11d: a state-poked render reads no Guard header, so the one /api/guard is the tap's own)
 test('the browser: a tap while a stream-poked render waits on the header joins its /api/strip and /api/guard', { skip: skipWhy, timeout: 180000 }, async () => {
   const f = await fixture(), pg = await openPage();
   try {
-    await pg.go(`${f.url}/?project=kestrel&tab=inbox`);
-    assert.ok(await pg.until(`document.body.dataset.ready === 'inbox'`, 90000), 'Inbox painted');
+    await pg.go(`${f.url}/?project=kestrel&tab=runs`);
+    assert.ok(await pg.until(`document.body.dataset.ready === 'runs'`, 90000), 'Runs painted');
     // the first instruction scan (the page's /api/guard started it) has ended and its derived event has gone out (the stream polls each
     // second): no event of its own lands between the poked render's reads and the tap (an event there makes them stale: a new read is right)
     for (let t = Date.now(); (await f.get('/api/guard?project=kestrel&part=header')).data.pending !== false && Date.now() - t < 60000;) await new Promise(r => setTimeout(r, 200));
     await new Promise(r => setTimeout(r, 2000));
-    // the header's reads are held 3 s; a flag flips (QUIET): the stream's state event pokes the Inbox (its keys hold 'state')
+    // the header's reads are held 3 s; a flag flips (QUIET): the stream's state event pokes Runs (keysOf: a state event holds 'strip')
     await pg.ev(wrap('/api/(strip|guard)\\?', 3000));
     const q = quietFlag(f.pa); fs.mkdirSync(path.dirname(q), { recursive: true }); fs.writeFileSync(q, '');
     assert.ok(await pg.until(`window.__req.some(x => x.u.startsWith('/api/strip?'))`, 30000), 'a poked render sent its strip read');
@@ -128,12 +128,12 @@ test('the browser: a slow render that a click overtook does not paint over the n
     assert.ok(await pg.until(`document.body.dataset.ready === 'lanes'`, 90000), 'Lanes painted');
     await pg.ev(wrap('/api/records\\?', 1500)); await pg.ev(tap('history'));   // History waits 1.5 s on its records ...
     await new Promise(r => setTimeout(r, 200));
-    await pg.ev(tap('inbox'));                                                   // ... and Inbox is tapped meanwhile
-    assert.ok(await pg.until(`document.body.dataset.ready === 'inbox'`, 30000), 'Inbox painted');
+    await pg.ev(tap('runs'));                                                    // ... and Runs is tapped meanwhile
+    assert.ok(await pg.until(`document.body.dataset.ready === 'runs'`, 30000), 'Runs painted');
     await new Promise(r => setTimeout(r, 2000));                                 // the records fetch has answered by now
     const st = await pg.ev(`JSON.stringify({ ready: document.body.dataset.ready, tab: document.body.dataset.tab, error: document.querySelector('#error')?.textContent || '',
-      inbox: /choose a relief model/.test(document.querySelector('#main #panel-inbox')?.textContent ?? ''), history: !!document.querySelector('#main #panel-history') })`);
-    assert.deepEqual(JSON.parse(st), { ready: 'inbox', tab: 'inbox', error: '', inbox: true, history: false });
+      runs: /RUN-\\d/.test(document.querySelector('#main #panel-runs')?.textContent ?? ''), history: !!document.querySelector('#main #panel-history') })`);
+    assert.deepEqual(JSON.parse(st), { ready: 'runs', tab: 'runs', error: '', runs: true, history: false });
   } finally { await pg.close(); await f.done(); }
 });
 
@@ -148,23 +148,23 @@ test('the browser: a tab switch posts one paint row of under 200 B; a stream re-
     await pg.go(`${f.url}/?project=kestrel&tab=lanes`);
     assert.ok(await pg.until(`document.body.dataset.ready === 'lanes'`, 90000), 'Lanes painted');
     assert.deepEqual(await pg.ev('window.__paint'), [], 'the first load is no switch');
-    await pg.ev(tap('inbox'));
-    assert.ok(await pg.until(`document.body.dataset.ready === 'inbox' && window.__paint.length > 0`, 30000), 'Inbox painted, its row posted');
+    await pg.ev(tap('runs'));
+    assert.ok(await pg.until(`document.body.dataset.ready === 'runs' && window.__paint.length > 0`, 30000), 'Runs painted, its row posted');
     const [row, ...more] = await pg.ev('window.__paint'), d = JSON.parse(row);
-    assert.deepEqual([more.length, Object.keys(d).sort(), d.tab, Number.isFinite(d.ms) && d.ms >= 0], [0, ['ms', 'tab'], 'inbox', true], row);
+    assert.deepEqual([more.length, Object.keys(d).sort(), d.tab, Number.isFinite(d.ms) && d.ms >= 0], [0, ['ms', 'tab'], 'runs', true], row);
     assert.ok(Buffer.byteLength(row) < 200, row);
-    // a flag flips (QUIET): the stream's state event re-renders the Inbox, which sends its strip read again
+    // a flag flips (QUIET): the stream's state event re-renders Runs, which sends its strip read again
     const strips = `window.__req.filter(x => x.u.startsWith('/api/strip?') && x.t1).length`, n0 = await pg.ev(strips);
     const q = quietFlag(f.pa); fs.mkdirSync(path.dirname(q), { recursive: true }); fs.writeFileSync(q, '');
     assert.ok(await pg.until(`${strips} > ${n0}`, 30000), 'a poked render ran');
     await new Promise(r => setTimeout(r, 1000));
     assert.equal((await pg.ev('window.__paint')).length, 1, 'a stream re-render posts none');
     await pg.ev(`(() => { Object.defineProperty(document, 'hidden', { configurable: true, get: () => true }); return true; })()`);
-    await pg.ev(tap('runs'));
-    assert.ok(await pg.until(`document.body.dataset.ready === 'runs'`, 30000), 'Runs painted');
+    await pg.ev(tap('lanes'));
+    assert.ok(await pg.until(`document.body.dataset.ready === 'lanes'`, 30000), 'Lanes painted');
     await new Promise(r => setTimeout(r, 500));
     assert.equal((await pg.ev('window.__paint')).length, 1, 'a hidden page posts none');
-    assert.ok((await f.get('/api/speed')).data.paint.some(p => p.tab === 'inbox' && p.n === 1), 'the watcher has the row');
+    assert.ok((await f.get('/api/speed')).data.paint.some(p => p.tab === 'runs' && p.n === 1), 'the watcher has the row');
   } finally { await pg.close(); await f.done(); }
 });
 
@@ -200,8 +200,8 @@ test('the browser: a tap on a held tab paints its last rows at once under data-s
   try {
     await pg.go(`${f.url}/?project=kestrel&tab=lanes`);
     assert.ok(await pg.until(`document.body.dataset.ready === 'lanes'`, 90000), 'Lanes painted');
-    await pg.ev(tap('inbox'));
-    assert.ok(await pg.until(`document.body.dataset.ready === 'inbox'`, 30000), 'Inbox painted');
+    await pg.ev(tap('runs'));
+    assert.ok(await pg.until(`document.body.dataset.ready === 'runs'`, 30000), 'Runs painted');
     await pg.ev(wrap('/api/lanes\\?', 3000));   // the Lanes GET is held back 3 s
     // render runs up to its first await in the click's task: the held paint is in by the time click() returns
     const held = JSON.parse(await pg.ev(`(() => { document.body.dataset.ready = ''; const t = performance.now(); document.querySelector('#tab-lanes').click(); const ms = performance.now() - t, m = document.querySelector('#main');

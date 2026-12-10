@@ -970,7 +970,7 @@ test('X2e r3 index.html: unsaved() passes a window box the window keeps, reloadK
 });
 
 // ---- X2e round 4: a redraw of the panel's list keeps the focus of a focused option card or Answer button (inbox-live S3 "the focus in the
-// group survives a live repaint"). On the page pickKeep / pickFocus did it for #main; the panel's put() kept only a textarea's caret.
+// group survives a live repaint"). The deleted page did it for #main; the panel's put() kept only a textarea's caret.
 // the fake list: each tag of the markup with a data-id as a node (data-key / data-act read off it); querySelector finds one by its data attributes
 function cardsOn({ cw, doc }) {
   const list = cw.el.find(c => c.classList.contains('cw-inlist')); let h = '', kids = [];

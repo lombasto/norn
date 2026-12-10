@@ -258,7 +258,7 @@ export function createWindow({ doc = globalThis.document, win = globalThis.windo
   }
   // the same HTML is not drawn again (a selected card, a caret stay); a new one gets its boxes' words from typed (a re-read and a reload
   // alike), the focused box its caret, a focused option card or Answer button its focus (X2e r4, inbox-live S3: found again by its question
-  // and its data-key / data-act; the page's pickKeep did it for #main), the list its scroll place. A kept box of this view the new HTML does not draw is gone: its words go
+  // and its data-key / data-act, as the deleted page did for #main), the list its scroll place. A kept box of this view the new HTML does not draw is gone: its words go
   function put(h, v) {
     if (h === html) return; html = h;
     const f = [...(list.querySelectorAll?.('textarea[id]') ?? [])].find(t => doc.activeElement === t), sel = f && [f.id, f.selectionStart, f.selectionEnd], y = list.scrollTop;
