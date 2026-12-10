@@ -21,6 +21,6 @@ test('the Norn look: no Norn name in the bar or More; the three Norns on the sta
   const h = renderStatus(s, { look: 'norn', project: 'x', now: Date.parse(s.now) });
   for (const [tone, name] of [['urd', 'Urd'], ['verd', 'Verdandi'], ['skuld', 'Skuld']]) assert.ok(h.includes(`<span class="np tone-${tone}"><b>${name}</b>`), name);
   assert.match(h, /tone-verd[^]*href="\?project=x&amp;tab=runs"/); assert.match(h, /tone-skuld[^]*data-act="cw-panel"/);   // questions are answered in the controller window's panel (DEC-a-903)
-  assert.ok(!h.includes('tab=inbox'), 'Skuld opens the panel, not the Inbox page');
+  assert.ok(!h.includes('tab=inbox'), 'Skuld opens the panel: questions have no page');
   for (const t of ['2 landed today', '1 running', '0 parked', '1</b> need you', '3 queued', 'next check-in']) assert.ok(h.includes(t), t);
 });

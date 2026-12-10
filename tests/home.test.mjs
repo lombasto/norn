@@ -15,7 +15,7 @@ import { record } from '../engine/lib/records.mjs';
 import { threadFile } from '../engine/lib/chatact.mjs';
 import { fixture } from './helpers/dash-fixture.mjs';
 import { renderProse } from '../engine/dash/prose.mjs';
-import { inbox, inboxPanel } from '../engine/dash/pages/inbox.mjs';
+import { inboxPanel } from '../engine/dash/pages/inbox.mjs';
 
 const T = m => new Date(Date.parse('2026-11-13T00:00:00.000Z') + m * 60000).toISOString();
 const SHOT = 'C:/rev/meta/shots/plan-desktop-dark.png';
@@ -129,10 +129,10 @@ test('readable-text S5: home.mjs keeps no linker of its own - no inline, no RIDS
   assert.doesNotMatch(src, /\bconst inline\b|\bRIDS\b/); assert.match(src, /import \{[^}]*\brenderProse\b[^}]*\} from '\.\/prose\.mjs'/);
 });
 
-test('readable-text S5: the question card\'s body equals the Inbox\'s rendering of it (list, code span, values); its options too', () => {
+test('readable-text S5: the question card\'s body equals the inbox panel\'s rendering of it (list, code span, values); its options too', () => {
   const want = renderProse(Q46, { ...KEYS, project: 'p', sanitize: PCX.sanitize, clamp: true, key: 'p:Q-b-46' });
   assert.match(want, /<ul>[\s\S]*<code>norn mail check --inject<\/code>[\s\S]*class="pv"[\s\S]*data-rid="RUN-b-315"/);
-  assert.ok(inbox({ items: [QQ], prose: { p: KEYS } }, { ...PCX, now: Date.parse(T(60)), projects: [] }).includes(want), 'the Inbox draws the body so');
+  assert.ok(inboxPanel('needs', { items: [QQ], prose: { p: KEYS } }, { ...PCX, now: Date.parse(T(60)), projects: [] }).includes(want), 'the inbox panel draws the body so');
   const html = renderThread(homeEvents({ needs: [QQ] }), PCX);
   assert.ok(html.includes(want), 'the Controller card draws the same body');
   const titles = html.match(/<div class="otitle">[\s\S]*?<\/div>/g);
@@ -192,10 +192,10 @@ test('X2c home.mjs draws no page (DEC-a-903): no renderHome, no side columns; th
   assert.match(now, />Now<[\s\S]*RUN-411/); assert.match(orders, /data-rid="DEC-112"[\s\S]*data-rid="DIR-15"/);
 });
 
-test('X2c nav: the bar is Lanes, Runs, Inbox and More - the controller lives in the window (UI redesign 2026-11-20; Lanes the landing; the same bar on desktop and phone)', () => {
-  assert.ok(!TABS.some(t => t[0] === 'controller')); assert.deepEqual(BAR[0], ['lanes', 'Lanes']);
+test('X2c + X2e nav: the bar is Lanes, Runs and More - the controller and its inbox live in the window (UI redesign 2026-11-20; Lanes the landing; the same bar on desktop and phone)', () => {
+  assert.ok(!TABS.some(t => t[0] === 'controller' || t[0] === 'inbox')); assert.deepEqual(BAR[0], ['lanes', 'Lanes']);
   const bar = renderBar('lanes', { project: 'kestrel', needs: 2 });
-  assert.match(bar, /data-tab="lanes" aria-current="page"/); assert.match(bar, /aria-label="2 need you">2</); assert.match(bar, /data-act="more"/);
+  assert.match(bar, /data-tab="lanes" aria-current="page"/); assert.doesNotMatch(bar, /need you/, 'the needs count is the window\'s bar\'s'); assert.match(bar, /data-act="more"/);
 });
 
 test('C2 /api/home on the fixture state: the thread file, runs, needs, the side columns and the chat status (no process started)', async () => {
@@ -279,7 +279,7 @@ test('X2c a boot on any page paints the window with the conversation: ?tab=contr
     for (const ground of ['dark', 'light']) {
       const m = await measure(390, 844, ground, true);
       assert.equal(m.ready, 'lanes', `${ground}: Lanes (${JSON.stringify(m)})`); assert.ok(m.ev >= 3, `${ground}: the conversation's rows in the window (${JSON.stringify(m)})`);
-      assert.equal(m.ids, 'tab-lanes,tab-runs,tab-inbox,tab-more', `${ground}: the phone bar`); assert.equal(m.bar, 'fixed', 'the page bar at the bottom');
+      assert.equal(m.ids, 'tab-lanes,tab-runs,tab-more', `${ground}: the phone bar`); assert.equal(m.bar, 'fixed', 'the page bar at the bottom');
       assert.equal(m.sw, m.w, `${ground}: no sideways scroll at 390 (${JSON.stringify(m)})`); assert.equal(m.w, 390);
       if (m.mode === 'minimized') assert.ok(m.above, `${ground}: the window's bar above the page bar (${JSON.stringify(m)})`);
       await pg.ev(`document.querySelector('#cwin').dataset.mode === 'minimized' ? (document.querySelector('#cwin .cw-bar').click(), true) : true`);
@@ -361,7 +361,7 @@ test('B5 a run or merge row is ONE line: its icon, the id, the worker and lane, 
 });
 
 test('B5 a question in the thread draws the panel card\'s option rows (one function) and ONE Answer; "answer in your words" with the pencil, "open" with go', () => {
-  const html = renderThread(homeEvents({ needs: [QQ] }), PCX), panel = inbox({ items: [QQ], prose: { p: KEYS } }, { ...PCX, now: Date.parse(T(60)), projects: [] });
+  const html = renderThread(homeEvents({ needs: [QQ] }), PCX), panel = inboxPanel('needs', { items: [QQ], prose: { p: KEYS } }, { ...PCX, now: Date.parse(T(60)), projects: [] });
   const px = { ...KEYS, project: 'p', sanitize: PCX.sanitize }, opts = qOpts(QQ, px, true);
   assert.match(opts, /role="radiogroup"[^]*role="radio"[^]*<b class="okey">a<\/b>[^]*recommended/); assert.ok(opts.includes(icon('star', 12)), 'the star');
   assert.ok(html.includes(opts), 'the thread draws the option rows'); assert.ok(panel.includes(opts), 'the panel draws the same');

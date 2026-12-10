@@ -1,20 +1,17 @@
-// The Inbox page (UI redesign 2026-11-20, owner: "an actual inbox from agents/controller to answer questions"): only what the owner
+// The owner's inbox (UI redesign 2026-11-20, owner: "an actual inbox from agents/controller to answer questions"): only what the owner
 // must answer - the open questions agents and the controller ask (options, thread, answer box), a question closed with a reply he has
 // not read yet (resolved, its thread, Got it: inbox-thread S7) and the owner cards that wait on a tap
-// (a hold, a login, a hand-edited file, a drafted setup, an audit hunk, a fixer result, a correction to enforce). Lanes shows finished,
-// parked and unreviewed work; a lane's plan goes ahead inside its lane (no Decisions queue). One filter-chip row picks the groups
-// (Questions, Cards, Resolved; X2d: the agents' mail is a kind on the Records page); every text goes through the one prose renderer
-// (prose.mjs). ui.mjs keeps the dispatch line. controller-window I1: the controller window's inbox panel (inboxPanel) draws the same
-// question card (question(): one component for both homes) and the same cards and resolved rows.
+// (a hold, a login, a hand-edited file, a drafted setup, an audit hunk, a fixer result, a correction to enforce). Every text goes through
+// the one prose renderer (prose.mjs). controller-window I1: the controller window's inbox panel (inboxPanel) draws them, its four views
+// Needs you, Now, Orders, Resolved. X2e (DEC-a-903): the panel is their one place, the same on every page (no page of their own); the
+// agents' mail is a kind on the Records page (X2d).
 import { renderProse, pageProse } from '../prose.mjs';
-import { esc, int, fmtMin, plural, chip, projTag, homeChip, pendingChips, fmtTime, filterChips, minsSince, art } from '../cells.mjs';
+import { esc, int, fmtMin, plural, chip, projTag, homeChip, pendingChips, fmtTime, minsSince } from '../cells.mjs';
 import { holdRow, loginRow, editRow, setupRow, auditCard, enforceCard } from '../cards.mjs';
 import { fxSection } from './slop.mjs';
 import { icon } from '../icons.mjs';
 import { replyLine, reloadBtn, retryBtn, nowRows, ruledRows, orderRows, sideBox, quotaBox, qOpts, answerBtn, recFrom } from '../home.mjs';   // inbox-live S2: the phase line of a reply on its way (who answers, what it does, the clock); S4: the reload that keeps the drafts
 
-// the groups the chip row shows; the view lives in this module (one per page: the acts flip it, a stream repaint keeps it)
-export const INBOX_SHOW = [['questions', 'Questions'], ['cards', 'Cards'], ['resolved', 'Resolved']];
 const CARD_TYPES = ['hold', 'login', 'handedit', 'setup', 'speed', 'context', 'audit', 'fixresult', 'enforce'];
 // the dashboard's open speed breaches (routes/inbox.mjs speedRows): the worst in the title, the rest folded; GET /api/speed has every budget.
 // perf-decay D2: what is done about it - the speed-fix lane at work, or the two acts (queue one when a breach names a cause, waive the
@@ -29,7 +26,6 @@ const speedRow = (i, ctx) => `<div class="item" id="inbox-speed">${chip('warn', 
 // context-breakdown S7: a project's Context flags (server.mjs contextRows): the worst in the title (a drop a run needed in red), the rest
 // folded, a link to the tab; nothing to answer, it is not counted (inote: B3 CHOICE 7, inside the window it has no "waits for you" band)
 const contextRow = (i, ctx) => `<div class="item inote" id="inbox-context-${esc(i.project)}">${chip(i.kind === 'dropped' ? 'bad' : 'warn', 'context')}<div style="flex:1;min-width:0"><b>${esc(i.title)}</b><div class="small mute">${projTag(ctx, i.project)}what its sessions load and never call (Context); nothing to answer · <button class="lnk" data-go="context">${icon('go', 14)}Open Context</button>${i.others?.length ? `<details>${otherSum(i.others.length)}${i.others.map(o => `<div>${esc(o)}</div>`).join('')}</details>` : ''}</div></div></div>`;
-export const inboxView = { show: new Set(['questions', 'cards']) };
 
 // RM-30 S1: the Inbox's text goes through the one prose renderer (prose.mjs) with its project's keys; readable-text S7: the page's keys
 // (ctx.prose, GET /api/prose), as every page - /api/inbox carries none
@@ -118,10 +114,6 @@ function cards(items, ctx) {
     + fxSection(of('fixresult').map(i => [i.card, i.project, px(i)]), 'inbox-fixer', 'tablecard')
     + (enf.length ? `<section class="tablecard" id="inbox-enforce"><h3>Make it enforced? <b>${int(enf.length)}</b></h3><ul>${enf.map(i => enforceCard({ ...i.card, approve: i.approve, asked: i.asked }, i.project, px(i))).join('')}</ul></section>` : '');
 }
-const HELP = `<details class="lhelp"><summary aria-label="How answering works">?</summary><div class="small">Click an option's card to select it (or Tab to the options and use the arrow keys); <b>Answer</b> then answers with the selected card. The next tick applies it and unparks its lane.
-  Words you write in the field (Enter or <b>Answer</b>) go to the controller, who replies in the thread: the question stays open until you pick an option or confirm a ruling (a bare key such as <span class="mono">b</span> picks it).
-  A question the controller closes with a reply to you stays here, marked resolved, until you press <b>Got it</b>; then it moves to <b>Resolved</b>.
-  <b>Cards</b> are the other things only you can settle: a hold, a login, a hand-edited file, a drafted setup, an audit hunk, a fixer result, a correction to enforce.</div></details>`;
 
 // controller-window I1 (PLAN 3.6): the inbox panel of the controller window (cwindow.mjs), one view at a time: Needs you (the open
 // questions and the cards that wait on a tap, d: GET /api/inbox), Now (the runs running or queued) and Orders (today's rulings, the standing
@@ -142,15 +134,4 @@ export function inboxPanel(view, d, ctx) {
   if (view === 'now') return sideBox('Now', nowRows(d)) + quotaBox(d);
   if (view === 'orders') return sideBox('Ruled for you today', ruledRows(d)) + sideBox('Your standing orders', orderRows({ ...d, orders: (d.orders || []).map(o => ({ ...o, text: orderWords(o.text) })) }));
   throw new Error(`no panel view ${view}`);
-}
-
-export function inbox(d, ctx) {
-  const items = d.items || [], show = ctx.inboxShow ?? inboxView.show;
-  const qs = items.filter(i => i.type === 'question'), cs = items.filter(i => CARD_TYPES.includes(i.type)), rs = items.filter(i => i.type === 'resolved');
-  const n = { questions: qs.length, cards: cs.length, resolved: rs.length };
-  const chips = filterChips('Show in the Inbox', INBOX_SHOW.map(([k, t]) => ({ act: 'inbox-show', data: { show: k }, text: t, n: n[k], on: show.has(k) })));
-  const clear = !qs.length && !cs.length ? `<div class="card" id="inbox-clear">${art(ctx, 'empty-no-questions', 'empty')}${chip('ok', 'all clear')} <span>Nothing needs you.</span></div>` : '';
-  const body = [show.has('questions') ? qs.map(q => question(q, d, ctx)).join('') : '', show.has('cards') ? cards(cs, ctx) : '',
-    show.has('resolved') && rs.length ? `<section id="inbox-resolved">${rs.map(r => resolved(r, ctx)).join('')}</section>` : ''].join('');
-  return `<div class="phead pagehead" id="inbox-needs"><h2 class="ptitle">Inbox</h2>${chips}${HELP}</div>${clear}${body}`;
 }

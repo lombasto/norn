@@ -1,9 +1,9 @@
-// The Inbox page's routes (PLAN-W9 3.4, stage D4): its rows (GET /api/inbox: the setup, hold, speed, context, hand-edit, login,
+// The inbox's routes (PLAN-W9 3.4, stage D4; X2e: read by the controller window's inbox panel): its rows (GET /api/inbox: the setup, hold, speed, context, hand-edit, login,
 // question, enforce, audit, fixer and Resolved rows), the prose renderer's keys - their one source, every page reads them as ctx.prose
 // (readable-text S7) - and what a page's chips name (GET /api/prose, POST /api/prose/resolve: readable-text S2), the agents' mails (GET /api/mail:
 // readable-text S8; X2d: the Records page's Mail kind), the owner's answer in a thread and the check-in
 // that replies at once (replyNow), a directive, the first task, and the hand-edit card's take back / keep and its diff (regions.mjs
-// files those two under lanes; the Inbox's card is their caller). The world's needs by lane (laneNeeds, lanes.mjs worldOf) are written
+// files those two under lanes; the inbox panel's card is their caller). The world's needs by lane (laneNeeds, lanes.mjs worldOf) are written
 // here. server.mjs loads it with every module of the folder; the core and the other pages take its share through cx.use('inbox'). The
 // check-in flag is the controller's (/api/checkin is): read and set through cx.use('controller'). It imports neither server.mjs nor
 // another route module.

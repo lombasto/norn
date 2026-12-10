@@ -17,6 +17,7 @@ import { loadState, record } from '../engine/lib/records.mjs';
 import { loadRoadmap } from '../engine/lib/roadmap.mjs';
 import { createDashboard } from '../engine/dash/server.mjs';
 import { renderTab, loadTab, stripCards } from '../engine/dash/ui.mjs';
+import { inboxPanel } from '../engine/dash/pages/inbox.mjs';
 import { renderAdopt, adoptStep, ADOPT_STEPS } from '../engine/dash/adopt.mjs';
 import { proposalOf } from '../engine/lib/adopt.mjs';
 import { plainRead, createStore } from '../engine/lib/livestate.mjs';
@@ -351,7 +352,7 @@ test('empty states: the first-task box offers the look; an empty Roadmap offers 
   const kept = stripCards('lanes', { ...ov, first_run: null, setup: { ...ov.setup, caps_kept: true } });
   assert.doesNotMatch(kept, /Nobody chose them/, 'Keep the starter caps is a choice');
   // the needs-you row of an open draft (Inbox)
-  const nr = renderTab('inbox', { items: [{ type: 'setup', id: 'ADP-1', project: 'tide', title: 'Review the draft setup (4 parts)', created: new Date().toISOString() }] }, { now: Date.now(), project: 'tide' });
+  const nr = inboxPanel('needs', { items: [{ type: 'setup', id: 'ADP-1', project: 'tide', title: 'Review the draft setup (4 parts)', created: new Date().toISOString() }] }, { now: Date.now(), project: 'tide' });
   assert.match(nr, /Review the draft setup \(4 parts\)/); assert.match(nr, /data-act="adopt-review"/); assert.match(nr, /data-act="adopt-notnow"/);
   // the Roadmap tab, empty
   const rm = renderTab('roadmap', { themes: [], adopt: { plans: 2, items: 17, branches: 2 } }, { project: 'tide' });

@@ -18,7 +18,7 @@ web
 - **Where they are.** At a desk with a wide screen for long stretches, and often on a phone away from the desk (brief). On the
   phone they check whether work is moving and answer what Norn cannot decide. At the desk they also read run feeds and steer.
 - **What they actually use.** Nearly all their time goes to the Lanes and Runs pages (brief, owner 2026-11-20). They also
-  answer questions in the Inbox and talk to the controller in the controller window beside every page. The other pages are visited rarely or not yet trusted
+  answer questions in the controller window's Inbox and talk to the controller there, beside every page. The other pages are visited rarely or not yet trusted
   (brief).
 
 ## Product Purpose
@@ -66,7 +66,7 @@ What the owner can do today:
 - **Watch lanes.** See every lane's state, latest run, progress and type. Filter them, archive or unarchive, pause or stop.
 - **Watch runs.** See every running, queued and recent run as a tree with subagents, with tokens, context size, time run and
   time since it ended. Open a run's live feed.
-- **Answer the Inbox.** Pick an option on a question (each has a cost and a recommended option), apply a fixer's result, or
+- **Answer the Inbox** (the controller window's inbox panel). Pick an option on a question (each has a cost and a recommended option), apply a fixer's result, or
   approve a card.
 - **Steer.** Talk to the controller, add or revoke a directive, overrule a decision, pause or resume check-ins, run a tick.
 - **Check health.** See usage against the weekly guard and the hourly cap, open findings (Slop), test cost and context cost.

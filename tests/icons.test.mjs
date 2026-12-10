@@ -25,12 +25,13 @@ test('every icon is one <svg viewBox="0 0 16 16"> hidden from the reader, colour
   assert.throws(() => icon('nope'), /nope/, 'an unknown name throws');
 });
 
-test('the page bar\'s glyphs live here: shell.mjs imports svg and G and keeps no copy; the 4 glyphs the window shares are one entry each', () => {
+test('the page bar\'s glyphs live here: shell.mjs imports svg and G and keeps no copy; the 3 glyphs the bar and the window share are one entry each, the window\'s inbox path stands once', () => {
   const shell = fs.readFileSync(path.join(DASH, 'shell.mjs'), 'utf8');
   assert.match(shell, /^import \{[^}]*\bsvg\b[^}]*\bG\b[^}]*\} from '\.\/icons\.mjs';/m, 'shell.mjs imports them');
   assert.doesNotMatch(shell, /const (svg|G) =/, 'no copy in shell.mjs');
   assert.equal(typeof svg, 'function'); assert.match(svg('<path d="M1 1"/>'), /^<svg viewBox="0 0 16 16" [^>]*aria-hidden="true"[^>]*><path d="M1 1"\/><\/svg>$/);
-  for (const [page, name] of [['inbox', 'inbox'], ['runs', 'play'], ['tests', 'done'], ['settings', 'gear']]) assert.equal(G[page], icon(name), `G.${page} is icon('${name}')`);
+  for (const [page, name] of [['runs', 'play'], ['tests', 'done'], ['settings', 'gear']]) assert.equal(G[page], icon(name), `G.${page} is icon('${name}')`);
   const src = fs.readFileSync(path.join(DASH, 'icons.mjs'), 'utf8');
+  assert.equal(G.inbox, undefined, 'the bar has no Inbox (X2e r1): no G.inbox');   // the window draws icon('inbox') itself
   for (const name of ['inbox', 'play', 'done', 'gear']) { const d = /\bd="([^"]+)"/.exec(ICONS[name])[1]; assert.equal(src.split(d).length - 1, 1, `${name}: its path once in the module`); }
 });

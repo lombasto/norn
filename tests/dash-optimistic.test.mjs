@@ -5,7 +5,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createOutbox, sendingRow, pendingDirRow, chatFold, threadRow, homeEvents, renderThread } from '../engine/dash/home.mjs';
-import { inbox, sendingMsg, failNote, liveMsg } from '../engine/dash/pages/inbox.mjs';
+import { inboxPanel, sendingMsg, failNote, liveMsg } from '../engine/dash/pages/inbox.mjs';
 import { icon } from '../engine/dash/icons.mjs';
 import { fx, freshOf, play, enterNew, ENTER_MS, SWAP_MS } from '../engine/dash/norn/motion.mjs';
 
@@ -52,7 +52,7 @@ test('a streamed reply lands as the Inbox draws it: the record\'s row is the row
   const rec = { kind: 'question', ev: 'reply', id: 'Q-1', seq: 7, ts, by: 'controller', data: { text: 'take **(b)**', propose: { key: 'b', text: 'the cheap model' } } };
   const row = liveMsg(rec, { project: 'p', now });
   assert.match(row, /^<li class="qmsg ctl" id="qm-Q-1-7">/);
-  const page = inbox({ items: [{ type: 'question', id: 'Q-1', project: 'p', title: 't', options: [], created: ts,
+  const page = inboxPanel('needs', { items: [{ type: 'question', id: 'Q-1', project: 'p', title: 't', options: [], created: ts,
     thread: [{ seq: 7, ts, who: 'controller', run: null, ev: 'reply', text: 'take **(b)**', propose: { key: 'b', text: 'the cheap model' } }] }] }, { now, projects: [], project: 'p' });
   assert.ok(page.includes(row), 'the repaint after it draws the same row: nothing moves');
   assert.match(liveMsg({ ...rec, ev: 'say', seq: 8, by: 'owner', data: { text: 'and c?' } }, { project: 'p', now }), /^<li class="qmsg own" id="qm-Q-1-8">/);

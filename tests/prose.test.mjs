@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { renderProse, pathsIn, shortPath, pathOpen, alarmOpen, idChip, pageProse, proseLine } from '../engine/dash/prose.mjs';
 import { renderTab, renderDeliverable } from '../engine/dash/ui.mjs';
+import { inboxPanel } from '../engine/dash/pages/inbox.mjs';
 import { renderRmEditor } from '../engine/dash/pages/roadmap.mjs';
 import { record } from '../engine/lib/records.mjs';
 import { fixture } from './helpers/dash-fixture.mjs';
@@ -370,11 +371,11 @@ test('the browser, S3: at 390 px a broken wall clamps to 3 lines with "more", op
   try {
     record(f.pa.state, { kind: 'lane', ev: 'create', by: 'controller', data: { name: 'phone-wall' } });
     const body = `Owner report: the Overview misreports. Seen on solve-shack: (1) DLV-b-8 shows merged and asked together. (2) Q-b-6 stays open. (3) the row repeats.\n\n${WALL}`;
-    const q = `#q-${record(f.pa.state, { kind: 'question', ev: 'create', by: 'controller', data: { title: 'A wall?', lane: 'phone-wall', body, options: [{ key: 'A', text: 'fine' }] } }).id}`;
+    const id = record(f.pa.state, { kind: 'question', ev: 'create', by: 'controller', data: { title: 'A wall?', lane: 'phone-wall', body, options: [{ key: 'A', text: 'fine' }] } }).id, q = `#q-${id}`;
     const pg = await openPage([390, 844]);
     try {
       await pg.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
-      assert.equal(await pg.go(`${f.url}/?project=kestrel&tab=inbox`), 'inbox');
+      assert.equal(await pg.go(`${f.url}/?project=kestrel&tab=lanes#q=${id}`), 'lanes');   // X2e: a #q= link opens the controller window's panel on the question
       assert.ok(await pg.until(`!!document.querySelector('${q} .qbody .prose ol.ppts')`, 60000), 'the points are a list');
       assert.ok(await pg.ev(`document.querySelector('${q} .qbody .prose').getBoundingClientRect().height < 120`), 'clamped: a 3-line preview');
       await pg.ev(`document.querySelector('${q} .pmore').click(); true`);
@@ -390,11 +391,11 @@ test('the browser, S2: at 390 px a 200-character path that is a file of the proj
     const rel = `notes/${'a-long-folder-name-for-the-phone-'.repeat(3)}x/${'and-a-long-file-name-'.repeat(3)}y.md`.slice(0, 200).replace(/-*$/, '') + '.md';
     fs.mkdirSync(path.dirname(path.join(f.pa.root, rel)), { recursive: true }); fs.writeFileSync(path.join(f.pa.root, rel), 'one\ntwo\nthree\n');
     record(f.pa.state, { kind: 'lane', ev: 'create', by: 'controller', data: { name: 'phone-path' } });   // a question names its lane (records.mjs validateData)
-    const q = `#q-${record(f.pa.state, { kind: 'question', ev: 'create', by: 'controller', data: { title: 'Where is it?', lane: 'phone-path', body: `It is in ${rel}:3 now.`, options: [{ key: 'A', text: 'fine' }] } }).id}`;
+    const id = record(f.pa.state, { kind: 'question', ev: 'create', by: 'controller', data: { title: 'Where is it?', lane: 'phone-path', body: `It is in ${rel}:3 now.`, options: [{ key: 'A', text: 'fine' }] } }).id, q = `#q-${id}`;
     const pg = await openPage([390, 844]);
     try {
       await pg.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
-      assert.equal(await pg.go(`${f.url}/?project=kestrel&tab=inbox`), 'inbox');
+      assert.equal(await pg.go(`${f.url}/?project=kestrel&tab=lanes#q=${id}`), 'lanes');   // X2e: a #q= link opens the controller window's panel on the question
       const btn = `document.querySelector('${q} .qbody button.pp[data-act=open-file]')`;
       assert.ok(await pg.until(`!!${btn}`, 60000), 'the chip became a button once the page asked');
       assert.equal(await pg.ev(`${btn}.dataset.file + ':' + ${btn}.dataset.line`), `${rel}:3`);
@@ -404,7 +405,7 @@ test('the browser, S2: at 390 px a 200-character path that is a file of the proj
       assert.ok(await pg.until(`document.body.dataset.ready === 'code' && new URLSearchParams(location.search).get('file') === ${JSON.stringify(rel)}`, 60000), 'Code at that file');
       assert.ok(await pg.until(`!document.querySelector('#srcview').hidden && !!document.querySelector('#srcview-body tr.focus#srcl-3')`, 30000), 'the viewer at its line');
       await pg.ev('history.back(); true');
-      assert.ok(await pg.until(`document.body.dataset.ready === 'inbox' && /tab=inbox/.test(location.search)`, 60000), 'Back returns to the Inbox');
+      assert.ok(await pg.until(`document.body.dataset.ready === 'lanes' && /tab=lanes/.test(location.search)`, 60000), 'Back returns to the page the panel was opened on');
     } finally { await pg.close(); }
   } finally { await f.done(); }
 });
@@ -420,7 +421,7 @@ test('the Inbox: a Q-4-like body shows chips, a shortened path, a before→after
       recommend: { key: 'A', why: 'the first two are measured on the real PF2 files (RUN-146); the last two rest on synthetic sizes' } } });
     const ib = (await f.get('/api/inbox?project=kestrel')).data, keys = (await f.get('/api/prose?project=kestrel')).data;
     assert.ok(keys.lanes.includes('perf-audit'), 'the page\'s keys (GET /api/prose, readable-text S7) carry the project lanes');
-    const h = renderTab('inbox', ib, { project: 'kestrel', now: Date.now(), prose: { kestrel: keys } });
+    const h = inboxPanel('needs', ib, { project: 'kestrel', now: Date.now(), prose: { kestrel: keys } });
     const q = h.slice(h.indexOf('<article class="q openq" id="q-Q-2"'), h.indexOf('</article>', h.indexOf('id="q-Q-2"')));
     assert.match(q, /<div class="qbody"><div class="prose pclamp" data-key="kestrel:Q-2">/);
     assert.match(q, /data-rid="RUN-146"/);
@@ -436,7 +437,7 @@ test('the Inbox: a Q-4-like body shows chips, a shortened path, a before→after
     const pg = await openPage([390, 844]);
     try {
       await pg.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
-      await pg.go(`${f.url}/?project=kestrel&tab=inbox`);
+      await pg.go(`${f.url}/?project=kestrel&tab=lanes#q=Q-2`);
       assert.ok(await pg.until(`document.querySelector('#q-Q-2 .qbody .prose')`, 60000), 'the question shows');
       assert.equal(await pg.ev('document.documentElement.scrollWidth'), 390, 'no sideways scroll on a phone');
       assert.ok(await pg.ev(`(() => { const r = document.querySelector('#q-Q-2 .qbody .prose').getBoundingClientRect(); return r.height < 120 && r.right <= 390; })()`), 'a 3-line preview');

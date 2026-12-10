@@ -31,13 +31,15 @@ async function enter(pg, shift = false) {
   await pg.send('Input.dispatchKeyEvent', { type: 'keyDown', text: '\r', unmodifiedText: '\r', ...k }); await pg.send('Input.dispatchKeyEvent', { type: 'keyUp', ...k });
 }
 const posts = (pg, path) => pg.ev(`JSON.stringify(window.__posts.filter(x => x.path === ${JSON.stringify(path)}))`).then(JSON.parse);
-const BOX = '#ans-Q-1', SEND = `.qanswer [data-act=answer][data-id='Q-1']`, q = s => `document.querySelector(${JSON.stringify(s)})`;
+// X2e: the questions are the controller window's panel, on every page: a #q= link opens it on Q-1 (cwindow.mjs questionOf); its cards keep their ids (the
+// chat's own card of Q-1 has an Answer too: the panel's is the one in #q-Q-1)
+const PANEL = f => `${f.url}/?project=kestrel&tab=lanes#q=Q-1`, BOX = '#ans-Q-1', SEND = `#q-Q-1 .qanswer [data-act=answer][data-id='Q-1']`, q = s => `document.querySelector(${JSON.stringify(s)})`;
 
 test('the browser: Enter sends an Inbox answer once (Shift+Enter = a line); a send shows at once it was taken; a refusal stays in the thread marked failed with why, the words back in the box; Answer on a selected card reads "sending"', { skip: skipWhy, timeout: 240000 }, async () => {
   const f = await fixture(); let pg;
   try {
     pg = await openPage();
-    assert.equal(await pg.go(`${f.url}/?project=kestrel&tab=inbox`), 'inbox');
+    assert.equal(await pg.go(PANEL(f)), 'lanes');
     await pg.until(`!!${q(BOX)}`); await pg.ev(HOOK);
     assert.match(await pg.ev(`${q(BOX)}.title`), /Enter sends, Shift\+Enter for a new line/, 'B3: the keys are said in the field\'s title (its placeholder is short: a phone showed it on 3 lines)');
     // Shift+Enter: a new line, no post
@@ -129,7 +131,7 @@ test('the browser: the controller window box shows the sent words in the thread 
 
 // ---------- the pure parts (no browser): the one send rule, the box's placeholder, the rows a send paints ----------
 import { sendKey, sendingRow, answererOf, replyPhase, replyLine, liveRow, renderThread, sentState } from '../engine/dash/home.mjs';
-import { inbox, sendingMsg, failNote } from '../engine/dash/pages/inbox.mjs';
+import { inboxPanel, sendingMsg, failNote } from '../engine/dash/pages/inbox.mjs';
 import { pickStep } from '../engine/dash/pages/inbox-acts.mjs';
 test('the send rule of both boxes: Enter sends; Shift+Enter, an open composition and a coarse pointer do not', () => {
   const k = (o = {}) => ({ key: 'Enter', shiftKey: false, isComposing: false, ...o });
@@ -140,7 +142,7 @@ test('the send rule of both boxes: Enter sends; Shift+Enter, an open composition
   assert.equal(sendKey(k({ key: 'a' }), false), false);
 });
 test('the answer box says the rule; a message on its way and a refusal are escaped rows', () => {
-  const html = inbox({ items: [{ type: 'question', id: 'Q-1', project: 'p', title: 't', options: [], created: '2026-11-30T10:00:00Z' }] }, { now: Date.parse('2026-11-30T11:00:00Z'), sanitize: x => x, projects: [] });
+  const html = inboxPanel('needs', { items: [{ type: 'question', id: 'Q-1', project: 'p', title: 't', options: [], created: '2026-11-30T10:00:00Z' }] }, { now: Date.parse('2026-11-30T11:00:00Z'), sanitize: x => x, projects: [] });
   assert.match(html, /<textarea id="ans-Q-1"[^>]*placeholder="or answer in your words"[^>]*title="Enter sends, Shift\+Enter for a new line"/);
   assert.equal(sendingMsg('Q-1', 'a <b> & c'), '<li class="qmsg own qsending" id="qsend-Q-1"><span class="small mute">you · sending ...</span><div>a &lt;b&gt; &amp; c</div></li>');
   assert.equal(failNote('the <home> is away'), '<span class="small qfail" role="alert">Not sent: the &lt;home&gt; is away</span>');
@@ -223,12 +225,12 @@ test('the phase line: who, what, a clock that takes a now; unknown parts read "n
   const o = replyLine({ ...none, why: 'paused <b> (check-ins)', due: iso(T0 + 60000) }, T0 + 3000, STALE);
   assert.match(o, /qstall[\s\S]*No check-in is answering: paused &lt;b&gt; \(check-ins\) · next check-in due \d\d:\d\d · waiting <b class="lclock">0:03/);
   assert.match(replyLine({ ...none, due: iso(T0) }, T0 + STALE + 1000, STALE), /No check-in is answering: the reason is not known yet · it was due \d\d:\d\d · waiting <b class="lclock">2:01/);
-  // the Inbox page draws it under the waiting question's thread; a question nobody waits on has none
+  // the inbox panel draws it under the waiting question's thread; a question nobody waits on has none
   const qq = { type: 'question', id: 'Q-1', project: 'p', title: 't', options: [], created: iso(T0), thread: [{ seq: 2, ts: iso(T0), who: 'owner', ev: 'say', text: 'hi' }], waiting: 1, reply: ck };
-  const html = inbox({ items: [qq], stale_ms: STALE }, { now: T0 + 70000, sanitize: x => x, projects: [] });
+  const html = inboxPanel('needs', { items: [qq], stale_ms: STALE }, { now: T0 + 70000, sanitize: x => x, projects: [] });
   assert.match(html, /id="qt-Q-1"[\s\S]*hi[\s\S]*<li class="small qwait qlive"[\s\S]*is answering · running Bash · <b class="lclock">1:05/);
-  assert.ok(!/qlive/.test(inbox({ items: [{ ...qq, waiting: 0, reply: null }] }, { now: T0, sanitize: x => x, projects: [] })));
-  assert.match(inbox({ items: [{ ...qq, reply: undefined }] }, { now: T0, sanitize: x => x, projects: [] }), /qlive[\s\S]*Who answers: not known yet/, 'a payload without the part says so');
+  assert.ok(!/qlive/.test(inboxPanel('needs', { items: [{ ...qq, waiting: 0, reply: null }] }, { now: T0, sanitize: x => x, projects: [] })));
+  assert.match(inboxPanel('needs', { items: [{ ...qq, reply: undefined }] }, { now: T0, sanitize: x => x, projects: [] }), /qlive[\s\S]*Who answers: not known yet/, 'a payload without the part says so');
 });
 
 test('the controller thread: while the chat works, its state stands where the reply will appear - the same mark, what it does, a clock that takes a now', () => {
@@ -278,7 +280,7 @@ test('the browser: a waiting question shows the phase line with a clock that adv
   try {
     assert.equal((await f.post('/api/answer', { id: 'Q-1', text: 'what does this mean?' })).status, 200);
     pg = await openPage();
-    assert.equal(await pg.go(`${f.url}/?project=kestrel&tab=inbox`), 'inbox');
+    assert.equal(await pg.go(PANEL(f)), 'lanes');
     const L = '#qt-Q-1 .qlive';
     assert.match(await pg.until(`${q(L + ' .ltext')}?.textContent`), /Waiting for a check-in to start/);
     assert.equal(await pg.ev(`${q(L + ' .lmark')}.textContent + '|' + ${q(L + ' .lmark')}.classList.contains('pulse')`), '▶|true');
@@ -301,7 +303,7 @@ test('the browser: a waiting question shows the phase line with a clock that adv
 // choose button is for choosing your selected card"): an option card is a radio of one group; ONE Answer button (B3) confirms the selected
 // card and is disabled before; the selection lives in the page (pages/inbox-acts.mjs), so a repaint keeps it ----------
 const Q3 = { type: 'question', id: 'Q-1', project: 'p', title: 't', created: '2026-11-30T10:00:00Z', options: [{ key: 'a', text: 'wait' }, { key: 'b', text: 'go <now>' }, { key: 'c', text: 'stop' }], recommend: { key: 'b', why: 'cheap', from: 'source' } };
-const page3 = x => inbox({ items: [x] }, { now: Date.parse('2026-11-30T11:00:00Z'), sanitize: y => y, projects: [] });
+const page3 = x => inboxPanel('needs', { items: [x] }, { now: Date.parse('2026-11-30T11:00:00Z'), sanitize: y => y, projects: [] });
 test('an open question draws its options as one radio group, nothing selected, and ONE disabled Answer button; no per-option answer button', () => {
   const html = page3(Q3);
   assert.match(html, /<div class="opts" role="radiogroup" aria-label="Options of Q-1" data-id="Q-1">/);
@@ -343,7 +345,7 @@ test('the browser: a click on an option card selects it and answers nothing; Ans
   const f = await fixture(); let pg;
   try {
     pg = await openPage();
-    assert.equal(await pg.go(`${f.url}/?project=kestrel&tab=inbox`), 'inbox');
+    assert.equal(await pg.go(PANEL(f)), 'lanes');
     await pg.until(`!!${q(BOX)}`); await pg.ev(HOOK); await pg.ev(`window.__mode['/api/answer'] = 'hold'; true`);
     const CH = '#q-Q-1 .qanswer [data-act=answer]', card = k => `#q-Q-1 .opt[data-key=${k}]`;
     const look = () => pg.ev(`JSON.stringify({ on: [...document.querySelectorAll('#q-Q-1 .opt[aria-checked=true]')].map(c => c.dataset.key), tab: [...document.querySelectorAll('#q-Q-1 .opt[tabindex="0"]')].map(c => c.dataset.key), btn: ${q(CH)}.textContent, off: ${q(CH)}.disabled, focus: document.activeElement?.dataset?.key ?? null })`).then(JSON.parse);
@@ -368,7 +370,7 @@ test('the browser: a click on an option card selects it and answers nothing; Ans
     assert.deepEqual((await look()).on, ['b']);
     // the selection (and the focus in the group) survives a live repaint
     await pg.ev(`window.__old = ${q(card('b'))}; true`);
-    await recordAsync(f.pa.state, { kind: 'directive', ev: 'create', by: 'owner', data: { text: 'a live change', via: 'cli' } });
+    await recordAsync(f.pa.state, { kind: 'question', ev: 'create', by: 'controller', data: { title: 'a live change', lane: 'gen' } });   // X2e: a record Needs you shows (the panel draws a changed view only)
     assert.ok(await pg.until(`(n => !!n && n !== window.__old)(${q(card('b'))})`, 30000), 'the page re-rendered live');
     assert.deepEqual(await look(), { on: ['b'], tab: ['b'], btn: 'Answer (b)', off: false, focus: 'b' }, 'the selection survives the repaint');
     // Space on a card that is not the selected one selects it
@@ -438,10 +440,10 @@ test('the browser: after a dashboard restart the open page says it is older and 
   const said = async () => ((await f.get('/api/inbox?project=kestrel')).data.items.find(i => i.id === 'Q-1' && i.type === 'question').thread ?? []).map(x => x.text);
   try {
     pg = await openPage();
-    assert.equal(await pg.go(`${f.url}/?project=kestrel&tab=inbox`), 'inbox');
+    assert.equal(await pg.go(PANEL(f)), 'lanes');
     await pg.until(`!!${q(BOX)}`); await pg.ev(HOOK); await pg.ev(`window.__mode['/api/answer'] = 'count'; window.__old = true`);
     assert.equal(await pg.ev(`${q('#newer')}.hidden`), true, 'a page as new as its server says nothing');
-    // a box nothing keeps (no draft: it is outside #main) holds text - the reload has to wait for it; the answer box holds a draft
+    // a box nothing keeps (not #main's, not the window's) holds text - the reload has to wait for it; the panel's answer box holds a draft the window keeps
     await pg.ev(`document.body.insertAdjacentHTML('beforeend', '<textarea id="loose"></textarea>'); true`);
     await pg.ev(typeInto('#loose', 'kept nowhere')); await pg.ev(typeInto(BOX, 'take the cheap model'));
     await f.restart();
@@ -457,9 +459,9 @@ test('the browser: after a dashboard restart the open page says it is older and 
     await pg.ev(typeInto(BOX, 'second thought')); await new Promise(r => setTimeout(r, 6000));
     assert.equal(await pg.ev('window.__old'), true, 'no reload while a box holds unsaved text');
     await pg.ev(typeInto('#loose', ''));
-    assert.ok(await pg.until(`!window.__old && document.body.dataset.ready === 'inbox' && ${q(BOX)}?.value === 'second thought'`, 30000), 'the box is empty: the page reloaded by itself, the draft is back');
+    assert.ok(await pg.until(`!window.__old && document.body.dataset.ready === 'lanes' && ${q(BOX)}?.value === 'second thought'`, 30000), 'the box is empty: the page reloaded by itself, the draft is back');
     assert.equal(await pg.ev(`${q('#newer')}.hidden`), true, 'the new page is as new as its server');
-    assert.match(await pg.ev('location.search'), /project=kestrel&tab=inbox/, 'the same project and page');
+    assert.match(await pg.ev('location.search'), /project=kestrel&tab=lanes/, 'the same project and page'); assert.equal(await pg.ev(`!!${q('#cwin .cw-inlist #q-Q-1')}`), true, 'the panel open again on the question');
     // the renewal fails (the token route is down) and the server refuses the old token: the words stay in the thread marked failed with the reason
     // and a reload button, and are back in the box
     await pg.ev(`(() => { const f0 = window.fetch; window.__old = true; window.fetch = (u, o) => { const p = String(u).split('?')[0];
@@ -470,7 +472,7 @@ test('the browser: after a dashboard restart the open page says it is older and 
     assert.match(await pg.until(`${q('#qt-Q-1 .qfailed')}?.textContent`), /not sent: this page is older than the running dashboard[\s\S]*Reload \(your text is kept\)/);
     assert.equal(await pg.ev(`${q(BOX)}.value`), 'second thought', 'a refused send\'s words are back in the box');
     await pg.ev(`${q('#qt-Q-1 .qfailed [data-act=reload-keep]')}.click(); true`);
-    assert.ok(await pg.until(`!window.__old && document.body.dataset.ready === 'inbox' && ${q(BOX)}?.value === 'second thought'`, 30000), 'its reload keeps the draft');
+    assert.ok(await pg.until(`!window.__old && document.body.dataset.ready === 'lanes' && ${q(BOX)}?.value === 'second thought'`, 30000), 'its reload keeps the draft');
     assert.deepEqual(await said(), ['take the cheap model'], 'the refused words were not sent');
   } finally { await pg?.close(); await f.done(); }
 });
@@ -517,7 +519,7 @@ test('dashboard: POST /api/prose/resolve - a file of the project root is { code 
 });
 
 // readable-text S7: one source for the renderer's keys - GET /api/prose. The Inbox and Records answers carry no prose key (the
-// field-by-field text list that fed it is gone) and the Inbox page reads ctx.prose; a bare file name resolves through the Code page's
+// field-by-field text list that fed it is gone) and the inbox panel reads ctx.prose; a bare file name resolves through the Code page's
 // index (<state>/code/index.json, read by the server, no process start) when exactly one indexed file carries it
 test('readable-text S7: /api/inbox and /api/records answer no prose key; no route module holds proseOf', async () => {
   const f = await fixture();
@@ -529,11 +531,11 @@ test('readable-text S7: /api/inbox and /api/records answer no prose key; no rout
   for (const n of ['inbox', 'records', 'ledger']) assert.doesNotMatch(src(n), /\bproseOf\b/, `routes/${n}.mjs`);
 });
 
-test('readable-text S7: the Inbox page reads the page\'s keys (ctx.prose), not a key of the answer', () => {
+test('readable-text S7: the inbox panel reads the page\'s keys (ctx.prose), not a key of the answer', () => {
   const KEYS = { lanes: ['ci-fix'], homes: ['b'], repo: 'acme/norn' }, q = { type: 'question', id: 'Q-9', project: 'p', title: 'b/ci-fix asks', lane: 'ci-fix', body: 'PR #5 on b/ci-fix', created: new Date().toISOString(), options: [] };
   const marks = h => [/data-rid="L:b\/ci-fix"/.test(h), /href="https:\/\/github\.com\/acme\/norn\/pull\/5"/.test(h)];
-  assert.deepEqual(marks(inbox({ items: [q] }, { project: 'p', prose: { p: KEYS }, projects: [] })), [true, true], 'the other home\'s lane and the PR link, from ctx.prose');
-  assert.deepEqual(marks(inbox({ items: [q], prose: { p: KEYS } }, { project: 'p', projects: [] })), [false, false], 'an answer\'s prose key is not read');
+  assert.deepEqual(marks(inboxPanel('needs', { items: [q] }, { project: 'p', prose: { p: KEYS }, projects: [] })), [true, true], 'the other home\'s lane and the PR link, from ctx.prose');
+  assert.deepEqual(marks(inboxPanel('needs', { items: [q], prose: { p: KEYS } }, { project: 'p', projects: [] })), [false, false], 'an answer\'s prose key is not read');
 });
 
 test('readable-text S7: POST /api/prose/resolve - a bare name one file of the Code page\'s index carries is that file; a name two carry, or none, is nothing', async () => {

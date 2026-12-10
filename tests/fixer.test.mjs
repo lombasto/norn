@@ -224,7 +224,7 @@ test('the result card: one per ended fixer run without a verdict - files with th
 
 // R2 (controller ruling): "Apply all n" counts only hunks that apply to the file as it is now; one that does not shows "does not apply" with
 // its reason, is left out of n and of the verdict, and its finding stays open (the plan offers it to a later batch).
-import { renderTab } from '../engine/dash/ui.mjs';
+import { inboxPanel } from '../engine/dash/pages/inbox.mjs';
 
 test('one hunk applies, one does not: the card counts 1, says why for the other, its finding stays open for a later batch', () => {
   const w = world({ n: 3, runs: 1 });
@@ -239,7 +239,7 @@ test('one hunk applies, one does not: the card counts 1, says why for the other,
   const bad = c.files.find(f => f.file === 'AGENTS.md').hunks[0];
   assert.deepEqual([bad.applies, bad.why], [false, 'no context line (git apply refuses a zero-context hunk)']);
   assert.equal(c.files.find(f => f.file === 'CLAUDE.md').hunks[0].applies, true, 'CRLF file + exact context: applies');
-  const page = renderTab('inbox', { items: [{ type: 'fixresult', id: 'RUN-1', project: 'k', card: c }] }, { project: 'k' });
+  const page = inboxPanel('needs', { items: [{ type: 'fixresult', id: 'RUN-1', project: 'k', card: c }] }, { project: 'k' });
   assert.match(page, /Apply all <span[^>]*>1</);
   assert.match(page, /does not apply<\/span> <span class="prose pinline">no context line/, 'the reason reads in the line (inline prose, not a block inside the <p>)');
   const t = verdictText(c, { choice: 'apply' });

@@ -204,7 +204,7 @@ test('the close icon: a 9 x 9 X glyph on the red ramp (palette only, the lock ab
   assert.deepEqual(PLACEHOLDER('icon-close-16'), { glyph: 'close' });
 });
 
-// RM-b-38 S1 (ui-pass): at 390 px the bottom bar's cells (BAR + More; X2c: four) share the width and no label is cut ("CONTROLLER"
+// RM-b-38 S1 (ui-pass): at 390 px the bottom bar's cells (BAR + More; X2c: four, X2e: three) share the width and no label is cut ("CONTROLLER"
 // showed as "CONTROLLEF").
 // Reads the phone rules (every @media (max-width: 700px) block) as text: the cells may shrink, the label may wrap and never outgrows its
 // cell (both looks), and the Norn pixel label's size fits the longest bar label (from shell.mjs) in its share of 390 px.

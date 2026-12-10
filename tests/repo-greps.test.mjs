@@ -23,6 +23,17 @@ test('X2c grep: engine/, docs/ and *.md name no tab=controller, Controller page,
   assert.deepEqual(hits, []);
 });
 
+// X2e (X2-PLAN 1, DEC-a-903): the Inbox page is gone - no file of the engine, the docs or the top-level docs links to it or names it. The
+// word Inbox stays: it is the controller window's panel (the head's button, the phone sheet's tab: cwindow.mjs tabBtns, the one id hit)
+test('X2e grep: engine/, docs/ and *.md hold no Inbox page link or name (tab=inbox, data-tab=inbox, the tab id, Inbox page, its view and act)', () => {
+  const ROOT = path.dirname(ENGINE), hits = [];
+  const bad = /tab=inbox|data-tab="?inbox|tab === 'inbox'|\['inbox', 'Inbox'\]|Inbox page|Inbox tab|tab-inbox|PAGE_HAS|inboxView|INBOX_SHOW|inbox-show/, ok = /\['chat', 'Chat'\], \['inbox', 'Inbox'\]|sheet's Inbox tab/;
+  const scan = p => fs.readFileSync(p, 'utf8').split(/\r?\n/).forEach((l, i) => { if (bad.test(l) && !ok.test(l)) hits.push(`${path.relative(ROOT, p)}:${i + 1}`); });
+  const walk = d => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, e.name); if (e.isDirectory()) { if (e.name !== 'node_modules') walk(p); } else if (/\.(mjs|js|html|css|md|json)$/.test(e.name)) scan(p); } };
+  walk(ENGINE); walk(path.join(ROOT, 'docs')); for (const f of fs.readdirSync(ROOT)) if (f.endsWith('.md')) scan(path.join(ROOT, f));
+  assert.deepEqual(hits, []);
+});
+
 // from tests/norn-var.test.mjs (RM-9, Q-39): the engine-root variable's old name `meta` is gone from every shipped text
 test('every shipped template, prompt and doc uses {{norn}} / ${norn}, never meta', () => {
   const OLD = /\$\{meta\}|\{\{meta\}\}/, files = [];

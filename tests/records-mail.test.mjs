@@ -1,4 +1,4 @@
-// controller-window X2d (X2-PLAN 3, RM-a-104): the agents' mail is a kind on the Records page (readable-text S8 moved off the Inbox page,
+// controller-window X2d (X2-PLAN 3, RM-a-104): the agents' mail is a kind on the Records page (readable-text S8 moved off the old questions page,
 // which X2e deletes). A Mail chip beside Directives / Decisions, off by default; on, the project's mails newest first (GET /api/mail) -
 // from, to, subject, state, the body through the one renderer, clamped; read-only. A MAIL chip in any text (prose.mjs open-mail) and a
 // typed MAIL in the go-to box open Records with Mail on and that mail as the page's place (rec-<id>), marked and scrolled to.

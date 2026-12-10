@@ -4,16 +4,16 @@ Start: `norn dash` (serves http://127.0.0.1:8737 - machine.json `dash.port` / `d
 random port, `--no-open` skips the browser, `--project <project.json>` limits it to named projects). Ctrl+C stops it. Node built-ins
 only, bound to 127.0.0.1. Every POST needs the per-start token embedded in the page (a fresh random token each start).
 
-## Where things are (stage NAV: 4 destinations, plain names, both looks)
-The bar is **Lanes · Runs · Inbox · More** (`shell.mjs` `BAR`), the same on a desktop and a phone (at the bottom there),
+## Where things are (stage NAV: 3 destinations, plain names, both looks)
+The bar is **Lanes · Runs · More** (`shell.mjs` `BAR`), the same on a desktop and a phone (at the bottom there),
 as link nav (`<nav>` + `aria-current`). Lanes is the landing page. **More** is a menu, not a page: a popover on a desktop, a
 bottom sheet on a phone (`MORE`): **Health** = Spend, Slop, Tests, Code, Context; **History** = Records, Ledger, Docs; **Plan** =
 Roadmap; each row shows its page's glyph before the word, as the bar does (`icons.mjs` `G`). Settings is no page of the bar or More: the cog at the top right of the header opens it over the page (`#setview`),
 Close (Esc) puts the page back. When one of the More pages is open, More is marked current; a
 Health page in a bad state puts a dot on More. Every page's label, tab id and URL are the same word (`?tab=runs` is Runs); an
-unknown or retired id (`overview`, `work`, `health`, `history`, `home`, `talk`, `controller`) opens Lanes - there is no alias or redirect table.
-The Inbox link carries the one needs-you count. No other link opens the Inbox page (X2d): the strip's needs count and slow word, a
-question chip, a Lanes row's Answer, a Tests alert and a `#q=Q-n` link open the controller window's inbox panel (`cwindow.mjs`
+unknown or retired id (`overview`, `work`, `health`, `history`, `home`, `talk`, `controller`, `inbox`) opens Lanes - there is no alias or redirect table.
+Questions and the owner's cards are answered in the controller window's inbox panel, their one place (X2e: no page of their own); the
+window's bar carries the one needs-you count. The strip's needs count and slow word, a question chip, a Lanes row's Answer, a Tests alert and a `#q=Q-n` link open the controller window's inbox panel (`cwindow.mjs`
 `question`, the act `cw-panel`), and a MAIL chip opens Records with Mail on. A page with views (Slop, Context, Tests) shows its view switch on its own title
 line, never as a row under the bar. One run URL: `?tab=runs&run=RUN-n` opens that run's feed; every Feed link goes there.
 The status strip under the header (`renderStatus`, from `GET /api/strip`: the run records, never the run tree) shows the page's
@@ -76,7 +76,7 @@ setup --apply` beside it) is taken the same way. No restart.
 - The controller window (`cwindow.mjs`, no page since X2c): the controller chat and the check-in thread beside every page - docked on a desktop at the first open, a bar above the tabs on a phone.
   Its inbox panel (Needs you, Now, Orders, Resolved) answers questions; under all projects the window shows the panel only, every project's questions.
 - Tests: the suite, its cases (`&case=` opens one), sort and search; Code: the code map (`&file=` opens one file). Both read a file's text from `GET /api/source`.
-- Inbox: open questions with their options as small cards (key, text, cost; the recommended one marked, with its why) and a
+- The inbox panel (`pages/inbox.mjs` `inboxPanel`): open questions with their options as small cards (key, text, cost; the recommended one marked, with its why) and a
   free-text answer; answered-not-applied questions. Its text goes through the one prose renderer
   (`prose.mjs`, on the Docs markdown stack): ids, lanes, PRs and commits as chips, file paths shortened (full path in the title, a
   copy button, the Docs reader when it can show the file), measurements, before -> after pairs, ranges and >= <= != ~ as symbols; a long
@@ -138,9 +138,9 @@ The dashboard says these words and only these; a count of the same thing comes f
 - **Run** (`RUN-n`): one session of an agent on a lane, from start to end. The Runs page lists them; the status strip's "running" counts
   runs in flight against the caps. **Worker** appears only in the cap names (`max_claude_workers`, `merge_workers`): the most runs at once.
   The Workers box shows the merge slot apart ("merge 1/1"): the merges in it are not counted against `max_claude_workers`.
-- **Needs you**: an Inbox row that waits for you - an open question, a fixer result to apply, an approval card, a login or setup to do.
+- **Needs you**: an inbox row that waits for you - an open question, a fixer result to apply, an approval card, a login or setup to do.
   Answered questions (waiting for the next check-in), model advice and an enforce card already
-  asked for (its directive exists) are listed in the Inbox for information but are not counted. ONE count: `terms.mjs` `needsYou` - the status strip, the Inbox head, the Inbox badge, the page
+  asked for (its directive exists) are listed in the inbox panel for information but are not counted. ONE count: `terms.mjs` `needsYou` - the status strip, the window's bar and its Inbox button, the page
   title, the controller window's "needs you" filter and the project picker all show it (`tests/dash-counts.test.mjs`). Pending chat approvals in the controller thread
   are counted beside it by name ("+ n to approve").
 - **Finding**: one open problem a check reports (instruction files, memory, rules, docs, tests, models, code checks). The **Slop** page

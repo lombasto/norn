@@ -1,6 +1,6 @@
-// NORN-UI-NAV (SPEC 4.1): the shell - one flat bar (Controller, Lanes, Runs, Inbox, More) as link nav, the More sheet, the status strip
+// NORN-UI-NAV (SPEC 4.1): the shell - one flat bar (Lanes, Runs, More; X2c, X2e: the controller and its inbox are the window's) as link nav, the More sheet, the status strip
 // from GET /api/strip (never the run tree), the router (unknown / retired ids open Lanes), keyed refetch (a pulse refreshes the strip
-// only), one needs-you count (the badge, the title, the strip and each /api/lanes row's `needs`); the header (UI redesign 2026-11-20):
+// only), one needs-you count (the window's bar, the title, the strip and each /api/lanes row's `needs`); the header (UI redesign 2026-11-20):
 // the worker pool, the check-ins group box, the cog that opens Settings over the page, local times. Sandbox only: the shared dash
 // fixture (temp dirs) and a private headless browser.
 import test from 'node:test';
@@ -19,10 +19,10 @@ import { reachOf } from '../engine/lib/reach.mjs';
 import { fixture, ENGINE } from './helpers/dash-fixture.mjs';
 import { openPage, skipWhy } from './helpers/cdp.mjs';
 
-const RETIRED = ['overview', 'work', 'health', 'history', 'home', 'talk', 'controller'], IDS = TABS.map(t => t[0]);
+const RETIRED = ['overview', 'work', 'health', 'history', 'home', 'talk', 'controller', 'inbox'], IDS = TABS.map(t => t[0]);
 
-test('the bar is Lanes, Runs, Inbox + More (X2c: the controller lives in the window): links with aria-current, the Inbox badge, no tablist; More lists every other page but Settings (the cog)', () => {
-  assert.deepEqual(BAR.map(b => b[0]), ['lanes', 'runs', 'inbox']);
+test('the bar is Lanes, Runs + More (X2c, X2e: the controller and its inbox panel live in the window): links with aria-current, no badge, no tablist; More lists every other page but Settings (the cog)', () => {
+  assert.deepEqual(BAR.map(b => b[0]), ['lanes', 'runs']);
   for (const r of RETIRED) assert.ok(!IDS.includes(r), `${r} retired`);
   const more = MORE.flatMap(([, ids]) => ids);
   assert.deepEqual([...BAR.map(b => b[0]), ...more, COG].sort(), [...IDS].sort(), 'every page once: on the bar, in More or the cog');
@@ -32,8 +32,7 @@ test('the bar is Lanes, Runs, Inbox + More (X2c: the controller lives in the win
   assert.match(html, /^<nav class="pagebar" id="tabs" aria-label="Pages">/); assert.ok(!/role="tab/.test(html), 'link nav, not a tablist');
   assert.equal((html.match(/<a /g) || []).length, BAR.length); assert.equal((html.match(/data-act="more"/g) || []).length, 1, 'the bar links + More');
   assert.match(html, /<a href="\?project=p&amp;tab=runs" id="tab-runs" data-tab="runs" aria-current="page">/);
-  assert.match(html, /id="tab-inbox"[^>]*>[^]*?Inbox<\/span><span class="count" aria-label="4 need you">4<\/span><\/a>/);
-  assert.match(renderBar('lanes', { project: 'p', needs: 0 }), /Inbox<\/span><\/a>/, 'no badge at 0');
+  assert.doesNotMatch(html, /class="count"|tab-inbox/, 'no badge and no Inbox entry: the window\'s bar carries the needs-you count');
   for (const [k] of BAR) assert.match(html, new RegExp(`id="tab-${k}"[^>]*><svg [^>]*aria-hidden="true"`), `${k}: a drawn glyph beside its word`);
   assert.ok(!/[⚙☰✉⚑]/.test(html), 'no gear / burger / envelope glyph for a page');
   // a More page open: More is current, the sheet marks the page; a Health page in a bad state dots More and its entry
@@ -192,10 +191,10 @@ function hold(f, re) {
 }
 const BAR_IDS = `[...document.querySelectorAll('#tabs > a, #tabs > button')].map(x => x.id).join()`;
 
-// speedEvalMs 0: the badge is the Inbox's needs, and since perf-decay D2 an open speed breach is one (terms.mjs isNeed); the watcher's
+// speedEvalMs 0: the window's count is the inbox's needs, and since perf-decay D2 an open speed breach is one (terms.mjs isNeed); the watcher's
 // minute would judge this loaded runner's own 2 minutes of page loads (CI 47706010878: a breach at the first minute moved the badge off
 // `need`). The finally: a red closes the server, or its timers hold the file past the 600 s cap
-test('the browser: the bar paints before /api/strip answers; both looks; the badge on every page at 1440 and 390 px', { skip: skipWhy, timeout: 300000 }, async () => {
+test('the browser: the bar paints before /api/strip answers; both looks; the window\'s needs count on every page at 1440 and 390 px', { skip: skipWhy, timeout: 300000 }, async () => {
   const f = await fixture({ dash: { speedEvalMs: 0 } });
   try {
     const need = String((await f.get('/api/inbox?project=kestrel')).data.needs_you);
@@ -204,17 +203,17 @@ test('the browser: the bar paints before /api/strip answers; both looks; the bad
       try {
         const release = hold(f, /^\/api\/strip\b/);
         await pg.send('Page.navigate', { url: `${f.url}/?project=kestrel&tab=lanes` });
-        assert.equal(await pg.until(BAR_IDS, 30000), 'tab-lanes,tab-runs,tab-inbox,tab-more', 'the bar while the strip is held');
+        assert.equal(await pg.until(BAR_IDS, 30000), 'tab-lanes,tab-runs,tab-more', 'the bar while the strip is held');
         assert.ok(await pg.until(`document.querySelector('#status-strip')?.textContent.includes('…')`), 'the strip waits with "…"');
         release();
         for (const look of ['norn', 'classic']) for (const t of [...IDS, ...RETIRED]) {
           await pg.go(`${f.url}/?project=kestrel&tab=${t}&look=${look}`, 90000);
           const open = RETIRED.includes(t) ? 'lanes' : t;
           assert.equal(await pg.ev('document.body.dataset.tab'), open, `${t} -> ${open}`);
-          assert.equal(await pg.ev(BAR_IDS), 'tab-lanes,tab-runs,tab-inbox,tab-more', `${look} ${t}: 4 items`);
-          assert.ok(await pg.until(`document.querySelector('#tab-inbox .count')?.textContent === '${need}'`), `${look} ${t} ${size[0]}: the badge`);
-          // the bar is drawn, not squashed by another .bar rule (the 6 px meter): full height, the badge inside it
-          assert.ok(await pg.ev(`(() => { const n = document.querySelector('#tabs').getBoundingClientRect(), b = document.querySelector('#tab-inbox .count').getBoundingClientRect(); return n.height >= 36 && b.height > 0 && b.top >= n.top - 1 && b.bottom <= n.bottom + 1; })()`), `${look} ${t} ${size[0]}: the bar shows its items`);
+          assert.equal(await pg.ev(BAR_IDS), 'tab-lanes,tab-runs,tab-more', `${look} ${t}: 3 items`);
+          assert.ok(await pg.until(`document.querySelector('#cwin .cw-count')?.textContent.trim() === '${need}'`), `${look} ${t} ${size[0]}: the window's needs count`);
+          // the bar is drawn, not squashed by another .bar rule (the 6 px meter): full height, its items inside it
+          assert.ok(await pg.ev(`(() => { const n = document.querySelector('#tabs').getBoundingClientRect(), b = document.querySelector('#tab-runs').getBoundingClientRect(); return n.height >= 36 && b.height > 0 && b.top >= n.top - 1 && b.bottom <= n.bottom + 1; })()`), `${look} ${t} ${size[0]}: the bar shows its items`);
           assert.ok(!(await pg.ev(`[...document.querySelectorAll('.pages, .subnav')].some(x => !x.closest('.phead'))`)), `${t}: no second nav row`);
           assert.ok(await pg.ev(`document.documentElement.scrollWidth <= innerWidth + 1`), `${look} ${t} ${size[0]}: no sideways scroll`);
           if (look === 'norn' && size[0] === 1440) assert.equal(await pg.ev(`document.title`), `(${need}) Norn - kestrel`);

@@ -18,7 +18,7 @@ import { BUDGETS } from '../engine/dash/speedwatch.mjs';
 import { causeOf, scopeOf, foldSpeed, SPEED_FIX_LANE, AUTO_QUEUE } from '../engine/lib/speedfix.mjs';
 import { digest } from '../engine/lib/digest.mjs';
 import { needsYou } from '../engine/dash/terms.mjs';
-import { inbox } from '../engine/dash/pages/inbox.mjs';
+import { inboxPanel } from '../engine/dash/pages/inbox.mjs';
 import { laneCmd } from '../engine/bin/cmd/lanes.mjs';
 
 const MIN = 60000, D = 864e5;
@@ -178,8 +178,8 @@ test("the check-in's digest lists the open breaches of the machine's breach log"
   assert.equal(digest(S, {}, { now: Date.parse('2026-12-06T11:00:00Z'), git: g, dlv: [], speedFile: path.join(d, 'none.jsonl') }).sections.speed, undefined, 'no breach: no section');
 });
 
-// row 5 (CI's browser case): the Inbox's speed row with its two acts fits a phone; the fake CLI refuses, so no lane is queued and both acts show
-test('the Inbox speed row with its two acts does not scroll sideways at 390 px', { timeout: 120000 }, async t => {
+// row 5 (CI's browser case): the inbox panel's speed row with its two acts fits a phone; the fake CLI refuses, so no lane is queued and both acts show
+test('the inbox panel\'s speed row with its two acts does not scroll sideways at 390 px', { timeout: 120000 }, async t => {
   if (skipWhy) { t.diagnostic(`browser part skipped: ${skipWhy}`); return; }
   const box = {}, fx = fakeCli(box, { refuse: true });
   const f = box.f = await fixture({ dash: { speedEvalMs: 0, speedFixCli: fx.cli } });
@@ -188,7 +188,7 @@ test('the Inbox speed row with its two acts does not scroll sideways at 390 px',
     const pg = await openPage([390, 844]);
     try {
       await pg.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
-      await pg.go(`${f.url}/?project=kestrel&tab=inbox`);
+      await pg.go(`${f.url}/?project=kestrel&tab=lanes`); await pg.ev(`document.querySelector('#needs-btn').click(), true`);   // X2e: the cards are the controller window's panel: the needs button's act opens it on Needs you
       assert.ok(await pg.until(`document.querySelector('#inbox-speed [data-act="speed-waive"]')`, 60000), 'the row shows with its waive act');
       assert.ok(await pg.ev(`!!document.querySelector('#inbox-speed [data-act="speed-fix"]')`), 'and its queue act (none was queued)');
       assert.equal(await pg.ev('document.documentElement.scrollWidth'), 390, 'no sideways scroll on a phone');
@@ -197,13 +197,13 @@ test('the Inbox speed row with its two acts does not scroll sideways at 390 px',
   } finally { await f.done(); }
 });
 
-test('the Inbox page draws the speed row with its acts: queue when none was queued, waive always; with a lane queued, the lane', () => {
+test('the inbox panel draws the speed row with its acts: queue when none was queued, waive always; with a lane queued, the lane', () => {
   const base = { type: 'speed', id: 'speed', project: 'kestrel', budget: '/api/lanes kb', title: '/api/lanes kb 300 KB (budget 200 KB) since 10:00', others: [], created: '2026-12-06T10:00:00Z' };
-  const show = { now: Date.now(), inboxShow: new Set(['questions', 'cards', 'resolved']) };
-  const a = inbox({ items: [{ ...base, ask: true, can_fix: true, cause: 'the answers of /api/lanes', fix: null }] }, show);
+  const show = { now: Date.now() };
+  const a = inboxPanel('needs', { items: [{ ...base, ask: true, can_fix: true, cause: 'the answers of /api/lanes', fix: null }] }, show);
   assert.match(a, /data-act="speed-fix"[^>]*data-project="kestrel"/); assert.match(a, /data-act="speed-waive"[^>]*data-budget="\/api\/lanes kb"/); assert.match(a, /Queue a fix lane/); assert.match(a, /Waive 7 days/);
-  const b = inbox({ items: [{ ...base, ask: false, can_fix: false, cause: 'the answers of /api/lanes', fix: { id: 'RUN-7', state: 'queued' } }] }, show);
+  const b = inboxPanel('needs', { items: [{ ...base, ask: false, can_fix: false, cause: 'the answers of /api/lanes', fix: { id: 'RUN-7', state: 'queued' } }] }, show);
   assert.doesNotMatch(b, /data-act="speed-fix"/); assert.match(b, /RUN-7/); assert.match(b, /data-act="speed-waive"/);
-  const c = inbox({ items: [{ ...base, budget: 'rss_mb', ask: true, can_fix: false, cause: null, why: 'rss_mb is the whole process\'s', fix: null }] }, show);
+  const c = inboxPanel('needs', { items: [{ ...base, budget: 'rss_mb', ask: true, can_fix: false, cause: null, why: 'rss_mb is the whole process\'s', fix: null }] }, show);
   assert.doesNotMatch(c, /data-act="speed-fix"/); assert.match(c, /the whole process/);
 });

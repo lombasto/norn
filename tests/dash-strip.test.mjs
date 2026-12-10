@@ -1,6 +1,6 @@
 // RM-18 S2 + stage NAV: the status strip of the three Norns (server stripOf -> /api/strip .strip): Urd landed today + last landed,
 // Verdandi running + parked, Skuld open questions + queued + next check-in; the rendered strip links running to Runs; its needs count opens
-// the controller window's inbox panel on Needs you (X2d: no link points at the Inbox page).
+// the controller window's inbox panel on Needs you (X2d; X2e: questions have no page).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -36,7 +36,7 @@ test('the strip counts landed, running, parked, questions, queued and times the 
     const h = renderStatus(ov, { look: 'norn', project: 'kestrel', now: Date.parse(ov.now) });
     assert.match(h, /<span class="np tone-verd"><b>[A-Za-z]+<\/b><span><a href="\?project=kestrel&amp;tab=runs" data-tab="runs"/, 'verd links to runs');
     assert.match(h, /<span class="np tone-skuld"><b>[A-Za-z]+<\/b><span><button type="button" class="lnk" data-act="cw-panel" title="[^"]+"><b>\d+<\/b> need you<\/button>/, 'X2d: skuld\'s needs open the panel on Needs you');
-    assert.ok(!h.includes('tab=inbox'), 'no link to the Inbox page');
+    assert.ok(!h.includes('tab=inbox'), 'no link to a page of questions');
     assert.deepEqual(ov.speed, { state: 'ok', worst: null }, 'no speed breach on a fresh dashboard');
     assert.ok(!h.includes('strip-slow'));
   } finally { await f.done(); }
@@ -49,7 +49,7 @@ test('the strip says slow: the worst open speed breach, its value and its budget
   for (const look of ['norn', 'classic']) {
     const h = renderStatus({ running: {}, speed: SLOW }, { look, project: 'kestrel' });
     assert.match(h, /<button type="button" class="lnk" data-act="cw-panel" data-id="inbox-speed" id="strip-slow"[^>]*>slow: <b>lanes<\/b> 2\.3 s \(budget 0\.2 s\)<\/button>/, look);
-    assert.ok(!h.includes('tab=inbox'), `${look}: no link to the Inbox page`);
+    assert.ok(!h.includes('tab=inbox'), `${look}: no link to a page of questions`);
   }
   const loop = renderStatus({ running: {}, speed: { state: 'slow', worst: { budget: 'loop_max_ms', route: null, value: 331.4, limit: 250, unit: 'ms' } } }, { project: 'kestrel' });
   assert.ok(!renderStatus({ running: {}, speed: { state: 'ok', worst: null } }, { project: 'kestrel' }).includes('strip-slow'), 'ok: no slow word');

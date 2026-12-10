@@ -18,7 +18,7 @@ import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
 import { speedwatch, countsOf, cmdOf, BUDGETS } from '../engine/dash/speedwatch.mjs';
 import { causeOf } from '../engine/lib/speedfix.mjs';
 import { snap, newSnap, readTextA, key } from '../engine/lib/fsnap.mjs';
-import { inbox } from '../engine/dash/pages/inbox.mjs';
+import { inboxPanel } from '../engine/dash/pages/inbox.mjs';
 import { needsYou } from '../engine/dash/terms.mjs';
 import { insViewFile } from '../engine/lib/ctxitems.mjs';
 
@@ -265,7 +265,7 @@ test('GET /api/speed carries the census: a budget route with no start and no log
 });
 
 // perf-decay D2: with no speed-fix lane at work the row asks (queue one or waive): ONE need in the badge, however many budgets are over
-test('two open breaches are ONE Inbox row (the worst, the other folded in it), one need in the badge, and the Inbox page draws it', async () => {
+test('two open breaches are ONE Inbox row (the worst, the other folded in it), one need in the count, and the inbox panel draws it', async () => {
   const f = await fixture({ dash: { speedEvalMs: 0 } });
   try {
     const at = new Date().toISOString(), row = (budget, route, value, limit) => JSON.stringify({ ev: 'open', at, budget, route, value, limit, unit: 'ms', since: at });
@@ -278,8 +278,8 @@ test('two open breaches are ONE Inbox row (the worst, the other folded in it), o
     const ib = (await f.get('/api/inbox?project=kestrel')).data;
     assert.equal(ib.needs_you, needsYou(ib.items.filter(i => i.type !== 'speed')) + 1, 'the speed row is one need, not one per budget');
     assert.equal(needsYou(items), 1);
-    const html = inbox({ items }, { now: Date.now(), inboxShow: new Set(['questions', 'cards', 'resolved']) });
-    assert.match(html, /id="inbox-speed"/); assert.match(html, /\/api\/strip max_ms 1500 ms/); assert.doesNotMatch(html, /id="inbox-clear"/);
+    const html = inboxPanel('needs', { items }, { now: Date.now() });
+    assert.match(html, /id="inbox-speed"/); assert.match(html, /\/api\/strip max_ms 1500 ms/); assert.doesNotMatch(html, /Nothing needs you/);
   } finally { await f.done(); }
 });
 
@@ -302,7 +302,7 @@ test('the Context flags are ONE Inbox information row per project (the worst in 
     assert.deepEqual(rows[0].others, [flags.checkin[1].words, flags.worker[0].words]);
     assert.equal(ib.needs_you, before.needs_you, 'the row asks nothing: the badge does not move'); assert.equal(needsYou(rows), 0);
     assert.ok(Buffer.byteLength(JSON.stringify(rows)) < 1024, 'under 1 KB');
-    const html = inbox({ items: rows }, { now: Date.now(), inboxShow: new Set(['questions', 'cards', 'resolved']) });
+    const html = inboxPanel('needs', { items: rows }, { now: Date.now() });
     assert.match(html, /id="inbox-context-kestrel"/); assert.match(html, /data-go="context">(<svg[^>]*>.*?<\/svg>)?Open Context<\/button>/); assert.match(html, /<summary class="omore">(<svg[^>]*>.*?<\/svg>)*the other 2<\/summary>/);
   } finally { await f.done(); }
 });

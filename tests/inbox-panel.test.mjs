@@ -1,4 +1,4 @@
-// controller-window I1 (PLAN 3.6, 6 I1): the inbox panel of the controller window draws the Inbox page's own question card (one
+// controller-window I1 (PLAN 3.6, 6 I1): the inbox panel of the controller window draws the inbox's question card (one
 // component, no second copy) in four views - Needs you, Now, Orders, Resolved (pages/inbox.mjs inboxPanel) - and Answer records the
 // answer itself: the selected card's key and his words in the answer box exactly as typed (pages/inbox-acts.mjs), no model between.
 // reads: engine/dash/pages/inbox.mjs, engine/dash/pages/inbox-acts.mjs, engine/dash/cwindow.mjs
@@ -6,7 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { inbox, inboxPanel } from '../engine/dash/pages/inbox.mjs';
+import { inboxPanel } from '../engine/dash/pages/inbox.mjs';
 import { pathOpen, renderProse } from '../engine/dash/prose.mjs';
 import { acts, proseKeys } from '../engine/dash/pages/inbox-acts.mjs';
 import { fixture } from './helpers/dash-fixture.mjs';
@@ -20,9 +20,9 @@ const R = { type: 'resolved', id: 'Q-2', project: 'p', lane: 'gen', title: 'old 
 const HOLD = { type: 'hold', project: 'p', id: 'H-1', lane: 'gen', title: 'held', created: '2026-12-07T10:00:00Z', why: 'a hold' };
 const card = (html, id) => html.match(new RegExp(`<article class="q openq" id="q-${id}">[\\s\\S]*?</article>`))?.[0] ?? '';
 
-test('I1 the Inbox page and the panel draw the card from one component', () => {
-  const d = { items: [Q, R] }, page = inbox(d, ctx), panel = inboxPanel('needs', d, ctx);
-  assert.ok(card(page, 'Q-4'), 'the page draws the card'); assert.equal(card(panel, 'Q-4'), card(page, 'Q-4'), 'the panel draws the same card, byte for byte');
+test('I1 + X2e the panel draws the card from one component, the same on every page (no page draws a copy)', () => {
+  const d = { items: [Q, R] }, panel = inboxPanel('needs', d, ctx);
+  assert.ok(card(panel, 'Q-4'), 'the panel draws the card'); assert.equal(card(inboxPanel('needs', d, { ...ctx, tab: 'runs' }), 'Q-4'), card(panel, 'Q-4'), 'the same card whatever page is open');
   for (const x of ['role="radiogroup"', 'data-act="answer"', 'id="ans-Q-4"', 'recommended', 'cheaper later', 'cost']) assert.ok(card(panel, 'Q-4').includes(x), x);
   // no second copy: the card's markup is written once, in pages/inbox.mjs; the window builds no card of its own
   const src = fs.readFileSync(path.join(DASH, 'pages', 'inbox.mjs'), 'utf8'), cw = fs.readFileSync(path.join(DASH, 'cwindow.mjs'), 'utf8');
@@ -33,10 +33,10 @@ test('I1 the Inbox page and the panel draw the card from one component', () => {
 
 // no-shim S3c (RM-38): an option is { key, text, cost? } (records.mjs takes no other shape); the short spellings are no option fields
 test('an option { k, t, c } renders no key; { key, text, cost } renders as today', () => {
-  const old = { ...Q, id: 'Q-9', options: [{ k: 'x', t: 'short door', c: '9 h' }], recommend: { k: 'x', why: 'old' } }, html = card(inbox({ items: [old] }, ctx), 'Q-9');
+  const old = { ...Q, id: 'Q-9', options: [{ k: 'x', t: 'short door', c: '9 h' }], recommend: { k: 'x', why: 'old' } }, html = card(inboxPanel('needs', { items: [old] }, ctx), 'Q-9');
   assert.ok(html, 'the card draws');
   for (const x of ['data-key="x"', '>x</b>', 'short door', '9 h', '(x)', 'recommended']) assert.ok(!html.includes(x), `the short spelling draws no ${x}`);
-  const now = card(inbox({ items: [Q] }, ctx), 'Q-4');
+  const now = card(inboxPanel('needs', { items: [Q] }, ctx), 'Q-4');
   for (const x of ['data-key="a"', 'data-key="b"', '<b class="okey">a</b>', 'one door', 'two doors', '1 h', 'data-text="(a) one door"', 'recommended']) assert.ok(now.includes(x), x);
 });
 
@@ -60,7 +60,7 @@ function withDoc(value, fn) {
   globalThis.document = { getElementById: id => (id === 'ans-Q-4' ? box : null), querySelectorAll: () => [], activeElement: null };
   return Promise.resolve(fn(box)).finally(() => { globalThis.document = was; });
 }
-const ctl = posts => ({ S: { project: 'p' }, post: async (url, body) => { posts.push([url, body]); return { ok: true }; }, render: async () => {}, err() {}, step() {}, draftDrop() {} });
+const ctl = posts => ({ S: { project: 'p' }, post: async (url, body) => { posts.push([url, body]); return { ok: true }; }, render: async () => {}, err() {}, step() {}, cwDrop() {} });
 const picked = { dataset: { act: 'answer', id: 'Q-4', project: 'p', choice: 'b', text: '(b) two doors' } };
 
 test('I1 Answer on a picked card posts the option key and his typed words unchanged', async () => {
@@ -110,7 +110,7 @@ test('S7b under All proseKeys asks /api/prose once for each project of S.project
   assert.deepEqual(Object.keys(proseKeys(c)).sort(), ['s7b-a', 's7b-b', 's7b-one']); assert.equal(asked.length, 2);
 });
 
-// ---------- cw-looks B3 (RM-b-99, LOOK F5 F10 F22 F23, owner choice 7): the cards of the inbox panel, which are the Inbox page's own ----------
+// ---------- cw-looks B3 (RM-b-99, LOOK F5 F10 F22 F23, owner choice 7): the cards of the inbox panel ----------
 const CSS = f => fs.readFileSync(path.join(DASH, 'css', f), 'utf8');
 const TICK = 'M3 8.6l3.1 3.1L13 4.6', STAR = 'M8 1.8l1.9 3.9', PENCIL = 'M2.8 13.2l.7-3', GO = 'M3 8h10M9 4l4 4-4 4', RIGHT = 'M6 4l4 4-4 4', DOWN = 'M4 6l4 4 4-4';
 const answerRow = html => html.match(/<div class="qanswer">[\s\S]*?<\/div>(?=<\/article>)/)?.[0] ?? '';
@@ -125,7 +125,7 @@ test('B3 the answer row: the theme\'s field with the pencil, then ONE primary "A
     assert.match(row, new RegExp(`<label class="qfield"><svg[^>]*>.*?${PENCIL.replace(/[.]/g, '\\.')}[\\s\\S]*?<textarea id="ans-${q.id}"`), `${q.id}: the pencil inside the field, before the box`);
   }
   // no "Choose" and no second Send left: the card, the page's help line, the acts and the Enter key
-  const page = inbox({ items: [Q] }, ctx);
+  const page = inboxPanel('needs', { items: [Q] }, ctx);
   assert.doesNotMatch(page, /Choose|>Send<|answer-text/, 'the page');
   for (const f of ['pages/inbox.mjs', 'pages/inbox-acts.mjs', 'index.html', 'css/inbox.css']) assert.doesNotMatch(fs.readFileSync(path.join(DASH, f), 'utf8'), /\bChoose\b|answer-text|CHOOSE/, f);
   assert.equal(acts['answer-text'], undefined, 'one act answers: answer');
@@ -226,7 +226,7 @@ test('B5 N1 the "changed outside Norn" row: chip, then the words, then its three
 });
 
 test('B5 N2 an open question\'s chip is in the needs colour of its band, not mint', () => {
-  assert.match(card(inbox({ items: [Q] }, ctx), 'Q-4'), /<span class="chip open qopen">Q-4 open<\/span>/);
+  assert.match(card(inboxPanel('needs', { items: [Q] }, ctx), 'Q-4'), /<span class="chip open qopen">Q-4 open<\/span>/);
   assert.match(CSS('inbox.css'), /\.chip\.qopen\{background:var\(--bad-bg\);color:var\(--bad\)\}/);
 });
 
@@ -243,7 +243,7 @@ test('R2 the browser at 390 px (touch): a path chip\'s icon stands on its path\'
   try {
     pg = await openPage([390, 844]);
     await pg.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true }); await pg.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
-    await pg.go(`${f.url}/?project=kestrel&tab=inbox`); await pg.until('!!document.body.dataset.ready', 90000);
+    await pg.go(`${f.url}/?project=kestrel&tab=lanes`); await pg.until('!!document.body.dataset.ready', 90000);
     assert.equal(await pg.ev(`matchMedia('(pointer:coarse)').matches`), true, 'the page is under a touch pointer');
     const bad = JSON.parse(await pg.ev(`(() => { const box = document.createElement('div'); box.innerHTML = ${JSON.stringify(html)}; document.querySelector('main, #main, body').prepend(box); const out = [], n = box.querySelectorAll('.pcopy').length;
       for (let w = 240; w <= 390; w++) { box.style.width = w + 'px';
@@ -261,10 +261,10 @@ test('R2 the browser at 390 px (touch): a path chip\'s icon stands on its path\'
 // 151 characters (a lane's findings 189): too long to track back to the next line. A block of prose stops at 100ch; its column stays wide
 test('R3 the browser at 1440 (window minimized): the Inbox body\'s div.prose is at most 100ch wide', { skip: skipWhy, timeout: 120000 }, async () => {
   const B = { ...Q, id: 'Q-8', body: Array(6).fill('RUN-b-705 measured the hooks of 6 Dec over every lane of the week, the cost of each one in seconds, and what it found is in its notes.').join(' ') };
-  const html = card(inbox({ items: [B] }, { ...ctx, project: 'kestrel' }), 'Q-8'), f = await fixture(); let pg;
+  const html = card(inboxPanel('needs', { items: [B] }, { ...ctx, project: 'kestrel' }), 'Q-8'), f = await fixture(); let pg;
   try {
     pg = await openPage([1440, 900]);
-    await pg.go(`${f.url}/?project=kestrel&tab=inbox`); await pg.until(`!!document.body.dataset.ready && !!document.querySelector('#cwin [data-cw=minimized]')`, 90000);
+    await pg.go(`${f.url}/?project=kestrel&tab=lanes`); await pg.until(`!!document.body.dataset.ready && !!document.querySelector('#cwin [data-cw=minimized]')`, 90000);
     await pg.ev(`document.querySelector('#cwin [data-cw=minimized]').click(), true`); assert.ok(await pg.until(`document.getElementById('cwin').dataset.mode === 'minimized'`, 10000), 'the window is minimized');
     const m = JSON.parse(await pg.ev(`(() => { const box = document.createElement('div'); box.innerHTML = ${JSON.stringify(html)}; const at = document.querySelector('#view article.q'); at ? at.before(box) : document.querySelector('#view, main, body').prepend(box);
       const p = document.querySelector('#q-Q-8 .qbody div.prose'), ch = document.createElement('span'); ch.style.cssText = 'display:inline-block;width:100ch'; p.append(ch); const w100 = ch.getBoundingClientRect().width; ch.remove();
@@ -297,11 +297,11 @@ const R3B_LIB = `const top = r => Math.round((r.top + r.bottom) / 2), OPEN = /(^
       const most = ch.getBoundingClientRect().width + parseFloat(s.paddingLeft) + parseFloat(s.paddingRight) + parseFloat(s.borderLeftWidth) + parseFloat(s.borderRightWidth); ch.remove();
       if (m.getBoundingClientRect().width > most + 0.5) out.push(m.id + ': ' + Math.round(m.getBoundingClientRect().width) + ' px wide, its measure ' + Math.round(most)); } };`;
 test('R3b the browser at 1440 (window minimized) and 390: a path chip that fits moves whole, a "(" stays with its chip, a reply box ends with its text', { skip: skipWhy, timeout: 300000 }, async () => {
-  const html = card(inbox({ items: [R3B] }, { ...ctx, project: 'kestrel' }), 'Q-9').replace('prose pclamp', 'prose'), f = await fixture(); let pg;   // the body open, as after "more"
+  const html = card(inboxPanel('needs', { items: [R3B] }, { ...ctx, project: 'kestrel' }), 'Q-9').replace('prose pclamp', 'prose'), f = await fixture(); let pg;   // the body open, as after "more"
   assert.equal((html.match(/class="ppath"/g) || []).length, 8, 'seven path chips in the body, one in a reply'); assert.equal((html.match(/class="qmsg /g) || []).length, 3, 'three messages under the card');
   try {
     pg = await openPage([1440, 900]);
-    await pg.go(`${f.url}/?project=kestrel&tab=inbox`); await pg.until(`!!document.body.dataset.ready && !!document.querySelector('#cwin [data-cw=minimized]')`, 90000);
+    await pg.go(`${f.url}/?project=kestrel&tab=lanes`); await pg.until(`!!document.body.dataset.ready && !!document.querySelector('#cwin [data-cw=minimized]')`, 90000);
     await pg.ev(`document.querySelector('#cwin [data-cw=minimized]').click(), true`); assert.ok(await pg.until(`document.getElementById('cwin').dataset.mode === 'minimized'`, 10000), 'the window is minimized');
     const m = JSON.parse(await pg.ev(`(() => { ${R3B_LIB} const box = document.createElement('div'); box.innerHTML = ${JSON.stringify(html)}; const at = document.querySelector('#view article.q'); at ? at.before(box) : document.querySelector('#view, main, body').prepend(box);
       const out = [], col = box.getBoundingClientRect().width; bad(box, Math.round(col), out); reply(box, out); const doc = document.documentElement.scrollWidth - document.documentElement.clientWidth;   // a tall card brings a scrollbar
@@ -310,7 +310,7 @@ test('R3b the browser at 1440 (window minimized) and 390: a path chip that fits 
     assert.ok(m.col > 1000, `the card is wide (${m.col} px)`); assert.deepEqual(m.out, []); assert.equal(m.doc, 0, 'no sideways scroll at 1440');
     await pg.close(); pg = await openPage([390, 844]);
     await pg.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true }); await pg.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
-    await pg.go(`${f.url}/?project=kestrel&tab=inbox`); await pg.until('!!document.body.dataset.ready', 90000);
+    await pg.go(`${f.url}/?project=kestrel&tab=lanes`); await pg.until('!!document.body.dataset.ready', 90000);
     const p = JSON.parse(await pg.ev(`(() => { ${R3B_LIB} const box = document.createElement('div'); box.innerHTML = ${JSON.stringify(html)}; document.querySelector('main, #main, body').prepend(box); const out = [];
       for (let w = 330; w <= 390; w++) { box.style.width = w + 'px'; stubs(box, w, out); bad(box, w, out); } box.style.width = '';
       const long = box.querySelector('.ppath[data-path$="r3b/NOTES.md"] .pp'); return JSON.stringify({ out: [...new Set(out)].slice(0, 12), broke: new Set([...long.querySelectorAll('.ps')].flatMap(x => [...x.getClientRects()].map(top))).size, wide: document.documentElement.scrollWidth }); })()`));
@@ -326,7 +326,7 @@ test('R2b the browser at 1440 (mouse): a hidden copy icon takes no room; hover a
   const html = `<div class="ev" id="r2b-msg"><div class="txt">${renderProse(T, o)}</div></div><div class="q" id="r2b-res">${renderProse(T, o).replace(/<code class="pp" title="(setup\.mjs|policy\.mjs:61)">[^]*?<\/code>/g, (m, p) => pathOpen(p, { code: p.split(':')[0] }, 'kestrel'))}</div>`, f = await fixture(); let pg;
   try {
     pg = await openPage([1440, 900], { mouse: true });
-    await pg.go(`${f.url}/?project=kestrel&tab=inbox`); await pg.until('!!document.body.dataset.ready', 90000);
+    await pg.go(`${f.url}/?project=kestrel&tab=lanes`); await pg.until('!!document.body.dataset.ready', 90000);
     assert.equal(await pg.ev(`matchMedia('(hover:hover) and (pointer:fine)').matches`), true, 'the page is under a mouse');
     await pg.ev(`(() => { const box = document.createElement('div'); box.id = 'r2b'; box.style.width = '900px'; box.innerHTML = ${JSON.stringify(html)}; document.querySelector('main, #main, body').prepend(box); box.scrollIntoView(); return 1; })()`);
     // the gap from a chip's right edge to the first character after it; R(sel) its box; probe() every chip in both texts

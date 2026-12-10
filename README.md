@@ -79,7 +79,7 @@ a second machine.
 
 ## The dashboard
 
-The bar is Lanes, Runs, Inbox and More; the controller window sits beside every page. More opens Spend, Slop, Tests, Code, Context, Records, Ledger, Docs and
+The bar is Lanes, Runs and More; the controller window sits beside every page, and its Inbox holds the questions waiting for you. More opens Spend, Slop, Tests, Code, Context, Records, Ledger, Docs and
 Roadmap; the cog opens Settings. Every page works at phone width, and [SETUP.md](SETUP.md#reach-norn-from-your-phone) shows how to
 reach it from your phone over your own Tailscale network.
 
@@ -95,8 +95,8 @@ reach it from your phone over your own Tailscale network.
 
 ![The Slop page: open findings grouped by who writes the fix](docs/img/slop.png)
 
-**Runs** is one table of every running, queued and recent run, and a row opens its live feed. **Inbox** holds the questions
-waiting for you, each with its options and a recommended answer.
+**Runs** is one table of every running, queued and recent run, and a row opens its live feed. The controller window's **Inbox**
+holds the questions waiting for you, each with its options and a recommended answer.
 
 ## How it works
 

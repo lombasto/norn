@@ -19,12 +19,11 @@ import { slopPage } from './pages/slop.mjs';
 import { settings } from './pages/settings.mjs';
 import { tests, testsLoad } from './pages/tests.mjs';
 import { code, codeLoad } from './pages/code.mjs';
-import { inbox } from './pages/inbox.mjs';
 import { records, ledger, recordsLoad } from './pages/ledger.mjs';
 import { dwarves, dwarvesLoad } from './pages/dwarves.mjs';
-// NORN-UI-NAV: every page, the bar's three first (shell.mjs BAR; X2c: the controller is the window's, cwindow.mjs, not a page), then the More sheet's (shell.mjs MORE), then Settings (the header's
+// NORN-UI-NAV: every page, the bar's two first (shell.mjs BAR; X2c, X2e: the controller and its inbox are the window's, cwindow.mjs, not pages), then the More sheet's (shell.mjs MORE), then Settings (the header's
 // cog, shell.mjs COG). Label = id = URL (?tab=<id>)
-export const TABS = [['lanes', 'Lanes'], ['runs', 'Runs'], ['inbox', 'Inbox'],
+export const TABS = [['lanes', 'Lanes'], ['runs', 'Runs'],
   ['spend', 'Spend'], ['slop', 'Slop'], ['tests', 'Tests'], ['code', 'Code'], ['context', 'Context'], ['records', 'Records'], ['ledger', 'Ledger'], ['docs', 'Docs'], ['dwarves', 'Dwarves'],
   ['roadmap', 'Roadmap'], ['settings', 'Settings']];
 export const ONE_PROJECT = ['records', 'docs', 'context', 'slop', 'ledger', 'settings', 'tests', 'code'];
@@ -76,7 +75,6 @@ export async function loadTab(tab, project, get, ctx = {}) {
   }
   const q = `project=${encodeURIComponent(project)}`, all = project === 'all';
   if (all && ONE_PROJECT.includes(tab)) return { one: true };
-  if (tab === 'inbox') return get(`/api/inbox?${q}`);
   if (tab === 'lanes') {   // the Lanes page's sub-views: the lane table (+ the queue's plan: Up next on the Waiting lanes), or every branch / worktree of the repo (branches.mjs, the cached scan)
     const sub = pickSub(LANES_SUBS, ctx.sub), limit = ctx.limit || SUB_CAP;
     if (sub !== 'lanes') return { ...(await get(`/api/branches?${q}`)), sub, limit };
@@ -148,7 +146,7 @@ export function renderTab(tab, d, ctx = {}) {
   if (d?.one) return oneProject(tab);
   const now = ctx.now ?? Date.now();
   if (tab === 'lanes') return panel(tab, stripCards(tab, ctx.strip) + lanesPage(d, { ...ctx, now }));
-  return panel(tab, ({ inbox, lanes: lanesPage, runs, roadmap, records, docs, context, ledger, settings, tests, code, slop: slopPage, spend, dwarves })[tab](d, { ...ctx, now }));
+  return panel(tab, ({ lanes: lanesPage, runs, roadmap, records, docs, context, ledger, settings, tests, code, slop: slopPage, spend, dwarves })[tab](d, { ...ctx, now }));
 }
 
 // META-ADOPT A3 (SPEC sec. 5): the setup gaps of one project - each names what is missing in one line and offers the next action

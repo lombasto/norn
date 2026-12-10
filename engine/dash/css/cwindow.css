@@ -120,16 +120,16 @@ body{margin-right:var(--cw-dock,0px)}
 /* B12: the thread's and the panel's act buttons (older messages, Approve once, Deny, Undo, Got it, Retry, Reload) are 44 px under a thumb */
 .cw[data-mode=sheet] :is(.chat-older,.ev .acts button,[data-act=got-it],[data-act$=-retry],[data-act=reload-keep]:not(.lnk)){min-height:44px}
 .cw[data-mode=sheet] .cw-box{padding:8px 10px}.cw[data-mode=sheet] .cw-box>button{height:44px}.cw[data-mode=sheet] .cw-box textarea{min-height:44px}
+/* X2e r4: a card's answer field takes the sheet's row and Answer wraps under it - beside "Answer (a)" in the ~334 px the list leaves, the box was a sliver */
+.cw[data-mode=sheet] .qfield{flex-basis:100%}
 @media (max-width:700px){
  /* the bar (B6, F8): one strip the phone's width on the bottom tabs' top edge - no gap, no frame touching the card above; 44 px tall */
  .cw[data-mode=minimized]{left:0;right:0;bottom:58px;width:auto;max-width:none;border-width:1px 0 0;border-radius:0;box-shadow:none}
  .cw-bar{min-height:44px;box-sizing:border-box}
- /* B7: the bar's bell + count sat 44 px above the nav's INBOX badge, the one S.needs twice. Keyed on the badge, so a nav with none keeps it */
- :root:has(#tab-inbox .count) .cw[data-mode=minimized] .cw-count{display:none}
  /* the page scrolls its last row out from under the bar: the tabs (58), the bar (44) and its top edge (the Norn look's: 2 * --px) */
  .cw-barred body{padding-bottom:calc(102px + 2 * var(--px, 1px))}
 }
-/* I1 (PLAN 3.6): the inbox panel - its four views on one line, then the list of the one shown (the Inbox page's own cards, one column of
+/* I1 (PLAN 3.6): the inbox panel - its four views on one line, then the list of the one shown (the owner's cards, one column of
    options, wrapped words: never wider than the panel at 390 px). A floating or maximized window with it open is a grid: the panel left
    (508 px, cwindow.mjs PANEL_W), the conversation and its box right. Docked, the panel opens over the page beside the dock, as tall as its
    content when that is short (B2, LOOK F7: no 850 px of nothing). B2 (F19): the view row is the panel's head, on the head's ground, ending
@@ -142,7 +142,7 @@ body{margin-right:var(--cw-dock,0px)}
 .cw[data-mode=sheet] .cw-views>.spacer{display:none}.cw[data-mode=sheet] .vb>span{order:2;flex:0 0 100%;overflow:visible;font-size:12px;line-height:1.1;text-align:center}
 .cw-ibtn[aria-pressed=true]{background:var(--ink);color:var(--bg)}
 .cw-inlist{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;padding:10px 12px}
-/* B3 CHOICE 7 (LOOK F9): inside the window a card has a plain 2 px edge, no ornamented frame (the Inbox page keeps its frames); a card that
+/* B3 CHOICE 7 (LOOK F9): inside the window a card has a plain 2 px edge, no ornamented frame (the page's cards keep theirs); a card that
    waits for an answer has a 6 px band on its left in --bad; a note that asks nothing (.inote), a resolved card, an answer on its way none.
    The owner cards' rows stand as cards of their own. The options' columns follow the card's width (inbox.css: one under 560 px) */
 #cwin .cw-inlist .q,#cwin .cw-inlist .card,#cwin .cw-inlist .tablecard{min-width:0;overflow-wrap:anywhere;margin:0 0 10px;padding:10px 12px;border:2px solid var(--line);border-radius:0;border-image:none;box-shadow:none;background:var(--panel)}
