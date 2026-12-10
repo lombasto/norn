@@ -223,7 +223,7 @@ test('the phase line: who, what, a clock that takes a now; unknown parts read "n
   const o = replyLine({ ...none, why: 'paused <b> (check-ins)', due: iso(T0 + 60000) }, T0 + 3000, STALE);
   assert.match(o, /qstall[\s\S]*No check-in is answering: paused &lt;b&gt; \(check-ins\) · next check-in due \d\d:\d\d · waiting <b class="lclock">0:03/);
   assert.match(replyLine({ ...none, due: iso(T0) }, T0 + STALE + 1000, STALE), /No check-in is answering: the reason is not known yet · it was due \d\d:\d\d · waiting <b class="lclock">2:01/);
-  // the Inbox page draws it under the waiting question's thread; a question nobody waits on has none
+  // the inbox panel draws it under the waiting question's thread; a question nobody waits on has none
   const qq = { type: 'question', id: 'Q-1', project: 'p', title: 't', options: [], created: iso(T0), thread: [{ seq: 2, ts: iso(T0), who: 'owner', ev: 'say', text: 'hi' }], waiting: 1, reply: ck };
   const html = inboxPanel('needs', { items: [qq], stale_ms: STALE }, { now: T0 + 70000, sanitize: x => x, projects: [] });
   assert.match(html, /id="qt-Q-1"[\s\S]*hi[\s\S]*<li class="small qwait qlive"[\s\S]*is answering · running Bash · <b class="lclock">1:05/);
@@ -517,7 +517,7 @@ test('dashboard: POST /api/prose/resolve - a file of the project root is { code 
 });
 
 // readable-text S7: one source for the renderer's keys - GET /api/prose. The Inbox and Records answers carry no prose key (the
-// field-by-field text list that fed it is gone) and the Inbox page reads ctx.prose; a bare file name resolves through the Code page's
+// field-by-field text list that fed it is gone) and the inbox panel reads ctx.prose; a bare file name resolves through the Code page's
 // index (<state>/code/index.json, read by the server, no process start) when exactly one indexed file carries it
 test('readable-text S7: /api/inbox and /api/records answer no prose key; no route module holds proseOf', async () => {
   const f = await fixture();
@@ -529,7 +529,7 @@ test('readable-text S7: /api/inbox and /api/records answer no prose key; no rout
   for (const n of ['inbox', 'records', 'ledger']) assert.doesNotMatch(src(n), /\bproseOf\b/, `routes/${n}.mjs`);
 });
 
-test('readable-text S7: the Inbox page reads the page\'s keys (ctx.prose), not a key of the answer', () => {
+test('readable-text S7: the inbox panel reads the page\'s keys (ctx.prose), not a key of the answer', () => {
   const KEYS = { lanes: ['ci-fix'], homes: ['b'], repo: 'acme/norn' }, q = { type: 'question', id: 'Q-9', project: 'p', title: 'b/ci-fix asks', lane: 'ci-fix', body: 'PR #5 on b/ci-fix', created: new Date().toISOString(), options: [] };
   const marks = h => [/data-rid="L:b\/ci-fix"/.test(h), /href="https:\/\/github\.com\/acme\/norn\/pull\/5"/.test(h)];
   assert.deepEqual(marks(inboxPanel('needs', { items: [q] }, { project: 'p', prose: { p: KEYS }, projects: [] })), [true, true], 'the other home\'s lane and the PR link, from ctx.prose');

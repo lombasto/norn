@@ -197,7 +197,7 @@ test('the Inbox speed row with its two acts does not scroll sideways at 390 px',
   } finally { await f.done(); }
 });
 
-test('the Inbox page draws the speed row with its acts: queue when none was queued, waive always; with a lane queued, the lane', () => {
+test('the inbox panel draws the speed row with its acts: queue when none was queued, waive always; with a lane queued, the lane', () => {
   const base = { type: 'speed', id: 'speed', project: 'kestrel', budget: '/api/lanes kb', title: '/api/lanes kb 300 KB (budget 200 KB) since 10:00', others: [], created: '2026-12-06T10:00:00Z' };
   const show = { now: Date.now() };
   const a = inboxPanel('needs', { items: [{ ...base, ask: true, can_fix: true, cause: 'the answers of /api/lanes', fix: null }] }, show);

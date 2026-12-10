@@ -258,7 +258,7 @@ test('GET /api/speed carries the census: a budget route with no start and no log
 });
 
 // perf-decay D2: with no speed-fix lane at work the row asks (queue one or waive): ONE need in the badge, however many budgets are over
-test('two open breaches are ONE Inbox row (the worst, the other folded in it), one need in the badge, and the Inbox page draws it', async () => {
+test('two open breaches are ONE Inbox row (the worst, the other folded in it), one need in the count, and the inbox panel draws it', async () => {
   const f = await fixture({ dash: { speedEvalMs: 0 } });
   try {
     const at = new Date().toISOString(), row = (budget, route, value, limit) => JSON.stringify({ ev: 'open', at, budget, route, value, limit, unit: 'ms', since: at });

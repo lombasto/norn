@@ -1,4 +1,4 @@
-// controller-window I1 (PLAN 3.6, 6 I1): the inbox panel of the controller window draws the Inbox page's own question card (one
+// controller-window I1 (PLAN 3.6, 6 I1): the inbox panel of the controller window draws the inbox's question card (one
 // component, no second copy) in four views - Needs you, Now, Orders, Resolved (pages/inbox.mjs inboxPanel) - and Answer records the
 // answer itself: the selected card's key and his words in the answer box exactly as typed (pages/inbox-acts.mjs), no model between.
 // reads: engine/dash/pages/inbox.mjs, engine/dash/pages/inbox-acts.mjs, engine/dash/cwindow.mjs
@@ -20,9 +20,9 @@ const R = { type: 'resolved', id: 'Q-2', project: 'p', lane: 'gen', title: 'old 
 const HOLD = { type: 'hold', project: 'p', id: 'H-1', lane: 'gen', title: 'held', created: '2026-12-07T10:00:00Z', why: 'a hold' };
 const card = (html, id) => html.match(new RegExp(`<article class="q openq" id="q-${id}">[\\s\\S]*?</article>`))?.[0] ?? '';
 
-test('I1 the Inbox page and the panel draw the card from one component', () => {
-  const d = { items: [Q, R] }, page = inboxPanel('needs', d, ctx), panel = inboxPanel('needs', d, ctx);
-  assert.ok(card(page, 'Q-4'), 'the page draws the card'); assert.equal(card(panel, 'Q-4'), card(page, 'Q-4'), 'the panel draws the same card, byte for byte');
+test('I1 + X2e the panel draws the card from one component, the same on every page (no page draws a copy)', () => {
+  const d = { items: [Q, R] }, panel = inboxPanel('needs', d, ctx);
+  assert.ok(card(panel, 'Q-4'), 'the panel draws the card'); assert.equal(card(inboxPanel('needs', d, { ...ctx, tab: 'runs' }), 'Q-4'), card(panel, 'Q-4'), 'the same card whatever page is open');
   for (const x of ['role="radiogroup"', 'data-act="answer"', 'id="ans-Q-4"', 'recommended', 'cheaper later', 'cost']) assert.ok(card(panel, 'Q-4').includes(x), x);
   // no second copy: the card's markup is written once, in pages/inbox.mjs; the window builds no card of its own
   const src = fs.readFileSync(path.join(DASH, 'pages', 'inbox.mjs'), 'utf8'), cw = fs.readFileSync(path.join(DASH, 'cwindow.mjs'), 'utf8');
@@ -110,7 +110,7 @@ test('S7b under All proseKeys asks /api/prose once for each project of S.project
   assert.deepEqual(Object.keys(proseKeys(c)).sort(), ['s7b-a', 's7b-b', 's7b-one']); assert.equal(asked.length, 2);
 });
 
-// ---------- cw-looks B3 (RM-b-99, LOOK F5 F10 F22 F23, owner choice 7): the cards of the inbox panel, which are the Inbox page's own ----------
+// ---------- cw-looks B3 (RM-b-99, LOOK F5 F10 F22 F23, owner choice 7): the cards of the inbox panel ----------
 const CSS = f => fs.readFileSync(path.join(DASH, 'css', f), 'utf8');
 const TICK = 'M3 8.6l3.1 3.1L13 4.6', STAR = 'M8 1.8l1.9 3.9', PENCIL = 'M2.8 13.2l.7-3', GO = 'M3 8h10M9 4l4 4-4 4', RIGHT = 'M6 4l4 4-4 4', DOWN = 'M4 6l4 4 4-4';
 const answerRow = html => html.match(/<div class="qanswer">[\s\S]*?<\/div>(?=<\/article>)/)?.[0] ?? '';

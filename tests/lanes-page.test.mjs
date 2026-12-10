@@ -202,12 +202,12 @@ test('the browser at 390 px: no sideways scroll and every row action at least 44
   } finally { await pg.close(); await f.done(); }
 });
 
-// ui-pass S3: links keep the place - &lane= (the open lane row), &rec= (a jumped-to record), &q= (a jumped-to question); S.place = { tab, id }
+// ui-pass S3: links keep the place - &lane= (the open lane row), &rec= (a jumped-to record); S.place = { tab, id }. X2e: a question is the window's (#q=Q-n), no page's place
 test('S3 the place params: read for their own page only, written by tabUrl and the id-chip jump (no hand-built jump URL)', async () => {
   const { placeOf, placeQs, placeEl } = await import('../engine/dash/pages/lanes-acts.mjs'), q = s => new URLSearchParams(s);
   assert.deepEqual(placeOf('lanes', q('tab=lanes&lane=go')), { tab: 'lanes', id: 'go' });
   assert.deepEqual(placeOf('records', q('tab=records&rec=DEC-7')), { tab: 'records', id: 'DEC-7' });
-  assert.deepEqual(placeOf('inbox', q('tab=inbox&q=Q-3')), { tab: 'inbox', id: 'Q-3' });
+  assert.equal(placeOf('inbox', q('tab=inbox&q=Q-3')), null, 'no page of questions, no q= place');
   for (const [t, s] of [['runs', 'lane=go'], ['lanes', 'rec=DEC-7'], ['records', 'q=Q-3'], ['lanes', 'lane=']]) assert.equal(placeOf(t, q(s)), null, `${t} ${s}`);
   assert.equal(placeQs('lanes', { tab: 'lanes', id: 'a b' }), '&lane=a%20b');
   assert.equal(placeQs('records', { tab: 'records', id: 'DEC-7' }), '&rec=DEC-7');
