@@ -297,12 +297,14 @@ test('B11 minimized on a desktop the page keeps a foot under the bar', () => {
   assert.match(phone, /\.cw-barred body\{padding-bottom:/, 'the phone keeps its own (B6)'); assert.ok(wide.indexOf('.cw-barred body{') < at, 'and its rule is the later one');
 });
 
-// cw-looks B7 (RM-b-99): the bar's bell + 5 sat 44 px above the nav's INBOX 5, the same S.needs twice. CSS keyed on the nav's badge: a page
-// whose nav has no badge keeps the bar's count, and every wider window keeps it
-test('B7 a phone\'s bar shows no count beside the nav\'s badge', () => {
-  const css = fs.readFileSync(path.join(DASH, 'css', 'cwindow.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, ''), at = css.indexOf('@media (max-width:700px)'), phone = css.slice(at, css.indexOf('\n}', at));
-  assert.match(phone, /:root:has\(#tab-inbox \.count\) \.cw\[data-mode=minimized\] \.cw-count\{display:none\}/, 'the phone block hides the bar\'s count while the nav shows its badge');
-  assert.doesNotMatch(css.replace(phone, ''), /\.cw-count\{[^}]*display:none/, 'no rule outside the phone block hides it');
+// cw-looks B7 (RM-b-99) hid the minimized bar's bell + 5 while the nav's Inbox entry showed the same S.needs. X2e: the nav has no Inbox
+// entry, so the bar's count is the page's one needs-you count - no rule hides it, on a phone or wider
+test('X2e the minimized bar shows the needs-you count: no rule hides it, the nav has no badge of its own', () => {
+  const css = fs.readFileSync(path.join(DASH, 'css', 'cwindow.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  assert.doesNotMatch(css, /#tab-inbox/, 'no rule keyed on a bar entry that is gone');
+  assert.doesNotMatch(css, /\.cw-count\{[^}]*display:none/, 'no rule hides the minimized bar\'s count');
+  const h = mk({ w: 390, h: 844 }); h.cw.set('minimized'); h.cw.count(5); const need = h.cw.bar.find(c => c.classList.contains('cw-count'));
+  assert.equal(need.hidden, false, 'the phone\'s minimized bar carries the count'); assert.equal(need.title, '5 need you');
 });
 
 // cw-looks B7: the started run's dot was --run, in the Norn look's dark the --mute grey, a grey square beside the grey stop icon. It is the
@@ -444,10 +446,10 @@ test('I1 the panel: four views; on a desktop beside the conversation (960 px), d
   const css = fs.readFileSync(path.join(DASH, 'css', 'cwindow.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
   assert.match(css, /\.cw\[data-mode=docked\] \.cw-inbox\{[^}]*position:fixed[^}]*right:460px/, 'docked: the panel over the page beside the dock');
   assert.match(css, /\.cw-paneled\{[^}]*display:grid/, 'panel left, conversation right');
-  // on the Inbox page the same cards are the page's: the panel says so and draws no second copy of them (one id per card)
-  h.cw.page('inbox'); viewBtn(h.cw, 'Needs you').fire('click'); await flush();
-  assert.notEqual(loads.at(-1), 'needs', 'not read'); assert.match(panelOf(h.cw).textContent + (panelOf(h.cw).find(c => c.classList.contains('cw-inlist'))?.innerHTML ?? ''), /Inbox page/);
-  viewBtn(h.cw, 'Now').fire('click'); await flush(); assert.equal(loads.at(-1), 'now', 'Now and Orders are not on that page: drawn');
+  // X2e: no page draws the cards (the Inbox page is gone): the panel draws every view on every page, and the window is told no page
+  assert.equal(h.cw.page, undefined, 'no page() to stand aside for');
+  for (const [b, v] of [['Needs you', 'needs'], ['Resolved', 'resolved'], ['Now', 'now']]) { viewBtn(h.cw, b).fire('click'); await flush(); assert.equal(loads.at(-1), v, `${b}: read and drawn`); }
+  assert.doesNotMatch(panelOf(h.cw).textContent + (panelOf(h.cw).find(c => c.classList.contains('cw-inlist'))?.innerHTML ?? ''), /Inbox page/);
   toggle(h.cw).fire('click'); assert.equal(panelOf(h.cw).hidden, true, 'the button closes it'); h.cw.set('floating'); assert.equal(h.cw.el.style.width, '452px');
 });
 

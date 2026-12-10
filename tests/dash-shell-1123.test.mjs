@@ -19,15 +19,16 @@ import { registerHome } from '../engine/lib/claims.mjs';
 const DASH = path.join(ENGINE, 'dash');
 const raw = (url, p) => new Promise((ok, no) => http.get(url + p, { agent: false }, r => { let t = ''; r.setEncoding('utf8'); r.on('data', c => { t += c; }); r.on('end', () => ok({ status: r.statusCode, text: t })); }).on('error', no));
 
-test('N1-N3 + X2c: no page holds talk or controller (X2-PLAN 3 X2c, DEC-a-903: the window is the controller\'s one home); ?tab=talk and ?tab=controller open Lanes, no alias', () => {
+test('N1-N3 + X2c + X2e: no page holds talk, controller or inbox (X2-PLAN 3 X2c, X2e, DEC-a-903: the window is the controller\'s one home, its inbox panel the one place for questions and cards); ?tab=talk, ?tab=controller and ?tab=inbox open Lanes, no alias', () => {
   for (const [what, ids] of [['ui TABS', TABS.map(t => t[0])], ['BAR', BAR.map(b => b[0])], ['server TABS', SERVER_TABS], ['PAGE_KEYS', Object.keys(PAGE_KEYS)], ['ONE_PROJECT', ONE_PROJECT]]) {
-    assert.ok(!ids.includes('controller'), `${what} holds no controller`); assert.ok(!ids.includes('talk'), `${what} holds no talk`);
+    for (const id of ['controller', 'talk', 'inbox']) assert.ok(!ids.includes(id), `${what} holds no ${id}`);
   }
-  assert.deepEqual(BAR.map(b => b[0]), ['lanes', 'runs', 'inbox'], 'the bar: Lanes, Runs, Inbox (+ More); the window\'s bar is the controller\'s');
-  for (const id of ['talk', 'controller']) assert.equal(routeTab(id), 'lanes', `?tab=${id} is no page: the router's unknown-tab rule opens Lanes`);
-  assert.doesNotMatch(renderBar('lanes', { project: 'kestrel' }), /controller/i);
+  assert.deepEqual(BAR.map(b => b[0]), ['lanes', 'runs'], 'the bar: Lanes, Runs (+ More); the window\'s bar is the controller\'s, its count the one needs-you count');
+  for (const id of ['talk', 'controller', 'inbox']) assert.equal(routeTab(id), 'lanes', `?tab=${id} is no page: the router's unknown-tab rule opens Lanes`);
+  assert.doesNotMatch(renderBar('lanes', { project: 'kestrel', needs: 3 }), /controller|inbox|class="count"/i, 'no bar entry for either, no needs badge on the bar');
   const html = fs.readFileSync(path.join(DASH, 'index.html'), 'utf8');
   assert.doesNotMatch(html, /'talk'|tab=talk|'controller'|chatMount|chat-slot|#chat-text|#chat-state/, 'index.html has no page path of the conversation');
+  assert.doesNotMatch(html, /tab === 'inbox'|tab=inbox|data-tab="?inbox|cwin\.page\(/, 'index.html has no Inbox page path, and tells the window no page (it draws every view on every page)');
 });
 
 test('K5: ?tab=code routes (More > Health after Tests); /api/code serves its parts, /api/source a repo file, /api/tests/source is a 404; the pages and sheets are served', async () => {
