@@ -178,8 +178,8 @@ test("the check-in's digest lists the open breaches of the machine's breach log"
   assert.equal(digest(S, {}, { now: Date.parse('2026-12-06T11:00:00Z'), git: g, dlv: [], speedFile: path.join(d, 'none.jsonl') }).sections.speed, undefined, 'no breach: no section');
 });
 
-// row 5 (CI's browser case): the Inbox's speed row with its two acts fits a phone; the fake CLI refuses, so no lane is queued and both acts show
-test('the Inbox speed row with its two acts does not scroll sideways at 390 px', { timeout: 120000 }, async t => {
+// row 5 (CI's browser case): the inbox panel's speed row with its two acts fits a phone; the fake CLI refuses, so no lane is queued and both acts show
+test('the inbox panel\'s speed row with its two acts does not scroll sideways at 390 px', { timeout: 120000 }, async t => {
   if (skipWhy) { t.diagnostic(`browser part skipped: ${skipWhy}`); return; }
   const box = {}, fx = fakeCli(box, { refuse: true });
   const f = box.f = await fixture({ dash: { speedEvalMs: 0, speedFixCli: fx.cli } });
@@ -188,7 +188,7 @@ test('the Inbox speed row with its two acts does not scroll sideways at 390 px',
     const pg = await openPage([390, 844]);
     try {
       await pg.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
-      await pg.go(`${f.url}/?project=kestrel&tab=inbox`);
+      await pg.go(`${f.url}/?project=kestrel&tab=lanes`); await pg.ev(`document.querySelector('#needs-btn').click(), true`);   // X2e: the cards are the controller window's panel: the needs button's act opens it on Needs you
       assert.ok(await pg.until(`document.querySelector('#inbox-speed [data-act="speed-waive"]')`, 60000), 'the row shows with its waive act');
       assert.ok(await pg.ev(`!!document.querySelector('#inbox-speed [data-act="speed-fix"]')`), 'and its queue act (none was queued)');
       assert.equal(await pg.ev('document.documentElement.scrollWidth'), 390, 'no sideways scroll on a phone');

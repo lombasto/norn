@@ -77,7 +77,7 @@ test('the diff viewer: the notice\'s View diff opens it over the page; side by s
     if (skipWhy) { t.diagnostic(`browser part skipped: ${skipWhy}`); return; }
     const pg = await openPage([1280, 900]);
     try {
-      await pg.go(`${f.url}/?project=kestrel&tab=inbox`);
+      await pg.go(`${f.url}/?project=kestrel&tab=lanes`); await pg.ev(`document.querySelector('#needs-btn').click(), true`);   // X2e: the cards are the controller window's panel: the needs button's act opens it on Needs you
       assert.ok(await pg.until(`document.querySelector('[data-act=diff-open][data-dv-url]')`, 60000), 'View diff on the notice');
       await pg.ev(`(document.querySelector('#main').dataset.mark = 'kept', document.querySelector('[data-act=diff-open][data-dv-url]').click())`);
       assert.ok(await pg.until(`!document.querySelector('#dvpip').hidden && document.querySelector('#dvpip-body .dv-unified [data-dv-chg]')`, 30000), 'the panel shows the unified diff');
@@ -93,7 +93,7 @@ test('the diff viewer: the notice\'s View diff opens it over the page; side by s
       assert.equal(await pg.ev(`document.querySelector('#main').dataset.mark`), 'kept', 'the page underneath is the same page');
       // the phone on the same browser: a second browser's launch + teardown (a process listing per round, Edge's rundown) does not fit the cap on a busy machine
       await pg.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
-      await pg.go(`${f.url}/?project=kestrel&tab=inbox`);
+      await pg.go(`${f.url}/?project=kestrel&tab=lanes`); await pg.ev(`document.querySelector('#needs-btn').click(), true`);
       assert.ok(await pg.until(`document.querySelector('[data-act=diff-open][data-dv-url]')`, 60000));
       assert.equal(await pg.ev('document.documentElement.scrollWidth'), 390, 'the notice: no sideways scroll');
       await pg.ev(`document.querySelector('[data-act=diff-open][data-dv-url]').click()`);

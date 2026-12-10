@@ -221,7 +221,7 @@ test('phone (390 px): a card with a thread, a revision, a ruling to confirm and 
     const pg = await openPage([390, 844]);
     try {
       await pg.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
-      await pg.go(`${f.url}/?project=kestrel&tab=inbox`);
+      await pg.go(`${f.url}/?project=kestrel&tab=lanes`); await pg.ev(`document.querySelector('#needs-btn').click(), true`);   // X2e: the cards are the controller window's panel: the needs button's act opens it on Needs you
       assert.ok(await pg.until(`document.querySelector('#qconfirm-${q} [data-act=rule]')`, 60000), 'the ruling button shows');
       assert.equal(await pg.ev('document.documentElement.scrollWidth'), 390, 'no sideways scroll on a phone');
     } finally { await pg.close(); }

@@ -81,7 +81,7 @@ test('phone: the card in the Inbox, no sideways scroll, Apply and Discard reacha
     const pg = await openPage([390, 844]);
     try {
       await pg.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
-      await pg.go(`${f.url}/?project=kestrel&tab=inbox`);
+      await pg.go(`${f.url}/?project=kestrel&tab=lanes`); await pg.ev(`document.querySelector('#needs-btn').click(), true`);   // X2e: the cards are the controller window's panel: the needs button's act opens it on Needs you
       assert.ok(await pg.until(`document.querySelector('.fxcard [data-choice=apply]')`, 60000), 'the card shows');
       assert.equal(await pg.ev('document.documentElement.scrollWidth'), 390, 'no sideways scroll on a phone');
       assert.ok(await pg.ev(`['apply', 'discard'].every(c => { const r = document.querySelector('.fxcard [data-choice=' + c + ']').getBoundingClientRect(); return r.left >= 0 && r.right <= 390 && r.width > 0; })`), 'Apply and Discard reachable');

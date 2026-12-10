@@ -271,8 +271,8 @@ test('S3 the browser: ?tab=lanes&lane= opens that row in view and a reload keeps
     const rec = await pg.ev(`document.querySelector('tr[id^="rec-"]').id.slice(4)`);
     await pg.go(`${f.url}/?project=kestrel&tab=records&rec=${rec}`);
     assert.ok(await pg.until(`document.body.dataset.ready === 'records' && document.getElementById('rec-${rec}')?.classList.contains('hit')`, 90000), '&rec= marks the record');
-    await pg.go(`${f.url}/?project=kestrel&tab=inbox&q=Q-1`);
-    assert.ok(await pg.until(`document.body.dataset.ready === 'inbox' && document.getElementById('q-Q-1')?.classList.contains('hit')`, 90000), '&q= marks the question');
+    await pg.go(`${f.url}/?project=kestrel&tab=lanes#q=Q-1`);   // X2e: a question's link opens the controller window's panel on it
+    assert.ok(await pg.until(`document.body.dataset.ready === 'lanes' && document.querySelector('#cwin .cw-inlist #q-Q-1')?.classList.contains('hit')`, 90000), '#q= marks the question in the panel');
   } finally { await pg.close(); await f.done(); }
 });
 

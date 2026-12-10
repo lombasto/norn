@@ -243,7 +243,7 @@ test('R2 the browser at 390 px (touch): a path chip\'s icon stands on its path\'
   try {
     pg = await openPage([390, 844]);
     await pg.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true }); await pg.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
-    await pg.go(`${f.url}/?project=kestrel&tab=inbox`); await pg.until('!!document.body.dataset.ready', 90000);
+    await pg.go(`${f.url}/?project=kestrel&tab=lanes`); await pg.until('!!document.body.dataset.ready', 90000);
     assert.equal(await pg.ev(`matchMedia('(pointer:coarse)').matches`), true, 'the page is under a touch pointer');
     const bad = JSON.parse(await pg.ev(`(() => { const box = document.createElement('div'); box.innerHTML = ${JSON.stringify(html)}; document.querySelector('main, #main, body').prepend(box); const out = [], n = box.querySelectorAll('.pcopy').length;
       for (let w = 240; w <= 390; w++) { box.style.width = w + 'px';
@@ -264,7 +264,7 @@ test('R3 the browser at 1440 (window minimized): the Inbox body\'s div.prose is 
   const html = card(inboxPanel('needs', { items: [B] }, { ...ctx, project: 'kestrel' }), 'Q-8'), f = await fixture(); let pg;
   try {
     pg = await openPage([1440, 900]);
-    await pg.go(`${f.url}/?project=kestrel&tab=inbox`); await pg.until(`!!document.body.dataset.ready && !!document.querySelector('#cwin [data-cw=minimized]')`, 90000);
+    await pg.go(`${f.url}/?project=kestrel&tab=lanes`); await pg.until(`!!document.body.dataset.ready && !!document.querySelector('#cwin [data-cw=minimized]')`, 90000);
     await pg.ev(`document.querySelector('#cwin [data-cw=minimized]').click(), true`); assert.ok(await pg.until(`document.getElementById('cwin').dataset.mode === 'minimized'`, 10000), 'the window is minimized');
     const m = JSON.parse(await pg.ev(`(() => { const box = document.createElement('div'); box.innerHTML = ${JSON.stringify(html)}; const at = document.querySelector('#view article.q'); at ? at.before(box) : document.querySelector('#view, main, body').prepend(box);
       const p = document.querySelector('#q-Q-8 .qbody div.prose'), ch = document.createElement('span'); ch.style.cssText = 'display:inline-block;width:100ch'; p.append(ch); const w100 = ch.getBoundingClientRect().width; ch.remove();
@@ -301,7 +301,7 @@ test('R3b the browser at 1440 (window minimized) and 390: a path chip that fits 
   assert.equal((html.match(/class="ppath"/g) || []).length, 8, 'seven path chips in the body, one in a reply'); assert.equal((html.match(/class="qmsg /g) || []).length, 3, 'three messages under the card');
   try {
     pg = await openPage([1440, 900]);
-    await pg.go(`${f.url}/?project=kestrel&tab=inbox`); await pg.until(`!!document.body.dataset.ready && !!document.querySelector('#cwin [data-cw=minimized]')`, 90000);
+    await pg.go(`${f.url}/?project=kestrel&tab=lanes`); await pg.until(`!!document.body.dataset.ready && !!document.querySelector('#cwin [data-cw=minimized]')`, 90000);
     await pg.ev(`document.querySelector('#cwin [data-cw=minimized]').click(), true`); assert.ok(await pg.until(`document.getElementById('cwin').dataset.mode === 'minimized'`, 10000), 'the window is minimized');
     const m = JSON.parse(await pg.ev(`(() => { ${R3B_LIB} const box = document.createElement('div'); box.innerHTML = ${JSON.stringify(html)}; const at = document.querySelector('#view article.q'); at ? at.before(box) : document.querySelector('#view, main, body').prepend(box);
       const out = [], col = box.getBoundingClientRect().width; bad(box, Math.round(col), out); reply(box, out); const doc = document.documentElement.scrollWidth - document.documentElement.clientWidth;   // a tall card brings a scrollbar
@@ -310,7 +310,7 @@ test('R3b the browser at 1440 (window minimized) and 390: a path chip that fits 
     assert.ok(m.col > 1000, `the card is wide (${m.col} px)`); assert.deepEqual(m.out, []); assert.equal(m.doc, 0, 'no sideways scroll at 1440');
     await pg.close(); pg = await openPage([390, 844]);
     await pg.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true }); await pg.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
-    await pg.go(`${f.url}/?project=kestrel&tab=inbox`); await pg.until('!!document.body.dataset.ready', 90000);
+    await pg.go(`${f.url}/?project=kestrel&tab=lanes`); await pg.until('!!document.body.dataset.ready', 90000);
     const p = JSON.parse(await pg.ev(`(() => { ${R3B_LIB} const box = document.createElement('div'); box.innerHTML = ${JSON.stringify(html)}; document.querySelector('main, #main, body').prepend(box); const out = [];
       for (let w = 330; w <= 390; w++) { box.style.width = w + 'px'; stubs(box, w, out); bad(box, w, out); } box.style.width = '';
       const long = box.querySelector('.ppath[data-path$="r3b/NOTES.md"] .pp'); return JSON.stringify({ out: [...new Set(out)].slice(0, 12), broke: new Set([...long.querySelectorAll('.ps')].flatMap(x => [...x.getClientRects()].map(top))).size, wide: document.documentElement.scrollWidth }); })()`));
@@ -326,7 +326,7 @@ test('R2b the browser at 1440 (mouse): a hidden copy icon takes no room; hover a
   const html = `<div class="ev" id="r2b-msg"><div class="txt">${renderProse(T, o)}</div></div><div class="q" id="r2b-res">${renderProse(T, o).replace(/<code class="pp" title="(setup\.mjs|policy\.mjs:61)">[^]*?<\/code>/g, (m, p) => pathOpen(p, { code: p.split(':')[0] }, 'kestrel'))}</div>`, f = await fixture(); let pg;
   try {
     pg = await openPage([1440, 900], { mouse: true });
-    await pg.go(`${f.url}/?project=kestrel&tab=inbox`); await pg.until('!!document.body.dataset.ready', 90000);
+    await pg.go(`${f.url}/?project=kestrel&tab=lanes`); await pg.until('!!document.body.dataset.ready', 90000);
     assert.equal(await pg.ev(`matchMedia('(hover:hover) and (pointer:fine)').matches`), true, 'the page is under a mouse');
     await pg.ev(`(() => { const box = document.createElement('div'); box.id = 'r2b'; box.style.width = '900px'; box.innerHTML = ${JSON.stringify(html)}; document.querySelector('main, #main, body').prepend(box); box.scrollIntoView(); return 1; })()`);
     // the gap from a chip's right edge to the first character after it; R(sel) its box; probe() every chip in both texts
