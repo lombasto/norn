@@ -8,7 +8,7 @@ import { spawnSync } from 'node:child_process';
 import { mkTmp } from './helpers/tmp.mjs';
 import { classify } from '../engine/lib/testcmd.mjs';
 import { pickTests } from '../engine/lib/cisuite.mjs';
-import { testsPolicy, testsFree, policyWords, fullSuiteDeny, testsCheck, testMsOf, testRunOf, readTestRun, pickRun, pickInRepo, listedIn } from '../engine/lib/testpolicy.mjs';
+import { testsPolicy, testsFree, policyWords, fullSuiteDeny, testsCheck, testMsOf, testRunOf, readTestRun, testFilesOf, pickRun, pickInRepo, listedIn } from '../engine/lib/testpolicy.mjs';
 import { cacheDirOf, logFile } from '../engine/lib/testcache.mjs';
 
 const DEF = { mode: 'light', run_budget_min: 3, browser: 'ci', full_suite: 'deny' };
@@ -72,15 +72,41 @@ test('testsCheck: the full suite, mode off, the budget, a browser file and a dir
 });
 
 test('testsCheck (DEC-a-651 Q4): past the budget ONE rerun of files that failed earlier passes; a second one, or a file that did not fail, is refused; under budget nothing changes', () => {
-  const past = { testMs: 200000, failed: ['slop.test.mjs'] };
+  const past = { testMs: 200000, failed: ['tests/slop.test.mjs'], ran: ['tests/slop.test.mjs'] };
   assert.equal(whyOf('norn tests run tests/slop.test.mjs', DEF, { ...past, reruns: 0 }), null, 'the rerun of the failed file');
   assert.match(whyOf('norn tests run tests/slop.test.mjs', DEF, { ...past, reruns: 1 }), /past its budget.*one rerun of a file that failed earlier in this run is spent/);
-  assert.match(whyOf('norn tests run tests/a.test.mjs', DEF, past), /past its budget.*only ONE rerun of files that failed earlier in this run passes: `norn tests run slop\.test\.mjs`/);
+  assert.match(whyOf('norn tests run tests/a.test.mjs', DEF, past), /past its budget.*ONE more command passes: `norn tests run tests\/slop\.test\.mjs` \(the one rerun of the files that failed earlier in this run\)/);
   assert.match(whyOf('norn tests run tests/slop.test.mjs tests/a.test.mjs', DEF, past), /past its budget/, 'every file must have failed');
   assert.match(whyOf('norn tests run --changed', DEF, past), /past its budget/, 'no named files: no rerun');
   assert.doesNotMatch(whyOf('norn tests run tests/a.test.mjs', DEF, { testMs: 200000 }), /rerun/, 'nothing failed: the plain deny');
   assert.equal(whyOf('norn tests run tests/a.test.mjs', DEF, { testMs: 1000, failed: [], reruns: 5 }), null, 'under budget: as before');
   assert.match(whyOf('node engine/bin/ci-suite.mjs', DEF, { ...past, failed: [] }), /full test suite/, 'the full-suite rule is untouched');
+});
+
+test('testsCheck (RM-35, owner Q-28): past the budget each test file the brief\'s Tests line names runs once (its first run) beside the one rerun of failed files; the rest is refused, naming the one command that passes', () => {
+  const past = { testMs: 200000, named: ['tests/d.test.mjs', 'tests/e.test.mjs', 'tests/slop.test.mjs'], ran: ['tests/e.test.mjs', 'tests/slop.test.mjs'], failed: ['tests/slop.test.mjs'], reruns: 0 };
+  assert.equal(whyOf('norn tests run tests/d.test.mjs', DEF, past), null, 'a named file not yet run passes');
+  assert.match(whyOf('norn tests run tests/e.test.mjs', DEF, past), /past its budget/, 'a named file with a row is refused');
+  assert.equal(whyOf('norn tests run tests/slop.test.mjs tests/d.test.mjs 2>&1 | tail -5', DEF, past), null, 'a failed file and a named unrun file in one command pass');
+  assert.match(whyOf('norn tests run tests/d.test.mjs tests/x.test.mjs', DEF, past), /past its budget.*ONE more command passes: `norn tests run tests\/slop\.test\.mjs tests\/d\.test\.mjs` \(the one rerun of the files that failed earlier in this run, and the first run of the files the brief's Tests line names\)/,
+    'a file the Tests line does not name is refused, and the deny text lists the one command that passes');
+  assert.match(whyOf('norn tests run --changed', DEF, past), /past its budget/, '--changed is refused');
+  const spent = { ...past, reruns: 1 };
+  assert.match(whyOf('norn tests run tests/slop.test.mjs', DEF, spent), /past its budget.*one rerun of a file that failed earlier in this run is spent.*ONE more command passes: `norn tests run tests\/d\.test\.mjs` \(the first run/, 'a second rerun is refused');
+  assert.equal(whyOf('norn tests run tests/d.test.mjs', DEF, spent), null, 'the first run of a named file spends no rerun');
+  assert.match(whyOf('node --test tests/d.test.mjs', DEF, past), /past its budget/, 'only `norn tests run`');
+  assert.match(whyOf('norn tests run tests/x.test.mjs', DEF, { ...spent, named: ['tests/e.test.mjs'] }), /is spent\. GitHub CI/, 'nothing left: no command offered');
+  assert.equal(whyOf('norn tests run tests/x.test.mjs', DEF, { ...past, testMs: 1000 }), null, 'under budget: as before');
+  assert.equal(whyOf('norn tests run tests/x.test.mjs', { ...DEF, run_budget_min: 0 }, { ...past, testMs: 1e9 }), null, 'no budget: as before');
+});
+
+test('testFilesOf: the node test files of a Tests line: backticked commands, bare paths (the Done check\'s light set and the hook past the budget read it)', () => {
+  const ex = new Set(['tests/a.test.mjs', 'tests/b.test.mjs', 'docs/x.md']), exists = w => ex.has(w);
+  assert.deepEqual(testFilesOf('ONE command: `norn tests run tests/a.test.mjs tests/c.test.mjs`, then `node --test tests/b.test.mjs` and `python -m pytest tests/test_y.py`', exists),
+    { files: ['tests/a.test.mjs', 'tests/c.test.mjs', 'tests/b.test.mjs'], cmds: ['python -m pytest tests/test_y.py'], other: [] }, 'backticked: every node runner\'s files, as written; the rest a command');
+  assert.deepEqual(testFilesOf('tests/a.test.mjs, tests\\b.test.mjs + docs/x.md tests/gone.test.mjs; the budget, plainly.', exists),
+    { files: ['tests/a.test.mjs', 'tests/b.test.mjs'], cmds: [], other: ['docs/x.md'] }, 'bare: the paths that exist, node test files apart');
+  for (const t of [null, undefined, '', 'the budget, plainly']) assert.deepEqual(testFilesOf(t, exists), { files: [], cmds: [], other: [] });
 });
 
 test('testRunOf (DEC-a-683): the failed files and the rerun past the budget come from this run\'s test cache log rows, never the output (a pipe may cut the result lines)', () => {
@@ -90,18 +116,22 @@ test('testRunOf (DEC-a-683): the failed files and the rerun past the budget come
   // RUN-b-955: the FAIL line came before the failure details, `| tail -30` cut it; the log rows were written whatever the pipe kept
   const lines = [use('a', t('00:00'), 'norn tests run tests/x.test.mjs tests/b.test.mjs 2>&1 | tail -30'), res('a', t('03:10'), '    at TestContext.<anonymous>\ntests run: 2 file(s): 2 ran, 0 reused, 1 red', true)];
   const rows = [row('01:00', 'tests/x.test.mjs', false), row('03:05', 'tests/b.test.mjs', true)];
-  const of = (rs, run = 'RUN-7') => testRunOf(lines.join('\n'), B, { run, rows: rs }), chk = (cmd, o) => whyOf(cmd, DEF, { testMs: o.ms, failed: o.failed, reruns: o.reruns });
-  assert.deepEqual(of(rows), { ms: 190000, failed: ['x.test.mjs'], reruns: 0 }, 'the rows the budget-crossing command wrote itself are no rerun');
+  const of = (rs, run = 'RUN-7') => testRunOf(lines.join('\n'), B, { run, rows: rs }), chk = (cmd, o) => whyOf(cmd, DEF, { testMs: o.ms, failed: o.failed, reruns: o.reruns, ran: o.ran });
+  assert.deepEqual(of(rows), { ms: 190000, failed: ['tests/x.test.mjs'], ran: ['tests/b.test.mjs', 'tests/x.test.mjs'], reruns: 0 }, 'the rows the budget-crossing command wrote itself are no rerun');
   assert.equal(chk('norn tests run tests/x.test.mjs', of(rows)), null, 'the one rerun of the failed file passes');
-  assert.match(chk('norn tests run tests/b.test.mjs', of(rows)), /only ONE rerun of files that failed earlier in this run passes: `norn tests run x\.test\.mjs`/);
+  assert.match(chk('norn tests run tests/b.test.mjs', of(rows)), /ONE more command passes: `norn tests run tests\/x\.test\.mjs`/);
   // the rerun, piped too: one command writing two rows after the budget was spent is ONE rerun; the next test command is refused
   const more = [...rows, row('04:50', 'tests/x.test.mjs', true), row('04:55', 'tests/x.test.mjs', true)];
   lines.push(use('x', t('04:00'), 'norn tests run tests/x.test.mjs | grep -E "tests run"'), res('x', t('05:00'), 'tests run: 1 file(s): 1 ran, 0 reused'));
-  assert.deepEqual(of(more), { ms: 250000, failed: ['x.test.mjs'], reruns: 1 });
+  assert.deepEqual(of(more), { ms: 250000, failed: ['tests/x.test.mjs'], ran: ['tests/b.test.mjs', 'tests/x.test.mjs'], reruns: 1 });
+  // RM-35: a first run written past the budget is no rerun; a later row of the same file is
+  const first = [...rows, row('04:50', 'tests/d.test.mjs', false)];
+  assert.deepEqual(of(first), { ms: 250000, failed: ['tests/d.test.mjs', 'tests/x.test.mjs'], ran: ['tests/b.test.mjs', 'tests/d.test.mjs', 'tests/x.test.mjs'], reruns: 0 }, 'ran holds this run\'s file names; a first run past the budget leaves reruns 0');
+  assert.equal(of([...first, row('04:58', 'tests/d.test.mjs', true)]).reruns, 1, 'a later row of the same file makes it 1');
   assert.match(chk('norn tests run tests/x.test.mjs', of(more)), /past its budget.*one rerun of a file that failed earlier in this run is spent/);
   // rows of another run are not this run's; no run id (a session that is no run) reads none
-  assert.deepEqual(of(more.map(r => ({ ...r, run: 'RUN-8' }))), { ms: 250000, failed: [], reruns: 0 });
-  assert.deepEqual(of(more, null), { ms: 250000, failed: [], reruns: 0 });
+  assert.deepEqual(of(more.map(r => ({ ...r, run: 'RUN-8' }))), { ms: 250000, failed: [], ran: [], reruns: 0 });
+  assert.deepEqual(of(more, null), { ms: 250000, failed: [], ran: [], reruns: 0 });
   assert.equal(testRunOf(lines.join('\n'), Infinity, { run: 'RUN-7', rows: more }).reruns, 0, 'no budget: no rerun counted');
   // no log, or no failed row: the plain refusal, as before
   for (const rs of [[], rows.filter(r => r.ok)]) {
@@ -122,8 +152,8 @@ test('readTestRun: the transcript file plus the test cache log of the run state 
     JSON.stringify({ type: 'user', timestamp: t('03:10'), message: { content: [{ type: 'tool_result', tool_use_id: 'a', content: 'cut' }] } })].join('\n'));
   fs.writeFileSync(logFile(dir), [{ at: t('01:00'), run: 'RUN-7', file: 'tests/x.test.mjs', ok: false }, { at: t('01:00'), run: 'RUN-8', file: 'tests/y.test.mjs', ok: false }].map(r => JSON.stringify(r) + '\n').join(''));
   fs.appendFileSync(logFile(dir), 'not json\n');
-  assert.deepEqual(readTestRun(tr, 180000, { run: 'RUN-7', state }), { ms: 190000, failed: ['x.test.mjs'], reruns: 0 });
-  assert.deepEqual(readTestRun(tr, 180000, { run: 'RUN-7', state: path.join(d, 'none', 'norn') }), { ms: 190000, failed: [], reruns: 0 }, 'no log: nothing failed');
+  assert.deepEqual(readTestRun(tr, 180000, { run: 'RUN-7', state }), { ms: 190000, failed: ['tests/x.test.mjs'], ran: ['tests/x.test.mjs'], reruns: 0 });
+  assert.deepEqual(readTestRun(tr, 180000, { run: 'RUN-7', state: path.join(d, 'none', 'norn') }), { ms: 190000, failed: [], ran: [], reruns: 0 }, 'no log: nothing failed');
   assert.deepEqual(readTestRun(tr, 180000, { run: null, state }).failed, [], 'no run id: no rows');
   assert.equal(readTestRun(path.join(d, 'missing.jsonl'), 180000, { run: 'RUN-7', state }), null);
 });
