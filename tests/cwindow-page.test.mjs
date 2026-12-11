@@ -9,6 +9,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fixture } from './helpers/dash-fixture.mjs';
+import { record } from '../engine/lib/records.mjs';
 import { openPage, skipWhy } from './helpers/cdp.mjs';
 
 // the window's and the bottom tabs' boxes, the document's width and the sheet's tabs: one read after each step
@@ -421,4 +422,35 @@ test('the browser: at 390 x 844 in the sheet, a tap at the middle of a copy icon
     }
     assert.equal(await pg.ev(`document.documentElement.scrollWidth <= innerWidth + 1`), true, 'no sideways scroll');
   } finally { await pg.close(); await f.done(); }
+});
+
+// cw-tabgo X2f (RM-a-104): the Inbox page's all-clear card drew the picture empty-no-questions; the panel's all-clear draws it now (Norn
+// look only). The project other with its one question answered (nothing waiting), the look switched by the URL (?look=norn, as the rows
+// above): the panel open on Needs you, docked at 1440 and in the 390 sheet - the picture there and loaded, at the asset's 96 x 64 shape,
+// pixelated, inside the panel, and the page does not scroll sideways
+const clearArt = `(() => { const i = document.querySelector('#cwin .cw-inbox .cw-none img.art[data-asset="empty-no-questions"]'), p = document.querySelector('#cwin .cw-inbox'); if (!i) return JSON.stringify({ found: false });
+  const r = i.getBoundingClientRect(), q = p.getBoundingClientRect();
+  return JSON.stringify({ found: true, mode: document.getElementById('cwin').dataset.mode, done: i.complete, nw: i.naturalWidth, w: r.width, h: r.height, l: Math.round(r.left), r: Math.round(r.right), pl: Math.round(q.left), pr: Math.round(q.right),
+    ir: getComputedStyle(i).imageRendering, text: i.parentElement.textContent, doc: document.documentElement.scrollWidth, vw: innerWidth }); })()`;
+test('the browser: Norn look, nothing waiting - the panel\'s all-clear on Needs you draws its picture, loaded, at 1440 docked and in the 390 sheet with no sideways scroll', { skip: skipWhy, timeout: 300000 }, async () => {
+  const f = await fixture();
+  record(f.pb.state, { kind: 'question', ev: 'answer', id: 'Q-1', by: 'owner', data: { text: 'done', via: 'dashboard' } });
+  try {
+    assert.deepEqual((await f.get('/api/inbox?project=other')).data.items.filter(i => i.type !== 'resolved'), [], 'other: nothing waits');
+    for (const [[w, h], mode] of [[[1440, 900], 'docked'], [[390, 844], 'sheet']]) {
+      const pg = await openPage([Math.max(w, 500), h]), U = `${f.url}/?project=other&tab=lanes&look=norn&theme=dark`;
+      try {
+        if (w < 700) await pg.send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 2, mobile: true });
+        await pg.go(U); assert.ok(await pg.until(`document.body.dataset.ready === 'lanes'`, 90000), 'Lanes painted');
+        await pg.ev(`localStorage.setItem('meta-cw', JSON.stringify({ mode: 'docked', open: 'docked', panel: true })), true`);   // a phone shows a stored open mode as the sheet
+        await pg.go(U); assert.ok(await pg.until(`document.documentElement.classList.contains('norn') && document.getElementById('cwin')?.dataset.mode === '${mode}'`, 90000), `the window ${mode}, the Norn look`);
+        if (mode === 'sheet') await pg.ev(`document.querySelector('#cwin [role=tab][data-cwt=inbox]').click(), true`);
+        assert.ok(await pg.until(`(i => !!i && i.complete)(document.querySelector('#cwin .cw-inbox .cw-none img.art'))`, 20000), `${mode}: the all-clear's picture drawn and done loading`);
+        const a = JSON.parse(await pg.ev(clearArt)), at = `${mode}: ${JSON.stringify(a)}`;
+        assert.ok(a.found && a.nw > 0, `loaded (natural width over 0): ${at}`); assert.match(a.text, /all clear\s+Nothing needs you\./, `the chip and the words with it: ${at}`);
+        assert.ok(a.w > 0 && Math.abs(a.w / a.h - 96 / 64) < 0.02, `the asset's 96 x 64 shape, not stretched: ${at}`); assert.match(a.ir, /pixelated|crisp-edges/, `the pixel art stays sharp: ${at}`);
+        assert.ok(a.l >= a.pl && a.r <= a.pr, `inside the panel: ${at}`); assert.ok(a.doc <= a.vw + 1, `no sideways scroll: ${at}`);
+      } finally { await pg.close(); }
+    }
+  } finally { await f.done(); }
 });

@@ -54,6 +54,17 @@ test('I1 the panel\'s four views: Needs you (questions and cards), Now, Orders, 
   assert.throws(() => inboxPanel('mail', {}, ctx), /view/);
 });
 
+// cw-tabgo X2f (RM-a-104): the Inbox page's all-clear card drew the picture empty-no-questions; the panel's all-clear draws it now -
+// in the Norn look, before the chip. The default look (and the node render, no art) keeps the line byte for byte
+test('X2f the panel\'s all-clear draws the picture empty-no-questions in the Norn look; the default look\'s line is unchanged', () => {
+  const art = (name, cls) => `<img class="art ${cls}" data-asset="${name}">`, clear = { items: [R] };
+  const norn = inboxPanel('needs', clear, { ...ctx, look: 'norn', art });
+  assert.equal(norn, '<p class="cw-none"><img class="art empty" data-asset="empty-no-questions"><span class="chip ok">all clear</span> Nothing needs you.</p>', 'the picture, then the chip and the words');
+  for (const c of [ctx, { ...ctx, art }, { ...ctx, look: 'classic', art }]) assert.equal(inboxPanel('needs', clear, c), '<p class="cw-none"><span class="chip ok">all clear</span> Nothing needs you.</p>', `look ${c.look ?? 'default'}: today's line`);
+  for (const items of [[Q], [HOLD]]) assert.doesNotMatch(inboxPanel('needs', { items }, { ...ctx, look: 'norn', art }), /empty-no-questions/, 'a question or a card waiting: no all-clear picture');
+  for (const v of ['resolved', 'now']) assert.doesNotMatch(inboxPanel(v, {}, { ...ctx, look: 'norn', art }), /data-asset/, `${v}: its none line draws no picture`);
+});
+
 // a small document for the act: the question's answer box, nothing else on the page
 function withDoc(value, fn) {
   const box = { value, dispatchEvent() {} }, was = globalThis.document;

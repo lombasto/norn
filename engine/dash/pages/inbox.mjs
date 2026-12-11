@@ -6,7 +6,7 @@
 // Needs you, Now, Orders, Resolved. X2e (DEC-a-903): the panel is their one place, the same on every page (no page of their own); the
 // agents' mail is a kind on the Records page (X2d).
 import { renderProse, pageProse } from '../prose.mjs';
-import { esc, int, fmtMin, plural, chip, projTag, homeChip, pendingChips, fmtTime, minsSince } from '../cells.mjs';
+import { esc, int, fmtMin, plural, chip, projTag, homeChip, pendingChips, fmtTime, minsSince, art } from '../cells.mjs';
 import { holdRow, loginRow, editRow, setupRow, auditCard, enforceCard } from '../cards.mjs';
 import { fxSection } from './slop.mjs';
 import { icon } from '../icons.mjs';
@@ -124,10 +124,11 @@ function cards(items, ctx) {
 const PREAMBLE = /^(Owner\b.{0,80}?\bverbatim):\s*/;
 const orderWords = t => { const m = PREAMBLE.exec(t ?? ''); if (!m) return t;
   const w = t.slice(m[0].length), q = /^(['"‘“])([\s\S]*?)(['"’”])\s*$/.exec(w); return `${q ? q[2] : w} - ${m[1]}`; };
+// X2f: the all-clear draws its picture, as the all-clear card of the page this panel replaced did (Norn look only: art() is '' in any other)
 export function inboxPanel(view, d, ctx) {
   const items = d.items || [];
   if (view === 'needs') { const qs = items.filter(i => i.type === 'question'), cs = items.filter(i => CARD_TYPES.includes(i.type));
-    return qs.length || cs.length ? qs.map(q => question(q, d, ctx)).join('') + cards(cs, ctx) : `<p class="cw-none">${chip('ok', 'all clear')} Nothing needs you.</p>`; }
+    return qs.length || cs.length ? qs.map(q => question(q, d, ctx)).join('') + cards(cs, ctx) : `<p class="cw-none">${art(ctx, 'empty-no-questions', 'empty')}${chip('ok', 'all clear')} Nothing needs you.</p>`; }
   if (view === 'resolved') { const rs = items.filter(i => i.type === 'resolved'); return rs.length ? rs.map(r => resolved(r, ctx)).join('') : '<p class="cw-none small mute">Nothing resolved yet.</p>'; }
   // X2d: under all projects the panel lists every project's questions; Now and Orders are one project's (GET /api/home)
   if ((view === 'now' || view === 'orders') && ctx.project === 'all') return '<p class="cw-none small mute">Now and Orders are one project\'s: choose a project in the header.</p>';
