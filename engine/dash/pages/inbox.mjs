@@ -124,7 +124,7 @@ function cards(items, ctx) {
 const PREAMBLE = /^(Owner\b.{0,80}?\bverbatim):\s*/;
 const orderWords = t => { const m = PREAMBLE.exec(t ?? ''); if (!m) return t;
   const w = t.slice(m[0].length), q = /^(['"‘“])([\s\S]*?)(['"’”])\s*$/.exec(w); return `${q ? q[2] : w} - ${m[1]}`; };
-// X2f: the all-clear draws the picture the Inbox page's all-clear card drew (Norn look only: art() is '' in any other)
+// X2f: the all-clear draws its picture, as the all-clear card of the page this panel replaced did (Norn look only: art() is '' in any other)
 export function inboxPanel(view, d, ctx) {
   const items = d.items || [];
   if (view === 'needs') { const qs = items.filter(i => i.type === 'question'), cs = items.filter(i => CARD_TYPES.includes(i.type));
