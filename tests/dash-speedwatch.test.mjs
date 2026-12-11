@@ -195,8 +195,10 @@ test('a restarted dashboard reads its open breach back from dash-speed.jsonl; it
     fs.writeFileSync(path.join(f.root, 'local', 'dash-speed.jsonl'), JSON.stringify({ ev: 'open', at, budget: '/api/lanes p95_ms', route: '/api/lanes', value: 2300, limit: 200, unit: 'ms', since: at }) + '\n');
     await f.restart();
     const sp = (await f.get('/api/strip?project=kestrel')).data.speed;
-    assert.deepEqual([sp.state, sp.worst.route, sp.worst.value, sp.worst.limit], ['ok', '/api/lanes', 2300, 200]);
-    assert.ok((await f.get('/api/inbox?project=kestrel')).data.items.some(i => i.type === 'speed' && i.title.startsWith('/api/lanes p95_ms 2300 ms (budget 200 ms)')));
+    assert.deepEqual(sp, { state: 'ok', worst: null }, 'nothing over now: no worst (slow-now S2)');
+    const row = (await f.get('/api/inbox?project=kestrel')).data.items.find(i => i.type === 'speed');
+    assert.ok(row?.title.startsWith('/api/lanes p95_ms 2300 ms (budget 200 ms) since '), JSON.stringify(row));
+    assert.deepEqual([row.value, row.worst, row.limit, row.since], [2300, 2300, 200, at], 'the Inbox row still leads with the open breach');
     const sw = f.app.speed; for (let i = 0; i <= BUDGETS.alert.min_answers; i++) sw.answer('/api/lanes', { ms: 900, bytes: 100, starts: 0, log_reads: 0 });
     sw.evaluate({ count: 0, p99: 0, max: 0, over: 0 });
     const s2 = (await f.get('/api/strip?project=kestrel')).data.speed;
