@@ -81,10 +81,10 @@ function fields(s, ctx) {
   return { running: `${who}<b>${int(n)} running</b>`, usage, checkin, needs: `<b>${int(s.needs_you ?? 0)}</b> need you`,
     slop: m ? `slop <b>${int(Math.round(m.score))}</b> ${esc(m.band)}${turn}` : '', slow: slowWord(s.speed) };
 }
-// dash-speed S2: the open speed breach furthest over its budget (speedwatch.mjs), "slow: lanes 2.3 s (budget 0.2 s)"; both in seconds from
+// dash-speed S2: the speed breach over now furthest over its budget (speedwatch.mjs strip), "slow: lanes 2.3 s (budget 0.2 s)"; both in seconds from
 // a value of 1 s up, else both in ms (a 331 ms loop in seconds read "0.3 s (budget 0.3 s)")
 const amount = (v, unit, s) => (unit === 'ms' ? (s ? `${(v / 1000).toFixed(1)} s` : `${int(Math.round(v))} ms`) : unit === 'n' ? int(v) : `${v} ${esc(unit)}`);
-const slowWord = sp => { const w = sp?.state === 'slow' ? sp.worst : null; if (!w) return '';
+const slowWord = sp => { const w = sp?.worst; if (!w) return '';
   return `slow: <b>${esc(w.route ? w.route.replace(/^\/api\//, '') : w.budget.replace(/_/g, ' '))}</b> ${amount(w.value, w.unit, w.value >= 1000)} (budget ${amount(w.limit, w.unit, w.value >= 1000)})`; };
 /** s: the /api/strip answer (null = not come yet); ctx: { look, project, now } */
 export function renderStatus(s, ctx = {}) {
