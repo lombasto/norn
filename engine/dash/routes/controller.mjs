@@ -4,7 +4,7 @@
 // the chat processes. server.mjs loads it with every module of the folder. It imports neither server.mjs nor another route module.
 import fs from 'node:fs';
 import path from 'node:path';
-import { createChat, readThread, readThreadA, threadFlushed, threadState, chatCost, chatPick, chatCommands, NORN_COMMANDS, CONTEXT_DEFAULT } from '../../lib/chat.mjs';
+import { createChat, readThread, readThreadA, threadFlushed, threadState, chatSeat, seatWhy, chatCost, chatPick, chatCommands, NORN_COMMANDS, CONTEXT_DEFAULT } from '../../lib/chat.mjs';
 import { ActError, showRoots, outboxDir } from '../../lib/chatact.mjs';
 import { loadCatalogue, coordinatorModels, isCoordinatorModel } from '../../lib/models.mjs';
 import { RUN_ID_RE } from '../../lib/records.mjs';
@@ -26,7 +26,7 @@ export default cx => {
   const { o, fail, one, st, runsOf, rec, viewsA, policyOf, pauseOfP, hoOf, tail, iso, machine, platform, projectOf, cliEnv } = cx;
   let checkinStarting = false;   // a check-in tap or replyNow (inbox) started one: no second for 5 s (the tick.lock shows only once the tick runs)
   // ---------- the controller chat: one thread per project (engine/lib/chat.mjs); the process is started by the first message and
-  // stopped when idle. Harness, model, effort, idle minutes, raw shell and the hand-off thresholds (policy.context.controller) are
+  // stopped when idle. Executors, model, effort, idle minutes, raw shell and the hand-off thresholds (policy.context.controller) are
   // the Settings rows, read LIVE by the chat (chatConfig): a Settings save needs no dashboard restart.
   function chatModel(p) {
     const b = policyOf(p);
@@ -34,7 +34,8 @@ export default cx => {
     return b;
   }
   // RM-b-106 S1: the chat's executors (harness chatExecutors), each with its exe, its models and whether it can take the seat now (why not, in
-  // plain words). The built-in claude offers the coordinator models (its default the Settings row's); a typed entry its own model
+  // plain words; S5: its cause, exe or signin). The built-in claude offers the coordinator models (its default the Settings row's) and the
+  // catalogue's Claude aliases that name one (so /model fable cannot reach a model the row does not offer); a typed entry its own model
   function chatSeats(p, cat, model) {
     return chatExecutors(p).map(c => {
       const x = c.typed ? p.executors[c.name] : null, label = x ? c.name : HARNESS[c.family] ?? c.name, own = c.family === 'claude' && !x;
@@ -42,23 +43,25 @@ export default cx => {
       const exe = c.family === 'fake' ? process.execPath : (x ? typedExe(x, machine) : machine[c.family]?.exe) || (x && isCli(x) ? null : c.family);
       const missing = x?.api_key_env ? providerEnv(x, cliEnv).missing : null, models = own ? coordinatorModels(cat) : [x ? x.model : BUILTIN[c.name].model].filter(Boolean);
       const why = !exe ? `no executable found for ${label} (set its exe in project.json)` : missing ? `its key variable ${missing} is not set` : null;
-      return { name: c.name, label, ok: !why, ...(why ? { why } : {}), models, model: own ? model : models[0] ?? null, exe };
+      const alias = own ? Object.fromEntries(Object.entries(cat.aliases.claude).filter(([, id]) => isCoordinatorModel(cat, id))) : {};
+      return { name: c.name, label, ok: !why, ...(why ? { why, cause: exe ? 'signin' : 'exe' } : {}), models, model: own ? model : models[0] ?? null, alias, exe };
     });
   }
   const chats = new Map();
   function chatConfig(p) {
     const b = chatModel(p), model = b.chat_model || b.checkin_model, effort = b.chat_effort || b.checkin_effort, cat = loadCatalogue();
     if (!isCoordinatorModel(cat, model) || !EFFORTS.includes(effort)) throw fail(400, 'Invalid chat model or effort in the machine budget');
-    const seats = chatSeats(p, cat, model), seat = seats.find(c => c.name === b.chat_executor);
-    if (!seat) throw fail(400, `The chat harness ${b.chat_executor} cannot hold the chat: it has no chat. Choose ${seats.map(c => c.name).join(' or ')} in Settings.`);
-    if (!seat.ok) throw fail(400, `The chat harness ${seat.label} cannot hold the chat: ${seat.why}.`);
-    return { executor: b.chat_executor, exe: seat.exe, model, effort,
+    // S5 the walk: the first member of Settings › Controller executors that is a seat of this chat and can run; the seats before it that
+    // cannot are `skipped` (the thread says so); none = no seat (why), the chat is made all the same so that a pick can seat it
+    const seats = chatSeats(p, cat, model), list = b.controller_executors, i = list.findIndex(n => seats.find(c => c.name === n)?.ok), seat = i < 0 ? null : seats.find(c => c.name === list[i]);
+    const skipped = list.slice(0, i < 0 ? list.length : i).map(n => seats.find(c => c.name === n)).filter(Boolean).map(({ name, label, why, cause }) => ({ name, label, why, cause }));
+    return { list, executor: seat?.name ?? null, skipped, ...(seat ? {} : { why: `No executor of Settings › Controller executors can take the chat now: ${skipped.map(c => `${c.label}: ${c.why}`).join('; ') || `none of ${list.join(', ')} is an executor of this chat`}.` }),
+      exe: seat?.exe, model: seat?.model ?? null, effort,
       idleMs: o.chatIdleMs ?? (Number.isInteger(b.chat_idle_min) && b.chat_idle_min > 0 ? b.chat_idle_min * 60000 : undefined),
       rawShell: ['off', 'ask', 'on'].includes(b.chat_raw_shell) ? b.chat_raw_shell : 'off', context: { ...CONTEXT_DEFAULT, ...(b.policy?.context?.controller || {}) },
       wakeCap: b.policy?.chat?.wakes_per_hour,   // E1: the Settings row, live (the chat's own p.policy is the copy it was made with)
-      // what the picker / /model / /effort may choose (the Settings rows' own lists: the coordinator models, and the catalogue's Claude
-      // aliases that name one, so /model fable cannot reach a model the row does not offer), the usage estimate for /cost
-      choices: { models: coordinatorModels(cat), efforts: EFFORTS, alias: Object.fromEntries(Object.entries(cat.aliases.claude).filter(([, id]) => isCoordinatorModel(cat, id))), executors: seats }, perPct: b.usd_per_pct || null };
+      // what the picker / /model / /effort may choose (the seat's own models and aliases, the efforts), the usage estimate for /cost
+      choices: { models: seat?.models ?? [], efforts: EFFORTS, alias: seat?.alias ?? {}, executors: seats }, perPct: b.usd_per_pct || null };
   }
   // a GET or a chat tap makes the chat (createChat takes its lease on fs.promises: a sync one blocked the loop). Two first asks share
   // one making: the second would meet the first's lease, a 409. inbox-hang S5: none starts once the dashboard is closing (close
@@ -151,12 +154,12 @@ export default cx => {
     // C5: model / effort / raw shell as the NEXT start will use them (Settings, live); the context meter amber past no_new_step_k; the cost line
     const live = (() => { try { return chatConfig(p); } catch { return null; /* a bad Settings value: the status shows the segment's and the budget's model */ } })(), cc = m.policy?.context?.controller ?? {}, day = new Date(); day.setHours(0, 0, 0, 0);
     // META-CHAT-CONTROLS R1: the chat's pick (picker, /model, /effort) over the Settings rows; both shown; the session's own commands for the "/" menu
-    const pick = chatPick(lines), dm = live?.model ?? seg?.model ?? m.checkin_model ?? null, de = live?.effort ?? seg?.effort ?? m.checkin_effort ?? null;
-    // S1: a picked executor other than the Settings row's brings its own default model (its row of choices.executors); the page gets the rows
-    // without their exe (a machine path: the hub's config keeps it, the page has no use for it)
-    const ex = pick?.executor ?? live?.executor ?? seg?.executor ?? m.chat_executor, seat = ex !== live?.executor ? live?.choices?.executors.find(c => c.name === ex) : null;
-    const status = { ...chatStatus(p), executor: ex, model: pick?.model ?? seat?.model ?? dm,
-      effort: pick?.effort ?? de, pick, defaults: { model: dm, effort: de }, choices: live ? { ...live.choices, executors: live.choices.executors.map(({ exe, ...c }) => c) } : null, commands: chatCommands(lines), norn_commands: NORN_COMMANDS, raw_shell: live?.rawShell ?? 'off',
+    // S5: the seat by the hub's own rule (chatSeat: the pick, the thread's segment, the walk); its default model is its row's. The page gets the
+    // rows without their exe (a machine path: the hub's config keeps it, the page has no use for it) and without the aliases (/model's)
+    const pick = chatPick(lines), ex = live ? chatSeat(pick, threadState(lines), live).executor : pick?.executor ?? seg?.executor ?? null, row = live?.choices.executors.find(c => c.name === ex);
+    const dm = live ? row?.model ?? null : seg?.model ?? m.checkin_model ?? null, de = live?.effort ?? seg?.effort ?? m.checkin_effort ?? null;
+    const status = { ...chatStatus(p), executor: ex, model: pick?.model ?? dm, why: live ? seatWhy(live, ex) : null, first: live?.list[0] ?? null,
+      effort: pick?.effort ?? de, pick, defaults: { model: dm, effort: de }, choices: live ? { ...live.choices, executors: live.choices.executors.map(({ exe, alias, ...c }) => c) } : null, commands: chatCommands(lines), norn_commands: NORN_COMMANDS, raw_shell: live?.rawShell ?? 'off',
       ctx: usageLine?.ctx ?? null, handoff_k: cc.handoff_k ?? null, no_new_step_k: cc.no_new_step_k ?? null,
       cost: chatCost(lines, { since: day.getTime(), perPct: m.usd_per_pct || null }) };
     // the Now column: its running runs' minutes, context and hand-off step from the runs page's light reader (home-speed S2: no lane rows,
@@ -231,11 +234,14 @@ export default cx => {
         const c = await chatOf(projectOf(data));
         try { return sendT({ ok: true, status: c.pick(v) }); } catch (e) { if (e.status) throw fail(e.status, e.message); throw e; }
       }),
-      // ... and "make this the default": the pick becomes the Settings rows chat_model / chat_effort (one source of truth), the pick is cleared
+      // ... and "make this the default": the executor in use goes first in Settings › Controller executors, its model becomes chat_model when
+      // it is the built-in Claude Code (the row's choices are Claude's models), the effort chat_effort (one source of truth); the pick is cleared
+      // (the hub keeps an executor pick that has not taken the seat yet: it moves the chat at its next turn)
       'POST /api/chat/default': chatPost(async ({ data }, sendT) => {
-        const p = projectOf(data), c = await chatOf(p), st0 = c.status();
-        if (st0.executor !== chatConfig(p).executor) throw fail(400, `The chat runs on ${st0.executor}, picked for this chat: the default executor is a Settings row (Settings › Chat harness). Pick the Settings executor first to make its model the default.`);
-        const r = await cx.use('settings').saveSettings(p, { chat_model: st0.model, chat_effort: st0.effort }, cx.settingsState(p).version);
+        const p = projectOf(data), c = await chatOf(p), st0 = c.status(), list = chatConfig(p).list, ex = st0.executor;
+        if (!ex) throw fail(400, `${st0.why} Pick an executor first to make it the default.`);
+        const changes = { ...(list[0] === ex ? {} : { controller_executors: [ex, ...list.filter(n => n !== ex)] }), ...(ex === 'claude' && !p.executors?.[ex] ? { chat_model: st0.model } : {}), chat_effort: st0.effort };
+        const r = await cx.use('settings').saveSettings(p, changes, cx.settingsState(p).version);
         return sendT({ ...r, status: c.pick({ executor: null, model: null, effort: null }) });
       }),
       // controller-window L2: the owner's Stop - the running turn ends (its turn line follows), the process stays; no turn running = 409
