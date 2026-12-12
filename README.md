@@ -40,8 +40,9 @@ your usage.
 
 ## Install and first run
 
-You need Node 22 or newer, git, Rust (`cargo`; setup builds the hook that runs on each tool call) and the `claude` CLI signed in
-to your Claude account. `codex` and `gh` are optional. Norn runs on Windows, Linux and macOS.
+You need Node 22 or newer, git, Rust (`cargo`; setup builds the hook that runs on each tool call) and one agent CLI that can be
+the controller, signed in: Claude Code (`claude`), Codex (`codex`) or Antigravity (`agy`). The dashboard chat and the starter
+settings are built for Claude Code (SETUP.md, "Without Claude Code"). `gh` is optional. Norn runs on Windows, Linux and macOS.
 
 ```
 node engine/bin/norn.mjs init <your repo>   # set up Norn and add your repo; you approve each part

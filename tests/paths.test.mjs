@@ -58,9 +58,8 @@ test('macos: claude from ~/.local/bin, npm prefix from NPM_CONFIG_PREFIX, schedu
   assert.equal(d.claude.exe, '/np/bin/claude');
 });
 
-test('required prerequisites missing or node < 22 are problems', () => {
+test('S9 (d) required prerequisites missing or node < 22 are problems; a missing agent CLI is none', () => {
   const d = discover({ ...base, nodeVersion: '20.11.0', platform: 'linux', env: { PATH: '/usr/bin' }, home: '/hh/u', fs: vfs({}, '/') });
   assert.equal(d.git, null); assert.equal(d.claude, null);
-  assert.deepEqual(d.problems.map(p => p.msg), ['node 20.11.0 < 22 (required)', 'git not found (required: PATH)',
-    'claude not found (required: PATH, ~/.local/bin, npm global prefix)']);
+  assert.deepEqual(d.problems.map(p => p.msg), ['node 20.11.0 < 22 (required)', 'git not found (required: PATH)']);
 });

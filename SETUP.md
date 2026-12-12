@@ -19,7 +19,8 @@ variables only. The scheduler is the only thing it puts on your machine, and onl
 ## 1. Prerequisites and setup
 
 You need node >= 22, git, Rust (cargo: setup builds `norn-hook`, the per-tool-call hooks; install it from https://rustup.rs) and
-the claude CLI, signed in to your Claude account. codex and gh are optional. Check node first:
+one agent CLI that can be the controller, signed in: Claude Code (`claude`), Codex (`codex`) or Antigravity (`agy`). gh is
+optional. Check node first:
 
 <!-- guide:run expect=/v(2[2-9]|[3-9]\d)\./ -->
 ```
@@ -27,7 +28,7 @@ node --version
 ```
 
 If that prints an error or a version below 22, install node with your OS's line (the vendor's own command; agents: only with
-the human's consent), open a new terminal and check again. Setup below names the line for git and claude the same way.
+the human's consent), open a new terminal and check again. Setup below names the line for git and for the agent CLIs the same way.
 
 | OS | Install node 22 |
 |---|---|
@@ -35,8 +36,8 @@ the human's consent), open a new terminal and check again. Setup below names the
 | macOS | `brew install node` |
 | Linux | `curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.41.0/install.sh \| bash`, then in a new terminal `nvm install 22` |
 
-Sign in to claude once before your first real run: `claude auth login` (or start `claude` and follow its prompt). Until then
-step 5's `doctor` prints `PROBLEM claude: not logged in`; the free rehearsal in step 6 does not need it.
+Sign in to your agent CLI once before your first real run: `claude auth login`, `codex login`, or start `agy` and follow its
+prompt. Until then step 5's `doctor` prints `PROBLEM claude: not logged in` (or `codex`); the free rehearsal in step 6 does not need it.
 
 Then run setup. It finds every prerequisite and writes `local/machine.json` (your machine's discovered values, never typed by
 hand) and, when it has none yet, `local/budget.json` with the starter caps of the `try-it` profile: 1 Claude worker, no Codex,
@@ -53,9 +54,15 @@ node engine/bin/norn.mjs setup --non-interactive
 ```
 
 If a prerequisite is missing, setup prints `error: <tool> not found` and, under it, `install: <command>   (<source page>)` for
-your OS, then stops with nothing written. Agents: show the human that line, run it only if they agree, in their shell, then run
-setup again. Setup also puts the `norn` launcher in `~/.local/bin`; it never points it at a linked git worktree unless you pass `--force`. Until that dir is on PATH, keep typing
+your OS, then stops with nothing written. With no agent CLI at all, setup prints one install line per CLI. One of them is enough.
+Agents: show the human that line, run it only if they agree, in their shell, then run setup again. Setup also puts the `norn` launcher in `~/.local/bin`; it never points it at a linked git worktree unless you pass `--force`. Until that dir is on PATH, keep typing
 `node engine/bin/norn.mjs`.
+
+**Without Claude Code.** Setup writes the one agent CLI it found into Settings › Controller chat › Controller executors, and the
+scheduled check-in runs on it; with the CLIs of two vendors it writes none and names the row. Three things are still set up for
+Claude Code: the starter caps allow 0 Codex runs (raise Max Codex total in Settings, or name `--profile solo`); the starter routing
+sends every work class to a Claude worker (route the classes to a Codex executor in Settings); no other built-in executor holds the
+dashboard chat. Usage readings and the weekly stop are read from Claude Code only.
 
 **Billing.** Tell Norn how your Claude account is paid for, so it applies the right usage guard. On a plan (`pro`, `max-5x`,
 `max-20x`, `ultra`) the account has a weekly limit. The mode then also sets the worker cap, weekly stop and rate cap that fit the
@@ -98,7 +105,7 @@ node engine/bin/norn.mjs smoke
 5. Should the scheduler be installed? It starts a headless agent on the human's account every 15 minutes. That spends their
    usage. Install it only on a clear yes (step 7).
 
-Executors: setup listed what it found (claude always, codex only if found). Others (an API model, another agent CLI) are added by
+Executors: setup listed what it found (each only if found). Others (an API model, another agent CLI) are added by
 hand later in the project's `project.json` `executors` (see `projects/example/project.json`). A key is always an environment
 variable name, never the key itself.
 

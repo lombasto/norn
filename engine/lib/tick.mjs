@@ -14,7 +14,7 @@ import { usageReading } from './liveusage.mjs';
 import { tryDigest } from './digest.mjs';
 import { tokensOf } from './tokens.mjs';
 import { providersOf } from './executors.mjs';
-import { capsOf } from './harness/index.mjs';
+import { capsOf, checkinBar, noExeWhy } from './harness/index.mjs';
 import { authRefusal, authNoticeDue, loginHolds } from './authguard.mjs';
 import { limitRefusal, openLimits } from './limitgate.mjs';
 import { readEvents, recordsFile, fold, loadState, record, RecordError, homeOf, laneId, idNum, lockRecord, deadHolder, holderWords } from './records.mjs';
@@ -184,12 +184,8 @@ export function writeController(state, p, boot, { resume } = {}) {
   return { file, written: old !== text, tokens: tokensOf(text) };
 }
 
-// RM-b-106 S6: the bar of the check-in seat, read from the caps (no list of names): a built-in (a project's own executor is not wired
-// for a check-in yet) that runs headless with a write mode. MCP is not needed - the check-in drives norn through a shell.
-const seatBar = (name, p) => !Object.hasOwn(BUILTIN, name) ? (p.executors?.[name] ? 'not a check-in executor yet' : 'unknown executor')
-  : (c => c?.noninteractive && c.modes?.includes('write') ? null : 'cannot run a check-in (no headless write mode)')(capsOf(name));
 /**
- * RM-b-106 S6: the check-in walks Settings › Controller executors in order. A member is passed over, with its reason, below the bar,
+ * RM-b-106 S6: the check-in walks Settings › Controller executors in order. A member is passed over, with its reason, below the bar (harness checkinBar),
  * with no executable in machine.json, or closed by the limit gate and then the login gate. Only the member about to run is asked with
  * the real login probe (a pass takes the canary, so it starts); the members after it are read dry and, open, ride in seats_left (the
  * supervisor runs a check-in that does not finish again on the first of them). A dry tick runs the fake for every member, and the
@@ -214,8 +210,8 @@ export function checkinWalk({ B = {}, machine = {}, p = {}, minor = false, dry =
   };
   const passed = [], left = []; let seat = null;
   for (const name of B.controller_executors ?? MACHINE_DEFAULTS.controller_executors) {
-    const bar = seatBar(name, p), m = bar ? null : parts(name);
-    const why = bar || (!dry && !m.exe ? `no ${BUILTIN[name].harness} executable (machine.json; run norn setup)` : null), gated = !why && shut(name, m, !seat);
+    const bar = checkinBar(name, p.executors?.[name]), m = bar ? null : parts(name);
+    const why = bar || (!dry && !m.exe ? noExeWhy(BUILTIN[name].harness) : null), gated = !why && shut(name, m, !seat);
     if (!why && !gated) { if (seat) left.push(m); else seat = m; }
     else if (!seat) passed.push({ name, why: why || gated, gate: !!gated });
   }
