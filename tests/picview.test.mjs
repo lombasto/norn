@@ -9,16 +9,12 @@ class El {
   constructor(tag, w, cls = '', data = {}) { Object.assign(this, { tagName: tag.toUpperCase(), w, className: cls, dataset: { ...data }, children: [], parentNode: null, attrs: {}, hidden: false, open: false, on: {}, _html: '', q: new Map(), scrollTop: 0, scrollLeft: 0 }); }
   get classList() { const el = this, has = () => el.className.split(/\s+/).filter(Boolean); return { contains: c => has().includes(c), toggle: (c, on) => { el.className = [...has().filter(x => x !== c), ...((on ?? !has().includes(c)) ? [c] : [])].join(' '); } }; }
   set innerHTML(h) { this._html = String(h); this.q.clear(); } get innerHTML() { return this._html; }
-  set src(v) { this.attrs.src = v; } get src() { return this.attrs.src; }
-  setAttribute(k, v) { this.attrs[k] = String(v); } getAttribute(k) { return this.attrs[k] ?? null; }
+  set src(v) { this.attrs.src = v; } get src() { return this.attrs.src; } setAttribute(k, v) { this.attrs[k] = String(v); } getAttribute(k) { return this.attrs[k] ?? null; }
   addEventListener(k, fn, cap) { (this.on[k] ||= []).push(fn); if (cap) this.cap = true; }
-  appendChild(c) { c.parentNode = this; this.children.push(c); return c; }
-  remove() { const p = this.parentNode; if (p) p.children.splice(p.children.indexOf(this), 1); this.parentNode = null; }
-  focus() { this.w.active = this; }
-  showModal() { this.open = true; this.w.modal++; } close() { this.open = false; }
+  appendChild(c) { c.parentNode = this; this.children.push(c); return c; } remove() { const p = this.parentNode; if (p) p.children.splice(p.children.indexOf(this), 1); this.parentNode = null; }
+  focus() { this.w.active = this; } showModal() { this.open = true; this.w.modal++; } close() { this.open = false; }
   get isConnected() { let e = this; while (e.parentNode) e = e.parentNode; return e === this.w.body; }
-  is(sel) { return sel.split(',').some(s => { const [t, c] = s.trim().split('.'); return (!t || this.tagName === t.toUpperCase()) && (!c || this.classList.contains(c)); }); }
-  closest(sel) { for (let e = this; e; e = e.parentNode) if (e.is?.(sel)) return e; return null; }
+  is(sel) { return sel.split(',').some(s => { const [t, c] = s.trim().split('.'); return (!t || this.tagName === t.toUpperCase()) && (!c || this.classList.contains(c)); }); } closest(sel) { for (let e = this; e; e = e.parentNode) if (e.is?.(sel)) return e; return null; }
   querySelectorAll(sel) { return this.children.flatMap(c => [...(c.is(sel) ? [c] : []), ...c.querySelectorAll(sel)]); }
   querySelector(sel) { if (this._html) { if (!this.q.has(sel)) this.q.set(sel, new El('button', this.w, sel.slice(1))); return this.q.get(sel); } return this.querySelectorAll(sel)[0] ?? null; }
 }
@@ -40,14 +36,12 @@ test('S3c picStep stops at the first and the last picture: no wrap', () => {
 
 test('S3d picBar: the name and "2 of 5"; one picture has no count and no previous / next; the ends disabled; the new-tab link; the switch pressed at 100 %; escaped', t => {
   const url = '/api/file?project=k&path=C%3A%2Fa.png', h = picBar({ name: 'a.png', i: 1, n: 5, fit: true, url }); t.diagnostic(h);
-  assert.ok(h.includes('>a.png<') && h.includes('2 of 5'), h);
-  for (const d of ['-1', '1']) assert.match(h, new RegExp(`<button [^>]*data-pv="${d}"(?![^>]*disabled)[^>]*>`), `step ${d} on`);
+  assert.ok(h.includes('>a.png<') && h.includes('2 of 5'), h); for (const d of ['-1', '1']) assert.match(h, new RegExp(`<button [^>]*data-pv="${d}"(?![^>]*disabled)[^>]*>`), `step ${d} on`);
   assert.match(h, /<a [^>]*href="\/api\/file\?project=k&amp;path=C%3A%2Fa\.png" target="_blank" rel="noopener"/, 'the one new-tab link');
   assert.match(h, /data-pv="fit" aria-pressed="false"/); assert.match(picBar({ name: 'a.png', i: 1, n: 5, fit: false, url }), /data-pv="fit" aria-pressed="true"/, 'pressed at 100 %');
   const one = picBar({ name: 'a.png', i: 0, n: 1, fit: true, url }); assert.ok(!/ of 1|data-pv="-?1"/.test(one), one); assert.match(one, /data-pv="close"/);
   assert.match(picBar({ name: 'a', i: 0, n: 3, fit: true, url }), /data-pv="-1"[^>]*disabled/); assert.match(picBar({ name: 'a', i: 2, n: 3, fit: true, url }), /data-pv="1"[^>]*disabled/);
-  assert.doesNotMatch(picBar({ name: 'a', i: 2, n: 3, fit: true, url }), /data-pv="-1"[^>]*disabled/);
-  const bad = picBar({ name: '<b>"x.png', i: 0, n: 1, fit: true, url }); assert.ok(bad.includes('&lt;b&gt;&quot;x.png') && !bad.includes('<b>'), bad);
+  assert.doesNotMatch(picBar({ name: 'a', i: 2, n: 3, fit: true, url }), /data-pv="-1"[^>]*disabled/); const bad = picBar({ name: '<b>"x.png', i: 0, n: 1, fit: true, url }); assert.ok(bad.includes('&lt;b&gt;&quot;x.png') && !bad.includes('<b>'), bad);
 });
 
 test('S3e picKey: Escape closes, the arrows step, f switches; every other key is not the viewer\'s', () => {

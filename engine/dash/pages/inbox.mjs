@@ -10,7 +10,7 @@ import { esc, int, fmtMin, plural, chip, projTag, homeChip, pendingChips, fmtTim
 import { holdRow, loginRow, editRow, setupRow, auditCard, enforceCard } from '../cards.mjs';
 import { fxSection } from './slop.mjs';
 import { icon } from '../icons.mjs';
-import { picStrip } from '../pics.mjs';   // pictures-view S2: the one picture strip - after the body (never in its clamp), in each message; S3: group q:<id>, body, options and thread
+import { picStrip } from '../pics.mjs';   // pictures-view S2: the one picture strip - after the body (never in its clamp), in each message
 import { replyLine, reloadBtn, retryBtn, nowRows, ruledRows, orderRows, sideBox, quotaBox, qOpts, answerBtn, recFrom } from '../home.mjs';   // inbox-live S2: the phase line of a reply on its way (who answers, what it does, the clock); S4: the reload that keeps the drafts
 
 const CARD_TYPES = ['hold', 'login', 'handedit', 'setup', 'speed', 'context', 'audit', 'fixresult', 'enforce'];
