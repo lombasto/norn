@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ADAPTERS, capsOf, capsMatrix } from '../engine/lib/harness/index.mjs';
+import { ADAPTERS, capsOf, capsMatrix, chatExecutors } from '../engine/lib/harness/index.mjs';
 import { CAP_KEYS, HOOKS, RESUME_STYLES } from '../engine/lib/harness/common.mjs';
 import os from 'node:os';
 import { loadPresets, expandPresets, presetExe } from '../engine/lib/presets.mjs';
@@ -59,6 +59,8 @@ const PRESET_PROOF = {
   amp: { resume: 'amp threads continue' },
 };
 
+// any-controller S8a: a chat block (chat.new / chat.resume) is a command line too - each flag in it is in the recorded --help
+const chatFlagsOff = (p, h) => [...(p.chat?.new || []), ...(p.chat?.resume || [])].filter(a => a.startsWith('-')).map(a => a.split('=')[0]).filter(t => !inHelp(h, t));
 test('kill criterion: every preset command line (each mode) uses only flags and values its recorded --help shows', () => {
   const ps = loadPresets();
   for (const [n, p] of Object.entries(ps)) {
@@ -73,6 +75,7 @@ test('kill criterion: every preset command line (each mode) uses only flags and 
         assert.ok(inHelp(h, tok), `${n} mode ${m}: ${tok} is not in its recorded --help`);
       }
     }
+    assert.deepEqual(chatFlagsOff(p, h), [], `${n}: its chat block's flags are in its recorded --help`);
     assert.ok(inHelp(h, p.caps.noninteractive), `${n}: noninteractive ${p.caps.noninteractive} in its help`);
     const pr = PRESET_PROOF[n] || PROOF[n];
     if (p.caps.resume_style !== 'none') assert.ok(h.includes(pr.resume), `${n}: resume proof ${pr.resume}`);
@@ -139,6 +142,17 @@ test('norn executors --caps [--json]: the matrix, detected yes / no per preset, 
   assert.equal(main(['executors', '--caps'], env, s => txt.push(s), () => {}), 0);
   assert.match(txt.join('\n'), /gemini-cli\s+preset\s+yes/);
   assert.match(txt.join('\n'), /amp\s+preset\s+no/);
+});
+
+test('S8a (k) no shipped preset has a chat block or a chat seat; the kill criterion reads a block: --no-such-flag is named', () => {
+  const ps = loadPresets();
+  assert.deepEqual(Object.entries(ps).filter(([, p]) => Object.hasOwn(p, 'chat')).map(([n]) => n), []);
+  assert.deepEqual(chatExecutors(expandPresets({ executors: Object.fromEntries(Object.keys(ps).map(n => [n, { preset: n, model: 'm' }])) })).filter(c => c.typed), []);
+  const q = okPreset();
+  q.chat = { new: ['-p', '--no-such-flag', '--approval-mode'], events: 'plain', system: { file: 'QWEN.md' }, mcp: { file: '.qwen/settings.json' } };
+  const d = presetDir(q), p = loadPresets(d).bad;
+  assert.deepEqual(chatExecutors(expandPresets({ executors: { q: { preset: 'bad', exe: process.execPath, model: 'm', caps: { chat: 'cold' } } } }, d)).filter(c => c.typed).map(c => c.style), ['cold'], 'an entry of it is a cold seat');
+  assert.deepEqual(chatFlagsOff(p, help(p.source.fixture.replace(/\.txt$/, ''))), ['--no-such-flag']);
 });
 
 // ---------- piece 3: a preset (or a project entry) with an unknown cap or a mode its caps lack is refused at load ----------

@@ -5,7 +5,10 @@
 // Output is plain text: no usage, no tool echo; the feed is the log + final text.
 // exit_after_s (optional): the run goes through the EXIT WATCH (engine/bin/exit-watch.mjs) - a CLI that finished (it wrote its
 // result: norn done) but stays alive with no output for that long has its process tree ended (grok RUN-1616 sat idle 51 min after DONE).
-import { EMPTY, detectExe, HEADLESS_CORE, HEADLESS_MAIL, logFeed, plainText } from './common.mjs';
+// chat? (any-controller S8a): the entry's chat block { new, resume, events, system, mcp } - how its CLI holds the controller chat for one message
+// (chatCommand, in the style caps.chat says: turns | cold); executors.mjs chatProblems checks it at load.
+import { EMPTY, detectExe, HEADLESS_CORE, HEADLESS_MAIL, logFeed, plainText, PROMPT_ARG_MAX } from './common.mjs';
+import { chatEvents as streamJsonEvents } from './claude.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { cliMode } from '../executors.mjs';
@@ -41,6 +44,33 @@ const probe = o => command({ ...o, readonly: true, mode: undefined, turns: 1, re
 // Live feed: plain output has no tool echo and no usage, so the feed is the text of the log and the final file, one event per line.
 const feed = (run, cursor, env) => logFeed([['log', run.data?.log], ['final', run.data?.final]], cursor, env);
 
+/**
+ * any-controller S8a: one chat process of a cli entry, from its chat block - the args of `new`, or of `resume` when o.resume, each placeholder
+ * filled; the message on stdin unless the args name {message} (then at most PROMPT_ARG_MAX characters). The role pack: system flag = the arg at
+ * {system}; { file } = a file of the chat folder (files); first = in front of a session's first message (input). The Norn MCP server (o.mcp): mcp
+ * flag = its JSON at {mcp}, or norn-mcp.json in the chat folder at {mcp_file}; { file } = that JSON in the block's own file. events plain: out plain.
+ * o: { style, message, exe, provider (the entry), model, effort, session_id, resume, system, mcp, cwd (the chat folder) } -> the command (common.mjs CHATS)
+ */
+const MCP_FILE = 'norn-mcp.json';
+function chatCommand(o) {
+  const c = o.provider?.chat;
+  if (!c) throw new Error('this cli entry has no chat block (executors.<name>.chat): it cannot hold the chat');
+  const list = o.resume ? c.resume : c.new, msg = o.message ?? '', byArg = list.some(a => a.includes('{message}'));
+  if (byArg && msg.length > PROMPT_ARG_MAX) throw new Error(`the message is ${msg.length} characters: a command line takes at most ${PROMPT_ARG_MAX} (its chat block puts the message in the args)`);
+  const mcp = o.mcp ? JSON.stringify({ mcpServers: { [o.mcp.name]: { command: o.mcp.command, args: o.mcp.args } } }) : null;
+  const vals = { model: o.model, effort: o.effort, session: o.session_id, message: msg, system: o.system, mcp, mcp_file: path.join(o.cwd, MCP_FILE) };
+  const args = list.map(a => a.replace(/\{(model|effort|session|message|system|mcp_file|mcp)\}/g, (_, k) => {
+    if (vals[k] === undefined || vals[k] === null) throw new Error(`the chat block's {${k}} has no value`);
+    return vals[k];
+  }));
+  const files = [...(c.system?.file ? [{ name: c.system.file, text: o.system }] : []),
+    ...(c.mcp?.file ? [{ name: c.mcp.file, text: mcp }] : list.some(a => a.includes('{mcp_file}')) ? [{ name: MCP_FILE, text: mcp }] : [])];
+  return { exe: o.exe, cwd: o.cwd, args, stdin: byArg ? null : 'message', ...(c.system === 'first' && !o.resume ? { input: `${o.system}\n\n${msg}` } : {}),
+    ...(files.length ? { files } : {}), ...(c.events === 'plain' ? { out: 'plain' } : {}) };
+}
+// events claude-stream-json: Claude Code's lines, without its rate events (the Claude account's weekly reading: a cli entry is not on that account)
+const chatEvents = line => streamJsonEvents(line).filter(e => e.kind !== 'rate');
+
 /** `norn harness install --family <cli name>`: the entry's mcp_add template -> [exe, ...args]; null = the entry has none. */
 export function mcpAddCommand(entry, { name, scope, command: cmd, args = [] }) {
   const t = entry?.mcp_add;
@@ -57,7 +87,7 @@ export const instructions = { 'gemini-cli': { family: 'gemini', label: 'Gemini C
 
 export default {
   family: 'cli', vendor: null, finalExt: '.json', needsSessionId: false, hasCtxMarks: false,
-  caps, instructions, command, profileArgs: () => [], profileGap: "no lean launch flags for cli presets (each CLI has its own config): a profile is ignored (today's launch), with the role's items (tools_off, agent_types_off, skills_off, plugins, agents), claude_md_excludes and what a lane or a brief's Needs: adds", probe, feed,
+  caps, instructions, command, chatCommand, chatEvents, profileArgs: () => [], profileGap: "no lean launch flags for cli presets (each CLI has its own config): a profile is ignored (today's launch), with the role's items (tools_off, agent_types_off, skills_off, plugins, agents), claude_md_excludes and what a lane or a brief's Needs: adds", probe, feed,
   parse: () => EMPTY(),          // plain output: no usage
   finalText: plainText,
   endData: () => ({}),

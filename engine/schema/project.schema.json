@@ -30,7 +30,7 @@
       "writable_roots": { "type": "array", "items": { "type": "string" } }, "wire_api": { "type": "string" }, "cap": { "type": "integer", "minimum": 0 },
       "exe": { "type": "string" }, "turns": { "type": "integer" }, "brief": { "enum": ["file", "stdin"] }, "output": { "enum": ["plain"] },
       "args": { "type": "array", "items": { "type": "string" } }, "modes": { "type": "object" }, "mcp_add": { "type": "object" },
-      "preset": { "type": "string" }, "caps": { "type": "object" } } } },
+      "preset": { "type": "string" }, "caps": { "type": "object" }, "chat": { "type": "object" } } } },
     "docs": { "type": "array", "items": { "type": "object", "required": ["tab", "path"], "additionalProperties": false,
       "properties": { "tab": { "type": "string" }, "path": { "type": "string" } } } },
     "policy_targets": { "type": "array", "items": { "type": "string" } },

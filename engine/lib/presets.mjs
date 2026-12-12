@@ -2,7 +2,8 @@
 // engine/presets/<name>.json = the DATA of a cli-typed executor (exe, args template, modes, caps, limit where known) plus `source`
 // (the --help or the official docs page its command line was checked against: tests/fixtures/help/<fixture>). A preset is INERT:
 // it runs only when a project lists it (executors.<name> = { "preset": "<preset>", "model": ..., ... }) AND its exe is detected.
-// No keys or tokens live in a preset or are read by it.
+// No keys or tokens live in a preset or are read by it. A preset may hold a `chat` block (any-controller S8a, harness/cli.mjs chatCommand): an
+// entry's own block replaces it whole, and the entry's caps.chat says whether it is used.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
