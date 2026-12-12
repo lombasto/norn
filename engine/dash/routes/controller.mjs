@@ -55,7 +55,7 @@ export default cx => {
     // cannot are `skipped` (the thread says so); none = no seat (why), the chat is made all the same so that a pick can seat it
     const seats = chatSeats(p, cat, model), list = b.controller_executors, i = list.findIndex(n => seats.find(c => c.name === n)?.ok), seat = i < 0 ? null : seats.find(c => c.name === list[i]);
     const skipped = list.slice(0, i < 0 ? list.length : i).map(n => seats.find(c => c.name === n)).filter(Boolean).map(({ name, label, why, cause }) => ({ name, label, why, cause }));
-    return { list, executor: seat?.name ?? null, skipped, ...(seat ? {} : { why: `No executor of Settings › Controller executors can take the chat now: ${skipped.map(c => `${c.label}: ${c.why}`).join('; ') || `none of ${list.join(', ')} is an executor of this chat`}.` }),
+    return { list, executor: seat?.name ?? null, skipped, ...(seat ? {} : { why: `No executor of Settings › Controller executors can take the chat now: ${skipped.map(c => `${c.label}: ${c.why}`).join('; ') || (list.length === 1 ? `${list[0]} is not an executor of this chat` : `none of ${list.join(', ')} is an executor of this chat`)}.` }),
       exe: seat?.exe, model: seat?.model ?? null, effort,
       idleMs: o.chatIdleMs ?? (Number.isInteger(b.chat_idle_min) && b.chat_idle_min > 0 ? b.chat_idle_min * 60000 : undefined),
       rawShell: ['off', 'ask', 'on'].includes(b.chat_raw_shell) ? b.chat_raw_shell : 'off', context: { ...CONTEXT_DEFAULT, ...(b.policy?.context?.controller || {}) },

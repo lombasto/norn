@@ -533,17 +533,19 @@ export function sentState(st = {}, sent = null, now = Date.now()) {
 /** chatHead's executor / model / effort picker (R1; RM-b-106 S1 the executor): the chip opens the three, from the next turn. S5: a chat with no
  *  seat (no member of the list can run, nothing picked) reads "no executor", the reason first in the pop-over */
 function chatPicker(st, sl, open) {
-  const seats = st.choices?.executors ?? [], seat = seats.find(c => c.name === st.executor);
-  const harness = `${st.choices && !st.executor ? 'no executor' : esc(seat?.label ?? HARNESS[st.executor] ?? st.executor ?? '')}${st.model ? ` · ${esc(SHORT(st.model))}` : ''}${st.effort ? `<span class="heff"> · ${esc(st.effort)}</span>` : ''}`;
+  // none = no seat: nothing is in use and no model can be chosen yet (an executor first) - the chip says so alone, the pop-over has no "In use"
+  // line and no model select (one with no option showed blank, and stayed blank after the pick)
+  const seats = st.choices?.executors ?? [], seat = seats.find(c => c.name === st.executor), none = !!st.choices && !st.executor;
+  const harness = none ? 'no executor' : `${esc(seat?.label ?? HARNESS[st.executor] ?? st.executor ?? '')}${st.model ? ` · ${esc(SHORT(st.model))}` : ''}${st.effort ? `<span class="heff"> · ${esc(st.effort)}</span>` : ''}`;
   const ch = st.choices, pk = st.pick, df = st.defaults || {};
   const opt = (list, cur, fmt) => list.map(v => `<option value="${esc(v)}"${v === cur ? ' selected' : ''}>${esc(fmt(v))}</option>`).join('');
   // a choice that cannot take the seat now is listed greyed, its reason the title (the server refuses it too)
   const exOpt = seats.map(c => `<option value="${esc(c.name)}"${c.name === st.executor ? ' selected' : ''}${c.ok ? '' : ` disabled title="${esc(c.why)}"`}>${esc(c.label)}</option>`).join('');
   const inUse = pk ? `picked for this chat · Settings default: ${esc(SHORT(df.model))} · ${esc(df.effort ?? '')}` : 'the Settings default';
   return `<details class="hpick"${open ? ' open' : ''}><summary class="hchip" title="executor, model and effort of this chat - tap to change"><i></i>${harness}</summary><div class="hpop">${st.why ? `
-    <div class="small">${esc(st.why)}</div>` : ''}
-    <div class="small"><b>In use:</b> ${esc(SHORT(st.model))} · ${esc(st.effort ?? '')} <span class="mute">(${inUse})</span></div>
-    ${ch ? `<div class="hpick-row">${seats.length ? `<label class="small">executor <select id="pick-executor">${exOpt}</select></label>` : ''}<label class="small">model <select id="pick-model">${opt(seat?.models ?? ch.models ?? [], st.model, SHORT)}</select></label><label class="small">effort <select id="pick-effort">${opt(ch.efforts || [], st.effort, x => x)}</select></label></div>
+    <div class="small">${esc(st.why)}</div>` : ''}${none ? '' : `
+    <div class="small"><b>In use:</b> ${esc(SHORT(st.model))} · ${esc(st.effort ?? '')} <span class="mute">(${inUse})</span></div>`}
+    ${ch ? `<div class="hpick-row">${seats.length ? `<label class="small">executor <select id="pick-executor">${exOpt}</select></label>` : ''}${none ? '' : `<label class="small">model <select id="pick-model">${opt(seat?.models ?? ch.models ?? [], st.model, SHORT)}</select></label>`}<label class="small">effort <select id="pick-effort">${opt(ch.efforts || [], st.effort, x => x)}</select></label></div>
     <div class="acts"><button type="button" class="primary" data-act="chat-pick">${icon('tick')}Use from the next turn</button><button type="button" data-act="chat-default"${pk || st.executor !== st.first ? '' : ' disabled title="this is the first choice in Settings already"'}>${icon('pin')}Make this the default</button></div>`
     : '<div class="small mute">the chat\'s model or effort in Settings is not valid: see Settings › Controller chat</div>'}
     <div class="small mute">A new model or effort keeps the conversation. A new executor takes over from a hand-off: the open threads and the last turns go to it. In the box: /model, /effort - and / for every command.</div>
