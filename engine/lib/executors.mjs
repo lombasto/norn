@@ -4,12 +4,13 @@
 //  - "openai-compatible": runs through the Codex CLI as a custom model provider (-c model_provider=<name> -c model_providers.<name>.*;
 //    base_url, api_key_env, model, wire_api? only "responses" - codex-cli 0.162.1 refuses "chat")
 //  - "cli": any headless CLI - exe, model, effort, turns?, brief "file" | "stdin", output "plain", common `args` with {cwd} {brief}
-//    {model} {effort} {turns} placeholders ("{mode}" = where the mode's args go), NAMED modes { access, args }, exit_after_s? (the exit watch, harness/cli.mjs).
+//    {model} {effort} {turns} placeholders ("{mode}" = where the mode's args go), NAMED modes { access, args }, exit_after_s? (the exit watch, harness/cli.mjs),
+//    chat? { new, resume, events, system, mcp } (any-controller S8a: how its CLI holds the controller chat - chatProblems, harness/cli.mjs chatCommand).
 // Keys are read by NAME (api_key_env) from the env at spawn time, never written. Every typed executor has its own machine cap
 // max_<name> (default: the entry's `cap`, else 1). No per-provider code anywhere: every view / cap / doctor line takes the configured names.
 import fs from 'node:fs';
 import path from 'node:path';
-import { CAP_KEYS, HOOKS, RESUME_STYLES, CHATS, CHAT_TOOLS } from './harness/common.mjs';
+import { CAP_KEYS, HOOKS, RESUME_STYLES, CHATS, CHAT_TOOLS, CHAT_EVENTS } from './harness/common.mjs';
 import { BUILT_IN } from './models.mjs';
 
 // model = the executor's default model id, from the catalogue's defaults (models.mjs; launch, probe, check-in trial and policy defaults read it)
@@ -156,7 +157,49 @@ export function cliProblems(at, x) {
     if (!Array.isArray(t?.args) || !t.args.every(a => typeof a === 'string')) errs.push(`${at}.mcp_add.args must be a list of strings`);
     if (t?.scopes !== undefined && (!Array.isArray(t.scopes) || !t.scopes.length)) errs.push(`${at}.mcp_add.scopes must be a non-empty list`);
   }
-  errs.push(...capsProblems(at, x));
+  errs.push(...capsProblems(at, x), ...chatProblems(at, x));
+  return errs;
+}
+
+// any-controller S8a: a cli entry's chat block (harness/cli.mjs chatCommand fills it). The first parts of a file name Norn keeps in the chat folder:
+// chat.mjs thread.jsonl, chat.lock (the lease), news-cursor.json, handoff-<n>.md; chatact.mjs outbox, approvals; cli.mjs norn-mcp.json ({mcp_file});
+// breach.json (the stage after writes it); .claude (Claude Code's settings folder: its chat runs in the same folder). A block's file is none of them
+const CHAT_KEYS = ['new', 'resume', 'events', 'system', 'mcp'], CHAT_HOLES = ['model', 'effort', 'session', 'message', 'system', 'mcp', 'mcp_file'];
+const KEPT = /^(thread\.jsonl|chat\.lock|news-cursor\.json|norn-mcp\.json|breach\.json|handoff-\d+\.md|outbox|approvals|\.claude)$/i;
+const names = (list, h) => list.some(a => a.includes(`{${h}}`)), fileOf = v => v && typeof v === 'object' && !Array.isArray(v) && Object.keys(v).length === 1 && typeof v.file === 'string' && v.file;
+function chatFileProblems(at, f) {
+  if (path.win32.isAbsolute(f) || path.posix.isAbsolute(f) || /^[a-z]:/i.test(f) || f.includes('\\') || f.split('/').includes('..') || path.posix.normalize(f) === '.') return [`${at} must be a relative path inside the chat folder`];
+  return KEPT.test(path.posix.normalize(f).split('/')[0]) ? [`${at} ${f} is a file Norn keeps in the chat folder`] : [];
+}
+/** Problems with a cli entry's (or preset's) chat block and its chat caps; an entry on the fake runner is the fake's (its own chatCommand). */
+export function chatProblems(at, x) {
+  if (x.runner === 'fake') return [];
+  const errs = [], style = x.caps?.chat, ct = x.caps?.chat_tools, c = x.chat;
+  if (ct === 'prompt') errs.push(`${at}.chat: caps.chat_tools prompt is Claude Code's own (its permission prompt and its read hook); a cli entry says none`);
+  if (ct === 'off') errs.push(`${at}.chat: caps.chat_tools off is a claim Norn cannot check yet; a cli entry says none`);
+  if (style === 'stream') errs.push(`${at}.chat: caps.chat stream is one long-lived process on Claude Code's stream-json; a cli entry holds the chat as turns | cold`);
+  if (c === undefined) return [...errs, ...(style === 'turns' || style === 'cold' ? [`${at}.chat is required: caps.chat is ${style} (how its CLI is started for a message)`] : [])];
+  if (!c || typeof c !== 'object' || Array.isArray(c)) return [...errs, `${at}.chat must be object`];
+  for (const k of Object.keys(c)) if (!CHAT_KEYS.includes(k)) errs.push(`${at}.chat.${k} is not a known key (${CHAT_KEYS.join(' | ')})`);
+  const strs = k => Array.isArray(c[k]) && c[k].every(a => typeof a === 'string'), nw = strs('new') ? c.new : null, rs = strs('resume') ? c.resume : null, all = [...(nw || []), ...(rs || [])];
+  if (!nw) errs.push(`${at}.chat.new must be a list of strings`);
+  if (c.resume !== undefined && !rs) errs.push(`${at}.chat.resume must be a list of strings`);
+  for (const [k, l] of [['new', nw], ['resume', rs]]) for (const m of (l || []).join(' ').matchAll(/\{([a-z_]+)\}/g)) if (!CHAT_HOLES.includes(m[1])) errs.push(`${at}.chat.${k}: unknown placeholder {${m[1]}}`);
+  if (style === 'turns' && c.resume === undefined) errs.push(`${at}.chat.resume is required: caps.chat is turns`);
+  if (rs && !names(rs, 'session')) errs.push(`${at}.chat.resume must name {session}`);
+  if (style === 'turns' && nw && rs && names(nw, 'message') !== names(rs, 'message')) errs.push(`${at}.chat: {message} must be in new and in resume, or in neither (neither: the message goes in on stdin)`);
+  if (!CHAT_EVENTS.includes(c.events)) errs.push(`${at}.chat.events must be ${CHAT_EVENTS.join(' | ')}`);
+  else if (c.events === 'plain' && style === 'turns') errs.push(`${at}.chat.events plain prints no session id and no end of a turn: it serves caps.chat cold only`);
+  const sys = c.system, sysFile = fileOf(sys), mcpFile = fileOf(c.mcp);
+  if (sys !== 'flag' && sys !== 'first' && !sysFile) errs.push(`${at}.chat.system must be flag | first | { file }`);
+  else if (sys === 'flag' && !names(nw || [], 'system')) errs.push(`${at}.chat.system flag: new must name {system}`);
+  else if (sys !== 'flag' && names(all, 'system')) errs.push(`${at}.chat.system ${sysFile ? '{ file }' : sys}: the args name {system} too`);
+  if (sys === 'first' && names(all, 'message')) errs.push(`${at}.chat.system first needs the message on stdin: the role pack does not fit a command line`);
+  if (c.mcp !== 'flag' && !mcpFile) errs.push(`${at}.chat.mcp must be flag | { file }: the chat acts only through Norn's tools`);
+  else if (c.mcp === 'flag' && [nw, rs].some(l => l && !names(l, 'mcp') && !names(l, 'mcp_file'))) errs.push(`${at}.chat.mcp flag: new and resume must each name {mcp} or {mcp_file}`);
+  if (sysFile) errs.push(...chatFileProblems(`${at}.chat.system.file`, sysFile));
+  if (mcpFile) errs.push(...chatFileProblems(`${at}.chat.mcp.file`, mcpFile));
+  if (sysFile && mcpFile && path.posix.normalize(sysFile) === path.posix.normalize(mcpFile)) errs.push(`${at}.chat.mcp.file is the file of chat.system too`);
   return errs;
 }
 
@@ -170,6 +213,7 @@ export function providerProblems(project) {
     if (Object.hasOwn(BUILTIN, name)) errs.push(`${at}: "${name}" is a built-in executor name`);
     if (!NAME_RE.test(name)) errs.push(`${at}: name must match ${NAME_RE.source}`);
     errs.push(...(isCli(x) ? cliProblems(at, x) : apiProblems(at, x)));
+    if (Object.hasOwn(x, 'chat') && !isCli(x)) errs.push(`${at}.chat is a key of a cli entry`);   // S8a: cliProblems checks a block; no other type reads one
     for (const k of SECRET_FIELDS) if (Object.hasOwn(x, k)) errs.push(`${at}.${k}: keys never live in a file - set api_key_env to the env var NAME`);
     if (x.runner !== undefined && !['claude', 'fake'].includes(x.runner)) errs.push(`${at}.runner must be claude or fake`);
     if (x.cap !== undefined && !(Number.isInteger(x.cap) && x.cap >= 0)) errs.push(`${at}.cap must be an integer >= 0`);
