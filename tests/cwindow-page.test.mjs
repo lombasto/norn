@@ -294,7 +294,14 @@ async function newestRow([w, h], phone) {
     const stopped = `(() => { const s = document.getElementById('thread'); return JSON.stringify({ top: s.scrollTop, gap: s.scrollHeight - s.scrollTop - s.clientHeight, height: s.scrollHeight, button: document.querySelector('#cwin .chat-newest').hidden ? 'hidden' : 'shown', focus: document.activeElement?.id ?? null }); })()`;
     await key({ key: 'End', code: 'End', windowsVirtualKeyCode: 35 }); await pg.until(`(() => { const s = document.getElementById('thread'); return s.scrollHeight - s.scrollTop - s.clientHeight < 4 && document.querySelector('#cwin .chat-newest').hidden; })()`, 5000)
       .catch(async e => assert.fail(`End: back at the end, no button - the thread stopped at ${await pg.ev(stopped)}\n${e.message}`));
+    // CI-48951203380: the hold ended at the first scrollend - the jump's own (an instant scroll fires one) - and a glide's rest after it pulled
+    // the thread 103 px short with the button. A scroll that no input of his started (here: the rest, after End's scrollends) keeps the end
+    await pg.ev(frames); await pg.ev(frames); await pg.ev(`(() => { document.getElementById('thread').scrollTop -= 103; return true; })()`);
+    await pg.until(`(() => { const s = document.getElementById('thread'); return s.scrollHeight - s.scrollTop - s.clientHeight < 4 && document.querySelector('#cwin .chat-newest').hidden; })()`, 5000)
+      .catch(async e => assert.fail(`a rest after End's scrollend: the end held, no button - the thread stopped at ${await pg.ev(stopped)}\n${e.message}`));
     await key({ key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 }); assert.equal(await pg.ev(`document.activeElement?.id`), 'cw-text', 'Tab goes on to the box');
+    const g = JSON.parse(await pg.ev(endOf)); await pg.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x, y: g.boxTop + 120, deltaX: 0, deltaY: -600 });
+    assert.ok(await pg.until(`!document.querySelector('#cwin .chat-newest').hidden`, 5000), `his wheel ends the hold: a scroll up shows the button - ${await pg.ev(stopped)}`);
     assert.equal(await pg.ev(`document.documentElement.scrollWidth <= innerWidth + 1`), true, 'no sideways scroll');
   } finally { await pg.close(); await f.done(); }
 }
