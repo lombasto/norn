@@ -14,6 +14,8 @@ import { sendMail } from '../engine/lib/mail.mjs';
 import { threadFile } from '../engine/lib/chatact.mjs';
 import { snap, newSnap, readTextA } from '../engine/lib/fsnap.mjs';
 import { FAKE_CHAT } from '../engine/lib/harness/fake.mjs';
+import { META_BIN } from '../engine/lib/rustbin.mjs';
+import { fwd } from '../engine/lib/config.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 import { fixture } from './helpers/dash-fixture.mjs';
 
@@ -23,9 +25,11 @@ const MCP = { name: 'norn', command: '/x/node', args: ['/m/norn.mjs', 'mcp', '--
 const CHAT_O = { exe: '/x/claude', model: 'claude-opus-5-5', effort: 'high', session_id: '11111111-2222-4333-8444-555555555555', mcp: MCP,
   system: 'ROLE PACK', cwd: '/s/chat', addDirs: ['/r/root'] };
 
+// the read hook's program (chat-read-guard S1) names this machine's node and Norn: the golden holds <node> and <norn>
+const placed = c => ({ ...c, args: c.args.map(a => a.split(fwd(process.execPath)).join('<node>').split(fwd(META_BIN)).join('<norn>')) });
 test('golden: the claude chat command lines (new session / resume) and the fake one; every claude flag is in its recorded --help', () => {
   const c = adapterFor('claude'), f = adapterFor('fake');
-  const got = { 'claude-new': c.chatCommand(CHAT_O), 'claude-resume': c.chatCommand({ ...CHAT_O, resume: true }), 'claude-no-mcp': c.chatCommand({ ...CHAT_O, mcp: null, addDirs: [] }),
+  const got = { 'claude-new': placed(c.chatCommand(CHAT_O)), 'claude-resume': placed(c.chatCommand({ ...CHAT_O, resume: true })), 'claude-no-mcp': placed(c.chatCommand({ ...CHAT_O, mcp: null, addDirs: [] })),
     fake: { ...f.chatCommand(CHAT_O), exe: '<node>', args: f.chatCommand(CHAT_O).args.map(a => (a.endsWith('fake-chat.mjs') ? '<fake-chat>' : a)) } };
   if (process.env.UPDATE_GOLDEN) fs.writeFileSync(GOLD, JSON.stringify(got, null, 1) + '\n');
   assert.deepEqual(got, JSON.parse(fs.readFileSync(GOLD, 'utf8')));
