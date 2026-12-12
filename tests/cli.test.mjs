@@ -81,7 +81,7 @@ test('checkin add waiver keeps --q: refuses an open question, records the owner 
 
 test('answer / apply / supersede / list / show round trip', () => {
   const s = tmp();
-  assert.equal(run(s, 'checkin', 'rec', 'add', 'question', '--lane', 'gen', '--title', 'T', '--option', 'a|A', '--option', 'b|B').out, 'Q-1');
+  assert.equal(run(s, 'checkin', 'rec', 'add', 'question', '--lane', 'gen', '--title', 'T', '--option', 'a|A', '--option', 'b|B', '--recommend', 'a|why').out, 'Q-1');
   assert.equal(run(s, 'owner', 'rec', 'answer', 'Q-1', '--choice', 'b', '--text', 'b, because', '--via', 'chat').code, 0);
   const d = run(s, 'checkin', 'rec', 'add', 'decision', '--lane', 'gen', '--question', 'T', '--choice', 'b', '--why', 'owner', '--answers', 'Q-1', '--notify');
   assert.equal(d.out, 'DEC-1', d.err);

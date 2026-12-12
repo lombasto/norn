@@ -37,7 +37,7 @@ test('a check-in never rules an owner_only Q: decision --answers refused for che
 
 test('CLI: --owner-only stored; checkin --answers on it exits 2, controller exits 0', () => {
   const s = tmp();
-  const add = cli('rec', 'add', 'question', '--state', s, '--as', 'checkin', '--lane', 'gen', '--title', 'Art pick', '--option', 'a|Well-knot|', '--option', 'b|Braid|', '--owner-only');
+  const add = cli('rec', 'add', 'question', '--state', s, '--as', 'checkin', '--lane', 'gen', '--title', 'Art pick', '--option', 'a|Well-knot|', '--option', 'b|Braid|', '--no-recommend', 'a taste', '--owner-only');
   assert.equal(add.status, 0, add.stderr); assert.equal(add.stdout.trim(), 'Q-1');
   assert.equal(loadState(s).items['Q-1'].data.owner_only, true);
   const plain = cli('rec', 'add', 'question', '--state', s, '--as', 'checkin', '--lane', 'gen', '--title', 'Plain', '--option', 'a|A|');
