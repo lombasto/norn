@@ -57,16 +57,16 @@ export function createChatView({ doc = globalThis.document, get, frame = fn => g
   // B10c (CI-48437430531): End on the scroller or its foot is the button's act. The browser's End is a smooth scroll to the end as it stood at
   // the press: a row that grew in its flight (not yet "at the end", so nothing followed) left the thread short of the end it asked for
   // (measured in Edge: a row 40 or 120 px taller 30 ms after End). end-hold S1: a jump made while a scroll still glides (Page Up, End in its
-  // flight) is pulled back by the glide's rest, applied after it (43 to 152 px short). So the jump holds the end (going) until the scroll
-  // rests: set only when a scrollend will come (a scroll in flight, or the jump moved the place), so it never outlives the scroll and pulls
-  // him back from a later scroll up; at scrollend the end is taken again, held on only if that moved the place (its own scrollend follows).
-  // A browser with no scrollend never holds (the jump alone)
+  // flight) is pulled back by the glide's rest, applied after it (43 to 152 px short). CI-48951203380: a hold ended at scrollend ended at the
+  // jump's own (an instant scroll fires one), and the rest after it left the thread 103 px short with the button. So the jump holds the end
+  // (going) until his next input on the thread (a wheel, a touch, a press, a key other than End): a scroll in the hold is no scroll of his
+  // (a glide's rest, a late row) and takes the end again; his own scroll up always starts with an input, which ends the hold first
   root.tabIndex = -1; foot.tabIndex = -1;
-  let going = false, moving = false;   // going: End's hold; moving: a scroll in flight (a scroll event since the last scrollend)
-  const latest = () => { const t = root.scrollTop; pin = { top: t, end: true }; toEnd(); badge(); going = 'onscrollend' in root && (moving || root.scrollTop !== t); };
-  root.addEventListener('scrollend', () => { moving = false; if (!going) return; const t = root.scrollTop; toEnd(); going = root.scrollTop !== t; });
-  root.addEventListener('keydown', e => { if (e.target !== root && e.target !== foot) return;   // End in a row's field moves its caret
-    if (e.key === 'Tab' && !e.shiftKey && e.target === root) foot.focus({ preventScroll: true }); else if (e.key === 'End' && !e.shiftKey && !e.altKey) { e.preventDefault(); latest(); } });
+  let going = false;   // End's hold
+  const latest = () => { pin = { top: root.scrollTop, end: true }; toEnd(); badge(); going = true; }, his = () => { going = false; };
+  for (const k of ['wheel', 'touchstart', 'pointerdown']) root.addEventListener(k, his, { passive: true });
+  root.addEventListener('keydown', e => { if (e.target !== root && e.target !== foot) return his();   // End in a row's field moves its caret
+    if (e.key === 'End' && !e.shiftKey && !e.altKey) { e.preventDefault(); latest(); return; } his(); if (e.key === 'Tab' && !e.shiftKey && e.target === root) foot.focus({ preventScroll: true }); });
   nb.addEventListener('click', () => { latest(); root.focus({ preventScroll: true }); });
   let project = null, fold = chatFold(), cursor = 0, next = 0, loading = null, early = [], st = {}, filter = 'all', side = [], seq = 0;
   const rows = new Map(), liveTools = new Map(), turns = [];   // key -> { e, li }; a tool id -> its row's key (a live start before its line)
@@ -212,8 +212,9 @@ export function createChatView({ doc = globalThis.document, get, frame = fn => g
   }
   more.addEventListener('click', () => older());
   // B9: his scroll sets the place; a hidden root (display: none, minimized or the sheet's other tab) reads 0 and is not his scroll. In End's
-  // hold (going) the place is the end he asked for, wherever the glide's rest put it: scrollend takes it
-  root.addEventListener('scroll', () => { if (!root.clientHeight) return; moving = true; pin = { top: root.scrollTop, end: going || root.scrollHeight - root.scrollTop - root.clientHeight < END }; badge(); if (root.scrollTop < 40) older(); });
+  // hold (going) the place is the end he asked for, wherever the glide's rest put it: the scroll takes it again
+  root.addEventListener('scroll', () => { if (!root.clientHeight) return; if (going && root.scrollHeight - root.scrollTop - root.clientHeight > 1) toEnd();
+    pin = { top: root.scrollTop, end: going || root.scrollHeight - root.scrollTop - root.clientHeight < END }; badge(); if (root.scrollTop < 40) older(); });
   /** a state stream `chat` event: { project, i, line } | { project, live } */
   function event(d) {
     if (!d || d.project !== project) return;
