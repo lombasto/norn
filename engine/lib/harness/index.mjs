@@ -62,7 +62,7 @@ export const checkinExecutors = () => Object.entries(BUILTIN).filter(([n]) => !c
 /** The words of a member whose family has no program in machine.json (the walk and doctor print one sentence). */
 export const noExeWhy = family => `no ${family} executable (machine.json; run norn setup)`;
 
-const CAP_COLS =['fork', 'hooks', 'resume_style', 'noninteractive', 'chat'];
+const CAP_COLS = ['fork', 'hooks', 'resume_style', 'noninteractive', 'chat'];
 /**
  * `norn executors --caps`: one row per built-in (not fake), shipped preset and (with a project) typed project executor:
  * { name, kind: builtin | preset | project, family, detected (preset / cli: the exe found; else null), version, listed (preset:
