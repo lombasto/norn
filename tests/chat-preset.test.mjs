@@ -201,11 +201,11 @@ test('S8a (h) the posture: both entries are seats; raw shell off or ask refuses 
 
 const walk = d => fs.readdirSync(d, { withFileTypes: true }).flatMap(e => e.isDirectory() ? walk(path.join(d, e.name)) : [path.join(d, e.name)]);
 test('S8a (i) the key: in no file below the state folder, in no argument of any start; the CLI saw it in its environment', async () => {
-  const p = proj(), starts = [];
-  for (const ex of ['mycli', 'cold']) { const chat = await mk(p, ex, { starts }); try { await sayIdle(chat, `hi ${ex}`); } finally { await chat.close(); } }
-  for (const f of walk(p.state)) assert.ok(!fs.readFileSync(f, 'utf8').includes(KEY), f);
+  const ps = [proj(), proj()], starts = [];
+  for (const [i, ex] of [[0, 'mycli'], [1, 'cold']]) { const chat = await mk(ps[i], ex, { starts }); try { await sayIdle(chat, `hi ${ex}`); } finally { await chat.close(); } }
+  for (const f of ps.flatMap(p => walk(p.state))) assert.ok(!fs.readFileSync(f, 'utf8').includes(KEY), f);
   assert.equal(starts.length, 2); assert.ok(!starts.flat().some(a => a.includes(KEY)));
-  assert.equal(got(p)[0].key, KEY.length);
+  assert.equal(got(ps[1])[0].key, KEY.length);
 });
 
 // ---------- the server: the seat rows ----------
