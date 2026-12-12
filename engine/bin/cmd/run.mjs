@@ -38,6 +38,7 @@ import { endCheck, slopPrompt, projectSlop } from '../../lib/slop/runend.mjs';
 import { RUST_PARTS, ensureParts, partsOf, graphReads } from '../../lib/rustbin.mjs';
 import { voiceRoute } from '../../lib/slop/voice.mjs';
 import { scopeCheck, denyJson } from '../../lib/scope.mjs';
+import { readRefusal, FILE_RO } from '../../lib/chatact.mjs';
 import { PauseError, setPause, pauseRuns, pickHalf, nearEndMin, resumeRun, resumeAll, pausedHandoffs } from '../../lib/pause.mjs';
 import { PAUSE_MODES, pauseFiles, readPause } from '../../lib/pausemode.mjs';
 import { NORN_BIN, shapeUsage, readJsonFile, where, afterOf, callerPath, briefNotes, briefMergeWt, itemFit, linkItem, roadView, fillOutside, fillIfQueued, readPrice, handoffOf, whole } from './shared.mjs';
@@ -479,6 +480,20 @@ export function scopeCmd(argv, env, out, err) {
   return 0;
 }
 
+// ---------- chat-read-guard S1: norn read-guard (the chat's PreToolUse hook on the CLI's read tools; payload on stdin) ----------
+export const READ_GUARD_USAGE = 'norn read-guard    (the PreToolUse hook of the controller chat: the payload on stdin; a read of a secret place, or a call it cannot read, prints the deny JSON with its reason; exit 0)';
+
+// the CLI asks no leave for a read inside its working folders, so norn_approve never sees it: this hook judges every call by the same
+// rule (readRefusal). No state, project or run: the payload's cwd is the chat's. Fails closed: a call it cannot read is refused
+export function readGuardCmd(argv, env, out, err) {
+  if (argv.length) return fail(err, 'unexpected ' + argv[0], READ_GUARD_USAGE);
+  let p; try { p = JSON.parse(fs.readFileSync(0, 'utf8')); } catch { p = null; }
+  const why = !p?.tool_name ? 'the read check could not read the call (the hook payload is no JSON or names no tool) - refused, as keys and tokens are never reachable from a chat'
+    : FILE_RO.has(p.tool_name) ? readRefusal(p.tool_name, p.tool_input ?? {}, p.cwd || process.cwd()) : null;
+  if (why) out(denyJson(why));
+  return 0;
+}
+
 export const MAIL_USAGE = 'norn mail send --to RUN-n|lane:L|role:checkin|role:controller --subject S (--body B (<= 2 KB) | --body-file F) [--urgent] [--as checkin|controller]'
   + '  |  norn mail check [--inject] [--run RUN-n (your own run) | --to role:controller]  |  norn mail ack MAIL-n [MAIL-m ...]  |  norn mail list [--to X] [--open] [--json]'
   + '    [--project project.json | --state D]    (a run speaks as itself: META_RUN_ID; --inject = the PostToolUse hook output, always exit 0;'
@@ -584,6 +599,7 @@ export const COMMANDS = {
   pause: { run: (a, e, o, r) => pauseCmd(a, e, o, r), usage: PAUSE_USAGE, help: [['Every day', 60, 'norn pause                       pause check-ins / hold the queue / pause everything; pause a run safely (it hands off)']] },
   resume: { run: (a, e, o, r) => pauseCmd(a, e, o, r, { resume: true }), usage: RESUME_USAGE, help: [['Every day', 70, 'norn resume                      resume a paused hand-off (at the front), or --all: release the pause']] },
   scope: { run: scopeCmd, usage: SCOPE_USAGE, help: [['Plumbing', 150, 'norn scope                       the PreToolUse hook: what a run may touch']] },
+  'read-guard': { run: readGuardCmd, usage: READ_GUARD_USAGE, help: [['Plumbing', 155, 'norn read-guard                  the chat\'s PreToolUse hook: no read of a key or token']] },
   mail: { run: mailCmd, usage: MAIL_USAGE, help: [['Inside a run', 30, 'norn mail                        messages between runs, the check-in and the controller']] },
   wait: { run: waitCmdCli, usage: WAIT_USAGE, help: [['Every day', 110, 'norn wait                        the controller\'s wake: block until a run, PR, main, question, the owner or mail moves']] },
 };
