@@ -157,7 +157,7 @@ test('S2 (h) a takeover from turns to stream: the leaving executor answers the h
     const s2 = next(chat, l => l.kind === 'segment' && l.n === 2), ans = next(chat, l => l.kind === 'turn' && l.seg === 2);
     chat.send('what now?');
     const seg2 = await s2; await ans;
-    const roll = lines(p).slice(from).filter(l => ['handoff', 'stop', 'takeover', 'segment', 'start'].includes(l.kind)).map(l => [l.kind, l.phase ?? l.why ?? l.executor]);
+    const roll = lines(p).slice(from).filter(l => ['handoff', 'stop', 'takeover', 'segment', 'start'].includes(l.kind)).map(l => [l.kind, l.phase ?? l.why ?? l.executor ?? null]);
     assert.deepEqual(roll, [['handoff', 'turn'], ['start', 'other'], ['handoff', 'done'], ['takeover', null], ['segment', 'takeover'], ['start', 'fake']]);
     assert.equal(lines(p).slice(from).find(l => l.kind === 'start').resume, true);
     assert.match(sent(p, sid1).at(-1), /^NORN HAND-OFF \(from Norn, not the owner\): the owner is moving this chat to fake\./);
