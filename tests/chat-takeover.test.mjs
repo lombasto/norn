@@ -420,7 +420,7 @@ test('S10a (n) the page: the divider for limit (with its reset) and login; a gat
   const rows = seats10({ gated: true }), st = { executor: 'fake', first: 'other', model: 'fake-m', effort: 'high', pick: null, defaults: { model: 'fake-m', effort: 'high' },
     choices: { models: ['fake-m'], efforts: ['high'], executors: rows }, raw_shell: 'off', why: null };
   const html = chatHead(st);
-  assert.ok(html.includes(`<option value="other" title="${GATE.why}">other (cannot run now)</option>`), 'a choice, its words the title');
+  assert.ok(html.includes(`<option value="other" title="its usage limit is reached, resets ${fmtTime(UNTIL)}">other (cannot run now)</option>`), 'a choice, its words the title (S10b: the reset in local time)');
   assert.doesNotMatch(html, /Norn moved this chat here/);
   assert.match(chatHead({ ...st, moved: { from: 'other', cause: 'limit', until: UNTIL } }), /Norn moved this chat here from other: its usage limit is reached/);
   const row = JSON.stringify(settingsFor().find(s => s.key === 'controller_executors'));
@@ -487,7 +487,7 @@ test('S10b (c) stream: a second message typed during the failing turn - both ans
     await s2;
     for (const t0 = Date.now(); lines(p).filter(l => l.kind === 'turn' && l.seg === 2).length < 2; await sleep(50)) if (Date.now() - t0 > 15000) assert.fail('two answers in segment 2');
     const got = sent(p, segs(p)[1].session_id);
-    assert.equal(got.length, 2); assert.match(got[0], /two$/); assert.equal(got[1], 'three');
+    assert.equal(got.length, 2); assert.match(got[0], /two$/); assert.match(got[1], /three$/); assert.doesNotMatch(got[1], /two/);
     assert.equal(lines(p).filter(l => l.kind === 'owner').length, 3, 'no second owner line');
   } finally { await chat.close(); }
 });
