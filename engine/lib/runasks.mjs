@@ -12,7 +12,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { loadState, record, RecordError } from './records.mjs';
 import { ownerAsks, laneRuns } from './laneout.mjs';
-import { openFromSource } from './qsource.mjs';
+import { openFromSource, pickOf } from './qsource.mjs';
 import { fwd } from './config.mjs';
 import { readText as read } from './harness/common.mjs';
 
@@ -29,6 +29,12 @@ export function unqueued(briefs, dir, items) {
   return briefs.filter(b => fs.existsSync(path.join(dir, b)) && !lanes.has(b.replace(/^brief-|\.md$/gi, '')) && !runs.some(r => path.basename(String(r.data.brief)).toLowerCase() === b.toLowerCase()));
 }
 
+// AS3 (RM-b-111): a stopped run's question names its pick at the source - the option its notes' STOPPED section or its end.why names
+// ("I would take `resume`", pickOf), else the engine's default, this: no recommendation, its why said (never a star guessed from wording)
+const STOP_OPTS = [{ key: 'resume', text: 'Resume the lane: a run continues from its notes with your ruling' }, { key: 'accept', text: 'Accept where it stopped: nothing more on this lane' }];
+const STOP_NO_PICK = 'the run named neither resume nor accept; whether the lane goes on is a ruling on what it stopped on';
+const stopPick = (a, r) => { const k = pickOf(`${a.text} ${r.end?.why ?? ''}`, STOP_OPTS.map(o => o.key));
+  return k ? { recommend: { key: k, why: 'the run names it', from: 'source' } } : { recommend_none: STOP_NO_PICK }; };
 /** a ruling ask's options as the launcher posts them: its own list, else the default the notes name (rec) and its alternatives; the done gate reads the same */
 export const rulingOpts = a => (a.options?.length ? a.options : a.default ? [{ key: 'default', text: a.default, rec: true }, ...a.alts.map((t, i) => ({ key: `alt${i + 1}`, text: t }))] : []);
 /**
@@ -57,7 +63,7 @@ function askEntries(r, items, { dir = null, files = null } = {}) {
       }
       if (a.kind === 'stopped') {
         out.push({ a, name, data: { title: cut(`${lane}: stopped - ${a.text}`, 120), lane, body, origin, source: `${r.id} ${name}:${a.line}`, blocks: [], ask: { run: r.id, kind: a.kind },
-          options: [{ key: 'resume', text: 'Resume the lane: a run continues from its notes with your ruling' }, { key: 'accept', text: 'Accept where it stopped: nothing more on this lane' }] } });
+          options: STOP_OPTS, ...stopPick(a, r) } });
         continue;
       }
       const stageBrief = /^brief-/i.test(name) ? file : a.stage && fs.existsSync(path.join(d, `brief-${a.stage}.md`)) ? fwd(path.join(d, `brief-${a.stage}.md`)) : null;

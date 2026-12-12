@@ -7,7 +7,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { asksOwner } from './qshown.mjs';
 import { unanswered } from './qthread.mjs';
-import { record, loadState, kindOfId, kindNamed, RecordError, KINDS, holdOf, laneId, laneName, idNum } from './records.mjs';
+import { record, loadState, kindOfId, kindNamed, RecordError, KINDS, pickRefusal, holdOf, laneId, laneName, idNum } from './records.mjs';
 import { NID } from './nid.mjs';
 import { ConfigError, metaRoot, fwd, loadMachine, loadProject, expandVars } from './config.mjs';
 import { genAfterPolicy, projectNew, SetupError } from './setup.mjs';
@@ -143,9 +143,9 @@ export const TOOLS = [
     schema: obj({ q: S.str('Q-n'), text: S.str('owner words verbatim'), choice: S.str('option key') }, ['q', 'text']), run: answer },
   { name: 'norn_directive', profiles: CTL, description: "Record an OWNER directive (owner's words verbatim), optionally scoped to lanes.",
     schema: obj({ text: S.str('owner words verbatim'), scope: S.strs, expires: S.str('UTC time'), new: S.bool }, ['text']), run: directive },
-  { name: 'norn_question_add', profiles: CK, description: 'Ask the owner one question (options with cost, a recommendation); parks the lanes it blocks. owner_only = a taste / owner pick no check-in may rule.',
+  { name: 'norn_question_add', profiles: CK, description: 'Ask the owner one question; parks the lanes it blocks. 2+ options need recommend or recommend_none (why no pick), owner_only (no check-in rules it) too.',
     schema: obj({ lane: S.str(), title: S.str(), body: S.str('short markdown: a lead sentence, then bullets; ids bare (the Inbox links them), backticks only for code (a command, a path)'), options: { type: 'array', description: 'every real alternative (3-4 if they exist, never padded)', items: obj({ key: S.str(), text: S.str(), cost: S.str() }, ['key', 'text']) },
-      recommend: obj({ key: S.str(), why: S.str() }, ['key', 'why']), class: S.str('', { enum: ['i', 'ii', 'iii', 'iv', 'v'] }), blocks: S.strs, source: S.str(), owner_only: S.bool }, ['lane', 'title', 'options']), run: questionAdd },
+      recommend: obj({ key: S.str(), why: S.str() }, ['key', 'why']), recommend_none: S.str('no pick, said as a fact: why'), class: S.str('', { enum: ['i', 'ii', 'iii', 'iv', 'v'] }), blocks: S.strs, source: S.str(), owner_only: S.bool }, ['lane', 'title', 'options']), run: questionAdd },
   { name: 'norn_decision_add', profiles: CK, description: 'Record a controller decision (question, choice, why, cost, source).',
     schema: obj({ lane: S.str(), question: S.str(), choice: S.str(), why: S.str(), cost: S.str(), source: S.str(), answers: S.str('Q-n it answers (with owner_words: closes it in the same step)'), owner_words: S.str("the owner's words, verbatim (with answers)"), reply: S.str("your reply in that Q's thread (with answers): written before the answer in the same act"), not_an_answer: S.bool, notify: S.bool }, ['lane', 'question', 'choice', 'why']), run: decisionAdd },
   { name: 'norn_record_event', profiles: CK, description: `One event on a record: ${EVENTS.join(' | ')} (role-gated by the records core).`,
@@ -350,9 +350,10 @@ function directive(a, ctx) {
   return { text: e.id, data: { id: e.id } };
 }
 function questionAdd(a, ctx) {
-  const options = a.options.map(o => ({ key: o.key, text: o.text, cost: o.cost ?? '' }));
+  const options = a.options.map(o => ({ key: o.key, text: o.text, cost: o.cost ?? '' })), no = pickRefusal({ ...a, options }, { rec: 'recommend: { key, why }', none: 'recommend_none: "<why>"' });
+  if (no) bad(no);
   const e = write(ctx, { kind: 'question', ev: 'create', data: { title: a.title, lane: a.lane, ...(a.body !== undefined ? { body: a.body } : {}), options,
-    ...(a.recommend ? { recommend: { ...a.recommend, from: ctx.writer } } : {}), ...(a.class ? { class: a.class } : {}), blocks: a.blocks || [], ...(a.source ? { source: a.source } : {}), ...(a.owner_only !== undefined ? { owner_only: a.owner_only } : {}) } });
+    ...(a.recommend ? { recommend: { ...a.recommend, from: ctx.writer } } : {}), ...(a.recommend_none !== undefined ? { recommend_none: a.recommend_none } : {}), ...(a.class ? { class: a.class } : {}), blocks: a.blocks || [], ...(a.source ? { source: a.source } : {}), ...(a.owner_only !== undefined ? { owner_only: a.owner_only } : {}) } });
   return { text: e.id, data: { id: e.id } };
 }
 function decisionAdd(a, ctx) {
