@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { handle, context, TOOLS, refusal } from '../engine/lib/mcp.mjs';
-import { tierOf, promptTier, cliPlan, gitPlan, GIT_VERBS, drain, approvalsDir, readVerdict, threadFile, decide } from '../engine/lib/chatact.mjs';
+import { tierOf, promptTier, cliPlan, gitPlan, GIT_VERBS, drain, approvalsDir, outboxDir, readVerdict, threadFile, decide } from '../engine/lib/chatact.mjs';
 import { createChat, readThread } from '../engine/lib/chat.mjs';
 import { homeEvents, renderThread } from '../engine/dash/home.mjs';
 import { record, loadState } from '../engine/lib/records.mjs';
@@ -260,6 +260,13 @@ test('S0 a Read inside the project is allowed (the input passes through)', async
   assert.deepEqual(await ask(ctx, 'Read', { file_path: f('src/a.txt'), limit: 5 }), { behavior: 'allow', updatedInput: { file_path: f('src/a.txt'), limit: 5 } });
   assert.equal((await ask(ctx, 'Grep', { pattern: 'x', path: f('src') })).behavior, 'allow');
   assert.equal((await ask(ctx, 'Glob', { pattern: '**/*.txt', path: f('src') })).behavior, 'allow');
+});
+
+test('chat-read-guard S1: norn_show of a secret place inside a root is refused with the S0 words, no show event; a clean file is shown', async () => {
+  const { s, f, root } = secretTree(), ctx = ctxOf(s, { project: { name: 'p', root } }), shows = () => (fs.existsSync(outboxDir(s)) ? fs.readdirSync(outboxDir(s)).filter(x => /"show"/.test(fs.readFileSync(path.join(outboxDir(s), x), 'utf8'))).length : 0);
+  for (const x of ['local/budget.json', 'app/.env']) { const r = await call(ctx, 'norn_show', { path: f(x) }); assert.ok(r.isError, x); assert.match(txt(r), /never reachable from a chat/); }
+  assert.equal(shows(), 0, 'no show event holds a secret excerpt');
+  const ok = await call(ctx, 'norn_show', { path: f('src/a.txt') }); assert.ok(!ok.isError, txt(ok)); assert.equal(shows(), 1);
 });
 
 test('S0 a Settings change of chat_raw_shell from the chat is refused outright, not behind a card', async () => {
