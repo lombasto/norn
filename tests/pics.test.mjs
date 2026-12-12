@@ -7,8 +7,8 @@ import { picStrip, PIC_WHY, fileUrl } from '../engine/dash/pics.mjs';
 const A = 'C:/p/shots/a.png', B = '/srv/p/b one.webp';
 const n = (s, re) => (s.match(re) || []).length;
 
-test('S2a two shown pictures and one refused: two figures loaded through /api/file in a new-tab link, one reason line, no refused path', () => {
-  const h = picStrip({ shown: [A, B], out: [{ name: 'secret.png', why: 'outside' }] }, 'kes trel');
+test('S2a two shown pictures and one refused: two figures loaded through /api/file in a new-tab link, one reason line, no refused path', t => {
+  const h = picStrip({ shown: [A, B], out: [{ name: 'secret.png', why: 'outside' }] }, 'kes trel'); t.diagnostic(h);
   assert.match(h, /^<div class="pics">/); assert.equal(n(h, /<figure class="pic">/g), 2);
   for (const p of [A, B]) assert.ok(h.includes(`<img src="${fileUrl('kes trel', p).split('&').join('&amp;')}" loading="lazy"`), `${p} through /api/file`);
   assert.ok(fileUrl('kes trel', B).includes(encodeURIComponent(B)) && fileUrl('kes trel', B).includes('project=kes%20trel'), 'project and path encoded');
