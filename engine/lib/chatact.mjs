@@ -34,9 +34,11 @@ function secretName(name, parent) {
   if (name === '.credentials.json' || (name === 'auth.json' && parent === '.codex')) return "a harness's credential file";
   return null;
 }
+// Windows: x:stream names a stream of the file x (.env:Zone.Identifier is a part of .env) - a place is judged by the file's own name
+const fileOf = name => (process.platform === 'win32' ? name.split(':')[0] : name);
 /** why the real path p is (or lies inside) a secret place, else null */
 export function secretOf(p) {
-  const r = path.resolve(p), root = path.parse(r).root, parts = r.slice(root.length).split(path.sep).filter(Boolean);
+  const r = path.resolve(p), root = path.parse(r).root, parts = r.slice(root.length).split(path.sep).filter(Boolean).map(fileOf);
   for (let i = 0; i < parts.length; i++) { const w = secretName(parts[i], parts[i - 1]); if (w) return { why: w, at: path.join(root, ...parts.slice(0, i + 1)) }; }
   return null;
 }

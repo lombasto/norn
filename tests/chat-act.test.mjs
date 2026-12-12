@@ -429,6 +429,12 @@ test('S7 (f) Windows: another case, the stream spelling, a trailing dot or space
   const { ctx, f, root } = rooted();
   for (const x of ['LOCAL\\BUDGET.JSON', 'APP\\.ENV']) { const r = await call(ctx, 'norn_read', { path: `${root}\\${x}` }); assert.ok(r.isError, x); assert.match(txt(r), /never reachable from a chat/, x); }
   for (const x of ['app\\.env::$DATA', 'app\\.env.', 'app\\.env ']) { const r = await call(ctx, 'norn_read', { path: `${root}\\${x}` }); assert.ok(r.isError, x); assert.ok(!txt(r).includes(NEEDLE), x); }
+  // a named stream of a secret file is a part of that file (.env:Zone.Identifier): judged by the file's own name, on every route
+  let streams = true; try { fs.writeFileSync(`${f('app/.env')}:probe`, `FAKE=${NEEDLE}`); } catch { streams = false; t.diagnostic('this volume has no named streams: the stream spelling is not tried'); }
+  if (streams) for (const x of ['app\\.env:probe', 'app\\.env:probe:$DATA']) {
+    const r = await call(ctx, 'norn_read', { path: `${root}\\${x}` }); assert.ok(r.isError, x); assert.match(txt(r), /a \.env file/, x); assert.ok(!txt(r).includes(NEEDLE), x);
+    assert.equal((await ask(ctx, 'Read', { file_path: `${root}\\${x}` })).behavior, 'deny', x);
+  }
   const cred = f('home/.claude/.credentials.json'), short = spawnSync('cmd', ['/d', '/c', `for %I in ("${cred}") do @echo %~sI`], { encoding: 'utf8', windowsHide: true, windowsVerbatimArguments: true }).stdout.trim();
   if (!short || short.toLowerCase() === cred.toLowerCase()) return t.diagnostic('this volume gives no 8.3 short name: the short spelling is not tried');
   const r = await call(ctx, 'norn_read', { path: short }); assert.ok(r.isError, short); assert.match(txt(r), /credential file/); assert.ok(!txt(r).includes(NEEDLE));
