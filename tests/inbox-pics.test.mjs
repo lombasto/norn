@@ -12,13 +12,14 @@ import { record } from '../engine/lib/records.mjs';
 import { inboxPanel } from '../engine/dash/pages/inbox.mjs';
 import { fixture } from './helpers/dash-fixture.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
+import { showRoots } from '../engine/lib/chatact.mjs';
 
 const PNG = Buffer.from('89504e470d0a1a0a0000000d4948445200000001000000010806000000', 'hex');
 const raw = (url, r) => new Promise((res, rej) => http.get(url + r, { agent: false }, x => { const b = []; x.on('data', c => b.push(c)); x.on('end', () => res({ status: x.statusCode, type: x.headers['content-type'] })); x.on('error', rej); }).on('error', rej));
 const card = (html, id) => html.match(new RegExp(`<article class="q openq" id="q-${id}">[\\s\\S]*?</article>`))?.[0] ?? '';
 const fwd = p => p.split('\\').join('/');
 
-test('I2 an option\'s picture inside the allowed roots is drawn; one outside is not; a picture is served through the file route, never a raw path in the page', async () => {
+test('S1c I2 an option\'s picture inside the allowed roots is drawn; one outside is not; a picture is served through the file route, never a raw path in the page', async () => {
   const f = await fixture();
   try {
     const inside = path.join(f.pa.root, 'shots', 'relief-a.png'), outside = path.join(mkTmp('i2-out-'), 'secret.png'), text = path.join(f.pa.root, 'shots', 'notes.txt');
@@ -26,19 +27,19 @@ test('I2 an option\'s picture inside the allowed roots is drawn; one outside is 
     const id = record(f.pa.state, { kind: 'question', ev: 'create', by: 'controller', data: { title: 'which relief look?', lane: 'gen',
       options: [{ key: 'a', text: 'the soft one', images: [inside, outside, text, 'shots/relative.png'] }, { key: 'b', text: 'no picture' }] } }).id;
     const r = await f.get('/api/inbox?project=kestrel'); assert.equal(r.status, 200);
-    const q = r.data.items.find(i => i.id === id), [a, b] = q.options;
-    assert.equal(a.images.length, 1, `only the picture inside the roots is carried (got ${JSON.stringify(a.images)})`);
-    assert.equal(fwd(fs.realpathSync.native(a.images[0])), fwd(fs.realpathSync.native(inside)));
-    assert.equal(a.images_out, 3, 'the three it withheld are counted: outside the roots, not an image, not an absolute path');
-    assert.ok(!b.images, 'an option with no pictures carries none');
-    assert.ok(!JSON.stringify(r.data).includes('secret.png'), 'the outside path is not in the answer');
+    const q = r.data.items.find(i => i.id === id), [a, b] = q.options, json = JSON.stringify(r.data), dir = path.dirname(outside);
+    assert.deepEqual(a.pics?.shown, [fwd(fs.realpathSync.native(inside))], `only the picture inside the roots is shown (got ${JSON.stringify(a.pics)})`);
+    assert.deepEqual(a.pics.out, [{ name: 'secret.png', why: 'outside' }, { name: 'notes.txt', why: 'image' }, { name: 'relative.png', why: 'absolute' }], 'the three it withheld: by name and why');
+    assert.ok(!b.pics, 'an option with no pictures carries none');
+    assert.ok(!/"images(_out)?"/.test(json), 'no row carries images or images_out');
+    for (const d of [dir, fwd(dir), JSON.stringify(dir).slice(1, -1)]) assert.ok(!json.includes(d), 'the outside folder is not in the answer');
     const ctx = { project: 'kestrel', now: Date.now() };
     for (const [home, html] of [['panel', card(inboxPanel('needs', r.data, ctx), id)]]) {
       const imgs = [...html.matchAll(/<img [^>]*src="([^"]*)"/g)].map(m => m[1].split('&amp;').join('&'));
       assert.equal(imgs.length, 1, `${home}: one picture drawn on option a`);
       assert.match(html, /<div class="opt" data-key="a"[\s\S]*?<img [^>]*src="\/api\/file\?project=kestrel&amp;path=[^"]*relief-a\.png"/, `${home}: on its option's card`);
       assert.ok(imgs.every(u => u.startsWith('/api/file?')), `${home}: every picture loads through /api/file (${imgs})`);
-      assert.ok(!html.includes('secret.png'), `${home}: the outside picture is not drawn`);
+      assert.ok(![path.dirname(outside), fwd(path.dirname(outside))].some(d => html.includes(d)), `${home}: the outside folder is not in the page`);
       assert.match(html, /3 pictures not shown/, `${home}: the card says pictures were withheld`);
       const got = await raw(f.url, imgs[0]); assert.equal(got.status, 200); assert.equal(got.type, 'image/png');
     }
@@ -59,5 +60,69 @@ test('I2 kill: a reply to his thread message is in the conversation\'s read in t
     const e = r.data.events.find(x => x.kind === 'question' && x.id === id);
     assert.deepEqual((e?.thread ?? []).map(x => [x.ev, x.text]), [['say', 'why sand?'], ['reply', 'it is the cheapest to render']], 'his message and the reply ride the question row the conversation reads');
     t.diagnostic(`the reply is in the read ${ms} ms after its record`);
+  } finally { await f.done(); }
+});
+
+// pictures-view S1: a question's body and its thread's messages carry `pics` too, judged by the one judge (routes/controller.mjs picOk)
+const png = x => { fs.mkdirSync(path.dirname(x), { recursive: true }); fs.writeFileSync(x, PNG); return fwd(x); };
+const ask = (f, data) => record(f.pa.state, { kind: 'question', ev: 'create', by: 'controller', data: { lane: 'gen', ...data } }).id;
+const rowOf = async (f, id) => (await f.get('/api/inbox?project=kestrel')).data.items.find(i => i.id === id);
+const realFwd = x => fwd(fs.realpathSync.native(x));
+
+test('S1d a question\'s body: the picture inside the roots is shown, the one outside is out by name and why', async () => {
+  const f = await fixture();
+  try {
+    const inside = png(path.join(f.pa.root, 'shots', 'in.png')), outside = png(path.join(mkTmp('s1d-out-'), 'out.png'));
+    const q = await rowOf(f, ask(f, { title: 'which?', body: `compare ${inside} with ${outside}` }));
+    assert.deepEqual(q.pics, { shown: [realFwd(inside)], out: [{ name: 'out.png', why: 'outside' }] });
+  } finally { await f.done(); }
+});
+
+test('S1e a thread message naming a picture carries pics: an open, a held and a resolved question\'s row', async () => {
+  const f = await fixture();
+  try {
+    const pic = png(path.join(f.pa.root, 'shots', 'e.png')), R = e => record(f.pa.state, { kind: 'question', ...e });
+    const open = ask(f, { title: 'open one' }); R({ ev: 'reply', id: open, by: 'checkin', data: { text: `see ${pic}` } });
+    const held = ask(f, { title: 'held one' }); R({ ev: 'say', id: held, by: 'dashboard', data: { text: 'and?', via: 'dashboard' } });
+    R({ ev: 'answer', id: held, by: 'dashboard', data: { text: 'go', via: 'dashboard' } }); R({ ev: 'reply', id: held, by: 'checkin', data: { text: `done: ${pic}` } });
+    const done = ask(f, { title: 'resolved one' }); R({ ev: 'say', id: done, by: 'dashboard', data: { text: `like ${pic}`, via: 'dashboard' } });
+    R({ ev: 'answer', id: done, by: 'dashboard', data: { text: 'ok', via: 'dashboard' } });
+    const items = (await f.get('/api/inbox?project=kestrel')).data.items;
+    for (const [id, type] of [[open, 'question'], [held, 'question'], [done, 'resolved']]) {
+      const row = items.find(i => i.id === id && i.type === type), m = row?.thread.find(x => String(x.text).includes(pic));
+      assert.deepEqual(m?.pics, { shown: [realFwd(pic)], out: [] }, `${type} ${id}: its message carries the picture`);
+      assert.ok(row.thread.filter(x => x !== m).every(x => !('pics' in x)), `${id}: a message naming none carries no pics`);
+    }
+  } finally { await f.done(); }
+});
+
+test('S1f a question naming no picture: no pics key on its row, its messages or its options', async () => {
+  const f = await fixture();
+  try {
+    const id = ask(f, { title: 'plain', body: 'no picture here', options: [{ key: 'a', text: 'yes' }, { key: 'b', text: 'no' }], recommend: { key: 'a' } });
+    record(f.pa.state, { kind: 'question', ev: 'say', id, by: 'dashboard', data: { text: 'hm', via: 'dashboard' } });
+    const q = await rowOf(f, id);
+    assert.ok(!('pics' in q)); assert.ok(q.thread.length && q.thread.every(x => !('pics' in x))); assert.ok(q.options.every(o => !('pics' in o)));
+  } finally { await f.done(); }
+});
+
+test('S1g one answer computes the show roots once for all its pictures, and not at all with none', async () => {
+  const f = await fixture();
+  try {
+    const nat = fs.realpathSync.native, counted = async fn => { let n = 0;
+      fs.realpathSync.native = function (...a) { if (/showRoots/.test(new Error().stack)) n++; return nat.apply(this, a); };
+      try { await fn(); } finally { fs.realpathSync.native = nat; } return n; };
+    assert.equal(await counted(() => f.get('/api/inbox?project=kestrel')), 0, 'no picture named: no roots');
+    const one = await counted(async () => showRoots(f.pa.state, f.pa)); assert.ok(one > 0);
+    for (const k of [1, 2, 3]) ask(f, { title: `q${k}`, body: `${png(path.join(f.pa.root, 'g', `${k}a.png`))} and ${png(path.join(f.pa.root, 'g', `${k}b.png`))}` });
+    assert.equal(await counted(() => f.get('/api/inbox?project=kestrel')), one, 'three questions, six pictures: the roots once');
+  } finally { await f.done(); }
+});
+
+test('S1h a picture under a local folder inside the root is out as secret', async () => {
+  const f = await fixture();
+  try {
+    const q = await rowOf(f, ask(f, { title: 'key?', body: `look ${png(path.join(f.pa.root, 'local', 'k.png'))}` }));
+    assert.deepEqual(q.pics, { shown: [], out: [{ name: 'k.png', why: 'secret' }] });
   } finally { await f.done(); }
 });
