@@ -405,3 +405,15 @@ test('S8b (y) a breach.json that holds no object (a hand edit) is no mark: one w
     assert.equal(warned.filter(w => w.includes('breach.json') && /read as no mark/.test(w)).length, 1, warned.join(' | '));
   } finally { process.off('warning', on); }
 });
+
+// ---------- any-controller S10b: seat.json, the hub's mark of a seat whose turn failed ----------
+test('S10b (k) seat.json is refused as the name of an entry\'s own file (a file Norn keeps in the chat folder)', () => {
+  assert.throws(() => loads({ x: scr({ system: { file: 'seat.json' } }) }), /executors\.x\.chat\.system\.file seat\.json is a file Norn keeps in the chat folder/);
+  assert.throws(() => loads({ x: scr({ mcp: { file: 'Seat.json' }, new: [SCRIPT] }) }), /executors\.x\.chat\.mcp\.file Seat\.json is a file Norn keeps in the chat folder/);
+});
+
+test('S10b (h) a breach ends the turn and marks no seat (Norn cut it: its turn is not read)', async () => {
+  const p = offProj(), chat = await mkOff(p);
+  try { await breach(p, chat); } finally { await chat.close(); }
+  assert.ok(!fs.existsSync(path.join(p.state, 'chat', 'seat.json')));
+});

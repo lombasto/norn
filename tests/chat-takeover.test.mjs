@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { createChat, readThread, attach, chatWalk, chatSeat } from '../engine/lib/chat.mjs';
+import { createChat, readThread, attach, chatWalk, chatSeat, seatMark } from '../engine/lib/chat.mjs';
 import { threadFile, requestApproval } from '../engine/lib/chatact.mjs';
 import { record } from '../engine/lib/records.mjs';
 import { homeEvents, renderThread, chatState, chatParts, sentState, chatHead } from '../engine/dash/home.mjs';
@@ -275,7 +275,7 @@ test('S3 (k) a second pick before the first message of the new segment: the hand
 const UNTIL = '2026-12-12T11:00:00.000Z', GATE = { gated: true, cause: 'limit', until: UNTIL, why: 'its usage limit is reached (resets 11:00Z)' };
 const seats10 = st => [{ name: 'fake', label: 'fake', ok: true, models: ['fake-m'], model: 'fake-m' },
   { name: 'other', label: 'other', ok: !st.bad, ...(st.bad ? { why: 'its key variable NORN_TEST_KEY is not set', cause: 'signin' } : st.gated ? GATE : {}), models: ['other-model'], model: 'other-model', exe: process.execPath }];
-const walked = st => () => { const rows = seats10(st), { seat, skipped, why } = chatWalk(st.list, rows);
+const walked = (st, fix = r => r) => () => { const rows = seats10(st).map(fix), { seat, skipped, why } = chatWalk(st.list, rows);
   return { list: st.list, executor: seat?.name ?? null, exe: seat?.exe, model: seat?.model ?? null, skipped, ...(why ? { why } : {}), effort: 'high', idleMs: 60000, rawShell: 'off',
     context: { no_new_step_k: 90, handoff_k: 110, hard_max_k: 150 }, choices: { models: seat?.models ?? [], efforts: ['low', 'high'], alias: {}, executors: rows } }; };
 const mk10 = (p, st, spawned, x = {}) => createChat({ project: p, config: walked(st), spawnFn: guarded(spawned), env: { ...process.env, NORN_TEST_KEY: KEY }, ...x });
@@ -420,11 +420,284 @@ test('S10a (n) the page: the divider for limit (with its reset) and login; a gat
   const rows = seats10({ gated: true }), st = { executor: 'fake', first: 'other', model: 'fake-m', effort: 'high', pick: null, defaults: { model: 'fake-m', effort: 'high' },
     choices: { models: ['fake-m'], efforts: ['high'], executors: rows }, raw_shell: 'off', why: null };
   const html = chatHead(st);
-  assert.ok(html.includes(`<option value="other" title="${GATE.why}">other (cannot run now)</option>`), 'a choice, its words the title');
+  assert.ok(html.includes(`<option value="other" title="its usage limit is reached, resets ${fmtTime(UNTIL)}">other (cannot run now)</option>`), 'a choice, its words the title (S10b: the reset in local time)');
   assert.doesNotMatch(html, /Norn moved this chat here/);
   assert.match(chatHead({ ...st, moved: { from: 'other', cause: 'limit', until: UNTIL } }), /Norn moved this chat here from other: its usage limit is reached/);
   const row = JSON.stringify(settingsFor().find(s => s.key === 'controller_executors'));
   assert.ok(row.includes('or by itself to the next one in this list when the one it is on cannot run (out of quota, signed out, its program or key not found, its own tools not held)'));
   assert.ok(row.includes('When a chat under way moves to it, by your pick or by itself, the hand-off and the last turns go to it too.'));
   assert.doesNotMatch(row, /moves only when/, 'the old sentence is gone');
+});
+
+// ---------- any-controller S10b: the chat reads its own failed turn, marks the seat, and S10a's rule moves it ----------
+// the fake fails a seat by its file (fake-fail.json in the chat folder); the rows read the hub's mark as chatSeats does (after a hard why and a gate)
+const reset = () => Math.floor(Date.now() / 1000) + 3600, LIMIT = e => `Claude AI usage limit reached|${e}`, SIGNIN = 'Invalid API key · Please run /login';
+const failFile = p => path.join(p.state, 'chat', 'fake-fail.json'), seatFile = p => path.join(p.state, 'chat', 'seat.json');
+const failWith = (p, f) => { fs.mkdirSync(path.dirname(failFile(p)), { recursive: true }); fs.writeFileSync(failFile(p), JSON.stringify({ 'other-model': f })); };
+const marks = p => { try { return JSON.parse(fs.readFileSync(seatFile(p), 'utf8')).marks; } catch { return null; /* no seat.json yet (or being renamed into place): no mark, the caller polls again */ } };
+const markFix = (p, clock) => r => { const m = !r.why && !r.gated && seatMark(p, r.name, clock()); return m ? { ...r, gated: true, cause: m.cause, until: m.until, why: `marked ${m.cause}`, mark: true } : r; };
+const mkS = (p, st, spawned, x = {}) => createChat({ project: p, config: walked(st, markFix(p, x.now ?? Date.now)), spawnFn: x.spawnFn ?? guarded(spawned), env: { ...process.env, NORN_TEST_KEY: KEY }, ...x });
+const TURNS = { ...OTHER, caps: { chat: 'turns' } }, projT = () => ({ ...proj(), executors: { other: TURNS } });
+const waitMark = async p => { for (const t0 = Date.now(); !marks(p)?.other; await sleep(50)) if (Date.now() - t0 > 10000) assert.fail('no mark in seat.json'); return marks(p).other; };
+const answeredIn = (p, n, re) => sent(p, segs(p)[n - 1].session_id).filter(m => re.test(m));
+// (a), (i): one ok turn on other, then its turn fails with a limit text: the mark, the move, the message answered on fake
+let limitRun = null;
+const limitMove = () => (limitRun ??= (async () => {
+  const p = proj(), spawned = [], st = { list: ['other', 'fake'] }, chat = await mkS(p, st, spawned), e = reset();
+  try {
+    await say(chat, 'thread: fix the water');
+    failWith(p, { error: LIMIT(e) });
+    const from = lines(p).length, ans = next(chat, l => l.kind === 'turn' && l.seg === 2);
+    chat.send('two'); await ans;
+    return { p, e, mark: await waitMark(p), after: lines(p).slice(from) };
+  } finally { await chat.close(); }
+})());
+
+test('S10b (a) stream: the turn fails with a usage limit: the mark (limit, until from the epoch), a forced hand-off, the takeover with until, the message answered once in segment 2', async () => {
+  const { p, e, mark, after } = await limitMove(), until = new Date(e * 1000).toISOString();
+  assert.deepEqual([mark.cause, mark.until], ['limit', until]);
+  assert.deepEqual(after.filter(l => l.kind === 'handoff').map(l => [l.phase, l.forced]), [['done', true]]);
+  const tk = after.filter(l => l.kind === 'takeover');
+  assert.equal(tk.length, 1); assert.deepEqual([tk[0].by, tk[0].cause, tk[0].until, tk[0].to.executor], ['norn', 'limit', until, 'fake']);
+  assert.equal(after.filter(l => l.kind === 'owner').length, 1, 'no second owner line');
+  const got = answeredIn(p, 2, /two$/);
+  assert.equal(got.length, 1); assert.match(got[0], /Its last turn failed \(limit\)\. It may have acted before it failed: read the records before you repeat a step\./);
+});
+
+test('S10b (b) turns: the process prints a sign-in text on stderr and exits 1: cause login, until in 60 min, the message answered on fake', async () => {
+  const p = projT(), spawned = [], chat = await mkS(p, { list: ['other', 'fake'] }, spawned);
+  try {
+    await say(chat, 'thread: one');
+    failWith(p, { stderr: SIGNIN, code: 1 });
+    const ans = next(chat, l => l.kind === 'turn' && l.seg === 2), t0 = Date.now();
+    chat.send('two'); await ans;
+    const m = await waitMark(p);
+    assert.equal(m.cause, 'login'); assert.ok(Math.abs(Date.parse(m.until) - t0 - 60 * MIN) < 30000, m.until);
+    assert.equal(answeredIn(p, 2, /two$/).length, 1);
+  } finally { await chat.close(); }
+});
+
+test('S10b (c) stream: a second message typed during the failing turn - both answered on fake, once each, in order', async () => {
+  const p = proj(), spawned = [], chat = await mkS(p, { list: ['other', 'fake'] }, spawned);
+  try {
+    await say(chat, 'thread: one');
+    failWith(p, { error: LIMIT(reset()) });
+    const s2 = next(chat, l => l.kind === 'segment' && l.n === 2);
+    chat.send('two'); chat.send('three');
+    await s2;
+    for (const t0 = Date.now(); lines(p).filter(l => l.kind === 'turn' && l.seg === 2).length < 2; await sleep(50)) if (Date.now() - t0 > 15000) assert.fail('two answers in segment 2');
+    const got = sent(p, segs(p)[1].session_id);
+    assert.equal(got.length, 2); assert.match(got[0], /two$/); assert.match(got[1], /three$/); assert.doesNotMatch(got[1], /two/);
+    assert.equal(lines(p).filter(l => l.kind === 'owner').length, 3, 'no second owner line');
+  } finally { await chat.close(); }
+});
+
+test('S10b (d) turns: a start that fails (spawn): cause exe, the message answered on fake', async () => {
+  const p = projT(), spawned = [], st = { list: ['other', 'fake'] }, g = guarded(spawned);
+  const chat = await mkS(p, st, spawned, { spawnFn: (exe, args, o) => { if (st.broken && args.includes('other-model')) throw new Error('spawn other ENOENT'); return g(exe, args, o); } });
+  try {
+    await say(chat, 'thread: one');
+    st.broken = true;
+    const ans = next(chat, l => l.kind === 'turn' && l.seg === 2);
+    chat.send('two'); await ans;
+    assert.equal((await waitMark(p)).cause, 'exe');
+    assert.equal(answeredIn(p, 2, /two$/).length, 1);
+  } finally { await chat.close(); }
+});
+
+test('S10b (e) one crash moves nothing; the second in a row moves (cause crash); an ok turn between resets the count', async () => {
+  const crash = async (chat, text) => { const s = next(chat, l => l.kind === 'stop' && l.why === 'exit'); chat.send(text); await s; };
+  const p = proj(), spawned = [], chat = await mkS(p, { list: ['other', 'fake'] }, spawned);
+  try {
+    await say(chat, 'thread: one');
+    failWith(p, { stderr: 'something broke', code: 1 });
+    await crash(chat, 'two'); await sleep(300);
+    assert.equal(marks(p)?.other, undefined); assert.ok(!lines(p).some(l => l.kind === 'takeover'), 'one crash moves nothing');
+    const ans = next(chat, l => l.kind === 'turn' && l.seg === 2);
+    chat.send('three'); await ans;
+    assert.equal((await waitMark(p)).cause, 'crash');
+  } finally { await chat.close(); }
+  const q = proj(), sq = [], c2 = await mkS(q, { list: ['other', 'fake'] }, sq);
+  try {
+    await say(c2, 'one');
+    failWith(q, { stderr: 'something broke', code: 1 }); await crash(c2, 'two');
+    fs.rmSync(failFile(q)); await say(c2, 'three');
+    failWith(q, { stderr: 'something broke', code: 1 }); await crash(c2, 'four'); await sleep(300);
+    assert.equal(marks(q)?.other, undefined); assert.ok(!lines(q).some(l => l.kind === 'takeover'), 'the ok turn reset the count');
+  } finally { await c2.close(); }
+});
+
+test('S10b (f) no other member: ONE Norn line in the words of the decision, no takeover, nothing waits; the next send goes to the same seat', async () => {
+  const p = proj(), spawned = [], chat = await mkS(p, { list: ['other'] }, spawned);
+  try {
+    await say(chat, 'one');
+    failWith(p, { error: LIMIT(reset()) });
+    const n = next(chat, l => l.kind === 'norn'); chat.send('two');
+    assert.equal((await n).text, 'other cannot go on: its usage limit is reached. No other executor of Settings › Controller executors can take the chat now: it is the only one in the list. Your message was not answered: send it again.');
+    await sleep(200);
+    assert.equal(chat.status().queued, 0); assert.equal(lines(p).filter(l => l.kind === 'norn').length, 1); assert.ok(!lines(p).some(l => l.kind === 'takeover'));
+    fs.rmSync(failFile(p)); await say(chat, 'three');
+    assert.deepEqual(segs(p).map(s => s.executor), ['other']); assert.equal(lines(p).filter(l => l.kind === 'turn').at(-1).ok, true);
+  } finally { await chat.close(); }
+});
+
+test('S10b (g) with the clock past until the row is open again; a turn that ends ok clears the mark and the file', async () => {
+  let t = Date.now();
+  const p = proj(), spawned = [], chat = await mkS(p, { list: ['other'] }, spawned, { now: () => t });
+  try {
+    await say(chat, 'one');
+    failWith(p, { error: LIMIT(reset()) });
+    const n = next(chat, l => l.kind === 'norn'); chat.send('two'); await n;
+    const m = await waitMark(p);
+    assert.ok(seatMark(p, 'other', t)); t = Date.parse(m.until) + 1; assert.equal(seatMark(p, 'other', t), null, 'open again');
+    fs.rmSync(failFile(p)); await say(chat, 'three');
+  } finally { await chat.close(); }
+  assert.deepEqual(marks(p), {}, 'the ok turn cleared it');
+});
+
+test('S10b (h) the owner\'s Stop, a hand-off turn that fails and an ok turn that says "usage limit reached" mark nothing', async () => {
+  const p = projT(), spawned = [], chat = await mkS(p, { list: ['other', 'fake'] }, spawned);
+  try {
+    await say(chat, 'one');
+    failWith(p, { stderr: LIMIT(reset()), code: 1, ms: 4000 });
+    const st = next(chat, l => l.kind === 'start'), cut = next(chat, l => l.kind === 'turn');
+    chat.send('two'); await st; await sleep(1000);
+    assert.equal(chat.interrupt(), true); assert.equal((await cut).subtype, 'interrupted');
+  } finally { await chat.close(); }
+  const q = proj(), sq = [], c2 = await mkS(q, { list: ['other', 'fake'] }, sq);
+  try {
+    await say(c2, `say ${LIMIT(reset())}`);
+    await say(c2, 'thread: two');
+    failWith(q, { error: LIMIT(reset()) });
+    c2.pick({ executor: 'fake' });
+    const ans = next(c2, l => l.kind === 'turn' && l.seg === 2); c2.send('three'); await ans;
+    assert.deepEqual(lines(q).filter(l => l.kind === 'handoff').map(l => l.phase), ['turn', 'done']);
+  } finally { await c2.close(); }
+  for (const x of [p, q]) { assert.equal(marks(x)?.other, undefined); assert.ok(!lines(x).some(l => l.kind === 'takeover' && l.by === 'norn')); }
+});
+
+test('S10b (i) seat.json holds cause, since and until only; the error text and the key are in no thread line but the turn line, and not in the hand-off file', async () => {
+  const { p, e, after } = await limitMove(), file = fs.readFileSync(seatFile(p), 'utf8');
+  assert.deepEqual(Object.keys(JSON.parse(file).marks.other).sort(), ['cause', 'since', 'until']);
+  assert.ok(!file.includes('usage limit') && !file.includes(KEY));
+  assert.deepEqual([...new Set(lines(p).filter(l => JSON.stringify(l).includes(LIMIT(e))).map(l => l.kind))], ['turn']);
+  assert.ok(!fs.readFileSync(threadFile(p.state), 'utf8').includes(KEY));
+  const md = fs.readFileSync(after.find(l => l.kind === 'handoff').file, 'utf8');
+  assert.ok(!md.includes(LIMIT(e)) && !md.includes(KEY)); assert.match(md, /FORCED: other cannot run now: marked limit/);
+});
+
+test('S10b (j) a restart: a hub made on the state reads the mark from seat.json; one that holds no object reads as no mark, with one warning', async () => {
+  const p = proj(), until = new Date(Date.now() + 30 * MIN).toISOString();
+  fs.mkdirSync(path.dirname(seatFile(p)), { recursive: true });
+  fs.writeFileSync(seatFile(p), JSON.stringify({ marks: { other: { cause: 'limit', since: new Date().toISOString(), until } } }));
+  const chat = await mkS(p, { list: ['other', 'fake'] }, []);
+  try { assert.equal(chat.status().executor, 'fake'); assert.equal(seatMark(p, 'other').until, until); } finally { await chat.close(); }
+  const q = proj(), warned = [], on = w => warned.push(String(w.message));
+  fs.mkdirSync(path.dirname(seatFile(q)), { recursive: true }); fs.writeFileSync(seatFile(q), '[1]');
+  process.on('warning', on);
+  try { assert.equal(seatMark(q, 'other'), null); assert.equal(seatMark(q, 'fake'), null); await sleep(20); } finally { process.off('warning', on); }
+  assert.equal(warned.filter(w => w.includes('seat.json') && /read as no mark/.test(w)).length, 1, warned.join(' | '));
+});
+
+test('S10b (m) the page: CANT crash; the pop-over\'s moved line for a mark, and for login the sign-in command of the row\'s why; a gated option\'s title reads the reset in local time', () => {
+  const T0 = '2026-12-12T10:00:00.000Z', th = [{ ts: T0, seg: 1, kind: 'segment', n: 1, executor: 'other', why: 'first' },
+    { ts: T0, seg: 1, kind: 'takeover', from: { seg: 1, executor: 'other', model: 'other-model' }, to: { executor: 'fake', model: 'fake-m' }, cause: 'crash', by: 'norn', until: UNTIL },
+    { ts: T0, seg: 2, kind: 'segment', n: 2, executor: 'fake', why: 'takeover' }];
+  assert.match(renderThread(homeEvents({ thread: th }), { project: 'p' }), /other cannot run now: it stopped twice with an error · nothing to carry/);
+  const st = { executor: 'fake', first: 'other', model: 'fake-m', effort: 'high', pick: null, defaults: { model: 'fake-m', effort: 'high' },
+    choices: { models: ['fake-m'], efforts: ['high'], executors: seats10({ gated: true }) }, raw_shell: 'off', why: null };
+  assert.match(chatHead({ ...st, moved: { from: 'other', cause: 'crash', until: UNTIL } }), /Norn moved this chat here from other: it stopped twice with an error\./);
+  assert.match(chatHead({ ...st, moved: { from: 'other', cause: 'login', why: 'it is signed out (sign in with: claude auth login)' } }), /Norn moved this chat here from other: it is signed out \(sign in with: claude auth login\)\./);
+  assert.ok(chatHead(st).includes(`<option value="other" title="its usage limit is reached, resets ${fmtTime(UNTIL)}">other (cannot run now)</option>`));
+});
+
+// (n), (o), (p): a pick of a gated row holds; a window open (settingsCheck runs every tick)
+const heldPick = async (p, st, spawned) => {
+  const chat = await mkS(p, st, spawned, { outboxMs: 50, warmCheckMs: 0 });
+  chat.pick({ executor: 'other' });
+  await say(chat, 'one');
+  return chat;
+};
+const picks = p => lines(p).filter(l => l.kind === 'pick').map(l => [l.executor, l.held ?? false]);
+
+test('S10b (n) a pick of a gated row holds: held on the pick line, both messages answered there, settingsCheck between them moves nothing', async () => {
+  const p = proj(), spawned = [], st = { list: ['fake', 'other'], gated: true }, off = attach(p.state), chat = await heldPick(p, st, spawned);
+  try {
+    assert.deepEqual(picks(p), [['other', true]]);
+    await sleep(800);
+    await say(chat, 'two');
+    assert.deepEqual(lines(p).filter(l => l.kind === 'turn').map(l => l.seg), [1, 1]); assert.deepEqual(segs(p).map(s => s.executor), ['other']);
+    assert.ok(!lines(p).some(l => l.kind === 'takeover')); assert.deepEqual(picks(p), [['other', true]]);
+  } finally { off(); await chat.close(); }
+});
+
+test('S10b (o) the held pick, then that seat\'s turn fails with a limit: the pick line loses held, the mark, the move by Norn, the message answered on fake', async () => {
+  const p = proj(), spawned = [], st = { list: ['fake', 'other'], gated: true }, chat = await heldPick(p, st, spawned);
+  try {
+    failWith(p, { error: LIMIT(reset()) });
+    const ans = next(chat, l => l.kind === 'turn' && l.seg === 2); chat.send('two'); await ans;
+    assert.deepEqual(picks(p), [['other', true], ['other', false], [null, false]]);
+    assert.equal(lines(p).find(l => l.kind === 'takeover').by, 'norn'); assert.equal(answeredIn(p, 2, /two$/).length, 1);
+  } finally { await chat.close(); }
+});
+
+test('S10b (p) the held pick\'s row reads open at one settingsCheck and gated at a later one: the chat moves by Norn', async () => {
+  const p = proj(), spawned = [], st = { list: ['fake', 'other'], gated: true }, off = attach(p.state), chat = await heldPick(p, st, spawned);
+  try {
+    const open = next(chat, l => l.kind === 'pick' && l.executor === 'other' && !l.held);
+    st.gated = false; await open;
+    const tk = next(chat, l => l.kind === 'takeover');
+    st.gated = true;
+    assert.deepEqual([(await tk).by, (await tk).cause], ['norn', 'limit']);
+  } finally { off(); await chat.close(); }
+});
+
+// S10b round 2 (a real window, trial case E): the messages to send again are the hub's own list of those told and not answered (not a scan of the
+// thread: a takeover's own message has its owner line before the new segment's), and a move goes only to an open seat
+const markOther = p => { fs.mkdirSync(path.dirname(seatFile(p)), { recursive: true }); fs.writeFileSync(seatFile(p), JSON.stringify({ marks: { other: { cause: 'limit', since: new Date().toISOString(), until: new Date(Date.now() + 30 * MIN).toISOString() } } })); };
+const tookLast = p => lines(p).filter(l => l.kind === 'takeover').at(-1);
+
+test('S10b (q) the owner picks other (open) and sends ONE message; other\'s turn fails with a limit: one owner line, answered once where the chat moves, by Norn with failed', async () => {
+  const p = proj(), spawned = [], chat = await mkS(p, { list: ['fake', 'other'] }, spawned);
+  try {
+    await say(chat, 'one'); failWith(p, { error: LIMIT(reset()) }); chat.pick({ executor: 'other' });
+    const ans = next(chat, l => l.kind === 'turn' && l.seg === 3, 12000); chat.send('two'); await ans;
+    assert.equal(lines(p).filter(l => l.kind === 'owner').length, 2, 'no second owner line');
+    assert.deepEqual([tookLast(p).by, tookLast(p).failed, tookLast(p).to.executor], ['norn', true, 'fake']); assert.equal(answeredIn(p, 3, /two$/).length, 1);
+  } finally { await chat.close(); }
+});
+
+test('S10b (r) other marked, the fail file in place, a held pick of it and ONE message (the takeover\'s own): the pick loses held, the move by Norn, answered once on fake', async () => {
+  const p = proj(), spawned = []; markOther(p); failWith(p, { error: LIMIT(reset()) });
+  const chat = await mkS(p, { list: ['fake', 'other'] }, spawned);
+  try {
+    await say(chat, 'one'); chat.pick({ executor: 'other' });
+    const ans = next(chat, l => l.kind === 'turn' && l.seg === 3, 12000); chat.send('two'); await ans;
+    assert.deepEqual(picks(p), [['other', true], ['other', false], [null, false]]);
+    assert.equal(tookLast(p).by, 'norn'); assert.equal(answeredIn(p, 3, /two$/).length, 1);
+  } finally { await chat.close(); }
+});
+
+test('S10b (s) both members fail in turn: ONE Norn line of Decision 6 after the second, no takeover to a marked seat, the message not answered; the file removed, the next send is answered', async () => {
+  const p = proj(), spawned = [], chat = await mkS(p, { list: ['other', 'fake'] }, spawned), f = { error: LIMIT(reset()) };
+  try {
+    await say(chat, 'one'); failWith(p, f); fs.writeFileSync(failFile(p), JSON.stringify({ 'other-model': f, 'fake-m': f }));
+    const n = next(chat, l => l.kind === 'norn', 15000); chat.send('two');
+    assert.match((await n).text, /^fake cannot go on: its usage limit is reached\. No other executor of Settings › Controller executors can take the chat now: other: .+\. Your message was not answered: send it again\.$/);
+    await sleep(300);
+    assert.deepEqual(lines(p).filter(l => l.kind === 'takeover').map(l => l.to.executor), ['fake']); assert.equal(lines(p).filter(l => l.kind === 'norn').length, 1);
+    assert.ok(!lines(p).some(l => l.kind === 'turn' && l.ok && l.seg > 1), 'two is not answered');
+    fs.rmSync(failFile(p)); const ok = next(chat, l => l.kind === 'turn' && l.ok); chat.send('three'); await ok;
+  } finally { await chat.close(); }
+});
+
+test('S10b (t) a crash that moves nothing, a message answered by an ok turn, then a limit: only that last message is sent again', async () => {
+  const p = proj(), spawned = [], chat = await mkS(p, { list: ['other', 'fake'] }, spawned);
+  try {
+    await say(chat, 'one');
+    failWith(p, { stderr: 'something broke', code: 1 }); const s = next(chat, l => l.kind === 'stop' && l.why === 'exit'); chat.send('two'); await s;
+    fs.rmSync(failFile(p)); await say(chat, 'three');
+    failWith(p, { error: LIMIT(reset()) }); const ans = next(chat, l => l.kind === 'turn' && l.seg === 2); chat.send('four'); await ans;
+    assert.deepEqual(sent(p, segs(p)[1].session_id).map(m => m.match(/(two|three|four)$/)?.[1]), ['four']);
+  } finally { await chat.close(); }
 });
