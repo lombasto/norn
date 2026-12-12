@@ -5,7 +5,7 @@
 // META-EXEC-S1: configured claude-compatible executors (extra.providers = their names) join the executor dropdowns; every executor has
 // allowed work classes (policy.allowed_classes.<name>, the rank) and a class -> executor pairing it does not allow is refused (400).
 import { PROVIDER_CLASSES, PROVIDER_CAP_DEFAULT, capKey, BUILTIN } from './executors.mjs';
-import { ADAPTERS } from './harness/index.mjs';
+import { ADAPTERS, chatExecutors } from './harness/index.mjs';
 import { floorOf, floorText, modelBelow, effortBelow, claudeRank, CHECKIN_FLOOR_TEXT, checkinBelow } from './floor.mjs';
 import { BILLING_NAMES, isApi, usdCap } from './billing.mjs';
 import { SHARE_KEY, RESERVE, CEILING, sharesProblem } from './share.mjs';
@@ -25,9 +25,8 @@ export const FABLE_COST=(()=>{const f=priceOf('fable'),o=priceOf('opus'),lab=a=>
   const parts=[...by].map(([r,ws],i)=>`${r===1?`the same${i?'':` as ${lab('opus')}`}`:`${r}x${i?'':` ${lab('opus')}`}`} per ${ws.join(' and ')} token`);
   return `${lab('fable')} costs ${parts.join(' and ')} (list prices).`;})();
 // CHECKIN-V2 piece 4: the check-in executors = the built-ins whose harness adapter attaches the meta MCP server per run (caps.mcp === 'flag'); a
-// non-claude one runs only under checkin_executor_trial (auto-fallback to claude). The chat on adapters is H5: claude only.
+// non-claude one runs only under checkin_executor_trial (auto-fallback to claude). The chat's executors are computed (harness chatExecutors).
 export const HARNESS_EXECUTORS=Object.keys(BUILTIN).filter(n=>n!=='fake'&&ADAPTERS[BUILTIN[n].harness]?.caps?.mcp==='flag');
-export const CHAT_EXECUTORS=['claude'];
 // META-OOTB F-2: the engine ships GENERIC role agents (engine/agents/<role>.md, installed by `project new`); a project's own agent
 // names come in as extra.agents (executors.mjs roleAgents: its agent files + the names its policy routes to) and replace these.
 export const ROLE_AGENTS=['implementer','planner','runner'];
@@ -292,7 +291,7 @@ export const SETTINGS=[
   S('cadence','checkin_executor_trial','Check-in executor trial (H7)',bool,'On: a check-in executor other than claude runs the check-in; a tick that ends non-DONE (crash, limit, no final) is re-run on claude at once (recorded as fallback_of). Off: only claude runs check-ins.','off','A failed trial tick costs its own run plus the claude re-run.',['norn tick','supervisor (fallback)']),
   // META-CONTROLLER C5 (SPEC sec. 4 + 8 C5 row): the controller chat's rows - read live by the dashboard (the next message) and the MCP server
   // (every call); no restart. A model / effort / raw-shell change restarts an idle chat process on the next message (same session, resumed).
-  S('cadence','chat_executor','Chat harness',en(CHAT_EXECUTORS),'Executor (harness) of the controller chat (the Home thread) and the Ask box.','claude','Other harnesses open with C7 (chat on adapters).',['dashboard Home chat']),
+  S('cadence','chat_executor','Chat harness',en(chatExecutors().map(c=>c.name)),'Executor of the controller chat.','claude',"A project's own executors are picked in the chat window.",['dashboard Home chat']),
   S('cadence','chat_model','Chat model',en(['',...COORD_MODELS]),`Model of the controller chat. Blank = the check-in model. ${FABLE_COST}`,'(the check-in model)',`Opus costs ~5x Sonnet per turn; the chat is lazy, so an idle day costs nothing. ${FABLE_COST}`,['dashboard Home chat']),
   S('cadence','chat_effort','Chat effort',en(['',...EFFORTS]),'Effort of the controller chat. Blank = the check-in effort.','(the check-in effort)','Higher effort = more thinking tokens per turn.',['dashboard Home chat']),
   S('cadence','chat_idle_min','Chat idle stop (min)',int(1,240),'The chat process is stopped after this many idle minutes with no window of the project open - the clock runs only once the last one closes. While a window is open the process stays up, started warm with no message (no tokens). The next message after a stop resumes the session.','15','Longer saves the process start (about 1 to 4 s) on the first message after a gap with no window open; it does not keep the prompt cache warm. An idle process holds ~200-400 MB RAM.',['dashboard Home chat']),

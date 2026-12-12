@@ -35,7 +35,21 @@ export function capsOf(name, entry) {
   return { ...base, ...(presetFor(entry?.preset || name)?.caps || {}), ...(entry?.caps || {}) };
 }
 
-const CAP_COLS = ['fork', 'hooks', 'resume_style', 'noninteractive', 'chat'];
+/**
+ * RM-b-106 S1: who may hold the controller chat - computed, never listed by name: every built-in but fake, then the project's typed
+ * executors (a typed entry named as a built-in is the built-in), each kept when its caps.chat is not none and its adapter has chatCommand
+ * and chatEvents. -> [{ name, family, style (caps.chat), typed }]
+ */
+export function chatExecutors(project) {
+  const all = [...Object.keys(BUILTIN).filter(n => n !== 'fake').map(n => [n, undefined, false]),
+    ...Object.entries(project?.executors || {}).filter(([n, x]) => isTyped(x) && !Object.hasOwn(BUILTIN, n)).map(([n, x]) => [n, x, true])];
+  return all.flatMap(([name, x, typed]) => {
+    const family = harnessOf(name, x), a = ADAPTERS[family], style = capsOf(name, x)?.chat ?? 'none';
+    return a && style !== 'none' && a.chatCommand && a.chatEvents ? [{ name, family, style, typed }] : [];
+  });
+}
+
+const CAP_COLS =['fork', 'hooks', 'resume_style', 'noninteractive', 'chat'];
 /**
  * `norn executors --caps`: one row per built-in (not fake), shipped preset and (with a project) typed project executor:
  * { name, kind: builtin | preset | project, family, detected (preset / cli: the exe found; else null), version, listed (preset:
