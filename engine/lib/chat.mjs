@@ -233,6 +233,8 @@ function breachesOf(state) {
 }
 /** S8b: the mark of executor name of project p: { ts, tool }, or null (none, or its entry changed since) */
 export function breachOf(p, name) { const b = breachesOf(p.state)[name]; return b && b.entry === claimOf(p.executors?.[name]) ? { ts: b.ts, tool: b.tool } : null; }
+/** S10b: the mark of executor name (red first: no mark yet) */
+export const seatMark = () => null;
 // S8b: the mark in memory at once, then the whole file on fs.promises, one write after another, atomic (a temp file beside it, renamed): a stopped process leaves the old file or the new one
 function markBreach(p, name, tool) {
   const all = breachesOf(p.state), f = path.join(chatDir(p.state), BREACH), tmp = `${f}.${process.pid}.tmp`;

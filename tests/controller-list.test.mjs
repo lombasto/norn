@@ -17,6 +17,7 @@ import { threadFile } from '../engine/lib/chatact.mjs';
 import { record } from '../engine/lib/records.mjs';
 import { FAKE_CHAT } from '../engine/lib/harness/fake.mjs';
 import { homeEvents, renderThread, chatHead } from '../engine/dash/home.mjs';
+import { fmtTime } from '../engine/dash/cells.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 import { fixture } from './helpers/dash-fixture.mjs';
 import { openPage, skipWhy } from './helpers/cdp.mjs';
@@ -340,5 +341,21 @@ test('S10a (m) server: the login gate of other\'s family gates its row with the 
     assert.equal(r.why, `it is signed out (sign in with: ${loginCommand('other', OTHER)})`);
     assert.equal(h.executor, 'claude');
     assert.equal(fs.readFileSync(authFile(f.pa.state), 'utf8'), before, 'the read wrote nothing');
+  } finally { await f.done(); }
+});
+
+// ---------- S10b: the chat's own failed turn marks the seat (seat.json), read into the row ----------
+test('S10b (l) server: the fake of other fails its turn with a limit text: the row is gated with mark, the message is answered on claude, the divider names the cause and the reset', async () => {
+  const f = await serve(true, { controller_executors: ['other', 'claude'] }), e = Math.floor(Date.now() / 1000) + 3600, until = new Date(e * 1000).toISOString();
+  try {
+    fs.mkdirSync(path.join(f.pa.state, 'chat'), { recursive: true });
+    fs.writeFileSync(path.join(f.pa.state, 'chat', 'fake-fail.json'), JSON.stringify({ 'other-model': { error: `Claude AI usage limit reached|${e}` } }));
+    await send(f, 'hello');
+    await waitFor(() => lines(f.pa.state).some(l => l.kind === 'turn' && l.seg === 2));
+    const h = await homeStatus(f), r = rowOf(h, 'other'), all = lines(f.pa.state);
+    assert.deepEqual([r.ok, r.gated, r.mark, r.cause, r.until], [true, true, true, 'limit', until]);
+    assert.equal(h.executor, 'claude'); assert.equal(all.findLast(l => l.kind === 'segment').executor, 'claude');
+    assert.equal(all.filter(l => l.kind === 'turn' && l.seg === 2).length, 1);
+    assert.ok(renderThread(homeEvents({ thread: all }), { project: 'kestrel' }).includes(`other cannot run now: its usage limit is reached, resets ${fmtTime(until)}`));
   } finally { await f.done(); }
 });
