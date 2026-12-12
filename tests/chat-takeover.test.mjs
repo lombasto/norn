@@ -228,7 +228,7 @@ test('S3 (j) the status says rolling takeover while the hand-off turn runs; the 
     const win = { ...st, choices: { executors: rows(true) } };
     assert.match(chatState(win), /^handing over to Other \.\.\. · 1 message waiting$/);
     assert.equal(chatParts(win).html, 'The controller is handing over to Other · 1 message waiting');
-    assert.deepEqual(sentState(win, { at: 1 }).sent, { at: 1 }, 'the send still shows while the takeover runs');
+    assert.match(sentState(win, { at: 1 }).text, /^handing over to Other/, "the window's head after a send says it too");
     await s2;
   } finally { await chat.close(); }
 });

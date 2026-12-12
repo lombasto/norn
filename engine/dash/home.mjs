@@ -103,7 +103,7 @@ const VERDICT = v => (v.verdict === 'approve' ? 'approved' : v.why === 'timeout'
  * turn's end closes a tool left open). One row per tool: its name, short argument, and once closed its duration (result ts - tool ts).
  */
 export function chatFold() {
-  const cards = new Map(), dones = new Map(), dividers = new Map(), tools = new Map(), open = new Set(), none = { add: null, update: [] };   // tools: by id (its result closes it); open: every tool not closed
+  const cards = new Map(), dones = new Map(), dividers = new Map(), moved = new Map(), tools = new Map(), open = new Set(), none = { add: null, update: [] };   // tools: by id (its result closes it); open: every tool not closed
   const at = ts => { const v = Date.parse(ts ?? ''); return Number.isFinite(v) ? v : null; };
   return { line(l, i) {
     const key = `c${i}`, add = e => ({ add: e, update: [] }), upd = (...e) => ({ add: null, update: e.filter(Boolean) });
@@ -126,10 +126,14 @@ export function chatFold() {
     if (l.kind === 'turn' || l.kind === 'stop' || l.kind === 'interrupt') { const shut = [...open]; tools.clear(); open.clear(); for (const e of shut) e.done = true;   // cut off: ended, no duration
       const own = l.kind === 'interrupt' ? { key, ts: l.ts, cat: 'chat', kind: 'interrupt' } : l.kind === 'stop' && l.why !== 'handoff' ? { key, ts: l.ts, cat: 'chat', kind: 'stop', why: l.why ?? null, code: l.code ?? null } : null;   // L2: the owner's Stop
       return { add: own, update: shut }; }
+    // RM-b-106 S3: a takeover is ONE divider - its hand-off's done line lends it the file, its segment line is not drawn
+    if (l.kind === 'handoff' && l.phase === 'done' && l.takeover) { moved.set(l.n, l.file ?? null); return none; }
+    if (l.kind === 'takeover') { const c = l.carried || {}, n = l.handoff ?? null;
+      return add({ key, ts: l.ts, cat: 'chat', kind: 'takeover', from: l.from?.executor ?? null, to: l.to?.executor ?? null, by: l.by ?? null, n, threads: c.threads ?? 0, holds: c.holds ?? 0, cards: c.cards ?? 0, file: n ? moved.get(n) ?? null : null }); }
     if (l.kind === 'handoff' && l.phase === 'done') { const c = l.carried || {}, e = { key, ts: l.ts, cat: 'chat', kind: 'handoff', n: l.n ?? null, threads: c.threads ?? 0, holds: c.holds ?? 0,
       cards: c.cards ?? 0, ctx_from: l.ctx ?? null, ctx_to: null, forced: !!l.forced, file: l.file ?? null }; dividers.set(l.seg + 1, e); return add(e); }
     if (l.kind === 'usage' && dividers.get(l.seg)?.ctx_to === null) { const e = dividers.get(l.seg); e.ctx_to = l.ctx ?? null; return upd(e); }   // the new session's first context
-    if (l.kind === 'segment' && l.why !== 'handoff') return add({ key, ts: l.ts, cat: 'chat', kind: 'segment', n: l.n ?? null, why: l.why ?? null });
+    if (l.kind === 'segment' && l.why !== 'handoff' && l.why !== 'takeover') return add({ key, ts: l.ts, cat: 'chat', kind: 'segment', n: l.n ?? null, why: l.why ?? null });
     return none;
   } };
 }
@@ -321,9 +325,11 @@ function card(e, ctx) {
     return `<span class="tmark" aria-label="${e.done ? (e.error ? 'failed' : 'done') : 'running'}">${e.done ? (e.error ? '✗' : '✓') : '▸'}</span><code>${esc(e.name)}</code>${e.arg ? ` <span class="targ">${esc(e.arg)}</span>` : ''}`
       + (e.done ? (fin(e.ms) ? ` <span class="tdur">${e.ms < 1000 ? `${Math.round(e.ms)} ms` : e.ms < 60000 ? `${(e.ms / 1000).toFixed(1)} s` : mss(Math.round(e.ms / 1000))}</span>` : '') : ` <b class="tclock">${s === null ? '…' : mss(s)}</b>`); }
   if (e.kind === 'segment') return `<span class="line">${e.n > 1 ? `new session · segment ${esc(e.n)}${e.why ? ` (${esc(e.why)})` : ''}` : 'the conversation starts'} · ${at}</span>`;
-  if (e.kind === 'handoff') { const pl = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+  if (e.kind === 'handoff' || e.kind === 'takeover') { const pl = (n, one, many) => `${n} ${n === 1 ? one : many}`;
     const carried = [pl(e.threads, 'open thread', 'open threads'), ...(e.holds ? [pl(e.holds, 'hold', 'holds')] : []), ...(e.cards ? [`${pl(e.cards, 'card', 'cards')} waiting`] : [])].join(', ');
-    return `<span class="line">new session${e.forced ? ` (forced at ${kTok(e.ctx_from)})` : ''} · carried over ${carried} · context ${kTok(e.ctx_from)} → ${fin(e.ctx_to) ? kTok(e.ctx_to) : '…'}${e.file ? ` · <a href="${esc(fileUrl(ctx.project, e.file))}" target="_blank" rel="noopener" title="the hand-off file">hand-off ${esc(e.n)}</a>` : ''} · ${at}</span>`; }
+    const link = e.file ? ` · <a href="${esc(fileUrl(ctx.project, e.file))}" target="_blank" rel="noopener" title="the hand-off file">hand-off ${esc(e.n)}</a>` : '';
+    if (e.kind === 'takeover') return `<span class="line">${esc(exLabel(e.to))} took over from ${esc(exLabel(e.from))}${e.by === 'owner' ? ' · you picked it' : ''} · ${e.n ? `carried over ${carried}${link}` : 'nothing to carry'} · ${at}</span>`;
+    return `<span class="line">new session${e.forced ? ` (forced at ${kTok(e.ctx_from)})` : ''} · carried over ${carried} · context ${kTok(e.ctx_from)} → ${fin(e.ctx_to) ? kTok(e.ctx_to) : '…'}${link} · ${at}</span>`; }
   if (e.kind === 'interrupt') return `<span class="line">stopped by you · ${at}</span>`;
   if (e.kind === 'stop') return `<span class="line">chat ${e.why === 'idle' ? 'idle - stopped; the next message resumes it' : `stopped (${esc(e.why ?? '?')}${fin(e.code) ? ` ${e.code}` : ''})`} · ${at}</span>`;
   if (e.kind === 'checkin') return `<details class="ck" data-ck="${esc(e.ts)}"${ctx.open?.has?.(e.key) ? ' open' : ''}><summary class="line" title="Show the check-in">check-in${e.ckrun ? ` ${rid(e.ckrun)}` : ''} · ${at} · ${e.line ? line(e.line, ctx) : 'no run record'}<span class="ckmark">${icon('right', 12)}${icon('down', 12)}</span></summary>`
@@ -359,7 +365,7 @@ function card(e, ctx) {
 /** a check-in's expand: its entries (checkinFull) once loaded, the reason it could not load (a string), else a wait line the page fills on its first open */
 export const checkinBody = (full, ctx) => (Array.isArray(full) ? full.map(x => [line(x.headline, ctx), ...(x.subs || []).map(s => `${s.label ? `<b>${esc(s.label)}</b> ` : ''}${line(s.text, ctx)}`)].map(t => `<div class="txt">${t}</div>`).join('') + shots(x.images, ctx.project)).join('')
   : `<div class="txt mute small">${typeof full === 'string' ? `could not load the check-in's text: ${esc(full)}` : 'loading ...'}</div>`);
-const LINE = new Set(['segment', 'stop', 'interrupt', 'checkin', 'handoff', 'norn-event']), PLAIN = new Set(['you', 'qsay', 'controller', 'tool', 'show', 'norn']), RUN = new Set(['run-start', 'run-end']);
+const LINE = new Set(['segment', 'stop', 'interrupt', 'checkin', 'handoff', 'takeover', 'norn-event']), PLAIN = new Set(['you', 'qsay', 'controller', 'tool', 'show', 'norn']), RUN = new Set(['run-start', 'run-end']);
 // META-CHAT-CONTROLS R1 (owner DIR-58): a filter with nothing in it says what it shows and why it is empty - never a blank screen
 const TALK_EMPTY = p => `This is Norn's own controller chat${p ? ` for ${esc(p)}` : ''}: a conversation of its own, separate from any Claude Code session in VS Code or a terminal (those are not shown here). It has no messages yet - type below to start; / shows the commands.`;
 const EMPTY = { needs: 'Nothing needs you right now.', checkin: 'No check-ins in the thread yet.', run: 'No runs in the thread yet.', merge: 'No merges in the thread yet.' };
@@ -386,6 +392,8 @@ export const filterCat = f => FILTER_CAT[f] ?? null;
 
 // ---------- the chat head and the inbox panel's Now / Orders rows ----------
 export const HARNESS = { claude: 'Claude Code', codex: 'Codex', agy: 'Antigravity', fake: 'fake' };   // a built-in's label (routes/controller.mjs chatSeats)
+// an executor's label: its row of the chat's choices (st: a status), else a built-in's, else its name
+const exLabel = (ex, st = null) => st?.choices?.executors?.find(c => c.name === ex)?.label ?? HARNESS[ex] ?? ex ?? '?';
 /** one box of the inbox panel's Now and Orders views (a head, its rows; I1) */
 export const sideBox = (h, body) => `<section class="hs"><h4>${esc(h)}</h4>${body}</section>`;
 const NOW_GLYPH = { running: ['run', '▶'], queued: ['idle', '‖'], claimed: ['idle', '‖'] };
@@ -430,6 +438,7 @@ export function slashMenu(text, st, active = 0) {
 export function chatState(st = {}, now = Date.now()) {
   const q = st.queued ? ` · ${st.queued} message${st.queued === 1 ? '' : 's'} waiting` : '';
   if (st.handing_off) return `handing off ...${q}`;
+  if (st.rolling === 'takeover' && !st.since) return `handing over to ${exLabel(st.executor, st)} ...${q}`;   // RM-b-106 S3
   if (st.rolling === 'settings' && !st.since) return `restarting with the new settings ...${q}`;
   if (!st.busy) return st.running ? 'session open' : 'idle';
   const s = Number.isFinite(st.since) ? Math.max(0, Math.floor((now - st.since) / 1000)) : null;
@@ -494,6 +503,7 @@ export function replyLine(r, now, staleMs) {
 export function chatParts(st = {}, now = Date.now()) {
   const q = st.queued ? ` · ${st.queued} message${st.queued === 1 ? '' : 's'} waiting` : '';
   if (st.handing_off) return { stall: false, mark: '▶', html: `The controller is handing off to a new session${q}` };
+  if (st.rolling === 'takeover' && !st.since) return { stall: false, mark: '▶', html: `The controller is handing over to ${esc(exLabel(st.executor, st))}${q}` };
   if (st.rolling === 'settings' && !st.since) return { stall: false, mark: '▶', html: `The controller is restarting with the new settings${q}` };
   if (!st.busy) return null;
   const s = fin(st.since) ? Math.max(0, Math.floor((now - st.since) / 1000)) : null;
@@ -512,7 +522,7 @@ export const chatStateClass = (st = {}) => (st.busy || st.handing_off ? 'small c
 export function sentState(st = {}, sent = null, now = Date.now()) {
   const own = { text: chatState(st, now), cls: chatStateClass(st) };
   if (st.busy) return { ...own, sent: null };
-  if (!sent || st.handing_off || (st.rolling === 'settings' && !st.since)) return { ...own, sent };
+  if (!sent || st.handing_off || (['settings', 'takeover'].includes(st.rolling) && !st.since)) return { ...own, sent };
   return st.queued ? { text: 'sent / waiting for the controller to start', cls: 'small chat-live', sent } : { text: 'sent / no turn is running', cls: 'mute small', sent };
 }
 /** chatHead's executor / model / effort picker (R1; RM-b-106 S1 the executor): the chip opens the three, from the next turn */
@@ -529,7 +539,7 @@ function chatPicker(st, sl, open) {
     ${ch ? `<div class="hpick-row">${seats.length ? `<label class="small">executor <select id="pick-executor">${exOpt}</select></label>` : ''}<label class="small">model <select id="pick-model">${opt(seat?.models ?? ch.models ?? [], st.model, SHORT)}</select></label><label class="small">effort <select id="pick-effort">${opt(ch.efforts || [], st.effort, x => x)}</select></label></div>
     <div class="acts"><button type="button" class="primary" data-act="chat-pick">${icon('tick')}Use from the next turn</button><button type="button" data-act="chat-default"${pk ? '' : ' disabled title="this is the Settings default already"'}>${icon('pin')}Make this the default</button></div>`
     : '<div class="small mute">no chat harness is set up: see Settings › Chat harness</div>'}
-    <div class="small mute">A new model or effort keeps the conversation. A new executor starts a fresh session: nothing is carried over. In the box: /model, /effort - and / for every command.</div>
+    <div class="small mute">A new model or effort keeps the conversation. A new executor takes over from a hand-off: the open threads and the last turns go to it. In the box: /model, /effort - and / for every command.</div>
     <div class="small hshell">${esc(sl.long)}</div><div class="acts"><button type="button" class="ghost" data-act="open-setting" data-setting="chat_raw_shell">${icon('gear')}open that setting</button></div></div></details>`;   // B6: its own row under the paragraph (it hung at the end and wrapped with its last words)
 }
 // C5 cost line: tokens are counted (per turn), the weekly % is an estimate (~); API-equivalent $ only in the hover (not money on a plan)
