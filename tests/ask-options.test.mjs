@@ -196,3 +196,50 @@ test('AS1 (f) rec add question: two options need --recommend or --no-recommend (
   assert.equal(cli('--title', 'Which shelf then?', ...two, '--recommend', 'a|nearer', '--no-recommend', 'x').c, 2, 'both flags');
   assert.equal(cli('--title', 'One shelf?', '--option', 'a|top|').c, 0, 'one option: as before');
 });
+
+// asks-shape AS2 (RM-b-111): the forms the replay of 12 Dec showed unread - a mark on or in an inline alternative, keys written "a.",
+// "A (pick):", a word key in backticks, the pick in the paragraph after the list - and the words that must stay no options
+const recOf = s => s.alts.filter(o => o.key === s.rec).map(o => o.key);
+test('AS2 (f) inline "(a) **Recommended**: text": three options, rec a, the mark cut from a\'s text', () => {
+  const s = inlineAlts('**Q1. The look.** (a) **Recommended**: a dark ground. (b) The page\'s own theme. (c) A panel.');
+  assert.deepEqual(s.alts.map(o => o.key), ['a', 'b', 'c']); assert.equal(s.rec, 'a');
+  assert.match(s.alts[0].text, /^a dark ground/i);
+});
+test('AS2 (g) inline "(a, recommended) text": rec a', () => {
+  const s = inlineAlts('**Q1 What it covers.** (a, recommended) the one folder. (b) Also the state folders. (c) Any folder of that name.');
+  assert.deepEqual(s.alts.map(o => [o.key, o.text]), [['a', 'the one folder'], ['b', 'Also the state folders'], ['c', 'Any folder of that name']]); assert.equal(s.rec, 'a');
+});
+test('AS2 (h) inline keys "a. b. c.": three options, no rec; "(recommended)" after b\'s text: rec b', () => {
+  const t = 'Which one does setup write? a. None; the owner writes the row (built). b. The first in the fixed order. c. Setup asks.', s = inlineAlts(t);
+  assert.deepEqual(s.alts.map(o => [o.key, o.text]), [['a', 'None; the owner writes the row (built)'], ['b', 'The first in the fixed order'], ['c', 'Setup asks']]);
+  assert.equal(s.rec, null); assert.ok(s.alts.every(o => !o.marked)); assert.equal(s.head, 'Which one does setup write?');
+  const m = inlineAlts(t.replace('fixed order.', 'fixed order (recommended).'));
+  assert.equal(m.rec, 'b'); assert.equal(m.alts[1].text, 'The first in the fixed order');
+});
+test('AS2 (i) running words with "a." are no options', () => {
+  assert.equal(inlineAlts('Use e.g. a. b. as keys.'), null);
+  assert.equal(inlineAlts('It is plan a. Then we go on. No b here.'), null);
+});
+test('AS2 (j) a list "- A (pick): text": rec A', () => {
+  const [a] = ownerAsks('# NOTES\n\n## Questions for the owner\n\nHow should the report look?\n\n- A (pick): one diff per file.\n- B: one card per section.\n- C: a report only.\n');
+  assert.deepEqual(a.options.map(o => [o.key, o.text, o.rec]), [['A', 'one diff per file.', true], ['B', 'one card per section.', false], ['C', 'a report only.', false]]);
+});
+test('AS2 (k) backtick keys and "I would take `core`" in the paragraph after the list: rec core; a key the list lacks: no rec', () => {
+  const k = w => `# NOTES\n\n## Questions for the owner\n\nWhere does the rule go?\n\n- \`core\`: move the sentence.\n- \`txt\`: leave it.\n- \`none\`: drop it.\n\nI would take \`${w}\`, because every worker reads it.\n`;
+  const [a] = ownerAsks(k('core'));
+  assert.deepEqual(a.options.map(o => o.key), ['core', 'txt', 'none']);
+  assert.deepEqual(a.options.filter(o => o.rec).map(o => o.key), ['core']);
+  const [b] = ownerAsks(k('docs'));
+  assert.deepEqual(b.options.map(o => o.key), ['core', 'txt', 'none']); assert.ok(b.options.every(o => !o.rec));
+  const [c] = ownerAsks(k('txt').replace('Where does the rule go?', '### Q1. Where does the rule go?'));
+  assert.deepEqual(c.options.filter(o => o.rec).map(o => o.key), ['txt'], 'under a sub-heading too');
+});
+test('AS2 (l) two marks inline: no rec, both options marked', () => {
+  const s = inlineAlts('(a) Recommended: x. (b) y (recommended).');
+  assert.equal(s.rec, null); assert.deepEqual(s.alts.map(o => [o.key, o.text, !!o.marked]), [['a', 'x', true], ['b', 'y', true]]);
+  assert.deepEqual(recOf(s), []);
+});
+test('AS2 (m) a pick in running words only is not guessed: no rec', () => {
+  const s = inlineAlts('I would rename the view and put the lists above. (a) Rename. (b) Keep the name.');
+  assert.deepEqual(s.alts.map(o => o.key), ['a', 'b']); assert.equal(s.rec, null);
+});
