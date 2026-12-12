@@ -529,7 +529,7 @@ function chatPicker(st, sl, open) {
     ${ch ? `<div class="hpick-row">${seats.length ? `<label class="small">executor <select id="pick-executor">${exOpt}</select></label>` : ''}<label class="small">model <select id="pick-model">${opt(seat?.models ?? ch.models ?? [], st.model, SHORT)}</select></label><label class="small">effort <select id="pick-effort">${opt(ch.efforts || [], st.effort, x => x)}</select></label></div>
     <div class="acts"><button type="button" class="primary" data-act="chat-pick">${icon('tick')}Use from the next turn</button><button type="button" data-act="chat-default"${pk ? '' : ' disabled title="this is the Settings default already"'}>${icon('pin')}Make this the default</button></div>`
     : '<div class="small mute">no chat harness is set up: see Settings › Chat harness</div>'}
-    <div class="small mute">The conversation goes on under the new model. In the box: /model, /effort - and / for every command.</div>
+    <div class="small mute">A new model or effort keeps the conversation. A new executor starts a fresh session: nothing is carried over. In the box: /model, /effort - and / for every command.</div>
     <div class="small hshell">${esc(sl.long)}</div><div class="acts"><button type="button" class="ghost" data-act="open-setting" data-setting="chat_raw_shell">${icon('gear')}open that setting</button></div></div></details>`;   // B6: its own row under the paragraph (it hung at the end and wrapped with its last words)
 }
 // C5 cost line: tokens are counted (per turn), the weekly % is an estimate (~); API-equivalent $ only in the hover (not money on a plan)
