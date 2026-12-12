@@ -170,11 +170,29 @@ export function timeRow(file, wallMs, lines) {
 }
 // CI 47077236880: the Windows job lost its runner 53 min into the suite and GitHub kept no log. ci-suite prints this line every --pulse S,
 // so the live log of a lost runner still names the files running (longest first), the memory left and the process pile under the suite.
-/** { t0, now, running: [[file, startMs]], done, total, freeMem, totalMem (bytes), procs (count | null: the listing failed) } -> one line */
-export function pulseLine({ t0, now, running, done, total, freeMem, totalMem, procs }) {
+// CI-48960970015: the second 0xC0000142 shard death kept only the count under the suite, which cannot tell a leak (one image by the
+// hundred outside the suite's temp dir: conhost.exe, msedge.exe) from a runner fault; so the pulse and the death line also name the
+// machine-wide count and its top images, both from machineProcs.
+/** (process listing [{ name }], when it finished ms) -> { n, top: 'conhost.exe 7, ...' (the 5 most), at } | null (empty: a failed listing) */
+export function machineProcs(ps, at) {
+  if (!ps.length) return null;
+  const by = {}; for (const p of ps) by[p.name] = (by[p.name] ?? 0) + 1;
+  return { n: ps.length, top: Object.entries(by).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([n, k]) => `${n} ${k}`).join(', '), at };
+}
+/** { t0, now, running: [[file, startMs]], done, total, freeMem, totalMem (bytes), procs (count | null: the listing failed), machine (machineProcs) } -> one line */
+export function pulseLine({ t0, now, running, done, total, freeMem, totalMem, procs, machine }) {
   const min = ms => (ms / 60000).toFixed(1), gb = b => (b / 2 ** 30).toFixed(1), rs = [...running].sort((a, b) => a[1] - b[1]);
   return `ci-suite: pulse ${min(now - t0)} min: ${rs.length} running${rs.length ? ` (${rs.map(([f, s]) => `${f} ${min(now - s)} min`).join(', ')})` : ''}, `
-    + `${done} of ${total} done, memory free ${gb(freeMem)} of ${gb(totalMem)} GB, ${procs == null ? 'processes not listed' : `${procs} process(es) under the suite`}`;
+    + `${done} of ${total} done, memory free ${gb(freeMem)} of ${gb(totalMem)} GB, ${procs == null ? 'processes not listed' : `${procs} process(es) under the suite${machine ? `, ${machine.n} on the machine (most: ${machine.top})` : ''}`}`;
+}
+// the death line's own listing cannot start when no process can (CI-48960970015: `the process listing failed too`), so it falls to the
+// last pulse listing, its age named: a minute-old count still tells a pile of one image from a machine at its normal count
+/** { ps (the death's own listing), under (its count under the suite), last (the last pulse's machineProcs | null), now } -> the death line's tail */
+export function deathProcs({ ps, under, last, now }) {
+  const m = machineProcs(ps, now);
+  if (m) return `${m.n} process(es) on the machine, ${under} under the suite (most: ${m.top})`;
+  return last ? `the process listing failed too; the last pulse listing, ${Math.round((now - last.at) / 1000)} s old: ${last.n} process(es) on the machine (most: ${last.top})`
+    : 'the process listing failed too, and no pulse listing had finished';
 }
 // CI 48447160960 / 48367075740: shard 2/4 lost its runner twice (47, 48 min) and GitHub kept no step log, so the pulse lines went too.
 // A lost job keeps its check run's annotations (the server's own "lost communication" one is there): the runner sends a workflow
