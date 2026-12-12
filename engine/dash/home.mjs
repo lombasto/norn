@@ -29,6 +29,9 @@ export function imagePaths(text) {
 }
 /** The dashboard URL of a file inside the allow-listed roots (server: GET /api/file). */
 export const fileUrl = (project, p) => `/api/file?project=${encodeURIComponent(project)}&path=${encodeURIComponent(p)}`;
+/** The page's URL of a text file in the Docs reader (index.html tabUrl; server: GET /api/docs part=file, the same roots). GET /api/file
+ *  serves images only: a hand-off's markdown got 415 there */
+const docUrl = (project, p) => `/?project=${encodeURIComponent(project)}&tab=docs&doc=${encodeURIComponent(`path:${p}`)}`;
 
 const tool = n => String(n ?? 'tool').replace(/^mcp__norn__/, '');
 const endOf = r => [...(r.history || [])].reverse().find(h => h.ev === 'end')?.data ?? r.end ?? null;
@@ -327,7 +330,7 @@ function card(e, ctx) {
   if (e.kind === 'segment') return `<span class="line">${e.n > 1 ? `new session · segment ${esc(e.n)}${e.why ? ` (${esc(e.why)})` : ''}` : 'the conversation starts'} · ${at}</span>`;
   if (e.kind === 'handoff' || e.kind === 'takeover') { const pl = (n, one, many) => `${n} ${n === 1 ? one : many}`;
     const carried = [pl(e.threads, 'open thread', 'open threads'), ...(e.holds ? [pl(e.holds, 'hold', 'holds')] : []), ...(e.cards ? [`${pl(e.cards, 'card', 'cards')} waiting`] : [])].join(', ');
-    const link = e.file ? ` · <a href="${esc(fileUrl(ctx.project, e.file))}" target="_blank" rel="noopener" title="the hand-off file">hand-off ${esc(e.n)}</a>` : '';
+    const link = e.file ? ` · <a href="${esc(docUrl(ctx.project, e.file))}" target="_blank" rel="noopener" title="the hand-off file">hand-off ${esc(e.n)}</a>` : '';
     if (e.kind === 'takeover') return `<span class="line">${esc(exLabel(e.to))} took over from ${esc(exLabel(e.from))}${e.by === 'owner' ? ' · you picked it' : ''} · ${e.n ? `carried over ${carried}${link}` : 'nothing to carry'} · ${at}</span>`;
     return `<span class="line">new session${e.forced ? ` (forced at ${kTok(e.ctx_from)})` : ''} · carried over ${carried} · context ${kTok(e.ctx_from)} → ${fin(e.ctx_to) ? kTok(e.ctx_to) : '…'}${link} · ${at}</span>`; }
   if (e.kind === 'interrupt') return `<span class="line">stopped by you · ${at}</span>`;
