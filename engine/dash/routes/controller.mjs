@@ -152,10 +152,11 @@ export default cx => {
     const live = (() => { try { return chatConfig(p); } catch { return null; /* a bad Settings value: the status shows the segment's and the budget's model */ } })(), cc = m.policy?.context?.controller ?? {}, day = new Date(); day.setHours(0, 0, 0, 0);
     // META-CHAT-CONTROLS R1: the chat's pick (picker, /model, /effort) over the Settings rows; both shown; the session's own commands for the "/" menu
     const pick = chatPick(lines), dm = live?.model ?? seg?.model ?? m.checkin_model ?? null, de = live?.effort ?? seg?.effort ?? m.checkin_effort ?? null;
-    // S1: a picked executor other than the Settings row's brings its own default model (its row of choices.executors)
+    // S1: a picked executor other than the Settings row's brings its own default model (its row of choices.executors); the page gets the rows
+    // without their exe (a machine path: the hub's config keeps it, the page has no use for it)
     const ex = pick?.executor ?? live?.executor ?? seg?.executor ?? m.chat_executor, seat = ex !== live?.executor ? live?.choices?.executors.find(c => c.name === ex) : null;
     const status = { ...chatStatus(p), executor: ex, model: pick?.model ?? seat?.model ?? dm,
-      effort: pick?.effort ?? de, pick, defaults: { model: dm, effort: de }, choices: live?.choices ?? null, commands: chatCommands(lines), norn_commands: NORN_COMMANDS, raw_shell: live?.rawShell ?? 'off',
+      effort: pick?.effort ?? de, pick, defaults: { model: dm, effort: de }, choices: live ? { ...live.choices, executors: live.choices.executors.map(({ exe, ...c }) => c) } : null, commands: chatCommands(lines), norn_commands: NORN_COMMANDS, raw_shell: live?.rawShell ?? 'off',
       ctx: usageLine?.ctx ?? null, handoff_k: cc.handoff_k ?? null, no_new_step_k: cc.no_new_step_k ?? null,
       cost: chatCost(lines, { since: day.getTime(), perPct: m.usd_per_pct || null }) };
     // the Now column: its running runs' minutes, context and hand-off step from the runs page's light reader (home-speed S2: no lane rows,
