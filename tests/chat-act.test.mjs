@@ -7,13 +7,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { handle, context, TOOLS, refusal } from '../engine/lib/mcp.mjs';
-import { tierOf, promptTier, cliPlan, gitPlan, GIT_VERBS, drain, approvalsDir, outboxDir, readVerdict, threadFile, decide, chatReadSettings, chatTools, READ_LINES, READ_CHARS, READ_BYTES, SEARCH_FILE_BYTES, HIT_CHARS } from '../engine/lib/chatact.mjs';
+import { tierOf, promptTier, cliPlan, gitPlan, GIT_VERBS, drain, approvalsDir, outboxDir, readVerdict, threadFile, decide, chatDir, showRoots, chatReadSettings, chatTools, READ_LINES, READ_CHARS, READ_BYTES, SEARCH_FILE_BYTES, HIT_CHARS } from '../engine/lib/chatact.mjs';
 import { createChat, readThread } from '../engine/lib/chat.mjs';
 import { homeEvents, renderThread } from '../engine/dash/home.mjs';
 import { record, loadState } from '../engine/lib/records.mjs';
 import { adapterFor } from '../engine/lib/harness/index.mjs';
 import { fixture } from './helpers/dash-fixture.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
+import { fwd } from '../engine/lib/config.mjs';
 
 const own = (state, ...texts) => {
   fs.mkdirSync(path.dirname(threadFile(state)), { recursive: true });
@@ -158,7 +159,7 @@ test('C3 norn_approve (--permission-prompt-tool): Norn tools and read-only files
   // live (claude 2.1.314): "Permission prompt tool returned an invalid result. Expected a single text block param" - content only
   assert.deepEqual(Object.keys(first), ['content']); assert.deepEqual(first.content.map(c => c.type), ['text']);
   assert.deepEqual(decision(first), { behavior: 'allow', updatedInput: { view: 'plan' } });
-  assert.deepEqual(decision(await call(ctx, 'norn_approve', { tool_name: 'Read', input: { file_path: '/a' } })).behavior, 'allow');
+  assert.deepEqual(decision(await call(ctx, 'norn_approve', { tool_name: 'Read', input: { file_path: path.join(s, 'a') } })).behavior, 'allow', 'a read inside the roots (S2: its state)');
   const sh = decision(await call(ctx, 'norn_approve', { tool_name: 'Bash', input: { command: 'rm -rf /' } }));
   assert.equal(sh.behavior, 'deny'); assert.match(sh.message, /off/);
   const p = call(ctx, 'norn_approve', { tool_name: 'WebFetch', input: { url: 'https://x.test', verdict: 'approve' }, tool_use_id: 'toolu_1' });
@@ -235,7 +236,11 @@ const secretTree = () => {
 };
 // S7: ONE list of the secret files (the S0 rows and the S7 rows): each with the kind its refusal names
 const SECRETS = { 'local/budget.json': /a local\/ folder/, 'app/.env': /a \.env file/, 'home/.ssh/config': /an ssh folder/, 'keys/id_ed25519': /an ssh private key/,
-  'home/.claude/.credentials.json': /credential file/, 'home/.codex/auth.json': /credential file/ };
+  'home/.claude/.credentials.json': /a harness's credential file/, 'home/.codex/auth.json': /a harness's credential file/,
+  // chat-read-guard S2 (DEC-b-717): the token files - a name with a parent counts below that folder only
+  'home/.git-credentials': /a git credential store/, 'home/.netrc': /a netrc login file/, 'home/_netrc': /a netrc login file/, 'home/.npmrc': /an npm config/,
+  'home/.pypirc': /a PyPI config/, 'home/.config/gh/hosts.yml': /the GitHub CLI's login file/, 'home/.aws/credentials': /an AWS credential file/,
+  'keys/server.pem': /a key file/, 'keys/tls.key': /a key file/, 'proj/.git/config': /a git repository's config/ };
 const NEEDLE = 'needle-s7-fake-secret';
 const ask = async (ctx, tool_name, input) => JSON.parse(txt(await call(ctx, 'norn_approve', { tool_name, input })));
 
@@ -261,10 +266,38 @@ test('S0 a Grep whose path is a local folder is denied; a Grep or Glob over a pa
 });
 
 test('S0 a Read inside the project is allowed (the input passes through)', async () => {
-  const { s, f } = secretTree(), ctx = ctxOf(s);
+  const { s, f, root } = secretTree(), ctx = ctxOf(s, { project: { name: 'p', root } });
   assert.deepEqual(await ask(ctx, 'Read', { file_path: f('src/a.txt'), limit: 5 }), { behavior: 'allow', updatedInput: { file_path: f('src/a.txt'), limit: 5 } });
   assert.equal((await ask(ctx, 'Grep', { pattern: 'x', path: f('src') })).behavior, 'allow');
   assert.equal((await ask(ctx, 'Glob', { pattern: '**/*.txt', path: f('src') })).behavior, 'allow');
+});
+
+// chat-read-guard S2 (DEC-b-717): a file name is compared without case; the folder name local stays exact (a folder LOCAL is not Norn's)
+test('chat-read-guard S2 (b): .ENV, ID_RSA and .Git/Config are refused with their words; a folder LOCAL and a name away from its folder are not', async () => {
+  const { s, f, root } = secretTree(), ctx = ctxOf(s, { project: { name: 'p', root } }), put = x => { fs.mkdirSync(path.dirname(f(x)), { recursive: true }); fs.writeFileSync(f(x), 'FAKE=1'); };
+  for (const [x, kind] of Object.entries({ 'case/.ENV': /a \.env file/, 'case/ID_RSA': /an ssh private key/, 'case/.Git/Config': /a git repository's config/ })) {
+    put(x); const d = await ask(ctx, 'Read', { file_path: f(x) }); assert.equal(d.behavior, 'deny', x); assert.match(d.message, kind, x);
+  }
+  for (const x of ['up/LOCAL/x.json', 'plain/hosts.yml', 'plain/credentials', 'plain/config', 'plain/key.txt']) { put(x); assert.equal((await ask(ctx, 'Read', { file_path: f(x) })).behavior, 'allow', x); }
+});
+
+// chat-read-guard S2 (option c): the chat's own read tools are held to the Norn tool roots (showRoots); a read outside them is the owner's tap
+test('chat-read-guard S2 (c): a read outside the roots asks the owner (tier 2, a card); inside it is allowed; a secret outside is denied with no card', async () => {
+  const { s, f, root } = secretTree(), ctx = ctxOf(s, { project: { name: 'p', root } }), out = mkTmp('meta-s2-out-'), roots = showRoots(s, { root }), cwd = chatDir(s), o = x => path.join(out, x), npmrc = path.join(mkTmp('meta-s2-sec-'), '.npmrc');
+  fs.writeFileSync(o('o.txt'), 'x'); fs.writeFileSync(npmrc, 'FAKE=1');
+  assert.deepEqual(promptTier('Read', 'off', { file_path: f('src/a.txt') }, cwd, roots), { tier: 0, decide: 'allow' });
+  assert.equal(promptTier('Grep', 'off', { pattern: 'x', path: root }, cwd, roots).decide, 'deny', 'the root holds secrets: still refused');
+  for (const [tool, input] of [['Read', { file_path: o('o.txt') }], ['Grep', { pattern: 'x', path: out }], ['Glob', { pattern: `${fwd(out)}/*.txt` }], ['LS', { path: out }]]) {
+    const t = promptTier(tool, 'off', input, cwd, roots); assert.deepEqual([t.tier, t.decide], [2, 'ask'], tool); assert.match(t.why, /outside the roots/, tool);
+  }
+  const sec = promptTier('Read', 'off', { file_path: npmrc }, cwd, roots); assert.deepEqual([sec.tier, sec.decide], [3, 'deny']);
+  const d = await ask(ctx, 'Read', { file_path: npmrc }); assert.equal(d.behavior, 'deny'); assert.match(d.message, /an npm config/);
+  assert.ok(!fs.existsSync(approvalsDir(s)), 'a secret outside the roots: no card');
+  const p = ask(ctx, 'Read', { file_path: o('o.txt') });
+  const id = await until(() => { try { return fs.readdirSync(approvalsDir(s)).find(x => /^AP-[0-9a-f]{8}\.json$/.test(x)); } catch { return null; /* no approvals folder yet */ } });
+  const card = JSON.parse(fs.readFileSync(path.join(approvalsDir(s), id), 'utf8')); assert.match(card.title, /Read/); assert.match(card.text, /outside the roots/);
+  await decide(s, card.id, 'approve');
+  assert.deepEqual(await p, { behavior: 'allow', updatedInput: { file_path: o('o.txt') } });
 });
 
 test('chat-read-guard S1: norn_show of a secret place inside a root is refused with the S0 words, no show event; a clean file is shown', async () => {
@@ -421,7 +454,8 @@ test('S7 (e) one list of the secret files: norn_approve denies a Read, norn_read
   }
   const q = await search(ctx, { path: root, text: NEEDLE });
   assert.ok(!q.isError, txt(q)); assert.deepEqual(hitsOf(q).map(h => h.split(':')[0]), ['clean/b.txt', 'src/a.txt']);
-  assert.equal(q.structuredContent.passed.secret, Object.keys(SECRETS).length); assert.match(txt(q), new RegExp(`${Object.keys(SECRETS).length} secret places`));
+  const placed = Object.keys(SECRETS).filter(x => !x.includes('.git/')).length;   // the search never walks a .git folder (S7 (i)): its config is not met there
+  assert.equal(q.structuredContent.passed.secret, placed); assert.match(txt(q), new RegExp(`${placed} secret places`));
   assert.match(txt(await search(ctx, { text: NEEDLE })), /src\/a\.txt:2: /, 'the default folder is the project root');
 });
 
