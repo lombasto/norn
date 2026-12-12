@@ -25,6 +25,11 @@
 //            pytest cases come from runGate (mergeq.mjs: a gate's junit xml, junit.mjs) and from the project's CI runs (ciwatch.mjs
 //            ciJunit: a run's junit artifact); appendCases is the one writer of all three. ci: null = it ran on this machine, else
 //            { run (the GitHub run id), sha, branch, event } - another machine's speed, never one median with the local rows.
+// Both logs are time records (a file's verdict is its result and the batch's return value), appended through appendLog only: a backup or
+// scan program that opens one without sharing writes (RM-b-114: EBUSY for 50 s mid-batch) must not end the run. A held append is tried 3
+// times in 150 ms, then its text waits in the process and goes in front of the next append to that file; endLogs (the end of `norn tests
+// run` and `ci-sync`) gives it one last try, then says on stderr how many rows were not recorded. prune rewrites a log past its size floor
+// only when its first row is past LOG_DAYS + 1 days (at most once a day, not 21 MB at every start), through a temp file and a rename.
 // <dir> is machine-wide: <the state root>/testcache, beside the gate lock (every project and run of the machine shares it).
 import fs from 'node:fs';
 import os from 'node:os';
@@ -48,10 +53,27 @@ export const logFile = dir => path.join(dir, 'log.jsonl'), casesFile = dir => pa
 /** the one writer of the case log: rows [{ file, id, ms, ok }] of one run -> cases.jsonl lines { at, run, state, file, id, ms, ok, ci } (runCached's
  *  node cases; runGate's and the CI runs' pytest cases read by junit.mjs). state: the run's state folder name | null; ci: null (this machine)
  *  | { run, sha, branch, event } (a CI run). No rows: nothing written. */
-export function appendCases(dir, rows, { at = new Date().toISOString(), run = null, state = null, ci = null } = {}) {
+export function appendCases(dir, rows, { at = new Date().toISOString(), run = null, state = null, ci = null, ...io } = {}) {
   if (!rows.length) return;
   fs.mkdirSync(dir, { recursive: true });
-  fs.appendFileSync(casesFile(dir), rows.map(c => JSON.stringify({ at, run, state, file: c.file, id: c.id, ms: c.ms, ok: c.ok, ci }) + '\n').join(''));
+  appendLog(casesFile(dir), rows.map(c => JSON.stringify({ at, run, state, file: c.file, id: c.id, ms: c.ms, ok: c.ok, ci }) + '\n').join(''), io);
+}
+const HELD = new Set(['EBUSY', 'EPERM', 'EACCES']), PAUSES = [50, 100], APPEND = fs.appendFileSync;   // 3 tries in 150 ms: the tick's gate and the CI watcher append too and must not stand still
+const kept = new Map();   // log file -> { text, code }: what a held append could not write, in order
+/** the one way log.jsonl and cases.jsonl are appended: the text kept from a held append first, then text, as one write. Held (EBUSY,
+ *  EPERM, EACCES) past 3 tries: kept for the next append or endLogs. Any other error (a full disk) is thrown. append, pause: tests */
+export function appendLog(file, text, { append = APPEND, pause = ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms) } = {}) {
+  const all = (kept.get(file)?.text ?? '') + text;
+  for (let i = 0; ; pause(PAUSES[i++])) {
+    try { append(file, all); kept.delete(file); return; } catch (e) { if (!HELD.has(e.code)) throw e; if (i === PAUSES.length) { kept.set(file, { text: all, code: e.code }); return; } }   // held: paused and tried again, past 3 tries kept
+  }
+}
+/** the end of a batch: one last try for each kept text, then one stderr line per file still held (its rows are dropped: said once) */
+export function endLogs({ append = APPEND, warn = l => process.stderr.write(`${l}\n`) } = {}) {
+  for (const [file, k] of [...kept]) {
+    kept.delete(file);
+    try { append(file, k.text); } catch (e) { if (!HELD.has(e.code)) throw e; warn(`test cache: ${k.text.split('\n').length - 1} time row(s) not recorded: ${path.basename(file)} is held by another program (${e.code}).`); }   // still held: said, dropped
+  }
 }
 const CASE_REPORTER = pathToFileURL(path.join(path.dirname(fileURLToPath(import.meta.url)), 'casereport.mjs')).href;
 const READREC = pathToFileURL(path.join(path.dirname(fileURLToPath(import.meta.url)), 'readrec.mjs')).href;   // percent-encoded: a space holds in NODE_OPTIONS
@@ -220,7 +242,7 @@ function takeLock(dir, key, me, { alive, start } = {}) {
   }
   return { held: false, holder: readJson(f) };
 }
-function logRow(dir, row) { fs.appendFileSync(logFile(dir), JSON.stringify(row) + '\n'); }
+const logRow = (dir, row, io) => appendLog(logFile(dir), JSON.stringify(row) + '\n', io);
 const jsonLines = t => String(t ?? '').split('\n').filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
 /** the log rows (oldest first); since = ms */
 export const cacheLog = (dir, { since = 0 } = {}) => jsonLines(readText(logFile(dir))).filter(r => Date.parse(r.at) >= since);
@@ -246,12 +268,25 @@ export function redLines(rows, max = 10) {
   return rows.filter(r => r.ok === false).flatMap(({ file, red = [] }) => !red.length ? [`red: ${file} :: no row named (it ended before a row did: read its output above)`]
     : [...red.slice(0, max).map(n => `red: ${file} :: ${n}`), ...(red.length > max ? [`red: ${file} :: +${red.length - max} more`] : [])]);
 }
-/** drop results past RESULT_TTL_MS, log rows past LOG_DAYS (once the log passes 256 KB) and case rows past LOG_DAYS (once they pass 4 MB) */
-export function prune(dir, now = Date.now()) {
+/** the time of a log's first row, from its first 4 KB; NaN when that is no row (a line cut there: the rewrite drops it) */
+function headAt(f) {
+  const fd = fs.openSync(f, 'r'), b = Buffer.alloc(4096);
+  try { return Date.parse(JSON.parse(b.toString('utf8', 0, fs.readSync(fd, b, 0, 4096, 0)).split('\n')[0]).at); } catch { return NaN; /* not one whole JSON row: rewrite */ } finally { fs.closeSync(fd); }
+}
+/** rewrite log f with rows(since) once it passes floor bytes and its first row is a day past LOG_DAYS: a temp file renamed onto it */
+function pruneLog(f, floor, rows, now, rename) {
+  const t = `${f}.${process.pid}.tmp`, since = now - LOG_DAYS * 86400e3;
+  try {
+    if (fs.statSync(f).size <= floor || headAt(f) >= since - 86400e3) return;
+    fs.writeFileSync(t, rows(since).map(r => JSON.stringify(r) + '\n').join('')); rename(t, f);
+  } catch { fs.rmSync(t, { force: true }); /* no log yet, or the write or rename failed (a backup or scan program holds it): the old log stays whole, a later start tries again */ }
+}
+/** drop results past RESULT_TTL_MS, log rows past LOG_DAYS (once the log passes 256 KB) and case rows past LOG_DAYS (once they pass 4 MB). rename: tests */
+export function prune(dir, now = Date.now(), { rename = fs.renameSync } = {}) {
   let names = []; try { names = fs.readdirSync(dir); } catch { return; /* no cache folder yet: nothing to prune, the first run makes it */ }
   for (const n of names.filter(n => /^[0-9a-f]{40}\.json$/.test(n))) { const r = readJson(path.join(dir, n)); if (!r || now - Date.parse(r.at) > RESULT_TTL_MS) { try { fs.unlinkSync(path.join(dir, n)); } catch { /* another run removed it first: the next file goes on */ } } }
-  try { if (fs.statSync(logFile(dir)).size > 256 * 1024) fs.writeFileSync(logFile(dir), cacheLog(dir, { since: now - LOG_DAYS * 86400e3 }).map(r => JSON.stringify(r) + '\n').join('')); } catch { /* no log yet */ }
-  try { if (fs.statSync(casesFile(dir)).size > 4 * 1024 * 1024) fs.writeFileSync(casesFile(dir), caseLog(dir, { since: now - LOG_DAYS * 86400e3 }).map(r => JSON.stringify(r) + '\n').join('')); } catch { /* no case rows yet */ }
+  pruneLog(logFile(dir), 256 * 1024, since => cacheLog(dir, { since }), now, rename);
+  pruneLog(casesFile(dir), 4 * 1024 * 1024, since => caseLog(dir, { since }), now, rename);
 }
 
 // ---------- one file ----------
@@ -274,13 +309,13 @@ function runNode(file, { cwd, env, nodeArgs, capMs, caseOut }) {
  * of its output, report failures only, TESTING.md T8; the names of its leaf red cases, [] when none ended red: a crash at import, the cap) }.
  * o: { ix (repoIndex), dir, run (the asking run id | null), env (the caller's env: the child gets suiteEnv of it + an empty META_ROOT +
  * childEnv), childEnv, extra (key part: browser mode), page (a `norn tests run --page` file: a key part of its own, so a pass with the browser
- * rows skipped is never taken for it, and `page: true` in its log row: testpolicy.mjs testRunOf), nodeArgs, say (a line), pollMs, capMs, alive, start (tests) }
+ * rows skipped is never taken for it, and `page: true` in its log row: testpolicy.mjs testRunOf), nodeArgs, say (a line), pollMs, capMs, alive, start, append, pause (tests) }. A held log append waits in the process: the caller calls endLogs when its batch has ended
  */
 export async function runCached(file, o) {
   const { ix, dir, run = null, env = process.env, childEnv = {}, extra = '', page = false, nodeArgs = [], say = () => {}, pollMs = WAIT_POLL_MS, capMs = FILE_CAP_MS } = o;
   fs.mkdirSync(dir, { recursive: true });
   const f = fwd(file), { key } = keyOf(f, ix, `${extra}\0${nodeArgs.join(' ')}${page ? '\0page' : ''}`), t0 = Date.now(), me = { pid: process.pid, started: Math.round(performance.timeOrigin), run, file: f, at: new Date().toISOString() };
-  const done = r => { logRow(dir, { at: new Date().toISOString(), run, file: f, key, how: r.how, ok: r.ok, ms: r.ms, saved_ms: r.saved_ms, by: r.by, ...(page ? { page: true } : {}) }); return { file: f, key, ...r }; };
+  const done = r => { logRow(dir, { at: new Date().toISOString(), run, file: f, key, how: r.how, ok: r.ok, ms: r.ms, saved_ms: r.saved_ms, by: r.by, ...(page ? { page: true } : {}) }, o); return { file: f, key, ...r }; };
   let waited = false, told = null;
   for (;;) {
     const hit = freshPass(dir, key), changed = hit && changedReads(hit, ix);
@@ -300,7 +335,7 @@ export async function runCached(file, o) {
         const res = { ok, ms: r.ms, at: new Date().toISOString(), run, file: f, counts: testCounts(r.text), cases, ...(reads ? { reads } : {}), ...(r.timedOut ? { timed_out: true } : {}) };
         writeResult(dir, key, res);
         const state = env.META_RUN_STATE ? path.basename(path.resolve(env.META_RUN_STATE)) : null;
-        appendCases(dir, cases.map(c => ({ file: f, id: c.id, ms: c.ms, ok: c.ok })), { at: res.at, run, state });
+        appendCases(dir, cases.map(c => ({ file: f, id: c.id, ms: c.ms, ok: c.ok })), { at: res.at, run, state, append: o.append, pause: o.pause });
         return done({ how: 'ran', ok: res.ok, ms: r.ms, saved_ms: 0, by: run, counts: res.counts, at: res.at, ...(r.timedOut ? { timed_out: true } : {}), ...(res.ok ? {} : { tail: r.text.slice(-8000), red: redOf(cases) }) });
       } finally { l.release(); fs.rmSync(root, { recursive: true, force: true, maxRetries: 3 }); }
     }
