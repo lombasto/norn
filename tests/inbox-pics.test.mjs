@@ -8,11 +8,11 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
-import { record } from '../engine/lib/records.mjs';
+import { record, loadState } from '../engine/lib/records.mjs';
 import { inboxPanel } from '../engine/dash/pages/inbox.mjs';
 import { fixture } from './helpers/dash-fixture.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
-import { showRoots } from '../engine/lib/chatact.mjs';
+import { showDirs } from '../engine/lib/chatact.mjs';
 
 const PNG = Buffer.from('89504e470d0a1a0a0000000d4948445200000001000000010806000000', 'hex');
 const raw = (url, r) => new Promise((res, rej) => http.get(url + r, { agent: false }, x => { const b = []; x.on('data', c => b.push(c)); x.on('end', () => res({ status: x.statusCode, type: x.headers['content-type'] })); x.on('error', rej); }).on('error', rej));
@@ -106,16 +106,17 @@ test('S1f a question naming no picture: no pics key on its row, its messages or 
   } finally { await f.done(); }
 });
 
-test('S1g one answer computes the show roots once for all its pictures, and not at all with none', async () => {
+test('S1g one answer resolves the show roots once for all its pictures (async, one realpath per folder), and not at all with none', async () => {
   const f = await fixture();
   try {
-    const nat = fs.realpathSync.native, counted = async fn => { let n = 0;
-      fs.realpathSync.native = function (...a) { if (/showRoots/.test(new Error().stack)) n++; return nat.apply(this, a); };
-      try { await fn(); } finally { fs.realpathSync.native = nat; } return n; };
-    assert.equal(await counted(() => f.get('/api/inbox?project=kestrel')), 0, 'no picture named: no roots');
-    const one = await counted(async () => showRoots(f.pa.state, f.pa)); assert.ok(one > 0);
+    const rp = fs.promises.realpath, counted = async (dirs, fn) => { let n = 0;   // show-roots R1: the roots are resolved on fs.promises, once per fold
+      fs.promises.realpath = function (p, ...a) { if (dirs.has(path.resolve(String(p)))) n++; return rp.call(this, p, ...a); };
+      try { await fn(); } finally { fs.promises.realpath = rp; } return n; };
+    const dirs = () => new Set(showDirs(Object.values(loadState(f.pa.state).items), f.pa.state, f.pa));
+    assert.equal(await counted(dirs(), () => f.get('/api/inbox?project=kestrel')), 0, 'no picture named: no roots');
     for (const k of [1, 2, 3]) ask(f, { title: `q${k}`, body: `${png(path.join(f.pa.root, 'g', `${k}a.png`))} and ${png(path.join(f.pa.root, 'g', `${k}b.png`))}` });
-    assert.equal(await counted(() => f.get('/api/inbox?project=kestrel')), one, 'three questions, six pictures: the roots once');
+    const all = dirs(); assert.ok(all.size > 0);
+    assert.equal(await counted(all, () => f.get('/api/inbox?project=kestrel')), all.size, 'three questions, six pictures: the roots once');
   } finally { await f.done(); }
 });
 
