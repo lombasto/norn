@@ -581,12 +581,13 @@ details.ck .ck-full{text-align:left;margin:6px 0 2px;padding:8px 10px;border:1px
 /* pictures-view S3: a picture is a bare button that opens the viewer (picview.mjs): a full-screen dialog, dark in both themes (Q-b-192 a), a slim
    bar over the stage; Fit draws the whole picture inside the stage, 100 % its real size with the STAGE scrolling, never the page */
 .picopen{display:block;padding:0;border:0;background:none;cursor:zoom-in;max-width:100%}.picopen:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-#picview{inset:0;width:auto;height:auto;max-width:none;max-height:none;margin:0;padding:0;border:0;background:#0b0c0e;color:#e6e8eb;overflow:hidden}
-#picview[open]{display:flex;flex-direction:column}#picview::backdrop{background:#000c}
-.pvbar{display:flex;align-items:center;gap:6px;padding:6px 10px;min-width:0;border-bottom:1px solid #2b3036}
-.pvname{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.pvcount{color:#9aa3ad;white-space:nowrap}
-.pvbtn{display:inline-flex;align-items:center;justify-content:center;flex:none;min-width:32px;min-height:32px;padding:0 8px;border:1px solid #3a4048;border-radius:6px;background:none;color:inherit;font:inherit;text-decoration:none;white-space:nowrap;cursor:pointer}
-.pvbtn:disabled{opacity:.35;cursor:default}.pvbtn[aria-pressed=true]{background:#e6e8eb;color:#0b0c0e}.pvbtn:focus-visible{outline:2px solid #22d3ee;outline-offset:1px}
+:root{--pv-bg:#0b0c0e;--pv-ink:#e6e8eb;--pv-line:#3a4048;--pv-mute:#9aa3ad;--pv-focus:#22d3ee}   /* the viewer's own colours: one set, dark in the light theme too (norn.css redefines them from the palette) */
+#picview{inset:0;width:auto;height:auto;max-width:none;max-height:none;margin:0;padding:0;border:0;background:var(--pv-bg);color:var(--pv-ink);overflow:hidden}
+#picview[open]{display:flex;flex-direction:column}#picview::backdrop{background:var(--pv-bg)}
+.pvbar{display:flex;align-items:center;gap:6px;padding:6px 10px;min-width:0;border-bottom:1px solid var(--pv-line)}
+.pvname{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.pvcount{color:var(--pv-mute);white-space:nowrap}
+.pvbtn{display:inline-flex;align-items:center;justify-content:center;flex:none;min-width:32px;min-height:32px;padding:0 8px;border:1px solid var(--pv-line);border-radius:6px;background:none;color:inherit;font:inherit;text-decoration:none;white-space:nowrap;cursor:pointer}
+.pvbtn:disabled{color:var(--pv-line);cursor:default}.pvbtn[aria-pressed=true]{background:var(--pv-ink);color:var(--pv-bg)}.pvbtn:focus-visible{outline:2px solid var(--pv-focus);outline-offset:1px}   /* a step at its end is drawn dim, not faded (norn-look: no opacity) */
 .pvstage{flex:1 1 auto;min-height:0;display:flex;overflow:auto;touch-action:pinch-zoom}.pvstage img{display:block;margin:auto;max-width:100%;max-height:100%;object-fit:contain}
 .pvstage.pvfull{touch-action:auto}.pvstage.pvfull img{max-width:none;max-height:none}   /* a swipe steps in Fit only: at 100 % the finger scrolls */
 @media (max-width:600px){.pvbar{gap:4px;padding:4px 6px}.pvbtn{min-width:44px;min-height:44px;padding:0 6px}}
