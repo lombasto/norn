@@ -38,6 +38,8 @@ import { endCheck, slopPrompt, projectSlop } from '../../lib/slop/runend.mjs';
 import { RUST_PARTS, ensureParts, partsOf, graphReads } from '../../lib/rustbin.mjs';
 import { voiceRoute } from '../../lib/slop/voice.mjs';
 import { scopeCheck, denyJson } from '../../lib/scope.mjs';
+import { ownerAsks } from '../../lib/laneout.mjs';
+import { rulingOpts } from '../../lib/runasks.mjs';
 import { readRefusal, FILE_RO } from '../../lib/chatact.mjs';
 import { PauseError, setPause, pauseRuns, pickHalf, nearEndMin, resumeRun, resumeAll, pausedHandoffs } from '../../lib/pause.mjs';
 import { PAUSE_MODES, pauseFiles, readPause } from '../../lib/pausemode.mjs';
@@ -293,7 +295,7 @@ function hookCmd(argv, env, err) {
 
 // ---------- gap #3: norn done (a run's own result: the ONLY source of its outcome; NOTES are its free-form log) ----------
 export const DONE_USAGE = 'norn done [--outcome done|stopped|handoff] [--why "<why>" (stopped: required)] [--handoff-file F | --handoff "<text>" (handoff: required)] [--summary "<one line>"] [--look <image> (done: the picture proof of a look item)] [--run RUN-n --state D (default: $META_RUN_ID, $META_RUN_STATE)]'
-  + '   (inside a run, as its last step: writes $META_RESULT_DIR = <state>/results/RUN-n/ (result.json, HANDOFF.md); a run that never runs it ends no-result)';
+  + '   (inside a run, as its last step: writes $META_RESULT_DIR = <state>/results/RUN-n/ (result.json, HANDOFF.md); a run that never runs it ends no-result; a DONE refused: exit 4 = open slop BLOCKs, 5 = checklist lines missing, 6 = the tip conflicts with main, 7 = a question with options names no pick)';
 
 // oh-handoff S8 (Q-b-44): a landing run never hands off - the merge queue or the check-in queues a fresh landing run instead
 function refuseLandingHandoff(run, specFile, outcome) {
@@ -328,6 +330,7 @@ export async function doneCmd(argv, env, out, err) {
     if (flags['handoff-file'] !== undefined) { try { handoff = fs.readFileSync(flags['handoff-file'], 'utf8'); } catch (e) { throw new RunError(`--handoff-file ${flags['handoff-file']}: ${e.code || e.message}`); } }
     const spec = readJsonFile(specFile), stated = { brief: fileText(spec.brief), notes: fileText(spec.notes) };
     if ((flags.outcome ?? 'done') === 'done' && doneChecklist(spec, stated, run, out)) return 5;
+    if (doneAsks(spec, stated, run, flags.outcome ?? 'done', out)) return 7;
     if ((flags.outcome ?? 'done') === 'done' && landGate(spec, run, state, out)) return 6;   // work-order W7: a tip that conflicts with main merges it first (once)
     // SloppaChoppa 2 S2: a DONE is checked in the worker's own session (a fix costs it a few turns; a resume round costs a new process);
     // open BLOCK findings refuse it: the list, no result, exit 4. stopped and handoff are never refused (the run end checks them).
@@ -366,6 +369,21 @@ function doneChecklist(spec, stated, run, out) {
   if (mode === 'warn') { out(`${run}: ${words} (policy.dod.checklist = warn: the result is written).`); return false; }
   out(`${run} DONE refused: ${words}. No result written (policy.dod.checklist = refuse). Add the lines and run \`norn done\` again, or end with \`norn done --outcome stopped --why "<the reason>"\`.`);
   return true;
+}
+
+// asks-shape AS1 (RM-b-111): the Inbox draws the star only from a question's recommend key, and a worker told no form left it off. So a
+// DONE whose notes ask a question with two or more options and no pick - no one (recommended) option, no "No recommendation: <why>" - is
+// refused here, where one turn of the worker fixes it: one line per miss, no result, exit 7. The launcher's own reading (ownerAsks,
+// rulingOpts), never a second parser. stopped / handoff print the same words and write the result: a run stopping on a blocker must stop.
+function doneAsks(spec, stated, run, outcome, out) {
+  const miss = ownerAsks(stated.notes).filter(a => a.kind === 'ruling').map(a => [a, rulingOpts(a)]).filter(([a, o]) => o.length >= 2 && !a.no_rec && !o.some(x => x.rec));
+  if (!miss.length) return false;
+  const where = spec.notes ? fwd(spec.notes) : 'your notes file', words = w => (w.length > 80 ? `${w.slice(0, 79)}~` : w), refuse = outcome === 'done';
+  for (const [a, o] of miss) { const m = o.filter(x => x.marked).length;
+    out(`${run}${refuse ? ' DONE refused' : ''}: question "${words(a.words)}" (${where} line ${a.line}) has ${o.length} options and ${a.two_answers ? 'both a (recommended) option and a "No recommendation:" line: keep one' : m > 1 ? `${m} of them are marked: mark exactly one` : 'no recommended one'}.`); }
+  const how = 'Put (recommended) after the text of exactly one option, or write "No recommendation: <why>" in the question.';
+  out(refuse ? `${how} No result written. Fix the notes and run \`norn done\` again, or end with \`norn done --outcome stopped --why "<the reason>"\`.` : `${how} (the result is written)`);
+  return refuse;
 }
 
 // the branch check of a DONE (endCheck: stored, so the run end does not run it again) -> true = refused (the list is printed).

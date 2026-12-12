@@ -49,7 +49,7 @@ test('AS1 (i) one option marked (recommended), or "No recommendation: <why>": th
 });
 
 test('AS1 (j) the notes of (g) with --outcome stopped and --outcome handoff: the result is written, the words a warning', () => {
-  for (const a of [['--outcome', 'stopped', '--why', 'x'], ['--outcome', 'handoff', '--handoff', 'x']]) {
+  for (const a of [['--outcome', 'stopped', '--why', 'x'], ['--outcome', 'handoff', '--handoff', 'x\n\n## Read next\n- none\n']]) {
     const fx = fixture(ASK), r = done(fx, ...a);
     assert.equal(r.status, 0, r.stdout + r.stderr); assert.ok(written(fx.state), a[1]);
     assert.match(r.stdout, /RUN-1: question "Which wood for the new shelf frame\?" \(\S*NOTES\.md line 7\) has 3 options and no recommended one\./);
