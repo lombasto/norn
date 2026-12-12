@@ -475,7 +475,8 @@ const rollSpawn = (exe, args, opts) => {   // a runner-fake entry starts node + 
 };
 const boxSend = text => `(() => { const t = document.querySelector('#cw-text'); t.focus(); t.value = ${JSON.stringify(text)}; t.dispatchEvent(new Event('input', { bubbles: true })); document.querySelector('#cwin [data-act=chat-send]').click(); return true; })()`;
 const saysRoll = `[...document.querySelectorAll('#cwin *')].filter(e => /handing over/.test(e.textContent) || /handing over/.test(e.getAttribute('title') ?? '') || /handing over/.test(e.getAttribute('aria-label') ?? '')).map(e => e.id || e.className).slice(-3).join(' | ')`;
-test('the browser: at 1440 x 900, after a takeover with a message waiting, nothing in the window says "handing over" within 10 s of the answer', { skip: skipWhy, timeout: 180000 }, async () => {
+// the flow (slow: an expression run in the page before the last message; check (pg): the row's look after the takeover's answer)
+const rollRow = (name, slow, check) => test(name, { skip: skipWhy, timeout: 180000 }, async () => {
   const f = await fixture({ project: { executors: { other: { ...FAKE, model: 'other-model' }, third: { ...FAKE, model: 'third-model' } } }, budget: { controller_executors: ['other', 'claude'] },
     dash: { env: { ...process.env, NORN_TEST_KEY: ROLL_KEY }, chatSpawnFn: rollSpawn, chatIdleMs: 60000 } }), pg = await openPage([1440, 900]);
   const items = () => readThread(f.pa.state).items, has = pred => () => items().some(pred);
@@ -489,9 +490,18 @@ test('the browser: at 1440 x 900, after a takeover with a message waiting, nothi
     await pg.ev(boxSend('/clear'));
     await until(() => { const a = items(), c = a.findIndex(l => l.kind === 'segment' && l.why === 'clear'); return c >= 0 && a.slice(c).some(l => l.kind === 'start'); }, 30000, '/clear: its segment and the warm process');
     assert.equal((await f.post('/api/chat/pick', { project: 'kestrel', executor: 'third' })).status, 200, 'the pick of third');
+    if (slow) await pg.ev(slow);
     await pg.ev(boxSend('over to you'));
     await until(() => { const a = items(), s = a.findIndex(l => l.kind === 'segment' && l.why === 'takeover'); return s >= 0 && a.slice(s).some(l => l.kind === 'turn'); }, 60000, 'the takeover and its answer');
     assert.equal(items().findLast(l => l.kind === 'segment').executor, 'third', 'the chat moved to third');
-    assert.ok(await pg.until(`(${saysRoll}) === ''`, 10000), `within 10 s of the answer nothing in the window says "handing over": ${await pg.ev(saysRoll)}`);
+    await check(pg);
   } finally { await pg.close(); await f.done(); }
 });
+rollRow('the browser: at 1440 x 900, after a takeover with a message waiting, nothing in the window says "handing over" within 10 s of the answer', null,
+  async pg => assert.ok(await pg.until(`(${saysRoll}) === ''`, 10000), `within 10 s of the answer nothing in the window says "handing over": ${await pg.ev(saysRoll)}`));
+// chat-roll-status S2 (main 91682200's CI, ubuntu: the row above red): on a slow machine the feed's answer lands after the roll's lines and
+// nothing read it again. Here every answer of GET /api/home lands 1500 ms late (homeOut: reads out, homeIn: reads landed since the wrap)
+const slowHome = `(() => { const f = window.fetch; window.homeOut = 0; window.homeIn = 0; window.fetch = (u, o) => { const p = f(u, o); if (!String(u?.url ?? u).includes('/api/home')) return p; window.homeOut++;
+  const late = () => new Promise(ok => setTimeout(() => { window.homeOut--; window.homeIn++; ok(); }, 1500)); return p.then(r => late().then(() => r), x => late().then(() => { throw x; })); }; return true; })()`;
+rollRow('the browser: at 1440 x 900, GET /api/home\'s answers 1500 ms late, after a takeover with a message waiting, nothing in the window says "handing over" within 15 s of the answer', slowHome,
+  async pg => assert.ok(await pg.until(`window.homeOut === 0 && window.homeIn >= 1 && (${saysRoll}) === ''`, 15000).catch(() => false), `within 15 s no read out, one landed, nothing says "handing over": ${await pg.ev(`JSON.stringify({ out: window.homeOut, in: window.homeIn, says: ${saysRoll} })`)}`));
