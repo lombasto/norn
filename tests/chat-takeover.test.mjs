@@ -8,10 +8,12 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { createChat, readThread, attach } from '../engine/lib/chat.mjs';
+import { createChat, readThread, attach, chatWalk, chatSeat } from '../engine/lib/chat.mjs';
 import { threadFile, requestApproval } from '../engine/lib/chatact.mjs';
 import { record } from '../engine/lib/records.mjs';
-import { homeEvents, renderThread, chatState, chatParts, sentState } from '../engine/dash/home.mjs';
+import { homeEvents, renderThread, chatState, chatParts, sentState, chatHead } from '../engine/dash/home.mjs';
+import { fmtTime } from '../engine/dash/cells.mjs';
+import { settingsFor } from '../engine/lib/policy.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
 const KEY = 'k-takeover-not-in-any-file', MIN = 60000;
@@ -266,4 +268,163 @@ test('S3 (k) a second pick before the first message of the new segment: the hand
     assert.match(first, /^NORN CARRY-OVER/, 'the first message of segment 3 carries it');
     assert.match(first, /## Open threads\n- fix the water/); assert.match(first, /The owner's message:\nwhat now\?$/);
   } finally { off(); await chat.close(); }
+});
+
+// ---------- any-controller S10a: a seat that cannot run now (not ok, or a gate closed) hands the chat to the next member ----------
+// the hub's rows of its own (other turns gated or not ok on st), walked by the real chatWalk as chatConfig walks them
+const UNTIL = '2026-12-12T11:00:00.000Z', GATE = { gated: true, cause: 'limit', until: UNTIL, why: 'its usage limit is reached (resets 11:00Z)' };
+const seats10 = st => [{ name: 'fake', label: 'fake', ok: true, models: ['fake-m'], model: 'fake-m' },
+  { name: 'other', label: 'other', ok: !st.bad, ...(st.bad ? { why: 'its key variable NORN_TEST_KEY is not set', cause: 'signin' } : st.gated ? GATE : {}), models: ['other-model'], model: 'other-model', exe: process.execPath }];
+const walked = st => () => { const rows = seats10(st), { seat, skipped, why } = chatWalk(st.list, rows);
+  return { list: st.list, executor: seat?.name ?? null, exe: seat?.exe, model: seat?.model ?? null, skipped, ...(why ? { why } : {}), effort: 'high', idleMs: 60000, rawShell: 'off',
+    context: { no_new_step_k: 90, handoff_k: 110, hard_max_k: 150 }, choices: { models: seat?.models ?? [], efforts: ['low', 'high'], alias: {}, executors: rows } }; };
+const mk10 = (p, st, spawned, x = {}) => createChat({ project: p, config: walked(st), spawnFn: guarded(spawned), env: { ...process.env, NORN_TEST_KEY: KEY }, ...x });
+const onModel = (s, m) => s.args.includes(m);
+// (c), (d), (i): two turns on other, its row turns gated, a send: the move by Norn
+let gatedRun = null;
+const gatedMove = () => (gatedRun ??= (async () => {
+  const p = proj(), spawned = [], st = { list: ['other', 'fake'] }, chat = await mk10(p, st, spawned);
+  try {
+    await say(chat, 'thread: fix the water'); await say(chat, 'second');
+    const from = lines(p).length, before = spawned.length;
+    st.gated = true;
+    const s2 = next(chat, l => l.kind === 'segment' && l.n === 2), ans = next(chat, l => l.kind === 'turn' && l.seg === 2);
+    const r = chat.send('three');
+    const seg = await s2; await ans;
+    return { p, spawned, before, r, seg, after: lines(p).slice(from) };
+  } finally { await chat.close(); }
+})());
+
+test('S10a (a) chatWalk: a gated member before an open one is passed (in skipped with its why and cause); all ok members gated: the first of them, no why; none ok: the words of today', () => {
+  const rows = seats10({ gated: true }), w = chatWalk(['other', 'fake'], rows);
+  assert.equal(w.seat.name, 'fake'); assert.equal(w.why, null);
+  assert.deepEqual(w.skipped, [{ name: 'other', label: 'other', why: GATE.why, cause: 'limit' }]);
+  const all = chatWalk(['other'], rows);
+  assert.deepEqual([all.seat.name, all.why, all.skipped], ['other', null, []]);
+  const none = chatWalk(['other'], seats10({ bad: true }));
+  assert.equal(none.seat, null); assert.equal(none.why, 'No executor of Settings › Controller executors can take the chat now: other: its key variable NORN_TEST_KEY is not set.');
+});
+
+test('S10a (b) chatSeat: a begun segment on X - open stays; gated or not ok moves to an open W by Norn (its cause, until); no open seat stays; a pick of X yields; a pick of Y wins', () => {
+  const b = st => walked(st)(), t = { seg: { n: 1, executor: 'other' }, begun: true }, L = ['other', 'fake'];
+  assert.deepEqual(chatSeat(null, t, b({ list: L })), { executor: 'other', walk: false, move: null });
+  assert.deepEqual(chatSeat(null, t, b({ list: L, gated: true })), { executor: 'fake', walk: true, move: { cause: 'limit', by: 'norn', until: UNTIL } });
+  assert.deepEqual(chatSeat(null, t, b({ list: ['other'], gated: true })), { executor: 'other', walk: false, move: null });
+  assert.deepEqual(chatSeat(null, t, b({ list: L, bad: true })), { executor: 'fake', walk: true, move: { cause: 'signin', by: 'norn' } });
+  assert.deepEqual(chatSeat(null, t, b({ list: ['other'], bad: true })), { executor: 'other', walk: false, move: null });
+  assert.deepEqual(chatSeat({ executor: 'other' }, t, b({ list: L, gated: true })), { executor: 'fake', walk: true, move: { cause: 'limit', by: 'norn', until: UNTIL } });
+  const onFake = { seg: { n: 1, executor: 'fake' }, begun: true };
+  for (const st of [{ list: ['fake'], gated: true }, { list: ['fake'], bad: true }, { list: ['fake'] }]) assert.deepEqual(chatSeat({ executor: 'other' }, onFake, b(st)), { executor: 'other', walk: false, move: { cause: 'hand', by: 'owner' } });
+});
+
+test('S10a (c) hub: two turns on other, its row turns gated: ONE forced hand-off (its words), no process of other for it, the takeover by norn with until, segment 2 on fake answers once; no start line; no key', async () => {
+  const { p, spawned, before, r, seg, after } = await gatedMove();
+  assert.equal(r.queued, true);
+  const ho = after.filter(l => l.kind === 'handoff');
+  assert.deepEqual(ho.map(l => l.phase), ['done']); assert.equal(ho[0].forced, true);
+  const md = fs.readFileSync(ho[0].file, 'utf8');
+  assert.match(md, /FORCED: [^\n]*its usage limit is reached/);
+  assert.ok(!spawned.slice(before).some(s => onModel(s, 'other-model')), 'no process of other for the hand-off');
+  const tk = after.filter(l => l.kind === 'takeover');
+  assert.equal(tk.length, 1); assert.deepEqual([tk[0].cause, tk[0].by, tk[0].until, tk[0].to.executor], ['limit', 'norn', UNTIL, 'fake']);
+  assert.deepEqual([seg.executor, seg.why], ['fake', 'takeover']);
+  assert.equal(after.filter(l => l.kind === 'turn' && l.seg === 2).length, 1, 'answered there once');
+  assert.ok(!after.some(l => l.kind === 'norn'), 'no "This chat starts on" line');
+  assert.ok(!fs.readFileSync(threadFile(p.state), 'utf8').includes(KEY)); assert.ok(!md.includes(KEY));
+});
+
+test('S10a (d) hub: the first message of that segment carries the move in Norn\'s words, not the owner\'s', async () => {
+  const { p, seg } = await gatedMove(), first = sent(p, seg.session_id)[0];
+  assert.match(first, /^NORN CARRY-OVER/);
+  assert.match(first, /Norn moved this chat from other \(other-model\) to you: other cannot run now \(its usage limit is reached/);
+  assert.doesNotMatch(first, /the owner moved/);
+});
+
+test('S10a (e) hub: one member only, gated: a send is answered on it - no 400, no takeover, no norn line', async () => {
+  const p = proj(), spawned = [], chat = await mk10(p, { list: ['other'], gated: true }, spawned);
+  try {
+    await say(chat, 'one'); await say(chat, 'two');
+    assert.deepEqual(lines(p).filter(l => l.kind === 'turn').map(l => l.seg), [1, 1]); assert.deepEqual(segs(p).map(s => s.executor), ['other']);
+    assert.ok(!lines(p).some(l => l.kind === 'takeover' || l.kind === 'norn'));
+  } finally { await chat.close(); }
+});
+
+test('S10a (f) hub: the chat sits on its picked executor and its row turns gated: the same move, a pick line drops the executor, the next send is answered on fake', async () => {
+  const p = proj(), spawned = [], st = { list: ['fake', 'other'] }, chat = await mk10(p, st, spawned);
+  try {
+    chat.pick({ executor: 'other', effort: 'low' });
+    await say(chat, 'thread: one'); await say(chat, 'two');
+    assert.equal(segs(p)[0].executor, 'other');
+    const from = lines(p).length; st.gated = true;
+    const ans = next(chat, l => l.kind === 'turn' && l.seg === 2);
+    chat.send('three'); await ans;
+    const after = lines(p).slice(from), tk = after.find(l => l.kind === 'takeover'), pk = after.filter(l => l.kind === 'pick');
+    assert.deepEqual([tk.cause, tk.by, tk.to.executor], ['limit', 'norn', 'fake']);
+    assert.deepEqual(pk.map(l => [l.executor, l.model, l.effort]), [[null, null, 'low']]); assert.ok(after.indexOf(pk[0]) > after.indexOf(tk), 'the pick line follows');
+    await say(chat, 'four');
+    assert.equal(lines(p).filter(l => l.kind === 'turn').at(-1).seg, 2); assert.equal(segs(p).length, 2);
+  } finally { await chat.close(); }
+});
+
+test('S10a (g) hub: a pick of a gated row is taken - a takeover by the owner after the leaving executor\'s own hand-off turn', async () => {
+  const p = proj(), spawned = [], chat = await mk10(p, { list: ['fake', 'other'], gated: true }, spawned);
+  try {
+    await say(chat, 'thread: one'); await say(chat, 'two');
+    const from = lines(p).length;
+    chat.pick({ executor: 'other' });
+    const ans = next(chat, l => l.kind === 'turn' && l.seg === 2);
+    chat.send('three'); await ans;
+    const after = lines(p).slice(from), tk = after.filter(l => l.kind === 'takeover');
+    assert.equal(tk.length, 1); assert.deepEqual([tk[0].by, tk[0].cause, tk[0].to.executor], ['owner', 'hand', 'other']);
+    assert.deepEqual(after.filter(l => l.kind === 'handoff').map(l => l.phase), ['turn', 'done']);
+    assert.equal(after.find(l => l.kind === 'handoff' && l.phase === 'done').forced, false);
+  } finally { await chat.close(); }
+});
+
+test('S10a (h) hub: the row turns gated while a turn runs: that turn ends on other, a message sent meanwhile is answered in the new segment, one takeover', async () => {
+  const p = proj(), spawned = [], st = { list: ['other', 'fake'] }, chat = await mk10(p, st, spawned);
+  try {
+    await say(chat, 'thread: one');
+    const slowEnd = next(chat, l => l.kind === 'turn'), ans = next(chat, l => l.kind === 'turn' && l.seg === 2);
+    chat.send('!slow 1200'); await sleep(150);
+    st.gated = true;
+    assert.equal(chat.send('queued words').queued, true);
+    assert.equal((await slowEnd).seg, 1, 'the running turn ends on other');
+    await ans;
+    assert.equal(lines(p).filter(l => l.kind === 'takeover').length, 1);
+    assert.ok(sent(p, segs(p)[1].session_id).some(x => /queued words$/.test(x)));
+  } finally { await chat.close(); }
+});
+
+test('S10a (i) hub: the move by Norn starts the new seat with the arguments a pick of it gives (all but the session id and the project\'s folders)', async () => {
+  const { p, spawned, before } = await gatedMove();
+  const p2 = proj(), sp2 = [], chat = await mk10(p2, { list: ['other', 'fake'] }, sp2);
+  try {
+    await say(chat, 'thread: one'); await say(chat, 'two');
+    chat.pick({ executor: 'fake' });
+    const ans = next(chat, l => l.kind === 'turn' && l.seg === 2);
+    chat.send('three'); await ans;
+  } finally { await chat.close(); }
+  const norm = (s, q) => s.args.map(a => String(a).split(q.state).join('<state>').split(q.root).join('<root>').replace(/[0-9a-f]{8}-[0-9a-f-]{27}/g, '<sid>'));
+  const byNorn = spawned.slice(before).find(s => onModel(s, 'fake-m')), byPick = sp2.slice(1).find(s => onModel(s, 'fake-m'));
+  assert.ok(byNorn && byPick);
+  assert.deepEqual(norm(byNorn, p), norm(byPick, p2));
+});
+
+test('S10a (n) the page: the divider for limit (with its reset) and login; a gated option is a choice with its words; the pop-over says where Norn moved the chat; the Settings row', () => {
+  const T0 = '2026-12-12T10:00:00.000Z', tk = cause => [{ ts: T0, seg: 1, kind: 'segment', n: 1, executor: 'other', why: 'first' },
+    { ts: T0, seg: 1, kind: 'takeover', from: { seg: 1, executor: 'other', model: 'other-model' }, to: { executor: 'fake', model: 'fake-m' }, cause, by: 'norn', ...(cause === 'limit' ? { until: UNTIL } : {}) },
+    { ts: T0, seg: 2, kind: 'segment', n: 2, executor: 'fake', why: 'takeover' }];
+  assert.ok(renderThread(homeEvents({ thread: tk('limit') }), { project: 'p' }).includes(`other cannot run now: its usage limit is reached, resets ${fmtTime(UNTIL)} · nothing to carry`));
+  assert.match(renderThread(homeEvents({ thread: tk('login') }), { project: 'p' }), /other cannot run now: it is signed out · nothing to carry/);
+  const rows = seats10({ gated: true }), st = { executor: 'fake', first: 'other', model: 'fake-m', effort: 'high', pick: null, defaults: { model: 'fake-m', effort: 'high' },
+    choices: { models: ['fake-m'], efforts: ['high'], executors: rows }, raw_shell: 'off', why: null };
+  const html = chatHead(st);
+  assert.ok(html.includes(`<option value="other" title="${GATE.why}">other (cannot run now)</option>`), 'a choice, its words the title');
+  assert.doesNotMatch(html, /Norn moved this chat here/);
+  assert.match(chatHead({ ...st, moved: { from: 'other', cause: 'limit', until: UNTIL } }), /Norn moved this chat here from other: its usage limit is reached/);
+  const row = JSON.stringify(settingsFor().find(s => s.key === 'controller_executors'));
+  assert.ok(row.includes('or by itself to the next one in this list when the one it is on cannot run (out of quota, signed out, its program or key not found, its own tools not held)'));
+  assert.ok(row.includes('When a chat under way moves to it, by your pick or by itself, the hand-off and the last turns go to it too.'));
+  assert.doesNotMatch(row, /moves only when/, 'the old sentence is gone');
 });

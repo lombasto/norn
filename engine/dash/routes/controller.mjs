@@ -7,11 +7,12 @@ import path from 'node:path';
 import { createChat, readThread, readThreadA, threadFlushed, threadState, chatSeat, chatWalk, seatWhy, toolsWhy, breachOf, chatCost, chatPick, chatCommands, NORN_COMMANDS, CONTEXT_DEFAULT } from '../../lib/chat.mjs';
 import { ActError, showRoots, outboxDir, secretOf } from '../../lib/chatact.mjs';
 import { loadCatalogue, coordinatorModels, isCoordinatorModel } from '../../lib/models.mjs';
-import { RUN_ID_RE } from '../../lib/records.mjs';
+import { RUN_ID_RE, hhmm } from '../../lib/records.mjs';
 import { stopRunAsync, requeueRunAsync } from '../../lib/runs.mjs';
 import { realPath } from '../../lib/config.mjs';
 import { dwarfOf, doerOf } from '../../lib/crew.mjs';
-import { limitLines } from '../../lib/limitgate.mjs';
+import { limitLines, openLimits, limitKey } from '../../lib/limitgate.mjs';
+import { readAuth, loginCommand } from '../../lib/authguard.mjs';
 import { stopsCheckins } from '../../lib/pausemode.mjs';
 import { readdirA } from '../../lib/fsnap.mjs';
 import { homeEvents, checkinFull, HARNESS } from '../home.mjs';
@@ -23,6 +24,13 @@ import { isNeed, needsYou } from '../terms.mjs';
 const EFFORTS = ['low', 'medium', 'high', 'xhigh'];
 const free = fn => Object.assign(fn, { free: true });   // the core runs it outside the serial POST queue: a chat turn waits on no other write
 const onWord = (x, ct, mark) => !!x && isCli(x) && ct === 'off' && !mark;   // any-controller S8b: a cli entry that sits on its claim of off (no mark yet)
+// S10a: the gate fields of seat c (entry x) - its family's limit entry of lim (openLimits), else its family's login episode of auth (readAuth) whose
+// probe has not passed (one that passed runs: its canary); in Norn's words, never the line a gate stored from a CLI. {} = no gate closes it
+function gateOf(c, x, lim, auth) {
+  const lm = lim[limitKey(c.name)], au = !auth[c.family]?.ok_at && auth[c.family];
+  return lm ? { gated: true, cause: 'limit', until: lm.reset, why: `its usage limit is reached (resets ${hhmm(lm.reset)})` }
+    : au ? { gated: true, cause: 'login', why: au.cls === 'vendor' ? 'its vendor refuses calls now' : `it is signed out (sign in with: ${loginCommand(c.name, x ?? undefined)})` } : {};
+}
 
 export default cx => {
   const { o, fail, one, st, runsOf, rec, viewsA, policyOf, pauseOfP, hoOf, tail, iso, machine, platform, projectOf, cliEnv } = cx;
@@ -39,8 +47,11 @@ export default cx => {
   // plain words; S5: its cause, exe or signin; S7: tools - Norn cannot hold its own tools under rawShell, the Settings row read live: no install
   // fixes that, so it comes first). The built-in claude offers the coordinator models (its default the Settings row's) and the
   // catalogue's Claude aliases that name one (so /model fable cannot reach a model the row does not offer); a typed entry its own model. any-controller
-  // S8b: a seat whose claim of off was false (breachOf) is held as none; tools 'off' = a cli entry that sits on its word (the picker says so)
+  // S8b: a seat whose claim of off was false (breachOf) is held as none; tools 'off' = a cli entry that sits on its word (the picker says so).
+  // S10a: a row the limit gate (its family entry: a model's own limit is a failed turn, S10b) or the login gate closes stays ok and is gated -
+  // the walk passes it while another member is open. Both gates are read dry: the chat writes no gate and starts no probe
   function chatSeats(p, cat, model, rawShell) {
+    const lim = openLimits(p.state), auth = readAuth(p.state);
     return chatExecutors(p).map(c => {
       const x = c.typed ? p.executors[c.name] : null, label = x ? c.name : HARNESS[c.family] ?? c.name, own = c.family === 'claude' && !x;
       // an unset path is the family's command on PATH (as before); a cli entry names its own (S8a: a preset-based one only when found); the fake chat runs on node
@@ -50,7 +61,7 @@ export default cx => {
       const why = held ?? (!exe ? `no executable found for ${label} (set its exe in project.json)` : missing ? `its key variable ${missing} is not set` : null);
       const alias = own ? Object.fromEntries(Object.entries(cat.aliases.claude).filter(([, id]) => isCoordinatorModel(cat, id))) : {};
       // S2: its chat style goes to the page too (chatview's words for a message that waits)
-      return { name: c.name, label, style: c.style, ok: !why, ...(why ? { why, cause: held ? 'tools' : exe ? 'signin' : 'exe' } : {}), ...(onWord(x, ct, mark) ? { tools: 'off' } : {}), models, model: own ? model : models[0] ?? null, alias, exe };
+      return { name: c.name, label, style: c.style, ok: !why, ...(why ? { why, cause: held ? 'tools' : exe ? 'signin' : 'exe' } : gateOf(c, x, lim, auth)), ...(onWord(x, ct, mark) ? { tools: 'off' } : {}), models, model: own ? model : models[0] ?? null, alias, exe };
     });
   }
   const chats = new Map();
@@ -164,7 +175,9 @@ export default cx => {
     // rows without their exe (a machine path: the hub's config keeps it, the page has no use for it) and without the aliases (/model's)
     const pick = chatPick(lines), ex = live ? chatSeat(pick, threadState(lines), live).executor : pick?.executor ?? seg?.executor ?? null, row = live?.choices.executors.find(c => c.name === ex);
     const dm = live ? row?.model ?? null : seg?.model ?? m.checkin_model ?? null, de = live?.effort ?? seg?.effort ?? m.checkin_effort ?? null;
-    const status = { ...chatStatus(p), executor: ex, model: pick?.model ?? dm, why: live ? seatWhy(live, ex) : null, first: live?.list[0] ?? null,
+    // S10a: the segment in use was born of a move by Norn - the pop-over says from where and why while the chat sits there
+    const tk = lines.findLast(l => l.kind === 'takeover'), moved = tk?.by === 'norn' && seg?.n === tk.from?.seg + 1 ? { from: tk.from.executor, cause: tk.cause, ...(tk.until ? { until: tk.until } : {}) } : null;
+    const status = { ...chatStatus(p), executor: ex, model: pick?.model ?? dm, why: live ? seatWhy(live, ex) : null, first: live?.list[0] ?? null, ...(moved ? { moved } : {}),
       effort: pick?.effort ?? de, pick, defaults: { model: dm, effort: de }, choices: live ? { ...live.choices, executors: live.choices.executors.map(({ exe, alias, ...c }) => c) } : null, commands: chatCommands(lines), norn_commands: NORN_COMMANDS, raw_shell: live?.rawShell ?? 'off',
       ctx: usageLine?.ctx ?? null, ctx_est: !!usageLine?.est, handoff_k: cc.handoff_k ?? null, no_new_step_k: cc.no_new_step_k ?? null,
       cost: chatCost(lines, { since: day.getTime(), perPct: m.usd_per_pct || null }) };
