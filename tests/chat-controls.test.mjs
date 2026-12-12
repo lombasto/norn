@@ -208,6 +208,20 @@ test('R1 the picker on the chat bar: what is in use vs the Settings default, mod
   assert.match(def, /data-act="chat-default"[^>]*disabled/); assert.match(def, /the Settings default/);
   assert.match(shellLine('ask').long, /only after you approve each one/); assert.match(shellLine('on').long, /with no tap/);
 });
+// RM-b-106 S4: a CLI that reports no tokens - the cost line says so (by the seat's label), the bar marks Norn's estimate; a cold seat's picker says it keeps no session
+test('S4 the cost line for turns with no token count, the estimated context bar, the picker sentence of a cold seat', () => {
+  const cost = c => chatHead({ ...STATUS, cost: { usd: 0, weekly_pct: null, ...c } }).replace(/<[^>]+>/g, '');
+  assert.match(cost({ turns: 2, tokens: 4000, unreported: 0 }), /chat today 4\.0k tokens · 2 turns(?! ·)/, 'all with a usage: as before');
+  assert.match(cost({ turns: 2, tokens: 0, unreported: 2 }), /chat today: 2 turns · tokens not reported by Claude Code/);
+  assert.doesNotMatch(cost({ turns: 2, tokens: 0, unreported: 2 }), /0\.0k tokens/);
+  assert.match(cost({ turns: 3, tokens: 4000, unreported: 1 }), /chat today 4\.0k tokens · 3 turns · 1 without a token count/);
+  const bar = est => chatHead({ ...STATUS, ctx: 5000, ctx_est: est, handoff_k: 110 });
+  assert.match(bar(true), /class="hctx"[^>]*title="[^"]*Norn estimated it[^"]*reports no tokens[^"]*">[\s\S]*~5k/);
+  assert.doesNotMatch(bar(false), /~5k|Norn estimated/);
+  const seats = [...STATUS.choices.executors, { name: 'cold', label: 'Cold', ok: true, style: 'cold', models: ['cold-model'], model: 'cold-model' }];
+  assert.match(chatHead({ ...STATUS, executor: 'cold', model: 'cold-model', choices: { ...STATUS.choices, executors: seats } }), /Cold keeps no session: every message is a fresh run that Norn gives the last turns\./);
+  assert.doesNotMatch(chatHead(STATUS), /keeps no session/);
+});
 test('R1 the "/" menu: Norn\'s commands first (with what they do), then the session\'s own; filtered by what is typed; none past a space', () => {
   const all = slashMenu('/', STATUS);
   assert.match(all, /data-slash="\/model"[\s\S]*the chat model[\s\S]*data-slash="\/help"[\s\S]*data-slash="\/clear"[\s\S]*data-slash="\/norn-ping"/);

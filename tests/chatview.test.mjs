@@ -169,9 +169,9 @@ test('W3 a message sent while busy shows waiting until its echo', async () => {
   assert.ok(rows(h.ol).some(r => r.dataset.key && /also this/.test(r.innerHTML)), 'the row stays, as his line');
 });
 
-test('RM-b-106 S2: on a seat of the chat style turns the waiting chip says the line is answered after this turn; a stream seat keeps its words', async () => {
-  const seats = [{ name: 'claude', style: 'stream' }, { name: 'other', style: 'turns' }];
-  for (const [executor, words] of [['other', 'waiting · answered after this turn'], ['claude', 'waiting · goes in at the next step']]) {
+test('RM-b-106 S2 / S4: on a seat of the chat style turns or cold the waiting chip says the line is answered after this turn; a stream seat keeps its words', async () => {
+  const seats = [{ name: 'claude', style: 'stream' }, { name: 'other', style: 'turns' }, { name: 'cold', style: 'cold' }];
+  for (const [executor, words] of [['other', 'waiting · answered after this turn'], ['cold', 'waiting · answered after this turn'], ['claude', 'waiting · goes in at the next step']]) {
     const h = mk(), { view } = h, waiting = () => h.ol.children.filter(c => c.classList.contains('ev-waiting'));
     await view.open('p');
     view.status({ executor, choices: { executors: seats } });
