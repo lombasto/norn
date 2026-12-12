@@ -7,6 +7,7 @@
 // same file, section and line, whatever its title (qsource.mjs openFromSource). This is a run's one path to the owner (a run may not
 // file a question): an ask of an "Owner-only questions" section is posted owner_only, so no check-in rules it. applyRulings writes an answered ruling into the stage brief
 // that needs it (brief-S<n>.md beside the notes), once (its Q id marks it). `norn asks scan` posts a lane's asks by hand.
+// AS2 (RM-b-111): runAsks is the one selection - the files and the two skips - that postRunAsks posts and `norn done` judges (run.mjs doneAsks).
 import fs from 'node:fs';
 import path from 'node:path';
 import { loadState, record, RecordError } from './records.mjs';
@@ -31,10 +32,11 @@ export function unqueued(briefs, dir, items) {
 /** a ruling ask's options as the launcher posts them: its own list, else the default the notes name (rec) and its alternatives; the done gate reads the same */
 export const rulingOpts = a => (a.options?.length ? a.options : a.default ? [{ key: 'default', text: a.default, rec: true }, ...a.alts.map((t, i) => ({ key: `alt${i + 1}`, text: t }))] : []);
 /**
- * questionsFor(run, items, { files }) -> the question create data of every ask in the run's notes folder's Markdown files that the run
- * wrote (changed since its start; NOTES / MERGE-NOTES always). files = { name: text } (tests), else read from the folder.
+ * askEntries(run, items, { files }) -> [{ data, a, opts, name }] for every ask in the run's notes folder's Markdown files that the run
+ * wrote (changed since its start; NOTES / MERGE-NOTES always): data = the question create data, a = the ask as ownerAsks parsed it, opts
+ * its options (rulingOpts), name = the file's name. files = { name: text } (tests), else read from the folder.
  */
-export function questionsFor(r, items, { dir = null, files = null } = {}) {
+function askEntries(r, items, { dir = null, files = null } = {}) {
   const lane = r.data.lane, d = dir ?? (r.data.notes ? path.dirname(r.data.notes) : null);
   if (!d) return [];
   const since = Date.parse(r.created ?? '') - 60e3;
@@ -48,25 +50,27 @@ export function questionsFor(r, items, { dir = null, files = null } = {}) {
       if (a.kind === 'not-queued') {
         const left = unqueued(a.briefs, d, items);
         if (!left.length) continue;
-        out.push({ title: cut(`${lane}: queue which of the briefs it proposed? (not queued)`, 120), lane, body, origin, source: `${r.id} ${name}:${a.line}`, blocks: [], ask: { run: r.id, kind: a.kind, briefs: left },
+        out.push({ a, name, data: { title: cut(`${lane}: queue which of the briefs it proposed? (not queued)`, 120), lane, body, origin, source: `${r.id} ${name}:${a.line}`, blocks: [], ask: { run: r.id, kind: a.kind, briefs: left },
           options: [...left.map((b, i) => ({ key: `q${i + 1}`, text: `Queue ${b}${i === 0 ? ' (ranked first)' : ''}` })), { key: 'none', text: 'Queue none of them now' }],
-          recommend: { key: 'q1', why: 'the notes rank the briefs; the first is first', from: 'source' } });
+          recommend: { key: 'q1', why: 'the notes rank the briefs; the first is first', from: 'source' } } });
         continue;
       }
       if (a.kind === 'stopped') {
-        out.push({ title: cut(`${lane}: stopped - ${a.text}`, 120), lane, body, origin, source: `${r.id} ${name}:${a.line}`, blocks: [], ask: { run: r.id, kind: a.kind },
-          options: [{ key: 'resume', text: 'Resume the lane: a run continues from its notes with your ruling' }, { key: 'accept', text: 'Accept where it stopped: nothing more on this lane' }] });
+        out.push({ a, name, data: { title: cut(`${lane}: stopped - ${a.text}`, 120), lane, body, origin, source: `${r.id} ${name}:${a.line}`, blocks: [], ask: { run: r.id, kind: a.kind },
+          options: [{ key: 'resume', text: 'Resume the lane: a run continues from its notes with your ruling' }, { key: 'accept', text: 'Accept where it stopped: nothing more on this lane' }] } });
         continue;
       }
       const stageBrief = /^brief-/i.test(name) ? file : a.stage && fs.existsSync(path.join(d, `brief-${a.stage}.md`)) ? fwd(path.join(d, `brief-${a.stage}.md`)) : null;
       const opts = rulingOpts(a), rec = opts.find(o => o.rec);
-      out.push({ title: cut(`${lane}: ${a.words}`, 120), lane, body, origin, source: `${r.id} ${name}:${a.line}`, blocks: [], ask: { run: r.id, kind: a.kind },
+      out.push({ a, opts, name, data: { title: cut(`${lane}: ${a.words}`, 120), lane, body, origin, source: `${r.id} ${name}:${a.line}`, blocks: [], ask: { run: r.id, kind: a.kind },
         options: opts.map(o => ({ key: o.key, text: cut(o.text, 600) })), ...(rec ? { recommend: { key: rec.key, why: 'the default the notes name', from: 'source' } } : {}), ...(a.no_rec ? { recommend_none: a.no_rec } : {}),
-        ...(stageBrief ? { brief: stageBrief } : {}), ...(a.owner_only ? { owner_only: true } : {}) });
+        ...(stageBrief ? { brief: stageBrief } : {}), ...(a.owner_only ? { owner_only: true } : {}) } });
     }
   }
   return out;
 }
+/** questionsFor(run, items, { files, dir }) -> the question create data of every ask the run's files make (askEntries) */
+export const questionsFor = (r, items, o = {}) => askEntries(r, items, o).map(e => e.data);
 
 // the words of a title, for "already asked": a hand-posted "Ruling 1 (UI S1): where does the Landed list live?" holds most of the
 // ask's words ("S1: where the landed list lives") in other order
@@ -77,15 +81,18 @@ export function askedAlready(titles, title, lane) {
   const own = t => (String(t).startsWith(`${lane}: `) ? String(t).slice(lane.length + 2) : String(t)), w = words(own(title));
   return titles.some(t => { if (t === title) return true; const h = words(own(t)); return w.size >= 3 && [...w].filter(x => h.has(x)).length / w.size >= 0.6; });
 }
-/** post the asks of run `id` (one question each; an ask the lane already asked, or holds open from the same file + section + line, is skipped) -> [{ id, title }] */
-export function postRunAsks(state, id, { by = 'launcher', views = {}, dry = false, files = null, dir = null } = {}) {
-  const items = loadState(state).items, r = items[id];
+/** runAsks(items, id, { files, dir }) -> the asks run `id` posts now (askEntries): an ask the lane already asked (any state; or one this
+ *  run asks twice), or holds open from the same file + section + line, skipped */
+export function runAsks(items, id, { files = null, dir = null } = {}) {
+  const r = items[id];
   if (!asksOf(r)) return [];
   const asked = Object.values(items).filter(q => q.kind === 'question' && q.data?.lane === r.data.lane).map(q => q.data.title);
+  return askEntries(r, items, { files, dir }).filter(({ data }) => !(askedAlready(asked, data.title, r.data.lane) || openFromSource(items, r.data.lane, data.origin, { line: true }).length) && asked.push(data.title));
+}
+/** post the asks of run `id` (runAsks: one question each) -> [{ id, title }] */
+export function postRunAsks(state, id, { by = 'launcher', views = {}, dry = false, files = null, dir = null } = {}) {
   const out = [];
-  for (const data of questionsFor(r, items, { files, dir })) {
-    if (askedAlready(asked, data.title, r.data.lane) || openFromSource(items, r.data.lane, data.origin, { line: true }).length) continue;
-    asked.push(data.title);
+  for (const { data } of runAsks(loadState(state).items, id, { files, dir })) {
     if (dry) { out.push({ id: null, title: data.title }); continue; }
     try { const e = record(state, { kind: 'question', ev: 'create', by, data }, { views }); out.push({ id: e.id, title: data.title }); }
     catch (e) { if (!(e instanceof RecordError)) throw e; out.push({ id: null, title: data.title, refused: e.message }); }
