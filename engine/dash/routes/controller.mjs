@@ -21,8 +21,8 @@ import { presetExe } from '../../lib/presets.mjs';
 import { parseLedgerLine } from '../ledger.mjs';
 import { isNeed, needsYou } from '../terms.mjs';
 const EFFORTS = ['low', 'medium', 'high', 'xhigh'];
-const free = fn => Object.assign(fn, { free: true });
-const onWord = (x, ct, mark) => !!x && isCli(x) && ct === 'off' && !mark;   // any-controller S8b: a cli entry that sits on its claim of off (no mark yet)   // the core runs it outside the serial POST queue: a chat turn waits on no other write
+const free = fn => Object.assign(fn, { free: true });   // the core runs it outside the serial POST queue: a chat turn waits on no other write
+const onWord = (x, ct, mark) => !!x && isCli(x) && ct === 'off' && !mark;   // any-controller S8b: a cli entry that sits on its claim of off (no mark yet)
 
 export default cx => {
   const { o, fail, one, st, runsOf, rec, viewsA, policyOf, pauseOfP, hoOf, tail, iso, machine, platform, projectOf, cliEnv } = cx;

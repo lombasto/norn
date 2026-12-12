@@ -205,8 +205,11 @@ export function seatWhy(b, ex) {
  *  under Settings › Chat raw shell rawShell, else null. At none Norn can neither turn its tools off nor see a call of them: at ask it would owe
  *  the owner a card for a call it never sees, so only on lets it sit. S8b: breach = its mark (breachOf): its claim of off was false, it is held as none */
 export const toolsWhy = (chat_tools, rawShell, breach = null) => (rawShell === 'on' || (!breach && (chat_tools ?? 'none') !== 'none') ? null
-  : breach ? `it called a tool of its own (${breach.tool}, ${String(breach.ts).slice(0, 10)}) although its entry says its own tools are off: it takes the chat only while Settings › Chat raw shell is on, until its entry in project.json is changed`
+  : breach ? `it called a tool of its own (${toolName(breach.tool)}, ${toolName(breach.ts, 10)}) although its entry says its own tools are off: it takes the chat only while Settings › Chat raw shell is on, until its entry in project.json is changed`
   : 'Norn can neither turn off nor check its own tools: it takes the chat only while Settings › Chat raw shell is on');
+// S8b: a tool's name is text the CLI printed (a model can call a tool by any name) and goes into a thread line, the mark and the picker's words:
+// only letters, digits and _ . : / - of it, 64 at most. The words clean the mark's fields again (the file is read as it stands)
+const toolName = (t, max = 64) => String(t ?? '').replace(/[^\w.:/-]/g, '?').slice(0, max) || '?';
 // S8b: <state>/chat/breach.json { <executor>: { ts, tool, entry } } - the cli entries that said their own tools are off and called one; entry = the entry's
 // exe, chat block and caps (no env, no key): a changed entry is a new claim. Read once per state folder, then kept here (markBreach sets both)
 const breaches = new Map(), BREACH = 'breach.json', claimOf = x => JSON.stringify([x?.exe, x?.chat, x?.caps]);
@@ -215,7 +218,9 @@ function breachesOf(state) {
   const k = path.resolve(state), f = path.join(chatDir(state), BREACH);
   if (!breaches.has(k)) {
     let m = {};
-    try { m = Object(JSON.parse(readText(f) ?? '{}')); } catch (e) { process.emitWarning(`${f} cannot be parsed (${e.message}): read as no mark`); }   // only a hand edit leaves one (the write is atomic): no mark, said once - kept in memory
+    // only a hand edit leaves one that is no JSON object (the write is atomic): no mark, said once - kept in memory. A list or a text is none either: a mark set on it would never reach the file
+    try { const j = JSON.parse(readText(f) ?? '{}'); if (!j || typeof j !== 'object' || Array.isArray(j)) throw new Error('it holds no object'); m = j; }
+    catch (e) { process.emitWarning(`${f} cannot be parsed (${e.message}): read as no mark`); }
     breaches.set(k, m);
   }
   return breaches.get(k);
@@ -633,7 +638,7 @@ export async function createChat(o) {
   const claimsOff = me => capsOf(me.cfg.executor, p.executors?.[me.cfg.executor]).chat_tools === 'off' && !breachOf(p, me.cfg.executor);
   const watch = (me, ev) => ev.own && claimsOff(me) && (breach(me, ev.name), true);
   function breach(me, tool) {
-    const ex = me.cfg.executor, label = labelOf(ex);
+    const ex = me.cfg.executor, label = labelOf(ex); tool = toolName(tool);
     markBreach(p, ex, tool);
     append('norn', { text: `${label} called a tool of its own (${tool}) although its entry says its own tools are off. Norn ended the turn. Norn cannot tell whether that call ran and cannot undo it: look at what it did. ${label} now takes the chat only while Settings › Chat raw shell is on, until its entry in project.json is changed.` });
     me.why = 'breach'; if (me.child) killTree(me.child);
@@ -1100,7 +1105,7 @@ export async function createChat(o) {
     closing = true;
     clearInterval(wpoll); clearTimeout(wjoin); wwatch?.close();
     if (win.on === onWindows) { win.on = null; forgetWindow(win); }
-    const dropped = dropLease(p), me = proc, settled = () => Promise.all([dropped, drainQ]).then(() => threadFlushed(p.state));   // the last drain's lines too
+    const dropped = dropLease(p), me = proc, settled = () => Promise.all([dropped, drainQ, breachWrites]).then(() => threadFlushed(p.state));   // the last drain's lines too; S8b: a mark's write under way
     if (!me) return settled();
     stop('shutdown');
     return me.gone.then(() => me.after).then(settled);
