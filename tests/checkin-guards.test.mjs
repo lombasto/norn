@@ -123,7 +123,7 @@ test('guardHistory: recorded check-in moves through the guards as the door met t
 
 test('dash: the Usage replay card shows before / after with refused as its own colour; the Runs drawer shows a refused move in its facts', async () => {
   const { fixture } = await import('./helpers/dash-fixture.mjs');
-  const { replayReportFile } = await import('../engine/lib/eval/report.mjs');
+  const { replayReportFile } = await import('../engine/lib/floor.mjs');
   const { renderTab } = await import('../engine/dash/ui.mjs'), { proseLine } = await import('../engine/dash/prose.mjs');
   const f = await fixture();
   try {

@@ -9,7 +9,7 @@ import { heldEntry, memo, wrote, plainRead } from './livestate.mjs';
 import { writeViews, writeViewsAsync } from './views.mjs';
 import { ownerPickGuard, carriesOwnerPick, ownerWordsOf, choiceKeyOf } from './qreconcile.mjs';
 import { ownerOnlyRefusal, OWNER_ONLY_EXIT } from './checkinguards.mjs';
-import { checkinBelow } from './floor.mjs';
+import { checkinBelow, checkinJudged, replayScoresOf, claudeRank } from './floor.mjs';
 import { running } from './procs.mjs';
 import { NID } from './nid.mjs';   // the one id rule (its own module: the browser loads it too)
 import { before, LIVE } from './runchain.mjs';   // the one list of what a run continues (the mailbox reads it) and of the live states (the mail guard)
@@ -251,6 +251,13 @@ const itemLook = it => {
   return { proof, views };
 };
 const itemProof = it => itemLook(it).proof, itemViews = it => itemLook(it).views;
+/** AS3 (RM-b-111): the pick rule of every door that posts a question (rec add question, norn_question_add): two or more options need
+ *  exactly one of a recommendation and a stated "no recommendation" - owner_only too (it says who rules, not that no pick is due). form =
+ *  { rec, none }: the door's own words for the two. -> the refusal, or null */
+export function pickRefusal({ options = [], recommend, recommend_none: none }, form) {
+  if (recommend && none !== undefined) return `${form.rec} and ${form.none}: give one`;
+  return options.length >= 2 && !recommend && none === undefined ? `${options.length} options and no pick: give ${form.rec} (the one you would take) or ${form.none}` : null;
+}
 export const MAIL_BODY_MAX = 2048;   // bytes (UTF-8); a longer message goes in a body_file
 // a mail goes to a run, lane:<lane> (lane:<home>/<name>) or role:<r> (role:<r>@<home>)
 export const RUN_ID_RE = new RegExp(`^${NID('RUN')}$`);
@@ -1154,15 +1161,16 @@ function mailGuard(stateDir, e, run, st) {
     if (m?.kind === 'mail' && !mailboxOf(runs, run, home?.id).has(m.data.to)) fail(`${e.id} is not addressed to ${run} (to ${m.data.to})`);
   }
 }
-// RM-26: a decision a check-in run writes carries the model / effort that run started with (its runs.jsonl start) and whether they
-// were below the check-in floor (floor.mjs checkinBelow) when it was made: made_under { model, effort, below_floor }. Only this stamps
-// it (a caller's own made_under is dropped); no run, or a run start with no model, = no stamp.
+// RM-26: a decision a check-in run writes carries the executor / model / effort that run started with (its runs.jsonl start) and how
+// they were judged when it was made (RM-b-106 S12, floor.mjs checkinJudged): made_under { executor, model, effort, judged: 'floor' |
+// 'replay' | 'none' } and, judged by the floor only, below_floor (floor.mjs checkinBelow). The replay report is read only for a model the
+// floor does not rank. Only this stamps it (a caller's own made_under is dropped); no run, or a run start with no model, = no stamp.
 function madeUnder(stateDir, d, by, run) {
   const { made_under: _, ...rest } = d;
   const r = by === 'checkin' && run ? fold(readEvents(recordsFile(stateDir, 'run'))).items[run] : null;
   if (!r?.data?.model) return rest;
-  const model = r.data.model, effort = r.data.effort ?? null;
-  return { ...rest, made_under: { model, effort, below_floor: checkinBelow({ model, effort }).length > 0 } };
+  const { executor, model } = r.data, effort = r.data.effort ?? null, judged = checkinJudged({ executor, model }, claudeRank(model) ? null : replayScoresOf(stateDir));
+  return { ...rest, made_under: { ...(executor ? { executor } : {}), model, effort, judged, ...(judged === 'floor' ? { below_floor: checkinBelow({ model, effort }).length > 0 } : {}) } };
 }
 // NORN-WATCH S4: a deliverable a queued run takes as an input (queue field `inputs`) cannot be parked (RM-b-69: or dropped) under it
 function inputGuard(stateDir, id, word) {

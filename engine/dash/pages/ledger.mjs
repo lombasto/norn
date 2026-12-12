@@ -9,8 +9,14 @@ import { esc, int, plural, chip, homeChip, pendingChips, fmtTime, filterChips } 
 import { SUB_CAP } from '../subviews.mjs';
 
 // RM-26: the mark "below floor" - a decision a check-in recorded while its run's model / effort was below the check-in floor
-// (records.mjs made_under.below_floor); a record without made_under is unmarked
-export const decMark = r => (r.data?.made_under?.below_floor ? ` <span class="chip warn below-floor" title="${esc(`made under ${r.data.made_under.model}, effort ${r.data.made_under.effort ?? 'default'}`)}">below floor</span>` : '');
+// (records.mjs made_under.below_floor); RM-b-106 S12: the mark "not judged" - one on a model nobody judged (made_under.judged 'none': not
+// Claude's, no replay score then). The model is in the title and the drawer's "made under" line (a phone shows no title). Else unmarked.
+const underWords = m => `${m.model}${m.executor ? ` on ${m.executor}` : ''}, effort ${m.effort ?? 'default'}`;
+const JUDGED_WORDS = { none: ' · not judged: no replay score when it was recorded', replay: ' · judged by a replay score', floor: ' · at or above the check-in floor' };
+export const decMark = r => { const m = r.data?.made_under;
+  return m?.below_floor ? ` <span class="chip warn below-floor" title="${esc(`made under ${m.model}, effort ${m.effort ?? 'default'}`)}">below floor</span>`
+    : m?.judged === 'none' ? ` <span class="chip warn not-judged" title="${esc(`made under ${underWords(m)}: no replay score when it was recorded`)}">not judged</span>` : ''; };
+const underLine = m => esc(underWords(m) + (m.below_floor ? ' · below the check-in floor' : JUDGED_WORDS[m.judged] ?? ''));
 
 // the views live in this module (one per page: the acts flip them, a stream repaint keeps them)
 export const REC_KINDS = [['directive', 'Directives'], ['decision', 'Decisions']];
@@ -122,7 +128,7 @@ export function renderRecord(r, d, ctx = {}) {
     ${kv('cited by runs', list(w.by.runs, x => idChip(x, px)))}${kv('lanes', list(w.by.lanes, x => idChip(`L:${x}`, px)))}${kv('records', list(w.by.records, x => idChip(x, px)))}
     ${kv('notes', w.by.notes.length ? `<ul class="rlist mono small">${w.by.notes.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : '<span class="mute">none</span>')}` : '';
   return `<div class="recd">${renderProse(recMarkdown(r), px)}
-    <dl class="reckv">${kv('state', states(r))}${laneOf(r) ? kv('lane', idChip(`L:${laneOf(r)}`, px)) : ''}${kv('when', `${fmtTime(r.created, ctx.now)} · by ${esc(r.kind === 'directive' ? r.data.via ?? r.by : r.by)}${r.data.source ? ` · source ${esc(r.data.source)}` : ''}`)}${fids}${nums}</dl>
+    <dl class="reckv">${kv('state', states(r))}${r.kind === 'decision' && r.data.made_under ? kv('made under', underLine(r.data.made_under)) : ''}${laneOf(r) ? kv('lane', idChip(`L:${laneOf(r)}`, px)) : ''}${kv('when', `${fmtTime(r.created, ctx.now)} · by ${esc(r.kind === 'directive' ? r.data.via ?? r.by : r.by)}${r.data.source ? ` · source ${esc(r.data.source)}` : ''}`)}${fids}${nums}</dl>
     <h4>History</h4>${history(r, ctx, px)}<div class="recacts">${recAct(r, p)}</div></div>`;
 }
 

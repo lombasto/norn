@@ -30,7 +30,7 @@ writer's RUN id from env `META_RUN_ID` (null for the owner). State = fold of eve
 ## 3.3 Kinds and fields (`data` of `create`; later events carry their own small `data`)
 - question `Q-n`: title (<= 120 chars), lane, body (numbers, 2-3 examples), options [{key, text, cost, added_by}] (every real
   alternative, 3-4 where they exist; never trimmed to two, never padded), recommend {key, why, from (source = the plan default | the
-  writer)}, class (delegation i-v), blocks [lanes parked by it], source (NOTES path:line or final.md), origin {file, section, line}
+  writer)} or recommend_none ("<why>": no pick, said as a fact; two or more options need one of them, owner_only too), class (delegation i-v), blocks [lanes parked by it], source (NOTES path:line or final.md), origin {file, section, line}
   (the plan / notes / brief section the options were copied from verbatim: `--from-source`; an option the writer adds carries
   added_by), owner_only (true = no check-in rules it). say (owner): {text, via} = the owner's typed message in the Q's thread - NOT
   an answer, the Q stays open. reply (controller, checkin): {text, options (a revised list, replaces the old; shown in the thread),

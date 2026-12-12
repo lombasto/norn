@@ -188,7 +188,7 @@ test('E1b norn_answer (chat profile): a qsay line for Q-1 records on Q-1; the sa
 test('inbox-thread S2: norn_decision_add carries the reply into the thread of the Q it closes, before the answer (one act)', async () => {
   const s = tmp();
   const m = server(['--state', s, '--profile', 'controller', '--client', 'codex']); await m.init();
-  await m.tool('norn_question_add', { lane: 'gen', title: 'Carve or fill?', options: [{ key: 'a', text: 'carve' }, { key: 'b', text: 'fill' }] });
+  await m.tool('norn_question_add', { lane: 'gen', title: 'Carve or fill?', options: [{ key: 'a', text: 'carve' }, { key: 'b', text: 'fill' }], recommend: { key: 'a', why: 'relief' } });
   const dec = await m.tool('norn_decision_add', { lane: 'gen', question: 'Carve or fill?', choice: 'a', why: 'owner words', answers: 'Q-1', owner_words: 'carve it', reply: 'Recorded as DEC-1: carve.' });
   assert.ok(!dec.isError, text(dec));
   const bare = await m.tool('norn_decision_add', { lane: 'gen', question: 'Seed?', choice: 'fixed', why: 'repeatable', reply: 'no thread' });
