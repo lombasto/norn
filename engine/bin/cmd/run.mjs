@@ -485,8 +485,7 @@ export const READ_GUARD_USAGE = 'norn read-guard    (the PreToolUse hook of the 
 
 // the CLI asks no leave for a read inside its working folders, so norn_approve never sees it: this hook judges every call by the same
 // rule (readRefusal). No state, project or run: the payload's cwd is the chat's. Fails closed: a call it cannot read is refused
-export function readGuardCmd(argv, env, out, err) {
-  if (argv.length) return fail(err, 'unexpected ' + argv[0], READ_GUARD_USAGE);
+export function readGuardCmd(argv, env, out) {
   let p; try { p = JSON.parse(fs.readFileSync(0, 'utf8')); } catch { p = null; }
   const why = !p?.tool_name ? 'the read check could not read the call (the hook payload is no JSON or names no tool) - refused, as keys and tokens are never reachable from a chat'
     : FILE_RO.has(p.tool_name) ? readRefusal(p.tool_name, p.tool_input ?? {}, p.cwd || process.cwd()) : null;

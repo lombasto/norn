@@ -91,4 +91,5 @@ Plumbing:
                                    (draft / propose <row>: a read-only run drafts the register or one row's guarantor, checked into ONE card)
   norn hook                        the Claude Code session hook
   norn scope                       the PreToolUse hook: what a run may touch
+  norn read-guard                  the chat's PreToolUse hook: no read of a key or token
   norn eval                        replay check-ins against a copy of a state dir
