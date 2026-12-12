@@ -4,8 +4,10 @@
 //   owner { text, from? }                            the owner's message; M1: from = the project whose window he typed it in (/to)
 //   start { resume, pid, executor, model, effort, warm? } / stop { why: idle | shutdown | exit | spawn | settings | handoff, code, err? }   the process came / went
 //   handoff { phase: turn, n, ctx } | { phase: done, n, from_seg, ctx, forced, file, carried { threads, holds, cards }, takeover? }   C5: the hand-off
-//   takeover { from { seg, executor, model }, to { executor, model }, cause: hand, by: owner, handoff?, carried? }   RM-b-106 S3: another executor
-//                            takes the chat (before its segment line; handoff / carried when the leaving session had a turn). S10 adds causes and by norn
+//   takeover { from { seg, executor, model }, to { executor, model }, cause: hand | exe | signin, by: owner | norn, handoff?, carried? }   RM-b-106 S3:
+//                            another executor takes the chat (before its segment line; handoff / carried when the leaving session had a turn, or
+//                            was born with a hand-off and never got its first message: that hand-off goes on). S5: by
+//                            norn when the walk moves a segment that holds nothing off an executor that cannot run (exe: no program, signin: no key)
 //   session { session_id, model, permission_mode, mcp }   the vendor's init, once per process (it repeats it every turn: C0 finding 2)
 //   text / tool / result / usage / turn              the adapter's chatEvents (harness/claude.mjs)
 //   approval / verdict / done / show / undone        C3: the MCP chat profile's outbox (chatact.mjs), drained here; a tap; an undo
@@ -149,13 +151,37 @@ export function readThread(state, from = 0) {
 }
 
 /** The current segment of a thread and whether its vendor session exists yet (it said init, or the vendor made it). */
-export function threadState(lines) {
-  let seg = null, begun = false;
-  for (const l of lines) {
-    if (l.kind === 'segment') { seg = { n: l.n, session_id: l.session_id, executor: l.executor, model: l.model, effort: l.effort, ...(l.handoff ? { handoff: l.handoff } : {}) }; begun = l.why === 'vendor'; }
-    else if (l.kind === 'session' && seg) begun = true;
-  }
-  return { seg, begun };
+export function threadState(lines) { return lines.reduce(threadStep, { seg: null, begun: false }); }
+// one line's step of threadState (the hub keeps its own by append, S5)
+const threadStep = (t, l) => l.kind === 'segment' ? { seg: { n: l.n, session_id: l.session_id, executor: l.executor, model: l.model, effort: l.effort, ...(l.handoff ? { handoff: l.handoff } : {}) }, begun: l.why === 'vendor' }
+  : l.kind === 'session' && t.seg ? { ...t, begun: true } : t;
+/** RM-b-106 S5: who holds the chat - the pick's executor; else the thread's segment's when it can still run or holds something (its session
+ *  began, or it carries a hand-off); else the walk's (b.executor: the first member of Settings › Controller executors that can run, or null).
+ *  -> { executor, walk, move } - move: how the seat leaves the segment's executor (a pick: hand / owner; the walk: its cause / norn).
+ *  S10 adds "else the next member, with its cause" here */
+export function chatSeat(pick, t, b) {
+  if (pick?.executor) return { executor: pick.executor, walk: false, move: { cause: 'hand', by: 'owner' } };
+  const s = t.seg, r = s && (b.choices?.executors ?? []).find(x => x.name === s.executor);
+  if (s && (r?.ok || t.begun || s.handoff)) return { executor: s.executor, walk: false, move: null };
+  return { executor: b.executor ?? null, walk: true, move: s ? { cause: r?.cause ?? 'exe', by: 'norn' } : null };
+}
+/** S5 the walk: the first member of list (Settings › Controller executors) that is a seat of this chat (a row of seats) and can run.
+ *  -> { seat (its row, or null), skipped (the seats before it that cannot run: { name, label, why, cause } - the thread says so), why (no
+ *  seat: the reason in plain words; else null) }. A name that is no seat of this chat is passed over without a word, unless nothing else is said */
+export function chatWalk(list, seats) {
+  const row = n => seats.find(c => c.name === n), i = list.findIndex(n => row(n)?.ok), seat = i < 0 ? null : row(list[i]);
+  const skipped = list.slice(0, i < 0 ? list.length : i).map(row).filter(Boolean).map(({ name, label, why, cause }) => ({ name, label, why, cause }));
+  const none = skipped.map(c => `${c.label}: ${c.why}`).join('; ') || (list.length === 1 ? `${list[0]} is not an executor of this chat` : `none of ${list.join(', ')} is an executor of this chat`);
+  return { seat, skipped, why: seat ? null : `No executor of Settings › Controller executors can take the chat now: ${none}.` };
+}
+/** S5: why the seat ex cannot take the chat now (null: it can; the walk's choice can), in plain words that end with the executors the owner
+ *  may pick instead */
+export function seatWhy(b, ex) {
+  const rows = b.choices?.executors ?? [], r = rows.find(x => x.name === ex);
+  const why = !ex ? b.why : ex === b.executor ? null : !r ? `${ex} is not an executor of this chat any more.` : r.ok ? null : `${r.label} cannot take the chat: ${r.why}.`;
+  if (!why) return null;
+  const can = rows.filter(x => x.ok && x.name !== ex).map(x => x.label);
+  return `${why} ${can.length ? `Pick another in the chat window: ${can.join(', ')}.` : 'No other executor can take the chat now.'}`;
 }
 /** b86-gaps S6: a turn is in flight - an owner line (E1: or a wake) with no turn, stop or Norn answer (a slash command's) after it. */
 export function turnRunning(lines) {
@@ -346,33 +372,36 @@ export function chatCost(lines, { day = null, since = null, perPct = null } = {}
 export async function createChat(o) {
   const p = o.project, spawnFn = o.spawnFn ?? spawn, graceMs = o.graceMs ?? 30000;
   let picked;   // R1: the chat's pick (chatPick of the thread), read once, then kept by pick()
-  function baseOf() {   // the Settings rows (o.config, live), no pick
+  function baseOf() {   // the Settings rows (o.config, live), no pick; S5: executor = the walk's choice (null: none can run, why says so)
     const c = o.config ? o.config() : {};
-    return { executor: c.executor ?? o.executor, exe: c.exe ?? o.exe, model: c.model ?? o.model, effort: c.effort ?? o.effort, idleMs: c.idleMs ?? o.idleMs ?? IDLE_MS,
+    return { list: c.list ?? [], skipped: c.skipped ?? [], why: c.why ?? null, executor: c.executor === undefined ? o.executor : c.executor, exe: c.exe ?? o.exe, model: c.model ?? o.model, effort: c.effort ?? o.effort, idleMs: c.idleMs ?? o.idleMs ?? IDLE_MS,
       rawShell: c.rawShell ?? o.rawShell ?? 'off', context: { ...CONTEXT_DEFAULT, ...(o.context || {}), ...(c.context || {}) },
       choices: c.choices ?? o.choices ?? null, perPct: c.perPct ?? o.perPct ?? null, wakeCap: c.wakeCap ?? o.wakeCap ?? p.policy?.chat?.wakes_per_hour ?? POLICY_DEFAULTS.chat.wakes_per_hour };
   }
-  // S1: config b under executor ex (a pick's): exe, model and model choices from its row of choices.executors; why = it cannot take the seat now
+  // S1: config b under executor ex (a pick's, a segment's): exe, model, model choices and aliases from its row of choices.executors; S5: why =
+  // the seat cannot take the chat now (seatWhy)
   function under(b, ex) {
-    if (!ex || ex === b.executor) return b;
+    if (!ex || ex === b.executor) return { ...b, why: seatWhy(b, ex) };
     const r = (b.choices?.executors ?? []).find(x => x.name === ex);
-    return { ...b, executor: ex, exe: r?.exe, model: r?.model, choices: { ...b.choices, models: r?.models ?? [], alias: {} },
-      why: !r ? `${ex} is not an executor of this chat any more - pick another` : r.ok ? null : `${r.label} cannot take the chat: ${r.why}` };
+    return { ...b, executor: ex, exe: r?.exe, model: r?.model, choices: { ...b.choices, models: r?.models ?? [], alias: r?.alias ?? {} }, why: seatWhy(b, ex) };
   }
+  // S5: the seat by chatSeat; move = who moves the chat off the segment's executor (moveOf writes it), skipped = the members the walk passed
   function cfgOf() {
     const b = baseOf();
     if (picked === undefined) picked = chatPick(readThread(p.state).items);
-    const e = under(b, picked?.executor);
-    return { ...e, model: picked?.model ?? e.model, effort: picked?.effort ?? e.effort, defaults: { model: b.model, effort: b.effort } };
+    const s = chatSeat(picked, thr, b), e = under(b, s.executor);
+    return { ...e, move: s.move, skipped: s.walk ? b.skipped : [], model: picked?.model ?? e.model, effort: picked?.effort ?? e.effort, defaults: { model: e.model, effort: b.effort } };
   }
   const chatCapable = cfg => {
     const entry = p.executors?.[cfg.executor], fam = harnessOf(cfg.executor, entry);
     if (!fam || capsOf(cfg.executor, entry).chat === 'none') throw new Error(`executor ${cfg.executor} has no chat (caps.chat none)`);
     return adapterFor(fam);
   };
-  chatCapable(baseOf());   // before the lease: an executor without chat leaves no lease file behind (S1: the Settings row's; a pick's is checked on send)
-  // L4: the chat has had a message (warm() asks it on a stream's join, where no sync read may run): read here with the pick, then kept by append
-  let spoke = readThread(p.state).items.some(l => l.kind === 'owner');
+  { const b = baseOf(); if (b.executor) chatCapable(b); }   // before the lease: an executor without chat leaves no lease file behind (S1: the walk's; a pick's is checked on send)
+  // L4: the chat has had a message (warm() asks it on a stream's join, where no sync read may run); S5: the thread's state, for the seat rule.
+  // Read here with the pick, then kept by append
+  const items0 = readThread(p.state).items;
+  let spoke = items0.some(l => l.kind === 'owner'), thr = threadState(items0);
   await takeLease(p);
   const subs = new Set(), lives = new Set();
   // L1: the live channel's now - the text block being written, thinking, the started tools not yet ended (a joining subscriber's snapshot)
@@ -398,6 +427,7 @@ export async function createChat(o) {
     if (count === null) count = readThread(p.state).count;
     const line = { ts: new Date().toISOString(), seg: seg?.n ?? null, kind, ...data };
     if (kind === 'owner') spoke = true;
+    thr = threadStep(thr, line);
     const i = count++;
     enqueue(p.state, i, JSON.stringify(line)).catch(e => process.emitWarning(`chat thread write failed: ${e.message}`));
     for (const fn of subs) { try { fn(line, i); } catch { /* a subscriber's fault is its own */ } }
@@ -434,8 +464,12 @@ export async function createChat(o) {
     const items = readThread(p.state).items, t = threadState(items);
     seg = t.seg;
     if (seg && seg.executor === cfg.executor) { segCtx = lastCtx(items, seg.n); return t.begun; }
-    if (seg) tookOver({ takeover: moveOf(cfg) }, cfg);   // S3: a session with no turn on another executor (shift() takes over one that had a turn)
-    else newSegment(randomUUID(), 'first', cfg);
+    if (seg) tookOver({ takeover: moveOf(cfg), kept: t.begun ? null : keptOf(seg, items) }, cfg);   // S3: a session with no turn on another executor (shift() takes over one that had a turn)
+    else {
+      newSegment(randomUUID(), 'first', cfg);
+      // S5: the walk passed members over - the thread says which and why (a variable's name, never its value)
+      if (cfg.skipped.length) append('norn', { text: `This chat starts on ${labelOf(cfg.executor)}: ${cfg.skipped.map(s => `${s.label} cannot run now (${s.why})`).join('; ')}.` });
+    }
     return false;
   }
   function start(resume, cfg) {   // spawns; the caller appends the start line (after the owner line it serves)
@@ -548,7 +582,7 @@ export async function createChat(o) {
   }
   // ---------- RM-b-106 S3: the takeover (another executor takes the chat, between turns) ----------
   const labelOf = ex => (baseOf().choices?.executors ?? []).find(x => x.name === ex)?.label ?? ex;
-  const moveOf = cfg => ({ from: { seg: seg.n, executor: seg.executor, model: seg.model }, to: { executor: cfg.executor, model: cfg.model }, cause: 'hand', by: 'owner' });
+  const moveOf = cfg => ({ from: { seg: seg.n, executor: seg.executor, model: seg.model }, to: { executor: cfg.executor, model: cfg.model }, ...cfg.move });
   /** the chat is to move to cfg's executor: a takeover begins now (an idle process, or none) or after the running turn (rollAfter).
    *  -> true while it runs (the caller's message waits in Norn); false = nothing to wait for (no move, or a session with no turn: moved at once).
    *  A config that cannot take the seat (cfg.why) begins nothing: its send says why */
@@ -560,9 +594,10 @@ export async function createChat(o) {
     if (proc?.pending) { rollAfter = 'takeover'; return true; }
     seg = s;
     const all = readThread(p.state).items, tk = moveOf(cfg), begun = threadState(all).begun, ctx = segCtx ?? lastCtx(all, s.n) ?? 0;
-    if (!begun) {   // no turn: nothing to carry - the line and the segment (a warm process of the leaving executor goes first)
-      if (!proc) { tookOver({ takeover: tk }, cfg); return false; }
-      rolling = 'takeover'; proc.handoff = { takeover: tk, cfg }; stop('handoff'); return true;
+    if (!begun) {   // no turn: nothing of its own to carry - the line and the segment (a warm process of the leaving executor goes first)
+      const h = { takeover: tk, kept: keptOf(s, all) };
+      if (!proc) { tookOver(h, cfg); return false; }
+      rolling = 'takeover'; proc.handoff = { ...h, cfg }; stop('handoff'); return true;
     }
     if (proc) { beginHandoff(proc, ctx, proc.cfg.context, tk, cfg); return true; }
     // no process: the leaving executor's own config (its key, its model) answers the hand-off turn, resumed; after a restart, or when it
@@ -579,11 +614,15 @@ export async function createChat(o) {
     completeHandoff(h);
     return true;
   }
-  /** the takeover line, then the new segment on the new executor (h.n: the hand-off it carries) */
+  // the hand-off segment s was born with and never delivered (its first message carries it, and s has had none): a takeover of s hands it on
+  // to the next segment - without it a second pick before a word was said started the third executor with nothing
+  const keptOf = (s, items) => s.handoff ? { n: s.handoff, carried: items.find(l => l.kind === 'handoff' && l.phase === 'done' && l.n === s.handoff)?.carried } : null;
+  /** the takeover line, then the new segment on the new executor (the hand-off it carries: h.n, written for this takeover, or h.kept, the one
+   *  the leaving segment never delivered) */
   function tookOver(h, cfg) {
-    const tk = h.takeover;
-    append('takeover', { from: tk.from, to: { executor: cfg.executor, model: cfg.model }, cause: tk.cause, by: tk.by, ...(h.n ? { handoff: h.n, carried: h.carried } : {}) });
-    newSegment(randomUUID(), 'takeover', cfg, h.n ? { handoff: h.n } : {});
+    const tk = h.takeover, n = h.n ?? h.kept?.n, carried = h.n ? h.carried : h.kept?.carried;
+    append('takeover', { from: tk.from, to: { executor: cfg.executor, model: cfg.model }, cause: tk.cause, by: tk.by, ...(n ? { handoff: n, carried } : {}) });
+    newSegment(randomUUID(), 'takeover', cfg, n ? { handoff: n } : {});
     stale = false;
   }
   /** chat/handoff-<n>.md = the model's hand-off (or a FORCED note) + what Norn carries itself: the chat's live holds, the cards waiting, the last turns.
@@ -738,19 +777,25 @@ export async function createChat(o) {
     if (list.includes(name)) return null;
     return `/${name} is not a command of this chat. Norn's: ${norn}; this session lists ${list.length} more (type / for the menu). Not sent - a command is never passed on as plain text.`;
   }
+  // S1: the executor a pick names must be a choice that can take the seat. S5: null keeps an executor pick that has not taken the seat yet (the
+  // segment holds something on another executor): that pick moves the chat at its next turn
+  function pickExecutor(ex, b, bad) {
+    const rows = b.choices?.executors ?? [], r = rows.find(x => x.name === ex);
+    if (ex !== null && ex !== b.executor && !r) throw bad(`${ex} is not an executor of this chat (choose ${rows.map(x => x.name).join(', ')})`);
+    if (r && !r.ok) throw bad(`${r.label} cannot take the chat: ${r.why}`);
+    const waits = !!picked?.executor && !!thr.seg && thr.seg.executor !== picked.executor && (thr.begun || !!thr.seg.handoff);
+    return ex === null && waits ? picked.executor : ex;
+  }
   /** R1: the picker and /model, /effort: { executor?, model?, effort? } (a value, or null = back to the Settings row; absent = unchanged); applies
    * from the next turn. S1: an executor must be a choice that can take the seat; a change of executor clears the model pick unless the call names one */
   function pick(v = {}) {
     const b = baseOf(), cur = cfgOf(), next = { executor: picked?.executor ?? null, model: picked?.model ?? null, effort: picked?.effort ?? null };
     const bad = m => Object.assign(new Error(m), { status: 400 });
     if (v.executor !== undefined) {
-      const rows = b.choices?.executors ?? [], r = rows.find(x => x.name === v.executor);
-      if (v.executor !== null && v.executor !== b.executor && !r) throw bad(`${v.executor} is not an executor of this chat (choose ${rows.map(x => x.name).join(', ')})`);
-      if (r && !r.ok) throw bad(`${r.label} cannot take the chat: ${r.why}`);
-      next.executor = v.executor;
-      if ((v.executor ?? b.executor) !== cur.executor && v.model === undefined) next.model = null;
+      next.executor = pickExecutor(v.executor, b, bad);
+      if (chatSeat(next, thr, b).executor !== cur.executor && v.model === undefined) next.model = null;
     }
-    const ch = under(b, next.executor).choices ?? {};
+    const ch = under(b, chatSeat(next, thr, b).executor).choices ?? {};
     for (const k of ['model', 'effort']) {
       if (v[k] === undefined) continue;
       if (v[k] !== null && !((k === 'model' ? ch.models : ch.efforts) ?? []).includes(v[k])) throw bad(`${v[k]} is not a ${k} of this chat`);
@@ -857,7 +902,8 @@ export async function createChat(o) {
     const cfg = live(proc) ?? {}, ctx = segCtx ?? (t.seg ? lastCtx(items ?? readThread(p.state).items, t.seg.n) : null);
     // since / doing / queued: the header's live line (how long this turn has run, its last tool, the messages waiting in Norn)
     return { running: !!proc, busy: !!proc?.pending || !!rolling, since: proc?.since ?? null, doing: proc?.doing ?? null, queued: outq.length, rolling: rolling ?? rollAfter, segment: t.seg?.n ?? null, session_id: t.seg?.session_id ?? null, executor: cfg.executor, model: cfg.model,
-      effort: cfg.effort, raw_shell: cfg.rawShell, ctx, context: cfg.context, handing_off: rolling === 'handoff', pick: picked ?? null, defaults: cfg.defaults ?? null };
+      effort: cfg.effort, raw_shell: cfg.rawShell, ctx, context: cfg.context, handing_off: rolling === 'handoff', pick: picked ?? null, defaults: cfg.defaults ?? null,
+      why: cfg.why ?? null, first: cfg.list?.[0] ?? null };
   }
   function subscribe(fn) { subs.add(fn); return () => subs.delete(fn); }
   /** L1: the live channel - fn({ kind: 'join', text, thinking, tools [{ id, name, since }] }) at once (what is open now), then each live event */

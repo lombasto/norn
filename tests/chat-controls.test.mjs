@@ -180,7 +180,7 @@ test("R1 Norn's command answers and typed commands render in the thread; the pic
   const html = renderThread(ev, {});
   assert.match(html, /class="ev ev-norn"/); assert.ok(html.includes(`<div class="who">norn · ${fmtTime(TS)}</div>`), 'the who line: norn + the local time (cells.mjs fmtTime: a past day says its date)'); assert.match(html, /Norn chat commands:/);
 });
-const STATUS = { executor: 'claude', model: 'claude-sonnet-5-5', effort: 'low', pick: { model: 'claude-sonnet-5-5', effort: 'low' }, defaults: { model: 'claude-opus-5-5', effort: 'medium' },
+const STATUS = { executor: 'claude', first: 'claude', model: 'claude-sonnet-5-5', effort: 'low', pick: { model: 'claude-sonnet-5-5', effort: 'low' }, defaults: { model: 'claude-opus-5-5', effort: 'medium' },
   choices: { models: ['claude-opus-5-5', 'claude-sonnet-5-5'], efforts: ['low', 'medium', 'high', 'xhigh'], executors: [{ name: 'claude', label: 'Claude Code', ok: true, models: ['claude-opus-5-5', 'claude-sonnet-5-5'], model: 'claude-opus-5-5' },
     { name: 'other', label: 'other', ok: false, why: 'its key variable NORN_TEST_KEY is not set', models: ['other-model'], model: 'other-model' }, { name: 'third', label: 'third', ok: true, models: ['third-model'], model: 'third-model' }] }, raw_shell: 'off', commands: ['clear', 'norn-ping'],
   norn_commands: { model: 'the chat model', help: 'this list' } };

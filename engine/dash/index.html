@@ -506,7 +506,7 @@ function cwStream(p) {
 const pickOf = k => $(`#pick-${k}`), pickSt = () => cwin.fed;
 function pickDirty() {
   const b = pickOf('model')?.closest('.chead')?.querySelector('[data-act="chat-default"]'), st = pickSt(); if (!b || !st) return;
-  b.disabled = !st.pick && pickOf('model').value === st.defaults?.model && pickOf('effort').value === st.defaults?.effort;
+  b.disabled = !st.pick && (pickOf('executor')?.value ?? st.executor) === st.first && pickOf('model').value === st.defaults?.model && pickOf('effort').value === st.defaults?.effort;
 }
 // RM-b-106 S1: a changed executor goes without the model (its select still lists the old executor's): the server gives the new one's own
 const pickNow = () => { const ex = pickOf('executor')?.value, sw = !!ex && ex !== pickSt()?.executor;
