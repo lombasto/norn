@@ -5,7 +5,8 @@
 // META-EXEC-S1: configured claude-compatible executors (extra.providers = their names) join the executor dropdowns; every executor has
 // allowed work classes (policy.allowed_classes.<name>, the rank) and a class -> executor pairing it does not allow is refused (400).
 import { PROVIDER_CLASSES, PROVIDER_CAP_DEFAULT, capKey, BUILTIN } from './executors.mjs';
-import { floorOf, floorText, modelBelow, effortBelow, claudeRank, CHECKIN_FLOOR_TEXT, checkinBelow } from './floor.mjs';
+import { floorOf, floorText, modelBelow, effortBelow, claudeRank, CHECKIN_FLOOR_TEXT, checkinBelow, checkinJudged } from './floor.mjs';
+import { checkinBar } from './harness/index.mjs';
 import { BILLING_NAMES, isApi, usdCap } from './billing.mjs';
 import { SHARE_KEY, RESERVE, CEILING, sharesProblem } from './share.mjs';
 import { priceOf } from './livecost.mjs';
@@ -272,7 +273,7 @@ export const SETTINGS=[
   S('cadence','policy.checkin.merge_model','Staged-merge run model',en(WORKER_MODELS),'Model of the MERGE run a failed mechanical landing queues (a conflict, a red quick check or a slop block).',CHEAP,'Opus costs ~5x Sonnet per merge run.',['norn tick (engine/lib/checkins.mjs)']),
   S('cadence','policy.checkin.merge_effort','Staged-merge run effort',en(EFFORTS),'Effort of that MERGE run.','medium','Higher effort per merge multiplies with merges.',['norn tick (engine/lib/checkins.mjs)']),
   S('cadence','policy.checkin.merge_agent','Staged-merge run agent',{type:'text',pattern:'^[A-Za-z0-9._-]{0,60}$'},'Agent of that MERGE run (blank = none).','the project runner agent','—',['norn tick (engine/lib/checkins.mjs)']),
-  S('cadence','checkin_model','Check-in model',en(COORD_MODELS),`Model of the scheduled check-in and the dashboard Controller, when the check-in runs on Claude Code. Another executor runs its own default model. Below ${CHECKIN_FLOOR_TEXT} the settings review warns. ${FABLE_COST}`,OPUS,`Opus costs ~5x Sonnet per check-in. ${FABLE_COST}`,['checkin.ps1','dashboard Controller']),
+  S('cadence','checkin_model','Check-in model',en(COORD_MODELS),`Model of the scheduled check-in and the dashboard Controller, when the check-in runs on Claude Code. Another executor runs its own default model; a check-in on a model that is not Claude's is marked not judged until a replay score exists (norn eval checkin). Below ${CHECKIN_FLOOR_TEXT} the settings review warns. ${FABLE_COST}`,OPUS,`Opus costs ~5x Sonnet per check-in. ${FABLE_COST}`,['checkin.ps1','dashboard Controller']),
   // CHECKIN-V2 piece 2 (GT-3 ruling): a MINOR wake (gate.mjs wakeClass) runs this model / effort on the reduced prompt CHECKIN-MINOR.md
   S('cadence','checkin_minor_model','Minor check-in model',en(['',...COORD_MODELS]),`Model of a MINOR check-in (a forced quiet tick, a run start by another, the guard band): the reduced prompt engine/prompts/CHECKIN-MINOR.md; it escalates with MAJOR NEEDED. Empty = every tick is the full check-in. ${FABLE_COST}`,CHEAP,`Opus on minor ticks costs ~5x Sonnet for ticks that mostly act on nothing. ${FABLE_COST}`,['norn tick (engine/lib/tick.mjs)']),
   S('cadence','checkin_minor_effort','Minor check-in effort',en(EFFORTS),'Effort of a MINOR check-in.','medium','Higher effort per minor tick multiplies with their count.',['norn tick (engine/lib/tick.mjs)']),
@@ -583,6 +584,14 @@ export function belowFloor(m){const f=floorOf(m);if(!f)return [];const v=withDef
 /** the check-in settings of merged view `m` below CHECKIN_FLOOR (floor.mjs checkinBelow): [{ key, kind, value, to, text }] */
 export function checkinBelowFloor(m){const v=withDefaults(m),text=`below ${CHECKIN_FLOOR_TEXT}: a check-in decides and delegates on its own`;
   return checkinBelow({model:v.checkin_model,effort:v.checkin_effort}).map(r=>({key:'checkin_'+r.kind,...r,text}));}
+// RM-b-106 S12: the model / effort a list member's check-in runs on - the one rule the tick's walk and Settings read (minor = a minor tick)
+export const checkinSeat=(name,B={},minor=false)=>({model:name!=='claude'?BUILTIN[name].model:minor?B.checkin_minor_model??MACHINE_DEFAULTS.checkin_minor_model:B.checkin_model||BUILTIN.claude.model,
+  effort:minor?B.checkin_minor_effort||MACHINE_DEFAULTS.checkin_minor_effort:B.checkin_effort||'medium'});
+/** Q-b-184 a: each member of Controller executors that could sit for a check-in (checkinBar) on a model nobody judged (floor.mjs
+ *  checkinJudged 'none'), in the list's order: [{ executor, model, text }]. A warning (the Settings notice, the review's flag), never a refusal. */
+export function checkinNotJudged(m,{scores,executors}={}){const v=withDefaults(m);
+  return v.controller_executors.filter(n=>!checkinBar(n,executors?.[n])).map(n=>({executor:n,model:checkinSeat(n,v).model})).filter(s=>checkinJudged(s,scores)==='none')
+    .map(s=>({...s,text:`${s.executor} runs a check-in on ${s.model}: not judged (no replay score; the check-in floor ranks Claude models only). The save is not refused; its decisions are marked "not judged" until a replay score exists (norn eval checkin)`}));}
 /**
  * The changes of a Settings save with the floor's raises added: every worker setting the save leaves below the floor in force after it
  * (a new or raised floor) is raised to the floor, unless the save sets that key itself (then applySettings refuses it, naming it).
