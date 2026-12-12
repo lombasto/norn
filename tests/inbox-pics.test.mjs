@@ -13,13 +13,14 @@ import { inboxPanel } from '../engine/dash/pages/inbox.mjs';
 import { fixture } from './helpers/dash-fixture.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 import { showRoots } from '../engine/lib/chatact.mjs';
+import { PIC_WHY } from '../engine/dash/pics.mjs';
 
 const PNG = Buffer.from('89504e470d0a1a0a0000000d4948445200000001000000010806000000', 'hex');
 const raw = (url, r) => new Promise((res, rej) => http.get(url + r, { agent: false }, x => { const b = []; x.on('data', c => b.push(c)); x.on('end', () => res({ status: x.statusCode, type: x.headers['content-type'] })); x.on('error', rej); }).on('error', rej));
 const card = (html, id) => html.match(new RegExp(`<article class="q openq" id="q-${id}">[\\s\\S]*?</article>`))?.[0] ?? '';
 const fwd = p => p.split('\\').join('/');
 
-test('S1c I2 an option\'s picture inside the allowed roots is drawn; one outside is not; a picture is served through the file route, never a raw path in the page', async () => {
+test('S2f (S1c) I2 an option\'s picture inside the allowed roots is drawn; one outside is not; a picture is served through the file route, never a raw path in the page', async () => {
   const f = await fixture();
   try {
     const inside = path.join(f.pa.root, 'shots', 'relief-a.png'), outside = path.join(mkTmp('i2-out-'), 'secret.png'), text = path.join(f.pa.root, 'shots', 'notes.txt');
@@ -37,10 +38,11 @@ test('S1c I2 an option\'s picture inside the allowed roots is drawn; one outside
     for (const [home, html] of [['panel', card(inboxPanel('needs', r.data, ctx), id)]]) {
       const imgs = [...html.matchAll(/<img [^>]*src="([^"]*)"/g)].map(m => m[1].split('&amp;').join('&'));
       assert.equal(imgs.length, 1, `${home}: one picture drawn on option a`);
-      assert.match(html, /<div class="opt" data-key="a"[\s\S]*?<img [^>]*src="\/api\/file\?project=kestrel&amp;path=[^"]*relief-a\.png"/, `${home}: on its option's card`);
+      assert.match(html, /<div class="opt" data-key="a"[\s\S]*?<div class="pics"><figure class="pic"><img src="\/api\/file\?project=kestrel&amp;path=[^"]*relief-a\.png" loading="lazy" alt="\(a\) relief-a\.png">/, `${home}: on its option's card, no link (the card is a radio)`);
       assert.ok(imgs.every(u => u.startsWith('/api/file?')), `${home}: every picture loads through /api/file (${imgs})`);
       assert.ok(![path.dirname(outside), fwd(path.dirname(outside))].some(d => html.includes(d)), `${home}: the outside folder is not in the page`);
-      assert.match(html, /3 pictures not shown/, `${home}: the card says pictures were withheld`);
+      for (const [nm, why] of [['secret.png', 'outside'], ['notes.txt', 'image'], ['relative.png', 'absolute']]) assert.ok(html.includes(`<span class="mono">${nm}</span> not shown: ${PIC_WHY[why]}`), `${home}: ${nm} its own line with its reason`);
+      assert.ok(!/pictures? not shown/.test(html) && !html.includes('<a href="/api/file'), `${home}: no line for all of them, no link on a card`);
       const got = await raw(f.url, imgs[0]); assert.equal(got.status, 200); assert.equal(got.type, 'image/png');
     }
     const out = await raw(f.url, `/api/file?project=kestrel&path=${encodeURIComponent(outside)}`);
@@ -124,5 +126,34 @@ test('S1h a picture under a local folder inside the root is out as secret', asyn
   try {
     const q = await rowOf(f, ask(f, { title: 'key?', body: `look ${png(path.join(f.pa.root, 'local', 'k.png'))}` }));
     assert.deepEqual(q.pics, { shown: [], out: [{ name: 'k.png', why: 'secret' }] });
+  } finally { await f.done(); }
+});
+
+// pictures-view S2: the panel draws the row's pics with the one strip (pics.mjs picStrip): after the body (never inside its clamp), inside
+// each thread message's <li>; a refused picture is a line with its name and reason
+const panelOf = async (f, id) => { const d = (await f.get('/api/inbox?project=kestrel')).data; return { d, html: card(inboxPanel('needs', d, { project: 'kestrel', now: Date.now() }), id) }; };
+test('S2d the body\'s picture: one strip right after the .qbody, not inside it', async () => {
+  const f = await fixture();
+  try {
+    const id = ask(f, { title: 'which?', body: `look at ${png(path.join(f.pa.root, 'shots', 'd.png'))} please` }), { html } = await panelOf(f, id);
+    const b = html.indexOf('<div class="qbody">'), s = html.indexOf('<div class="pics">'), mid = html.slice(b, s), cnt = re => (mid.match(re) || []).length;
+    assert.ok(b >= 0 && s > b && html.split('<div class="pics">').length === 2, html);
+    assert.equal(cnt(/<div\b/g), cnt(/<\/div>/g), 'the body closed before the strip'); assert.match(mid, /<\/div>\s*$/, 'the strip is the body\'s next sibling');
+    assert.match(html.slice(s), /^<div class="pics"><figure class="pic"><a [^>]*><img src="\/api\/file\?[^"]*d\.png"/);
+  } finally { await f.done(); }
+});
+
+test('S2e a thread reply\'s picture is inside its message; one outside every root is a line with its reason, its folder in no strip and no pics', async () => {
+  const f = await fixture();
+  try {
+    const inside = png(path.join(f.pa.root, 'shots', 'e-in.png')), outside = png(path.join(mkTmp('s2e-out-'), 'e-out.png')), dir = path.dirname(outside);
+    const id = ask(f, { title: 'thread?' }), R = text => record(f.pa.state, { kind: 'question', ev: 'reply', id, by: 'checkin', data: { text } });
+    R(`here: ${inside}`); R(`and ${outside}`);
+    const { d, html } = await panelOf(f, id), lis = [...html.matchAll(/<li class="qmsg[\s\S]*?<\/li>/g)].map(m => m[0]);
+    assert.match(lis.find(l => l.includes('e-in.png')) ?? '', /<div class="pics"><figure class="pic">[\s\S]*e-in\.png[\s\S]*<\/div><\/li>$/, 'the strip inside the message');
+    const out = lis.find(l => l.includes('e-out.png')) ?? '', strip = out.slice(out.indexOf('<div class="pics">')), pics = JSON.stringify(d.items.find(i => i.id === id).thread.map(m => m.pics));
+    assert.ok(strip.startsWith(`<div class="pics"><div class="small mute picout"><span class="mono">e-out.png</span> not shown: ${PIC_WHY.outside}</div></div>`), out);
+    // the message's own words name the path (its prose, as before S2); the strip and the row's pics name the file only
+    for (const x of [dir, fwd(dir), JSON.stringify(dir).slice(1, -1)]) { assert.ok(!strip.includes(x), 'not in the strip'); assert.ok(!pics.includes(x), 'not in the pics'); }
   } finally { await f.done(); }
 });

@@ -6,13 +6,13 @@
 // one at a time - the conversation view (chatview.mjs, controller-window L3) is the component built on them; chatHead its head (the picker and the session's numbers, X2b); sideBox and the rows the inbox panel's Now and Orders views. C3: approval cards (Approve once / Deny -> POST /api/chat/approve)
 // and done cards (Undo -> POST /api/chat/undo) come from the chat profile's outbox lines; a card without a verb keeps its button disabled.
 import { dodChips, hoChip } from './widgets.mjs';   // META-DOD 1: a run's Ready / Done chips; the live hand-off chip
-import { dwarfName, runWho, fmtTime, plural } from './cells.mjs';   // DWARVES 3.3: who ran a run
+import { dwarfName, runWho, fmtTime } from './cells.mjs';   // DWARVES 3.3: who ran a run
 import { renderProse } from './prose.mjs';   // readable-text S5: the one renderer of a text (the Inbox's), no linker of its own
 import { icon } from './icons.mjs';   // cw-looks B4: the window's icons on its Retry, its "..." head's buttons; B5: the run rows', the options' star
+import { picStrip } from './pics.mjs';   // pictures-view S2: the one picture strip (a line's, a question's, an option's)
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fin = v => typeof v === 'number' && Number.isFinite(v);
 const kTok = n => (fin(n) ? `${Math.round(n / 1000)}k` : '-');
-const base = p => String(p).split(/[\\/]/).pop();
 
 // [filter id, label]; a filter shows one category (everything = all). Categories: chat (you + controller), needs, checkin, run, merge
 export const HOME_FILTERS = [['all', 'everything'], ['talk', 'you + controller'], ['needs', 'needs you'], ['checkin', 'check-ins'], ['run', 'runs'], ['merge', 'merges']];
@@ -27,8 +27,6 @@ export function imagePaths(text) {
   }
   return out;
 }
-/** The dashboard URL of a file inside the allow-listed roots (server: GET /api/file). */
-export const fileUrl = (project, p) => `/api/file?project=${encodeURIComponent(project)}&path=${encodeURIComponent(p)}`;
 /** The page's URL of a text file in the Docs reader (index.html tabUrl; server: GET /api/docs part=file, the same roots). GET /api/file
  *  serves images only: a hand-off's markdown got 415 there */
 const docUrl = (project, p) => `/?project=${encodeURIComponent(project)}&tab=docs&doc=${encodeURIComponent(`path:${p}`)}`;
@@ -179,8 +177,8 @@ export function homeEvents({ thread = [], runs = [], items = null, ledger = [], 
 export const checkinFull = (ledger = [], ts) => ledger.filter(e => e.kind === 'check-in' && e.ts === ts).map(e => ({ headline: e.headline, subs: e.subs || [], images: imagePaths(e.raw ?? e.headline) }));
 
 // ---------- the thread component ----------
-const shots = (imgs, project) => (imgs || []).length ? `<div class="shots">${imgs.map(p => { const u = fileUrl(project, p);
-  return `<figure class="shot"><a href="${esc(u)}" target="_blank" rel="noopener" title="Open full size"><img src="${esc(u)}" alt="${esc(base(p))}" loading="lazy"></a><figcaption class="mono">${esc(base(p))}</figcaption></figure>`; }).join('')}</div>` : '';
+/** a chat line's pictures: named in its text (imagePaths), not judged by the server - GET /api/file refuses one outside its roots */
+const linePics = (imgs, project) => picStrip({ shown: imgs || [], out: [] }, project);
 const rid = id => `<a href="#" class="id" data-rid="${esc(id)}">${esc(id)}</a>`;   // a chip beside a text, not in it (S6 gives prose.mjs the one idChip)
 // readable-text S5: every text of the thread goes through prose.mjs with the page's keys of its project (ctx.prose, GET /api/prose), so
 // the Inbox's question body reads the same here: a message or a body as a block (lists, tables, code), a line inside a card inline
@@ -195,16 +193,11 @@ const tag = (cls, word) => `<span class="tag tag-${cls}">${esc(word)}</span>`;
 // inbox-live S3 (owner: "click to select the card itself"): pick = the question can still be answered here, so the card is a radio of
 // its question's group - never drawn selected (the recommended one neither); the page holds the selection (pages/inbox-acts.mjs
 // pickPaint) and the first card takes the Tab until one is selected. data-text = the answer text the card's Answer sends.
-// controller-window I2 (PLAN 3.6): an option's pictures - its pics.shown, the real paths GET /api/inbox's judge (picOk) let through, each loaded through
-// GET /api/file (never a raw path in the page) as the thread's shots are, with no link of its own (the card is a radio: a tap selects it);
-// the ones it withheld are said, not drawn
-const optPics = (o, q) => (o.pics?.shown.length ? `<div class="shots opics">${o.pics.shown.map(p => { const u = fileUrl(q.project, p);
-  return `<figure class="shot"><img src="${esc(u)}" alt="${esc(`(${o.key}) ${base(p)}`)}" loading="lazy"></figure>`; }).join('')}</div>` : '')
-  + (o.pics?.out.length ? `<div class="small mute opicsout">${plural(o.pics.out.length, 'picture')} not shown: outside the folders the dashboard may show, missing, or not an image</div>` : '');
+// controller-window I2 (PLAN 3.6): an option's pictures (pictures-view S2: the one strip) with no link of their own - the card is a radio, a tap selects it
 function optCard(o, rk, q, px, pick, i) {
   const k = o.key, rec = k === rk, cost = o.cost;
   const radio = pick ? ` role="radio" aria-checked="false" tabindex="${i ? -1 : 0}" data-id="${esc(q.id)}" data-text="${esc(`(${k}) ${o.text ?? ''}`)}"` : '';
-  return `<div class="opt${rec ? ' rec' : ''}" data-key="${esc(k)}"${radio}><div class="ohead"><b class="okey">${esc(k)}</b><div class="obody"><div class="otitle">${renderProse(o.text, px)}${rec ? `<span class="orec">${icon('star', 12)}recommended${recFrom(q.recommend) ? ` · ${esc(recFrom(q.recommend))}` : ''}</span>` : ''}${o.added_by ? `<span class="small mute qadded">added by ${esc(o.added_by)}</span>` : ''}</div>${optPics(o, q)}
+  return `<div class="opt${rec ? ' rec' : ''}" data-key="${esc(k)}"${radio}><div class="ohead"><b class="okey">${esc(k)}</b><div class="obody"><div class="otitle">${renderProse(o.text, px)}${rec ? `<span class="orec">${icon('star', 12)}recommended${recFrom(q.recommend) ? ` · ${esc(recFrom(q.recommend))}` : ''}</span>` : ''}${o.added_by ? `<span class="small mute qadded">added by ${esc(o.added_by)}</span>` : ''}</div>${picStrip(o.pics, q.project, { link: false, label: `(${k}) ` })}
     ${cost ? `<div class="ocost"><span class="olab">cost</span>${renderProse(cost, px)}</div>` : ''}${rec && q.recommend.why ? `<div class="owhy"><span class="olab">why</span>${renderProse(q.recommend.why, px)}</div>` : ''}</div></div></div>`;
 }
 export const recFrom = r => (!r?.from ? '' : r.from === 'source' ? 'plan default' : r.from === 'checkin' || r.from === 'controller' ? "the controller's own" : `${r.from}'s own`);
@@ -324,9 +317,9 @@ const cantWords = (cause, until) => `${CANT[cause] ?? CANT.exe}${until ? `, rese
 function card(e, ctx) {
   const at = fmtTime(e.ts);
   if (e.kind === 'you') return `<div class="who">you · ${at}</div><div class="bubble txt">${block(e.text, ctx)}</div>`;
-  if (e.kind === 'controller') return `<div class="who">controller · ${at}</div><div class="msg txt">${block(e.text, ctx)}</div>${shots(e.images, ctx.project)}`;
+  if (e.kind === 'controller') return `<div class="who">controller · ${at}</div><div class="msg txt">${block(e.text, ctx)}</div>${e.pics ? picStrip(e.pics, ctx.project) : linePics(e.images, ctx.project)}`;
   if (e.kind === 'norn') return `<div class="who">norn · ${at}</div><div class="msg txt pre">${line(e.text, ctx)}</div>`;
-  if (e.kind === 'qsay') return `<div class="who">you · in the thread of ${e.q ? rid(e.q) : "a question"} · ${at}</div><div class="bubble txt">${block(e.text, ctx)}</div>`;
+  if (e.kind === 'qsay') return `<div class="who">you · in the thread of ${e.q ? rid(e.q) : "a question"} · ${at}</div><div class="bubble txt">${block(e.text, ctx)}</div>${picStrip(e.pics, ctx.project)}`;
   if (e.kind === 'norn-event') return `<span class="line">${line(e.text, ctx)} · ${at}</span>`;
   if (e.kind === 'tool') { const now = ctx.now ?? Date.now(), s = fin(e.since) ? Math.max(0, Math.floor((now - e.since) / 1000)) : null;   // L3: running with its clock, then a tick and the duration
     return `<span class="tmark" aria-label="${e.done ? (e.error ? 'failed' : 'done') : 'running'}">${e.done ? (e.error ? '✗' : '✓') : '▸'}</span><code>${esc(e.name)}</code>${e.arg ? ` <span class="targ">${esc(e.arg)}</span>` : ''}`
@@ -345,7 +338,7 @@ function card(e, ctx) {
     + `<div class="ck-full">${checkinBody(ctx.full?.get?.(e.ts), ctx)}</div></details>`;
   if (e.kind === 'run-start') { const w = [e.executor, SHORT(e.model), e.effort].filter(Boolean).join(' · '); return runLine(e, ctx, 'dot', esc(w), w); }
   if (e.kind === 'run-end') { const [ic, c] = END[e.outcome] ?? ['stop', 'idle'];
-    return runLine(e, ctx, ic, `<span class="rout ${c}">${esc(e.outcome ?? 'ended')}</span>${e.why ? ` ${line(e.why, ctx)}` : ''}${e.dod_ready || e.dod ? ` ${dodChips(e.dod_ready, e.dod, { evidence: true })}` : ''}`, [e.outcome ?? 'ended', e.why].filter(Boolean).join(' ')) + shots(e.images, ctx.project); }
+    return runLine(e, ctx, ic, `<span class="rout ${c}">${esc(e.outcome ?? 'ended')}</span>${e.why ? ` ${line(e.why, ctx)}` : ''}${e.dod_ready || e.dod ? ` ${dodChips(e.dod_ready, e.dod, { evidence: true })}` : ''}`, [e.outcome ?? 'ended', e.why].filter(Boolean).join(' ')) + linePics(e.images, ctx.project); }
   // inbox-thread S7: a question closed with a reply the owner has not read (the Inbox keeps it, resolved): the reply and Got it, no answer buttons
   if (e.kind === 'question' && e.resolved) return `<div class="head">${tag('ok', 'RESOLVED')}${rid(e.id)} <b class="ttl">${line(e.title, ctx)}</b><span class="spacer"></span><span class="mute small">${esc(e.lane ?? '')} · ${at}</span></div>
     <div class="txt"><span class="mute">${esc(e.closing.who === 'checkin' ? 'controller (check-in)' : e.closing.who)}:</span> ${line(e.closing.text, ctx)}</div>
@@ -353,7 +346,7 @@ function card(e, ctx) {
   // B5: the card's option rows and its one Answer in a .q (the page's pick finds both there); the words go in the panel, opened on it
   if (e.kind === 'question') { const pj = e.project ?? ctx.project, q = { ...e, project: pj };   // the body as the Inbox draws it (pages/inbox.mjs proseCx)
     return `<div class="head">${tag('needs', 'NEEDS YOU')}${rid(e.id)} <b class="ttl">${line(e.title, ctx)}</b><span class="spacer"></span><span class="mute small">${esc(e.lane ?? '')} · ${at}</span></div>
-    ${e.body ? `<div class="txt">${renderProse(e.body, { ...pcx(ctx, pj), clamp: true, key: `${pj}:${e.id}` })}</div>` : ''}<div class="q tq">${(e.options || []).length ? qOpts(q, pcx(ctx, pj), true) : ''}
+    ${e.body ? `<div class="txt">${renderProse(e.body, { ...pcx(ctx, pj), clamp: true, key: `${pj}:${e.id}` })}</div>` : ''}${picStrip(e.pics, pj)}<div class="q tq">${(e.options || []).length ? qOpts(q, pcx(ctx, pj), true) : ''}
       <div class="qanswer">${answerBtn(q)}<button class="ghost" data-act="cw-panel" data-id="${esc(e.id)}">${icon('pencil', 14)}answer in your words</button></div></div>`; }
   if (e.kind === 'approval') { const live = e.state === 'pending' && e.id, pj = esc(e.project ?? ctx.project);
     const acts = e.state && e.state !== 'pending' ? `<span class="tag tag-${e.state === 'approved' ? 'ok' : 'bad'}">${esc(APPROVAL_SAID[e.state] ?? e.state)}</span>`
@@ -366,13 +359,13 @@ function card(e, ctx) {
       : `<button disabled title="this act has no undo verb">${icon('undo')}Undo</button>`;
     return `<div class="head">${tag('ok', 'DONE')}<b class="ttl">${line(e.title, ctx)}</b></div>${(e.lines || []).map(l => `<div class="txt">${line(l, ctx)}</div>`).join('')}
     <div class="acts">${e.hold ? `<span class="hold">lane ${esc(e.hold)} held by this chat${e.until ? ` until ${fmtTime(e.until)}` : ''}</span>` : ''}${undo}</div>`; }
-  if (e.kind === 'show') return `<div class="who">shown · ${at}</div><div class="txt">${e.caption ? `${line(e.caption, ctx)} ` : ''}<code>${esc(e.path)}</code></div>${shots(e.images, ctx.project)}${e.excerpt ? `<pre class="excerpt">${esc(e.excerpt)}</pre>` : ''}`;
+  if (e.kind === 'show') return `<div class="who">shown · ${at}</div><div class="txt">${e.caption ? `${line(e.caption, ctx)} ` : ''}<code>${esc(e.path)}</code></div>${linePics(e.images, ctx.project)}${e.excerpt ? `<pre class="excerpt">${esc(e.excerpt)}</pre>` : ''}`;
   // the other needs-you rows of the inbox: a login to redo, a drafted setup, a hold, an owner card. X2d: each "open" (and a question's
   // "answer in your words" above) opens the window's inbox panel (index.html's act cw-panel), on the question when it is one
   return `<div class="head">${tag('needs', 'NEEDS YOU')}<span class="txt">${esc(e.title ?? e.id)}</span><span class="spacer"></span><button class="ghost" data-act="cw-panel">${icon('go', 14)}open</button></div>`;
 }
 /** a check-in's expand: its entries (checkinFull) once loaded, the reason it could not load (a string), else a wait line the page fills on its first open */
-export const checkinBody = (full, ctx) => (Array.isArray(full) ? full.map(x => [line(x.headline, ctx), ...(x.subs || []).map(s => `${s.label ? `<b>${esc(s.label)}</b> ` : ''}${line(s.text, ctx)}`)].map(t => `<div class="txt">${t}</div>`).join('') + shots(x.images, ctx.project)).join('')
+export const checkinBody = (full, ctx) => (Array.isArray(full) ? full.map(x => [line(x.headline, ctx), ...(x.subs || []).map(s => `${s.label ? `<b>${esc(s.label)}</b> ` : ''}${line(s.text, ctx)}`)].map(t => `<div class="txt">${t}</div>`).join('') + linePics(x.images, ctx.project)).join('')
   : `<div class="txt mute small">${typeof full === 'string' ? `could not load the check-in's text: ${esc(full)}` : 'loading ...'}</div>`);
 const LINE = new Set(['segment', 'stop', 'interrupt', 'checkin', 'handoff', 'takeover', 'norn-event']), PLAIN = new Set(['you', 'qsay', 'controller', 'tool', 'show', 'norn']), RUN = new Set(['run-start', 'run-end']);
 // META-CHAT-CONTROLS R1 (owner DIR-58): a filter with nothing in it says what it shows and why it is empty - never a blank screen
