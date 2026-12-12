@@ -19,5 +19,22 @@ export function picStrip(pics, project, { group = '', label = '' } = {}) {
   if (!shown.length && !out.length) return '';
   const fig = p => { const n = esc(base(p)), l = esc(label);
     return `<figure class="pic"><button type="button" class="picopen" data-act="pic-open" data-pic="${esc(p)}" data-group="${esc(group)}" aria-label="Open ${l}${n} large"><img src="${esc(fileUrl(project, p))}" loading="lazy" alt="${l}${n}"></button><figcaption class="mono">${n}</figcaption></figure>`; };
-  return `<div class="pics">${shown.map(fig).join('')}${out.map(o => `<div class="small mute picout"><span class="mono">${esc(o.name)}</span> not shown: ${esc(PIC_WHY[o.why] ?? o.why)}</div>`).join('')}</div>`;
+  return `<div class="pics">${shown.map(fig).join('')}${out.map(o => picOutLine(o.name, PIC_WHY[o.why] ?? o.why)).join('')}</div>`;
+}
+/** the one line of a picture not shown: its name and the reason (a refused one in the strip, a failed one in its figure's place) */
+export const picOutLine = (name, words) => `<div class="small mute picout"><span class="mono">${esc(name)}</span> not shown: ${esc(words)}</div>`;
+/** S4: the status and the JSON of a picture's URL asked again -> its words: the server's key (GET /api/file's why) when PIC_WHY has it, else
+ *  the status alone (two reasons share 403: none is guessed from it), with no answer at all just "did not load" */
+export const picFailWords = (status, body) => (Object.hasOwn(PIC_WHY, String(body?.why)) ? PIC_WHY[body.why] : status ? `did not load (HTTP ${status})` : 'did not load');
+/** S4: a chat line's pictures are not judged, and a judged one can be gone by load time: an <img> of a .pic that fails -> its figure is
+ *  replaced by picOutLine with the server's reason. The page's one capture listener on document (an img's error does not bubble) calls it.
+ *  The memo holds each src's PROMISE of the words (null: it loads now): one request per picture, however often its rows are drawn */
+export function createPicFail({ fetch }) {
+  const memo = new Map();
+  const ask = src => fetch(src).then(async r => { if (r.ok) { r.body?.cancel(); return null; }   // a passing fault: it loads now, the figure stays
+    try { return picFailWords(r.status, await r.json()); } catch { return picFailWords(r.status, {}); } },   // a body that is no JSON: the status alone
+  () => picFailWords(0));   // no answer at all (offline, the dashboard closed): said so, not retried
+  return ev => { const img = ev.target, f = img?.tagName === 'IMG' ? img.closest('figure.pic') : null; if (!f) return;
+    const src = img.getAttribute('src'); if (!memo.has(src)) memo.set(src, ask(src));
+    return memo.get(src).then(w => { if (w !== null && f.parentNode) f.outerHTML = picOutLine(f.querySelector('figcaption')?.textContent ?? '', w); }); };   // a figure redrawn away meanwhile: nothing to replace
 }

@@ -18,7 +18,7 @@ const btn = (pv, label, inner, more = '') => `<button type="button" class="pvbtn
 export const picBar = ({ name, i, n, fit, url }) => `<span class="pvname mono" title="${esc(name)}">${esc(name)}</span>`
   + (n > 1 ? `<span class="pvcount small">${i + 1} of ${n}</span>${btn('-1', 'Previous picture', icon('left'), i === 0 ? ' disabled' : '')}${btn('1', 'Next picture', icon('right'), i === n - 1 ? ' disabled' : '')}` : '')
   + btn('fit', fit ? 'Show at its real size (f)' : 'Fit to the screen (f)', '100 %', ` aria-pressed="${!fit}"`)
-  + `<a class="pvbtn" href="${esc(url)}" target="_blank" rel="noopener" aria-label="Open in a new tab" title="Open in a new tab">${icon('go')}</a>${btn('close', 'Close (Esc)', icon('close'))}`;
+  + `<a class="pvbtn" href="${esc(url)}" target="_blank" rel="noopener" aria-label="Open in a new tab" title="Open in a new tab">${icon('newtab')}</a>${btn('close', 'Close (Esc)', icon('close'))}`;
 
 /** { doc, win } -> { open(btn) a .picopen's group from it, close(), state() { i, n, fit } } */
 export function createPicView({ doc, win }) {

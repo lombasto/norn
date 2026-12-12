@@ -473,5 +473,5 @@ test('S3l no picture leaves the page: no new-tab link beside a picture but the v
 test('S4j the page behind the open viewer keeps its place and its width; a figure is as wide as its picture (the long name wraps)', () => {
   const css = dashSrc('css/base.css'), rules = css.match(/html:has\(#picview\[open\]\)\{[^}]*\}/g) || [];
   assert.equal(rules.length, 1, 'one rule'); assert.match(rules[0], /overflow:hidden/); assert.match(rules[0], /scrollbar-gutter:stable/);
-  assert.match(css, /(^|\})\.pic\{[^}]*width:min-content/m);
+  assert.match(css, /\.pic figcaption\{[^}]*contain:inline-size/, 'the caption sets no width'); assert.doesNotMatch(css, /\.pic\{[^}]*min-content/, 'no min-content: the img\'s max-width:100% would count 0');
 });

@@ -35,6 +35,7 @@ export const ICONS = {
   layers: '<path d="M8 2l6 3-6 3-6-3zM2 8l6 3 6-3M2 11l6 3 6-3"/>',
   pencil: '<path d="M2.8 13.2l.7-3 7.4-7.4 2.3 2.3-7.4 7.4zM9.4 4.3l2.3 2.3"/>',
   go: '<path d="M3 8h10M9 4l4 4-4 4"/>',
+  newtab: '<path d="M6.5 3.5H3.5v9h9V9.5M9.5 3H13v3.5M13 3L7.6 8.4"/>',   // pictures-view S4: the viewer's new-tab link - a square, an arrow leaving its corner (go read as a second "next")
   copy: '<rect x="5.5" y="5.5" width="8" height="8" rx="1"/><path d="M10.5 5.5v-3h-8v8h3"/>',
   star: `<path d="M8 1.8l1.9 3.9 4.3.6-3.1 3 .7 4.3L8 11.6l-3.8 2 .7-4.3-3.1-3 4.3-.6z" ${F}/>`,
   shield: '<path d="M8 1.8l5 1.8v4c0 3.2-2.1 5.4-5 6.6-2.9-1.2-5-3.4-5-6.6v-4z"/>',
