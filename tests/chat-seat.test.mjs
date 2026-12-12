@@ -8,7 +8,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { chatExecutors } from '../engine/lib/harness/index.mjs';
-import { createChat, readThread, chatPick } from '../engine/lib/chat.mjs';
+import { createChat, readThread, chatPick, attach } from '../engine/lib/chat.mjs';
+import { record } from '../engine/lib/records.mjs';
 import { threadFile } from '../engine/lib/chatact.mjs';
 import { sessionsOn } from '../engine/lib/instructions.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
@@ -32,7 +33,7 @@ const ROWS = [{ name: 'claude', label: 'Claude Code', ok: true, models: MODELS, 
 const CONFIG = () => ({ executor: 'claude', exe: 'claude-never-run', model: 'claude-opus-5-5', effort: 'high', idleMs: 60000,
   choices: { models: MODELS, efforts: ['low', 'medium', 'high'], alias: {}, executors: ROWS } });
 const proj = () => { const state = mkTmp('meta-seat-', 'p'), root = path.join(path.dirname(path.dirname(state)), 'root'); fs.mkdirSync(root, { recursive: true }); return { name: 'p', state, root, executors: EXECUTORS }; };
-const lines = p => readThread(p.state).items;
+const lines = p => readThread(p.state).items, sleep = ms => new Promise(r => setTimeout(r, ms));
 const turnEnd = chat => new Promise((res, rej) => {
   const t = setTimeout(() => { off(); rej(new Error('timeout waiting for the turn')); }, 15000);
   const off = chat.subscribe(l => { if (l.kind === 'turn') { clearTimeout(t); off(); res(l); } });
@@ -101,7 +102,36 @@ test('S1 server: with the key set the pick takes it (status names it, its model)
     assert.equal(r.status, 200, JSON.stringify(r.data));
     h = (await f.get('/api/home?project=kestrel')).data.status;
     assert.equal(h.executor, 'other'); assert.equal(h.model, 'other-model'); assert.equal(h.pick.executor, 'other');
+    // r2 (d): no status the server sends carries an executor's exe (a machine path): the home status's rows, the pick's answer
+    assert.ok(h.choices.executors.length >= 2 && h.choices.executors.every(c => !('exe' in c)), 'the home status: no exe in choices.executors');
+    assert.ok((r.data.status.choices?.executors ?? []).every(c => !('exe' in c)), 'the pick answer: no exe');
+    assert.ok(!JSON.stringify(r.data).includes(process.execPath.replace(/\\/g, '\\\\')) && !JSON.stringify(h).includes(process.execPath.replace(/\\/g, '\\\\')), 'no exe path anywhere in either');
     const d = await f.post('/api/chat/default', { project: 'kestrel' });
     assert.equal(d.status, 400); assert.match(JSON.stringify(d.data), /default executor is a Settings row/);
   } finally { await f.done(); }
+});
+
+// ---------- round 2: a picked executor that can no longer take the seat (its row turned ok: false after the pick) ----------
+test('S1 r2 a picked executor that cannot take the seat: an attach writes no segment / start line and spawns nothing; a wake starts no turn; a send is a 400 with the reason', async () => {
+  const p = proj(), spawned = [], why = 'its key variable NORN_TEST_KEY is not set';
+  for (const name of ['water']) record(p.state, { kind: 'lane', ev: 'create', by: 'controller', data: { name } });
+  record(p.state, { kind: 'question', ev: 'create', by: 'controller', data: { title: 'which ores?', lane: 'water', options: [{ key: 'a', text: 'three' }, { key: 'b', text: 'four' }] } });
+  fs.mkdirSync(path.dirname(threadFile(p.state)), { recursive: true });
+  const t0 = new Date().toISOString();
+  fs.writeFileSync(threadFile(p.state), [{ ts: t0, seg: 1, kind: 'segment', n: 1, session_id: 'seg-one', executor: 'claude', model: 'claude-opus-5-5', effort: 'high', why: 'first' },
+    { ts: t0, seg: 1, kind: 'owner', text: 'hello' }, { ts: t0, seg: 1, kind: 'pick', executor: 'other', model: null, effort: null }].map(l => JSON.stringify(l)).join('\n') + '\n');
+  const config = () => { const c = CONFIG(); c.choices.executors = ROWS.map(r => (r.name === 'other' ? { ...r, ok: false, why } : r)); return c; };
+  const chat = await createChat({ project: p, config, spawnFn: guarded(spawned), env: { ...process.env, NORN_TEST_KEY: 'k' }, wakeMs: 100, joinMs: 50 });
+  const before = lines(p).length, off = attach(p.state);
+  try {
+    await sleep(400);
+    assert.deepEqual(lines(p).slice(before).map(l => l.kind), [], '(a) an attach: no segment line, no start line');
+    assert.equal(spawned.length, 0, '(a) no process');
+    off();
+    record(p.state, { kind: 'question', ev: 'say', id: 'Q-1', by: 'dashboard', data: { text: 'go ahead with four', via: 'dashboard' } });
+    await sleep(1500);
+    assert.deepEqual(lines(p).slice(before).map(l => l.kind).filter(k => k !== 'event'), [], '(b) a wake: no segment, no start, no turn');
+    assert.equal(spawned.length, 0, '(b) no process');
+    assert.throws(() => chat.send('hi'), e => e.status === 400 && e.message.includes(why), '(c) a send says why');
+  } finally { off(); await chat.close(); }
 });
