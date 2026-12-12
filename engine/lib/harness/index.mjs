@@ -49,7 +49,7 @@ export function chatExecutors(project) {
   });
 }
 
-const CAP_COLS =['fork', 'hooks', 'resume_style', 'noninteractive', 'chat'];
+const CAP_COLS = ['fork', 'hooks', 'resume_style', 'noninteractive', 'chat'];
 /**
  * `norn executors --caps`: one row per built-in (not fake), shipped preset and (with a project) typed project executor:
  * { name, kind: builtin | preset | project, family, detected (preset / cli: the exe found; else null), version, listed (preset:
