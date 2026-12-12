@@ -319,7 +319,7 @@ test('B10 scrolled up a "newest" button counts the new lines without moving the 
   assert.match(b.innerHTML, /newest · 2/, 'a tool, its tick, a side event and its redraw do not count'); assert.equal(L.r.scrollTop, y, 'nor move the place');
   b.on.click();
   assert.equal(L.gap(), 0, 'a press: at the end'); assert.equal(b.hidden, true, 'and the button goes');
-  L.scroll(L.r.scrollTop - 600); assert.doesNotMatch(b.innerHTML, /·/, 'the count is 0 again after the end');
+  h.view.root.on.wheel(); L.scroll(L.r.scrollTop - 600); assert.doesNotMatch(b.innerHTML, /·/, 'the count is 0 again after the end');
   line({ kind: 'norn', text: 'help text' }); assert.match(b.innerHTML, /newest · 1/, 'Norn\'s row counts'); assert.equal(b.getAttribute('aria-label'), '1 new message, go to the newest');
   L.scroll(L.r.scrollHeight); assert.equal(b.hidden, true, 'his own scroll to the end: it goes');
   L.scroll(L.r.scrollTop - 600); assert.doesNotMatch(b.innerHTML, /·/, 'and the count with it');
@@ -351,32 +351,21 @@ test('B10c End on the scroller (the focus a "newest" press leaves) goes to the e
   key(r);
   assert.equal(stopped, 1, 'the browser\'s smooth End is not run'); assert.equal(L.gap(), 0, 'at the end at once'); assert.equal(b.hidden, true, 'and no button');
   h.view.event({ project: 'p', i: 60, line: { ts: T(900), kind: 'owner', text: 'came after End' } }); assert.equal(L.gap(), 0, 'a line after End: still at the end'); assert.equal(b.hidden, true, 'no button');
-  L.scroll(L.r.scrollTop - 600); key(b.parentNode); assert.equal(L.gap(), 0, 'from the thread\'s foot (a Tab stop of the scroller) too');
+  r.on.wheel(); L.scroll(L.r.scrollTop - 600); key(b.parentNode); assert.equal(L.gap(), 0, 'from the thread\'s foot (a Tab stop of the scroller) too');
 });
 // end-hold S1 (the controller's browser probe, 10 Dec): a jump made while a keyboard scroll still glides (Page Up, then End in its flight) is
-// pulled back by the glide's rest, applied after it: the thread stopped 43 to 152 px short of its end. So End holds the end until the scroll
-// rests (scrollend), and only when a scrollend will come: a hold never set (End at rest, at the end) or ended cannot pull him back from a
-// later scroll up. onscroll(r) gives the fake scroller onscrollend; rest() is the scroll's end (its scrollend event)
-const onscroll = r => { r.onscrollend = null; return () => r.on.scrollend?.(); };
-test('end-hold End while a scroll glides holds the end through the glide\'s rest until the scroll rests; after it a scroll up stays up', async () => {
-  const h = mk(turnsOf(20)), L = laid(h), r = h.view.root, rest = onscroll(r); await h.view.open('p');
-  const b = deep(r, 'chat-newest'), key = () => r.on.keydown({ key: 'End', shiftKey: false, altKey: false, target: r, preventDefault: () => {} });
-  L.scroll(L.r.scrollTop - 600); assert.equal(b.hidden, false, 'Page Up in flight: scrolled up, the button there');
-  key(); assert.equal(L.gap(), 0, 'End: at the end at once'); assert.equal(b.hidden, true, 'no button');
-  L.scroll(L.r.scrollTop - 150); assert.equal(b.hidden, true, 'the glide\'s rest pulls the place up 150 px: still no button (he asked for the end)');
-  rest(); assert.equal(L.gap(), 0, 'the scroll rests: the end again'); assert.equal(b.hidden, true, 'no button');
-  rest(); assert.equal(L.gap(), 0, 'the scrollend of that jump: still at the end');
-  L.scroll(L.r.scrollTop - 300); const y = L.r.scrollTop; assert.equal(b.hidden, false, 'the hold ended: a scroll up of 300 px shows the button');
-  rest(); assert.equal(L.r.scrollTop, y, 'and stays up when it rests'); assert.equal(b.hidden, false, 'the button stays');
-});
-test('end-hold End at rest at the end sets no hold, and with no scrollend (a browser without it) End jumps and sets none: a scroll up stays up', async () => {
-  const h = mk(turnsOf(20)), L = laid(h), r = h.view.root, rest = onscroll(r); await h.view.open('p');
-  const b = deep(r, 'chat-newest'), key = () => r.on.keydown({ key: 'End', shiftKey: false, altKey: false, target: r, preventDefault: () => {} });
-  assert.equal(L.gap(), 0, 'at the end, nothing in flight'); key(); assert.equal(L.gap(), 0, 'End moves nothing');
-  L.scroll(L.r.scrollTop - 300); const y = L.r.scrollTop; assert.equal(b.hidden, false, 'a scroll up of 300 px: the button');
-  rest(); assert.equal(L.r.scrollTop, y, 'its scrollend: still up (the hold was never set)'); assert.equal(b.hidden, false, 'the button stays');
-  const g = mk(turnsOf(20)), M = laid(g), s = g.view.root; await g.view.open('p'); const c = deep(s, 'chat-newest');
-  assert.equal('onscrollend' in s, false, 'a scroller with no onscrollend');
-  M.scroll(M.r.scrollTop - 600); s.on.keydown({ key: 'End', shiftKey: false, altKey: false, target: s, preventDefault: () => {} }); assert.equal(M.gap(), 0, 'End jumps to the end');
-  M.scroll(M.r.scrollTop - 300); const z = M.r.scrollTop; assert.equal(c.hidden, false, 'a later scroll up: the button'); s.on.scrollend?.(); assert.equal(M.r.scrollTop, z, 'and the place stays up');
+// pulled back by the glide's rest, applied after it: the thread stopped 43 to 152 px short of its end. CI-48951203380: a hold that ended at
+// scrollend ended at the jump's own, before that rest (103 px short, the button shown). So End holds the end until his next input on the
+// thread (a wheel, a touch, a press, a key other than End): every scroll before it takes the end again, his own scroll up after it stays up
+test('end-hold End holds the end through any scroll he did not start (a glide\'s rest, after any scrollend) until his input; after it a scroll up stays up', async () => {
+  const h = mk(turnsOf(20)), L = laid(h), r = h.view.root; await h.view.open('p');
+  const b = deep(r, 'chat-newest'), key = k => r.on.keydown({ key: k, shiftKey: false, altKey: false, target: r, preventDefault: () => {} });
+  key('PageUp'); L.scroll(L.r.scrollTop - 600); assert.equal(b.hidden, false, 'Page Up in flight: scrolled up, the button there');
+  key('End'); assert.equal(L.gap(), 0, 'End: at the end at once'); assert.equal(b.hidden, true, 'no button');
+  r.on.scrollend?.(); L.scroll(L.r.scrollTop - 103); assert.equal(L.gap(), 0, 'the glide\'s rest after the jump\'s scrollend: the end again'); assert.equal(b.hidden, true, 'no button');
+  L.scroll(L.r.scrollTop - 150); assert.equal(L.gap(), 0, 'a later rest too');
+  for (const [name, input] of [['a wheel', () => r.on.wheel()], ['a touch', () => r.on.touchstart()], ['a press on the scrollbar', () => r.on.pointerdown()], ['Page Up', () => key('PageUp')]]) {
+    key('End'); assert.equal(L.gap(), 0, 'End'); input(); L.scroll(L.r.scrollTop - 300); const y = L.r.scrollTop;
+    assert.ok(L.gap() > 0, `${name} ends the hold: his scroll up stays up`); assert.equal(b.hidden, false, `${name}: the button`); L.scroll(y); assert.equal(L.r.scrollTop, y, `${name}: and stays`);
+  }
 });
