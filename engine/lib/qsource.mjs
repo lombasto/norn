@@ -3,8 +3,11 @@
 // (after an "Alternatives" / "Options" lead-in when the section has one). A key the source writes - "(a)", "Option B:", "**c**",
 // "B (I would take this):", "A now, then B:" - is kept as written (keyAlts, also for the run-end asks' nested alternatives);
 // otherwise a, b, c ... in order. The one item the source marks default / recommended / "I would take this" is the recommendation (AS1: also
-// "(I would take this.)", up to two words after "this", "(a, recommended) ..."; "not recommended" never is).
-// inlineAlts reads the other form a plan writes, the alternatives inline in one item or paragraph ("(a) ...; (b) ... I would take (b)").
+// "(I would take this.)", up to two words after "this", "(a, recommended) ..."; "not recommended" never is; AS2: "A (pick): ...", a word key
+// in backticks "`core`: ...", and the paragraph right after the list naming one of its keys, "I would take `core`" - pickOf).
+// inlineAlts reads the other form a plan writes, the alternatives inline in one item or paragraph ("(a) ...; (b) ... I would take (b)";
+// AS2: "a. ... b. ..." keys, and the mark on an alternative - "(a) Recommended: ...", "(a, recommended) ...", "... (recommended)").
+// A pick told in running words with no key ("I would rename X") is never guessed: the done gate refuses it and the worker marks it.
 // keyedPara reads a questions section's third form (RM-b-84 S5): a list whose items ALL carry an alternative key ("(a)", "a)", "Option B:", as
 // keyAlts reads them) and that directly follows a paragraph is that paragraph's option list - ONE question, "(a) Recommended: ..." its
 // recommendation; a list whose items carry no such keys stays what it was: one question per item (laneout.mjs listItems).
@@ -18,17 +21,17 @@ export class SourceError extends Error { constructor(m) { super(m); this.code = 
 const HEAD = /^(#{1,6})\s+(.*?)\s*#*\s*$/;
 const ITEM = /^(\s*)(?:[-*+]|\d+[.)])\s+(.*)$/;
 const LEAD = /\b(alternatives?|options?)\b/i;
-const KEYED = [/^\(([A-Za-z0-9]{1,3})\)\s*/, /^option\s+([A-Za-z0-9]{1,3})\s*[:.)-]\s*/i, /^\*\*([A-Za-z0-9]{1,3})\*\*\s*[:.)-]?\s*/, /^([A-Za-z0-9]{1,2})\)\s+/];
+const KEYED = [/^`([A-Za-z0-9_-]{1,20})`\s*:\s*/, /^\(([A-Za-z0-9]{1,3})\)\s*/, /^option\s+([A-Za-z0-9]{1,3})\s*[:.)-]\s*/i, /^\*\*([A-Za-z0-9]{1,3})\*\*\s*[:.)-]?\s*/, /^([A-Za-z0-9]{1,2})\)\s+/];
 // a key before ":" - a word of one to three letters or digits, or a capital key phrase ("A now, then B") - bold or not, with an optional
 // "(...)" after it: "**B (I would take this):** ...", "A: ...", "A now, then B: ..."
 const CONN = '(?:now|then|later|first|after|before|and|or|plus)';
 const KEYC = new RegExp(`^(?:\\*\\*)?([A-Z0-9]{1,3}(?:,?\\s+(?:${CONN}|[A-Z0-9]{1,3}))+|[A-Za-z0-9]{1,3})\\s*(?:\\(([^()]{1,60})\\))?\\s*(?:\\*\\*)?\\s*:\\s*(?:\\*\\*)?\\s*`);
 // the words that mark the alternative the writer would take; cut from its text
-// (AS1: the near forms workers wrote - a stop inside the brackets, one or two words after "this", bold around it)
-const MARK = /\s*(?:\*\*)?\((?:I\s+would\s+take\s+this(?:\s+\w+){0,2}|recommended|the\s+default|my\s+pick)\s*[.!]?\)(?:\*\*)?/gi;
+// (AS1: the near forms workers wrote - a stop inside the brackets, one or two words after "this", bold around it; AS2: "(pick)")
+const MARK = /\s*(?:\*\*)?\((?:I\s+would\s+take\s+this(?:\s+\w+){0,2}|recommended|the\s+default|my\s+pick|pick)\s*[.!]?\)(?:\*\*)?/gi;
 const DEFAULT = /\((?:plan\s+)?default\)|\bthe default\b|\(recommended\)|(?<!\bnot\s+)\brecommended\b/i;
-// "(a, recommended) X" - the mark inside the key's brackets
-const KEYREC = /^\(([A-Za-z0-9]{1,3}),\s*(?:recommended|I\s+would\s+take\s+this|my\s+pick|the\s+default)\)\s*/i;
+// "(a, recommended) X" - the mark inside the key's brackets (MW: its words, also in an inline key, IKEY)
+const MW = 'recommended|I\\s+would\\s+take\\s+this|my\\s+pick|the\\s+default|pick', KEYREC = new RegExp(`^\\(([A-Za-z0-9]{1,3}),\\s*(?:${MW})\\)\\s*`, 'i');
 // "(a) Recommended: X" - the mark leads the alternative after its key; cut from its text like MARK
 const LEADREC = /^(?:\*\*)?(?:recommended|I\s+would\s+take\s+this)(?:\*\*)?\s*:\s*(?:\*\*)?\s*/i;
 /** one alternative's text -> { key (as the text writes it, else null), text (key and mark cut), rec } */
@@ -43,16 +46,16 @@ function ownKey(raw) {
   return { key, text: t, rec: !!marked || DEFAULT.test(t) };
 }
 /**
- * keyAlts(texts) -> [{ key, text, rec }]: each alternative's own key as the source writes it, cut from its text ("(a)", "Option B:",
- * "**c**", "B (I would take this):", "A now, then B:"); a key used already gets a "'"; one with no key the next of a, b, c ... no key holds.
- * rec = a mark ("(I would take this)", "(recommended)", "(the default)", "(my pick)", cut from the text) or the words "recommended" /
- * "(plan default)" left in it; only when exactly one alternative has it - with several, none, each marked one keeping marked: true
- * (the done gate counts them, AS1).
+ * keyAlts(texts, pick) -> [{ key, text, rec }]: each alternative's own key as the source writes it, cut from its text ("(a)", "Option B:",
+ * "**c**", "B (I would take this):", "A now, then B:", "`core`:"); a key used already gets a "'"; one with no key the next of a, b, c ...
+ * no key holds. rec = a mark ("(I would take this)", "(recommended)", "(the default)", "(my pick)", "(pick)", cut from the text), the
+ * words "recommended" / "(plan default)" left in it, or its key = pick (the paragraph after the list names it, pickOf); only when exactly
+ * one alternative has it - with several, none, each marked one keeping marked: true (the done gate counts them, AS1).
  */
-export function keyAlts(texts) {
+export function keyAlts(texts, pick = null) {
   const own = texts.map(ownKey);
   const used = new Set(own.filter(o => o.key).map(o => o.key.toLowerCase())), seen = new Set(), free = (() => { let n = 0; return () => { let k; do k = String.fromCharCode(97 + n++); while (used.has(k)); return k; }; })();
-  const out = own.map(o => { let key = o.key ?? free(); while (o.key && seen.has(key.toLowerCase())) key += "'"; seen.add(key.toLowerCase()); return { ...o, key }; });
+  const out = own.map(o => { let key = o.key ?? free(); while (o.key && seen.has(key.toLowerCase())) key += "'"; seen.add(key.toLowerCase()); return { ...o, key, rec: o.rec || key.toLowerCase() === pick }; });
   const recs = out.filter(o => o.rec).length;
   return recs === 1 ? out : out.map(o => ({ ...o, rec: false, ...(o.rec ? { marked: true } : {}) }));
 }
@@ -62,7 +65,8 @@ const QLABEL = /^\*{0,2}Q\d+(?:\s*\([^()]{1,40}\))?[.:)]\*{0,2}\s+/i;
  * keyedPara(lines, i, end) -> { text, line, subs [text], end } | null: the paragraph at lines[i] (top-level prose, its "Q1 (gap 5)." label
  * cut) when the list right after it - blank lines between allowed - has two or more top-level items that ALL carry their own key (ownKey,
  * as keyAlts reads them): that list is the paragraph's options (subs, nested and continuation lines joined into their item), end the
- * index after it. A list with an item without a key is no option list (null): its items stay questions of their own.
+ * index after it. A list with an item without a key is no option list (null): its items stay questions of their own. pick = the key the
+ * paragraph right after the list names (pickOf), that paragraph then part of the question (end after it); else null.
  */
 export function keyedPara(lines, i, end) {
   const top = l => l.trim() && !ITEM.test(l) && !HEAD.test(l) && !/^\s/.test(l);
@@ -78,35 +82,54 @@ export function keyedPara(lines, i, end) {
     if (subs.length && (m || /^\s/.test(l))) { subs[subs.length - 1] += ' ' + l.trim(); continue; }
     break;
   }
-  if (subs.length < 2 || !subs.every(s => ownKey(s).key)) return null;
+  const keys = subs.map(s => ownKey(s).key);
+  if (subs.length < 2 || !keys.every(Boolean)) return null;
+  let k = j; const after = [];
+  while (k < end && top(lines[k])) after.push(lines[k++].trim());
+  const pick = after.length ? pickOf(after.join(' '), keys) : null;
+  if (pick) j = k;
   while (j > i && !lines[j - 1]?.trim()) j--;
-  return { text: para.join(' ').replace(QLABEL, '').trim(), line: i + 1, subs, end: j };
+  return { text: para.join(' ').replace(QLABEL, '').trim(), line: i + 1, subs, pick, end: j };
 }
 const plain = s => s.replace(/[*_`]/g, '').trim();
 const slug = s => plain(s).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 
-// an inline key: "(a)" / "(12)" (one to three letters or digits in brackets), or "a)" after a space; a set runs a, b, c ... or 1, 2, 3 ...
-const IKEY = /\(([A-Za-z0-9]{1,3})\)|(?<![\w(])([A-Za-z0-9]{1,2})\)(?=\s)/g;
-// the sentence after the last alternative that names the one the writer would take: "I would take (c)", "Default: (b)", "recommended: a"
-const IREC = /(?:[.;,:]\s*|\s+|^)(?:I\s+would\s+(?:take|pick|choose)|I'd\s+(?:take|pick|choose)|I\s+recommend|(?:plan\s+)?default\s*[:=-]|recommended\s*[:=-]|recommendation\s*[:=-])\s*\(?([A-Za-z0-9]{1,3})\)?(?!\w)/gi;
+// an inline key: "(a)" / "(12)" (one to three letters or digits in brackets, a mark in them allowed: "(a, recommended)"), or "a)" after a
+// space; a set runs a, b, c ... or 1, 2, 3 ...
+const IKEY = new RegExp(`\\(([A-Za-z0-9]{1,3})(,\\s*(?:${MW}))?\\)|(?<![\\w(])([A-Za-z0-9]{1,2})\\)(?=\\s)`, 'gi');
+// AS2: a letter and a full stop, "a. ... b. ...", at the start of the text or after the end of a sentence or clause - never after "e.g."
+const DKEY = /(?<=^\s*|[.?:;)]\s+)(?<!\b(?:e\.g|i\.e|etc|vs|cf)\.\s+)([a-z])\.(?=\s)/gi;
+// the sentence after the last alternative (or the paragraph after a list, pickOf) that names the one the writer would take: "I would take
+// (c)", "Default: (b)", "recommended: a", "I would take `core`"
+const IREC = /(?:[.;,:]\s*|\s+|^)(?:I\s+would\s+(?:take|pick|choose)|I'd\s+(?:take|pick|choose)|I\s+recommend|(?:plan\s+)?default\s*[:=-]|recommended\s*[:=-]|recommendation\s*[:=-])\s*(?:`([^`\s]{1,30})`|\(?([A-Za-z0-9]{1,3})\)?(?!\w))/gi;
+const irecKey = m => (m[1] ?? m[2]).toLowerCase();
+/** pickOf(text, keys) -> the one key of keys (lower case) the text names as the pick (IREC), else null - none, or two different ones */
+export function pickOf(text, keys) {
+  const ks = new Set(keys.map(k => k.toLowerCase())), got = new Set([...String(text).matchAll(IREC)].map(irecKey).filter(k => ks.has(k)));
+  return got.size === 1 ? [...got][0] : null;
+}
 const succ = k => (/^\d+$/.test(k) ? String(+k + 1) : k.length === 1 ? String.fromCharCode(k.charCodeAt(0) + 1) : null);
 const tidy = s => s.replace(/[\s;,.]+$/, '').replace(/\s+(?:or|and)$/i, '').replace(/[\s;,.]+$/, '').trim();
+const keysOf = (t, re) => { const keys = []; for (const m of t.matchAll(re)) { const k = (m[1] ?? m[3]).toLowerCase();
+  if (keys.length ? k === succ(keys.at(-1).k) : k === 'a' || k === '1') keys.push({ k, at: m.index, end: m.index + m[0].length, mark: !!m[2] }); } return keys; };
 /**
- * inlineAlts(text) -> { head, alts: [{ key, text }], rec: key | null } | null: the lettered or numbered set inside one line of text,
- * split at its keys (a set = two or more keys in sequence from a or 1; a bracket that is no next key - "(S1 reads it)" - is text);
- * a line with no key at all is read by plainAlts (below).
+ * inlineAlts(text) -> { head, alts: [{ key, text, marked? }], rec: key | null } | null: the lettered or numbered set inside one line of
+ * text, split at its keys (a set = two or more keys in sequence from a or 1; a bracket that is no next key - "(S1 reads it)" - is text;
+ * with no such set, keys "a. b. c." - DKEY; an alternative with no text = no set). The marks: in the key's brackets, leading the
+ * alternative ("Recommended: ", LEADREC) or after its text (MARK), both cut, and the sentence after the last alternative (IREC); one key
+ * marked = rec, several = none, each marked one keeping marked: true (the done gate counts them). A line with no key: plainAlts (below).
  */
 export function inlineAlts(text) {
-  const t = String(text ?? ''), keys = [];
-  for (const m of t.matchAll(IKEY)) {
-    const k = (m[1] ?? m[2]).toLowerCase();
-    if (keys.length ? k === succ(keys.at(-1).k) : k === 'a' || k === '1') keys.push({ k, at: m.index, end: m.index + m[0].length });
-  }
-  if (keys.length < 2) return keys.length ? null : plainAlts(t);
+  const t = String(text ?? ''), ik = keysOf(t, IKEY), keys = ik.length >= 2 ? ik : keysOf(t, DKEY);
+  if (keys.length < 2) return ik.length ? null : plainAlts(t);
   const last = keys.at(-1), tail = t.slice(last.end), have = new Set(keys.map(x => x.k));
-  const r = [...tail.matchAll(IREC)].find(m => have.has(m[1].toLowerCase()));
-  const alts = keys.map((x, i) => ({ key: x.k, text: tidy(t.slice(x.end, i + 1 < keys.length ? keys[i + 1].at : r ? last.end + r.index : t.length)) }));
-  return { head: t.slice(0, keys[0].at).replace(/[\s:;,-]+$/, '').trim(), alts, rec: r ? r[1].toLowerCase() : null };
+  const lead = LEADREC.exec(tail.trimStart()), from = lead ? tail.length - tail.trimStart().length + lead[0].length : 0;   // the last one's own mark is no sentence after it
+  const r = [...tail.matchAll(IREC)].find(m => m.index >= from && have.has(irecKey(m)));
+  const alts = keys.map((x, i) => { const raw = t.slice(x.end, i + 1 < keys.length ? keys[i + 1].at : r ? last.end + r.index : t.length).trim(), l = LEADREC.exec(raw), body = l ? raw.slice(l[0].length) : raw, cut = body.replace(MARK, '');
+    return { key: x.k, text: tidy(cut), mark: x.mark || !!l || cut !== body }; });
+  if (alts.some(o => !o.text)) return null;
+  const marks = new Set([...alts.filter(o => o.mark).map(o => o.key), ...(r ? [irecKey(r)] : [])]);
+  return { head: t.slice(0, keys[0].at).replace(/[\s:;,-]+$/, '').trim(), alts: alts.map(({ key, text: tx }) => ({ key, text: tx, ...(marks.size > 1 && marks.has(key) ? { marked: true } : {}) })), rec: marks.size === 1 ? [...marks][0] : null };
 }
 
 // a question a worker writes without letters (DIR-b-38 S3): ONE question with no " or " is yes / no, its mark after the "?" the
