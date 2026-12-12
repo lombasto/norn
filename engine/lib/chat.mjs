@@ -165,6 +165,15 @@ export function chatSeat(pick, t, b) {
   if (s && (r?.ok || t.begun || s.handoff)) return { executor: s.executor, walk: false, move: null };
   return { executor: b.executor ?? null, walk: true, move: s ? { cause: r?.cause ?? 'exe', by: 'norn' } : null };
 }
+/** S5 the walk: the first member of list (Settings › Controller executors) that is a seat of this chat (a row of seats) and can run.
+ *  -> { seat (its row, or null), skipped (the seats before it that cannot run: { name, label, why, cause } - the thread says so), why (no
+ *  seat: the reason in plain words; else null) }. A name that is no seat of this chat is passed over without a word, unless nothing else is said */
+export function chatWalk(list, seats) {
+  const row = n => seats.find(c => c.name === n), i = list.findIndex(n => row(n)?.ok), seat = i < 0 ? null : row(list[i]);
+  const skipped = list.slice(0, i < 0 ? list.length : i).map(row).filter(Boolean).map(({ name, label, why, cause }) => ({ name, label, why, cause }));
+  const none = skipped.map(c => `${c.label}: ${c.why}`).join('; ') || (list.length === 1 ? `${list[0]} is not an executor of this chat` : `none of ${list.join(', ')} is an executor of this chat`);
+  return { seat, skipped, why: seat ? null : `No executor of Settings › Controller executors can take the chat now: ${none}.` };
+}
 /** S5: why the seat ex cannot take the chat now (null: it can; the walk's choice can), in plain words that end with the executors the owner
  *  may pick instead */
 export function seatWhy(b, ex) {

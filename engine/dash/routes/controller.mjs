@@ -4,7 +4,7 @@
 // the chat processes. server.mjs loads it with every module of the folder. It imports neither server.mjs nor another route module.
 import fs from 'node:fs';
 import path from 'node:path';
-import { createChat, readThread, readThreadA, threadFlushed, threadState, chatSeat, seatWhy, chatCost, chatPick, chatCommands, NORN_COMMANDS, CONTEXT_DEFAULT } from '../../lib/chat.mjs';
+import { createChat, readThread, readThreadA, threadFlushed, threadState, chatSeat, chatWalk, seatWhy, chatCost, chatPick, chatCommands, NORN_COMMANDS, CONTEXT_DEFAULT } from '../../lib/chat.mjs';
 import { ActError, showRoots, outboxDir } from '../../lib/chatact.mjs';
 import { loadCatalogue, coordinatorModels, isCoordinatorModel } from '../../lib/models.mjs';
 import { RUN_ID_RE } from '../../lib/records.mjs';
@@ -51,11 +51,10 @@ export default cx => {
   function chatConfig(p) {
     const b = chatModel(p), model = b.chat_model || b.checkin_model, effort = b.chat_effort || b.checkin_effort, cat = loadCatalogue();
     if (!isCoordinatorModel(cat, model) || !EFFORTS.includes(effort)) throw fail(400, 'Invalid chat model or effort in the machine budget');
-    // S5 the walk: the first member of Settings › Controller executors that is a seat of this chat and can run; the seats before it that
-    // cannot are `skipped` (the thread says so); none = no seat (why), the chat is made all the same so that a pick can seat it
-    const seats = chatSeats(p, cat, model), list = b.controller_executors, i = list.findIndex(n => seats.find(c => c.name === n)?.ok), seat = i < 0 ? null : seats.find(c => c.name === list[i]);
-    const skipped = list.slice(0, i < 0 ? list.length : i).map(n => seats.find(c => c.name === n)).filter(Boolean).map(({ name, label, why, cause }) => ({ name, label, why, cause }));
-    return { list, executor: seat?.name ?? null, skipped, ...(seat ? {} : { why: `No executor of Settings › Controller executors can take the chat now: ${skipped.map(c => `${c.label}: ${c.why}`).join('; ') || (list.length === 1 ? `${list[0]} is not an executor of this chat` : `none of ${list.join(', ')} is an executor of this chat`)}.` }),
+    // S5 the walk (chat.mjs chatWalk): the first member of Settings › Controller executors that is a seat of this chat and can run; with no
+    // seat (why) the chat is made all the same, so that a pick can seat it
+    const seats = chatSeats(p, cat, model), list = b.controller_executors, { seat, skipped, why } = chatWalk(list, seats);
+    return { list, executor: seat?.name ?? null, skipped, ...(why ? { why } : {}),
       exe: seat?.exe, model: seat?.model ?? null, effort,
       idleMs: o.chatIdleMs ?? (Number.isInteger(b.chat_idle_min) && b.chat_idle_min > 0 ? b.chat_idle_min * 60000 : undefined),
       rawShell: ['off', 'ask', 'on'].includes(b.chat_raw_shell) ? b.chat_raw_shell : 'off', context: { ...CONTEXT_DEFAULT, ...(b.policy?.context?.controller || {}) },
