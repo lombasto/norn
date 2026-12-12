@@ -13,6 +13,7 @@ import { spawn, execFile } from 'node:child_process';
 import { createStore, digestOf } from '../lib/livestate.mjs';
 import { withDefaults, merged } from '../lib/policy.mjs';
 import { gated, gatedRead, writeProject, projectArg } from './projgate.mjs';
+import { run, endKid } from './kid.mjs';
 import { recordAsync, loadState, loadStateAsync, RecordError, KINDS, writeOrigin, homeOf as homeIdOf, laneNameIn, laneIdIn, homeOfId, HOME_RE, crewFile } from '../lib/records.mjs';
 import { remoteOf, classify, cookieOf, setCookie, createPairing, devicesFile, POSTS_PER_MIN } from '../lib/remote.mjs';
 import { writeViewsAsync } from '../lib/views.mjs';
@@ -92,36 +93,6 @@ async function tail(p, count) {
 }
 const str = (v, name, max) => { if (typeof v !== 'string' || !line(v) || v.length > max) throw fail(400, `${name} must contain 1-${max} characters`); return line(v); };
 
-
-// dash-close-kids S1 (RM-b-107): a killed child is done at its `exit`, not at its `close`. A grandchild that holds its stdio keeps `close`
-// away for as long as it lives (on Windows the Git\cmd wrapper's inner git.exe, left suspended when the wrapper is killed ~100-150 ms
-// after its spawn), and close() waited on it with no bound. At `exit` its three streams are destroyed: that brings `close` (measured),
-// so kids empties and the loop holds no pipe of it. A git child on Windows younger than KID_YOUNG_MS runs to that age or its own end
-// first (git's reads end in ~0.3 s): killed in that window, the wrapper leaves its git.exe suspended for good. Only git: the node
-// children (the refresher's CLIs) have no wrapper, and a wait for them added ~0.45 s to every fixture's close (NOTES-S1 of the lane)
-const KID_YOUNG_MS = 500, born = new WeakMap(), wrapped = c => process.platform === 'win32' && /^git(\.exe)?$/i.test(path.basename(c.spawnfile));
-/** end child c (sig: its kill signal) -> resolves at its close, which its exit brings; a child that never spawned has nothing to end */
-const endKid = (c, sig) => new Promise(r => { if (!c.pid) return r(); c.once('close', r);
-  const cut = () => { for (const s of [c.stdin, c.stdout, c.stderr]) s?.destroy(); };
-  if (c.exitCode !== null || c.signalCode !== null) return cut();
-  c.once('exit', cut); const young = wrapped(c) ? KID_YOUNG_MS - (Date.now() - born.get(c)) : 0;
-  if (young <= 0) return c.kill(sig);
-  const t = setTimeout(() => c.kill(sig), young); c.once('exit', () => clearTimeout(t)); });
-function run(exe, args, { input, timeout = 25000, kids, ...o } = {}) {
-  return new Promise((resolve, reject) => {
-    let child, stdout = '', stderr = '', settled = false;
-    const finish = (e, v) => { if (settled) return; settled = true; clearTimeout(timer); e ? reject(e) : resolve(v); };
-    const timer = setTimeout(() => { if (child) endKid(child, 'SIGKILL'); finish(fail(504, 'Child process timed out')); }, timeout);
-    try { child = spawn(exe, args, { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'], ...o }); } catch (e) { finish(e); return; }
-    born.set(child, Date.now()); kids?.add(child); child.on('close', () => kids?.delete(child));
-    child.stdout.on('data', b => { stdout += b.toString('utf8'); });
-    child.stderr.on('data', b => { stderr = (stderr + b.toString('utf8')).slice(-16000); });
-    child.on('error', finish); child.stdin.on('error', () => {});
-    // killed and not timed out: only close() kills a child
-    child.on('close', code => (code === 0 ? finish(null, stdout) : finish(child.killed ? fail(503, 'The dashboard closed: its child was killed') : fail(502, `Process exited ${code}: ${stderr.slice(-1000) || stdout.slice(-1000)}`))));
-    child.stdin.end(input ?? '');
-  });
-}
 // The real side effects; tests inject their own. tick = detached `norn tick --project <file>` (the scheduler's own entry).
 function nativePlatform() {
   return {
