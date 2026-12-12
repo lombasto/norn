@@ -143,7 +143,7 @@ test('S2d the body\'s picture: one strip right after the .qbody, not inside it',
   } finally { await f.done(); }
 });
 
-test('S2e a thread reply\'s picture is inside its message; one outside every root is a line with its reason, its folder nowhere', async () => {
+test('S2e a thread reply\'s picture is inside its message; one outside every root is a line with its reason, its folder in no strip and no pics', async () => {
   const f = await fixture();
   try {
     const inside = png(path.join(f.pa.root, 'shots', 'e-in.png')), outside = png(path.join(mkTmp('s2e-out-'), 'e-out.png')), dir = path.dirname(outside);
@@ -151,7 +151,9 @@ test('S2e a thread reply\'s picture is inside its message; one outside every roo
     R(`here: ${inside}`); R(`and ${outside}`);
     const { d, html } = await panelOf(f, id), lis = [...html.matchAll(/<li class="qmsg[\s\S]*?<\/li>/g)].map(m => m[0]);
     assert.match(lis.find(l => l.includes('e-in.png')) ?? '', /<div class="pics"><figure class="pic">[\s\S]*e-in\.png[\s\S]*<\/div><\/li>$/, 'the strip inside the message');
-    assert.ok((lis.find(l => l.includes('e-out.png')) ?? '').includes(`<span class="mono">e-out.png</span> not shown: ${PIC_WHY.outside}`), lis.join('\n'));
-    for (const x of [dir, fwd(dir), JSON.stringify(dir).slice(1, -1)]) { assert.ok(!html.includes(x), 'not in the page'); assert.ok(!JSON.stringify(d).includes(x), 'not in the answer'); }
+    const out = lis.find(l => l.includes('e-out.png')) ?? '', strip = out.slice(out.indexOf('<div class="pics">')), pics = JSON.stringify(d.items.find(i => i.id === id).thread.map(m => m.pics));
+    assert.ok(strip.startsWith(`<div class="pics"><div class="small mute picout"><span class="mono">e-out.png</span> not shown: ${PIC_WHY.outside}</div></div>`), out);
+    // the message's own words name the path (its prose, as before S2); the strip and the row's pics name the file only
+    for (const x of [dir, fwd(dir), JSON.stringify(dir).slice(1, -1)]) { assert.ok(!strip.includes(x), 'not in the strip'); assert.ok(!pics.includes(x), 'not in the pics'); }
   } finally { await f.done(); }
 });
