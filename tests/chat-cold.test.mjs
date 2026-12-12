@@ -30,6 +30,7 @@ const lines = p => readThread(p.state).items, kinds = (p, k) => lines(p).filter(
 const say = async (chat, text) => { const t = next(chat, l => l.kind === 'turn'); chat.send(text); return t; };
 const sent = (p, sid) => JSON.parse(fs.readFileSync(path.join(p.state, 'chat', 'fake-sessions', `${sid}.json`), 'utf8')).messages;
 const lastSent = p => sent(p, kinds(p, 'session').at(-1).session_id);
+const idle = chat => until(() => !chat.status().running && !chat.status().busy, 'the turn\'s process to end');
 async function until(fn, what, ms = 30000) { const t0 = Date.now(); while (!fn()) { if (Date.now() - t0 > ms) throw new Error(`timeout waiting for ${what}`); await new Promise(r => setTimeout(r, 20)); } }
 
 test('S4 (a)(b) three messages on a cold executor: three fresh processes, one segment, the third run sees the first two turns; the first carries nothing, nor the first after /clear', async () => {
@@ -46,6 +47,7 @@ test('S4 (a)(b) three messages on a cold executor: three fresh processes, one se
     const third = sent(p, ses[2].session_id);
     assert.equal(third.length, 1);
     assert.match(third[0], /^NORN COLD CARRY \(from Norn, not the owner's words\)[\s\S]*norn_boot[\s\S]*m1[\s\S]*heard m1[\s\S]*m2[\s\S]*heard [\s\S]*m2[\s\S]*The owner's message:\nm3$/);
+    await idle(chat);
     chat.send('/clear');
     await say(chat, 'after');
     assert.deepEqual(lastSent(p), ['after'], '(b) after /clear: none of the turns before it');
@@ -62,6 +64,8 @@ test('S4 (c) a send while a slow turn runs waits for a turn of its own; an inter
     assert.equal(chat.send('two').queued, true);
     await until(() => kinds(p, 'turn').length === 2, 'two turns');
     assert.match(texts(p)[0], /^heard !slow 1500/); assert.match(texts(p)[1], /The owner's message:\ntwo \(turn 1;/);
+    await idle(chat);
+    chat.send('/clear');   // a segment's first message carries nothing: the fake reads "!slow" only as the whole message
     const up2 = next(chat, l => l.kind === 'session');
     chat.send('!slow 20000');
     await up2;
@@ -72,8 +76,8 @@ test('S4 (c) a send while a slow turn runs waits for a turn of its own; an inter
     const ks = lines(p).map(l => l.kind);
     assert.equal(ks.lastIndexOf('interrupt') + 1, ks.lastIndexOf('turn'), 'interrupt, then the turn line');
     const ans = await say(chat, 'after');
-    assert.equal(ans.ok, true); assert.equal(ans.seg, 1);
-    assert.equal(kinds(p, 'segment').length, 1);
+    assert.equal(ans.ok, true); assert.equal(ans.seg, 2);
+    assert.equal(kinds(p, 'segment').length, 2, 'no segment after the interrupt');
     assert.match(texts(p).at(-1), /The owner's message:\nafter \(turn 1;/);
   } finally { await chat.close(); }
 });
@@ -82,6 +86,7 @@ test('S4 (d) /compact on a cold seat: Norn says there is no session to hand off;
   const p = proj(), chat = await mk(p);
   try {
     await say(chat, 'hello');
+    await idle(chat);
     chat.send('/compact');
     assert.match(kinds(p, 'norn').at(-1).text, /Cold keeps no session[\s\S]*nothing to hand off[\s\S]*\/clear/);
     assert.equal(kinds(p, 'handoff').length, 0); assert.equal(kinds(p, 'start').length, 1); assert.equal(chat.status().running, false);
@@ -122,7 +127,9 @@ test('S4 (f) a takeover from stream to cold: the first cold message carries the 
     assert.match(sent(p, ses[0].session_id)[0], /^NORN CARRY-OVER[\s\S]*The owner's message:\nwhat now\?$/);
     const m2 = sent(p, ses[1].session_id)[0];
     assert.match(m2, /^NORN COLD CARRY[\s\S]*handoff-1\.md[\s\S]*what now\?[\s\S]*The owner's message:\nand then\?$/);
-    assert.doesNotMatch(m2, /# State digest/); assert.doesNotMatch(m2, /thread: fix the water/, 'the turns before the hand-off are in its file, not the carry');
+    assert.match(m2, /## The last turns, verbatim\n\*\*owner\*\* \([^)]*\): what now\?\n\*\*controller\*\*: heard NORN CARRY-OVER/, 'the turns of this segment, its first owner line too');
+    const echo = kinds(p, 'text').find(l => l.seg === 2).text.slice(0, 2000), n = t => t.split('# State digest').length;
+    assert.equal(n(m2), n(echo), 'no digest of its own: only the one in the echoed answer');
   } finally { await chat.close(); }
 });
 

@@ -14,6 +14,7 @@
 // As claude, a message written while a turn runs is taken at that turn's next step (after "!slowtool"'s tool result: echoed, folded into
 // the turn, one result for all) or, with no step left, starts the next turn.
 // RM-b-106 S2: --turn = the chat style turns - one message as plain text on stdin (to its end), that one turn's lines, exit 0.
+// S4: --no-usage = a CLI that reports no tokens: no usage on any line, no total_cost_usd.
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -23,7 +24,8 @@ const argv = process.argv.slice(2), flag = n => { const i = argv.indexOf(n); ret
 const sid = flag('--resume') || flag('--session-id'), model = flag('--model') || 'fake';
 const store = path.join(process.cwd(), 'fake-sessions'), file = path.join(store, `${sid}.json`);
 const out = o => process.stdout.write(JSON.stringify(o) + '\n');
-const partial = argv.includes('--include-partial-messages'), replay = argv.includes('--replay-user-messages');
+const partial = argv.includes('--include-partial-messages'), replay = argv.includes('--replay-user-messages'), nou = argv.includes('--no-usage');
+const used = (u, cost) => nou ? {} : { ...(cost === undefined ? {} : { total_cost_usd: cost }), usage: u };   // S4: --no-usage drops both
 const ev = event => { if (partial) out({ type: 'stream_event', event, session_id: sid, parent_tool_use_id: null }); };
 // one block: its start, its pieces (gap ms apart), the whole assistant line, its stop - in claude's order
 async function block(msg, b, pieces = [], gap = 0) {
@@ -63,7 +65,7 @@ async function pump() {
   while (queue.length) {
     const line = queue.shift(); cut = false;
     try { await turn(line); } catch (e) { if (e !== CUT) throw e;
-      out({ type: 'result', subtype: 'error_during_execution', is_error: true, session_id: sid, total_cost_usd: spent, permission_denials: [], usage: { input_tokens: 10, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, output_tokens: 1 } }); }
+      out({ type: 'result', subtype: 'error_during_execution', is_error: true, session_id: sid, permission_denials: [], ...used({ input_tokens: 10, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, output_tokens: 1 }, spent) }); }
   }
   running = false;
   if (closed) process.exit(0);
@@ -94,7 +96,7 @@ async function turn(line) {
     : `heard ${text} (turn ${n}; first: ${s.messages[0]})`;
   const usage = { input_tokens: 10, cache_read_input_tokens: read, cache_creation_input_tokens: 0, output_tokens: 5 };
   // as claude: one model call can arrive as several assistant lines (thinking, then text), each repeating the call's usage
-  const msg = k => ({ type: 'assistant', session_id: sid, message: { id: `msg-${n}${k}`, model, usage } }), tool = text.match(/^!slowtool (\d+)$/), gap = tool ? Number(tool[1]) : 0;
+  const msg = k => ({ type: 'assistant', session_id: sid, message: { id: `msg-${n}${k}`, model, ...used(usage) } }), tool = text.match(/^!slowtool (\d+)$/), gap = tool ? Number(tool[1]) : 0;
   ev({ type: 'message_start', message: { id: `msg-${n}`, model } });
   await block(msg(''), { type: 'thinking', thinking: '...' });
   if (tool) {
@@ -112,5 +114,5 @@ async function turn(line) {
   await block(msg(tool ? 'b' : ''), { type: 'text', text: reply }, quarters(reply), gap);
   ev({ type: 'message_delta', delta: { stop_reason: 'end_turn' } }); ev({ type: 'message_stop' });
   spent = Math.round((spent + 0.001) * 1e6) / 1e6;   // claude's total_cost_usd is the PROCESS's running total (C2 finding)
-  out({ type: 'result', subtype: 'success', is_error: false, session_id: sid, total_cost_usd: spent, permission_denials: [], usage });
+  out({ type: 'result', subtype: 'success', is_error: false, session_id: sid, permission_denials: [], ...used(usage, spent) });
 }
