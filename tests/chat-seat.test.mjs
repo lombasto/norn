@@ -45,7 +45,7 @@ const guarded = spawned => (exe, args, opts) => {   // only node (the fake chat)
   return spawn(exe, args, { ...opts, windowsHide: true });
 };
 
-test('S1 (b)(d)(e) picked, the next message starts a new segment on it (why executor; its model, its key in the child env only); a pick back to claude clears its model; the count names it', async () => {
+test('S1 (b)(d)(e) picked, the next message starts a new segment on it (S3: a takeover with nothing to carry; its model, its key in the child env only); a pick back to claude clears its model; the count names it', async () => {
   const p = proj(), spawned = [];
   fs.mkdirSync(path.dirname(threadFile(p.state)), { recursive: true });
   fs.writeFileSync(threadFile(p.state), JSON.stringify({ ts: new Date().toISOString(), seg: 1, kind: 'segment', n: 1, session_id: 'seg-one', executor: 'claude', model: 'claude-opus-5-5', effort: 'high', why: 'first' }) + '\n');
@@ -58,7 +58,8 @@ test('S1 (b)(d)(e) picked, the next message starts a new segment on it (why exec
     assert.throws(() => chat.pick({ model: 'claude-sonnet-5-5' }), e => e.status === 400, 'a model of another executor is no model of this one');
     const t = turnEnd(chat); chat.send('hello'); await t;
     const segs = lines(p).filter(l => l.kind === 'segment');
-    assert.equal(segs.length, 2); assert.equal(segs[1].executor, 'other'); assert.equal(segs[1].model, 'other-model'); assert.equal(segs[1].why, 'executor', 'a switch starts a fresh segment');
+    assert.equal(segs.length, 2); assert.equal(segs[1].executor, 'other'); assert.equal(segs[1].model, 'other-model'); assert.equal(segs[1].why, 'takeover', 'S3: a switch is a takeover');
+    assert.deepEqual(lines(p).filter(l => l.kind === 'takeover').map(l => [l.cause, l.by, l.from.executor, l.to.executor, l.handoff ?? null]), [['hand', 'owner', 'claude', 'other', null]], 'no turn before it: nothing carried');
     const start = lines(p).find(l => l.kind === 'start');
     assert.equal(start.executor, 'other'); assert.equal(start.model, 'other-model');
     assert.match(lines(p).filter(l => l.kind === 'text').at(-1).text, /^heard hello/);
