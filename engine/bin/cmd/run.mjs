@@ -38,8 +38,7 @@ import { endCheck, slopPrompt, projectSlop } from '../../lib/slop/runend.mjs';
 import { RUST_PARTS, ensureParts, partsOf, graphReads } from '../../lib/rustbin.mjs';
 import { voiceRoute } from '../../lib/slop/voice.mjs';
 import { scopeCheck, denyJson } from '../../lib/scope.mjs';
-import { ownerAsks } from '../../lib/laneout.mjs';
-import { rulingOpts } from '../../lib/runasks.mjs';
+import { runAsks } from '../../lib/runasks.mjs';
 import { readRefusal, FILE_RO } from '../../lib/chatact.mjs';
 import { PauseError, setPause, pauseRuns, pickHalf, nearEndMin, resumeRun, resumeAll, pausedHandoffs } from '../../lib/pause.mjs';
 import { PAUSE_MODES, pauseFiles, readPause } from '../../lib/pausemode.mjs';
@@ -330,7 +329,7 @@ export async function doneCmd(argv, env, out, err) {
     if (flags['handoff-file'] !== undefined) { try { handoff = fs.readFileSync(flags['handoff-file'], 'utf8'); } catch (e) { throw new RunError(`--handoff-file ${flags['handoff-file']}: ${e.code || e.message}`); } }
     const spec = readJsonFile(specFile), stated = { brief: fileText(spec.brief), notes: fileText(spec.notes) };
     if ((flags.outcome ?? 'done') === 'done' && doneChecklist(spec, stated, run, out)) return 5;
-    if (doneAsks(spec, stated, run, flags.outcome ?? 'done', out)) return 7;
+    if (doneAsks(state, run, flags.outcome ?? 'done', out)) return 7;
     if ((flags.outcome ?? 'done') === 'done' && landGate(spec, run, state, out)) return 6;   // work-order W7: a tip that conflicts with main merges it first (once)
     // SloppaChoppa 2 S2: a DONE is checked in the worker's own session (a fix costs it a few turns; a resume round costs a new process);
     // open BLOCK findings refuse it: the list, no result, exit 4. stopped and handoff are never refused (the run end checks them).
@@ -372,15 +371,16 @@ function doneChecklist(spec, stated, run, out) {
 }
 
 // asks-shape AS1 (RM-b-111): the Inbox draws the star only from a question's recommend key, and a worker told no form left it off. So a
-// DONE whose notes ask a question with two or more options and no pick - no one (recommended) option, no "No recommendation: <why>" - is
-// refused here, where one turn of the worker fixes it: one line per miss, no result, exit 7. The launcher's own reading (ownerAsks,
-// rulingOpts), never a second parser. stopped / handoff print the same words and write the result: a run stopping on a blocker must stop.
-function doneAsks(spec, stated, run, outcome, out) {
-  const miss = ownerAsks(stated.notes).filter(a => a.kind === 'ruling').map(a => [a, rulingOpts(a)]).filter(([a, o]) => o.length >= 2 && !a.no_rec && !o.some(x => x.rec));
+// DONE whose asks hold a question with two or more options and no pick - no one (recommended) option, no "No recommendation: <why>" - is
+// refused here, where one turn of the worker fixes it: one line per miss (the file's name and line), no result, exit 7. AS2: the asks are
+// exactly the ones the launcher would post for this run now (runasks.mjs runAsks: every file of the notes folder the run wrote, less what
+// the lane has on record), never a second reading. stopped / handoff print the same words and write the result: a run stopping on a blocker must stop.
+function doneAsks(state, run, outcome, out) {
+  const miss = runAsks(loadState(state).items, run).filter(({ a, opts }) => a.kind === 'ruling' && opts.length >= 2 && !a.no_rec && !opts.some(x => x.rec));
   if (!miss.length) return false;
-  const where = spec.notes ? fwd(spec.notes) : 'your notes file', words = w => (w.length > 80 ? `${w.slice(0, 79)}~` : w), refuse = outcome === 'done';
-  for (const [a, o] of miss) { const m = o.filter(x => x.marked).length;
-    out(`${run}${refuse ? ' DONE refused' : ''}: question "${words(a.words)}" (${where} line ${a.line}) has ${o.length} options and ${a.two_answers ? 'both a (recommended) option and a "No recommendation:" line: keep one' : m > 1 ? `${m} of them are marked: mark exactly one` : 'no recommended one'}.`); }
+  const words = w => (w.length > 80 ? `${w.slice(0, 79)}~` : w), refuse = outcome === 'done';
+  for (const { a, opts: o, name } of miss) { const m = o.filter(x => x.marked).length;
+    out(`${run}${refuse ? ' DONE refused' : ''}: question "${words(a.words)}" (${name} line ${a.line}) has ${o.length} options and ${a.two_answers ? 'both a (recommended) option and a "No recommendation:" line: keep one' : m > 1 ? `${m} of them are marked: mark exactly one` : 'no recommended one'}.`); }
   const how = 'Put (recommended) after the text of exactly one option, or write "No recommendation: <why>" in the question.';
   out(refuse ? `${how} No result written. Fix the notes and run \`norn done\` again, or end with \`norn done --outcome stopped --why "<the reason>"\`.` : `${how} (the result is written)`);
   return refuse;

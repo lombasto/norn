@@ -9,13 +9,15 @@ const GH_LINUX = 'https://github.com/cli/cli/blob/trunk/docs/install_linux.md';
 const CLAUDE_SH = 'curl -fsSL https://claude.ai/install.sh | bash';
 const AGY_SH = 'curl -fsSL https://antigravity.google/cli/install.sh | bash';
 
+// required = setup stops without this tool. No agent CLI is required by name: setup needs ONE whose family can be the controller,
+// computed from the caps (harness/index.mjs checkinExecutors), never marked here.
 export const PREREQS = {
   // win32: winget-pkgs OpenJS.NodeJS.LTS; darwin: formulae.brew.sh/formula/node; Linux: nodejs.org's nvm commands (distro packages lag 22)
   node: { required: true, why: 'runs meta (>= 22)', source: 'https://nodejs.org/en/download',
     install: { win32: 'winget install OpenJS.NodeJS.LTS', darwin: 'brew install node', apt: NVM, dnf: NVM, other: NVM } },
   git: { required: true, why: 'worktrees, the ledger, merges', source: 'https://git-scm.com/downloads',
     install: { win32: 'winget install --id Git.Git -e --source winget', darwin: 'brew install git', apt: 'sudo apt-get install git', dnf: 'sudo dnf install git', other: null } },
-  claude: { required: true, why: 'the controller and the default executor', source: 'https://docs.claude.com/en/docs/claude-code/setup',
+  claude: { required: false, why: 'the default worker executor', source: 'https://docs.claude.com/en/docs/claude-code/setup',
     install: { win32: 'irm https://claude.ai/install.ps1 | iex', darwin: CLAUDE_SH, apt: CLAUDE_SH, dnf: CLAUDE_SH, other: CLAUDE_SH } },
   codex: { required: false, why: 'the codex-sol / codex-astra executors', source: 'https://github.com/openai/codex',
     install: { win32: 'npm install -g @openai/codex', darwin: 'npm install -g @openai/codex', apt: 'npm install -g @openai/codex', dnf: 'npm install -g @openai/codex', other: 'npm install -g @openai/codex' } },

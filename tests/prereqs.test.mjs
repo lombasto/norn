@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { PREREQS, hint, linuxFamily, nodeOk } from '../engine/lib/prereqs.mjs';
 import { discover } from '../engine/lib/paths.mjs';
+import * as H from '../engine/lib/harness/index.mjs';   // a namespace: row (b) reds on its own while the bar has no home there
 
 const UBUNTU = 'NAME="Ubuntu"\nID=ubuntu\nID_LIKE=debian\nVERSION_ID="24.04"\n';
 const MINT = 'NAME="Linux Mint"\nID=linuxmint\nID_LIKE="ubuntu debian"\n';
@@ -10,13 +11,27 @@ const FEDORA = 'NAME="Fedora Linux"\nID=fedora\nVERSION_ID=41\n';
 const ROCKY = 'NAME="Rocky Linux"\nID="rocky"\nID_LIKE="rhel centos fedora"\n';
 const ARCH = 'NAME="Arch Linux"\nID=arch\n';
 
-test('every PREREQS entry: required flag, why, a command per family and an https source', () => {
+test('S9 (a) every PREREQS entry: required flag, why, a command per family and an https source; only node and git are required', () => {
   assert.deepEqual(Object.keys(PREREQS).sort(), ['agy', 'claude', 'codex', 'gh', 'git', 'node']);
   for (const [k, p] of Object.entries(PREREQS)) {
     assert.equal(typeof p.required, 'boolean', k); assert.ok(p.why, k); assert.match(p.source, /^https:\/\//, k);
     for (const f of ['win32', 'darwin', 'apt', 'dnf', 'other']) assert.ok(p.install[f], `${k}.${f}`);
   }
-  assert.deepEqual(Object.entries(PREREQS).filter(([, p]) => p.required).map(([k]) => k).sort(), ['claude', 'git', 'node']);
+  assert.deepEqual(Object.entries(PREREQS).filter(([, p]) => p.required).map(([k]) => k).sort(), ['git', 'node']);
+});
+
+// RM-b-106 S9: "one agent CLI that can be the controller" is computed from the caps (checkinExecutors), never a mark in the table
+test('S9 (b) the check-in executors are claude, codex-sol, codex-astra and agy; each family has an install line per OS; the bar keeps its three reasons', () => {
+  const xs = H.checkinExecutors();
+  assert.deepEqual(xs.map(x => x.name), ['claude', 'codex-sol', 'codex-astra', 'agy']);
+  for (const fam of new Set(xs.map(x => x.family))) {
+    assert.ok(PREREQS[fam], fam);
+    for (const [platform, osRelease] of [['win32'], ['darwin'], ['linux', UBUNTU]]) assert.match(hint(fam, { platform, osRelease }), /^install: \S/, `${fam} ${platform}`);
+  }
+  assert.equal(H.checkinBar('fake'), 'cannot run a check-in (no headless write mode)');
+  assert.equal(H.checkinBar('nope'), 'unknown executor');
+  assert.equal(H.checkinBar('mine', { type: 'cli' }), 'not a check-in executor yet');
+  assert.equal(H.checkinBar('codex-sol'), null);
 });
 
 test('hint: the exact official line per OS x tool', () => {
@@ -39,9 +54,9 @@ test('hint: the exact official line per OS x tool', () => {
   assert.throws(() => hint('nope', { platform: 'linux' }), /unknown prerequisite/);
 });
 
-test('discover: problems are { tool, msg } so a caller can print the hint', () => {
+test('S9 (c) discover: problems are { tool, msg } so a caller can print the hint; no agent CLI is one of them', () => {
   const d = discover({ execPath: '/x/node', nodeVersion: '20.11.0', probe: () => null, platform: 'linux', env: { PATH: '/usr/bin' }, home: '/hh/u',
     fs: { isFile: () => false, listDir: () => [], mtimeMs: () => 0 } });
-  assert.deepEqual(d.problems.map(p => p.tool), ['node', 'git', 'claude']);
+  assert.deepEqual(d.problems.map(p => p.tool), ['node', 'git']); assert.equal(d.claude, null);
   assert.match(d.problems[1].msg, /^git not found \(required: PATH\)$/);
 });

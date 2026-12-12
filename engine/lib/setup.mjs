@@ -13,13 +13,13 @@ import { adapterFor as schedAdapter, realIo as schedIo, schedName, schedState, n
 import { spawnSync } from 'node:child_process';
 import { loadMachine, loadProject, validate, portable, metaRoot, fwd, ConfigError, MACHINE_SCHEMA, PROJECT_SCHEMA, updateMachine } from './config.mjs';
 import { fileURLToPath } from 'node:url';
-import { providersOf, keySet, isCli, capKey, capDefault } from './executors.mjs';
-import { ADAPTERS } from './harness/index.mjs';
+import { providersOf, keySet, isCli, capKey, capDefault, BUILTIN, authPatterns } from './executors.mjs';
+import { ADAPTERS, checkinBar, checkinExecutors, noExeWhy } from './harness/index.mjs';
 import { listProcs, strays, strayLine, derelicts, derelictLine } from './strays.mjs';
 import { orphanLoops, orphanLoopLine } from './derelict.mjs';
 import { runFacts } from './runfacts.mjs';
 import { readDash, dashRows } from './dashlive.mjs';
-import { starterPolicy, allowedExecutors, ROLE_AGENTS, slopOn } from './policy.mjs';
+import { starterPolicy, allowedExecutors, ROLE_AGENTS, slopOn, MACHINE_DEFAULTS } from './policy.mjs';
 import { HEADLESS_SLOP } from './harness/common.mjs';
 import { getProfile, checkChoice, profileBudget, profilePolicy } from './profiles.mjs';
 import { floorOf } from './floor.mjs';
@@ -99,17 +99,20 @@ const packTargets = (p, machine, caps = capsInForce(p.meta)) => [...(machine.cod
   ...Object.entries(providersOf(p)).filter(([n, x]) => isCli(x) && x.enabled !== false && (Number.isInteger(caps[capKey(n)]) ? caps[capKey(n)] : capDefault(x)) > 0).map(([n]) => [n, ADAPTERS.cli])];
 // skill dirs per family: claude = today's target; codex = <home>/.codex/skills (MEASURED: exists, holds .system); agy = <home>/.gemini/config/skills;
 // opt-in per skill via `harnesses: [...]` in its SKILL.md (default [claude] = today). Other families: no known dir (GUESS paths are not written).
-const skillDir = (family, machine, home) => ({ claude: `${machine.claude.config_dir}/skills`, codex: machine.codex ? `${fwd(home)}/.codex/skills` : null, agy: machine.agy ? `${fwd(home)}/.gemini/config/skills` : null })[family] || null;
+const skillDir = (family, { claude, codex, agy }, home) => ({ claude: claude ? `${claude.config_dir}/skills` : null, codex: codex ? `${fwd(home)}/.codex/skills` : null, agy: agy ? `${fwd(home)}/.gemini/config/skills` : null })[family] || null;
 const mdFiles = d => fs.readdirSync(d).filter(x => x.endsWith('.md') && fs.statSync(path.join(d, x)).isFile()).sort();
 
 /** Every generated target of project p: { items: [{ kind, source, target, body }], problems } (problems = unrenderable sources). */
 export function plan(p, machine, { out = () => {} } = {}) {
-  const cfg = machine.claude.config_dir, home = machine.home || os.homedir(), items = [], problems = [];
+  // RM-b-106 S9: no Claude Code on the machine (cfg null) = no agent, Claude skill or resume hook target; one note names what is skipped
+  const cfg = machine.claude?.config_dir ?? null, home = machine.home || os.homedir(), items = [], problems = [];
+  let skipped = false;
   const add = (kind, source, target, body) => items.push({ kind, source, target, body: Buffer.isBuffer(body) ? body : Buffer.from(body) });
   const dirOk = (k, d) => { if (!d) return false; if (exists(d)) return true; out(`note: ${p.name}: ${k} dir ${d} does not exist - nothing installed`); return false; };
   const port = f => portable(f, { meta: p.meta });
   const agents = dirOk('agents', p.install?.agents) ? mdFiles(p.install.agents).map(f => path.join(p.install.agents, f)) : [];
-  for (const f of agents) add('agent', f, `${cfg}/agents/${path.basename(f)}`, rendered(f, p, home));
+  if (!cfg && agents.length) skipped = true;
+  for (const f of cfg ? agents : []) add('agent', f, `${cfg}/agents/${path.basename(f)}`, rendered(f, p, home));
   // skills: every file of a skill dir goes to each family the skill names (default claude)
   const skills = [];
   if (dirOk('skills', p.install?.skills)) {
@@ -118,7 +121,7 @@ export function plan(p, machine, { out = () => {} } = {}) {
       const sk = path.join(p.install.skills, name, 'SKILL.md'), fm = exists(sk) ? frontOf(fs.readFileSync(sk, 'utf8')).meta : {};
       const fams = Array.isArray(fm.harnesses) ? fm.harnesses : ['claude'];
       if (rel === `${name}/SKILL.md`) skills.push({ name, description: fm.description || '', fams });
-      for (const fam of fams) { const d = skillDir(fam, machine, home); if (d) add('skill', f, `${d}/${rel}`, rendered(f, p, home)); }
+      for (const fam of fams) { const d = skillDir(fam, machine, home); if (d) add('skill', f, `${d}/${rel}`, rendered(f, p, home)); else if (fam === 'claude') skipped = true; }
     }
   }
   // roles = agents/*.md + roles/*.md -> one pack per family the machine has (narrowed by `harnesses:`); the role with `resume:` = the
@@ -127,7 +130,8 @@ export function plan(p, machine, { out = () => {} } = {}) {
   let hook = null;
   for (const f of roles) {
     const { meta: fm, body } = frontOf(fs.readFileSync(f, 'utf8')), name = fm.name || path.basename(f, '.md');
-    if (fm.resume && p.install?.resume_hook) {
+    if (fm.resume && p.install?.resume_hook && !cfg) skipped = true;
+    else if (fm.resume && p.install?.resume_hook) {
       if (hook) problems.push(`${p.name}: roles ${hook} and ${port(f)} both set resume: (one hook)`);
       else {
         hook = port(f);
@@ -146,7 +150,7 @@ export function plan(p, machine, { out = () => {} } = {}) {
     if (bad) continue;
     for (const [fam, ad] of packTargets(p, machine)) {
       if (Array.isArray(fm.harnesses) && !fm.harnesses.includes(fam)) continue;
-      const listed = ad.caps.skills === 'claude' ? [] : skills.filter(s => !(s.fams.includes(fam) && skillDir(fam, machine, home)));
+      const listed = ad.caps.skills === 'claude' || !cfg ? [] : skills.filter(s => !(s.fams.includes(fam) && skillDir(fam, machine, home)));
       const sk = listed.length ? `\n## Skills (instructions for you: read the file when its trigger fits)\n`
         + listed.map(s => `- ${s.name}: read ${cfg}/skills/${s.name}/SKILL.md when ${s.description}`).join('\n') + '\n' : '';
       add('pack', f, `${p.state}/packs/${name}.${fam}.md`, `<!-- generated by norn gen from ${port(f)} for the ${fam} harness: edit the source, not this file -->\n`
@@ -158,6 +162,7 @@ export function plan(p, machine, { out = () => {} } = {}) {
     if (!exists(p.install.harness_global)) problems.push(`${p.name}: install.harness_global ${p.install.harness_global} does not exist`);
     else if (machine.codex) add('global', p.install.harness_global, `${fwd(home)}/.codex/AGENTS.md`, rendered(p.install.harness_global, p, home));
   }
+  if (skipped) out(`note: ${p.name}: Claude Code is not on this machine - its agents, skills and resume hook are not installed`);
   return { items, problems };
 }
 
@@ -281,6 +286,11 @@ function capsInForce(meta) {
   let t; try { t = fs.readFileSync(f, 'utf8'); } catch (e) { if (e.code === 'ENOENT') return {}; throw e; }
   try { return JSON.parse(t.replace(/^﻿/, '')); } catch (e) { throw new SetupError(`${fwd(f)}: ${e.message}`, 1); }
 }
+// RM-b-106 S9: the agent CLIs of this machine that can be the controller (the bar passed, the program recorded and on disk), and why
+// member `name` of Settings › Controller executors cannot run a check-in here (null = it can; entry = the project's own executor)
+const families = () => [...new Set(checkinExecutors().map(x => x.family))];
+const seatsHere = m => checkinExecutors().filter(x => m[x.family]?.exe && exists(m[x.family].exe));
+const seatWhy = (name, m, entry) => checkinBar(name, entry) || (exe => !exe ? noExeWhy(BUILTIN[name].harness) : exists(exe) ? null : `${exe} does not exist`)(m[BUILTIN[name].harness]?.exe);
 /** a caps profile on this machine (setup and adopt both apply one through here) -> { cur, next }: the caps in force and them with the
  *  profile's keys merged in - Codex caps only when machine.json has a Codex (else 0), the worker raised to the floor in force */
 export function profileCaps(meta, prof, cost) {
@@ -530,12 +540,16 @@ export function schedChoice({ old, meta, adapter, io = schedIo, node, home }) {
   return { name, notes };
 }
 
-function applyBudgetProfile(meta, prof, cost, chosen, out) {
+function applyBudgetProfile(meta, prof, cost, chosen, out, m) {
   const bf = path.join(meta, 'local', 'budget.json'), { cur, next } = profileCaps(meta, prof, cost), named = `profile ${prof.name}, cost ${cost ?? 'balanced'}`;
   let applied = true;
+  // RM-b-106 S9 (Decision 3): a new budget names the one check-in executor found when the default list cannot run here and the CLIs found
+  // belong to ONE vendor; with two, Norn picks none (the note below names the row). An existing file is never changed for it.
+  const here = seatsHere(m), one = !exists(bf) && new Set(here.map(x => x.family)).size === 1 && MACHINE_DEFAULTS.controller_executors.every(n => seatWhy(n, m)) ? here[0].name : null;
   if (!exists(bf)) {
-    fs.writeFileSync(bf, JSON.stringify(next, null, 2) + '\n', { flag: 'wx' });
+    fs.writeFileSync(bf, JSON.stringify(one ? { ...next, controller_executors: [one] } : next, null, 2) + '\n', { flag: 'wx' });
     out(`wrote ${fwd(bf)} (starter caps: ${next.max_claude_workers} Claude worker, ${next.max_codex} Codex, weekly stop ${next.weekly_stop_pct} %, rate cap ${next.usage_rate_cap_pct_per_h} %/h; ${named} - change them in the dashboard Settings)`);
+    if (one) out(`controller executors: ${one} (the only agent CLI found here that can run a check-in; written to ${fwd(bf)}; change it in the dashboard Settings › Controller chat)`);
   } else if (!chosen) { out(`${fwd(bf)}: kept (existing caps)`); applied = false; }
   else {
     const diff = Object.keys(next).filter(k => JSON.stringify(cur[k]) !== JSON.stringify(next[k]));
@@ -549,6 +563,9 @@ function applyBudgetProfile(meta, prof, cost, chosen, out) {
   }
   if (applied) out(prof.scheduler.on ? `profile ${prof.name}: check-ins every ${prof.scheduler.interval_min} min - install the scheduler with: norn sched install`
     : `profile ${prof.name}: no scheduled check-ins - run \`norn tick\` by hand (norn sched install later runs them unattended)`);
+  const list = capsInForce(meta).controller_executors ?? MACHINE_DEFAULTS.controller_executors;
+  if (list.every(n => seatWhy(n, m))) out(`note: Controller executors (${list.join(', ')}) names no agent CLI found here that can run a check-in - set it in the dashboard Settings › Controller chat (found here: ${here.map(x => x.name).join(', ')})`);
+  if (!m.claude) out('note: Claude Code was not found: the dashboard chat, the starter caps and the starter routing are set up for it (SETUP.md "Without Claude Code")');
 }
 
 function registerProjects(m, projects, { nonInteractive, askProjects, meta, env, out, err }) {
@@ -575,10 +592,15 @@ export function setup({ force = false, nonInteractive = false, projects = [], as
   const d = discover({ env, home });
   out(`node: ${d.node.exe} (${d.node.version})`);
   out(`git: ${d.git ? d.git.exe : 'NOT FOUND'}`);
-  out(`claude: ${d.claude ? `${d.claude.exe} (${d.claude.version ?? 'version unknown'}), config ${d.claude.config_dir}` : 'NOT FOUND'}`);
+  out(`claude: ${d.claude ? `${d.claude.exe} (${d.claude.version ?? 'version unknown'}), config ${d.claude.config_dir}` : 'not found (optional, disabled)'}`);
   out(`codex: ${d.codex ? d.codex.exe : 'not found (optional, disabled)'}`);
   out(`agy: ${d.agy ? `${d.agy.exe} (${d.agy.version ?? 'version unknown'})` : 'not found (optional, disabled)'}`);
-  if (d.problems.length) { for (const x of d.problems) { err('error: ' + x.msg); err('  ' + hint(x.tool)); } err('setup: nothing written'); return 1; }
+  const none = !families().some(f => d[f]);   // RM-b-106 S9: setup needs one agent CLI that can be the controller, whichever it is
+  if (d.problems.length || none) {
+    for (const x of d.problems) { err('error: ' + x.msg); err('  ' + hint(x.tool)); }
+    if (none) { err(`error: no agent CLI that can be the controller was found: install one of ${families().join(', ')}`); for (const f of families()) err(`  ${f}: ${hint(f)}`); }
+    err('setup: nothing written'); return 1;
+  }
   for (const p of Object.keys(RUST_PARTS)) {
     const b = ensurePart(p, { err });
     if (!b.ok) { err('error: ' + b.why); err('setup: nothing written'); return 1; }
@@ -593,7 +615,7 @@ export function setup({ force = false, nonInteractive = false, projects = [], as
     catch (e) { sc.notes.push(`scheduler: ${e.message}`); }
   }
   const m = {
-    schema: 1, home: fwd(home), claude: d.claude, git: d.git, codex: d.codex, ...(d.agy ? { agy: d.agy } : {}), node: d.node.exe,
+    schema: 1, home: fwd(home), ...(d.claude ? { claude: d.claude } : {}), git: d.git, codex: d.codex, ...(d.agy ? { agy: d.agy } : {}), node: d.node.exe,
     scheduler: { ...d.scheduler, name: sc.name, interval_min: old?.scheduler?.interval_min ?? (chosen ? prof.scheduler.interval_min : d.scheduler.interval_min) },
     dash: old?.dash ?? { port: 8737, bind: '127.0.0.1' }, projects_home: old?.projects_home ?? '${home}/.norn/projects', projects: old?.projects ?? [],
     ...(nr.block ? { notify: nr.block } : {}),
@@ -607,7 +629,7 @@ export function setup({ force = false, nonInteractive = false, projects = [], as
   catch (e) { err(`error: could not write ${fwd(mf)}: ${e.code || e.message}`); err('setup: machine.json not written'); return 1; }
   out(`wrote ${fwd(mf)}`);
   notifyFinish(nr, { meta, env, interactive, ask, out, noPing: noTestPing });
-  applyBudgetProfile(meta, prof, cost, chosen, out);
+  applyBudgetProfile(meta, prof, cost, chosen, out, m);
   const rc = registerProjects(m, projects, { nonInteractive, askProjects, meta, env, out, err });
   installShim({ home, env, force, out });
   for (const n of sc.notes) out('note: ' + n);
@@ -634,26 +656,43 @@ function doctorCliVersion(name, exe, out, bad) {
   } catch (e) { bad(`${name}: ${e.message}`); }
 }
 
-function doctorClaudeAuth(exe, env, out, bad) {
-  if (!exe || !exists(exe)) return;
-  let a = null, why = null;
-  try {
-    const sp = resolveShim(exe, ['auth', 'status', '--json']), r = spawnSync(sp.exe, sp.args, { encoding: 'utf8', timeout: 20000, windowsHide: true, env });
-    try { a = JSON.parse(r.stdout || ''); } catch { why = r.error ? r.error.code || r.error.message : `exit ${r.status}, no status answer`; }
-  } catch (e) { why = e.message; }
-  if (a?.loggedIn === true) out(`ok claude auth: logged in (${String(a.authMethod || 'unknown method').replace(/[^\w .-]/g, '')})`);
-  else if (a?.loggedIn === false) bad('claude: not logged in - run: claude auth login');
-  else out(`note claude auth: not checked (${why || 'no status answer'})`);
+// RM-b-106 S9: the login of one family, read from its probe (executors.mjs authPatterns): a json key = the answer in its stdout, else the
+// exit code; no probe = a note. Three outcomes: ok, PROBLEM (signed out), note (no answer). The probe's output is never printed (it names the account).
+function doctorAuth(family, exe, env, out, bad) {
+  const { probe: pr, login } = authPatterns(family);
+  if (!pr) { out(`note ${family} auth: not checked (no local login check for ${family})`); return; }
+  let r = null, a = null, why = null;
+  try { const sp = resolveShim(exe, pr.args); r = spawnSync(sp.exe, sp.args, { encoding: 'utf8', timeout: 20000, windowsHide: true, env }); }
+  catch (e) { why = e.message; }   // the shim did not resolve: the login is not checked, doctor goes on
+  if (r && (r.error || r.status === null)) why = r.error ? r.error.code || r.error.message : 'no exit code';
+  if (!why && pr.json) try { a = JSON.parse(r.stdout || ''); } catch { why = `exit ${r.status}, no status answer`; }   // no JSON answer: not checked
+  const inn = why ? null : !pr.json ? r.status === 0 : typeof a?.[pr.json] === 'boolean' ? a[pr.json] : null;
+  if (inn) out(`ok ${family} auth: logged in${pr.json ? ` (${String(a.authMethod || 'unknown method').replace(/[^\w .-]/g, '')})` : ''}`);
+  else if (inn === false) bad(`${family}: not logged in - run: ${login}`);
+  else out(`note ${family} auth: not checked (${why || 'no status answer'})`);
+}
+
+// RM-b-106 S9: the truth about Settings › Controller executors here (silent when every member can run), then one login check per family
+// of a member that can, in the list's order, and Claude Code's (the default worker executor) when no member is on it
+function doctorController(m, meta, env, out, bad) {
+  let list = [];
+  try { list = capsInForce(meta).controller_executors ?? MACHINE_DEFAULTS.controller_executors; } catch (e) { out(`note controller executors: not checked (${e.message})`); }
+  const entryOf = name => { for (const pr of m.projects) { try { const x = loadProject(pr.config, { home: m.home, meta }).executors?.[name]; if (x) return x; } catch { /* doctorProject reports a project that does not load; no entry here */ } } };
+  const why = list.map(n => [n, seatWhy(n, m, entryOf(n))]), ok = why.filter(([, w]) => !w).map(([n]) => n), found = seatsHere(m).map(x => x.name);
+  if (list.length && !ok.length) bad(`controller executors: no member can run a check-in (${why.map(([n, w]) => `${n}: ${w}`).join('; ')}) - install one and run norn setup, or change Settings › Controller chat › Controller executors${found.length ? ` (found here: ${found.join(', ')})` : ''}`);
+  else why.forEach(([n, w], i) => { if (w) out(i ? `note controller executors: ${n} is passed over (${w})` : `warn controller executors: the first choice ${n} cannot run a check-in (${w}): check-ins run on ${ok[0]}`); });
+  const fams = [...new Set(ok.map(n => BUILTIN[n].harness))];
+  const ce = m.claude?.exe; if (ce && exists(ce) && !fams.includes('claude')) fams.push('claude');
+  for (const f of fams) doctorAuth(f, m[f].exe, env, out, bad);
 }
 
 async function doctorTools(m, meta, env, out, bad) {
   if (!nodeOk(process.versions.node)) { bad(`node ${process.versions.node} < 22 (required)`); out('  ' + hint('node')); }
-  for (const [k, exe] of [['node', m.node], ['git', m.git?.exe], ['claude', m.claude.exe], ['codex', m.codex?.exe], ['agy', m.agy?.exe]]) {
+  for (const [k, exe] of [['node', m.node], ['git', m.git?.exe], ...families().map(f => [f, m[f]?.exe])]) {
     if (!exe) continue;
-    if (exists(exe)) out(`ok ${k} ${exe}`); else { bad(`${k}: ${exe} does not exist (rerun norn setup)`); if (PREREQS[k]?.required) out('  ' + hint(k)); }
+    if (exists(exe)) out(`ok ${k} ${exe}`); else { bad(`${k}: ${exe} does not exist (rerun norn setup)`); if (PREREQS[k]) out('  ' + hint(k)); }
   }
-  if (!m.codex?.exe) out(`note codex not found (optional) - ${hint('codex')}`);
-  if (!m.agy?.exe) out(`note agy not found (optional) - ${hint('agy')}`);
+  for (const f of families()) if (!m[f]?.exe) out(`note ${f} not found (optional) - ${hint(f)}`);
   for (const p of Object.keys(RUST_PARTS)) {
     const pp = partProblem(p);
     if (pp) { bad(pp); out(`  build: ${buildOf(p)} (norn setup does it)`); } else out(`ok ${RUST_PARTS[p].bin} ${fwd(binOf(p))}`);
@@ -668,7 +707,7 @@ async function doctorTools(m, meta, env, out, bad) {
   for (const [k, t] of await remoteDoctor({ machine: m, meta, env })) { if (k === 'PROBLEM') bad(t); else out(`${k} ${t}`); }
   doctorCliVersion('codex', m.codex?.exe, out, bad);
   doctorCliVersion('agy', m.agy?.exe, out, bad);
-  doctorClaudeAuth(m.claude?.exe, env, out, bad);
+  doctorController(m, meta, env, out, bad);
 }
 
 function doctorProject(pr, m, meta, env, out, bad) {

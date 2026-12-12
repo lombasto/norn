@@ -11,7 +11,7 @@ import path from 'node:path';
 import { fwd } from './config.mjs';
 import { idNum as num } from './records.mjs';
 import { laneIndex } from './laneindex.mjs';
-import { keyAlts, inlineAlts, keyedPara } from './qsource.mjs';
+import { keyAlts, inlineAlts, keyedPara, pickOf } from './qsource.mjs';
 
 const HEAD = /^(#{1,6})\s+(.*?)\s*#*\s*$/;
 const ITEM = /^(\s*)(?:[-*+]|\d+[.)])\s+(.*)$/;
@@ -96,14 +96,14 @@ const BRIEF_NAME = /\bbrief-[\w.-]+\.md\b/g;
 const QBLOCK = /^\*{0,2}Q\d+[.:)]\*{0,2}\s+(.*)$/;
 /** the top-level items of lines[from, end): a list item, or a "Q1. ..." paragraph (QUESTIONS.md) - [{ text, line, subs [text] }]: its
  *  continuation lines joined into text, its nested list items kept apart (they are the ask's alternatives); with paras, a paragraph and
- *  the keyed list after it one item (qsource.mjs keyedPara) - not under a sub-heading, whose list is its options */
+ *  the keyed list after it one item, its pick the paragraph after the list names (qsource.mjs keyedPara) - not under a sub-heading, whose list is its options */
 function listItems(lines, from, end, paras = true) {
   const items = []; let indent = null, cur = null;
   for (let i = from; i < end; i++) {
     const l = lines[i], m = ITEM.exec(l), q = QBLOCK.exec(l);
     if (q) { indent = -1; cur = { text: q[1].trim(), line: i + 1, subs: [] }; items.push(cur); continue; }
     const p = paras && indent !== -1 && keyedPara(lines, i, end);   // a paragraph and its keyed list (qsource.mjs): one ask, the list its options
-    if (p) { items.push({ text: p.text, line: p.line, subs: p.subs }); indent = null; cur = null; i = p.end - 1; continue; }
+    if (p) { items.push({ text: p.text, line: p.line, subs: p.subs, pick: p.pick }); indent = null; cur = null; i = p.end - 1; continue; }
     if (m && (indent === null || m[1].length <= indent)) { indent = m[1].length; cur = { text: m[2].trim(), line: i + 1, subs: [] }; items.push(cur); continue; }
     if (!l.trim()) continue;
     if (cur && m) { cur.subs.push(m[2].trim()); continue; }
@@ -123,8 +123,9 @@ export function askParts(text) {
   const first = head.match(/^(.+?(?<!\b(?:e\.g|i\.e|vs|etc|cf))[?.!])(?:\s|$)/)?.[1] ?? head;
   return { words: first.replace(/[.]$/, ''), default: d ? d.replace(/[\s.]+$/, '') : null, alts, stage: t.match(/\b(S\d+)\b/)?.[1] ?? null };
 }
-/** an ask's nested alternatives -> [{ key, text, rec }] (qsource.mjs keyAlts: the key the text writes kept, else a, b, c ...) */
-export const altsOf = subs => keyAlts(subs).map(o => ({ ...o, text: clean(o.text) }));
+/** an ask's nested alternatives -> [{ key, text, rec }] (qsource.mjs keyAlts: the key the text writes kept, else a, b, c ...; pick = the
+ *  key the paragraph after the list names, pickOf) */
+export const altsOf = (subs, pick = null) => keyAlts(subs, pick).map(o => ({ ...o, text: clean(o.text) }));
 // a fenced code block (``` / ~~~) quotes markdown, it is no structure: its lines blanked, the line numbers kept
 const unfenced = lines => { let fence = null; return lines.map(l => { const m = /^\s{0,3}(`{3,}|~{3,})/.exec(l);
   if (m && (!fence || (m[1][0] === fence[0] && m[1].length >= fence.length))) { fence = fence ? null : m[1]; return ''; } return fence ? '' : l; }); };
@@ -138,11 +139,11 @@ const inline = (a, head = true) => { const s = a.options ? null : inlineAlts(a.t
 const NOREC = /\bno\s+recommendation\s*(?::|\s-)\s*(.+?)(?:[.!?](?=\s|$)|$)/i;
 const noRec = a => { const m = a.kind === 'ruling' && NOREC.exec(a.text); if (!m) return a;
   return a.options?.some(o => o.rec) ? { ...a, options: a.options.map(o => ({ ...o, rec: false })), two_answers: true } : { ...a, no_rec: m[1].trim() }; };
-const ruling = (section, it) => inline({ kind: 'ruling', section, line: it.line, text: clean(it.text), ...askParts(it.text), ...(it.subs?.length ? { options: altsOf(it.subs) } : {}) });
+const ruling = (section, it) => inline({ kind: 'ruling', section, line: it.line, text: clean(it.text), ...askParts(it.text), ...(it.subs?.length ? { options: altsOf(it.subs, it.pick) } : {}) });
 /**
  * ownerAsks(text) -> [{ kind: 'ruling' | 'stopped' | 'not-queued', section, line, text, words?, default?, alts?, stage?, briefs?, owner_only? }]
  * Every ask a NOTES / MERGE-NOTES / plan text makes of the owner: each top-level item of an ask section (or of the list after an ask
- * lead-in line; a section with no list = one ask; a section with sub-headings = one ask per sub-heading, its list its options; fenced
+ * lead-in line; a section with no list = one ask; a section with sub-headings = one ask per sub-heading, its list its options, the prose after the list naming one key its pick (pickOf); fenced
  * code blocks are no structure; an ask of an 'Owner-only questions' section or lead-in carries owner_only; a 'None.' body is no ask;
  * "No recommendation: <why>" in a ruling's text gives no_rec, noRec), the
  * last outcome heading when it is STOPPED, and each 'not queued' line or section with the brief-*.md files it names.
@@ -162,8 +163,9 @@ export function ownerAsks(text) {
     if (subs.length) {   // one sub-heading per ask ("### Q1. ..."): its top-level list items are its options, its prose its text
       for (const s of subs.filter(x => x.level === top)) {
         const send = sectionEnd(lines, heads, s), its = listItems(lines, s.i + 1, send, false), words = s.text.replace(QKEY, '').trim();
-        const prose = clean([words, ...lines.slice(s.i + 1, send).filter(l => l.trim() && !ITEM.test(l) && !/^\s/.test(l) && !HEAD.test(l))].join(' '));
-        push(inline({ kind: 'ruling', section: h.text, line: s.i + 1, text: prose, ...askParts(prose), words, ...(its.length ? { options: altsOf(its.map(it => it.text)) } : {}), ...only }, false));
+        const para = (a, b) => lines.slice(a, b).filter(l => l.trim() && !ITEM.test(l) && !/^\s/.test(l) && !HEAD.test(l)), prose = clean([words, ...para(s.i + 1, send)].join(' '));
+        const texts = its.map(it => it.text), pick = its.length ? pickOf(para(its.at(-1).line, send).join(' '), altsOf(texts).map(o => o.key)) : null;   // AS2: the pick the prose after the list names
+        push(inline({ kind: 'ruling', section: h.text, line: s.i + 1, text: prose, ...askParts(prose), words, ...(its.length ? { options: altsOf(texts, pick) } : {}), ...only }, false));
       }
       continue;
     }
