@@ -377,3 +377,31 @@ test('S8b (w) a message that waits while the breach turn runs is not given to th
     assert.equal(ls[ti].subtype, 'breach'); assert.ok(!ls.slice(ti).some(l => l.kind === 'start')); assert.equal(kinds(p, 'stop').length, 1);
   } finally { await chat.close(); }
 });
+
+// a tool's name is text the CLI prints (a model can call a tool by any name): it reaches the thread, the mark and the picker only cleaned
+test('S8b (x) a tool\'s name is the CLI\'s text: the Norn line, the mark and the seat words carry it cleaned (letters, digits, _ . : / -) and cut at 64', async () => {
+  for (const [name, clean] of [['<b>"x"</b>', '?b??x??/b?'], ['R'.repeat(200), 'R'.repeat(64)]]) {
+    const p = offProj(), chat = await mkOff(p);
+    try {
+      const t = await say(chat, `tool ${name}`); await until(() => !chat.status().running, 'no process'); await until(() => fs.existsSync(markFile(p)), 'the mark file');
+      assert.equal(t.subtype, 'breach');
+      assert.ok(kinds(p, 'norn')[0].text.startsWith(`offcli called a tool of its own (${clean}) although`), kinds(p, 'norn')[0].text.slice(0, 140));
+      const raw = fs.readFileSync(markFile(p), 'utf8'); assert.equal(JSON.parse(raw).offcli.tool, clean); assert.ok(!raw.includes('<b>'));
+      assert.ok(toolsWhy('off', 'off', breachOf(p, 'offcli')).startsWith(`it called a tool of its own (${clean}, `));
+    } finally { await chat.close(); }
+  }
+  // a mark file is read as it stands (a hand edit): its tool and its day are cleaned where the words are made
+  assert.ok(toolsWhy('off', 'off', { ts: '<u>1</u>-and-more', tool: `<i>${'y'.repeat(90)}` }).startsWith(`it called a tool of its own (?i?${'y'.repeat(61)}, ?u?1?/u?-a) although`));
+});
+
+test('S8b (y) a breach.json that holds no object (a hand edit) is no mark: one warning names the file, and the next mark is written whole', async () => {
+  const p = offProj(), warned = [], on = w => warned.push(String(w.message));
+  fs.mkdirSync(path.dirname(markFile(p)), { recursive: true }); fs.writeFileSync(markFile(p), '[]');
+  process.on('warning', on);
+  try {
+    const chat = await mkOff(p);
+    try { assert.equal((await say(chat, 'tool Read')).subtype, 'breach'); } finally { await chat.close(); }   // close waits for the mark's write
+    assert.equal(JSON.parse(fs.readFileSync(markFile(p), 'utf8')).offcli?.tool, 'Read');
+    assert.equal(warned.filter(w => w.includes('breach.json') && /read as no mark/.test(w)).length, 1, warned.join(' | '));
+  } finally { process.off('warning', on); }
+});
