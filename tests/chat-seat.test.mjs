@@ -1,0 +1,107 @@
+// RM-b-106 S1 (any-controller): the chat seat by capability - the chat's executors are computed (every built-in but fake and every
+// typed project executor whose caps.chat is not none and whose adapter speaks chat), each says whether it can take the seat now, and a
+// pick may name one. The second executor here is a runner-fake claude-compatible entry: its chat process is engine/bin/fake-chat.mjs.
+// No real CLI of any vendor is started (the spawn guard refuses every exe but node).
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+import { chatExecutors } from '../engine/lib/harness/index.mjs';
+import { createChat, readThread, chatPick } from '../engine/lib/chat.mjs';
+import { threadFile } from '../engine/lib/chatact.mjs';
+import { sessionsOn } from '../engine/lib/instructions.mjs';
+import { mkTmp } from './helpers/tmp.mjs';
+import { fixture } from './helpers/dash-fixture.mjs';
+
+const OTHER = { type: 'claude-compatible', runner: 'fake', base_url: 'http://127.0.0.1:9', api_key_env: 'NORN_TEST_KEY', model: 'other-model' };
+const EXECUTORS = { other: OTHER, nochat: { type: 'cli', exe: 'nochat-cli' }, oai: { type: 'openai-compatible', base_url: 'http://127.0.0.1:9', api_key_env: 'NORN_TEST_KEY', model: 'o-1' } };
+
+test('S1 (a) the choices are computed: a runner-fake entry is one; a built-in with caps.chat none (codex-sol), fake and an entry without chat are not', () => {
+  const ch = chatExecutors({ executors: EXECUTORS }), names = ch.map(c => c.name);
+  assert.deepEqual(names, ['claude', 'other']);
+  assert.deepEqual(ch.find(c => c.name === 'other'), { name: 'other', family: 'fake', style: 'stream', typed: true });
+  assert.deepEqual(ch.find(c => c.name === 'claude'), { name: 'claude', family: 'claude', style: 'stream', typed: false });
+  assert.deepEqual(chatExecutors().map(c => c.name), ['claude'], 'no project: the built-ins only');
+});
+
+// ---------- the hub (engine/lib/chat.mjs): a pick of an executor, the segment, the child env, the count ----------
+const MODELS = ['claude-opus-5-5', 'claude-sonnet-5-5'];
+const ROWS = [{ name: 'claude', label: 'Claude Code', ok: true, models: MODELS, model: 'claude-opus-5-5', exe: 'claude-never-run' },
+  { name: 'other', label: 'other', ok: true, models: ['other-model'], model: 'other-model', exe: process.execPath }];
+const CONFIG = () => ({ executor: 'claude', exe: 'claude-never-run', model: 'claude-opus-5-5', effort: 'high', idleMs: 60000,
+  choices: { models: MODELS, efforts: ['low', 'medium', 'high'], alias: {}, executors: ROWS } });
+const proj = () => { const state = mkTmp('meta-seat-', 'p'), root = path.join(path.dirname(path.dirname(state)), 'root'); fs.mkdirSync(root, { recursive: true }); return { name: 'p', state, root, executors: EXECUTORS }; };
+const lines = p => readThread(p.state).items;
+const turnEnd = chat => new Promise((res, rej) => {
+  const t = setTimeout(() => { off(); rej(new Error('timeout waiting for the turn')); }, 15000);
+  const off = chat.subscribe(l => { if (l.kind === 'turn') { clearTimeout(t); off(); res(l); } });
+});
+const guarded = spawned => (exe, args, opts) => {   // only node (the fake chat) may start: never a vendor CLI
+  if (exe !== process.execPath) throw new Error(`refused to start ${exe}`);
+  spawned.push({ exe, args, env: opts.env });
+  return spawn(exe, args, opts);
+};
+
+test('S1 (b)(d)(e) picked, the next message starts a new segment on it (why executor; its model, its key in the child env only); a pick back to claude clears its model; the count names it', async () => {
+  const p = proj(), spawned = [];
+  fs.mkdirSync(path.dirname(threadFile(p.state)), { recursive: true });
+  fs.writeFileSync(threadFile(p.state), JSON.stringify({ ts: new Date().toISOString(), seg: 1, kind: 'segment', n: 1, session_id: 'seg-one', executor: 'claude', model: 'claude-opus-5-5', effort: 'high', why: 'first' }) + '\n');
+  const chat = await createChat({ project: p, config: CONFIG, spawnFn: guarded(spawned), env: { ...process.env, NORN_TEST_KEY: 'k-not-in-any-file' } });
+  try {
+    assert.throws(() => chat.pick({ executor: 'codex-sol' }), e => e.status === 400 && /codex-sol is not an executor of this chat/.test(e.message));
+    let st = chat.pick({ executor: 'other' });
+    assert.equal(st.executor, 'other'); assert.equal(st.model, 'other-model', "the executor's own model");
+    assert.deepEqual(chatPick(lines(p)), { executor: 'other', model: null, effort: null });
+    assert.throws(() => chat.pick({ model: 'claude-sonnet-5-5' }), e => e.status === 400, 'a model of another executor is no model of this one');
+    const t = turnEnd(chat); chat.send('hello'); await t;
+    const segs = lines(p).filter(l => l.kind === 'segment');
+    assert.equal(segs.length, 2); assert.equal(segs[1].executor, 'other'); assert.equal(segs[1].model, 'other-model'); assert.equal(segs[1].why, 'executor', 'a switch starts a fresh segment');
+    const start = lines(p).find(l => l.kind === 'start');
+    assert.equal(start.executor, 'other'); assert.equal(start.model, 'other-model');
+    assert.match(lines(p).filter(l => l.kind === 'text').at(-1).text, /^heard hello/);
+    assert.equal(spawned.length, 1); const env = spawned[0].env;
+    assert.equal(env.ANTHROPIC_BASE_URL, 'http://127.0.0.1:9'); assert.equal(env.ANTHROPIC_AUTH_TOKEN, 'k-not-in-any-file'); assert.equal(env.ANTHROPIC_MODEL, 'other-model');
+    assert.ok(!('ANTHROPIC_API_KEY' in env), 'a null value deletes the variable');
+    assert.ok(!fs.readFileSync(threadFile(p.state), 'utf8').includes('k-not-in-any-file'), 'the key is never a thread line');
+    // (e) the day's count of chat processes names the segment's executor and its family
+    const chats = sessionsOn(p.state, p).filter(s => s.kind === 'chat');
+    assert.deepEqual(chats, [{ kind: 'chat', family: 'fake', executor: 'other', agent: null, tick: null }]);
+    // (d) back to claude: the other's model pick is cleared, unless the same call names a model of claude
+    chat.pick({ executor: 'other', model: 'other-model' });
+    st = chat.pick({ executor: 'claude' });
+    assert.equal(st.executor, 'claude'); assert.equal(st.model, 'claude-opus-5-5');
+    assert.deepEqual(chatPick(lines(p)), { executor: 'claude', model: null, effort: null });
+    st = chat.pick({ executor: 'other' }); st = chat.pick({ executor: 'claude', model: 'claude-sonnet-5-5' });
+    assert.equal(st.model, 'claude-sonnet-5-5');
+  } finally { await chat.close(); }
+});
+
+// ---------- the server: the choices on /api/home, a refused pick, the default stays a Settings row ----------
+test('S1 (c) server: with its key variable unset the choice is listed ok false, the reason names the variable, a pick of it is a 400', async () => {
+  const env = { ...process.env }; delete env.NORN_TEST_KEY;
+  const f = await fixture({ project: { executors: { other: OTHER } }, dash: { env } });
+  try {
+    const h = (await f.get('/api/home?project=kestrel')).data.status;
+    const o = h.choices.executors.find(c => c.name === 'other');
+    assert.equal(o.ok, false); assert.match(o.why, /NORN_TEST_KEY/); assert.deepEqual(o.models, ['other-model']);
+    assert.equal(h.choices.executors.find(c => c.name === 'claude').ok, true);
+    const r = await f.post('/api/chat/pick', { project: 'kestrel', executor: 'other' });
+    assert.equal(r.status, 400); assert.match(JSON.stringify(r.data), /NORN_TEST_KEY/);
+    assert.equal((await f.post('/api/chat/pick', { project: 'kestrel', executor: 3 })).status, 400, 'executor must be a string or null');
+  } finally { await f.done(); }
+});
+
+test('S1 server: with the key set the pick takes it (status names it, its model); "make default" refuses a picked executor other than the Settings row', async () => {
+  const f = await fixture({ project: { executors: { other: OTHER } }, dash: { env: { ...process.env, NORN_TEST_KEY: 'k' } } });
+  try {
+    let h = (await f.get('/api/home?project=kestrel')).data.status;
+    assert.equal(h.choices.executors.find(c => c.name === 'other').ok, true);
+    const r = await f.post('/api/chat/pick', { project: 'kestrel', executor: 'other' });
+    assert.equal(r.status, 200, JSON.stringify(r.data));
+    h = (await f.get('/api/home?project=kestrel')).data.status;
+    assert.equal(h.executor, 'other'); assert.equal(h.model, 'other-model'); assert.equal(h.pick.executor, 'other');
+    const d = await f.post('/api/chat/default', { project: 'kestrel' });
+    assert.equal(d.status, 400); assert.match(JSON.stringify(d.data), /default executor is a Settings row/);
+  } finally { await f.done(); }
+});
