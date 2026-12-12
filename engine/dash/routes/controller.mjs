@@ -160,7 +160,7 @@ export default cx => {
     const dm = live ? row?.model ?? null : seg?.model ?? m.checkin_model ?? null, de = live?.effort ?? seg?.effort ?? m.checkin_effort ?? null;
     const status = { ...chatStatus(p), executor: ex, model: pick?.model ?? dm, why: live ? seatWhy(live, ex) : null, first: live?.list[0] ?? null,
       effort: pick?.effort ?? de, pick, defaults: { model: dm, effort: de }, choices: live ? { ...live.choices, executors: live.choices.executors.map(({ exe, alias, ...c }) => c) } : null, commands: chatCommands(lines), norn_commands: NORN_COMMANDS, raw_shell: live?.rawShell ?? 'off',
-      ctx: usageLine?.ctx ?? null, handoff_k: cc.handoff_k ?? null, no_new_step_k: cc.no_new_step_k ?? null,
+      ctx: usageLine?.ctx ?? null, ctx_est: !!usageLine?.est, handoff_k: cc.handoff_k ?? null, no_new_step_k: cc.no_new_step_k ?? null,
       cost: chatCost(lines, { since: day.getTime(), perPct: m.usd_per_pct || null }) };
     // the Now column: its running runs' minutes, context and hand-off step from the runs page's light reader (home-speed S2: no lane rows,
     // no closure context; the whole Runs tree was a fifth of a warm answer and most of the first one)

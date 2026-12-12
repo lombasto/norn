@@ -576,12 +576,13 @@ export async function createChat(o) {
         // W3: the result answers every line taken in the turn; one with no echo answered a passed-through command (the CLI echoes none),
         // else the oldest line (a result always answers one: nothing stays owed forever)
         if (me.taken) me.taken = 0; else if (me.raws) me.raws--; else me.waiting.shift();
-        owe(me); me.turned = true; estimate(me);
+        owe(me); me.turned = true;
       }
       append(kind, data);
       if (kind === 'tool') me.doing = `running ${String(data.name).replace(/^mcp__norn__/, '')}`;
       else if (kind === 'text') me.doing = 'writing';
       if (kind === 'turn') {
+        estimate(me);
         if (me.handoff && !me.handoff.file) handoffTurnDone(me, data);
         else if (!me.pending && me.style.lasts) turnEnded(me);   // turns: between turns once its process is gone (finish). A line still waiting: the CLI takes it next (its echo, then its turn)
       }
@@ -613,7 +614,8 @@ export async function createChat(o) {
   // S4: a message to the process - its characters count for the estimate
   const tell = (me, t) => { me.chars += t.length; me.style.say(me, t); };
   // S4: the end of a turn that brought no reading of its own (a CLI that reports no tokens): usage { est } = the segment's last reading + the
-  // turn's characters (written and given back) / 4, before the turn line - the hand-off thresholds read it as a reading. Cold: no context
+  // turn's characters (written and given back) / 4, after its turn line and before the between-turns step - the hand-off thresholds read it
+  // as a reading. Cold: no context
   function estimate(me) {
     const c = me.chars, read = me.read;
     me.chars = 0; me.read = false;
@@ -779,8 +781,7 @@ export async function createChat(o) {
     clearTimeout(me.idle); clearTimeout(me.kill); me.ended();
     if (proc === me) { proc = null; clearInterval(outbox); drain().catch(drainFailed); }   // the outbox's last events (a pass of its own: after the stop line)
     // turns: the turn ends with its process - the hub writes the turn line the CLI did not (Stop, a crash, no result line); a clean exit is no stop
-    if (!me.style.lasts && !me.turned) estimate(me);
-    if (!me.style.lasts && !me.turned) append('turn', why === 'interrupt' ? { ok: false, subtype: 'interrupted' } : { ok: code === 0, subtype: null, ...(code === 0 ? {} : { error: err || `${why} ${code ?? ''}`.trim() }) });
+    if (!me.style.lasts && !me.turned) { append('turn', why === 'interrupt' ? { ok: false, subtype: 'interrupted' } : { ok: code === 0, subtype: null, ...(code === 0 ? {} : { error: err || `${why} ${code ?? ''}`.trim() }) }); estimate(me); }
     if (me.style.lasts || !(why === 'interrupt' || code === 0)) append('stop', { why, code, ...(err ? { err } : {}) });
     if (me.warm && !me.used && (why === 'spawn' || why === 'exit')) warmBroke = true;
     if (me.handoff) { me.after = completeHandoff(me.handoff, why, code); return; }

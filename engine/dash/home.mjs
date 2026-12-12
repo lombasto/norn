@@ -548,13 +548,16 @@ function chatPicker(st, sl, open) {
     ${ch ? `<div class="hpick-row">${seats.length ? `<label class="small">executor <select id="pick-executor">${exOpt}</select></label>` : ''}${none ? '' : `<label class="small">model <select id="pick-model">${opt(seat?.models ?? ch.models ?? [], st.model, SHORT)}</select></label>`}<label class="small">effort <select id="pick-effort">${opt(ch.efforts || [], st.effort, x => x)}</select></label></div>
     <div class="acts"><button type="button" class="primary" data-act="chat-pick">${icon('tick')}Use from the next turn</button><button type="button" data-act="chat-default"${pk || st.executor !== st.first ? '' : ' disabled title="this is the first choice in Settings already"'}>${icon('pin')}Make this the default</button></div>`
     : '<div class="small mute">the chat\'s model or effort in Settings is not valid: see Settings › Controller chat</div>'}
-    <div class="small mute">A new model or effort keeps the conversation. A new executor takes over from a hand-off: the open threads and the last turns go to it. In the box: /model, /effort - and / for every command.</div>
+    <div class="small mute">A new model or effort keeps the conversation. A new executor takes over from a hand-off: the open threads and the last turns go to it. In the box: /model, /effort - and / for every command.${seat?.style === 'cold' ? ` ${esc(seat.label)} keeps no session: every message is a fresh run that Norn gives the last turns.` : ''}</div>
     <div class="small hshell">${esc(sl.long)}</div><div class="acts"><button type="button" class="ghost" data-act="open-setting" data-setting="chat_raw_shell">${icon('gear')}open that setting</button></div></div></details>`;   // B6: its own row under the paragraph (it hung at the end and wrapped with its last words)
 }
-// C5 cost line: tokens are counted (per turn), the weekly % is an estimate (~); API-equivalent $ only in the hover (not money on a plan)
-function costLine(c) {
-  return c ? `<div class="hcost small mute"${fin(c.usd) && c.turns ? ` title="~${c.usd.toFixed(2)} API-equivalent (the CLI's figure; on a subscription it is plan share, not money)"` : ''}>${c.turns
-    ? `chat today ${c.tokens >= 1e6 ? (c.tokens / 1e6).toFixed(2) + 'M' : (c.tokens / 1000).toFixed(1) + 'k'} tokens${fin(c.weekly_pct) ? ` · ~${c.weekly_pct.toFixed(2)} % of the week` : ''} · ${c.turns} turn${c.turns === 1 ? '' : 's'}` : 'chat today: no turns'}</div>` : '';
+// C5 cost line: tokens are counted (per turn), the weekly % is an estimate (~); API-equivalent $ only in the hover (not money on a plan).
+// RM-b-106 S4: turns whose CLI reported no tokens (c.unreported) are no 0 - all of them: the line names the seat's executor (label), no figure
+function costLine(c, label) {
+  const n = c?.turns ? `${c.turns} turn${c.turns === 1 ? '' : 's'}` : '';
+  return c ? `<div class="hcost small mute"${fin(c.usd) && c.turns ? ` title="~${c.usd.toFixed(2)} API-equivalent (the CLI's figure; on a subscription it is plan share, not money)"` : ''}>${!c.turns ? 'chat today: no turns'
+    : c.unreported === c.turns ? `chat today: ${n} · tokens not reported by ${esc(label)}`
+    : `chat today ${c.tokens >= 1e6 ? (c.tokens / 1e6).toFixed(2) + 'M' : (c.tokens / 1000).toFixed(1) + 'k'} tokens${fin(c.weekly_pct) ? ` · ~${c.weekly_pct.toFixed(2)} % of the week` : ''} · ${n}${c.unreported ? ` · ${c.unreported} without a token count` : ''}`}</div>` : '';
 }
 /** X2b (X2-PLAN 3, RM-a-104): the chat's head - the model / effort picker (R1: the chip opens model + effort, from the next turn; a pick is
  *  this chat's, "make default" writes the Settings rows), the context bar, the raw-shell note, today's cost line and the foot line. The
@@ -562,7 +565,9 @@ function costLine(c) {
 export function chatHead(st = {}, ctx = {}) {
   const lim = fin(st.handoff_k) ? st.handoff_k * 1000 : null;
   const amber = fin(st.ctx) && fin(st.no_new_step_k) && st.ctx >= st.no_new_step_k * 1000;
-  const ctxBar = fin(st.ctx) ? `<span class="hctx${amber ? ' amber' : ''}" title="context of this session vs the hand-off point${amber ? ' - past the no-new-step mark: a hand-off comes soon' : ''}"><span class="hbar"><i style="width:${lim ? Math.min(100, st.ctx / lim * 100) : 0}%"></i></span>${kTok(st.ctx)}${lim ? `<span class="hlim"> / ${kTok(lim)}</span>` : ''}</span>` : '';
-  const sl = shellLine(st.raw_shell);
-  return `<div class="chead">${chatPicker(st, sl, ctx.pickOpen)}${ctxBar}<button type="button" class="hnote link" data-act="open-setting" data-setting="chat_raw_shell" title="${esc(sl.long)}">${icon('shield', 14)}${esc(sl.short)}</button>${costLine(st.cost)}<div class="hfoot small mute">An instruction becomes a DIRECTIVE in your words. Buttons write records directly - no model in between.</div></div>`;
+  // S4: ctx_est = Norn's estimate (the CLI reports no tokens): ~ in front of the figure
+  const est = st.ctx_est ? ' - Norn estimated it from the characters of the turns: the CLI reports no tokens' : '';
+  const ctxBar = fin(st.ctx) ? `<span class="hctx${amber ? ' amber' : ''}" title="context of this session vs the hand-off point${amber ? ' - past the no-new-step mark: a hand-off comes soon' : ''}${est}"><span class="hbar"><i style="width:${lim ? Math.min(100, st.ctx / lim * 100) : 0}%"></i></span>${est ? '~' : ''}${kTok(st.ctx)}${lim ? `<span class="hlim"> / ${kTok(lim)}</span>` : ''}</span>` : '';
+  const sl = shellLine(st.raw_shell), label = st.choices?.executors?.find(c => c.name === st.executor)?.label ?? st.executor;
+  return `<div class="chead">${chatPicker(st, sl, ctx.pickOpen)}${ctxBar}<button type="button" class="hnote link" data-act="open-setting" data-setting="chat_raw_shell" title="${esc(sl.long)}">${icon('shield', 14)}${esc(sl.short)}</button>${costLine(st.cost, label)}<div class="hfoot small mute">An instruction becomes a DIRECTIVE in your words. Buttons write records directly - no model in between.</div></div>`;
 }

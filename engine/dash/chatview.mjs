@@ -88,8 +88,8 @@ export function createChatView({ doc = globalThis.document, get, frame = fn => g
   // cw-looks B6: a redrawn row goes to added too (again = true: the page paints its marks on the new node - a question's pick - without the fade)
   function redraw(e) { const r = rows.get(e.key); if (!r) return; const html = rowHtml(e), li = fromHtml(html); r.li.replaceWith(li); Object.assign(r, { li, e, html }); if (waits.has(e.key)) chip(li); added(li, e, true); }
   // W3: the waiting chip on his row (a redraw puts it back); taken() takes it off - the row stays, as his line. B4: a clock on it, the bubble dimmed (CSS): waiting is not sent
-  // RM-b-106 S2: a seat that chats in turns (one process per message) cannot take a line into the turn that runs: it gets a turn of its own
-  const waitWords = () => st.choices?.executors?.find(c => c.name === st.executor)?.style === 'turns' ? 'answered after this turn' : 'goes in at the next step';
+  // RM-b-106 S2: a seat that chats in turns (one process per message; S4: or cold) cannot take a line into the turn that runs: it gets a turn of its own
+  const waitWords = () => ['turns', 'cold'].includes(st.choices?.executors?.find(c => c.name === st.executor)?.style) ? 'answered after this turn' : 'goes in at the next step';
   function chip(li) { li.classList.add('ev-waiting'); if ([...li.children].some(c => c.classList?.contains('cw-wait'))) return;
     const c = doc.createElement('span'); c.className = 'chip cw-wait'; c.innerHTML = icon('clock', 12) + 'waiting · ' + waitWords(); li.appendChild(c); }
   function unwait(k) { waits.delete(k); const li = rows.get(k)?.li; if (!li) return; li.classList.remove('ev-waiting'); for (const c of [...li.children]) if (c.classList?.contains('cw-wait')) c.remove(); }

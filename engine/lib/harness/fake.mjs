@@ -28,7 +28,7 @@ function command(o) {
 const chatCommand = o => {
   if (!o.session_id) throw new Error('chat needs a session_id');
   const sid = o.resume ? ['--resume', o.session_id] : ['--session-id', o.session_id], nou = o.provider?.caps?.usage === 'none' ? ['--no-usage'] : [];
-  if (o.style !== 'stream') return { exe: process.execPath, cwd: o.cwd, stdin: 'message', args: [FAKE_CHAT, '--turn', ...sid, '--model', o.model, '--include-partial-messages', ...nou] };
+  if (o.style === 'turns' || o.style === 'cold') return { exe: process.execPath, cwd: o.cwd, stdin: 'message', args: [FAKE_CHAT, '--turn', ...sid, '--model', o.model, '--include-partial-messages', ...nou] };
   return { exe: process.execPath, cwd: o.cwd, stdin: 'stream', args: [FAKE_CHAT, ...sid, '--model', o.model, '--include-partial-messages', '--replay-user-messages', ...nou] };
 };
 
