@@ -27,8 +27,6 @@ const CP_SYNC = ['spawnSync', 'execFileSync', 'execSync'];   // a sync child pro
 // dash-speed S2: realpathSync and its .native form (a property of the function: patched as one, restored as one). It was not
 // counted, and a Lanes GET made 35,818 of them (PLAN.md finding 1)
 const REAL = ['realpathSync', 'realpathSync.native'];
-// the realpath calls a warmed GET still makes, per route: a ratchet down to 0 (PLAN.md section 3 `now`), deleted when its stage lands
-const NOW = {};   // show-roots R1: the file route's roots resolve once per fold on fs.promises (routes/controller.mjs rootsOf)
 /** count every sync fs / child_process call until undo() (only: those whose first argument passes it); each as "<fn> <first engine frame>" */
 function census(only = null) {
   const seen = new Map(), orig = {}, rp = fs.realpathSync;
@@ -46,8 +44,6 @@ function census(only = null) {
 }
 /** the dashboard's chat process: the fake chat CLI (bin/fake-chat.mjs) on the session the chat names */
 const fakeChat = (exe, args, opts) => { const i = args.findIndex(a => a === '--session-id' || a === '--resume'); return cp.spawn(process.execPath, [FAKE_CHAT, ...args.slice(i, i + 2)], { ...opts, windowsHide: true }); };
-/** the calls of one census over the route's `now` allowance */
-const over = (r, seen) => { const left = { ...NOW[r.split('?')[0]] }; return [...seen].filter(([k, v]) => { const fn = k.split(' ')[0]; if (!(fn in left)) return true; left[fn] -= v; return left[fn] < 0; }); };
 
 const ROUTES = ['/', '/ui.mjs', '/norn/assets.json', '/api/projects', '/api/inbox', '/api/mail?project=kestrel', '/api/prose?project=kestrel', '/api/lanes', '/api/agents',
   '/api/map?project=kestrel', '/api/branches?project=kestrel', '/api/deliverables?project=kestrel', '/api/records?project=kestrel', '/api/record?project=kestrel&id=DIR-1', '/api/roadmap?project=kestrel',
@@ -69,7 +65,7 @@ test('no warmed GET route makes a sync fs call', async () => {
       const c = census();
       let st; try { st = (await fetch(f.url + r)).status; } finally { c.undo(); }
       const n = [...c.seen.values()].reduce((a, b) => a + b, 0);
-      if (over(r, c.seen).length) out.push(`${r} (${st}): ${n} sync calls (allowed: ${JSON.stringify(NOW[r.split('?')[0]] ?? {})})\n    ` + [...c.seen].map(([k, v]) => `${v}x ${k}`).join('\n    '));
+      if (n) out.push(`${r} (${st}): ${n} sync calls\n    ` + [...c.seen].map(([k, v]) => `${v}x ${k}`).join('\n    '));
     }
   } finally { await f.done(); }
   assert.equal(out.length, 0, out.join('\n'));
@@ -206,7 +202,7 @@ test('no stream / chat / file route makes a sync fs call', async () => {
       const c = census();
       let st; try { st = sse ? await hold(r) : (await fetch(f.url + r).then(async x => (await x.text(), x.status))); } finally { c.undo(); }
       const n = [...c.seen.values()].reduce((a, b) => a + b, 0);
-      if (over(r, c.seen).length) out.push(`${r} (${st}): ${n} sync calls (allowed: ${JSON.stringify(NOW[r.split('?')[0]] ?? {})})\n    ` + [...c.seen].map(([k, v]) => `${v}x ${k}`).join('\n    '));
+      if (n) out.push(`${r} (${st}): ${n} sync calls\n    ` + [...c.seen].map(([k, v]) => `${v}x ${k}`).join('\n    '));
     }
   } finally { await f.done(); }
   assert.equal(out.length, 0, out.join('\n'));
