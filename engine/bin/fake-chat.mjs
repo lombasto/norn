@@ -13,6 +13,7 @@
 // controller-window W3: --replay-user-messages echoes a message when it is taken (a slash command is not echoed: claude's own, MEASURED).
 // As claude, a message written while a turn runs is taken at that turn's next step (after "!slowtool"'s tool result: echoed, folded into
 // the turn, one result for all) or, with no step left, starts the next turn.
+// RM-b-106 S2: --turn = the chat style turns - one message as plain text on stdin (to its end), that one turn's lines, exit 0.
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -48,7 +49,9 @@ let running = false, closed = false;
 let cut = false;   // an interrupt came for the running turn
 const CUT = Symbol('interrupted');
 const wait = async ms => { await sleep(ms); if (cut) throw CUT; };
-readline.createInterface({ input: process.stdin }).on('line', line => {
+const asLine = text => JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'text', text }] } });
+if (argv.includes('--turn')) { let t = ''; process.stdin.on('data', b => { t += b; }).on('end', () => turn(asLine(t)).then(() => process.exit(0))); }
+else readline.createInterface({ input: process.stdin }).on('line', line => {
   let j = null; try { j = JSON.parse(line); } catch { /* not JSON: turn() skips it */ }
   if (j?.type === 'control_request' && j.request?.subtype === 'interrupt') { cut = true; out({ type: 'control_response', response: { subtype: 'success', request_id: j.request_id } }); return; }
   queue.push(line); pump();

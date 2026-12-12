@@ -165,3 +165,10 @@ test('refused at load: a preset with a mode its caps lack', () => {
   const k = okPreset(); k.api_key_env = 'QWEN_KEY';
   assert.throws(() => loadPresets(presetDir(k)), /preset bad: no keys/);
 });
+
+test('RM-b-106 S2: an entry on the fake runner takes its own caps over the fake adapter\'s (it stands in for that executor); a bad value is refused at load', () => {
+  const x = { type: 'claude-compatible', runner: 'fake', base_url: 'http://127.0.0.1:9', api_key_env: 'NORN_TEST_KEY', model: 'm', caps: { chat: 'turns' } };
+  assert.equal(capsOf('other', x).chat, 'turns');
+  assert.equal(capsOf('other', { ...x, caps: undefined }).chat, 'stream', 'no caps of its own: the fake adapter\'s');
+  assert.throws(() => checkProject({ schema: 1, name: 'p', title: 'P', root: 'C:/r', executors: { other: { ...x, caps: { chat: 'sometimes' } } } }), /executors\.other\.caps\.chat must be stream \| turns \| cold \| none/);
+});

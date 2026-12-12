@@ -25,12 +25,13 @@ export function adapterFor(family) {
 /**
  * The capability flags of executor `name` (entry = its project.json executors.<name>); null = unknown. A built-in / API type: its
  * family's caps. A cli entry: the cli family's (which claim nothing) < the preset's (entry.preset, else the preset of the same name,
- * as limitPatterns) < the entry's own `caps`.
+ * as limitPatterns) < the entry's own `caps`. An entry on the fake runner: the fake's < its own `caps`.
  */
 export function capsOf(name, entry) {
   const fam = harnessOf(name, entry);
   if (!fam) return null;
   const base = adapterFor(fam).caps;
+  if (fam === 'fake' && entry?.caps) return { ...base, ...entry.caps };   // RM-b-106 S2: a runner-fake entry stands in for that executor
   if (fam !== 'cli') return base;
   return { ...base, ...(presetFor(entry?.preset || name)?.caps || {}), ...(entry?.caps || {}) };
 }

@@ -8,6 +8,7 @@
 // "working" (turns: the liveness number of L3's kill). Pure DOM through `doc` (a node test's fake has the few calls used).
 // controller-window W3 (PLAN 3.3): his line written while a turn runs shows "waiting" until the CLI takes it (the live `taken` event, its
 // echo: at the turn's next step or as the next turn), then as his plain line; while one waits the chat stays busy (it goes in next).
+// RM-b-106 S2: on a seat of the chat style turns the hub holds the line until the running turn ends, and the chip says so.
 // controller-window I2 (PLAN 3.6 "one flow"): an open question's thread joins the conversation - his messages as his line and the replies
 // as the controller's, each tagged with the question (the side's question rows carry the thread: GET /api/home's needs, routes/inbox.mjs
 // messagesOf). The record stays the question's thread; a closed question's lines leave with its row. His words a wake already carried (a
@@ -87,8 +88,10 @@ export function createChatView({ doc = globalThis.document, get, frame = fn => g
   // cw-looks B6: a redrawn row goes to added too (again = true: the page paints its marks on the new node - a question's pick - without the fade)
   function redraw(e) { const r = rows.get(e.key); if (!r) return; const html = rowHtml(e), li = fromHtml(html); r.li.replaceWith(li); Object.assign(r, { li, e, html }); if (waits.has(e.key)) chip(li); added(li, e, true); }
   // W3: the waiting chip on his row (a redraw puts it back); taken() takes it off - the row stays, as his line. B4: a clock on it, the bubble dimmed (CSS): waiting is not sent
+  // RM-b-106 S2: a seat that chats in turns (one process per message) cannot take a line into the turn that runs: it gets a turn of its own
+  const waitWords = () => st.choices?.executors?.find(c => c.name === st.executor)?.style === 'turns' ? 'answered after this turn' : 'goes in at the next step';
   function chip(li) { li.classList.add('ev-waiting'); if ([...li.children].some(c => c.classList?.contains('cw-wait'))) return;
-    const c = doc.createElement('span'); c.className = 'chip cw-wait'; c.innerHTML = icon('clock', 12) + 'waiting · goes in at the next step'; li.appendChild(c); }
+    const c = doc.createElement('span'); c.className = 'chip cw-wait'; c.innerHTML = icon('clock', 12) + 'waiting · ' + waitWords(); li.appendChild(c); }
   function unwait(k) { waits.delete(k); const li = rows.get(k)?.li; if (!li) return; li.classList.remove('ev-waiting'); for (const c of [...li.children]) if (c.classList?.contains('cw-wait')) c.remove(); }
   function taken(text) { const k = [...waits].find(x => rows.get(x)?.e?.text === text); if (k) unwait(k); }
   const sideAt = e => kids().find(li => keyed(li) && at(li.dataset.ts) > at(e.ts)) ?? tail();   // a side event among the rows by its time
