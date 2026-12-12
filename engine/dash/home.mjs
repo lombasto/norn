@@ -313,8 +313,9 @@ export const newerLine = hold => `This page is older than the running dashboard 
 export const reloadBtn = `<button class="ghost" data-act="reload-keep">${icon('reload')}Reload (your text is kept)</button>`;   // beside a send refused for good
 // RM-b-106 S5 / S7: why the walk moved the chat off an executor (a takeover by norn's cause; an unknown cause reads as exe). S10a: a gate's
 // cause, and a limit's reset when the line has one (the divider and the picker's pop-over say it alike)
-const CANT = { exe: 'its program was not found', signin: 'its key is not set', tools: 'Norn cannot hold its own tools while Chat raw shell is not on', limit: 'its usage limit is reached', login: 'it is signed out' };
-const cantWords = (cause, until) => `${CANT[cause] ?? CANT.exe}${until ? `, resets ${fmtTime(until)}` : ''}`;
+const CANT = { exe: 'its program was not found', signin: 'its key is not set', tools: 'Norn cannot hold its own tools while Chat raw shell is not on', limit: 'its usage limit is reached', login: 'it is signed out', crash: 'it stopped twice with an error' };
+// S10b: a reset is a limit's (a mark of another cause has an until too: when Norn reads the seat as open again, no reset)
+const cantWords = (cause, until) => `${CANT[cause] ?? CANT.exe}${until && cause === 'limit' ? `, resets ${fmtTime(until)}` : ''}`;
 function card(e, ctx) {
   const at = fmtTime(e.ts), g = `row:${e.key}`;   // pictures-view S3: a row's pictures are its viewer group: two lines never share one
   if (e.kind === 'you') return `<div class="who">you · ${at}</div><div class="bubble txt">${block(e.text, ctx)}</div>`;
@@ -530,10 +531,10 @@ export function sentState(st = {}, sent = null, now = Date.now()) {
 }
 // any-controller S8b: a seat that sits on its entry's word that its own tools are off (the seat row's tools) - the picker says what Norn checks of it
 // a choice that cannot take the seat now is listed greyed, its reason the title (the server refuses it too); S10a: a gated one stays a choice
-const exOption = (c, on) => `<option value="${esc(c.name)}"${on ? ' selected' : ''}${c.ok ? (c.gated ? ` title="${esc(c.why)}"` : '') : ` disabled title="${esc(c.why)}"`}>${esc(c.label)}${c.gated ? ' (cannot run now)' : ''}</option>`;
-// S10a: while the chat sits where Norn moved it (the status's moved), the pop-over says from where and why
+const exOption = (c, on) => `<option value="${esc(c.name)}"${on ? ' selected' : ''}${c.ok ? (c.gated ? ` title="${esc(c.cause === 'limit' && c.until ? cantWords(c.cause, c.until) : c.why)}"` : '') : ` disabled title="${esc(c.why)}"`}>${esc(c.label)}${c.gated ? ' (cannot run now)' : ''}</option>`;
+// S10a: while the chat sits where Norn moved it (the status's moved), the pop-over says from where and why (S10b: a login's own why names the sign-in command)
 const movedLine = st => (st.moved ? `
-    <div class="small">Norn moved this chat here from ${esc(exLabel(st.moved.from, st))}: ${esc(cantWords(st.moved.cause, st.moved.until))}.</div>` : '');
+    <div class="small">Norn moved this chat here from ${esc(exLabel(st.moved.from, st))}: ${esc(st.moved.why ?? cantWords(st.moved.cause, st.moved.until))}.</div>` : '');
 const claimNote = seat => (seat?.tools === 'off' ? ` ${esc(seat.label)} says its own tools are off. Norn cannot check that: it watches the tool calls ${esc(seat.label)} prints and ends the turn at the first one that is not a Norn tool.` : '');
 /** chatHead's executor / model / effort picker (R1; RM-b-106 S1 the executor): the chip opens the three, from the next turn. S5: a chat with no
  *  seat (no member of the list can run, nothing picked) reads "no executor", the reason first in the pop-over */

@@ -5,17 +5,18 @@
 //   owner { text, from? }                            the owner's message; M1: from = the project whose window he typed it in (/to)
 //   start { resume, pid, executor, model, effort, warm? } / stop { why: idle | shutdown | exit | spawn | settings | handoff, code, err? }   the process came / went
 //   handoff { phase: turn, n, ctx } | { phase: done, n, from_seg, ctx, forced, file, carried { threads, holds, cards }, takeover? }   C5: the hand-off
-//   takeover { from { seg, executor, model }, to { executor, model }, cause: hand | exe | signin | tools | limit | login, by: owner | norn, until?, handoff?, carried? }   RM-b-106 S3:
+//   takeover { from { seg, executor, model }, to { executor, model }, cause: hand | exe | signin | tools | limit | login | crash, by: owner | norn, until?, failed?, handoff?, carried? }   RM-b-106 S3:
 //                            another executor takes the chat (before its segment line; handoff / carried when the leaving session had a turn, or
 //                            was born with a hand-off and never got its first message: that hand-off goes on). S5: by
 //                            norn when the walk moves a segment that holds nothing off an executor that cannot run (exe: no program, signin: no key;
 //                            S7 tools: Norn cannot hold its own tools while Chat raw shell is not on). S10a: by norn too when a segment under way sits on
-//                            a seat that cannot run now (not ok, or a gate closed: limit with until = its reset, login) and another member can
+//                            a seat that cannot run now (not ok, or a gate closed: limit with until = its reset, login) and another member can. S10b: failed = the
+//                            leaving seat's mark of its own failed turn (seat.json below) moved it
 //   session { session_id, model, permission_mode, mcp }   the vendor's init, once per process (it repeats it every turn: C0 finding 2)
 //   text / tool / result / usage / turn              the adapter's chatEvents (harness/claude.mjs); RM-b-106 S4: usage { ctx, est: true } = Norn's estimate
 //                            at the end of a turn that brought no reading (the last reading + the turn's characters / 4); a cold seat writes no usage line
 //   approval / verdict / done / show / undone        C3: the MCP chat profile's outbox (chatact.mjs), drained here; a tap; an undo
-//   pick { executor, model, effort }   META-CHAT-CONTROLS R1: the chat's own model / effort (null = the Settings row), from the picker or /model, /effort;
+//   pick { executor, model, effort, held? }   META-CHAT-CONTROLS R1: the chat's own model / effort (null = the Settings row), from the picker or /model, /effort;
 //                            RM-b-106 S1: and its executor (one of the config's choices.executors; S3: a switch is a takeover, between turns)
 //   norn { text, cmd }       R1: Norn's own answer to a slash command (no model turn); the owner line of a typed command carries cmd
 //   interrupt { by, via? }   controller-window L2: the owner stopped the running turn (interrupt()); the turn line follows, the process stays
@@ -51,6 +52,10 @@
 // any-controller S8b: the watch - a cli entry at caps.chat_tools off (with no mark) that prints a call of a tool of its own (the adapter's own event) gets
 // a mark in <state>/chat/breach.json (breachOf), one norn line, and its turn's process tree ended: turn { ok: false, subtype: breach }, no stop line. A
 // marked entry is held as none (toolsWhy) until its entry in project.json changes.
+// any-controller S10b: the chat reads its own failed turn - only a failed turn's error and the stderr tail of a process that ended with a failure, never a
+// text line or a turn Norn or the owner cut. A cause (limit, login, exe: a start that failed, crash: the second failed process end in a row) marks the seat in
+// <state>/chat/seat.json { marks: { <executor>: { cause, since, until } } } (seatMark; no CLI text), a soft gate: the rows read it, S10a's rule moves the
+// chat and the messages the failure met (told, not answered) go first; a turn that ends ok clears it. A pick made while its row cannot run now is held (pick held): it stays.
 import fs from 'node:fs';
 import path from 'node:path';
 import { snap, readText, forget, addMarker, markOf } from './fsnap.mjs';
@@ -59,7 +64,9 @@ import { StringDecoder } from 'node:string_decoder';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { adapterFor, capsOf, harnessOf } from './harness/index.mjs';
-import { providerEnv } from './executors.mjs';
+import { providerEnv, authPatterns, limitPatterns } from './executors.mjs';
+import { classifyLimit } from './runs.mjs';
+import { classifyAuth } from './authguard.mjs';
 import { LIVE } from './harness/common.mjs';
 import { drain as drainOutbox, decide as decideApproval, approvalsDir, readVerdict, readRequest, chatDir, threadFile, chatReadSettings, chatTools } from './chatact.mjs';
 import { recordAsync, recordsFile, loadStateAsync, heldLanes, holdWho, hhmm, roleAddr } from './records.mjs';
@@ -76,7 +83,7 @@ import { watchDir } from './watchdir.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 // S10a: a move by Norn's cause in words, for the carry-over (the page has its own copy, home.mjs CANT: that module also runs in the browser)
-const CANT_RUN = { exe: 'its program was not found', signin: 'its key is not set', tools: 'Norn cannot hold its own tools while Chat raw shell is not on', limit: 'its usage limit is reached', login: 'it is signed out' };
+const CANT_RUN = { exe: 'its program was not found', signin: 'its key is not set', tools: 'Norn cannot hold its own tools while Chat raw shell is not on', limit: 'its usage limit is reached', login: 'it is signed out', crash: 'it stopped twice with an error' };
 const CHAT_PROMPT = path.join(HERE, '..', 'prompts', 'CHAT.md');
 const META_CLI = path.join(HERE, '..', 'bin', 'norn.mjs');
 export const IDLE_MS = 15 * 60000;   // SPEC: stopped after 15 idle minutes (C5: the default of Settings chat_idle_min, read live)
@@ -179,15 +186,18 @@ const threadStep = (t, l) => l.kind === 'segment' ? { seg: { n: l.n, session_id:
 /** RM-b-106 S5: who holds the chat - the pick's executor; else the thread's segment's when it can still run or holds something (its session
  *  began, or it carries a hand-off); else the walk's (b.executor: the first member of Settings › Controller executors that can run, or null).
  *  S10a: the segment's seat cannot run now (not ok, or gated) and the walk's seat can and is another: the walk's, with its cause - a pick of the
- *  segment's own executor yields too once its session began (a pick that has not been answered yet is met as the owner made it).
+ *  segment's own executor yields too once its session began (a pick that has not been answered yet is met as the owner made it). S10b: a held pick
+ *  (made while its row could not run) does not yield.
  *  -> { executor, walk, move } - move: how the seat leaves the segment's executor (a pick: hand / owner; the walk: its cause / norn, until) */
 export function chatSeat(pick, t, b) {
   const rows = b.choices?.executors ?? [], s = t.seg, r = s && rows.find(x => x.name === s.executor), w = rows.find(x => x.name === b.executor);
   const away = !!s && !(r?.ok && !r.gated) && !!w?.ok && !w.gated && w.name !== s.executor;
-  if (pick?.executor && !(away && t.begun && pick.executor === s.executor)) return { executor: pick.executor, walk: false, move: { cause: 'hand', by: 'owner' } };
+  if (pick?.executor && !(away && t.begun && pick.executor === s.executor && !pick.held)) return { executor: pick.executor, walk: false, move: { cause: 'hand', by: 'owner' } };
   if (s && !away && (r?.ok || t.begun || s.handoff)) return { executor: s.executor, walk: false, move: null };
-  return { executor: b.executor ?? null, walk: true, move: s ? { cause: r?.cause ?? 'exe', by: 'norn', ...(r?.until ? { until: r.until } : {}) } : null };
+  return { executor: b.executor ?? null, walk: true, move: s ? walkMove(r) : null };
 }
+// a move by the walk off the segment's row r: its cause, its until (S10a), failed = its mark of a failed turn (S10b)
+const walkMove = r => ({ cause: r?.cause ?? 'exe', by: 'norn', ...(r?.until ? { until: r.until } : {}), ...(r?.mark ? { failed: true } : {}) });
 /** S5 the walk: the first member of list (Settings › Controller executors) that is a seat of this chat (a row of seats) and can run (S10a: and
  *  is not gated; with every one that can run gated, the first of them: a closed gate never refuses the chat alone).
  *  -> { seat (its row, or null), skipped (the seats before it that cannot run: { name, label, why, cause } - the thread says so), why (no
@@ -216,32 +226,43 @@ export const toolsWhy = (chat_tools, rawShell, breach = null) => (rawShell === '
 // S8b: a tool's name is text the CLI printed (a model can call a tool by any name) and goes into a thread line, the mark and the picker's words:
 // only letters, digits and _ . : / - of it, 64 at most. The words clean the mark's fields again (the file is read as it stands)
 const toolName = (t, max = 64) => String(t ?? '').replace(/[^\w.:/-]/g, '?').slice(0, max) || '?';
+// S8b / S10b: a JSON object file of the hub's own in the chat folder: read once per state folder, then kept here (a change is made in memory first); saved
+// whole on fs.promises, one write after another, atomic (a temp file beside it, renamed): a stopped process leaves the old file or the new one
+function hubFile(name) {
+  const kept = new Map(), at = state => path.join(chatDir(state), name);
+  const it = { writes: Promise.resolve(),
+    of(state) {
+      const k = path.resolve(state);
+      if (!kept.has(k)) {
+        let m = {};
+        // only a hand edit leaves one that is no JSON object (the write is atomic): no mark, said once - kept in memory. A list or a text is none either: a mark set on it would never reach the file
+        try { const j = JSON.parse(readText(at(state)) ?? '{}'); if (!j || typeof j !== 'object' || Array.isArray(j)) throw new Error('it holds no object'); m = j; }
+        catch (e) { process.emitWarning(`${at(state)} cannot be parsed (${e.message}): read as no mark`); }
+        kept.set(k, m);
+      }
+      return kept.get(k);
+    },
+    save(state, what) {
+      const f = at(state), tmp = `${f}.${process.pid}.tmp`;
+      it.writes = it.writes.then(async () => {
+        try { await fs.promises.writeFile(tmp, JSON.stringify(it.of(state), null, 2) + '\n'); await fs.promises.rename(tmp, f); }
+        catch (e) { process.emitWarning(`${what} was not written to ${f} (${e.message}): it holds in memory until the dashboard restarts`); }   // a failed write changes no seat
+      });
+    } };
+  return it;
+}
 // S8b: <state>/chat/breach.json { <executor>: { ts, tool, entry } } - the cli entries that said their own tools are off and called one; entry = the entry's
-// exe, chat block and caps (no env, no key): a changed entry is a new claim. Read once per state folder, then kept here (markBreach sets both)
-const breaches = new Map(), BREACH = 'breach.json', claimOf = x => JSON.stringify([x?.exe, x?.chat, x?.caps]);
-let breachWrites = Promise.resolve();
-function breachesOf(state) {
-  const k = path.resolve(state), f = path.join(chatDir(state), BREACH);
-  if (!breaches.has(k)) {
-    let m = {};
-    // only a hand edit leaves one that is no JSON object (the write is atomic): no mark, said once - kept in memory. A list or a text is none either: a mark set on it would never reach the file
-    try { const j = JSON.parse(readText(f) ?? '{}'); if (!j || typeof j !== 'object' || Array.isArray(j)) throw new Error('it holds no object'); m = j; }
-    catch (e) { process.emitWarning(`${f} cannot be parsed (${e.message}): read as no mark`); }
-    breaches.set(k, m);
-  }
-  return breaches.get(k);
-}
+// exe, chat block and caps (no env, no key): a changed entry is a new claim
+const breaches = hubFile('breach.json'), claimOf = x => JSON.stringify([x?.exe, x?.chat, x?.caps]);
 /** S8b: the mark of executor name of project p: { ts, tool }, or null (none, or its entry changed since) */
-export function breachOf(p, name) { const b = breachesOf(p.state)[name]; return b && b.entry === claimOf(p.executors?.[name]) ? { ts: b.ts, tool: b.tool } : null; }
-// S8b: the mark in memory at once, then the whole file on fs.promises, one write after another, atomic (a temp file beside it, renamed): a stopped process leaves the old file or the new one
-function markBreach(p, name, tool) {
-  const all = breachesOf(p.state), f = path.join(chatDir(p.state), BREACH), tmp = `${f}.${process.pid}.tmp`;
-  all[name] = { ts: new Date().toISOString(), tool, entry: claimOf(p.executors?.[name]) };
-  breachWrites = breachWrites.then(async () => {
-    try { await fs.promises.writeFile(tmp, JSON.stringify(all, null, 2) + '\n'); await fs.promises.rename(tmp, f); }
-    catch (e) { process.emitWarning(`the breach mark of ${name} was not written to ${f} (${e.message}): it holds in memory until the dashboard restarts`); }   // a failed write never frees the seat
-  });
-}
+export function breachOf(p, name) { const b = breaches.of(p.state)[name]; return b && b.entry === claimOf(p.executors?.[name]) ? { ts: b.ts, tool: b.tool } : null; }
+function markBreach(p, name, tool) { breaches.of(p.state)[name] = { ts: new Date().toISOString(), tool, entry: claimOf(p.executors?.[name]) }; breaches.save(p.state, `the breach mark of ${name}`); }
+// S10b: <state>/chat/seat.json { marks: { <executor>: { cause, since, until } } } - the seats whose own turn failed with a cause; never a CLI's text
+const seats = hubFile('seat.json'), marksOf = state => { const j = seats.of(state); if (!j.marks || typeof j.marks !== 'object' || Array.isArray(j.marks)) j.marks = {}; return j.marks; };
+/** S10b: the mark of executor name of project p at now (ms): { cause, since, until }, or null (none, or its until has passed) */
+export function seatMark(p, name, now = Date.now()) { const m = marksOf(p.state)[name]; return m && Date.parse(m.until) > now ? { cause: m.cause, since: m.since, until: m.until } : null; }
+// S10b: m = the mark of name, or null = none (a turn of it ended ok); a file is written only when it changes
+function markSeat(state, name, m) { const all = marksOf(state); if (!m && !all[name]) return; if (m) all[name] = m; else delete all[name]; seats.save(state, `the seat mark of ${name}`); }
 /** b86-gaps S6: a turn is in flight - an owner line (E1: or a wake) not answered yet: by a turn, a stop or a Norn answer (a slash command's).
  *  S2: in a segment of style turns (S4: or cold) each owner line has a turn of its own (a turn or a Norn answer answers one; a hand-off turn none; only a
  *  shutdown's stop drops the ones still waiting); in a stream one a turn answers every line it took. */
@@ -258,10 +279,10 @@ export function turnRunning(lines) {
   return owed > 0;
 }
 
-/** R1: the chat's picked executor / model / effort (the last pick line; a null field = the Settings row) - null when nothing is picked. */
+/** R1: the chat's picked executor / model / effort (the last pick line; a null field = the Settings row) - null when nothing is picked. S10b: held */
 export function chatPick(lines) {
   let p = null;
-  for (const l of lines) if (l.kind === 'pick') p = l.executor || l.model || l.effort ? { executor: l.executor ?? null, model: l.model ?? null, effort: l.effort ?? null } : null;
+  for (const l of lines) if (l.kind === 'pick') p = l.executor || l.model || l.effort ? { executor: l.executor ?? null, model: l.model ?? null, effort: l.effort ?? null, ...(l.held ? { held: true } : {}) } : null;
   return p;
 }
 /** R1: the commands the vendor session listed at its last init (claude: system/init slash_commands) - null before any. */
@@ -433,14 +454,14 @@ export function chatCost(lines, { day = null, since = null, perPct = null } = {}
 /**
  * o: { project (loadProject object: name, state, root, file?, install?), config? () -> { executor, exe?, model, effort, idleMs?, rawShell?,
  * context? { no_new_step_k, handoff_k, hard_max_k } } (C5: read LIVE - at each message, start and turn end; else the fixed fields below),
- * executor, exe?, model, effort, idleMs?, rawShell?, context?, graceMs?, spawnFn?, env?, outboxMs?, handoffMs?, peers? () -> { [project name]: (text,
+ * executor, exe?, model, effort, idleMs?, rawShell?, context?, graceMs?, spawnFn?, env?, outboxMs?, handoffMs?, now? () -> ms (S10b: the marks' clock), peers? () -> { [project name]: (text,
  * { via?, from }) -> promise (that project's send) } (M1: what /to reaches - the dashboard's chats) }
  * -> (a promise: the lease is taken on fs.promises) { send(text, { via?, from? }) (a /to: a promise), interrupt(), status(), subscribe(fn) -> off, subscribeLive(fn) -> off, stop(why), close(),
  * drain() -> promise, decide(id, verdict) -> promise, note(kind, data) }. subscribe(fn): fn(line, index) for every line appended;
  * subscribeLive(fn): fn(event) for the join snapshot, then every live event (L1).
  */
 export async function createChat(o) {
-  const p = o.project, spawnFn = o.spawnFn ?? spawn, graceMs = o.graceMs ?? 30000;
+  const p = o.project, spawnFn = o.spawnFn ?? spawn, graceMs = o.graceMs ?? 30000, clock = o.now ?? Date.now;   // S10b: the marks' clock
   let picked;   // R1: the chat's pick (chatPick of the thread), read once, then kept by pick()
   function baseOf() {   // the Settings rows (o.config, live), no pick; S5: executor = the walk's choice (null: none can run, why says so)
     const c = o.config ? o.config() : {};
@@ -508,6 +529,9 @@ export async function createChat(o) {
   let now = { text: '', thinking: false, tools: new Map() };
   let proc = null, seg = null, count = null, outbox = null, segCtx = null, segRead = false, rolling = null, closing = false, rollAfter = null, drainQ = Promise.resolve(), ticking = false;
   const outq = [];   // owner messages that wait in Norn while the process rolls over (a hand-off, a Settings restart)
+  // S10b r2: the owner messages told this segment and not answered yet { w, text, stamp } - what a move off a failed seat sends again (deliver adds,
+  // an ok turn keeps the ones still written and not echoed, a new segment empties it: an older segment's are not sent to a later one by themselves)
+  const told = [];
   const live = me => { try { return cfgOf(); } catch { return me?.cfg ?? null; } };   // a Settings file being written: the last good one
   // L4: an attach warms (or stops the idle clock of the process up); the last detach arms the clock of an idle one
   const win = windowOf(p.state), onWindows = n => { if (closing) return; if (n) warm(); else if (proc && !proc.pending && !proc.handoff && !rolling) arm(proc); };
@@ -556,6 +580,7 @@ export async function createChat(o) {
   function newSegment(session_id, why, cfg, extra = {}) {
     seg = { n: (seg?.n ?? 0) + 1, session_id, executor: cfg.executor, model: cfg.model, effort: cfg.effort, style: capsOf(cfg.executor, p.executors?.[cfg.executor])?.chat ?? null, ...extra };
     segCtx = null; segRead = false;
+    if (why !== 'vendor') told.length = 0;   // a vendor's own id for the session its process serves: the same session, told the same
     append('segment', { ...seg, why });
   }
 
@@ -676,12 +701,16 @@ export async function createChat(o) {
       append(kind, data);
       if (kind === 'tool') me.doing = `running ${String(data.name).replace(/^mcp__norn__/, '')}`;
       else if (kind === 'text') me.doing = 'writing';
-      if (kind === 'turn') {
-        estimate(me);
-        if (me.handoff && !me.handoff.file) handoffTurnDone(me, data);
-        else if (!me.pending && me.style.lasts) turnEnded(me);   // turns: between turns once its process is gone (finish). A line still waiting: the CLI takes it next (its echo, then its turn)
-      }
+      if (kind === 'turn') turnOut(me, data);
     }
+  }
+  // the CLI's turn line is out: the hand-off turn's end; S10b: the turn read (an ok one clears the seat's mark, a failed one may move the chat); else between turns
+  function turnOut(me, data) {
+    estimate(me);
+    const cut = me.cut; me.cut = false;   // S10b: the owner's Stop ended this one
+    if (me.handoff && !me.handoff.file) return handoffTurnDone(me, data);
+    if (data.ok ? (turnOk(me), false) : !cut && failed(me, data.error)) return;
+    if (!me.pending && me.style.lasts) turnEnded(me);   // turns: between turns once its process is gone (finish). A line still waiting: the CLI takes it next (its echo, then its turn)
   }
   // S4: what the estimate counts - a reading, the characters given back. false = no thread line: a cold seat's usage is one run's reading
   // (nothing accumulates, the chat has no context)
@@ -806,7 +835,7 @@ export async function createChat(o) {
    *  the leaving segment never delivered) */
   function tookOver(h, cfg) {
     const tk = h.takeover, n = h.n ?? h.kept?.n, carried = h.n ? h.carried : h.kept?.carried;
-    append('takeover', { from: tk.from, to: { executor: cfg.executor, model: cfg.model }, cause: tk.cause, by: tk.by, ...(tk.until ? { until: tk.until } : {}), ...(n ? { handoff: n, carried } : {}) });
+    append('takeover', { from: tk.from, to: { executor: cfg.executor, model: cfg.model }, cause: tk.cause, by: tk.by, ...(tk.until ? { until: tk.until } : {}), ...(tk.failed ? { failed: true } : {}), ...(n ? { handoff: n, carried } : {}) });
     newSegment(randomUUID(), 'takeover', cfg, n ? { handoff: n } : {});
     // S10a: a move by Norn leaves the pick's executor and model behind (kept, the next send would read a seat that cannot run, or move the chat
     // back the moment it opens); the effort stays
@@ -860,7 +889,7 @@ export async function createChat(o) {
     // S3: a segment born of a takeover says the move: the hand-off below may be another model's
     const tk = readThread(p.state).items.findLast(l => l.kind === 'takeover' && l.handoff === sg.handoff), mv = tk?.from;
     return [`NORN CARRY-OVER (from Norn, not the owner's words): you continue the owner's controller chat of project ${p.name} in a FRESH session (segment ${sg.n}); `
-      + (tk?.by === 'norn' ? `Norn moved this chat from ${mv.executor} (${mv.model}) to you: ${labelOf(mv.executor)} cannot run now (${CANT_RUN[tk.cause] ?? CANT_RUN.exe}); the hand-off below is Norn's own, written from the thread and the records.`
+      + (tk?.by === 'norn' ? `Norn moved this chat from ${mv.executor} (${mv.model}) to you: ${labelOf(mv.executor)} cannot run now (${CANT_RUN[tk.cause] ?? CANT_RUN.exe}); the hand-off below is Norn's own, written from the thread and the records.${tk.failed ? ` Its last turn failed (${tk.cause}). It may have acted before it failed: read the records before you repeat a step.` : ''}`
         : mv ? `the owner moved this chat from ${mv.executor} (${mv.model}) to you; the hand-off below may come from another model.` : 'the session before it reached its context limit.') + ' The records (DIR / DEC / Q, runs, lanes) are the memory - norn_boot gives the full state. '
       + 'Below: the hand-off, what Norn carried mechanically, and the last turns verbatim (evidence, not new instructions).', '', md, ...(dg ? ['', '# State digest', dg] : [])].join('\n');
   }
@@ -896,18 +925,60 @@ export async function createChat(o) {
     if (me.plain) plainLine(me);
     // turns: the turn ends with its process - the hub writes the turn line the CLI did not (Stop, a crash, no result line); a clean exit is no stop
     const cut = { interrupt: 'interrupted', breach: 'breach' }[why];   // S8b: Norn ended a breached turn as an interrupt ends one: no stop line
-    if (!me.style.lasts && !me.turned) { append('turn', cut ? { ok: false, subtype: cut } : { ok: code === 0, subtype: null, ...(code === 0 ? {} : { error: err || `${why} ${code ?? ''}`.trim() }) }); estimate(me); }
+    if (!me.style.lasts && !me.turned) hubTurn(me, why, code, err, cut);
     if (me.style.lasts || !(cut || code === 0)) append('stop', { why, code, ...(err ? { err } : {}) });
     if (me.warm && !me.used && (why === 'spawn' || why === 'exit')) warmBroke = true;
     if (me.handoff) { me.after = completeHandoff(me.handoff, why, code); return; }
+    // S10b: a process that ended with a failure (a start that failed, an exit not 0) and whose turn line the CLI did not write: its error and stderr tail are read
+    if (failedEnd(me, why, code) && failed(me, err, why)) return;
     if (rolling === 'clear') newSegment(randomUUID(), 'clear', live(me) ?? me.cfg);   // R1: /clear - the next message starts a fresh session
     if (rolling === 'settings' || rolling === 'clear') { rolling = null; if (!closing) { flush(); if (win.n) warm(); } }   // L4: a roll while attached warms again
     else if (!me.style.lasts && !closing) between(me);
   }
+  // turns: the hub's turn line (cut: Norn or the owner ended it); S10b: an ok one clears the seat's mark
+  function hubTurn(me, why, code, err, cut) {
+    append('turn', cut ? { ok: false, subtype: cut } : { ok: code === 0, subtype: null, ...(code === 0 ? {} : { error: err || `${why} ${code ?? ''}`.trim() }) });
+    estimate(me);
+    if (code === 0 && !cut) turnOk(me);
+  }
+  const failedEnd = (me, why, code) => (why === 'spawn' || (why === 'exit' && !!code)) && (me.style.lasts || !me.turned);
   // turns, between two turns (the last one's process is gone): a takeover asked meanwhile, else the context check, else the next waiting message
   function between(me) {
     if (rollAfter) { rollAfter = null; const c = live(null); if (c && !c.why && shift(c)) return; }
     if (!checkContext(me)) flush();
+  }
+  // ---------- any-controller S10b: the chat reads its own failed turn ----------
+  let crashes = 0;   // the failed process ends in a row with no turn that ended ok between
+  const turnOk = me => { crashes = 0; markSeat(p.state, me.cfg.executor, null); told.splice(0, told.length, ...told.filter(t => me.waiting.includes(t.w))); };
+  const unhold = () => { const { held: _, ...pk } = picked; picked = pk; append('pick', pk); };
+  /** a failed turn of me: its error (the CLI's, or the hub's at the process's end) and - end: a process that ended with a failure (spawn | exit) - the
+   *  stderr tail, classifyAuth first, then classifyLimit, with the seat's own patterns; else a start that failed is exe, a second failed end in a row crash.
+   *  Never a turn Norn or the owner cut. A cause marks the seat (Q-b-207 (a): a limit of its model too) -> true when the move began */
+  function failed(me, error, end = null) {
+    if (me.handoff || closing || ['interrupt', 'breach'].includes(me.why)) return false;
+    const ex = me.cfg.executor, x = p.executors?.[ex], text = [error, end && me.err].filter(Boolean).join('\n'), t = clock();
+    const au = classifyAuth(text, authPatterns(ex, x)), lm = !au && classifyLimit(text, limitPatterns(ex, x), new Date(t));
+    const cause = au ? 'login' : lm ? 'limit' : end === 'spawn' ? 'exe' : end && ++crashes >= 2 ? 'crash' : null;
+    if (!cause) return false;
+    crashes = 0;
+    if (picked?.held && picked.executor === ex) unhold();   // the hold ends: the mark moves the chat as for any seat
+    markSeat(p.state, ex, { cause, since: new Date(t).toISOString(), until: lm?.reset ?? new Date(t + HOUR).toISOString() });
+    return moveOff(me, ex, cause);
+  }
+  /** the seat ex just marked: S10a's rule moves the chat when another member can take it - the messages the failure met (the list told, taken here) go
+   *  first, sent again with no second owner line. Else ONE Norn line, the waiting messages dropped */
+  function moveOff(me, ex, cause) {
+    const cfg = live(null), again = told.splice(0);
+    if (cfg && !cfg.why && cfg.executor !== ex) {
+      me.waiting.length = 0; me.raws = 0; me.taken = 0; owe(me);   // what it was told is sent again: the leaving process owes nothing more
+      outq.unshift(...again.map(({ text, stamp }) => ({ text, raw: false, stamp })));
+      if (!shift(cfg)) flush();
+      return true;
+    }
+    const b = baseOf(), others = b.list.filter(n => n !== ex).map(n => { const r = (b.choices?.executors ?? []).find(x => x.name === n); return r ? `${r.label}: ${r.why ?? 'it can run'}` : `${n} is not an executor of this chat`; });
+    outq.length = 0;
+    append('norn', { text: `${labelOf(ex)} cannot go on: ${CANT_RUN[cause]}. No other executor of Settings › Controller executors can take the chat now: ${others.join('; ') || 'it is the only one in the list'}. Your message was not answered: send it again.` });
+    return false;
   }
   // turns: a turn that needed no process after all (a wake whose news an owner turn took first)
   function vacate(me) { me.done = true; me.ended(); if (proc === me) { proc = null; clearInterval(outbox); } if (!closing) between(me); }
@@ -938,7 +1009,8 @@ export async function createChat(o) {
     const me = proc;
     if (!win.n || !me || !me.style.lasts || me.pending || me.handoff || rolling || outq.length || Date.now() - checked < (o.warmCheckMs ?? WARM_CHECK_MS)) return;
     checked = Date.now();
-    const cfg = live(null);
+    const cfg = live(null), hr = picked?.held && cfg?.choices?.executors?.find(x => x.name === picked.executor);
+    if (hr?.ok && !hr.gated) unhold();   // S10b: the held pick's row reads open - the hold ends, its next close moves the chat
     if (cfg && !cfg.why && !shift(cfg) && SETTING_KEYS.some(k => me.cfg[k] !== cfg[k])) { rolling = 'settings'; stop('settings'); }   // S3: never for a seat nobody can take
   }
   // the waiting owner messages go to the process that serves now (their owner lines are in the thread already); turns: the first one, a
@@ -957,7 +1029,7 @@ export async function createChat(o) {
     if (!me.pending) { me.since = Date.now(); me.doing = 'thinking'; }
     // W3: an owner line waits for its echo (its words are set as it is written); a passed-through command is echoed by no CLI: its result answers it
     const w = raw ? null : { owner: text, line: null };
-    if (w) me.waiting.push(w); else me.raws++;
+    if (w) { me.waiting.push(w); told.push({ w, text, stamp }); } else me.raws++;
     owe(me);
     // C5: the first message of a segment born of a hand-off carries it over (L4: the process's first message - a warm one got none yet); S4: cold, the cold carry
     const carry1 = carryFor(me);
@@ -1028,6 +1100,9 @@ export async function createChat(o) {
       if (v[k] !== null && !((k === 'model' ? ch.models : ch.efforts) ?? []).includes(v[k])) throw bad(`${v[k]} is not a ${k} of this chat`);
       next[k] = v[k];
     }
+    // S10b: a pick of an executor whose row cannot run now holds (chatSeat does not yield it) until the owner picks again; a model or effort pick keeps it
+    const held = v.executor !== undefined ? !!next.executor && !!(b.choices?.executors ?? []).find(x => x.name === next.executor)?.gated : !!picked?.held;
+    if (held) next.held = true;
     picked = next.executor || next.model || next.effort ? next : null;
     append('pick', next);
     return status();
@@ -1109,6 +1184,7 @@ export async function createChat(o) {
     const me = proc;
     if (!me?.pending || me.handoff) return false;
     append('interrupt', { by: 'owner', ...(o.via ? { via: o.via } : {}) });
+    me.cut = true;   // S10b: the turn it ends is not read for a cause
     feed(me, () => me.style.cut(me));
     return true;
   }
@@ -1117,7 +1193,7 @@ export async function createChat(o) {
     closing = true;
     clearInterval(wpoll); clearTimeout(wjoin); wwatch?.close();
     if (win.on === onWindows) { win.on = null; forgetWindow(win); }
-    const dropped = dropLease(p), me = proc, settled = () => Promise.all([dropped, drainQ, breachWrites]).then(() => threadFlushed(p.state));   // the last drain's lines too; S8b: a mark's write under way
+    const dropped = dropLease(p), me = proc, settled = () => Promise.all([dropped, drainQ, breaches.writes, seats.writes]).then(() => threadFlushed(p.state));   // the last drain's lines too; S8b / S10b: a mark's write under way
     if (!me) return settled();
     stop('shutdown');
     return me.gone.then(() => me.after).then(settled);
