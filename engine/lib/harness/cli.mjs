@@ -6,7 +6,8 @@
 // exit_after_s (optional): the run goes through the EXIT WATCH (engine/bin/exit-watch.mjs) - a CLI that finished (it wrote its
 // result: norn done) but stays alive with no output for that long has its process tree ended (grok RUN-1616 sat idle 51 min after DONE).
 // chat? (any-controller S8a): the entry's chat block { new, resume, events, system, mcp } - how its CLI holds the controller chat for one message
-// (chatCommand, in the style caps.chat says: turns | cold); executors.mjs chatProblems checks it at load.
+// (chatCommand, in the style caps.chat says: turns | cold); executors.mjs chatProblems checks it at load. S8b: its tools_off args stand at the
+// argument {tools_off} while caps.chat_tools is off (else the argument goes); chatEvents marks a tool call that is not a Norn tool own (chat.mjs watches it).
 import { EMPTY, detectExe, HEADLESS_CORE, HEADLESS_MAIL, logFeed, plainText, PROMPT_ARG_MAX } from './common.mjs';
 import { chatEvents as streamJsonEvents } from './claude.mjs';
 import path from 'node:path';
@@ -55,7 +56,7 @@ const MCP_FILE = 'norn-mcp.json';
 function chatCommand(o) {
   const c = o.provider?.chat;
   if (!c) throw new Error('this cli entry has no chat block (executors.<name>.chat): it cannot hold the chat');
-  const list = o.resume ? c.resume : c.new, msg = o.message ?? '', byArg = list.some(a => a.includes('{message}'));
+  const off = o.provider.caps?.chat_tools === 'off', list = (o.resume ? c.resume : c.new).flatMap(a => (a === '{tools_off}' ? (off ? c.tools_off : []) : [a])), msg = o.message ?? '', byArg = list.some(a => a.includes('{message}'));
   if (byArg && msg.length > PROMPT_ARG_MAX) throw new Error(`the message is ${msg.length} characters: a command line takes at most ${PROMPT_ARG_MAX} (its chat block puts the message in the args)`);
   const mcp = o.mcp ? JSON.stringify({ mcpServers: { [o.mcp.name]: { command: o.mcp.command, args: o.mcp.args } } }) : null;
   const vals = { model: o.model, effort: o.effort, session: o.session_id, message: msg, system: o.system, mcp, mcp_file: path.join(o.cwd, MCP_FILE) };
@@ -68,8 +69,9 @@ function chatCommand(o) {
   return { exe: o.exe, cwd: o.cwd, args, stdin: byArg ? null : 'message', ...(c.system === 'first' && !o.resume ? { input: `${o.system}\n\n${msg}` } : {}),
     ...(files.length ? { files } : {}), ...(c.events === 'plain' ? { out: 'plain' } : {}) };
 }
-// events claude-stream-json: Claude Code's lines, without its rate events (the Claude account's weekly reading: a cli entry is not on that account)
-const chatEvents = line => streamJsonEvents(line).filter(e => e.kind !== 'rate');
+// events claude-stream-json: Claude Code's lines, without its rate events (the Claude account's weekly reading: a cli entry is not on that account).
+// S8b: a tool call (or its live start) whose name is not a Norn MCP tool is own - a tool of the CLI's own (chatact.mjs promptTier's rule)
+const chatEvents = line => streamJsonEvents(line).filter(e => e.kind !== 'rate').map(e => ((e.kind === 'tool' || e.kind === 'tool_start') && !/^mcp__norn__/.test(e.name) ? { ...e, own: true } : e));
 
 /** `norn harness install --family <cli name>`: the entry's mcp_add template -> [exe, ...args]; null = the entry has none. */
 export function mcpAddCommand(entry, { name, scope, command: cmd, args = [] }) {
