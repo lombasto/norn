@@ -28,7 +28,7 @@ const CP_SYNC = ['spawnSync', 'execFileSync', 'execSync'];   // a sync child pro
 // counted, and a Lanes GET made 35,818 of them (PLAN.md finding 1)
 const REAL = ['realpathSync', 'realpathSync.native'];
 // the realpath calls a warmed GET still makes, per route: a ratchet down to 0 (PLAN.md section 3 `now`), deleted when its stage lands
-const NOW = { '/api/file': { 'realpathSync.native': 2 } };   // chatact.mjs showRoots: realOf of the two show roots
+const NOW = {};   // show-roots R1: the file route's roots resolve once per fold on fs.promises (routes/controller.mjs rootsOf)
 /** count every sync fs / child_process call until undo() (only: those whose first argument passes it); each as "<fn> <first engine frame>" */
 function census(only = null) {
   const seen = new Map(), orig = {}, rp = fs.realpathSync;
