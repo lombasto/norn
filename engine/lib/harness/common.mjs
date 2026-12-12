@@ -33,7 +33,10 @@ export const HOOKS = ['settings', 'none'];
 export const RESUME_STYLES = ['flag', 'subcommand', 'none'];
 // chat (META-CONTROLLER SPEC sec. 1): how the family hosts the owner's controller chat - 'stream' (one long-lived process, stream-json
 // in and out, resumed by session id) | 'turns' (one process per message, resumed) | 'cold' (a fresh run per message carrying the
-// last turns) | 'none'. A family with a chat style other than none has chatCommand(o) + chatEvents(line).
+// last turns) | 'none'. A family with a chat style other than none has chatCommand(o) + chatEvents(line). chatCommand(o) gets o.style;
+// in turns o.message is the turn's whole text and o.resume says the session exists, and the command says where the message goes:
+// stdin 'message' (the hub writes it to stdin and closes it), or as an argument when it is no longer than PROMPT_ARG_MAX (stdin null).
+// An adapter whose CLI prints no result line emits no turn event: the hub writes the turn line when the process exits (ok on code 0).
 export const CHATS = ['stream', 'turns', 'cold', 'none'];
 // controller-window L1: the LIVE chat events - what streams while a block is still being written; never a thread line (chat.mjs sends
 // them on its in-memory live channel, the whole block still comes as one text / tool event). Norn's names, no CLI's:
