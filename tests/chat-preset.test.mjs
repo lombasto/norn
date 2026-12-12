@@ -1,6 +1,7 @@
 // any-controller S8a (RM-b-106, PLAN 3.5): a cli entry takes the chat seat. Its `chat` block says how its CLI is started for one message
 // (new / resume), how its stdout is read (events), and how the role pack (system) and the Norn MCP server (mcp) reach it; the hub serves it
 // in the style turns or cold. No vendor CLI starts: the entries are the fake chat (engine/bin/fake-chat.mjs) and a script this test writes.
+// S8b: an entry may say its own tools are off (caps.chat_tools off, chat.tools_off); the hub watches the tool calls it prints and marks a breach.
 // (chatProblems in executors.mjs, chatCommand in harness/cli.mjs; the header below is a list of files and nothing else: reads-headers.test.mjs)
 // reads: engine/lib/executors.mjs, engine/lib/harness/cli.mjs, engine/lib/chat.mjs, engine/dash/routes/controller.mjs
 import test from 'node:test';
@@ -11,7 +12,7 @@ import { spawn } from 'node:child_process';
 import { adapterFor, capsOf, chatExecutors } from '../engine/lib/harness/index.mjs';
 import { checkProject } from '../engine/lib/config.mjs';
 import { loadPresets } from '../engine/lib/presets.mjs';
-import { createChat, readThread, rolePack, chatMcp, chatCost } from '../engine/lib/chat.mjs';
+import { createChat, readThread, rolePack, chatMcp, chatCost, toolsWhy, breachOf } from '../engine/lib/chat.mjs';
 import { FAKE_CHAT } from '../engine/lib/harness/fake.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 import { fixture } from './helpers/dash-fixture.mjs';
@@ -47,7 +48,7 @@ test('S8a (a) the checks at load: the two entries pass; each refused block with 
   const fc = FAKE_CLI.chat, at = 'executors\\.x\\.chat';
   const cases = [
     [{ ...FAKE_CLI, chat: 'yes' }, /\$\.executors\.x\.chat must be object/],
-    [{ ...FAKE_CLI, chat: { ...fc, style: 'turns' } }, RegExp(`${at}\\.style is not a known key \\(new \\| resume \\| events \\| system \\| mcp\\)`)],
+    [{ ...FAKE_CLI, chat: { ...fc, style: 'turns' } }, RegExp(`${at}\\.style is not a known key \\(new \\| resume \\| events \\| system \\| mcp \\| tools_off\\)`)],
     [NOBLOCK, RegExp(`${at} is required: caps\\.chat is turns \\(how its CLI is started for a message\\)`)],
     [{ ...FAKE_CLI, caps: { chat: 'stream' } }, RegExp(`${at}: caps\\.chat stream is one long-lived process on Claude Code's stream-json; a cli entry holds the chat as turns \\| cold`)],
     [{ ...FAKE_CLI, chat: { ...fc, new: 'go' } }, RegExp(`${at}\\.new must be a list of strings`)],
@@ -72,7 +73,6 @@ test('S8a (a) the checks at load: the two entries pass; each refused block with 
     [scr({ mcp: { file: 'PACK.md' }, new: [SCRIPT] }), RegExp(`${at}\\.mcp\\.file is the file of chat\\.system too`)],
     [scr({ mcp: { file: 'pack.md' }, new: [SCRIPT] }), RegExp(`${at}\\.mcp\\.file is the file of chat\\.system too`)],   // one file where names differ by case only
     [{ ...FAKE_CLI, caps: { chat: 'turns', chat_tools: 'prompt' } }, RegExp(`${at}: caps\\.chat_tools prompt is Claude Code's own \\(its permission prompt and its read hook\\); a cli entry says none`)],
-    [{ ...BASE, model: 'm', caps: { chat_tools: 'off' } }, RegExp(`${at}: caps\\.chat_tools off is a claim Norn cannot check yet; a cli entry says none`)],
     [{ type: 'claude-compatible', base_url: 'https://x.example', api_key_env: 'K', model: 'm', chat: fc }, RegExp(`${at} is a key of a cli entry`)],
   ];
   for (const [x, re] of cases) assert.throws(() => loads({ x }), re, String(re));
@@ -234,4 +234,174 @@ test('S8a (j) the server: mycli a seat of style turns and answered on; ghost gre
   await served('off', async f => { const r = await rowOf(f, 'mycli'); assert.deepEqual([r.ok, r.cause, r.why], [false, 'tools', WORDS]); });
   const { NORN_TEST_KEY: _, ...bare } = process.env;
   await served('on', async f => { const r = await rowOf(f, 'mycli'); assert.equal(r.ok, false); assert.match(r.why, /NORN_TEST_KEY/); }, bare);
+});
+
+// ---------- S8b: the claim of off, the watch, the mark ----------
+const TOOLS = path.join(SCRIPT_DIR, 'tools.mjs');
+// the S8b stand-in, in Claude Code's stream-json: stdin to its end; an init line; for "tool <name>" (the last line of its input) a tool_use of that
+// name, its result and a text, else a text; a result line; exit 0. Its session id is the one its arguments name
+fs.writeFileSync(TOOLS, `const a = process.argv.slice(2), sid = a[a.indexOf(a.includes('--resume') ? '--resume' : '--session-id') + 1];
+const out = j => process.stdout.write(JSON.stringify({ session_id: sid, ...j }) + '\\n');
+let input = ''; process.stdin.setEncoding('utf8');
+process.stdin.on('data', d => { input += d; }).on('end', () => {
+  const msg = input.trim().split('\\n').at(-1), tool = /^tool (\\S+)$/.exec(msg)?.[1];
+  out({ type: 'system', subtype: 'init', model: 'm-off', mcp_servers: [] });
+  if (tool) {
+    out({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 'toolu_1', name: tool, input: {} }] } });
+    out({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_1', content: 'done' }] } });
+  }
+  out({ type: 'assistant', message: { content: [{ type: 'text', text: 'said ' + msg }] } });
+  out({ type: 'result', subtype: 'success', is_error: false, result: 'said ' + msg, total_cost_usd: 0 });
+});
+`);
+const OFF = { ...BASE, model: 'm-off', caps: { chat: 'turns', chat_tools: 'off' }, chat: { new: [TOOLS, '{tools_off}', '--session-id', '{session}', '--mcp', '{mcp}'],
+  resume: [TOOLS, '{tools_off}', '--resume', '{session}', '--mcp', '{mcp}'], events: 'claude-stream-json', system: 'first', mcp: 'flag', tools_off: ['--no-tools'] } };
+const oc = OFF.chat, unplaced = l => l.filter(a => a !== '{tools_off}'), { tools_off: _t, ...NOTOOLS } = oc, NONE_AT = { ...OFF, caps: { chat: 'turns', chat_tools: 'none' } };
+const SEAT = /^it called a tool of its own \(Read, \d{4}-\d{2}-\d{2}\) although its entry says its own tools are off: it takes the chat only while Settings › Chat raw shell is on, until its entry in project\.json is changed$/;
+
+test('S8b (l) the checks: off passes with tools_off and {tools_off} in both lists (and with [] and no place); the refusals with their words', () => {
+  assert.ok(loads({ offcli: OFF }));
+  assert.ok(loads({ offcli: { ...OFF, chat: { ...oc, tools_off: [], new: unplaced(oc.new), resume: unplaced(oc.resume) } } }), '[]: it has no tool of its own');
+  assert.ok(loads({ offcli: NONE_AT }), 'tools_off with chat_tools none: allowed and unused');
+  const at = 'executors\\.x\\.chat';
+  const cases = [
+    [{ ...OFF, chat: { ...NOTOOLS, new: unplaced(oc.new), resume: unplaced(oc.resume) } }, RegExp(`${at}: caps\\.chat_tools off needs chat\\.tools_off \\(the args that turn its own tools off; \\[\\] = it has none\\)`)],
+    [{ ...COLD, caps: { chat: 'cold', chat_tools: 'off' }, chat: { ...COLD.chat, tools_off: [] } }, RegExp(`${at}: caps\\.chat_tools off needs a reader that shows tool calls \\(events plain shows none\\); say none`)],
+    ...['--x', ['--x', 1], ['{model}']].map(t => [{ ...OFF, chat: { ...oc, tools_off: t } }, RegExp(`${at}\\.tools_off must be a list of strings with no placeholder`)]),
+    [{ ...OFF, chat: { ...oc, resume: unplaced(oc.resume) } }, RegExp(`${at}\\.tools_off: new and resume must each hold the argument \\{tools_off\\} \\(the place of the args\\)`)],
+    [{ ...OFF, chat: { ...oc, new: [...unplaced(oc.new), '--x={tools_off}'] } }, RegExp(`${at}\\.new: \\{tools_off\\} is an argument of its own and needs chat\\.tools_off`)],
+    [{ ...OFF, caps: { chat: 'turns' }, chat: NOTOOLS }, RegExp(`${at}\\.resume: \\{tools_off\\} is an argument of its own and needs chat\\.tools_off`)],
+    [{ ...OFF, caps: { chat: 'turns', chat_tools: 'prompt' } }, RegExp(`${at}: caps\\.chat_tools prompt is Claude Code's own`)],
+  ];
+  for (const [x, re] of cases) assert.throws(() => loads({ x }), re, String(re));
+});
+
+test('S8b (m) the command: at off the tools_off args stand where {tools_off} is, in new and in resume; at none neither holds them', () => {
+  assert.deepEqual(cc(OFF).args.slice(0, 4), [TOOLS, '--no-tools', '--session-id', 'sid-1']);
+  assert.deepEqual(cc(OFF, { resume: true }).args.slice(0, 4), [TOOLS, '--no-tools', '--resume', 'sid-1']);
+  assert.deepEqual(cc(NONE_AT).args.slice(0, 3), [TOOLS, '--session-id', 'sid-1']);
+  assert.deepEqual(cc(NONE_AT, { resume: true }).args.slice(0, 3), [TOOLS, '--resume', 'sid-1']);
+  for (const c of [cc(OFF), cc(OFF, { resume: true }), cc(NONE_AT), cc(NONE_AT, { resume: true })]) noHole(c);
+});
+
+const OFF_ROW = { name: 'offcli', label: 'offcli', ok: true, style: 'turns', models: ['m-off'], model: 'm-off' };
+const offProj = (x = OFF) => ({ ...proj(), executors: { offcli: x } });
+const mkOff = (p, { rawShell = 'off', starts = [] } = {}) => createChat({ project: p, spawnFn: guarded(starts), env: { ...process.env, NORN_TEST_KEY: KEY },
+  config: () => ({ ...config('offcli', rawShell)(), model: 'm-off', choices: { models: ['m-off'], efforts: ['high'], alias: {}, executors: [OFF_ROW] } }) });
+const markFile = p => path.join(p.state, 'chat', 'breach.json'), entryOf = x => JSON.stringify([x.exe, x.chat, x.caps]);
+const writeMark = (state, x) => { fs.mkdirSync(path.join(state, 'chat'), { recursive: true }); fs.writeFileSync(path.join(state, 'chat', 'breach.json'), JSON.stringify({ offcli: { ts: '2026-12-01T10:00:00.000Z', tool: 'Read', entry: entryOf(x) } })); };
+// the message "tool Read": its turn line, then no process, then the mark on disk
+const breach = async (p, chat) => { const t = await say(chat, 'tool Read'); await until(() => !chat.status().running, 'no process'); await until(() => fs.existsSync(markFile(p)), 'the mark file'); return t; };
+
+test('S8b (n) the watch, raw shell off: a tool of its own ends the turn as a breach - one Norn line, no stop, no process; the mark names the executor and the tool', async () => {
+  const p = offProj(), starts = [], chat = await mkOff(p, { starts });
+  try {
+    const t = await breach(p, chat);
+    assert.deepEqual([t.ok, t.subtype], [false, 'breach']); assert.equal(kinds(p, 'stop').length, 0); assert.equal(chat.status().running, false);
+    assert.ok(starts[0].includes('--no-tools'));
+    const n = kinds(p, 'norn'); assert.equal(n.length, 1);
+    assert.match(n[0].text, /^offcli called a tool of its own \(Read\) although its entry says its own tools are off\. Norn ended the turn\. .*offcli now takes the chat only while Settings › Chat raw shell is on, until its entry in project\.json is changed\.$/);
+    const raw = fs.readFileSync(markFile(p), 'utf8'), m = JSON.parse(raw);
+    assert.deepEqual(Object.keys(m), ['offcli']); assert.equal(m.offcli.tool, 'Read'); assert.equal(m.offcli.entry, entryOf(OFF));
+    assert.ok(!raw.includes(KEY)); assert.ok(!raw.includes('"env"'));
+  } finally { await chat.close(); }
+});
+
+test('S8b (o) after it: the next send is refused with the seat words, as toolsWhy gives them; a mark on file refuses createChat before the lease', async () => {
+  const p = offProj(), chat = await mkOff(p);
+  try {
+    await breach(p, chat);
+    assert.throws(() => chat.send('again'), e => SEAT.test(e.message));
+    assert.match(toolsWhy('off', 'off', breachOf(p, 'offcli')), SEAT);
+  } finally { await chat.close(); }
+  const q = offProj(), starts = []; writeMark(q.state, OFF);
+  await assert.rejects(mkOff(q, { starts }), e => SEAT.test(e.message));
+  assert.ok(!fs.existsSync(path.join(q.state, 'chat', 'chat.lock'))); assert.equal(starts.length, 0);
+});
+
+test('S8b (p) a Norn tool is no breach: ok, no mark', async () => {
+  const p = offProj(), starts = [], chat = await mkOff(p, { starts });
+  try {
+    assert.equal((await sayIdle(chat, 'tool mcp__norn__norn_boot')).ok, true); assert.ok(starts[0].includes('--no-tools'));
+    assert.ok(kinds(p, 'tool').some(l => l.name === 'mcp__norn__norn_boot')); assert.ok(!fs.existsSync(markFile(p))); assert.equal(breachOf(p, 'offcli'), null);
+  } finally { await chat.close(); }
+});
+
+test('S8b (q) raw shell on: the first tool of its own still marks and ends the turn; the seat answers on; a second call ends ok', async () => {
+  const p = offProj(), chat = await mkOff(p, { rawShell: 'on' });
+  try {
+    assert.equal((await breach(p, chat)).subtype, 'breach');
+    assert.equal((await sayIdle(chat, 'hello')).ok, true); assert.equal(kinds(p, 'text').at(-1).text, 'said hello');
+    assert.equal((await sayIdle(chat, 'tool Read')).ok, true);
+    assert.equal(kinds(p, 'norn').length, 1); assert.equal(kinds(p, 'segment').length, 1);
+  } finally { await chat.close(); }
+});
+
+test('S8b (r) an entry at none, raw shell on: a tool of its own is no breach', async () => {
+  const p = offProj(NONE_AT), starts = [], chat = await mkOff(p, { rawShell: 'on', starts });
+  try {
+    assert.equal((await sayIdle(chat, 'tool Read')).ok, true); assert.ok(!fs.existsSync(markFile(p)));
+    assert.ok(!starts[0].some(a => a === '--no-tools' || a === '{tools_off}'), starts[0].join(' '));
+  } finally { await chat.close(); }
+});
+
+test('S8b (s) the way back: another tools_off in the same entry is a new claim - no mark, the seat taken with raw shell off', async () => {
+  const p = offProj({ ...OFF, chat: { ...oc, tools_off: ['--no-tools', '--none-at-all'] } }); writeMark(p.state, OFF);
+  assert.equal(breachOf(p, 'offcli'), null);
+  const starts = [], chat = await mkOff(p, { starts });
+  try { assert.equal((await sayIdle(chat, 'hi')).ok, true); assert.ok(starts[0].includes('--none-at-all')); } finally { await chat.close(); }
+});
+
+async function servedOff(mark, go) {
+  const f = await fixture({ project: { executors: { offcli: OFF } }, budget: { chat_model: 'claude-sonnet-5-5', controller_executors: ['offcli', 'claude'], chat_raw_shell: 'off' },
+    dash: { env: { ...process.env, NORN_TEST_KEY: KEY }, chatSpawnFn: guarded([]), chatIdleMs: 60000 } });
+  try { if (mark) writeMark(f.pa.state, OFF); return await go(f); } finally { await f.done(); }
+}
+test('S8b (v) the server, raw shell off: an entry at off is a seat with tools off; with its mark it is greyed (tools) with the seat words and no tools key', async () => {
+  await servedOff(false, async f => {
+    const r = await rowOf(f, 'offcli'); assert.deepEqual([r.ok, r.tools], [true, 'off']);
+    assert.ok(!Object.hasOwn(await rowOf(f, 'claude'), 'tools'));
+  });
+  await servedOff(true, async f => {
+    const r = await rowOf(f, 'offcli'); assert.deepEqual([r.ok, r.cause, Object.hasOwn(r, 'tools')], [false, 'tools', false]); assert.match(r.why, SEAT);
+  });
+});
+
+test('S8b (w) a message that waits while the breach turn runs is not given to the marked seat: no start after the turn, one stop (spawn) with the seat words', async () => {
+  const p = offProj(), chat = await mkOff(p);
+  try {
+    const stop = next(chat, l => l.kind === 'stop');
+    chat.send('tool Read'); assert.equal(chat.send('then this').queued, true);
+    const s = await stop, ls = lines(p), ti = ls.findIndex(l => l.kind === 'turn');
+    assert.equal(s.why, 'spawn'); assert.match(s.err, SEAT);
+    assert.equal(ls[ti].subtype, 'breach'); assert.ok(!ls.slice(ti).some(l => l.kind === 'start')); assert.equal(kinds(p, 'stop').length, 1);
+  } finally { await chat.close(); }
+});
+
+// a tool's name is text the CLI prints (a model can call a tool by any name): it reaches the thread, the mark and the picker only cleaned
+test('S8b (x) a tool\'s name is the CLI\'s text: the Norn line, the mark and the seat words carry it cleaned (letters, digits, _ . : / -) and cut at 64', async () => {
+  for (const [name, clean] of [['<b>"x"</b>', '?b??x??/b?'], ['R'.repeat(200), 'R'.repeat(64)]]) {
+    const p = offProj(), chat = await mkOff(p);
+    try {
+      const t = await say(chat, `tool ${name}`); await until(() => !chat.status().running, 'no process'); await until(() => fs.existsSync(markFile(p)), 'the mark file');
+      assert.equal(t.subtype, 'breach');
+      assert.ok(kinds(p, 'norn')[0].text.startsWith(`offcli called a tool of its own (${clean}) although`), kinds(p, 'norn')[0].text.slice(0, 140));
+      const raw = fs.readFileSync(markFile(p), 'utf8'); assert.equal(JSON.parse(raw).offcli.tool, clean); assert.ok(!raw.includes('<b>'));
+      assert.ok(toolsWhy('off', 'off', breachOf(p, 'offcli')).startsWith(`it called a tool of its own (${clean}, `));
+    } finally { await chat.close(); }
+  }
+  // a mark file is read as it stands (a hand edit): its tool and its day are cleaned where the words are made
+  assert.ok(toolsWhy('off', 'off', { ts: '<u>1</u>-and-more', tool: `<i>${'y'.repeat(90)}` }).startsWith(`it called a tool of its own (?i?${'y'.repeat(61)}, ?u?1?/u?-a) although`));
+});
+
+test('S8b (y) a breach.json that holds no object (a hand edit) is no mark: one warning names the file, and the next mark is written whole', async () => {
+  const p = offProj(), warned = [], on = w => warned.push(String(w.message));
+  fs.mkdirSync(path.dirname(markFile(p)), { recursive: true }); fs.writeFileSync(markFile(p), '[]');
+  process.on('warning', on);
+  try {
+    const chat = await mkOff(p);
+    try { assert.equal((await say(chat, 'tool Read')).subtype, 'breach'); } finally { await chat.close(); }   // close waits for the mark's write
+    assert.equal(JSON.parse(fs.readFileSync(markFile(p), 'utf8')).offcli?.tool, 'Read');
+    assert.equal(warned.filter(w => w.includes('breach.json') && /read as no mark/.test(w)).length, 1, warned.join(' | '));
+  } finally { process.off('warning', on); }
 });

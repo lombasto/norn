@@ -450,3 +450,16 @@ test('RM-b-110 (h) a message that waits with no roll: the next start asks one re
   r.line({ kind: 'start' }); assert.equal(r.reads.length, 1, 'the start delivers it: one read');
   r.land(); assert.doesNotMatch(r.live(), /waiting/, 'the next turn\'s live row'); assert.equal(r.reads.length, 1, 'reads: 1');
 });
+// any-controller S8b (RM-b-106, seen in a real window): a breach marks the seat, so the status's seat rows change with no roll and no message
+// waiting - the picker kept the seat free and the sentence of its claim. The turn line of a breach asks one read of the feed
+test('S8b a breach\'s turn line reads the feed once (the seat rows changed); one that comes while a read is out asks again when that lands', async () => {
+  const r = roll(TRUTH); await r.h.view.open('p'); r.h.view.status({ busy: true, running: true });
+  r.line({ kind: 'norn', text: 'x called a tool of its own (Read) although its entry says its own tools are off.' }); assert.deepEqual(r.reads, [], 'the Norn line asks nothing');
+  r.line({ kind: 'turn', ok: false, subtype: 'breach' }); assert.deepEqual(r.reads, ['p'], 'the breach\'s turn line: one read');
+  r.land(); assert.equal(r.reads.length, 1, 'its answer asks no more');
+  r.line({ kind: 'turn', ok: false, subtype: 'interrupted' }); r.line({ kind: 'turn', ok: true }); assert.equal(r.reads.length, 1, 'another turn end asks nothing');
+  // a read is out (a roll's end) when the breach's line comes: its answer may be older than the mark
+  r.h.view.status({ busy: true, rolling: 'takeover', queued: 1, since: null }); r.line({ kind: 'segment', n: 3, why: 'takeover' }); assert.equal(r.reads.length, 2, 'the roll\'s end: a read out');
+  r.line({ kind: 'turn', ok: false, subtype: 'breach' }); assert.equal(r.reads.length, 2, 'none beside the one out');
+  r.land(); assert.equal(r.reads.length, 3, 'asked again as it lands'); r.land(); assert.equal(r.reads.length, 3, 'once');
+});

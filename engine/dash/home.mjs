@@ -532,6 +532,8 @@ export function sentState(st = {}, sent = null, now = Date.now()) {
   if (!sent || st.handing_off || (['settings', 'takeover'].includes(st.rolling) && !st.since)) return { ...own, sent };
   return st.queued ? { text: 'sent / waiting for the controller to start', cls: 'small chat-live', sent } : { text: 'sent / no turn is running', cls: 'mute small', sent };
 }
+// any-controller S8b: a seat that sits on its entry's word that its own tools are off (the seat row's tools) - the picker says what Norn checks of it
+const claimNote = seat => (seat?.tools === 'off' ? ` ${esc(seat.label)} says its own tools are off. Norn cannot check that: it watches the tool calls ${esc(seat.label)} prints and ends the turn at the first one that is not a Norn tool.` : '');
 /** chatHead's executor / model / effort picker (R1; RM-b-106 S1 the executor): the chip opens the three, from the next turn. S5: a chat with no
  *  seat (no member of the list can run, nothing picked) reads "no executor", the reason first in the pop-over */
 function chatPicker(st, sl, open) {
@@ -550,7 +552,7 @@ function chatPicker(st, sl, open) {
     ${ch ? `<div class="hpick-row">${seats.length ? `<label class="small">executor <select id="pick-executor">${exOpt}</select></label>` : ''}${none ? '' : `<label class="small">model <select id="pick-model">${opt(seat?.models ?? ch.models ?? [], st.model, SHORT)}</select></label>`}<label class="small">effort <select id="pick-effort">${opt(ch.efforts || [], st.effort, x => x)}</select></label></div>
     <div class="acts"><button type="button" class="primary" data-act="chat-pick">${icon('tick')}Use from the next turn</button><button type="button" data-act="chat-default"${pk || st.executor !== st.first ? '' : ' disabled title="this is the first choice in Settings already"'}>${icon('pin')}Make this the default</button></div>`
     : '<div class="small mute">the chat\'s model or effort in Settings is not valid: see Settings › Controller chat</div>'}
-    <div class="small mute">A new model or effort keeps the conversation. A new executor takes over from a hand-off: the open threads and the last turns go to it. In the box: /model, /effort - and / for every command.${seat?.style === 'cold' ? ` ${esc(seat.label)} keeps no session: every message is a fresh run that Norn gives the last turns.` : ''}</div>
+    <div class="small mute">A new model or effort keeps the conversation. A new executor takes over from a hand-off: the open threads and the last turns go to it. In the box: /model, /effort - and / for every command.${seat?.style === 'cold' ? ` ${esc(seat.label)} keeps no session: every message is a fresh run that Norn gives the last turns.` : ''}${claimNote(seat)}</div>
     <div class="small hshell">${esc(sl.long)}</div><div class="acts"><button type="button" class="ghost" data-act="open-setting" data-setting="chat_raw_shell">${icon('gear')}open that setting</button></div></div></details>`;   // B6: its own row under the paragraph (it hung at the end and wrapped with its last words)
 }
 // C5 cost line: tokens are counted (per turn), the weekly % is an estimate (~); API-equivalent $ only in the hover (not money on a plan).

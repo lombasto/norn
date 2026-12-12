@@ -59,8 +59,8 @@ const PRESET_PROOF = {
   amp: { resume: 'amp threads continue' },
 };
 
-// any-controller S8a: a chat block (chat.new / chat.resume) is a command line too - each flag in it is in the recorded --help
-const chatFlagsOff = (p, h) => [...(p.chat?.new || []), ...(p.chat?.resume || [])].filter(a => a.startsWith('-')).map(a => a.split('=')[0]).filter(t => !inHelp(h, t));
+// any-controller S8a: a chat block (chat.new / chat.resume; S8b: and chat.tools_off) is a command line too - each flag in it is in the recorded --help
+const chatFlagsOff = (p, h) => [...(p.chat?.new || []), ...(p.chat?.resume || []), ...(p.chat?.tools_off || [])].filter(a => a.startsWith('-')).map(a => a.split('=')[0]).filter(t => !inHelp(h, t));
 test('kill criterion: every preset command line (each mode) uses only flags and values its recorded --help shows', () => {
   const ps = loadPresets();
   for (const [n, p] of Object.entries(ps)) {
@@ -153,6 +153,13 @@ test('S8a (k) no shipped preset has a chat block or a chat seat; the kill criter
   const d = presetDir(q), p = loadPresets(d).bad;
   assert.deepEqual(chatExecutors(expandPresets({ executors: { q: { preset: 'bad', exe: process.execPath, model: 'm', caps: { chat: 'cold' } } } }, d)).filter(c => c.typed).map(c => c.style), ['cold'], 'an entry of it is a cold seat');
   assert.deepEqual(chatFlagsOff(p, help(p.source.fixture.replace(/\.txt$/, ''))), ['--no-such-flag']);
+});
+
+test('S8b (t) the kill criterion reads chat.tools_off too: --no-such-off is named', () => {
+  const q = okPreset();
+  q.chat = { new: ['-p', '{tools_off}'], tools_off: ['--no-such-off'], events: 'plain', system: { file: 'QWEN.md' }, mcp: { file: '.qwen/settings.json' } };
+  const p = loadPresets(presetDir(q)).bad;
+  assert.deepEqual(chatFlagsOff(p, help(p.source.fixture.replace(/\.txt$/, ''))), ['--no-such-off']);
 });
 
 // ---------- piece 3: a preset (or a project entry) with an unknown cap or a mode its caps lack is refused at load ----------
