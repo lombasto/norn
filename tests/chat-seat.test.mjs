@@ -14,6 +14,7 @@ import { threadFile } from '../engine/lib/chatact.mjs';
 import { sessionsOn } from '../engine/lib/instructions.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 import { fixture } from './helpers/dash-fixture.mjs';
+import { openPage, skipWhy } from './helpers/cdp.mjs';
 
 const OTHER = { type: 'claude-compatible', runner: 'fake', base_url: 'http://127.0.0.1:9', api_key_env: 'NORN_TEST_KEY', model: 'other-model' };
 const EXECUTORS = { other: OTHER, nochat: { type: 'cli', exe: 'nochat-cli' }, oai: { type: 'openai-compatible', base_url: 'http://127.0.0.1:9', api_key_env: 'NORN_TEST_KEY', model: 'o-1' } };
@@ -134,4 +135,29 @@ test('S1 r2 a picked executor that cannot take the seat: an attach writes no seg
     assert.equal(spawned.length, 0, '(b) no process');
     assert.throws(() => chat.send('hi'), e => e.status === 400 && e.message.includes(why), '(c) a send says why');
   } finally { off(); await chat.close(); }
+});
+
+// ---------- round 3 (a real-window trial): the window keeps the open picker's selects across a redraw (cwindow.mjs headPaint). After a
+// switch of executor the kept model is no option of the new list: the select showed blank and the next "Use from the next turn" sent '' ----------
+test('S1 r3 the browser: after a pick of another executor the model select shows its model, and a second "Use from the next turn" (another effort) is taken', { skip: skipWhy, timeout: 180000 }, async () => {
+  const f = await fixture({ project: { executors: { other: OTHER } }, dash: { env: { ...process.env, NORN_TEST_KEY: 'k' } } }); let pg;
+  try {
+    pg = await openPage([1440, 900]);
+    await pg.go(`${f.url}/?project=kestrel&tab=lanes`);
+    await pg.ev(`localStorage.setItem('meta-cw', JSON.stringify({ mode: 'floating', open: 'floating' })), true`);
+    await pg.go(`${f.url}/?project=kestrel&tab=lanes`);
+    assert.ok(await pg.until(`document.body.dataset.ready === 'lanes' && document.getElementById('cwin')?.dataset.mode === 'floating'`, 90000), 'Lanes painted with the window open');
+    await pg.ev(`document.querySelector('#cwin [data-cwp="more"]').click(), true`);
+    assert.ok(await pg.until(`!!document.querySelector('#cwin .cw-chead:not([hidden]) #pick-executor')`, 20000), 'the "..." shows the picker with its executor select');
+    await pg.ev(`document.querySelector('#cwin details.hpick').open = true`);
+    const choose = (id, v) => pg.ev(`(s => { s.value = ${JSON.stringify(v)}; s.dispatchEvent(new Event('change', { bubbles: true })); return true; })(document.querySelector('#${id}'))`);
+    const press = () => pg.ev(`document.querySelector('#cwin [data-act=chat-pick]').click(), true`), chip = re => pg.until(`(t => ${re}.test(t) && t)(document.querySelector('#cwin .hpick summary').textContent)`, 20000);
+    await choose('pick-executor', 'other'); await press();
+    assert.match(await chip('/other-model/'), /other · other-model/, 'the chip names the picked executor and its model');
+    assert.deepEqual(await pg.ev(`(s => [s.value, [...s.options].map(o => o.value)])(document.querySelector('#pick-model'))`), ['other-model', ['other-model']], 'the model select shows the new executor\'s model, not a blank');
+    assert.equal(await pg.ev(`document.querySelector('#pick-executor').value`), 'other', 'the executor select keeps the pick');
+    await choose('pick-effort', 'high'); await press();
+    assert.match(await chip('/high/'), /other · other-model · high/, 'the second pick is taken (the page sent a model the executor has)');
+    assert.equal((await f.get('/api/home?project=kestrel')).data.status.pick.effort, 'high');
+  } finally { await pg?.close(); await f.done(); }
 });
