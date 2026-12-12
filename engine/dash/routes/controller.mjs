@@ -4,7 +4,7 @@
 // the chat processes. server.mjs loads it with every module of the folder. It imports neither server.mjs nor another route module.
 import fs from 'node:fs';
 import path from 'node:path';
-import { createChat, readThread, readThreadA, threadFlushed, threadState, chatSeat, chatWalk, seatWhy, chatCost, chatPick, chatCommands, NORN_COMMANDS, CONTEXT_DEFAULT } from '../../lib/chat.mjs';
+import { createChat, readThread, readThreadA, threadFlushed, threadState, chatSeat, chatWalk, seatWhy, toolsWhy, chatCost, chatPick, chatCommands, NORN_COMMANDS, CONTEXT_DEFAULT } from '../../lib/chat.mjs';
 import { ActError, showRoots, outboxDir } from '../../lib/chatact.mjs';
 import { loadCatalogue, coordinatorModels, isCoordinatorModel } from '../../lib/models.mjs';
 import { RUN_ID_RE } from '../../lib/records.mjs';
@@ -15,7 +15,7 @@ import { limitLines } from '../../lib/limitgate.mjs';
 import { stopsCheckins } from '../../lib/pausemode.mjs';
 import { readdirA } from '../../lib/fsnap.mjs';
 import { homeEvents, checkinFull, HARNESS } from '../home.mjs';
-import { chatExecutors } from '../../lib/harness/index.mjs';
+import { chatExecutors, capsOf } from '../../lib/harness/index.mjs';
 import { BUILTIN, typedExe, isCli, providerEnv } from '../../lib/executors.mjs';
 import { parseLedgerLine } from '../ledger.mjs';
 import { isNeed, needsYou } from '../terms.mjs';
@@ -34,18 +34,20 @@ export default cx => {
     return b;
   }
   // RM-b-106 S1: the chat's executors (harness chatExecutors), each with its exe, its models and whether it can take the seat now (why not, in
-  // plain words; S5: its cause, exe or signin). The built-in claude offers the coordinator models (its default the Settings row's) and the
+  // plain words; S5: its cause, exe or signin; S7: tools - Norn cannot hold its own tools under rawShell, the Settings row read live: no install
+  // fixes that, so it comes first). The built-in claude offers the coordinator models (its default the Settings row's) and the
   // catalogue's Claude aliases that name one (so /model fable cannot reach a model the row does not offer); a typed entry its own model
-  function chatSeats(p, cat, model) {
+  function chatSeats(p, cat, model, rawShell) {
     return chatExecutors(p).map(c => {
       const x = c.typed ? p.executors[c.name] : null, label = x ? c.name : HARNESS[c.family] ?? c.name, own = c.family === 'claude' && !x;
       // an unset path is the family's command on PATH (as before); a cli entry names its own; the fake chat runs on node
       const exe = c.family === 'fake' ? process.execPath : (x ? typedExe(x, machine) : machine[c.family]?.exe) || (x && isCli(x) ? null : c.family);
       const missing = x?.api_key_env ? providerEnv(x, cliEnv).missing : null, models = own ? coordinatorModels(cat) : [x ? x.model : BUILTIN[c.name].model].filter(Boolean);
-      const why = !exe ? `no executable found for ${label} (set its exe in project.json)` : missing ? `its key variable ${missing} is not set` : null;
+      const held = toolsWhy(capsOf(c.name, x ?? undefined)?.chat_tools, rawShell);
+      const why = held ?? (!exe ? `no executable found for ${label} (set its exe in project.json)` : missing ? `its key variable ${missing} is not set` : null);
       const alias = own ? Object.fromEntries(Object.entries(cat.aliases.claude).filter(([, id]) => isCoordinatorModel(cat, id))) : {};
       // S2: its chat style goes to the page too (chatview's words for a message that waits)
-      return { name: c.name, label, style: c.style, ok: !why, ...(why ? { why, cause: exe ? 'signin' : 'exe' } : {}), models, model: own ? model : models[0] ?? null, alias, exe };
+      return { name: c.name, label, style: c.style, ok: !why, ...(why ? { why, cause: held ? 'tools' : exe ? 'signin' : 'exe' } : {}), models, model: own ? model : models[0] ?? null, alias, exe };
     });
   }
   const chats = new Map();
@@ -54,11 +56,12 @@ export default cx => {
     if (!isCoordinatorModel(cat, model) || !EFFORTS.includes(effort)) throw fail(400, 'Invalid chat model or effort in the machine budget');
     // S5 the walk (chat.mjs chatWalk): the first member of Settings › Controller executors that is a seat of this chat and can run; with no
     // seat (why) the chat is made all the same, so that a pick can seat it
-    const seats = chatSeats(p, cat, model), list = b.controller_executors, { seat, skipped, why } = chatWalk(list, seats);
+    const rawShell = ['off', 'ask', 'on'].includes(b.chat_raw_shell) ? b.chat_raw_shell : 'off';   // S7: read before the seats (a seat Norn cannot hold needs on)
+    const seats = chatSeats(p, cat, model, rawShell), list = b.controller_executors, { seat, skipped, why } = chatWalk(list, seats);
     return { list, executor: seat?.name ?? null, skipped, ...(why ? { why } : {}),
       exe: seat?.exe, model: seat?.model ?? null, effort,
       idleMs: o.chatIdleMs ?? (Number.isInteger(b.chat_idle_min) && b.chat_idle_min > 0 ? b.chat_idle_min * 60000 : undefined),
-      rawShell: ['off', 'ask', 'on'].includes(b.chat_raw_shell) ? b.chat_raw_shell : 'off', context: { ...CONTEXT_DEFAULT, ...(b.policy?.context?.controller || {}) },
+      rawShell, context: { ...CONTEXT_DEFAULT, ...(b.policy?.context?.controller || {}) },
       wakeCap: b.policy?.chat?.wakes_per_hour,   // E1: the Settings row, live (the chat's own p.policy is the copy it was made with)
       // what the picker / /model / /effort may choose (the seat's own models and aliases, the efforts), the usage estimate for /cost
       choices: { models: seat?.models ?? [], efforts: EFFORTS, alias: seat?.alias ?? {}, executors: seats }, perPct: b.usd_per_pct || null };

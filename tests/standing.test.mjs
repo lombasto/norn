@@ -11,7 +11,7 @@ import { transcriptHead, splitParts, measureRun, roleOfRun, standingRuns, standi
   profileDrops, toolsUsed, droppedButUsed, keptMcp, toolKey } from '../engine/lib/standing.mjs';
 import { profileOf, PROFILE_DEFAULTS } from '../engine/lib/launchpolicy.mjs';
 import { ADAPTERS } from '../engine/lib/harness/index.mjs';
-import { chatReadSettings } from '../engine/lib/chatact.mjs';
+import { chatReadSettings, chatTools } from '../engine/lib/chatact.mjs';
 import { buildCommand } from '../engine/lib/runs.mjs';
 
 after(cleanTmp);
@@ -163,9 +163,9 @@ test('profiles: "full" (default) adds no flag - the command stays byte-same, wor
   const ro = buildCommand({ ...spec, readonly: true, profile: { name: 'lean', ...PROFILE_DEFAULTS.lean } }).args;
   assert.equal(ro.filter(x => x === '--disallowedTools').length, 1, 'one --disallowedTools list');
   assert.match(ro[ro.indexOf('--disallowedTools') + 1], /^Bash,.*Artifact,Workflow/);
-  const chat = ADAPTERS.claude.chatCommand({ exe: 'claude', model: 'm', effort: 'e', session_id: 's', readGuard: chatReadSettings(), profile: { name: 'lean', ...PROFILE_DEFAULTS.lean } }).args;
+  const chat = ADAPTERS.claude.chatCommand({ exe: 'claude', model: 'm', effort: 'e', session_id: 's', readGuard: chatReadSettings(), tools: chatTools(), profile: { name: 'lean', ...PROFILE_DEFAULTS.lean } }).args;
   assert.equal(chat.filter(x => x === '--disallowedTools').length, 1); assert.equal(chat.filter(x => x === '--strict-mcp-config').length, 1);
-  assert.deepEqual(ADAPTERS.claude.chatCommand({ exe: 'claude', model: 'm', effort: 'e', session_id: 's', readGuard: chatReadSettings(), profile: { name: 'full' } }).args, ADAPTERS.claude.chatCommand({ exe: 'claude', model: 'm', effort: 'e', session_id: 's', readGuard: chatReadSettings() }).args);
+  assert.deepEqual(ADAPTERS.claude.chatCommand({ exe: 'claude', model: 'm', effort: 'e', session_id: 's', readGuard: chatReadSettings(), tools: chatTools(), profile: { name: 'full' } }).args, ADAPTERS.claude.chatCommand({ exe: 'claude', model: 'm', effort: 'e', session_id: 's', readGuard: chatReadSettings(), tools: chatTools() }).args);
 });
 
 // proc-hygiene (4): every worker loaded the owner's Ansys / agentmemory MCP servers. Strict under a lean / named profile (DEC-30: full

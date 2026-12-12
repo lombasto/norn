@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { handle, context, TOOLS, refusal } from '../engine/lib/mcp.mjs';
-import { tierOf, promptTier, cliPlan, gitPlan, GIT_VERBS, drain, approvalsDir, outboxDir, readVerdict, threadFile, decide, chatReadSettings } from '../engine/lib/chatact.mjs';
+import { tierOf, promptTier, cliPlan, gitPlan, GIT_VERBS, drain, approvalsDir, outboxDir, readVerdict, threadFile, decide, chatReadSettings, chatTools, READ_LINES, READ_CHARS, READ_BYTES, SEARCH_FILE_BYTES, HIT_CHARS } from '../engine/lib/chatact.mjs';
 import { createChat, readThread } from '../engine/lib/chat.mjs';
 import { homeEvents, renderThread } from '../engine/dash/home.mjs';
 import { record, loadState } from '../engine/lib/records.mjs';
@@ -31,7 +31,7 @@ const fakeCli = calls => (argv, env, out) => { calls.push({ argv, role: env.META
 test('C3 role and tier table: profile chat = controller tools + norn_show, norn_cli, norn_approve; the tiers of SPEC sec. 3', async () => {
   const ctl = names('controller'), chat = names('chat');
   // lane-collide S2a: the chat applies a collide remedy through norn_cli (its tier is the case's cell), not norn_collide
-  assert.deepEqual([...chat].sort(), [...ctl.filter(n => n !== 'norn_collide'), 'norn_show', 'norn_cli', 'norn_approve', 'norn_git', 'norn_remind', 'norn_order'].sort());
+  assert.deepEqual([...chat].sort(), [...ctl.filter(n => n !== 'norn_collide'), 'norn_show', 'norn_cli', 'norn_approve', 'norn_git', 'norn_remind', 'norn_order', 'norn_read', 'norn_search'].sort());
   assert.ok(ctl.length <= 16 && !ctl.includes('norn_cli'), 'the controller profile stays as it is');
   assert.match(refusal('chat', { META_RUN_ID: 'RUN-1' }), /refused/); assert.match(refusal('chat', { META_ROLE: 'checkin' }), /refused/); assert.equal(refusal('chat', {}), null);
   const cli = args => ['norn_cli', { args }];
@@ -176,10 +176,10 @@ test('C3 send(): a start that throws leaves no orphan owner line (C2 finding)', 
 });
 
 test('C3 golden: the claude chat command names norn_approve as its permission prompt tool and the MCP profile is chat', () => {
-  const c = adapterFor('claude'), cmd = c.chatCommand({ exe: 'claude', model: 'm', effort: 'e', session_id: 's', mcp: { name: 'norn', command: 'node', args: ['meta', 'mcp', '--profile', 'chat'] }, cwd: '/c', readGuard: chatReadSettings() });
+  const c = adapterFor('claude'), cmd = c.chatCommand({ exe: 'claude', model: 'm', effort: 'e', session_id: 's', mcp: { name: 'norn', command: 'node', args: ['meta', 'mcp', '--profile', 'chat'] }, cwd: '/c', readGuard: chatReadSettings(), tools: chatTools() });
   assert.equal(cmd.args[cmd.args.indexOf('--permission-prompt-tool') + 1], 'mcp__norn__norn_approve');
   assert.ok(Number(cmd.env.MCP_TOOL_TIMEOUT) > 30 * 60000, 'a tool call may wait out the 30 min tap');
-  assert.equal(c.chatCommand({ exe: 'claude', model: 'm', effort: 'e', session_id: 's', cwd: '/c', readGuard: chatReadSettings() }).args.includes('--permission-prompt-tool'), false, 'no MCP, no prompt tool');
+  assert.equal(c.chatCommand({ exe: 'claude', model: 'm', effort: 'e', session_id: 's', cwd: '/c', readGuard: chatReadSettings(), tools: chatTools() }).args.includes('--permission-prompt-tool'), false, 'no MCP, no prompt tool');
 });
 
 test('C3 endpoints: POST /api/chat/approve and /api/chat/undo - token-guarded buttons, no model in between; a second tap / undo is 409', async () => {
@@ -229,15 +229,20 @@ test('chat: norn collide by tier - the cell of the case decides; the tap is the 
 // controller-window S0 (PLAN sec. 4 "Never reachable from a chat"): the read tools are judged by real path; fake secrets only
 const secretTree = () => {
   const s = mkTmp('meta-s0-', 'p'), root = path.join(path.dirname(path.dirname(s)), 'repo'), put = (f, t = 'x') => { fs.mkdirSync(path.dirname(path.join(root, f)), { recursive: true }); fs.writeFileSync(path.join(root, f), t); };
-  put('src/a.txt'); put('local/budget.json', '{"fake":1}'); put('app/.env', 'FAKE=1'); put('home/.ssh/config'); put('keys/id_ed25519'); put('home/.claude/.credentials.json'); put('home/.codex/auth.json'); put('clean/b.txt');
+  put('src/a.txt', `one\n${NEEDLE} in a clean file\nthree\n`); put('clean/b.txt', `${NEEDLE} again\n`);
+  for (const x of Object.keys(SECRETS)) put(x, `FAKE=${NEEDLE}`);   // S7: a needle in every secret file - a search for it must hit the clean ones only
   return { s, root, f: x => path.join(root, x) };
 };
+// S7: ONE list of the secret files (the S0 rows and the S7 rows): each with the kind its refusal names
+const SECRETS = { 'local/budget.json': /a local\/ folder/, 'app/.env': /a \.env file/, 'home/.ssh/config': /an ssh folder/, 'keys/id_ed25519': /an ssh private key/,
+  'home/.claude/.credentials.json': /credential file/, 'home/.codex/auth.json': /credential file/ };
+const NEEDLE = 'needle-s7-fake-secret';
 const ask = async (ctx, tool_name, input) => JSON.parse(txt(await call(ctx, 'norn_approve', { tool_name, input })));
 
 test('S0 a Read of a file in a local folder from the chat is denied and says why', async () => {
   const { s, f } = secretTree(), d = await ask(ctxOf(s), 'Read', { file_path: f('local/budget.json') });
   assert.equal(d.behavior, 'deny'); assert.match(d.message, /local/); assert.match(d.message, /never reachable from a chat/);
-  for (const x of ['app/.env', 'home/.ssh/config', 'keys/id_ed25519', 'home/.claude/.credentials.json', 'home/.codex/auth.json']) assert.equal((await ask(ctxOf(s), 'Read', { file_path: f(x) })).behavior, 'deny', x);
+  for (const x of Object.keys(SECRETS)) assert.equal((await ask(ctxOf(s), 'Read', { file_path: f(x) })).behavior, 'deny', x);
   // links resolved: a junction named innocently into the local folder is the local folder
   fs.symlinkSync(f('local'), f('src/inner'), 'junction');
   assert.equal((await ask(ctxOf(s), 'Read', { file_path: f('src/inner/budget.json') })).behavior, 'deny', 'a link into local/');
@@ -364,4 +369,125 @@ test('H4 the burn-read reset is a card: norn calib alone (the live reading becom
   await decide(s, card.id, 'approve');
   const r = await p;
   assert.ok(!r.isError, txt(r)); assert.deepEqual(calls[0].argv, ['calib']);
+});
+
+// ---------- any-controller S7: norn_read and norn_search - a chat whose own tools are off reads through Norn (one path check, secretTree's fake secrets) ----------
+const WIN = process.platform === 'win32';
+const rooted = () => { const t = secretTree(); return { ...t, ctx: ctxOf(t.s, { project: { name: 'p', root: t.root } }) }; };
+const outside = s => { const d = path.join(path.dirname(path.dirname(s)), 'elsewhere'); fs.mkdirSync(d, { recursive: true }); fs.writeFileSync(path.join(d, 'o.txt'), `${NEEDLE} outside`); return d; };
+const realFwd = p => fs.realpathSync.native(p).replace(/\\/g, '/');
+const search = (ctx, a) => call(ctx, 'norn_search', a);
+const hitsOf = r => r.structuredContent.hits;
+
+test('S7 (a) norn_read and norn_search are tier 0 and in the chat profile only', () => {
+  for (const t of ['norn_read', 'norn_search']) { assert.equal(tierOf(t, {}), 0, t); for (const p of ['controller', 'checkin', 'worker']) assert.ok(!names(p).includes(t), `${t} is not in ${p}`); }
+});
+
+test('S7 (b) norn_read of a clean file: a window by from and lines, numbered, the real path and the line total in data', async () => {
+  const { ctx, f } = rooted(); fs.writeFileSync(f('clean/ten.txt'), Array.from({ length: 10 }, (_, i) => `line ${i + 1}`).join('\n') + '\n');
+  const r = await call(ctx, 'norn_read', { path: f('clean/ten.txt'), from: 3, lines: 2 });
+  assert.ok(!r.isError, txt(r)); assert.match(txt(r), /^3\tline 3\n4\tline 4\n/); assert.doesNotMatch(txt(r), /line 2\b|line 5/); assert.match(txt(r), /from 5/);
+  const d = r.structuredContent; assert.deepEqual([d.path, d.from, d.to, d.total], [realFwd(f('clean/ten.txt')), 3, 4, 10]);
+  assert.match(txt(await call(ctx, 'norn_read', { path: f('clean/ten.txt') })), /^1\tline 1\n[\s\S]*10\tline 10/);
+});
+
+test('S7 (c) a path that climbs out, lies elsewhere, is relative, drive-relative, UNC or a device spelling is refused for both tools, with no content', async () => {
+  const { s, ctx, f } = rooted(), out = outside(s);
+  const files = [`${f('src')}/../../elsewhere/o.txt`, path.join(out, 'o.txt'), 'src/a.txt', '\\\\server\\share\\o.txt', '//server/share/o.txt', ...(WIN ? ['C:src\\a.txt', `\\\\?\\${path.join(out, 'o.txt')}`, '\\\\.\\NUL'] : [])];
+  const dirs = [`${f('src')}/../../elsewhere`, out, 'src', '\\\\server\\share', '//server/share', ...(WIN ? ['C:src', `\\\\?\\${out}`, '\\\\.\\NUL'] : [])];
+  for (const p of files) { const r = await call(ctx, 'norn_read', { path: p }); assert.ok(r.isError, p); assert.ok(!txt(r).includes(NEEDLE), p); }
+  for (const p of dirs) { const r = await search(ctx, { path: p, text: NEEDLE }); assert.ok(r.isError, p); assert.ok(!txt(r).includes(`${NEEDLE} `), p); }
+  assert.match(txt(await call(ctx, 'norn_read', { path: path.join(out, 'o.txt') })), /outside the roots/);
+  assert.match(txt(await call(ctx, 'norn_read', { path: '//server/share/o.txt' })), /absolute local path/);
+});
+
+test('S7 (d) junctions inside the root to a folder outside the roots and into local/: norn_read through each is refused; a search counts two links and reads behind neither', async () => {
+  const { s, ctx, f, root } = rooted(), out = outside(s);
+  fs.symlinkSync(out, f('src/out'), 'junction'); fs.symlinkSync(f('local'), f('src/inner'), 'junction');
+  const a = await call(ctx, 'norn_read', { path: f('src/out/o.txt') }), b = await call(ctx, 'norn_read', { path: f('src/inner/budget.json') });
+  assert.ok(a.isError); assert.match(txt(a), /outside the roots/); assert.ok(b.isError); assert.match(txt(b), /a local\/ folder/); assert.match(txt(b), /never reachable from a chat/);
+  for (const r of [a, b]) assert.ok(!txt(r).includes(NEEDLE));
+  const q = await search(ctx, { path: root, text: NEEDLE });
+  assert.ok(!q.isError, txt(q)); assert.doesNotMatch(txt(q), /outside|src\/out|src\/inner/); assert.equal(q.structuredContent.passed.links, 2); assert.match(txt(q), /2 links/);
+  assert.ok((await search(ctx, { path: f('src/inner'), text: NEEDLE })).isError, 'its folder is judged by its real path');
+});
+
+test('S7 (e) one list of the secret files: norn_approve denies a Read, norn_read names the kind, a search for the needle hits the clean files only and counts the secret places', async () => {
+  const { ctx, f, root } = rooted();
+  for (const [x, kind] of Object.entries(SECRETS)) {
+    assert.equal((await ask(ctx, 'Read', { file_path: f(x) })).behavior, 'deny', x);
+    const r = await call(ctx, 'norn_read', { path: f(x) });
+    assert.ok(r.isError, x); assert.match(txt(r), kind); assert.match(txt(r), /never reachable from a chat/); assert.ok(!txt(r).includes(NEEDLE), x);
+  }
+  const q = await search(ctx, { path: root, text: NEEDLE });
+  assert.ok(!q.isError, txt(q)); assert.deepEqual(hitsOf(q).map(h => h.split(':')[0]), ['clean/b.txt', 'src/a.txt']);
+  assert.equal(q.structuredContent.passed.secret, Object.keys(SECRETS).length); assert.match(txt(q), new RegExp(`${Object.keys(SECRETS).length} secret places`));
+  assert.match(txt(await search(ctx, { text: NEEDLE })), /src\/a\.txt:2: /, 'the default folder is the project root');
+});
+
+test('S7 (f) Windows: another case, the stream spelling, a trailing dot or space and the 8.3 short name reach no secret content', { skip: !WIN && 'Windows only' }, async t => {
+  const { ctx, f, root } = rooted();
+  for (const x of ['LOCAL\\BUDGET.JSON', 'APP\\.ENV']) { const r = await call(ctx, 'norn_read', { path: `${root}\\${x}` }); assert.ok(r.isError, x); assert.match(txt(r), /never reachable from a chat/, x); }
+  for (const x of ['app\\.env::$DATA', 'app\\.env.', 'app\\.env ']) { const r = await call(ctx, 'norn_read', { path: `${root}\\${x}` }); assert.ok(r.isError, x); assert.ok(!txt(r).includes(NEEDLE), x); }
+  // a named stream of a secret file is a part of that file (.env:Zone.Identifier): judged by the file's own name, on every route
+  let streams = true; try { fs.writeFileSync(`${f('app/.env')}:probe`, `FAKE=${NEEDLE}`); } catch { streams = false; t.diagnostic('this volume has no named streams: the stream spelling is not tried'); }
+  if (streams) for (const x of ['app\\.env:probe', 'app\\.env:probe:$DATA']) {
+    const r = await call(ctx, 'norn_read', { path: `${root}\\${x}` }); assert.ok(r.isError, x); assert.match(txt(r), /a \.env file/, x); assert.ok(!txt(r).includes(NEEDLE), x);
+    assert.equal((await ask(ctx, 'Read', { file_path: `${root}\\${x}` })).behavior, 'deny', x);
+  }
+  const cred = f('home/.claude/.credentials.json'), short = spawnSync('cmd', ['/d', '/c', `for %I in ("${cred}") do @echo %~sI`], { encoding: 'utf8', windowsHide: true, windowsVerbatimArguments: true }).stdout.trim();
+  if (!short || short.toLowerCase() === cred.toLowerCase()) return t.diagnostic('this volume gives no 8.3 short name: the short spelling is not tried');
+  const r = await call(ctx, 'norn_read', { path: short }); assert.ok(r.isError, short); assert.match(txt(r), /credential file/); assert.ok(!txt(r).includes(NEEDLE));
+});
+
+test('S7 (g) norn_read bounds: the default window names the next line, a long line is clipped, the answer stays under its cap; binary, too big and a folder are refused', async () => {
+  const { ctx, f } = rooted();
+  fs.writeFileSync(f('clean/long.txt'), Array.from({ length: 5000 }, (_, i) => `l${i + 1}`).join('\n'));
+  const a = await call(ctx, 'norn_read', { path: f('clean/long.txt') });
+  assert.ok(!a.isError, txt(a)); assert.deepEqual([a.structuredContent.to, a.structuredContent.total], [READ_LINES, 5000]); assert.match(txt(a), new RegExp(`from ${READ_LINES + 1}`));
+  fs.writeFileSync(f('clean/wide.txt'), 'w'.repeat(300000) + '\nnext\n');
+  const w = await call(ctx, 'norn_read', { path: f('clean/wide.txt') });
+  assert.ok(!w.isError, txt(w)); assert.match(txt(w), /clipped/); assert.match(txt(w), /2\tnext/); assert.ok(txt(w).length < 3000);
+  fs.writeFileSync(f('clean/fat.txt'), Array.from({ length: 2000 }, () => 'f'.repeat(1999)).join('\n'));
+  const fat = await call(ctx, 'norn_read', { path: f('clean/fat.txt'), lines: 2000 });
+  assert.ok(!fat.isError); assert.ok(txt(fat).length <= READ_CHARS + 200, String(txt(fat).length)); assert.match(txt(fat), /from \d+/);
+  fs.writeFileSync(f('clean/bin.dat'), Buffer.from([65, 0, 66])); fs.writeFileSync(f('clean/big.txt'), Buffer.alloc(READ_BYTES + 1, 97));
+  const words = [];
+  for (const [p, re] of [[f('clean/bin.dat'), /binary/], [f('clean/big.txt'), /over the .* cap/], [f('clean'), /not a regular file/]]) { const r = await call(ctx, 'norn_read', { path: p }); assert.ok(r.isError, p); assert.match(txt(r), re); words.push(txt(r)); }
+  assert.equal(new Set(words).size, 3);
+});
+
+test('S7 (h) norn_search by glob: forward slashes, nothing of a secret place; a glob that climbs out, is absolute, names a drive, is too long or too wild is refused', async () => {
+  const { ctx, root } = rooted();
+  const r = await search(ctx, { path: root, glob: '**/*.txt' });
+  assert.ok(!r.isError, txt(r)); assert.deepEqual(hitsOf(r), ['clean/b.txt', 'src/a.txt']); assert.ok(txt(r).startsWith(realFwd(root)), 'the folder once, first');
+  for (const [glob, re] of [['../*.txt', /\.\./], ['/etc/*', /absolute/], ['C:/x/*', /drive/], ['C:x*', /drive/], ['a'.repeat(201), /200 characters/], ['*/*/*/*', /wildcards/]]) {
+    const x = await search(ctx, { path: root, glob }); assert.ok(x.isError, glob); assert.match(txt(x), re, glob);
+  }
+  assert.ok((await search(ctx, { path: root })).isError, 'one of glob and text');
+});
+
+test('S7 (i) norn_search by text: path:line: text, ignore_case, max cuts and says so, a long hit is clipped; binary and big files passed over; nothing under .git or node_modules', async () => {
+  const { ctx, f, root } = rooted(), put = (x, t) => { fs.mkdirSync(path.dirname(f(x)), { recursive: true }); fs.writeFileSync(f(x), t); };
+  put('clean/up.txt', `nothing\nXX ${NEEDLE.toUpperCase()} YY\n`); put('clean/wide.txt', 'z'.repeat(400) + NEEDLE + '\n');
+  put('clean/bin.dat', Buffer.concat([Buffer.from(NEEDLE), Buffer.from([0])])); put('clean/big.txt', NEEDLE + 'b'.repeat(SEARCH_FILE_BYTES));
+  put('.git/x.txt', NEEDLE); put('node_modules/m/x.txt', NEEDLE);
+  const r = await search(ctx, { path: root, text: NEEDLE });
+  assert.ok(!r.isError, txt(r)); assert.match(txt(r), /\nclean\/b\.txt:1: needle-s7-fake-secret again\n/);
+  assert.deepEqual(hitsOf(r).map(h => h.split(':')[0]), ['clean/b.txt', 'clean/wide.txt', 'src/a.txt']);
+  const wide = hitsOf(r)[1]; assert.ok(wide.length <= 'clean/wide.txt:1: '.length + HIT_CHARS + 40, wide); assert.match(wide, /clipped/);
+  assert.match(txt(r), /1 file over 1 MiB/); assert.match(txt(r), /1 binary file/); assert.doesNotMatch(txt(r), /\.git\/|node_modules/);
+  assert.ok(hitsOf(await search(ctx, { path: root, text: NEEDLE, ignore_case: true })).some(h => h.startsWith('clean/up.txt:2: ')));
+  const two = await search(ctx, { path: root, text: NEEDLE, max: 2 }); assert.equal(hitsOf(two).length, 2); assert.match(txt(two), /cut at 2 hits/);
+});
+
+test('S7 (j) the work bound: a deadline of 0 cuts at once; the entry cap cuts a tree of 50 files; a text is plain text, never a regular expression', async () => {
+  const { ctx, f, root } = rooted();
+  ctx.searchMs = 0; const z = await search(ctx, { path: root, text: NEEDLE });
+  assert.ok(!z.isError, txt(z)); assert.deepEqual(hitsOf(z), []); assert.match(txt(z), /cut: .*5 s|cut: .*time|longer than/);
+  delete ctx.searchMs; fs.mkdirSync(f('many')); for (let i = 0; i < 50; i++) fs.writeFileSync(f(`many/m${i}.txt`), 'm');
+  ctx.searchEntries = 5; const e = await search(ctx, { path: f('many'), glob: '*' });
+  assert.ok(!e.isError, txt(e)); assert.match(txt(e), /cut: .*entries/); assert.ok(hitsOf(e).length <= 5);
+  delete ctx.searchEntries; fs.writeFileSync(f('clean/re.txt'), `${'a'.repeat(40)}!\nliteral (a+)+$ here\n`);
+  assert.deepEqual(hitsOf(await search(ctx, { path: root, text: '(a+)+$' })), ['clean/re.txt:2: literal (a+)+$ here']);
 });

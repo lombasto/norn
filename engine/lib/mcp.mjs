@@ -22,7 +22,9 @@ import { formatInstructions } from './instructions.mjs';
 import { formatPlan } from './plan.mjs';
 import { checkMail, sendMail, ackMail, formatMail, mailRole } from './mail.mjs';
 import { remindAt, openReminders } from './chatevents.mjs';
-import { tierOf, promptTier, reachRefusal, chatDir, cliPlan, gitPlan, GIT_VERBS, secretOf, ownerSaid, ownerNumber, emit, requestApproval, showRoots, insideRoots, ActError, APPROVAL_MS, CLI_ALLOWED, HOLD_MIN } from './chatact.mjs';
+import { tierOf, promptTier, reachRefusal, chatDir, cliPlan, gitPlan, GIT_VERBS, ownerSaid, ownerNumber, emit, requestApproval, showRoots, rootedPath, ActError, APPROVAL_MS, CLI_ALLOWED, HOLD_MIN,
+  readWindow, searchTree, searchAnswer, READ_LINES, READ_LINES_MAX, SEARCH_HITS, SEARCH_HITS_MAX, SEARCH_MS, SEARCH_ENTRIES } from './chatact.mjs';
+import { globToRe } from './dlvgit.mjs';
 import { readThread } from './chat.mjs';
 import { planOrder, recordOrder, orderResult, markAttached } from './orders.mjs';
 import { splitRepo, projectHome } from './monorepo.mjs';
@@ -191,6 +193,12 @@ export const TOOLS = [
   // controller-window H5: "what is on that branch" without a raw shell - read verbs only, in the roots norn_show may show
   { name: 'norn_git', profiles: CHAT, description: `Read git as an argument list (never a shell): ${GIT_VERBS.join(', ')}. repo: the project root, a run / lane worktree or a folder inside one.`,
     schema: obj({ repo: S.str('absolute path'), args: { type: 'array', items: S.str() } }, ['repo', 'args']), run: gitTool },
+  // any-controller S7: a chat whose own tools are off (caps.chat_tools off) reads files through these two, in the roots norn_show may show
+  { name: 'norn_read', profiles: CHAT, description: `A text file by numbered lines: from (1), lines (${READ_LINES}, at most ${READ_LINES_MAX}). In the roots norn_show may show; never a key or token.`,
+    schema: obj({ path: S.str('absolute path'), from: S.int(1), lines: S.int(1, READ_LINES_MAX) }, ['path']), run: readTool },
+  { name: 'norn_search', profiles: CHAT, description: 'Below a folder (default: the project root): file names by glob, lines holding a plain text, or both. Secret places are passed over.',
+    schema: obj({ path: S.str('absolute folder'), glob: S.str('relative: ** any folders, * inside one name, ? one character'), text: S.str('plain text, never a regular expression'),
+      ignore_case: S.bool, max: S.int(1, SEARCH_HITS_MAX) }), run: searchTool },
   // controller-window H4: a timed promise ("look again in about 6 hrs") as a record the tick fires once, waking this chat - never a sleep or a memory
   { name: 'norn_remind', profiles: CHAT, description: 'A reminder that wakes you once when due: at (UTC) or in (90m, 6h, 1h30m, 2d) with text; cancel REM-n; no arguments = the open ones.',
     schema: obj({ at: S.str('UTC time YYYY-MM-DDTHH:MMZ'), in: S.str('from now: 90m, 6h, 1h30m, 2d'), text: S.str('what to look at then'), cancel: S.str('REM-n') }), run: remindTool },
@@ -665,10 +673,7 @@ function guard(ctx, text, what, q = null) {
 }
 const clip = (t, n) => (String(t).length > n ? String(t).slice(0, n) + ' ...' : String(t));
 function showTool(a, ctx) {
-  if (!path.isAbsolute(a.path) || /^[\\/]{2}/.test(a.path)) bad('path must be an absolute local path');
-  const real = insideRoots(showRoots(ctx.state, ctx.project), a.path);
-  if (!real) bad('outside the roots the chat may show (the project root, its state, the briefs dir, run / lane worktrees and NOTES folders)');
-  const sec = secretOf(real); if (sec) bad(`${fwd(sec.at)}: ${sec.why} - keys and tokens are never reachable from a chat`);   // the excerpt would put it in the thread
+  const real = rootedPath(showRoots(ctx.state, ctx.project), a.path);   // a secret place: refused (the excerpt would put it in the thread)
   let st; try { st = fs.statSync(real); } catch { bad(`${fwd(a.path)} does not exist`); }
   if (!st.isFile()) bad(`${fwd(a.path)} is not a file`);
   const image = /\.(png|jpe?g|webp|gif)$/i.test(real);
@@ -685,10 +690,7 @@ function showTool(a, ctx) {
 export const GIT_MS = 20000, GIT_CAP = 40000;   // a read that hangs (a huge repo, a lock) must not hold the chat; an answer past the cap would flood its context
 function gitTool(a, ctx) {
   const plan = gitPlan(a.args);
-  if (!path.isAbsolute(a.repo) || /^[\\/]{2}/.test(a.repo)) bad('repo must be an absolute local path');
-  const real = insideRoots(showRoots(ctx.state, ctx.project), a.repo, true);
-  if (!real) bad(`${fwd(a.repo)} is outside the roots the chat may read (the project root, its state, the briefs dir, run / lane worktrees and NOTES folders)`);
-  const sec = secretOf(real); if (sec) bad(`${fwd(sec.at)}: ${sec.why} - keys and tokens are never reachable from a chat`);
+  const real = rootedPath(showRoots(ctx.state, ctx.project), a.repo, true, 'repo');
   // --no-optional-locks: status would refresh the index; core.fsmonitor off: no hook program runs for a read; no GIT_* from the
   // server's env (a GIT_DIR / GIT_WORK_TREE there would point git at another repository than the one judged)
   const env = Object.fromEntries(Object.entries({ ...process.env, ...ctx.env }).filter(([k]) => !/^GIT_/i.test(k)));
@@ -700,6 +702,27 @@ function gitTool(a, ctx) {
   const out = String(r.stdout ?? ''), cut = full || out.length > GIT_CAP;
   const note = late ? `\n[cut: git took longer than ${GIT_MS / 1000} s - narrow the command]` : cut ? `\n[cut at ${GIT_CAP} characters - narrow the command (a path, -n, --stat)]` : '';
   return { text: (out.slice(0, GIT_CAP) || `git ${plan.verb}: no output`) + note, data: { repo: fwd(real), verb: plan.verb, cut: cut || late } };
+}
+// any-controller S7: norn_read / norn_search (chatact.mjs reads and walks; the path check is rootedPath's, as norn_show's and norn_git's)
+function readTool(a, ctx) { return readWindow(rootedPath(showRoots(ctx.state, ctx.project), a.path), a.from ?? 1, a.lines ?? READ_LINES); }
+const GLOB_MAX = 200, GLOB_WILD = 3;
+// a glob filters the paths below the judged folder, never steers the walk: short, few wildcards (one test stays short), relative, no way out
+function globOf(g) {
+  if (!g) return null;
+  const s = String(g).replace(/\\/g, '/');
+  if (s.length > GLOB_MAX) bad(`glob: at most ${GLOB_MAX} characters`);
+  if ((s.match(/\*\*|[*?]/g) ?? []).length > GLOB_WILD) bad(`glob: at most ${GLOB_WILD} wildcards (** * ?)`);
+  if (/^[a-z]:/i.test(s)) bad('glob: a drive is refused - the glob is relative to path');
+  if (s.startsWith('/') || path.isAbsolute(s)) bad('glob: an absolute glob is refused - the glob is relative to path');
+  if (s.split('/').includes('..')) bad('glob: a .. part would climb out of the folder - give that folder as path');
+  return globToRe(s);
+}
+function searchTool(a, ctx) {
+  if (!a.glob && !a.text) bad('give glob (file names), text (lines that contain it) or both');
+  const re = globOf(a.glob), at = a.path ?? ctx.project?.root;
+  if (!at) bad('path is required: this chat has no project root');
+  const real = rootedPath(showRoots(ctx.state, ctx.project), at, true);
+  return searchAnswer(real, searchTree(real, { re, text: a.text || null, ignoreCase: !!a.ignore_case, max: a.max ?? SEARCH_HITS, ms: ctx.searchMs ?? SEARCH_MS, entries: ctx.searchEntries ?? SEARCH_ENTRIES }));
 }
 // controller-window H4: set (at | in + text), cancel, or list the open reminders of this chat (chatevents.mjs: the tick fires them, once)
 function remindTool(a, ctx) {
@@ -891,7 +914,7 @@ export function handle(msg, ctx) {
 
 /**
  * The tool context of one server. o: { state, project, profile, client, env, cli(argv, env, out, err) -> exit code } + for profile chat
- * { approvalMs (default 30 min), pollMs, notifyFn({ id, title, body }) (default: norn notify --class ask) }.
+ * { approvalMs (default 30 min), pollMs, notifyFn({ id, title, body }) (default: norn notify --class ask) }; a test sets norn_search's searchMs and searchEntries.
  */
 export function context(o) {
   // setup (machine-scoped) writes as the controller acting in the human's chat; its decide / apply carry the human's words (norn_answer pattern)

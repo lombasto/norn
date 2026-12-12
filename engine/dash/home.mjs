@@ -317,6 +317,8 @@ const HOLD = { sending: 'your send is answered', overlay: 'the open panel is clo
 export const reloadHold = ({ sending = 0, overlay = false, unsaved = false, typing = false } = {}) => (sending ? HOLD.sending : overlay ? HOLD.overlay : unsaved ? HOLD.unsaved : typing ? HOLD.typing : null);
 export const newerLine = hold => `This page is older than the running dashboard · ${!hold ? 'reloading ...' : `it reloads by itself once ${esc(hold)} · <button class="lnk" data-act="reload-keep" title="Reload this page now: ${hold === HOLD.typing ? 'what you typed is kept' : 'your drafts are kept, what is no draft is not'}">reload now</button>`}`;
 export const reloadBtn = `<button class="ghost" data-act="reload-keep">${icon('reload')}Reload (your text is kept)</button>`;   // beside a send refused for good
+// RM-b-106 S5 / S7: why the walk moved the chat off an executor (a takeover by norn's cause; an unknown cause reads as exe)
+const CANT = { exe: 'its program was not found', signin: 'its key is not set', tools: 'Norn cannot hold its own tools while Chat raw shell is not on' };
 function card(e, ctx) {
   const at = fmtTime(e.ts);
   if (e.kind === 'you') return `<div class="who">you · ${at}</div><div class="bubble txt">${block(e.text, ctx)}</div>`;
@@ -332,7 +334,7 @@ function card(e, ctx) {
     const carried = [pl(e.threads, 'open thread', 'open threads'), ...(e.holds ? [pl(e.holds, 'hold', 'holds')] : []), ...(e.cards ? [`${pl(e.cards, 'card', 'cards')} waiting`] : [])].join(', ');
     const link = e.file ? ` · <a href="${esc(docUrl(ctx.project, e.file))}" target="_blank" rel="noopener" title="the hand-off file">hand-off ${esc(e.n)}</a>` : '';
     // S5: the walk moved a segment that held nothing off an executor that cannot run (its cause)
-    const cant = e.by === 'norn' ? ` · ${esc(exLabel(e.from))} cannot run now: ${e.cause === 'signin' ? 'its key is not set' : 'its program was not found'}` : '';
+    const cant = e.by === 'norn' ? ` · ${esc(exLabel(e.from))} cannot run now: ${CANT[e.cause] ?? CANT.exe}` : '';
     if (e.kind === 'takeover') return `<span class="line">${esc(exLabel(e.to))} took over from ${esc(exLabel(e.from))}${e.by === 'owner' ? ' · you picked it' : cant} · ${e.n ? `carried over ${carried}${link}` : 'nothing to carry'} · ${at}</span>`;
     return `<span class="line">new session${e.forced ? ` (forced at ${kTok(e.ctx_from)})` : ''} · carried over ${carried} · context ${kTok(e.ctx_from)} → ${fin(e.ctx_to) ? kTok(e.ctx_to) : '…'}${link} · ${at}</span>`; }
   if (e.kind === 'interrupt') return `<span class="line">stopped by you · ${at}</span>`;

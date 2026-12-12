@@ -9,12 +9,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { adapterFor } from '../engine/lib/harness/index.mjs';
-import { FILE_RO, chatReadSettings } from '../engine/lib/chatact.mjs';
+import { FILE_RO, chatReadSettings, chatTools } from '../engine/lib/chatact.mjs';
 import { handle, context } from '../engine/lib/mcp.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
 const MCP = { name: 'norn', command: '/x/node', args: ['/m/norn.mjs', 'mcp', '--profile', 'chat'] };
-const CHAT_O = { exe: '/x/claude', model: 'm', effort: 'high', session_id: '11111111-2222-4333-8444-555555555555', mcp: MCP, system: 'ROLE', cwd: '/s/chat', addDirs: ['/r/root'], readGuard: chatReadSettings() };
+const CHAT_O = { exe: '/x/claude', model: 'm', effort: 'high', session_id: '11111111-2222-4333-8444-555555555555', mcp: MCP, system: 'ROLE', cwd: '/s/chat', addDirs: ['/r/root'], readGuard: chatReadSettings(), tools: chatTools() };
 const settingsOf = c => { const i = c.args.flatMap((a, k) => (a === '--settings' ? [k] : [])); assert.equal(i.length, 1, 'exactly one --settings'); return JSON.parse(c.args[i[0] + 1]); };
 const entryOf = o => settingsOf(adapterFor('claude').chatCommand({ style: 'stream', ...CHAT_O, ...o })).hooks.PreToolUse[0].hooks[0];
 

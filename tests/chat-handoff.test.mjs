@@ -11,7 +11,7 @@ import path from 'node:path';
 import { createChat, readThread, chatCost } from '../engine/lib/chat.mjs';
 import { HANDOFF_PROMPT } from '../engine/lib/ctxlimit.mjs';
 import { adapterFor } from '../engine/lib/harness/index.mjs';
-import { promptTier, requestApproval, HOLD_MIN, chatReadSettings } from '../engine/lib/chatact.mjs';
+import { promptTier, requestApproval, HOLD_MIN, chatReadSettings, chatTools } from '../engine/lib/chatact.mjs';
 import { record, loadState, holdOf } from '../engine/lib/records.mjs';
 import { handle, context } from '../engine/lib/mcp.mjs';
 import { main } from '../engine/bin/norn.mjs';
@@ -214,7 +214,7 @@ test('C5 settings live: a model / effort change restarts the idle process on the
 });
 
 test('C5 raw shell: off = the shell / edit tools refused by flag and by the prompt; ask = a card; on = allowed (the golden off line is unchanged)', () => {
-  const c = adapterFor('claude'), O = { exe: '/x/claude', model: 'm', effort: 'high', session_id: '11111111-2222-4333-8444-555555555555', cwd: '/s', mcp: { name: 'norn', command: 'n', args: [] }, readGuard: chatReadSettings() };
+  const c = adapterFor('claude'), O = { exe: '/x/claude', model: 'm', effort: 'high', session_id: '11111111-2222-4333-8444-555555555555', cwd: '/s', mcp: { name: 'norn', command: 'n', args: [] }, readGuard: chatReadSettings(), tools: chatTools() };
   const nope = o => o.args[o.args.indexOf('--disallowedTools') + 1] ?? '';
   assert.match(nope(c.chatCommand(O)), /Bash/); assert.match(nope(c.chatCommand({ ...O, rawShell: 'off' })), /Bash/);
   for (const m of ['ask', 'on']) assert.doesNotMatch(nope(c.chatCommand({ ...O, rawShell: m })), /Bash|Edit|Write|PowerShell/, m);
