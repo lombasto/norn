@@ -2,6 +2,7 @@
 // (the thread assembly, the renderers) on a fixture thread; the server parts (/api/home, /api/file with allow-listed roots) on the
 // dashboard fixture; the phone width (390 CSS px: document scrollWidth == viewport width) in a real headless browser when the
 // norn shot launcher (engine/lib/shot.mjs) and a browser are present.
+// lists: engine/dash/**
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
