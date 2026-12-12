@@ -195,12 +195,12 @@ const tag = (cls, word) => `<span class="tag tag-${cls}">${esc(word)}</span>`;
 // inbox-live S3 (owner: "click to select the card itself"): pick = the question can still be answered here, so the card is a radio of
 // its question's group - never drawn selected (the recommended one neither); the page holds the selection (pages/inbox-acts.mjs
 // pickPaint) and the first card takes the Tab until one is selected. data-text = the answer text the card's Answer sends.
-// controller-window I2 (PLAN 3.6): an option's pictures - the real paths GET /api/inbox judged inside the allowed roots, each loaded through
+// controller-window I2 (PLAN 3.6): an option's pictures - its pics.shown, the real paths GET /api/inbox's judge (picOk) let through, each loaded through
 // GET /api/file (never a raw path in the page) as the thread's shots are, with no link of its own (the card is a radio: a tap selects it);
 // the ones it withheld are said, not drawn
-const optPics = (o, q) => (o.images?.length ? `<div class="shots opics">${o.images.map(p => { const u = fileUrl(q.project, p);
+const optPics = (o, q) => (o.pics?.shown.length ? `<div class="shots opics">${o.pics.shown.map(p => { const u = fileUrl(q.project, p);
   return `<figure class="shot"><img src="${esc(u)}" alt="${esc(`(${o.key}) ${base(p)}`)}" loading="lazy"></figure>`; }).join('')}</div>` : '')
-  + (o.images_out ? `<div class="small mute opicsout">${plural(o.images_out, 'picture')} not shown: outside the folders the dashboard may show, missing, or not an image</div>` : '');
+  + (o.pics?.out.length ? `<div class="small mute opicsout">${plural(o.pics.out.length, 'picture')} not shown: outside the folders the dashboard may show, missing, or not an image</div>` : '');
 function optCard(o, rk, q, px, pick, i) {
   const k = o.key, rec = k === rk, cost = o.cost;
   const radio = pick ? ` role="radio" aria-checked="false" tabindex="${i ? -1 : 0}" data-id="${esc(q.id)}" data-text="${esc(`(${k}) ${o.text ?? ''}`)}"` : '';
