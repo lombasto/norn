@@ -67,8 +67,9 @@ export function specPolicy(spec) {
 // ---------- the orders (the hand-off head is ONE copy: the chat's turn and a run's order start with it) ----------
 const head = (ctx, limit) => `NORN HAND-OFF (from Norn, not the owner): this session's context is ${ctx}, past the hand-off point (${limit}).`;
 export const handoffHead = (ctx, c) => head(kTok(ctx), `${c.handoff_k}k`);
-/** the chat's hand-off turn ({ctx} / {limit} filled in by chat.mjs). Its reply goes to chat/handoff-<n>.md, not into the thread. */
-export const HANDOFF_PROMPT = `${head('{ctx}', '{limit}')} After this turn Norn ends
+// RM-b-106 S3: the takeover's head - the owner moves the chat to another executor ({to}: its label)
+const moveHead = to => `NORN HAND-OFF (from Norn, not the owner): the owner is moving this chat to ${to}.`;
+const ORDER = `After this turn Norn ends
 this session and continues the thread in a fresh one that starts from what you write now.
 Reply with the hand-off ONLY - no tool calls, no other text - in markdown with exactly these four headings:
 ## Open threads
@@ -80,6 +81,10 @@ Reply with the hand-off ONLY - no tool calls, no other text - in markdown with e
 ## Next step
 - the one next thing to do
 The records are the memory: name their ids, do not restate them.`;
+/** the chat's hand-off turn ({ctx} / {limit} filled in by chat.mjs). Its reply goes to chat/handoff-<n>.md, not into the thread. */
+export const HANDOFF_PROMPT = `${head('{ctx}', '{limit}')} ${ORDER}`;
+/** S3: the same turn when the chat moves to another executor ({to} filled in by chat.mjs): the same four headings, the same file */
+export const TAKEOVER_PROMPT = `${moveHead('{to}')} ${ORDER}`;
 /** the order a launched run gets at `level` (the hook's additionalContext); stage = its spec's: a landing run (MERGE, resolve) never hands off */
 export function runOrder(level, ctx, c, stage) {
   const landing = isLandingStage(stage);
