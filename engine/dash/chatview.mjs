@@ -19,6 +19,8 @@
 // is read again ONCE when a line that can end it - a takeover's or hand-off's segment line, a start - came since the view last had a status
 // (rolled: the window reads its feed, the truth, the executor and the model too). At such a line a held status asks at once; one that lands
 // later (late) asks when it lands. A read out answers the lines that come before it is back; a status with no end line since asks nothing.
+// any-controller S8b: the turn line of a breach (subtype breach) asks one read whatever the status holds - the seat was marked, so the
+// picker's seat rows are old (the seat still free, the sentence of its claim still there); with a read out it is asked as that one lands.
 import { chatFold, threadRow, renderThread, emptyRow, liveRow, filterCat } from './home.mjs';
 import { esc } from './cells.mjs';
 import { icon } from './icons.mjs';   // cw-looks B4 (F13): the waiting chip's clock
@@ -77,7 +79,7 @@ export function createChatView({ doc = globalThis.document, get, frame = fn => g
   nb.addEventListener('click', () => { latest(); root.focus({ preventScroll: true }); });
   let project = null, fold = chatFold(), cursor = 0, next = 0, loading = null, early = [], st = {}, filter = 'all', side = [], seq = 0;
   const rows = new Map(), liveTools = new Map(), turns = [];   // key -> { e, li }; a tool id -> its row's key (a live start before its line)
-  let stream = null, turn = null, ticker = null, asked = false, late = false;   // stream: the answer being written { li, node, buf, queued }; turn: the open turn record; asked: a read asked, not yet answered (status()); late: an end line came that no read asked after it answers
+  let stream = null, turn = null, ticker = null, asked = false, late = false, seats = false;   // stream: the answer being written { li, node, buf, queued }; turn: the open turn record; asked: a read asked, not yet answered (status()); late: an end line came that no read asked after it answers; seats: a breach's line came while a read was out
   const holds = s => !!(s.rolling || s.handing_off || s.queued);   // a status that says something waits: a line may have ended it
   const held = [];   // written rows a tool start closed before their whole text line came: each line takes the oldest one's place
   const waits = new Set();   // W3: the keys of his rows written while busy and not yet taken by the CLI
@@ -157,6 +159,7 @@ export function createChatView({ doc = globalThis.document, get, frame = fn => g
   }
   function mark(l, r) {   // the chat's state and the turn's record
     if (l.kind === 'start' || (l.kind === 'segment' && ['takeover', 'handoff'].includes(l.why))) { if (holds(st) && !asked) { asked = true; late = false; rolled(); } else late = true; }
+    if (l.kind === 'turn' && l.subtype === 'breach') { if (asked) seats = true; else { asked = true; late = false; rolled(); } }   // any-controller S8b: the seat is marked, the picker's rows are old
     if (l.kind === 'owner') { if (turn && turn.own === undefined) turn.own = now() - turn.enter; busy(st.doing ?? 'thinking'); }
     else if (l.kind === 'tool') busy(`running ${r.add?.name ?? l.name}`);
     else if (l.kind === 'turn' || l.kind === 'stop' || l.kind === 'interrupt' || l.kind === 'norn') {   // the turn's real end (L1: busy is false at its line)
@@ -239,7 +242,7 @@ export function createChatView({ doc = globalThis.document, get, frame = fn => g
     /** the newest words (W1's minimized bar): the answer being written, else the newest row of the owner, the controller or Norn */
     get last() { if (stream) return stream.node.data + stream.buf; for (const li of kids().reverse()) { const e = rows.get(li.dataset?.key)?.e; if (e && WORDS.has(e.kind)) return e.text ?? ''; } return ''; },
     /** the page's read of the chat's state (GET /api/home status): the live row and the state line */
-    status: s => { const again = late && holds(s ?? {}); asked = false; late = false; setState({ ...(s ?? {}) }); follow(); if (again) { asked = true; rolled(); } },   // S2: it may be older than the end line: the read asked now is sent after it
+    status: s => { const again = seats || (late && holds(s ?? {})); asked = false; late = false; seats = false; setState({ ...(s ?? {}) }); follow(); if (again) { asked = true; rolled(); } },   // S2: it may be older than the end line (S8b: than a breach's mark): the read asked now is sent after it
     /** a filter of the page's (HOME_FILTERS): the rows of other categories hide */
     filter(f) { filter = f; const show = filterCat(f); for (const { e, li } of rows.values()) li.hidden = !!show && e.cat !== show; if (stream) stream.li.hidden = !!show && show !== 'chat'; empty(); setState(st); follow(); },
     /** the owner pressed Enter: a new turn record (its own line, first and last character, "working" cleared: ms after this); B9: he asked to see his line, the end */
