@@ -17,7 +17,7 @@ export const ICONS = {
   inbox: '<path d="M1.5 9.5h4l1 2h3l1-2h4v4h-13zM1.5 9.5l2-7h9l2 7"/>',   // the house tray: the window's Inbox (its head's button, the sheet's tab)
   chat: '<path d="M2.5 3h11v8H7.2l-2.7 2.6V11h-2z"/>',
   bell: '<path d="M4 11V7.3a4 4 0 0 1 8 0V11l1.3 1.5H2.7zM6.6 14.3h2.8"/>',
-  up: '<path d="M4 10l4-4 4 4"/>', down: '<path d="M4 6l4 4 4-4"/>', right: '<path d="M6 4l4 4-4 4"/>',
+  up: '<path d="M4 10l4-4 4 4"/>', down: '<path d="M4 6l4 4 4-4"/>', left: '<path d="M10 4l-4 4 4 4"/>', right: '<path d="M6 4l4 4-4 4"/>',
   close: '<path d="M4 4l8 8M12 4l-8 8"/>',
   send: '<path d="M14 2L2 7.2l4.8 1.9L8.8 14zM14 2L6.8 9.1"/>',
   stop: `<rect x="3.5" y="3.5" width="9" height="9" rx="1" ${F}/>`,
