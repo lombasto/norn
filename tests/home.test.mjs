@@ -277,6 +277,19 @@ test('S1b /api/file: the 403 for a png outside every root names the briefs folde
   } finally { await f.done(); }
 });
 
+// pictures-view S4: a refusal names its reason by key (the page's picFailWords reads it, never the sentence); status and words as before
+test('S4h /api/file: the JSON of a refusal carries why - outside, secret, missing, image - beside its status and sentence', async () => {
+  const f = await fixture();
+  try {
+    const out = path.join(f.root, 'outside', 'c.png'), sec = path.join(f.pa.root, 'local', 's.png');
+    for (const x of [out, sec]) { fs.mkdirSync(path.dirname(x), { recursive: true }); fs.writeFileSync(x, 'x'); } fs.writeFileSync(path.join(f.pa.root, 't.txt'), 'x');
+    for (const [p, why, code, words] of [[out, 'outside', 403, /briefs folder/], [sec, 'secret', 403, /never shown/], [path.join(f.pa.root, 'gone.png'), 'missing', 404, /^File not found$/], [path.join(f.pa.root, 't.txt'), 'image', 415, /^Only images/]]) {
+      const r = await fetch(`${f.url}/api/file?project=kestrel&path=${encodeURIComponent(p)}`), b = await r.json();
+      assert.equal(r.status, code, why); assert.equal(b.why, why); assert.match(b.error, words, why);
+    }
+  } finally { await f.done(); }
+});
+
 // ---------- the phone width (SPEC row: scrollWidth == width at 390) ----------
 
 // CI-RED-44384DB (windows): this test drove its own CDP socket with unbounded waits (the load event, the ready poll, every reply), so a
@@ -455,4 +468,10 @@ test('S3l no picture leaves the page: no new-tab link beside a picture but the v
     assert.ok(!s.includes('Open full size'), `${x}: the old new-tab link`); assert.ok(!/picStrip\([^\n]*\blink:/.test(s), `${x}: a link option in a picStrip call`); }
   assert.ok(!dashSrc('pics.mjs').includes('target='), 'the strip opens no tab'); assert.ok(dashSrc('picview.mjs').includes('target="_blank"'), 'the viewer\'s link is the one');
   assert.ok(SERVED.root.includes('picview.mjs'), 'served to the page');
+});
+
+test('S4j the page behind the open viewer keeps its place and its width; a figure is as wide as its picture (the long name wraps)', () => {
+  const css = dashSrc('css/base.css'), rules = css.match(/html:has\(#picview\[open\]\)\{[^}]*\}/g) || [];
+  assert.equal(rules.length, 1, 'one rule'); assert.match(rules[0], /overflow:hidden/); assert.match(rules[0], /scrollbar-gutter:stable/);
+  assert.match(css, /(^|\})\.pic\{[^}]*width:min-content/m);
 });

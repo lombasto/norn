@@ -4,6 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { picStep, picBar, picKey, createPicView } from '../engine/dash/picview.mjs';
+import { icon } from '../engine/dash/icons.mjs';
 
 class El {
   constructor(tag, w, cls = '', data = {}) { Object.assign(this, { tagName: tag.toUpperCase(), w, className: cls, dataset: { ...data }, children: [], parentNode: null, attrs: {}, hidden: false, open: false, on: {}, _html: '', q: new Map(), scrollTop: 0, scrollLeft: 0 }); }
@@ -83,4 +84,9 @@ test('S3i a step changes the picture, the name and the count and sets Fit again;
   p.win.key(key('ArrowRight')); assert.deepEqual(p.pv.state(), { i: 1, n: 3, fit: true }); assert.equal(p.stage().classList.contains('pvfull'), false);
   assert.equal(p.img().src, '/api/file?path=C:/b.png'); assert.ok(p.bar().innerHTML.includes('>b.png<') && p.bar().innerHTML.includes('2 of 3'));
   p.win.key(key('ArrowLeft')); p.win.key(key('ArrowLeft')); assert.equal(p.pv.state().i, 0, 'stops at the first');
+});
+
+test('S4k the new-tab link draws newtab (a square with an arrow leaving it), not go (it read as a second "next")', () => {
+  const h = picBar({ name: 'a.png', i: 0, n: 2, fit: true, url: '/u' }), a = /<a class="pvbtn"[^>]*>([\s\S]*?)<\/a>/.exec(h)[1];
+  assert.equal(a, icon('newtab')); assert.ok(!h.includes(icon('go')), h);
 });
