@@ -2,12 +2,13 @@
 // One thread per project, append-only: <state>/chat/thread.jsonl, one line per normalised event, each { ts, seg, kind, ... }:
 //   segment { n, session_id, executor, model, effort, why: first | vendor | executor }   a vendor session begins (n counts them)
 //   owner { text, from? }                            the owner's message; M1: from = the project whose window he typed it in (/to)
-//   start { resume, pid, model, effort, warm? } / stop { why: idle | shutdown | exit | spawn | settings | handoff, code, err? }   the process came / went
+//   start { resume, pid, executor, model, effort, warm? } / stop { why: idle | shutdown | exit | spawn | settings | handoff, code, err? }   the process came / went
 //   handoff { phase: turn, n, ctx } | { phase: done, n, from_seg, ctx, forced, file, carried { threads, holds, cards } }   C5: the hand-off
 //   session { session_id, model, permission_mode, mcp }   the vendor's init, once per process (it repeats it every turn: C0 finding 2)
 //   text / tool / result / usage / turn              the adapter's chatEvents (harness/claude.mjs)
 //   approval / verdict / done / show / undone        C3: the MCP chat profile's outbox (chatact.mjs), drained here; a tap; an undo
-//   pick { model, effort }   META-CHAT-CONTROLS R1: the chat's own model / effort (null = the Settings row), from the picker or /model, /effort
+//   pick { executor, model, effort }   META-CHAT-CONTROLS R1: the chat's own model / effort (null = the Settings row), from the picker or /model, /effort;
+//                            RM-b-106 S1: and its executor (one of the config's choices.executors; a switch starts a fresh segment, why executor)
 //   norn { text, cmd }       R1: Norn's own answer to a slash command (no model turn); the owner line of a typed command carries cmd
 //   interrupt { by, via? }   controller-window L2: the owner stopped the running turn (interrupt()); the turn line follows, the process stays
 //   event { text, woke: true }   E1: Norn woke the controller (the thin line "Norn told the controller: ..."); counted by the hourly cap
@@ -35,6 +36,7 @@ import { spawn, execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { adapterFor, capsOf, harnessOf } from './harness/index.mjs';
+import { providerEnv } from './executors.mjs';
 import { LIVE } from './harness/common.mjs';
 import { drain as drainOutbox, decide as decideApproval, approvalsDir, readVerdict, readRequest, chatDir, threadFile } from './chatact.mjs';
 import { recordAsync, recordsFile, loadStateAsync, heldLanes, holdWho, hhmm, roleAddr } from './records.mjs';
@@ -160,10 +162,10 @@ export function turnRunning(lines) {
   return open;
 }
 
-/** R1: the chat's picked model / effort (the last pick line; a null field = the Settings row) - null when nothing is picked. */
+/** R1: the chat's picked executor / model / effort (the last pick line; a null field = the Settings row) - null when nothing is picked. */
 export function chatPick(lines) {
   let p = null;
-  for (const l of lines) if (l.kind === 'pick') p = l.model || l.effort ? { model: l.model ?? null, effort: l.effort ?? null } : null;
+  for (const l of lines) if (l.kind === 'pick') p = l.executor || l.model || l.effort ? { executor: l.executor ?? null, model: l.model ?? null, effort: l.effort ?? null } : null;
   return p;
 }
 /** R1: the commands the vendor session listed at its last init (claude: system/init slash_commands) - null before any. */
@@ -342,20 +344,31 @@ export function chatCost(lines, { day = null, since = null, perPct = null } = {}
 export async function createChat(o) {
   const p = o.project, spawnFn = o.spawnFn ?? spawn, graceMs = o.graceMs ?? 30000;
   let picked;   // R1: the chat's pick (chatPick of the thread), read once, then kept by pick()
-  function cfgOf() {
+  function baseOf() {   // the Settings rows (o.config, live), no pick
     const c = o.config ? o.config() : {};
-    const b = { executor: c.executor ?? o.executor, exe: c.exe ?? o.exe, model: c.model ?? o.model, effort: c.effort ?? o.effort, idleMs: c.idleMs ?? o.idleMs ?? IDLE_MS,
+    return { executor: c.executor ?? o.executor, exe: c.exe ?? o.exe, model: c.model ?? o.model, effort: c.effort ?? o.effort, idleMs: c.idleMs ?? o.idleMs ?? IDLE_MS,
       rawShell: c.rawShell ?? o.rawShell ?? 'off', context: { ...CONTEXT_DEFAULT, ...(o.context || {}), ...(c.context || {}) },
       choices: c.choices ?? o.choices ?? null, perPct: c.perPct ?? o.perPct ?? null, wakeCap: c.wakeCap ?? o.wakeCap ?? p.policy?.chat?.wakes_per_hour ?? POLICY_DEFAULTS.chat.wakes_per_hour };
+  }
+  // S1: config b under executor ex (a pick's): exe, model and model choices from its row of choices.executors; why = it cannot take the seat now
+  function under(b, ex) {
+    if (!ex || ex === b.executor) return b;
+    const r = (b.choices?.executors ?? []).find(x => x.name === ex);
+    return { ...b, executor: ex, exe: r?.exe, model: r?.model, choices: { ...b.choices, models: r?.models ?? [], alias: {} },
+      why: !r ? `${ex} is not an executor of this chat any more - pick another` : r.ok ? null : `${r.label} cannot take the chat: ${r.why}` };
+  }
+  function cfgOf() {
+    const b = baseOf();
     if (picked === undefined) picked = chatPick(readThread(p.state).items);
-    return { ...b, model: picked?.model ?? b.model, effort: picked?.effort ?? b.effort, defaults: { model: b.model, effort: b.effort } };
+    const e = under(b, picked?.executor);
+    return { ...e, model: picked?.model ?? e.model, effort: picked?.effort ?? e.effort, defaults: { model: b.model, effort: b.effort } };
   }
   const chatCapable = cfg => {
-    const fam = harnessOf(cfg.executor);
-    if (!fam || capsOf(cfg.executor).chat === 'none') throw new Error(`executor ${cfg.executor} has no chat (caps.chat none)`);
+    const entry = p.executors?.[cfg.executor], fam = harnessOf(cfg.executor, entry);
+    if (!fam || capsOf(cfg.executor, entry).chat === 'none') throw new Error(`executor ${cfg.executor} has no chat (caps.chat none)`);
     return adapterFor(fam);
   };
-  chatCapable(cfgOf());   // before the lease: an executor without chat leaves no lease file behind
+  chatCapable(baseOf());   // before the lease: an executor without chat leaves no lease file behind (S1: the Settings row's; a pick's is checked on send)
   // L4: the chat has had a message (warm() asks it on a stream's join, where no sync read may run): read here with the pick, then kept by append
   let spoke = readThread(p.state).items.some(l => l.kind === 'owner');
   await takeLease(p);
@@ -419,13 +432,16 @@ export async function createChat(o) {
     return false;
   }
   function start(resume, cfg) {   // spawns; the caller appends the start line (after the owner line it serves)
-    const adapter = chatCapable(cfg);
-    const cmd = adapter.chatCommand({ exe: cfg.exe, model: cfg.model, effort: cfg.effort, session_id: seg.session_id, resume, mcp: chatMcp(p),
+    const adapter = chatCapable(cfg), entry = p.executors?.[cfg.executor], base = o.env ?? process.env;
+    const cmd = adapter.chatCommand({ exe: cfg.exe, provider: entry, model: cfg.model, effort: cfg.effort, session_id: seg.session_id, resume, mcp: chatMcp(p),
       system: rolePack(p), cwd: chatDir(p.state), addDirs: p.root ? [p.root] : [], rawShell: cfg.rawShell, profile: profileOf(p.policy, 'chat') });
     // cmd.cwd is the chat folder: the lease made it (no sync mkdir on a chat send)
     // L4: outside any request snapshot - a warm start can come from a GET whose snapshot holds the Settings files primed; the process's
     // events and the outbox timer would keep that old text, and a Settings roll would warm again with the old settings
-    const child = snap.exit(() => spawnFn(cmd.exe, cmd.args, { cwd: cmd.cwd, env: { ...chatEnv(o.env ?? process.env), ...(cmd.env || {}) }, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] }));
+    // S1: a claude-compatible entry's ANTHROPIC_* (providerEnv: its key read here, at spawn, never written to a line; a null value deletes)
+    const env = { ...chatEnv(base), ...(cmd.env || {}) };
+    for (const [k, v] of Object.entries(entry ? providerEnv(entry, base).vars : {})) if (v === null) delete env[k]; else env[k] = v;
+    const child = snap.exit(() => spawnFn(cmd.exe, cmd.args, { cwd: cmd.cwd, env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] }));
     const me = { child, adapter, cfg, resume, used: false, feed: Promise.resolve(), pending: 0, waiting: [], raws: 0, taken: 0, inited: false, why: null, idle: null, kill: null, since: null, doing: null, buf: '', err: '', done: false, handoff: null };
     proc = me;
     clearInterval(outbox); outbox = snap.exit(() => setInterval(tick, o.outboxMs ?? 500)); outbox.unref?.();
@@ -591,7 +607,7 @@ export async function createChat(o) {
     let cfg;
     try { cfg = cfgOf(); chatCapable(cfg); } catch { return; }   // a bad Settings value: no warm start - the next send says why
     const resume = prepare(cfg);
-    try { const me = start(resume, cfg); me.warm = true; append('start', { resume, pid: me.child.pid ?? null, model: cfg.model, effort: cfg.effort, warm: true }); }
+    try { const me = start(resume, cfg); me.warm = true; append('start', { resume, pid: me.child.pid ?? null, executor: cfg.executor, model: cfg.model, effort: cfg.effort, warm: true }); }
     catch (e) { warmBroke = true; append('stop', { why: 'spawn', code: null, err: clip(e.message, 500) }); }
   }
   // L4: while attached, a warm process whose Settings changed (model, effort, executor, raw shell, a pick) is rolled and warmed again
@@ -614,7 +630,7 @@ export async function createChat(o) {
     // C2 finding: spawn BEFORE the owner line - a start that throws leaves no orphan owner line; the start line follows it
     const resume = proc ? null : prepare(cfg), fresh = !proc, me = proc ?? start(resume, cfg);
     if (ownerLine) append('owner', { text, ...stamp });
-    if (fresh) append('start', { resume, pid: me.child.pid ?? null, model: cfg.model, effort: cfg.effort });
+    if (fresh) append('start', { resume, pid: me.child.pid ?? null, executor: cfg.executor, model: cfg.model, effort: cfg.effort });
     clearTimeout(me.idle);
     if (!me.pending) { me.since = Date.now(); me.doing = 'thinking'; }
     // W3: an owner line waits for its echo (its words are set as it is written); a passed-through command is echoed by no CLI: its result answers it
@@ -644,6 +660,7 @@ export async function createChat(o) {
     if (typeof text !== 'string' || !text.trim()) throw new Error('text is required');
     text = text.trim();
     const cfg = cfgOf();
+    if (cfg.why) throw Object.assign(new Error(cfg.why), { status: 400 });
     chatCapable(cfg);
     const m = text.match(CMD), name = m?.[1] ?? null, raw = !!m;
     const stamp = { ...(m ? { cmd: name } : {}), ...(o.via ? { via: o.via } : {}), ...(o.from ? { from: o.from } : {}) };
@@ -663,15 +680,25 @@ export async function createChat(o) {
     if (list.includes(name)) return null;
     return `/${name} is not a command of this chat. Norn's: ${norn}; this session lists ${list.length} more (type / for the menu). Not sent - a command is never passed on as plain text.`;
   }
-  /** R1: the picker and /model, /effort: { model?, effort? } (a value, or null = back to the Settings row; absent = unchanged); applies from the next turn */
+  /** R1: the picker and /model, /effort: { executor?, model?, effort? } (a value, or null = back to the Settings row; absent = unchanged); applies
+   * from the next turn. S1: an executor must be a choice that can take the seat; a change of executor clears the model pick unless the call names one */
   function pick(v = {}) {
-    const cfg = cfgOf(), ch = cfg.choices ?? {}, next = { model: picked?.model ?? null, effort: picked?.effort ?? null };
+    const b = baseOf(), cur = cfgOf(), next = { executor: picked?.executor ?? null, model: picked?.model ?? null, effort: picked?.effort ?? null };
+    const bad = m => Object.assign(new Error(m), { status: 400 });
+    if (v.executor !== undefined) {
+      const rows = b.choices?.executors ?? [], r = rows.find(x => x.name === v.executor);
+      if (v.executor !== null && v.executor !== b.executor && !r) throw bad(`${v.executor} is not an executor of this chat (choose ${rows.map(x => x.name).join(', ')})`);
+      if (r && !r.ok) throw bad(`${r.label} cannot take the chat: ${r.why}`);
+      next.executor = v.executor;
+      if ((v.executor ?? b.executor) !== cur.executor && v.model === undefined) next.model = null;
+    }
+    const ch = under(b, next.executor).choices ?? {};
     for (const k of ['model', 'effort']) {
       if (v[k] === undefined) continue;
-      if (v[k] !== null && !((k === 'model' ? ch.models : ch.efforts) ?? []).includes(v[k])) throw Object.assign(new Error(`${v[k]} is not a ${k} of this chat`), { status: 400 });
+      if (v[k] !== null && !((k === 'model' ? ch.models : ch.efforts) ?? []).includes(v[k])) throw bad(`${v[k]} is not a ${k} of this chat`);
       next[k] = v[k];
     }
-    picked = next.model || next.effort ? next : null;
+    picked = next.executor || next.model || next.effort ? next : null;
     append('pick', next);
     return status();
   }
@@ -699,7 +726,7 @@ export async function createChat(o) {
       const t = threadState(items());
       if (!t.seg || !t.begun) return say(name, 'nothing to hand off yet: this session has had no turn.');
       let me = proc;
-      if (!me) { const resume = prepare(cfg); me = start(resume, cfg); append('start', { resume, pid: me.child.pid ?? null, model: cfg.model, effort: cfg.effort }); }
+      if (!me) { const resume = prepare(cfg); me = start(resume, cfg); append('start', { resume, pid: me.child.pid ?? null, executor: cfg.executor, model: cfg.model, effort: cfg.effort }); }
       const ctx = segCtx ?? lastCtx(items(), seg.n) ?? 0;
       const r = say(name, `hand-off now (Norn's /compact): the controller writes its hand-off, then a fresh session (segment ${seg.n + 1}) carries it over. The records stay the memory.`);
       beginHandoff(me, ctx, cfg.context);
@@ -838,7 +865,7 @@ export async function createChat(o) {
   // ONE turn (or a line steered into the running one, W3): the process is started when none is up (always, DEC-a-905: no window needed)
   function wakeTurn(cfg, t) {
     const resume = proc ? null : prepare(cfg), fresh = !proc, me = proc ?? start(resume, cfg);
-    if (fresh) append('start', { resume, pid: me.child.pid ?? null, model: cfg.model, effort: cfg.effort });
+    if (fresh) append('start', { resume, pid: me.child.pid ?? null, executor: cfg.executor, model: cfg.model, effort: cfg.effort });
     clearTimeout(me.idle);
     if (!me.pending) { me.since = Date.now(); me.doing = 'thinking'; }
     const w = { owner: null, line: null }, carrySeg = !me.used && !me.resume && seg.handoff ? seg : null;
