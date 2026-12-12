@@ -13,6 +13,10 @@
 // as the controller's, each tagged with the question (the side's question rows carry the thread: GET /api/home's needs, routes/inbox.mjs
 // messagesOf). The record stays the question's thread; a closed question's lines leave with its row. His words a wake already carried (a
 // qsay chat line, E1) are drawn once: the chat's own line.
+// chat-roll-status S1 (RM-b-110): a roll (a takeover, a hand-off, a Settings restart) is said from the status the page last read, and the
+// lines never carry rolling / handing_off / queued: the card stayed after the answer. The line that ends a roll - a takeover's or hand-off's
+// segment line, the next start - while the held status says one asks the window for ONE read of its feed (rolled: the truth, the executor
+// and the model too); every other line still reads nothing, and a start right after its segment line waits on the read already asked.
 import { chatFold, threadRow, renderThread, emptyRow, liveRow, filterCat } from './home.mjs';
 import { esc } from './cells.mjs';
 import { icon } from './icons.mjs';   // cw-looks B4 (F13): the waiting chip's clock
@@ -29,8 +33,9 @@ const QWHO = '<div class="who">controller · ', qTag = q => `<div class="who">co
 /** o: { doc, get (the page's GET -> JSON), frame (requestAnimationFrame), now (ms clock), every / clear (setInterval / clearInterval), ctx () -> the rows' ctx
  *  (prose keys, sanitize, open check-ins, loaded check-in text, dwarves), added (li, e, again) a row just drawn (the page fades it in)
  *  or redrawn (again: its marks only), state (st) the chat's state changed (the page's state line), turned (t) a turn's record closed,
+ *  rolled () a line ended the roll the held status says (the window reads its feed: status() answers),
  *  watch (fn) -> a ResizeObserver calling fn (B9: a size change of the thread or the scroller) } -> { root, open, event, side, status, filter, sent, older, back, turns, project, last } */
-export function createChatView({ doc = globalThis.document, get, frame = fn => globalThis.requestAnimationFrame(fn), now = () => Date.now(), every = (fn, ms) => globalThis.setInterval(fn, ms), clear = h => globalThis.clearInterval(h), ctx = () => ({}), added = () => {}, state = () => {}, turned = () => {}, watch = fn => new globalThis.ResizeObserver(fn) } = {}) {
+export function createChatView({ doc = globalThis.document, get, frame = fn => globalThis.requestAnimationFrame(fn), now = () => Date.now(), every = (fn, ms) => globalThis.setInterval(fn, ms), clear = h => globalThis.clearInterval(h), ctx = () => ({}), added = () => {}, state = () => {}, turned = () => {}, rolled = () => {}, watch = fn => new globalThis.ResizeObserver(fn) } = {}) {
   const root = doc.createElement('div'); root.className = 'hscroll chatview'; root.id = 'thread';
   const more = doc.createElement('button'); more.className = 'ghost small chat-older'; more.type = 'button'; more.dataset.act = 'chat-older'; more.hidden = true; more.innerHTML = icon('up', 14) + '<span>older messages</span>';   // B12: the rows above, as "newest" points down
   let ol = doc.createElement('ol'); ol.className = 'thread'; root.appendChild(more); root.appendChild(ol);
@@ -70,7 +75,7 @@ export function createChatView({ doc = globalThis.document, get, frame = fn => g
   nb.addEventListener('click', () => { latest(); root.focus({ preventScroll: true }); });
   let project = null, fold = chatFold(), cursor = 0, next = 0, loading = null, early = [], st = {}, filter = 'all', side = [], seq = 0;
   const rows = new Map(), liveTools = new Map(), turns = [];   // key -> { e, li }; a tool id -> its row's key (a live start before its line)
-  let stream = null, turn = null, ticker = null;   // stream: the answer being written { li, node, buf, queued }; turn: the open turn record
+  let stream = null, turn = null, ticker = null, asked = false;   // asked: a roll's end asked the feed, not yet answered (status())   // stream: the answer being written { li, node, buf, queued }; turn: the open turn record
   const held = [];   // written rows a tool start closed before their whole text line came: each line takes the oldest one's place
   const waits = new Set();   // W3: the keys of his rows written while busy and not yet taken by the CLI
   const cx = () => ({ ...ctx(), project, filter, now: now() });
@@ -148,6 +153,7 @@ export function createChatView({ doc = globalThis.document, get, frame = fn => g
     if (r.add?.kind === 'tool' && !r.add.done) clock();
   }
   function mark(l, r) {   // the chat's state and the turn's record
+    if (!asked && (st.rolling || st.handing_off) && (l.kind === 'start' || (l.kind === 'segment' && ['takeover', 'handoff'].includes(l.why)))) { asked = true; rolled(); }
     if (l.kind === 'owner') { if (turn && turn.own === undefined) turn.own = now() - turn.enter; busy(st.doing ?? 'thinking'); }
     else if (l.kind === 'tool') busy(`running ${r.add?.name ?? l.name}`);
     else if (l.kind === 'turn' || l.kind === 'stop' || l.kind === 'interrupt' || l.kind === 'norn') {   // the turn's real end (L1: busy is false at its line)
@@ -230,7 +236,7 @@ export function createChatView({ doc = globalThis.document, get, frame = fn => g
     /** the newest words (W1's minimized bar): the answer being written, else the newest row of the owner, the controller or Norn */
     get last() { if (stream) return stream.node.data + stream.buf; for (const li of kids().reverse()) { const e = rows.get(li.dataset?.key)?.e; if (e && WORDS.has(e.kind)) return e.text ?? ''; } return ''; },
     /** the page's read of the chat's state (GET /api/home status): the live row and the state line */
-    status: s => { setState({ ...(s ?? {}) }); follow(); },
+    status: s => { asked = false; setState({ ...(s ?? {}) }); follow(); },
     /** a filter of the page's (HOME_FILTERS): the rows of other categories hide */
     filter(f) { filter = f; const show = filterCat(f); for (const { e, li } of rows.values()) li.hidden = !!show && e.cat !== show; if (stream) stream.li.hidden = !!show && show !== 'chat'; empty(); setState(st); follow(); },
     /** the owner pressed Enter: a new turn record (its own line, first and last character, "working" cleared: ms after this); B9: he asked to see his line, the end */
