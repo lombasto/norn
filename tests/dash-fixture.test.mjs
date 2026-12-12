@@ -39,7 +39,7 @@ test('the fixture: a feed hub close that never settles fails restart and done wi
 // `close` sat to the file's 600 s cap and named no row. It fails in closeMs naming the children still in the dashboard's kids, by their
 // command, and the connections still open, and closes the server all the same.
 test('the fixture: an app.close that never settles fails done within the bound, naming the children and connections, the server closed', async () => {
-  const f = await fixture({ closeMs: 500 }), real = f.app.close, c = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], { stdio: 'ignore' });
+  const f = await fixture({ closeMs: 500 }), real = f.app.close, c = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], { stdio: 'ignore', windowsHide: true });
   f.app.kids.add(c); f.app.close = () => new Promise(() => { /* a child whose close never comes */ });
   try {
     const d = await timed(f.done().then(() => 'done', e => e.message), 10000, 'HUNG');

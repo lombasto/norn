@@ -51,8 +51,8 @@ test('close() after a replayed feed (/api/feed?full=1 on an exited run): no hand
 // (CHILD's argv: the file it writes the grandchild's pid to). A row's own timeout is what a hang hits; `after` ends every grandchild
 const CHILD = "const { spawn } = require('node:child_process'); const g = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], { detached: true, stdio: 'inherit' }); require('node:fs').writeFileSync(process.argv[1], String(g.pid)); setInterval(() => {}, 1000);";
 const ROUTES = await loadFolder(new URL('../engine/dash/routes/', import.meta.url)), grandkids = new Set();
-after(() => { for (const p of grandkids) try { process.kill(p); } catch { /* ended */ } });
-const alive = pid => { try { process.kill(pid, 0); return true; } catch { return false; } };
+after(() => { for (const p of grandkids) try { process.kill(p); } catch { /* the row already ended it (ESRCH): the next pid is tried */ } });
+const alive = pid => { try { process.kill(pid, 0); return true; } catch { /* signal 0 failed: no such process (ESRCH), so it is gone */ return false; } };
 // a fixture whose dashboard hands its context to the row (o.routes: a list in loadFolder's shape), and a grandchild-holding child started
 // through cx.kid or cx.run: its promise, the ChildProcess and the grandchild's pid once both run
 const withCx = async () => { let cx; const f = await fixture({ dash: { routes: [...ROUTES, { name: 'probe', file: 'probe.mjs', mod: { default: c => { cx = c; return {}; } } }] } }); return { f, cx }; };
