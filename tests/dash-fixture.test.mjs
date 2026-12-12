@@ -2,6 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { spawn } from 'node:child_process';
 import { fixture } from './helpers/dash-fixture.mjs';
 import { timed } from './helpers/race.mjs';
 
@@ -32,4 +33,19 @@ test('the fixture: a feed hub close that never settles fails restart and done wi
     assert.match(d, /^done: the feed hub did not close within 0\.5 s: a tick or join still mid-read/, d);
     assert.equal(f.app.server.listening, false, 'done() closed the server all the same');
   } finally { feeds.close = real; await real(); if (f.app.server.listening) await f.app.close(); fs.rmSync(f.root, { recursive: true, force: true }); }
+});
+
+// dash-close-kids S1 (RM-b-107): done() awaited app.close() with no bound (restart bounded it): a close held by a child that never sent
+// `close` sat to the file's 600 s cap and named no row. It fails in closeMs naming the children still in the dashboard's kids, by their
+// command, and the connections still open, and closes the server all the same.
+test('the fixture: an app.close that never settles fails done within the bound, naming the children and connections, the server closed', async () => {
+  const f = await fixture({ closeMs: 500 }), real = f.app.close, c = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], { stdio: 'ignore', windowsHide: true });
+  f.app.kids.add(c); f.app.close = () => new Promise(() => { /* a child whose close never comes */ });
+  try {
+    const d = await timed(f.done().then(() => 'done', e => e.message), 10000, 'HUNG');
+    // the boot refresher's own children (norn deliverables, road) may still be in kids beside the row's: the count is not fixed
+    assert.match(d, /^done: the dashboard did not close within 0\.5 s: \d+ child\(ren\) still running \(.*node -e setTimeout/, d);
+    assert.match(d, /, \d+ connection\(s\) still open on it$/, d);
+    assert.equal(f.app.server.listening, false, 'done() closed the server all the same');
+  } finally { c.kill(); f.app.kids.delete(c); f.app.close = real; await real(); fs.rmSync(f.root, { recursive: true, force: true }); }
 });

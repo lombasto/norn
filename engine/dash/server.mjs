@@ -13,6 +13,7 @@ import { spawn, execFile } from 'node:child_process';
 import { createStore, digestOf } from '../lib/livestate.mjs';
 import { withDefaults, merged } from '../lib/policy.mjs';
 import { gated, gatedRead, writeProject, projectArg } from './projgate.mjs';
+import { run, endKid } from './kid.mjs';
 import { recordAsync, loadState, loadStateAsync, RecordError, KINDS, writeOrigin, homeOf as homeIdOf, laneNameIn, laneIdIn, homeOfId, HOME_RE, crewFile } from '../lib/records.mjs';
 import { remoteOf, classify, cookieOf, setCookie, createPairing, devicesFile, POSTS_PER_MIN } from '../lib/remote.mjs';
 import { writeViewsAsync } from '../lib/views.mjs';
@@ -92,21 +93,6 @@ async function tail(p, count) {
 }
 const str = (v, name, max) => { if (typeof v !== 'string' || !line(v) || v.length > max) throw fail(400, `${name} must contain 1-${max} characters`); return line(v); };
 
-
-function run(exe, args, { input, timeout = 25000, kids, ...o } = {}) {
-  return new Promise((resolve, reject) => {
-    let child, stdout = '', stderr = '', settled = false;
-    const finish = (e, v) => { if (settled) return; settled = true; clearTimeout(timer); e ? reject(e) : resolve(v); };
-    const timer = setTimeout(() => { try { child?.kill('SIGKILL'); } catch { /* gone */ } finish(fail(504, 'Child process timed out')); }, timeout);
-    try { child = spawn(exe, args, { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'], ...o }); } catch (e) { finish(e); return; }
-    kids?.add(child); child.on('close', () => kids?.delete(child));
-    child.stdout.on('data', b => { stdout += b.toString('utf8'); });
-    child.stderr.on('data', b => { stderr = (stderr + b.toString('utf8')).slice(-16000); });
-    child.on('error', finish); child.stdin.on('error', () => {});
-    child.on('close', code => (code === 0 ? finish(null, stdout) : finish(fail(502, `Process exited ${code}: ${stderr.slice(-1000) || stdout.slice(-1000)}`))));
-    child.stdin.end(input ?? '');
-  });
-}
 // The real side effects; tests inject their own. tick = detached `norn tick --project <file>` (the scheduler's own entry).
 function nativePlatform() {
   return {
@@ -490,9 +476,10 @@ export function createDashboard(o) {
   startSyncLoop();
   const close = async () => { closing = true; const looped = syncL?.stop(); clearInterval(verT); clearInterval(storeTimer); clearInterval(refresher); clearInterval(parityTimer); const ended = hooks('close');
     while (inflight.size) await Promise.allSettled([...inflight]);   // a read that ends may start the next (a poll's roadmap rebuild): none past closing
-    await Promise.all([...stores.values()].map(c => c.store.close())); await looped; await Promise.all([...kids].map(c => new Promise(r => { c.once('close', r); c.kill(); })));
+    await Promise.all([...stores.values()].map(c => c.store.close())); await looped; await Promise.all([...kids].map(c => endKid(c)));
     await speed.stop(); await timing.close();
     await Promise.all(ended);   // the modules' workers and streams (spend's account refresh, context's instruction-scan workers, the controller's chat processes and streams)
     return new Promise(r => { if (!server.listening) return r(); server.close(r); server.closeIdleConnections(); }); };
-  return { server, token, boot, timing, feeds:cx.use('runs').feeds, streams: cx.use('stream').streams, close, speed, parity, staleMs: STALE_MS, accountRefresh: () => cx.use('spend').accountRefresh() };
+  // kids: the children close() ends - a fixture's done() that runs out its bound names them
+  return { server, token, boot, timing, kids, feeds:cx.use('runs').feeds, streams: cx.use('stream').streams, close, speed, parity, staleMs: STALE_MS, accountRefresh: () => cx.use('spend').accountRefresh() };
 }
