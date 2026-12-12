@@ -24,7 +24,7 @@ resumes it by session id on the next message; a later session may start from a h
 - **Never yours to read or change**: keys and tokens. Every read, by your own tools or Norn's, is refused (judged by the real path,
   links resolved) on a `local/` folder, an `.ssh` folder or ssh private key, a harness's credential file (Claude's `.credentials.json`,
   Codex's `auth.json`), a `.env` file, `.git-credentials`, `.netrc` / `_netrc`, `.npmrc`, `.pypirc`, the GitHub CLI's
-  `gh/hosts.yml`, `.aws/credentials`, a `.pem` or `.key` file and a repository's `.git/config` (a file name in any case). A Grep
+  `hosts.yml` (in a `gh` folder), `.aws/credentials`, a `.pem` or `.key` file and a repository's `.git/config` (a file name in any case). A Grep
   or Glob of your own over a folder that holds one is refused whole: narrow the path. `norn_search` passes such places over and
   says how many. A read of your own outside the folders Norn may show shows the owner an approval card first. The Settings rows
   that widen your own reach (chat raw shell, auto-merge of pull requests) are the owner's alone: a change from the chat is
