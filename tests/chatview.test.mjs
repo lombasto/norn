@@ -411,11 +411,42 @@ test('RM-b-110 a line that ends no roll asks no read: with no roll held a segmen
   r.h.view.status({ busy: false, running: true });
   for (const l of [{ kind: 'segment', n: 2, why: 'takeover' }, { kind: 'segment', n: 3, why: 'handoff' }, { kind: 'start' }]) r.line(l);
   assert.deepEqual(r.reads, [], 'no roll held: its lines ask nothing');
-  r.h.view.status({ busy: true, rolling: 'takeover', queued: 1, since: null });
+  const roll1 = { busy: true, rolling: 'takeover', queued: 1, since: null }; r.h.view.status(roll1);
+  assert.equal(r.reads.length, 1, 'S2: a status that says a roll after those end lines may be older than them: one read');
+  r.h.view.status(roll1); assert.equal(r.reads.length, 1, 'its answer says the roll still runs, no end line since: no more');
   for (const l of [{ kind: 'owner', text: 'x' }, { kind: 'text', text: 'y' }, { kind: 'turn', ok: true }, { kind: 'takeover', from: { executor: 'a' }, to: { executor: 'b' } }, { kind: 'segment', n: 4, why: 'clear' }]) r.line(l);
-  assert.deepEqual(r.reads, [], 'a roll held: lines that end none ask nothing');
+  assert.equal(r.reads.length, 1, 'a roll held: lines that end none ask nothing');
   r.line({ kind: 'segment', n: 5, why: 'takeover' }); r.line({ kind: 'start' });
-  assert.equal(r.reads.length, 1, 'the start before the read is back: the read out already answers it');
+  assert.equal(r.reads.length, 2, 'the start before the read is back: the read out already answers it');
   r.land(); r.h.view.status({ busy: true, rolling: 'settings', queued: 0, since: null }); r.line({ kind: 'start' });
-  assert.equal(r.reads.length, 2, 'a later roll\'s end reads again');
+  assert.equal(r.reads.length, 3, 'a later roll\'s end reads again');
+});
+// chat-roll-status S2 (RM-b-110, main 91682200's CI): the feed's answer may land after the roll's last line (a slow machine: S, A, X) or
+// between them; a status that says something waits (a roll, a queued message) is read again once when a line that can end it came since
+// the view last had a status. One read per end, never a chain
+const STALE = { busy: true, rolling: 'takeover', queued: 1, since: null, executor: 'third' }, clean = r => { assert.doesNotMatch(r.live(), /handing over|waiting/, 'the live row'); assert.doesNotMatch(r.words(), /handing over|waiting/, 'the state words'); };
+test('RM-b-110 (e) S, A, X: the stale answer lands after the roll\'s lines and asks one read; after it nothing says "handing over"', async () => {
+  const r = roll(TRUTH); await r.h.view.open('p'); r.h.view.status({ busy: false, running: true });
+  for (const l of [{ kind: 'takeover', from: { executor: 'other' }, to: { executor: 'third' } }, { kind: 'segment', n: 3, why: 'takeover', executor: 'third' }, { kind: 'start', executor: 'third' }, { kind: 'owner', text: 'go on' }, { kind: 'text', text: 'on it' }, { kind: 'turn', ok: true }]) r.line(l);
+  assert.deepEqual(r.reads, [], 'no roll held: the lines ask nothing');
+  r.h.view.status(STALE); assert.deepEqual(r.reads, ['p'], 'the answer says a roll and came after its end lines: one read');
+  r.land(); clean(r); assert.equal(r.reads.length, 1, 'the truth asks no more');
+});
+test('RM-b-110 (f) S, X, A: the stale answer between the segment and the start asks one read; the start waits on it', async () => {
+  const r = roll(TRUTH); await r.h.view.open('p'); r.h.view.status({ busy: false, running: true });
+  r.line({ kind: 'segment', n: 3, why: 'takeover', executor: 'third' }); r.h.view.status(STALE); assert.equal(r.reads.length, 1, 'the answer after the segment: one read');
+  r.line({ kind: 'start', executor: 'third' }); assert.equal(r.reads.length, 1, 'the start while it is out: no second');
+  r.land(); clean(r); assert.equal(r.reads.length, 1, 'reads: 1');
+});
+test('RM-b-110 (g) no chain: a held status with no end line since the last status asks nothing; an end line after it asks one', async () => {
+  const r = roll(TRUTH); await r.h.view.open('p'); r.h.view.status({ busy: false, running: true });
+  const off = { busy: true, handing_off: true, rolling: 'handoff', since: null }; r.h.view.status(off); r.h.view.status(off);
+  assert.deepEqual(r.reads, [], 'a long hand-off: two answers that say it ask nothing');
+  r.line({ kind: 'segment', n: 2, why: 'handoff' }); assert.equal(r.reads.length, 1, 'its end line: one read');
+});
+test('RM-b-110 (h) a message that waits with no roll: the next start asks one read; after it the next turn\'s live row says no "waiting"', async () => {
+  const r = roll(TRUTH); await r.h.view.open('p'); r.h.view.status({ busy: true, queued: 1, since: null });
+  r.line({ kind: 'turn', ok: true }); assert.deepEqual(r.reads, [], 'the turn ends no waiting');
+  r.line({ kind: 'start' }); assert.equal(r.reads.length, 1, 'the start delivers it: one read');
+  r.land(); assert.doesNotMatch(r.live(), /waiting/, 'the next turn\'s live row'); assert.equal(r.reads.length, 1, 'reads: 1');
 });
