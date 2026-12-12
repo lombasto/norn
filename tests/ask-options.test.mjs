@@ -155,3 +155,44 @@ test('S3: a question that asks for a thing gets no yes / no', () => {
   for (const l of ['Which cap do you want for the lane?', '3. What should the ceiling be?', 'How many runs may a lane hold?', 'The cap: which of the two rows applies?']) assert.equal(inlineAlts(l), null, l);
   assert.deepEqual(inlineAlts('Drop the unused overview route?').alts.map(a => a.key), ['yes', 'no']);
 });
+
+// asks-shape AS1 (RM-b-111): a question with options names the pick its asker would take, or says it has none. The parser reads the
+// near forms workers wrote - a stop inside the mark, one or two words after "this", the mark inside the key's brackets - and never
+// "not recommended"; "No recommendation: <why>" is the one way out, and the run end records it as recommend_none.
+test('AS1 (a) keyAlts: "(I would take this.)" and "**(I would take this now.)**" mark their option, the mark cut', () => {
+  assert.deepEqual(keyAlts(['the long road', 'the short road (I would take this.)']).map(o => [o.text, o.rec]), [['the long road', false], ['the short road', true]]);
+  assert.deepEqual(keyAlts(['wait a week **(I would take this now.)**', 'go today']).map(o => [o.text, o.rec]), [['wait a week', true], ['go today', false]]);
+});
+test('AS1 (b) keyAlts: "Not recommended" and "I would not take this" are never the pick; a second option marked (recommended) is', () => {
+  assert.deepEqual(keyAlts(['paint it blue. Not recommended.', 'paint it grey']).map(o => o.rec), [false, false]);
+  assert.deepEqual(keyAlts(['paint it blue (I would not take this)', 'paint it grey']).map(o => o.rec), [false, false]);
+  assert.deepEqual(keyAlts(['paint it blue, not recommended', 'paint it grey (recommended)']).map(o => [o.text, o.rec]), [['paint it blue, not recommended', false], ['paint it grey', true]]);
+});
+test('AS1 (c) keyAlts: "(a, recommended) <text>" gives key a, the text without the bracket, and the mark', () => {
+  assert.deepEqual(keyAlts(['(a, recommended) one shelf', '(b) two shelves']).map(o => [o.key, o.text, o.rec]), [['a', 'one shelf', true], ['b', 'two shelves', false]]);
+});
+const NOREC = '# NOTES\n\n## Owner-only questions\n\n1. Which shelf holds the jars? No recommendation: both cost the same and only you know the room.\n   - (a) the top shelf\n   - (b) the bottom shelf\n';
+test('AS1 (d) ownerAsks: a keyed list with "No recommendation: <why>" in its text gives no_rec and no marked option', () => {
+  const [a] = ownerAsks(NOREC);
+  assert.equal(a.no_rec, 'both cost the same and only you know the room');
+  assert.deepEqual(a.options.map(o => [o.key, o.rec]), [['a', false], ['b', false]]);
+  assert.equal(ownerAsks(NOREC.replace('(b) the bottom shelf', '(b) the bottom shelf (recommended)'))[0].no_rec, undefined, 'a mark and a no-pick line: two answers, both dropped');
+});
+test('AS1 (e) questionsFor: no_rec gives recommend_none and no recommend; a marked option gives recommend and no recommend_none', () => {
+  const d = mkTmp('ask-norec-'), r = { id: 'RUN-7', kind: 'run', created: '2026-12-01T08:00:00Z', data: { lane: 'jars', notes: path.join(d, 'NOTES.md') }, history: [{ ev: 'end', ts: '2026-12-01T09:00:00Z' }], end: { outcome: 'done' } };
+  const [n] = questionsFor(r, {}, { dir: d, files: { 'NOTES.md': NOREC } });
+  assert.equal(n.recommend_none, 'both cost the same and only you know the room'); assert.equal(n.recommend, undefined);
+  const [m] = questionsFor(r, {}, { dir: d, files: { 'NOTES.md': NOREC.replace(' No recommendation: both cost the same and only you know the room.', '').replace('the top shelf', 'the top shelf (recommended)') } });
+  assert.equal(m.recommend?.key, 'a'); assert.equal(m.recommend_none, undefined);
+});
+test('AS1 (f) rec add question: two options need --recommend or --no-recommend (not both); --no-recommend writes recommend_none', () => {
+  const st = mkTmp('ask-norec-cli-');
+  const cli = (...args) => { const out = [], err = []; const c = main(['rec', 'add', 'question', '--lane', 'jars', ...args, '--state', st, '--as', 'checkin'], {}, x => out.push(x), x => err.push(x)); return { c, out: out.join('\n'), err: err.join('\n') }; };
+  const two = ['--option', 'a|top|', '--option', 'b|bottom|'];
+  const none = cli('--title', 'Which shelf?', ...two);
+  assert.equal(none.c, 2, none.err); assert.match(none.err, /--recommend/); assert.match(none.err, /--no-recommend/);
+  const nr = cli('--title', 'Which shelf now?', ...two, '--no-recommend', 'only you know the room');
+  assert.equal(nr.c, 0, nr.err); assert.equal(loadState(st).items[nr.out].data.recommend_none, 'only you know the room');
+  assert.equal(cli('--title', 'Which shelf then?', ...two, '--recommend', 'a|nearer', '--no-recommend', 'x').c, 2, 'both flags');
+  assert.equal(cli('--title', 'One shelf?', '--option', 'a|top|').c, 0, 'one option: as before');
+});
