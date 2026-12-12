@@ -99,7 +99,7 @@ const packTargets = (p, machine, caps = capsInForce(p.meta)) => [...(machine.cod
   ...Object.entries(providersOf(p)).filter(([n, x]) => isCli(x) && x.enabled !== false && (Number.isInteger(caps[capKey(n)]) ? caps[capKey(n)] : capDefault(x)) > 0).map(([n]) => [n, ADAPTERS.cli])];
 // skill dirs per family: claude = today's target; codex = <home>/.codex/skills (MEASURED: exists, holds .system); agy = <home>/.gemini/config/skills;
 // opt-in per skill via `harnesses: [...]` in its SKILL.md (default [claude] = today). Other families: no known dir (GUESS paths are not written).
-const skillDir = (family, machine, home) => ({ claude: machine.claude ? `${machine.claude.config_dir}/skills` : null, codex: machine.codex ? `${fwd(home)}/.codex/skills` : null, agy: machine.agy ? `${fwd(home)}/.gemini/config/skills` : null })[family] || null;
+const skillDir = (family, { claude, codex, agy }, home) => ({ claude: claude ? `${claude.config_dir}/skills` : null, codex: codex ? `${fwd(home)}/.codex/skills` : null, agy: agy ? `${fwd(home)}/.gemini/config/skills` : null })[family] || null;
 const mdFiles = d => fs.readdirSync(d).filter(x => x.endsWith('.md') && fs.statSync(path.join(d, x)).isFile()).sort();
 
 /** Every generated target of project p: { items: [{ kind, source, target, body }], problems } (problems = unrenderable sources). */
@@ -682,7 +682,7 @@ function doctorController(m, meta, env, out, bad) {
   if (list.length && !ok.length) bad(`controller executors: no member can run a check-in (${why.map(([n, w]) => `${n}: ${w}`).join('; ')}) - install one and run norn setup, or change Settings › Controller chat › Controller executors${found.length ? ` (found here: ${found.join(', ')})` : ''}`);
   else why.forEach(([n, w], i) => { if (w) out(i ? `note controller executors: ${n} is passed over (${w})` : `warn controller executors: the first choice ${n} cannot run a check-in (${w}): check-ins run on ${ok[0]}`); });
   const fams = [...new Set(ok.map(n => BUILTIN[n].harness))];
-  if (m.claude?.exe && exists(m.claude.exe) && !fams.includes('claude')) fams.push('claude');
+  const ce = m.claude?.exe; if (ce && exists(ce) && !fams.includes('claude')) fams.push('claude');
   for (const f of fams) doctorAuth(f, m[f].exe, env, out, bad);
 }
 
