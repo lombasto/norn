@@ -392,10 +392,23 @@ export async function createChat(o) {
     const s = chatSeat(picked, thr, b), e = under(b, s.executor);
     return { ...e, move: s.move, skipped: s.walk ? b.skipped : [], model: picked?.model ?? e.model, effort: picked?.effort ?? e.effort, defaults: { model: e.model, effort: b.effort } };
   }
+  // RM-b-106 S2: what differs per chat style (harness/common.mjs CHATS) - the one table the process code asks; the turn logic is one.
+  // lasts: a process outlives its turn (a warm start, the idle clock, a Settings roll, a message written mid-turn); say: a message reaches
+  // the process; cut: the owner's Stop; end: the process is to go (through the feed: after the words still on their way). cold is S4's
+  const STYLES = {
+    // one process, stdin open: a message is one stream-json user line, Stop the CLI's interrupt control request (the process stays),
+    // the end closes stdin (the CLI ends its turn and exits 0) and kills the tree only if it is still there after graceMs
+    stream: { lasts: true,
+      say: (me, text) => me.child.stdin.write(JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'text', text }] } }) + '\n'),
+      cut: me => me.child.stdin.write(JSON.stringify({ type: 'control_request', request_id: `interrupt-${randomUUID()}`, request: { subtype: 'interrupt' } }) + '\n'),
+      end: me => { me.child.stdin.end(); me.kill = setTimeout(() => { if (!me.done) killTree(me.child); }, graceMs); me.kill.unref?.(); } },
+  };
+  // -> { adapter, style } of cfg's executor; a style this hub does not serve is refused where none is
   const chatCapable = cfg => {
-    const entry = p.executors?.[cfg.executor], fam = harnessOf(cfg.executor, entry);
-    if (!fam || capsOf(cfg.executor, entry).chat === 'none') throw new Error(`executor ${cfg.executor} has no chat (caps.chat none)`);
-    return adapterFor(fam);
+    const entry = p.executors?.[cfg.executor], fam = harnessOf(cfg.executor, entry), style = fam ? capsOf(cfg.executor, entry).chat : 'none';
+    if (style === 'none') throw new Error(`executor ${cfg.executor} has no chat (caps.chat none)`);
+    if (!STYLES[style]) throw new Error(`executor ${cfg.executor} chats in the style ${style}, which this hub does not serve yet`);
+    return { adapter: adapterFor(fam), style: STYLES[style] };
   };
   { const b = baseOf(); if (b.executor) chatCapable(b); }   // before the lease: an executor without chat leaves no lease file behind (S1: the walk's; a pick's is checked on send)
   // L4: the chat has had a message (warm() asks it on a stream's join, where no sync read may run); S5: the thread's state, for the seat rule.
@@ -473,19 +486,25 @@ export async function createChat(o) {
     return false;
   }
   function start(resume, cfg) {   // spawns; the caller appends the start line (after the owner line it serves)
-    const adapter = chatCapable(cfg), entry = p.executors?.[cfg.executor], base = o.env ?? process.env;
-    const cmd = adapter.chatCommand({ exe: cfg.exe, provider: entry, model: cfg.model, effort: cfg.effort, session_id: seg.session_id, resume, mcp: chatMcp(p),
-      system: rolePack(p), cwd: chatDir(p.state), addDirs: p.root ? [p.root] : [], rawShell: cfg.rawShell, profile: profileOf(p.policy, 'chat') });
+    const { adapter, style } = chatCapable(cfg);
+    const me = { child: null, adapter, style, cfg, resume, used: false, feed: Promise.resolve(), pending: 0, waiting: [], raws: 0, taken: 0, inited: false, why: null, idle: null, kill: null, since: null, doing: null, buf: '', err: '', done: false, handoff: null };
+    me.gone = new Promise(r => { me.ended = r; });
+    spawnIn(me, cmdOf(me));
+    proc = me;
+    clearInterval(outbox); outbox = snap.exit(() => setInterval(tick, o.outboxMs ?? 500)); outbox.unref?.();
+    return me;
+  }
+  const cmdOf = me => me.adapter.chatCommand({ exe: me.cfg.exe, provider: p.executors?.[me.cfg.executor], model: me.cfg.model, effort: me.cfg.effort, session_id: seg.session_id, resume: me.resume,
+    mcp: chatMcp(p), system: rolePack(p), cwd: chatDir(p.state), addDirs: p.root ? [p.root] : [], rawShell: me.cfg.rawShell, profile: profileOf(p.policy, 'chat') });
+  function spawnIn(me, cmd) {
+    const entry = p.executors?.[me.cfg.executor], base = o.env ?? process.env;
     // cmd.cwd is the chat folder: the lease made it (no sync mkdir on a chat send)
     // L4: outside any request snapshot - a warm start can come from a GET whose snapshot holds the Settings files primed; the process's
     // events and the outbox timer would keep that old text, and a Settings roll would warm again with the old settings
     // S1: a claude-compatible entry's ANTHROPIC_* (providerEnv: its key read here, at spawn, never written to a line; a null value deletes)
     const env = { ...chatEnv(base), ...(cmd.env || {}) };
     for (const [k, v] of Object.entries(entry ? providerEnv(entry, base).vars : {})) if (v === null) delete env[k]; else env[k] = v;
-    const child = snap.exit(() => spawnFn(cmd.exe, cmd.args, { cwd: cmd.cwd, env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] }));
-    const me = { child, adapter, cfg, resume, used: false, feed: Promise.resolve(), pending: 0, waiting: [], raws: 0, taken: 0, inited: false, why: null, idle: null, kill: null, since: null, doing: null, buf: '', err: '', done: false, handoff: null };
-    proc = me;
-    clearInterval(outbox); outbox = snap.exit(() => setInterval(tick, o.outboxMs ?? 500)); outbox.unref?.();
+    const child = me.child = snap.exit(() => spawnFn(cmd.exe, cmd.args, { cwd: cmd.cwd, env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] }));
     child.stdout.on('data', b => {
       me.buf += b.toString('utf8');
       let i;
@@ -495,7 +514,6 @@ export async function createChat(o) {
     child.stdin.on('error', () => {});
     child.on('error', e => finish(me, 'spawn', null, e.message));
     child.on('close', code => finish(me, me.why ?? 'exit', code, code ? me.err.trim().slice(-500) : ''));
-    return me;
   }
   function line(me, row) {
     for (const ev of me.adapter.chatEvents(row)) {
@@ -569,7 +587,7 @@ export async function createChat(o) {
     append('handoff', { phase: 'turn', n: h.n, ctx });
     const text = tk ? TAKEOVER_PROMPT.replace('{to}', labelOf(tk.to.executor)) : HANDOFF_PROMPT.replace('{ctx}', kTok(ctx)).replace('{limit}', `${c.handoff_k}k`);
     me.waiting.push({ owner: null, line: text }); owe(me);
-    feed(me, () => me.child.stdin.write(JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'text', text }] } }) + '\n'));
+    feed(me, () => me.style.say(me, text));
     h.timer = setTimeout(() => { if (!me.done && !h.file) { writeHandoff(h, null, 'the hand-off turn did not end in time'); stop('handoff'); } }, o.handoffMs ?? HANDOFF_MS);
     h.timer.unref?.();
   }
@@ -678,7 +696,7 @@ export async function createChat(o) {
   function finish(me, why, code, err) {
     if (me.done) return;
     me.done = true;
-    clearTimeout(me.idle); clearTimeout(me.kill);
+    clearTimeout(me.idle); clearTimeout(me.kill); me.ended();
     if (proc === me) { proc = null; clearInterval(outbox); drain().catch(drainFailed); }   // the outbox's last events (a pass of its own: after the stop line)
     append('stop', { why, code, ...(err ? { err } : {}) });
     if (me.warm && !me.used && (why === 'spawn' || why === 'exit')) warmBroke = true;
@@ -737,7 +755,7 @@ export async function createChat(o) {
     // C5: the first message of a segment born of a hand-off carries it over (L4: the process's first message - a warm one got none yet)
     const carrySeg = !me.used && !me.resume && seg.handoff ? seg : null;
     me.used = true; warmBroke = false;
-    const userLine = (t, x) => { if (x) x.line = t; me.child.stdin.write(JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'text', text: t }] } }) + '\n'); };
+    const userLine = (t, x) => { if (x) x.line = t; me.style.say(me, t); };
     feed(me, async () => {
       // C4: the NEWS block rides in front of the owner's text to the model only - the owner line (the verbatim guard's source) stays the owner's
       let news = '';
@@ -863,17 +881,13 @@ export async function createChat(o) {
       return { ...say('to', `sent to ${to}'s controller as your message${r?.queued ? ' (it waits there for its chat to restart)' : ''}; it answers in ${to}'s window.`), sent: true };
     } catch (e) { return say('to', `not sent to ${to}: ${e.message}`); }
   }
-  /** close stdin (the CLI ends its turn and exits 0); kill the tree only if it is still there after graceMs */
+  /** the process is to go (the style's end) */
   function stop(why = 'owner') {
     const me = proc;
     if (!me) return false;
     me.why = why;
     clearTimeout(me.idle);
-    feed(me, () => {   // after the words still on their way (the kill's grace starts once stdin is closed)
-      me.child.stdin.end();
-      me.kill = setTimeout(() => { if (!me.done) killTree(me.child); }, graceMs);
-      me.kill.unref?.();
-    });
+    feed(me, () => me.style.end(me));   // after the words still on their way
     return true;
   }
   /** controller-window L2: the owner's Stop - the CLI's interrupt control request (stream-json, as userLine) ends the running turn: its
@@ -883,7 +897,7 @@ export async function createChat(o) {
     const me = proc;
     if (!me?.pending || me.handoff) return false;
     append('interrupt', { by: 'owner', ...(o.via ? { via: o.via } : {}) });
-    feed(me, () => { me.child.stdin.write(JSON.stringify({ type: 'control_request', request_id: `interrupt-${randomUUID()}`, request: { subtype: 'interrupt' } }) + '\n'); });
+    feed(me, () => me.style.cut(me));
     return true;
   }
   /** stop the process (shutdown) and wait until it is gone */
@@ -893,9 +907,8 @@ export async function createChat(o) {
     if (win.on === onWindows) { win.on = null; forgetWindow(win); }
     const dropped = dropLease(p), me = proc, settled = () => Promise.all([dropped, drainQ]).then(() => threadFlushed(p.state));   // the last drain's lines too
     if (!me) return settled();
-    const gone = new Promise(r => me.child.once('close', r));
     stop('shutdown');
-    return gone.then(() => me.after).then(settled);
+    return me.gone.then(() => me.after).then(settled);
   }
   function status() {
     const items = seg ? null : readThread(p.state).items, t = seg ? { seg } : threadState(items);
@@ -988,7 +1001,7 @@ export async function createChat(o) {
       append('event', { text: `Norn told the controller: ${b.woke.map(l => l.replace(/^- /, '')).join('; ')}`, woke: true });
       const carry = carrySeg ? await carryOver(carrySeg) : '';
       w.line = carry ? `${carry}\n\n${b.text}` : b.text;
-      me.child.stdin.write(JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'text', text: w.line }] } }) + '\n');
+      me.style.say(me, w.line);
       // one answerer (inbox-thread S3): the chat took his message - its seen mark holds the thread, the gate wakes no check-in for it
       const last = new Map(b.threads.map(x => [x.q, x.seq]));
       for (const [q, sq] of last) {
