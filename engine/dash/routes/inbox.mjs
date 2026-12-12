@@ -34,7 +34,6 @@ import { enforceCardsAsync } from '../../lib/rules.mjs';
 import { auditsView, auditInputs } from '../../lib/audit.mjs';
 import { dupOf, dupMessage } from '../../lib/dupdirs.mjs';
 import { fixBatch, fixCards, fixInputs } from '../../lib/fixer.mjs';
-import { showRoots } from '../../lib/chatact.mjs';
 import { stopsCheckins } from '../../lib/pausemode.mjs';
 import { FLAG_RANK } from '../../lib/ctxitems.mjs';
 import { breachWords } from '../../lib/speedfix.mjs';
@@ -123,7 +122,7 @@ export default cx => {
   // a question row's pictures: its body's (the row's pics), each thread message's with text, each option's (the record's images: norn_order
   // attach writes them); one naming none carries no pics. roots: read once per answer, and only when something names a picture
   async function qPics(q, roots) {
-    const own = async paths => (paths.length ? { pics: await picsOf(roots(), paths) } : {});
+    const own = async paths => (paths.length ? { pics: await picsOf(await roots(), paths) } : {});
     return { ...await own(imagePaths(q.data.body)), thread: await Promise.all(messagesOf(q).map(async m => ({ ...m, ...(m.text ? await own(imagePaths(m.text)) : {}) }))),
       options: await Promise.all((q.data.options ?? []).map(async ({ images, ...o }) => ({ ...o, ...await own(Array.isArray(images) ? images : []) }))) };
   }
@@ -148,7 +147,7 @@ export default cx => {
     for (const h of loginHolds(p.state, runsOf(s), { entryOf: x => p.executors?.[x] }))
       out.push({ type: 'login', id: 'login-' + h.harness, project: p.name, harness: h.harness, cls: h.cls, command: h.command, runs: h.runs, line: h.line, created: h.since,
         title: h.title });   // META-AUTH-VENDOR: a vendor hold names the incident and says no login is needed
-    const ans = lazy(() => answerParts(p, s)), roots = lazy(() => showRoots(p.state, p));   // pictures-view S1: roots once per answer   // inbox-live S2: read once per project, and only when a message waits
+    const ans = lazy(() => answerParts(p, s)), roots = lazy(() => cx.use('controller').rootsOf(p));   // pictures-view S1: roots once per answer (show-roots R1: once per fold, async)   // inbox-live S2: read once per project, and only when a message waits
     const pa = answersK.get(s.items) ?? answersK.set(s.items, new Map(possibleAnswers(s.items).map(x => [x.q, x]))).get(s.items);   // META-Q-RECONCILE R1: the hint "already answered in DEC-m"
     // held-reply S1 (DIR-b-39): a check-in skips a held lane - the line under its question's waiting words names the holder instead
     const holdOnQ = q => { const h = holdOnLane(s.items, q, Date.now(), homeIdOf(p.state)?.bare_home); return h && { who: holdWho(h), until: h.until, why: h.why }; };
