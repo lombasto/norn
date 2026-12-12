@@ -429,7 +429,7 @@ test('S7 (f) Windows: another case, the stream spelling, a trailing dot or space
   const { ctx, f, root } = rooted();
   for (const x of ['LOCAL\\BUDGET.JSON', 'APP\\.ENV']) { const r = await call(ctx, 'norn_read', { path: `${root}\\${x}` }); assert.ok(r.isError, x); assert.match(txt(r), /never reachable from a chat/, x); }
   for (const x of ['app\\.env::$DATA', 'app\\.env.', 'app\\.env ']) { const r = await call(ctx, 'norn_read', { path: `${root}\\${x}` }); assert.ok(r.isError, x); assert.ok(!txt(r).includes(NEEDLE), x); }
-  const cred = f('home/.claude/.credentials.json'), short = spawnSync('cmd', ['/d', '/c', `for %I in ("${cred}") do @echo %~sI`], { encoding: 'utf8', windowsHide: true }).stdout.trim();
+  const cred = f('home/.claude/.credentials.json'), short = spawnSync('cmd', ['/d', '/c', `for %I in ("${cred}") do @echo %~sI`], { encoding: 'utf8', windowsHide: true, windowsVerbatimArguments: true }).stdout.trim();
   if (!short || short.toLowerCase() === cred.toLowerCase()) return t.diagnostic('this volume gives no 8.3 short name: the short spelling is not tried');
   const r = await call(ctx, 'norn_read', { path: short }); assert.ok(r.isError, short); assert.match(txt(r), /credential file/); assert.ok(!txt(r).includes(NEEDLE));
 });

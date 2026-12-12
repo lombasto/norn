@@ -40,6 +40,8 @@ export function secretOf(p) {
   for (let i = 0; i < parts.length; i++) { const w = secretName(parts[i], parts[i - 1]); if (w) return { why: w, at: path.join(root, ...parts.slice(0, i + 1)) }; }
   return null;
 }
+// the refusal's words, for every route (the CLI's read tools, norn_show, norn_git, norn_read, norn_search)
+export const secretWords = s => `${fwd(s.at)}: ${s.why} - keys and tokens are never reachable from a chat`;
 export const WALK_MAX = 300000;   // a search root with more entries than this is not vetted: the chat narrows its path
 // a Grep / Glob over a folder reads the whole tree below it: the first secret place inside (links followed, each real folder once)
 function secretBelow(root) {
@@ -61,7 +63,7 @@ function secretBelow(root) {
 const GLOBBY = /[*?[\]{}]/;
 /** the CLI's read tools (Read, Grep, Glob, LS, NotebookRead): why this call would reach a secret place, else null. cwd: the chat's own */
 export function readRefusal(name, input = {}, cwd = process.cwd()) {
-  const at = p => path.resolve(cwd, String(p)), says = s => `${name} would reach ${fwd(s.at)}: ${s.why} - keys and tokens are never reachable from a chat`;
+  const at = p => path.resolve(cwd, String(p)), says = s => `${name} would reach ${secretWords(s)}`;
   let target, tree = name !== 'Read' && name !== 'NotebookRead';
   if (name === 'Read' || name === 'NotebookRead') target = input.file_path ?? input.notebook_path;
   else if (name === 'Glob') {
@@ -85,7 +87,7 @@ export function reachRefusal(tool, a = {}) {
 }
 
 // ---------- tiers ----------
-const READ =new Set(['norn_boot', 'norn_status', 'norn_inbox', 'norn_records', 'norn_show', 'norn_approve', 'norn_git']);
+const READ =new Set(['norn_boot', 'norn_status', 'norn_inbox', 'norn_records', 'norn_show', 'norn_approve', 'norn_git', 'norn_read', 'norn_search']);
 // norn_order (controller-window H3): a picture / bench pair order queues a paid runner run, as norn_run does; its attach records a reply
 const ACT = new Set(['norn_answer', 'norn_directive', 'norn_question_add', 'norn_decision_add', 'norn_record_event', 'norn_run', 'norn_stop', 'norn_tick', 'norn_order']);
 /** The tier of a Norn tool call (norn_cli by its subcommand; a refused subcommand throws). Unknown = 3 (off). */
@@ -107,7 +109,12 @@ export const FILE_RO = new Set(['Read', 'Grep', 'Glob', 'LS', 'NotebookRead']);
 // calls. onFailure block: a hook that cannot run refuses the read. chat.mjs gives it to the adapter's chatCommand (o.readGuard)
 export const chatReadSettings = () => ({ hooks: { PreToolUse: [{ matcher: [...FILE_RO].join('|'),
   hooks: [{ type: 'command', command: fwd(process.execPath), args: [fwd(META_BIN), 'read-guard'], timeout: 30, onFailure: 'block' }] }] } });
-const RAW = new Set(['Bash', 'PowerShell', 'Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'Agent', 'Task', 'BashOutput', 'KillShell', 'KillBash']);
+export const RAW = new Set(['Bash', 'PowerShell', 'Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'Agent', 'Task', 'BashOutput', 'KillShell', 'KillBash']);
+// any-controller S7 (F6): the web tools - each asks the owner's tap through norn_approve (promptTier: anything else is tier 2)
+export const WEB = new Set(['WebFetch', 'WebSearch']);
+/** the built-in tools the chat CLI may offer (claude's --tools: an allow list - a tool a newer CLI adds is never offered unnamed): the read
+ *  tools, the web tools, and with raw shell ask or on the shell and edit tools (they reach norn_approve, which asks or allows) */
+export const chatTools = (rawShell = 'off') => [...FILE_RO, ...WEB, ...(rawShell === 'ask' || rawShell === 'on' ? RAW : [])];
 /** -> { tier, decide: allow | deny | ask, why? }. Norn's own tools are allowed here: the Norn server gates their tier itself.
  *  input: the tool's input - a read tool is judged by the real path it reaches (S0); cwd: the chat's own working folder */
 export function promptTier(name, rawShell = 'off', input = {}, cwd = process.cwd()) {
@@ -254,6 +261,83 @@ export function showRoots(state, project) {
 export function insideRoots(roots, f, self = false) {
   const real = realPath(f);   // a missing file too: its real folder + name, so it is judged (404) beside its roots, not refused by spelling
   return roots.some(r => { const rel = path.relative(r, real); return (self || rel !== '') && !rel.startsWith('..') && !path.isAbsolute(rel); }) ? real : null;
+}
+/** any-controller S7: the one path check of every Norn tool that takes a path from the model (norn_show, norn_git, norn_read, norn_search).
+ *  In order: an absolute local path, refused before any file call when relative, drive-relative (C:x) or with two leading slashes (a UNC or
+ *  device spelling: Windows would ask that server and offer it the sign-in); inside the roots; no secret place. -> the real path, which the
+ *  caller opens (never the spelling given: another case, an 8.3 name, x::$DATA are judged and opened as the name on disk). what: the argument */
+export function rootedPath(roots, p, self = false, what = 'path') {
+  if (typeof p !== 'string' || !path.isAbsolute(p) || /^[\\/]{2}/.test(p)) throw new ActError(`${what} must be an absolute local path`);
+  const real = insideRoots(roots, p, self);
+  if (!real) throw new ActError(`${fwd(p)} is outside the roots the chat may read (the project root, its state, the briefs dir, run / lane worktrees and NOTES folders)`);
+  const sec = secretOf(real); if (sec) throw new ActError(secretWords(sec));
+  return real;
+}
+
+// ---------- any-controller S7: norn_read and norn_search - a chat whose own tools are off reads through Norn (profile chat, tier 0) ----------
+export const READ_LINES = 400, READ_LINES_MAX = 2000, LINE_CHARS = 2000, READ_CHARS = 40000, READ_BYTES = 8 * 1048576;
+export const SEARCH_HITS = 100, SEARCH_HITS_MAX = 500, HIT_CHARS = 300, SEARCH_CHARS = 40000, SEARCH_FILE_BYTES = 1048576, SEARCH_MS = 5000, SEARCH_ENTRIES = 50000;
+const binary = b => b.subarray(0, 65536).includes(0);   // a NUL byte in the first 64 KiB
+const textLines = b => { const l = b.toString('utf8').split(/\r?\n/); if (l.at(-1) === '') l.pop(); return l; };
+const pl = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+/** norn_read: the window of a text file (real: rootedPath's) from line from, numbered; each line and the whole answer bounded -> { text, data } */
+export function readWindow(real, from = 1, lines = READ_LINES) {
+  let st; try { st = fs.statSync(real); } catch { throw new ActError(`${fwd(real)} does not exist`, 404); }
+  if (!st.isFile()) throw new ActError(`${fwd(real)} is not a regular file`);
+  if (st.size > READ_BYTES) throw new ActError(`${fwd(real)} has ${st.size} bytes, over the ${READ_BYTES / 1048576} MiB cap of norn_read: find its lines with norn_search`);
+  const b = fs.readFileSync(real);
+  if (binary(b)) throw new ActError(`${fwd(real)} is a binary file (a NUL byte in its first 64 KiB): norn_read reads text`);
+  const all = textLines(b), out = [], end = Math.min(all.length, from - 1 + lines);
+  if (from > Math.max(all.length, 1)) throw new ActError(`${fwd(real)} has ${pl(all.length, 'line')}: from ${from} is past its end`);
+  let i = from - 1, n = 0;
+  for (; i < end; i++) {
+    const l = all[i], row = `${i + 1}\t${l.length > LINE_CHARS ? `${l.slice(0, LINE_CHARS)} [clipped: ${l.length} characters]` : l}`;
+    if (n + row.length + 1 > READ_CHARS) break;
+    out.push(row); n += row.length + 1;
+  }
+  const tail = i < all.length ? `${i < end ? `, cut at ${READ_CHARS} characters` : ''}: ask from ${i + 1} for more` : ': the end';
+  return { text: `${out.join('\n')}\n[lines ${from}-${i} of ${all.length}${tail}]`, data: { path: fwd(real), from, to: i, total: all.length } };
+}
+const SKIP_DIRS = new Set(['.git', 'node_modules']);
+/** norn_search's walk below dir (rootedPath's real folder), entry by entry (opendir: a folder of a million names is cut at the cap, not
+ *  listed whole), every step short; the deadline and the entry cap between steps. re: a checked glob through dlvgit globToRe (or null) - it
+ *  filters the relative paths met, it never steers the walk. text: plain text, never a regular expression. A secret place or a link is
+ *  passed over and counted: never listed, opened, walked or followed. -> { hits (by path, then line), passed, cut (null | its words) } */
+export function searchTree(dir, { re = null, text = null, ignoreCase = false, max = SEARCH_HITS, ms = SEARCH_MS, entries = SEARCH_ENTRIES } = {}) {
+  const end = Date.now() + ms, hits = [], passed = { secret: 0, links: 0, big: 0, binary: 0 }, stack = [''], want = ignoreCase ? text?.toLowerCase() : text;
+  let n = 0, cut = null;
+  const hit = (r, h) => { if (hits.length < max) return hits.push({ r, h }); cut = `cut at ${max} hits - narrow the folder, the glob or the text, or raise max (at most ${SEARCH_HITS_MAX})`; return 0; };
+  walk: while (stack.length) {
+    const rel = stack.pop(); let d;
+    try { d = fs.opendirSync(path.join(dir, rel)); } catch { continue; }   // unlistable (no access, gone): nothing to read
+    try {
+      for (let e; (e = d.readSync());) {
+        if (++n > entries) { cut = `cut: more than ${entries} entries - narrow the folder`; break walk; }
+        if (Date.now() >= end) { cut = `cut: the search took longer than ${ms / 1000} s - narrow the folder or the glob`; break walk; }
+        const r = rel ? `${rel}/${e.name}` : e.name, abs = path.join(dir, r);
+        if (secretOf(abs)) { passed.secret++; continue; }
+        if (e.isSymbolicLink()) { passed.links++; continue; }
+        if (e.isDirectory()) { if (!SKIP_DIRS.has(e.name)) stack.push(r); continue; }
+        if (!e.isFile() || (re && !re.test(r))) continue;
+        if (text === null) { if (!hit(r, r)) break walk; continue; }
+        let b; try { if (fs.statSync(abs).size > SEARCH_FILE_BYTES) { passed.big++; continue; } b = fs.readFileSync(abs); } catch { continue; }
+        if (binary(b)) { passed.binary++; continue; }
+        const ls = textLines(b);
+        for (let i = 0; i < ls.length; i++) {
+          if (!(ignoreCase ? ls[i].toLowerCase() : ls[i]).includes(want)) continue;
+          if (!hit(r, `${r}:${i + 1}: ${ls[i].length > HIT_CHARS ? `${ls[i].slice(0, HIT_CHARS)} [clipped]` : ls[i]}`)) break walk;
+        }
+      }
+    } finally { d.closeSync(); }
+  }
+  return { hits: hits.sort((a, b) => (a.r < b.r ? -1 : a.r > b.r ? 1 : 0)).map(x => x.h), passed, cut };
+}
+/** norn_search's answer: the folder once, the hits, one line that counts what was passed over and says why it was cut (all bounded) */
+export function searchAnswer(real, r) {
+  const head = fwd(real), hits = []; let n = head.length, cut = r.cut;
+  for (const h of r.hits) { if (n + h.length + 1 > SEARCH_CHARS) { cut = `cut at ${SEARCH_CHARS} characters - narrow the folder, the glob or the text`; break; } hits.push(h); n += h.length + 1; }
+  const p = r.passed, foot = `passed over: ${pl(p.secret, 'secret place')}, ${pl(p.links, 'link')}, ${pl(p.big, 'file over 1 MiB', 'files over 1 MiB')}, ${pl(p.binary, 'binary file')}${cut ? `; ${cut}` : ''}`;
+  return { text: [head, ...hits, foot].join('\n'), data: { folder: head, hits, passed: p, cut } };
 }
 
 // ---------- the outbox (MCP server -> the dashboard's thread) ----------
