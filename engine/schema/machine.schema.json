@@ -1,7 +1,7 @@
 {
   "$comment": "META-GENERAL-DESIGN 4.2: written by `norn setup` from discovered values, never typed by hand.",
   "type": "object",
-  "required": ["schema", "home", "claude", "node", "scheduler", "dash", "projects"],
+  "required": ["schema", "home", "node", "scheduler", "dash", "projects"],
   "additionalProperties": false,
   "properties": {
     "schema": { "enum": [1] },
