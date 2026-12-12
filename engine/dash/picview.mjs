@@ -3,16 +3,22 @@
 // layer, above the window's phone sheet, the page behind inert: the whole picture fitted, a switch to its real size (the stage scrolls, never
 // the page), previous / next among the pictures of its group (data-group) inside the opener's own question or chat row only, stopping at the
 // ends (Q-b-192 a, Q-b-195 a). The page has many Escape listeners and the controller window its own, and a dialog's cancel keeps the key
-// from none of them: so ONE capture listener on the window takes the viewer's keys while it is open and stops them there. Pure DOM through
+// from none of them: so ONE capture listener on the window takes the viewer's keys while it is open and stops them there. Nothing behind it
+// moves: a wheel turn or a scroll key scrolls the stage at 100 % until its end and is stopped there, in Fit always (touch moves no page). Pure DOM through
 // `doc` and `win` (tests/picview.test.mjs's fake has the few calls used); the browser loads it as /picview.mjs (engine/lib/dashserved.mjs).
 import { esc } from './cells.mjs';
 import { icon } from './icons.mjs';
 
 const base = p => String(p).split(/[\\/]/).pop(), SCOPE = 'article.q, li.ev', SWIPE = 40, K = { Escape: 'close', ArrowLeft: -1, ArrowRight: 1, f: 'fit' };
+// the scroll keys: a page is 90 % of the stage (a number below 1), an arrow 40 px, Home / End its top / bottom
+const SCR = { PageDown: 0.9, PageUp: -0.9, ArrowDown: 40, ArrowUp: -40, Home: -Infinity, End: Infinity };
 /** the place i moved by d, held inside 0 .. n-1: no wrap from the last to the first */
 export const picStep = (i, n, d) => Math.max(0, Math.min(n - 1, i + d));
 /** a key -> the viewer's act (close | -1 | 1 | fit), null for a key that is not the viewer's */
 export const picKey = k => (Object.hasOwn(K, k) ? K[k] : null);
+/** the stage's scroll numbers and a wheel turn -> true when the stage cannot scroll that way (at its end, one pixel of slack): stop it, the page gets nothing */
+export const picWheelStop = ({ scrollTop, scrollHeight, clientHeight, scrollLeft, scrollWidth, clientWidth }, dx, dy) => {
+  const end = (at, max, d) => (d < 0 && at <= 1) || (d > 0 && at >= max - 1); return end(scrollTop, scrollHeight - clientHeight, dy) || end(scrollLeft, scrollWidth - clientWidth, dx); };
 const btn = (pv, label, inner, more = '') => `<button type="button" class="pvbtn${pv === 'close' ? ' pvclose' : ''}" data-pv="${pv}"${more} aria-label="${label}" title="${label}">${inner}</button>`;
 /** the bar: the name, the place and the steps (more than one picture), Fit / 100 %, the new-tab link (the only one a picture keeps), close */
 export const picBar = ({ name, i, n, fit, url }) => `<span class="pvname mono" title="${esc(name)}">${esc(name)}</span>`
@@ -33,6 +39,8 @@ export function createPicView({ doc, win }) {
     bar = dlg.appendChild(doc.createElement('div')); bar.className = 'pvbar'; stage = dlg.appendChild(doc.createElement('div')); stage.className = 'pvstage'; img = stage.appendChild(doc.createElement('img'));
     bar.addEventListener('click', e => { const a = e.target.closest?.('[data-pv]')?.dataset.pv; if (a) act(a === 'close' || a === 'fit' ? a : Number(a)); });
     dlg.addEventListener('cancel', e => { e.preventDefault(); close(); });
+    // a modal dialog does not keep the wheel from the page behind it: Fit has nothing to scroll; at 100 % the stage scrolls until its end (Ctrl: the browser's zoom)
+    dlg.addEventListener('wheel', e => { if (!e.ctrlKey && (st.fit || e.target.closest?.('.pvstage') !== stage || picWheelStop(stage, e.deltaX, e.deltaY))) e.preventDefault(); }, { passive: false });
     // a tap on the dark around the picture closes; the click that ends a swipe does not
     dlg.addEventListener('click', e => { if (swiped) swiped = false; else if (e.target === dlg || e.target === stage) close(); });
     stage.addEventListener('pointerdown', e => { swiped = false; x0 = st.fit ? e.clientX : null; });   // at 100 % the stage scrolls: no swipe
@@ -53,7 +61,8 @@ export function createPicView({ doc, win }) {
     dlg.close(); dlg.hidden = true; const o = opener; opener = null; list = [];
     (o?.isConnected ? o : [...doc.querySelectorAll('.picopen')].find(x => x.dataset.pic === o?.dataset.pic && x.dataset.group === group))?.focus();
   }
-  win.addEventListener('keydown', e => { if (!dlg?.open || e.ctrlKey || e.metaKey || e.altKey) return; const a = picKey(e.key); if (a === null) return;
-    e.stopImmediatePropagation(); e.preventDefault(); act(a); }, true);
+  win.addEventListener('keydown', e => { if (!dlg?.open || e.ctrlKey || e.metaKey || e.altKey) return; const a = picKey(e.key), d = Object.hasOwn(SCR, e.key) ? SCR[e.key] : null; if (a === null && d === null) return;
+    e.stopImmediatePropagation(); e.preventDefault(); if (a !== null) act(a);
+    else if (!st.fit) stage.scrollTop = Math.max(0, Math.min(stage.scrollHeight - stage.clientHeight, stage.scrollTop + (Math.abs(d) < 1 ? d * stage.clientHeight : d))); }, true);
   return { open, close, state: () => ({ ...st }) };
 }
