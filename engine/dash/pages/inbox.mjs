@@ -33,6 +33,8 @@ const proseCx = (ctx, project, key) => ({ ...pageProse(ctx, project), ...(key ? 
 const line = (t, px) => renderProse(t ?? '', { ...px, inline: true });
 // INBOX-REPLIES: a question's thread - the owner's messages, the controller's replies (each options revision shown), the ruling it
 // proposed from the owner's words (one tap confirms it). (6b) where the options came from and whose recommendation it is.
+// AS1 (RM-b-111): an open question with options and no recommend gets no star; the line says so, or gives the asker's why for none
+const recNote = q => ((q.options || []).length < 2 || q.recommend ? '' : q.recommend_none ? ` · no recommendation: ${esc(q.recommend_none)}` : ' · no recommendation given');
 const optsHead = (q, lead = plural((q.options || []).length, 'option')) => `<div class="small mute qsrc" id="qsrc-${esc(q.id)}">${lead}${q.origin ? ` · from <button class="lnk" data-ins="${esc(`path:${q.origin.file}`)}"${q.origin.line ? ` data-line="${esc(q.origin.line)}"` : ''} title="${esc(q.origin.file)}">${esc(`${String(q.origin.file).split(/[\\/]/).pop()}#${q.origin.section}`)}</button>` : ''}</div>`;
 // inbox-thread S7: the reply that closed a held thread (q.closing) is marked, by its class and in words
 const tmsg = (x, q, now, px) => {
@@ -78,7 +80,7 @@ function question(q, d, ctx) {
   const answered = (q.pending || []).some(e => e.ev === 'answer');   // RM-46 S3: answered here, its home relays it - no second answer (SPEC 3.8)
   return `<article class="q openq" id="q-${esc(q.id)}"><div class="qhead">${chip('open qopen', q.id + ' open')}${homeChip(q)}${pendingChips(q)}<b class="qtitle">${line(q.title, px)}</b><span class="spacer"></span><span class="small mute">${projTag(ctx, q.project)}${esc(q.lane ?? '-')} · ${fmtMin(minsSince(q.created, ctx.now))} ago${q.class ? ` · class ${esc(q.class)}` : ''}</span></div>
     ${q.body ? `<div class="qbody">${renderProse(q.body, proseCx(ctx, q.project, `${q.project}:${q.id}`))}</div>` : ''}
-    ${opts.length ? `${optsHead(q)}${qOpts(q, px, !answered)}` : optsHead(q, 'No options were given: write your answer below.')}
+    ${opts.length ? `${optsHead(q, plural(opts.length, 'option') + recNote(q))}${qOpts(q, px, !answered)}` : optsHead(q, 'No options were given: write your answer below.')}
     ${rk && !opts.some(o => o.key === rk) ? `<div class="small owhy"><b>Recommendation (${esc(rk)}${recFrom(q.recommend) ? `, ${esc(recFrom(q.recommend))}` : ''}):</b> ${line(q.recommend.why, px)}</div>` : ''}
     ${qThread(q, ctx.now ?? Date.now(), px, d.stale_ms)}
     ${q.answered_by ? `<div class="card needs qmaybe"><span class="small">Possibly answered in <b class="mono">${esc(q.answered_by.id)}</b>${q.answered_by.words ? `: <q>${line(q.answered_by.words, px)}</q>` : ` (${line(q.answered_by.why, px)})`}</span>
