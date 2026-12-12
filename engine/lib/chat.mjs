@@ -386,7 +386,8 @@ export async function createChat(o) {
   let checked = 0, warmBroke = false;   // when the warm process's Settings were last compared (tick); a warm process died unused (warm)
   // S3: made on a thread whose segment is on another executor than the config (the dashboard restarted after a pick or a Settings change):
   // its takeover is forced - no process of the leaving executor is started for it
-  let stale = (() => { try { const s = threadState(readThread(p.state).items).seg; return !!s && s.executor !== cfgOf().executor; } catch { return false; } })();
+  let stale = (() => { try { const s = threadState(readThread(p.state).items).seg; return !!s && s.executor !== cfgOf().executor; }
+    catch { return false; /* the config cannot be read now (a bad Settings value): no takeover is planned here - the next send reports it */ } })();
   // E1: the wake's own look at the logs - wmark = the cursor it has read to (in memory: the NEWS cursor moves only with a turn), wsizes = the
   // logs' sizes then (an unchanged poll reads nothing), woke = the wakes of the last hour (from the thread: the cap holds across restarts)
   const logs = ['question', 'run', 'mail'].map(k => recordsFile(p.state, k)), logNames = new Set(logs.map(f => path.basename(f)));
