@@ -95,7 +95,7 @@ test('S1 (c) server: with its key variable unset the choice is listed ok false, 
   } finally { await f.done(); }
 });
 
-test('S1 server: with the key set the pick takes it (status names it, its model); "make default" refuses a picked executor other than the Settings row', async () => {
+test('S1 server: with the key set the pick takes it (status names it, its model); "make default" on it is a 200 (S5: it goes first in the list)', async () => {
   const f = await fixture({ project: { executors: { other: OTHER } }, dash: { env: { ...process.env, NORN_TEST_KEY: 'k' } } });
   try {
     let h = (await f.get('/api/home?project=kestrel')).data.status;
@@ -109,7 +109,7 @@ test('S1 server: with the key set the pick takes it (status names it, its model)
     assert.ok((r.data.status.choices?.executors ?? []).every(c => !('exe' in c)), 'the pick answer: no exe');
     assert.ok(!JSON.stringify(r.data).includes(process.execPath.replace(/\\/g, '\\\\')) && !JSON.stringify(h).includes(process.execPath.replace(/\\/g, '\\\\')), 'no exe path anywhere in either');
     const d = await f.post('/api/chat/default', { project: 'kestrel' });
-    assert.equal(d.status, 400); assert.match(JSON.stringify(d.data), /default executor is a Settings row/);
+    assert.equal(d.status, 200, JSON.stringify(d.data));
   } finally { await f.done(); }
 });
 

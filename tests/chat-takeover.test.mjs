@@ -242,3 +242,28 @@ test('S3 (j) the status says rolling takeover while the hand-off turn runs; the 
     await s2;
   } finally { await chat.close(); }
 });
+
+test('S3 (k) a second pick before the first message of the new segment: the hand-off that segment never delivered goes on to the next one (the line, the segment, the carry-over)', async () => {
+  const p = proj(), spawned = [], chat = await mk(p, spawned, { ok: true }, { warmCheckMs: 20, outboxMs: 20 });
+  let off = () => {};
+  try {
+    await say(chat, 'thread: fix the water'); await say(chat, 'second');
+    const s2 = next(chat, l => l.kind === 'segment' && l.n === 2);
+    chat.pick({ executor: 'other' });
+    off = attach(p.state);   // a window open: the takeover runs with no message (the settings check), and the new executor is warmed
+    assert.equal((await s2).handoff, 1, 'segment 2 is born with hand-off 1');
+    // back before a word was said in segment 2: its first message would have carried hand-off 1
+    const s3 = next(chat, l => l.kind === 'segment' && l.n === 3);
+    chat.pick({ executor: 'fake' });
+    const seg = await s3, ans = next(chat, l => l.kind === 'turn' && l.seg === 3);
+    chat.send('what now?'); await ans;
+    const dones = lines(p).filter(l => l.kind === 'handoff' && l.phase === 'done'), tk = lines(p).filter(l => l.kind === 'takeover').at(-1);
+    assert.equal(dones.length, 1, 'segment 2 had no turn: no second hand-off');
+    assert.deepEqual([tk.from.executor, tk.to.executor, tk.handoff], ['other', 'fake', 1], 'the takeover line names the hand-off that goes on');
+    assert.deepEqual(tk.carried, dones[0].carried);
+    assert.deepEqual([seg.why, seg.handoff, seg.executor], ['takeover', 1, 'fake']);
+    const first = sent(p, seg.session_id)[0];
+    assert.match(first, /^NORN CARRY-OVER/, 'the first message of segment 3 carries it');
+    assert.match(first, /## Open threads\n- fix the water/); assert.match(first, /The owner's message:\nwhat now\?$/);
+  } finally { off(); await chat.close(); }
+});
