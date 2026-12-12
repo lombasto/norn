@@ -5,7 +5,7 @@
 // META-EXEC-S1: configured claude-compatible executors (extra.providers = their names) join the executor dropdowns; every executor has
 // allowed work classes (policy.allowed_classes.<name>, the rank) and a class -> executor pairing it does not allow is refused (400).
 import { PROVIDER_CLASSES, PROVIDER_CAP_DEFAULT, capKey, BUILTIN } from './executors.mjs';
-import { ADAPTERS, chatExecutors } from './harness/index.mjs';
+import { ADAPTERS } from './harness/index.mjs';
 import { floorOf, floorText, modelBelow, effortBelow, claudeRank, CHECKIN_FLOOR_TEXT, checkinBelow } from './floor.mjs';
 import { BILLING_NAMES, isApi, usdCap } from './billing.mjs';
 import { SHARE_KEY, RESERVE, CEILING, sharesProblem } from './share.mjs';
@@ -25,7 +25,7 @@ export const FABLE_COST=(()=>{const f=priceOf('fable'),o=priceOf('opus'),lab=a=>
   const parts=[...by].map(([r,ws],i)=>`${r===1?`the same${i?'':` as ${lab('opus')}`}`:`${r}x${i?'':` ${lab('opus')}`}`} per ${ws.join(' and ')} token`);
   return `${lab('fable')} costs ${parts.join(' and ')} (list prices).`;})();
 // CHECKIN-V2 piece 4: the check-in executors = the built-ins whose harness adapter attaches the meta MCP server per run (caps.mcp === 'flag'); a
-// non-claude one runs only under checkin_executor_trial (auto-fallback to claude). The chat's executors are computed (harness chatExecutors).
+// non-claude one runs only under checkin_executor_trial (auto-fallback to claude). The chat's executors are computed (harness chatExecutors), not listed here.
 export const HARNESS_EXECUTORS=Object.keys(BUILTIN).filter(n=>n!=='fake'&&ADAPTERS[BUILTIN[n].harness]?.caps?.mcp==='flag');
 // META-OOTB F-2: the engine ships GENERIC role agents (engine/agents/<role>.md, installed by `project new`); a project's own agent
 // names come in as extra.agents (executors.mjs roleAgents: its agent files + the names its policy routes to) and replace these.
@@ -291,7 +291,8 @@ export const SETTINGS=[
   S('cadence','checkin_executor_trial','Check-in executor trial (H7)',bool,'On: a check-in executor other than claude runs the check-in; a tick that ends non-DONE (crash, limit, no final) is re-run on claude at once (recorded as fallback_of). Off: only claude runs check-ins.','off','A failed trial tick costs its own run plus the claude re-run.',['norn tick','supervisor (fallback)']),
   // META-CONTROLLER C5 (SPEC sec. 4 + 8 C5 row): the controller chat's rows - read live by the dashboard (the next message) and the MCP server
   // (every call); no restart. A model / effort / raw-shell change restarts an idle chat process on the next message (same session, resumed).
-  S('cadence','chat_executor','Chat harness',en(chatExecutors().map(c=>c.name)),'Executor of the controller chat.','claude',"A project's own executors are picked in the chat window.",['dashboard Home chat']),
+  // RM-b-106 S5: who may hold the chat, in order (a name the project does not know is skipped by the walk: the row is the machine's)
+  S('cadence','controller_executors','Controller executors',{type:'list',names:'executor',min:1,distinct:true},'Who may hold the controller chat, first choice first (executor names, comma-separated). A chat with nothing said yet starts on the first one in this list that can hold the chat and whose program and key are found on this machine. A chat under way stays on its executor: it moves only when you pick another in its window. The scheduled check-in does not read this list (its own row: Check-in executor).','claude first','An executor of another vendor in this list gets what you type in a chat that starts on it. When you pick it in a chat under way, the hand-off and the last turns go to it too. Each move starts a fresh context.',['dashboard Home chat']),
   S('cadence','chat_model','Chat model',en(['',...COORD_MODELS]),`Model of the controller chat. Blank = the check-in model. ${FABLE_COST}`,'(the check-in model)',`Opus costs ~5x Sonnet per turn; the chat is lazy, so an idle day costs nothing. ${FABLE_COST}`,['dashboard Home chat']),
   S('cadence','chat_effort','Chat effort',en(['',...EFFORTS]),'Effort of the controller chat. Blank = the check-in effort.','(the check-in effort)','Higher effort = more thinking tokens per turn.',['dashboard Home chat']),
   S('cadence','chat_idle_min','Chat idle stop (min)',int(1,240),'The chat process is stopped after this many idle minutes with no window of the project open - the clock runs only once the last one closes. While a window is open the process stays up, started warm with no message (no tokens). The next message after a stop resumes the session.','15','Longer saves the process start (about 1 to 4 s) on the first message after a gap with no window open; it does not keep the prompt cache warm. An idle process holds ~200-400 MB RAM.',['dashboard Home chat']),
@@ -336,8 +337,8 @@ export const SECTIONS=[
   {id:'checkins',label:'Check-ins & scheduling',help:'When the scheduled check-in runs and on which model.',subs:[
     {id:'schedule',label:'Schedule',help:'Task Scheduler repetition and exit triggers.'},
     {id:'model',label:'Check-in model',help:'The check-in and the dashboard Controller.'}]},
-  {id:'chat',label:'Controller chat',help:'The controller chat on the Home tab: its harness, model, idle stop, wakes, lane holds and raw shell. Read live - no restart.',subs:[
-    {id:'session',label:'Session',help:'Harness, model, effort, idle stop and the wake cap of the chat process (the next message obeys a change).'},
+  {id:'chat',label:'Controller chat',help:'The controller chat on the Home tab: its executors, model, idle stop, wakes, lane holds and raw shell. Read live - no restart.',subs:[
+    {id:'session',label:'Session',help:'Executors, model, effort, idle stop and the wake cap of the chat process (the next message obeys a change).'},
     {id:'acting',label:'Acting',help:'How long a chat act holds a lane, and whether shell / file edits are off, ask, or on.'}]},
   {id:'rules',label:'Rule switches',help:'Project rule switches (DECISION-RULES) and the house rule line.',subs:[
     {id:'switches',label:'Rule switches A-D',help:'An OFF item does not apply (generated into DECISION-RULES.md).'},
@@ -403,7 +404,7 @@ export const SECTION_RULES=[
   [/^(checkin_gate|checkin_max_quiet_min|checkin_quiet_max_min)$/,'checkins/schedule'],
   [/^(checkin_model|checkin_effort|checkin_minor_model|checkin_minor_effort)$/,'checkins/model'],
   [/^(checkin_executor|checkin_executor_trial)$/,'advanced/harness'],
-  [/^chat_(executor|model|effort|idle_min)$/,'chat/session'],
+  [/^(controller_executors|chat_(model|effort|idle_min))$/,'chat/session'],
   [/^policy\.chat\.wakes_per_hour$/,'chat/session'],   // controller-window E1: how often Norn starts a chat turn by itself sits beside the idle stop
   [/^chat_(hold_min|raw_shell)$/,'chat/acting'],
   [/^policy\.sync\./,'sync/leases'],
@@ -452,7 +453,7 @@ const isCapRow=(k,pv)=>pv.some(n=>capKey(n)===k)&&!SETTINGS.some(s=>s.key===k);
 const rankRows=(pv,extra)=>rankNames(pv,extra).map(n=>S('ranks',`policy.allowed_classes.${n}`,`${n}: allowed work classes`,{type:'classes',options:ALL_CLASSES},
   `Work classes ${n} may be given (comma list; hover the field for the names). Class dropdowns offer only allowed executors.`,
   pv.includes(n)?'chores, passfail':'all','Wider = cheaper executors take harder work; a class -> executor pairing outside this list is refused.',['the dispatch skill (policy:executors)',CHECKIN]));
-export const MACHINE_DEFAULTS={desired_burn_pct_per_h:0.4,merge_workers:1,reserve_pct_for_doors:5,checkin_executor:'claude',checkin_executor_trial:false,chat_executor:'claude',chat_idle_min:15,chat_hold_min:30,chat_raw_shell:'off',checkin_gate:true,checkin_max_quiet_min:60,checkin_quiet_max_min:240,checkin_minor_model:CHEAP,checkin_minor_effort:'medium',
+export const MACHINE_DEFAULTS={desired_burn_pct_per_h:0.4,merge_workers:1,reserve_pct_for_doors:5,checkin_executor:'claude',checkin_executor_trial:false,controller_executors:['claude'],chat_idle_min:15,chat_hold_min:30,chat_raw_shell:'off',checkin_gate:true,checkin_max_quiet_min:60,checkin_quiet_max_min:240,checkin_minor_model:CHEAP,checkin_minor_effort:'medium',
   beat_min:1};   // work-order W4 (owner question 2, option 1): the beat's cadence, min (sched/index.mjs schedJobs; 0 = no beat, the tick alone)
 // META-OOTB F-3: the starter caps `norn setup` writes when local/budget.json is absent = the default profile's budget
 // (META-OOTB-POLISH F-6: engine/presets/profiles/try-it.json, engine/lib/profiles.mjs)
@@ -536,7 +537,12 @@ function check(s,v){
   else if(s.type==='bool'){if(typeof v!=='boolean')throw fail(`${s.key} must be true or false`);}
   else if(s.type==='enum'){if(!s.options.includes(v))throw fail(`${s.key} must be one of ${s.options.map(o=>o||'(blank)').join(', ')}`);}
   else if(s.type==='classes'){if(!Array.isArray(v)||v.some(x=>!s.options.includes(x))||new Set(v).size!==v.length)throw fail(`${s.key} must be a list of distinct work classes (${s.options.join(', ')})`);}
-  else if(s.type==='list'){if(!Array.isArray(v)||v.some(x=>typeof x!=='string'||!(s.glob?/^[a-z0-9*][a-z0-9*-]{0,40}$/:/^[a-z0-9][a-z0-9-]{0,40}$/).test(x)))throw fail(`${s.key} must be a list of lane names${s.glob?' (globs: meta-*)':''}`);}
+  else if(s.type==='list'){const re=s.glob?/^[a-z0-9*][a-z0-9*-]{0,40}$/:/^[a-z0-9][a-z0-9-]{0,40}$/,bad=Array.isArray(v)?v.findIndex(x=>typeof x!=='string'||!re.test(x)):-1;
+    if(!Array.isArray(v)||(bad>=0&&!s.names))throw fail(`${s.key} must be a list of ${s.names??'lane'} names${s.glob?' (globs: meta-*)':''}`);
+    // S5: a row of executor names says which name is wrong and which rule it breaks
+    if(bad>=0)throw fail(`${s.key}: ${JSON.stringify(v[bad])} is no ${s.names} name (lower-case letters, digits and -, a letter or digit first)`);
+    if(v.length<(s.min??0))throw fail(`${s.key} must hold at least one ${s.names??'lane'} name`);
+    if(s.distinct&&new Set(v).size!==v.length)throw fail(`${s.key} names ${v.find((x,i)=>v.indexOf(x)!==i)} twice: no name twice`);}
   else if(s.type==='text'){if(typeof v!=='string'||(s.pattern&&!new RegExp(s.pattern).test(v)))throw fail(`${s.key} has an invalid format`);}
 }
 // META-PROFILE-BUG R1: what a save writes = the raw {...budget, policy} with ONLY the changed keys set (value as validated in `updated`,
