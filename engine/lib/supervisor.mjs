@@ -413,7 +413,7 @@ function postEndEffects(outcome) {
 function postEndFollowup(outcome, limit, auth, data, slopOpen) {
   if (limit && spec.kind !== 'checkin' && spec.role !== 'helper') requeue(limit);
   if (auth) authExit(auth, data);
-  if (spec.kind === 'checkin' && spec.fallback && (outcome !== 'done' || !(read(spec.final) || '').trim())) fallback(outcome === 'done' ? 'no final' : outcome);
+  if (spec.kind === 'checkin' && spec.seats_left?.length && (outcome !== 'done' || !(read(spec.final) || '').trim())) fallback(outcome === 'done' ? 'no final' : outcome);
   let resumed = false;
   if (outcome === 'handoff') resumed = data.paused ? pausedEnd() : autoResume(data.handoff);
   else if (outcome === 'crash' && data.external_term && spec.kind !== 'checkin' && spec.role !== 'helper') resumed = externalResume();
@@ -554,17 +554,18 @@ function authExit(auth, data) {
   } catch (e) { logLine(`auth re-queue failed: ${e.message}`); }
 }
 
-// CHECKIN-V2 piece 4 (H7 trial): a trial check-in that ended non-DONE is re-run at once on its fallback executor (claude); the new
-// run records fallback_of and becomes the gate baseline in its place (its own actions are then not news to the next tick)
+// RM-b-106 S6: a check-in that ended non-DONE is run again at once on the first member left of Settings › Controller executors (tick.mjs
+// checkinWalk), which carries the rest; the new run records fallback_of and becomes the gate baseline in its place (its own actions are
+// then not news to the next tick). The leaving member's MCP entry and writable roots go: the next member's parts bring their own.
 function fallback(why) {
-  const { run: _r, log: _l, final: _f, session_id: _s, lockFile: _k, fromQueue: _q, trial: _t, mcp: _m, writable_roots: _w, fallback: fb, ...rest } = spec;
-  let next;
-  try { next = startRun({ ...rest, ...fb, fallbackOf: run }).run; }
-  catch (e) { logLine(`trial check-in ${spec.trial} ${why}: fallback failed: ${e.message}`); return; }
-  logLine(`trial check-in ${spec.trial} ${why} -> fallback ${fb.executor} ${next}`);
+  const { run: _r, log: _l, final: _f, session_id: _s, lockFile: _k, fromQueue: _q, mcp: _m, writable_roots: _w, seats_left: [next, ...more], ...rest } = spec;
+  let id;
+  try { id = startRun({ ...rest, ...next, ...(more.length ? { seats_left: more } : {}), fallbackOf: run }).run; }
+  catch (e) { logLine(`check-in on ${spec.executor} ${why}: the run again on ${next.executor} failed: ${e.message}`); return; }
+  logLine(`check-in on ${spec.executor} ${why} -> run again on ${next.executor} ${id}`);
   try {
     const g = readGate(state);
-    if (g?.run === run) noteCheckin(state, { run: next, start: loadState(state).items[next]?.created, live: g.live, budget: g.caps, forced: g.forced, quiet_n: g.quiet_n, mail: g.mail });
+    if (g?.run === run) noteCheckin(state, { run: id, start: loadState(state).items[id]?.created, live: g.live, budget: g.caps, forced: g.forced, quiet_n: g.quiet_n, mail: g.mail });
   } catch (e) { logLine(`gate baseline not moved: ${e.message}`); }
 }
 
