@@ -183,9 +183,11 @@ export function chatProblems(at, x) {
   for (const k of Object.keys(c)) if (!CHAT_KEYS.includes(k)) errs.push(`${at}.chat.${k} is not a known key (${CHAT_KEYS.join(' | ')})`);
   return [...errs, ...chatArgProblems(at, c, style), ...chatPackProblems(at, c)];
 }
+// a block's new and resume when each is a list of strings (else null), and both together
+const chatLists = c => { const strs = k => Array.isArray(c[k]) && c[k].every(a => typeof a === 'string'), nw = strs('new') ? c.new : null, rs = strs('resume') ? c.resume : null; return { nw, rs, all: [...(nw || []), ...(rs || [])] }; };
 // the args: new, resume, their placeholders, where the message goes, how the stdout is read
 function chatArgProblems(at, c, style) {
-  const errs = [], strs = k => Array.isArray(c[k]) && c[k].every(a => typeof a === 'string'), nw = strs('new') ? c.new : null, rs = strs('resume') ? c.resume : null, all = [...(nw || []), ...(rs || [])];
+  const errs = [], { nw, rs } = chatLists(c);
   if (!nw) errs.push(`${at}.chat.new must be a list of strings`);
   if (c.resume !== undefined && !rs) errs.push(`${at}.chat.resume must be a list of strings`);
   for (const [k, l] of [['new', nw], ['resume', rs]]) for (const m of (l || []).join(' ').matchAll(/\{([a-z_]+)\}/g)) if (!CHAT_HOLES.includes(m[1])) errs.push(`${at}.chat.${k}: unknown placeholder {${m[1]}}`);
@@ -198,7 +200,7 @@ function chatArgProblems(at, c, style) {
 }
 // how the role pack (system) and the Norn MCP server (mcp) reach the CLI, and the files they name
 function chatPackProblems(at, c) {
-  const errs = [], strs = k => Array.isArray(c[k]) && c[k].every(a => typeof a === 'string'), nw = strs('new') ? c.new : null, rs = strs('resume') ? c.resume : null, all = [...(nw || []), ...(rs || [])];
+  const errs = [], { nw, rs, all } = chatLists(c);
   const sys = c.system, sysFile = fileOf(sys), mcpFile = fileOf(c.mcp);
   if (sys !== 'flag' && sys !== 'first' && !sysFile) errs.push(`${at}.chat.system must be flag | first | { file }`);
   else if (sys === 'flag' && !names(nw || [], 'system')) errs.push(`${at}.chat.system flag: new must name {system}`);
