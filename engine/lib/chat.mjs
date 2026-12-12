@@ -5,7 +5,8 @@
 //   start { resume, pid, executor, model, effort, warm? } / stop { why: idle | shutdown | exit | spawn | settings | handoff, code, err? }   the process came / went
 //   handoff { phase: turn, n, ctx } | { phase: done, n, from_seg, ctx, forced, file, carried { threads, holds, cards }, takeover? }   C5: the hand-off
 //   takeover { from { seg, executor, model }, to { executor, model }, cause: hand | exe | signin, by: owner | norn, handoff?, carried? }   RM-b-106 S3:
-//                            another executor takes the chat (before its segment line; handoff / carried when the leaving session had a turn). S5: by
+//                            another executor takes the chat (before its segment line; handoff / carried when the leaving session had a turn, or
+//                            was born with a hand-off and never got its first message: that hand-off goes on). S5: by
 //                            norn when the walk moves a segment that holds nothing off an executor that cannot run (exe: no program, signin: no key)
 //   session { session_id, model, permission_mode, mcp }   the vendor's init, once per process (it repeats it every turn: C0 finding 2)
 //   text / tool / result / usage / turn              the adapter's chatEvents (harness/claude.mjs)
@@ -454,7 +455,7 @@ export async function createChat(o) {
     const items = readThread(p.state).items, t = threadState(items);
     seg = t.seg;
     if (seg && seg.executor === cfg.executor) { segCtx = lastCtx(items, seg.n); return t.begun; }
-    if (seg) tookOver({ takeover: moveOf(cfg) }, cfg);   // S3: a session with no turn on another executor (shift() takes over one that had a turn)
+    if (seg) tookOver({ takeover: moveOf(cfg), kept: t.begun ? null : keptOf(seg, items) }, cfg);   // S3: a session with no turn on another executor (shift() takes over one that had a turn)
     else {
       newSegment(randomUUID(), 'first', cfg);
       // S5: the walk passed members over - the thread says which and why (a variable's name, never its value)
@@ -584,9 +585,10 @@ export async function createChat(o) {
     if (proc?.pending) { rollAfter = 'takeover'; return true; }
     seg = s;
     const all = readThread(p.state).items, tk = moveOf(cfg), begun = threadState(all).begun, ctx = segCtx ?? lastCtx(all, s.n) ?? 0;
-    if (!begun) {   // no turn: nothing to carry - the line and the segment (a warm process of the leaving executor goes first)
-      if (!proc) { tookOver({ takeover: tk }, cfg); return false; }
-      rolling = 'takeover'; proc.handoff = { takeover: tk, cfg }; stop('handoff'); return true;
+    if (!begun) {   // no turn: nothing of its own to carry - the line and the segment (a warm process of the leaving executor goes first)
+      const h = { takeover: tk, kept: keptOf(s, all) };
+      if (!proc) { tookOver(h, cfg); return false; }
+      rolling = 'takeover'; proc.handoff = { ...h, cfg }; stop('handoff'); return true;
     }
     if (proc) { beginHandoff(proc, ctx, proc.cfg.context, tk, cfg); return true; }
     // no process: the leaving executor's own config (its key, its model) answers the hand-off turn, resumed; after a restart, or when it
@@ -603,11 +605,15 @@ export async function createChat(o) {
     completeHandoff(h);
     return true;
   }
-  /** the takeover line, then the new segment on the new executor (h.n: the hand-off it carries) */
+  // the hand-off segment s was born with and never delivered (its first message carries it, and s has had none): a takeover of s hands it on
+  // to the next segment - without it a second pick before a word was said started the third executor with nothing
+  const keptOf = (s, items) => s.handoff ? { n: s.handoff, carried: items.find(l => l.kind === 'handoff' && l.phase === 'done' && l.n === s.handoff)?.carried } : null;
+  /** the takeover line, then the new segment on the new executor (the hand-off it carries: h.n, written for this takeover, or h.kept, the one
+   *  the leaving segment never delivered) */
   function tookOver(h, cfg) {
-    const tk = h.takeover;
-    append('takeover', { from: tk.from, to: { executor: cfg.executor, model: cfg.model }, cause: tk.cause, by: tk.by, ...(h.n ? { handoff: h.n, carried: h.carried } : {}) });
-    newSegment(randomUUID(), 'takeover', cfg, h.n ? { handoff: h.n } : {});
+    const tk = h.takeover, n = h.n ?? h.kept?.n, carried = h.n ? h.carried : h.kept?.carried;
+    append('takeover', { from: tk.from, to: { executor: cfg.executor, model: cfg.model }, cause: tk.cause, by: tk.by, ...(n ? { handoff: n, carried } : {}) });
+    newSegment(randomUUID(), 'takeover', cfg, n ? { handoff: n } : {});
     stale = false;
   }
   /** chat/handoff-<n>.md = the model's hand-off (or a FORCED note) + what Norn carries itself: the chat's live holds, the cards waiting, the last turns.
