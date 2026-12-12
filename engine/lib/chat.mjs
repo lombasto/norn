@@ -47,6 +47,9 @@
 // hand-off of its own - a takeover from it is forced, /compact says there is nothing to hand off.
 // any-controller S8a: a cli entry's command may carry input (stdin in place of the bare message), files (written into the chat folder before its process
 // starts: place) and out plain (its stdout is text: the whole of it is ONE text line at the process's end, each chunk a live piece).
+// any-controller S8b: the watch - a cli entry at caps.chat_tools off (with no mark) that prints a call of a tool of its own (the adapter's own event) gets
+// a mark in <state>/chat/breach.json (breachOf), one norn line, and its turn's process tree ended: turn { ok: false, subtype: breach }, no stop line. A
+// marked entry is held as none (toolsWhy) until its entry in project.json changes.
 import fs from 'node:fs';
 import path from 'node:path';
 import { snap, readText, forget, addMarker, markOf } from './fsnap.mjs';
@@ -200,8 +203,39 @@ export function seatWhy(b, ex) {
 }
 /** any-controller S7: why an executor whose own tools are held as chat_tools (harness/common.mjs CHAT_TOOLS; absent = none) cannot take the chat
  *  under Settings › Chat raw shell rawShell, else null. At none Norn can neither turn its tools off nor see a call of them: at ask it would owe
- *  the owner a card for a call it never sees, so only on lets it sit */
-export const toolsWhy = (chat_tools, rawShell) => ((chat_tools ?? 'none') === 'none' && rawShell !== 'on' ? 'Norn can neither turn off nor check its own tools: it takes the chat only while Settings › Chat raw shell is on' : null);
+ *  the owner a card for a call it never sees, so only on lets it sit. S8b: breach = its mark (breachOf): its claim of off was false, it is held as none */
+export const toolsWhy = (chat_tools, rawShell, breach = null) => (rawShell === 'on' || (!breach && (chat_tools ?? 'none') !== 'none') ? null
+  : breach ? `it called a tool of its own (${toolName(breach.tool)}, ${toolName(breach.ts, 10)}) although its entry says its own tools are off: it takes the chat only while Settings › Chat raw shell is on, until its entry in project.json is changed`
+  : 'Norn can neither turn off nor check its own tools: it takes the chat only while Settings › Chat raw shell is on');
+// S8b: a tool's name is text the CLI printed (a model can call a tool by any name) and goes into a thread line, the mark and the picker's words:
+// only letters, digits and _ . : / - of it, 64 at most. The words clean the mark's fields again (the file is read as it stands)
+const toolName = (t, max = 64) => String(t ?? '').replace(/[^\w.:/-]/g, '?').slice(0, max) || '?';
+// S8b: <state>/chat/breach.json { <executor>: { ts, tool, entry } } - the cli entries that said their own tools are off and called one; entry = the entry's
+// exe, chat block and caps (no env, no key): a changed entry is a new claim. Read once per state folder, then kept here (markBreach sets both)
+const breaches = new Map(), BREACH = 'breach.json', claimOf = x => JSON.stringify([x?.exe, x?.chat, x?.caps]);
+let breachWrites = Promise.resolve();
+function breachesOf(state) {
+  const k = path.resolve(state), f = path.join(chatDir(state), BREACH);
+  if (!breaches.has(k)) {
+    let m = {};
+    // only a hand edit leaves one that is no JSON object (the write is atomic): no mark, said once - kept in memory. A list or a text is none either: a mark set on it would never reach the file
+    try { const j = JSON.parse(readText(f) ?? '{}'); if (!j || typeof j !== 'object' || Array.isArray(j)) throw new Error('it holds no object'); m = j; }
+    catch (e) { process.emitWarning(`${f} cannot be parsed (${e.message}): read as no mark`); }
+    breaches.set(k, m);
+  }
+  return breaches.get(k);
+}
+/** S8b: the mark of executor name of project p: { ts, tool }, or null (none, or its entry changed since) */
+export function breachOf(p, name) { const b = breachesOf(p.state)[name]; return b && b.entry === claimOf(p.executors?.[name]) ? { ts: b.ts, tool: b.tool } : null; }
+// S8b: the mark in memory at once, then the whole file on fs.promises, one write after another, atomic (a temp file beside it, renamed): a stopped process leaves the old file or the new one
+function markBreach(p, name, tool) {
+  const all = breachesOf(p.state), f = path.join(chatDir(p.state), BREACH), tmp = `${f}.${process.pid}.tmp`;
+  all[name] = { ts: new Date().toISOString(), tool, entry: claimOf(p.executors?.[name]) };
+  breachWrites = breachWrites.then(async () => {
+    try { await fs.promises.writeFile(tmp, JSON.stringify(all, null, 2) + '\n'); await fs.promises.rename(tmp, f); }
+    catch (e) { process.emitWarning(`the breach mark of ${name} was not written to ${f} (${e.message}): it holds in memory until the dashboard restarts`); }   // a failed write never frees the seat
+  });
+}
 /** b86-gaps S6: a turn is in flight - an owner line (E1: or a wake) not answered yet: by a turn, a stop or a Norn answer (a slash command's).
  *  S2: in a segment of style turns (S4: or cold) each owner line has a turn of its own (a turn or a Norn answer answers one; a hand-off turn none; only a
  *  shutdown's stop drops the ones still waiting); in a stream one a turn answers every line it took. */
@@ -453,7 +487,7 @@ export async function createChat(o) {
   const chatCapable = cfg => {
     const entry = p.executors?.[cfg.executor], fam = harnessOf(cfg.executor, entry), style = fam ? capsOf(cfg.executor, entry).chat : 'none';
     if (style === 'none') throw new Error(`executor ${cfg.executor} has no chat (caps.chat none)`);
-    const held = toolsWhy(capsOf(cfg.executor, entry).chat_tools, cfg.rawShell); if (held) throw Object.assign(new Error(held), { status: 400 });   // S7: whatever the rows say; a live process takes no further message
+    const held = toolsWhy(capsOf(cfg.executor, entry).chat_tools, cfg.rawShell, breachOf(p, cfg.executor)); if (held) throw Object.assign(new Error(held), { status: 400 });   // S7: whatever the rows say; a live process takes no further message
     return { adapter: adapterFor(fam), style: STYLES[style] };
   };
   const sessionless = ex => STYLES[capsOf(ex, p.executors?.[ex])?.chat]?.session === false;
@@ -599,8 +633,20 @@ export async function createChat(o) {
     }
   }
   const placed = (me, fn) => (me.style.lasts ? fn : async () => { if (await place(me)) return fn(); });   // the stream path as it was: no await
+  // S8b the watch: an entry at chat_tools off with no mark says every tool call it makes is a Norn tool; a call of its own (own) is a breach - the mark,
+  // Norn's line, the turn's process tree ended (finish: turn breach). It notices, it does not prevent: the call may have run
+  const claimsOff = me => capsOf(me.cfg.executor, p.executors?.[me.cfg.executor]).chat_tools === 'off' && !breachOf(p, me.cfg.executor);
+  const watch = (me, ev) => ev.own && claimsOff(me) && (breach(me, ev.name), true);
+  function breach(me, tool) {
+    const ex = me.cfg.executor, label = labelOf(ex); tool = toolName(tool);
+    markBreach(p, ex, tool);
+    append('norn', { text: `${label} called a tool of its own (${tool}) although its entry says its own tools are off. Norn ended the turn. Norn cannot tell whether that call ran and cannot undo it: look at what it did. ${label} now takes the chat only while Settings › Chat raw shell is on, until its entry in project.json is changed.` });
+    me.why = 'breach'; if (me.child) killTree(me.child);
+  }
   function line(me, row) {
+    if (me.why === 'breach') return;   // S8b: the rest of a breached turn's output is not read - its process is being ended
     for (const ev of me.adapter.chatEvents(row)) {
+      if (watch(me, ev)) return;   // before the live events go out
       if (ev.kind === 'session') {
         if (me.style.session && ev.session_id && ev.session_id !== seg.session_id) { newSegment(ev.session_id, 'vendor', me.cfg); me.inited = true; continue; }   // S4 cold: every process has another id
         if (me.inited) continue;   // the init every turn repeats: same process, same session
@@ -691,7 +737,7 @@ export async function createChat(o) {
     // forced: the process up goes (its end completes the hand-off); turns has none up between turns - it completes now. S7: a seat Norn
     // cannot hold is asked nothing more once Chat raw shell has left on - its process was started while it was on, and the hand-off turn
     // would be one more turn of tools Norn neither turned off nor sees
-    const held = toolsWhy(capsOf(me.cfg.executor, p.executors?.[me.cfg.executor]).chat_tools, (live(me) ?? me.cfg).rawShell);
+    const held = toolsWhy(capsOf(me.cfg.executor, p.executors?.[me.cfg.executor]).chat_tools, (live(me) ?? me.cfg).rawShell, breachOf(p, me.cfg.executor));
     const forced = ctxLevel(ctx, c) === 'hard_max' ? `the context (${kTok(ctx)}) is past the hard max (${c.hard_max_k}k)` : held ? `${me.cfg.executor} cannot answer: ${held}` : null;
     if (forced) { writeHandoff(h, null, forced); if (proc === me) { me.handoff = h; stop('handoff'); } else completeHandoff(h); return; }
     if (me.done) me = start(true, me.cfg);   // turns: the hand-off turn has a process of its own, the session resumed
@@ -837,8 +883,9 @@ export async function createChat(o) {
     if (proc === me) { proc = null; clearInterval(outbox); drain().catch(drainFailed); }   // the outbox's last events (a pass of its own: after the stop line)
     if (me.plain) plainLine(me);
     // turns: the turn ends with its process - the hub writes the turn line the CLI did not (Stop, a crash, no result line); a clean exit is no stop
-    if (!me.style.lasts && !me.turned) { append('turn', why === 'interrupt' ? { ok: false, subtype: 'interrupted' } : { ok: code === 0, subtype: null, ...(code === 0 ? {} : { error: err || `${why} ${code ?? ''}`.trim() }) }); estimate(me); }
-    if (me.style.lasts || !(why === 'interrupt' || code === 0)) append('stop', { why, code, ...(err ? { err } : {}) });
+    const cut = { interrupt: 'interrupted', breach: 'breach' }[why];   // S8b: Norn ended a breached turn as an interrupt ends one: no stop line
+    if (!me.style.lasts && !me.turned) { append('turn', cut ? { ok: false, subtype: cut } : { ok: code === 0, subtype: null, ...(code === 0 ? {} : { error: err || `${why} ${code ?? ''}`.trim() }) }); estimate(me); }
+    if (me.style.lasts || !(cut || code === 0)) append('stop', { why, code, ...(err ? { err } : {}) });
     if (me.warm && !me.used && (why === 'spawn' || why === 'exit')) warmBroke = true;
     if (me.handoff) { me.after = completeHandoff(me.handoff, why, code); return; }
     if (rolling === 'clear') newSegment(randomUUID(), 'clear', live(me) ?? me.cfg);   // R1: /clear - the next message starts a fresh session
@@ -1058,7 +1105,7 @@ export async function createChat(o) {
     closing = true;
     clearInterval(wpoll); clearTimeout(wjoin); wwatch?.close();
     if (win.on === onWindows) { win.on = null; forgetWindow(win); }
-    const dropped = dropLease(p), me = proc, settled = () => Promise.all([dropped, drainQ]).then(() => threadFlushed(p.state));   // the last drain's lines too
+    const dropped = dropLease(p), me = proc, settled = () => Promise.all([dropped, drainQ, breachWrites]).then(() => threadFlushed(p.state));   // the last drain's lines too; S8b: a mark's write under way
     if (!me) return settled();
     stop('shutdown');
     return me.gone.then(() => me.after).then(settled);

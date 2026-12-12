@@ -222,6 +222,13 @@ test('S4 the cost line for turns with no token count, the estimated context bar,
   assert.match(chatHead({ ...STATUS, executor: 'cold', model: 'cold-model', choices: { ...STATUS.choices, executors: seats } }), /Cold keeps no session: every message is a fresh run that Norn gives the last turns\./);
   assert.doesNotMatch(chatHead(STATUS), /keeps no session/);
 });
+// any-controller S8b: a cli entry that says its own tools are off - the picker says the seat rests on its word (the seat row's tools)
+test("S8b (u) the picker sentence of a claim of off: a row with tools off says it; a stream row and a cold row do not", () => {
+  const seats = [...STATUS.choices.executors, { name: 'offcli', label: 'Offcli', ok: true, style: 'turns', tools: 'off', models: ['m'], model: 'm' }, { name: 'cold', label: 'Cold', ok: true, style: 'cold', models: ['m'], model: 'm' }];
+  const head = ex => chatHead({ ...STATUS, executor: ex, model: 'm', choices: { ...STATUS.choices, executors: seats } }).replace(/<[^>]+>/g, '');
+  assert.ok(head('offcli').includes('Offcli says its own tools are off. Norn cannot check that: it watches the tool calls Offcli prints and ends the turn at the first one that is not a Norn tool.'), head('offcli'));
+  for (const ex of ['claude', 'cold']) assert.doesNotMatch(head(ex), /says its own tools are off/, ex);
+});
 test('R1 the "/" menu: Norn\'s commands first (with what they do), then the session\'s own; filtered by what is typed; none past a space', () => {
   const all = slashMenu('/', STATUS);
   assert.match(all, /data-slash="\/model"[\s\S]*the chat model[\s\S]*data-slash="\/help"[\s\S]*data-slash="\/clear"[\s\S]*data-slash="\/norn-ping"/);

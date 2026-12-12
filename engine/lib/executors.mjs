@@ -5,7 +5,8 @@
 //    base_url, api_key_env, model, wire_api? only "responses" - codex-cli 0.162.1 refuses "chat")
 //  - "cli": any headless CLI - exe, model, effort, turns?, brief "file" | "stdin", output "plain", common `args` with {cwd} {brief}
 //    {model} {effort} {turns} placeholders ("{mode}" = where the mode's args go), NAMED modes { access, args }, exit_after_s? (the exit watch, harness/cli.mjs),
-//    chat? { new, resume, events, system, mcp } (any-controller S8a: how its CLI holds the controller chat - chatProblems, harness/cli.mjs chatCommand).
+//    chat? { new, resume, events, system, mcp, tools_off? } (any-controller S8a: how its CLI holds the controller chat - chatProblems, harness/cli.mjs chatCommand;
+//    S8b: tools_off = the args that turn its own tools off, at the argument {tools_off}, for caps.chat_tools off).
 // Keys are read by NAME (api_key_env) from the env at spawn time, never written. Every typed executor has its own machine cap
 // max_<name> (default: the entry's `cap`, else 1). No per-provider code anywhere: every view / cap / doctor line takes the configured names.
 import fs from 'node:fs';
@@ -163,8 +164,8 @@ export function cliProblems(at, x) {
 
 // any-controller S8a: a cli entry's chat block (harness/cli.mjs chatCommand fills it). The first parts of a file name Norn keeps in the chat folder:
 // chat.mjs thread.jsonl, chat.lock (the lease), news-cursor.json, handoff-<n>.md; chatact.mjs outbox, approvals; cli.mjs norn-mcp.json ({mcp_file});
-// breach.json (the stage after writes it); .claude (Claude Code's settings folder: its chat runs in the same folder). A block's file is none of them
-const CHAT_KEYS = ['new', 'resume', 'events', 'system', 'mcp'], CHAT_HOLES = ['model', 'effort', 'session', 'message', 'system', 'mcp', 'mcp_file'];
+// breach.json (chat.mjs: the S8b mark); .claude (Claude Code's settings folder: its chat runs in the same folder). A block's file is none of them
+const CHAT_KEYS = ['new', 'resume', 'events', 'system', 'mcp', 'tools_off'], CHAT_HOLES = ['model', 'effort', 'session', 'message', 'system', 'mcp', 'mcp_file', 'tools_off'];
 const KEPT = /^(thread\.jsonl|chat\.lock|news-cursor\.json|norn-mcp\.json|breach\.json|handoff-\d+\.md|outbox|approvals|\.claude)$/i;
 const names = (list, h) => list.some(a => a.includes(`{${h}}`)), fileOf = v => v && typeof v === 'object' && !Array.isArray(v) && Object.keys(v).length === 1 && typeof v.file === 'string' && v.file;
 // a part of a block's file path: letters, digits, _ . -, no dot at its end. One rule, since Windows opens a kept file by other spellings too (a dot or a
@@ -179,12 +180,13 @@ export function chatProblems(at, x) {
   if (x.runner === 'fake') return [];
   const errs = [], style = x.caps?.chat, ct = x.caps?.chat_tools, c = x.chat;
   if (ct === 'prompt') errs.push(`${at}.chat: caps.chat_tools prompt is Claude Code's own (its permission prompt and its read hook); a cli entry says none`);
-  if (ct === 'off') errs.push(`${at}.chat: caps.chat_tools off is a claim Norn cannot check yet; a cli entry says none`);
+  if (ct === 'off' && c?.tools_off === undefined) errs.push(`${at}.chat: caps.chat_tools off needs chat.tools_off (the args that turn its own tools off; [] = it has none)`);
+  if (ct === 'off' && c?.events === 'plain') errs.push(`${at}.chat: caps.chat_tools off needs a reader that shows tool calls (events plain shows none); say none`);
   if (style === 'stream') errs.push(`${at}.chat: caps.chat stream is one long-lived process on Claude Code's stream-json; a cli entry holds the chat as turns | cold`);
   if (c === undefined) return [...errs, ...(style === 'turns' || style === 'cold' ? [`${at}.chat is required: caps.chat is ${style} (how its CLI is started for a message)`] : [])];
   if (!c || typeof c !== 'object' || Array.isArray(c)) return [...errs, `${at}.chat must be object`];
   for (const k of Object.keys(c)) if (!CHAT_KEYS.includes(k)) errs.push(`${at}.chat.${k} is not a known key (${CHAT_KEYS.join(' | ')})`);
-  return [...errs, ...chatArgProblems(at, c, style), ...chatPackProblems(at, c)];
+  return [...errs, ...chatArgProblems(at, c, style), ...chatPackProblems(at, c), ...chatToolsProblems(at, c)];
 }
 // a block's new and resume when each is a list of strings (else null), and both together
 const chatLists = c => { const strs = k => Array.isArray(c[k]) && c[k].every(a => typeof a === 'string'), nw = strs('new') ? c.new : null, rs = strs('resume') ? c.resume : null; return { nw, rs, all: [...(nw || []), ...(rs || [])] }; };
@@ -214,6 +216,15 @@ function chatPackProblems(at, c) {
   if (sysFile) errs.push(...chatFileProblems(`${at}.chat.system.file`, sysFile));
   if (mcpFile) errs.push(...chatFileProblems(`${at}.chat.mcp.file`, mcpFile));
   if (sysFile && mcpFile && sysFile.toLowerCase() === mcpFile.toLowerCase()) errs.push(`${at}.chat.mcp.file is the file of chat.system too`);
+  return errs;
+}
+
+// S8b: tools_off and its place - an argument that is exactly {tools_off} (args added at the end could land after a -- or the message, read as text)
+function chatToolsProblems(at, c) {
+  const errs = [], t = c.tools_off, { nw, rs } = chatLists(c), lists = [['new', nw], ['resume', rs]].filter(([, l]) => l);
+  if (t !== undefined && !(Array.isArray(t) && t.every(a => typeof a === 'string' && !/\{[a-z_]+\}/.test(a)))) errs.push(`${at}.chat.tools_off must be a list of strings with no placeholder`);
+  else if (t?.length && lists.some(([, l]) => !l.includes('{tools_off}'))) errs.push(`${at}.chat.tools_off: new and resume must each hold the argument {tools_off} (the place of the args)`);
+  for (const [k, l] of lists) if (l.some(a => a.includes('{tools_off}') && (a !== '{tools_off}' || t === undefined))) errs.push(`${at}.chat.${k}: {tools_off} is an argument of its own and needs chat.tools_off`);
   return errs;
 }
 

@@ -35,9 +35,11 @@ test('S7 (m) the cap: prompt for claude and a claude-compatible entry, off for a
   assert.throws(() => checkProject({ schema: 1, name: 'p', title: 'P', root: 'C:/r', executors: { loose: { ...LOOSE, caps: { chat_tools: 'sometimes' } } } }), /must be prompt \| off \| none/);
 });
 
-test('S7 (n) the words: none (and absent) at off and at ask, null at on; off and prompt null at every value', () => {
+test('S7 (n) the words: none (and absent) at off and at ask, null at on; off and prompt null at every value; S8b: a mark gives the seat words at off and ask, null at on', () => {
   for (const ct of ['none', undefined]) { assert.equal(toolsWhy(ct, 'off'), WORDS); assert.equal(toolsWhy(ct, 'ask'), WORDS); assert.equal(toolsWhy(ct, 'on'), null); }
   for (const ct of ['off', 'prompt']) for (const raw of ['off', 'ask', 'on']) assert.equal(toolsWhy(ct, raw), null, `${ct} ${raw}`);
+  const mark = { ts: '2026-12-01T10:00:00.000Z', tool: 'Read' }, seat = 'it called a tool of its own (Read, 2026-12-01) although its entry says its own tools are off: it takes the chat only while Settings › Chat raw shell is on, until its entry in project.json is changed';
+  for (const ct of ['off', 'none']) { assert.equal(toolsWhy(ct, 'off', mark), seat); assert.equal(toolsWhy(ct, 'ask', mark), seat); assert.equal(toolsWhy(ct, 'on', mark), null); }
 });
 
 // ---------- the hub ----------
