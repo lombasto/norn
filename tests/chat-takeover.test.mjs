@@ -124,8 +124,15 @@ test('S3 (d) a pick mid-turn waits for the turn; a message sent meanwhile waits 
     await ans;
     const ss = segs(p);
     assert.ok(!sent(p, ss[0].session_id).includes('queued words'));
-    const first = sent(p, ss[1].session_id)[0];
-    assert.match(first, /^NORN CARRY-OVER/); assert.match(first, /The owner's message:\nqueued words$/);
+    // the second waiting message follows the first at once and the fake rewrites its session file for it: a read just after the first
+    // turn can meet that write (a torn file, seen red once). Read once the session holds both
+    let got = null;
+    for (const t0 = Date.now(); !got; await sleep(50)) {
+      try { const m = sent(p, ss[1].session_id); if (m.some(x => /more words$/.test(x))) got = m; } catch { /* mid-write */ }
+      if (!got && Date.now() - t0 > 10000) assert.fail('the new session never held both waiting messages');
+    }
+    assert.match(got[0], /^NORN CARRY-OVER/); assert.match(got[0], /The owner's message:\nqueued words$/);
+    assert.ok(!got.slice(1).some(x => /^NORN CARRY-OVER/.test(x)), 'the carry-over goes once, in front of the first message');
   } finally { await chat.close(); }
 });
 
