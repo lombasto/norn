@@ -762,18 +762,22 @@ export async function createChat(o) {
     if (list.includes(name)) return null;
     return `/${name} is not a command of this chat. Norn's: ${norn}; this session lists ${list.length} more (type / for the menu). Not sent - a command is never passed on as plain text.`;
   }
+  // S1: the executor a pick names must be a choice that can take the seat. S5: null keeps an executor pick that has not taken the seat yet (the
+  // segment holds something on another executor): that pick moves the chat at its next turn
+  function pickExecutor(ex, b, bad) {
+    const rows = b.choices?.executors ?? [], r = rows.find(x => x.name === ex);
+    if (ex !== null && ex !== b.executor && !r) throw bad(`${ex} is not an executor of this chat (choose ${rows.map(x => x.name).join(', ')})`);
+    if (r && !r.ok) throw bad(`${r.label} cannot take the chat: ${r.why}`);
+    const waits = !!picked?.executor && !!thr.seg && thr.seg.executor !== picked.executor && (thr.begun || !!thr.seg.handoff);
+    return ex === null && waits ? picked.executor : ex;
+  }
   /** R1: the picker and /model, /effort: { executor?, model?, effort? } (a value, or null = back to the Settings row; absent = unchanged); applies
    * from the next turn. S1: an executor must be a choice that can take the seat; a change of executor clears the model pick unless the call names one */
   function pick(v = {}) {
     const b = baseOf(), cur = cfgOf(), next = { executor: picked?.executor ?? null, model: picked?.model ?? null, effort: picked?.effort ?? null };
     const bad = m => Object.assign(new Error(m), { status: 400 });
     if (v.executor !== undefined) {
-      const rows = b.choices?.executors ?? [], r = rows.find(x => x.name === v.executor);
-      if (v.executor !== null && v.executor !== b.executor && !r) throw bad(`${v.executor} is not an executor of this chat (choose ${rows.map(x => x.name).join(', ')})`);
-      if (r && !r.ok) throw bad(`${r.label} cannot take the chat: ${r.why}`);
-      next.executor = v.executor;
-      // S5: null keeps an executor pick that has not taken the seat yet (the segment holds something on another executor): it moves the chat
-      if (v.executor === null && picked?.executor && thr.seg && thr.seg.executor !== picked.executor && (thr.begun || thr.seg.handoff)) next.executor = picked.executor;
+      next.executor = pickExecutor(v.executor, b, bad);
       if (chatSeat(next, thr, b).executor !== cur.executor && v.model === undefined) next.model = null;
     }
     const ch = under(b, chatSeat(next, thr, b).executor).choices ?? {};
