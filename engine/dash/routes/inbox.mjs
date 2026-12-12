@@ -25,7 +25,7 @@ import { proposalOf } from '../../lib/adopt.mjs';
 import { readHoldAsync, holdItem, noticeMin } from '../../lib/holds.mjs';
 import { handEdits, takeBack, keepEdit, handEditDiff } from '../../lib/handedits.mjs';
 import { existsA, existsS, prime, readdirA } from '../../lib/fsnap.mjs';
-import { answererOf } from '../home.mjs';
+import { answererOf, imagePaths } from '../home.mjs';
 import { isNeed, needsYou } from '../terms.mjs';
 import { docKey } from '../docparts.mjs';
 import { repoFile } from '../../lib/testtimes.mjs';
@@ -34,7 +34,7 @@ import { enforceCardsAsync } from '../../lib/rules.mjs';
 import { auditsView, auditInputs } from '../../lib/audit.mjs';
 import { dupOf, dupMessage } from '../../lib/dupdirs.mjs';
 import { fixBatch, fixCards, fixInputs } from '../../lib/fixer.mjs';
-import { showRoots, insideRoots } from '../../lib/chatact.mjs';
+import { showRoots } from '../../lib/chatact.mjs';
 import { stopsCheckins } from '../../lib/pausemode.mjs';
 import { FLAG_RANK } from '../../lib/ctxitems.mjs';
 import { breachWords } from '../../lib/speedfix.mjs';
@@ -114,14 +114,18 @@ export default cx => {
   const answersK = new WeakMap(), questionsK = new WeakMap();
   const questionsOf = items => questionsK.get(items) ?? questionsK.set(items, (qs => { const held = qs.filter(q => closingOf(q));
     return { open: qs.filter(q => q.state === 'open'), held, resolved: qs.filter(q => ['answered', 'applied'].includes(q.state) && !held.includes(q)).sort((a, b) => String(b.updated).localeCompare(String(a.updated))).slice(0, RESOLVED_MAX) }; })(Object.values(items).filter(i => i.kind === 'question'))).get(items);
-  // controller-window I2 (PLAN 3.6): an option's pictures (its images: paths) judged by the roots GET /api/file serves (chatact.mjs showRoots /
-  // insideRoots: the reader's check too) - one inside goes to the card as its real path, which the card loads through /api/file only; one
-  // outside, not an image, not an absolute local path, or missing is dropped and counted (images_out), so the card says a picture was withheld
-  function optionsOf(p, q) {
-    const os = q.data.options ?? [], img = cx.use('controller').IMAGE; if (!os.some(o => Array.isArray(o.images))) return os;
-    const roots = lazy(() => showRoots(p.state, p)), ok = x => typeof x === 'string' && path.isAbsolute(x) && !/^[\\/]{2}/.test(x) && img[path.extname(x).slice(1).toLowerCase()] ? insideRoots(roots(), x) : null;
-    return os.map(o => { if (!Array.isArray(o.images)) return o; const real = o.images.map(ok).filter(r => r && existsS(r)).map(r => r.split('\\').join('/'));
-      return { ...o, images: real, ...(real.length < o.images.length ? { images_out: o.images.length - real.length } : {}) }; });
+  // pictures-view S1: the pictures a text or an option names, judged by the one judge (routes/controller.mjs picOk, GET /api/file's own):
+  // shown = the real paths the page loads through /api/file; out = the base name and why of each refused one (its path never reaches the page)
+  async function picsOf(roots, paths) {
+    const r = await Promise.all(paths.map(x => cx.use('controller').picOk(roots, x)));
+    return { shown: r.filter(x => x.real).map(x => x.real.split('\\').join('/')), out: r.flatMap((x, i) => (x.why ? [{ name: String(paths[i]).split(/[\\/]/).pop(), why: x.why }] : [])) };
+  }
+  // a question row's pictures: its body's (the row's pics), each thread message's with text, each option's (the record's images: norn_order
+  // attach writes them); one naming none carries no pics. roots: read once per answer, and only when something names a picture
+  async function qPics(q, roots) {
+    const own = async paths => (paths.length ? { pics: await picsOf(roots(), paths) } : {});
+    return { ...await own(imagePaths(q.data.body)), thread: await Promise.all(messagesOf(q).map(async m => ({ ...m, ...(m.text ? await own(imagePaths(m.text)) : {}) }))),
+      options: await Promise.all((q.data.options ?? []).map(async ({ images, ...o }) => ({ ...o, ...await own(Array.isArray(images) ? images : []) }))) };
   }
   const laneNeeds = new Map();   // p.name -> { lane: [ids] }: the Inbox's rows that name a lane, as inbox(p) last left them (lanes.mjs worldOf's needs)
   async function inbox(p) {
@@ -144,21 +148,21 @@ export default cx => {
     for (const h of loginHolds(p.state, runsOf(s), { entryOf: x => p.executors?.[x] }))
       out.push({ type: 'login', id: 'login-' + h.harness, project: p.name, harness: h.harness, cls: h.cls, command: h.command, runs: h.runs, line: h.line, created: h.since,
         title: h.title });   // META-AUTH-VENDOR: a vendor hold names the incident and says no login is needed
-    const ans = lazy(() => answerParts(p, s));   // inbox-live S2: read once per project, and only when a message waits
+    const ans = lazy(() => answerParts(p, s)), roots = lazy(() => showRoots(p.state, p));   // pictures-view S1: roots once per answer   // inbox-live S2: read once per project, and only when a message waits
     const pa = answersK.get(s.items) ?? answersK.set(s.items, new Map(possibleAnswers(s.items).map(x => [x.q, x]))).get(s.items);   // META-Q-RECONCILE R1: the hint "already answered in DEC-m"
     // held-reply S1 (DIR-b-39): a check-in skips a held lane - the line under its question's waiting words names the holder instead
     const holdOnQ = q => { const h = holdOnLane(s.items, q, Date.now(), homeIdOf(p.state)?.bare_home); return h && { who: holdWho(h), until: h.until, why: h.why }; };
     // INBOX-REPLIES: + the source the options came from, the thread (owner messages, controller replies, revisions), the ruling to confirm;
     // inbox-thread S3: a seen mark is no message - it reaches the page in the line under the thread (reply.seen: who saw it, when)
-    for (const q of qs.open) { const w = unanswered(q); out.push({ type: 'question', id: q.id, project: p.name, lane: laneFrom(p, q.id, q.data.lane), ...foreign(p, s, q.id), title: q.data.title, body: q.data.body ?? null, options: optionsOf(p, q), recommend: q.data.recommend ?? null, recommend_none: q.data.recommend_none ?? null, class: q.data.class ?? null, created: q.created,
-      origin: q.data.origin ?? null, thread: messagesOf(q), waiting: w.length, reply: w.length ? await ans().then(a => answererOf({ ...a, since: w[0].ts, seen: seenOf(q), why: a.why ?? (a.last && a.last.ts >= w[0].ts ? a.last.why ?? null : null), hold: holdOnQ(q) })) : null, proposal: rulingOf(q),
+    for (const q of qs.open) { const w = unanswered(q); out.push({ type: 'question', id: q.id, project: p.name, lane: laneFrom(p, q.id, q.data.lane), ...foreign(p, s, q.id), title: q.data.title, body: q.data.body ?? null, recommend: q.data.recommend ?? null, recommend_none: q.data.recommend_none ?? null, class: q.data.class ?? null, created: q.created,
+      origin: q.data.origin ?? null, ...await qPics(q, roots), waiting: w.length, reply: w.length ? await ans().then(a => answererOf({ ...a, since: w[0].ts, seen: seenOf(q), why: a.why ?? (a.last && a.last.ts >= w[0].ts ? a.last.why ?? null : null), hold: holdOnQ(q) })) : null, proposal: rulingOf(q),
       ...(pa.has(q.id) ? { answered_by: { id: pa.get(q.id).dec, words: pa.get(q.id).words, why: pa.get(q.id).why } } : {}) }); }
     // inbox-thread S7 (the kept closed thread): a Q closed after the owner wrote in it, whose closing reply he has not seen (qthread.mjs
     // closingOf), stays a question here - resolved, with its answer and that reply - until his "Got it" (/api/answer seen); it needs him
     // like any question (terms.mjs isNeed: one count), and it is not also under Resolved
     for (const q of qs.held) out.push({ type: 'question', resolved: true, id: q.id, project: p.name, lane: laneFrom(p, q.id, q.data.lane), ...foreign(p, s, q.id), title: q.data.title, body: q.data.body ?? null,
-      state: q.state, options: optionsOf(p, q), recommend: q.data.recommend ?? null, origin: q.data.origin ?? null, created: q.created, updated: q.updated, answer: q.answer,
-      thread: messagesOf(q), closing: closingOf(q), waiting: 0, reply: null, proposal: null });
+      state: q.state, recommend: q.data.recommend ?? null, origin: q.data.origin ?? null, created: q.created, updated: q.updated, answer: q.answer,
+      ...await qPics(q, roots), closing: closingOf(q), waiting: 0, reply: null, proposal: null });
     // META-TEND P3: the repeat detector's approval cards (one per cluster, ranked): approve = a directive the check-in turns into a brief
     for (const c of await enforceCardsAsync(p.state, s.items)) out.push({ type: 'enforce', id: c.id, project: p.name, title: c.why, card: c, approve: c.approve, asked: c.asked, created: null });
     // META-TEND P5: the vendor audit's hunks - one card each (accept = a decision + a directive: the check-in applies it; decline = a decision)
@@ -170,7 +174,7 @@ export default cx => {
     for (const c of fixes) out.push({ type: 'fixresult', id: c.run, project: p.name, title: `Fixer result ${c.run}: ${c.n} hunk(s) in ${c.files.length} file(s)`, card: c, created: c.created });
     // INBOX-REPLIES: the Resolved view - answered / applied Qs, newest first, each with its thread kept (for information: never a need)
     for (const q of qs.resolved)
-      out.push({ type: 'resolved', id: q.id, project: p.name, lane: q.data.lane, title: q.data.title, state: q.state, options: optionsOf(p, q), origin: q.data.origin ?? null, answer: q.answer, thread: messagesOf(q), updated: q.updated });
+      out.push({ type: 'resolved', id: q.id, project: p.name, lane: q.data.lane, title: q.data.title, state: q.state, origin: q.data.origin ?? null, answer: q.answer, ...await qPics(q, roots), updated: q.updated });
     // the world's needs (worldOf): the rows that need the owner, by the lane they name - a lane with one is in Needs you
     const needs = {}; for (const i of out) if (i.lane && isNeed(i)) (needs[i.lane] ??= []).push(i.id);
     laneNeeds.set(p.name, needs);
