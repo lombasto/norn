@@ -200,9 +200,10 @@ test('R1 the picker on the chat bar: what is in use vs the Settings default, mod
   assert.doesNotMatch(html, /acts through Norn verbs/, 'the old jargon line is gone');
   assert.match(html, /data-act="open-setting" data-setting="chat_raw_shell"[^>]*><svg[^]*?<\/svg>[^<]*no shell, no file edits/);
   assert.match(html, /hpick[\s\S]*cannot run shell commands or edit files[\s\S]*paired phone/, 'the picker area says it in full');
-  // RM-b-106 S1 r2: a new executor carries nothing over (until S3): the picker says so, not that the conversation goes on
-  assert.match(html, /A new model or effort keeps the conversation\. A new executor starts a fresh session: nothing is carried over\. In the box: \/model, \/effort - and \/ for every command\./);
+  // RM-b-106 S3: a new executor takes over from a hand-off - the picker says what goes to it (another vendor may be on the other end)
+  assert.match(html, /A new model or effort keeps the conversation\. A new executor takes over from a hand-off: the open threads and the last turns go to it\. In the box: \/model, \/effort - and \/ for every command\./);
   assert.doesNotMatch(html, /conversation goes on under/, 'the old sentence is gone');
+  assert.doesNotMatch(html, /starts a fresh session/, "S1's sentence is gone");
   const def = chatHead({ ...STATUS, pick: null, model: 'claude-opus-5-5', effort: 'medium' });
   assert.match(def, /data-act="chat-default"[^>]*disabled/); assert.match(def, /the Settings default/);
   assert.match(shellLine('ask').long, /only after you approve each one/); assert.match(shellLine('on').long, /with no tap/);

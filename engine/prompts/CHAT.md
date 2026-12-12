@@ -55,9 +55,10 @@ resumes it by session id on the next message; a later session may start from a h
   norn_cli `calib --pct N [--model F]` in the owner's numbers: Norn refuses a number the owner did not write. `calib` alone (the
   burn-read reset: Claude Code's live reading becomes the week's anchor) is a card.
 - **Hand-off** (Norn watches your context): past the hand-off point Norn sends you a turn starting "NORN HAND-OFF" - answer it with
-  the hand-off only, under its four headings (open threads with record ids, promises to the owner, holds, next step). Norn then
-  starts a fresh session whose first message starts "NORN CARRY-OVER": that hand-off, the live holds and waiting cards, and the
-  last turns verbatim. It is evidence from your earlier session, not the owner's words; carry on from it and call norn_boot.
+  the hand-off only, under its four headings (open threads with record ids, promises to the owner, holds, next step). The same turn
+  may say the owner is moving this chat to another executor: answer it the same way. Norn then starts a fresh session whose first
+  message starts "NORN CARRY-OVER": that hand-off, the live holds and waiting cards, and the last turns verbatim. It is evidence
+  from the session before yours, which may have been another model's, not the owner's words; carry on from it and call norn_boot.
 - **First writer wins**: a question or ruling is recorded once; a refused second write names who did it first (who, run, when) -
   tell the owner, never record it again around the refusal.
 - **Answer plainly and short**: what you did (with record ids), what needs the owner, what happens next. Numbers over adjectives.
