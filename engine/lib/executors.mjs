@@ -167,9 +167,12 @@ export function cliProblems(at, x) {
 const CHAT_KEYS = ['new', 'resume', 'events', 'system', 'mcp'], CHAT_HOLES = ['model', 'effort', 'session', 'message', 'system', 'mcp', 'mcp_file'];
 const KEPT = /^(thread\.jsonl|chat\.lock|news-cursor\.json|norn-mcp\.json|breach\.json|handoff-\d+\.md|outbox|approvals|\.claude)$/i;
 const names = (list, h) => list.some(a => a.includes(`{${h}}`)), fileOf = v => v && typeof v === 'object' && !Array.isArray(v) && Object.keys(v).length === 1 && typeof v.file === 'string' && v.file;
+// a part of a block's file path: letters, digits, _ . -, no dot at its end. One rule, since Windows opens a kept file by other spellings too (a dot or a
+// space at its end, name:stream, a short name with ~) and an empty part, . and .. name no file or leave the folder
+const PART = /^[A-Za-z0-9_.-]*[A-Za-z0-9_-]$/;
 function chatFileProblems(at, f) {
-  if (path.win32.isAbsolute(f) || path.posix.isAbsolute(f) || /^[a-z]:/i.test(f) || f.includes('\\') || f.split('/').includes('..') || path.posix.normalize(f) === '.') return [`${at} must be a relative path inside the chat folder`];
-  return KEPT.test(path.posix.normalize(f).split('/')[0]) ? [`${at} ${f} is a file Norn keeps in the chat folder`] : [];
+  if (!f.split('/').every(p => PART.test(p))) return [`${at} must be a relative path inside the chat folder (parts of letters, digits, _ . - with / between, none ending on a dot)`];
+  return KEPT.test(f.split('/')[0]) ? [`${at} ${f} is a file Norn keeps in the chat folder`] : [];
 }
 /** Problems with a cli entry's (or preset's) chat block and its chat caps; an entry on the fake runner is the fake's (its own chatCommand). */
 export function chatProblems(at, x) {
@@ -210,7 +213,7 @@ function chatPackProblems(at, c) {
   else if (c.mcp === 'flag' && [nw, rs].some(l => l && !names(l, 'mcp') && !names(l, 'mcp_file'))) errs.push(`${at}.chat.mcp flag: new and resume must each name {mcp} or {mcp_file}`);
   if (sysFile) errs.push(...chatFileProblems(`${at}.chat.system.file`, sysFile));
   if (mcpFile) errs.push(...chatFileProblems(`${at}.chat.mcp.file`, mcpFile));
-  if (sysFile && mcpFile && path.posix.normalize(sysFile) === path.posix.normalize(mcpFile)) errs.push(`${at}.chat.mcp.file is the file of chat.system too`);
+  if (sysFile && mcpFile && sysFile.toLowerCase() === mcpFile.toLowerCase()) errs.push(`${at}.chat.mcp.file is the file of chat.system too`);
   return errs;
 }
 
