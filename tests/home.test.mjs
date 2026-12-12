@@ -6,7 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { homeEvents, renderThread, imagePaths, fileUrl, HOME_FILTERS, chatHead, sendingRow, slashMenu, qOpts, answerBtn, retryBtn, reloadBtn } from '../engine/dash/home.mjs';
+import { homeEvents, renderThread, threadRow, checkinBody, imagePaths, HOME_FILTERS, chatHead, sendingRow, slashMenu, qOpts, answerBtn, retryBtn, reloadBtn } from '../engine/dash/home.mjs';
 import { fmtTime } from '../engine/dash/cells.mjs';
 import { icon } from '../engine/dash/icons.mjs';
 import { TABS } from '../engine/dash/ui.mjs';
@@ -16,6 +16,8 @@ import { threadFile } from '../engine/lib/chatact.mjs';
 import { fixture } from './helpers/dash-fixture.mjs';
 import { renderProse } from '../engine/dash/prose.mjs';
 import { inboxPanel } from '../engine/dash/pages/inbox.mjs';
+import { fileUrl, PIC_WHY } from '../engine/dash/pics.mjs';
+import { qRows } from '../engine/dash/chatview.mjs';
 
 const T = m => new Date(Date.parse('2026-11-13T00:00:00.000Z') + m * 60000).toISOString();
 const SHOT = 'C:/rev/meta/shots/plan-desktop-dark.png';
@@ -73,7 +75,7 @@ test('C2 renderThread on a fixture thread: every card kind, escaped text, shots 
   const html = renderThread(FIX, { project: 'kestrel', now: Date.parse(T(60)) });
   for (const k of ['checkin', 'you', 'tool', 'controller', 'run-start', 'run-end', 'question', 'approval', 'done']) assert.match(html, new RegExp(`class="ev ev-${k}`), k);
   assert.ok(!html.includes('<script>x'), 'owner text escaped'); assert.match(html, /&lt;script&gt;x/);
-  assert.ok(html.includes(`src="${fileUrl('kestrel', SHOT).replace(/&/g, '&amp;')}"`), 'the shot inline through /api/file');
+  assert.ok(html.includes(`<figure class="pic"><a href="${fileUrl('kestrel', SHOT).replace(/&/g, '&amp;')}" target="_blank" rel="noopener" title="Open full size"><img src="${fileUrl('kestrel', SHOT).replace(/&/g, '&amp;')}"`), 'the shot inline through /api/file (pics.mjs picStrip)');
   assert.match(html, /plan-desktop-dark\.png/);
   assert.match(html, /<div class="opt rec" data-key="a" role="radio"[^>]*data-id="Q-17"/, 'a question card\'s options are the panel\'s radio rows, the recommended one marked');
   assert.match(html, /data-act="answer" data-project="kestrel" data-id="Q-17"/, 'its one Answer is the existing answer verb');
@@ -405,4 +407,31 @@ test('B5 a path chip\'s copy button holds the copy icon, 24 x 24 at least, "Copy
   const html = renderThread([{ key: 'c', ts: T(1), cat: 'chat', kind: 'controller', text: 'see engine/dash/home.mjs', images: [] }], PCX);
   assert.ok(html.includes(`title="Copy the path" aria-label="Copy the path">${icon('copy')}</button>`), html);
   assert.match(dashSrc('css/base.css'), /\.pcopy\{[^}]*min-width:24px;min-height:24px/);
+});
+
+// pictures-view S2: every picture of the conversation is drawn by the one strip (pics.mjs picStrip)
+const strips = h => (h.match(/<div class="pics">/g) || []).length;
+test('S2g the chat\'s question row draws its body\'s strip after the .txt; a thread message\'s pics ride its qRows row and are drawn', () => {
+  const pics = { shown: ['C:/k/shots/q.png'], out: [{ name: 'x.png', why: 'missing' }] };
+  const q = { key: 'q9', ts: T(1), cat: 'needs', kind: 'question', id: 'Q-9', project: 'kestrel', title: 'which?', body: 'see C:/k/shots/q.png', pics, options: [],
+    thread: [{ seq: 4, ts: T(2), ev: 'reply', who: 'checkin', text: 'like C:/k/shots/t.png', pics: { shown: ['C:/k/shots/t.png'], out: [] } }, { seq: 5, ts: T(3), ev: 'say', who: 'owner', text: 'ok' }] };
+  const h = threadRow(q, { project: 'kestrel' }), t = h.indexOf('<div class="txt">'), s = h.indexOf('<div class="pics">');
+  assert.ok(t >= 0 && s > t && !h.slice(t, s).includes('class="q tq"'), 'the strip after the body, before the options'); assert.match(h, /q\.png/); assert.ok(h.includes(`not shown: ${PIC_WHY.missing}`));
+  const [r, plain] = qRows(q);
+  assert.deepEqual(r.pics, q.thread[0].pics); assert.ok(!('images' in r) && !('images' in plain) && !('pics' in plain), JSON.stringify([r, plain]));
+  const rh = threadRow(r, { project: 'kestrel' }); assert.equal(strips(rh), 1); assert.match(rh, /<\/div><div class="pics"><figure class="pic"><a [^>]*><img src="\/api\/file\?[^"]*t\.png"/);
+});
+
+test('S2h a controller line, a run\'s end line, a check-in\'s expand and a norn_show line each draw the strip with its link', () => {
+  const ev = [FIX[3], { ...FIX[5], key: 'r9', images: [SHOT] }, { key: 's1', ts: T(11), cat: 'chat', kind: 'show', path: SHOT, caption: 'look', images: [SHOT] }];
+  for (const e of ev) { const h = threadRow(e, { project: 'kestrel' }); assert.equal(strips(h), 1, e.kind); assert.match(h, /<figure class="pic"><a href="\/api\/file\?[^"]*" target="_blank"/, e.kind); }
+  const ck = checkinBody([{ headline: 'see', subs: [], images: [SHOT] }], { project: 'kestrel' });
+  assert.equal(strips(ck), 1); assert.match(ck, /<figure class="pic"><a href="\/api\/file\?/);
+});
+
+test('S2i no file under engine/dash keeps the old strips: shots(, optPics(, class="shots / "shot", a .shot rule', () => {
+  const dash = path.join(import.meta.dirname, '..', 'engine', 'dash'), files = fs.readdirSync(dash, { recursive: true }).filter(x => /\.(mjs|css|html)$/.test(x));
+  for (const x of files) { const s = fs.readFileSync(path.join(dash, x), 'utf8');
+    for (const re of [/class="shots/, /class="shot"/, /\bshots\(/, /\boptPics\(/]) assert.ok(!re.test(s), `${x}: ${re}`);
+    if (x.endsWith('.css')) assert.ok(!/\.shots?\b/.test(s), `${x}: a .shot rule`); }
 });

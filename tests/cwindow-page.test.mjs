@@ -498,3 +498,24 @@ test('the browser: at 1440 x 900, after a takeover with a message waiting, nothi
     assert.ok(await pg.until(`(${saysRoll}) === ''`, 10000), `within 10 s of the answer nothing in the window says "handing over": ${await pg.ev(saysRoll)}`);
   } finally { await pg.close(); await f.done(); }
 });
+
+// pictures-view S2 (RM-b-112): a question's body, a thread message and an option each draw their picture (pics.mjs picStrip) in the
+// panel; at 390 px nothing scrolls sideways and every picture loaded through GET /api/file
+const PNG1 = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', 'base64');
+test('the browser: at 390 px the Inbox panel draws a body, a thread and an option picture, every one loaded, with no sideways scroll', { skip: skipWhy, timeout: 180000 }, async () => {
+  const f = await fixture(), pg = await openPage([390, 844]);
+  try {
+    const pic = n => { const p = path.join(f.pa.root, 'shots', n); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, PNG1); return p.split('\\').join('/'); };
+    const id = record(f.pa.state, { kind: 'question', ev: 'create', by: 'controller', data: { lane: 'gen', title: 'which look?', body: `now: ${pic('body.png')}`,
+      options: [{ key: 'a', text: 'soft', images: [pic('opt.png')] }, { key: 'b', text: 'hard' }] } }).id;
+    record(f.pa.state, { kind: 'question', ev: 'reply', id, by: 'checkin', data: { text: `before: ${pic('thread.png')}` } });
+    await pg.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+    await pg.go(`${f.url}/?project=kestrel&tab=lanes`);
+    assert.ok(await pg.until(`document.body.dataset.ready === 'lanes' && !!document.getElementById('cwin')`, 90000), 'Lanes painted with the window');
+    await pg.ev(`location.hash = '#q=' + ${JSON.stringify(id)}, true`);
+    const q = `document.querySelector('#cwin #q-' + ${JSON.stringify(id)})`;
+    assert.ok(await pg.until(`!!${q} && ${q}.querySelectorAll('.pic img').length === 3`, 20000), 'the three pictures drawn');
+    assert.ok(await pg.until(`[...${q}.querySelectorAll('.pic img')].every(i => (i.scrollIntoView({ block: 'nearest' }), i.complete && i.naturalWidth > 0))`, 20000), 'every picture loaded');
+    assert.equal(await pg.ev('document.documentElement.scrollWidth'), 390, 'no sideways scroll');
+  } finally { await pg.close(); await f.done(); }
+});
