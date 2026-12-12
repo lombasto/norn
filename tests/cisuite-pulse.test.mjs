@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { pulseLine, pulseAlarm, suiteEnv } from '../engine/lib/cisuite.mjs';
+import { pulseLine, pulseAlarm, suiteEnv, machineProcs, deathProcs } from '../engine/lib/cisuite.mjs';
 import './helpers/tmp.mjs';   // the test owner: the ci-suite this file starts takes no machine gate lock and no calling run's identity
 
 const REPO = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -20,6 +20,29 @@ test('pulseLine: elapsed, the running files longest first with their minutes, do
     'ci-suite: pulse 12.6 min: 2 running (tests/b.test.mjs 6.7 min, tests/a.test.mjs 0.5 min), 7 of 9 done, memory free 1.5 of 16.0 GB, 12 process(es) under the suite');
   assert.equal(pulseLine({ t0: now, now, running: [], done: 0, total: 3, freeMem: GB, totalMem: 2 * GB, procs: null }),
     'ci-suite: pulse 0.0 min: 0 running, 0 of 3 done, memory free 1.0 of 2.0 GB, processes not listed');
+});
+
+// CI-48960970015: a second shard could start no process (0xC0000142) and the pulse kept only the count under the suite, so nothing told
+// a leak (one image by the hundred outside the suite's temp dir: conhost.exe, msedge.exe) from a runner fault. The pulse names the
+// machine-wide count and its top images from the listing it already takes.
+test('machineProcs + pulseLine: a pulse with a listing names the machine-wide count and its top 5 images; no listing names none', () => {
+  const now = 1_000_000_000, ps = [...Array(7)].map(() => ({ name: 'conhost.exe' })).concat([...Array(4)].map(() => ({ name: 'msedge.exe' })),
+    [...Array(3)].map(() => ({ name: 'node.exe' })), [{ name: 'a.exe' }, { name: 'a.exe' }, { name: 'b.exe' }, { name: 'c.exe' }]);
+  const m = machineProcs(ps, now - 5000);
+  assert.deepEqual(m, { n: 18, top: 'conhost.exe 7, msedge.exe 4, node.exe 3, a.exe 2, b.exe 1', at: now - 5000 });
+  assert.equal(machineProcs([], now), null, 'an empty listing is a failed one');
+  assert.equal(pulseLine({ t0: now - 120_000, now, running: [], done: 3, total: 9, freeMem: 13 * GB, totalMem: 16 * GB, procs: 4, machine: m }),
+    'ci-suite: pulse 2.0 min: 0 running, 3 of 9 done, memory free 13.0 of 16.0 GB, 4 process(es) under the suite, 18 on the machine (most: conhost.exe 7, msedge.exe 4, node.exe 3, a.exe 2, b.exe 1)');
+});
+
+// the death line's own listing cannot start when no process can (CI-48960970015: `the process listing failed too`): it then names the
+// last pulse listing's machine-wide count and top images with its age, so the death still tells a leak from a runner fault
+test('deathProcs: its own listing names the machine and the suite; a failed one names the last pulse listing and its age, or that none was taken', () => {
+  const now = 1_000_000_000, ps = [{ name: 'conhost.exe' }, { name: 'conhost.exe' }, { name: 'node.exe' }];
+  assert.equal(deathProcs({ ps, under: 1, last: null, now }), '3 process(es) on the machine, 1 under the suite (most: conhost.exe 2, node.exe 1)');
+  assert.equal(deathProcs({ ps: [], under: 0, last: { n: 412, top: 'conhost.exe 230, msedge.exe 11', at: now - 53_000 }, now }),
+    'the process listing failed too; the last pulse listing, 53 s old: 412 process(es) on the machine (most: conhost.exe 230, msedge.exe 11)');
+  assert.equal(deathProcs({ ps: [], under: 0, last: null, now }), 'the process listing failed too, and no pulse listing had finished');
 });
 
 // CI 48447160960 / 48367075740: shard 2/4 lost its runner twice and GitHub kept no step log at all (the live pulse lines went with it).
