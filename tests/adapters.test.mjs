@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { buildCommand } from '../engine/lib/runs.mjs';
 import { probeCommand } from '../engine/lib/probe.mjs';
 import { BUILTIN } from '../engine/lib/executors.mjs';
-import { ADAPTERS, adapterFor, harnessOf, chatExecutors } from '../engine/lib/harness/index.mjs';
+import { ADAPTERS, adapterFor, chatExecutors } from '../engine/lib/harness/index.mjs';
 import { settingsFor, withDefaults } from '../engine/lib/policy.mjs';
 import { BASE, CASES, PROBES, MACHINE, GROK, stable } from './helpers/command-matrix.mjs';
 import { mkTmp } from './helpers/tmp.mjs';

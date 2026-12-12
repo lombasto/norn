@@ -40,7 +40,7 @@ const turnEnd = chat => new Promise((res, rej) => {
 const guarded = spawned => (exe, args, opts) => {   // only node (the fake chat) may start: never a vendor CLI
   if (exe !== process.execPath) throw new Error(`refused to start ${exe}`);
   spawned.push({ exe, args, env: opts.env });
-  return spawn(exe, args, opts);
+  return spawn(exe, args, { ...opts, windowsHide: true });
 };
 
 test('S1 (b)(d)(e) picked, the next message starts a new segment on it (why executor; its model, its key in the child env only); a pick back to claude clears its model; the count names it', async () => {
