@@ -8,7 +8,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { spawn, spawnSync } from 'node:child_process';
 import { startRun, sweepLost, hbPath } from '../engine/lib/runs.mjs';
-import { loadState } from '../engine/lib/records.mjs';
+import { loadState, record } from '../engine/lib/records.mjs';
 import { holdGone } from '../engine/lib/jobguard.mjs';
 import { timed } from './helpers/race.mjs';
 import { jobguardExe, jobguardExeAsync, winQuote } from '../engine/lib/bounded.mjs';
@@ -409,6 +409,23 @@ test('S6 (m) with nothing left a failed check-in starts no re-run', async () => 
   const id = ckRun(d, 'mode: crash\n');
   assert.equal((await d.end(id)).data.outcome, 'crash');
   assert.equal(reRuns(d, id), 0);
+});
+
+test('S6 (n) a member left whose start is refused (its limit opened since the tick read it) is passed over: the one after it runs the check-in', async () => {
+  const d = sandbox();
+  // codex-sol out of quota for an hour (the record a limit exit writes): startRun refuses it before anything starts
+  const s = record(d.state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'codex', executor: 'codex-sol', lane: 'x' } });
+  record(d.state, { kind: 'run', ev: 'end', id: s.id, by: 'launcher', data: { exit: 1, outcome: 'limit', reset: new Date(Date.now() + 3600e3).toISOString(), limit_line: 'try again later' } });
+  const id = ckRun(d, 'mode: crash\n', [{ ...seat(d, 'm-two', 'mode: done\n'), executor: 'codex-sol' }, seat(d, 'm-three', 'mode: done\n')]);
+  const first = await d.end(id);
+  assert.equal(first.data.outcome, 'crash');
+  const next = await reRunOf(d, id);
+  assert.equal(next.data.model, 'm-three'); assert.equal(next.data.executor, 'fake');
+  assert.equal((await d.end(next.id)).data.outcome, 'done');
+  assert.equal(reRuns(d, id), 1, 'one re-run: the refused member started nothing');
+  const log = fs.readFileSync(loadState(d.state).items[id].data.log, 'utf8');   // its supervisor is gone (d.end): the log is whole
+  assert.match(log, /check-in on fake crash: the run again on codex-sol failed: limit: codex-sol out of quota until /);
+  assert.ok(log.includes(`check-in on fake crash -> run again on fake ${next.id}`), log);
 });
 
 // CI-RED-18A9C0A R2 (ask.test cold, CI: "RUN-2 lost (heartbeat 5 s old)"): the supervisor's OS start-time probe (a PowerShell
