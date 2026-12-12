@@ -231,6 +231,8 @@ test('AS2 (k) backtick keys and "I would take `core`" in the paragraph after the
   assert.deepEqual(a.options.filter(o => o.rec).map(o => o.key), ['core']);
   const [b] = ownerAsks(k('docs'));
   assert.deepEqual(b.options.map(o => o.key), ['core', 'txt', 'none']); assert.ok(b.options.every(o => !o.rec));
+  const [c] = ownerAsks(k('txt').replace('Where does the rule go?', '### Q1. Where does the rule go?'));
+  assert.deepEqual(c.options.filter(o => o.rec).map(o => o.key), ['txt'], 'under a sub-heading too');
 });
 test('AS2 (l) two marks inline: no rec, both options marked', () => {
   const s = inlineAlts('(a) Recommended: x. (b) y (recommended).');
