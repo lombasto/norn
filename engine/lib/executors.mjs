@@ -9,7 +9,7 @@
 // max_<name> (default: the entry's `cap`, else 1). No per-provider code anywhere: every view / cap / doctor line takes the configured names.
 import fs from 'node:fs';
 import path from 'node:path';
-import { CAP_KEYS, HOOKS, RESUME_STYLES, CHATS } from './harness/common.mjs';
+import { CAP_KEYS, HOOKS, RESUME_STYLES, CHATS, CHAT_TOOLS } from './harness/common.mjs';
 import { BUILT_IN } from './models.mjs';
 
 // model = the executor's default model id, from the catalogue's defaults (models.mjs; launch, probe, check-in trial and policy defaults read it)
@@ -62,6 +62,7 @@ export function capsProblems(at, x, { required = false } = {}) {
   if (c.hooks !== undefined && !HOOKS.includes(c.hooks)) errs.push(`${at}.caps.hooks must be ${HOOKS.join(' | ')}`);
   if (c.resume_style !== undefined && !RESUME_STYLES.includes(c.resume_style)) errs.push(`${at}.caps.resume_style must be ${RESUME_STYLES.join(' | ')}`);
   if (c.chat !== undefined && !CHATS.includes(c.chat)) errs.push(`${at}.caps.chat must be ${CHATS.join(' | ')}`);
+  if (c.chat_tools !== undefined && !CHAT_TOOLS.includes(c.chat_tools)) errs.push(`${at}.caps.chat_tools must be ${CHAT_TOOLS.join(' | ')}`);
   if (c.noninteractive !== undefined && c.noninteractive !== null && (typeof c.noninteractive !== 'string' || !c.noninteractive)) errs.push(`${at}.caps.noninteractive must be the headless flag (a string) or null`);
   if (c.modes !== undefined) {
     if (!Array.isArray(c.modes) || !c.modes.every(m => ACCESS.includes(m))) errs.push(`${at}.caps.modes must list access levels (${ACCESS.join(' | ')})`);

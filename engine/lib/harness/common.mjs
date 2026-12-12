@@ -46,7 +46,12 @@ export const CHATS = ['stream', 'turns', 'cold', 'none'];
 //   tool_done { id, name, ms, is_error }   the hub's own: a started tool's result event arrived, ms after its tool_start
 // An adapter whose CLI writes no partial output emits none of them (codex): its whole blocks arrive as before.
 export const LIVE = ['piece', 'thinking', 'tool_start', 'tool_done'];
-export const CAP_KEYS = ['modes', 'resume', 'mcp', 'output', 'usage', 'skills', 'fork', 'hooks', 'resume_style', 'noninteractive', 'chat'];
+// chat_tools (any-controller S7): how the chat's OWN tools are held - 'prompt' (its built-in tools an allow list Norn names, a hook judges every
+// call of its read tools, every other call that needs leave asks Norn first: claude) | 'off' (chatCommand turns every tool of its own off, in
+// every chat style; the chat reads through norn_read / norn_search) | 'none' (Norn can do neither: it takes the chat only while Settings ›
+// Chat raw shell is on). Absent = none, the safe side
+export const CHAT_TOOLS = ['prompt', 'off', 'none'];
+export const CAP_KEYS = ['modes', 'resume', 'mcp', 'output', 'usage', 'skills', 'fork', 'hooks', 'resume_style', 'noninteractive', 'chat', 'chat_tools'];
 /** o.mode, else today's o.readonly flag; refuses a mode the family lacks. */
 export function modeOf(o, family, caps) {
   const m = o.mode || (o.readonly ? 'read-only' : 'write');

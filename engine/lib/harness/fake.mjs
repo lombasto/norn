@@ -7,7 +7,7 @@ import { modeOf, logFeed, promptArg } from './common.mjs';
 
 export const FAKE = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'bin', 'fake-executor.mjs');
 export const FAKE_CHAT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'bin', 'fake-chat.mjs');
-const caps = { modes: ['write', 'read-only', 'no-tools'], resume: true, mcp: 'none', output: 'final', usage: 'tokens+cost', skills: 'none', fork: false, hooks: 'none', resume_style: 'flag', noninteractive: null, chat: 'stream' };   // --resume <sid> (+ --prompt): a nudge
+const caps = { modes: ['write', 'read-only', 'no-tools'], resume: true, mcp: 'none', output: 'final', usage: 'tokens+cost', skills: 'none', fork: false, hooks: 'none', resume_style: 'flag', noninteractive: null, chat: 'stream', chat_tools: 'off' };   // --resume <sid> (+ --prompt): a nudge; the fake chat has no tools of its own (chat_tools off)
 
 function command(o) {
   const mode = modeOf(o, 'fake', caps);

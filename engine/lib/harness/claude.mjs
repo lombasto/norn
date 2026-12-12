@@ -7,7 +7,7 @@ import { prompt, modeOf, readText, EMPTY, jsonObject, detectExe, HEADLESS_CORE, 
 // a read-only helper (norn delegate, design sec. 3): no project agent file, no shell / edit / subagent tools, no MCP servers
 export const CLAUDE_RO_NOPE = ['Bash', 'PowerShell', 'Edit', 'Write', 'NotebookEdit', 'Agent'];
 const caps = { modes: ['write', 'read-only', 'no-tools'], resume: true, mcp: 'flag', output: 'final', usage: 'tokens+cost', skills: 'claude',
-  fork: true, hooks: 'settings', resume_style: 'flag', noninteractive: '-p', chat: 'stream' };   // --fork-session, --settings, -r/--resume, -p/--print
+  fork: true, hooks: 'settings', resume_style: 'flag', noninteractive: '-p', chat: 'stream', chat_tools: 'prompt' };   // --fork-session, --settings, -r/--resume, -p/--print
 
 /**
  * o: today's run spec ({ exe, promptText | brief/worktree/notes/resumes, agent, model, effort, session_id, project, lane, headless,
@@ -260,15 +260,19 @@ function liveEvents(e) {
  * Read-only file tools (the shell / edit / subagent tools refused), MCP only from --mcp-config and its tools allowed without a prompt
  * (C3 adds the approval tool). o: { exe, model, effort, session_id, resume?, mcp? { name, command, args }, system? (the role pack),
  * cwd, addDirs?, rawShell? off | ask | on (C5 Settings: off = the shell / edit tools refused by flag; ask / on = they reach the permission
- * prompt, where norn_approve shows a card or allows), readGuard (chatact chatReadSettings: the read hook) } -> { exe, args, cwd, stdin: 'stream' }.
+ * prompt, where norn_approve shows a card or allows), readGuard (chatact chatReadSettings: the read hook), tools (chatact chatTools: the
+ * built-in tools it may offer, one --tools; a launch profile's tools narrow it, never widen it) } -> { exe, args, cwd, stdin: 'stream' }.
  */
 function chatCommand(o) {
   if (!o.session_id) throw new Error('chat needs a session_id');
   if (!o.readGuard?.hooks?.PreToolUse) throw new Error('chat needs its read hook (readGuard: chatact chatReadSettings) - no chat starts without it');
+  if (!Array.isArray(o.tools)) throw new Error('chat needs its allow list of built-in tools (tools: chatact chatTools) - no chat starts without it');
+  // F6: a deny list ages with every CLI release (2.1.346 offered some twenty tools Norn never named); --tools offers these alone
+  const allow = o.profile?.tools ? o.tools.filter(t => o.profile.tools.includes(t)) : o.tools;
   // META-CONTROLLER C3: every prompt of the CLI goes to the owner's approval card (C0 fact 2: the tool is called in -p mode)
   const mcp = o.mcp ? ['--mcp-config', JSON.stringify({ mcpServers: { [o.mcp.name]: { command: o.mcp.command, args: o.mcp.args } } }), '--allowedTools', `mcp__${o.mcp.name}`,
     '--permission-prompt-tool', `mcp__${o.mcp.name}__norn_approve`] : [];
-  const chatOwn = [...(o.rawShell && o.rawShell !== 'off' ? [] : ['--disallowedTools', CLAUDE_RO_NOPE.join(',')]), ...mcp, '--strict-mcp-config'], chatExtra = mergeArgs(chatOwn, profileArgs(o.profile));   // the chat is always strict
+  const chatOwn = [...(o.rawShell && o.rawShell !== 'off' ? [] : ['--disallowedTools', CLAUDE_RO_NOPE.join(',')]), '--tools', allow.join(','), ...mcp, '--strict-mcp-config'], chatExtra = mergeArgs(chatOwn, profileArgs(o.profile && { ...o.profile, tools: null }));   // the chat is always strict
   // L1: --include-partial-messages streams each text piece as it is written, and the turn's result line then comes on time (PLAN 2.2);
   // W3: --replay-user-messages echoes each message as the CLI takes it (chatEvents' taken: the moment a message written mid-turn goes in)
   return { exe: o.exe, cwd: o.cwd, stdin: 'stream', args: ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--replay-user-messages',

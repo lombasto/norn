@@ -5,10 +5,11 @@
 //   owner { text, from? }                            the owner's message; M1: from = the project whose window he typed it in (/to)
 //   start { resume, pid, executor, model, effort, warm? } / stop { why: idle | shutdown | exit | spawn | settings | handoff, code, err? }   the process came / went
 //   handoff { phase: turn, n, ctx } | { phase: done, n, from_seg, ctx, forced, file, carried { threads, holds, cards }, takeover? }   C5: the hand-off
-//   takeover { from { seg, executor, model }, to { executor, model }, cause: hand | exe | signin, by: owner | norn, handoff?, carried? }   RM-b-106 S3:
+//   takeover { from { seg, executor, model }, to { executor, model }, cause: hand | exe | signin | tools, by: owner | norn, handoff?, carried? }   RM-b-106 S3:
 //                            another executor takes the chat (before its segment line; handoff / carried when the leaving session had a turn, or
 //                            was born with a hand-off and never got its first message: that hand-off goes on). S5: by
-//                            norn when the walk moves a segment that holds nothing off an executor that cannot run (exe: no program, signin: no key)
+//                            norn when the walk moves a segment that holds nothing off an executor that cannot run (exe: no program, signin: no key;
+//                            S7 tools: Norn cannot hold its own tools while Chat raw shell is not on)
 //   session { session_id, model, permission_mode, mcp }   the vendor's init, once per process (it repeats it every turn: C0 finding 2)
 //   text / tool / result / usage / turn              the adapter's chatEvents (harness/claude.mjs); RM-b-106 S4: usage { ctx, est: true } = Norn's estimate
 //                            at the end of a turn that brought no reading (the last reading + the turn's characters / 4); a cold seat writes no usage line
@@ -53,7 +54,7 @@ import { fileURLToPath } from 'node:url';
 import { adapterFor, capsOf, harnessOf } from './harness/index.mjs';
 import { providerEnv } from './executors.mjs';
 import { LIVE } from './harness/common.mjs';
-import { drain as drainOutbox, decide as decideApproval, approvalsDir, readVerdict, readRequest, chatDir, threadFile, chatReadSettings } from './chatact.mjs';
+import { drain as drainOutbox, decide as decideApproval, approvalsDir, readVerdict, readRequest, chatDir, threadFile, chatReadSettings, chatTools } from './chatact.mjs';
 import { recordAsync, recordsFile, loadStateAsync, heldLanes, holdWho, hhmm, roleAddr } from './records.mjs';
 import { readEvents, clip } from './chatevents.mjs';
 import { POLICY_DEFAULTS } from './policy.mjs';
@@ -194,6 +195,10 @@ export function seatWhy(b, ex) {
   const can = rows.filter(x => x.ok && x.name !== ex).map(x => x.label);
   return `${why} ${can.length ? `Pick another in the chat window: ${can.join(', ')}.` : 'No other executor can take the chat now.'}`;
 }
+/** any-controller S7: why an executor whose own tools are held as chat_tools (harness/common.mjs CHAT_TOOLS; absent = none) cannot take the chat
+ *  under Settings › Chat raw shell rawShell, else null. At none Norn can neither turn its tools off nor see a call of them: at ask it would owe
+ *  the owner a card for a call it never sees, so only on lets it sit */
+export const toolsWhy = (chat_tools, rawShell) => ((chat_tools ?? 'none') === 'none' && rawShell !== 'on' ? 'Norn can neither turn off nor check its own tools: it takes the chat only while Settings › Chat raw shell is on' : null);
 /** b86-gaps S6: a turn is in flight - an owner line (E1: or a wake) not answered yet: by a turn, a stop or a Norn answer (a slash command's).
  *  S2: in a segment of style turns (S4: or cold) each owner line has a turn of its own (a turn or a Norn answer answers one; a hand-off turn none; only a
  *  shutdown's stop drops the ones still waiting); in a stream one a turn answers every line it took. */
@@ -444,6 +449,7 @@ export async function createChat(o) {
   const chatCapable = cfg => {
     const entry = p.executors?.[cfg.executor], fam = harnessOf(cfg.executor, entry), style = fam ? capsOf(cfg.executor, entry).chat : 'none';
     if (style === 'none') throw new Error(`executor ${cfg.executor} has no chat (caps.chat none)`);
+    const held = toolsWhy(capsOf(cfg.executor, entry).chat_tools, cfg.rawShell); if (held) throw Object.assign(new Error(held), { status: 400 });   // S7: whatever the rows say; a live process takes no further message
     return { adapter: adapterFor(fam), style: STYLES[style] };
   };
   const sessionless = ex => STYLES[capsOf(ex, p.executors?.[ex])?.chat]?.session === false;
@@ -534,7 +540,7 @@ export async function createChat(o) {
   }
   const began = (me, extra = {}) => { if (me.child) append('start', { resume: me.resume, pid: me.child.pid ?? null, executor: me.cfg.executor, model: me.cfg.model, effort: me.cfg.effort, ...extra }); };
   const cmdOf = (me, message) => me.adapter.chatCommand({ style: me.style.name, ...(message === undefined ? {} : { message }), exe: me.cfg.exe, provider: p.executors?.[me.cfg.executor], model: me.cfg.model, effort: me.cfg.effort, session_id: me.style.session ? seg.session_id : randomUUID(), resume: me.resume,   // S4 cold: a fresh id per process
-    mcp: chatMcp(p), system: rolePack(p), cwd: chatDir(p.state), addDirs: p.root ? [p.root] : [], rawShell: me.cfg.rawShell, profile: profileOf(p.policy, 'chat'), readGuard: chatReadSettings() });
+    mcp: chatMcp(p), system: rolePack(p), cwd: chatDir(p.state), addDirs: p.root ? [p.root] : [], rawShell: me.cfg.rawShell, profile: profileOf(p.policy, 'chat'), readGuard: chatReadSettings(), tools: chatTools(me.cfg.rawShell) });
   function spawnIn(me, cmd) {
     const entry = p.executors?.[me.cfg.executor], base = o.env ?? process.env;
     // cmd.cwd is the chat folder: the lease made it (no sync mkdir on a chat send)
