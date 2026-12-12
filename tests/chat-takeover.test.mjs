@@ -434,7 +434,7 @@ test('S10a (n) the page: the divider for limit (with its reset) and login; a gat
 const reset = () => Math.floor(Date.now() / 1000) + 3600, LIMIT = e => `Claude AI usage limit reached|${e}`, SIGNIN = 'Invalid API key · Please run /login';
 const failFile = p => path.join(p.state, 'chat', 'fake-fail.json'), seatFile = p => path.join(p.state, 'chat', 'seat.json');
 const failWith = (p, f) => { fs.mkdirSync(path.dirname(failFile(p)), { recursive: true }); fs.writeFileSync(failFile(p), JSON.stringify({ 'other-model': f })); };
-const marks = p => { try { return JSON.parse(fs.readFileSync(seatFile(p), 'utf8')).marks; } catch { return null; } };
+const marks = p => { try { return JSON.parse(fs.readFileSync(seatFile(p), 'utf8')).marks; } catch { return null; /* no seat.json yet (or being renamed into place): no mark, the caller polls again */ } };
 const markFix = (p, clock) => r => { const m = !r.why && !r.gated && seatMark(p, r.name, clock()); return m ? { ...r, gated: true, cause: m.cause, until: m.until, why: `marked ${m.cause}`, mark: true } : r; };
 const mkS = (p, st, spawned, x = {}) => createChat({ project: p, config: walked(st, markFix(p, x.now ?? Date.now)), spawnFn: x.spawnFn ?? guarded(spawned), env: { ...process.env, NORN_TEST_KEY: KEY }, ...x });
 const TURNS = { ...OTHER, caps: { chat: 'turns' } }, projT = () => ({ ...proj(), executors: { other: TURNS } });

@@ -194,8 +194,10 @@ export function chatSeat(pick, t, b) {
   const away = !!s && !(r?.ok && !r.gated) && !!w?.ok && !w.gated && w.name !== s.executor;
   if (pick?.executor && !(away && t.begun && pick.executor === s.executor && !pick.held)) return { executor: pick.executor, walk: false, move: { cause: 'hand', by: 'owner' } };
   if (s && !away && (r?.ok || t.begun || s.handoff)) return { executor: s.executor, walk: false, move: null };
-  return { executor: b.executor ?? null, walk: true, move: s ? { cause: r?.cause ?? 'exe', by: 'norn', ...(r?.until ? { until: r.until } : {}), ...(r?.mark ? { failed: true } : {}) } : null };
+  return { executor: b.executor ?? null, walk: true, move: s ? walkMove(r) : null };
 }
+// a move by the walk off the segment's row r: its cause, its until (S10a), failed = its mark of a failed turn (S10b)
+const walkMove = r => ({ cause: r?.cause ?? 'exe', by: 'norn', ...(r?.until ? { until: r.until } : {}), ...(r?.mark ? { failed: true } : {}) });
 /** S5 the walk: the first member of list (Settings › Controller executors) that is a seat of this chat (a row of seats) and can run (S10a: and
  *  is not gated; with every one that can run gated, the first of them: a closed gate never refuses the chat alone).
  *  -> { seat (its row, or null), skipped (the seats before it that cannot run: { name, label, why, cause } - the thread says so), why (no
@@ -695,14 +697,16 @@ export async function createChat(o) {
       append(kind, data);
       if (kind === 'tool') me.doing = `running ${String(data.name).replace(/^mcp__norn__/, '')}`;
       else if (kind === 'text') me.doing = 'writing';
-      if (kind === 'turn') {
-        estimate(me);
-        const cut = me.cut; me.cut = false;   // S10b: the owner's Stop ended this one
-        if (me.handoff && !me.handoff.file) handoffTurnDone(me, data);
-        else if (data.ok ? (turnOk(me), false) : !cut && failed(me, data.error)) continue;
-        else if (!me.pending && me.style.lasts) turnEnded(me);   // turns: between turns once its process is gone (finish). A line still waiting: the CLI takes it next (its echo, then its turn)
-      }
+      if (kind === 'turn') turnOut(me, data);
     }
+  }
+  // the CLI's turn line is out: the hand-off turn's end; S10b: the turn read (an ok one clears the seat's mark, a failed one may move the chat); else between turns
+  function turnOut(me, data) {
+    estimate(me);
+    const cut = me.cut; me.cut = false;   // S10b: the owner's Stop ended this one
+    if (me.handoff && !me.handoff.file) return handoffTurnDone(me, data);
+    if (data.ok ? (turnOk(me), false) : !cut && failed(me, data.error)) return;
+    if (!me.pending && me.style.lasts) turnEnded(me);   // turns: between turns once its process is gone (finish). A line still waiting: the CLI takes it next (its echo, then its turn)
   }
   // S4: what the estimate counts - a reading, the characters given back. false = no thread line: a cold seat's usage is one run's reading
   // (nothing accumulates, the chat has no context)
@@ -917,16 +921,23 @@ export async function createChat(o) {
     if (me.plain) plainLine(me);
     // turns: the turn ends with its process - the hub writes the turn line the CLI did not (Stop, a crash, no result line); a clean exit is no stop
     const cut = { interrupt: 'interrupted', breach: 'breach' }[why];   // S8b: Norn ended a breached turn as an interrupt ends one: no stop line
-    if (!me.style.lasts && !me.turned) { append('turn', cut ? { ok: false, subtype: cut } : { ok: code === 0, subtype: null, ...(code === 0 ? {} : { error: err || `${why} ${code ?? ''}`.trim() }) }); estimate(me); if (code === 0) turnOk(me); }
+    if (!me.style.lasts && !me.turned) hubTurn(me, why, code, err, cut);
     if (me.style.lasts || !(cut || code === 0)) append('stop', { why, code, ...(err ? { err } : {}) });
     if (me.warm && !me.used && (why === 'spawn' || why === 'exit')) warmBroke = true;
     if (me.handoff) { me.after = completeHandoff(me.handoff, why, code); return; }
     // S10b: a process that ended with a failure (a start that failed, an exit not 0) and whose turn line the CLI did not write: its error and stderr tail are read
-    if ((why === 'spawn' || (why === 'exit' && code)) && (me.style.lasts || !me.turned) && failed(me, err, why)) return;
+    if (failedEnd(me, why, code) && failed(me, err, why)) return;
     if (rolling === 'clear') newSegment(randomUUID(), 'clear', live(me) ?? me.cfg);   // R1: /clear - the next message starts a fresh session
     if (rolling === 'settings' || rolling === 'clear') { rolling = null; if (!closing) { flush(); if (win.n) warm(); } }   // L4: a roll while attached warms again
     else if (!me.style.lasts && !closing) between(me);
   }
+  // turns: the hub's turn line (cut: Norn or the owner ended it); S10b: an ok one clears the seat's mark
+  function hubTurn(me, why, code, err, cut) {
+    append('turn', cut ? { ok: false, subtype: cut } : { ok: code === 0, subtype: null, ...(code === 0 ? {} : { error: err || `${why} ${code ?? ''}`.trim() }) });
+    estimate(me);
+    if (code === 0 && !cut) turnOk(me);
+  }
+  const failedEnd = (me, why, code) => (why === 'spawn' || (why === 'exit' && !!code)) && (me.style.lasts || !me.turned);
   // turns, between two turns (the last one's process is gone): a takeover asked meanwhile, else the context check, else the next waiting message
   function between(me) {
     if (rollAfter) { rollAfter = null; const c = live(null); if (c && !c.why && shift(c)) return; }
