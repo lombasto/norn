@@ -48,7 +48,7 @@ test('S8a (a) the checks at load: the two entries pass; each refused block with 
   const fc = FAKE_CLI.chat, at = 'executors\\.x\\.chat';
   const cases = [
     [{ ...FAKE_CLI, chat: 'yes' }, /\$\.executors\.x\.chat must be object/],
-    [{ ...FAKE_CLI, chat: { ...fc, style: 'turns' } }, RegExp(`${at}\\.style is not a known key \\(new \\| resume \\| events \\| system \\| mcp\\)`)],
+    [{ ...FAKE_CLI, chat: { ...fc, style: 'turns' } }, RegExp(`${at}\\.style is not a known key \\(new \\| resume \\| events \\| system \\| mcp \\| tools_off\\)`)],
     [NOBLOCK, RegExp(`${at} is required: caps\\.chat is turns \\(how its CLI is started for a message\\)`)],
     [{ ...FAKE_CLI, caps: { chat: 'stream' } }, RegExp(`${at}: caps\\.chat stream is one long-lived process on Claude Code's stream-json; a cli entry holds the chat as turns \\| cold`)],
     [{ ...FAKE_CLI, chat: { ...fc, new: 'go' } }, RegExp(`${at}\\.new must be a list of strings`)],
