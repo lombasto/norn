@@ -50,7 +50,19 @@ export function chatExecutors(project) {
   });
 }
 
-const CAP_COLS = ['fork', 'hooks', 'resume_style', 'noninteractive', 'chat'];
+/**
+ * RM-b-106 S6/S9: "can be the controller", ONE definition, read from the caps (no list of names) - the bar of the check-in seat: a built-in
+ * (a project's own executor is not wired for a check-in yet) that runs headless with a write mode. MCP is not needed: the check-in drives
+ * norn through a shell. entry = the project's own executor of that name, if any. -> null | the reason. The tick's walk, setup and doctor ask it.
+ */
+export const checkinBar = (name, entry) => !Object.hasOwn(BUILTIN, name) ? (entry ? 'not a check-in executor yet' : 'unknown executor')
+  : (c => c?.noninteractive && c.modes?.includes('write') ? null : 'cannot run a check-in (no headless write mode)')(capsOf(name));
+/** The built-ins that pass the bar, in BUILTIN's order: [{ name, family }] (setup needs the program of one of these families). */
+export const checkinExecutors = () => Object.entries(BUILTIN).filter(([n]) => !checkinBar(n)).map(([name, b]) => ({ name, family: b.harness }));
+/** The words of a member whose family has no program in machine.json (the walk and doctor print one sentence). */
+export const noExeWhy = family => `no ${family} executable (machine.json; run norn setup)`;
+
+const CAP_COLS =['fork', 'hooks', 'resume_style', 'noninteractive', 'chat'];
 /**
  * `norn executors --caps`: one row per built-in (not fake), shipped preset and (with a project) typed project executor:
  * { name, kind: builtin | preset | project, family, detected (preset / cli: the exe found; else null), version, listed (preset:
