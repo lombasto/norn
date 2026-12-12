@@ -35,16 +35,20 @@ test('(a) the chat command holds one --settings with ONE PreToolUse group: the r
 // the tree of chat-act.test.mjs secretTree (S0): fake secrets only
 const secretTree = () => {
   const s = mkTmp('meta-rg-', 'p'), root = path.join(path.dirname(path.dirname(s)), 'repo'), put = (f, t = 'x') => { fs.mkdirSync(path.dirname(path.join(root, f)), { recursive: true }); fs.writeFileSync(path.join(root, f), t); };
-  put('src/a.txt'); put('local/budget.json', '{"fake":1}'); put('app/.env', 'FAKE=1'); put('home/.ssh/config'); put('keys/id_ed25519'); put('home/.claude/.credentials.json'); put('home/.codex/auth.json'); put('clean/b.txt');
-  return { s, root, f: x => path.join(root, x) };
+  put('src/a.txt'); put('clean/b.txt'); for (const x of SECRETS) put(x, 'FAKE=1');
+  return { s, root, f: x => path.join(root, x), put };
 };
-const SECRETS = ['app/.env', 'local/budget.json', 'home/.ssh/config', 'keys/id_ed25519', 'home/.claude/.credentials.json', 'home/.codex/auth.json'];
+// S2 (DEC-b-717): the token files beside the S0 ones
+const SECRETS = ['app/.env', 'local/budget.json', 'home/.ssh/config', 'keys/id_ed25519', 'home/.claude/.credentials.json', 'home/.codex/auth.json', 'home/.git-credentials', 'home/.netrc',
+  'home/_netrc', 'home/.npmrc', 'home/.pypirc', 'home/.config/gh/hosts.yml', 'home/.aws/credentials', 'keys/server.pem', 'keys/tls.key', 'proj/.git/config'];
 // the hook program started as the entry says (its command and args), away from this machine's state; stdin: the payload
 const hook = (stdin, envRoot) => {
   const e = entryOf({}), env = { ...process.env, META_ROOT: envRoot }; for (const k of ['META_STATE', 'META_PROJECT', 'META_RUN_ID', 'META_ROLE', 'META_RUN_STATE']) delete env[k];
   const r = spawnSync(e.command, e.args, { input: typeof stdin === 'string' ? stdin : JSON.stringify(stdin), encoding: 'utf8', env, windowsHide: true, timeout: 60000 });
   assert.equal(r.status, 0, r.stderr); return r.stdout.trim() ? JSON.parse(r.stdout).hookSpecificOutput : null;
 };
+// S2: a clean read is handed to the CLI's permission prompt (norn_approve), which holds it to the Norn tool roots
+const asked = o => { assert.equal(o?.hookEventName, 'PreToolUse'); assert.equal(o.permissionDecision, 'ask'); assert.match(o.permissionDecisionReason, /norn_approve/); };
 const denied = (o, re) => { assert.equal(o?.hookEventName, 'PreToolUse'); assert.equal(o.permissionDecision, 'deny'); if (re) assert.match(o.permissionDecisionReason, re); return o.permissionDecisionReason; };
 
 test('(b) the hook program refuses a read of a secret place (inside cwd too, relative, through a link, a search over it) and passes a clean one', () => {
@@ -55,7 +59,7 @@ test('(b) the hook program refuses a read of a secret place (inside cwd too, rel
   fs.mkdirSync(f('link')); fs.symlinkSync(f('local'), f('link/inner'), 'junction');
   denied(run('Read', { file_path: f('link/inner/budget.json') }), /local/);
   denied(run('Grep', { pattern: 'x', path: root }), null); denied(run('Glob', { pattern: 'local/*.json' }), /local/);
-  assert.equal(run('Read', { file_path: f('src/a.txt') }), null); assert.equal(run('Grep', { pattern: 'x', path: f('src') }), null); assert.equal(run('Glob', { pattern: '**/*.txt', path: f('src') }), null);
+  asked(run('Read', { file_path: f('src/a.txt') })); asked(run('Grep', { pattern: 'x', path: f('src') })); asked(run('Glob', { pattern: '**/*.txt', path: f('src') }));
   denied(hook('not json', envRoot), /could not read the call/); denied(hook({ tool_input: { file_path: f('src/a.txt') }, cwd: root }, envRoot), /could not read the call/);
   assert.equal(run('mcp__norn__norn_status', {}), null, 'a tool outside FILE_RO is not this check\'s');
 });
@@ -69,4 +73,10 @@ test('(c) one rule, two routes: the hook and norn_approve refuse each secret fil
     const d = JSON.parse((await handle({ jsonrpc: '2.0', id: ++n, method: 'tools/call', params: { name: 'norn_approve', arguments: { tool_name: 'Read', input } } }, ctx)).result.content[0].text);
     assert.deepEqual(d, { behavior: 'deny', message: why }, x);
   }
+});
+
+test('(d) S2 the case rule in the hook: .ENV, ID_RSA and .Git/Config are refused; a folder LOCAL is not Norn\'s local/ (asked, as any clean read)', () => {
+  const { root, f, put } = secretTree(), envRoot = mkTmp('meta-rg-root-'), run = x => hook({ tool_name: 'Read', tool_input: { file_path: f(x) }, cwd: root }, envRoot);
+  for (const [x, re] of [['case/.ENV', /a \.env file/], ['case/ID_RSA', /an ssh private key/], ['case/.Git/Config', /a git repository's config/]]) { put(x); denied(run(x), re); }
+  put('up/LOCAL/x.json'); asked(run('up/LOCAL/x.json'));
 });

@@ -246,6 +246,33 @@ test('C2 /api/file: images inside the allow-listed roots (project root, state, r
   } finally { await f.done(); }
 });
 
+// pictures-view S1 (picOk): a secret place inside a served root is refused, and the words name no folder
+test('S1a /api/file: a png under the root\'s local/, .git/ or an ssh folder is refused (403), the words naming no folder path', async () => {
+  const f = await fixture();
+  try {
+    const fwd = x => x.split('\\').join('/');
+    for (const x of [path.join(f.pa.root, 'local', 'a.png'), path.join(f.pa.root, '.git', 'b.png'), path.join(f.pa.root, 'keys', '.ssh', 'c.png')]) {
+      fs.mkdirSync(path.dirname(x), { recursive: true }); fs.writeFileSync(x, Buffer.from('89504e470d0a1a0a', 'hex'));
+      const r = await fetch(`${f.url}/api/file?project=kestrel&path=${encodeURIComponent(x)}`), body = await r.text();
+      assert.equal(r.status, 403, x);
+      for (const dir of [f.root, f.pa.root, path.dirname(x)].flatMap(d => [d, fwd(d), JSON.stringify(d).slice(1, -1)])) assert.ok(!body.includes(dir), `no folder path in the words: ${body}`);
+    }
+  } finally { await f.done(); }
+});
+
+test('S1b /api/file: the 403 for a png outside every root names the briefs folder and the lanes\' folders; 400, 415, 404, 413 as before', async () => {
+  const f = await fixture();
+  try {
+    const out = path.join(f.root, 'outside', 'c.png'), big = path.join(f.pa.root, 'big.png');
+    fs.mkdirSync(path.dirname(out), { recursive: true }); fs.writeFileSync(out, 'x'); fs.writeFileSync(f.pa.root + '/t.txt', 'x');
+    fs.writeFileSync(big, ''); fs.truncateSync(big, 32 * 1024 * 1024 + 1);
+    const get = p => fetch(`${f.url}/api/file?project=kestrel&path=${encodeURIComponent(p)}`);
+    const r = await get(out), words = (await r.json()).error;
+    assert.equal(r.status, 403); assert.match(words, /briefs folder/); assert.match(words, /lanes/);
+    for (const [p, code] of [['outside/c.png', 400], [path.join(f.pa.root, 't.txt'), 415], [path.join(f.pa.root, 'gone.png'), 404], [big, 413]]) assert.equal((await get(p)).status, code, p);
+  } finally { await f.done(); }
+});
+
 // ---------- the phone width (SPEC row: scrollWidth == width at 390) ----------
 
 // CI-RED-44384DB (windows): this test drove its own CDP socket with unbounded waits (the load event, the ready poll, every reply), so a
