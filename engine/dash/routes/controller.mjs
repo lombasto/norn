@@ -14,7 +14,9 @@ import { dwarfOf, doerOf } from '../../lib/crew.mjs';
 import { limitLines } from '../../lib/limitgate.mjs';
 import { stopsCheckins } from '../../lib/pausemode.mjs';
 import { readdirA } from '../../lib/fsnap.mjs';
-import { homeEvents, checkinFull } from '../home.mjs';
+import { homeEvents, checkinFull, HARNESS } from '../home.mjs';
+import { chatExecutors } from '../../lib/harness/index.mjs';
+import { BUILTIN, typedExe, isCli, providerEnv } from '../../lib/executors.mjs';
 import { parseLedgerLine } from '../ledger.mjs';
 import { isNeed, needsYou } from '../terms.mjs';
 const EFFORTS = ['low', 'medium', 'high', 'xhigh'];
@@ -29,20 +31,34 @@ export default cx => {
   function chatModel(p) {
     const b = policyOf(p);
     if (!isCoordinatorModel(loadCatalogue(), b.checkin_model) || !EFFORTS.includes(b.checkin_effort)) throw fail(400, 'Invalid check-in model or effort in the machine budget');
-    if (b.chat_executor !== 'claude') throw fail(400, `chat_executor ${b.chat_executor} is not wired yet (only claude; H5) - set it back to claude`);
     return b;
+  }
+  // RM-b-106 S1: the chat's executors (harness chatExecutors), each with its exe, its models and whether it can take the seat now (why not, in
+  // plain words). The built-in claude offers the coordinator models (its default the Settings row's); a typed entry its own model
+  function chatSeats(p, cat, model) {
+    return chatExecutors(p).map(c => {
+      const x = c.typed ? p.executors[c.name] : null, label = x ? c.name : HARNESS[c.family] ?? c.name, own = c.family === 'claude' && !x;
+      // an unset path is the family's command on PATH (as before); a cli entry names its own; the fake chat runs on node
+      const exe = c.family === 'fake' ? process.execPath : (x ? typedExe(x, machine) : machine[c.family]?.exe) || (x && isCli(x) ? null : c.family);
+      const missing = x?.api_key_env ? providerEnv(x, cliEnv).missing : null, models = own ? coordinatorModels(cat) : [x ? x.model : BUILTIN[c.name].model].filter(Boolean);
+      const why = !exe ? `no executable found for ${label} (set its exe in project.json)` : missing ? `its key variable ${missing} is not set` : null;
+      return { name: c.name, label, ok: !why, ...(why ? { why } : {}), models, model: own ? model : models[0] ?? null, exe };
+    });
   }
   const chats = new Map();
   function chatConfig(p) {
     const b = chatModel(p), model = b.chat_model || b.checkin_model, effort = b.chat_effort || b.checkin_effort, cat = loadCatalogue();
     if (!isCoordinatorModel(cat, model) || !EFFORTS.includes(effort)) throw fail(400, 'Invalid chat model or effort in the machine budget');
-    return { executor: b.chat_executor, exe: machine.claude?.exe ?? 'claude', model, effort,
+    const seats = chatSeats(p, cat, model), seat = seats.find(c => c.name === b.chat_executor);
+    if (!seat) throw fail(400, `The chat harness ${b.chat_executor} cannot hold the chat: it has no chat. Choose ${seats.map(c => c.name).join(' or ')} in Settings.`);
+    if (!seat.ok) throw fail(400, `The chat harness ${seat.label} cannot hold the chat: ${seat.why}.`);
+    return { executor: b.chat_executor, exe: seat.exe, model, effort,
       idleMs: o.chatIdleMs ?? (Number.isInteger(b.chat_idle_min) && b.chat_idle_min > 0 ? b.chat_idle_min * 60000 : undefined),
       rawShell: ['off', 'ask', 'on'].includes(b.chat_raw_shell) ? b.chat_raw_shell : 'off', context: { ...CONTEXT_DEFAULT, ...(b.policy?.context?.controller || {}) },
       wakeCap: b.policy?.chat?.wakes_per_hour,   // E1: the Settings row, live (the chat's own p.policy is the copy it was made with)
       // what the picker / /model / /effort may choose (the Settings rows' own lists: the coordinator models, and the catalogue's Claude
       // aliases that name one, so /model fable cannot reach a model the row does not offer), the usage estimate for /cost
-      choices: { models: coordinatorModels(cat), efforts: EFFORTS, alias: Object.fromEntries(Object.entries(cat.aliases.claude).filter(([, id]) => isCoordinatorModel(cat, id))) }, perPct: b.usd_per_pct || null };
+      choices: { models: coordinatorModels(cat), efforts: EFFORTS, alias: Object.fromEntries(Object.entries(cat.aliases.claude).filter(([, id]) => isCoordinatorModel(cat, id))), executors: seats }, perPct: b.usd_per_pct || null };
   }
   // a GET or a chat tap makes the chat (createChat takes its lease on fs.promises: a sync one blocked the loop). Two first asks share
   // one making: the second would meet the first's lease, a 409. inbox-hang S5: none starts once the dashboard is closing (close
@@ -136,7 +152,9 @@ export default cx => {
     const live = (() => { try { return chatConfig(p); } catch { return null; /* a bad Settings value: the status shows the segment's and the budget's model */ } })(), cc = m.policy?.context?.controller ?? {}, day = new Date(); day.setHours(0, 0, 0, 0);
     // META-CHAT-CONTROLS R1: the chat's pick (picker, /model, /effort) over the Settings rows; both shown; the session's own commands for the "/" menu
     const pick = chatPick(lines), dm = live?.model ?? seg?.model ?? m.checkin_model ?? null, de = live?.effort ?? seg?.effort ?? m.checkin_effort ?? null;
-    const status = { ...chatStatus(p), executor: live?.executor ?? seg?.executor ?? m.chat_executor ?? 'claude', model: pick?.model ?? dm,
+    // S1: a picked executor other than the Settings row's brings its own default model (its row of choices.executors)
+    const ex = pick?.executor ?? live?.executor ?? seg?.executor ?? m.chat_executor, seat = ex !== live?.executor ? live?.choices?.executors.find(c => c.name === ex) : null;
+    const status = { ...chatStatus(p), executor: ex, model: pick?.model ?? seat?.model ?? dm,
       effort: pick?.effort ?? de, pick, defaults: { model: dm, effort: de }, choices: live?.choices ?? null, commands: chatCommands(lines), norn_commands: NORN_COMMANDS, raw_shell: live?.rawShell ?? 'off',
       ctx: usageLine?.ctx ?? null, handoff_k: cc.handoff_k ?? null, no_new_step_k: cc.no_new_step_k ?? null,
       cost: chatCost(lines, { since: day.getTime(), perPct: m.usd_per_pct || null }) };
@@ -206,17 +224,18 @@ export default cx => {
         try { return sendT({ ok: true, ...(await c.decide(data.id, data.verdict, { via })) }); } catch (e) { throw actFail(e); }
       }),
       'POST /api/chat/undo': chatPost(async ({ data }, sendT) => sendT(await chatUndo(projectOf(data), data.line))),
-      // META-CHAT-CONTROLS R1: the picker - this chat's model / effort from the next turn (null = back to the Settings row) ...
+      // META-CHAT-CONTROLS R1: the picker - this chat's executor (S1) / model / effort from the next turn (null = back to the Settings row) ...
       'POST /api/chat/pick': chatPost(async ({ data }, sendT) => {
-        const v = {}; for (const k of ['model', 'effort']) if (data[k] !== undefined) { if (data[k] !== null && typeof data[k] !== 'string') throw fail(400, `${k} must be a string or null`); v[k] = data[k]; }
+        const v = {}; for (const k of ['executor', 'model', 'effort']) if (data[k] !== undefined) { if (data[k] !== null && typeof data[k] !== 'string') throw fail(400, `${k} must be a string or null`); v[k] = data[k]; }
         const c = await chatOf(projectOf(data));
         try { return sendT({ ok: true, status: c.pick(v) }); } catch (e) { if (e.status) throw fail(e.status, e.message); throw e; }
       }),
       // ... and "make this the default": the pick becomes the Settings rows chat_model / chat_effort (one source of truth), the pick is cleared
       'POST /api/chat/default': chatPost(async ({ data }, sendT) => {
         const p = projectOf(data), c = await chatOf(p), st0 = c.status();
+        if (st0.executor !== chatConfig(p).executor) throw fail(400, `The chat runs on ${st0.executor}, picked for this chat: the default executor is a Settings row (Settings › Chat harness). Pick the Settings executor first to make its model the default.`);
         const r = await cx.use('settings').saveSettings(p, { chat_model: st0.model, chat_effort: st0.effort }, cx.settingsState(p).version);
-        return sendT({ ...r, status: c.pick({ model: null, effort: null }) });
+        return sendT({ ...r, status: c.pick({ executor: null, model: null, effort: null }) });
       }),
       // controller-window L2: the owner's Stop - the running turn ends (its turn line follows), the process stays; no turn running = 409
       'POST /api/chat/interrupt': chatPost(async ({ data, via }, sendT) => {
@@ -226,7 +245,8 @@ export default cx => {
       }),
       'POST /api/chat/send': chatPost(async ({ data, via }, sendT) => {
         if (typeof data.text !== 'string' || !data.text.trim() || data.text.length > 8000) throw fail(400, 'text is required (maximum 8000 characters)');
-        return sendT(await (await chatOf(projectOf(data))).send(data.text, { via }));   // M1: a /to answers once delivered (its Norn line then on disk)
+        const c = await chatOf(projectOf(data));
+        try { return sendT(await c.send(data.text, { via })); } catch (e) { if (e.status) throw fail(e.status, e.message); throw e; }   // M1: a /to answers once delivered (its Norn line then on disk)
       }),
       'POST /api/checkin': free(async ({ data }) => {
         const p = projectOf(data);

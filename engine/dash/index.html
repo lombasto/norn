@@ -508,8 +508,10 @@ function pickDirty() {
   const b = pickOf('model')?.closest('.chead')?.querySelector('[data-act="chat-default"]'), st = pickSt(); if (!b || !st) return;
   b.disabled = !st.pick && pickOf('model').value === st.defaults?.model && pickOf('effort').value === st.defaults?.effort;
 }
-const pickNow = () => post('/api/chat/pick', { project: cwin.shows, model: pickOf('model').value, effort: pickOf('effort').value });
-document.addEventListener('change', e => { if (/^pick-(model|effort)$/.test(e.target.id)) pickDirty(); if (e.target.matches?.('select[data-br=lane]')) { S.br.lane = e.target.value; lanesRepaint(); } });
+// RM-b-106 S1: a changed executor goes without the model (its select still lists the old executor's): the server gives the new one's own
+const pickNow = () => { const ex = pickOf('executor')?.value, sw = !!ex && ex !== pickSt()?.executor;
+  return post('/api/chat/pick', { project: cwin.shows, ...(sw ? { executor: ex } : { model: pickOf('model').value }), effort: pickOf('effort').value }); };
+document.addEventListener('change', e => { if (/^pick-(executor|model|effort)$/.test(e.target.id)) pickDirty(); if (e.target.matches?.('select[data-br=lane]')) { S.br.lane = e.target.value; lanesRepaint(); } });
 document.addEventListener('toggle', e => { const ck = e.target.matches?.('#thread details.ck[data-ck]') ? e.target.closest('li')?.dataset.key : null; if (!ck) return; if (e.target.open) { S.homeOpen.add(ck); ckLoad(e.target.dataset.ck); } else S.homeOpen.delete(ck); }, true);
 // home-speed S1: a check-in row's ledger text comes on its first open (GET /api/home part=checkin), kept per project so a repaint draws it
 // at once; a failed load says why and is asked again on the next open

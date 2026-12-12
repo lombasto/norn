@@ -385,7 +385,7 @@ export function renderThread(events, ctx = {}) {
 export const filterCat = f => FILTER_CAT[f] ?? null;
 
 // ---------- the chat head and the inbox panel's Now / Orders rows ----------
-const HARNESS = { claude: 'Claude Code', codex: 'Codex', agy: 'Antigravity', fake: 'fake' };
+export const HARNESS = { claude: 'Claude Code', codex: 'Codex', agy: 'Antigravity', fake: 'fake' };   // a built-in's label (routes/controller.mjs chatSeats)
 /** one box of the inbox panel's Now and Orders views (a head, its rows; I1) */
 export const sideBox = (h, body) => `<section class="hs"><h4>${esc(h)}</h4>${body}</section>`;
 const NOW_GLYPH = { running: ['run', '▶'], queued: ['idle', '‖'], claimed: ['idle', '‖'] };
@@ -515,15 +515,18 @@ export function sentState(st = {}, sent = null, now = Date.now()) {
   if (!sent || st.handing_off || (st.rolling === 'settings' && !st.since)) return { ...own, sent };
   return st.queued ? { text: 'sent / waiting for the controller to start', cls: 'small chat-live', sent } : { text: 'sent / no turn is running', cls: 'mute small', sent };
 }
-/** chatHead's model / effort picker (R1): the chip opens model + effort, from the next turn */
+/** chatHead's executor / model / effort picker (R1; RM-b-106 S1 the executor): the chip opens the three, from the next turn */
 function chatPicker(st, sl, open) {
-  const harness = `${HARNESS[st.executor] ?? esc(st.executor ?? 'claude')}${st.model ? ` · ${esc(SHORT(st.model))}` : ''}${st.effort ? `<span class="heff"> · ${esc(st.effort)}</span>` : ''}`;
+  const seats = st.choices?.executors ?? [], seat = seats.find(c => c.name === st.executor);
+  const harness = `${esc(seat?.label ?? HARNESS[st.executor] ?? st.executor ?? '')}${st.model ? ` · ${esc(SHORT(st.model))}` : ''}${st.effort ? `<span class="heff"> · ${esc(st.effort)}</span>` : ''}`;
   const ch = st.choices, pk = st.pick, df = st.defaults || {};
   const opt = (list, cur, fmt) => list.map(v => `<option value="${esc(v)}"${v === cur ? ' selected' : ''}>${esc(fmt(v))}</option>`).join('');
+  // a choice that cannot take the seat now is listed greyed, its reason the title (the server refuses it too)
+  const exOpt = seats.map(c => `<option value="${esc(c.name)}"${c.name === st.executor ? ' selected' : ''}${c.ok ? '' : ` disabled title="${esc(c.why)}"`}>${esc(c.label)}</option>`).join('');
   const inUse = pk ? `picked for this chat · Settings default: ${esc(SHORT(df.model))} · ${esc(df.effort ?? '')}` : 'the Settings default';
-  return `<details class="hpick"${open ? ' open' : ''}><summary class="hchip" title="model and effort of this chat - tap to change"><i></i>${harness}</summary><div class="hpop">
+  return `<details class="hpick"${open ? ' open' : ''}><summary class="hchip" title="executor, model and effort of this chat - tap to change"><i></i>${harness}</summary><div class="hpop">
     <div class="small"><b>In use:</b> ${esc(SHORT(st.model))} · ${esc(st.effort ?? '')} <span class="mute">(${inUse})</span></div>
-    ${ch ? `<div class="hpick-row"><label class="small">model <select id="pick-model">${opt(ch.models || [], st.model, SHORT)}</select></label><label class="small">effort <select id="pick-effort">${opt(ch.efforts || [], st.effort, x => x)}</select></label></div>
+    ${ch ? `<div class="hpick-row">${seats.length ? `<label class="small">executor <select id="pick-executor">${exOpt}</select></label>` : ''}<label class="small">model <select id="pick-model">${opt(seat?.models ?? ch.models ?? [], st.model, SHORT)}</select></label><label class="small">effort <select id="pick-effort">${opt(ch.efforts || [], st.effort, x => x)}</select></label></div>
     <div class="acts"><button type="button" class="primary" data-act="chat-pick">${icon('tick')}Use from the next turn</button><button type="button" data-act="chat-default"${pk ? '' : ' disabled title="this is the Settings default already"'}>${icon('pin')}Make this the default</button></div>`
     : '<div class="small mute">no chat harness is set up: see Settings › Chat harness</div>'}
     <div class="small mute">The conversation goes on under the new model. In the box: /model, /effort - and / for every command.</div>
