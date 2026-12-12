@@ -365,23 +365,50 @@ test('S5 durable lane output: a --notes path under a gitignored folder of the wo
   assert.equal(loadState(d.state).items[ok].data.warnings, undefined);
 });
 
-// CHECKIN-V2 piece 4: a trial check-in (spec.fallback) that ends non-DONE (crash / limit / an empty final) is re-run on the
-// fallback executor at once; the new run records fallback_of and becomes the gate baseline; a DONE trial tick has no fallback
-test('trial check-in: a non-DONE tick falls back to its fallback executor (fallback_of recorded, gate baseline moved); DONE = none', async () => {
+// RM-b-106 S6: a check-in that ends non-DONE (crash / limit / an empty final) is run again at once on the first member of its seats_left,
+// which carries the rest; the new run records fallback_of and becomes the gate baseline. A DONE check-in, or one with nothing left, is not run again.
+const ckRun = (d, brief, left) => d.run(brief, { kind: 'checkin', lane: 'checkin', lock: false, notes: undefined, ...(left ? { seats_left: left } : {}) });
+const seat = (d, model, brief) => ({ executor: 'fake', model, effort: 'medium', brief: d.brief(brief) });   // the fake stands in for every member
+const reRunOf = (d, id) => runWait(d.state, id, () => Object.values(loadState(d.state).items).find(i => i.kind === 'run' && i.data.fallback_of === id), `the re-run of ${id}`);
+const reRuns = (d, id) => Object.values(loadState(d.state).items).filter(i => i.kind === 'run' && i.data.fallback_of === id).length;
+
+test('S6 (j) a check-in that crashes is run again on the first member left: fallback_of, the rest carried, the gate baseline moved', async () => {
   const { readGate, noteCheckin } = await import('../engine/lib/gate.mjs');
   const d = sandbox();
-  const ck = (brief, fb) => d.run(brief, { kind: 'checkin', lane: 'checkin', lock: false, notes: undefined, trial: 'codex-sol', fallback: fb });
-  const id = ck('mode: crash\n', { executor: 'fake', model: 'claude-opus-5-5', effort: 'medium', brief: d.brief('mode: done\n') });   // the fake stands in for both executors
+  const id = ckRun(d, 'mode: crash\n', [seat(d, 'm-two', 'mode: done\n'), seat(d, 'm-three', 'mode: done\n')]);
   noteCheckin(d.state, { run: id, start: loadState(d.state).items[id].created, live: { band: 1 }, budget: { max_codex: 2 }, forced: true, quiet_n: 1, mail: ['mail:MAIL-1'] });
   assert.equal((await d.end(id)).data.outcome, 'crash');
-  const fb = await runWait(d.state, id, () => Object.values(loadState(d.state).items).find(i => i.kind === 'run' && i.data.fallback_of === id), `the fallback of ${id}`);
-  assert.equal(fb.data.kind, 'checkin'); assert.equal(fb.data.model, 'claude-opus-5-5'); assert.equal(fb.data.trial, undefined);
+  const fb = await reRunOf(d, id);
+  assert.equal(fb.data.kind, 'checkin'); assert.equal(fb.data.model, 'm-two');
+  const spec = await runWait(d.state, fb.id, () => { try { return JSON.parse(fs.readFileSync(path.join(d.state, 'runs', fb.id + '.spec.json'), 'utf8')); } catch { return null; } }, `${fb.id}'s spec`);   // its supervisor writes it: not there yet, or half written
+  assert.deepEqual(spec.seats_left.map(s => s.model), ['m-three']);
   assert.equal((await d.end(fb.id)).data.outcome, 'done');
   const g = readGate(d.state);
   assert.equal(g.run, fb.id); assert.deepEqual(g.live, { band: 1 }); assert.deepEqual(g.caps, { max_codex: 2 }); assert.equal(g.quiet_n, 1); assert.deepEqual(g.mail, ['mail:MAIL-1']);
-  const ok = ck('mode: done\n', { executor: 'fake' });
-  await d.end(ok);   // its supervisor is gone: a fallback it would start is on disk by now
-  assert.equal(Object.values(loadState(d.state).items).filter(i => i.kind === 'run' && i.data.fallback_of === ok).length, 0);
+  assert.equal(reRuns(d, fb.id), 0, 'it ended done: no third run');
+});
+
+test('S6 (k) a second failure goes on to the next member', async () => {
+  const d = sandbox();
+  const id = ckRun(d, 'mode: crash\n', [seat(d, 'm-two', 'mode: crash\n'), seat(d, 'm-three', 'mode: done\n')]);
+  const two = await reRunOf(d, id);
+  assert.equal(two.data.model, 'm-two'); assert.equal((await d.end(two.id)).data.outcome, 'crash');
+  const three = await reRunOf(d, two.id);
+  assert.equal(three.data.model, 'm-three'); assert.equal((await d.end(three.id)).data.outcome, 'done');
+});
+
+test('S6 (l) a check-in that ends done with a final starts no re-run', async () => {
+  const d = sandbox();
+  const ok = ckRun(d, 'mode: done\n', [seat(d, 'm-two', 'mode: done\n')]);
+  await d.end(ok);   // its supervisor is gone: a re-run it would start is on disk by now
+  assert.equal(reRuns(d, ok), 0);
+});
+
+test('S6 (m) with nothing left a failed check-in starts no re-run', async () => {
+  const d = sandbox();
+  const id = ckRun(d, 'mode: crash\n');
+  assert.equal((await d.end(id)).data.outcome, 'crash');
+  assert.equal(reRuns(d, id), 0);
 });
 
 // CI-RED-18A9C0A R2 (ask.test cold, CI: "RUN-2 lost (heartbeat 5 s old)"): the supervisor's OS start-time probe (a PowerShell

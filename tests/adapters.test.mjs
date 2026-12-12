@@ -1,6 +1,6 @@
 // H2 adapter contract (HARNESS-DESIGN sec. 3): engine/lib/harness/{claude,codex,cli,fake}.mjs. The refactor proof is the golden
 // matrix (today's command lines, byte-same); the rest is the new surface: harness on executors, normalized usage, headless
-// snippets, read-only + no-tools modes, MCP attach, the checkin_executor Settings row.
+// snippets, read-only + no-tools modes, MCP attach.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -9,9 +9,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildCommand } from '../engine/lib/runs.mjs';
 import { probeCommand } from '../engine/lib/probe.mjs';
-import { BUILTIN } from '../engine/lib/executors.mjs';
 import { ADAPTERS, adapterFor } from '../engine/lib/harness/index.mjs';
-import { settingsFor, withDefaults } from '../engine/lib/policy.mjs';
 import { BASE, CASES, PROBES, MACHINE, GROK, stable } from './helpers/command-matrix.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
@@ -106,37 +104,6 @@ test('detect: exe + version from the machine, null when the family has no exe', 
   const r = adapterFor('cli').detect({ ...GROK, exe: process.execPath });   // a cli entry names its own exe
   assert.equal(r.exe, process.execPath); assert.match(r.version, /^v\d+\./);
   assert.equal(adapterFor('fake').detect({}).version, 'fake');
-});
-
-// CHECKIN-V2 piece 4 (H7 trial): the check-in executors = the built-ins whose adapter attaches MCP (caps.mcp); a non-claude
-// check-in runs only under checkin_executor_trial and falls back to claude on a non-DONE tick (recorded: fallback_of)
-test('Settings: checkin_executor lists the MCP-capable built-ins (claude, codex-*; not fake); checkin_executor_trial off', () => {
-  const rows = Object.fromEntries(settingsFor().map(s => [s.key, s]));
-  assert.deepEqual([...rows.checkin_executor.options].sort(), ['claude', 'codex-astra', 'codex-sol']);
-  for (const n of rows.checkin_executor.options) assert.notEqual(ADAPTERS[BUILTIN[n].harness].caps.mcp, 'none', n);
-  assert.equal(rows.checkin_executor_trial.type, 'bool'); assert.equal(rows.checkin_executor_trial.recommended, 'off');
-  assert.equal(withDefaults({}).checkin_executor_trial, false);
-});
-
-test('checkinExecutor: claude by default; another executor only under the trial (codex model, meta MCP checkin profile, claude fallback)', async () => {
-  const { checkinExecutor } = await import('../engine/lib/tick.mjs');
-  // the state dir is absolute ON THIS HOST (checkinExecutor path.resolve()s it; C:/s/... is cwd-relative on Linux)
-  const abs = p => path.resolve(p).replace(/\\/g, '/'), ST = abs('/s/state');
-  const machine = { claude: { exe: 'claude.exe' }, codex: { exe: 'codex.exe' } }, p = { name: 'demo', file: 'C:/p/project.json', state: ST + '/demo', ledger: 'C:/l/progress.md', briefs_dir: 'C:/b' };
-  const B = { checkin_model: 'claude-opus-5-5', checkin_effort: 'medium' };
-  assert.deepEqual(checkinExecutor({ B, machine, p }), { executor: 'claude', exe: 'claude.exe', model: 'claude-opus-5-5', effort: 'medium' });
-  assert.match(checkinExecutor({ B: { ...B, checkin_executor: 'codex-astra' }, machine, p }).error, /checkin_executor_trial/);
-  assert.match(checkinExecutor({ B: { ...B, checkin_executor: 'fake', checkin_executor_trial: true }, machine, p }).error, /not a check-in executor/);
-  const c = checkinExecutor({ B: { ...B, checkin_executor: 'codex-astra', checkin_executor_trial: true }, machine, p });
-  assert.equal(c.executor, 'codex-astra'); assert.equal(c.trial, 'codex-astra'); assert.equal(c.exe, 'codex.exe');
-  assert.equal(c.model, 'gpt-6-astra'); assert.equal(c.effort, 'medium');
-  assert.equal(c.mcp.name, 'norn'); assert.deepEqual(c.mcp.args.slice(-4), ['--project', 'C:/p/project.json', '--profile', 'checkin']);
-  assert.ok(c.writable_roots.includes(ST), 'records + locks under the state root');
-  assert.deepEqual(c.fallback, { executor: 'claude', exe: 'claude.exe', model: 'claude-opus-5-5', effort: 'medium' });
-  assert.equal(checkinExecutor({ B: { ...B, checkin_executor: 'codex-sol', checkin_executor_trial: true }, machine, p }).model, 'gpt-6.1-sol');
-  assert.match(checkinExecutor({ B: { ...B, checkin_executor: 'codex-sol', checkin_executor_trial: true }, machine: { claude: machine.claude }, p }).error, /no codex executable/);
-  const d = checkinExecutor({ B: { ...B, checkin_executor: 'codex-sol', checkin_executor_trial: true }, machine, p, dry: true });
-  assert.equal(d.executor, 'fake'); assert.equal(d.trial, 'codex-sol'); assert.equal(d.mcp, undefined, 'fake attaches no MCP'); assert.equal(d.fallback.executor, 'fake');
 });
 
 test('the run prompt (oh-handoff S8): a hand-off names its Read-next list; a landing run (MERGE, resolve) is never offered the hand-off; a resume reads the list first', () => {
