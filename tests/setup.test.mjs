@@ -20,17 +20,18 @@ const META = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'engi
 const WIN = process.platform === 'win32';
 const fwd = p => p.replace(/\\/g, '/');
 
-function sandbox({ claude = true, git = true } = {}) {
+function sandbox({ claude = true, git = true, codex = false, agy = false } = {}) {
   const t = mkTmp('meta-setup-');
   const dirs = { root: path.join(t, 'meta'), home: path.join(t, 'home'), bin: path.join(t, 'bin'), cfg: path.join(t, 'claude-cfg') };
   for (const d of Object.values(dirs)) fs.mkdirSync(d, { recursive: true });
   const exe = n => path.join(dirs.bin, WIN ? n + '.exe' : n);
   if (git) fs.writeFileSync(exe('git'), ''); if (claude) fs.writeFileSync(exe('claude'), '');
+  if (codex) fs.writeFileSync(exe('codex'), ''); if (agy) fs.writeFileSync(exe('agy'), '');
   const env = { ...process.env, PATH: dirs.bin, HOME: dirs.home, USERPROFILE: dirs.home, CLAUDE_CONFIG_DIR: dirs.cfg,
     LOCALAPPDATA: path.join(dirs.home, 'AppData', 'Local'), APPDATA: path.join(dirs.home, 'AppData', 'Roaming'), META_ROOT: dirs.root, META_NO_TICK: '1' };
   for (const k of ['NPM_CONFIG_PREFIX', 'npm_config_prefix', 'META_STATE', 'META_PROJECT', 'META_ROLE', 'META_RUN_ID']) delete env[k];
-  const run = (...args) => { const r = spawnSync(process.execPath, [META, ...args], { env, encoding: 'utf8' }); return { code: r.status, out: r.stdout, err: r.stderr }; };
-  return { ...dirs, run, budgetFile: path.join(dirs.root, 'local', 'budget.json'), machine: () => JSON.parse(fs.readFileSync(path.join(dirs.root, 'local', 'machine.json'), 'utf8')) };
+  const runWith = (x, ...args) => { const r = spawnSync(process.execPath, [META, ...args], { env: { ...env, ...x }, encoding: 'utf8' }); return { code: r.status, out: r.stdout, err: r.stderr }; };
+  return { ...dirs, run: (...args) => runWith({}, ...args), runWith, budgetFile: path.join(dirs.root, 'local', 'budget.json'), machine: () => JSON.parse(fs.readFileSync(path.join(dirs.root, 'local', 'machine.json'), 'utf8')) };
 }
 
 function project(sb, name = 'demo') {
@@ -61,11 +62,14 @@ test('setup --non-interactive writes local/machine.json from discovered values',
   assert.match(r.out, /codex: not found \(optional, disabled\)/);
 });
 
-test('setup without a required prerequisite reports it and writes nothing', () => {
+test('S9 (e) setup with no agent CLI: one error line, an install line per family that can be the controller, nothing written', () => {
   const sb = sandbox({ claude: false });
   const r = sb.run('setup', '--non-interactive', '--no-scheduler');
-  assert.equal(r.code, 1); assert.match(r.err, /claude not found \(required/);
-  assert.equal(fs.existsSync(path.join(sb.root, 'local', 'machine.json')), false);
+  assert.equal(r.code, 1, r.err + r.out);
+  assert.match(r.err, /^error: no agent CLI that can be the controller was found: install one of claude, codex, agy\r?$/m);
+  for (const f of ['claude', 'codex', 'agy']) assert.match(r.err, new RegExp(`^  ${f}: install: \\S`, 'm'), f);
+  assert.match(r.err, /^setup: nothing written\r?$/m);
+  for (const f of ['machine.json', 'budget.json']) assert.equal(fs.existsSync(path.join(sb.root, 'local', f)), false, f);
 });
 
 test('setup --project registers the project as ${norn}-relative and installs agents / skills with a sha manifest', () => {
@@ -408,4 +412,120 @@ test('doctor: a missing required tool is a PROBLEM with its install line (exit 1
   assert.equal(r.code, 1, r.out);
   assert.match(r.out, /^PROBLEM claude: .* does not exist \(rerun norn setup\)\r?\n {2}install: /m);
   if (installLine('claude')) assert.ok(r.out.includes('  install: ' + installLine('claude')), r.out);
+});
+
+// RM-b-106 S9: setup needs one agent CLI that can be the controller (harness/index.mjs checkinExecutors), whichever it is. An empty file
+// is found but cannot start; runnable() writes one that does: `--version` prints a line, `login status` exits 0 when FAKE_AUTH=in, else 1
+function runnable(sb, name) {
+  const js = path.join(sb.bin, `${name}-cli.js`);
+  fs.writeFileSync(js, `if (process.argv.slice(2).join(' ') === 'login status') process.exit(process.env.FAKE_AUTH === 'in' ? 0 : 1);\nconsole.log('${name} 0.1.0');\n`);
+  if (WIN) fs.writeFileSync(path.join(sb.bin, name + '.cmd'), `@"node" "%dp0%\\${name}-cli.js" %*\r\n`);
+  else fs.writeFileSync(path.join(sb.bin, name), `#!${process.execPath}\nimport(${JSON.stringify(js)});\n`, { mode: 0o755 });
+}
+const SETUP = ['setup', '--non-interactive', '--no-scheduler'];
+const budgetOf = sb => JSON.parse(fs.readFileSync(sb.budgetFile, 'utf8'));
+const oldBudget = sb => { fs.mkdirSync(path.dirname(sb.budgetFile), { recursive: true }); fs.writeFileSync(sb.budgetFile, '{ "max_claude_workers": 1 }\n'); };
+
+test('S9 (f) setup with Codex alone: no claude key, its one check-in executor written to the new budget; a second run keeps the file', () => {
+  const sb = sandbox({ claude: false, codex: true }), r = sb.run(...SETUP);
+  assert.equal(r.code, 0, r.err + r.out);
+  const m = sb.machine();
+  assert.equal(Object.hasOwn(m, 'claude'), false); assert.equal(m.codex.exe, fwd(path.join(sb.bin, WIN ? 'codex.exe' : 'codex')));
+  assert.match(r.out, /^claude: not found \(optional, disabled\)\r?$/m);
+  assert.match(r.out, /^controller executors: codex-sol \(the only agent CLI found here that can run a check-in; written to .*budget\.json; change it in the dashboard Settings › Controller chat\)\r?$/m);
+  assert.match(r.out, /^note: Claude Code was not found: the dashboard chat, the starter caps and the starter routing are set up for it/m);
+  assert.deepEqual(budgetOf(sb), { ...profileBudget(getProfile('try-it'), { found: ['claude', 'codex-sol', 'codex-astra'] }), controller_executors: ['codex-sol'] });
+  const k = sb.run(...SETUP);
+  assert.equal(k.code, 0, k.err + k.out); assert.match(k.out, /budget\.json: kept/); assert.doesNotMatch(k.out, /controller executors/i);
+});
+
+test('S9 (g) setup with Codex and agy, no Claude Code: two vendors, no list written; the note names the row and the names found', () => {
+  const sb = sandbox({ claude: false, codex: true, agy: true }), r = sb.run(...SETUP);
+  assert.equal(r.code, 0, r.err + r.out);
+  assert.equal(Object.hasOwn(budgetOf(sb), 'controller_executors'), false);
+  assert.match(r.out, /^note: Controller executors \(claude\) names no agent CLI found here that can run a check-in - set it in the dashboard Settings › Controller chat \(found here: codex-sol, codex-astra, agy\)\r?$/m);
+});
+
+test('S9 (h) setup with Codex alone and a budget file from before: the file is kept byte for byte; the note names the row', () => {
+  const sb = sandbox({ claude: false, codex: true }); oldBudget(sb);
+  const r = sb.run(...SETUP);
+  assert.equal(r.code, 0, r.err + r.out);
+  assert.equal(fs.readFileSync(sb.budgetFile, 'utf8'), '{ "max_claude_workers": 1 }\n');
+  assert.match(r.out, /^note: Controller executors \(claude\) names no agent CLI found here that can run a check-in - .*\(found here: codex-sol, codex-astra\)\r?$/m);
+  assert.doesNotMatch(r.out, /^controller executors:/m);
+});
+
+test('S9 (i) setup with Claude Code: no list in the new budget, no line about it, no note about a missing Claude Code', () => {
+  const sb = sandbox(), r = sb.run(...SETUP);
+  assert.equal(r.code, 0, r.err + r.out);
+  assert.equal(Object.hasOwn(budgetOf(sb), 'controller_executors'), false);
+  assert.doesNotMatch(r.out, /controller executors/i); assert.doesNotMatch(r.out, /note: Claude Code was not found/);
+});
+
+test('S9 (j) setup --project with Codex alone: nothing under the Claude config folder, only Codex packs that name no Claude path, one note', () => {
+  const sb = sandbox({ claude: false, codex: true }), f = project(sb);
+  const r = sb.run(...SETUP, '--profile', 'solo', '--project', f);
+  assert.equal(r.code, 0, r.err + r.out);
+  assert.deepEqual(fs.readdirSync(sb.cfg), []);
+  const man = JSON.parse(fs.readFileSync(path.join(sb.root, 'local', 'install-manifest.json'), 'utf8'));
+  assert.ok(man.entries.length, 'the role has a Codex pack');
+  for (const e of man.entries) {
+    assert.equal(e.kind, 'pack'); assert.match(e.target, /\.codex\.md$/); assert.ok(fs.existsSync(e.target), e.target);
+    const text = fs.readFileSync(e.target, 'utf8');
+    assert.ok(!text.includes(fwd(sb.cfg)), 'no Claude config path'); assert.doesNotMatch(text, /^## Skills/m);
+  }
+  assert.match(r.out, /^note: demo: Claude Code is not on this machine - its agents, skills and resume hook are not installed\r?$/m);
+});
+
+test('S9 (k) doctor with Codex alone, signed in: the login of the controller executor is checked; Claude Code is an optional note', () => {
+  const sb = sandbox({ claude: false }); runnable(sb, 'codex');
+  assert.equal(sb.run(...SETUP).code, 0);
+  const r = sb.runWith({ FAKE_AUTH: 'in' }, 'doctor');
+  assert.equal(r.code, 0, r.out + r.err); assert.match(r.out, /^doctor: ok/m);
+  assert.match(r.out, /^ok codex auth: logged in\r?$/m);
+  assert.match(r.out, /^note claude not found \(optional\) - install: /m);
+  assert.doesNotMatch(r.out, /claude auth/);
+});
+
+test('S9 (l) doctor with Codex alone, signed out: a PROBLEM with its login command', () => {
+  const sb = sandbox({ claude: false }); runnable(sb, 'codex');
+  assert.equal(sb.run(...SETUP).code, 0);
+  const r = sb.runWith({ FAKE_AUTH: 'out' }, 'doctor');
+  assert.equal(r.code, 1, r.out + r.err);
+  assert.match(r.out, /^PROBLEM codex: not logged in - run: codex login\r?$/m);
+});
+
+test('S9 (m) doctor with Codex alone and the default list: one PROBLEM that names the reason, the row and the names found', () => {
+  const sb = sandbox({ claude: false, codex: true }); oldBudget(sb);
+  assert.equal(sb.run(...SETUP).code, 0);
+  const r = sb.run('doctor');
+  assert.equal(r.code, 1, r.out + r.err);
+  assert.match(r.out, /^PROBLEM controller executors: no member can run a check-in \(claude: no claude executable \(machine\.json; run norn setup\)\) - install one and run norn setup, or change Settings › Controller chat › Controller executors \(found here: codex-sol, codex-astra\)\r?$/m);
+});
+
+test('S9 (n) doctor: a first choice that cannot run is a warning, a later one a note; the member that can run is checked', () => {
+  const sb = sandbox({ claude: false }); runnable(sb, 'codex');
+  assert.equal(sb.run(...SETUP).code, 0);
+  fs.writeFileSync(sb.budgetFile, JSON.stringify({ ...budgetOf(sb), controller_executors: ['claude', 'nope', 'codex-sol'] }));
+  const r = sb.runWith({ FAKE_AUTH: 'in' }, 'doctor');
+  assert.equal(r.code, 0, r.out + r.err);
+  assert.match(r.out, /^warn controller executors: the first choice claude cannot run a check-in \(no claude executable \(machine\.json; run norn setup\)\): check-ins run on codex-sol\r?$/m);
+  assert.match(r.out, /^note controller executors: nope is passed over \(unknown executor\)\r?$/m);
+  assert.match(r.out, /^ok codex auth: logged in\r?$/m);
+});
+
+test('S9 (o) doctor with agy alone: setup seats it; its login is a note (agy has no local login check)', () => {
+  const sb = sandbox({ claude: false }); runnable(sb, 'agy');
+  assert.equal(sb.run(...SETUP).code, 0);
+  const r = sb.run('doctor');
+  assert.equal(r.code, 0, r.out + r.err);
+  assert.match(r.out, /^note agy auth: not checked \(no local login check for agy\)\r?$/m);
+});
+
+test('S9 (p) doctor with Claude Code and the default list: no line about the list; the login line of today', () => {
+  const sb = sandbox();
+  assert.equal(sb.run(...SETUP).code, 0);
+  const r = sb.run('doctor');
+  assert.equal(r.code, 0, r.out + r.err); assert.match(r.out, /^doctor: ok/m);
+  assert.doesNotMatch(r.out, /controller executors/i); assert.match(r.out, /^note claude auth: not checked \(/m);
 });
