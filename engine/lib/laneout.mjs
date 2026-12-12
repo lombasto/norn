@@ -96,21 +96,24 @@ const BRIEF_NAME = /\bbrief-[\w.-]+\.md\b/g;
 const QBLOCK = /^\*{0,2}Q\d+[.:)]\*{0,2}\s+(.*)$/;
 /** the top-level items of lines[from, end): a list item, or a "Q1. ..." paragraph (QUESTIONS.md) - [{ text, line, subs [text] }]: its
  *  continuation lines joined into text, its nested list items kept apart (they are the ask's alternatives); with paras, a paragraph and
- *  the keyed list after it one item, its pick the paragraph after the list names (qsource.mjs keyedPara) - not under a sub-heading, whose list is its options */
+ *  the keyed list after it one item, its pick the paragraph after the list names (qsource.mjs keyedPara) - not under a sub-heading, whose list is its options.
+ *  AS3: an indented paragraph after a blank line below the nested list, at or left of its items' indent, is the ask's own prose (its pick
+ *  read, pickOf), no option's; a line right under an option, no blank line between, stays that option's */
 function listItems(lines, from, end, paras = true) {
-  const items = []; let indent = null, cur = null;
+  const items = []; let indent = null, cur = null, blank = false;
   for (let i = from; i < end; i++) {
-    const l = lines[i], m = ITEM.exec(l), q = QBLOCK.exec(l);
+    const l = lines[i], m = ITEM.exec(l), q = QBLOCK.exec(l), gap = blank; blank = !l.trim();
     if (q) { indent = -1; cur = { text: q[1].trim(), line: i + 1, subs: [] }; items.push(cur); continue; }
     const p = paras && indent !== -1 && keyedPara(lines, i, end);   // a paragraph and its keyed list (qsource.mjs): one ask, the list its options
     if (p) { items.push({ text: p.text, line: p.line, subs: p.subs, pick: p.pick }); indent = null; cur = null; i = p.end - 1; continue; }
     if (m && (indent === null || m[1].length <= indent)) { indent = m[1].length; cur = { text: m[2].trim(), line: i + 1, subs: [] }; items.push(cur); continue; }
     if (!l.trim()) continue;
-    if (cur && m) { cur.subs.push(m[2].trim()); continue; }
+    if (cur && m) { cur.subs.push(m[2].trim()); cur.subIn = m[1].length; continue; }
+    if (cur && /^\s/.test(l) && (cur.prose || (gap && cur.subs.length && l.search(/\S/) <= cur.subIn))) { (cur.prose ??= []).push(l.trim()); continue; }
     if (cur && /^\s/.test(l)) { if (cur.subs.length) cur.subs[cur.subs.length - 1] += ' ' + l.trim(); else cur.text += ' ' + l.trim(); continue; }
     if (HEAD.test(l) || (items.length && indent !== -1)) break;   // prose after a list ends it; between Q blocks it is their body
   }
-  return items;
+  return items.map(it => (it.prose ? { ...it, text: `${it.text} ${it.prose.join(' ')}`, pick: pickOf(it.prose.join(' '), altsOf(it.subs).map(o => o.key)) } : it));
 }
 const clean = s => String(s).replace(/\*\*/g, '').replace(/\s+/g, ' ').trim();
 // 'Default: X. Alternative: Y.' / '(recommended: X)' / 'I recommend X' - the default and the alternatives an ask names

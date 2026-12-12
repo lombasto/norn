@@ -243,3 +243,56 @@ test('AS2 (m) a pick in running words only is not guessed: no rec', () => {
   const s = inlineAlts('I would rename the view and put the lists above. (a) Rename. (b) Keep the name.');
   assert.deepEqual(s.alts.map(o => o.key), ['a', 'b']); assert.equal(s.rec, null);
 });
+
+// asks-shape AS3 (RM-b-111): every door that posts a question with two or more options needs its pick - recommend, or no recommendation
+// with its why - owner_only included; the stopped-run question names its pick at the source; two more reads of the notes parser
+const mcpCall = async (s, args) => { const { handle, context } = await import('../engine/lib/mcp.mjs');
+  const ctx = context({ state: s, project: null, profile: 'checkin', client: 'test', env: {}, cli: () => 0, approvalMs: 60000, pollMs: 10, notifyFn: () => {} });
+  return (await handle({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'norn_question_add', arguments: { lane: 'jars', ...args } } }, ctx)).result; };
+const TWO = [{ key: 'a', text: 'top' }, { key: 'b', text: 'bottom' }];
+test('AS3 (a) norn_question_add: two options and no pick refused, naming the form; recommend or recommend_none accepted', async () => {
+  const s = mkTmp('ask-pick-mcp-');
+  const none = await mcpCall(s, { title: 'Which shelf?', options: TWO });
+  assert.equal(none.isError, true); assert.match(none.content[0].text, /recommend: \{ key, why \}/); assert.match(none.content[0].text, /recommend_none/);
+  const rec = await mcpCall(s, { title: 'Which shelf now?', options: TWO, recommend: { key: 'a', why: 'nearer' } });
+  assert.ok(!rec.isError, rec.content[0].text);
+  const nr = await mcpCall(s, { title: 'Which shelf then?', options: TWO, recommend_none: 'only you know the room' });
+  assert.ok(!nr.isError, nr.content[0].text); assert.equal(loadState(s).items[nr.structuredContent.id].data.recommend_none, 'only you know the room');
+  assert.equal((await mcpCall(s, { title: 'Both?', options: TWO, recommend: { key: 'a', why: 'x' }, recommend_none: 'y' })).isError, true, 'both');
+  assert.ok(!(await mcpCall(s, { title: 'One shelf?', options: [TWO[0]] })).isError, 'one option: as before');
+});
+test('AS3 (b) owner_only is no exemption: MCP and CLI refuse it without a pick, take it with one', async () => {
+  const s = mkTmp('ask-pick-oo-');
+  assert.equal((await mcpCall(s, { title: 'Which look?', options: TWO, owner_only: true })).isError, true);
+  assert.ok(!(await mcpCall(s, { title: 'Which look now?', options: TWO, owner_only: true, recommend: { key: 'b', why: 'calm' } })).isError);
+  const cli = (...args) => { const out = [], err = []; const c = main(['rec', 'add', 'question', '--lane', 'jars', ...args, '--state', s, '--as', 'checkin'], {}, x => out.push(x), x => err.push(x)); return { c, err: err.join('\n') }; };
+  const two = ['--option', 'a|top|', '--option', 'b|bottom|', '--owner-only'];
+  const r = cli('--title', 'Which door?', ...two);
+  assert.equal(r.c, 2, r.err); assert.match(r.err, /--recommend "key\|why"/); assert.match(r.err, /--no-recommend "<why>"/);
+  assert.equal(cli('--title', 'Which door now?', ...two, '--recommend', 'a|nearer').c, 0);
+});
+test('AS3 (c) the stopped-run question names its pick: the run\'s own words, else no recommendation with the engine\'s why', () => {
+  const d = mkTmp('ask-stop-'), r = why => ({ id: 'RUN-8', kind: 'run', created: '2026-12-01T08:00:00Z', data: { lane: 'jars', notes: path.join(d, 'NOTES.md') }, history: [{ ev: 'end', ts: '2026-12-01T09:00:00Z' }], end: { outcome: 'stopped', why } });
+  const q = (notes, why) => questionsFor(r(why), {}, { dir: d, files: { 'NOTES.md': notes } }).find(x => x.ask.kind === 'stopped');
+  const plain = q('# NOTES\n\n## STOPPED\n\nThe shelf does not fit the wall.\n', 'the shelf does not fit');
+  assert.equal(plain.recommend, undefined); assert.match(plain.recommend_none, /\S/);
+  assert.deepEqual(q('# NOTES\n\n## STOPPED\n\nThe shelf does not fit. I would take `resume`, with a smaller shelf.\n', 'x').recommend, { key: 'resume', why: 'the run names it', from: 'source' });
+  assert.equal(q('# NOTES\n\n## STOPPED\n\nThe shelf does not fit.\n', 'nothing left to do: I recommend `accept`').recommend.key, 'accept', 'end.why names it');
+});
+const NESTED = w => `# NOTES\n\n## Questions for the owner\n\n1. **Where should the copy live?**\n   - \`core\`: move it.\n   - \`txt\`: leave it.\n   - \`none\`: drop it.\n\n   I would take \`${w}\`, because every worker reads it.\n`;
+test('AS3 (d) the paragraph after a nested option list is the question\'s prose, its pick read; not glued to the last option', () => {
+  const [a] = ownerAsks(NESTED('core'));
+  assert.deepEqual(a.options.map(o => [o.key, o.text, o.rec]), [['core', 'move it.', true], ['txt', 'leave it.', false], ['none', 'drop it.', false]]);
+  const [b] = ownerAsks(NESTED('docs'));
+  assert.deepEqual(b.options.map(o => [o.key, o.text, o.rec]), [['core', 'move it.', false], ['txt', 'leave it.', false], ['none', 'drop it.', false]]);
+  const [c] = ownerAsks(NESTED('core').replace('   - `none`: drop it.\n', '   - `none`: drop it,\n     all of it.\n'));
+  assert.equal(c.options[2].text, 'drop it, all of it.', 'a continuation line stays part of its option');
+});
+test('AS3 (e) the article "a" is no key; "(a)", "a.", "a,", "A" and "b because" still are', () => {
+  for (const t of ['I recommend a short trial first.', 'Recommended: a table in the repo.']) {
+    assert.equal(ownerAsks(`# NOTES\n\n## Questions for the owner\n\nWhich way?\n\n- (a) wait\n- (b) go\n- (c) ask\n\n${t}\n`)[0].options.filter(o => o.rec).length, 0, t);
+    assert.equal(inlineAlts(`Which way? (a) wait. (b) go. (c) ask. ${t}`).rec, null, t);
+  }
+  for (const [t, k] of [['Recommended: (a)', 'a'], ['Recommended: a.', 'a'], ['I would take a, because it is cheaper', 'a'], ['I would take A', 'a'], ['I would take b because it is cheaper', 'b']])
+    assert.equal(inlineAlts(`Which way? (a) wait. (b) go. (c) ask. ${t}`).rec, k, t);
+});

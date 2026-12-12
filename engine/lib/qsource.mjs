@@ -103,9 +103,11 @@ const DKEY = /(?<=^\s*|[.?:;)]\s+)(?<!\b(?:e\.g|i\.e|etc|vs|cf)\.\s+)([a-z])\.(?
 // (c)", "Default: (b)", "recommended: a", "I would take `core`"
 const IREC = /(?:[.;,:]\s*|\s+|^)(?:I\s+would\s+(?:take|pick|choose)|I'd\s+(?:take|pick|choose)|I\s+recommend|(?:plan\s+)?default\s*[:=-]|recommended\s*[:=-]|recommendation\s*[:=-])\s*(?:`([^`\s]{1,30})`|\(?([A-Za-z0-9]{1,3})\)?(?!\w))/gi;
 const irecKey = m => (m[1] ?? m[2]).toLowerCase();
+// AS3: a bare lower-case "a" before a word is the article ("I recommend a short trial"), no key; "(a)", "a.", "a," and "A" are keys
+const irecs = t => [...t.matchAll(IREC)].filter(m => !(m[2] === 'a' && !m[0].endsWith(')') && /^\s+[A-Za-z]/.test(t.slice(m.index + m[0].length))));
 /** pickOf(text, keys) -> the one key of keys (lower case) the text names as the pick (IREC), else null - none, or two different ones */
 export function pickOf(text, keys) {
-  const ks = new Set(keys.map(k => k.toLowerCase())), got = new Set([...String(text).matchAll(IREC)].map(irecKey).filter(k => ks.has(k)));
+  const ks = new Set(keys.map(k => k.toLowerCase())), got = new Set(irecs(String(text)).map(irecKey).filter(k => ks.has(k)));
   return got.size === 1 ? [...got][0] : null;
 }
 const succ = k => (/^\d+$/.test(k) ? String(+k + 1) : k.length === 1 ? String.fromCharCode(k.charCodeAt(0) + 1) : null);
@@ -124,7 +126,7 @@ export function inlineAlts(text) {
   if (keys.length < 2) return ik.length ? null : plainAlts(t);
   const last = keys.at(-1), tail = t.slice(last.end), have = new Set(keys.map(x => x.k));
   const lead = LEADREC.exec(tail.trimStart()), from = lead ? tail.length - tail.trimStart().length + lead[0].length : 0;   // the last one's own mark is no sentence after it
-  const r = [...tail.matchAll(IREC)].find(m => m.index >= from && have.has(irecKey(m)));
+  const r = irecs(tail).find(m => m.index >= from && have.has(irecKey(m)));
   const alts = keys.map((x, i) => { const raw = t.slice(x.end, i + 1 < keys.length ? keys[i + 1].at : r ? last.end + r.index : t.length).trim(), l = LEADREC.exec(raw), body = l ? raw.slice(l[0].length) : raw, cut = body.replace(MARK, '');
     return { key: x.k, text: tidy(cut), mark: x.mark || !!l || cut !== body }; });
   if (alts.some(o => !o.text)) return null;
