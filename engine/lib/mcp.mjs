@@ -22,7 +22,7 @@ import { formatInstructions } from './instructions.mjs';
 import { formatPlan } from './plan.mjs';
 import { checkMail, sendMail, ackMail, formatMail, mailRole } from './mail.mjs';
 import { remindAt, openReminders } from './chatevents.mjs';
-import { tierOf, promptTier, reachRefusal, chatDir, cliPlan, gitPlan, GIT_VERBS, ownerSaid, ownerNumber, emit, requestApproval, showRoots, rootedPath, ActError, APPROVAL_MS, CLI_ALLOWED, HOLD_MIN,
+import { tierOf, promptTier, FILE_RO, reachRefusal, chatDir, cliPlan, gitPlan, GIT_VERBS, ownerSaid, ownerNumber, emit, requestApproval, showRoots, rootedPath, ActError, APPROVAL_MS, CLI_ALLOWED, HOLD_MIN,
   readWindow, searchTree, searchAnswer, READ_LINES, READ_LINES_MAX, SEARCH_HITS, SEARCH_HITS_MAX, SEARCH_MS, SEARCH_ENTRIES } from './chatact.mjs';
 import { globToRe } from './dlvgit.mjs';
 import { readThread } from './chat.mjs';
@@ -784,10 +784,12 @@ const tap = (ctx, o) => requestApproval(ctx.state, { ...o, ms: ctx.approvalMs ??
 const deniedWhy = v => (v.why === 'timeout' ? 'no tap from the owner in time: denied (the owner was pinged)' : 'denied by the owner');
 async function approveTool(a, ctx) {
   // the CLI takes ONE text block holding the decision JSON (live 2.1.314: structuredContent beside it = "an invalid result")
-  const input = a.input ?? {}, t = promptTier(a.tool_name, chatSettings(ctx).rawShell, input, chatDir(ctx.state)), answer = d => ({ text: JSON.stringify(d) });   // the chat CLI runs in <state>/chat
+  // the chat CLI runs in <state>/chat; a read tool is held to the Norn tool roots (chat-read-guard S2), so only a read is worth their walk
+  const input = a.input ?? {}, roots = FILE_RO.has(a.tool_name) ? showRoots(ctx.state, ctx.project) : [], answer = d => ({ text: JSON.stringify(d) });
+  const t = promptTier(a.tool_name, chatSettings(ctx).rawShell, input, chatDir(ctx.state), roots);
   if (t.decide === 'allow') return answer({ behavior: 'allow', updatedInput: input });
   if (t.decide === 'deny') return answer({ behavior: 'deny', message: t.why ?? `${a.tool_name} is off in Norn's chat (tier 3: raw shell and file edits) - act through the Norn tools` });
-  const v = await tap(ctx, { title: `${a.tool_name} needs your OK`, text: clip(JSON.stringify(input), 600), tool: a.tool_name });
+  const v = await tap(ctx, { title: `${a.tool_name} needs your OK`, text: clip([t.why, JSON.stringify(input)].filter(Boolean).join('\n'), 600), tool: a.tool_name });
   return answer(v.verdict === 'approve' ? { behavior: 'allow', updatedInput: input } : { behavior: 'deny', message: deniedWhy(v) });
 }
 // what a tier-2 card says (a Settings change shows its diff first: a dry run)
