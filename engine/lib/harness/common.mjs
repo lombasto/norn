@@ -56,7 +56,8 @@ export const LIVE = ['piece', 'thinking', 'tool_start', 'tool_done'];
 // chat_tools (any-controller S7): how the chat's OWN tools are held - 'prompt' (its built-in tools an allow list Norn names, a hook judges every
 // call of its read tools, every other call that needs leave asks Norn first: claude) | 'off' (chatCommand turns every tool of its own off, in
 // every chat style; the chat reads through norn_read / norn_search) | 'none' (Norn can do neither: it takes the chat only while Settings ›
-// Chat raw shell is on). Absent = none, the safe side
+// Chat raw shell is on). Absent = none, the safe side. any-controller S8b: a cli entry's off is a CLAIM about another program (its chat.tools_off args
+// at {tools_off}): Norn cannot check that they turn every tool off, so the hub watches the tool calls the CLI prints and marks a breach (chat.mjs breachOf)
 export const CHAT_TOOLS = ['prompt', 'off', 'none'];
 export const CAP_KEYS = ['modes', 'resume', 'mcp', 'output', 'usage', 'skills', 'fork', 'hooks', 'resume_style', 'noninteractive', 'chat', 'chat_tools'];
 /** o.mode, else today's o.readonly flag; refuses a mode the family lacks. */
