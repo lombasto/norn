@@ -1,7 +1,8 @@
 // lane-outputs items 7, 9, 10a: every ruling a finished run's notes ask of the owner reaches the Inbox by code, whatever the run's exit
 // (DONE, STOPPED, HANDOFF, no-result, crash, lost). The supervisor calls postRunAsks at its run's end; the tick's sweepAsks covers the
 // runs no supervisor ended (lost, killed) and any end the supervisor's post missed. Each ask (laneout.mjs ownerAsks) becomes ONE
-// question on the lane - the default the notes name as the recommended option, the notes file + section + line as its origin - and
+// question on the lane - the default the notes name as the recommended option ("No recommendation: <why>" as recommend_none, AS1), the
+// notes file + section + line as its origin - and
 // an ask already posted (same lane + same title, any state) is skipped, and so is one an OPEN question on the lane already asks from the
 // same file, section and line, whatever its title (qsource.mjs openFromSource). This is a run's one path to the owner (a run may not
 // file a question): an ask of an "Owner-only questions" section is posted owner_only, so no check-in rules it. applyRulings writes an answered ruling into the stage brief
@@ -27,6 +28,8 @@ export function unqueued(briefs, dir, items) {
   return briefs.filter(b => fs.existsSync(path.join(dir, b)) && !lanes.has(b.replace(/^brief-|\.md$/gi, '')) && !runs.some(r => path.basename(String(r.data.brief)).toLowerCase() === b.toLowerCase()));
 }
 
+/** a ruling ask's options as the launcher posts them: its own list, else the default the notes name (rec) and its alternatives; the done gate reads the same */
+export const rulingOpts = a => (a.options?.length ? a.options : a.default ? [{ key: 'default', text: a.default, rec: true }, ...a.alts.map((t, i) => ({ key: `alt${i + 1}`, text: t }))] : []);
 /**
  * questionsFor(run, items, { files }) -> the question create data of every ask in the run's notes folder's Markdown files that the run
  * wrote (changed since its start; NOTES / MERGE-NOTES always). files = { name: text } (tests), else read from the folder.
@@ -56,10 +59,9 @@ export function questionsFor(r, items, { dir = null, files = null } = {}) {
         continue;
       }
       const stageBrief = /^brief-/i.test(name) ? file : a.stage && fs.existsSync(path.join(d, `brief-${a.stage}.md`)) ? fwd(path.join(d, `brief-${a.stage}.md`)) : null;
-      const opts = a.options?.length ? a.options : a.default ? [{ key: 'default', text: a.default, rec: true }, ...a.alts.map((t, i) => ({ key: `alt${i + 1}`, text: t }))] : [];
-      const rec = opts.find(o => o.rec);
+      const opts = rulingOpts(a), rec = opts.find(o => o.rec);
       out.push({ title: cut(`${lane}: ${a.words}`, 120), lane, body, origin, source: `${r.id} ${name}:${a.line}`, blocks: [], ask: { run: r.id, kind: a.kind },
-        options: opts.map(o => ({ key: o.key, text: cut(o.text, 600) })), ...(rec ? { recommend: { key: rec.key, why: 'the default the notes name', from: 'source' } } : {}),
+        options: opts.map(o => ({ key: o.key, text: cut(o.text, 600) })), ...(rec ? { recommend: { key: rec.key, why: 'the default the notes name', from: 'source' } } : {}), ...(a.no_rec ? { recommend_none: a.no_rec } : {}),
         ...(stageBrief ? { brief: stageBrief } : {}), ...(a.owner_only ? { owner_only: true } : {}) });
     }
   }
