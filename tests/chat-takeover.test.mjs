@@ -651,3 +651,53 @@ test('S10b (p) the held pick\'s row reads open at one settingsCheck and gated at
     assert.deepEqual([(await tk).by, (await tk).cause], ['norn', 'limit']);
   } finally { off(); await chat.close(); }
 });
+
+// S10b round 2 (a real window, trial case E): the messages to send again are the hub's own list of those told and not answered (not a scan of the
+// thread: a takeover's own message has its owner line before the new segment's), and a move goes only to an open seat
+const markOther = p => { fs.mkdirSync(path.dirname(seatFile(p)), { recursive: true }); fs.writeFileSync(seatFile(p), JSON.stringify({ marks: { other: { cause: 'limit', since: new Date().toISOString(), until: new Date(Date.now() + 30 * MIN).toISOString() } } })); };
+const tookLast = p => lines(p).filter(l => l.kind === 'takeover').at(-1);
+
+test('S10b (q) the owner picks other (open) and sends ONE message; other\'s turn fails with a limit: one owner line, answered once where the chat moves, by Norn with failed', async () => {
+  const p = proj(), spawned = [], chat = await mkS(p, { list: ['fake', 'other'] }, spawned);
+  try {
+    await say(chat, 'one'); failWith(p, { error: LIMIT(reset()) }); chat.pick({ executor: 'other' });
+    const ans = next(chat, l => l.kind === 'turn' && l.seg === 3, 12000); chat.send('two'); await ans;
+    assert.equal(lines(p).filter(l => l.kind === 'owner').length, 2, 'no second owner line');
+    assert.deepEqual([tookLast(p).by, tookLast(p).failed, tookLast(p).to.executor], ['norn', true, 'fake']); assert.equal(answeredIn(p, 3, /two$/).length, 1);
+  } finally { await chat.close(); }
+});
+
+test('S10b (r) other marked, the fail file in place, a held pick of it and ONE message (the takeover\'s own): the pick loses held, the move by Norn, answered once on fake', async () => {
+  const p = proj(), spawned = []; markOther(p); failWith(p, { error: LIMIT(reset()) });
+  const chat = await mkS(p, { list: ['fake', 'other'] }, spawned);
+  try {
+    await say(chat, 'one'); chat.pick({ executor: 'other' });
+    const ans = next(chat, l => l.kind === 'turn' && l.seg === 3, 12000); chat.send('two'); await ans;
+    assert.deepEqual(picks(p), [['other', true], ['other', false], [null, false]]);
+    assert.equal(tookLast(p).by, 'norn'); assert.equal(answeredIn(p, 3, /two$/).length, 1);
+  } finally { await chat.close(); }
+});
+
+test('S10b (s) both members fail in turn: ONE Norn line of Decision 6 after the second, no takeover to a marked seat, the message not answered; the file removed, the next send is answered', async () => {
+  const p = proj(), spawned = [], chat = await mkS(p, { list: ['other', 'fake'] }, spawned), f = { error: LIMIT(reset()) };
+  try {
+    await say(chat, 'one'); failWith(p, f); fs.writeFileSync(failFile(p), JSON.stringify({ 'other-model': f, 'fake-m': f }));
+    const n = next(chat, l => l.kind === 'norn', 15000); chat.send('two');
+    assert.match((await n).text, /^fake cannot go on: its usage limit is reached\. No other executor of Settings › Controller executors can take the chat now: other: .+\. Your message was not answered: send it again\.$/);
+    await sleep(300);
+    assert.deepEqual(lines(p).filter(l => l.kind === 'takeover').map(l => l.to.executor), ['fake']); assert.equal(lines(p).filter(l => l.kind === 'norn').length, 1);
+    assert.ok(!lines(p).some(l => l.kind === 'turn' && l.ok && l.seg > 1), 'two is not answered');
+    fs.rmSync(failFile(p)); const ok = next(chat, l => l.kind === 'turn' && l.ok); chat.send('three'); await ok;
+  } finally { await chat.close(); }
+});
+
+test('S10b (t) a crash that moves nothing, a message answered by an ok turn, then a limit: only that last message is sent again', async () => {
+  const p = proj(), spawned = [], chat = await mkS(p, { list: ['other', 'fake'] }, spawned);
+  try {
+    await say(chat, 'one');
+    failWith(p, { stderr: 'something broke', code: 1 }); const s = next(chat, l => l.kind === 'stop' && l.why === 'exit'); chat.send('two'); await s;
+    fs.rmSync(failFile(p)); await say(chat, 'three');
+    failWith(p, { error: LIMIT(reset()) }); const ans = next(chat, l => l.kind === 'turn' && l.seg === 2); chat.send('four'); await ans;
+    assert.deepEqual(sent(p, segs(p)[1].session_id).map(m => m.match(/(two|three|four)$/)?.[1]), ['four']);
+  } finally { await chat.close(); }
+});

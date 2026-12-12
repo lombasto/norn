@@ -463,3 +463,22 @@ test('S8b a breach\'s turn line reads the feed once (the seat rows changed); one
   r.line({ kind: 'turn', ok: false, subtype: 'breach' }); assert.equal(r.reads.length, 2, 'none beside the one out');
   r.land(); assert.equal(r.reads.length, 3, 'asked again as it lands'); r.land(); assert.equal(r.reads.length, 3, 'once');
 });
+// any-controller S10b round 2 (RM-b-106, a real window: the chip kept the seat the chat left until a reload): a line after which the seat or its rows
+// may differ reads the feed once whatever the status holds - a takeover's segment line, a failed turn the owner did not stop, a stream seat's failed end
+test('S10b (u) a status that holds nothing waiting, then a takeover\'s segment line: one read; its answer asks no more', async () => {
+  const r = roll(TRUTH); await r.h.view.open('p'); r.h.view.status({ busy: true, running: true });
+  r.line({ kind: 'segment', n: 2, why: 'takeover' }); assert.deepEqual(r.reads, ['p']);
+  r.land(); assert.equal(r.reads.length, 1);
+});
+test('S10b (v) a failed turn line (not interrupted) and a stop at exit read once; an interrupted turn, an ok turn and an idle stop none', async () => {
+  for (const [l, n] of [[{ kind: 'turn', ok: false }, 1], [{ kind: 'turn', ok: false, subtype: 'interrupted' }, 0], [{ kind: 'turn', ok: true }, 0], [{ kind: 'stop', why: 'exit', code: 1 }, 1], [{ kind: 'stop', why: 'idle', code: 0 }, 0]]) {
+    const r = roll(TRUTH); await r.h.view.open('p'); r.h.view.status({ busy: true, running: true });
+    r.line(l); assert.equal(r.reads.length, n, JSON.stringify(l)); r.land(); assert.equal(r.reads.length, n, `${JSON.stringify(l)}: its answer asks no more`);
+  }
+});
+test('S10b (w) a read is out when a takeover\'s segment line comes: none beside it, asked again once as it lands', async () => {
+  const r = roll(TRUTH); await r.h.view.open('p'); r.h.view.status({ busy: true, running: true });
+  r.line({ kind: 'turn', ok: false }); assert.equal(r.reads.length, 1, 'the failed turn: a read out');
+  r.line({ kind: 'segment', n: 2, why: 'takeover' }); assert.equal(r.reads.length, 1, 'none beside the one out');
+  r.land(); assert.equal(r.reads.length, 2, 'asked again as it lands'); r.land(); assert.equal(r.reads.length, 2, 'once');
+});
