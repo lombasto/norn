@@ -31,7 +31,7 @@ test('S1c I2 an option\'s picture inside the allowed roots is drawn; one outside
     assert.deepEqual(a.pics?.shown, [fwd(fs.realpathSync.native(inside))], `only the picture inside the roots is shown (got ${JSON.stringify(a.pics)})`);
     assert.deepEqual(a.pics.out, [{ name: 'secret.png', why: 'outside' }, { name: 'notes.txt', why: 'image' }, { name: 'relative.png', why: 'absolute' }], 'the three it withheld: by name and why');
     assert.ok(!b.pics, 'an option with no pictures carries none');
-    assert.ok(!/"images(_out)?"/.test(json), 'no row carries images or images_out');
+    assert.ok(!/"images(_out)?"/.test(json), 'no row carries an images key or a withheld count');
     for (const d of [dir, fwd(dir), JSON.stringify(dir).slice(1, -1)]) assert.ok(!json.includes(d), 'the outside folder is not in the answer');
     const ctx = { project: 'kestrel', now: Date.now() };
     for (const [home, html] of [['panel', card(inboxPanel('needs', r.data, ctx), id)]]) {
