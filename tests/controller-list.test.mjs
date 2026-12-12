@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { settingsFor, sectionOf, withDefaults, applySettings } from '../engine/lib/policy.mjs';
+import { settingsFor, sectionOf, scopeOf, withDefaults, applySettings } from '../engine/lib/policy.mjs';
 import { createChat, readThread, attach } from '../engine/lib/chat.mjs';
 import { threadFile } from '../engine/lib/chatact.mjs';
 import { record } from '../engine/lib/records.mjs';
@@ -27,7 +27,7 @@ const lines = state => readThread(state).items;
 // ---------- (a), (b): the Settings row ----------
 test('S5 (a) the row: an ordered list of executor names, machine scope, the first row of chat/session, default [claude]; its checks', () => {
   const rows = settingsFor(), r = rows.find(s => s.key === 'controller_executors');
-  assert.ok(r, 'the row'); assert.equal(r.type, 'list'); assert.equal(r.scope, 'machine'); assert.equal(r.label, 'Controller executors');
+  assert.ok(r, 'the row'); assert.equal(r.type, 'list'); assert.equal(scopeOf(r.key), 'machine'); assert.equal(r.label, 'Controller executors');
   assert.deepEqual(sectionOf(r), ['chat', 'session']);
   assert.equal(rows.find(s => (sectionOf(s) ?? []).join('/') === 'chat/session').key, 'controller_executors', 'the first row of its section');
   assert.deepEqual(withDefaults({}).controller_executors, ['claude']);
@@ -112,7 +112,7 @@ test('S5 (d) the same with the key variable unset: claude with the Settings chat
 });
 
 // ---------- the hub: a config as routes/controller.mjs chatConfig builds it, the walk over st.list ----------
-const ROWS = st => [{ name: 'fake', label: 'fake', ok: true, models: ['fake-m'], model: 'fake-m' },
+const ROWS = st => [...(st.noFake ? [] : [{ name: 'fake', label: 'fake', ok: true, models: ['fake-m'], model: 'fake-m' }]),
   { name: 'claude', label: 'Claude Code', ok: true, models: ['claude-opus-5-5'], model: 'claude-opus-5-5', exe: 'claude-never-run' },
   { name: 'other', label: 'other', ok: st.ok, ...(st.ok ? {} : { why: WHY, cause: 'signin' }), models: ['other-model'], model: 'other-model', exe: process.execPath }];
 const hubConfig = st => () => {
@@ -149,7 +149,7 @@ test('S5 (e) hub, a thread under way and the walk changes: the next message is a
 });
 
 test('S5 (f) hub, under way on other, its row turns not ok, no pick: a send is a 400 with the reason and the executors to pick; no line, the process stays; attach and wake start nothing', async () => {
-  const p = proj(), spawned = [], st = { ok: true, list: ['other', 'claude'] };
+  const p = proj(), spawned = [], st = { ok: true, list: ['other', 'claude'], noFake: true };
   record(p.state, { kind: 'lane', ev: 'create', by: 'controller', data: { name: 'water' } });
   record(p.state, { kind: 'question', ev: 'create', by: 'controller', data: { title: 'which ores?', lane: 'water', options: [{ key: 'a', text: 'three' }, { key: 'b', text: 'four' }] } });
   const chat = await mk(p, st, spawned, { wakeMs: 100, joinMs: 50 });
@@ -159,7 +159,7 @@ test('S5 (f) hub, under way on other, its row turns not ok, no pick: a send is a
     assert.equal(lines(p.state).find(l => l.kind === 'segment').executor, 'other');
     st.ok = false;
     const before = lines(p.state).length;
-    assert.throws(() => chat.send('again'), e => e.status === 400 && e.message.includes(WHY) && e.message.includes('Pick another in the chat window: Claude Code'));
+    assert.throws(() => chat.send('again'), e => e.status === 400 && e.message.includes(WHY) && e.message.includes('Pick another in the chat window: Claude Code.'));
     assert.equal(chat.status().running, true, 'the process stays up');
     off = attach(p.state); await sleep(300); off();
     record(p.state, { kind: 'question', ev: 'say', id: 'Q-1', by: 'dashboard', data: { text: 'go ahead with four', via: 'dashboard' } });
