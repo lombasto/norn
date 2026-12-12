@@ -16,6 +16,7 @@ import { FAKE_CHAT } from '../engine/lib/harness/fake.mjs';
 import { homeEvents, renderThread, chatHead } from '../engine/dash/home.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 import { fixture } from './helpers/dash-fixture.mjs';
+import { openPage, skipWhy } from './helpers/cdp.mjs';
 
 const KEY = 'k-controller-list-not-in-any-file', WHY = 'its key variable NORN_TEST_KEY is not set';
 const OTHER = { type: 'claude-compatible', runner: 'fake', base_url: 'http://127.0.0.1:9', api_key_env: 'NORN_TEST_KEY', model: 'other-model' };
@@ -261,9 +262,11 @@ const picker = html => html.match(/<details class="hpick"[\s\S]*?<\/details>/)[0
 test('S5 (m) the picker with no seat: the chip reads "no executor", the reason first, both selects; with no choices its words name the model and the effort', () => {
   const why = `No executor of Settings › Controller executors can take the chat now: other: ${WHY}.`;
   const html = picker(chatHead({ ...PST, executor: null, model: null, why }));
-  assert.match(html, /<summary[^>]*><i><\/i>no executor/);
+  assert.match(html, /<summary[^>]*><i><\/i>no executor<\/summary>/, 'the chip: no model and no effort beside "no executor"');
   assert.ok(html.indexOf('Controller executors can take the chat now') < html.indexOf('pick-executor'), 'the reason above the selects');
-  assert.match(html, /<select id="pick-executor"/); assert.match(html, /<select id="pick-model"/);
+  // the real-window trial: "In use:  · medium" and a model select with no option stood here; nothing is in use, and a model is chosen once an executor is
+  assert.doesNotMatch(html, /In use:/); assert.doesNotMatch(html, /id="pick-model"/);
+  assert.match(html, /<select id="pick-executor"/); assert.match(html, /<select id="pick-effort"/);
   const none = picker(chatHead({ ...PST, choices: null }));
   assert.match(none, /the chat's model or effort in Settings is not valid: see Settings › Controller chat/); assert.doesNotMatch(none, /harness/i);
 });
@@ -272,4 +275,37 @@ test('S5 (n) the picker: "Make this the default" is greyed only when nothing is 
   assert.match(picker(chatHead(PST)), /data-act="chat-default" disabled title="this is the first choice in Settings already"/);
   assert.match(picker(chatHead({ ...PST, executor: 'third', model: 'third-model' })), /data-act="chat-default">/);
   assert.match(picker(chatHead({ ...PST, pick: { executor: null, model: null, effort: 'low' } })), /data-act="chat-default">/);
+});
+
+// ---------- (o), (p): found by the controller's real-window trial ----------
+test('S5 (o) server, a list that names no executor of the project: the reason names it in plain words and the executors to pick', async () => {
+  const f = await fixture({ budget: { controller_executors: ['nope'] } });
+  try {
+    const h = (await f.get('/api/home?project=kestrel')).data.status;
+    assert.equal(h.executor, null); assert.ok(h.choices);
+    assert.equal(h.why, 'No executor of Settings › Controller executors can take the chat now: nope is not an executor of this chat. Pick another in the chat window: Claude Code.');
+  } finally { await f.done(); }
+});
+
+test('S5 (p) the browser: with no seat the picker has no model select and no "In use" line; after a pick of Claude Code its model select shows the model (no blank select)', { skip: skipWhy, timeout: 180000 }, async () => {
+  const env = { ...process.env }; delete env.NORN_TEST_KEY;
+  const f = await fixture({ project: { executors: { other: OTHER } }, budget: { controller_executors: ['other'] }, dash: { env } }); let pg;
+  try {
+    pg = await openPage([1440, 900]);
+    await pg.go(`${f.url}/?project=kestrel&tab=lanes`);
+    await pg.ev(`localStorage.setItem('meta-cw', JSON.stringify({ mode: 'floating', open: 'floating' })), true`);
+    await pg.go(`${f.url}/?project=kestrel&tab=lanes`);
+    assert.ok(await pg.until(`document.body.dataset.ready === 'lanes' && document.getElementById('cwin')?.dataset.mode === 'floating'`, 90000), 'Lanes painted with the window open');
+    await pg.ev(`document.querySelector('#cwin [data-cwp="more"]').click(), true`);
+    assert.ok(await pg.until(`!!document.querySelector('#cwin .cw-chead:not([hidden]) #pick-executor')`, 20000), 'the "..." shows the picker');
+    await pg.ev(`document.querySelector('#cwin details.hpick').open = true`);
+    const head = () => pg.ev(`({ chip: document.querySelector('#cwin .hpick summary').textContent.trim(), model: (s => s && { v: s.value, i: s.selectedIndex, n: s.options.length })(document.querySelector('#pick-model')),
+      ex: [...document.querySelectorAll('#pick-executor option')].map(o => o.value + (o.disabled ? ' off' : '')), inUse: /In use:/.test(document.querySelector('#cwin .hpop').textContent) })`);
+    assert.deepEqual(await head(), { chip: 'no executor', model: null, ex: ['claude', 'other off'], inUse: false }, 'no seat: the chip, no model select, no "In use" line');
+    await pg.ev(`(s => { s.value = 'claude'; s.dispatchEvent(new Event('change', { bubbles: true })); return true; })(document.querySelector('#pick-executor'))`);
+    await pg.ev(`document.querySelector('#cwin [data-act=chat-pick]').click(), true`);
+    assert.ok(await pg.until(`/Claude Code · /.test(document.querySelector('#cwin .hpick summary').textContent)`, 20000), 'the chip names Claude Code and its model');
+    const m = (await head()).model, want = (await f.get('/api/home?project=kestrel')).data.status.model;
+    assert.ok(want && m.n > 0 && m.i >= 0 && m.v === want, `the model select shows Claude Code's model, not a blank: ${JSON.stringify(m)} (in use ${want})`);
+  } finally { await pg?.close(); await f.done(); }
 });
