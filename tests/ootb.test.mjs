@@ -51,7 +51,8 @@ test('F-10: STATUS.md of a fresh project (no budget): no NaN, no blank cap; unse
   assert.match(text, /claude workers alive: 0 \/ cap unset \(no limit\)/);
   assert.match(text, /usage not estimated: no usage calibration yet/);
   assert.match(text, /^RATE_OK=1/m);
-  assert.doesNotMatch(s.line, /NaN/); assert.match(s.line, /rate n\/a/);
+  // the line names STATUS.md's temp path, whose random suffix can hold "NaN" (CI 48964713631: meta-ootb-NaNgV8): check the rest
+  assert.ok(s.line.includes(s.out)); assert.doesNotMatch(s.line.split(s.out).join(''), /NaN/); assert.match(s.line, /rate n\/a/);
 });
 
 // a sandbox env: temp META_ROOT / HOME / USERPROFILE / CLAUDE_CONFIG_DIR, PATH = one dir of fakes (never the live ~/.local/bin)
