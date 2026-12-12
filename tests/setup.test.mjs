@@ -30,7 +30,7 @@ function sandbox({ claude = true, git = true, codex = false, agy = false } = {})
   const env = { ...process.env, PATH: dirs.bin, HOME: dirs.home, USERPROFILE: dirs.home, CLAUDE_CONFIG_DIR: dirs.cfg,
     LOCALAPPDATA: path.join(dirs.home, 'AppData', 'Local'), APPDATA: path.join(dirs.home, 'AppData', 'Roaming'), META_ROOT: dirs.root, META_NO_TICK: '1' };
   for (const k of ['NPM_CONFIG_PREFIX', 'npm_config_prefix', 'META_STATE', 'META_PROJECT', 'META_ROLE', 'META_RUN_ID']) delete env[k];
-  const runWith = (x, ...args) => { const r = spawnSync(process.execPath, [META, ...args], { env: { ...env, ...x }, encoding: 'utf8' }); return { code: r.status, out: r.stdout, err: r.stderr }; };
+  const runWith = (x, ...args) => { const r = spawnSync(process.execPath, [META, ...args], { env: { ...env, ...x }, encoding: 'utf8', windowsHide: true }); return { code: r.status, out: r.stdout, err: r.stderr }; };
   return { ...dirs, run: (...args) => runWith({}, ...args), runWith, budgetFile: path.join(dirs.root, 'local', 'budget.json'), machine: () => JSON.parse(fs.readFileSync(path.join(dirs.root, 'local', 'machine.json'), 'utf8')) };
 }
 
