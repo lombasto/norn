@@ -572,6 +572,13 @@ export async function createChat(o) {
     me.plain.text += t.slice(0, room); me.plain.cut += Math.max(t.length - room, 0);
     if (t && !me.handoff) liveEvent(me, 'piece', { text: t });
   }
+  // S8a out plain, at the process's end: the whole stdout is the turn's one text line (before the hub's turn line)
+  function plainLine(me) {
+    keep(me, me.plain.dec.end());
+    const t = me.plain.text.replace(/\r\n/g, '\n').trim() + (me.plain.cut ? ` ... [${me.plain.cut} more characters]` : '');
+    me.plain = null;
+    if (t) { counted(me, 'text', { text: t }); if (me.handoff) me.handoff.text.push(t); else append('text', { text: t }); }
+  }
   // S8a: the files of the seat's command (a cli entry's role pack, its MCP config) into the chat folder before its process starts - on fs.promises (the
   // dashboard's thread: takeLease says why), each only when its text is not the one this hub wrote there last. false = the turn ended, nothing is told
   const wrote = new Map();
@@ -828,12 +835,7 @@ export async function createChat(o) {
     me.done = true;
     clearTimeout(me.idle); clearTimeout(me.kill); me.ended();
     if (proc === me) { proc = null; clearInterval(outbox); drain().catch(drainFailed); }   // the outbox's last events (a pass of its own: after the stop line)
-    if (me.plain) {   // S8a out plain: the whole stdout is the turn's one text line
-      keep(me, me.plain.dec.end());
-      const t = me.plain.text.replace(/\r\n/g, '\n').trim() + (me.plain.cut ? ` ... [${me.plain.cut} more characters]` : '');
-      me.plain = null;
-      if (t) { counted(me, 'text', { text: t }); if (me.handoff) me.handoff.text.push(t); else append('text', { text: t }); }
-    }
+    if (me.plain) plainLine(me);
     // turns: the turn ends with its process - the hub writes the turn line the CLI did not (Stop, a crash, no result line); a clean exit is no stop
     if (!me.style.lasts && !me.turned) { append('turn', why === 'interrupt' ? { ok: false, subtype: 'interrupted' } : { ok: code === 0, subtype: null, ...(code === 0 ? {} : { error: err || `${why} ${code ?? ''}`.trim() }) }); estimate(me); }
     if (me.style.lasts || !(why === 'interrupt' || code === 0)) append('stop', { why, code, ...(err ? { err } : {}) });

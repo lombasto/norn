@@ -181,7 +181,11 @@ export function chatProblems(at, x) {
   if (c === undefined) return [...errs, ...(style === 'turns' || style === 'cold' ? [`${at}.chat is required: caps.chat is ${style} (how its CLI is started for a message)`] : [])];
   if (!c || typeof c !== 'object' || Array.isArray(c)) return [...errs, `${at}.chat must be object`];
   for (const k of Object.keys(c)) if (!CHAT_KEYS.includes(k)) errs.push(`${at}.chat.${k} is not a known key (${CHAT_KEYS.join(' | ')})`);
-  const strs = k => Array.isArray(c[k]) && c[k].every(a => typeof a === 'string'), nw = strs('new') ? c.new : null, rs = strs('resume') ? c.resume : null, all = [...(nw || []), ...(rs || [])];
+  return [...errs, ...chatArgProblems(at, c, style), ...chatPackProblems(at, c)];
+}
+// the args: new, resume, their placeholders, where the message goes, how the stdout is read
+function chatArgProblems(at, c, style) {
+  const errs = [], strs = k => Array.isArray(c[k]) && c[k].every(a => typeof a === 'string'), nw = strs('new') ? c.new : null, rs = strs('resume') ? c.resume : null, all = [...(nw || []), ...(rs || [])];
   if (!nw) errs.push(`${at}.chat.new must be a list of strings`);
   if (c.resume !== undefined && !rs) errs.push(`${at}.chat.resume must be a list of strings`);
   for (const [k, l] of [['new', nw], ['resume', rs]]) for (const m of (l || []).join(' ').matchAll(/\{([a-z_]+)\}/g)) if (!CHAT_HOLES.includes(m[1])) errs.push(`${at}.chat.${k}: unknown placeholder {${m[1]}}`);
@@ -190,6 +194,11 @@ export function chatProblems(at, x) {
   if (style === 'turns' && nw && rs && names(nw, 'message') !== names(rs, 'message')) errs.push(`${at}.chat: {message} must be in new and in resume, or in neither (neither: the message goes in on stdin)`);
   if (!CHAT_EVENTS.includes(c.events)) errs.push(`${at}.chat.events must be ${CHAT_EVENTS.join(' | ')}`);
   else if (c.events === 'plain' && style === 'turns') errs.push(`${at}.chat.events plain prints no session id and no end of a turn: it serves caps.chat cold only`);
+  return errs;
+}
+// how the role pack (system) and the Norn MCP server (mcp) reach the CLI, and the files they name
+function chatPackProblems(at, c) {
+  const errs = [], strs = k => Array.isArray(c[k]) && c[k].every(a => typeof a === 'string'), nw = strs('new') ? c.new : null, rs = strs('resume') ? c.resume : null, all = [...(nw || []), ...(rs || [])];
   const sys = c.system, sysFile = fileOf(sys), mcpFile = fileOf(c.mcp);
   if (sys !== 'flag' && sys !== 'first' && !sysFile) errs.push(`${at}.chat.system must be flag | first | { file }`);
   else if (sys === 'flag' && !names(nw || [], 'system')) errs.push(`${at}.chat.system flag: new must name {system}`);
