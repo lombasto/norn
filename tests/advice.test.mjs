@@ -111,7 +111,7 @@ test('the digest carries the advice line as ONE row (section 10) only while a ca
 
 test('dash: Usage has the Advice strip + the replay table; Inbox has the card; one tap applies the change, records a decision, hides it', async () => {
   const { fixture } = await import('./helpers/dash-fixture.mjs');
-  const { replayReportFile } = await import('../engine/lib/eval/report.mjs');
+  const { replayReportFile } = await import('../engine/lib/floor.mjs');
   const { renderTab } = await import('../engine/dash/ui.mjs');
   const { loadState } = await import('../engine/lib/records.mjs');
   const f = await fixture();
