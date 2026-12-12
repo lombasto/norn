@@ -120,6 +120,29 @@ test('S7 (q) the server, list [loose, claude]: off - loose not ok (cause tools),
   });
 });
 
+test('S7 (u) raw shell leaves on under a chat on loose: its live process is asked nothing more - a send is a 400, and a pick of Claude Code takes the chat from a FORCED hand-off, with no hand-off turn', async () => {
+  await served('on', async (f, calls) => {
+    await sendOk(f, 'thread: old words'); await turned(f);
+    const v = (await f.get('/api/settings?project=kestrel')).data.version;
+    const set = await f.post('/api/settings', { project: 'kestrel', version: v, changes: { chat_raw_shell: 'off' } });
+    assert.equal(set.status, 200, JSON.stringify(set.data));
+    const from = lines(f.pa.state).length;
+    const no = await f.post('/api/chat/send', { project: 'kestrel', text: 'two' });
+    assert.equal(no.status, 400); assert.ok(JSON.stringify(no.data).includes(WORDS));
+    const pick = await f.post('/api/chat/pick', { project: 'kestrel', executor: 'claude' });
+    assert.equal(pick.status, 200, JSON.stringify(pick.data));
+    await sendOk(f, 'go on');
+    await waitFor(() => lines(f.pa.state).slice(from).some(l => l.kind === 'turn'));
+    const after = lines(f.pa.state).slice(from), done = after.find(l => l.kind === 'handoff' && l.phase === 'done');
+    assert.deepEqual(after.filter(l => l.kind === 'handoff').map(l => l.phase), ['done'], 'no hand-off turn goes to loose');   // the process lives (idle 60 s): it was started while raw shell was on
+    assert.equal(done.forced, true); assert.match(fs.readFileSync(done.file, 'utf8'), /FORCED: loose cannot answer: Norn can neither turn off nor check its own tools/);
+    const tk = after.find(l => l.kind === 'takeover');
+    assert.deepEqual([tk.cause, tk.by, tk.from.executor, tk.to.executor], ['hand', 'owner', 'loose', 'claude']);
+    assert.deepEqual(after.filter(l => l.kind === 'start').map(l => l.executor), ['claude']);
+    assert.equal(calls.filter(c => c.exe === process.execPath).length, 1, 'loose started once, while raw shell was on');
+  });
+});
+
 test('S7 (r) the window: a takeover by Norn with cause tools says why; the picker greys the seat with the words as its title', () => {
   const T0 = '2026-12-11T10:00:00.000Z', thread = [{ ts: T0, seg: 1, kind: 'segment', n: 1, executor: 'loose', why: 'first' },
     { ts: T0, seg: 1, kind: 'takeover', from: { seg: 1, executor: 'loose', model: 'loose-model' }, to: { executor: 'claude', model: 'claude-opus-5-5' }, cause: 'tools', by: 'norn' },

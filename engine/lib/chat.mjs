@@ -649,8 +649,12 @@ export async function createChat(o) {
     const h = handoffOf(ctx, tk, cfg ?? me.cfg);
     rolling = tk ? 'takeover' : 'handoff';
     clearTimeout(me.idle);
-    // forced: the process up goes (its end completes the hand-off); turns has none up between turns - it completes now
-    if (ctxLevel(ctx, c) === 'hard_max') { writeHandoff(h, null, `the context (${kTok(ctx)}) is past the hard max (${c.hard_max_k}k)`); if (proc === me) { me.handoff = h; stop('handoff'); } else completeHandoff(h); return; }
+    // forced: the process up goes (its end completes the hand-off); turns has none up between turns - it completes now. S7: a seat Norn
+    // cannot hold is asked nothing more once Chat raw shell has left on - its process was started while it was on, and the hand-off turn
+    // would be one more turn of tools Norn neither turned off nor sees
+    const held = toolsWhy(capsOf(me.cfg.executor, p.executors?.[me.cfg.executor]).chat_tools, (live(me) ?? me.cfg).rawShell);
+    const forced = ctxLevel(ctx, c) === 'hard_max' ? `the context (${kTok(ctx)}) is past the hard max (${c.hard_max_k}k)` : held ? `${me.cfg.executor} cannot answer: ${held}` : null;
+    if (forced) { writeHandoff(h, null, forced); if (proc === me) { me.handoff = h; stop('handoff'); } else completeHandoff(h); return; }
     if (me.done) me = start(true, me.cfg);   // turns: the hand-off turn has a process of its own, the session resumed
     me.handoff = h;
     append('handoff', { phase: 'turn', n: h.n, ctx });
