@@ -51,13 +51,13 @@ export function which(name, { platform = process.platform, env = process.env, fs
 
 const SCHED = { win32: 'windows-task', darwin: 'launchd', linux: 'systemd' };
 
-function discoverClaude(p, W, env, home, ctx, vfs, probe, problems) {
+function discoverClaude(p, W, env, home, ctx, vfs, probe) {
   const npmPrefix = env.NPM_CONFIG_PREFIX || env.npm_config_prefix;
   const npmBins = W ? [npmPrefix || (env.APPDATA && p.join(env.APPDATA, 'npm'))].filter(Boolean).flatMap(d => [p.join(d, 'claude.cmd'), p.join(d, 'claude.exe')])
     : (npmPrefix ? [npmPrefix] : ['/usr/local', p.join(home, '.npm-global')]).map(d => p.join(d, 'bin', 'claude'));
   const claudeExe = which('claude', ctx) || first([p.join(home, '.local', 'bin', W ? 'claude.exe' : 'claude'), ...npmBins], vfs);
   const configDir = fwd(env.CLAUDE_CONFIG_DIR || p.join(home, '.claude'));
-  if (!claudeExe) { problems.push({ tool: 'claude', msg: 'claude not found (required: PATH, ~/.local/bin, npm global prefix)' }); return null; }
+  if (!claudeExe) return null;   // RM-b-106 S9: an agent CLI like any other; setup judges whether one can be the controller
   const v = probe(claudeExe);
   return { exe: claudeExe, version: v?.match(/\d+\.\d+\.\d+/)?.[0] ?? null, config_dir: configDir, projects_dir: configDir + '/projects' };
 }
@@ -89,7 +89,7 @@ export function discover({ platform = process.platform, env = process.env, home,
   if (Number(nodeVersion.split('.')[0]) < 22) problems.push({ tool: 'node', msg: `node ${nodeVersion} < 22 (required)` });
   const gitExe = which('git', ctx);
   if (!gitExe) problems.push({ tool: 'git', msg: 'git not found (required: PATH)' });
-  const claude = discoverClaude(p, W, env, home, ctx, vfs, probe, problems);
+  const claude = discoverClaude(p, W, env, home, ctx, vfs, probe);
   const codex = discoverCodex(p, W, env, ctx, vfs);
   const agy = discoverAgy(p, W, env, home, ctx, vfs, probe);
   return {

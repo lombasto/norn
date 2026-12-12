@@ -530,7 +530,7 @@ export async function initCmd(argv, env, out, err) {
 // W9B (PLAN-W9 3.3): the commands of this module. norn.mjs loads the folder and merges every module's table, so a new command is one
 // entry here and no line of norn.mjs
 export const COMMANDS = {
-  setup: { run: whole('setup', setupCmd), usage: SETUP_USAGE.setup, help: [['Start here', 20, 'norn setup                       find node, git, claude (codex, agy); write local/machine.json; add the norn binary to PATH']] },
+  setup: { run: whole('setup', setupCmd), usage: SETUP_USAGE.setup, help: [['Start here', 20, 'norn setup                       find node, git and one agent CLI that can be the controller (claude, codex or agy); write local/machine.json; add the norn binary to PATH']] },
   doctor: { run: whole('doctor', setupCmd), usage: SETUP_USAGE.doctor, help: [['Start here', 40, 'norn doctor                      check the install and every registered project']] },
   project: { run: whole('project', setupCmd), usage: SETUP_USAGE.project, help: [['Start here', 30, 'norn project new --root <repo>   register a repository as a project (its config lives outside this clone)'], ['Machine', 10, 'norn project                     add / list / remove / new projects']] },
   gen: { run: whole('gen', setupCmd), usage: SETUP_USAGE.gen, help: [['Plumbing', 50, 'norn gen                         regenerate (or --check) the generated agent files']] },

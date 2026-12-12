@@ -2,7 +2,7 @@ Norn - a local controller for headless coding agents. Command: norn.
 
 Start here:
   norn init <repo>                 setup when needed + project new + a drafted roadmap, rules, commands and first task to review
-  norn setup                       find node, git, claude (codex, agy); write local/machine.json; add the norn binary to PATH
+  norn setup                       find node, git and one agent CLI that can be the controller (claude, codex or agy); write local/machine.json; add the norn binary to PATH
   norn project new --root <repo>   register a repository as a project (its config lives outside this clone)
   norn doctor                      check the install and every registered project
   norn smoke                       end-to-end self-test in a temp clone (nothing real starts)
