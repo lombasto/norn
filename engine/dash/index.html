@@ -116,6 +116,7 @@ import { createScheduler, play, rowKeys, enterNew } from '/norn/motion.mjs';
 import { routeTab, renderBar, renderMore, renderStatus, renderCog, renderVersion, renderReach, renderReachPop, checkinStatus, keysOf, refetchFor } from '/shell.mjs';
 import { workersBox, listOpts, listKey, panelKey } from '/widgets.mjs';
 import { createChatView } from '/chatview.mjs';
+import { createPicView } from '/picview.mjs';   // pictures-view S3: a picture opens full size inside the page
 import { createWindow, questionOf, FEED_KEYS, needsMark } from '/cwindow.mjs';
 import { inboxPanel } from '/pages/inbox.mjs';
 import { checkinBody, pickProject, slashMenu, sendKey, sendingRow, createOutbox, pendingDirRow, createPost, createGet, samePaint, mayKeep, guardDue, reloadHold, newerLine } from '/home.mjs';
@@ -466,6 +467,7 @@ function paintMain(d) {
 // only when the project changes. A row it adds fades in (cw-scroll B9: the view keeps its own scroll place, the end followed while he is at it); the owner's own line takes the "sending" mark's place; a closed turn's
 // liveness numbers go to the browser's user timing (performance mark `chat-turn`: the ms from Enter to his line, the first and last
 // painted character, and "working" cleared). RM-b-110: the line that ends a roll the window still shows reads its feed once (rolled)
+const picView = createPicView({ doc: document, win: window });   // its dialog is made on the first open; its one key listener takes Escape before every other
 const chatView = createChatView({ get, ctx: () => ({ prose: proseKeys(C), sanitize, open: S.homeOpen, full: S.homeFull.get(chatView.project), dwarves: S.last?.dwarves }),
   added: (li, e, again) => { if (li.querySelector?.('.q')) answerPaint(false); if (again) return; play([li], 'enter');   // cw-looks B6: a question row, new or redrawn, shows the pick the page holds
     const x = chatOut.get('chat'); if (e.kind === 'you' && x && !x.landed && x.text === e.text) { chatOut.landed('chat'); chatPaint(); } cwin.paint(); },
@@ -519,7 +521,7 @@ async function ckLoad(ts) {
   const p = chatView.project, m = S.homeFull.get(p) ?? S.homeFull.set(p, new Map()).get(p);   // M1b: the thread's project (the window's)
   if (Array.isArray(m.get(ts))) return;
   try { m.set(ts, (await get(`/api/home?project=${encodeURIComponent(p)}&part=checkin&ts=${encodeURIComponent(ts)}`)).entries); } catch (x) { m.set(ts, x.message); }
-  if (chatView.project === p) for (const b of document.querySelectorAll(`#thread details.ck[data-ck="${CSS.escape(ts)}"] .ck-full`)) b.innerHTML = checkinBody(m.get(ts), { project: p, prose: proseKeys(C), sanitize });
+  if (chatView.project === p) for (const b of document.querySelectorAll(`#thread details.ck[data-ck="${CSS.escape(ts)}"] .ck-full`)) b.innerHTML = checkinBody(m.get(ts), { project: p, prose: proseKeys(C), sanitize }, `row:${b.closest('li[data-key]')?.dataset.key}`);
 }
 // inbox-live S1: a message on its way stands in the thread at once (marked "sending") until the thread's own line replaces it; a second
 // Enter in flight sends nothing. dash-speed S14: the words leave the box for that row; a send the server refused stays in the thread
@@ -683,7 +685,8 @@ function openStream() {
 // settling - and reads the page only, never the server. The reload keeps the drafts, the focus and the scroll (sessionStorage, taken
 // once at boot); the URL keeps the tab, the project and the open run. X2e r3: a box of the controller window (on the body, outside #main)
 // is a draft the window keeps (cwindow.mjs typed: cwin.keeps / kept / keep), handed over the same reload and given back before its first fill. ----
-const KEEP = 'norn-reload-keep', TYPED_MS = 3000, OVERLAYS = 'body > aside, #more-sheet, #dupask, #pause-pop, #reach-pop';
+// #picview (pictures-view S3): a <dialog> closed is not hidden by itself - picview.mjs keeps its hidden in step with open
+const KEEP = 'norn-reload-keep', TYPED_MS = 3000, OVERLAYS = 'body > aside, #more-sheet, #dupask, #pause-pop, #reach-pop, #picview';
 let bootSeen = BOOT, older = false, newerT = null;
 const newerSoon = (ms = 0) => { if (!older) return; clearTimeout(newerT); newerT = setTimeout(newerCheck, ms); };
 document.addEventListener('input', () => newerSoon(TYPED_MS + 50));
@@ -736,7 +739,7 @@ const tcActs = { 'tests-case': b => tcGo('case', b.dataset.id), 'tests-case-clos
 document.addEventListener('change', e => { if (e.target.matches?.('#tests-q')) tcList('testsQ', e.target.value.trim()); else if (e.target.matches?.('#code-folder')) tcList('codeFolder', e.target.value || null); });
 document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches?.('#main tr[data-act=tests-case], #main tr[data-act=code-file]')) { e.preventDefault(); ACTS[e.target.dataset.act](e.target, C); }
   if (e.key === 'Escape' && !e.defaultPrevented) { if (S.tab === 'tests' && S.case) tcGo('case', null); else if (S.tab === 'code' && S.codeFile) tcGo('codeFile', null); } });
-const ACTS = { ...laneActs, ...runActs, ...contextActs, ...spendActs, ...slopActs, ...inboxActs, ...ledgerActs, ...dwarfActs, ...tcActs, 'reload-keep': reloadKeep, 'cw-panel': b => cwin.question(b.dataset.id), 'reach-check': () => reachCheck(), 'remote-pair': remotePair, 'remote-on': b => remoteTurn(true, b.dataset), 'remote-off': () => remoteTurn(false) };
+const ACTS = { ...laneActs, ...runActs, ...contextActs, ...spendActs, ...slopActs, ...inboxActs, ...ledgerActs, ...dwarfActs, ...tcActs, 'reload-keep': reloadKeep, 'cw-panel': b => cwin.question(b.dataset.id), 'pic-open': b => picView.open(b), 'reach-check': () => reachCheck(), 'remote-pair': remotePair, 'remote-on': b => remoteTurn(true, b.dataset), 'remote-off': () => remoteTurn(false) };
 // RM-a-95 S2: every action counts as a call of its acts module's handler (by its key): the module whose handler the table holds, the
 // page's own acts this file's ('/')
 const ACT_MODS = [['/pages/lanes-acts.mjs', laneActs], ['/pages/runs-acts.mjs', runActs], ['/pages/context-acts.mjs', contextActs], ['/pages/spend-acts.mjs', spendActs], ['/pages/slop-acts.mjs', slopActs], ['/pages/inbox-acts.mjs', inboxActs], ['/pages/ledger-acts.mjs', ledgerActs], ['/pages/dwarves-acts.mjs', dwarfActs]];
