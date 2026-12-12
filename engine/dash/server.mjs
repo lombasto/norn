@@ -93,17 +93,31 @@ async function tail(p, count) {
 const str = (v, name, max) => { if (typeof v !== 'string' || !line(v) || v.length > max) throw fail(400, `${name} must contain 1-${max} characters`); return line(v); };
 
 
+// dash-close-kids S1 (RM-b-107): a killed child is done at its `exit`, not at its `close`. A grandchild that holds its stdio keeps `close`
+// away for as long as it lives (on Windows the Git\cmd wrapper's inner git.exe, left suspended when the wrapper is killed ~100-150 ms
+// after its spawn), and close() waited on it with no bound. At `exit` its three streams are destroyed: that brings `close` (measured),
+// so kids empties and the loop holds no pipe of it. A child younger than KID_YOUNG_MS runs to that age or its own end first (git's
+// reads end in ~0.3 s): killed in that window, the wrapper leaves its git.exe suspended for good (NOTES-S1 of the lane: the numbers)
+const KID_YOUNG_MS = 500, born = new WeakMap();
+/** end child c (sig: its kill signal) -> resolves at its close, which its exit brings; a child that never spawned has nothing to end */
+const endKid = (c, sig) => new Promise(r => { if (!c.pid) return r(); c.once('close', r);
+  const cut = () => { for (const s of [c.stdin, c.stdout, c.stderr]) s?.destroy(); };
+  if (c.exitCode !== null || c.signalCode !== null) return cut();
+  c.once('exit', cut); const young = KID_YOUNG_MS - (Date.now() - born.get(c));
+  if (young <= 0) return c.kill(sig);
+  const t = setTimeout(() => c.kill(sig), young); c.once('exit', () => clearTimeout(t)); });
 function run(exe, args, { input, timeout = 25000, kids, ...o } = {}) {
   return new Promise((resolve, reject) => {
     let child, stdout = '', stderr = '', settled = false;
     const finish = (e, v) => { if (settled) return; settled = true; clearTimeout(timer); e ? reject(e) : resolve(v); };
-    const timer = setTimeout(() => { try { child?.kill('SIGKILL'); } catch { /* gone */ } finish(fail(504, 'Child process timed out')); }, timeout);
+    const timer = setTimeout(() => { if (child) endKid(child, 'SIGKILL'); finish(fail(504, 'Child process timed out')); }, timeout);
     try { child = spawn(exe, args, { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'], ...o }); } catch (e) { finish(e); return; }
-    kids?.add(child); child.on('close', () => kids?.delete(child));
+    born.set(child, Date.now()); kids?.add(child); child.on('close', () => kids?.delete(child));
     child.stdout.on('data', b => { stdout += b.toString('utf8'); });
     child.stderr.on('data', b => { stderr = (stderr + b.toString('utf8')).slice(-16000); });
     child.on('error', finish); child.stdin.on('error', () => {});
-    child.on('close', code => (code === 0 ? finish(null, stdout) : finish(fail(502, `Process exited ${code}: ${stderr.slice(-1000) || stdout.slice(-1000)}`))));
+    // killed and not timed out: only close() kills a child
+    child.on('close', code => (code === 0 ? finish(null, stdout) : finish(child.killed ? fail(503, 'The dashboard closed: its child was killed') : fail(502, `Process exited ${code}: ${stderr.slice(-1000) || stdout.slice(-1000)}`))));
     child.stdin.end(input ?? '');
   });
 }
@@ -490,7 +504,7 @@ export function createDashboard(o) {
   startSyncLoop();
   const close = async () => { closing = true; const looped = syncL?.stop(); clearInterval(verT); clearInterval(storeTimer); clearInterval(refresher); clearInterval(parityTimer); const ended = hooks('close');
     while (inflight.size) await Promise.allSettled([...inflight]);   // a read that ends may start the next (a poll's roadmap rebuild): none past closing
-    await Promise.all([...stores.values()].map(c => c.store.close())); await looped; await Promise.all([...kids].map(c => new Promise(r => { c.once('close', r); c.kill(); })));
+    await Promise.all([...stores.values()].map(c => c.store.close())); await looped; await Promise.all([...kids].map(c => endKid(c)));
     await speed.stop(); await timing.close();
     await Promise.all(ended);   // the modules' workers and streams (spend's account refresh, context's instruction-scan workers, the controller's chat processes and streams)
     return new Promise(r => { if (!server.listening) return r(); server.close(r); server.closeIdleConnections(); }); };
