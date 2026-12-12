@@ -9,7 +9,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { settingsFor, sectionOf, scopeOf, withDefaults, applySettings } from '../engine/lib/policy.mjs';
-import { createChat, readThread, attach, chatWalk } from '../engine/lib/chat.mjs';
+import { createChat, readThread, chatWalk } from '../engine/lib/chat.mjs';
+import { markAuthDown, authFile, loginCommand } from '../engine/lib/authguard.mjs';
+import { harnessOf } from '../engine/lib/harness/index.mjs';
 import { threadFile } from '../engine/lib/chatact.mjs';
 import { record } from '../engine/lib/records.mjs';
 import { FAKE_CHAT } from '../engine/lib/harness/fake.mjs';
@@ -113,13 +115,12 @@ test('S5 (d) the same with the key variable unset: claude with the Settings chat
 });
 
 // ---------- the hub: a config as routes/controller.mjs chatConfig builds it, the walk over st.list ----------
-const ROWS = st => [...(st.noFake ? [] : [{ name: 'fake', label: 'fake', ok: true, models: ['fake-m'], model: 'fake-m' }]),
+const ROWS = st => [{ name: 'fake', label: 'fake', ok: true, models: ['fake-m'], model: 'fake-m' },
   { name: 'claude', label: 'Claude Code', ok: true, models: ['claude-opus-5-5'], model: 'claude-opus-5-5', exe: 'claude-never-run' },
   { name: 'other', label: 'other', ok: st.ok, ...(st.ok ? {} : { why: WHY, cause: 'signin' }), models: ['other-model'], model: 'other-model', exe: process.execPath }];
-const hubConfig = st => () => {
-  const rows = ROWS(st), i = st.list.findIndex(n => rows.find(r => r.name === n)?.ok), seat = i < 0 ? null : rows.find(r => r.name === st.list[i]);
-  const skipped = st.list.slice(0, i < 0 ? st.list.length : i).map(n => rows.find(r => r.name === n)).filter(Boolean).map(({ name, label, why, cause }) => ({ name, label, why, cause }));
-  return { list: st.list, executor: seat?.name ?? null, exe: seat?.exe, model: seat?.model ?? null, skipped, ...(seat ? {} : { why: `No executor of Settings › Controller executors can take the chat now: ${skipped.map(s => `${s.label}: ${s.why}`).join('; ')}.` }),
+const hubConfig = st => () => {   // S10a: the real walk over the hub's own rows
+  const rows = ROWS(st), { seat, skipped, why } = chatWalk(st.list, rows);
+  return { list: st.list, executor: seat?.name ?? null, exe: seat?.exe, model: seat?.model ?? null, skipped, ...(why ? { why } : {}),
     effort: 'high', idleMs: 60000, rawShell: 'off', choices: { models: seat?.models ?? [], efforts: ['low', 'high'], alias: {}, executors: rows } };
 };
 const guarded = spawned => (exe, args, opts) => {   // only node (the fake chat) may start: never a vendor CLI
@@ -149,26 +150,23 @@ test('S5 (e) hub, a thread under way and the walk changes: the next message is a
   } finally { await chat.close(); }
 });
 
-test('S5 (f) hub, under way on other, its row turns not ok, no pick: a send is a 400 with the reason and the executors to pick; no line, the process stays; attach and wake start nothing', async () => {
-  const p = proj(), spawned = [], st = { ok: true, list: ['other', 'claude'], noFake: true };
-  record(p.state, { kind: 'lane', ev: 'create', by: 'controller', data: { name: 'water' } });
-  record(p.state, { kind: 'question', ev: 'create', by: 'controller', data: { title: 'which ores?', lane: 'water', options: [{ key: 'a', text: 'three' }, { key: 'b', text: 'four' }] } });
-  const chat = await mk(p, st, spawned, { wakeMs: 100, joinMs: 50 });
-  let off = () => {};
+test('S10a (j) hub, under way on other, its row turns not ok (signin), no pick: the next message is answered on fake after a forced hand-off; the divider says why; with other alone a send is a 400', async () => {
+  const p = proj(), spawned = [], st = { ok: true, list: ['other', 'fake'] }, chat = await mk(p, st, spawned);
   try {
-    await say(chat, 'hi');
+    await say(chat, 'thread: hi'); await say(chat, 'two');
     assert.equal(lines(p.state).find(l => l.kind === 'segment').executor, 'other');
     st.ok = false;
-    const before = lines(p.state).length;
-    assert.throws(() => chat.send('again'), e => e.status === 400 && e.message.includes(WHY) && e.message.includes('Pick another in the chat window: Claude Code.'));
-    assert.equal(chat.status().running, true, 'the process stays up');
-    off = attach(p.state); await sleep(300); off();
-    record(p.state, { kind: 'question', ev: 'say', id: 'Q-1', by: 'dashboard', data: { text: 'go ahead with four', via: 'dashboard' } });
-    await sleep(1500);
-    assert.deepEqual(lines(p.state).slice(before).map(l => l.kind).filter(k => k !== 'event'), [], 'no line: no owner, segment, start, stop or turn');
-    assert.equal(spawned.length, 1, 'nothing started');
-    assert.equal(chat.status().why.includes(WHY), true, 'the status says why');
-  } finally { off(); await chat.close(); }
+    const from = lines(p.state).length, t = await new Promise((res, rej) => { next(chat, l => l.kind === 'turn' && l.seg === 2).then(res, rej); chat.send('again'); });
+    const after = lines(p.state).slice(from), done = after.find(l => l.kind === 'handoff' && l.phase === 'done');
+    assert.equal(t.seg, 2); assert.equal(done.forced, true); assert.match(fs.readFileSync(done.file, 'utf8'), /FORCED: other cannot run now: its key variable NORN_TEST_KEY is not set/);
+    assert.deepEqual(after.filter(l => l.kind === 'handoff').map(l => l.phase), ['done']);
+    assert.match(renderThread(homeEvents({ thread: lines(p.state) }), { project: 'p' }), /fake took over from other · other cannot run now: its key is not set/);
+  } finally { await chat.close(); }
+  const q = proj(), sq = [], alone = { ok: true, list: ['other'] }, c2 = await mk(q, alone, sq);
+  try {
+    await say(c2, 'hi'); alone.ok = false;
+    assert.throws(() => c2.send('again'), e => e.status === 400 && e.message.includes(WHY));
+  } finally { await c2.close(); }
 });
 
 const T0 = '2026-12-11T10:00:00.000Z';
@@ -312,4 +310,34 @@ test('S5 (p) the browser: with no seat the picker has no model select and no "In
     const m = (await head()).model, want = (await f.get('/api/home?project=kestrel')).data.status.model;
     assert.ok(want && m.n > 0 && m.i >= 0 && m.v === want, `the model select shows Claude Code's model, not a blank: ${JSON.stringify(m)} (in use ${want})`);
   } finally { await pg?.close(); await f.done(); }
+});
+
+// ---------- S10a: the gates read into the rows (the fixture's own temp state; no gate is written by the read, no probe runs) ----------
+const limitEnd = (state, reset) => { const r = record(state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'other', lane: 'x' } });
+  record(state, { kind: 'run', ev: 'end', id: r.id, by: 'launcher', data: { exit: 1, outcome: 'limit', reset, limit_line: 'resets soon' } }); return r.id; };
+const rowOf = (h, name) => h.choices.executors.find(c => c.name === name);
+
+test('S10a (l) server: a limit end of a run of other gates its row in Norn\'s words (its reset, no run id); a chat with nothing said goes to the next member; a reset in the past gates nothing', async () => {
+  const f = await serve(true, { controller_executors: ['other', 'claude'] });
+  try {
+    const reset = new Date(Date.now() + 3600000).toISOString(), run = limitEnd(f.pa.state, reset), h = await homeStatus(f), r = rowOf(h, 'other');
+    assert.deepEqual([r.ok, r.gated, r.cause, r.until], [true, true, 'limit', reset]);
+    assert.match(r.why, /^its usage limit is reached \(resets \d\d:\d\dZ\)$/); assert.ok(!r.why.includes(run));
+    assert.equal(h.executor, 'claude');
+    limitEnd(f.pa.state, new Date(Date.now() - 3600000).toISOString());
+    const h2 = await homeStatus(f);
+    assert.equal(rowOf(h2, 'other').gated, undefined); assert.equal(h2.executor, 'other');
+  } finally { await f.done(); }
+});
+
+test('S10a (m) server: the login gate of other\'s family gates its row with the sign-in command, never the stored line; the read changes no file', async () => {
+  const f = await serve(true, { controller_executors: ['other', 'claude'] });
+  try {
+    markAuthDown(f.pa.state, { harness: harnessOf('other', OTHER), line: 'stored CLI words 401', run: 'RUN-b-1' });
+    const before = fs.readFileSync(authFile(f.pa.state), 'utf8'), h = await homeStatus(f), r = rowOf(h, 'other');
+    assert.deepEqual([r.ok, r.gated, r.cause], [true, true, 'login']);
+    assert.equal(r.why, `it is signed out (sign in with: ${loginCommand('other', OTHER)})`);
+    assert.equal(h.executor, 'claude');
+    assert.equal(fs.readFileSync(authFile(f.pa.state), 'utf8'), before, 'the read wrote nothing');
+  } finally { await f.done(); }
 });
