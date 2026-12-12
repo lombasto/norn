@@ -499,15 +499,19 @@ export function scopeCmd(argv, env, out, err) {
 }
 
 // ---------- chat-read-guard S1: norn read-guard (the chat's PreToolUse hook on the CLI's read tools; payload on stdin) ----------
-export const READ_GUARD_USAGE = 'norn read-guard    (the PreToolUse hook of the controller chat: the payload on stdin; a read of a secret place, or a call it cannot read, prints the deny JSON with its reason; exit 0)';
+export const READ_GUARD_USAGE = 'norn read-guard    (the PreToolUse hook of the controller chat: the payload on stdin; a read of a secret place, or a call it cannot read, prints the deny JSON with its reason; any other read prints ask, for norn_approve; exit 0)';
 
 // the CLI asks no leave for a read inside its working folders, so norn_approve never sees it: this hook judges every call by the same
-// rule (readRefusal). No state, project or run: the payload's cwd is the chat's. Fails closed: a call it cannot read is refused
+// rule (readRefusal). No state, project or run: the payload's cwd is the chat's. Fails closed: a call it cannot read is refused.
+// chat-read-guard S2: any other read is answered ask - the CLI hands it to its permission prompt, norn_approve, which knows the state and
+// holds the read to the Norn tool roots (promptTier); the hook stays stateless, and the roots are walked in one place
+const READ_ASK = "the chat's reads are held to the Norn tool roots: norn_approve judges this one";
 export function readGuardCmd(argv, env, out) {
   let p; try { p = JSON.parse(fs.readFileSync(0, 'utf8')); } catch { p = null; }   // stdin unreadable or no JSON: no payload, refused below
+  if (p?.tool_name && !FILE_RO.has(p.tool_name)) return 0;   // not a read tool: not this check's
   const why = !p?.tool_name ? 'the read check could not read the call (the hook payload is no JSON or names no tool) - refused, as keys and tokens are never reachable from a chat'
-    : FILE_RO.has(p.tool_name) ? readRefusal(p.tool_name, p.tool_input ?? {}, p.cwd || process.cwd()) : null;
-  if (why) out(denyJson(why));
+    : readRefusal(p.tool_name, p.tool_input ?? {}, p.cwd || process.cwd());
+  out(why ? denyJson(why) : JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'ask', permissionDecisionReason: READ_ASK } }));
   return 0;
 }
 

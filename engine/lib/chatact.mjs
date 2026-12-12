@@ -26,12 +26,20 @@ export class ActError extends Error { constructor(msg, status = 400) { super(msg
 // ---------- controller-window S0 (PLAN sec. 4 "Never reachable from a chat"): keys and tokens, and the chat's own reach ----------
 // A secret place, by its real path (links resolved): a `local` folder (Norn's budget, devices, keys), an ssh folder or private key,
 // a harness's credential file (claude .credentials.json, codex auth.json), a .env file. The dashboard token lives in memory only.
-const SECRET_DIRS = { local: 'a local/ folder (keys, tokens, the machine budget)', '.ssh': 'an ssh folder' };
+// chat-read-guard S2 (DEC-b-717): the token files of git, netrc, npm, PyPI, the GitHub CLI and AWS, key files, a repository's config. A name
+// is compared without case (Windows and macOS open .ENV as .env); the folder name local stays exact (a LOCAL folder is no Norn local/)
+const NAMES = { '.ssh': 'an ssh folder', '.credentials.json': "a harness's credential file", '.git-credentials': 'a git credential store', '.netrc': 'a netrc login file',
+  _netrc: 'a netrc login file', '.npmrc': 'an npm config (registry tokens)', '.pypirc': 'a PyPI config (upload tokens)' };
+// a name that is a secret below one folder only (auth.json is a common name; codex keeps its login in it)
+const BELOW = { '.codex/auth.json': "a harness's credential file", 'gh/hosts.yml': "the GitHub CLI's login file", '.aws/credentials': 'an AWS credential file',
+  '.git/config': "a git repository's config (a remote URL can hold a token)" };
 function secretName(name, parent) {
-  if (SECRET_DIRS[name]) return SECRET_DIRS[name];
-  if (/^\.env(\..+)?$/.test(name)) return 'a .env file';
-  if (/^id_(rsa|dsa|ecdsa|ed25519)(_sk)?$/.test(name)) return 'an ssh private key';
-  if (name === '.credentials.json' || (name === 'auth.json' && parent === '.codex')) return "a harness's credential file";
+  if (name === 'local') return 'a local/ folder (keys, tokens, the machine budget)';
+  const n = name.toLowerCase(), w = NAMES[n] ?? BELOW[`${String(parent ?? '').toLowerCase()}/${n}`];
+  if (w) return w;
+  if (/^\.env(\..+)?$/.test(n)) return 'a .env file';
+  if (/^id_(rsa|dsa|ecdsa|ed25519)(_sk)?$/.test(n)) return 'an ssh private key';
+  if (/\.(pem|key)$/.test(n)) return 'a key file (.pem / .key)';
   return null;
 }
 // Windows: x:stream names a stream of the file x (.env:Zone.Identifier is a part of .env) - a place is judged by the file's own name
@@ -63,19 +71,24 @@ function secretBelow(root) {
   return null;
 }
 const GLOBBY = /[*?[\]{}]/;
-/** the CLI's read tools (Read, Grep, Glob, LS, NotebookRead): why this call would reach a secret place, else null. cwd: the chat's own */
-export function readRefusal(name, input = {}, cwd = process.cwd()) {
-  const at = p => path.resolve(cwd, String(p)), says = s => `${name} would reach ${secretWords(s)}`;
-  let target, tree = name !== 'Read' && name !== 'NotebookRead';
+// the real file or folder a read call reaches (a Glob: its folder and the pattern's literal head) -> { real } | { why } (a refusal) | {} (no path)
+function readTarget(name, input, cwd) {
+  const at = p => path.resolve(cwd, String(p));
+  let target;
   if (name === 'Read' || name === 'NotebookRead') target = input.file_path ?? input.notebook_path;
   else if (name === 'Glob') {
     const segs = String(input.pattern ?? '').split(/[\\/]/), lit = [];
     while (segs.length > 1 && !GLOBBY.test(segs[0])) lit.push(segs.shift());   // the pattern's literal head is part of the folder searched
-    if (segs.includes('..')) return `${name}: a pattern that climbs out of its folder (..) after a wildcard is refused in the chat`;
+    if (segs.includes('..')) return { why: `${name}: a pattern that climbs out of its folder (..) after a wildcard is refused in the chat` };
     target = path.resolve(at(input.path ?? cwd), ...(path.isAbsolute(String(input.pattern ?? '')) ? [lit.join('/') || '/'] : lit));
   } else target = input.path ?? cwd;
-  if (target === undefined || target === null || target === '') return null;   // a Read with no path reads nothing (the CLI refuses it)
-  const real = realPath(at(target)), s = secretOf(real);
+  return target === undefined || target === null || target === '' ? {} : { real: realPath(at(target)) };   // a Read with no path reads nothing (the CLI refuses it)
+}
+/** the CLI's read tools (Read, Grep, Glob, LS, NotebookRead): why this call would reach a secret place, else null. cwd: the chat's own */
+export function readRefusal(name, input = {}, cwd = process.cwd()) {
+  const says = s => `${name} would reach ${secretWords(s)}`, tree = name !== 'Read' && name !== 'NotebookRead', { real, why } = readTarget(name, input, cwd);
+  if (why || !real) return why ?? null;
+  const s = secretOf(real);
   if (s) return says(s);
   let dir = false; try { dir = fs.statSync(real).isDirectory(); } catch { /* not there: nothing below it */ }
   const b = tree && dir ? secretBelow(real) : null;
@@ -118,11 +131,15 @@ export const WEB = new Set(['WebFetch', 'WebSearch']);
  *  tools, the web tools, and with raw shell ask or on the shell and edit tools (they reach norn_approve, which asks or allows) */
 export const chatTools = (rawShell = 'off') => [...FILE_RO, ...WEB, ...(rawShell === 'ask' || rawShell === 'on' ? RAW : [])];
 /** -> { tier, decide: allow | deny | ask, why? }. Norn's own tools are allowed here: the Norn server gates their tier itself.
- *  input: the tool's input - a read tool is judged by the real path it reaches (S0); cwd: the chat's own working folder */
-export function promptTier(name, rawShell = 'off', input = {}, cwd = process.cwd()) {
+ *  input: the tool's input - a read tool is judged by the real path it reaches (S0); cwd: the chat's own working folder; roots: showRoots -
+ *  chat-read-guard S2 (DEC-b-717 option c): a read outside the Norn tool roots is the owner's tap (a secret place stays refused, no card) */
+export function promptTier(name, rawShell = 'off', input = {}, cwd = process.cwd(), roots = []) {
   const n = String(name ?? '');
   if (/^mcp__norn__/.test(n)) return { tier: 1, decide: 'allow' };
-  if (FILE_RO.has(n)) { const why = readRefusal(n, input, cwd); return why ? { tier: 3, decide: 'deny', why } : { tier: 0, decide: 'allow' }; }
+  if (FILE_RO.has(n)) {
+    const why = readRefusal(n, input, cwd), { real } = why ? {} : readTarget(n, input, cwd);
+    return why ? { tier: 3, decide: 'deny', why } : real && !insideRoots(roots, real, true) ? { tier: 2, decide: 'ask', why: `${n} reads ${fwd(real)}, outside the roots the chat may read (${ROOTS_SAY}) - your tap` } : { tier: 0, decide: 'allow' };
+  }
   // C5 (SPEC sec. 3 tier 3): the Settings switch - off (default) / ask each time (a card) / on
   if (RAW.has(n)) return rawShell === 'on' ? { tier: 1, decide: 'allow' } : rawShell === 'ask' ? { tier: 2, decide: 'ask' } : { tier: 3, decide: 'deny' };
   return { tier: 2, decide: 'ask' };   // anything else (web, another tool): your tap
@@ -253,6 +270,7 @@ export function ownerNumber(lines, n) {
 
 // ---------- what may be shown (norn_show, GET /api/file): the project root, its state, the briefs dir, run + lane worktrees and NOTES folders
 const realOf = f => { try { return fs.realpathSync.native(path.resolve(f)); } catch { return null; } };
+const ROOTS_SAY = 'the project root, its state, the briefs dir, run / lane worktrees and NOTES folders';
 export function showRoots(state, project) {
   const items = Object.values(loadState(state).items), runs = items.filter(i => i.kind === 'run'), lanes = items.filter(i => i.kind === 'lane');
   const notesDir = i => i.data.notes && path.dirname(String(i.data.notes));
@@ -271,7 +289,7 @@ export function insideRoots(roots, f, self = false) {
 export function rootedPath(roots, p, self = false, what = 'path') {
   if (typeof p !== 'string' || !path.isAbsolute(p) || /^[\\/]{2}/.test(p)) throw new ActError(`${what} must be an absolute local path`);
   const real = insideRoots(roots, p, self);
-  if (!real) throw new ActError(`${fwd(p)} is outside the roots the chat may read (the project root, its state, the briefs dir, run / lane worktrees and NOTES folders)`);
+  if (!real) throw new ActError(`${fwd(p)} is outside the roots the chat may read (${ROOTS_SAY})`);
   const sec = secretOf(real); if (sec) throw new ActError(secretWords(sec));
   return real;
 }
