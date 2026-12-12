@@ -456,7 +456,7 @@ export async function createChat(o) {
   const subs = new Set(), lives = new Set();
   // L1: the live channel's now - the text block being written, thinking, the started tools not yet ended (a joining subscriber's snapshot)
   let now = { text: '', thinking: false, tools: new Map() };
-  let proc = null, seg = null, count = null, outbox = null, segCtx = null, rolling = null, closing = false, rollAfter = null, drainQ = Promise.resolve(), ticking = false;
+  let proc = null, seg = null, count = null, outbox = null, segCtx = null, segRead = false, rolling = null, closing = false, rollAfter = null, drainQ = Promise.resolve(), ticking = false;
   const outq = [];   // owner messages that wait in Norn while the process rolls over (a hand-off, a Settings restart)
   const live = me => { try { return cfgOf(); } catch { return me?.cfg ?? null; } };   // a Settings file being written: the last good one
   // L4: an attach warms (or stops the idle clock of the process up); the last detach arms the clock of an idle one
@@ -505,7 +505,7 @@ export async function createChat(o) {
   }
   function newSegment(session_id, why, cfg, extra = {}) {
     seg = { n: (seg?.n ?? 0) + 1, session_id, executor: cfg.executor, model: cfg.model, effort: cfg.effort, style: capsOf(cfg.executor, p.executors?.[cfg.executor])?.chat ?? null, ...extra };
-    segCtx = null;
+    segCtx = null; segRead = false;
     append('segment', { ...seg, why });
   }
 
@@ -513,7 +513,7 @@ export async function createChat(o) {
   function prepare(cfg) {
     const items = readThread(p.state).items, t = threadState(items);
     seg = t.seg;
-    if (seg && seg.executor === cfg.executor) { segCtx = lastCtx(items, seg.n); return t.begun; }
+    if (seg && seg.executor === cfg.executor) { segCtx = lastCtx(items, seg.n); segRead = items.some(l => l.kind === 'usage' && l.seg === seg.n && !l.est && Number.isFinite(l.ctx)); return t.begun; }
     if (seg) tookOver({ takeover: moveOf(cfg), kept: t.begun ? null : keptOf(seg, items) }, cfg);   // S3: a session with no turn on another executor (shift() takes over one that had a turn)
     else {
       newSegment(randomUUID(), 'first', cfg);
@@ -589,7 +589,7 @@ export async function createChat(o) {
   // S4: what the estimate counts - a reading, the characters given back. false = no thread line: a cold seat's usage is one run's reading
   // (nothing accumulates, the chat has no context)
   function counted(me, kind, data) {
-    if (kind === 'usage') { if (!me.style.session) return false; if (Number.isFinite(data.ctx)) { segCtx = data.ctx; me.read = true; } }
+    if (kind === 'usage') { if (!me.style.session) return false; if (Number.isFinite(data.ctx)) { segCtx = data.ctx; me.read = segRead = true; } }
     else if (kind === 'text' || kind === 'result') me.chars += data.text.length; else if (kind === 'tool') me.chars += JSON.stringify(data.input ?? '').length;
     return true;
   }
@@ -620,11 +620,12 @@ export async function createChat(o) {
   const tell = (me, t) => { me.chars += t.length; me.style.say(me, t); };
   // S4: the end of a turn that brought no reading of its own (a CLI that reports no tokens): usage { est } = the segment's last reading + the
   // turn's characters (written and given back) / 4, after its turn line and before the between-turns step - the hand-off thresholds read it
-  // as a reading. Cold: no context
+  // as a reading. Cold: no context. Never over a reading: a segment whose CLI has given one keeps it through a turn without (segRead: a
+  // Stop before the first model call, a passed-through command) - the bar of a CLI that does report shows no "~"
   function estimate(me) {
     const c = me.chars, read = me.read;
     me.chars = 0; me.read = false;
-    if (read || !me.style.session) return;
+    if (read || segRead || !me.style.session) return;
     segCtx = (segCtx ?? 0) + Math.ceil(c / 4);
     append('usage', { ctx: segCtx, est: true });
   }

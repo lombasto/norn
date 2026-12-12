@@ -181,6 +181,26 @@ test('S4 (i) the estimate: a turns CLI with no usage gets usage { est } per turn
   } finally { await loud.close(); }
 });
 
+test('S4 the estimate never stands over a reading: a segment whose CLI has given one keeps it through a turn with none (a Stop before the first model call), also after a restart', async () => {
+  const stopped = async chat => { const up = next(chat, l => l.kind === 'session'), t = next(chat, l => l.kind === 'turn'); chat.send('!slow 20000'); await up; assert.equal(chat.interrupt(), true); assert.equal((await t).subtype, 'interrupted'); await idle(chat); };
+  const p = proj();
+  let chat = await mk(p, 'loud');
+  try {
+    await say(chat, 'hello');
+    const real = kinds(p, 'usage').at(-1).ctx;
+    assert.ok(Number.isFinite(real));
+    await stopped(chat);
+    assert.equal(kinds(p, 'usage').filter(l => l.est).length, 0, 'no estimate over the CLI\'s reading');
+    await chat.close();
+    chat = await mk(p, 'loud');
+    await stopped(chat);
+    assert.equal(kinds(p, 'usage').filter(l => l.est).length, 0, 'nor after a restart (the reading is in the thread)');
+    assert.equal(chat.status().ctx, real);
+  } finally { await chat.close(); }
+  const q = proj(), first = await mk(q, 'loud');   // a first turn with no reading has nothing under it: it gets the estimate
+  try { await stopped(first); assert.deepEqual(kinds(q, 'usage').map(l => l.est), [true]); } finally { await first.close(); }
+});
+
 test('S4 (j) chatCost counts the turns with no usage; /cost says the tokens are not reported by the executor', async () => {
   const ts = new Date().toISOString(), turn = u => ({ ts, kind: 'turn', ok: true, ...(u ? { usage: { input: 10, cache_read: 0, cache_write: 0, output: 5 } } : {}) });
   assert.deepEqual((({ turns, tokens, unreported }) => ({ turns, tokens, unreported }))(chatCost([{ ts, kind: 'start' }, turn(false), turn(false)])), { turns: 2, tokens: 0, unreported: 2 });
