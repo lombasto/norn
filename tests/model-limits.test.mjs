@@ -278,7 +278,7 @@ test('model limits: the tick passes the check-in its own model: Fable closed, a 
   assert.ok(opus.ck, `the check-in on Opus runs: ${opus.r.msg}`);
   assert.equal(opus.ck.data.model, 'claude-opus-5-5');
   const fable = tickOf('claude-fable-5-2');
-  assert.match(fable.r.msg, /skip: limit: Fable out of quota until/);
+  assert.match(fable.r.msg, /skip: no check-in executor can run now: claude: limit: Fable out of quota until/);   // RM-b-106 S6: the walk's words, the member named
   assert.equal(fable.ck, undefined, 'no check-in on the closed model');
   await opus.d.ended(opus.ck.id);
 });

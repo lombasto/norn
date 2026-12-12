@@ -734,7 +734,7 @@ const launcherOf = () => {
 const startFields = (o, info) => ({
   kind: o.kind || info.kind, executor: o.executor, project: o.project, lane: o.lane, stage: o.stage, round: o.round,
   agent: o.agent, agent_role: ctxRole({ ...o, kind: o.kind || info.kind }), model: o.model, effort: o.effort, worktree: o.worktree, brief: o.brief, notes: o.notes });
-const runTail = o => ({ budget_min: o.budgetMin, resumes: o.resumes || 0, resume_of: o.resumeOf, parent: o.parent, via: o.via, role: o.role, ...classStamp(o), q: o.q, tick_class: o.tickClass, trial: o.trial, fallback_of: o.fallbackOf, fallback: o.limitFallback,
+const runTail = o => ({ budget_min: o.budgetMin, resumes: o.resumes || 0, resume_of: o.resumeOf, parent: o.parent, via: o.via, role: o.role, ...classStamp(o), q: o.q, tick_class: o.tickClass, fallback_of: o.fallbackOf, fallback: o.limitFallback,
   model_from: o.modelFrom,   // RM-b-87 S10: the earlier run of the stage the model / effort / agent came from (stageChoice)
   from_queue: o.fromQueue, requeue_of: o.requeueOf, after: o.after?.length ? o.after : undefined, inputs: o.inputs?.length ? o.inputs : undefined,
   priority: o.priority, nudge: o.nudge, slop_of: o.slopOf, dod_of: o.dodOf, dod_ready: o.dod ? { mode: o.dod.mode, ok: o.dod.ok, missing: o.dod.missing } : undefined,   // META-DOD 1: the Ready verdict + the Done-check resume

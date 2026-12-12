@@ -13,14 +13,15 @@ import { writeStatus } from './status.mjs';
 import { usageReading } from './liveusage.mjs';
 import { tryDigest } from './digest.mjs';
 import { tokensOf } from './tokens.mjs';
-import { providersOf, executorInfo } from './executors.mjs';
+import { providersOf } from './executors.mjs';
+import { capsOf } from './harness/index.mjs';
 import { authRefusal, authNoticeDue, loginHolds } from './authguard.mjs';
-import { limitRefusal } from './limitgate.mjs';
+import { limitRefusal, openLimits } from './limitgate.mjs';
 import { readEvents, recordsFile, fold, loadState, record, RecordError, homeOf, laneId, idNum, lockRecord, deadHolder, holderWords } from './records.mjs';
 import { checkinGate, noteCheckin, noteSkip, notePaused, noteDebounce, readGate, rateBand, idleProbe, STALL_IDLE_MIN } from './gate.mjs';
 import { handleRoutineEnds, checkinPolicy, laneLevel, debounceOf, metaCli, isMergeRun } from './checkins.mjs';
 import { watchProbe } from './watch.mjs';
-import { MACHINE_DEFAULTS, HARNESS_EXECUTORS, capText, syncPolicy, withDefaults } from './policy.mjs';
+import { MACHINE_DEFAULTS, capText, syncPolicy, withDefaults } from './policy.mjs';
 import { profileOf, memoryOf, memoryEnv, knownAgents } from './launchpolicy.mjs';
 import { knownExecutors, knownEfforts, launchModels, catalogueOf, notOfferedModel, fallbackOf } from './launchargs.mjs';
 import { BUILTIN } from './executors.mjs';
@@ -183,25 +184,44 @@ export function writeController(state, p, boot, { resume } = {}) {
   return { file, written: old !== text, tokens: tokensOf(text) };
 }
 
-// CHECKIN-V2 piece 4 (H7 trial): the executor of one check-in. claude (today) unless checkin_executor names another MCP-capable
-// built-in AND checkin_executor_trial is on: then that executor runs it with the meta MCP server (checkin profile) attached and
-// write access to the state root / ledger / briefs, and `fallback` = the claude check-in the supervisor re-runs on a non-DONE tick.
-// minor = the reduced tick (piece 2). Returns { error } | { executor, exe, model, effort[, trial, mcp, writable_roots, fallback] }.
-export function checkinExecutor({ B = {}, machine = {}, p = {}, minor = false, dry = false } = {}) {
-  const want = B.checkin_executor || 'claude';
-  const claude = { executor: dry ? 'fake' : 'claude', exe: machine.claude?.exe,
-    model: minor ? B.checkin_minor_model ?? MACHINE_DEFAULTS.checkin_minor_model : B.checkin_model || BUILTIN.claude.model,
-    effort: minor ? B.checkin_minor_effort || MACHINE_DEFAULTS.checkin_minor_effort : B.checkin_effort || 'medium' };
-  if (!dry && !claude.exe) return { error: 'no claude executable (machine.json; run norn setup)' };
-  if (want === 'claude') return claude;
-  if (!HARNESS_EXECUTORS.includes(want)) return { error: `checkin_executor ${want} is not a check-in executor (${HARNESS_EXECUTORS.join(' | ')})` };
-  if (!B.checkin_executor_trial) return dry ? claude : { error: `checkin_executor ${want} runs only under the trial (turn checkin_executor_trial on: auto-fallback to claude) - or set it back to claude` };
-  const family = BUILTIN[want].harness, exe = machine[family]?.exe;
-  if (!dry && !exe) return { error: `no ${family} executable for checkin_executor ${want} (machine.json)` };
-  const roots = [path.dirname(path.resolve(p.state || '.')), p.ledger && path.dirname(p.ledger), p.briefs_dir].filter(Boolean).map(fwd);
-  return { executor: dry ? 'fake' : want, trial: want, exe: dry ? undefined : exe, model: BUILTIN[want].model, effort: claude.effort,
-    ...(dry || !p.file ? {} : { mcp: { name: 'norn', command: process.execPath, args: [fwd(META_CMD), 'mcp', '--project', fwd(p.file), '--profile', 'checkin'] } }),
-    writable_roots: roots, fallback: claude };
+// RM-b-106 S6: the bar of the check-in seat, read from the caps (no list of names): a built-in (a project's own executor is not wired
+// for a check-in yet) that runs headless with a write mode. MCP is not needed - the check-in drives norn through a shell.
+const seatBar = (name, p) => !Object.hasOwn(BUILTIN, name) ? (p.executors?.[name] ? 'not a check-in executor yet' : 'unknown executor')
+  : (c => c?.noninteractive && c.modes?.includes('write') ? null : 'cannot run a check-in (no headless write mode)')(capsOf(name));
+/**
+ * RM-b-106 S6: the check-in walks Settings › Controller executors in order. A member is passed over, with its reason, below the bar,
+ * with no executable in machine.json, or closed by the limit gate and then the login gate. Only the member about to run is asked with
+ * the real login probe (a pass takes the canary, so it starts); the members after it are read dry and, open, ride in seats_left (the
+ * supervisor runs a check-in that does not finish again on the first of them). A dry tick runs the fake for every member, and the
+ * fake's own gates close a member too. minor = the reduced tick (piece 2). Returns { seat, left, passed: [{ name, why }] } | { skip }
+ * (a gate passed a member over and none is left) | { error } (no member could ever run).
+ */
+export function checkinWalk({ B = {}, machine = {}, p = {}, minor = false, dry = false, state = p.state, fakeMs, probe, now } = {}) {
+  const effort = minor ? B.checkin_minor_effort || MACHINE_DEFAULTS.checkin_minor_effort : B.checkin_effort || 'medium', limits = openLimits(state, now ? { now } : {});
+  const roots = [path.dirname(path.resolve(state || '.')), p.ledger && path.dirname(p.ledger), p.briefs_dir].filter(Boolean).map(fwd);
+  const parts = name => ({ executor: dry ? 'fake' : name, exe: dry ? undefined : machine[BUILTIN[name].harness]?.exe, effort,
+    model: name !== 'claude' ? BUILTIN[name].model : minor ? B.checkin_minor_model ?? MACHINE_DEFAULTS.checkin_minor_model : B.checkin_model || BUILTIN.claude.model,
+    ...(name === 'claude' ? {} : { writable_roots: roots,   // Claude Code's check-in keeps today's launch; another gets Norn's server where its adapter attaches one by flag
+      ...(dry || !p.file || capsOf(name).mcp !== 'flag' ? {} : { mcp: { name: 'norn', command: process.execPath, args: [fwd(META_CMD), 'mcp', '--project', fwd(p.file), '--profile', 'checkin'] } }) }),
+    // H2: the member's own entry's env map (never a value of this machine's env, never a key) and Norn's own variables
+    env: memoryEnv({ ...(p.executors?.[name]?.env || {}), VIRTUAL_ENV: null, META_STATE: state, META_ROLE: 'checkin', ...(p.file ? { META_PROJECT: p.file } : {}),
+      ...(dry && fakeMs ? { FAKE_MS: String(fakeMs) } : {}) }, memoryOf(p.policy, 'checkin')) });   // META-PRACTICE-P1
+  const shut = (name, m, seat) => {   // the limit gate first: a login probe that passes takes the canary
+    const xs = dry ? [name, 'fake'] : [name];
+    for (const x of xs) { const why = limitRefusal(state, { executor: x, model: m.model }, { now, limits }); if (why) return why; }
+    for (const x of xs) { const why = authRefusal(state, BUILTIN[x].harness, { now, probe, spec: { executor: x, exe: m.exe }, dry: !seat || x !== m.executor }); if (why) return why; }
+    return null;
+  };
+  const passed = [], left = []; let seat = null;
+  for (const name of B.controller_executors ?? MACHINE_DEFAULTS.controller_executors) {
+    const bar = seatBar(name, p), m = bar ? null : parts(name);
+    const why = bar || (!dry && !m.exe ? `no ${BUILTIN[name].harness} executable (machine.json; run norn setup)` : null), gated = !why && shut(name, m, !seat);
+    if (!why && !gated) { if (seat) left.push(m); else seat = m; }
+    else if (!seat) passed.push({ name, why: why || gated, gate: !!gated });
+  }
+  if (seat) return { seat, left, passed: passed.map(({ name, why }) => ({ name, why })) };
+  const all = passed.map(x => `${x.name}: ${x.why}`).join('; ');
+  return passed.some(x => x.gate) ? { skip: `no check-in executor can run now: ${all}` } : { error: `no executor of Settings › Controller executors can run a check-in: ${all}` };
 }
 
 // the gate's probes: NORN-WATCH watched lanes in other states + CHECKIN-V2 piece 1 progress stall (project checkin.stall_idle_min)
@@ -806,22 +826,15 @@ function tickPass(o, g = {}) {
     const ck = renderCheckin(p, { budgetFile: o.budgetFile, budget: B, statusFile: s.out, template: minor ? CHECKIN_MINOR_PROMPT : CHECKIN_PROMPT, wake: gate.why + stuckWake(state, gate.why),
       cv: checkinCv(p, { budget: B, projectsDir: machine.claude?.projects_dir }) });
     if (stopsCheckins(readPause(paused))) { notePaused(state); return { code: 0, msg: `${tag}: PAUSED - exit` }; }
-    const cx = checkinExecutor({ B, machine, p, minor, dry: o.dry });   // H2 Setting + the H7 trial (piece 4)
-    if (cx.error) return { code: 2, msg: `${tag}: ${cx.error}` };
-    const { executor, model, effort } = cx;
-    // META-AUTH: while the login is down a check-in dies in 0.1 s - it holds like a dispatch (a passing probe makes it the canary)
-    const ah = authRefusal(state, executorInfo(executor)?.harness ?? executor, { spec: { executor, exe: cx.exe } });
-    if (ah) { noteSkip(state, ah); tickLog(state, `${tag}: skip: ${ah}`); return { code: 0, msg: `${tag}: ${s.line}; skip: ${ah}` }; }
-    // META-LIMIT-GATE: a check-in executor out of quota holds like a login outage (until its reset), or its own model does (stage 1b)
-    const lh = limitRefusal(state, { executor, model });
-    if (lh) { noteSkip(state, lh); tickLog(state, `${tag}: skip: ${lh}`); return { code: 0, msg: `${tag}: ${s.line}; skip: ${lh}` }; }
+    // RM-b-106 S6: the walk of Settings › Controller executors; its gates pass a member over (no member left: a skip, as the gates' was)
+    const w = checkinWalk({ B, machine, p, minor, dry: o.dry, state, fakeMs: o.fakeMs });
+    if (w.error) return { code: 2, msg: `${tag}: ${w.error}` };
+    if (w.skip) { noteSkip(state, w.skip); tickLog(state, `${tag}: skip: ${w.skip}`); return { code: 0, msg: `${tag}: ${s.line}; skip: ${w.skip}` }; }
+    const { seat, left, passed } = w, { executor, model, effort } = seat;
     const r = startRun({
-      state, locksDir: path.join(path.dirname(path.resolve(state)), 'locks'), executor, kind: 'checkin', lock: false, lane: 'checkin', project: p.name, tickClass: minor ? 'minor' : 'major',
-      brief: ck, worktree: p.checkin?.cwd || p.root, addDirs: p.checkin?.add_dirs || [], model, effort, exe: cx.exe,
-      ...(cx.trial ? { trial: cx.trial, writable_roots: cx.writable_roots, fallback: cx.fallback, ...(cx.mcp ? { mcp: cx.mcp } : {}) } : {}),
+      state, locksDir: path.join(path.dirname(path.resolve(state)), 'locks'), ...seat, kind: 'checkin', lock: false, lane: 'checkin', project: p.name, tickClass: minor ? 'minor' : 'major',
+      brief: ck, worktree: p.checkin?.cwd || p.root, addDirs: p.checkin?.add_dirs || [], ...(left.length ? { seats_left: left } : {}),
       promptText: `Read ${fwd(ck)} and do exactly that. BUDGET file for this check-in: ${fwd(o.budgetFile || '(none)')}`,
-      env: memoryEnv({ ...(p.executors?.claude?.env || {}), VIRTUAL_ENV: null, META_STATE: state, META_ROLE: 'checkin', ...(p.file ? { META_PROJECT: p.file } : {}),
-        ...(o.dry && o.fakeMs ? { FAKE_MS: String(o.fakeMs) } : {}) }, memoryOf(p.policy, 'checkin')),   // META-PRACTICE-P1
       ...(memoryOf(p.policy, 'checkin') === 'off' ? { memory: 'off' } : {}),
       profile: profileOf(p.policy, 'checkin'),   // META-STANDING-CONTEXT R1: policy.launch.roles.checkin (full = today's launch)
       policy: { auto_resume_handoff: false, trigger_on_exit: false }, tick: null, budget: B, paused, ...(o.ledger ? { git_ledger: o.ledger } : {}), projectsDir: machine.claude?.projects_dir,
@@ -829,7 +842,7 @@ function tickPass(o, g = {}) {
     });
     fs.writeFileSync(path.join(state, 'last-tick.txt'), start);
     noteCheckin(state, { run: r.run, start: fold(readEvents(recordsFile(state, 'run'))).items[r.run]?.created || start, live, budget: B, forced: !!gate.forced, quiet_n: gate.quiet_n ?? 0, mail: gate.mail });
-    const msg = `check-in ${r.run} ${executor} ${model} ${effort} supervisor pid ${r.pid} (gate: ${gate.cls ? gate.cls + ' ' : ''}${gate.why})`;
+    const msg = `check-in ${r.run} ${executor} ${model} ${effort} supervisor pid ${r.pid} (gate: ${gate.cls ? gate.cls + ' ' : ''}${gate.why})${passed.length ? ` (passed over ${passed.map(x => `${x.name}: ${x.why}`).join('; ')})` : ''}`;
     tickLog(state, `${tag}: ${msg}`);
     return { code: 0, msg: `${tag}: ${s.line}; ${msg}` };
   } finally { try { fs.unlinkSync(lockF); } catch { /* already removed: nothing left to unlock, the next tick takes it */ } }
