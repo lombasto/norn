@@ -55,7 +55,7 @@
 // any-controller S10b: the chat reads its own failed turn - only a failed turn's error and the stderr tail of a process that ended with a failure, never a
 // text line or a turn Norn or the owner cut. A cause (limit, login, exe: a start that failed, crash: the second failed process end in a row) marks the seat in
 // <state>/chat/seat.json { marks: { <executor>: { cause, since, until } } } (seatMark; no CLI text), a soft gate: the rows read it, S10a's rule moves the
-// chat and the messages the failure met go first; a turn that ends ok clears it. A pick made while its row cannot run now is held (pick held): it stays.
+// chat and the messages the failure met (told, not answered) go first; a turn that ends ok clears it. A pick made while its row cannot run now is held (pick held): it stays.
 import fs from 'node:fs';
 import path from 'node:path';
 import { snap, readText, forget, addMarker, markOf } from './fsnap.mjs';
@@ -529,6 +529,9 @@ export async function createChat(o) {
   let now = { text: '', thinking: false, tools: new Map() };
   let proc = null, seg = null, count = null, outbox = null, segCtx = null, segRead = false, rolling = null, closing = false, rollAfter = null, drainQ = Promise.resolve(), ticking = false;
   const outq = [];   // owner messages that wait in Norn while the process rolls over (a hand-off, a Settings restart)
+  // S10b r2: the owner messages told this segment and not answered yet { w, text, stamp } - what a move off a failed seat sends again (deliver adds,
+  // an ok turn keeps the ones still written and not echoed, a new segment empties it: an older segment's are not sent to a later one by themselves)
+  const told = [];
   const live = me => { try { return cfgOf(); } catch { return me?.cfg ?? null; } };   // a Settings file being written: the last good one
   // L4: an attach warms (or stops the idle clock of the process up); the last detach arms the clock of an idle one
   const win = windowOf(p.state), onWindows = n => { if (closing) return; if (n) warm(); else if (proc && !proc.pending && !proc.handoff && !rolling) arm(proc); };
@@ -577,6 +580,7 @@ export async function createChat(o) {
   function newSegment(session_id, why, cfg, extra = {}) {
     seg = { n: (seg?.n ?? 0) + 1, session_id, executor: cfg.executor, model: cfg.model, effort: cfg.effort, style: capsOf(cfg.executor, p.executors?.[cfg.executor])?.chat ?? null, ...extra };
     segCtx = null; segRead = false;
+    if (why !== 'vendor') told.length = 0;   // a vendor's own id for the session its process serves: the same session, told the same
     append('segment', { ...seg, why });
   }
 
@@ -945,7 +949,7 @@ export async function createChat(o) {
   }
   // ---------- any-controller S10b: the chat reads its own failed turn ----------
   let crashes = 0;   // the failed process ends in a row with no turn that ended ok between
-  const turnOk = me => { crashes = 0; markSeat(p.state, me.cfg.executor, null); };
+  const turnOk = me => { crashes = 0; markSeat(p.state, me.cfg.executor, null); told.splice(0, told.length, ...told.filter(t => me.waiting.includes(t.w))); };
   const unhold = () => { const { held: _, ...pk } = picked; picked = pk; append('pick', pk); };
   /** a failed turn of me: its error (the CLI's, or the hub's at the process's end) and - end: a process that ended with a failure (spawn | exit) - the
    *  stderr tail, classifyAuth first, then classifyLimit, with the seat's own patterns; else a start that failed is exe, a second failed end in a row crash.
@@ -961,16 +965,13 @@ export async function createChat(o) {
     markSeat(p.state, ex, { cause, since: new Date(t).toISOString(), until: lm?.reset ?? new Date(t + HOUR).toISOString() });
     return moveOff(me, ex, cause);
   }
-  /** the seat ex just marked: S10a's rule moves the chat when another member can take it - the owner lines the failure met (after the segment's last turn
-   *  that ended ok, no command, not waiting in Norn already) go first, sent again with no second owner line. Else ONE Norn line, the waiting messages dropped */
+  /** the seat ex just marked: S10a's rule moves the chat when another member can take it - the messages the failure met (the list told, taken here) go
+   *  first, sent again with no second owner line. Else ONE Norn line, the waiting messages dropped */
   function moveOff(me, ex, cause) {
-    const cfg = live(null);
+    const cfg = live(null), again = told.splice(0);
     if (cfg && !cfg.why && cfg.executor !== ex) {
       me.waiting.length = 0; me.raws = 0; me.taken = 0; owe(me);   // what it was told is sent again: the leaving process owes nothing more
-      const all = readThread(p.state).items, n = thr.seg?.n, from = Math.max(all.findLastIndex(l => l.kind === 'turn' && l.ok && l.seg === n), all.findLastIndex(l => l.kind === 'segment' && l.n === n));
-      const again = all.slice(from + 1).filter(l => l.kind === 'owner' && !l.cmd);
-      for (const q of outq) { const i = again.findLastIndex(l => l.text === q.text); if (i >= 0) again.splice(i, 1); }
-      outq.unshift(...again.map(l => ({ text: l.text, raw: false, stamp: { ...(l.via ? { via: l.via } : {}), ...(l.from ? { from: l.from } : {}) } })));
+      outq.unshift(...again.map(({ text, stamp }) => ({ text, raw: false, stamp })));
       if (!shift(cfg)) flush();
       return true;
     }
@@ -1028,7 +1029,7 @@ export async function createChat(o) {
     if (!me.pending) { me.since = Date.now(); me.doing = 'thinking'; }
     // W3: an owner line waits for its echo (its words are set as it is written); a passed-through command is echoed by no CLI: its result answers it
     const w = raw ? null : { owner: text, line: null };
-    if (w) me.waiting.push(w); else me.raws++;
+    if (w) { me.waiting.push(w); told.push({ w, text, stamp }); } else me.raws++;
     owe(me);
     // C5: the first message of a segment born of a hand-off carries it over (L4: the process's first message - a warm one got none yet); S4: cold, the cold carry
     const carry1 = carryFor(me);
