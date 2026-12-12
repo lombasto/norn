@@ -178,7 +178,7 @@ export const checkinFull = (ledger = [], ts) => ledger.filter(e => e.kind === 'c
 
 // ---------- the thread component ----------
 /** a chat line's pictures: named in its text (imagePaths), not judged by the server - GET /api/file refuses one outside its roots */
-const linePics = (imgs, project) => picStrip({ shown: imgs || [], out: [] }, project);
+const linePics = (imgs, project, group) => picStrip({ shown: imgs || [], out: [] }, project, { group });
 const rid = id => `<a href="#" class="id" data-rid="${esc(id)}">${esc(id)}</a>`;   // a chip beside a text, not in it (S6 gives prose.mjs the one idChip)
 // readable-text S5: every text of the thread goes through prose.mjs with the page's keys of its project (ctx.prose, GET /api/prose), so
 // the Inbox's question body reads the same here: a message or a body as a block (lists, tables, code), a line inside a card inline
@@ -193,17 +193,18 @@ const tag = (cls, word) => `<span class="tag tag-${cls}">${esc(word)}</span>`;
 // inbox-live S3 (owner: "click to select the card itself"): pick = the question can still be answered here, so the card is a radio of
 // its question's group - never drawn selected (the recommended one neither); the page holds the selection (pages/inbox-acts.mjs
 // pickPaint) and the first card takes the Tab until one is selected. data-text = the answer text the card's Answer sends.
-// controller-window I2 (PLAN 3.6): an option's pictures (pictures-view S2: the one strip) with no link of their own - the card is a radio, a tap selects it
-function optCard(o, rk, q, px, pick, i) {
+// controller-window I2 (PLAN 3.6): an option's pictures (pictures-view S2: the one strip); S3: a tap on one opens the viewer on the question's
+// group g (Q-b-194 a), a tap anywhere else on the card selects it (pickClick skips a button)
+function optCard(o, rk, q, px, pick, i, g) {
   const k = o.key, rec = k === rk, cost = o.cost;
   const radio = pick ? ` role="radio" aria-checked="false" tabindex="${i ? -1 : 0}" data-id="${esc(q.id)}" data-text="${esc(`(${k}) ${o.text ?? ''}`)}"` : '';
-  return `<div class="opt${rec ? ' rec' : ''}" data-key="${esc(k)}"${radio}><div class="ohead"><b class="okey">${esc(k)}</b><div class="obody"><div class="otitle">${renderProse(o.text, px)}${rec ? `<span class="orec">${icon('star', 12)}recommended${recFrom(q.recommend) ? ` · ${esc(recFrom(q.recommend))}` : ''}</span>` : ''}${o.added_by ? `<span class="small mute qadded">added by ${esc(o.added_by)}</span>` : ''}</div>${picStrip(o.pics, q.project, { link: false, label: `(${k}) ` })}
+  return `<div class="opt${rec ? ' rec' : ''}" data-key="${esc(k)}"${radio}><div class="ohead"><b class="okey">${esc(k)}</b><div class="obody"><div class="otitle">${renderProse(o.text, px)}${rec ? `<span class="orec">${icon('star', 12)}recommended${recFrom(q.recommend) ? ` · ${esc(recFrom(q.recommend))}` : ''}</span>` : ''}${o.added_by ? `<span class="small mute qadded">added by ${esc(o.added_by)}</span>` : ''}</div>${picStrip(o.pics, q.project, { group: g, label: `(${k}) ` })}
     ${cost ? `<div class="ocost"><span class="olab">cost</span>${renderProse(cost, px)}</div>` : ''}${rec && q.recommend.why ? `<div class="owhy"><span class="olab">why</span>${renderProse(q.recommend.why, px)}</div>` : ''}</div></div></div>`;
 }
 export const recFrom = r => (!r?.from ? '' : r.from === 'source' ? 'plan default' : r.from === 'checkin' || r.from === 'controller' ? "the controller's own" : `${r.from}'s own`);
 /** a question's option rows: a radio group while it can be answered here (pick), else the plain rows */
-export const qOpts = (q, px, pick) => { const { key: rk = null } = q.recommend ?? {};
-  return `<div class="opts"${pick ? ` role="radiogroup" aria-label="Options of ${esc(q.id)}" data-id="${esc(q.id)}"` : ''}>${(q.options || []).map((o, i) => optCard(o, rk, q, px, pick, i)).join('')}</div>`; };
+export const qOpts = (q, px, pick, g) => { const { key: rk = null } = q.recommend ?? {};
+  return `<div class="opts"${pick ? ` role="radiogroup" aria-label="Options of ${esc(q.id)}" data-id="${esc(q.id)}"` : ''}>${(q.options || []).map((o, i) => optCard(o, rk, q, px, pick, i, g)).join('')}</div>`; };
 // B3 (LOOK F10): the question's ONE primary - it sends the picked option ("Answer (c)", pickPaint writes the key in) or the words; off with neither, saying why
 const ANS_OFF = 'Pick an option or write your answer';
 export const answerBtn = q => `<button class="primary" data-act="answer" data-project="${esc(q.project)}" data-id="${esc(q.id)}" disabled title="${ANS_OFF}">${icon('tick')}Answer</button>`;
@@ -316,11 +317,11 @@ const CANT = { exe: 'its program was not found', signin: 'its key is not set', t
 // S10b: a reset is a limit's (a mark of another cause has an until too: when Norn reads the seat as open again, no reset)
 const cantWords = (cause, until) => `${CANT[cause] ?? CANT.exe}${until && cause === 'limit' ? `, resets ${fmtTime(until)}` : ''}`;
 function card(e, ctx) {
-  const at = fmtTime(e.ts);
+  const at = fmtTime(e.ts), g = `row:${e.key}`;   // pictures-view S3: a row's pictures are its viewer group: two lines never share one
   if (e.kind === 'you') return `<div class="who">you · ${at}</div><div class="bubble txt">${block(e.text, ctx)}</div>`;
-  if (e.kind === 'controller') return `<div class="who">controller · ${at}</div><div class="msg txt">${block(e.text, ctx)}</div>${e.pics ? picStrip(e.pics, ctx.project) : linePics(e.images, ctx.project)}`;
+  if (e.kind === 'controller') return `<div class="who">controller · ${at}</div><div class="msg txt">${block(e.text, ctx)}</div>${e.pics ? picStrip(e.pics, ctx.project, { group: g }) : linePics(e.images, ctx.project, g)}`;
   if (e.kind === 'norn') return `<div class="who">norn · ${at}</div><div class="msg txt pre">${line(e.text, ctx)}</div>`;
-  if (e.kind === 'qsay') return `<div class="who">you · in the thread of ${e.q ? rid(e.q) : "a question"} · ${at}</div><div class="bubble txt">${block(e.text, ctx)}</div>${picStrip(e.pics, ctx.project)}`;
+  if (e.kind === 'qsay') return `<div class="who">you · in the thread of ${e.q ? rid(e.q) : "a question"} · ${at}</div><div class="bubble txt">${block(e.text, ctx)}</div>${picStrip(e.pics, ctx.project, { group: g })}`;
   if (e.kind === 'norn-event') return `<span class="line">${line(e.text, ctx)} · ${at}</span>`;
   if (e.kind === 'tool') { const now = ctx.now ?? Date.now(), s = fin(e.since) ? Math.max(0, Math.floor((now - e.since) / 1000)) : null;   // L3: running with its clock, then a tick and the duration
     return `<span class="tmark" aria-label="${e.done ? (e.error ? 'failed' : 'done') : 'running'}">${e.done ? (e.error ? '✗' : '✓') : '▸'}</span><code>${esc(e.name)}</code>${e.arg ? ` <span class="targ">${esc(e.arg)}</span>` : ''}`
@@ -336,10 +337,10 @@ function card(e, ctx) {
   if (e.kind === 'interrupt') return `<span class="line">stopped by you · ${at}</span>`;
   if (e.kind === 'stop') return `<span class="line">chat ${e.why === 'idle' ? 'idle - stopped; the next message resumes it' : `stopped (${esc(e.why ?? '?')}${fin(e.code) ? ` ${e.code}` : ''})`} · ${at}</span>`;
   if (e.kind === 'checkin') return `<details class="ck" data-ck="${esc(e.ts)}"${ctx.open?.has?.(e.key) ? ' open' : ''}><summary class="line" title="Show the check-in">check-in${e.ckrun ? ` ${rid(e.ckrun)}` : ''} · ${at} · ${e.line ? line(e.line, ctx) : 'no run record'}<span class="ckmark">${icon('right', 12)}${icon('down', 12)}</span></summary>`
-    + `<div class="ck-full">${checkinBody(ctx.full?.get?.(e.ts), ctx)}</div></details>`;
+    + `<div class="ck-full">${checkinBody(ctx.full?.get?.(e.ts), ctx, g)}</div></details>`;
   if (e.kind === 'run-start') { const w = [e.executor, SHORT(e.model), e.effort].filter(Boolean).join(' · '); return runLine(e, ctx, 'dot', esc(w), w); }
   if (e.kind === 'run-end') { const [ic, c] = END[e.outcome] ?? ['stop', 'idle'];
-    return runLine(e, ctx, ic, `<span class="rout ${c}">${esc(e.outcome ?? 'ended')}</span>${e.why ? ` ${line(e.why, ctx)}` : ''}${e.dod_ready || e.dod ? ` ${dodChips(e.dod_ready, e.dod, { evidence: true })}` : ''}`, [e.outcome ?? 'ended', e.why].filter(Boolean).join(' ')) + linePics(e.images, ctx.project); }
+    return runLine(e, ctx, ic, `<span class="rout ${c}">${esc(e.outcome ?? 'ended')}</span>${e.why ? ` ${line(e.why, ctx)}` : ''}${e.dod_ready || e.dod ? ` ${dodChips(e.dod_ready, e.dod, { evidence: true })}` : ''}`, [e.outcome ?? 'ended', e.why].filter(Boolean).join(' ')) + linePics(e.images, ctx.project, g); }
   // inbox-thread S7: a question closed with a reply the owner has not read (the Inbox keeps it, resolved): the reply and Got it, no answer buttons
   if (e.kind === 'question' && e.resolved) return `<div class="head">${tag('ok', 'RESOLVED')}${rid(e.id)} <b class="ttl">${line(e.title, ctx)}</b><span class="spacer"></span><span class="mute small">${esc(e.lane ?? '')} · ${at}</span></div>
     <div class="txt"><span class="mute">${esc(e.closing.who === 'checkin' ? 'controller (check-in)' : e.closing.who)}:</span> ${line(e.closing.text, ctx)}</div>
@@ -347,7 +348,7 @@ function card(e, ctx) {
   // B5: the card's option rows and its one Answer in a .q (the page's pick finds both there); the words go in the panel, opened on it
   if (e.kind === 'question') { const pj = e.project ?? ctx.project, q = { ...e, project: pj };   // the body as the Inbox draws it (pages/inbox.mjs proseCx)
     return `<div class="head">${tag('needs', 'NEEDS YOU')}${rid(e.id)} <b class="ttl">${line(e.title, ctx)}</b><span class="spacer"></span><span class="mute small">${esc(e.lane ?? '')} · ${at}</span></div>
-    ${e.body ? `<div class="txt">${renderProse(e.body, { ...pcx(ctx, pj), clamp: true, key: `${pj}:${e.id}` })}</div>` : ''}${picStrip(e.pics, pj)}<div class="q tq">${(e.options || []).length ? qOpts(q, pcx(ctx, pj), true) : ''}
+    ${e.body ? `<div class="txt">${renderProse(e.body, { ...pcx(ctx, pj), clamp: true, key: `${pj}:${e.id}` })}</div>` : ''}${picStrip(e.pics, pj, { group: `cq:${e.id}` })}<div class="q tq">${(e.options || []).length ? qOpts(q, pcx(ctx, pj), true, `cq:${e.id}`) : ''}
       <div class="qanswer">${answerBtn(q)}<button class="ghost" data-act="cw-panel" data-id="${esc(e.id)}">${icon('pencil', 14)}answer in your words</button></div></div>`; }
   if (e.kind === 'approval') { const live = e.state === 'pending' && e.id, pj = esc(e.project ?? ctx.project);
     const acts = e.state && e.state !== 'pending' ? `<span class="tag tag-${e.state === 'approved' ? 'ok' : 'bad'}">${esc(APPROVAL_SAID[e.state] ?? e.state)}</span>`
@@ -360,13 +361,13 @@ function card(e, ctx) {
       : `<button disabled title="this act has no undo verb">${icon('undo')}Undo</button>`;
     return `<div class="head">${tag('ok', 'DONE')}<b class="ttl">${line(e.title, ctx)}</b></div>${(e.lines || []).map(l => `<div class="txt">${line(l, ctx)}</div>`).join('')}
     <div class="acts">${e.hold ? `<span class="hold">lane ${esc(e.hold)} held by this chat${e.until ? ` until ${fmtTime(e.until)}` : ''}</span>` : ''}${undo}</div>`; }
-  if (e.kind === 'show') return `<div class="who">shown · ${at}</div><div class="txt">${e.caption ? `${line(e.caption, ctx)} ` : ''}<code>${esc(e.path)}</code></div>${linePics(e.images, ctx.project)}${e.excerpt ? `<pre class="excerpt">${esc(e.excerpt)}</pre>` : ''}`;
+  if (e.kind === 'show') return `<div class="who">shown · ${at}</div><div class="txt">${e.caption ? `${line(e.caption, ctx)} ` : ''}<code>${esc(e.path)}</code></div>${linePics(e.images, ctx.project, g)}${e.excerpt ? `<pre class="excerpt">${esc(e.excerpt)}</pre>` : ''}`;
   // the other needs-you rows of the inbox: a login to redo, a drafted setup, a hold, an owner card. X2d: each "open" (and a question's
   // "answer in your words" above) opens the window's inbox panel (index.html's act cw-panel), on the question when it is one
   return `<div class="head">${tag('needs', 'NEEDS YOU')}<span class="txt">${esc(e.title ?? e.id)}</span><span class="spacer"></span><button class="ghost" data-act="cw-panel">${icon('go', 14)}open</button></div>`;
 }
 /** a check-in's expand: its entries (checkinFull) once loaded, the reason it could not load (a string), else a wait line the page fills on its first open */
-export const checkinBody = (full, ctx) => (Array.isArray(full) ? full.map(x => [line(x.headline, ctx), ...(x.subs || []).map(s => `${s.label ? `<b>${esc(s.label)}</b> ` : ''}${line(s.text, ctx)}`)].map(t => `<div class="txt">${t}</div>`).join('') + linePics(x.images, ctx.project)).join('')
+export const checkinBody = (full, ctx, g) => (Array.isArray(full) ? full.map(x => [line(x.headline, ctx), ...(x.subs || []).map(s => `${s.label ? `<b>${esc(s.label)}</b> ` : ''}${line(s.text, ctx)}`)].map(t => `<div class="txt">${t}</div>`).join('') + linePics(x.images, ctx.project, g)).join('')
   : `<div class="txt mute small">${typeof full === 'string' ? `could not load the check-in's text: ${esc(full)}` : 'loading ...'}</div>`);
 const LINE = new Set(['segment', 'stop', 'interrupt', 'checkin', 'handoff', 'takeover', 'norn-event']), PLAIN = new Set(['you', 'qsay', 'controller', 'tool', 'show', 'norn']), RUN = new Set(['run-start', 'run-end']);
 // META-CHAT-CONTROLS R1 (owner DIR-58): a filter with nothing in it says what it shows and why it is empty - never a blank screen
