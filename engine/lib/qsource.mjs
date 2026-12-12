@@ -2,7 +2,8 @@
 // alternative the section names, verbatim - never the default plus one. The alternatives = the first top-level list of the section
 // (after an "Alternatives" / "Options" lead-in when the section has one). A key the source writes - "(a)", "Option B:", "**c**",
 // "B (I would take this):", "A now, then B:" - is kept as written (keyAlts, also for the run-end asks' nested alternatives);
-// otherwise a, b, c ... in order. The one item the source marks default / recommended / "I would take this" is the recommendation.
+// otherwise a, b, c ... in order. The one item the source marks default / recommended / "I would take this" is the recommendation (AS1: also
+// "(I would take this.)", up to two words after "this", "(a, recommended) ..."; "not recommended" never is).
 // inlineAlts reads the other form a plan writes, the alternatives inline in one item or paragraph ("(a) ...; (b) ... I would take (b)").
 // keyedPara reads a questions section's third form (RM-b-84 S5): a list whose items ALL carry an alternative key ("(a)", "a)", "Option B:", as
 // keyAlts reads them) and that directly follows a paragraph is that paragraph's option list - ONE question, "(a) Recommended: ..." its
@@ -23,17 +24,21 @@ const KEYED = [/^\(([A-Za-z0-9]{1,3})\)\s*/, /^option\s+([A-Za-z0-9]{1,3})\s*[:.
 const CONN = '(?:now|then|later|first|after|before|and|or|plus)';
 const KEYC = new RegExp(`^(?:\\*\\*)?([A-Z0-9]{1,3}(?:,?\\s+(?:${CONN}|[A-Z0-9]{1,3}))+|[A-Za-z0-9]{1,3})\\s*(?:\\(([^()]{1,60})\\))?\\s*(?:\\*\\*)?\\s*:\\s*(?:\\*\\*)?\\s*`);
 // the words that mark the alternative the writer would take; cut from its text
-const MARK = /\s*\((?:I\s+would\s+take\s+this|recommended|the\s+default|my\s+pick)\)/gi;
-const DEFAULT = /\((?:plan\s+)?default\)|\bthe default\b|\(recommended\)|\brecommended\b/i;
+// (AS1: the near forms workers wrote - a stop inside the brackets, one or two words after "this", bold around it)
+const MARK = /\s*(?:\*\*)?\((?:I\s+would\s+take\s+this(?:\s+\w+){0,2}|recommended|the\s+default|my\s+pick)\s*[.!]?\)(?:\*\*)?/gi;
+const DEFAULT = /\((?:plan\s+)?default\)|\bthe default\b|\(recommended\)|(?<!\bnot\s+)\brecommended\b/i;
+// "(a, recommended) X" - the mark inside the key's brackets
+const KEYREC = /^\(([A-Za-z0-9]{1,3}),\s*(?:recommended|I\s+would\s+take\s+this|my\s+pick|the\s+default)\)\s*/i;
 // "(a) Recommended: X" - the mark leads the alternative after its key; cut from its text like MARK
 const LEADREC = /^(?:\*\*)?(?:recommended|I\s+would\s+take\s+this)(?:\*\*)?\s*:\s*(?:\*\*)?\s*/i;
 /** one alternative's text -> { key (as the text writes it, else null), text (key and mark cut), rec } */
 function ownKey(raw) {
-  let t = String(raw).trim(), key = null, m;
-  for (const re of KEYED) if ((m = re.exec(t))) { key = m[1]; t = t.slice(m[0].length); break; }
+  let t = String(raw).trim(), key = null, m, inKey = false;
+  if ((m = KEYREC.exec(t))) { key = m[1]; t = t.slice(m[0].length); inKey = true; }
+  else for (const re of KEYED) if ((m = re.exec(t))) { key = m[1]; t = t.slice(m[0].length); break; }
   if (!key && (m = KEYC.exec(t))) { key = m[1]; t = t.slice(m[0].length); if (m[2] && !`(${m[2]})`.match(MARK)) t = `${t} (${m[2]})`; }
   const lead = key && LEADREC.exec(t); if (lead) t = t.slice(lead[0].length);
-  const marked = lead || (m?.[2] && `(${m[2]})`.match(MARK)) || MARK.test(t); MARK.lastIndex = 0;
+  const marked = inKey || lead || (m?.[2] && `(${m[2]})`.match(MARK)) || MARK.test(t); MARK.lastIndex = 0;
   t = t.replace(MARK, '').trim();
   return { key, text: t, rec: !!marked || DEFAULT.test(t) };
 }
@@ -41,14 +46,15 @@ function ownKey(raw) {
  * keyAlts(texts) -> [{ key, text, rec }]: each alternative's own key as the source writes it, cut from its text ("(a)", "Option B:",
  * "**c**", "B (I would take this):", "A now, then B:"); a key used already gets a "'"; one with no key the next of a, b, c ... no key holds.
  * rec = a mark ("(I would take this)", "(recommended)", "(the default)", "(my pick)", cut from the text) or the words "recommended" /
- * "(plan default)" left in it; only when exactly one alternative has it.
+ * "(plan default)" left in it; only when exactly one alternative has it - with several, none, each marked one keeping marked: true
+ * (the done gate counts them, AS1).
  */
 export function keyAlts(texts) {
   const own = texts.map(ownKey);
   const used = new Set(own.filter(o => o.key).map(o => o.key.toLowerCase())), seen = new Set(), free = (() => { let n = 0; return () => { let k; do k = String.fromCharCode(97 + n++); while (used.has(k)); return k; }; })();
   const out = own.map(o => { let key = o.key ?? free(); while (o.key && seen.has(key.toLowerCase())) key += "'"; seen.add(key.toLowerCase()); return { ...o, key }; });
   const recs = out.filter(o => o.rec).length;
-  return recs === 1 ? out : out.map(o => ({ ...o, rec: false }));
+  return recs === 1 ? out : out.map(o => ({ ...o, rec: false, ...(o.rec ? { marked: true } : {}) }));
 }
 // a question's own label before its text: "Q1.", "**Q2:**", "Q1 (gap 5)."
 const QLABEL = /^\*{0,2}Q\d+(?:\s*\([^()]{1,40}\))?[.:)]\*{0,2}\s+/i;
