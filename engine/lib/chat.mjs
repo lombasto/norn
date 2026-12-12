@@ -567,9 +567,7 @@ export async function createChat(o) {
       if (kind === 'taken') { took(me, data.text); continue; }
       if (kind === 'rate') { saveLive(data.event); continue; }   // no thread line: the reading is the dashboard's, not the owner's
       if (LIVE_KINDS.has(kind)) { if (!me.handoff) liveEvent(me, kind, data); continue; }   // the hand-off turn's text goes to its file: none of it live
-      if (kind === 'usage' && !me.style.session) continue;   // S4 cold: one run's reading - nothing accumulates, the chat has no context
-      if (kind === 'usage' && Number.isFinite(data.ctx)) { segCtx = data.ctx; me.read = true; }
-      if (kind === 'text' || kind === 'result') me.chars += data.text.length; else if (kind === 'tool') me.chars += JSON.stringify(data.input ?? '').length;   // S4: what the estimate counts
+      if (!counted(me, kind, data)) continue;
       if (kind === 'text' && me.handoff) { me.handoff.text.push(data.text); continue; }   // the hand-off goes to its file, not the thread
       if (kind === 'result' && data.text.length > RESULT_MAX) data.text = data.text.slice(0, RESULT_MAX) + ` ... [${data.text.length - RESULT_MAX} more characters]`;
       if (kind === 'turn') {   // L1: busy clears BEFORE the result line goes out - a subscriber of that line reads busy false
@@ -587,6 +585,13 @@ export async function createChat(o) {
         else if (!me.pending && me.style.lasts) turnEnded(me);   // turns: between turns once its process is gone (finish). A line still waiting: the CLI takes it next (its echo, then its turn)
       }
     }
+  }
+  // S4: what the estimate counts - a reading, the characters given back. false = no thread line: a cold seat's usage is one run's reading
+  // (nothing accumulates, the chat has no context)
+  function counted(me, kind, data) {
+    if (kind === 'usage') { if (!me.style.session) return false; if (Number.isFinite(data.ctx)) { segCtx = data.ctx; me.read = true; } }
+    else if (kind === 'text' || kind === 'result') me.chars += data.text.length; else if (kind === 'tool') me.chars += JSON.stringify(data.input ?? '').length;
+    return true;
   }
   const owe = me => { me.pending = me.waiting.length + me.raws + (me.taken ? 1 : 0); if (!me.pending) me.since = null; };
   // W3: the CLI's echo of a line it took - matched by its words to the line written (a NEWS block or a carry-over rides in front of the
