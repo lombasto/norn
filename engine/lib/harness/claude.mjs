@@ -3,6 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { readdirS, readdirA, existsS, existsA } from '../fsnap.mjs';
+import { createRequire } from 'node:module';
 import { prompt, modeOf, readText, EMPTY, jsonObject, detectExe, HEADLESS_CORE, HEADLESS_HOOK_MAIL, feedFiles, logLine, oneLine, argSummary, located, promptArg, slimInput, clip, cut } from './common.mjs';
 // a read-only helper (norn delegate, design sec. 3): no project agent file, no shell / edit / subagent tools, no MCP servers
 export const CLAUDE_RO_NOPE = ['Bash', 'PowerShell', 'Edit', 'Write', 'NotebookEdit', 'Agent'];
@@ -278,8 +279,11 @@ function chatCommand(o) {
     ...(o.mcp ? { env: { MCP_TOOL_TIMEOUT: String(CHAT_TOOL_TIMEOUT_MS) } } : {}) };
 }
 const CHAT_TOOL_TIMEOUT_MS = 35 * 60000;
-// the chat has no --settings of its own: the profile's settings switches ride one only when it sets any
-const chatSettings = p => { const s = profileSettings(p); return Object.keys(s).length ? ['--settings', JSON.stringify(s)] : []; };
+// chat-read-guard S1: one --settings per chat - the profile's settings switches and the read hook (chatact chatReadSettings: every call
+// of the CLI's read tools is judged, inside the working folders too). chatact.mjs reaches models.mjs, which reads this adapter at load:
+// a static import would be a cycle, so the rule's module is loaded when a chat command is built (Node 22.12+: require of an ES module)
+const require = createRequire(import.meta.url);
+const chatSettings = p => ['--settings', JSON.stringify({ ...profileSettings(p), ...require('../chatact.mjs').chatReadSettings() })];
 
 /**
  * Live feed: the run's transcript <projects_dir>/<proj>/<session_id>.jsonl, incremental by byte offset; a run without one
