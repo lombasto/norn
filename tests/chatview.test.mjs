@@ -169,6 +169,24 @@ test('W3 a message sent while busy shows waiting until its echo', async () => {
   assert.ok(rows(h.ol).some(r => r.dataset.key && /also this/.test(r.innerHTML)), 'the row stays, as his line');
 });
 
+test('RM-b-106 S2: on a seat of the chat style turns the waiting chip says the line is answered after this turn; a stream seat keeps its words', async () => {
+  const seats = [{ name: 'claude', style: 'stream' }, { name: 'other', style: 'turns' }];
+  for (const [executor, words] of [['other', 'waiting · answered after this turn'], ['claude', 'waiting · goes in at the next step']]) {
+    const h = mk(), { view } = h, waiting = () => h.ol.children.filter(c => c.classList.contains('ev-waiting'));
+    await view.open('p');
+    view.status({ executor, choices: { executors: seats } });
+    view.event({ project: 'p', i: 4, line: { ts: T(9), kind: 'owner', text: 'first' } });
+    view.event({ project: 'p', live: { kind: 'taken', text: 'first' } });
+    view.event({ project: 'p', i: 5, line: { ts: T(10), kind: 'owner', text: 'also this' } });
+    assert.equal(waiting().length, 1, `${executor}: sent while the turn runs`);
+    assert.ok(waiting()[0].innerHTML.includes(icon('clock', 12) + words), `${executor}: ${waiting()[0].innerHTML}`);
+    view.event({ project: 'p', i: 6, line: { ts: T(11), kind: 'turn', ok: true } });
+    assert.equal(waiting().length, 1, `${executor}: still waiting at the turn line (its own process has not started)`);
+    view.event({ project: 'p', live: { kind: 'taken', text: 'also this' } });
+    assert.equal(waiting().length, 0, `${executor}: taken`);
+  }
+});
+
 test('W3 busy clears at the result when a message was folded into the turn (the page)', async () => {
   const states = [], h = mk(), { view } = h;
   await view.open('p');

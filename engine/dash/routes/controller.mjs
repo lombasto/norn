@@ -44,7 +44,8 @@ export default cx => {
       const missing = x?.api_key_env ? providerEnv(x, cliEnv).missing : null, models = own ? coordinatorModels(cat) : [x ? x.model : BUILTIN[c.name].model].filter(Boolean);
       const why = !exe ? `no executable found for ${label} (set its exe in project.json)` : missing ? `its key variable ${missing} is not set` : null;
       const alias = own ? Object.fromEntries(Object.entries(cat.aliases.claude).filter(([, id]) => isCoordinatorModel(cat, id))) : {};
-      return { name: c.name, label, ok: !why, ...(why ? { why, cause: exe ? 'signin' : 'exe' } : {}), models, model: own ? model : models[0] ?? null, alias, exe };
+      // S2: its chat style goes to the page too (chatview's words for a message that waits)
+      return { name: c.name, label, style: c.style, ok: !why, ...(why ? { why, cause: exe ? 'signin' : 'exe' } : {}), models, model: own ? model : models[0] ?? null, alias, exe };
     });
   }
   const chats = new Map();
