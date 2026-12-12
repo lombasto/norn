@@ -192,6 +192,18 @@ test('norn eval checkin: refuses a live state, replays a state copy through a fa
   assert.equal(calls, 1, 'a tick already scored for this arm is not replayed again');
 });
 
+test('S12 (m) norn eval checkin --dry: another built-in executor is replayed on its own default model; Claude Code keeps the cheap id', async () => {
+  const { evalCmd } = await import('../engine/lib/eval/cli.mjs'), { BUILTIN } = await import('../engine/lib/executors.mjs'), { BUILT_IN } = await import('../engine/lib/models.mjs');
+  const d = mkTmp('ckeval-s12-'), st = path.join(d, 'state'), tx = path.join(d, 't.jsonl');
+  fs.mkdirSync(st); fs.writeFileSync(tx, transcript); fs.writeFileSync(path.join(st, 'records.jsonl'), '');
+  fs.writeFileSync(path.join(st, 'runs.jsonl'), [ev(1, 'run', 'start', 'RUN-1', null, { kind: 'checkin' }, 'launcher', '2026-11-08T10:00:00Z'),
+    ev(2, 'run', 'end', 'RUN-1', null, { transcript: tx }, 'launcher', '2026-11-08T10:05:00Z')].map(J).join('\n') + '\n');
+  const first = async (...x) => { const lines = []; assert.equal(await evalCmd(['checkin', '--state', st, '--out', path.join(d, 'out'), ...x, '--dry'],
+    { out: s => lines.push(s), err: s => lines.push(s), now: Date.parse('2026-11-08T12:00:00Z'), spawn: () => assert.fail('a dry replay calls nothing') }), 0); return lines[0]; };
+  assert.ok((await first('--executor', 'codex-sol')).startsWith(`eval checkin codex-sol:${BUILTIN['codex-sol'].model}:medium:`));
+  assert.ok((await first()).startsWith(`eval checkin claude:${BUILT_IN.defaults.claude_cheap}:medium:`));
+});
+
 // META-ROADMAP S3 (SPEC sec. 3 check-in duty 1): a new owner directive lands on the roadmap the SAME tick (`norn road add --from
 // DIR-n` / `norn road link RM-n dir:DIR-n`); a tick that leaves it unplaced is a recoverable duty miss (it shows under Unplaced)
 test('eval: new DIR -> roadmap item the same tick (road writes are actions, the baseline records them, a miss is a duty item)', () => {

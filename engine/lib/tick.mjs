@@ -21,7 +21,7 @@ import { readEvents, recordsFile, fold, loadState, record, RecordError, homeOf, 
 import { checkinGate, noteCheckin, noteSkip, notePaused, noteDebounce, readGate, rateBand, idleProbe, STALL_IDLE_MIN } from './gate.mjs';
 import { handleRoutineEnds, checkinPolicy, laneLevel, debounceOf, metaCli, isMergeRun } from './checkins.mjs';
 import { watchProbe } from './watch.mjs';
-import { MACHINE_DEFAULTS, capText, syncPolicy, withDefaults } from './policy.mjs';
+import { MACHINE_DEFAULTS, capText, syncPolicy, withDefaults, checkinSeat } from './policy.mjs';
 import { profileOf, memoryOf, memoryEnv, knownAgents } from './launchpolicy.mjs';
 import { knownExecutors, knownEfforts, launchModels, catalogueOf, notOfferedModel, fallbackOf } from './launchargs.mjs';
 import { BUILTIN } from './executors.mjs';
@@ -193,10 +193,9 @@ export function writeController(state, p, boot, { resume } = {}) {
  * (a gate passed a member over and none is left) | { error } (no member could ever run).
  */
 export function checkinWalk({ B = {}, machine = {}, p = {}, minor = false, dry = false, state = p.state, fakeMs, probe, now } = {}) {
-  const effort = minor ? B.checkin_minor_effort || MACHINE_DEFAULTS.checkin_minor_effort : B.checkin_effort || 'medium', limits = openLimits(state, now ? { now } : {});
+  const limits = openLimits(state, now ? { now } : {});
   const roots = [path.dirname(path.resolve(state || '.')), p.ledger && path.dirname(p.ledger), p.briefs_dir].filter(Boolean).map(fwd);
-  const parts = name => ({ executor: dry ? 'fake' : name, exe: dry ? undefined : machine[BUILTIN[name].harness]?.exe, effort,
-    model: name !== 'claude' ? BUILTIN[name].model : minor ? B.checkin_minor_model ?? MACHINE_DEFAULTS.checkin_minor_model : B.checkin_model || BUILTIN.claude.model,
+  const parts = name => ({ executor: dry ? 'fake' : name, exe: dry ? undefined : machine[BUILTIN[name].harness]?.exe, ...checkinSeat(name, B, minor),   // policy.mjs: Settings reads the same rule
     ...(name === 'claude' ? {} : { writable_roots: roots,   // Claude Code's check-in keeps today's launch; another gets Norn's server where its adapter attaches one by flag
       ...(dry || !p.file || capsOf(name).mcp !== 'flag' ? {} : { mcp: { name: 'norn', command: process.execPath, args: [fwd(META_CMD), 'mcp', '--project', fwd(p.file), '--profile', 'checkin'] } }) }),
     // H2: the member's own entry's env map (never a value of this machine's env, never a key) and Norn's own variables

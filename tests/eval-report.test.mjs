@@ -7,6 +7,9 @@ import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
 import { replayReport, actionText } from '../engine/lib/eval/report.mjs';
 import { scoreTick } from '../engine/lib/eval/checkin.mjs';
 import { evalCmd } from '../engine/lib/eval/cli.mjs';
+import * as F from '../engine/lib/floor.mjs';   // a namespace: the S12 row reds alone while its exports are missing
+import { BUILTIN } from '../engine/lib/executors.mjs';
+import { record, loadState } from '../engine/lib/records.mjs';
 
 after(cleanTmp);
 const A = 'claude:claude-sonnet-5-5:medium', B = 'claude:claude-opus-5-5:low';
@@ -56,4 +59,14 @@ test('norn eval report: reads <out>/results.jsonl (a re-run tick counts once, it
   const e = [];
   assert.equal(await evalCmd(['report', '--out', mkTmp('evr-none-')], { out: () => {}, err: s => e.push(s) }), 2);
   assert.match(e[0], /no .*results\.jsonl/);
+});
+
+test('S12 (l) from the writer to the reader: a report --write of a codex-sol arm is the score the stamp reads', async () => {
+  const ID = BUILTIN['codex-sol'].model, a = F.armOf({ executor: 'codex-sol', model: ID, effort: 'medium' }), out = mkTmp('evr-s12-'), st = mkTmp('evr-s12-st-');
+  fs.writeFileSync(path.join(out, 'results.jsonl'), [res('RUN-1', a, [D], [D]), res('RUN-2', a, [D], [], { error: 'exit 1', score: null })].map(r => JSON.stringify(r)).join('\n') + '\n');
+  assert.equal(await evalCmd(['report', '--out', out, '--write', F.replayReportFile(st)], { out: () => {}, err: () => {} }), 0);
+  assert.ok(F.replayScoresOf(st).has(`codex-sol:${ID}`));
+  const run = record(st, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'checkin', executor: 'codex-sol', model: ID, effort: 'medium' } }, { views: false }).id;
+  const dec = record(st, { kind: 'decision', ev: 'create', by: 'checkin', data: { lane: 'gen', question: 'q', choice: 'c', why: 'w', cost: '', source: 's' } }, { run, views: false });
+  assert.equal(loadState(st).items[dec.id].data.made_under.judged, 'replay');
 });

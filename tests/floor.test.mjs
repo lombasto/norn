@@ -10,6 +10,8 @@ import { loadState } from '../engine/lib/records.mjs';
 import { claudeRank, modelBelow, effortBelow, raiseToFloor, floorOf, floorText, CHECKIN_FLOOR } from '../engine/lib/floor.mjs';
 import { applySettings, floorChanges, belowFloor, checkinBelowFloor, merged, settingsView, onlyChanged, split, sectionOf, SETTINGS, generatedLines } from '../engine/lib/policy.mjs';
 import { profilePolicy, profileBudget, getProfile } from '../engine/lib/profiles.mjs';
+import * as P from '../engine/lib/policy.mjs';   // a namespace: the S12 row reds alone while its exports are missing
+import { BUILTIN } from '../engine/lib/executors.mjs';
 import { queueRun } from '../engine/lib/runs.mjs';
 import { policyLine } from '../engine/lib/tick.mjs';
 
@@ -128,4 +130,16 @@ test('the check-in floor (policy CHECKIN_FLOOR): a check-in model or effort belo
   assert.deepEqual(floorChanges(merged({}, {}), { checkin_model: 'claude-sonnet-5-5' }).raised, [], 'the worker floor does not raise it');
   assert.deepEqual(belowFloor(merged({ ...FLOOR, checkin_model: 'claude-sonnet-5-5' }, {})).map(r => r.key).filter(k => k.startsWith('checkin_')), [], 'not a worker setting');
   for (const k of ['checkin_model', 'checkin_effort']) assert.match(SETTINGS.find(s => s.key === k).help, /check-in floor \(claude-sonnet-5-5, effort medium\)/);
+});
+
+test('S12 (j) checkinSeat: the model and effort a member\'s check-in runs on; checkinNotJudged: each member that could sit, on a model with no judgment', () => {
+  const B = { checkin_model: 'claude-fable-5-2', checkin_effort: 'high', checkin_minor_model: 'claude-sonnet-5-5', checkin_minor_effort: 'low' }, ID = BUILTIN['codex-sol'].model;
+  assert.deepEqual(P.checkinSeat('claude', B), { model: 'claude-fable-5-2', effort: 'high' });
+  assert.deepEqual(P.checkinSeat('claude', B, true), { model: 'claude-sonnet-5-5', effort: 'low' });
+  assert.deepEqual(P.checkinSeat('codex-sol', B), { model: ID, effort: 'high' });
+  assert.deepEqual(P.checkinSeat('claude', {}), { model: BUILTIN.claude.model, effort: 'medium' });
+  const v = merged({ controller_executors: ['nope', 'codex-sol', 'mine', 'fake', 'claude'] }, {}), executors = { mine: { type: 'cli' } };
+  assert.deepEqual(P.checkinNotJudged(v, { executors }).map(r => [r.executor, r.model]), [['codex-sol', ID]], 'an unknown name, a project\'s own executor and fake cannot sit');
+  assert.deepEqual(P.checkinNotJudged(v, { executors, scores: new Set([`codex-sol:${ID}`]) }), []);
+  assert.deepEqual(checkinBelowFloor(v), []);
 });

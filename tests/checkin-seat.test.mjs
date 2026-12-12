@@ -121,6 +121,17 @@ test('S6 (h) a dry tick on codex-sol, claude with codex-sol out of quota: one ch
   for (const t0 = performance.now(); !settled(loadState(d.state).items[runs[0].id]);) { if (performance.now() - t0 > 60000) assert.fail('the check-in never ended'); await new Promise(z => setTimeout(z, 50)); }
 });
 
+test('S12 (k) a dry tick on codex-sol alone: one check-in on fake with codex-sol\'s model; its decision is stamped not judged', async () => {
+  const d = sandbox(), ID = BUILTIN['codex-sol'].model;
+  const r = T.tick(dryTick(d, ['codex-sol']));
+  assert.equal(r.code, 0, r.msg);
+  const runs = Object.values(loadState(d.state).items).filter(i => i.kind === 'run' && i.data.kind === 'checkin');
+  assert.equal(runs.length, 1); assert.equal(runs[0].data.executor, 'fake'); assert.equal(runs[0].data.model, ID);
+  const dec = record(d.state, { kind: 'decision', ev: 'create', by: 'checkin', data: { lane: 'gen', question: 'q', choice: 'c', why: 'w', cost: '', source: 's' } }, { run: runs[0].id });
+  assert.deepEqual(loadState(d.state).items[dec.id].data.made_under, { executor: 'fake', model: ID, effort: runs[0].data.effort, judged: 'none' });
+  for (const t0 = performance.now(); !settled(loadState(d.state).items[runs[0].id]);) { if (performance.now() - t0 > 60000) assert.fail('the check-in never ended'); await new Promise(z => setTimeout(z, 50)); }
+});
+
 test('S6 (i) a budget that still holds the old trial keys and no list: Claude Code sits, no error', () => {
   const { p, state } = sandbox(), old = 'checkin_' + 'executor';
   const w = T.checkinWalk({ B: { ...B, [old]: 'codex-sol', [old + '_trial']: true }, machine: MACHINE, p, state, probe: noProbe });
