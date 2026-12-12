@@ -36,14 +36,14 @@ export default cx => {
   }
   // S10a: a row is what the list shows and its chips, filters and counts read - 3 MB of history and data went to a page listing titles.
   // title: the text's (a decision: the question's, else the choice's) first line, at most TITLE chars; data: lane (lane filter, the row's
-  // lane line), fyi (the FYI chip), via (a directive's "by"), made_under only when below the floor (its mark); weight: the counts the
+  // lane line), fyi (the FYI chip), via (a directive's "by"), made_under only when marked (below the floor, or not judged: RM-b-106 S12); weight: the counts the
   // weight cell shows (a zero left out) and the two ages (the age filter: a missing age passes it, so a 0 stays)
   const TITLE = 160, ROW_DATA = ['lane', 'fyi', 'via'], KINDS = ['directive', 'decision'], IN_FORCE = ['active', 'in-force'];
   const titleOf = i => { const t = String((i.kind === 'directive' ? i.data?.text : i.data?.question ?? i.data?.choice) ?? '').split('\n').map(x => x.trim()).find(Boolean) ?? '';
     return t.length > TITLE ? t.slice(0, TITLE - 1) + '…' : t; };
   const counts = w => (w ? Object.fromEntries([['cited', w.cited.total], ['edits', w.edits], ['supersedes', w.supersedes.length], ['conflicts', w.conflicts.length], ['violations', w.violations.length]].filter(([, n]) => n)) : null);
   const rowOf = (p, S, W, i) => { const w = W[i.id], d = Object.fromEntries(ROW_DATA.filter(x => i.data?.[x]).map(x => [x, i.data[x]]));
-    if (i.data?.made_under?.below_floor) d.made_under = i.data.made_under;
+    if (i.data?.made_under?.below_floor || i.data?.made_under?.judged === 'none') d.made_under = i.data.made_under;
     return { id: i.id, kind: i.kind, state: i.state, by: i.by, created: i.created, title: titleOf(i), data: d, ...(i.superseded_by ? { superseded_by: i.superseded_by } : {}),
       weight: w ? { ...counts(w), age_days: w.age_days, stood_days: w.stood_days } : null, ...foreign(p, S, i.id) }; };
   // records-speed S1 (RM-b-82): the weighed rows kept per project on what they were made from - the fold (a new object after any append),
