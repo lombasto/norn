@@ -24,6 +24,13 @@ import { isNeed, needsYou } from '../terms.mjs';
 const EFFORTS = ['low', 'medium', 'high', 'xhigh'];
 const free = fn => Object.assign(fn, { free: true });   // the core runs it outside the serial POST queue: a chat turn waits on no other write
 const onWord = (x, ct, mark) => !!x && isCli(x) && ct === 'off' && !mark;   // any-controller S8b: a cli entry that sits on its claim of off (no mark yet)
+// S10a: the gate fields of seat c (entry x) - its family's limit entry of lim (openLimits), else its family's login episode of auth (readAuth) whose
+// probe has not passed (one that passed runs: its canary); in Norn's words, never the line a gate stored from a CLI. {} = no gate closes it
+function gateOf(c, x, lim, auth) {
+  const lm = lim[limitKey(c.name)], au = !auth[c.family]?.ok_at && auth[c.family];
+  return lm ? { gated: true, cause: 'limit', until: lm.reset, why: `its usage limit is reached (resets ${hhmm(lm.reset)})` }
+    : au ? { gated: true, cause: 'login', why: au.cls === 'vendor' ? 'its vendor refuses calls now' : `it is signed out (sign in with: ${loginCommand(c.name, x ?? undefined)})` } : {};
+}
 
 export default cx => {
   const { o, fail, one, st, runsOf, rec, viewsA, policyOf, pauseOfP, hoOf, tail, iso, machine, platform, projectOf, cliEnv } = cx;
@@ -52,12 +59,9 @@ export default cx => {
       const missing = x?.api_key_env ? providerEnv(x, cliEnv).missing : null, models = own ? coordinatorModels(cat) : [x ? x.model : BUILTIN[c.name].model].filter(Boolean);
       const ct = capsOf(c.name, x ?? undefined)?.chat_tools, mark = breachOf(p, c.name), held = toolsWhy(ct, rawShell, mark);
       const why = held ?? (!exe ? `no executable found for ${label} (set its exe in project.json)` : missing ? `its key variable ${missing} is not set` : null);
-      const lm = !why && lim[limitKey(c.name)], au = !why && !lm && !auth[c.family]?.ok_at && auth[c.family];   // a login whose probe passed runs (its canary)
-      const gate = lm ? { gated: true, cause: 'limit', until: lm.reset, why: `its usage limit is reached (resets ${hhmm(lm.reset)})` }
-        : au ? { gated: true, cause: 'login', why: au.cls === 'vendor' ? 'its vendor refuses calls now' : `it is signed out (sign in with: ${loginCommand(c.name, x ?? undefined)})` } : {};
       const alias = own ? Object.fromEntries(Object.entries(cat.aliases.claude).filter(([, id]) => isCoordinatorModel(cat, id))) : {};
       // S2: its chat style goes to the page too (chatview's words for a message that waits)
-      return { name: c.name, label, style: c.style, ok: !why, ...(why ? { why, cause: held ? 'tools' : exe ? 'signin' : 'exe' } : gate), ...(onWord(x, ct, mark) ? { tools: 'off' } : {}), models, model: own ? model : models[0] ?? null, alias, exe };
+      return { name: c.name, label, style: c.style, ok: !why, ...(why ? { why, cause: held ? 'tools' : exe ? 'signin' : 'exe' } : gateOf(c, x, lim, auth)), ...(onWord(x, ct, mark) ? { tools: 'off' } : {}), models, model: own ? model : models[0] ?? null, alias, exe };
     });
   }
   const chats = new Map();

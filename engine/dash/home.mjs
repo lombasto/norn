@@ -535,6 +535,8 @@ export function sentState(st = {}, sent = null, now = Date.now()) {
   return st.queued ? { text: 'sent / waiting for the controller to start', cls: 'small chat-live', sent } : { text: 'sent / no turn is running', cls: 'mute small', sent };
 }
 // any-controller S8b: a seat that sits on its entry's word that its own tools are off (the seat row's tools) - the picker says what Norn checks of it
+// a choice that cannot take the seat now is listed greyed, its reason the title (the server refuses it too); S10a: a gated one stays a choice
+const exOption = (c, on) => `<option value="${esc(c.name)}"${on ? ' selected' : ''}${c.ok ? (c.gated ? ` title="${esc(c.why)}"` : '') : ` disabled title="${esc(c.why)}"`}>${esc(c.label)}${c.gated ? ' (cannot run now)' : ''}</option>`;
 const claimNote = seat => (seat?.tools === 'off' ? ` ${esc(seat.label)} says its own tools are off. Norn cannot check that: it watches the tool calls ${esc(seat.label)} prints and ends the turn at the first one that is not a Norn tool.` : '');
 /** chatHead's executor / model / effort picker (R1; RM-b-106 S1 the executor): the chip opens the three, from the next turn. S5: a chat with no
  *  seat (no member of the list can run, nothing picked) reads "no executor", the reason first in the pop-over */
@@ -545,8 +547,7 @@ function chatPicker(st, sl, open) {
   const harness = none ? 'no executor' : `${esc(seat?.label ?? HARNESS[st.executor] ?? st.executor ?? '')}${st.model ? ` · ${esc(SHORT(st.model))}` : ''}${st.effort ? `<span class="heff"> · ${esc(st.effort)}</span>` : ''}`;
   const ch = st.choices, pk = st.pick, df = st.defaults || {};
   const opt = (list, cur, fmt) => list.map(v => `<option value="${esc(v)}"${v === cur ? ' selected' : ''}>${esc(fmt(v))}</option>`).join('');
-  // a choice that cannot take the seat now is listed greyed, its reason the title (the server refuses it too); S10a: a gated one stays a choice
-  const exOpt = seats.map(c => `<option value="${esc(c.name)}"${c.name === st.executor ? ' selected' : ''}${c.ok ? (c.gated ? ` title="${esc(c.why)}"` : '') : ` disabled title="${esc(c.why)}"`}>${esc(c.label)}${c.gated ? ' (cannot run now)' : ''}</option>`).join('');
+  const exOpt = seats.map(c => exOption(c, c.name === st.executor)).join('');
   const inUse = pk ? `picked for this chat · Settings default: ${esc(SHORT(df.model))} · ${esc(df.effort ?? '')}` : 'the Settings default';
   return `<details class="hpick"${open ? ' open' : ''}><summary class="hchip" title="executor, model and effort of this chat - tap to change"><i></i>${harness}</summary><div class="hpop">${st.why ? `
     <div class="small">${esc(st.why)}</div>` : ''}${st.moved ? `
