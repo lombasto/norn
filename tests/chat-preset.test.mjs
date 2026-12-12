@@ -1,7 +1,8 @@
 // any-controller S8a (RM-b-106, PLAN 3.5): a cli entry takes the chat seat. Its `chat` block says how its CLI is started for one message
 // (new / resume), how its stdout is read (events), and how the role pack (system) and the Norn MCP server (mcp) reach it; the hub serves it
 // in the style turns or cold. No vendor CLI starts: the entries are the fake chat (engine/bin/fake-chat.mjs) and a script this test writes.
-// reads: engine/lib/executors.mjs (chatProblems), engine/lib/harness/cli.mjs (chatCommand), engine/lib/chat.mjs, engine/dash/routes/controller.mjs
+// (chatProblems in executors.mjs, chatCommand in harness/cli.mjs; the header below is a list of files and nothing else: reads-headers.test.mjs)
+// reads: engine/lib/executors.mjs, engine/lib/harness/cli.mjs, engine/lib/chat.mjs, engine/dash/routes/controller.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
