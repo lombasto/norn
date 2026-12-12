@@ -132,7 +132,7 @@ export function chatFold() {
     // RM-b-106 S3: a takeover is ONE divider - its hand-off's done line lends it the file, its segment line is not drawn
     if (l.kind === 'handoff' && l.phase === 'done' && l.takeover) { moved.set(l.n, l.file ?? null); return none; }
     if (l.kind === 'takeover') { const c = l.carried || {}, n = l.handoff ?? null;
-      return add({ key, ts: l.ts, cat: 'chat', kind: 'takeover', from: l.from?.executor ?? null, to: l.to?.executor ?? null, by: l.by ?? null, n, threads: c.threads ?? 0, holds: c.holds ?? 0, cards: c.cards ?? 0, file: n ? moved.get(n) ?? null : null }); }
+      return add({ key, ts: l.ts, cat: 'chat', kind: 'takeover', from: l.from?.executor ?? null, to: l.to?.executor ?? null, by: l.by ?? null, cause: l.cause ?? null, n, threads: c.threads ?? 0, holds: c.holds ?? 0, cards: c.cards ?? 0, file: n ? moved.get(n) ?? null : null }); }
     if (l.kind === 'handoff' && l.phase === 'done') { const c = l.carried || {}, e = { key, ts: l.ts, cat: 'chat', kind: 'handoff', n: l.n ?? null, threads: c.threads ?? 0, holds: c.holds ?? 0,
       cards: c.cards ?? 0, ctx_from: l.ctx ?? null, ctx_to: null, forced: !!l.forced, file: l.file ?? null }; dividers.set(l.seg + 1, e); return add(e); }
     if (l.kind === 'usage' && dividers.get(l.seg)?.ctx_to === null) { const e = dividers.get(l.seg); e.ctx_to = l.ctx ?? null; return upd(e); }   // the new session's first context
@@ -331,7 +331,9 @@ function card(e, ctx) {
   if (e.kind === 'handoff' || e.kind === 'takeover') { const pl = (n, one, many) => `${n} ${n === 1 ? one : many}`;
     const carried = [pl(e.threads, 'open thread', 'open threads'), ...(e.holds ? [pl(e.holds, 'hold', 'holds')] : []), ...(e.cards ? [`${pl(e.cards, 'card', 'cards')} waiting`] : [])].join(', ');
     const link = e.file ? ` · <a href="${esc(docUrl(ctx.project, e.file))}" target="_blank" rel="noopener" title="the hand-off file">hand-off ${esc(e.n)}</a>` : '';
-    if (e.kind === 'takeover') return `<span class="line">${esc(exLabel(e.to))} took over from ${esc(exLabel(e.from))}${e.by === 'owner' ? ' · you picked it' : ''} · ${e.n ? `carried over ${carried}${link}` : 'nothing to carry'} · ${at}</span>`;
+    // S5: the walk moved a segment that held nothing off an executor that cannot run (its cause)
+    const cant = e.by === 'norn' ? ` · ${esc(exLabel(e.from))} cannot run now: ${e.cause === 'signin' ? 'its key is not set' : 'its program was not found'}` : '';
+    if (e.kind === 'takeover') return `<span class="line">${esc(exLabel(e.to))} took over from ${esc(exLabel(e.from))}${e.by === 'owner' ? ' · you picked it' : cant} · ${e.n ? `carried over ${carried}${link}` : 'nothing to carry'} · ${at}</span>`;
     return `<span class="line">new session${e.forced ? ` (forced at ${kTok(e.ctx_from)})` : ''} · carried over ${carried} · context ${kTok(e.ctx_from)} → ${fin(e.ctx_to) ? kTok(e.ctx_to) : '…'}${link} · ${at}</span>`; }
   if (e.kind === 'interrupt') return `<span class="line">stopped by you · ${at}</span>`;
   if (e.kind === 'stop') return `<span class="line">chat ${e.why === 'idle' ? 'idle - stopped; the next message resumes it' : `stopped (${esc(e.why ?? '?')}${fin(e.code) ? ` ${e.code}` : ''})`} · ${at}</span>`;
@@ -528,20 +530,22 @@ export function sentState(st = {}, sent = null, now = Date.now()) {
   if (!sent || st.handing_off || (['settings', 'takeover'].includes(st.rolling) && !st.since)) return { ...own, sent };
   return st.queued ? { text: 'sent / waiting for the controller to start', cls: 'small chat-live', sent } : { text: 'sent / no turn is running', cls: 'mute small', sent };
 }
-/** chatHead's executor / model / effort picker (R1; RM-b-106 S1 the executor): the chip opens the three, from the next turn */
+/** chatHead's executor / model / effort picker (R1; RM-b-106 S1 the executor): the chip opens the three, from the next turn. S5: a chat with no
+ *  seat (no member of the list can run, nothing picked) reads "no executor", the reason first in the pop-over */
 function chatPicker(st, sl, open) {
   const seats = st.choices?.executors ?? [], seat = seats.find(c => c.name === st.executor);
-  const harness = `${esc(seat?.label ?? HARNESS[st.executor] ?? st.executor ?? '')}${st.model ? ` · ${esc(SHORT(st.model))}` : ''}${st.effort ? `<span class="heff"> · ${esc(st.effort)}</span>` : ''}`;
+  const harness = `${st.choices && !st.executor ? 'no executor' : esc(seat?.label ?? HARNESS[st.executor] ?? st.executor ?? '')}${st.model ? ` · ${esc(SHORT(st.model))}` : ''}${st.effort ? `<span class="heff"> · ${esc(st.effort)}</span>` : ''}`;
   const ch = st.choices, pk = st.pick, df = st.defaults || {};
   const opt = (list, cur, fmt) => list.map(v => `<option value="${esc(v)}"${v === cur ? ' selected' : ''}>${esc(fmt(v))}</option>`).join('');
   // a choice that cannot take the seat now is listed greyed, its reason the title (the server refuses it too)
   const exOpt = seats.map(c => `<option value="${esc(c.name)}"${c.name === st.executor ? ' selected' : ''}${c.ok ? '' : ` disabled title="${esc(c.why)}"`}>${esc(c.label)}</option>`).join('');
   const inUse = pk ? `picked for this chat · Settings default: ${esc(SHORT(df.model))} · ${esc(df.effort ?? '')}` : 'the Settings default';
-  return `<details class="hpick"${open ? ' open' : ''}><summary class="hchip" title="executor, model and effort of this chat - tap to change"><i></i>${harness}</summary><div class="hpop">
+  return `<details class="hpick"${open ? ' open' : ''}><summary class="hchip" title="executor, model and effort of this chat - tap to change"><i></i>${harness}</summary><div class="hpop">${st.why ? `
+    <div class="small">${esc(st.why)}</div>` : ''}
     <div class="small"><b>In use:</b> ${esc(SHORT(st.model))} · ${esc(st.effort ?? '')} <span class="mute">(${inUse})</span></div>
     ${ch ? `<div class="hpick-row">${seats.length ? `<label class="small">executor <select id="pick-executor">${exOpt}</select></label>` : ''}<label class="small">model <select id="pick-model">${opt(seat?.models ?? ch.models ?? [], st.model, SHORT)}</select></label><label class="small">effort <select id="pick-effort">${opt(ch.efforts || [], st.effort, x => x)}</select></label></div>
-    <div class="acts"><button type="button" class="primary" data-act="chat-pick">${icon('tick')}Use from the next turn</button><button type="button" data-act="chat-default"${pk ? '' : ' disabled title="this is the Settings default already"'}>${icon('pin')}Make this the default</button></div>`
-    : '<div class="small mute">no chat harness is set up: see Settings › Chat harness</div>'}
+    <div class="acts"><button type="button" class="primary" data-act="chat-pick">${icon('tick')}Use from the next turn</button><button type="button" data-act="chat-default"${pk || st.executor !== st.first ? '' : ' disabled title="this is the first choice in Settings already"'}>${icon('pin')}Make this the default</button></div>`
+    : '<div class="small mute">the chat\'s model or effort in Settings is not valid: see Settings › Controller chat</div>'}
     <div class="small mute">A new model or effort keeps the conversation. A new executor takes over from a hand-off: the open threads and the last turns go to it. In the box: /model, /effort - and / for every command.</div>
     <div class="small hshell">${esc(sl.long)}</div><div class="acts"><button type="button" class="ghost" data-act="open-setting" data-setting="chat_raw_shell">${icon('gear')}open that setting</button></div></div></details>`;   // B6: its own row under the paragraph (it hung at the end and wrapped with its last words)
 }
