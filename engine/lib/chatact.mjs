@@ -13,8 +13,8 @@ import { randomUUID } from 'node:crypto';
 import { loadState } from './records.mjs';
 import { realPath, fwd } from './config.mjs';
 import { casesOf } from './intents.mjs';
-import { applyNeed, COL_ID_RE } from './collide.mjs';
-import { META_BIN } from './rustbin.mjs';   // COL_ID_RE: the CLI's case id rule, so a chat act takes COL-<home>-n too
+import { applyNeed, COL_ID_RE } from './collide.mjs';   // COL_ID_RE: the CLI's case id rule, so a chat act takes COL-<home>-n too
+import { META_BIN } from './rustbin.mjs';   // the Norn CLI file: the chat's read hook starts it (chatReadSettings)
 
 export const APPROVAL_MS = 30 * 60000;   // SPEC sec. 3 tier 2: waits 30 min, then denies and pings you
 export const chatDir = state => path.join(state, 'chat');
