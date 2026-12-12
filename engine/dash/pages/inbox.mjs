@@ -10,6 +10,7 @@ import { esc, int, fmtMin, plural, chip, projTag, homeChip, pendingChips, fmtTim
 import { holdRow, loginRow, editRow, setupRow, auditCard, enforceCard } from '../cards.mjs';
 import { fxSection } from './slop.mjs';
 import { icon } from '../icons.mjs';
+import { picStrip } from '../pics.mjs';   // pictures-view S2: the one picture strip - after the body (never in its clamp), in each message
 import { replyLine, reloadBtn, retryBtn, nowRows, ruledRows, orderRows, sideBox, quotaBox, qOpts, answerBtn, recFrom } from '../home.mjs';   // inbox-live S2: the phase line of a reply on its way (who answers, what it does, the clock); S4: the reload that keeps the drafts
 
 const CARD_TYPES = ['hold', 'login', 'handedit', 'setup', 'speed', 'context', 'audit', 'fixresult', 'enforce'];
@@ -42,7 +43,7 @@ const tmsg = (x, q, now, px) => {
   const body = x.ev === 'answer' ? `answered${x.choice ? ` <b>(${esc(x.choice)})</b>` : ''}${x.ruling ? ' - confirmed the ruling' : ''}: ${line(x.text, px)}` : x.ev === 'reopen' ? 'reopened' : renderProse(x.text, px);
   const rev = x.options ? `<div class="small qrev">revised the options: ${x.options.map(o => `<b>(${esc(o.key)})</b> ${line(o.text, px)}`).join(' · ')}</div>` : '';
   const prop = x.propose ? `<div class="small qprop">Rule: ${x.propose.key ? `<b>(${esc(x.propose.key)})</b> ` : ''}${line(x.propose.text, px)}?</div>` : '';
-  return `<li class="qmsg ${x.ev === 'reply' ? 'ctl' : 'own'}${shut ? ' qclosing' : ''}" id="qm-${esc(q.id)}-${esc(x.seq)}"><span class="small mute">${who} · ${esc(fmtTime(x.ts, now))}</span><div>${body}</div>${rev}${prop}</li>`;
+  return `<li class="qmsg ${x.ev === 'reply' ? 'ctl' : 'own'}${shut ? ' qclosing' : ''}" id="qm-${esc(q.id)}-${esc(x.seq)}"><span class="small mute">${who} · ${esc(fmtTime(x.ts, now))}</span><div>${body}</div>${picStrip(x.pics, q.project)}${rev}${prop}</li>`;
 };
 // inbox-live S1: typed words stand in the thread from the tap on, marked, until the server's answer repaints it; a send the server
 // refused (or that never got there) says why beside the control that sent it (pages/inbox-acts.mjs paints both); S4: a page too old for
@@ -79,7 +80,7 @@ function question(q, d, ctx) {
   const { key: rk = null } = q.recommend ?? {}, opts = q.options || [], px = proseCx(ctx, q.project);
   const answered = (q.pending || []).some(e => e.ev === 'answer');   // RM-46 S3: answered here, its home relays it - no second answer (SPEC 3.8)
   return `<article class="q openq" id="q-${esc(q.id)}"><div class="qhead">${chip('open qopen', q.id + ' open')}${homeChip(q)}${pendingChips(q)}<b class="qtitle">${line(q.title, px)}</b><span class="spacer"></span><span class="small mute">${projTag(ctx, q.project)}${esc(q.lane ?? '-')} · ${fmtMin(minsSince(q.created, ctx.now))} ago${q.class ? ` · class ${esc(q.class)}` : ''}</span></div>
-    ${q.body ? `<div class="qbody">${renderProse(q.body, proseCx(ctx, q.project, `${q.project}:${q.id}`))}</div>` : ''}
+    ${q.body ? `<div class="qbody">${renderProse(q.body, proseCx(ctx, q.project, `${q.project}:${q.id}`))}</div>` : ''}${picStrip(q.pics, q.project)}
     ${opts.length ? `${optsHead(q, plural(opts.length, 'option') + recNote(q))}${qOpts(q, px, !answered)}` : optsHead(q, 'No options were given: write your answer below.')}
     ${rk && !opts.some(o => o.key === rk) ? `<div class="small owhy"><b>Recommendation (${esc(rk)}${recFrom(q.recommend) ? `, ${esc(recFrom(q.recommend))}` : ''}):</b> ${line(q.recommend.why, px)}</div>` : ''}
     ${qThread(q, ctx.now ?? Date.now(), px, d.stale_ms)}

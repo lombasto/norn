@@ -30,8 +30,8 @@ import { icon } from './icons.mjs';   // cw-looks B4 (F13): the waiting chip's c
 // end; his scroll sets the place; while it is at the end every change follows it (a row, the words being written, a side event, a row's
 // late height: a picture, a font, by the size observer); scrolled up, nothing pulls him down; older rows come in above the row he reads
 const TAIL = 80, WORDS = new Set(['you', 'controller', 'norn']), END = 60;   // END: px from the bottom that still read as "at the end"
-const qRows = e => (e.kind !== 'question' || e.resolved ? [] : (e.thread || []).filter(x => x.ev === 'say' || x.ev === 'reply')
-  .map(x => ({ key: `q:${e.id}:${x.seq}`, ts: x.ts, cat: 'chat', kind: x.ev === 'say' ? 'qsay' : 'controller', q: e.id, text: x.text ?? '', images: [] })));
+export const qRows = e => (e.kind !== 'question' || e.resolved ? [] : (e.thread || []).filter(x => x.ev === 'say' || x.ev === 'reply')
+  .map(x => ({ key: `q:${e.id}:${x.seq}`, ts: x.ts, cat: 'chat', kind: x.ev === 'say' ? 'qsay' : 'controller', q: e.id, text: x.text ?? '', ...(x.pics ? { pics: x.pics } : {}) })));   // pictures-view S2: the message's judged pics (S1), drawn by the row
 // a reply's row is the controller's row with the question's tag in its head (home.mjs draws the tag on his qsay row; this is its other half)
 const QWHO = '<div class="who">controller · ', qTag = q => `<div class="who">controller · in the thread of <a href="#" class="id" data-rid="${esc(q)}">${esc(q)}</a> · `;
 /** o: { doc, get (the page's GET -> JSON), frame (requestAnimationFrame), now (ms clock), every / clear (setInterval / clearInterval), ctx () -> the rows' ctx
