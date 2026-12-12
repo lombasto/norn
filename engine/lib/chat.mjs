@@ -605,7 +605,7 @@ export async function createChat(o) {
     if (proc) { clearTimeout(proc.idle); return; }
     if (!spoke) return;
     let cfg;
-    try { cfg = cfgOf(); chatCapable(cfg); } catch { return; }   // a bad Settings value: no warm start - the next send says why
+    try { cfg = cfgOf(); if (cfg.why) return; chatCapable(cfg); } catch { return; }   // a bad Settings value, a picked executor that cannot take the seat: no warm start - the next send says why
     const resume = prepare(cfg);
     try { const me = start(resume, cfg); me.warm = true; append('start', { resume, pid: me.child.pid ?? null, executor: cfg.executor, model: cfg.model, effort: cfg.effort, warm: true }); }
     catch (e) { warmBroke = true; append('stop', { why: 'spawn', code: null, err: clip(e.message, 500) }); }
@@ -853,7 +853,7 @@ export async function createChat(o) {
     wjoin = null;
     if (closing) return;
     let cfg;
-    try { cfg = cfgOf(); chatCapable(cfg); } catch { return; }   // a bad Settings value: the events ride along (the next send says why)
+    try { cfg = cfgOf(); if (cfg.why) return; chatCapable(cfg); } catch { return; }   // a bad Settings value, a picked executor that cannot take the seat: the events ride along (the next send says why)
     const t = Date.now();
     while (woke.length && t - woke[0] >= HOUR) woke.shift();
     if (woke.length >= cfg.wakeCap) return;   // past the cap: they ride along in front of the next turn
