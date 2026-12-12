@@ -74,12 +74,12 @@ test('AS1 (k) not checked: no options, "None.", a STOPPED heading, a heading the
 });
 
 // AS2 (RM-b-111): the gate reads every file the launcher reads and skips what it skips
-const PLAN = '# PLAN\n\nthe shelf plan.\n\n## Questions for the owner\n\n1. Which finish for the shelf?\n   - (a) oil\n   - (b) wax\n   - (c) paint\n';
+const PLAN = '# PLAN\n\nthe shelf plan.\n\n## Questions for the owner\n\n1. Which finish should the doors get?\n   - (a) oil\n   - (b) wax\n   - (c) paint\n';
 const QUIET = '# NOTES\n\nbuilt the shelf.\n';
 test('AS2 (a) the notes ask nothing, a PLAN.md the run wrote asks three options with no mark: refused, exit 7, the line names PLAN.md and its line', () => {
   const fx = fixture(QUIET, { 'PLAN.md': PLAN }), r = done(fx);
   assert.equal(r.status, 7, r.stdout + r.stderr);
-  assert.match(r.stdout, /RUN-1 DONE refused: question "Which finish for the shelf\?" \(PLAN\.md line 7\) has 3 options and no recommended one\./);
+  assert.match(r.stdout, /RUN-1 DONE refused: question "Which finish should the doors get\?" \(PLAN\.md line 7\) has 3 options and no recommended one\./);
   assert.equal(written(fx.state), false);
 });
 test('AS2 (b) the same PLAN.md with (recommended) on one option: DONE passes', () => {
@@ -102,11 +102,11 @@ test('AS2 (d) a Markdown file of the notes folder the run did not write (older t
   assert.equal(r.status, 0, r.stdout + r.stderr); assert.ok(written(fx.state));
 });
 test('AS2 (e) the gate and a dry postRunAsks of the same folder name the same questions', () => {
-  const fx = fixture(ASK, { 'PLAN.md': PLAN, 'OLD.md': PLAN.replace('finish', 'colour'), 'IDEAS.md': PLAN.replace('finish', 'height') }, ['OLD.md']);
-  record(fx.state, { kind: 'question', ev: 'create', by: 'checkin', data: { lane: 'x', title: 'x: Which height for the shelf?', blocks: [] } }, { views: false });
+  const fx = fixture(ASK, { 'PLAN.md': PLAN, 'OLD.md': PLAN.replace('finish', 'colour'), 'IDEAS.md': PLAN.replace('Which finish should the doors get?', 'How tall should the cabinet stand?') }, ['OLD.md']);
+  record(fx.state, { kind: 'question', ev: 'create', by: 'checkin', data: { lane: 'x', title: 'x: How tall should the cabinet stand?', blocks: [] } }, { views: false });
   const r = done(fx), gate = [...r.stdout.matchAll(/question "([^"]+)"/g)].map(m => m[1]).sort();
   const posted = postRunAsks(fx.state, 'RUN-1', { dry: true }).map(p => p.title.replace(/^x: /, '')).sort();
   assert.equal(r.status, 7, r.stdout + r.stderr);
   assert.deepEqual(gate, posted);
-  assert.deepEqual(gate, ['Which finish for the shelf?', 'Which wood for the new shelf frame?']);
+  assert.deepEqual(gate, ['Which finish should the doors get?', 'Which wood for the new shelf frame?']);
 });
