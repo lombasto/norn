@@ -470,8 +470,8 @@ test('S3l no picture leaves the page: no new-tab link beside a picture but the v
   assert.ok(SERVED.root.includes('picview.mjs'), 'served to the page');
 });
 
-test('S4j the page behind the open viewer keeps its place and its width; a figure is as wide as its picture (the long name wraps)', () => {
-  const css = dashSrc('css/base.css'), rules = css.match(/html:has\(#picview\[open\]\)\{[^}]*\}/g) || [];
-  assert.equal(rules.length, 1, 'one rule'); assert.match(rules[0], /overflow:hidden/); assert.match(rules[0], /scrollbar-gutter:stable/);
+test('S4j no rule masks the page behind the viewer; a figure is as wide as its picture (the long name wraps)', () => {
+  const css = dashSrc('css/base.css');   // the viewer's wheel and keys keep the page still (picview.mjs): no mask on html, no gutter (ui.test.mjs)
+  assert.doesNotMatch(css, /html:has\(#picview/, 'no rule on html'); assert.doesNotMatch(css, /scrollbar-gutter/, 'no gutter');
   assert.match(css, /\.pic figcaption\{[^}]*contain:inline-size/, 'the caption sets no width'); assert.doesNotMatch(css, /\.pic\{[^}]*min-content/, 'no min-content: the img\'s max-width:100% would count 0');
 });
