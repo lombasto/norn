@@ -23,12 +23,13 @@ function command(o) {
 // it keeps each session's messages under <cwd>/fake-sessions (resume keeps the conversation, as C0 fact 1 showed for claude);
 // controller-window L1: with --include-partial-messages it writes claude's partial-message lines too (the live events);
 // W3: with --replay-user-messages it echoes each message as it takes it, as claude does. RM-b-106 S2: o.style turns = --turn, one
-// message as plain text on stdin, one turn, exit 0 (a runner-fake entry with caps.chat turns)
+// message as plain text on stdin, one turn, exit 0 (a runner-fake entry with caps.chat turns). S4: cold is the same line - the hub sends a
+// fresh session_id and resume false for every process, so it keeps nothing between calls; an entry's own caps.usage none = --no-usage
 const chatCommand = o => {
   if (!o.session_id) throw new Error('chat needs a session_id');
-  const sid = o.resume ? ['--resume', o.session_id] : ['--session-id', o.session_id];
-  if (o.style === 'turns') return { exe: process.execPath, cwd: o.cwd, stdin: 'message', args: [FAKE_CHAT, '--turn', ...sid, '--model', o.model, '--include-partial-messages'] };
-  return { exe: process.execPath, cwd: o.cwd, stdin: 'stream', args: [FAKE_CHAT, ...(o.resume ? ['--resume', o.session_id] : ['--session-id', o.session_id]), '--model', o.model, '--include-partial-messages', '--replay-user-messages'] };
+  const sid = o.resume ? ['--resume', o.session_id] : ['--session-id', o.session_id], nou = o.provider?.caps?.usage === 'none' ? ['--no-usage'] : [];
+  if (o.style === 'turns' || o.style === 'cold') return { exe: process.execPath, cwd: o.cwd, stdin: 'message', args: [FAKE_CHAT, '--turn', ...sid, '--model', o.model, '--include-partial-messages', ...nou] };
+  return { exe: process.execPath, cwd: o.cwd, stdin: 'stream', args: [FAKE_CHAT, ...sid, '--model', o.model, '--include-partial-messages', '--replay-user-messages', ...nou] };
 };
 
 export default {
