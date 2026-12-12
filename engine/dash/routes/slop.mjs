@@ -210,7 +210,7 @@ export default cx => {
           return { ok: true, id: r.id, directive: d.id, runs: pl.more, left: pl.left.length };
         }
         if (data.curate) {   // doc-findings-view S5: "Curate this file" (the Docs reader's head) = Send's ONE decision + ONE directive, its one finding the file's curation row
-          const c = cx.use('context').insCache(p), f = cx.use('docs').docFile(p, c, String(data.curate));
+          const c = cx.use('context').insCache(p), f = await cx.use('docs').docFile(p, c, String(data.curate));
           if ((!f.id && !/^doc-\d+$/.test(f.key ?? '')) || f.image || f.code || !f.sections) throw fail(400, 'Curate takes an instruction file of the scan or a project doc (a markdown file)');
           const own = curateGuard(f);   // Q3 A: the owner's home files and Norn's prompts are shown, and sent only on his own tap
           if (own && data.tap !== true) throw fail(403, `${path.basename(String(f.path))} is ${own}: it is curated only on your own tap`);

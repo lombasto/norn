@@ -10,7 +10,6 @@ import { REFUSAL_DAYS, HOOK_RULES, hookRules } from '../../lib/scope.mjs';
 import { registerDraftCard, registerDraftFile, proposalCards, proposalsDir, jobFile, FIX_LANE, PROPOSE_STAGE } from '../../lib/fixer.mjs';
 import { duplicateIn } from '../../lib/runs.mjs';
 import { loadRegister } from '../../lib/slop/register.mjs';
-import { showRoots, insideRoots } from '../../lib/chatact.mjs';
 import { paragraphs, sectionsOf } from '../../lib/instructions.mjs';
 import { paraMarks } from '../../lib/readev.mjs';
 import { docsList as docsListOf, fileLines, rulesPart, guarantorsPart, proposeStates } from '../docparts.mjs';
@@ -64,7 +63,7 @@ export default cx => {
     if (name === 'rules') { const proposals = await proposalsAt(p); return { rules: c.v ? rulesPart(c.v) : null, draft: registerDraftCard(p.state), proposals }; }   // H6c: + each row's proposal
     if (name === 'guarantors') return { guarantors: c.v ? await guarantorsAt(p, c.v) : null, proposals: proposalCards(p.state) };
     if (name !== 'file') throw fail(400, `unknown part ${name} (file, rules, guarantors, or none for the list)`);
-    return { doc: docFile(p, c, String(url.searchParams.get('file') ?? '')) };   // the page merges it as d.doc (d.file = its key)
+    return { doc: await docFile(p, c, String(url.searchParams.get('file') ?? '')) };   // the page merges it as d.doc (d.file = its key)
   }
   // H6c: each register row's guarantor proposal (docparts proposeStates) from the propose runs of the state, their job files beside their
   // briefs and the kept proposals - every file read on fs.promises first (prime), so the GET makes no sync read and starts no process
@@ -96,13 +95,13 @@ export default cx => {
       return { ok: true, row: id, run: j.run, queued: !!j.queued, kind: j.kind ?? null };
     } finally { asking.delete(p.name); }
   }
-  // RM-36: a file a run touched (the feed's activity view) opens in the reader by its path - inside the roots GET /api/file allows
-  // (the project root, its state, its runs' worktrees and NOTES folders); a source file is shown as one code block
-  function pathDoc(p, key) {
-    const raw = key.slice(5);
-    if (!path.isAbsolute(raw) || /^[\\/]{2}/.test(raw)) throw fail(400, 'path must be an absolute local path');
-    const real = insideRoots(showRoots(p.state, p), raw);
-    if (!real) throw fail(403, 'Outside the allowed roots (the project root, its state, its runs\' worktrees and NOTES folders)');
+  // RM-36: a file a run touched (the feed's activity view) opens in the reader by its path - judged as GET /api/file judges it (show-roots
+  // R1: the controller's pathOk on the fold's roots, rootsOf; its refusals in PIC_FAIL's words: a secret place below a root is refused too);
+  // a source file is shown as one code block
+  async function pathDoc(p, key) {
+    const ctl = cx.use('controller'), ok = await ctl.pathOk(await ctl.rootsOf(p), key.slice(5)), real = ok.real;
+    if (ok.why) throw fail(...ctl.PIC_FAIL[ok.why]);
+    if (!real) throw fail(404, 'File not found');
     // lane-outputs: an image (a lane's shots/*.png) is shown, not read as text - the page loads it from GET /api/file (same roots)
     if (cx.use('controller').IMAGE[path.extname(real).slice(1).toLowerCase()]) { if (!statS(real)?.isFile()) throw fail(404, 'File not found'); return { key, name: path.basename(real), path: real.split('\\').join('/'), image: true, text: '', lines: 0, paras: null, findings: [] }; }
     const text = read(real, null);
@@ -110,8 +109,8 @@ export default cx => {
     const md = /\.(?:md|markdown|txt)$/i.test(real);
     return { key, name: path.basename(real), path: real.split('\\').join('/'), text, lines: fileLines(text).length, sections: md ? sectionsOf(text) : null, paras: null, findings: [], ...(md ? {} : { code: path.extname(real).slice(1).toLowerCase() || 'text' }) };
   }
-  function docFile(p, c, key) {
-    if (key.startsWith('path:')) { const r = (c.v?.rows || []).find(x => x.exists && fwdLow(x.path) === fwdLow(key.slice(5))); return r ? { ...docFile(p, c, r.id), key } : pathDoc(p, key); }   // doc-findings-view S2: a scan file by its path opens as its row
+  async function docFile(p, c, key) {
+    if (key.startsWith('path:')) { const r = (c.v?.rows || []).find(x => x.exists && fwdLow(x.path) === fwdLow(key.slice(5))); return r ? { ...await docFile(p, c, r.id), key } : pathDoc(p, key); }   // doc-findings-view S2: a scan file by its path opens as its row
     const kp = docKeyPath(p, key);   // RM-34: a lane's brief / its item's doc (the Lanes page's source links)
     if (kp) { const text = readText(kp), at = fwdLow(kp); if (text === null) throw fail(404, 'No such file');
       return { key, name: path.basename(kp), path: kp, text, lines: fileLines(text).length, sections: sectionsOf(text), paras: paragraphs(text, null), findings: (c.v?.findings || []).filter(onFile(at)) }; }
