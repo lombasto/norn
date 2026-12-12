@@ -1,8 +1,9 @@
 // RM-b-106 S5 (any-controller, PLAN 3.7 / 3.2): one ordered list in Settings, controller_executors. A chat with nothing said yet starts on
-// the first member that is one of the chat's seats and can run (its program and its key found); a chat under way moves only by a pick in
-// its window. The walk says what it did (a norn line when it passed a member over; a takeover by norn when it moves a segment that holds
-// nothing). "Make this the default" puts the executor in use first. The second executor is S1's runner-fake entry ("other"): its chat
-// process is engine/bin/fake-chat.mjs, and the built-in claude is sent to the same fake. No vendor CLI starts.
+// the first member that is one of the chat's seats and can run (its program and its key found); a chat under way moves by a pick in
+// its window, or (S10a) by itself when its seat cannot run now (not ok, or a gate closed). The walk says what it did (a norn line when
+// it passed a member over; a takeover by norn when it moves a segment). "Make this the default" puts the executor in use first. The second
+// executor is S1's runner-fake entry ("other"): its chat process is engine/bin/fake-chat.mjs, and the built-in claude is sent to the same
+// fake. No vendor CLI starts.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

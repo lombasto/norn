@@ -426,5 +426,5 @@ test('S10a (n) the page: the divider for limit (with its reset) and login; a gat
   const row = JSON.stringify(settingsFor().find(s => s.key === 'controller_executors'));
   assert.ok(row.includes('or by itself to the next one in this list when the one it is on cannot run (out of quota, signed out, its program or key not found, its own tools not held)'));
   assert.ok(row.includes('When a chat under way moves to it, by your pick or by itself, the hand-off and the last turns go to it too.'));
-  assert.ok(!row.includes('moves only when you pick'));
+  assert.doesNotMatch(row, /moves only when/, 'the old sentence is gone');
 });
