@@ -233,7 +233,9 @@ export function createWindow({ doc = globalThis.document, win = globalThis.windo
   function headPaint() {
     if (cHead.hidden) return; const open = !!cHead.querySelector?.('details.hpick')?.open, kept = open ? [...(cHead.querySelectorAll?.('select[id]') ?? [])].map(x => [x.id, x.value]) : [];
     const h = chatHead(fed ?? {}, { pickOpen: open }); if (h === hHtml) return; hHtml = h; cHead.innerHTML = h;
-    for (const [id, v] of kept) { const x = cHead.querySelector?.('#' + id); if (x) x.value = v; }
+    // RM-b-106 S1: a kept value the new select does not list (the model of the executor before a switch) leaves the drawn choice:
+    // a select set to a value it has no option for shows blank and the next pick sends ''
+    for (const [id, v] of kept) { const x = cHead.querySelector?.('#' + id), drawn = x?.value; if (x) { x.value = v; if (x.value !== v) x.value = drawn; } }
     if (kept.length) headDrawn();
   }
   // X2a: the "/" menu under the box - the commands that start with what follows the "/" (o.menu, from the feed's status: none before the
