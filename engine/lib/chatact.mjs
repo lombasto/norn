@@ -299,6 +299,16 @@ export function readWindow(real, from = 1, lines = READ_LINES) {
   return { text: `${out.join('\n')}\n[lines ${from}-${i} of ${all.length}${tail}]`, data: { path: fwd(real), from, to: i, total: all.length } };
 }
 const SKIP_DIRS = new Set(['.git', 'node_modules']);
+// one file of norn_search's walk: its lines that contain want (plain text), each a hit; a file over the cap or a binary one is counted, not
+// read. -> false once hit says the hits are full (the walk ends)
+function lineHits(abs, r, want, ignoreCase, passed, hit) {
+  let b;
+  try { if (fs.statSync(abs).size > SEARCH_FILE_BYTES) { passed.big++; return true; } b = fs.readFileSync(abs); } catch { return true; }   // gone or locked since the folder listed it: no line from it, the walk goes on
+  if (binary(b)) { passed.binary++; return true; }
+  const ls = textLines(b);
+  for (let i = 0; i < ls.length; i++) if ((ignoreCase ? ls[i].toLowerCase() : ls[i]).includes(want) && !hit(r, `${r}:${i + 1}: ${ls[i].length > HIT_CHARS ? `${ls[i].slice(0, HIT_CHARS)} [clipped]` : ls[i]}`)) return false;
+  return true;
+}
 /** norn_search's walk below dir (rootedPath's real folder), entry by entry (opendir: a folder of a million names is cut at the cap, not
  *  listed whole), every step short; the deadline and the entry cap between steps. re: a checked glob through dlvgit globToRe (or null) - it
  *  filters the relative paths met, it never steers the walk. text: plain text, never a regular expression. A secret place or a link is
@@ -319,14 +329,7 @@ export function searchTree(dir, { re = null, text = null, ignoreCase = false, ma
         if (e.isSymbolicLink()) { passed.links++; continue; }
         if (e.isDirectory()) { if (!SKIP_DIRS.has(e.name)) stack.push(r); continue; }
         if (!e.isFile() || (re && !re.test(r))) continue;
-        if (text === null) { if (!hit(r, r)) break walk; continue; }
-        let b; try { if (fs.statSync(abs).size > SEARCH_FILE_BYTES) { passed.big++; continue; } b = fs.readFileSync(abs); } catch { continue; }
-        if (binary(b)) { passed.binary++; continue; }
-        const ls = textLines(b);
-        for (let i = 0; i < ls.length; i++) {
-          if (!(ignoreCase ? ls[i].toLowerCase() : ls[i]).includes(want)) continue;
-          if (!hit(r, `${r}:${i + 1}: ${ls[i].length > HIT_CHARS ? `${ls[i].slice(0, HIT_CHARS)} [clipped]` : ls[i]}`)) break walk;
-        }
+        if (!(text === null ? hit(r, r) : lineHits(abs, r, want, ignoreCase, passed, hit))) break walk;
       }
     } finally { d.closeSync(); }
   }
