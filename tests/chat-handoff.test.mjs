@@ -246,9 +246,9 @@ test('C5 settings live in the MCP server: hold length and raw shell are read fro
   assert.equal(HOLD_MIN, 30, 'the default stays 30 min');
 });
 
-test('C5 Settings rows: harness, model, effort, idle minutes, hold length, raw shell - in the chat section, validated, defaults as before', () => {
+test('C5 Settings rows: executors, model, effort, idle minutes, hold length, raw shell - in the chat section, validated, defaults as before', () => {
   const rows = settingsFor(), by = Object.fromEntries(rows.map(r => [r.key, r]));
-  for (const k of ['chat_executor', 'chat_model', 'chat_effort', 'chat_idle_min', 'chat_hold_min', 'chat_raw_shell']) {
+  for (const k of ['controller_executors', 'chat_model', 'chat_effort', 'chat_idle_min', 'chat_hold_min', 'chat_raw_shell']) {
     assert.ok(by[k], k); assert.deepEqual(sectionOf(by[k]).slice(0, 1), ['chat'], k);
   }
   const d = withDefaults({});
