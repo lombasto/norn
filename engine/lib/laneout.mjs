@@ -133,17 +133,23 @@ const QKEY = /^Q\d+[.:)]\s*/i;
 // the one it names recommended, the words before them its title (a sub-heading ask keeps its heading as the title)
 const inline = (a, head = true) => { const s = a.options ? null : inlineAlts(a.text);
   return s ? { ...a, ...(head && s.head ? { words: s.head } : {}), options: s.alts.map(o => ({ ...o, rec: o.key === s.rec })) } : a; };
+// AS1: "No recommendation: <why>" (or " - ") in a ruling's text = its asker has no pick, said as a fact (no_rec); with a marked option
+// too it is two answers - both dropped, two_answers kept for the done gate to name
+const NOREC = /\bno\s+recommendation\s*(?::|\s-)\s*(.+?)(?:[.!?](?=\s|$)|$)/i;
+const noRec = a => { const m = a.kind === 'ruling' && NOREC.exec(a.text); if (!m) return a;
+  return a.options?.some(o => o.rec) ? { ...a, options: a.options.map(o => ({ ...o, rec: false })), two_answers: true } : { ...a, no_rec: m[1].trim() }; };
 const ruling = (section, it) => inline({ kind: 'ruling', section, line: it.line, text: clean(it.text), ...askParts(it.text), ...(it.subs?.length ? { options: altsOf(it.subs) } : {}) });
 /**
  * ownerAsks(text) -> [{ kind: 'ruling' | 'stopped' | 'not-queued', section, line, text, words?, default?, alts?, stage?, briefs?, owner_only? }]
  * Every ask a NOTES / MERGE-NOTES / plan text makes of the owner: each top-level item of an ask section (or of the list after an ask
  * lead-in line; a section with no list = one ask; a section with sub-headings = one ask per sub-heading, its list its options; fenced
- * code blocks are no structure; an ask of an 'Owner-only questions' section or lead-in carries owner_only; a 'None.' body is no ask), the
+ * code blocks are no structure; an ask of an 'Owner-only questions' section or lead-in carries owner_only; a 'None.' body is no ask;
+ * "No recommendation: <why>" in a ruling's text gives no_rec, noRec), the
  * last outcome heading when it is STOPPED, and each 'not queued' line or section with the brief-*.md files it names.
  */
 export function ownerAsks(text) {
   const lines = unfenced(String(text ?? '').split(/\r?\n/)), heads = headsOf(lines), out = [], seen = new Set();
-  const push = (a) => { const k = `${a.kind}|${a.line}`; if (!seen.has(k) && !(a.kind === 'ruling' && NONE.test(a.text))) { seen.add(k); out.push(a); } };
+  const push = (a) => { const k = `${a.kind}|${a.line}`; if (!seen.has(k) && !(a.kind === 'ruling' && NONE.test(a.text))) { seen.add(k); out.push(noRec(a)); } };
   for (const h of heads) {
     const end = sectionEnd(lines, heads, h);
     if (NOT_QUEUED.test(h.text)) {

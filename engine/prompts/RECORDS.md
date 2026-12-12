@@ -59,7 +59,7 @@ Not security (any local process can write the file - same as today); it is consi
 
 ## 3.5 CLI (the agents' only interface; `norn` = `node <norn install>/engine/bin/norn.mjs`, on PATH after setup)
 ```
-norn rec add question --lane gen --title "..." --body-file f.md --option "a|...|cost" --option "b|..." --option "c|..." --recommend "a|why" --class ii --blocks gen   (the body: a lead sentence, then bullets; ids bare, backticks only for code - CHECKIN.md step 2)
+norn rec add question --lane gen --title "..." --body-file f.md --option "a|...|cost" --option "b|..." --option "c|..." --recommend "a|why" --class ii --blocks gen   (two or more options need --recommend or --no-recommend "<why>"; the body: a lead sentence, then bullets; ids bare, backticks only for code - CHECKIN.md step 2)
 norn rec add question --lane gen --title "..." --from-source "<plan.md>#<section>"   (every alternative the section lists, verbatim + its source)
 norn rec reply Q-n --text "..." [--option "a|..."]... [--propose "a|<the ruling in the owner's words>"]   (the controller in a Q's thread)
 norn rec add decision --lane relief --question "..." --choice "..." --why "..." --cost "..." --source "Tarboton 1997" [--answers Q-3] [--notify]
