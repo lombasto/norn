@@ -66,7 +66,10 @@ test('S8a (a) the checks at load: the two entries pass; each refused block with 
     [scr({ mcp: { file: 'C:/x.json' }, new: [SCRIPT] }), RegExp(`${at}\\.mcp\\.file must be a relative path inside the chat folder`)],
     [scr({ system: { file: 'thread.jsonl' } }), RegExp(`${at}\\.system\\.file thread\\.jsonl is a file Norn keeps in the chat folder`)],
     [scr({ mcp: { file: '.claude/settings.json' }, new: [SCRIPT] }), RegExp(`${at}\\.mcp\\.file \\.claude/settings\\.json is a file Norn keeps in the chat folder`)],
+    // the other spellings Windows opens a kept file by (a dot or a space at its end, a stream, a short name), and a path that names a folder
+    ...['thread.jsonl.', 'chat.lock ', 'thread.jsonl::$DATA', 'THREAD~1.JSO', 'sub/'].map(file => [scr({ system: { file } }), RegExp(`${at}\\.system\\.file must be a relative path inside the chat folder`)]),
     [scr({ mcp: { file: 'PACK.md' }, new: [SCRIPT] }), RegExp(`${at}\\.mcp\\.file is the file of chat\\.system too`)],
+    [scr({ mcp: { file: 'pack.md' }, new: [SCRIPT] }), RegExp(`${at}\\.mcp\\.file is the file of chat\\.system too`)],   // one file where names differ by case only
     [{ ...FAKE_CLI, caps: { chat: 'turns', chat_tools: 'prompt' } }, RegExp(`${at}: caps\\.chat_tools prompt is Claude Code's own \\(its permission prompt and its read hook\\); a cli entry says none`)],
     [{ ...BASE, model: 'm', caps: { chat_tools: 'off' } }, RegExp(`${at}: caps\\.chat_tools off is a claim Norn cannot check yet; a cli entry says none`)],
     [{ type: 'claude-compatible', base_url: 'https://x.example', api_key_env: 'K', model: 'm', chat: fc }, RegExp(`${at} is a key of a cli entry`)],
