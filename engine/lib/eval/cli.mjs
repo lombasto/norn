@@ -5,6 +5,8 @@ import path from 'node:path';
 import { replayReport } from './report.mjs';
 import { fail } from '../clierr.mjs';
 import { BUILT_IN } from '../models.mjs';
+import { BUILTIN } from '../executors.mjs';
+import { armOf } from '../floor.mjs';
 import { frozenContext, baselineActions, sampleTicks, evalPrompt, replayTick, scoreTick, tickContext, findBudget, summarize, guardHistory } from './checkin.mjs';
 
 export const EVAL_USAGE = 'norn eval checkin --state <COPY of a state dir> --out <dir> [--executor claude|codex-sol|codex-astra|<provider>] [--model M] [--effort E] [--exe F] [--since-h 48] [--until ISO] [--acted 30] [--idle 12] [--ticks RUN-a,RUN-b] [--max-calls N] [--concurrency 3] [--dry]    (--dry = sample + frozen-context sizes, no calls)\n'
@@ -26,6 +28,9 @@ function parse(argv) {
   return f;
 }
 
+// RM-b-106 S12: with no --model another built-in is replayed on its own default model (the model its check-in runs on: the arm the stamp
+// looks for); Claude Code and any other name on Claude's cheap id
+const replayModel = executor => (executor !== 'claude' && Object.hasOwn(BUILTIN, executor) ? BUILTIN[executor].model : BUILT_IN.defaults.claude_cheap);
 /** -> exit code. o.spawn / o.now for tests. */
 export async function evalCmd(argv, { out = s => process.stdout.write(s + '\n'), err = s => process.stderr.write(s + '\n'), spawn, now = Date.now(), liveStates = [] } = {}) {
   if (argv[0] === 'report') return reportCmd(argv.slice(1), { out, err });
@@ -48,7 +53,7 @@ export async function evalCmd(argv, { out = s => process.stdout.write(s + '\n'),
     const want = new Set(f.ticks.split(',').map(s => s.trim()));
     ticks = sampleTicks(runEvs, recEvs, { sinceMs: 0, untilMs: Infinity, maxActed: 1e9, idle: 1e9 }).filter(t => want.has(t.id));
   }
-  const executor = f.executor || 'claude', model = f.model || BUILT_IN.defaults.claude_cheap, effort = f.effort || 'medium', arm = `${executor}:${model}:${effort}`;
+  const executor = f.executor || 'claude', model = f.model || replayModel(executor), effort = f.effort || 'medium', arm = armOf({ executor, model, effort });
   fs.mkdirSync(outDir, { recursive: true });
   const resFile = path.join(outDir, 'results.jsonl');
   const done = new Set(fs.existsSync(resFile) ? readJsonl(resFile).filter(r => r.arm === arm && !r.error).map(r => r.tick) : []);
