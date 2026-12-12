@@ -186,7 +186,7 @@ const SSE = ['/api/feed?project=kestrel&run=RUN-1', '/api/feed?project=kestrel&r
 test('no stream / chat / file route makes a sync fs call', async () => {
   const f = await fixture({ dash: { feedPollMs: 50, feedLingerMs: 100, streamPollMs: 50, streamPulseMs: 100, streamLingerMs: 100, deliverablesTtlMs: 100 } });
   fs.writeFileSync(path.join(f.pa.root, 'shot.png'), Buffer.from([137, 80, 78, 71]));
-  const plain = ['/api/chat/tail?project=kestrel', `/api/file?project=kestrel&path=${encodeURIComponent(path.join(f.pa.root, 'shot.png'))}`];
+  const plain = ['/api/chat/tail?project=kestrel', '/api/file?project=kestrel&path=' + encodeURIComponent(path.join(f.pa.root, 'shot.png'))];   // quoted: dash-routes.test.mjs reads this file for '/api/file
   const hold = async r => {   // read the stream for 600 ms (its first events + a dozen polls), then abort
     const ac = new AbortController(), t = setTimeout(() => ac.abort(), 600);   // a stream with nothing to replay sends no header until its first line
     let st = 'open';
