@@ -51,9 +51,9 @@ test('R1 /model and /effort: a pick line, the next turn runs with it (same sessi
     const r = chat.send('/model s');
     assert.equal(r.command, 'model'); assert.equal(r.sent, false, 'a Norn command is never sent to the model');
     chat.send('/effort low');
-    assert.deepEqual(chatPick(lines(p)), { model: 'fake-s', effort: 'low' });
+    assert.deepEqual(chatPick(lines(p)), { executor: null, model: 'fake-s', effort: 'low' });
     const st = chat.status();
-    assert.equal(st.model, 'fake-s'); assert.equal(st.effort, 'low'); assert.deepEqual(st.defaults, { model: 'fake-m', effort: 'high' }); assert.deepEqual(st.pick, { model: 'fake-s', effort: 'low' });
+    assert.equal(st.model, 'fake-s'); assert.equal(st.effort, 'low'); assert.deepEqual(st.defaults, { model: 'fake-m', effort: 'high' }); assert.deepEqual(st.pick, { executor: null, model: 'fake-s', effort: 'low' });
     t = turnEnd(chat); chat.send('again'); await t;
     const starts = lines(p).filter(l => l.kind === 'start');
     assert.equal(starts.length, 2, 'the idle process started with the old model is replaced'); assert.equal(starts[1].model, 'fake-s'); assert.equal(starts[1].effort, 'low'); assert.equal(starts[1].resume, true, 'same session');
@@ -141,8 +141,14 @@ test('R1 server: a pick shows on /api/home as in use (with the Settings default 
     let r = await f.post('/api/chat/pick', { project: 'kestrel', model: 'claude-sonnet-5-5', effort: 'low' });
     assert.equal(r.status, 200, JSON.stringify(r.data));
     h = (await f.get('/api/home?project=kestrel')).data.status;
-    assert.equal(h.model, 'claude-sonnet-5-5'); assert.equal(h.effort, 'low'); assert.deepEqual(h.pick, { model: 'claude-sonnet-5-5', effort: 'low' }); assert.equal(h.defaults.model, def);
+    assert.equal(h.model, 'claude-sonnet-5-5'); assert.equal(h.effort, 'low'); assert.deepEqual(h.pick, { executor: null, model: 'claude-sonnet-5-5', effort: 'low' }); assert.equal(h.defaults.model, def);
     assert.equal((await f.post('/api/chat/pick', { project: 'kestrel', model: 'gpt-x' })).status, 400, 'a model the chat cannot run is a 400');
+    // S1: a pick may name an executor - one of the chat's choices (codex-sol has no chat: refused, with the choices named)
+    assert.deepEqual(h.choices.executors.map(c => c.name), ['claude']);
+    r = await f.post('/api/chat/pick', { project: 'kestrel', executor: 'codex-sol' });
+    assert.equal(r.status, 400); assert.match(JSON.stringify(r.data), /codex-sol is not an executor of this chat/);
+    r = await f.post('/api/chat/pick', { project: 'kestrel', executor: 'claude' });
+    assert.equal(r.status, 200, JSON.stringify(r.data)); assert.equal(r.data.status.pick.executor, 'claude'); assert.equal(r.data.status.model, 'claude-sonnet-5-5', 'the same executor keeps the model pick');
     r = await f.post('/api/chat/default', { project: 'kestrel' });
     assert.equal(r.status, 200, JSON.stringify(r.data));
     h = (await f.get('/api/home?project=kestrel')).data.status;
@@ -175,18 +181,28 @@ test("R1 Norn's command answers and typed commands render in the thread; the pic
   assert.match(html, /class="ev ev-norn"/); assert.ok(html.includes(`<div class="who">norn · ${fmtTime(TS)}</div>`), 'the who line: norn + the local time (cells.mjs fmtTime: a past day says its date)'); assert.match(html, /Norn chat commands:/);
 });
 const STATUS = { executor: 'claude', model: 'claude-sonnet-5-5', effort: 'low', pick: { model: 'claude-sonnet-5-5', effort: 'low' }, defaults: { model: 'claude-opus-5-5', effort: 'medium' },
-  choices: { models: ['claude-opus-5-5', 'claude-sonnet-5-5'], efforts: ['low', 'medium', 'high', 'xhigh'] }, raw_shell: 'off', commands: ['clear', 'norn-ping'],
+  choices: { models: ['claude-opus-5-5', 'claude-sonnet-5-5'], efforts: ['low', 'medium', 'high', 'xhigh'], executors: [{ name: 'claude', label: 'Claude Code', ok: true, models: ['claude-opus-5-5', 'claude-sonnet-5-5'], model: 'claude-opus-5-5' },
+    { name: 'other', label: 'other', ok: false, why: 'its key variable NORN_TEST_KEY is not set', models: ['other-model'], model: 'other-model' }, { name: 'third', label: 'third', ok: true, models: ['third-model'], model: 'third-model' }] }, raw_shell: 'off', commands: ['clear', 'norn-ping'],
   norn_commands: { model: 'the chat model', help: 'this list' } };
 test('R1 the picker on the chat bar: what is in use vs the Settings default, model + effort selects, apply, make default; the shell line in plain words opens its Settings row', () => {
   const html = chatHead(STATUS);
   assert.match(html, /<details class="hpick"/);
   assert.match(html, /<summary[^>]*>[\s\S]*Claude Code · sonnet[\s\S]*low/);
+  // S1: the executor select in front of the model select; a choice that cannot take the seat is disabled, its reason the title
+  assert.match(html, /<select id="pick-executor"[\s\S]*<option value="claude" selected>Claude Code<\/option>[\s\S]*<select id="pick-model"/);
+  assert.match(html, /<option value="other" disabled title="its key variable NORN_TEST_KEY is not set">other<\/option>/);
+  const third = chatHead({ ...STATUS, executor: 'third', model: 'third-model', pick: { executor: 'third', model: null, effort: null } });
+  assert.match(third, /<summary[^>]*>[\s\S]*third · third/, "the chip: a typed executor's own name");
+  assert.match(third, /<select id="pick-model"><option value="third-model" selected>/, "the model select: the picked executor's models");
   assert.match(html, /<select id="pick-model"[\s\S]*<option value="claude-sonnet-5-5" selected>/); assert.match(html, /<select id="pick-effort"[\s\S]*<option value="low" selected>/);
   assert.match(html, /data-act="chat-pick"/); assert.match(html, /data-act="chat-default"(?![^>]*disabled)/, 'a pick can become the default');
   assert.match(html, /picked for this chat[\s\S]*Settings default: opus · medium/);
   assert.doesNotMatch(html, /acts through Norn verbs/, 'the old jargon line is gone');
   assert.match(html, /data-act="open-setting" data-setting="chat_raw_shell"[^>]*><svg[^]*?<\/svg>[^<]*no shell, no file edits/);
   assert.match(html, /hpick[\s\S]*cannot run shell commands or edit files[\s\S]*paired phone/, 'the picker area says it in full');
+  // RM-b-106 S1 r2: a new executor carries nothing over (until S3): the picker says so, not that the conversation goes on
+  assert.match(html, /A new model or effort keeps the conversation\. A new executor starts a fresh session: nothing is carried over\. In the box: \/model, \/effort - and \/ for every command\./);
+  assert.doesNotMatch(html, /conversation goes on under/, 'the old sentence is gone');
   const def = chatHead({ ...STATUS, pick: null, model: 'claude-opus-5-5', effort: 'medium' });
   assert.match(def, /data-act="chat-default"[^>]*disabled/); assert.match(def, /the Settings default/);
   assert.match(shellLine('ask').long, /only after you approve each one/); assert.match(shellLine('on').long, /with no tap/);

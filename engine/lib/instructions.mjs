@@ -297,9 +297,11 @@ export function sessionsOn(state, p, day = new Date().toISOString().slice(0, 10)
     if (fam === 'cli') fam = cliFam[entry?.preset || ex]?.family ?? ex;
     out.push({ run: it.id, kind: d.kind === 'checkin' ? 'checkin' : 'worker', family: fam, executor: ex, agent: d.agent ?? null, tick: d.tick_class || 'major', role: d.kind === 'checkin' ? 'checkin' : roleOfSpec({ lane: d.lane }), memory: d.memory !== 'off' });
   }
+  const segEx = new Map();   // RM-b-106 S1: a chat process is counted under its segment's executor (the segment line names it; a typed one's family by its entry)
   for (const l of (readText(threadFile(state)) || '').split('\n')) {
     let j; try { j = JSON.parse(l); } catch { continue; }
-    if (j?.kind === 'start' && String(j.ts).slice(0, 10) === day) out.push({ kind: 'chat', family: 'claude', executor: 'claude', agent: null, tick: null });
+    if (j?.kind === 'segment') segEx.set(j.n, j.executor);
+    if (j?.kind === 'start' && String(j.ts).slice(0, 10) === day) { const ex = segEx.get(j.seg) ?? null; out.push({ kind: 'chat', family: ex && harnessOf(ex, p?.executors?.[ex]), executor: ex, agent: null, tick: null }); }
   }
   return out;
 }

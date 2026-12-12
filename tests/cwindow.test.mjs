@@ -594,10 +594,10 @@ test('X2b Use from the next turn posts /api/chat/pick from the window', async ()
   assert.equal(h.cw.fed?.model, 'claude-sonnet-5-5', 'the window\'s status (its feed) is what pickDirty compares against');
   const html = fs.readFileSync(path.join(DASH, 'index.html'), 'utf8');
   assert.match(html, /const pickOf = k => \$\(`#pick-\$\{k\}`\)/, 'pickDirty / pickNow read the window\'s picker');
-  assert.match(html, /const pickNow = \(\) => post\('\/api\/chat\/pick', \{ project: cwin\.shows, model: pickOf\('model'\)\.value, effort: pickOf\('effort'\)\.value \}\)/, 'and post the window\'s choice');
+  assert.match(html, /const pickNow = \(\) => \{ const ex = pickOf\('executor'\)\?\.value, sw = !!ex && ex !== pickSt\(\)\?\.executor;\s*return post\('\/api\/chat\/pick', \{ project: cwin\.shows, \.\.\.\(sw \? \{ executor: ex \} : \{ model: pickOf\('model'\)\.value \}\), effort: pickOf\('effort'\)\.value \}\); \};/, 'and post the window\'s choice: its project, the executor when it changed (else the model), the effort');
   assert.match(html, /pickSt = \(\) => cwin\.fed/, 'the Make-default button is judged against the window\'s status');
   assert.match(html, /if \(d\.act === 'chat-pick'\) \{ act\(async \(\) => \{ await pickNow\(\); cwin\.feedPoke\(\); \}\)/, 'the window reads its feed again after a pick (its chip shows the new model)');
-  assert.match(html, /\/\^pick-\(model\|effort\)\$\/\.test\(e\.target\.id\)/, 'a change in the picker re-judges Make default');
+  assert.match(html, /\/\^pick-\(executor\|model\|effort\)\$\/\.test\(e\.target\.id\)/, 'a change in the picker (executor, model, effort) re-judges Make default');
   // a feed redraw while the picker is open keeps what he chose in the selects (the page's homeKeep rule)
   const sel = { id: 'pick-model', value: 'claude-opus-5-5' }, dt = { open: true };
   const g = mk({ view: spyView(), home: async () => ({ ...FEED, status: PST }) });
@@ -705,7 +705,7 @@ test('M1b picking another project in the window\'s head shows that project\'s co
   const html = fs.readFileSync(path.join(DASH, 'index.html'), 'utf8'), on = html.slice(html.indexOf('open: p =>'), html.indexOf('\n', html.indexOf('open: p =>')));
   assert.match(on, /chatView\.open\(p\)[^\n]*cwStream\(p\)/, 'the window\'s chat mount re-pointed, its live lines with it'); assert.doesNotMatch(on, /S\.project =|render\(|goTo\(|history\./, 'the page stays where it is');
   assert.match(html, /post\('\/api\/chat\/send', \{ project: cwin\.shows, text \}\)/, 'his words go to the project the window shows');
-  assert.match(html, /const pickNow = \(\) => post\('\/api\/chat\/pick', \{ project: cwin\.shows,/, 'the picker sets the window\'s project\'s model');
+  assert.match(html, /const pickNow = [^\n]*\n\s*return post\('\/api\/chat\/pick', \{ project: cwin\.shows,/, 'the picker\'s post names the window\'s project (cwin.shows)');
   assert.match(html, /post\('\/api\/chat\/default', \{ project: cwin\.shows \}\)/);
   // its live lines: the page's stream is the header's one project, so another project's lines ride a stream of its own while the two differ
   const ws = html.slice(html.indexOf('function cwStream'), html.indexOf('\n}', html.indexOf('function cwStream')));

@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { buildCommand } from '../engine/lib/runs.mjs';
 import { probeCommand } from '../engine/lib/probe.mjs';
 import { BUILTIN } from '../engine/lib/executors.mjs';
-import { ADAPTERS, adapterFor, harnessOf } from '../engine/lib/harness/index.mjs';
+import { ADAPTERS, adapterFor, chatExecutors } from '../engine/lib/harness/index.mjs';
 import { settingsFor, withDefaults } from '../engine/lib/policy.mjs';
 import { BASE, CASES, PROBES, MACHINE, GROK, stable } from './helpers/command-matrix.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
@@ -110,11 +110,12 @@ test('detect: exe + version from the machine, null when the family has no exe', 
 
 // CHECKIN-V2 piece 4 (H7 trial): the check-in executors = the built-ins whose adapter attaches MCP (caps.mcp); a non-claude
 // check-in runs only under checkin_executor_trial and falls back to claude on a non-DONE tick (recorded: fallback_of)
-test('Settings: checkin_executor lists the MCP-capable built-ins (claude, codex-*; not fake); chat stays claude; checkin_executor_trial off', () => {
+test('Settings: checkin_executor lists the MCP-capable built-ins (claude, codex-*; not fake); the chat row is computed; checkin_executor_trial off', () => {
   const rows = Object.fromEntries(settingsFor().map(s => [s.key, s]));
   assert.deepEqual([...rows.checkin_executor.options].sort(), ['claude', 'codex-astra', 'codex-sol']);
   for (const n of rows.checkin_executor.options) assert.notEqual(ADAPTERS[BUILTIN[n].harness].caps.mcp, 'none', n);
-  assert.deepEqual(rows.chat_executor.options, ['claude'], 'the chat on adapters is H5, not this trial');
+  assert.deepEqual(rows.chat_executor.options, chatExecutors().filter(c => !c.typed).map(c => c.name), 'the chat row: the built-ins that speak chat (computed)');
+  assert.ok(rows.chat_executor.options.includes('claude') && !rows.chat_executor.options.includes('codex-sol'));
   assert.equal(rows.checkin_executor_trial.type, 'bool'); assert.equal(rows.checkin_executor_trial.recommended, 'off');
   assert.equal(withDefaults({}).checkin_executor_trial, false);
 });
