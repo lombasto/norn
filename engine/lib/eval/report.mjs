@@ -52,6 +52,3 @@ export function replayReport(rows, o = {}) {
   return { project: o.project ?? null, at: o.at ?? null, arms, classes: cls, arms_total: arms.map(a => total.get(a)), disagreements, choices,
     ticks: [...ticks.values()].sort((a, b) => String(a.ts).localeCompare(String(b.ts))) };
 }
-
-/** Where the Spend page reads a project's replay report (`norn eval report --write`): a report beside the state, never a record. */
-export const replayReportFile = state => `${state}/eval/checkin-replay.json`;

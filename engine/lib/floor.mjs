@@ -8,7 +8,10 @@
 //   - the check-in prompt (tick.mjs policyLine) and the generated policy lines name it
 // Check-ins and the controller chat are not workers: their own model settings stand. Only Claude models are compared; a run on another
 // family (codex, a typed executor's own model, fake) is left as it is.
+// RM-b-106 S12: a check-in on a model the floor does not rank is judged by a replay score of its executor and model, else not judged
+// (checkinJudged); the replay report's path and arm form live here so the stamp (records.mjs) reads them with no import cycle.
 import { loadCatalogue, modelInfo } from './models.mjs';
+import { readJsonS } from './fsnap.mjs';
 
 export const EFFORT_ORDER = ['low', 'medium', 'high', 'xhigh'];
 /**
@@ -66,7 +69,8 @@ export function raiseToFloor({ model, effort } = {}, f) {
 // Sonnet 5.5 since Q-a-111, 2026-12-01: a check-in on Haiku or at low effort is still flagged).
 // Fixed, not a setting. Unlike the worker floor it never refuses or raises (a check-in keeps its own model): the settings review flags
 // a checkin_model / checkin_effort below it (policy checkinBelowFloor), the dashboard shows a notice while one is in force, and a
-// decision a check-in run below it records is marked (records.mjs made_under.below_floor).
+// decision a check-in run below it records is marked (records.mjs made_under.below_floor). It ranks Claude models only: another
+// vendor's model is "not judged" (Q-b-184 a) until a replay score exists (checkinJudged), never refused.
 export const CHECKIN_FLOOR = { model: 'claude-sonnet-5-5', effort: 'medium' };
 export const CHECKIN_FLOOR_TEXT = `the check-in floor (${CHECKIN_FLOOR.model}, effort ${CHECKIN_FLOOR.effort})`;
 /** a check-in's { model, effort } below CHECKIN_FLOOR: [{ kind: 'model' | 'effort', value, to }] (the effort only on a Claude model) */
@@ -76,5 +80,15 @@ export function checkinBelow({ model, effort } = {}) {
   if (claudeRank(model) && effortBelow(effort, CHECKIN_FLOOR.effort)) out.push({ kind: 'effort', value: effort, to: CHECKIN_FLOOR.effort });
   return out;
 }
+/** Where `norn eval report --write` puts a project's replay report (the Spend page and the stamp read it): beside the state, never a record. */
+export const replayReportFile = state => `${state}/eval/checkin-replay.json`;
+/** a replay arm's one form, executor:model:effort, and back (split at the first and the last colon: a model id may hold one) */
+export const armOf = ({ executor, model, effort }) => `${executor}:${model}:${effort}`;
+export const armParts = a => { const s = String(a), i = s.indexOf(':'), j = s.lastIndexOf(':'); return { executor: s.slice(0, i), model: s.slice(i + 1, j), effort: s.slice(j + 1) }; };
+/** the executor:model of each arm of report `rep` with a scored tick (not every tick an error), at any effort: a Set (empty for none) */
+export const replayScores = rep => new Set((rep?.arms_total || []).filter(t => (t.ticks || 0) - (t.errors || 0) > 0).map(t => { const a = armParts(t.arm); return `${a.executor}:${a.model}`; }));
+export const replayScoresOf = state => replayScores(readJsonS(replayReportFile(state)));
+/** how a check-in on { executor, model } is judged: 'floor' (a Claude model the floor ranks), 'replay' (scores holds executor:model), 'none' */
+export const checkinJudged = ({ executor, model } = {}, scores) => (claudeRank(model) ? 'floor' : scores?.has(`${executor}:${model}`) ? 'replay' : 'none');
 /** the run kinds the floor binds: every run except a check-in (its own checkin_model / checkin_effort) */
 export const floorBinds = o => o?.kind !== 'checkin';
