@@ -142,9 +142,14 @@ export async function fixture(extra = {}) {
   const closeMs = extra.closeMs ?? 15000;
   const feedsClosed = async step => { const open = `${app.feeds.tailers()} tailer(s) polling, ${app.feeds.clients()} feed client(s)`;
     if (!await timed(app.feeds.close().then(() => true), closeMs, false)) throw new Error(`${step}: the feed hub did not close within ${closeMs / 1000} s: a tick or join still mid-read (${open} when the close began)`); };
-  const restart = async () => { await feedsClosed('restart');
-    if (!await timed(app.close().then(() => true), closeMs, false)) { const n = await new Promise(r => app.server.getConnections((e, c) => r(c)));
-      app.server.closeAllConnections(); throw new Error(`restart: the dashboard did not close within ${closeMs / 1000} s: ${n} connection(s) still open on it`); }
+  // dash-close-kids S1 (RM-b-107): done() awaited app.close() with no bound - a child whose `close` never came held a file to the cap
+  // with no row named. Both fail in closeMs naming the children still in the dashboard's kids, by their command, and the connections,
+  // and close the server (its listener would hold the file)
+  const appClosed = async step => { if (await timed(app.close().then(() => true), closeMs, false)) return;
+    const n = await new Promise(r => app.server.getConnections((e, c) => r(c))), ks = [...app.kids].map(c => cut2([path.basename(c.spawnfile).replace(/\.exe$/i, ''), ...c.spawnargs.slice(1)].join(' ')).slice(0, 80));
+    app.server.closeAllConnections(); app.server.close();
+    throw new Error(`${step}: the dashboard did not close within ${closeMs / 1000} s: ${ks.length} child(ren) still running (${ks.join('; ') || 'none'}), ${n} connection(s) still open on it`); };
+  const restart = async () => { await feedsClosed('restart'); await appClosed('restart');
     app = createDashboard(dashOpts);
     await new Promise((r, j) => { app.server.once('error', j); app.server.listen(port, '127.0.0.1', r); }); };
   // CI-44593815866: one connection per request (agent: false), never a pooled one - this server shares the test's event loop, so a
@@ -160,7 +165,7 @@ export async function fixture(extra = {}) {
     // One that does not settle fails done() after the server is closed (its listener would hold the file to the cap); the read it
     // still holds would fail the rmSync on Windows (EPERM), so the dir is left (a file's after(cleanTmp) removes it). inbox-hang S2 (CI
     // 48201374648, the rmSync EPERM on state/kestrel after both had ended): the stream hub's poll mid-read was not awaited; app.close now awaits it (stream.mjs close)
-    const e = await feedsClosed('done').then(() => null, x => x); await app.close(); if (e) throw e;
+    const e = await feedsClosed('done').then(() => null, x => x); await appClosed('done'); if (e) throw e;
     fs.rmSync(root, { recursive: true, force: true }); })();
   const left = { at, done }; open.add(left);
   return { get app() { return app; }, restart, root, pa, pb, url, ledgerDir, get, post, counts, budgetFile, target, rules, done };

@@ -2,13 +2,16 @@
 // rmSync failed EPERM on state/kestrel. The machine-wide refresher starts children at boot (`norn deliverables --state`, plan, road, git;
 // the deliverables child writes its cache into the state folder) and the store polls hold logs open; close() left both running. Here
 // close() must leave no child, no pending fs request and no open file: what Windows refuses to delete under, on every platform.
-import test from 'node:test';
+import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { record } from '../engine/lib/records.mjs';
+import { loadFolder } from '../engine/lib/folder.mjs';
 import { fixture, SID } from './helpers/dash-fixture.mjs';
+import { mkTmp } from './helpers/tmp.mjs';
+import { timed } from './helpers/race.mjs';
 
 // the handles that hold a path open: a child process (its cwd, the files it writes) and an fs request or file handle mid-flight
 const holding = () => process.getActiveResourcesInfo().filter(r => /^(ProcessWrap|FSReq|FileHandle)/.test(r));
@@ -40,4 +43,53 @@ test('close() after a replayed feed (/api/feed?full=1 on an exited run): no hand
   assert.deepEqual(holding(), [], 'close() returned with these still open');
   fs.rmSync(f.root, { recursive: true });
   assert.equal(fs.existsSync(f.root), false);
+});
+
+// dash-close-kids S1 (RM-b-107): a `git` killed ~100-150 ms after its spawn on Windows (the Git\cmd wrapper) leaves its inner git.exe
+// suspended holding the child's stdio pipes: Node sends the child's `exit` but never its `close`, and close() waited for `close` with no
+// bound. The same on every platform: a node child that hands its stdio to a detached grandchild and waits; the grandchild sleeps
+// (CHILD's argv: the file it writes the grandchild's pid to). A row's own timeout is what a hang hits; `after` ends every grandchild
+const CHILD = "const { spawn } = require('node:child_process'); const g = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], { detached: true, stdio: 'inherit' }); require('node:fs').writeFileSync(process.argv[1], String(g.pid)); setInterval(() => {}, 1000);";
+const ROUTES = await loadFolder(new URL('../engine/dash/routes/', import.meta.url)), grandkids = new Set();
+after(() => { for (const p of grandkids) try { process.kill(p); } catch { /* the row already ended it (ESRCH): the next pid is tried */ } });
+const alive = pid => { try { process.kill(pid, 0); return true; } catch { /* signal 0 failed: no such process (ESRCH), so it is gone */ return false; } };
+// a fixture whose dashboard hands its context to the row (o.routes: a list in loadFolder's shape), and a grandchild-holding child started
+// through cx.kid or cx.run: its promise, the ChildProcess and the grandchild's pid once both run
+const withCx = async () => { let cx; const f = await fixture({ dash: { routes: [...ROUTES, { name: 'probe', file: 'probe.mjs', mod: { default: c => { cx = c; return {}; } } }] } }); return { f, cx }; };
+const holdingKid = async (start, kids) => {
+  const pidFile = path.join(mkTmp('dash-kid-'), 'grandchild.pid'), before = new Set(kids), p = start(process.execPath, ['-e', CHILD, pidFile]).then(v => ({ v }), e => ({ e }));
+  const child = [...kids].find(c => !before.has(c));
+  while (!fs.existsSync(pidFile) || !fs.readFileSync(pidFile, 'utf8')) await new Promise(r => setTimeout(r, 20));
+  const gpid = Number(fs.readFileSync(pidFile, 'utf8')); grandkids.add(gpid); return { p, child, gpid };
+};
+// the handles of that child left in this process: the ChildProcess itself and its three stdio pipes
+const heldOf = c => process._getActiveHandles().filter(h => h === c || [c.stdin, c.stdout, c.stderr].includes(h)).map(h => h === c ? 'ChildProcess' : h === c.stdin ? 'stdin' : h === c.stdout ? 'stdout' : 'stderr');
+
+test('close() returns while a killed child\'s grandchild still holds its pipes (its exit, not its close, ends the wait)', { timeout: 30000 }, async () => {
+  const { f, cx } = await withCx(), { gpid } = await holdingKid(cx.kid, cx.kids);
+  await f.app.feeds.close(); await f.app.close();
+  assert.equal(alive(gpid), true, 'the grandchild was still alive when close() resolved');
+  process.kill(gpid); await f.done();
+});
+
+test('after that close() the process holds nothing of the child and its promise is rejected, saying the dashboard closed', { timeout: 30000 }, async () => {
+  const { f, cx } = await withCx(), { p, child, gpid } = await holdingKid(cx.kid, cx.kids);
+  await f.app.feeds.close(); await timed(f.app.close(), 5000);   // bounded: the row above is the one for a close that does not return
+  await new Promise(r => setTimeout(r, 0));   // a destroyed pipe's handle is released in the loop's close phase
+  assert.deepEqual(heldOf(child), [], 'close() returned with these of the child still open');
+  assert.equal(cx.kids.size, 0, 'kids emptied');
+  const r = await timed(p, 5000, 'pending');
+  assert.notEqual(r, 'pending', 'the helper\'s promise for the child settled'); assert.match(r.e?.message ?? '', /dashboard closed/);
+  process.kill(gpid); await f.done();
+});
+
+test('run\'s timeout frees the child\'s pipes: no handle of it once its promise rejected, though the grandchild lives', { timeout: 30000 }, async () => {
+  const { f, cx } = await withCx(), mine = new Set(), { p, child, gpid } = await holdingKid((exe, args) => cx.run(exe, args, { timeout: 1500, kids: mine }), mine);
+  assert.match((await p).e?.message ?? '', /timed out/);
+  await timed(new Promise(r => (mine.size ? child.once('close', r) : r())), 5000);   // the pipes are destroyed at exit; their close comes in a turn or two
+  await new Promise(r => setTimeout(r, 0));
+  assert.equal(alive(gpid), true, 'the grandchild still runs');
+  assert.deepEqual(heldOf(child), [], 'the timed-out child\'s handles still open');
+  assert.equal(mine.size, 0, 'kids emptied');
+  process.kill(gpid); await f.done();
 });
