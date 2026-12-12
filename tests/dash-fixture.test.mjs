@@ -43,7 +43,8 @@ test('the fixture: an app.close that never settles fails done within the bound, 
   f.app.kids.add(c); f.app.close = () => new Promise(() => { /* a child whose close never comes */ });
   try {
     const d = await timed(f.done().then(() => 'done', e => e.message), 10000, 'HUNG');
-    assert.match(d, /^done: the dashboard did not close within 0\.5 s: 1 child\(ren\) still running \(node -e setTimeout/, d);
+    // the boot refresher's own children (norn deliverables, road) may still be in kids beside the row's: the count is not fixed
+    assert.match(d, /^done: the dashboard did not close within 0\.5 s: \d+ child\(ren\) still running \(.*node -e setTimeout/, d);
     assert.match(d, /, \d+ connection\(s\) still open on it$/, d);
     assert.equal(f.app.server.listening, false, 'done() closed the server all the same');
   } finally { c.kill(); f.app.kids.delete(c); f.app.close = real; await real(); fs.rmSync(f.root, { recursive: true, force: true }); }
