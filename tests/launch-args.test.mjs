@@ -18,6 +18,9 @@ import { parseAfter } from '../engine/lib/after.mjs';
 import { knownExecutors, knownModels, launchArgsRefusal, modelOfferNote } from '../engine/lib/launchargs.mjs';
 import { renderCheckin } from '../engine/lib/tick.mjs';
 import { BUILT_IN } from '../engine/lib/models.mjs';
+import { META_BIN } from '../engine/lib/rustbin.mjs';
+import { fwd } from '../engine/lib/config.mjs';
+import { chatReadSettings } from '../engine/lib/chatact.mjs';
 
 // CI 47668235636 (ENOTEMPTY in cleanTmp, Windows): a queued `norn run` returns at once and leaves a detached `norn fill` (cmd/shared.mjs
 // fillOutside) that writes META-QUEUE.md, mq/fill.json and views/ into the sandbox ~0.6 s later. Every CLI result passes through
@@ -320,10 +323,13 @@ const GOLD_RUN = ['-p', 'x', '--model', 'claude-opus-5-5', '--effort', 'medium',
 const GOLD_LEAN = ['--strict-mcp-config', '--setting-sources', 'project,local', '--exclude-dynamic-system-prompt-sections', '--disallowedTools', 'Artifact,Workflow,ScheduleWakeup,ReportFindings'];
 // the chat row carries --include-partial-messages since controller-window L1 (the live channel) and --replay-user-messages since W3; the run rows stay as of 4a47ccf5
 const GOLD_CHAT = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--replay-user-messages', '--model', 'm', '--effort', 'e', '--session-id', 's', '--disallowedTools'];
+// chat-read-guard S1: every chat carries the read hook in its one --settings; its program names this machine's node and Norn (<node>, <norn>)
+const GOLD_HOOK = ['--settings', '{"hooks":{"PreToolUse":[{"matcher":"Read|Grep|Glob|LS|NotebookRead","hooks":[{"type":"command","command":"<node>","args":["<norn>","read-guard"],"timeout":30,"onFailure":"block"}]}]}}'];
+const placed = args => args.map(a => a.split(fwd(process.execPath)).join('<node>').split(fwd(META_BIN)).join('<norn>'));
 const GOLD = {
-  full: { work: GOLD_RUN, 'merge-work': GOLD_RUN, checkin: GOLD_RUN, chat: [...GOLD_CHAT, 'Bash,PowerShell,Edit,Write,NotebookEdit,Agent', '--strict-mcp-config'] },
+  full: { work: GOLD_RUN, 'merge-work': GOLD_RUN, checkin: GOLD_RUN, chat: [...GOLD_CHAT, 'Bash,PowerShell,Edit,Write,NotebookEdit,Agent', '--strict-mcp-config', ...GOLD_HOOK] },
   lean: { work: [...GOLD_RUN, ...GOLD_LEAN], 'merge-work': [...GOLD_RUN, ...GOLD_LEAN], checkin: [...GOLD_RUN, ...GOLD_LEAN],
-    chat: [...GOLD_CHAT, 'Bash,PowerShell,Edit,Write,NotebookEdit,Agent,Artifact,Workflow,ScheduleWakeup,ReportFindings', '--strict-mcp-config', '--setting-sources', 'project,local', '--exclude-dynamic-system-prompt-sections'] },
+    chat: [...GOLD_CHAT, 'Bash,PowerShell,Edit,Write,NotebookEdit,Agent,Artifact,Workflow,ScheduleWakeup,ReportFindings', '--strict-mcp-config', '--setting-sources', 'project,local', '--exclude-dynamic-system-prompt-sections', ...GOLD_HOOK] },
 };
 test('golden: a project without the new launch keys gets byte-same arguments for full and lean (worker, merge, check-in, chat)', () => {
   const claudeDir = mkTmp('meta-launch-gold-'), worktree = mkTmp('meta-launch-gold-wt-');
@@ -333,7 +339,7 @@ test('golden: a project without the new launch keys gets byte-same arguments for
       assert.deepEqual(claude.command({ ...GOLD_O, profile }).args, GOLD[name][lane], `${name} ${lane}`);
     }
     assert.deepEqual(claude.command({ ...GOLD_O, profile: profileOf(policy, 'checkin') }).args, GOLD[name].checkin, `${name} checkin`);
-    assert.deepEqual(claude.chatCommand({ exe: 'claude', model: 'm', effort: 'e', session_id: 's', profile: profileOf(policy, 'chat') }).args, GOLD[name].chat, `${name} chat`);
+    assert.deepEqual(placed(claude.chatCommand({ exe: 'claude', model: 'm', effort: 'e', session_id: 's', profile: profileOf(policy, 'chat'), readGuard: chatReadSettings() }).args), GOLD[name].chat, `${name} chat`);
   }
 });
 

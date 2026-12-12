@@ -14,6 +14,7 @@ import { loadState } from './records.mjs';
 import { realPath, fwd } from './config.mjs';
 import { casesOf } from './intents.mjs';
 import { applyNeed, COL_ID_RE } from './collide.mjs';   // COL_ID_RE: the CLI's case id rule, so a chat act takes COL-<home>-n too
+import { META_BIN } from './rustbin.mjs';   // the Norn CLI file: the chat's read hook starts it (chatReadSettings)
 
 export const APPROVAL_MS = 30 * 60000;   // SPEC sec. 3 tier 2: waits 30 min, then denies and pings you
 export const chatDir = state => path.join(state, 'chat');
@@ -97,8 +98,15 @@ export function tierOf(tool, a = {}, o = {}) {
   if (tool === 'norn_cli') return cliPlan(a.args, o).tier;
   return ACT.has(tool) ? 1 : 3;
 }
-// the CLI's own tools, as its permission prompt (--permission-prompt-tool -> norn_approve) names them
-const FILE_RO = new Set(['Read', 'Grep', 'Glob', 'LS', 'NotebookRead']);
+// the CLI's own tools, as its permission prompt (--permission-prompt-tool -> norn_approve) and its hooks name them; FILE_RO is also the
+// matcher of the chat's read hook (harness/claude.mjs chatCommand -> norn read-guard): the one list of the read tools
+export const FILE_RO = new Set(['Read', 'Grep', 'Glob', 'LS', 'NotebookRead']);
+// chat-read-guard S1: the CLI asks no leave for a read inside its working folders (the chat folder, the project root), so norn_approve
+// never sees it. The chat's PreToolUse hook runs the same rule on every call of the read tools (norn read-guard -> readRefusal), in the
+// exec form of rustbin hookEntry (this node + norn.mjs, no shell). Not norn-hook: its fast path cannot judge a read, and a chat makes few
+// calls. onFailure block: a hook that cannot run refuses the read. chat.mjs gives it to the adapter's chatCommand (o.readGuard)
+export const chatReadSettings = () => ({ hooks: { PreToolUse: [{ matcher: [...FILE_RO].join('|'),
+  hooks: [{ type: 'command', command: fwd(process.execPath), args: [fwd(META_BIN), 'read-guard'], timeout: 30, onFailure: 'block' }] }] } });
 const RAW = new Set(['Bash', 'PowerShell', 'Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'Agent', 'Task', 'BashOutput', 'KillShell', 'KillBash']);
 /** -> { tier, decide: allow | deny | ask, why? }. Norn's own tools are allowed here: the Norn server gates their tier itself.
  *  input: the tool's input - a read tool is judged by the real path it reaches (S0); cwd: the chat's own working folder */

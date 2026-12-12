@@ -260,10 +260,11 @@ function liveEvents(e) {
  * Read-only file tools (the shell / edit / subagent tools refused), MCP only from --mcp-config and its tools allowed without a prompt
  * (C3 adds the approval tool). o: { exe, model, effort, session_id, resume?, mcp? { name, command, args }, system? (the role pack),
  * cwd, addDirs?, rawShell? off | ask | on (C5 Settings: off = the shell / edit tools refused by flag; ask / on = they reach the permission
- * prompt, where norn_approve shows a card or allows) } -> { exe, args, cwd, stdin: 'stream' }.
+ * prompt, where norn_approve shows a card or allows), readGuard (chatact chatReadSettings: the read hook) } -> { exe, args, cwd, stdin: 'stream' }.
  */
 function chatCommand(o) {
   if (!o.session_id) throw new Error('chat needs a session_id');
+  if (!o.readGuard?.hooks?.PreToolUse) throw new Error('chat needs its read hook (readGuard: chatact chatReadSettings) - no chat starts without it');
   // META-CONTROLLER C3: every prompt of the CLI goes to the owner's approval card (C0 fact 2: the tool is called in -p mode)
   const mcp = o.mcp ? ['--mcp-config', JSON.stringify({ mcpServers: { [o.mcp.name]: { command: o.mcp.command, args: o.mcp.args } } }), '--allowedTools', `mcp__${o.mcp.name}`,
     '--permission-prompt-tool', `mcp__${o.mcp.name}__norn_approve`] : [];
@@ -273,13 +274,15 @@ function chatCommand(o) {
   return { exe: o.exe, cwd: o.cwd, stdin: 'stream', args: ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--replay-user-messages',
     '--model', o.model, '--effort', o.effort, ...(o.resume ? ['--resume', o.session_id] : ['--session-id', o.session_id]),
     ...chatOwn, ...(o.system ? ['--append-system-prompt', o.system] : []),
-    ...(o.addDirs || []).flatMap(d => ['--add-dir', d]), ...chatExtra, ...chatSettings(o.profile)],
+    ...(o.addDirs || []).flatMap(d => ['--add-dir', d]), ...chatExtra, ...chatSettings(o)],
     // a tier-2 call waits up to 30 min for the owner's tap: the CLI's MCP tool timeout must outlast it
     ...(o.mcp ? { env: { MCP_TOOL_TIMEOUT: String(CHAT_TOOL_TIMEOUT_MS) } } : {}) };
 }
 const CHAT_TOOL_TIMEOUT_MS = 35 * 60000;
-// the chat has no --settings of its own: the profile's settings switches ride one only when it sets any
-const chatSettings = p => { const s = profileSettings(p); return Object.keys(s).length ? ['--settings', JSON.stringify(s)] : []; };
+// chat-read-guard S1: one --settings per chat - the profile's settings switches and o.readGuard, the read hook (chatact chatReadSettings:
+// every call of the CLI's read tools is judged, inside the working folders too). The caller gives it: chatact.mjs reaches models.mjs,
+// which reads this adapter at load, so this module cannot import it
+const chatSettings = o => ['--settings', JSON.stringify({ ...profileSettings(o.profile), ...o.readGuard })];
 
 /**
  * Live feed: the run's transcript <projects_dir>/<proj>/<session_id>.jsonl, incremental by byte offset; a run without one

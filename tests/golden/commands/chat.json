@@ -30,7 +30,9 @@
    "--append-system-prompt",
    "ROLE PACK",
    "--add-dir",
-   "/r/root"
+   "/r/root",
+   "--settings",
+   "{\"hooks\":{\"PreToolUse\":[{\"matcher\":\"Read|Grep|Glob|LS|NotebookRead\",\"hooks\":[{\"type\":\"command\",\"command\":\"<node>\",\"args\":[\"<norn>\",\"read-guard\"],\"timeout\":30,\"onFailure\":\"block\"}]}]}}"
   ],
   "env": {
    "MCP_TOOL_TIMEOUT": "2100000"
@@ -67,7 +69,9 @@
    "--append-system-prompt",
    "ROLE PACK",
    "--add-dir",
-   "/r/root"
+   "/r/root",
+   "--settings",
+   "{\"hooks\":{\"PreToolUse\":[{\"matcher\":\"Read|Grep|Glob|LS|NotebookRead\",\"hooks\":[{\"type\":\"command\",\"command\":\"<node>\",\"args\":[\"<norn>\",\"read-guard\"],\"timeout\":30,\"onFailure\":\"block\"}]}]}}"
   ],
   "env": {
    "MCP_TOOL_TIMEOUT": "2100000"
@@ -96,7 +100,9 @@
    "Bash,PowerShell,Edit,Write,NotebookEdit,Agent",
    "--strict-mcp-config",
    "--append-system-prompt",
-   "ROLE PACK"
+   "ROLE PACK",
+   "--settings",
+   "{\"hooks\":{\"PreToolUse\":[{\"matcher\":\"Read|Grep|Glob|LS|NotebookRead\",\"hooks\":[{\"type\":\"command\",\"command\":\"<node>\",\"args\":[\"<norn>\",\"read-guard\"],\"timeout\":30,\"onFailure\":\"block\"}]}]}}"
   ]
  },
  "fake": {
