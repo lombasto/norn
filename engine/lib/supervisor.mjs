@@ -555,13 +555,21 @@ function authExit(auth, data) {
 }
 
 // RM-b-106 S6: a check-in that ended non-DONE is run again at once on the first member left of Settings › Controller executors (tick.mjs
-// checkinWalk), which carries the rest; the new run records fallback_of and becomes the gate baseline in its place (its own actions are
-// then not news to the next tick). The leaving member's MCP entry and writable roots go: the next member's parts bring their own.
+// checkinWalk) that starts, which carries the members after it; the new run records fallback_of and becomes the gate baseline in its
+// place (its own actions are then not news to the next tick). The leaving member's MCP entry and writable roots go: the next member's
+// parts bring their own. The members left were read at tick time: one whose start is refused now (its limit opened since: the leaving
+// member's own limit exit closes its whole family) is passed over. Any other failure of a start ends the chain - a run may be half started.
 function fallback(why) {
-  const { run: _r, log: _l, final: _f, session_id: _s, lockFile: _k, fromQueue: _q, mcp: _m, writable_roots: _w, seats_left: [next, ...more], ...rest } = spec;
-  let id;
-  try { id = startRun({ ...rest, ...next, ...(more.length ? { seats_left: more } : {}), fallbackOf: run }).run; }
-  catch (e) { logLine(`check-in on ${spec.executor} ${why}: the run again on ${next.executor} failed: ${e.message}`); return; }
+  const { run: _r, log: _l, final: _f, session_id: _s, lockFile: _k, fromQueue: _q, mcp: _m, writable_roots: _w, seats_left: left, ...rest } = spec;
+  let id, next;
+  for (const [i, m] of left.entries()) {
+    try { id = startRun({ ...rest, ...m, ...(left.length > i + 1 ? { seats_left: left.slice(i + 1) } : {}), fallbackOf: run }).run; next = m; break; }
+    catch (e) {   // a refused start started nothing: the member after it is tried; anything else stops here
+      logLine(`check-in on ${spec.executor} ${why}: the run again on ${m.executor} failed: ${e.message}`);
+      if (!(e instanceof RunRefused)) return;
+    }
+  }
+  if (!id) return;
   logLine(`check-in on ${spec.executor} ${why} -> run again on ${next.executor} ${id}`);
   try {
     const g = readGate(state);
