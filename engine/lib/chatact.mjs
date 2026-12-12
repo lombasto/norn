@@ -271,12 +271,15 @@ export function ownerNumber(lines, n) {
 // ---------- what may be shown (norn_show, GET /api/file): the project root, its state, the briefs dir, run + lane worktrees and NOTES folders
 const realOf = f => { try { return fs.realpathSync.native(path.resolve(f)); } catch { return null; } };
 const ROOTS_SAY = 'the project root, its state, the briefs dir, run / lane worktrees and NOTES folders';
-export function showRoots(state, project) {
-  const items = Object.values(loadState(state).items), runs = items.filter(i => i.kind === 'run'), lanes = items.filter(i => i.kind === 'lane');
-  const notesDir = i => i.data.notes && path.dirname(String(i.data.notes));
-  return [...new Set([project?.root, state, project?.briefs_dir, ...[...runs, ...lanes].flatMap(i => [i.data.worktree, notesDir(i)]), ...lanes.map(l => l.data.brief_dir)]
-    .filter(Boolean).map(realOf).filter(Boolean))];
+// show-roots R1: showDirs names each candidate folder once (path.resolve, no file call): thousands of runs share a few worktrees, so
+// doubles go BEFORE the realpath (one per distinct folder, not ~7,000); the dashboard resolves its list async (routes/controller.mjs rootsOf)
+export function showDirs(items, state, project) {
+  const runs = items.filter(i => i.kind === 'run'), lanes = items.filter(i => i.kind === 'lane'), notesDir = i => i.data?.notes && path.dirname(String(i.data.notes));
+  return [...new Set([project?.root, state, project?.briefs_dir, ...[...runs, ...lanes].flatMap(i => [i.data?.worktree, notesDir(i)]), ...lanes.map(l => l.data?.brief_dir)]
+    .filter(Boolean).map(f => path.resolve(String(f))))];
 }
+/** the real folders of showDirs (a missing one is no root; two spellings of one folder on disk are one) */
+export const showRoots = (state, project) => [...new Set(showDirs(Object.values(loadState(state).items), state, project).map(realOf).filter(Boolean))];
 /** the real path of f when it lies inside one of the roots (no .. / link escapes), else null. self: a root itself counts (a repository is a folder) */
 export function insideRoots(roots, f, self = false) {
   const real = realPath(f);   // a missing file too: its real folder + name, so it is judged (404) beside its roots, not refused by spelling
