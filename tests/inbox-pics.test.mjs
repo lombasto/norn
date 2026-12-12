@@ -38,7 +38,7 @@ test('S2f (S1c) I2 an option\'s picture inside the allowed roots is drawn; one o
     for (const [home, html] of [['panel', card(inboxPanel('needs', r.data, ctx), id)]]) {
       const imgs = [...html.matchAll(/<img [^>]*src="([^"]*)"/g)].map(m => m[1].split('&amp;').join('&'));
       assert.equal(imgs.length, 1, `${home}: one picture drawn on option a`);
-      assert.match(html, /<div class="opt" data-key="a"[\s\S]*?<div class="pics"><figure class="pic"><img src="\/api\/file\?project=kestrel&amp;path=[^"]*relief-a\.png" loading="lazy" alt="\(a\) relief-a\.png">/, `${home}: on its option's card, no link (the card is a radio)`);
+      assert.match(html, /<div class="opt" data-key="a"[\s\S]*?<div class="pics"><figure class="pic"><button type="button" class="picopen" [^>]*><img src="\/api\/file\?project=kestrel&amp;path=[^"]*relief-a\.png" loading="lazy" alt="\(a\) relief-a\.png">/, `${home}: on its option's card, in the button that opens the viewer (the card's own tap skips a button)`);
       assert.ok(imgs.every(u => u.startsWith('/api/file?')), `${home}: every picture loads through /api/file (${imgs})`);
       assert.ok(![path.dirname(outside), fwd(path.dirname(outside))].some(d => html.includes(d)), `${home}: the outside folder is not in the page`);
       for (const [nm, why] of [['secret.png', 'outside'], ['notes.txt', 'image'], ['relative.png', 'absolute']]) assert.ok(html.includes(`<span class="mono">${nm}</span> not shown: ${PIC_WHY[why]}`), `${home}: ${nm} its own line with its reason`);
@@ -140,7 +140,7 @@ test('S2d the body\'s picture: one strip right after the .qbody, not inside it',
     const b = html.indexOf('<div class="qbody">'), s = html.indexOf('<div class="pics">'), mid = html.slice(b, s), cnt = re => (mid.match(re) || []).length;
     assert.ok(b >= 0 && s > b && html.split('<div class="pics">').length === 2, html);
     assert.equal(cnt(/<div\b/g), cnt(/<\/div>/g), 'the body closed before the strip'); assert.match(mid, /<\/div>\s*$/, 'the strip is the body\'s next sibling');
-    assert.match(html.slice(s), /^<div class="pics"><figure class="pic"><a [^>]*><img src="\/api\/file\?[^"]*d\.png"/);
+    assert.match(html.slice(s), /^<div class="pics"><figure class="pic"><button [^>]*><img src="\/api\/file\?[^"]*d\.png"/);
   } finally { await f.done(); }
 });
 
@@ -156,5 +156,21 @@ test('S2e a thread reply\'s picture is inside its message; one outside every roo
     assert.ok(strip.startsWith(`<div class="pics"><div class="small mute picout"><span class="mono">e-out.png</span> not shown: ${PIC_WHY.outside}</div></div>`), out);
     // the message's own words name the path (its prose, as before S2); the strip and the row's pics name the file only
     for (const x of [dir, fwd(dir), JSON.stringify(dir).slice(1, -1)]) { assert.ok(!strip.includes(x), 'not in the strip'); assert.ok(!pics.includes(x), 'not in the pics'); }
+  } finally { await f.done(); }
+});
+
+// pictures-view S3 (RM-b-112): the viewer (picview.mjs) steps through one group - in the panel a question's body, its thread and its options
+const groups = h => [...h.matchAll(/class="picopen" data-act="pic-open" data-pic="[^"]*" data-group="([^"]*)"/g)].map(m => m[1]);
+test('S3j the panel: a question\'s body, thread and option pictures share the group q:<id>, the option\'s a button inside its card; another question has its own', async () => {
+  const f = await fixture();
+  try {
+    const P = n => png(path.join(f.pa.root, 'shots', `${n}.png`));
+    const one = ask(f, { title: 'one?', body: `see ${P('j-body')}`, options: [{ key: 'a', text: 'soft', images: [P('j-opt')] }, { key: 'b', text: 'hard' }] });
+    record(f.pa.state, { kind: 'question', ev: 'reply', id: one, by: 'checkin', data: { text: `and ${P('j-th')}` } });
+    const two = ask(f, { title: 'two?', body: `see ${P('j-two')}` });
+    const { html } = await panelOf(f, one), h2 = (await panelOf(f, two)).html;
+    assert.deepEqual(groups(html), [`q:${one}`, `q:${one}`, `q:${one}`], html);
+    assert.match(html, /<div class="opt" data-key="a"[^>]*>(?:(?!<div class="opt" )[\s\S])*<button type="button" class="picopen" [^>]*><img [^>]*alt="\(a\) j-opt\.png"/, 'the option\'s picture is a button inside its card');
+    assert.deepEqual(groups(h2), [`q:${two}`]);
   } finally { await f.done(); }
 });

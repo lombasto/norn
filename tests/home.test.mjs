@@ -19,6 +19,7 @@ import { renderProse } from '../engine/dash/prose.mjs';
 import { inboxPanel } from '../engine/dash/pages/inbox.mjs';
 import { fileUrl, PIC_WHY } from '../engine/dash/pics.mjs';
 import { qRows } from '../engine/dash/chatview.mjs';
+import { SERVED } from '../engine/lib/dashserved.mjs';
 
 const T = m => new Date(Date.parse('2026-11-13T00:00:00.000Z') + m * 60000).toISOString();
 const SHOT = 'C:/rev/meta/shots/plan-desktop-dark.png';
@@ -76,7 +77,7 @@ test('C2 renderThread on a fixture thread: every card kind, escaped text, shots 
   const html = renderThread(FIX, { project: 'kestrel', now: Date.parse(T(60)) });
   for (const k of ['checkin', 'you', 'tool', 'controller', 'run-start', 'run-end', 'question', 'approval', 'done']) assert.match(html, new RegExp(`class="ev ev-${k}`), k);
   assert.ok(!html.includes('<script>x'), 'owner text escaped'); assert.match(html, /&lt;script&gt;x/);
-  assert.ok(html.includes(`<figure class="pic"><a href="${fileUrl('kestrel', SHOT).replace(/&/g, '&amp;')}" target="_blank" rel="noopener" title="Open full size"><img src="${fileUrl('kestrel', SHOT).replace(/&/g, '&amp;')}"`), 'the shot inline through /api/file (pics.mjs picStrip)');
+  assert.ok(html.includes(`<figure class="pic"><button type="button" class="picopen" data-act="pic-open" data-pic="${SHOT}" data-group="row:c3" aria-label="Open plan-desktop-dark.png large"><img src="${fileUrl('kestrel', SHOT).replace(/&/g, '&amp;')}"`), 'the shot inline through /api/file, a tap opens the viewer (pics.mjs picStrip)');
   assert.match(html, /plan-desktop-dark\.png/);
   assert.match(html, /<div class="opt rec" data-key="a" role="radio"[^>]*data-id="Q-17"/, 'a question card\'s options are the panel\'s radio rows, the recommended one marked');
   assert.match(html, /data-act="answer" data-project="kestrel" data-id="Q-17"/, 'its one Answer is the existing answer verb');
@@ -420,14 +421,14 @@ test('S2g the chat\'s question row draws its body\'s strip after the .txt; a thr
   assert.ok(t >= 0 && s > t && !h.slice(t, s).includes('class="q tq"'), 'the strip after the body, before the options'); assert.match(h, /q\.png/); assert.ok(h.includes(`not shown: ${PIC_WHY.missing}`));
   const [r, plain] = qRows(q);
   assert.deepEqual(r.pics, q.thread[0].pics); assert.ok(!('images' in r) && !('images' in plain) && !('pics' in plain), JSON.stringify([r, plain]));
-  const rh = threadRow(r, { project: 'kestrel' }); assert.equal(strips(rh), 1); assert.match(rh, /<\/div><div class="pics"><figure class="pic"><a [^>]*><img src="\/api\/file\?[^"]*t\.png"/);
+  const rh = threadRow(r, { project: 'kestrel' }); assert.equal(strips(rh), 1); assert.match(rh, /<\/div><div class="pics"><figure class="pic"><button [^>]*><img src="\/api\/file\?[^"]*t\.png"/);
 });
 
-test('S2h a controller line, a run\'s end line, a check-in\'s expand and a norn_show line each draw the strip with its link', () => {
+test('S2h a controller line, a run\'s end line, a check-in\'s expand and a norn_show line each draw the strip, a tap opens the viewer', () => {
   const ev = [FIX[3], { ...FIX[5], key: 'r9', images: [SHOT] }, { key: 's1', ts: T(11), cat: 'chat', kind: 'show', path: SHOT, caption: 'look', images: [SHOT] }];
-  for (const e of ev) { const h = threadRow(e, { project: 'kestrel' }); assert.equal(strips(h), 1, e.kind); assert.match(h, /<figure class="pic"><a href="\/api\/file\?[^"]*" target="_blank"/, e.kind); }
-  const ck = checkinBody([{ headline: 'see', subs: [], images: [SHOT] }], { project: 'kestrel' });
-  assert.equal(strips(ck), 1); assert.match(ck, /<figure class="pic"><a href="\/api\/file\?/);
+  for (const e of ev) { const h = threadRow(e, { project: 'kestrel' }); assert.equal(strips(h), 1, e.kind); assert.match(h, /<figure class="pic"><button type="button" class="picopen" [^>]*><img src="\/api\/file\?/, e.kind); }
+  const ck = checkinBody([{ headline: 'see', subs: [], images: [SHOT] }], { project: 'kestrel' }, 'row:k1');
+  assert.equal(strips(ck), 1); assert.match(ck, /<figure class="pic"><button [^>]*data-group="row:k1"[^>]*><img src="\/api\/file\?/);
 });
 
 test('S2i no file under engine/dash keeps the old strips: shots(, optPics(, class="shots / "shot", a .shot rule', () => {
@@ -435,4 +436,23 @@ test('S2i no file under engine/dash keeps the old strips: shots(, optPics(, clas
   for (const x of files) { const s = fs.readFileSync(path.join(dash, x), 'utf8');
     for (const re of [/class="shots/, /class="shot"/, /\bshots\(/, /\boptPics\(/]) assert.ok(!re.test(s), `${x}: ${re}`);
     if (x.endsWith('.css')) assert.ok(!/\.shots?\b/.test(s), `${x}: a .shot rule`); }
+});
+
+// pictures-view S3 (RM-b-112): a tap on a picture opens the viewer (picview.mjs) on its group - the pictures it steps through. The chat names
+// it: a question card cq:<id>, a line row:<its key>, so two lines never share a group
+const groups = h => [...h.matchAll(/class="picopen" data-act="pic-open" data-pic="[^"]*" data-group="([^"]*)"/g)].map(m => m[1]);
+test('S3k the chat: a question card\'s pictures carry cq:<id>, a line\'s row:<its key>; two lines never share a group', () => {
+  const P = n => ({ shown: [`C:/k/shots/${n}.png`], out: [] });
+  const q = { key: 'q9', ts: T(1), cat: 'needs', kind: 'question', id: 'Q-9', project: 'kestrel', title: 'which?', body: 'see', pics: P('b'), options: [{ key: 'a', text: 'soft', pics: P('o') }, { key: 'b', text: 'hard' }] };
+  assert.deepEqual(groups(threadRow(q, { project: 'kestrel' })), ['cq:Q-9', 'cq:Q-9'], 'the body\'s and the option\'s');
+  const lines = [{ ...FIX[3], key: 'c3' }, { ...FIX[3], key: 'c8' }, { key: 'q:Q-9:4', ts: T(2), cat: 'chat', kind: 'qsay', q: 'Q-9', text: 'and', pics: P('s') }, { key: 's1', ts: T(11), cat: 'chat', kind: 'show', path: SHOT, images: [SHOT] }];
+  assert.deepEqual(lines.map(e => groups(threadRow(e, { project: 'kestrel' }))), [['row:c3'], ['row:c8'], ['row:q:Q-9:4'], ['row:s1']]);
+});
+
+test('S3l no picture leaves the page: no new-tab link beside a picture but the viewer\'s own, no link option left; the viewer is served', () => {
+  const dash = path.join(import.meta.dirname, '..', 'engine', 'dash'), files = fs.readdirSync(dash, { recursive: true }).filter(x => /\.(mjs|html)$/.test(x) && !x.includes('vendor'));
+  for (const x of files) { const s = fs.readFileSync(path.join(dash, x), 'utf8');
+    assert.ok(!s.includes('Open full size'), `${x}: the old new-tab link`); assert.ok(!/picStrip\([^\n]*\blink:/.test(s), `${x}: a link option in a picStrip call`); }
+  assert.ok(!dashSrc('pics.mjs').includes('target='), 'the strip opens no tab'); assert.ok(dashSrc('picview.mjs').includes('target="_blank"'), 'the viewer\'s link is the one');
+  assert.ok(SERVED.root.includes('picview.mjs'), 'served to the page');
 });

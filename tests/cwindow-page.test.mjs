@@ -12,6 +12,7 @@ import { fixture } from './helpers/dash-fixture.mjs';
 import { record } from '../engine/lib/records.mjs';
 import { openPage, skipWhy } from './helpers/cdp.mjs';
 import { spawn } from 'node:child_process';
+import zlib from 'node:zlib';
 import { readThread } from '../engine/lib/chat.mjs';
 
 // the window's and the bottom tabs' boxes, the document's width and the sheet's tabs: one read after each step
@@ -517,5 +518,47 @@ test('the browser: at 390 px the Inbox panel draws a body, a thread and an optio
     assert.ok(await pg.until(`!!${q} && ${q}.querySelectorAll('.pic img').length === 3`, 20000), 'the three pictures drawn');
     assert.ok(await pg.until(`[...${q}.querySelectorAll('.pic img')].every(i => (i.scrollIntoView({ block: 'nearest' }), i.complete && i.naturalWidth > 0))`, 20000), 'every picture loaded');
     assert.equal(await pg.ev('document.documentElement.scrollWidth'), 390, 'no sideways scroll');
+  } finally { await pg.close(); await f.done(); }
+});
+
+// pictures-view S3 (RM-b-112): a tap on a picture opens the viewer (picview.mjs) inside the page - the window stays open, the keys are the
+// viewer's while it is open (its capture listener keeps Escape from the window), an option's picture opens it without picking the card
+const pngOf = (w, h) => { const chunk = (t, d) => { const l = Buffer.alloc(4), c = Buffer.alloc(4), td = Buffer.concat([Buffer.from(t), d]); l.writeUInt32BE(d.length); c.writeUInt32BE(zlib.crc32(td)); return Buffer.concat([l, td, c]); };
+  const ih = Buffer.alloc(13), raw = Buffer.alloc((w + 1) * h, 128); ih.writeUInt32BE(w, 0); ih.writeUInt32BE(h, 4); ih[8] = 8; for (let y = 0; y < h; y++) raw[y * (w + 1)] = 0;   // 8-bit grey rows, filter 0
+  return Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), chunk('IHDR', ih), chunk('IDAT', zlib.deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]); };
+for (const [w, h] of [[1440, 900], [390, 844]]) test(`S3m the browser at ${w}: a thumbnail opens the viewer in the page; arrows, 100 %, Escape back to it with the window open; an option's opens it unpicked`, { skip: skipWhy, timeout: 180000 }, async () => {
+  const f = await fixture(), pg = await openPage([w, h]);
+  try {
+    const pic = (n, b) => { const p = path.join(f.pa.root, 'shots', n); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, b); return p.split('\\').join('/'); };
+    const id = record(f.pa.state, { kind: 'question', ev: 'create', by: 'controller', data: { lane: 'gen', title: 'which look?', body: `now: ${pic('wide.png', pngOf(3000, 40))}`,
+      options: [{ key: 'a', text: 'soft', images: [pic('opt.png', PNG1)] }, { key: 'b', text: 'hard' }] } }).id;
+    record(f.pa.state, { kind: 'question', ev: 'reply', id, by: 'checkin', data: { text: `before: ${pic('thread.png', PNG1)}` } });
+    if (w < 600) await pg.send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 2, mobile: true });
+    await pg.go(`${f.url}/?project=kestrel&tab=lanes`);
+    assert.ok(await pg.until(`document.body.dataset.ready === 'lanes' && !!document.getElementById('cwin')`, 90000), 'Lanes painted with the window');
+    await pg.ev(`location.hash = '#q=' + ${JSON.stringify(id)}, true`);
+    const q = `document.querySelector('#cwin #q-' + ${JSON.stringify(id)})`, pv = `document.getElementById('picview')`, bar = `${pv}.querySelector('.pvbar').textContent`;
+    assert.ok(await pg.until(`!!${q} && ${q}.querySelectorAll('.picopen').length === 3`, 20000), 'the three thumbnails');
+    const mode = await pg.ev(`document.getElementById('cwin').dataset.mode`), key = async d => { for (const type of ['keyDown', 'keyUp']) await pg.send('Input.dispatchKeyEvent', { type, ...d }); };
+    const ESC = { key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }, RIGHT = { key: 'ArrowRight', code: 'ArrowRight', windowsVirtualKeyCode: 39 };
+    const tap = async sel => { const r = JSON.parse(await pg.ev(`JSON.stringify((e => { e.scrollIntoView({ block: 'center' }); const b = e.getBoundingClientRect(); return { x: b.x + b.width / 2, y: b.y + b.height / 2 }; })(${sel}))`));
+      for (const type of ['mousePressed', 'mouseReleased']) await pg.send('Input.dispatchMouseEvent', { type, x: r.x, y: r.y, button: 'left', clickCount: 1 }); };
+    const body = `${q}.querySelector('.qbody + .pics .picopen')`, opt = `${q}.querySelector('.opt .picopen')`;
+    await tap(body); assert.ok(await pg.until(`${pv}?.matches(':modal') && document.activeElement === ${pv}.querySelector('.pvclose')`, 10000), 'open as a modal, focus on close');
+    assert.ok(await pg.until(`/wide\\.png/.test(${bar}) && /1 of 3/.test(${bar})`, 5000), await pg.ev(bar));
+    await key({ key: 'f', code: 'KeyF', windowsVirtualKeyCode: 70, text: 'f' });
+    assert.ok(await pg.until(`(s => s.classList.contains('pvfull') && s.scrollWidth > s.clientWidth)(${pv}.querySelector('.pvstage')) && document.documentElement.scrollWidth <= innerWidth`, 10000), 'at 100 % the stage scrolls, the page does not');
+    await key(RIGHT); assert.ok(await pg.until(`/2 of 3/.test(${bar}) && /opt\\.png/.test(${bar})`, 5000), await pg.ev(bar));
+    if (w < 600) assert.ok(await pg.ev(`(b => b.scrollWidth <= b.clientWidth && [...b.querySelectorAll('button, a')].every(x => { const r = x.getBoundingClientRect(); return r.width >= 44 && r.height >= 44; }))(${pv}.querySelector('.pvbar'))`), 'every control 44 x 44, the bar fits');
+    await key(ESC);
+    assert.ok(await pg.until(`!${pv}.open && document.activeElement?.matches('#cwin .picopen') && document.activeElement.dataset.pic.endsWith('wide.png')`, 5000), 'closed, focus on the thumbnail');
+    assert.equal(await pg.ev(`document.getElementById('cwin').dataset.mode`), mode, 'the window is still open as it was: Escape was the viewer\'s'); assert.ok(!readThread(f.pa.state).items.some(l => l.kind === 'interrupt'), 'no turn was stopped');
+    await tap(opt); assert.ok(await pg.until(`${pv}.open && /opt\\.png/.test(${bar})`, 5000), 'an option\'s thumbnail opens the viewer');
+    assert.equal(await pg.ev(`document.querySelectorAll('[aria-checked="true"]').length`), 0, 'and picks no card');
+    await key(ESC); assert.ok(await pg.until(`!${pv}.open`, 5000));
+    await pg.ev(`${opt}.focus(), true`); await key({ key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: '\r' });
+    assert.ok(await pg.until(`${pv}.open && /opt\\.png/.test(${bar})`, 5000), 'Enter on the thumbnail opens it');
+    assert.equal(await pg.ev(`document.querySelectorAll('[aria-checked="true"]').length`), 0, 'Enter picks no card');
+    await key(ESC);
   } finally { await pg.close(); await f.done(); }
 });
