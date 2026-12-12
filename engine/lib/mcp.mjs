@@ -668,6 +668,7 @@ function showTool(a, ctx) {
   if (!path.isAbsolute(a.path) || /^[\\/]{2}/.test(a.path)) bad('path must be an absolute local path');
   const real = insideRoots(showRoots(ctx.state, ctx.project), a.path);
   if (!real) bad('outside the roots the chat may show (the project root, its state, the briefs dir, run / lane worktrees and NOTES folders)');
+  const sec = secretOf(real); if (sec) bad(`${fwd(sec.at)}: ${sec.why} - keys and tokens are never reachable from a chat`);   // the excerpt would put it in the thread
   let st; try { st = fs.statSync(real); } catch { bad(`${fwd(a.path)} does not exist`); }
   if (!st.isFile()) bad(`${fwd(a.path)} is not a file`);
   const image = /\.(png|jpe?g|webp|gif)$/i.test(real);
