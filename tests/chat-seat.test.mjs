@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { chatExecutors } from '../engine/lib/harness/index.mjs';
-import { createChat, readThread, chatPick, attach } from '../engine/lib/chat.mjs';
+import { createChat, readThread, chatPick, attach, threadFlushed } from '../engine/lib/chat.mjs';
 import { record } from '../engine/lib/records.mjs';
 import { threadFile } from '../engine/lib/chatact.mjs';
 import { sessionsOn } from '../engine/lib/instructions.mjs';
@@ -49,6 +49,9 @@ test('S1 (b)(d)(e) picked, the next message starts a new segment on it (S3: a ta
   const p = proj(), spawned = [];
   fs.mkdirSync(path.dirname(threadFile(p.state)), { recursive: true });
   fs.writeFileSync(threadFile(p.state), JSON.stringify({ ts: new Date().toISOString(), seg: 1, kind: 'segment', n: 1, session_id: 'seg-one', executor: 'claude', model: 'claude-opus-5-5', effort: 'high', why: 'first' }) + '\n');
+  // CI-48978602342: a slow disk (Windows CI) - the hub hands a line on before its queue writes it, so every thread append lands late here
+  const tf = path.resolve(threadFile(p.state)), append = fs.promises.appendFile;
+  fs.promises.appendFile = async (file, ...a) => { if (path.resolve(String(file)) === tf) await sleep(50); return append.call(fs.promises, file, ...a); };
   const chat = await createChat({ project: p, config: CONFIG, spawnFn: guarded(spawned), env: { ...process.env, NORN_TEST_KEY: 'k-not-in-any-file' } });
   try {
     assert.throws(() => chat.pick({ executor: 'codex-sol' }), e => e.status === 400 && /codex-sol is not an executor of this chat/.test(e.message));
@@ -66,6 +69,7 @@ test('S1 (b)(d)(e) picked, the next message starts a new segment on it (S3: a ta
     assert.equal(spawned.length, 1); const env = spawned[0].env;
     assert.equal(env.ANTHROPIC_BASE_URL, 'http://127.0.0.1:9'); assert.equal(env.ANTHROPIC_AUTH_TOKEN, 'k-not-in-any-file'); assert.equal(env.ANTHROPIC_MODEL, 'other-model');
     assert.ok(!('ANTHROPIC_API_KEY' in env), 'a null value deletes the variable');
+    await threadFlushed(p.state);   // the file reads below (the key check, the day's count) wait for the lines the turn queued
     assert.ok(!fs.readFileSync(threadFile(p.state), 'utf8').includes('k-not-in-any-file'), 'the key is never a thread line');
     // (e) the day's count of chat processes names the segment's executor and its family
     const chats = sessionsOn(p.state, p).filter(s => s.kind === 'chat');
@@ -77,7 +81,7 @@ test('S1 (b)(d)(e) picked, the next message starts a new segment on it (S3: a ta
     assert.deepEqual(chatPick(lines(p)), { executor: 'claude', model: null, effort: null });
     st = chat.pick({ executor: 'other' }); st = chat.pick({ executor: 'claude', model: 'claude-sonnet-5-5' });
     assert.equal(st.model, 'claude-sonnet-5-5');
-  } finally { await chat.close(); }
+  } finally { await chat.close(); fs.promises.appendFile = append; }
 });
 
 // ---------- the server: the choices on /api/home, a refused pick, the default stays a Settings row ----------

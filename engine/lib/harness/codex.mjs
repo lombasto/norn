@@ -18,11 +18,13 @@ function providerArgs(o) {
     '-c', `${at}.env_key=${q(p.api_key_env)}`, '-c', `${at}.wire_api=${q(p.wire_api || 'responses')}`];
 }
 
-/** o: { exe, brief, model, effort, final, writable_roots, readonly | mode, mcp, provider? (an openai-compatible entry) } */
+/** o: { exe, brief, model, effort, final, writable_roots, sandbox?, readonly | mode, mcp, provider? (an openai-compatible entry) }
+ *  sandbox 'off' (the project's executors.<name>.sandbox): a writing run gets no OS sandbox (danger-full-access), as a claude
+ *  run has none: it may then launch a browser and write the repo's shared index; Norn's scope hook still bounds it */
 function command(o) {
   // gap #3: the run's result directory is writable in the sandbox (`norn done` writes the outcome there)
   const mode = modeOf(o, 'codex', caps), roots = [...(o.writable_roots || []), ...(o.resultDir ? [String(o.resultDir).split('\\').join('/')] : [])];
-  const sandbox = mode === 'read-only' ? ['-s', 'read-only'] : ['-s', 'workspace-write',
+  const sandbox = mode === 'read-only' ? ['-s', 'read-only'] : o.sandbox === 'off' ? ['-s', 'danger-full-access'] : ['-s', 'workspace-write',
     ...(roots.length ? ['-c', `sandbox_workspace_write.writable_roots=[${roots.map(r => `'${r}'`).join(',')}]`] : []),
     '-c', 'sandbox_workspace_write.network_access=true'];
   // per-run MCP attach: -c overrides of [mcp_servers.<name>] (a JSON string / array is valid TOML for these values)

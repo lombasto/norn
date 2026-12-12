@@ -29,7 +29,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn, execFile, execFileSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { parseKnown, judge, suiteEnv, pickTests, nameStatusOf, isBrowserTest, timeRow, pulseLine, pulseAlarm, CENSUS_PRELOAD, censusEnv, censusCount } from '../lib/cisuite.mjs';
+import { parseKnown, judge, suiteEnv, pickTests, nameStatusOf, isBrowserTest, timeRow, pulseLine, pulseAlarm, machineProcs, deathProcs, CENSUS_PRELOAD, censusEnv, censusCount } from '../lib/cisuite.mjs';
 import { procsNaming, leakAfter } from '../lib/testprocs.mjs';
 import { killTree } from '../lib/killtree.mjs';
 import { treeOf } from '../lib/kills.mjs';
@@ -345,14 +345,14 @@ if (browserFiles.length) {
 const t0 = Date.now(), NETSTAT = path.join(process.env.SystemRoot || 'C:/Windows', 'System32', 'NETSTAT.EXE');
 // CI 48447160960: a lost runner keeps no log but its annotations - a pulse that sees trouble (lib/cisuite.mjs pulseAlarm) also prints a
 // ::warning when the trouble changes, at most 10 (GitHub shows 10 warnings a step), so the next lost shard names its file in the check run
-let procsN = null, procs = [], listing = false, counting = false, lastPulse = t0, alarmKey = null, alarms = 0;
+let procsN = null, procs = [], machine = null, listing = false, counting = false, lastPulse = t0, alarmKey = null, alarms = 0;
 const pulse = setInterval(() => {
-  const tick = { t0, now: Date.now(), running: [...running], done: doneN, total: files.length, freeMem: os.freemem(), totalMem: os.totalmem(), procs: procsN };
+  const tick = { t0, now: Date.now(), running: [...running], done: doneN, total: files.length, freeMem: os.freemem(), totalMem: os.totalmem(), procs: procsN, machine };
   console.log(pulseLine(tick));
   const alarm = pulseAlarm({ ...tick, last: lastPulse, pulseMs: pulseS * 1000, slowMs: capS * 500 }); lastPulse = tick.now;
   if (alarm && alarm.key !== alarmKey && alarms < 10) { console.log(alarm.line); alarms++; }
   alarmKey = alarm?.key ?? null;
-  if (!listing) { listing = true; listProcsAsync().then(ps => { procs = ps; procsN = ps.length ? procsNaming([tmp], ps).length : null; listing = false; }); }
+  if (!listing) { listing = true; listProcsAsync().then(ps => { procs = ps; procsN = ps.length ? procsNaming([tmp], ps).length : null; machine = machineProcs(ps, Date.now()); listing = false; }); }
   if (process.platform === 'win32' && !counting) {
     counting = true;
     // a netstat that failed, timed out, could not start or gave text the parse threw on prints `not listed` (the error is the finding
@@ -366,13 +366,11 @@ if (parFiles.length) runs.push(await phase('parallel', conc, parFiles));
 if (serFiles.length && !runs[0]?.broken) runs.push(await phase('serial', '1', serFiles));
 const broke = runs.find(r => r.broken)?.broken;
 if (broke) {
-  // the one cause, named once; the machine's processes at that moment tell a leak (one image by the hundred) from a runner fault
-  const ps = await listProcsAsync(), by = {};
-  for (const p of ps) by[p.name] = (by[p.name] ?? 0) + 1;
-  const top = Object.entries(by).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([n, k]) => `${n} ${k}`).join(', ');
+  // the one cause, named once; the machine's processes at that moment (or at the last pulse, when no listing can start) tell a leak
+  // (one image by the hundred) from a runner fault
+  const ps = await listProcsAsync();
   const unrun = [...broke.unrun, ...(runs.length === 1 && parFiles.length ? serFiles : [])], { file, status, signal } = broke.at;
-  console.error(`ci-suite: ${file} wrote no result (exit ${exitName(status)}, signal ${signal}): no more files started, ${unrun.length} left unrun; ${ps.length
-    ? `${ps.length} process(es) on the machine, ${procsNaming([tmp], ps).length} under the suite (most: ${top})` : 'the process listing failed too'}`);
+  console.error(`ci-suite: ${file} wrote no result (exit ${exitName(status)}, signal ${signal}): no more files started, ${unrun.length} left unrun; ${deathProcs({ ps, under: procsNaming([tmp], ps).length, last: machine, now: Date.now() })}`);
   report({ picked, rows: runs.flatMap(r => r.rows), exit: 2, wallMs: process.uptime() * 1000, broken: { at: broke.at, unrun } });
   process.exit(2);
 }
