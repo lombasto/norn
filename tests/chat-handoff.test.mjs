@@ -344,7 +344,9 @@ test('C5 the divider: one thin line per hand-off - carried threads / holds, cont
   const html = renderThread(evs, { project: 'p' });
   assert.match(html, /class="ev ev-handoff ev-line"/);
   assert.match(html, /new session · carried over 6 open threads, 1 hold · context 108k → 9k/);
-  assert.match(html, /href="\/api\/file\?project=p&amp;path=%2Fs%2Fchat%2Fhandoff-1\.md"/);
+  // the link opens the file in the Docs reader (GET /api/file serves images only: it answered 415 for the hand-off's markdown)
+  assert.match(html, /href="\/\?project=p&amp;tab=docs&amp;doc=path%3A%2Fs%2Fchat%2Fhandoff-1\.md"[^>]*>hand-off 1<\/a>/);
+  assert.doesNotMatch(html, /\/api\/file/);
   const forced = homeEvents({ thread: thread.slice(0, 5).map(l => (l.phase === 'done' ? { ...l, forced: true, carried: { threads: 0, holds: 0, cards: 2 } } : l)) });
   assert.match(renderThread(forced, { project: 'p' }), /new session \(forced at 108k\) · carried over 0 open threads, 2 cards waiting · context 108k → …/);
 });

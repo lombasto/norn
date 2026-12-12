@@ -177,7 +177,10 @@ test('S3 (g) the window: one divider per takeover - both labels, you picked it, 
   assert.ok(!evs.some(e => e.kind === 'handoff' || e.kind === 'segment' && e.n === 2 || e.kind === 'stop'), 'one divider: no hand-off, segment or stop line beside it');
   const html = renderThread(evs, { project: 'p' });
   assert.match(html, /class="ev ev-takeover ev-line"/);
-  assert.match(html, /Codex took over from Claude Code · you picked it · carried over 2 open threads, 1 hold, 1 card waiting · <a href="\/api\/file\?project=p&amp;path=%2Fs%2Fchat%2Fhandoff-1\.md"[^>]*>hand-off 1<\/a>/);
+  assert.match(html, /Codex took over from Claude Code · you picked it · carried over 2 open threads, 1 hold, 1 card waiting · <a href="\/\?project=p&amp;tab=docs&amp;doc=path%3A%2Fs%2Fchat%2Fhandoff-1\.md"[^>]*>hand-off 1<\/a>/);
+  // r2 (a real-window trial): the link was to GET /api/file, which serves images only and answered 415; its target is the Docs reader
+  // by the page's own URL (index.html tabUrl: &tab=docs&doc=path:<file>, in the thread's project), opened in a new tab as before
+  assert.doesNotMatch(html, /\/api\/file/, 'the image route is no target for a hand-off file');
   const bare = homeEvents({ thread: [thread[0], { ...thread[5], handoff: undefined, carried: undefined }, { ...thread[6], handoff: undefined }] });
   assert.equal(bare.filter(e => e.kind === 'takeover' || e.kind === 'segment').length, 2, 'the first segment and the divider');
   assert.match(renderThread(bare, { project: 'p' }), /Codex took over from Claude Code · you picked it · nothing to carry/);
