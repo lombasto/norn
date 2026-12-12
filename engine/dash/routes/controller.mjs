@@ -188,7 +188,7 @@ export default cx => {
   // project root, its state, the briefs folder, and the worktree + NOTES folder of each of its runs and lanes; shots live beside the work
   // that made them) and never from a secret place inside one. Real paths are compared (no .. or link escapes); anything else is refused.
   const IMAGE = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif' };
-  const realOf = f => fs.promises.realpath(path.resolve(f)).catch(() => null);   // META-DASH-ASYNC R1: libuv realpath (= realpathSync.native) on the threadpool
+  const realOf = f => fs.promises.realpath(path.resolve(f)).catch(() => null);   // META-DASH-ASYNC R1: libuv realpath (the native form of the sync one) on the threadpool
   const typeOf = f => IMAGE[path.extname(f).slice(1).toLowerCase()];
   // show-roots R1: the roots of a fold, resolved once on fs.promises (one realpath per distinct folder): the fold is the key (an append
   // folds a NEW object), the value the PROMISE (two requests at once share one pass). Known limit: a folder that becomes a root while no
