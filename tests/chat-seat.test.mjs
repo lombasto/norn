@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { chatExecutors } from '../engine/lib/harness/index.mjs';
-import { createChat, readThread, chatPick, attach } from '../engine/lib/chat.mjs';
+import { createChat, readThread, chatPick, attach, threadFlushed } from '../engine/lib/chat.mjs';
 import { record } from '../engine/lib/records.mjs';
 import { threadFile } from '../engine/lib/chatact.mjs';
 import { sessionsOn } from '../engine/lib/instructions.mjs';
@@ -69,6 +69,7 @@ test('S1 (b)(d)(e) picked, the next message starts a new segment on it (S3: a ta
     assert.equal(spawned.length, 1); const env = spawned[0].env;
     assert.equal(env.ANTHROPIC_BASE_URL, 'http://127.0.0.1:9'); assert.equal(env.ANTHROPIC_AUTH_TOKEN, 'k-not-in-any-file'); assert.equal(env.ANTHROPIC_MODEL, 'other-model');
     assert.ok(!('ANTHROPIC_API_KEY' in env), 'a null value deletes the variable');
+    await threadFlushed(p.state);   // the file reads below (the key check, the day's count) wait for the lines the turn queued
     assert.ok(!fs.readFileSync(threadFile(p.state), 'utf8').includes('k-not-in-any-file'), 'the key is never a thread line');
     // (e) the day's count of chat processes names the segment's executor and its family
     const chats = sessionsOn(p.state, p).filter(s => s.kind === 'chat');
