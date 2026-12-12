@@ -465,11 +465,11 @@ function paintMain(d) {
 // controller-window L3: ONE conversation view for the page's life, in the controller window (X2c: its one home); it reads its tail again
 // only when the project changes. A row it adds fades in (cw-scroll B9: the view keeps its own scroll place, the end followed while he is at it); the owner's own line takes the "sending" mark's place; a closed turn's
 // liveness numbers go to the browser's user timing (performance mark `chat-turn`: the ms from Enter to his line, the first and last
-// painted character, and "working" cleared)
+// painted character, and "working" cleared). RM-b-110: the line that ends a roll the window still shows reads its feed once (rolled)
 const chatView = createChatView({ get, ctx: () => ({ prose: proseKeys(C), sanitize, open: S.homeOpen, full: S.homeFull.get(chatView.project), dwarves: S.last?.dwarves }),
   added: (li, e, again) => { if (li.querySelector?.('.q')) answerPaint(false); if (again) return; play([li], 'enter');   // cw-looks B6: a question row, new or redrawn, shows the pick the page holds
     const x = chatOut.get('chat'); if (e.kind === 'you' && x && !x.landed && x.text === e.text) { chatOut.landed('chat'); chatPaint(); } cwin.paint(); },
-  state: st => cwin.status(st), turned: t => performance.mark('chat-turn', { detail: t }) });
+  state: st => cwin.status(st), rolled: () => cwin.feedPoke(), turned: t => performance.mark('chat-turn', { detail: t }) });
 // controller-window W1: the controller window (cwindow.mjs), mounted once on the body outside #main, so a page change never rebuilds it:
 // it hosts the conversation root with its box (its draft and the thread's scroll place live through every page; X2c: on every page, the
 // controller's one home). I1: its inbox panel draws the owner's cards (pages/inbox.mjs inboxPanel; X2e: their one place) from GET /api/inbox, and

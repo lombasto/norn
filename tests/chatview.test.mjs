@@ -7,6 +7,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createChatView } from '../engine/dash/chatview.mjs';
 import { icon } from '../engine/dash/icons.mjs';
+import { chatState } from '../engine/dash/home.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -45,9 +46,9 @@ const fakeDoc = () => { const w = { n: 0, texts: 0 }; return { w, get activeElem
 const T = s => new Date(Date.parse('2026-12-07T10:00:00.000Z') + s * 1000).toISOString();
 const LINES = [{ ts: T(0), kind: 'segment', n: 1, why: 'first' }, { ts: T(1), kind: 'owner', text: 'hello' }, { ts: T(2), kind: 'text', text: 'hi there' }, { ts: T(3), kind: 'turn', ok: true }];
 // a view over a fake page: get answers the tail from `lines`; frames run only when the test says (frame()); now() is the test's clock
-function mk(lines = LINES, { get = () => ({ project: 'p', cursor: 0, count: lines.length, lines }) } = {}) {
+function mk(lines = LINES, { get = () => ({ project: 'p', cursor: 0, count: lines.length, lines }), ...o } = {}) {
   const doc = fakeDoc(), gets = [], frames = []; let clock = 1000;
-  const view = createChatView({ doc, get: async u => { gets.push(u); return get(u); }, frame: fn => frames.push(fn), now: () => clock, every: () => 0, watch: () => ({ observe() {}, unobserve() {} }) });
+  const view = createChatView({ doc, get: async u => { gets.push(u); return get(u); }, frame: fn => frames.push(fn), now: () => clock, every: () => 0, watch: () => ({ observe() {}, unobserve() {} }), ...o });
   return { view, doc, gets, get ol() { return view.root.children.find(c => c.tagName === 'OL'); }, frame: () => { const f = frames.splice(0); for (const fn of f) fn(); return f.length; }, at: t => { clock = t; } };
 }
 const rows = ol => ol.children.filter(c => c.dataset?.key);
@@ -368,4 +369,53 @@ test('end-hold End holds the end through any scroll he did not start (a glide\'s
     key('End'); assert.equal(L.gap(), 0, 'End'); input(); L.scroll(L.r.scrollTop - 300); const y = L.r.scrollTop;
     assert.ok(L.gap() > 0, `${name} ends the hold: his scroll up stays up`); assert.equal(b.hidden, false, `${name}: the button`); L.scroll(y); assert.equal(L.r.scrollTop, y, `${name}: and stays`);
   }
+});
+// chat-roll-status S1 (RM-b-110, measured on main 6a0c225f): after a takeover with a message waiting the window kept "handing over to X ·
+// 1 message waiting" after the answer had come - its one feed read after the send landed while the roll ran, and the chat's lines never
+// touch rolling / handing_off / queued. The line that ends a roll (a takeover's or hand-off's segment line, a restart's next start) asks the
+// window for one read of its feed (o.rolled); land() is that read's answer handed back, as cwindow's feed() does (conv.status)
+function roll(truth) {
+  const states = [], reads = []; let h = null;
+  h = mk(LINES, { state: s => states.push(s), rolled: () => reads.push(h.view.project) });
+  let i = 4; const line = l => h.view.event({ project: 'p', i: i++, line: { ts: T(10 + i), ...l } });
+  return { h, reads, line, land: () => h.view.status(truth), words: () => chatState(states.at(-1)), live: () => h.ol.children.find(c => c.id === 'chat-live-row')?.innerHTML ?? '' };
+}
+const TRUTH = { busy: true, running: true, since: null, doing: null, rolling: null, handing_off: false, queued: 0, executor: 'third' };
+test('RM-b-110 a takeover\'s segment line reads the feed once: after the answer neither the live row nor the state words say "handing over"', async () => {
+  const r = roll(TRUTH); await r.h.view.open('p');
+  r.h.view.status({ busy: true, rolling: 'takeover', queued: 1, since: null, executor: 'third' });
+  assert.match(r.live(), /handing over/, 'while the roll runs the live row says it'); assert.match(r.words(), /handing over/, 'and the state words');
+  r.line({ kind: 'takeover', from: { executor: 'other' }, to: { executor: 'third' } });
+  assert.deepEqual(r.reads, [], 'the takeover line ends no roll: its segment comes next');
+  r.line({ kind: 'segment', n: 3, why: 'takeover', executor: 'third' });
+  assert.deepEqual(r.reads, ['p'], 'its segment line ends the roll: one read of the feed'); r.land();
+  r.line({ kind: 'start', executor: 'third' }); r.line({ kind: 'owner', text: 'go on' }); r.h.view.event({ project: 'p', live: { kind: 'taken', text: 'go on' } });
+  r.line({ kind: 'text', text: 'on it' }); r.line({ kind: 'turn', ok: true });
+  assert.equal(r.reads.length, 1, 'the start, his echo and the turn ask no more');
+  assert.doesNotMatch(r.live(), /handing over/, 'the live row'); assert.doesNotMatch(r.words(), /handing over|waiting/, 'the state words');
+});
+test('RM-b-110 a hand-off\'s segment line and a restart\'s next start read the feed once: after the turn nothing says the roll', async () => {
+  for (const [name, held, lines, gone] of [
+    ['a hand-off', { handing_off: true, rolling: 'handoff' }, [{ kind: 'handoff', phase: 'done', n: 1 }, { kind: 'segment', n: 2, why: 'handoff' }, { kind: 'start' }, { kind: 'turn', ok: true }], /handing off/],
+    ['a Settings restart', { rolling: 'settings' }, [{ kind: 'stop', why: 'settings', code: 0 }, { kind: 'start' }, { kind: 'turn', ok: true }], /restarting/]]) {
+    const r = roll(TRUTH); await r.h.view.open('p');
+    r.h.view.status({ busy: true, queued: 1, since: null, executor: 'third', ...held });
+    assert.match(r.live(), gone, `${name}: the live row says it while it runs`);
+    for (const l of lines) { r.line(l); if (r.reads.length === 1 && !r.landed) { r.landed = true; r.land(); } }
+    assert.equal(r.reads.length, 1, `${name}: one read`);
+    assert.doesNotMatch(r.live(), gone, `${name}: the live row`); assert.doesNotMatch(r.words(), gone, `${name}: the state words`); assert.doesNotMatch(r.words(), /waiting/, `${name}: no message waiting`);
+  }
+});
+test('RM-b-110 a line that ends no roll asks no read: with no roll held a segment or start line, with one held its other lines; one read per roll end', async () => {
+  const r = roll(TRUTH); await r.h.view.open('p');
+  r.h.view.status({ busy: false, running: true });
+  for (const l of [{ kind: 'segment', n: 2, why: 'takeover' }, { kind: 'segment', n: 3, why: 'handoff' }, { kind: 'start' }]) r.line(l);
+  assert.deepEqual(r.reads, [], 'no roll held: its lines ask nothing');
+  r.h.view.status({ busy: true, rolling: 'takeover', queued: 1, since: null });
+  for (const l of [{ kind: 'owner', text: 'x' }, { kind: 'text', text: 'y' }, { kind: 'turn', ok: true }, { kind: 'takeover', from: { executor: 'a' }, to: { executor: 'b' } }, { kind: 'segment', n: 4, why: 'clear' }]) r.line(l);
+  assert.deepEqual(r.reads, [], 'a roll held: lines that end none ask nothing');
+  r.line({ kind: 'segment', n: 5, why: 'takeover' }); r.line({ kind: 'start' });
+  assert.equal(r.reads.length, 1, 'the start before the read is back: the read out already answers it');
+  r.land(); r.h.view.status({ busy: true, rolling: 'settings', queued: 0, since: null }); r.line({ kind: 'start' });
+  assert.equal(r.reads.length, 2, 'a later roll\'s end reads again');
 });
