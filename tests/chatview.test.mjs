@@ -411,13 +411,15 @@ test('RM-b-110 a line that ends no roll asks no read: with no roll held a segmen
   r.h.view.status({ busy: false, running: true });
   for (const l of [{ kind: 'segment', n: 2, why: 'takeover' }, { kind: 'segment', n: 3, why: 'handoff' }, { kind: 'start' }]) r.line(l);
   assert.deepEqual(r.reads, [], 'no roll held: its lines ask nothing');
-  r.h.view.status({ busy: true, rolling: 'takeover', queued: 1, since: null });
+  const roll1 = { busy: true, rolling: 'takeover', queued: 1, since: null }; r.h.view.status(roll1);
+  assert.equal(r.reads.length, 1, 'S2: a status that says a roll after those end lines may be older than them: one read');
+  r.h.view.status(roll1); assert.equal(r.reads.length, 1, 'its answer says the roll still runs, no end line since: no more');
   for (const l of [{ kind: 'owner', text: 'x' }, { kind: 'text', text: 'y' }, { kind: 'turn', ok: true }, { kind: 'takeover', from: { executor: 'a' }, to: { executor: 'b' } }, { kind: 'segment', n: 4, why: 'clear' }]) r.line(l);
-  assert.deepEqual(r.reads, [], 'a roll held: lines that end none ask nothing');
+  assert.equal(r.reads.length, 1, 'a roll held: lines that end none ask nothing');
   r.line({ kind: 'segment', n: 5, why: 'takeover' }); r.line({ kind: 'start' });
-  assert.equal(r.reads.length, 1, 'the start before the read is back: the read out already answers it');
+  assert.equal(r.reads.length, 2, 'the start before the read is back: the read out already answers it');
   r.land(); r.h.view.status({ busy: true, rolling: 'settings', queued: 0, since: null }); r.line({ kind: 'start' });
-  assert.equal(r.reads.length, 2, 'a later roll\'s end reads again');
+  assert.equal(r.reads.length, 3, 'a later roll\'s end reads again');
 });
 // chat-roll-status S2 (RM-b-110, main 91682200's CI): the feed's answer may land after the roll's last line (a slow machine: S, A, X) or
 // between them; a status that says something waits (a roll, a queued message) is read again once when a line that can end it came since
