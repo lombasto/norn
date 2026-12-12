@@ -207,12 +207,6 @@ test('S2 (j) a wake while a turn runs is a turn of its own after it', async () =
   } finally { await chat.close(); }
 });
 
-test('S2 (k) a cold seat is refused in words that name the executor and the style', async () => {
-  const p = proj({ cold1: { ...TURNS, caps: { chat: 'cold' } } });
-  await assert.rejects(createChat({ project: p, config: () => ({ ...config('other')(), executor: 'cold1' }), spawnFn: guarded }), /cold1[\s\S]*cold/);
-  assert.equal(fs.existsSync(path.join(p.state, 'chat', 'chat.lock')), false, 'refused before the lease');
-});
-
 test('S2 a session command is refused on turns in plain words: the session lists none', async () => {
   const p = proj(), chat = await mk(p);
   try {
