@@ -251,6 +251,13 @@ const itemLook = it => {
   return { proof, views };
 };
 const itemProof = it => itemLook(it).proof, itemViews = it => itemLook(it).views;
+/** AS3 (RM-b-111): the pick rule of every door that posts a question (rec add question, norn_question_add): two or more options need
+ *  exactly one of a recommendation and a stated "no recommendation" - owner_only too (it says who rules, not that no pick is due). form =
+ *  { rec, none }: the door's own words for the two. -> the refusal, or null */
+export function pickRefusal({ options = [], recommend, recommend_none: none }, form) {
+  if (recommend && none !== undefined) return `${form.rec} and ${form.none}: give one`;
+  return options.length >= 2 && !recommend && none === undefined ? `${options.length} options and no pick: give ${form.rec} (the one you would take) or ${form.none}` : null;
+}
 export const MAIL_BODY_MAX = 2048;   // bytes (UTF-8); a longer message goes in a body_file
 // a mail goes to a run, lane:<lane> (lane:<home>/<name>) or role:<r> (role:<r>@<home>)
 export const RUN_ID_RE = new RegExp(`^${NID('RUN')}$`);

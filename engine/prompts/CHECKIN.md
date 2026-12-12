@@ -42,7 +42,7 @@ Controller hand-off: start no new step past ~270k; hand off at ~300k; never past
   A ruling that governs code takes `--paths` with the repo-relative files or folders it governs (`--paths engine/lib/digest.mjs,engine/prompts`);
   a process ruling (queue order, dispatch, "count done", a re-run, "no second stage") takes none. If it is owner-only, record
   `META rec add question --lane L --title T --body-file F --option "a|..|cost" --recommend "<key>|<why>" --class <i-v> --blocks L`
-  (the lane is parked by it). Options: list every real alternative - 3-4 where they exist; never trim to the default plus one, never
+  (the lane is parked by it; two or more options need `--recommend` or `--no-recommend "<why>"`, owner-only too). Options: list every real alternative - 3-4 where they exist; never trim to the default plus one, never
   pad with a fake one. A Q built from a plan / notes / brief section: `--from-source "<file>#<section>"` copies every alternative it
   names verbatim and records the source; an `--option` you add beside it is marked added by you. Never block, never wait for an answer. A taste / owner pick gets `--owner-only`: no check-in rules it.
   The body (F) is short markdown the Inbox renders: one lead sentence, then one bullet per fact. Write ids bare (RUN-146, Q-4, a

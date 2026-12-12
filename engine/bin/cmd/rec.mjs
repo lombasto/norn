@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { qShown } from '../../lib/qshown.mjs';
-import { record, loadState, loadShared, kindOfId, kindNamed, KINDS, RecordError, laneId, SEEN_MIN, isoSec } from '../../lib/records.mjs';
+import { record, loadState, loadShared, kindOfId, kindNamed, KINDS, RecordError, pickRefusal, laneId, SEEN_MIN, isoSec } from '../../lib/records.mjs';
 import { NID } from '../../lib/nid.mjs';
 import { unanswered } from '../../lib/qthread.mjs';
 import { writeViews, writeQueueView } from '../../lib/views.mjs';
@@ -126,8 +126,8 @@ function addData(what, f, cmd, by) {
       recommend ??= q.recommend; origin = q.origin; source ??= `${q.origin.file}#${q.origin.section}`;
     }
     // AS1 (RM-b-111): the Inbox draws the star only from recommend, so a choice names its pick or says as a fact that there is none
-    if (recommend && f['no-recommend'] !== undefined) throw new Usage('--recommend and --no-recommend: give one', cmd);
-    if (options.length >= 2 && !recommend && f['no-recommend'] === undefined) throw new Usage(`${options.length} options and no pick: give --recommend "key|why" (the one you would take) or --no-recommend "<why>"`, cmd);
+    const no = pickRefusal({ options, recommend, recommend_none: f['no-recommend'] }, { rec: '--recommend "key|why"', none: '--no-recommend "<why>"' });
+    if (no) throw new Usage(no, cmd);
     const body = f['body-file'] !== undefined ? fs.readFileSync(f['body-file'], 'utf8') : f.body;
     return drop({ title: f.title, lane: f.lane, body, options, recommend, recommend_none: f['no-recommend'], class: f.class, blocks: csv(f.blocks) || [], source, origin, owner_only: f['owner-only'] ? true : undefined });
   }
