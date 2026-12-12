@@ -286,6 +286,12 @@ function checkinNotice(rows) {
   if (!rows?.length) return '';
   return `<div class="banner" id="checkin-floor-notice"><b>Check-in below the floor.</b> ${rows.map(r => `${r.kind === 'model' ? 'Model' : 'Effort'} ${esc(r.value)} (floor ${esc(r.to)})`).join(' · ')}: ${esc(rows[0].text)}. Its decisions are marked ${BELOW_FLOOR}.</div>`;
 }
+// RM-b-106 S12 (Q-b-184 a): while a member of Controller executors would run its check-in on a model nobody judged (policy checkinNotJudged)
+// a notice heads Settings, naming each member and its model; a warning, nothing is refused. Its decisions carry the mark (ledger.mjs decMark).
+function unjudgedNotice(rows) {
+  if (!rows?.length) return '';
+  return `<div class="banner" id="checkin-unjudged-notice"><b>Check-in not judged.</b> ${rows.map((r, i) => `${esc(r.executor)}${i ? '' : ' runs a check-in'} on ${esc(r.model)}`).join(' · ')}: no replay score, and the check-in floor ranks Claude models only. Nothing is refused. The decisions of such a check-in are marked <span class="chip warn not-judged">not judged</span> until a replay score exists (norn eval checkin; the scores are on Spend › Check-ins).</div>`;
+}
 /** Look (norn / classic) and Theme (system / light / dark): this browser's, kept in localStorage, applied at once (index.html) */
 const lookBar = ctx => `<div class="slook" id="set-look" role="group" aria-label="This browser"><span class="small mute">This browser</span>
   <button class="ghost" data-act="look" title="Norn look / classic look">Look: ${esc(ctx.look ?? 'norn')}</button><button class="ghost" data-act="theme" title="System / light / dark">Theme: ${esc(ctx.theme ?? 'system')}</button></div>`;
@@ -308,7 +314,7 @@ export function settings(d, ctx) {
   }).join('');
   const level = ctx.setLevel ?? 'basic', more = levelCounts(d).sections;
   const navMore = more ? `<button class="navmore" id="set-navmore" data-set-level="all"${level === 'basic' ? '' : ' hidden'}>${more} more sections in All</button>` : '';
-  return `${levelBar(d, level)}${lookBar(ctx)}${checkinNotice(d.checkin_below)}${profileBar(d)}<div class="settings"><aside class="snav"><input type="search" id="set-search" data-set-search placeholder="Search settings  ·  @modified" aria-label="Search settings">${nav}${navMore}</aside>
+  return `${levelBar(d, level)}${lookBar(ctx)}${checkinNotice(d.checkin_below)}${unjudgedNotice(d.checkin_unjudged)}${profileBar(d)}<div class="settings"><aside class="snav"><input type="search" id="set-search" data-set-search placeholder="Search settings  ·  @modified" aria-label="Search settings">${nav}${navMore}</aside>
    <div class="spane"><p class="small mute" id="set-nohit" hidden>No setting matches.</p>${panes}</div></div>
    <div class="savebar"><span class="small" id="dirty-count">No unsaved changes</span><button class="strong" data-act="settings-review" data-project="${esc(d.project)}" data-version="${esc(d.version)}">Review changes</button><button class="ghost" data-act="settings-discard">Discard</button>
    <span class="small mute">Review shows a diff; Save writes atomically and refuses a stale version (409).</span><div id="settings-diff"></div></div>`;

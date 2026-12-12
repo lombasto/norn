@@ -15,7 +15,7 @@ import { classCost } from '../../lib/classcost.mjs';
 import { advise, decidedKeys, writeAdviceCache, loadAdviceDataAsync } from '../../lib/advice.mjs';
 import { usagePool } from '../../lib/usageweek.mjs';
 import { modelInfo, BUILT_IN } from '../../lib/models.mjs';
-import { replayReportFile } from '../../lib/eval/report.mjs';
+import { replayReportFile } from '../../lib/floor.mjs';
 import { savingsFile } from '../../lib/savings.mjs';
 
 export default cx => {
