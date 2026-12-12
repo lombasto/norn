@@ -35,6 +35,9 @@ test('modes: read-only and no-tools per family; a mode a family lacks is refused
   const cx = adapterFor('codex');
   assert.equal(at(cx.command({ ...O, mode: 'read-only' }).args, '-s'), 'read-only');
   assert.equal(at(cx.command(O).args, '-s'), 'workspace-write');
+  const off = cx.command({ ...O, sandbox: 'off', writable_roots: ['C:/w'] }).args;   // the project turned the OS sandbox off
+  assert.equal(at(off, '-s'), 'danger-full-access'); assert.ok(!off.some(a => a.startsWith('sandbox_workspace_write')), off.join(' '));
+  assert.equal(at(cx.command({ ...O, mode: 'read-only', sandbox: 'off' }).args, '-s'), 'read-only');   // read-only stays read-only
   assert.throws(() => cx.command({ ...O, mode: 'no-tools' }), /codex.*no-tools/);
   const g = adapterFor('cli');
   const gro = at(g.command({ ...G, mode: 'read-only' }).args, '--disallowed-tools').split(',');

@@ -107,6 +107,8 @@ holds the questions waiting for you, each with its options and a recommended ans
 - **Monorepos.** `norn init <repo>/<folder>` makes one folder its own project, with its own rules, roadmap and lanes.
 - **Executors.** Claude Code and Codex are built in. `project.json` can add `claude-compatible` and `openai-compatible`
   endpoints or any headless `cli`; it names the environment variable that holds the key. `norn executors --caps` lists them.
+  A Codex executor runs in Codex's OS sandbox (`workspace-write`); `executors.<name>.sandbox: "off"` runs it without one, as Claude
+  runs, so it can open a browser and commit to the shared index; Norn's scope hook still bounds it.
 - **Settings.** Machine-wide limits are in `local/budget.json`, per-project policy in `project.json`; Settings edits both.
 - **State.** `local/` (machine.json, budget.json) and `state/` (records, runs, logs) are per machine and not tracked.
 - **Agents inside a run.** An agent ends its run with `norn done` (done, stopped with why, or handoff). `norn mcp` serves Norn's
