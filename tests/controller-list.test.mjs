@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { settingsFor, sectionOf, scopeOf, withDefaults, applySettings } from '../engine/lib/policy.mjs';
-import { createChat, readThread, attach } from '../engine/lib/chat.mjs';
+import { createChat, readThread, attach, chatWalk } from '../engine/lib/chat.mjs';
 import { threadFile } from '../engine/lib/chatact.mjs';
 import { record } from '../engine/lib/records.mjs';
 import { FAKE_CHAT } from '../engine/lib/harness/fake.mjs';
@@ -278,13 +278,17 @@ test('S5 (n) the picker: "Make this the default" is greyed only when nothing is 
 });
 
 // ---------- (o), (p): found by the controller's real-window trial ----------
-test('S5 (o) server, a list that names no executor of the project: the reason names it in plain words and the executors to pick', async () => {
-  const f = await fixture({ budget: { controller_executors: ['nope'] } });
-  try {
-    const h = (await f.get('/api/home?project=kestrel')).data.status;
-    assert.equal(h.executor, null); assert.ok(h.choices);
-    assert.equal(h.why, 'No executor of Settings › Controller executors can take the chat now: nope is not an executor of this chat. Pick another in the chat window: Claude Code.');
-  } finally { await f.done(); }
+// (o) is a test of the pure walk, with no dashboard: a fixture closed at once after its first GET can wait for ever on this kind of
+// machine (the close kills the Inbox's `git remote get-url` child while it starts and waits for a close event that never comes)
+test('S5 (o) the walk (chatWalk): the first member that is a seat and can run; the seats passed over; with no seat the reason in plain words', () => {
+  const seats = [{ name: 'claude', label: 'Claude Code', ok: true, exe: 'x' }, { name: 'other', label: 'other', ok: false, why: WHY, cause: 'signin', exe: 'y' }];
+  const NONE = 'No executor of Settings › Controller executors can take the chat now: ';
+  assert.deepEqual(chatWalk(['claude', 'other'], seats), { seat: seats[0], skipped: [], why: null });
+  assert.deepEqual(chatWalk(['nope', 'other', 'claude'], seats), { seat: seats[0], skipped: [{ name: 'other', label: 'other', why: WHY, cause: 'signin' }], why: null }, 'an unknown name is passed over without a word; a seat that cannot run is named (no exe in it)');
+  assert.equal(chatWalk(['other'], seats).why, `${NONE}other: ${WHY}.`);
+  assert.equal(chatWalk(['nope'], seats).why, `${NONE}nope is not an executor of this chat.`);
+  assert.equal(chatWalk(['nope', 'gone'], seats).why, `${NONE}none of nope, gone is an executor of this chat.`);
+  assert.equal(chatWalk(['nope', 'other'], seats).why, `${NONE}other: ${WHY}.`, 'a seat that cannot run is the reason, the unknown name beside it is not');
 });
 
 test('S5 (p) the browser: with no seat the picker has no model select and no "In use" line; after a pick of Claude Code its model select shows the model (no blank select)', { skip: skipWhy, timeout: 180000 }, async () => {
