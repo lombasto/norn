@@ -11,6 +11,8 @@ import path from 'node:path';
 import { fixture } from './helpers/dash-fixture.mjs';
 import { record } from '../engine/lib/records.mjs';
 import { openPage, skipWhy } from './helpers/cdp.mjs';
+import { spawn } from 'node:child_process';
+import { readThread } from '../engine/lib/chat.mjs';
 
 // the window's and the bottom tabs' boxes, the document's width and the sheet's tabs: one read after each step
 const read = `(() => { const r = s => { const e = document.querySelector(s); if (!e || !e.getClientRects().length) return null; const b = e.getBoundingClientRect(); return { l: Math.round(b.left), r: Math.round(b.right), t: Math.round(b.top), b: Math.round(b.bottom) }; };
@@ -460,4 +462,36 @@ test('the browser: Norn look, nothing waiting - the panel\'s all-clear on Needs 
       } finally { await pg.close(); }
     }
   } finally { await f.done(); }
+});
+
+// chat-roll-status S1 (RM-b-110, measured on main 6a0c225f: 3 of 3 at 390 px, 2 of 2 at 1440): after a takeover with a message waiting the
+// window kept "The controller is handing over to third · 1 message waiting" after the answer - its one feed read after the send landed while
+// the roll ran. Two plain executors on the fake runner (controller-list.test.mjs's), the list other, claude: a turn on other, /clear (its warm
+// process comes up: the window is open), a pick of third, one message. Within 10 s of the answer nothing in the window says the roll
+const ROLL_KEY = 'k-roll-status-not-in-any-file', FAKE = { type: 'claude-compatible', runner: 'fake', base_url: 'http://127.0.0.1:9', api_key_env: 'NORN_TEST_KEY' };
+const rollSpawn = (exe, args, opts) => {   // a runner-fake entry starts node + the fake chat itself; nothing else may start
+  if (exe !== process.execPath) throw new Error(`refused to start ${exe}`);
+  return spawn(exe, args, { ...opts, windowsHide: true });
+};
+const boxSend = text => `(() => { const t = document.querySelector('#cw-text'); t.focus(); t.value = ${JSON.stringify(text)}; t.dispatchEvent(new Event('input', { bubbles: true })); document.querySelector('#cwin [data-act=chat-send]').click(); return true; })()`;
+const saysRoll = `[...document.querySelectorAll('#cwin *')].filter(e => /handing over/.test(e.textContent) || /handing over/.test(e.getAttribute('title') ?? '') || /handing over/.test(e.getAttribute('aria-label') ?? '')).map(e => e.id || e.className).slice(-3).join(' | ')`;
+test('the browser: at 1440 x 900, after a takeover with a message waiting, nothing in the window says "handing over" within 10 s of the answer', { skip: skipWhy, timeout: 180000 }, async () => {
+  const f = await fixture({ project: { executors: { other: { ...FAKE, model: 'other-model' }, third: { ...FAKE, model: 'third-model' } } }, budget: { controller_executors: ['other', 'claude'] },
+    dash: { env: { ...process.env, NORN_TEST_KEY: ROLL_KEY }, chatSpawnFn: rollSpawn, chatIdleMs: 60000 } }), pg = await openPage([1440, 900]);
+  const items = () => readThread(f.pa.state).items, has = pred => () => items().some(pred);
+  const until = async (fn, ms, what) => { const t0 = Date.now(); while (!fn()) { if (Date.now() - t0 > ms) throw new Error(`timeout: ${what}: ${JSON.stringify(items().map(l => [l.kind, l.why ?? l.phase ?? null]))}`); await new Promise(r => setTimeout(r, 50)); } };
+  try {
+    await pg.go(`${f.url}/?project=kestrel&tab=lanes`);
+    assert.ok(await pg.until(`document.body.dataset.ready === 'lanes' && document.getElementById('cwin')?.dataset.mode === 'docked' && !!document.querySelector('#cw-text')`, 90000), 'Lanes painted, the window docked');
+    await pg.ev(boxSend('hello'));
+    await until(has(l => l.kind === 'turn'), 30000, 'the first turn on other');
+    assert.equal(items().find(l => l.kind === 'segment')?.executor, 'other', 'the chat runs on the list\'s first');
+    await pg.ev(boxSend('/clear'));
+    await until(() => { const a = items(), c = a.findIndex(l => l.kind === 'segment' && l.why === 'clear'); return c >= 0 && a.slice(c).some(l => l.kind === 'start'); }, 30000, '/clear: its segment and the warm process');
+    assert.equal((await f.post('/api/chat/pick', { project: 'kestrel', executor: 'third' })).status, 200, 'the pick of third');
+    await pg.ev(boxSend('over to you'));
+    await until(() => { const a = items(), s = a.findIndex(l => l.kind === 'segment' && l.why === 'takeover'); return s >= 0 && a.slice(s).some(l => l.kind === 'turn'); }, 60000, 'the takeover and its answer');
+    assert.equal(items().findLast(l => l.kind === 'segment').executor, 'third', 'the chat moved to third');
+    assert.ok(await pg.until(`(${saysRoll}) === ''`, 10000), `within 10 s of the answer nothing in the window says "handing over": ${await pg.ev(saysRoll)}`);
+  } finally { await pg.close(); await f.done(); }
 });
