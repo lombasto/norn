@@ -5,7 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createChat, readThread, readThreadA, threadFlushed, threadState, chatSeat, chatWalk, seatWhy, toolsWhy, breachOf, chatCost, chatPick, chatCommands, NORN_COMMANDS, CONTEXT_DEFAULT } from '../../lib/chat.mjs';
-import { ActError, showRoots, outboxDir } from '../../lib/chatact.mjs';
+import { ActError, showRoots, outboxDir, secretOf } from '../../lib/chatact.mjs';
 import { loadCatalogue, coordinatorModels, isCoordinatorModel } from '../../lib/models.mjs';
 import { RUN_ID_RE } from '../../lib/records.mjs';
 import { stopRunAsync, requeueRunAsync } from '../../lib/runs.mjs';
@@ -184,26 +184,34 @@ export default cx => {
       orders: items.filter(i => i.kind === 'directive' && i.state === 'active').sort(byNew).slice(0, 8).map(d => ({ id: d.id, text: d.data.text ?? '', created: d.created })) };
     return { project: p.name, now: iso(), events, dwarves, needs_you: needsYou(needs), approvals: events.filter(e => e.kind === 'approval' && e.state === 'pending').length, status, side };
   }
-  // GET /api/file?project=&path=: an image the thread shows inline, served only from the allow-listed roots - the project root, its
-  // state dir, and the worktree + NOTES folder of each of its runs (shots live beside the work that made them). Real paths are compared
-  // (no .. or link escapes); anything else is refused.
+  // GET /api/file?project=&path=: an image the dashboard draws, served only from the roots norn_show may show (chatact.showRoots: the
+  // project root, its state, the briefs folder, and the worktree + NOTES folder of each of its runs and lanes; shots live beside the work
+  // that made them) and never from a secret place inside one. Real paths are compared (no .. or link escapes); anything else is refused.
   const IMAGE = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif' };
   const realOf = f => fs.promises.realpath(path.resolve(f)).catch(() => null);   // META-DASH-ASYNC R1: libuv realpath (= realpathSync.native) on the threadpool
-  // C3: the same roots norn_show may show (chatact.showRoots: + the briefs dir and lane worktrees / NOTES folders)
-  const fileRoots = p => showRoots(p.state, p);
+  const typeOf = f => IMAGE[path.extname(f).slice(1).toLowerCase()];
+  // pictures-view S1: the one judge of a picture the dashboard may draw (this route, the Inbox's pics) -> { real } or { why }, the checks
+  // in this order: absolute | outside | secret (chatact.secretOf, or a .git folder below the root) | image | missing | large
+  async function picOk(roots, raw) {
+    if (typeof raw !== 'string' || !path.isAbsolute(raw) || /^[\\/]{2}/.test(raw)) return { why: 'absolute' };
+    const real = await realOf(raw), f = real ?? realPath(raw);   // a missing file: its real folder + name (an 8.3 short spelling is judged, 404, not refused)
+    const rels = roots.map(r => path.relative(r, f)).filter(rel => rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel));
+    if (!rels.length) return { why: 'outside' };
+    if (secretOf(f) || rels.some(rel => rel.split(path.sep).includes('.git'))) return { why: 'secret' };
+    if (!typeOf(f)) return { why: 'image' };
+    const stat = real ? await fs.promises.stat(real).catch(() => null) : null;
+    if (!stat?.isFile()) return { why: 'missing' };
+    return stat.size > 32 * 1024 * 1024 ? { why: 'large' } : { real };
+  }
+  const PIC_FAIL = { absolute: [400, 'path must be an absolute local path'],
+    outside: [403, 'Outside the folders the dashboard may show (the project root, its state, the briefs folder, and the worktrees and NOTES folders of its runs and lanes)'],
+    secret: [403, 'A secret place (keys, tokens, a .git folder) is never shown'], image: [415, 'Only images (png, jpg, webp, gif)'], missing: [404, 'File not found'], large: [413, 'Image larger than 32 MB'] };
   async function fileOf(p, url) {
     const raw = url.searchParams.get('path');
     if (!raw) throw fail(400, 'path is required');
-    if (!path.isAbsolute(raw) || /^[\\/]{2}/.test(raw)) throw fail(400, 'path must be an absolute local path');
-    const real = await realOf(raw), f = real ?? realPath(raw);   // a missing file: its real folder + name (an 8.3 short spelling is judged, 404, not refused)
-    const inside = r => { const rel = path.relative(r, f); return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel); };
-    if (!fileRoots(p).some(inside)) throw fail(403, 'Outside the allowed roots (the project root, its state, its runs\' worktrees and NOTES folders)');
-    const type = IMAGE[path.extname(f).slice(1).toLowerCase()];
-    if (!type) throw fail(415, 'Only images (png, jpg, webp, gif)');
-    const stat = real ? await fs.promises.stat(real).catch(() => null) : null;
-    if (!stat?.isFile()) throw fail(404, 'File not found');
-    if (stat.size > 32 * 1024 * 1024) throw fail(413, 'Image larger than 32 MB');
-    return { type, data: await fs.promises.readFile(real) };
+    const r = await picOk(showRoots(p.state, p), raw);
+    if (r.why) throw fail(...PIC_FAIL[r.why]);
+    return { type: typeOf(r.real), data: await fs.promises.readFile(r.real) };
   }
 
   // controller-window L2: GET /api/chat/tail - the thread's last n lines (80: the page's first load) and their cursor (the first one's line
@@ -270,6 +278,6 @@ export default cx => {
       }),
     },
     close: async () => { await Promise.allSettled([...making.values()]); await Promise.all([...chats.values()].map(c => c.close())); },   // a chat still making is closed too
-    share: { IMAGE, chatFeed, get checkinStarting() { return checkinStarting; }, set checkinStarting(v) { checkinStarting = v; } },   // Docs' image check; the state stream's chat feed; replyNow (inbox)
+    share: { IMAGE, picOk, chatFeed, get checkinStarting() { return checkinStarting; }, set checkinStarting(v) { checkinStarting = v; } },   // Docs' image check; the one picture judge (the Inbox's pics); the state stream's chat feed; replyNow (inbox)
   };
 };
