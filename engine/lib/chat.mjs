@@ -631,6 +631,7 @@ export async function createChat(o) {
   // S8b the watch: an entry at chat_tools off with no mark says every tool call it makes is a Norn tool; a call of its own (own) is a breach - the mark,
   // Norn's line, the turn's process tree ended (finish: turn breach). It notices, it does not prevent: the call may have run
   const claimsOff = me => capsOf(me.cfg.executor, p.executors?.[me.cfg.executor]).chat_tools === 'off' && !breachOf(p, me.cfg.executor);
+  const watch = (me, ev) => ev.own && claimsOff(me) && (breach(me, ev.name), true);
   function breach(me, tool) {
     const ex = me.cfg.executor, label = labelOf(ex);
     markBreach(p, ex, tool);
@@ -640,7 +641,7 @@ export async function createChat(o) {
   function line(me, row) {
     if (me.why === 'breach') return;   // S8b: the rest of a breached turn's output is not read - its process is being ended
     for (const ev of me.adapter.chatEvents(row)) {
-      if (ev.own && claimsOff(me)) return breach(me, ev.name);   // before the live events go out
+      if (watch(me, ev)) return;   // before the live events go out
       if (ev.kind === 'session') {
         if (me.style.session && ev.session_id && ev.session_id !== seg.session_id) { newSegment(ev.session_id, 'vendor', me.cfg); me.inited = true; continue; }   // S4 cold: every process has another id
         if (me.inited) continue;   // the init every turn repeats: same process, same session
