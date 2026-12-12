@@ -22,9 +22,12 @@ function command(o) {
 // META-CONTROLLER C1: the scripted chat CLI (engine/bin/fake-chat.mjs) speaks claude's stream-json, so claude's chatEvents parse it;
 // it keeps each session's messages under <cwd>/fake-sessions (resume keeps the conversation, as C0 fact 1 showed for claude);
 // controller-window L1: with --include-partial-messages it writes claude's partial-message lines too (the live events);
-// W3: with --replay-user-messages it echoes each message as it takes it, as claude does
+// W3: with --replay-user-messages it echoes each message as it takes it, as claude does. RM-b-106 S2: o.style turns = --turn, one
+// message as plain text on stdin, one turn, exit 0 (a runner-fake entry with caps.chat turns)
 const chatCommand = o => {
   if (!o.session_id) throw new Error('chat needs a session_id');
+  const sid = o.resume ? ['--resume', o.session_id] : ['--session-id', o.session_id];
+  if (o.style === 'turns') return { exe: process.execPath, cwd: o.cwd, stdin: 'message', args: [FAKE_CHAT, '--turn', ...sid, '--model', o.model, '--include-partial-messages'] };
   return { exe: process.execPath, cwd: o.cwd, stdin: 'stream', args: [FAKE_CHAT, ...(o.resume ? ['--resume', o.session_id] : ['--session-id', o.session_id]), '--model', o.model, '--include-partial-messages', '--replay-user-messages'] };
 };
 

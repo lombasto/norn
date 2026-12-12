@@ -128,6 +128,7 @@ function apiProblems(at, x) {
   if (typeof x.base_url === 'string' && !/^https?:\/\/\S+$/.test(x.base_url)) errs.push(`${at}.base_url must be an http(s) URL`);
   if (typeof x.api_key_env === 'string' && !KEY_ENV_RE.test(x.api_key_env)) errs.push(`${at}.api_key_env must be an env var NAME (${KEY_ENV_RE.source}), never the key`);
   for (const k of SECRET_VARS) if (Object.hasOwn(x.env || {}, k)) errs.push(`${at}.env.${k}: keys never live in a file - set api_key_env to the env var NAME`);
+  if (x.runner === 'fake') errs.push(...capsProblems(at, x));   // RM-b-106 S2: its own caps win over the fake's (harness/index.mjs capsOf)
   if (isOpenAI(x) && x.wire_api !== undefined && !WIRE_APIS.includes(x.wire_api))
     errs.push(`${at}.wire_api ${JSON.stringify(x.wire_api)}: the installed codex-cli runs only ${WIRE_APIS.map(w => JSON.stringify(w)).join(' | ')}`);
   return errs;
