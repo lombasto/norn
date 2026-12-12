@@ -110,13 +110,13 @@ test('postRunAsks: all five view3d asks are posted with their keys and recommend
 
 test('rec add question: a question from the file and section of an open one on the lane exits 3 and names it; --new posts it', () => {
   const st = mkTmp('ask-opt-cli-'), d = mkTmp('ask-opt-plan-'), plan = path.join(d, 'PLAN.md');
-  fs.writeFileSync(plan, '# P\n\n## Store\n\n- (a) SQLite\n- (b) flat files\n- (c) LMDB\n');
+  fs.writeFileSync(plan, '# P\n\n## Store\n\n- (a) SQLite (recommended)\n- (b) flat files\n- (c) LMDB\n');
   const cli = (...args) => { const out = [], err = []; const c = main(['rec', 'add', 'question', ...args, '--state', st, '--as', 'checkin'], {}, x => out.push(x), x => err.push(x)); return { c, out: out.join('\n'), err: err.join('\n') }; };
   const a = cli('--lane', 'gen', '--title', 'Which store?', '--from-source', `${plan}#Store`);
   assert.equal(a.c, 0, a.err);
   const b = cli('--lane', 'gen', '--title', 'Store: which one?', '--from-source', `${plan}#Store`);
   assert.equal(b.c, 3); assert.match(b.err, new RegExp(`${a.out}\\b.*restates an open question: supersede that one, or --new`));
-  const c = cli('--lane', 'gen', '--title', 'Store again', '--source', `${plan.replace(/\\/g, '/')}#Store`, '--option', 'a|x|', '--option', 'b|y|');
+  const c = cli('--lane', 'gen', '--title', 'Store again', '--source', `${plan.replace(/\\/g, '/')}#Store`, '--option', 'a|x|', '--option', 'b|y|', '--recommend', 'a|nearer');
   assert.equal(c.c, 3, 'a --source naming the same file and section is the same question');
   assert.equal(cli('--lane', 'other', '--title', 'Which store?', '--from-source', `${plan}#Store`).c, 0, 'another lane is another question');
   assert.equal(cli('--lane', 'gen', '--title', 'Store: which one?', '--from-source', `${plan}#Store`, '--new').c, 0, '--new posts it anyway');
