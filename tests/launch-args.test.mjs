@@ -20,6 +20,7 @@ import { renderCheckin } from '../engine/lib/tick.mjs';
 import { BUILT_IN } from '../engine/lib/models.mjs';
 import { META_BIN } from '../engine/lib/rustbin.mjs';
 import { fwd } from '../engine/lib/config.mjs';
+import { chatReadSettings } from '../engine/lib/chatact.mjs';
 
 // CI 47668235636 (ENOTEMPTY in cleanTmp, Windows): a queued `norn run` returns at once and leaves a detached `norn fill` (cmd/shared.mjs
 // fillOutside) that writes META-QUEUE.md, mq/fill.json and views/ into the sandbox ~0.6 s later. Every CLI result passes through
@@ -338,7 +339,7 @@ test('golden: a project without the new launch keys gets byte-same arguments for
       assert.deepEqual(claude.command({ ...GOLD_O, profile }).args, GOLD[name][lane], `${name} ${lane}`);
     }
     assert.deepEqual(claude.command({ ...GOLD_O, profile: profileOf(policy, 'checkin') }).args, GOLD[name].checkin, `${name} checkin`);
-    assert.deepEqual(placed(claude.chatCommand({ exe: 'claude', model: 'm', effort: 'e', session_id: 's', profile: profileOf(policy, 'chat') }).args), GOLD[name].chat, `${name} chat`);
+    assert.deepEqual(placed(claude.chatCommand({ exe: 'claude', model: 'm', effort: 'e', session_id: 's', profile: profileOf(policy, 'chat'), readGuard: chatReadSettings() }).args), GOLD[name].chat, `${name} chat`);
   }
 });
 

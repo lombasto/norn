@@ -11,7 +11,7 @@ import { CHATS } from '../engine/lib/harness/common.mjs';
 import { spawn } from 'node:child_process';
 import { createChat, readThread, threadState, rolePack, chatEnv, threadFlushed, newsBlock } from '../engine/lib/chat.mjs';
 import { sendMail } from '../engine/lib/mail.mjs';
-import { threadFile } from '../engine/lib/chatact.mjs';
+import { threadFile, chatReadSettings } from '../engine/lib/chatact.mjs';
 import { snap, newSnap, readTextA } from '../engine/lib/fsnap.mjs';
 import { FAKE_CHAT } from '../engine/lib/harness/fake.mjs';
 import { META_BIN } from '../engine/lib/rustbin.mjs';
@@ -23,7 +23,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const GOLD = path.join(HERE, 'golden', 'commands', 'chat.json');
 const MCP = { name: 'norn', command: '/x/node', args: ['/m/norn.mjs', 'mcp', '--project', '/p/project.json', '--profile', 'controller', '--client', 'dashboard'] };
 const CHAT_O = { exe: '/x/claude', model: 'claude-opus-5-5', effort: 'high', session_id: '11111111-2222-4333-8444-555555555555', mcp: MCP,
-  system: 'ROLE PACK', cwd: '/s/chat', addDirs: ['/r/root'] };
+  system: 'ROLE PACK', cwd: '/s/chat', addDirs: ['/r/root'], readGuard: chatReadSettings() };
 
 // the read hook's program (chat-read-guard S1) names this machine's node and Norn: the golden holds <node> and <norn>
 const placed = c => ({ ...c, args: c.args.map(a => a.split(fwd(process.execPath)).join('<node>').split(fwd(META_BIN)).join('<norn>')) });

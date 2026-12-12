@@ -8,6 +8,7 @@ import path from 'node:path';
 import { createChat, readThread } from '../engine/lib/chat.mjs';
 import { chatEvents } from '../engine/lib/harness/claude.mjs';
 import { adapterFor } from '../engine/lib/harness/index.mjs';
+import { chatReadSettings } from '../engine/lib/chatact.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
 const proj = () => { const state = mkTmp('meta-steer-', 'p'), root = path.join(path.dirname(path.dirname(state)), 'root'); fs.mkdirSync(root, { recursive: true }); return { name: 'p', state, root }; };
@@ -88,5 +89,5 @@ test('W3 claude\'s echo of a taken message is the taken event; a tool result and
   assert.deepEqual(chatEvents(JSON.stringify(result)).map(e => e.kind), ['result']);
   const cut = { type: 'user', message: { role: 'user', content: [{ type: 'text', text: '[Request interrupted by user for tool use]' }] }, session_id: sid, parent_tool_use_id: null, uuid: 'u3' };
   assert.deepEqual(chatEvents(JSON.stringify(cut)), [], 'not a replay: no message of his was taken');
-  assert.ok(adapterFor('claude').chatCommand({ exe: 'claude', model: 'm', effort: 'e', session_id: sid }).args.includes('--replay-user-messages'));
+  assert.ok(adapterFor('claude').chatCommand({ exe: 'claude', model: 'm', effort: 'e', session_id: sid, readGuard: chatReadSettings() }).args.includes('--replay-user-messages'));
 });

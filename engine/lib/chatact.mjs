@@ -104,7 +104,7 @@ export const FILE_RO = new Set(['Read', 'Grep', 'Glob', 'LS', 'NotebookRead']);
 // chat-read-guard S1: the CLI asks no leave for a read inside its working folders (the chat folder, the project root), so norn_approve
 // never sees it. The chat's PreToolUse hook runs the same rule on every call of the read tools (norn read-guard -> readRefusal), in the
 // exec form of rustbin hookEntry (this node + norn.mjs, no shell). Not norn-hook: its fast path cannot judge a read, and a chat makes few
-// calls. onFailure block: a hook that cannot run refuses the read. -> the settings part harness/claude.mjs chatCommand puts in its --settings
+// calls. onFailure block: a hook that cannot run refuses the read. chat.mjs gives it to the adapter's chatCommand (o.readGuard)
 export const chatReadSettings = () => ({ hooks: { PreToolUse: [{ matcher: [...FILE_RO].join('|'),
   hooks: [{ type: 'command', command: fwd(process.execPath), args: [fwd(META_BIN), 'read-guard'], timeout: 30, onFailure: 'block' }] }] } });
 const RAW = new Set(['Bash', 'PowerShell', 'Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'Agent', 'Task', 'BashOutput', 'KillShell', 'KillBash']);

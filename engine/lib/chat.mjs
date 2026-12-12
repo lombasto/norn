@@ -49,7 +49,7 @@ import { fileURLToPath } from 'node:url';
 import { adapterFor, capsOf, harnessOf } from './harness/index.mjs';
 import { providerEnv } from './executors.mjs';
 import { LIVE } from './harness/common.mjs';
-import { drain as drainOutbox, decide as decideApproval, approvalsDir, readVerdict, readRequest, chatDir, threadFile } from './chatact.mjs';
+import { drain as drainOutbox, decide as decideApproval, approvalsDir, readVerdict, readRequest, chatDir, threadFile, chatReadSettings } from './chatact.mjs';
 import { recordAsync, recordsFile, loadStateAsync, heldLanes, holdWho, hhmm, roleAddr } from './records.mjs';
 import { readEvents, clip } from './chatevents.mjs';
 import { POLICY_DEFAULTS } from './policy.mjs';
@@ -526,7 +526,7 @@ export async function createChat(o) {
   }
   const began = (me, extra = {}) => { if (me.child) append('start', { resume: me.resume, pid: me.child.pid ?? null, executor: me.cfg.executor, model: me.cfg.model, effort: me.cfg.effort, ...extra }); };
   const cmdOf = (me, message) => me.adapter.chatCommand({ style: me.style.name, ...(message === undefined ? {} : { message }), exe: me.cfg.exe, provider: p.executors?.[me.cfg.executor], model: me.cfg.model, effort: me.cfg.effort, session_id: seg.session_id, resume: me.resume,
-    mcp: chatMcp(p), system: rolePack(p), cwd: chatDir(p.state), addDirs: p.root ? [p.root] : [], rawShell: me.cfg.rawShell, profile: profileOf(p.policy, 'chat') });
+    mcp: chatMcp(p), system: rolePack(p), cwd: chatDir(p.state), addDirs: p.root ? [p.root] : [], rawShell: me.cfg.rawShell, profile: profileOf(p.policy, 'chat'), readGuard: chatReadSettings() });
   function spawnIn(me, cmd) {
     const entry = p.executors?.[me.cfg.executor], base = o.env ?? process.env;
     // cmd.cwd is the chat folder: the lease made it (no sync mkdir on a chat send)

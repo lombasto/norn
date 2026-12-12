@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { handle, context, TOOLS, refusal } from '../engine/lib/mcp.mjs';
-import { tierOf, promptTier, cliPlan, gitPlan, GIT_VERBS, drain, approvalsDir, outboxDir, readVerdict, threadFile, decide } from '../engine/lib/chatact.mjs';
+import { tierOf, promptTier, cliPlan, gitPlan, GIT_VERBS, drain, approvalsDir, outboxDir, readVerdict, threadFile, decide, chatReadSettings } from '../engine/lib/chatact.mjs';
 import { createChat, readThread } from '../engine/lib/chat.mjs';
 import { homeEvents, renderThread } from '../engine/dash/home.mjs';
 import { record, loadState } from '../engine/lib/records.mjs';
@@ -176,10 +176,10 @@ test('C3 send(): a start that throws leaves no orphan owner line (C2 finding)', 
 });
 
 test('C3 golden: the claude chat command names norn_approve as its permission prompt tool and the MCP profile is chat', () => {
-  const c = adapterFor('claude'), cmd = c.chatCommand({ exe: 'claude', model: 'm', effort: 'e', session_id: 's', mcp: { name: 'norn', command: 'node', args: ['meta', 'mcp', '--profile', 'chat'] }, cwd: '/c' });
+  const c = adapterFor('claude'), cmd = c.chatCommand({ exe: 'claude', model: 'm', effort: 'e', session_id: 's', mcp: { name: 'norn', command: 'node', args: ['meta', 'mcp', '--profile', 'chat'] }, cwd: '/c', readGuard: chatReadSettings() });
   assert.equal(cmd.args[cmd.args.indexOf('--permission-prompt-tool') + 1], 'mcp__norn__norn_approve');
   assert.ok(Number(cmd.env.MCP_TOOL_TIMEOUT) > 30 * 60000, 'a tool call may wait out the 30 min tap');
-  assert.equal(c.chatCommand({ exe: 'claude', model: 'm', effort: 'e', session_id: 's', cwd: '/c' }).args.includes('--permission-prompt-tool'), false, 'no MCP, no prompt tool');
+  assert.equal(c.chatCommand({ exe: 'claude', model: 'm', effort: 'e', session_id: 's', cwd: '/c', readGuard: chatReadSettings() }).args.includes('--permission-prompt-tool'), false, 'no MCP, no prompt tool');
 });
 
 test('C3 endpoints: POST /api/chat/approve and /api/chat/undo - token-guarded buttons, no model in between; a second tap / undo is 409', async () => {
