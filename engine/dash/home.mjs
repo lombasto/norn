@@ -537,6 +537,9 @@ export function sentState(st = {}, sent = null, now = Date.now()) {
 // any-controller S8b: a seat that sits on its entry's word that its own tools are off (the seat row's tools) - the picker says what Norn checks of it
 // a choice that cannot take the seat now is listed greyed, its reason the title (the server refuses it too); S10a: a gated one stays a choice
 const exOption = (c, on) => `<option value="${esc(c.name)}"${on ? ' selected' : ''}${c.ok ? (c.gated ? ` title="${esc(c.why)}"` : '') : ` disabled title="${esc(c.why)}"`}>${esc(c.label)}${c.gated ? ' (cannot run now)' : ''}</option>`;
+// S10a: while the chat sits where Norn moved it (the status's moved), the pop-over says from where and why
+const movedLine = st => (st.moved ? `
+    <div class="small">Norn moved this chat here from ${esc(exLabel(st.moved.from, st))}: ${esc(cantWords(st.moved.cause, st.moved.until))}.</div>` : '');
 const claimNote = seat => (seat?.tools === 'off' ? ` ${esc(seat.label)} says its own tools are off. Norn cannot check that: it watches the tool calls ${esc(seat.label)} prints and ends the turn at the first one that is not a Norn tool.` : '');
 /** chatHead's executor / model / effort picker (R1; RM-b-106 S1 the executor): the chip opens the three, from the next turn. S5: a chat with no
  *  seat (no member of the list can run, nothing picked) reads "no executor", the reason first in the pop-over */
@@ -550,8 +553,7 @@ function chatPicker(st, sl, open) {
   const exOpt = seats.map(c => exOption(c, c.name === st.executor)).join('');
   const inUse = pk ? `picked for this chat · Settings default: ${esc(SHORT(df.model))} · ${esc(df.effort ?? '')}` : 'the Settings default';
   return `<details class="hpick"${open ? ' open' : ''}><summary class="hchip" title="executor, model and effort of this chat - tap to change"><i></i>${harness}</summary><div class="hpop">${st.why ? `
-    <div class="small">${esc(st.why)}</div>` : ''}${st.moved ? `
-    <div class="small">Norn moved this chat here from ${esc(exLabel(st.moved.from, st))}: ${esc(cantWords(st.moved.cause, st.moved.until))}.</div>` : ''}${none ? '' : `
+    <div class="small">${esc(st.why)}</div>` : ''}${movedLine(st)}${none ? '' : `
     <div class="small"><b>In use:</b> ${esc(SHORT(st.model))} · ${esc(st.effort ?? '')} <span class="mute">(${inUse})</span></div>`}
     ${ch ? `<div class="hpick-row">${seats.length ? `<label class="small">executor <select id="pick-executor">${exOpt}</select></label>` : ''}${none ? '' : `<label class="small">model <select id="pick-model">${opt(seat?.models ?? ch.models ?? [], st.model, SHORT)}</select></label>`}<label class="small">effort <select id="pick-effort">${opt(ch.efforts || [], st.effort, x => x)}</select></label></div>
     <div class="acts"><button type="button" class="primary" data-act="chat-pick">${icon('tick')}Use from the next turn</button><button type="button" data-act="chat-default"${pk || st.executor !== st.first ? '' : ' disabled title="this is the first choice in Settings already"'}>${icon('pin')}Make this the default</button></div>`
