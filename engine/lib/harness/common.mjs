@@ -37,7 +37,14 @@ export const RESUME_STYLES = ['flag', 'subcommand', 'none'];
 // in turns o.message is the turn's whole text and o.resume says the session exists, and the command says where the message goes:
 // stdin 'message' (the hub writes it to stdin and closes it), or as an argument when it is no longer than PROMPT_ARG_MAX (stdin null).
 // An adapter whose CLI prints no result line emits no turn event: the hub writes the turn line when the process exits (ok on code 0).
+// any-controller S8a, three optional fields of a turns / cold command (the cli family's, from an entry's chat block):
+//   input: what goes to stdin in place of the bare message (the role pack in front of a session's first message)
+//   files: [{ name, text }] written into the chat folder (names relative to it) before the process starts, again only when the text changed
+//   out: 'plain' - stdout is text, not lines of events: the whole of it is one text line at the process's end, each chunk a live piece
 export const CHATS = ['stream', 'turns', 'cold', 'none'];
+// any-controller S8a: how a cli entry's chat stdout is read (its chat block's events) - 'claude-stream-json' (Claude Code's stream-json lines,
+// claude.chatEvents; its result line ends the turn) | 'plain' (the whole stdout is one text, the exit ends the turn: cold only)
+export const CHAT_EVENTS = ['claude-stream-json', 'plain'];
 // controller-window L1: the LIVE chat events - what streams while a block is still being written; never a thread line (chat.mjs sends
 // them on its in-memory live channel, the whole block still comes as one text / tool event). Norn's names, no CLI's:
 //   piece { text }          a piece of the text block being written (the pieces joined = the block's text event)

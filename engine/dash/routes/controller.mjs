@@ -17,6 +17,7 @@ import { readdirA } from '../../lib/fsnap.mjs';
 import { homeEvents, checkinFull, HARNESS } from '../home.mjs';
 import { chatExecutors, capsOf } from '../../lib/harness/index.mjs';
 import { BUILTIN, typedExe, isCli, providerEnv } from '../../lib/executors.mjs';
+import { presetExe } from '../../lib/presets.mjs';
 import { parseLedgerLine } from '../ledger.mjs';
 import { isNeed, needsYou } from '../terms.mjs';
 const EFFORTS = ['low', 'medium', 'high', 'xhigh'];
@@ -40,8 +41,8 @@ export default cx => {
   function chatSeats(p, cat, model, rawShell) {
     return chatExecutors(p).map(c => {
       const x = c.typed ? p.executors[c.name] : null, label = x ? c.name : HARNESS[c.family] ?? c.name, own = c.family === 'claude' && !x;
-      // an unset path is the family's command on PATH (as before); a cli entry names its own; the fake chat runs on node
-      const exe = c.family === 'fake' ? process.execPath : (x ? typedExe(x, machine) : machine[c.family]?.exe) || (x && isCli(x) ? null : c.family);
+      // an unset path is the family's command on PATH (as before); a cli entry names its own (S8a: a preset-based one only when found); the fake chat runs on node
+      const exe = c.family === 'fake' ? process.execPath : (x ? (isCli(x) ? presetExe(x, cliEnv) : typedExe(x, machine)) : machine[c.family]?.exe) || (x && isCli(x) ? null : c.family);
       const missing = x?.api_key_env ? providerEnv(x, cliEnv).missing : null, models = own ? coordinatorModels(cat) : [x ? x.model : BUILTIN[c.name].model].filter(Boolean);
       const held = toolsWhy(capsOf(c.name, x ?? undefined)?.chat_tools, rawShell);
       const why = held ?? (!exe ? `no executable found for ${label} (set its exe in project.json)` : missing ? `its key variable ${missing} is not set` : null);
