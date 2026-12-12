@@ -75,7 +75,7 @@ export function createChatView({ doc = globalThis.document, get, frame = fn => g
   nb.addEventListener('click', () => { latest(); root.focus({ preventScroll: true }); });
   let project = null, fold = chatFold(), cursor = 0, next = 0, loading = null, early = [], st = {}, filter = 'all', side = [], seq = 0;
   const rows = new Map(), liveTools = new Map(), turns = [];   // key -> { e, li }; a tool id -> its row's key (a live start before its line)
-  let stream = null, turn = null, ticker = null, asked = false;   // asked: a roll's end asked the feed, not yet answered (status())   // stream: the answer being written { li, node, buf, queued }; turn: the open turn record
+  let stream = null, turn = null, ticker = null, asked = false;   // stream: the answer being written { li, node, buf, queued }; turn: the open turn record; asked: a roll's end asked the feed, not yet answered (status())
   const held = [];   // written rows a tool start closed before their whole text line came: each line takes the oldest one's place
   const waits = new Set();   // W3: the keys of his rows written while busy and not yet taken by the CLI
   const cx = () => ({ ...ctx(), project, filter, now: now() });
