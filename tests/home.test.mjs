@@ -7,7 +7,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { homeEvents, renderThread, threadRow, checkinBody, imagePaths, HOME_FILTERS, chatHead, sendingRow, slashMenu, qOpts, answerBtn, retryBtn, reloadBtn } from '../engine/dash/home.mjs';
+import { homeEvents, renderThread, threadRow, checkinBody, HOME_FILTERS, chatHead, sendingRow, slashMenu, qOpts, answerBtn, retryBtn, reloadBtn } from '../engine/dash/home.mjs';
 import { fmtTime } from '../engine/dash/cells.mjs';
 import { icon } from '../engine/dash/icons.mjs';
 import { TABS } from '../engine/dash/ui.mjs';
@@ -17,7 +17,8 @@ import { threadFile } from '../engine/lib/chatact.mjs';
 import { fixture } from './helpers/dash-fixture.mjs';
 import { renderProse } from '../engine/dash/prose.mjs';
 import { inboxPanel } from '../engine/dash/pages/inbox.mjs';
-import { fileUrl, PIC_WHY } from '../engine/dash/pics.mjs';
+import { fileUrl } from '../engine/dash/pics.mjs';
+import { PIC_WHY } from '../engine/lib/pictext.mjs';
 import { qRows } from '../engine/dash/chatview.mjs';
 import { SERVED } from '../engine/lib/dashserved.mjs';
 
@@ -69,7 +70,6 @@ test('C2 homeEvents: the chat thread, check-in ledger lines, run starts / ends, 
   assert.ok(!ev.some(e => e.kind === 'answered'), 'only what needs you now');
   assert.equal(new Set(ev.map(e => e.key)).size, ev.length, 'a unique key per item');
   assert.equal(homeEvents({ thread, runs, ledger, needs, count: 3 }).length, 3, 'the newest count items');
-  assert.deepEqual(imagePaths('a C:\\x\\y.PNG b /srv/u/s.webp c http://x/y.png d rel/z.png'), ['C:/x/y.PNG', '/srv/u/s.webp']);
   assert.equal(fileUrl('kestrel', SHOT), `/api/file?project=kestrel&path=${encodeURIComponent(SHOT)}`);
 });
 

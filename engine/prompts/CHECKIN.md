@@ -52,6 +52,8 @@ Controller hand-off: start no new step past ~270k; hand off at ~300k; never past
       - worker-gil: UI stalls 2.4 s -> ~0.5 s on the real files
       - long-run-ui: stalls 0.6-1.9 s per open, synthetic sizes only
       Briefs: `notes/perf-audit/`
+  To show the owner a picture (a question, a reply in its thread, an option, a chat message), write its absolute path in the
+  text. Norn draws it from the project, its state, briefs, run / lane worktrees and NOTES; one elsewhere: copy it to lane NOTES.
 - handoff: the next stage is the hand-off's "exact next step" (end.handoff; resume brief = the same brief + "resume from <end.handoff>",
   started with `--resume-of <the ended run>`).
   The supervisor auto-resumes a clean HANDOFF itself up to the project's auto_resume_max; a HANDOFF listed here was refused or

@@ -13,7 +13,7 @@ import { inboxPanel } from '../engine/dash/pages/inbox.mjs';
 import { fixture } from './helpers/dash-fixture.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 import { showDirs } from '../engine/lib/chatact.mjs';
-import { PIC_WHY } from '../engine/dash/pics.mjs';
+import { PIC_WHY } from '../engine/lib/pictext.mjs';
 
 const PNG = Buffer.from('89504e470d0a1a0a0000000d4948445200000001000000010806000000', 'hex');
 const raw = (url, r) => new Promise((res, rej) => http.get(url + r, { agent: false }, x => { const b = []; x.on('data', c => b.push(c)); x.on('end', () => res({ status: x.statusCode, type: x.headers['content-type'] })); x.on('error', rej); }).on('error', rej));

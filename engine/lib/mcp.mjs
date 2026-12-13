@@ -22,8 +22,9 @@ import { formatInstructions } from './instructions.mjs';
 import { formatPlan } from './plan.mjs';
 import { checkMail, sendMail, ackMail, formatMail, mailRole } from './mail.mjs';
 import { remindAt, openReminders } from './chatevents.mjs';
-import { tierOf, promptTier, FILE_RO, reachRefusal, chatDir, cliPlan, gitPlan, GIT_VERBS, ownerSaid, ownerNumber, emit, requestApproval, showRoots, rootedPath, ActError, APPROVAL_MS, CLI_ALLOWED, HOLD_MIN,
+import { tierOf, promptTier, FILE_RO, reachRefusal, chatDir, cliPlan, gitPlan, GIT_VERBS, ownerSaid, ownerNumber, emit, requestApproval, showRoots, rootedPath, picsNotDrawn, ActError, APPROVAL_MS, CLI_ALLOWED, HOLD_MIN,
   readWindow, searchTree, searchAnswer, READ_LINES, READ_LINES_MAX, SEARCH_HITS, SEARCH_HITS_MAX, SEARCH_MS, SEARCH_ENTRIES } from './chatact.mjs';
+import { notDrawnLines } from './pictext.mjs';
 import { globToRe } from './dlvgit.mjs';
 import { readThread } from './chat.mjs';
 import { planOrder, recordOrder, orderResult, markAttached } from './orders.mjs';
@@ -144,10 +145,10 @@ export const TOOLS = [
   { name: 'norn_directive', profiles: CTL, description: "Record an OWNER directive (owner's words verbatim), optionally scoped to lanes.",
     schema: obj({ text: S.str('owner words verbatim'), scope: S.strs, expires: S.str('UTC time'), new: S.bool }, ['text']), run: directive },
   { name: 'norn_question_add', profiles: CK, description: 'Ask the owner one question; parks the lanes it blocks. 2+ options need recommend or recommend_none (why no pick), owner_only (no check-in rules it) too.',
-    schema: obj({ lane: S.str(), title: S.str(), body: S.str('short markdown: a lead sentence, then bullets; ids bare (the Inbox links them), backticks only for code (a command, a path)'), options: { type: 'array', description: 'every real alternative (3-4 if they exist, never padded)', items: obj({ key: S.str(), text: S.str(), cost: S.str() }, ['key', 'text']) },
+    schema: obj({ lane: S.str(), title: S.str(), body: S.str('short markdown: a lead sentence, then bullets; ids bare (the Inbox links them), backticks only for code (a command, a path). A picture: its absolute path in the text (body, option); Norn draws it when it lies in the project, its state or a run or lane NOTES folder'), options: { type: 'array', description: 'every real alternative (3-4 if they exist, never padded)', items: obj({ key: S.str(), text: S.str(), cost: S.str() }, ['key', 'text']) },
       recommend: obj({ key: S.str(), why: S.str() }, ['key', 'why']), recommend_none: S.str('no pick, said as a fact: why'), class: S.str('', { enum: ['i', 'ii', 'iii', 'iv', 'v'] }), blocks: S.strs, source: S.str(), owner_only: S.bool }, ['lane', 'title', 'options']), run: questionAdd },
   { name: 'norn_decision_add', profiles: CK, description: 'Record a controller decision (question, choice, why, cost, source).',
-    schema: obj({ lane: S.str(), question: S.str(), choice: S.str(), why: S.str(), cost: S.str(), source: S.str(), answers: S.str('Q-n it answers (with owner_words: closes it in the same step)'), owner_words: S.str("the owner's words, verbatim (with answers)"), reply: S.str("your reply in that Q's thread (with answers): written before the answer in the same act"), not_an_answer: S.bool, notify: S.bool }, ['lane', 'question', 'choice', 'why']), run: decisionAdd },
+    schema: obj({ lane: S.str(), question: S.str(), choice: S.str(), why: S.str(), cost: S.str(), source: S.str(), answers: S.str('Q-n it answers (with owner_words: closes it in the same step)'), owner_words: S.str("the owner's words, verbatim (with answers)"), reply: S.str("your reply in that Q's thread (with answers): written before the answer in the same act. A picture: its absolute path in the text"), not_an_answer: S.bool, notify: S.bool }, ['lane', 'question', 'choice', 'why']), run: decisionAdd },
   { name: 'norn_record_event', profiles: CK, description: `One event on a record: ${EVENTS.join(' | ')} (role-gated by the records core).`,
     schema: obj({ id: S.str('Q-n | DEC-n | DIR-n | L:name'), event: S.str('', { enum: EVENTS }), fields: { type: 'object' } }, ['id', 'event']), run: recordEvent },
   { name: 'norn_run', profiles: CK, description: 'Start a supervised run (lane, brief, executor or work class). Error code 4 = cap full, do it later.',
@@ -354,12 +355,18 @@ function questionAdd(a, ctx) {
   if (no) bad(no);
   const e = write(ctx, { kind: 'question', ev: 'create', data: { title: a.title, lane: a.lane, ...(a.body !== undefined ? { body: a.body } : {}), options,
     ...(a.recommend ? { recommend: { ...a.recommend, from: ctx.writer } } : {}), ...(a.recommend_none !== undefined ? { recommend_none: a.recommend_none } : {}), ...(a.class ? { class: a.class } : {}), blocks: a.blocks || [], ...(a.source ? { source: a.source } : {}), ...(a.owner_only !== undefined ? { owner_only: a.owner_only } : {}) } });
-  return { text: e.id, data: { id: e.id } };
+  return withPics(ctx, { text: e.id, data: { id: e.id } }, [a.body, ...options.flatMap(o => [o.text, o.cost])]);
 }
 function decisionAdd(a, ctx) {
   const { notify, not_an_answer: na, ...rest } = a;
   const e = write(ctx, { kind: 'decision', ev: 'create', data: { ...rest, ...(notify ? { notify: true } : {}), ...(na ? { not_an_answer: true } : {}) } });
-  return { text: e.id, data: { id: e.id } };
+  return withPics(ctx, { text: e.id, data: { id: e.id } }, [a.reply]);
+}
+// pictures-view S5: a written question or reply never refused for its pictures - each one the page will not draw is said after the
+// answer's first line (the id) by file name and why, and in data.pics_out; the roots are read only when a text names a picture
+function withPics(ctx, r, texts) {
+  const out = picsNotDrawn(texts, () => showRoots(ctx.state, ctx.project));
+  return out.length ? { text: [r.text, ...notDrawnLines(out)].join('\n'), data: { ...r.data, pics_out: out } } : r;
 }
 function recordEvent(a, ctx) {
   const kind = kindOfId(a.id) || bad(`${a.id} is not a record id (Q-n, DEC-n, DIR-n, L:name)`);
@@ -779,7 +786,8 @@ function cliTool(a, ctx) {
   const argv = ['run --queue', 'lane claim', 'lane release'].includes(plan.sub) ? [...plan.argv, '--via', ctx.via] : plan.argv;
   const r = ctx.cliRun(argv, { META_ROLE: 'controller' }, plan.machine ? [] : undefined);
   if (r.code) throw new ToolError(r.err || r.out || `norn ${plan.sub} exited ${r.code}`, r.code);
-  return { text: r.out || `norn ${plan.sub}: done (no output)`, data: { sub: plan.sub, out: r.out } };
+  const said = plan.sub.startsWith('rec ') && r.err ? `\n${r.err}` : '';   // pictures-view S5: a record verb's notes after its write (a picture not drawn) reach the model
+  return { text: (r.out || `norn ${plan.sub}: done (no output)`) + said, data: { sub: plan.sub, out: r.out } };
 }
 const tap = (ctx, o) => requestApproval(ctx.state, { ...o, ms: ctx.approvalMs ?? APPROVAL_MS, pollMs: ctx.pollMs, notifyFn: ctx.notifyFn });
 const deniedWhy = v => (v.why === 'timeout' ? 'no tap from the owner in time: denied (the owner was pinged)' : 'denied by the owner');

@@ -3,7 +3,8 @@
 // S3: each figure's picture is a button that opens the viewer (picview.mjs) on its group; no link leaves the page.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { picStrip, PIC_WHY, fileUrl, picFailWords, picOutLine, createPicFail } from '../engine/dash/pics.mjs';
+import { picStrip, fileUrl, picFailWords, picOutLine, createPicFail } from '../engine/dash/pics.mjs';
+import { PIC_WHY } from '../engine/lib/pictext.mjs';
 
 const A = 'C:/p/shots/a.png', B = '/srv/p/b one.webp';
 const n = (s, re) => (s.match(re) || []).length;

@@ -17,6 +17,8 @@ Records rules: {{records}} (the one home; read it once per session).
   `norn_question_add` with options, cost and a recommendation (DECISION-RULES: the controller asks only i-v; two or more options need
   `recommend` or `recommend_none: "<why>"`, owner_only too, or the tool refuses it). Options = every real
   alternative (3-4 where they exist; never trimmed to two, never padded); a Q from a plan section: `norn rec add question --from-source`.
+- To show the owner a picture (a question, a reply in its thread, an option, a chat message), write its absolute path in the
+  text. Norn draws it from the project, its state, briefs, run / lane worktrees and NOTES; one elsewhere: copy it to lane NOTES.
 - An owner ask is a Q FIRST (`norn_question_add`); the chat shows its id + options. Apply a reply ONLY through Q ids and echo it in the
   same turn: one Q = `norn_answer`; one reply for several = `norn rec answer --each "Q-50=a,Q-51=b" --text "<owner words>" --via chat`
   (prints the echo - say it back). Undo = `norn rec reopen Q-n`.

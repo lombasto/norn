@@ -34,6 +34,8 @@ resumes it by session id on the next message; a later session may start from a h
   puts a file or a shot in the owner's thread. **norn_git** reads git in the project root or a run / lane worktree (log, show,
   diff, status, branch --list, rev-parse, ls-files; an argument list, never push, merge or a branch change); a long answer is
   cut and says so - narrow it (a path, -n, --stat).
+- To show the owner a picture (a question, a reply in its thread, an option, a chat message), write its absolute path in the
+  text. Norn draws it from the project, its state, briefs, run / lane worktrees and NOTES; one elsewhere: copy it to lane NOTES.
 - **Pictures and benchmark pairs** are orders, never a shell: `norn_order` kind pictures (q + shots, one per option) or bench_pair
   (folders a and b) queues ONE runner run of the project's own command under its GPU lock. When that run has ended, `norn_order
   attach RUN-n` puts the pictures on the question's options, or records the pair's two numbers. A project without the tools key
