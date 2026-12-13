@@ -424,7 +424,6 @@ test('S10a (n) the page: the divider for limit (with its reset) and login; a gat
   assert.doesNotMatch(html, /Norn moved this chat here/);
   assert.match(chatHead({ ...st, moved: { from: 'other', cause: 'limit', until: UNTIL } }), /Norn moved this chat here from other: its usage limit is reached/);
   const row = JSON.stringify(settingsFor().find(s => s.key === 'controller_executors'));
-  assert.ok(row.includes('or by itself to the next one in this list when the one it is on cannot run (out of quota, signed out, its program or key not found, its own tools not held)'));
   assert.ok(row.includes('When a chat under way moves to it, by your pick or by itself, the hand-off and the last turns go to it too.'));
   assert.doesNotMatch(row, /moves only when/, 'the old sentence is gone');
 });
@@ -700,4 +699,177 @@ test('S10b (t) a crash that moves nothing, a message answered by an ok turn, the
     failWith(p, { error: LIMIT(reset()) }); const ans = next(chat, l => l.kind === 'turn' && l.seg === 2); chat.send('four'); await ans;
     assert.deepEqual(sent(p, segs(p)[1].session_id).map(m => m.match(/(two|three|four)$/)?.[1]), ['four']);
   } finally { await chat.close(); }
+});
+
+// ---------- any-controller S10c: the way back - an episode in seat.json (away), ONE return to the first choice when it can run again ----------
+const W = 8000, awayOf = p => { try { return JSON.parse(fs.readFileSync(seatFile(p), 'utf8')).away ?? null; } catch { return null; /* no seat.json yet (or being renamed into place) */ } };
+const awaySaved = async (p, ok) => { for (const t0 = Date.now(); !ok(awayOf(p)); await sleep(50)) if (Date.now() - t0 > 5000) assert.fail(`seat.json away: ${JSON.stringify(awayOf(p))}`); return awayOf(p); };
+// other's turn fails with a limit whose reset is 10 min after the hub's clock t: the chat moves by Norn, text is answered in segment n; -> the time other opens again
+async function failMove(p, chat, t, n, text) {
+  const e = Math.floor(t / 1000) + 600, a = next(chat, l => l.kind === 'turn' && l.seg === n, W);
+  failWith(p, { error: LIMIT(e) }); chat.send(text); await a; fs.rmSync(failFile(p));
+  return e * 1000 + 1;
+}
+const sendIn = async (chat, n, text) => { const a = next(chat, l => l.kind === 'turn' && l.seg === n, W); chat.send(text); await a; };
+const HEAD_BACK = /^NORN HAND-OFF \(from Norn, not the owner\): Norn moves this chat back to other: it can run again\. The owner did not pick this move\./;
+
+test('S10c (a) chatSeat: an open episode and home open gives home by Norn (return); home gated, marked or not ok, back set, a pick, the segment on home: no return', () => {
+  const b = (st, fix) => walked(st, fix)(), L = ['other', 'fake'], t = { seg: { n: 2, executor: 'fake' }, begun: true }, ep = { home: 'other', cause: 'limit', since: UNTIL }, stay = { executor: 'fake', walk: false, move: null };
+  assert.deepEqual(chatSeat(null, t, b({ list: L }), ep), { executor: 'other', walk: false, move: { cause: 'return', by: 'norn' } });
+  for (const st of [{ list: L, gated: true }, { list: L, bad: true }]) assert.deepEqual(chatSeat(null, t, b(st), ep), stay);
+  assert.deepEqual(chatSeat(null, t, b({ list: L }, r => (r.name === 'other' ? { ...r, ...GATE, mark: true } : r)), ep), stay, 'marked');
+  assert.deepEqual(chatSeat(null, t, b({ list: L }), { ...ep, back: UNTIL }), stay, 'one return per episode');
+  assert.deepEqual(chatSeat({ executor: 'fake' }, t, b({ list: L }), ep), { executor: 'fake', walk: false, move: { cause: 'hand', by: 'owner' } });
+  assert.deepEqual(chatSeat(null, { seg: { n: 3, executor: 'other' }, begun: true }, b({ list: L }), ep), { executor: 'other', walk: false, move: null });
+});
+
+// (b), (e), (d), (j): one hub - other fails, the next message brings the chat back; 31 min on other close the episode; a new failure, a second
+// return; other fails again within 30 min of that: no return at the 2-s checks (a window open) nor at a message
+let chainRun = null;
+const backChain = () => (chainRun ??= (async () => {
+  let t = Date.now();
+  const p = proj(), chat = await mkS(p, { list: ['other', 'fake'] }, [], { now: () => t, outboxMs: 50, warmCheckMs: 0 }), r = { p }, from = () => lines(p).length;
+  try {
+    await say(chat, 'thread: fix the water');
+    t = await failMove(p, chat, t, 2, 'two'); r.opened = await awaySaved(p, a => !!a);
+    let i = from(); await sendIn(chat, 3, 'three'); r.b = lines(p).slice(i); r.file = fs.readFileSync(seatFile(p), 'utf8');
+    t += 31 * MIN; chat.status(); r.closed = await awaySaved(p, a => !a);
+    t = await failMove(p, chat, t, 4, 'four'); r.reopened = await awaySaved(p, a => !!a && !a.back);
+    i = from(); await sendIn(chat, 5, 'five'); r.e = lines(p).slice(i);
+    t = await failMove(p, chat, t, 6, 'six'); i = from();
+    const off = attach(p.state);
+    try { await sleep(400); await sendIn(chat, 6, 'seven'); await sleep(200); } finally { off(); }
+    r.d = lines(p).slice(i);
+    return r;
+  } finally { await chat.close(); }
+})());
+
+test('S10c (b) hub: with the clock past other\'s mark the next message brings the chat back - fake\'s own hand-off turn, the takeover by norn (return), answered on other, back in seat.json', async () => {
+  const { p, opened, b, file } = await backChain();
+  assert.deepEqual([opened.home, opened.cause, opened.back], ['other', 'limit', undefined]);
+  assert.deepEqual(b.filter(l => l.kind === 'handoff').map(l => [l.phase, l.forced ?? null]), [['turn', null], ['done', false]]);
+  const tk = b.filter(l => l.kind === 'takeover');
+  assert.equal(tk.length, 1); assert.deepEqual([tk[0].cause, tk[0].by, tk[0].from.executor, tk[0].to.executor, tk[0].until, tk[0].failed], ['return', 'norn', 'fake', 'other', undefined, undefined]);
+  assert.match(sent(p, segs(p)[1].session_id).at(-1), HEAD_BACK, "fake's own hand-off turn, on its session");
+  const got = answeredIn(p, 3, /three$/);
+  assert.equal(got.length, 1); assert.equal(b.filter(l => l.kind === 'owner').length, 1);
+  assert.match(got[0], /Norn moved this chat back to you from fake \(fake-m\): you can run again\. The hand-off below is fake's own\./);
+  assert.ok(Date.parse(JSON.parse(file).away.back) > 0);
+});
+
+test('S10c (c) no return while a turn runs; once it has ended the 2-s check (settingsCheck) brings the chat back with no message', async () => {
+  let t = Date.now();
+  const p = proj(), off = attach(p.state), chat = await mkS(p, { list: ['other', 'fake'] }, [], { now: () => t, outboxMs: 50, warmCheckMs: 0 });
+  try {
+    await say(chat, 'one');
+    const open = await failMove(p, chat, t, 2, 'two'), slow = next(chat, l => l.kind === 'turn' && l.seg === 2, W), tk = next(chat, l => l.kind === 'takeover' && l.cause === 'return', W);
+    chat.send('!slow 1200'); await sleep(150);
+    t = open; await sleep(500);
+    assert.ok(!lines(p).some(l => l.kind === 'takeover' && l.cause === 'return'), 'no return while the turn runs');
+    await slow;
+    assert.deepEqual([(await tk).by, (await tk).to.executor], ['norn', 'other']);
+    assert.equal(lines(p).filter(l => l.kind === 'owner').length, 3, 'no message brought it');
+  } finally { off(); await chat.close(); }
+});
+
+test('S10c (d) other fails again within 30 min of back: the chat leaves by Norn; past that mark no second return (two checks, one message: answered on fake)', async () => {
+  const { p, d } = await backChain();
+  assert.ok(!d.some(l => l.kind === 'takeover'), d.filter(l => l.kind === 'takeover').map(l => l.cause).join());
+  assert.equal(answeredIn(p, 6, /seven$/).length, 1); assert.equal(segs(p).at(-1).executor, 'fake');
+  assert.ok(awayOf(p).back, 'the episode is kept as it is');
+});
+
+test('S10c (e) 31 min on other after back: away is gone at the next seat question; a later failure opens a new episode with a return of its own', async () => {
+  const { p, closed, reopened, e } = await backChain();
+  assert.equal(closed, null); assert.deepEqual([reopened.home, reopened.cause], ['other', 'limit']);
+  assert.deepEqual(e.filter(l => l.kind === 'takeover').map(l => [l.cause, l.to.executor]), [['return', 'other']]);
+  assert.equal(answeredIn(p, 5, /five$/).length, 1);
+});
+
+test('S10c (f) a chat whose first message is answered on fake (other gated at the start): the episode\'s home is other; the chat goes back once its row opens', async () => {
+  const p = proj(), st = { list: ['other', 'fake'], gated: true }, chat = await mkS(p, st, []);
+  try {
+    await say(chat, 'one');
+    const a = await awaySaved(p, x => !!x);
+    assert.deepEqual([segs(p)[0].executor, a.home, a.cause], ['fake', 'other', 'limit']);
+    st.gated = false; await sendIn(chat, 2, 'two');
+    assert.deepEqual([tookLast(p).cause, tookLast(p).to.executor], ['return', 'other']); assert.equal(answeredIn(p, 2, /two$/).length, 1);
+    assert.ok((await awaySaved(p, x => !!x?.back)).back);
+  } finally { await chat.close(); }
+});
+
+test('S10c (g) a pick of an executor closes the episode (no return after, away gone); so does "Make this the default"; a pick of a model alone does not', async () => {
+  const p = proj(), st = { list: ['other', 'fake'], gated: true }, chat = await mkS(p, st, []);
+  try {
+    await say(chat, 'one'); await awaySaved(p, x => !!x);
+    chat.pick({ model: 'fake-m' }); await sleep(150); assert.equal(awayOf(p)?.home, 'other', 'a model pick keeps it');
+    chat.pick({ executor: 'fake' }); await awaySaved(p, x => !x);
+    chat.pick({ executor: null }); st.gated = false; await say(chat, 'two');
+    assert.ok(!lines(p).some(l => l.kind === 'takeover'), 'no return after the pick');
+  } finally { await chat.close(); }
+  const q = proj(), sq = { list: ['other', 'fake'], gated: true }, c2 = await mkS(q, sq, []);
+  try {
+    await say(c2, 'one'); await awaySaved(q, x => !!x);
+    sq.list = ['fake', 'other']; c2.pick({ executor: null, model: null, effort: null });   // as POST /api/chat/default: fake first, then the pick cleared
+    await awaySaved(q, x => !x);
+  } finally { await c2.close(); }
+});
+
+test('S10c (h) a restart between the move and the return: the new hub reads the episode; the return\'s hand-off is fake\'s own on its resumed session, not forced', async () => {
+  let t = Date.now();
+  const p = proj(), st = { list: ['other', 'fake'] }, x = { now: () => t };
+  let chat = await mkS(p, st, [], x);
+  try { await say(chat, 'one'); t = await failMove(p, chat, t, 2, 'two'); await awaySaved(p, a => !!a); } finally { await chat.close(); }
+  chat = await mkS(p, st, [], x);
+  try {
+    await sendIn(chat, 3, 'three');
+    assert.equal(lines(p).findLast(l => l.kind === 'handoff' && l.phase === 'done').forced, false); assert.equal(tookLast(p).cause, 'return');
+    assert.match(sent(p, segs(p)[1].session_id).at(-1), HEAD_BACK);
+  } finally { await chat.close(); }
+});
+
+test('S10c (i) fake closes while other is open: S10a\'s move lands on other and sets back; other failing within 30 min brings no second return', async () => {
+  let t = Date.now();
+  const p = proj(), st = { list: ['other', 'fake'] }, shut = r => (r.name === 'fake' && st.shut ? { ...r, ...GATE } : markFix(p, () => t)(r));
+  const chat = await mkS(p, st, [], { now: () => t, config: walked(st, shut) });
+  try {
+    await say(chat, 'one'); const open = await failMove(p, chat, t, 2, 'two');
+    st.shut = true; t = open; await sendIn(chat, 3, 'three');
+    assert.deepEqual([tookLast(p).cause, tookLast(p).to.executor], ['limit', 'other']);
+    assert.ok((await awaySaved(p, a => !!a?.back)).back);
+    st.shut = false; t = await failMove(p, chat, t, 4, 'four'); await sendIn(chat, 4, 'five');
+    assert.ok(!lines(p).some(l => l.kind === 'takeover' && l.cause === 'return'));
+  } finally { await chat.close(); }
+});
+
+test('S10c (j) seat.json holds marks and away only; away holds home, cause, since and back only; no CLI text, no key', async () => {
+  const { file } = await backChain(), j = JSON.parse(file);
+  assert.deepEqual(Object.keys(j).sort(), ['away', 'marks']); assert.deepEqual(Object.keys(j.away).sort(), ['back', 'cause', 'home', 'since']);
+  assert.ok(!file.includes('usage limit') && !file.includes(KEY));
+});
+
+test('S10c (k) the page: the divider of a return; the three pop-over lines from away and moved; at 390 px no word of them is longer than the pop-over', () => {
+  const T0 = '2026-12-12T10:00:00.000Z', th = [{ ts: T0, seg: 2, kind: 'segment', n: 2, executor: 'fake', why: 'takeover' },
+    { ts: T0, seg: 2, kind: 'takeover', from: { seg: 2, executor: 'fake', model: 'fake-m' }, to: { executor: 'other', model: 'other-model' }, cause: 'return', by: 'norn', handoff: 1, carried: { threads: 1, holds: 0, cards: 0 } },
+    { ts: T0, seg: 3, kind: 'segment', n: 3, executor: 'other', why: 'takeover' }];
+  assert.match(renderThread(homeEvents({ thread: th }), { project: 'p' }), /other can run again: it took the chat back from fake · carried over 1 open thread/);
+  const st = { executor: 'fake', first: 'other', model: 'fake-m', effort: 'high', pick: null, defaults: { model: 'fake-m', effort: 'high' },
+    choices: { models: ['fake-m'], efforts: ['high'], executors: seats10({}) }, raw_shell: 'off', why: null }, gone = { from: 'other', cause: 'limit', until: UNTIL };
+  const away = chatHead({ ...st, moved: gone, away: { home: 'other' } }), home = chatHead({ ...st, executor: 'other', moved: { from: 'fake', cause: 'return' }, away: { home: 'other', back: T0 } }),
+    again = chatHead({ ...st, moved: gone, away: { home: 'other', back: T0 } });
+  const said = [[away, /Norn goes back to other by itself when it can run again\./], [home, /Norn moved this chat back here from fake: other can run again\./],
+    [again, /other failed again after Norn went back to it\. The chat stays on fake until you pick\./]];
+  for (const [h, re] of said) {
+    const div = h.match(new RegExp(`<div class="small">${re.source}</div>`));
+    assert.ok(div, re.source); assert.ok(Math.max(...div[0].replace(/<[^>]+>/g, '').split(/\s+/).map(w => w.length)) <= 24, 'a phone breaks the line');
+  }
+  assert.doesNotMatch(home, /goes back to|failed again|Norn moved this chat here/); assert.doesNotMatch(away, /failed again/); assert.doesNotMatch(again, /goes back to/);
+});
+
+test('S10c (m) "next one" is worded again: the Settings row and the picker\'s help say the first that can run, and the one way back', () => {
+  const row = JSON.stringify(settingsFor().find(s => s.key === 'controller_executors'));
+  assert.ok(row.includes('or by itself to the first executor of this list that can run when the one it is on cannot run (out of quota, signed out, its program or key not found, its own tools not held), and back by itself, once, when the one it left can run again'));
+  assert.ok(chatHead({ executor: 'fake', model: 'fake-m', effort: 'high', choices: { models: ['fake-m'], efforts: ['high'], executors: seats10({}) }, defaults: {}, raw_shell: 'off' })
+    .includes('When the executor in use cannot run, the chat moves by itself to the first executor of Settings › Controller executors that can run, and goes back by itself, once, when the one it left can run again.'));
+  assert.doesNotMatch(row, /next one/);
 });

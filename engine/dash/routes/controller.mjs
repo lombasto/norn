@@ -4,7 +4,7 @@
 // the chat processes. server.mjs loads it with every module of the folder. It imports neither server.mjs nor another route module.
 import fs from 'node:fs';
 import path from 'node:path';
-import { createChat, readThread, readThreadA, threadFlushed, threadState, chatSeat, chatWalk, seatWhy, toolsWhy, breachOf, seatMark, chatCost, chatPick, chatCommands, NORN_COMMANDS, CONTEXT_DEFAULT } from '../../lib/chat.mjs';
+import { createChat, readThread, readThreadA, threadFlushed, threadState, chatSeat, chatWalk, seatWhy, toolsWhy, breachOf, seatMark, seatAway, chatCost, chatPick, chatCommands, NORN_COMMANDS, CONTEXT_DEFAULT } from '../../lib/chat.mjs';
 import { ActError, showDirs, outboxDir, secretOf } from '../../lib/chatact.mjs';
 import { loadCatalogue, coordinatorModels, isCoordinatorModel } from '../../lib/models.mjs';
 import { RUN_ID_RE, hhmm } from '../../lib/records.mjs';
@@ -183,7 +183,8 @@ export default cx => {
     // S10b: for login the leaving row's own why (its sign-in command: a phone shows no option's title)
     const tk = lines.findLast(l => l.kind === 'takeover'), lw = tk?.cause === 'login' && live?.choices.executors.find(c => c.name === tk.from?.executor)?.why;
     const moved = tk?.by === 'norn' && seg?.n === tk.from?.seg + 1 ? { from: tk.from.executor, cause: tk.cause, ...(tk.until ? { until: tk.until } : {}), ...(lw ? { why: lw } : {}) } : null;
-    const status = { ...chatStatus(p), executor: ex, model: pick?.model ?? dm, why: live ? seatWhy(live, ex) : null, first: live?.list[0] ?? null, ...(moved ? { moved } : {}),
+    const aw = seatAway(p), away = aw && { home: aw.home, ...(aw.back ? { back: aw.back } : {}) };   // S10c: the episode - the pop-over says the way back
+    const status = { ...chatStatus(p), executor: ex, model: pick?.model ?? dm, why: live ? seatWhy(live, ex) : null, first: live?.list[0] ?? null, ...(moved ? { moved } : {}), ...(away ? { away } : {}),
       effort: pick?.effort ?? de, pick, defaults: { model: dm, effort: de }, choices: live ? { ...live.choices, executors: live.choices.executors.map(({ exe, alias, ...c }) => c) } : null, commands: chatCommands(lines), norn_commands: NORN_COMMANDS, raw_shell: live?.rawShell ?? 'off',
       ctx: usageLine?.ctx ?? null, ctx_est: !!usageLine?.est, handoff_k: cc.handoff_k ?? null, no_new_step_k: cc.no_new_step_k ?? null,
       cost: chatCost(lines, { since: day.getTime(), perPct: m.usd_per_pct || null }) };
