@@ -3,14 +3,15 @@
 // key) and the viewer on a small fake DOM: elements with a dataset, children, closest / querySelectorAll for the few selectors it uses.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { picStep, picBar, picKey, createPicView } from '../engine/dash/picview.mjs';
+import { picStep, picBar, picKey, picWheelStop, createPicView } from '../engine/dash/picview.mjs';
+import { icon } from '../engine/dash/icons.mjs';
 
 class El {
   constructor(tag, w, cls = '', data = {}) { Object.assign(this, { tagName: tag.toUpperCase(), w, className: cls, dataset: { ...data }, children: [], parentNode: null, attrs: {}, hidden: false, open: false, on: {}, _html: '', q: new Map(), scrollTop: 0, scrollLeft: 0 }); }
   get classList() { const el = this, has = () => el.className.split(/\s+/).filter(Boolean); return { contains: c => has().includes(c), toggle: (c, on) => { el.className = [...has().filter(x => x !== c), ...((on ?? !has().includes(c)) ? [c] : [])].join(' '); } }; }
   set innerHTML(h) { this._html = String(h); this.q.clear(); } get innerHTML() { return this._html; }
   set src(v) { this.attrs.src = v; } get src() { return this.attrs.src; } setAttribute(k, v) { this.attrs[k] = String(v); } getAttribute(k) { return this.attrs[k] ?? null; }
-  addEventListener(k, fn, cap) { (this.on[k] ||= []).push(fn); if (cap) this.cap = true; }
+  addEventListener(k, fn, how) { (this.on[k] ||= []).push(fn); (this.how ||= {})[k] = how; }
   appendChild(c) { c.parentNode = this; this.children.push(c); return c; } remove() { const p = this.parentNode; if (p) p.children.splice(p.children.indexOf(this), 1); this.parentNode = null; }
   focus() { this.w.active = this; } showModal() { this.open = true; this.w.modal++; } close() { this.open = false; }
   get isConnected() { let e = this; while (e.parentNode) e = e.parentNode; return e === this.w.body; }
@@ -83,4 +84,35 @@ test('S3i a step changes the picture, the name and the count and sets Fit again;
   p.win.key(key('ArrowRight')); assert.deepEqual(p.pv.state(), { i: 1, n: 3, fit: true }); assert.equal(p.stage().classList.contains('pvfull'), false);
   assert.equal(p.img().src, '/api/file?path=C:/b.png'); assert.ok(p.bar().innerHTML.includes('>b.png<') && p.bar().innerHTML.includes('2 of 3'));
   p.win.key(key('ArrowLeft')); p.win.key(key('ArrowLeft')); assert.equal(p.pv.state().i, 0, 'stops at the first');
+});
+
+test('S4k the new-tab link draws newtab (a square with an arrow leaving it), not go (it read as a second "next")', () => {
+  const h = picBar({ name: 'a.png', i: 0, n: 2, fit: true, url: '/u' }), a = /<a class="pvbtn"[^>]*>([\s\S]*?)<\/a>/.exec(h)[1];
+  assert.equal(a, icon('newtab')); assert.ok(!h.includes(icon('go')), h);
+});
+
+test('S4n picWheelStop: a stage with room lets the wheel scroll it; at an end, or with nothing to scroll, the turn that way is stopped (nothing for the page)', () => {
+  const at = (top, left = 0, h = 2000, w = 2000) => ({ scrollTop: top, scrollHeight: h, clientHeight: 500, scrollLeft: left, scrollWidth: w, clientWidth: 800 });
+  assert.deepEqual([picWheelStop(at(700), 0, -100), picWheelStop(at(700), 0, 100)], [false, false], 'the middle: both ways scroll');
+  assert.deepEqual([picWheelStop(at(0), 0, -100), picWheelStop(at(0), 0, 100)], [true, false], 'the top'); assert.deepEqual([picWheelStop(at(1500), 0, -100), picWheelStop(at(1499.5), 0, 100)], [false, true], 'the bottom, one pixel of slack');
+  assert.deepEqual([picWheelStop(at(0, 0, 500, 800), 0, -100), picWheelStop(at(0, 0, 500, 800), 0, 100)], [true, true], 'nothing to scroll');
+  assert.deepEqual([picWheelStop(at(700, 600), -100, 0), picWheelStop(at(700, 600), 100, 0), picWheelStop(at(700, 0), -100, 0), picWheelStop(at(700, 1200), 100, 0)], [false, false, true, true], 'sideways the same');
+});
+
+const wheel = (target, deltaY, o = {}) => key('', { target, deltaX: 0, deltaY, ...o });
+test('S4o the dialog\'s one wheel listener: Fit stops every turn; at 100 % the stage scrolls until its end; over the bar it is stopped; Ctrl+wheel is the browser\'s', () => {
+  const p = page([['g', 'C:/a.png']]); assert.equal(p.dlg(), undefined, 'no dialog, no listener before an open'); p.pv.open(p.btns(0)[0]);
+  assert.equal(p.dlg().on.wheel.length, 1); assert.deepEqual(p.dlg().how.wheel, { passive: false }, 'it may prevent');
+  const go = e => (p.dlg().on.wheel[0](e), e.prevented), s = Object.assign(p.stage(), { scrollHeight: 2000, clientHeight: 500, scrollWidth: 800, clientWidth: 800 });
+  assert.equal(go(wheel(p.img(), 100)), 1, 'Fit: stopped'); assert.equal(go(wheel(p.img(), 100, { ctrlKey: true })), 0, 'the zoom passes');
+  p.win.key(key('f')); assert.equal(go(wheel(p.img(), 100)), 0, '100 % with room: the stage scrolls'); assert.equal(go(wheel(s, -100)), 1, 'at its top, up: stopped');
+  s.scrollTop = 1500; assert.equal(go(wheel(p.img(), 100)), 1, 'at its bottom: stopped'); assert.equal(go(wheel(p.bar(), -100)), 1, 'over the bar: stopped');
+});
+
+test('S4p closed, PageDown passes; open, the scroll keys are the viewer\'s: Fit does nothing, 100 % scrolls the stage (a page 90 %, an arrow 40 px, Home, End)', () => {
+  const p = page([['g', 'C:/a.png'], ['g', 'C:/b.png']]), k = (n, o) => { const e = key(n, o); p.win.key(e); return [e.stopped, e.prevented]; };
+  assert.deepEqual(k('PageDown'), [0, 0], 'closed: passes'); p.pv.open(p.btns(0)[0]); const s = Object.assign(p.stage(), { scrollHeight: 2000, clientHeight: 500 });
+  for (const n of ['PageDown', 'ArrowDown', 'Home']) assert.deepEqual(k(n), [1, 1], n); assert.equal(s.scrollTop, 0, 'Fit: no scroll');
+  assert.deepEqual(k('PageDown', { altKey: true }), [0, 0], 'with Alt: passes'); p.win.key(key('f'));
+  const tops = ['PageDown', 'ArrowDown', 'End', 'Home', 'PageUp'].map(n => (k(n), s.scrollTop)); assert.deepEqual(tops, [450, 490, 1500, 0, 0]);
 });

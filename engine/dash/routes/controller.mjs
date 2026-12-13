@@ -244,7 +244,7 @@ export default cx => {
     const raw = url.searchParams.get('path');
     if (!raw) throw fail(400, 'path is required');
     const r = await picOk(await rootsOf(p), raw);
-    if (r.why) throw fail(...PIC_FAIL[r.why]);
+    if (r.why) throw Object.assign(fail(...PIC_FAIL[r.why]), { body: { why: r.why } });   // pictures-view S4: the key beside the sentence - a picture that failed to load says its reason (pics.mjs picFailWords)
     return { type: typeOf(r.real), data: await fs.promises.readFile(r.real) };
   }
 
