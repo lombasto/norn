@@ -16,8 +16,7 @@ import { pathsWarning } from '../../lib/declinks.mjs';
 import { slopHolds, slopChecks } from '../../lib/slop/host.mjs';
 import { writeWaiverFile, WAIVER_FILE } from '../../lib/slop/waivers.mjs';
 import { dupOf, dupMessage } from '../../lib/dupdirs.mjs';
-import { picsNotDrawn, showRoots } from '../../lib/chatact.mjs';
-import { notDrawnLines } from '../../lib/pictext.mjs';
+import { picsSaid, showRoots } from '../../lib/chatact.mjs';
 import { sourceQuestion, SourceError, sourceOf, openFromSource } from '../../lib/qsource.mjs';
 import { Usage, shapeUsage, csv, repoCsv, drop, warnViews, openItem, linkItem, machineOf, cvOf, fillIfQueued, where } from './shared.mjs';
 
@@ -286,7 +285,7 @@ export function recCmd(argv, env, out, err) {
     warnViews(views, err);
     if (cmd === 'add decision' || cmd === 'add directive') { const w = pathsWarning(e.id, ev.data, project?.root ? projectHome(project) : process.cwd()); if (w) err(w); }   // RM-a-58: names files, states none
     // pictures-view S5: each picture the text names that the page will not draw, by file name, on stderr after the write (stdout: the id, as before)
-    if (['add question', 'add decision', 'reply'].includes(cmd)) for (const l of notDrawnLines(picsNotDrawn([ev.data.body, ev.data.text, ev.data.reply, ...(ev.data.options ?? []).flatMap(o => [o.text, o.cost])], () => showRoots(state, project)))) err(l);
+    if (['add question', 'add decision', 'reply'].includes(cmd)) for (const l of picsSaid([ev.data.body, ev.data.text, ev.data.reply, ...(ev.data.options ?? []).flatMap(o => [o.text, o.cost])], () => showRoots(state, project)).lines) err(l);
     return 0;
   } catch (e) {
     if (e instanceof Usage || (e instanceof RecordError && e.code === 2)) return fail(err, e.message, shapeUsage(e, cmd && USAGE[cmd] || ALL_USAGE));

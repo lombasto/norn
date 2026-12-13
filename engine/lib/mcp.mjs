@@ -22,9 +22,8 @@ import { formatInstructions } from './instructions.mjs';
 import { formatPlan } from './plan.mjs';
 import { checkMail, sendMail, ackMail, formatMail, mailRole } from './mail.mjs';
 import { remindAt, openReminders } from './chatevents.mjs';
-import { tierOf, promptTier, FILE_RO, reachRefusal, chatDir, cliPlan, gitPlan, GIT_VERBS, ownerSaid, ownerNumber, emit, requestApproval, showRoots, rootedPath, picsNotDrawn, ActError, APPROVAL_MS, CLI_ALLOWED, HOLD_MIN,
+import { tierOf, promptTier, FILE_RO, reachRefusal, chatDir, cliPlan, gitPlan, GIT_VERBS, ownerSaid, ownerNumber, emit, requestApproval, showRoots, rootedPath, picsSaid, ActError, APPROVAL_MS, CLI_ALLOWED, HOLD_MIN,
   readWindow, searchTree, searchAnswer, READ_LINES, READ_LINES_MAX, SEARCH_HITS, SEARCH_HITS_MAX, SEARCH_MS, SEARCH_ENTRIES } from './chatact.mjs';
-import { notDrawnLines } from './pictext.mjs';
 import { globToRe } from './dlvgit.mjs';
 import { readThread } from './chat.mjs';
 import { planOrder, recordOrder, orderResult, markAttached } from './orders.mjs';
@@ -365,8 +364,8 @@ function decisionAdd(a, ctx) {
 // pictures-view S5: a written question or reply never refused for its pictures - each one the page will not draw is said after the
 // answer's first line (the id) by file name and why, and in data.pics_out; the roots are read only when a text names a picture
 function withPics(ctx, r, texts) {
-  const out = picsNotDrawn(texts, () => showRoots(ctx.state, ctx.project));
-  return out.length ? { text: [r.text, ...notDrawnLines(out)].join('\n'), data: { ...r.data, pics_out: out } } : r;
+  const { out, lines } = picsSaid(texts, () => showRoots(ctx.state, ctx.project));
+  return lines.length ? { text: [r.text, ...lines].join('\n'), data: { ...r.data, ...(out.length ? { pics_out: out } : {}) } } : r;
 }
 function recordEvent(a, ctx) {
   const kind = kindOfId(a.id) || bad(`${a.id} is not a record id (Q-n, DEC-n, DIR-n, L:name)`);
