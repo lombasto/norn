@@ -361,8 +361,8 @@ test('S10b (l) server: the fake of other fails its turn with a limit text: the r
 });
 
 // ---------- S10c: the way back, end to end (a window open: the 2-s check runs) ----------
-test('S10c (l) server: other fails with a limit whose reset is 2 s ahead: the status shows away (home other); after the reset the 2-s check brings the chat back (the divider, moved return)', async () => {
-  const f = await serve(true, { controller_executors: ['other', 'claude'] }), e = Math.floor(Date.now() / 1000) + 2, fail = path.join(f.pa.state, 'chat', 'fake-fail.json'), off = attach(f.pa.state);
+test('S10c (l) server: other fails with a limit whose reset is 4 s ahead (2 s raced the first status read): the status shows away (home other); after the reset the 2-s check brings the chat back (the divider, moved return)', async () => {
+  const f = await serve(true, { controller_executors: ['other', 'claude'] }), e = Math.floor(Date.now() / 1000) + 4, fail = path.join(f.pa.state, 'chat', 'fake-fail.json'), off = attach(f.pa.state);
   try {
     fs.mkdirSync(path.dirname(fail), { recursive: true });
     fs.writeFileSync(fail, JSON.stringify({ 'other-model': { error: `Claude AI usage limit reached|${e}` } }));

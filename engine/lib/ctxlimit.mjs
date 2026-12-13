@@ -69,6 +69,8 @@ const head = (ctx, limit) => `NORN HAND-OFF (from Norn, not the owner): this ses
 export const handoffHead = (ctx, c) => head(kTok(ctx), `${c.handoff_k}k`);
 // RM-b-106 S3: the takeover's head - the owner moves the chat to another executor ({to}: its label)
 const moveHead = to => `NORN HAND-OFF (from Norn, not the owner): the owner is moving this chat to ${to}.`;
+// any-controller S10c: Norn takes the chat back to its first choice (the owner did not pick: the leaving model must not read it as his)
+const backHead = to => `NORN HAND-OFF (from Norn, not the owner): Norn moves this chat back to ${to}: it can run again. The owner did not pick this move.`;
 const ORDER = `After this turn Norn ends
 this session and continues the thread in a fresh one that starts from what you write now.
 Reply with the hand-off ONLY - no tool calls, no other text - in markdown with exactly these four headings:
@@ -85,6 +87,8 @@ The records are the memory: name their ids, do not restate them.`;
 export const HANDOFF_PROMPT = `${head('{ctx}', '{limit}')} ${ORDER}`;
 /** S3: the same turn when the chat moves to another executor ({to} filled in by chat.mjs): the same four headings, the same file */
 export const TAKEOVER_PROMPT = `${moveHead('{to}')} ${ORDER}`;
+/** S10c: the same turn when Norn moves the chat back to the executor it left ({to}: its label) */
+export const RETURN_PROMPT = `${backHead('{to}')} ${ORDER}`;
 /** the order a launched run gets at `level` (the hook's additionalContext); stage = its spec's: a landing run (MERGE, resolve) never hands off */
 export function runOrder(level, ctx, c, stage) {
   const landing = isLandingStage(stage);

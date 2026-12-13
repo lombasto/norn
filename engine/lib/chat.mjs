@@ -5,13 +5,13 @@
 //   owner { text, from? }                            the owner's message; M1: from = the project whose window he typed it in (/to)
 //   start { resume, pid, executor, model, effort, warm? } / stop { why: idle | shutdown | exit | spawn | settings | handoff, code, err? }   the process came / went
 //   handoff { phase: turn, n, ctx } | { phase: done, n, from_seg, ctx, forced, file, carried { threads, holds, cards }, takeover? }   C5: the hand-off
-//   takeover { from { seg, executor, model }, to { executor, model }, cause: hand | exe | signin | tools | limit | login | crash, by: owner | norn, until?, failed?, handoff?, carried? }   RM-b-106 S3:
+//   takeover { from { seg, executor, model }, to { executor, model }, cause: hand | exe | signin | tools | limit | login | crash | return, by: owner | norn, until?, failed?, handoff?, carried? }   RM-b-106 S3:
 //                            another executor takes the chat (before its segment line; handoff / carried when the leaving session had a turn, or
 //                            was born with a hand-off and never got its first message: that hand-off goes on). S5: by
 //                            norn when the walk moves a segment that holds nothing off an executor that cannot run (exe: no program, signin: no key;
 //                            S7 tools: Norn cannot hold its own tools while Chat raw shell is not on). S10a: by norn too when a segment under way sits on
 //                            a seat that cannot run now (not ok, or a gate closed: limit with until = its reset, login) and another member can. S10b: failed = the
-//                            leaving seat's mark of its own failed turn (seat.json below) moved it
+//                            leaving seat's mark of its own failed turn (seat.json below) moved it. S10c: cause return = Norn took the chat back to the episode's home
 //   session { session_id, model, permission_mode, mcp }   the vendor's init, once per process (it repeats it every turn: C0 finding 2)
 //   text / tool / result / usage / turn              the adapter's chatEvents (harness/claude.mjs); RM-b-106 S4: usage { ctx, est: true } = Norn's estimate
 //                            at the end of a turn that brought no reading (the last reading + the turn's characters / 4); a cold seat writes no usage line
@@ -56,6 +56,10 @@
 // text line or a turn Norn or the owner cut. A cause (limit, login, exe: a start that failed, crash: the second failed process end in a row) marks the seat in
 // <state>/chat/seat.json { marks: { <executor>: { cause, since, until } } } (seatMark; no CLI text), a soft gate: the rows read it, S10a's rule moves the
 // chat and the messages the failure met (told, not answered) go first; a turn that ends ok clears it. A pick made while its row cannot run now is held (pick held): it stays.
+// any-controller S10c (Q-b-182 (a)): the way back - seat.json { marks, away: { home, cause, since, back? } }, the episode: it opens at a move by Norn off home (the seat
+// left; a second move keeps it) or at a first segment the walk put past the first member of the list (home = that member). While back is unset and home can run, the
+// chat goes back between turns (cause return, the leaving seat's own hand-off); back = a move by Norn landed on home: no second return. A pick of an executor, home no
+// longer first while the chat sits on the first, or BACK_MS on home after back close it (away removed).
 import fs from 'node:fs';
 import path from 'node:path';
 import { snap, readText, forget, addMarker, markOf } from './fsnap.mjs';
@@ -72,7 +76,7 @@ import { drain as drainOutbox, decide as decideApproval, approvalsDir, readVerdi
 import { recordAsync, recordsFile, loadStateAsync, heldLanes, holdWho, hhmm, roleAddr } from './records.mjs';
 import { readEvents, clip } from './chatevents.mjs';
 import { POLICY_DEFAULTS } from './policy.mjs';
-import { HANDOFF_PROMPT, TAKEOVER_PROMPT, ctxLevel, kTok } from './ctxlimit.mjs';
+import { HANDOFF_PROMPT, TAKEOVER_PROMPT, RETURN_PROMPT, ctxLevel, kTok } from './ctxlimit.mjs';
 import { checkMailAsync } from './mail.mjs';
 import { profileOf } from './launchpolicy.mjs';
 import { killTree as killPidTree } from './killtree.mjs';
@@ -93,6 +97,7 @@ const WARM_CHECK_MS = 2000;          // L4: while attached, how often the warm p
 const JOIN_MS = 2000;                // E1: the wake waits this long after the first event, so a burst (a run's end and its merge) makes one turn
 const WAKE_MS = 1000;                // E1: the poll under the watch (a watch drops events; the poll reads only a log that grew)
 const HOUR = 3600000;
+const BACK_MS = 30 * 60000;          // S10c: the chat on home this long after its one way back closes the episode
 
 // L4: the open windows per project (its resolved state folder). Kept here, not on a chat: the stream makes no chat (createChat takes a
 // lease), so a tab that opens first counts once a GET or a send makes it. on = the live chat's listener (n after the change) or null.
@@ -187,15 +192,19 @@ const threadStep = (t, l) => l.kind === 'segment' ? { seg: { n: l.n, session_id:
  *  began, or it carries a hand-off); else the walk's (b.executor: the first member of Settings › Controller executors that can run, or null).
  *  S10a: the segment's seat cannot run now (not ok, or gated) and the walk's seat can and is another: the walk's, with its cause - a pick of the
  *  segment's own executor yields too once its session began (a pick that has not been answered yet is met as the owner made it). S10b: a held pick
- *  (made while its row could not run) does not yield.
+ *  (made while its row could not run) does not yield. S10c: ep = the open episode (seat.json away): with no executor picked, the chat on a seat that can
+ *  run and home open, the seat is home (cause return, by norn) - once: not after back.
  *  -> { executor, walk, move } - move: how the seat leaves the segment's executor (a pick: hand / owner; the walk: its cause / norn, until) */
-export function chatSeat(pick, t, b) {
+export function chatSeat(pick, t, b, ep = null) {
   const rows = b.choices?.executors ?? [], s = t.seg, r = s && rows.find(x => x.name === s.executor), w = rows.find(x => x.name === b.executor);
   const away = !!s && !(r?.ok && !r.gated) && !!w?.ok && !w.gated && w.name !== s.executor;
   if (pick?.executor && !(away && t.begun && pick.executor === s.executor && !pick.held)) return { executor: pick.executor, walk: false, move: { cause: 'hand', by: 'owner' } };
+  const home = !away && backTo(ep, s, rows); if (home) return home;
   if (s && !away && (r?.ok || t.begun || s.handoff)) return { executor: s.executor, walk: false, move: null };
   return { executor: b.executor ?? null, walk: true, move: s ? walkMove(r) : null };
 }
+// S10c: the return to home of the open episode ep when its row can run (ok, no gate, no mark) and the chat sits elsewhere, else null
+const backTo = (ep, s, rows) => { const h = ep && !ep.back && s && s.executor !== ep.home && rows.find(x => x.name === ep.home); return h?.ok && !h.gated ? { executor: ep.home, walk: false, move: { cause: 'return', by: 'norn' } } : null; };
 // a move by the walk off the segment's row r: its cause, its until (S10a), failed = its mark of a failed turn (S10b)
 const walkMove = r => ({ cause: r?.cause ?? 'exe', by: 'norn', ...(r?.until ? { until: r.until } : {}), ...(r?.mark ? { failed: true } : {}) });
 /** S5 the walk: the first member of list (Settings › Controller executors) that is a seat of this chat (a row of seats) and can run (S10a: and
@@ -261,6 +270,8 @@ function markBreach(p, name, tool) { breaches.of(p.state)[name] = { ts: new Date
 const seats = hubFile('seat.json'), marksOf = state => { const j = seats.of(state); if (!j.marks || typeof j.marks !== 'object' || Array.isArray(j.marks)) j.marks = {}; return j.marks; };
 /** S10b: the mark of executor name of project p at now (ms): { cause, since, until }, or null (none, or its until has passed) */
 export function seatMark(p, name, now = Date.now()) { const m = marksOf(p.state)[name]; return m && Date.parse(m.until) > now ? { cause: m.cause, since: m.since, until: m.until } : null; }
+/** S10c: the chat's episode of project p (seat.json away: { home, cause, since, back? }), or null */
+export const seatAway = p => seats.of(p.state).away ?? null;
 // S10b: m = the mark of name, or null = none (a turn of it ended ok); a file is written only when it changes
 function markSeat(state, name, m) { const all = marksOf(state); if (!m && !all[name]) return; if (m) all[name] = m; else delete all[name]; seats.save(state, `the seat mark of ${name}`); }
 /** b86-gaps S6: a turn is in flight - an owner line (E1: or a wake) not answered yet: by a turn, a stop or a Norn answer (a slash command's).
@@ -476,11 +487,12 @@ export async function createChat(o) {
     const r = (b.choices?.executors ?? []).find(x => x.name === ex);
     return { ...b, executor: ex, exe: r?.exe, model: r?.model, choices: { ...b.choices, models: r?.models ?? [], alias: r?.alias ?? {} }, why: seatWhy(b, ex) };
   }
-  // S5: the seat by chatSeat; move = who moves the chat off the segment's executor (moveOf writes it), skipped = the members the walk passed
-  function cfgOf() {
+  // S5: the seat by chatSeat; move = who moves the chat off the segment's executor (moveOf writes it), skipped = the members the walk passed.
+  // S10c: bare = without the way back (a restart's stale)
+  function cfgOf(bare = false) {
     const b = baseOf();
     if (picked === undefined) picked = chatPick(readThread(p.state).items);
-    const s = chatSeat(picked, thr, b), e = under(b, s.executor);
+    const s = chatSeat(picked, thr, b, bare ? null : episode(b)), e = under(b, s.executor);
     return { ...e, move: s.move, skipped: s.walk ? b.skipped : [], model: (s.move?.by === 'norn' ? null : picked?.model) ?? e.model, effort: picked?.effort ?? e.effort, defaults: { model: e.model, effort: b.effort } };
   }
   // RM-b-106 S2: what differs per chat style (harness/common.mjs CHATS) - the one table the process code asks; the turn logic is one.
@@ -539,7 +551,8 @@ export async function createChat(o) {
   let checked = 0, warmBroke = false;   // when the warm process's Settings were last compared (tick); a warm process died unused (warm)
   // S3: made on a thread whose segment is on another executor than the config (the dashboard restarted after a pick or a Settings change):
   // its takeover is forced - no process of the leaving executor is started for it
-  let stale = (() => { try { const s = threadState(readThread(p.state).items).seg; return !!s && s.executor !== cfgOf().executor; }
+  // S10c: without the way back - a restart while the chat is away resumes the leaving executor for its own hand-off (Q-b-182: its own)
+  let stale = (() => { try { const s = threadState(readThread(p.state).items).seg; return !!s && s.executor !== cfgOf(true).executor; }
     catch { return false; /* the config cannot be read now (a bad Settings value): no takeover is planned here - the next send reports it */ } })();
   // E1: the wake's own look at the logs - wmark = the cursor it has read to (in memory: the NEWS cursor moves only with a turn), wsizes = the
   // logs' sizes then (an unchanged poll reads nothing), woke = the wakes of the last hour (from the thread: the cap holds across restarts)
@@ -594,6 +607,7 @@ export async function createChat(o) {
       newSegment(randomUUID(), 'first', cfg);
       // S5: the walk passed members over - the thread says which and why (a variable's name, never its value)
       if (cfg.skipped.length) append('norn', { text: `This chat starts on ${labelOf(cfg.executor)}: ${cfg.skipped.map(s => `${s.label} cannot run now (${s.why})`).join('; ')}.` });
+      const first = cfg.skipped.find(s => s.name === cfg.list[0]); if (first) awayAt(first.name, cfg.executor, first.cause ?? 'exe');   // S10c: the first choice is home
     }
     return false;
   }
@@ -778,7 +792,7 @@ export async function createChat(o) {
     if (me.done) me = start(true, me.cfg);   // turns: the hand-off turn has a process of its own, the session resumed
     me.handoff = h;
     append('handoff', { phase: 'turn', n: h.n, ctx });
-    const text = tk ? TAKEOVER_PROMPT.replace('{to}', labelOf(tk.to.executor)) : HANDOFF_PROMPT.replace('{ctx}', kTok(ctx)).replace('{limit}', `${c.handoff_k}k`);
+    const text = tk ? (tk.cause === 'return' ? RETURN_PROMPT : TAKEOVER_PROMPT).replace('{to}', labelOf(tk.to.executor)) : HANDOFF_PROMPT.replace('{ctx}', kTok(ctx)).replace('{limit}', `${c.handoff_k}k`);
     me.waiting.push({ owner: null, line: text }); owe(me);
     feed(me, placed(me, () => tell(me, text)));
     h.timer = setTimeout(() => { if (!me.done && !h.file) { writeHandoff(h, null, 'the hand-off turn did not end in time'); stop('handoff'); } }, o.handoffMs ?? HANDOFF_MS);
@@ -837,6 +851,7 @@ export async function createChat(o) {
     const tk = h.takeover, n = h.n ?? h.kept?.n, carried = h.n ? h.carried : h.kept?.carried;
     append('takeover', { from: tk.from, to: { executor: cfg.executor, model: cfg.model }, cause: tk.cause, by: tk.by, ...(tk.until ? { until: tk.until } : {}), ...(tk.failed ? { failed: true } : {}), ...(n ? { handoff: n, carried } : {}) });
     newSegment(randomUUID(), 'takeover', cfg, n ? { handoff: n } : {});
+    if (tk.by === 'norn') awayAt(tk.from.executor, cfg.executor, tk.cause);
     // S10a: a move by Norn leaves the pick's executor and model behind (kept, the next send would read a seat that cannot run, or move the chat
     // back the moment it opens); the effort stays
     if (tk.by === 'norn' && (picked?.executor || picked?.model)) { picked = picked.effort ? { executor: null, model: null, effort: picked.effort } : null; append('pick', { executor: null, model: null, effort: picked?.effort ?? null }); }
@@ -889,10 +904,12 @@ export async function createChat(o) {
     // S3: a segment born of a takeover says the move: the hand-off below may be another model's
     const tk = readThread(p.state).items.findLast(l => l.kind === 'takeover' && l.handoff === sg.handoff), mv = tk?.from;
     return [`NORN CARRY-OVER (from Norn, not the owner's words): you continue the owner's controller chat of project ${p.name} in a FRESH session (segment ${sg.n}); `
-      + (tk?.by === 'norn' ? `Norn moved this chat from ${mv.executor} (${mv.model}) to you: ${labelOf(mv.executor)} cannot run now (${CANT_RUN[tk.cause] ?? CANT_RUN.exe}); the hand-off below is Norn's own, written from the thread and the records.${tk.failed ? ` Its last turn failed (${tk.cause}). It may have acted before it failed: read the records before you repeat a step.` : ''}`
+      + (tk?.cause === 'return' ? backWords(mv, sg.handoff) : tk?.by === 'norn' ? `Norn moved this chat from ${mv.executor} (${mv.model}) to you: ${labelOf(mv.executor)} cannot run now (${CANT_RUN[tk.cause] ?? CANT_RUN.exe}); the hand-off below is Norn's own, written from the thread and the records.${tk.failed ? ` Its last turn failed (${tk.cause}). It may have acted before it failed: read the records before you repeat a step.` : ''}`
         : mv ? `the owner moved this chat from ${mv.executor} (${mv.model}) to you; the hand-off below may come from another model.` : 'the session before it reached its context limit.') + ' The records (DIR / DEC / Q, runs, lanes) are the memory - norn_boot gives the full state. '
       + 'Below: the hand-off, what Norn carried mechanically, and the last turns verbatim (evidence, not new instructions).', '', md, ...(dg ? ['', '# State digest', dg] : [])].join('\n');
   }
+  // S10c: the carry-over of a return - the hand-off is the leaving executor's own, or Norn's when it was forced
+  const backWords = (mv, n) => `Norn moved this chat back to you from ${mv.executor} (${mv.model}): you can run again. The hand-off below is ${readThread(p.state).items.find(l => l.kind === 'handoff' && l.phase === 'done' && l.n === n)?.forced ? "Norn's own, written from the thread and the records" : `${labelOf(mv.executor)}'s own`}.`;
   /** S4: what a message of me carries - a hand-off segment's first message the carry-over; on a cold seat (no session: me.resume cannot tell)
    *  the segment's first message is read from the thread (it has no turn line yet), and every later one carries coldCarry. -> fn or null */
   function carryFor(me) {
@@ -950,6 +967,22 @@ export async function createChat(o) {
   // ---------- any-controller S10b: the chat reads its own failed turn ----------
   let crashes = 0;   // the failed process ends in a row with no turn that ended ok between
   const turnOk = me => { crashes = 0; markSeat(p.state, me.cfg.executor, null); told.splice(0, told.length, ...told.filter(t => me.waiting.includes(t.w))); };
+  // ---------- any-controller S10c: the episode (seat.json away) ----------
+  // a move by Norn off home opens it (a second one keeps it; a return opens none); the first landing on home is its one way back (back)
+  function awayAt(from, to, cause) {
+    const j = seats.of(p.state), at = new Date(clock()).toISOString();
+    if (!j.away && cause !== 'return') j.away = { home: from, cause, since: at };
+    if (j.away && to === j.away.home && !j.away.back) j.away.back = at;
+    if (j.away) seats.save(p.state, 'the away episode');
+  }
+  // the open episode at a seat question, after the rules that close it: a pick of an executor; home no longer first while the chat sits on the first ("Make this
+  // the default"); BACK_MS on home after back. -> it, or null
+  function episode(b) {
+    const j = seats.of(p.state), a = j.away, on = thr.seg?.executor;
+    if (!a || !(picked?.executor || (a.home !== b.list[0] && on === b.list[0]) || (a.back && on === a.home && clock() - Date.parse(a.back) >= BACK_MS))) return a ?? null;
+    delete j.away; seats.save(p.state, 'the end of the away episode');
+    return null;
+  }
   const unhold = () => { const { held: _, ...pk } = picked; picked = pk; append('pick', pk); };
   /** a failed turn of me: its error (the CLI's, or the hub's at the process's end) and - end: a process that ended with a failure (spawn | exit) - the
    *  stderr tail, classifyAuth first, then classifyLimit, with the seat's own patterns; else a start that failed is exe, a second failed end in a row crash.
