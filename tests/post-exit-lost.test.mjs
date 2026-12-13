@@ -10,7 +10,7 @@ import { spawnSync } from 'node:child_process';
 import { startRun, sweepLost, endLost, hbPath, hbWriter, refreshLock } from '../engine/lib/runs.mjs';
 import { record, loadState } from '../engine/lib/records.mjs';
 import { resultDir, writeResult } from '../engine/lib/result.mjs';
-import { settled } from './helpers/settled.mjs';
+import { settled, alive } from './helpers/settled.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -18,16 +18,18 @@ async function waitFor(fn, ms = 40000) {
   const t0 = performance.now();
   for (;;) { const v = fn(); if (v) return v; if (performance.now() - t0 > ms) throw new Error('timeout waiting'); await sleep(50); }
 }
-const STALE = 1500;
+// CI-49056587077: one limit for the end-to-end rows, 3 s: a scheduler gap on a shared runner does not scale down with a scaled limit;
+// the largest gap measured on two starved cores is 2.2 s
+const STALE = 3000;
 // the supervisor runs `<git> status --porcelain=v2 --branch` in the worktree after the executor exits (gitEvidence, spawnSync 5 s):
-// node as git runs the worktree's file `status`, which blocks 4.5 s - three stale limits with no event loop
-function sandbox({ stale = STALE } = {}) {
+// node as git runs the worktree's file `status`, which blocks 4.5 s - 1.5 stale limits with no event loop
+function sandbox() {
   const t = mkTmp('meta-postexit-');
   const d = { t, state: path.join(t, 'state', 'demo'), locks: path.join(t, 'state', 'locks'), wt: path.join(t, 'wt'), notes: path.join(t, 'NOTES.md'), ticks: path.join(t, 'ticks.txt') };
   for (const k of ['state', 'locks', 'wt']) fs.mkdirSync(d[k], { recursive: true });
   fs.writeFileSync(path.join(d.wt, 'status'), 'Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 4500);\n');
   const brief = path.join(t, 'brief.md'); fs.writeFileSync(brief, 'mode: handoff\n');
-  d.run = () => startRun({ state: d.state, locksDir: d.locks, executor: 'fake', lane: 'demo', worktree: d.wt, notes: d.notes, hbMs: 150, staleMs: stale, git: process.execPath,
+  d.run = () => startRun({ state: d.state, locksDir: d.locks, executor: 'fake', lane: 'demo', worktree: d.wt, notes: d.notes, hbMs: 150, staleMs: STALE, git: process.execPath,
     policy: { auto_resume_max: 0 }, budget: {}, brief, tick: [process.execPath, '-e', `require('fs').appendFileSync(${JSON.stringify(d.ticks)}, 'tick\\n')`] }).run;
   d.item = id => loadState(d.state).items[id];
   d.log = id => { try { return fs.readFileSync(JSON.parse(fs.readFileSync(path.join(d.state, 'runs', id + '.spec.json'), 'utf8')).log, 'utf8'); } catch { return ''; /* no spec or log yet: the wait polls again */ } };
@@ -43,9 +45,10 @@ function runWith(d, name, src) {
 }
 // the launcher writes the .hb itself before the supervisor boots (~40 engine modules before its first beat): a planted preload holds the
 // supervisor's main thread `ms` before its first line, and the row's sweeps start at the supervisor's own first beat (by: 'supervisor'),
-// so a row measures its own claim, never the runner's boot time. started(id) runs before that wait (the reader row opens its lock there)
-async function bootedRun(d, ms, started = () => {}) {
-  const id = runWith(d, 'slow-boot.cjs', `if (require('node:worker_threads').isMainThread && /supervisor\\.mjs$/.test(process.argv[1] || '')) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ${ms});`);
+// so a row measures its own claim, never the runner's boot time. started(id) runs before that wait (the reader row opens its lock there);
+// more: a row's own preload lines, planted beside the boot hold
+async function bootedRun(d, ms, started = () => {}, more = '') {
+  const id = runWith(d, 'slow-boot.cjs', `if (require('node:worker_threads').isMainThread && /supervisor\\.mjs$/.test(process.argv[1] || '')) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ${ms});\n${more}`);
   started(id);
   await waitFor(() => { try { return JSON.parse(fs.readFileSync(hbPath(d.state, id), 'utf8')).by === 'supervisor'; } catch { return false; /* not written or mid-rename: poll again */ } }, 20000);
   return id;
@@ -64,10 +67,10 @@ test('a hand-off whose end steps outlast the stale limit: swept from the first b
 
 // CI-47733307589: the end-beat thread boots (an isolate + runs.mjs's import graph) while the main beat had already stopped; a loaded
 // Windows runner took past the stale limit to its first beat and the sweep ended the run from its result.json. A planted preload holds
-// every worker thread of the supervisor 2.5 stale limits before its first line: the main beat must run on until the thread has beaten
+// every worker thread of the supervisor 1.5 stale limits before its first line: the main beat must run on until the thread has beaten.
+// CI-49056587077: swept stale in the supervisor's boot (the launcher's .hb, before its first beat): swept from the first beat (bootedRun)
 test('an end-beat thread slow to start: the main beat runs on until its first beat - the run ends by its supervisor, never swept', async () => {
-  const d = sandbox(), id = runWith(d, 'slow-worker.cjs', `if (!require('node:worker_threads').isMainThread) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ${STALE * 2.5});
-else if (/supervisor\\.mjs$/.test(process.argv[1] || '')) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ${STALE * 1.3});`);
+  const d = sandbox(), id = await bootedRun(d, STALE * 1.3, undefined, `if (!require('node:worker_threads').isMainThread) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ${STALE * 1.5});`);
   const swept = [], it = await waitFor(() => { swept.push(...sweepLost(d.state, { staleMs: STALE, load: () => 0 })); const x = d.item(id); return settled(x) && x; });
   assert.deepEqual(swept, [], sweptWhy(d, swept));
   assert.equal(it.state, 'exited'); assert.equal(it.end.outcome, 'handoff'); assert.equal(it.end.swept, undefined, 'its own end');
@@ -76,14 +79,15 @@ else if (/supervisor\\.mjs$/.test(process.argv[1] || '')) Atomics.wait(new Int32
 // CI-47921379100: a beat writes the .hb, then refreshes the run's locks. On Windows a rename onto a file any process holds open fails
 // (a scanner, a reader, the other beat thread of the hand-over), and the lock refresh retried it 40 x 25 ms on the beat's thread: each
 // beat held the next .hb back ~1.3 s, near the stale limit, and past it on a loaded runner. A reader holds the run's lock open from the
-// start (on POSIX the rename goes through: the run passes there either way); the limit is 1 s, so a beat may not spend most of it on a lock.
+// start (on POSIX the rename goes through: the run passes there either way); a beat may not spend most of the limit on a lock.
 // CI-48246423449 (ubuntu): swept while the supervisor still booted; bootedRun holds its boot 1.3 limits and sweeps from its first beat
+// CI-49056587077: its own 1 s limit (120 s scaled down) went red on a 1.3 s scheduler gap, not on the lock: it uses STALE as the rows above
 test('a lock held open by a reader: every beat still comes on time - the run ends by its supervisor, never swept', async () => {
-  const S = 1000, d = sandbox({ stale: S }), swept = [];
+  const d = sandbox(), swept = [];
   // the reader holds the run's lock from the start, before the first beat: the row measures the beats on time with the lock held
   let fd, it; try {
-    const id = await bootedRun(d, S * 1.3, id => { const [lf] = JSON.parse(fs.readFileSync(path.join(d.state, 'runs', id + '.spec.json'), 'utf8')).lockFiles; fd = fs.openSync(lf, 'r'); });
-    it = await waitFor(() => { swept.push(...sweepLost(d.state, { staleMs: S, load: () => 0 })); const x = d.item(id); return settled(x) && x; }); } finally { if (fd !== undefined) fs.closeSync(fd); }
+    const id = await bootedRun(d, STALE * 1.3, id => { const [lf] = JSON.parse(fs.readFileSync(path.join(d.state, 'runs', id + '.spec.json'), 'utf8')).lockFiles; fd = fs.openSync(lf, 'r'); });
+    it = await waitFor(() => { swept.push(...sweepLost(d.state, { staleMs: STALE, load: () => 0 })); const x = d.item(id); return settled(x) && x; }); } finally { if (fd !== undefined) fs.closeSync(fd); }
   assert.deepEqual(swept, [], sweptWhy(d, swept));
   assert.equal(it.state, 'exited'); assert.equal(it.end.outcome, 'handoff'); assert.equal(it.end.swept, undefined, 'its own end');
 });
@@ -141,13 +145,16 @@ test('sweep: a stale beat of a live supervisor whose result.json holds an outcom
 });
 
 // the sweep ended it from its result while its supervisor was still busy: the supervisor's own end is refused, and it still does its
-// post-end steps (the hand-off's resume, the queue fill, the tick) - the end steps are not lost with the record
+// post-end steps (the hand-off's resume, the queue fill, the tick) - the end steps are not lost with the record.
+// CI-49056587077: the log was read while the supervisor still ran (it writes `tick triggered` after the spawn; the injected end names no
+// supervisor_pid, so settled() waited for nothing): a preload holds that append 300 ms, and every read comes after the supervisor has left
 test('the sweep recorded the end from the result while the supervisor ran its end steps: the supervisor still does its post-end steps', async () => {
   const d = sandbox(), id = runWith(d, 'slow-log.cjs', `if (/supervisor\\.mjs$/.test(process.argv[1] || '')) { const fs = require('fs'), app = fs.appendFileSync; fs.appendFileSync = function (f, s, ...a) { if (typeof s === 'string' && / triggered pid /.test(s)) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 300); return app.call(this, f, s, ...a); }; }`);
   await waitFor(() => /exit=0/.test(d.log(id)));
+  const hb = await waitFor(() => { try { const h = JSON.parse(fs.readFileSync(hbPath(d.state, id), 'utf8')); return h.supervisor_pid && h; } catch { return null; /* mid-rename: poll again */ } });
   record(d.state, { kind: 'run', ev: 'end', id, by: 'launcher', data: { exit: 0, outcome: 'handoff', outcome_source: 'result', swept: 'end not recorded by its supervisor: recorded by the sweep from its result.json' } });
-  const it = await waitFor(() => { const x = d.item(id); return settled(x) && x; });
-  assert.equal(it.history.filter(h => h.ev === 'end').length, 1);
+  await waitFor(() => !alive(hb.supervisor_pid, hb.supervisor_started));
+  assert.equal(d.item(id).history.filter(h => h.ev === 'end').length, 1);
   await waitFor(() => fs.existsSync(d.ticks) && /tick/.test(fs.readFileSync(d.ticks, 'utf8')), 10000);
   assert.match(d.log(id), /tick triggered/);
   assert.equal(fs.existsSync(hbPath(d.state, id)), false);
