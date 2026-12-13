@@ -12,6 +12,10 @@ import './helpers/tmp.mjs';   // the test owner: the ci-suite this file starts t
 const REPO = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const CI = path.join(REPO, 'engine', 'bin', 'ci-suite.mjs');
 const GB = 2 ** 30;
+// the --pulse row's warnings (CI-49064143137): one names the hang file as running, whatever else its tick joined to it (a late pulse),
+// and no two in a row say the same trouble (the text before ` - ci-suite: pulse`, digits out): ci-suite warns when the key changes
+const pulseWarnsOk = out => { const w = out.split(/\r?\n/).filter(l => l.startsWith('::warning title=ci-suite pulse::')), why = w.map(l => l.split(' - ci-suite: pulse')[0].replace(/\d/g, ''));
+  return w.some(l => /^::warning title=ci-suite pulse::tests\/fixtures\/ci-suite-hang\/hang\.test\.mjs running \d+\.\d min[;\s]/.test(l)) && why.every((t, i) => !i || t !== why[i - 1]); };
 
 test('pulseLine: elapsed, the running files longest first with their minutes, done of all, free of total memory, the processes under the suite', () => {
   const now = 1_000_000_000;
@@ -65,6 +69,19 @@ test('pulseAlarm: a file past the slow mark, a late pulse or low memory is a ::w
   assert.match(pulseAlarm({ ...base, running: [['tests/100%\nx.test.mjs', now - 360_000]] }).line, /^::warning title=ci-suite pulse::tests\/100%25%0Ax\.test\.mjs running/);
 });
 
+// CI-49064143137: a slow file and a late pulse on one tick are ONE warning naming both, so the --pulse row's filter must take that form
+test('CI-49064143137 (a) pulseAlarm: a slow file and a late pulse in one tick are one ::warning naming the file first, then the late pulse', () => {
+  const now = 1_000_000_000, o = { t0: now - 6_000, now, last: now - 3_400, pulseMs: 1_000, done: 1, total: 2, freeMem: 12 * GB, totalMem: 16 * GB, procs: 3, slowMs: 2_000,
+    running: [['tests/fixtures/ci-suite-hang/hang.test.mjs', now - 6_000]] };
+  const a = pulseAlarm(o);
+  assert.equal(a.key, 'slow tests/fixtures/ci-suite-hang/hang.test.mjs; late');
+  assert.match(a.line, /^::warning title=ci-suite pulse::tests\/fixtures\/ci-suite-hang\/hang\.test\.mjs running 0\.1 min; the pulse came 3 s after the last \(every 1 s: the suite was starved\) - ci-suite: pulse /);
+  const ci = '::warning title=ci-suite pulse::tests/fixtures/ci-suite-hang/hang.test.mjs running 0.1 min; the pulse came 3 s after the last (every 1 s: the suite was starved) - ci-suite: pulse 0.1 min: ...';
+  const pure = '::warning title=ci-suite pulse::tests/fixtures/ci-suite-hang/hang.test.mjs running 0.1 min - ci-suite: pulse 0.1 min: ...';
+  assert.ok(pulseWarnsOk(ci), 'CI: the joined line alone'); assert.ok(pulseWarnsOk(`${ci}\n${pure}`), 'calm: joined, then the file alone');
+  assert.ok(!pulseWarnsOk(`${pure}\n${pure.replace('0.1', '0.2')}`), 'the same trouble twice in a row');
+});
+
 test('ci-suite --pulse S: a pulse line names the hung file while it runs, and on Windows a tcp line; --pulse 0 or no number is a usage error', { timeout: 120000 }, () => {
   const r = spawnSync(process.execPath, [CI, '--file-cap', '4', '--pulse', '1', 'tests/fixtures/ci-suite-hang/*.test.mjs'],
     { cwd: REPO, encoding: 'utf8', env: suiteEnv(process.env), timeout: 90000, windowsHide: true });
@@ -73,10 +90,9 @@ test('ci-suite --pulse S: a pulse line names the hung file while it runs, and on
   // CI 48411212189: on Windows each tick also counts the machine's TCP sockets (engine/lib/tcpcount.mjs); elsewhere no line
   if (process.platform === 'win32') assert.match(r.stdout, /^ci-suite: tcp \d+\.\d min: \d+ \((?:[A-Z0-9_]+ \d+(?:, )?)+\)/m, r.stdout);
   else assert.doesNotMatch(r.stdout, /ci-suite: tcp/);
-  // the hang file runs past half its 4 s cap (the slow mark): one ::warning names it, not one a pulse
-  // (a loaded machine may add a late pulse, alone or with the slow file: only the slow file's own warning is counted)
-  const warns = r.stdout.split(/\r?\n/).filter(l => /^::warning title=ci-suite pulse::tests\/fixtures\/ci-suite-hang\/hang\.test\.mjs running \d+\.\d min - ci-suite: pulse /.test(l) && !l.includes('the pulse came'));
-  assert.equal(warns.length, 1, r.stdout);
+  // the hang file runs past half its 4 s cap (the slow mark): a ::warning names it, often joined with a late first pulse (about 3 s
+  // after the start even on an idle machine), and a changed trouble may warn again, the same one never twice in a row (pulseWarnsOk)
+  assert.ok(pulseWarnsOk(r.stdout), r.stdout);
   for (const v of ['0', 'x']) {
     const bad = spawnSync(process.execPath, [CI, '--pulse', v, 'tests/fixtures/ci-suite-hang/ok.test.mjs'], { cwd: REPO, encoding: 'utf8', windowsHide: true });
     assert.equal(bad.status, 2); assert.match(bad.stderr, /--pulse needs a number of seconds > 0/);
