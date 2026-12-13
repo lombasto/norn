@@ -201,7 +201,7 @@ test('R1 the picker on the chat bar: what is in use vs the Settings default, mod
   assert.match(html, /data-act="open-setting" data-setting="chat_raw_shell"[^>]*><svg[^]*?<\/svg>[^<]*no shell, no file edits/);
   assert.match(html, /hpick[\s\S]*cannot run shell commands or edit files[\s\S]*paired phone/, 'the picker area says it in full');
   // RM-b-106 S3: a new executor takes over from a hand-off - the picker says what goes to it (another vendor may be on the other end)
-  assert.match(html, /A new model or effort keeps the conversation\. A new executor takes over from a hand-off: the open threads and the last turns go to it\. When the executor in use cannot run, the chat moves by itself to the next one of Settings › Controller executors\. In the box: \/model, \/effort - and \/ for every command\./);
+  assert.match(html, /A new model or effort keeps the conversation\. A new executor takes over from a hand-off: the open threads and the last turns go to it\. When the executor in use cannot run, the chat moves by itself to the first executor of Settings › Controller executors that can run, and goes back by itself, once, when the one it left can run again\. In the box: \/model, \/effort - and \/ for every command\./);
   assert.doesNotMatch(html, /conversation goes on under/, 'the old sentence is gone');
   assert.doesNotMatch(html, /starts a fresh session/, "S1's sentence is gone");
   const def = chatHead({ ...STATUS, pick: null, model: 'claude-opus-5-5', effort: 'medium' });
