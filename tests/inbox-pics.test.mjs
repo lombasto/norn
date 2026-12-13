@@ -181,6 +181,6 @@ test('S5 (g) an option\'s text names its picture: drawn on that option; with ima
     const a = png(path.join(f.pa.root, 'shots', 'g-a.png')), b = png(path.join(f.pa.root, 'shots', 'g-b.png')), far = png(path.join(mkTmp('s5g-out-'), 'g-far.png'));
     const q = await rowOf(f, ask(f, { title: 'which?', options: [{ key: 'a', text: `this ${a}` }, { key: 'b', text: `that ${b} or ${a}`, cost: `\`${b}\``, images: [a] }, { key: 'c', text: `far ${far}` }] }));
     assert.deepEqual(q.options.map(o => o.pics), [{ shown: [realFwd(a)], out: [] }, { shown: [realFwd(a), realFwd(b)], out: [] }, { shown: [], out: [{ name: 'g-far.png', why: 'outside' }] }]);
-    assert.ok(!JSON.stringify(q).includes(path.dirname(far).split('\\').join('/')), 'the outside folder is not in the JSON');
+    assert.ok(!JSON.stringify(q.options.map(o => o.pics)).includes(path.dirname(far).split('\\').join('/')), 'the outside folder is in no pics (the option\'s own text holds it, as written)');
   } finally { await f.done(); }
 });
