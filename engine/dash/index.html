@@ -471,7 +471,7 @@ const picView = createPicView({ doc: document, win: window });   // its dialog i
 const chatView = createChatView({ get, ctx: () => ({ prose: proseKeys(C), sanitize, open: S.homeOpen, full: S.homeFull.get(chatView.project), dwarves: S.last?.dwarves }),
   added: (li, e, again) => { if (li.querySelector?.('.q')) answerPaint(false); if (again) return; play([li], 'enter');   // cw-looks B6: a question row, new or redrawn, shows the pick the page holds
     const x = chatOut.get('chat'); if (e.kind === 'you' && x && !x.landed && x.text === e.text) { chatOut.landed('chat'); chatPaint(); } cwin.paint(); },
-  state: st => cwin.status(st), rolled: () => cwin.feedPoke(), turned: t => performance.mark('chat-turn', { detail: t }) });
+  state: st => cwin.status(st), rolled: () => cwin.feedPoke(), opened: () => chatPaint(), turned: t => performance.mark('chat-turn', { detail: t }) });
 // controller-window W1: the controller window (cwindow.mjs), mounted once on the body outside #main, so a page change never rebuilds it:
 // it hosts the conversation root with its box (its draft and the thread's scroll place live through every page; X2c: on every page, the
 // controller's one home). I1: its inbox panel draws the owner's cards (pages/inbox.mjs inboxPanel; X2e: their one place) from GET /api/inbox, and
