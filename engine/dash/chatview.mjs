@@ -39,8 +39,9 @@ const QWHO = '<div class="who">controller · ', qTag = q => `<div class="who">co
  *  (prose keys, sanitize, open check-ins, loaded check-in text, dwarves), added (li, e, again) a row just drawn (the page fades it in)
  *  or redrawn (again: its marks only), state (st) the chat's state changed (the page's state line), turned (t) a turn's record closed,
  *  rolled () a line may have ended what the held status says waits (the window reads its feed: status() answers),
+ *  opened () open() swapped in the fresh thread (CI-49044869201: the page paints its outbox again, a send made before the tail answered),
  *  watch (fn) -> a ResizeObserver calling fn (B9: a size change of the thread or the scroller) } -> { root, open, event, side, status, filter, sent, older, back, turns, project, last } */
-export function createChatView({ doc = globalThis.document, get, frame = fn => globalThis.requestAnimationFrame(fn), now = () => Date.now(), every = (fn, ms) => globalThis.setInterval(fn, ms), clear = h => globalThis.clearInterval(h), ctx = () => ({}), added = () => {}, state = () => {}, turned = () => {}, rolled = () => {}, watch = fn => new globalThis.ResizeObserver(fn) } = {}) {
+export function createChatView({ doc = globalThis.document, get, frame = fn => globalThis.requestAnimationFrame(fn), now = () => Date.now(), every = (fn, ms) => globalThis.setInterval(fn, ms), clear = h => globalThis.clearInterval(h), ctx = () => ({}), added = () => {}, state = () => {}, turned = () => {}, rolled = () => {}, opened = () => {}, watch = fn => new globalThis.ResizeObserver(fn) } = {}) {
   const root = doc.createElement('div'); root.className = 'hscroll chatview'; root.id = 'thread';
   const more = doc.createElement('button'); more.className = 'ghost small chat-older'; more.type = 'button'; more.dataset.act = 'chat-older'; more.hidden = true; more.innerHTML = icon('up', 14) + '<span>older messages</span>';   // B12: the rows above, as "newest" points down
   let ol = doc.createElement('ol'); ol.className = 'thread'; root.appendChild(more); root.appendChild(ol);
@@ -211,7 +212,7 @@ export function createChatView({ doc = globalThis.document, get, frame = fn => g
     more.hidden = cursor === 0; setSide(side); setState(st);
     if (evs.some(e => e.kind === 'tool' && !e.done)) clock();
     const wait = early; early = []; for (const x of wait) event(x);
-    toEnd();
+    opened(); toEnd();   // CI-49044869201: what the page paints there (its outbox) is part of what the first fill shows
   }
   async function older() {
     if (!project || cursor === 0 || loading) return;

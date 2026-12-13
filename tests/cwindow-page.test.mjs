@@ -164,6 +164,31 @@ test('the browser: a refused send in the window raises no page banner; its Retry
     assert.equal(r.h, 28, `Retry is 28 px tall: ${JSON.stringify(r)}`); assert.ok(r.svg, 'with its icon');
   } finally { await pg.close(); await f.done(); }
 });
+// CI-49044869201 (RM-b-115): a send made while the window's first tail read was out was painted into the list that read then replaced, and
+// nothing drew it again (the row above, red on a loaded runner). The tail's answer is held (window.__tail() hands it over; 30 s at most)
+test('CI-49044869201 (b) the browser: a send made before the thread\'s first load keeps its sending row, then its failed row and Retry', { skip: skipWhy, timeout: 180000 }, async t => {
+  const f = await fixture(), pg = await openPage([1440, 900]);
+  try {
+    await pg.send('Page.addScriptToEvaluateOnNewDocument', { source: `(() => { const f0 = window.fetch; let go; const gate = new Promise(r => { go = r; setTimeout(r, 30000); }); window.__tail = go; window.__tailOut = 0;
+      window.fetch = (u, o) => { const p = f0(u, o); if (!String(u).includes('/api/chat/tail?')) return p; window.__tailOut++; return p.then(r => gate.then(() => { window.__tailOut--; return r; })); }; })()` });
+    await pg.go(`${f.url}/?project=kestrel&tab=lanes`);
+    assert.ok(await pg.until(`document.body.dataset.ready === 'lanes' && !!document.querySelector('#cw-text')`, 90000), 'Lanes painted with the window');
+    assert.ok(await pg.until(`window.__tailOut > 0`, 10000), 'the window\'s first tail read is out');
+    const sends = `[...document.querySelectorAll('[data-act="chat-send"]')].map(b => b.disabled)`, sending = `document.querySelector('#thread .ev-sending')?.textContent ?? ''`;
+    await pg.ev(`(() => { document.querySelector('#thread ol.thread').dataset.old = '1'; const f0 = window.fetch; let no; const held = new Promise(r => { no = r; }); window.__refuse = () => no();
+      window.fetch = (u, o) => String(u).startsWith('/api/chat/send') ? held.then(() => new Response(JSON.stringify({ error: 'the home is away' }), { status: 409, headers: { 'content-type': 'application/json' } })) : f0(u, o);
+      const t = document.querySelector('#cw-text'); t.focus(); t.value = 'are you there'; t.dispatchEvent(new Event('input', { bubbles: true })); document.querySelector('#cwin [data-act=chat-send]').click(); return true; })()`);
+    assert.match(await pg.until(sending, 10000), /are you there/, 'the sending row'); assert.ok((await pg.ev(sends)).every(Boolean), 'every Send disabled');
+    await pg.ev(`window.__tail(), true`);
+    assert.ok(await pg.until(`(e => !!e && !e.dataset.old)(document.querySelector('#thread ol.thread'))`, 20000), 'the tail answered: a fresh list');
+    assert.match(await pg.ev(sending), /are you there/, 'the sending row is still there'); assert.ok((await pg.ev(sends)).every(Boolean), 'every Send still disabled');
+    t.diagnostic(`the sending row in the thread's view after the first fill: ${await pg.ev(`(a => (b => b.top >= a.top && b.bottom <= a.bottom + 1)(document.querySelector('#thread .ev-sending').getBoundingClientRect()))(document.querySelector('#thread').getBoundingClientRect())`)}`);   // not asserted: the scroll rules are not this stage's
+    await pg.ev(`window.__refuse(), true`);
+    assert.match(await pg.until(`document.querySelector('#thread .ev-failed')?.textContent`, 20000), /not sent: the home is away[\s\S]*are you there[\s\S]*Retry/, 'the failed row and Retry');
+    const r = JSON.parse(await pg.ev(`JSON.stringify({ banner: document.querySelector('#error')?.textContent ?? '', box: document.querySelector('#cw-text').value, sends: ${sends} })`));
+    assert.equal(r.banner, '', `no page banner: ${JSON.stringify(r)}`); assert.equal(r.box, '', `the box empty: ${JSON.stringify(r)}`); assert.ok(r.sends.length && !r.sends.some(Boolean), `every Send enabled: ${JSON.stringify(r)}`);
+  } finally { await pg.close(); await f.done(); }
+});
 
 // cw-looks B6 (RM-b-99, LOOK F6 F18 F20, owner choice 6): on the phone a quarter of the screen was chrome before the first line, "/" showed
 // no menu (it hung above the sheet, off the screen) and "...", Min and the box were under 44 px. The sheet over the page's nav, the thread's
