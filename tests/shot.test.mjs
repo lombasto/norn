@@ -164,7 +164,7 @@ test('shot: killProfileProcs waits while an exited process is still listed on th
   assert.ok(lists > 8, `waited until it left the list (${lists} lists)`);
   assert.equal(kills, 0, 'an exited process is not killed again');
 });
-// CI-49163383816: a teardown's PowerShell CIM listing took 8-11 s on starved CI cores (the cdp row past its 20 s). A child with a
+// CI-49163383816: the cdp row went past its 20 s in CI; a teardown's PowerShell CIM listing measured 8-11 s with three at once on two starved cores. A child with a
 // spawnSync spy preloaded (syncBuiltinESMExports: the ESM named imports see it) runs closeBrowser on an empty profile: it lists once
 test('shot: CI-49163383816 a browser teardown on Windows lists with the compiled helper\'s procs, never a PowerShell Get-CimInstance', { skip: process.platform !== 'win32' && 'Windows only: elsewhere procList is listProcs' }, t => {
   if (!jobguardExe()) return t.skip('no csc.exe: no compiled helper');

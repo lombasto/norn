@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-// CI-49163383816: a teardown lists with the compiled helper's procs (0.3 s calm); PowerShell CIM took 2.6 s calm, 8-11 s on starved CI cores
+// CI-49163383816: a teardown lists with the compiled helper's procs (0.3 s calm); PowerShell CIM took 2.6 s calm, 8-11 s with three teardowns at once on two starved cores
 import { procList } from './jobguard.mjs';
 import { writeReceipts } from './kills.mjs';
 import { killTree as killPidTree } from './killtree.mjs';
