@@ -15,6 +15,8 @@
 // the turn, one result for all) or, with no step left, starts the next turn.
 // RM-b-106 S2: --turn = the chat style turns - one message as plain text on stdin (to its end), that one turn's lines, exit 0.
 // S4: --no-usage = a CLI that reports no tokens: no usage on any line, no total_cost_usd.
+// any-controller S10b: <cwd>/fake-fail.json { <model>: { error } | { stderr, code, ms? } } - every turn of that model fails: an error result holding the
+// text, or the text on stderr and an exit with code (ms later: a Stop can come first). A file, read at each turn: a scripted message would go to the next seat too.
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -73,6 +75,7 @@ async function pump() {
 const words = line => { try { return JSON.parse(line).message.content.map(c => c.text ?? '').join(''); } catch { return null; } };   // not a user line (bad JSON, no content): null, and turn() skips it as claude ignores it
 const echo = text => { if (replay && !text.startsWith('/')) out({ type: 'user', message: { role: 'user', content: [{ type: 'text', text }] }, session_id: sid, parent_tool_use_id: null, uuid: randomUUID(), isReplay: true }); };
 
+const failOf = () => { try { return JSON.parse(fs.readFileSync(path.join(process.cwd(), 'fake-fail.json'), 'utf8'))[model] ?? null; } catch { return null; /* no file: no failure */ } };
 let spent = 0;
 async function turn(line) {
   const text = words(line);
@@ -80,6 +83,9 @@ async function turn(line) {
   out({ type: 'system', subtype: 'init', session_id: sid, model, permissionMode: 'default', mcp_servers: [], slash_commands: SLASH });
   echo(text);
   if (text === '!crash') process.exit(3);
+  const f = failOf();
+  if (f?.stderr !== undefined) { process.stderr.write(f.stderr + '\n'); await sleep(f.ms ?? 0); process.exit(f.code ?? 1); }
+  if (f?.error !== undefined) return out({ type: 'result', subtype: 'error_during_execution', is_error: true, result: f.error, session_id: sid, permission_denials: [] });
   const slow = text.match(/^!slow (\d+)$/);
   if (slow) await sleep(Number(slow[1]));
   const s = load();

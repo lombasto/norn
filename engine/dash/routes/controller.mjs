@@ -4,7 +4,7 @@
 // the chat processes. server.mjs loads it with every module of the folder. It imports neither server.mjs nor another route module.
 import fs from 'node:fs';
 import path from 'node:path';
-import { createChat, readThread, readThreadA, threadFlushed, threadState, chatSeat, chatWalk, seatWhy, toolsWhy, breachOf, chatCost, chatPick, chatCommands, NORN_COMMANDS, CONTEXT_DEFAULT } from '../../lib/chat.mjs';
+import { createChat, readThread, readThreadA, threadFlushed, threadState, chatSeat, chatWalk, seatWhy, toolsWhy, breachOf, seatMark, chatCost, chatPick, chatCommands, NORN_COMMANDS, CONTEXT_DEFAULT } from '../../lib/chat.mjs';
 import { ActError, showDirs, outboxDir, secretOf } from '../../lib/chatact.mjs';
 import { loadCatalogue, coordinatorModels, isCoordinatorModel } from '../../lib/models.mjs';
 import { RUN_ID_RE, hhmm } from '../../lib/records.mjs';
@@ -25,11 +25,15 @@ const EFFORTS = ['low', 'medium', 'high', 'xhigh'];
 const free = fn => Object.assign(fn, { free: true });   // the core runs it outside the serial POST queue: a chat turn waits on no other write
 const onWord = (x, ct, mark) => !!x && isCli(x) && ct === 'off' && !mark;   // any-controller S8b: a cli entry that sits on its claim of off (no mark yet)
 // S10a: the gate fields of seat c (entry x) - its family's limit entry of lim (openLimits), else its family's login episode of auth (readAuth) whose
-// probe has not passed (one that passed runs: its canary); in Norn's words, never the line a gate stored from a CLI. {} = no gate closes it
-function gateOf(c, x, lim, auth) {
-  const lm = lim[limitKey(c.name)], au = !auth[c.family]?.ok_at && auth[c.family];
-  return lm ? { gated: true, cause: 'limit', until: lm.reset, why: `its usage limit is reached (resets ${hhmm(lm.reset)})` }
-    : au ? { gated: true, cause: 'login', why: au.cls === 'vendor' ? 'its vendor refuses calls now' : `it is signed out (sign in with: ${loginCommand(c.name, x ?? undefined)})` } : {};
+// probe has not passed (one that passed runs: its canary); in Norn's words, never the line a gate stored from a CLI. S10b: else the chat's own mark (seatMark: one
+// of its turns failed with that cause), mark true. {} = nothing closes it
+const limitWhy = until => `its usage limit is reached (resets ${hhmm(until)})`, loginWhy = (c, x) => `it is signed out (sign in with: ${loginCommand(c.name, x ?? undefined)})`;
+const MARK_WHY = { exe: 'its program did not start', crash: 'it stopped twice with an error' };
+function gateOf(p, c, x, lim, auth) {
+  const lm = lim[limitKey(c.name)], au = !auth[c.family]?.ok_at && auth[c.family], m = seatMark(p, c.name);
+  return lm ? { gated: true, cause: 'limit', until: lm.reset, why: limitWhy(lm.reset) }
+    : au ? { gated: true, cause: 'login', why: au.cls === 'vendor' ? 'its vendor refuses calls now' : loginWhy(c, x) }
+    : m ? { gated: true, cause: m.cause, until: m.until, mark: true, why: m.cause === 'limit' ? limitWhy(m.until) : m.cause === 'login' ? loginWhy(c, x) : MARK_WHY[m.cause] } : {};
 }
 
 export default cx => {
@@ -61,7 +65,7 @@ export default cx => {
       const why = held ?? (!exe ? `no executable found for ${label} (set its exe in project.json)` : missing ? `its key variable ${missing} is not set` : null);
       const alias = own ? Object.fromEntries(Object.entries(cat.aliases.claude).filter(([, id]) => isCoordinatorModel(cat, id))) : {};
       // S2: its chat style goes to the page too (chatview's words for a message that waits)
-      return { name: c.name, label, style: c.style, ok: !why, ...(why ? { why, cause: held ? 'tools' : exe ? 'signin' : 'exe' } : gateOf(c, x, lim, auth)), ...(onWord(x, ct, mark) ? { tools: 'off' } : {}), models, model: own ? model : models[0] ?? null, alias, exe };
+      return { name: c.name, label, style: c.style, ok: !why, ...(why ? { why, cause: held ? 'tools' : exe ? 'signin' : 'exe' } : gateOf(p, c, x, lim, auth)), ...(onWord(x, ct, mark) ? { tools: 'off' } : {}), models, model: own ? model : models[0] ?? null, alias, exe };
     });
   }
   const chats = new Map();
@@ -176,7 +180,9 @@ export default cx => {
     const pick = chatPick(lines), ex = live ? chatSeat(pick, threadState(lines), live).executor : pick?.executor ?? seg?.executor ?? null, row = live?.choices.executors.find(c => c.name === ex);
     const dm = live ? row?.model ?? null : seg?.model ?? m.checkin_model ?? null, de = live?.effort ?? seg?.effort ?? m.checkin_effort ?? null;
     // S10a: the segment in use was born of a move by Norn - the pop-over says from where and why while the chat sits there
-    const tk = lines.findLast(l => l.kind === 'takeover'), moved = tk?.by === 'norn' && seg?.n === tk.from?.seg + 1 ? { from: tk.from.executor, cause: tk.cause, ...(tk.until ? { until: tk.until } : {}) } : null;
+    // S10b: for login the leaving row's own why (its sign-in command: a phone shows no option's title)
+    const tk = lines.findLast(l => l.kind === 'takeover'), lw = tk?.cause === 'login' && live?.choices.executors.find(c => c.name === tk.from?.executor)?.why;
+    const moved = tk?.by === 'norn' && seg?.n === tk.from?.seg + 1 ? { from: tk.from.executor, cause: tk.cause, ...(tk.until ? { until: tk.until } : {}), ...(lw ? { why: lw } : {}) } : null;
     const status = { ...chatStatus(p), executor: ex, model: pick?.model ?? dm, why: live ? seatWhy(live, ex) : null, first: live?.list[0] ?? null, ...(moved ? { moved } : {}),
       effort: pick?.effort ?? de, pick, defaults: { model: dm, effort: de }, choices: live ? { ...live.choices, executors: live.choices.executors.map(({ exe, alias, ...c }) => c) } : null, commands: chatCommands(lines), norn_commands: NORN_COMMANDS, raw_shell: live?.rawShell ?? 'off',
       ctx: usageLine?.ctx ?? null, ctx_est: !!usageLine?.est, handoff_k: cc.handoff_k ?? null, no_new_step_k: cc.no_new_step_k ?? null,

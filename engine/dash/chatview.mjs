@@ -16,11 +16,12 @@
 // chat-roll-status S1 (RM-b-110): a roll (a takeover, a hand-off, a Settings restart) is said from the status the page last read, and the
 // lines never carry rolling / handing_off / queued: the card stayed after the answer. S2: the window's answer may land before, between or
 // after the lines that end the waiting, so one rule for every order: a status that says something waits (a roll or a queued message: holds)
-// is read again ONCE when a line that can end it - a takeover's or hand-off's segment line, a start - came since the view last had a status
+// is read again ONCE when a line that can end it - a hand-off's segment line, a start - came since the view last had a status
 // (rolled: the window reads its feed, the truth, the executor and the model too). At such a line a held status asks at once; one that lands
 // later (late) asks when it lands. A read out answers the lines that come before it is back; a status with no end line since asks nothing.
-// any-controller S8b: the turn line of a breach (subtype breach) asks one read whatever the status holds - the seat was marked, so the
-// picker's seat rows are old (the seat still free, the sentence of its claim still there); with a read out it is asked as that one lands.
+// any-controller S8b / S10b r2: a line after which the seat or its rows may differ asks one read whatever the status holds - a takeover's segment
+// line (a move by Norn begins by itself), a failed turn the owner did not stop (the hub may have marked the seat; a breach is one) and a stream
+// seat's failed end (stop at exit or spawn: no turn line): else the chip and the picker keep the seat left; with a read out it is asked as that one lands.
 import { chatFold, threadRow, renderThread, emptyRow, liveRow, filterCat } from './home.mjs';
 import { esc } from './cells.mjs';
 import { icon } from './icons.mjs';   // cw-looks B4 (F13): the waiting chip's clock
@@ -79,8 +80,9 @@ export function createChatView({ doc = globalThis.document, get, frame = fn => g
   nb.addEventListener('click', () => { latest(); root.focus({ preventScroll: true }); });
   let project = null, fold = chatFold(), cursor = 0, next = 0, loading = null, early = [], st = {}, filter = 'all', side = [], seq = 0;
   const rows = new Map(), liveTools = new Map(), turns = [];   // key -> { e, li }; a tool id -> its row's key (a live start before its line)
-  let stream = null, turn = null, ticker = null, asked = false, late = false, seats = false;   // stream: the answer being written { li, node, buf, queued }; turn: the open turn record; asked: a read asked, not yet answered (status()); late: an end line came that no read asked after it answers; seats: a breach's line came while a read was out
+  let stream = null, turn = null, ticker = null, asked = false, late = false, seats = false;   // stream: the answer being written { li, node, buf, queued }; turn: the open turn record; asked: a read asked, not yet answered (status()); late: an end line came that no read asked after it answers; seats: a seat line (seatLine) came while a read was out
   const holds = s => !!(s.rolling || s.handing_off || s.queued);   // a status that says something waits: a line may have ended it
+  const seatLine = l => (l.kind === 'segment' && l.why === 'takeover') || (l.kind === 'turn' && !l.ok && l.subtype !== 'interrupted') || (l.kind === 'stop' && ['exit', 'spawn'].includes(l.why));
   const held = [];   // written rows a tool start closed before their whole text line came: each line takes the oldest one's place
   const waits = new Set();   // W3: the keys of his rows written while busy and not yet taken by the CLI
   const cx = () => ({ ...ctx(), project, filter, now: now() });
@@ -158,8 +160,8 @@ export function createChatView({ doc = globalThis.document, get, frame = fn => g
     if (r.add?.kind === 'tool' && !r.add.done) clock();
   }
   function mark(l, r) {   // the chat's state and the turn's record
-    if (l.kind === 'start' || (l.kind === 'segment' && ['takeover', 'handoff'].includes(l.why))) { if (holds(st) && !asked) { asked = true; late = false; rolled(); } else late = true; }
-    if (l.kind === 'turn' && l.subtype === 'breach') { if (asked) seats = true; else { asked = true; late = false; rolled(); } }   // any-controller S8b: the seat is marked, the picker's rows are old
+    if (l.kind === 'start' || (l.kind === 'segment' && l.why === 'handoff')) { if (holds(st) && !asked) { asked = true; late = false; rolled(); } else late = true; }
+    if (seatLine(l)) { if (asked) seats = true; else { asked = true; late = false; rolled(); } }   // S8b / S10b r2: the seat or its rows may differ
     if (l.kind === 'owner') { if (turn && turn.own === undefined) turn.own = now() - turn.enter; busy(st.doing ?? 'thinking'); }
     else if (l.kind === 'tool') busy(`running ${r.add?.name ?? l.name}`);
     else if (l.kind === 'turn' || l.kind === 'stop' || l.kind === 'interrupt' || l.kind === 'norn') {   // the turn's real end (L1: busy is false at its line)

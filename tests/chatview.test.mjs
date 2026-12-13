@@ -409,8 +409,8 @@ test('RM-b-110 a hand-off\'s segment line and a restart\'s next start read the f
 test('RM-b-110 a line that ends no roll asks no read: with no roll held a segment or start line, with one held its other lines; one read per roll end', async () => {
   const r = roll(TRUTH); await r.h.view.open('p');
   r.h.view.status({ busy: false, running: true });
-  for (const l of [{ kind: 'segment', n: 2, why: 'takeover' }, { kind: 'segment', n: 3, why: 'handoff' }, { kind: 'start' }]) r.line(l);
-  assert.deepEqual(r.reads, [], 'no roll held: its lines ask nothing');
+  for (const l of [{ kind: 'segment', n: 3, why: 'handoff' }, { kind: 'start' }]) r.line(l);
+  assert.deepEqual(r.reads, [], 'no roll held: its lines ask nothing (S10b r2: a takeover\'s segment line always reads, row (u))');
   const roll1 = { busy: true, rolling: 'takeover', queued: 1, since: null }; r.h.view.status(roll1);
   assert.equal(r.reads.length, 1, 'S2: a status that says a roll after those end lines may be older than them: one read');
   r.h.view.status(roll1); assert.equal(r.reads.length, 1, 'its answer says the roll still runs, no end line since: no more');
@@ -428,15 +428,15 @@ const STALE = { busy: true, rolling: 'takeover', queued: 1, since: null, executo
 test('RM-b-110 (e) S, A, X: the stale answer lands after the roll\'s lines and asks one read; after it nothing says "handing over"', async () => {
   const r = roll(TRUTH); await r.h.view.open('p'); r.h.view.status({ busy: false, running: true });
   for (const l of [{ kind: 'takeover', from: { executor: 'other' }, to: { executor: 'third' } }, { kind: 'segment', n: 3, why: 'takeover', executor: 'third' }, { kind: 'start', executor: 'third' }, { kind: 'owner', text: 'go on' }, { kind: 'text', text: 'on it' }, { kind: 'turn', ok: true }]) r.line(l);
-  assert.deepEqual(r.reads, [], 'no roll held: the lines ask nothing');
-  r.h.view.status(STALE); assert.deepEqual(r.reads, ['p'], 'the answer says a roll and came after its end lines: one read');
-  r.land(); clean(r); assert.equal(r.reads.length, 1, 'the truth asks no more');
+  assert.deepEqual(r.reads, ['p'], 'no roll held: only the takeover\'s segment line reads (S10b r2)');
+  r.h.view.status(STALE); assert.deepEqual(r.reads, ['p', 'p'], 'the answer says a roll and came after its start: one read');
+  r.land(); clean(r); assert.equal(r.reads.length, 2, 'the truth asks no more');
 });
-test('RM-b-110 (f) S, X, A: the stale answer between the segment and the start asks one read; the start waits on it', async () => {
+test('RM-b-110 (f) S, X, A: the segment reads at once (S10b r2); its stale answer lands before the start: the start asks one more', async () => {
   const r = roll(TRUTH); await r.h.view.open('p'); r.h.view.status({ busy: false, running: true });
-  r.line({ kind: 'segment', n: 3, why: 'takeover', executor: 'third' }); r.h.view.status(STALE); assert.equal(r.reads.length, 1, 'the answer after the segment: one read');
-  r.line({ kind: 'start', executor: 'third' }); assert.equal(r.reads.length, 1, 'the start while it is out: no second');
-  r.land(); clean(r); assert.equal(r.reads.length, 1, 'reads: 1');
+  r.line({ kind: 'segment', n: 3, why: 'takeover', executor: 'third' }); r.h.view.status(STALE); assert.equal(r.reads.length, 1, 'the segment: one read, its answer asks none');
+  r.line({ kind: 'start', executor: 'third' }); assert.equal(r.reads.length, 2, 'S10b r2: the segment\'s own read was that answer: the start asks one');
+  r.land(); clean(r); assert.equal(r.reads.length, 2, 'reads: 2');
 });
 test('RM-b-110 (g) no chain: a held status with no end line since the last status asks nothing; an end line after it asks one', async () => {
   const r = roll(TRUTH); await r.h.view.open('p'); r.h.view.status({ busy: false, running: true });
@@ -462,4 +462,23 @@ test('S8b a breach\'s turn line reads the feed once (the seat rows changed); one
   r.h.view.status({ busy: true, rolling: 'takeover', queued: 1, since: null }); r.line({ kind: 'segment', n: 3, why: 'takeover' }); assert.equal(r.reads.length, 2, 'the roll\'s end: a read out');
   r.line({ kind: 'turn', ok: false, subtype: 'breach' }); assert.equal(r.reads.length, 2, 'none beside the one out');
   r.land(); assert.equal(r.reads.length, 3, 'asked again as it lands'); r.land(); assert.equal(r.reads.length, 3, 'once');
+});
+// any-controller S10b round 2 (RM-b-106, a real window: the chip kept the seat the chat left until a reload): a line after which the seat or its rows
+// may differ reads the feed once whatever the status holds - a takeover's segment line, a failed turn the owner did not stop, a stream seat's failed end
+test('S10b (u) a status that holds nothing waiting, then a takeover\'s segment line: one read; its answer asks no more', async () => {
+  const r = roll(TRUTH); await r.h.view.open('p'); r.h.view.status({ busy: true, running: true });
+  r.line({ kind: 'segment', n: 2, why: 'takeover' }); assert.deepEqual(r.reads, ['p']);
+  r.land(); assert.equal(r.reads.length, 1);
+});
+test('S10b (v) a failed turn line (not interrupted) and a stop at exit read once; an interrupted turn, an ok turn and an idle stop none', async () => {
+  for (const [l, n] of [[{ kind: 'turn', ok: false }, 1], [{ kind: 'turn', ok: false, subtype: 'interrupted' }, 0], [{ kind: 'turn', ok: true }, 0], [{ kind: 'stop', why: 'exit', code: 1 }, 1], [{ kind: 'stop', why: 'idle', code: 0 }, 0]]) {
+    const r = roll(TRUTH); await r.h.view.open('p'); r.h.view.status({ busy: true, running: true });
+    r.line(l); assert.equal(r.reads.length, n, JSON.stringify(l)); r.land(); assert.equal(r.reads.length, n, `${JSON.stringify(l)}: its answer asks no more`);
+  }
+});
+test('S10b (w) a read is out when a takeover\'s segment line comes: none beside it, asked again once as it lands', async () => {
+  const r = roll(TRUTH); await r.h.view.open('p'); r.h.view.status({ busy: true, running: true });
+  r.line({ kind: 'turn', ok: false }); assert.equal(r.reads.length, 1, 'the failed turn: a read out');
+  r.line({ kind: 'segment', n: 2, why: 'takeover' }); assert.equal(r.reads.length, 1, 'none beside the one out');
+  r.land(); assert.equal(r.reads.length, 2, 'asked again as it lands'); r.land(); assert.equal(r.reads.length, 2, 'once');
 });

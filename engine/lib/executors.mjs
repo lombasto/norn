@@ -164,9 +164,9 @@ export function cliProblems(at, x) {
 
 // any-controller S8a: a cli entry's chat block (harness/cli.mjs chatCommand fills it). The first parts of a file name Norn keeps in the chat folder:
 // chat.mjs thread.jsonl, chat.lock (the lease), news-cursor.json, handoff-<n>.md; chatact.mjs outbox, approvals; cli.mjs norn-mcp.json ({mcp_file});
-// breach.json (chat.mjs: the S8b mark); .claude (Claude Code's settings folder: its chat runs in the same folder). A block's file is none of them
+// breach.json (chat.mjs: the S8b mark); seat.json (chat.mjs: the S10b mark of a seat whose turn failed); .claude (Claude Code's settings folder: its chat runs in the same folder). A block's file is none of them
 const CHAT_KEYS = ['new', 'resume', 'events', 'system', 'mcp', 'tools_off'], CHAT_HOLES = ['model', 'effort', 'session', 'message', 'system', 'mcp', 'mcp_file', 'tools_off'];
-const KEPT = /^(thread\.jsonl|chat\.lock|news-cursor\.json|norn-mcp\.json|breach\.json|handoff-\d+\.md|outbox|approvals|\.claude)$/i;
+const KEPT = /^(thread\.jsonl|chat\.lock|news-cursor\.json|norn-mcp\.json|breach\.json|seat\.json|handoff-\d+\.md|outbox|approvals|\.claude)$/i;
 const names = (list, h) => list.some(a => a.includes(`{${h}}`)), fileOf = v => v && typeof v === 'object' && !Array.isArray(v) && Object.keys(v).length === 1 && typeof v.file === 'string' && v.file;
 // a part of a block's file path: letters, digits, _ . -, no dot at its end. One rule, since Windows opens a kept file by other spellings too (a dot or a
 // space at its end, name:stream, a short name with ~) and an empty part, . and .. name no file or leave the folder
