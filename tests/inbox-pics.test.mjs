@@ -13,7 +13,7 @@ import { inboxPanel } from '../engine/dash/pages/inbox.mjs';
 import { fixture } from './helpers/dash-fixture.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 import { showDirs } from '../engine/lib/chatact.mjs';
-import { PIC_WHY } from '../engine/dash/pics.mjs';
+import { PIC_WHY } from '../engine/lib/pictext.mjs';
 
 const PNG = Buffer.from('89504e470d0a1a0a0000000d4948445200000001000000010806000000', 'hex');
 const raw = (url, r) => new Promise((res, rej) => http.get(url + r, { agent: false }, x => { const b = []; x.on('data', c => b.push(c)); x.on('end', () => res({ status: x.statusCode, type: x.headers['content-type'] })); x.on('error', rej); }).on('error', rej));
@@ -172,5 +172,15 @@ test('S3j the panel: a question\'s body, thread and option pictures share the gr
     assert.deepEqual(groups(html), [`q:${one}`, `q:${one}`, `q:${one}`], html);
     assert.match(html, /<div class="opt" data-key="a"[^>]*>(?:(?!<div class="opt" )[\s\S])*<button type="button" class="picopen" [^>]*><img [^>]*alt="\(a\) j-opt\.png"/, 'the option\'s picture is a button inside its card');
     assert.deepEqual(groups(h2), [`q:${two}`]);
+  } finally { await f.done(); }
+});
+
+test('S5 (g) an option\'s text names its picture: drawn on that option; with images too, both once each; an outside one is out by name', async () => {
+  const f = await fixture();
+  try {
+    const a = png(path.join(f.pa.root, 'shots', 'g-a.png')), b = png(path.join(f.pa.root, 'shots', 'g-b.png')), far = png(path.join(mkTmp('s5g-out-'), 'g-far.png'));
+    const q = await rowOf(f, ask(f, { title: 'which?', options: [{ key: 'a', text: `this ${a}` }, { key: 'b', text: `that ${b} or ${a}`, cost: `\`${b}\``, images: [a] }, { key: 'c', text: `far ${far}` }] }));
+    assert.deepEqual(q.options.map(o => o.pics), [{ shown: [realFwd(a)], out: [] }, { shown: [realFwd(a), realFwd(b)], out: [] }, { shown: [], out: [{ name: 'g-far.png', why: 'outside' }] }]);
+    assert.ok(!JSON.stringify(q.options.map(o => o.pics)).includes(path.dirname(far).split('\\').join('/')), 'the outside folder is in no pics (the option\'s own text holds it, as written)');
   } finally { await f.done(); }
 });

@@ -10,6 +10,7 @@ import { dwarfName, runWho, fmtTime } from './cells.mjs';   // DWARVES 3.3: who 
 import { renderProse } from './prose.mjs';   // readable-text S5: the one renderer of a text (the Inbox's), no linker of its own
 import { icon } from './icons.mjs';   // cw-looks B4: the window's icons on its Retry, its "..." head's buttons; B5: the run rows', the options' star
 import { picStrip } from './pics.mjs';   // pictures-view S2: the one picture strip (a line's, a question's, an option's)
+import { imagePaths } from '../lib/pictext.mjs';   // pictures-view S5: the pictures a text names (the doors judge the same paths)
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fin = v => typeof v === 'number' && Number.isFinite(v);
 const kTok = n => (fin(n) ? `${Math.round(n / 1000)}k` : '-');
@@ -18,15 +19,6 @@ const kTok = n => (fin(n) ? `${Math.round(n / 1000)}k` : '-');
 export const HOME_FILTERS = [['all', 'everything'], ['talk', 'you + controller'], ['needs', 'needs you'], ['checkin', 'check-ins'], ['run', 'runs'], ['merge', 'merges']];
 const FILTER_CAT = { talk: 'chat', needs: 'needs', checkin: 'checkin', run: 'run', merge: 'merge' };
 
-/** Absolute image paths named in a text (Windows drive or POSIX root; png / jpg / jpeg / webp / gif), forward slashes, in order, once. */
-export function imagePaths(text) {
-  const out = [];
-  for (const m of String(text ?? '').matchAll(/(?:^|[\s"'`(\[<=])((?:[A-Za-z]:[\\/]|\/)[^\s"'`<>|*?()\[\]]+?\.(?:png|jpe?g|webp|gif))(?=$|[\s"'`)\]>,.;:!])/gi)) {
-    const p = m[1].replace(/\\/g, '/');
-    if (!/^\/\//.test(p) && !out.includes(p)) out.push(p);
-  }
-  return out;
-}
 /** The page's URL of a text file in the Docs reader (index.html tabUrl; server: GET /api/docs part=file, the same roots). GET /api/file
  *  serves images only: a hand-off's markdown got 415 there */
 const docUrl = (project, p) => `/?project=${encodeURIComponent(project)}&tab=docs&doc=${encodeURIComponent(`path:${p}`)}`;

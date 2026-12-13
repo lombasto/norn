@@ -25,7 +25,8 @@ import { proposalOf } from '../../lib/adopt.mjs';
 import { readHoldAsync, holdItem, noticeMin } from '../../lib/holds.mjs';
 import { handEdits, takeBack, keepEdit, handEditDiff } from '../../lib/handedits.mjs';
 import { existsA, existsS, prime, readdirA } from '../../lib/fsnap.mjs';
-import { answererOf, imagePaths } from '../home.mjs';
+import { answererOf } from '../home.mjs';
+import { imagePaths } from '../../lib/pictext.mjs';
 import { isNeed, needsYou } from '../terms.mjs';
 import { docKey } from '../docparts.mjs';
 import { repoFile } from '../../lib/testtimes.mjs';
@@ -120,11 +121,11 @@ export default cx => {
     return { shown: r.filter(x => x.real).map(x => x.real.split('\\').join('/')), out: r.flatMap((x, i) => (x.why ? [{ name: String(paths[i]).split(/[\\/]/).pop(), why: x.why }] : [])) };
   }
   // a question row's pictures: its body's (the row's pics), each thread message's with text, each option's (the record's images: norn_order
-  // attach writes them); one naming none carries no pics. roots: read once per answer, and only when something names a picture
+  // attach writes them; then, S5, the paths its text and cost name, once each); one naming none carries no pics. roots: read once per answer, and only when something names a picture
   async function qPics(q, roots) {
     const own = async paths => (paths.length ? { pics: await picsOf(await roots(), paths) } : {});
     return { ...await own(imagePaths(q.data.body)), thread: await Promise.all(messagesOf(q).map(async m => ({ ...m, ...(m.text ? await own(imagePaths(m.text)) : {}) }))),
-      options: await Promise.all((q.data.options ?? []).map(async ({ images, ...o }) => ({ ...o, ...await own(Array.isArray(images) ? images : []) }))) };
+      options: await Promise.all((q.data.options ?? []).map(async ({ images, ...o }) => ({ ...o, ...await own([...new Set([...(Array.isArray(images) ? images : []), ...imagePaths(o.text), ...imagePaths(o.cost)])]) }))) };
   }
   const laneNeeds = new Map();   // p.name -> { lane: [ids] }: the Inbox's rows that name a lane, as inbox(p) last left them (lanes.mjs worldOf's needs)
   async function inbox(p) {

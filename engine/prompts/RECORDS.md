@@ -61,6 +61,8 @@ Not security (any local process can write the file - same as today); it is consi
 ```
 norn rec add question --lane gen --title "..." --body-file f.md --option "a|...|cost" --option "b|..." --option "c|..." --recommend "a|why" --class ii --blocks gen   (two or more options need --recommend or --no-recommend "<why>"; the body: a lead sentence, then bullets; ids bare, backticks only for code - CHECKIN.md step 2)
 norn rec add question --lane gen --title "..." --from-source "<plan.md>#<section>"   (every alternative the section lists, verbatim + its source)
+  To show the owner a picture (a question, a reply in its thread, an option), write its absolute path in the
+  text. Norn draws it from the project, its state, briefs, run / lane worktrees and NOTES; one elsewhere: copy it to lane NOTES.
 norn rec reply Q-n --text "..." [--option "a|..."]... [--propose "a|<the ruling in the owner's words>"]   (the controller in a Q's thread)
 norn rec add decision --lane relief --question "..." --choice "..." --why "..." --cost "..." --source "Tarboton 1997" [--answers Q-3] [--notify]
 norn rec add decision ... --answers Q-n --owner-words "<owner words>"   (an owner pick: decision + answer + apply, one call; exit 3 = an owner

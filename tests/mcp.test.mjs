@@ -580,3 +580,39 @@ test('norn_cli deliverables: refuse is tier 1; accept is tier 2 and needs --tip 
   assert.throws(() => cliPlan(['deliverables', 'accept', 'DLV-3']), /accept needs --tip <sha>/);
   assert.throws(() => cliPlan(['deliverables', 'accept', 'DLV-3', '--tip', 'main']), /accept needs --tip <sha>/, 'a branch name is no reviewed tip');
 });
+
+// pictures-view S5 (RM-b-112): a door that writes a question or a thread reply writes it as before, then answers with each picture Norn
+// will not draw and why - by file name only - so the model learns it in the same turn (in process: handle + context, no server)
+const PNG5 = Buffer.from('89504e470d0a1a0a', 'hex');
+const s5 = async (profile, cli) => {
+  const { handle, context } = await import('../engine/lib/mcp.mjs'), s = tmp(), out = mkTmp('s5-out-'), put = (d, n) => { fs.mkdirSync(d, { recursive: true }); fs.writeFileSync(path.join(d, n), PNG5); return path.join(d, n).split('\\').join('/'); };
+  const ctx = context({ state: s, project: null, profile, client: 'codex', env: {}, cli: cli ?? (() => 0), approvalMs: 60000, pollMs: 10, notifyFn: () => {} });
+  let n = 0; const call = async (name, a) => (await handle({ jsonrpc: '2.0', id: ++n, method: 'tools/call', params: { name, arguments: a } }, ctx)).result;
+  return { s, out, call, outside: put(out, 'far.png'), inside: put(s, 'near.png'), key: put(path.join(s, 'local'), 'key.png') };
+};
+const opts2 = [{ key: 'a', text: 'carve' }, { key: 'b', text: 'fill' }];
+test('S5 (b) norn_question_add: a png outside every root is written, and said by name and why; one inside: the id alone', async () => {
+  const k = await s5('controller');
+  const r = await k.call('norn_question_add', { lane: 'gen', title: 'Which look?', body: `compare \`${k.outside}\``, options: opts2, recommend: { key: 'a', why: 'w' } });
+  assert.ok(!r.isError, text(r)); assert.equal(loadState(k.s).items['Q-1']?.state, 'open', 'the question exists');
+  const t = text(r).split('\n'); assert.equal(t[0], 'Q-1'); assert.ok(t.some(l => l.startsWith('far.png will not be drawn: outside ')), text(r));
+  assert.deepEqual(r.structuredContent.pics_out, [{ name: 'far.png', why: 'outside' }]);
+  for (const d of [k.out, k.out.split('\\').join('/')]) assert.ok(!JSON.stringify(r).includes(d), 'the folder of the png is not in the answer');
+  const ok = await k.call('norn_question_add', { lane: 'gen', title: 'Near?', body: `see ${k.inside}`, options: opts2, recommend: { key: 'a', why: 'w' } });
+  assert.equal(text(ok), 'Q-2'); assert.ok(!('pics_out' in ok.structuredContent));
+});
+test('S5 (c) norn_question_add: an option\'s text naming a missing png is missing; a png under local/ is secret', async () => {
+  const k = await s5('controller'), gone = `${k.s.split('\\').join('/')}/gone.png`;
+  const r = await k.call('norn_question_add', { lane: 'gen', title: 'Which?', options: [{ key: 'a', text: `this ${gone}` }, { key: 'b', text: 'that', cost: `see ${k.key}` }], recommend: { key: 'a', why: 'w' } });
+  assert.deepEqual(r.structuredContent.pics_out, [{ name: 'gone.png', why: 'missing' }, { name: 'key.png', why: 'secret' }]);
+});
+test('S5 (d) a thread reply naming an outside png: norn_decision_add\'s reply and norn_cli\'s rec add decision --reply say it', async () => {
+  const k = await s5('controller');
+  await k.call('norn_question_add', { lane: 'gen', title: 'Carve?', options: opts2, recommend: { key: 'a', why: 'w' } });
+  const r = await k.call('norn_decision_add', { lane: 'gen', question: 'Carve?', choice: 'a', why: 'owner', answers: 'Q-1', owner_words: 'carve it', reply: `done: ${k.outside}` });
+  assert.ok(!r.isError, text(r)); assert.match(text(r), /^DEC-1\nfar\.png will not be drawn: outside /); assert.deepEqual(r.structuredContent.pics_out, [{ name: 'far.png', why: 'outside' }]);
+  const { main } = await import('../engine/bin/norn.mjs'), c = await s5('chat', main);
+  record(c.s, { kind: 'question', ev: 'create', by: 'controller', data: { title: 'Fill?', lane: 'gen', options: opts2, recommend: { key: 'a', why: 'w' } } });
+  const v = await c.call('norn_cli', { args: ['rec', 'add', 'decision', '--lane', 'gen', '--question', 'Fill?', '--choice', 'a', '--why', 'w', '--answers', 'Q-1', '--owner-words', 'fill it', '--reply', `see ${c.outside}`] });
+  assert.ok(!v.isError, text(v)); assert.match(text(v), /far\.png will not be drawn: outside /); assert.ok(!text(v).includes(c.out.split('\\').join('/')));
+});

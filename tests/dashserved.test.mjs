@@ -9,6 +9,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { spawnSync } from 'node:child_process';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
 import { SERVED, servedFile } from '../engine/lib/dashserved.mjs';
 import files from '../engine/dash/routes/files.mjs';
@@ -59,4 +60,13 @@ test('every file servedFile names is in browserOf\'s set (one truth, checked bot
   assert.ok(browser.size > 40, `${browser.size} browser files`);
   assert.deepEqual(scripts.filter(p => !browser.has(p)), [], 'served, yet no module script of the page reaches it');
   assert.deepEqual([...browser].filter(p => !scripts.includes(p)), [], 'reached by the page, yet not served');
+});
+
+test('S5 (h) SERVED.lib lists pictext.mjs and the route serves it; imagePaths and PIC_WHY are exported from it alone', async () => {
+  assert.ok(SERVED.lib.includes('pictext.mjs'));
+  const h = files({ o: { artDir: mkTmp('dash-served-art-') }, fail: (status, m) => Object.assign(new Error(m), { status }), token: 't', boot: {} }).routes['GET /lib/pictext.mjs'];
+  let got = null; await h?.({ rest: '', req: { headers: {} }, who: {}, send: (status, body) => { got = { status, body }; } });
+  assert.equal(got?.status, 200); assert.equal(String(got.body), fs.readFileSync(path.join(REPO, 'engine', 'lib', 'pictext.mjs'), 'utf8'));
+  const g = spawnSync('git', ['grep', '-n', '-E', 'export (function|const) (imagePaths|PIC_WHY)', '--', 'engine'], { cwd: REPO, encoding: 'utf8', windowsHide: true }).stdout.trim().split('\n');
+  assert.deepEqual(g.map(l => l.split(':')[0]), ['engine/lib/pictext.mjs', 'engine/lib/pictext.mjs'], g.join('\n'));
 });

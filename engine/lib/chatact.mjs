@@ -15,6 +15,7 @@ import { realPath, fwd } from './config.mjs';
 import { casesOf } from './intents.mjs';
 import { applyNeed, COL_ID_RE } from './collide.mjs';   // COL_ID_RE: the CLI's case id rule, so a chat act takes COL-<home>-n too
 import { META_BIN } from './rustbin.mjs';   // the Norn CLI file: the chat's read hook starts it (chatReadSettings)
+import { imagePaths, notDrawnLines } from './pictext.mjs';   // pictures-view S5: the pictures a question's or a reply's text names (picsNotDrawn), its lines (picsSaid)
 
 export const APPROVAL_MS = 30 * 60000;   // SPEC sec. 3 tier 2: waits 30 min, then denies and pings you
 export const chatDir = state => path.join(state, 'chat');
@@ -295,6 +296,30 @@ export function rootedPath(roots, p, self = false, what = 'path') {
   if (!real) throw new ActError(`${fwd(p)} is outside the roots the chat may read (${ROOTS_SAY})`);
   const sec = secretOf(real); if (sec) throw new ActError(secretWords(sec));
   return real;
+}
+// pictures-view S5: the doors' judge of a picture a text names, sync and in the order of the dashboard's (routes/controller.mjs pathOk +
+// picOk, tests/pictext.test.mjs (f) holds the two together) -> null when the page will draw it, else the PIC_WHY key
+const IMAGE_EXT = /\.(png|jpe?g|webp|gif)$/i;
+export function picWhy(roots, raw, { stat = fs.statSync } = {}) {
+  if (typeof raw !== 'string' || !path.isAbsolute(raw) || /^[\\/]{2}/.test(raw)) return 'absolute';
+  const real = realOf(raw), f = real ?? realPath(raw), rels = roots.map(r => path.relative(r, f)).filter(rel => rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel));
+  if (!rels.length) return 'outside';
+  if (secretOf(f) || rels.some(rel => rel.split(path.sep).includes('.git'))) return 'secret';
+  if (!IMAGE_EXT.test(f)) return 'image';
+  let st = null; try { st = real ? stat(real, { throwIfNoEntry: false }) : null; } catch { /* held or denied: the dashboard's stat().catch(() => null) */ }
+  return !st?.isFile() ? 'missing' : st.size > 32 * 1024 * 1024 ? 'large' : null;
+}
+/** the pictures the texts name that the page will not draw -> [{ name, why }] (the file's name only); roots(): called only when one names a picture */
+export function picsNotDrawn(texts, roots) {
+  const paths = [...new Set(texts.flatMap(t => imagePaths(t)))];
+  if (!paths.length) return [];
+  const r = roots();
+  return paths.flatMap(p => { const why = picWhy(r, p); return why ? [{ name: p.split('/').pop(), why }] : []; });
+}
+/** S5r2: the doors' one call after the write -> { out, lines }; never throws (the record is written: a throw would read as a failed write and be
+ *  sent again), a check that did not run says so in its one line */
+export function picsSaid(texts, roots) {
+  try { const out = picsNotDrawn(texts, roots); return { out, lines: notDrawnLines(out) }; } catch (e) { return { out: [], lines: [`pictures not checked: ${e.message}`] }; }
 }
 
 // ---------- any-controller S7: norn_read and norn_search - a chat whose own tools are off reads through Norn (profile chat, tier 0) ----------
