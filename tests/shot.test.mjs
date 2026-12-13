@@ -6,9 +6,10 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync, spawn } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { BROWSERS, findBrowser, browserArgs, browserEnv, allowedUrl, checkSteps, shot, parseShotArgs, ShotError, killProfileProcs, removeProfile, closeBrowser, launchBrowser, waitDevToolsPort } from '../engine/lib/shot.mjs';
 import { renderMergeBrief } from '../engine/lib/mergebrief.mjs';
+import { jobguardExe } from '../engine/lib/bounded.mjs';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
 
 after(cleanTmp);
@@ -162,6 +163,19 @@ test('shot: killProfileProcs waits while an exited process is still listed on th
   assert.equal(left, 0, 'it left the list: no survivor');
   assert.ok(lists > 8, `waited until it left the list (${lists} lists)`);
   assert.equal(kills, 0, 'an exited process is not killed again');
+});
+// CI-49163383816: a teardown's PowerShell CIM listing took 8-11 s on starved CI cores (the cdp row past its 20 s). A child with a
+// spawnSync spy preloaded (syncBuiltinESMExports: the ESM named imports see it) runs closeBrowser on an empty profile: it lists once
+test('shot: CI-49163383816 a browser teardown on Windows lists with the compiled helper\'s procs, never a PowerShell Get-CimInstance', { skip: process.platform !== 'win32' && 'Windows only: elsewhere procList is listProcs' }, t => {
+  if (!jobguardExe()) return t.skip('no csc.exe: no compiled helper');
+  const tmp = mkTmp('meta-shot-'), log = path.join(tmp, 'spawn.log'), spy = path.join(tmp, 'spy.cjs'), close = path.join(tmp, 'close.mjs'), prof = path.join(tmp, 'prof'); fs.mkdirSync(prof);
+  fs.writeFileSync(spy, `const cp = require('node:child_process'), fs = require('node:fs'), real = cp.spawnSync;\ncp.spawnSync = (...a) => { fs.appendFileSync(${JSON.stringify(log)}, [a[0], ...(Array.isArray(a[1]) ? a[1] : [])].join(' ') + '\\n'); return real(...a); };\nrequire('node:module').syncBuiltinESMExports();\n`);
+  fs.writeFileSync(close, `import { closeBrowser } from ${JSON.stringify(pathToFileURL(path.join(ROOT, 'engine', 'lib', 'shot.mjs')).href)};\nconsole.log(JSON.stringify(await closeBrowser(null, process.argv[2])));\n`);
+  const r = spawnSync(process.execPath, ['--require', spy, close, prof], { encoding: 'utf8', timeout: 60000, windowsHide: true });
+  assert.equal(r.stdout.trim(), JSON.stringify({ ok: true, why: null }), r.stderr);
+  const lines = fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n') : [];
+  assert.ok(lines.some(l => l.endsWith(' procs')), `the helper's procs ran:\n${lines.join('\n')}`);
+  assert.ok(!lines.some(l => l.includes('Get-CimInstance')), `no PowerShell listing:\n${lines.join('\n')}`);
 });
 
 // META-OOTB-FIX HOME-TEARDOWN (RUN-575 FINDING): a browser process still holding the profile made a bare rmSync throw EPERM in a
