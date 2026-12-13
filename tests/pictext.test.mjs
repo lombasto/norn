@@ -9,6 +9,7 @@ import { imagePaths, PIC_WHY } from '../engine/lib/pictext.mjs';
 import { picWhy, picsNotDrawn, showRoots } from '../engine/lib/chatact.mjs';
 import { fixture } from './helpers/dash-fixture.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
+import * as chatact from '../engine/lib/chatact.mjs';   // S5r2 (k): picsSaid, read off the module so the rows before it run while it is missing
 
 const PNG = Buffer.from('89504e470d0a1a0a0000000d4948445200000001000000010806000000', 'hex');
 const put = (x, b = PNG) => { fs.mkdirSync(path.dirname(x), { recursive: true }); fs.writeFileSync(x, b); return x; };
@@ -34,4 +35,18 @@ test('S5 (f) picWhy gives the dashboard\'s picOk verdict on the same roots, path
     assert.equal(pics.shown.length, 1);
     assert.deepEqual(raws.map(r => picWhy(roots, r)), dash);
   } finally { await f.done(); }
+});
+
+// S5r2: a file the judge cannot read is 'missing' (the dashboard's stat().catch(() => null)); the doors' one call never throws after the write
+test('S5r2 (j) picWhy counts a stat that throws as no file; with no stat given the same png is drawn', () => {
+  const d = fs.realpathSync.native(mkTmp('s5r2j-')), p = put(path.join(d, 'held.png'));
+  assert.equal(picWhy([d], p, { stat: () => { throw Object.assign(new Error('held'), { code: 'EPERM' }); } }), 'missing');
+  assert.equal(picWhy([d], p), null);
+});
+test('S5r2 (k) picsSaid: a roots that throws gives one line and no list; no picture calls no roots; an outside png as rows (a) and (b)', () => {
+  const said = (...a) => chatact.picsSaid(...a), boom = () => { throw new Error('state unreadable'); };
+  assert.deepEqual(said([`see ${path.join(mkTmp('s5r2k-'), 'a.png')}`], boom), { out: [], lines: ['pictures not checked: state unreadable'] });
+  let n = 0; assert.deepEqual(said(['no picture here'], () => { n++; return []; }), { out: [], lines: [] }); assert.equal(n, 0);
+  assert.deepEqual(said([`see ${path.join(mkTmp('s5r2k-'), 'gone.png')}`], () => []), { out: [{ name: 'gone.png', why: 'outside' }],
+    lines: [`gone.png will not be drawn: ${PIC_WHY.outside}.`, "Put the picture under the project root, its state or the lane's NOTES folder and name that path in a reply."] });
 });
