@@ -8,7 +8,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { listProcs } from './strays.mjs';
+// CI-49163383816: a teardown lists with the compiled helper's procs (0.3 s calm); PowerShell CIM took 2.6 s calm, 8-11 s with three teardowns at once on two starved cores
+import { procList } from './jobguard.mjs';
 import { writeReceipts } from './kills.mjs';
 import { killTree as killPidTree } from './killtree.mjs';
 
@@ -181,7 +182,7 @@ export async function killTree(child, platform = process.platform, { probe } = {
 }
 /** kill every process whose command line names the (unique) temp profile: the browser a launcher handed off is outside its tree.
  * Their descendants too: a browser child need not name the profile, and outside Windows (libuv's kill-on-close job) it outlives its parent */
-export async function killProfileProcs(profile, { platform = process.platform, list = listProcs, kill = pid => process.kill(pid, 'SIGKILL'), probe } = {}) {
+export async function killProfileProcs(profile, { platform = process.platform, list = procList, kill = pid => process.kill(pid, 'SIGKILL'), probe } = {}) {
   const norm = s => String(s || '').replace(/\\/g, '/').toLowerCase(), key = norm(profile);
   const mine = () => {
     const all = list({ platform }).filter(p => p.pid !== process.pid);
@@ -209,7 +210,7 @@ const RUNDOWN_GUARD_MS = 5 * 60000;
 /** remove the temp profile (or a dir holding it). A process still holding a file in it (EPERM / EBUSY on Windows) is the
  * browser tree: wait for every process naming the dir (and its descendants) to exit - killProfileProcs kills and re-lists until
  * none is left - then try once more. Never throws: { ok, why } (why names the survivors, or the error once no holder is left) */
-export async function removeProfile(dir, { platform = process.platform, list = listProcs, kill } = {}) {
+export async function removeProfile(dir, { platform = process.platform, list = procList, kill } = {}) {
   const rm = () => { try { fs.rmSync(dir, { recursive: true, force: true }); return null; } catch (e) { return e; } };
   let err = rm();
   if (err && ['EPERM', 'EBUSY', 'ENOTEMPTY', 'EACCES'].includes(err.code)) {
@@ -223,7 +224,7 @@ export async function removeProfile(dir, { platform = process.platform, list = l
 /** the browser's whole teardown, one path for norn shot and the tests: its tree killed and waited for, every process on the profile
  * gone, then the profile (or dir, its parent) removed. Never throws, so a caller's finally always reaches its own cleanup and the
  * body's result stands: { ok, why } to report after */
-export async function closeBrowser(child, profile, { dir = profile, platform = process.platform, list = listProcs, kill } = {}) {
+export async function closeBrowser(child, profile, { dir = profile, platform = process.platform, list = procList, kill } = {}) {
   try {
     await killTree(child, platform);
     const left = await killProfileProcs(profile, { platform, list, ...(kill ? { kill } : {}) });
