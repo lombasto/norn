@@ -174,3 +174,13 @@ test('S3j the panel: a question\'s body, thread and option pictures share the gr
     assert.deepEqual(groups(h2), [`q:${two}`]);
   } finally { await f.done(); }
 });
+
+test('S5 (g) an option\'s text names its picture: drawn on that option; with images too, both once each; an outside one is out by name', async () => {
+  const f = await fixture();
+  try {
+    const a = png(path.join(f.pa.root, 'shots', 'g-a.png')), b = png(path.join(f.pa.root, 'shots', 'g-b.png')), far = png(path.join(mkTmp('s5g-out-'), 'g-far.png'));
+    const q = await rowOf(f, ask(f, { title: 'which?', options: [{ key: 'a', text: `this ${a}` }, { key: 'b', text: `that ${b} or ${a}`, cost: `\`${b}\``, images: [a] }, { key: 'c', text: `far ${far}` }] }));
+    assert.deepEqual(q.options.map(o => o.pics), [{ shown: [realFwd(a)], out: [] }, { shown: [realFwd(a), realFwd(b)], out: [] }, { shown: [], out: [{ name: 'g-far.png', why: 'outside' }] }]);
+    assert.ok(!JSON.stringify(q).includes(path.dirname(far).split('\\').join('/')), 'the outside folder is not in the JSON');
+  } finally { await f.done(); }
+});
