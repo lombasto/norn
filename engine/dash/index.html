@@ -116,6 +116,7 @@ import { createScheduler, play, rowKeys, enterNew } from '/norn/motion.mjs';
 import { routeTab, renderBar, renderMore, renderStatus, renderCog, renderVersion, renderReach, renderReachPop, checkinStatus, keysOf, refetchFor } from '/shell.mjs';
 import { workersBox, listOpts, listKey, panelKey } from '/widgets.mjs';
 import { createChatView } from '/chatview.mjs';
+import { createPicFail } from '/pics.mjs';   // pictures-view S4
 import { createPicView } from '/picview.mjs';   // pictures-view S3: a picture opens full size inside the page
 import { createWindow, questionOf, FEED_KEYS, needsMark } from '/cwindow.mjs';
 import { inboxPanel } from '/pages/inbox.mjs';
@@ -467,6 +468,7 @@ function paintMain(d) {
 // only when the project changes. A row it adds fades in (cw-scroll B9: the view keeps its own scroll place, the end followed while he is at it); the owner's own line takes the "sending" mark's place; a closed turn's
 // liveness numbers go to the browser's user timing (performance mark `chat-turn`: the ms from Enter to his line, the first and last
 // painted character, and "working" cleared). RM-b-110: the line that ends a roll the window still shows reads its feed once (rolled)
+document.addEventListener('error', createPicFail({ fetch: u => fetch(u) }), true);   // pictures-view S4: a picture that does not load says why in its place (an img's error does not bubble: the capture phase)
 const picView = createPicView({ doc: document, win: window });   // its dialog is made on the first open; its one key listener takes Escape before every other
 const chatView = createChatView({ get, ctx: () => ({ prose: proseKeys(C), sanitize, open: S.homeOpen, full: S.homeFull.get(chatView.project), dwarves: S.last?.dwarves }),
   added: (li, e, again) => { if (li.querySelector?.('.q')) answerPaint(false); if (again) return; play([li], 'enter');   // cw-looks B6: a question row, new or redrawn, shows the pick the page holds

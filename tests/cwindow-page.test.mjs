@@ -556,7 +556,7 @@ for (const [w, h] of [[1440, 900], [390, 844]]) test(`S3m the browser at ${w}: a
   try {
     const pic = (n, b) => { const p = path.join(f.pa.root, 'shots', n); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, b); return p.split('\\').join('/'); };
     const id = record(f.pa.state, { kind: 'question', ev: 'create', by: 'controller', data: { lane: 'gen', title: 'which look?', body: `now: ${pic('wide.png', pngOf(3000, 40))}`,
-      options: [{ key: 'a', text: 'soft', images: [pic('opt.png', PNG1)] }, { key: 'b', text: 'hard' }] } }).id;
+      options: [{ key: 'a', text: 'soft', images: [pic('s4-a-long-name-'.padEnd(53, 'x') + 'opt.png', PNG1)] }, { key: 'b', text: 'hard' }] } }).id;
     record(f.pa.state, { kind: 'question', ev: 'reply', id, by: 'checkin', data: { text: `before: ${pic('thread.png', PNG1)}` } });
     if (w < 600) await pg.send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 2, mobile: true });
     await pg.go(`${f.url}/?project=kestrel&tab=lanes`);
@@ -564,6 +564,8 @@ for (const [w, h] of [[1440, 900], [390, 844]]) test(`S3m the browser at ${w}: a
     await pg.ev(`location.hash = '#q=' + ${JSON.stringify(id)}, true`);
     const q = `document.querySelector('#cwin #q-' + ${JSON.stringify(id)})`, pv = `document.getElementById('picview')`, bar = `${pv}.querySelector('.pvbar').textContent`;
     assert.ok(await pg.until(`!!${q} && ${q}.querySelectorAll('.picopen').length === 3`, 20000), 'the three thumbnails');
+    const wide = JSON.parse(await pg.ev(`JSON.stringify([...${q}.querySelectorAll('figure.pic')].map(f => [f.getBoundingClientRect().width, f.querySelector('img').getBoundingClientRect().width]))`));   // S4m: the 60-character name wraps under its picture
+    assert.ok(wide.every(([fw, iw]) => Math.abs(fw - iw - 2) <= 3 && iw >= 100), `each figure as wide as its picture: ${JSON.stringify(wide)}`);
     const mode = await pg.ev(`document.getElementById('cwin').dataset.mode`), key = async d => { for (const type of ['keyDown', 'keyUp']) await pg.send('Input.dispatchKeyEvent', { type, ...d }); };
     const ESC = { key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }, RIGHT = { key: 'ArrowRight', code: 'ArrowRight', windowsVirtualKeyCode: 39 };
     const tap = async sel => { const r = JSON.parse(await pg.ev(`JSON.stringify((e => { e.scrollIntoView({ block: 'center' }); const b = e.getBoundingClientRect(); return { x: b.x + b.width / 2, y: b.y + b.height / 2 }; })(${sel}))`));
@@ -585,5 +587,38 @@ for (const [w, h] of [[1440, 900], [390, 844]]) test(`S3m the browser at ${w}: a
     assert.ok(await pg.until(`${pv}.open && /opt\\.png/.test(${bar})`, 5000), 'Enter on the thumbnail opens it');
     assert.equal(await pg.ev(`document.querySelectorAll('[aria-checked="true"]').length`), 0, 'Enter picks no card');
     await key(ESC);
+    if (w > 600) {   // S4l: a wheel turn or PageDown over the open viewer leaves the page behind it where it was, at the same width
+      await pg.ev(`document.body.style.minHeight = '3000px', true`); const cw = await pg.ev('document.documentElement.clientWidth'), top = 'document.scrollingElement.scrollTop';
+      const wheel = () => pg.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: 300, y: 450, deltaX: 0, deltaY: 400 }), settle = () => new Promise(r => setTimeout(r, 400));
+      await tap(body); assert.ok(await pg.until(`${pv}.open`, 5000)); const s0 = await pg.ev(top);
+      await wheel(); await key({ key: 'PageDown', code: 'PageDown', windowsVirtualKeyCode: 34 }); await settle();
+      assert.equal(await pg.ev(top), s0, 'the page behind did not move'); assert.equal(await pg.ev('document.documentElement.clientWidth'), cw, 'nor change its width');
+      await key(ESC); await settle(); assert.equal(await pg.ev(top), s0, 'closed: where he was');
+      await wheel(); assert.ok(await pg.until(`${top} !== ${s0}`, 5000), 'closed, the same wheel turn moves the page');
+    }
+  } finally { await pg.close(); await f.done(); }
+});
+
+// pictures-view S4 (RM-b-112): a chat line names its pictures unjudged; one the server refuses says its name and reason in its place (pics.mjs
+// createPicFail, the page's one capture listener), no broken image left; a picture inside a root still opens the viewer, one picture no count
+for (const [w, h] of [[1440, 900], [390, 844]]) test(`S4i the browser at ${w}: a chat line's picture outside every root says why in its place; one inside opens the viewer`, { skip: skipWhy, timeout: 180000 }, async () => {
+  const f = await fixture(), pg = await openPage([w, h]);
+  try {
+    const put = (dir, n) => { const p = path.join(dir, n); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, PNG1); return p.split('\\').join('/'); };
+    const d = path.join(f.pa.state, 'chat'), at = k => new Date(Date.now() - (10 - k) * 60e3).toISOString(); fs.mkdirSync(d, { recursive: true });
+    fs.writeFileSync(path.join(d, 'thread.jsonl'), [{ ts: at(0), seg: 1, kind: 'segment', n: 1, why: 'first' }, { ts: at(1), seg: 1, kind: 'text', text: `the far one: ${put(path.join(f.root, 'outside'), 'far.png')}` },
+      { ts: at(2), seg: 1, kind: 'text', text: `the near one: ${put(path.join(f.pa.root, 'shots'), 'near.png')}` }].map(x => JSON.stringify(x)).join('\n') + '\n');
+    if (w < 600) await pg.send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 2, mobile: true });
+    await pg.go(`${f.url}/?project=kestrel&tab=lanes`);
+    assert.ok(await pg.until(`document.body.dataset.ready === 'lanes' && document.querySelectorAll('#cwin #thread ol.thread > li[data-key]').length >= 2`, 90000), 'Lanes painted with the window and the two lines');
+    if (w < 600) { await pg.ev(`document.querySelector('#cwin .cw-bar').click(), true`); assert.ok(await pg.until(`document.getElementById('cwin').dataset.mode === 'sheet'`, 10000), 'the sheet'); }
+    const th = `document.querySelector('#cwin #thread')`;
+    assert.ok(await pg.until(`[...${th}.querySelectorAll('.picout')].some(e => e.textContent.startsWith('far.png not shown: outside the folders'))`, 20000), await pg.ev(`${th}.textContent`));
+    assert.ok(await pg.until(`[...${th}.querySelectorAll('img')].every(i => (i.scrollIntoView({ block: 'nearest' }), i.complete && i.naturalWidth > 0))`, 20000), 'no broken image left: every img loaded');
+    if (w < 600) assert.equal(await pg.ev('document.documentElement.scrollWidth'), 390, 'no sideways scroll');
+    const near = `${th}.querySelector('.picopen[data-pic$="near.png"]')`, pv = `document.getElementById('picview')`;
+    const r = JSON.parse(await pg.ev(`JSON.stringify((e => { e.scrollIntoView({ block: 'center' }); const b = e.getBoundingClientRect(); return { x: b.x + b.width / 2, y: b.y + b.height / 2 }; })(${near}))`));
+    for (const type of ['mousePressed', 'mouseReleased']) await pg.send('Input.dispatchMouseEvent', { type, x: r.x, y: r.y, button: 'left', clickCount: 1 });
+    assert.ok(await pg.until(`${pv}?.open && ${pv}.querySelector('.pvname').textContent === 'near.png' && !${pv}.querySelector('.pvcount')`, 10000), 'the viewer on near.png, one picture: no count');
   } finally { await pg.close(); await f.done(); }
 });
