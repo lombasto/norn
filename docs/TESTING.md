@@ -92,6 +92,10 @@ rounds); the scope hook enforces it at each test command and the run-end Done ch
   day is reused, and one running now in another run is waited for, never started twice. A direct `node --test` or
   `ci-suite --changed` is refused with the `norn tests run` command to use. A red run names each red row, one
   `red: <file> :: <row title>` line per row, in the lines before its closing `tests run:` line, so the closing lines alone say what failed.
+- **A `test cache: <n> time row(s) not recorded` line on stderr is not a red.** The cache keeps two time logs beside its results,
+  `log.jsonl` and `cases.jsonl`. When a backup or scan program holds one of them open, Norn keeps the rows in the process, writes
+  them with the next append or at the end of the command, and says this line for the rows it could not write. The verdicts and
+  the exit code are unchanged.
 - **A pass carries the repo files its test read.** `norn tests run` records the files read and the folders listed through node's
   fs by the test process and its node children (a killed child included), inside the repo but not `.git/`, `node_modules/`, the
   top-level `state/` or a git-ignored file, and stores them with their hashes beside the pass. A pass is reused only when it has

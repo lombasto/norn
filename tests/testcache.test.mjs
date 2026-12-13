@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { mkTmp } from './helpers/tmp.mjs';
 import { repoIndex, keyOf, runCached, cacheLog, caseLog, caseIds, freshPass } from '../engine/lib/testcache.mjs';
 import { readsOf, readsMatch } from '../engine/lib/cisuite.mjs';
+import * as tc from '../engine/lib/testcache.mjs';
 
 const SLOW = `import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -309,4 +310,64 @@ test('// loads: the key of a test that imports a loader changes with a folder-lo
   fs.writeFileSync(path.join(root, 'lib', 'parts', 'c.mjs'), 'export const part = 3;\n');
   assert.notEqual(k(), k2, 'a module added to the folder');
   assert.equal(other(), o0, 'a test that does not import the loader keeps its key');
+});
+
+// RM-b-114 B1: a backup or scan program held log.jsonl / cases.jsonl open without sharing writes and `norn tests run` died with EBUSY mid-batch.
+// A held append waits in memory and is written in front of the next one; endLogs gives each held file one last try, then one stderr line.
+const held = (code, n = Infinity) => { let k = 0; return (f, t) => { if (k++ < n) throw Object.assign(new Error(code), { code }); fs.appendFileSync(f, t); }; };
+test('B1 (a) a held append (EBUSY) does not throw: its text is written in front of the next append, in order, once each', () => {
+  const f = path.join(mkTmp('meta-tc-b1-'), 'log.jsonl'), waits = [], append = held('EBUSY', 3), pause = ms => waits.push(ms);
+  tc.appendLog(f, 'a\n', { append, pause });
+  assert.equal(fs.existsSync(f), false, 'held for all 3 tries: nothing written yet');
+  assert.ok(waits.length === 2 && waits.reduce((a, b) => a + b, 0) <= 150, `3 tries in at most 150 ms (${waits})`);
+  tc.appendLog(f, 'b\n', { append, pause });
+  assert.equal(fs.readFileSync(f, 'utf8'), 'a\nb\n');
+  tc.endLogs({ warn: l => assert.fail(l) });
+});
+test('B1 (b) EPERM and EACCES are held the same way; ENOSPC is thrown', () => {
+  const d = mkTmp('meta-tc-b1-'), pause = () => {};
+  for (const code of ['EPERM', 'EACCES']) { const f = path.join(d, `${code}.jsonl`), append = held(code, 3); tc.appendLog(f, 'a\n', { append, pause }); tc.appendLog(f, 'b\n', { append, pause }); assert.equal(fs.readFileSync(f, 'utf8'), 'a\nb\n', code); }
+  assert.throws(() => tc.appendLog(path.join(d, 'full.jsonl'), 'a\n', { append: held('ENOSPC'), pause }), { code: 'ENOSPC' });
+  tc.endLogs({ warn: l => assert.fail(l) });
+});
+test('B1 (c) the last try with the file still held: one stderr line with the row count; a second call prints nothing more', () => {
+  const f = path.join(mkTmp('meta-tc-b1-'), 'log.jsonl'), lines = [], warn = l => lines.push(l), append = held('EBUSY'), pause = () => {};
+  tc.appendLog(f, '{"a":1}\n', { append, pause }); tc.appendLog(f, '{"a":2}\n', { append, pause });
+  tc.endLogs({ append, warn });
+  assert.deepEqual(lines, ['test cache: 2 time row(s) not recorded: log.jsonl is held by another program (EBUSY).']);
+  tc.endLogs({ append, warn });
+  assert.equal(lines.length, 1);
+});
+test('B1 (d) runCached over two passing files with every log append held: both ok, both result files, nothing thrown', async () => {
+  const w = world(), append = held('EBUSY'), lines = [];
+  fs.writeFileSync(path.join(w.root, 'tests', 'b.test.mjs'), `import test from 'node:test';\ntest('b', () => {});\n`);
+  const a = await w.go('RUN-1', { append, pause: () => {} }), b = await runCached('tests/b.test.mjs', { ix: repoIndex(w.root), dir: w.dir, run: 'RUN-1', append, pause: () => {} });
+  assert.deepEqual([a.ok, b.ok], [true, true]);
+  assert.ok(freshPass(w.dir, a.key) && freshPass(w.dir, b.key), 'both result files');
+  tc.endLogs({ append, warn: l => lines.push(l) });
+  assert.deepEqual(lines, ['test cache: 2 time row(s) not recorded: cases.jsonl is held by another program (EBUSY).', 'test cache: 2 time row(s) not recorded: log.jsonl is held by another program (EBUSY).']);
+});
+const oldLog = (firstDays, now) => { const dir = mkTmp('meta-tc-b1p-'), at = d => new Date(now - d * 86400e3).toISOString(), pad = 'x'.repeat(1000);
+  const rows = [{ at: at(firstDays), n: 0, pad }, ...Array.from({ length: 300 }, (_, i) => ({ at: at(1), n: i + 1, pad }))];
+  fs.writeFileSync(path.join(dir, 'log.jsonl'), rows.map(r => JSON.stringify(r) + '\n').join('')); return dir; };
+test('B1 (e) prune rewrites a log past its floor only when its first row is past LOG_DAYS + 1 days, through a temp file', () => {
+  const now = Date.parse('2026-12-12T12:00:00Z'), young = oldLog(7.5, now), before = fs.readFileSync(path.join(young, 'log.jsonl'));
+  tc.prune(young, now);
+  assert.ok(fs.readFileSync(path.join(young, 'log.jsonl')).equals(before), 'first row 7.5 days old: no rewrite');
+  const old = oldLog(9, now);
+  tc.prune(old, now);
+  assert.deepEqual(cacheLog(old).map(r => r.n), Array.from({ length: 300 }, (_, i) => i + 1), 'the 9-day row gone, the young ones in order');
+  assert.deepEqual(fs.readdirSync(old), ['log.jsonl'], 'no temp file left');
+});
+test('B1 (f) prune with the rename held (EBUSY): no throw, the log whole, no temp file left', () => {
+  const now = Date.parse('2026-12-12T12:00:00Z'), dir = oldLog(9, now), before = fs.readFileSync(path.join(dir, 'log.jsonl'));
+  tc.prune(dir, now, { rename: () => { throw Object.assign(new Error('EBUSY'), { code: 'EBUSY' }); } });
+  assert.ok(fs.readFileSync(path.join(dir, 'log.jsonl')).equals(before));
+  assert.deepEqual(fs.readdirSync(dir), ['log.jsonl']);
+});
+test('B1 (g) two appends with nothing held: two lines in order, no warning at the end', () => {
+  const f = path.join(mkTmp('meta-tc-b1-'), 'cases.jsonl');
+  tc.appendLog(f, '1\n'); tc.appendLog(f, '2\n');
+  assert.equal(fs.readFileSync(f, 'utf8'), '1\n2\n');
+  tc.endLogs({ warn: l => assert.fail(l) });
 });
