@@ -67,6 +67,6 @@ test('S5 (h) SERVED.lib lists pictext.mjs and the route serves it; imagePaths an
   const h = files({ o: { artDir: mkTmp('dash-served-art-') }, fail: (status, m) => Object.assign(new Error(m), { status }), token: 't', boot: {} }).routes['GET /lib/pictext.mjs'];
   let got = null; await h?.({ rest: '', req: { headers: {} }, who: {}, send: (status, body) => { got = { status, body }; } });
   assert.equal(got?.status, 200); assert.equal(String(got.body), fs.readFileSync(path.join(REPO, 'engine', 'lib', 'pictext.mjs'), 'utf8'));
-  const g = spawnSync('git', ['grep', '-n', '-E', 'export (function|const) (imagePaths|PIC_WHY)', '--', 'engine'], { cwd: REPO, encoding: 'utf8' }).stdout.trim().split('\n');
+  const g = spawnSync('git', ['grep', '-n', '-E', 'export (function|const) (imagePaths|PIC_WHY)', '--', 'engine'], { cwd: REPO, encoding: 'utf8', windowsHide: true }).stdout.trim().split('\n');
   assert.deepEqual(g.map(l => l.split(':')[0]), ['engine/lib/pictext.mjs', 'engine/lib/pictext.mjs'], g.join('\n'));
 });

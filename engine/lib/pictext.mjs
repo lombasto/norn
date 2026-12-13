@@ -5,7 +5,7 @@
 /** Absolute image paths named in a text (Windows drive or POSIX root; png / jpg / jpeg / webp / gif), forward slashes, in order, once. */
 export function imagePaths(text) {
   const out = [];
-  for (const m of String(text ?? '').matchAll(/(?:^|[\s"'`(\[<=])((?:[A-Za-z]:[\\/]|\/)[^\s"'`<>|*?()\[\]]+?\.(?:png|jpe?g|webp|gif))(?=$|[\s"'`)\]>,.;:!])/gi)) {
+  for (const m of String(text ?? '').matchAll(/(?:^|[\s"'`([<=])((?:[A-Za-z]:[\\/]|\/)[^\s"'`<>|*?()[\]]+?\.(?:png|jpe?g|webp|gif))(?=$|[\s"'`)\]>,.;:!])/gi)) {
     const p = m[1].replace(/\\/g, '/');
     if (!/^\/\//.test(p) && !out.includes(p)) out.push(p);
   }
