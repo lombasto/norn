@@ -35,15 +35,17 @@ function sandbox({ stale = STALE } = {}) {
 }
 // a red names its window by itself: each swept run's lost record as the sweep wrote it (cause no-start: before the first beat; stale: a gap)
 const sweptWhy = (d, ids) => ids.map(id => { const l = d.item(id)?.history.findLast(h => h.ev === 'lost')?.data; return `${id} lost, cause ${l?.cause}: ${l?.why}`; }).join('; ');
+// d.run() with a planted CommonJS preload `src` (NODE_OPTIONS --require, for that one launch only), written into the row's own folder
+function runWith(d, name, src) {
+  const pre = path.join(d.t, name), was = process.env.NODE_OPTIONS; fs.writeFileSync(pre, src + '\n');
+  process.env.NODE_OPTIONS = `${was ? was + ' ' : ''}--require ${JSON.stringify(pre)}`;
+  try { return d.run(); } finally { if (was === undefined) delete process.env.NODE_OPTIONS; else process.env.NODE_OPTIONS = was; }
+}
 // the launcher writes the .hb itself before the supervisor boots (~40 engine modules before its first beat): a planted preload holds the
 // supervisor's main thread `ms` before its first line, and the row's sweeps start at the supervisor's own first beat (by: 'supervisor'),
 // so a row measures its own claim, never the runner's boot time. started(id) runs before that wait (the reader row opens its lock there)
 async function bootedRun(d, ms, started = () => {}) {
-  const pre = path.join(d.t, 'slow-boot.cjs');
-  fs.writeFileSync(pre, `if (require('node:worker_threads').isMainThread && /supervisor\\.mjs$/.test(process.argv[1] || '')) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ${ms});\n`);
-  const was = process.env.NODE_OPTIONS;
-  process.env.NODE_OPTIONS = `${was ? was + ' ' : ''}--require ${JSON.stringify(pre)}`;
-  let id; try { id = d.run(); } finally { if (was === undefined) delete process.env.NODE_OPTIONS; else process.env.NODE_OPTIONS = was; }
+  const id = runWith(d, 'slow-boot.cjs', `if (require('node:worker_threads').isMainThread && /supervisor\\.mjs$/.test(process.argv[1] || '')) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ${ms});`);
   started(id);
   await waitFor(() => { try { return JSON.parse(fs.readFileSync(hbPath(d.state, id), 'utf8')).by === 'supervisor'; } catch { return false; /* not written or mid-rename: poll again */ } }, 20000);
   return id;
@@ -64,11 +66,8 @@ test('a hand-off whose end steps outlast the stale limit: swept from the first b
 // Windows runner took past the stale limit to its first beat and the sweep ended the run from its result.json. A planted preload holds
 // every worker thread of the supervisor 2.5 stale limits before its first line: the main beat must run on until the thread has beaten
 test('an end-beat thread slow to start: the main beat runs on until its first beat - the run ends by its supervisor, never swept', async () => {
-  const d = sandbox(), pre = path.join(d.t, 'slow-worker.cjs');
-  fs.writeFileSync(pre, `if (!require('node:worker_threads').isMainThread) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ${STALE * 2.5});\n`);
-  const was = process.env.NODE_OPTIONS;
-  process.env.NODE_OPTIONS = `${was ? was + ' ' : ''}--require ${JSON.stringify(pre)}`;
-  let id; try { id = d.run(); } finally { if (was === undefined) delete process.env.NODE_OPTIONS; else process.env.NODE_OPTIONS = was; }
+  const d = sandbox(), id = runWith(d, 'slow-worker.cjs', `if (!require('node:worker_threads').isMainThread) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ${STALE * 2.5});
+else if (/supervisor\\.mjs$/.test(process.argv[1] || '')) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ${STALE * 1.3});`);
   const swept = [], it = await waitFor(() => { swept.push(...sweepLost(d.state, { staleMs: STALE, load: () => 0 })); const x = d.item(id); return settled(x) && x; });
   assert.deepEqual(swept, [], sweptWhy(d, swept));
   assert.equal(it.state, 'exited'); assert.equal(it.end.outcome, 'handoff'); assert.equal(it.end.swept, undefined, 'its own end');
@@ -144,7 +143,7 @@ test('sweep: a stale beat of a live supervisor whose result.json holds an outcom
 // the sweep ended it from its result while its supervisor was still busy: the supervisor's own end is refused, and it still does its
 // post-end steps (the hand-off's resume, the queue fill, the tick) - the end steps are not lost with the record
 test('the sweep recorded the end from the result while the supervisor ran its end steps: the supervisor still does its post-end steps', async () => {
-  const d = sandbox(), id = d.run();
+  const d = sandbox(), id = runWith(d, 'slow-log.cjs', `if (/supervisor\\.mjs$/.test(process.argv[1] || '')) { const fs = require('fs'), app = fs.appendFileSync; fs.appendFileSync = function (f, s, ...a) { if (typeof s === 'string' && / triggered pid /.test(s)) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 300); return app.call(this, f, s, ...a); }; }`);
   await waitFor(() => /exit=0/.test(d.log(id)));
   record(d.state, { kind: 'run', ev: 'end', id, by: 'launcher', data: { exit: 0, outcome: 'handoff', outcome_source: 'result', swept: 'end not recorded by its supervisor: recorded by the sweep from its result.json' } });
   const it = await waitFor(() => { const x = d.item(id); return settled(x) && x; });
