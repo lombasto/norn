@@ -10,7 +10,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { settingsFor, sectionOf, scopeOf, withDefaults, applySettings } from '../engine/lib/policy.mjs';
-import { createChat, readThread, chatWalk } from '../engine/lib/chat.mjs';
+import { createChat, readThread, chatWalk, attach } from '../engine/lib/chat.mjs';
 import { markAuthDown, authFile, loginCommand } from '../engine/lib/authguard.mjs';
 import { harnessOf } from '../engine/lib/harness/index.mjs';
 import { threadFile } from '../engine/lib/chatact.mjs';
@@ -358,4 +358,21 @@ test('S10b (l) server: the fake of other fails its turn with a limit text: the r
     assert.equal(all.filter(l => l.kind === 'turn' && l.seg === 2).length, 1);
     assert.ok(renderThread(homeEvents({ thread: all }), { project: 'kestrel' }).includes(`other cannot run now: its usage limit is reached, resets ${fmtTime(until)}`));
   } finally { await f.done(); }
+});
+
+// ---------- S10c: the way back, end to end (a window open: the 2-s check runs) ----------
+test('S10c (l) server: other fails with a limit whose reset is 4 s ahead (2 s raced the first status read): the status shows away (home other); after the reset the 2-s check brings the chat back (the divider, moved return)', async () => {
+  const f = await serve(true, { controller_executors: ['other', 'claude'] }), e = Math.floor(Date.now() / 1000) + 4, fail = path.join(f.pa.state, 'chat', 'fake-fail.json'), off = attach(f.pa.state);
+  try {
+    fs.mkdirSync(path.dirname(fail), { recursive: true });
+    fs.writeFileSync(fail, JSON.stringify({ 'other-model': { error: `Claude AI usage limit reached|${e}` } }));
+    await send(f, 'hello');
+    await waitFor(() => lines(f.pa.state).some(l => l.kind === 'turn' && l.seg === 2)); fs.rmSync(fail);
+    const h = await homeStatus(f);
+    assert.deepEqual([h.executor, h.away?.home, h.away?.back], ['claude', 'other', undefined]);
+    await waitFor(() => lines(f.pa.state).some(l => l.kind === 'segment' && l.n === 3), 20000);
+    const h2 = await homeStatus(f), all = lines(f.pa.state);
+    assert.deepEqual([h2.executor, h2.moved?.from, h2.moved?.cause], ['other', 'claude', 'return']); assert.ok(h2.away?.back);
+    assert.match(renderThread(homeEvents({ thread: all }), { project: 'kestrel' }), /other can run again: it took the chat back from Claude Code · carried over/);
+  } finally { off(); await f.done(); }
 });
