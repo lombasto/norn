@@ -482,3 +482,14 @@ test('S10b (w) a read is out when a takeover\'s segment line comes: none beside 
   r.line({ kind: 'segment', n: 2, why: 'takeover' }); assert.equal(r.reads.length, 1, 'none beside the one out');
   r.land(); assert.equal(r.reads.length, 2, 'asked again as it lands'); r.land(); assert.equal(r.reads.length, 2, 'once');
 });
+// CI-49044869201 (RM-b-115): a send made before the first tail answered was painted into the list open() then swapped out, and nothing
+// painted it again. open() says when the fresh list is in (o.opened), so the page paints its outbox there; an open a later one overtook does not
+test('CI-49044869201 (a) open calls opened once, with the fresh list holding the tail in the root; an overtaken open does not call it', async () => {
+  const held = [], seen = []; let h = null;
+  h = mk(LINES, { get: () => new Promise(ok => held.push(ok)), opened: (...a) => seen.push({ a, ol: h.ol, keys: rows(h.ol).map(r => r.dataset.key) }) });
+  const old = h.ol, one = h.view.open('p'); await null; assert.equal(seen.length, 0, 'the tail out: not yet');
+  const two = h.view.open('p'); await null; const tail = n => held[n]({ project: 'p', cursor: 0, count: LINES.length, lines: LINES });
+  tail(1); await two; tail(0); await one;
+  assert.equal(seen.length, 1, 'once: the second open\'s, the first was overtaken'); assert.deepEqual(seen[0].a, [], 'no argument');
+  assert.notEqual(seen[0].ol, old, 'the fresh list'); assert.equal(seen[0].ol, h.ol, 'the one in the root'); assert.ok(seen[0].keys.includes('c1'), `the tail's rows: ${seen[0].keys}`);
+});
