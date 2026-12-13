@@ -65,7 +65,18 @@ test('pulseAlarm: a file past the slow mark, a late pulse or low memory is a ::w
   assert.match(pulseAlarm({ ...base, running: [['tests/100%\nx.test.mjs', now - 360_000]] }).line, /^::warning title=ci-suite pulse::tests\/100%25%0Ax\.test\.mjs running/);
 });
 
-test('ci-suite --pulse S: a pulse line names the hung file while it runs, and on Windows a tcp line; --pulse 0 or no number is a usage error', { timeout: 120000 }, () => {
+// CI-49064143137: a slow file and a late pulse on one tick are ONE warning naming both, so the --pulse row's filter must take that form
+test('CI-49064143137 (a) pulseAlarm: a slow file and a late pulse in one tick are one ::warning naming the file first, then the late pulse', () => {
+  const now = 1_000_000_000, o = { t0: now - 6_000, now, last: now - 3_000, pulseMs: 1_000, done: 1, total: 2, freeMem: 12 * GB, totalMem: 16 * GB, procs: 3, slowMs: 2_000,
+    running: [['tests/fixtures/ci-suite-hang/hang.test.mjs', now - 6_000]] };
+  const a = pulseAlarm(o);
+  assert.equal(a.key, 'slow tests/fixtures/ci-suite-hang/hang.test.mjs; late');
+  assert.match(a.line, /^::warning title=ci-suite pulse::tests\/fixtures\/ci-suite-hang\/hang\.test\.mjs running 0\.1 min; the pulse came 3 s after the last \(every 1 s: the suite was starved\) - ci-suite: pulse /);
+  const ci = '::warning title=ci-suite pulse::tests/fixtures/ci-suite-hang/hang.test.mjs running 0.1 min; the pulse came 3 s after the last (every 1 s: the suite was starved) - ci-suite: pulse 0.1 min: ...';
+  assert.equal([ci].filter(l => /^::warning title=ci-suite pulse::tests\/fixtures\/ci-suite-hang\/hang\.test\.mjs running \d+\.\d min - ci-suite: pulse /.test(l) && !l.includes('the pulse came')).length, 1, 'the old filter');
+});
+
+test('ci-suite --pulse S:a pulse line names the hung file while it runs, and on Windows a tcp line; --pulse 0 or no number is a usage error', { timeout: 120000 }, () => {
   const r = spawnSync(process.execPath, [CI, '--file-cap', '4', '--pulse', '1', 'tests/fixtures/ci-suite-hang/*.test.mjs'],
     { cwd: REPO, encoding: 'utf8', env: suiteEnv(process.env), timeout: 90000, windowsHide: true });
   assert.equal(r.error, undefined, 'the suite itself ended');
