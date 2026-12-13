@@ -13,7 +13,7 @@ import { spawn, execFileSync } from 'node:child_process';
 import { advisory, crossings, placeOf, placeText } from './advisory.mjs';
 import { subdirOf, inDir, projectHome } from './monorepo.mjs';
 import { suiteKind, testsFor, classify, pythonOf, IMPACT_FILE } from './testtimes.mjs';
-import { repoIndex, runCached, cacheDir, cacheDirOf, cacheLog, caseLog, casesFile, prune, recordedReads, redLines } from './testcache.mjs';
+import { repoIndex, runCached, cacheDir, cacheDirOf, cacheLog, caseLog, casesFile, prune, recordedReads, redLines, endLogs } from './testcache.mjs';
 import { buildIndex, writeIndex, median, CASES_FILE } from './testindex.mjs';
 import { graphIndex, testGroups, groupLine, pickGraph, IMPACT_LIMITS, PYTEST_FILE, RUNNERS } from './testimpact.mjs';
 import { graphAt } from './codegraph.mjs';
@@ -151,6 +151,7 @@ export function testsCmd(argv, { out = console.log, err = console.error, where, 
     const p = w.project;
     if (!p?.ci?.repo) { err('error: tests ci-sync: the project has no `ci: {repo}` in project.json - no CI to read'); return 2; }
     const r = ciJunit({ subdir: subdirOf(p), name: p.name, ...p.ci, state: w.state, cacheDir: cacheDirOf(w.state) });
+    endLogs({ warn: err });   // a CI run's rows a held cases.jsonl kept: their last try (the memory marks the run read)
     const line = `tests ci-sync: ${p.ci.repo} ${r.workflow ?? '?'}: ${r.read.length} run(s) read (${r.read.reduce((n, x) => n + x.rows, 0)} case rows), ${r.none.length} without a ${JUNIT_ARTIFACT} artifact, ${r.waiting} waiting${r.error ? `; ${r.error}` : ''}`;
     (f.json ? [JSON.stringify(r, null, 1)] : [line]).forEach(l => out(l));
     return r.error ? 1 : 0;
@@ -295,6 +296,7 @@ async function testsRun(f, { repo, state, project, rest, out, err, env, print })
       : `pass ${x} - ${r.how === 'waited' ? 'waited for' : 'reused'} the pass of ${r.by ?? 'a hand run'} at ${r.at.slice(11, 16)}Z on the same content (${sec(r.saved_ms)} saved)`);
     if (!r.ok && r.tail) out(r.tail.trimEnd());
   }
+  endLogs({ warn: err });   // the batch has ended: the last try of the log rows a held file kept, one stderr line per file still held
   if (!f.json) for (const l of redLines(rows)) out(l);   // the red rows by name just above the closing line: a `| tail` keeps them
   const bad = rows.filter(r => !r.ok), n = h => rows.filter(r => r.how === h).length, saved = rows.reduce((a, r) => a + r.saved_ms, 0);
   print({ policy: t, picked, files: rows.map(({ tail: _t, ...r }) => r) }, [`tests run: ${rows.length} file(s): ${n('ran')} ran, ${n('reused') + n('waited')} reused (${sec(saved)} saved), ${bad.length} red${skip ? ' - browser tests skipped (CI runs them)' : page ? ' - browser tests on (--page: this run\'s one page file)' : ''} · ${policyWords(t)}`]);
