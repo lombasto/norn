@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadState, record } from '../engine/lib/records.mjs';
-import { tick, phaseClock, writeController } from '../engine/lib/tick.mjs';
+import { tick, phaseClock, writeController, CAN_WAIT } from '../engine/lib/tick.mjs';
 import { bootText, BOOT_TOKENS } from '../engine/lib/mcp.mjs';
 import { settled } from './helpers/settled.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
@@ -132,7 +132,7 @@ const settle = async state => {   // the fake check-in a full pass started
     for (const t0 = performance.now(); !settled(loadState(state).items[r.id]) && performance.now() - t0 < 20000;) await sleep(50);
   }
 };
-const CAN_WAIT_ORDER = 'derelicts prs fix slop models tests speed code bench branches overlap deploy prq automerge paths plans lanes collide fold savings';
+const CAN_WAIT_ORDER = 'derelicts prs fix slop models tests speed code bench branches overlap deploy prq automerge paths plans lanes collide fold savings prune';
 
 test("takeLock's held line names the holder's pid, reason and since when", () => {
   const { state, base } = limitBase('meta-ticklockwho-'), ts = new Date(Date.now() - 3 * 60000 - 5000).toISOString();
@@ -205,4 +205,22 @@ test('limit 0: the walks are whole', () => {
   const stop = ph.past('paths');
   assert.equal(stop(5, 9), false); assert.equal(ph.skip('lanes'), false);
   assert.equal(ph.over(), null);
+});
+
+// buildprune BP2: the idle lanes' build folders go in the tick's own phase prune - after the lock, at most once an hour (buildprune.mjs tickPrune)
+test('BP2 (i) prune can wait a tick (CAN_WAIT; the limit test above skips it last); a dry tick removes nothing', async () => {
+  assert.ok(CAN_WAIT.has('prune'));
+  const { state, base } = limitBase('meta-tickprune-');
+  assert.equal(tick({ ...base, project: { ...base.project, build_dirs: ['target'] }, reason: 'schedule' }).code, 0);
+  assert.ok(!fs.existsSync(path.join(state, 'buildprune.started')), 'a dry tick: no prune pass, no mark');
+  await settle(state);
+});
+
+test('BP2 (n) a reader that throws: one tick.log line prune: <message>, a normal tick', async () => {
+  const { state, base } = limitBase('meta-tickprunethrow-');
+  const r = tick({ ...base, project: { ...base.project, build_dirs: ['target'] }, reason: 'schedule', prune: { load: () => { throw new Error('no read'); } } });
+  assert.equal(r.code, 0);
+  assert.deepEqual(logOf(state).filter(l => /: prune: /.test(l)).map(l => l.replace(/^\S+ /, '')), ['tick demo: prune: no read']);
+  assert.equal(logOf(state).filter(l => / phases total=/.test(l)).length, 1, 'the tick ends with its phases line');   // prune's lap is under 1 ms here: left out
+  await settle(state);
 });

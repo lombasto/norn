@@ -29,6 +29,7 @@ import { authDoctorLines } from './authguard.mjs';
 import { profileDoctorLines } from './standing.mjs';
 import { flagLines, insViewFile } from './ctxitems.mjs';
 import { checkinDoctorLines } from './checkins.mjs';
+import { pruneDoctorLines } from './buildprune.mjs';
 import { limitLines } from './limitgate.mjs';
 import { splitRepo, normSubdir } from './monorepo.mjs';
 import { RUST_PARTS, ensurePart, partProblem, binOf, buildOf } from './rustbin.mjs';
@@ -728,7 +729,7 @@ function doctorProject(pr, m, meta, env, out, bad) {
     if (x.enabled !== false && !keySet(x, env)) bad(line); else out('ok ' + line);
   }
   for (const l of profileDoctorLines(p, { home: m.home, claudeDir: m.claude?.config_dir, projectsDir: m.claude?.projects_dir })) out('warn launch profile: ' + l);
-  for (const l of checkinDoctorLines(p)) out(`${l.level} ${l.text}`);
+  for (const l of [...checkinDoctorLines(p), ...pruneDoctorLines(p)]) out(`${l.level} ${l.text}`);
   let cv = null; try { cv = JSON.parse(fs.readFileSync(insViewFile(p.state), 'utf8')).v?.measured; } catch { /* no view kept yet */ }
   for (const l of flagLines(cv?.flags)) out(`warn context: ${p.name}: ${l} (Context tab; norn context use)`);
   return p.state || null;
