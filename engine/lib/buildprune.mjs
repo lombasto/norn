@@ -52,15 +52,15 @@ export function dirSize(dir, deadline = Date.now() + SIZE_MS, io = fs) {
   return { bytes, more: more || skipped };
 }
 
-// why the lane's folders stay | null; read fresh for each lane when removing (its state may change between two lanes)
 // the newest start or end event of the lane's runs, else its lane record's created; null = neither known. The quiet time and the tick's
 // idle age both read it
 const lastActive = (l, runs) => { const t = runs.flatMap(r => (r.history ?? []).filter(h => h.ev === 'start' || h.ev === 'end').map(h => Date.parse(h.ts))).filter(Number.isFinite); return t.length ? Math.max(...t) : l?.created ? Date.parse(l.created) : null; };
-// idleHours null: the hand command (no age rule); a number: the tick's rule, the age checked last (every check here is cheap: no git, no walk)
-function laneWhy(p, l, st, now, last, idleHours) {
-  const wt = pathKey(l.data.worktree), g = fs.lstatSync(path.join(l.data.worktree, '.git'), { throwIfNoEntry: false });
-  if (wt === pathKey(p.root)) return "the project's own checkout";
-  if (wt === pathKey(mergeConfig(p).scratch)) return "the merge queue's worktree";
+// why the lane's folders stay | null (wt: its worktree's path key). idleHours null: the hand command (no age rule); a number: the tick's
+// rule, the age checked last (every check here is cheap: no git, no walk)
+function laneWhy(own, l, wt, st, now, last, idleHours) {
+  const g = fs.lstatSync(path.join(l.data.worktree, '.git'), { throwIfNoEntry: false });
+  if (wt === own.root) return "the project's own checkout";
+  if (wt === own.mq) return "the merge queue's worktree";
   if (!g) return 'no git worktree';
   if (g.isDirectory()) return "a repository's own checkout, not a lane worktree";   // a linked worktree's .git is a file
   if (!st) return 'its state is not known';
@@ -91,13 +91,23 @@ export function prunePlan(p, { name = null, apply = false, by, now = () => Date.
   for (const e of dirs) { const w = buildDirProblem(e); if (w) throw new PruneError(w); }
   const read = () => { const items = load(p.state).items; return { items, st: new Map(states(laneWorld(p.state, { now: now(), policy: lanePolicy(p.policy) })).map(s => [s.lane, s])) }; };
   let w = read();
-  const lanes = Object.values(w.items).filter(l => l.kind === 'lane' && l.data?.worktree && (name === null || l.id === laneId(name, p.state)));
+  const all = Object.values(w.items).filter(l => l.kind === 'lane' && l.data?.worktree), key = new Map(all.map(l => [l.id, pathKey(l.data.worktree)])), seen = new Set();
+  const lanes = all.filter(l => name === null || l.id === laneId(name, p.state)), nameOf = l => l.data.name ?? l.id.slice(2);
   if (name !== null && !lanes.length) throw new PruneError(`no lane ${name} with a worktree in ${p.name}`);
-  const rows = []; let left = false;
+  const rows = [], own = { root: pathKey(p.root), mq: pathKey(mergeConfig(p).scratch) }; let left = false;   // read once: a real path per lane costs
   for (const l0 of dirs.length ? lanes : []) {
-    const lane = l0.data.name ?? l0.id.slice(2), wt = l0.data.worktree, here = dirs.map(entry => ({ entry, dir: path.join(wt, entry) })).filter(x => fs.existsSync(x.dir) || isLink(x.dir));
+    const lane = nameOf(l0), wt = l0.data.worktree, k = key.get(l0.id);
+    if (seen.has(k)) continue;   // one worktree, one set of rows
+    seen.add(k);
+    const here = dirs.map(entry => ({ entry, dir: path.join(wt, entry) })).filter(x => fs.existsSync(x.dir) || isLink(x.dir));
     if (!here.length) continue;
-    const check = x => { const l = x.items[l0.id], last = lastActive(l, Object.values(x.items).filter(r => r.kind === 'run' && r.data?.lane === lane)); return { last, why: laneWhy(p, l, x.st.get(lane), now(), last, idleHours) }; };
+    // every lane record that names this worktree must pass: nothing keeps two from naming one path (lanenew.mjs derives it from the name;
+    // an id of the solo form L:x and the synced form L:<home>/x share it)
+    const check = x => {
+      const cs = [l0, ...all.filter(m => m !== l0 && key.get(m.id) === k)].map(m => { const n = nameOf(m), l = x.items[m.id], last = lastActive(l, Object.values(x.items).filter(r => r.kind === 'run' && r.data?.lane === n)); return { n, last, why: laneWhy(own, l, k, x.st.get(n), now(), last, idleHours) }; });
+      const bad = cs.find(c => c.why);
+      return { last: cs[0].last, why: !bad ? null : bad === cs[0] ? bad.why : `lane ${bad.n} names this worktree too: ${bad.why}` };
+    };
     let c = check(w);
     if (apply && !c.why) c = check(w = read());   // a lane that passes is checked again on a fresh read just before its folders go
     for (const { entry, dir } of here) {
