@@ -1,6 +1,7 @@
 // Shared bits of the harness adapters (HARNESS-DESIGN sec. 3): the worker prompt, the mode check, detect (exe + --version),
 // the empty normalized parse and the shared headless snippet core. Node built-ins only.
 import fs from 'node:fs';
+import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { resolveShim } from '../paths.mjs';
 import { HANDOFF_CONTENT } from '../result.mjs';
@@ -20,8 +21,26 @@ export function prompt({ brief, worktree, resumes = 0, handoffFile, landing = fa
 // Windows caps a whole command line at 32 767 chars (`spawn ENAMETOOLONG`, solve-shack RUN-140: a slop resume prompt of thousands of
 // hits): a prompt longer than this never rides the command line - the command carries it as `input` and the supervisor feeds it on
 // stdin (from a file in the run's result dir). The bound leaves the rest of the line (settings JSON, system prompt, dirs) its room.
+// fileIn (RM-b-121, agy): a family whose -p takes the prompt as its value (a bare -p eats the next flag) gets, instead of stdin, a short
+// prompt naming the file in fileIn (the run's result dir) and `input_via: 'file'`; null there = no result dir, refused (stdin would fail it).
+// An empty prompt is refused before launch: an executor started with none has nothing to do.
 export const PROMPT_ARG_MAX = 8000;
-export const promptArg = text => text.length > PROMPT_ARG_MAX ? { arg: [], fields: { input: text } } : { arg: [text], fields: {} };
+export const promptFile = dir => path.join(dir, 'prompt.md');
+export function promptArg(text, { brief, fileIn } = {}) {
+  if (!String(text ?? '').trim()) throw new Error(`empty prompt${brief ? ` for the brief ${brief}` : ''}: the run is not started`);
+  if (text.length <= PROMPT_ARG_MAX) return { arg: [text], fields: {} };
+  if (fileIn === undefined) return { arg: [], fields: { input: text } };
+  if (!fileIn) throw new Error(`a prompt over ${PROMPT_ARG_MAX} characters is written to the run's result dir, and none was given`);
+  return { arg: [`Your prompt is too long for the command line, so it is in the file ${promptFile(fileIn)}. Read that file in full, then do exactly what it says.`], fields: { input: text, input_via: 'file' } };
+}
+// the supervisor's step for a command with `input`: the text goes to prompt.md in the run's result dir, fed on stdin unless the
+// command reads it as a file (input_via). Returns the file.
+export function writeInput(cmd, dir) {
+  const f = promptFile(dir);
+  fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(f, cmd.input);
+  if (cmd.input_via !== 'file') cmd.stdin = f;
+  return f;
+}
 
 export const MODES = ['write', 'read-only', 'no-tools'];
 // capability flags (META-GTP-HARNESS; Gas Town internal/config/agents.go:20-110 SupportsForkSession / SupportsHooks / ResumeStyle /
