@@ -306,3 +306,22 @@ test('BP2 (p) two lane records name one worktree: its folder goes only when both
   f.rec({ kind: 'lane', ev: 'release', id: 'L:y', by: 'controller', data: {} });
   assert.match(tickPrune(f.proj(), f.S, { now: () => Date.now() + 2 * H }), /removed 1 build folder .* of lanes x$/); assert.ok(!has(path.join(wt, 'target')));
 });
+
+// BP3: a lane keeps its folders while any run of it has not ended (whatever its heartbeat); a pass the time cap cut goes on where it stopped
+test('BP3 (a)-(c) idle 3 days: a running run with a stale heartbeat or a held queued run keeps the lane, named; all ended: goes', async () => {
+  const { tickPrune, prunePlan } = await bp(), f = fx(), T = 3 * D, wts = Object.fromEntries(['run1', 'q1', 'gone'].map(n => [n, f.lane(n, undefined, T)]));
+  const r1 = f.rec({ kind: 'run', ev: 'start', by: 'launcher', data: runData('run1', wts.run1) }, T).id;   // no heartbeat: stale
+  const q1 = f.rec({ kind: 'run', ev: 'queue', by: 'launcher', data: runData('q1', wts.q1) }, T).id;
+  f.rec({ kind: 'run', ev: 'hold', id: q1, by: 'launcher', data: { why: 'the login expired' } }, T);
+  const why = Object.fromEntries(prunePlan(f.proj(), { idleHours: 24 }).rows.map(r => [r.lane, r.why]));
+  assert.equal(why.run1, `its run ${r1} has not ended (running)`); assert.equal(why.q1, `its run ${q1} has not ended (queued)`);
+  assert.match(tickPrune(f.proj(), f.S), /removed 1 build folder .* of lanes gone$/);
+  assert.ok(has(path.join(wts.run1, 'target'))); assert.ok(has(path.join(wts.q1, 'target'))); assert.ok(!has(path.join(wts.gone, 'target')));
+});
+
+test('BP3 (d)-(e) the cap hits after 2 of 4 lanes: the second pass judges the other 2, none twice; the third starts at the first again', async () => {
+  const { tickPrune, PRUNE_PASS_MS } = await bp(), f = fx(), wts = ['a1', 'a2', 'a3', 'a4'].map(n => fwd(f.lane(n, undefined, 25 * 60)));
+  let t = Date.now(), seen = [];   // each judged lane's git call spends half the cap; git says it tracks files, so every folder stays
+  const now = () => t, git = wt => { seen.push(wts.indexOf(fwd(wt)) + 1); t += PRUNE_PASS_MS / 2 + 1; return 'x\n'; }, pass = () => { seen = []; tickPrune(f.proj(), f.S, { now, git }); return seen; };
+  assert.deepEqual(pass(), [1, 2]); assert.deepEqual(pass(), [3, 4]); assert.deepEqual(pass(), [1, 2]);
+});
