@@ -690,14 +690,16 @@ export function roadmapLeft(items, here = null) {
  *  run's heartbeat age as the sweep reads it (the .hb mtime; none yet = since its start); notes / briefs = the files a running run
  *  names, relative to the state dir; away = the other homes' copies of their runs and deliverables (records.mjs copyItems):
  *  { home: { runs, dlvs } }, {} in a solo dir */
+/** the lanes' open questions by lane, { lane: [ids] }, but an unshaped one (the Inbox's skip): laneWorld's needs, and the dashboard's before its first Inbox read */
+export const laneNeedsOf = (all, now) => { const n = {}; for (const q of all) if (q.kind === 'question' && q.state === 'open' && q.data?.lane && !shapeWaits(q, now)) (n[q.data.lane] ??= []).push(q.id); return n; };
 export function laneWorld(state, extra = {}) {
   const now = extra.now ?? Date.now(), items = loadState(state).items, all = Object.values(items), at = p => path.resolve(state, p);
   // a file that is missing or does not parse is "not read": null here, and the state says "not checked" for it (2.5 rule 8)
   const quiet = f => { try { return f(); } catch { return null; } };
   const read = p => quiet(() => fs.readFileSync(at(p), 'utf8')), mtime = p => quiet(() => fs.statSync(at(p)).mtimeMs);
-  const br = readBranches(state), running = all.filter(r => r.kind === 'run' && r.state === 'running'), needs = {}, notes = {}, briefs = {};
+  const br = readBranches(state), running = all.filter(r => r.kind === 'run' && r.state === 'running'), notes = {}, briefs = {};
   const road = quiet(() => (Object.keys(loadRoadmap(state).items).length ? null : {}));
-  for (const q of all) if (q.kind === 'question' && q.state === 'open' && q.data?.lane && !shapeWaits(q, now)) (needs[q.data.lane] ??= []).push(q.id);
+  const needs = laneNeedsOf(all, now);
   const away = {};
   for (const [k, kind] of [['runs', 'run'], ['dlvs', 'deliverable']]) for (const x of copyItems(state, kind)) (away[x.home] ??= { runs: [], dlvs: [] })[k].push(x);
   for (const { data: d } of running) {

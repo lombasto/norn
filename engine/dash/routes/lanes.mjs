@@ -13,7 +13,7 @@ import { subWorkA } from '../../lib/subagents.mjs';
 import { mergeBacklog, backlogMax, loadDeliverables, prRows, AUTO_FILE } from '../../lib/deliverables.mjs';
 import { prFile, fixFacts, fixFiles } from '../../lib/prcache.mjs';
 import { laneRows, sortLanes } from '../../lib/lanes.mjs';
-import { lanesState, stateLine, roadmapLeft, laneRulesFile, lanePathsFile, stopOf as stoppedBy, pauseSays } from '../../lib/lanestate.mjs';
+import { lanesState, laneNeedsOf, stateLine, roadmapLeft, laneRulesFile, lanePathsFile, stopOf as stoppedBy, pauseSays } from '../../lib/lanestate.mjs';
 import { laneDriver, laneBriefFiles, laneType, laneOutput } from '../../lib/purpose.mjs';
 import { lanePolicy } from '../../lib/lifecycle.mjs';
 import { overlapFile, overlapOn } from '../../lib/overlap.mjs';
@@ -28,7 +28,6 @@ import { lanePlan, laneAsks, lanePrs, ownerSummary, summaryLine, walkOutputs, gr
 import { loadRoadmap, itemsOf, dlvCopyRow } from '../../lib/roadmap.mjs';
 import { plannedRows } from '../../lib/planned.mjs';
 import { snap, readText, statS, prime, readJsonS } from '../../lib/fsnap.mjs';
-import { shapeWaits } from '../../lib/runasks.mjs';
 import { guardChips } from '../../lib/guard.mjs';
 import { pauseState } from '../../lib/pause.mjs';
 import { sha } from '../../lib/views.mjs';
@@ -115,18 +114,16 @@ export default cx => {
     // reads it); talked matters to a hand-off resume alone (handoffs.mjs handoffOf)
     const live = Object.fromEntries(running.map(r => { const age = now - (statS(hbPath(p.state, r.id))?.mtimeMs ?? Date.parse(r.created));
       return [r.id, { hb_age_ms: age, late: age > STALE_MS ? hbLate(p.state, r, { age, cpu: cpu() }) ?? null : null, talked: r.data.resume_of ? hooks.talked(r.id) : true }]; }));
-    const notes = {}, briefs = {}, asks = {};
+    const notes = {}, briefs = {};
     for (const { data: d } of running) {
       const n = d.notes ? readText(abs(d.notes)) : null, b = d.brief ? readText(abs(d.brief)) : null;
       if (n !== null) notes[abs(d.notes)] = { text: n, mtime: new Date(statS(abs(d.notes))?.mtimeMs ?? 0).toISOString() };
       if (b !== null) briefs[abs(d.brief)] = b;
     }
-    // before the first Inbox of this project: the lanes' open questions but an unshaped one (lanestate.mjs laneWorld's needs, the Inbox's skip)
-    if (!laneNeeds.has(p.name)) for (const q of Object.values(s.items)) if (q.kind === 'question' && q.state === 'open' && q.data?.lane && !shapeWaits(q, now)) (asks[q.data.lane] ??= []).push(q.id);
     const text = readText(branchesFile(p.state)), away = memo(`lanes away ${dir}`, () => awayOf(p)), dlvs = memo(`lanes dlvs ${dir}`, () => loadDeliverables(p.state));
     // the PR rows' inputs: the deliverables (a new fold object when they change: its number here) and the two files GitHub's answers live in
     const prKey = `${keepW(p, 'dlvs_n', dlvs, () => ++dlvsN)}|${dl?.at ?? ''}|${readText(prFile(p.state))}|${readText(path.join(p.state, AUTO_FILE))}`;
-    const w = { now, home, items: s.items, holds: {}, conflicts: {}, live, policy: lanePolicy(policyOf(p).policy), pause: pauseOfP(p), needs: laneNeeds.get(p.name) ?? asks,
+    const w = { now, home, items: s.items, holds: {}, conflicts: {}, live, policy: lanePolicy(policyOf(p).policy), pause: pauseOfP(p), needs: laneNeeds.get(p.name) ?? laneNeedsOf(Object.values(s.items), now),   // before the first Inbox of this project: laneWorld's
       dlvs, away: Object.keys(away).length ? away : NO_AWAY,
       git: keepW(p, 'git', text, () => { let br = null; try { br = JSON.parse(text); } catch { /* not scanned yet, or torn mid-write: not read */ }
         return br?.at ? { at: br.at, runs: br.runs ?? {}, branches: br.refs ?? [], worktrees: br.worktrees ?? [] } : null; }),
