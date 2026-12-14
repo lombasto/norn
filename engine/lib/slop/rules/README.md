@@ -459,7 +459,9 @@ pr.yml has no path filter on purpose: a required status whose workflow a filter 
 ### What else covers main
 
 - `norn merge-land` opens no PR for a lane branch with open BLOCK findings at its pushed head, and writes the WARN findings of
-  that head's stored check into the PR body.
+  that head's stored check into the PR body. The merge doors and run end reuse a check only for the same branch, resolved
+  base and head commits, and selected rules. A run with a routed voice also requires a routed check. `--ci` skips machine
+  rules and never replaces a local branch check or clears its holds, even with `--project` and no `--diff`.
 - An admin merge or a direct push cannot be stopped from here. The daily report lists every first-parent landing on main since
   the last report that has no stored check, with its findings ("Landed unchecked"); its digest line carries
   `LANDED UNCHECKED n`.

@@ -1,5 +1,5 @@
 // RM-44 stage A (SloppaChoppa audit section 2, D1-D7): the gate fails closed. Every check is stored (checks.jsonl, keyed on branch,
-// head and the rule-set hash); merge-brief, the merge queue and merge-land run the check when no stored one fits; every run end that
+// base, head and the rule-set hash); merge-brief, the merge queue and merge-land run the check when no stored one fits; every run end that
 // leaves commits is checked; K14 counts only generated files whose source the diff touches; the sweep survives unrelated histories;
 // a batch's merged result is checked against main. Synthetic temp git repos only; the fake executor for the run end.
 import test from 'node:test';
@@ -8,8 +8,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { loadRules, slopCheck, rulesHash } from '../engine/lib/slop/check.mjs';
-import { hostWrite, slopHolds, slopChecks, slopDir } from '../engine/lib/slop/host.mjs';
-import { doorCheck, doorWhy, storedCheck } from '../engine/lib/slop/door.mjs';
+import { hostWrite, slopHolds, slopChecks, slopDir, storedCheck } from '../engine/lib/slop/host.mjs';
+import { doorCheck, doorWhy } from '../engine/lib/slop/door.mjs';
 import { projectSlop } from '../engine/lib/slop/runend.mjs';
 import { sweep } from '../engine/lib/slop/sweep.mjs';
 import { tickSlop, digestRow } from '../engine/lib/slop/daily.mjs';
@@ -385,7 +385,7 @@ test('F7: a run-end check that throws stores a "could not check" hold for the br
   assert.deepEqual(h.blocks.map(b => [b.rule, b.level]), [['check', 'BLOCK']]);
   assert.match(h.blocks[0].msg, /^could not check: .*JSON/);
   assert.match(digestRow(state).line, /HELD by slop: feat\/x/);
-  assert.equal(storedCheck(state, { branch: 'feat/x', head, hash: rulesHash(loadRules()) }), null, 'no door reads it as a check: the door runs its own');
+  assert.equal(storedCheck(state, { branch: 'feat/x', base: h.base, head, hash: rulesHash(loadRules()) }), null, 'no door reads it as a check: the door runs its own');
 });
 
 test('F8: three dots is a usage error, exit 2, no stack trace', () => {

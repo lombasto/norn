@@ -19,8 +19,8 @@ import { isMergeStage } from './usageguard.mjs';
 import { renderBatchBrief, suiteMode, briefMarker } from './mergebrief.mjs';
 import { spawnOutside } from './jobguard.mjs';
 import { acquireGate } from './gatelock.mjs';
-import { findingLine } from './slop/host.mjs';
-import { doorCheck, storedCheck } from './slop/door.mjs';
+import { findingLine, storedCheck } from './slop/host.mjs';
+import { doorCheck } from './slop/door.mjs';
 import { rulesHash } from './slop/check.mjs';
 import { projectSlop } from './slop/runend.mjs';
 import { slopOn } from './policy.mjs';
@@ -99,15 +99,21 @@ export function mergeQueue({ stateDir, project = {}, now = Date.now(), git = mak
     const row = { ...r, score: mrScore({ retries, dlvHours: dlv_hours, waiters }),
       dlv_hours: +dlv_hours.toFixed(1), retries, waiters, gate: gateKind(r, cfg), word: rehearsalWord(r) || '?',
       red: red[r.id] && (red[r.id] === r.tip || red[r.id] === r.done_tip) ? red[r.id] : null,
-      slop: slop ? storedSlop(stateDir, r, hash) : 0 };   // RM-44 D1: the stored check of its tip (null = unchecked; the pick checks it) - not while off (META-BETA-PREP)
+      slop: slop ? storedSlop(stateDir, r, hash, v.mains, git) : 0 };   // RM-44 D1: the stored check of its tip (null = unchecked; the pick checks it) - not while off (META-BETA-PREP)
     if (lh) held.push({ id: r.id, branch: r.branch, ...lh, row }); else rows.push(row);
   }
   rows.sort((a, b) => b.score - a.score || Number(a.id.slice(4)) - Number(b.id.slice(4)));
   return { rows, cfg, held };
 }
 
-// the BLOCK findings of a row's stored check at its tip with this rule set (a waiver applied), or null: not checked yet
-const storedSlop = (stateDir, r, hash) => { const c = r.tip ? storedCheck(stateDir, { branch: r.branch, head: r.tip, hash }) : null; return c ? c.findings.filter(f => f.level === 'BLOCK' && !f.shadow).length : null; };
+// The scan already proves the merge base for rows current with main. An unknown base is unchecked.
+function storedSlop(stateDir, r, hash, mains, git) {
+  const main = mains?.find(m => pathKey(m.repo) === pathKey(r.repo))?.sha;
+  if (!main || !r.tip) return null;
+  const base = r.behind === 0 ? main : git(r.repo, ['merge-base', r.tip, main], { allowFail: true })?.trim();
+  const c = storedCheck(stateDir, { branch: r.branch, base, head: r.tip, hash });
+  return c ? c.findings.filter(f => f.level === 'BLOCK' && !f.shadow).length : null;
+}
 
 /** one `norn mergeq` line: id, score, gate kind, rehearsal, behind, branch, what it delivers */
 export function formatMq(r) {
@@ -333,7 +339,7 @@ function gateJunit(gate, addopts, say) {
 // stored and storedSlop / batchSlop read, so a clean run-end check is read, not re-run, and a P- BLOCK or an override holds the pick too.
 // skips: filled with the reason of each batchable row left out (queueSkips: the Lanes "why not"); the row's own fields say the rest.
 // held: lane -> its live hold (DEC-99: a held lane's row is the holder's to land, never batched; its MERGE would run on lane mq, past the hold).
-export function pickBatch(rows, { cfg, mq, stateDir, locksDir, projectDir = null, writer = laneWriter, door = (r, sha) => doorCheck({ state: stateDir, repo: r.repo || cfg.repo, branch: r.branch, head: sha, projectDir, lane: r.lane }).open.length, skips = {}, held = laneHolds(stateDir) }) {
+export function pickBatch(rows, { cfg, mq, stateDir, locksDir, projectDir = null, writer = laneWriter, door = (r, sha) => doorCheck({ state: stateDir, repo: r.repo || cfg.repo, branch: r.branch, head: sha, main: cfg.main, remote: cfg.remote, projectDir, lane: r.lane }).open.length, skips = {}, held = laneHolds(stateDir) }) {
   const pick = [], s7 = s => String(s || '').slice(0, 7), skip = (r, kind, why) => { skips[r.id] = { tip: r.tip, kind, why }; };
   for (const r of rows) {
     if (r.gate !== 'batch' || r.word !== 'clean') continue;

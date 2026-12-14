@@ -268,8 +268,8 @@ export function fixtureFault(rule) {
   return m ? `miss ${m.file} finds line ${m.line}` : null;
 }
 
-/** the rule-set hash every stored check carries (audit 6): an edited rule (its text or its `rev`) makes "checked clean at head X" stale */
-export const rulesHash = (rules = loadRules()) => crypto.createHash('sha256').update(JSON.stringify([...rules].sort((a, b) => (a.id < b.id ? -1 : 1)))).digest('hex').slice(0, 16);
+// Hash the selected rules. Namespace the digest: older checks hashed even the machine rules they skipped.
+export const rulesHash = (rules = loadRules()) => crypto.createHash('sha256').update('selected-rules:').update(JSON.stringify([...rules].sort((a, b) => (a.id < b.id ? -1 : 1)))).digest('hex').slice(0, 16);
 
 let shipped = null;
 /**
@@ -521,7 +521,7 @@ export function slopCheck({ repo, base, head = 'HEAD', rules = loadRules(), only
   const one = (() => { try { return gitRun(repo, ['rev-parse', '--path-format=absolute', '--git-common-dir', base + '^{commit}', head + '^{commit}', '--']).split('\n'); } catch { return []; } })();
   const fine = one.length === 5 && /^[0-9a-f]{40,64}$/.test(one[1]) && /^[0-9a-f]{40,64}$/.test(one[2]) && one[3] === '--';
   const B = fine ? one[1] : sha(base), H = fine ? one[2] : sha(head);
-  const picked = rules.filter(r => !only || only.includes(r.id)), models = picked.filter(r => r.kind === 'model'), asks = tool.voice !== false;
+  const picked = rules.filter(r => (machine || !r.machine) && (!only || only.includes(r.id))), models = picked.filter(r => r.kind === 'model'), asks = tool.voice !== false;
   const run = [...picked.filter(r => r.kind !== 'model'), ...(asks ? models : [])], unasked = asks ? [] : models.map(r => r.id);
   const { entries, binary } = diffRead(repo, B, H, { numstat: run.some(r => r.kind === 'junk') });
   const rev = s => (s === 'head' ? H : B), cache = new Map(), trees = {};
@@ -579,14 +579,13 @@ export function slopCheck({ repo, base, head = 'HEAD', rules = loadRules(), only
   };
   const renamed = new Map(entries.filter(e => e.old && e.old !== e.path).map(e => [e.old, e.path]));
   for (const rule of run) {
-    if (rule.machine && !machine) continue;
     let got;
     try { got = DETECT[rule.kind](rule, ctx); } catch (e) { findings.push(couldNotRun(rule, e.message.split('\n')[0])); continue; }
     ran.push(rule.id);
     const inBase = token => grep('base', ['-l', '-F', '-w', '-e', token], pathspecs(rule)).length > 0;
     findings.push(...pairFindings(rule, got, { renamed, inBase }).filter(f => !(rule.key === 'match' && f.new && allowedToken(rule, f.token, ctx))));
   }
-  return { base: B, head: H, hash: rulesHash(rules), at: new Date(now).toISOString(), findings, blocks: findings.filter(f => f.new && f.level === 'BLOCK' && !f.shadow), ran, unasked, files: entries.map(e => e.path) };
+  return { base: B, head: H, hash: rulesHash(picked), at: new Date(now).toISOString(), findings, blocks: findings.filter(f => f.new && f.level === 'BLOCK' && !f.shadow), ran, unasked, files: entries.map(e => e.path) };
 }
 // SPEC 3.4: a rule that could not run is a finding of that rule, so holds, resumes, the doors and waivers treat it as any other: BLOCK,
 // except the model voice, which is advisory (WARN: "not read", never a hold), and a growth rule, which holds no more than it does (RM-42

@@ -6,7 +6,7 @@ import { execFile } from 'node:child_process';
 import { gitRun, slopCheck, effectiveRules, fingerprint, rulesHash, matchAny } from './check.mjs';
 import { loadState, loadShared } from '../records.mjs';
 import { makeTool } from './tools.mjs';
-import { findingLine, explainLines, hostWrite, slopChecks, unwaived, voiceReadsToday } from './host.mjs';
+import { findingLine, explainLines, hostWrite, slopChecks, storedCheck, unwaived, voiceReadsToday } from './host.mjs';
 import { parseRulesCopy, RULES_FILE } from './waivers.mjs';
 import { voiceGate, leadLines, parseHunks } from './voice.mjs';
 import { codeRisk } from '../coderisk.mjs';
@@ -77,10 +77,10 @@ function diffLead(repo, base, head, rules) {
   return leadLines(hunks.filter(h => m.some(r => matchAny(r.files || ['**'], h.file))), m, matchAny)[0] || null;
 }
 
-/** SloppaChoppa 2 S2: a run's branch check, once per (branch, head, rule set) - `norn done` runs it in the worker's session, the run end
+/** SloppaChoppa 2 S2: a run's branch check, once per (branch, base, head, selected rules) - `norn done` runs it in the worker's session, the run end
  * reads the check stored at that head instead of running it again. With a voice routed only a line endCheck stored with one (voice_routed)
  * stands in: a hand `norn slop check` at the same head has no voice (makeTool throws for the model rules), so taking it would skip the
- * run's one read (slop-here S1: 106 of 592 run ends); with none routed any check at this head, branch and rule set is the run's. -> null (no lane branch, or no commits past main) |
+ * run's one read (slop-here S1: 106 of 592 run ends); with none routed a full check of this diff suffices. -> null (no lane branch, or no commits past main) |
  * { branch, check (the stored line), open (its BLOCKs no waiver covers), result (slopCheck's; null = read from the store), risk (the
  * one-line risk rank, coderisk.mjs), gate (voiceGate's answer, a diff with a lead read first; null = no voice) }. The voice reads only when the gate says read: a
  * skipped diff's model rules are the WARN "could not run: skipped by the risk rank: ..." with the gate's words. A run end with no route
@@ -89,7 +89,7 @@ function diffLead(repo, base, head, rules) {
 export function endCheck({ repo, state, projectDir = null, voice = null, brief = null, lane = null, run = null, now = Date.now() }) {
   const bb = branchBase(repo), head = bb && gitRun(repo, ['rev-parse', 'HEAD']).trim();
   if (!bb || bb.base === head) return null;
-  const rules = projectSlop({ projectDir }).rules, hash = rulesHash(rules), had = slopChecks(state).findLast(c => c.branch === bb.branch && c.head === head && c.hash === hash && (!voice || c.voice_routed));
+  const rules = projectSlop({ projectDir }).rules, had = storedCheck(state, { ...bb, head, hash: rulesHash(rules), voice });
   let rk;
   try { rk = codeRisk({ dir: repo, state, base: bb.base, head }); } catch (e) { const w = String(e.stderr || e.message).trim().split('\n')[0]; rk = { pct: null, na: w, line: `risk rank n/a: ${w}` }; }
   const risk = rk.line;
@@ -97,7 +97,7 @@ export function endCheck({ repo, state, projectDir = null, voice = null, brief =
   const used = voice ? voiceReadsToday(state, now) : 0, gate = voice ? voiceGate({ risk: rk, cap: voice.cap, used, checks: slopChecks(state), now, lead: diffLead(repo, bb.base, head, rules) }) : null;
   const t = makeTool({ voice, used }), skip = !voice ? 'no second voice is routed for this run' : gate && !gate.read ? gate.why : null;   // the voice's daily cap: today's reads so far
   const tool = skip ? Object.assign((rule, ...a) => { if (rule.kind === 'model') throw new Error(skip); return t(rule, ...a); }, { reads: 0 }) : t;
-  const c = checkBranch({ repo, state, base: bb.base, rules, projectDir, tool, brief });
+  const c = checkBranch({ repo, state, base: bb.base, head, rules, projectDir, tool, brief });
   // dated by now, the clock voiceReadsToday counted on: a read spent here is in the next run end's day, so its gate says the reads left before its own
   return { branch: c.branch, ...hostWrite(state, { type: 'check', branch: c.branch, lane, run, base: c.base, head: c.result.head, hash: c.result.hash, blocks: c.result.blocks, findings: c.result.findings, voice_reads: tool.reads, ...(voice ? { voice_routed: true } : {}), at: new Date(now).toISOString() }), result: c.result, risk, gate };
 }

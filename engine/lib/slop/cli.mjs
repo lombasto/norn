@@ -148,7 +148,8 @@ export function slopCmd(argv, { env = process.env, out = console.log, err = cons
     const at = `${c.result.base.slice(0, 7)}..${c.result.head.slice(0, 7)}`;
     const ws = waiversAt(repo, c.result.base, state);
     const blocks = c.result.blocks.map(b => ({ ...explained(b, project?.project_dir), waived: ws.find(x => covers(x, b))?.id }));
-    if (state && !f.diff) hostWrite(state, { type: 'check', branch: c.branch, lane: f.lane, base: c.base, head: c.result.head, hash: c.result.hash, blocks: c.result.blocks, findings: c.result.findings });
+    // A partial CI check must not clear this branch's machine holds.
+    if (state && !f.diff && !f.ci) hostWrite(state, { type: 'check', branch: c.branch, lane: f.lane, base: c.result.base, head: c.result.head, hash: c.result.hash, blocks: c.result.blocks, findings: c.result.findings });
     if (!c.result.files.length) { out(`slop check: nothing to check: ${at} changes no file`); return 0; }
     // S4: the size line (RM-42 S3: a branch past its lines, a function born over the threshold, a file over the cap are the rules G1-G3, among the findings)
     const open = blocks.filter(b => !b.waived), size = sizeOfNumstat(gitRun(repo, ['diff', '--numstat', '-z', '-M', c.result.base, c.result.head]));

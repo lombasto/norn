@@ -48,6 +48,12 @@ export function openBlocks(state, branch, { now = Date.now() } = {}) {
 /** every stored check, oldest first: { branch, base, head, hash, lane, run, at, findings (the new ones, every level; a rule that could not run is one of them) } */
 export const slopChecks = state => (readText(checksFile(state)) || '').split('\n').filter(Boolean).map(l => JSON.parse(l));
 
+// The same diff and selected rules, plus the routed voice when required. Unknown bases never prove a check.
+export function storedCheck(state, { branch, base, head, hash, voice = null }) {
+  if (!base || !head || !hash) return null;
+  return slopChecks(state).findLast(c => c.branch === branch && c.base === base && c.head === head && c.hash === hash && (!voice || c.voice_routed)) || null;
+}
+
 // ---------- RM-43: the second voice's ratings (audit REPORT sec. 5 "Level") ----------
 // a model rule may be set to BLOCK at 90 % precision over 20 rated findings and drops to TREND under 50 % (over as many): the
 // precision view says so; the change itself is a record the owner or the controller makes (overrides.json), never automatic
@@ -115,7 +121,7 @@ function writeLandings(state, points, rebuild) {
  */
 export function hostWrite(state, payload) {
   if (payload.type === 'check') {
-    if (!payload.hash) throw new Error('hostWrite check: no rule-set hash (a stored check is keyed on branch, head and rule set)');
+    if (!payload.hash) throw new Error('hostWrite check: no rule-set hash (a stored check is keyed on branch, base, head and selected rules)');
     const holds = slopHolds(state), { branch } = payload, at = payload.at || new Date().toISOString();
     const check = { branch: branch ?? null, base: payload.base, head: payload.head, hash: payload.hash, lane: payload.lane ?? null, run: payload.run ?? null, at,
       findings: payload.findings.filter(f => f.new !== false), ...(payload.voice_reads ? { voice_reads: payload.voice_reads } : {}), ...(payload.voice_routed ? { voice_routed: true } : {}) };
