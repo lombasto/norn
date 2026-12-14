@@ -275,6 +275,11 @@ export async function scanRuns(repo, runs, { git = gitA, main_sha: mainSha = nul
   return out;
 }
 
+// merge-credit MC1 (RM-b-120): THE answer to "this run's work is on main", whoever landed it (a PR, a hand merge, a fast-forward): its
+// scanRuns fact (g: branches.json runs[RUN-n], the tick's refresh - no git on a reader's path) has commits of its own and all on main.
+// The roadmap (landed stage, stuck fold), the digest (finished, bad ends) and the lane state read it. -> '<end head> on main' | null
+export const runOnMain = (g, r) => (g?.on_main === 'yes' && g.own ? `${String(r.end?.head ?? '').slice(0, 8)} on main` : null);
+
 /** `norn branches --refresh` (and the tick's detached spawn): scan the project's repo, write <state>/branches.json. Never throws. */
 export async function refreshBranches(p, { git = gitA, gh = ghA, now = Date.now(), items = null } = {}) {
   const f = branchesFile(p.state), old = readBranches(p.state);

@@ -15,7 +15,7 @@
 import { loadState, loadShared, heldLanes, heldReplies, holdWho, homeOf, laneName, SHARED_KINDS, KINDS, roleAddr } from './records.mjs';
 import { deliverablesView, deliverableConfig, mergeBacklog, backlogMax, loadDeliverables, revertRows } from './deliverables.mjs';
 import { fwd } from './dlvmerge.mjs';
-import { makeGit, isAncestor } from './dlvgit.mjs';
+import { makeGit } from './dlvgit.mjs';
 import { makeEval, condText } from './after.mjs';
 import { readiness } from './runs.mjs';
 import { projectCi } from './ciwatch.mjs';
@@ -41,7 +41,7 @@ import { applyNeed, demotedWhy } from './collide.mjs';
 import { readLinks, staleRows } from './declinks.mjs';
 import { controllerMail } from './mail.mjs';
 import { actedOn, reviewKind, unclosedWork, unclosedActs } from './closure.mjs';   // run-closure: the one copy (S1) and the standing check (S3)
-import { branchesView, readBranches } from './branches.mjs';
+import { branchesView, readBranches, runOnMain } from './branches.mjs';
 import { stalledPlans, stallHours } from './proposals.mjs';
 import { homesStatus, alertLimits } from './sync.mjs';
 import { metaRoot } from './config.mjs';
@@ -57,7 +57,7 @@ const BAD_END = ['crash', 'no-result'];
 const isMain = b => !b || b === 'HEAD' || b === 'main' || b === 'master';
 const age = (now, ts) => +((now - Date.parse(ts)) / H).toFixed(1);
 
-function finished(runs, dlvRows, { now, git, main, cited }) {
+function finished(runs, dlvRows, { now, git, facts, cited }) {
   const rows = [];
   for (const d of dlvRows) {   // DLV-MERGED-TRUTH: the state comes from deliverablesView (dlvMerged), the one merge rule
     if (d.state !== 'done' && d.state !== 'unknown') continue;
@@ -78,20 +78,22 @@ function finished(runs, dlvRows, { now, git, main, cited }) {
     const branch = e.data?.branch || (out ? out.trim() : null);
     if (branch && isMain(branch)) continue;                                  // committed on main itself
     if (branch && dlvRows.some(d => d.branch === branch && d.state !== 'done')) continue;
-    if (branch && isAncestor(wt, e.data?.head || branch, main, git)) continue;   // merged
+    // merge-credit MC1: the scan's one answer (branches.mjs runOnMain), whoever landed it; no commit of its own leaves nothing off main
+    const g = facts?.runs?.[r.id];
+    if (branch && (runOnMain(g, r) || g?.on_main === 'none')) continue;
     rows.push({ id: r.id, kind: 'run', lane: r.data.lane ?? null, stage: r.data.stage ?? null, branch, worktree: fwd(wt) || null,
       review: rk, ended: e.ts, hours: age(now, e.ts), why: branch ? 'DONE, branch not on main' : 'DONE, worktree gone or unreadable: branch unknown' });
   }
   return rows;
 }
 
-function ended(runs, { now }) {
+function ended(runs, { now, facts }) {
   const rows = [];
   for (const r of runs) {
     const e = endOf(r);
     if (!e || now - Date.parse(e.ts) > WINDOW_H * H) continue;
     const bad = r.state === 'lost' || r.state === 'killed' || (r.state === 'exited' && BAD_END.includes(e.data?.outcome));
-    if (!bad) continue;
+    if (!bad || runOnMain(facts?.runs?.[r.id], r)) continue;   // merge-credit MC1: a bad end whose work is on main landed, nothing waits
     const stage = r.data.stage ?? null;
     const next = runs.find(x => x.id !== r.id && x.data.lane === r.data.lane && (x.data.stage ?? null) === stage && Date.parse(x.created) >= Date.parse(e.ts));
     if (next) continue;
@@ -152,12 +154,12 @@ export function digest(stateDir, project = {}, { now = Date.now(), git = makeGit
   const runs = items.filter(i => i.kind === 'run' && isWork(i.data));
   let dlvRows = dlv;
   if (!dlvRows) dlvRows = deliverablesView({ stateDir, project, now, git }).rows;   // a git failure is an unknown row there, never a throw
-  const main = deliverableConfig(project).main;
+  const facts = readBranches(stateDir);
   const sections = {
-    finished: [...finished(runs, dlvRows, { now, git, main, cited: actedOn(items) })],
+    finished: [...finished(runs, dlvRows, { now, git, facts, cited: actedOn(items) })],
     queued: queued(items.filter(i => i.kind === 'run'), { evalAfter: evalAfter || makeEval(stateDir, { git }), ready: (ready ||= readiness(stateDir, { now })) }),
     questions: questions(items, { now, byId: st.items, bare: homeOf(stateDir)?.bare_home }),
-    ended: ended(runs, { now }),
+    ended: ended(runs, { now, facts }),
     directives: directives(items, { now }),
     ci: ciRed({ ...project, state: stateDir }, { now, st }),
   };
