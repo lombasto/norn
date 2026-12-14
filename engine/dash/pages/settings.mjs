@@ -180,18 +180,21 @@ function computers(s, ctx) {
       <input type="text" data-home-name="${esc(h.home)}" data-orig="${esc(v)}" value="${esc(v)}" placeholder="no name: shows ${esc(h.home)}" maxlength="24" pattern="[A-Za-z0-9 _\-]{1,24}" autocomplete="off" spellcheck="false" aria-label="name of home ${esc(h.home)}">
       <span class="small mute">${h.joined_at ? `joined ${esc(fmtTime(h.joined_at, ctx.now))} · ` : ''}${when(h)}</span></div>`; };
   return `<div class="home-names" id="sync-homes"><b>Computers</b> <span class="help">the names travel with the ledger; the id stays the key (branch, records, run ids)</span>
-    ${rows.map(row).join('')}<span><button class="ghost" data-act="home-names-save">Save names</button></span><pre class="small sync-out" id="sync-names-out" role="status">${esc(ctx.syncOut?.names ?? '')}</pre></div>`;
+    ${rows.map(row).join('')}<span><button class="ghost" data-act="home-names-save" data-project="${esc(ctx.project)}">Save names</button></span><pre class="small sync-out" id="sync-names-out" role="status">${esc(ctx.syncOut?.names ?? '')}</pre></div>`;
 }
 /** Save names: each changed name -> POST /api/sync/name { project, home, name } (a failed post, 404 included, shows its error line) */
 export const acts = {
   'home-names-save': async (b, { S, post, render }) => {
-    const o = document.getElementById('sync-names-out'), ch = [...document.querySelectorAll('[data-home-name]')].filter(i => i.value.trim() !== i.dataset.orig);
+    const project = b.dataset.project, o = document.getElementById('sync-names-out');
+    if (b.disabled || project !== S.project) return;
+    const ch = [...document.querySelectorAll('[data-home-name]')].map(i => [i, i.value.trim()]).filter(([i, name]) => name !== i.dataset.orig);
     if (!ch.length) { o.textContent = 'No change.'; return; }
-    o.textContent = 'Saving ...';
+    b.disabled = true; o.textContent = 'Saving ...';
     try {
-      for (const i of ch) await post('/api/sync/name', { project: S.project, home: i.dataset.homeName, name: i.value.trim() });
+      for (const [i, name] of ch) { await post('/api/sync/name', { project, home: i.dataset.homeName, name }); i.dataset.orig = name; }
+      if (S.project !== project) return;
       o.textContent = S.syncOut.names = 'Saved; the other home sees it at its next fetch (doorbell: at once).'; render();
-    } catch (e) { o.textContent = e.message; }
+    } catch (e) { o.textContent = e.message; } finally { b.disabled = false; }
   },
 };
 function syncPane(x, d, ctx = {}) {
@@ -205,7 +208,7 @@ function syncPane(x, d, ctx = {}) {
     const lag = (s.homes || []).map(h => `<li>home <b>${esc(h.home)}</b> <span class="mute">last record ${esc(ago(lagOf(h, ctx.now)))} ago${h.ahead_s ? ` · ${esc(ago(h.ahead_s))} not merged here yet` : ''}</span></li>`).join('');
     return wrap(`<div class="sl"><b>This machine</b> <span class="tag">machine</span> ${st} ${s.doorbell ? chip('ok', 'doorbell on') : chip('idle', 'doorbell off')}
       <span class="help">${s.home ? `${pub} · ${fetched}` : 'Solo: this project is built on this machine only. Set up / join below makes it a home.'}</span>
-      ${lag ? `<ul class="small">${lag}</ul>` : ''}${s.home ? computers(s, ctx) : ''}</div>
+      ${lag ? `<ul class="small">${lag}</ul>` : ''}${s.home ? computers(s, { ...ctx, project: d.project }) : ''}</div>
      <div class="sc sync-form"><label>Ledger remote <input type="text" id="sync-remote" value="${esc(s.remote ?? '')}" placeholder="URL of your private ledger repo" autocomplete="off" spellcheck="false"${s.home_id ? ' disabled title="one ledger repo: move it by hand (docs/MULTI-HOME.md)"' : ''}></label>
       <label>Doorbell topic <input type="password" id="sync-topic" placeholder="${s.doorbell ? 'set (hidden)' : 'not set'}" autocomplete="off"></label>
       <button class="ghost" data-act="sync-ledger" data-version="${esc(s.version ?? '')}">Save</button>${out('ledger')}</div>`, 'sync home ledger remote doorbell topic publish fetch lag solo');
