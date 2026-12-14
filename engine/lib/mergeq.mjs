@@ -347,7 +347,7 @@ export function pickBatch(rows, { cfg, mq, stateDir, locksDir, projectDir = null
     let block;
     try { block = door(r, sha); } catch (e) { skip(r, 'slop', `the slop check of ${s7(sha)} failed: ${String(e.message).split(/\r?\n/)[0]}`); continue; }
     if (block) { skip(r, 'slop', `${block} slop BLOCK finding(s) at ${s7(sha)}: fix or waive them`); continue; }
-    pick.push({ id: r.id, branch: r.branch, lane: r.lane, sha, staged: !!live });
+    pick.push({ id: r.id, branch: r.branch, lane: r.lane, run: r.run ?? null, sha, staged: !!live });
   }
   return pick;
 }
@@ -597,9 +597,11 @@ async function mergeqPass({ stateDir, project = {}, locksDir, git = makeGit(), n
       if (res.status === 'pinned') {
         m2.red = { ...m2.red, [res.culprit.id]: res.culprit.sha };
         out.fix = fixAsk(stateDir, rec, res, { cfg, git });
-        rec.culprit = { id: res.culprit.id, branch: res.culprit.branch, sha: res.culprit.sha, fix: out.fix.brief };
+        rec.culprit = { id: res.culprit.id, branch: res.culprit.branch, sha: res.culprit.sha, run: res.culprit.run, fix: out.fix.brief };
         // DWARVES S2 R7: the pinned red is the culprit's run's (the batch file keeps it too: a record that fails loses only the run's count)
-        try { noteRed(stateDir, res.culprit.run, { dlv: res.culprit.id, gate: rec.gate, sha: res.culprit.sha }); } catch { /* the batch record holds the culprit */ }
+        if (rec.culprit.run) {
+          try { noteRed(stateDir, rec.culprit.run, { dlv: rec.culprit.id, gate: rec.gate, sha: rec.culprit.sha }); } catch { /* the batch record holds the culprit */ }
+        }
       }
       writeJ(mqStateFile(stateDir), m2);
       let prefix = allowedPrefix(stateDir, rec, res.green_prefix, cfg.review), proof;

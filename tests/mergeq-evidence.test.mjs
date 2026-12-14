@@ -3,12 +3,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { record } from '../engine/lib/records.mjs';
-import { mergeqRun } from '../engine/lib/mergeq.mjs';
+import { record, readEvents, recordsFile } from '../engine/lib/records.mjs';
+import { mergeqRun, loadBatch } from '../engine/lib/mergeq.mjs';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
 
 test.after(cleanTmp);
-function fixture() {
+function fixture(owned = false) {
   const root = mkTmp('mq-proof-'), repo = path.join(root, 'repo'), stateDir = path.join(root, 'state', 'p');
   const lanes = ['a', 'b'], tips = ['0', ...lanes].map(x => x.repeat(40)), merges = ['1', '2'].map(x => x.repeat(40));
   // Two clean branches one commit ahead. The synthetic scratch has one distinct merge commit per member.
@@ -28,8 +28,13 @@ function fixture() {
     if (cmd === 'show') return null;
     return '';
   };
+  let producer = null;
+  if (owned) {
+    producer = record(stateDir, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'fake', lane: 'b', stage: 'S1', brief: 'x', worktree: repo } }, { views: false }).id;
+    record(stateDir, { kind: 'run', ev: 'end', id: producer, by: 'launcher', data: { outcome: 'done', exit: 0 } }, { views: false });
+  }
   lanes.forEach((lane, i) => record(stateDir, { kind: 'deliverable', ev: 'create', by: 'controller',
-    data: { repo, branch: `feat/${lane}`, lane, tip: tips[i + 1], delivers: lane, done_utc: new Date().toISOString() } }, { views: false }));
+    data: { repo, branch: `feat/${lane}`, lane, tip: tips[i + 1], delivers: lane, done_utc: new Date().toISOString(), ...(i && producer ? { run: producer } : {}) } }, { views: false }));
   const project = { name: 'p', root: repo, state: stateDir, deliverables: { receipts: [] }, merge: { gate: { cmd: 'check', fast: true } }, policy: { slop: { enabled: false } } };
   const refuse = i => record(stateDir, { kind: 'deliverable', id: `DLV-${i}`, ev: 'refuse', by: 'controller', data: { tip: tips[i], why: 'hold' } }, { views: false });
   const run = check => mergeqRun({ stateDir, project, git, gateRunner: async (gate, { log }) => {
@@ -37,8 +42,20 @@ function fixture() {
     fs.writeFileSync(log, prefix);
     return { ok: check(prefix), log };
   } });
-  return { run, refuse, project };
+  return { run, refuse, project, producer, stateDir };
 }
+
+test('a pinned B keeps its producing run and records one red, or none for hand delivery', async () => {
+  for (const owned of [true, false]) {
+    const { run, producer, stateDir } = fixture(owned);
+    await run(prefix => prefix === 'a');
+    const batch = loadBatch(stateDir, 1), reds = readEvents(recordsFile(stateDir, 'run')).filter(e => e.ev === 'red');
+    assert.equal(batch.culprit.id, 'DLV-2');
+    assert.equal(batch.members[1].run, producer);
+    assert.equal(batch.culprit.run, producer);
+    assert.deepEqual(reds.map(e => [e.id, e.data.dlv, e.data.gate, e.data.sha]), owned ? [[producer, 'DLV-2', 'check', batch.culprit.sha]] : []);
+  }
+});
 
 test('a green A+B cannot send red A to MERGE after B is refused', async () => {
   const { run, refuse } = fixture();
