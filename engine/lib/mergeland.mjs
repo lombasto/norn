@@ -23,7 +23,7 @@ import { record, loadState, laneName, idNum as runNum } from './records.mjs';
 import { readSync, writeSync } from './claims.mjs';
 import { isWork } from './gate.mjs';
 import { isMergeRun } from './checkins.mjs';
-import { pathGate } from './lanepaths.mjs';
+import { pathGate, pathDrop } from './lanepaths.mjs';
 import { slopOn, autoMergeOn, checkWaitMin } from './policy.mjs';
 import { doorCheck, doorWhy, doorWarns } from './slop/door.mjs';
 import { noteMqWhy } from './mqwhy.mjs';
@@ -185,11 +185,15 @@ export function openPrs(o) {
   if (!slug) return all(`the ${remote} remote of ${fwd(repo)} is no GitHub repo: no PR can be opened`);
   const head = git(wt, ['rev-parse', 'HEAD']).trim();
   const dlvs = stateDir ? Object.values(loadDeliverables(stateDir)) : [], look = stateDir ? lookInputs(stateDir) : null;
+  // The fetched branch may differ from the worktree the run judged. Only an explicit hand landing can reopen dropped work.
+  const dropped = run && droppedIn(dlvs, { repo, main, remote }, git);
   return branches.map(branch => {
     const res = (status, why, x = {}) => ({ branch, status, why, ...x });
     git(wt, ['fetch', '--quiet', remote, `+refs/heads/${main}:refs/remotes/${remote}/${main}`, `+refs/heads/${branch}:refs/remotes/${remote}/${branch}`], { allowFail: true });
     const tip = git(wt, ['rev-parse', '--verify', '--quiet', `refs/remotes/${remote}/${branch}`], { allowFail: true })?.trim();
     if (!tip) return res('refused', `${branch} is not on ${remote}: push the lane branch first`);
+    const drop = dropped && dropped({ branch, tip });
+    if (drop) return res('refused', drop, { held: 'dropped' });
     // judged by the lane's own commits (non-merge, past main), never by a merge base: once the merge queue merged main into the branch
     // (mergeq autoUpdate) during the MERGE run, the tested merge and the tip have two merge bases and git may name the one on main
     // (solve-shack RUN-128). A merge commit brings main (or another branch's commits, which count on their own): never lane work itself
@@ -316,14 +320,14 @@ export function followerPrs(p, state, { git = makeGit(), gh, door, lane = null }
     if (!gate?.tip) continue;
     const { run: r, branch, wt, tip, ruling } = gate, was = memo[branch], ruled = ruling ? { ruling } : {};
     if (was?.tip === tip && was.status !== 'refused') continue;
-    const d = dlvs.findLast(x => x.state === 'open' && x.data.branch === branch && sameRepo(x.data.repo, cfg.repo)), row = d && { ...verdictRow(d), branch, repo: d.data.repo, tip };
-    const vh = row && verdictHold(row, cfg.review), dw = row && !vh ? dropped(row) : null, hold = vh || (dw && { kind: 'dropped', why: dw });
+    const d = dlvs.findLast(x => x.state === 'open' && x.data.branch === branch && sameRepo(x.data.repo, cfg.repo));
+    const vh = d && verdictHold(verdictRow(d), cfg.review), dw = !vh && pathDrop(gate, dlvs, dropped), hold = vh || (dw && { kind: 'dropped', why: dw });
     if (hold) { if (!(was?.tip === tip && was.why === hold.why)) out.push({ branch, status: 'refused', why: hold.why, lane: name, run: r.id, ...ruled }); memo[branch] = { tip, status: 'refused', why: hold.why }; skips[branch] = { tip, kind: hold.kind, why: hold.why }; continue; }
     const [x] = openProjectPrs(p, { wt, branches: [branch], run: r.id, git, ...(gh ? { gh } : {}), ...(door !== undefined ? { door } : {}) });
     if (!(was?.tip === tip && was.why === x.why)) out.push({ ...x, lane: name, run: r.id, ...ruled });
     memo[branch] = { tip, status: x.status, why: x.why, ...(x.url ? { url: x.url } : {}) };
     const unpushed = /is not on .*push the lane branch/.test(x.why);
-    skips[branch] = x.status !== 'refused' ? (x.held === 'look' ? { tip, kind: 'look', why: x.auto_why } : null) : { tip, kind: unpushed ? 'unpushed' : /slop/i.test(x.why) ? 'slop' : 'failed', why: unpushed ? `not pushed at ${tip.slice(0, 7)}: the tick's path to main pushes it, then its PR opens` : `PR not opened: ${x.why}` };
+    skips[branch] = x.status !== 'refused' ? (x.held === 'look' ? { tip, kind: 'look', why: x.auto_why } : null) : { tip, kind: x.held || (unpushed ? 'unpushed' : /slop/i.test(x.why) ? 'slop' : 'failed'), why: unpushed ? `not pushed at ${tip.slice(0, 7)}: the tick's path to main pushes it, then its PR opens` : `PR not opened: ${x.why}` };
   }
   writeSync(state, 'prs', memo);
   noteMqWhy(state, skips, { by: 'pr' });

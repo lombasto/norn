@@ -167,9 +167,14 @@ export const verdictRow = it => ({ id: it.id, done_tip: doneTipOf(it), verdict: 
 export function droppedIn(dlvs, cfg, git = makeGit()) {
   const gone = dlvs.filter(d => d.state === 'dropped' && doneTipOf(d));
   if (!gone.length) return () => null;
-  const main = refTip(cfg.repo, cfg.main, { remote: cfg.remote, git }), anc = (a, b) => isAncestor(cfg.repo, a, b, git);
+  let main;
+  const anc = (a, b) => a === b || isAncestor(cfg.repo, a, b, git);
   return r => {
-    const tip = r.tip || r.done_tip, d = tip && gone.find(x => x.id !== r.id && x.data.branch === r.branch && sameRepo(x.data.repo, r.repo || cfg.repo) && anc(doneTipOf(x), tip) && !(main && anc(doneTipOf(x), main)));
+    const tip = r.tip || r.done_tip, d = tip && gone.find(x => {
+      if (x.id === r.id || x.data.branch !== r.branch || !sameRepo(x.data.repo, r.repo || cfg.repo) || !anc(doneTipOf(x), tip)) return false;
+      if (main === undefined) main = refTip(cfg.repo, cfg.main, { remote: cfg.remote, git });
+      return !main || !anc(doneTipOf(x), main);
+    });
     return d ? `holds ${d.id}'s dropped work at ${doneTipOf(d).slice(0, 7)} (${lastEv(d, ['drop'])?.data?.why ?? 'dropped'}): start the lane again from ${cfg.main}, or reopen ${d.id}` : null;
   };
 }
