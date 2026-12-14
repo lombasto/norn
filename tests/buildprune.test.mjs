@@ -8,6 +8,7 @@ import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { record, loadState } from '../engine/lib/records.mjs';
 import { applySettings } from '../engine/lib/policy.mjs';
+import { hbPath } from '../engine/lib/runs.mjs';
 import { main } from '../engine/bin/norn.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 import { fastRepo } from './helpers/git-fast.mjs';
@@ -218,7 +219,8 @@ test('BP2 (c) the same lane at 23 h: the tick keeps it; prunePlan with apply and
 
 test('BP2 (d) running, queued, paused, landing and claimed lanes, each 3 days old: all kept by the tick', async () => {
   const { tickPrune } = await bp(), f = fx(), T = 3 * D, wts = Object.fromEntries(['run1', 'q1', 'pz', 'land1', 'cl'].map(n => [n, f.lane(n, undefined, T)]));
-  f.rec({ kind: 'run', ev: 'start', by: 'launcher', data: runData('run1', wts.run1) }, T);
+  const r1 = f.rec({ kind: 'run', ev: 'start', by: 'launcher', data: runData('run1', wts.run1) }, T).id;   // started 3 days ago, its heartbeat fresh: live
+  fs.mkdirSync(path.join(f.S, 'hb'), { recursive: true }); fs.writeFileSync(hbPath(f.S, r1), '');
   f.rec({ kind: 'run', ev: 'queue', by: 'launcher', data: runData('q1', wts.q1) }, T);
   const p = f.rec({ kind: 'run', ev: 'start', by: 'launcher', data: runData('pz', wts.pz) }, T).id;
   f.rec({ kind: 'run', ev: 'pause', id: p, by: 'controller', data: { mail: 'MAIL-1', intent: { kind: 'paused', hand: true }, why: 'wait' } }, T);

@@ -220,7 +220,7 @@ test('BP2 (n) a reader that throws: one tick.log line prune: <message>, a normal
   const { state, base } = limitBase('meta-tickprunethrow-');
   const r = tick({ ...base, project: { ...base.project, build_dirs: ['target'] }, reason: 'schedule', prune: { load: () => { throw new Error('no read'); } } });
   assert.equal(r.code, 0);
-  assert.deepEqual(logOf(state).filter(l => /prune/.test(l)).map(l => l.replace(/^\S+ /, '')), ['tick demo: prune: no read']);
-  assert.match(logOf(state).filter(l => / phases /.test(l)).at(-1), / prune=\d+|phases total=/);
+  assert.deepEqual(logOf(state).filter(l => /: prune: /.test(l)).map(l => l.replace(/^\S+ /, '')), ['tick demo: prune: no read']);
+  assert.equal(logOf(state).filter(l => / phases total=/.test(l)).length, 1, 'the tick ends with its phases line');   // prune's lap is under 1 ms here: left out
   await settle(state);
 });
