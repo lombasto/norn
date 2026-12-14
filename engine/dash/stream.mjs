@@ -201,9 +201,10 @@ export function createStreams({ pollMs = 1000, pulseMs = 15000, deriveMs = 60000
           const r = await readLines(f, mine[k], hub[k]);
           if (r.records.length) write(res, 'rec', { project: s.project, file: name, records: r.records }, null);
         }
-        write(res, 'hello', { at: new Date().toISOString(), boot }, encodeCursor({ ...hub }));
       }
-    } else write(res, 'hello', { at: new Date().toISOString(), boot }, encodeCursor({ ...h.cursor }));
+    }
+    // exclusive holds the hub cursor fixed through replay or reset, until this tab has its resume point.
+    write(res, 'hello', { at: new Date().toISOString(), boot }, encodeCursor(h.cursor));
   }
   /** every tab watching project refetches everything (the server rebuilt its store: what the tabs folded may be wrong) */
   const reset = project => { for (const h of hubs.values()) if (h.sources.some(s => s.project === project)) for (const c of h.clients) write(c.res, 'reset', { project, file: '*' }); };
