@@ -296,3 +296,13 @@ test('BP2 (o) the look: a lane idle 51 h has idle_h 51 in --json, its text line 
   assert.equal(JSON.parse(f.prune('--json').out).rows[0].idle_h, 51);
   assert.match(row(f.prune().out, 'idle1'), /would go \(idle 51 h\)$/);
 });
+
+test('BP2 (p) two lane records name one worktree: its folder goes only when both pass, and is listed once', async () => {
+  const { tickPrune, prunePlan } = await bp(), f = fx(), wt = f.lane('x', undefined, 25 * 60); f.lane('y', wt, 25 * 60);
+  f.rec({ kind: 'lane', ev: 'claim', id: 'L:y', by: 'controller', data: { until: new Date(Date.now() + 30 * 60000).toISOString(), why: 'mine' } });
+  const rows = prunePlan(f.proj(), { idleHours: 24 }).rows;
+  assert.equal(rows.length, 1); assert.match(rows[0].why, /^lane y names this worktree too: claimed by/);
+  assert.equal(tickPrune(f.proj(), f.S), null); assert.ok(has(path.join(wt, 'target')));
+  f.rec({ kind: 'lane', ev: 'release', id: 'L:y', by: 'controller', data: {} });
+  assert.match(tickPrune(f.proj(), f.S, { now: () => Date.now() + 2 * H }), /removed 1 build folder .* of lanes x$/); assert.ok(!has(path.join(wt, 'target')));
+});
