@@ -10,28 +10,37 @@ import { record } from '../engine/lib/records.mjs';
 import { main } from '../engine/bin/norn.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 import { fastRepo } from './helpers/git-fast.mjs';
+import { loadProject } from '../engine/lib/config.mjs';
 import { fromTemplate } from './helpers/git-template.mjs';
 
 const fwd = p => p.split(path.sep).join('/'), has = p => fs.existsSync(p), BIN = 4096;
 const FILES = { 'src/a.js': 'x\n', 'target2/b.txt': 'y\n', 'docs/target': 'z\n', 'vendor/lib.txt': 'v\n', '.gitignore': 'target/\n' };
-// a lane worktree: a copy of one committed repo, plus an untracked target/ of BIN bytes
+// a repository's own checkout (its .git a folder): a copy of one committed repo, plus an untracked target/ of BIN bytes
 const laneRepo = dest => {
   fromTemplate('bprune-lane', root => { fastRepo(root, [{ ref: 'main', msg: 'm', files: FILES }], { autocrlf: false }); }, dest);
   fs.mkdirSync(path.join(dest, 'target', 'debug'), { recursive: true }); fs.writeFileSync(path.join(dest, 'target', 'debug', 'app.bin'), Buffer.alloc(BIN));
   return dest;
 };
 const status = wt => spawnSync('git', ['-C', wt, 'status', '--porcelain'], { encoding: 'utf8', windowsHide: true }).stdout;
+// a lane worktree: its .git a file naming the git folder, as a linked worktree has (no git spawn per lane)
+const gitFile = wt => { const g = path.join(path.dirname(wt), path.basename(wt) + '.git'); fs.renameSync(path.join(wt, '.git'), g); fs.writeFileSync(path.join(wt, '.git'), `gitdir: ${fwd(g)}\n`); return wt; };
 const runData = (lane, wt) => ({ kind: 'worker', executor: 'claude', model: 'opus', effort: 'high', lane, stage: 'S1', worktree: fwd(wt) });
 const link = (to, at) => fs.symlinkSync(to, at, process.platform === 'win32' ? 'junction' : 'dir');
 
 function fx(dirs = ['target']) {
   const S = mkTmp('bprune-', 'proj'), base = path.dirname(path.dirname(S)), repo = laneRepo(path.join(base, 'repo')), pf = path.join(base, 'project.json');
   fs.writeFileSync(pf, JSON.stringify({ schema: 1, name: 'proj', title: 'P', root: fwd(repo), ...(dirs ? { build_dirs: dirs } : {}) }));
-  const rec = ev => record(S, ev, { views: false });
-  const lane = (name, wt = laneRepo(path.join(S, 'wt', name))) => { rec({ kind: 'lane', ev: 'create', id: `L:${name}`, by: 'controller', data: { name, worktree: fwd(wt) } }); return wt; };
-  const prune = (...a) => { const o = [], e = []; const code = main(['lane', 'prune', ...a, '--project', pf], { ...process.env, META_ROOT: fwd(base) }, x => o.push(x), x => e.push(x)); return { code, out: o.join('\n'), err: e.join('\n') }; };
+  const rec = (ev, min = 0) => record(S, ev, { views: false, now: () => new Date(Date.now() - min * 60000) });
+  // a lane, by default idle: one run of it ended `ago` minutes back (null: no run yet)
+  const lane = (name, wt = gitFile(laneRepo(path.join(S, 'wt', name))), ago = 30) => {
+    rec({ kind: 'lane', ev: 'create', id: `L:${name}`, by: 'controller', data: { name, worktree: fwd(wt) } }, ago ?? 0);
+    if (ago !== null) rec({ kind: 'run', ev: 'end', id: rec({ kind: 'run', ev: 'start', by: 'launcher', data: runData(name, wt) }, ago).id, by: 'launcher', data: { exit: 0, outcome: 'done' } }, ago);
+    return wt;
+  };
+  const pruneAs = (env, ...a) => { const o = [], e = []; const code = main(['lane', 'prune', ...a, '--project', pf], { ...process.env, META_ROLE: undefined, META_ROOT: fwd(base), ...env }, x => o.push(x), x => e.push(x)); return { code, out: o.join('\n'), err: e.join('\n') }; };
+  const prune = (...a) => pruneAs({ META_ROLE: 'owner' }, ...a), proj = () => loadProject(pf, { meta: fwd(base) });
   const log = () => (has(path.join(S, 'buildprune.jsonl')) ? fs.readFileSync(path.join(S, 'buildprune.jsonl'), 'utf8').trim().split('\n').map(l => JSON.parse(l)) : []);
-  return { S, repo, rec, lane, prune, log };
+  return { S, repo, rec, lane, prune, pruneAs, proj, log };
 }
 const row = (out, lane) => out.split('\n').filter(l => l.startsWith(lane + ' ')).join('\n');
 
@@ -125,4 +134,57 @@ test('(i) a lane name: that lane\'s rows only; an unknown name is refused, nothi
   assert.equal(r.code, 0); assert.equal(row(r.out, 'two'), ''); assert.ok(!has(path.join(a, 'target'))); assert.ok(has(path.join(b, 'target')));
   const u = f.prune('nosuch', '--apply');
   assert.equal(u.code, 2); assert.equal(u.out, ''); assert.match(u.err, /nosuch/); assert.ok(has(path.join(b, 'target')));
+});
+
+// BP1-r2: the controller's check of BP1 - each row a gap that let a folder go that should stay, or broke the command
+const caseless = () => { const d = mkTmp('bprune-case-'); fs.mkdirSync(path.join(d, 'x')); return has(path.join(d, 'X')); };
+test('(j) a folder named in another letter case than git tracks it: kept, git tracks files in it', { skip: !caseless() && 'the disk is case-sensitive' }, () => {
+  const f = fx(['TARGET']), wt = f.lane('idle1');
+  fs.writeFileSync(path.join(wt, 'target', 'a.txt'), 'a'); spawnSync('git', ['-C', wt, 'add', '-f', 'target/a.txt'], { windowsHide: true });
+  const r = f.prune('--apply');
+  assert.match(row(r.out, 'idle1'), /TARGET .*kept: git tracks files in it/); assert.ok(has(path.join(wt, 'target', 'a.txt')));
+});
+
+test('(k) .git in any letter case, as any segment, is refused with the entry named', async () => {
+  const { buildDirProblem } = await import('../engine/lib/buildprune.mjs');
+  for (const e of ['.GIT', '.Git/x', 'a/.git/b', 'a/.GIT']) { const w = buildDirProblem(e); assert.ok(w && w.includes(`"${e}"`), `${e}: ${w}`); }
+});
+
+test('(l) a lane with no state row is kept: its state is not known; --apply leaves its folder', async () => {
+  const { prunePlan } = await import('../engine/lib/buildprune.mjs');
+  const f = fx(), wt = f.lane('idle1'), none = () => [];
+  assert.match(prunePlan(f.proj(), { states: none }).rows[0].why, /its state is not known/);
+  prunePlan(f.proj(), { apply: true, by: 'test', states: none }); assert.ok(has(path.join(wt, 'target')));
+});
+
+test('(m) a state not on the list (new: no run yet) is kept, the row names the state', () => {
+  const f = fx(), wt = f.lane('nw', undefined, null), r = f.prune('--apply');
+  assert.match(row(r.out, 'nw'), /kept: the lane is new: /); assert.ok(has(path.join(wt, 'target')));
+});
+
+test('(n) an idle lane whose last run ended 5 min ago is kept for the quiet time; 20 min later it goes', async () => {
+  const { prunePlan } = await import('../engine/lib/buildprune.mjs');
+  const f = fx(); f.lane('idle1', undefined, 5);
+  assert.match(prunePlan(f.proj()).rows[0].why, /its last run ended 5 min ago \(a hand-off, a resume or a landing may follow\)/);
+  const later = prunePlan(f.proj(), { now: () => Date.now() + 15 * 60000 }).rows[0];
+  assert.equal(later.act, 'goes', later.why);
+});
+
+test('(o) no --as and no META_ROLE: a usage error, nothing listed; --as controller --apply records by controller', () => {
+  const f = fx(), wt = f.lane('idle1'), r = f.pruneAs({});
+  assert.equal(r.code, 2); assert.equal(r.out, ''); assert.match(r.err, /no role: pass --as <role> or set META_ROLE/);
+  assert.equal(f.pruneAs({}, '--as', 'controller', '--apply').code, 0); assert.ok(!has(path.join(wt, 'target')));
+  assert.deepEqual(f.log().map(x => x.by), ['controller']);
+});
+
+test('(p) the size walk skips an entry that is gone: no throw, at least the other files\' bytes', async () => {
+  const { dirSize } = await import('../engine/lib/buildprune.mjs');
+  const d = mkTmp('bprune-size-'); fs.writeFileSync(path.join(d, 'a'), 'x'.repeat(10)); fs.writeFileSync(path.join(d, 'gone'), 'x'.repeat(5));
+  const io = { ...fs, lstatSync: p => { if (path.basename(p) === 'gone') throw Object.assign(new Error('gone'), { code: 'ENOENT' }); return fs.lstatSync(p); } };
+  assert.deepEqual(dirSize(d, undefined, io), { bytes: 10, more: true });
+});
+
+test('(q) a lane record that names another repository\'s own checkout: kept, --apply leaves it', () => {
+  const f = fx(), other = f.lane('other', laneRepo(path.join(f.S, 'other'))), r = f.prune('--apply');
+  assert.match(row(r.out, 'other'), /kept: a repository's own checkout, not a lane worktree/); assert.ok(has(path.join(other, 'target')));
 });
