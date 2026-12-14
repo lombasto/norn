@@ -23,6 +23,7 @@ import { killTree, killTreeAsync } from './killtree.mjs';
 import { projectStates, briefStats, scopeFiles, redoOf } from './runfacts.mjs';
 import { parseReady } from './ready.mjs';
 import { usageRefusal, onAccount, isMergeStage, isLandingStage, isPrFix, fixesMain } from './usageguard.mjs';
+import { isApi as apiBilling } from './billing.mjs';
 import { fixFacts } from './prcache.mjs';
 import { authRefusal, probeAuth, matchExcerpt } from './authguard.mjs';
 import { limitRefusal, openLimits, limitFallback, limitModelOf } from './limitgate.mjs';
@@ -976,6 +977,8 @@ function collideTerm(spec, q, cache, now, order, rings) {
   return j && { held: j.held.length ? j.held : null, j };
 }
 
+// Plan pacing is a queue rule. The API dollar ceiling binds every start billed to this account.
+const accountRefusal = (o, now = o.now) => onAccount(infoOf(o)) ? usageRefusal(o, o.state, { now }) : null;
 function queueImmediate(o) {
   const { queue: _q, ...rest } = o, staleMs = rest.staleMs ?? STALE_MS;
   const mh = heldTrees(rest, staleMs).find(h => !h.own);
@@ -986,14 +989,14 @@ function queueImmediate(o) {
   if (dw) return { ...queueRun(rest), queued: true, why: dw };
   const ahead = queuedAhead(rest);
   if (ahead.length) return { ...queueRun(rest), queued: true, why: aheadWords(ahead) };
-  const refused = limitRefusal(rest.state, rest, { now: rest.now }) || (onAccount(infoOf(rest)) ? usageRefusal(rest, rest.state) : null) || authGate(rest) || resourceGate(rest, rest.resources || sampleResources, inMergeSlot(rest, staleMs));
+  const refused = limitRefusal(rest.state, rest, { now: rest.now }) || accountRefusal(rest) || authGate(rest) || resourceGate(rest, rest.resources || sampleResources, inMergeSlot(rest, staleMs));
   if (refused) return { ...queueRun(rest), queued: true, why: refused };
   try { return startRun(rest); } catch (e) { if (!(e instanceof RunRefused) || e.code !== 4) throw e; return { ...queueRun(rest), queued: true, why: e.message }; }
 }
 
 function gateDirectStart(o) {
   if (o.fromQueue) return null;
-  const lr = limitRefusal(o.state, o, { now: o.now });
+  const lr = limitRefusal(o.state, o, { now: o.now }) || (apiBilling(o.budget) && accountRefusal(o));
   if (lr) throw new RunRefused(lr, 4);
   const ahead = queuedAhead(o);
   if (ahead.length) throw new RunRefused(`${aheadWords(ahead)} (norn run --queue joins the queue)`, 4);
@@ -1517,7 +1520,7 @@ function walkQueue(state, { now = Date.now(), act = null, resources = sampleReso
     if (holdsStarts(paused)) row.terms.push(pauseTerm(paused));
     const info = infoOf(spec), caps = info?.caps || [], staleMs = spec.staleMs ?? STALE_MS;
     row.account = onAccount(info);   // GAP-1 (holds.mjs): "every queued Claude run held" counts the rows the usage guard applies to
-    const usage = row.account ? usageRefusal(spec, state) : null;   // CHECKIN-V2 piece 0: the weekly guard + RATE_OK, like a dispatch (waits)
+    const usage = accountRefusal(spec, now);
     if (usage) row.terms.push(`usage: ${usage}`);
     const lim = limitRefusal(state, spec, { limits: (L ??= openLimits(state, { now })) });   // META-LIMIT-GATE: waits for the reset, holds no cap
     if (lim) row.terms.push(lim);
