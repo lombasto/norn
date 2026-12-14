@@ -25,7 +25,7 @@ export function schedJobs(machine, base, budget = {}) {
 // `norn sched install | remove`: the task of THIS name -> the lines to print; an install of a job at 0 min removes its task
 export function schedApply(op, a, o, kind, io = realIo) {
   const task = `scheduler ${kind} '${o.name}'`;
-  if (op === 'install' && o.interval_min) { a.install(o, io); return [`${task} installed (every ${o.interval_min} min)`]; }
+  if (op === 'install' && o.interval_min !== 0) { a.install(o, io); return [`${task} installed (every ${o.interval_min} min)`]; }
   // Cron checks presence in the same verified table it edits, never a best-effort status probe.
   const removed = a.remove(o, io, { ifInstalled: true });
   if (op === 'install') return [removed ? `${task} removed (every 0 min: off)` : `${task}: off (every 0 min)`];

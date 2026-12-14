@@ -210,6 +210,11 @@ Only when main moved does it fetch main, record the merged PRs and start the que
 waits on a merge starts about a minute after it, not at the next tick. `beat_min: 0` turns the beat off; run `sched install`
 again after changing it. `norn doctor` warns when the tick is installed and the beat is not.
 
+On Linux with `scheduler.kind: "cron"`, use whole minutes. Cron steps restart each hour or day, so Norn uses them only
+when the interval divides that period evenly. For other intervals (including 45 and 90 minutes), cron checks every minute
+and starts Norn only when the number of minutes since the Unix epoch is a multiple of the interval. Run `sched install`
+again to replace an older schedule. Norn leaves the crontab untouched if it cannot read it or confirm that none exists.
+
 It refuses while a cap in `local/budget.json` is unset (one line says how to set them). `node engine/bin/norn.mjs sched show`
 prints the files it would install and `tick installed: yes|no`, `beat installed: yes|no`. `sched remove` takes both out
 again.
