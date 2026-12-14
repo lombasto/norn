@@ -128,6 +128,8 @@ A lane whose branch is predicted to conflict with another home's open branch car
   changed files and its branch. Another home's dispatch that wants the same item or branch is refused; one whose scope overlaps is
   queued with a hold such as "scope overlaps b/slop: engine/lib/slop/**". A brief without a `Scope:` line claims the whole repo. Claims
   are renewed every 10 minutes; a claim whose renewals stop goes stale, and the owner may take it over: `norn claim take b/slop --project demo`.
+  A home must see the same claim nonce and renewal counter for the full lease plus grace on its own clock. Renewing or reclaiming
+  the lane restarts that clock, even if the observer missed the release. A takeover rechecks both values before deleting the claim.
   `norn claim list` shows every claim; `norn claim allow a/x b/y --project demo` lets two claims overlap.
   The tick releases a home's own claim when its lane is done or archived, or, with no run live or queued on the lane, when the lane's
   work has landed (merged on main, or a `norn runs landed` ruling) or the lane has had no run for longer than the lease. The digest's
