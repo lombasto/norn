@@ -142,7 +142,7 @@ test('a stage whose runs made no commit (base = head) keeps its last run word, i
 // that head a commit of main. The branches scan's own count (runs[RUN-n].own) says it built nothing: its stage keeps its word.
 const MAINC = 'c0ffee0c0ffee0c0ffee0c0ffee0c0ffee0c0ffe';
 const took = (out, own, scan = {}) => { const n = node(['run:RUN-1', 'run:RUN-2'], ['S1 plan', 'S2 build']);
-  return derive(n, worldOf({ now: NOW, items: Object.fromEntries([S1, ended('RUN-2', 'S2', out, { head: MAINC })].map(x => [x.id, x])), own, scan })); };
+  return derive(n, worldOf({ now: NOW, items: Object.fromEntries([S1, ended('RUN-2', 'S2', out, { head: MAINC })].map(x => [x.id, x])), shas: { [MAINC]: true }, own, scan })); };
 test('S2 (RM-b-89): a stopped stage whose run took main (base other than head, the head on main) and has no commit of its own keeps its word stopped: no landed words, and the item\'s stuck row is not cleared by it', () => {
   for (const out of ['stopped', 'handoff']) {
     const d = took(out, { 'RUN-2': 0 }), s2 = d.stages.find(s => s.key === 'S2');
@@ -160,10 +160,10 @@ test('S2 (RM-b-89): the same run with one commit of its own reads done (landed a
     assert.deepEqual([d.row, d.status], [11, 'shipped'], out); assert.equal(d.stuck.stopped_row, 0, out);
   }
 });
-test('merge-credit MC1: the same run with no line in the scan has no answer that its work is on main: it keeps its word', () => {
+test('S2 (RM-b-89): the same run with no line in the scan reads as today (landed)', () => {
   for (const own of [{}, () => null, undefined]) {
     const d = took('stopped', own), s2 = d.stages.find(s => s.key === 'S2');
-    assert.deepEqual([s2.state, s2.landed], ['stopped', undefined]); assert.deepEqual([d.row, d.status], [10, 'building']);
+    assert.deepEqual([s2.state, s2.landed?.how], ['done', 'c0ffee0c on main']); assert.deepEqual([d.row, d.status], [11, 'shipped']);
   }
 });
 

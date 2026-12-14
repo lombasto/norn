@@ -111,7 +111,7 @@ const spanOf = r => { const h = r.history || [], s = h.find(x => x.ev === 'start
   return { run: r.id, from: s?.ts ?? r.created, to: r.state === 'running' ? null : e?.ts ?? null, state: runWord(r) }; };
 // stage-landed S1 (DIR-b-36): a run that ended without DONE (stopped / handoff / no-result: often only because a waiver or the push was the
 // controller's) whose work then reached main LANDED - its stage reads done. The world's facts, in order: its work is on main (branches.mjs
-// runOnMain over the scan's fact, W.scan: by any route, merge-credit MC1), else a deliverable of its lane
+// runOnMain: the scan's fact, W.scan, by any route, merge-credit MC1; no scan line: its end head on main, W.sha), else a deliverable of its lane
 // merged after it ended (a lane carries stages one after another: an EARLIER merge says nothing of a later stage). ts = the merge
 // (the head's: just after the end, its time unknown) for the stuck fold. Round 2: only a stage that BUILT something may land (built:
 // one of its runs made a commit, stuck.mjs madeCommit). A run with no commit of its own ends on main when its worktree sat there, or on
@@ -132,7 +132,7 @@ const landedRun = (r, built, on, branches, W) => {
 // its work on main is the answer of the stage's last run that built (MC1: a later run with no commit of its own leaves that answer standing)
 const landedStages = (runs, branches, W) => { const last = new Map();
   for (const r of runs.filter(r => !QUEUED.includes(r.state)).sort((a, b) => runTs(a) - runTs(b))) { const k = `${r.data?.lane || ''}/${stageOf(r)}`, p = last.get(k), made = madeCommit(r, W.own(r.id));
-    last.set(k, { r, built: p?.built || made, on: made === false ? p?.on ?? null : runOnMain(W.scan(r.id), r) }); }
+    last.set(k, { r, built: p?.built || made, on: made === false ? p?.on ?? null : runOnMain(W.scan(r.id), r, W.sha) }); }
   return new Map([...last.values()].map(({ r, built, on }) => [r.id, landedRun(r, built, on, branches, W)]).filter(x => x[1])); };
 // road-match S2 (RM-b-104 read building 7/9 with all its work on main): a further round (S2b-r2, S2b-r3) is a run of its stage, not a
 // stage of its own - the row is S2b, so the declared row S2b is carried; the round mark is stuck.mjs stageKey's, the one rule of both folds
@@ -419,9 +419,11 @@ export function world({ stateDir, project = {}, now = Date.now(), git = makeGit(
     }
     for (const x of ask) shaMemo[x] = fullOf[x] ? on[fullOf[x]] : null;
   };
+  // stage-landed S1: + the head every run ended on without DONE (runOnMain asks it of a run the scan has no line for): one batch, never a git per stage
+  const heads = () => [...Object.values(st.items), ...away].filter(r => r.kind === 'run' && r.state === 'exited' && r.end?.outcome !== 'done' && r.end?.head).map(r => r.end.head);
   const shas = x => {
     if (x in shaMemo) return shaMemo[x];
-    if (firstAsk) { firstAsk = false; resolve([...linked(), ...shaLinks, x]); } else resolve([x]);
+    if (firstAsk) { firstAsk = false; resolve([...linked(), ...shaLinks, ...heads(), x]); } else resolve([x]);
     return shaMemo[x];
   };
   const docs = p => fs.existsSync(path.isAbsolute(p) ? p : path.join(project.root || path.dirname(path.resolve(stateDir)), p));
