@@ -64,6 +64,7 @@ import { lateNotice, cleanMin } from './pause.mjs';
 import { pauseFiles, readPause, stopsTick, stopsCheckins } from './pausemode.mjs';
 import { dropEnded } from './ratelift.mjs';
 import { tickSavings } from './savings.mjs';
+import { tickPrune } from './buildprune.mjs';
 import { fedOf } from './claimsref.mjs';
 import { fireDue } from './chatevents.mjs';
 import { listClaims, localClaims, renewWork, releaseWork, dropAllows, observeClaims, isStale, readSync, writeSync, updateSync, claimLeader, leaderKey } from './claims.mjs';
@@ -84,7 +85,7 @@ export const tickLog = (state, msg) => { try { fs.appendFileSync(path.join(state
 // and the stuck sweep (STATUS's lane lines read its tree)
 export const CAN_WAIT = new Set([
   // timed readings and refreshes behind their own marks (once a window, a day, an hour, 10 min): the next tick finds them still due
-  'derelicts', 'slop', 'models', 'tests', 'speed', 'code', 'bench', 'branches', 'overlap', 'savings',
+  'derelicts', 'slop', 'models', 'tests', 'speed', 'code', 'bench', 'branches', 'overlap', 'savings', 'prune',
   // starts by code the next tick derives again: a follower's PR, the fixer, a deploy, a PR question, an auto-merge - a tick later
   'prs', 'fix', 'deploy', 'prq', 'automerge',
   // the walks over every lane (lanes 9 min, paths 3 min at p95): a pushed branch, a plan stage, an archive, a collision row a tick later;
@@ -286,6 +287,11 @@ export function tick(o) {
     if (g.upkeep && !ph.skip('savings') && o.savings !== false && (!o.dry || o.savings)) try { const s = tickSavings(o.project, o.project.state, { now: o.now ? o.now().getTime() : Date.now(), projectsDir: o.machine?.claude?.projects_dir, resetAt: o.budget?.reset }); if (s) tickLog(o.project.state, `tick ${o.project.name}: ${s}`); }
     catch (e) { tickLog(o.project.state, `tick ${o.project.name}: savings: ${e.message}`); }
     ph.lap('savings');
+    // buildprune BP2 (RM-b-119): the build folders of lanes idle past policy.build_prune.idle_hours (buildprune.mjs tickPrune, at most once an
+    // hour, 2 min cap) - a removal of 20 GB takes minutes, so after the lock as the savings; a dry tick removes nothing (only with o.prune: a test's options)
+    if (g.upkeep && !ph.skip('prune') && o.prune !== false && (!o.dry || o.prune)) try { const s = tickPrune(o.project, o.project.state, { ...(o.now ? { now: () => o.now().getTime() } : {}), ...o.prune }); if (s) tickLog(o.project.state, `tick ${o.project.name}: ${s}`); }
+    catch (e) { tickLog(o.project.state, `tick ${o.project.name}: prune: ${e.message}`); }   // the pass failed (a read, a removal): one line, the tick goes on; the mark holds the next pass an hour
+    ph.lap('prune');
     if (g.raised?.length) r = { ...r, guard: g.raised, guard_push: g.push };
     if (g.lost) r = { ...r, lost_notice: g.lost };
     if (g.stuck) r = { ...r, stuck_notices: g.stuck };   // META-CATCH S1: one notice per new stuck flag (the caller sends them, class alert)   // META-CATCH S1: one notice per sweep that handled dead runs (the caller sends it, class alert)   // META-GUARD R1: the caller sends them (class usage)
