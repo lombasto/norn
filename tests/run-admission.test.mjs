@@ -7,6 +7,8 @@ import { mkTmp } from './helpers/tmp.mjs';
 import { record, loadState } from '../engine/lib/records.mjs';
 import { relaunchLost, startRun, readiness } from '../engine/lib/runs.mjs';
 import { runCmd } from '../engine/bin/cmd/run.mjs';
+import { launchParts, resolveAtFill, roleOfSpec } from '../engine/lib/launchpolicy.mjs';
+import { sessionsOn } from '../engine/lib/instructions.mjs';
 
 function held() {
   const t = mkTmp('norn-held-'), state = path.join(t, 'state', 'demo'), brief = path.join(t, 'brief.md'), pause = path.join(state, 'PAUSED');
@@ -52,5 +54,19 @@ test('a queued --wait succeeds only on DONE, with or without --queue', () => {
     }, assert.fail, { waitMs: outcome === 'timeout' ? 0 : 1000 });
     assert.equal(code, outcome === 'done' ? 0 : 1, lines.join('\n'));
     assert.match(lines.at(-1), { timeout: /timed out/, withdraw: /withdrawn/, done: /RUN-2 exited: DONE/, stopped: /RUN-2 exited: STOPPED/ }[outcome]);
+  }
+});
+
+test('dispatch, refill and instruction reporting classify landing by stage, never lane', () => {
+  const { t, state, write } = held(), file = path.join(t, 'project.json');
+  const project = { schema: 1, name: 'demo', title: 'Demo', root: t.replace(/\\/g, '/'), policy: { launch: { roles: { merge: 'lean' }, memory: { merge: 'on' } } } };
+  fs.writeFileSync(file, JSON.stringify(project));
+  assert.equal(roleOfSpec({ kind: 'checkin', stage: 'MERGE' }), 'checkin');
+  for (const [lane, stage, role] of [['mq', 'MERGE', 'merge'], ['work', 'resolve', 'merge'], ['merge-policy', 'S1', 'worker'], ['door', 'S2', 'worker']]) {
+    const d = { executor: 'claude', kind: 'worker', lane, stage };
+    const id = write('start', d);
+    for (const p of [launchParts({ project, ...d }), resolveAtFill({ ...d, refill: { project_file: file, meta: t } }).spec])
+      assert.deepEqual([p.profile.name, p.memory], role === 'merge' ? ['lean', 'on'] : ['full', 'off']);
+    assert.equal(sessionsOn(state, project, loadState(state).items[id].created.slice(0, 10)).find(x => x.run === id).role, role);
   }
 });

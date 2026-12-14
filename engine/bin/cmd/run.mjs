@@ -104,7 +104,7 @@ export function runSpec(flags, env, { project, state, locks, prev }) {
   const taken = Object.fromEntries(['model', 'effort', 'agent'].filter(k => flags[k] === undefined && (k === 'agent' || flags.class === undefined) && prev?.data[k]).map(k => [k, prev.data[k]]));
   const explicit = { model: flags.model ?? taken.model, effort: flags.effort ?? taken.effort, agent: flags.agent ?? taken.agent, class: flags.class };
   const claudeDir = machine?.claude?.config_dir || path.join(os.homedir(), '.claude'), wt = callerPath(flags.worktree) || late(project?.lane_defaults?.worktree);
-  const parts = launchParts({ project, budget, executor: ex, lane: flags.lane, explicit, claudeDir, worktree: wt, brief: callerPath(flags.brief) }), prov = parts.provider;
+  const parts = launchParts({ project, budget, executor: ex, lane: flags.lane, stage: flags.stage, explicit, claudeDir, worktree: wt, brief: callerPath(flags.brief) }), prov = parts.provider;
   if (parts.refusal) throw new RunError(parts.refusal);   // context-breakdown S4: a Needs: mcp the policy does not cover
   let exe;
   try { exe = launchExe(ex, prov, machine, env); } catch (e) { throw new RunError(e.message); }

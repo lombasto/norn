@@ -11,6 +11,7 @@ import { loadProject } from './config.mjs';
 import { withDefaults, merged, laneMatch, WORK_CLASSES } from './policy.mjs';
 import { isTyped, agentFiles, executorInfo, typedExe } from './executors.mjs';
 import { presetExe } from './presets.mjs';
+import { isLandingStage } from './usageguard.mjs';
 import { defaultModel, modelInfo, codexModels, BUILT_IN } from './models.mjs';
 import { frontOf } from './instrchecks.mjs';
 import { readJsonS as readJson } from './fsnap.mjs';
@@ -181,8 +182,8 @@ export const memoryOf = (policy, role) => (policy?.launch?.memory?.[role] ?? MEM
  *  subagent's work; 0 = wait as long as they run (the run's time limit and Norn's context guard still bound it). Every role's launch
  *  env passes here (launchParts: worker + merge; tick.mjs: the check-in); another executor ignores a CLAUDE_CODE_ key. */
 export const memoryEnv = (env, mem) => ({ ...(env || {}), CLAUDE_CODE_DISABLE_AUTO_MEMORY: mem === 'off' ? '1' : null, CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS: '0' });
-/** the role of a run spec / launch: checkin | merge | worker */
-export const roleOfSpec = o => (o.kind === 'checkin' ? 'checkin' : /merge|door/i.test(String(o.lane || '')) ? 'merge' : 'worker');
+/** A resolve is landing work like MERGE. The lane selects additions, never the role. */
+export const roleOfSpec = o => (o.kind === 'checkin' ? 'checkin' : isLandingStage(o.stage) ? 'merge' : 'worker');
 
 /** an agent file (frontmatter + body) -> the --agents definition { description, prompt, tools?, model? } (Claude Code), or null */
 export function agentDef(file) {
@@ -243,7 +244,7 @@ const EXPLICIT = { model: 'model', effort: 'effort', agent: 'agent', class: 'cls
  * model / effort: the flag, else the class's routing row (rowFor), else the executor's own, else the default. fromRow = { class, parts }
  * names what the row gave (undefined = nothing: the start record's from_row).
  */
-export function launchParts({ project, budget = {}, executor, lane, explicit = {}, claudeDir, worktree, brief }) {
+export function launchParts({ project, budget = {}, executor, lane, stage, kind, explicit = {}, claudeDir, worktree, brief }) {
   const xc = project?.executors?.[executor] || {};
   const pol = withDefaults(merged(budget, project?.policy)).policy;   // META-TEND P2: the class table the launcher stamps from (workclass.mjs)
   // a typed executor (claude-compatible / openai-compatible / cli): data only; its model / effort / exe come from the entry
@@ -251,7 +252,7 @@ export function launchParts({ project, budget = {}, executor, lane, explicit = {
   // settings-models S2: a blank model resolves in models.mjs defaultModel (the Settings rows show the same); the effort defaults stay here
   const defEffort = { claude: budget.claude_effort || 'medium', 'codex-sol': budget.codex_sol_effort || 'medium', 'codex-astra': budget.codex_astra_effort || 'medium', agy: budget.agy_effort || 'high', fake: '-' }[executor]
     ?? (prov ? prov.effort || 'medium' : undefined);
-  const role = roleOfSpec({ lane }), agent = explicit.agent || xc.agent, memory = memoryOf(project?.policy, role);
+  const role = roleOfSpec({ stage, kind }), agent = explicit.agent || xc.agent, memory = memoryOf(project?.policy, role);
   const needs = briefNeeds(brief);
   let profile = profileOf(project?.policy, role, { lane, needs, claudeDir });
   const names = profile.mcp === 'all' ? [] : mcpServersOf(project?.policy, lane);   // proc-hygiene (4): the named servers ride strict
@@ -291,7 +292,7 @@ export function resolveAtFill(spec) {
   const r = spec.refill;
   if (!r) return { spec, at_fill: null };
   const project = loadProject(r.project_file, r.meta ? { meta: r.meta } : {});
-  const p = launchParts({ project, budget: spec.budget || {}, executor: spec.executor, lane: spec.lane, explicit: r.explicit || {}, claudeDir: r.claude_dir, worktree: spec.worktree, brief: spec.brief });
+  const p = launchParts({ project, budget: spec.budget || {}, executor: spec.executor, lane: spec.lane, stage: spec.stage, kind: spec.kind, explicit: r.explicit || {}, claudeDir: r.claude_dir, worktree: spec.worktree, brief: spec.brief });
   const { provider, refusal, ...parts } = p;
   if (refusal) throw new Error(refusal);
   if (spec.provider && !provider) throw new Error(`executor ${spec.executor} is no longer a typed executor in ${project.file}`);
