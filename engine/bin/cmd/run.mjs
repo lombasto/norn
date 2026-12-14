@@ -1,7 +1,8 @@
 // `norn run|stop|requeue|hook|done|pause|resume|scope|mail|wait` command handlers.
 import fs from 'node:fs';
 import path from 'node:path';
-import { record, loadState, RecordError, roleAddr, homeOf, RUN_ID_RE } from '../../lib/records.mjs';
+import { record, loadState, RecordError, roleAddr, homeOf, RUN_ID_RE, fold, readEvents, recordsFile } from '../../lib/records.mjs';
+import { sleepMs } from '../../lib/views.mjs';
 import { NID } from '../../lib/nid.mjs';
 import { ConfigError, loadMachine, metaRoot, expandLate, fwd } from '../../lib/config.mjs';
 import { resultDir, writeResult, ResultError } from '../../lib/result.mjs';
@@ -44,7 +45,7 @@ import { NORN_BIN, shapeUsage, readJsonFile, where, afterOf, callerPath, briefNo
 
 // ---------- S4: norn run / norn stop / norn hook session ----------
 export const RUN_USAGE = {
-  run: 'norn run --executor claude|codex-sol|codex-astra|agy|fake|<configured typed executor name> --lane L --brief F [--parent RUN-n] [--worktree W] [--notes F] [--stage STAGE] [--round N] [--budget-min N] [--agent A] [--model M] [--effort E] [--class C (the work class stamped on the run; with no --model / --effort the run takes the model and effort of that class\'s routing row; else derived: workclass.mjs)] [--project <name | project.json> | --state D] [--locks D] [--machine F] [--budget F] [--no-tick] [--queue] [--wait (block until the run ends; exit 0 = DONE)] [--after "q:Q-n[:answered|applied],dlv:DLV-n[:merged],run:RUN-n[:done|ended|merged],dir:DIR-n[:done]"] [--inputs DLV-n,..] [--priority P0|P1|P2|P3 (default P2)] [--part-of LANE (a declared part of the item of that lane: no item collision with it)] [--plan-stage RUN-n:S<k> (this run builds stage S<k> of the plan of that planner run: the stage reads launched, whatever the brief path)] [--resume-of RUN-n (a hand-written resume: this run continues that run of the same lane, counted as its next resume)] [--item RM-n [--why W] (links the run to its roadmap item; a lane the item does not link warns, and is refused without --why when the item links other lanes)]    exit 3 = worktree held, 4 = worker cap, 6 = the brief lacks its Ready lines Scope: / Tests: / Done: (policy.dod.ready refuse) (--queue: QUEUED instead, exit 0; --after: always QUEUED, started by the fill once every condition is met, held as "needs a ruling" when one can no longer be met; exit 3 also = a second queued / running run of the same lane + stage + round)',
+  run: 'norn run --executor claude|codex-sol|codex-astra|agy|fake|<configured typed executor name> --lane L --brief F [--parent RUN-n] [--worktree W] [--notes F] [--stage STAGE] [--round N] [--budget-min N] [--agent A] [--model M] [--effort E] [--class C (the work class stamped on the run; with no --model / --effort the run takes the model and effort of that class\'s routing row; else derived: workclass.mjs)] [--project <name | project.json> | --state D] [--locks D] [--machine F] [--budget F] [--no-tick] [--queue] [--wait (wait up to 24 h including queue time; exit 0 = DONE)] [--after "q:Q-n[:answered|applied],dlv:DLV-n[:merged],run:RUN-n[:done|ended|merged],dir:DIR-n[:done]"] [--inputs DLV-n,..] [--priority P0|P1|P2|P3 (default P2)] [--part-of LANE (a declared part of the item of that lane: no item collision with it)] [--plan-stage RUN-n:S<k> (this run builds stage S<k> of the plan of that planner run: the stage reads launched, whatever the brief path)] [--resume-of RUN-n (a hand-written resume: this run continues that run of the same lane, counted as its next resume)] [--item RM-n [--why W] (links the run to its roadmap item; a lane the item does not link warns, and is refused without --why when the item links other lanes)]    exit 3 = worktree held, 4 = worker or usage cap, 6 = the brief lacks its Ready lines Scope: / Tests: / Done: (policy.dod.ready refuse) (--queue: QUEUED instead, exit 0 unless --wait; --after: always QUEUED, started by the fill once every condition is met, held as "needs a ruling" when one can no longer be met; exit 3 also = a second queued / running run of the same lane + stage + round)',
   stop: `norn stop RUN-n --intent "<${INTENT_USAGE}>" --as owner|dashboard|controller|checkin [--why W (free text beside the intent; required for checkin)] [--project project.json | --state D] [--locks D]    (--intent: what is meant by the stop - Norn records and says it, it does not act on the condition; a queued run is withdrawn; a check-in withdraws only a QUEUED run - a kill stays owner / controller)`,
   requeue: 'norn requeue RUN-n [--after "<conditions as norn run --after> | none"] [--priority P0-P4] [--not-before ISO|none] --why W --as owner|dashboard|controller|checkin [--project project.json | --state D]    (a QUEUED run re-queued with new conditions or priority: same launch args, a flag left out keeps the old value (a MERGE / resolve stays at P1 or above); the old one withdrawn naming the new one; every queued run waiting on it rewired onto it; exit 3 = not queued)',
   hook: 'norn hook session --state D | --project project.json    (Claude Code SessionStart / SessionEnd hook; payload on stdin; always exits 0)',
@@ -171,7 +172,41 @@ export function waitEndWords(state, it, ex, entry) {
     : `${it.state}: ${e.outcome ?? it.history.at(-1)?.data?.why ?? '?'}`;
 }
 
-export function runCmd(argv, env, out, err) {
+// One monotonic deadline covers the queue, its fill and the worker. A withdrawal is terminal, even if someone requeues it.
+function waitRun(state, id, project, out, waitMs) {
+  const deadline = performance.now() + waitMs, left = () => Math.max(0, deadline - performance.now());
+  const read = () => fold(readEvents(recordsFile(state, 'run'))).items[id];
+  const failed = why => { out(`${id} --wait: ${why}`); return 1; };
+  let it = read();
+  while (it?.state === 'queued') {
+    if (!left()) return failed('timed out while queued');
+    sleepMs(Math.min(250, left()));
+    it = read();
+  }
+  if (it?.state === 'filled') {
+    if (!it.fill?.next) return failed('fill has no worker ID');
+    id = it.fill.next;
+    it = read();
+  }
+  if (it?.state === 'running') {
+    const r = delegateWait({ state, runs: [id], maxS: left() / 1000 });
+    if (r.code) return failed('timed out while running');
+    it = read();
+  }
+  if (!it || ['queued', 'filled'].includes(it.state)) return failed('cannot identify the worker');
+  // The supervisor writes end before it finishes auth and queue work (CIRED-ba33455).
+  const sup = it.end?.supervisor_pid, until = Math.min(deadline, performance.now() + 120000);
+  while (sup && running(sup)) {
+    const ms = until - performance.now();
+    if (ms <= 0) return failed('timed out waiting for supervisor exit');
+    sleepMs(Math.min(ms, 100));
+  }
+  const ex = it.data.executor;
+  out(`${id} ${waitEndWords(state, it, ex, project?.executors?.[ex])}`);
+  return it.state === 'exited' && it.end?.outcome === 'done' ? 0 : 1;
+}
+
+export function runCmd(argv, env, out, err, { waitMs = 24 * 3600e3 } = {}) {
   const [cmd, ...rest] = argv;
   try {
     if (cmd === 'hook') return hookCmd(rest, env, err);
@@ -243,27 +278,14 @@ export function runCmd(argv, env, out, err) {
       for (const l of r.collide || []) out(l);   // lane-collide S1b: the hold's evidence and SloppaChoppa's pick (SPEC 5.2)
       for (const c of holds) out(`WAITS ${r.run} for the plan review ${c.id} (after run:${c.id}:reviewed: a clean review releases it, findings wait for the check-in's review)`);
       if (o.after?.length) fillOutside(state, 'run', out);   // S4: met now = starts now
-      return 0;
+      return flags.wait ? waitRun(state, r.run, project, out, waitMs) : 0;
     }
     out(`STARTED ${r.run} lane ${o.lane} ${ex}${o.model === ex ? '' : ' ' + o.model} ${o.effort} supervisor pid ${r.pid} log ${r.log}`);
     const rp = readPrice(o.brief, o.worktree, handoffOf(project?.policy, o)); if (rp) out(rp.line);
     const sp = splitOf(state, o, project); if (sp) out(sp);
     for (const w of r.warnings || []) out(`WARNING ${r.run}: ${w}`);   // NORN-WATCH S5 durable lane output
     for (const l of r.collide || []) out(l);   // lane-collide S1b: one collide: line per warn hit (SPEC 5.3)
-    if (flags.wait) {   // META-OOTB F-1: block until the run ends and say how (the first-task walk-through; exit 1 unless DONE)
-      delegateWait({ state, runs: [r.run], maxS: 24 * 3600 });
-      // CIRED-ba33455: the `end` record comes BEFORE the supervisor's exit work (auth gate + re-queue, queue fill): the run has
-      // ended when its supervisor is gone (120 s = only a hung supervisor's net)
-      const sup = loadState(state).items[r.run]?.end?.supervisor_pid;
-      for (let t0 = Date.now(); sup && Date.now() - t0 < 120000;) {
-        if (!running(sup)) break;   // a zombie supervisor (our own unreaped child: this loop blocks the loop) has exited
-        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
-      }
-      const it = loadState(state).items[r.run];
-      out(`${r.run} ${waitEndWords(state, it, ex, project?.executors?.[ex])}`);
-      return it.end?.outcome === 'done' ? 0 : 1;
-    }
-    return 0;
+    return flags.wait ? waitRun(state, r.run, project, out, waitMs) : 0;
   } catch (e) {
     if (e instanceof RunRefused) { out('REFUSED: ' + e.message); return e.code; }
     if (e instanceof RunError || e instanceof ConfigError || (e instanceof RecordError && e.code === 2)) return fail(err, e.message, shapeUsage(e, cmd === 'run' ? RUN_SHORT : RUN_USAGE[cmd] || RUN_USAGE.run));
