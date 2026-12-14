@@ -28,6 +28,7 @@ import { lanePlan, laneAsks, lanePrs, ownerSummary, summaryLine, walkOutputs, gr
 import { loadRoadmap, itemsOf, dlvCopyRow } from '../../lib/roadmap.mjs';
 import { plannedRows } from '../../lib/planned.mjs';
 import { snap, readText, statS, prime, readJsonS } from '../../lib/fsnap.mjs';
+import { shapeWaits } from '../../lib/runasks.mjs';
 import { guardChips } from '../../lib/guard.mjs';
 import { pauseState } from '../../lib/pause.mjs';
 import { sha } from '../../lib/views.mjs';
@@ -120,8 +121,8 @@ export default cx => {
       if (n !== null) notes[abs(d.notes)] = { text: n, mtime: new Date(statS(abs(d.notes))?.mtimeMs ?? 0).toISOString() };
       if (b !== null) briefs[abs(d.brief)] = b;
     }
-    // before the first Inbox of this project: the lanes' open questions (lanestate.mjs laneWorld's needs)
-    if (!laneNeeds.has(p.name)) for (const q of Object.values(s.items)) if (q.kind === 'question' && q.state === 'open' && q.data?.lane) (asks[q.data.lane] ??= []).push(q.id);
+    // before the first Inbox of this project: the lanes' open questions but an unshaped one (lanestate.mjs laneWorld's needs, the Inbox's skip)
+    if (!laneNeeds.has(p.name)) for (const q of Object.values(s.items)) if (q.kind === 'question' && q.state === 'open' && q.data?.lane && !shapeWaits(q, now)) (asks[q.data.lane] ??= []).push(q.id);
     const text = readText(branchesFile(p.state)), away = memo(`lanes away ${dir}`, () => awayOf(p)), dlvs = memo(`lanes dlvs ${dir}`, () => loadDeliverables(p.state));
     // the PR rows' inputs: the deliverables (a new fold object when they change: its number here) and the two files GitHub's answers live in
     const prKey = `${keepW(p, 'dlvs_n', dlvs, () => ++dlvsN)}|${dl?.at ?? ''}|${readText(prFile(p.state))}|${readText(path.join(p.state, AUTO_FILE))}`;

@@ -686,7 +686,7 @@ export function roadmapLeft(items, here = null) {
  *  guess: the fill walk's rows (the digest keeps them in memory) and the roadmap's lanes when it has items (an item's status is derived
  *  through git: roadmap.mjs buildTree; a roadmap with no item is {}: nothing left on any lane). extra, spread last, is what a live
  *  caller already probed (dlv_rows, queue, roadmap: roadmapLeft, live, needs, now) and the project's lane rules (policy:
- *  lifecycle.mjs lanePolicy - every caller passes its project's; none = the defaults). needs here = the lane's open questions (the Inbox's other rows are the dashboard's). live = each running
+ *  lifecycle.mjs lanePolicy - every caller passes its project's; none = the defaults). needs here = the lane's open questions but an unshaped one (runasks.mjs shapeWaits; the Inbox's other rows are the dashboard's). live = each running
  *  run's heartbeat age as the sweep reads it (the .hb mtime; none yet = since its start); notes / briefs = the files a running run
  *  names, relative to the state dir; away = the other homes' copies of their runs and deliverables (records.mjs copyItems):
  *  { home: { runs, dlvs } }, {} in a solo dir */
@@ -697,7 +697,7 @@ export function laneWorld(state, extra = {}) {
   const read = p => quiet(() => fs.readFileSync(at(p), 'utf8')), mtime = p => quiet(() => fs.statSync(at(p)).mtimeMs);
   const br = readBranches(state), running = all.filter(r => r.kind === 'run' && r.state === 'running'), needs = {}, notes = {}, briefs = {};
   const road = quiet(() => (Object.keys(loadRoadmap(state).items).length ? null : {}));
-  for (const q of all) if (q.kind === 'question' && q.state === 'open' && q.data?.lane) (needs[q.data.lane] ??= []).push(q.id);
+  for (const q of all) if (q.kind === 'question' && q.state === 'open' && q.data?.lane && !shapeWaits(q, now)) (needs[q.data.lane] ??= []).push(q.id);
   const away = {};
   for (const [k, kind] of [['runs', 'run'], ['dlvs', 'deliverable']]) for (const x of copyItems(state, kind)) (away[x.home] ??= { runs: [], dlvs: [] })[k].push(x);
   for (const { data: d } of running) {
