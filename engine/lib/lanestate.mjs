@@ -28,7 +28,7 @@ import { loginCommand } from './authguard.mjs';
 import { holdsStarts, readPause, pauseFiles } from './pausemode.mjs';
 import { briefPlan, statedTicks } from './progress.mjs';
 import { loadDeliverables, prRows } from './deliverables.mjs';
-import { readBranches } from './branches.mjs';
+import { readBranches, runOnMain } from './branches.mjs';
 import { readJsonS } from './fsnap.mjs';
 import { fwd } from './config.mjs';
 import { loadRoadmap } from './roadmap.mjs';
@@ -228,7 +228,8 @@ function whereOf(r, s) {
   // a run is ruled when its review cites a decision or a directive, or acted at all - it cites more than the run and its reviewer, or a
   // decision / directive names the run (closure.mjs reviewKind, the one copy); the ruling's id is said where there is one
   const ruling = (r.review?.refs || []).find(x => RULING.test(x)) ?? null, ruled = !!ruling || reviewKind(r, s.cited) === 'acted', how = `, ${outcomeWord(r)}${ruling ? `; ${ruling}` : ''}`;
-  if (g.on_main === 'yes' && !done && !ruled) return git('review', `its ${plural(own, 'commit')} are on main (${g.how ?? 'on main'}); waits for the check-in's review`);
+  // merge-credit MC1: a no-result run left no words to review - its work on main (branches.mjs runOnMain) is all there is: landed
+  if (g.on_main === 'yes' && !done && !ruled && !(r.end?.outcome === 'no-result' && runOnMain(g, r))) return git('review', `its ${plural(own, 'commit')} are on main (${g.how ?? 'on main'}); waits for the check-in's review`);
   // a git landing names what took it: the commit on main (8 characters), or the PR (the scan's took)
   const took = g.took?.sha ? String(g.took.sha).slice(0, 8) : g.took?.pr != null ? `PR #${g.took.pr}` : null;
   if (g.on_main === 'yes') return git('landed', took ? `landed as ${took}` : 'landed on main', { tone: 'green', since: lastEv(r, ['review'])?.ts ?? end, tail: done ? (ruling ? `; ${ruling}` : '') : how });

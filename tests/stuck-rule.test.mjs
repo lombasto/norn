@@ -108,9 +108,9 @@ test('S3a F1: on home b, norn stuck --replay and norn stuck brief reach the runs
   assert.equal(b.status, 0, b.stderr); assert.match(b.stdout, new RegExp(`## The first diagnosis\\n${ids[0]} \\(FIX, stopped\\): the diagnosis at 10 h`));
 });
 
-test('S3a F2: reach gives an item\'s merges to derive and to the replay; a landed stage (a stopped run whose head is on main) is a merge: no crossing after it', () => {
+test('S3a F2: reach gives an item\'s merges to derive and to the replay; a landed stage (a stopped run whose work is on main) is a merge: no crossing after it', () => {
   const rs = [round(0, 'stopped', { stage: 'S1' }), round(2, 'stopped', { stage: 'S1', base: 'b0', head: 'h1' }), round(4, 'stopped', { stage: 'S2' }), round(6, 'stopped', { stage: 'S2' })];
-  const W = worldAt(rs, T0 + 10 * H, { shas: { h1: true } });
+  const W = worldAt(rs, T0 + 10 * H, { scan: id => (id === rs[1].id ? { own: 1, on_main: 'yes' } : null) });   // the scan: its work on main (MC1)
   assert.deepEqual(reach(item7, W).merges, [T0 + 3 * H + 1], 'the landing: just after the stage\'s run ended');
   const d = derive(item7, W);
   assert.equal(d.stuck.last_merge, iso(T0 + 3 * H + 1)); assert.equal(d.stuck.flag, null); assert.equal(d.stuck.stopped_row, 2);
