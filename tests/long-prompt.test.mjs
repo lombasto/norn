@@ -4,9 +4,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { buildCommand, startRun } from '../engine/lib/runs.mjs';
 import { loadState } from '../engine/lib/records.mjs';
-import { PROMPT_ARG_MAX, writeInput } from '../engine/lib/harness/common.mjs';
+import { PROMPT_ARG_MAX, prompt, writeInput } from '../engine/lib/harness/common.mjs';
+import { dodPrompt } from '../engine/lib/dod.mjs';
 import { slopPrompt } from '../engine/lib/slop/runend.mjs';
 import { settled } from './helpers/settled.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
@@ -47,9 +49,36 @@ test('(f) the prompt-file step on a long claude command: unchanged, the file on 
   const f = writeInput(c, dir);
   assert.equal(c.stdin, f); assert.equal(fs.readFileSync(f, 'utf8'), LONG); assert.ok(c.args[c.args.indexOf('-p') + 1].startsWith('--'));
 });
-test('codex keeps its form: the brief on stdin, no input, whatever the prompt', () => {
-  const c = buildCommand({ exe: 'codex', executor: 'codex-sol', brief: 'C:/b/brief.md', worktree: 'W', model: 'm', effort: 'e', lane: 'l', resultDir: 'C:/r', promptText: LONG });
-  assert.equal(c.stdin, 'C:/b/brief.md'); assert.equal(c.input, undefined);
+// Stand in for the CLI, with the same arguments and stdin file descriptor the supervisor gives it.
+function capture(c, dir) {
+  if (c.input !== undefined) writeInput(c, dir);
+  const fd = c.stdin ? fs.openSync(c.stdin, 'r') : null;
+  try {
+    const read = `const file = process.argv.indexOf('--prompt-file'); process.stdout.write(require('node:fs').readFileSync(file < 0 ? 0 : process.argv[file + 1]))`;
+    const r = spawnSync(process.execPath, ['-e', read, '--', ...c.args], { stdio: [fd ?? 'ignore', 'pipe', 'pipe'], encoding: 'utf8', windowsHide: true, timeout: 10000 });
+    assert.equal(r.status, 0, r.error?.message ?? r.stderr);
+    return r.stdout;
+  } finally { if (fd !== null) fs.closeSync(fd); }
+}
+test('Codex and CLI stdin/file deliver the full brief and launch instructions once, leaving the source unchanged', () => {
+  const t = mkTmp('meta-input-'), brief = path.join(t, 'original brief.md'), body = 'Brief content $&\r\n';
+  fs.writeFileSync(brief, body);
+  for (const via of ['codex', 'stdin', 'file']) {
+    const resultDir = path.join(t, 'results', via), file = via === 'file';
+    const provider = { type: 'cli', brief: via, args: file ? ['--prompt-file', '{brief}'] : [], modes: { w: { access: 'write', args: [] } } };
+    const o = { brief, worktree: t, resultDir, exe: 'tool', final: 'out', model: 'm', effort: 'high',
+      ...(via === 'codex' ? { executor: 'codex-sol' } : { executor: 'custom', provider }) };
+    const plain = buildCommand(o);
+    assert.equal(plain.input, undefined); assert.equal(file ? plain.args.at(-1) : plain.stdin, brief);
+    const resume = { ...o, resumes: 1, handoffFile: 'PREVIOUS.md' };
+    const promptText = [prompt(resume), 'COLLISION NOTICE', slopPrompt([{ rule: 'K1', file: 'block.txt', line: 3, msg: 'remove this' }], null, { listFile: 'blocks.md' }),
+      dodPrompt({ why: 'dirty', dirty: ['dirty.txt'], out_of_scope: [], tests: [], problems: [] }, null), LONG].join('\n');
+    const c = buildCommand({ ...resume, promptText });
+    assert.equal(c.stdin === null, file); assert.ok(c.args.every(a => a.length < PROMPT_ARG_MAX));
+    const text = capture(c, resultDir);
+    for (const part of [body, 'COLLISION NOTICE', 'PREVIOUS.md', 'blocks.md', 'dirty.txt', LONG]) assert.equal(text.split(part).length, 2, `${via}: ${part.slice(0, 20)}`);
+    assert.equal(fs.readFileSync(brief, 'utf8'), body);
+  }
 });
 
 test('a run whose prompt is over 40 000 chars starts and its executor receives the whole text (fake executor, on stdin)', async () => {

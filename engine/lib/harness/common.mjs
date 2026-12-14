@@ -26,6 +26,13 @@ export function prompt({ brief, worktree, resumes = 0, handoffFile, landing = fa
 // An empty prompt is refused before launch: an executor started with none has nothing to do.
 export const PROMPT_ARG_MAX = 8000;
 export const promptFile = dir => path.join(dir, 'prompt.md');
+// Codex and configurable CLIs consume the brief itself. Only supervised runs have a result dir; probes, replays
+// and queue validation supply their own input. Keep an ordinary brief as-is and compose additions in a run-local file.
+export function briefInput(o, stdin) {
+  if (!o.resultDir || (o.promptText == null && !o.handoffFile && !o.resumes)) return { brief: o.brief, fields: {} };
+  const input = `${o.promptText ?? prompt(o)}\n\nFull brief (included here; no need to reopen it):\n${fs.readFileSync(o.brief, 'utf8')}`;
+  return { brief: promptFile(o.resultDir), fields: stdin ? { input } : { input, input_via: 'file' } };
+}
 export function promptArg(text, { brief, fileIn } = {}) {
   if (!String(text ?? '').trim()) throw new Error(`empty prompt${brief ? ` for the brief ${brief}` : ''}: the run is not started`);
   if (text.length <= PROMPT_ARG_MAX) return { arg: [text], fields: {} };
@@ -37,7 +44,7 @@ export function promptArg(text, { brief, fileIn } = {}) {
 // command reads it as a file (input_via). Returns the file.
 export function writeInput(cmd, dir) {
   const f = promptFile(dir);
-  fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(f, cmd.input);
+  fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(f, cmd.input, { flag: 'wx' });
   if (cmd.input_via !== 'file') cmd.stdin = f;
   return f;
 }
