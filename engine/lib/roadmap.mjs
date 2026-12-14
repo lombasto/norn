@@ -206,12 +206,13 @@ export function reach(node, W) {
   // rule). S7 (RM-43): a record of before 1 Dec has no base, madeCommit null - it counts as a round (stuck.mjs rounds), so its merge counts too.
   // merge-credit MC1: its own work on main with no deliverable merge (a hand merge, a fast-forward) is a merge just after its end.
   // MC2: such a run with no credit whose commits the scan says are not on main is open (its pull request can still fail); no line,
-  // none or own 0 is unknown and stays closed (a guess must not move old items from shipped)
-  const seen = new Set(branches.map(b => b.dlv)), byRun = new Set(), open = new Set();
+  // none or own 0 is unknown and stays closed (a guess must not move old items from shipped). Any merge of its lane after it closes it,
+  // a deliverable a lane link reached too (a squash leaves the run's own commits off main for ever)
+  const seen = new Set(branches.map(b => b.dlv)), byRun = new Set(), open = new Set(), mt = d => d.merges.length ? d.merges.map(Date.parse) : onMainOf(d) ? [mainTsOf(d)] : [];
   for (const r of runs.filter(r => r.state === 'exited' && r.end?.outcome === 'done' && madeCommit(r, W.own(r.id)) !== false)) {
-    const end = runTs(r), t = (W.dlvByLane[r.data?.lane] || []).filter(d => !seen.has(d.id) && !d.dropped && d.record_state !== 'dropped')
-      .flatMap(d => d.merges.length ? d.merges.map(Date.parse) : onMainOf(d) ? [mainTsOf(d)] : []).concat(runOnMain(W.scan(r.id), r) ? [end + 1] : []).filter(x => x > end).sort((a, b) => a - b)[0];
-    if (t) byRun.add(t); else if (W.scan(r.id)?.on_main === 'no' && W.scan(r.id).own > 0) open.add(r.id);
+    const end = runTs(r), lane = (W.dlvByLane[r.data?.lane] || []).filter(d => !d.dropped && d.record_state !== 'dropped'), g = W.scan(r.id);
+    const t = lane.filter(d => !seen.has(d.id)).flatMap(mt).concat(runOnMain(g, r) ? [end + 1] : []).filter(x => x > end).sort((a, b) => a - b)[0];
+    if (t) byRun.add(t); else if (g?.on_main === 'no' && g.own > 0 && !lane.flatMap(mt).some(x => x > end)) open.add(r.id);
   }
   return { L, runs, branches, landed, open, merges: [...mergesOf(runs, branches), ...[...landed.values()].map(l => l.ts), ...byRun] };
 }
