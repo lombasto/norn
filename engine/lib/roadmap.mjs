@@ -204,14 +204,16 @@ export function reach(node, W) {
   // ended the episode. A done run not proven to have built nothing: the first merge after its end of a deliverable of its lane not reached
   // already (a lane link brings them) is a merge of the item - a time only, no branch row; an earlier merge is an earlier stage's (landedRun's
   // rule). S7 (RM-43): a record of before 1 Dec has no base, madeCommit null - it counts as a round (stuck.mjs rounds), so its merge counts too.
-  // merge-credit MC1: its own work on main with no deliverable merge (a hand merge, a fast-forward) is a merge just after its end
-  const seen = new Set(branches.map(b => b.dlv)), byRun = new Set();
+  // merge-credit MC1: its own work on main with no deliverable merge (a hand merge, a fast-forward) is a merge just after its end.
+  // MC2: such a run with no credit whose commits the scan says are not on main is open (its pull request can still fail); no line,
+  // none or own 0 is unknown and stays closed (a guess must not move old items from shipped)
+  const seen = new Set(branches.map(b => b.dlv)), byRun = new Set(), open = new Set();
   for (const r of runs.filter(r => r.state === 'exited' && r.end?.outcome === 'done' && madeCommit(r, W.own(r.id)) !== false)) {
     const end = runTs(r), t = (W.dlvByLane[r.data?.lane] || []).filter(d => !seen.has(d.id) && !d.dropped && d.record_state !== 'dropped')
       .flatMap(d => d.merges.length ? d.merges.map(Date.parse) : onMainOf(d) ? [mainTsOf(d)] : []).concat(runOnMain(W.scan(r.id), r) ? [end + 1] : []).filter(x => x > end).sort((a, b) => a - b)[0];
-    if (t) byRun.add(t);
+    if (t) byRun.add(t); else if (W.scan(r.id)?.on_main === 'no' && W.scan(r.id).own > 0) open.add(r.id);
   }
-  return { L, runs, branches, landed, merges: [...mergesOf(runs, branches), ...[...landed.values()].map(l => l.ts), ...byRun] };
+  return { L, runs, branches, landed, open, merges: [...mergesOf(runs, branches), ...[...landed.values()].map(l => l.ts), ...byRun] };
 }
 
 /**
@@ -221,7 +223,7 @@ export function reach(node, W) {
  * stage no run carried (DEC-a-790), started or not - its why adds the branches on main. Pure.
  */
 export function derive(node, W) {
-  const { L, runs, branches, landed, merges } = reach(node, W), now = W.now;
+  const { L, runs, branches, landed, open, merges } = reach(node, W), now = W.now;
   const live = runs.filter(r => r.state === 'running'), queued = runs.filter(r => QUEUED.includes(r.state)), started = runs.filter(r => !QUEUED.includes(r.state));
   const last = started.reduce((m, r) => Math.max(m, runTs(r)), 0) || null;
   const sm = new Map();
@@ -231,7 +233,7 @@ export function derive(node, W) {
     s.runs++; s.state = runWord(r); s.run = r.id; s.ts = new Date(runTs(r)).toISOString(); sm.set(k, s);
   }
   const ran = [...sm.values()];
-  for (const s of ran) { const l = landed.get(s.run); if (l) { s.state = 'done'; s.landed = l; } }
+  for (const s of ran) { const l = landed.get(s.run); if (l) { s.state = 'done'; s.landed = l; } else if (s.state === 'done' && open.has(s.run)) s.on_main = false; }
   const word = r => (landed.has(r.id) ? 'done' : runWord(r));
   // a declared row is carried by a ran stage of its first word - of its own lane when it names one (W.lane: b/x = this home's x)
   const carries = (d, s) => firstWord(s.key) === d.word && (!d.lane || (!!s.lane && W.lane(s.lane) === W.lane(d.lane)));
@@ -272,7 +274,10 @@ export function derive(node, W) {
     why = newest && word(newest) !== 'done' ? `${newest.id} ended ${runWord(newest)} ${ago(runTs(newest))} d ago`
       : `${[started.length ? `${stages.filter(s => s.state === 'done').length}/${stages.length} stages DONE` : null, onWords].filter(Boolean).join(', ')}; next: ${stages.find(s => s.state !== 'done').key}`;
   }
-  else if (started.length) { row = 11; status = W.hasInstall ? 'built' : 'shipped'; why = `all ${plural(stages.length, 'stage')} DONE, no branch linked`; }
+  else if (started.length) {   // MC2: a stage DONE whose work is known not on main (reach's open) is built, every such run named
+    const op = stages.filter(s => s.on_main === false); row = 11; status = W.hasInstall || op.length ? 'built' : 'shipped';
+    why = `all ${plural(stages.length, 'stage')} DONE${op.length ? `; ${op.map(s => `${s.run} (${s.lane})`).join(', ')} not on main` : ', no branch linked'}`;
+  }
   else if (shaOk.length) { row = 12; status = 'shipped'; why = `${shaOk.join(', ')} on main`; }
   else if (node.horizon || (node.stages || []).length || L.doc.length) {
     row = 13; status = 'planned'; why = L.doc.length ? `spec: ${L.doc[0]}` : node.horizon ? `horizon ${node.horizon}, no run yet` : 'stages planned, no run yet';
@@ -508,7 +513,7 @@ export function renderItem(n, depth = 0) {
   if (n.reviews?.length) out.push(`${pad}      reviews: ${n.reviews.map(reviewWords).join(', ')}`);   // S3b: the item's approach reviews
   const cost = costLine(n.cost, n.stuck?.cost);   // S4a: none without an ended run
   if (cost) out.push(`${pad}      ${cost}`);
-  for (const s of n.stages) out.push(`${pad}      - ${s.key}${s.lane ? ` (${s.lane})` : ''}: ${s.state}${s.landed ? ` (landed after a ${s.landed.after} run: ${s.landed.how})` : ''}${s.run ? ` ${s.run}` : ''}`);
+  for (const s of n.stages) out.push(`${pad}      - ${s.key}${s.lane ? ` (${s.lane})` : ''}: ${s.state}${s.landed ? ` (landed after a ${s.landed.after} run: ${s.landed.how})` : ''}${s.run ? ` ${s.run}` : ''}${s.on_main === false ? ', not on main' : ''}`);
   for (const f of flagWords(n)) out.push(`${pad}      ! ${f}`);
   for (const c of n.children) out.push(...renderItem(c, depth + 1));
   return out;
