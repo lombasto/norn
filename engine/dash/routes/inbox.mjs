@@ -39,6 +39,7 @@ import { stopsCheckins } from '../../lib/pausemode.mjs';
 import { FLAG_RANK } from '../../lib/ctxitems.mjs';
 import { breachWords } from '../../lib/speedfix.mjs';
 import { leadOf } from '../speedwatch.mjs';
+import { unshaped, shapeWaits, UNSHAPED_WORDS } from '../../lib/runasks.mjs';
 
 export default cx => {
   // the factory runs before the core's stores and timers exist: it sets up its own maps only; the speed watch and the check-in flag are
@@ -154,8 +155,10 @@ export default cx => {
     const holdOnQ = q => { const h = holdOnLane(s.items, q, Date.now(), homeIdOf(p.state)?.bare_home); return h && { who: holdWho(h), until: h.until, why: h.why }; };
     // INBOX-REPLIES: + the source the options came from, the thread (owner messages, controller replies, revisions), the ruling to confirm;
     // inbox-thread S3: a seen mark is no message - it reaches the page in the line under the thread (reply.seen: who saw it, when)
-    for (const q of qs.open) { const w = unanswered(q); out.push({ type: 'question', id: q.id, project: p.name, lane: laneFrom(p, q.id, q.data.lane), ...foreign(p, s, q.id), title: q.data.title, body: q.data.body ?? null, recommend: q.data.recommend ?? null, recommend_none: q.data.recommend_none ?? null, class: q.data.class ?? null, created: q.created,
-      origin: q.data.origin ?? null, ...await qPics(q, roots), waiting: w.length, reply: w.length ? await ans().then(a => answererOf({ ...a, since: w[0].ts, seen: seenOf(q), why: a.why ?? (a.last && a.last.ts >= w[0].ts ? a.last.why ?? null : null), hold: holdOnQ(q) })) : null, proposal: rulingOf(q),
+    // AS4 (RM-b-122): a run's ruling with no options is the controller's to shape first (runasks.mjs shapeWaits): no row, so no count
+    // either (needsYou, the lanes' needs); past UNSHAPED_MAX_MS it is listed as it is, its head saying so
+    for (const q of qs.open) { if (shapeWaits(q)) continue; const w = unanswered(q); out.push({ type: 'question', id: q.id, project: p.name, lane: laneFrom(p, q.id, q.data.lane), ...foreign(p, s, q.id), title: q.data.title, body: q.data.body ?? null, recommend: q.data.recommend ?? null, recommend_none: q.data.recommend_none ?? null, class: q.data.class ?? null, created: q.created,
+      origin: q.data.origin ?? null, ...(unshaped(q) ? { unshaped: UNSHAPED_WORDS } : {}), ...await qPics(q, roots), waiting: w.length, reply: w.length ? await ans().then(a => answererOf({ ...a, since: w[0].ts, seen: seenOf(q), why: a.why ?? (a.last && a.last.ts >= w[0].ts ? a.last.why ?? null : null), hold: holdOnQ(q) })) : null, proposal: rulingOf(q),
       ...(pa.has(q.id) ? { answered_by: { id: pa.get(q.id).dec, words: pa.get(q.id).words, why: pa.get(q.id).why } } : {}) }); }
     // inbox-thread S7 (the kept closed thread): a Q closed after the owner wrote in it, whose closing reply he has not seen (qthread.mjs
     // closingOf), stays a question here - resolved, with its answer and that reply - until his "Got it" (/api/answer seen); it needs him

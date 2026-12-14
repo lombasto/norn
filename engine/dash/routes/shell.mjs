@@ -26,6 +26,7 @@ import { slopDir } from '../../lib/slop/host.mjs';
 import { authFile } from '../../lib/authguard.mjs';
 import { cacheFile as vendorCacheFile } from '../../lib/vendorstatus.mjs';
 import { needsYou } from '../terms.mjs';
+import { shapeWaits } from '../../lib/runasks.mjs';
 import { deployFactA } from '../../lib/deploy.mjs';
 import { LIFT_MIN } from '../../lib/ratelift.mjs';
 
@@ -70,7 +71,7 @@ export default cx => {
     const s = st(p); let c = itemCounts.get(s); if (c) return c;
     c = { questions: 0, queued: 0, landed: [], ck: null };
     for (const i of Object.values(s.items)) {
-      if (i.kind === 'question' && i.state === 'open') c.questions++;
+      if (i.kind === 'question' && i.state === 'open') c.questions += shapeWaits(i) ? 0 : 1;   // AS4-r2: an unshaped question is the controller's, as in the Inbox
       else if (i.kind === 'run') {
         if (i.data.kind === 'checkin') { const t = evTs(i, 'start'); if (t && (!c.ck || t > c.ck)) c.ck = t; continue; }
         if (i.state === 'queued' && i.data.role !== 'helper') c.queued++;

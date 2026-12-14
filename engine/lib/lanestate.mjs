@@ -34,6 +34,7 @@ import { fwd } from './config.mjs';
 import { loadRoadmap } from './roadmap.mjs';
 import { nextStage } from './planned.mjs';
 import { actedOn, reviewKind } from './closure.mjs';
+import { shapeWaits } from './runasks.mjs';
 import { idNum, laneNameIn, homeOfId, holdOf, holdWho, hhmm, dayOf, loadState, homeOf, copyItems, archiveReads } from './records.mjs';
 
 const LIVE = ['queued', 'claimed', 'running'], QUEUED = ['queued', 'claimed'], BOOKKEEPING = ['withdrawn', 'filled'], SETTLED = ['landed', 'dropped', 'none'];
@@ -333,8 +334,8 @@ function beside(c) {
   const bf = r ? work.findLast(x => x.id !== r.id && x.id !== build?.id && !LIVE.includes(x.state) && x.data?.stage !== r.data?.stage) : null;
   if (bf) { const w = whereOf(bf, s); c.F('before', bf, w.at, w.src, `${endWord(bf, s)} ${shortOf(w)}`, 'muted'); }
   if (park && !c.parkSaid) c.F('record', null, park.ts, 'records', `the lane record says ${LANE_WORDS.set('parked', byWho(park.by), null, whyOf(park.data?.why))}`, 'muted');
-  // only a question marked owner_only is yours alone: a check-in rules any other (DIR-47), so it asks the controller
-  for (const q of s.questions) if (q.state === 'open') c.F('ask', null, q.created, 'records', `the lane asks ${q.data?.owner_only ? 'you' : 'the controller'} ${q.id} "${q.data?.title ?? ''}"`);
+  // only a question marked owner_only is yours alone: a check-in rules any other (DIR-47), so it asks the controller (and an unshaped one, AS4)
+  for (const q of s.questions) if (q.state === 'open') c.F('ask', null, q.created, 'records', `the lane asks ${q.data?.owner_only && !shapeWaits(q, s.now) ? 'you' : 'the controller'} ${q.id} "${q.data?.title ?? ''}"`);
 }
 
 /** a fact's words as a page prints them: a fact of another run than the subject's leads with its run, and its stage when it has one
@@ -495,8 +496,9 @@ const ruledOf = c => {
 function byPark(c) {
   const { park } = c, who = byWho(park.by), pq = parkQ(c);
   c.parkSaid = true;
-  // only a question marked owner_only waits for you; a check-in rules any other (DIR-47): parked until it is ruled, the controller's move
-  if (pq?.state === 'open' && !pq.data?.owner_only) return c.out('parked', LANE_WORDS.set('Parked', who, `${pq.id} is ruled`, `"${pq.data.title}"`, 'then the next check-in applies it'), 'the controller', park.ts);
+  // only a question marked owner_only waits for you; a check-in rules any other (DIR-47): parked until it is ruled, the controller's move.
+  // AS4 (RM-b-122): an unshaped one (runasks.mjs shapeWaits) is the controller's too, until it has options
+  if (pq?.state === 'open' && (!pq.data?.owner_only || shapeWaits(pq, c.now))) return c.out('parked', LANE_WORDS.set('Parked', who, `${pq.id} is ruled`, `"${pq.data.title}"`, 'then the next check-in applies it'), 'the controller', park.ts);
   if (pq?.state === 'open') return c.out('waits-you', `Waits for you: ${pq.id} "${pq.data.title}"; parked by ${who} until you answer, then the next check-in applies it`, 'you', park.ts);
   if (pq?.state === 'answered') return c.out('applying', `Your ruling is being applied: you chose ${pq.answer?.choice ?? pq.answer?.text ?? '?'} on ${pq.id}; parked by ${who} until the next check-in applies it`, 'the check-in', lastEv(pq, ['answer']).ts);
   // LANE-TRUTH (the owner, 20 November; Q-b-122 b, DEC-b-328): a lane its check-in or the controller parked whose work fact reads landed
@@ -524,7 +526,7 @@ function ended(c) {
   // landing after the park still finishes the lane (scenarios 7 and 8)
   if (SETTLED.includes(w.where) && !(park && ts(park.ts) > ts(at))) return settled(c, w, at, wr);
   // only a question marked owner_only waits for you: any other open question is a fact beside the run's own state (the controller's)
-  const oq = s.questions.filter(q => q.state === 'open' && q.data?.owner_only).at(-1), red = r.end?.dod?.ok === false, pz = r.resume?.next ? null : pausedOf(r);
+  const oq = s.questions.filter(q => q.state === 'open' && q.data?.owner_only && !shapeWaits(q, s.now)).at(-1), red = r.end?.dod?.ok === false, pz = r.resume?.next ? null : pausedOf(r);
   if (oq) return c.out('waits-you', `Waits for you: ${oq.id} "${oq.data.title}"`, 'you', oq.created);
   if (park) return byPark(c);
   // a run a person paused waits, it did not fail (DEC-b-224 (3), C1 F9): who, how long, why, and what follows - its hand-off is never
@@ -684,18 +686,20 @@ export function roadmapLeft(items, here = null) {
  *  guess: the fill walk's rows (the digest keeps them in memory) and the roadmap's lanes when it has items (an item's status is derived
  *  through git: roadmap.mjs buildTree; a roadmap with no item is {}: nothing left on any lane). extra, spread last, is what a live
  *  caller already probed (dlv_rows, queue, roadmap: roadmapLeft, live, needs, now) and the project's lane rules (policy:
- *  lifecycle.mjs lanePolicy - every caller passes its project's; none = the defaults). needs here = the lane's open questions (the Inbox's other rows are the dashboard's). live = each running
+ *  lifecycle.mjs lanePolicy - every caller passes its project's; none = the defaults). needs here = the lane's open questions but an unshaped one (runasks.mjs shapeWaits; the Inbox's other rows are the dashboard's). live = each running
  *  run's heartbeat age as the sweep reads it (the .hb mtime; none yet = since its start); notes / briefs = the files a running run
  *  names, relative to the state dir; away = the other homes' copies of their runs and deliverables (records.mjs copyItems):
  *  { home: { runs, dlvs } }, {} in a solo dir */
+/** the lanes' open questions by lane, { lane: [ids] }, but an unshaped one (the Inbox's skip): laneWorld's needs, and the dashboard's before its first Inbox read */
+export const laneNeedsOf = (all, now) => { const n = {}; for (const q of all) if (q.kind === 'question' && q.state === 'open' && q.data?.lane && !shapeWaits(q, now)) (n[q.data.lane] ??= []).push(q.id); return n; };
 export function laneWorld(state, extra = {}) {
   const now = extra.now ?? Date.now(), items = loadState(state).items, all = Object.values(items), at = p => path.resolve(state, p);
   // a file that is missing or does not parse is "not read": null here, and the state says "not checked" for it (2.5 rule 8)
   const quiet = f => { try { return f(); } catch { return null; } };
   const read = p => quiet(() => fs.readFileSync(at(p), 'utf8')), mtime = p => quiet(() => fs.statSync(at(p)).mtimeMs);
-  const br = readBranches(state), running = all.filter(r => r.kind === 'run' && r.state === 'running'), needs = {}, notes = {}, briefs = {};
+  const br = readBranches(state), running = all.filter(r => r.kind === 'run' && r.state === 'running'), notes = {}, briefs = {};
   const road = quiet(() => (Object.keys(loadRoadmap(state).items).length ? null : {}));
-  for (const q of all) if (q.kind === 'question' && q.state === 'open' && q.data?.lane) (needs[q.data.lane] ??= []).push(q.id);
+  const needs = laneNeedsOf(all, now);
   const away = {};
   for (const [k, kind] of [['runs', 'run'], ['dlvs', 'deliverable']]) for (const x of copyItems(state, kind)) (away[x.home] ??= { runs: [], dlvs: [] })[k].push(x);
   for (const { data: d } of running) {

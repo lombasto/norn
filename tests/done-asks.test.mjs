@@ -63,9 +63,8 @@ test('AS1 (j) the notes of (g) with --outcome stopped and --outcome handoff: the
   }
 });
 
-test('AS1 (k) not checked: no options, "None.", a STOPPED heading, a heading the launcher reads as ruled', () => {
-  for (const notes of ['# NOTES\n\n## Owner-only questions\n\n1. Should the shelf be painted later on, by hand.\n',
-    '# NOTES\n\n## Owner-only questions\n\nNone.\n',
+test('AS1 (k) not checked: "None.", a STOPPED heading, a heading the launcher reads as ruled (no options: AS4 (a))', () => {
+  for (const notes of ['# NOTES\n\n## Owner-only questions\n\nNone.\n',
     '# NOTES\n\n## STOPPED: the wood ran out\n\nWhich wood next?\n',
     ASK.replace('## Owner-only questions', '## Owner-only questions (Q-9)')]) {
     const fx = fixture(notes), r = done(fx);
@@ -109,4 +108,26 @@ test('AS2 (e) the gate and a dry postRunAsks of the same folder name the same qu
   assert.equal(r.status, 7, r.stdout + r.stderr);
   assert.deepEqual(gate, posted);
   assert.deepEqual(gate, ['Which finish should the doors get?', 'Which wood for the new shelf frame?']);
+});
+
+// AS4 (RM-b-122): an ask with no options is no choice: the Inbox would draw a bare text box. Refused, naming the two ways out
+const PLAIN = '# NOTES\n\nbuilt the shelf.\n\n## Questions for the owner\n\n1. Follow up: tighten the hinge screws after a week of use.\n';
+const OUT = [/give it 2 to 4 options with \(recommended\) after the text of one/, /move it out of the questions section to `## Found while reading`/];
+test('AS4 (a) a plain ask with no options: refused, exit 7, both ways out named; no result', () => {
+  const fx = fixture(PLAIN), r = done(fx);
+  assert.equal(r.status, 7, r.stdout + r.stderr);
+  assert.match(r.stdout, /RUN-1 DONE refused: question "Follow up: tighten the hinge screws after a week of use" \(NOTES\.md line 7\) has no options\./);
+  for (const w of OUT) assert.match(r.stdout, w);
+  assert.equal(written(fx.state), false);
+});
+test('AS4 (b) the same notes, --outcome stopped: the words a warning, the result written', () => {
+  const fx = fixture(PLAIN), r = done(fx, '--outcome', 'stopped', '--why', 'x');
+  assert.equal(r.status, 0, r.stdout + r.stderr); assert.ok(written(fx.state));
+  assert.match(r.stdout, /RUN-1: question "Follow up: tighten the hinge screws after a week of use" \(NOTES\.md line 7\) has no options\./);
+  for (const w of OUT) assert.match(r.stdout, w);
+  assert.match(r.stdout, /\(the result is written\)/); assert.doesNotMatch(r.stdout, /refused/);
+});
+test('AS4 (c) the same text under `## Found while reading`: DONE passes', () => {
+  const fx = fixture(PLAIN.replace('## Questions for the owner', '## Found while reading')), r = done(fx);
+  assert.equal(r.status, 0, r.stdout + r.stderr); assert.ok(written(fx.state)); assert.doesNotMatch(r.stdout, /no options/);
 });

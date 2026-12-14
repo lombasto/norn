@@ -81,7 +81,7 @@ function question(q, d, ctx) {
   const answered = (q.pending || []).some(e => e.ev === 'answer');   // RM-46 S3: answered here, its home relays it - no second answer (SPEC 3.8)
   return `<article class="q openq" id="q-${esc(q.id)}"><div class="qhead">${chip('open qopen', q.id + ' open')}${homeChip(q)}${pendingChips(q)}<b class="qtitle">${line(q.title, px)}</b><span class="spacer"></span><span class="small mute">${projTag(ctx, q.project)}${esc(q.lane ?? '-')} · ${fmtMin(minsSince(q.created, ctx.now))} ago${q.class ? ` · class ${esc(q.class)}` : ''}</span></div>
     ${q.body ? `<div class="qbody">${renderProse(q.body, proseCx(ctx, q.project, `${q.project}:${q.id}`))}</div>` : ''}${picStrip(q.pics, q.project, { group: `q:${q.id}` })}
-    ${opts.length ? `${optsHead(q, plural(opts.length, 'option') + recNote(q))}${qOpts(q, px, !answered, `q:${q.id}`)}` : optsHead(q, 'No options were given: write your answer below.')}
+    ${opts.length ? `${optsHead(q, plural(opts.length, 'option') + recNote(q))}${qOpts(q, px, !answered, `q:${q.id}`)}` : optsHead(q, `${q.unshaped ? `${esc(q.unshaped)}. ` : ''}No options were given: write your answer below.`)}
     ${rk && !opts.some(o => o.key === rk) ? `<div class="small owhy"><b>Recommendation (${esc(rk)}${recFrom(q.recommend) ? `, ${esc(recFrom(q.recommend))}` : ''}):</b> ${line(q.recommend.why, px)}</div>` : ''}
     ${qThread(q, ctx.now ?? Date.now(), px, d.stale_ms)}
     ${q.answered_by ? `<div class="card needs qmaybe"><span class="small">Possibly answered in <b class="mono">${esc(q.answered_by.id)}</b>${q.answered_by.words ? `: <q>${line(q.answered_by.words, px)}</q>` : ` (${line(q.answered_by.why, px)})`}</span>
