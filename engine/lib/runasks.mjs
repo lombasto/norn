@@ -84,7 +84,7 @@ export const questionsFor = (r, items, o = {}) => askEntries(r, items, o).map(e 
 // The Inbox leaves it out (its list and its count) until a reply gives it options, or for UNSHAPED_MAX_MS at most: never hidden for good.
 // A question posted with no options on purpose has no ask.run and is the owner's as before.
 export const UNSHAPED_MAX_MS = 24 * 3600e3;
-export const UNSHAPED_OLD = `nobody gave this question options in ${UNSHAPED_MAX_MS / 3600e3} h`;
+export const UNSHAPED_WORDS = `nobody gave this question options in ${UNSHAPED_MAX_MS / 3600e3} h`;
 export const unshaped = q => q?.state === 'open' && q.data?.ask?.kind === 'ruling' && !!q.data.ask.run && !q.data.options?.length;
 /** an unshaped question not yet UNSHAPED_MAX_MS old: not the owner's yet (the Inbox's open rows, a lane's "Waits for you") */
 export const shapeWaits = (q, now = Date.now()) => unshaped(q) && now - Date.parse(q.created) < UNSHAPED_MAX_MS;
