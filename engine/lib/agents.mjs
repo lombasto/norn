@@ -2,7 +2,7 @@
 // are tailed incrementally (byte offset cache; only complete appended lines are parsed). Unknown records are ignored (design 13).
 import fs from 'node:fs';
 import path from 'node:path';
-import { parseCodexLog } from './runs.mjs';
+import { parseCodexLog, runOrder } from './runs.mjs';
 import { doerOf } from './crew.mjs';
 import { handoffOf } from './handoffs.mjs';
 import { findTranscript, findTranscriptA, usageCtx } from './harness/claude.mjs';
@@ -287,7 +287,7 @@ export function agentsTree(runs, o = {}) {
   const now = o.now ?? Date.now(), cache = o.cache || new Map();
   const roots = [], items = Object.fromEntries([...runs].map(x => [x.id, x]));
   const ho = { now, wrote: o.wrote, talked: id => runTalked(items[id], { ...o, cache }) };
-  for (const r of [...runs].filter(x => x.kind === 'run').sort((a, b) => Number(a.id.slice(4)) - Number(b.id.slice(4)))) {
+  for (const r of [...runs].filter(x => x.kind === 'run').sort(runOrder)) {
     if (!shown(r, now, o.window) || !inPart(r, o.part, items)) continue;
     const d = r.data || {}, end = r.end || {}, fam = runHarness(d);
     const node = baseNode(r, runs, items, ho, now);

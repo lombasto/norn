@@ -5,7 +5,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { mkTmp } from './helpers/tmp.mjs';
 import { record, loadState } from '../engine/lib/records.mjs';
-import { relaunchLost, startRun, readiness } from '../engine/lib/runs.mjs';
+import { relaunchLost, startRun, readiness, stageChoice, queueOf, runOrder } from '../engine/lib/runs.mjs';
+import { pickHalf, pausedHandoffs } from '../engine/lib/pause.mjs';
+import { agentsTree } from '../engine/lib/agents.mjs';
 import { runCmd } from '../engine/bin/cmd/run.mjs';
 import { launchParts, resolveAtFill, roleOfSpec } from '../engine/lib/launchpolicy.mjs';
 import { sessionsOn } from '../engine/lib/instructions.mjs';
@@ -69,4 +71,19 @@ test('dispatch, refill and instruction reporting classify landing by stage, neve
       assert.deepEqual([p.profile.name, p.memory], role === 'merge' ? ['lean', 'on'] : ['full', 'off']);
     assert.equal(sessionsOn(state, project, loadState(state).items[id].created.slice(0, 10)).find(x => x.run === id).role, role);
   }
+});
+
+test('home-qualified IDs use creation order, including same-time local numeric ties', () => {
+  const { state, write } = held(), ids = ['RUN-89', 'RUN-b2-3', 'RUN-b2-10', 'RUN-c-1'];
+  const data = { executor: 'local', kind: 'cli', lane: 'work', stage: 'S1' };
+  const events = ids.map((id, i) => ({ id, kind: 'run', by: 'launcher', ev: 'start', seq: i + 1, ts: `2026-11-01T00:00:0${i}Z`, data }));
+  fs.writeFileSync(path.join(state, 'runs.jsonl'), events.reverse().map(e => JSON.stringify(e)).join('\n') + '\n');
+  const runs = Object.values(loadState(state).items).reverse();
+  assert.equal(stageChoice(state, data).id, ids.at(-1));
+  assert.equal(pickHalf(state, { n: 1 }).pick[0].id, ids.at(-1));
+  assert.deepEqual(agentsTree(runs).map(r => r.id), ids);
+  assert.deepEqual(queueOf(runs.map(r => ({ ...r, state: 'queued', created: '2026-11-01T00:00:00Z' }))).map(r => r.id), ids);
+  assert.deepEqual(ids.slice().reverse().map(id => ({ id })).sort(runOrder).map(r => r.id), ids);
+  for (const id of ids) write('end', { exit: 0, outcome: 'handoff', paused: true }, id);
+  assert.deepEqual(pausedHandoffs(state).map(r => r.id), ids);
 });

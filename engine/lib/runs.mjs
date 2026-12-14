@@ -1130,6 +1130,13 @@ function duplicateCheck(o) {
     + ` resume it with --parent ${dup.id}, or re-queue it: norn requeue ${dup.id} --after ... --why DEC-n`, 3);
 }
 
+// The run stream is local: creation seq orders its bare and qualified IDs even if the clock stepped.
+// For rows without history use creation time, then home and its numeric counter, never the digits in a home.
+const runHome = id => id.slice(0, id.lastIndexOf('-'));
+export const runOrder = (a, b) => (a.history?.[0]?.seq ?? 0) - (b.history?.[0]?.seq ?? 0)
+  || (Date.parse(a.created) || 0) - (Date.parse(b.created) || 0)
+  || runHome(a.id).localeCompare(runHome(b.id)) || idNum(a.id) - idNum(b.id);
+
 // RM-b-87 S10 (solve-shack RUN-609: view3d-wgpu-plan S4 ran on Fable high three times, came back on the default after a withdraw): the
 // newest earlier worker run of lane + stage on executor `executor`, in any state - withdrawn, stopped, killed, handoff, failed and done
 // alike (a new round of a finished stage is the same stage: the same choice unless told otherwise); the round is not part of the key
@@ -1137,7 +1144,7 @@ function duplicateCheck(o) {
 export function stageChoice(state, { lane, stage, executor }) {
   if (!lane || !stage) return null;
   return runsOf(state).filter(r => r.kind === 'run' && r.data.lane === lane && r.data.stage === stage && r.data.executor === executor && r.data.kind !== 'checkin' && r.data.role !== 'helper')
-    .sort((a, b) => Number(b.id.slice(4)) - Number(a.id.slice(4)))[0] ?? null;
+    .sort(runOrder).at(-1) ?? null;
 }
 
 // ---------- queue (META-GT12): a run waiting for a cap slot; filled FIFO per cap on every run exit and by norn status ----------
@@ -1217,8 +1224,8 @@ export const fillOrder = state => queueOf(runsOf(state), {}, fixFacts(state)).ma
  * prs (prcache.mjs fixFacts): the lanes whose open PR is red, a row of one carries pr_fix { number, url }; main's red CI run, a row that
  * fixes it carries main_fix { run } (work-order W6) */
 export function queueOf(runs, pins = {}, prs = null) {
-  const by = Object.fromEntries(runs.map(r => [r.id, r])), since = r => queuedSince(by, r), first = r => idNum(familyOf(by, r)[0]);   // work-order W1: a re-queue keeps its family's place (a same-ms tie: the older family's first id)
-  return runs.filter(r => r.kind === 'run' && r.state === 'queued').sort((a, b) => fillKey(a, prs) - fillKey(b, prs) || since(a) - since(b) || first(a) - first(b) || idNum(a.id) - idNum(b.id))
+  const by = Object.fromEntries(runs.map(r => [r.id, r])), since = r => queuedSince(by, r), first = r => by[familyOf(by, r)[0]];   // a re-queue keeps its family's place
+  return runs.filter(r => r.kind === 'run' && r.state === 'queued').sort((a, b) => fillKey(a, prs) - fillKey(b, prs) || since(a) - since(b) || runOrder(first(a), first(b)) || runOrder(a, b))
     .map((r, i) => ({ id: r.id, pr_fix: isPrFix(r.data, prs) ? prs.red[r.data.lane] : null, main_fix: fixesMain(r.data, prs) ? { run: prs.main.run } : null, dwarf: pins[r.data.lane] ?? null, state: r.state, position: i + 1, lane: r.data.lane ?? null, stage: r.data.stage ?? null, kind: r.data.kind ?? null, role: r.data.role ?? null,
       executor: r.data.executor ?? null, model: r.data.model ?? null, not_before: r.data.not_before ?? null, requeue_of: r.data.requeue_of ?? null, queued: r.created,
       after: r.data.after ?? [], inputs: r.data.inputs ?? [], priority: r.data.priority ?? null }));
