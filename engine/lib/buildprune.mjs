@@ -92,8 +92,10 @@ function worktreeWhy(x, recs, k, own, now, idleHours) {
   const bad = cs.find(c => c.why);
   return { last: cs[0].last, why: !bad ? null : bad === cs[0] ? bad.why : `lane ${bad.n} names this worktree too: ${bad.why}` };
 }
-// one existing folder's row: sized (by the tick only when it is about to go: the walk is the pass's cost), with apply removed and logged
-function folderStep(p, r, dir, { apply, by, now, size, idleHours }) {
+// one existing folder's row (c: its worktree's check): sized (by the tick only when it is about to go: the walk is the pass's cost), with
+// apply removed and logged
+function folderStep(p, lane, entry, wt, dir, c, { apply, by, now, git, size, idleHours }) {
+  const r = { lane, entry, path: fwd(dir), bytes: null, more: false, idle_h: c.last === null ? null : Math.floor((now() - c.last) / HOUR), act: 'kept', why: c.why ?? dirWhy(wt, entry, dir, git), code: null };
   if (!isLink(dir) && (idleHours === null || !r.why)) Object.assign(r, size(dir));
   if (r.why) return r;
   r.act = 'goes';
@@ -125,7 +127,7 @@ export function prunePlan(p, { name = null, apply = false, by, now = () => Date.
     if (apply && !c.why) c = worktreeWhy(w = read(), recs, k, own, now(), idleHours);   // a lane that passes is checked again on a fresh read just before its folders go
     for (const { entry, dir } of here) {
       if (now() >= until) { left = true; break; }   // the time cap: no new folder; the one removed before it is finished
-      rows.push(folderStep(p, { lane, entry, path: fwd(dir), bytes: null, more: false, idle_h: c.last === null ? null : Math.floor((now() - c.last) / HOUR), act: 'kept', why: c.why ?? dirWhy(wt, entry, dir, git), code: null }, dir, { apply, by, now, size, idleHours }));
+      rows.push(folderStep(p, lane, entry, wt, dir, c, { apply, by, now, git, size, idleHours }));
     }
     if (left) break;
   }
