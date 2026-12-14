@@ -4,6 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { inboxPanel } from '../engine/dash/pages/inbox.mjs';
 import { record } from '../engine/lib/records.mjs';
+import { laneWorld } from '../engine/lib/lanestate.mjs';
 import { fixture } from './helpers/dash-fixture.mjs';
 
 const NOW = Date.parse('2026-12-01T09:00:00Z'), NONE = 'No options were given: write your answer below.';
@@ -76,5 +77,24 @@ test('AS4 (g) a question posted with no options on purpose (no ask.run) is liste
   try {
     const id = mk(f, 'Anything else for the shelf?', 0, null), row = (await inboxOf(f)).items.find(i => i.id === id);
     assert.ok(row, 'listed'); assert.equal(row.unshaped, undefined);
+  } finally { await f.done(); }
+});
+
+// AS4-r2: every other count of open questions leaves an unshaped one out as the Inbox does (runasks.mjs shapeWaits) - (a) is in
+// strip-speed.test.mjs; (b) the lanes' needs before the project's first Inbox read (routes/lanes.mjs worldOf), (c) laneWorld's needs
+const ruling = (f, lane, options = []) => record(f.pa.state, { kind: 'question', ev: 'create', by: 'checkin', data: { title: `${lane}: Sand the shelf edge first?`, lane, options, ask: { run: 'RUN-5', kind: 'ruling' } } }).id;
+test('AS4-r2 (b) the lanes route before any Inbox read: a lane whose only open question is unshaped has no ask in its row', async () => {
+  const f = await fixture();
+  try {
+    ruling(f, 'render');
+    const s = (await f.get('/api/lane?project=kestrel&lane=render')).data.st;
+    assert.notEqual(s.group, 'needs'); assert.doesNotMatch(JSON.stringify(s.facts), /the lane asks you/);
+  } finally { await f.done(); }
+});
+test('AS4-r2 (c) laneWorld: an unshaped question gives its lane no need; a shaped one does', async () => {
+  const f = await fixture();
+  try {
+    ruling(f, 'render'); assert.equal(laneWorld(f.pa.state).needs.render, undefined);
+    const id = ruling(f, 'seabed', [{ key: 'a', text: 'yes' }, { key: 'b', text: 'no' }]); assert.deepEqual(laneWorld(f.pa.state).needs.seabed, [id]);
   } finally { await f.done(); }
 });
