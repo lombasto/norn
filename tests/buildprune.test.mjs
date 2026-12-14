@@ -9,14 +9,14 @@ import { spawn, spawnSync } from 'node:child_process';
 import { record } from '../engine/lib/records.mjs';
 import { main } from '../engine/bin/norn.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
-import { emptyRepo, fastImport } from './helpers/git-fast.mjs';
+import { fastRepo } from './helpers/git-fast.mjs';
 import { fromTemplate } from './helpers/git-template.mjs';
 
 const fwd = p => p.split(path.sep).join('/'), has = p => fs.existsSync(p), BIN = 4096;
 const FILES = { 'src/a.js': 'x\n', 'target2/b.txt': 'y\n', 'docs/target': 'z\n', 'vendor/lib.txt': 'v\n', '.gitignore': 'target/\n' };
 // a lane worktree: a copy of one committed repo, plus an untracked target/ of BIN bytes
 const laneRepo = dest => {
-  fromTemplate('bprune-lane', root => { emptyRepo(root, { autocrlf: false }); fastImport(root, [{ ref: 'main', msg: 'm', files: FILES }]); }, dest);
+  fromTemplate('bprune-lane', root => { fastRepo(root, [{ ref: 'main', msg: 'm', files: FILES }], { autocrlf: false }); }, dest);
   fs.mkdirSync(path.join(dest, 'target', 'debug'), { recursive: true }); fs.writeFileSync(path.join(dest, 'target', 'debug', 'app.bin'), Buffer.alloc(BIN));
   return dest;
 };
