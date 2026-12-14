@@ -342,12 +342,12 @@ export function deliverablesCmd(argv, env, out, err) {
 
 // ---------- META-OOTB F-1: norn lane new <name> [--task "<text>"] (the lane + its worktree / branch; with a task the owner directive + brief) ----------
 const LANE_LAND_USAGE = 'norn lane land <name> --project <project.json> [--state <dir>]    (work-order W5: the supervisor runs it, detached, after a DONE end - the tick\'s path to main for that lane now: its push, then its PR step)';
-const LANE_PRUNE_USAGE = 'norn lane prune [<name>] [--apply] [--json] --project <project.json>    (buildprune: the build_dirs folders of project.json in idle lane worktrees, with their sizes; --apply removes them)';
+const LANE_PRUNE_USAGE = 'norn lane prune [<name>] [--apply] [--json] [--as <role>] --project <project.json>    (buildprune: the build_dirs folders of project.json in idle lane worktrees, with their sizes; --apply removes them)';
 export const LANE_USAGE = 'norn lane new <name> [--task "<what the lane should do>"] [--as owner|controller|checkin] --project <project.json>    (creates the LANE record, its worktree on branch norn/<name>; --task also records an owner directive and writes the lane\'s first brief)\n       ' + LANE_LAND_USAGE + '\n       ' + LANE_PRUNE_USAGE;
 
 export const LANE_HOLD_USAGE = 'norn lane claim <name> [--min 30] [--why W] | norn lane release <name> [--why W]    [--as controller|owner] (--project <project.json> | --state <dir>)    (META-CONTROLLER C4: a hold - check-ins skip the lane until it expires or is released; their writes on it exit 5)';
 
-const LANE_FLAGS = { new: ['task', 'project', 'as'], claim: ['project', 'state', 'as', 'min', 'why', 'via'], release: ['project', 'state', 'as', 'why', 'via'], land: ['project', 'state'], prune: ['project', 'apply!', 'json!'] };
+const LANE_FLAGS = { new: ['task', 'project', 'as'], claim: ['project', 'state', 'as', 'min', 'why', 'via'], release: ['project', 'state', 'as', 'why', 'via'], land: ['project', 'state'], prune: ['project', 'as', 'apply!', 'json!'] };
 
 export function laneCmd(argv, env, out, err) {
   const [sub, ...rest] = argv, f = {}, pos = [], allowed = LANE_FLAGS[sub] || LANE_FLAGS.new, usage = ['claim', 'release'].includes(sub) ? LANE_HOLD_USAGE : LANE_USAGE;
@@ -415,10 +415,12 @@ function laneLandCmd(pos, f, env, out, err) {
 // buildprune BP1: norn lane prune - a look by default; --apply removes (lib/buildprune.mjs plans, checks and removes; here flags and print)
 function lanePruneCmd(pos, f, env, out, err) {
   if (pos.length > 1) return fail(err, `unexpected ${pos[1]}`, LANE_USAGE);
+  const by = f.as || env.META_ROLE;   // the removal's line names who ran it: a tick or a controller must not pass for the owner
+  if (!by) return fail(err, 'no role: pass --as <role> or set META_ROLE', LANE_USAGE);
   try {
     const pf = namedProject(f, env);
     if (!pf) return fail(err, 'no project: pass --project <project.json>', LANE_USAGE);
-    const p = loadProject(pf, { meta: metaRoot(env) }), r = prunePlan(p, { name: pos[0] ?? null, apply: !!f.apply, by: env.META_ROLE || 'owner' });
+    const p = loadProject(pf, { meta: metaRoot(env) }), r = prunePlan(p, { name: pos[0] ?? null, apply: !!f.apply, by });
     if (f.json) out(JSON.stringify({ dirs: r.dirs, rows: r.rows }, null, 1)); else for (const l of pruneLines(p, r)) out(l);
     return r.code;
   } catch (e) {
