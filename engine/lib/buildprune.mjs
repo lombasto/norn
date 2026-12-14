@@ -6,14 +6,16 @@
 // whose last run is inside the quiet time or that a live claim holds, never a link, a folder git tracks a file in (any letter case) or
 // one whose real path leaves the worktree. Each removal is a line of <state>/buildprune.jsonl with the role that ran it (no default).
 // BP2: the tick runs the same plan once an hour (tickPrune) with one more guard, the lane's idle age (policy.build_prune.idle_hours).
+// BP3: a run of the lane not ended (lifecycle.mjs LIVE, whatever its heartbeat) keeps it; a pass the time cap cut starts the next one at
+// the lane it did not reach (<state>/buildprune.next), wrapping around to the first.
 //   buildDirProblem(entry)                    -> why the entry is refused (it names the entry) | null
-//   prunePlan(p, { name, apply, by, states, idleHours, until }) -> { dirs, rows: [{ lane, entry, path, bytes, more, idle_h, act: goes|kept|removed|partly, why, code }], code, left }
+//   prunePlan(p, { name, apply, by, states, idleHours, until, from }) -> { dirs, rows: [{ lane, entry, path, bytes, more, idle_h, act: goes|kept|removed|partly, why, code }], code, left, next }
 //   tickPrune(p, state, { now, ... })         -> a tick.log line | null;  pruneDoctorLines(p) -> norn doctor's [{ level, text }]
 import fs from 'node:fs';
 import path from 'node:path';
 import { loadState, holdOf, holdWho, hhmm, laneId } from './records.mjs';
 import { laneWorld, lanesState } from './lanestate.mjs';
-import { lanePolicy } from './lifecycle.mjs';
+import { lanePolicy, LIVE } from './lifecycle.mjs';
 import { pathKey, realPath, fwd } from './config.mjs';
 import { makeGit } from './dlvgit.mjs';
 import { mergeConfig } from './mergecfg.mjs';
@@ -57,7 +59,7 @@ export function dirSize(dir, deadline = Date.now() + SIZE_MS, io = fs) {
 const lastActive = (l, runs) => { const t = runs.flatMap(r => (r.history ?? []).filter(h => h.ev === 'start' || h.ev === 'end').map(h => Date.parse(h.ts))).filter(Number.isFinite); return t.length ? Math.max(...t) : l?.created ? Date.parse(l.created) : null; };
 // why the lane's folders stay | null (wt: its worktree's path key). idleHours null: the hand command (no age rule); a number: the tick's
 // rule, the age checked last (every check here is cheap: no git, no walk)
-function laneWhy(own, l, wt, st, now, last, idleHours) {
+function laneWhy(own, l, wt, st, now, last, idleHours, runs) {
   const g = fs.lstatSync(path.join(l.data.worktree, '.git'), { throwIfNoEntry: false });
   if (wt === own.root) return "the project's own checkout";
   if (wt === own.mq) return "the merge queue's worktree";
@@ -65,6 +67,8 @@ function laneWhy(own, l, wt, st, now, last, idleHours) {
   if (g.isDirectory()) return "a repository's own checkout, not a lane worktree";   // a linked worktree's .git is a file
   if (!st) return 'its state is not known';
   if (!ELIGIBLE.includes(st.state)) return `the lane is ${st.state}: ${st.reason}`;
+  const r = runs.find(x => LIVE.includes(x.state));   // whatever the state reads: a running run with a stale heartbeat reads failed
+  if (r) return `its run ${r.id} has not ended (${r.state})`;
   if (last !== null && now - last < QUIET_MIN * 60000) return `its last run ended ${Math.floor((now - last) / 60000)} min ago (a hand-off, a resume or a landing may follow)`;
   const h = holdOf(l, now);
   if (h) return `claimed by ${holdWho(h)} until ${hhmm(h.until)} (norn lane claim)`;
@@ -88,7 +92,7 @@ const nameOf = l => l.data.name ?? l.id.slice(2);
 // every lane record that names one worktree (recs, its path key k) must pass: nothing keeps two from naming one path (lanenew.mjs derives
 // it from the name; an id of the solo form L:x and the synced form L:<home>/x share it) -> { last: the first record's, why | null }
 function worktreeWhy(x, recs, k, own, now, idleHours) {
-  const cs = recs.map(m => { const n = nameOf(m), l = x.items[m.id], last = lastActive(l, Object.values(x.items).filter(r => r.kind === 'run' && r.data?.lane === n)); return { n, last, why: laneWhy(own, l, k, x.st.get(n), now, last, idleHours) }; });
+  const cs = recs.map(m => { const n = nameOf(m), l = x.items[m.id], runs = Object.values(x.items).filter(r => r.kind === 'run' && r.data?.lane === n), last = lastActive(l, runs); return { n, last, why: laneWhy(own, l, k, x.st.get(n), now, last, idleHours, runs) }; });
   const bad = cs.find(c => c.why);
   return { last: cs[0].last, why: !bad ? null : bad === cs[0] ? bad.why : `lane ${bad.n} names this worktree too: ${bad.why}` };
 }
@@ -105,17 +109,18 @@ function folderStep(p, lane, entry, wt, dir, c, { apply, by, now, git, size, idl
   fs.appendFileSync(logFile(p.state), JSON.stringify({ ts: new Date(now()).toISOString(), lane: r.lane, entry: r.entry, bytes: r.bytes, ...(r.more ? { more: true } : {}), by }) + '\n');
   return r;
 }
-// load (the state read) and size (the folder walk) are injectable so a test can count or fail them; until = the time cap (tickPrune)
-export function prunePlan(p, { name = null, apply = false, by, now = () => Date.now(), git = makeGit(), states = world => lanesState(world, { all: true }), load = loadState, size = dirSize, idleHours = null, until = Infinity } = {}) {
+// load (the state read) and size (the folder walk) are injectable so a test can count or fail them; until = the time cap (tickPrune);
+// from = the lane id the pass starts at, the lanes before it last; next = the lane the cap left unreached
+export function prunePlan(p, { name = null, apply = false, by, now = () => Date.now(), git = makeGit(), states = world => lanesState(world, { all: true }), load = loadState, size = dirSize, idleHours = null, until = Infinity, from = null } = {}) {
   if (apply && !by) throw new PruneError('a removal names the role that runs it: no by given');   // before any read: no log line without a role
   const dirs = p.build_dirs || [];
   for (const e of dirs) { const w = buildDirProblem(e); if (w) throw new PruneError(w); }
   const read = () => { const items = load(p.state).items; return { items, st: new Map(states(laneWorld(p.state, { now: now(), policy: lanePolicy(p.policy) })).map(s => [s.lane, s])) }; };
   let w = read();
   const all = Object.values(w.items).filter(l => l.kind === 'lane' && l.data?.worktree), key = new Map(all.map(l => [l.id, pathKey(l.data.worktree)])), seen = new Set();
-  const lanes = all.filter(l => name === null || l.id === laneId(name, p.state));
+  const ls = all.filter(l => name === null || l.id === laneId(name, p.state)), i = Math.max(0, ls.findIndex(l => l.id === from)), lanes = [...ls.slice(i), ...ls.slice(0, i)];
   if (name !== null && !lanes.length) throw new PruneError(`no lane ${name} with a worktree in ${p.name}`);
-  const rows = [], own = { root: pathKey(p.root), mq: pathKey(mergeConfig(p).scratch) }; let left = false;   // read once: a real path per lane costs
+  const rows = [], own = { root: pathKey(p.root), mq: pathKey(mergeConfig(p).scratch) }; let left = null;   // read once: a real path per lane costs
   for (const l0 of dirs.length ? lanes : []) {
     const lane = nameOf(l0), wt = l0.data.worktree, k = key.get(l0.id);
     if (seen.has(k)) continue;   // one worktree, one set of rows
@@ -126,28 +131,28 @@ export function prunePlan(p, { name = null, apply = false, by, now = () => Date.
     let c = worktreeWhy(w, recs, k, own, now(), idleHours);
     if (apply && !c.why) c = worktreeWhy(w = read(), recs, k, own, now(), idleHours);   // a lane that passes is checked again on a fresh read just before its folders go
     for (const { entry, dir } of here) {
-      if (now() >= until) { left = true; break; }   // the time cap: no new folder; the one removed before it is finished
+      if (now() >= until) { left = l0.id; break; }   // the time cap: no new folder; the one removed before it is finished
       rows.push(folderStep(p, lane, entry, wt, dir, c, { apply, by, now, git, size, idleHours }));
     }
     if (left) break;
   }
-  return { dirs, rows, code: rows.some(r => r.act === 'partly') ? 1 : 0, left };
+  return { dirs, rows, code: rows.some(r => r.act === 'partly') ? 1 : 0, left: left !== null, next: left };
 }
 const logFile = state => path.join(state, 'buildprune.jsonl'), idleHoursOf = p => withDefaults({ policy: p.policy || {} }).policy.build_prune.idle_hours;
 
 /**
  * the tick's pass (tick.mjs phase prune, after the tick lock is let go): the plan with apply, by tick and the idle age, at most once an
  * hour - the mark is written before the state is read, so a tick that overlaps a running pass finds it and returns. Stopped at the time
- * cap, the mark goes: the next tick goes on. No build_dirs or idle_hours 0: nothing read, no mark. -> a tick.log line | null (none removed)
+ * cap, the mark goes and buildprune.next names the lane it did not reach: the next tick goes on there. No build_dirs or idle_hours 0: nothing read, no mark. -> a tick.log line | null (none removed)
  */
 export function tickPrune(p, state, { now = () => Date.now(), ...o } = {}) {
-  const h = idleHoursOf(p), mark = path.join(state, 'buildprune.started');
+  const h = idleHoursOf(p), mark = path.join(state, 'buildprune.started'), nf = path.join(state, 'buildprune.next');
   if (!p.build_dirs?.length || !h) return null;
   const t0 = now();
   if (t0 - Number(fs.existsSync(mark) ? fs.readFileSync(mark, 'utf8') : 0) < HOUR) return null;
   fs.writeFileSync(mark, String(t0));
-  const r = prunePlan({ ...p, state }, { ...o, now, apply: true, by: 'tick', idleHours: h, until: t0 + PRUNE_PASS_MS });
-  if (r.left) fs.rmSync(mark, { force: true });
+  const r = prunePlan({ ...p, state }, { ...o, now, apply: true, by: 'tick', idleHours: h, until: t0 + PRUNE_PASS_MS, from: fs.existsSync(nf) ? fs.readFileSync(nf, 'utf8') : null });
+  if (r.left) { fs.rmSync(mark, { force: true }); fs.writeFileSync(nf, r.next); } else fs.rmSync(nf, { force: true });
   const gone = r.rows.filter(x => x.act === 'removed'), part = r.rows.filter(x => x.act === 'partly').length;
   if (!gone.length && !part && !r.left) return null;
   return `prune: removed ${gone.length} build folder${gone.length === 1 ? '' : 's'} (${human(gone.reduce((a, x) => a + x.bytes, 0), gone.some(x => x.more))}) of lanes ${[...new Set(gone.map(x => x.lane))].join(', ') || '-'}`

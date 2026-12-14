@@ -9,6 +9,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { record, loadState } from '../engine/lib/records.mjs';
 import { applySettings } from '../engine/lib/policy.mjs';
 import { hbPath } from '../engine/lib/runs.mjs';
+import { lanesState } from '../engine/lib/lanestate.mjs';
 import { main } from '../engine/bin/norn.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 import { fastRepo } from './helpers/git-fast.mjs';
@@ -313,9 +314,10 @@ test('BP3 (a)-(c) idle 3 days: a running run with a stale heartbeat or a held qu
   const r1 = f.rec({ kind: 'run', ev: 'start', by: 'launcher', data: runData('run1', wts.run1) }, T).id;   // no heartbeat: stale
   const q1 = f.rec({ kind: 'run', ev: 'queue', by: 'launcher', data: runData('q1', wts.q1) }, T).id;
   f.rec({ kind: 'run', ev: 'hold', id: q1, by: 'launcher', data: { why: 'the login expired' } }, T);
-  const why = Object.fromEntries(prunePlan(f.proj(), { idleHours: 24 }).rows.map(r => [r.lane, r.why]));
+  const states = w => lanesState(w, { all: true }).map(s => s.lane === 'q1' ? { ...s, state: 'idle' } : s);   // held reads busy today: the rule holds whatever the reading says
+  const why = Object.fromEntries(prunePlan(f.proj(), { idleHours: 24, states }).rows.map(r => [r.lane, r.why]));
   assert.equal(why.run1, `its run ${r1} has not ended (running)`); assert.equal(why.q1, `its run ${q1} has not ended (queued)`);
-  assert.match(tickPrune(f.proj(), f.S), /removed 1 build folder .* of lanes gone$/);
+  assert.match(tickPrune(f.proj(), f.S, { states }), /removed 1 build folder .* of lanes gone$/);
   assert.ok(has(path.join(wts.run1, 'target'))); assert.ok(has(path.join(wts.q1, 'target'))); assert.ok(!has(path.join(wts.gone, 'target')));
 });
 
