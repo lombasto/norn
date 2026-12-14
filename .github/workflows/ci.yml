@@ -95,7 +95,8 @@ jobs:
           - { os: ubuntu-latest, shard: 2, of: 2 }
     name: shard ${{ matrix.shard }}/${{ matrix.of }} (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    # Q-b-208: the slowest good shard took 15.5 min in 12 runs; a lost runner at 50-55 min left no log, so a stuck one ends at 25 with it.
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

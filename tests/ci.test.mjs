@@ -70,6 +70,7 @@ test('ci.yml: push to main + nightly + dispatch, never a pull request; the full 
     'name: shard-${{ matrix.os }}-${{ matrix.shard }}', 'path: ${{ runner.temp }}/shard.json'], 'each shard report uploaded, red or green');
   assert.ok(up > at);
   const j = jobs.indexOf('suite:');
+  assert.equal(jobs.slice(jobs.indexOf('shard:'), j).find(l => l.startsWith('timeout-minutes:')), 'timeout-minutes: 25', 'Q-b-208: a stuck shard ends while its runner answers, with its log');
   assert.deepEqual(jobs.slice(j + 1, j + 3), ['needs: [rust, shard]', 'if: always()'], 'the join waits for every shard and the Rust gate, and runs when one failed');
   for (const os of ['windows-latest', 'ubuntu-latest']) {
     const u = jobs.indexOf(`name: ci-times-${os}`);

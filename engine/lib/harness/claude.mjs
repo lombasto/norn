@@ -22,7 +22,7 @@ function command(o) {
   const tools = mode === 'read-only' ? ['--disallowedTools', CLAUDE_RO_NOPE.join(','), ...mcp, '--strict-mcp-config']
     : mode === 'no-tools' ? ['--tools', '', ...mcp, '--strict-mcp-config'] : mcp.length ? [...mcp, '--strict-mcp-config'] : [];
   const extra = mergeArgs(tools, profileArgs(o.profile));   // META-STANDING-CONTEXT R1: before `tools` is spread (it may merge into it)
-  const p = promptArg(o.promptText || prompt(o));   // a long prompt: `claude -p` with no prompt argument reads it from stdin
+  const p = promptArg(o.promptText ?? prompt(o), { brief: o.brief });   // a long prompt: `claude -p` with no prompt argument reads it from stdin
   return { exe: o.exe, stdin: null, stdout: 'final', parse: 'claude', ...p.fields, args: [
     '-p', ...p.arg, ...(o.agent && !ro ? ['--agent', o.agent] : []),
     ...tools, '--model', o.model, '--effort', o.effort, ...(o.resumeSid && !o.fork_of ? ['--resume', o.resumeSid] : ['--session-id', o.session_id]), ...(o.fork_of ? ['--resume', o.fork_of, '--fork-session'] : []),
