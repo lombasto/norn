@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { buildCommand, startRun } from '../engine/lib/runs.mjs';
 import { loadState } from '../engine/lib/records.mjs';
-import { PROMPT_ARG_MAX } from '../engine/lib/harness/common.mjs';
+import { PROMPT_ARG_MAX, writeInput } from '../engine/lib/harness/common.mjs';
 import { slopPrompt } from '../engine/lib/slop/runend.mjs';
 import { settled } from './helpers/settled.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
@@ -30,6 +30,22 @@ test('claude and fake: a short prompt stays on -p / --prompt; a long one leaves 
   }
   const c = buildCommand({ ...base, executor: 'claude', promptText: LONG });
   assert.equal(c.args[0], '-p'); assert.ok(c.args[1].startsWith('--'), 'claude -p reads the prompt from stdin');
+});
+
+// RM-b-121: agy's -p takes the prompt as its value, so a long one is a file agy is told to read (nothing on its stdin)
+test('(e) the prompt-file step on a long agy command: the file holds the text, -p names it in a short prompt, stdin null, its folder added', () => {
+  const dir = path.join(mkTmp('meta-longprompt-agy-'), 'results', 'RUN-1');
+  const c = buildCommand({ exe: 'agy', executor: 'agy', brief: 'B', worktree: 'W', model: 'm', effort: 'high', resultDir: dir, promptText: LONG });
+  const f = writeInput(c, dir), arg = c.args[c.args.indexOf('-p') + 1];
+  assert.equal(fs.readFileSync(f, 'utf8'), LONG); assert.ok(path.isAbsolute(f) && arg.includes(f) && arg.length < 600, arg);
+  assert.equal(c.stdin, null); assert.equal(c.args[c.args.indexOf(path.dirname(f)) - 1], '--add-dir');
+  console.log(JSON.stringify(c.args));
+});
+test('(f) the prompt-file step on a long claude command: unchanged, the file on stdin and -p followed by a flag', () => {
+  const dir = mkTmp('meta-longprompt-claude-');
+  const c = buildCommand({ exe: 'claude', executor: 'claude', brief: 'B', worktree: 'W', model: 'm', effort: 'e', session_id: 's', lane: 'l', resultDir: dir, promptText: LONG });
+  const f = writeInput(c, dir);
+  assert.equal(c.stdin, f); assert.equal(fs.readFileSync(f, 'utf8'), LONG); assert.ok(c.args[c.args.indexOf('-p') + 1].startsWith('--'));
 });
 
 test('a run whose prompt is over 40 000 chars starts and its executor receives the whole text (fake executor, on stdin)', async () => {
