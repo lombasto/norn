@@ -124,6 +124,46 @@ test('a stage whose last run ended done reads as today (its head on main or not)
   assert.ok(show(n, d).includes('      - S2 (a): done RUN-2'));
 });
 
+// merge-credit MC2: a stage whose last run ended DONE with commits the scan says are not on main, and no merge of its lane after it, is
+// open: the item reads built (its pull request can still fail), not shipped. Unknown (no line, none, own 0) reads as before.
+const done1 = (id = 'RUN-1', stage = 'S1', start = 3, end = 2.5) => ended(id, stage, 'done', { start, end, head: HEAD });
+const notOn = { own: 2, on_main: 'no' }, dlvDone = { ...dlvRow('DLV-1', []), state: 'done' };
+const mc2 = (o = {}) => derive(node(o.links || ['run:RUN-1'], o.stages || ['S1 x']), Wl({ items: o.items || [done1()], scan: o.scan ?? { 'RUN-1': notOn }, dlv: o.dlv || [dlvDone] }));
+const rsw = d => [d.row, d.status, d.why];
+test('MC2 (a): one stage DONE, 2 own commits not on main, its lane deliverable done and not merged: built, the run named', () => {
+  assert.deepEqual(rsw(mc2()), [11, 'built', 'all 1 stage DONE; RUN-1 (a) not on main']);
+});
+test('MC2 (b): the same after the merge (the scan says yes): shipped', () => {
+  assert.deepEqual(rsw(mc2({ scan: { 'RUN-1': { own: 2, on_main: 'yes' } } })), [11, 'shipped', 'all 1 stage DONE, no branch linked']);
+});
+test('MC2 (c): the scan says no, a deliverable of its lane merged after the run ended (a squash): shipped', () => {
+  assert.deepEqual(rsw(mc2({ dlv: [dlvRow('DLV-1', [1])] })), [11, 'shipped', 'all 1 stage DONE, no branch linked']);
+});
+test('MC2 (d): no scan line for the run: shipped, as today', () => {
+  assert.deepEqual(rsw(mc2({ scan: {} })), [11, 'shipped', 'all 1 stage DONE, no branch linked']);
+});
+test('MC2 (e): the run made no commit (on_main none): shipped, as today', () => {
+  assert.deepEqual(rsw(mc2({ scan: { 'RUN-1': { own: 0, on_main: 'none' } } })), [11, 'shipped', 'all 1 stage DONE, no branch linked']);
+});
+test('MC2 (f): two stages, the first on main, the second not: built, only the second run named', () => {
+  const d = mc2({ links: ['run:RUN-1', 'run:RUN-2'], stages: ['S1 x', 'S2 y'], items: [done1(), done1('RUN-2', 'S2', 2, 1.5)], scan: { 'RUN-1': { own: 1, on_main: 'yes' }, 'RUN-2': notOn } });
+  assert.deepEqual(rsw(d), [11, 'built', 'all 2 stages DONE; RUN-2 (a) not on main']);
+});
+test('MC2 (g): two open stages: the why names both runs in stage order', () => {
+  const d = mc2({ links: ['run:RUN-2', 'run:RUN-1'], stages: ['S1 x', 'S2 y'], items: [done1('RUN-2', 'S2', 2, 1.5), done1()], scan: { 'RUN-1': notOn, 'RUN-2': notOn } });
+  assert.deepEqual(rsw(d), [11, 'built', 'all 2 stages DONE; RUN-1 (a), RUN-2 (a) not on main']);
+});
+test('MC2 (h): road show ends an open stage line ", not on main"; the json row carries on_main false; neither once on main', () => {
+  const n = node(['run:RUN-1'], ['S1 x']), a = mc2(), b = mc2({ scan: { 'RUN-1': { own: 2, on_main: 'yes' } } });
+  assert.ok(show(n, a).includes('      - S1 (a): done RUN-1, not on main'), show(n, a).join('\n'));
+  assert.equal(JSON.parse(JSON.stringify(a.stages))[0].on_main, false);
+  assert.ok(show(n, b).includes('      - S1 (a): done RUN-1')); assert.ok(!('on_main' in b.stages[0]));
+});
+test('MC2 (i): an open item is present, and the stuck fold at its defaults raises no flag for its one DONE run', () => {
+  const d = mc2({ items: [done1('RUN-1', 'S1', 5, 4)] });
+  assert.deepEqual([d.status, d.phase, d.stuck.flag], ['built', 'present', null]);
+});
+
 // stage-landed S1 round 2: a run that made no commit ends on the commit it started on - on main when its worktree sat there - so
 // "the end head is on main" alone would turn a stopped plan, a limit or a no-result into done. A stage lands only when it built something.
 const WORDS = ['stopped', 'handoff', 'no-result', 'limit', 'crash', 'killed', 'no-marker'];
