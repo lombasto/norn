@@ -11,7 +11,7 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { startRun, classifyLimit } from '../engine/lib/runs.mjs';
 import { authPatterns, limitPatterns, AUTH_PATTERNS } from '../engine/lib/executors.mjs';
-import { classifyAuth, markAuthDown, authNoticeDue, readAuth, loginHolds, authDoctorLines } from '../engine/lib/authguard.mjs';
+import { classifyAuth, markAuthDown, authNoticeDue, readAuth, loginHolds, authDoctorLines, authRefusal, probeAuth, probeBackoffMs, AUTH_NOTICE_MIN } from '../engine/lib/authguard.mjs';
 import { fetchStatusJson, openIncident, vendorIncident, statusSource } from '../engine/lib/vendorstatus.mjs';
 import { loadState } from '../engine/lib/records.mjs';
 import { tick } from '../engine/lib/tick.mjs';
@@ -175,6 +175,79 @@ test('dashboard row + doctor: a vendor hold says the incident and no login; a lo
   assert.equal(el[0].level, 'bad');
   assert.match(el[0].text, /claude auth login/);
   assert.deepEqual(authDoctorLines(sandbox().state), [], 'no episode: nothing to say');
+});
+
+// ---------- LC1: the 2026-12-14 expired login (04:04Z, 14.5 h read as a vendor outage) ----------
+// the CLI's own words, quoted whole (public wording)
+const EXPIRED = 'Failed to authenticate: this login reached its time limit and cannot be renewed. Run `claude auth login` to sign in again, or use `claude setup-token` and set CLAUDE_CODE_OAUTH_TOKEN for unattended jobs';
+const T14 = Date.parse('2026-12-14T04:04:00Z');
+const vendorEp = d => markAuthDown(d.state, { harness: 'fake', cls: 'vendor', line: 'Failed to authenticate', run: 'RUN-1', now: T14 });
+// a vendor episode whose probe the CLI answers "logged out" (decision 3)
+const reclassed = d => { vendorEp(d); return authRefusal(d.state, 'fake', { now: T14 + probeBackoffMs(0), probe: () => false }); };
+test('LC1 (a) the 12-14 text is login; the 11-12 text login, the 11-13 edge text vendor, a bare "Failed to authenticate" vendor, no signature null', () => {
+  const claude = authPatterns('claude');
+  assert.equal(classifyAuth(EXPIRED, claude)?.cls, 'login');
+  for (const s of ['this login reached its time limit', 'Failed to authenticate. Run `claude auth login` to sign in again']) assert.equal(classifyAuth(s, claude)?.cls, 'login', s);
+  assert.equal(classifyAuth(LOGIN, claude)?.cls, 'login');
+  assert.equal(classifyAuth(VENDOR, claude)?.cls, 'vendor');
+  assert.equal(classifyAuth('Failed to authenticate', claude)?.cls, 'vendor');
+  assert.equal(classifyAuth('TypeError: boom', claude), null);
+});
+test('LC1 (b) a vendor episode whose probe says logged out becomes a login episode: same since, line, run; one more try', () => {
+  const d = sandbox(), before = vendorEp(d), at = T14 + probeBackoffMs(0);
+  assert.match(authRefusal(d.state, 'fake', { now: at, probe: () => false }), /^auth: fake login down since /);
+  const e = readAuth(d.state).fake;
+  assert.deepEqual({ cls: e.cls, reclassed: e.reclassed, since: e.since, line: e.line, run: e.run, tries: e.tries },
+    { cls: 'login', reclassed: new Date(at).toISOString(), since: before.since, line: before.line, run: 'RUN-1', tries: before.tries + 1 });
+});
+test('LC1 (c) no answer (null) changes no class; a login episode stays login on false and on null', () => {
+  const d = sandbox(), at = T14 + probeBackoffMs(0);
+  vendorEp(d);
+  assert.match(authRefusal(d.state, 'fake', { now: at, probe: () => null }), /^auth: fake vendor outage since .*probe failed \(1\)/);
+  const e = readAuth(d.state).fake;
+  assert.deepEqual([e.cls, e.tries, e.reclassed, Date.parse(e.next_probe)], ['vendor', 1, undefined, at + probeBackoffMs(1)]);
+  for (const ans of [false, null]) {
+    const l = sandbox();
+    markAuthDown(l.state, { harness: 'fake', line: 'OAuth session expired', run: 'RUN-1', now: T14 });
+    assert.match(authRefusal(l.state, 'fake', { now: at, probe: () => ans }), /^auth: fake login down since /);
+    const x = readAuth(l.state).fake;
+    assert.deepEqual([x.cls, x.tries, x.reclassed], ['login', 1, undefined], String(ans));
+  }
+});
+test('LC1 (d) after the reclass the doctor line is bad and names the command; the dashboard hold says log in', () => {
+  const d = sandbox();
+  reclassed(d);
+  const [dl] = authDoctorLines(d.state, { incident: () => null });
+  assert.equal(dl.level, 'bad');
+  assert.match(dl.text, /run: claude auth login/);
+  const [h] = loginHolds(d.state, [{ id: 'RUN-2', kind: 'run', state: 'queued', data: { executor: 'fake' } }], { incident: () => null });
+  assert.equal(h.cls, 'login');
+  assert.match(h.title, /^Log in to fake again: run claude auth login/);
+});
+test('LC1 (e) a vendor notice, then the reclass: the login notice goes once', () => {
+  const d = sandbox(), at = T14 + AUTH_NOTICE_MIN * 60000 + 60000;
+  vendorEp(d);
+  assert.equal(authNoticeDue(d.state, { now: at, incident: () => null, held: () => 1 })?.cls, 'vendor');
+  authRefusal(d.state, 'fake', { now: at, probe: () => false });
+  const n = authNoticeDue(d.state, { now: at + 60000, incident: () => null });
+  assert.equal(n?.cls, 'login');
+  assert.match(n.title, /the fake login has expired - run claude auth login/);
+  assert.equal(authNoticeDue(d.state, { now: at + 120000, incident: () => null }), null, 'once');
+});
+// the row gives probeAuth its command through the spec's `auth` entry, which replaces the executor's row (authPatterns(executor, { auth }))
+test('LC1 (f) probeAuth: true = logged in, false = the CLI says logged out, null = no answer (no JSON, no exe)', () => {
+  const t = mkTmp('meta-authv-probe-');
+  let n = 0;
+  const ask = (probe, exe = process.execPath) => probeAuth({ executor: 'fake', exe, auth: { match: [], probe } });
+  const script = src => { const f = path.join(t, `p${n++}.js`); fs.writeFileSync(f, src); return f; };
+  const json = src => ask({ args: [script(src)], json: 'loggedIn' }), plain = src => ask({ args: [script(src)] });
+  assert.equal(json(`console.log('{"loggedIn":true}')`), true);
+  assert.equal(json(`console.log('{"loggedIn":false}'); process.exit(1)`), false);
+  assert.equal(json(`console.log('Not logged in')`), null);
+  assert.equal(ask({ args: ['auth', 'status', '--json'], json: 'loggedIn' }, path.join(t, 'no-such-cli.exe')), null);
+  assert.equal(ask({ args: ['auth', 'status'] }, path.join(t, 'no-such-cli.exe')), null);
+  assert.equal(plain('process.exit(0)'), true);
+  assert.equal(plain('process.exit(3)'), false);
 });
 
 // ---------- the run: a vendor exit holds and resumes as a login exit does ----------

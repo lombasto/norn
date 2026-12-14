@@ -336,13 +336,15 @@ const CLAUDE_AUTH = {
     String.raw`Please run /login`,
     String.raw`"type"\s*:\s*"authentication_error"`,           // the Anthropic API's 401 error body
     String.raw`API Error:\s*401\b`,
+    String.raw`this login reached its time limit`,                // MEASURED: 2026-12-14 04:04Z, every final "Failed to authenticate: this login reached its time limit and cannot be renewed ..."
+    String.raw`Run \x60claude auth login\x60`,                   // MEASURED: 2026-12-14, the same final: the CLI's own order to log in again
   ],
   vendor: [
     String.raw`Attention Required! \| Cloudflare`,              // MEASURED: 2026-11-13 09:47-10:19Z, 10 finals "Failed to authenticate. API Error: 403 ..."
     String.raw`API Error:\s*5\d\d\b`,                          // 5xx / 529 overloaded
     String.raw`"api_error_status"\s*:\s*5\d\d\b`,
     String.raw`"type"\s*:\s*"overloaded_error"`,
-    String.raw`Failed to authenticate`,                        // without a login signature (match is tried first): the vendor side
+    String.raw`Failed to authenticate`,                        // the text with no login signature (match is tried first): the vendor side; a probe that says logged out turns it login (authguard authRefusal)
   ],
   login: 'claude auth login',   // the CLI subcommand (beside the probe's `claude auth status`; norn doctor names the same)
   probe: { args: ['auth', 'status', '--json'], json: 'loggedIn' },   // OOTB F-14 (norn doctor): local, no turn

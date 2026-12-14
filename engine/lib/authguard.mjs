@@ -5,7 +5,7 @@
 // probe (the CLI's own status command, executors AUTH_PATTERNS .probe) runs when due, with exponential backoff (bounded); a passing
 // probe lets ONE launch through (the canary: `claude auth status` is local and cannot prove the server takes the token); the gate
 // closes once the canary has lived CANARY_MS (a dead login kills a launch in < 0.2 s, MEASURED) - a canary that dies on auth again
-// reopens the same episode. One owner notice per episode once it is AUTH_NOTICE_MIN old.
+// reopens the same episode. One owner notice per episode and class once it is AUTH_NOTICE_MIN old.
 // The record is machine-wide: <state home>/auth-down.json (the CLI login is per machine; the state home holds every project + locks).
 import fs from 'node:fs';
 import path from 'node:path';
@@ -69,34 +69,43 @@ export function markAuthDown(state, { harness, line, cls = 'login', run, now = D
   return all[harness];
 }
 
-/** The real probe: the CLI's own status command (local, no model turn); never prints its output (it names the account). */
+/**
+ * The real probe: the CLI's own status command (local, no model turn); never prints its output (it names the account). Three answers
+ * (LC1): true = the CLI says it is logged in; false = the CLI itself says logged out (json: the output parses and the field is not
+ * true; no json: it ran and exited non-zero); null = no answer (it could not start, timed out, or a json probe's output does not parse).
+ */
 export function probeAuth(spec) {
   const pr = authPatterns(spec?.executor, spec?.provider || (spec?.auth ? { auth: spec.auth } : undefined)).probe;
   if (!pr || !spec?.exe) return true;   // nothing to ask: the canary decides
   try {
     const sp = resolveShim(spec.exe, pr.args);
     const r = spawnSync(sp.exe, sp.args, { encoding: 'utf8', timeout: 20000, windowsHide: true });
+    if (r.error || r.status === null) return null;
     if (!pr.json) return r.status === 0;
-    try { return JSON.parse(r.stdout || '')?.[pr.json] === true; } catch { return false; }
-  } catch { return false; }
+    try { return JSON.parse(r.stdout || '')?.[pr.json] === true; } catch { return null; }   // output no JSON: no answer, the gate holds and asks again later
+  } catch { return null; }   // the shim did not resolve or the spawn threw: no answer, the gate holds and asks again later
 }
 
 /**
  * null = a launch on `harness` may go now; else the reason it holds ("auth: ..."). o: { now, spec (the run's, for the probe),
- * probe (spec) -> bool (default probeAuth), dry (norn ready / a view: never probes, never takes the canary) }.
+ * probe (spec) -> true | false | null (default probeAuth), dry (norn ready / a view: never probes, never takes the canary) }. Only true
+ * passes; false and null hold alike. LC1 (2026-12-14: an expired login read as a vendor outage for 14.5 h): a probe whose CLI says
+ * "logged out" (false) turns a vendor episode into a login one - in a real outage the local status command says logged in.
  */
 export function authRefusal(state, harness, { now = Date.now(), spec, probe = probeAuth, dry = false } = {}) {
   const all = readAuth(state), e = all[harness];
   if (!e) return null;
-  const down = `auth: ${harness} ${e.cls === 'vendor' ? 'vendor outage' : 'login down'} since ${e.since} (${e.line})`;
+  const down = () => `auth: ${harness} ${e.cls === 'vendor' ? 'vendor outage' : 'login down'} since ${e.since} (${e.line})`;
   if (!e.ok_at) {
-    if (now < Date.parse(e.next_probe)) return `${down}; next probe ${e.next_probe}`;
-    if (dry) return `${down}; probe due`;
-    if (!probe(spec)) {
+    if (now < Date.parse(e.next_probe)) return `${down()}; next probe ${e.next_probe}`;
+    if (dry) return `${down()}; probe due`;
+    const ok = probe(spec);
+    if (ok !== true) {
       e.tries = (e.tries || 0) + 1;
       e.next_probe = iso(now + probeBackoffMs(e.tries));
+      if (ok === false && e.cls === 'vendor') Object.assign(e, { cls: 'login', reclassed: iso(now) });   // never the other way
       writeAuth(state, all);
-      return `${down}; probe failed (${e.tries}), next ${e.next_probe}`;
+      return `${down()}; probe failed (${e.tries}), next ${e.next_probe}`;
     }
     e.ok_at = iso(now);
     writeAuth(state, all);
@@ -151,14 +160,14 @@ export function loginHolds(state, runs, { entryOf = () => undefined, incident } 
 }
 
 /**
- * The one owner notice of an episode still open after AUTH_NOTICE_MIN ({ harness, cls, title, body }), claimed across processes;
+ * The one owner notice (per class) of an episode still open after AUTH_NOTICE_MIN ({ harness, cls, title, body }), claimed across processes;
  * else null. o: { now, incident (harness -> { name, since } | null; default the vendor's status page, cached), held (harness -> the
  * number of runs held) }. A login episode never asks the status page.
  */
 export function authNoticeDue(state, { now = Date.now(), incident, held } = {}) {
   for (const [h, e] of Object.entries(readAuth(state))) {
     if (e.ok_at || now - Date.parse(e.since) < AUTH_NOTICE_MIN * 60000) continue;
-    if (!claim(path.join(home(state), `auth-notice-${h}-${Date.parse(e.since)}`))) continue;
+    if (!claim(path.join(home(state), `auth-notice-${h}-${Date.parse(e.since)}-${e.cls}`))) continue;   // per class: a reclassed episode sends its login notice too
     if (e.cls === 'vendor') {
       let n = null;
       try { n = held ? held(h) : null; } catch { /* not counted */ }
