@@ -16,7 +16,7 @@ import { lookItemsFor, lookBriefRefusal } from '../../lib/look.mjs';
 import { typedExe, executorInfo } from '../../lib/executors.mjs';
 import { launchParts, refillOf, agentRefusal } from '../../lib/launchpolicy.mjs';
 import { launchArgsRefusal, modelOfferNote } from '../../lib/launchargs.mjs';
-import { loginCommand } from '../../lib/authguard.mjs';
+import { loginCommand, authClassOf, readAuth } from '../../lib/authguard.mjs';
 import { presetExe } from '../../lib/presets.mjs';
 import { running } from '../../lib/procs.mjs';
 import { overlapOn } from '../../lib/overlap.mjs';
@@ -173,7 +173,7 @@ const splitOf = (state, o, project) => o.stage && splitLine(predictTurns(state, 
 export function waitEndWords(state, it, ex, entry) {
   const e = it.end || {};
   return it.state === 'running' ? 'still running' : e.outcome === 'done' ? 'exited: DONE' : e.outcome === 'stopped' ? `exited: STOPPED: ${e.why ?? ''}`.trimEnd()
-    : e.outcome === 'handoff' ? 'exited: HANDOFF' : e.outcome === 'auth' ? (e.auth_class === 'vendor' ? 'exited: auth - a vendor outage, not the login (held runs resume by themselves; no login needed)' : `exited: auth - the login is down: run ${loginCommand(ex, entry)} (held runs resume by themselves)`)   // OOTB-R2 N-5
+    : e.outcome === 'handoff' ? 'exited: HANDOFF' : e.outcome === 'auth' ? (authClassOf(it, readAuth(state), entry) === 'vendor' ? 'exited: auth - a vendor outage, not the login (held runs resume by themselves; no login needed)' : `exited: auth - the login is down: run ${loginCommand(ex, entry)} (held runs resume by themselves)`)   // OOTB-R2 N-5
     : `${it.state}: ${e.outcome ?? it.history.at(-1)?.data?.why ?? '?'}`;
 }
 
