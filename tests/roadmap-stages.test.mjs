@@ -68,18 +68,18 @@ test('no declared stages and every branch on main: shipped (unchanged: nothing i
 });
 
 // stage-landed S1 (DIR-b-36): a stage whose last run ended stopped / handoff and whose work then reached main reads done (landed), whatever
-// word its run ended with: the run's end head on main (W.sha), else a deliverable of its lane merged after that run ended
+// word its run ended with: its work on main (the branches scan's fact, W.scan; merge-credit MC1), else a deliverable of its lane merged after that run ended
 // round 2: only a stage that BUILT something (a run whose start base differs from its end head) can land; the tests' runs start on BASE
 const HEAD = 'a57798b46cbb4127923f014f3c9984e71e66584b', BASE = '633a514b0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c';
 const ended = (id, stage, outcome, { start = 2, end = 1, head, base = BASE } = {}) => { const r = run(id, 'a', { stage, outcome, start, end });
   return { ...r, data: { ...r.data, ...(base ? { base } : {}) }, end: { outcome, ...(head ? { head } : {}) } }; };
-const Wl = ({ items = [], shas = {}, dlv = [] } = {}) => worldOf({ now: NOW, items: Object.fromEntries(items.map(x => [x.id, x])), shas, dlv });
+const Wl = ({ items = [], scan = {}, dlv = [] } = {}) => worldOf({ now: NOW, items: Object.fromEntries(items.map(x => [x.id, x])), scan, dlv });
 const dlvRow = (id, merged) => ({ id, branch: 'norn/a', lane: 'a', state: 'merged', target: 'main', days: 0, done_utc: iso(NOW - 3 * DAY), merges: merged.map(t => iso(NOW - t * DAY)), prs: [] });
 const show = (n, d) => renderItem({ ...n, ...d, flags: { claimed: null, drift: [], idle: null, gone: [] }, children: [] });
 
 test('a stopped stage whose head is on main reads done (landed after a stopped run), counts in n/m stages DONE, the item ships, the stuck row clears', () => {
   for (const out of ['stopped', 'handoff']) {
-    const n = node(['run:RUN-1', 'run:RUN-2'], ['S1 plan', 'S2 build']), d = derive(n, Wl({ items: [S1, ended('RUN-2', 'S2', out, { head: HEAD })], shas: { [HEAD]: true } }));
+    const n = node(['run:RUN-1', 'run:RUN-2'], ['S1 plan', 'S2 build']), d = derive(n, Wl({ items: [S1, ended('RUN-2', 'S2', out, { head: HEAD })], scan: { 'RUN-2': { own: 1, on_main: 'yes' } } }));
     const s2 = d.stages.find(s => s.key === 'S2');
     assert.equal(s2.state, 'done', out); assert.deepEqual(s2.landed && [s2.landed.after, s2.landed.how], [out, 'a57798b4 on main']);
     assert.deepEqual([d.row, d.status, d.why], [11, 'shipped', 'all 2 stages DONE, no branch linked']);
@@ -100,15 +100,15 @@ test('a stopped stage whose lane deliverable merged after it ended reads done, t
 
 test('a lane carrying stages one after another: an EARLIER merge never marks a later stopped stage done', () => {
   const S2d = run('RUN-2', 'a', { stage: 'S2', start: 2, end: 1.5 }), S3 = ended('RUN-3', 'S3', 'stopped', { start: 1, end: 0.5, head: HEAD });
-  const d = derive(node(['lane:a'], ['S1 plan', 'S2 build', 'S3 more']), Wl({ items: [S1, S2d, S3], dlv: [dlvRow('DLV-1', [1.2])], shas: { [HEAD]: false } }));
+  const d = derive(node(['lane:a'], ['S1 plan', 'S2 build', 'S3 more']), Wl({ items: [S1, S2d, S3], dlv: [dlvRow('DLV-1', [1.2])], scan: { 'RUN-3': { own: 1, on_main: 'no' } } }));
   const s3 = d.stages.find(s => s.key === 'S3');
   assert.equal(s3.state, 'stopped'); assert.equal(s3.landed, undefined);
   assert.deepEqual(d.progress, { done: 3, total: 4 }, 'S1, S2 and the branch; not S3');   // row 4 (a branch on main, no planned stage) is today's rule, apart
 });
 
 test('a stopped stage whose work is NOT on main reads as today: stopped, row 10, its run named, one stopped in a row', () => {
-  for (const shas of [{ [HEAD]: false }, {}]) {
-    const n = node(['run:RUN-1', 'run:RUN-2'], ['S1 plan', 'S2 build']), d = derive(n, Wl({ items: [S1, ended('RUN-2', 'S2', 'stopped', { head: HEAD })], shas }));
+  for (const scan of [{ 'RUN-2': { own: 1, on_main: 'no' } }, {}]) {
+    const n = node(['run:RUN-1', 'run:RUN-2'], ['S1 plan', 'S2 build']), d = derive(n, Wl({ items: [S1, ended('RUN-2', 'S2', 'stopped', { head: HEAD })], scan }));
     assert.equal(d.stages.find(s => s.key === 'S2').state, 'stopped');
     assert.deepEqual([d.row, d.status], [10, 'building']); assert.match(d.why, /^RUN-2 ended stopped/);
     assert.deepEqual(d.progress, { done: 1, total: 2 }); assert.equal(d.stuck.stopped_row, 1);
@@ -117,7 +117,7 @@ test('a stopped stage whose work is NOT on main reads as today: stopped, row 10,
 });
 
 test('a stage whose last run ended done reads as today (its head on main or not): done, no landed words', () => {
-  const n = node(['run:RUN-1', 'run:RUN-2'], ['S1 plan', 'S2 build']), d = derive(n, Wl({ items: [S1, ended('RUN-2', 'S2', 'done', { head: HEAD })], shas: { [HEAD]: true } }));
+  const n = node(['run:RUN-1', 'run:RUN-2'], ['S1 plan', 'S2 build']), d = derive(n, Wl({ items: [S1, ended('RUN-2', 'S2', 'done', { head: HEAD })], scan: { 'RUN-2': { own: 1, on_main: 'yes' } } }));
   const s2 = d.stages.find(s => s.key === 'S2');
   assert.deepEqual([s2.state, s2.landed], ['done', undefined]);
   assert.deepEqual([d.row, d.status, d.why], [11, 'shipped', 'all 2 stages DONE, no branch linked']);
@@ -129,7 +129,7 @@ test('a stage whose last run ended done reads as today (its head on main or not)
 const WORDS = ['stopped', 'handoff', 'no-result', 'limit', 'crash', 'killed', 'no-marker'];
 test('a stage whose runs made no commit (base = head) keeps its last run word, its head on main or a lane merge after it', () => {
   for (const out of WORDS) {
-    const n = node(['run:RUN-1', 'run:RUN-2'], ['S1 plan', 'S2 build']), d = derive(n, Wl({ items: [S1, ended('RUN-2', 'S2', out, { head: BASE })], shas: { [BASE]: true } }));
+    const n = node(['run:RUN-1', 'run:RUN-2'], ['S1 plan', 'S2 build']), d = derive(n, Wl({ items: [S1, ended('RUN-2', 'S2', out, { head: BASE })], scan: { 'RUN-2': { own: 0, on_main: 'none' } } }));
     const s2 = d.stages.find(s => s.key === 'S2');
     assert.deepEqual([s2.state, s2.landed], [out, undefined], out);
     assert.deepEqual([d.row, d.status], [10, 'building'], out); assert.deepEqual(d.progress, { done: 1, total: 2 }, out);
@@ -141,8 +141,8 @@ test('a stage whose runs made no commit (base = head) keeps its last run word, i
 // run-own-commits S2 (RM-b-89, RUN-b-2555): a run that merged origin/main first and committed nothing ends on a head other than its base,
 // that head a commit of main. The branches scan's own count (runs[RUN-n].own) says it built nothing: its stage keeps its word.
 const MAINC = 'c0ffee0c0ffee0c0ffee0c0ffee0c0ffee0c0ffe';
-const took = (out, own) => { const n = node(['run:RUN-1', 'run:RUN-2'], ['S1 plan', 'S2 build']);
-  return derive(n, worldOf({ now: NOW, items: Object.fromEntries([S1, ended('RUN-2', 'S2', out, { head: MAINC })].map(x => [x.id, x])), shas: { [MAINC]: true }, own })); };
+const took = (out, own, scan = {}) => { const n = node(['run:RUN-1', 'run:RUN-2'], ['S1 plan', 'S2 build']);
+  return derive(n, worldOf({ now: NOW, items: Object.fromEntries([S1, ended('RUN-2', 'S2', out, { head: MAINC })].map(x => [x.id, x])), shas: { [MAINC]: true }, own, scan })); };
 test('S2 (RM-b-89): a stopped stage whose run took main (base other than head, the head on main) and has no commit of its own keeps its word stopped: no landed words, and the item\'s stuck row is not cleared by it', () => {
   for (const out of ['stopped', 'handoff']) {
     const d = took(out, { 'RUN-2': 0 }), s2 = d.stages.find(s => s.key === 'S2');
@@ -155,7 +155,7 @@ test('S2 (RM-b-89): a stopped stage whose run took main (base other than head, t
 });
 test('S2 (RM-b-89): the same run with one commit of its own reads done (landed after a stopped run), as today', () => {
   for (const out of ['stopped', 'handoff']) {
-    const d = took(out, { 'RUN-2': 1 }), s2 = d.stages.find(s => s.key === 'S2');
+    const d = took(out, { 'RUN-2': 1 }, { 'RUN-2': { own: 1, on_main: 'yes' } }), s2 = d.stages.find(s => s.key === 'S2');
     assert.deepEqual([s2.state, s2.landed?.after, s2.landed?.how], ['done', out, 'c0ffee0c on main'], out);
     assert.deepEqual([d.row, d.status], [11, 'shipped'], out); assert.equal(d.stuck.stopped_row, 0, out);
   }
@@ -169,14 +169,14 @@ test('S2 (RM-b-89): the same run with no line in the scan reads as today (landed
 
 test('commit facts unknown (no base, or no head) prove nothing: the stage keeps its word', () => {
   for (const r of [ended('RUN-2', 'S2', 'stopped', { head: HEAD, base: null }), ended('RUN-2', 'S2', 'stopped')]) {
-    const d = derive(node(['lane:a'], ['S1 plan', 'S2 build']), Wl({ items: [S1, r], shas: { [HEAD]: true }, dlv: [dlvRow('DLV-1', [0.5])] }));
+    const d = derive(node(['lane:a'], ['S1 plan', 'S2 build']), Wl({ items: [S1, r], scan: { 'RUN-2': { own: 1, on_main: 'yes' } }, dlv: [dlvRow('DLV-1', [0.5])] }));
     assert.deepEqual(d.stages.filter(s => s.key === 'S2').map(s => [s.state, s.landed]), [['stopped', undefined]]);
   }
 });
 
 test('an earlier run of the stage built, its last run made no commit and ended stopped on that work: done (landed)', () => {
   const r1 = ended('RUN-2', 'S2', 'handoff', { start: 2, end: 1.5, head: HEAD }), r2 = ended('RUN-3', 'S2', 'stopped', { start: 1, end: 0.5, head: HEAD, base: HEAD });
-  const d = derive(node(['run:RUN-1', 'run:RUN-2', 'run:RUN-3'], ['S1 plan', 'S2 build']), Wl({ items: [S1, r1, r2], shas: { [HEAD]: true } }));
+  const d = derive(node(['run:RUN-1', 'run:RUN-2', 'run:RUN-3'], ['S1 plan', 'S2 build']), Wl({ items: [S1, r1, r2], scan: { 'RUN-2': { own: 1, on_main: 'yes' }, 'RUN-3': { own: 0, on_main: 'none' } } }));
   const s2 = d.stages.find(s => s.key === 'S2');
   assert.deepEqual([s2.state, s2.run, s2.landed?.after], ['done', 'RUN-3', 'stopped']);
 });

@@ -21,6 +21,7 @@ import { deliverableConfig, loadDeliverables, deliverablesView } from './deliver
 import { githubRepo } from './overlap.mjs';
 import { pathKey, pathKeyA } from './config.mjs';
 import { fwd } from './dlvmerge.mjs';
+import { madeCommit } from './stuck.mjs';
 
 export const BRANCHES_TTL_MS = 10 * 60000;
 export const STALE_DAYS = 14;
@@ -274,6 +275,14 @@ export async function scanRuns(repo, runs, { git = gitA, main_sha: mainSha = nul
   for (const k of Object.keys(memo.runs)) if (!keep.has(k)) delete memo.runs[k];   // a long-lived memo stays small
   return out;
 }
+
+// merge-credit MC1 (RM-b-120): THE answer to "this run's work is on main", whoever landed it (a PR, a hand merge, a fast-forward): its
+// scanRuns fact (g: branches.json runs[RUN-n], the tick's refresh - no git on a reader's path) has commits of its own and all on main.
+// MC1-r2: a run the scan has no line for (another home's, ended past runsToScan's window) is not "not landed": it built (base other than
+// head) and its end head is on main by sha (the roadmap world's ancestry batch, sha -> true | false | null; no reader: no answer).
+// The roadmap (landed stage, stuck fold), the digest (finished, bad ends), the lane state and `norn runs` read it. -> '<end head> on main' | null
+export const runOnMain = (g, r, sha = null) => { const h = r.end?.head;
+  return (g ? g.on_main === 'yes' && g.own : madeCommit(r, null) && sha?.(h) === true) ? `${String(h ?? '').slice(0, 8)} on main` : null; };
 
 /** `norn branches --refresh` (and the tick's detached spawn): scan the project's repo, write <state>/branches.json. Never throws. */
 export async function refreshBranches(p, { git = gitA, gh = ghA, now = Date.now(), items = null } = {}) {
