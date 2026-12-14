@@ -90,7 +90,7 @@ export function prunePlan(p, { name = null, apply = false, by = 'owner', now = (
   }
   return { dirs, rows, code: rows.some(r => r.act === 'partly') ? 1 : 0 };
 }
-const isLink = p => { try { return fs.lstatSync(p).isSymbolicLink(); } catch { return false; } };   // nothing there: no link
+const isLink = p => { try { return fs.lstatSync(p).isSymbolicLink(); } catch { /* lstat failed: nothing is at the path, so no link; the lane skips it */ return false; } };
 
 const size = (b, more) => `${more ? 'at least ' : ''}${b < 1024 ? `${b} B` : b < 1024 ** 2 ? `${(b / 1024).toFixed(1)} KB` : b < 1024 ** 3 ? `${(b / 1024 ** 2).toFixed(1)} MB` : `${(b / 1024 ** 3).toFixed(1)} GB`}`;
 const SAYS = { goes: () => 'would go', removed: () => 'removed', kept: r => `kept: ${r.why}`, partly: r => `not fully removed (${r.code}): a file in it is in use` };

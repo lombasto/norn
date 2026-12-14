@@ -20,7 +20,7 @@ const laneRepo = dest => {
   fs.mkdirSync(path.join(dest, 'target', 'debug'), { recursive: true }); fs.writeFileSync(path.join(dest, 'target', 'debug', 'app.bin'), Buffer.alloc(BIN));
   return dest;
 };
-const status = wt => spawnSync('git', ['-C', wt, 'status', '--porcelain'], { encoding: 'utf8' }).stdout;
+const status = wt => spawnSync('git', ['-C', wt, 'status', '--porcelain'], { encoding: 'utf8', windowsHide: true }).stdout;
 const runData = (lane, wt) => ({ kind: 'worker', executor: 'claude', model: 'opus', effort: 'high', lane, stage: 'S1', worktree: fwd(wt) });
 const link = (to, at) => fs.symlinkSync(to, at, process.platform === 'win32' ? 'junction' : 'dir');
 
@@ -110,7 +110,7 @@ test('(g) the project\'s own checkout keeps its folder, even when a lane record 
 
 test('(h) a file held open: the folder is said not fully removed with the code, the next lane goes on, exit 1', { skip: process.platform !== 'win32' && 'Windows only' }, async () => {
   const f = fx(), busy = f.lane('busy'), next = f.lane('zz'), held = path.join(busy, 'target', 'debug', 'app.bin');
-  const ps = spawn('powershell', ['-NoProfile', '-Command', `$f = [IO.File]::Open('${held}', 'Open', 'Read', 'None'); 'ready'; Start-Sleep 60`], { stdio: ['ignore', 'pipe', 'ignore'] });
+  const ps = spawn('powershell', ['-NoProfile', '-Command', `$f = [IO.File]::Open('${held}', 'Open', 'Read', 'None'); 'ready'; Start-Sleep 60`], { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
   try {
     await new Promise((ok, no) => { ps.stdout.on('data', d => String(d).includes('ready') && ok()); ps.on('exit', no); });
     const r = f.prune('--apply');
