@@ -11,11 +11,20 @@ const ours = (l, n) => { const t = l.trimEnd(); return t.endsWith(` # norn:${n}`
 export function plan(o) {
   return { files: [{ path: 'crontab', content: line(o) + '\n' }], install: [['crontab', '-l'], ['crontab', '-']], remove: [['crontab', '-l'], ['crontab', '-']] };
 }
+// `crontab -` replaces the entire table. Exit 1 alone can also mean permission denied.
+function readTab(io) {
+  const r = io.run('crontab', ['-l']), err = String(r.stderr || '').trim();
+  if (!r.error && !r.signal) {
+    if (r.status === 0 && typeof r.stdout === 'string') return r.stdout;
+    if (r.status === 1 && !r.stdout && /^(?:crontab: )?no crontab for \S+$/.test(err)) return '';
+  }
+  throw new Error(`crontab -l failed: ${r.error?.message || err || r.signal || `exit ${r.status}`}; crontab not changed`);
+}
 function edit(o, io, add) {
-  const cur = io.run('crontab', ['-l']);
-  const keep = (cur.status === 0 ? String(cur.stdout || '') : '').split('\n').filter(l => l && !ours(l, o.name));
-  if (add) keep.push(line(o));
-  const r = io.run('crontab', ['-'], keep.length ? keep.join('\n') + '\n' : '');
+  const cur = readTab(io), keep = cur.split(/(?<=\n)/).filter(l => !ours(l, o.name)).join('');
+  if (!add && keep === cur) return null;
+  const next = add ? keep + (keep && !keep.endsWith('\n') ? '\n' : '') + line(o) + '\n' : keep;
+  const r = io.run('crontab', ['-'], next);
   if (r.status !== 0) throw new Error(`crontab - -> exit ${r.status}: ${String(r.stderr || '').trim()}`);
   return plan(o);
 }
