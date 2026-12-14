@@ -17,6 +17,9 @@ import { loadState } from '../engine/lib/records.mjs';
 import { tick } from '../engine/lib/tick.mjs';
 import { settled } from './helpers/settled.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
+import { laneFixture, NOW } from './helpers/lane-fixture.mjs';
+import { laneSnap, laneState, laneWorld } from '../engine/lib/lanestate.mjs';
+import { waitEndWords } from '../engine/bin/cmd/run.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const fixture = n => fs.readFileSync(path.join(HERE, 'fixtures', 'auth', n), 'utf8');
@@ -248,6 +251,46 @@ test('LC1 (f) probeAuth: true = logged in, false = the CLI says logged out, null
   assert.equal(ask({ args: ['auth', 'status'] }, path.join(t, 'no-such-cli.exe')), null);
   assert.equal(plain('process.exit(0)'), true);
   assert.equal(plain('process.exit(3)'), false);
+});
+
+// ---------- LC2 (DEC-b-786): an open episode's class words the runs that ended auth; a login episode never turns back ----------
+// lane x on executor fake (its harness fake, its login claude auth login): RUN-1 ended auth as vendor, RUN-2 its re-queue (no walk row)
+const ended = (requeue = false) => laneFixture(b => { b.lane('x'); const r1 = b.run('x', null, { h: -1, data: { executor: 'fake' } }); b.end(r1, 'auth', -0.5, { exit: 1, auth_class: 'vendor' }); if (requeue) b.queue('x', { data: { executor: 'fake', requeue_of: r1 }, h: -0.4 }); });
+const laneSays = fx => { const s = laneState(laneSnap(laneWorld(fx.state, { now: NOW, policy: fx.world.policy }), 'x')); return [s.reason, s.who]; };
+const waitSays = fx => waitEndWords(fx.state, loadState(fx.state).items['RUN-1'], 'fake');
+test('LC2 (a) a run ended vendor, the open episode reclassed login: the lane says the login, with the command', () => {
+  const fx = ended(); reclassed(fx);
+  assert.deepEqual(laneSays(fx), ['RUN-1 failed: login needed - run `claude auth login`', 'you']);
+});
+test('LC2 (b) its re-queue with no walk row: held for the login, with the command', () => {
+  const fx = ended(true); reclassed(fx);
+  assert.deepEqual(laneSays(fx), ['Queued: RUN-2 (stage S1), held for login (RUN-1 exited: auth) - run `claude auth login`', 'you']);
+});
+test('LC2 (c) norn run --wait: the login is down, not "not the login"', () => {
+  const fx = ended(); reclassed(fx);
+  assert.equal(waitSays(fx), 'exited: auth - the login is down: run claude auth login (held runs resume by themselves)');
+});
+test('LC2 (d) no open episode (none, or its probe passed): the three places word the run by its own auth_class', () => {
+  for (const open of [false, true]) {
+    const fx = ended(), fq = ended(true);
+    if (open) for (const d of [fx, fq]) { reclassed(d); authRefusal(d.state, 'fake', { now: T14 + probeBackoffMs(0) + probeBackoffMs(1), probe: () => true }); }
+    assert.deepEqual(laneSays(fx), ['RUN-1 failed: a vendor outage, no login needed', 'Norn'], String(open));
+    assert.deepEqual(laneSays(fq), ['Queued: RUN-2 (stage S1), held for a vendor outage (RUN-1 exited: auth), no login needed', 'Norn'], String(open));
+    assert.equal(waitSays(fx), 'exited: auth - a vendor outage, not the login (held runs resume by themselves; no login needed)', String(open));
+  }
+});
+test('LC2 (e) a vendor-class failure on an open login episode keeps it login, since unchanged; a reclassed one keeps its reclassed time', () => {
+  const d = sandbox(), first = markAuthDown(d.state, { harness: 'fake', line: 'OAuth session expired', run: 'RUN-1', now: T14 });
+  const e = markAuthDown(d.state, { harness: 'fake', cls: 'vendor', line: 'Failed to authenticate', run: 'RUN-2', now: T14 + 60000 });
+  assert.deepEqual([e.cls, e.since], ['login', first.since]);
+  const r = sandbox(); reclassed(r);
+  const was = readAuth(r.state).fake, x = markAuthDown(r.state, { harness: 'fake', cls: 'vendor', line: 'Failed to authenticate', run: 'RUN-3', now: T14 + 600000 });
+  assert.deepEqual([x.cls, x.since, x.reclassed], ['login', was.since, was.reclassed]);
+});
+test('LC2 (f) probeAuth json: only the field exactly false is false; absent or not a boolean is no answer (null)', () => {
+  const t = mkTmp('meta-authv-probe2-');
+  const json = (out, n) => { const f = path.join(t, `q${n}.js`); fs.writeFileSync(f, `console.log('${out}')`); return probeAuth({ executor: 'fake', exe: process.execPath, auth: { match: [], probe: { args: [f], json: 'loggedIn' } } }); };
+  assert.deepEqual(['{"loggedIn":false}', '{}', '{"loggedIn":"no"}', '{"loggedIn":true}'].map(json), [false, null, null, true]);
 });
 
 // ---------- the run: a vendor exit holds and resumes as a login exit does ----------
