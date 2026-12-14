@@ -12,6 +12,7 @@ import { loadFolder } from '../engine/lib/folder.mjs';
 import { fixture, SID } from './helpers/dash-fixture.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 import { timed } from './helpers/race.mjs';
+import { run, endKid } from '../engine/dash/kid.mjs';
 
 // the handles that hold a path open: a child process (its cwd, the files it writes) and an fs request or file handle mid-flight
 const holding = () => process.getActiveResourcesInfo().filter(r => /^(ProcessWrap|FSReq|FileHandle)/.test(r));
@@ -81,6 +82,19 @@ test('after that close() the process holds nothing of the child and its promise 
   const r = await timed(p, 5000, 'pending');
   assert.notEqual(r, 'pending', 'the helper\'s promise for the child settled'); assert.match(r.e?.message ?? '', /dashboard closed/);
   process.kill(gpid); await f.done();
+});
+
+// CI-49230098898: a child that exited 0 but that close()'s endKid cut before its stdout was read is no good answer (an ubuntu runner read
+// '' and JSON.parse threw in the roadmap build). The child's stdout is paused at once so its output stays unread at its exit
+const SMALL_JSON = "process.stdout.write(JSON.stringify({ rows: Array.from({ length: 20 }, (_, i) => ({ i, t: 'x'.repeat(10) })) }))";
+test('CI-49230098898: a child endKid ended after its exit 0, its stdout unread, rejects saying the dashboard closed', { timeout: 30000 }, async () => {
+  const mine = new Set(), p = run(process.execPath, ['-e', SMALL_JSON], { kids: mine }).then(v => ({ v }), e => ({ e })), [child] = mine;
+  child.stdout.pause(); await new Promise(r => (child.exitCode !== null ? r() : child.once('exit', r)));
+  await endKid(child); const r = await timed(p, 5000, 'pending');
+  assert.notEqual(r, 'pending'); assert.match(r.e?.message ?? `resolved with ${JSON.stringify(r.v)}`, /dashboard closed/);
+});
+test('CI-49230098898: the same child with nothing ended resolves with its whole stdout', { timeout: 30000 }, async () => {
+  assert.equal(JSON.parse(await run(process.execPath, ['-e', SMALL_JSON])).rows.length, 20);
 });
 
 test('run\'s timeout frees the child\'s pipes: no handle of it once its promise rejected, though the grandchild lives', { timeout: 30000 }, async () => {
