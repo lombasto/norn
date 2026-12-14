@@ -11,16 +11,17 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 
 const fail = (status, message) => Object.assign(new Error(message), { status });
-const KID_YOUNG_MS = 500, born = new WeakMap(), wrapped = c => process.platform === 'win32' && /^git(\.exe)?$/i.test(path.basename(c.spawnfile));
+// CI-49230098898: ended marks every child endKid ended: its pipes may be cut before its stdout was read, so its exit code says nothing
+const KID_YOUNG_MS = 500, born = new WeakMap(), ended = new WeakSet(), wrapped = c => process.platform === 'win32' && /^git(\.exe)?$/i.test(path.basename(c.spawnfile));
 /** end child c (sig: its kill signal) -> resolves at its close, which its exit brings; a child that never spawned has nothing to end */
-export const endKid = (c, sig) => new Promise(r => { if (!c.pid) return r(); c.once('close', r);
+export const endKid = (c, sig) => new Promise(r => { if (!c.pid) return r(); ended.add(c); c.once('close', r);
   const cut = () => { for (const s of [c.stdin, c.stdout, c.stderr]) s?.destroy(); };
   if (c.exitCode !== null || c.signalCode !== null) return cut();
   c.once('exit', cut); const young = wrapped(c) ? KID_YOUNG_MS - (Date.now() - born.get(c)) : 0;
   if (young <= 0) return c.kill(sig);
   const t = setTimeout(() => c.kill(sig), young); c.once('exit', () => clearTimeout(t)); });
 /** start exe with args (input: its stdin; kids: the set it stands in until its close) -> its stdout; rejects 504 past timeout, 503 when
- *  close() killed it, 502 on another exit code */
+ *  close() ended it (whatever its exit code: endKid may have cut its stdout unread), 502 on another exit code */
 export function run(exe, args, { input, timeout = 25000, kids, ...o } = {}) {
   return new Promise((resolve, reject) => {
     let child, stdout = '', stderr = '', settled = false;
@@ -31,8 +32,8 @@ export function run(exe, args, { input, timeout = 25000, kids, ...o } = {}) {
     child.stdout.on('data', b => { stdout += b.toString('utf8'); });
     child.stderr.on('data', b => { stderr = (stderr + b.toString('utf8')).slice(-16000); });
     child.on('error', finish); child.stdin.on('error', () => {});
-    // killed and not timed out: only close() kills a child
-    child.on('close', code => (code === 0 ? finish(null, stdout) : finish(child.killed ? fail(503, 'The dashboard closed: its child was killed') : fail(502, `Process exited ${code}: ${stderr.slice(-1000) || stdout.slice(-1000)}`))));
+    // ended and not timed out: only close() ends a child (the timeout settled 504 before its endKid)
+    child.on('close', code => (ended.has(child) ? finish(fail(503, 'The dashboard closed: its child was killed')) : code === 0 ? finish(null, stdout) : finish(fail(502, `Process exited ${code}: ${stderr.slice(-1000) || stdout.slice(-1000)}`))));
     child.stdin.end(input ?? '');
   });
 }
