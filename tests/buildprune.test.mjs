@@ -6,7 +6,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
-import { record } from '../engine/lib/records.mjs';
+import { record, loadState } from '../engine/lib/records.mjs';
+import { applySettings } from '../engine/lib/policy.mjs';
+import { hbPath } from '../engine/lib/runs.mjs';
 import { main } from '../engine/bin/norn.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 import { fastRepo } from './helpers/git-fast.mjs';
@@ -187,4 +189,120 @@ test('(p) the size walk skips an entry that is gone: no throw, at least the othe
 test('(q) a lane record that names another repository\'s own checkout: kept, --apply leaves it', () => {
   const f = fx(), other = f.lane('other', laneRepo(path.join(f.S, 'other'))), r = f.prune('--apply');
   assert.match(row(r.out, 'other'), /kept: a repository's own checkout, not a lane worktree/); assert.ok(has(path.join(other, 'target')));
+});
+
+// BP2: the tick removes the build folders of lanes idle past policy.build_prune.idle_hours - the hand command's guards plus the age,
+// once an hour behind a mark, with a time cap; the doctor line, the setting, the look's idle age
+const H = 3600e3, D = 24 * 60;
+const bp = () => import('../engine/lib/buildprune.mjs');
+const counted = f => { const c = { n: 0 }; c.fn = (...a) => { c.n++; return f(...a); }; return c; };
+const withPolicy = (p, idle_hours) => ({ ...p, policy: { ...p.policy, build_prune: { idle_hours } } });
+
+test('BP2 (a) no build_dirs: the pass returns null, reads no lane, writes no mark and no log line', async () => {
+  const { tickPrune } = await bp(), f = fx(null); f.lane('idle1', undefined, 2 * D);
+  const load = counted(loadState);
+  assert.equal(tickPrune(f.proj(), f.S, { load: load.fn }), null);
+  assert.equal(load.n, 0); assert.ok(!has(path.join(f.S, 'buildprune.started'))); assert.deepEqual(f.log(), []);
+});
+
+test('BP2 (b) an eligible lane idle 25 h, idle_hours 24: removed by the tick, logged by tick, one line with the count and the bytes', async () => {
+  const { tickPrune } = await bp(), f = fx(), wt = f.lane('idle1', undefined, 25 * 60);
+  assert.equal(tickPrune(withPolicy(f.proj(), 24), f.S), 'prune: removed 1 build folder (4.0 KB) of lanes idle1');
+  assert.ok(!has(path.join(wt, 'target'))); assert.deepEqual(f.log().map(x => [x.lane, x.by]), [['idle1', 'tick']]);
+});
+
+test('BP2 (c) the same lane at 23 h: the tick keeps it; prunePlan with apply and a role removes it (no age rule by hand)', async () => {
+  const { tickPrune, prunePlan } = await bp(), f = fx(), wt = f.lane('idle1', undefined, 23 * 60);
+  assert.equal(tickPrune(f.proj(), f.S), null); assert.ok(has(path.join(wt, 'target')));
+  prunePlan(f.proj(), { apply: true, by: 'owner' }); assert.ok(!has(path.join(wt, 'target')));
+});
+
+test('BP2 (d) running, queued, paused, landing and claimed lanes, each 3 days old: all kept by the tick', async () => {
+  const { tickPrune } = await bp(), f = fx(), T = 3 * D, wts = Object.fromEntries(['run1', 'q1', 'pz', 'land1', 'cl'].map(n => [n, f.lane(n, undefined, T)]));
+  const r1 = f.rec({ kind: 'run', ev: 'start', by: 'launcher', data: runData('run1', wts.run1) }, T).id;   // started 3 days ago, its heartbeat fresh: live
+  fs.mkdirSync(path.join(f.S, 'hb'), { recursive: true }); fs.writeFileSync(hbPath(f.S, r1), '');
+  f.rec({ kind: 'run', ev: 'queue', by: 'launcher', data: runData('q1', wts.q1) }, T);
+  const p = f.rec({ kind: 'run', ev: 'start', by: 'launcher', data: runData('pz', wts.pz) }, T).id;
+  f.rec({ kind: 'run', ev: 'pause', id: p, by: 'controller', data: { mail: 'MAIL-1', intent: { kind: 'paused', hand: true }, why: 'wait' } }, T);
+  f.rec({ kind: 'run', ev: 'end', id: p, by: 'launcher', data: { exit: 0, outcome: 'handoff', paused: { mail: 'MAIL-1' } } }, T);
+  f.rec({ kind: 'run', ev: 'queue', by: 'launcher', data: { ...runData('land1', wts.land1), stage: 'MERGE' } }, T);
+  f.rec({ kind: 'lane', ev: 'claim', id: 'L:cl', by: 'controller', data: { until: new Date(Date.now() + 30 * 60000).toISOString(), why: 'mine' } }, T);
+  const { prunePlan } = await bp(), why = Object.fromEntries(prunePlan(f.proj(), { idleHours: 24 }).rows.map(r => [r.lane, r.why]));
+  assert.match(why.land1, /landing/); assert.match(why.cl, /claimed/);
+  assert.equal(tickPrune(f.proj(), f.S), null);
+  for (const wt of Object.values(wts)) assert.ok(has(path.join(wt, 'target')));
+});
+
+test('BP2 (e) idle_hours 0: nothing is removed and no lane is read', async () => {
+  const { tickPrune } = await bp(), f = fx(), wt = f.lane('idle1', undefined, 25 * 60), load = counted(loadState);
+  assert.equal(tickPrune(withPolicy(f.proj(), 0), f.S, { load: load.fn }), null);
+  assert.equal(load.n, 0); assert.ok(has(path.join(wt, 'target')));
+});
+
+test('BP2 (f) no run and created 2 days ago: removed; a lane record with no run and no created: kept, its age is not known', async () => {
+  const { tickPrune, prunePlan } = await bp(), f = fx();
+  const lane = n => { const wt = gitFile(laneRepo(path.join(f.S, 'wt', n))); f.rec({ kind: 'lane', ev: 'create', id: `L:${n}`, by: 'controller', data: { name: n, worktree: fwd(wt) } }, 2 * D); f.rec({ kind: 'lane', ev: 'archive', id: `L:${n}`, by: 'controller', data: { why: 'done' } }, 2 * D); return wt; };
+  const old = lane('old'), nc = lane('nc'), load = s => { const st = loadState(s); delete st.items['L:nc'].created; return st; };
+  assert.match(prunePlan(f.proj(), { idleHours: 24, load }).rows.find(r => r.lane === 'nc').why, /^its age is not known$/);
+  assert.match(tickPrune(f.proj(), f.S, { load }), /removed 1 build folder .* of lanes old$/);
+  assert.ok(!has(path.join(old, 'target'))); assert.ok(has(path.join(nc, 'target')));
+});
+
+test('BP2 (g) the mark: a second pass inside the hour does nothing and reads no state; an hour later it runs again', async () => {
+  const { tickPrune } = await bp(), f = fx(), T = Date.now(), load = counted(loadState);
+  f.lane('one', undefined, 25 * 60);
+  assert.match(tickPrune(f.proj(), f.S, { load: load.fn, now: () => T }), /removed 1/);
+  const n = load.n; assert.ok(n > 0);
+  assert.equal(tickPrune(f.proj(), f.S, { load: load.fn, now: () => T + 59 * 60e3 }), null); assert.equal(load.n, n);
+  tickPrune(f.proj(), f.S, { load: load.fn, now: () => T + 61 * 60e3 }); assert.ok(load.n > n, 'an hour later: read again');
+});
+
+test('BP2 (h) the time cap: the pass stops before the next folder once spent; the next pass runs at once', async () => {
+  const { tickPrune, dirSize, PRUNE_PASS_MS } = await bp(), f = fx(), a = f.lane('a1', undefined, 25 * 60), b = f.lane('a2', undefined, 25 * 60);
+  let t = Date.now(); const now = () => t, size = d => { t += PRUNE_PASS_MS + 1; return dirSize(d); };
+  assert.match(tickPrune(f.proj(), f.S, { now, size }), /removed 1 build folder .*; stopped at the time cap/);
+  assert.equal([a, b].filter(w => has(path.join(w, 'target'))).length, 1, 'the folder left is still on disk');
+  assert.ok(!has(path.join(f.S, 'buildprune.started')), 'the mark is cleared');
+  assert.match(tickPrune(f.proj(), f.S, { now, size }), /removed 1/); assert.ok(![a, b].some(w => has(path.join(w, 'target'))));
+});
+
+test('BP2 (j) prunePlan with apply and no by throws PruneError; the folder is still there', async () => {
+  const { prunePlan, PruneError } = await bp(), f = fx(), wt = f.lane('idle1');
+  assert.throws(() => prunePlan(f.proj(), { apply: true }), PruneError); assert.ok(has(path.join(wt, 'target')));
+});
+
+test('BP2 (k) the doctor line: folders, the age in force, the last 7 days from the log; 0 says none; no build_dirs no line', async () => {
+  const { pruneDoctorLines } = await bp(), f = fx(['target', 'web/node_modules']), ago = d => new Date(Date.now() - d * 24 * H).toISOString();
+  fs.writeFileSync(path.join(f.S, 'buildprune.jsonl'), [[2, 4096], [3, 1024], [9, 999999]].map(([d, bytes]) => JSON.stringify({ ts: ago(d), lane: 'x', entry: 'target', bytes, by: 'tick' })).join('\n') + '\n');
+  assert.deepEqual(pruneDoctorLines(f.proj()), [{ level: 'ok', text: 'proj: build folders target, web/node_modules: the tick removes them from lanes idle 24 h or more (policy.build_prune.idle_hours); last 7 days: 2 removed, 5.0 KB' }]);
+  assert.match(pruneDoctorLines(withPolicy(f.proj(), 0))[0].text, /: the tick removes none \(policy\.build_prune\.idle_hours 0\); last 7 days: 2 removed/);
+  assert.deepEqual(pruneDoctorLines(fx(null).proj()), []);
+});
+
+test('BP2 (l) policy.build_prune.idle_hours through the settings save: 0 and 24 accepted; -1, 1.5 and text refused', () => {
+  for (const v of [0, 24]) assert.equal(applySettings({}, { 'policy.build_prune.idle_hours': v }).policy.build_prune.idle_hours, v);
+  for (const v of [-1, 1.5, 'x']) assert.throws(() => applySettings({}, { 'policy.build_prune.idle_hours': v }), e => e.status === 400, String(v));
+});
+
+test('BP2 (m) cheap checks first: a lane kept by its state, its quiet time or its age costs no git call and no folder walk', async () => {
+  const { tickPrune } = await bp(), f = fx(), git = counted(() => ''), size = counted(() => ({ bytes: 0, more: false }));
+  f.lane('nw', undefined, null); f.lane('quiet', undefined, 5); f.lane('young', undefined, 23 * 60);
+  assert.equal(tickPrune(f.proj(), f.S, { git: git.fn, size: size.fn }), null);
+  assert.deepEqual([git.n, size.n], [0, 0]);
+});
+
+test('BP2 (o) the look: a lane idle 51 h has idle_h 51 in --json, its text line ends (idle 51 h)', () => {
+  const f = fx(); f.lane('idle1', undefined, 51 * 60);
+  assert.equal(JSON.parse(f.prune('--json').out).rows[0].idle_h, 51);
+  assert.match(row(f.prune().out, 'idle1'), /would go \(idle 51 h\)$/);
+});
+
+test('BP2 (p) two lane records name one worktree: its folder goes only when both pass, and is listed once', async () => {
+  const { tickPrune, prunePlan } = await bp(), f = fx(), wt = f.lane('x', undefined, 25 * 60); f.lane('y', wt, 25 * 60);
+  f.rec({ kind: 'lane', ev: 'claim', id: 'L:y', by: 'controller', data: { until: new Date(Date.now() + 30 * 60000).toISOString(), why: 'mine' } });
+  const rows = prunePlan(f.proj(), { idleHours: 24 }).rows;
+  assert.equal(rows.length, 1); assert.match(rows[0].why, /^lane y names this worktree too: claimed by/);
+  assert.equal(tickPrune(f.proj(), f.S), null); assert.ok(has(path.join(wt, 'target')));
+  f.rec({ kind: 'lane', ev: 'release', id: 'L:y', by: 'controller', data: {} });
+  assert.match(tickPrune(f.proj(), f.S, { now: () => Date.now() + 2 * H }), /removed 1 build folder .* of lanes x$/); assert.ok(!has(path.join(wt, 'target')));
 });
