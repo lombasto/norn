@@ -447,11 +447,16 @@ export function relaunchLost(state, { now = Date.now(), start = startRun } = {})
   for (const it of runsOf(state)) {
     if (!relaunchable(it, now)) continue;
     const spec = readJson(path.join(state, 'runs', it.id + '.spec.json'));
-    let { refused, count, max } = spec ? autoResumeRefusal(spec, state) : { refused: 'no spec file', count: 0, max: 0 };
-    let next = null;
-    if (!refused) {
-      for (const f of spec.lockFiles ?? (spec.lockFile ? [spec.lockFile] : [])) releaseLock(f, it.id);   // the dead supervisor's locks
-      try { ({ run: next } = start(resumeSpec(spec, { resumes: count + 1, resumeOf: it.id }))); } catch (e) { refused = e instanceof RunRefused ? `${e.code === 3 ? 'writer' : 'worker cap'}: ${e.message}` : `error: ${e.message}`; }
+    let next = null, refused = 'no spec file', count = spec?.resumes || 0, max = spec?.policy?.auto_resume_max ?? 2;
+    if (spec) {
+      try {
+        const resume = resumeSpec(spec, { resumes: count + 1, resumeOf: it.id, queue: true });
+        ({ refused, count, max } = autoResumeRefusal({ ...spec, budget: resume.budget }, state));
+        if (!refused) {
+          for (const f of spec.lockFiles ?? (spec.lockFile ? [spec.lockFile] : [])) releaseLock(f, it.id);   // the dead supervisor's locks
+          ({ run: next } = start(resume));
+        }
+      } catch (e) { refused = e instanceof RunRefused ? `${e.code === 3 ? 'writer' : 'worker cap'}: ${e.message}` : `error: ${e.message}`; }
     }
     const why = `${it.lost.cause}: ${it.lost.why}`;
     if (tryRecord(state, { kind: 'run', ev: 'resume', id: it.id, by: 'launcher', data: next ? { next, count: count + 1, max, why } : { refused, count, max, why } }) && next)
@@ -1075,8 +1080,9 @@ function spawnTrackedRun(o, info, claim, col, hbMs, staleMs, now) {
   } catch (e) { lock.release(); throw e; }
 }
 
-export function startRun(o) {
-  if (!o.fromQueue) heldRefusal(o.state, o.lane, o.caller);
+export function startRun({ fromQueue: _prior, ...o }) {
+  // Only fillPass may present a current admission to startResolved.
+  heldRefusal(o.state, o.lane, o.caller);
   return startResolved(limitFallback(mergeSpec(withFloor(landingPriority(checkPriority(noCaller(o))))), { now: o.now }), o.caller, o.now);
 }
 
@@ -1160,7 +1166,7 @@ export function liveBudget(spec) {
 // RM-b-14: the spec of a resume (hand-off, fix, nudge, a lost run's relaunch) from its old run's spec, under the budget file of NOW - the
 // owner's budget change must reach a resume, never the copy the first run started under; a file that does not parse throws (liveBudget)
 export function resumeSpec(spec, extra = {}, { env = process.env } = {}) {
-  const { run: _r, log: _l, final: _f, session_id: _s, lockFile: _k, lockFiles: _ks, resumeSid: _rs, nudge: _n, budget: _b, ...rest } = spec;
+  const { run: _r, log: _l, final: _f, session_id: _s, lockFile: _k, lockFiles: _ks, resumeSid: _rs, nudge: _n, budget: _b, fromQueue: _prior, ...rest } = spec;
   if (spec.nudge) delete rest.promptText;   // a nudged run's mail prompt is its own, never its resume's
   const budget_file = path.resolve(spec.budget_file ?? machineBudgetFile(env));
   return { ...rest, budget_file, budget: liveBudget({ budget_file }), ...extra };
