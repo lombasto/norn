@@ -89,6 +89,9 @@ Each tick's STATUS.md gets a `## Records` block from `norn rec list --open`. CHE
 ledger line or withdraw it. The owner sees each closure in the record history and can `reopen`. The dashboard never decides.
 
 ## 3.7 Concurrency + integrity
+For supersession, compare counters within one home. Across homes, use the order in which the merged fold committed
+the creations, not the homes' independent counters. The owner-only restrictions still apply.
+
 Lock = exclusive link of a complete `records.lock` (host, pid, start, timestamp and unique token), retry 25 ms.
 Only a confirmed dead local process permits takeover of an identified writer's lock. A live or foreign PID never
 expires by age. A timestamped anonymous marker expires after 10 s. Reapers serialize and recheck the exact record.

@@ -101,6 +101,39 @@ test('reconcile: the answer applies - merge moves the links and drops the merged
   assert.deepEqual(reconcile(h.a, { by: 'checkin', claims: h.claims, views: false }), { pairs: [], carded: 5, written: [], applied: [] }, 'nothing twice');
 });
 
+test('a low local ruling supersedes an older high remote decision once, even after a partial link move', () => {
+  const { a, b, A } = homes();
+  for (let i = 0; i < 4; i++) dec(b, 'y', 'unrelated', 'other');
+  const other = dec(b, 'y', 'ledger remote per project', 'one repo');
+  copy(b, 'b', a);
+  const run = () => reconcile(a, { by: 'checkin', views: false });
+  run();
+  const { id } = cards(a).find(q => q.data.reconcile.key === keyOf(A.dec, other, 'decision'));
+  const link = (ev, target) => rec(a, { kind: 'item', ev, id: A.linked, data: { links: [`dec:${target}`] } });
+  link('link', other);
+  rec(a, { kind: 'question', ev: 'answer', id, by: 'owner', data: { via: 'dashboard', choice: `merge:${other}:${A.dec}`, text: 'yes' } });
+  link('link', A.dec);   // interruption after the first half of the move
+  assert.equal(run().applied[0].dec, 'DEC-a-3');
+  assert.equal(loadShared(a, 'question').pending[other].length, 1);
+  assert.deepEqual(loadRoadmap(a).items[A.linked].links, [`dir:${A.dir}`, `dec:${A.dec}`]);
+  assert.deepEqual(run().applied, []);
+});
+
+test('an invalid destination leaves the source links alone and does not stall independent cards', () => {
+  const { a, A, B } = homes(), run = () => reconcile(a, { by: 'checkin', views: false });
+  run();
+  const pair = (x, y, k) => cards(a).find(c => c.data.reconcile.key === keyOf(x, y, k)).id;
+  const bad = pair(A.dir, B.dir, 'directive'), good = pair(A.dec, B.dec, 'decision');
+  for (const [id, choice] of [[bad, `merge:${B.dir}:${A.dir}`], [good, 'keep']])
+    rec(a, { kind: 'question', ev: 'answer', id, by: 'owner', data: { via: 'dashboard', text: 'yes', choice } });
+  rec(a, { kind: 'directive', ev: 'revoke', id: A.dir, by: 'owner', data: { why: 'obsolete' } });
+  assert.throws(run, /inactive destination/);
+  const st = loadShared(a, 'question');
+  assert.equal(st.items[good].state, 'applied');
+  assert.equal(st.items[bad].state, 'answered');
+  assert.equal(st.pending[B.dir], undefined);
+});
+
 test('cli: norn sync reconcile --dry-run prints the pair count and the pairs, writes no card', () => {
   const h = homes(), root = h.meta;
   w(path.join(root, 'local', 'machine.json'), JSON.stringify({ schema: 1, home: fwdp(h.t), node: fwdp(process.execPath), codex: null, git: { exe: 'git' },

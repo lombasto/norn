@@ -696,6 +696,14 @@ export const authorOf = it => (it.by === 'migration' && it.data?.legacy_by) || i
 const isOwnerRecord = it => it && (it.kind === 'directive' || (it.kind === 'question' && ['answered', 'applied'].includes(it.state))
   || (it.kind === 'decision' && OWNER.includes(authorOf(it))));
 
+// foldHomes inserts items in committed creation order, including its deterministic ties.
+// An ID's counter is comparable only within the home that allocated it.
+function newer(st, candidate, target, home) {
+  if (homeOfId(candidate.id, home?.bare_home) === homeOfId(target.id, home?.bare_home)) return idNum(candidate.id) > idNum(target.id);
+  const ids = Object.keys(st.items);
+  return ids.indexOf(candidate.id) > ids.indexOf(target.id);
+}
+
 function validateData(kind, ev, d, target, st, by, home = null) {
   if (kind === 'waiver') {
     if (ev === 'create') {
@@ -788,7 +796,7 @@ function validateData(kind, ev, d, target, st, by, home = null) {
       str(d.by, 'by'); str(d.why, 'why');
       const c = st.items[d.by];
       if (!c) fail(`supersede cites ${d.by}, which does not exist`);
-      const newerQ = c.kind === 'question' && idNum(c.id) > idNum(target.id);
+      const newerQ = c.kind === 'question' && newer(st, c, target, home);
       if (!isOwnerRecord(c) && !newerQ) fail(`a question is superseded only by an owner record (DIR / answered Q / owner DEC) or a newer Q; ${d.by} is neither`);
     }
   }
@@ -814,7 +822,7 @@ function validateData(kind, ev, d, target, st, by, home = null) {
       const c = st.items[d.by];
       if (!c) fail(`supersede cites ${d.by}, which does not exist`);
       if (OWNER.includes(authorOf(target))) { if (!isOwnerRecord(c)) fail(`${target.id} is an owner decision: only an owner record may supersede it (rule iv)`); }
-      else if (!(c.kind === 'decision' && idNum(c.id) > idNum(target.id))) fail(`a decision is superseded only by a newer DEC; ${d.by} is not`);
+      else if (!(c.kind === 'decision' && newer(st, c, target, home))) fail(`a decision is superseded only by a newer DEC; ${d.by} is not`);
     }
   }
   if (kind === 'directive') {
@@ -829,7 +837,7 @@ function validateData(kind, ev, d, target, st, by, home = null) {
       str(d.by, 'by');
       const c = st.items[d.by];
       if (!c) fail(`supersede cites ${d.by}, which does not exist`);
-      const ok = (c.kind === 'directive' && idNum(c.id) > idNum(target.id)) || (c.kind === 'question' && ['answered', 'applied'].includes(c.state));
+      const ok = (c.kind === 'directive' && newer(st, c, target, home)) || (c.kind === 'question' && ['answered', 'applied'].includes(c.state));
       if (!OWNER.includes(by) && !ok) fail(`a directive is superseded only citing a newer owner DIR or an owner answer; ${d.by} is neither`);
     }
   }
