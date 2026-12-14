@@ -7,26 +7,86 @@ import { renderAdopt, adoptStep } from './adopt.mjs';
 import { CONTEXT_SUBS, contextParts } from './insparts.mjs';
 import { SUB_CAP, pickSub } from './subviews.mjs';
 import { GUARD_SUBS } from './guardparts.mjs';
-import { firstDoc, DOCS_SUBS } from './docparts.mjs';
+import { firstDoc, DOCS_SUBS, RULE_SHOW } from './docparts.mjs';
 import { esc, fin, plural, chip, pauseAct, fmtTime } from './cells.mjs';
-import { lanesPage, LANES_SUBS } from './pages/lanes.mjs';
-import { runs } from './pages/runs.mjs';
+import { lanesPage, LANES_SUBS, LANE_SHOW, LANE_SHOW_DEFAULT } from './pages/lanes.mjs';
+import { runs, runsViewOf, runsViewQs } from './pages/runs.mjs';
 import { context } from './pages/context.mjs';
 import { docs } from './pages/docs.mjs';
 import { roadmap } from './pages/roadmap.mjs';
 import { spend } from './pages/spend.mjs';
 import { slopPage } from './pages/slop.mjs';
-import { settings } from './pages/settings.mjs';
+import { settings, acts as settingsActs } from './pages/settings.mjs';
 import { tests, testsLoad } from './pages/tests.mjs';
 import { code, codeLoad } from './pages/code.mjs';
 import { records, ledger, recordsLoad } from './pages/ledger.mjs';
 import { dwarves, dwarvesLoad } from './pages/dwarves.mjs';
-// NORN-UI-NAV: every page, the bar's two first (shell.mjs BAR; X2c, X2e: the controller and its inbox are the window's, cwindow.mjs, not pages), then the More sheet's (shell.mjs MORE), then Settings (the header's
-// cog, shell.mjs COG). Label = id = URL (?tab=<id>)
-export const TABS = [['lanes', 'Lanes'], ['runs', 'Runs'],
-  ['spend', 'Spend'], ['slop', 'Slop'], ['tests', 'Tests'], ['code', 'Code'], ['context', 'Context'], ['records', 'Records'], ['ledger', 'Ledger'], ['docs', 'Docs'], ['dwarves', 'Dwarves'],
-  ['roadmap', 'Roadmap'], ['settings', 'Settings']];
-export const ONE_PROJECT = ['records', 'docs', 'context', 'slop', 'ledger', 'settings', 'tests', 'code'];
+import { acts as laneActs } from './pages/lanes-acts.mjs';
+import { acts as runActs } from './pages/runs-acts.mjs';
+import { acts as contextActs } from './pages/context-acts.mjs';
+import { acts as spendActs } from './pages/spend-acts.mjs';
+import { acts as slopActs } from './pages/slop-acts.mjs';
+import { acts as ledgerActs } from './pages/ledger-acts.mjs';
+import { acts as dwarfActs } from './pages/dwarves-acts.mjs';
+
+// Stream parts (routes/stream.mjs sig and urgent). A page not traced part by part reads them all.
+export const PARTS = ['ledger', 'reading', 'live', 'branches', 'docs', 'dlv', 'plan', 'roadmap', 'account', 'guard', 'ins'];
+const param = (key, v) => v ? `&${key}=${encodeURIComponent(v)}` : '';
+const laneShowQs = v => { const k = String(v ?? '').split(',').filter(x => LANE_SHOW.some(c => c[0] === x)); return new Set(v == null ? LANE_SHOW_DEFAULT : k); };
+export const docShowQs = v => (RULE_SHOW.some(([k]) => k === v) ? v : 'all');
+const detail = (key, field) => ({ read: q => ({ [field]: q.get(key) || null }), write: s => param(key, s[field]) });
+const byProject = load => ({ project, get, ctx }) => load(project, get, ctx);
+
+// Page order = bar, More, cog, then the setup page (no nav entry). read/write own the page-specific query,
+// clear lists selections incompatible with a different subview. Records and Ledger share one actions module.
+export const PAGES = {
+  lanes: { render: lanesPage, load: loadLanes, acts: laneActs, keys: ['records', 'runs', 'deliverables', 'mail', 'collide', 'dlv', 'plan', 'branches', 'roadmap'],
+    read: q => ({ laneShow: laneShowQs(q.get('show')), laneType: q.get('type') || null }),
+    write: s => '&show=' + [...s.laneShow].join(',') + param('type', s.laneType) },
+  runs: { render: runs, load: loadRuns, acts: runActs, keys: ['runs', 'records', 'mail', ...PARTS], clear: ['run'],
+    read: q => ({ run: q.get('run') || null, runsView: runsViewOf(q) }), write: s => param('run', s.run) + runsViewQs(s.runsView) },
+  spend: { render: spend, load: loadSpend, acts: spendActs, keys: ['records', 'runs', ...PARTS] },
+  slop: { render: slopPage, load: loadSlop, acts: slopActs, keys: PARTS, one: true, clear: ['finding', 'findScroll', 'slopKind'],
+    read: q => ({ finding: q.get('finding'), findScroll: !!q.get('finding'), slopKind: q.get('kind') === 'ready' ? 'ready' : null }),
+    write: s => param('finding', s.finding) + param('kind', s.slopKind) },
+  tests: { render: tests, load: byProject(testsLoad), keys: ['runs', ...PARTS], one: true, ...detail('case', 'case'), clear: ['case'] },
+  code: { render: code, load: byProject(codeLoad), keys: PARTS, one: true, ...detail('file', 'codeFile'), clear: ['codeFile'] },
+  context: { render: context, load: loadContext, acts: contextActs, keys: PARTS, one: true },
+  records: { render: records, module: 'ledger', keys: ['records', 'mail', 'runs', 'ledger'], one: true,   // Mail and weights from run notes and ledger lines
+    load: ({ q, get, ctx }) => recordsLoad(q, get, { limit: ctx.limit, open: ctx.place?.tab === 'records' ? ctx.place.id : null }) },
+  ledger: { render: ledger, acts: ledgerActs, keys: ['ledger'], one: true,
+    load: ({ q, get, ctx }) => get(`/api/ledger?${q}${ctx.ledgerN ? `&count=${ctx.ledgerN}` : ''}`) },
+  docs: { render: docs, load: loadDocs, keys: ['docs', 'ins'], one: true, clear: ['doc', 'docLine', 'docFind', 'docScroll'],
+    read: q => ({ doc: q.get('doc') || null, docLine: Number(q.get('line')) || null, docFind: q.get('find') || null, docScroll: !!q.get('line'), docShow: docShowQs(q.get('show')) }),
+    write: s => (s.sub === 'rules' && s.docShow !== 'all' ? param('show', s.docShow) : '') + (s.doc ? param('doc', s.doc) + param('line', s.docLine) + param('find', s.docFind) : '') },
+  dwarves: { render: dwarves, load: byProject(dwarvesLoad), acts: dwarfActs, keys: ['runs', 'records', 'deliverables'], ...detail('dwarf', 'dwarf'), leave: ['dwarf'] },
+  roadmap: { render: roadmap, load: loadRoadmap, keys: ['roadmap', 'records', 'runs', 'deliverables'] },
+  settings: { render: settings, load: loadSettings, acts: settingsActs, actsUrl: '/pages/settings.mjs', keys: ['state', ...PARTS], one: true },
+  adopt: { render: renderAdopt, load: loadAdopt, url: '/adopt.mjs', keys: ['records', ...PARTS], setup: true },
+};
+const ids = Object.keys(PAGES);
+export const TABS = ids.filter(id => !PAGES[id].setup).map(id => [id, id[0].toUpperCase() + id.slice(1)]);
+export const ONE_PROJECT = ids.filter(id => PAGES[id].one);
+export const pageFn = tab => { const p = PAGES[tab]; return [p.url ?? `/pages/${p.module ?? tab}.mjs`, p.render.name]; };
+
+// Apply only the active page's parameters; e.g. &lane= on Lanes is a place, not a Runs filter.
+export function pageState(tab, q) {
+  const empty = new URLSearchParams(), state = { tab, sub: q.get('sub'), subLimit: null, batch: null, fixall: null };
+  for (const id of ids) if (PAGES[id].read) Object.assign(state, PAGES[id].read(id === tab ? q : empty));
+  return state;
+}
+export const pageQuery = s => param('sub', s.sub) + (PAGES[s.tab].write?.(s) ?? '');
+export function changeSubview(s, sub) {
+  if (s.sub !== sub) for (const key of PAGES[s.tab].clear ?? []) s[key] = null;
+  s.sub = sub; s.subLimit = null; s.batch = null; s.fixall = null;
+}
+// A fresh navigation clears details but preserves list filters. A dossier stays selected across its own views only.
+export function selectPage(s, tab, sub = null) {
+  for (const page of Object.values(PAGES)) for (const key of page.leave ?? page.clear ?? []) s[key] = null;
+  s.tab = tab; s.place = null; s.placeGo = false;
+  s.adoptAdd = false; s.adoptScan = null; s.adoptAsk = null;
+  changeSubview(s, sub);
+}
 
 
 const panel = (tab, html) => `<div id="panel-${tab}">${html}</div>`;
@@ -67,15 +127,19 @@ export async function loadParts(tab, project, d, get) {
 /** the parts of this view already fetched (ctx.parts[tab] = { key, data }) or null */
 const partsHave = (ctx, tab, project, d) => (ctx.parts?.[tab]?.key === partsKey(tab, project, d) ? ctx.parts[tab].data : null);
 export async function loadTab(tab, project, get, ctx = {}) {
-  // META-ADOPT A3: the setup page (not a nav tab) - Add a project with no project (or "+ Add a project"), else GET /api/adopt
-  if (tab === 'adopt') {
-    if (ctx.adoptScan) return ctx.adoptScan;
-    if (!project || project === 'all' || ctx.adoptAdd) return { project: null, repos: (await get('/api/adopt/repos')).repos, projects: ctx.projects ?? [] };
-    return get(`/api/adopt?project=${encodeURIComponent(project)}`);
-  }
-  const q = `project=${encodeURIComponent(project)}`, all = project === 'all';
+  if (!Object.hasOwn(PAGES, tab)) throw new Error('unknown tab ' + tab);
+  const page = PAGES[tab], all = project === 'all';
   if (all && ONE_PROJECT.includes(tab)) return { one: true };
-  if (tab === 'lanes') {   // the Lanes page's sub-views: the lane table (+ the queue's plan: Up next on the Waiting lanes), or every branch / worktree of the repo (branches.mjs, the cached scan)
+  return page.load({ project, get, ctx, q: `project=${encodeURIComponent(project)}`, all });
+}
+
+async function loadAdopt({ project, q, get, ctx }) {
+  // META-ADOPT A3: the setup page (not a nav tab) - Add a project with no project (or "+ Add a project"), else GET /api/adopt
+  if (ctx.adoptScan) return ctx.adoptScan;
+  if (!project || project === 'all' || ctx.adoptAdd) return { project: null, repos: (await get('/api/adopt/repos')).repos, projects: ctx.projects ?? [] };
+  return get(`/api/adopt?${q}`);
+}
+async function loadLanes({ q, get, ctx }) {   // the lane table and plan, or the cached branch/worktree scan
     const sub = pickSub(LANES_SUBS, ctx.sub), limit = ctx.limit || SUB_CAP;
     if (sub !== 'lanes') return { ...(await get(`/api/branches?${q}`)), sub, limit };
     // dash-speed S13: the archived rows (most of the lanes) come only when the Archived group is shown or a link points at one not in the default rows
@@ -83,13 +147,13 @@ export async function loadTab(tab, project, get, ctx = {}) {
     const [l, plan, a0] = await Promise.all([get(`/api/lanes?${q}`), Promise.resolve().then(() => get(`/api/plan?${q}`)).catch(() => null), shown ? arch() : null]);
     const id = ctx.place?.tab === 'lanes' ? ctx.place.id : null, a = a0 ?? (id && l.archived_n > 0 && !(l.lanes || []).some(x => x.name === id) ? await arch() : null);
     return { ...l, lanes: a ? [...(l.lanes || []), ...(a.lanes || [])] : l.lanes, dwarves: { ...l.dwarves, ...a?.dwarves }, rm_titles: { ...l.rm_titles, ...a?.rm_titles }, archived_loaded: !!a, plan, sub, limit };   // lanes-size S1: each answer names its rows' dwarves and roadmap items once
-  }
-  if (tab === 'runs') {   // stage RUNS: the live part + the queue's plan (up next: holds, estimate, priority); the last history part stands in, marked, until the new one lands
+}
+async function loadRuns({ project, q, all, get, ctx }) {   // the live part + the queue's plan; the last history part stands in until the new one lands
     const [a, plan, guard] = await Promise.all([get(`/api/agents?${q}&part=live${runsWin(ctx.runsWindow)}`), Promise.resolve().then(() => get(`/api/plan?${q}`)).catch(() => null), guardGet(get, q, all)]);
     const old = ctx.parts?.runs, keep = old && old.key.startsWith(`${project}|${a.window}|`);
-    return { ...a, plan, guard, ended: keep ? old.data.ended : undefined, ended_dwarves: keep ? old.data.ended_dwarves : undefined, ended_lane_cards: keep ? old.data.ended_lane_cards : undefined, parts_loading: true }; }
-  if (tab === 'records') return recordsLoad(q, get, { limit: ctx.limit, open: ctx.place?.tab === 'records' ? ctx.place.id : null });   // X2d: an opened mail is read by id
-  if (tab === 'roadmap') {
+    return { ...a, plan, guard, ended: keep ? old.data.ended : undefined, ended_dwarves: keep ? old.data.ended_dwarves : undefined, ended_lane_cards: keep ? old.data.ended_lane_cards : undefined, parts_loading: true };
+}
+async function loadRoadmap({ q, get }) {
     const d = await get(`/api/roadmap?${q}`);
     if (d && !d.all && !d.error && !(d.themes || []).length) {   // META-ADOPT A3: an empty roadmap names what the repository holds and offers the draft
       const a = await Promise.resolve().then(() => get(`/api/adopt?${q}`)).catch(() => null);
@@ -97,40 +161,35 @@ export async function loadTab(tab, project, get, ctx = {}) {
       if (f) d.adopt = { plans: (f.plans || []).length, items: (f.plans || []).reduce((n, p) => n + p.items, 0), branches: (f.branches || []).filter(b => !b.merged).length };
     }
     return d;
-  }
-  if (tab === 'docs') {   // META-UX-BUILD S3: the grouped list first; the open file is its own part (a URL pick, else the first file on a wide screen)
+}
+async function loadDocs({ project, q, get, ctx }) {   // grouped list first; the open file is its own part
     // doc-findings-view H3: the view (&sub=); Rules and Guarantors fetch their part with the list, only Files opens a file
     const limit = ctx.limit || SUB_CAP, sub = pickSub(DOCS_SUBS, ctx.sub), [l, part] = await Promise.all([get(`/api/docs?${q}&limit=${limit}`), sub === 'files' ? {} : get(`/api/docs?${q}&part=${sub}`)]);
     const d = { ...l, ...part, sub, limit, picked: !!ctx.doc, line: ctx.docLine ?? null, src: !!ctx.docSrc };
     d.file = sub !== 'files' ? null : ctx.doc || (ctx.wide ? firstDoc(d) : null);
     const have = d.file ? partsHave(ctx, 'docs', project, d) : null;
     return { ...d, doc: have?.doc ?? null, parts_loading: !!d.file && !have };
-  }
-  if (tab === 'context') {   // META-INSTRUCTIONS R1. META-UX-BUILD S1: the summary first. S4: the sub-view (or the checks page) and its parts
+}
+async function loadContext({ project, q, get, ctx }) {   // the summary first, then the sub-view and its parts
     const sub = ctx.sub === 'checks' ? 'checks' : pickSub(CONTEXT_SUBS, ctx.sub), v = { ...(await get(`/api/instructions?${q}`)), sub, limit: ctx.limit || SUB_CAP };
     const need = !v.pending && !(v.error && !v.at) && contextParts(sub).length > 0, have = need ? partsHave(ctx, 'context', project, v) : null;
     return { ...v, ...(have || {}), parts_loading: need && !have };
-  }
-  if (tab === 'ledger') return get(`/api/ledger?${q}${ctx.ledgerN ? `&count=${ctx.ledgerN}` : ''}`);
-  if (tab === 'settings') {   // C6: /api/remote answers on or off (remote-header S1); the pane reads `on`
+}
+async function loadSettings({ q, all, get }) {
     const [d, remote, guard] = await Promise.all([get(`/api/settings?${q}`), get('/api/remote'), guardGet(get, q, all)]);
     return { ...d, remote: remote.on ? remote : null, guard };
-  }
-  // Spend carries the forecast: /api/plan's forecast per project, beside the usage parts; sub = the open drawer view
-  if (tab === 'spend') { const [u, pl] = await Promise.all([get(`/api/usage?${q}`), get(`/api/plan?${q}`).catch(() => null)]); return { ...u, forecasts: Object.fromEntries((pl?.parts || []).map(p => [p.project, p.forecast])), sub: ctx.sub ?? null }; }
-  // dash-owner-1123: Tests (the summary, the open view's part and the open case) and Code (the summary, the open view's part and the open file)
-  if (tab === 'tests') return testsLoad(project, get, ctx);
-  if (tab === 'code') return codeLoad(project, get, ctx);
-  if (tab === 'dwarves') return dwarvesLoad(project, get, ctx);   // DWARVES S4: the crew (machine-wide) and, with ctx.dwarf, its dossier
-  if (tab === 'slop') {   // META-TEND P6. META-UX-BUILD S2: the summary first, then the chosen sub-view's part. S5: Slop (was Guard); one open batch
+}
+async function loadSpend({ q, get, ctx }) {
+  const [u, pl] = await Promise.all([get(`/api/usage?${q}`), get(`/api/plan?${q}`).catch(() => null)]);
+  return { ...u, forecasts: Object.fromEntries((pl?.parts || []).map(p => [p.project, p.forecast])), sub: ctx.sub ?? null };
+}
+async function loadSlop({ project, q, get, ctx }) {
     const sub = ctx.finding ? 'fix' : pickSub(GUARD_SUBS, ctx.sub), finding = ctx.finding || null;   // &finding=<id>: To fix, unfiltered, its batch open
     const d = { ...(await get(`/api/guard?${q}&part=summary`)), sub, kind: finding ? null : ctx.kind ?? null, ...(finding ? { finding } : {}), limit: ctx.limit || SUB_CAP, ...(sub === 'fix' && ctx.batch ? { batch: ctx.batch } : {}) };
     const have = partsHave(ctx, 'slop', project, d);
     // META-UX-BUILD S6: the Fix all sheet, open (ctx.fixall) = its own part of the same view, fetched when it opens
     const sheet = ctx.fixall ? (await get(`/api/guard?${q}&part=sheet`)).sheet : null;
     return { ...d, ...(have || {}), parts_loading: !have, ...(sheet ? { sheet, sheet_sent: ctx.fixall.sent ?? null, sheet_sel: ctx.fixall } : {}) };
-  }
-  throw new Error('unknown tab ' + tab);
 }
 
 // ---------- tabs ----------
@@ -142,11 +201,11 @@ export const stripCards = (tab, s) => `<div id="strip-cards">${!s ? '' : tab ===
  *  (a page load whose /api/usage beat /api/strip painted plan-mode Spend and kept it) */
 export const paintWaitsStrip = (tab, s) => tab === 'spend' && !s;
 export function renderTab(tab, d, ctx = {}) {
-  if (tab === 'adopt') return panel(tab, renderAdopt(adoptStep(d, ctx.adoptAsk), d, ctx));
+  const page = PAGES[tab];
+  if (page.setup) return panel(tab, page.render(adoptStep(d, ctx.adoptAsk), d, ctx));
   if (d?.one) return oneProject(tab);
   const now = ctx.now ?? Date.now();
-  if (tab === 'lanes') return panel(tab, stripCards(tab, ctx.strip) + lanesPage(d, { ...ctx, now }));
-  return panel(tab, ({ lanes: lanesPage, runs, roadmap, records, docs, context, ledger, settings, tests, code, slop: slopPage, spend, dwarves })[tab](d, { ...ctx, now }));
+  return panel(tab, (tab === 'lanes' ? stripCards(tab, ctx.strip) : '') + page.render(d, { ...ctx, now }));
 }
 
 // META-ADOPT A3 (SPEC sec. 5): the setup gaps of one project - each names what is missing in one line and offers the next action

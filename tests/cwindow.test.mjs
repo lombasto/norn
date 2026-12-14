@@ -9,6 +9,7 @@ import { createWindow, layout, barParts, questionOf, DOCK_W, DOCK_MIN, KEY, PANE
 import { chatHead, slashMenu } from '../engine/dash/home.mjs';
 import { createChatView } from '../engine/dash/chatview.mjs';
 import { icon } from '../engine/dash/icons.mjs';
+import { pageActions } from '../engine/dash/shell.mjs';
 
 const DASH = path.join(import.meta.dirname, '..', 'engine', 'dash');
 class El {
@@ -902,7 +903,8 @@ test('B14 the copy act with no clipboard (plain http) or a refused one says why 
 test('B14 index.html\'s one click listener hands the click to the act (its point picks the copy control)', () => {
   const html = fs.readFileSync(path.join(DASH, 'index.html'), 'utf8');
   assert.match(html, /const ab = e\.target\.closest\('\[data-act\]'\), af = ab && ACTS\[ab\.dataset\.act\]; if \(af\) \{ af\(ab, C, e\); return; \}/);
-  assert.match(html, /ACTS\[k\] = \(b, c, e\) => \{ useCount\.count\(u, k\); return f\(b, c, e\); \}/, 'the counting wrapper every act runs through hands it on too');
+  const event = { clientX: 12 }, table = pageActions({ count() {} }, { point: (b, c, e) => e });
+  assert.equal(table.point({}, {}, event), event, 'the counting wrapper hands the click on too');
 });
 
 // ---- X2e round 3 (Q-b-179): the window's typed words live through a reload. index.html keeps #main's drafts only, and the window hangs on

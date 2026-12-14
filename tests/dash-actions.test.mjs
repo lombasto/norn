@@ -3,17 +3,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import vm from 'node:vm';
 import { ENGINE } from './helpers/dash-fixture.mjs';
-import { acts as settingsActs, settings } from '../engine/dash/pages/settings.mjs';
+import { settings } from '../engine/dash/pages/settings.mjs';
+import { pageActions } from '../engine/dash/shell.mjs';
 
 test('Save names resolves through the shell, counts once, and shows success or failure', async t => {
   const html = fs.readFileSync(`${ENGINE}/dash/index.html`, 'utf8');
-  const counts = [];
-  const registered = vm.runInNewContext(html.slice(html.indexOf('const ACTS ='), html.indexOf('const C = { S, render:')) + 'ACTS;', {
-    laneActs: {}, runActs: {}, contextActs: {}, spendActs: {}, slopActs: {}, inboxActs: {}, ledgerActs: {}, dwarfActs: {}, tcActs: {}, settingsActs,
-    reloadKeep() {}, remotePair() {}, useCount: { count: (...x) => counts.push(x) },
-  });
+  assert.match(html, /const ACTS = pageActions\(useCount,/);
+  const counts = [], registered = pageActions({ count: (...x) => counts.push(x) });
   const page = settings({ project: 'kestrel', sections: [{ id: 'sync', subs: [{ pane: true, id: 'machine' }] }], settings: [], sync: { home: 'a' } }, {});
   const [, act, project] = /data-act="([^"]+)" data-project="([^"]+)">Save names/.exec(page);
   const b = { dataset: { act, project } }, o = {}, calls = [], S = { project: 'kestrel', syncOut: {} };

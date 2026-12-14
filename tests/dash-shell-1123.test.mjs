@@ -9,8 +9,8 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fixture, ENGINE } from './helpers/dash-fixture.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
-import { TABS, ONE_PROJECT, loadTab, renderTab } from '../engine/dash/ui.mjs';
-import { BAR, MORE, PAGE_KEYS, PARTS, routeTab, renderStatus, renderBar } from '../engine/dash/shell.mjs';
+import { TABS, ONE_PROJECT, PARTS, loadTab, renderTab, pageState, pageQuery } from '../engine/dash/ui.mjs';
+import { BAR, MORE, PAGE_KEYS, routeTab, renderStatus, renderBar } from '../engine/dash/shell.mjs';
 import { TABS as SERVER_TABS } from '../engine/dash/server.mjs';
 import { ledgerConfig } from '../engine/lib/ledger.mjs';
 import { fedOf } from '../engine/lib/claimsref.mjs';
@@ -78,8 +78,8 @@ test('Tests wired: the &case= param reaches testsPart (the case part), the Suite
   } finally { await f.done(); }
   const ui = fs.readFileSync(path.join(DASH, 'ui.mjs'), 'utf8');
   assert.doesNotMatch(ui, /function testsSuite|const TESTS_PART/, 'the old Tests renderers are gone from ui.mjs');
-  const html = fs.readFileSync(path.join(DASH, 'index.html'), 'utf8');
-  assert.match(html, /q\.get\('case'\)/); assert.match(html, /&case=/);
+  const state = pageState('tests', new URLSearchParams('case=beta+two'));
+  assert.equal(state.case, 'beta two'); assert.equal(pageQuery(state), '&case=beta%20two');
 });
 
 test('H5: POST /api/sync/name names a home on the claims ref; /api/strip then carries home_names; a bad name is refused', async () => {
