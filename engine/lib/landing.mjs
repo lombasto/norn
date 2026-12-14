@@ -183,9 +183,12 @@ async function landOne({ stateDir, project, locksDir, cfg, row: r, gate, base, q
     return { landed: true, gated: !gate.skip, why: `${r.id} LANDED by code: PR ${pr.url} (gate ${gate.skip ? 'skipped' : 'green'})` };
   } finally {
     clearInterval(hb);
-    removeMergeWorktree({ repo: cfg.repo, wt, git, waitMs: 5000 });
-    wlock?.release();
-    slot.release();
+    try {
+      if (wlock) {   // the slot alone never grants ownership of this lane/tip
+        try { removeMergeWorktree({ repo: cfg.repo, wt, git, waitMs: 5000 }); }
+        finally { wlock.release(); }
+      }
+    } finally { slot.release(); }
   }
   // a failed landing -> the LLM MERGE run with the failure attached (queued via the CLI, as the routine stage does)
   function fail(f, gated = false) {
