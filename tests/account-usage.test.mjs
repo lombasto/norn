@@ -6,7 +6,10 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { refreshAccountUsage, readAccountUsage, accountUsage, accountSessions, sessionUsage, ACCOUNT_SOURCES, costRollup, usageOfRun, pricedFrom, beforePriceWindow } from '../engine/lib/cost.mjs';
+import { refreshAccountUsage, readAccountUsage, accountUsage, accountSessions, sessionUsage, ACCOUNT_SOURCES, costRollup, usageOfRun, pricedFrom, beforePriceWindow, transcriptUsage } from '../engine/lib/cost.mjs';
+import { liveRunCost, usageUsd } from '../engine/lib/livecost.mjs';
+import { spendSince } from '../engine/lib/usage.mjs';
+import { transcriptTrace } from '../engine/lib/standing.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
 const tmp = () => mkTmp('meta-acct-');
@@ -19,6 +22,26 @@ function setup() {
   fs.mkdirSync(path.join(pd, 'C--a', 'sid', 'subagents'), { recursive: true }); fs.mkdirSync(path.join(pd, 'C--b'), { recursive: true });
   return { d, pd, cacheFile, f: n => path.join(pd, n) };
 }
+
+test('all transcript meters replace partial usage once, both in a single read and after a tail refresh', () => {
+  const s = setup(), transcript = s.f('C--a/sid.jsonl'), cache = new Map(), cacheFile = path.join(s.d, 'weekly.json');
+  const block = cr => line('m', 'r', cr, '2026-11-08T10:00:00Z');
+  const check = cr => {
+    const tokens = transcriptUsage(transcript, cache).tokens, trace = transcriptTrace(transcript, cache);
+    const weekly = spendSince(s.pd, SINCE, { cacheFile }), live = liveRunCost({ transcript });
+    refreshAccountUsage({ projectsDir: s.pd, cacheFile: s.cacheFile, now: NOW });
+    const account = readAccountUsage({ cacheFile: s.cacheFile, since: SINCE, now: NOW });
+    assert.deepEqual([tokens.cache_read, account.cache_read, weekly.cr, trace.e[0][1], trace.reqs[0]], Array(5).fill(cr));
+    assert.deepEqual([account.messages, trace.e.length], [1, 1]);
+    for (const usd of [tokens.usd, account.usd, weekly.usd, weekly.usdByFamily.opus, live.usd])
+      assert.ok(Math.abs(usd - usageUsd(u(cr), 'claude-opus-5-5')) < 1e-12);
+  };
+  fs.writeFileSync(transcript, block(100) + block(200) + block(200));
+  check(200);
+  fs.appendFileSync(transcript, block(400) + block(400) + block(100));
+  check(400);
+  check(400);
+});
 
 test('account usage: deduped on message id + request id across files and within one; claude-* only; subagents count', () => {
   const s = setup();

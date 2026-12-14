@@ -11,7 +11,7 @@ import { parseCodexLog } from './runs.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { usageUsd } from './livecost.mjs';
+import { messageDelta, messageKey, usageUsd } from './livecost.mjs';
 import { runHarness } from './executors.mjs';
 import { familyOf } from './usage.mjs';
 
@@ -41,15 +41,14 @@ export function fromUsage(u = {}, model, { aggregate = false } = {}) {
 const COST_KEY = '\u0000cost:';   // own entries in a shared tail cache (the Runs page keys its by plain path)
 function onAssistant(c, j) {
   const m = j.message, us = m?.usage;
-  if (j.type !== 'assistant' || !us) return;
-  const key = (m.id || '') + ':' + (j.requestId || '');
-  if (c.seen.has(key)) return;
-  c.seen.add(key);
-  add(c.sum, fromUsage(us, m.model));
+  if (j.type !== 'assistant' || !us || m.model === '<synthetic>') return;
+  const t = fromUsage(us, m.model), change = messageDelta(c.seen, messageKey(j), t.usd, t);
+  if (!change) return;
+  for (const k of SUMS) c.sum[k] += t[k] - (change.previous?.[k] ?? 0);
 }
 function tailUsage(file, cache) {
   const k = COST_KEY + file, view = { get: () => cache.get(k), set: (_f, v) => cache.set(k, v) };
-  return tail(file, view, () => ({ seen: new Set(), sum: zero() }), onAssistant);
+  return tail(file, view, () => ({ seen: new Map(), sum: zero() }), onAssistant);
 }
 
 /** One Claude transcript + its subagents (<sid>/subagents/agent-*.jsonl): { tokens, bytesRead } or null when missing. */
@@ -265,8 +264,8 @@ export function costRollup(items, o = {}) {
 // file or one whose head changed is rescanned (its entries and keys dropped first); a deleted one leaves. Entries / keys older
 // than RETAIN_DAYS are pruned at save. The first scan reads the whole root (minutes): run it OFF the request path
 // (account-refresh.mjs: the dash's background worker or the CLI); readers only read the cache file.
-const RETAIN_DAYS = 10, HEAD = 256, CHUNK = 8 << 20, ACCOUNT_V = 4;   // 3: the entries carry the model family (usage-context S1a: hand sessions by family); 4: thinking (S1a2: a run is its session)
-const keyOf = (m, j) => createHash('sha1').update((m.id || '') + ':' + (j.requestId || '')).digest('base64url').slice(0, 16);
+const RETAIN_DAYS = 10, HEAD = 256, CHUNK = 8 << 20, ACCOUNT_V = 5;   // 5: the largest block, not the first one
+const keyOf = j => createHash('sha1').update(messageKey(j)).digest('base64url').slice(0, 16);
 function jsonlFiles(dir, out = []) {
   let ents = []; try { ents = fs.readdirSync(dir, { withFileTypes: true }); } catch { return out; }
   for (const e of ents) {
@@ -278,7 +277,7 @@ function jsonlFiles(dir, out = []) {
 // replaced: the bytes both heads cover differ (a grown file keeps its old head as a prefix)
 const replaced = (a, b) => { const x = Buffer.from(a || '', 'base64'), y = Buffer.from(b, 'base64'), n = Math.min(x.length, y.length); return !x.subarray(0, n).equals(y.subarray(0, n)); };
 function readHead(fd, size) { const b = Buffer.alloc(Math.min(HEAD, size)); fs.readSync(fd, b, 0, b.length, 0); return b.toString('base64'); }
-/** Scan the appended bytes of one file into its cache entry x; seen = the global key set. Returns bytes consumed. */
+/** Scan the appended bytes of one file into its cache entry x; seen points at the original rows across files. Returns bytes consumed. */
 function scanFile(file, x, size, seen, floor) {
   const fd = fs.openSync(file, 'r');
   let used = 0;
@@ -297,11 +296,10 @@ function scanFile(file, x, size, seen, floor) {
         if (j.type !== 'assistant' || !us || !/^claude-/.test(m.model || '')) continue;
         const ts = Date.parse(j.timestamp);
         if (!(ts >= floor)) continue;
-        const k = keyOf(m, j);
-        if (seen.has(k)) continue;
-        seen.add(k); x.keys.push(k);
-        const t = fromUsage(us, m.model);
-        x.e.push([ts, t.cache_read, t.cache_create, t.input, t.output, t.weighted, t.usd, familyOf(m.model), t.thinking]);
+        const k = keyOf(j), t = fromUsage(us, m.model), row = seen.get(k)?.row ?? [ts];
+        if (!messageDelta(seen, k, t.usd, row)) continue;
+        if (row.length === 1) { x.keys.push(k); x.e.push(row); }
+        row.splice(1, row.length, t.cache_read, t.cache_create, t.input, t.output, t.weighted, t.usd, familyOf(m.model), t.thinking);
       }
       used += nl + 1; carry = buf.subarray(nl + 1);
     }
@@ -316,9 +314,11 @@ const loadCache = f => { try { return validCache(JSON.parse(fs.readFileSync(f, '
 export function refreshAccountUsage(o) {
   const t0 = process.hrtime.bigint(), now = o.now ?? Date.now(), floor = now - RETAIN_DAYS * DAY;
   const prev = loadCache(o.cacheFile), old = prev && prev.projectsDir === path.resolve(o.projectsDir) ? prev.files : {};
-  const files = {}, seen = new Set();
+  const files = {}, seen = new Map();
   const list = jsonlFiles(o.projectsDir).sort();
-  for (const f of list) if (old[f]) for (const k of old[f].keys) seen.add(k);
+  for (const f of list) if (old[f]) old[f].e.forEach((row, i) => {
+    if (row[0] >= floor) seen.set(old[f].keys[i], { usd: row[6], row });
+  });
   let bytesRead = 0, rescanned = 0, opened = 0;
   for (const f of list) {
     let st; try { st = fs.statSync(f); } catch { continue; }
@@ -334,7 +334,7 @@ export function refreshAccountUsage(o) {
     opened++;
     let head; try { head = readHead(fd, st.size); } finally { fs.closeSync(fd); }
     if (x && (st.size < x.offset || replaced(x.head, head))) {
-      for (const k of x.keys) seen.delete(k);
+      x.keys.forEach((k, i) => { if (seen.get(k)?.row === x.e[i]) seen.delete(k); });
       x = null; rescanned++;
     }
     x ??= { size: 0, offset: 0, head: '', keys: [], e: [] };

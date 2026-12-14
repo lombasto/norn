@@ -30,7 +30,7 @@ import { profileOf, PROFILE_ROLES, LEAN_DROP_TOOLS, syncedPlugins } from './laun
 import { isTest } from './testcmd.mjs';
 import { tokensOf } from './tokens.mjs';
 import { itemsOf, tokensFor, setHash, roleItems } from './ctxitems.mjs';
-import { priceOf, PRICES } from './livecost.mjs';
+import { messageDelta, messageKey, usageUsd, priceOf, PRICES } from './livecost.mjs';
 // the launch profiles / memory switch live in launchpolicy.mjs (no import cycle with runs.mjs: META-QUEUE-SPEC R1)
 
 export const STANDING_METHOD = 'standing context = the first API call of a session (input + cache create + cache read, from its transcript); '
@@ -260,21 +260,23 @@ const ctok = c => (typeof c === 'string' ? tokensOf(c) : Array.isArray(c) ? c.re
   : b?.type === 'image' ? IMAGE_TOKENS : tokensOf(JSON.stringify(b ?? ''))), 0) : c ? tokensOf(JSON.stringify(c)) : 0);
 // WORK-SIZING S1: the MAIN chain's requests too - reqs = the context of each (usageCtx), uses = [request #, tool, path or command] of
 // each tool use - so sizing.mjs finds the first edit and the commits from this one tailed pass (no second read of the transcript)
-const traceInit = () => ({ seen: new Set(), at: new Map(), e: [], items: [], tools: {}, reads: {}, cmds: {}, max: null, reqs: [], uses: [] });
+const traceInit = () => ({ seen: new Map(), e: [], items: [], tools: {}, reads: {}, cmds: {}, max: null, reqs: [], uses: [] });
 // runs-look S1: what a shell / Grep / Glob result's item names - its command (cmdLine) or its pattern and path, never its output
 const cmdOf = (name, i = {}, key) => name === 'Bash' || name === 'PowerShell' ? cmdLine(i.command, key) : name === 'Grep' || name === 'Glob' ? [name, i.pattern, i.path].filter(Boolean).join(' ').slice(0, 100) : null;
 const useArg = (name, i = {}) => (name === 'Bash' || name === 'PowerShell' ? String(i.command ?? '').slice(0, 400) : i.file_path ?? i.notebook_path ?? i.path ?? null);
 function onTrace(c, j) {
   const m = j.message, put = (src, n, ...rd) => { if (n > 0) c.items.push([c.e.length, src, n, ...rd]); };
   if (j.type === 'assistant' && m) {
-    const u = m.usage, k = (m.id || '') + ':' + (j.requestId || '');
-    const row = () => { const cw = num(u.cache_creation_input_tokens); return [Date.parse(j.timestamp), num(u.cache_read_input_tokens), num(u.input_tokens), cw, num(u.output_tokens), String(m.model ?? ''), Math.min(cw, num(u.cache_creation?.ephemeral_5m_input_tokens))]; };
-    if (u && m.model === '<synthetic>') { /* no API call: the CLI's own placeholder message */ }
-    else if (u && !c.seen.has(k)) {   // the call first: what it wrote is read from the NEXT call on
-      c.seen.add(k); c.at.set(k, c.e.length);
-      c.e.push(row());
-      if (!j.isSidechain) c.reqs.push(usageCtx(u));
-    } else if (u && num(u.output_tokens) > c.e[c.at.get(k)][4]) { const x = c.e[c.at.get(k)]; c.e[c.at.get(k)] = [x[0], ...row().slice(1)]; }   // keeps the first line's time
+    const u = m.usage;
+    if (u && m.model !== '<synthetic>') {
+      // Keep the first block's time and position: content written here is read from the NEXT call on.
+      const k = messageKey(j), pos = c.seen.get(k)?.row ?? { at: c.e.length, req: j.isSidechain ? null : c.reqs.length };
+      if (messageDelta(c.seen, k, usageUsd(u, m.model), pos)) {
+        const cw = num(u.cache_creation_input_tokens), ts = c.e[pos.at]?.[0] ?? Date.parse(j.timestamp);
+        c.e[pos.at] = [ts, num(u.cache_read_input_tokens), num(u.input_tokens), cw, num(u.output_tokens), String(m.model ?? ''), Math.min(cw, num(u.cache_creation?.ephemeral_5m_input_tokens))];
+        if (pos.req !== null) c.reqs[pos.req] = usageCtx(u);
+      }
+    }
     for (const b of Array.isArray(m.content) ? m.content : []) {
       if (b?.type === 'tool_use' && !j.isSidechain) c.uses.push([c.reqs.length - 1, String(b.name ?? ''), useArg(b.name, b.input ?? {})]);   // the lines of one message are contiguous: its request is the last
       if (b?.type === 'tool_use') {

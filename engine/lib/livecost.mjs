@@ -48,6 +48,16 @@ export function resultUsd(j = {}) {
     cache_creation_input_tokens: x?.cacheCreationInputTokens, cache_creation: { ephemeral_5m_input_tokens: x?.cacheCreationEphemeral5mInputTokens }, speed }, model, null, { aggregate: true }), 0);
 }
 
+// A message's blocks repeat a cumulative usage snapshot. Keep the highest-priced complete row, not
+// independent maxima per token type. Callers can replace the previous row or add just the dollar delta.
+export const messageKey = j => (j.message.id || '') + ':' + (j.requestId || '');
+export function messageDelta(seen, key, usd, row) {
+  const prev = seen.get(key);
+  if (prev && usd <= prev.usd) return null;
+  seen.set(key, { usd, row });
+  return { previous: prev?.row, delta: usd - (prev?.usd ?? 0) };
+}
+
 // ---------- the tail cache: key = file + the run's start (a resumed session's file holds the earlier run's lines: those are its own $) ----------
 const tails = new Map();
 const IDLE_DROP_MS = 3600000;
@@ -68,9 +78,8 @@ function tailUsd(file, fromMs, fallback, now) {
           const m = j.message;
           if (j.type !== 'assistant' || !m?.usage || m.model === '<synthetic>') continue;
           if (fromMs && Date.parse(j.timestamp ?? '') < fromMs) continue;
-          // a message's usage repeats on each of its content blocks: count it once, at its largest (the last block's)
-          const key = (m.id || '') + ':' + (j.requestId || ''), usd = usageUsd(m.usage, m.model, fallback), was = c.seen.get(key) ?? 0;
-          if (usd > was) { c.usd += usd - was; c.seen.set(key, usd); }
+          const change = messageDelta(c.seen, messageKey(j), usageUsd(m.usage, m.model, fallback));
+          if (change) c.usd += change.delta;
         }
         c.offset += nl + 1;
       }

@@ -7,7 +7,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { modelInfo, loadCatalogue } from './models.mjs';
-import { usageUsd, resultUsd } from './livecost.mjs';
+import { messageDelta, messageKey, usageUsd, resultUsd } from './livecost.mjs';
 
 const CACHE_V = 3;   // 3: entries carry the message's usd; an older cache is rebuilt (derived data), never read
 function loadCache(file) {
@@ -38,7 +38,7 @@ function parse(buf, entries) {
     if (!claudePlan(m.model)) continue;  // a claude-compatible provider run (GLM / Kimi ...) bills its own account (META-EXEC-S1)
     const t = Date.parse(j.timestamp);
     if (Number.isNaN(t)) continue;
-    entries.push([t, m.id + ':' + (j.requestId || ''), m.usage.cache_read_input_tokens || 0, familyOf(m.model), usageUsd(m.usage, m.model)]);
+    entries.push([t, messageKey(j), m.usage.cache_read_input_tokens || 0, familyOf(m.model), usageUsd(m.usage, m.model)]);
   }
   return nl + 1;
 }
@@ -68,10 +68,11 @@ export function spendSince(projectsDir, sinceMs, { cacheFile, until = Infinity }
     }
     for (const [t, k, v, fam, $] of c.entries) {
       if (t < sinceMs || t >= until) continue;
-      const was = seen.get(k);
-      if (was === undefined) cr += v;
-      if (was === undefined || $ > was) { usd += $ - (was ?? 0); addTo(usdByFamily, fam, $ - (was ?? 0)); seen.set(k, $); }
+      messageDelta(seen, k, $, { cr: v, fam });
     }
+  }
+  for (const { row, usd: price } of seen.values()) {
+    cr += row.cr; usd += price; addTo(usdByFamily, row.fam, price);
   }
   if (cacheFile) {
     fs.mkdirSync(path.dirname(cacheFile), { recursive: true });
