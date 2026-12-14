@@ -30,3 +30,17 @@ A project can have a deploy step: `deploy: { "cmd": ..., "when": "landing" | "or
 - `timeout_min` (default 30): past it, Norn stops the process tree it started and records the deploy as timed out.
 
 Every deploy is recorded in `<state>/deploy.jsonl` with its commit, result (`ok`, `failed` or `timeout`), exit code and log (`<state>/logs/deploy/<id>.log`). A deploy that fails mails the controller once. Norn never retries it by itself: the next landing deploys its new commit, or you order one with `norn deploy --run`. `norn deploy` lists the step and the last deploys. The Workers row of the picked project says `deployed <sha> <age>` or `deploy failed`.
+
+## Build folders of idle lanes
+
+A lane's worktree stays on disk after its last run, and so does its build output (a Rust `target/` can be 10 to 20 GB per worktree). A project can name its build folders in `project.json`: `"build_dirs": ["target", "web/node_modules"]`, paths relative to a worktree's root. Without the key, or with an empty list, nothing is ever removed. Norn guesses no folder name. Each entry must be a plain relative path: segments of letters, digits, `.`, `_` and `-`, joined by `/`. An absolute path, a drive letter, a backslash, a `.` or `..` segment, an empty segment, a `*` or `?`, or a `.git` segment in any letter case is refused, with the entry named, and the command removes nothing.
+
+`norn lane prune [<name>] [--apply] [--json] [--as <role>] --project <project.json>` lists, for each lane worktree that lane records name, each named folder that exists, with its size and whether it would go or why it stays. It changes nothing. With `--apply` it removes the folders that would go, after it checks each lane again. Each removal is one line in `<state>/buildprune.jsonl` (time, lane, entry, bytes, who ran it). Who ran it is `--as <role>`, else `META_ROLE`. With neither, the command is refused, a look too: there is no default role. If a folder holds a file in use, it is left partly removed: its row gives the error code, the other folders are still done, and the exit code is 1.
+
+What is never removed:
+- the project's own checkout (its `root`) or the merge queue's worktree, even when a lane record names it
+- a repository's own checkout (its `.git` is a folder, where a lane worktree's is a file), or a folder with no `.git` at all
+- any folder of a lane whose state is not one of `idle`, `finished`, `parked`, `waits-you`, `stopped`, `failed`, `off-main` or `archived`. A lane that is running, starting, queued, paused, landing, new or of another home stays, and so does a lane in a state added later or a lane whose state is not known.
+- any folder of a lane whose newest run started or ended less than 15 minutes ago (the quiet time: a hand-off, a resume or a landing may follow), or of a lane held by a live `norn lane claim`
+- a folder that is itself a symbolic link or junction, a folder whose real path is outside the worktree, or a folder with any file git tracks under it, in any letter case. A link inside a removed folder is unlinked, and what it points to is not touched.
+- anything outside a lane's worktree
