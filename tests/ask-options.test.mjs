@@ -296,3 +296,8 @@ test('AS3 (e) the article "a" is no key; "(a)", "a.", "a,", "A" and "b because" 
   for (const [t, k] of [['Recommended: (a)', 'a'], ['Recommended: a.', 'a'], ['I would take a, because it is cheaper', 'a'], ['I would take A', 'a'], ['I would take b because it is cheaper', 'b']])
     assert.equal(inlineAlts(`Which way? (a) wait. (b) go. (c) ask. ${t}`).rec, k, t);
 });
+test('AS4 (d) a stopped run\'s plain ask is posted as it is: no options, ask.run and ask.kind ruling (unshaped: the controller shapes it)', () => {
+  const d = mkTmp('ask-plain-'), r = { id: 'RUN-9', kind: 'run', created: '2026-12-01T08:00:00Z', data: { lane: 'jars', notes: path.join(d, 'NOTES.md') }, history: [{ ev: 'end', ts: '2026-12-01T09:00:00Z' }], end: { outcome: 'stopped', why: 'the wood ran out' } };
+  const q = questionsFor(r, {}, { dir: d, files: { 'NOTES.md': '# NOTES\n\n## Questions for the owner\n\n1. Reminder: the hinge screws want tightening after a week.\n\n## STOPPED\n\nThe wood ran out.\n' } }).find(x => x.ask.kind === 'ruling');
+  assert.deepEqual(q.options, []); assert.deepEqual(q.ask, { run: 'RUN-9', kind: 'ruling' }); assert.equal(q.recommend, undefined);
+});

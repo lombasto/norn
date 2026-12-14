@@ -338,6 +338,10 @@ export const SCENARIOS = [
   ['48e parked on an open owner_only question', b => { done1(b); const q = b.question('x', 'which of the two layouts?', -2, { owner_only: true }); b.park('x', 'waits for Q-1', { q, h: -1.5 }); },
     row('waits-you', 'Waits for you: Q-1 "which of the two layouts?"; parked by the controller until you answer, then the next check-in applies it', 'you', 'RUN-1', 'S1', 'needs',
       [['work', 'RUN-1', NO_GIT], ['ask', null, 'the lane asks you Q-1 "which of the two layouts?"']], ['answer'])],
+  // AS4 (RM-b-122): an owner_only ruling a run posted with no options (unshaped) is the controller's to shape first, not yours
+  ['48f parked on an unshaped owner_only question', b => { done1(b); const q = b.question('x', 'tighten the hinges later', -2, { owner_only: true, options: [], ask: { run: 'RUN-1', kind: 'ruling' } }); b.park('x', 'waits for Q-1', { q, h: -1.5 }); },
+    row('parked', 'Parked by the controller until Q-1 is ruled: "tighten the hinges later"; then the next check-in applies it', 'the controller', 'RUN-1', 'S1', 'parked',
+      [['work', 'RUN-1', NO_GIT], ['ask', null, 'the lane asks the controller Q-1 "tighten the hinges later"']], ['answer'])],
   // R6 row 20: a why is one line of at most 100 characters
   ['49 a why of two lines and 130 characters', b => { b.lane('x'); b.run('x', 'stopped', { why: `${'tests red '.repeat(13)}\nand a second line` }); },
     row('stopped', `RUN-1 stopped: ${'tests red '.repeat(13).slice(0, 97)}...; ${NO_GIT}`, 'the controller', 'RUN-1', 'S1', 'stopped', [['work', 'RUN-1', NO_GIT]])],
@@ -651,7 +655,7 @@ const ASKS = ['5 off-main, the controller: unreviewed run', '6a stopped, the con
   '9 off-main, the controller: unreviewed run', '16 applying, the check-in: parked lane + unreviewed run',
   '18 off-main, the controller: unreviewed run', '21 off-main, the controller: unreviewed run', '23 landing, the controller: unreviewed run', '26b paused, the controller: unreviewed run', '26c paused, the controller: unreviewed run',
   '27 blocked, the controller: unreviewed run', '40 stopped, the controller: unreviewed run', '45a parked, the check-in: parked lane', '45b parked, the check-in: parked lane',
-  '48a stopped, the controller: unreviewed run', '48d parked, the controller: parked lane + unreviewed run', '49 stopped, the controller: unreviewed run',
+  '48a stopped, the controller: unreviewed run', '48d parked, the controller: parked lane + unreviewed run', '48f parked, the controller: parked lane + unreviewed run', '49 stopped, the controller: unreviewed run',
   // S4b: a stop that waits on a run (51a, 55) or is closed with nothing lost (50b) asks nothing; one whose condition came about, whose commits are off main or that has no intent does
   '51b stopped, the controller: unreviewed run', '52a blocked, the controller: unreviewed run', '52b stopped, the controller: unreviewed run', '53a failed, the controller: unreviewed run',
   '54 stopped, the controller: unreviewed run', '57a landing, the controller: unreviewed run', '60a failed, the controller: unreviewed run', '60b failed, the controller: unreviewed run', '61 stopped, the controller: unreviewed run',

@@ -21,6 +21,7 @@ import { readiness } from './runs.mjs';
 import { projectCi } from './ciwatch.mjs';
 import { unplacedNow, loadRoadmap } from './roadmap.mjs';
 import { possibleAnswers } from './qreconcile.mjs';
+import { unshaped } from './runasks.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { guardRows } from './guard.mjs';
@@ -106,7 +107,8 @@ function ended(runs, { now, facts }) {
 
 function questions(items, { now, byId, bare }) {
   const qs = items.filter(i => i.kind === 'question' && ['open', 'answered'].includes(i.state));
-  const rank = q => (q.state === 'open' ? (q.data.owner_only ? 0 : 1) : 2);
+  // AS4 (RM-b-122): an unshaped one (runasks.mjs unshaped: a run's ruling with no options) first, as its state: the check-in gives it options, rules it or withdraws it
+  const rank = q => (unshaped(q) ? -1 : q.state === 'open' ? (q.data.owner_only ? 0 : 1) : 2);
   // META-Q-RECONCILE R1: an open Q a later DEC on its lane may already answer (owner words / OWNER PICK / its evidence paths)
   const pa = new Map(possibleAnswers(items).map(x => [x.q, x]));
   // item 8 (MAIL-9 c): the check-ins that started after the owner's answer and ended without applying it (RUN-61, RUN-68 on Q-1) - a miss
@@ -115,7 +117,7 @@ function questions(items, { now, byId, bare }) {
   const hr = new Map(heldReplies(byId, now, bare).map(x => [x.id, x]));
   const missed = q => { const at = q.history.findLast(h => h.ev === 'answer')?.ts; return at ? checkins.filter(r => r.created >= at).map(r => r.id) : []; };
   return qs.sort((a, b) => rank(a) - rank(b) || Date.parse(a.created) - Date.parse(b.created))
-    .map(q => ({ id: q.id, state: q.state, owner_only: !!q.data.owner_only, lane: q.data.lane ?? null, title: q.data.title ?? '', hours: age(now, q.created),
+    .map(q => ({ id: q.id, state: unshaped(q) ? 'unshaped' : q.state, owner_only: !!q.data.owner_only, lane: q.data.lane ?? null, title: q.data.title ?? '', hours: age(now, q.created),
       ...(pa.has(q.id) ? { answered_by: pa.get(q.id).dec, answered_why: pa.get(q.id).why } : {}), ...(q.state === 'answered' ? { missed: missed(q) } : {}),
       ...(hr.has(q.id) ? { held_reply: { who: hr.get(q.id).who, until: hr.get(q.id).until, min: hr.get(q.id).min } } : {}) }));
 }

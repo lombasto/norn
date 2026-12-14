@@ -347,3 +347,14 @@ test('digest split?: a queued run whose predicted p75 is over the line is a row 
   assert.ok(!ids(d.sections.split).includes(fresh.id), 'no peers: no row');
   assert.equal(digest(state, { policy: { sizing: { split_turns: 120 } } }, { now: T0 + 120 * 60000, git: fakeGit(), dlv: [] }).sections.split, undefined, 'p75 under the line: no section');
 });
+
+// AS4 (RM-b-122): a run's ask posted with no options is the controller's to shape: the digest names it first, "unshaped", with its age
+test('AS4 (h) digest sec 3: an unshaped question first, its state "unshaped" and its age, before an owner_only one', () => {
+  const state = path.join(tmp('meta-dg-unshaped-'), 'state', 'demo');
+  const q = (min, title, data = {}) => record(state, { kind: 'question', ev: 'create', by: 'controller', data: { title, lane: 'x', ...data } }, { now: at(min), run: null });
+  const own = q(0, 'owner old', { owner_only: true }), plain = q(5, 'plain'), un = q(30, 'x: follow up on the hinges', { options: [], ask: { run: 'RUN-4', kind: 'ruling' } });
+  const d = dg(state), [row] = d.sections.questions;
+  assert.deepEqual(ids(d.sections.questions), [un.id, own.id, plain.id]);
+  assert.equal(row.state, 'unshaped'); assert.equal(row.hours, 1.5);
+  assert.match(renderDigest(d), new RegExp(`- ${un.id} unshaped x \\(1\\.5 h\\): x: follow up on the hinges`));
+});
