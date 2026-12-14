@@ -132,7 +132,8 @@ test('a refusal never fails merge-land; it is kept with its words, shown on the 
   assert.deepEqual(t.map(x => [x.dlv, x.url, x.auto]), [[b.dlv, URL41, 'refused']]); assert.equal(fg.merges().length, 2);
   assert.equal(tries(b.state)[URL41].head, 'f'.repeat(40));
   assert.deepEqual(autoMergeOpen(b.state, { project: b.P, gh: fg.gh }), []);
-  // merge-land again asks again whatever the head
+  // merge-land asks again when the PR matches the fetched branch
+  fg.o.head = b.f.tip;
   land(b, fg.gh); assert.equal(fg.merges().length, 3);
 });
 
@@ -242,7 +243,7 @@ test('merge-land never arms auto-merge on a refused tip and takes an armed one b
   assert.equal(land(b, fg.gh).auto, 'held');
   assert.deepEqual(fg.calls.filter(c => c[1] === 'merge'), [['pr', 'merge', URL41, '--disable-auto']], 'the armed one is taken back');
   // a new deliverable on review = controller: held until the controller accepts its done tip
-  const b2 = box(), fg2 = fakeGh(), P = { ...b2.P, policy: { merge: { review: 'controller' } } };
+  const b2 = box(), fg2 = fakeGh({ head: b2.f.tip }), P = { ...b2.P, policy: { merge: { review: 'controller' } } };
   const h = openProjectPrs(P, { wt: b2.wt, branches: ['feat/a'], git: b2.git, gh: fg2.gh, door: null })[0];
   assert.equal(h.auto, 'held'); assert.match(h.auto_why, /waits for the controller's verdict at [0-9a-f]{7} \(merge\.review = controller\)/);
   // armed on GitHub meanwhile: taken back, the try noted held - the row says what it waits for, never "refused"

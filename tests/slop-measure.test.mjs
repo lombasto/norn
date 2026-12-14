@@ -15,7 +15,7 @@ import { NO_TOOL } from './helpers/slop.mjs';
 import { openPrs } from '../engine/lib/mergeland.mjs';
 import { makeGit } from '../engine/lib/dlvgit.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
-import { checksAnswer, HEAD } from './helpers/gh-checks.mjs';
+import { checksAnswer } from './helpers/gh-checks.mjs';
 
 const git = (cwd, ...a) => { const r = spawnSync('git', a, { cwd, encoding: 'utf8', windowsHide: true }); if (r.status !== 0) throw new Error(`git ${a.join(' ')}: ${r.stderr}`); return r.stdout.trim(); };
 const put = (dir, files) => { for (const [f, t] of Object.entries(files)) { fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true }); fs.writeFileSync(path.join(dir, f), t); } };
@@ -278,9 +278,9 @@ test('merge-land: the PR body carries the size line of the branch (its merge bas
   git(dir, 'checkout', '-q', '-b', 'feat/ok'); commit(dir, { 'engine/ok.mjs': lines(3) }, 'ok'); git(dir, 'push', '-q', 'origin', 'feat/ok');
   git(dir, 'checkout', '-q', 'main'); git(dir, 'worktree', 'add', '-q', '--detach', wt, 'main'); git(wt, 'merge', '-q', '--no-ff', '-m', 'merge', 'origin/feat/ok');
   const ghGit = makeGit((cwd, args) => (args[0] === 'remote' && args[1] === 'get-url' ? 'https://github.com/o/r.git\n' : git(cwd, ...args) + '\n'));
-  let body = null; const merges = [];
+  let body = null; const merges = [], head = git(dir, 'rev-parse', 'feat/ok');
   const gh = args => {
-    const k = checksAnswer(args); if (k) return k;   // land-waits-for-checks: no required check
+    const k = checksAnswer(args, { head }); if (k) return k;   // land-waits-for-checks: no required check
     if (args[1] === 'list') return { code: 0, out: '[]', err: '' };
     if (args[1] === 'merge') { merges.push(args.slice(2)); return { code: 0, out: '', err: '' }; }   // pr-ask S4: merge-land turns auto-merge on (policy.pr.auto_merge)
     if (args[1] !== 'create') return { code: 1, out: '', err: 'unexpected gh call' };
@@ -289,6 +289,6 @@ test('merge-land: the PR body carries the size line of the branch (its merge bas
   const [r] = openPrs({ repo: dir, wt, branches: ['feat/ok'], git: ghGit, gh, door });
   assert.equal(r.status, 'opened', r.why);
   assert.match(body, /^size: code \+3 net \(engine \+3\)$/m);
-  assert.deepEqual(merges, [['https://github.com/o/r/pull/1', '--auto', '--merge', '--match-head-commit', HEAD]], 'auto-merge asked for the opened PR');
+  assert.deepEqual(merges, [['https://github.com/o/r/pull/1', '--auto', '--merge', '--match-head-commit', head]], 'auto-merge asked for the opened PR');
   assert.equal(r.auto, 'on');
 });

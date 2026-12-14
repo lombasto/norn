@@ -121,9 +121,11 @@ function prGate(g, o) {
   if (j.absent) return absentWait(j.absent.join(', '), head, o);
   return MERGEABLE_NOW.includes(g.merge_state) ? null : wait(`waits until GitHub can merge it now (${g.merge_state || 'no merge state'}): no auto-merge armed`);
 }
-export function autoMerge(gh, url, { prev = null, waitMin = checkWaitMin(), now = Date.now() } = {}) {
+export function autoMerge(gh, url, { expectedHead, prev = null, waitMin = checkWaitMin(), now = Date.now() } = {}) {
   const g = gateReads(gh, url), head = g.head;
   if (g.why) return { on: false, why: g.why, ...(head ? { head } : {}) };
+  // The caller judged the fetched or cached head. A push since then needs a new review decision, even with green checks.
+  if (head !== expectedHead) return { on: false, head, why: null, wait: `waits for review of the new head ${s7(head)}` };
   const stop = prGate(g, { prev, waitMin, now });
   if (stop) return stop;
   const m = gh(['pr', 'merge', url, '--auto', '--merge', '--match-head-commit', head]);
@@ -230,7 +232,7 @@ export function openPrs(o) {
     const am = vh ? { auto: 'held', auto_why: pr.autoMergeRequest ? holdAutoMerge(stateDir, { dlv: dlv.id, url: pr.url, gh, why: vh.why, head: tip }).why : vh.why } : !auto ? { auto: 'off' } : pr.isDraft ? { auto: 'draft' } : pr.autoMergeRequest && !armed ? { auto: 'on' } : (() => {
       const back = armed ? takeBackArm(stateDir, gh, pr.url, tip) : null;
       if (back && !back.off) return { auto: 'refused', auto_why: back.why };
-      const a = autoMerge(gh, pr.url, { prev, waitMin });
+      const a = autoMerge(gh, pr.url, { expectedHead: tip, prev, waitMin });
       if (stateDir) noteAutoTry(stateDir, pr.url, tryOf(a, tip));
       return a.on ? { auto: 'on' } : a.wait ? { auto: 'wait', auto_why: a.wait } : { auto: 'refused', auto_why: a.why }; })();
     return res(status, `${branch} -> ${slug} ${main}${ahead ? `; the branch is past the tested merge by ${main} updates only (${ahead} commit(s))` : ''}`, { url: pr.url, number: pr.number, ahead, dlv: dlv?.id ?? null, ...am, ...(vh ? { held: vh.kind } : {}) });
@@ -282,7 +284,7 @@ export function autoMergeOpen(stateDir, { project = {}, gh = makeGh(), dry = fal
     const armed = c.auto && ownArm(t) && Date.parse(c.at) >= Date.parse(t.at);
     if (armed) { const back = takeBackArm(stateDir, gh, url, c.head); out.push({ dlv: it.id, url, auto: back.off ? 'held' : 'refused', why: back.why }); if (!back.off) continue; }
     else if (c.auto || !askAgain(t, c, Date.now())) continue;
-    const a = autoMerge(gh, url, { prev: t, waitMin });
+    const a = autoMerge(gh, url, { expectedHead: c.head, prev: t, waitMin });
     noteAutoTry(stateDir, url, tryOf(a, c.head, { merge_state: c.merge_state ?? null }));
     if (!a.wait) out.push({ dlv: it.id, url, auto: a.on ? 'on' : 'refused', why: a.why });
   }

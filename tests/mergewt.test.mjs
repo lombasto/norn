@@ -67,13 +67,14 @@ function merged(f, wt, ...bs) {
 const ghGit = () => makeGit((repo, args, env, input) => (args[0] === 'remote' && args[1] === 'get-url' ? 'https://github.com/o/r.git\n'
   : execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8', windowsHide: true, stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'], ...(input === undefined ? {} : { input }), env: { ...GENV, ...(env || {}) } })));
 // a fake gh: open PRs by head branch; `pr list` finds them, `pr create` adds one (fail: create exits 1)
-function fakeGh({ fail = false } = {}) {
+function fakeGh({ fail = false, tips = {} } = {}) {
   const prs = new Map(), calls = [];
-  let n = 40;
+  let n = 40, head;
   const gh = args => {
     calls.push(args);
-    const k = checksAnswer(args); if (k) return k;   // land-waits-for-checks: no required check
     const opt = k => args[args.indexOf(k) + 1];
+    if (args.includes('--head')) head = tips[opt('--head')];
+    const k = checksAnswer(args, { head }); if (k) return k;   // land-waits-for-checks: no required check
     if (args[0] === 'pr' && args[1] === 'list') return { code: 0, out: JSON.stringify(prs.has(opt('--head')) ? [prs.get(opt('--head'))] : []), err: '' };
     if (args[0] === 'pr' && args[1] === 'create') {
       if (fail) return { code: 1, out: '', err: 'GraphQL: no permission' };
@@ -94,7 +95,7 @@ test('merge-land opens one PR per lane branch of the tested merge, records it on
   const head = merged(f, wt, 'feat/a', 'feat/b');
   const da = mkDlv(state, f, 'feat/a', 'feat(a): the a file');
   const mainBefore = ORIGIN_MAIN(f), localBefore = g(f.repo, 'rev-parse', 'main');
-  const fg = fakeGh();
+  const fg = fakeGh({ tips: f.tips });
   const rs = openPrs({ repo: f.repo, wt, branches: ['feat/a', 'feat/b'], stateDir: state, run: 'RUN-7', git: ghGit(), gh: fg.gh });
   assert.deepEqual(rs.map(r => [r.branch, r.status, r.number]), [['feat/a', 'opened', 41], ['feat/b', 'opened', 42]], JSON.stringify(rs));
   const [ca, cb] = fg.creates();

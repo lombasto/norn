@@ -6,7 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { autoMergeOpen, autoMerge, checksVerdict } from '../engine/lib/mergeland.mjs';
+import { autoMergeOpen, autoMerge, checksVerdict, openPrs } from '../engine/lib/mergeland.mjs';
 import { record } from '../engine/lib/records.mjs';
 import { deliverablesView, AUTO_FILE } from '../engine/lib/deliverables.mjs';
 import { whyNotMerged } from '../engine/lib/dlvwhy.mjs';
@@ -94,9 +94,9 @@ test('a required check that never reports: waits while other checks run, then po
   fs.writeFileSync(path.join(r.state, AUTO_FILE), JSON.stringify({ [URL]: { ...r.tries(), at: new Date(Date.now() - 61 * 60e3).toISOString() } }));
   assert.equal(r.tick(fg.gh)[0].why, why); assert.equal(fg.merges().length, 0);
   // the default wait is 30 min
-  assert.match(autoMerge(fg.gh, URL, { prev: { head: H, absent_since: new Date(Date.now() - 31 * 60e3).toISOString() } }).why, /never reported \(30 min/);
-  assert.equal(autoMerge(fg.gh, URL, { prev: { head: H, absent_since: new Date(Date.now() - 29 * 60e3).toISOString() } }).wait, `waits for required check ${WIN} (not reported yet)`);
-  assert.equal(autoMerge(fg.gh, URL, { prev: { head: 'other', absent_since: new Date(Date.now() - 31 * 60e3).toISOString() } }).wait !== undefined, true, 'a new head starts its own clock');
+  assert.match(autoMerge(fg.gh, URL, { expectedHead: H, prev: { head: H, absent_since: new Date(Date.now() - 31 * 60e3).toISOString() } }).why, /never reported \(30 min/);
+  assert.equal(autoMerge(fg.gh, URL, { expectedHead: H, prev: { head: H, absent_since: new Date(Date.now() - 29 * 60e3).toISOString() } }).wait, `waits for required check ${WIN} (not reported yet)`);
+  assert.equal(autoMerge(fg.gh, URL, { expectedHead: H, prev: { head: 'other', absent_since: new Date(Date.now() - 31 * 60e3).toISOString() } }).wait !== undefined, true, 'a new head starts its own clock');
   never(fg.calls);
 });
 
@@ -105,8 +105,8 @@ test('the PR or its rules unreadable: not merged, the why kept (an hourly retry)
   const gh = args => /\/rules\//.test(args[1]) ? { code: 1, out: '', err: 'HTTP 403: Resource not accessible\nmore' } : fg.gh(args);
   assert.deepEqual(r.tick(gh).map(x => x.why), ['the rules of main could not be read: HTTP 403: Resource not accessible']); assert.equal(fg.merges().length, 0);
   const view = args => args[1] === 'graphql' ? { code: 1, out: '', err: 'GraphQL: Could not resolve to a PullRequest' } : fg.gh(args);
-  assert.equal(autoMerge(view, URL).why, "the PR's checks could not be read: GraphQL: Could not resolve to a PullRequest");
-  assert.equal(autoMerge(fg.gh, 'https://example.com/x').why, "the PR's checks could not be read: https://example.com/x is no GitHub PR URL"); assert.equal(fg.merges().length, 0);
+  assert.equal(autoMerge(view, URL, { expectedHead: H }).why, "the PR's checks could not be read: GraphQL: Could not resolve to a PullRequest");
+  assert.equal(autoMerge(fg.gh, 'https://example.com/x', { expectedHead: H }).why, "the PR's checks could not be read: https://example.com/x is no GitHub PR URL"); assert.equal(fg.merges().length, 0);
   const st = (context, state) => ({ __typename: 'StatusContext', context, state });
   assert.deepEqual(checksVerdict(['ci/a'], [st('ci/a', 'SUCCESS')]), { go: true });
   assert.deepEqual(checksVerdict(['ci/a'], [st('ci/a', 'PENDING')]), { wait: 'ci/a (PENDING)' });
@@ -121,6 +121,21 @@ test('the PR or its rules unreadable: not merged, the why kept (an hourly retry)
 const B = 'b'.repeat(40);
 const cacheOf = (r, x) => fs.writeFileSync(path.join(r.state, 'deliverables-pr.json'), JSON.stringify({ [URL]: { at: new Date().toISOString(), state: 'OPEN', draft: false, auto: false, ...x } }));
 const arms = fg => fg.merges().filter(c => !c.includes('--disable-auto'));
+
+test('opening and ticking both wait when GitHub reports a green head different from the one judged', () => {
+  const r = rig(), fg = fakeGh({ head: B, required: [WIN], rollup: [run(WIN, 'SUCCESS')] });
+  const git = (_, a) => a[0] === 'remote' ? 'https://github.com/o/r.git' : a[0] === 'rev-parse' && a.at(-1) !== 'MERGE_HEAD' ? H
+    : a[0] === 'rev-list' && a[1] === '--no-merges' && a.at(-1) !== H ? H : '';
+  const gh = a => a[1] === 'list' ? { code: 0, out: '[]' } : a[1] === 'create' ? { code: 0, out: URL } : fg.gh(a);
+  const [opened] = openPrs({ repo: 'C:/r', wt: 'wt', stateDir: r.state, branches: ['norn/x'], git, gh });
+  assert.equal(opened.status, 'opened');
+  r.tick(gh);
+  assert.deepEqual(arms(fg), []);
+  assert.equal(opened.auto, 'wait');
+  cacheOf(r, { head: null }); r.tick(gh); assert.deepEqual(arms(fg), []);
+  cacheOf(r, { head: B }); r.tick(gh);
+  assert.deepEqual(arms(fg), [['pr', 'merge', URL, '--auto', '--merge', '--match-head-commit', B]]);
+});
 
 test('round 2: green on head A, head B pushed, a tick at once -> not merged; B green -> merged once at B; a rollup of an older head never counts', () => {
   const r = rig(), o = { head: H, required: [WIN], rollup: [run('what changed', 'SUCCESS'), run(WIN, 'SUCCESS')], mergeState: 'BEHIND' }, fg = fakeGh(o);
@@ -138,7 +153,7 @@ test('round 2: green on head A, head B pushed, a tick at once -> not merged; B g
   o.rollup = [run('what changed', 'SUCCESS'), run('shard 1', null, 'QUEUED')];
   assert.deepEqual(r.tick(fg.gh), []); assert.equal(fg.merges().length, 0);
   // A's never-reported clock is not B's: an old clock on A leaves B waiting, never refused
-  assert.equal(autoMerge(fg.gh, URL, { prev: { head: H, absent_since: new Date(Date.now() - 31 * 60e3).toISOString() } }).wait, `waits for required check ${WIN} (not reported yet)`);
+  assert.equal(autoMerge(fg.gh, URL, { expectedHead: B, prev: { head: H, absent_since: new Date(Date.now() - 31 * 60e3).toISOString() } }).wait, `waits for required check ${WIN} (not reported yet)`);
   // B's checks pass -> merged once, at the head judged
   o.rollup = [run('what changed', 'SUCCESS'), run('shard 1', 'SUCCESS'), run(WIN, 'SUCCESS')];
   assert.deepEqual(r.tick(fg.gh).map(x => [x.auto, x.why]), [['on', null]]);
