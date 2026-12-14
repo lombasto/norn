@@ -29,8 +29,9 @@ resumes it by session id on the next message; a later session may start from a h
   says how many. A read of your own outside the folders Norn may show shows the owner an approval card first. The Settings rows
   that widen your own reach (chat raw shell, auto-merge of pull requests) are the owner's alone: a change from the chat is
   refused outright, with no card.
-- **norn_cli** runs one allow-listed `norn` subcommand as an argument list (lane new, mergeq, deliverables, mail send, notify,
-  run --queue, requeue, rec ...; the readings usage, guard, guard sources, size); Norn adds the role and the project. **norn_show**
+- **norn_cli** runs one allow-listed `norn` subcommand as an argument list (lane new, mergeq, deliverables, mail send, mail ack,
+  notify, run --queue, requeue, rec ...; the readings usage, guard, guard sources, size); Norn adds the role and the project.
+  After handling a message delivered to this controller, use the `mail ack` arguments in NEWS for that one message. **norn_show**
   puts a file or a shot in the owner's thread. **norn_git** reads git in the project root or a run / lane worktree (log, show,
   diff, status, branch --list, rev-parse, ls-files; an argument list, never push, merge or a branch change); a long answer is
   cut and says so - narrow it (a path, -n, --stat).

@@ -20,9 +20,9 @@ import { renderDigest } from './views.mjs';
 import { tokensOf } from './tokens.mjs';
 import { formatInstructions } from './instructions.mjs';
 import { formatPlan } from './plan.mjs';
-import { checkMail, sendMail, ackMail, formatMail, mailRole } from './mail.mjs';
+import { checkMail, sendMail, ackMail, formatMail, mailRole, controllerMail } from './mail.mjs';
 import { remindAt, openReminders } from './chatevents.mjs';
-import { tierOf, promptTier, FILE_RO, reachRefusal, chatDir, cliPlan, gitPlan, GIT_VERBS, ownerSaid, ownerNumber, emit, requestApproval, showRoots, rootedPath, picsSaid, ActError, APPROVAL_MS, CLI_ALLOWED, HOLD_MIN,
+import { tierOf, promptTier, FILE_RO, reachRefusal, chatDir, cliPlan, gitPlan, GIT_VERBS, ownerSaid, ownerNumber, emit, requestApproval, showRoots, rootedPath, picsSaid, ActError, APPROVAL_MS, CLI_ALLOWED, CHAT_MAIL_ACK, HOLD_MIN,
   readWindow, searchTree, searchAnswer, READ_LINES, READ_LINES_MAX, SEARCH_HITS, SEARCH_HITS_MAX, SEARCH_MS, SEARCH_ENTRIES } from './chatact.mjs';
 import { globToRe } from './dlvgit.mjs';
 import { readThread } from './chat.mjs';
@@ -775,6 +775,13 @@ function orderTool(a, ctx) {
 }
 function cliTool(a, ctx) {
   const plan = cliPlan(a.args, actOf(ctx));
+  // The general CLI can ack queued mail and other boxes. Chat takes one delivered message of this home's controller only.
+  if (plan.sub === CHAT_MAIL_ACK) {
+    const id = plan.argv[2];
+    if (!controllerMail(ctx.state).some(m => m.id === id && m.state === 'delivered')) bad(`${id} is not delivered, unacked mail for this controller`);
+    write(ctx, { kind: 'mail', ev: 'ack', id });
+    return { text: `${id} acked`, data: { sub: plan.sub, id } };
+  }
   if (plan.verbatim !== undefined) guard(ctx, plan.verbatim, 'norn lane new --task (an owner directive)');
   // controller-window H4: a usage reading is recorded in the owner's numbers (and the model family in the owner's word), never the chat's estimate
   if (plan.said) {

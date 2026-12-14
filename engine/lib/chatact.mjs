@@ -156,7 +156,9 @@ const REC_ACT = ['add question', 'add decision', 'add lane', 'apply', 'supersede
 const DLV_ACT = ['park', 'unpark', 'supersede', 'ask', 'resolve', 'refuse'];   // tier 1; accept is tier 2 (cliPlan)
 // META-CONTROLLER C4 (SPEC sec. 2): a controller's act on a lane holds it this long (a Settings row in C5)
 export const HOLD_MIN = 30;   // the default; Settings chat_hold_min (C5) is read by the MCP server on every act
-export const CLI_ALLOWED = ['usage', 'guard', 'guard sources', 'size', 'calib', 'instructions suggest', 'instructions confirm', 'instructions apply', 'lane new', 'lane claim', 'lane release', 'mergeq', 'deploy', 'deliverables', 'mail send', 'notify', 'run --queue', 'requeue', 'collide', ...[...REC_READ, ...REC_ACT].map(s => `rec ${s}`)];
+export const CHAT_MAIL_ACK = 'mail ack';
+const MAIL_ACT = ['mail send', CHAT_MAIL_ACK];
+export const CLI_ALLOWED = ['usage', 'guard', 'guard sources', 'size', 'calib', 'instructions suggest', 'instructions confirm', 'instructions apply', 'lane new', 'lane claim', 'lane release', 'mergeq', 'deploy', 'deliverables', ...MAIL_ACT, 'notify', 'run --queue', 'requeue', 'collide', ...[...REC_READ, ...REC_ACT].map(s => `rec ${s}`)];
 /**
  * args: the `meta` argument list (no shell) -> { sub, tier, argv (as run: + the injected role where the verb takes no env role),
  * verbatim? (owner words this call records) }; a subcommand not on the list, or an injected flag, throws ActError.
@@ -205,7 +207,12 @@ export function cliPlan(args, o = {}) {
       throw new ActError("norn_cli: from the chat, norn calib is --pct N [--model F] in the owner's numbers (a usage reading), or calib alone (the burn-read reset, a card)");
     return { sub: 'calib', tier: 1, argv: args, machine: true, said: { numbers: [pct], words: model !== undefined ? [model] : [] } };
   }
-  if (c === 'mail') { if (s !== 'send') throw refuse(`mail ${s ?? ''}`.trim()); return { sub: 'mail send', tier: 1, argv: args }; }
+  if (c === 'mail') {
+    const sub = `mail ${s ?? ''}`;
+    if (!MAIL_ACT.includes(sub)) throw refuse(sub.trim());
+    if (sub === CHAT_MAIL_ACK && rest.length !== 1) throw new ActError(`norn_cli: ${sub} takes one MAIL id from your controller mailbox`);
+    return { sub, tier: 1, argv: args };
+  }
   if (c === 'notify') return { sub: 'notify', tier: 1, argv: args };
   if (c === 'run') { if (!has(args, '--queue')) throw refuse('run (without --queue: use norn_run)'); return { sub: 'run --queue', tier: 1, argv: args }; }
   if (c === 'requeue') return { sub: 'requeue', tier: 1, argv: args };

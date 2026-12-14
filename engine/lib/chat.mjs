@@ -72,7 +72,7 @@ import { providerEnv, authPatterns, limitPatterns } from './executors.mjs';
 import { classifyLimit } from './runs.mjs';
 import { classifyAuth } from './authguard.mjs';
 import { LIVE } from './harness/common.mjs';
-import { drain as drainOutbox, decide as decideApproval, approvalsDir, readVerdict, readRequest, chatDir, threadFile, chatReadSettings, chatTools } from './chatact.mjs';
+import { drain as drainOutbox, decide as decideApproval, approvalsDir, readVerdict, readRequest, chatDir, threadFile, chatReadSettings, chatTools, CHAT_MAIL_ACK } from './chatact.mjs';
 import { recordAsync, recordsFile, loadStateAsync, heldLanes, holdWho, hhmm, roleAddr } from './records.mjs';
 import { readEvents, clip } from './chatevents.mjs';
 import { POLICY_DEFAULTS } from './policy.mjs';
@@ -355,9 +355,9 @@ export async function newsBlock(state, { wake = false } = {}) {
   await fs.promises.mkdir(chatDir(state), { recursive: true });
   await fs.promises.writeFile(cursorFile(state), JSON.stringify(cursor));
   const mail = (await checkMailAsync(state, { by: 'controller', to: roleAddr('controller', state), via: 'chat' }))
-    .map(m => `- ${m.id} from ${m.data.from}${m.data.urgent ? ' URGENT' : ''}: ${m.data.subject}\n  ${clip(String(m.text).trim(), 1200).replace(/\n/g, '\n  ')}`);
+    .map(m => `- ${m.id} from ${m.data.from}${m.data.urgent ? ' URGENT' : ''}: ${m.data.subject}\n  ${clip(String(m.text).trim(), 1200).replace(/\n/g, '\n  ')}\n  When done, call norn_cli with ${JSON.stringify({ args: [...CHAT_MAIL_ACK.split(' '), m.id] })}`);
   const parts = [...(woke.length ? [[EVENT_HEAD, ...woke.map(e => e.line)].join('\n')] : []), ...(rest.length || (mail.length && !woke.length) ? [[NEWS_HEAD, ...capped(rest.map(e => e.line))].join('\n')] : []),
-    ...(mail.length ? [['Mail to role:controller (delivered to you; ack with norn_cli mail ... when done):', ...mail].join('\n')] : [])];
+    ...(mail.length ? [['Mail to role:controller (delivered to you):', ...mail].join('\n')] : [])];
   return { text: parts.join('\n'), woke: woke.map(e => e.line), threads: woke.filter(e => e.thread).map(e => e.thread) };
 }
 

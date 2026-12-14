@@ -8,7 +8,8 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { handle, context, TOOLS, refusal } from '../engine/lib/mcp.mjs';
 import { tierOf, promptTier, cliPlan, gitPlan, GIT_VERBS, drain, approvalsDir, outboxDir, readVerdict, threadFile, decide, chatDir, showRoots, chatReadSettings, chatTools, READ_LINES, READ_CHARS, READ_BYTES, SEARCH_FILE_BYTES, HIT_CHARS } from '../engine/lib/chatact.mjs';
-import { createChat, readThread } from '../engine/lib/chat.mjs';
+import { createChat, readThread, newsBlock } from '../engine/lib/chat.mjs';
+import { sendMail, checkMail, loadMail } from '../engine/lib/mail.mjs';
 import { homeEvents, renderThread } from '../engine/dash/home.mjs';
 import { record, loadState } from '../engine/lib/records.mjs';
 import { adapterFor } from '../engine/lib/harness/index.mjs';
@@ -109,6 +110,23 @@ test('C3 norn_cli: a non-listed subcommand is refused (nothing runs); a listed o
   assert.ok(calls[2].argv.includes('--via') && calls[2].argv[calls[2].argv.indexOf('--via') + 1] === 'chat:chat');
   assert.match(txt(q), /QUEUED RUN-7/);
   assert.deepEqual((await drain(s)).find(e => e.kind === 'done' && e.undo?.verb === 'stop').undo, { verb: 'stop', run: 'RUN-7' }, 'a queued run: Undo = stop (withdraw)');
+});
+
+test('NEWS gives a working norn_cli ack for one delivered controller message only', async () => {
+  const s = mkTmp('meta-chat-mail-'), ctx = ctxOf(s);
+  const send = (by, to) => sendMail(s, { by, to, subject: 'review', body: 'ready' }).id;
+  const mine = send('checkin', 'role:controller'), other = send('controller', 'role:checkin');
+  checkMail(s, { by: 'checkin', to: 'role:checkin', via: 'cli' });
+  const { text } = await newsBlock(s), queued = send('checkin', 'role:controller');
+  const args = JSON.parse(text.match(/call norn_cli with (.+)/)[1]).args;
+  assert.deepEqual(args, ['mail', 'ack', mine]);
+  assert.match(TOOLS.find(t => t.name === 'norn_cli').description, /mail ack/);
+  for (const ids of [[mine, other], [other], [queued]]) assert.ok((await call(ctx, 'norn_cli', { args: ['mail', 'ack', ...ids] })).isError);
+  const r = await call(ctx, 'norn_cli', { args });
+  assert.ok(!r.isError, txt(r));
+  const box = loadMail(s), ack = box[mine].history.at(-1);
+  assert.deepEqual([box[mine].state, ack.by, ack.data.via], ['acked', 'controller', 'chat:chat']);
+  assert.deepEqual([box[other].state, box[queued].state], ['delivered', 'queued']);
 });
 
 test('C3 approval card round trip on a fixture thread: tier 2 waits for the tap; Approve once runs it, Deny refuses it; the thread shows card + verdict', async () => {
