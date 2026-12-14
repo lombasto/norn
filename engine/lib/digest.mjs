@@ -154,7 +154,7 @@ export function digest(stateDir, project = {}, { now = Date.now(), git = makeGit
   const runs = items.filter(i => i.kind === 'run' && isWork(i.data));
   let dlvRows = dlv;
   if (!dlvRows) dlvRows = deliverablesView({ stateDir, project, now, git }).rows;   // a git failure is an unknown row there, never a throw
-  const facts = readBranches(stateDir);
+  const main = deliverableConfig(project).main, facts = readBranches(stateDir);
   const sections = {
     finished: [...finished(runs, dlvRows, { now, git, facts, cited: actedOn(items) })],
     queued: queued(items.filter(i => i.kind === 'run'), { evalAfter: evalAfter || makeEval(stateDir, { git }), ready: (ready ||= readiness(stateDir, { now })) }),

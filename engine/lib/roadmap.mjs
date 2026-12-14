@@ -427,8 +427,8 @@ export function world({ stateDir, project = {}, now = Date.now(), git = makeGit(
   rows = [...rows, ...copyItems(stateDir, 'deliverable').map(dlvCopyRow)];
   // run-own-commits S2: a run's scan fact (branches.json, 760 kB here; its own commits, on main: MC1) - read once, on the first ask
   let ownRuns;
-  const scan = id => (ownRuns ??= readBranches(stateDir)?.runs || {})[id] ?? null, own = id => scan(id)?.own ?? null;
-  const W = worldOf({ now, items: { ...st.items, ...Object.fromEntries(away.map(r => [r.id, r])) }, dlv: rows, branches, shas, own, scan, docs, hasInstall, idle: idleOf(project.policy), policy: project.policy, home: homeOf(stateDir)?.id });
+  const runFact = id => (ownRuns ??= readBranches(stateDir)?.runs || {})[id] ?? null, own = id => runFact(id)?.own ?? null;
+  const W = worldOf({ now, items: { ...st.items, ...Object.fromEntries(away.map(r => [r.id, r])) }, dlv: rows, branches, shas, own, scan: runFact, docs, hasInstall, idle: idleOf(project.policy), policy: project.policy, home: homeOf(stateDir)?.id });
   W.repo = cfg.repo || null;
   return W;
 }
