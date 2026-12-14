@@ -74,7 +74,8 @@ export default cx => {
     if (c.busy && c.want === s) return c.busy;
     c.want = s;
     c.busy = (c.busy || Promise.resolve()).then(() => kid(process.execPath, [META_CLI, 'road', 'show', '--json', ...(p.file ? ['--project', p.file] : []), '--state', p.state], { timeout: 120000 }))
-        .then(out => JSON.parse(out), e => ({ project: p.name, themes: [], unplaced: [], counts: { items: 0, past: 0, present: 0, future: 0, live: 0, drift: 0, claimed: 0, idle: 0, gone: 0, unplaced: 0 }, error: 'roadmap: ' + String(e.message).slice(0, 300) }))
+        // CI-49230098898: a parse error (a cut-off stdout) is the build's error row too: a rejected c.busy served every later GET
+        .then(out => JSON.parse(out)).catch(e => ({ project: p.name, themes: [], unplaced: [], counts: { items: 0, past: 0, present: 0, future: 0, live: 0, drift: 0, claimed: 0, idle: 0, gone: 0, unplaced: 0 }, error: 'roadmap: ' + String(e.message).slice(0, 300) }))
         .then(v => { c.val = { ...v, project: p.name }; c.sig = s; c.git = g; c.at = Date.now(); c.hash = treeHash(rmOut(c.val), Math.floor(Date.now() / 3600e3)); if (c.want === s) c.busy = null; c.land(c.val); return c.val; });
     return c.busy;
   }
