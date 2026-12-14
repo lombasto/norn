@@ -46,6 +46,12 @@ it always has.
    with your other machines yourself, never through the ledger.
 5. Publish, then resume: `norn sync publish`, then `norn resume --project demo`.
 
+Before a cut registers the home or moves a branch, it verifies a local backup in `.pre-sync-cut-<project>-<uuid>` beside
+`machine.json`. The cut prints the path. Keep this folder private: it contains the original `machine.json` and, under `state/`,
+the original files and directories to rewrite or rename, including large logs and results the ledger skips. To recover a file,
+pause the project and copy it from the same relative path in the backup. Do not restore `machine.json` blindly: the claims
+branch may already have the registration. Keep the backup until you have checked the cut, then remove it locally.
+
 ### On the second machine (home b)
 
 1. Update the install to the same Norn version (pull `main`) and register the same project (`norn project new --root <repo>`). No need

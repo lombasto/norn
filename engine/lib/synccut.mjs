@@ -1,6 +1,6 @@
 // RM-46 S1b (multi-home SPEC sec. 6): `norn sync cut` - the one cut that turns a project's state dir into a home's (no compatibility
 // layer: after it the dir reads only in the new form). A dry run by default: it plans and prints every rename and writes nothing. With
-// apply: the backup ledger commit, the registration on the claims branch (claims.mjs: homes/<id>.json, projects/<p>.json), the lane
+// apply: the local snapshot and ledger commit, registration on the claims branch (claims.mjs: homes/<id>.json, projects/<p>.json), the lane
 // branch renames (local + origin; a branch with an open PR keeps its name), the rewrite of every KINDS log (one combined token pass, so
 // a lane or branch name is never re-read as an id), the files keyed by id renamed, then home.json, machine.json ledger.home_id, ID-MAP.md
 // (for people; no code reads it), the views and a closing ledger commit. A second apply is a no-op (home.json says the cut is done).
@@ -8,6 +8,7 @@
 // state is its own, so the token rewrite is exact. Node built-ins + the git binary (+ gh for open PRs on a GitHub origin).
 import fs from 'node:fs';
 import path from 'node:path';
+import { createHash, randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { KINDS, readEvents, recordsFile, fold, loadState, homeOf, HOME_RE } from './records.mjs';
 import { writeViews } from './views.mjs';
@@ -18,7 +19,6 @@ import { listClaims, registerHome, registerProject, homeKey, projectKey } from '
 import { ghSlug } from './mergeland.mjs';
 import { subdirOf } from './monorepo.mjs';
 import { fwd, updateMachine } from './config.mjs';
-import { readJsonS as readJson } from './fsnap.mjs';
 import { renameRetry } from './policy.mjs';
 
 const PREFIXES = Object.values(KINDS).map(k => k.prefix).filter(p => p.endsWith('-')).map(p => p.slice(0, -1));
@@ -117,7 +117,46 @@ function renamesOf(state, home) {
   }
   return out;
 }
-const runJsons = state => { try { return fs.readdirSync(path.join(state, 'runs')).filter(f => f.endsWith('.json')).map(f => 'runs/' + f); } catch { return []; } };
+const runJsons = state => { try { return fs.readdirSync(path.join(state, 'runs')).filter(f => f.endsWith('.json')).map(f => 'runs/' + f); } catch (e) { if (e.code === 'ENOENT') return []; throw e; } };
+const digest = bytes => createHash('sha256').update(bytes).digest('hex');
+// A ledger commit (even a successful one) can omit large logs and whole rename trees like hb and results. Keep a private
+// copy beside machine.json. Check the bytes used to plan, the copy read back from disk, and the live inputs after git.
+function cutBackup({ state, machineFile, project }, plan, planned, machineBytes) {
+  const dir = path.join(path.dirname(machineFile), `.pre-sync-cut-${project.name}-${randomUUID()}`);
+  const roots = new Set([...planned.keys(), ...plan.files.map(([a]) => a)]);
+  for (const f of roots) {
+    const rel = path.relative(path.join(state, f), dir);
+    if (!path.isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + path.sep)) throw new Error(`backup path inside ${f}`);
+  }
+  function visit(src, dst, save, expected) {
+    const st = fs.lstatSync(src);
+    if (st.isDirectory() && !expected) {
+      const names = fs.readdirSync(src).sort();
+      if (save) fs.mkdirSync(dst, { recursive: true });
+      else if (JSON.stringify(names) !== JSON.stringify(fs.readdirSync(dst).sort())) throw new Error(`${src} changed during backup`);
+      for (const name of names) visit(path.join(src, name), path.join(dst, name), save);
+      return;
+    }
+    if (!st.isFile()) throw new Error(`${src}: not a regular file`);
+    const bytes = fs.readFileSync(src);
+    if (expected && digest(bytes) !== expected) throw new Error(`${src} changed since planning`);
+    if (save) {
+      fs.mkdirSync(path.dirname(dst), { recursive: true });
+      fs.writeFileSync(dst, bytes, { flag: 'wx', mode: 0o600 });
+    }
+    if (!fs.readFileSync(dst).equals(bytes)) throw new Error(`${src} differs from the cut backup`);
+  }
+  const checkMachine = (save = false) => visit(machineFile, path.join(dir, 'machine.json'), save, digest(machineBytes));
+  const check = (save = false) => {
+    for (const f of ['home.json', 'ID-MAP.md', ...plan.files.map(([, b]) => b)])
+      if (fs.lstatSync(path.join(state, f), { throwIfNoEntry: false })) throw new Error(`${f} already exists`);
+    for (const f of roots) visit(path.join(state, f), path.join(dir, 'state', f), save, planned.get(f));
+  };
+  fs.mkdirSync(dir, { mode: 0o700 });
+  try { checkMachine(true); check(true); }
+  catch (e) { fs.rmSync(dir, { recursive: true, force: true }); throw e; }
+  return { dir, check, checkMachine };
+}
 /** a lane branch's added lines vs origin/main citing legacy ids (the joiner fixes those by hand, one commit each) */
 function citesOf(root, branches) {
   const base = sha(root, 'refs/remotes/origin/main') ? 'origin/main' : 'main', out = [];
@@ -135,7 +174,7 @@ function citesOf(root, branches) {
  * The cut of one project on one home. o: { state, project (loadProject: name, root, subdir), home, bare, apply, ledger (ledgerConfig),
  * machineFile, openPr (branch -> true | false | null; default gh), ledgerOpts (commitLedger's o), now, pausing (the caller pauses the project
  * for the apply: sync join - no "not paused" refusal) }.
- * -> { refused: [why], noop?, applied, plan: { ids, lanes, files, logs, branches, cites, bare_home } }
+ * -> { refused: [why], noop?, applied, backup?, plan: { ids, lanes, files, logs, branches, cites, bare_home } }
  */
 export function syncCut(o) {
   const { state, project, home, bare = false, apply = false, ledger: cfg, machineFile, ledgerOpts = {}, now = Date.now() } = o;
@@ -144,7 +183,9 @@ export function syncCut(o) {
   if (!HOME_RE.test(home || '')) return done({ refused: [`home id ${JSON.stringify(home)}: want [a-z][a-z0-9]{0,7}`] });
   const cur = homeOf(state);
   if (cur) return cur.id === home ? done({ noop: true, why: `${project.name} is already cut as home ${home}` }) : done({ refused: [`${project.name} is already cut as home ${cur.id}`] });
-  const machine = readJson(machineFile) || {}, mine = machine.ledger?.home_id;
+  let machineBytes, mine;
+  try { machineBytes = fs.readFileSync(machineFile); mine = JSON.parse(machineBytes.toString().replace(/^\uFEFF/, '')).ledger?.home_id; }
+  catch { return done({ refused: ['cannot read or parse machine.json for the cut'] }); }
   if (mine && mine !== home) refused.push(`this machine is home ${mine} (machine.json ledger.home_id), not ${home}`);
   if (!o.pausing && !fs.existsSync(path.join(state, 'PAUSED'))) refused.push(`${project.name} is not paused: norn pause --project ${project.name} first`);
   for (const r of Object.values(fold(readEvents(recordsFile(state, 'run'))).items)) if (LIVE.includes(r.state)) refused.push(`${r.id} is ${r.state}: let it end or withdraw it`);
@@ -175,15 +216,19 @@ export function syncCut(o) {
   if (!bare) plan.cites = citesOf(root, plan.branches);
   // the log rewrite + file renames (SPEC 6 steps 4, 5)
   const branchMap = Object.fromEntries(plan.branches.filter(b => ['rename', 'done'].includes(b.action)).map(b => [b.old, b.new]));
-  const rw = rewriter({ home, bare, lanes: names, branchMap }), texts = {};
+  const rw = rewriter({ home, bare, lanes: names, branchMap }), texts = {}, planned = new Map();
   for (const f of [...LOG_FILES, ...runJsons(state)]) {
     const p = path.join(state, f);
-    if (!fs.existsSync(p)) continue;
-    const raw = fs.readFileSync(p, 'utf8');
+    let bytes;
+    try { bytes = fs.readFileSync(p); } catch (e) {
+      if (e.code === 'ENOENT' && LOG_FILES.includes(f)) continue;
+      return done({ refused: [...refused, `cannot read ${f}: ${e.message}`] });
+    }
+    const raw = bytes.toString();
     let n = 0, text;
     if (f.endsWith('.jsonl')) text = raw.split('\n').map(l => { let e; try { e = JSON.parse(l); } catch { return l; } const x = JSON.stringify(rw.deep(e)); if (x === JSON.stringify(e)) return l; n++; return x; }).join('\n');
-    else { const j = readJson(p); if (j === null) continue; const x = rw.deep(j); if (JSON.stringify(x) !== JSON.stringify(j)) { n = 1; text = JSON.stringify(x, null, /\n/.test(raw) ? 2 : 0) + (raw.endsWith('\n') ? '\n' : ''); } }
-    if (n) { texts[f] = text; plan.logs.push([f, n]); }
+    else { let j; try { j = JSON.parse(raw.replace(/^\uFEFF/, '')); } catch { continue; } const x = rw.deep(j); if (JSON.stringify(x) !== JSON.stringify(j)) { n = 1; text = JSON.stringify(x, null, /\n/.test(raw) ? 2 : 0) + (raw.endsWith('\n') ? '\n' : ''); } }
+    if (n) { planned.set(f, digest(bytes)); texts[f] = text; plan.logs.push([f, n]); }
   }
   plan.ids = [...rw.seen];
   plan.lanes = [...names].map(n => [`L:${n}`, `L:${home}/${n}`]);
@@ -191,12 +236,23 @@ export function syncCut(o) {
   if (refused.length || !apply) return done();
 
   // ---------- apply ----------
-  const backup = commitLedger(cfg, `sync cut ${project.name}: backup before home ${home}`, ledgerOpts);
-  if (backup.error || backup.refused) return done({ refused: [`the backup ledger commit failed: ${backup.error || 'a secret in ' + backup.refused.join(', ')}`] });
+  let snapshot;
+  try {
+    snapshot = cutBackup(o, plan, planned, machineBytes);
+    const backup = commitLedger(cfg, `sync cut ${project.name}: backup before home ${home}`, ledgerOpts);
+    if (backup.error || backup.refused) throw new Error(`ledger commit failed: ${backup.error || 'a secret in ' + backup.refused.join(', ')}`);
+    snapshot.check(); snapshot.checkMachine();
+  } catch (e) {
+    if (snapshot) fs.rmSync(snapshot.dir, { recursive: true, force: true });
+    return done({ refused: [`cut backup failed: ${e.message}`] });
+  }
   const reg = registerHome(fe, { id: home, projects: [project.name], now });
   if (reg.exists && mine !== home) return done({ refused: [`home id ${home} was taken meanwhile`] });
+  const changed = e => done({ backup: fwd(snapshot.dir), refused: [`cut stopped after registration: ${e.message}`] });
+  try { snapshot.checkMachine(); } catch (e) { return changed(e); }
   updateMachine(machineFile, raw => ({ ledger: { ...raw.ledger, home_id: home } }));   // right after the registration: a re-run after a crash knows the id is its own
   if (bare) { const r = registerProject(fe, { project: project.name, repo, bare_home: home }); if (r.exists && (r.claim.bare_home !== home || r.claim.repo !== repo)) return done({ refused: [`projects/${project.name}.json was created meanwhile by home ${r.claim.bare_home}`] }); }
+  try { snapshot.check(); } catch (e) { return changed(e); }
   for (const b of plan.branches.filter(x => x.action === 'rename')) {
     const step = (args, what) => { const r = g(root, args); if (!r.ok) throw new Error(`${what}: ${r.err.split('\n').pop()}`); };
     try {
@@ -208,6 +264,9 @@ export function syncCut(o) {
   }
   const failed = plan.branches.filter(b => b.action === 'failed');   // the logs name a branch only once it moved: re-plan without the failed ones
   if (failed.length) return syncCut({ ...o, failed: { ...o.failed, ...Object.fromEntries(failed.map(b => [b.old, b.why])) } });
+  if (plan.branches.some(b => b.action === 'rename')) {
+    try { snapshot.check(); } catch (e) { return changed(e); }   // git may have taken time: do not overwrite a later edit
+  }
   for (const [f, text] of Object.entries(texts)) writeAtomic(path.join(state, f), text);
   for (const [a, b] of plan.files) renameRetry(path.join(state, a), path.join(state, b), { keep: true });   // a real state file, not a tmp: a failed rename leaves it
   writeAtomic(path.join(state, 'home.json'), JSON.stringify({ id: home, bare_home: plan.bare_home, cut_at: new Date(now).toISOString().replace(/\.\d{3}Z$/, 'Z') }) + '\n');
@@ -216,7 +275,7 @@ export function syncCut(o) {
   try { writeViews(state, loadState(state)); views.push('records'); } catch (e) { views.push('records views failed: ' + e.message); }
   try { writeRoadmapView(state, buildTree({ stateDir: state, project }), roadmapViewPath(state, project)); views.push('roadmap'); } catch (e) { views.push('roadmap view failed: ' + e.message); }
   const after = commitLedger(cfg, `sync cut ${project.name}: home ${home}`, ledgerOpts);
-  return done({ applied: true, views, ledger: after.sha || (after.noop ? 'noop' : after.error || 'refused') });
+  return done({ applied: true, backup: fwd(snapshot.dir), views, ledger: after.sha || (after.noop ? 'noop' : after.error || 'refused') });
 }
 
 const branchLine = b => (['rename', 'done'].includes(b.action) ? `${b.old} -> ${b.new}` : `${b.old} ${b.action}: ${b.why}`);
@@ -245,6 +304,7 @@ export function cutLines(r, { project, home, apply, next = true }) {
   for (const b of p.branches) L.push(`branch ${branchLine(b)}`);
   for (const c of p.cites) L.push(`cite ${c.branch}: ${c.tokens.join(', ')} in added lines - one fix commit by hand`);
   for (const w of r.refused) L.push(`refused: ${w}`);
+  if (r.backup) L.push(`local cut backup: ${r.backup}`);
   if (r.applied) L.push(`views: ${r.views.join(', ')}; ledger: ${r.ledger}`, ...(next ? ['next: publish home/<id> (norn sync publish, S1c), then norn resume --project ' + project] : []));
   return L;
 }
