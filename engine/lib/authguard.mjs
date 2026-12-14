@@ -82,8 +82,8 @@ export function probeAuth(spec) {
     const r = spawnSync(sp.exe, sp.args, { encoding: 'utf8', timeout: 20000, windowsHide: true });
     if (r.error || r.status === null) return null;
     if (!pr.json) return r.status === 0;
-    try { return JSON.parse(r.stdout || '')?.[pr.json] === true; } catch { return null; }
-  } catch { return null; }
+    try { return JSON.parse(r.stdout || '')?.[pr.json] === true; } catch { return null; }   // output no JSON: no answer, the gate holds and asks again later
+  } catch { return null; }   // the shim did not resolve or the spawn threw: no answer, the gate holds and asks again later
 }
 
 /**
