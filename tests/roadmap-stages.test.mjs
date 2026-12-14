@@ -138,6 +138,8 @@ test('MC2 (b): the same after the merge (the scan says yes): shipped', () => {
 });
 test('MC2 (c): the scan says no, a deliverable of its lane merged after the run ended (a squash): shipped', () => {
   assert.deepEqual(rsw(mc2({ dlv: [dlvRow('DLV-1', [1])] })), [11, 'shipped', 'all 1 stage DONE, no branch linked']);
+  const viaLane = mc2({ links: ['lane:a'], dlv: [dlvRow('DLV-1', [1])] });   // a lane link reaches the deliverable: its merge closes the stage too
+  assert.deepEqual([viaLane.row, viaLane.status, 'on_main' in viaLane.stages[0]], [4, 'shipped', false]);
 });
 test('MC2 (d): no scan line for the run: shipped, as today', () => {
   assert.deepEqual(rsw(mc2({ scan: {} })), [11, 'shipped', 'all 1 stage DONE, no branch linked']);
