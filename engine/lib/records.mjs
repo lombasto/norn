@@ -267,8 +267,6 @@ export const MAIL_TO_RE = new RegExp(`^(${NID('RUN')}|lane:${LANE_REF}|role:(che
 export const MAIL_VIA = ['hook', 'mcp', 'cli', 'chat'];   // chat: META-CONTROLLER C4, the NEWS block of the controller chat
 export const PRIORITIES = ['P0', 'P1', 'P2', 'P3', 'P4'];   // Gas Town's 0-4 (bd create); P2 = the default
 export const normRepo = p => String(p || '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
-const CREATE_EV = { run: 'start' };
-const createEv = kind => CREATE_EV[kind] || 'create';
 
 /** a --kind value: a kind name, or its record prefix (DIR = directive, as in DIR-7); unknown values come back as given */
 export const kindNamed = k => Object.keys(KINDS).find(n => KINDS[n].prefix.replace(/[-:]$/, '') === k) ?? k;
@@ -1350,7 +1348,7 @@ function recordCtx(stateDir, evIn, opts) {
       // inbox-thread S3: first writer wins on the thread - another writer's fresh seen mark on the waiting messages holds it
       const held = c.kind === 'question' && (c.ev === 'reply' || c.ev === 'seen') ? seenFresh(st.items[c.id], now().getTime()) : null;
       if (held && held.who !== c.by) throw new RecordError(seenMessage(c.id, held), HELD_EXIT);
-      const p = hs && c.ev !== createEv(c.kind) ? primaryOf(st.items[c.id], home.bare_home) : home?.id;
+      const p = hs && def.from !== null ? primaryOf(st.items[c.id], home.bare_home) : home?.id;
       if (hs && p !== home.id) {
         const twin = (st.pending[c.id] || []).find(x => x.ev === c.ev);
         if (twin) fail(`${c.id} already has a pending ${c.ev} from home ${twin.home} (seq ${twin.seq}), waiting for home ${p} to commit it - nobody ${c.ev}s twice`);
@@ -1360,7 +1358,10 @@ function recordCtx(stateDir, evIn, opts) {
         ...(opts.from_home ? { from_home: opts.from_home } : {}), data: c.data };
       if (hs && p !== home.id) pend.add(env);
       batch.push(env);
-      st = refold();
+      // Local seq is strictly increasing and this fold is private until the whole
+      // batch validates. A shared event can reorder or relay pending work.
+      if (hs) st = refold();
+      else { st.seq = env.seq; applyEv(st, env); }
       return env;
     };
     const primaries = [];
@@ -1406,10 +1407,17 @@ function recordCtx(stateDir, evIn, opts) {
       }
       return a;
     };
+    const parkFor = (id, q, by) => push({ kind: 'lane', ev: 'park', id, by, data: { why: `blocked by ${q.id}: ${q.data.title}`, q: q.id } });
     const unparkFor = (qid, by) => {
+      if (by !== 'migration' && !KINDS.lane.events.unpark.roles.includes(by)) return;
       for (const l of Object.values(st.items)) {
-        if (l.kind === 'lane' && l.state === 'parked' && l.park?.q === qid && (by === 'migration' || KINDS.lane.events.unpark.roles.includes(by)))
-          push({ kind: 'lane', ev: 'unpark', id: l.id, by, data: { q: qid } });
+        if (l.kind !== 'lane' || l.state !== 'parked' || l.park?.q !== qid) continue;
+        // Only the first blocker could park an active lane. Transfer its park
+        // within this append, using each question's home for unqualified names.
+        const next = Object.values(st.items).find(q => q.kind === 'question' && ['open', 'answered'].includes(q.state)
+          && q.data.blocks?.some(name => laneIdIn(name, homeOfId(q.id, home?.bare_home)) === l.id));
+        push({ kind: 'lane', ev: 'unpark', id: l.id, by, data: { q: qid } });
+        if (next) parkFor(l.id, next, by);
       }
     };
     // the reply before the answer (one act): the thread reads the owner's words, the reply, then the close it announces
@@ -1424,17 +1432,13 @@ function recordCtx(stateDir, evIn, opts) {
     if (kind === 'question' && ev.ev === 'create') {
       for (const name of primary.data.blocks || []) {
         const l = st.items[laneIdIn(name, ids.home?.id)];
-        if (l && l.state === 'active') push({ kind: 'lane', ev: 'park', id: l.id, by: ev.by, data: { why: `blocked by ${primary.id}: ${primary.data.title}`, q: primary.id } });
+        if (l?.state === 'active') parkFor(l.id, primary, ev.by);
       }
     }
-    if (kind === 'question' && ['apply', 'supersede', 'withdraw'].includes(ev.ev)) {
-      for (const l of Object.values(st.items)) {
-        if (l.kind === 'lane' && l.state === 'parked' && l.park?.q === primary.id && (ev.by === 'migration' || KINDS.lane.events.unpark.roles.includes(ev.by)))
-          push({ kind: 'lane', ev: 'unpark', id: l.id, by: ev.by, data: { q: primary.id } });
-      }
+    if (kind === 'question' && ['apply', 'supersede', 'withdraw'].includes(ev.ev)) unparkFor(primary.id, ev.by);
     }
-    }
-    return { text: batch.map(e => JSON.stringify(e) + '\n').join(''), st, views: opts.views !== false && KINDS[kind].file === 'records',
+    // Local reminders share the file but not the merged projections.
+    return { text: batch.map(e => JSON.stringify(e) + '\n').join(''), st, views: opts.views !== false && KINDS[kind].file === 'records' && SHARED_KINDS.includes(kind),
       out: many ? primaries : primaries[0] };
   }
 }
