@@ -60,19 +60,22 @@ export function classifyAuth(text, pats) {
   return null;
 }
 
-/** An auth exit of `run` on `harness` (cls login | vendor): open the breaker (a new episode, or the running one: same since, one more try). */
+/** An auth exit of `run` on `harness` (cls login | vendor): open the breaker (a new episode, or the running one: same since, one more try).
+ *  LC2: an open login episode stays login (and keeps LC1's `reclassed`) whatever the new exit's class - an in-flight run's bare
+ *  "Failed to authenticate" must not turn an expired login back into a vendor outage; only a passing probe (ok_at) ends it. */
 export function markAuthDown(state, { harness, line, cls = 'login', run, now = Date.now() }) {
-  const all = readAuth(state), old = all[harness];
+  const all = readAuth(state), old = all[harness], keep = old && !old.ok_at && old.cls === 'login';
   const tries = old ? (old.tries || 0) + (old.ok_at ? 1 : 0) : 0;
-  all[harness] = { since: old?.since ?? iso(now), cls, line, run, tries, next_probe: iso(now + probeBackoffMs(tries)) };
+  all[harness] = { since: old?.since ?? iso(now), cls: keep ? 'login' : cls, ...(keep && old.reclassed ? { reclassed: old.reclassed } : {}), line, run, tries, next_probe: iso(now + probeBackoffMs(tries)) };
   writeAuth(state, all);
   return all[harness];
 }
 
 /**
  * The real probe: the CLI's own status command (local, no model turn); never prints its output (it names the account). Three answers
- * (LC1): true = the CLI says it is logged in; false = the CLI itself says logged out (json: the output parses and the field is not
- * true; no json: it ran and exited non-zero); null = no answer (it could not start, timed out, or a json probe's output does not parse).
+ * (LC1): true = the CLI says it is logged in; false = the CLI itself says logged out (json: the field is exactly false; no json: it ran
+ * and exited non-zero); null = no answer (it could not start, timed out, a json probe's output does not parse, or its field is absent or
+ * not a boolean - LC2: a renamed field in a later CLI must not turn every vendor episode into a login one).
  */
 export function probeAuth(spec) {
   const pr = authPatterns(spec?.executor, spec?.provider || (spec?.auth ? { auth: spec.auth } : undefined)).probe;
@@ -82,7 +85,7 @@ export function probeAuth(spec) {
     const r = spawnSync(sp.exe, sp.args, { encoding: 'utf8', timeout: 20000, windowsHide: true });
     if (r.error || r.status === null) return null;
     if (!pr.json) return r.status === 0;
-    try { return JSON.parse(r.stdout || '')?.[pr.json] === true; } catch { return null; }   // output no JSON: no answer, the gate holds and asks again later
+    try { const v = JSON.parse(r.stdout || '')?.[pr.json]; return typeof v === 'boolean' ? v : null; } catch { return null; }   // output no JSON: no answer, the gate holds and asks again later
   } catch { return null; }   // the shim did not resolve or the spawn threw: no answer, the gate holds and asks again later
 }
 
@@ -126,6 +129,16 @@ export function authRefusal(state, harness, { now = Date.now(), spec, probe = pr
 /** OOTB-R2 N-5: the command the owner runs to log executor `name` in again (entry: its project.json executors entry, for a typed one) */
 export const loginCommand = (name, entry) => authPatterns(name, entry).login || `${name} login`;
 const harnessOf = (name, entry) => executorInfo(name, entry)?.harness ?? name;
+/**
+ * LC2 (DEC-b-786): the class a run that ended `auth` is worded by -> 'login' | 'vendor' | null. The OPEN episode (no passing probe yet)
+ * of its executor's harness wins - LC1's probe may have reclassed it login after the run ended vendor - else the run's own auth_class.
+ * all = readAuth's answer (a view passes its snapshot's); entry = the executor's project entry (a typed one). The one copy: the lane
+ * words (lanestate.mjs) and `norn run --wait` (run.mjs) read it.
+ */
+export function authClassOf(run, all, entry) {
+  const e = all?.[harnessOf(run?.data?.executor, entry)];
+  return (e && !e.ok_at ? e.cls : run?.end?.auth_class) ?? null;
+}
 export const hhmm = t => (t ? String(t).slice(11, 16) + 'Z' : '?');
 const plural = n => `${n} run${n === 1 ? '' : 's'}`;
 const vendorOf = h => authPatterns(h)?.status?.vendor || 'The vendor';

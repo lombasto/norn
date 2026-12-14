@@ -24,7 +24,7 @@ import { firstReason } from './waitwords.mjs';
 import { STALE_MS, hbPath, intentWords, untilWords } from './runs.mjs';
 import { says as plural } from './collide.mjs';
 import { handoffOf } from './handoffs.mjs';
-import { loginCommand } from './authguard.mjs';
+import { loginCommand, authClassOf, readAuth } from './authguard.mjs';
 import { holdsStarts, readPause, pauseFiles } from './pausemode.mjs';
 import { briefPlan, statedTicks } from './progress.mjs';
 import { loadDeliverables, prRows } from './deliverables.mjs';
@@ -132,7 +132,8 @@ const prOf = (world, n) => {
 };
 /** world (PLAN 2.1), lane name -> the one lane's slice: its record, runs oldest first, deliverables, the git / queue / live facts of its
  *  runs, the PR rows of its deliverables, its questions, another home's copies of its runs and deliverables (away), the tick's archive
- *  days (world.policy: lifecycle.mjs lanePolicy; its default when the caller names none); a source the caller did not read stays null.
+ *  days (world.policy: lifecycle.mjs lanePolicy; its default when the caller names none), the auth episodes (world.auth: authguard.mjs
+ *  readAuth - LC2: an open one words a run that ended auth); a source the caller did not read stays null.
  *  ix: the world's index, when the caller asks for many lanes */
 export function laneSnap(world, lane, ix = indexOf(world)) {
   const here = ix.here, record = ix.lanes.get(lane) ?? null, runs = ix.runs.get(lane) ?? [], dlvs = ix.dlvs.get(lane) ?? [];
@@ -154,7 +155,7 @@ export function laneSnap(world, lane, ix = indexOf(world)) {
     queue: world.queue ? { at: world.queue.at, rows: pick(world.queue.rows, ids) } : null,
     dlv_rows: world.dlv_rows ? { rows: pick(world.dlv_rows.rows, dlvs.map(d => d.id)) } : null,
     live: pick(world.live, ids), pause: world.pause ?? null, needs: world.needs?.[lane] ?? [], away, archive_days: world.policy?.archiveDays ?? ARCHIVE_DAYS, idle_h: world.policy?.idleH ?? IDLE_H, auto_merge: world.policy?.autoMerge ?? true,
-    roadmap: world.roadmap ? world.roadmap[lane] ?? [] : null, notes: world.notes ?? {}, briefs: world.briefs ?? {} };
+    roadmap: world.roadmap ? world.roadmap[lane] ?? [] : null, notes: world.notes ?? {}, briefs: world.briefs ?? {}, auth: world.auth ?? null };
 }
 
 // 2.2: the work runs - no helper, no check-in, no queue bookkeeping; the subject = the newest live one followed to the tip of its
@@ -468,10 +469,10 @@ function queued(c) {
   c.read(s.queue?.at, 'queue');
   // OOTB-R2 N-5 (the rule lanesView's run text had): a run re-queued after an auth exit waits for that login until the walk says it is
   // ready or names the login itself. The walk asks the login gate last, of a run nothing else holds (runs.mjs walkQueue), so its row
-  // for a run another term holds never names it. A vendor outage clears by itself (PLAN 2.4 row 4)
+  // for a run another term holds never names it. A vendor outage clears by itself (PLAN 2.4 row 4); the open episode's class wins (LC2)
   const prev = byId[r.data?.requeue_of];
   if (prev?.end?.outcome === 'auth' && !row?.ready && f?.code !== 'login') {
-    const vendor = prev.end.auth_class === 'vendor', why = vendor ? `held for a vendor outage (${prev.id} exited: auth), no login needed` : `held for login (${prev.id} exited: auth) - run \`${loginCommand(r.data?.executor)}\``;
+    const vendor = authClassOf(prev, s.auth) === 'vendor', why = vendor ? `held for a vendor outage (${prev.id} exited: auth), no login needed` : `held for login (${prev.id} exited: auth) - run \`${loginCommand(r.data?.executor)}\``;
     c.F('hold', r, lastEv(prev, ['end'])?.ts, 'records', why);
     return c.out('held', LANE_WORDS.queued(r, why), vendor ? 'Norn' : 'you', at);
   }
@@ -545,7 +546,7 @@ function ended(c) {
   if (waits) return waiting(c, sv, it, w, at);
   if (!closes && (['lost', 'killed'].includes(r.state) || r.end?.outcome_source === 'sweep')) return c.out('failed', `${r.id} ${endSays(r, s)}${w.nothing ? `; ${w.what}` : ''}; ${follow(r)}`, 'the controller', at);
   // PLAN 2.4 row 4 (C1 F12): a login only you can renew; a vendor outage clears by itself (authguard.mjs: the held runs resume)
-  if (o === 'auth') return r.end.auth_class === 'vendor' ? c.out('failed', `${r.id} failed: a vendor outage, no login needed`, 'Norn', at) : c.out('failed', `${r.id} failed: login needed - run \`${loginCommand(r.data?.executor)}\``, 'you', at);
+  if (o === 'auth') return authClassOf(r, s.auth) === 'vendor' ? c.out('failed', `${r.id} failed: a vendor outage, no login needed`, 'Norn', at) : c.out('failed', `${r.id} failed: login needed - run \`${loginCommand(r.data?.executor)}\``, 'you', at);
   if (!closes && (red || !['done', 'stopped', 'handoff'].includes(o))) return c.out('failed', `${r.id} failed: ${red ? short(r.end.why ?? 'its Done check is red') : `ended without a result (${o ?? 'no outcome'})`}`, 'the controller', at);
   // a PR GitHub has not answered for may wait for you or merge by itself: who moves it is unknown, and the line names no one (C3 3)
   if (done && w.where === 'pr') return w.need === 'approve' ? c.out('waits-you', `Waits for you: approve PR #${w.pr} (${wr.id}${wr.data?.stage ? `, ${wr.data.stage}` : ''})`, 'you', at) : c.out('landing', `${head}: ${w.what}`, { read: 'unknown', fix: 'the controller' }[w.need] ?? 'Norn', at);
@@ -712,7 +713,7 @@ export function laneWorld(state, extra = {}) {
   return { now, home: homeOf(state), items, dlvs, dlv_rows: { rows: prRows(state, dlvs) },
     git: br?.at ? { at: br.at, runs: br.runs ?? {}, branches: br.refs ?? [], worktrees: br.worktrees ?? [] } : null,
     paths: readJsonS(lanePathsFile(state)), probe: readJsonS(laneRulesFile(state)), queue: null,
-    pause: quiet(() => readPause(pauseFiles(state))), roadmap: road, needs, holds: {}, conflicts: {},
+    pause: quiet(() => readPause(pauseFiles(state))), roadmap: road, needs, holds: {}, conflicts: {}, auth: readAuth(state),
     live: Object.fromEntries(running.map(r => [r.id, { hb_age_ms: now - (mtime(hbPath(state, r.id)) ?? Date.parse(r.created)), late: null, talked: true }])),
     notes, briefs, away, ...extra };
 }
