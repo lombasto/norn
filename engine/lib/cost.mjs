@@ -13,7 +13,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { messageDelta, messageKey, usageUsd } from './livecost.mjs';
 import { runHarness } from './executors.mjs';
-import { familyOf } from './usage.mjs';
+import { familyOf, meterCatalogue } from './usage.mjs';
 
 // Price ratios to one cache read (cache read 0.1x base input, 5-min cache write 1.25x, 1-h cache write 2x, output 5x input), the same for
 // every model: the relative token-type weights the class cost (classcost.mjs) and the replay test (outreplay.mjs) rank by. No %-of-week
@@ -258,13 +258,13 @@ export function costRollup(items, o = {}) {
 
 // ---------- account usage (META-OPS-R3): the account's weekly number, not only the norn runs ----------
 // Every assistant message in the Claude transcripts root (machine.json claude.projects_dir) with a claude-* model, deduped on
-// message id + request id across all files, kept per file as [ts, cache_read, cache_create, input, output, weighted, usd, family, thinking] entries
+// message id + request id across all files, kept per file as [ts, cache_read, cache_create, input, output, weighted, usd, family, thinking, model] entries
 // (exact window edges; usd: the message at its model's list price; family: its model's catalogue family, null unknown; thinking: inside output) and offset-cached in one state-dir JSON file (version ACCOUNT_V,
 // {files: {path: {size, offset, head, keys, e}}}; a cache of another version is rebuilt: derived data, never read). A shrunk
 // file or one whose head changed is rescanned (its entries and keys dropped first); a deleted one leaves. Entries / keys older
 // than RETAIN_DAYS are pruned at save. The first scan reads the whole root (minutes): run it OFF the request path
 // (account-refresh.mjs: the dash's background worker or the CLI); readers only read the cache file.
-const RETAIN_DAYS = 10, HEAD = 256, CHUNK = 8 << 20, ACCOUNT_V = 5;   // 5: the largest block, not the first one
+const RETAIN_DAYS = 10, HEAD = 256, CHUNK = 8 << 20, ACCOUNT_V = 6;   // 6: keep the largest block and its id to reclassify on catalogue refresh
 const keyOf = j => createHash('sha1').update(messageKey(j)).digest('base64url').slice(0, 16);
 function jsonlFiles(dir, out = []) {
   let ents = []; try { ents = fs.readdirSync(dir, { withFileTypes: true }); } catch { return out; }
@@ -278,7 +278,7 @@ function jsonlFiles(dir, out = []) {
 const replaced = (a, b) => { const x = Buffer.from(a || '', 'base64'), y = Buffer.from(b, 'base64'), n = Math.min(x.length, y.length); return !x.subarray(0, n).equals(y.subarray(0, n)); };
 function readHead(fd, size) { const b = Buffer.alloc(Math.min(HEAD, size)); fs.readSync(fd, b, 0, b.length, 0); return b.toString('base64'); }
 /** Scan the appended bytes of one file into its cache entry x; seen points at the original rows across files. Returns bytes consumed. */
-function scanFile(file, x, size, seen, floor) {
+function scanFile(file, x, size, seen, floor, cat) {
   const fd = fs.openSync(file, 'r');
   let used = 0;
   try {
@@ -299,7 +299,7 @@ function scanFile(file, x, size, seen, floor) {
         const k = keyOf(j), t = fromUsage(us, m.model), row = seen.get(k)?.row ?? [ts];
         if (!messageDelta(seen, k, t.usd, row)) continue;
         if (row.length === 1) { x.keys.push(k); x.e.push(row); }
-        row.splice(1, row.length, t.cache_read, t.cache_create, t.input, t.output, t.weighted, t.usd, familyOf(m.model), t.thinking);
+        row.splice(1, row.length, t.cache_read, t.cache_create, t.input, t.output, t.weighted, t.usd, familyOf(m.model, cat), t.thinking, m.model);
       }
       used += nl + 1; carry = buf.subarray(nl + 1);
     }
@@ -314,10 +314,12 @@ const loadCache = f => { try { return validCache(JSON.parse(fs.readFileSync(f, '
 export function refreshAccountUsage(o) {
   const t0 = process.hrtime.bigint(), now = o.now ?? Date.now(), floor = now - RETAIN_DAYS * DAY;
   const prev = loadCache(o.cacheFile), old = prev && prev.projectsDir === path.resolve(o.projectsDir) ? prev.files : {};
-  const files = {}, seen = new Map();
+  const files = {}, seen = new Map(), cat = o.cat ?? meterCatalogue(o.cacheFile);
   const list = jsonlFiles(o.projectsDir).sort();
   for (const f of list) if (old[f]) old[f].e.forEach((row, i) => {
-    if (row[0] >= floor) seen.set(old[f].keys[i], { usd: row[6], row });
+    if (row[0] < floor) return;
+    row[7] = familyOf(row[9], cat);
+    seen.set(old[f].keys[i], { usd: row[6], row });
   });
   let bytesRead = 0, rescanned = 0, opened = 0;
   for (const f of list) {
@@ -339,7 +341,7 @@ export function refreshAccountUsage(o) {
     }
     x ??= { size: 0, offset: 0, head: '', keys: [], e: [] };
     x.head = head;
-    try { bytesRead += scanFile(f, x, st.size, seen, floor); } catch { /* unreadable now: keep what we had */ }
+    try { bytesRead += scanFile(f, x, st.size, seen, floor, cat); } catch { /* unreadable now: keep what we had */ }
     x.size = st.size; x.mtimeMs = st.mtimeMs;
     files[f] = prune(x);
   }

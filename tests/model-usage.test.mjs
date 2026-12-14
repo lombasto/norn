@@ -1,5 +1,5 @@
 // model-limits S2a (PLAN-S2 4.1 / 4.2): a usage reading per model beside the weekly one. The transcript cache keeps each record's
-// catalogue family and list $, the result JSONs split by their modelUsage, and STATUS prints one `model reading <family>` line per
+// model id and list $, the result JSONs split by their modelUsage, and STATUS prints one `model reading <family>` line per
 // family with model_calib.<family>.pct + time_utc (its rate derived over [week start, calibration)), one `not calibrated` line for
 // the rest. usage-priced S2 (RM-a-101): a family's reading is its own list-price spend (every token type at its model's price), as the
 // weekly meter, never its cache reads. Temp dirs only (mkTmp), transcripts the test writes.
@@ -7,9 +7,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { spendSince, jsonSpendSince } from '../engine/lib/usage.mjs';
+import { spendSince, jsonSpendSince, familyOf } from '../engine/lib/usage.mjs';
+import { modelHold } from '../engine/lib/usageguard.mjs';
+import { catalogueFile, loadCatalogue } from '../engine/lib/models.mjs';
 import { buildStatus, modelReadings } from '../engine/lib/status.mjs';
-import { parseReset } from '../engine/lib/cost.mjs';
+import { parseReset, refreshAccountUsage } from '../engine/lib/cost.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
 const H = 3600000, D = 24 * H, R = Date.parse(parseReset('2026-11-04T08:00 local'));   // a reset instant; a week starts at R + k * 7 d
@@ -32,6 +34,25 @@ const fableCalib = (pct, calibMs) => ({ model_calib: { fable: { pct, time_utc: i
 const status = (fx, b, now) => buildStatus({ state: fx.state, project: 'demo', budget: b, projectsDir: fx.projectsDir, usageJson: {}, now: new Date(now) });
 const line = (txt, re) => { const m = txt.split('\r\n').find(l => re.test(l)); assert.ok(m, `no ${re} in\n${txt}`); return m; };
 
+test('a new Opus id inherits the family hold; refresh resolves an unknown alias even in cached usage', () => {
+  const model = 'claude-opus-8-1', alias = 'claude-preview', fx = fixture([[R, 1e6, alias]]);
+  const home = path.dirname(fx.state), cacheFile = path.join(fx.state, 'usage-cache.json'), before = loadCatalogue(home);
+  const account = () => refreshAccountUsage({ cacheFile: path.join(fx.state, 'account-usage.json'), projectsDir: fx.projectsDir, now: R, entries: true });
+  assert.equal(familyOf(alias, before), null);
+  assert.deepEqual(spendSince(fx.projectsDir, 0, { cacheFile }).usdByFamily, {});
+  assert.equal(account().entries[0][7], null);
+  fs.writeFileSync(catalogueFile(home), JSON.stringify({ sources: { claude: { models: [{ id: model }], aliases: { [alias]: model } } } }));
+  const cat = loadCatalogue(home), B = budget({ model_calib: { opus: { pct: 90, time_utc: iso(R) } } });
+  assert.equal(modelHold({ model, budget: B }, fx.state, { models: [{ family: 'opus', reading: 96 }] })?.model, 'opus');
+  assert.equal(familyOf(model + '[1m]'), 'opus');
+  assert.equal(familyOf(alias, cat), 'opus');
+  assert.equal(familyOf(alias, before), null);
+  const after = spendSince(fx.projectsDir, 0, { cacheFile }), refreshed = account();
+  assert.deepEqual([refreshed.bytesRead, refreshed.entries[0][7]], [0, 'opus']);
+  assert.equal(after.bytesRead, 0);
+  assert.equal(after.usdByFamily.opus, after.usd);
+});
+
 test('(a) spendSince sums cache reads, and list $ by family; a v2 cache file (no $) is rebuilt, never read; result JSONs split by modelUsage', () => {
   const now = Date.now(), fx = fixture([[now - 3 * H, 400e6, FABLE], [now - 2 * H, 300e6, OPUS], [now - H, 7e6, '<synthetic>'], [now - H / 2, 5e6, undefined]]);
   const cacheFile = path.join(fx.t, 'usage-cache.json'), size = fs.statSync(fx.f).size, c2 = x => Math.round(x * 100) / 100;
@@ -43,7 +64,7 @@ test('(a) spendSince sums cache reads, and list $ by family; a v2 cache file (no
   assert.deepEqual([c2(r.usd), c2(r.usdByFamily.fable), c2(r.usdByFamily.opus)], [142.4, 80, 60]);
   assert.deepEqual(Object.keys(r.usdByFamily).sort(), ['fable', 'opus'], 'a synthetic or unrecorded model counts in usd only');
   assert.equal(r.bytesRead, size, 'the v2 cache was not read: the file was parsed from 0');
-  assert.equal(JSON.parse(fs.readFileSync(cacheFile, 'utf8')).v, 3);
+  assert.equal(JSON.parse(fs.readFileSync(cacheFile, 'utf8')).v, 4);
   assert.deepEqual(spendSince(fx.projectsDir, now - 4 * H, { cacheFile, until: now - 2 * H }).usdByFamily, { fable: 80 }, 'until is exclusive');
   const j = path.join(fx.t, 'ck');
   fs.mkdirSync(j);

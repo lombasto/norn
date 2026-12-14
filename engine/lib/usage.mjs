@@ -9,7 +9,7 @@ import path from 'node:path';
 import { modelInfo, loadCatalogue } from './models.mjs';
 import { messageDelta, messageKey, usageUsd, resultUsd } from './livecost.mjs';
 
-const CACHE_V = 3;   // 3: entries carry the message's usd; an older cache is rebuilt (derived data), never read
+const CACHE_V = 4;   // keep model ids, not family answers that can go stale on a catalogue refresh
 function loadCache(file) {
   try { const c = JSON.parse(fs.readFileSync(file, 'utf8')); if (c.v === CACHE_V) return c; } catch { /* none / torn */ }
   return { v: CACHE_V, files: {} };
@@ -22,11 +22,18 @@ function walk(dir, out = []) {
 }
 // Claude-plan traffic: a claude-* model, a synthetic message or none recorded; any other model came from a provider endpoint
 export const claudePlan = model => typeof model !== 'string' || !model || model.startsWith('claude') || model.startsWith('<');
-// a model id -> its catalogue family (null: synthetic / unknown / none); memoised, one transcript repeats few ids
-const FAM = new Map();
-export const familyOf = model => { const k = String(model ?? ''); if (!FAM.has(k)) FAM.set(k, k ? modelInfo(loadCatalogue(), k).family : null); return FAM.get(k); };
+// Each project keeps its meter caches under <state home>/<project>. Resolve once per read, never per message.
+export const meterCatalogue = cacheFile => loadCatalogue(cacheFile && path.dirname(path.dirname(path.resolve(cacheFile))));
+const families = new WeakMap();
+export function familyOf(model, cat = loadCatalogue()) {
+  if (!model) return null;
+  if (!families.has(cat)) families.set(cat, new Map());
+  const byId = families.get(cat);
+  if (!byId.has(model)) byId.set(model, modelInfo(cat, model).family);
+  return byId.get(model);
+}
 const addTo = (o, fam, v) => { if (fam && v) o[fam] = (o[fam] || 0) + v; };
-// parse complete lines of buf; entries = [tMs, key, cacheR, family, usd]; unknown record types / fields ignored (design 13: tolerant reader)
+// parse complete lines of buf; entries = [tMs, key, cacheR, model, usd]; unknown record types / fields ignored (design 13: tolerant reader)
 function parse(buf, entries) {
   const nl = buf.lastIndexOf(10);
   if (nl < 0) return 0;
@@ -38,14 +45,14 @@ function parse(buf, entries) {
     if (!claudePlan(m.model)) continue;  // a claude-compatible provider run (GLM / Kimi ...) bills its own account (META-EXEC-S1)
     const t = Date.parse(j.timestamp);
     if (Number.isNaN(t)) continue;
-    entries.push([t, messageKey(j), m.usage.cache_read_input_tokens || 0, familyOf(m.model), usageUsd(m.usage, m.model)]);
+    entries.push([t, messageKey(j), m.usage.cache_read_input_tokens || 0, m.model, usageUsd(m.usage, m.model)]);
   }
   return nl + 1;
 }
 
 /** The spend over transcripts under projectsDir in [sinceMs, until): { usd (list price), cr (cache reads), usdByFamily { <family>: usd },
  *  bytesRead, files }. A message on several content-block lines counts once, at its largest usd (livecost's rule). */
-export function spendSince(projectsDir, sinceMs, { cacheFile, until = Infinity } = {}) {
+export function spendSince(projectsDir, sinceMs, { cacheFile, until = Infinity, cat = meterCatalogue(cacheFile) } = {}) {
   const cache = cacheFile ? loadCache(cacheFile) : { v: CACHE_V, files: {} };
   let bytesRead = 0, files = 0;
   const seen = new Map();
@@ -66,13 +73,13 @@ export function spendSince(projectsDir, sinceMs, { cacheFile, until = Infinity }
         c.offset += used; bytesRead += used;
       } finally { fs.closeSync(fd); }
     }
-    for (const [t, k, v, fam, $] of c.entries) {
+    for (const [t, k, v, model, $] of c.entries) {
       if (t < sinceMs || t >= until) continue;
-      messageDelta(seen, k, $, { cr: v, fam });
+      messageDelta(seen, k, $, { cr: v, model });
     }
   }
   for (const { row, usd: price } of seen.values()) {
-    cr += row.cr; usd += price; addTo(usdByFamily, row.fam, price);
+    cr += row.cr; usd += price; addTo(usdByFamily, familyOf(row.model, cat), price);
   }
   if (cacheFile) {
     fs.mkdirSync(path.dirname(cacheFile), { recursive: true });
@@ -93,7 +100,7 @@ function globFiles(pattern) {
 }
 // -> { usd, cr, usdByFamily }: usd = the file at list price (livecost.resultUsd: each modelUsage model at its own price; no
 // modelUsage = its usage at the default model), cr from its usage, the family split from its modelUsage (keys = model ids)
-export function jsonSpendSince(patterns = [], sinceMs, { until = Infinity } = {}) {
+export function jsonSpendSince(patterns = [], sinceMs, { until = Infinity, cat = loadCatalogue() } = {}) {
   let cr = 0, usd = 0;
   const usdByFamily = {};
   for (const p of patterns) for (const f of globFiles(p)) {
@@ -103,7 +110,7 @@ export function jsonSpendSince(patterns = [], sinceMs, { until = Infinity } = {}
       const j = JSON.parse(fs.readFileSync(f, 'utf8').replace(/^﻿/, ''));
       cr += Number(j.usage?.cache_read_input_tokens) || 0; usd += resultUsd(j);
       for (const [model, u] of Object.entries(j.modelUsage || {})) {
-        addTo(usdByFamily, familyOf(model), resultUsd({ usage: j.usage, modelUsage: { [model]: u } }));
+        addTo(usdByFamily, familyOf(model, cat), resultUsd({ usage: j.usage, modelUsage: { [model]: u } }));
       }
     } catch { /* torn / not a result json */ }
   }
