@@ -824,8 +824,7 @@ export function queuedAhead(o) {
     try { if (!runsOf(s).some(r => r.kind === 'run' && r.state === 'queued')) continue; rows = walkQueue(s, { now: o.now ?? Date.now(), act: null, fair: false, resources: o.resources || sampleResources }); } catch { continue; }
     for (const r of rows) {
       if (PRIORITIES.indexOf(r.priority ?? DEFAULT_PRIORITY) > mine && !r.main_fix) continue;   // work-order W6: no start passes a main fix
-      const rc = infoOf(readJson(queueSpecPath(s, r.id)) ?? {})?.caps ?? [];   // a typed executor's caps come with its entry (the queue spec's provider)
-      if (!rc.some(k => caps.includes(k))) continue;
+      if (!r.caps?.some(k => caps.includes(k))) continue;
       if (r.ready || (r.terms.length && r.terms.every(x => CAPACITY_TERM.test(x)))) out.push({ id: r.id, project: path.basename(s), priority: r.priority ?? DEFAULT_PRIORITY, position: r.position });
     }
   }
@@ -989,7 +988,8 @@ function queueImmediate(o) {
   if (dw) return { ...queueRun(rest), queued: true, why: dw };
   const ahead = queuedAhead(rest);
   if (ahead.length) return { ...queueRun(rest), queued: true, why: aheadWords(ahead) };
-  const refused = limitRefusal(rest.state, rest, { now: rest.now }) || accountRefusal(rest) || authGate(rest) || resourceGate(rest, rest.resources || sampleResources, inMergeSlot(rest, staleMs));
+  // gateDirectStart takes the canary once, after these checks.
+  const refused = limitRefusal(rest.state, rest, { now: rest.now }) || accountRefusal(rest) || resourceGate(rest, rest.resources || sampleResources, inMergeSlot(rest, staleMs));
   if (refused) return { ...queueRun(rest), queued: true, why: refused };
   try { return startRun(rest); } catch (e) { if (!(e instanceof RunRefused) || e.code !== 4) throw e; return { ...queueRun(rest), queued: true, why: e.message }; }
 }
@@ -1027,10 +1027,15 @@ function applyCollideAndClaim(o) {
   }
 }
 
-function spawnTrackedRun(o, info, claim, col, hbMs, staleMs) {
+function spawnTrackedRun(o, info, claim, col, hbMs, staleMs, now) {
   let lock = o.lock === false ? { file: null, files: [], refresh() {}, release() {} } : acquireTrees(o.locksDir, writeTrees(o), { run: 'pending', staleMs });
   try {
     if (isMergeWtSpec(o) && o.lock !== false) lock = handleOf([...lock.hs, acquireSlot(o, { run: 'pending', staleMs })]);
+    if (o.fromQueue) {
+      const pause = readPause(o.paused);
+      const held = holdsStarts(pause) ? pauseTerm(pause) : limitRefusal(o.state, o, { now }) || accountRefusal(o, now);
+      if (held) throw new RunRefused(held, 3);   // changed during acquisition: keep the row without blocking its cap
+    }
     capCheck(o, staleMs);
     if (!o.fromQueue) shareCheck(o, staleMs);
     if (isMergeWtSpec(o)) prepareMergeWt(o);
@@ -1072,8 +1077,11 @@ function spawnTrackedRun(o, info, claim, col, hbMs, staleMs) {
 
 export function startRun(o) {
   if (!o.fromQueue) heldRefusal(o.state, o.lane, o.caller);
-  const caller = o.caller;
-  o = limitFallback(mergeSpec(withFloor(landingPriority(checkPriority(noCaller(o))))), { now: o.now });
+  return startResolved(limitFallback(mergeSpec(withFloor(landingPriority(checkPriority(noCaller(o))))), { now: o.now }), o.caller, o.now);
+}
+
+// A fill has already selected its route. Never re-default it or choose a second fallback after admission.
+function startResolved(o, caller, now) {
   if (o.resumeOf && o.collide_prompt) { const { collide_prompt: cp, promptText: pt, ...r } = o; o = pt === cp ? r : { ...r, promptText: pt }; }
   duplicateCheck(o);
   busyDoor({ ...o, caller });
@@ -1093,7 +1101,7 @@ export function startRun(o) {
   if (cc.queued) return cc.queued;
   o = cc.o;
   if (o.lock === false && o.kind !== 'checkin') helperLockCheck(o);
-  return spawnTrackedRun(o, info, cc.claim, cc.col, hbMs, staleMs);
+  return spawnTrackedRun(o, info, cc.claim, cc.col, hbMs, staleMs, now);
 }
 
 // META-AUTONOMY R1 cause 3 (DEC-92 / 94: meta-adopt A1 queued twice from two worktrees; the per-worktree writer gate cannot see it): a
@@ -1137,7 +1145,7 @@ export const queueSpecPath = (state, run) => path.join(state, 'runs', run + '.qu
 //    STATUS are paths derived from the state dir; their existence / content is read at each fill, so they never go stale.
 //  - PER-RUN, kept as queued: executor, lane, brief, worktree, notes, stage, round, after / inputs, priority, parent / via,
 //    the flags the dispatcher gave (refill.explicit: --model / --effort / --agent / --class), budget_min, the state / locks dirs.
-// Not refreshed (machine.json, rarely changed): exe, git_ledger. The queue spec keeps NO copy of the budget: queueRun names
+// Not refreshed (machine.json, rarely changed): machine harness paths, git_ledger. The queue spec keeps NO copy of the budget: queueRun names
 // the file (the caller's budget_file, else this install's local/budget.json) and drops the object, so every fill reads the file. A file
 // that is gone = {} (as `norn run` reads it); one that does not parse holds the run this pass (a term), never a launch on a guess.
 export const machineBudgetFile = (env = process.env) => path.join(metaRoot(env), 'local', 'budget.json');
@@ -1320,7 +1328,7 @@ function fillPass(state, now, resources, authProbe) {
     withdraw,
     hold,
     start: (q, spec) => {
-      try { return startRun({ ...atFill(spec), fromQueue: q.id }); } catch (e) { if (e instanceof ClaimHeld) noteClaimHold(state, q.id, e); throw e; }   // RM-46 S2b: stays queued, the digest names the holder
+      try { return startResolved({ ...spec, fromQueue: q.id }, undefined, now); } catch (e) { if (e instanceof ClaimHeld) noteClaimHold(state, q.id, e); throw e; }   // RM-46 S2b: stays queued, the digest names the holder
     },
     started(q, next) {
       record(state, { kind: 'run', ev: 'fill', id: q.id, by: 'launcher', data: { next: next.run } });
@@ -1513,12 +1521,18 @@ function walkQueue(state, { now = Date.now(), act = null, resources = sampleReso
     if (q.not_before && Date.parse(q.not_before) > now) row.terms.push(`not_before ${q.not_before}`);
     let spec = readJson(queueSpecPath(state, q.id));
     if (!spec) { gone('queue spec missing'); continue; }
-    try { spec = { ...spec, budget: liveBudget(spec) }; } catch (e) { row.terms.push(e.message); continue; }   // GAP-2: caps, usage guard, floor of NOW
-    spec = limitFallback(spec, { now, limits: (L ??= openLimits(state, { now })) });   // model-limits S1: the caps and gates of the executor it would start on
+    try {
+      spec = withFloor(atFill({ ...spec, budget: liveBudget(spec) }));
+      spec = limitFallback(spec, { now, limits: (L ??= openLimits(state, { now })) });
+      launchable(spec);
+      if (infoOf(spec).harness === 'cli') buildCommand(spec);   // a mode or a required argument may have disappeared
+    } catch (e) { row.terms.push(e.message); continue; }
+    row.executor = spec.executor; row.model = spec.model; row.effort = spec.effort;
     { const lw = leaderRefusal({ ...spec, now }); if (lw) { if (leaderGone(lw)) { gone(lw); continue; } row.terms.push(lw); } }   // merge-slot: never shown as held by a cap / the CPU
     const paused = readPause(spec.paused);   // RM-37: Hold the queue / Pause everything hold every queued run; Pause check-ins none
     if (holdsStarts(paused)) row.terms.push(pauseTerm(paused));
     const info = infoOf(spec), caps = info?.caps || [], staleMs = spec.staleMs ?? STALE_MS;
+    row.caps = caps;
     row.account = onAccount(info);   // GAP-1 (holds.mjs): "every queued Claude run held" counts the rows the usage guard applies to
     const usage = accountRefusal(spec, now);
     if (usage) row.terms.push(`usage: ${usage}`);

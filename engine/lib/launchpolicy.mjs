@@ -9,7 +9,8 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { loadProject } from './config.mjs';
 import { withDefaults, merged, laneMatch, WORK_CLASSES } from './policy.mjs';
-import { isTyped, agentFiles } from './executors.mjs';
+import { isTyped, agentFiles, executorInfo, typedExe } from './executors.mjs';
+import { presetExe } from './presets.mjs';
 import { defaultModel, modelInfo, codexModels, BUILT_IN } from './models.mjs';
 import { frontOf } from './instrchecks.mjs';
 import { readJsonS as readJson } from './fsnap.mjs';
@@ -261,8 +262,18 @@ export function launchParts({ project, budget = {}, executor, lane, explicit = {
     memory, env: memoryEnv(xc.env, memory),   // META-PRACTICE-P1: auto memory per role
     agent, model: explicit.model || row.model || xc.model || defaultModel(executor, { project, budget }).model, effort: explicit.effort || row.effort || xc.effort || defEffort, cls: explicit.class,
     fromRow: rowParts.length ? { class: explicit.class, parts: rowParts } : undefined,   // always a key: a fill overwrites the queue-time source
-    workPolicy: { executors: pol.executors, critical_lanes: pol.critical_lanes }, provider: prov, refusal: needsRefusal(needs, project?.policy, lane),
+    workPolicy: { executors: pol.executors, critical_lanes: pol.critical_lanes }, provider: prov,
+    refusal: xc.enabled === false ? `executor ${executor} is disabled in ${project.name}'s project.json` : needsRefusal(needs, project?.policy, lane)
+      || (executorInfo(executor, prov)?.harness === 'claude' ? agentRefusal(agent, { claudeDir, worktree, project }) : null),
   };
+}
+
+// A CLI entry owns its executable and arguments together. Account harnesses use the machine's executable.
+export function launchExe(executor, provider, machine, env) {
+  if (!provider?.preset) return provider ? typedExe(provider, machine) : machine?.[executorInfo(executor)?.harness]?.exe;
+  const exe = presetExe(provider, env);
+  if (!exe) throw new Error(`executor ${executor}: preset ${provider.preset}: exe ${provider.exe} is not detected (not on PATH) - install it or set executors.${executor}.exe`);
+  return exe;
 }
 
 /** what a queued spec keeps to resolve its parts again at fill: the files read + the explicit flags (undefined = none given) */
@@ -284,9 +295,12 @@ export function resolveAtFill(spec) {
   const { provider, refusal, ...parts } = p;
   if (refusal) throw new Error(refusal);
   if (spec.provider && !provider) throw new Error(`executor ${spec.executor} is no longer a typed executor in ${project.file}`);
+  if (executorInfo(spec.executor, spec.provider)?.harness !== executorInfo(spec.executor, provider)?.harness) throw new Error(`executor ${spec.executor} changed harness in ${project.file}`);
+  const exe = provider?.type === 'cli' ? launchExe(spec.executor, provider) : spec.exe;
   const bf = spec.budget_file;
+  const { floor: _floor, limitFallback: _fallback, ...base } = spec;   // the walk applies today's floor and fallback
   return {
-    spec: { ...spec, ...parts, ...(spec.provider ? { provider } : {}) },
+    spec: { ...base, ...parts, exe, provider },
     at_fill: { from: [project.file, ...(bf && fs.existsSync(bf) ? [bf.replace(/\\/g, '/')] : [])], parts: FILL_PARTS,
       explicit: Object.keys(EXPLICIT).filter(k => r.explicit?.[k] !== undefined) },
   };

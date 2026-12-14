@@ -13,11 +13,9 @@ import { parseInputs } from '../../lib/after.mjs';
 import { loadRoadmap } from '../../lib/roadmap.mjs';
 import { stuckRefusal } from '../../lib/stuck.mjs';
 import { lookItemsFor, lookBriefRefusal } from '../../lib/look.mjs';
-import { typedExe, executorInfo } from '../../lib/executors.mjs';
-import { launchParts, refillOf, agentRefusal } from '../../lib/launchpolicy.mjs';
+import { launchParts, launchExe, refillOf } from '../../lib/launchpolicy.mjs';
 import { launchArgsRefusal, modelOfferNote } from '../../lib/launchargs.mjs';
 import { loginCommand, authClassOf, readAuth } from '../../lib/authguard.mjs';
-import { presetExe } from '../../lib/presets.mjs';
 import { running } from '../../lib/procs.mjs';
 import { overlapOn } from '../../lib/overlap.mjs';
 import { quietFlag } from '../../lib/tick.mjs';
@@ -98,7 +96,6 @@ export function runSpec(flags, env, { project, state, locks, prev }) {
   const budget = flags.budget || fs.existsSync(bf) ? readJsonFile(bf) : {};
   const xc = project?.executors?.[ex] || {};
   if (flags.class !== undefined && !Object.hasOwn(CLASS_LABELS, flags.class)) throw new RunError(`--class ${JSON.stringify(flags.class)}: want ${Object.keys(CLASS_LABELS).join(' | ')}`);
-  if (xc.enabled === false) throw new RunError(`executor ${ex} is disabled in ${project.name}'s project.json`);
   const late = s => (s ? expandLate(s, { lane: flags.lane }) : undefined);
   // META-QUEUE-SPEC R1: the policy-derived parts (memory, profile, model / effort / agent, class table) - the fill resolves them again
   // RM-b-87 S10: a part not given comes from the stage's earlier run (prev: runs.stageChoice), kept as explicit so the fill never
@@ -108,11 +105,8 @@ export function runSpec(flags, env, { project, state, locks, prev }) {
   const claudeDir = machine?.claude?.config_dir || path.join(os.homedir(), '.claude'), wt = callerPath(flags.worktree) || late(project?.lane_defaults?.worktree);
   const parts = launchParts({ project, budget, executor: ex, lane: flags.lane, explicit, claudeDir, worktree: wt, brief: callerPath(flags.brief) }), prov = parts.provider;
   if (parts.refusal) throw new RunError(parts.refusal);   // context-breakdown S4: a Needs: mcp the policy does not cover
-  const harnessClaude = ex === 'claude' || (prov && executorInfo(ex, prov)?.harness === 'claude');
-  const noAgent = harnessClaude ? agentRefusal(parts.agent, { claudeDir, worktree: wt, project }) : null;
-  if (noAgent) throw new RunError(noAgent);
-  if (prov?.preset && !presetExe(prov, env)) throw new RunError(`executor ${ex}: preset ${prov.preset}: exe ${prov.exe} is not detected (not on PATH) - install it or set executors.${ex}.exe`);
-  const exe = prov?.preset ? presetExe(prov, env) : prov ? typedExe(prov, machine) : machine?.[executorInfo(ex)?.harness]?.exe;
+  let exe;
+  try { exe = launchExe(ex, prov, machine, env); } catch (e) { throw new RunError(e.message); }
   const cadence = project?.policy?.cadence || {};
   const o = {
     state, locksDir: locks, executor: ex, lane: flags.lane, brief: callerPath(flags.brief), project: project?.name,
