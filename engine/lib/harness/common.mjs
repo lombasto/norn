@@ -12,10 +12,13 @@ export const DONE_LINE = `End with \`norn done\` (done) or \`norn done --outcome
 export const LANDING_DONE_LINE = 'End with `norn done` (done) or `norn done --outcome stopped --why "<why>"` (a landing run never hands off: what you cannot finish, abort the merge and end stopped): that records your outcome; a run that does not run it ends no-result.';
 // landing: the caller's isLandingStage(stage) (runs.mjs) - this module cannot import usageguard.mjs (its billing -> livecost chain loads
 // harness/claude.mjs, which reads HEADLESS_CORE from here at load)
-export function prompt({ brief, worktree, resumes = 0, handoffFile, landing = false }) {
-  let p = `Read the brief ${brief} and execute it exactly. Your worktree is ${worktree}. You run headless: no one answers questions. ${(landing ? LANDING_DONE_LINE : DONE_LINE).replace(/`/g, '')}`;
-  if (resumes > 0) p += ` AUTO-RESUME (${resumes}) after the previous agent's hand-off: ${handoffFile ? `read its hand-off ${handoffFile} first, then the files its Read-next list names; re-read other files only when a step needs them; continue from its exact next step` : 'continue the brief'}; re-check the worktree HEAD + git status before your first commit.`;
-  return p;
+export function prompt({ brief, worktree, resumes = 0, handoffFile, landing = false, promptText }) {
+  const p = promptText ?? `Read the brief ${brief} and execute it exactly. Your worktree is ${worktree}. You run headless: no one answers questions. ${(landing ? LANDING_DONE_LINE : DONE_LINE).replace(/`/g, '')}`;
+  // A pause spends no automatic retry. The launcher may already have rendered this instruction before adding warnings.
+  if (!handoffFile) return p;
+  const read = `read its hand-off ${handoffFile} first, then the files its Read-next list names; re-read other files only when a step needs them; continue from its exact next step`;
+  if (p.includes(read)) return p;
+  return `${p} ${resumes > 0 ? `AUTO-RESUME (${resumes})` : 'RESUME'} after the previous agent's hand-off: ${read}; re-check the worktree HEAD + git status before your first commit.`;
 }
 
 // Windows caps a whole command line at 32 767 chars (`spawn ENAMETOOLONG`, solve-shack RUN-140: a slop resume prompt of thousands of
@@ -29,8 +32,8 @@ export const promptFile = dir => path.join(dir, 'prompt.md');
 // Codex and configurable CLIs consume the brief itself. Only supervised runs have a result dir; probes, replays
 // and queue validation supply their own input. Keep an ordinary brief as-is and compose additions in a run-local file.
 export function briefInput(o, stdin) {
-  if (!o.resultDir || (o.promptText == null && !o.handoffFile && !o.resumes)) return { brief: o.brief, fields: {} };
-  const input = `${o.promptText ?? prompt(o)}\n\nFull brief (included here; no need to reopen it):\n${fs.readFileSync(o.brief, 'utf8')}`;
+  if (!o.resultDir || (o.promptText == null && !o.handoffFile)) return { brief: o.brief, fields: {} };
+  const input = `${prompt(o)}\n\nFull brief (included here; no need to reopen it):\n${fs.readFileSync(o.brief, 'utf8')}`;
   return { brief: promptFile(o.resultDir), fields: stdin ? { input } : { input, input_via: 'file' } };
 }
 export function promptArg(text, { brief, fileIn } = {}) {

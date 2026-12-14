@@ -18,7 +18,7 @@ function command(o) {
   const mode = modeOf(o, 'agy', caps);
   if (o.mcp) throw new Error('agy attaches MCP servers by config, not per run: norn harness install --family agy');
   // RM-b-121: agy's -p takes the prompt as its value, so a long one is a file it reads (fileIn), never a bare -p with stdin
-  const p = promptArg(o.promptText ?? prompt(o), { brief: o.brief, fileIn: o.resultDir ?? null });
+  const p = promptArg(prompt(o), { brief: o.brief, fileIn: o.resultDir ?? null });
   const modeArgs = mode === 'read-only' ? ['--mode', 'plan'] : ['--dangerously-skip-permissions'];
   const effort = o.effort && !EFFORT_SUFFIX.test(String(o.model || '')) ? ['--effort', o.effort] : [];
   const dirs = [...new Set([o.worktree, ...(o.addDirs || []), ...(p.fields.input_via ? [o.resultDir] : [])].filter(Boolean))];

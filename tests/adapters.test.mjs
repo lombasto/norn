@@ -7,7 +7,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { buildCommand } from '../engine/lib/runs.mjs';
+import { buildCommand, queueSpecPath } from '../engine/lib/runs.mjs';
+import { pauseRun, resumeRun } from '../engine/lib/pause.mjs';
+import { record, loadState } from '../engine/lib/records.mjs';
 import { probeCommand } from '../engine/lib/probe.mjs';
 import { ADAPTERS, adapterFor } from '../engine/lib/harness/index.mjs';
 import { BASE, CASES, PROBES, MACHINE, GROK, stable } from './helpers/command-matrix.mjs';
@@ -117,6 +119,32 @@ test('the run prompt (oh-handoff S8): a hand-off names its Read-next list; a lan
     assert.match(p({ stage }), /a landing run never hands off: what you cannot finish, abort the merge and end stopped/, stage);
   }
   assert.match(p({ resumes: 1, handoffFile: '/s/H.md' }), /read its hand-off \/s\/H\.md first, then the files its Read-next list names; re-read other files only when a step needs them/);
+  assert.doesNotMatch(p({ resumes: 1 }), /previous agent's hand-off/);
+});
+
+test('a first-session pause queues its hand-off without spending an automatic retry, even with an existing prompt', () => {
+  const state = tmp(), brief = path.join(state, 'brief.md'), handoff = path.join(state, 'handoff.md');
+  fs.writeFileSync(brief, 'The task'); fs.writeFileSync(handoff, '## Read next\n- none\n');
+  const spec = { state, worktree: state, locksDir: path.join(state, 'locks'), lane: 'demo', brief, executor: 'claude', exe: 'inert',
+    model: 'm', effort: 'high', resumes: 0, policy: { auto_resume_max: 2 }, budget: {}, promptText: 'Check the evidence.' };
+  const run = record(state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane: spec.lane, worktree: state, brief } }).id;
+  fs.mkdirSync(path.join(state, 'runs'), { recursive: true });
+  fs.writeFileSync(path.join(state, 'runs', `${run}.spec.json`), JSON.stringify(spec));
+  const { mail } = pauseRun(state, { run, by: 'owner' });
+  record(state, { kind: 'run', ev: 'end', id: run, by: 'launcher', data: { exit: 0, outcome: 'handoff', paused: { mail }, handoff } });
+  const { next } = resumeRun(state, { run, by: 'owner' }), q = JSON.parse(fs.readFileSync(queueSpecPath(state, next), 'utf8'));
+  assert.equal(loadState(state).items[run].resume.count, 0);
+  assert.deepEqual([q.resumes, q.policy.auto_resume_max, q.handoffFile], [0, 2, handoff]);
+  const resultDir = path.join(state, 'results', next);
+  for (const executor of ['claude', 'agy', 'codex-sol', 'custom']) {
+    const c = buildCommand({ ...q, resultDir, executor, ...(executor === 'custom' ? { provider: GROK } : {}) });
+    const text = c.input ?? at(c.args, '-p');
+    assert.ok(text.includes(spec.promptText) && text.includes(`read its hand-off ${handoff} first`), executor);
+    assert.doesNotMatch(text, /AUTO-RESUME/);
+    const again = buildCommand({ ...q, executor: 'claude', promptText: `${text}\nA new warning.` });
+    assert.equal(at(again.args, '-p').split(handoff).length, 2);
+  }
+  assert.ok(at(buildCommand({ ...q, promptText: undefined }).args, '-p').includes(`read its hand-off ${handoff} first`));
 });
 
 // settings-models S4: models(o) = the command that lists a login's models without a turn; parseModels = its answer (fixtures cut from 2026-11-30)
