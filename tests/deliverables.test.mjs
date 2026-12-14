@@ -129,11 +129,11 @@ test('lane-outputs item 6: every PR of a deliverable, newest first, with the Git
 });
 
 test('land-reuse (DEC-b-56): a PR merged or closed before a newer DONE is history, not the row\'s PR: the row is landable and why_not claims no open PR', () => {
-  const { repo } = fixture();
+  const { repo, b } = fixture();
   const state = tmp('state'), p = { ...project(repo, tmp('doors')), state };
-  const id = mkDlv(state, { repo, branch: 'fix/b', delivers: 'docs b', done_utc: at(-48).toISOString(), lane: 'b' }).id;
+  const id = mkDlv(state, { repo, branch: 'fix/b', tip: b, delivers: 'docs b', done_utc: at(-48).toISOString(), lane: 'b' }).id;
   const url = n => `https://github.com/o/r/pull/${n}`, prEv = (n, h) => record(state, { kind: 'deliverable', ev: 'pr', id, by: 'launcher', data: { url: url(n), number: n } }, { now: () => at(h), views: false });
-  const ans = { [url(60)]: { state: 'MERGED', mergedAt: at(-39).toISOString() } }, gh = args => ({ code: 0, out: JSON.stringify(ans[args[2]]) });
+  const ans = { [url(60)]: { state: 'MERGED', headRefOid: b, mergedAt: at(-39).toISOString() } }, gh = args => ({ code: 0, out: JSON.stringify(ans[args[2]]) });
   prEv(60, -40);
   latchMerged(state, { project: p, gh, nowMs: NOW - 38 * 3600e3 });
   const row = () => deliverablesView({ stateDir: state, project: p, now: NOW }).rows[0];
