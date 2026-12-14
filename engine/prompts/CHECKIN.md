@@ -45,6 +45,7 @@ Controller hand-off: start no new step past ~270k; hand off at ~300k; never past
   (the lane is parked by it; two or more options need `--recommend` or `--no-recommend "<why>"`, owner-only too). Options: list every real alternative - 3-4 where they exist; never trim to the default plus one, never
   pad with a fake one. A Q built from a plan / notes / brief section: `--from-source "<file>#<section>"` copies every alternative it
   names verbatim and records the source; an `--option` you add beside it is marked added by you. Never block, never wait for an answer. A taste / owner pick gets `--owner-only`: no check-in rules it.
+  An unshaped Q (a run's ask posted with no options: "unshaped" in the digest's questions) is yours first: the Inbox hides it from the owner until it has options, 24 h at most. Give it 2-4 options with a pick and each one's cost and why (`META rec reply Q-n --text T --option "a|..|cost" --recommend "<key>|<why>"`), rule it (not owner-only), or, when it is no question (a follow-up, a reminder, a note), withdraw it: `META rec withdraw Q-n --why W`.
   The body (F) is short markdown the Inbox renders: one lead sentence, then one bullet per fact. Write ids bare (RUN-146, Q-4, a
   lane name: the Inbox links them); backticks only for code (a command, a path); a number with its unit; a change as "a -> b". Example:
 
