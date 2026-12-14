@@ -18,6 +18,15 @@ import { crossings, crossingsAsync } from '../engine/lib/advisory.mjs';
 import { slopHist, histFile } from '../engine/lib/slophist.mjs';
 
 const n = k => Array.from({ length: k }, (_, i) => i);
+// CI-49200816969: the 390 px rows went red once on the Windows runner only (457) and never here, so over 390 the row names its widest
+// boxes in the test log before the assert fails. Page side: null when it fits, else one JSON line (at most 1500 chars); it never throws
+const WIDE_EXPR = `(() => { try { const W = 390, de = document.documentElement; if (de.scrollWidth <= W) return null;
+  const wide = [...document.body.querySelectorAll('*')].map(e => [e, e.getBoundingClientRect()]).filter(([e, r]) => r.right > W || e.scrollWidth > e.clientWidth).sort((a, b) => b[1].right - a[1].right).slice(0, 8)
+    .map(([e, r]) => { const cs = getComputedStyle(e); return { tag: e.tagName.toLowerCase(), id: e.id, cls: String(e.className?.baseVal ?? e.className ?? '').slice(0, 40), left: Math.round(r.left), right: Math.round(r.right), width: Math.round(r.width), pos: cs.position, ws: cs.whiteSpace, text: (e.textContent || '').trim().slice(0, 30) }; });
+  return JSON.stringify({ scrollWidth: de.scrollWidth, innerWidth, ready: document.readyState, fonts: document.fonts.status, loading: !!document.querySelector('#slop-sub-loading'), sub: document.querySelector('#slop-subs [aria-pressed=true]')?.dataset.sub ?? null, wide }).slice(0, 1500);
+} catch (e) { return JSON.stringify({ error: 'wide read threw: ' + e }); } })()`;
+// the read failing (no answer in time) is said in the log too; the caller's assert runs after it either way, so a failed read is never a pass
+const sayWide = async (pg, t) => { const line = await pg.ev(WIDE_EXPR).catch(e => JSON.stringify({ error: `wide read failed: ${e.message}` }).slice(0, 1500)); if (line) t.diagnostic(`wide page: ${line}`); };
 /** a Guard view as guardOf builds it: 100 rows, 12 of them rules rows */
 function bigGuard() {
   const rows = n(100).map(i => ({ id: `A-${i}`, type: i < 12 ? 'rules' : 'instructions', severity: i < 30 ? 'medium' : 'low', new: i < 3, why: `why ${i}`, surface: 's',
@@ -138,7 +147,7 @@ test('RM-42 S2 row 5: a summary that changes after the By age paint repaints the
   assert.doesNotMatch(html, /id="slop-structure/);
 });
 
-test('RM-42 S2 row 5: at 390 px Slop > By age shows the structure chart and nothing scrolls sideways', { skip: skipWhy, timeout: 180000 }, async () => {
+test('RM-42 S2 row 5: at 390 px Slop > By age shows the structure chart and nothing scrolls sideways', { skip: skipWhy, timeout: 180000 }, async t => {
   const f = await fixture(); let pg;
   try {
     fs.mkdirSync(path.join(f.pa.state, 'slop'), { recursive: true });
@@ -150,6 +159,7 @@ test('RM-42 S2 row 5: at 390 px Slop > By age shows the structure chart and noth
     // instruction scan landing moves the summary's sig, the row above) repaints the loading mark between two reads (CI-48418615902)
     const seen = JSON.parse(await pg.until(`document.querySelector('#slop-structure') && document.querySelector('#slop-structure-now') && JSON.stringify({ now: document.querySelector('#slop-structure-now').textContent, w: document.documentElement.scrollWidth })`, 60000));
     assert.match(seen.now, /488 of 16,974 functions over a cap/);
+    await sayWide(pg, t);
     assert.equal(seen.w, 390, 'no sideways scroll on a phone');
   } finally { await pg?.close(); await f.done(); }
 });
@@ -256,7 +266,7 @@ test('every page of the bar and the More sheet paints on its first visit: no "Re
   } finally { await pg.close(); await f.done(); }
 });
 
-test('the chosen sub-view lives in the URL: a shared link lands on it, a tap pushes it, Back returns, reload keeps it', { skip: skipWhy, timeout: 180000 }, async () => {
+test('the chosen sub-view lives in the URL: a shared link lands on it, a tap pushes it, Back returns, reload keeps it', { skip: skipWhy, timeout: 180000 }, async t => {
   const f = await fixture(); let pg;
   try {
     pg = await openPage([390, 844]);
@@ -274,6 +284,7 @@ test('the chosen sub-view lives in the URL: a shared link lands on it, a tap pus
     assert.match(await pg.ev('location.search'), /[?&]sub=rules/);
     await pg.go(`${f.url}/${await pg.ev('location.search')}`);
     assert.ok(await painted('rules'), 'reload keeps it');
+    await sayWide(pg, t);
     assert.equal(await pg.ev('document.documentElement.scrollWidth'), 390, 'no sideways scroll on a phone');
   } finally { await pg?.close(); await f.done(); }
 });
