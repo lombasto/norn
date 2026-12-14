@@ -84,6 +84,25 @@ function dirWhy(wt, entry, dir, git) {
   return ls === null ? 'git could not list its files' : ls.trim() ? 'git tracks files in it' : null;
 }
 
+const nameOf = l => l.data.name ?? l.id.slice(2);
+// every lane record that names one worktree (recs, its path key k) must pass: nothing keeps two from naming one path (lanenew.mjs derives
+// it from the name; an id of the solo form L:x and the synced form L:<home>/x share it) -> { last: the first record's, why | null }
+function worktreeWhy(x, recs, k, own, now, idleHours) {
+  const cs = recs.map(m => { const n = nameOf(m), l = x.items[m.id], last = lastActive(l, Object.values(x.items).filter(r => r.kind === 'run' && r.data?.lane === n)); return { n, last, why: laneWhy(own, l, k, x.st.get(n), now, last, idleHours) }; });
+  const bad = cs.find(c => c.why);
+  return { last: cs[0].last, why: !bad ? null : bad === cs[0] ? bad.why : `lane ${bad.n} names this worktree too: ${bad.why}` };
+}
+// one existing folder's row: sized (by the tick only when it is about to go: the walk is the pass's cost), with apply removed and logged
+function folderStep(p, r, dir, { apply, by, now, size, idleHours }) {
+  if (!isLink(dir) && (idleHours === null || !r.why)) Object.assign(r, size(dir));
+  if (r.why) return r;
+  r.act = 'goes';
+  if (!apply) return r;
+  try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) { return Object.assign(r, { act: 'partly', code: e.code ?? 'ERROR' }); }   // a file in use: this folder stays partly removed, the next goes on
+  r.act = 'removed';
+  fs.appendFileSync(logFile(p.state), JSON.stringify({ ts: new Date(now()).toISOString(), lane: r.lane, entry: r.entry, bytes: r.bytes, ...(r.more ? { more: true } : {}), by }) + '\n');
+  return r;
+}
 // load (the state read) and size (the folder walk) are injectable so a test can count or fail them; until = the time cap (tickPrune)
 export function prunePlan(p, { name = null, apply = false, by, now = () => Date.now(), git = makeGit(), states = world => lanesState(world, { all: true }), load = loadState, size = dirSize, idleHours = null, until = Infinity } = {}) {
   if (apply && !by) throw new PruneError('a removal names the role that runs it: no by given');   // before any read: no log line without a role
@@ -92,7 +111,7 @@ export function prunePlan(p, { name = null, apply = false, by, now = () => Date.
   const read = () => { const items = load(p.state).items; return { items, st: new Map(states(laneWorld(p.state, { now: now(), policy: lanePolicy(p.policy) })).map(s => [s.lane, s])) }; };
   let w = read();
   const all = Object.values(w.items).filter(l => l.kind === 'lane' && l.data?.worktree), key = new Map(all.map(l => [l.id, pathKey(l.data.worktree)])), seen = new Set();
-  const lanes = all.filter(l => name === null || l.id === laneId(name, p.state)), nameOf = l => l.data.name ?? l.id.slice(2);
+  const lanes = all.filter(l => name === null || l.id === laneId(name, p.state));
   if (name !== null && !lanes.length) throw new PruneError(`no lane ${name} with a worktree in ${p.name}`);
   const rows = [], own = { root: pathKey(p.root), mq: pathKey(mergeConfig(p).scratch) }; let left = false;   // read once: a real path per lane costs
   for (const l0 of dirs.length ? lanes : []) {
@@ -101,26 +120,12 @@ export function prunePlan(p, { name = null, apply = false, by, now = () => Date.
     seen.add(k);
     const here = dirs.map(entry => ({ entry, dir: path.join(wt, entry) })).filter(x => fs.existsSync(x.dir) || isLink(x.dir));
     if (!here.length) continue;
-    // every lane record that names this worktree must pass: nothing keeps two from naming one path (lanenew.mjs derives it from the name;
-    // an id of the solo form L:x and the synced form L:<home>/x share it)
-    const check = x => {
-      const cs = [l0, ...all.filter(m => m !== l0 && key.get(m.id) === k)].map(m => { const n = nameOf(m), l = x.items[m.id], last = lastActive(l, Object.values(x.items).filter(r => r.kind === 'run' && r.data?.lane === n)); return { n, last, why: laneWhy(own, l, k, x.st.get(n), now(), last, idleHours) }; });
-      const bad = cs.find(c => c.why);
-      return { last: cs[0].last, why: !bad ? null : bad === cs[0] ? bad.why : `lane ${bad.n} names this worktree too: ${bad.why}` };
-    };
-    let c = check(w);
-    if (apply && !c.why) c = check(w = read());   // a lane that passes is checked again on a fresh read just before its folders go
+    const recs = [l0, ...all.filter(m => m !== l0 && key.get(m.id) === k)];
+    let c = worktreeWhy(w, recs, k, own, now(), idleHours);
+    if (apply && !c.why) c = worktreeWhy(w = read(), recs, k, own, now(), idleHours);   // a lane that passes is checked again on a fresh read just before its folders go
     for (const { entry, dir } of here) {
       if (now() >= until) { left = true; break; }   // the time cap: no new folder; the one removed before it is finished
-      const r = { lane, entry, path: fwd(dir), bytes: null, more: false, idle_h: c.last === null ? null : Math.floor((now() - c.last) / HOUR), act: 'kept', why: c.why ?? dirWhy(wt, entry, dir, git), code: null };
-      if (!isLink(dir) && (idleHours === null || !r.why)) Object.assign(r, size(dir));   // the tick walks only a folder about to go: the walk is its cost
-      rows.push(r);
-      if (r.why) continue;
-      r.act = 'goes';
-      if (!apply) continue;
-      try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) { Object.assign(r, { act: 'partly', code: e.code ?? 'ERROR' }); continue; }   // a file in use: this folder stays partly removed, the next goes on
-      r.act = 'removed';
-      fs.appendFileSync(logFile(p.state), JSON.stringify({ ts: new Date(now()).toISOString(), lane, entry, bytes: r.bytes, ...(r.more ? { more: true } : {}), by }) + '\n');
+      rows.push(folderStep(p, { lane, entry, path: fwd(dir), bytes: null, more: false, idle_h: c.last === null ? null : Math.floor((now() - c.last) / HOUR), act: 'kept', why: c.why ?? dirWhy(wt, entry, dir, git), code: null }, dir, { apply, by, now, size, idleHours }));
     }
     if (left) break;
   }
