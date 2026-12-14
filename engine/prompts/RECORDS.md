@@ -89,7 +89,10 @@ Each tick's STATUS.md gets a `## Records` block from `norn rec list --open`. CHE
 ledger line or withdraw it. The owner sees each closure in the record history and can `reopen`. The dashboard never decides.
 
 ## 3.7 Concurrency + integrity
-Lock = exclusive create of `records.lock` (`wx`), retry 25 ms, stale after 10 s (holder pid + ts inside); append one line with
+Lock = exclusive link of a complete `records.lock` (host, pid, start, timestamp and unique token), retry 25 ms.
+Only a confirmed dead local process permits takeover of an identified writer's lock. A live or foreign PID never
+expires by age. A timestamped anonymous marker expires after 10 s. Reapers serialize and recheck the exact record.
+While holding the lock, append one line with
 fsync; regenerate views atomically (temp + rename, the dashboard's `atomic()` today). A view whose hash differs from the last
 generated hash is NOT overwritten: the dashboard Inbox shows it as a needs-you item ("Let Norn take it back" = a .bak of the hand
 text, then regenerated; "Keep my version" = recorded in views/kept.json, never overwritten). Daily backup copy at the first tick after 00:00 UTC.

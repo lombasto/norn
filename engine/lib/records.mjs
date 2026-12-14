@@ -1,6 +1,8 @@
 // Records core (META-GENERAL-DESIGN section 3): append-only JSONL event logs, one validated writer, state = fold of events.
 // records.jsonl holds question / decision / directive / lane; runs.jsonl holds run (D3). Node built-ins only.
 import fs from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { runSteps, runStepsAsync } from './steps.mjs';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import os from 'node:os';
 import path from 'node:path';
@@ -547,14 +549,14 @@ export async function loadStateAsync(stateDir) {
   return joinFolds(fold(qa), withDwarves(fold(ru), crewDwarves(cw)));
 }
 
-// ---------- lock (exclusive link of a written record, retry 25 ms, stale after 10 s or at once when its holder pid on this host is gone) ----------
+// ---------- lock (exclusive link of a written record, retry 25 ms) ----------
 const sleepMs = ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 // dash-speed S2: a sleep blocks the whole dashboard (its budget is 0); the dashboard sets `dash`, then each sleep is counted for its
 // watcher (speedwatch.mjs) and on the request whose snapshot it ran in
 export const lockSleeps = { dash: false, n: 0 };
 // NORN-LOCK-DEAD-PID: the record names its holder on this machine (host, pid, the holder's start ms); a waiter breaks it at once when
 // the host is ours and that pid runs no more (a dashboard restart left home.lock: every publish stalled 2 min on the age rule). A running
-// pid - even a reused one - waits for staleMs as before, so a live holder's lock is never broken early; another host / no pid: age only.
+// pid - even a reused one - keeps the lock. A lock on another host cannot be proved dead here.
 const lockStart = Math.round(Date.now() - process.uptime() * 1000);
 // CI-47541145262: os.hostname() is a Winsock call on Windows (28 ms the first time, 0.3 ms after, 60x a kill(pid, 0)) and a lock wait
 // asked it twice per 25 ms retry: on a loaded windows-latest runner one call stalled the dashboard's loop 221 ms under a held records lock
@@ -579,54 +581,65 @@ export const holderWords = (text, now = Date.now()) => {
   return w.length ? `holder ${w.join(' ')}` : 'no holder record';
 };
 const lockBreakable = (text, staleMs) => {
-  if (deadHolder(text) !== null) return true;
   let r; try { r = JSON.parse(text); } catch { return false; }   // being written / removed
-  const ts = Date.parse(r?.ts); return Number.isFinite(ts) && Date.now() - ts > staleMs;
+  if (r?.host && Number.isInteger(r.pid) && r.pid > 0) return deadHolder(text) !== null;
+  const ts = Date.parse(r?.ts); return Number.isFinite(ts) && Date.now() - ts > staleMs;   // anonymous marker
 };
 // CI-48026662442: a lock appears with its record in one step - the record goes to a temp file beside it, then link() makes it the lock
 // (EEXIST while held: still one holder). writeFile(wx) opened the lock, then wrote it: the dash's async acquire stalled between the two
 // (the test's sync record() blocked its loop), and a holder killed there leaves the same empty lock - no rule breaks one (no pid, no ts),
 // so every writer failed "held > 60000 ms". The temp name is unique per attempt (this process's async acquires overlap) and ends in
 // .lock, so every rule that leaves locks out (the ledger walk and its .gitignore) leaves it out too
-let lockTmps = 0;
-const lockTmp = lockFile => `${lockFile}.${process.pid}-${++lockTmps}.lock`;
-const takeLock = lockFile => { const t = lockTmp(lockFile); try { fs.writeFileSync(t, lockRecord()); fs.linkSync(t, lockFile); } finally { try { fs.unlinkSync(t); } catch { /* not written */ } } };
-const takeLockAsync = async lockFile => { const t = lockTmp(lockFile), fp = fs.promises; try { await fp.writeFile(t, lockRecord()); await fp.link(t, lockFile); } finally { try { await fp.unlink(t); } catch { /* not written */ } } };
-export function withLock(lockFile, fn, { retryMs = 25, staleMs = 10000, timeoutMs = 60000 } = {}) {
-  const t0 = Date.now();
+// A live owner is the only possible remover of its generation. For a dead owner there
+// can be many reapers: serialize them and re-read under that lock. If a reaper dies,
+// its own lock is recoverable by the same rule, always in the same nesting order.
+function* releaseSteps(file, expected) {
+  try { if ((yield ['read', file, 'utf8']) === expected) yield ['unlink', file]; }
+  catch (e) { if (e.code !== 'ENOENT') throw e; }
+}
+function* acquireSteps(lockFile, opts, t0 = Date.now()) {
+  const { retryMs = 25, staleMs = 10000, timeoutMs = 60000 } = opts;
+  const token = randomUUID(), tmp = `${lockFile}.${token}.lock`;
   for (;;) {
+    const own = lockRecord({ token });
     try {
-      takeLock(lockFile);
-      break;
+      yield ['write', tmp, own, { flag: 'wx' }];
+      try { yield ['link', tmp, lockFile]; }
+      finally { try { yield ['unlink', tmp]; } catch { /* temp only */ } }
+      return own;
     } catch (e) {
       if (e.code !== 'EEXIST' && e.code !== 'EPERM' && e.code !== 'EACCES') throw e;
       let text = null;
-      try { text = fs.readFileSync(lockFile, 'utf8'); } catch { /* being written / removed */ }
-      if (text !== null && lockBreakable(text, staleMs)) { try { fs.unlinkSync(lockFile); } catch { /* someone else broke it */ } continue; }
+      try { text = yield ['read', lockFile, 'utf8']; } catch { /* being removed */ }
+      if (text !== null && lockBreakable(text, staleMs)) {
+        const guard = `${lockFile}.reap.lock`, key = yield* acquireSteps(guard, opts, t0);
+        try { yield* releaseSteps(lockFile, text); }
+        finally { yield* releaseSteps(guard, key); }
+        continue;
+      }
       if (Date.now() - t0 > timeoutMs) throw new RecordError(`lock busy: ${lockFile} (held > ${timeoutMs} ms; ${holderWords(text)})`, 1);
-      if (lockSleeps.dash) { lockSleeps.n++; const s = snap.getStore(); if (s) s.sleeps = (s.sleeps ?? 0) + 1; }
-      sleepMs(retryMs);
+      yield ['wait', retryMs];
     }
   }
-  heldLocks.add(lockFile);
-  try { return fn(); } finally { heldLocks.delete(lockFile); try { fs.unlinkSync(lockFile); } catch { /* already gone */ } }
 }
-/** withLock on fs.promises (the dash server's writes): the same lock file, retry, stale break and timeout; the wait is a timer */
-export async function withLockAsync(lockFile, fn, { retryMs = 25, staleMs = 10000, timeoutMs = 60000 } = {}) {
-  const t0 = Date.now(), fp = fs.promises;
-  for (;;) {
-    try { await takeLockAsync(lockFile); break; }
-    catch (e) {
-      if (e.code !== 'EEXIST' && e.code !== 'EPERM' && e.code !== 'EACCES') throw e;
-      let text = null;
-      try { text = await fp.readFile(lockFile, 'utf8'); } catch { /* being written / removed */ }
-      if (text !== null && lockBreakable(text, staleMs)) { try { await fp.unlink(lockFile); } catch { /* someone else broke it */ } continue; }
-      if (Date.now() - t0 > timeoutMs) throw new RecordError(`lock busy: ${lockFile} (held > ${timeoutMs} ms; ${holderWords(text)})`, 1);
-      await new Promise(r => setTimeout(r, retryMs));
-    }
-  }
-  heldLocks.add(lockFile);
-  try { return await fn(); } finally { heldLocks.delete(lockFile); try { await fp.unlink(lockFile); } catch { /* already gone */ } }
+function* lockSteps(file, opts) {
+  const own = yield* acquireSteps(file, opts);
+  heldLocks.add(file);
+  try { return yield ['work']; }
+  finally { heldLocks.delete(file); yield* releaseSteps(file, own); }
+}
+export function withLock(file, work, opts = {}) {
+  return runSteps(lockSteps(file, opts), { work, read: fs.readFileSync, write: fs.writeFileSync, link: fs.linkSync, unlink: fs.unlinkSync, wait(ms) {
+    if (lockSleeps.dash) { lockSleeps.n++; const s = snap.getStore(); if (s) s.sleeps = (s.sleeps ?? 0) + 1; }
+    sleepMs(ms);
+  } });
+}
+/** Dashboard writes use the same ownership protocol without blocking the event loop. */
+export function withLockAsync(file, work, opts = {}) {
+  const fp = fs.promises;
+  return runStepsAsync(lockSteps(file, opts), {
+    work, read: fp.readFile, write: fp.writeFile, link: fp.link, unlink: fp.unlink, wait: ms => new Promise(r => setTimeout(r, ms)),
+  });
 }
 
 // ---------- validation ----------
