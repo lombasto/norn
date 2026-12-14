@@ -47,6 +47,10 @@ test('(f) the prompt-file step on a long claude command: unchanged, the file on 
   const f = writeInput(c, dir);
   assert.equal(c.stdin, f); assert.equal(fs.readFileSync(f, 'utf8'), LONG); assert.ok(c.args[c.args.indexOf('-p') + 1].startsWith('--'));
 });
+test('codex keeps its form: the brief on stdin, no input, whatever the prompt', () => {
+  const c = buildCommand({ exe: 'codex', executor: 'codex-sol', brief: 'C:/b/brief.md', worktree: 'W', model: 'm', effort: 'e', lane: 'l', resultDir: 'C:/r', promptText: LONG });
+  assert.equal(c.stdin, 'C:/b/brief.md'); assert.equal(c.input, undefined);
+});
 
 test('a run whose prompt is over 40 000 chars starts and its executor receives the whole text (fake executor, on stdin)', async () => {
   const t = mkTmp('meta-longprompt-'), state = path.join(t, 'state', 'demo'), locks = path.join(t, 'state', 'locks'), wt = path.join(t, 'wt'), notes = path.join(t, 'NOTES.md');
