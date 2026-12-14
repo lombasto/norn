@@ -375,13 +375,15 @@ function doneChecklist(spec, stated, run, out) {
 // refused here, where one turn of the worker fixes it: one line per miss (the file's name and line), no result, exit 7. AS2: the asks are
 // exactly the ones the launcher would post for this run now (runasks.mjs runAsks: every file of the notes folder the run wrote, less what
 // the lane has on record), never a second reading. stopped / handoff print the same words and write the result: a run stopping on a blocker must stop.
+// AS4 (RM-b-122): a ruling with no options is refused the same way: the owner would get a bare text box (a follow-up or a reminder is no choice)
 function doneAsks(state, run, outcome, out) {
-  const miss = runAsks(loadState(state).items, run).filter(({ a, opts }) => a.kind === 'ruling' && opts.length >= 2 && !a.no_rec && !opts.some(x => x.rec));
+  const miss = runAsks(loadState(state).items, run).filter(({ a, opts }) => a.kind === 'ruling' && (!opts.length || (opts.length >= 2 && !a.no_rec && !opts.some(x => x.rec))));
   if (!miss.length) return false;
   const words = w => (w.length > 80 ? `${w.slice(0, 79)}~` : w), refuse = outcome === 'done';
   for (const { a, opts: o, name } of miss) { const m = o.filter(x => x.marked).length;
-    out(`${run}${refuse ? ' DONE refused' : ''}: question "${words(a.words)}" (${name} line ${a.line}) has ${o.length} options and ${a.two_answers ? 'both a (recommended) option and a "No recommendation:" line: keep one' : m > 1 ? `${m} of them are marked: mark exactly one` : 'no recommended one'}.`); }
-  const how = 'Put (recommended) after the text of exactly one option, or write "No recommendation: <why>" in the question.';
+    out(`${run}${refuse ? ' DONE refused' : ''}: question "${words(a.words)}" (${name} line ${a.line}) has ${!o.length ? 'no options' : `${o.length} options and ${a.two_answers ? 'both a (recommended) option and a "No recommendation:" line: keep one' : m > 1 ? `${m} of them are marked: mark exactly one` : 'no recommended one'}`}.`); }
+  const how = [miss.some(x => x.opts.length) && 'Put (recommended) after the text of exactly one option, or write "No recommendation: <why>" in the question.',
+    miss.some(x => !x.opts.length) && 'A question with no options: give it 2 to 4 options with (recommended) after the text of one, or, if it is not a choice (a follow-up, a reminder, a note), move it out of the questions section to `## Found while reading`.'].filter(Boolean).join(' ');
   out(refuse ? `${how} No result written. Fix the notes and run \`norn done\` again, or end with \`norn done --outcome stopped --why "<the reason>"\`.` : `${how} (the result is written)`);
   return refuse;
 }

@@ -138,3 +138,17 @@ test('headcount over the runs at work and the named own executors answers as ove
   assert.deepEqual({ ...kept, at: null }, { ...all, at: null });
   assert.deepEqual(all.norn.own.map(o => o.name), ['gemini', 'grok'], 'an own executor with no run at work is still listed');
 });
+
+// AS4-r2: the strip's questions count leaves out an unshaped question (a run's ruling with no options, under 24 h) as the Inbox does
+test('AS4-r2 (a) the strip\'s questions: an unshaped and a shaped question count 1; a reply with options makes it 2; an unshaped one 25 h old counts', async () => {
+  const f = await fixture();
+  try {
+    const S = f.pa.state, n = async () => (await f.get(U)).data.strip.questions, ask = { run: 'RUN-5', kind: 'ruling' }, two = [{ key: 'a', text: 'oak' }, { key: 'b', text: 'pine' }];
+    const q = (options, ago = 0) => record(S, { kind: 'question', ev: 'create', by: 'checkin', data: { title: 'gen: Which wood for the shelf?', lane: 'gen', options, ask } }, { now: () => new Date(Date.now() - ago) }).id;
+    const base = await n(), id = q([]); q(two);
+    assert.equal(await n(), base + 1, 'the shaped one only');
+    record(S, { kind: 'question', ev: 'reply', id, by: 'checkin', data: { text: 'shaped', options: two, recommend: { key: 'a', why: 'it lasts' } } });
+    assert.equal(await n(), base + 2, 'shaped by a reply');
+    q([], 25 * 3600e3); assert.equal(await n(), base + 3, 'never hidden past 24 h');
+  } finally { await f.done(); }
+});
