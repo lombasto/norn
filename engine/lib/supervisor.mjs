@@ -13,6 +13,7 @@ import { record, RecordError, loadState } from './records.mjs';
 import { providerEnv, limitPatterns, authPatterns, executorInfo } from './executors.mjs';
 import { classifyAuth, markAuthDown, AUTH_REQUEUE_MAX, AUTH_RESUME_PROMPT } from './authguard.mjs';
 import { ADAPTERS, capsOf } from './harness/index.mjs';
+import { writeInput } from './harness/common.mjs';
 import { nudgeDue, nudgePrompt, NUDGE_AFTER_MIN, mailWaiting, raiseFlag, clearFlag } from './mail.mjs';
 import { buildCommand, hbPath, hbWriter, refreshLock, releaseLock, startRun, stopOrphans, RunRefused, classifyLimit, queueRun, fillAll, fillWords, autoResumeRefusal, resumeSpec, sweepLost, recordEnd, endFilePath, takesDwarf } from './runs.mjs';
 import { killTree } from './killtree.mjs';
@@ -171,9 +172,9 @@ Object.assign(env, { META_RUN_ID: run, META_RUN_STATE: path.resolve(state), META
 
 let cmd;
 try { cmd = buildCommand({ ...spec, result: RESULT, resultDir: RESULT_DIR }); } catch (e) { finish(null, null, String(e.message)); }
-// a prompt too long for the command line (common.mjs PROMPT_ARG_MAX): the executor reads it on stdin, from a file in the run's result dir
+// a prompt too long for the command line (common.mjs PROMPT_ARG_MAX): the executor reads it from a file in the run's result dir (writeInput)
 if (cmd?.input !== undefined) {
-  try { const f = path.join(RESULT_DIR, 'prompt.md'); fs.mkdirSync(RESULT_DIR, { recursive: true }); fs.writeFileSync(f, cmd.input); cmd.stdin = f; }
+  try { writeInput(cmd, RESULT_DIR); }
   catch (e) { finish(null, null, `prompt file not written: ${e.message}`); cmd = null; }
 }
 // NORN-WATCH S5 (DEC-683): the whole tree ends with the run - Windows: this supervisor enters a job before the executor is born

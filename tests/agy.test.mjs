@@ -11,6 +11,7 @@ import { BUILTIN, executorInfo, limitPatterns, authPatterns, runHarness } from '
 import { BUILT_IN, agyModels, defaultModel, modelInfo, routingModels, refreshCatalogue, loadCatalogue, sourceLines } from '../engine/lib/models.mjs';
 import { discover } from '../engine/lib/paths.mjs';
 import { installPlan } from '../engine/lib/harness.mjs';
+import { buildCommand } from '../engine/lib/runs.mjs';
 import { launchArgsRefusal, knownModels, knownEfforts } from '../engine/lib/launchargs.mjs';
 import { rowFor, launchParts } from '../engine/lib/launchpolicy.mjs';
 import { agentsTree, runTalked, agyInfo } from '../engine/lib/agents.mjs';
@@ -60,7 +61,7 @@ test('agy caps and command flags match recorded agy --help', () => {
   assert.equal(row.kind, 'builtin'); assert.equal(row.family, 'agy');
 });
 
-test('agy command: write, read-only, resume, long prompt stdin, effort suffix, no-tools and per-run mcp refused', () => {
+test('agy command: write, read-only, resume, effort suffix, no-tools and per-run mcp refused', () => {
   const a = adapterFor('agy');
   const base = { exe: 'C:/agy/agy.exe', brief: 'C:/wt/brief.md', worktree: 'C:/wt', model: 'gemini-4-neon', effort: 'high' };
   const w = a.command(base);
@@ -82,11 +83,33 @@ test('agy command: write, read-only, resume, long prompt stdin, effort suffix, n
   const suf = a.command({ ...base, model: 'gemini-4-neon-high', effort: 'high' });
   assert.ok(!suf.args.includes('--effort'), 'effort-suffixed model omits duplicate --effort');
 
-  const big = a.command({ ...base, promptText: 'x'.repeat(PROMPT_ARG_MAX + 10) });
-  assert.equal(big.input.length, PROMPT_ARG_MAX + 10);
-
   assert.throws(() => a.command({ ...base, mode: 'no-tools' }), /agy has no no-tools mode/);
   assert.throws(() => a.command({ ...base, mcp: { name: 'norn', command: 'node', args: [] } }), /norn harness install --family agy/);
+});
+
+// RM-b-121: `-p` takes the prompt as its value; a bare `-p` takes the next flag (`--model`) as the prompt and agy exits 2
+const after = (c, f) => c.args[c.args.indexOf(f) + 1];
+const AGY = { exe: 'C:/agy/agy.exe', brief: 'C:/wt/brief.md', worktree: 'C:/wt', model: 'gemini-4-neon', effort: 'high', resultDir: 'C:/state/results/RUN-1' };
+test('agy (a) a prompt of exactly PROMPT_ARG_MAX characters is the argument after -p, with no input', () => {
+  const t = 'a'.repeat(PROMPT_ARG_MAX), c = adapterFor('agy').command({ ...AGY, promptText: t });
+  assert.equal(after(c, '-p'), t); assert.equal(c.input, undefined);
+});
+test('agy (b) a prompt of PROMPT_ARG_MAX + 1 characters: the argument after -p is no flag', () => {
+  const c = adapterFor('agy').command({ ...AGY, promptText: 'b'.repeat(PROMPT_ARG_MAX + 1) });
+  assert.ok(!after(c, '-p').startsWith('-'), `after -p: ${after(c, '-p')}`);
+});
+test('agy (c) for each agent the launcher builds a non-empty argument after -p, for a short and a long prompt', () => {
+  const t = mkTmp('agy-launch-'), brief = path.join(t, 'brief.md'); fs.writeFileSync(brief, '# a made-up brief\n');
+  for (const agent of ['planner', 'implementer', 'runner']) for (const promptText of ['Fix the made-up widget.', 'c'.repeat(PROMPT_ARG_MAX + 445)]) {
+    const parts = launchParts({ project: {}, executor: 'agy', lane: 'demo', explicit: { agent }, worktree: t, brief });
+    const v = after(buildCommand({ ...AGY, ...parts, executor: 'agy', brief, worktree: t, promptText }), '-p');
+    assert.ok(v?.trim() && !v.startsWith('-'), `${agent} ${promptText.length}: after -p: ${v}`);
+  }
+});
+test('agy (d) an empty prompt and a prompt of spaces: the agy and the claude builder throw "empty prompt"', () => {
+  for (const family of ['agy', 'claude']) for (const promptText of ['', '   ']) {
+    assert.throws(() => adapterFor(family).command({ ...AGY, session_id: 's', lane: 'l', promptText }), /empty prompt/, `${family} ${JSON.stringify(promptText)}`);
+  }
 });
 
 test('agy parse, finalText, endData, streamEvents and live feed work on stream-json and single json', async () => {
