@@ -63,9 +63,8 @@ test('AS1 (j) the notes of (g) with --outcome stopped and --outcome handoff: the
   }
 });
 
-test('AS1 (k) not checked: no options, "None.", a STOPPED heading, a heading the launcher reads as ruled', () => {
-  for (const notes of ['# NOTES\n\n## Owner-only questions\n\n1. Should the shelf be painted later on, by hand.\n',
-    '# NOTES\n\n## Owner-only questions\n\nNone.\n',
+test('AS1 (k) not checked: "None.", a STOPPED heading, a heading the launcher reads as ruled (no options: AS4 (a))', () => {
+  for (const notes of ['# NOTES\n\n## Owner-only questions\n\nNone.\n',
     '# NOTES\n\n## STOPPED: the wood ran out\n\nWhich wood next?\n',
     ASK.replace('## Owner-only questions', '## Owner-only questions (Q-9)')]) {
     const fx = fixture(notes), r = done(fx);

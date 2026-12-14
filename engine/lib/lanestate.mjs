@@ -34,6 +34,7 @@ import { fwd } from './config.mjs';
 import { loadRoadmap } from './roadmap.mjs';
 import { nextStage } from './planned.mjs';
 import { actedOn, reviewKind } from './closure.mjs';
+import { shapeWaits } from './runasks.mjs';
 import { idNum, laneNameIn, homeOfId, holdOf, holdWho, hhmm, dayOf, loadState, homeOf, copyItems, archiveReads } from './records.mjs';
 
 const LIVE = ['queued', 'claimed', 'running'], QUEUED = ['queued', 'claimed'], BOOKKEEPING = ['withdrawn', 'filled'], SETTLED = ['landed', 'dropped', 'none'];
@@ -495,8 +496,9 @@ const ruledOf = c => {
 function byPark(c) {
   const { park } = c, who = byWho(park.by), pq = parkQ(c);
   c.parkSaid = true;
-  // only a question marked owner_only waits for you; a check-in rules any other (DIR-47): parked until it is ruled, the controller's move
-  if (pq?.state === 'open' && !pq.data?.owner_only) return c.out('parked', LANE_WORDS.set('Parked', who, `${pq.id} is ruled`, `"${pq.data.title}"`, 'then the next check-in applies it'), 'the controller', park.ts);
+  // only a question marked owner_only waits for you; a check-in rules any other (DIR-47): parked until it is ruled, the controller's move.
+  // AS4 (RM-b-122): an unshaped one (runasks.mjs shapeWaits) is the controller's too, until it has options
+  if (pq?.state === 'open' && (!pq.data?.owner_only || shapeWaits(pq, c.now))) return c.out('parked', LANE_WORDS.set('Parked', who, `${pq.id} is ruled`, `"${pq.data.title}"`, 'then the next check-in applies it'), 'the controller', park.ts);
   if (pq?.state === 'open') return c.out('waits-you', `Waits for you: ${pq.id} "${pq.data.title}"; parked by ${who} until you answer, then the next check-in applies it`, 'you', park.ts);
   if (pq?.state === 'answered') return c.out('applying', `Your ruling is being applied: you chose ${pq.answer?.choice ?? pq.answer?.text ?? '?'} on ${pq.id}; parked by ${who} until the next check-in applies it`, 'the check-in', lastEv(pq, ['answer']).ts);
   // LANE-TRUTH (the owner, 20 November; Q-b-122 b, DEC-b-328): a lane its check-in or the controller parked whose work fact reads landed
@@ -524,7 +526,7 @@ function ended(c) {
   // landing after the park still finishes the lane (scenarios 7 and 8)
   if (SETTLED.includes(w.where) && !(park && ts(park.ts) > ts(at))) return settled(c, w, at, wr);
   // only a question marked owner_only waits for you: any other open question is a fact beside the run's own state (the controller's)
-  const oq = s.questions.filter(q => q.state === 'open' && q.data?.owner_only).at(-1), red = r.end?.dod?.ok === false, pz = r.resume?.next ? null : pausedOf(r);
+  const oq = s.questions.filter(q => q.state === 'open' && q.data?.owner_only && !shapeWaits(q, s.now)).at(-1), red = r.end?.dod?.ok === false, pz = r.resume?.next ? null : pausedOf(r);
   if (oq) return c.out('waits-you', `Waits for you: ${oq.id} "${oq.data.title}"`, 'you', oq.created);
   if (park) return byPark(c);
   // a run a person paused waits, it did not fail (DEC-b-224 (3), C1 F9): who, how long, why, and what follows - its hand-off is never

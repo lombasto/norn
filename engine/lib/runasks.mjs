@@ -8,6 +8,7 @@
 // file a question): an ask of an "Owner-only questions" section is posted owner_only, so no check-in rules it. applyRulings writes an answered ruling into the stage brief
 // that needs it (brief-S<n>.md beside the notes), once (its Q id marks it). `norn asks scan` posts a lane's asks by hand.
 // AS2 (RM-b-111): runAsks is the one selection - the files and the two skips - that postRunAsks posts and `norn done` judges (run.mjs doneAsks).
+// AS4 (RM-b-122): unshaped / shapeWaits name a posted ruling with no options, the controller's to shape before the owner sees it.
 import fs from 'node:fs';
 import path from 'node:path';
 import { loadState, record, RecordError } from './records.mjs';
@@ -77,6 +78,16 @@ function askEntries(r, items, { dir = null, files = null } = {}) {
 }
 /** questionsFor(run, items, { files, dir }) -> the question create data of every ask the run's files make (askEntries) */
 export const questionsFor = (r, items, o = {}) => askEntries(r, items, o).map(e => e.data);
+
+// AS4 (RM-b-122): a run's ruling posted with no options (a stopped, crashed or older run: `norn done` refuses one) would reach the owner
+// as a bare text box. It is the controller's to shape (options + pick, `norn rec reply`), rule or withdraw: "unshaped", derived, no key.
+// The Inbox leaves it out (its list and its count) until a reply gives it options, or for UNSHAPED_MAX_MS at most: never hidden for good.
+// A question posted with no options on purpose has no ask.run and is the owner's as before.
+export const UNSHAPED_MAX_MS = 24 * 3600e3;
+export const UNSHAPED_OLD = `nobody gave this question options in ${UNSHAPED_MAX_MS / 3600e3} h`;
+export const unshaped = q => q?.state === 'open' && q.data?.ask?.kind === 'ruling' && !!q.data.ask.run && !q.data.options?.length;
+/** an unshaped question not yet UNSHAPED_MAX_MS old: not the owner's yet (the Inbox's open rows, a lane's "Waits for you") */
+export const shapeWaits = (q, now = Date.now()) => unshaped(q) && now - Date.parse(q.created) < UNSHAPED_MAX_MS;
 
 // the words of a title, for "already asked": a hand-posted "Ruling 1 (UI S1): where does the Landed list live?" holds most of the
 // ask's words ("S1: where the landed list lives") in other order
