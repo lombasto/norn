@@ -83,7 +83,7 @@ const useP = createPost({ fetch: (u, o) => fetch(u, { ...o, keepalive: true }), 
 addEventListener('pagehide', useCount.hide);
 import DOMPurify from '/vendor/purify.es.mjs';
 import { renderDeliverable, dupRefusal, pauseMenu, stripCards, paintWaitsStrip } from '/ui.mjs';
-import { acts as settingsActs, matchText, syncLines, setHead } from '/pages/settings.mjs';
+import { acts as settingsActs, matchText, syncLines, setHead, SETK, valueOf, changed, invalidateReview } from '/pages/settings.mjs';
 import { LANE_SHOW, LANE_SHOW_DEFAULT } from '/pages/lanes.mjs';
 import { runsViewOf, runsViewQs } from '/pages/runs.mjs';
 import { acts as laneActs, laneEsc, placeOf, placeQs, placeEl, laneAt, planHz } from '/pages/lanes-acts.mjs';
@@ -308,9 +308,10 @@ function settingsOpen(q) {
   S.tab = 'settings'; if (q) { S.setQ = q; S.jump = 'set-' + q; }
   history.pushState(null, '', `?project=${encodeURIComponent(S.project)}&tab=settings${q ? '&setq=' + encodeURIComponent(q) : ''}`); render();
 }
+function discardSettings() { invalidateReview(S, $); S.setDirty = 0; S.setProfile = null; S.setVersion = null; }
 function settingsClose() {
   if (S.setDirty && !confirmAct({ does: 'Close Settings and drop the changes you have not saved.' })) return;
-  S.setDirty = 0; S.setProfile = null; S.setVersion = null; $('#setview').hidden = true;
+  discardSettings(); $('#setview').hidden = true;
   history.pushState(null, '', S.setFrom || `?project=${encodeURIComponent(S.project)}&tab=lanes`); S.setFrom = null; fromUrl();
 }
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#setview').hidden && !e.defaultPrevented) settingsClose(); });
@@ -333,6 +334,8 @@ async function render(force = false, why = []) {
     const seq = S.renderSeq = (S.renderSeq || 0) + 1, memo = new Map(), g = u => { if (!memo.has(u)) memo.set(u, shared(u)); return memo.get(u); };
     const reads = new Map(), pg = u => g(u).then(d => { reads.set(u, d); return d; });   // S11d: the page's own reads (not the strip's), by object
     const tab = S.project ? S.tab : 'adopt';
+    if (S.setReview && tab !== 'settings') invalidateReview(S, $);
+    if (tab === 'settings' && S.setProject !== S.project) { discardSettings(); S.setProject = S.project; }
     const want = loadTab(tab, S.project, pg, { doc: S.doc, docLine: S.docLine, docSrc: S.docSrc, wide: !matchMedia('(max-width:700px)').matches, runsWindow: S.runsView.window, ledgerN: S.ledgerN, adoptAdd: S.adoptAdd, adoptScan: S.adoptScan, projects: S.projects, parts: S.parts, sub: S.sub, finding: tab === 'slop' ? S.finding : null, kind: S.slopKind, limit: S.subLimit, batch: S.batch, fixall: tab === 'slop' ? S.fixall : null, case: S.case, file: S.codeFile, dwarf: S.dwarf, sort: tab === 'tests' ? S.testsSort : tab === 'code' ? S.codeSort : null, q: S.testsQ, folder: S.codeFolder, reading: S.codeReading, laneShow: S.laneShow, place: S.place });
     // NORN-UI-NAV: the bar paints first, the strip (GET /api/strip) beside the page's own fetch, never in front of it
     document.body.dataset.tab = S.tab; $('#setview').hidden = S.tab !== 'settings'; paintNav(); if (!S.ov) paintStrip();   // Settings opens over the page (#setview)
@@ -355,7 +358,7 @@ async function render(force = false, why = []) {
     // Settings: a stream re-render never wipes edits, search or scroll - re-render only on a new version (and never over unsaved edits)
     if (S.tab === 'settings' && !force && $('#setview .settings')) {
       if (d.version === S.setVersion) { err(''); return; }
-      if (S.setDirty) { err('Settings changed elsewhere: Discard to reload (saving these edits would be refused, 409).'); return; }
+      if (S.setDirty) { invalidateReview(S, $); err('Settings changed elsewhere: Discard to reload (saving these edits would be refused, 409).'); return; }
     }
     step('render:paint ' + S.tab); S.last = d; S.lastTab = S.tab; if (S.tab === 'roadmap') S.rmData = d; if (S.tab !== 'settings') { staleMark(false); S.mainKey = hk; } paintMain(d); S.shown = shown;   // S.shown after the paint: a paint that threw is never "the same" as the next
     if (S.tab !== 'settings') { S.held.delete(hk); S.held.set(hk, d); if (S.held.size > 8) S.held.delete(S.held.keys().next().value); }   // S11e: the last 8 pages painted, the oldest out first
@@ -368,7 +371,7 @@ async function render(force = false, why = []) {
     const hit = S.place?.tab === S.tab && S.tab !== 'lanes' && document.getElementById(placeEl(S.place)); if (hit) { hit.classList.add('hit'); hit.setAttribute('aria-current', 'true'); hit.style.boxShadow = 'inset 3px 0 0 var(--accent)'; }
     if (S.find) { const box = document.querySelector('[data-filter]'); if (box) { box.value = S.find; draftNote(box); } S.find = null; }
     if (S.jump) { document.getElementById(S.jump)?.scrollIntoView({ block: 'center' }); S.jump = null; }
-    if (S.tab === 'settings') { S.setVersion = d.version; S.setCat = document.querySelector('.scat:not([hidden])')?.dataset.cat ?? S.setCat; $('#set-search').value = S.setQ; setFilter(); dirty(); }
+    if (S.tab === 'settings' && !d.one) { S.setVersion = d.version; S.setProfile = null; S.setCat = document.querySelector('.scat:not([hidden])')?.dataset.cat ?? S.setCat; $('#set-search').value = S.setQ; setFilter(); dirty(); }
     step('render:finish'); fxPaint(); proseFit(C); applyFilters(); ORC.place(); err(''); step('ready');
     document.body.dataset.ready = S.tab;   // the ready signal: this tab's data is fetched and painted (tests wait on it, not on a clock)
     // P.post, not post(): a paint row changes no state, so it marks nothing stale and asks for no newer read (that would be a render)
@@ -592,14 +595,7 @@ function dirSend(x, extra = {}) {
   return act(async () => { try { await post('/api/directive', { project: x.project, text: x.text, ...(x.card ? { card: x.card } : {}), ...extra }); S.dupAsk = null; dirOut.ok(k); }
     catch (e) { if (!e.body?.dup) { dirOut.fail(k, e.message, { stale: e.stale }); throw e; } dirOut.drop(k); S.dupAsk = { ...x, k, dup: e.body.dup }; } finally { paintDup(); dirPaint(); } });
 }
-// ---- Settings helpers: control value (same conversion the Review diff uses), search filter, unsaved-change marker ----
-function valueOf(el) {
-  const ty = el.dataset.type;
-  return ty === 'int' || ty === 'num' ? (el.value === '' ? null : Number(el.value)) : ty === 'bool' ? el.value === 'true'
-    : ty === 'list' || ty === 'classes' ? el.value.split(',').map(x => x.trim()).filter(Boolean).filter(x => x !== '(none)') : el.value;
-}
-// an untouched unset key (orig null, control '') is no change: Save would send '' and be refused
-const changed = el => { const v = valueOf(el), o = JSON.parse(el.dataset.orig); return v !== null && !(o === null && v === '') && JSON.stringify(v) !== JSON.stringify(o); };
+// ---- Settings helpers: search filter, unsaved-change marker ----
 function setFilter() {
   const q = S.setQ.trim(), on = q !== '', basic = S.setLevel === 'basic' && !on; let hits = 0;
   if (basic && !document.querySelector(`.navcat[data-setcat="${CSS.escape(S.setCat ?? '')}"][data-basic="1"]`)) S.setCat = document.querySelector('.navcat[data-basic="1"]')?.dataset.setcat ?? S.setCat;
@@ -618,9 +614,8 @@ function setFilter() {
   const ll = $('#set-level-line'); if (ll) ll.textContent = on ? 'Search: all settings' : basic ? ll.dataset.hides : 'All settings shown.';   // settings-models S1: the bar says what is shown
   const nm = $('#set-navmore'); if (nm) nm.hidden = !basic;
 }
-// a Settings input: [data-key] inside the Settings sheet only - the page and the window under it (the thread's rows, Inbox options) uses data-key too
-const SETK = '#setview-body [data-key]';
 function dirty() {
+  invalidateReview(S, $);
   let n = 0;
   for (const el of document.querySelectorAll(`${SETK}:not([disabled])`)) {
     const c = changed(el); el.classList.toggle('dirty', c); if (c) n++;
@@ -993,7 +988,7 @@ document.addEventListener('click', e => {
     const sel = $('[data-set-copy]'), c = JSON.parse(sel.dataset.copy)[sel.value]; let n = 0;
     for (const [k, v] of Object.entries(c.changes)) { const el = document.querySelector(`${SETK}[data-key="${CSS.escape(k)}"]:not([disabled])`); if (!el) continue; el.value = String(v ?? ''); n++; }
     dirty(); $('#set-copy-note').textContent = `Filled ${n} settings from ${sel.value}.${c.partial.length ? ` Not copied whole: ${c.partial.join('; ')}.` : ''} Nothing is saved yet: Review changes, then Save.`; return; }
-  if (d.act === 'set-project') { S.setDirty = 0; S.setVersion = null; choose(d.project); return; }   // S6: a compared project's name switches to it (Settings stays open, on that project's form)
+  if (d.act === 'set-project') { choose(d.project); return; }   // S6: a compared project's name switches to it (Settings stays open, on that project's form)
   if (d.act === 'set-reset') { const el = document.querySelector(`${SETK}[data-key="${CSS.escape(d.for)}"]`), v = JSON.parse(d.default);
     if (el) { el.value = Array.isArray(v) ? v.join(', ') : String(v ?? ''); dirty(); el.focus(); } return; }
   // settings-models S5: Refresh now - the POST asks each harness CLI for its models; the page data is read again (act re-renders)
@@ -1003,7 +998,7 @@ document.addEventListener('click', e => {
   // NORN-UI-SYNC: Settings > Sync - each button posts /api/sync/* and shows the answer's lines (pages/settings.mjs syncLines) in its pane's <pre>
   if (d.act?.startsWith('sync-')) { syncAct(d); return; }
   if (d.act === 'remote-revoke' && confirmAct({ does: `Revoke ${d.name}: that device can no longer open Norn.`, undo: 'pair the device again with a new code' })) { post('/api/remote/revoke', { id: d.id }).then(() => render(true), e => err(e.message)); return; }
-  if (d.act === 'settings-discard') { S.setDirty = 0; S.setProfile = null; $('#settings-diff').innerHTML = ''; render(true); return; }
+  if (d.act === 'settings-discard') { discardSettings(); render(true); return; }
   if (d.act?.startsWith('adopt-')) { adoptAct(b, d); return; }
   if (d.act === 'handedit') act(() => post('/api/handedit', { project: d.project || p, file: d.file, choice: d.choice }));   // GAP-8
   if (d.act === 'hold-resume') act(() => post('/api/pause', { project: d.project || p, resume: 'all' }));   // GAP-1: the hold row of a PAUSED file
@@ -1041,17 +1036,6 @@ document.addEventListener('click', e => {
   if (d.act === 'dup-new' && S.dupAsk) { dirSend(S.dupAsk, { new: true }); return; }
   if (d.act === 'directive-retry') { const x = dirOut.get(Number(d.k)); if (x?.state !== 'failed') return; const t = prompt('New directive (binds the check-in):', x.text); if (t) dirSend({ ...x, text: t }); return; }   // S14: the words back in the box
   if (d.act === 'dup-open') { S.dupAsk = null; paintDup(); S.tab = 'records'; S.find = d.id; S.jump = 'rec-' + d.id; history.replaceState(null, '', `?project=${encodeURIComponent(S.project)}&tab=records`); render(); return; }
-  if (d.act === 'settings-review') {   // META-PROFILE-BUG R1: each change in plain words + a flag on a recorded ruling / a retired executor
-    const changes = {};
-    for (const el of document.querySelectorAll(`${SETK}:not([disabled])`)) if (changed(el)) changes[el.dataset.key] = valueOf(el);
-    const box = $('#settings-diff');
-    if (!Object.keys(changes).length) { box.innerHTML = '<p class="small mute">No changes.</p>'; return; }
-    post('/api/settings/review', { project: p, version: d.version, changes }).then(r => {   // no re-render: the form keeps its edits
-      const flagged = r.lines.filter(l => l.flags.length).length;
-      box.innerHTML = `<div class="card" id="settings-review" style="margin-top:10px">${S.setProfile ? `<p class="small">From the profile <b>${esc(S.setProfile.name)}</b> (${esc(S.setProfile.cost)}); Save records the pick.</p>` : ''}<ul class="small">${r.lines.map(l => `<li>${l.flags.length ? '<span class="chip warn">check</span> ' : ''}${esc(l.text)}${l.flags.map(x => `<div class="mute">${esc(x)}</div>`).join('')}</li>`).join('')}</ul>${r.not_offered ? `<p class="small" id="settings-not-offered"><span class="chip warn">check</span> ${esc(r.not_offered)}</p>` : ''}${flagged ? `<p class="small"><b>${flagged} change${flagged === 1 ? '' : 's'} to check</b> before you Save.</p>` : ''}</div><button class="primary" id="settings-save" style="margin-top:8px">Save</button>`;
-      $('#settings-save').onclick = () => act(async () => { await post('/api/settings', { project: p, version: d.version, changes, ...(S.setProfile ? { profile: S.setProfile } : {}) }); S.setDirty = 0; S.setVersion = null; S.setProfile = null; });
-    }, e => { box.innerHTML = `<p class="small lane-refused" id="settings-refused" role="alert">Not saved: ${esc(e.message)}</p>`; err(e.message); });   // fair-slots 8a: e.g. the reserves overflow the cap, named
-  }
   if (d.act === 'cap-undo') act(() => post('/api/settings/capacity-undo', { project: p, id: d.id }));   // fair-slots 8d: the before-values, through the save path
 });
 $('#pause').onclick = () => { S.pauseOpen = !S.pauseOpen; S.half = null; pausePaint(); };
@@ -1176,6 +1160,7 @@ function choose(id) {
   if (id === '+add') { adoptGo({ add: true }); render(); return; }
   if (id === '+cap') { S.setCat = 'workers'; S.jump = 'sub-workers-capacity'; settingsOpen(); return; }
   if (id === S.project) return;
+  if (S.tab === 'settings' && S.setDirty && !confirmAct({ does: 'Switch projects and drop the Settings changes you have not saved.' })) return;
   S.adoptAdd = false; S.adoptScan = null; S.adoptAsk = null;
   S.project = id; S.doc = null; S.docLine = null; S.docFind = null; if (S.project && S.project !== 'all') { try { localStorage.setItem('meta-project', S.project); } catch { /* private mode */ } } history.replaceState(null, '', `?project=${encodeURIComponent(S.project)}&tab=${S.tab}`); openStream(); render(); }
 const wkOrder = () => S.projects.map(p => p.name);

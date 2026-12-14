@@ -182,8 +182,52 @@ function computers(s, ctx) {
   return `<div class="home-names" id="sync-homes"><b>Computers</b> <span class="help">the names travel with the ledger; the id stays the key (branch, records, run ids)</span>
     ${rows.map(row).join('')}<span><button class="ghost" data-act="home-names-save" data-project="${esc(ctx.project)}">Save names</button></span><pre class="small sync-out" id="sync-names-out" role="status">${esc(ctx.syncOut?.names ?? '')}</pre></div>`;
 }
-/** Save names: each changed name -> POST /api/sync/name { project, home, name } (a failed post, 404 included, shows its error line) */
+// Only this sheet's controls: the thread and the Inbox under it use data-key too.
+export const SETK = '#setview-body [data-key]';
+export function valueOf(el) {
+  const ty = el.dataset.type;
+  return ty === 'int' || ty === 'num' ? (el.value === '' ? null : Number(el.value)) : ty === 'bool' ? el.value === 'true'
+    : ty === 'list' || ty === 'classes' ? el.value.split(',').map(x => x.trim()).filter(Boolean).filter(x => x !== '(none)') : el.value;
+}
+// An untouched unset key (orig null, control '') is no change: Save would send '' and be refused.
+export const changed = el => { const v = valueOf(el), o = JSON.parse(el.dataset.orig); return v !== null && !(o === null && v === '') && JSON.stringify(v) !== JSON.stringify(o); };
+export function invalidateReview(S, $) {
+  S.setReview = null;
+  const box = $('#settings-diff'); if (box) box.innerHTML = '';
+}
+const draftOf = S => {
+  const changes = {};
+  for (const el of document.querySelectorAll(`${SETK}:not([disabled])`)) if (changed(el)) changes[el.dataset.key] = valueOf(el);
+  return JSON.stringify({ project: S.project, version: S.setVersion, changes, ...(S.setProfile ? { profile: S.setProfile } : {}) });
+};
+// A fresh identity even when A is changed to B and back to A. The serialized draft is the exact body of both requests.
+async function review(b, { S, $, post, act, err }) {
+  if (S.tab !== 'settings' || b.dataset.project !== S.project || b.dataset.version !== S.setVersion) return;
+  invalidateReview(S, $);
+  const box = $('#settings-diff'), draft = draftOf(S), { changes, profile } = JSON.parse(draft);
+  if (!Object.keys(changes).length) { box.innerHTML = '<p class="small mute">No changes.</p>'; return; }
+  const token = S.setReview = {}, current = () => S.setReview === token && S.tab === 'settings' && $('#settings-diff') === box && draftOf(S) === draft;
+  let r;
+  try { r = await post('/api/settings/review', JSON.parse(draft)); }
+  catch (e) {
+    if (!current()) return;
+    box.innerHTML = `<p class="small lane-refused" id="settings-refused" role="alert">Not saved: ${esc(e.message)}</p>`; err(e.message); return;
+  }
+  if (!current()) return;
+  const flagged = r.lines.filter(l => l.flags.length).length;
+  box.innerHTML = `<div class="card" id="settings-review" style="margin-top:10px">${profile ? `<p class="small">From the profile <b>${esc(profile.name)}</b> (${esc(profile.cost)}); Save records the pick.</p>` : ''}<ul class="small">${r.lines.map(l => `<li>${l.flags.length ? '<span class="chip warn">check</span> ' : ''}${esc(l.text)}${l.flags.map(x => `<div class="mute">${esc(x)}</div>`).join('')}</li>`).join('')}</ul>${r.not_offered ? `<p class="small" id="settings-not-offered"><span class="chip warn">check</span> ${esc(r.not_offered)}</p>` : ''}${flagged ? `<p class="small"><b>${flagged} change${flagged === 1 ? '' : 's'} to check</b> before you Save.</p>` : ''}</div><button class="primary" id="settings-save" style="margin-top:8px">Save</button>`;
+  $('#settings-save').onclick = () => {
+    if (!current() || token.sent) return;
+    token.sent = true; box.innerHTML = '';
+    return act(async () => {
+      await post('/api/settings', JSON.parse(draft));
+      if (current()) { S.setDirty = 0; S.setVersion = null; S.setProfile = null; S.setReview = null; }
+    });
+  };
+}
 export const acts = {
+  'settings-review': review,
+  // Save names: each changed name -> POST /api/sync/name. A failed post shows its error line.
   'home-names-save': async (b, { S, post, render }) => {
     const project = b.dataset.project, o = document.getElementById('sync-names-out');
     if (b.disabled || project !== S.project) return;
