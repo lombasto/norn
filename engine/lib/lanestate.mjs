@@ -334,8 +334,8 @@ function beside(c) {
   const bf = r ? work.findLast(x => x.id !== r.id && x.id !== build?.id && !LIVE.includes(x.state) && x.data?.stage !== r.data?.stage) : null;
   if (bf) { const w = whereOf(bf, s); c.F('before', bf, w.at, w.src, `${endWord(bf, s)} ${shortOf(w)}`, 'muted'); }
   if (park && !c.parkSaid) c.F('record', null, park.ts, 'records', `the lane record says ${LANE_WORDS.set('parked', byWho(park.by), null, whyOf(park.data?.why))}`, 'muted');
-  // only a question marked owner_only is yours alone: a check-in rules any other (DIR-47), so it asks the controller
-  for (const q of s.questions) if (q.state === 'open') c.F('ask', null, q.created, 'records', `the lane asks ${q.data?.owner_only ? 'you' : 'the controller'} ${q.id} "${q.data?.title ?? ''}"`);
+  // only a question marked owner_only is yours alone: a check-in rules any other (DIR-47), so it asks the controller (and an unshaped one, AS4)
+  for (const q of s.questions) if (q.state === 'open') c.F('ask', null, q.created, 'records', `the lane asks ${q.data?.owner_only && !shapeWaits(q, s.now) ? 'you' : 'the controller'} ${q.id} "${q.data?.title ?? ''}"`);
 }
 
 /** a fact's words as a page prints them: a fact of another run than the subject's leads with its run, and its stage when it has one
